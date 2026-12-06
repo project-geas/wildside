@@ -195,7 +195,7 @@ public partial class TitleSequence : Control
             _prologueCardLabels[i].Text = $"{(SelectedPrologue == i ? ">" : "")}{DrifterShortNames[i]}{(cleared ? "*" : "")}";
             _prologueCardLabels[i].Modulate = selCard ? new Color(1.0f, 0.92f, 0.45f) : Colors.White;
         }
-        var lines = new System.Collections.Generic.List<string>
+        var lines = new List<string>
         {
             $"=== SELECT DRIFTER PROLOGUE (NEW GAME) [{_content.World.CompletedPrologueCount}/4] ===",
             "Choose whose story begins first on Filgaia:",
@@ -290,7 +290,7 @@ public partial class TitleSequence : Control
         _ => $"BGM Archive Track #{track:D3}",
     };
 
-    private static string DescribeTheaterMovie(string file) => System.IO.Path.GetFileName(file).ToUpperInvariant() switch
+    private static string DescribeTheaterMovie(string file) => Path.GetFileName(file).ToUpperInvariant() switch
     {
         "OPEN01.PSS" => "Opening Anime - Prologue (Ch.1)",
         "OPEN02.PSS" => "Opening Anime - Chapter 2",
@@ -301,7 +301,7 @@ public partial class TitleSequence : Control
         "STOP03.PSS" => "Intermission III - Clive",
         "STOP04.PSS" => "Intermission IV - Gallows",
         "END001.PSS" => "True Ending - Filgaia Reborn",
-        _ => $"Opening Variant ({System.IO.Path.GetFileNameWithoutExtension(file).ToUpperInvariant()})",
+        _ => $"Opening Variant ({Path.GetFileNameWithoutExtension(file).ToUpperInvariant()})",
     };
 
     /// <summary>Spends 1 EX File Key from the EX File overlay to unlock the next locked extra.</summary>
@@ -337,7 +337,7 @@ public partial class TitleSequence : Control
         for (int i = start; i < end; i++)
         {
             string cur = i == _theaterCursor ? ">>" : "  ";
-            lines.Add($"{cur} {i + 1,2}. {System.IO.Path.GetFileName(TheaterMovies[i]),-11} {DescribeTheaterMovie(TheaterMovies[i])}");
+            lines.Add($"{cur} {i + 1,2}. {Path.GetFileName(TheaterMovies[i]),-11} {DescribeTheaterMovie(TheaterMovies[i])}");
         }
         if (_exFileStatus.Length > 0) lines.Add(_exFileStatus);
         lines.Add("----------------------------------------");

@@ -910,8 +910,7 @@ public partial class StageScene : Node3D
             Modulate = new Color(1f, 0.92f, 0.55f),
             MouseFilter = Control.MouseFilterEnum.Ignore,
         };
-        if (font is not null) _portraitInitial.AddThemeFontOverride("font", font);
-        _portraitInitial.AddThemeFontSizeOverride("font_size", 13);
+        ApplyFont(_portraitInitial, font, 13);
         _portraitInitial.AddThemeColorOverride("font_shadow_color", Colors.Black);
         _portraitInitial.AddThemeConstantOverride("shadow_offset_x", 1);
         _portraitInitial.AddThemeConstantOverride("shadow_offset_y", 1);
@@ -930,8 +929,7 @@ public partial class StageScene : Node3D
             Modulate = new Color(1f, 0.88f, 0.45f),
             MouseFilter = Control.MouseFilterEnum.Ignore,
         };
-        if (font is not null) _speakerLabel.AddThemeFontOverride("font", font);
-        _speakerLabel.AddThemeFontSizeOverride("font_size", 19);
+        ApplyFont(_speakerLabel, font, 19);
         _speakerLabel.AddThemeColorOverride("font_outline_color", new Color(0.05f, 0.04f, 0.02f));
         _speakerLabel.AddThemeConstantOverride("outline_size", 3);
         dlgBox.AddChild(_speakerLabel);
@@ -955,8 +953,7 @@ public partial class StageScene : Node3D
             SizeFlagsVertical = Control.SizeFlags.ExpandFill,
             MouseFilter = Control.MouseFilterEnum.Ignore,
         };
-        if (font is not null) _dialogueLabel.AddThemeFontOverride("font", font);
-        _dialogueLabel.AddThemeFontSizeOverride("font_size", 18);
+        ApplyFont(_dialogueLabel, font, 18);
         dlgBox.AddChild(_dialogueLabel);
 
         _dialoguePromptLabel = new Label
@@ -966,8 +963,7 @@ public partial class StageScene : Node3D
             Modulate = new Color(1f, 0.90f, 0.42f),
             MouseFilter = Control.MouseFilterEnum.Ignore,
         };
-        if (font is not null) _dialoguePromptLabel.AddThemeFontOverride("font", font);
-        _dialoguePromptLabel.AddThemeFontSizeOverride("font_size", 14);
+        ApplyFont(_dialoguePromptLabel, font, 14);
         dlgBox.AddChild(_dialoguePromptLabel);
         dlgRow.AddChild(dlgBox);
         _dialoguePanel.AddChild(dlgRow);
@@ -992,8 +988,7 @@ public partial class StageScene : Node3D
             Modulate = new Color(0.95f, 0.90f, 0.62f),
             MouseFilter = Control.MouseFilterEnum.Ignore,
         };
-        if (font is not null) _ecnLabel.AddThemeFontOverride("font", font);
-        _ecnLabel.AddThemeFontSizeOverride("font_size", 16);
+        ApplyFont(_ecnLabel, font, 16);
         AddChild(_ecnLabel);
 
         _compassPanel = CreateWindowPanel(0.015f, 0.855f, 0.385f, 0.975f, visible: true, ignoreMouse: true);
@@ -1030,8 +1025,7 @@ public partial class StageScene : Node3D
             Modulate = new Color(0.95f, 0.90f, 0.68f),
             MouseFilter = Control.MouseFilterEnum.Ignore,
         };
-        if (font is not null) _compassLabel.AddThemeFontOverride("font", font);
-        _compassLabel.AddThemeFontSizeOverride("font_size", 14);
+        ApplyFont(_compassLabel, font, 14);
         compassRow.AddChild(_compassPortraitFrame);
         compassRow.AddChild(_compassLabel);
         _compassPanel.AddChild(compassRow);
@@ -1072,8 +1066,7 @@ public partial class StageScene : Node3D
             };
             var infoBox = new VBoxContainer { SizeFlagsHorizontal = Control.SizeFlags.ExpandFill };
             var pLabel = new Label { HorizontalAlignment = HorizontalAlignment.Left };
-            if (font is not null) pLabel.AddThemeFontOverride("font", font);
-            pLabel.AddThemeFontSizeOverride("font_size", 14);
+            ApplyFont(pLabel, font, 14);
             var hpBar = new ProgressBar
             {
                 MinValue = 0,
@@ -1115,8 +1108,7 @@ public partial class StageScene : Node3D
             Modulate = new Color(1f, 0.94f, 0.48f),
             MouseFilter = Control.MouseFilterEnum.Ignore,
         };
-        if (font is not null) _encounterBannerLabel.AddThemeFontOverride("font", font);
-        _encounterBannerLabel.AddThemeFontSizeOverride("font_size", 22);
+        ApplyFont(_encounterBannerLabel, font, 22);
         _encounterBanner.AddChild(_encounterBannerLabel);
         AddChild(_encounterBanner);
 
@@ -1132,14 +1124,12 @@ public partial class StageScene : Node3D
             BorderWidthLeft = 1, BorderWidthRight = 1, BorderWidthTop = 1, BorderWidthBottom = 1,
         };
         var discTag = new Label { Text = "RADAR", Modulate = new Color(1f, 0.88f, 0.36f) };
-        if (font is not null) discTag.AddThemeFontOverride("font", font);
-        discTag.AddThemeFontSizeOverride("font_size", 14);
+        ApplyFont(discTag, font, 14);
         _worldMapDiscoveryBar = new ProgressBar { CustomMinimumSize = new Vector2(120, 14), SizeFlagsHorizontal = Control.SizeFlags.ExpandFill, SizeFlagsVertical = Control.SizeFlags.ShrinkCenter, MaxValue = FilgaiaLandmarks.Length, Value = 0, ShowPercentage = false };
         _worldMapDiscoveryBar.AddThemeStyleboxOverride("background", MakeWmBarBg());
         _worldMapDiscoveryBar.AddThemeStyleboxOverride("fill", new StyleBoxFlat { BgColor = new Color(0.95f, 0.78f, 0.24f) });
         var compTag = new Label { Text = "FILGAIA", Modulate = new Color(0.45f, 0.94f, 0.62f) };
-        if (font is not null) compTag.AddThemeFontOverride("font", font);
-        compTag.AddThemeFontSizeOverride("font_size", 14);
+        ApplyFont(compTag, font, 14);
         _worldMapCompletionBar = new ProgressBar { CustomMinimumSize = new Vector2(120, 14), SizeFlagsHorizontal = Control.SizeFlags.ExpandFill, SizeFlagsVertical = Control.SizeFlags.ShrinkCenter, MaxValue = 100, Value = 0, ShowPercentage = false };
         _worldMapCompletionBar.AddThemeStyleboxOverride("background", MakeWmBarBg());
         _worldMapCompletionBar.AddThemeStyleboxOverride("fill", new StyleBoxFlat { BgColor = new Color(0.26f, 0.86f, 0.48f) });
@@ -1168,8 +1158,7 @@ public partial class StageScene : Node3D
             Modulate = new Color(1f, 0.88f, 0.40f),
             MouseFilter = Control.MouseFilterEnum.Ignore,
         };
-        if (font is not null) _chapterCardHeading.AddThemeFontOverride("font", font);
-        _chapterCardHeading.AddThemeFontSizeOverride("font_size", 24);
+        ApplyFont(_chapterCardHeading, font, 24);
         _chapterCardHeading.AddThemeColorOverride("font_outline_color", new Color(0.06f, 0.04f, 0.02f));
         _chapterCardHeading.AddThemeConstantOverride("outline_size", 4);
         chapterBox.AddChild(_chapterCardHeading);
@@ -1188,8 +1177,7 @@ public partial class StageScene : Node3D
             Modulate = new Color(0.95f, 0.96f, 1.0f),
             MouseFilter = Control.MouseFilterEnum.Ignore,
         };
-        if (font is not null) _chapterCardLabel.AddThemeFontOverride("font", font);
-        _chapterCardLabel.AddThemeFontSizeOverride("font_size", 17);
+        ApplyFont(_chapterCardLabel, font, 17);
         chapterBox.AddChild(_chapterCardLabel);
 
         _chapterCard.AddChild(chapterBox);
@@ -1209,8 +1197,7 @@ public partial class StageScene : Node3D
             AutowrapMode = TextServer.AutowrapMode.WordSmart,
             Modulate = new Color(1.0f, 0.88f, 0.42f),
         };
-        if (font is not null) _choiceQuestionLabel.AddThemeFontOverride("font", font);
-        _choiceQuestionLabel.AddThemeFontSizeOverride("font_size", 18);
+        ApplyFont(_choiceQuestionLabel, font, 18);
         choiceBox.AddChild(_choiceQuestionLabel);
 
         _choiceDivider = new ColorRect
@@ -1235,8 +1222,7 @@ public partial class StageScene : Node3D
             HorizontalAlignment = HorizontalAlignment.Right,
             Modulate = new Color(0.82f, 0.90f, 1.0f),
         };
-        if (font is not null) choiceHint.AddThemeFontOverride("font", font);
-        choiceHint.AddThemeFontSizeOverride("font_size", 13);
+        ApplyFont(choiceHint, font, 13);
         choiceBox.AddChild(choiceHint);
 
         _choicePanel.AddChild(choiceBox);
@@ -1269,6 +1255,12 @@ public partial class StageScene : Node3D
         return panel;
     }
 
+    private static void ApplyFont(Label label, Font? font, int fontSize)
+    {
+        if (font is not null) label.AddThemeFontOverride("font", font);
+        label.AddThemeFontSizeOverride("font_size", fontSize);
+    }
+
     private static Label CreateOverlayLabel(Font? font, int fontSize)
     {
         var label = new Label
@@ -1278,8 +1270,7 @@ public partial class StageScene : Node3D
             HorizontalAlignment = HorizontalAlignment.Left,
             SizeFlagsVertical = Control.SizeFlags.ExpandFill,
         };
-        if (font is not null) label.AddThemeFontOverride("font", font);
-        label.AddThemeFontSizeOverride("font_size", fontSize);
+        ApplyFont(label, font, fontSize);
         return label;
     }
 
@@ -1384,8 +1375,7 @@ public partial class StageScene : Node3D
                 Text = (selected ? ">> " : "   ") + _choiceOptions[i],
                 Modulate = selected ? new Color(1.0f, 0.92f, 0.45f) : new Color(0.90f, 0.92f, 0.98f),
             };
-            if (_choiceFont is not null) opt.AddThemeFontOverride("font", _choiceFont);
-            opt.AddThemeFontSizeOverride("font_size", 17);
+            ApplyFont(opt, _choiceFont, 17);
             _choiceOptionsBox.AddChild(opt);
         }
     }
@@ -1646,14 +1636,7 @@ public partial class StageScene : Node3D
         }
         _toolFeedbackTimer = 2.0f;
         SpawnFieldToolEffect(tool);
-        if (_content.LoadSfxClip(0) is { } clip)
-        {
-            _sfxPlayer ??= new AudioStreamPlayer();
-            if (_sfxPlayer.GetParent() is null) AddChild(_sfxPlayer);
-            _sfxPlayer.VolumeDb = _content.EffectiveSfxVolumeDb;
-            _sfxPlayer.Stream = clip;
-            _sfxPlayer.Play();
-        }
+        PlaySfxClip(_content.LoadSfxClip(0));
         RefreshEcnHud();
         return tool;
     }
@@ -3228,14 +3211,7 @@ public partial class StageScene : Node3D
                 }
                 if (clip is null && _content.SfxBank is { Clips.Count: > 0 } sfxBank)
                     clip = _content.LoadSfxClip(Math.Abs(snd.Sound) % sfxBank.Clips.Count);
-                if (clip is not null)
-                {
-                    _sfxPlayer ??= new AudioStreamPlayer();
-                    if (_sfxPlayer.GetParent() is null) AddChild(_sfxPlayer);
-                    _sfxPlayer.VolumeDb = _content.EffectiveSfxVolumeDb;
-                    _sfxPlayer.Stream = clip;
-                    _sfxPlayer.Play();
-                }
+                PlaySfxClip(clip);
             }
             else if (snd.Bank == 1 && snd.Sound >= 0 && snd.Sound < Wild3BgmArchive.TrackCount)
             {
@@ -3292,6 +3268,16 @@ public partial class StageScene : Node3D
     private ColorRect? _movieBackdrop;
     private bool _activeMovieIsEnding;
     private int _intermissionGalleryIndex;
+
+    private void PlaySfxClip(AudioStreamWav? clip)
+    {
+        if (clip is null) return;
+        _sfxPlayer ??= new AudioStreamPlayer();
+        if (_sfxPlayer.GetParent() is null) AddChild(_sfxPlayer);
+        _sfxPlayer.VolumeDb = _content.EffectiveSfxVolumeDb;
+        _sfxPlayer.Stream = clip;
+        _sfxPlayer.Play();
+    }
 
     private MoviePlayer? StartFullscreenMovie(string path, string backdropName, string playerName, bool isEnding)
     {

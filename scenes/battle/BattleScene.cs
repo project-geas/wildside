@@ -912,15 +912,7 @@ public partial class BattleScene : Control
         _enemySprite.Texture = _content.LoadMonsterTexture(monsterIds[0]);
         _enemySprite.Visible = !any3D;
 
-        int battleTrack = Battle.IsBossBattle ? 12 : 10;
-        if (_content.LoadBgmTrack(battleTrack, maxSeconds: 0) is { } bgm)
-        {
-            _bgmPlayer ??= new AudioStreamPlayer { VolumeDb = _content.EffectiveBgmVolumeDb };
-            if (_bgmPlayer.GetParent() is null) AddChild(_bgmPlayer);
-            _bgmPlayer.Stream = bgm;
-            _bgmPlayer.VolumeDb = _content.EffectiveBgmVolumeDb;
-            _bgmPlayer.Play();
-        }
+        PlayBgmTrack(Battle.IsBossBattle ? 12 : 10);
         string initTag = Battle.Initiative switch
         {
             Wild3EncounterInitiative.Preemptive => "PREEMPTIVE STRIKE! ",
@@ -1032,14 +1024,7 @@ public partial class BattleScene : Control
     private string FormatVictoryText(string actionText)
     {
         if (Battle is not { } battle) return actionText;
-        if (_content.LoadBgmTrack(11, maxSeconds: 0) is { } fanfare)
-        {
-            _bgmPlayer ??= new AudioStreamPlayer();
-            if (_bgmPlayer.GetParent() is null) AddChild(_bgmPlayer);
-            _bgmPlayer.VolumeDb = _content.EffectiveBgmVolumeDb;
-            _bgmPlayer.Stream = fanfare;
-            _bgmPlayer.Play();
-        }
+        PlayBgmTrack(11);
         var lines = new List<string>
         {
             $"{actionText} VICTORY! [Grade {battle.BattleGrade}]",
@@ -2044,6 +2029,16 @@ public partial class BattleScene : Control
         new(0.95f, 0.42f, 0.52f), new(0.96f, 0.72f, 0.28f),
         new(0.45f, 0.72f, 0.96f), new(0.38f, 0.88f, 0.62f),
     ];
+
+    private void PlayBgmTrack(int trackIndex)
+    {
+        if (_content.LoadBgmTrack(trackIndex, maxSeconds: 0) is not { } bgm) return;
+        _bgmPlayer ??= new AudioStreamPlayer();
+        if (_bgmPlayer.GetParent() is null) AddChild(_bgmPlayer);
+        _bgmPlayer.VolumeDb = _content.EffectiveBgmVolumeDb;
+        _bgmPlayer.Stream = bgm;
+        _bgmPlayer.Play();
+    }
 
     private static void SetBarFillColor(ProgressBar bar, Color color)
     {
