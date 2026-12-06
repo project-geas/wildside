@@ -3095,6 +3095,16 @@ public partial class StageScene : Node3D
                     GetViewport().SetInputAsHandled();
                     return;
                 }
+                if (questKey.Keycode == Key.T)
+                {
+                    ToggleCampMenu();
+                    int nextTower = 0;
+                    for (int t = 0; t < 10; t++)
+                        if ((_content.World.ClearedTelepathTowers & (1 << t)) == 0) { nextTower = t; break; }
+                    StartTelepathTowerBattle(nextTower);
+                    GetViewport().SetInputAsHandled();
+                    return;
+                }
             }
             if (@event.IsActionPressed("ps_right")) { CycleCampPage(1); GetViewport().SetInputAsHandled(); return; }
             if (@event.IsActionPressed("ps_circle"))
@@ -3533,6 +3543,23 @@ public partial class StageScene : Node3D
         {
             if (outcome == Wild3BattleOutcome.Victory)
                 _content.World.ClearAbyssFloor(clamped);
+        };
+        return battle;
+    }
+
+    /// <summary>
+    /// Starts one of Filgaia's 10 Telepath Tower battles (<paramref name="towerIndex"/> 0..9),
+    /// recording <see cref="Wild3World.ClearTelepathTower"/> on victory.
+    /// </summary>
+    public Scenes.Battle.BattleScene StartTelepathTowerBattle(int towerIndex)
+    {
+        int clamped = Math.Clamp(towerIndex, 0, 9);
+        int bossId = Math.Clamp(150 + clamped * 12, 1, Wild3Catalog.MonsterCount - 1);
+        Scenes.Battle.BattleScene battle = StartBattleOverlay(bossId);
+        battle.BattleFinished += outcome =>
+        {
+            if (outcome == Wild3BattleOutcome.Victory)
+                _content.World.ClearTelepathTower(clamped);
         };
         return battle;
     }
