@@ -723,9 +723,7 @@ public sealed class Wild3World(int valueCount)
     public bool UseCampTent()
     {
         int itemId = GetItemCount(Wild3ItemIds.HolyRoot) > 0 ? Wild3ItemIds.HolyRoot : Wild3ItemIds.HealBerry;
-        int qty = GetItemCount(itemId);
-        if (qty <= 0) return false;
-        SetItemCount(itemId, qty - 1);
+        if (!TryConsumeItem(itemId)) return false;
         RestorePartyAtRest();
         return true;
     }
@@ -815,9 +813,7 @@ public sealed class Wild3World(int valueCount)
     public bool PlantBerry(int plot, int itemId)
     {
         if (plot < 0 || plot >= 4 || _gardenItem[plot] >= 0) return false;
-        int qty = GetItemCount(itemId);
-        if (qty <= 0) return false;
-        SetItemCount(itemId, qty - 1);
+        if (!TryConsumeItem(itemId)) return false;
         _gardenItem[plot] = itemId;
         _gardenGrowth[plot] = 0;
         return true;
@@ -915,9 +911,7 @@ public sealed class Wild3World(int valueCount)
     public bool UseMigrantSealItem()
     {
         if (MigrantLevel >= MaxMigrantLevel) return false;
-        int qty = GetItemCount(Wild3ItemIds.MigrantSeal);
-        if (qty <= 0) return false;
-        SetItemCount(Wild3ItemIds.MigrantSeal, qty - 1);
+        if (!TryConsumeItem(Wild3ItemIds.MigrantSeal)) return false;
         AddMigrantSeal();
         return true;
     }
@@ -1187,9 +1181,7 @@ public sealed class Wild3World(int valueCount)
     public bool OpenGrabBag(bool big)
     {
         int itemId = big ? Wild3ItemIds.BigGrabBag : Wild3ItemIds.GrabBag;
-        int qty = GetItemCount(itemId);
-        if (qty <= 0) return false;
-        SetItemCount(itemId, qty - 1);
+        if (!TryConsumeItem(itemId)) return false;
         if (big)
         {
             SetItemCount(Wild3ItemIds.PotionBerry, GetItemCount(Wild3ItemIds.PotionBerry) + 2);
@@ -1234,10 +1226,8 @@ public sealed class Wild3World(int valueCount)
     public bool UseLvlApple(int memberIndex)
     {
         if (memberIndex < 0 || memberIndex >= _party.Count) return false;
-        int qty = GetItemCount(Wild3ItemIds.LvlApple);
         Wild3PartyMember m = _party[memberIndex];
-        if (qty <= 0 || m.Hp <= 0 || m.Level >= Wild3PartyMember.MaxLevel) return false;
-        SetItemCount(Wild3ItemIds.LvlApple, qty - 1);
+        if (m.Hp <= 0 || m.Level >= Wild3PartyMember.MaxLevel || !TryConsumeItem(Wild3ItemIds.LvlApple)) return false;
         m.ApplyLevelUp();
         return true;
     }
@@ -1246,10 +1236,8 @@ public sealed class Wild3World(int valueCount)
     public bool UseTinyFlower(int memberIndex)
     {
         if (memberIndex < 0 || memberIndex >= _party.Count) return false;
-        int qty = GetItemCount(Wild3ItemIds.TinyFlower);
         Wild3PartyMember m = _party[memberIndex];
-        if (qty <= 0 || m.Hp <= 0 || m.Luck >= Wild3Luck.Best) return false;
-        SetItemCount(Wild3ItemIds.TinyFlower, qty - 1);
+        if (m.Hp <= 0 || m.Luck >= Wild3Luck.Best || !TryConsumeItem(Wild3ItemIds.TinyFlower)) return false;
         m.Luck = (Wild3Luck)((int)m.Luck + 1);
         return true;
     }
@@ -1280,9 +1268,7 @@ public sealed class Wild3World(int valueCount)
     /// <summary>Uses a retail Exodus Orb (item 27) to warp cleanly out of a dungeon to the world map.</summary>
     public bool UseExodusOrb(int worldMapModule = 0, int worldMapSlice = 0)
     {
-        int qty = GetItemCount(Wild3ItemIds.ExodusOrb);
-        if (qty <= 0) return false;
-        SetItemCount(Wild3ItemIds.ExodusOrb, qty - 1);
+        if (!TryConsumeItem(Wild3ItemIds.ExodusOrb)) return false;
         StageModule = worldMapModule;
         MapSlice = worldMapSlice;
         return true;
@@ -1291,9 +1277,7 @@ public sealed class Wild3World(int valueCount)
     /// <summary>Exchanges 1 retail Relic Coin (item 25) at the Black Box for 1,000 Gella.</summary>
     public bool ExchangeRelicCoin()
     {
-        int qty = GetItemCount(Wild3ItemIds.RelicCoin);
-        if (qty <= 0 || Gella >= Wild3EventVm.MaxGella) return false;
-        SetItemCount(Wild3ItemIds.RelicCoin, qty - 1);
+        if (Gella >= Wild3EventVm.MaxGella || !TryConsumeItem(Wild3ItemIds.RelicCoin)) return false;
         AddGella(1000);
         return true;
     }
@@ -1334,9 +1318,7 @@ public sealed class Wild3World(int valueCount)
     {
         if (memberIndex < 0 || memberIndex >= _party.Count || itemId != Wild3ItemIds.ReviveFruit) return false;
         Wild3PartyMember m = _party[memberIndex];
-        int qty = GetItemCount(itemId);
-        if (m.Hp > 0 || qty <= 0) return false;
-        SetItemCount(itemId, qty - 1);
+        if (m.Hp > 0 || !TryConsumeItem(itemId)) return false;
         m.Hp = Math.Max(1, m.MaxHp / 2);
         m.Status = Wild3Status.None;
         return true;
@@ -1348,9 +1330,7 @@ public sealed class Wild3World(int valueCount)
         if (memberIndex < 0 || memberIndex >= _party.Count) return false;
         Wild3Status cured = ResolveStatusCureMask(itemId);
         Wild3PartyMember m = _party[memberIndex];
-        int qty = GetItemCount(itemId);
-        if (cured == Wild3Status.None || m.Hp <= 0 || (m.Status & cured) == Wild3Status.None || qty <= 0) return false;
-        SetItemCount(itemId, qty - 1);
+        if (cured == Wild3Status.None || m.Hp <= 0 || (m.Status & cured) == Wild3Status.None || !TryConsumeItem(itemId)) return false;
         m.Status &= ~cured;
         return true;
     }
@@ -1528,6 +1508,15 @@ public sealed class Wild3World(int valueCount)
     public int GetItemCount(int itemId) => itemId >= 0 && itemId < _items.Length ? _items[itemId] : 0;
 
     /// <summary>Sets the quantity held of retail item <paramref name="itemId"/>.</summary>
+    /// <summary>Decrements <paramref name="itemId"/> by 1 if at least one is in inventory, returning true on success.</summary>
+    public bool TryConsumeItem(int itemId)
+    {
+        int qty = GetItemCount(itemId);
+        if (qty <= 0) return false;
+        SetItemCount(itemId, qty - 1);
+        return true;
+    }
+
     public void SetItemCount(int itemId, int count) { if (itemId >= 0 && itemId < _items.Length) _items[itemId] = Math.Clamp(count, 0, 99); }
 
     /// <summary>The value of one of the campaign's values.</summary>

@@ -1768,11 +1768,11 @@ public partial class BattleScene : Control
             _hpBar.Value = active.Hp;
             float hpPct = (float)active.Hp / Math.Max(1, active.MaxHp);
             Color hpCol = hpPct > 0.5f ? new Color(0.24f, 0.82f, 0.36f) : (hpPct > 0.25f ? new Color(0.95f, 0.82f, 0.20f) : new Color(0.92f, 0.24f, 0.22f));
-            _hpBar.AddThemeStyleboxOverride("fill", new StyleBoxFlat { BgColor = hpCol });
+            SetBarFillColor(_hpBar, hpCol);
             _fpBar.Value = active.Fp;
             _fpBarTag.Text = $"FP L{active.Fp / 25}";
             Color fpCol = active.Fp >= 100 ? new Color(1.0f, 0.55f, 0.15f) : (active.Fp >= 25 ? new Color(0.95f, 0.78f, 0.22f) : new Color(0.30f, 0.78f, 0.95f));
-            _fpBar.AddThemeStyleboxOverride("fill", new StyleBoxFlat { BgColor = fpCol });
+            SetBarFillColor(_fpBar, fpCol);
             if (_lastPortraitMember != _activeMember)
             {
                 _lastPortraitMember = _activeMember;
@@ -1796,7 +1796,7 @@ public partial class BattleScene : Control
             Color eCol = battle.IsBossBattle
                 ? new Color(0.86f, 0.22f, 0.58f)
                 : (ePct > 0.5f ? new Color(0.90f, 0.34f, 0.26f) : new Color(0.96f, 0.68f, 0.20f));
-            _enemyHpBar.AddThemeStyleboxOverride("fill", new StyleBoxFlat { BgColor = eCol });
+            SetBarFillColor(_enemyHpBar, eCol);
             _enemyHpBar.Visible = sel.Alive;
         }
         else
@@ -2139,6 +2139,14 @@ public partial class BattleScene : Control
             _crossLeft.Text = _selectedCommand == 6 ? "◀Reload" : _selectedCommand == 5 ? "◀Steal" : "◀Item";
             _crossLeft.Modulate = _selectedCommand is 5 or 6 or 9 ? gold : dim;
         }
+    }
+
+    private static void SetBarFillColor(ProgressBar bar, Color color)
+    {
+        if (bar.GetThemeStylebox("fill") is StyleBoxFlat sb)
+            sb.BgColor = color;
+        else
+            bar.AddThemeStyleboxOverride("fill", new StyleBoxFlat { BgColor = color });
     }
 
     private static PanelContainer CreateAnchoredPanel(float left, float top, float right, float bottom)
