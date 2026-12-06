@@ -584,6 +584,56 @@ public partial class RetailContent : Node
     }
 
     /// <summary>Builds a Godot 3D <see cref="ArrayMesh"/> for monster <paramref name="monsterId"/> from <c>BTL/BTLMON.BIN</c> sub-block 14, textured with sub-blocks 5–6.</summary>
+    private readonly ArrayMesh?[] _drifterMeshes = new ArrayMesh?[4];
+
+    /// <summary>
+    /// Decodes and caches the high-poly PS2 3D skeletal model for playable Drifter <paramref name="drifterIndex"/>
+    /// (0=Virginia, 1=Jet, 2=Clive, 3=Gallows) from <c>STG/STGMAP.BIN</c> slice 0, textured with their crisp
+    /// 256×256 8bpp UV sheet from <c>SYS/SYS.BIN</c> blocks 7–10.
+    /// </summary>
+    public ArrayMesh? LoadDrifterMesh(int drifterIndex)
+    {
+        if (drifterIndex < 0 || drifterIndex > 3) return null;
+        if (_drifterMeshes[drifterIndex] is { } cached) return cached;
+        string mapPath = Path.Combine(GlobalRoot, RetailInstallation.DiscFolder, Wild3Map.File);
+        if (!File.Exists(mapPath)) return null;
+        using FileStream stream = File.OpenRead(mapPath);
+        if (Wild3MonsterArchive.DecodeDrifterModel(stream, drifterIndex) is not { } m || m.Vertices.Length == 0 || m.Indices.Length == 0)
+            return null;
+
+        var positions = new Vector3[m.Vertices.Length];
+        var normals = new Vector3[m.Vertices.Length];
+        var uvs = new Vector2[m.Vertices.Length];
+        for (int i = 0; i < m.Vertices.Length; i++)
+        {
+            Wild3MonsterVertex v = m.Vertices[i];
+            positions[i] = new Vector3(v.X, v.Y, v.Z);
+            normals[i] = new Vector3(v.Nx, v.Ny, v.Nz);
+            uvs[i] = new Vector2(v.U, v.V);
+        }
+
+        var arrays = new Godot.Collections.Array();
+        arrays.Resize((int)Mesh.ArrayType.Max);
+        arrays[(int)Mesh.ArrayType.Vertex] = positions;
+        arrays[(int)Mesh.ArrayType.Normal] = normals;
+        arrays[(int)Mesh.ArrayType.TexUV] = uvs;
+        arrays[(int)Mesh.ArrayType.Index] = m.Indices;
+
+        var arrayMesh = new ArrayMesh();
+        arrayMesh.AddSurfaceFromArrays(Mesh.PrimitiveType.Triangles, arrays);
+        var mat = new StandardMaterial3D
+        {
+            AlbedoTexture = LoadDrifterTexture(drifterIndex),
+            DiffuseMode = BaseMaterial3D.DiffuseModeEnum.Toon,
+            CullMode = BaseMaterial3D.CullModeEnum.Disabled,
+            TextureFilter = BaseMaterial3D.TextureFilterEnum.Linear,
+            Roughness = 0.85f,
+        };
+        arrayMesh.SurfaceSetMaterial(0, mat);
+        _drifterMeshes[drifterIndex] = arrayMesh;
+        return arrayMesh;
+    }
+
     public ArrayMesh? LoadMonsterMesh(int monsterId)
     {
         if (Monsters is not { } monsters || !File.Exists(MonsterPath)) return null;

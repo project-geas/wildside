@@ -776,34 +776,7 @@ public partial class StageScene : Node3D
         if (_field.Actors.TryGetValue("0", out Node3D? playerNode) && playerNode.GetNodeOrNull<Node3D>("DrifterAvatar") is null)
         {
             var avatar = new Node3D { Name = "DrifterAvatar", Scale = new Vector3(0.55f, 0.55f, 0.55f) };
-            var coat = new MeshInstance3D
-            {
-                Name = "Coat",
-                Mesh = new CapsuleMesh { Radius = 7f, Height = 26f },
-                Position = new Vector3(0f, 15f, 0f),
-                MaterialOverride = CreateCelMaterial(new Color(0.42f, 0.22f, 0.68f), 0.55f),
-            };
-            var scarf = new MeshInstance3D
-            {
-                Name = "Scarf",
-                Mesh = new CylinderMesh { TopRadius = 7.5f, BottomRadius = 8.5f, Height = 5f },
-                Position = new Vector3(0f, 24f, 0f),
-                MaterialOverride = CreateCelMaterial(new Color(0.92f, 0.20f, 0.22f), 0.45f),
-            };
-            var head = new MeshInstance3D
-            {
-                Name = "Head",
-                Mesh = new SphereMesh { Radius = 6f },
-                Position = new Vector3(0f, 31f, 0f),
-                MaterialOverride = CreateCelMaterial(new Color(0.98f, 0.84f, 0.72f), 0.45f),
-            };
-            var hair = new MeshInstance3D
-            {
-                Name = "Hair",
-                Mesh = new BoxMesh { Size = new Vector3(13f, 7f, 13f) },
-                Position = new Vector3(0f, 34.5f, 0f),
-                MaterialOverride = CreateCelMaterial(new Color(0.58f, 0.30f, 0.14f), 0.45f),
-            };
+            avatar.AddChild(new MeshInstance3D { Name = "RetailDrifterMesh" });
             var excl = new Node3D { Name = "EncounterExclamation", Visible = false };
             var exclMat = CreateEmissiveMaterial(new Color(1.0f, 0.96f, 0.72f), new Color(1.0f, 0.92f, 0.40f), 1.6f);
             excl.AddChild(new MeshInstance3D
@@ -820,38 +793,6 @@ public partial class StageScene : Node3D
                 Position = new Vector3(0f, 44f, 0f),
                 MaterialOverride = exclMat,
             });
-            var virginiaTail = new MeshInstance3D
-            {
-                Name = "VirginiaScarfTail",
-                Mesh = new BoxMesh { Size = new Vector3(4.5f, 2f, 13f) },
-                Position = new Vector3(-1.5f, 23f, 8f),
-                RotationDegrees = new Vector3(-20f, 12f, 0f),
-                MaterialOverride = CreateCelMaterial(new Color(0.92f, 0.20f, 0.22f), 0.35f),
-            };
-            var jetCrest = new MeshInstance3D
-            {
-                Name = "JetHairCrest",
-                Mesh = new PrismMesh { Size = new Vector3(11f, 9f, 11f) },
-                Position = new Vector3(0f, 40f, 0f),
-                MaterialOverride = CreateCelMaterial(new Color(0.92f, 0.78f, 0.36f), 0.40f),
-                Visible = false,
-            };
-            var cliveHat = new Node3D { Name = "CliveHat", Visible = false };
-            var hatMat = CreateCelMaterial(new Color(0.24f, 0.18f, 0.16f), 0.40f);
-            cliveHat.AddChild(new MeshInstance3D { Mesh = new CylinderMesh { TopRadius = 13.5f, BottomRadius = 14f, Height = 1.6f, RadialSegments = 14 }, Position = new Vector3(0f, 36.5f, 0f), MaterialOverride = hatMat });
-            cliveHat.AddChild(new MeshInstance3D { Mesh = new CylinderMesh { TopRadius = 6f, BottomRadius = 7.2f, Height = 6.5f, RadialSegments = 12 }, Position = new Vector3(0f, 40f, 0f), MaterialOverride = hatMat });
-            var gallowsMantle = new Node3D { Name = "GallowsMantle", Visible = false };
-            gallowsMantle.AddChild(new MeshInstance3D { Mesh = new CylinderMesh { TopRadius = 8.5f, BottomRadius = 13f, Height = 6.5f, RadialSegments = 10 }, Position = new Vector3(0f, 24.5f, 0f), MaterialOverride = CreateCelMaterial(new Color(0.86f, 0.70f, 0.36f), 0.40f) });
-            gallowsMantle.AddChild(new MeshInstance3D { Mesh = new CylinderMesh { TopRadius = 7.2f, BottomRadius = 7.2f, Height = 2.4f, RadialSegments = 12 }, Position = new Vector3(0f, 34f, 0f), MaterialOverride = CreateCelMaterial(new Color(0.88f, 0.24f, 0.18f), 0.30f) });
-
-            avatar.AddChild(coat);
-            avatar.AddChild(scarf);
-            avatar.AddChild(head);
-            avatar.AddChild(hair);
-            avatar.AddChild(virginiaTail);
-            avatar.AddChild(jetCrest);
-            avatar.AddChild(cliveHat);
-            avatar.AddChild(gallowsMantle);
             avatar.AddChild(excl);
             playerNode.AddChild(avatar);
         }
@@ -1479,26 +1420,19 @@ public partial class StageScene : Node3D
     {
         if (!_field.Actors.TryGetValue("0", out Node3D? playerNode)) return;
         if (playerNode.GetNodeOrNull<Node3D>("DrifterAvatar") is not { } avatar) return;
-        int idx = _content.World.ActiveLeaderIndex;
-        bool alt = _content.World.AlternateCostumesActive;
-        (Color coatCol, Color scarfCol, Color hairCol) = idx switch
+        int idx = Math.Clamp(_content.World.ActiveLeaderIndex, 0, 3);
+        if (avatar.GetNodeOrNull<MeshInstance3D>("RetailDrifterMesh") is { } mi
+            && _content.LoadDrifterMesh(idx) is { } drifterMesh)
         {
-            1 => alt ? (new Color(0.20f, 0.38f, 0.72f), new Color(0.88f, 0.92f, 0.96f), new Color(0.84f, 0.72f, 0.42f))
-                     : (new Color(0.66f, 0.36f, 0.16f), new Color(0.92f, 0.72f, 0.20f), new Color(0.84f, 0.72f, 0.42f)), // Jet
-            2 => alt ? (new Color(0.16f, 0.48f, 0.34f), new Color(0.94f, 0.86f, 0.56f), new Color(0.26f, 0.18f, 0.14f))
-                     : (new Color(0.22f, 0.34f, 0.56f), new Color(0.78f, 0.66f, 0.48f), new Color(0.26f, 0.18f, 0.14f)), // Clive
-            3 => alt ? (new Color(0.24f, 0.20f, 0.58f), new Color(0.96f, 0.80f, 0.26f), new Color(0.86f, 0.88f, 0.92f))
-                     : (new Color(0.18f, 0.52f, 0.44f), new Color(0.92f, 0.88f, 0.76f), new Color(0.86f, 0.88f, 0.92f)), // Gallows
-            _ => alt ? (new Color(0.78f, 0.18f, 0.28f), new Color(0.96f, 0.92f, 0.82f), new Color(0.58f, 0.30f, 0.14f))
-                     : (new Color(0.42f, 0.22f, 0.68f), new Color(0.92f, 0.20f, 0.22f), new Color(0.58f, 0.30f, 0.14f)), // Virginia
-        };
-        if (avatar.GetNodeOrNull<MeshInstance3D>("Coat")?.MaterialOverride is StandardMaterial3D cm) cm.AlbedoColor = coatCol;
-        if (avatar.GetNodeOrNull<MeshInstance3D>("Scarf")?.MaterialOverride is StandardMaterial3D sm) sm.AlbedoColor = scarfCol;
-        if (avatar.GetNodeOrNull<MeshInstance3D>("Hair")?.MaterialOverride is StandardMaterial3D hm) hm.AlbedoColor = hairCol;
-        if (avatar.GetNodeOrNull<Node3D>("VirginiaScarfTail") is { } vt) vt.Visible = idx == 0;
-        if (avatar.GetNodeOrNull<Node3D>("JetHairCrest") is { } jc) jc.Visible = idx == 1;
-        if (avatar.GetNodeOrNull<Node3D>("CliveHat") is { } ch) ch.Visible = idx == 2;
-        if (avatar.GetNodeOrNull<Node3D>("GallowsMantle") is { } gm) gm.Visible = idx == 3;
+            mi.Mesh = drifterMesh;
+            Aabb bounds = drifterMesh.GetAabb();
+            float h = Math.Max(0.1f, bounds.Size.Y);
+            float targetHeight = idx == 3 ? 44f : (idx == 0 ? 38f : 41f);
+            float sc = targetHeight / h;
+            Vector3 center = bounds.Position + bounds.Size * 0.5f;
+            mi.Scale = new Vector3(sc, sc, sc);
+            mi.Position = new Vector3(-center.X * sc, -bounds.Position.Y * sc, -center.Z * sc);
+        }
         SyncFieldTransportVisual();
     }
 

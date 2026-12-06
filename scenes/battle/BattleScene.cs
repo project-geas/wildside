@@ -704,169 +704,32 @@ public partial class BattleScene : Control
         for (int i = 0; i < 4; i++)
         {
             float x = -12f + i * 8f;
-            float torsoScale = i == 3 ? 1.16f : (i == 0 ? 0.92f : 1.0f);
-            float height = i == 3 ? 5.6f : (i == 0 ? 4.9f : 5.3f);
-            var coatMat = CreateCelMaterial(coatColors[i], 0.16f);
-            var hairMat = CreateCelMaterial(hairColors[i], 0.12f);
+            float targetHeight = i == 3 ? 7.6f : (i == 0 ? 6.4f : 7.0f);
             var drifter = new Node3D { Name = $"Drifter_{i}", Position = new Vector3(x, 0f, 13f) };
 
-            // Boots + flared western duster coat + torso
-            drifter.AddChild(new MeshInstance3D
+            if (_content.LoadDrifterMesh(i) is { } drifterMesh)
             {
-                Name = "Coat",
-                Mesh = new CylinderMesh { TopRadius = 1.15f * torsoScale, BottomRadius = 1.85f * torsoScale, Height = 2.6f, RadialSegments = 10 },
-                Position = new Vector3(0f, 1.55f, 0f),
-                MaterialOverride = coatMat,
-            });
-            drifter.AddChild(new MeshInstance3D
-            {
-                Mesh = new CapsuleMesh { Radius = 1.25f * torsoScale, Height = height * 0.72f },
-                Position = new Vector3(0f, 3.65f, 0f),
-                MaterialOverride = coatMat,
-            });
-            drifter.AddChild(new MeshInstance3D
-            {
-                Mesh = new BoxMesh { Size = new Vector3(0.7f, 0.9f, 1.1f) },
-                Position = new Vector3(-0.6f, 0.45f, -0.1f),
-                MaterialOverride = bootMat,
-            });
-            drifter.AddChild(new MeshInstance3D
-            {
-                Mesh = new BoxMesh { Size = new Vector3(0.7f, 0.9f, 1.1f) },
-                Position = new Vector3(0.6f, 0.45f, -0.1f),
-                MaterialOverride = bootMat,
-            });
-
-            // Head + hair cap
-            float headY = 6.2f + (i == 3 ? 0.35f : (i == 0 ? -0.2f : 0f));
-            drifter.AddChild(new MeshInstance3D
-            {
-                Mesh = new SphereMesh { Radius = 1.18f },
-                Position = new Vector3(0f, headY, 0f),
-                MaterialOverride = skinMat,
-            });
-            drifter.AddChild(new MeshInstance3D
-            {
-                Mesh = new SphereMesh { Radius = 1.24f },
-                Position = new Vector3(0f, headY + 0.25f, 0.18f),
-                MaterialOverride = hairMat,
-            });
-
-            // Character-specific accessories & signature ARM weapons
-            if (i == 0)
-            {
-                // Virginia: crimson flowing scarf + twin dual-wielded ARM pistols
-                var scarfMat = CreateCelMaterial(new Color(0.88f, 0.18f, 0.24f), 0.10f);
+                Aabb bounds = drifterMesh.GetAabb();
+                float h = Math.Max(0.1f, bounds.Size.Y);
+                float sc = targetHeight / h;
+                Vector3 center = bounds.Position + bounds.Size * 0.5f;
                 drifter.AddChild(new MeshInstance3D
                 {
-                    Mesh = new CylinderMesh { TopRadius = 1.1f, BottomRadius = 1.35f, Height = 0.7f, RadialSegments = 10 },
-                    Position = new Vector3(0f, headY - 1.15f, 0f),
-                    MaterialOverride = scarfMat,
-                });
-                drifter.AddChild(new MeshInstance3D
-                {
-                    Mesh = new BoxMesh { Size = new Vector3(0.7f, 0.28f, 2.2f) },
-                    Position = new Vector3(-0.3f, headY - 1.4f, 1.25f),
-                    RotationDegrees = new Vector3(-18f, 12f, 0f),
-                    MaterialOverride = scarfMat,
-                });
-                foreach (float side in new[] { -1.55f, 1.55f })
-                {
-                    drifter.AddChild(new MeshInstance3D
-                    {
-                        Mesh = new BoxMesh { Size = new Vector3(0.32f, 0.36f, 2.1f) },
-                        Position = new Vector3(side, 4.1f, -1.35f),
-                        MaterialOverride = silverMat,
-                    });
-                    drifter.AddChild(new MeshInstance3D
-                    {
-                        Mesh = new BoxMesh { Size = new Vector3(0.28f, 0.75f, 0.42f) },
-                        Position = new Vector3(side, 3.65f, -0.55f),
-                        RotationDegrees = new Vector3(18f, 0f, 0f),
-                        MaterialOverride = woodMat,
-                    });
-                }
-            }
-            else if (i == 1)
-            {
-                // Jet: spiky blonde crest + heavy assault rifle ARM with magazine
-                drifter.AddChild(new MeshInstance3D
-                {
-                    Mesh = new PrismMesh { Size = new Vector3(1.6f, 1.2f, 1.6f) },
-                    Position = new Vector3(0f, headY + 1.25f, 0.1f),
-                    MaterialOverride = hairMat,
-                });
-                drifter.AddChild(new MeshInstance3D
-                {
-                    Mesh = new BoxMesh { Size = new Vector3(0.55f, 0.65f, 3.6f) },
-                    Position = new Vector3(1.55f, 4.1f, -1.75f),
-                    MaterialOverride = gunMetalMat,
-                });
-                drifter.AddChild(new MeshInstance3D
-                {
-                    Mesh = new BoxMesh { Size = new Vector3(0.32f, 1.0f, 0.48f) },
-                    Position = new Vector3(1.55f, 3.4f, -1.8f),
-                    RotationDegrees = new Vector3(-16f, 0f, 0f),
-                    MaterialOverride = silverMat,
-                });
-            }
-            else if (i == 2)
-            {
-                // Clive: wide-brimmed Wild West slouch hat + long scoped sniper rifle ARM
-                var hatMat = CreateCelMaterial(new Color(0.24f, 0.18f, 0.16f), 0.12f);
-                drifter.AddChild(new MeshInstance3D
-                {
-                    Mesh = new CylinderMesh { TopRadius = 2.4f, BottomRadius = 2.5f, Height = 0.24f, RadialSegments = 14 },
-                    Position = new Vector3(0f, headY + 0.95f, 0f),
-                    MaterialOverride = hatMat,
-                });
-                drifter.AddChild(new MeshInstance3D
-                {
-                    Mesh = new CylinderMesh { TopRadius = 1.05f, BottomRadius = 1.25f, Height = 1.15f, RadialSegments = 12 },
-                    Position = new Vector3(0f, headY + 1.55f, 0f),
-                    MaterialOverride = hatMat,
-                });
-                drifter.AddChild(new MeshInstance3D
-                {
-                    Mesh = new BoxMesh { Size = new Vector3(0.38f, 0.44f, 5.2f) },
-                    Position = new Vector3(1.5f, 4.15f, -2.25f),
-                    MaterialOverride = gunMetalMat,
-                });
-                drifter.AddChild(new MeshInstance3D
-                {
-                    Mesh = new CylinderMesh { TopRadius = 0.18f, BottomRadius = 0.20f, Height = 1.4f, RadialSegments = 8 },
-                    Position = new Vector3(1.5f, 4.55f, -1.8f),
-                    RotationDegrees = new Vector3(90f, 0f, 0f),
-                    MaterialOverride = CreateCelMaterial(new Color(0.78f, 0.64f, 0.28f), 0.06f),
+                    Name = "RetailDrifterMesh",
+                    Mesh = drifterMesh,
+                    Scale = new Vector3(sc, sc, sc),
+                    Position = new Vector3(-center.X * sc, -bounds.Position.Y * sc, -center.Z * sc),
+                    RotationDegrees = Vector3.Zero,
                 });
             }
             else
             {
-                // Gallows: broad tribal shoulder mantle + headband + double-barrel shotgun ARM
-                var mantleMat = CreateCelMaterial(new Color(0.84f, 0.68f, 0.36f), 0.12f);
                 drifter.AddChild(new MeshInstance3D
                 {
-                    Mesh = new CylinderMesh { TopRadius = 1.55f, BottomRadius = 2.25f, Height = 1.25f, RadialSegments = 10 },
-                    Position = new Vector3(0f, 4.95f, 0f),
-                    MaterialOverride = mantleMat,
-                });
-                drifter.AddChild(new MeshInstance3D
-                {
-                    Mesh = new CylinderMesh { TopRadius = 1.28f, BottomRadius = 1.28f, Height = 0.36f, RadialSegments = 12 },
-                    Position = new Vector3(0f, headY + 0.42f, 0f),
-                    MaterialOverride = CreateCelMaterial(new Color(0.86f, 0.24f, 0.18f), 0.08f),
-                });
-                drifter.AddChild(new MeshInstance3D
-                {
-                    Mesh = new BoxMesh { Size = new Vector3(0.72f, 0.48f, 3.4f) },
-                    Position = new Vector3(1.75f, 4.25f, -1.65f),
-                    MaterialOverride = gunMetalMat,
-                });
-                drifter.AddChild(new MeshInstance3D
-                {
-                    Mesh = new BoxMesh { Size = new Vector3(0.55f, 0.52f, 1.3f) },
-                    Position = new Vector3(1.75f, 3.95f, -0.35f),
-                    MaterialOverride = woodMat,
+                    Name = "Coat",
+                    Mesh = new CapsuleMesh { Radius = 1.2f, Height = targetHeight * 0.7f },
+                    Position = new Vector3(0f, targetHeight * 0.45f, 0f),
+                    MaterialOverride = CreateCelMaterial(coatColors[i], 0.16f),
                 });
             }
 
@@ -874,7 +737,7 @@ public partial class BattleScene : Control
             {
                 Name = "StatusHalo",
                 Mesh = new TorusMesh { InnerRadius = 1.35f, OuterRadius = 1.68f },
-                Position = new Vector3(0f, headY + 1.85f, 0f),
+                Position = new Vector3(0f, targetHeight + 1.4f, 0f),
                 Visible = false,
                 MaterialOverride = CreateEmissiveMaterial(new Color(0.62f, 0.96f, 0.24f), new Color(0.55f, 0.92f, 0.20f), 1.8f),
             });

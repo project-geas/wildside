@@ -479,6 +479,173 @@ public sealed class Wild3MonsterArchive
         return vertices.Count > 0 ? new Wild3MonsterMesh(monsterId, vertices.ToArray(), indices.ToArray(), strips) : null;
     }
 
+    /// <summary>
+    /// Decodes one of the 4 playable Drifters' high-poly PS2 3D skeletal models (0=Virginia, 1=Jet, 2=Clive, 3=Gallows)
+    /// from <c>STG/STGMAP.BIN</c> slice 0 sub-block 16 using their upright standing rest pose.
+    /// </summary>
+    public static Wild3MonsterMesh? DecodeDrifterModel(Stream stgMapStream, int drifterIndex)
+    {
+        if (drifterIndex < 0 || drifterIndex > 3) return null;
+        // Slice 0 header: sub[16] holds the overworld character models (base 0x00A00000).
+        const uint Slice0Base = 0x00A00000;
+        var hdr = new byte[18 * 4];
+        stgMapStream.Seek(0, SeekOrigin.Begin);
+        int hRead = 0;
+        while (hRead < hdr.Length)
+        {
+            int n = stgMapStream.Read(hdr, hRead, hdr.Length - hRead);
+            if (n <= 0) return null;
+            hRead += n;
+        }
+        int sub16Off = (int)(BinaryPrimitives.ReadUInt32LittleEndian(hdr.AsSpan(16 * 4, 4)) - Slice0Base);
+        int sub17Off = (int)(BinaryPrimitives.ReadUInt32LittleEndian(hdr.AsSpan(17 * 4, 4)) - Slice0Base);
+        if (sub16Off <= 0 || sub17Off <= sub16Off + 0x5B0) return null;
+
+        // Read sub[16] relative pointer table (first 364 u32s cover all 4 Drifters).
+        var tblBytes = new byte[364 * 4];
+        stgMapStream.Seek(sub16Off, SeekOrigin.Begin);
+        int tRead = 0;
+        while (tRead < tblBytes.Length)
+        {
+            int n = stgMapStream.Read(tblBytes, tRead, tblBytes.Length - tRead);
+            if (n <= 0) return null;
+            tRead += n;
+        }
+
+        // (drawIdx, skelIdx, meshIdx, idleAnmIdx) inside sub[16] pointer table:
+        (int iDraw, int iSkel, int iMesh, int iAnm) = drifterIndex switch
+        {
+            0 => (74, 75, 76, 81), // Virginia (85 bones, upright dual-ARM stance)
+            1 => (86, 87, 88, 89), // Jet (109 bones, upright stance)
+            2 => (354, 355, 356, 357), // Clive (155 bones, upright stance)
+            _ => (98, 99, 100, 101), // Gallows (68 bones, upright stance)
+        };
+
+        int relDraw = (int)BinaryPrimitives.ReadUInt32LittleEndian(tblBytes.AsSpan(iDraw * 4, 4));
+        int relSkel = (int)BinaryPrimitives.ReadUInt32LittleEndian(tblBytes.AsSpan(iSkel * 4, 4));
+        int relMesh = (int)BinaryPrimitives.ReadUInt32LittleEndian(tblBytes.AsSpan(iMesh * 4, 4));
+        int relMeshEnd = (int)BinaryPrimitives.ReadUInt32LittleEndian(tblBytes.AsSpan((iMesh + 1) * 4, 4));
+        int relAnm = (int)BinaryPrimitives.ReadUInt32LittleEndian(tblBytes.AsSpan(iAnm * 4, 4));
+        int relAnmEnd = (int)BinaryPrimitives.ReadUInt32LittleEndian(tblBytes.AsSpan((iAnm + 1) * 4, 4));
+        if (relDraw <= 0 || relSkel <= relDraw || relMesh <= relSkel || relMeshEnd <= relMesh || relAnm <= relMesh || relAnmEnd <= relAnm)
+            return null;
+
+        int sliceStart = sub16Off + relDraw;
+        int sliceLen = relAnmEnd - relDraw;
+        if (sliceLen <= 0 || sliceLen > 4 * 1024 * 1024) return null;
+
+        var buf = new byte[sliceLen];
+        stgMapStream.Seek(sliceStart, SeekOrigin.Begin);
+        int read = 0;
+        while (read < buf.Length)
+        {
+            int n = stgMapStream.Read(buf, read, buf.Length - read);
+            if (n <= 0) break;
+            read += n;
+        }
+        if (read < sliceLen) return null;
+
+        int p12 = 0;
+        int p13 = relSkel - relDraw;
+        int p14 = relMesh - relDraw;
+        int p14End = relMeshEnd - relDraw;
+        int p15 = relAnm - relDraw;
+        int p16 = relAnmEnd - relDraw;
+
+        Matrix4x4[]? worldBones = ComputeRestPoseBones(buf, read, p13, p14, p15, p16);
+        List<(int Offset, int BoneId)> drawBones = ParseDrawBoneTable(buf, p12, p13);
+
+        byte[] packed = new byte[p14End - p14];
+        Buffer.BlockCopy(buf, p14, packed, 0, packed.Length);
+        byte[] mesh = new Wild3PackedBlock(packed).Expand();
+        if (mesh.Length < 32) return null;
+
+        int streamStart = (int)BinaryPrimitives.ReadUInt32LittleEndian(mesh.AsSpan(0, 4));
+        if (streamStart < 4 || streamStart >= mesh.Length) return null;
+        int streamEnd = mesh.Length;
+
+        var vertices = new List<Wild3MonsterVertex>();
+        var indices = new List<int>();
+        int strips = 0;
+        int pos = streamStart;
+        int drawIdx = 0;
+        while (pos + 4 <= streamEnd)
+        {
+            while (drawIdx + 1 < drawBones.Count && drawBones[drawIdx + 1].Offset <= pos)
+                drawIdx++;
+            int activeBone = (drawIdx < drawBones.Count && drawBones[drawIdx].Offset <= pos)
+                ? drawBones[drawIdx].BoneId
+                : 0;
+            bool hasBoneMatrix = worldBones is not null && activeBone >= 0 && activeBone < worldBones.Length;
+            Matrix4x4 boneMat = hasBoneMatrix ? worldBones![activeBone] : Matrix4x4.Identity;
+
+            uint w = BinaryPrimitives.ReadUInt32LittleEndian(mesh.AsSpan(pos, 4));
+            uint cmd = (w >> 24) & 0x7Fu;
+            int num = (int)((w >> 16) & 0xFFu);
+            if (cmd == 0x6Cu && num >= 4 && pos + 4 + num * 16 <= streamEnd)
+            {
+                int q = 0;
+                int blockBase = pos + 4;
+                while (q < num)
+                {
+                    int qOff = blockBase + q * 16;
+                    uint u0 = BinaryPrimitives.ReadUInt32LittleEndian(mesh.AsSpan(qOff, 4));
+                    uint u2 = BinaryPrimitives.ReadUInt32LittleEndian(mesh.AsSpan(qOff + 8, 4));
+                    int nloop = (int)(u0 & 0x7FFFu);
+                    if (u2 == 0x00000412u && nloop >= 3 && q + 1 + nloop * 3 <= num)
+                    {
+                        int stripFirst = vertices.Count;
+                        for (int v = 0; v < nloop; v++)
+                        {
+                            int vOff = blockBase + (q + 1 + v * 3) * 16;
+                            float x = BinaryPrimitives.ReadSingleLittleEndian(mesh.AsSpan(vOff, 4));
+                            float y = BinaryPrimitives.ReadSingleLittleEndian(mesh.AsSpan(vOff + 4, 4));
+                            float z = BinaryPrimitives.ReadSingleLittleEndian(mesh.AsSpan(vOff + 8, 4));
+                            float nx = BinaryPrimitives.ReadSingleLittleEndian(mesh.AsSpan(vOff + 16, 4));
+                            float ny = BinaryPrimitives.ReadSingleLittleEndian(mesh.AsSpan(vOff + 20, 4));
+                            float nz = BinaryPrimitives.ReadSingleLittleEndian(mesh.AsSpan(vOff + 24, 4));
+                            float u = BinaryPrimitives.ReadSingleLittleEndian(mesh.AsSpan(vOff + 32, 4));
+                            float tv = BinaryPrimitives.ReadSingleLittleEndian(mesh.AsSpan(vOff + 36, 4));
+                            int bone = (int)BinaryPrimitives.ReadUInt32LittleEndian(mesh.AsSpan(vOff + 44, 4));
+                            if (hasBoneMatrix)
+                            {
+                                Vector3 tp = Vector3.Transform(new Vector3(x, y, z), boneMat);
+                                Vector3 tn = Vector3.TransformNormal(new Vector3(nx, ny, nz), boneMat);
+                                x = tp.X; y = -tp.Y; z = tp.Z;
+                                nx = tn.X; ny = -tn.Y; nz = tn.Z;
+                            }
+                            else
+                            {
+                                y = -y; ny = -ny;
+                            }
+                            vertices.Add(new Wild3MonsterVertex(x, y, z, nx, ny, nz, u, tv, activeBone > 0 ? activeBone : bone));
+                        }
+                        for (int t = 0; t < nloop - 2; t++)
+                        {
+                            int i0 = stripFirst + t;
+                            int i1 = stripFirst + t + 1;
+                            int i2 = stripFirst + t + 2;
+                            if ((t & 1) == 0) { indices.Add(i0); indices.Add(i1); indices.Add(i2); }
+                            else { indices.Add(i0); indices.Add(i2); indices.Add(i1); }
+                        }
+                        strips++;
+                        q += 1 + nloop * 3;
+                    }
+                    else
+                    {
+                        break;
+                    }
+                }
+                pos += 4 + num * 16;
+            }
+            else
+            {
+                pos += 4;
+            }
+        }
+        return vertices.Count > 0 ? new Wild3MonsterMesh(1 + drifterIndex, vertices.ToArray(), indices.ToArray(), strips) : null;
+    }
+
     public int CountValidStatEntries(Stream btlMonStream)
     {
         int count = 0;
