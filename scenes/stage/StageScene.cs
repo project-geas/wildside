@@ -2724,7 +2724,10 @@ public partial class StageScene : Node3D
             _campCardHpBars[i].Value = pm.Hp;
             float hpPct = (float)pm.Hp / Math.Max(1, pm.MaxHp);
             Color hpCol = hpPct > 0.5f ? new Color(0.24f, 0.82f, 0.36f) : (hpPct > 0.25f ? new Color(0.95f, 0.82f, 0.20f) : new Color(0.92f, 0.24f, 0.22f));
-            _campCardHpBars[i].AddThemeStyleboxOverride("fill", new StyleBoxFlat { BgColor = hpCol });
+            if (_campCardHpBars[i].GetThemeStylebox("fill") is StyleBoxFlat hsb)
+                hsb.BgColor = hpCol;
+            else
+                _campCardHpBars[i].AddThemeStyleboxOverride("fill", new StyleBoxFlat { BgColor = hpCol });
         }
         string[] tabNames = ["1:STATUS", "2:ARM & MEDIUMS", "3:GARDEN & QUESTS", "4:SYSTEM & SAVE"];
         string tabBar = string.Join("  ", tabNames.Select((t, i) => i == _campPage ? $">>{t}<<" : t));

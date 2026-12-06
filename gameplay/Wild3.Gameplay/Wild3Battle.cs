@@ -348,6 +348,12 @@ public sealed class Wild3Battle
         return true;
     }
 
+    private bool TryResolvePartyPair(int memberIndex, int targetMember, out Wild3PartyMember actor, out Wild3PartyMember target, int fpCost = 0)
+    {
+        target = null!;
+        return TryResolvePartyMember(memberIndex, out actor, fpCost) && TryResolvePartyMember(targetMember, out target);
+    }
+
     private bool TryResolvePartyAndEnemy(int memberIndex, int enemyIndex, out Wild3PartyMember actor, out Wild3Enemy target, int fpCost = 0)
     {
         target = null!;
@@ -1018,12 +1024,8 @@ public sealed class Wild3Battle
     /// <summary>Casts Heal Arcana (15 FP) to restore HP to living party member <paramref name="targetMember"/>.</summary>
     public int PartyHealArcana(int memberIndex, int targetMember, int fpCost = 15)
     {
-        if (fpCost < 0 || Outcome != Wild3BattleOutcome.Ongoing) return 0;
-        if (memberIndex < 0 || memberIndex >= World.Party.Count) return 0;
-        if (targetMember < 0 || targetMember >= World.Party.Count) return 0;
-        Wild3PartyMember actor = World.Party[memberIndex];
-        Wild3PartyMember target = World.Party[targetMember];
-        if (actor.Hp <= 0 || target.Hp <= 0 || target.Hp >= target.MaxHp || actor.Fp < fpCost || target.Status.HasFlag(Wild3Status.Disease)) return 0;
+        if (!TryResolvePartyPair(memberIndex, targetMember, out Wild3PartyMember actor, out Wild3PartyMember target, fpCost)) return 0;
+        if (target.Hp >= target.MaxHp || target.Status.HasFlag(Wild3Status.Disease)) return 0;
         actor.Fp -= fpCost;
         _usedForce = true;
         int heal = 80 + actor.Level * 20 + Wild3World.TotalMediumBonus(actor).Mag * 8;
@@ -1059,11 +1061,7 @@ public sealed class Wild3Battle
     /// <summary>Casts Quick Arcana (20 FP), boosting <paramref name="targetMember"/>'s RFX by 1.5x in <see cref="GetTurnOrder"/>.</summary>
     public bool PartyQuickArcana(int memberIndex, int targetMember, int fpCost = 20)
     {
-        if (fpCost < 0 || Outcome != Wild3BattleOutcome.Ongoing) return false;
-        if (memberIndex < 0 || memberIndex >= World.Party.Count) return false;
-        if (targetMember < 0 || targetMember >= World.Party.Count) return false;
-        Wild3PartyMember actor = World.Party[memberIndex];
-        if (actor.Hp <= 0 || World.Party[targetMember].Hp <= 0 || _hasted.Contains(targetMember) || actor.Fp < fpCost) return false;
+        if (_hasted.Contains(targetMember) || !TryResolvePartyPair(memberIndex, targetMember, out Wild3PartyMember actor, out _, fpCost)) return false;
         actor.Fp -= fpCost;
         _usedForce = true;
         _hasted.Add(targetMember);
@@ -1186,9 +1184,7 @@ public sealed class Wild3Battle
 
     public bool PartyShieldArcana(int memberIndex, int fpCost = 20)
     {
-        if (fpCost < 0 || Outcome != Wild3BattleOutcome.Ongoing || memberIndex < 0 || memberIndex >= World.Party.Count) return false;
-        Wild3PartyMember a = World.Party[memberIndex];
-        if (PartyShielded || a.Hp <= 0 || a.Fp < fpCost) return false;
+        if (PartyShielded || !TryResolvePartyMember(memberIndex, out Wild3PartyMember a, fpCost)) return false;
         a.Fp -= fpCost; _usedForce = true; PartyShielded = true; Turn++; return true;
     }
 
@@ -1207,27 +1203,21 @@ public sealed class Wild3Battle
     /// <summary>Casts Reflect Arcana (25 FP) on <paramref name="targetMember"/>, bouncing the next enemy magic attack back.</summary>
     public bool PartyReflectArcana(int memberIndex, int targetMember, int fpCost = 25)
     {
-        if (fpCost < 0 || Outcome != Wild3BattleOutcome.Ongoing || memberIndex < 0 || targetMember < 0 || memberIndex >= World.Party.Count || targetMember >= World.Party.Count) return false;
-        Wild3PartyMember a = World.Party[memberIndex];
-        if (a.Hp <= 0 || World.Party[targetMember].Hp <= 0 || _reflecting.Contains(targetMember) || a.Fp < fpCost) return false;
+        if (_reflecting.Contains(targetMember) || !TryResolvePartyPair(memberIndex, targetMember, out Wild3PartyMember a, out _, fpCost)) return false;
         a.Fp -= fpCost; _usedForce = true; _reflecting.Add(targetMember); Turn++; return true;
     }
 
     /// <summary>Casts Inspire Arcana (20 FP) on <paramref name="targetMember"/>, boosting ARM attack damage by +50%.</summary>
     public bool PartyInspireArcana(int memberIndex, int targetMember, int fpCost = 20)
     {
-        if (fpCost < 0 || Outcome != Wild3BattleOutcome.Ongoing || memberIndex < 0 || targetMember < 0 || memberIndex >= World.Party.Count || targetMember >= World.Party.Count) return false;
-        Wild3PartyMember a = World.Party[memberIndex];
-        if (a.Hp <= 0 || World.Party[targetMember].Hp <= 0 || _inspired.Contains(targetMember) || a.Fp < fpCost) return false;
+        if (_inspired.Contains(targetMember) || !TryResolvePartyPair(memberIndex, targetMember, out Wild3PartyMember a, out _, fpCost)) return false;
         a.Fp -= fpCost; _usedForce = true; _inspired.Add(targetMember); Turn++; return true;
     }
 
     /// <summary>Casts Decelerate Arcana (30 FP), halving the RFX of all living enemies.</summary>
     public bool PartyDecelerateArcana(int memberIndex, int fpCost = 30)
     {
-        if (fpCost < 0 || Outcome != Wild3BattleOutcome.Ongoing || memberIndex < 0 || memberIndex >= World.Party.Count) return false;
-        Wild3PartyMember a = World.Party[memberIndex];
-        if (a.Hp <= 0 || a.Fp < fpCost) return false;
+        if (!TryResolvePartyMember(memberIndex, out Wild3PartyMember a, fpCost)) return false;
         bool anyUnSlowed = false;
         foreach (Wild3Enemy e in _enemies) if (e.Alive && !e.SpeedHalved) { anyUnSlowed = true; break; }
         if (!anyUnSlowed) return false;
@@ -1244,18 +1234,15 @@ public sealed class Wild3Battle
 
     public bool PartyRemedyArcana(int memberIndex, int targetMember, int fpCost = 20)
     {
-        if (fpCost < 0 || Outcome != Wild3BattleOutcome.Ongoing || memberIndex < 0 || memberIndex >= World.Party.Count || targetMember < 0 || targetMember >= World.Party.Count) return false;
-        Wild3PartyMember a = World.Party[memberIndex];
-        if (a.Hp <= 0 || World.Party[targetMember].Hp <= 0 || World.Party[targetMember].Status == Wild3Status.None || a.Fp < fpCost) return false;
-        a.Fp -= fpCost; _usedForce = true; World.Party[targetMember].Status = Wild3Status.None; Turn++; return true;
+        if (!TryResolvePartyPair(memberIndex, targetMember, out Wild3PartyMember a, out Wild3PartyMember t, fpCost) || t.Status == Wild3Status.None) return false;
+        a.Fp -= fpCost; _usedForce = true; t.Status = Wild3Status.None; Turn++; return true;
     }
 
     public bool PartyReviveArcana(int memberIndex, int targetMember, int fpCost = 30)
     {
-        if (fpCost < 0 || Outcome != Wild3BattleOutcome.Ongoing || memberIndex < 0 || memberIndex >= World.Party.Count || targetMember < 0 || targetMember >= World.Party.Count) return false;
-        Wild3PartyMember a = World.Party[memberIndex];
+        if (!TryResolvePartyMember(memberIndex, out Wild3PartyMember a, fpCost) || targetMember < 0 || targetMember >= World.Party.Count) return false;
         Wild3PartyMember t = World.Party[targetMember];
-        if (a.Hp <= 0 || t.Hp > 0 || a.Fp < fpCost) return false;
+        if (t.Hp > 0) return false;
         a.Fp -= fpCost; _usedForce = true; t.Hp = Math.Max(1, t.MaxHp / 2); t.Status = Wild3Status.None; Turn++; return true;
     }
 
@@ -1295,17 +1282,13 @@ public sealed class Wild3Battle
     // ---- Advanced Force, ARM Shot & Support Actions ----
     public bool PartyHyper(int memberIndex, int fpCost = 50)
     {
-        if (fpCost < 0 || Outcome != Wild3BattleOutcome.Ongoing || memberIndex < 0 || memberIndex >= World.Party.Count) return false;
-        Wild3PartyMember a = World.Party[memberIndex];
-        if (a.Hp <= 0 || _hyper.Contains(memberIndex) || a.Fp < fpCost) return false;
+        if (_hyper.Contains(memberIndex) || !TryResolvePartyMember(memberIndex, out Wild3PartyMember a, fpCost)) return false;
         a.Fp -= fpCost; _usedForce = true; _hyper.Add(memberIndex); Turn++; return true;
     }
 
     public int PartyDivide(int memberIndex, int fpCost = 25)
     {
-        if (Outcome != Wild3BattleOutcome.Ongoing || memberIndex < 0 || memberIndex >= World.Party.Count) return 0;
-        Wild3PartyMember a = World.Party[memberIndex];
-        if (fpCost < 0 || a.Hp <= 0 || a.Fp < fpCost) return 0;
+        if (!TryResolvePartyMember(memberIndex, out Wild3PartyMember a, fpCost)) return 0;
         int alive = 0; foreach (Wild3Enemy e in Enemies) if (e.Alive) alive++;
         if (alive == 0) return 0;
         a.Fp -= fpCost; _usedForce = true;
@@ -1360,18 +1343,13 @@ public sealed class Wild3Battle
 
     public bool PartyTransferFp(int fromMember, int toMember, int amount = 25)
     {
-        if (Outcome != Wild3BattleOutcome.Ongoing || amount <= 0 || fromMember == toMember || fromMember < 0 || toMember < 0 || fromMember >= World.Party.Count || toMember >= World.Party.Count) return false;
-        Wild3PartyMember src = World.Party[fromMember], dst = World.Party[toMember];
-        if (src.Hp <= 0 || dst.Hp <= 0 || src.Fp < amount || dst.Fp >= 100) return false;
+        if (amount <= 0 || fromMember == toMember || !TryResolvePartyPair(fromMember, toMember, out Wild3PartyMember src, out Wild3PartyMember dst, amount) || dst.Fp >= 100) return false;
         src.Fp -= amount; GainForcePoints(dst, amount); Turn++; return true;
     }
 
     public bool PartyEscapeWithTeleportOrb()
     {
-        if (Outcome != Wild3BattleOutcome.Ongoing || IsBossBattle) return false;
-        int qty = World.GetItemCount(Wild3ItemIds.TeleportOrb);
-        if (qty <= 0) return false;
-        World.SetItemCount(Wild3ItemIds.TeleportOrb, qty - 1);
+        if (Outcome != Wild3BattleOutcome.Ongoing || IsBossBattle || !World.TryConsumeItem(Wild3ItemIds.TeleportOrb)) return false;
         Outcome = Wild3BattleOutcome.Escaped;
         World.TotalEscapes++;
         ClearBattleOnlyStatuses();
@@ -1476,9 +1454,8 @@ public sealed class Wild3Battle
     /// <summary>Assigns <paramref name="protectorIndex"/> to intercept physical attacks aimed at <paramref name="allyIndex"/>.</summary>
     public bool PartyCover(int protectorIndex, int allyIndex)
     {
-        if (Outcome != Wild3BattleOutcome.Ongoing || protectorIndex == allyIndex) return false;
-        if (protectorIndex < 0 || allyIndex < 0 || protectorIndex >= World.Party.Count || allyIndex >= World.Party.Count || allyIndex >= _coveredBy.Length) return false;
-        if (World.Party[protectorIndex].Hp <= 0 || World.Party[allyIndex].Hp <= 0 || _coveredBy[allyIndex] == protectorIndex) return false;
+        if (protectorIndex == allyIndex || allyIndex < 0 || allyIndex >= _coveredBy.Length || _coveredBy[allyIndex] == protectorIndex) return false;
+        if (!TryResolvePartyPair(protectorIndex, allyIndex, out _, out _)) return false;
         _coveredBy[allyIndex] = protectorIndex;
         Turn++; return true;
     }
