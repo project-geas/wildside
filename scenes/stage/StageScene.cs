@@ -3328,6 +3328,51 @@ public partial class StageScene : Node3D
     public MoviePlayer? PlayEndingMovie() =>
         StartFullscreenMovie(_content.EndingMovie, "EndingMovieBackdrop", "Ending Movie", isEnding: true);
 
+    /// <summary>Currently active Filgaia Millennium Puzzle chamber, if any.</summary>
+    public Wild3MillenniumPuzzle? ActivePuzzle { get; private set; }
+
+    /// <summary>Opens Filgaia Millennium Puzzle <paramref name="puzzleIndex"/> (0..19).</summary>
+    public Wild3MillenniumPuzzle StartMillenniumPuzzle(int puzzleIndex)
+    {
+        ActivePuzzle = new Wild3MillenniumPuzzle(puzzleIndex);
+        return ActivePuzzle;
+    }
+
+    /// <summary>ARM Meister workshop: upgrades <paramref name="stat"/> on the active party leader's ARM.</summary>
+    public int UpgradeActiveDrifterArm(Wild3ArmStat stat)
+    {
+        int spent = _content.World.UpgradeArmStat(_content.World.ActiveLeaderIndex, stat);
+        if (spent > 0) { PlaySfxClip(_content.LoadSfxClip(7)); RefreshCampMenu(); }
+        return spent;
+    }
+
+    /// <summary>ARM Meister workshop: refunds all ARM stat upgrades on the active party leader.</summary>
+    public int RefundActiveDrifterArm()
+    {
+        int refunded = _content.World.RefundArmUpgrades(_content.World.ActiveLeaderIndex);
+        if (refunded > 0) { PlaySfxClip(_content.LoadSfxClip(4)); RefreshCampMenu(); }
+        return refunded;
+    }
+
+    /// <summary>
+    /// Starts an Abyss floor battle (floors 1..100, culminating in Floor 100 superboss Ragu O Ragla #397),
+    /// recording <see cref="Wild3World.ClearAbyssFloor"/> on victory.
+    /// </summary>
+    public Scenes.Battle.BattleScene StartAbyssFloorBattle(int floor)
+    {
+        int clamped = Math.Clamp(floor, 1, 100);
+        int[] formation = clamped == 100
+            ? [397]
+            : [Math.Clamp(80 + clamped * 2, 1, Wild3Catalog.MonsterCount - 1), Math.Clamp(81 + clamped * 2, 1, Wild3Catalog.MonsterCount - 1)];
+        Scenes.Battle.BattleScene battle = StartBattleOverlay(formation);
+        battle.BattleFinished += outcome =>
+        {
+            if (outcome == Wild3BattleOutcome.Victory)
+                _content.World.ClearAbyssFloor(clamped);
+        };
+        return battle;
+    }
+
     public Scenes.Battle.BattleScene StartStoryBossBattle() =>
         StartBattleOverlay(Wild3World.StoryBossFormation(_content.World.StoryBeat));
 
