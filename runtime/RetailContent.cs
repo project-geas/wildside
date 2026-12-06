@@ -391,11 +391,21 @@ public partial class RetailContent : Node
         return CreateRgbaTexture(width, rgba.Length / (width * 4), rgba);
     }
 
-    /// <summary>Loads one Drifter/speaker portrait tile from <c>SYS/SYS.BIN</c> (block 7 with block 2 fallback).</summary>
+    /// <summary>Decodes the 256×256 retail 8bpp character texture sheet for Drifter <paramref name="drifterIndex"/> (0..3) from <c>SYS/SYS.BIN</c>.</summary>
+    public ImageTexture? LoadDrifterTexture(int drifterIndex)
+    {
+        if (SysArchive is not { } sys) return null;
+        byte[] rgba = sys.DecodeDrifterTextureRgba(drifterIndex);
+        return rgba.Length >= 256 * 256 * 4 ? CreateRgbaTexture(256, 256, rgba) : null;
+    }
+
+    /// <summary>Loads one crisp 64×64 Drifter anime face portrait from <c>SYS/SYS.BIN</c> blocks 7–10 (palettes 6–9, CSM1-unswizzled).</summary>
     public AtlasTexture? LoadPortraitTile(int slot)
     {
         int s = Math.Max(0, slot);
-        if ((LoadSysUiSheet(7, 256, s % 4) ?? LoadSysUiSheet(2, 512, 0)) is not { } sheet) return null;
+        if (LoadDrifterTexture(s % 4) is { } drifterSheet)
+            return new AtlasTexture { Atlas = drifterSheet, Region = new Rect2(0, 0, 64, 64) };
+        if (LoadSysUiSheet(2, 512, 0) is not { } sheet) return null;
         int cell = Math.Min(64, Math.Min(sheet.GetWidth() / 4, sheet.GetHeight() / 4));
         return new AtlasTexture { Atlas = sheet, Region = new Rect2((s % 4) * cell, ((s / 4) % 4) * cell, cell, cell) };
     }
