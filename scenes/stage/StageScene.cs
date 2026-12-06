@@ -3068,6 +3068,34 @@ public partial class StageScene : Node3D
         if (_campPanel is { Visible: true })
         {
             if (@event.IsActionPressed("ps_left")) { CycleCampPage(-1); GetViewport().SetInputAsHandled(); return; }
+            if (_campPage == 1 && @event is InputEventKey { Pressed: true } armKey)
+            {
+                if (armKey.Keycode == Key.Key1) { UpgradeActiveDrifterArm(Wild3ArmStat.Shot); GetViewport().SetInputAsHandled(); return; }
+                if (armKey.Keycode == Key.Key2) { UpgradeActiveDrifterArm(Wild3ArmStat.Hit); GetViewport().SetInputAsHandled(); return; }
+                if (armKey.Keycode == Key.Key3) { UpgradeActiveDrifterArm(Wild3ArmStat.Bullets); GetViewport().SetInputAsHandled(); return; }
+                if (armKey.Keycode == Key.Key4) { UpgradeActiveDrifterArm(Wild3ArmStat.Weight); GetViewport().SetInputAsHandled(); return; }
+                if (armKey.Keycode == Key.R) { RefundActiveDrifterArm(); GetViewport().SetInputAsHandled(); return; }
+            }
+            if (_campPage == 2 && @event is InputEventKey { Pressed: true } questKey)
+            {
+                if (questKey.Keycode == Key.A)
+                {
+                    ToggleCampMenu();
+                    StartAbyssFloorBattle(Math.Min(100, _content.World.AbyssFloorsCleared + 1));
+                    GetViewport().SetInputAsHandled();
+                    return;
+                }
+                if (questKey.Keycode == Key.P)
+                {
+                    ToggleCampMenu();
+                    int nextPuzzle = 0;
+                    for (int p = 0; p < Wild3MillenniumPuzzle.PuzzleCount; p++)
+                        if ((_content.World.SolvedPuzzles & (1 << p)) == 0) { nextPuzzle = p; break; }
+                    OpenMillenniumPuzzleOverlay(nextPuzzle);
+                    GetViewport().SetInputAsHandled();
+                    return;
+                }
+            }
             if (@event.IsActionPressed("ps_right")) { CycleCampPage(1); GetViewport().SetInputAsHandled(); return; }
             if (@event.IsActionPressed("ps_circle"))
             {
