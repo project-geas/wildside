@@ -9,6 +9,7 @@
   <ItemGroup>
     <Compile Remove="addons/wol_engine/.godot/**/*.cs" />
     <Compile Remove="addons/wol_engine/.dependencies/**/*.cs" />
+    <Compile Remove="addons/wol_engine/editor/**/*.cs" />
     <Compile Remove="addons/wol_engine/scripts/**/*.cs" />
     <Compile Remove="addons/wol_engine/tests/**/*.cs" />
     <Compile Remove="addons/wol_engine/obj/**/*.cs" />
@@ -17,11 +18,16 @@
     <Compile Remove="addons/wol_engine/core/**/*.cs" />
     <!-- The script libraries are their own assemblies; the game references them. -->
     <Compile Remove="gameplay/**/*.cs" />
-    <ProjectReference Include="addons/wol_engine/core/WolEngine.Core.csproj" />
+    <ProjectReference Include="addons/wol_engine/core/WolEngine.Core.csproj" Condition="Exists('addons/wol_engine/core/WolEngine.Core.csproj')" />
     <!-- The console's own surface is a separate assembly; this game is for that console. -->
-    <ProjectReference Include="addons/wol_engine/core/PS2/WolEngine.PS2.csproj" />
+    <ProjectReference Include="addons/wol_engine/core/PS2/WolEngine.PS2.csproj" Condition="Exists('addons/wol_engine/core/PS2/WolEngine.PS2.csproj')" />
     <ProjectReference Include="gameplay/WildArms.Scripts/WildArms.Scripts.csproj" />
     <ProjectReference Include="gameplay/Wild3.Gameplay/Wild3.Gameplay.csproj" />
   </ItemGroup>
-  <Import Project="addons/wol_engine/GodotApi.props" />
+  <ItemGroup Condition="'$(PublishAot)' == 'true'">
+    <TrimmerRootAssembly Include="WolEngine" />
+  </ItemGroup>
+  <Import Project="addons/wol_engine/WolEngine.props" Condition="Exists('addons/wol_engine/WolEngine.props')" />
+  <Import Project="addons/wol_engine/portable/WolEngine.PS2.props" Condition="Exists('addons/wol_engine/portable/WolEngine.PS2.props')" />
+  <Import Project="addons/wol_engine/GodotApi.props" Condition="Exists('addons/wol_engine/GodotApi.props')" />
 </Project>

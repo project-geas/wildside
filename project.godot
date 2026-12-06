@@ -7,10 +7,12 @@ config_version=5
 config/name="Wild Arms 3"
 config/description="Wild Arms 3 on the shared wol-engine. Requires the player's own US disc."
 run/main_scene="res://scenes/startup/startup.tscn"
+config/icon="res://addons/wol_engine/runtime/branding/wol_icon.png"
 config/features=PackedStringArray("4.7", "C#", "Forward Plus")
 
 [autoload]
 
+EngineBootstrap="*res://runtime/EngineBootstrap.cs"
 DisplaySettings="*res://addons/wol_engine/runtime/display/DisplaySettings.cs"
 SceneManager="*res://addons/wol_engine/runtime/SceneManager.cs"
 InputBindings="*res://addons/wol_engine/runtime/controls/InputBindings.cs"
@@ -133,6 +135,8 @@ common/physics_ticks_per_second=60
 common/max_physics_steps_per_frame=8
 
 [rendering]
+
+textures/vram_compression/import_etc2_astc=true
 
 renderer/rendering_method="forward_plus"
 environment/defaults/default_clear_color=Color(0, 0, 0, 1)

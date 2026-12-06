@@ -31,3 +31,6 @@ AGENTS.md
 
 # Local export / release staging output
 /dist/
+
+# Downloaded wol-engine-release binary SDK
+/addons/wol_engine/
