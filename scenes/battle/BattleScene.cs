@@ -1827,7 +1827,8 @@ public partial class BattleScene : Control
             int empty = Math.Max(0, active.MaxBullets - loaded);
             string chambers = new string('*', loaded) + new string('-', empty);
             string rowTag = (active.BackRow ? " [BACK]" : "") + battle.FormatMemberBuffTags(_activeMember);
-            _activeHeaderLabel.Text = $"{active.Name}{rowTag} - {active.ArmName} [{chambers}] [{med}]{med1}{med2}";
+            string queueTag = RoundQueueMode ? $" [QUEUE {_queuedCommands.Count}]" : "";
+            _activeHeaderLabel.Text = $"{active.Name}{rowTag}{queueTag} - {active.ArmName} [{chambers}] [{med}]{med1}{med2}";
             _hpBar.MaxValue = Math.Max(1, active.MaxHp);
             _hpBar.Value = active.Hp;
             float hpPct = (float)active.Hp / Math.Max(1, active.MaxHp);

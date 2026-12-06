@@ -2698,7 +2698,7 @@ public partial class StageScene : Node3D
                 lines.Add($"         Mediums: [{m0}] [{m1}]{m2}  Gear:{gName}  PS:[{m.FormatLearnedPersonalSkills()}]");
             }
             lines.Add("------------------------------------------------------------------------");
-            lines.Add("[U/D] Drifter  [O] Upgrade  [R2] Refund  [R1/Sq/Sel] Med1/2/3  [L2] Gear  [L1] PS");
+            lines.Add("[U/D] Drifter  [O] Upgrade  [1-4] SHT/HIT/BLT/WGT  [R/R2] Refund  [R1/Sq/Sel] Med  [L2] Gear  [L1] PS");
         }
         else if (_campPage == 2) // SECRET GARDEN & SIDE-QUESTS
         {
@@ -2745,7 +2745,7 @@ public partial class StageScene : Node3D
                 lines.Add("Bestiary: Defeat monsters in battle to record entries (0/440).");
             }
             lines.Add("------------------------------------------------------------------------");
-            lines.Add("[O] Garden  [L1] Tend  [R1] Bestiary  [L2] Bounty  [R2] Seal  [Sq] Ride  [U/D] Tune/Bag  [Sel] Weapon");
+            lines.Add("[O] Garden  [L1] Tend  [R1] Bestiary  [L2] Bounty  [R2] Seal  [Sq] Ride  [A] Abyss  [P] Puzzle");
         }
         else // SYSTEM & MEMORY CARD SAVES
         {
