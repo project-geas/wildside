@@ -958,10 +958,40 @@ public sealed class Wild3Battle
                 _log.Add($"{actor.Name} unleashes a charged assault on the party!");
                 return actor.Magic >= actor.Attack ? EnemyMagicAll(enemyIndex) : EnemyAttackAll(enemyIndex);
             }
+            if (Turn > 0 && Turn % 5 == 0 && actor.Hp * 2 < actor.MaxHp)
+            {
+                Wild3Element nextWeak = (Wild3Element)((((int)actor.WeakElement) % 6) + 1);
+                if (EnemyShiftWeakness(enemyIndex, nextWeak))
+                    return 0;
+            }
+            if (Turn > 0 && Turn % 4 == 0 && actor.Hp * 4 < actor.MaxHp)
+            {
+                int healed = EnemyRegenerate(enemyIndex, 8);
+                if (healed > 0)
+                {
+                    _log.Add($"{actor.Name} regenerated +{healed} HP!");
+                    return 0;
+                }
+            }
             if (Turn > 0 && Turn % 3 == 0)
             {
                 EnemyCharge(enemyIndex);
                 _log.Add($"{actor.Name} gathers dark energy! (Guard or Dispel!)");
+                return 0;
+            }
+        }
+        if (actor.Magic > actor.Attack && memberIndex >= 0 && memberIndex < World.Party.Count
+            && World.Party[memberIndex].Status == Wild3Status.None && _random.Next(100) < 15)
+        {
+            Wild3Status ailment = (Turn % 3) switch
+            {
+                0 => Wild3Status.Poison,
+                1 => Wild3Status.Paralysis,
+                _ => Wild3Status.Confusion,
+            };
+            if (EnemyInflictStatus(enemyIndex, memberIndex, ailment))
+            {
+                _log.Add($"{actor.Name} inflicted {ailment} on {World.Party[memberIndex].Name}!");
                 return 0;
             }
         }

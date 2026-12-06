@@ -240,6 +240,12 @@ public partial class StageSceneContracts : Node
 
             if (scene.PingFilgaiaSearch() != "Boot Hill" || !GetNode<Runtime.RetailContent>("/root/RetailContent").World.IsLocationDiscovered(0))
                 throw new InvalidOperationException("StageScene.PingFilgaiaSearch did not discover Boot Hill.");
+            scene.OpenMillenniumPuzzleOverlay(1);
+            if (!scene.PuzzleOverlayOpen || scene.ActivePuzzle is not { PuzzleIndex: 1 })
+                throw new InvalidOperationException("OpenMillenniumPuzzleOverlay failed.");
+            scene.CloseMillenniumPuzzleOverlay();
+            if (scene.PuzzleOverlayOpen)
+                throw new InvalidOperationException("CloseMillenniumPuzzleOverlay failed.");
             scene.ToggleCampMenu();
             if (!scene.CampMenuOpen) throw new InvalidOperationException("StageScene Camp Menu did not open.");
             foreach (string arg in OS.GetCmdlineUserArgs())
@@ -1255,6 +1261,12 @@ public partial class StageSceneContracts : Node
                 int refunded = pWorld.RefundArmUpgrades(0);
                 if (spent <= 0 || refunded != spent / 2)
                     throw new InvalidOperationException($"ARM Meister upgrade/refund mismatch: spent={spent}, refunded={refunded}.");
+                // Phase 281: BattleScene interactive party command queue + undo.
+                content.World.RestAtInn();
+                battleScene.StartEncounter(98);
+                battleScene.QueueActiveMemberCommand(Wild3BattleCommandKind.Attack);
+                if (battleScene.QueuedCommandCount != 1 || !battleScene.UndoQueuedCommand() || battleScene.QueuedCommandCount != 0)
+                    throw new InvalidOperationException("BattleScene QueueActiveMemberCommand/UndoQueuedCommand failed.");
             }
 
             // Whole-archive 256-model STG/STGOUT.BIN sweep: verify LoadFieldModelMesh decodes retail 3D field models cleanly.
