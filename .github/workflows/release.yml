@@ -114,6 +114,7 @@ jobs:
     name: Build Windows (x86_64)
     needs: verify
     runs-on: windows-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-dotnet@v4
@@ -139,14 +140,14 @@ jobs:
           $tplDir = "$env:APPDATA\Godot\export_templates\$env:GODOT_TEMPLATE_DIR"
           New-Item -ItemType Directory -Force -Path $tplDir | Out-Null
           Invoke-WebRequest -Uri "https://downloads.godotengine.org/?version=$env:GODOT_VERSION&flavor=stable&slug=mono_export_templates.tpz&platform=templates" -OutFile "$env:TEMP\templates.zip"
-          Expand-Archive -Path "$env:TEMP\templates.zip" -DestinationPath "$env:TEMP\templates_raw" -Force
+          New-Item -ItemType Directory -Force -Path "$env:TEMP\templates_raw" | Out-Null
+          tar -xf "$env:TEMP\templates.zip" -C "$env:TEMP\templates_raw"
           Move-Item -Path "$env:TEMP\templates_raw\templates\*" -Destination $tplDir -Force
 
       - name: Export Windows x86_64 release
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force -Path dist\windows-x64, release-assets | Out-Null
-          & "$env:GODOT_BIN" --headless --editor --import --path . --quit
           & "$env:GODOT_BIN" --headless --path . --export-release "Windows Desktop" "$PWD\dist\windows-x64\wildside.exe"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           if (-not (Test-Path "dist\windows-x64\wildside.exe")) { throw "Windows export did not produce dist\windows-x64\wildside.exe" }
