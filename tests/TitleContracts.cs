@@ -196,7 +196,7 @@ public partial class TitleContracts : Node
             screen.OpenPrologueSelect();
             if (!screen.PrologueSelectOpen)
                 throw new InvalidOperationException("TitleSequence.OpenPrologueSelect did not open Prologue Select.");
-            screen.SelectPrologueIndex(1); // Jet Enduro -> d01.bin
+            screen.SelectPrologueIndex(1); // Jet Enduro -> d04.bin (D04 Doomed to Obscurity)
             await Frames(2);
             foreach (string arg in OS.GetCmdlineUserArgs())
             {
@@ -208,7 +208,7 @@ public partial class TitleContracts : Node
                 }
             }
             string chosenStage = screen.ConfirmPrologueSelection(changeScene: false);
-            if (chosenStage != "d01.bin" || content.World.Party.Count != 1 || content.World.Party[0].Name != "Jet" || content.World.StageModule < 0)
+            if (chosenStage != "d04.bin" || content.World.Party.Count != 1 || content.World.Party[0].Name != "Jet" || content.World.StageModule < 0)
                 throw new InvalidOperationException($"Prologue selection failed: stage={chosenStage}, party={content.World.Party.Count}, mod={content.World.StageModule}.");
             if (content.Catalog is { } catRestore) content.World.ConvergeFullParty(catRestore);
             content.World.StageModule = -1;
