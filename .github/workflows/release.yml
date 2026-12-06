@@ -181,9 +181,10 @@ jobs:
 
       - name: Export macOS Universal release
         run: |
+          xattr -cr addons/wol_engine/editor/Godot.app || true
           mkdir -p dist/macos-universal release-assets
           "$GODOT_BIN" --headless --editor --import --path . --quit || true
-          "$GODOT_BIN" --headless --path . --export-release "macOS" "release-assets/wildside-macos-universal.zip"
+          "$GODOT_BIN" --headless --verbose --path . --export-release "macOS" "$PWD/release-assets/wildside-macos-universal.zip"
           (cd release-assets && shasum -a 256 wildside-macos-universal.zip > wildside-macos-universal.zip.sha256)
 
       - uses: actions/upload-artifact@v4
@@ -219,24 +220,21 @@ jobs:
           unzip -q /tmp/templates.tpz -d /tmp/templates_raw
           mv /tmp/templates_raw/templates/* "$HOME/.local/share/godot/export_templates/${GODOT_TEMPLATE_DIR}/"
 
+      - name: Install .NET Android workload
+        run: dotnet workload install android
+
       - name: Configure Android debug keystore & export APK
         run: |
           mkdir -p "$HOME/.android" dist/android-arm64 release-assets "$HOME/.config/godot"
           if [ ! -f "$HOME/.android/debug.keystore" ]; then
-            keytool -genkeypair -v -keystore "$HOME/.android/debug.keystore"               -storepass android -alias androiddebugkey -keypass android               -keyalg RSA -keysize 2048 -validity 10000               -dname "CN=Android Debug,O=Android,C=US"
+            keytool -genkeypair -v -keystore "$HOME/.android/debug.keystore" \
+              -storepass android -alias androiddebugkey -keypass android \
+              -keyalg RSA -keysize 2048 -validity 10000 \
+              -dname "CN=Android Debug,O=Android,C=US"
           fi
-          cat > "$HOME/.config/godot/editor_settings-4.7.tres" <<EOF
-          [gd_resource type="EditorSettings" format=3]
-
-          [resource]
-          export/android/android_sdk_path = "${ANDROID_HOME}"
-          export/android/java_sdk_path = "${JAVA_HOME}"
-          export/android/debug_keystore = "$HOME/.android/debug.keystore"
-          export/android/debug_keystore_user = "androiddebugkey"
-          export/android/debug_keystore_pass = "android"
-          EOF
+          python3 -c "import os; open(os.path.expanduser('~/.config/godot/editor_settings-4.7.tres'), 'w').write(f'[gd_resource type=\"EditorSettings\" format=3]\n\n[resource]\nexport/android/android_sdk_path = \"{os.environ[\"ANDROID_HOME\"]}\"\nexport/android/java_sdk_path = \"{os.environ[\"JAVA_HOME\"]}\"\nexport/android/debug_keystore = \"{os.path.expanduser(\"~/.android/debug.keystore\")}\"\nexport/android/debug_keystore_user = \"androiddebugkey\"\nexport/android/debug_keystore_pass = \"android\"\n')"
           "$GODOT_BIN" --headless --editor --import --path . --quit || true
-          "$GODOT_BIN" --headless --path . --export-debug "Android" release-assets/wildside-android-arm64.apk
+          "$GODOT_BIN" --headless --verbose --path . --export-debug "Android" "$PWD/release-assets/wildside-android-arm64.apk"
           (cd release-assets && sha256sum wildside-android-arm64.apk > wildside-android-arm64.apk.sha256)
 
       - uses: actions/upload-artifact@v4
@@ -268,11 +266,15 @@ jobs:
           unzip -q /tmp/templates.tpz -d /tmp/templates_raw
           mv /tmp/templates_raw/templates/* "$HOME/Library/Application Support/Godot/export_templates/${GODOT_TEMPLATE_DIR}/"
 
+      - name: Install .NET iOS workload
+        run: dotnet workload install ios
+
       - name: Export iOS Xcode project & build unsigned IPA
         run: |
+          xattr -cr addons/wol_engine/editor/Godot.app || true
           mkdir -p dist/ios-arm64 release-assets
           "$GODOT_BIN" --headless --editor --import --path . --quit || true
-          "$GODOT_BIN" --headless --path . --export-release "iOS" dist/ios-arm64/Wildside.xcodeproj
+          "$GODOT_BIN" --headless --verbose --path . --export-release "iOS" "$PWD/dist/ios-arm64/Wildside.xcodeproj"
           (cd dist/ios-arm64 && zip -rq ../../release-assets/wildside-ios-xcode.zip .)
           xcodebuild -project dist/ios-arm64/Wildside.xcodeproj -scheme Wildside -configuration Release -sdk iphoneos CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CONFIGURATION_BUILD_DIR="$PWD/dist/ios-build" build || true
           if [ -d dist/ios-build/Wildside.app ]; then
