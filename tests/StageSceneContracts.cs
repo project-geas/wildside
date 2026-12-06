@@ -1431,6 +1431,36 @@ public partial class StageSceneContracts : Node
             if (cycled is null || battleScene.SelectedArcanaIndex != 1)
                 throw new InvalidOperationException($"BattleScene CycleSelectedArcana failed: idx={battleScene.SelectedArcanaIndex}.");
 
+            // Phase 294: BattleScene RoundQueueMode accurate 10-command mapping (no off-by-one).
+            battleScene.StartEncounter(8);
+            battleScene.RoundQueueMode = true;
+            battleScene.SelectCommand(1); // Gatling
+            battleScene.ConfirmCommand();
+            if (battleScene.QueuedCommands.Count != 1 || battleScene.QueuedCommands[0].Kind != Wild3BattleCommandKind.Gatling)
+                throw new InvalidOperationException($"RoundQueueMode command 1 expected Gatling, got {(battleScene.QueuedCommands.Count > 0 ? battleScene.QueuedCommands[0].Kind.ToString() : "none")}.");
+            battleScene.UndoQueuedCommand();
+            battleScene.SelectCommand(2); // MediumArcana
+            battleScene.ConfirmCommand();
+            if (battleScene.QueuedCommands.Count != 1 || battleScene.QueuedCommands[0].Kind != Wild3BattleCommandKind.MediumArcana)
+                throw new InvalidOperationException("RoundQueueMode command 2 expected MediumArcana.");
+            battleScene.UndoQueuedCommand();
+            battleScene.SelectCommand(4); // Mystic
+            battleScene.ConfirmCommand();
+            if (battleScene.QueuedCommands.Count != 1 || battleScene.QueuedCommands[0].Kind != Wild3BattleCommandKind.Mystic)
+                throw new InvalidOperationException("RoundQueueMode command 4 expected Mystic.");
+            battleScene.UndoQueuedCommand();
+            battleScene.SelectCommand(5); // Steal
+            battleScene.ConfirmCommand();
+            if (battleScene.QueuedCommands.Count != 1 || battleScene.QueuedCommands[0].Kind != Wild3BattleCommandKind.Steal)
+                throw new InvalidOperationException("RoundQueueMode command 5 expected Steal.");
+            battleScene.UndoQueuedCommand();
+            battleScene.SelectCommand(9); // Item
+            battleScene.ConfirmCommand();
+            if (battleScene.QueuedCommands.Count != 1 || battleScene.QueuedCommands[0].Kind != Wild3BattleCommandKind.Item)
+                throw new InvalidOperationException("RoundQueueMode command 9 expected Item.");
+            battleScene.UndoQueuedCommand();
+            battleScene.RoundQueueMode = false;
+
             battleScene.QueueFree();
             await Frames(2);
 
