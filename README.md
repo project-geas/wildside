@@ -1,4 +1,4 @@
-# Project Wildside
+# Wild Arms 3
 
 Wild Arms 3 on the shared [wol-engine](../wol-engine). Only players with their own US disc (SCUS-97203) can play:
 the installer copies the disc's files off it, verifies every one of them against the retail digests and keeps them
@@ -165,7 +165,7 @@ Run output, caches and scratch live under `.work/`, which is ignored. Nothing go
      idempotent no-waste FP guards across 12 Heal/Support/Debuff Arcana & Force buffs + 28/28 negative-`fpCost` combat guards, unified `Misery` FP halving (`GainForcePoints`), full `EnemyAttackAll`/`EnemyMagicAll`/`EnemyFlee`/`EnemySelfDestruct` & 100% `Hyper`/`Inspire`/Sandcraft-Cannon parity across all ARM skills (`Attack`/`Gatling`/`LockOn`/`FinestArts`/`Replay`/`PierceShot`/`ScatterShot`/`Crossfire`/`Counter`), single-turn `PartyDoubleCommand` & enemy Countering, idempotent Enemy AI & FP-transfer guards, full-status-clean `ReviveFruit` revival, 10/10 retail status-cure items, authoritative `SelectBestMysticItem()` + Diseased-aware smart Battle & Camp healing (`HealBestPartyMemberOutOfBattle()`), Lucky/Gella Card activation, atomic `OpenLockedChest` Duplicator handling & hardened `Wild3Shop`, live Boss Escape (+ SFX/popup) / Finest Arts / AutoReload / Extension / Summon / Full Guard / Mystic (Revive & Remedies) / Steal / Reload / Item command panel tooltips & party-wide buff badges, Full Guard magic mitigation &
      `MISS!` evade feedback, Sea of Sand Sandcraft combat (`Cannon`/`Torpedo`/`Beam` & `Lv10` Cannon/Hull upgrades), Victory
      cheer poses, post-battle status cleanup across Victory/Escape, Defeat crimson dusk + full Turn-0 Gimel Coin retry, and 4-steed cel-shaded Horseback battles (`Lv10` Stamina RFX/EVA
-     scaling) — **implemented & verified**.
+     scaling), `STG/BTLKAR.BIN` 62-set retail battle camera rails (`Key.C`), `BTL/BTLDMED.BIN` & `BTL/BTLANM.BIN` 8bpp LZSS Guardian/VFX textures, `STG/STGANM.BIN` (188 pairs) & `STG/OUTANM.BIN` (32 pairs) `213/ANM` animation archives, full-party RFX-interleaved `ExecuteQueuedRound` / `RoundQueueMode` (`Tab` toggle, `Cross` undo, `Q` auto-round), tactical enraged boss weakness-shift/regeneration/status AI, interactive 20-chamber `Wild3MillenniumPuzzle` overlay (`Key.P`), ARM Meister stat customization (`1`–`4`/`R`), Abyss Floor 1–100 & Floor 100 Ragu O Ragla (`#397`), and cleaned retail `SCUS_972.03` item descriptions (`FormatItemDescription`) — **implemented & verified**.
 
 Each step is verified before the next one starts.
 
