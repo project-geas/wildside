@@ -1271,6 +1271,42 @@ public partial class StageContracts : Node
                     throw new InvalidOperationException("BTL/BTLSE.BIN bank 0 decoded no PCM audio.");
             }
 
+            // Phase 293: Retail Guardian Medium Arcana table (SCUS_972.03 0x002D5320) and spell resolution.
+            var arcCatalog = new Wild3Catalog(program);
+            if (arcCatalog.ArcanaNames.Count != Wild3Catalog.ArcanaNameCount
+                || arcCatalog.ArcanaNames[1] != "Shield"
+                || arcCatalog.ArcanaNames[6] != "Heal"
+                || arcCatalog.ArcanaNames[8] != "Cremate"
+                || arcCatalog.ArcanaNames[12] != "Vortex"
+                || arcCatalog.ArcanaNames[44] != "Dark Matter")
+                throw new InvalidOperationException($"Unexpected SCUS_972.03 ArcanaNames table: count={arcCatalog.ArcanaNames.Count}, [1]={arcCatalog.ArcanaNames[1]}, [8]={arcCatalog.ArcanaNames[8]}.");
+            for (int med = 0; med < Wild3Catalog.GuardianCount; med++)
+            {
+                IReadOnlyList<Wild3ArcanaSpell> mSpells = Wild3Catalog.ResolveMediumArcana(med);
+                if (mSpells.Count != 4)
+                    throw new InvalidOperationException($"Guardian Medium #{med} expected 4 Arcana spells, got {mSpells.Count}.");
+            }
+            var arcWorld = new Wild3World(256);
+            arcCatalog.EnsureDefaultParty(arcWorld);
+            arcWorld.Party[0].SetMediumSlot(0, 0); // Schturdark
+            arcWorld.Party[0].SetMediumSlot(1, 1); // Moor Gault
+            arcWorld.Party[0].SetMediumSlot(2, 4); // Justine
+            IReadOnlyList<Wild3ArcanaSpell> virSpells = Wild3Catalog.ResolveMemberArcana(arcWorld.Party[0]);
+            if (virSpells.Count != 11) // 4 + 4 + 4 minus shared Valiant = 11 unique spells
+                throw new InvalidOperationException($"Expected 11 unique Arcana spells across 3 Mediums, got {virSpells.Count}.");
+            var arcEnemy = new Wild3Enemy("Arcana Target", 400, 12, 8, 50, 30, weakElement: Wild3Element.Fire);
+            var arcBattle = new Wild3Battle(0, arcWorld, [arcEnemy]);
+            arcWorld.Party[0].Fp = 100;
+            Wild3ArcanaOutcome fireRes = arcBattle.ExecuteArcanaSpell(0, Wild3Catalog.ResolveMediumArcana(1)[0], 0);
+            if (!fireRes.Succeeded || fireRes.Magnitude <= 0 || arcBattle.LastElementalAffinity != Wild3Affinity.Weak)
+                throw new InvalidOperationException($"ExecuteArcanaSpell Cremate failed: {fireRes.Summary}");
+            Wild3ArcanaOutcome protRes = arcBattle.ExecuteArcanaSpell(0, Wild3Catalog.ResolveMediumArcana(4)[1], 0);
+            if (!protRes.Succeeded || !arcBattle.PartyProtected)
+                throw new InvalidOperationException($"ExecuteArcanaSpell Protect failed: {protRes.Summary}");
+            Wild3ArcanaOutcome fragRes = arcBattle.ExecuteArcanaSpell(0, Wild3Catalog.ResolveMediumArcana(1)[1], 0);
+            if (!fragRes.Succeeded || !arcEnemy.DefenseHalved)
+                throw new InvalidOperationException($"ExecuteArcanaSpell Fragile failed: {fragRes.Summary}");
+
             GD.Print($"STAGE_CONTRACTS_OK: {stages.Count} stage modules and the event data header read from the installed disc; "
                 + $"{scriptHeaders.Count} script headers and {programGroups.Count} programs; "
                 + $"{eventData.Images.Count} stage images; the first holds {worldScript.Instructions.Count} instructions and {eventImage.Records.Count} records, {withText} of them with the game's own text; "

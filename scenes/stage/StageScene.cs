@@ -2698,6 +2698,12 @@ public partial class StageScene : Node3D
                 lines.Add($"{lead}{m.Name,-8} {m.ArmName,-13} ATP {m.Attack,3} [{pips}] {armCostTag} Pwr:{m.ArmPowerRating} PS:{m.PsPoints}");
                 string gName = Wild3World.ResolveGear(m.EquippedGearId).Name;
                 lines.Add($"         Mediums: [{m0}] [{m1}]{m2}  Gear:{gName}  PS:[{m.FormatLearnedPersonalSkills()}]");
+                if (i == _content.World.ActiveLeaderIndex)
+                {
+                    IReadOnlyList<Wild3ArcanaSpell> arcana = Wild3Catalog.ResolveMemberArcana(m);
+                    string arcList = arcana.Count == 0 ? "None" : string.Join(", ", arcana.Take(6).Select(a => a.Name)) + (arcana.Count > 6 ? $" (+{arcana.Count - 6})" : "");
+                    lines.Add($"         Arcana ({arcana.Count}): {arcList}");
+                }
             }
             lines.Add("------------------------------------------------------------------------");
             lines.Add("[U/D] Drifter  [O] Upgrade  [1-4] SHT/HIT/BLT/WGT  [R/R2] Refund  [R1/Sq/Sel] Med  [L2] Gear  [L1] PS");

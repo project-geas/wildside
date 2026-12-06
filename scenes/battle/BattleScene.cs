@@ -103,6 +103,7 @@ public partial class BattleScene : Control
     private Label? _crossLeft;
     public bool CrossCommandWheelVisible => _crossWheelPanel?.Visible ?? false;
     private int _selectedCommand;
+    private int _selectedArcanaIndex;
     private int _selectedEnemy;
     private int _activeMember;
     private AudioStreamPlayer? _sfxPlayer;
@@ -111,6 +112,28 @@ public partial class BattleScene : Control
     public event Action<Wild3BattleOutcome>? BattleFinished;
     public Wild3Battle? Battle { get; private set; }
     public int SelectedCommand => _selectedCommand;
+    /// <summary>Index of the currently selected Guardian Medium Arcana spell for the active Drifter.</summary>
+    public int SelectedArcanaIndex => _selectedArcanaIndex;
+
+    /// <summary>Returns the Arcana spell list unlocked by the active Drifter's equipped Guardian Mediums.</summary>
+    public IReadOnlyList<Wild3ArcanaSpell> GetActiveMemberArcana()
+    {
+        if (_content is null || _activeMember < 0 || _activeMember >= _content.World.Party.Count) return [];
+        return Wild3Catalog.ResolveMemberArcana(_content.World.Party[_activeMember]);
+    }
+
+    /// <summary>Cycles the active Drifter's selected Guardian Medium Arcana spell by <paramref name="delta"/>.</summary>
+    public Wild3ArcanaSpell? CycleSelectedArcana(int delta = 1)
+    {
+        IReadOnlyList<Wild3ArcanaSpell> spells = GetActiveMemberArcana();
+        if (spells.Count == 0) return null;
+        _selectedArcanaIndex = ((_selectedArcanaIndex + delta) % spells.Count + spells.Count) % spells.Count;
+        Wild3ArcanaSpell spell = spells[_selectedArcanaIndex];
+        if (_logLabel is not null)
+            _logLabel.Text = $"Arcana [{_selectedArcanaIndex + 1}/{spells.Count}]: {spell.Name} ({spell.FpCost} FP, {spell.Element})";
+        RefreshView();
+        return spell;
+    }
     public int SelectedEnemy => _selectedEnemy;
 
     public override void _Ready()
@@ -1220,6 +1243,34 @@ public partial class BattleScene : Control
             }
             case 2:
             {
+                IReadOnlyList<Wild3ArcanaSpell> spells = GetActiveMemberArcana();
+                if (spells.Count > 0)
+                {
+                    Wild3ArcanaSpell spell = spells[Math.Clamp(_selectedArcanaIndex, 0, spells.Count - 1)];
+                    bool useExt = !spell.TargetsAlly && !spell.TargetsAllEnemies && battle.LivingEnemyCount >= 2 && actor.Fp >= 50;
+                    Wild3ArcanaOutcome res = battle.ExecuteArcanaSpell(_activeMember, spell, _selectedEnemy, extension: useExt);
+                    if (!res.Succeeded)
+                    {
+                        _logLabel.Text = res.Summary;
+                    }
+                    else
+                    {
+                        Color popCol = res.IsHeal
+                            ? new Color(0.32f, 0.95f, 0.48f)
+                            : battle.LastElementalAffinity == Wild3Affinity.Weak
+                                ? new Color(1f, 0.90f, 0.28f)
+                                : new Color(0.45f, 0.85f, 1f);
+                        string popText = res.IsHeal
+                            ? (res.Magnitude > 0 ? $"+{res.Magnitude} {spell.Name.ToUpperInvariant()}" : spell.Name.ToUpperInvariant())
+                            : (res.Magnitude > 0 ? $"-{res.Magnitude} {spell.Name.ToUpperInvariant()}" : spell.Name.ToUpperInvariant());
+                        ShowDamagePopup(popText, popCol);
+                        PlayBattleSfx(1);
+                        if (battle.Outcome == Wild3BattleOutcome.Victory) _logLabel.Text = FormatVictoryText(res.Summary);
+                        else { EnsureLivingTarget(); CounterAttack(res.Summary); AdvanceMember(); }
+                    }
+                    RefreshView();
+                    return;
+                }
                 bool useExtension = battle.LivingEnemyCount >= 2 && actor.Fp >= 50;
                 int arcDmg = useExtension
                     ? battle.PartyExtension(_activeMember, 50)
@@ -1353,7 +1404,7 @@ public partial class BattleScene : Control
         for (int i = 1; i <= count; i++)
         {
             int next = (_activeMember + i) % count;
-            if (_content.World.Party[next].Hp > 0) { _activeMember = next; return; }
+            if (_content.World.Party[next].Hp > 0) { _activeMember = next; _selectedArcanaIndex = 0; return; }
         }
     }
 
@@ -1381,6 +1432,16 @@ public partial class BattleScene : Control
         else if (@event is InputEventKey { Pressed: true, Keycode: Key.C })
         {
             CycleRetailCameraShot();
+            GetViewport().SetInputAsHandled();
+        }
+        else if (@event is InputEventKey { Pressed: true, Keycode: Key.Bracketleft })
+        {
+            CycleSelectedArcana(-1);
+            GetViewport().SetInputAsHandled();
+        }
+        else if (@event is InputEventKey { Pressed: true, Keycode: Key.Bracketright })
+        {
+            CycleSelectedArcana(1);
             GetViewport().SetInputAsHandled();
         }
         else if (@event is InputEventKey { Pressed: true, Keycode: Key.Q })
@@ -2160,7 +2221,23 @@ public partial class BattleScene : Control
             if (_selectedCommand == 8 && !canEscape) _commandHintLabel.Text = "Escape blocked in Boss Battle!";
             else if (_selectedCommand == 0 && active is { Bullets: 0, Fp: >= 100 }) _commandHintLabel.Text = "0 Bullets + 100 FP - FINEST ARTS (5-Hit Ultimate)!";
             else if (_selectedCommand == 0 && active is { Bullets: 0 } && (_content?.World.AutoReload ?? false)) _commandHintLabel.Text = "0 Bullets - Auto-Reload ARM";
-            else if (_selectedCommand == 2 && active is { Fp: >= 50 } && (Battle?.LivingEnemyCount ?? 0) >= 2) _commandHintLabel.Text = "50 FP - EXTENSION Arcana (All Foes)!";
+            else if (_selectedCommand == 2)
+            {
+                IReadOnlyList<Wild3ArcanaSpell> spells = GetActiveMemberArcana();
+                if (spells.Count > 0)
+                {
+                    int si = Math.Clamp(_selectedArcanaIndex, 0, spells.Count - 1);
+                    Wild3ArcanaSpell sp = spells[si];
+                    bool ext = !sp.TargetsAlly && !sp.TargetsAllEnemies && active is { Fp: >= 50 } && (Battle?.LivingEnemyCount ?? 0) >= 2;
+                    _commandHintLabel.Text = ext
+                        ? $"Arcana [{si + 1}/{spells.Count}]: Extension {sp.Name} (50 FP, All Foes)  [[ / ]] Switch"
+                        : $"Arcana [{si + 1}/{spells.Count}]: {sp.Name} ({sp.FpCost} FP, {sp.Element})  [[ / ]] Switch";
+                }
+                else if (active is { Fp: >= 50 } && (Battle?.LivingEnemyCount ?? 0) >= 2)
+                    _commandHintLabel.Text = "50 FP - EXTENSION Arcana (All Foes)!";
+                else
+                    _commandHintLabel.Text = CommandHints[_selectedCommand];
+            }
             else if (_selectedCommand == 3 && active is { Fp: >= 100 } && Battle is not null && Battle.SelectBestMediumSlot(_activeMember, _selectedEnemy) is >= 0 and var bestSlot)
             {
                 int medId = active.GetMediumSlot(bestSlot);

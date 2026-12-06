@@ -161,6 +161,9 @@ public sealed class Wild3Enemy(
 /// (Arcana, Gatling, Mystic, Guardian Summon), Pickpocket/Steal, Elemental Weaknesses, Status Effects, Enemy AI
 /// Magic, RFX turn order, AIM/EVA criticals, and Victory rewards/drops applied directly to <see cref="Wild3World"/>.
 /// </summary>
+/// <summary>Result of executing a Guardian Medium Arcana spell in battle.</summary>
+public readonly record struct Wild3ArcanaOutcome(bool Succeeded, int Magnitude, bool IsHeal, string Summary);
+
 public sealed class Wild3Battle
 {
     private readonly HashSet<int> _guarding = [];
@@ -1489,6 +1492,127 @@ public sealed class Wild3Battle
         Wild3PartyMember t = World.Party[targetMember];
         if (t.Hp > 0) return false;
         a.Fp -= fpCost; _usedForce = true; t.Hp = Math.Max(1, t.MaxHp / 2); t.Status = Wild3Status.None; Turn++; return true;
+    }
+
+
+    /// <summary>Executes a Guardian Medium <paramref name="spell"/> for <paramref name="memberIndex"/>, routing to the corresponding elemental, healing, buff, or debuff Arcana handler.</summary>
+    public Wild3ArcanaOutcome ExecuteArcanaSpell(int memberIndex, Wild3ArcanaSpell spell, int enemyIndex, int allyIndex = -1, bool extension = false)
+    {
+        if (memberIndex < 0 || memberIndex >= World.Party.Count)
+            return new Wild3ArcanaOutcome(false, 0, false, "Invalid caster.");
+        Wild3PartyMember actor = World.Party[memberIndex];
+        int resolveAlly(bool needFallen = false, bool needStatus = false)
+        {
+            if (allyIndex >= 0 && allyIndex < World.Party.Count) return allyIndex;
+            int best = memberIndex;
+            for (int i = 0; i < World.Party.Count; i++)
+            {
+                Wild3PartyMember m = World.Party[i];
+                if (needFallen) { if (m.Hp <= 0) return i; }
+                else if (needStatus) { if (m.Hp > 0 && m.Status != Wild3Status.None) return i; }
+                else if (m.Hp > 0 && (World.Party[best].Hp <= 0 || m.Hp * 100 / Math.Max(1, m.MaxHp) < World.Party[best].Hp * 100 / Math.Max(1, World.Party[best].MaxHp)))
+                    best = i;
+            }
+            return best;
+        }
+
+        switch (spell.Kind)
+        {
+            case Wild3ArcanaKind.Cremate:
+            case Wild3ArcanaKind.Refrigerate:
+            case Wild3ArcanaKind.Vortex:
+            case Wild3ArcanaKind.Pressure:
+            case Wild3ArcanaKind.Spectre:
+            case Wild3ArcanaKind.DarkMatter:
+            {
+                int dmg = extension && LivingEnemyCount >= 2 && actor.Fp >= 50
+                    ? PartyExtension(memberIndex, 50)
+                    : PartyArcana(memberIndex, enemyIndex, spell.FpCost, spell.Element);
+                if (dmg <= 0 && LastElementalAffinity is Wild3Affinity.Null or Wild3Affinity.Absorb)
+                {
+                    string aff = LastElementalAffinity == Wild3Affinity.Absorb ? "ABSORBED!" : "IMMUNE!";
+                    return new Wild3ArcanaOutcome(true, 0, false, $"{actor.Name}'s {spell.Name} was {aff}");
+                }
+                if (dmg <= 0)
+                    return new Wild3ArcanaOutcome(false, 0, false, $"{actor.Name} needs {spell.FpCost} FP for {spell.Name} (has {actor.Fp} FP)!");
+                string affTag = LastElementalAffinity == Wild3Affinity.Weak ? " WEAK!" : LastElementalAffinity == Wild3Affinity.Resist ? " RESIST" : "";
+                string extTag = extension && LivingEnemyCount >= 2 ? "Extension " : "";
+                return new Wild3ArcanaOutcome(true, dmg, false, $"{actor.Name} casts {extTag}{spell.Name} ({spell.Element}) for {dmg}{affTag}!");
+            }
+            case Wild3ArcanaKind.Heal:
+            {
+                int target = resolveAlly();
+                int healed = PartyHealArcana(memberIndex, target, spell.FpCost);
+                return healed > 0
+                    ? new Wild3ArcanaOutcome(true, healed, true, $"{actor.Name} casts {spell.Name} on {World.Party[target].Name} (+{healed} HP)!")
+                    : new Wild3ArcanaOutcome(false, 0, true, $"{actor.Name} needs {spell.FpCost} FP for {spell.Name}!");
+            }
+            case Wild3ArcanaKind.Revive:
+            {
+                int target = resolveAlly(needFallen: true);
+                return PartyReviveArcana(memberIndex, target, spell.FpCost)
+                    ? new Wild3ArcanaOutcome(true, World.Party[target].Hp, true, $"{actor.Name} casts {spell.Name} on {World.Party[target].Name}!")
+                    : new Wild3ArcanaOutcome(false, 0, true, $"{spell.Name} needs {spell.FpCost} FP and a fallen ally!");
+            }
+            case Wild3ArcanaKind.Clearance:
+            {
+                int target = resolveAlly(needStatus: true);
+                return PartyRemedyArcana(memberIndex, target, spell.FpCost)
+                    ? new Wild3ArcanaOutcome(true, 0, true, $"{actor.Name} casts {spell.Name} on {World.Party[target].Name}!")
+                    : new Wild3ArcanaOutcome(false, 0, true, $"{spell.Name} needs {spell.FpCost} FP and an afflicted ally!");
+            }
+            case Wild3ArcanaKind.Protect:
+                return PartyProtectArcana(memberIndex, spell.FpCost)
+                    ? new Wild3ArcanaOutcome(true, 0, true, $"{actor.Name} casts {spell.Name} (Party DFP Up)!")
+                    : new Wild3ArcanaOutcome(false, 0, true, $"{spell.Name} unavailable (active or needs {spell.FpCost} FP)!");
+            case Wild3ArcanaKind.Shield:
+                return PartyShieldArcana(memberIndex, spell.FpCost)
+                    ? new Wild3ArcanaOutcome(true, 0, true, $"{actor.Name} casts {spell.Name} (Party MGR Up)!")
+                    : new Wild3ArcanaOutcome(false, 0, true, $"{spell.Name} unavailable (active or needs {spell.FpCost} FP)!");
+            case Wild3ArcanaKind.Quicken:
+            {
+                int target = allyIndex >= 0 && allyIndex < World.Party.Count ? allyIndex : memberIndex;
+                return PartyQuickArcana(memberIndex, target, spell.FpCost)
+                    ? new Wild3ArcanaOutcome(true, 0, true, $"{actor.Name} casts {spell.Name} on {World.Party[target].Name} (RFX Up)!")
+                    : new Wild3ArcanaOutcome(false, 0, true, $"{spell.Name} unavailable (active or needs {spell.FpCost} FP)!");
+            }
+            case Wild3ArcanaKind.Reflect:
+            {
+                int target = allyIndex >= 0 && allyIndex < World.Party.Count ? allyIndex : memberIndex;
+                return PartyReflectArcana(memberIndex, target, spell.FpCost)
+                    ? new Wild3ArcanaOutcome(true, 0, true, $"{actor.Name} casts {spell.Name} on {World.Party[target].Name}!")
+                    : new Wild3ArcanaOutcome(false, 0, true, $"{spell.Name} unavailable (active or needs {spell.FpCost} FP)!");
+            }
+            case Wild3ArcanaKind.Valiant:
+            {
+                int target = allyIndex >= 0 && allyIndex < World.Party.Count ? allyIndex : memberIndex;
+                return PartyInspireArcana(memberIndex, target, spell.FpCost)
+                    ? new Wild3ArcanaOutcome(true, 0, true, $"{actor.Name} casts {spell.Name} on {World.Party[target].Name} (ATP Up)!")
+                    : new Wild3ArcanaOutcome(false, 0, true, $"{spell.Name} unavailable (active or needs {spell.FpCost} FP)!");
+            }
+            case Wild3ArcanaKind.Fragile:
+                return PartyFragileArcana(memberIndex, enemyIndex, spell.FpCost)
+                    ? new Wild3ArcanaOutcome(true, 0, false, $"{actor.Name} casts {spell.Name} (Target DFP Halved)!")
+                    : new Wild3ArcanaOutcome(false, 0, false, $"{spell.Name} unavailable (active or needs {spell.FpCost} FP)!");
+            case Wild3ArcanaKind.FeebleMind:
+                return PartyFeebleMindArcana(memberIndex, enemyIndex, spell.FpCost)
+                    ? new Wild3ArcanaOutcome(true, 0, false, $"{actor.Name} casts {spell.Name} (Target MGR Halved)!")
+                    : new Wild3ArcanaOutcome(false, 0, false, $"{spell.Name} unavailable (active or needs {spell.FpCost} FP)!");
+            case Wild3ArcanaKind.Slow:
+                return PartySlowArcana(memberIndex, enemyIndex, spell.FpCost)
+                    ? new Wild3ArcanaOutcome(true, 0, false, $"{actor.Name} casts {spell.Name} (Target RFX Halved)!")
+                    : new Wild3ArcanaOutcome(false, 0, false, $"{spell.Name} unavailable (active or needs {spell.FpCost} FP)!");
+            case Wild3ArcanaKind.Decelerate:
+                return PartyDecelerateArcana(memberIndex, spell.FpCost)
+                    ? new Wild3ArcanaOutcome(true, 0, false, $"{actor.Name} casts {spell.Name} (All Foes RFX Halved)!")
+                    : new Wild3ArcanaOutcome(false, 0, false, $"{spell.Name} unavailable (active or needs {spell.FpCost} FP)!");
+            case Wild3ArcanaKind.Eraser:
+                return PartyDispelArcana(memberIndex, enemyIndex, spell.FpCost)
+                    ? new Wild3ArcanaOutcome(true, 0, false, $"{actor.Name} casts {spell.Name} (Enemy Buffs Dispelled)!")
+                    : new Wild3ArcanaOutcome(false, 0, false, $"{actor.Name} needs {spell.FpCost} FP for {spell.Name}!");
+            default:
+                return new Wild3ArcanaOutcome(false, 0, false, $"Unknown Arcana {spell.Name}.");
+        }
     }
 
     public bool PartyCureStatusItem(int itemId, int targetMember)
