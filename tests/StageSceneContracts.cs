@@ -1471,6 +1471,30 @@ public partial class StageSceneContracts : Node
                 throw new InvalidOperationException($"BattleScene ExecuteDraconicGunblaze failed: sky={battleScene.Battle?.IsLombardiaBattle}, dmg={uiGb}.");
             content.World.SetTransport(Wild3Transport.Foot);
 
+            // Phase 296: Retail 213/ANM track loader & 3D BattleScene mounts across Horse, Sandcraft, Lombardia, and Foot.
+            if (content.LoadStageAnimationTrack(0) is not { HasAnmMagic: true, FrameCount: > 0 }
+                || content.LoadOverworldAnimationTrack(0) is not { HasAnmMagic: true, FrameCount: > 0 })
+                throw new InvalidOperationException("RetailContent failed to decode STGANM.BIN / OUTANM.BIN 213/ANM tracks.");
+            content.World.UnlockTransport(Wild3Transport.Horse);
+            content.World.SetTransport(Wild3Transport.Horse);
+            battleScene.StartEncounter(98);
+            if (battleScene.ActiveBattleMountName != "BattleHorse3D")
+                throw new InvalidOperationException($"Expected BattleHorse3D, got {battleScene.ActiveBattleMountName}.");
+            content.World.UnlockTransport(Wild3Transport.Sandcraft);
+            content.World.SetTransport(Wild3Transport.Sandcraft);
+            battleScene.StartEncounter(98);
+            if (battleScene.ActiveBattleMountName != "BattleSandcraft3D")
+                throw new InvalidOperationException($"Expected BattleSandcraft3D, got {battleScene.ActiveBattleMountName}.");
+            content.World.UnlockTransport(Wild3Transport.Lombardia);
+            content.World.SetTransport(Wild3Transport.Lombardia);
+            battleScene.StartEncounter(310);
+            if (battleScene.ActiveBattleMountName != "BattleLombardia3D")
+                throw new InvalidOperationException($"Expected BattleLombardia3D, got {battleScene.ActiveBattleMountName}.");
+            content.World.SetTransport(Wild3Transport.Foot);
+            battleScene.StartEncounter(98);
+            if (battleScene.ActiveBattleMountName != "None")
+                throw new InvalidOperationException($"Expected None on Foot, got {battleScene.ActiveBattleMountName}.");
+
             battleScene.QueueFree();
             await Frames(2);
 

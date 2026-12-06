@@ -463,6 +463,23 @@ public partial class RetailContent : Node
             : null;
     }
 
+    private Wild3AnimationTrack? LoadAnimationTrack(Wild3AnimationArchive? archive, string relFile, int pairIndex)
+    {
+        if (archive is null || pairIndex < 0 || pairIndex >= archive.Pairs.Count) return null;
+        string path = Path.Combine(GlobalRoot, RetailInstallation.DiscFolder, relFile);
+        if (!File.Exists(path)) return null;
+        using FileStream fs = File.OpenRead(path);
+        return archive.DecodeTrack(fs, pairIndex);
+    }
+
+    /// <summary>Decodes one <c>213/ANM</c> skeletal animation header from <c>STG/STGANM.BIN</c>.</summary>
+    public Wild3AnimationTrack? LoadStageAnimationTrack(int pairIndex) =>
+        LoadAnimationTrack(StageAnimations, Wild3AnimationArchive.StageAnimFile, pairIndex);
+
+    /// <summary>Decodes one <c>213/ANM</c> skeletal animation header from <c>STG/OUTANM.BIN</c>.</summary>
+    public Wild3AnimationTrack? LoadOverworldAnimationTrack(int pairIndex) =>
+        LoadAnimationTrack(OverworldAnimations, Wild3AnimationArchive.OverworldAnimFile, pairIndex);
+
     /// <summary>Decodes one Guardian/Medium 8bpp texture sheet from <c>BTL/BTLDMED.BIN</c>.</summary>
     public ImageTexture? LoadGuardianTexture(int textureIndex = 0) =>
         LoadBattleEffectArchiveTexture(GuardianEffects, Wild3BattleEffectArchive.GuardianFile, textureIndex);
