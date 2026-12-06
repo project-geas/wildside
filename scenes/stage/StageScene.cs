@@ -1227,6 +1227,11 @@ public partial class StageScene : Node3D
 
         _choicePanel.AddChild(choiceBox);
         AddChild(_choicePanel);
+
+        _puzzlePanel = CreateWindowPanel(0.20f, 0.14f, 0.80f, 0.82f);
+        _puzzleLabel = CreateOverlayLabel(font, 17);
+        _puzzlePanel.AddChild(_puzzleLabel);
+        AddChild(_puzzlePanel);
     }
 
     private static readonly Color[] DrifterAccents =
@@ -2987,6 +2992,41 @@ public partial class StageScene : Node3D
             if (@event.IsActionPressed("ps_circle") || @event.IsActionPressed("ps_start")) { ConfirmChoice(); GetViewport().SetInputAsHandled(); return; }
             return;
         }
+        if (_puzzlePanel is { Visible: true } && ActivePuzzle is { } puzzle)
+        {
+            if (@event.IsActionPressed("ps_cross") || @event.IsActionPressed("ps_start"))
+            {
+                CloseMillenniumPuzzleOverlay();
+                GetViewport().SetInputAsHandled();
+                return;
+            }
+            if (@event.IsActionPressed("ps_square")) { puzzle.Reset(); _puzzleGrabbed = false; RefreshMillenniumPuzzleOverlay(); GetViewport().SetInputAsHandled(); return; }
+            if (@event.IsActionPressed("ps_l1")) { OpenMillenniumPuzzleOverlay((puzzle.PuzzleIndex + Wild3MillenniumPuzzle.PuzzleCount - 1) % Wild3MillenniumPuzzle.PuzzleCount); GetViewport().SetInputAsHandled(); return; }
+            if (@event.IsActionPressed("ps_r1")) { OpenMillenniumPuzzleOverlay((puzzle.PuzzleIndex + 1) % Wild3MillenniumPuzzle.PuzzleCount); GetViewport().SetInputAsHandled(); return; }
+            if (@event.IsActionPressed("ps_circle"))
+            {
+                Wild3PuzzleCell cell = puzzle.CellAt(_puzzleCursorX, _puzzleCursorY);
+                _puzzleGrabbed = !_puzzleGrabbed && cell is not (Wild3PuzzleCell.Empty or Wild3PuzzleCell.Wall);
+                PlaySfxClip(_content.LoadSfxClip(_puzzleGrabbed ? 7 : 4));
+                RefreshMillenniumPuzzleOverlay();
+                GetViewport().SetInputAsHandled();
+                return;
+            }
+            int dx = @event.IsActionPressed("ps_right") ? 1 : (@event.IsActionPressed("ps_left") ? -1 : 0);
+            int dy = @event.IsActionPressed("ps_down") ? 1 : (@event.IsActionPressed("ps_up") ? -1 : 0);
+            if (dx != 0 || dy != 0)
+            {
+                StepMillenniumPuzzleCursor(dx, dy);
+                GetViewport().SetInputAsHandled();
+            }
+            return;
+        }
+        if (@event is InputEventKey { Pressed: true, Keycode: Key.P } && !CampMenuOpen && !WorldMapOpen && !ShopOpen)
+        {
+            OpenMillenniumPuzzleOverlay(ActivePuzzle?.PuzzleIndex ?? 0);
+            GetViewport().SetInputAsHandled();
+            return;
+        }
         if (_worldMapPanel is { Visible: true })
         {
             if (@event.IsActionPressed("ps_triangle") || @event.IsActionPressed("ps_r2")) { ToggleWorldMap(); GetViewport().SetInputAsHandled(); return; }
@@ -3328,6 +3368,15 @@ public partial class StageScene : Node3D
     public MoviePlayer? PlayEndingMovie() =>
         StartFullscreenMovie(_content.EndingMovie, "EndingMovieBackdrop", "Ending Movie", isEnding: true);
 
+    private PanelContainer? _puzzlePanel;
+    private Label? _puzzleLabel;
+    private int _puzzleCursorX = 1;
+    private int _puzzleCursorY = 1;
+    private bool _puzzleGrabbed;
+
+    /// <summary>Whether the interactive Millennium Puzzle chamber overlay is currently open.</summary>
+    public bool PuzzleOverlayOpen => _puzzlePanel?.Visible == true;
+
     /// <summary>Currently active Filgaia Millennium Puzzle chamber, if any.</summary>
     public Wild3MillenniumPuzzle? ActivePuzzle { get; private set; }
 
@@ -3336,6 +3385,93 @@ public partial class StageScene : Node3D
     {
         ActivePuzzle = new Wild3MillenniumPuzzle(puzzleIndex);
         return ActivePuzzle;
+    }
+
+    /// <summary>Opens the interactive Millennium Puzzle chamber overlay for puzzle <paramref name="puzzleIndex"/> (0..19).</summary>
+    public Wild3MillenniumPuzzle OpenMillenniumPuzzleOverlay(int puzzleIndex = 0)
+    {
+        Wild3MillenniumPuzzle puzzle = StartMillenniumPuzzle(puzzleIndex);
+        _puzzleCursorX = 1;
+        _puzzleCursorY = 1;
+        _puzzleGrabbed = false;
+        if (_puzzlePanel is not null) _puzzlePanel.Visible = true;
+        RefreshMillenniumPuzzleOverlay();
+        return puzzle;
+    }
+
+    /// <summary>Closes the interactive Millennium Puzzle chamber overlay.</summary>
+    public void CloseMillenniumPuzzleOverlay()
+    {
+        _puzzleGrabbed = false;
+        if (_puzzlePanel is not null) _puzzlePanel.Visible = false;
+    }
+
+    /// <summary>Moves the puzzle cursor or pushes the grabbed colored block by (<paramref name="dx"/>, <paramref name="dy"/>).</summary>
+    public void StepMillenniumPuzzleCursor(int dx, int dy)
+    {
+        if (ActivePuzzle is not { } puzzle) return;
+        if (_puzzleGrabbed)
+        {
+            if (puzzle.PushBlock(_puzzleCursorX, _puzzleCursorY, dx, dy))
+            {
+                _puzzleCursorX = Math.Clamp(_puzzleCursorX + dx, 0, Wild3MillenniumPuzzle.GridSize - 1);
+                _puzzleCursorY = Math.Clamp(_puzzleCursorY + dy, 0, Wild3MillenniumPuzzle.GridSize - 1);
+                _puzzleGrabbed = puzzle.CellAt(_puzzleCursorX, _puzzleCursorY) is not (Wild3PuzzleCell.Empty or Wild3PuzzleCell.Wall);
+                if (puzzle.Solved)
+                {
+                    puzzle.ClaimReward(_content.World);
+                    PlaySfxClip(_content.LoadSfxClip(7));
+                }
+                else
+                {
+                    PlaySfxClip(_content.LoadSfxClip(4));
+                }
+            }
+            else
+            {
+                _puzzleGrabbed = false;
+            }
+        }
+        else
+        {
+            _puzzleCursorX = Math.Clamp(_puzzleCursorX + dx, 0, Wild3MillenniumPuzzle.GridSize - 1);
+            _puzzleCursorY = Math.Clamp(_puzzleCursorY + dy, 0, Wild3MillenniumPuzzle.GridSize - 1);
+        }
+        RefreshMillenniumPuzzleOverlay();
+    }
+
+    private void RefreshMillenniumPuzzleOverlay()
+    {
+        if (_puzzleLabel is null || ActivePuzzle is not { } puzzle) return;
+        var lines = new List<string>
+        {
+            $"=== MILLENNIUM PUZZLE #{puzzle.PuzzleIndex + 1:00}/20 ===   Solved: {_content.World.SolvedPuzzleCount}/20   Time: {puzzle.RemainingSeconds:0}s   Moves: {puzzle.Moves}",
+            "------------------------------------------------------------------",
+        };
+        for (int y = 0; y < Wild3MillenniumPuzzle.GridSize; y++)
+        {
+            var row = new System.Text.StringBuilder("    ");
+            for (int x = 0; x < Wild3MillenniumPuzzle.GridSize; x++)
+            {
+                string sym = puzzle.CellAt(x, y) switch
+                {
+                    Wild3PuzzleCell.Wall => "###",
+                    Wild3PuzzleCell.Red => "[R]",
+                    Wild3PuzzleCell.Blue => "[B]",
+                    Wild3PuzzleCell.Green => "[G]",
+                    Wild3PuzzleCell.Yellow => "[Y]",
+                    _ => " . ",
+                };
+                bool isCur = x == _puzzleCursorX && y == _puzzleCursorY;
+                row.Append(isCur ? (_puzzleGrabbed ? $"*{sym}*" : $">{sym}<") : $" {sym} ");
+            }
+            lines.Add(row.ToString());
+        }
+        lines.Add("------------------------------------------------------------------");
+        lines.Add(puzzle.Solved
+            ? $"CHAMBER CLEARED! Claimed +{500 + puzzle.PuzzleIndex * 250}G & +1 Gimel Coin!  [L1/R1] Next  [Cross] Close"
+            : "[D-Pad] Move/Push  [Circle] Grab/Drop Block  [Square] Reset  [L1/R1] Puzzle  [Cross] Close");
+        _puzzleLabel.Text = string.Join("\n", lines);
     }
 
     /// <summary>ARM Meister workshop: upgrades <paramref name="stat"/> on the active party leader's ARM.</summary>

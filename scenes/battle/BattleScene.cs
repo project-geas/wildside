@@ -26,6 +26,10 @@ public partial class BattleScene : Control
     private Camera3D _arenaCamera3D = null!;
     private IReadOnlyList<Wild3BattleCameraShot> _retailCameraShots = [];
     private int _retailCameraShotIndex;
+    private readonly List<Wild3QueuedCommand> _queuedCommands = [];
+
+    /// <summary>Number of party member commands currently staged in the round queue.</summary>
+    public int QueuedCommandCount => _queuedCommands.Count;
     private ProceduralSkyMaterial? _arenaSkyMat;
     private StandardMaterial3D? _arenaFloorMat;
     private StandardMaterial3D? _arenaRingMat;
@@ -933,6 +937,7 @@ public partial class BattleScene : Control
 
         _retailCameraShots = _content.LoadBattleCameraShots(monsterIds[0]);
         _retailCameraShotIndex = 0;
+        _queuedCommands.Clear();
         PlayBgmTrack(Battle.IsBossBattle ? 12 : 10);
         string initTag = Battle.Initiative switch
         {
@@ -1367,6 +1372,43 @@ public partial class BattleScene : Control
             ConfirmCommand();
             GetViewport().SetInputAsHandled();
         }
+    }
+
+    /// <summary>
+    /// Stages a command for the active party member in the full-party round queue; once every living party
+    /// member has staged a command, executes the entire RFX-interleaved round automatically.
+    /// </summary>
+    public IReadOnlyList<string> QueueActiveMemberCommand(Wild3BattleCommandKind kind, int targetIndex = -1, int param = 0)
+    {
+        if (Battle is not { Outcome: Wild3BattleOutcome.Ongoing }) return [];
+        int target = targetIndex >= 0 ? targetIndex : _selectedEnemy;
+        _queuedCommands.RemoveAll(c => c.MemberIndex == _activeMember);
+        _queuedCommands.Add(new Wild3QueuedCommand(_activeMember, kind, target, param));
+        int livingCount = 0;
+        for (int i = 0; i < _content.World.Party.Count; i++)
+            if (_content.World.Party[i].Hp > 0) livingCount++;
+        if (_queuedCommands.Count >= livingCount)
+        {
+            var batch = new List<Wild3QueuedCommand>(_queuedCommands);
+            _queuedCommands.Clear();
+            return ExecuteFullPartyRound(batch);
+        }
+        AdvanceMember();
+        _logLabel.Text = $"Queued {kind} ({_queuedCommands.Count}/{livingCount} Drifters ready) — select for {_content.World.Party[_activeMember].Name}.";
+        RefreshView();
+        return [];
+    }
+
+    /// <summary>Cancels the most recently queued party member command and returns focus to that Drifter.</summary>
+    public bool UndoQueuedCommand()
+    {
+        if (_queuedCommands.Count == 0) return false;
+        Wild3QueuedCommand last = _queuedCommands[^1];
+        _queuedCommands.RemoveAt(_queuedCommands.Count - 1);
+        _activeMember = last.MemberIndex;
+        _logLabel.Text = $"Cancelled {_content.World.Party[_activeMember].Name}'s queued {last.Kind}.";
+        RefreshView();
+        return true;
     }
 
     /// <summary>Advances to the next retail <c>STG/BTLKAR.BIN</c> battle camera shot for this encounter.</summary>
