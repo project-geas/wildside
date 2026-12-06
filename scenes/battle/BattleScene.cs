@@ -724,6 +724,7 @@ public partial class BattleScene : Control
             // Boots + flared western duster coat + torso
             drifter.AddChild(new MeshInstance3D
             {
+                Name = "Coat",
                 Mesh = new CylinderMesh { TopRadius = 1.15f * torsoScale, BottomRadius = 1.85f * torsoScale, Height = 2.6f, RadialSegments = 10 },
                 Position = new Vector3(0f, 1.55f, 0f),
                 MaterialOverride = coatMat,
@@ -924,6 +925,7 @@ public partial class BattleScene : Control
         if (_content.LoadStageAnimationTrack(0) is { FrameCount: > 0 } anmTrack)
             _idleAnimCycleSeconds = Math.Clamp(anmTrack.FrameCount / 30f, 0.6f, 4.0f);
         SyncTransportBattleMounts(Battle.World.ActiveTransport);
+        SyncBattleDrifterCostumes(_content.World.AlternateCostumesActive);
 
         // Clear previous 3D enemy meshes and mount every enemy in this formation side-by-side!
         foreach (MeshInstance3D old in _enemyMeshes3D) old.QueueFree();
@@ -2119,6 +2121,18 @@ public partial class BattleScene : Control
         if (_crossWheelPanel is not null) _crossWheelPanel.Modulate = cmdTint;
         if (_cmdPanel is not null) _cmdPanel.Modulate = cmdTint;
         HighlightCommands();
+    }
+
+    private void SyncBattleDrifterCostumes(bool alt)
+    {
+        Color[] std = [new(0.42f, 0.22f, 0.68f), new(0.66f, 0.36f, 0.16f), new(0.22f, 0.34f, 0.56f), new(0.18f, 0.52f, 0.44f)];
+        Color[] ex = [new(0.78f, 0.18f, 0.28f), new(0.20f, 0.38f, 0.72f), new(0.16f, 0.48f, 0.34f), new(0.24f, 0.20f, 0.58f)];
+        Color[] pal = alt ? ex : std;
+        for (int i = 0; i < _partyDrifters3D.Count && i < pal.Length; i++)
+        {
+            if (_partyDrifters3D[i].GetNodeOrNull<MeshInstance3D>("Coat")?.MaterialOverride is StandardMaterial3D cm)
+                cm.AlbedoColor = pal[i];
+        }
     }
 
     private void SyncTransportBattleMounts(Wild3Transport transport)

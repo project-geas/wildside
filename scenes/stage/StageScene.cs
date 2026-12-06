@@ -3202,6 +3202,13 @@ public partial class StageScene : Node3D
                     GetViewport().SetInputAsHandled();
                     return;
                 }
+                if (questKey.Keycode == Key.X)
+                {
+                    ToggleCampMenu();
+                    StartExExtraBossBattle(_content.World.TotalBattlesWon);
+                    GetViewport().SetInputAsHandled();
+                    return;
+                }
             }
             if (@event.IsActionPressed("ps_right")) { CycleCampPage(1); GetViewport().SetInputAsHandled(); return; }
             if (@event.IsActionPressed("ps_circle"))
@@ -3665,6 +3672,21 @@ public partial class StageScene : Node3D
                 _content.World.ClearTelepathTower(clamped);
         };
         return battle;
+    }
+
+    private static readonly int[] ExExtraBossIds = [397, 351, 360, 348, 409];
+
+    /// <summary>Launches one of the 5 EX File optional super-boss battles (requires <see cref="Wild3ExUnlock.ExtraBosses"/>).</summary>
+    public Scenes.Battle.BattleScene? StartExExtraBossBattle(int bossIndex = 0)
+    {
+        if (!_content.World.UnlockedExExtras.HasFlag(Wild3ExUnlock.ExtraBosses))
+        {
+            _campStatus = "Unlock ExtraBosses in the EX File (Title Screen) first.";
+            RefreshCampMenu();
+            return null;
+        }
+        int id = ExExtraBossIds[((bossIndex % ExExtraBossIds.Length) + ExExtraBossIds.Length) % ExExtraBossIds.Length];
+        return StartBattleOverlay(id);
     }
 
     /// <summary>Launches an aerial Lombardia battle over Filgaia, ensuring Lombardia is active.</summary>
