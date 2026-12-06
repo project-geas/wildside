@@ -1423,6 +1423,14 @@ public partial class StageSceneContracts : Node
             if (exWorld.ReadyGardenPlots != 2 || exWorld.HarvestAllReadyPlots() != 2 || exWorld.ReadyGardenPlots != 0)
                 throw new InvalidOperationException("Secret Garden HarvestAllReadyPlots did not harvest all 2 mature plots.");
 
+            // Phase 293: BattleScene Guardian Medium Arcana cycling & casting.
+            var activeArcana = battleScene.GetActiveMemberArcana();
+            if (activeArcana.Count < 4)
+                throw new InvalidOperationException($"BattleScene active Drifter expected >=4 Medium Arcana spells, got {activeArcana.Count}.");
+            Wild3ArcanaSpell? cycled = battleScene.CycleSelectedArcana(1);
+            if (cycled is null || battleScene.SelectedArcanaIndex != 1)
+                throw new InvalidOperationException($"BattleScene CycleSelectedArcana failed: idx={battleScene.SelectedArcanaIndex}.");
+
             battleScene.QueueFree();
             await Frames(2);
 

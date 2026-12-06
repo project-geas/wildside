@@ -15,6 +15,39 @@ namespace Wol.Games.Wild3;
 /// <item>256 item names at <c>0x002DF038</c> and their 256 descriptions at <c>0x002DFB88</c>.</item>
 /// </list>
 /// </summary>
+/// <summary>Retail Wild Arms 3 Guardian Medium Arcana spell kinds.</summary>
+public enum Wild3ArcanaKind
+{
+    Cremate,
+    Refrigerate,
+    Vortex,
+    Pressure,
+    Spectre,
+    DarkMatter,
+    Heal,
+    Revive,
+    Clearance,
+    Protect,
+    Shield,
+    Quicken,
+    Reflect,
+    Valiant,
+    Fragile,
+    FeebleMind,
+    Slow,
+    Decelerate,
+    Eraser,
+}
+
+/// <summary>A single Guardian Medium Arcana spell unlocked by equipping a Medium.</summary>
+public readonly record struct Wild3ArcanaSpell(
+    Wild3ArcanaKind Kind,
+    string Name,
+    int FpCost,
+    Wild3Element Element,
+    bool TargetsAlly,
+    bool TargetsAllEnemies = false);
+
 public sealed class Wild3Catalog
 {
     public const uint PartyNameTableAddress = 0x002D43F8;
@@ -37,6 +70,10 @@ public sealed class Wild3Catalog
 
     public const uint MediumNameAddress = 0x002DFB12;
     public const int MediumNameCount = 11;
+
+    public const uint ArcanaNameTableAddress = 0x002D5320;
+    public const int ArcanaNameStride = 19;
+    public const int ArcanaNameCount = 48;
 
     /// <summary>The 4 playable party member names from <c>0x002D43F8</c>.</summary>
     public IReadOnlyList<string> PartyNames { get; }
@@ -62,6 +99,9 @@ public sealed class Wild3Catalog
     /// <summary>The 11 retail Medium item names from <c>0x002DFB12</c> (Fiery Rage, Gale Claw, Moon Spark, ...).</summary>
     public IReadOnlyList<string> MediumNames { get; }
 
+    /// <summary>The 48 retail Arcana names from <c>0x002D5320</c> (19-byte stride: Petrify, Shield, Protect, ...).</summary>
+    public IReadOnlyList<string> ArcanaNames { get; }
+
     public Wild3Catalog(byte[] executable)
     {
         PartyNames = ReadFixedStrideStrings(executable, PartyNameTableAddress, PartyCount, PartyNameStride);
@@ -72,6 +112,7 @@ public sealed class Wild3Catalog
         ItemDescriptions = ReadPointerStringTable(executable, ItemDescTableAddress, ItemCount);
         GuardianNames = ReadContiguousNullTerminated(executable, GuardianNameAddress, GuardianCount);
         MediumNames = ReadContiguousNullTerminated(executable, MediumNameAddress, MediumNameCount);
+        ArcanaNames = ReadFixedStrideStrings(executable, ArcanaNameTableAddress, ArcanaNameCount, ArcanaNameStride);
     }
 
     /// <summary>Finds the first retail item ID matching <paramref name="name"/> (case-insensitive), or -1.</summary>
@@ -206,6 +247,124 @@ public sealed class Wild3Catalog
         6 or 9 => Wild3Element.Dark,
         _ => Wild3Element.None,
     };
+
+
+    /// <summary>Returns the retail Arcana spell list unlocked by Guardian Medium <paramref name="mediumId"/> (0..11).</summary>
+    public static IReadOnlyList<Wild3ArcanaSpell> ResolveMediumArcana(int mediumId) => mediumId switch
+    {
+        // 0: Schturdark (Water)
+        0 =>
+        [
+            new(Wild3ArcanaKind.Refrigerate, "Refrigerate", 15, Wild3Element.Water, false),
+            new(Wild3ArcanaKind.Heal, "Heal", 15, Wild3Element.Water, true),
+            new(Wild3ArcanaKind.Clearance, "Clearance", 20, Wild3Element.Water, true),
+            new(Wild3ArcanaKind.Shield, "Shield", 20, Wild3Element.Water, true),
+        ],
+        // 1: Moor Gault (Fire)
+        1 =>
+        [
+            new(Wild3ArcanaKind.Cremate, "Cremate", 15, Wild3Element.Fire, false),
+            new(Wild3ArcanaKind.Fragile, "Fragile", 20, Wild3Element.Fire, false),
+            new(Wild3ArcanaKind.Valiant, "Valiant", 20, Wild3Element.Fire, true),
+            new(Wild3ArcanaKind.Revive, "Revive", 30, Wild3Element.Fire, true),
+        ],
+        // 2: Fengalon (Wind)
+        2 =>
+        [
+            new(Wild3ArcanaKind.Vortex, "Vortex", 15, Wild3Element.Wind, false),
+            new(Wild3ArcanaKind.Quicken, "Quicken", 20, Wild3Element.Wind, true),
+            new(Wild3ArcanaKind.Slow, "Slow", 20, Wild3Element.Wind, false),
+            new(Wild3ArcanaKind.Valiant, "Valiant", 20, Wild3Element.Wind, true),
+        ],
+        // 3: Raftina (Light)
+        3 =>
+        [
+            new(Wild3ArcanaKind.Spectre, "Spectre", 20, Wild3Element.Light, false),
+            new(Wild3ArcanaKind.Heal, "Heal", 15, Wild3Element.Light, true),
+            new(Wild3ArcanaKind.Reflect, "Reflect", 25, Wild3Element.Light, true),
+            new(Wild3ArcanaKind.Revive, "Revive", 30, Wild3Element.Light, true),
+        ],
+        // 4: Justine (Earth / Brave)
+        4 =>
+        [
+            new(Wild3ArcanaKind.Pressure, "Pressure", 15, Wild3Element.Earth, false),
+            new(Wild3ArcanaKind.Protect, "Protect", 20, Wild3Element.Earth, true),
+            new(Wild3ArcanaKind.Valiant, "Valiant", 20, Wild3Element.Earth, true),
+            new(Wild3ArcanaKind.Decelerate, "Decelerate", 30, Wild3Element.Earth, false, true),
+        ],
+        // 5: Zephyr (Hope)
+        5 =>
+        [
+            new(Wild3ArcanaKind.Eraser, "Eraser", 15, Wild3Element.None, false),
+            new(Wild3ArcanaKind.Clearance, "Clearance", 20, Wild3Element.None, true),
+            new(Wild3ArcanaKind.Quicken, "Quicken", 20, Wild3Element.None, true),
+            new(Wild3ArcanaKind.Protect, "Protect", 20, Wild3Element.None, true),
+        ],
+        // 6: Luceid (Dark)
+        6 =>
+        [
+            new(Wild3ArcanaKind.DarkMatter, "Dark Matter", 20, Wild3Element.Dark, false),
+            new(Wild3ArcanaKind.FeebleMind, "Feeble Mind", 20, Wild3Element.Dark, false),
+            new(Wild3ArcanaKind.Fragile, "Fragile", 20, Wild3Element.Dark, false),
+            new(Wild3ArcanaKind.Eraser, "Eraser", 15, Wild3Element.Dark, false),
+        ],
+        // 7: Lolithia (Water / Ice)
+        7 =>
+        [
+            new(Wild3ArcanaKind.Refrigerate, "Refrigerate", 15, Wild3Element.Water, false),
+            new(Wild3ArcanaKind.Shield, "Shield", 20, Wild3Element.Water, true),
+            new(Wild3ArcanaKind.FeebleMind, "Feeble Mind", 20, Wild3Element.Water, false),
+            new(Wild3ArcanaKind.Decelerate, "Decelerate", 30, Wild3Element.Water, false, true),
+        ],
+        // 8: Gorg (Earth)
+        8 =>
+        [
+            new(Wild3ArcanaKind.Pressure, "Pressure", 15, Wild3Element.Earth, false),
+            new(Wild3ArcanaKind.Protect, "Protect", 20, Wild3Element.Earth, true),
+            new(Wild3ArcanaKind.Shield, "Shield", 20, Wild3Element.Earth, true),
+            new(Wild3ArcanaKind.Slow, "Slow", 20, Wild3Element.Earth, false),
+        ],
+        // 9: Nidhogg (Dark)
+        9 =>
+        [
+            new(Wild3ArcanaKind.DarkMatter, "Dark Matter", 20, Wild3Element.Dark, false),
+            new(Wild3ArcanaKind.FeebleMind, "Feeble Mind", 20, Wild3Element.Dark, false),
+            new(Wild3ArcanaKind.Decelerate, "Decelerate", 30, Wild3Element.Dark, false, true),
+            new(Wild3ArcanaKind.Fragile, "Fragile", 20, Wild3Element.Dark, false),
+        ],
+        // 10: Bamulvris (Wind / Time)
+        10 =>
+        [
+            new(Wild3ArcanaKind.Vortex, "Vortex", 15, Wild3Element.Wind, false),
+            new(Wild3ArcanaKind.Quicken, "Quicken", 20, Wild3Element.Wind, true),
+            new(Wild3ArcanaKind.Eraser, "Eraser", 15, Wild3Element.Wind, false),
+            new(Wild3ArcanaKind.Reflect, "Reflect", 25, Wild3Element.Wind, true),
+        ],
+        // 11: Disaster Luck (Light / Luck)
+        11 =>
+        [
+            new(Wild3ArcanaKind.Spectre, "Spectre", 20, Wild3Element.Light, false),
+            new(Wild3ArcanaKind.Revive, "Revive", 30, Wild3Element.Light, true),
+            new(Wild3ArcanaKind.Reflect, "Reflect", 25, Wild3Element.Light, true),
+            new(Wild3ArcanaKind.Eraser, "Eraser", 15, Wild3Element.Light, false),
+        ],
+        _ => [],
+    };
+
+    /// <summary>Returns the deduplicated Arcana spell list unlocked by all 3 Guardian Medium slots equipped on <paramref name="member"/>.</summary>
+    public static IReadOnlyList<Wild3ArcanaSpell> ResolveMemberArcana(Wild3PartyMember member)
+    {
+        var spells = new List<Wild3ArcanaSpell>();
+        var seen = new HashSet<Wild3ArcanaKind>();
+        for (int slot = 0; slot < 3; slot++)
+        {
+            int mediumId = member.GetMediumSlot(slot);
+            if (mediumId < 0) continue;
+            foreach (Wild3ArcanaSpell spell in ResolveMediumArcana(mediumId))
+                if (seen.Add(spell.Kind)) spells.Add(spell);
+        }
+        return spells;
+    }
 
     private static IReadOnlyList<string> ReadContiguousNullTerminated(byte[] elf, uint virtualAddress, int count)
     {
