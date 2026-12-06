@@ -2496,6 +2496,39 @@ public partial class StageScene : Node3D
         return refunded;
     }
 
+    /// <summary>Uses a held Teleport Orb (item 28) to fast-travel directly to a Filgaia stage module.</summary>
+    public bool UseCampTeleportOrb(int stageModuleIndex = 1)
+    {
+        if (_content.Interpreter is not { Stages.Count: > 0 } interp) return false;
+        int clamped = Math.Clamp(stageModuleIndex, 0, interp.Stages.Count - 1);
+        if (!_content.World.UseTeleportOrb(clamped, 0))
+        {
+            _campStatus = "No Teleport Orb held.";
+            RefreshCampMenu();
+            return false;
+        }
+        _campStatus = $"Teleport Orb activated! Warping to {interp.Stages[clamped].Name}...";
+        if (_campPanel is not null) _campPanel.Visible = false;
+        Load(interp.Stages[clamped].Name, 0);
+        return true;
+    }
+
+    /// <summary>Uses a held Growth Egg (item 34) on the selected Drifter to grant +3 Personal Skill Points.</summary>
+    public bool UseCampGrowthEgg()
+    {
+        int idx = _content.World.ActiveLeaderIndex;
+        if (!_content.World.UseGrowthEgg(idx))
+        {
+            _campStatus = "No Growth Egg held (or selected Drifter is KO'd).";
+            RefreshCampMenu();
+            return false;
+        }
+        _campStatus = $"{_content.World.Party[idx].Name} absorbed Growth Egg (+3 PS Points)!";
+        PlaySfxClip(_content.LoadSfxClip(1));
+        RefreshCampMenu();
+        return true;
+    }
+
     /// <summary>Uses a held Exodus Orb to warp cleanly out of a dungeon back to the Filgaia World Map.</summary>
     public bool UseCampExodusOrb()
     {
@@ -3152,6 +3185,11 @@ public partial class StageScene : Node3D
         if (_campPanel is { Visible: true })
         {
             if (@event.IsActionPressed("ps_left")) { CycleCampPage(-1); GetViewport().SetInputAsHandled(); return; }
+            if (_campPage == 0 && @event is InputEventKey { Pressed: true } campKey)
+            {
+                if (campKey.Keycode == Key.G) { UseCampGrowthEgg(); GetViewport().SetInputAsHandled(); return; }
+                if (campKey.Keycode == Key.T) { UseCampTeleportOrb(1); GetViewport().SetInputAsHandled(); return; }
+            }
             if (_campPage == 1 && @event is InputEventKey { Pressed: true } armKey)
             {
                 if (armKey.Keycode == Key.Key1) { UpgradeActiveDrifterArm(Wild3ArmStat.Shot); GetViewport().SetInputAsHandled(); return; }

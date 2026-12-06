@@ -1385,6 +1385,19 @@ public partial class StageContracts : Node
             if (v15Loaded.GetActiveToolSlot(1) != 1 || v15Loaded.GetActiveToolSlot(3) != 2 || !v15Loaded.AlternateCostumesActive)
                 throw new InvalidOperationException($"SaveVersion 15 round-trip lost tool slots or EX Costumes: jet={v15Loaded.GetActiveToolSlot(1)}, gal={v15Loaded.GetActiveToolSlot(3)}, alt={v15Loaded.AlternateCostumesActive}.");
 
+            // Phase 301: Retail Teleport Orb fast-travel & Growth Egg (+3 PS Points) contracts.
+            var orbWorld = new Wild3World(256);
+            arcCatalog.EnsureDefaultParty(orbWorld);
+            if (orbWorld.UseTeleportOrb(5) || orbWorld.UseGrowthEgg(0))
+                throw new InvalidOperationException("UseTeleportOrb/UseGrowthEgg must fail when item stock is 0.");
+            orbWorld.SetItemCount(Wild3ItemIds.TeleportOrb, 1);
+            orbWorld.SetItemCount(Wild3ItemIds.GrowthEgg, 1);
+            int psBefore = orbWorld.Party[0].PsPoints;
+            if (!orbWorld.UseTeleportOrb(5, 2) || orbWorld.StageModule != 5 || orbWorld.MapSlice != 2 || orbWorld.GetItemCount(Wild3ItemIds.TeleportOrb) != 0)
+                throw new InvalidOperationException("UseTeleportOrb did not consume orb and update destination stage/slice.");
+            if (!orbWorld.UseGrowthEgg(0) || orbWorld.Party[0].PsPoints != psBefore + 3 || orbWorld.GetItemCount(Wild3ItemIds.GrowthEgg) != 0)
+                throw new InvalidOperationException("UseGrowthEgg did not consume egg and award +3 PS Points.");
+
             GD.Print($"STAGE_CONTRACTS_OK: {stages.Count} stage modules and the event data header read from the installed disc; "
                 + $"{scriptHeaders.Count} script headers and {programGroups.Count} programs; "
                 + $"{eventData.Images.Count} stage images; the first holds {worldScript.Instructions.Count} instructions and {eventImage.Records.Count} records, {withText} of them with the game's own text; "

@@ -1289,6 +1289,24 @@ public sealed class Wild3World(int valueCount)
         return true;
     }
 
+    /// <summary>Uses a retail Teleport Orb (item 28) to fast-travel directly to <paramref name="destinationStageModule"/>.</summary>
+    public bool UseTeleportOrb(int destinationStageModule, int destinationSlice = 0)
+    {
+        if (destinationStageModule < 0 || !TryConsumeItem(Wild3ItemIds.TeleportOrb)) return false;
+        StageModule = destinationStageModule;
+        MapSlice = Math.Max(0, destinationSlice);
+        return true;
+    }
+
+    /// <summary>Uses a retail Growth Egg (item 34) on a living Drifter to grant +3 Personal Skill Points.</summary>
+    public bool UseGrowthEgg(int memberIndex)
+    {
+        if (!TryGetPartyMember(memberIndex, out Wild3PartyMember m) || m.Hp <= 0 || !TryConsumeItem(Wild3ItemIds.GrowthEgg))
+            return false;
+        m.PsPoints += 3;
+        return true;
+    }
+
     /// <summary>Exchanges 1 retail Relic Coin (item 25) at the Black Box for 1,000 Gella.</summary>
     public bool ExchangeRelicCoin()
     {
