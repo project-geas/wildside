@@ -33,6 +33,8 @@ public partial class BattleScene : Control
 
     /// <summary>When true, <see cref="ConfirmCommand"/> stages each Drifter's command until all living party members are queued, then resolves an RFX-interleaved round.</summary>
     public bool RoundQueueMode { get; set; }
+    /// <summary>Commands currently staged in <see cref="RoundQueueMode"/>.</summary>
+    public IReadOnlyList<Wild3QueuedCommand> QueuedCommands => _queuedCommands;
     private ProceduralSkyMaterial? _arenaSkyMat;
     private StandardMaterial3D? _arenaFloorMat;
     private StandardMaterial3D? _arenaRingMat;
@@ -1118,20 +1120,24 @@ public partial class BattleScene : Control
         Wild3PartyMember actor = _content.World.Party[_activeMember];
         if (RoundQueueMode)
         {
+            int param = 0;
             Wild3BattleCommandKind kind = _selectedCommand switch
             {
-                0 => Wild3BattleCommandKind.Attack,
-                1 => Wild3BattleCommandKind.Guard,
-                2 => Wild3BattleCommandKind.Reload,
-                3 => Wild3BattleCommandKind.Arcana,
-                4 => Wild3BattleCommandKind.Gatling,
-                5 => Wild3BattleCommandKind.Summon,
-                6 => Wild3BattleCommandKind.Extension,
-                7 => Wild3BattleCommandKind.FinestArts,
+                0 => actor.Bullets == 0 && actor.Fp >= 100 ? Wild3BattleCommandKind.FinestArts : Wild3BattleCommandKind.Attack,
+                1 => Wild3BattleCommandKind.Gatling,
+                2 => Wild3BattleCommandKind.MediumArcana,
+                3 => Wild3BattleCommandKind.Summon,
+                4 => Wild3BattleCommandKind.Mystic,
+                5 => Wild3BattleCommandKind.Steal,
+                6 => Wild3BattleCommandKind.Reload,
+                7 => Wild3BattleCommandKind.Guard,
                 8 => Wild3BattleCommandKind.Escape,
+                9 => Wild3BattleCommandKind.Item,
                 _ => Wild3BattleCommandKind.Attack,
             };
-            QueueActiveMemberCommand(kind, _selectedEnemy);
+            if (kind == Wild3BattleCommandKind.MediumArcana) param = _selectedArcanaIndex;
+            else if (kind == Wild3BattleCommandKind.Summon) param = Math.Max(0, battle.SelectBestMediumSlot(_activeMember, _selectedEnemy));
+            QueueActiveMemberCommand(kind, _selectedEnemy, param);
             return;
         }
 
@@ -1490,8 +1496,14 @@ public partial class BattleScene : Control
             _queuedCommands.Clear();
             return ExecuteFullPartyRound(batch);
         }
+        string cmdLabel = kind.ToString();
+        if (kind == Wild3BattleCommandKind.MediumArcana)
+        {
+            IReadOnlyList<Wild3ArcanaSpell> spells = GetActiveMemberArcana();
+            if (spells.Count > 0) cmdLabel = spells[Math.Clamp(param, 0, spells.Count - 1)].Name;
+        }
         AdvanceMember();
-        _logLabel.Text = $"Queued {kind} ({_queuedCommands.Count}/{livingCount} Drifters ready) — select for {_content.World.Party[_activeMember].Name}.";
+        _logLabel.Text = $"Queued {cmdLabel} ({_queuedCommands.Count}/{livingCount} Drifters ready) — select for {_content.World.Party[_activeMember].Name}.";
         RefreshView();
         return [];
     }

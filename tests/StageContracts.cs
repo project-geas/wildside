@@ -1307,6 +1307,26 @@ public partial class StageContracts : Node
             if (!fragRes.Succeeded || !arcEnemy.DefenseHalved)
                 throw new InvalidOperationException($"ExecuteArcanaSpell Fragile failed: {fragRes.Summary}");
 
+            // Phase 294: ExecuteQueuedRound full 10-command parity (MediumArcana, Mystic, Steal, Item).
+            var rqWorld = new Wild3World(256);
+            arcCatalog.EnsureDefaultParty(rqWorld);
+            rqWorld.Party[0].SetMediumSlot(0, 1); // Moor Gault (0=Cremate, 1=Fragile)
+            rqWorld.Party[0].Hp = rqWorld.Party[0].MaxHp / 2;
+            rqWorld.Party[1].Hp = rqWorld.Party[1].MaxHp / 2;
+            rqWorld.SetItemCount(Wild3ItemIds.HealBerry, 4);
+            var rqEnemy = new Wild3Enemy("Queue Boss", 600, 10, 6, 80, 40, stealItemId: Wild3ItemIds.HealBerry, stealRate: 100, weakElement: Wild3Element.Fire);
+            var rqBattle = new Wild3Battle(0, rqWorld, [rqEnemy]);
+            for (int i = 0; i < 4; i++) rqWorld.Party[i].Fp = 60;
+            IReadOnlyList<string> rqLog = rqBattle.ExecuteQueuedRound(
+            [
+                new Wild3QueuedCommand(0, Wild3BattleCommandKind.MediumArcana, 0, 1), // Fragile
+                new Wild3QueuedCommand(1, Wild3BattleCommandKind.Steal, 0),
+                new Wild3QueuedCommand(2, Wild3BattleCommandKind.Mystic, 0),
+                new Wild3QueuedCommand(3, Wild3BattleCommandKind.Item, 0),
+            ], arcCatalog);
+            if (!rqEnemy.DefenseHalved || !rqEnemy.Stolen || rqLog.Count < 4)
+                throw new InvalidOperationException($"ExecuteQueuedRound MediumArcana/Steal/Mystic/Item failed: defHalved={rqEnemy.DefenseHalved}, stolen={rqEnemy.Stolen}, log={rqLog.Count}.");
+
             GD.Print($"STAGE_CONTRACTS_OK: {stages.Count} stage modules and the event data header read from the installed disc; "
                 + $"{scriptHeaders.Count} script headers and {programGroups.Count} programs; "
                 + $"{eventData.Images.Count} stage images; the first holds {worldScript.Instructions.Count} instructions and {eventImage.Records.Count} records, {withText} of them with the game's own text; "

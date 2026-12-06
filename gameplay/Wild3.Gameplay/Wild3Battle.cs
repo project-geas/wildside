@@ -45,6 +45,10 @@ public enum Wild3BattleCommandKind
     FragileArcana,
     QuickArcana,
     Escape,
+    MediumArcana,
+    Mystic,
+    Steal,
+    Item,
 }
 
 /// <summary>One party member's queued command for an RFX-ordered battle round.</summary>
@@ -426,6 +430,80 @@ public sealed class Wild3Battle
                     case Wild3BattleCommandKind.Escape:
                         if (Escape()) roundLog.Add($"{actor.Name} led the party to escape!");
                         break;
+                    case Wild3BattleCommandKind.MediumArcana:
+                    {
+                        IReadOnlyList<Wild3ArcanaSpell> spells = Wild3Catalog.ResolveMemberArcana(actor);
+                        if (spells.Count > 0)
+                        {
+                            Wild3ArcanaSpell sp = spells[Math.Clamp(cmd.Param, 0, spells.Count - 1)];
+                            bool ext = !sp.TargetsAlly && !sp.TargetsAllEnemies && LivingEnemyCount >= 2 && actor.Fp >= 50;
+                            Wild3ArcanaOutcome res = ExecuteArcanaSpell(turnActor.Index, sp, enemyTarget, extension: ext);
+                            if (res.Succeeded) roundLog.Add(res.Summary);
+                        }
+                        else if (enemyTarget >= 0)
+                        {
+                            int dmg = PartyArcana(turnActor.Index, enemyTarget, 25);
+                            if (dmg > 0) roundLog.Add($"{actor.Name} cast {skillLabel("Arcana")} on {Enemies[enemyTarget].Name} for {dmg}!");
+                        }
+                        break;
+                    }
+                    case Wild3BattleCommandKind.Mystic:
+                    {
+                        int itemId = cmd.Param > 0 ? cmd.Param : Wild3ItemIds.HealBerry;
+                        if (cmd.Param <= 0)
+                        {
+                            bool anyFallen = false, anyStatus = false;
+                            for (int i = 0; i < World.Party.Count; i++)
+                            {
+                                if (World.Party[i].Hp <= 0) anyFallen = true;
+                                else if (World.Party[i].Status != Wild3Status.None) anyStatus = true;
+                            }
+                            if (anyFallen && World.GetItemCount(Wild3ItemIds.ReviveFruit) > 0) itemId = Wild3ItemIds.ReviveFruit;
+                            else if (anyStatus && World.GetItemCount(Wild3ItemIds.Nectar) > 0) itemId = Wild3ItemIds.Nectar;
+                        }
+                        int effect = PartyMystic(turnActor.Index, itemId, 25);
+                        if (effect > 0)
+                        {
+                            string iName = catalog is not null && itemId >= 0 && itemId < catalog.ItemNames.Count ? catalog.ItemNames[itemId] : $"Item #{itemId}";
+                            roundLog.Add($"{actor.Name} used {skillLabel("Mystic")} ({iName}, +{effect})!");
+                        }
+                        break;
+                    }
+                    case Wild3BattleCommandKind.Steal:
+                    {
+                        if (enemyTarget < 0) break;
+                        int stolenId = PartySteal(turnActor.Index, enemyTarget);
+                        if (stolenId >= 0)
+                        {
+                            string iName = catalog is not null && stolenId < catalog.ItemNames.Count ? catalog.ItemNames[stolenId] : $"Item #{stolenId}";
+                            roundLog.Add($"{actor.Name} stole {iName} from {Enemies[enemyTarget].Name}!");
+                        }
+                        break;
+                    }
+                    case Wild3BattleCommandKind.Item:
+                    {
+                        int itemId = cmd.Param > 0 ? cmd.Param : Wild3ItemIds.HealBerry;
+                        int ally = turnActor.Index;
+                        int fallen = -1;
+                        for (int i = 0; i < World.Party.Count; i++)
+                        {
+                            if (World.Party[i].Hp <= 0) { fallen = i; break; }
+                            if (World.Party[i].Hp * 100 / Math.Max(1, World.Party[i].MaxHp) < World.Party[ally].Hp * 100 / Math.Max(1, World.Party[ally].MaxHp))
+                                ally = i;
+                        }
+                        if (cmd.Param <= 0 && fallen >= 0 && World.GetItemCount(Wild3ItemIds.ReviveFruit) > 0)
+                        {
+                            itemId = Wild3ItemIds.ReviveFruit;
+                            ally = fallen;
+                        }
+                        int healed = PartyUseItem(itemId, ally);
+                        if (healed > 0)
+                        {
+                            string iName = catalog is not null && itemId >= 0 && itemId < catalog.ItemNames.Count ? catalog.ItemNames[itemId] : $"Item #{itemId}";
+                            roundLog.Add($"{actor.Name} used {iName} on {World.Party[ally].Name} (+{healed} HP)!");
+                        }
+                        break;
+                    }
                 }
             }
             else
