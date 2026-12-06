@@ -802,14 +802,7 @@ public partial class StageScene : Node3D
                 MaterialOverride = CreateCelMaterial(new Color(0.58f, 0.30f, 0.14f), 0.45f),
             };
             var excl = new Node3D { Name = "EncounterExclamation", Visible = false };
-            var exclMat = new StandardMaterial3D
-            {
-                AlbedoColor = new Color(1.0f, 0.96f, 0.72f),
-                EmissionEnabled = true,
-                Emission = new Color(1.0f, 0.92f, 0.40f),
-                EmissionEnergyMultiplier = 1.6f,
-                ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded,
-            };
+            var exclMat = CreateEmissiveMaterial(new Color(1.0f, 0.96f, 0.72f), new Color(1.0f, 0.92f, 0.40f), 1.6f);
             excl.AddChild(new MeshInstance3D
             {
                 Name = "Stem",
@@ -1282,6 +1275,19 @@ public partial class StageScene : Node3D
         return label;
     }
 
+    private static StandardMaterial3D CreateEmissiveMaterial(
+        Color albedo, Color emission, float energy,
+        bool alpha = false, bool doubleSided = false) => new()
+    {
+        AlbedoColor = albedo,
+        EmissionEnabled = true,
+        Emission = emission,
+        EmissionEnergyMultiplier = energy,
+        ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded,
+        Transparency = alpha ? BaseMaterial3D.TransparencyEnum.Alpha : BaseMaterial3D.TransparencyEnum.Disabled,
+        CullMode = doubleSided ? BaseMaterial3D.CullModeEnum.Disabled : BaseMaterial3D.CullModeEnum.Back,
+    };
+
     /// <summary>Creates a Wild Arms 3 cel-shaded 2-tone Toon material with an inverted-hull black ink outline pass.</summary>
     private static StandardMaterial3D CreateCelMaterial(Color albedo, float outlineThickness = 0.45f)
     {
@@ -1521,7 +1527,7 @@ public partial class StageScene : Node3D
             mount.Position = new Vector3(0f, 4f, 0f);
             var hullMat = CreateCelMaterial(new Color(0.76f, 0.70f, 0.58f), 0.35f);
             if (_content.LoadStageObjectTexture(0) is { } platingTex) hullMat.AlbedoTexture = platingTex;
-            var glowMat = new StandardMaterial3D { AlbedoColor = new Color(0.28f, 0.88f, 1.0f), EmissionEnabled = true, Emission = new Color(0.28f, 0.88f, 1.0f), EmissionEnergyMultiplier = 1.8f, ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded };
+            var glowMat = CreateEmissiveMaterial(new Color(0.28f, 0.88f, 1.0f), new Color(0.28f, 0.88f, 1.0f), 1.8f);
             mount.AddChild(new MeshInstance3D { Mesh = new BoxMesh { Size = new Vector3(22f, 8f, 34f) }, Position = new Vector3(0f, 7f, 0f), MaterialOverride = hullMat });
             mount.AddChild(new MeshInstance3D { Mesh = new BoxMesh { Size = new Vector3(8f, 2.5f, 16f) }, Position = new Vector3(-14f, 6f, 4f), RotationDegrees = new Vector3(0f, 0f, -12f), MaterialOverride = hullMat });
             mount.AddChild(new MeshInstance3D { Mesh = new BoxMesh { Size = new Vector3(8f, 2.5f, 16f) }, Position = new Vector3(14f, 6f, 4f), RotationDegrees = new Vector3(0f, 0f, 12f), MaterialOverride = hullMat });
@@ -1542,7 +1548,7 @@ public partial class StageScene : Node3D
             crestMat.EmissionEnabled = true;
             crestMat.Emission = new Color(1.0f, 0.84f, 0.28f);
             crestMat.EmissionEnergyMultiplier = 0.38f;
-            var jetMat = new StandardMaterial3D { AlbedoColor = new Color(1.0f, 0.62f, 0.16f), EmissionEnabled = true, Emission = new Color(1.0f, 0.56f, 0.14f), EmissionEnergyMultiplier = 2.0f, ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded };
+            var jetMat = CreateEmissiveMaterial(new Color(1.0f, 0.62f, 0.16f), new Color(1.0f, 0.56f, 0.14f), 2.0f);
             mount.AddChild(new MeshInstance3D { Mesh = new BoxMesh { Size = new Vector3(14f, 10f, 42f) }, Position = new Vector3(0f, 14f, 0f), MaterialOverride = dragonMat });
             mount.AddChild(new MeshInstance3D { Mesh = new PrismMesh { Size = new Vector3(10f, 10f, 12f) }, Position = new Vector3(0f, 16f, -24f), RotationDegrees = new Vector3(-90f, 0f, 0f), MaterialOverride = crestMat });
             mount.AddChild(new MeshInstance3D { Name = "WingLeft", Mesh = new BoxMesh { Size = new Vector3(32f, 2.5f, 16f) }, Position = new Vector3(-20f, 16f, 3f), RotationDegrees = new Vector3(0f, 16f, -10f), MaterialOverride = wingMat });
@@ -2192,33 +2198,9 @@ public partial class StageScene : Node3D
         var towerMat = CreateCelMaterial(new Color(0.92f, 0.80f, 0.56f), 0.35f);
         if (_content.LoadStageObjectTexture(0) is { } objTex)
             towerMat.AlbedoTexture = objTex;
-        var crystalMat = new StandardMaterial3D
-        {
-            AlbedoColor = new Color(1.0f, 0.92f, 0.38f),
-            EmissionEnabled = true,
-            Emission = new Color(1.0f, 0.85f, 0.25f),
-            EmissionEnergyMultiplier = 1.6f,
-            ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded,
-        };
-        var beaconRingMat = new StandardMaterial3D
-        {
-            AlbedoColor = new Color(1.0f, 0.84f, 0.28f, 0.88f),
-            EmissionEnabled = true,
-            Emission = new Color(1.0f, 0.78f, 0.22f),
-            EmissionEnergyMultiplier = 1.6f,
-            ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded,
-            Transparency = BaseMaterial3D.TransparencyEnum.Alpha,
-        };
-        var beaconBeamMat = new StandardMaterial3D
-        {
-            AlbedoColor = new Color(1.0f, 0.88f, 0.38f, 0.30f),
-            EmissionEnabled = true,
-            Emission = new Color(1.0f, 0.84f, 0.32f),
-            EmissionEnergyMultiplier = 1.4f,
-            ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded,
-            Transparency = BaseMaterial3D.TransparencyEnum.Alpha,
-            CullMode = BaseMaterial3D.CullModeEnum.Disabled,
-        };
+        var crystalMat = CreateEmissiveMaterial(new Color(1.0f, 0.92f, 0.38f), new Color(1.0f, 0.85f, 0.25f), 1.6f);
+        var beaconRingMat = CreateEmissiveMaterial(new Color(1.0f, 0.84f, 0.28f, 0.88f), new Color(1.0f, 0.78f, 0.22f), 1.6f, alpha: true);
+        var beaconBeamMat = CreateEmissiveMaterial(new Color(1.0f, 0.88f, 0.38f, 0.30f), new Color(1.0f, 0.84f, 0.32f), 1.4f, alpha: true, doubleSided: true);
         for (int i = 0; i < FilgaiaLandmarks.Length; i++)
         {
             float angle = i * (MathF.PI * 2f / FilgaiaLandmarks.Length);
@@ -3605,15 +3587,7 @@ public partial class StageScene : Node3D
             Visible = !opened,
             Mesh = new TorusMesh { InnerRadius = 7.4f, OuterRadius = 8.4f },
             Position = new Vector3(0f, 0.4f, 0f),
-            MaterialOverride = new StandardMaterial3D
-            {
-                AlbedoColor = new Color(1.0f, 0.86f, 0.30f, 0.80f),
-                EmissionEnabled = true,
-                Emission = new Color(1.0f, 0.82f, 0.24f),
-                EmissionEnergyMultiplier = 1.4f,
-                ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded,
-                Transparency = BaseMaterial3D.TransparencyEnum.Alpha,
-            },
+            MaterialOverride = CreateEmissiveMaterial(new Color(1.0f, 0.86f, 0.30f, 0.80f), new Color(1.0f, 0.82f, 0.24f), 1.4f, alpha: true),
         });
         _stageChestLid = new Node3D { Name = "ChestLid", Position = new Vector3(0f, 7f, -4f) };
         _stageChestLid.AddChild(new MeshInstance3D
@@ -3663,15 +3637,7 @@ public partial class StageScene : Node3D
             Name = "SaveGemAuraRing",
             Mesh = new TorusMesh { InnerRadius = 8.2f, OuterRadius = 9.4f },
             Position = new Vector3(0f, 0.4f, 0f),
-            MaterialOverride = new StandardMaterial3D
-            {
-                AlbedoColor = new Color(0.28f, 0.88f, 1.0f, 0.85f),
-                EmissionEnabled = true,
-                Emission = new Color(0.24f, 0.82f, 1.0f),
-                EmissionEnergyMultiplier = 1.7f,
-                ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded,
-                Transparency = BaseMaterial3D.TransparencyEnum.Alpha,
-            },
+            MaterialOverride = CreateEmissiveMaterial(new Color(0.28f, 0.88f, 1.0f, 0.85f), new Color(0.24f, 0.82f, 1.0f), 1.7f, alpha: true),
         });
         _saveGemCrystal = new MeshInstance3D
         {

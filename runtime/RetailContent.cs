@@ -351,15 +351,16 @@ public partial class RetailContent : Node
         catch (Exception ex) when (ex is InvalidDataException or IOException) { return null; }
     }
 
+    private static ImageTexture CreateRgbaTexture(int width, int height, byte[] rgba) =>
+        ImageTexture.CreateFromImage(Image.CreateFromData(width, height, false, Image.Format.Rgba8, rgba));
+
     /// <summary>Decodes one 4bpp UI sheet (e.g. block 2, 512x280 window frames) from <c>SYS/SYS.BIN</c>.</summary>
     public ImageTexture? LoadSysUiSheet(int blockIndex = 2, int width = 512, int paletteIndex = 0)
     {
         if (SysArchive is not { } sys) return null;
         byte[] rgba = sys.Decode4BppSheetRgba(blockIndex, width, paletteIndex);
         if (rgba.Length < width * 4) return null;
-        int height = rgba.Length / (width * 4);
-        var img = Image.CreateFromData(width, height, false, Image.Format.Rgba8, rgba);
-        return ImageTexture.CreateFromImage(img);
+        return CreateRgbaTexture(width, rgba.Length / (width * 4), rgba);
     }
 
     /// <summary>Decodes the retail texture sheet for monster <paramref name="monsterId"/> from <c>BTL/BTLMON.BIN</c>.</summary>
@@ -367,9 +368,9 @@ public partial class RetailContent : Node
     {
         if (Monsters is not { } monsters || !File.Exists(MonsterPath)) return null;
         using FileStream stream = File.OpenRead(MonsterPath);
-        if (monsters.DecodeTexture(stream, monsterId) is not { } tex) return null;
-        var img = Image.CreateFromData(tex.Width, tex.Height, false, Image.Format.Rgba8, tex.RgbaPixels);
-        return ImageTexture.CreateFromImage(img);
+        return monsters.DecodeTexture(stream, monsterId) is { } tex
+            ? CreateRgbaTexture(tex.Width, tex.Height, tex.RgbaPixels)
+            : null;
     }
 
     /// <summary>Decodes the retail combat stats for monster <paramref name="monsterId"/> from <c>BTL/BTLMON.BIN</c> sub-block 7.</summary>
@@ -405,39 +406,34 @@ public partial class RetailContent : Node
         string path = Path.Combine(GlobalRoot, RetailInstallation.DiscFolder, Wild3BattleArenaArchive.BattleObjectFile);
         if (!File.Exists(path)) return null;
         using FileStream stream = File.OpenRead(path);
-        if (arenas.DecodeBattleObjectTexture(stream, sheetIndex) is not { } tex) return null;
-        var img = Image.CreateFromData(tex.Width, tex.Height, false, Image.Format.Rgba8, tex.RgbaPixels);
-        return ImageTexture.CreateFromImage(img);
+        return arenas.DecodeBattleObjectTexture(stream, sheetIndex) is { } tex
+            ? CreateRgbaTexture(tex.Width, tex.Height, tex.RgbaPixels)
+            : null;
+    }
+
+    private byte[]? LoadStageObjectBytes()
+    {
+        if (_cachedStgObjBytes is not null) return _cachedStgObjBytes;
+        string path = Path.Combine(GlobalRoot, RetailInstallation.DiscFolder, Wild3FieldModelArchive.FieldObjFile);
+        return File.Exists(path) ? (_cachedStgObjBytes = File.ReadAllBytes(path)) : null;
     }
 
     /// <summary>Decodes shared field object 256x256 texture sheet <paramref name="sheetIndex"/> (0 or 1) from <c>STG/STGOBJ.BIN</c>.</summary>
     public ImageTexture? LoadStageObjectTexture(int sheetIndex, int paletteIndex = 0)
     {
-        if (FieldModels is not { } fm || SysArchive is not { PaletteBytes.Length: >= 1024 } sys) return null;
-        if (_cachedStgObjBytes is null)
-        {
-            string path = Path.Combine(GlobalRoot, RetailInstallation.DiscFolder, Wild3FieldModelArchive.FieldObjFile);
-            if (!File.Exists(path)) return null;
-            _cachedStgObjBytes = File.ReadAllBytes(path);
-        }
-        int palOff = (Math.Abs(paletteIndex) * 1024) % Math.Max(1024, sys.PaletteBytes.Length - 1023);
-        if (fm.DecodeStageObjectTexture(_cachedStgObjBytes, sys.PaletteBytes.AsSpan(palOff, 1024), sheetIndex) is not { } tex)
+        if (FieldModels is not { } fm || SysArchive is not { PaletteBytes.Length: >= 1024 } sys || LoadStageObjectBytes() is not { } bytes)
             return null;
-        var img = Image.CreateFromData(tex.Width, tex.Height, false, Image.Format.Rgba8, tex.RgbaPixels);
-        return ImageTexture.CreateFromImage(img);
+        int palOff = (Math.Abs(paletteIndex) * 1024) % Math.Max(1024, sys.PaletteBytes.Length - 1023);
+        return fm.DecodeStageObjectTexture(bytes, sys.PaletteBytes.AsSpan(palOff, 1024), sheetIndex) is { } tex
+            ? CreateRgbaTexture(tex.Width, tex.Height, tex.RgbaPixels)
+            : null;
     }
 
     /// <summary>Decodes entry <paramref name="index"/> from <c>STG/STGOBJ.BIN</c> into a Godot 3D <see cref="ArrayMesh"/>.</summary>
     public ArrayMesh? LoadStageObjectMesh(int index)
     {
-        if (FieldModels is not { } fm) return null;
-        if (_cachedStgObjBytes is null)
-        {
-            string path = Path.Combine(GlobalRoot, RetailInstallation.DiscFolder, Wild3FieldModelArchive.FieldObjFile);
-            if (!File.Exists(path)) return null;
-            _cachedStgObjBytes = File.ReadAllBytes(path);
-        }
-        if (fm.DecodeStageObjectMesh(_cachedStgObjBytes, index) is not { TriangleCount: > 0 } m) return null;
+        if (FieldModels is not { } fm || LoadStageObjectBytes() is not { } bytes) return null;
+        if (fm.DecodeStageObjectMesh(bytes, index) is not { TriangleCount: > 0 } m) return null;
         return BuildStageArrayMesh(m);
     }
 
@@ -554,32 +550,24 @@ public partial class RetailContent : Node
         return Wild3SfxBank.ReadArchiveBank(exe, Wild3SfxBank.StageSfxTableAddress, Wild3SfxBank.StageSfxBankCount, s, s.Length, idx);
     }
 
-    /// <summary>Decodes one battle sound effect clip from <c>BTL/BTLSE.BIN</c> bank 0 into a mono <see cref="AudioStreamWav"/>.</summary>
-    public AudioStreamWav? LoadBattleSfxClip(int clipIndex)
+    private static AudioStreamWav? DecodeSfxClip(Wild3SfxBank? bank, int clipIndex)
     {
-        if (BattleSfxBank is not { } bank || bank.Clips.Count == 0) return null;
-        byte[] pcm = bank.DecodeClipPcm16(Math.Abs(clipIndex) % bank.Clips.Count);
-        if (pcm.Length == 0) return null;
-        return new AudioStreamWav { Data = pcm, Format = AudioStreamWav.FormatEnum.Format16Bits, MixRate = Wild3SfxBank.DefaultSampleRate, Stereo = false };
-    }
-
-    public AudioStreamWav? LoadSfxClip(int clipIndex)
-    {
-        if (SfxBank is not { } bank) return null;
+        if (bank is null) return null;
         byte[] pcm = bank.DecodeClipPcm16(clipIndex);
-        if (pcm.Length == 0) return null;
-        return new AudioStreamWav
-        {
-            Data = pcm,
-            Format = AudioStreamWav.FormatEnum.Format16Bits,
-            MixRate = Wild3SfxBank.DefaultSampleRate,
-            Stereo = false,
-        };
+        return pcm.Length == 0
+            ? null
+            : new AudioStreamWav { Data = pcm, Format = AudioStreamWav.FormatEnum.Format16Bits, MixRate = Wild3SfxBank.DefaultSampleRate, Stereo = false };
     }
 
-    /// <summary>Decodes up to <paramref name="maxSeconds"/> of a retail BGM track into a Godot <see cref="AudioStreamWav"/>.</summary>
+    /// <summary>Decodes one battle sound effect clip from <c>BTL/BTLSE.BIN</c> bank 0 into a mono <see cref="AudioStreamWav"/>.</summary>
+    public AudioStreamWav? LoadBattleSfxClip(int clipIndex) =>
+        BattleSfxBank is { Clips.Count: > 0 } bank ? DecodeSfxClip(bank, Math.Abs(clipIndex) % bank.Clips.Count) : null;
+
+    public AudioStreamWav? LoadSfxClip(int clipIndex) => DecodeSfxClip(SfxBank, clipIndex);
+
     private readonly Dictionary<(int Track, int MaxSec), AudioStreamWav> _bgmCache = [];
 
+    /// <summary>Decodes up to <paramref name="maxSeconds"/> of a retail BGM track into a Godot <see cref="AudioStreamWav"/>.</summary>
     public AudioStreamWav? LoadBgmTrack(int trackIndex, int maxSeconds = 0)
     {
         if (_bgmCache.TryGetValue((trackIndex, maxSeconds), out AudioStreamWav? cached)) return cached;
