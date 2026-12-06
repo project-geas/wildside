@@ -3291,31 +3291,39 @@ public partial class StageScene : Node3D
         _ => new[] { 98, 120 },
     };
 
-    /// <summary>Plays the retail Wild Arms 3 Ending FMV (<c>BGM/END001.PSS</c>) after defeating Final Boss Beatrice.</summary>
     private ColorRect? _movieBackdrop;
     private bool _activeMovieIsEnding;
     private int _intermissionGalleryIndex;
 
-    /// <summary>Plays one of the 4 retail chapter intermission anime FMVs (<c>BGM/STOP01.PSS</c>..<c>STOP04.PSS</c>).</summary>
-    public MoviePlayer? PlayIntermissionMovie(int index)
+    private MoviePlayer? StartFullscreenMovie(string path, string backdropName, string playerName, bool isEnding)
     {
-        string path = _content.ResolveIntermissionMovie(index);
         if (!File.Exists(path)) return null;
         StopActiveMovie();
-        if (_bgmPlayer is not null && _bgmPlayer.Playing) _bgmPlayer.StreamPaused = true;
+        if (isEnding)
+        {
+            if (_bgmPlayer is not null) { _bgmPlayer.Stop(); _bgmPlayer.Stream = null; }
+        }
+        else if (_bgmPlayer is not null && _bgmPlayer.Playing)
+        {
+            _bgmPlayer.StreamPaused = true;
+        }
         Vector2 vpSize = GetViewport().GetVisibleRect().Size;
-        var backdrop = new ColorRect { Name = "IntermissionMovieBackdrop", Color = Colors.Black, Size = vpSize };
+        var backdrop = new ColorRect { Name = backdropName, Color = Colors.Black, Size = vpSize };
         backdrop.SetAnchorsPreset(Control.LayoutPreset.TopLeft);
-        var player = new MoviePlayer { Name = $"Intermission Movie {index + 1}" };
+        var player = new MoviePlayer { Name = playerName };
         player.SetAnchorsPreset(Control.LayoutPreset.FullRect);
         backdrop.AddChild(player);
         AddChild(backdrop);
         player.Start(PS2Movie.Open(path));
         _movieBackdrop = backdrop;
-        _activeMovieIsEnding = false;
+        _activeMovieIsEnding = isEnding;
         EndingMovie = player;
         return player;
     }
+
+    /// <summary>Plays one of the 4 retail chapter intermission anime FMVs (<c>BGM/STOP01.PSS</c>..<c>STOP04.PSS</c>).</summary>
+    public MoviePlayer? PlayIntermissionMovie(int index) =>
+        StartFullscreenMovie(_content.ResolveIntermissionMovie(index), "IntermissionMovieBackdrop", $"Intermission Movie {index + 1}", isEnding: false);
 
     /// <summary>Stops any active full-screen FMV overlay and resumes stage BGM.</summary>
     public void StopActiveMovie()
@@ -3332,24 +3340,9 @@ public partial class StageScene : Node3D
         }
     }
 
-    public MoviePlayer? PlayEndingMovie()
-    {
-        if (!File.Exists(_content.EndingMovie)) return null;
-        StopActiveMovie();
-        if (_bgmPlayer is not null) { _bgmPlayer.Stop(); _bgmPlayer.Stream = null; }
-        Vector2 vpSize = GetViewport().GetVisibleRect().Size;
-        var backdrop = new ColorRect { Name = "EndingMovieBackdrop", Color = Colors.Black, Size = vpSize };
-        backdrop.SetAnchorsPreset(Control.LayoutPreset.TopLeft);
-        var player = new MoviePlayer { Name = "Ending Movie" };
-        player.SetAnchorsPreset(Control.LayoutPreset.FullRect);
-        backdrop.AddChild(player);
-        AddChild(backdrop);
-        player.Start(PS2Movie.Open(_content.EndingMovie));
-        _movieBackdrop = backdrop;
-        _activeMovieIsEnding = true;
-        EndingMovie = player;
-        return player;
-    }
+    /// <summary>Plays the retail Wild Arms 3 Ending FMV (<c>BGM/END001.PSS</c>) after defeating Final Boss Beatrice.</summary>
+    public MoviePlayer? PlayEndingMovie() =>
+        StartFullscreenMovie(_content.EndingMovie, "EndingMovieBackdrop", "Ending Movie", isEnding: true);
 
     public Scenes.Battle.BattleScene StartStoryBossBattle() =>
         StartBattleOverlay(Wild3World.StoryBossFormation(_content.World.StoryBeat));

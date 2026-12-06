@@ -594,19 +594,10 @@ public partial class TitleSequence : Control
             OffsetBottom = MenuTop + title.Items.Count * MenuStep + 56,
             MouseFilter = MouseFilterEnum.Ignore,
         };
-        menuBack.AddThemeStyleboxOverride("panel", new StyleBoxFlat
-        {
-            BgColor = new Color(0.05f, 0.08f, 0.18f, 0.78f),
-            BorderColor = new Color(0.90f, 0.76f, 0.38f, 0.90f),
-            BorderWidthLeft = 2,
-            BorderWidthTop = 2,
-            BorderWidthRight = 2,
-            BorderWidthBottom = 2,
-            CornerRadiusTopLeft = 4,
-            CornerRadiusTopRight = 4,
-            CornerRadiusBottomLeft = 4,
-            CornerRadiusBottomRight = 4,
-        });
+        menuBack.AddThemeStyleboxOverride("panel", CreateFrameStyle(
+            new Color(0.05f, 0.08f, 0.18f, 0.78f),
+            new Color(0.90f, 0.76f, 0.38f, 0.90f),
+            cornerRadius: 4));
         picture.AddChild(menuBack);
         _menu = new Control { AnchorRight = 1, AnchorBottom = 1 };
         picture.AddChild(_menu);
@@ -697,23 +688,10 @@ public partial class TitleSequence : Control
             OffsetRight = 604,
             OffsetBottom = 418,
         };
-        _savePanel.AddThemeStyleboxOverride("panel", new StyleBoxFlat
-        {
-            BgColor = new Color(0.05f, 0.08f, 0.20f, 0.92f),
-            BorderColor = new Color(0.92f, 0.78f, 0.40f, 0.96f),
-            BorderWidthLeft = 2,
-            BorderWidthTop = 2,
-            BorderWidthRight = 2,
-            BorderWidthBottom = 2,
-            CornerRadiusTopLeft = 6,
-            CornerRadiusTopRight = 6,
-            CornerRadiusBottomLeft = 6,
-            CornerRadiusBottomRight = 6,
-            ContentMarginLeft = 14,
-            ContentMarginRight = 14,
-            ContentMarginTop = 10,
-            ContentMarginBottom = 10,
-        });
+        _savePanel.AddThemeStyleboxOverride("panel", CreateFrameStyle(
+            new Color(0.05f, 0.08f, 0.20f, 0.92f),
+            new Color(0.92f, 0.78f, 0.40f, 0.96f),
+            cornerRadius: 6, marginH: 14, marginV: 10));
         var saveVBox = new VBoxContainer { SizeFlagsVertical = Control.SizeFlags.ExpandFill, SizeFlagsHorizontal = Control.SizeFlags.ExpandFill };
         saveVBox.AddThemeConstantOverride("separation", 6);
         _prologueStrip = new HBoxContainer { Visible = false, SizeFlagsHorizontal = Control.SizeFlags.ExpandFill, CustomMinimumSize = new Vector2(0, 64) };
@@ -721,13 +699,10 @@ public partial class TitleSequence : Control
         for (int i = 0; i < 4; i++)
         {
             var card = new PanelContainer { SizeFlagsHorizontal = Control.SizeFlags.ExpandFill };
-            card.AddThemeStyleboxOverride("panel", new StyleBoxFlat
-            {
-                BgColor = new Color(0.05f, 0.08f, 0.20f, 0.90f),
-                BorderColor = new Color(0.92f, 0.78f, 0.40f, 0.96f),
-                BorderWidthLeft = 2, BorderWidthRight = 2, BorderWidthTop = 2, BorderWidthBottom = 2,
-                ContentMarginLeft = 4, ContentMarginRight = 4, ContentMarginTop = 4, ContentMarginBottom = 4,
-            });
+            card.AddThemeStyleboxOverride("panel", CreateFrameStyle(
+                new Color(0.05f, 0.08f, 0.20f, 0.90f),
+                new Color(0.92f, 0.78f, 0.40f, 0.96f),
+                marginH: 4, marginV: 4));
             var row = new HBoxContainer();
             row.AddThemeConstantOverride("separation", 5);
             var tex = new TextureRect
@@ -1055,6 +1030,25 @@ public partial class TitleSequence : Control
         else return;
         GetViewport().SetInputAsHandled();
     }
+
+    private static StyleBoxFlat CreateFrameStyle(
+        Color bg, Color border, int cornerRadius = 0, int marginH = 0, int marginV = 0) => new()
+    {
+        BgColor = bg,
+        BorderColor = border,
+        BorderWidthLeft = 2,
+        BorderWidthTop = 2,
+        BorderWidthRight = 2,
+        BorderWidthBottom = 2,
+        CornerRadiusTopLeft = cornerRadius,
+        CornerRadiusTopRight = cornerRadius,
+        CornerRadiusBottomLeft = cornerRadius,
+        CornerRadiusBottomRight = cornerRadius,
+        ContentMarginLeft = marginH,
+        ContentMarginRight = marginH,
+        ContentMarginTop = marginV,
+        ContentMarginBottom = marginV,
+    };
 
     private void StartOpeningMovie()
     {
