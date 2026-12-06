@@ -240,6 +240,10 @@ public partial class StageSceneContracts : Node
 
             if (scene.PingFilgaiaSearch() != "Boot Hill" || !GetNode<Runtime.RetailContent>("/root/RetailContent").World.IsLocationDiscovered(0))
                 throw new InvalidOperationException("StageScene.PingFilgaiaSearch did not discover Boot Hill.");
+            // Phase 301: StageScene UseCampGrowthEgg & UseCampTeleportOrb empty-stock guards.
+            if (scene.UseCampGrowthEgg() || scene.UseCampTeleportOrb(1))
+                throw new InvalidOperationException("StageScene UseCampGrowthEgg/UseCampTeleportOrb must fail without items.");
+
             // Phase 299: EX File ExtraBosses gate check & ToggleCampCostumes gate check.
             if (scene.StartExExtraBossBattle(0) is not null)
                 throw new InvalidOperationException("StartExExtraBossBattle must return null before EX ExtraBosses unlock.");
