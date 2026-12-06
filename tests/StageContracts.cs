@@ -1348,6 +1348,24 @@ public partial class StageContracts : Node
             if (skyLog.Count == 0)
                 throw new InvalidOperationException("ExecuteQueuedRound(DraconicGunblaze) produced no log output.");
 
+            // Phase 297: All 12 retail Drifter field Tools (3 per Drifter) & CycleActiveTool.
+            var toolWorld = new Wild3World(256);
+            arcCatalog.EnsureDefaultParty(toolWorld);
+            var all12 = new System.Collections.Generic.HashSet<Wild3Tool>();
+            for (int m = 0; m < 4; m++)
+            {
+                toolWorld.ActiveLeaderIndex = m;
+                if (Wild3World.ResolveMemberTools(m).Count != 3)
+                    throw new InvalidOperationException($"Drifter #{m} expected 3 retail field Tools.");
+                for (int slot = 0; slot < 3; slot++)
+                {
+                    all12.Add(toolWorld.ActiveTool);
+                    toolWorld.CycleActiveTool(1);
+                }
+            }
+            if (all12.Count != 12)
+                throw new InvalidOperationException($"Expected 12 distinct retail Drifter field Tools, got {all12.Count}.");
+
             GD.Print($"STAGE_CONTRACTS_OK: {stages.Count} stage modules and the event data header read from the installed disc; "
                 + $"{scriptHeaders.Count} script headers and {programGroups.Count} programs; "
                 + $"{eventData.Images.Count} stage images; the first holds {worldScript.Instructions.Count} instructions and {eventImage.Records.Count} records, {withText} of them with the game's own text; "

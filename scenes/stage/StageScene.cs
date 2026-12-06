@@ -118,6 +118,10 @@ public partial class StageScene : Node3D
     private float _toolFeedbackTimer;
     private MeshInstance3D? _toolEffect3D;
     private Wild3Tool _toolEffectKind;
+    private float _acceleratorTimer;
+
+    /// <summary>True while Jet's Accelerator field tool speed burst is active.</summary>
+    public bool AcceleratorActive => _acceleratorTimer > 0f;
     private int _launchedBattleFormation = -1;
     private Scenes.Battle.BattleScene? _activeBattleOverlay;
     public bool BattleOverlayOpen => _activeBattleOverlay is not null && GodotObject.IsInstanceValid(_activeBattleOverlay);
@@ -1573,6 +1577,14 @@ public partial class StageScene : Node3D
             Wild3Tool.Boomerang => (new TorusMesh { InnerRadius = 5f, OuterRadius = 8f }, new Color(0.28f, 0.88f, 1.0f), new Vector3(0f, 16f, -26f)),
             Wild3Tool.Bombs => (new SphereMesh { Radius = 7.5f }, new Color(0.95f, 0.22f, 0.20f), new Vector3(0f, 10f, -22f)),
             Wild3Tool.Freezer => (new PrismMesh { Size = new Vector3(12f, 18f, 12f) }, new Color(0.55f, 0.90f, 1.0f), new Vector3(0f, 16f, -24f)),
+            Wild3Tool.GaleCrest => (new TorusMesh { InnerRadius = 7f, OuterRadius = 11f }, new Color(0.32f, 0.96f, 0.58f), new Vector3(0f, 16f, -26f)),
+            Wild3Tool.ChangeCrest => (new PrismMesh { Size = new Vector3(10f, 16f, 10f) }, new Color(0.82f, 0.44f, 1.0f), new Vector3(0f, 18f, -24f)),
+            Wild3Tool.Accelerator => (new TorusMesh { InnerRadius = 12f, OuterRadius = 15f }, new Color(1.0f, 0.86f, 0.24f), new Vector3(0f, 12f, 0f)),
+            Wild3Tool.Detector => (new TorusMesh { InnerRadius = 16f, OuterRadius = 20f }, new Color(0.24f, 0.94f, 0.96f), new Vector3(0f, 6f, 0f)),
+            Wild3Tool.MightyGloves => (new BoxMesh { Size = new Vector3(12f, 10f, 12f) }, new Color(0.92f, 0.62f, 0.26f), new Vector3(0f, 14f, -22f)),
+            Wild3Tool.Lighter => (new SphereMesh { Radius = 5.5f }, new Color(1.0f, 0.68f, 0.18f), new Vector3(0f, 16f, -20f)),
+            Wild3Tool.SteadyDoll => (new SphereMesh { Radius = 6.5f }, new Color(1.0f, 0.92f, 0.36f), new Vector3(0f, 20f, -20f)),
+            Wild3Tool.KramerDolls => (new TorusMesh { InnerRadius = 10f, OuterRadius = 13f }, new Color(0.96f, 0.42f, 0.86f), new Vector3(0f, 18f, -18f)),
             _ => (new TorusMesh { InnerRadius = 22f, OuterRadius = 26f }, new Color(1.0f, 0.88f, 0.28f), new Vector3(0f, 4f, 0f)),
         };
         static StandardMaterial3D MakeGlow(Color c, float energy = 2.0f) => new()
@@ -1615,7 +1627,20 @@ public partial class StageScene : Node3D
         playerNode.AddChild(_toolEffect3D);
     }
 
-    /// <summary>Uses the active lead character's Wild Arms 3 field Tool (Tindercrest, Boomerang, Bombs, Freezer).</summary>
+    /// <summary>Cycles the active lead Drifter's equipped retail field Tool across their 3 Tools.</summary>
+    public Wild3Tool CycleFieldTool(int delta = 1)
+    {
+        Wild3Tool next = _content.World.CycleActiveTool(delta);
+        int idx = _content.World.ActiveLeaderIndex;
+        string leader = idx >= 0 && idx < _content.World.Party.Count ? _content.World.Party[idx].Name : "Virginia";
+        _toolFeedback = $"{leader} equipped {next} [{_content.World.GetActiveToolSlot(idx) + 1}/3]";
+        _toolFeedbackTimer = 2.0f;
+        PlaySfxClip(_content.LoadSfxClip(0));
+        RefreshEcnHud();
+        return next;
+    }
+
+    /// <summary>Uses the active lead character's equipped Wild Arms 3 field Tool (all 12 retail Drifter Tools).</summary>
     public Wild3Tool UseFieldTool()
     {
         Wild3Tool tool = _content.World.ActiveTool;
@@ -1624,13 +1649,22 @@ public partial class StageScene : Node3D
         _toolFeedback = tool switch
         {
             Wild3Tool.Tindercrest => $"{leader} ignites Tindercrest!",
+            Wild3Tool.GaleCrest => $"{leader} unleashes Gale Crest!",
+            Wild3Tool.ChangeCrest => $"{leader} activates Change Crest!",
             Wild3Tool.Boomerang => $"{leader} throws Boomerang!",
+            Wild3Tool.Accelerator => $"{leader} engages Accelerator (1.8x Speed)!",
+            Wild3Tool.Detector => $"{leader} pulses Detector ({318 - _content.World.OpenedChestCount} Filgaia chests unopened)!",
             Wild3Tool.Bombs => $"{leader} places Bombs!",
+            Wild3Tool.MightyGloves => $"{leader} braces Mighty Gloves!",
+            Wild3Tool.Lighter => $"{leader} sparks Lighter!",
             Wild3Tool.Freezer => $"{leader} casts Freezer!",
+            Wild3Tool.SteadyDoll => $"{leader} douses with Steady Doll ({_content.World.DiscoveredLandmarkCount}/8 landmarks)!",
+            Wild3Tool.KramerDolls => $"{leader} chimes Kramer Dolls!",
             _ => $"{leader} scans with Radar!",
         };
+        if (tool == Wild3Tool.Accelerator) _acceleratorTimer = 5.0f;
         if (StageSlice >= 0) _content.World.DiscoverLocation(StageSlice % 64);
-        if (!InOverworld && tool is Wild3Tool.Tindercrest or Wild3Tool.Boomerang or Wild3Tool.Bombs or Wild3Tool.Freezer)
+        if (!InOverworld && tool != Wild3Tool.Radar)
         {
             int puzzleIdx = ((int)tool + ((Stage?.Index ?? 0) % 5) * 4) % 20;
             if (_content.World.SolvePuzzle(puzzleIdx))
@@ -2928,6 +2962,7 @@ public partial class StageScene : Node3D
                 StartBattleOverlay(StageEncounterFormation());
             }
         }
+        if (_acceleratorTimer > 0f) _acceleratorTimer = Math.Max(0f, _acceleratorTimer - (float)delta);
         if (_toolFeedbackTimer > 0f)
         {
             _toolFeedbackTimer -= (float)delta;
@@ -3253,6 +3288,12 @@ public partial class StageScene : Node3D
         if (@event.IsActionPressed("ps_r2"))
         {
             ToggleWorldMap();
+            GetViewport().SetInputAsHandled();
+            return;
+        }
+        if (@event is InputEventKey { Pressed: true, Keycode: Key.V })
+        {
+            CycleFieldTool(1);
             GetViewport().SetInputAsHandled();
             return;
         }

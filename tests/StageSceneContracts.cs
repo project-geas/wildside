@@ -240,6 +240,18 @@ public partial class StageSceneContracts : Node
 
             if (scene.PingFilgaiaSearch() != "Boot Hill" || !GetNode<Runtime.RetailContent>("/root/RetailContent").World.IsLocationDiscovered(0))
                 throw new InvalidOperationException("StageScene.PingFilgaiaSearch did not discover Boot Hill.");
+            // Phase 297: StageScene CycleFieldTool across 3 Drifter tools & Jet Accelerator burst.
+            scene.CycleFieldLeader(1); // Jet
+            if (scene.CycleFieldTool(1) != Wild3Tool.Accelerator)
+                throw new InvalidOperationException("StageScene.CycleFieldTool(1) for Jet expected Accelerator.");
+            scene.UseFieldTool();
+            if (!scene.AcceleratorActive)
+                throw new InvalidOperationException("StageScene.UseFieldTool(Accelerator) did not activate speed burst.");
+            if (scene.CycleFieldTool(1) != Wild3Tool.Detector)
+                throw new InvalidOperationException("StageScene.CycleFieldTool(1) for Jet expected Detector.");
+            scene.CycleFieldTool(1); // back to Boomerang
+            scene.CycleFieldLeader(-1); // Virginia
+
             scene.OpenMillenniumPuzzleOverlay(1);
             if (!scene.PuzzleOverlayOpen || scene.ActivePuzzle is not { PuzzleIndex: 1 })
                 throw new InvalidOperationException("OpenMillenniumPuzzleOverlay failed.");
