@@ -49,6 +49,7 @@ public enum Wild3BattleCommandKind
     Mystic,
     Steal,
     Item,
+    DraconicGunblaze,
 }
 
 /// <summary>One party member's queued command for an RFX-ordered battle round.</summary>
@@ -193,6 +194,7 @@ public sealed class Wild3Battle
     public IReadOnlyList<string> Log => _log;
     public bool IsHorsebackBattle { get; }
     public bool IsSandcraftBattle { get; }
+    public bool IsLombardiaBattle { get; }
     public int Turn { get; private set; }
     public Wild3BattleOutcome Outcome { get; private set; } = Wild3BattleOutcome.Ongoing;
 
@@ -262,6 +264,7 @@ public sealed class Wild3Battle
         _enemies = [.. enemies];
         IsHorsebackBattle = world.ActiveTransport == Wild3Transport.Horse;
         IsSandcraftBattle = world.ActiveTransport == Wild3Transport.Sandcraft;
+        IsLombardiaBattle = world.ActiveTransport == Wild3Transport.Lombardia;
         _random = new Random(randomSeed);
         bool detectedBoss = false;
         foreach (Wild3Enemy e in enemies)
@@ -503,6 +506,11 @@ public sealed class Wild3Battle
                             roundLog.Add($"{actor.Name} used {iName} on {World.Party[ally].Name} (+{healed} HP)!");
                         }
                         break;
+                    }                    case Wild3BattleCommandKind.DraconicGunblaze:
+                    {
+                        int dmg = PartyDraconicGunblaze(turnActor.Index, cmd.Param > 0 ? cmd.Param : 50);
+                        if (dmg > 0) roundLog.Add($"Lombardia unleashed {skillLabel("Draconic Gunblaze")} across all foes for {dmg}!");
+                        break;
                     }
                 }
             }
@@ -555,7 +563,7 @@ public sealed class Wild3Battle
             Wild3PartyMember m = World.Party[i];
             if (m.Hp > 0)
             {
-                int baseRfx = m.Rfx + Wild3World.ResolveGear(m.EquippedGearId).BonusRfx + Wild3World.TotalMediumBonus(m).Rfx + (IsHorsebackBattle ? 15 + World.HorseStaminaLevel * 5 : 0);
+                int baseRfx = m.Rfx + Wild3World.ResolveGear(m.EquippedGearId).BonusRfx + Wild3World.TotalMediumBonus(m).Rfx + (IsHorsebackBattle ? 15 + World.HorseStaminaLevel * 5 : 0) + (IsLombardiaBattle ? 20 + World.LombardiaLevel * 6 : 0);
                 if (_hasted.Contains(i)) baseRfx = baseRfx * 3 / 2;
                 int rfx = _accelerated.Contains(i) ? 999 : baseRfx;
                 order.Add(new Wild3TurnActor(true, i, m.Name, rfx));
@@ -673,6 +681,7 @@ public sealed class Wild3Battle
         Wild3MediumBonus med = Wild3World.TotalMediumBonus(actor);
         int effAtk = actor.Attack + med.Atp;
         int sandcraftCritBonus = 0;
+        if (IsLombardiaBattle) effAtk += 10 + World.LombardiaLevel * 10;
         if (IsSandcraftBattle)
         {
             effAtk += World.SandcraftCannonLevel * 12;
@@ -722,7 +731,7 @@ public sealed class Wild3Battle
         actor.Bullets = 0;
         actor.Fp -= fpCost;
         _usedForce = true;
-        int effAtk = actor.Attack + Wild3World.TotalMediumBonus(actor).Atp + (IsSandcraftBattle ? World.SandcraftCannonLevel * 12 : 0);
+        int effAtk = actor.Attack + Wild3World.TotalMediumBonus(actor).Atp + (IsSandcraftBattle ? World.SandcraftCannonLevel * 12 : 0) + (IsLombardiaBattle ? 10 + World.LombardiaLevel * 10 : 0);
         int effDef = target.DefenseHalved ? target.Defense / 2 : target.Defense;
         int perShot = Math.Max(1, effAtk * 2 * 100 / (100 + Math.Max(0, effDef)));
         if (actor.AttackerRank > 0) perShot = perShot * (100 + actor.AttackerRank * 10) / 100;
@@ -889,6 +898,31 @@ public sealed class Wild3Battle
     /// Attempts to pickpocket/steal <paramref name="enemyIndex"/>'s retail <c>BTLMON.BIN</c> steal item.
     /// Returns the stolen retail item ID on success, or -1 if nothing was stolen.
     /// </summary>
+
+    /// <summary>Unleashes Lombardia's signature aerial <c>Draconic Gunblaze</c> (50 FP) across all living enemies during <see cref="IsLombardiaBattle"/>.</summary>
+    public int PartyDraconicGunblaze(int memberIndex, int fpCost = 50)
+    {
+        if (!IsLombardiaBattle || !TryResolvePartyMember(memberIndex, out Wild3PartyMember actor, fpCost)) return 0;
+        actor.Fp -= fpCost;
+        _usedForce = true;
+        Wild3MediumBonus med = Wild3World.TotalMediumBonus(actor);
+        int power = actor.Attack + actor.Level * 2 + med.Atp + med.Mag + 25 + World.LombardiaLevel * 20;
+        int total = 0;
+        foreach (Wild3Enemy enemy in _enemies)
+        {
+            if (!enemy.Alive) continue;
+            int effDef = (enemy.DefenseHalved ? enemy.Defense / 2 : enemy.Defense) / 2;
+            int dmg = Math.Max(1, power * 2 * 100 / (100 + Math.Max(0, effDef)));
+            enemy.Hp = Math.Max(0, enemy.Hp - dmg);
+            total += dmg;
+        }
+        TotalDamageDealt += total;
+        _log.Add($"Lombardia unleashes Draconic Gunblaze across all foes for {total}");
+        Turn++;
+        EvaluateOutcome();
+        return total;
+    }
+
     public int PartySteal(int memberIndex, int enemyIndex)
     {
         if (!TryResolvePartyAndEnemy(memberIndex, enemyIndex, out Wild3PartyMember actor, out Wild3Enemy target)) return -1;
@@ -931,7 +965,7 @@ public sealed class Wild3Battle
         LastCounterDamage = 0;
         LastReflectedDamage = 0;
         Wild3MediumBonus targetMed = Wild3World.TotalMediumBonus(target);
-        int horseEva = IsHorsebackBattle ? World.HorseStaminaLevel * 4 : 0;
+        int horseEva = (IsHorsebackBattle ? World.HorseStaminaLevel * 4 : 0) + (IsLombardiaBattle ? 10 + World.LombardiaLevel * 5 : 0);
         if ((targetMed.Eva > 0 || horseEva > 0) && !target.Status.HasFlag(Wild3Status.Sleep) && !target.Status.HasFlag(Wild3Status.Paralysis))
         {
             int luckEva = target.Luck switch { Wild3Luck.Best => 10, Wild3Luck.Good => 5, Wild3Luck.Bad => -3, Wild3Luck.Worst => -5, _ => 0 };
@@ -945,7 +979,7 @@ public sealed class Wild3Battle
                 return 0;
             }
         }
-        int effDef = target.Defense + Wild3World.ResolveGear(target.EquippedGearId).BonusDefense + targetMed.Dfp + (IsSandcraftBattle ? World.SandcraftHullLevel * 10 : 0);
+        int effDef = target.Defense + Wild3World.ResolveGear(target.EquippedGearId).BonusDefense + targetMed.Dfp + (IsSandcraftBattle ? World.SandcraftHullLevel * 10 : 0) + (IsLombardiaBattle ? 12 + World.LombardiaLevel * 10 : 0);
         int atk = actor.Enraged ? actor.Attack * 5 / 4 : actor.Attack;
         if (actor.Charged) { atk *= 2; actor.Charged = false; }
         int damage = Math.Max(1, atk * 2 * 100 / (100 + Math.Max(0, effDef)));
@@ -966,7 +1000,7 @@ public sealed class Wild3Battle
             if (target.CounterRank > 0 && target.Bullets > 0 && actor.Alive && !target.Status.HasFlag(Wild3Status.Paralysis))
             {
                 target.Bullets--;
-                int ctrAtk = target.Attack + targetMed.Atp + (IsSandcraftBattle ? World.SandcraftCannonLevel * 12 : 0);
+                int ctrAtk = target.Attack + targetMed.Atp + (IsSandcraftBattle ? World.SandcraftCannonLevel * 12 : 0) + (IsLombardiaBattle ? 10 + World.LombardiaLevel * 10 : 0);
                 int ctrDef = actor.DefenseHalved ? actor.Defense / 2 : actor.Defense;
                 int counterDmg = Math.Max(1, ctrAtk * 2 * 100 / (100 + Math.Max(0, ctrDef)));
                 if (target.AttackerRank > 0) counterDmg = counterDmg * (100 + target.AttackerRank * 10) / 100;
@@ -1007,7 +1041,7 @@ public sealed class Wild3Battle
             Turn++; EvaluateOutcome(); return 0;
         }
         int power = Math.Max(actor.Magic, actor.Attack);
-        int effMgr = target.Defense + Wild3World.ResolveGear(target.EquippedGearId).BonusDefense + Wild3World.TotalMediumBonus(target).Mgr * 2 + (IsSandcraftBattle ? World.SandcraftHullLevel * 10 : 0);
+        int effMgr = target.Defense + Wild3World.ResolveGear(target.EquippedGearId).BonusDefense + Wild3World.TotalMediumBonus(target).Mgr * 2 + (IsSandcraftBattle ? World.SandcraftHullLevel * 10 : 0) + (IsLombardiaBattle ? 12 + World.LombardiaLevel * 10 : 0);
         if (actor.Enraged) power = power * 5 / 4;
         if (actor.Charged) { power = power * 3 / 2; actor.Charged = false; }
         int damage = Math.Max(1, power * 2 * 100 / (100 + Math.Max(0, effMgr / 2)));
@@ -1191,7 +1225,7 @@ public sealed class Wild3Battle
         actor.Bullets--;
         actor.Fp -= fpCost;
         _usedForce = true;
-        int effAtk = actor.Attack + Wild3World.TotalMediumBonus(actor).Atp + (IsSandcraftBattle ? World.SandcraftCannonLevel * 12 : 0);
+        int effAtk = actor.Attack + Wild3World.TotalMediumBonus(actor).Atp + (IsSandcraftBattle ? World.SandcraftCannonLevel * 12 : 0) + (IsLombardiaBattle ? 10 + World.LombardiaLevel * 10 : 0);
         int effDef = target.DefenseHalved ? target.Defense / 2 : target.Defense;
         int baseDmg = Math.Max(1, effAtk * 2 * 100 / (100 + Math.Max(0, effDef)));
         if (actor.AttackerRank > 0) baseDmg = baseDmg * (100 + actor.AttackerRank * 10) / 100;
@@ -1333,7 +1367,7 @@ public sealed class Wild3Battle
         _usedForce = true;
         int shots = Math.Min(2, actor.Bullets);
         actor.Bullets -= shots;
-        int effAtk = actor.Attack + Wild3World.TotalMediumBonus(actor).Atp + (IsSandcraftBattle ? World.SandcraftCannonLevel * 12 : 0);
+        int effAtk = actor.Attack + Wild3World.TotalMediumBonus(actor).Atp + (IsSandcraftBattle ? World.SandcraftCannonLevel * 12 : 0) + (IsLombardiaBattle ? 10 + World.LombardiaLevel * 10 : 0);
         int effDef = target.DefenseHalved ? target.Defense / 2 : target.Defense;
         int perShot = Math.Max(1, effAtk * 2 * 100 / (100 + Math.Max(0, effDef)));
         if (actor.AttackerRank > 0) perShot = perShot * (100 + actor.AttackerRank * 10) / 100;
@@ -1440,7 +1474,7 @@ public sealed class Wild3Battle
         {
             Wild3PartyMember target = World.Party[i];
             if (target.Hp <= 0) continue;
-            int effDef = target.Defense + Wild3World.ResolveGear(target.EquippedGearId).BonusDefense + Wild3World.TotalMediumBonus(target).Dfp + (IsSandcraftBattle ? World.SandcraftHullLevel * 10 : 0);
+            int effDef = target.Defense + Wild3World.ResolveGear(target.EquippedGearId).BonusDefense + Wild3World.TotalMediumBonus(target).Dfp + (IsSandcraftBattle ? World.SandcraftHullLevel * 10 : 0) + (IsLombardiaBattle ? 12 + World.LombardiaLevel * 10 : 0);
             int dmg = Math.Max(1, atk * 150 / (100 + Math.Max(0, effDef)));
             if (target.DefenderRank > 0) dmg = Math.Max(1, dmg * Math.Max(20, 100 - target.DefenderRank * 10) / 100);
             if (target.BackRow) dmg = Math.Max(1, dmg * 3 / 4);

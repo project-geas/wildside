@@ -979,12 +979,12 @@ public partial class BattleScene : Control
         bool isFinalBoss = Battle.Enemies.Count > 0 && Battle.Enemies[0].Name.Contains("Beatrice", StringComparison.OrdinalIgnoreCase);
         if (_arenaSkyMat is not null)
         {
-            _arenaSkyMat.SkyTopColor = isFinalBoss ? new Color(0.14f, 0.04f, 0.26f) : Battle.IsBossBattle ? new Color(0.28f, 0.10f, 0.24f) : new Color(0.18f, 0.36f, 0.68f);
-            _arenaSkyMat.SkyHorizonColor = isFinalBoss ? new Color(0.74f, 0.16f, 0.38f) : Battle.IsBossBattle ? new Color(0.92f, 0.44f, 0.24f) : new Color(0.95f, 0.66f, 0.38f);
+            _arenaSkyMat.SkyTopColor = isFinalBoss ? new Color(0.14f, 0.04f, 0.26f) : Battle.IsLombardiaBattle ? new Color(0.10f, 0.34f, 0.78f) : Battle.IsBossBattle ? new Color(0.28f, 0.10f, 0.24f) : new Color(0.18f, 0.36f, 0.68f);
+            _arenaSkyMat.SkyHorizonColor = isFinalBoss ? new Color(0.74f, 0.16f, 0.38f) : Battle.IsLombardiaBattle ? new Color(0.62f, 0.86f, 0.98f) : Battle.IsBossBattle ? new Color(0.92f, 0.44f, 0.24f) : new Color(0.95f, 0.66f, 0.38f);
         }
         if (_arenaFloorMat is not null)
         {
-            _arenaFloorMat.AlbedoColor = isFinalBoss ? new Color(0.46f, 0.24f, 0.68f) : Battle.IsBossBattle ? new Color(0.92f, 0.48f, 0.24f) : new Color(0.84f, 0.60f, 0.36f);
+            _arenaFloorMat.AlbedoColor = isFinalBoss ? new Color(0.46f, 0.24f, 0.68f) : Battle.IsLombardiaBattle ? new Color(0.78f, 0.88f, 0.96f) : Battle.IsBossBattle ? new Color(0.92f, 0.48f, 0.24f) : new Color(0.84f, 0.60f, 0.36f);
             _arenaFloorMat.EmissionEnabled = isFinalBoss;
             if (isFinalBoss)
             {
@@ -1455,6 +1455,11 @@ public partial class BattleScene : Control
             ExecuteFullPartyRound();
             GetViewport().SetInputAsHandled();
         }
+        else if (@event is InputEventKey { Pressed: true, Keycode: Key.G } && Battle is { IsLombardiaBattle: true })
+        {
+            ExecuteDraconicGunblaze();
+            GetViewport().SetInputAsHandled();
+        }
         else if (@event is InputEventKey { Pressed: true, Keycode: Key.Tab })
         {
             RoundQueueMode = !RoundQueueMode;
@@ -1518,6 +1523,25 @@ public partial class BattleScene : Control
         _logLabel.Text = $"Cancelled {_content.World.Party[_activeMember].Name}'s queued {last.Kind}.";
         RefreshView();
         return true;
+    }
+
+    /// <summary>Unleashes Lombardia's <c>Draconic Gunblaze</c> (50 FP) across all foes during an aerial <see cref="Wild3Battle.IsLombardiaBattle"/>.</summary>
+    public int ExecuteDraconicGunblaze()
+    {
+        if (Battle is not { Outcome: Wild3BattleOutcome.Ongoing, IsLombardiaBattle: true } battle) return 0;
+        int dmg = battle.PartyDraconicGunblaze(_activeMember, 50);
+        if (dmg <= 0)
+        {
+            _logLabel.Text = $"{_content.World.Party[_activeMember].Name} needs 50 FP for Draconic Gunblaze!";
+            return 0;
+        }
+        ShowDamagePopup($"-{dmg} DRACONIC GUNBLAZE!", new Color(1f, 0.62f, 0.18f));
+        PlayBattleSfx(1);
+        string msg = $"Lombardia unleashes Draconic Gunblaze across all foes for {dmg}!";
+        if (battle.Outcome == Wild3BattleOutcome.Victory) _logLabel.Text = FormatVictoryText(msg);
+        else { EnsureLivingTarget(); CounterAttack(msg); AdvanceMember(); }
+        RefreshView();
+        return dmg;
     }
 
     /// <summary>Advances to the next retail <c>STG/BTLKAR.BIN</c> battle camera shot for this encounter.</summary>
@@ -1866,7 +1890,7 @@ public partial class BattleScene : Control
             for (int t = 0; t < take; t++) names[t] = order[t].Name;
             eLines.Add($"Turn: {string.Join(" > ", names)}");
             string bonusTag = $"Bonus x{battle.BonusMultiplier:0.0}";
-            string buffs = (battle.IsHorsebackBattle ? (battle.World.HorseStaminaLevel > 0 ? $"[HORSEBACK Lv{battle.World.HorseStaminaLevel}] " : "[HORSEBACK] ") : "") + (battle.IsSandcraftBattle ? $"[SANDCRAFT:{battle.World.SandcraftWeapon} C{battle.World.SandcraftCannonLevel}/H{battle.World.SandcraftHullLevel}] " : "") + (battle.PartyProtected ? "[PROTECT] " : "") + (battle.PartyShielded ? "[SHIELD]" : "");
+            string buffs = (battle.IsHorsebackBattle ? (battle.World.HorseStaminaLevel > 0 ? $"[HORSEBACK Lv{battle.World.HorseStaminaLevel}] " : "[HORSEBACK] ") : "") + (battle.IsSandcraftBattle ? $"[SANDCRAFT:{battle.World.SandcraftWeapon} C{battle.World.SandcraftCannonLevel}/H{battle.World.SandcraftHullLevel}] " : "") + (battle.IsLombardiaBattle ? $"[LOMBARDIA Lv{battle.World.LombardiaLevel} SKY] " : "") + (battle.PartyProtected ? "[PROTECT] " : "") + (battle.PartyShielded ? "[SHIELD]" : "");
             eLines.Add(buffs.Length > 0 ? $"{bonusTag}  {buffs.TrimEnd()}" : bonusTag);
             if (_selectedEnemy >= 0 && _selectedEnemy < battle.Enemies.Count)
             {
