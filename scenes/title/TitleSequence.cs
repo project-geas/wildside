@@ -65,11 +65,11 @@ public partial class TitleSequence : Control
 
     private static readonly (string Drifter, string Subtitle, string Stage, string Gear)[] PrologueChoices =
     [
-        ("Virginia Maxwell", "The Beginning - Boot Hill", "d02.bin", "Twin Shooters / Tindercrest"),
-        ("Jet Enduro",       "The Nameless Drifter - Fallen Sanctuary", "d01.bin", "Assault Rifle / Boomerang"),
-        ("Clive Winslett",   "The Bounty Hunter - Outlaw's Hideout", "d03.bin", "Sniper Rifle / Bombs"),
-        ("Gallows Carradine","The Shaman - Shrine of Repose", "d04.bin", "Shotgun / Freezer"),
-        ("Full Party",       "Convergence - Runaway Express", "d05.bin", "All 4 Drifters"),
+        ("Virginia Maxwell", "D01 Gob's Hideout", "d01.bin", "Twin Shooters / Tindercrest"),
+        ("Jet Enduro",       "D04 Doomed to Obscurity", "d04.bin", "Assault Rifle / Boomerang"),
+        ("Clive Winslett",   "D02 Den of Miasma", "d02.bin", "Sniper Rifle / Bombs"),
+        ("Gallows Carradine","D03 Fallen Sanctuary", "d03.bin", "Shotgun / Freezer"),
+        ("Runaway Express",  "D05 Runaway Express - Fateful Encounter", "d05.bin", "All 4 Drifters"),
     ];
     private AudioStreamPlayer? _bgmPlayer;
     private AudioStreamPlayer? _sfxPlayer;
@@ -861,9 +861,10 @@ public partial class TitleSequence : Control
             if (!_newGame) _bgmPlayer?.Play();
             if (_newGame)
             {
-                // Retail Wild Arms 3 flow: after the opening movie, choose which drifter's prologue begins first.
+                // Retail Wild Arms 3 longplay flow: New Game enters D05 Runaway Express (Fargaia Express train) first.
                 _newGame = false;
-                OpenPrologueSelect();
+                SelectedPrologue = 4;
+                ConfirmPrologueSelection(changeScene: true);
             }
             return;
         }

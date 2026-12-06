@@ -385,12 +385,11 @@ public partial class StageScene : Node3D
         if (_choicePanel is not null) _choicePanel.Visible = false;
         switch (Stage.Name.ToLowerInvariant())
         {
-            case "d01.bin": ShowChapterTitleCard("JET'S PROLOGUE", "The Nameless Drifter - Fallen Sanctuary"); break;
-            case "d02.bin": ShowChapterTitleCard("VIRGINIA'S PROLOGUE", "The Beginning - Boot Hill"); break;
-            case "d03.bin": ShowChapterTitleCard("CLIVE'S PROLOGUE", "The Bounty Hunter - Outlaw's Hideout"); break;
-            case "d04.bin": ShowChapterTitleCard("GALLOWS' PROLOGUE", "The Shaman - Shrine of Repose"); break;
-            case "d05.bin":
-            case "d50.bin": ShowChapterTitleCard("CHAPTER 1", "Wild Bunch - Runaway Express"); break;
+            case "d01.bin": ShowChapterTitleCard("VIRGINIA'S PROLOGUE", "D01 Gob's Hideout"); break;
+            case "d02.bin": ShowChapterTitleCard("CLIVE'S PROLOGUE", "D02 Den of Miasma"); break;
+            case "d03.bin": ShowChapterTitleCard("GALLOWS' PROLOGUE", "D03 Fallen Sanctuary"); break;
+            case "d04.bin": ShowChapterTitleCard("JET'S PROLOGUE", "D04 Doomed to Obscurity"); break;
+            case "d05.bin": ShowChapterTitleCard("OPENING - FATEFUL ENCOUNTER", "D05 Runaway Express"); break;
             default:
                 if (_chapterCard is not null) _chapterCard.Visible = false;
                 _chapterCardTimer = 0f;
