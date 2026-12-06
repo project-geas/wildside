@@ -126,12 +126,12 @@ jobs:
         run: |
           New-Item -ItemType Directory -Force -Path "$env:TEMP\wol-sdk", "addons\wol_engine" | Out-Null
           $zipName = "wol-engine-$($env:WOL_ENGINE_COMMIT)-windows-x64.zip"
-          Invoke-WebRequest -Uri "$($env:WOL_ENGINE_RELEASE_URL)/$zipName" -OutFile "$env:TEMP\wol-sdk\$zipName"
-          Invoke-WebRequest -Uri "$($env:WOL_ENGINE_RELEASE_URL)/$zipName.sha256" -OutFile "$env:TEMP\wol-sdk\$zipName.sha256"
+          curl.exe --fail --location --silent --show-error "$($env:WOL_ENGINE_RELEASE_URL)/$zipName" -o "$env:TEMP\wol-sdk\$zipName"
+          curl.exe --fail --location --silent --show-error "$($env:WOL_ENGINE_RELEASE_URL)/$zipName.sha256" -o "$env:TEMP\wol-sdk\$zipName.sha256"
           $expected = (Get-Content "$env:TEMP\wol-sdk\$zipName.sha256").Split()[0].ToLower()
           $actual = (Get-FileHash "$env:TEMP\wol-sdk\$zipName" -Algorithm SHA256).Hash.ToLower()
           if ($actual -ne $expected) { throw "SDK checksum mismatch: $actual != $expected" }
-          Expand-Archive -Path "$env:TEMP\wol-sdk\$zipName" -DestinationPath "addons\wol_engine" -Force
+          tar -xf "$env:TEMP\wol-sdk\$zipName" -C "addons\wol_engine"
           $runtime = Get-Content "addons\wol_engine\RUNTIME.json" | ConvertFrom-Json
           $editorRel = ($runtime.editor -replace "/", "\") -replace "\.exe$", "_console.exe"
           $editorExe = Join-Path (Resolve-Path "addons\wol_engine").Path $editorRel
@@ -139,7 +139,7 @@ jobs:
           "GODOT_BIN=$editorExe" | Out-File -FilePath $env:GITHUB_ENV -Append
           $tplDir = "$env:APPDATA\Godot\export_templates\$env:GODOT_TEMPLATE_DIR"
           New-Item -ItemType Directory -Force -Path $tplDir | Out-Null
-          Invoke-WebRequest -Uri "https://downloads.godotengine.org/?version=$env:GODOT_VERSION&flavor=stable&slug=mono_export_templates.tpz&platform=templates" -OutFile "$env:TEMP\templates.zip"
+          curl.exe --fail --location --silent --show-error "https://downloads.godotengine.org/?version=$env:GODOT_VERSION&flavor=stable&slug=mono_export_templates.tpz&platform=templates" -o "$env:TEMP\templates.zip"
           New-Item -ItemType Directory -Force -Path "$env:TEMP\templates_raw" | Out-Null
           tar -xf "$env:TEMP\templates.zip" -C "$env:TEMP\templates_raw"
           Move-Item -Path "$env:TEMP\templates_raw\templates\*" -Destination $tplDir -Force
