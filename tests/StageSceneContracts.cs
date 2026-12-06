@@ -1233,6 +1233,29 @@ public partial class StageSceneContracts : Node
                 if (cleanDesc.Contains('{') || !cleanDesc.Contains("Poison", StringComparison.Ordinal))
                     throw new InvalidOperationException($"FormatItemDescription(4) did not clean retail tag: {cleanDesc}");
             }
+            // Phase 276-277: Wild3MillenniumPuzzle (20 puzzles, block push + match clear + reward claim) + ARM Meister + Abyss Floor 100 Ragu O Ragla.
+            {
+                var puzzle = new Wild3MillenniumPuzzle(0);
+                if (puzzle.RemainingBlocks != 4 || puzzle.Solved)
+                    throw new InvalidOperationException($"MillenniumPuzzle(0) initial state unexpected: blocks={puzzle.RemainingBlocks}.");
+                // Push row 1 block at (1,1) right 2 steps to touch (4,1), then row 2 block at (1,2) right 2 steps to touch (4,2).
+                if (!puzzle.PushBlock(1, 1, 1, 0) || !puzzle.PushBlock(2, 1, 1, 0))
+                    throw new InvalidOperationException("MillenniumPuzzle(0) first pair push failed.");
+                if (puzzle.RemainingBlocks != 2)
+                    throw new InvalidOperationException($"MillenniumPuzzle(0) expected 2 blocks after first match, got {puzzle.RemainingBlocks}.");
+                if (!puzzle.PushBlock(1, 2, 1, 0) || !puzzle.PushBlock(2, 2, 1, 0) || !puzzle.Solved)
+                    throw new InvalidOperationException($"MillenniumPuzzle(0) did not solve on second pair: blocks={puzzle.RemainingBlocks}, solved={puzzle.Solved}.");
+                var pWorld = new Wild3World(256);
+                content.Catalog!.EnsureDefaultParty(pWorld);
+                if (!puzzle.ClaimReward(pWorld) || pWorld.SolvedPuzzleCount != 1 || pWorld.Gella < 500)
+                    throw new InvalidOperationException($"MillenniumPuzzle(0) ClaimReward failed: solved={pWorld.SolvedPuzzleCount}, gella={pWorld.Gella}.");
+                // ARM Meister upgrade + refund cycle on Virginia.
+                pWorld.AddGella(5000);
+                int spent = pWorld.UpgradeArmStat(0, Wild3ArmStat.Shot);
+                int refunded = pWorld.RefundArmUpgrades(0);
+                if (spent <= 0 || refunded != spent / 2)
+                    throw new InvalidOperationException($"ARM Meister upgrade/refund mismatch: spent={spent}, refunded={refunded}.");
+            }
 
             // Whole-archive 256-model STG/STGOUT.BIN sweep: verify LoadFieldModelMesh decodes retail 3D field models cleanly.
             int decodedOutModels = 0;
