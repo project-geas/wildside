@@ -230,9 +230,7 @@ public partial class BattleScene : Control
             MaterialOverride = _arenaOrbHaloMat,
         });
         _arenaSubViewport.AddChild(orbRoot);
-        var rockMat = CreateCelMaterial(new Color(0.86f, 0.64f, 0.44f), 0.35f);
-        if (_content.LoadStageObjectTexture(0) is { } arenaRuinTex)
-            rockMat.AlbedoTexture = arenaRuinTex;
+        var rockMat = CreateCelMaterial(new Color(0.76f, 0.54f, 0.36f), 0.25f);
         ArrayMesh? arenaRelic40 = _content.LoadStageObjectMesh(40);
         ArrayMesh? arenaRelic30 = _content.LoadStageObjectMesh(30);
         var arenaRelicMat = new StandardMaterial3D

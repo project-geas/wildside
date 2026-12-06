@@ -80,6 +80,45 @@ public sealed class Wild3SysArchive
         return rgba;
     }
 
+    /// <summary>
+    /// Decodes an 8-bit indexed sheet from <see cref="ExpandedBlocks"/> (e.g. blocks 7–10 = 256×256 Drifter character
+    /// sheets) into RGBA8 pixels using 256-colour CSM1-unswizzled palette <paramref name="palette256Index"/> from block 0.
+    /// </summary>
+    public byte[] Decode8BppSheetRgba(int blockIndex, int width, int palette256Index)
+    {
+        Wild3SysBlock? found = null;
+        foreach (Wild3SysBlock b in ExpandedBlocks)
+            if (b.Index == blockIndex) { found = b; break; }
+        if (found is not { } block || width <= 0) return [];
+        int palBase = palette256Index * 1024;
+        if (palBase < 0 || palBase + 1024 > PaletteBytes.Length) return [];
+        byte[] rgba = new byte[block.Expanded.Length * 4];
+        for (int i = 0; i < block.Expanded.Length; i++)
+        {
+            int ci = block.Expanded[i];
+            int blk = ci & 0x18;
+            if (blk == 0x08) ci += 8;
+            else if (blk == 0x10) ci -= 8;
+            int p = palBase + ci * 4;
+            int dst = i * 4;
+            rgba[dst] = PaletteBytes[p];
+            rgba[dst + 1] = PaletteBytes[p + 1];
+            rgba[dst + 2] = PaletteBytes[p + 2];
+            rgba[dst + 3] = (byte)Math.Min(255, PaletteBytes[p + 3] * 2);
+        }
+        return rgba;
+    }
+
+    /// <summary>
+    /// Decodes the 256×256 retail character texture sheet (with 64×64 anime face portrait at top-left) for Drifter
+    /// <paramref name="drifterIndex"/> (0=Virginia, 1=Jet, 2=Clive, 3=Gallows) from <c>SYS/SYS.BIN</c> blocks 7–10 / palettes 6–9.
+    /// </summary>
+    public byte[] DecodeDrifterTextureRgba(int drifterIndex)
+    {
+        int idx = Math.Clamp(drifterIndex, 0, 3);
+        return Decode8BppSheetRgba(7 + idx, 256, 6 + idx);
+    }
+
     /// <summary>Reads one RGBA8888 colour from palette <paramref name="paletteIndex"/> (16 colours/palette, PS2 alpha x2).</summary>
     public (byte R, byte G, byte B, byte A) ReadPaletteColorRgba(int paletteIndex, int colorIndex)
     {

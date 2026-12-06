@@ -1429,6 +1429,19 @@ public partial class StageContracts : Node
                     throw new InvalidOperationException("BTLMON #5/#6 expected full multi-submesh geometry (>4000 verts).");
             }
 
+            // Phase 304: SYS/SYS.BIN 8bpp CSM1-unswizzled Drifter textures & portraits (blocks 7-10, palettes 6-9).
+            string sysPath = Path.Combine(root, "disc", Wild3SysArchive.File);
+            if (File.Exists(sysPath))
+            {
+                var sysArch = new Wild3SysArchive(File.ReadAllBytes(sysPath));
+                for (int d = 0; d < 4; d++)
+                {
+                    byte[] rgba = sysArch.DecodeDrifterTextureRgba(d);
+                    if (rgba.Length != 256 * 256 * 4)
+                        throw new InvalidOperationException($"SYS.BIN Drifter #{d} texture expected 256x256x4 bytes, got {rgba.Length}.");
+                }
+            }
+
             GD.Print($"STAGE_CONTRACTS_OK: {stages.Count} stage modules and the event data header read from the installed disc; "
                 + $"{scriptHeaders.Count} script headers and {programGroups.Count} programs; "
                 + $"{eventData.Images.Count} stage images; the first holds {worldScript.Instructions.Count} instructions and {eventImage.Records.Count} records, {withText} of them with the game's own text; "
