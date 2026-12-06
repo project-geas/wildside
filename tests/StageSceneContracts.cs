@@ -1461,6 +1461,16 @@ public partial class StageSceneContracts : Node
             battleScene.UndoQueuedCommand();
             battleScene.RoundQueueMode = false;
 
+            // Phase 295: BattleScene Lombardia aerial encounter & ExecuteDraconicGunblaze.
+            content.World.UnlockTransport(Wild3Transport.Lombardia);
+            content.World.SetTransport(Wild3Transport.Lombardia);
+            battleScene.StartEncounter(310, 348);
+            foreach (var pm in content.World.Party) pm.Fp = 80;
+            int uiGb = battleScene.ExecuteDraconicGunblaze();
+            if (!(battleScene.Battle?.IsLombardiaBattle ?? false) || uiGb <= 0)
+                throw new InvalidOperationException($"BattleScene ExecuteDraconicGunblaze failed: sky={battleScene.Battle?.IsLombardiaBattle}, dmg={uiGb}.");
+            content.World.SetTransport(Wild3Transport.Foot);
+
             battleScene.QueueFree();
             await Frames(2);
 

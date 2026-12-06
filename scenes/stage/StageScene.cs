@@ -3134,6 +3134,13 @@ public partial class StageScene : Node3D
                     GetViewport().SetInputAsHandled();
                     return;
                 }
+                if (questKey.Keycode == Key.L)
+                {
+                    ToggleCampMenu();
+                    StartLombardiaSkyBattle();
+                    GetViewport().SetInputAsHandled();
+                    return;
+                }
             }
             if (@event.IsActionPressed("ps_right")) { CycleCampPage(1); GetViewport().SetInputAsHandled(); return; }
             if (@event.IsActionPressed("ps_circle"))
@@ -3591,6 +3598,15 @@ public partial class StageScene : Node3D
                 _content.World.ClearTelepathTower(clamped);
         };
         return battle;
+    }
+
+    /// <summary>Launches an aerial Lombardia battle over Filgaia, ensuring Lombardia is active.</summary>
+    public Scenes.Battle.BattleScene StartLombardiaSkyBattle(params int[] monsterIds)
+    {
+        _content.World.UnlockTransport(Wild3Transport.Lombardia);
+        _content.World.SetTransport(Wild3Transport.Lombardia);
+        int[] formation = monsterIds.Length > 0 ? monsterIds : [310, 348];
+        return StartBattleOverlay(formation);
     }
 
     public Scenes.Battle.BattleScene StartStoryBossBattle() =>

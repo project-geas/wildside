@@ -1327,6 +1327,27 @@ public partial class StageContracts : Node
             if (!rqEnemy.DefenseHalved || !rqEnemy.Stolen || rqLog.Count < 4)
                 throw new InvalidOperationException($"ExecuteQueuedRound MediumArcana/Steal/Mystic/Item failed: defHalved={rqEnemy.DefenseHalved}, stolen={rqEnemy.Stolen}, log={rqLog.Count}.");
 
+            // Phase 295: Lombardia aerial combat (IsLombardiaBattle, PartyDraconicGunblaze, queued DraconicGunblaze).
+            var skyWorld = new Wild3World(256);
+            arcCatalog.EnsureDefaultParty(skyWorld);
+            skyWorld.UnlockTransport(Wild3Transport.Lombardia);
+            skyWorld.SetTransport(Wild3Transport.Lombardia);
+            skyWorld.Gella = 50000;
+            skyWorld.UpgradeLombardia();
+            var skyE1 = new Wild3Enemy("Aerial Prophet A", 800, 14, 10, 100, 50);
+            var skyE2 = new Wild3Enemy("Aerial Prophet B", 800, 14, 10, 100, 50);
+            var skyBattle = new Wild3Battle(0, skyWorld, [skyE1, skyE2]);
+            if (!skyBattle.IsLombardiaBattle)
+                throw new InvalidOperationException("Wild3Battle.IsLombardiaBattle did not activate for Lombardia transport.");
+            skyWorld.Party[0].Fp = 100;
+            int gbDmg = skyBattle.PartyDraconicGunblaze(0, 50);
+            if (gbDmg <= 0 || skyE1.Hp >= 800 || skyE2.Hp >= 800)
+                throw new InvalidOperationException($"PartyDraconicGunblaze failed across aerial foes: dmg={gbDmg}.");
+            skyWorld.Party[1].Fp = 60;
+            IReadOnlyList<string> skyLog = skyBattle.ExecuteQueuedRound([new Wild3QueuedCommand(1, Wild3BattleCommandKind.DraconicGunblaze)], arcCatalog);
+            if (skyLog.Count == 0)
+                throw new InvalidOperationException("ExecuteQueuedRound(DraconicGunblaze) produced no log output.");
+
             GD.Print($"STAGE_CONTRACTS_OK: {stages.Count} stage modules and the event data header read from the installed disc; "
                 + $"{scriptHeaders.Count} script headers and {programGroups.Count} programs; "
                 + $"{eventData.Images.Count} stage images; the first holds {worldScript.Instructions.Count} instructions and {eventImage.Records.Count} records, {withText} of them with the game's own text; "
