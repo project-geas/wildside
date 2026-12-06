@@ -1679,15 +1679,10 @@ public partial class BattleScene : Control
             if (_lastPortraitMember != _activeMember)
             {
                 _lastPortraitMember = _activeMember;
-                Color[] accents = [new(0.95f, 0.42f, 0.52f), new(0.96f, 0.72f, 0.28f), new(0.45f, 0.72f, 0.96f), new(0.38f, 0.88f, 0.62f)];
                 if (_activePortraitFrame.GetThemeStylebox("panel") is StyleBoxFlat psb)
-                    psb.BorderColor = accents[_activeMember % accents.Length];
-                ImageTexture? sheet = _content.LoadSysUiSheet(7, 256, _activeMember % 4) ?? _content.LoadSysUiSheet(2, 512, 0);
-                if (sheet is not null)
-                {
-                    int cell = Math.Min(64, Math.Min(sheet.GetWidth() / 4, sheet.GetHeight() / 4));
-                    _activePortraitRect.Texture = new AtlasTexture { Atlas = sheet, Region = new Rect2((_activeMember % 4) * cell, 0, cell, cell) };
-                }
+                    psb.BorderColor = DrifterAccents[_activeMember % DrifterAccents.Length];
+                if (_content.LoadPortraitTile(_activeMember % 4) is { } portrait)
+                    _activePortraitRect.Texture = portrait;
             }
         }
         if (_selectedEnemy >= 0 && _selectedEnemy < battle.Enemies.Count)
@@ -2043,6 +2038,12 @@ public partial class BattleScene : Control
             _crossLeft.Modulate = _selectedCommand is 5 or 6 or 9 ? gold : dim;
         }
     }
+
+    private static readonly Color[] DrifterAccents =
+    [
+        new(0.95f, 0.42f, 0.52f), new(0.96f, 0.72f, 0.28f),
+        new(0.45f, 0.72f, 0.96f), new(0.38f, 0.88f, 0.62f),
+    ];
 
     private static void SetBarFillColor(ProgressBar bar, Color color)
     {

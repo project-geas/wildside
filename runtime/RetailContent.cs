@@ -363,6 +363,15 @@ public partial class RetailContent : Node
         return CreateRgbaTexture(width, rgba.Length / (width * 4), rgba);
     }
 
+    /// <summary>Loads one Drifter/speaker portrait tile from <c>SYS/SYS.BIN</c> (block 7 with block 2 fallback).</summary>
+    public AtlasTexture? LoadPortraitTile(int slot)
+    {
+        int s = Math.Max(0, slot);
+        if ((LoadSysUiSheet(7, 256, s % 4) ?? LoadSysUiSheet(2, 512, 0)) is not { } sheet) return null;
+        int cell = Math.Min(64, Math.Min(sheet.GetWidth() / 4, sheet.GetHeight() / 4));
+        return new AtlasTexture { Atlas = sheet, Region = new Rect2((s % 4) * cell, ((s / 4) % 4) * cell, cell, cell) };
+    }
+
     /// <summary>Decodes the retail texture sheet for monster <paramref name="monsterId"/> from <c>BTL/BTLMON.BIN</c>.</summary>
     public ImageTexture? LoadMonsterTexture(int monsterId)
     {

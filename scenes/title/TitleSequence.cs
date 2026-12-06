@@ -180,8 +180,6 @@ public partial class TitleSequence : Control
     {
         if (_savePanelLabel is null) return;
         if (_prologueStrip is not null) _prologueStrip.Visible = true;
-        Color[] accents = [new(0.95f, 0.42f, 0.52f), new(0.96f, 0.72f, 0.28f), new(0.45f, 0.72f, 0.96f), new(0.38f, 0.88f, 0.62f)];
-        string[] shortNames = ["Virginia", "Jet", "Clive", "Gallows"];
         for (int i = 0; i < 4; i++)
         {
             if (_prologueCards[i] is null) continue;
@@ -189,19 +187,12 @@ public partial class TitleSequence : Control
             bool cleared = (_content.World.CompletedPrologues & (1 << i)) != 0;
             if (_prologueCards[i].GetThemeStylebox("panel") is StyleBoxFlat csb)
             {
-                csb.BorderColor = selCard ? new Color(1.0f, 0.88f, 0.30f) : accents[i];
+                csb.BorderColor = selCard ? new Color(1.0f, 0.88f, 0.30f) : DrifterAccents[i];
                 csb.BgColor = selCard ? new Color(0.12f, 0.16f, 0.34f, 0.96f) : new Color(0.05f, 0.08f, 0.20f, 0.90f);
             }
-            if (_prologuePortraits[i].Texture is null)
-            {
-                ImageTexture? sheet = _content.LoadSysUiSheet(7, 256, i % 4) ?? _content.LoadSysUiSheet(2, 512, 0);
-                if (sheet is not null)
-                {
-                    int cell = Math.Min(64, Math.Min(sheet.GetWidth() / 4, sheet.GetHeight() / 4));
-                    _prologuePortraits[i].Texture = new AtlasTexture { Atlas = sheet, Region = new Rect2((i % 4) * cell, 0, cell, cell) };
-                }
-            }
-            _prologueCardLabels[i].Text = $"{(SelectedPrologue == i ? ">" : "")}{shortNames[i]}{(cleared ? "*" : "")}";
+            if (_prologuePortraits[i].Texture is null && _content.LoadPortraitTile(i % 4) is { } portrait)
+                _prologuePortraits[i].Texture = portrait;
+            _prologueCardLabels[i].Text = $"{(SelectedPrologue == i ? ">" : "")}{DrifterShortNames[i]}{(cleared ? "*" : "")}";
             _prologueCardLabels[i].Modulate = selCard ? new Color(1.0f, 0.92f, 0.45f) : Colors.White;
         }
         var lines = new System.Collections.Generic.List<string>
@@ -1030,6 +1021,13 @@ public partial class TitleSequence : Control
         else return;
         GetViewport().SetInputAsHandled();
     }
+
+    private static readonly Color[] DrifterAccents =
+    [
+        new(0.95f, 0.42f, 0.52f), new(0.96f, 0.72f, 0.28f),
+        new(0.45f, 0.72f, 0.96f), new(0.38f, 0.88f, 0.62f),
+    ];
+    private static readonly string[] DrifterShortNames = ["Virginia", "Jet", "Clive", "Gallows"];
 
     private static StyleBoxFlat CreateFrameStyle(
         Color bg, Color border, int cornerRadius = 0, int marginH = 0, int marginV = 0) => new()

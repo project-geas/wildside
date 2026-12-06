@@ -1052,12 +1052,11 @@ public partial class StageScene : Node3D
         campVBox.AddThemeConstantOverride("separation", 8);
         var portraitStrip = new HBoxContainer { SizeFlagsHorizontal = Control.SizeFlags.ExpandFill, CustomMinimumSize = new Vector2(0, 74) };
         portraitStrip.AddThemeConstantOverride("separation", 8);
-        Color[] drifterAccents = [new(0.95f, 0.42f, 0.52f), new(0.96f, 0.72f, 0.28f), new(0.45f, 0.72f, 0.96f), new(0.38f, 0.88f, 0.62f)];
         for (int i = 0; i < 4; i++)
         {
             var card = new PanelContainer { SizeFlagsHorizontal = Control.SizeFlags.ExpandFill };
             var cardStyle = CreateWindowStyle();
-            cardStyle.BorderColor = drifterAccents[i];
+            cardStyle.BorderColor = DrifterAccents[i];
             cardStyle.ContentMarginLeft = 8;
             cardStyle.ContentMarginRight = 8;
             cardStyle.ContentMarginTop = 6;
@@ -1243,6 +1242,15 @@ public partial class StageScene : Node3D
         _choicePanel.AddChild(choiceBox);
         AddChild(_choicePanel);
     }
+
+    private static readonly Color[] DrifterAccents =
+    [
+        new(0.95f, 0.42f, 0.52f), new(0.96f, 0.72f, 0.28f),
+        new(0.45f, 0.72f, 0.96f), new(0.38f, 0.88f, 0.62f),
+    ];
+    private static readonly string[] ShopNames = ["General Store", "Black Market", "Gear Shop", "Remedy Shop"];
+    private static readonly string[] CampTabNames = ["1:STATUS", "2:ARM & MEDIUMS", "3:GARDEN & QUESTS", "4:SYSTEM & SAVE"];
+    private static readonly string[] CompassDirs = ["N", "NE", "E", "SE", "S", "SW", "W", "NW"];
 
     private static PanelContainer CreateWindowPanel(
         float left, float top, float right, float bottom,
@@ -1898,9 +1906,8 @@ public partial class StageScene : Node3D
     {
         if (_shopLabel is null || _activeShop is not { } shop || _content.Catalog is not { } catalog) return;
         var listings = shop.DescribeStock(catalog);
-        string[] shopNames = ["General Store", "Black Market", "Gear Shop", "Remedy Shop"];
-        string tabs = string.Join("  ", shopNames.Select((n, idx) => idx == _shopKind ? $">>{n}<<" : n));
-        string shopTitle = shopNames[_shopKind].ToUpperInvariant();
+        string tabs = string.Join("  ", ShopNames.Select((n, idx) => idx == _shopKind ? $">>{n}<<" : n));
+        string shopTitle = ShopNames[_shopKind].ToUpperInvariant();
         var lines = new List<string>
         {
             $"=== FILGAIA {shopTitle} ===   Gella: {_content.World.Gella}G",
@@ -2626,7 +2633,6 @@ public partial class StageScene : Node3D
     private void RefreshCampMenu()
     {
         if (_campLabel is null) return;
-        Color[] drifterAccents = [new(0.95f, 0.42f, 0.52f), new(0.96f, 0.72f, 0.28f), new(0.45f, 0.72f, 0.96f), new(0.38f, 0.88f, 0.62f)];
         for (int i = 0; i < 4; i++)
         {
             if (_campCards[i] is null) continue;
@@ -2637,18 +2643,11 @@ public partial class StageScene : Node3D
             bool isLeader = i == _content.World.ActiveLeaderIndex;
             if (_campCards[i].GetThemeStylebox("panel") is StyleBoxFlat csb)
             {
-                csb.BorderColor = isLeader ? new Color(1.0f, 0.86f, 0.30f) : drifterAccents[i % drifterAccents.Length];
+                csb.BorderColor = isLeader ? new Color(1.0f, 0.86f, 0.30f) : DrifterAccents[i % DrifterAccents.Length];
                 csb.BgColor = isLeader ? new Color(0.11f, 0.16f, 0.34f, 0.96f) : new Color(0.06f, 0.09f, 0.20f, 0.92f);
             }
-            if (_campCardPortraits[i].Texture is null)
-            {
-                ImageTexture? sheet = _content.LoadSysUiSheet(7, 256, i % 4) ?? _content.LoadSysUiSheet(2, 512, 0);
-                if (sheet is not null)
-                {
-                    int cell = Math.Min(64, Math.Min(sheet.GetWidth() / 4, sheet.GetHeight() / 4));
-                    _campCardPortraits[i].Texture = new AtlasTexture { Atlas = sheet, Region = new Rect2((i % 4) * cell, 0, cell, cell) };
-                }
-            }
+            if (_campCardPortraits[i].Texture is null && _content.LoadPortraitTile(i % 4) is { } portrait)
+                _campCardPortraits[i].Texture = portrait;
             string pips = new string('*', Math.Clamp(pm.Bullets, 0, pm.MaxBullets)) + new string('-', Math.Max(0, pm.MaxBullets - pm.Bullets));
             string koTag = pm.Hp <= 0 ? " [KO]" : "";
             _campCardLabels[i].Text = $"{(isLeader ? ">>" : "")}{pm.Name} Lv{pm.Level}{koTag}\nHP {pm.Hp}/{pm.MaxHp} [{pips}]";
@@ -2661,8 +2660,7 @@ public partial class StageScene : Node3D
             else
                 _campCardHpBars[i].AddThemeStyleboxOverride("fill", new StyleBoxFlat { BgColor = hpCol });
         }
-        string[] tabNames = ["1:STATUS", "2:ARM & MEDIUMS", "3:GARDEN & QUESTS", "4:SYSTEM & SAVE"];
-        string tabBar = string.Join("  ", tabNames.Select((t, i) => i == _campPage ? $">>{t}<<" : t));
+        string tabBar = string.Join("  ", CampTabNames.Select((t, i) => i == _campPage ? $">>{t}<<" : t));
         var lines = new List<string>
         {
             $"{tabBar}   [L/R]",
@@ -3436,18 +3434,8 @@ public partial class StageScene : Node3D
         _portraitFrame.Visible = show;
         if (!show) return;
         int slot = portraitId >= 0 ? portraitId : Math.Abs(speaker.GetHashCode()) % 16;
-        ImageTexture? sheet = _content.LoadSysUiSheet(7, 256, slot % 4) ?? _content.LoadSysUiSheet(2, 512, 0);
-        if (sheet is not null)
-        {
-            int col = slot % 4;
-            int row = (slot / 4) % 4;
-            int cell = Math.Min(64, Math.Min(sheet.GetWidth() / 4, sheet.GetHeight() / 4));
-            _portraitRect.Texture = new AtlasTexture
-            {
-                Atlas = sheet,
-                Region = new Rect2(col * cell, row * cell, cell, cell),
-            };
-        }
+        if (_content.LoadPortraitTile(slot) is { } portrait)
+            _portraitRect.Texture = portrait;
         string tag = speaker.Length > 0 ? speaker : $"#{portraitId}";
         _portraitInitial.Text = tag.Length > 8 ? tag[..8] : tag;
         Color accent = speaker switch
@@ -3481,21 +3469,15 @@ public partial class StageScene : Node3D
         if (_lastCompassLeader != leaderIdx && _compassPortraitFrame is not null && _compassPortraitRect is not null)
         {
             _lastCompassLeader = leaderIdx;
-            Color[] accents = [new(0.95f, 0.42f, 0.52f), new(0.96f, 0.72f, 0.28f), new(0.45f, 0.72f, 0.96f), new(0.38f, 0.88f, 0.62f)];
             if (_compassPortraitFrame.GetThemeStylebox("panel") is StyleBoxFlat csb)
-                csb.BorderColor = accents[leaderIdx % accents.Length];
-            ImageTexture? sheet = _content.LoadSysUiSheet(7, 256, leaderIdx % 4) ?? _content.LoadSysUiSheet(2, 512, 0);
-            if (sheet is not null)
-            {
-                int cell = Math.Min(64, Math.Min(sheet.GetWidth() / 4, sheet.GetHeight() / 4));
-                _compassPortraitRect.Texture = new AtlasTexture { Atlas = sheet, Region = new Rect2((leaderIdx % 4) * cell, 0, cell, cell) };
-            }
+                csb.BorderColor = DrifterAccents[leaderIdx % DrifterAccents.Length];
+            if (_content.LoadPortraitTile(leaderIdx % 4) is { } portrait)
+                _compassPortraitRect.Texture = portrait;
         }
 
         float yaw = _field.Camera is { } cam ? cam.GlobalRotation.Y : 0f;
         float deg = (yaw * (180f / MathF.PI) % 360f + 360f) % 360f;
-        string[] dirs = ["N", "NE", "E", "SE", "S", "SW", "W", "NW"];
-        string heading = dirs[(int)MathF.Floor((deg + 22.5f) / 45f) % 8];
+        string heading = CompassDirs[(int)MathF.Floor((deg + 22.5f) / 45f) % 8];
 
         if (InOverworld)
         {
@@ -3515,7 +3497,7 @@ public partial class StageScene : Node3D
                         bestDist = d;
                         Vector3 delta = lm.Position - pPos;
                         float bearDeg = (MathF.Atan2(delta.X, -delta.Z) * (180f / MathF.PI) % 360f + 360f) % 360f;
-                        string bearing = dirs[(int)MathF.Floor((bearDeg + 22.5f) / 45f) % 8];
+                        string bearing = CompassDirs[(int)MathF.Floor((bearDeg + 22.5f) / 45f) % 8];
                         nearest = $"{FilgaiaLandmarks[li]} [{bearing} {(int)d}m]";
                     }
                 }
