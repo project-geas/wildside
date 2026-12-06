@@ -9,6 +9,12 @@ namespace Wol.Games.Wild3;
 /// <summary>One battle arena / camera-rail block indexed by <c>STG/BTLKAR.BIN</c>.</summary>
 public readonly record struct Wild3BattleArenaEntry(int Slot, int ByteOffset, int ByteLength, bool IsPackedBlock);
 
+/// <summary>One retail 48-byte battle camera shot (Eye, Target, FOV, Roll) decoded from <c>STG/BTLKAR.BIN</c>.</summary>
+public readonly record struct Wild3BattleCameraShot(
+    float EyeX, float EyeY, float EyeZ,
+    float TargetX, float TargetY, float TargetZ,
+    float FovDegrees, float Roll);
+
 /// <summary>One battle character/object block indexed by <c>BTL/BTLODT.BIN</c> (base <c>0x01D00000</c>).</summary>
 public readonly record struct Wild3BattleObjectEntry(int Index, int ByteOffset, int ByteLength);
 
@@ -25,6 +31,9 @@ public sealed class Wild3BattleArenaArchive
 
     public IReadOnlyList<Wild3BattleArenaEntry> Arenas { get; }
     public IReadOnlyList<Wild3BattleObjectEntry> BattleObjects { get; }
+
+    /// <summary>Number of paired battle camera choreography + rail sets in <c>STG/BTLKAR.BIN</c>.</summary>
+    public int CameraSetCount => Arenas.Count / 2;
 
     public Wild3BattleArenaArchive(ReadOnlySpan<byte> btlKarHeaderAndData, ReadOnlySpan<byte> btlOdtHeader, long btlOdtLength)
     {
@@ -114,5 +123,70 @@ public sealed class Wild3BattleArenaArchive
             rgba[d + 3] = (byte)Math.Min(255, palette[p + 3] * 2);
         }
         return (256, 256, rgba);
+    }
+
+    /// <summary>
+    /// Decodes the retail battle camera rail shots (48-byte IEEE-754 float records: Eye, Target, FOV, Roll)
+    /// from odd slot <c>setIndex * 2 + 1</c> of <c>STG/BTLKAR.BIN</c>.
+    /// </summary>
+    public IReadOnlyList<Wild3BattleCameraShot> DecodeCameraShots(Stream btlKarStream, int setIndex)
+    {
+        int oddIndex = setIndex * 2 + 1;
+        if (setIndex < 0 || oddIndex >= Arenas.Count) return [];
+        Wild3BattleArenaEntry entry = Arenas[oddIndex];
+        int shotCount = Math.Min(16, entry.ByteLength / 48);
+        if (shotCount <= 0) return [];
+        int byteCount = shotCount * 48;
+        byte[] buf = new byte[byteCount];
+        btlKarStream.Seek(entry.ByteOffset, SeekOrigin.Begin);
+        int read = 0;
+        while (read < byteCount)
+        {
+            int n = btlKarStream.Read(buf, read, byteCount - read);
+            if (n <= 0) break;
+            read += n;
+        }
+        int validCount = read / 48;
+        var shots = new List<Wild3BattleCameraShot>(validCount);
+        for (int i = 0; i < validCount; i++)
+        {
+            ReadOnlySpan<byte> rec = buf.AsSpan(i * 48, 48);
+            float ex = BinaryPrimitives.ReadSingleLittleEndian(rec.Slice(0, 4));
+            float ey = BinaryPrimitives.ReadSingleLittleEndian(rec.Slice(4, 4));
+            float ez = BinaryPrimitives.ReadSingleLittleEndian(rec.Slice(8, 4));
+            float tx = BinaryPrimitives.ReadSingleLittleEndian(rec.Slice(12, 4));
+            float ty = BinaryPrimitives.ReadSingleLittleEndian(rec.Slice(16, 4));
+            float tz = BinaryPrimitives.ReadSingleLittleEndian(rec.Slice(20, 4));
+            float fov = BinaryPrimitives.ReadSingleLittleEndian(rec.Slice(24, 4));
+            float roll = BinaryPrimitives.ReadSingleLittleEndian(rec.Slice(28, 4));
+            if (!float.IsFinite(ex) || !float.IsFinite(ey) || !float.IsFinite(ez)
+                || !float.IsFinite(tx) || !float.IsFinite(ty) || !float.IsFinite(tz)
+                || !float.IsFinite(fov) || !float.IsFinite(roll)) continue;
+            if (fov is < 10f or > 120f) continue;
+            shots.Add(new Wild3BattleCameraShot(ex, ey, ez, tx, ty, tz, fov, roll));
+        }
+        return shots;
+    }
+
+    /// <summary>
+    /// Decompresses the LZSS-packed (<see cref="Wild3PackedBlock"/>) battle choreography / camera animation block
+    /// from even slot <c>setIndex * 2</c> of <c>STG/BTLKAR.BIN</c>.
+    /// </summary>
+    public byte[]? DecodeCameraAnimationBlock(Stream btlKarStream, int setIndex)
+    {
+        int evenIndex = setIndex * 2;
+        if (setIndex < 0 || evenIndex >= Arenas.Count) return null;
+        Wild3BattleArenaEntry entry = Arenas[evenIndex];
+        if (!entry.IsPackedBlock || entry.ByteLength < 8) return null;
+        byte[] buf = new byte[entry.ByteLength];
+        btlKarStream.Seek(entry.ByteOffset, SeekOrigin.Begin);
+        int read = 0;
+        while (read < buf.Length)
+        {
+            int n = btlKarStream.Read(buf, read, buf.Length - read);
+            if (n <= 0) break;
+            read += n;
+        }
+        return read >= 8 ? new Wild3PackedBlock(read == buf.Length ? buf : buf[..read]).Expand() : null;
     }
 }

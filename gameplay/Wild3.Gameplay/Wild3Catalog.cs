@@ -80,6 +80,55 @@ public sealed class Wild3Catalog
     /// <summary>Finds the first retail monster ID matching <paramref name="name"/> (case-insensitive), or -1.</summary>
     public int FindMonsterId(string name) => FindByName(MonsterNames, name);
 
+    /// <summary>Returns the canonical retail skill name from <see cref="SkillNames"/> matching <paramref name="name"/>, or <paramref name="name"/> if absent.</summary>
+    public string ResolveSkillName(string name)
+    {
+        int id = FindSkillId(name);
+        return id >= 0 ? SkillNames[id] : name;
+    }
+
+    /// <summary>
+    /// Formats a retail item description from <see cref="ItemDescriptions"/> by replacing PS2 inline icon
+    /// escape tags (e.g. <c> 60{poison}</c>, <c>{fallen}</c>) with readable capitalized names.
+    /// </summary>
+    public string FormatItemDescription(int itemId)
+    {
+        if (itemId < 0 || itemId >= ItemDescriptions.Count) return "";
+        string raw = ItemDescriptions[itemId];
+        if (raw.IndexOf('{') < 0) return raw;
+        var sb = new StringBuilder(raw.Length);
+        int i = 0;
+        while (i < raw.Length)
+        {
+            // Retail PS2 status icon tags appear as " NN{status}" where NN are two ASCII digits.
+            if (i + 3 < raw.Length && raw[i] == ' ' && char.IsAsciiDigit(raw[i + 1]) && char.IsAsciiDigit(raw[i + 2]) && raw[i + 3] == '{')
+            {
+                int close = raw.IndexOf('}', i + 4);
+                if (close > i + 4)
+                {
+                    if (sb.Length > 0 && sb[^1] != ' ') sb.Append(' ');
+                    sb.Append(char.ToUpperInvariant(raw[i + 4]));
+                    sb.Append(raw, i + 5, close - (i + 5));
+                    i = close + 1;
+                    continue;
+                }
+            }
+            if (raw[i] == '{')
+            {
+                int close = raw.IndexOf('}', i + 1);
+                if (close > i + 1)
+                {
+                    sb.Append(char.ToUpperInvariant(raw[i + 1]));
+                    sb.Append(raw, i + 2, close - (i + 2));
+                    i = close + 1;
+                    continue;
+                }
+            }
+            sb.Append(raw[i++]);
+        }
+        return sb.ToString();
+    }
+
     /// <summary>Finds the first retail battle skill/Arcana ID matching <paramref name="name"/> (case-insensitive), or -1.</summary>
     public int FindSkillId(string name) => FindByName(SkillNames, name);
 

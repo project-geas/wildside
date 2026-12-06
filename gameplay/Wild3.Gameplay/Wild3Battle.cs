@@ -24,6 +24,32 @@ public enum Wild3EncounterInitiative
 /// <summary>One entry in the RFX-sorted turn order for a Wild Arms 3 battle round.</summary>
 public readonly record struct Wild3TurnActor(bool IsParty, int Index, string Name, int Reflex);
 
+/// <summary>Command kinds that can be queued for a party member in a full-party Wild Arms 3 battle round.</summary>
+public enum Wild3BattleCommandKind
+{
+    Attack,
+    Guard,
+    Reload,
+    Focus,
+    Arcana,
+    Gatling,
+    LockOn,
+    Extension,
+    FinestArts,
+    Replay,
+    Valiant,
+    Summon,
+    HealArcana,
+    ProtectArcana,
+    ShieldArcana,
+    FragileArcana,
+    QuickArcana,
+    Escape,
+}
+
+/// <summary>One party member's queued command for an RFX-ordered battle round.</summary>
+public readonly record struct Wild3QueuedCommand(int MemberIndex, Wild3BattleCommandKind Kind, int TargetIndex = 0, int Param = 0);
+
 /// <summary>Full retail stat &amp; affinity readout produced by <see cref="Wild3Battle.AnalyzeEnemy"/>.</summary>
 public readonly record struct Wild3EnemyAnalysis(
     string Name,
@@ -248,6 +274,195 @@ public sealed class Wild3Battle
                 if (enemy.MonsterId >= 0 && world.HasDefeatedMonster(enemy.MonsterId)) enemy.Analyzed = true;
         }
         EvaluateOutcome();
+    }
+
+    /// <summary>
+    /// Executes a complete Wild Arms 3 battle round: resolves all queued party commands and all living enemy turns
+    /// interleaved in authentic RFX turn order (<see cref="GetTurnOrder"/>), auto-retargeting fallen enemies and
+    /// applying end-of-turn status ticks.
+    /// </summary>
+    public IReadOnlyList<string> ExecuteQueuedRound(IReadOnlyList<Wild3QueuedCommand> partyCommands, Wild3Catalog? catalog = null)
+    {
+        var roundLog = new List<string>();
+        if (Outcome != Wild3BattleOutcome.Ongoing) return roundLog;
+
+        var queued = new Wild3QueuedCommand?[World.Party.Count];
+        foreach (Wild3QueuedCommand cmd in partyCommands)
+        {
+            if (cmd.MemberIndex >= 0 && cmd.MemberIndex < queued.Length)
+                queued[cmd.MemberIndex] = cmd;
+        }
+
+        IReadOnlyList<Wild3TurnActor> order = GetTurnOrder();
+        foreach (Wild3TurnActor turnActor in order)
+        {
+            if (Outcome != Wild3BattleOutcome.Ongoing) break;
+            if (turnActor.IsParty)
+            {
+                if (!TryResolvePartyMember(turnActor.Index, out Wild3PartyMember actor)) continue;
+                Wild3QueuedCommand cmd = queued[turnActor.Index]
+                    ?? new Wild3QueuedCommand(turnActor.Index, Wild3BattleCommandKind.Attack, FirstLivingEnemyIndex());
+                int enemyTarget = ResolveLivingEnemyTarget(cmd.TargetIndex);
+                string skillLabel(string fallback) => catalog is not null ? catalog.ResolveSkillName(fallback) : fallback;
+
+                switch (cmd.Kind)
+                {
+                    case Wild3BattleCommandKind.Attack:
+                    {
+                        if (enemyTarget < 0) break;
+                        if (actor.Bullets <= 0)
+                        {
+                            PartyReload(turnActor.Index);
+                            roundLog.Add($"{actor.Name} reloaded {actor.ArmName}.");
+                        }
+                        else
+                        {
+                            int dmg = PartyAttack(turnActor.Index, enemyTarget);
+                            roundLog.Add($"{actor.Name} fired at {Enemies[enemyTarget].Name} for {dmg}!");
+                        }
+                        break;
+                    }
+                    case Wild3BattleCommandKind.Guard:
+                        PartyGuard(turnActor.Index);
+                        roundLog.Add($"{actor.Name} took a defensive stance.");
+                        break;
+                    case Wild3BattleCommandKind.Reload:
+                        if (PartyReload(turnActor.Index))
+                            roundLog.Add($"{actor.Name} reloaded {actor.ArmName}.");
+                        break;
+                    case Wild3BattleCommandKind.Focus:
+                        if (PartyFocus(turnActor.Index))
+                            roundLog.Add($"{actor.Name} focused Force (+35 FP).");
+                        break;
+                    case Wild3BattleCommandKind.Arcana:
+                    {
+                        if (enemyTarget < 0) break;
+                        int dmg = PartyArcana(turnActor.Index, enemyTarget, cmd.Param > 0 ? cmd.Param : 25);
+                        if (dmg > 0) roundLog.Add($"{actor.Name} cast {skillLabel("Arcana")} on {Enemies[enemyTarget].Name} for {dmg}!");
+                        break;
+                    }
+                    case Wild3BattleCommandKind.Gatling:
+                    {
+                        if (enemyTarget < 0) break;
+                        int dmg = PartyGatling(turnActor.Index, enemyTarget, cmd.Param > 0 ? cmd.Param : 25);
+                        if (dmg > 0) roundLog.Add($"{actor.Name} unleashed {skillLabel("Gatling")} on {Enemies[enemyTarget].Name} for {dmg}!");
+                        break;
+                    }
+                    case Wild3BattleCommandKind.LockOn:
+                    {
+                        if (enemyTarget < 0) break;
+                        int dmg = PartyLockOn(turnActor.Index, enemyTarget, cmd.Param > 0 ? cmd.Param : 25);
+                        if (dmg > 0) roundLog.Add($"{actor.Name} used {skillLabel("Lock On")} on {Enemies[enemyTarget].Name} for {dmg}!");
+                        break;
+                    }
+                    case Wild3BattleCommandKind.Extension:
+                    {
+                        int dmg = PartyExtension(turnActor.Index, cmd.Param > 0 ? cmd.Param : 25);
+                        if (dmg > 0) roundLog.Add($"{actor.Name} cast {skillLabel("Extension")} for {dmg} total damage!");
+                        break;
+                    }
+                    case Wild3BattleCommandKind.FinestArts:
+                    {
+                        if (enemyTarget < 0) break;
+                        int dmg = PartyFinestArts(turnActor.Index, enemyTarget);
+                        if (dmg > 0) roundLog.Add($"{actor.Name} unleashed {skillLabel("Finest Arts")} on {Enemies[enemyTarget].Name} for {dmg}!");
+                        break;
+                    }
+                    case Wild3BattleCommandKind.Replay:
+                    {
+                        if (enemyTarget < 0) break;
+                        int dmg = PartyReplay(turnActor.Index, enemyTarget, cmd.Param > 0 ? cmd.Param : 50);
+                        if (dmg > 0) roundLog.Add($"{actor.Name} fired {skillLabel("Replay")} on {Enemies[enemyTarget].Name} for {dmg}!");
+                        break;
+                    }
+                    case Wild3BattleCommandKind.Valiant:
+                    {
+                        if (enemyTarget < 0) break;
+                        int dmg = PartyValiant(turnActor.Index, enemyTarget, cmd.Param > 0 ? cmd.Param : 50);
+                        if (dmg > 0) roundLog.Add($"{actor.Name} used {skillLabel("Valiant")} on {Enemies[enemyTarget].Name} for {dmg}!");
+                        break;
+                    }
+                    case Wild3BattleCommandKind.Summon:
+                    {
+                        int medId = actor.GetMediumSlot(cmd.Param);
+                        int dmg = PartySummonGuardian(turnActor.Index, cmd.Param);
+                        if (dmg > 0)
+                        {
+                            string gName = catalog is not null && medId >= 0 && medId < catalog.GuardianNames.Count
+                                ? catalog.GuardianNames[medId] : "Guardian";
+                            roundLog.Add($"{actor.Name} summoned {gName} for {dmg} total damage!");
+                        }
+                        break;
+                    }
+                    case Wild3BattleCommandKind.HealArcana:
+                    {
+                        int ally = cmd.TargetIndex >= 0 && cmd.TargetIndex < World.Party.Count ? cmd.TargetIndex : turnActor.Index;
+                        int healed = PartyHealArcana(turnActor.Index, ally, cmd.Param > 0 ? cmd.Param : 15);
+                        if (healed > 0) roundLog.Add($"{actor.Name} cast {skillLabel("Heal")} on {World.Party[ally].Name} (+{healed} HP).");
+                        break;
+                    }
+                    case Wild3BattleCommandKind.ProtectArcana:
+                        if (PartyProtectArcana(turnActor.Index, cmd.Param > 0 ? cmd.Param : 20))
+                            roundLog.Add($"{actor.Name} cast {skillLabel("Protect")}!");
+                        break;
+                    case Wild3BattleCommandKind.ShieldArcana:
+                        if (PartyShieldArcana(turnActor.Index, cmd.Param > 0 ? cmd.Param : 20))
+                            roundLog.Add($"{actor.Name} cast {skillLabel("Shield")}!");
+                        break;
+                    case Wild3BattleCommandKind.FragileArcana:
+                        if (enemyTarget >= 0 && PartyFragileArcana(turnActor.Index, enemyTarget, cmd.Param > 0 ? cmd.Param : 20))
+                            roundLog.Add($"{actor.Name} cast {skillLabel("Fragile")} on {Enemies[enemyTarget].Name}!");
+                        break;
+                    case Wild3BattleCommandKind.QuickArcana:
+                    {
+                        int ally = cmd.TargetIndex >= 0 && cmd.TargetIndex < World.Party.Count ? cmd.TargetIndex : turnActor.Index;
+                        if (PartyQuickArcana(turnActor.Index, ally, cmd.Param > 0 ? cmd.Param : 20))
+                            roundLog.Add($"{actor.Name} cast {skillLabel("Quick")} on {World.Party[ally].Name}!");
+                        break;
+                    }
+                    case Wild3BattleCommandKind.Escape:
+                        if (Escape()) roundLog.Add($"{actor.Name} led the party to escape!");
+                        break;
+                }
+            }
+            else
+            {
+                if (!TryResolveEnemy(turnActor.Index, out Wild3Enemy enemy)) continue;
+                int targetAlly = FirstLivingPartyIndex();
+                if (targetAlly < 0) break;
+                int dmg = EnemyTakeTurn(turnActor.Index, targetAlly);
+                roundLog.Add(dmg > 0
+                    ? $"{enemy.Name} struck {World.Party[targetAlly].Name} for {dmg}!"
+                    : $"{enemy.Name} missed {World.Party[targetAlly].Name}!");
+            }
+        }
+
+        if (Outcome == Wild3BattleOutcome.Ongoing)
+        {
+            for (int i = 0; i < World.Party.Count; i++)
+            {
+                int tick = ApplyEndOfTurnStatus(i);
+                if (tick > 0) roundLog.Add($"{World.Party[i].Name} took {tick} poison damage.");
+            }
+        }
+        return roundLog;
+    }
+
+    private int FirstLivingEnemyIndex()
+    {
+        for (int i = 0; i < Enemies.Count; i++)
+            if (Enemies[i].Alive) return i;
+        return -1;
+    }
+
+    private int ResolveLivingEnemyTarget(int preferred) =>
+        preferred >= 0 && preferred < Enemies.Count && Enemies[preferred].Alive ? preferred : FirstLivingEnemyIndex();
+
+    private int FirstLivingPartyIndex()
+    {
+        for (int i = 0; i < World.Party.Count; i++)
+            if (World.Party[i].Hp > 0) return i;
+        return -1;
     }
 
     /// <summary>Returns all living combatants sorted by Reflex (<c>RFX</c>) descending, matching Wild Arms 3 turn order.</summary>

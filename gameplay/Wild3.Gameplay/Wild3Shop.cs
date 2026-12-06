@@ -28,7 +28,7 @@ public sealed class Wild3Shop(IReadOnlyList<Wild3ShopEntry> stock)
         foreach (Wild3ShopEntry e in Stock)
         {
             string name = e.ItemId >= 0 && e.ItemId < catalog.ItemNames.Count && catalog.ItemNames[e.ItemId].Length > 0 ? catalog.ItemNames[e.ItemId] : $"Item #{e.ItemId}";
-            string desc = e.ItemId >= 0 && e.ItemId < catalog.ItemDescriptions.Count ? catalog.ItemDescriptions[e.ItemId] : "";
+            string desc = catalog.FormatItemDescription(e.ItemId);
             list.Add(new Wild3ShopListing(e.ItemId, name, desc, e.BuyPrice, e.SellPrice));
         }
         return list;

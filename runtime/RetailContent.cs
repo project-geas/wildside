@@ -63,6 +63,10 @@ public partial class RetailContent : Node
     public Wild3MonsterArchive? Monsters { get; private set; }
     public Wild3FieldModelArchive? FieldModels { get; private set; }
     public Wild3BattleArenaArchive? BattleArenas { get; private set; }
+    public Wild3BattleEffectArchive? GuardianEffects { get; private set; }
+    public Wild3BattleEffectArchive? BattleEffects { get; private set; }
+    public Wild3AnimationArchive? StageAnimations { get; private set; }
+    public Wild3AnimationArchive? OverworldAnimations { get; private set; }
 
     /// <summary>The retail system UI/window archive (<c>SYS/SYS.BIN</c>, 14 blocks).</summary>
     public Wild3SysArchive? SysArchive { get; private set; }
@@ -132,6 +136,10 @@ public partial class RetailContent : Node
         Monsters = null;
         FieldModels = null;
         BattleArenas = null;
+        GuardianEffects = null;
+        BattleEffects = null;
+        StageAnimations = null;
+        OverworldAnimations = null;
         try
         {
             var installation = new RetailInstallation(GlobalRoot);
@@ -167,6 +175,26 @@ public partial class RetailContent : Node
                 long odtLen;
                 using (FileStream fs = File.OpenRead(odtFile)) { odtLen = fs.Length; _ = fs.Read(odtHead, 0, odtHead.Length); }
                 BattleArenas = new Wild3BattleArenaArchive(File.ReadAllBytes(karFile), odtHead, odtLen);
+            }
+            string guardFile = installation.InstalledFile(Wild3BattleEffectArchive.GuardianFile);
+            if (File.Exists(guardFile)) { using FileStream fs = File.OpenRead(guardFile); GuardianEffects = new Wild3BattleEffectArchive(fs); }
+            string vfxFile = installation.InstalledFile(Wild3BattleEffectArchive.BattleEffectFile);
+            if (File.Exists(vfxFile)) { using FileStream fs = File.OpenRead(vfxFile); BattleEffects = new Wild3BattleEffectArchive(fs); }
+            string stgAnmFile = installation.InstalledFile(Wild3AnimationArchive.StageAnimFile);
+            if (File.Exists(stgAnmFile))
+            {
+                byte[] anmHead = new byte[2048];
+                long anmLen;
+                using (FileStream fs = File.OpenRead(stgAnmFile)) { anmLen = fs.Length; _ = fs.Read(anmHead, 0, anmHead.Length); }
+                StageAnimations = new Wild3AnimationArchive(anmHead, anmLen);
+            }
+            string outAnmFile = installation.InstalledFile(Wild3AnimationArchive.OverworldAnimFile);
+            if (File.Exists(outAnmFile))
+            {
+                byte[] anmHead = new byte[512];
+                long anmLen;
+                using (FileStream fs = File.OpenRead(outAnmFile)) { anmLen = fs.Length; _ = fs.Read(anmHead, 0, anmHead.Length); }
+                OverworldAnimations = new Wild3AnimationArchive(anmHead, anmLen);
             }
             string bgmFile = installation.InstalledFile(Wild3BgmArchive.File);
             if (File.Exists(bgmFile))
@@ -407,6 +435,41 @@ public partial class RetailContent : Node
         if (fm.DecodeOutModelMesh(_cachedStgOutBytes, index) is not { TriangleCount: > 0 } m) return null;
         return BuildStageArrayMesh(m);
     }
+
+    private readonly Dictionary<int, IReadOnlyList<Wild3BattleCameraShot>> _battleCameraCache = [];
+
+    /// <summary>Decodes the retail battle camera rail shots for choreography set <paramref name="setIndex"/> from <c>STG/BTLKAR.BIN</c>.</summary>
+    public IReadOnlyList<Wild3BattleCameraShot> LoadBattleCameraShots(int setIndex)
+    {
+        if (BattleArenas is not { CameraSetCount: > 0 } arenas) return [];
+        int idx = Math.Abs(setIndex) % arenas.CameraSetCount;
+        if (_battleCameraCache.TryGetValue(idx, out IReadOnlyList<Wild3BattleCameraShot>? cached)) return cached;
+        string path = Path.Combine(GlobalRoot, RetailInstallation.DiscFolder, Wild3BattleArenaArchive.ArenaFile);
+        if (!File.Exists(path)) return [];
+        using FileStream stream = File.OpenRead(path);
+        IReadOnlyList<Wild3BattleCameraShot> shots = arenas.DecodeCameraShots(stream, idx);
+        _battleCameraCache[idx] = shots;
+        return shots;
+    }
+
+    private ImageTexture? LoadBattleEffectArchiveTexture(Wild3BattleEffectArchive? archive, string relFile, int textureIndex)
+    {
+        if (archive is not { Textures.Count: > 0 }) return null;
+        string path = Path.Combine(GlobalRoot, RetailInstallation.DiscFolder, relFile);
+        if (!File.Exists(path)) return null;
+        using FileStream stream = File.OpenRead(path);
+        return archive.DecodeTexture(stream, Math.Abs(textureIndex) % archive.Textures.Count) is { } tex
+            ? CreateRgbaTexture(tex.Width, tex.Height, tex.RgbaPixels)
+            : null;
+    }
+
+    /// <summary>Decodes one Guardian/Medium 8bpp texture sheet from <c>BTL/BTLDMED.BIN</c>.</summary>
+    public ImageTexture? LoadGuardianTexture(int textureIndex = 0) =>
+        LoadBattleEffectArchiveTexture(GuardianEffects, Wild3BattleEffectArchive.GuardianFile, textureIndex);
+
+    /// <summary>Decodes one battle VFX/Arcana 8bpp texture sheet from <c>BTL/BTLANM.BIN</c>.</summary>
+    public ImageTexture? LoadBattleEffectTexture(int textureIndex = 0) =>
+        LoadBattleEffectArchiveTexture(BattleEffects, Wild3BattleEffectArchive.BattleEffectFile, textureIndex);
 
     /// <summary>Decodes one 256x256 8bpp texture sheet (0..3) from <c>BTL/BTLODT.BIN</c>.</summary>
     public ImageTexture? LoadBattleObjectTexture(int sheetIndex)
