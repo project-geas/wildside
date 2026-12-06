@@ -756,21 +756,15 @@ public partial class StageScene : Node3D
         stageSun.LightColor = isTown ? new Color(1.0f, 0.95f, 0.85f) : new Color(0.86f, 0.86f, 0.98f);
         stageSun.LightEnergy = isTown ? 1.65f : 1.05f;
 
-        // 2. Apply decoded retail stage texture atlas onto all 3D stage ground & prop meshes.
-        if (PlayerDrawing is { } stageTex)
+        // 2. Apply clean PS2 vertex-lit cel-shaded material onto 3D stage ground & prop meshes (never paste PlayerDrawing icon onto terrain).
+        var stageMat = new StandardMaterial3D
         {
-            var mat = new StandardMaterial3D
-            {
-                AlbedoTexture = stageTex,
-                VertexColorUseAsAlbedo = true,
-                CullMode = BaseMaterial3D.CullModeEnum.Disabled,
-                TextureFilter = BaseMaterial3D.TextureFilterEnum.Linear,
-                EmissionEnabled = true,
-                EmissionTexture = stageTex,
-                EmissionEnergyMultiplier = isTown ? 0.55f : 0.25f,
-            };
-            ApplyMaterialRecursive(_field, mat);
-        }
+            VertexColorUseAsAlbedo = true,
+            CullMode = BaseMaterial3D.CullModeEnum.Disabled,
+            DiffuseMode = BaseMaterial3D.DiffuseModeEnum.Toon,
+            Roughness = 0.85f,
+        };
+        ApplyMaterialRecursive(_field, stageMat);
 
         // 3. Attach a visible 3D Virginia drifter avatar onto player actor "0".
         if (_field.Actors.TryGetValue("0", out Node3D? playerNode) && playerNode.GetNodeOrNull<Node3D>("DrifterAvatar") is null)
@@ -2253,12 +2247,15 @@ public partial class StageScene : Node3D
                     MaterialOverride = retailMat,
                 });
             }
-            marker.AddChild(new MeshInstance3D
+            else
             {
-                Mesh = new CylinderMesh { TopRadius = 7f, BottomRadius = 12f, Height = 24f },
-                Position = new Vector3(0f, 12f, 0f),
-                MaterialOverride = towerMat,
-            });
+                marker.AddChild(new MeshInstance3D
+                {
+                    Mesh = new CylinderMesh { TopRadius = 7f, BottomRadius = 12f, Height = 24f },
+                    Position = new Vector3(0f, 12f, 0f),
+                    MaterialOverride = towerMat,
+                });
+            }
             marker.AddChild(new MeshInstance3D
             {
                 Name = "EntryBeaconRing",
@@ -3919,9 +3916,7 @@ public partial class StageScene : Node3D
         _stageChestId = Math.Abs((StageName.Length > 0 ? StageName : "stage").GetHashCode()) % 318;
         bool opened = _content.World.IsChestOpened(_stageChestId);
 
-        ImageTexture? objTex = _content.LoadStageObjectTexture(0);
-        var chestWood = CreateCelMaterial(new Color(0.84f, 0.56f, 0.24f), 0.28f);
-        if (objTex is not null) chestWood.AlbedoTexture = objTex;
+        var chestWood = CreateCelMaterial(new Color(0.76f, 0.48f, 0.20f), 0.28f);
         var goldTrim = CreateCelMaterial(new Color(0.98f, 0.84f, 0.28f), 0.20f);
 
         // 1. Interactive 3D Treasure Chest
@@ -3981,7 +3976,6 @@ public partial class StageScene : Node3D
         // 2. Spinning Blue Crystal Save Gem
         _saveGemNode = new Node3D { Name = "StageSaveGem", Position = origin + new Vector3(-26f, 0f, -14f) };
         var pedMat = CreateCelMaterial(new Color(0.68f, 0.72f, 0.82f), 0.30f);
-        if (objTex is not null) pedMat.AlbedoTexture = objTex;
         _saveGemNode.AddChild(new MeshInstance3D
         {
             Mesh = new CylinderMesh { TopRadius = 5.5f, BottomRadius = 7.5f, Height = 8f },
@@ -4046,7 +4040,6 @@ public partial class StageScene : Node3D
             float sc = 18f / maxDim;
             var relicMat = new StandardMaterial3D
             {
-                AlbedoTexture = objTex,
                 AlbedoColor = new Color(0.96f, 0.90f, 0.78f),
                 VertexColorUseAsAlbedo = true,
                 DiffuseMode = BaseMaterial3D.DiffuseModeEnum.Toon,
