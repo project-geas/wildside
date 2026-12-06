@@ -1,0 +1,127 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+using System;
+using System.Collections.Generic;
+
+namespace Wol.Games.Wild3;
+
+/// <summary>One retail shop listing: item ID from <c>SCUS_972.03</c> (<c>0x002DF038</c>) and its Gella price.</summary>
+/// <summary>One retail shop listing resolved with its disc name and description from <see cref="Wild3Catalog"/>.</summary>
+public readonly record struct Wild3ShopListing(int ItemId, string Name, string Description, int BuyPrice, int SellPrice);
+
+public readonly record struct Wild3ShopEntry(int ItemId, int BuyPrice)
+{
+    /// <summary>Retail sell value is half the buy price.</summary>
+    public int SellPrice => Math.Max(1, BuyPrice / 2);
+}
+
+/// <summary>
+/// Godot-free Wild Arms 3 town item shop: buys and sells retail items directly against <see cref="Wild3World"/>'s
+/// authoritative Gella balance and 256-slot item inventory.
+/// </summary>
+public sealed class Wild3Shop(IReadOnlyList<Wild3ShopEntry> stock)
+{
+    public IReadOnlyList<Wild3ShopEntry> Stock { get; } = stock;
+
+    /// <summary>Resolves all shop entries with their retail names and descriptions from <paramref name="catalog"/>.</summary>
+    public IReadOnlyList<Wild3ShopListing> DescribeStock(Wild3Catalog catalog)
+    {
+        var list = new List<Wild3ShopListing>(Stock.Count);
+        foreach (Wild3ShopEntry e in Stock)
+        {
+            string name = e.ItemId >= 0 && e.ItemId < catalog.ItemNames.Count && catalog.ItemNames[e.ItemId].Length > 0 ? catalog.ItemNames[e.ItemId] : $"Item #{e.ItemId}";
+            string desc = e.ItemId >= 0 && e.ItemId < catalog.ItemDescriptions.Count ? catalog.ItemDescriptions[e.ItemId] : "";
+            list.Add(new Wild3ShopListing(e.ItemId, name, desc, e.BuyPrice, e.SellPrice));
+        }
+        return list;
+    }
+
+    /// <summary>Standard Filgaia frontier town item shop stock (Heal Berry, Potion Berry, Revive Fruit, Antidote, Gimel Coin).</summary>
+    public static Wild3Shop CreateDefaultTownShop() => new([
+        new Wild3ShopEntry(Wild3ItemIds.HealBerry, 50),
+        new Wild3ShopEntry(Wild3ItemIds.PotionBerry, 200),
+        new Wild3ShopEntry(Wild3ItemIds.ReviveFruit, 150),
+        new Wild3ShopEntry(Wild3ItemIds.Antidote, 40),
+        new Wild3ShopEntry(Wild3ItemIds.GimelCoin, 500),
+    ]);
+
+    /// <summary>Filgaia Black Market stock (Full Carrot, Lucky Card, Gella Card, Nectar, Ambrosia).</summary>
+    public static Wild3Shop CreateBlackMarketShop() => new([
+        new Wild3ShopEntry(Wild3ItemIds.FullCarrot, 800),
+        new Wild3ShopEntry(Wild3ItemIds.LuckyCard, 1200),
+        new Wild3ShopEntry(Wild3ItemIds.GellaCard, 1200),
+        new Wild3ShopEntry(Wild3ItemIds.Nectar, 600),
+        new Wild3ShopEntry(Wild3ItemIds.Ambrosia, 2500),
+    ]);
+
+    /// <summary>Filgaia Gear &amp; Accessory shop stock (Moonstone, Weather Vane, Goddess Idol, Sheriff Star).</summary>
+    public static Wild3Shop CreateGearShop() => new([
+        new Wild3ShopEntry(Wild3ItemIds.Moonstone, 900),
+        new Wild3ShopEntry(Wild3ItemIds.WeatherVane, 1100),
+        new Wild3ShopEntry(Wild3ItemIds.GoddessIdol, 2200),
+        new Wild3ShopEntry(Wild3ItemIds.SheriffStar, 5000),
+    ]);
+
+    /// <summary>Filgaia Remedy &amp; Explorer shop stock (all status cures, Seed Powder, Exodus Orb, Teleport Orb).</summary>
+    public static Wild3Shop CreateStatusRemedyShop() => new([
+        new Wild3ShopEntry(Wild3ItemIds.Antidote, 40),
+        new Wild3ShopEntry(Wild3ItemIds.Medicine, 40),
+        new Wild3ShopEntry(Wild3ItemIds.PixieDust, 40),
+        new Wild3ShopEntry(Wild3ItemIds.Pinwheel, 40),
+        new Wild3ShopEntry(Wild3ItemIds.ToyHammer, 40),
+        new Wild3ShopEntry(Wild3ItemIds.PeppyAcorn, 40),
+        new Wild3ShopEntry(Wild3ItemIds.BreathMint, 40),
+        new Wild3ShopEntry(Wild3ItemIds.Magicleanser, 120),
+        new Wild3ShopEntry(Wild3ItemIds.SeedPowder, 100),
+        new Wild3ShopEntry(Wild3ItemIds.ExodusOrb, 150),
+        new Wild3ShopEntry(Wild3ItemIds.TeleportOrb, 150),
+    ]);
+
+    /// <summary>Buys <paramref name="quantity"/> units of <paramref name="stockIndex"/> into <paramref name="world"/>.</summary>
+    public bool Buy(Wild3World world, int stockIndex, int quantity = 1)
+    {
+        if (quantity <= 0 || stockIndex < 0 || stockIndex >= Stock.Count) return false;
+        Wild3ShopEntry entry = Stock[stockIndex];
+        if (entry.ItemId < 0 || entry.ItemId >= Wild3Catalog.ItemCount || entry.BuyPrice < 0) return false;
+        int current = world.GetItemCount(entry.ItemId);
+        if (current + quantity > 99) return false;
+        long totalCost = (long)entry.BuyPrice * quantity;
+        if (world.Gella < totalCost) return false;
+        world.Gella -= (int)totalCost;
+        world.SetItemCount(entry.ItemId, current + quantity);
+        return true;
+    }
+
+    /// <summary>Returns the maximum number of units of <paramref name="stockIndex"/> the player can currently buy (capped by Gella and 99-stack limit).</summary>
+    public int MaxBuyable(Wild3World world, int stockIndex)
+    {
+        if (stockIndex < 0 || stockIndex >= Stock.Count) return 0;
+        Wild3ShopEntry entry = Stock[stockIndex];
+        if (entry.ItemId < 0 || entry.ItemId >= Wild3Catalog.ItemCount || entry.BuyPrice < 0) return 0;
+        int room = Math.Max(0, 99 - world.GetItemCount(entry.ItemId));
+        if (entry.BuyPrice <= 0) return room;
+        return Math.Min(room, world.Gella / entry.BuyPrice);
+    }
+
+    /// <summary>Sells <paramref name="quantity"/> units of <paramref name="itemId"/> from <paramref name="world"/> at half price.</summary>
+    public int Sell(Wild3World world, int itemId, int quantity = 1)
+    {
+        if (quantity <= 0) return 0;
+        int current = world.GetItemCount(itemId);
+        if (current < quantity) return 0;
+        int unitPrice = 25;
+        foreach (Wild3ShopEntry entry in Stock)
+            if (entry.ItemId == itemId) { unitPrice = entry.SellPrice; break; }
+        long earned = (long)unitPrice * quantity;
+        int remaining = current - quantity;
+        world.SetItemCount(itemId, remaining);
+        int equippedCopies = 0;
+        foreach (Wild3PartyMember m in world.Party)
+        {
+            if (m.EquippedGearId == itemId && ++equippedCopies > remaining)
+                m.EquippedGearId = -1;
+        }
+        int payout = (int)Math.Min(int.MaxValue, earned);
+        world.AddGella(payout);
+        return payout;
+    }
+}

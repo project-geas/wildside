@@ -1,0 +1,286 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+using System;
+using System.Buffers.Binary;
+using System.Collections.Generic;
+using System.IO;
+using System.Text;
+
+namespace Wol.Games.Wild3;
+
+/// <summary>
+/// The retail executable of Wild Arms 3, as the installed disc holds it: the ELF program the console loads at
+/// <see cref="LoadAddress"/>. The game's own data lives inside it and is addressed by the address it is loaded at.
+/// <para>
+/// The executable owns the two things the front end reads from it: the table of the game's own words
+/// (<see cref="Words"/>) and the definition of the startup logo (<see cref="BootLogo"/>).
+/// </para>
+/// </summary>
+public sealed class Wild3Executable
+{
+    /// <summary>The file the executable is read from, relative to the installation root.</summary>
+    public const string File = "SCUS_972.03";
+
+    /// <summary>The address the executable is loaded at.</summary>
+    public const uint LoadAddress = 0x00100000;
+
+    /// <summary>The file offset the loaded segment starts at.</summary>
+    public const int SegmentOffset = 0x2100;
+
+    /// <summary>The size of the loaded segment.</summary>
+    public const int SegmentSize = 0x003DFB00;
+
+    /// <summary>The address of the table of the game's own words.</summary>
+    public const uint WordTableAddress = 0x002E408C;
+
+    /// <summary>How many words the table holds.</summary>
+    public const int WordCount = 160;
+
+    /// <summary>The address of the table that names the map file's slices.</summary>
+    public const uint MapSliceTableAddress = 0x002D2F24;
+
+    /// <summary>How many slices the map file is cut into.</summary>
+    public const int MapSliceCount = 962;
+
+    /// <summary>The size of a sector, the unit the map's slice table counts in.</summary>
+    public const int SectorBytes = 2048;
+
+    /// <summary>
+    /// The address of the table that names each stage's own region in the stage region file. The table is indexed by
+    /// the stage's kind, which is the second word of the stage's own module.
+    /// </summary>
+    public const uint StageRegionTableAddress = 0x002D3FF4;
+
+    /// <summary>How many stage regions the table names.</summary>
+    public const int StageRegionCount = 257;
+
+    /// <summary>
+    /// The address of the table that names where each stage's own image begins in the event data file. The table is
+    /// indexed by the stage module's own index in the stage program file, and each word is a sector — 2048 bytes — of
+    /// the event data file.
+    /// </summary>
+    public const uint StageImageTableAddress = 0x002D3E2C;
+
+    /// <summary>How many stage images the table names.</summary>
+    public const int StageImageCount = 78;
+
+    /// <summary>
+    /// The address of the retail game's halfword that holds the stage module it is running. The map's slice loader
+    /// reads the slice from the halfword beside it.
+    /// </summary>
+    public const uint CurrentStageModuleAddress = 0x00664894;
+
+    /// <summary>The address of the retail game's halfword that holds the map slice it is running.</summary>
+    public const uint CurrentStageSliceAddress = 0x00664896;
+
+    /// <summary>The address of the retail game's halfword that holds the stage module it is changing to.</summary>
+    public const uint PendingStageModuleAddress = 0x00664898;
+
+    /// <summary>The address of the retail game's halfword that holds the map slice it is changing to.</summary>
+    public const uint PendingStageSliceAddress = 0x0066489A;
+
+    /// <summary>The address of the retail game's halfword that holds the stage module it is asked for.</summary>
+    public const uint RequestedStageModuleAddress = 0x006648C4;
+
+    /// <summary>The address of the retail game's halfword that holds the map slice it is asked for.</summary>
+    public const uint RequestedStageSliceAddress = 0x006648C6;
+
+    /// <summary>
+    /// The address in the retail's own code of the store that says which stage a new game begins in.
+    /// <para>
+    /// The retail's own "start a new game" screen states the stage there, and so does the retail's own title menu
+    /// when the player chooses a new game from it. Both say the same thing: the stage module 18, <c>d50.bin</c>, in
+    /// the map's slice 905.
+    /// </para>
+    /// </summary>
+    public const uint NewGameStageModuleAddress = 0x0028E51C;
+
+    /// <summary>
+    /// The address in the retail's own code of the store that says which stage the retail's own title menu begins a
+    /// new game in. It says the same thing as <see cref="NewGameStageModuleAddress"/>.
+    /// </summary>
+    public const uint TitleMenuNewGameStageModuleAddress = 0x002A757C;
+
+    private readonly byte[] _bytes;
+
+    /// <summary>The game's own words, in the order the table holds them.</summary>
+    public GameStrings Words { get; }
+
+    /// <summary>The startup logo's definition.</summary>
+    public BootLogo BootLogo { get; }
+
+    /// <summary>
+    /// Where the map file's slices begin, in the order the executable names them. Each word of the table is a sector
+    /// number, so the slice begins that many sectors into the map file.
+    /// </summary>
+    public IReadOnlyList<uint> MapSlices { get; }
+
+    /// <summary>
+    /// Where each stage's own region begins in the stage region file, in the order the executable's table names them.
+    /// The table is indexed by the stage's kind, and each word is a sector number.
+    /// </summary>
+    public IReadOnlyList<uint> StageRegions { get; }
+
+    /// <summary>
+    /// Where each stage's own image begins in the event data file, in the order of the stage modules. The table is
+    /// indexed by the stage module's own index, and each word is a sector of the event data file.
+    /// <para>
+    /// The event data file holds one image for every stage: the world map's image, every town's, every dungeon's and
+    /// every event scene's. The retail loads the image of the stage it is running at 0x00700000, so the addresses
+    /// inside an image are written against that address.
+    /// </para>
+    /// </summary>
+    public IReadOnlyList<uint> StageImages { get; }
+
+    /// <summary>
+    /// The changes of stage the executable's own code states: the stages it changes to and the map slices they stand
+    /// in, read out of the executable's own code.
+    /// <para>
+    /// The executable states two stages of its own: the stage the title screen runs behind itself, which is the
+    /// attract stage the module 71, <c>t99.bin</c>, in the map's slice 904, and the stage a new game begins in, which
+    /// is the stage module 18, <c>d50.bin</c>, in the map's slice 905.
+    /// </para>
+    /// </summary>
+    public IReadOnlyList<Wild3StageChange> StageChanges { get; }
+
+    /// <summary>
+    /// The stage a new game begins in, as the retail's own code states it: the stage module and the map slice the
+    /// retail's "start a new game" screen changes to.
+    /// <para>
+    /// The retail states the pair in two places, and both say the same thing: where its "start a new game" screen
+    /// begins the game, and where its title menu chooses a new game from it.
+    /// </para>
+    /// </summary>
+    public Wild3StageSlot NewGameStage { get; }
+
+    public Wild3Executable(byte[] bytes)
+    {
+        _bytes = bytes;
+        Words = new GameStrings(ReadWords(bytes));
+        BootLogo = BootLogo.Read(bytes);
+        MapSlices = ReadMapSlices(bytes);
+        StageRegions = ReadStageRegions(bytes);
+        StageImages = ReadStageImages(bytes);
+        StageChanges = Wild3StageSlots.ReadChanges(
+            bytes.AsSpan(SegmentOffset, SegmentSize),
+            LoadAddress,
+            StageImageCount);
+        NewGameStage = ReadNewGameStage(StageChanges);
+    }
+
+    /// <summary>
+    /// The stage the executable's own code states at the place where it begins a new game.
+    /// </summary>
+    private static Wild3StageSlot ReadNewGameStage(IReadOnlyList<Wild3StageChange> changes)
+    {
+        foreach (Wild3StageChange change in changes)
+            if (change.ModuleAddress == NewGameStageModuleAddress) return change.Slot;
+        return Wild3StageSlot.None;
+    }
+
+    /// <summary>The executable's bytes.</summary>
+    public ReadOnlySpan<byte> Bytes => _bytes;
+
+    /// <summary>The file offset an address of the loaded segment lies at, or -1 when it lies outside it.</summary>
+    public static int OffsetOf(uint address) =>
+        address < LoadAddress || address >= LoadAddress + SegmentSize ? -1 : SegmentOffset + (int)(address - LoadAddress);
+
+    /// <summary>The address a file offset of the loaded segment is loaded at, or -1 when it lies outside it.</summary>
+    public static uint AddressOf(int offset) =>
+        offset < SegmentOffset || offset >= SegmentOffset + SegmentSize ? 0 : LoadAddress + (uint)(offset - SegmentOffset);
+
+    /// <summary>The text at an address of the loaded segment, or an empty string when there is none.</summary>
+    public string TextAt(uint address)
+    {
+        int offset = OffsetOf(address);
+        if (offset < 0) return "";
+        int end = offset;
+        while (end < _bytes.Length && _bytes[end] != 0) end++;
+        return Encoding.ASCII.GetString(_bytes, offset, end - offset);
+    }
+
+    /// <summary>
+    /// Reads the table of the game's own words: a run of pointers, each to a word inside the loaded segment.
+    /// </summary>
+    private static string[] ReadWords(byte[] bytes)
+    {
+        int table = OffsetOf(WordTableAddress);
+        if (table < 0) throw new InvalidDataException("The executable is too small to hold the table of the game's words.");
+        var words = new string[WordCount];
+        for (int index = 0; index < WordCount; index++)
+        {
+            int at = table + index * 4;
+            if (at + 4 > bytes.Length) throw new InvalidDataException("The executable's table of words is cut short.");
+            uint address = BinaryPrimitives.ReadUInt32LittleEndian(bytes.AsSpan(at, 4));
+            int offset = OffsetOf(address);
+            if (offset < 0) throw new InvalidDataException($"The executable's word {index} points outside the program.");
+            int end = offset;
+            while (end < bytes.Length && bytes[end] != 0) end++;
+            words[index] = Encoding.ASCII.GetString(bytes, offset, end - offset);
+        }
+        return words;
+    }
+
+    /// <summary>
+    /// Reads the table that names the map file's slices: nine hundred and sixty-two sector numbers, each the sector
+    /// where a slice begins. The numbers rise, so the slices lie one after another in the map file, and a zero word
+    /// ends the table — the table of the event data follows it.
+    /// </summary>
+    private static uint[] ReadMapSlices(byte[] bytes)
+    {
+        int table = OffsetOf(MapSliceTableAddress);
+        if (table < 0 || table + MapSliceCount * 4 > bytes.Length)
+            throw new InvalidDataException("The executable is too small to hold the table of the map's slices.");
+        var slices = new uint[MapSliceCount];
+        uint previous = 0;
+        for (int index = 0; index < MapSliceCount; index++)
+        {
+            uint sector = BinaryPrimitives.ReadUInt32LittleEndian(bytes.AsSpan(table + index * 4, 4));
+            if (index > 0 && sector <= previous) throw new InvalidDataException("The executable's table of the map's slices does not rise.");
+            previous = sector;
+            slices[index] = sector * SectorBytes;
+        }
+        return slices;
+    }
+
+    /// <summary>
+    /// Reads the table that names each stage's own region: sector numbers, each the sector where the region of that
+    /// stage's kind begins in the stage region file. The numbers rise, and the last one is the file's own sector count.
+    /// </summary>
+    private static uint[] ReadStageRegions(byte[] bytes)
+    {
+        int table = OffsetOf(StageRegionTableAddress);
+        if (table < 0 || table + StageRegionCount * 4 > bytes.Length)
+            throw new InvalidDataException("The executable is too small to hold the table of the stages' regions.");
+        var regions = new uint[StageRegionCount];
+        uint previous = 0;
+        for (int index = 0; index < StageRegionCount; index++)
+        {
+            uint sector = BinaryPrimitives.ReadUInt32LittleEndian(bytes.AsSpan(table + index * 4, 4));
+            if (index > 0 && sector <= previous) throw new InvalidDataException("The executable's table of the stages' regions does not rise.");
+            previous = sector;
+            regions[index] = sector * SectorBytes;
+        }
+        return regions;
+    }
+
+    /// <summary>
+    /// Reads the table that names each stage's own image: a sector of the event data file, one for each stage module
+    /// in the order the modules are read. The sectors rise, because the images follow one another in the file.
+    /// </summary>
+    private static uint[] ReadStageImages(byte[] bytes)
+    {
+        int table = OffsetOf(StageImageTableAddress);
+        if (table < 0 || table + StageImageCount * 4 > bytes.Length)
+            throw new InvalidDataException("The executable is too small to hold the table of the stages' images.");
+        var images = new uint[StageImageCount];
+        uint previous = 0;
+        for (int index = 0; index < StageImageCount; index++)
+        {
+            uint sector = BinaryPrimitives.ReadUInt32LittleEndian(bytes.AsSpan(table + index * 4, 4));
+            if (index > 0 && sector <= previous) throw new InvalidDataException("The executable's table of the stages' images does not rise.");
+            previous = sector;
+            images[index] = sector * SectorBytes;
+        }
+        return images;
+    }
+}

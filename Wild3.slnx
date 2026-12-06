@@ -1,0 +1,12 @@
+<Solution>
+  <Folder Name="/addons/" />
+  <Folder Name="/addons/wol_engine/" />
+  <Folder Name="/addons/wol_engine/core/">
+    <Project Path="addons/wol_engine/core/WolEngine.Core.csproj" />
+  </Folder>
+  <Folder Name="/gameplay/">
+    <Project Path="gameplay/Wild3.Gameplay/Wild3.Gameplay.csproj" />
+    <Project Path="gameplay/WildArms.Scripts/WildArms.Scripts.csproj" />
+  </Folder>
+  <Project Path="Wild3.csproj" />
+</Solution>

@@ -1,0 +1,2482 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+using System;
+using System.Linq;
+using System.Reflection;
+using Godot;
+using Wol.Games.Wild3;
+using Wol.Games.WildArms.Scripts;
+
+namespace Wol.Games.Wild3.Tests;
+
+/// <summary>
+/// Checks the boundary between the script interpreter and the engine: the script libraries name neither Godot nor
+/// wol-engine, and the interpreter runs a program, keeps its budget, calls and returns, and stops with a fault that
+/// names the interpreter, the opcode, the operands and the script address.
+/// </summary>
+public partial class BoundaryContracts : Node
+{
+    public override void _Ready()
+    {
+        try
+        {
+            foreach (Type type in new[] { typeof(ScriptMachine), typeof(Wild3Interpreter), typeof(Wild3EventVm) })
+            {
+                foreach (AssemblyName referenced in type.Assembly.GetReferencedAssemblies())
+                {
+                    string name = referenced.Name ?? "";
+                    if (name.StartsWith("Godot", StringComparison.Ordinal) || name.StartsWith("Wol.Engine", StringComparison.Ordinal))
+                        throw new InvalidOperationException($"{type.Assembly.GetName().Name} references {name}; the script libraries name no engine type.");
+                }
+            }
+            if (!typeof(Wild3Interpreter).Assembly.GetReferencedAssemblies().Any(reference => reference.Name == "WildArms.Scripts"))
+                throw new InvalidOperationException("The Wild Arms 3 library does not reference the family core: it references "
+                    + string.Join(", ", typeof(Wild3Interpreter).Assembly.GetReferencedAssemblies().Select(reference => reference.Name)) + ".");
+
+            // A program runs, spends its budget and keeps its place.
+            var host = new RecordingHost();
+            var opcodes = new ScriptOpcodeTable("contract.stage");
+            opcodes.Register(0x10, "set", new ScriptOperandLayout([ScriptOperand.UInt8, ScriptOperand.Int32]), context => context.Variables[context.Reader.ReadByte()] = context.Reader.ReadInt32());
+            opcodes.Register(0x11, "call", new ScriptOperandLayout([ScriptOperand.UInt16]), context => context.Call(context.Reader.ReadUInt16()));
+            opcodes.Register(0x12, "ret", ScriptOperandLayout.None, context => context.Return());
+            opcodes.Register(0x13, "wait", ScriptOperandLayout.None, context => context.Wait());
+            // An opcode may be declared before its handler is written: the scanner needs its operands to walk a program.
+            opcodes.Declare(0x20, "declared", new ScriptOperandLayout([ScriptOperand.UInt8]));
+            var program = new ScriptProgram("contract.stage", "contract", 0x8000_0000, new byte[]
+            {
+                0x10, 0x00, 0x2A, 0x00, 0x00, 0x00,   // 0: set var[0] = 42
+                0x13,                                  // 6: wait
+                0x11, 0x12, 0x00,                      // 7: call 0x12 (the subroutine at 18)
+                0x10, 0x02, 0x09, 0x00, 0x00, 0x00,   // 10: set var[2] = 9
+                0x00, 0x00,                            // 16
+                0x10, 0x01, 0x07, 0x00, 0x00, 0x00,   // 18: set var[1] = 7
+                0x12,                                  // 24: ret
+            }, [0], 0);
+            var machine = new ScriptMachine(host, new ScriptVariables(4), opcodes, instructionBudget: 2);
+            machine.Start(program);
+            machine.Run();
+            if (machine.Status != ScriptStatus.Waiting) throw new InvalidOperationException("The program did not wait where it was told to.");
+            if (machine.Variables[0] != 42) throw new InvalidOperationException("The program did not store its value.");
+            machine.Run();
+            if (machine.Variables[1] != 7) throw new InvalidOperationException("The call did not run the subroutine.");
+            machine.Run();
+            if (machine.Variables[2] != 9) throw new InvalidOperationException("The subroutine did not return.");
+            if (machine.Depth != 0) throw new InvalidOperationException("The subroutine call was not left.");
+
+            // A record whose end byte is not the one its opcode declares holds nothing: the machine steps over it
+            // and the scanner counts for nothing.
+            var ended = new ScriptOpcodeTable("contract.stage");
+            ended.Declare(0x00, "empty", new ScriptOperandLayout([ScriptOperand.UInt8, ScriptOperand.UInt8], 0, 0x7F));
+            ended.Register(0x10, "set", new ScriptOperandLayout([ScriptOperand.UInt8, ScriptOperand.UInt8], 0, 0x7F),
+                context => context.Variables[context.Reader.ReadByte()] = context.Reader.ReadByte());
+            var endedProgram = new ScriptProgram("contract.stage", "ended", 0x8000_0000, new byte[]
+            {
+                0x00, 0x00, 0x00, 0x00,   // 0: a slot that holds nothing
+                0x10, 0x00, 0x2A, 0x7F,  // 4: set var[0] = 42
+            }, [0], 0);
+            var endedMachine = new ScriptMachine(host, new ScriptVariables(2), ended, instructionBudget: 8);
+            endedMachine.Start(endedProgram);
+            endedMachine.Run();
+            if (endedMachine.Variables[0] != 42) throw new InvalidOperationException("The machine did not step over the empty slot.");
+            if (endedMachine.Status != ScriptStatus.Finished) throw new InvalidOperationException("The machine did not finish the program.");
+            var endedScan = ended.Scan(endedProgram);
+            if (!endedScan.Complete) throw new InvalidOperationException("The scan stopped at the empty slot.");
+            if (endedScan.Usages.Count != 1 || endedScan.Usages[0].Opcode != 0x10 || endedScan.Usages[0].Count != 1)
+                throw new InvalidOperationException("The scan counted the slot that holds nothing.");
+
+            // An opcode the interpreter does not implement stops with the interpreter, the opcode, the operands and
+            // the script address.
+            var faulting = new ScriptOpcodeTable("contract.stage");
+            var fault = new ScriptProgram("contract.stage", "contract", 0x8000_0000, new byte[] { 0x2A, 0x11, 0x22, 0x33 }, [0], 0);
+            var faultingMachine = new ScriptMachine(host, new ScriptVariables(2), faulting, instructionBudget: 4);
+            faultingMachine.Start(fault);
+            try
+            {
+                faultingMachine.Run();
+                throw new InvalidOperationException("An unimplemented opcode did not stop the interpreter.");
+            }
+            catch (ScriptFaultException caught)
+            {
+                if (caught.Interpreter != "contract.stage") throw new InvalidOperationException("The fault does not name the interpreter.");
+                if (caught.Opcode != 0x2A) throw new InvalidOperationException("The fault does not name the opcode.");
+                if (caught.Operands.Length != 3 || caught.Operands[0] != 0x11) throw new InvalidOperationException("The fault does not name the operands.");
+                if (caught.Address != 0x8000_0000) throw new InvalidOperationException("The fault does not name the script address.");
+            }
+
+            // The scanner lists every opcode the program uses, how often, where it occurs and whether it is implemented.
+            var scanned = new ScriptProgram("contract.stage", "scan", 0x8000_0000, new byte[]
+            {
+                0x10, 0x00, 0x2A, 0x00, 0x00, 0x00,   // 0: set var[0] = 42
+                0x13,                                  // 6: wait
+                0x10, 0x01, 0x07, 0x00, 0x00, 0x00,   // 7: set var[1] = 7
+                0x12,                                  // 13: ret
+            }, [0], 0);
+            var scan = opcodes.Scan(scanned);
+            if (!scan.Complete) throw new InvalidOperationException("The scan did not reach the end of the program.");
+            if (scan.Usages.Count != 3) throw new InvalidOperationException($"The scan found {scan.Usages.Count} opcodes, not 3.");
+            if (scan.Usages[0].Opcode != 0x10 || scan.Usages[0].Count != 2) throw new InvalidOperationException("The scan does not count the opcodes.");
+            if (scan.Usages[0].Addresses.Count != 2 || scan.Usages[0].Addresses[0] != 0x8000_0000 || scan.Usages[0].Addresses[1] != 0x8000_0007)
+                throw new InvalidOperationException("The scan does not say where the opcode occurs.");
+            if (!scan.Usages[0].Implemented) throw new InvalidOperationException("The scan does not say that the opcode is implemented.");
+            if (!scan.EveryOpcodeImplemented) throw new InvalidOperationException("The scan does not say that every opcode is implemented.");
+
+            // An opcode the interpreter has declared but not implemented is listed, and is not implemented.
+            var partly = new ScriptProgram("contract.stage", "partly", 0x8000_0000, new byte[] { 0x20, 0x05 }, [0], 0);
+            var partlyScan = opcodes.Scan(partly);
+            if (!partlyScan.Complete) throw new InvalidOperationException("The scan stopped at an opcode whose operands are known.");
+            if (partlyScan.Usages.Count != 1 || partlyScan.Usages[0].Opcode != 0x20) throw new InvalidOperationException("The scan does not list the declared opcode.");
+            if (partlyScan.Usages[0].Implemented) throw new InvalidOperationException("The scan says an opcode without a handler is implemented.");
+            if (partlyScan.EveryOpcodeImplemented) throw new InvalidOperationException("The scan says every opcode is implemented.");
+
+            // An opcode the interpreter does not know stops the walk, and the scan says where.
+            var unknown = new ScriptProgram("contract.stage", "unknown", 0x8000_0000, new byte[]
+            {
+                0x10, 0x00, 0x2A, 0x00, 0x00, 0x00,
+                0x2A,
+            }, [0], 0);
+            var unknownScan = opcodes.Scan(unknown);
+            if (unknownScan.Complete) throw new InvalidOperationException("The scan walked past an opcode it does not know.");
+            if (unknownScan.Usages.Count != 2) throw new InvalidOperationException($"The scan found {unknownScan.Usages.Count} opcodes, not 2.");
+            if (unknownScan.Usages[1].Opcode != 0x2A) throw new InvalidOperationException("The scan does not list the unknown opcode.");
+            if (unknownScan.StoppedAt != 0x8000_0006) throw new InvalidOperationException("The scan does not say where it stopped.");
+
+            // The retail 36-opcode Wild Arms 3 event VM runs expressions (rhs-then-lhs operand order), branches,
+            // subroutine calls, text messages, and warps without referencing any engine type.
+            var eventVm = new Wild3EventVm();
+            var eventHost = new RecordingHost();
+            var eventMachine = eventVm.Create(eventHost, 64, 128);
+            // var[1] = 10 - 3 (= 7); if (var[1] != 7) jump end; warp(18, 905, 0, 0, 0, 0); ret
+            byte[] sampleEvent =
+            [
+                // 0x00: ASSIGN (rhs: sub(3, 10) -> 0x0B 0x10 0x03 0x00 0x10 0x0A 0x00; lhs: var[1] -> 0x13 0x10 0x01 0x00)
+                0x08, 0x0B, 0x10, 0x03, 0x00, 0x10, 0x0A, 0x00, 0x13, 0x10, 0x01, 0x00,
+                // 0x0C: JZ (expr: var[1] == 7 -> 0x00 0x10 0x07 0x00 0x13 0x10 0x01 0x00) -> 0x00700025
+                0x0B, 0x00, 0x10, 0x07, 0x00, 0x13, 0x10, 0x01, 0x00, 0x25, 0x00, 0x70,
+                // 0x18: WARP (18, 905, 0, 0, 0, 0)
+                0x10, 0x12, 0x00, 0x89, 0x03, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+                // 0x25: RET
+                0x00,
+            ];
+            var eventProgram = new ScriptProgram(Wild3EventVm.Name, "vm-contract", Wild3EventImage.AddressBase, sampleEvent, [0], 0);
+            eventMachine.Start(eventProgram, 0);
+            eventMachine.Run();
+            if (eventMachine.Variables[1] != 7)
+                throw new InvalidOperationException($"Wild3EventVm evaluated 10 - 3 as {eventMachine.Variables[1]}, not 7.");
+            if (eventVm.PendingWarp is not { StageModule: 18, MapSlice: 905 })
+                throw new InvalidOperationException("Wild3EventVm did not execute the conditional warp.");
+
+            // Campaign state (Wild3World) round-trips deterministically through its binary save boundary.
+            var worldA = new Wild3World(64) { Gella = 12345, StageModule = 18, MapSlice = 905 };
+            worldA[29] = 7;
+            worldA.SetItemCount(0, 5);
+            worldA.MigrantLevel = 4;
+            worldA.EncounterGauge = 7;
+            worldA.Party.Add(new Wild3PartyMember("Virginia", 3, 210, 40, 28, 19, maxBullets: 6) { Hp = 180, Experience = 55, Bullets = 4, Fp = 35 });
+            byte[] saved = worldA.SaveToBytes();
+            var worldB = new Wild3World(64);
+            worldB.LoadFromBytes(saved);
+            if (worldB.Gella != 12345 || worldB.StageModule != 18 || worldB.MapSlice != 905 || worldB[29] != 7 || worldB.Party.Count != 1 || worldB.Party[0].Name != "Virginia" || worldB.Party[0].Hp != 180 || worldB.GetItemCount(0) != 5 || worldB.MigrantLevel != 4 || worldB.EncounterGauge != 7 || worldB.Party[0].Bullets != 4 || worldB.Party[0].Fp != 35)
+                throw new InvalidOperationException("Wild3World v3 save/load round-trip did not preserve campaign state (Migrant/ECN/ARM/FP).");
+
+            // Turn-based combat (Wild3Battle) operates directly on Wild3World with zero engine dependencies.
+            var battle = new Wild3Battle(1, worldB, [new Wild3Enemy("Sand Stag", 50, 12, 5, 100, 60)]);
+            battle.PartyAttack(0, 0);
+            if (battle.Outcome != Wild3BattleOutcome.Victory)
+                throw new InvalidOperationException($"Expected battle victory after 51 damage to 50 HP enemy; got {battle.Outcome}.");
+            if (worldB.Gella != 12495)
+                throw new InvalidOperationException($"Expected Gella 12495 (1.5x zero-damage bonus) after victory; got {worldB.Gella}.");
+
+            // Guard and Item healing in Wild3Battle.
+            worldB.SetItemCount(0, 2);
+            worldB.Party[0].Hp = 100;
+            var battle2 = new Wild3Battle(2, worldB, [new Wild3Enemy("Balloon", 200, 20, 4, 50, 40)]);
+            battle2.PartyGuard(0);
+            int guardedDmg = battle2.EnemyAttack(0, 0);
+            int unguardedDmg = battle2.EnemyAttack(0, 0);
+            if (guardedDmg >= unguardedDmg)
+                throw new InvalidOperationException($"Guard did not reduce damage: guarded={guardedDmg}, unguarded={unguardedDmg}.");
+            // Wild Arms 3 Force Points (FP) and ARM Bullets / Reload.
+            int fpBefore = worldB.Party[0].Fp;
+            int arcDmg = battle2.PartyArcana(0, 0, 25);
+            if (arcDmg <= 0 || worldB.Party[0].Fp != fpBefore - 25) throw new InvalidOperationException("PartyArcana did not spend FP and deal damage.");
+            worldB.Party[0].Bullets = 0;
+            if (battle2.PartyAttack(0, 0) != 0) throw new InvalidOperationException("PartyAttack fired with 0 ARM bullets.");
+            if (!battle2.PartyReload(0) || worldB.Party[0].Bullets != worldB.Party[0].MaxBullets)
+                throw new InvalidOperationException("PartyReload did not refill ARM bullets.");
+            int healedHp = battle2.PartyUseItem(0, 0);
+            if (healedHp <= 0 || worldB.GetItemCount(0) != 1)
+                throw new InvalidOperationException("Heal Berry did not heal and decrement item count.");
+
+            // Wild3EventVm bound to Wild3World mutates Gella (0x21) and Items (0x22) directly in place.
+            var unifiedVm = new Wild3EventVm(worldB);
+            var unifiedMachine = unifiedVm.Create(eventHost, 16, 64);
+            // ASSIGN Gella = 500; ASSIGN Item[0] = 9; RET
+            byte[] unifiedCode =
+            [
+                0x08, 0x10, 0xF4, 0x01, 0x21,
+                0x08, 0x10, 0x09, 0x00, 0x22, 0x10, 0x00, 0x00,
+                0x00,
+            ];
+            unifiedMachine.Start(new ScriptProgram(Wild3EventVm.Name, "unified", Wild3EventImage.AddressBase, unifiedCode, [0], 0), 0);
+            unifiedMachine.Run();
+            if (worldB.Gella != 500 || worldB.GetItemCount(0) != 9)
+                throw new InvalidOperationException($"Wild3EventVm did not mutate Wild3World directly: Gella={worldB.Gella}, Item[0]={worldB.GetItemCount(0)}.");
+
+            // Shift-JIS 2-byte event text decoding: 0x8163 ("...") and 0x8260 ("A") and 0x8149 ("!").
+            var sjisHost = new RecordingHost();
+            var sjisVm = new Wild3EventVm();
+            var sjisMachine = sjisVm.Create(sjisHost, 16, 64);
+            byte[] sjisCode = [0x06, 0x82, 0x60, 0x81, 0x63, 0x81, 0x49, 0x00, 0x00];
+            sjisMachine.Start(new ScriptProgram(Wild3EventVm.Name, "sjis", Wild3EventImage.AddressBase, sjisCode, [0], 0), 0);
+            sjisMachine.Run();
+            if (sjisHost.Messages.Count != 1 || sjisHost.Messages[0].Text != "A...!")
+                throw new InvalidOperationException($"Shift-JIS event text decoded to \"{(sjisHost.Messages.Count > 0 ? sjisHost.Messages[0].Text : "")}\", not \"A...!\".");
+
+            // Inline retail dialogue colour (0x16 + digit) & accumulator substitution (0x02 + slot): "500 Gella!".
+            var tagHost = new RecordingHost();
+            var tagVm = new Wild3EventVm();
+            var tagMachine = tagVm.Create(tagHost, 16, 64);
+            byte[] tagCode =
+            [
+                0x08, 0x10, 0xF4, 0x01, 0x11, // ASSIGN acc = 500
+                0x06, 0x16, 0x33, 0x02, 0x31, 0x20, 0x47, 0x65, 0x6C, 0x6C, 0x61, 0x16, 0x31, 0x21, 0x00,
+                0x00,
+            ];
+            tagMachine.Start(new ScriptProgram(Wild3EventVm.Name, "tags", Wild3EventImage.AddressBase, tagCode, [0], 0), 0);
+            tagMachine.Run();
+            if (tagHost.Messages.Count != 1 || tagHost.Messages[0].Text != "500 Gella!")
+                throw new InvalidOperationException($"Inline dialogue tags decoded to \"{(tagHost.Messages.Count > 0 ? tagHost.Messages[0].Text : "")}\", not \"500 Gella!\".");
+
+            // Wild Arms 3 Force Abilities (Gatling & Mystic), RFX turn order, 100% drop roll, and ARM Upgrade.
+            worldB.Gella = 500;
+            int spentUpgrade = worldB.UpgradeArm(0);
+            if (spentUpgrade != 100 || worldB.Party[0].ArmUpgradeLevel != 1 || worldB.Party[0].MaxBullets != 7)
+                throw new InvalidOperationException("Wild3World.UpgradeArm did not spend Gella and upgrade ARM.");
+            worldB.Party[0].Hp = 50;
+            worldB.SetItemCount(0, 2);
+            var dropBattle = new Wild3Battle(98, worldB, [new Wild3Enemy("Gob", 80, 10, 10, 1, 2, level: 1, reflex: 17, dropItemId: 7, dropRate: 100)], randomSeed: 1);
+            var turnOrder = dropBattle.GetTurnOrder();
+            if (turnOrder.Count != 2 || !turnOrder[0].IsParty)
+                throw new InvalidOperationException("GetTurnOrder did not sort faster RFX party member ahead of Gob.");
+            worldB.Party[0].Fp = 50;
+            int mysticHeal = dropBattle.PartyMystic(0, 0, 25);
+            if (mysticHeal <= 0 || worldB.Party[0].Hp != worldB.Party[0].MaxHp)
+                throw new InvalidOperationException("PartyMystic did not heal party with Heal Berry.");
+            int gatlingDmg = dropBattle.PartyGatling(0, 0, 25);
+            if (gatlingDmg <= 0 || dropBattle.Outcome != Wild3BattleOutcome.Victory || dropBattle.DroppedItems.Count != 1 || dropBattle.DroppedItems[0] != 7)
+                throw new InvalidOperationException($"PartyGatling / retail drop failed: dmg={gatlingDmg}, outcome={dropBattle.Outcome}, drops={dropBattle.DroppedItems.Count}.");
+
+            // Round 3: Guardian Mediums, Summon (100 FP, 2x Elemental Weakness), Steal, Status/Poison/Revive, PlayTime v5 save.
+            worldB.PlayTimeSeconds = 123.5;
+            worldB.EquipMedium(0, 1); // Moor Gault (Fire)
+            worldB.Party[0].Status = Wild3Status.Poison;
+            byte[] savedV5 = worldB.SaveToBytes();
+            var worldC = new Wild3World(64);
+            worldC.LoadFromBytes(savedV5);
+            if (worldC.Party[0].EquippedMediumId != 1 || worldC.Party[0].Status != Wild3Status.Poison || Math.Abs(worldC.PlayTimeSeconds - 123.5) > 0.01)
+                throw new InvalidOperationException("Wild3World v5 save/load did not preserve Guardian Medium, Status, and PlayTime.");
+
+            worldC.SetItemCount(Wild3ItemIds.Antidote, 1);
+            if (!worldC.CureMemberStatus(0) || worldC.Party[0].Status != Wild3Status.None)
+                throw new InvalidOperationException("CureMemberStatus did not cure Poison.");
+            worldC.Party[0].Hp = 0;
+            worldC.SetItemCount(Wild3ItemIds.ReviveFruit, 1);
+            if (!worldC.ReviveMember(0) || worldC.Party[0].Hp <= 0)
+                throw new InvalidOperationException("ReviveMember did not revive KO'd party member.");
+
+            var elemBattle = new Wild3Battle(
+                10,
+                worldC,
+                [
+                    new Wild3Enemy("Ice Wolf", 120, 14, 10, 50, 200, level: 5, magic: 20, stealItemId: 1, stealRate: 100, weakElement: Wild3Element.Fire),
+                    new Wild3Enemy("Ice Cub", 80, 10, 8, 30, 150, level: 4, magic: 12, weakElement: Wild3Element.Fire),
+                ],
+                randomSeed: 2);
+            int stolen = elemBattle.PartySteal(0, 0);
+            if (stolen != 1) throw new InvalidOperationException($"PartySteal did not steal item 1 (got {stolen}).");
+            int magHit = elemBattle.EnemyMagicAttack(0, 0);
+            if (magHit <= 0) throw new InvalidOperationException("EnemyMagicAttack did not deal magic damage.");
+            worldC.Party[0].Fp = 100;
+            int sumDmg = elemBattle.PartySummonGuardian(0);
+            if (sumDmg <= 0 || elemBattle.Outcome != Wild3BattleOutcome.Victory || elemBattle.LastGainedExp != 525 || elemBattle.LeveledUpMembers.Count == 0)
+                throw new InvalidOperationException($"Guardian Summon / Victory summary failed: sumDmg={sumDmg}, outcome={elemBattle.Outcome}, exp={elemBattle.LastGainedExp}.");
+
+            // Round 4: Personal Skills (PS Points), Wild3Shop Buy/Sell, Lock On, Extension, Analyze, Gimel Coin Retry, Migrant Seal, Radar Discovery (save v6).
+            if (worldC.Party[0].PsPoints <= 0)
+                throw new InvalidOperationException("Level-up did not award PS Points.");
+            int maxHpBeforePs = worldC.Party[0].MaxHp;
+            if (!worldC.LearnPersonalSkill(0, Wild3PersonalSkill.HpUp) || worldC.Party[0].MaxHp != maxHpBeforePs + 15)
+                throw new InvalidOperationException("LearnPersonalSkill(HpUp) did not spend PS Point and increase MaxHp.");
+            worldC.Party[0].PsPoints += 2;
+            worldC.LearnPersonalSkill(0, Wild3PersonalSkill.FpAdvance);
+            worldC.LearnPersonalSkill(0, Wild3PersonalSkill.Counter);
+
+            worldC.AddMigrantSeal();
+            if (worldC.MigrantLevel < 2 || worldC.EncounterGauge != 10)
+                throw new InvalidOperationException("AddMigrantSeal did not raise MigrantLevel and refill ECN.");
+            if (!worldC.DiscoverLocation(12) || !worldC.IsLocationDiscovered(12))
+                throw new InvalidOperationException("DiscoverLocation did not mark Filgaia location 12.");
+
+            var shop = Wild3Shop.CreateDefaultTownShop();
+            worldC.Gella = 1000;
+            worldC.SetItemCount(Wild3ItemIds.GimelCoin, 0);
+            if (!shop.Buy(worldC, 4, 1) || worldC.GetItemCount(Wild3ItemIds.GimelCoin) != 1 || worldC.Gella != 500)
+                throw new InvalidOperationException("Wild3Shop.Buy(Gimel Coin) did not spend 500 Gella and add Gimel Coin.");
+            int soldGella = shop.Sell(worldC, Wild3ItemIds.HealBerry, 1);
+            if (soldGella != 25)
+                throw new InvalidOperationException($"Wild3Shop.Sell(Heal Berry) earned {soldGella}, expected 25.");
+
+            byte[] savedV6 = worldC.SaveToBytes();
+            var worldD = new Wild3World(64);
+            worldD.LoadFromBytes(savedV6);
+            if (worldD.Party[0].HpUpRank != 1 || worldD.Party[0].FpAdvanceRank != 1 || worldD.Party[0].CounterRank != 1 || !worldD.IsLocationDiscovered(12))
+                throw new InvalidOperationException("Wild3World v6 save/load did not preserve Personal Skills and DiscoveredLocations.");
+
+            var forceBattle = new Wild3Battle(
+                20,
+                worldD,
+                [
+                    new Wild3Enemy("Boss", 500, 999, 10, 100, 100, level: 10, weakElement: Wild3Element.Fire),
+                    new Wild3Enemy("Add", 300, 10, 10, 50, 50, level: 8, weakElement: Wild3Element.Fire),
+                ],
+                randomSeed: 3);
+            if (forceBattle.AnalyzeEnemy(0) is not { Name: "Boss", WeakElement: Wild3Element.Fire })
+                throw new InvalidOperationException("AnalyzeEnemy did not return retail enemy stats & weakness.");
+            worldD.Party[0].Bullets = worldD.Party[0].MaxBullets;
+            worldD.Party[0].Fp = 50;
+            int lockDmg = forceBattle.PartyLockOn(0, 0, 25);
+            int extDmg = forceBattle.PartyExtension(0, 25);
+            if (lockDmg <= 0 || extDmg <= 0)
+                throw new InvalidOperationException($"PartyLockOn ({lockDmg}) or PartyExtension ({extDmg}) failed.");
+            forceBattle.EnemyAttack(0, 0);
+            if (forceBattle.Outcome != Wild3BattleOutcome.Defeat)
+                throw new InvalidOperationException("Expected Defeat from 999 ATP boss.");
+            if (!forceBattle.RetryWithGimelCoin() || forceBattle.Outcome != Wild3BattleOutcome.Ongoing || worldD.Party[0].Hp != worldD.Party[0].MaxHp)
+                throw new InvalidOperationException("RetryWithGimelCoin did not spend Gimel Coin and revive party.");
+
+            // Round 5: ARM 4-stat tuning, Gears, Transport, Bestiary, Inn Rest, Full Carrot, Accelerator, Valiant, Boss no-escape, save v7.
+            worldD.Gella = 2000;
+            if (worldD.UpgradeArmStat(0, Wild3ArmStat.Hit) <= 0 || worldD.UpgradeArmStat(0, Wild3ArmStat.Weight) <= 0)
+                throw new InvalidOperationException("UpgradeArmStat(Hit/Weight) failed.");
+            worldD.EquipGear(0, Wild3ItemIds.SheriffStar);
+            worldD.UnlockTransport(Wild3Transport.Horse);
+            if (!worldD.SetTransport(Wild3Transport.Horse) || worldD.TransportSpeedMultiplier < 1.5f)
+                throw new InvalidOperationException("Transport unlock/mount (Horse) failed.");
+            worldD.Party[0].Hp = 10;
+            worldD.Party[0].Status = Wild3Status.Poison;
+            if (!worldD.RestAtInn(50) || worldD.Party[0].Hp != worldD.Party[0].MaxHp || worldD.Party[0].Status != Wild3Status.None)
+                throw new InvalidOperationException("RestAtInn did not restore HP and clear Status.");
+            if (!worldD.HasDefeatedMonster(10) || worldD.DefeatedMonsterCount < 1)
+                throw new InvalidOperationException("Bestiary did not record defeated monster 10.");
+
+            byte[] savedV7 = worldD.SaveToBytes();
+            var worldE = new Wild3World(64);
+            worldE.LoadFromBytes(savedV7);
+            if (worldE.Party[0].EquippedGearId != Wild3ItemIds.SheriffStar || worldE.ActiveTransport != Wild3Transport.Horse || !worldE.HasDefeatedMonster(10))
+                throw new InvalidOperationException("Wild3World v7 save/load did not preserve Gear, Transport, and Bestiary.");
+
+            var bossBattle = new Wild3Battle(8, worldE, [new Wild3Enemy("Armordrake", 7000, 149, 187, 0, 0, level: 29, reflex: 84)], randomSeed: 5);
+            if (!bossBattle.IsBossBattle || bossBattle.Escape())
+                throw new InvalidOperationException("Boss battle (Armordrake) allowed Escape.");
+            worldE.SetItemCount(Wild3ItemIds.FullCarrot, 1);
+            if (!bossBattle.PartyUseCarrot(0, Wild3ItemIds.FullCarrot) || worldE.Party[0].Fp != 100)
+                throw new InvalidOperationException("Full Carrot did not raise FP to 100.");
+            if (!bossBattle.PartyAccelerator(0, 25) || !bossBattle.GetTurnOrder()[0].IsParty)
+                throw new InvalidOperationException("PartyAccelerator did not grant priority turn order.");
+            worldE.Party[0].Hp = 50;
+            int valDmg = bossBattle.PartyValiant(0, 0, 50);
+            if (valDmg <= 100)
+                throw new InvalidOperationException($"PartyValiant missing-HP damage too low ({valDmg}).");
+
+            // Round 6: Finest Arts (100 FP & 0 bullets), Replay (50 FP), Heal/Protect Arcana, Status infliction & Paralysis, Migrant Seal item, FastTravel, SwapPartyMembers, SaveSummary.
+            worldE.Party[0].Fp = 100;
+            int healArc = bossBattle.PartyHealArcana(0, 0, 15);
+            if (healArc <= 0) throw new InvalidOperationException("PartyHealArcana did not restore HP.");
+            if (!bossBattle.PartyProtectArcana(0, 20) || !bossBattle.PartyProtected)
+                throw new InvalidOperationException("PartyProtectArcana did not activate PartyProtected.");
+            worldE.Party[0].Bullets = 2;
+            worldE.Party[0].Fp = 50;
+            int repDmg = bossBattle.PartyReplay(0, 0, 50);
+            if (repDmg <= 0 || worldE.Party[0].Bullets != 0)
+                throw new InvalidOperationException($"PartyReplay failed: dmg={repDmg}, bullets={worldE.Party[0].Bullets}.");
+            worldE.Party[0].Fp = 100;
+            int finestDmg = bossBattle.PartyFinestArts(0, 0);
+            if (finestDmg <= 0 || worldE.Party[0].Fp != 0)
+                throw new InvalidOperationException($"PartyFinestArts failed: dmg={finestDmg}.");
+
+            // Gear immunity (Sheriff Star blocks Paralysis); unequipping lets Paralysis apply and skip PartyAttack.
+            if (bossBattle.EnemyInflictStatus(0, 0, Wild3Status.Paralysis))
+                throw new InvalidOperationException("Sheriff Star did not block Paralysis.");
+            worldE.EquipGear(0, -1);
+            if (!bossBattle.EnemyInflictStatus(0, 0, Wild3Status.Paralysis))
+                throw new InvalidOperationException("EnemyInflictStatus did not inflict Paralysis when unequipped.");
+            worldE.Party[0].Bullets = 3;
+            if (bossBattle.PartyAttack(0, 0) != 0)
+                throw new InvalidOperationException("Paralyzed party member was allowed to shoot.");
+
+            // Migrant Seal item, FastTravel, SwapPartyMembers, and non-mutating ReadSaveSummary.
+            int migBefore = worldE.MigrantLevel;
+            worldE.SetItemCount(Wild3ItemIds.MigrantSeal, 1);
+            if (!worldE.UseMigrantSealItem() || worldE.MigrantLevel != migBefore + 1 || worldE.GetItemCount(Wild3ItemIds.MigrantSeal) != 0)
+                throw new InvalidOperationException("UseMigrantSealItem did not consume item 95 and raise MigrantLevel.");
+            if (!worldE.FastTravelTo(18, 905, 12) || worldE.FastTravelTo(18, 905, 63))
+                throw new InvalidOperationException("FastTravelTo did not enforce Radar location discovery.");
+            worldE.Party.Add(new Wild3PartyMember("Jet", 2, 190, 30, 25, 15));
+            if (!worldE.SwapPartyMembers(0, 1) || worldE.Party[0].Name != "Jet")
+                throw new InvalidOperationException("SwapPartyMembers did not reorder party formation.");
+            if (Wild3World.ReadSaveSummary(worldE.SaveToBytes()) is not { LeaderName: "Jet", StageModule: 18 })
+                throw new InvalidOperationException("Wild3World.ReadSaveSummary did not preview save metadata.");
+
+            // Round 7: Null/Absorb affinities, EX File Keys, Secret Garden, Sandcraft upgrades, Lucky/Gella Cards, Preemptive/Ambush, EnemyAttackAll, save v8.
+            worldE.AwardExFileKey(2);
+            worldE.Gella = 1000;
+            if (worldE.UpgradeSandcraft(true) != 300 || worldE.SandcraftCannonLevel != 1)
+                throw new InvalidOperationException("UpgradeSandcraft(cannon) failed.");
+            worldE.SetItemCount(Wild3ItemIds.HealBerry, 2);
+            if (!worldE.PlantBerry(0, Wild3ItemIds.HealBerry))
+                throw new InvalidOperationException("PlantBerry(0) failed.");
+            for (int g = 0; g < 3; g++) worldE.AdvanceGardenGrowth();
+            if (worldE.ReadyGardenPlots != 1 || worldE.HarvestBerry(0) != Wild3ItemIds.HealBerry || worldE.GetItemCount(Wild3ItemIds.HealBerry) != 3)
+                throw new InvalidOperationException("Secret Garden growth/harvest failed.");
+
+            byte[] savedV8 = worldE.SaveToBytes();
+            var worldF = new Wild3World(64);
+            worldF.LoadFromBytes(savedV8);
+            if (worldF.ExFileKeys != 2 || worldF.SandcraftCannonLevel != 1)
+                throw new InvalidOperationException("Wild3World v8 save/load did not preserve EX File Keys and Sandcraft upgrades.");
+
+            // Absorb heals enemy; Null deals 0; Preemptive grants +25 FP; Lucky/Gella Cards double rewards; EnemyAttackAll hits all allies.
+            var aff = new Wild3ElementAffinities(Light: Wild3Affinity.Absorb, Dark: Wild3Affinity.Null);
+            var lep = new Wild3Enemy("Leprechaun", 200, 10, 5, 100, 100, level: 5, affinities: aff) { Hp = 100 };
+            var cardBattle = new Wild3Battle(121, worldF, [lep], randomSeed: 7, initiative: Wild3EncounterInitiative.Preemptive);
+            if (worldF.Party[0].Fp < 25)
+                throw new InvalidOperationException("Preemptive initiative did not grant +25 FP.");
+            worldF.Party[0].Fp = 50;
+            int nullDmg = cardBattle.PartyArcana(0, 0, 25, Wild3Element.Dark);
+            if (nullDmg != 0 || lep.Hp != 100)
+                throw new InvalidOperationException("Null affinity did not negate Dark Arcana damage.");
+            int absDmg = cardBattle.PartyArcana(0, 0, 25, Wild3Element.Light);
+            if (absDmg != 0 || lep.Hp <= 100)
+                throw new InvalidOperationException("Absorb affinity did not heal Leprechaun on Light Arcana.");
+            int allHit = cardBattle.EnemyAttackAll(0);
+            if (allHit <= 0)
+                throw new InvalidOperationException("EnemyAttackAll did not hit living party members.");
+            worldF.SetItemCount(Wild3ItemIds.LuckyCard, 1);
+            worldF.SetItemCount(Wild3ItemIds.GellaCard, 1);
+            if (!cardBattle.PartyUseLuckyCard(0) || !cardBattle.PartyUseGellaCard(0))
+                throw new InvalidOperationException("LuckyCard / GellaCard failed to activate.");
+            lep.Hp = 1;
+            worldF.Party[0].Bullets = 3;
+            worldF.Party[0].Status = Wild3Status.None;
+            cardBattle.PartyAttack(0, 0);
+            if (cardBattle.Outcome != Wild3BattleOutcome.Victory || cardBattle.LastGainedExp < 200 || cardBattle.LastGainedGella < 200)
+                throw new InvalidOperationException($"Lucky/Gella Card 2x rewards failed: exp={cardBattle.LastGainedExp}, gella={cardBattle.LastGainedGella}.");
+
+            // Round 8: Prologues -> Chapter 1, Wanted Bounties, Nectar/Ambrosia, PartyFocus, ForceLevel, Analyzed flag, EventVM 0x2A, save v9.
+            for (int ch = 0; ch < 4; ch++) worldF.CompletePrologue(ch);
+            if (worldF.CurrentChapter != 1 || worldF.CompletedPrologues != 0x0F)
+                throw new InvalidOperationException($"Prologue completion did not advance to Chapter 1 (ch={worldF.CurrentChapter}, mask={worldF.CompletedPrologues}).");
+            int exBeforeBounty = worldF.ExFileKeys;
+            if (!worldF.ClaimBounty(0, 121, 500) || worldF.ClaimBounty(0, 121, 500) || worldF.ExFileKeys != exBeforeBounty + 1)
+                throw new InvalidOperationException("ClaimBounty failed or allowed double claim.");
+
+            byte[] savedV9 = worldF.SaveToBytes();
+            var worldG = new Wild3World(64);
+            worldG.LoadFromBytes(savedV9);
+            if (worldG.CurrentChapter != 1 || worldG.CompletedPrologues != 0x0F || worldG.ClaimedBounties != 1UL)
+                throw new InvalidOperationException("Wild3World v9 save/load did not preserve Chapter, Prologues, and ClaimedBounties.");
+
+            var ambBattle = new Wild3Battle(5, worldG, [new Wild3Enemy("Slime", 100, 10, 5, 10, 10)]);
+            worldG.Party[0].Fp = 10;
+            ambBattle.PartyFocus(0);
+            if (worldG.Party[0].Fp != 45 || worldG.Party[0].ForceLevel != 1)
+                throw new InvalidOperationException($"PartyFocus / ForceLevel mismatch: FP={worldG.Party[0].Fp}, FLv={worldG.Party[0].ForceLevel}.");
+            worldG.Party[0].Hp = 10;
+            worldG.Party[0].Status = Wild3Status.Poison;
+            worldG.SetItemCount(Wild3ItemIds.Ambrosia, 1);
+            int ambHeal = ambBattle.PartyUseItem(Wild3ItemIds.Ambrosia, 0);
+            if (ambHeal <= 0 || worldG.Party[0].Hp != worldG.Party[0].MaxHp || worldG.Party[0].Status != Wild3Status.None)
+                throw new InvalidOperationException("Ambrosia did not restore full party HP and cure status.");
+            ambBattle.AnalyzeEnemy(0);
+            if (!ambBattle.Enemies[0].Analyzed)
+                throw new InvalidOperationException("AnalyzeEnemy did not mark enemy as Analyzed.");
+
+            // Round 9: VIT post-battle auto-recovery, Luck, Fragile/Quick Arcana, Treasure Chests, EX New Game+, save v10.
+            if (!worldG.OpenChest(7, Wild3ItemIds.HealBerry, 2) || worldG.OpenChest(7, Wild3ItemIds.HealBerry, 2) || !worldG.IsChestOpened(7) || worldG.OpenedChestCount != 1)
+                throw new InvalidOperationException("OpenChest failed or allowed double-open.");
+            worldG.Party[0].Luck = Wild3Luck.Best;
+            worldG.Party[0].Vit = 100;
+            worldG.Party[0].Hp = worldG.Party[0].MaxHp / 2;
+            var vitBattle = new Wild3Battle(30, worldG, [new Wild3Enemy("Cactus", 10, 5, 40, 20, 20, reflex: 20)]);
+            worldG.Party[0].Fp = 60;
+            if (!vitBattle.PartyFragileArcana(0, 0, 20) || !vitBattle.Enemies[0].DefenseHalved)
+                throw new InvalidOperationException("PartyFragileArcana did not halve enemy defense.");
+            if (!vitBattle.PartyQuickArcana(0, 0, 20))
+                throw new InvalidOperationException("PartyQuickArcana did not haste party member.");
+            worldG.Party[0].Bullets = 3;
+            vitBattle.PartyAttack(0, 0);
+            if (vitBattle.Outcome != Wild3BattleOutcome.Victory || worldG.Party[0].Hp != worldG.Party[0].MaxHp || worldG.Party[0].Vit >= 100)
+                throw new InvalidOperationException($"VIT post-battle auto-recovery failed: HP={worldG.Party[0].Hp}/{worldG.Party[0].MaxHp}, VIT={worldG.Party[0].Vit}.");
+
+            byte[] savedV10 = worldG.SaveToBytes();
+            var worldH = new Wild3World(64);
+            worldH.LoadFromBytes(savedV10);
+            if (worldH.Party[0].Luck != Wild3Luck.Best || worldH.Party[0].Vit != worldG.Party[0].Vit || !worldH.IsChestOpened(7))
+                throw new InvalidOperationException("Wild3World v10 save/load did not preserve VIT, Luck, and OpenedChests.");
+
+            int ngpGella = worldH.Gella;
+            int ngpKeys = worldH.ExFileKeys;
+            worldH.StartNewGamePlus();
+            if (worldH.CurrentChapter != 0 || worldH.OpenedChestCount != 0 || worldH.Gella != ngpGella || worldH.ExFileKeys != ngpKeys)
+                throw new InvalidOperationException("StartNewGamePlus did not reset story/chests while preserving Gella and EX File Keys.");
+
+            // 100-item parity contract: full PS tree, ARM refund, Telepath Towers, Abyss, Puzzles, Horse/Lombardia, Camp Tent, Black Market/Gear shops, v11 FNV-1a checksum.
+            worldH.Gella = 10000;
+            worldH.Party[0].PsPoints = 10;
+            foreach (Wild3PersonalSkill ps in new[] { Wild3PersonalSkill.Attacker, Wild3PersonalSkill.Defender, Wild3PersonalSkill.Sorcery, Wild3PersonalSkill.Resister, Wild3PersonalSkill.Initiative, Wild3PersonalSkill.StatusLock, Wild3PersonalSkill.GreenThumb, Wild3PersonalSkill.GellaBoost, Wild3PersonalSkill.ExpBoost, Wild3PersonalSkill.ClearMind })
+                if (!worldH.LearnPersonalSkill(0, ps)) throw new InvalidOperationException($"LearnPersonalSkill({ps}) failed.");
+            for (int t = 0; t < 10; t++) worldH.ClearTelepathTower(t);
+            worldH.ClearAbyssFloor(100);
+            worldH.SolvePuzzle(0);
+            if (worldH.UpgradeHorse() <= 0 || worldH.UpgradeLombardia() <= 0)
+                throw new InvalidOperationException("Horse / Lombardia upgrade failed.");
+            worldH.SetItemCount(Wild3ItemIds.HealBerry, 2);
+            if (!worldH.UseCampTent()) throw new InvalidOperationException("UseCampTent failed.");
+            worldH.UpgradeArmStat(0, Wild3ArmStat.Shot);
+            if (worldH.RefundArmUpgrades(0) <= 0) throw new InvalidOperationException("RefundArmUpgrades failed.");
+
+            var bmShop = Wild3Shop.CreateBlackMarketShop();
+            var gearShop = Wild3Shop.CreateGearShop();
+            if (!bmShop.Buy(worldH, 0, 1) || !gearShop.Buy(worldH, 0, 1))
+                throw new InvalidOperationException("BlackMarket / Gear shop buy failed.");
+
+            byte[] v11 = worldH.SaveToBytes();
+            var worldI = new Wild3World(64);
+            worldI.LoadFromBytes(v11);
+            if (worldI.AbyssFloorsCleared != 100 || worldI.ClearedTelepathTowers != 0x3FF || worldI.SolvedPuzzles != 1)
+                throw new InvalidOperationException("Wild3World v11 save/load did not preserve Abyss, Telepath Towers, and Puzzles.");
+            byte[] corrupted = (byte[])v11.Clone();
+            corrupted[30] ^= 0xFF;
+            bool rejectedCorrupt = false;
+            try { worldI.LoadFromBytes(corrupted); } catch (System.IO.InvalidDataException) { rejectedCorrupt = true; }
+            if (!rejectedCorrupt) throw new InvalidOperationException("Wild3World v11 checksum failed to reject corrupted save payload.");
+
+            // Full Arcana, Force, Status, and Enemy AI contract.
+            var fullBattle = new Wild3Battle(50, worldI, [new Wild3Enemy("Golem", 2000, 30, 30, 100, 100, magic: 30, magicDefense: 20, reflex: 40)]);
+            worldI.Party[0].Fp = 100;
+            worldI.Party[0].Bullets = 6;
+            if (!fullBattle.PartyShieldArcana(0) || !fullBattle.PartyFeebleMindArcana(0, 0) || !fullBattle.PartySlowArcana(0, 0) || !fullBattle.PartyDispelArcana(0, 0))
+                throw new InvalidOperationException("Support/Debuff Arcana suite failed.");
+            worldI.Party[0].Fp = 100;
+            if (fullBattle.PartyFireArcana(0, 0) <= 0 || fullBattle.PartyWaterArcana(0, 0) <= 0 || fullBattle.PartyWindArcana(0, 0) <= 0 || fullBattle.PartyEarthArcana(0, 0) <= 0)
+                throw new InvalidOperationException("Elemental Arcana suite failed.");
+            worldI.Party[0].Fp = 100;
+            if (fullBattle.PartyLifeDrain(0, 0) <= 0 || fullBattle.PartyGravity(0, 0) <= 0 || fullBattle.PartyPierceShot(0, 0) <= 0 || fullBattle.PartyScatterShot(0) <= 0)
+                throw new InvalidOperationException("Advanced Force/ARM shots failed.");
+            worldI.Party[0].Fp = 100;
+            if (!fullBattle.PartyHyper(0) || fullBattle.PartyDivide(0) <= 0 || !fullBattle.PartyFullGuard(0))
+                throw new InvalidOperationException("Hyper / Divide / FullGuard failed.");
+            if (fullBattle.EnemyRegenerate(0) <= 0 || !fullBattle.EnemyCharge(0) || fullBattle.EnemyDrainAttack(0, 0) <= 0 || fullBattle.EnemyMagicAll(0) <= 0)
+                throw new InvalidOperationException("Enemy AI Regen/Charge/Drain/MagicAll failed.");
+            worldI.Party[0].Status = Wild3Status.Confusion;
+            worldI.SetItemCount(Wild3ItemIds.Pinwheel, 1);
+            if (!fullBattle.PartyCureStatusItem(Wild3ItemIds.Pinwheel, 0) || worldI.Party[0].Status != Wild3Status.None)
+                throw new InvalidOperationException("PartyCureStatusItem(Pinwheel) did not cure Confusion.");
+            worldI.SetItemCount(Wild3ItemIds.TeleportOrb, 1);
+            if (!fullBattle.PartyEscapeWithTeleportOrb() || fullBattle.Outcome != Wild3BattleOutcome.Escaped)
+                throw new InvalidOperationException("PartyEscapeWithTeleportOrb failed.");
+
+            // 100-item Round 2 contract: 3-Medium slots, EX File unlocks, retail items, PS Respec, Completion%, Crossfire, Cover, Reinforcements, Element Shift, Horseback, save v12.
+            worldI.EquipMediumSlot(0, 0, 0); // Schturdark
+            worldI.EquipMediumSlot(0, 1, 1); // Moor Gault
+            worldI.EquipMediumSlot(0, 2, 2); // Fengalon
+            var medBonus = Wild3World.TotalMediumBonus(worldI.Party[0]);
+            if (medBonus.Atp != 16 || medBonus.Rfx != 16)
+                throw new InvalidOperationException($"3-Medium stacked bonus mismatch: ATP={medBonus.Atp}, RFX={medBonus.Rfx}.");
+            worldI.AwardExFileKey(1);
+            if (!worldI.UnlockExExtra(Wild3ExUnlock.SoundTest) || !worldI.UnlockedExExtras.HasFlag(Wild3ExUnlock.SoundTest))
+                throw new InvalidOperationException("UnlockExExtra(SoundTest) failed.");
+            worldI.SetItemCount(Wild3ItemIds.LvlApple, 1);
+            worldI.SetItemCount(Wild3ItemIds.TinyFlower, 1);
+            worldI.SetItemCount(Wild3ItemIds.Duplicator, 1);
+            worldI.SetItemCount(Wild3ItemIds.SeedPowder, 1);
+            worldI.SetItemCount(Wild3ItemIds.RelicCoin, 1);
+            worldI.SetItemCount(Wild3ItemIds.ExodusOrb, 1);
+            worldI.Party[0].Luck = Wild3Luck.Normal;
+            if (!worldI.UseLvlApple(0) || !worldI.UseTinyFlower(0) || !worldI.OpenLockedChest(200, Wild3ItemIds.HealBerry, 1) || !worldI.ExchangeRelicCoin() || !worldI.UseExodusOrb())
+                throw new InvalidOperationException("Retail consumables (LvlApple/TinyFlower/Duplicator/RelicCoin/ExodusOrb) failed.");
+            worldI.SetItemCount(Wild3ItemIds.HealBerry, 1);
+            worldI.PlantBerry(1, Wild3ItemIds.HealBerry);
+            if (!worldI.UseSeedPowder() || worldI.ReadyGardenPlots < 1)
+                throw new InvalidOperationException("UseSeedPowder did not mature Garden plot.");
+            if (worldI.RespecPersonalSkills(0) <= 0 || worldI.CompletionPercent <= 0f)
+                throw new InvalidOperationException("RespecPersonalSkills or CompletionPercent failed.");
+
+            byte[] v12 = worldI.SaveToBytes();
+            var worldJ = new Wild3World(64);
+            worldJ.LoadFromBytes(v12);
+            if (worldJ.Party[0].MediumSlot1 != 1 || worldJ.Party[0].MediumSlot2 != 2 || !worldJ.UnlockedExExtras.HasFlag(Wild3ExUnlock.SoundTest))
+                throw new InvalidOperationException("Wild3World v12 save/load did not preserve 3-Medium slots and EX File unlocks.");
+
+            worldJ.SetTransport(Wild3Transport.Horse);
+            var tacBattle = new Wild3Battle(60, worldJ, [new Wild3Enemy("Wyvern", 500, 20, 10, 50, 50)]);
+            if (!tacBattle.IsHorsebackBattle)
+                throw new InvalidOperationException("Expected Horseback battle when Horse transport is active.");
+            worldJ.Party[0].Fp = 50; worldJ.Party[0].Bullets = 4;
+            worldJ.Party[1].Fp = 50; worldJ.Party[1].Bullets = 4;
+            if (tacBattle.PartyCrossfire(0, 1, 0) <= 0 || tacBattle.Log.Count == 0)
+                throw new InvalidOperationException("PartyCrossfire or Battle Log failed.");
+            if (!tacBattle.PartyCover(1, 0) || !tacBattle.EnemyShiftWeakness(0, Wild3Element.Water))
+                throw new InvalidOperationException("PartyCover or EnemyShiftWeakness failed.");
+            if (!tacBattle.EnemyCallReinforcement(new Wild3Enemy("Imp", 50, 8, 4, 10, 10)) || tacBattle.Enemies.Count != 2)
+                throw new InvalidOperationException("EnemyCallReinforcement failed.");
+            if (tacBattle.EnemySelfDestruct(1) <= 0 || tacBattle.Enemies[1].Alive)
+                throw new InvalidOperationException("EnemySelfDestruct failed.");
+
+            // Save v13: Duplicator Doors, GrabBag/BigGrabBag, BattleSpeed, AutoReload, Reflect/Inspire/Decelerate Arcana, GrowthEgg 2x EXP.
+            worldJ.SetItemCount(Wild3ItemIds.Duplicator, 1);
+            if (!worldJ.UnlockDoorWithDuplicator(5) || !worldJ.IsDoorUnlocked(5))
+                throw new InvalidOperationException("UnlockDoorWithDuplicator(5) failed.");
+            worldJ.SetItemCount(Wild3ItemIds.BigGrabBag, 1);
+            if (!worldJ.OpenGrabBag(true) || worldJ.GetItemCount(Wild3ItemIds.BigGrabBag) != 0)
+                throw new InvalidOperationException("OpenGrabBag(big) failed.");
+            worldJ.BattleSpeed = 3;
+            worldJ.AutoReload = true;
+            byte[] v13 = worldJ.SaveToBytes();
+            var worldK = new Wild3World(64);
+            worldK.LoadFromBytes(v13);
+            if (!worldK.IsDoorUnlocked(5) || worldK.BattleSpeed != 3 || !worldK.AutoReload)
+                throw new InvalidOperationException("Wild3World v13 save/load did not preserve OpenedDoors, BattleSpeed, AutoReload.");
+
+            worldK.SetItemCount(Wild3ItemIds.GrowthEgg, 1);
+            var refBattle = new Wild3Battle(70, worldK, [new Wild3Enemy("Mage", 200, 15, 10, 50, 100, magic: 40, reflex: 60)]);
+            worldK.Party[0].Fp = 100;
+            if (!refBattle.PartyReflectArcana(0, 0) || !refBattle.PartyInspireArcana(0, 0) || !refBattle.PartyDecelerateArcana(0))
+                throw new InvalidOperationException("Reflect / Inspire / Decelerate Arcana failed.");
+            int mageHpBefore = refBattle.Enemies[0].Hp;
+            refBattle.EnemyMagicAttack(0, 0);
+            if (refBattle.Enemies[0].Hp >= mageHpBefore)
+                throw new InvalidOperationException("Reflect Arcana did not bounce enemy magic back onto Mage.");
+            refBattle.Enemies[0].Hp = 1;
+            worldK.Party[0].Bullets = 3;
+            refBattle.PartyAttack(0, 0);
+            if (refBattle.Outcome != Wild3BattleOutcome.Victory || refBattle.LastGainedExp < 200)
+                throw new InvalidOperationException($"GrowthEgg 2x EXP failed: exp={refBattle.LastGainedExp}.");
+
+            // Retail STG/STGEVTD.BIN inline dialogue decoding contract: <1D>000 tag, <1C>Speaker<11>, and <02>1..9 variable slots.
+            {
+                var vm = new Wild3EventVm();
+                var dlgHost = new RecordingHost();
+                var m = vm.Create(dlgHost, 32, 32);
+                m.Variables[1] = 42;
+                m.Variables[2] = 313;
+                byte[] textPayload = System.Text.Encoding.ASCII.GetBytes("\x06\x1D" + "000\x1C" + "Someone\x11" + "There are \x02" + "2 chests, \x02" + "1 opened.\x00\x00");
+                var prog = new ScriptProgram("dlg_test", "wild3_event", 0, textPayload, [0], 0);
+                m.Start(prog, 0);
+                m.Run();
+                if (dlgHost.Messages.Count != 1
+                    || dlgHost.Messages[0].Speaker != "Someone"
+                    || dlgHost.Messages[0].Text != "There are 313 chests, 42 opened.")
+                    throw new InvalidOperationException($"Wild3EventVm inline 0x02/0x1C decode mismatch: speaker={dlgHost.Messages.FirstOrDefault().Speaker}, text={dlgHost.Messages.FirstOrDefault().Text}");
+            }
+
+            // Phase 152: Save v14 full-state round-trip & corruption-resilience contract.
+            {
+                var w1 = new Wild3World(64);
+                w1.Party.Add(new Wild3PartyMember("Virginia", 3, 210, 40, 28, 19, maxBullets: 6));
+                w1.Gella = 12345;
+                w1.PlayTimeSeconds = 3661.0;
+                w1.BattleSpeed = 3;
+                w1.AutoReload = true;
+                w1.AdvanceStoryBeat(Wild3StoryBeat.GameCleared);
+                w1.RecordDefeatedMonster(0);
+                w1.RecordDefeatedMonster(439);
+                w1.OpenChest(7, Wild3ItemIds.HealBerry, 3);
+                for (int li = 0; li < 8; li++) w1.DiscoverLocation(li);
+                w1.PlantBerry(0, Wild3ItemIds.HealBerry);
+                w1.AdvanceGardenGrowth();
+                w1.Party[0].Vit = 65;
+                w1.Party[0].AttackerRank = 2;
+                w1.Party[0].CounterRank = 1;
+
+                byte[] blob = w1.SaveToBytes();
+                Wild3SaveSummary? sum = Wild3World.ReadSaveSummary(blob);
+                if (sum is not { GameCleared: true, Gella: 12345 } || sum.Value.CompletionPercent <= 0f)
+                    throw new InvalidOperationException($"Save v14 ReadSaveSummary mismatch: {sum}");
+
+                var w2 = new Wild3World(64);
+                w2.LoadFromBytes(blob);
+                if (w2.Gella != 12345 || w2.DefeatedMonsterCount != 2 || !w2.HasDefeatedMonster(439)
+                    || !w2.IsChestOpened(7) || w2.ExFileKeys != 2 || w2.GetGardenPlot(0).Growth != 1
+                    || w2.Party[0].Vit != 65 || w2.Party[0].FormatLearnedPersonalSkills() != "CTR+1 ATK+2"
+                    || w2.BattleSpeed != 3 || !w2.AutoReload || w2.StoryBeat != Wild3StoryBeat.GameCleared)
+                    throw new InvalidOperationException("Save v14 round-trip did not preserve full campaign state.");
+
+                // Truncated and bad-magic payloads must be rejected cleanly.
+                if (Wild3World.ReadSaveSummary(blob.AsSpan(0, 8)) is not null)
+                    throw new InvalidOperationException("ReadSaveSummary accepted a truncated save payload.");
+                if (Wild3World.ReadSaveSummary(new byte[] { 0x00, 0x01, 0x02, 0x03 }) is not null)
+                    throw new InvalidOperationException("ReadSaveSummary accepted a corrupted save payload.");
+            }
+
+            // Phase 154: Wild3Shop.MaxBuyable respects both Gella budget and 99-stack inventory cap.
+            {
+                var shopWorld = new Wild3World(64) { Gella = 150 };
+                Wild3Shop townShop = Wild3Shop.CreateDefaultTownShop();
+                int unitCost = townShop.Stock[0].BuyPrice;
+                int expected = Math.Min(99, 150 / unitCost);
+                if (townShop.MaxBuyable(shopWorld, 0) != expected)
+                    throw new InvalidOperationException($"Wild3Shop.MaxBuyable expected {expected}, got {townShop.MaxBuyable(shopWorld, 0)}.");
+                shopWorld.Gella = 999999;
+                shopWorld.SetItemCount(townShop.Stock[0].ItemId, 95);
+                if (townShop.MaxBuyable(shopWorld, 0) != 4)
+                    throw new InvalidOperationException($"Wild3Shop.MaxBuyable did not respect 99-stack cap (got {townShop.MaxBuyable(shopWorld, 0)}).");
+            }
+
+            // Phase 156: Retail Guardian Medium unique physical ownership & TotalMediumBonus deduplication.
+            {
+                var medWorld = new Wild3World(64);
+                medWorld.Party.Add(new Wild3PartyMember("Virginia", 1, 180, 30, 24, 14, maxBullets: 6));
+                medWorld.Party.Add(new Wild3PartyMember("Jet", 1, 200, 30, 26, 15, maxBullets: 5));
+                medWorld.EquipMediumSlot(0, 0, 0); // Schturdark -> Virginia Slot 0
+                if (medWorld.FindMediumOwner(0) != (0, 0))
+                    throw new InvalidOperationException("FindMediumOwner did not return (0, 0) for Schturdark.");
+                medWorld.EquipMediumSlot(1, 1, 0); // Transfer Schturdark -> Jet Slot 1
+                if (medWorld.Party[0].EquippedMediumId != -1 || medWorld.FindMediumOwner(0) != (1, 1))
+                    throw new InvalidOperationException("EquipMediumSlot did not unequip Schturdark from Virginia on transfer to Jet.");
+                medWorld.EquipMediumSlot(1, 2, 0); // Move Schturdark on Jet from Slot 1 -> Slot 2
+                if (medWorld.Party[1].MediumSlot1 != -1 || medWorld.Party[1].MediumSlot2 != 0 || medWorld.FindMediumOwner(0) != (1, 2))
+                    throw new InvalidOperationException("EquipMediumSlot did not cleanly migrate Medium between slots on the same member.");
+                medWorld.EquipMediumSlot(1, 2, -1); // Unequip
+                if (medWorld.FindMediumOwner(0) != (-1, -1))
+                    throw new InvalidOperationException("FindMediumOwner did not return (-1, -1) after unequip.");
+                // Verify TotalMediumBonus deduplicates if a legacy save ever contained duplicate Medium IDs.
+                medWorld.Party[0].EquippedMediumId = 1;
+                medWorld.Party[0].MediumSlot1 = 1;
+                medWorld.Party[0].MediumSlot2 = 1;
+                if (Wild3World.TotalMediumBonus(medWorld.Party[0]) != Wild3World.ResolveMediumBonus(1))
+                    throw new InvalidOperationException("TotalMediumBonus double-counted duplicate Medium IDs.");
+            }
+
+            // Phase 157: Guardian Medium MAG/MGR scaling & Full Guard magic mitigation contract.
+            {
+                var wNoMed = new Wild3World(64);
+                wNoMed.Party.Add(new Wild3PartyMember("Virginia", 5, 500, 30, 30, 20, maxBullets: 6) { Fp = 100 });
+                var eNoMed = new Wild3Enemy("Dummy", 2000, 40, 20, 0, 0, magic: 50, magicDefense: 20);
+                var bNoMed = new Wild3Battle(0, wNoMed, [eNoMed], randomSeed: 7);
+                wNoMed.Party[0].Fp = 100;
+                int arcBase = bNoMed.PartyArcana(0, 0, 25, Wild3Element.None);
+                int eMagBase = bNoMed.EnemyMagicAttack(0, 0);
+
+                var wMed = new Wild3World(64);
+                wMed.Party.Add(new Wild3PartyMember("Virginia", 5, 500, 30, 30, 20, maxBullets: 6) { Fp = 100 });
+                wMed.EquipMediumSlot(0, 0, 6); // Luceid (+10 MAG)
+                wMed.EquipMediumSlot(0, 1, 3); // Raftina (+10 MGR)
+                var eMed = new Wild3Enemy("Dummy", 2000, 40, 20, 0, 0, magic: 50, magicDefense: 20);
+                var bMed = new Wild3Battle(0, wMed, [eMed], randomSeed: 7);
+                wMed.Party[0].Fp = 100;
+                int arcBoosted = bMed.PartyArcana(0, 0, 25, Wild3Element.None);
+                int eMagMitigated = bMed.EnemyMagicAttack(0, 0);
+                if (arcBoosted <= arcBase)
+                    throw new InvalidOperationException($"Medium MAG did not amplify PartyArcana: base={arcBase}, boosted={arcBoosted}.");
+                if (eMagMitigated >= eMagBase)
+                    throw new InvalidOperationException($"Medium MGR did not mitigate EnemyMagicAttack: base={eMagBase}, mitigated={eMagMitigated}.");
+                bMed.PartyFullGuard(0);
+                int eMagFullGuard = bMed.EnemyMagicAttack(0, 0);
+                if (eMagFullGuard >= eMagMitigated)
+                    throw new InvalidOperationException($"FullGuard did not reduce EnemyMagicAttack: mitigated={eMagMitigated}, fullGuard={eMagFullGuard}.");
+            }
+
+            // Phase 158: Guardian Medium EVA physical evasion & LastAttackEvaded contract (completes 7/7 Medium stats).
+            {
+                var wEva = new Wild3World(64);
+                wEva.Party.Add(new Wild3PartyMember("Jet", 10, 5000, 30, 30, 20, maxBullets: 5) { Luck = Wild3Luck.Best });
+                wEva.EquipMediumSlot(0, 0, 2);  // Fengalon (+8 EVA)
+                wEva.EquipMediumSlot(0, 1, 10); // Bamulvris (+8 EVA)
+                wEva.EquipMediumSlot(0, 2, 11); // Disaster Luck (+8 EVA) -> +24 EVA + 10 Best Luck = 34% dodge
+                var eEva = new Wild3Enemy("Brawler", 2000, 30, 10, 0, 0, aim: 50);
+                var bEva = new Wild3Battle(0, wEva, [eEva], randomSeed: 42);
+                int evades = 0, hits = 0;
+                for (int t = 0; t < 40; t++)
+                {
+                    int dmg = bEva.EnemyAttack(0, 0);
+                    if (bEva.LastAttackEvaded)
+                    {
+                        if (dmg != 0) throw new InvalidOperationException("Evaded attack dealt non-zero damage.");
+                        evades++;
+                    }
+                    else hits++;
+                }
+                if (evades == 0 || hits == 0)
+                    throw new InvalidOperationException($"Expected both evades and hits with +24 EVA + Best Luck, got evades={evades}, hits={hits}.");
+            }
+
+            // Phase 159: Sea of Sand Sandcraft combat parity (Cannon/Torpedo/Beam loadouts & Cannon/Hull upgrades).
+            {
+                var wFoot = new Wild3World(64) { Gella = 5000 };
+                wFoot.Party.Add(new Wild3PartyMember("Virginia", 10, 500, 30, 30, 20, maxBullets: 6));
+                var bFoot = new Wild3Battle(0, wFoot, [new Wild3Enemy("SandWorm", 5000, 60, 200, 0, 0, magicDefense: 20)], randomSeed: 11);
+                if (bFoot.IsSandcraftBattle) throw new InvalidOperationException("Foot battle flagged IsSandcraftBattle.");
+                int footDmg = bFoot.PartyAttack(0, 0);
+                int footTaken = bFoot.EnemyAttack(0, 0);
+
+                var wSand = new Wild3World(64) { Gella = 5000, SandcraftWeapon = Wild3SandcraftWeapon.Cannon };
+                wSand.UnlockTransport(Wild3Transport.Sandcraft);
+                wSand.SetTransport(Wild3Transport.Sandcraft);
+                wSand.UpgradeSandcraft(cannon: true);
+                wSand.UpgradeSandcraft(cannon: true);  // Cannon Lv2
+                wSand.UpgradeSandcraft(cannon: false);
+                wSand.UpgradeSandcraft(cannon: false); // Hull Lv2
+                wSand.Party.Add(new Wild3PartyMember("Virginia", 10, 500, 30, 30, 20, maxBullets: 6));
+                var bSand = new Wild3Battle(0, wSand, [new Wild3Enemy("SandWorm", 5000, 60, 200, 0, 0, magicDefense: 20)], randomSeed: 11);
+                if (!bSand.IsSandcraftBattle) throw new InvalidOperationException("Sandcraft battle did not set IsSandcraftBattle.");
+                int cannonDmg = bSand.PartyAttack(0, 0);
+                wSand.SandcraftWeapon = Wild3SandcraftWeapon.Torpedo;
+                int torpedoDmg = bSand.PartyAttack(0, 0);
+                int sandTaken = bSand.EnemyAttack(0, 0);
+                if (cannonDmg <= footDmg)
+                    throw new InvalidOperationException($"Sandcraft Cannon Lv2 did not beat Foot damage: foot={footDmg}, cannon={cannonDmg}.");
+                if (torpedoDmg <= cannonDmg)
+                    throw new InvalidOperationException($"Sandcraft Torpedo did not pierce high-DEF target better than Cannon: cannon={cannonDmg}, torpedo={torpedoDmg}.");
+                if (sandTaken >= footTaken)
+                    throw new InvalidOperationException($"Sandcraft Hull Lv2 did not mitigate enemy damage: foot={footTaken}, sand={sandTaken}.");
+            }
+
+            // Phase 161: Retail ARM Lv15 upgrade cap, NextArmUpgradeCost, and exact RefundArmUpgrades rollback contract.
+            {
+                var wArm = new Wild3World(64) { Gella = 100000 };
+                wArm.Party.Add(new Wild3PartyMember("Clive", 5, 240, 30, 32, 16, maxBullets: 2));
+                int baseAtk = wArm.Party[0].Attack;
+                int baseCap = wArm.Party[0].MaxBullets;
+                if (Wild3World.NextArmUpgradeCost(wArm.Party[0]) != 100)
+                    throw new InvalidOperationException("NextArmUpgradeCost at Lv0 was not 100G.");
+                for (int i = 0; i < 15; i++)
+                {
+                    if (wArm.UpgradeArm(0) <= 0)
+                        throw new InvalidOperationException($"UpgradeArm failed at step {i}.");
+                }
+                if (wArm.UpgradeArm(0) != 0 || Wild3World.NextArmUpgradeCost(wArm.Party[0]) != 0)
+                    throw new InvalidOperationException("UpgradeArm did not enforce retail Lv15 cap.");
+                int refundedGella = wArm.RefundArmUpgrades(0);
+                if (refundedGella != 6000 || wArm.Party[0].ArmUpgradeLevel != 0 || wArm.Party[0].Attack != baseAtk || wArm.Party[0].MaxBullets != baseCap)
+                    throw new InvalidOperationException($"RefundArmUpgrades rollback mismatch: refund={refundedGella}, atk={wArm.Party[0].Attack}/{baseAtk}, cap={wArm.Party[0].MaxBullets}/{baseCap}.");
+            }
+
+            // Phase 162: Retail New Game+ StoryBeat/OpenedDoors reset & EX File MonsterEncyclopedia auto-analyze contract.
+            {
+                var wEx = new Wild3World(64);
+                wEx.Party.Add(new Wild3PartyMember("Virginia", 10, 400, 30, 30, 20, maxBullets: 6));
+                wEx.AdvanceStoryBeat(Wild3StoryBeat.GameCleared);
+                wEx.SetItemCount(Wild3ItemIds.Duplicator, 1);
+                wEx.UnlockDoorWithDuplicator(3);
+                wEx.RecordDefeatedMonster(12);
+                wEx.AwardExFileKey(1);
+
+                // Before unlocking MonsterEncyclopedia, defeated monster 12 starts unanalyzed.
+                var ePre = new Wild3Enemy("KnownFoe", 300, 20, 10, 10, 10, monsterId: 12);
+                _ = new Wild3Battle(0, wEx, [ePre], randomSeed: 5);
+                if (ePre.Analyzed)
+                    throw new InvalidOperationException("Enemy started analyzed without MonsterEncyclopedia EX unlock.");
+
+                if (!wEx.UnlockExExtra(Wild3ExUnlock.MonsterEncyclopedia))
+                    throw new InvalidOperationException("Failed to unlock MonsterEncyclopedia EX extra.");
+
+                // Start New Game+: StoryBeat and OpenedDoors reset while Bestiary & UnlockedExExtras carry over.
+                wEx.StartNewGamePlus();
+                if (wEx.StoryBeat != Wild3StoryBeat.RunawayExpressIntro || wEx.OpenedDoors != 0 || !wEx.HasDefeatedMonster(12) || !wEx.UnlockedExExtras.HasFlag(Wild3ExUnlock.MonsterEncyclopedia))
+                    throw new InvalidOperationException("StartNewGamePlus did not reset StoryBeat/OpenedDoors while preserving Bestiary & EX unlocks.");
+
+                var eKnown = new Wild3Enemy("KnownFoe", 300, 20, 10, 10, 10, monsterId: 12);
+                var eUnknown = new Wild3Enemy("NewFoe", 300, 20, 10, 10, 10, monsterId: 99);
+                _ = new Wild3Battle(0, wEx, [eKnown, eUnknown], randomSeed: 5);
+                if (!eKnown.Analyzed || eUnknown.Analyzed)
+                    throw new InvalidOperationException($"MonsterEncyclopedia auto-analyze mismatch: known={eKnown.Analyzed}, unknown={eUnknown.Analyzed}.");
+            }
+
+            // Phase 163: Retail 3-tier ECN encounter evaluation & Migrant Seal danger scaling in Wild3World.
+            {
+                var wEcn = new Wild3World(64) { MigrantLevel = 1, EncounterGauge = 1, CurrentChapter = 2 };
+                if (wEcn.CurrentEncounterDangerLevel != 3 || wEcn.EvaluateEncounterTier() != Wild3EncounterTier.WhiteCancellable)
+                    throw new InvalidOperationException("Ch.2 Migrant Lv1 with 1 ECN should be WhiteCancellable (danger=3).");
+                if (!wEcn.TryCancelEncounter() || wEcn.EncounterGauge != 0)
+                    throw new InvalidOperationException("WhiteCancellable cancel did not decrement ECN to 0.");
+                if (wEcn.EvaluateEncounterTier() != Wild3EncounterTier.RedForced || wEcn.TryCancelEncounter())
+                    throw new InvalidOperationException("0 ECN below danger level should be RedForced and uncancellable.");
+                wEcn.SetItemCount(Wild3ItemIds.MigrantSeal, 2);
+                wEcn.UseMigrantSealItem(); // Lv2
+                wEcn.UseMigrantSealItem(); // Lv3 == dangerLevel 3 -> GreenFree!
+                if (wEcn.EvaluateEncounterTier() != Wild3EncounterTier.GreenFree)
+                    throw new InvalidOperationException("Migrant Lv3 in Ch.2 (danger=3) should be GreenFree.");
+                int gaugeBefore = wEcn.EncounterGauge;
+                if (!wEcn.TryCancelEncounter() || wEcn.EncounterGauge != gaugeBefore)
+                    throw new InvalidOperationException("GreenFree cancel should succeed with 0 ECN cost.");
+            }
+
+            // Phase 164: Retail Glass (2x magic damage) & Disease (blocks VIT auto-heal & camp berries, cured by Nectar) contract.
+            {
+                var wSt = new Wild3World(64);
+                wSt.Party.Add(new Wild3PartyMember("Gallows", 5, 500, 30, 30, 20, maxBullets: 4));
+                var eSt = new Wild3Enemy("Caster", 200, 20, 10, 10, 10, magic: 40);
+                var bSt = new Wild3Battle(0, wSt, [eSt], randomSeed: 9);
+                int normalMagic = bSt.EnemyMagicAttack(0, 0);
+                wSt.Party[0].Status = Wild3Status.Glass;
+                int glassMagic = bSt.EnemyMagicAttack(0, 0);
+                if (glassMagic != normalMagic * 2)
+                    throw new InvalidOperationException($"Glass did not double EnemyMagicAttack: normal={normalMagic}, glass={glassMagic}.");
+
+                // Disease blocks VIT post-battle auto-recovery and out-of-battle Heal Berry, but Nectar cures & heals.
+                wSt.Party[0].Status = Wild3Status.Disease;
+                wSt.Party[0].Hp = 100;
+                wSt.Party[0].Vit = 100;
+                eSt.Hp = 1;
+                bSt.PartyAttack(0, 0);
+                if (bSt.Outcome != Wild3BattleOutcome.Victory || bSt.LastVitRecoveredHp != 0 || wSt.Party[0].Hp != 100)
+                    throw new InvalidOperationException($"Disease did not block VIT post-battle auto-heal: vitRec={bSt.LastVitRecoveredHp}, hp={wSt.Party[0].Hp}.");
+                wSt.SetItemCount(Wild3ItemIds.HealBerry, 1);
+                wSt.SetItemCount(Wild3ItemIds.Nectar, 1);
+                if (wSt.HealMemberWithItem(Wild3ItemIds.HealBerry, 0) != 0 || wSt.GetItemCount(Wild3ItemIds.HealBerry) != 1)
+                    throw new InvalidOperationException("Disease did not block camp HealBerry.");
+                if (wSt.HealMemberWithItem(Wild3ItemIds.Nectar, 0) <= 0 || wSt.Party[0].Status != Wild3Status.None || wSt.Party[0].Hp != wSt.Party[0].MaxHp)
+                    throw new InvalidOperationException("Camp Nectar did not cure Disease and restore HP.");
+            }
+
+            // Phase 165: Force Abilities (Gatling, Mystic, PierceShot, ScatterShot) Medium ATP, Force Mastery & Disease parity.
+            {
+                var wF1 = new Wild3World(64);
+                wF1.Party.Add(new Wild3PartyMember("Virginia", 5, 400, 30, 30, 20, maxBullets: 4));
+                var bF1 = new Wild3Battle(0, wF1, [new Wild3Enemy("Target", 5000, 20, 20, 10, 10)], randomSeed: 3);
+                wF1.Party[0].Fp = 100;
+                int gatBase = bF1.PartyGatling(0, 0);
+
+                var wF2 = new Wild3World(64);
+                wF2.Party.Add(new Wild3PartyMember("Virginia", 5, 400, 30, 30, 20, maxBullets: 4));
+                wF2.EquipMediumSlot(0, 0, 1); // Moor Gault (+10 ATP)
+                var eF2 = new Wild3Enemy("Target", 5000, 20, 20, 10, 10);
+                var bF2 = new Wild3Battle(0, wF2, [eF2], randomSeed: 3);
+                wF2.Party[0].Fp = 100;
+                int gatMed = bF2.PartyGatling(0, 0);
+                if (gatMed <= gatBase || bF2.TotalDamageDealt != gatMed)
+                    throw new InvalidOperationException($"PartyGatling did not apply Medium ATP or track TotalDamageDealt: base={gatBase}, med={gatMed}, dealt={bF2.TotalDamageDealt}.");
+
+                // Mystic Heal Berry blocked by Disease; Mystic Nectar cures Disease & heals.
+                wF2.Party[0].Hp = 100;
+                wF2.Party[0].Status = Wild3Status.Disease;
+                wF2.Party[0].Fp = 100;
+                wF2.SetItemCount(Wild3ItemIds.HealBerry, 1);
+                wF2.SetItemCount(Wild3ItemIds.Nectar, 1);
+                if (bF2.PartyMystic(0, Wild3ItemIds.HealBerry) != 0 || wF2.Party[0].Hp != 100)
+                    throw new InvalidOperationException("PartyMystic HealBerry healed a Diseased ally.");
+                if (bF2.PartyMystic(0, Wild3ItemIds.Nectar) <= 0 || wF2.Party[0].Status != Wild3Status.None || wF2.Party[0].Hp != wF2.Party[0].MaxHp)
+                    throw new InvalidOperationException("PartyMystic Nectar did not cure Disease and restore HP.");
+            }
+
+            // Phase 166: Extension, FinestArts, Replay, Summon & Arcana Medium scaling + TotalDamageDealt + Gimel Coin Charge reset.
+            {
+                var wU = new Wild3World(64);
+                wU.Party.Add(new Wild3PartyMember("Clive", 10, 500, 30, 35, 20, maxBullets: 2));
+                wU.EquipMediumSlot(0, 0, 1); // Moor Gault (+10 ATP, +4 MAG)
+                var eU = new Wild3Enemy("Colossus", 9000, 50, 20, 10, 10, magicDefense: 20);
+                var bU = new Wild3Battle(0, wU, [eU], randomSeed: 13);
+                wU.Party[0].Fp = 100;
+                int d1 = bU.PartyExtension(0);
+                wU.Party[0].Fp = 100;
+                int d2 = bU.PartyReplay(0, 0); // spends 2 bullets -> Bullets == 0
+                wU.Party[0].Fp = 100;
+                int d3 = bU.PartyFinestArts(0, 0);
+                if (d1 <= 0 || d2 <= 0 || d3 <= 0 || bU.TotalDamageDealt != d1 + d2 + d3)
+                    throw new InvalidOperationException($"Force ability TotalDamageDealt mismatch: sum={d1 + d2 + d3}, tracked={bU.TotalDamageDealt}.");
+                bU.EnemyCharge(0);
+                wU.Party[0].Hp = 1;
+                bU.EnemyAttack(0, 0);
+                wU.SetItemCount(Wild3ItemIds.GimelCoin, 1);
+                if (bU.Outcome != Wild3BattleOutcome.Defeat || !bU.RetryWithGimelCoin() || eU.Charged)
+                    throw new InvalidOperationException("RetryWithGimelCoin did not cleanly reset Defeat and enemy Charged state.");
+            }
+
+            // Phase 167: Support Arcana parity (PartyHealArcana Medium MAG/Sorcery scaling + Disease block + Force Mastery).
+            {
+                var wS1 = new Wild3World(64);
+                wS1.Party.Add(new Wild3PartyMember("Virginia", 5, 600, 30, 30, 20, maxBullets: 6) { Hp = 100 });
+                var bS1 = new Wild3Battle(0, wS1, [new Wild3Enemy("Slime", 500, 10, 10, 10, 10)], randomSeed: 17);
+                wS1.Party[0].Fp = 100;
+                int healBase = bS1.PartyHealArcana(0, 0);
+
+                var wS2 = new Wild3World(64);
+                wS2.Party.Add(new Wild3PartyMember("Virginia", 5, 600, 30, 30, 20, maxBullets: 6) { Hp = 100, SorceryRank = 2 });
+                wS2.EquipMediumSlot(0, 0, 6); // Luceid (+10 MAG)
+                var eS2 = new Wild3Enemy("Slime", 500, 10, 10, 10, 10);
+                var bS2 = new Wild3Battle(0, wS2, [eS2], randomSeed: 17);
+                wS2.Party[0].Fp = 100;
+                int healBoosted = bS2.PartyHealArcana(0, 0);
+                if (healBoosted <= healBase)
+                    throw new InvalidOperationException($"PartyHealArcana did not scale with Medium MAG/Sorcery: base={healBase}, boosted={healBoosted}.");
+
+                wS2.Party[0].Hp = 100;
+                wS2.Party[0].Status = Wild3Status.Disease;
+                if (bS2.PartyHealArcana(0, 0) != 0)
+                    throw new InvalidOperationException("PartyHealArcana healed a Diseased target.");
+                if (!bS2.PartyRemedyArcana(0, 0) || wS2.Party[0].Status != Wild3Status.None)
+                    throw new InvalidOperationException("PartyRemedyArcana did not cure Disease.");
+                eS2.Hp = 1;
+                bS2.PartyAttack(0, 0);
+                if (!bS2.BonusTags.Contains("Force Mastery (+0.5x)"))
+                    throw new InvalidOperationException("Support Arcana did not award Force Mastery (+0.5x) bonus tag.");
+            }
+
+            // Phase 168: CounterRank scaling, Medium ATP, TotalDamageDealt, LastCounterDamage & Paralysis block contract.
+            {
+                var wC1 = new Wild3World(64);
+                wC1.Party.Add(new Wild3PartyMember("Jet", 10, 800, 30, 30, 20, maxBullets: 5) { CounterRank = 1 });
+                var bC1 = new Wild3Battle(0, wC1, [new Wild3Enemy("Brawler", 3000, 30, 20, 10, 10)], randomSeed: 19);
+                bC1.EnemyAttack(0, 0);
+                int ctrR1 = bC1.LastCounterDamage;
+
+                var wC2 = new Wild3World(64);
+                wC2.Party.Add(new Wild3PartyMember("Jet", 10, 800, 30, 30, 20, maxBullets: 5) { CounterRank = 3 });
+                wC2.EquipMediumSlot(0, 0, 1); // Moor Gault (+10 ATP)
+                var bC2 = new Wild3Battle(0, wC2, [new Wild3Enemy("Brawler", 3000, 30, 20, 10, 10)], randomSeed: 19);
+                bC2.EnemyAttack(0, 0);
+                int ctrR3 = bC2.LastCounterDamage;
+                if (ctrR1 <= 0 || ctrR3 <= ctrR1 || bC2.TotalDamageDealt != ctrR3)
+                    throw new InvalidOperationException($"CounterRank scaling or TotalDamageDealt mismatch: r1={ctrR1}, r3={ctrR3}, dealt={bC2.TotalDamageDealt}.");
+
+                wC2.Party[0].Status = Wild3Status.Paralysis;
+                bC2.EnemyAttack(0, 0);
+                if (bC2.LastCounterDamage != 0)
+                    throw new InvalidOperationException("Paralyzed drifter should not counter-fire.");
+            }
+
+            // Phase 169: Wild3Battle.CanEscape contract for regular vs boss battles & post-escape state.
+            {
+                var wEsc = new Wild3World(64);
+                wEsc.Party.Add(new Wild3PartyMember("Virginia", 5, 300, 30, 25, 15, maxBullets: 6));
+                var bBoss = new Wild3Battle(0, wEsc, [new Wild3Enemy("Boss", 2000, 40, 20, 100, 100)], isBossBattle: true);
+                if (bBoss.CanEscape || bBoss.Escape())
+                    throw new InvalidOperationException("Boss battle allowed Escape.");
+                var bReg = new Wild3Battle(0, wEsc, [new Wild3Enemy("Scout", 100, 10, 5, 10, 10)], isBossBattle: false);
+                if (!bReg.CanEscape || !bReg.Escape() || bReg.CanEscape)
+                    throw new InvalidOperationException("Regular battle CanEscape/Escape transition failed.");
+            }
+
+            // Phase 171: Secret Garden GardenHarvestYield & TryPlantBestAvailableSeed contract.
+            {
+                var wG = new Wild3World(64);
+                wG.Party.Add(new Wild3PartyMember("Virginia", 5, 300, 30, 25, 15, maxBullets: 6) { GreenThumbRank = 2 });
+                if (wG.GardenHarvestYield != 4)
+                    throw new InvalidOperationException($"GardenHarvestYield expected 4 (base 2 + GreenThumb 2), got {wG.GardenHarvestYield}.");
+                wG.SetItemCount(Wild3ItemIds.FullCarrot, 1);
+                int planted = wG.TryPlantBestAvailableSeed(0);
+                if (planted != Wild3ItemIds.FullCarrot || wG.GetItemCount(Wild3ItemIds.FullCarrot) != 0)
+                    throw new InvalidOperationException($"TryPlantBestAvailableSeed expected FullCarrot, got {planted}.");
+                wG.AdvanceGardenGrowth(); wG.AdvanceGardenGrowth(); wG.AdvanceGardenGrowth();
+                if (wG.HarvestAllReadyPlots() != 1 || wG.GetItemCount(Wild3ItemIds.FullCarrot) != 4)
+                    throw new InvalidOperationException($"Secret Garden harvest yield mismatch: FullCarrot qty={wG.GetItemCount(Wild3ItemIds.FullCarrot)}.");
+            }
+
+            // Phase 172: Wanted Monster Bounty reward scaling & IsBountyClaimed contract.
+            {
+                if (Wild3World.CalculateBountyReward(1) != 250 || Wild3World.CalculateBountyReward(10) != 1500 || Wild3World.CalculateBountyReward(50) != 7500)
+                    throw new InvalidOperationException("CalculateBountyReward scaling mismatch.");
+                var wB = new Wild3World(64) { Gella = 0 };
+                wB.RecordDefeatedMonster(15);
+                if (wB.IsBountyClaimed(15))
+                    throw new InvalidOperationException("Unclaimed bounty reported IsBountyClaimed=true.");
+                int reward = Wild3World.CalculateBountyReward(10);
+                if (!wB.ClaimBounty(15, 15, reward) || !wB.IsBountyClaimed(15) || wB.Gella != 1500 || wB.ExFileKeys != 1)
+                    throw new InvalidOperationException("ClaimBounty did not award scaled Gella, EX File Key, and mark claimed.");
+                if (wB.ClaimBounty(15, 15, reward))
+                    throw new InvalidOperationException("ClaimBounty allowed duplicate claim.");
+            }
+
+            // Phase 173: Sequential EX File Key unlocking (UnlockNextExExtra & UnlockedExCount 0..8) contract.
+            {
+                var wExSeq = new Wild3World(64);
+                if (wExSeq.UnlockedExCount != 0 || wExSeq.UnlockNextExExtra() != Wild3ExUnlock.None)
+                    throw new InvalidOperationException("UnlockNextExExtra succeeded with 0 keys.");
+                wExSeq.AwardExFileKey(9);
+                for (int i = 1; i <= 8; i++)
+                {
+                    Wild3ExUnlock got = wExSeq.UnlockNextExExtra();
+                    if (got == Wild3ExUnlock.None || wExSeq.UnlockedExCount != i)
+                        throw new InvalidOperationException($"UnlockNextExExtra failed at step {i}: got={got}, count={wExSeq.UnlockedExCount}.");
+                }
+                if (wExSeq.UnlockNextExExtra() != Wild3ExUnlock.None || wExSeq.ExFileKeys != 1)
+                    throw new InvalidOperationException($"UnlockNextExExtra did not stop cleanly at 8/8: keys={wExSeq.ExFileKeys}.");
+            }
+
+            // Phase 174: Wild3World.HealBestOutOfBattle (ReviveFruit KO, Medicine/Nectar Disease, PotionBerry fallback) contract.
+            {
+                var wH = new Wild3World(64);
+                wH.Party.Add(new Wild3PartyMember("Virginia", 5, 400, 30, 25, 15, maxBullets: 6) { Hp = 0, Status = Wild3Status.Fallen });
+                wH.SetItemCount(Wild3ItemIds.ReviveFruit, 1);
+                var (revItem, revHp) = wH.HealBestOutOfBattle(0);
+                if (revItem != Wild3ItemIds.ReviveFruit || revHp != 200 || wH.Party[0].Status != Wild3Status.None)
+                    throw new InvalidOperationException($"HealBestOutOfBattle KO revive failed: item={revItem}, hp={revHp}.");
+                wH.SetItemCount(Wild3ItemIds.PotionBerry, 1);
+                var (potItem, potHp) = wH.HealBestOutOfBattle(0);
+                if (potItem != Wild3ItemIds.PotionBerry || potHp != 200 || wH.Party[0].Hp != 400)
+                    throw new InvalidOperationException($"HealBestOutOfBattle PotionBerry fallback failed: item={potItem}, hp={potHp}.");
+                wH.Party[0].Hp = 100;
+                wH.Party[0].Status = Wild3Status.Disease;
+                wH.SetItemCount(Wild3ItemIds.Medicine, 1);
+                var (medItem, _) = wH.HealBestOutOfBattle(0);
+                if (medItem != Wild3ItemIds.Medicine || wH.Party[0].Status != Wild3Status.None)
+                    throw new InvalidOperationException("HealBestOutOfBattle did not cure Disease with Medicine.");
+            }
+
+            // Phase 175: Wild3Battle.PartyCureBestStatusItem smart retail ailment-cure selection contract.
+            {
+                var wCu = new Wild3World(64);
+                wCu.Party.Add(new Wild3PartyMember("Virginia", 5, 400, 30, 25, 15, maxBullets: 6));
+                var bCu = new Wild3Battle(0, wCu, [new Wild3Enemy("Miasma", 500, 15, 10, 10, 10)], randomSeed: 23);
+                wCu.Party[0].Status = Wild3Status.Paralysis;
+                if (bCu.PartyCureBestStatusItem(0) != -1)
+                    throw new InvalidOperationException("PartyCureBestStatusItem succeeded with empty inventory.");
+                wCu.SetItemCount(Wild3ItemIds.PixieDust, 1);
+                if (bCu.PartyCureBestStatusItem(0) != Wild3ItemIds.PixieDust || wCu.Party[0].Status != Wild3Status.None)
+                    throw new InvalidOperationException("PartyCureBestStatusItem did not use PixieDust for Paralysis.");
+                wCu.Party[0].Status = Wild3Status.Glass;
+                wCu.SetItemCount(Wild3ItemIds.Magicleanser, 1);
+                if (bCu.PartyCureBestStatusItem(0) != Wild3ItemIds.Magicleanser || wCu.Party[0].Status != Wild3Status.None)
+                    throw new InvalidOperationException("PartyCureBestStatusItem did not use Magicleanser for Glass.");
+            }
+
+            // Phase 176: Wild3Battle.LastElementalAffinity (Weak, Resist, Null, Absorb) contract.
+            {
+                var wEl = new Wild3World(64);
+                wEl.Party.Add(new Wild3PartyMember("Virginia", 5, 400, 30, 30, 20, maxBullets: 6));
+                var eWeak = new Wild3Enemy("IceImp", 1000, 10, 10, 10, 10, weakElement: Wild3Element.Fire);
+                var eRes = new Wild3Enemy("FireImp", 1000, 10, 10, 10, 10, resistElement: Wild3Element.Fire);
+                var eAbs = new Wild3Enemy("Magma", 1000, 10, 10, 10, 10, affinities: new Wild3ElementAffinities(Wild3Affinity.Absorb, Wild3Affinity.Normal, Wild3Affinity.Normal, Wild3Affinity.Normal, Wild3Affinity.Normal, Wild3Affinity.Normal)) { Hp = 500 };
+                var bEl = new Wild3Battle(0, wEl, [eWeak, eRes, eAbs], randomSeed: 29);
+                wEl.Party[0].Fp = 100;
+                int dW = bEl.PartyArcana(0, 0, 25, Wild3Element.Fire);
+                if (dW <= 0 || bEl.LastElementalAffinity != Wild3Affinity.Weak)
+                    throw new InvalidOperationException($"Expected Weak affinity, got {bEl.LastElementalAffinity}.");
+                int dR = bEl.PartyArcana(0, 1, 25, Wild3Element.Fire);
+                if (dR <= 0 || dR >= dW || bEl.LastElementalAffinity != Wild3Affinity.Resist)
+                    throw new InvalidOperationException($"Expected Resist affinity with lower dmg, got {bEl.LastElementalAffinity} ({dR} vs {dW}).");
+                int dA = bEl.PartyArcana(0, 2, 25, Wild3Element.Fire);
+                if (dA != 0 || bEl.LastElementalAffinity != Wild3Affinity.Absorb || eAbs.Hp <= 500)
+                    throw new InvalidOperationException($"Expected Absorb affinity healing enemy, got {bEl.LastElementalAffinity}, hp={eAbs.Hp}.");
+            }
+
+            // Phase 177: Guardian Summon Null/Absorb affinity + Luck/Aim-boosted PartySteal idempotency contract.
+            {
+                var wSm = new Wild3World(64);
+                wSm.Party.Add(new Wild3PartyMember("Virginia", 5, 400, 30, 30, 20, maxBullets: 6) { Luck = Wild3Luck.Best });
+                wSm.EquipMediumSlot(0, 0, 1); // Moor Gault (Fire)
+                wSm.EquipMediumSlot(0, 1, 5); // Zephyr (+10 AIM)
+                var eNull = new Wild3Enemy("FireNull", 1000, 10, 10, 10, 10, stealItemId: Wild3ItemIds.HealBerry, stealRate: 80,
+                    affinities: new Wild3ElementAffinities(Wild3Affinity.Null, Wild3Affinity.Normal, Wild3Affinity.Normal, Wild3Affinity.Normal, Wild3Affinity.Normal, Wild3Affinity.Normal));
+                var bSm = new Wild3Battle(0, wSm, [eNull], randomSeed: 31);
+                wSm.Party[0].Fp = 100;
+                int sDmg = bSm.PartySummonGuardian(0);
+                if (sDmg != 0 || bSm.LastElementalAffinity != Wild3Affinity.Null || wSm.Party[0].Fp != 0)
+                    throw new InvalidOperationException($"Guardian Summon Null affinity mismatch: dmg={sDmg}, aff={bSm.LastElementalAffinity}, fp={wSm.Party[0].Fp}.");
+                // 80 base + 20 Best Luck + 5 Zephyr Aim/2 = 100% steal rate -> guaranteed first steal, -1 on second attempt.
+                if (bSm.PartySteal(0, 0) != Wild3ItemIds.HealBerry || !eNull.Stolen || bSm.PartySteal(0, 0) != -1)
+                    throw new InvalidOperationException("Luck/Aim-boosted PartySteal or Stolen idempotency failed.");
+            }
+
+            // Phase 178: Retail non-lethal Poison actual-damage tracking & TotalDamageTaken contract.
+            {
+                var wP = new Wild3World(64);
+                wP.Party.Add(new Wild3PartyMember("Virginia", 5, 200, 30, 25, 15, maxBullets: 6) { Hp = 10, Status = Wild3Status.Poison });
+                var bP = new Wild3Battle(0, wP, [new Wild3Enemy("Viper", 300, 10, 10, 10, 10)], randomSeed: 37);
+                int actual1 = bP.ApplyEndOfTurnStatus(0);
+                int actual2 = bP.ApplyEndOfTurnStatus(0);
+                if (actual1 != 9 || actual2 != 0 || wP.Party[0].Hp != 1 || bP.TotalDamageTaken != 9)
+                    throw new InvalidOperationException($"Poison tick tracking mismatch: a1={actual1}, a2={actual2}, hp={wP.Party[0].Hp}, taken={bP.TotalDamageTaken}.");
+            }
+
+            // Phase 179: PartyUseCarrot guards against wasting Carrots at 100 FP + Lucky/Gella Card activation contract.
+            {
+                var wC = new Wild3World(64);
+                wC.Party.Add(new Wild3PartyMember("Virginia", 5, 300, 30, 25, 15, maxBullets: 6));
+                wC.SetItemCount(Wild3ItemIds.FullCarrot, 1);
+                var bC = new Wild3Battle(0, wC, [new Wild3Enemy("Slime", 300, 10, 10, 10, 10)], randomSeed: 41);
+                wC.Party[0].Fp = 100;
+                if (bC.PartyUseCarrot(0, Wild3ItemIds.FullCarrot) || wC.GetItemCount(Wild3ItemIds.FullCarrot) != 1)
+                    throw new InvalidOperationException("PartyUseCarrot wasted a FullCarrot at 100 FP.");
+                wC.Party[0].Fp = 20;
+                if (!bC.PartyUseCarrot(0, Wild3ItemIds.FullCarrot) || wC.Party[0].Fp != 100 || wC.GetItemCount(Wild3ItemIds.FullCarrot) != 0)
+                    throw new InvalidOperationException("PartyUseCarrot did not refill FP to 100.");
+            }
+
+            // Phase 181: Horseback Stamina RFX/EVA combat scaling & Lv10 transport upgrade cap contract.
+            {
+                var wHb = new Wild3World(64) { Gella = 100000 };
+                wHb.UnlockTransport(Wild3Transport.Horse);
+                wHb.SetTransport(Wild3Transport.Horse);
+                for (int i = 0; i < 10; i++) if (wHb.UpgradeHorse() <= 0) throw new InvalidOperationException($"UpgradeHorse failed at {i}.");
+                if (wHb.UpgradeHorse() != 0 || wHb.HorseStaminaLevel != 10)
+                    throw new InvalidOperationException("UpgradeHorse did not enforce Lv10 cap.");
+                wHb.Party.Add(new Wild3PartyMember("Virginia", 5, 5000, 30, 25, 15, maxBullets: 6) { Rfx = 10 });
+                // Horse Lv10 adds 15 + 50 = +65 RFX -> outspeeds RFX 60 enemy; also grants +40 mounted EVA.
+                var bHb = new Wild3Battle(0, wHb, [new Wild3Enemy("Bandit", 2000, 25, 10, 10, 10, reflex: 60, aim: 50)], randomSeed: 43);
+                var order = bHb.GetTurnOrder();
+                if (!order[0].IsParty)
+                    throw new InvalidOperationException("Horseback Stamina Lv10 RFX bonus did not outspeed RFX 60 enemy.");
+                int horseEvades = 0;
+                for (int t = 0; t < 30; t++) { bHb.EnemyAttack(0, 0); if (bHb.LastAttackEvaded) horseEvades++; }
+                if (horseEvades == 0)
+                    throw new InvalidOperationException("Horseback Stamina Lv10 mounted EVA produced 0 evades in 30 attacks.");
+            }
+
+            // Phase 182: Wild3Shop bulk buy & equipped-gear unequip on selling last copy contract.
+            {
+                var wSh = new Wild3World(64) { Gella = 10000 };
+                wSh.Party.Add(new Wild3PartyMember("Virginia", 5, 300, 30, 25, 15, maxBullets: 6));
+                Wild3Shop gShop = Wild3Shop.CreateGearShop();
+                if (!gShop.Buy(wSh, 0, 2) || wSh.GetItemCount(Wild3ItemIds.Moonstone) != 2)
+                    throw new InvalidOperationException("Wild3Shop bulk Buy(2) failed.");
+                wSh.EquipGear(0, Wild3ItemIds.Moonstone);
+                // Selling 1 of 2 leaves Moonstone equipped; selling the last copy unequips it.
+                if (gShop.Sell(wSh, Wild3ItemIds.Moonstone, 1) <= 0 || wSh.Party[0].EquippedGearId != Wild3ItemIds.Moonstone)
+                    throw new InvalidOperationException("Selling spare gear copy unexpectedly unequipped it.");
+                if (gShop.Sell(wSh, Wild3ItemIds.Moonstone, 1) <= 0 || wSh.Party[0].EquippedGearId != -1)
+                    throw new InvalidOperationException("Selling last copy of equipped gear did not unequip it.");
+            }
+
+            // Phase 183: Retail Wild Arms 3 Level 100 cap (UseLvlApple, ApplyLevelUp, Battle EXP, 100 starting FP) contract.
+            {
+                var wMax = new Wild3World(64);
+                wMax.Party.Add(new Wild3PartyMember("Virginia", 99, 5000, 30, 120, 80, maxBullets: 6));
+                wMax.SetItemCount(Wild3ItemIds.LvlApple, 2);
+                if (!wMax.UseLvlApple(0) || wMax.Party[0].Level != 100 || wMax.GetItemCount(Wild3ItemIds.LvlApple) != 1)
+                    throw new InvalidOperationException("UseLvlApple failed from Lv99 -> Lv100.");
+                if (wMax.UseLvlApple(0) || wMax.Party[0].Level != 100 || wMax.GetItemCount(Wild3ItemIds.LvlApple) != 1)
+                    throw new InvalidOperationException("UseLvlApple did not enforce retail Lv100 cap without wasting item.");
+                var eMax = new Wild3Enemy("Boss", 1, 10, 0, 0, 50000);
+                var bMax = new Wild3Battle(0, wMax, [eMax], randomSeed: 47);
+                if (wMax.Party[0].Fp != 100)
+                    throw new InvalidOperationException($"Lv100 drifter did not start battle at 100 FP (got {wMax.Party[0].Fp}).");
+                bMax.PartyAttack(0, 0);
+                if (bMax.Outcome != Wild3BattleOutcome.Victory || wMax.Party[0].Level != 100 || wMax.Party[0].Experience != 0)
+                    throw new InvalidOperationException($"Lv100 battle victory exceeded cap: lv={wMax.Party[0].Level}, exp={wMax.Party[0].Experience}.");
+            }
+
+            // Phase 184: Wild3PartyMember.ExpToNextLevel progression & Lv100 zero-remaining contract.
+            {
+                var mExp = new Wild3PartyMember("Jet", 1, 200, 30, 26, 15, maxBullets: 5);
+                if (mExp.ExpToNextLevel != 100)
+                    throw new InvalidOperationException($"Expected 100 EXP to Lv2, got {mExp.ExpToNextLevel}.");
+                mExp.Experience = 40;
+                if (mExp.ExpToNextLevel != 60)
+                    throw new InvalidOperationException($"Expected 60 EXP remaining at 40/100, got {mExp.ExpToNextLevel}.");
+                mExp.Experience = 0;
+                mExp.ApplyLevelUp(); // Lv2
+                if (mExp.ExpToNextLevel != 200)
+                    throw new InvalidOperationException($"Expected 200 EXP to Lv3, got {mExp.ExpToNextLevel}.");
+                mExp.Level = Wild3PartyMember.MaxLevel;
+                if (mExp.ExpToNextLevel != 0)
+                    throw new InvalidOperationException($"Expected 0 EXP remaining at Lv100, got {mExp.ExpToNextLevel}.");
+            }
+
+            // Phase 185: Retail party Luck item-drop bonus (+20% on Best Luck -> 80% base becomes guaranteed 100% drop).
+            {
+                var wLk = new Wild3World(64);
+                wLk.Party.Add(new Wild3PartyMember("Virginia", 5, 300, 30, 30, 15, maxBullets: 6) { Luck = Wild3Luck.Best });
+                for (int trial = 0; trial < 10; trial++)
+                {
+                    wLk.Party[0].Bullets = 6;
+                    var eLk = new Wild3Enemy("Goblin", 1, 5, 0, 10, 10, dropItemId: Wild3ItemIds.HealBerry, dropRate: 80);
+                    var bLk = new Wild3Battle(0, wLk, [eLk], randomSeed: 100 + trial);
+                    bLk.PartyAttack(0, 0);
+                    if (bLk.Outcome != Wild3BattleOutcome.Victory || bLk.DroppedItems.Count != 1 || bLk.DroppedItems[0] != Wild3ItemIds.HealBerry)
+                        throw new InvalidOperationException($"Best Luck (+20%) did not guarantee 80% base drop on trial {trial}.");
+                }
+            }
+
+            // Phase 186: Retail 20/20 Millennium Puzzles EX File Key milestone & unified quest counter properties.
+            {
+                var wPz = new Wild3World(64);
+                for (int i = 0; i < 19; i++)
+                {
+                    if (!wPz.SolvePuzzle(i)) throw new InvalidOperationException($"SolvePuzzle({i}) failed.");
+                }
+                if (wPz.SolvedPuzzleCount != 19 || wPz.ExFileKeys != 0)
+                    throw new InvalidOperationException($"Unexpected state at 19/20 puzzles: count={wPz.SolvedPuzzleCount}, keys={wPz.ExFileKeys}.");
+                if (!wPz.SolvePuzzle(19) || wPz.SolvedPuzzleCount != 20 || wPz.ExFileKeys != 1)
+                    throw new InvalidOperationException($"20/20 Millennium Puzzles did not award +1 EX File Key: count={wPz.SolvedPuzzleCount}, keys={wPz.ExFileKeys}.");
+                if (wPz.SolvePuzzle(19) || wPz.ExFileKeys != 1)
+                    throw new InvalidOperationException("Duplicate SolvePuzzle(19) was not idempotent.");
+            }
+
+            // Phase 187: Wild3EventVm ResetExecutionState clears Accumulator + Wild3World DiscoveredLandmarkCount & OpenedDoorCount.
+            {
+                var vmIso = new Wild3EventVm();
+                var mIso = vmIso.Create(new RecordingHost(), 32, 32);
+                // Execute 0x05 (push const 77 -> accumulator) then 0x00 (end).
+                byte[] code = [0x05, 0x00, 0x4D, 0x00, 0x00, 0x00];
+                mIso.Start(new ScriptProgram("acc_test", "wild3.event", 0, code, [0], 0), 0);
+                mIso.Run();
+                vmIso.ResetExecutionState();
+                if (vmIso.Accumulator != 0)
+                    throw new InvalidOperationException($"Wild3EventVm.ResetExecutionState did not clear Accumulator (got {vmIso.Accumulator}).");
+
+                var wCnt = new Wild3World(64);
+                wCnt.DiscoverLocation(0);
+                wCnt.DiscoverLocation(3);
+                wCnt.SetItemCount(Wild3ItemIds.Duplicator, 2);
+                wCnt.UnlockDoorWithDuplicator(1);
+                wCnt.UnlockDoorWithDuplicator(4);
+                if (wCnt.DiscoveredLandmarkCount != 2 || wCnt.OpenedDoorCount != 2)
+                    throw new InvalidOperationException($"Counter mismatch: landmarks={wCnt.DiscoveredLandmarkCount}, doors={wCnt.OpenedDoorCount}.");
+            }
+
+            // Phase 188: Wild3World.ToggleBackRow & 25% physical damage mitigation contract.
+            {
+                var wRow = new Wild3World(64);
+                wRow.Party.Add(new Wild3PartyMember("Clive", 5, 500, 30, 30, 20, maxBullets: 2));
+                var bRow = new Wild3Battle(0, wRow, [new Wild3Enemy("Bandit", 1000, 40, 10, 10, 10)], randomSeed: 53);
+                int frontDmg = bRow.EnemyAttack(0, 0);
+                if (!wRow.ToggleBackRow(0) || !wRow.Party[0].BackRow)
+                    throw new InvalidOperationException("ToggleBackRow did not enable BackRow.");
+                int backDmg = bRow.EnemyAttack(0, 0);
+                if (backDmg >= frontDmg)
+                    throw new InvalidOperationException($"BackRow did not mitigate physical damage: front={frontDmg}, back={backDmg}.");
+                if (wRow.ToggleBackRow(0) || wRow.Party[0].BackRow)
+                    throw new InvalidOperationException("ToggleBackRow did not return to Front Row.");
+            }
+
+            // Phase 189: Wild3Enemy.FormatAffinitySummary across Weak, Resist, Null, Absorb & Normal.
+            {
+                var eNorm = new Wild3Enemy("Plain", 100, 10, 10, 5, 5);
+                if (eNorm.FormatAffinitySummary().Length != 0)
+                    throw new InvalidOperationException("All-Normal enemy should have empty FormatAffinitySummary.");
+                var eMix = new Wild3Enemy("Chimera", 500, 20, 10, 10, 10,
+                    affinities: new Wild3ElementAffinities(Wild3Affinity.Weak, Wild3Affinity.Absorb, Wild3Affinity.Normal, Wild3Affinity.Resist, Wild3Affinity.Normal, Wild3Affinity.Null));
+                string sum = eMix.FormatAffinitySummary();
+                if (sum != "W:Fire  R:Earth  N:Dark  A:Water")
+                    throw new InvalidOperationException($"FormatAffinitySummary mismatch: {sum}");
+            }
+
+            // Phase 191: Wild3Battle.SelectBestMediumSlot across 3 Medium slots (Weak preference & Slot 0 empty fallback).
+            {
+                var wMs = new Wild3World(64);
+                wMs.Party.Add(new Wild3PartyMember("Virginia", 5, 400, 30, 30, 20, maxBullets: 6));
+                wMs.EquipMediumSlot(0, 0, 0); // Schturdark (Water)
+                wMs.EquipMediumSlot(0, 1, 1); // Moor Gault (Fire)
+                var eIce = new Wild3Enemy("IceBeast", 1000, 10, 10, 10, 10, weakElement: Wild3Element.Fire) { Analyzed = true };
+                var bMs = new Wild3Battle(0, wMs, [eIce], randomSeed: 59);
+                if (bMs.SelectBestMediumSlot(0, 0) != 1)
+                    throw new InvalidOperationException($"SelectBestMediumSlot did not pick Fire Medium in Slot 1 for Fire-weak analyzed enemy (got {bMs.SelectBestMediumSlot(0, 0)}).");
+                wMs.EquipMediumSlot(0, 0, -1); // Unequip Slot 0 -> should still pick Slot 1 even on unanalyzed enemy.
+                eIce.Analyzed = false;
+                if (bMs.SelectBestMediumSlot(0, 0) != 1)
+                    throw new InvalidOperationException($"SelectBestMediumSlot did not fall back to Slot 1 when Slot 0 is empty (got {bMs.SelectBestMediumSlot(0, 0)}).");
+            }
+
+            // Phase 192: PartyArcana & PartyExtension 3-slot Medium weakness selection contract.
+            {
+                var wA3 = new Wild3World(64);
+                wA3.Party.Add(new Wild3PartyMember("Gallows", 5, 400, 30, 30, 20, maxBullets: 4));
+                wA3.EquipMediumSlot(0, 0, 0); // Schturdark (Water)
+                wA3.EquipMediumSlot(0, 2, 1); // Moor Gault (Fire) in Slot 2
+                var eF = new Wild3Enemy("Frost", 2000, 10, 10, 10, 10, weakElement: Wild3Element.Fire, resistElement: Wild3Element.Water) { Analyzed = true };
+                var bA3 = new Wild3Battle(0, wA3, [eF], randomSeed: 61);
+                wA3.Party[0].Fp = 100;
+                int dArc = bA3.PartyArcana(0, 0, 25); // default element -> picks Slot 2 (Fire -> Weak!)
+                if (dArc <= 0 || bA3.LastElementalAffinity != Wild3Affinity.Weak)
+                    throw new InvalidOperationException($"PartyArcana did not select Fire Medium in Slot 2: aff={bA3.LastElementalAffinity}.");
+                int dExt = bA3.PartyExtension(0, 25);
+                if (dExt <= 0 || bA3.LastElementalAffinity != Wild3Affinity.Weak)
+                    throw new InvalidOperationException($"PartyExtension did not select Fire Medium in Slot 2: aff={bA3.LastElementalAffinity}.");
+            }
+
+            // Phase 194: LearnBalancedPersonalSkill & GetPersonalSkillRank cover all 13 retail Personal Skills.
+            {
+                var wPs = new Wild3World(64);
+                wPs.Party.Add(new Wild3PartyMember("Virginia", 14, 500, 30, 30, 20, maxBullets: 6) { PsPoints = 13 });
+                var learnedSet = new System.Collections.Generic.HashSet<Wild3PersonalSkill>();
+                for (int i = 0; i < 13; i++)
+                {
+                    Wild3PersonalSkill? sk = wPs.LearnBalancedPersonalSkill(0);
+                    if (sk is null || !learnedSet.Add(sk.Value) || wPs.GetPersonalSkillRank(0, sk.Value) != 1)
+                        throw new InvalidOperationException($"LearnBalancedPersonalSkill failed at step {i}: {sk}.");
+                }
+                if (wPs.Party[0].PsPoints != 0 || wPs.LearnBalancedPersonalSkill(0) is not null)
+                    throw new InvalidOperationException("LearnBalancedPersonalSkill did not exhaust 13 PS Points cleanly.");
+            }
+
+            // Phase 195: Retail Misery halves FP gains consistently across Guard, Focus, Reload, and on-hit damage.
+            {
+                var wMis = new Wild3World(64);
+                wMis.Party.Add(new Wild3PartyMember("Virginia", 5, 500, 30, 30, 20, maxBullets: 6));
+                var bMis = new Wild3Battle(0, wMis, [new Wild3Enemy("Shade", 1000, 20, 10, 10, 10)], randomSeed: 67);
+                wMis.Party[0].Fp = 0;
+                wMis.Party[0].Status = Wild3Status.Misery;
+                bMis.PartyGuard(0); // +20 -> +10 under Misery
+                if (wMis.Party[0].Fp != 10)
+                    throw new InvalidOperationException($"Misery did not halve PartyGuard FP gain (got {wMis.Party[0].Fp}).");
+                bMis.PartyFocus(0); // +35 -> +17 under Misery -> 27
+                if (wMis.Party[0].Fp != 27)
+                    throw new InvalidOperationException($"Misery did not halve PartyFocus FP gain (got {wMis.Party[0].Fp}).");
+                bMis.EnemyAttack(0, 0); // +10 -> +5 under Misery -> 32
+                if (wMis.Party[0].Fp != 32)
+                    throw new InvalidOperationException($"Misery did not halve EnemyAttack on-hit FP gain (got {wMis.Party[0].Fp}).");
+            }
+
+            // Phase 196: EnemyAttackAll defensive parity (Medium DFP, BackRow, FullGuard, Glass, Fallen, TotalDamageTaken).
+            {
+                var wAoe = new Wild3World(64);
+                wAoe.Party.Add(new Wild3PartyMember("Virginia", 5, 500, 30, 25, 20, maxBullets: 6) { Status = Wild3Status.Glass });
+                wAoe.Party.Add(new Wild3PartyMember("Clive", 5, 500, 30, 25, 20, maxBullets: 2) { BackRow = true });
+                wAoe.EquipMediumSlot(1, 0, 4); // Justine (+10 DFP)
+                var bAoe = new Wild3Battle(0, wAoe, [new Wild3Enemy("Wyvern", 2000, 60, 20, 50, 50)], randomSeed: 71);
+                bAoe.PartyFullGuard(1);
+                int total = bAoe.EnemyAttackAll(0);
+                int dmgGlass = 500 - wAoe.Party[0].Hp;
+                int dmgTank = 500 - wAoe.Party[1].Hp;
+                if (total != dmgGlass + dmgTank || bAoe.TotalDamageTaken != total || dmgTank * 4 >= dmgGlass)
+                    throw new InvalidOperationException($"EnemyAttackAll parity mismatch: glass={dmgGlass}, tank={dmgTank}, total={total}, tracked={bAoe.TotalDamageTaken}.");
+            }
+
+            // Phase 197: PartyValiant, PartyDivide, PartyGravity, PartyTransferFp, and PartyCrossfire retail parity.
+            {
+                var wF = new Wild3World(32);
+                wF.Party.Add(new Wild3PartyMember("Virginia", 10, 500, 0, 30, 20, maxBullets: 6) { AttackerRank = 3 });
+                wF.Party.Add(new Wild3PartyMember("Jet", 10, 500, 0, 30, 20, maxBullets: 6) { AttackerRank = 3, Status = Wild3Status.Misery });
+                wF.EquipMediumSlot(0, 0, 0); // Fiery Rage
+                int medAtp = Wild3World.TotalMediumBonus(wF.Party[0]).Atp;
+                var e1 = new Wild3Enemy("Golem", 2000, 40, 100, 50, 50) { DefenseHalved = true };
+                var bF = new Wild3Battle(0, wF, [e1], randomSeed: 73);
+                wF.Party[0].Fp = 100; wF.Party[1].Fp = 100;
+                if (bF.PartyTransferFp(0, 1, 25))
+                    throw new InvalidOperationException("PartyTransferFp must reject recipient already at 100 FP.");
+                wF.Party[1].Fp = 20;
+                if (!bF.PartyTransferFp(0, 1, 20) || wF.Party[0].Fp != 80 || wF.Party[1].Fp != 30)
+                    throw new InvalidOperationException($"PartyTransferFp Misery parity mismatch: src={wF.Party[0].Fp}, dst={wF.Party[1].Fp}.");
+                wF.Party[0].Hp = 400; // 100 missing HP
+                int effAtk0 = (30 + medAtp) * 130 / 100;
+                int effAtk1 = 30 * 130 / 100;
+                int expectedValiant = effAtk0 * 2 * 100 / 150 + 100;
+                int valiantDmg = bF.PartyValiant(0, 0, 50);
+                if (medAtp <= 0 || valiantDmg != expectedValiant || bF.TotalDamageDealt != expectedValiant)
+                    throw new InvalidOperationException($"PartyValiant parity mismatch: dmg={valiantDmg}, expected={expectedValiant}, tracked={bF.TotalDamageDealt}.");
+                wF.Party[0].Fp = 100; wF.Party[1].Fp = 100;
+                int divideDmg = bF.PartyDivide(0, 25);
+                if (divideDmg != effAtk0 * 3)
+                    throw new InvalidOperationException($"PartyDivide parity mismatch: dmg={divideDmg}, expected={effAtk0 * 3}.");
+                int crossDmg = bF.PartyCrossfire(0, 1, 0);
+                int expectedCross = (effAtk0 + effAtk1) * 3 * 100 / 150;
+                if (crossDmg != expectedCross)
+                    throw new InvalidOperationException($"PartyCrossfire parity mismatch: dmg={crossDmg}, expected={expectedCross}.");
+            }
+            // Phase 198: Sandcraft weapon loadout cycling and active transport upgrade summary.
+            {
+                var wT = new Wild3World(32) { Gella = 2000 };
+                if (wT.UpgradeActiveTransport() != 0 || wT.ActiveTransportUpgradeSummary() != "Foot")
+                    throw new InvalidOperationException("Foot transport should not upgrade.");
+                wT.UnlockTransport(Wild3Transport.Sandcraft);
+                wT.SetTransport(Wild3Transport.Sandcraft);
+                if (wT.CycleSandcraftWeapon() != Wild3SandcraftWeapon.Torpedo || wT.CycleSandcraftWeapon() != Wild3SandcraftWeapon.Beam || wT.CycleSandcraftWeapon() != Wild3SandcraftWeapon.Cannon)
+                    throw new InvalidOperationException("CycleSandcraftWeapon did not cycle Cannon->Torpedo->Beam->Cannon.");
+                wT.CycleSandcraftWeapon(); // Torpedo
+                int c1 = wT.UpgradeActiveTransport(); // Cannon Lv1 (300G)
+                int c2 = wT.UpgradeActiveTransport(); // Hull Lv1 (300G)
+                if (c1 != 300 || c2 != 300 || wT.SandcraftCannonLevel != 1 || wT.SandcraftHullLevel != 1 || wT.ActiveTransportUpgradeSummary() != "Sandcraft:Torpedo C1/H1")
+                    throw new InvalidOperationException($"UpgradeActiveTransport Sandcraft mismatch: c1={c1}, c2={c2}, summary={wT.ActiveTransportUpgradeSummary()}.");
+            }
+            // Phase 199: Combat telemetry summary and GetCoveringAlly live protector check.
+            {
+                var wC = new Wild3World(32);
+                wC.Party.Add(new Wild3PartyMember("Virginia", 5, 200, 0, 30, 20));
+                wC.Party.Add(new Wild3PartyMember("Clive", 5, 250, 0, 35, 25));
+                var bC = new Wild3Battle(0, wC, [new Wild3Enemy("Bandit", 300, 40, 10, 20, 20)], randomSeed: 79);
+                if (bC.GetCoveringAlly(0) != -1 || !bC.PartyCover(1, 0) || bC.GetCoveringAlly(0) != 1)
+                    throw new InvalidOperationException("GetCoveringAlly did not report active protector.");
+                int dealt = bC.PartyAttack(0, 0);
+                int taken = bC.EnemyAttack(0, 0);
+                string summary = bC.FormatCombatSummary();
+                if (summary != $"Turns:{bC.Turn}  Dealt:{dealt}  Taken:{taken}")
+                    throw new InvalidOperationException($"FormatCombatSummary mismatch: {summary}");
+                wC.Party[1].Hp = 0;
+                if (bC.GetCoveringAlly(0) != -1)
+                    throw new InvalidOperationException("GetCoveringAlly must return -1 once protector falls.");
+            }
+            // Phase 201: Wild3EventVm ClearWait preserves Accumulator mid-script; ResetExecutionState clears it between scripts.
+            {
+                var evVm = new Wild3EventVm();
+                var evMachine = evVm.Create(new RecordingHost());
+                // Opcode 0x08 (Assign): value = 0x10 0x4D 0x00 (77), target = 0x11 (accumulator), then 0x00 (end).
+                evMachine.Start(new ScriptProgram(Wild3EventVm.Name, "acc_test", 0, new byte[] { 0x08, 0x10, 0x4D, 0x00, 0x11, 0x00 }, [0], 0));
+                evMachine.Run();
+                if (evVm.Accumulator != 77)
+                    throw new InvalidOperationException($"Wild3EventVm Accumulator expected 77, got {evVm.Accumulator}.");
+                evVm.ClearWait();
+                if (evVm.Accumulator != 77)
+                    throw new InvalidOperationException($"Wild3EventVm.ClearWait must preserve Accumulator mid-script, got {evVm.Accumulator}.");
+                evVm.ResetExecutionState();
+                if (evVm.Accumulator != 0)
+                    throw new InvalidOperationException($"Wild3EventVm.ResetExecutionState must clear Accumulator to 0, got {evVm.Accumulator}.");
+            }
+            // Phase 202: Out-of-battle status curing (CureBestStatusOutOfBattle & full-HP HealBestOutOfBattle).
+            {
+                var wS = new Wild3World(32);
+                wS.Party.Add(new Wild3PartyMember("Virginia", 5, 200, 0, 20, 15) { Status = Wild3Status.Poison | Wild3Status.Misery });
+                wS.SetItemCount(Wild3ItemIds.Antidote, 1);
+                wS.SetItemCount(Wild3ItemIds.BreathMint, 1);
+                var (id1, h1) = wS.HealBestOutOfBattle(0);
+                if (id1 != Wild3ItemIds.Antidote || h1 != 0 || wS.Party[0].Status != Wild3Status.Misery || wS.GetItemCount(Wild3ItemIds.Antidote) != 0)
+                    throw new InvalidOperationException($"HealBestOutOfBattle Poison cure mismatch: id={id1}, status={wS.Party[0].Status}.");
+                var (id2, h2) = wS.HealBestOutOfBattle(0);
+                if (id2 != Wild3ItemIds.BreathMint || h2 != 0 || wS.Party[0].Status != Wild3Status.None || wS.GetItemCount(Wild3ItemIds.BreathMint) != 0)
+                    throw new InvalidOperationException($"HealBestOutOfBattle Misery cure mismatch: id={id2}, status={wS.Party[0].Status}.");
+            }
+            // Phase 203: Wild3Shop.Sell overflow-safe MaxGella capping.
+            {
+                var wCap = new Wild3World(32) { Gella = Wild3EventVm.MaxGella - 10 };
+                wCap.SetItemCount(Wild3ItemIds.HealBerry, 5);
+                int earned = Wild3Shop.CreateDefaultTownShop().Sell(wCap, Wild3ItemIds.HealBerry, 5);
+                if (earned != 125 || wCap.Gella != Wild3EventVm.MaxGella || wCap.GetItemCount(Wild3ItemIds.HealBerry) != 0)
+                    throw new InvalidOperationException($"Wild3Shop.Sell MaxGella cap mismatch: earned={earned}, gella={wCap.Gella}.");
+            }
+            // Phase 204: ReadSaveSummary active leader/Bestiary/EX Keys and StartNewGamePlus Foot/FP reset.
+            {
+                var wNg = new Wild3World(32);
+                wNg.Party.Add(new Wild3PartyMember("Virginia", 12, 400, 0, 30, 20) { Fp = 99 });
+                wNg.Party.Add(new Wild3PartyMember("Clive", 15, 500, 0, 40, 25) { Fp = 88, FpAdvanceRank = 2 });
+                wNg.ActiveLeaderIndex = 1;
+                wNg.AwardExFileKey(3);
+                wNg.RecordDefeatedMonster(10);
+                wNg.RecordDefeatedMonster(20);
+                wNg.UnlockTransport(Wild3Transport.Lombardia);
+                wNg.SetTransport(Wild3Transport.Lombardia);
+                Wild3SaveSummary? sum = Wild3World.ReadSaveSummary(wNg.SaveToBytes());
+                if (sum is not { } s || s.LeaderName != "Clive" || s.LeaderLevel != 15 || s.ExFileKeys != 3 || s.DefeatedMonsters != 2)
+                    throw new InvalidOperationException($"ReadSaveSummary mismatch: {sum}");
+                wNg.StartNewGamePlus();
+                if (wNg.ActiveTransport != Wild3Transport.Foot || wNg.Party[0].Fp != 12 || wNg.Party[1].Fp != 25)
+                    throw new InvalidOperationException($"StartNewGamePlus Foot/FP reset mismatch: transport={wNg.ActiveTransport}, fp0={wNg.Party[0].Fp}, fp1={wNg.Party[1].Fp}.");
+            }
+            // Phase 205: Wild3World.FormatCareerSummary.
+            {
+                var wCar = new Wild3World(32) { TotalSteps = 123, TotalBattlesWon = 4, TotalEscapes = 1, TotalGellaEarned = 950 };
+                if (wCar.FormatCareerSummary() != "Steps:123  Wins:4  Escapes:1  Earned:950G")
+                    throw new InvalidOperationException($"FormatCareerSummary mismatch: {wCar.FormatCareerSummary()}");
+            }
+            // Phase 206: Dispel neutralizes boss Charged AoE telegraph.
+            {
+                var wD = new Wild3World(32);
+                wD.Party.Add(new Wild3PartyMember("Virginia", 20, 500, 0, 30, 20));
+                wD.Party.Add(new Wild3PartyMember("Jet", 20, 500, 0, 30, 20));
+                var boss = new Wild3Enemy("Boss", 1000, 50, 10, 100, 100) { Hp = 200, Charged = true };
+                var bD = new Wild3Battle(0, wD, [boss], randomSeed: 83, isBossBattle: true);
+                wD.Party[0].Fp = 30;
+                if (!bD.PartyDispelArcana(0, 0, 15) || boss.Charged)
+                    throw new InvalidOperationException("PartyDispelArcana did not clear boss.Charged.");
+                bD.EnemyTakeTurn(0, 0);
+                if (wD.Party[1].Hp != 500)
+                    throw new InvalidOperationException("Dispelled boss should not unleash AoE hitting non-targeted ally.");
+            }
+            // Phase 207: Wild3Battle.HasChargedEnemy and LivingEnemyCount state queries.
+            {
+                var wQ = new Wild3World(32);
+                wQ.Party.Add(new Wild3PartyMember("Virginia", 5, 200, 0, 30, 20));
+                var foeA = new Wild3Enemy("A", 100, 20, 5, 10, 10) { Charged = true };
+                var foeB = new Wild3Enemy("B", 100, 20, 5, 10, 10);
+                var bQ = new Wild3Battle(0, wQ, [foeA, foeB], randomSeed: 89);
+                if (!bQ.HasChargedEnemy || bQ.LivingEnemyCount != 2)
+                    throw new InvalidOperationException($"Initial battle state query mismatch: charged={bQ.HasChargedEnemy}, alive={bQ.LivingEnemyCount}.");
+                foeA.Hp = 0;
+                if (bQ.HasChargedEnemy || bQ.LivingEnemyCount != 1)
+                    throw new InvalidOperationException($"Post-KO battle state query mismatch: charged={bQ.HasChargedEnemy}, alive={bQ.LivingEnemyCount}.");
+            }
+            // Phase 208: CompletedPrologueCount and Chapter 1 StoryBeat lockstep.
+            {
+                var wP = new Wild3World(32);
+                for (int i = 0; i < 4; i++) wP.CompletePrologue(i);
+                if (wP.CompletedPrologueCount != 4 || wP.CurrentChapter != 1)
+                    throw new InvalidOperationException($"CompletePrologue lockstep mismatch: count={wP.CompletedPrologueCount}, ch={wP.CurrentChapter}, beat={wP.StoryBeat}.");
+            }
+            // Phase 209: Retail Migrant Level cap (MaxMigrantLevel = 20) and Migrant Seal guard.
+            {
+                var wM = new Wild3World(32) { MigrantLevel = 19 };
+                wM.SetItemCount(Wild3ItemIds.MigrantSeal, 2);
+                if (!wM.UseMigrantSealItem() || wM.MigrantLevel != Wild3World.MaxMigrantLevel || wM.GetItemCount(Wild3ItemIds.MigrantSeal) != 1)
+                    throw new InvalidOperationException($"First MigrantSeal to Lv20 failed: lv={wM.MigrantLevel}, qty={wM.GetItemCount(Wild3ItemIds.MigrantSeal)}.");
+                if (wM.UseMigrantSealItem() || wM.MigrantLevel != Wild3World.MaxMigrantLevel || wM.GetItemCount(Wild3ItemIds.MigrantSeal) != 1)
+                    throw new InvalidOperationException("UseMigrantSealItem must not waste a seal at Lv20.");
+                wM.AddMigrantSeal();
+                if (wM.MigrantLevel != Wild3World.MaxMigrantLevel)
+                    throw new InvalidOperationException($"AddMigrantSeal exceeded cap: lv={wM.MigrantLevel}.");
+            }
+            // Phase 211: Post-battle Gella/EXP Boost tags, battle-only status clearing, and MaxGella safety.
+            {
+                var wV = new Wild3World(32) { Gella = Wild3EventVm.MaxGella - 5 };
+                wV.Party.Add(new Wild3PartyMember("Virginia", 10, 300, 0, 80, 20) { GellaBoostRank = 2, ExpBoostRank = 1 });
+                wV.Party.Add(new Wild3PartyMember("Jet", 10, 300, 0, 60, 20) { Status = Wild3Status.Sleep | Wild3Status.Confusion | Wild3Status.Poison });
+                var bV = new Wild3Battle(0, wV, [new Wild3Enemy("Slime", 10, 5, 0, 100, 100)], randomSeed: 97);
+                bV.PartyAttack(0, 0);
+                if (bV.Outcome != Wild3BattleOutcome.Victory || wV.Gella != Wild3EventVm.MaxGella)
+                    throw new InvalidOperationException($"Victory outcome/MaxGella mismatch: outcome={bV.Outcome}, gella={wV.Gella}.");
+                if (wV.Party[1].Status != Wild3Status.Poison)
+                    throw new InvalidOperationException($"Post-battle status cleanup mismatch: expected Poison only, got {wV.Party[1].Status}.");
+                bool hasGellaTag = false, hasExpTag = false;
+                foreach (string t in bV.BonusTags) { if (t.Contains("Gella Boost (+30%)")) hasGellaTag = true; if (t.Contains("EXP Boost (+15%)")) hasExpTag = true; }
+                if (!hasGellaTag || !hasExpTag)
+                    throw new InvalidOperationException($"Missing Gella/EXP Boost BonusTags: {string.Join(", ", bV.BonusTags)}");
+            }
+            // Phase 212: Escape and PartyEscapeWithTeleportOrb clear battle-only statuses while preserving persistent ailments.
+            {
+                var wE = new Wild3World(32);
+                wE.Party.Add(new Wild3PartyMember("Virginia", 5, 200, 0, 20, 15) { Status = Wild3Status.Paralysis | Wild3Status.Sleep | Wild3Status.Disease });
+                var bE1 = new Wild3Battle(0, wE, [new Wild3Enemy("Gob", 50, 10, 5, 10, 10)], randomSeed: 101);
+                if (!bE1.Escape() || wE.Party[0].Status != Wild3Status.Disease)
+                    throw new InvalidOperationException($"Escape status cleanup mismatch: {wE.Party[0].Status}");
+                wE.Party[0].Status = Wild3Status.Confusion | Wild3Status.Poison;
+                wE.SetItemCount(Wild3ItemIds.TeleportOrb, 1);
+                var bE2 = new Wild3Battle(0, wE, [new Wild3Enemy("Gob", 50, 10, 5, 10, 10)], randomSeed: 102);
+                if (!bE2.PartyEscapeWithTeleportOrb() || wE.Party[0].Status != Wild3Status.Poison)
+                    throw new InvalidOperationException($"TeleportOrb Escape status cleanup mismatch: {wE.Party[0].Status}");
+            }
+            // Phase 213: RetryWithGimelCoin performs a clean Turn-0 battle reset (buffs, debuffs, telemetry, No Damage eligibility).
+            {
+                var wR = new Wild3World(32);
+                wR.SetItemCount(Wild3ItemIds.GimelCoin, 1);
+                wR.Party.Add(new Wild3PartyMember("Virginia", 10, 50, 0, 100, 10));
+                var eR = new Wild3Enemy("Boss", 50, 200, 10, 50, 50) { DefenseHalved = true, SpeedHalved = true, Charged = true };
+                var bR = new Wild3Battle(0, wR, [eR], randomSeed: 109, isBossBattle: true);
+                wR.Party[0].Fp = 50;
+                bR.PartyProtectArcana(0, 20);
+                bR.EnemyAttack(0, 0); // KOs Virginia -> Defeat
+                if (bR.Outcome != Wild3BattleOutcome.Defeat || !bR.RetryWithGimelCoin())
+                    throw new InvalidOperationException("Expected Defeat and successful Gimel Coin retry.");
+                if (bR.Turn != 0 || bR.TotalDamageTaken != 0 || bR.PartyProtected || eR.DefenseHalved || eR.SpeedHalved || eR.Charged)
+                    throw new InvalidOperationException("RetryWithGimelCoin did not fully reset per-battle state.");
+                bR.PartyAttack(0, 0); // Clean 1-shot Victory on retry
+                if (bR.Outcome != Wild3BattleOutcome.Victory || bR.BonusMultiplier < 1.5f)
+                    throw new InvalidOperationException($"Clean Gimel Coin retry should earn No Damage bonus: mult={bR.BonusMultiplier}.");
+            }
+            // Phase 214: Wild3Battle.PartyUseItem guards KO, Disease, and full-HP targets before consuming berries.
+            {
+                var wI = new Wild3World(32);
+                wI.Party.Add(new Wild3PartyMember("Virginia", 5, 300, 0, 20, 15) { Hp = 0, Status = Wild3Status.Fallen });
+                wI.Party.Add(new Wild3PartyMember("Jet", 5, 300, 0, 20, 15) { Hp = 100, Status = Wild3Status.Disease });
+                wI.Party.Add(new Wild3PartyMember("Clive", 5, 300, 0, 20, 15));
+                wI.SetItemCount(Wild3ItemIds.HealBerry, 3);
+                wI.SetItemCount(Wild3ItemIds.Nectar, 1);
+                var bI = new Wild3Battle(0, wI, [new Wild3Enemy("Gob", 100, 10, 5, 10, 10)], randomSeed: 113);
+                if (bI.PartyUseItem(Wild3ItemIds.HealBerry, 0) != 0 || wI.Party[0].Hp != 0 || wI.GetItemCount(Wild3ItemIds.HealBerry) != 3)
+                    throw new InvalidOperationException("HealBerry must not revive KO target or consume item.");
+                if (bI.PartyUseItem(Wild3ItemIds.HealBerry, 1) != 0 || wI.GetItemCount(Wild3ItemIds.HealBerry) != 3)
+                    throw new InvalidOperationException("HealBerry must not be consumed on Diseased target.");
+                if (bI.PartyUseItem(Wild3ItemIds.HealBerry, 2) != 0 || wI.GetItemCount(Wild3ItemIds.HealBerry) != 3)
+                    throw new InvalidOperationException("HealBerry must not be consumed on full-HP target.");
+                if (bI.PartyUseItem(Wild3ItemIds.Nectar, 1) != 200 || wI.Party[1].Status != Wild3Status.None || wI.GetItemCount(Wild3ItemIds.Nectar) != 0)
+                    throw new InvalidOperationException("Nectar should cure Disease and restore missing HP.");
+            }
+            // Phase 215: Mystic + ReviveFruit party-wide revive and full-HP Mystic/Ambrosia waste guards.
+            {
+                var wMy = new Wild3World(32);
+                wMy.Party.Add(new Wild3PartyMember("Virginia", 10, 200, 0, 20, 15));
+                wMy.Party.Add(new Wild3PartyMember("Jet", 10, 200, 0, 20, 15) { Hp = 0, Status = Wild3Status.Fallen });
+                wMy.Party.Add(new Wild3PartyMember("Clive", 10, 300, 0, 20, 15) { Hp = 0, Status = Wild3Status.Fallen });
+                wMy.SetItemCount(Wild3ItemIds.ReviveFruit, 1);
+                wMy.SetItemCount(Wild3ItemIds.HealBerry, 1);
+                wMy.SetItemCount(Wild3ItemIds.Ambrosia, 1);
+                var bMy = new Wild3Battle(0, wMy, [new Wild3Enemy("Gob", 100, 10, 5, 10, 10)], randomSeed: 127);
+                wMy.Party[0].Fp = 50;
+                if (bMy.PartyMystic(0, Wild3ItemIds.HealBerry, 25) != 0 || wMy.Party[0].Fp != 50 || wMy.GetItemCount(Wild3ItemIds.HealBerry) != 1)
+                    throw new InvalidOperationException("PartyMystic must not waste FP or berry when living allies are full HP.");
+                if (bMy.PartyUseItem(Wild3ItemIds.Ambrosia, 0) != 0 || wMy.GetItemCount(Wild3ItemIds.Ambrosia) != 1)
+                    throw new InvalidOperationException("Ambrosia must not be wasted when all living allies are full HP and healthy.");
+                int rev = bMy.PartyMystic(0, Wild3ItemIds.ReviveFruit, 25);
+                if (rev != 250 || wMy.Party[1].Hp != 100 || wMy.Party[2].Hp != 150 || wMy.GetItemCount(Wild3ItemIds.ReviveFruit) != 0)
+                    throw new InvalidOperationException($"Mystic+ReviveFruit failed: rev={rev}, hp1={wMy.Party[1].Hp}, hp2={wMy.Party[2].Hp}.");
+            }
+            // Phase 216: Mystic + Status Remedy party-wide cure (Antidote & Medicine).
+            {
+                var wRem = new Wild3World(32);
+                wRem.Party.Add(new Wild3PartyMember("Virginia", 10, 200, 0, 20, 15) { Status = Wild3Status.Poison });
+                wRem.Party.Add(new Wild3PartyMember("Jet", 10, 200, 0, 20, 15) { Status = Wild3Status.Poison | Wild3Status.Disease });
+                wRem.SetItemCount(Wild3ItemIds.Antidote, 1);
+                wRem.SetItemCount(Wild3ItemIds.Medicine, 1);
+                var bRem = new Wild3Battle(0, wRem, [new Wild3Enemy("Gob", 100, 10, 5, 10, 10)], randomSeed: 131);
+                wRem.Party[0].Fp = 60;
+                int c1 = bRem.PartyMystic(0, Wild3ItemIds.Antidote, 25);
+                if (c1 != 2 || wRem.Party[0].Status != Wild3Status.None || wRem.Party[1].Status != Wild3Status.Disease)
+                    throw new InvalidOperationException($"Mystic+Antidote mismatch: cured={c1}, s0={wRem.Party[0].Status}, s1={wRem.Party[1].Status}.");
+                int c2 = bRem.PartyMystic(0, Wild3ItemIds.Medicine, 25);
+                if (c2 != 1 || wRem.Party[1].Status != Wild3Status.None)
+                    throw new InvalidOperationException($"Mystic+Medicine mismatch: cured={c2}, s1={wRem.Party[1].Status}.");
+            }
+            // Phase 217: RestAtInn and UseCampTent restore MP, normalize Bad/Worst Luck while preserving Good/Best, and reject negative cost.
+            {
+                var wInn = new Wild3World(32) { Gella = 100 };
+                wInn.Party.Add(new Wild3PartyMember("Virginia", 5, 200, 40, 20, 15) { Hp = 50, Mp = 5, Luck = Wild3Luck.Worst });
+                wInn.Party.Add(new Wild3PartyMember("Jet", 5, 200, 40, 20, 15) { Luck = Wild3Luck.Best });
+                if (wInn.RestAtInn(-10))
+                    throw new InvalidOperationException("RestAtInn must reject negative cost.");
+                if (!wInn.RestAtInn(50) || wInn.Gella != 50 || wInn.Party[0].Mp != 40 || wInn.Party[0].Luck != Wild3Luck.Normal || wInn.Party[1].Luck != Wild3Luck.Best)
+                    throw new InvalidOperationException($"RestAtInn parity mismatch: mp={wInn.Party[0].Mp}, luck0={wInn.Party[0].Luck}, luck1={wInn.Party[1].Luck}.");
+            }
+            // Phase 218: UseSeedPowder growing-plot guard and ExchangeRelicCoin MaxGella guard.
+            {
+                var wG = new Wild3World(32) { Gella = Wild3EventVm.MaxGella };
+                wG.SetItemCount(Wild3ItemIds.SeedPowder, 2);
+                wG.SetItemCount(Wild3ItemIds.RelicCoin, 1);
+                wG.SetItemCount(Wild3ItemIds.HealBerry, 1);
+                if (wG.UseSeedPowder() || wG.GetItemCount(Wild3ItemIds.SeedPowder) != 2)
+                    throw new InvalidOperationException("UseSeedPowder must not be consumed when no plots are growing.");
+                if (wG.ExchangeRelicCoin() || wG.GetItemCount(Wild3ItemIds.RelicCoin) != 1)
+                    throw new InvalidOperationException("ExchangeRelicCoin must not be consumed at MaxGella.");
+                wG.PlantBerry(0, Wild3ItemIds.HealBerry);
+                if (!wG.UseSeedPowder() || wG.ReadyGardenPlots != 1 || wG.GetItemCount(Wild3ItemIds.SeedPowder) != 1)
+                    throw new InvalidOperationException("UseSeedPowder did not mature growing plot.");
+                if (wG.UseSeedPowder() || wG.GetItemCount(Wild3ItemIds.SeedPowder) != 1)
+                    throw new InvalidOperationException("UseSeedPowder must not be consumed when all plots are already mature.");
+            }
+            // Phase 219: Unified AddGella career tracking across ClaimBounty, OpenGrabBag, and ExchangeRelicCoin.
+            {
+                var wGe = new Wild3World(32);
+                wGe.RecordDefeatedMonster(12);
+                wGe.ClaimBounty(0, 12, 450);
+                wGe.SetItemCount(Wild3ItemIds.BigGrabBag, 1);
+                wGe.OpenGrabBag(big: true);
+                wGe.SetItemCount(Wild3ItemIds.RelicCoin, 1);
+                wGe.ExchangeRelicCoin();
+                if (wGe.Gella != 1950 || wGe.TotalGellaEarned != 1950)
+                    throw new InvalidOperationException($"AddGella career tracking mismatch: gella={wGe.Gella}, earned={wGe.TotalGellaEarned}.");
+            }
+            // Phase 221: Reflect Arcana LastReflectedDamage/TotalDamageDealt tracking and Support Arcana Force Mastery.
+            {
+                var wRef = new Wild3World(32);
+                wRef.Party.Add(new Wild3PartyMember("Virginia", 10, 300, 0, 30, 20));
+                var foe = new Wild3Enemy("Mage", 40, 20, 10, 50, 50, magic: 45);
+                var bRef = new Wild3Battle(0, wRef, [foe], randomSeed: 137);
+                wRef.Party[0].Fp = 50;
+                if (!bRef.PartyReflectArcana(0, 0, 25))
+                    throw new InvalidOperationException("PartyReflectArcana failed.");
+                int dmgToParty = bRef.EnemyMagicAttack(0, 0);
+                if (dmgToParty != 0 || bRef.LastReflectedDamage != 45 || bRef.TotalDamageDealt != 45 || bRef.Outcome != Wild3BattleOutcome.Victory || bRef.BonusMultiplier < 2.0f)
+                    throw new InvalidOperationException($"Reflect parity mismatch: dmg={dmgToParty}, ref={bRef.LastReflectedDamage}, dealt={bRef.TotalDamageDealt}, mult={bRef.BonusMultiplier}.");
+            }
+            // Phase 222: Single authoritative ResolveStatusCureMask (Pinwheel=Confusion, PeppyAcorn=Sleep) and healthy-target guards.
+            {
+                if (Wild3World.ResolveStatusCureMask(Wild3ItemIds.Pinwheel) != Wild3Status.Confusion || Wild3World.ResolveStatusCureMask(Wild3ItemIds.PeppyAcorn) != Wild3Status.Sleep)
+                    throw new InvalidOperationException("ResolveStatusCureMask Pinwheel/PeppyAcorn retail mapping mismatch.");
+                var wCu = new Wild3World(32);
+                wCu.Party.Add(new Wild3PartyMember("Virginia", 10, 200, 0, 20, 15));
+                wCu.SetItemCount(Wild3ItemIds.Antidote, 1);
+                var bCu = new Wild3Battle(0, wCu, [new Wild3Enemy("Gob", 100, 10, 5, 10, 10)], randomSeed: 139);
+                wCu.Party[0].Fp = 40;
+                if (bCu.PartyCureStatusItem(Wild3ItemIds.Antidote, 0) || wCu.GetItemCount(Wild3ItemIds.Antidote) != 1)
+                    throw new InvalidOperationException("PartyCureStatusItem must not waste Antidote on healthy target.");
+                if (bCu.PartyRemedyArcana(0, 0, 20) || wCu.Party[0].Fp != 40)
+                    throw new InvalidOperationException("PartyRemedyArcana must not waste FP on healthy target.");
+            }
+            // Phase 223: Idempotent / no-waste FP guards across Heal, Support, Debuff Arcana & Force buffs.
+            {
+                var wId = new Wild3World(16);
+                wId.Party.Add(new Wild3PartyMember("Virginia", 12, 300, 50, 35, 25));
+                var bId = new Wild3Battle(0, wId, [new Wild3Enemy("Golem", 500, 20, 15, 10, 10)], randomSeed: 140);
+                wId.Party[0].Fp = 100;
+                if (bId.PartyHealArcana(0, 0, 15) != 0 || wId.Party[0].Fp != 100)
+                    throw new InvalidOperationException("PartyHealArcana must not waste FP on full-HP ally.");
+                if (!bId.PartyProtectArcana(0, 20) || bId.PartyProtectArcana(0, 20) || wId.Party[0].Fp != 80)
+                    throw new InvalidOperationException("PartyProtectArcana must reject redundant cast without spending FP.");
+                if (!bId.PartyShieldArcana(0, 20) || bId.PartyShieldArcana(0, 20) || wId.Party[0].Fp != 60)
+                    throw new InvalidOperationException("PartyShieldArcana must reject redundant cast without spending FP.");
+                if (!bId.PartyFragileArcana(0, 0, 20) || bId.PartyFragileArcana(0, 0, 20) || wId.Party[0].Fp != 40)
+                    throw new InvalidOperationException("PartyFragileArcana must reject redundant cast without spending FP.");
+                if (!bId.PartyFeebleMindArcana(0, 0, 20) || bId.PartyFeebleMindArcana(0, 0, 20) || wId.Party[0].Fp != 20)
+                    throw new InvalidOperationException("PartyFeebleMindArcana must reject redundant cast without spending FP.");
+                if (!bId.PartySlowArcana(0, 0, 20) || bId.PartySlowArcana(0, 0, 20) || wId.Party[0].Fp != 0)
+                    throw new InvalidOperationException("PartySlowArcana must reject redundant cast without spending FP.");
+                wId.Party[0].Fp = 100;
+                if (bId.PartyDecelerateArcana(0, 30) || wId.Party[0].Fp != 100)
+                    throw new InvalidOperationException("PartyDecelerateArcana must not spend FP when all living enemies are already slowed.");
+                if (!bId.PartyQuickArcana(0, 0, 20) || bId.PartyQuickArcana(0, 0, 20) || wId.Party[0].Fp != 80)
+                    throw new InvalidOperationException("PartyQuickArcana must reject redundant cast without spending FP.");
+                if (!bId.PartyReflectArcana(0, 0, 25) || bId.PartyReflectArcana(0, 0, 25) || wId.Party[0].Fp != 55)
+                    throw new InvalidOperationException("PartyReflectArcana must reject redundant cast without spending FP.");
+                if (!bId.PartyInspireArcana(0, 0, 20) || bId.PartyInspireArcana(0, 0, 20) || wId.Party[0].Fp != 35)
+                    throw new InvalidOperationException("PartyInspireArcana must reject redundant cast without spending FP.");
+                if (!bId.PartyAccelerator(0, 25) || bId.PartyAccelerator(0, 25) || wId.Party[0].Fp != 10)
+                    throw new InvalidOperationException("PartyAccelerator must reject redundant cast without spending FP.");
+                wId.Party[0].Fp = 100;
+                if (!bId.PartyHyper(0, 50) || bId.PartyHyper(0, 50) || wId.Party[0].Fp != 50)
+                    throw new InvalidOperationException("PartyHyper must reject redundant cast without spending FP.");
+            }
+            // Phase 224: Hyper/Inspire ARM shot & Crossfire parity + FormatMemberBuffTags().
+            {
+                var wHy = new Wild3World(16);
+                wHy.Party.Add(new Wild3PartyMember("Virginia", 15, 300, 50, 40, 20, maxBullets: 6));
+                wHy.Party.Add(new Wild3PartyMember("Jet", 15, 300, 50, 40, 20, maxBullets: 6));
+                var bHy = new Wild3Battle(0, wHy, [new Wild3Enemy("GolemA", 5000, 20, 20, 10, 10), new Wild3Enemy("GolemB", 5000, 20, 20, 10, 10)], randomSeed: 141);
+                wHy.Party[0].Fp = 100;
+                int basePierce = bHy.PartyPierceShot(0, 0, 15);
+                wHy.Party[0].Fp = 100;
+                bHy.PartyHyper(0, 50);
+                if (!bHy.FormatMemberBuffTags(0).Contains("[HYPER]"))
+                    throw new InvalidOperationException("FormatMemberBuffTags missing [HYPER].");
+                int hyperPierce = bHy.PartyPierceShot(0, 0, 15);
+                if (hyperPierce != basePierce * 2)
+                    throw new InvalidOperationException($"PartyPierceShot Hyper mismatch: base={basePierce}, hyper={hyperPierce}.");
+                if (bHy.FormatMemberBuffTags(0).Contains("[HYPER]"))
+                    throw new InvalidOperationException("PartyPierceShot did not consume Hyper.");
+                wHy.Party[0].Bullets = 6; wHy.Party[0].Fp = 100;
+                int baseScatter = bHy.PartyScatterShot(0, 20);
+                wHy.Party[0].Fp = 100;
+                bHy.PartyHyper(0, 50);
+                int hyperScatter = bHy.PartyScatterShot(0, 20);
+                if (hyperScatter != baseScatter * 2)
+                    throw new InvalidOperationException($"PartyScatterShot Hyper mismatch: base={baseScatter}, hyper={hyperScatter}.");
+                wHy.Party[0].Bullets = 6; wHy.Party[0].Fp = 100;
+                int baseRep = bHy.PartyReplay(0, 0, 50);
+                wHy.Party[0].Fp = 100;
+                bHy.PartyHyper(0, 50);
+                int hyperRep = bHy.PartyReplay(0, 0, 50);
+                if (hyperRep != baseRep * 2)
+                    throw new InvalidOperationException($"PartyReplay Hyper mismatch: base={baseRep}, hyper={hyperRep}.");
+                wHy.Party[0].Bullets = 6; wHy.Party[1].Bullets = 6; wHy.Party[0].Fp = 100; wHy.Party[1].Fp = 100;
+                int baseCf = bHy.PartyCrossfire(0, 1, 0);
+                wHy.Party[0].Fp = 100; wHy.Party[1].Fp = 100;
+                bHy.PartyHyper(0, 50); bHy.PartyHyper(1, 50);
+                int hyperCf = bHy.PartyCrossfire(0, 1, 0);
+                if (hyperCf < baseCf * 2 - 2)
+                    throw new InvalidOperationException($"PartyCrossfire Hyper mismatch: base={baseCf}, hyper={hyperCf}.");
+                wHy.Party[0].Fp = 100;
+                bHy.PartyReflectArcana(0, 0, 25);
+                bHy.PartyQuickArcana(0, 0, 20);
+                bHy.PartyInspireArcana(0, 0, 20);
+                bHy.PartyAccelerator(0, 25);
+                bHy.PartyCover(1, 0);
+                string tags = bHy.FormatMemberBuffTags(0);
+                if (!tags.Contains("[INSPIRE]") || !tags.Contains("[REFLECT]") || !tags.Contains("[HASTE]") || !tags.Contains("[ACCEL]") || !tags.Contains("[COVER]"))
+                    throw new InvalidOperationException($"FormatMemberBuffTags missing expected badges: {tags}");
+            }
+            // Phase 225: EvaluateOutcome Defeat preservation on EnemySelfDestruct, zero rewards for EnemyFlee, single-turn EnemyMagicAll.
+            {
+                var wFl = new Wild3World(16);
+                wFl.Party.Add(new Wild3PartyMember("Virginia", 10, 300, 50, 30, 20));
+                wFl.Party.Add(new Wild3PartyMember("Jet", 10, 300, 50, 30, 20));
+                var bFl = new Wild3Battle(0, wFl, [new Wild3Enemy("Runner", 100, 10, 5, 500, 500, dropItemId: Wild3ItemIds.HealBerry, dropRate: 100, monsterId: 77)], randomSeed: 142);
+                int tBefore = bFl.Turn;
+                bFl.EnemyMagicAll(0);
+                if (bFl.Turn != tBefore + 1)
+                    throw new InvalidOperationException($"EnemyMagicAll must increment Turn by 1, got {bFl.Turn - tBefore}.");
+                if (!bFl.EnemyFlee(0) || bFl.Outcome != Wild3BattleOutcome.Victory)
+                    throw new InvalidOperationException("EnemyFlee did not end battle cleanly.");
+                if (bFl.LastGainedGella != 0 || bFl.LastGainedExp != 0 || bFl.DroppedItems.Count != 0 || wFl.HasDefeatedMonster(77))
+                    throw new InvalidOperationException($"Fled enemy must not award Gella/EXP/Drops/Bestiary: gella={bFl.LastGainedGella}, exp={bFl.LastGainedExp}.");
+
+                var wSd = new Wild3World(16);
+                wSd.Party.Add(new Wild3PartyMember("Virginia", 1, 10, 10, 10, 1));
+                var bomb = new Wild3Enemy("Bomb", 200, 500, 10, 999, 999);
+                bomb.Charged = true;
+                var bSd = new Wild3Battle(0, wSd, [bomb], randomSeed: 143);
+                bSd.EnemySelfDestruct(0);
+                if (bSd.Outcome != Wild3BattleOutcome.Defeat || bomb.Charged)
+                    throw new InvalidOperationException($"EnemySelfDestruct party wipe must remain Defeat and clear Charged: outcome={bSd.Outcome}, charged={bomb.Charged}.");
+            }
+            // Phase 226: Wild3World.CureMemberStatus ResolveStatusCureMask parity, ReviveMember item guard, HealBestOutOfBattle Disease fallback.
+            {
+                var wCm = new Wild3World(16);
+                wCm.Party.Add(new Wild3PartyMember("Virginia", 10, 300, 50, 30, 20));
+                wCm.SetItemCount(Wild3ItemIds.HealBerry, 2);
+                wCm.SetItemCount(Wild3ItemIds.Antidote, 2);
+                wCm.SetItemCount(Wild3ItemIds.Magicleanser, 1);
+                wCm.Party[0].Status = Wild3Status.Disease;
+                if (wCm.CureMemberStatus(0, Wild3ItemIds.Antidote) || wCm.GetItemCount(Wild3ItemIds.Antidote) != 2)
+                    throw new InvalidOperationException("CureMemberStatus must not cure Disease with Antidote.");
+                if (wCm.CureMemberStatus(0, Wild3ItemIds.HealBerry) || wCm.GetItemCount(Wild3ItemIds.HealBerry) != 2)
+                    throw new InvalidOperationException("CureMemberStatus must reject non-remedy HealBerry.");
+                var (itemUsed, hpRestored) = wCm.HealBestOutOfBattle(0);
+                if (itemUsed != Wild3ItemIds.Magicleanser || hpRestored != 0 || wCm.Party[0].Status != Wild3Status.None)
+                    throw new InvalidOperationException($"HealBestOutOfBattle must cure full-HP Disease via Magicleanser: item={itemUsed}, status={wCm.Party[0].Status}.");
+                wCm.Party[0].Hp = 0;
+                wCm.Party[0].Status = Wild3Status.Fallen | Wild3Status.Poison;
+                if (wCm.CureMemberStatus(0, Wild3ItemIds.Antidote) || wCm.GetItemCount(Wild3ItemIds.Antidote) != 2)
+                    throw new InvalidOperationException("CureMemberStatus must not run on KO target.");
+                if (wCm.ReviveMember(0, Wild3ItemIds.HealBerry) || wCm.GetItemCount(Wild3ItemIds.HealBerry) != 2)
+                    throw new InvalidOperationException("ReviveMember must reject non-ReviveFruit item.");
+            }
+            // Phase 228: Guardian Summon FeebleMind + SorceryRank scaling & Wild3Shop.Sell TotalGellaEarned parity.
+            {
+                var wSu = new Wild3World(16);
+                wSu.Party.Add(new Wild3PartyMember("Virginia", 20, 400, 50, 40, 20));
+                wSu.Party[0].EquippedMediumId = 0; // Fire medium
+                var eSu1 = new Wild3Enemy("BossA", 5000, 20, 20, 10, 10, magicDefense: 100);
+                var bSu1 = new Wild3Battle(0, wSu, [eSu1], randomSeed: 144);
+                wSu.Party[0].Fp = 100;
+                int baseSum = bSu1.PartySummonGuardian(0, 0);
+
+                var wSu2 = new Wild3World(16);
+                wSu2.Party.Add(new Wild3PartyMember("Virginia", 20, 400, 50, 40, 20) { SorceryRank = 2 });
+                wSu2.Party[0].EquippedMediumId = 0;
+                var eSu2 = new Wild3Enemy("BossB", 5000, 20, 20, 10, 10, magicDefense: 100) { MagicDefenseHalved = true };
+                var bSu2 = new Wild3Battle(0, wSu2, [eSu2], randomSeed: 144);
+                wSu2.Party[0].Fp = 100;
+                int boostedSum = bSu2.PartySummonGuardian(0, 0);
+                if (boostedSum <= baseSum)
+                    throw new InvalidOperationException($"PartySummonGuardian did not scale with FeebleMind/SorceryRank: base={baseSum}, boosted={boostedSum}.");
+
+                var shopSell = Wild3Shop.CreateDefaultTownShop();
+                wSu.SetItemCount(Wild3ItemIds.HealBerry, 2);
+                long earnedBefore = wSu.TotalGellaEarned;
+                int sold = shopSell.Sell(wSu, Wild3ItemIds.HealBerry, 2);
+                if (sold != 50 || wSu.TotalGellaEarned != earnedBefore + 50)
+                    throw new InvalidOperationException($"Wild3Shop.Sell did not record TotalGellaEarned: sold={sold}, totalEarned={wSu.TotalGellaEarned}.");
+            }
+            // Phase 229: Wild3EventVm.Gella TotalGellaEarned tracking & StartNewGamePlus MP/Luck/ActiveLeaderIndex parity.
+            {
+                var wNg = new Wild3World(16);
+                wNg.Party.Add(new Wild3PartyMember("Virginia", 20, 400, 60, 40, 20) { Mp = 5, Luck = Wild3Luck.Worst });
+                wNg.Party.Add(new Wild3PartyMember("Jet", 20, 400, 60, 40, 20) { Luck = Wild3Luck.Best });
+                wNg.ActiveLeaderIndex = 1;
+                var vmG = new Wild3EventVm(wNg);
+                vmG.Gella = 750;
+                if (wNg.Gella != 750 || wNg.TotalGellaEarned != 750)
+                    throw new InvalidOperationException($"Wild3EventVm.Gella increase must update TotalGellaEarned: gella={wNg.Gella}, total={wNg.TotalGellaEarned}.");
+                vmG.Gella = 250; // spend should not decrease career TotalGellaEarned
+                if (wNg.Gella != 250 || wNg.TotalGellaEarned != 750)
+                    throw new InvalidOperationException("Wild3EventVm.Gella spend must not reduce TotalGellaEarned.");
+                wNg.StartNewGamePlus();
+                if (wNg.ActiveLeaderIndex != 0 || wNg.Party[0].Mp != wNg.Party[0].MaxMp || wNg.Party[0].Luck != Wild3Luck.Normal || wNg.Party[1].Luck != Wild3Luck.Best)
+                    throw new InvalidOperationException("StartNewGamePlus did not restore ActiveLeaderIndex, MP, and Luck parity.");
+            }
+            // Phase 231: PartyLockOn full retail scaling (Medium ATP/Fragile/AttackerRank/Inspire/Hyper/TotalDamageDealt) & ReviveFruit full status cleanup.
+            {
+                var wLo = new Wild3World(16);
+                wLo.Party.Add(new Wild3PartyMember("Virginia", 15, 300, 50, 40, 20, maxBullets: 6));
+                wLo.Party.Add(new Wild3PartyMember("Jet", 15, 300, 50, 40, 20, maxBullets: 6));
+                var eLo = new Wild3Enemy("Golem", 5000, 20, 60, 10, 10);
+                var bLo = new Wild3Battle(0, wLo, [eLo], randomSeed: 145);
+                wLo.Party[0].Fp = 100;
+                int baseLo = bLo.PartyLockOn(0, 0, 25);
+                if (bLo.TotalDamageDealt != baseLo)
+                    throw new InvalidOperationException($"PartyLockOn did not record TotalDamageDealt: expected={baseLo}, actual={bLo.TotalDamageDealt}.");
+                eLo.DefenseHalved = true;
+                wLo.Party[0].AttackerRank = 2;
+                wLo.Party[0].Fp = 100;
+                bLo.PartyHyper(0, 50);
+                int boostedLo = bLo.PartyLockOn(0, 0, 25);
+                if (boostedLo <= baseLo * 2)
+                    throw new InvalidOperationException($"PartyLockOn did not scale with Fragile/AttackerRank/Hyper: base={baseLo}, boosted={boostedLo}.");
+
+                wLo.Party[1].Hp = 0;
+                wLo.Party[1].Status = Wild3Status.Fallen | Wild3Status.Poison | Wild3Status.Disease;
+                wLo.SetItemCount(Wild3ItemIds.ReviveFruit, 2);
+                if (bLo.PartyUseItem(Wild3ItemIds.ReviveFruit, 1) <= 0 || wLo.Party[1].Status != Wild3Status.None)
+                    throw new InvalidOperationException("PartyUseItem(ReviveFruit) did not clear all statuses on revival.");
+                wLo.Party[1].Hp = 0;
+                wLo.Party[1].Status = Wild3Status.Fallen | Wild3Status.Glass;
+                wLo.Party[0].Fp = 50;
+                if (bLo.PartyMystic(0, Wild3ItemIds.ReviveFruit, 25) <= 0 || wLo.Party[1].Status != Wild3Status.None)
+                    throw new InvalidOperationException("PartyMystic(ReviveFruit) did not clear all statuses on revival.");
+            }
+            // Phase 232: FormatEnemyStateTags, Sandcraft Cannon scaling on Gatling/LockOn/Replay, single-turn Countering.
+            {
+                var wEn = new Wild3World(16);
+                wEn.Party.Add(new Wild3PartyMember("Virginia", 15, 500, 50, 30, 20, maxBullets: 6));
+                wEn.UnlockTransport(Wild3Transport.Sandcraft); wEn.SetTransport(Wild3Transport.Sandcraft);
+                wEn.Gella = 10000;
+                var eEn = new Wild3Enemy("SandWorm", 5000, 20, 40, 10, 10) { Countering = true, DefenseHalved = true, MagicDefenseHalved = true, SpeedHalved = true, Charged = true };
+                var bEn = new Wild3Battle(0, wEn, [eEn], randomSeed: 146);
+                string eTags = bEn.FormatEnemyStateTags(0);
+                if (!eTags.Contains("[CHARGED!]") || !eTags.Contains("[COUNTER]") || !eTags.Contains("[FRAGILE]") || !eTags.Contains("[FEEBLE]") || !eTags.Contains("[SLOW]"))
+                    throw new InvalidOperationException($"FormatEnemyStateTags missing expected badges: {eTags}");
+                int tPre = bEn.Turn;
+                bEn.PartyAttack(0, 0);
+                if (bEn.Turn != tPre + 1)
+                    throw new InvalidOperationException($"PartyAttack against Countering enemy must increment Turn by 1, got {bEn.Turn - tPre}.");
+                wEn.Party[0].Fp = 100;
+                int baseLock = bEn.PartyLockOn(0, 0, 25);
+                wEn.UpgradeSandcraft(cannon: true);
+                wEn.UpgradeSandcraft(cannon: true);
+                wEn.Party[0].Fp = 100;
+                int cannonLock = bEn.PartyLockOn(0, 0, 25);
+                if (cannonLock <= baseLock)
+                    throw new InvalidOperationException($"Sandcraft Cannon did not scale PartyLockOn: base={baseLock}, cannon={cannonLock}.");
+            }
+            // Phase 233: Single-turn PartyDoubleCommand, [GUARD]/[F-GUARD] FormatMemberBuffTags, RetryWithGimelCoin MP & telemetry reset.
+            {
+                var wDc = new Wild3World(16);
+                wDc.Party.Add(new Wild3PartyMember("Virginia", 15, 300, 60, 30, 20, maxBullets: 6) { Mp = 10 });
+                wDc.SetItemCount(Wild3ItemIds.GimelCoin, 1);
+                var bDc = new Wild3Battle(0, wDc, [new Wild3Enemy("Golem", 5000, 999, 20, 10, 10)], randomSeed: 147);
+                wDc.Party[0].Fp = 100;
+                int tDc = bDc.Turn;
+                if (bDc.PartyDoubleCommand(0, 0, 75) <= 0 || bDc.Turn != tDc + 1)
+                    throw new InvalidOperationException($"PartyDoubleCommand must advance Turn by 1, got {bDc.Turn - tDc}.");
+                bDc.PartyGuard(0);
+                if (!bDc.FormatMemberBuffTags(0).Contains("[GUARD]"))
+                    throw new InvalidOperationException("FormatMemberBuffTags missing [GUARD].");
+                bDc.PartyFullGuard(0);
+                if (!bDc.FormatMemberBuffTags(0).Contains("[F-GUARD]"))
+                    throw new InvalidOperationException("FormatMemberBuffTags missing [F-GUARD].");
+                // Wipe party and verify Gimel Coin Retry restores MP and clears transient flags.
+                bDc.EnemyAttack(0, 0);
+                bDc.EnemyAttack(0, 0);
+                if (bDc.Outcome == Wild3BattleOutcome.Defeat)
+                {
+                    if (!bDc.RetryWithGimelCoin() || wDc.Party[0].Mp != wDc.Party[0].MaxMp || bDc.LastAttackCritical || bDc.LastReflectedDamage != 0)
+                        throw new InvalidOperationException("RetryWithGimelCoin did not restore MP and clear transient battle flags.");
+                }
+            }
+            // Phase 236: Wild3World.LoadFromBytes boundary clamping (ActiveLeaderIndex <= Party.Count - 1, MigrantLevel, career non-negative).
+            {
+                var wSv = new Wild3World(16);
+                wSv.Party.Add(new Wild3PartyMember("Virginia", 10, 200, 30, 25, 15));
+                wSv.ActiveLeaderIndex = 3; // out of range for 1-member party
+                byte[] svBytes = wSv.SaveToBytes();
+                var wLd = new Wild3World(16);
+                wLd.LoadFromBytes(svBytes);
+                if (wLd.ActiveLeaderIndex != 0 || wLd.MigrantLevel < 1 || wLd.MigrantLevel > Wild3World.MaxMigrantLevel)
+                    throw new InvalidOperationException($"LoadFromBytes did not clamp ActiveLeaderIndex/MigrantLevel: leader={wLd.ActiveLeaderIndex}, migrant={wLd.MigrantLevel}.");
+            }
+            // Phase 237: Charged 1.5x EnemyAttackAll/EnemyMagicAll burst & Counter Inspire scaling.
+            {
+                var wCh = new Wild3World(16);
+                wCh.Party.Add(new Wild3PartyMember("Virginia", 20, 1000, 50, 40, 20, maxBullets: 6) { CounterRank = 1 });
+                wCh.Party.Add(new Wild3PartyMember("Jet", 20, 1000, 50, 40, 20, maxBullets: 6));
+                var eCh = new Wild3Enemy("Boss", 5000, 60, 20, 10, 10, magic: 60);
+                var bCh = new Wild3Battle(0, wCh, [eCh], isBossBattle: true, randomSeed: 148);
+                int baseAoe = bCh.EnemyAttackAll(0);
+                eCh.Charged = true;
+                int chargedAoe = bCh.EnemyAttackAll(0);
+                if (chargedAoe <= baseAoe || eCh.Charged)
+                    throw new InvalidOperationException($"Charged EnemyAttackAll must deal 1.5x and clear Charged: base={baseAoe}, charged={chargedAoe}.");
+                int baseMagAoe = bCh.EnemyMagicAll(0);
+                eCh.Charged = true;
+                int chargedMagAoe = bCh.EnemyMagicAll(0);
+                if (chargedMagAoe <= baseMagAoe || eCh.Charged)
+                    throw new InvalidOperationException($"Charged EnemyMagicAll must deal 1.5x across party and clear Charged: base={baseMagAoe}, charged={chargedMagAoe}.");
+                bCh.EnemyAttack(0, 0);
+                int baseCtr = bCh.LastCounterDamage;
+                wCh.Party[0].Fp = 100;
+                bCh.PartyInspireArcana(0, 0, 20);
+                bCh.EnemyAttack(0, 0);
+                int inspCtr = bCh.LastCounterDamage;
+                if (inspCtr <= baseCtr)
+                    throw new InvalidOperationException($"Counter-attack did not scale with Inspire: base={baseCtr}, inspired={inspCtr}.");
+            }
+            // Phase 238: SheriffStar full status immunity, EquipGear non-gear guard, Wild3Shop.Sell partial-stack excess gear unequip.
+            {
+                var wGe = new Wild3World(16);
+                wGe.Party.Add(new Wild3PartyMember("Virginia", 15, 300, 50, 30, 20));
+                wGe.Party.Add(new Wild3PartyMember("Jet", 15, 300, 50, 30, 20));
+                if (wGe.EquipGear(0, Wild3ItemIds.HealBerry))
+                    throw new InvalidOperationException("EquipGear must reject non-Gear HealBerry.");
+                if (!wGe.EquipGear(0, Wild3ItemIds.SheriffStar))
+                    throw new InvalidOperationException("EquipGear failed for SheriffStar.");
+                var bGe = new Wild3Battle(0, wGe, [new Wild3Enemy("Hexer", 200, 10, 10, 10, 10)], randomSeed: 149);
+                if (bGe.EnemyInflictStatus(0, 0, Wild3Status.Disease) || bGe.EnemyInflictStatus(0, 0, Wild3Status.Sleep) || bGe.EnemyInflictStatus(0, 0, Wild3Status.Glass))
+                    throw new InvalidOperationException("SheriffStar must block Disease, Sleep, and Glass.");
+                wGe.SetItemCount(Wild3ItemIds.Moonstone, 2);
+                wGe.EquipGear(0, Wild3ItemIds.Moonstone);
+                wGe.EquipGear(1, Wild3ItemIds.Moonstone);
+                Wild3Shop.CreateGearShop().Sell(wGe, Wild3ItemIds.Moonstone, 1);
+                if (wGe.Party[0].EquippedGearId != Wild3ItemIds.Moonstone || wGe.Party[1].EquippedGearId != -1)
+                    throw new InvalidOperationException("Wild3Shop.Sell partial stack must unequip excess gear copy.");
+            }
+            // Phase 239: Idempotent & validity guards on EnemyInflictStatus, EnemyRegenerate, EnemyCharge, EnemyShiftWeakness, PartyTransferFp.
+            {
+                var wEg = new Wild3World(16);
+                wEg.Party.Add(new Wild3PartyMember("Virginia", 15, 300, 50, 30, 20));
+                wEg.Party.Add(new Wild3PartyMember("Jet", 15, 300, 50, 30, 20));
+                var eEg = new Wild3Enemy("Boss", 500, 20, 20, 10, 10, weakElement: Wild3Element.Fire);
+                var bEg = new Wild3Battle(0, wEg, [eEg], randomSeed: 150);
+                if (bEg.EnemyInflictStatus(0, 0, Wild3Status.Fallen))
+                    throw new InvalidOperationException("EnemyInflictStatus must reject Fallen on living ally.");
+                if (!bEg.EnemyInflictStatus(0, 0, Wild3Status.Poison) || bEg.EnemyInflictStatus(0, 0, Wild3Status.Poison))
+                    throw new InvalidOperationException("EnemyInflictStatus must reject redundant status infliction.");
+                if (bEg.EnemyRegenerate(0, 10) != 0 || bEg.EnemyRegenerate(0, -5) != 0)
+                    throw new InvalidOperationException("EnemyRegenerate must reject full-HP or non-positive percent.");
+                if (!bEg.EnemyCharge(0) || bEg.EnemyCharge(0))
+                    throw new InvalidOperationException("EnemyCharge must reject redundant charge.");
+                if (bEg.EnemyShiftWeakness(0, Wild3Element.Fire) || !bEg.EnemyShiftWeakness(0, Wild3Element.Water))
+                    throw new InvalidOperationException("EnemyShiftWeakness must reject no-op same-element shift.");
+                if (bEg.PartyTransferFp(0, 1, 0) || bEg.PartyTransferFp(0, 1, -10))
+                    throw new InvalidOperationException("PartyTransferFp must reject non-positive transfer amount.");
+            }
+            // Phase 241: ClaimBounty positive-reward guard, Secret Garden ReviveFruit/TinyFlower breeding, unique Medium ownership on ConvergeFullParty.
+            {
+                var wGd = new Wild3World(16);
+                wGd.RecordDefeatedMonster(5);
+                if (wGd.ClaimBounty(0, 5, 0) || wGd.ClaimBounty(0, 5, -100) || wGd.IsBountyClaimed(0))
+                    throw new InvalidOperationException("ClaimBounty must reject non-positive rewardGella.");
+                wGd.SetItemCount(Wild3ItemIds.ReviveFruit, 1);
+                wGd.SetItemCount(Wild3ItemIds.TinyFlower, 1);
+                if (wGd.TryPlantBestAvailableSeed(0) != Wild3ItemIds.ReviveFruit || wGd.TryPlantBestAvailableSeed(1) != Wild3ItemIds.TinyFlower)
+                    throw new InvalidOperationException("TryPlantBestAvailableSeed did not plant ReviveFruit/TinyFlower.");
+            }
+            // Phase 242: Wild3World.FormatGearSummary for Gear Shop stat/immunity/equipped preview.
+            {
+                var wGs = new Wild3World(16);
+                wGs.Party.Add(new Wild3PartyMember("Virginia", 10, 200, 30, 25, 15));
+                if (wGs.FormatGearSummary(Wild3ItemIds.HealBerry).Length != 0)
+                    throw new InvalidOperationException("FormatGearSummary must return empty string for non-Gear.");
+                wGs.EquipGear(0, Wild3ItemIds.SheriffStar);
+                string gs = wGs.FormatGearSummary(Wild3ItemIds.SheriffStar);
+                if (!gs.Contains("DFP+20") || !gs.Contains("RFX+20") || !gs.Contains("[Immune:All]") || !gs.Contains("(Equipped:1)"))
+                    throw new InvalidOperationException($"FormatGearSummary SheriffStar mismatch: {gs}");
+                string ms = wGs.FormatGearSummary(Wild3ItemIds.Moonstone);
+                if (!ms.Contains("DFP+6") || !ms.Contains("Poison") || !ms.Contains("(Equipped:0)"))
+                    throw new InvalidOperationException($"FormatGearSummary Moonstone mismatch: {ms}");
+            }
+            // Phase 243: Wild3World.NextUncompletedPrologue progression (0..3 -> 4 Convergence).
+            {
+                var wPr = new Wild3World(16);
+                if (wPr.NextUncompletedPrologue() != 0)
+                    throw new InvalidOperationException("NextUncompletedPrologue must start at 0.");
+                wPr.CompletePrologue(0);
+                if (wPr.NextUncompletedPrologue() != 1)
+                    throw new InvalidOperationException("NextUncompletedPrologue must advance to 1.");
+                wPr.CompletePrologue(2);
+                if (wPr.NextUncompletedPrologue() != 1)
+                    throw new InvalidOperationException("NextUncompletedPrologue must stay at lowest uncompleted (1).");
+                wPr.CompletePrologue(1);
+                if (wPr.NextUncompletedPrologue() != 3)
+                    throw new InvalidOperationException("NextUncompletedPrologue must advance to 3.");
+                wPr.CompletePrologue(3);
+                if (wPr.NextUncompletedPrologue() != 4)
+                    throw new InvalidOperationException("NextUncompletedPrologue must return 4 once all 4 prologues complete.");
+            }
+            // Phase 244: Wild3World.UnlockedTransportCount (1..4).
+            {
+                var wTr = new Wild3World(16);
+                if (wTr.UnlockedTransportCount != 1)
+                    throw new InvalidOperationException($"UnlockedTransportCount must start at 1 (Foot), got {wTr.UnlockedTransportCount}.");
+                wTr.UnlockTransport(Wild3Transport.Horse);
+                wTr.UnlockTransport(Wild3Transport.Sandcraft);
+                wTr.UnlockTransport(Wild3Transport.Lombardia);
+                if (wTr.UnlockedTransportCount != 4)
+                    throw new InvalidOperationException($"UnlockedTransportCount expected 4, got {wTr.UnlockedTransportCount}.");
+            }
+            // Phase 245: LearnPersonalSkill invalid-enum PsPoints guard, HpUp KO/9999-cap parity, UseLvlApple KO guard.
+            {
+                var wPs = new Wild3World(16);
+                wPs.Party.Add(new Wild3PartyMember("Virginia", 10, 9995, 30, 25, 15) { Hp = 0, PsPoints = 3 });
+                if (wPs.LearnPersonalSkill(0, (Wild3PersonalSkill)99) || wPs.Party[0].PsPoints != 3)
+                    throw new InvalidOperationException("LearnPersonalSkill must not consume PsPoints for invalid skill enum.");
+                if (!wPs.LearnPersonalSkill(0, Wild3PersonalSkill.HpUp) || wPs.Party[0].MaxHp != 9999 || wPs.Party[0].Hp != 0)
+                    throw new InvalidOperationException($"HpUp must cap MaxHp at 9999 and not revive KO drifter: hp={wPs.Party[0].Hp}, max={wPs.Party[0].MaxHp}.");
+                wPs.SetItemCount(Wild3ItemIds.LvlApple, 1);
+                if (wPs.UseLvlApple(0) || wPs.GetItemCount(Wild3ItemIds.LvlApple) != 1)
+                    throw new InvalidOperationException("UseLvlApple must not consume apple or revive KO drifter.");
+            }
+            // Phase 246: NextActiveTransportUpgradeCost preview & UseTinyFlower KO guard.
+            {
+                var wTu = new Wild3World(16);
+                wTu.Party.Add(new Wild3PartyMember("Virginia", 10, 200, 30, 25, 15) { Hp = 0, Luck = Wild3Luck.Normal });
+                wTu.SetItemCount(Wild3ItemIds.TinyFlower, 1);
+                if (wTu.UseTinyFlower(0) || wTu.GetItemCount(Wild3ItemIds.TinyFlower) != 1)
+                    throw new InvalidOperationException("UseTinyFlower must reject KO drifter without consuming item.");
+                if (wTu.NextActiveTransportUpgradeCost() != 0)
+                    throw new InvalidOperationException("Foot transport must have 0 upgrade cost.");
+                wTu.UnlockTransport(Wild3Transport.Horse);
+                wTu.SetTransport(Wild3Transport.Horse);
+                if (wTu.NextActiveTransportUpgradeCost() != 200)
+                    throw new InvalidOperationException($"Horse Lv0 upgrade cost expected 200, got {wTu.NextActiveTransportUpgradeCost()}.");
+                wTu.UnlockTransport(Wild3Transport.Sandcraft);
+                wTu.SetTransport(Wild3Transport.Sandcraft);
+                if (wTu.NextActiveTransportUpgradeCost() != 300)
+                    throw new InvalidOperationException($"Sandcraft Lv0 upgrade cost expected 300, got {wTu.NextActiveTransportUpgradeCost()}.");
+                wTu.UnlockTransport(Wild3Transport.Lombardia);
+                wTu.SetTransport(Wild3Transport.Lombardia);
+                if (wTu.NextActiveTransportUpgradeCost() != 500)
+                    throw new InvalidOperationException($"Lombardia Lv0 upgrade cost expected 500, got {wTu.NextActiveTransportUpgradeCost()}.");
+            }
+            // Phase 248: PartyFocus 100-FP guard, PartyCover idempotency, EnemyCallReinforcement alive guard & EX MonsterEncyclopedia auto-analyze.
+            {
+                var wRf = new Wild3World(16);
+                wRf.Party.Add(new Wild3PartyMember("Virginia", 15, 300, 50, 30, 20));
+                wRf.Party.Add(new Wild3PartyMember("Jet", 15, 300, 50, 30, 20));
+                wRf.AwardExFileKey(1);
+                wRf.UnlockExExtra(Wild3ExUnlock.MonsterEncyclopedia);
+                var bRf = new Wild3Battle(0, wRf, [new Wild3Enemy("Boss", 500, 20, 20, 10, 10)], randomSeed: 151);
+                wRf.Party[0].Fp = 100;
+                if (bRf.PartyFocus(0))
+                    throw new InvalidOperationException("PartyFocus must reject actor already at 100 FP.");
+                if (!bRf.PartyCover(1, 0) || bRf.PartyCover(1, 0))
+                    throw new InvalidOperationException("PartyCover must reject redundant cover assignment.");
+                var deadAdd = new Wild3Enemy("DeadImp", 50, 10, 5, 10, 10) { Hp = 0 };
+                if (bRf.EnemyCallReinforcement(deadAdd))
+                    throw new InvalidOperationException("EnemyCallReinforcement must reject dead reinforcement.");
+                var liveAdd = new Wild3Enemy("LiveImp", 50, 10, 5, 10, 10);
+                if (!bRf.EnemyCallReinforcement(liveAdd) || !liveAdd.Analyzed)
+                    throw new InvalidOperationException("EnemyCallReinforcement must auto-analyze reinforcement when MonsterEncyclopedia EX extra is unlocked.");
+            }
+            // Phase 251: Wild3Battle.SelectBestMysticItem priority (ReviveFruit > Remedy > Berry > Nectar > -1).
+            {
+                var wMy = new Wild3World(16);
+                wMy.Party.Add(new Wild3PartyMember("Virginia", 15, 300, 50, 30, 20));
+                wMy.Party.Add(new Wild3PartyMember("Jet", 15, 300, 50, 30, 20));
+                wMy.SetItemCount(Wild3ItemIds.HealBerry, 2);
+                wMy.SetItemCount(Wild3ItemIds.Antidote, 2);
+                wMy.SetItemCount(Wild3ItemIds.ReviveFruit, 2);
+                var bMy = new Wild3Battle(0, wMy, [new Wild3Enemy("Gob", 200, 10, 5, 10, 10)], randomSeed: 152);
+                if (bMy.SelectBestMysticItem() != -1)
+                    throw new InvalidOperationException("SelectBestMysticItem must return -1 when party is full HP & healthy.");
+                wMy.Party[0].Hp = 100;
+                if (bMy.SelectBestMysticItem() != Wild3ItemIds.HealBerry)
+                    throw new InvalidOperationException("SelectBestMysticItem did not pick HealBerry for damaged party.");
+                wMy.Party[1].Status = Wild3Status.Poison;
+                if (bMy.SelectBestMysticItem() != Wild3ItemIds.Antidote)
+                    throw new InvalidOperationException("SelectBestMysticItem did not prioritize Antidote for Poisoned party.");
+                wMy.Party[1].Hp = 0;
+                if (bMy.SelectBestMysticItem() != Wild3ItemIds.ReviveFruit)
+                    throw new InvalidOperationException("SelectBestMysticItem did not prioritize ReviveFruit for KO ally.");
+            }
+            // Phase 253: Wild3EventVm OpPlace facing, OpWaitShort WaitFrames=1, and OpPlayBgm(0) StopSound.
+            {
+                var vm253 = new Wild3EventVm();
+                var host253 = new RecordingHost();
+                var m253 = vm253.Create(host253);
+                // 0x11 place(actor=2, x=10, y=0, z=20, rot=90, anim=0, speed=4, flags=0), 0x1B bgm(0), 0x18 act_action_wait(0), 0x00 ret
+                byte[] progBytes = [
+                    0x11, 2, 0, 10, 0, 0, 0, 20, 0, 90, 0, 0, 0, 4, 0, 0, 0,
+                    0x1B, 0, 0, 0,
+                    0x18, 0, 0,
+                    0x00
+                ];
+                var prog253 = new ScriptProgram(Wild3EventVm.Name, "phase253", 0, progBytes, [0], 0);
+                m253.Start(prog253, 0);
+                m253.Run();
+                if (vm253.ActorFacing(2) != 90 || vm253.WaitFrames != 1 || vm253.CurrentBgmId != 0)
+                    throw new InvalidOperationException($"Phase 253 EventVM mismatch: facing={vm253.ActorFacing(2)}, wait={vm253.WaitFrames}, bgm={vm253.CurrentBgmId}.");
+            }
+
+            // Phase 254: OpenLockedChest Duplicator-loot & 99-cap atomicity + invalid chest rejection without burning Duplicator.
+            {
+                var w254 = new Wild3World(64);
+                w254.SetItemCount(Wild3ItemIds.Duplicator, 2);
+                if (w254.OpenLockedChest(-1, Wild3ItemIds.HealBerry, 1) || w254.OpenLockedChest(5, Wild3ItemIds.HealBerry, 0) || w254.GetItemCount(Wild3ItemIds.Duplicator) != 2)
+                    throw new InvalidOperationException("OpenLockedChest must reject invalid chestId/quantity without consuming a Duplicator.");
+                if (!w254.OpenLockedChest(210, Wild3ItemIds.Duplicator, 3) || w254.GetItemCount(Wild3ItemIds.Duplicator) != 4)
+                    throw new InvalidOperationException($"OpenLockedChest lost looted Duplicators: count={w254.GetItemCount(Wild3ItemIds.Duplicator)}.");
+                w254.SetItemCount(Wild3ItemIds.Duplicator, 99);
+                if (!w254.OpenLockedChest(211, Wild3ItemIds.Duplicator, 1) || w254.GetItemCount(Wild3ItemIds.Duplicator) != 99)
+                    throw new InvalidOperationException($"OpenLockedChest at 99-cap lost Duplicator: count={w254.GetItemCount(Wild3ItemIds.Duplicator)}.");
+                if (w254.OpenLockedChest(211, Wild3ItemIds.HealBerry, 1) || w254.GetItemCount(Wild3ItemIds.Duplicator) != 99)
+                    throw new InvalidOperationException("OpenLockedChest must reject already-opened chest without consuming a Duplicator.");
+            }
+
+            // Phase 255: Wild3Host.StopSound records StoppedSounds for OpPlayBgm(0) (Bank=1) and SFX (Bank=0).
+            {
+                var w255 = new Wild3World(64);
+                var host255 = new Wol.Games.Wild3.Runtime.Wild3Host(w255, null, null, null, [], []);
+                var vm255 = new Wild3EventVm(w255);
+                var m255 = new ScriptMachine(host255, new ScriptVariables(64), vm255.Opcodes, 64);
+                byte[] bytes255 = [0x1B, 0x05, 0x00, 0x00, 0x1B, 0x00, 0x00, 0x00, 0x00];
+                m255.Start(new ScriptProgram(Wild3EventVm.Name, "phase255", 0, bytes255, [0], 0), 0);
+                m255.Run();
+                if (host255.PlayedSounds.Count != 1 || host255.StoppedSounds.Count != 1 || host255.StoppedSounds[0].Bank != 1)
+                    throw new InvalidOperationException($"Wild3Host StopSound mismatch: played={host255.PlayedSounds.Count}, stopped={host255.StoppedSounds.Count}.");
+            }
+
+            // Phase 256: Wild3World.HealBestPartyMemberOutOfBattle skips unhealable KO/Diseased allies and prioritizes ReviveFruit.
+            {
+                var w256 = new Wild3World(64);
+                w256.Party.Add(new Wild3PartyMember("Virginia", 10, 200, 30, 25, 15, maxBullets: 6) { Hp = 0, Status = Wild3Status.Fallen });
+                w256.Party.Add(new Wild3PartyMember("Jet", 10, 200, 30, 25, 15, maxBullets: 5) { Hp = 80, Status = Wild3Status.Disease });
+                w256.Party.Add(new Wild3PartyMember("Clive", 10, 200, 30, 25, 15, maxBullets: 2) { Hp = 120 });
+                w256.SetItemCount(Wild3ItemIds.HealBerry, 2);
+                var r1 = w256.HealBestPartyMemberOutOfBattle();
+                if (r1.MemberIndex != 2 || r1.ItemId != Wild3ItemIds.HealBerry || r1.RestoredHp <= 0)
+                    throw new InvalidOperationException($"Expected HealBerry to skip KO/Diseased and heal Clive (2), got idx={r1.MemberIndex}, item={r1.ItemId}.");
+                w256.SetItemCount(Wild3ItemIds.ReviveFruit, 1);
+                var r2 = w256.HealBestPartyMemberOutOfBattle();
+                if (r2.MemberIndex != 0 || r2.ItemId != Wild3ItemIds.ReviveFruit || w256.Party[0].Hp <= 0)
+                    throw new InvalidOperationException($"Expected ReviveFruit to prioritize KO Virginia (0), got idx={r2.MemberIndex}, item={r2.ItemId}.");
+                w256.Party[0].Hp = w256.Party[0].MaxHp;
+                w256.Party[1].Hp = w256.Party[1].MaxHp;
+                w256.Party[2].Hp = w256.Party[2].MaxHp;
+                w256.SetItemCount(Wild3ItemIds.Medicine, 1);
+                var r3 = w256.HealBestPartyMemberOutOfBattle();
+                if (r3.MemberIndex != 1 || r3.ItemId != Wild3ItemIds.Medicine || w256.Party[1].Status != Wild3Status.None)
+                    throw new InvalidOperationException($"Expected Medicine to cure Diseased Jet (1), got idx={r3.MemberIndex}, item={r3.ItemId}.");
+            }
+
+            // Phase 257: Wild3Shop invalid-entry/negative-price guards + PartyFinestArts Sandcraft Cannon scaling.
+            {
+                var w257 = new Wild3World(64) { Gella = 5000 };
+                var badShop = new Wild3Shop([new Wild3ShopEntry(-1, 50), new Wild3ShopEntry(Wild3ItemIds.HealBerry, -100)]);
+                if (badShop.Buy(w257, 0, 1) || badShop.Buy(w257, 1, 1) || badShop.MaxBuyable(w257, 0) != 0 || badShop.MaxBuyable(w257, 1) != 0 || w257.Gella != 5000)
+                    throw new InvalidOperationException("Wild3Shop must reject invalid item IDs and negative buy prices without altering Gella.");
+                w257.UnlockTransport(Wild3Transport.Sandcraft);
+                w257.SetTransport(Wild3Transport.Sandcraft);
+                w257.Party.Add(new Wild3PartyMember("Virginia", 10, 400, 30, 30, 20, maxBullets: 6) { Bullets = 0 });
+                var b257 = new Wild3Battle(0, w257, [new Wild3Enemy("SandTitan", 9999, 20, 20, 10, 10)], randomSeed: 57);
+                w257.Party[0].Fp = 100;
+                int baseFinest = b257.PartyFinestArts(0, 0);
+                w257.UpgradeSandcraft(cannon: true);
+                w257.UpgradeSandcraft(cannon: true);
+                w257.Party[0].Fp = 100;
+                int cannonFinest = b257.PartyFinestArts(0, 0);
+                if (cannonFinest <= baseFinest)
+                    throw new InvalidOperationException($"Sandcraft Cannon did not scale PartyFinestArts: base={baseFinest}, cannon={cannonFinest}.");
+            }
+
+            // Phase 258: Sandcraft Cannon scaling across PierceShot/ScatterShot/Crossfire + negative fpCost guards + Inspire +50% on Valiant/Divide.
+            {
+                var w258 = new Wild3World(64) { Gella = 5000 };
+                w258.UnlockTransport(Wild3Transport.Sandcraft);
+                w258.SetTransport(Wild3Transport.Sandcraft);
+                w258.Party.Add(new Wild3PartyMember("Virginia", 10, 400, 30, 40, 20, maxBullets: 6));
+                w258.Party.Add(new Wild3PartyMember("Jet", 10, 400, 30, 40, 20, maxBullets: 6));
+                var b258 = new Wild3Battle(0, w258, [new Wild3Enemy("SandLeviathan", 99999, 20, 20, 10, 10)], randomSeed: 58);
+                w258.Party[0].Fp = 100; w258.Party[1].Fp = 100;
+                if (b258.PartyValiant(0, 0, -5) != 0 || b258.PartyDivide(0, -5) != 0 || b258.PartyGravity(0, 0, -5) != 0 || b258.PartyPierceShot(0, 0, -5) != 0 || b258.PartyScatterShot(0, -5) != 0)
+                    throw new InvalidOperationException("Force/ARM skills must reject negative fpCost.");
+                int p0 = b258.PartyPierceShot(0, 0, 15);
+                int s0 = b258.PartyScatterShot(0, 20);
+                int c0 = b258.PartyCrossfire(0, 1, 0);
+                w258.UpgradeSandcraft(cannon: true);
+                w258.UpgradeSandcraft(cannon: true);
+                w258.Party[0].Bullets = 6; w258.Party[1].Bullets = 6; w258.Party[0].Fp = 100; w258.Party[1].Fp = 100;
+                int p2 = b258.PartyPierceShot(0, 0, 15);
+                int s2 = b258.PartyScatterShot(0, 20);
+                int c2 = b258.PartyCrossfire(0, 1, 0);
+                if (p2 <= p0 || s2 <= s0 || c2 <= c0)
+                    throw new InvalidOperationException($"Sandcraft Cannon scaling failed: pierce {p0}->{p2}, scatter {s0}->{s2}, cross {c0}->{c2}.");
+                w258.Party[0].Fp = 100;
+                int divBase = b258.PartyDivide(0, 25);
+                w258.Party[0].Fp = 100;
+                b258.PartyInspireArcana(0, 0, 20);
+                int divInsp = b258.PartyDivide(0, 25);
+                if (divInsp != divBase * 3 / 2)
+                    throw new InvalidOperationException($"PartyDivide Inspire +50% mismatch: base={divBase}, inspired={divInsp}.");
+            }
+
+            // Phase 259: Negative fpCost rejection across all Force/Arcana/Mystic/ARM combat methods.
+            {
+                var w259 = new Wild3World(64);
+                w259.Party.Add(new Wild3PartyMember("Virginia", 10, 400, 30, 40, 20, maxBullets: 6));
+                w259.SetItemCount(Wild3ItemIds.HealBerry, 2);
+                var b259 = new Wild3Battle(0, w259, [new Wild3Enemy("Golem", 5000, 20, 20, 10, 10)], randomSeed: 59);
+                w259.Party[0].Fp = 50;
+                if (b259.PartyGatling(0, 0, -1) != 0 || b259.PartyMystic(0, Wild3ItemIds.HealBerry, -1) != 0 || b259.PartyArcana(0, 0, -1) != 0 ||
+                    b259.PartyLockOn(0, 0, -1) != 0 || b259.PartyExtension(0, -1) != 0 || b259.PartyReplay(0, 0, -1) != 0 ||
+                    b259.PartyHealArcana(0, 0, -1) != 0 || b259.PartyProtectArcana(0, -1) || b259.PartyFragileArcana(0, 0, -1) ||
+                    b259.PartyQuickArcana(0, 0, -1) || b259.PartyAccelerator(0, -1) || b259.PartyShieldArcana(0, -1) ||
+                    b259.PartyFeebleMindArcana(0, 0, -1) || b259.PartySlowArcana(0, 0, -1) || b259.PartyReflectArcana(0, 0, -1) ||
+                    b259.PartyInspireArcana(0, 0, -1) || b259.PartyDecelerateArcana(0, -1) || b259.PartyDispelArcana(0, 0, -1) ||
+                    b259.PartyRemedyArcana(0, 0, -1) || b259.PartyReviveArcana(0, 0, -1) || b259.PartyHyper(0, -1) ||
+                    b259.PartyDoubleCommand(0, 0, -1) != 0 || b259.PartyLifeDrain(0, 0, -1) != 0 || w259.Party[0].Fp != 50)
+                    throw new InvalidOperationException($"Negative fpCost was not rejected cleanly across combat methods (Fp={w259.Party[0].Fp}).");
+            }
+
+            // Phase 261: Wild3EventVm OpExit & OpWinClose clean wait/arg state + OpActorPath moves cleanly.
+            {
+                var w261 = new Wild3World(64);
+                var host261 = new RecordingHost();
+                var vm261 = new Wild3EventVm(w261);
+                var m261 = new ScriptMachine(host261, new ScriptVariables(64), vm261.Opcodes, 64);
+                // 0x13 (args_begin), 0x06 (text "Hi\0"), 0x04 (win_close), 0x19 (act_path actor=1, waypoint x=10,y=0,z=20,spd=5, end=-1), 0x02 (exit)
+                byte[] bytes261 = [
+                    0x13,
+                    0x06, (byte)'H', (byte)'i', 0x00,
+                    0x04,
+                    0x19, 0x01, 0x00, 0x0A, 0x00, 0x00, 0x00, 0x14, 0x00, 0x05, 0x00, 0xFF, 0xFF,
+                    0x02
+                ];
+                m261.Start(new ScriptProgram(Wild3EventVm.Name, "phase261", 0, bytes261, [0], 0), 0);
+                m261.Run();
+                if (!vm261.WaitingForMessage || m261.Status != ScriptStatus.Waiting)
+                    throw new InvalidOperationException("Phase 261 expected OpText to set WaitingForMessage.");
+                m261.Run();
+                if (vm261.WaitingForMessage || vm261.WaitFrames != 0 || m261.Status != ScriptStatus.Finished)
+                    throw new InvalidOperationException($"Phase 261 EventVM exit/close cleanup mismatch: waiting={vm261.WaitingForMessage}, wait={vm261.WaitFrames}, status={m261.Status}.");
+            }
+
+            // Phase 262: AdvanceStoryBeat idempotent GameCleared EX Key + out-of-range beat guard + DecodeEventText clamped ActiveLeaderIndex.
+            {
+                var w262 = new Wild3World(64);
+                w262.AdvanceStoryBeat((Wild3StoryBeat)99);
+                if (w262.StoryBeat != Wild3StoryBeat.RunawayExpressIntro || w262.ExFileKeys != 0)
+                    throw new InvalidOperationException("AdvanceStoryBeat accepted out-of-range beat.");
+                w262.AdvanceStoryBeat(Wild3StoryBeat.GameCleared);
+                int keysAfterFirstClear = w262.ExFileKeys;
+                w262.AdvanceStoryBeat(Wild3StoryBeat.GameCleared);
+                w262.AdvanceStoryBeat(Wild3StoryBeat.Chapter1Filgaia);
+                if (keysAfterFirstClear != 1 || w262.ExFileKeys != 1)
+                    throw new InvalidOperationException($"AdvanceStoryBeat awarded duplicate GameCleared EX Keys: first={keysAfterFirstClear}, after={w262.ExFileKeys}.");
+                w262.Party.Add(new Wild3PartyMember("Virginia", 1, 180, 30, 24, 14, maxBullets: 6));
+                w262.ActiveLeaderIndex = 99;
+                var host262 = new RecordingHost();
+                var vm262 = new Wild3EventVm(w262);
+                var m262 = new ScriptMachine(host262, new ScriptVariables(64), vm262.Opcodes, 64);
+                byte[] bytes262 = [0x06, 0x02, (byte)'0', (byte)'!', 0x00, 0x00];
+                m262.Start(new ScriptProgram(Wild3EventVm.Name, "phase262", 0, bytes262, [0], 0), 0);
+                m262.Run();
+                if (host262.Messages.Count != 1 || host262.Messages[0].Text != "Virginia!")
+                    throw new InvalidOperationException($"DecodeEventText did not clamp ActiveLeaderIndex cleanly: got '{(host262.Messages.Count > 0 ? host262.Messages[0].Text : "")}'.");
+            }
+
+            // Phase 263: UpgradeArmStat invalid enum guard + CompletePrologue preserves Runaway Express convergence beat.
+            {
+                var w263 = new Wild3World(64) { Gella = 1000 };
+                w263.Party.Add(new Wild3PartyMember("Virginia", 1, 180, 30, 24, 14, maxBullets: 6));
+                if (w263.UpgradeArmStat(0, (Wild3ArmStat)99) != 0 || w263.Gella != 1000 || w263.Party[0].ArmUpgradeLevel != 0)
+                    throw new InvalidOperationException("UpgradeArmStat must reject invalid Wild3ArmStat enum without spending Gella.");
+                for (int p = 0; p < 4; p++) w263.CompletePrologue(p);
+                if (w263.CurrentChapter != 1 || w263.NextUncompletedPrologue() != 4 || w263.StoryBeat >= Wild3StoryBeat.Chapter1Filgaia)
+                    throw new InvalidOperationException($"CompletePrologue state mismatch: beat={w263.StoryBeat}, ch={w263.CurrentChapter}.");
+            }
+
+            // Phase 264: UnlockTransport/SetTransport enum range guards (incl. shift wrap-around) + ApplyLevelUp restores Mp.
+            {
+                var w264 = new Wild3World(64);
+                w264.UnlockTransport((Wild3Transport)32);
+                w264.UnlockTransport((Wild3Transport)(-1));
+                if (w264.UnlockedTransports != 1 || w264.SetTransport((Wild3Transport)32) || w264.SetTransport((Wild3Transport)(-1)) || w264.ActiveTransport != Wild3Transport.Foot)
+                    throw new InvalidOperationException("UnlockTransport/SetTransport must reject out-of-range Wild3Transport values.");
+                var m264 = new Wild3PartyMember("Gallows", 5, 220, 40, 26, 16, maxBullets: 4) { Mp = 5 };
+                if (!m264.ApplyLevelUp() || m264.Mp != m264.MaxMp)
+                    throw new InvalidOperationException($"ApplyLevelUp did not restore Mp to MaxMp: Mp={m264.Mp}, MaxMp={m264.MaxMp}.");
+            }
+
+            // Phase 268: Reflect bounces Enraged/Charged 1.5x magic back & clears Charged + EnemyShiftWeakness enum guard.
+            {
+                var w268 = new Wild3World(64);
+                w268.Party.Add(new Wild3PartyMember("Virginia", 15, 500, 50, 35, 25, maxBullets: 6));
+                var boss268 = new Wild3Enemy("Archmage", 2000, 40, 20, 100, 100, magic: 80);
+                var b268 = new Wild3Battle(0, w268, [boss268], randomSeed: 68);
+                if (b268.EnemyShiftWeakness(0, (Wild3Element)99))
+                    throw new InvalidOperationException("EnemyShiftWeakness must reject out-of-range Wild3Element.");
+                w268.Party[0].Fp = 100;
+                b268.PartyReflectArcana(0, 0, 25);
+                b268.EnemyMagicAttack(0, 0);
+                int baseBounce = b268.LastReflectedDamage;
+                b268.EnemyCharge(0);
+                w268.Party[0].Fp = 100;
+                b268.PartyReflectArcana(0, 0, 25);
+                b268.EnemyMagicAttack(0, 0);
+                int chargedBounce = b268.LastReflectedDamage;
+                if (chargedBounce != baseBounce * 3 / 2 || boss268.Charged)
+                    throw new InvalidOperationException($"Charged Reflect bounce mismatch: base={baseBounce}, charged={chargedBounce}, stillCharged={boss268.Charged}.");
+            }
+            GD.Print("BOUNDARY_CONTRACTS_OK: the script libraries name no engine type; the interpreter runs, budgets, calls and faults with the script address; the scanner lists the opcodes a program uses");
+            GetTree().Quit(0);
+        }
+        catch (Exception error)
+        {
+            GD.PrintErr("BOUNDARY_CONTRACTS_FAILED: " + error.ToString());
+            GetTree().Quit(1);
+        }
+    }
+
+    /// <summary>A host that records what the program asked for and answers nothing.</summary>
+    private sealed class RecordingHost : IWildArmsHost
+    {
+        public int GetGameValue(int id) => 0;
+        public void SetGameValue(int id, int value) { }
+        public System.Collections.Generic.List<WildArmsMessage> Messages { get; } = [];
+        public void ShowMessage(in WildArmsMessage message) => Messages.Add(message);
+        public void WaitForMessage() { }
+        public void PlaySound(in WildArmsSound sound) { }
+        public void StopSound(in WildArmsSound sound) { }
+        public void MoveActor(int actor, in WildArmsMove move) { }
+        public void FaceActor(int actor, int direction) { }
+        public void SetCamera(in WildArmsCamera camera) { }
+        public void StartBattle(int formation) { }
+        public void ChangeScene(string scene) { }
+        public void NameThing(WildArmsThing? thing, WildArmsThing? first, WildArmsThing? second) { }
+    }
+}

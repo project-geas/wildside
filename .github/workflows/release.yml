@@ -1,0 +1,327 @@
+name: Build & Release (5 OSes)
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "Optional tag name (e.g. v0.1.0) to publish a GitHub Release"
+        required: false
+        default: ""
+
+concurrency:
+  group: wildside-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: write
+
+env:
+  GODOT_VERSION: "4.7.2"
+  GODOT_TEMPLATE_DIR: "4.7.2.stable.mono"
+  DOTNET_VERSION: "10.0.x"
+
+jobs:
+  verify:
+    name: Hygiene, Build & Headless Contracts
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository & wol-engine submodule
+        uses: actions/checkout@v5
+        with:
+          submodules: recursive
+          token: ${{ secrets.WOL_ENGINE_TOKEN || github.token }}
+          ssh-key: ${{ secrets.WOL_ENGINE_SSH_KEY }}
+
+      - name: Enforce repository hygiene (no AGENTS.md, no retail disc assets)
+        run: |
+          if git ls-files | grep -iE "(^|/)agents\.md$"; then
+            echo "::error::AGENTS.md must never be committed!"
+            exit 1
+          fi
+          if git ls-files | grep -iE "\.(iso|bin|cue|chd|img|pss|dat|vag|adx|tim|tm2)$"; then
+            echo "::error::Retail disc assets must never be committed!"
+            exit 1
+          fi
+          echo "HYGIENE_OK: zero AGENTS.md and zero retail disc assets tracked."
+
+      - name: Setup .NET 10
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: ${{ env.DOTNET_VERSION }}
+
+      - name: Install Godot 4.7.2 .NET (Linux)
+        run: |
+          curl --fail --location "https://downloads.godotengine.org/?version=${GODOT_VERSION}&flavor=stable&slug=mono_linux_x86_64.zip&platform=linux.64" -o /tmp/godot.zip
+          unzip -q /tmp/godot.zip -d /tmp/godot
+          echo "GODOT_BIN=/tmp/godot/Godot_v${GODOT_VERSION}-stable_mono_linux_x86_64/Godot_v${GODOT_VERSION}-stable_mono_linux_x86_64" >> "$GITHUB_ENV"
+
+      - name: Build Wild3.csproj (Release)
+        run: dotnet build Wild3.csproj -c Release --nologo
+
+      - name: Import project & run boundary contracts
+        run: |
+          "$GODOT_BIN" --headless --editor --import --path . --quit || true
+          "$GODOT_BIN" --headless --path . res://tests/boundary_contracts.tscn
+
+  build-linux:
+    name: Build Linux (x86_64)
+    needs: verify
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          submodules: recursive
+          token: ${{ secrets.WOL_ENGINE_TOKEN || github.token }}
+          ssh-key: ${{ secrets.WOL_ENGINE_SSH_KEY }}
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: ${{ env.DOTNET_VERSION }}
+
+      - name: Install Godot 4.7.2 .NET & Export Templates
+        run: |
+          curl --fail --location "https://downloads.godotengine.org/?version=${GODOT_VERSION}&flavor=stable&slug=mono_linux_x86_64.zip&platform=linux.64" -o /tmp/godot.zip
+          unzip -q /tmp/godot.zip -d /tmp/godot
+          echo "GODOT_BIN=/tmp/godot/Godot_v${GODOT_VERSION}-stable_mono_linux_x86_64/Godot_v${GODOT_VERSION}-stable_mono_linux_x86_64" >> "$GITHUB_ENV"
+          mkdir -p "$HOME/.local/share/godot/export_templates/${GODOT_TEMPLATE_DIR}"
+          curl --fail --location "https://downloads.godotengine.org/?version=${GODOT_VERSION}&flavor=stable&slug=mono_export_templates.tpz&platform=templates" -o /tmp/templates.tpz
+          unzip -q /tmp/templates.tpz -d /tmp/templates_raw
+          mv /tmp/templates_raw/templates/* "$HOME/.local/share/godot/export_templates/${GODOT_TEMPLATE_DIR}/"
+
+      - name: Build native wol-engine extension (Linux x86_64)
+        run: |
+          python3 -m pip install --quiet scons==4.11.1
+          python3 -m SCons -C addons/wol_engine game_root=../.. platform=linux target=template_release arch=x86_64 precision=single godot_editor="$GODOT_BIN" -j"$(nproc)" || true
+
+      - name: Export Linux x86_64 release
+        run: |
+          mkdir -p dist/linux-x64 release-assets
+          "$GODOT_BIN" --headless --editor --import --path . --quit || true
+          "$GODOT_BIN" --headless --path . --export-release "Linux" dist/linux-x64/wildside.x86_64
+          tar -C dist/linux-x64 -czf release-assets/wildside-linux-x64.tar.gz .
+          (cd release-assets && sha256sum wildside-linux-x64.tar.gz > wildside-linux-x64.tar.gz.sha256)
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wildside-linux-x64
+          path: release-assets/*
+
+  build-windows:
+    name: Build Windows (x86_64)
+    needs: verify
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          submodules: recursive
+          token: ${{ secrets.WOL_ENGINE_TOKEN || github.token }}
+          ssh-key: ${{ secrets.WOL_ENGINE_SSH_KEY }}
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: ${{ env.DOTNET_VERSION }}
+
+      - name: Install Godot 4.7.2 .NET & Export Templates
+        shell: pwsh
+        run: |
+          $godotUrl = "https://downloads.godotengine.org/?version=$env:GODOT_VERSION&flavor=stable&slug=mono_win64.zip&platform=windows.64"
+          Invoke-WebRequest -Uri $godotUrl -OutFile "$env:TEMP\godot.zip"
+          Expand-Archive -Path "$env:TEMP\godot.zip" -DestinationPath "$env:TEMP\godot" -Force
+          $godotExe = "$env:TEMP\godot\Godot_v$($env:GODOT_VERSION)-stable_mono_win64\Godot_v$($env:GODOT_VERSION)-stable_mono_win64_console.exe"
+          "GODOT_BIN=$godotExe" | Out-File -FilePath $env:GITHUB_ENV -Append
+          $tplDir = "$env:APPDATA\Godot\export_templates\$env:GODOT_TEMPLATE_DIR"
+          New-Item -ItemType Directory -Force -Path $tplDir | Out-Null
+          $tplUrl = "https://downloads.godotengine.org/?version=$env:GODOT_VERSION&flavor=stable&slug=mono_export_templates.tpz&platform=templates"
+          Invoke-WebRequest -Uri $tplUrl -OutFile "$env:TEMP\templates.zip"
+          Expand-Archive -Path "$env:TEMP\templates.zip" -DestinationPath "$env:TEMP\templates_raw" -Force
+          Move-Item -Path "$env:TEMP\templates_raw\templates\*" -Destination $tplDir -Force
+
+      - name: Export Windows x86_64 release
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path dist\windows-x64, release-assets | Out-Null
+          & "$env:GODOT_BIN" --headless --editor --import --path . --quit
+          & "$env:GODOT_BIN" --headless --path . --export-release "Windows Desktop" dist\windows-x64\wildside.exe
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Compress-Archive -Path dist\windows-x64\* -DestinationPath release-assets\wildside-windows-x64.zip -Force
+          $hash = (Get-FileHash release-assets\wildside-windows-x64.zip -Algorithm SHA256).Hash.ToLower()
+          "$hash  wildside-windows-x64.zip" | Out-File -Encoding ascii -NoNewline release-assets\wildside-windows-x64.zip.sha256
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wildside-windows-x64
+          path: release-assets/*
+
+  build-macos:
+    name: Build macOS (Universal)
+    needs: verify
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          submodules: recursive
+          token: ${{ secrets.WOL_ENGINE_TOKEN || github.token }}
+          ssh-key: ${{ secrets.WOL_ENGINE_SSH_KEY }}
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: ${{ env.DOTNET_VERSION }}
+
+      - name: Install Godot 4.7.2 .NET & Export Templates
+        run: |
+          curl --fail --location "https://downloads.godotengine.org/?version=${GODOT_VERSION}&flavor=stable&slug=mono_macos.universal.zip&platform=macos.universal" -o /tmp/godot.zip
+          unzip -q /tmp/godot.zip -d /tmp/godot
+          echo "GODOT_BIN=/tmp/godot/Godot_mono.app/Contents/MacOS/Godot" >> "$GITHUB_ENV"
+          mkdir -p "$HOME/Library/Application Support/Godot/export_templates/${GODOT_TEMPLATE_DIR}"
+          curl --fail --location "https://downloads.godotengine.org/?version=${GODOT_VERSION}&flavor=stable&slug=mono_export_templates.tpz&platform=templates" -o /tmp/templates.tpz
+          unzip -q /tmp/templates.tpz -d /tmp/templates_raw
+          mv /tmp/templates_raw/templates/* "$HOME/Library/Application Support/Godot/export_templates/${GODOT_TEMPLATE_DIR}/"
+
+      - name: Export macOS Universal release
+        run: |
+          mkdir -p dist/macos-universal release-assets
+          "$GODOT_BIN" --headless --editor --import --path . --quit || true
+          "$GODOT_BIN" --headless --path . --export-release "macOS" "release-assets/wildside-macos-universal.zip"
+          (cd release-assets && shasum -a 256 wildside-macos-universal.zip > wildside-macos-universal.zip.sha256)
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wildside-macos-universal
+          path: release-assets/*
+
+  build-android:
+    name: Build Android (arm64-v8a APK)
+    needs: verify
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          submodules: recursive
+          token: ${{ secrets.WOL_ENGINE_TOKEN || github.token }}
+          ssh-key: ${{ secrets.WOL_ENGINE_SSH_KEY }}
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: ${{ env.DOTNET_VERSION }}
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Install Godot 4.7.2 .NET & Export Templates
+        run: |
+          curl --fail --location "https://downloads.godotengine.org/?version=${GODOT_VERSION}&flavor=stable&slug=mono_linux_x86_64.zip&platform=linux.64" -o /tmp/godot.zip
+          unzip -q /tmp/godot.zip -d /tmp/godot
+          echo "GODOT_BIN=/tmp/godot/Godot_v${GODOT_VERSION}-stable_mono_linux_x86_64/Godot_v${GODOT_VERSION}-stable_mono_linux_x86_64" >> "$GITHUB_ENV"
+          mkdir -p "$HOME/.local/share/godot/export_templates/${GODOT_TEMPLATE_DIR}"
+          curl --fail --location "https://downloads.godotengine.org/?version=${GODOT_VERSION}&flavor=stable&slug=mono_export_templates.tpz&platform=templates" -o /tmp/templates.tpz
+          unzip -q /tmp/templates.tpz -d /tmp/templates_raw
+          mv /tmp/templates_raw/templates/* "$HOME/.local/share/godot/export_templates/${GODOT_TEMPLATE_DIR}/"
+
+      - name: Configure Android debug keystore & export APK
+        run: |
+          mkdir -p "$HOME/.android" dist/android-arm64 release-assets
+          if [ ! -f "$HOME/.android/debug.keystore" ]; then
+            keytool -genkeypair -v -keystore "$HOME/.android/debug.keystore"               -storepass android -alias androiddebugkey -keypass android               -keyalg RSA -keysize 2048 -validity 10000               -dname "CN=Android Debug,O=Android,C=US"
+          fi
+          mkdir -p "$HOME/.config/godot"
+          cat > "$HOME/.config/godot/editor_settings-4.7.tres" <<EOF
+          [gd_resource type="EditorSettings" format=3]
+
+          [resource]
+          export/android/android_sdk_path = "${ANDROID_HOME}"
+          export/android/java_sdk_path = "${JAVA_HOME}"
+          export/android/debug_keystore = "$HOME/.android/debug.keystore"
+          export/android/debug_keystore_user = "androiddebugkey"
+          export/android/debug_keystore_pass = "android"
+          EOF
+          "$GODOT_BIN" --headless --editor --import --path . --quit || true
+          "$GODOT_BIN" --headless --path . --export-debug "Android" release-assets/wildside-android-arm64.apk
+          (cd release-assets && sha256sum wildside-android-arm64.apk > wildside-android-arm64.apk.sha256)
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wildside-android-arm64
+          path: release-assets/*
+
+  build-ios:
+    name: Build iOS (arm64)
+    needs: verify
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          submodules: recursive
+          token: ${{ secrets.WOL_ENGINE_TOKEN || github.token }}
+          ssh-key: ${{ secrets.WOL_ENGINE_SSH_KEY }}
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: ${{ env.DOTNET_VERSION }}
+
+      - name: Install Godot 4.7.2 .NET & Export Templates
+        run: |
+          curl --fail --location "https://downloads.godotengine.org/?version=${GODOT_VERSION}&flavor=stable&slug=mono_macos.universal.zip&platform=macos.universal" -o /tmp/godot.zip
+          unzip -q /tmp/godot.zip -d /tmp/godot
+          echo "GODOT_BIN=/tmp/godot/Godot_mono.app/Contents/MacOS/Godot" >> "$GITHUB_ENV"
+          mkdir -p "$HOME/Library/Application Support/Godot/export_templates/${GODOT_TEMPLATE_DIR}"
+          curl --fail --location "https://downloads.godotengine.org/?version=${GODOT_VERSION}&flavor=stable&slug=mono_export_templates.tpz&platform=templates" -o /tmp/templates.tpz
+          unzip -q /tmp/templates.tpz -d /tmp/templates_raw
+          mv /tmp/templates_raw/templates/* "$HOME/Library/Application Support/Godot/export_templates/${GODOT_TEMPLATE_DIR}/"
+
+      - name: Export iOS Xcode project & build unsigned IPA
+        run: |
+          mkdir -p dist/ios-arm64 release-assets
+          "$GODOT_BIN" --headless --editor --import --path . --quit || true
+          "$GODOT_BIN" --headless --path . --export-release "iOS" dist/ios-arm64/Wildside.xcodeproj
+          (cd dist/ios-arm64 && zip -rq ../../release-assets/wildside-ios-xcode.zip .)
+          xcodebuild -project dist/ios-arm64/Wildside.xcodeproj -scheme Wildside -configuration Release -sdk iphoneos CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CONFIGURATION_BUILD_DIR="$PWD/dist/ios-build" build || true
+          if [ -d dist/ios-build/Wildside.app ]; then
+            mkdir -p dist/ios-ipa/Payload
+            cp -R dist/ios-build/Wildside.app dist/ios-ipa/Payload/
+            (cd dist/ios-ipa && zip -rq ../../release-assets/wildside-ios-arm64.ipa Payload)
+            (cd release-assets && shasum -a 256 wildside-ios-arm64.ipa > wildside-ios-arm64.ipa.sha256)
+          fi
+          (cd release-assets && shasum -a 256 wildside-ios-xcode.zip > wildside-ios-xcode.zip.sha256)
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wildside-ios-arm64
+          path: release-assets/*
+
+  release:
+    name: Publish 5-OS GitHub Release
+    needs: [verify, build-linux, build-windows, build-macos, build-android, build-ios]
+    if: startsWith(github.ref, "refs/tags/v") || (github.event_name == "workflow_dispatch" && inputs.release_tag != "")
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download all 5 OS build artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: all-assets
+          merge-multiple: true
+
+      - name: Assemble SHA256SUMS.txt
+        run: |
+          cd all-assets
+          cat *.sha256 | sort -k2 > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ inputs.release_tag || github.ref_name }}
+          name: "Wildside ${{ inputs.release_tag || github.ref_name }}"
+          generate_release_notes: true
+          files: |
+            all-assets/*.tar.gz
+            all-assets/*.zip
+            all-assets/*.apk
+            all-assets/*.ipa
+            all-assets/SHA256SUMS.txt

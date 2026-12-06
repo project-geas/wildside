@@ -1,0 +1,9 @@
+* text=auto eol=lf
+*.cs text diff=csharp
+*.godot text
+*.tscn text
+*.import text
+*.uid text
+*.png binary
+*.ogg binary
+*.wav binary

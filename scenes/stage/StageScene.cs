@@ -1,0 +1,3864 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using Godot;
+using Wol.Engine;
+using Wol.Engine.Install.PS2;
+using Wol.Engine.Media;
+using Wol.Engine.World;
+using Wol.Games.Wild3;
+using Wol.Games.Wild3.Installation;
+using Wol.Games.Wild3.Runtime;
+using Wol.Games.WildArms.Scripts;
+
+namespace Wol.Games.Wild3.Scenes.Stage;
+
+/// <summary>
+/// A stage of Wild Arms 3: the field the game shows while the stage runs.
+/// <para>
+/// The stage comes off the player's own disc. The engine's field scene is given the stage's document — its models,
+/// its walk surface and its objects — and the game's own interpreter runs the stage's program over it.
+/// </para>
+/// <para>
+/// The stage the game opens on is the stage the retail game opens a new game in: the stage module <c>d50.bin</c> in
+/// the map's slice 905, which the retail's own code states where its "start a new game" screen begins the game, and
+/// again where its title menu chooses a new game.
+/// </para>
+/// <para>
+/// The disc writes a stage's ground as cells and not as triangles: what the disc states is the stage's own extent
+/// and the level its ground stands at. The engine is given that ground, and the player is put on it. See
+/// [docs/STAGE.md](../../../docs/STAGE.md).
+/// </para>
+/// </summary>
+public partial class StageScene : Node3D
+{
+    /// <summary>The scene the game enters for a stage.</summary>
+    public const string Scene = "res://scenes/stage/stage.tscn";
+
+    /// <summary>
+    /// The stage the retail's own title screen runs behind itself: the stage module <c>t99.bin</c>, which the
+    /// retail's own code states as the stage module 71 in the map's slice 904. The disc gives the stage no title of
+    /// its own, and the stage's own module names itself a demo.
+    /// </summary>
+    public const string AttractStage = "t99.bin";
+
+    /// <summary>The stage module the retail's own title screen runs behind itself.</summary>
+    public const int AttractStageModule = 71;
+
+    /// <summary>The map slice the attract stage stands in.</summary>
+    public const int AttractStageSlice = 904;
+
+    private RetailContent _content = null!;
+    private FieldScene _field = null!;
+    private Label _notice = null!;
+    private Label _program = null!;
+    private Label _name = null!;
+    private TextureRect _portrait = null!;
+    private Wild3Map? _map;
+    private Wild3StageSlots? _slots;
+    private PanelContainer? _dialoguePanel;
+    private Label? _speakerLabel;
+    private ColorRect? _speakerDivider;
+    private Label? _dialogueLabel;
+    private Label? _dialoguePromptLabel;
+    private PanelContainer? _portraitFrame;
+    private TextureRect? _portraitRect;
+    private Label? _portraitInitial;
+    public bool DialoguePortraitVisible => _portraitFrame?.Visible ?? false;
+    private PanelContainer? _compassPanel;
+    private PanelContainer? _compassPortraitFrame;
+    private TextureRect? _compassPortraitRect;
+    private int _lastCompassLeader = -1;
+    private Label? _compassLabel;
+    public string CompassHudText => _compassLabel?.Text ?? "";
+    private Node3D? _stagePropsRoot;
+    private Node3D? _stageChestNode;
+    private Node3D? _stageChestLid;
+    private Node3D? _saveGemNode;
+    private MeshInstance3D? _saveGemCrystal;
+    private int _stageChestId = -1;
+    private float _saveGemAnimTime;
+    private float _transportAnimTime;
+    private float _stageFadeAlpha;
+    private Label? _ecnLabel;
+    private PanelContainer? _encounterBanner;
+    private Label? _encounterBannerLabel;
+    private PanelContainer? _worldMapPanel;
+    private Label? _worldMapLabel;
+    private ProgressBar? _worldMapDiscoveryBar;
+    private ProgressBar? _worldMapCompletionBar;
+    private int _worldMapSelection;
+    public bool WorldMapOpen => _worldMapPanel is { Visible: true };
+    public bool InOverworld { get; private set; }
+    private Node3D? _overworldLandmarksRoot;
+    public int VisibleOverworldLandmarks { get; private set; }
+    private PanelContainer? _chapterCard;
+    private Label? _chapterCardHeading;
+    private Label? _chapterCardLabel;
+    private float _chapterCardTimer;
+    public bool ChapterCardVisible => _chapterCard is { Visible: true };
+
+    private PanelContainer? _choicePanel;
+    private Label? _choiceQuestionLabel;
+    private ColorRect? _choiceDivider;
+    private VBoxContainer? _choiceOptionsBox;
+    private Font? _choiceFont;
+    private string _choiceQuestion = "";
+    private string[] _choiceOptions = [];
+    private int _selectedChoice;
+    public bool ChoicePromptOpen => _choicePanel is { Visible: true };
+    public int LastConfirmedChoice { get; private set; } = -1;
+    private Wild3SfxBank? _stageSfxBank;
+    private string _campStatus = "";
+    private int _nextEventIndex = 1;
+    private float _dialogueRevealChars;
+    private string _toolFeedback = "";
+    private float _toolFeedbackTimer;
+    private MeshInstance3D? _toolEffect3D;
+    private Wild3Tool _toolEffectKind;
+    private int _launchedBattleFormation = -1;
+    private Scenes.Battle.BattleScene? _activeBattleOverlay;
+    public bool BattleOverlayOpen => _activeBattleOverlay is not null && GodotObject.IsInstanceValid(_activeBattleOverlay);
+    public MoviePlayer? EndingMovie { get; private set; }
+    public bool EndingMoviePlaying => EndingMovie is not null && GodotObject.IsInstanceValid(EndingMovie);
+    private float _stepAccumulator;
+    private bool _encounterWarningActive;
+    private Vector3? _lastPlayerPos;
+    private float _encounterWarningTimer;
+    private int _campPage;
+    private int _campSaveSlot;
+    private int _campBestiaryCursor;
+
+    /// <summary>Selected Memory Card save slot (0..2) on Camp Page 3.</summary>
+    public int CampSaveSlot => _campSaveSlot;
+    private PanelContainer? _shopPanel;
+    private Label? _shopLabel;
+    private Wild3Shop? _activeShop;
+    private int _selectedShopIndex;
+    private int _shopKind;
+    public int ShopKind => _shopKind;
+    private string _shopStatus = "";
+
+    /// <summary>Active Camp Menu page (0=Status, 1=ARM &amp; Mediums, 2=Garden &amp; Quests, 3=System &amp; Save).</summary>
+    public int CampPage => _campPage;
+
+    /// <summary>True when the interactive Town Shop overlay is open.</summary>
+    public bool ShopOpen => _shopPanel is { Visible: true };
+
+    /// <summary>True when a field random encounter warning (!) is active and can be cancelled with ECN.</summary>
+    public bool EncounterWarningActive => _encounterWarningActive;
+    private Wild3EventVm? _eventVm;
+    private ScriptMachine? _eventMachine;
+    private Wild3Host? _eventHost;
+    private Wild3EventImage? _eventImage;
+    private int _waitFrames;
+    private int _shownMessageCount;
+    private int _playedSoundCount;
+    private AudioStreamPlayer? _bgmPlayer;
+    private AudioStreamPlayer? _sfxPlayer;
+    private PanelContainer? _campPanel;
+    private Label? _campLabel;
+    private readonly PanelContainer[] _campCards = new PanelContainer[4];
+    private readonly TextureRect[] _campCardPortraits = new TextureRect[4];
+    private readonly Label[] _campCardLabels = new Label[4];
+    private readonly ProgressBar[] _campCardHpBars = new ProgressBar[4];
+
+    /// <summary>Whether the in-game Camp Menu overlay is currently open.</summary>
+    public bool CampMenuOpen => _campPanel?.Visible == true;
+    private ColorRect? _fadeRect;
+
+    /// <summary>The live 36-opcode event VM running on this stage.</summary>
+    public Wild3EventVm? EventVm => _eventVm;
+
+    /// <summary>The host recording and forwarding live event VM requests.</summary>
+    public Wild3Host? EventHost => _eventHost;
+
+    /// <summary>The current status of the live event script machine.</summary>
+    public ScriptStatus EventStatus => _eventMachine?.Status ?? ScriptStatus.Idle;
+
+    /// <summary>The currently displayed retail dialogue message, or empty when none is open.</summary>
+    public string ActiveDialogue => _dialogueLabel?.Visible == true ? _dialogueLabel.Text : "";
+
+    /// <summary>The engine's field the stage runs in.</summary>
+    public FieldScene Field => _field;
+
+    /// <summary>The stage the screen shows, when the disc holds it.</summary>
+    public Wild3StageModule? Stage { get; private set; }
+
+    /// <summary>The stage's name, as the disc spells it.</summary>
+    public string StageName => Stage?.Name ?? "";
+
+    /// <summary>The stage's title, as the disc's executable words it: "001 World Map", "T01 Little Rock".</summary>
+    public string StageTitle { get; private set; } = "";
+
+    /// <summary>
+    /// The tag the disc's map uses for this stage: "001" for the world map, "213" for the thirteenth event scene.
+    /// </summary>
+    public string StageTag { get; private set; } = "";
+
+    /// <summary>The map slice the stage stands in, or -1 when the retail's own code does not say.</summary>
+    public int StageSlice { get; private set; } = -1;
+
+    /// <summary>The cells of the stage's own area, as the disc's map holds them.</summary>
+    public int AreaCells { get; private set; }
+
+    /// <summary>The stage's own mesh: the field the stage stands in, as the disc packs it.</summary>
+    public Wild3PackedBlock? FieldMesh { get; private set; }
+
+    /// <summary>The meshes of the stage's own area, as the disc's map packs them.</summary>
+    public IReadOnlyList<Wild3PackedBlock> AreaMeshes { get; private set; } = [];
+
+    /// <summary>
+    /// The pieces of the stage's own area, read as the disc writes them: the stage's props, each written the way the
+    /// disc writes ground, and the ground the stage stands in at the disc's own full detail.
+    /// </summary>
+    public IReadOnlyList<Wild3StageMesh> AreaProps { get; private set; } = [];
+
+    /// <summary>World-space placements computed for <see cref="AreaProps"/> from the map slice's objects and cells.</summary>
+    public IReadOnlyList<Wild3StagePropPlacement> AreaPropPlacements { get; private set; } = [];
+
+    /// <summary>Count of retail opcode <c>0x0E</c> stage-module hooks dispatched during this stage's lifetime.</summary>
+    public int DispatchedStageHooks { get; private set; }
+
+    /// <summary>The stage's own field: the ground the disc gives the stage and the places the disc names in it.</summary>
+    public Wild3StageField? StageField { get; private set; }
+
+    /// <summary>
+    /// The picture of the player character the disc holds for the stage: the stage's own picture
+    /// whose colours are not of one hue, which is how the disc draws a character.
+    /// </summary>
+    public Wild3PictureSheet? PlayerPicture { get; private set; }
+
+    /// <summary>The picture of the player character as the stage draws it.</summary>
+    public Texture2D? PlayerDrawing => _portrait.Texture;
+
+    /// <summary>The stages the disc holds, by the name of the module that holds each of them.</summary>
+    public IReadOnlyList<string> StageNames { get; private set; } = [];
+
+    /// <summary>What the screen says when the stage cannot be shown.</summary>
+    public string Notice => _notice.Text;
+
+    public override void _Ready()
+    {
+        _content = GetNode<RetailContent>("/root/RetailContent");
+
+        _name = new Label { HorizontalAlignment = HorizontalAlignment.Center, AnchorRight = 1, OffsetTop = 16 };
+        AddChild(_name);
+        _notice = new Label
+        {
+            HorizontalAlignment = HorizontalAlignment.Center,
+            AnchorRight = 1,
+            OffsetTop = 48,
+            OffsetBottom = 152,
+            AutowrapMode = TextServer.AutowrapMode.WordSmart,
+        };
+        AddChild(_notice);
+        _program = new Label
+        {
+            HorizontalAlignment = HorizontalAlignment.Center,
+            AnchorRight = 1,
+            OffsetTop = 160,
+            OffsetBottom = 264,
+            AutowrapMode = TextServer.AutowrapMode.WordSmart,
+        };
+        _notice.Visible = false;
+        _program.Visible = false;
+        AddChild(_program);
+
+        // The picture of the player character, as the disc holds it, in the corner of the stage.
+        _portrait = new TextureRect
+        {
+            Visible = false,
+            AnchorTop = 1,
+            AnchorBottom = 1,
+            OffsetLeft = 16,
+            OffsetTop = -208,
+            OffsetRight = 208,
+            OffsetBottom = -16,
+            ExpandMode = TextureRect.ExpandModeEnum.IgnoreSize,
+            StretchMode = TextureRect.StretchModeEnum.KeepAspectCentered,
+        };
+        AddChild(_portrait);
+
+        // The disc's map: the slices the retail executable names, read from the installation.
+        try
+        {
+            if (_content.Executable is { } executable)
+                _map = new Wild3Map(
+                    Path.Combine(_content.GlobalRoot, RetailInstallation.DiscFolder, Wild3Map.File),
+                    executable);
+        }
+        catch (IOException)
+        {
+            _map = null;
+        }
+
+        // The engine's field: the stage's document goes into it and the stage runs in it.
+        _field = new FieldScene { Name = "Field" };
+        AddChild(_field);
+        BuildDialogueBox();
+
+        if (_content.Interpreter is { } interp
+            && _content.World.StageModule >= 0
+            && _content.World.StageModule < interp.Stages.Count)
+        {
+            int? savedSlice = _content.World.MapSlice >= 0 ? _content.World.MapSlice : null;
+            Load(interp.Stages[_content.World.StageModule].Name, savedSlice);
+        }
+        else
+        {
+            Load(NewGameStageName());
+        }
+    }
+
+    /// <summary>
+    /// The name of the stage a new game begins in, as the retail's own code names it: the stage module the retail's
+    /// "start a new game" screen changes to, read out of the disc's own executable.
+    /// </summary>
+    private string NewGameStageName()
+    {
+        if (_content.Executable is not { } executable) return AttractStage;
+        if (_content.Interpreter is not { } interpreter) return AttractStage;
+        Wild3StageSlot stage = executable.NewGameStage;
+        if (stage.Module < 0 || stage.Module >= interpreter.Stages.Count) return AttractStage;
+        return interpreter.Stages[stage.Module].Name;
+    }
+
+    /// <summary>Loads the named stage from the installation and shows it.</summary>
+    public void Load(string stage, int? overrideSlice = null)
+    {
+        _notice.Text = "";
+        _program.Text = "";
+        _stageFadeAlpha = 0.75f;
+        if (_fadeRect is not null) _fadeRect.Color = new Color(0f, 0f, 0f, _stageFadeAlpha);
+        if (_dialoguePanel is not null) _dialoguePanel.Visible = false;
+        if (_campPanel is not null) _campPanel.Visible = false;
+        if (_shopPanel is not null) _shopPanel.Visible = false;
+        if (_worldMapPanel is not null) _worldMapPanel.Visible = false;
+        _encounterWarningActive = false;
+        _encounterWarningTimer = 0f;
+        _lastPlayerPos = null;
+        InOverworld = overrideSlice == 0;
+        VisibleOverworldLandmarks = 0;
+        if (_overworldLandmarksRoot is not null && GodotObject.IsInstanceValid(_overworldLandmarksRoot))
+        {
+            _overworldLandmarksRoot.QueueFree();
+            _overworldLandmarksRoot = null;
+        }
+        StageTitle = "";
+        StageTag = "";
+        StageSlice = -1;
+        AreaCells = 0;
+        FieldMesh = null;
+        AreaMeshes = [];
+        StageField = null;
+        if (_content.Interpreter is not { } interpreter)
+        {
+            _notice.Text = _content.Failure;
+            return;
+        }
+        try
+        {
+            Stage = interpreter.Stage(stage);
+        }
+        catch (KeyNotFoundException missing)
+        {
+            Stage = null;
+            _notice.Text = missing.Message;
+            return;
+        }
+        StageNames = interpreter.Stages.Select(module => module.Name).ToArray();
+
+        // The stage's title: the disc's own executable words it, and the disc's own spelling reaches the screen.
+        if (_content.StageTitles is { } titles)
+        {
+            string id = Wild3StageTitle.IdOf(Stage.Name);
+            if (titles.TryGet(id, out string title)) StageTitle = $"{id} {title}";
+        }
+        _name.Text = StageTitle.Length > 0 ? StageTitle : Stage.Name;
+        if (_choicePanel is not null) _choicePanel.Visible = false;
+        switch (Stage.Name.ToLowerInvariant())
+        {
+            case "d01.bin": ShowChapterTitleCard("JET'S PROLOGUE", "The Nameless Drifter - Fallen Sanctuary"); break;
+            case "d02.bin": ShowChapterTitleCard("VIRGINIA'S PROLOGUE", "The Beginning - Boot Hill"); break;
+            case "d03.bin": ShowChapterTitleCard("CLIVE'S PROLOGUE", "The Bounty Hunter - Outlaw's Hideout"); break;
+            case "d04.bin": ShowChapterTitleCard("GALLOWS' PROLOGUE", "The Shaman - Shrine of Repose"); break;
+            case "d05.bin":
+            case "d50.bin": ShowChapterTitleCard("CHAPTER 1", "Wild Bunch - Runaway Express"); break;
+            default:
+                if (_chapterCard is not null) _chapterCard.Visible = false;
+                _chapterCardTimer = 0f;
+                break;
+        }
+
+        // The stage's tag in the disc's map: the map's blocks begin with it.
+        try
+        {
+            StageTag = Wild3StageTitle.TagOf(Stage.Name);
+        }
+        catch (InvalidDataException)
+        {
+            StageTag = "";
+        }
+
+        // The stage's map slice: the retail's own code states the stage it changes to and the slice it stands in.
+        _slots ??= new Wild3StageSlots(StageChanges(interpreter));
+        StageSlice = overrideSlice ?? _slots.SliceOf(Stage.Index);
+
+        // The stage's own area: the cells and the numbers the disc's map holds for it.
+        Wild3MapSlice? area = null;
+        if (_map is { } map && StageSlice >= 0 && StageSlice < map.Slices.Count)
+        {
+            area = map.Slices[StageSlice];
+            AreaCells = map.Cells(area).Count;
+            AreaMeshes = map.Meshes(area);
+            AreaProps = map.Props(area);
+            AreaPropPlacements = map.PropPlacements(area);
+        }
+
+        // The stage's own region: the disc's own region of the stage, which holds the stage's own mesh — the field
+        // the stage stands in — and the stage's own script. The field itself is the region's own numbers and cells.
+        Wild3StageField? stageField = null;
+        if (_content.Executable is { } retail && Stage.Kind < retail.StageRegions.Count)
+        {
+            var region = new Wild3StageRegion(
+                Path.Combine(_content.GlobalRoot, RetailInstallation.DiscFolder, Wild3StageRegion.File),
+                retail,
+                (int)Stage.Kind);
+            FieldMesh = region.Mesh;
+            stageField = new Wild3StageField(region);
+        }
+        StageField = stageField;
+
+        // The stage's own pictures: the disc holds the picture of the player character among
+        // them, and the stage shows it as the player's own picture.
+        if (_map is { } discMap && StageSlice >= 0 && StageSlice < discMap.Slices.Count)
+        {
+            var stagePictures = new Wild3StagePictures(discMap, discMap.Slices[StageSlice]);
+            PlayerPicture = stagePictures.PlayerPicture;
+        }
+        else
+        {
+            PlayerPicture = null;
+        }
+        ShowPlayerPicture(PlayerPicture);
+
+        // The stage's document: the engine's field takes the stage's models, its walk surface and its objects.
+        // The disc writes the stage's own ground as corners and triangles in the stage's own mesh, and the engine is
+        // given that ground: the corners walk on, the triangles join them, and the model draws them.
+        var walkmeshes = new Godot.Collections.Array();
+        var models = new Godot.Collections.Array();
+        var objects = new Godot.Collections.Array();
+        if (stageField is { } ground && ground.Mesh is { } mesh && mesh.TriangleCount > 0)
+        {
+            // The walk surface names the ground's corners and the triangles that join them; the model draws the same
+            // ground, corner by corner, three at a time.
+            var corners = new Godot.Collections.Array();
+            foreach (Wild3StageMesh.Corner corner in mesh.Corners)
+                corners.Add(new Godot.Collections.Array { corner.Place.X, corner.Place.Y, corner.Place.Z });
+            var triangles = new Godot.Collections.Array();
+            for (int triangle = 0; triangle < mesh.TriangleCount; triangle++)
+                triangles.Add(new Godot.Collections.Dictionary
+                {
+                    ["vertices"] = new Godot.Collections.Array
+                    {
+                        mesh.Triangles[triangle * 3],
+                        mesh.Triangles[triangle * 3 + 1],
+                        mesh.Triangles[triangle * 3 + 2],
+                    },
+                });
+            walkmeshes.Add(new Godot.Collections.Dictionary
+            {
+                ["vertices"] = corners,
+                ["triangles"] = triangles,
+            });
+            var vertices = new Godot.Collections.Array();
+            var texture = new Godot.Collections.Array();
+            var colours = new Godot.Collections.Array();
+            for (int triangle = 0; triangle < mesh.TriangleCount; triangle++)
+                for (int corner = 0; corner < 3; corner++)
+                {
+                    Wild3StageMesh.Corner point = mesh.Corners[mesh.Triangles[triangle * 3 + corner]];
+                    vertices.Add(new Godot.Collections.Array { point.Place.X, point.Place.Y, point.Place.Z });
+                    texture.Add(new Godot.Collections.Array { point.Texture.X, point.Texture.Y });
+                    // The disc's own colour for the corner: the whole of a colour is the number 128.
+                    colours.Add(new Godot.Collections.Array
+                    {
+                        point.Colour.X / Wild3StageMesh.ColourWhole,
+                        point.Colour.Y / Wild3StageMesh.ColourWhole,
+                        point.Colour.Z / Wild3StageMesh.ColourWhole,
+                        1f,
+                    });
+                }
+            models.Add(new Godot.Collections.Dictionary
+            {
+                ["blocks"] = new Godot.Collections.Array
+                {
+                    new Godot.Collections.Dictionary
+                    {
+                        ["groups"] = new Godot.Collections.Array
+                        {
+                            new Godot.Collections.Dictionary
+                            {
+                                ["vertices"] = vertices,
+                                ["uv"] = texture,
+                                ["colors"] = colours,
+                                ["texture"] = "",
+                            },
+                        },
+                    },
+                },
+            });
+            objects.Add(new Godot.Collections.Dictionary
+            {
+                ["id"] = 1,
+                ["model"] = 0,
+                ["position"] = new Godot.Collections.Array { 0f, 0f, 0f },
+            });
+            for (int propIdx = 0; propIdx < AreaProps.Count; propIdx++)
+            {
+                Wild3StageMesh prop = AreaProps[propIdx];
+                if (prop.TriangleCount <= 0) continue;
+                var pVerts = new Godot.Collections.Array();
+                var pUvs = new Godot.Collections.Array();
+                var pCols = new Godot.Collections.Array();
+                for (int t = 0; t < prop.TriangleCount; t++)
+                    for (int c = 0; c < 3; c++)
+                    {
+                        Wild3StageMesh.Corner pt = prop.Corners[prop.Triangles[t * 3 + c]];
+                        pVerts.Add(new Godot.Collections.Array { pt.Place.X, pt.Place.Y, pt.Place.Z });
+                        pUvs.Add(new Godot.Collections.Array { pt.Texture.X, pt.Texture.Y });
+                        pCols.Add(new Godot.Collections.Array
+                        {
+                            pt.Colour.X / Wild3StageMesh.ColourWhole,
+                            pt.Colour.Y / Wild3StageMesh.ColourWhole,
+                            pt.Colour.Z / Wild3StageMesh.ColourWhole,
+                            1f,
+                        });
+                    }
+                int modelId = models.Count;
+                models.Add(new Godot.Collections.Dictionary
+                {
+                    ["blocks"] = new Godot.Collections.Array
+                    {
+                        new Godot.Collections.Dictionary
+                        {
+                            ["groups"] = new Godot.Collections.Array
+                            {
+                                new Godot.Collections.Dictionary
+                                {
+                                    ["vertices"] = pVerts,
+                                    ["uv"] = pUvs,
+                                    ["colors"] = pCols,
+                                    ["texture"] = "",
+                                },
+                            },
+                        },
+                    },
+                });
+                Wild3StagePropPlacement pl = propIdx < AreaPropPlacements.Count
+                    ? AreaPropPlacements[propIdx]
+                    : new Wild3StagePropPlacement(propIdx, 0f, 0f, 0f, 1f, 1f, 1f);
+                objects.Add(new Godot.Collections.Dictionary
+                {
+                    ["id"] = 10 + propIdx,
+                    ["model"] = modelId,
+                    ["position"] = new Godot.Collections.Array { pl.X, pl.Y, pl.Z },
+                });
+            }
+            if (ground.Stand is { } stand)
+                objects.Add(new Godot.Collections.Dictionary
+                {
+                    ["id"] = 0,
+                    ["sprite"] = true,
+                    ["position"] = new Godot.Collections.Array { stand.X, stand.Y, stand.Z },
+                });
+        }
+        var document = new Godot.Collections.Dictionary
+        {
+            ["schema"] = 1,
+            ["presentation_hz"] = 60,
+            ["models"] = models,
+            ["walkmeshes"] = walkmeshes,
+            ["objects"] = objects,
+        };
+        if (_field.LoadField(document, new Godot.Collections.Dictionary()) != Error.Ok)
+        {
+            _notice.Text = $"Wild Arms 3 could not open the stage {Stage.Name}.";
+            return;
+        }
+        if (walkmeshes.Count > 0 && _field.AttachPlayer("0", _field.WalkmeshLayers[0]) != Error.Ok)
+        {
+            _notice.Text = $"Wild Arms 3 could not put the player on the stage {Stage.Name}.";
+            return;
+        }
+
+        // The view of the stage: the disc's own script sets the camera and the light when it runs, and until it does
+        // the stage is shown from above the place the player stands on.
+        if (_field.Actors.ContainsKey("0"))
+        {
+            // The camera looks across the field from where the player stands. The engine takes the azimuth in radians.
+            bool isTownStage = StageName.StartsWith("t", StringComparison.OrdinalIgnoreCase);
+            if (isTownStage)
+                _field.SetCameraGeometry(165f, 36f, 0.45f, 46f);
+            else
+                _field.SetCameraGeometry(310f, 44f, 0f, 45f);
+            _field.FollowCamera("0");
+            _field.PrepareDirectionalLight("stage");
+            _field.SetDirectionalLight("stage", new Color(1.0f, 0.94f, 0.84f), new Vector3(-0.4f, -1f, -0.6f));
+            _field.SetAmbientLight(new Color(0.45f, 0.42f, 0.46f));
+            ApplyStageVisuals();
+            SpawnStageFieldProps3D();
+        }
+
+        // The stage's own colour table: the console's 256 colours, read off the disc.
+        // The stage's own image out of the event data: the program, the colour table and the records the disc gives
+        // this stage and no other.
+        Wild3EventImage eventImage = interpreter.EventData.ImageAt(Stage.Index);
+        var palette = eventImage.Palette;
+        if (palette.Count != Wild3EventImage.PaletteCount)
+            throw new InvalidOperationException($"Wild Arms 3's colour table holds {palette.Count} colours, not {Wild3EventImage.PaletteCount}.");
+
+        if (Stage.Code.Length == 0)
+        {
+            _notice.Text = $"The stage {Stage.Name} holds no code of its own.";
+            return;
+        }
+
+        // What the disc holds, said plainly: the stage's own tag, the map slice it stands in, the cells of its area,
+        // and the field the disc packs for the stage.
+        string where = StageTag.Length > 0 ? $"the map's block {StageTag}" : "the map";
+        string slice = StageSlice >= 0
+            ? $"the map's slice {StageSlice}, which holds {AreaCells} of the stage's cells"
+            : "a slice of the map the retail's own code does not name";
+        string field = StageField is { } ownField
+            ? $"The stage's own ground is the {ownField.Maximum.X - ownField.Minimum.X} by {ownField.Maximum.Z - ownField.Minimum.Z} the disc gives it, written as {ownField.Ground.Count} corners and {ownField.TriangleCount} triangles. The disc's own stage record divides it into {ownField.CellCount} cells, and the map's own holds {ownField.MapCells.Count} cells of its own."
+            : "The disc's own region of this stage holds no field of its own.";
+        string pieces = StageField?.Mesh is { } groundMesh && groundMesh.Pieces.Count > 0
+            ? $" The disc writes that ground in {groundMesh.Pieces.Count} pieces, and each piece takes a rect of the one sheet the ground is drawn from."
+            : string.Empty;
+        string scenarios = Stage.Names.Count > 0
+            ? $" The stage's own code stands for {string.Join(", ", Stage.Names)}."
+            : string.Empty;
+        int propCorners = 0;
+        foreach (Wild3StageMesh prop in AreaProps) propCorners += prop.Corners.Count;
+        string areaMeshes = AreaMeshes.Count > 0
+            ? $"Its area holds {AreaMeshes.Count} meshes of the disc's own, {propCorners} corners of them, each one a piece of the stage's own geometry written the way the disc writes ground."
+            : "Its area holds no mesh of its own.";
+        string maps = _map == null
+            ? "The disc's map is not installed."
+            : $"The disc's map is {_map.Slices.Count} slices of the stage's own tables; its geometry is still in the console's own format.";
+        string player = PlayerPicture is { } own
+            ? $"The disc holds the picture of the player character for this stage: {own.Width} by {own.Height} pixels, in {own.HueCount} families of colour."
+            : "The disc holds no picture of the player character for this stage.";
+        int things = eventImage.Records.Count;
+        int withText = 0;
+        Wild3EventRecord? spoken = null;
+        foreach (Wild3EventRecord record in eventImage.Records)
+        {
+            if (record.Text is null) continue;
+            withText++;
+            spoken ??= record;
+        }
+        string messages = spoken is { } first
+            ? $"The disc holds {things} things for this stage and {withText} of them carry the game's own text, the first of them saying \"{first.Text}\""
+            : $"The disc holds {things} things for this stage, none of which carry text";
+        _notice.Text = $"The stage {Stage.Name} runs; {where} holds its own tables. "
+            + $"{field}{pieces} {scenarios}{areaMeshes} The stage stands in {slice}. {maps} {player} {messages} The disc holds {StageNames.Count} stages.";
+
+        // The retail 36-opcode event VM (0x00..0x23): scan all 78 stage images and run entry 0 of this stage.
+        _stageSfxBank = _content.LoadStageSfxBank(Stage.Index);
+        _nextEventIndex = 1;
+        var eventVm = new Wild3EventVm(_content.World, catalog: _content.Catalog);
+        eventVm.OnStageHook = HandleStageHook;
+        ScriptOpcodeScan eventScan = eventVm.ScanAll(interpreter.EventData);
+        int implemented = eventScan.Usages.Count(usage => usage.Implemented);
+        _program.Text = $"Wild Arms 3 event VM: {eventImage.EventEntries.Count} event scripts in this stage, "
+            + $"{implemented}/{eventScan.Usages.Count} used opcodes implemented ({Wild3EventVm.OpcodeCount} total). "
+            + RunStageEvent(eventVm, eventImage, Stage.Name);
+    }
+
+    /// <summary>
+    /// Runs the disc's own stage program and says where the interpreter stops: the script address, the opcode, the
+    /// operands that followed it and the disc's own text for the thing the instruction names.
+    /// </summary>
+    /// <summary>
+    /// Runs the disc's own stage program and says what it named: every opcode of the disc's own space is implemented,
+    /// so the program runs to its end and the game is told what every instruction named. A program the interpreter
+    /// cannot run stops with the script address, the opcode, the operands that followed it and the disc's own text
+    /// for the thing the instruction names.
+    /// </summary>
+    private static StyleBoxFlat CreateWindowStyle() => new()
+    {
+        BgColor = new Color(0.06f, 0.11f, 0.24f, 0.92f),
+        BorderColor = new Color(0.88f, 0.74f, 0.36f, 0.95f),
+        BorderWidthLeft = 2,
+        BorderWidthTop = 2,
+        BorderWidthRight = 2,
+        BorderWidthBottom = 2,
+        CornerRadiusTopLeft = 4,
+        CornerRadiusTopRight = 4,
+        CornerRadiusBottomLeft = 4,
+        CornerRadiusBottomRight = 4,
+        ContentMarginLeft = 14,
+        ContentMarginTop = 10,
+        ContentMarginRight = 14,
+        ContentMarginBottom = 10,
+    };
+
+    private void ApplyStageVisuals()
+    {
+        // 1. Dynamic Filgaia sky palette per stage type (Overworld desert / Western town / Twilight dungeon).
+        WorldEnvironment? skyEnv = _field.GetNodeOrNull<WorldEnvironment>("FilgaiaSky");
+        ProceduralSkyMaterial skyMat;
+        if (skyEnv is null)
+        {
+            skyMat = new ProceduralSkyMaterial();
+            var env = new Godot.Environment
+            {
+                BackgroundMode = Godot.Environment.BGMode.Sky,
+                Sky = new Sky { SkyMaterial = skyMat },
+                AmbientLightSource = Godot.Environment.AmbientSource.Sky,
+                AmbientLightEnergy = 0.68f,
+            };
+            skyEnv = new WorldEnvironment { Name = "FilgaiaSky", Environment = env };
+            _field.AddChild(skyEnv);
+        }
+        else
+        {
+            skyMat = skyEnv.Environment?.Sky?.SkyMaterial as ProceduralSkyMaterial ?? new ProceduralSkyMaterial();
+        }
+        bool isTown = !InOverworld && StageName.StartsWith("t", StringComparison.OrdinalIgnoreCase);
+        bool isDungeon = !InOverworld && !isTown;
+        skyMat.SkyTopColor = InOverworld ? new Color(0.14f, 0.38f, 0.74f) : isTown ? new Color(0.22f, 0.46f, 0.78f) : new Color(0.08f, 0.10f, 0.24f);
+        skyMat.SkyHorizonColor = InOverworld ? new Color(0.94f, 0.68f, 0.38f) : isTown ? new Color(0.96f, 0.78f, 0.54f) : new Color(0.42f, 0.28f, 0.22f);
+        skyMat.GroundHorizonColor = isDungeon ? new Color(0.24f, 0.18f, 0.14f) : new Color(0.78f, 0.54f, 0.32f);
+        skyMat.GroundBottomColor = isDungeon ? new Color(0.10f, 0.08f, 0.08f) : new Color(0.36f, 0.24f, 0.14f);
+        if (skyEnv.Environment is { } stageEnv)
+            stageEnv.AmbientLightEnergy = isTown ? 1.25f : InOverworld ? 0.95f : 0.80f;
+
+        DirectionalLight3D? stageSun = _field.GetNodeOrNull<DirectionalLight3D>("FilgaiaStageSun");
+        if (stageSun is null)
+        {
+            stageSun = new DirectionalLight3D
+            {
+                Name = "FilgaiaStageSun",
+                RotationDegrees = new Vector3(-48f, 34f, 0f),
+            };
+            _field.AddChild(stageSun);
+        }
+        stageSun.Visible = !InOverworld;
+        stageSun.LightColor = isTown ? new Color(1.0f, 0.95f, 0.85f) : new Color(0.86f, 0.86f, 0.98f);
+        stageSun.LightEnergy = isTown ? 1.65f : 1.05f;
+
+        // 2. Apply decoded retail stage texture atlas onto all 3D stage ground & prop meshes.
+        if (PlayerDrawing is { } stageTex)
+        {
+            var mat = new StandardMaterial3D
+            {
+                AlbedoTexture = stageTex,
+                VertexColorUseAsAlbedo = true,
+                CullMode = BaseMaterial3D.CullModeEnum.Disabled,
+                TextureFilter = BaseMaterial3D.TextureFilterEnum.Linear,
+                EmissionEnabled = true,
+                EmissionTexture = stageTex,
+                EmissionEnergyMultiplier = isTown ? 0.55f : 0.25f,
+            };
+            ApplyMaterialRecursive(_field, mat);
+        }
+
+        // 3. Attach a visible 3D Virginia drifter avatar onto player actor "0".
+        if (_field.Actors.TryGetValue("0", out Node3D? playerNode) && playerNode.GetNodeOrNull<Node3D>("DrifterAvatar") is null)
+        {
+            var avatar = new Node3D { Name = "DrifterAvatar", Scale = new Vector3(0.55f, 0.55f, 0.55f) };
+            var coat = new MeshInstance3D
+            {
+                Name = "Coat",
+                Mesh = new CapsuleMesh { Radius = 7f, Height = 26f },
+                Position = new Vector3(0f, 15f, 0f),
+                MaterialOverride = CreateCelMaterial(new Color(0.42f, 0.22f, 0.68f), 0.55f),
+            };
+            var scarf = new MeshInstance3D
+            {
+                Name = "Scarf",
+                Mesh = new CylinderMesh { TopRadius = 7.5f, BottomRadius = 8.5f, Height = 5f },
+                Position = new Vector3(0f, 24f, 0f),
+                MaterialOverride = CreateCelMaterial(new Color(0.92f, 0.20f, 0.22f), 0.45f),
+            };
+            var head = new MeshInstance3D
+            {
+                Name = "Head",
+                Mesh = new SphereMesh { Radius = 6f },
+                Position = new Vector3(0f, 31f, 0f),
+                MaterialOverride = CreateCelMaterial(new Color(0.98f, 0.84f, 0.72f), 0.45f),
+            };
+            var hair = new MeshInstance3D
+            {
+                Name = "Hair",
+                Mesh = new BoxMesh { Size = new Vector3(13f, 7f, 13f) },
+                Position = new Vector3(0f, 34.5f, 0f),
+                MaterialOverride = CreateCelMaterial(new Color(0.58f, 0.30f, 0.14f), 0.45f),
+            };
+            var excl = new Node3D { Name = "EncounterExclamation", Visible = false };
+            var exclMat = new StandardMaterial3D
+            {
+                AlbedoColor = new Color(1.0f, 0.96f, 0.72f),
+                EmissionEnabled = true,
+                Emission = new Color(1.0f, 0.92f, 0.40f),
+                EmissionEnergyMultiplier = 1.6f,
+                ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded,
+            };
+            excl.AddChild(new MeshInstance3D
+            {
+                Name = "Stem",
+                Mesh = new CapsuleMesh { Radius = 2.4f, Height = 16f },
+                Position = new Vector3(0f, 56f, 0f),
+                MaterialOverride = exclMat,
+            });
+            excl.AddChild(new MeshInstance3D
+            {
+                Name = "Dot",
+                Mesh = new SphereMesh { Radius = 2.6f },
+                Position = new Vector3(0f, 44f, 0f),
+                MaterialOverride = exclMat,
+            });
+            var virginiaTail = new MeshInstance3D
+            {
+                Name = "VirginiaScarfTail",
+                Mesh = new BoxMesh { Size = new Vector3(4.5f, 2f, 13f) },
+                Position = new Vector3(-1.5f, 23f, 8f),
+                RotationDegrees = new Vector3(-20f, 12f, 0f),
+                MaterialOverride = CreateCelMaterial(new Color(0.92f, 0.20f, 0.22f), 0.35f),
+            };
+            var jetCrest = new MeshInstance3D
+            {
+                Name = "JetHairCrest",
+                Mesh = new PrismMesh { Size = new Vector3(11f, 9f, 11f) },
+                Position = new Vector3(0f, 40f, 0f),
+                MaterialOverride = CreateCelMaterial(new Color(0.92f, 0.78f, 0.36f), 0.40f),
+                Visible = false,
+            };
+            var cliveHat = new Node3D { Name = "CliveHat", Visible = false };
+            var hatMat = CreateCelMaterial(new Color(0.24f, 0.18f, 0.16f), 0.40f);
+            cliveHat.AddChild(new MeshInstance3D { Mesh = new CylinderMesh { TopRadius = 13.5f, BottomRadius = 14f, Height = 1.6f, RadialSegments = 14 }, Position = new Vector3(0f, 36.5f, 0f), MaterialOverride = hatMat });
+            cliveHat.AddChild(new MeshInstance3D { Mesh = new CylinderMesh { TopRadius = 6f, BottomRadius = 7.2f, Height = 6.5f, RadialSegments = 12 }, Position = new Vector3(0f, 40f, 0f), MaterialOverride = hatMat });
+            var gallowsMantle = new Node3D { Name = "GallowsMantle", Visible = false };
+            gallowsMantle.AddChild(new MeshInstance3D { Mesh = new CylinderMesh { TopRadius = 8.5f, BottomRadius = 13f, Height = 6.5f, RadialSegments = 10 }, Position = new Vector3(0f, 24.5f, 0f), MaterialOverride = CreateCelMaterial(new Color(0.86f, 0.70f, 0.36f), 0.40f) });
+            gallowsMantle.AddChild(new MeshInstance3D { Mesh = new CylinderMesh { TopRadius = 7.2f, BottomRadius = 7.2f, Height = 2.4f, RadialSegments = 12 }, Position = new Vector3(0f, 34f, 0f), MaterialOverride = CreateCelMaterial(new Color(0.88f, 0.24f, 0.18f), 0.30f) });
+
+            avatar.AddChild(coat);
+            avatar.AddChild(scarf);
+            avatar.AddChild(head);
+            avatar.AddChild(hair);
+            avatar.AddChild(virginiaTail);
+            avatar.AddChild(jetCrest);
+            avatar.AddChild(cliveHat);
+            avatar.AddChild(gallowsMantle);
+            avatar.AddChild(excl);
+            playerNode.AddChild(avatar);
+        }
+        SyncFieldAvatarAppearance();
+    }
+
+    private static void ApplyMaterialRecursive(Node node, Material mat)
+    {
+        if (node is MeshInstance3D mi && mi.GetParent()?.Name != "DrifterAvatar")
+            mi.MaterialOverride = mat;
+        foreach (Node child in node.GetChildren())
+            ApplyMaterialRecursive(child, mat);
+    }
+
+    private void BuildDialogueBox()
+    {
+        FontFile? font = _content.CreateGodotFont(Wild3FontFace.Compact16);
+
+        _dialoguePanel = new PanelContainer
+        {
+            Visible = false,
+            AnchorLeft = 0.08f,
+            AnchorRight = 0.92f,
+            AnchorTop = 0.70f,
+            AnchorBottom = 0.94f,
+            MouseFilter = Control.MouseFilterEnum.Ignore,
+        };
+        _dialoguePanel.AddThemeStyleboxOverride("panel", CreateWindowStyle());
+        var dlgRow = new HBoxContainer { MouseFilter = Control.MouseFilterEnum.Ignore };
+        dlgRow.AddThemeConstantOverride("separation", 12);
+
+        _portraitFrame = new PanelContainer
+        {
+            Visible = false,
+            CustomMinimumSize = new Vector2(80f, 80f),
+            SizeFlagsVertical = Control.SizeFlags.ShrinkCenter,
+            MouseFilter = Control.MouseFilterEnum.Ignore,
+        };
+        _portraitFrame.AddThemeStyleboxOverride("panel", new StyleBoxFlat
+        {
+            BgColor = new Color(0.08f, 0.12f, 0.24f, 0.95f),
+            BorderColor = new Color(0.95f, 0.78f, 0.34f, 0.95f),
+            BorderWidthLeft = 2,
+            BorderWidthTop = 2,
+            BorderWidthRight = 2,
+            BorderWidthBottom = 2,
+            CornerRadiusTopLeft = 4,
+            CornerRadiusTopRight = 4,
+            CornerRadiusBottomLeft = 4,
+            CornerRadiusBottomRight = 4,
+        });
+        var portraitStack = new Control { CustomMinimumSize = new Vector2(72f, 72f), MouseFilter = Control.MouseFilterEnum.Ignore };
+        _portraitRect = new TextureRect
+        {
+            AnchorRight = 1f,
+            AnchorBottom = 1f,
+            ExpandMode = TextureRect.ExpandModeEnum.IgnoreSize,
+            StretchMode = TextureRect.StretchModeEnum.KeepAspectCentered,
+            MouseFilter = Control.MouseFilterEnum.Ignore,
+        };
+        portraitStack.AddChild(_portraitRect);
+        _portraitInitial = new Label
+        {
+            AnchorRight = 1f,
+            AnchorBottom = 1f,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Bottom,
+            Modulate = new Color(1f, 0.92f, 0.55f),
+            MouseFilter = Control.MouseFilterEnum.Ignore,
+        };
+        if (font is not null) _portraitInitial.AddThemeFontOverride("font", font);
+        _portraitInitial.AddThemeFontSizeOverride("font_size", 13);
+        _portraitInitial.AddThemeColorOverride("font_shadow_color", Colors.Black);
+        _portraitInitial.AddThemeConstantOverride("shadow_offset_x", 1);
+        _portraitInitial.AddThemeConstantOverride("shadow_offset_y", 1);
+        portraitStack.AddChild(_portraitInitial);
+        _portraitFrame.AddChild(portraitStack);
+        dlgRow.AddChild(_portraitFrame);
+
+        var dlgBox = new VBoxContainer
+        {
+            SizeFlagsHorizontal = Control.SizeFlags.ExpandFill,
+            MouseFilter = Control.MouseFilterEnum.Ignore,
+        };
+        _speakerLabel = new Label
+        {
+            Visible = false,
+            Modulate = new Color(1f, 0.88f, 0.45f),
+            MouseFilter = Control.MouseFilterEnum.Ignore,
+        };
+        if (font is not null) _speakerLabel.AddThemeFontOverride("font", font);
+        _speakerLabel.AddThemeFontSizeOverride("font_size", 19);
+        _speakerLabel.AddThemeColorOverride("font_outline_color", new Color(0.05f, 0.04f, 0.02f));
+        _speakerLabel.AddThemeConstantOverride("outline_size", 3);
+        dlgBox.AddChild(_speakerLabel);
+
+        _speakerDivider = new ColorRect
+        {
+            Visible = false,
+            Color = new Color(0.95f, 0.78f, 0.34f, 0.75f),
+            CustomMinimumSize = new Vector2(0f, 2f),
+            SizeFlagsHorizontal = Control.SizeFlags.ExpandFill,
+            MouseFilter = Control.MouseFilterEnum.Ignore,
+        };
+        dlgBox.AddChild(_speakerDivider);
+
+        _dialogueLabel = new Label
+        {
+            AutowrapMode = TextServer.AutowrapMode.WordSmart,
+            VerticalAlignment = VerticalAlignment.Top,
+            HorizontalAlignment = HorizontalAlignment.Left,
+            SizeFlagsHorizontal = Control.SizeFlags.ExpandFill,
+            SizeFlagsVertical = Control.SizeFlags.ExpandFill,
+            MouseFilter = Control.MouseFilterEnum.Ignore,
+        };
+        if (font is not null) _dialogueLabel.AddThemeFontOverride("font", font);
+        _dialogueLabel.AddThemeFontSizeOverride("font_size", 18);
+        dlgBox.AddChild(_dialogueLabel);
+
+        _dialoguePromptLabel = new Label
+        {
+            Text = "[Circle] Next >>",
+            HorizontalAlignment = HorizontalAlignment.Right,
+            Modulate = new Color(1f, 0.90f, 0.42f),
+            MouseFilter = Control.MouseFilterEnum.Ignore,
+        };
+        if (font is not null) _dialoguePromptLabel.AddThemeFontOverride("font", font);
+        _dialoguePromptLabel.AddThemeFontSizeOverride("font_size", 14);
+        dlgBox.AddChild(_dialoguePromptLabel);
+        dlgRow.AddChild(dlgBox);
+        _dialoguePanel.AddChild(dlgRow);
+        AddChild(_dialoguePanel);
+
+        if (font is not null)
+        {
+            _name.AddThemeFontOverride("font", font);
+            _name.AddThemeFontSizeOverride("font_size", 20);
+            _name.Modulate = new Color(1f, 0.92f, 0.58f);
+            _name.AddThemeColorOverride("font_shadow_color", new Color(0f, 0f, 0f, 0.85f));
+            _name.AddThemeConstantOverride("shadow_offset_x", 2);
+            _name.AddThemeConstantOverride("shadow_offset_y", 2);
+        }
+        _ecnLabel = new Label
+        {
+            AnchorLeft = 0.50f,
+            AnchorRight = 0.99f,
+            AnchorTop = 0.02f,
+            AnchorBottom = 0.08f,
+            HorizontalAlignment = HorizontalAlignment.Right,
+            Modulate = new Color(0.95f, 0.90f, 0.62f),
+            MouseFilter = Control.MouseFilterEnum.Ignore,
+        };
+        if (font is not null) _ecnLabel.AddThemeFontOverride("font", font);
+        _ecnLabel.AddThemeFontSizeOverride("font_size", 16);
+        AddChild(_ecnLabel);
+
+        _compassPanel = new PanelContainer
+        {
+            AnchorLeft = 0.015f,
+            AnchorRight = 0.385f,
+            AnchorTop = 0.855f,
+            AnchorBottom = 0.975f,
+            MouseFilter = Control.MouseFilterEnum.Ignore,
+        };
+        _compassPanel.AddThemeStyleboxOverride("panel", CreateWindowStyle());
+        var compassRow = new HBoxContainer { MouseFilter = Control.MouseFilterEnum.Ignore };
+        compassRow.AddThemeConstantOverride("separation", 8);
+        _compassPortraitFrame = new PanelContainer
+        {
+            CustomMinimumSize = new Vector2(54, 54),
+            SizeFlagsVertical = Control.SizeFlags.ShrinkCenter,
+            MouseFilter = Control.MouseFilterEnum.Ignore,
+        };
+        var cpStyle = new StyleBoxFlat
+        {
+            BgColor = new Color(0.06f, 0.08f, 0.16f, 0.95f),
+            BorderColor = new Color(0.95f, 0.42f, 0.52f),
+            BorderWidthLeft = 2, BorderWidthRight = 2, BorderWidthTop = 2, BorderWidthBottom = 2,
+            ContentMarginLeft = 2, ContentMarginRight = 2, ContentMarginTop = 2, ContentMarginBottom = 2,
+        };
+        _compassPortraitFrame.AddThemeStyleboxOverride("panel", cpStyle);
+        _compassPortraitRect = new TextureRect
+        {
+            CustomMinimumSize = new Vector2(48, 48),
+            ExpandMode = TextureRect.ExpandModeEnum.IgnoreSize,
+            StretchMode = TextureRect.StretchModeEnum.KeepAspectCentered,
+            MouseFilter = Control.MouseFilterEnum.Ignore,
+        };
+        _compassPortraitFrame.AddChild(_compassPortraitRect);
+        _compassLabel = new Label
+        {
+            VerticalAlignment = VerticalAlignment.Center,
+            HorizontalAlignment = HorizontalAlignment.Left,
+            SizeFlagsHorizontal = Control.SizeFlags.ExpandFill,
+            SizeFlagsVertical = Control.SizeFlags.ExpandFill,
+            Modulate = new Color(0.95f, 0.90f, 0.68f),
+            MouseFilter = Control.MouseFilterEnum.Ignore,
+        };
+        if (font is not null) _compassLabel.AddThemeFontOverride("font", font);
+        _compassLabel.AddThemeFontSizeOverride("font_size", 14);
+        compassRow.AddChild(_compassPortraitFrame);
+        compassRow.AddChild(_compassLabel);
+        _compassPanel.AddChild(compassRow);
+        AddChild(_compassPanel);
+        RefreshEcnHud();
+
+        _fadeRect = new ColorRect
+        {
+            AnchorRight = 1,
+            AnchorBottom = 1,
+            Color = new Color(0f, 0f, 0f, 0f),
+            MouseFilter = Control.MouseFilterEnum.Ignore,
+        };
+        AddChild(_fadeRect);
+
+        _campPanel = new PanelContainer
+        {
+            Visible = false,
+            AnchorLeft = 0.08f,
+            AnchorRight = 0.92f,
+            AnchorTop = 0.08f,
+            AnchorBottom = 0.88f,
+        };
+        _campPanel.AddThemeStyleboxOverride("panel", CreateWindowStyle());
+        var campVBox = new VBoxContainer { SizeFlagsVertical = Control.SizeFlags.ExpandFill, SizeFlagsHorizontal = Control.SizeFlags.ExpandFill };
+        campVBox.AddThemeConstantOverride("separation", 8);
+        var portraitStrip = new HBoxContainer { SizeFlagsHorizontal = Control.SizeFlags.ExpandFill, CustomMinimumSize = new Vector2(0, 74) };
+        portraitStrip.AddThemeConstantOverride("separation", 8);
+        Color[] drifterAccents = [new(0.95f, 0.42f, 0.52f), new(0.96f, 0.72f, 0.28f), new(0.45f, 0.72f, 0.96f), new(0.38f, 0.88f, 0.62f)];
+        for (int i = 0; i < 4; i++)
+        {
+            var card = new PanelContainer { SizeFlagsHorizontal = Control.SizeFlags.ExpandFill };
+            var cardStyle = CreateWindowStyle();
+            cardStyle.BorderColor = drifterAccents[i];
+            cardStyle.ContentMarginLeft = 8;
+            cardStyle.ContentMarginRight = 8;
+            cardStyle.ContentMarginTop = 6;
+            cardStyle.ContentMarginBottom = 6;
+            card.AddThemeStyleboxOverride("panel", cardStyle);
+            var hbox = new HBoxContainer();
+            hbox.AddThemeConstantOverride("separation", 8);
+            var pRect = new TextureRect
+            {
+                CustomMinimumSize = new Vector2(54, 54),
+                ExpandMode = TextureRect.ExpandModeEnum.IgnoreSize,
+                StretchMode = TextureRect.StretchModeEnum.KeepAspectCentered,
+            };
+            var infoBox = new VBoxContainer { SizeFlagsHorizontal = Control.SizeFlags.ExpandFill };
+            var pLabel = new Label { HorizontalAlignment = HorizontalAlignment.Left };
+            if (font is not null) pLabel.AddThemeFontOverride("font", font);
+            pLabel.AddThemeFontSizeOverride("font_size", 14);
+            var hpBar = new ProgressBar
+            {
+                MinValue = 0,
+                MaxValue = 100,
+                Value = 100,
+                ShowPercentage = false,
+                CustomMinimumSize = new Vector2(0, 10),
+                SizeFlagsHorizontal = Control.SizeFlags.ExpandFill,
+            };
+            hpBar.AddThemeStyleboxOverride("fill", new StyleBoxFlat { BgColor = new Color(0.24f, 0.84f, 0.36f) });
+            hpBar.AddThemeStyleboxOverride("background", new StyleBoxFlat { BgColor = new Color(0.14f, 0.14f, 0.22f) });
+            infoBox.AddChild(pLabel);
+            infoBox.AddChild(hpBar);
+            hbox.AddChild(pRect);
+            hbox.AddChild(infoBox);
+            card.AddChild(hbox);
+            portraitStrip.AddChild(card);
+            _campCards[i] = card;
+            _campCardPortraits[i] = pRect;
+            _campCardLabels[i] = pLabel;
+            _campCardHpBars[i] = hpBar;
+        }
+        campVBox.AddChild(portraitStrip);
+        _campLabel = new Label
+        {
+            AutowrapMode = TextServer.AutowrapMode.WordSmart,
+            VerticalAlignment = VerticalAlignment.Top,
+            HorizontalAlignment = HorizontalAlignment.Left,
+            SizeFlagsVertical = Control.SizeFlags.ExpandFill,
+        };
+        if (font is not null) _campLabel.AddThemeFontOverride("font", font);
+        _campLabel.AddThemeFontSizeOverride("font_size", 16);
+        campVBox.AddChild(_campLabel);
+        _campPanel.AddChild(campVBox);
+        AddChild(_campPanel);
+
+        _shopPanel = new PanelContainer
+        {
+            Visible = false,
+            AnchorLeft = 0.10f,
+            AnchorRight = 0.90f,
+            AnchorTop = 0.10f,
+            AnchorBottom = 0.86f,
+        };
+        _shopPanel.AddThemeStyleboxOverride("panel", CreateWindowStyle());
+        _shopLabel = new Label
+        {
+            AutowrapMode = TextServer.AutowrapMode.WordSmart,
+            VerticalAlignment = VerticalAlignment.Top,
+            HorizontalAlignment = HorizontalAlignment.Left,
+            SizeFlagsVertical = Control.SizeFlags.ExpandFill,
+        };
+        if (font is not null) _shopLabel.AddThemeFontOverride("font", font);
+        _shopLabel.AddThemeFontSizeOverride("font_size", 17);
+        _shopPanel.AddChild(_shopLabel);
+        AddChild(_shopPanel);
+
+        _encounterBanner = new PanelContainer
+        {
+            Visible = false,
+            AnchorLeft = 0.28f,
+            AnchorRight = 0.72f,
+            AnchorTop = 0.12f,
+            AnchorBottom = 0.21f,
+            MouseFilter = Control.MouseFilterEnum.Ignore,
+        };
+        _encounterBanner.AddThemeStyleboxOverride("panel", CreateWindowStyle());
+        _encounterBannerLabel = new Label
+        {
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center,
+            Modulate = new Color(1f, 0.94f, 0.48f),
+            MouseFilter = Control.MouseFilterEnum.Ignore,
+        };
+        if (font is not null) _encounterBannerLabel.AddThemeFontOverride("font", font);
+        _encounterBannerLabel.AddThemeFontSizeOverride("font_size", 22);
+        _encounterBanner.AddChild(_encounterBannerLabel);
+        AddChild(_encounterBanner);
+
+        _worldMapPanel = new PanelContainer
+        {
+            Visible = false,
+            AnchorLeft = 0.08f,
+            AnchorRight = 0.92f,
+            AnchorTop = 0.10f,
+            AnchorBottom = 0.84f,
+        };
+        _worldMapPanel.AddThemeStyleboxOverride("panel", CreateWindowStyle());
+        var wmVBox = new VBoxContainer { SizeFlagsHorizontal = Control.SizeFlags.ExpandFill, SizeFlagsVertical = Control.SizeFlags.ExpandFill };
+        wmVBox.AddThemeConstantOverride("separation", 8);
+        var wmBarRow = new HBoxContainer { SizeFlagsHorizontal = Control.SizeFlags.ExpandFill };
+        wmBarRow.AddThemeConstantOverride("separation", 8);
+        static StyleBoxFlat MakeWmBarBg() => new()
+        {
+            BgColor = new Color(0.10f, 0.11f, 0.18f),
+            BorderColor = new Color(0.56f, 0.48f, 0.28f),
+            BorderWidthLeft = 1, BorderWidthRight = 1, BorderWidthTop = 1, BorderWidthBottom = 1,
+        };
+        var discTag = new Label { Text = "RADAR", Modulate = new Color(1f, 0.88f, 0.36f) };
+        if (font is not null) discTag.AddThemeFontOverride("font", font);
+        discTag.AddThemeFontSizeOverride("font_size", 14);
+        _worldMapDiscoveryBar = new ProgressBar { CustomMinimumSize = new Vector2(120, 14), SizeFlagsHorizontal = Control.SizeFlags.ExpandFill, SizeFlagsVertical = Control.SizeFlags.ShrinkCenter, MaxValue = FilgaiaLandmarks.Length, Value = 0, ShowPercentage = false };
+        _worldMapDiscoveryBar.AddThemeStyleboxOverride("background", MakeWmBarBg());
+        _worldMapDiscoveryBar.AddThemeStyleboxOverride("fill", new StyleBoxFlat { BgColor = new Color(0.95f, 0.78f, 0.24f) });
+        var compTag = new Label { Text = "FILGAIA", Modulate = new Color(0.45f, 0.94f, 0.62f) };
+        if (font is not null) compTag.AddThemeFontOverride("font", font);
+        compTag.AddThemeFontSizeOverride("font_size", 14);
+        _worldMapCompletionBar = new ProgressBar { CustomMinimumSize = new Vector2(120, 14), SizeFlagsHorizontal = Control.SizeFlags.ExpandFill, SizeFlagsVertical = Control.SizeFlags.ShrinkCenter, MaxValue = 100, Value = 0, ShowPercentage = false };
+        _worldMapCompletionBar.AddThemeStyleboxOverride("background", MakeWmBarBg());
+        _worldMapCompletionBar.AddThemeStyleboxOverride("fill", new StyleBoxFlat { BgColor = new Color(0.26f, 0.86f, 0.48f) });
+        wmBarRow.AddChild(discTag);
+        wmBarRow.AddChild(_worldMapDiscoveryBar);
+        wmBarRow.AddChild(compTag);
+        wmBarRow.AddChild(_worldMapCompletionBar);
+        wmVBox.AddChild(wmBarRow);
+        _worldMapLabel = new Label
+        {
+            AutowrapMode = TextServer.AutowrapMode.WordSmart,
+            VerticalAlignment = VerticalAlignment.Top,
+            HorizontalAlignment = HorizontalAlignment.Left,
+            SizeFlagsVertical = Control.SizeFlags.ExpandFill,
+        };
+        if (font is not null) _worldMapLabel.AddThemeFontOverride("font", font);
+        _worldMapLabel.AddThemeFontSizeOverride("font_size", 16);
+        wmVBox.AddChild(_worldMapLabel);
+        _worldMapPanel.AddChild(wmVBox);
+        AddChild(_worldMapPanel);
+
+        _chapterCard = new PanelContainer
+        {
+            Visible = false,
+            AnchorLeft = 0.16f,
+            AnchorRight = 0.84f,
+            AnchorTop = 0.12f,
+            AnchorBottom = 0.28f,
+            MouseFilter = Control.MouseFilterEnum.Ignore,
+        };
+        _chapterCard.AddThemeStyleboxOverride("panel", CreateWindowStyle());
+        var chapterBox = new VBoxContainer
+        {
+            Alignment = BoxContainer.AlignmentMode.Center,
+            SizeFlagsHorizontal = Control.SizeFlags.ExpandFill,
+            SizeFlagsVertical = Control.SizeFlags.ExpandFill,
+            MouseFilter = Control.MouseFilterEnum.Ignore,
+        };
+        chapterBox.AddThemeConstantOverride("separation", 6);
+        _chapterCardHeading = new Label
+        {
+            HorizontalAlignment = HorizontalAlignment.Center,
+            Modulate = new Color(1f, 0.88f, 0.40f),
+            MouseFilter = Control.MouseFilterEnum.Ignore,
+        };
+        if (font is not null) _chapterCardHeading.AddThemeFontOverride("font", font);
+        _chapterCardHeading.AddThemeFontSizeOverride("font_size", 24);
+        _chapterCardHeading.AddThemeColorOverride("font_outline_color", new Color(0.06f, 0.04f, 0.02f));
+        _chapterCardHeading.AddThemeConstantOverride("outline_size", 4);
+        chapterBox.AddChild(_chapterCardHeading);
+
+        chapterBox.AddChild(new ColorRect
+        {
+            Color = new Color(0.95f, 0.78f, 0.34f, 0.85f),
+            CustomMinimumSize = new Vector2(0f, 2f),
+            SizeFlagsHorizontal = Control.SizeFlags.ExpandFill,
+            MouseFilter = Control.MouseFilterEnum.Ignore,
+        });
+
+        _chapterCardLabel = new Label
+        {
+            HorizontalAlignment = HorizontalAlignment.Center,
+            Modulate = new Color(0.95f, 0.96f, 1.0f),
+            MouseFilter = Control.MouseFilterEnum.Ignore,
+        };
+        if (font is not null) _chapterCardLabel.AddThemeFontOverride("font", font);
+        _chapterCardLabel.AddThemeFontSizeOverride("font_size", 17);
+        chapterBox.AddChild(_chapterCardLabel);
+
+        _chapterCard.AddChild(chapterBox);
+        AddChild(_chapterCard);
+
+        _choiceFont = font;
+        _choicePanel = new PanelContainer
+        {
+            Visible = false,
+            AnchorLeft = 0.56f,
+            AnchorRight = 0.95f,
+            AnchorTop = 0.55f,
+            AnchorBottom = 0.82f,
+        };
+        _choicePanel.AddThemeStyleboxOverride("panel", CreateWindowStyle());
+        var choiceBox = new VBoxContainer
+        {
+            SizeFlagsHorizontal = Control.SizeFlags.ExpandFill,
+            SizeFlagsVertical = Control.SizeFlags.ExpandFill,
+        };
+        choiceBox.AddThemeConstantOverride("separation", 6);
+
+        _choiceQuestionLabel = new Label
+        {
+            AutowrapMode = TextServer.AutowrapMode.WordSmart,
+            Modulate = new Color(1.0f, 0.88f, 0.42f),
+        };
+        if (font is not null) _choiceQuestionLabel.AddThemeFontOverride("font", font);
+        _choiceQuestionLabel.AddThemeFontSizeOverride("font_size", 18);
+        choiceBox.AddChild(_choiceQuestionLabel);
+
+        _choiceDivider = new ColorRect
+        {
+            Color = new Color(0.95f, 0.78f, 0.34f, 0.75f),
+            CustomMinimumSize = new Vector2(0f, 2f),
+            SizeFlagsHorizontal = Control.SizeFlags.ExpandFill,
+        };
+        choiceBox.AddChild(_choiceDivider);
+
+        _choiceOptionsBox = new VBoxContainer
+        {
+            SizeFlagsHorizontal = Control.SizeFlags.ExpandFill,
+            SizeFlagsVertical = Control.SizeFlags.ExpandFill,
+        };
+        _choiceOptionsBox.AddThemeConstantOverride("separation", 4);
+        choiceBox.AddChild(_choiceOptionsBox);
+
+        var choiceHint = new Label
+        {
+            Text = "[U/D] Choose   [Circle] Confirm",
+            HorizontalAlignment = HorizontalAlignment.Right,
+            Modulate = new Color(0.82f, 0.90f, 1.0f),
+        };
+        if (font is not null) choiceHint.AddThemeFontOverride("font", font);
+        choiceHint.AddThemeFontSizeOverride("font_size", 13);
+        choiceBox.AddChild(choiceHint);
+
+        _choicePanel.AddChild(choiceBox);
+        AddChild(_choicePanel);
+    }
+
+    /// <summary>Creates a Wild Arms 3 cel-shaded 2-tone Toon material with an inverted-hull black ink outline pass.</summary>
+    private static StandardMaterial3D CreateCelMaterial(Color albedo, float outlineThickness = 0.45f)
+    {
+        var outline = new StandardMaterial3D
+        {
+            ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded,
+            AlbedoColor = new Color(0.06f, 0.04f, 0.05f),
+            CullMode = BaseMaterial3D.CullModeEnum.Front,
+            Grow = true,
+            GrowAmount = outlineThickness,
+        };
+        return new StandardMaterial3D
+        {
+            AlbedoColor = albedo,
+            DiffuseMode = BaseMaterial3D.DiffuseModeEnum.Toon,
+            SpecularMode = BaseMaterial3D.SpecularModeEnum.Toon,
+            Roughness = 0.85f,
+            NextPass = outline,
+        };
+    }
+
+    /// <summary>Displays a cinematic Wild Arms 3 Prologue / Chapter Title Card that fades out automatically.</summary>
+    public void ShowChapterTitleCard(string heading, string subtitle, float durationSeconds = 2.8f)
+    {
+        if (_chapterCard is null || _chapterCardLabel is null) return;
+        if (_chapterCardHeading is not null)
+        {
+            _chapterCardHeading.Text = heading;
+            _chapterCardLabel.Text = subtitle;
+        }
+        else
+        {
+            _chapterCardLabel.Text = $"{heading}\n{subtitle}";
+        }
+        _chapterCard.Modulate = Colors.White;
+        _chapterCard.Visible = true;
+        _chapterCardTimer = durationSeconds;
+    }
+
+    /// <summary>Opens an interactive retail dialogue choice box (e.g. Yes / No or branch options).</summary>
+    public void OpenChoicePrompt(string question, params string[] options)
+    {
+        if (_choicePanel is null || options.Length == 0) return;
+        _choiceQuestion = question;
+        _choiceOptions = options;
+        _selectedChoice = 0;
+        LastConfirmedChoice = -1;
+        _choicePanel.Visible = true;
+        RefreshChoicePrompt();
+    }
+
+    public int SelectChoice(int delta)
+    {
+        if (_choiceOptions.Length == 0) return 0;
+        _selectedChoice = ((_selectedChoice + delta) % _choiceOptions.Length + _choiceOptions.Length) % _choiceOptions.Length;
+        RefreshChoicePrompt();
+        return _selectedChoice;
+    }
+
+    public int ConfirmChoice()
+    {
+        if (!ChoicePromptOpen) return -1;
+        LastConfirmedChoice = _selectedChoice;
+        if (_choicePanel is not null) _choicePanel.Visible = false;
+        if (_eventMachine is { Variables.Count: > 0 }) _eventMachine.Variables[0] = LastConfirmedChoice;
+        return LastConfirmedChoice;
+    }
+
+    private void RefreshChoicePrompt()
+    {
+        if (_choiceOptionsBox is null) return;
+        bool hasQ = _choiceQuestion.Length > 0;
+        if (_choiceQuestionLabel is not null)
+        {
+            _choiceQuestionLabel.Visible = hasQ;
+            _choiceQuestionLabel.Text = _choiceQuestion;
+        }
+        if (_choiceDivider is not null) _choiceDivider.Visible = hasQ;
+        foreach (Node child in _choiceOptionsBox.GetChildren())
+            child.QueueFree();
+        for (int i = 0; i < _choiceOptions.Length; i++)
+        {
+            bool selected = i == _selectedChoice;
+            var opt = new Label
+            {
+                Text = (selected ? ">> " : "   ") + _choiceOptions[i],
+                Modulate = selected ? new Color(1.0f, 0.92f, 0.45f) : new Color(0.90f, 0.92f, 0.98f),
+            };
+            if (_choiceFont is not null) opt.AddThemeFontOverride("font", _choiceFont);
+            opt.AddThemeFontSizeOverride("font_size", 17);
+            _choiceOptionsBox.AddChild(opt);
+        }
+    }
+
+    private void RefreshEcnHud()
+    {
+        UpdateCompassHud();
+        if (_ecnLabel is null) return;
+        int idx = _content.World.ActiveLeaderIndex;
+        string leader = idx >= 0 && idx < _content.World.Party.Count ? _content.World.Party[idx].Name : "Virginia";
+        string ride = _content.World.ActiveTransport != Wild3Transport.Foot ? $" ({_content.World.ActiveTransport})" : "";
+        int ecnFilled = Math.Clamp(_content.World.EncounterGauge, 0, 10);
+        string ecnBar = "[" + new string('*', ecnFilled) + new string('-', 10 - ecnFilled) + "]";
+        Wild3EncounterTier ecnTier = _content.World.EvaluateEncounterTier();
+        string baseHud = $"ECN {ecnBar} {ecnFilled}/10  Migrant Lv{_content.World.MigrantLevel}{ride}";
+        string extra = _encounterWarningActive
+            ? (ecnTier == Wild3EncounterTier.GreenFree ? "[!] GREEN ECN - [Circle] FREE Cancel" : ecnTier == Wild3EncounterTier.WhiteCancellable ? "[!] ENCOUNTER - [Circle] Cancel (ECN)" : "[!] RED ECN - Engage!")
+            : _toolFeedback;
+        _ecnLabel.Text = extra.Length > 0 ? $"{baseHud}\n{extra}" : baseHud;
+        if (_encounterBanner is not null && _encounterBannerLabel is not null)
+        {
+            _encounterBanner.Visible = _encounterWarningActive;
+            if (_encounterWarningActive)
+            {
+                if (_chapterCard is not null) _chapterCard.Visible = false;
+                Color tierColor = ecnTier switch
+                {
+                    Wild3EncounterTier.GreenFree => new Color(0.32f, 0.96f, 0.48f),
+                    Wild3EncounterTier.WhiteCancellable => new Color(1f, 0.94f, 0.48f),
+                    _ => new Color(1f, 0.36f, 0.28f),
+                };
+                _encounterBannerLabel.Text = ecnTier switch
+                {
+                    Wild3EncounterTier.GreenFree => $"[!] GREEN ENCOUNTER!   [Circle] FREE Cancel (Migrant Lv{_content.World.MigrantLevel})",
+                    Wild3EncounterTier.WhiteCancellable => $"[!] ENCOUNTER!   [Circle] Cancel (ECN {ecnFilled}/10)",
+                    _ => "[!] RED ENCOUNTER!   (ECN Empty - Engage!)",
+                };
+                _encounterBannerLabel.Modulate = tierColor;
+                StyleBoxFlat bannerStyle = CreateWindowStyle();
+                bannerStyle.BorderColor = tierColor;
+                _encounterBanner.AddThemeStyleboxOverride("panel", bannerStyle);
+            }
+        }
+        if (_field.Actors.TryGetValue("0", out Node3D? pNode)
+            && pNode.GetNodeOrNull<Node3D>("DrifterAvatar/EncounterExclamation") is { } exclNode)
+        {
+            exclNode.Visible = _encounterWarningActive;
+            if (_encounterWarningActive && exclNode.GetNodeOrNull<MeshInstance3D>("Stem")?.MaterialOverride is StandardMaterial3D em)
+            {
+                em.AlbedoColor = ecnTier == Wild3EncounterTier.GreenFree ? new Color(0.28f, 0.98f, 0.48f) : ecnTier == Wild3EncounterTier.WhiteCancellable ? new Color(1.0f, 0.96f, 0.72f) : new Color(1.0f, 0.24f, 0.20f);
+                em.Emission = ecnTier == Wild3EncounterTier.GreenFree ? new Color(0.22f, 0.95f, 0.42f) : ecnTier == Wild3EncounterTier.WhiteCancellable ? new Color(1.0f, 0.92f, 0.40f) : new Color(1.0f, 0.20f, 0.16f);
+            }
+        }
+    }
+
+    /// <summary>Cancels an encounter using <see cref="Wild3World.TryCancelEncounter"/> (FREE on Green, -1 ECN on White, fails on Red).</summary>
+    public bool TryCancelEncounter()
+    {
+        if (!_content.World.TryCancelEncounter()) return false;
+        _encounterWarningActive = false;
+        _encounterWarningTimer = 0f;
+        _stepAccumulator = 0f;
+        RefreshEcnHud();
+        return true;
+    }
+
+    /// <summary>Accumulates field movement distance; raises the retail [!] encounter warning once threshold is reached.</summary>
+    public bool RecordFieldStep(float distance, float threshold = 120f)
+    {
+        if (distance <= 0f) return _encounterWarningActive;
+        _stepAccumulator += distance;
+        _content.World.TotalSteps += (long)Math.Max(1f, distance);
+        if (_stepAccumulator >= threshold)
+        {
+            _stepAccumulator = 0f;
+            _encounterWarningActive = true;
+            _encounterWarningTimer = 2.5f;
+            RefreshEcnHud();
+        }
+        return _encounterWarningActive;
+    }
+
+    /// <summary>Cycles the active field lead character (and thus their signature Tool).</summary>
+    public int CycleFieldLeader(int delta)
+    {
+        int leader = _content.World.CycleLeader(delta);
+        SyncFieldAvatarAppearance();
+        RefreshEcnHud();
+        return leader;
+    }
+
+    private void SyncFieldAvatarAppearance()
+    {
+        if (!_field.Actors.TryGetValue("0", out Node3D? playerNode)) return;
+        if (playerNode.GetNodeOrNull<Node3D>("DrifterAvatar") is not { } avatar) return;
+        int idx = _content.World.ActiveLeaderIndex;
+        (Color coatCol, Color scarfCol, Color hairCol) = idx switch
+        {
+            1 => (new Color(0.66f, 0.36f, 0.16f), new Color(0.92f, 0.72f, 0.20f), new Color(0.84f, 0.72f, 0.42f)), // Jet
+            2 => (new Color(0.22f, 0.34f, 0.56f), new Color(0.78f, 0.66f, 0.48f), new Color(0.26f, 0.18f, 0.14f)), // Clive
+            3 => (new Color(0.18f, 0.52f, 0.44f), new Color(0.92f, 0.88f, 0.76f), new Color(0.86f, 0.88f, 0.92f)), // Gallows
+            _ => (new Color(0.42f, 0.22f, 0.68f), new Color(0.92f, 0.20f, 0.22f), new Color(0.58f, 0.30f, 0.14f)), // Virginia
+        };
+        if (avatar.GetNodeOrNull<MeshInstance3D>("Coat")?.MaterialOverride is StandardMaterial3D cm) cm.AlbedoColor = coatCol;
+        if (avatar.GetNodeOrNull<MeshInstance3D>("Scarf")?.MaterialOverride is StandardMaterial3D sm) sm.AlbedoColor = scarfCol;
+        if (avatar.GetNodeOrNull<MeshInstance3D>("Hair")?.MaterialOverride is StandardMaterial3D hm) hm.AlbedoColor = hairCol;
+        if (avatar.GetNodeOrNull<Node3D>("VirginiaScarfTail") is { } vt) vt.Visible = idx == 0;
+        if (avatar.GetNodeOrNull<Node3D>("JetHairCrest") is { } jc) jc.Visible = idx == 1;
+        if (avatar.GetNodeOrNull<Node3D>("CliveHat") is { } ch) ch.Visible = idx == 2;
+        if (avatar.GetNodeOrNull<Node3D>("GallowsMantle") is { } gm) gm.Visible = idx == 3;
+        SyncFieldTransportVisual();
+    }
+
+    private void SyncFieldTransportVisual()
+    {
+        if (!_field.Actors.TryGetValue("0", out Node3D? playerNode)) return;
+        if (playerNode.GetNodeOrNull<Node3D>("FieldTransportMount3D") is { } oldMount) oldMount.QueueFree();
+        Wild3Transport mode = _content.World.ActiveTransport;
+        if (mode == Wild3Transport.Lombardia)
+            _field.SetCameraGeometry(390f, 38f, 0f, 52f);
+        else if (mode == Wild3Transport.Sandcraft)
+            _field.SetCameraGeometry(345f, 41f, 0f, 48f);
+        else if (!InOverworld && StageName.StartsWith("t", StringComparison.OrdinalIgnoreCase))
+            _field.SetCameraGeometry(165f, 36f, 0.45f, 46f);
+        else
+            _field.SetCameraGeometry(310f, 44f, 0f, 45f);
+
+        if (playerNode.GetNodeOrNull<Node3D>("DrifterAvatar") is { } avatar)
+            avatar.Position = new Vector3(0f, mode == Wild3Transport.Foot ? 0f : (mode == Wild3Transport.Lombardia ? 32f : (mode == Wild3Transport.Sandcraft ? 14f : 12f)), 0f);
+        if (mode == Wild3Transport.Foot) return;
+
+        var mount = new Node3D { Name = "FieldTransportMount3D" };
+        if (mode == Wild3Transport.Horse)
+        {
+            var bodyMat = CreateCelMaterial(new Color(0.58f, 0.34f, 0.18f), 0.35f);
+            var maneMat = CreateCelMaterial(new Color(0.22f, 0.14f, 0.10f), 0.25f);
+            mount.AddChild(new MeshInstance3D { Mesh = new BoxMesh { Size = new Vector3(12f, 10f, 24f) }, Position = new Vector3(0f, 10f, 0f), MaterialOverride = bodyMat });
+            mount.AddChild(new MeshInstance3D { Mesh = new BoxMesh { Size = new Vector3(7f, 10f, 8f) }, Position = new Vector3(0f, 17f, -11f), MaterialOverride = bodyMat });
+            mount.AddChild(new MeshInstance3D { Mesh = new BoxMesh { Size = new Vector3(3f, 8f, 4f) }, Position = new Vector3(0f, 18f, -6.5f), MaterialOverride = maneMat });
+            mount.AddChild(new MeshInstance3D { Mesh = new BoxMesh { Size = new Vector3(2.8f, 7f, 3f) }, Position = new Vector3(0f, 9f, 13f), RotationDegrees = new Vector3(22f, 0f, 0f), MaterialOverride = maneMat });
+            foreach (float lx in new[] { -4.2f, 4.2f })
+                foreach (float lz in new[] { -8.5f, 8.5f })
+                    mount.AddChild(new MeshInstance3D { Mesh = new BoxMesh { Size = new Vector3(3f, 7.5f, 3f) }, Position = new Vector3(lx, 3.75f, lz), MaterialOverride = bodyMat });
+        }
+        else if (mode == Wild3Transport.Sandcraft)
+        {
+            mount.Position = new Vector3(0f, 4f, 0f);
+            var hullMat = CreateCelMaterial(new Color(0.76f, 0.70f, 0.58f), 0.35f);
+            if (_content.LoadStageObjectTexture(0) is { } platingTex) hullMat.AlbedoTexture = platingTex;
+            var glowMat = new StandardMaterial3D { AlbedoColor = new Color(0.28f, 0.88f, 1.0f), EmissionEnabled = true, Emission = new Color(0.28f, 0.88f, 1.0f), EmissionEnergyMultiplier = 1.8f, ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded };
+            mount.AddChild(new MeshInstance3D { Mesh = new BoxMesh { Size = new Vector3(22f, 8f, 34f) }, Position = new Vector3(0f, 7f, 0f), MaterialOverride = hullMat });
+            mount.AddChild(new MeshInstance3D { Mesh = new BoxMesh { Size = new Vector3(8f, 2.5f, 16f) }, Position = new Vector3(-14f, 6f, 4f), RotationDegrees = new Vector3(0f, 0f, -12f), MaterialOverride = hullMat });
+            mount.AddChild(new MeshInstance3D { Mesh = new BoxMesh { Size = new Vector3(8f, 2.5f, 16f) }, Position = new Vector3(14f, 6f, 4f), RotationDegrees = new Vector3(0f, 0f, 12f), MaterialOverride = hullMat });
+            mount.AddChild(new MeshInstance3D { Name = "SandcraftThruster", Mesh = new CylinderMesh { TopRadius = 4f, BottomRadius = 5.5f, Height = 7f }, Position = new Vector3(0f, 7f, 18.5f), RotationDegrees = new Vector3(90f, 0f, 0f), MaterialOverride = glowMat });
+        }
+        else // Lombardia (Cel-Shaded Crimson & Silver Dragon Airship at Aerial Altitude)
+        {
+            mount.Position = new Vector3(0f, 14f, 0f);
+            var dragonMat = CreateCelMaterial(new Color(0.88f, 0.20f, 0.24f), 0.35f);
+            dragonMat.EmissionEnabled = true;
+            dragonMat.Emission = new Color(0.88f, 0.20f, 0.24f);
+            dragonMat.EmissionEnergyMultiplier = 0.36f;
+            var wingMat = CreateCelMaterial(new Color(0.92f, 0.94f, 0.98f), 0.30f);
+            wingMat.EmissionEnabled = true;
+            wingMat.Emission = new Color(0.88f, 0.92f, 0.98f);
+            wingMat.EmissionEnergyMultiplier = 0.34f;
+            var crestMat = CreateCelMaterial(new Color(1.0f, 0.84f, 0.28f), 0.25f);
+            crestMat.EmissionEnabled = true;
+            crestMat.Emission = new Color(1.0f, 0.84f, 0.28f);
+            crestMat.EmissionEnergyMultiplier = 0.38f;
+            var jetMat = new StandardMaterial3D { AlbedoColor = new Color(1.0f, 0.62f, 0.16f), EmissionEnabled = true, Emission = new Color(1.0f, 0.56f, 0.14f), EmissionEnergyMultiplier = 2.0f, ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded };
+            mount.AddChild(new MeshInstance3D { Mesh = new BoxMesh { Size = new Vector3(14f, 10f, 42f) }, Position = new Vector3(0f, 14f, 0f), MaterialOverride = dragonMat });
+            mount.AddChild(new MeshInstance3D { Mesh = new PrismMesh { Size = new Vector3(10f, 10f, 12f) }, Position = new Vector3(0f, 16f, -24f), RotationDegrees = new Vector3(-90f, 0f, 0f), MaterialOverride = crestMat });
+            mount.AddChild(new MeshInstance3D { Name = "WingLeft", Mesh = new BoxMesh { Size = new Vector3(32f, 2.5f, 16f) }, Position = new Vector3(-20f, 16f, 3f), RotationDegrees = new Vector3(0f, 16f, -10f), MaterialOverride = wingMat });
+            mount.AddChild(new MeshInstance3D { Name = "WingRight", Mesh = new BoxMesh { Size = new Vector3(32f, 2.5f, 16f) }, Position = new Vector3(20f, 16f, 3f), RotationDegrees = new Vector3(0f, -16f, 10f), MaterialOverride = wingMat });
+            mount.AddChild(new MeshInstance3D { Mesh = new BoxMesh { Size = new Vector3(20f, 2f, 8f) }, Position = new Vector3(0f, 17f, 20f), MaterialOverride = wingMat });
+            mount.AddChild(new MeshInstance3D { Name = "LombardiaThruster", Mesh = new CylinderMesh { TopRadius = 3.2f, BottomRadius = 5.0f, Height = 8f }, Position = new Vector3(0f, 14f, 24f), RotationDegrees = new Vector3(90f, 0f, 0f), MaterialOverride = jetMat });
+        }
+        playerNode.AddChild(mount);
+    }
+
+    private void SpawnFieldToolEffect(Wild3Tool tool)
+    {
+        if (!_field.Actors.TryGetValue("0", out Node3D? playerNode)) return;
+        if (_toolEffect3D is not null && GodotObject.IsInstanceValid(_toolEffect3D)) _toolEffect3D.QueueFree();
+        _toolEffectKind = tool;
+        (Mesh mesh, Color col, Vector3 pos) = tool switch
+        {
+            Wild3Tool.Tindercrest => ((Mesh)new SphereMesh { Radius = 7f }, new Color(1.0f, 0.52f, 0.14f), new Vector3(0f, 16f, -24f)),
+            Wild3Tool.Boomerang => (new TorusMesh { InnerRadius = 5f, OuterRadius = 8f }, new Color(0.28f, 0.88f, 1.0f), new Vector3(0f, 16f, -26f)),
+            Wild3Tool.Bombs => (new SphereMesh { Radius = 7.5f }, new Color(0.95f, 0.22f, 0.20f), new Vector3(0f, 10f, -22f)),
+            Wild3Tool.Freezer => (new PrismMesh { Size = new Vector3(12f, 18f, 12f) }, new Color(0.55f, 0.90f, 1.0f), new Vector3(0f, 16f, -24f)),
+            _ => (new TorusMesh { InnerRadius = 22f, OuterRadius = 26f }, new Color(1.0f, 0.88f, 0.28f), new Vector3(0f, 4f, 0f)),
+        };
+        static StandardMaterial3D MakeGlow(Color c, float energy = 2.0f) => new()
+        {
+            AlbedoColor = c,
+            EmissionEnabled = true,
+            Emission = c,
+            EmissionEnergyMultiplier = energy,
+            ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded,
+        };
+        _toolEffect3D = new MeshInstance3D
+        {
+            Name = "FieldToolEffect3D",
+            Mesh = mesh,
+            Position = pos,
+            MaterialOverride = MakeGlow(col, 1.8f),
+        };
+        if (tool == Wild3Tool.Boomerang)
+        {
+            var bladeMat = MakeGlow(new Color(1.0f, 0.88f, 0.34f), 2.2f);
+            _toolEffect3D.AddChild(new MeshInstance3D { Mesh = new BoxMesh { Size = new Vector3(16f, 1.8f, 3.2f) }, RotationDegrees = new Vector3(0f, 25f, 0f), MaterialOverride = bladeMat });
+            _toolEffect3D.AddChild(new MeshInstance3D { Mesh = new BoxMesh { Size = new Vector3(3.2f, 1.8f, 16f) }, RotationDegrees = new Vector3(0f, 25f, 0f), MaterialOverride = bladeMat });
+        }
+        else if (tool == Wild3Tool.Tindercrest)
+        {
+            _toolEffect3D.AddChild(new MeshInstance3D { Mesh = new TorusMesh { InnerRadius = 8f, OuterRadius = 10.5f }, RotationDegrees = new Vector3(24f, 0f, 0f), MaterialOverride = MakeGlow(new Color(1.0f, 0.90f, 0.35f), 2.4f) });
+        }
+        else if (tool == Wild3Tool.Bombs)
+        {
+            _toolEffect3D.AddChild(new MeshInstance3D { Mesh = new SphereMesh { Radius = 3.2f }, Position = new Vector3(0f, 8.5f, 0f), MaterialOverride = MakeGlow(new Color(1.0f, 0.88f, 0.25f), 2.8f) });
+        }
+        else if (tool == Wild3Tool.Freezer)
+        {
+            _toolEffect3D.AddChild(new MeshInstance3D { Mesh = new TorusMesh { InnerRadius = 9f, OuterRadius = 11.5f }, MaterialOverride = MakeGlow(new Color(0.80f, 0.96f, 1.0f), 2.2f) });
+        }
+        else
+        {
+            _toolEffect3D.AddChild(new MeshInstance3D { Mesh = new TorusMesh { InnerRadius = 14f, OuterRadius = 16.5f }, MaterialOverride = MakeGlow(new Color(1.0f, 0.96f, 0.65f), 2.2f) });
+        }
+        playerNode.AddChild(_toolEffect3D);
+    }
+
+    /// <summary>Uses the active lead character's Wild Arms 3 field Tool (Tindercrest, Boomerang, Bombs, Freezer).</summary>
+    public Wild3Tool UseFieldTool()
+    {
+        Wild3Tool tool = _content.World.ActiveTool;
+        int idx = _content.World.ActiveLeaderIndex;
+        string leader = idx >= 0 && idx < _content.World.Party.Count ? _content.World.Party[idx].Name : "Virginia";
+        _toolFeedback = tool switch
+        {
+            Wild3Tool.Tindercrest => $"{leader} ignites Tindercrest!",
+            Wild3Tool.Boomerang => $"{leader} throws Boomerang!",
+            Wild3Tool.Bombs => $"{leader} places Bombs!",
+            Wild3Tool.Freezer => $"{leader} casts Freezer!",
+            _ => $"{leader} scans with Radar!",
+        };
+        if (StageSlice >= 0) _content.World.DiscoverLocation(StageSlice % 64);
+        if (!InOverworld && tool is Wild3Tool.Tindercrest or Wild3Tool.Boomerang or Wild3Tool.Bombs or Wild3Tool.Freezer)
+        {
+            int puzzleIdx = ((int)tool + ((Stage?.Index ?? 0) % 5) * 4) % 20;
+            if (_content.World.SolvePuzzle(puzzleIdx))
+            {
+                _content.World.Gella = Math.Min(Wild3EventVm.MaxGella, _content.World.Gella + 100);
+                _toolFeedback += " [PUZZLE SOLVED! +100G]";
+            }
+        }
+        _toolFeedbackTimer = 2.0f;
+        SpawnFieldToolEffect(tool);
+        if (_content.LoadSfxClip(0) is { } clip)
+        {
+            _sfxPlayer ??= new AudioStreamPlayer();
+            if (_sfxPlayer.GetParent() is null) AddChild(_sfxPlayer);
+            _sfxPlayer.VolumeDb = _content.EffectiveSfxVolumeDb;
+            _sfxPlayer.Stream = clip;
+            _sfxPlayer.Play();
+        }
+        RefreshEcnHud();
+        return tool;
+    }
+
+    /// <summary>Opens or closes the in-game Camp Menu showing party status, ARM bullets, Migrant/ECN, items, Heal Berry, and Save.</summary>
+    public void ToggleCampMenu()
+    {
+        if (_campPanel is null || _campLabel is null) return;
+        _campPanel.Visible = !_campPanel.Visible;
+        if (_bgmPlayer is not null)
+            _bgmPlayer.VolumeDb = _content.AudioMuted ? _content.EffectiveBgmVolumeDb : (_campPanel.Visible ? _content.BgmVolumeDb - 6f : _content.BgmVolumeDb);
+        if (!_campPanel.Visible) { _campStatus = ""; return; }
+        if (_worldMapPanel is not null) _worldMapPanel.Visible = false;
+        if (ShopOpen) CloseShop();
+        if (_chapterCard is not null) _chapterCard.Visible = false;
+        _chapterCardTimer = 0f;
+        RefreshCampMenu();
+    }
+
+    /// <summary>Rests at an Inn (50 Gella) from the Camp Menu, restoring full HP, VIT, ARMs, and ECN.</summary>
+    public bool RestAtCampInn()
+    {
+        bool ok = _content.World.RestAtInn(50);
+        _campStatus = ok ? "Rested at Inn! HP, VIT, ARMs, and ECN restored." : "Not enough Gella (need 50G).";
+        RefreshCampMenu();
+        return ok;
+    }
+
+    /// <summary>Swaps the lead character with the next party member in formation.</summary>
+    public bool SwapCampLeader()
+    {
+        bool ok = _content.World.SwapPartyMembers(0, 1);
+        _campStatus = ok ? $"Formation updated: {_content.World.Party[0].Name} now leads!" : "Need at least 2 party members.";
+        RefreshCampMenu();
+        return ok;
+    }
+
+    /// <summary>Toggles Front/Back Row formation for the active leader from Camp Page 0.</summary>
+    public bool ToggleCampBackRow()
+    {
+        int idx = Math.Clamp(_content.World.ActiveLeaderIndex, 0, Math.Max(0, _content.World.Party.Count - 1));
+        if (idx >= _content.World.Party.Count) return false;
+        bool back = _content.World.ToggleBackRow(idx);
+        _campStatus = $"{_content.World.Party[idx].Name} moved to {(back ? "Back" : "Front")} Row.";
+        RefreshCampMenu();
+        return back;
+    }
+
+    /// <summary>Uses a held LVL Apple (+1 Level) or Tiny Flower (+1 Luck tier) on the active leader from Camp Page 0, returning the item ID or -1.</summary>
+    public int UseCampBoostItem()
+    {
+        int idx = Math.Clamp(_content.World.ActiveLeaderIndex, 0, Math.Max(0, _content.World.Party.Count - 1));
+        if (idx >= _content.World.Party.Count) return -1;
+        Wild3PartyMember m = _content.World.Party[idx];
+        if (_content.World.UseLvlApple(idx))
+        {
+            _campStatus = $"LVL Apple used: {m.Name} reached Lv{m.Level}!";
+            RefreshCampMenu();
+            return Wild3ItemIds.LvlApple;
+        }
+        if (_content.World.UseTinyFlower(idx))
+        {
+            _campStatus = $"Tiny Flower used: {m.Name}'s Luck rose to {m.Luck}!";
+            RefreshCampMenu();
+            return Wild3ItemIds.TinyFlower;
+        }
+        _campStatus = "No usable LVL Apple or Tiny Flower for " + m.Name + ".";
+        RefreshCampMenu();
+        return -1;
+    }
+
+    /// <summary>Spends 1 PS Point on the active leader to learn <paramref name="skill"/> from the Camp Menu.</summary>
+    /// <summary>Spends 1 PS Point on the active drifter to rank up their lowest-ranked Personal Skill across all 13 skills.</summary>
+    public Wild3PersonalSkill? LearnNextCampPersonalSkill()
+    {
+        int idx = Math.Clamp(_content.World.ActiveLeaderIndex, 0, Math.Max(0, _content.World.Party.Count - 1));
+        Wild3PersonalSkill? learned = _content.World.LearnBalancedPersonalSkill(idx);
+        _campStatus = learned is { } sk && idx < _content.World.Party.Count
+            ? $"{_content.World.Party[idx].Name} learned {sk} (Rank {_content.World.GetPersonalSkillRank(idx, sk)})!"
+            : "No PS Points available (level up in battle to earn PS).";
+        RefreshCampMenu();
+        return learned;
+    }
+
+    public bool LearnCampPersonalSkill(Wild3PersonalSkill skill)
+    {
+        int idx = Math.Clamp(_content.World.ActiveLeaderIndex, 0, Math.Max(0, _content.World.Party.Count - 1));
+        bool ok = _content.World.LearnPersonalSkill(idx, skill);
+        _campStatus = ok ? $"Learned Personal Skill: {skill}!" : "No PS Points available.";
+        RefreshCampMenu();
+        return ok;
+    }
+
+    /// <summary>Harvests all mature Secret Garden plots (growth &gt;= 3) from the Camp Menu.</summary>
+    public int HarvestCampGarden()
+    {
+        int yield = _content.World.GardenHarvestYield;
+        int harvested = _content.World.HarvestAllReadyPlots();
+        if (harvested > 0)
+        {
+            _campStatus = $"Harvested {harvested} Secret Garden plot(s) (x{yield} each)!";
+            RefreshCampMenu();
+            return harvested;
+        }
+        // If no plot is ready yet, plant the first available berry/carrot seed into the first empty plot.
+        for (int plot = 0; plot < 4; plot++)
+        {
+            int plantedId = _content.World.TryPlantBestAvailableSeed(plot);
+            if (plantedId >= 0)
+            {
+                string seedName = _content.Catalog is { } c && plantedId < c.ItemNames.Count ? c.ItemNames[plantedId] : $"Item #{plantedId}";
+                _campStatus = $"Planted {seedName} in Secret Garden Plot {plot + 1}!";
+                RefreshCampMenu();
+                return 0;
+            }
+        }
+        _campStatus = "No mature Garden plots ready (press [L1] to tend/grow).";
+        RefreshCampMenu();
+        return 0;
+    }
+
+    /// <summary>Tends the Secret Garden, advancing growth of all planted plots by 1 stage.</summary>
+    public void TendCampGarden()
+    {
+        if (_content.World.UseSeedPowder())
+        {
+            _campStatus = $"Used Seed Powder! {_content.World.ReadyGardenPlots} Secret Garden plot(s) READY to harvest!";
+            RefreshCampMenu();
+            return;
+        }
+        _content.World.AdvanceGardenGrowth();
+        _campStatus = _content.World.ReadyGardenPlots > 0
+            ? $"Tended Secret Garden ({_content.World.ReadyGardenPlots} plot(s) READY to harvest)!"
+            : "Tended Secret Garden (growth +1).";
+        RefreshCampMenu();
+    }
+
+    /// <summary>Cycles across unlocked Filgaia transport modes (Foot, Horse, Sandcraft, Lombardia).</summary>
+    /// <summary>Switches between the 4 Camp Menu pages (0=Status, 1=ARM &amp; Mediums, 2=Garden &amp; Quests, 3=System &amp; Save).</summary>
+    public int CycleCampPage(int delta)
+    {
+        _campPage = ((_campPage + delta) % 4 + 4) % 4;
+        _campStatus = "";
+        RefreshCampMenu();
+        return _campPage;
+    }
+
+    /// <summary>Opens the interactive retail Shop overlay for <paramref name="shop"/> (defaults to Town Shop).</summary>
+    public void OpenShop(Wild3Shop? shop = null)
+    {
+        if (_shopPanel is null) return;
+        _shopKind = 0;
+        _activeShop = shop ?? Wild3Shop.CreateDefaultTownShop();
+        _selectedShopIndex = 0;
+        _shopStatus = "";
+        if (_campPanel is { Visible: true })
+        {
+            _campPanel.Visible = false;
+            if (_bgmPlayer is not null) _bgmPlayer.VolumeDb = _content.EffectiveBgmVolumeDb;
+        }
+        if (_worldMapPanel is not null) _worldMapPanel.Visible = false;
+        if (_chapterCard is not null) _chapterCard.Visible = false;
+        _chapterCardTimer = 0f;
+        _shopPanel.Visible = true;
+        RefreshShopOverlay();
+    }
+
+    /// <summary>Cycles between the 4 retail Filgaia shop inventories (General Store, Black Market, Gear Shop, Remedy Shop).</summary>
+    public int CycleShopKind(int delta)
+    {
+        _shopKind = ((_shopKind + delta) % 4 + 4) % 4;
+        _activeShop = _shopKind switch
+        {
+            1 => Wild3Shop.CreateBlackMarketShop(),
+            2 => Wild3Shop.CreateGearShop(),
+            3 => Wild3Shop.CreateStatusRemedyShop(),
+            _ => Wild3Shop.CreateDefaultTownShop(),
+        };
+        _selectedShopIndex = 0;
+        _shopStatus = "";
+        RefreshShopOverlay();
+        return _shopKind;
+    }
+
+    /// <summary>Closes the interactive Shop overlay.</summary>
+    public void CloseShop()
+    {
+        if (_shopPanel is not null) _shopPanel.Visible = false;
+        _activeShop = null;
+        _shopStatus = "";
+    }
+
+    /// <summary>Moves the Shop selection cursor by <paramref name="delta"/>.</summary>
+    public int SelectShopItem(int delta)
+    {
+        if (_activeShop is not { Stock.Count: > 0 } shop) return 0;
+        _selectedShopIndex = ((_selectedShopIndex + delta) % shop.Stock.Count + shop.Stock.Count) % shop.Stock.Count;
+        _shopStatus = "";
+        RefreshShopOverlay();
+        return _selectedShopIndex;
+    }
+
+    /// <summary>Buys 1 unit of the currently selected Shop item using <see cref="Wild3World.Gella"/>.</summary>
+    public bool BuySelectedShopItem()
+    {
+        if (_activeShop is not { } shop) return false;
+        bool ok = shop.Buy(_content.World, _selectedShopIndex, 1);
+        bool full = !ok && _selectedShopIndex >= 0 && _selectedShopIndex < shop.Stock.Count
+            && _content.World.GetItemCount(shop.Stock[_selectedShopIndex].ItemId) >= 99;
+        _shopStatus = ok ? "Purchased! Thank you!" : (full ? "Inventory full (99/99)!" : "Not enough Gella!");
+        RefreshShopOverlay();
+        return ok;
+    }
+
+    /// <summary>Buys up to <paramref name="maxCount"/> units of the selected Shop item in one step.</summary>
+    public int BuySelectedShopBulk(int maxCount = 5)
+    {
+        if (_activeShop is not { } shop || maxCount <= 0) return 0;
+        int qty = Math.Min(maxCount, shop.MaxBuyable(_content.World, _selectedShopIndex));
+        bool ok = qty > 0 && shop.Buy(_content.World, _selectedShopIndex, qty);
+        bool full = !ok && _selectedShopIndex >= 0 && _selectedShopIndex < shop.Stock.Count
+            && _content.World.GetItemCount(shop.Stock[_selectedShopIndex].ItemId) >= 99;
+        _shopStatus = ok ? $"Purchased x{qty}! Thank you!" : (full ? "Inventory full (99/99)!" : "Not enough Gella!");
+        RefreshShopOverlay();
+        return ok ? qty : 0;
+    }
+
+    /// <summary>Sells 1 unit of the currently selected Shop item back for <see cref="Wild3World.Gella"/>.</summary>
+    public int SellSelectedShopItem()
+    {
+        if (_activeShop is not { } shop || _selectedShopIndex < 0 || _selectedShopIndex >= shop.Stock.Count) return 0;
+        int itemId = shop.Stock[_selectedShopIndex].ItemId;
+        int earned = shop.Sell(_content.World, itemId, 1);
+        _shopStatus = earned > 0 ? $"Sold for +{earned} Gella!" : "You do not hold any of that item to sell.";
+        RefreshShopOverlay();
+        return earned;
+    }
+
+    /// <summary>Sells up to <paramref name="maxCount"/> units of the selected Shop item back for <see cref="Wild3World.Gella"/>.</summary>
+    public int SellSelectedShopBulk(int maxCount = 5)
+    {
+        if (_activeShop is not { } shop || maxCount <= 0 || _selectedShopIndex < 0 || _selectedShopIndex >= shop.Stock.Count) return 0;
+        int itemId = shop.Stock[_selectedShopIndex].ItemId;
+        int qty = Math.Min(maxCount, _content.World.GetItemCount(itemId));
+        int earned = qty > 0 ? shop.Sell(_content.World, itemId, qty) : 0;
+        _shopStatus = earned > 0 ? $"Sold x{qty} for +{earned} Gella!" : "You do not hold any of that item to sell.";
+        RefreshShopOverlay();
+        return earned;
+    }
+
+    private void RefreshShopOverlay()
+    {
+        if (_shopLabel is null || _activeShop is not { } shop || _content.Catalog is not { } catalog) return;
+        var listings = shop.DescribeStock(catalog);
+        string[] shopNames = ["General Store", "Black Market", "Gear Shop", "Remedy Shop"];
+        string tabs = string.Join("  ", shopNames.Select((n, idx) => idx == _shopKind ? $">>{n}<<" : n));
+        string shopTitle = shopNames[_shopKind].ToUpperInvariant();
+        var lines = new List<string>
+        {
+            $"=== FILGAIA {shopTitle} ===   Gella: {_content.World.Gella}G",
+            tabs,
+            "--------------------------------------------------------------",
+        };
+        for (int i = 0; i < listings.Count; i++)
+        {
+            Wild3ShopListing item = listings[i];
+            string mark = i == _selectedShopIndex ? ">>" : "  ";
+            int held = _content.World.GetItemCount(item.ItemId);
+            string afford = held >= 99 ? "[MAX]" : (_content.World.Gella >= item.BuyPrice ? "[OK]" : "[--]");
+            lines.Add($"{mark} {item.Name,-16} Buy:{item.BuyPrice,4}G {afford}  Sell:{item.SellPrice,4}G  (Held: {held})");
+        }
+        if (_selectedShopIndex >= 0 && _selectedShopIndex < listings.Count)
+        {
+            Wild3ShopListing selItem = listings[_selectedShopIndex];
+            string catTag = _shopKind switch { 1 => "[RARE]", 2 => "[GEAR]", 3 => "[CURE]", _ => "[ITEM]" };
+            int selHeld = _content.World.GetItemCount(selItem.ItemId);
+            int maxBuy = shop.MaxBuyable(_content.World, _selectedShopIndex);
+            string bal = selHeld >= 99
+                ? "Inventory full (99/99)"
+                : (_content.World.Gella >= selItem.BuyPrice
+                    ? $"After Buy: {_content.World.Gella - selItem.BuyPrice}G  (Max Buy: {maxBuy})"
+                    : $"Need +{selItem.BuyPrice - _content.World.Gella}G");
+            lines.Add("--------------------------------------------------------------");
+            lines.Add($"{catTag} {selItem.Name}  -  {bal}");
+            string gearSum = _content.World.FormatGearSummary(selItem.ItemId);
+            if (gearSum.Length > 0) lines.Add($"Stats: {gearSum}");
+            if (selItem.Description.Length > 0)
+                lines.Add(selItem.Description);
+        }
+        lines.Add("--------------------------------------------------------------");
+        lines.Add("[L/R] Shop  [U/D] Select  [O] Buy  [R1] Buy x5  [Sq] Sell  [L1] Sell x5  [Tri] Close");
+        if (_shopStatus.Length > 0) lines.Add(_shopStatus);
+        _shopLabel.Text = string.Join("\n", lines);
+    }
+
+    /// <summary>Toggles master audio mute on <see cref="RetailContent"/> and updates stage audio players.</summary>
+    public bool ToggleAudioMute()
+    {
+        _content.AudioMuted = !_content.AudioMuted;
+        if (_bgmPlayer is not null) _bgmPlayer.VolumeDb = _content.EffectiveBgmVolumeDb;
+        if (_sfxPlayer is not null) _sfxPlayer.VolumeDb = _content.EffectiveSfxVolumeDb;
+        return _content.AudioMuted;
+    }
+
+    public Wild3Transport CycleFieldTransport()
+    {
+        int cur = (int)_content.World.ActiveTransport;
+        for (int step = 1; step <= 4; step++)
+        {
+            var next = (Wild3Transport)((cur + step) % 4);
+            if (_content.World.SetTransport(next))
+            {
+                SyncFieldTransportVisual();
+                if (InOverworld && _bgmPlayer is not null)
+                {
+                    int track = next switch
+                    {
+                        Wild3Transport.Horse => 5,
+                        Wild3Transport.Sandcraft => 6,
+                        Wild3Transport.Lombardia => 7,
+                        _ => 3,
+                    };
+                    if (_content.LoadBgmTrack(track, maxSeconds: 0) is { } bgm)
+                    {
+                        _bgmPlayer.VolumeDb = _content.EffectiveBgmVolumeDb;
+                        _bgmPlayer.Stream = bgm;
+                        _bgmPlayer.Play();
+                    }
+                }
+                RefreshEcnHud();
+                return next;
+            }
+        }
+        return _content.World.ActiveTransport;
+    }
+
+    /// <summary>Uses a Heal Berry (item 0) from the Camp Menu on the most-injured party member.</summary>
+    public int UseCampHealBerry()
+    {
+        bool anyNeedsHelp = false;
+        foreach (Wild3PartyMember m in _content.World.Party)
+            if (m.Hp < m.MaxHp || m.Status != Wild3Status.None) { anyNeedsHelp = true; break; }
+        if (!anyNeedsHelp)
+        {
+            _campStatus = "Party HP is full and status is clear.";
+            RefreshCampMenu();
+            return 0;
+        }
+        var (target, usedItem, healed) = _content.World.HealBestPartyMemberOutOfBattle();
+        if (target >= 0 && usedItem >= 0)
+        {
+            string iName = _content.Catalog is { } c && usedItem < c.ItemNames.Count ? c.ItemNames[usedItem] : $"Item #{usedItem}";
+            _campStatus = healed > 0
+                ? $"Used {iName} on {_content.World.Party[target].Name} (+{healed} HP)."
+                : $"Used {iName} to cure {_content.World.Party[target].Name}.";
+        }
+        else _campStatus = "No usable healing/revive item in inventory.";
+        RefreshCampMenu();
+        return healed;
+    }
+
+    /// <summary>Saves the authoritative campaign state from the Camp Menu.</summary>
+    public int CycleCampSaveSlot(int delta)
+    {
+        _campSaveSlot = ((_campSaveSlot + delta) % RetailContent.SaveSlotCount + RetailContent.SaveSlotCount) % RetailContent.SaveSlotCount;
+        RefreshCampMenu();
+        return _campSaveSlot;
+    }
+
+    private static readonly string[] FilgaiaLandmarks =
+    [
+        "Boot Hill",
+        "Jolly Roger",
+        "Serpent's Coils",
+        "Claiborne",
+        "Baskar Colony",
+        "Humphrey's Peak",
+        "Sunset Peak",
+        "Laxisland",
+    ];
+
+    private static readonly string[] FilgaiaLandmarkStages =
+    [
+        "t03.bin",
+        "t02.bin",
+        "d05.bin",
+        "t04.bin",
+        "t05.bin",
+        "t07.bin",
+        "d34.bin",
+        "d40.bin",
+    ];
+
+    private static readonly string[] FilgaiaLandmarkCoords =
+    [
+        "X:11200 Z:14800",
+        "X:09400 Z:19600",
+        "X:13100 Z:16200",
+        "X:18400 Z:12900",
+        "X:21500 Z:08400",
+        "X:06800 Z:07200",
+        "X:24200 Z:21800",
+        "X:15600 Z:04100",
+    ];
+
+    public void ToggleWorldMap()
+    {
+        if (_worldMapPanel is null) return;
+        bool open = !_worldMapPanel.Visible;
+        if (open)
+        {
+            if (_campPanel is { Visible: true })
+            {
+                _campPanel.Visible = false;
+                if (_bgmPlayer is not null) _bgmPlayer.VolumeDb = _content.EffectiveBgmVolumeDb;
+            }
+            if (ShopOpen) CloseShop();
+            _campStatus = "";
+            if (_chapterCard is not null) _chapterCard.Visible = false;
+            _chapterCardTimer = 0f;
+        }
+        _worldMapPanel.Visible = open;
+        if (open) RefreshWorldMapOverlay();
+    }
+
+    public int SelectWorldMapLandmark(int delta)
+    {
+        int n = FilgaiaLandmarks.Length;
+        _worldMapSelection = ((_worldMapSelection + delta) % n + n) % n;
+        _campStatus = "";
+        RefreshWorldMapOverlay();
+        return _worldMapSelection;
+    }
+
+    public bool TravelToSelectedLandmark()
+    {
+        if (_worldMapSelection < 0 || _worldMapSelection >= FilgaiaLandmarks.Length) return false;
+        if (!_content.World.IsLocationDiscovered(_worldMapSelection))
+        {
+            _campStatus = $"Landmark #{_worldMapSelection + 1} is undiscovered. Press [L2] Radar Search!";
+            RefreshWorldMapOverlay();
+            return false;
+        }
+        if (_worldMapPanel is not null) _worldMapPanel.Visible = false;
+        string target = FilgaiaLandmarkStages[_worldMapSelection];
+        _campStatus = $"Teleport Orb -> {FilgaiaLandmarks[_worldMapSelection]} ({target})";
+        Load(target);
+        return true;
+    }
+
+    private void RefreshWorldMapOverlay()
+    {
+        if (_worldMapLabel is null) return;
+        int discovered = _content.World.DiscoveredLandmarkCount;
+        if (_worldMapDiscoveryBar is not null) _worldMapDiscoveryBar.Value = discovered;
+        if (_worldMapCompletionBar is not null) _worldMapCompletionBar.Value = _content.World.CompletionPercent;
+        int sliceCount = _map?.Slices.Count ?? 0;
+        var lines = new List<string>
+        {
+            $"FILGAIA WORLD MAP & TELEPORT ORB   [Discovered: {discovered}/{FilgaiaLandmarks.Length}]",
+            $"Map Slices: {sliceCount} (372 Overworld Cells)   Stage: {StageName}   Ride: {_content.World.ActiveTransportUpgradeSummary()} ({_content.World.UnlockedTransportCount}/4)",
+            "----------------------------------------------------------------",
+        };
+        for (int i = 0; i < FilgaiaLandmarks.Length; i++)
+        {
+            string cursor = i == _worldMapSelection ? ">>" : "  ";
+            bool found = _content.World.IsLocationDiscovered(i);
+            bool here = found && string.Equals(FilgaiaLandmarkStages[i], StageName, StringComparison.OrdinalIgnoreCase);
+            string title = found ? FilgaiaLandmarks[i] : "??? (Hidden Landmark)";
+            string tag = found ? $"[{FilgaiaLandmarkStages[i]}]  {FilgaiaLandmarkCoords[i]}  {(here ? "[HERE]" : "[READY]")}" : "[HIDDEN - Radar L2]";
+            lines.Add($"{cursor} {i + 1}. {title,-23} {tag}");
+        }
+        lines.Add("----------------------------------------------------------------");
+        if (_worldMapSelection >= 0 && _worldMapSelection < FilgaiaLandmarks.Length)
+        {
+            bool selFound = _content.World.IsLocationDiscovered(_worldMapSelection);
+            bool selHere = selFound && string.Equals(FilgaiaLandmarkStages[_worldMapSelection], StageName, StringComparison.OrdinalIgnoreCase);
+            lines.Add(selFound
+                ? $"Target: {FilgaiaLandmarks[_worldMapSelection]} ({FilgaiaLandmarkStages[_worldMapSelection]})  {FilgaiaLandmarkCoords[_worldMapSelection]}  -  {(selHere ? "[HERE] Already here" : "[O] Teleport")}"
+                : $"Target: Landmark #{_worldMapSelection + 1} (Hidden)  -  Press [L2] Radar Search to Reveal");
+        }
+        if (_campStatus.Length > 0) lines.Add($"Status: {_campStatus}");
+        lines.Add("[U/D] Select  [O] Teleport  [L1] Ride  [Sq] 3D Overworld  [L2] Radar  [R2] Close");
+        _worldMapLabel.Text = string.Join("\n", lines);
+    }
+
+    /// <summary>Executes a Wild Arms 3 Filgaia Search / Radar sonar ping, discovering the next hidden landmark.</summary>
+    /// <summary>Loads STG/STGMAP.BIN slice 0 (the 372-cell, 39-mesh 3D Filgaia Overworld) with Radar pop-up landmarks.</summary>
+    public void EnterFilgaiaOverworld()
+    {
+        if (_worldMapPanel is not null) _worldMapPanel.Visible = false;
+        Load(StageName.Length > 0 ? StageName : "t03.bin", overrideSlice: 0);
+        InOverworld = true;
+        _name.Text = "Filgaia Overworld (372 Cells)";
+        ShowChapterTitleCard("FILGAIA OVERWORLD", "Use Radar [L2] to Reveal Hidden Landmarks");
+        SpawnOverworldLandmarks3D();
+        RefreshEcnHud();
+    }
+
+    private void SpawnOverworldLandmarks3D()
+    {
+        if (_overworldLandmarksRoot is not null && GodotObject.IsInstanceValid(_overworldLandmarksRoot))
+            _overworldLandmarksRoot.QueueFree();
+        _overworldLandmarksRoot = new Node3D { Name = "OverworldLandmarks" };
+        Vector3 origin = _field.Actors.TryGetValue("0", out Node3D? pNode) ? pNode.Position : Vector3.Zero;
+        ImageTexture? desertGroundTex = _content.LoadBattleObjectTexture(2);
+        _overworldLandmarksRoot.AddChild(new DirectionalLight3D
+        {
+            Name = "FilgaiaOverworldSun",
+            RotationDegrees = new Vector3(-52f, 35f, 0f),
+            LightEnergy = 1.45f,
+            LightColor = new Color(1.0f, 0.92f, 0.78f),
+        });
+        var desertFloorMat = new StandardMaterial3D
+        {
+            AlbedoTexture = desertGroundTex,
+            AlbedoColor = new Color(1.0f, 0.86f, 0.62f),
+            ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded,
+            Uv1Scale = new Vector3(22f, 22f, 1f),
+        };
+        if (desertGroundTex is not null)
+        {
+            var stgMapDesertMat = new StandardMaterial3D
+            {
+                AlbedoTexture = desertGroundTex,
+                AlbedoColor = new Color(1.0f, 0.86f, 0.62f),
+                ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded,
+                Uv1Triplanar = true,
+                Uv1Scale = new Vector3(0.02f, 0.02f, 0.02f),
+                CullMode = BaseMaterial3D.CullModeEnum.Disabled,
+            };
+            ApplyMaterialRecursive(_field, stgMapDesertMat);
+        }
+        _overworldLandmarksRoot.AddChild(new MeshInstance3D
+        {
+            Name = "FilgaiaDesertFloor",
+            Mesh = new PlaneMesh { Size = new Vector2(1100f, 1100f) },
+            Position = new Vector3(origin.X, origin.Y + 0.15f, origin.Z),
+            MaterialOverride = desertFloorMat,
+        });
+        var mesaMat = CreateCelMaterial(new Color(0.68f, 0.40f, 0.24f), 0.45f);
+        for (int m = 0; m < 8; m++)
+        {
+            float mang = m * (MathF.PI * 2f / 8f) + 0.35f;
+            float mh = 48f + (m % 3) * 18f;
+            _overworldLandmarksRoot.AddChild(new MeshInstance3D
+            {
+                Mesh = new CylinderMesh { TopRadius = 28f + (m % 2) * 10f, BottomRadius = 46f + (m % 3) * 10f, Height = mh, RadialSegments = 7 },
+                Position = new Vector3(origin.X + MathF.Cos(mang) * 230f, origin.Y + mh * 0.48f, origin.Z + MathF.Sin(mang) * 230f),
+                MaterialOverride = mesaMat,
+            });
+        }
+        var towerMat = CreateCelMaterial(new Color(0.92f, 0.80f, 0.56f), 0.35f);
+        if (_content.LoadStageObjectTexture(0) is { } objTex)
+            towerMat.AlbedoTexture = objTex;
+        var crystalMat = new StandardMaterial3D
+        {
+            AlbedoColor = new Color(1.0f, 0.92f, 0.38f),
+            EmissionEnabled = true,
+            Emission = new Color(1.0f, 0.85f, 0.25f),
+            EmissionEnergyMultiplier = 1.6f,
+            ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded,
+        };
+        var beaconRingMat = new StandardMaterial3D
+        {
+            AlbedoColor = new Color(1.0f, 0.84f, 0.28f, 0.88f),
+            EmissionEnabled = true,
+            Emission = new Color(1.0f, 0.78f, 0.22f),
+            EmissionEnergyMultiplier = 1.6f,
+            ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded,
+            Transparency = BaseMaterial3D.TransparencyEnum.Alpha,
+        };
+        var beaconBeamMat = new StandardMaterial3D
+        {
+            AlbedoColor = new Color(1.0f, 0.88f, 0.38f, 0.30f),
+            EmissionEnabled = true,
+            Emission = new Color(1.0f, 0.84f, 0.32f),
+            EmissionEnergyMultiplier = 1.4f,
+            ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded,
+            Transparency = BaseMaterial3D.TransparencyEnum.Alpha,
+            CullMode = BaseMaterial3D.CullModeEnum.Disabled,
+        };
+        for (int i = 0; i < FilgaiaLandmarks.Length; i++)
+        {
+            float angle = i * (MathF.PI * 2f / FilgaiaLandmarks.Length);
+            float radius = 110f + (i % 2) * 45f;
+            var marker = new Node3D
+            {
+                Name = $"Landmark_{i}",
+                Position = new Vector3(origin.X + MathF.Cos(angle) * radius, origin.Y, origin.Z + MathF.Sin(angle) * radius),
+                Visible = _content.World.IsLocationDiscovered(i),
+            };
+            ArrayMesh? retailMesh = _content.LoadFieldModelMesh(i);
+            if (retailMesh is not null)
+            {
+                Aabb bounds = retailMesh.GetAabb();
+                float maxDim = Math.Max(1f, Math.Max(bounds.Size.X, Math.Max(bounds.Size.Y, bounds.Size.Z)));
+                float s = 44f / maxDim;
+                var retailMat = new StandardMaterial3D
+                {
+                    AlbedoColor = new Color(0.92f, 0.78f, 0.56f),
+                    VertexColorUseAsAlbedo = true,
+                    Roughness = 0.85f,
+                    DiffuseMode = BaseMaterial3D.DiffuseModeEnum.Toon,
+                    CullMode = BaseMaterial3D.CullModeEnum.Disabled,
+                };
+                marker.AddChild(new MeshInstance3D
+                {
+                    Mesh = retailMesh,
+                    Scale = new Vector3(s, s, s),
+                    Position = new Vector3(-bounds.GetCenter().X * s, -bounds.Position.Y * s + 0.5f, -bounds.GetCenter().Z * s),
+                    MaterialOverride = retailMat,
+                });
+            }
+            marker.AddChild(new MeshInstance3D
+            {
+                Mesh = new CylinderMesh { TopRadius = 7f, BottomRadius = 12f, Height = 24f },
+                Position = new Vector3(0f, 12f, 0f),
+                MaterialOverride = towerMat,
+            });
+            marker.AddChild(new MeshInstance3D
+            {
+                Name = "EntryBeaconRing",
+                Mesh = new TorusMesh { InnerRadius = 22.0f, OuterRadius = 24.5f },
+                Position = new Vector3(0f, 3.2f, 0f),
+                MaterialOverride = beaconRingMat,
+            });
+            marker.AddChild(new MeshInstance3D
+            {
+                Name = "WaypointBeam",
+                Mesh = new CylinderMesh { TopRadius = 3.4f, BottomRadius = 6.4f, Height = 56f },
+                Position = new Vector3(0f, 28f, 0f),
+                MaterialOverride = beaconBeamMat,
+            });
+            marker.AddChild(new MeshInstance3D
+            {
+                Mesh = new SphereMesh { Radius = 7f },
+                Position = new Vector3(0f, 34f, 0f),
+                MaterialOverride = crystalMat,
+            });
+            marker.AddChild(new Label3D
+            {
+                Text = FilgaiaLandmarks[i],
+                Position = new Vector3(0f, 48f, 0f),
+                Billboard = BaseMaterial3D.BillboardModeEnum.Enabled,
+                NoDepthTest = true,
+                PixelSize = 0.22f,
+                FontSize = 44,
+                Modulate = new Color(1.0f, 0.94f, 0.48f),
+                OutlineModulate = Colors.Black,
+                OutlineSize = 10,
+            });
+            _overworldLandmarksRoot.AddChild(marker);
+        }
+        _field.AddChild(_overworldLandmarksRoot);
+        SyncOverworldLandmarks3D();
+    }
+
+    private void SyncOverworldLandmarks3D()
+    {
+        int vis = 0;
+        if (_overworldLandmarksRoot is null || !GodotObject.IsInstanceValid(_overworldLandmarksRoot))
+        {
+            VisibleOverworldLandmarks = 0;
+            return;
+        }
+        for (int i = 0; i < FilgaiaLandmarks.Length; i++)
+        {
+            if (_overworldLandmarksRoot.GetNodeOrNull<Node3D>($"Landmark_{i}") is { } marker)
+            {
+                bool discovered = _content.World.IsLocationDiscovered(i);
+                marker.Visible = discovered;
+                if (discovered) vis++;
+            }
+        }
+        VisibleOverworldLandmarks = vis;
+    }
+
+    /// <summary>Enters the nearest discovered 3D Overworld landmark within walk-in range, returning its stage name or empty.</summary>
+    public string TryEnterNearbyOverworldLandmark(float maxDistance = 65f)
+    {
+        if (!InOverworld || _overworldLandmarksRoot is null || !_field.Actors.TryGetValue("0", out Node3D? pNode)) return "";
+        for (int i = 0; i < FilgaiaLandmarks.Length; i++)
+        {
+            if (!_content.World.IsLocationDiscovered(i)) continue;
+            if (_overworldLandmarksRoot.GetNodeOrNull<Node3D>($"Landmark_{i}") is { Visible: true } marker
+                && marker.Position.DistanceTo(pNode.Position) <= maxDistance)
+            {
+                string target = FilgaiaLandmarkStages[i];
+                Load(target);
+                return target;
+            }
+        }
+        return "";
+    }
+
+    public string PingFilgaiaSearch()
+    {
+        for (int i = 0; i < FilgaiaLandmarks.Length; i++)
+        {
+            if (!_content.World.IsLocationDiscovered(i))
+            {
+                _content.World.DiscoverLocation(i);
+                string found = FilgaiaLandmarks[i];
+                _campStatus = $"RADAR PING: Discovered {found}!";
+                _toolFeedback = _campStatus;
+                _toolFeedbackTimer = 2.0f;
+                SpawnFieldToolEffect(Wild3Tool.Radar);
+                SyncOverworldLandmarks3D();
+                if (InOverworld && !CampMenuOpen && !WorldMapOpen && !ShopOpen)
+                    ShowChapterTitleCard("LANDMARK DISCOVERED!", $"{found}  ({FilgaiaLandmarkCoords[i]})  -  Approach to Enter", 2.6f);
+                RefreshEcnHud();
+                return found;
+            }
+        }
+        _campStatus = "RADAR PING: All Filgaia landmarks discovered.";
+        RefreshEcnHud();
+        return "";
+    }
+
+    private static readonly int[] CampGearCycle = [-1, Wild3ItemIds.Moonstone, Wild3ItemIds.WeatherVane, Wild3ItemIds.GoddessIdol, Wild3ItemIds.SheriffStar];
+
+    /// <summary>Cycles the lead character's equipped protective Gear in the Camp Menu.</summary>
+    public int CycleCampGear()
+    {
+        if (_content.World.Party.Count == 0) return -1;
+        int leader = Math.Clamp(_content.World.ActiveLeaderIndex, 0, _content.World.Party.Count - 1);
+        int cur = _content.World.Party[leader].EquippedGearId;
+        int idx = Array.IndexOf(CampGearCycle, cur);
+        int next = CampGearCycle[(idx + 1) % CampGearCycle.Length];
+        _content.World.EquipGear(leader, next);
+        Wild3Gear gear = Wild3World.ResolveGear(next);
+        string summary = _content.World.FormatGearSummary(next);
+        _campStatus = $"{_content.World.Party[leader].Name} equipped {gear.Name}{(summary.Length > 0 ? " " + summary : "")}.";
+        RefreshCampMenu();
+        return next;
+    }
+
+    /// <summary>Refunds ARM tuning Gella invested on the active leader (Wild Arms 3 ARM Meister refund).</summary>
+    public int RefundCampArm()
+    {
+        if (_content.World.Party.Count == 0) return 0;
+        int leader = Math.Clamp(_content.World.ActiveLeaderIndex, 0, _content.World.Party.Count - 1);
+        int refund = _content.World.RefundArmUpgrades(leader);
+        _campStatus = refund > 0
+            ? $"Refunded {refund} Gella from {_content.World.Party[leader].ArmName} upgrades!"
+            : "No ARM upgrades to refund.";
+        RefreshCampMenu();
+        return refund;
+    }
+
+    /// <summary>Claims a Wanted Monster bounty (+500 Gella, +1 EX Key) for the currently inspected Bestiary monster.</summary>
+    /// <summary>Uses a Migrant Seal from Camp Page 2 to raise the party's Migrant Level.</summary>
+    public bool UseCampMigrantSeal()
+    {
+        bool ok = _content.World.UseMigrantSealItem();
+        _campStatus = ok
+            ? $"Used Migrant Seal! Migrant Level raised to Lv{_content.World.MigrantLevel}/{Wild3World.MaxMigrantLevel}!"
+            : (_content.World.MigrantLevel >= Wild3World.MaxMigrantLevel ? $"Migrant Level is already maxed (Lv{Wild3World.MaxMigrantLevel}/{Wild3World.MaxMigrantLevel})!" : "No Migrant Seals in inventory.");
+        RefreshCampMenu();
+        return ok;
+    }
+
+    public bool ClaimSelectedBestiaryBounty()
+    {
+        int id = ResolveSelectedBestiaryMonster();
+        if (id < 0)
+        {
+            _campStatus = "Defeat a monster first to claim its Bestiary bounty.";
+            RefreshCampMenu();
+            return false;
+        }
+        int reward = _content.LoadMonsterStats(id) is { } bSt ? Wild3World.CalculateBountyReward(bSt.Level) : 500;
+        bool claimed = _content.World.ClaimBounty(id % 64, id, reward);
+        string mName = _content.Catalog is { } cat && id < cat.MonsterNames.Count ? cat.MonsterNames[id] : $"Monster #{id}";
+        _campStatus = claimed
+            ? $"Bounty claimed for {mName}: +{reward} Gella, +1 EX File Key!"
+            : $"Bounty for {mName} was already claimed.";
+        RefreshCampMenu();
+        return claimed;
+    }
+
+    /// <summary>Reloads every party member's ARM bullets from Camp Page 0.</summary>
+    public void ReloadAllCampArms()
+    {
+        _content.World.ReloadAllParty();
+        _campStatus = "Reloaded all party ARMs!";
+        RefreshCampMenu();
+    }
+
+    /// <summary>Uses a Camp Tent (Holy Root or Heal Berry) to restore full party HP, VIT, statuses, and ARMs.</summary>
+    public bool UseCampTentRest()
+    {
+        bool ok = _content.World.UseCampTent();
+        _campStatus = ok ? "Camp Tent: Full party HP, VIT & ARMs restored!" : "Need a Holy Root or Heal Berry for Camp Tent.";
+        RefreshCampMenu();
+        return ok;
+    }
+
+    /// <summary>Starts an EX File New Game+ cycle carrying over Gella, Bestiary, Migrant Lv, and EX Keys.</summary>
+    public bool StartCampNewGamePlus()
+    {
+        if (_content.World.ExFileKeys <= 0)
+        {
+            _campStatus = "Earn at least 1 EX File Key to unlock New Game+!";
+            RefreshCampMenu();
+            return false;
+        }
+        _content.World.StartNewGamePlus();
+        _campStatus = "EX File New Game+ started! Bestiary, Gella & EX Keys carried over.";
+        Load(NewGameStageName());
+        return true;
+    }
+
+    /// <summary>Spends 1 EX File Key from Camp Page 3 to unlock the next locked EX File extra.</summary>
+    /// <summary>Resets all Personal Skill ranks on the active drifter, refunding all spent PS Points.</summary>
+    public int RespecCampPersonalSkills()
+    {
+        int idx = Math.Clamp(_content.World.ActiveLeaderIndex, 0, Math.Max(0, _content.World.Party.Count - 1));
+        if (idx >= _content.World.Party.Count) return 0;
+        int refunded = _content.World.RespecPersonalSkills(idx);
+        _campStatus = refunded > 0
+            ? $"Respecced {_content.World.Party[idx].Name}'s Personal Skills: +{refunded} PS Points refunded!"
+            : $"{_content.World.Party[idx].Name} has no Personal Skills to respec.";
+        RefreshCampMenu();
+        return refunded;
+    }
+
+    /// <summary>Uses a held Exodus Orb to warp cleanly out of a dungeon back to the Filgaia World Map.</summary>
+    public bool UseCampExodusOrb()
+    {
+        if ((Stage?.Index ?? _content.World.StageModule) == 0)
+        {
+            _campStatus = "Already on the Filgaia World Map.";
+            RefreshCampMenu();
+            return false;
+        }
+        if (!_content.World.UseExodusOrb())
+        {
+            _campStatus = "No Exodus Orb held.";
+            RefreshCampMenu();
+            return false;
+        }
+        _campStatus = "Exodus Orb activated! Warping to Filgaia World Map...";
+        if (_campPanel is not null) _campPanel.Visible = false;
+        if (_content.Interpreter is { Stages.Count: > 0 } interp) Load(interp.Stages[0].Name, 0);
+        return true;
+    }
+
+    public Wild3ExUnlock UnlockNextCampExExtra()
+    {
+        Wild3ExUnlock unlocked = _content.World.UnlockNextExExtra();
+        _campStatus = unlocked != Wild3ExUnlock.None
+            ? $"EX File Unlocked: {unlocked} ({_content.World.UnlockedExCount}/8)!"
+            : (_content.World.UnlockedExCount >= 8 ? "All 8 EX File extras are already unlocked!" : "Earn an EX File Key to unlock extras!");
+        RefreshCampMenu();
+        return unlocked;
+    }
+
+    public void SaveFromCamp()
+    {
+        _content.World.StageModule = Stage?.Index ?? _content.World.StageModule;
+        _content.World.MapSlice = StageSlice >= 0 ? StageSlice : _content.World.MapSlice;
+        _content.SaveCampaign(_campSaveSlot);
+        _campStatus = $"Campaign saved to Slot {_campSaveSlot + 1}.";
+        RefreshCampMenu();
+    }
+
+    /// <summary>Stops field audio and returns cleanly to the Title Screen.</summary>
+    public void ReturnToTitle()
+    {
+        if (_bgmPlayer is not null) { _bgmPlayer.Stop(); _bgmPlayer.Stream = null; }
+        if (GetNodeOrNull<SceneManager>("/root/SceneManager") is { } scenes)
+            _ = scenes.ChangeScene(Scenes.Startup.Startup.TitleScene);
+    }
+
+    /// <summary>Cycles the active lead character's equipped retail Guardian Medium (0..11) from the Camp Menu.</summary>
+    /// <summary>Cycles through defeated monsters recorded in the 440-entry retail Bestiary.</summary>
+    public int CycleCampBestiary(int delta)
+    {
+        var found = new List<int>();
+        for (int id = 0; id < Wild3MonsterArchive.EntryCount; id++)
+            if (_content.World.HasDefeatedMonster(id)) found.Add(id);
+        if (found.Count == 0) { RefreshCampMenu(); return -1; }
+        _campBestiaryCursor = ((_campBestiaryCursor + delta) % found.Count + found.Count) % found.Count;
+        RefreshCampMenu();
+        return found[_campBestiaryCursor];
+    }
+
+    private int ResolveSelectedBestiaryMonster()
+    {
+        var found = new List<int>();
+        for (int id = 0; id < Wild3MonsterArchive.EntryCount; id++)
+            if (_content.World.HasDefeatedMonster(id)) found.Add(id);
+        if (found.Count == 0) return -1;
+        return found[_campBestiaryCursor % found.Count];
+    }
+
+    public int CycleCampMedium()
+    {
+        int idx = Math.Clamp(_content.World.ActiveLeaderIndex, 0, Math.Max(0, _content.World.Party.Count - 1));
+        if (idx >= _content.World.Party.Count) return -1;
+        int next = (_content.World.Party[idx].EquippedMediumId + 1) % Wild3Catalog.GuardianCount;
+        (int prevOwner, _) = _content.World.FindMediumOwner(next);
+        string fromTag = prevOwner >= 0 && prevOwner != idx ? $" (from {_content.World.Party[prevOwner].Name})" : "";
+        _content.World.EquipMedium(idx, next);
+        string gName = _content.Catalog is { } c && next < c.GuardianNames.Count ? c.GuardianNames[next] : $"Medium #{next}";
+        _campStatus = $"{_content.World.Party[idx].Name} equipped {gName}{fromTag}!";
+        RefreshCampMenu();
+        return next;
+    }
+
+    /// <summary>Cycles the active lead character's secondary Guardian Medium slot (Slot 1) from Camp Page 1.</summary>
+    public int CycleCampSecondaryMedium()
+    {
+        int idx = Math.Clamp(_content.World.ActiveLeaderIndex, 0, Math.Max(0, _content.World.Party.Count - 1));
+        if (idx >= _content.World.Party.Count) return -1;
+        int cur = _content.World.Party[idx].MediumSlot1;
+        int next = cur < 0 ? 0 : (cur + 1 >= Wild3Catalog.GuardianCount ? -1 : cur + 1);
+        (int prevOwner, _) = next >= 0 ? _content.World.FindMediumOwner(next) : (-1, -1);
+        string fromTag = prevOwner >= 0 && prevOwner != idx ? $" (from {_content.World.Party[prevOwner].Name})" : "";
+        _content.World.EquipMediumSlot(idx, 1, next);
+        string gName = next >= 0 && _content.Catalog is { } c && next < c.GuardianNames.Count ? c.GuardianNames[next] : "None";
+        _campStatus = $"{_content.World.Party[idx].Name} Slot 2 Medium: {gName}{fromTag}!";
+        RefreshCampMenu();
+        return next;
+    }
+
+    /// <summary>Cycles the active lead character's tertiary Guardian Medium slot (Slot 2 / MediumSlot2) from Camp Page 1.</summary>
+    public int CycleCampTertiaryMedium()
+    {
+        int idx = Math.Clamp(_content.World.ActiveLeaderIndex, 0, Math.Max(0, _content.World.Party.Count - 1));
+        if (idx >= _content.World.Party.Count) return -1;
+        int cur = _content.World.Party[idx].MediumSlot2;
+        int next = cur < 0 ? 0 : (cur + 1 >= Wild3Catalog.GuardianCount ? -1 : cur + 1);
+        (int prevOwner, _) = next >= 0 ? _content.World.FindMediumOwner(next) : (-1, -1);
+        string fromTag = prevOwner >= 0 && prevOwner != idx ? $" (from {_content.World.Party[prevOwner].Name})" : "";
+        _content.World.EquipMediumSlot(idx, 2, next);
+        string gName = next >= 0 && _content.Catalog is { } c && next < c.GuardianNames.Count ? c.GuardianNames[next] : "None";
+        _campStatus = $"{_content.World.Party[idx].Name} Slot 3 Medium: {gName}{fromTag}!";
+        RefreshCampMenu();
+        return next;
+    }
+
+    /// <summary>Cycles the Sandcraft weapon loadout (Cannon / Torpedo / Beam) from Camp Page 2.</summary>
+    public Wild3SandcraftWeapon CycleCampSandcraftWeapon()
+    {
+        Wild3SandcraftWeapon weapon = _content.World.CycleSandcraftWeapon();
+        _campStatus = $"Sandcraft weapon loadout: {weapon}!";
+        RefreshCampMenu();
+        return weapon;
+    }
+
+    /// <summary>Upgrades the active Filgaia transport (Horse, Sandcraft, or Lombardia) with Gella from Camp Page 2.</summary>
+    /// <summary>Exchanges a held Relic Coin (1,000G) or opens a held Big Grab Bag / Grab Bag from Camp Page 2, returning the item ID or -1.</summary>
+    public int UseCampRelicOrGrabBag()
+    {
+        if (_content.World.ExchangeRelicCoin())
+        {
+            _campStatus = $"Exchanged 1 Relic Coin for 1,000G! (Gella: {_content.World.Gella}G)";
+            RefreshCampMenu();
+            return Wild3ItemIds.RelicCoin;
+        }
+        if (_content.World.OpenGrabBag(big: true))
+        {
+            _campStatus = $"Opened Big Grab Bag! (Gella: {_content.World.Gella}G)";
+            RefreshCampMenu();
+            return Wild3ItemIds.BigGrabBag;
+        }
+        if (_content.World.OpenGrabBag(big: false))
+        {
+            _campStatus = $"Opened Grab Bag! (Gella: {_content.World.Gella}G)";
+            RefreshCampMenu();
+            return Wild3ItemIds.GrabBag;
+        }
+        _campStatus = "No Relic Coin or Grab Bag to open.";
+        RefreshCampMenu();
+        return -1;
+    }
+
+    public int UpgradeCampTransport()
+    {
+        if (_content.World.ActiveTransport == Wild3Transport.Foot)
+        {
+            _campStatus = "Select Horse, Sandcraft, or Lombardia ([Square] Ride) to upgrade!";
+            RefreshCampMenu();
+            return 0;
+        }
+        int cost = _content.World.UpgradeActiveTransport();
+        _campStatus = cost > 0
+            ? $"Upgraded {_content.World.ActiveTransportUpgradeSummary()} (-{cost}G)!"
+            : $"{_content.World.ActiveTransport} is maxed or needs more Gella!";
+        RefreshCampMenu();
+        return cost;
+    }
+
+    /// <summary>Upgrades the active lead character's ARM using Gella from the Camp Menu.</summary>
+    public int UpgradeCampArm()
+    {
+        int idx = Math.Clamp(_content.World.ActiveLeaderIndex, 0, Math.Max(0, _content.World.Party.Count - 1));
+        int spent = _content.World.UpgradeArm(idx);
+        _campStatus = spent > 0 && idx < _content.World.Party.Count
+            ? $"Upgraded {_content.World.Party[idx].Name}'s ARM (-{spent} Gella, Lv{_content.World.Party[idx].ArmUpgradeLevel})!"
+            : "Not enough Gella to upgrade ARM.";
+        RefreshCampMenu();
+        return spent;
+    }
+
+    private void RefreshCampMenu()
+    {
+        if (_campLabel is null) return;
+        Color[] drifterAccents = [new(0.95f, 0.42f, 0.52f), new(0.96f, 0.72f, 0.28f), new(0.45f, 0.72f, 0.96f), new(0.38f, 0.88f, 0.62f)];
+        for (int i = 0; i < 4; i++)
+        {
+            if (_campCards[i] is null) continue;
+            bool hasMember = i < _content.World.Party.Count;
+            _campCards[i].Visible = hasMember;
+            if (!hasMember) continue;
+            Wild3PartyMember pm = _content.World.Party[i];
+            bool isLeader = i == _content.World.ActiveLeaderIndex;
+            if (_campCards[i].GetThemeStylebox("panel") is StyleBoxFlat csb)
+            {
+                csb.BorderColor = isLeader ? new Color(1.0f, 0.86f, 0.30f) : drifterAccents[i % drifterAccents.Length];
+                csb.BgColor = isLeader ? new Color(0.11f, 0.16f, 0.34f, 0.96f) : new Color(0.06f, 0.09f, 0.20f, 0.92f);
+            }
+            if (_campCardPortraits[i].Texture is null)
+            {
+                ImageTexture? sheet = _content.LoadSysUiSheet(7, 256, i % 4) ?? _content.LoadSysUiSheet(2, 512, 0);
+                if (sheet is not null)
+                {
+                    int cell = Math.Min(64, Math.Min(sheet.GetWidth() / 4, sheet.GetHeight() / 4));
+                    _campCardPortraits[i].Texture = new AtlasTexture { Atlas = sheet, Region = new Rect2((i % 4) * cell, 0, cell, cell) };
+                }
+            }
+            string pips = new string('*', Math.Clamp(pm.Bullets, 0, pm.MaxBullets)) + new string('-', Math.Max(0, pm.MaxBullets - pm.Bullets));
+            string koTag = pm.Hp <= 0 ? " [KO]" : "";
+            _campCardLabels[i].Text = $"{(isLeader ? ">>" : "")}{pm.Name} Lv{pm.Level}{koTag}\nHP {pm.Hp}/{pm.MaxHp} [{pips}]";
+            _campCardHpBars[i].MaxValue = Math.Max(1, pm.MaxHp);
+            _campCardHpBars[i].Value = pm.Hp;
+            float hpPct = (float)pm.Hp / Math.Max(1, pm.MaxHp);
+            Color hpCol = hpPct > 0.5f ? new Color(0.24f, 0.82f, 0.36f) : (hpPct > 0.25f ? new Color(0.95f, 0.82f, 0.20f) : new Color(0.92f, 0.24f, 0.22f));
+            _campCardHpBars[i].AddThemeStyleboxOverride("fill", new StyleBoxFlat { BgColor = hpCol });
+        }
+        string[] tabNames = ["1:STATUS", "2:ARM & MEDIUMS", "3:GARDEN & QUESTS", "4:SYSTEM & SAVE"];
+        string tabBar = string.Join("  ", tabNames.Select((t, i) => i == _campPage ? $">>{t}<<" : t));
+        var lines = new List<string>
+        {
+            $"{tabBar}   [L/R]",
+            $"({(_content.World.CurrentChapter == 0 ? "Prologue" : $"Ch.{_content.World.CurrentChapter}")}) {(StageTitle.Length > 0 ? StageTitle : StageName)}   Gella:{_content.World.Gella}G  Chests:{_content.World.OpenedChestCount}  Migrant Lv{_content.World.MigrantLevel}  ECN:{_content.World.EncounterGauge}/10  TIME {TimeSpan.FromSeconds(_content.World.PlayTimeSeconds).ToString(@"hh\:mm\:ss")}",
+            "------------------------------------------------------------------------",
+        };
+        if (_campPage == 0) // STATUS & ITEMS
+        {
+            for (int i = 0; i < _content.World.Party.Count; i++)
+            {
+                Wild3PartyMember m = _content.World.Party[i];
+                string lead = i == _content.World.ActiveLeaderIndex ? ">>" : "  ";
+                string gear = Wild3World.ResolveGear(m.EquippedGearId).Name;
+                string med = _content.Catalog?.GuardianSummary(m.EquippedMediumId) ?? "-";
+                string expTag = m.Level >= Wild3PartyMember.MaxLevel ? "MAX" : $"Next:{m.ExpToNextLevel}";
+                string rowTag = m.BackRow ? " [BACK]" : "";
+                string stTag = m.Status != Wild3Status.None ? $" [{m.Status}]" : "";
+                lines.Add($"{lead}{m.Name,-8} Lv{m.Level,-2} HP {m.Hp,3}/{m.MaxHp,-3} VIT {m.Vit,3}% Luck:{m.Luck,-6} {expTag,-8} [{med}]{rowTag}{stTag}");
+            }
+            if (_content.Catalog is { } catalog)
+            {
+                var held = new List<string>();
+                for (int i = 0; i < catalog.ItemNames.Count; i++)
+                {
+                    int qty = _content.World.GetItemCount(i);
+                    if (qty > 0 && catalog.ItemNames[i].Length > 0) held.Add($"{catalog.ItemNames[i]} x{qty}");
+                }
+                if (held.Count > 0) { lines.Add("------------------------------------------------------------------------"); lines.Add("Items: " + string.Join(", ", held)); }
+            }
+            lines.Add("------------------------------------------------------------------------");
+            lines.Add("[O] Heal  [R1] Boost  [Sel] Row  [L1] Swap  [L2] Reload  [R2] Tent  [Sq] Inn(50G)");
+        }
+        else if (_campPage == 1) // ARM & GUARDIAN MEDIUMS
+        {
+            for (int i = 0; i < _content.World.Party.Count; i++)
+            {
+                Wild3PartyMember m = _content.World.Party[i];
+                string lead = i == _content.World.ActiveLeaderIndex ? ">>" : "  ";
+                string m0 = _content.Catalog?.GuardianSummary(m.EquippedMediumId) ?? "-";
+                string m1 = m.MediumSlot1 >= 0 ? (_content.Catalog?.GuardianSummary(m.MediumSlot1) ?? "-") : "-";
+                string m2 = m.MediumSlot2 >= 0 ? $" [{_content.Catalog?.GuardianSummary(m.MediumSlot2) ?? "-"}]" : "";
+                string pips = new string('*', Math.Clamp(m.Bullets, 0, m.MaxBullets)) + new string('-', Math.Max(0, m.MaxBullets - m.Bullets));
+                int nextArmCost = Wild3World.NextArmUpgradeCost(m);
+                string armCostTag = nextArmCost > 0 ? $"Lv{m.ArmUpgradeLevel}/15 ({nextArmCost}G)" : "Lv15 MAX";
+                lines.Add($"{lead}{m.Name,-8} {m.ArmName,-13} ATP {m.Attack,3} [{pips}] {armCostTag} Pwr:{m.ArmPowerRating} PS:{m.PsPoints}");
+                string gName = Wild3World.ResolveGear(m.EquippedGearId).Name;
+                lines.Add($"         Mediums: [{m0}] [{m1}]{m2}  Gear:{gName}  PS:[{m.FormatLearnedPersonalSkills()}]");
+            }
+            lines.Add("------------------------------------------------------------------------");
+            lines.Add("[U/D] Drifter  [O] Upgrade  [R2] Refund  [R1/Sq/Sel] Med1/2/3  [L2] Gear  [L1] PS");
+        }
+        else if (_campPage == 2) // SECRET GARDEN & SIDE-QUESTS
+        {
+            static string Meter(int cur, int max, int width = 8)
+            {
+                int filled = max > 0 ? Math.Clamp((int)MathF.Round((float)cur / max * width), 0, width) : 0;
+                return "[" + new string('*', filled) + new string('-', width - filled) + "]";
+            }
+            int towers = _content.World.ClearedTelepathTowerCount;
+            int puzzles = _content.World.SolvedPuzzleCount;
+            int bounties = _content.World.ClaimedBountyCount;
+            int tuneCost = _content.World.NextActiveTransportUpgradeCost();
+            string tuneTag = _content.World.ActiveTransport == Wild3Transport.Foot ? "" : (tuneCost > 0 ? $" [Tune:{tuneCost}G]" : " [MAX]");
+            lines.Add($"Filgaia {Meter((int)_content.World.CompletionPercent, 100, 10)} {_content.World.CompletionPercent:0.0}%   Ride: {_content.World.ActiveTransportUpgradeSummary()}{tuneTag} (x{_content.World.TransportSpeedMultiplier:0.0})   EX Keys:{_content.World.ExFileKeys}");
+            lines.Add($"Bestiary {Meter(_content.World.DefeatedMonsterCount, 440)} {_content.World.DefeatedMonsterCount}/440   Chests {Meter(_content.World.OpenedChestCount, 318)} {_content.World.OpenedChestCount}/318  Radar:{_content.World.DiscoveredLandmarkCount}/8  Doors:{_content.World.OpenedDoorCount}");
+            lines.Add($"Abyss    {Meter(_content.World.AbyssFloorsCleared, 100)} F{_content.World.AbyssFloorsCleared}/100  Towers {Meter(towers, 10)} {towers}/10  Bounties:{bounties}  Puzzles:{puzzles}/20");
+            lines.Add("");
+            lines.Add($"Secret Garden (Yield: x{_content.World.GardenHarvestYield}/plot):");
+            for (int p = 0; p < 4; p++)
+            {
+                var (itemId, growth) = _content.World.GetGardenPlot(p);
+                string crop = itemId >= 0 && _content.Catalog is { } c && itemId < c.ItemNames.Count ? c.ItemNames[itemId] : "(Empty)";
+                string gauge = itemId < 0 ? "[---]" : Meter(growth, 3, 3);
+                string status = itemId < 0 ? "" : (growth >= 3 ? " READY!" : $" {growth}/3");
+                lines.Add($"  Plot {p + 1}: {gauge} {crop}{status}");
+            }
+            lines.Add("");
+            int bestId = ResolveSelectedBestiaryMonster();
+            if (bestId >= 0)
+            {
+                string mName = _content.Catalog is { } cat && bestId < cat.MonsterNames.Count ? cat.MonsterNames[bestId] : $"Monster #{bestId}";
+                if (_content.LoadMonsterStats(bestId) is { } st)
+                {
+                    string bTag = _content.World.IsBountyClaimed(bestId % 64) ? "[CLAIMED]" : $"[BOUNTY:{Wild3World.CalculateBountyReward(st.Level)}G]";
+                    string dropTag = st.DropItemId >= 0 && _content.Catalog is { } cD && st.DropItemId < cD.ItemNames.Count && cD.ItemNames[st.DropItemId].Length > 0 ? $"  Drop:{cD.ItemNames[st.DropItemId]}" : "";
+                    string stealTag = st.StealItemId >= 0 && _content.Catalog is { } cS && st.StealItemId < cS.ItemNames.Count && cS.ItemNames[st.StealItemId].Length > 0 ? $"  Steal:{cS.ItemNames[st.StealItemId]}" : "";
+                    lines.Add($"Bestiary [#{bestId:D3}]: {mName}  Lv{st.Level}  HP:{st.MaxHp}  G:{st.Gella}  EXP:{st.Exp}  Weak:{st.WeakElement}  {bTag}{dropTag}{stealTag}");
+                }
+                else
+                    lines.Add($"Bestiary [#{bestId:D3}]: {mName}");
+            }
+            else
+            {
+                lines.Add("Bestiary: Defeat monsters in battle to record entries (0/440).");
+            }
+            lines.Add("------------------------------------------------------------------------");
+            lines.Add("[O] Garden  [L1] Tend  [R1] Bestiary  [L2] Bounty  [R2] Seal  [Sq] Ride  [U/D] Tune/Bag  [Sel] Weapon");
+        }
+        else // SYSTEM & MEMORY CARD SAVES
+        {
+            int spd = Math.Clamp(_content.World.BattleSpeed, 1, 3);
+            string spdBar = "[" + new string('*', spd) + new string('-', 3 - spd) + "]";
+            lines.Add($"Battle Speed: {spdBar} ({spd}/3)   Auto-Reload: [{(_content.World.AutoReload ? "ON" : "OFF")}]   Audio: [{(_content.AudioMuted ? "MUTED" : "ON")}]");
+            lines.Add($"EX File Keys: {_content.World.ExFileKeys}   Unlocked ({_content.World.UnlockedExCount}/8): {_content.World.UnlockedExExtras}{(_content.World.StoryBeat == Wild3StoryBeat.GameCleared ? "   [NG+ READY]" : "")}");
+            lines.Add($"Career: {_content.World.FormatCareerSummary()}");
+            lines.Add("");
+            lines.Add("MEMORY CARD (PS2) - 3 SLOTS:");
+            for (int slot = 0; slot < RetailContent.SaveSlotCount; slot++)
+            {
+                string mark = slot == _campSaveSlot ? ">>" : "  ";
+                if (_content.ReadSaveSlotSummary(slot) is { } sum)
+                {
+                    string chTag = sum.Chapter == 0 ? "Prol" : $"Ch.{sum.Chapter}";
+                    lines.Add($"{mark} Slot {slot + 1}: {sum.LeaderName,-8} Lv{sum.LeaderLevel,-2} {chTag} ({sum.CompletionPercent:0.0}%) EX:{sum.ExFileKeys} {(sum.GameCleared ? "[CLEAR*] " : "")}{sum.Gella}G {TimeSpan.FromSeconds(sum.PlayTimeSeconds).ToString(@"hh\:mm\:ss")}");
+                }
+                else
+                {
+                    lines.Add($"{mark} Slot {slot + 1}: (Empty)");
+                }
+            }
+            lines.Add("");
+            string l2Tag = _content.World.StoryBeat == Wild3StoryBeat.GameCleared ? "[L2] NG+" : "[L2] EX Unlock";
+            lines.Add($"[O] Save  [L1] AutoReload  [R1] Speed  {l2Tag}  [R2] Theater  [Sq] Shop  [Sel] Title");
+        }
+        if (_campStatus.Length > 0) lines.Add(_campStatus);
+        _campLabel.Text = string.Join("\n", lines);
+        RefreshEcnHud();
+    }
+
+    private string RunStageEvent(Wild3EventVm vm, Wild3EventImage stage, string stageName)
+    {
+        _eventVm = vm;
+        _eventImage = stage;
+        if (stage.EventEntries.Count == 0) return "The stage holds no event scripts.";
+        RunEvent(0);
+        string warp = vm.PendingWarp is { } w ? $" Requested warp to stage {w.StageModule} slice {w.MapSlice}." : "";
+        return $"Entry 0 ran to status {EventStatus} (messages: {_eventHost?.ShownMessages.Count ?? 0}, sounds: {_eventHost?.PlayedSounds.Count ?? 0}).{warp}";
+    }
+
+    private void HandleStageHook(ushort hookId)
+    {
+        DispatchedStageHooks++;
+        // Retail 0x0E hooks drive stage-local effects (camera reset, fade clear, SFX cue); keep generic and state-driven.
+        if (hookId == 0 && _fadeRect is not null)
+            _fadeRect.Color = new Color(0f, 0f, 0f, 0f);
+    }
+
+    /// <summary>Starts event script <paramref name="eventIndex"/> on the current stage's live event VM.</summary>
+    public void RunEvent(int eventIndex)
+    {
+        if (_eventVm is not { } vm || _eventImage is not { } stage) return;
+        _eventHost = new Wild3Host(_content.World, _field, null, null, ["0"], [], _content.Catalog, _content.LoadMonsterStats);
+        _eventMachine = vm.Create(_eventHost, 512, 4096);
+        _waitFrames = 0;
+        _shownMessageCount = 0;
+        _playedSoundCount = 0;
+        if (_dialoguePanel is not null) _dialoguePanel.Visible = false;
+        vm.Start(_eventMachine, stage, eventIndex, StageName);
+        StepLiveEvent();
+    }
+
+    /// <summary>Advances the live event VM past a waiting dialogue prompt or timed wait.</summary>
+    public void AdvanceEvent()
+    {
+        if (_eventVm is not { } vm || _eventMachine is not { } machine) return;
+        if (machine.Status != ScriptStatus.Waiting) return;
+        _waitFrames = 0;
+        vm.ClearWait();
+        if (_dialoguePanel is not null) _dialoguePanel.Visible = false;
+        StepLiveEvent();
+        if (vm.PendingWarp is not null) ApplyPendingWarp();
+    }
+
+    public override void _Process(double delta)
+    {
+        if (_stageFadeAlpha > 0f && _fadeRect is not null)
+        {
+            _stageFadeAlpha = Math.Max(0f, _stageFadeAlpha - (float)delta * 3.5f);
+            _fadeRect.Color = new Color(0f, 0f, 0f, _stageFadeAlpha);
+        }
+        if (_saveGemCrystal is not null && GodotObject.IsInstanceValid(_saveGemCrystal))
+        {
+            _saveGemAnimTime += (float)delta;
+            _saveGemCrystal.RotationDegrees = new Vector3(0f, _saveGemAnimTime * 95f, 0f);
+            _saveGemCrystal.Position = new Vector3(0f, 15.5f + MathF.Sin(_saveGemAnimTime * 3.2f) * 1.4f, 0f);
+        }
+        if (_content.World.ActiveTransport != Wild3Transport.Foot
+            && _field.Actors.TryGetValue("0", out Node3D? rideActor)
+            && rideActor.GetNodeOrNull<Node3D>("FieldTransportMount3D") is { } activeMount)
+        {
+            _transportAnimTime += (float)delta;
+            Wild3Transport tMode = _content.World.ActiveTransport;
+            if (tMode == Wild3Transport.Lombardia)
+            {
+                float bob = MathF.Sin(_transportAnimTime * 2.8f) * 2.8f;
+                activeMount.Position = new Vector3(0f, 14f + bob, 0f);
+                if (rideActor.GetNodeOrNull<Node3D>("DrifterAvatar") is { } rider)
+                    rider.Position = new Vector3(0f, 32f + bob, 0f);
+                float flap = MathF.Sin(_transportAnimTime * 4.6f) * 14f;
+                if (activeMount.GetNodeOrNull<MeshInstance3D>("WingLeft") is { } wl)
+                    wl.RotationDegrees = new Vector3(0f, 16f, -10f + flap);
+                if (activeMount.GetNodeOrNull<MeshInstance3D>("WingRight") is { } wr)
+                    wr.RotationDegrees = new Vector3(0f, -16f, 10f - flap);
+            }
+            else if (tMode == Wild3Transport.Sandcraft)
+            {
+                float hover = MathF.Sin(_transportAnimTime * 5.2f) * 1.1f;
+                activeMount.Position = new Vector3(0f, 4f + hover, 0f);
+                if (rideActor.GetNodeOrNull<Node3D>("DrifterAvatar") is { } rider)
+                    rider.Position = new Vector3(0f, 14f + hover, 0f);
+            }
+            else if (tMode == Wild3Transport.Horse)
+            {
+                float sway = MathF.Sin(_transportAnimTime * 3.6f) * 0.45f;
+                activeMount.Position = new Vector3(0f, sway, 0f);
+            }
+        }
+        UpdateCompassHud();
+        _content.World.PlayTimeSeconds += delta;
+        if (EndingMovie is { } endMovie)
+        {
+            if (endMovie.Finished)
+            {
+                if (endMovie.GetParent() is ColorRect bg) bg.QueueFree();
+                else endMovie.QueueFree();
+                EndingMovie = null;
+                ReturnToTitle();
+            }
+            return;
+        }
+        if (BattleOverlayOpen) return;
+        if (_field.Actors.TryGetValue("0", out Node3D? playerNode))
+        {
+            bool canWalk = (_dialoguePanel is null || !_dialoguePanel.Visible)
+                && (_campPanel is null || !_campPanel.Visible)
+                && (_shopPanel is null || !_shopPanel.Visible)
+                && (_worldMapPanel is null || !_worldMapPanel.Visible)
+                && (_choicePanel is null || !_choicePanel.Visible);
+            if (canWalk && StageField is { HasExtent: true } sf)
+            {
+                float mx = (Input.IsActionPressed("ps_right") ? 1f : 0f) - (Input.IsActionPressed("ps_left") ? 1f : 0f);
+                float mz = (Input.IsActionPressed("ps_down") ? 1f : 0f) - (Input.IsActionPressed("ps_up") ? 1f : 0f);
+                if (mx != 0f || mz != 0f)
+                {
+                    var dir = new Vector3(mx, 0f, mz).Normalized();
+                    float speed = 90f * _content.World.TransportSpeedMultiplier;
+                    Vector3 next = playerNode.Position + dir * speed * (float)delta;
+                    next.X = Math.Clamp(next.X, sf.Minimum.X, sf.Maximum.X);
+                    next.Z = Math.Clamp(next.Z, sf.Minimum.Z, sf.Maximum.Z);
+                    playerNode.Position = next;
+                    playerNode.Rotation = new Vector3(0f, Mathf.Atan2(dir.X, dir.Z), 0f);
+                }
+            }
+            Vector3 pos = playerNode.Position;
+            if (_lastPlayerPos is { } prev)
+            {
+                float dist = prev.DistanceTo(pos);
+                if (dist > 0.01f && dist < 50f) RecordFieldStep(dist);
+            }
+            _lastPlayerPos = pos;
+        }
+        if (_encounterWarningActive && _encounterWarningTimer > 0f)
+        {
+            _encounterWarningTimer -= (float)delta;
+            if (_encounterWarningTimer <= 0f)
+            {
+                _encounterWarningActive = false;
+                RefreshEcnHud();
+                StartBattleOverlay(StageEncounterFormation());
+            }
+        }
+        if (_toolFeedbackTimer > 0f)
+        {
+            _toolFeedbackTimer -= (float)delta;
+            if (_toolEffect3D is not null && GodotObject.IsInstanceValid(_toolEffect3D))
+            {
+                if (_toolEffectKind == Wild3Tool.Radar)
+                {
+                    float s = 1f + (2.0f - Math.Max(0f, _toolFeedbackTimer)) * 1.4f;
+                    _toolEffect3D.Scale = new Vector3(s, 1f, s);
+                }
+                else
+                {
+                    _toolEffect3D.RotateY((float)delta * 9.0f);
+                }
+            }
+            if (_toolFeedbackTimer <= 0f)
+            {
+                _toolFeedback = "";
+                if (_toolEffect3D is not null && GodotObject.IsInstanceValid(_toolEffect3D)) { _toolEffect3D.QueueFree(); _toolEffect3D = null; }
+                RefreshEcnHud();
+            }
+        }
+        if (_chapterCardTimer > 0f && _chapterCard is { Visible: true })
+        {
+            _chapterCardTimer -= (float)delta;
+            if (_chapterCardTimer <= 0f) _chapterCard.Visible = false;
+            else if (_chapterCardTimer < 0.6f) _chapterCard.Modulate = new Color(1f, 1f, 1f, Math.Clamp(_chapterCardTimer / 0.6f, 0f, 1f));
+        }
+        if (_dialoguePanel is { Visible: true } && _dialogueLabel is { VisibleCharacters: >= 0 })
+        {
+            _dialogueRevealChars += (float)delta * 48f;
+            int shown = (int)_dialogueRevealChars;
+            _dialogueLabel.VisibleCharacters = shown >= _dialogueLabel.Text.Length ? -1 : shown;
+        }
+        if (_eventVm is not { } vm || _eventMachine is not { } machine) return;
+        if (machine.Status != ScriptStatus.Waiting || vm.WaitingForMessage) return;
+        if (_waitFrames > 0)
+        {
+            _waitFrames--;
+            if (_waitFrames > 0) return;
+        }
+        vm.ClearWait();
+        StepLiveEvent();
+    }
+
+    public override void _UnhandledInput(InputEvent @event)
+    {
+        if (BattleOverlayOpen) return;
+        if (EndingMoviePlaying)
+        {
+            if (@event.IsActionPressed("ps_start") || @event.IsActionPressed("ps_cross") || @event.IsActionPressed("ps_circle"))
+            {
+                bool wasEnding = _activeMovieIsEnding;
+                StopActiveMovie();
+                GetViewport().SetInputAsHandled();
+                if (wasEnding) ReturnToTitle();
+            }
+            return;
+        }
+        if (@event is InputEventKey { Pressed: true, Keycode: Key.M })
+        {
+            ToggleAudioMute();
+            GetViewport().SetInputAsHandled();
+            return;
+        }
+        if (_choicePanel is { Visible: true })
+        {
+            if (@event.IsActionPressed("ps_up")) { SelectChoice(-1); GetViewport().SetInputAsHandled(); return; }
+            if (@event.IsActionPressed("ps_down")) { SelectChoice(1); GetViewport().SetInputAsHandled(); return; }
+            if (@event.IsActionPressed("ps_circle") || @event.IsActionPressed("ps_start")) { ConfirmChoice(); GetViewport().SetInputAsHandled(); return; }
+            return;
+        }
+        if (_worldMapPanel is { Visible: true })
+        {
+            if (@event.IsActionPressed("ps_triangle") || @event.IsActionPressed("ps_r2")) { ToggleWorldMap(); GetViewport().SetInputAsHandled(); return; }
+            if (@event.IsActionPressed("ps_up")) { SelectWorldMapLandmark(-1); GetViewport().SetInputAsHandled(); return; }
+            if (@event.IsActionPressed("ps_down")) { SelectWorldMapLandmark(1); GetViewport().SetInputAsHandled(); return; }
+            if (@event.IsActionPressed("ps_l1")) { CycleFieldTransport(); RefreshWorldMapOverlay(); GetViewport().SetInputAsHandled(); return; }
+            if (@event.IsActionPressed("ps_l2")) { PingFilgaiaSearch(); RefreshWorldMapOverlay(); GetViewport().SetInputAsHandled(); return; }
+            if (@event.IsActionPressed("ps_square")) { EnterFilgaiaOverworld(); GetViewport().SetInputAsHandled(); return; }
+            if (@event.IsActionPressed("ps_circle")) { TravelToSelectedLandmark(); GetViewport().SetInputAsHandled(); return; }
+            return;
+        }
+        if (_shopPanel is { Visible: true })
+        {
+            if (@event.IsActionPressed("ps_triangle")) { CloseShop(); GetViewport().SetInputAsHandled(); return; }
+            if (@event.IsActionPressed("ps_left")) { CycleShopKind(-1); GetViewport().SetInputAsHandled(); return; }
+            if (@event.IsActionPressed("ps_right")) { CycleShopKind(1); GetViewport().SetInputAsHandled(); return; }
+            if (@event.IsActionPressed("ps_up")) { SelectShopItem(-1); GetViewport().SetInputAsHandled(); return; }
+            if (@event.IsActionPressed("ps_down")) { SelectShopItem(1); GetViewport().SetInputAsHandled(); return; }
+            if (@event.IsActionPressed("ps_circle")) { BuySelectedShopItem(); GetViewport().SetInputAsHandled(); return; }
+            if (@event.IsActionPressed("ps_r1")) { BuySelectedShopBulk(5); GetViewport().SetInputAsHandled(); return; }
+            if (@event.IsActionPressed("ps_square")) { SellSelectedShopItem(); GetViewport().SetInputAsHandled(); return; }
+            if (@event.IsActionPressed("ps_l1")) { SellSelectedShopBulk(5); GetViewport().SetInputAsHandled(); return; }
+            return;
+        }
+        if (@event is InputEventKey { Pressed: true, Keycode: Key.F3 })
+        {
+            bool show = !_notice.Visible;
+            _notice.Visible = show;
+            _program.Visible = show;
+            GetViewport().SetInputAsHandled();
+            return;
+        }
+        if (@event.IsActionPressed("ps_triangle"))
+        {
+            ToggleCampMenu();
+            GetViewport().SetInputAsHandled();
+            return;
+        }
+        if (_campPanel is { Visible: true })
+        {
+            if (@event.IsActionPressed("ps_left")) { CycleCampPage(-1); GetViewport().SetInputAsHandled(); return; }
+            if (@event.IsActionPressed("ps_right")) { CycleCampPage(1); GetViewport().SetInputAsHandled(); return; }
+            if (@event.IsActionPressed("ps_circle"))
+            {
+                switch (_campPage)
+                {
+                    case 0: UseCampHealBerry(); break;
+                    case 1: UpgradeCampArm(); break;
+                    case 2: HarvestCampGarden(); break;
+                    default: SaveFromCamp(); break;
+                }
+                GetViewport().SetInputAsHandled();
+                return;
+            }
+            if (@event.IsActionPressed("ps_square"))
+            {
+                switch (_campPage)
+                {
+                    case 0: RestAtCampInn(); break;
+                    case 1: CycleCampSecondaryMedium(); break;
+                    case 2: CycleFieldTransport(); RefreshCampMenu(); break;
+                    case 3: ToggleCampMenu(); OpenShop(); break;
+                    default: SaveFromCamp(); break;
+                }
+                GetViewport().SetInputAsHandled();
+                return;
+            }
+            if (_campPage is 0 or 1 && @event.IsActionPressed("ps_up")) { _content.World.CycleLeader(-1); RefreshCampMenu(); GetViewport().SetInputAsHandled(); return; }
+            if (_campPage is 0 or 1 && @event.IsActionPressed("ps_down")) { _content.World.CycleLeader(1); RefreshCampMenu(); GetViewport().SetInputAsHandled(); return; }
+            if (_campPage == 0 && @event.IsActionPressed("ps_select")) { ToggleCampBackRow(); GetViewport().SetInputAsHandled(); return; }
+            if (_campPage == 1 && @event.IsActionPressed("ps_select")) { CycleCampTertiaryMedium(); GetViewport().SetInputAsHandled(); return; }
+            if (_campPage == 2 && @event.IsActionPressed("ps_select")) { CycleCampSandcraftWeapon(); GetViewport().SetInputAsHandled(); return; }
+            if (_campPage == 2 && @event.IsActionPressed("ps_up")) { UpgradeCampTransport(); GetViewport().SetInputAsHandled(); return; }
+            if (_campPage == 2 && @event.IsActionPressed("ps_down")) { UseCampRelicOrGrabBag(); GetViewport().SetInputAsHandled(); return; }
+            if (_campPage == 3 && @event.IsActionPressed("ps_up")) { CycleCampSaveSlot(-1); GetViewport().SetInputAsHandled(); return; }
+            if (_campPage == 3 && @event.IsActionPressed("ps_down")) { CycleCampSaveSlot(1); GetViewport().SetInputAsHandled(); return; }
+            if (_campPage == 3 && @event.IsActionPressed("ps_select")) { ReturnToTitle(); GetViewport().SetInputAsHandled(); return; }
+            if (@event.IsActionPressed("ps_l1"))
+            {
+                if (_campPage == 0) SwapCampLeader();
+                else if (_campPage == 1) LearnNextCampPersonalSkill();
+                else if (_campPage == 2) TendCampGarden();
+                else if (_campPage == 3) { _content.World.AutoReload = !_content.World.AutoReload; RefreshCampMenu(); }
+                else UpgradeCampArm();
+                GetViewport().SetInputAsHandled();
+                return;
+            }
+            if (@event.IsActionPressed("ps_r1"))
+            {
+                if (_campPage == 0) { UseCampBoostItem(); }
+                else if (_campPage == 3) { _content.World.BattleSpeed = (_content.World.BattleSpeed % 3) + 1; RefreshCampMenu(); }
+                else if (_campPage == 2) { CycleCampBestiary(1); }
+                else CycleCampMedium();
+                GetViewport().SetInputAsHandled();
+                return;
+            }
+            if (@event.IsActionPressed("ps_l2"))
+            {
+                if (_campPage == 0) ReloadAllCampArms();
+                else if (_campPage == 1) CycleCampGear();
+                else if (_campPage == 2) ClaimSelectedBestiaryBounty();
+                else if (_campPage == 3) { if (_content.World.StoryBeat == Wild3StoryBeat.GameCleared) StartCampNewGamePlus(); else UnlockNextCampExExtra(); }
+                GetViewport().SetInputAsHandled();
+                return;
+            }
+            if (@event.IsActionPressed("ps_r2"))
+            {
+                if (_campPage == 0) UseCampTentRest();
+                else if (_campPage == 1) RefundCampArm();
+                else if (_campPage == 2) UseCampMigrantSeal();
+                else if (_campPage == 3) { ToggleCampMenu(); PlayIntermissionMovie(_intermissionGalleryIndex++ % 4); }
+                GetViewport().SetInputAsHandled();
+                return;
+            }
+            return;
+        }
+        if (@event.IsActionPressed("ps_select"))
+        {
+            StartBattleOverlay(StageEncounterFormation());
+            GetViewport().SetInputAsHandled();
+            return;
+        }
+        if (_eventVm is { WaitingForMessage: true } && (@event.IsActionPressed("ps_circle") || @event.IsActionPressed("ps_start")))
+        {
+            if (_dialogueLabel is { VisibleCharacters: >= 0 } && _dialogueLabel.VisibleCharacters < _dialogueLabel.Text.Length)
+                _dialogueLabel.VisibleCharacters = -1;
+            else
+                AdvanceEvent();
+            GetViewport().SetInputAsHandled();
+            return;
+        }
+        if (@event.IsActionPressed("ps_l1"))
+        {
+            CycleFieldLeader(-1);
+            GetViewport().SetInputAsHandled();
+            return;
+        }
+        if (@event.IsActionPressed("ps_r1"))
+        {
+            CycleFieldLeader(1);
+            GetViewport().SetInputAsHandled();
+            return;
+        }
+        if (@event.IsActionPressed("ps_l2"))
+        {
+            PingFilgaiaSearch();
+            GetViewport().SetInputAsHandled();
+            return;
+        }
+        if (@event.IsActionPressed("ps_r2"))
+        {
+            ToggleWorldMap();
+            GetViewport().SetInputAsHandled();
+            return;
+        }
+        if (@event.IsActionPressed("ps_square"))
+        {
+            UseFieldTool();
+            GetViewport().SetInputAsHandled();
+            return;
+        }
+        if (_encounterWarningActive && @event.IsActionPressed("ps_circle"))
+        {
+            if (!TryCancelEncounter()) StartBattleOverlay(StageEncounterFormation());
+            GetViewport().SetInputAsHandled();
+            return;
+        }
+        if (!InOverworld && @event.IsActionPressed("ps_circle") && TryInteractStageProp().Length > 0)
+        {
+            GetViewport().SetInputAsHandled();
+            return;
+        }
+        if (InOverworld && @event.IsActionPressed("ps_circle") && TryEnterNearbyOverworldLandmark().Length > 0)
+        {
+            GetViewport().SetInputAsHandled();
+            return;
+        }
+        if (@event.IsActionPressed("ps_circle") && _eventImage is { EventEntries.Count: > 1 })
+        {
+            int idx = _nextEventIndex % _eventImage.EventEntries.Count;
+            _nextEventIndex = idx + 1;
+            RunEvent(idx);
+            GetViewport().SetInputAsHandled();
+        }
+    }
+
+    private void StepLiveEvent()
+    {
+        if (_eventVm is not { } vm || _eventMachine is not { } machine || _eventHost is not { } host) return;
+        machine.Run();
+        if (host.ShownMessages.Count > _shownMessageCount)
+        {
+            _shownMessageCount = host.ShownMessages.Count;
+            WildArmsMessage msg = host.ShownMessages[^1];
+            if (_speakerLabel is not null)
+            {
+                _speakerLabel.Text = msg.Speaker;
+                _speakerLabel.Visible = msg.Speaker.Length > 0;
+            }
+            if (_speakerDivider is not null)
+                _speakerDivider.Visible = msg.Speaker.Length > 0;
+            UpdateDialoguePortrait(msg.Portrait, msg.Speaker);
+            if (_dialogueLabel is not null && _dialoguePanel is not null)
+            {
+                _dialogueLabel.Text = _content.RetailFont is { } rf ? rf.WrapText(msg.Text, 500f, Wild3FontFace.Compact16) : msg.Text;
+                _dialogueRevealChars = 0f;
+                _dialogueLabel.VisibleCharacters = 0;
+                _dialoguePanel.Visible = true;
+            }
+        }
+        while (_playedSoundCount < host.PlayedSounds.Count)
+        {
+            WildArmsSound snd = host.PlayedSounds[_playedSoundCount++];
+            if (snd.Bank == 0)
+            {
+                AudioStreamWav? clip = null;
+                if (_stageSfxBank is { Clips.Count: > 0 } stageBank)
+                {
+                    byte[] pcm = stageBank.DecodeClipPcm16(Math.Abs(snd.Sound) % stageBank.Clips.Count);
+                    if (pcm.Length > 0)
+                        clip = new AudioStreamWav { Format = AudioStreamWav.FormatEnum.Format16Bits, Stereo = false, MixRate = Wild3SfxBank.DefaultSampleRate, Data = pcm };
+                }
+                if (clip is null && _content.SfxBank is { Clips.Count: > 0 } sfxBank)
+                    clip = _content.LoadSfxClip(Math.Abs(snd.Sound) % sfxBank.Clips.Count);
+                if (clip is not null)
+                {
+                    _sfxPlayer ??= new AudioStreamPlayer();
+                    if (_sfxPlayer.GetParent() is null) AddChild(_sfxPlayer);
+                    _sfxPlayer.VolumeDb = _content.EffectiveSfxVolumeDb;
+                    _sfxPlayer.Stream = clip;
+                    _sfxPlayer.Play();
+                }
+            }
+            else if (snd.Bank == 1 && snd.Sound >= 0 && snd.Sound < Wild3BgmArchive.TrackCount)
+            {
+                if (_content.LoadBgmTrack(snd.Sound, maxSeconds: 0) is { } stream)
+                {
+                    _bgmPlayer ??= new AudioStreamPlayer();
+                    _bgmPlayer.VolumeDb = _content.EffectiveBgmVolumeDb;
+                    if (_bgmPlayer.GetParent() is null) AddChild(_bgmPlayer);
+                    _bgmPlayer.Stream = stream;
+                    _bgmPlayer.Play();
+                }
+            }
+        }
+        if (_fadeRect is not null && vm.ActiveFade is { } fade)
+        {
+            float alpha = fade.Mode == 0 ? 0f : fade.A / 255f;
+            _fadeRect.Color = new Color(fade.R / 255f, fade.G / 255f, fade.B / 255f, Math.Clamp(alpha, 0f, 0.85f));
+        }
+        if (host.ActiveBattle is { } scriptBattle && scriptBattle.FormationId != _launchedBattleFormation)
+        {
+            _launchedBattleFormation = scriptBattle.FormationId;
+            StartBattleOverlay(scriptBattle.FormationId);
+        }
+        if (machine.Status == ScriptStatus.Waiting && !vm.WaitingForMessage)
+            _waitFrames = Math.Max(1, vm.WaitFrames);
+    }
+
+    /// <summary>Applies any pending stage/slice transition requested by event opcode <c>0x10</c>.</summary>
+    public bool ApplyPendingWarp()
+    {
+        if (_eventVm?.PendingWarp is not { } warp || _content.Interpreter is not { } interpreter) return false;
+        string targetStage = warp.StageModule >= 0 && warp.StageModule < interpreter.Stages.Count
+            ? interpreter.Stages[warp.StageModule].Name
+            : StageName;
+        if (targetStage.Length == 0) return false;
+        int? targetSlice = warp.MapSlice >= 0 ? warp.MapSlice : null;
+        _content.World.StageModule = warp.StageModule >= 0 ? warp.StageModule : (Stage?.Index ?? -1);
+        _content.World.MapSlice = targetSlice ?? StageSlice;
+        _content.AutoSave();
+        Load(targetStage, targetSlice);
+        if (_field.Actors.TryGetValue("0", out Node3D? playerActor))
+            playerActor.Position = new Vector3(warp.X, warp.Y, warp.Z);
+        return true;
+    }
+
+    /// <summary>Opens the retail <see cref="Scenes.Battle.BattleScene"/> over this stage for <paramref name="monsterId"/>.</summary>
+    /// <summary>Returns a retail monster formation ID list appropriate for the current stage.</summary>
+    public int[] StageEncounterFormation() => ((Stage?.Index ?? 0) % 3) switch
+    {
+        0 => new[] { 98, 98 },
+        1 => new[] { 120 },
+        _ => new[] { 98, 120 },
+    };
+
+    /// <summary>Launches the retail boss battle formation for the campaign's current <see cref="Wild3World.StoryBeat"/>.</summary>
+    /// <summary>Plays the retail Wild Arms 3 Ending FMV (<c>BGM/END001.PSS</c>) after defeating Final Boss Beatrice.</summary>
+    private ColorRect? _movieBackdrop;
+    private bool _activeMovieIsEnding;
+    private int _intermissionGalleryIndex;
+
+    /// <summary>Plays one of the 4 retail chapter intermission anime FMVs (<c>BGM/STOP01.PSS</c>..<c>STOP04.PSS</c>).</summary>
+    public MoviePlayer? PlayIntermissionMovie(int index)
+    {
+        string path = _content.ResolveIntermissionMovie(index);
+        if (!File.Exists(path)) return null;
+        StopActiveMovie();
+        if (_bgmPlayer is not null && _bgmPlayer.Playing) _bgmPlayer.StreamPaused = true;
+        Vector2 vpSize = GetViewport().GetVisibleRect().Size;
+        var backdrop = new ColorRect { Name = "IntermissionMovieBackdrop", Color = Colors.Black, Size = vpSize };
+        backdrop.SetAnchorsPreset(Control.LayoutPreset.TopLeft);
+        var player = new MoviePlayer { Name = $"Intermission Movie {index + 1}" };
+        player.SetAnchorsPreset(Control.LayoutPreset.FullRect);
+        backdrop.AddChild(player);
+        AddChild(backdrop);
+        player.Start(PS2Movie.Open(path));
+        _movieBackdrop = backdrop;
+        _activeMovieIsEnding = false;
+        EndingMovie = player;
+        return player;
+    }
+
+    /// <summary>Stops any active full-screen FMV overlay and resumes stage BGM.</summary>
+    public void StopActiveMovie()
+    {
+        if (_movieBackdrop is not null && GodotObject.IsInstanceValid(_movieBackdrop))
+            _movieBackdrop.QueueFree();
+        _movieBackdrop = null;
+        _activeMovieIsEnding = false;
+        EndingMovie = null;
+        if (_bgmPlayer is not null && _bgmPlayer.Stream is not null)
+        {
+            _bgmPlayer.VolumeDb = _content.EffectiveBgmVolumeDb;
+            _bgmPlayer.StreamPaused = false;
+        }
+    }
+
+    public MoviePlayer? PlayEndingMovie()
+    {
+        if (!File.Exists(_content.EndingMovie)) return null;
+        StopActiveMovie();
+        if (_bgmPlayer is not null) { _bgmPlayer.Stop(); _bgmPlayer.Stream = null; }
+        Vector2 vpSize = GetViewport().GetVisibleRect().Size;
+        var backdrop = new ColorRect { Name = "EndingMovieBackdrop", Color = Colors.Black, Size = vpSize };
+        backdrop.SetAnchorsPreset(Control.LayoutPreset.TopLeft);
+        var player = new MoviePlayer { Name = "Ending Movie" };
+        player.SetAnchorsPreset(Control.LayoutPreset.FullRect);
+        backdrop.AddChild(player);
+        AddChild(backdrop);
+        player.Start(PS2Movie.Open(_content.EndingMovie));
+        _movieBackdrop = backdrop;
+        _activeMovieIsEnding = true;
+        EndingMovie = player;
+        return player;
+    }
+
+    public Scenes.Battle.BattleScene StartStoryBossBattle() =>
+        StartBattleOverlay(Wild3World.StoryBossFormation(_content.World.StoryBeat));
+
+    public Scenes.Battle.BattleScene StartBattleOverlay(int monsterId) => StartBattleOverlay([monsterId]);
+
+    /// <summary>Opens the retail <see cref="Scenes.Battle.BattleScene"/> over this stage for a multi-enemy formation.</summary>
+    public Scenes.Battle.BattleScene StartBattleOverlay(params int[] monsterIds)
+    {
+        if (_activeBattleOverlay is not null && GodotObject.IsInstanceValid(_activeBattleOverlay))
+            return _activeBattleOverlay;
+        _encounterWarningActive = false;
+        _encounterWarningTimer = 0f;
+        RefreshEcnHud();
+        if (_bgmPlayer is not null && _bgmPlayer.Playing)
+            _bgmPlayer.StreamPaused = true;
+        var battle = GD.Load<PackedScene>(Scenes.Battle.BattleScene.Scene).Instantiate<Scenes.Battle.BattleScene>();
+        _activeBattleOverlay = battle;
+        AddChild(battle);
+        battle.StartEncounter(monsterIds);
+        battle.BattleFinished += outcome =>
+        {
+            if (_activeBattleOverlay == battle) _activeBattleOverlay = null;
+            _launchedBattleFormation = -1;
+            _eventHost?.ClearActiveBattle();
+            if (GodotObject.IsInstanceValid(battle)) battle.QueueFree();
+            if (outcome == Wild3BattleOutcome.Defeat)
+            {
+                ReturnToTitle();
+                return;
+            }
+            if (outcome == Wild3BattleOutcome.Victory)
+            {
+                if (Array.IndexOf(monsterIds, 360) >= 0)
+                {
+                    _content.World.AdvanceStoryBeat(Wild3StoryBeat.GameCleared);
+                    _content.World.AwardExFileKey(1);
+                    PlayEndingMovie();
+                    return;
+                }
+                int[] bossForm = Wild3World.StoryBossFormation(_content.World.StoryBeat);
+                if (monsterIds.Length == bossForm.Length && monsterIds.SequenceEqual(bossForm) && _content.World.StoryBeat < Wild3StoryBeat.FinalBossBeatrice)
+                {
+                    int prevCh = _content.World.CurrentChapter;
+                    _content.World.AdvanceStoryBeat(_content.World.StoryBeat + 1);
+                    if (_content.World.CurrentChapter > prevCh && _content.World.CurrentChapter is >= 1 and <= 4)
+                    {
+                        PlayIntermissionMovie(_content.World.CurrentChapter - 1);
+                        return;
+                    }
+                }
+            }
+            if (_bgmPlayer is not null) { _bgmPlayer.VolumeDb = _content.EffectiveBgmVolumeDb; _bgmPlayer.StreamPaused = false; }
+            if (_sfxPlayer is not null) _sfxPlayer.VolumeDb = _content.EffectiveSfxVolumeDb;
+            RefreshEcnHud();
+        };
+        return battle;
+    }
+
+    private string RunStageProgram(Wild3Interpreter interpreter, int image)
+    {
+        Wild3EventImage stage = interpreter.EventData.ImageAt(image);
+        if (stage.Program is null) return "The stage holds no program of its own, so the interpreter runs nothing.";
+        var host = new Wild3Host(_content.World, _field, null, null, [], [], _content.Catalog);
+        ScriptMachine machine = interpreter.Create(host, _content.World.ValueCount, 4096);
+        interpreter.Image = stage;
+        machine.Start(interpreter.Script(image));
+        try
+        {
+            machine.Run();
+        }
+        catch (ScriptFaultException fault)
+        {
+            string operands = fault.Operands.Length == 0
+                ? "none"
+                : string.Join(" ", fault.Operands.Select(value => value.ToString("X2")));
+            string said = stage.Thing(fault.Opcode)?.Text is { } text ? $" The disc's own text for it: \"{text}\"" : "";
+            return $"The interpreter runs the stage's own program and stops at {fault.Address:X8}, on opcode 0x{fault.Opcode:X2} with operands {operands}.{said}";
+        }
+        return $"The interpreter runs the stage's own program to its end: it names {host.NamedThings} things, {host.NamedMessages} of them carrying the game's own text.";
+    }
+
+    /// <summary>Shows the picture of the player character the disc holds for the stage.</summary>
+    private void ShowPlayerPicture(Wild3PictureSheet? picture)
+    {
+        _portrait.Texture = null;
+        if (picture is not { Sized: true }) return;
+        var image = Image.CreateFromData(picture.Width, picture.Height, false, Image.Format.Rgba8, picture.Pixels);
+        _portrait.Texture = ImageTexture.CreateFromImage(image);
+    }
+
+    /// <summary>
+    /// The changes of stage the retail's own code states: the ones the executable's own code states and the ones
+    /// the stage modules' own code state.
+    /// </summary>
+    private IReadOnlyList<Wild3StageChange> StageChanges(Wild3Interpreter interpreter)
+    {
+        var changes = new List<Wild3StageChange>();
+        if (_content.Executable is { } executable) changes.AddRange(executable.StageChanges);
+        foreach (Wild3StageModule stage in interpreter.Stages) changes.AddRange(stage.StageChanges);
+        return changes;
+    }
+
+    public override void _ExitTree()
+    {
+        if (_bgmPlayer is not null) { _bgmPlayer.Stop(); _bgmPlayer.Stream = null; }
+        if (_sfxPlayer is not null) { _sfxPlayer.Stop(); _sfxPlayer.Stream = null; }
+    }
+
+    private void UpdateDialoguePortrait(int portraitId, string speaker)
+    {
+        if (_portraitFrame is null || _portraitRect is null || _portraitInitial is null) return;
+        bool show = portraitId >= 0 || speaker.Length > 0;
+        _portraitFrame.Visible = show;
+        if (!show) return;
+        int slot = portraitId >= 0 ? portraitId : Math.Abs(speaker.GetHashCode()) % 16;
+        ImageTexture? sheet = _content.LoadSysUiSheet(7, 256, slot % 4) ?? _content.LoadSysUiSheet(2, 512, 0);
+        if (sheet is not null)
+        {
+            int col = slot % 4;
+            int row = (slot / 4) % 4;
+            int cell = Math.Min(64, Math.Min(sheet.GetWidth() / 4, sheet.GetHeight() / 4));
+            _portraitRect.Texture = new AtlasTexture
+            {
+                Atlas = sheet,
+                Region = new Rect2(col * cell, row * cell, cell, cell),
+            };
+        }
+        string tag = speaker.Length > 0 ? speaker : $"#{portraitId}";
+        _portraitInitial.Text = tag.Length > 8 ? tag[..8] : tag;
+        Color accent = speaker switch
+        {
+            "Virginia" => new Color(0.95f, 0.42f, 0.52f),
+            "Jet" => new Color(0.96f, 0.72f, 0.28f),
+            "Clive" => new Color(0.45f, 0.72f, 0.96f),
+            "Gallows" => new Color(0.38f, 0.88f, 0.62f),
+            _ => new Color(0.95f, 0.78f, 0.34f),
+        };
+        if (_portraitFrame.GetThemeStylebox("panel") is StyleBoxFlat sb)
+            sb.BorderColor = accent;
+        if (_speakerLabel is not null)
+            _speakerLabel.Modulate = accent;
+        if (_speakerDivider is not null)
+            _speakerDivider.Color = new Color(accent.R, accent.G, accent.B, 0.75f);
+    }
+
+    private void UpdateCompassHud()
+    {
+        if (_compassPanel is null || _compassLabel is null) return;
+        bool overlayActive = (_dialoguePanel?.Visible ?? false)
+            || (_campPanel?.Visible ?? false)
+            || (_shopPanel?.Visible ?? false)
+            || (_worldMapPanel?.Visible ?? false)
+            || BattleOverlayOpen
+            || EndingMoviePlaying;
+        _compassPanel.Visible = !overlayActive;
+        if (overlayActive) return;
+        int leaderIdx = Math.Clamp(_content.World.ActiveLeaderIndex, 0, 3);
+        if (_lastCompassLeader != leaderIdx && _compassPortraitFrame is not null && _compassPortraitRect is not null)
+        {
+            _lastCompassLeader = leaderIdx;
+            Color[] accents = [new(0.95f, 0.42f, 0.52f), new(0.96f, 0.72f, 0.28f), new(0.45f, 0.72f, 0.96f), new(0.38f, 0.88f, 0.62f)];
+            if (_compassPortraitFrame.GetThemeStylebox("panel") is StyleBoxFlat csb)
+                csb.BorderColor = accents[leaderIdx % accents.Length];
+            ImageTexture? sheet = _content.LoadSysUiSheet(7, 256, leaderIdx % 4) ?? _content.LoadSysUiSheet(2, 512, 0);
+            if (sheet is not null)
+            {
+                int cell = Math.Min(64, Math.Min(sheet.GetWidth() / 4, sheet.GetHeight() / 4));
+                _compassPortraitRect.Texture = new AtlasTexture { Atlas = sheet, Region = new Rect2((leaderIdx % 4) * cell, 0, cell, cell) };
+            }
+        }
+
+        float yaw = _field.Camera is { } cam ? cam.GlobalRotation.Y : 0f;
+        float deg = (yaw * (180f / MathF.PI) % 360f + 360f) % 360f;
+        string[] dirs = ["N", "NE", "E", "SE", "S", "SW", "W", "NW"];
+        string heading = dirs[(int)MathF.Floor((deg + 22.5f) / 45f) % 8];
+
+        if (InOverworld)
+        {
+            int found = 0;
+            string nearest = "Press [L2] Radar to reveal";
+            float bestDist = float.MaxValue;
+            Vector3 pPos = _field.Actors.TryGetValue("0", out Node3D? p) ? p.Position : Vector3.Zero;
+            for (int li = 0; li < FilgaiaLandmarks.Length; li++)
+            {
+                if (!_content.World.IsLocationDiscovered(li)) continue;
+                found++;
+                if (_overworldLandmarksRoot?.GetNodeOrNull<Node3D>($"Landmark_{li}") is { } lm)
+                {
+                    float d = pPos.DistanceTo(lm.Position);
+                    if (d < bestDist)
+                    {
+                        bestDist = d;
+                        Vector3 delta = lm.Position - pPos;
+                        float bearDeg = (MathF.Atan2(delta.X, -delta.Z) * (180f / MathF.PI) % 360f + 360f) % 360f;
+                        string bearing = dirs[(int)MathF.Floor((bearDeg + 22.5f) / 45f) % 8];
+                        nearest = $"{FilgaiaLandmarks[li]} [{bearing} {(int)d}m]";
+                    }
+                }
+            }
+            string mountTag = _content.World.ActiveTransport != Wild3Transport.Foot ? $" ({_content.World.ActiveTransport})" : "";
+            _compassLabel.Text = $"[{heading}] FILGAIA{mountTag}  Landmarks {found}/{FilgaiaLandmarks.Length}\nNearest: {nearest}";
+        }
+        else
+        {
+            int idx = Math.Clamp(_content.World.ActiveLeaderIndex, 0, Math.Max(0, _content.World.Party.Count - 1));
+            string leader = _content.World.Party.Count > 0 ? _content.World.Party[idx].Name : "Drifter";
+            _compassLabel.Text = $"[{heading}] {leader} [{_content.World.ActiveTool}]\n[O] Chest/Gem  [L1] Tool  [Tri] Camp";
+        }
+    }
+
+    private void SpawnStageFieldProps3D()
+    {
+        if (_stagePropsRoot is not null && GodotObject.IsInstanceValid(_stagePropsRoot))
+            _stagePropsRoot.QueueFree();
+        _stagePropsRoot = null;
+        _stageChestNode = null;
+        _stageChestLid = null;
+        _saveGemNode = null;
+        _saveGemCrystal = null;
+        _stageChestId = -1;
+        if (InOverworld) return;
+
+        _stagePropsRoot = new Node3D { Name = "StageFieldProps" };
+        Vector3 origin = _field.Actors.TryGetValue("0", out Node3D? pNode) ? pNode.Position : Vector3.Zero;
+        _stageChestId = Math.Abs((StageName.Length > 0 ? StageName : "stage").GetHashCode()) % 318;
+        bool opened = _content.World.IsChestOpened(_stageChestId);
+
+        ImageTexture? objTex = _content.LoadStageObjectTexture(0);
+        var chestWood = CreateCelMaterial(new Color(0.84f, 0.56f, 0.24f), 0.28f);
+        if (objTex is not null) chestWood.AlbedoTexture = objTex;
+        var goldTrim = CreateCelMaterial(new Color(0.98f, 0.84f, 0.28f), 0.20f);
+
+        // 1. Interactive 3D Treasure Chest
+        _stageChestNode = new Node3D { Name = "StageTreasureChest", Position = origin + new Vector3(26f, 0f, -14f) };
+        _stageChestNode.AddChild(new MeshInstance3D
+        {
+            Mesh = new BoxMesh { Size = new Vector3(11f, 7f, 8f) },
+            Position = new Vector3(0f, 3.5f, 0f),
+            MaterialOverride = chestWood,
+        });
+        _stageChestNode.AddChild(new MeshInstance3D
+        {
+            Mesh = new BoxMesh { Size = new Vector3(11.6f, 1.4f, 8.6f) },
+            Position = new Vector3(0f, 6.4f, 0f),
+            MaterialOverride = goldTrim,
+        });
+        _stageChestNode.AddChild(new MeshInstance3D
+        {
+            Name = "ChestClasp",
+            Mesh = new BoxMesh { Size = new Vector3(2.6f, 2.6f, 1.0f) },
+            Position = new Vector3(0f, 6.0f, 4.4f),
+            MaterialOverride = goldTrim,
+        });
+        _stageChestNode.AddChild(new MeshInstance3D
+        {
+            Name = "ChestHalo",
+            Visible = !opened,
+            Mesh = new TorusMesh { InnerRadius = 7.4f, OuterRadius = 8.4f },
+            Position = new Vector3(0f, 0.4f, 0f),
+            MaterialOverride = new StandardMaterial3D
+            {
+                AlbedoColor = new Color(1.0f, 0.86f, 0.30f, 0.80f),
+                EmissionEnabled = true,
+                Emission = new Color(1.0f, 0.82f, 0.24f),
+                EmissionEnergyMultiplier = 1.4f,
+                ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded,
+                Transparency = BaseMaterial3D.TransparencyEnum.Alpha,
+            },
+        });
+        _stageChestLid = new Node3D { Name = "ChestLid", Position = new Vector3(0f, 7f, -4f) };
+        _stageChestLid.AddChild(new MeshInstance3D
+        {
+            Mesh = new BoxMesh { Size = new Vector3(11.2f, 2.8f, 8.2f) },
+            Position = new Vector3(0f, 1.4f, 4f),
+            MaterialOverride = goldTrim,
+        });
+        if (opened) _stageChestLid.RotationDegrees = new Vector3(-75f, 0f, 0f);
+        _stageChestNode.AddChild(_stageChestLid);
+        _stageChestNode.AddChild(new Label3D
+        {
+            Name = "ChestTag",
+            Text = "Chest",
+            Visible = !opened,
+            Position = new Vector3(0f, 15f, 0f),
+            Billboard = BaseMaterial3D.BillboardModeEnum.Enabled,
+            NoDepthTest = true,
+            PixelSize = 0.14f,
+            FontSize = 36,
+            Modulate = new Color(1.0f, 0.90f, 0.42f),
+            OutlineModulate = Colors.Black,
+            OutlineSize = 8,
+        });
+        _stagePropsRoot.AddChild(_stageChestNode);
+
+        // 2. Spinning Blue Crystal Save Gem
+        _saveGemNode = new Node3D { Name = "StageSaveGem", Position = origin + new Vector3(-26f, 0f, -14f) };
+        var pedMat = CreateCelMaterial(new Color(0.68f, 0.72f, 0.82f), 0.30f);
+        if (objTex is not null) pedMat.AlbedoTexture = objTex;
+        _saveGemNode.AddChild(new MeshInstance3D
+        {
+            Mesh = new CylinderMesh { TopRadius = 5.5f, BottomRadius = 7.5f, Height = 8f },
+            Position = new Vector3(0f, 4f, 0f),
+            MaterialOverride = pedMat,
+        });
+        var gemMat = new StandardMaterial3D
+        {
+            AlbedoColor = new Color(0.28f, 0.78f, 1.0f),
+            EmissionEnabled = true,
+            Emission = new Color(0.22f, 0.68f, 1.0f),
+            EmissionEnergyMultiplier = 1.8f,
+            Roughness = 0.15f,
+        };
+        _saveGemNode.AddChild(new MeshInstance3D
+        {
+            Name = "SaveGemAuraRing",
+            Mesh = new TorusMesh { InnerRadius = 8.2f, OuterRadius = 9.4f },
+            Position = new Vector3(0f, 0.4f, 0f),
+            MaterialOverride = new StandardMaterial3D
+            {
+                AlbedoColor = new Color(0.28f, 0.88f, 1.0f, 0.85f),
+                EmissionEnabled = true,
+                Emission = new Color(0.24f, 0.82f, 1.0f),
+                EmissionEnergyMultiplier = 1.7f,
+                ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded,
+                Transparency = BaseMaterial3D.TransparencyEnum.Alpha,
+            },
+        });
+        _saveGemCrystal = new MeshInstance3D
+        {
+            Mesh = new PrismMesh { Size = new Vector3(7f, 7.5f, 7f) },
+            Position = new Vector3(0f, 17.5f, 0f),
+            MaterialOverride = gemMat,
+        };
+        _saveGemCrystal.AddChild(new MeshInstance3D
+        {
+            Name = "LowerCrystal",
+            Mesh = new PrismMesh { Size = new Vector3(7f, 7.5f, 7f) },
+            Position = new Vector3(0f, -7.2f, 0f),
+            RotationDegrees = new Vector3(180f, 0f, 0f),
+            MaterialOverride = gemMat,
+        });
+        _saveGemNode.AddChild(_saveGemCrystal);
+        _saveGemNode.AddChild(new Label3D
+        {
+            Name = "SaveGemTag",
+            Text = "Save Gem",
+            Position = new Vector3(0f, 25f, 0f),
+            Billboard = BaseMaterial3D.BillboardModeEnum.Enabled,
+            NoDepthTest = true,
+            PixelSize = 0.14f,
+            FontSize = 36,
+            Modulate = new Color(0.58f, 0.92f, 1.0f),
+            OutlineModulate = Colors.Black,
+            OutlineSize = 8,
+        });
+        _stagePropsRoot.AddChild(_saveGemNode);
+
+        // 3. Real decoded PS2 3D field object mesh from STG/STGOBJ.BIN (entries 40 / 30 / 25) textured with sheet 0
+        int[] relicSlots = [40, 30, 25, 35];
+        int pickSlot = relicSlots[Math.Abs((StageName.Length > 0 ? StageName : "stage").GetHashCode()) % relicSlots.Length];
+        ArrayMesh? relicMesh = _content.LoadStageObjectMesh(pickSlot)
+            ?? _content.LoadStageObjectMesh(40)
+            ?? _content.LoadStageObjectMesh(30);
+        if (relicMesh is not null)
+        {
+            Aabb bounds = relicMesh.GetAabb();
+            float maxDim = Math.Max(1f, Math.Max(bounds.Size.X, Math.Max(bounds.Size.Y, bounds.Size.Z)));
+            float sc = 18f / maxDim;
+            var relicMat = new StandardMaterial3D
+            {
+                AlbedoTexture = objTex,
+                AlbedoColor = new Color(0.96f, 0.90f, 0.78f),
+                VertexColorUseAsAlbedo = true,
+                DiffuseMode = BaseMaterial3D.DiffuseModeEnum.Toon,
+                Roughness = 0.75f,
+                CullMode = BaseMaterial3D.CullModeEnum.Disabled,
+            };
+            var relicNode = new Node3D { Name = "StageRetailObject3D", Position = origin + new Vector3(0f, 0f, -26f) };
+            relicNode.AddChild(new MeshInstance3D
+            {
+                Mesh = relicMesh,
+                Scale = new Vector3(sc, sc, sc),
+                Position = new Vector3(-bounds.GetCenter().X * sc, -bounds.Position.Y * sc, -bounds.GetCenter().Z * sc),
+                MaterialOverride = relicMat,
+            });
+            _stagePropsRoot.AddChild(relicNode);
+        }
+
+        _field.AddChild(_stagePropsRoot);
+    }
+
+    /// <summary>Interacts with the nearest stage 3D Treasure Chest or Save Gem within <paramref name="maxDistance"/>.</summary>
+    public string TryInteractStageProp(float maxDistance = 42f)
+    {
+        if (InOverworld) return "";
+        Vector3 pPos = _field.Actors.TryGetValue("0", out Node3D? pNode) ? pNode.Position : Vector3.Zero;
+        if (_stageChestNode is not null && GodotObject.IsInstanceValid(_stageChestNode)
+            && _stageChestId >= 0 && !_content.World.IsChestOpened(_stageChestId)
+            && pPos.DistanceTo(_stageChestNode.Position) <= maxDistance)
+        {
+            if (_content.World.OpenChest(_stageChestId, 1, 1))
+            {
+                _content.World.Gella += 150;
+                if (_stageChestLid is not null && GodotObject.IsInstanceValid(_stageChestLid))
+                    _stageChestLid.RotationDegrees = new Vector3(-75f, 0f, 0f);
+                if (_stageChestNode.GetNodeOrNull<Label3D>("ChestTag") is { } chestTag)
+                    chestTag.Visible = false;
+                if (_stageChestNode.GetNodeOrNull<Node3D>("ChestHalo") is { } chestHalo)
+                    chestHalo.Visible = false;
+                _campStatus = $"Opened Chest! +Heal Berry & +150 Gella ({_content.World.OpenedChestCount}/318)";
+                RefreshEcnHud();
+                return _campStatus;
+            }
+        }
+        if (_saveGemNode is not null && GodotObject.IsInstanceValid(_saveGemNode)
+            && pPos.DistanceTo(_saveGemNode.Position) <= maxDistance)
+        {
+            _content.World.RestAtInn(0);
+            ReloadAllCampArms();
+            SaveFromCamp();
+            _campStatus = "Save Gem: Party HP/ARM restored & saved to Slot 0!";
+            RefreshEcnHud();
+            return _campStatus;
+        }
+        return "";
+    }
+}

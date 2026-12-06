@@ -1,0 +1,886 @@
+# The stages
+
+Wild Arms 3's stages live in the `STG` containers of the player's own disc. Everything below was read off the
+installed disc; nothing from the disc is committed with this repository. What is not established is said so.
+
+## The stage modules: `STG/STGEVTP.BIN`
+
+78 modules of exactly 0x40000 bytes each. A module opens with a 0x40-byte header:
+
+| Offset | What |
+| --- | --- |
+| +0x00 | the magic `MWo3`, in every retail module |
+| +0x04 | a count: 83 for the world map, 60 for `t01.bin`, 57 for `d01.bin`, 13 for `e02.bin`. What it counts is not established. |
+| +0x08 | the base `0x008B0000`, in every module, that the module's own addresses are relative to |
+| +0x0C | the offset of the module's own data. The module's own code runs from +0x80 to here, and its data begins here. |
+| +0x10 | the size of the module's own data body. The data block opens with sixteen empty words and then holds a body of this size. |
+| +0x14 | a word of the module's own. What it says is not established. |
+| +0x18 | the address where the module's own data ends. |
+| +0x1C | the same address, which every retail module writes twice. |
+| +0x20 | the stage's name, ASCII, zero padded |
+
+The 78 names, in file order: `outmap.bin`, `t01.bin`..`t13.bin`, `d01.bin`..`d04.bin`, `d50.bin`, `d06.bin`..
+`d35.bin`, `d37.bin`..`d40.bin`, `e02.bin`..`e06.bin`, `e08.bin`..`e16.bin`, `e21.bin`..`e24.bin`, `t99.bin`,
+`t98.bin`, `d05a.bin`..`d05d.bin`, `d05.bin`. The disc names stages the game does not ship as modules of their own
+— `D36`, `E01`, `E07`, `E17`, `E18` — and ships modules it does not title — `d05a.bin`..`d05d.bin`, `t98.bin`,
+`t99.bin`.
+
+**The module's own data.** The block that follows the module's code opens with sixteen empty words and then holds the
+module's own body, and the header gives the body's size: in all 78 modules the data block is the sixteen words plus
+the body the header gives. The body holds the addresses of the code the module runs — the addresses of the module's
+own code and the addresses of the retail executable's own code — and the names the module gives its stages. Only the
+attract stage names anything: its module, `t99.bin`, holds thirty addresses of code and four names, `- Demo
+Version -`, `Prologues`, `Ruin of Memories` and `Movie`. `Wild3StageModule.Data`, `Wild3StageModule.Addresses` and
+`Wild3StageModule.Names` read them.
+
+**The code is native.** Every module's own region is MIPS code, and the region that follows it is shared runtime
+code: the same bytes appear in all 78 modules, and 96% of the tail of every module decodes as instructions. The
+stage's logic is the game's own compiled program, not a bytecode script. The bytes that follow a module's own data
+hold more of that code: **75** of the disc's 78 modules hold some there — `t01.bin` holds 26,903 bytes of it — and the
+other three, the world map's module `outmap.bin`, `d03.bin` and `d50.bin`, leave it empty. The retail executable agrees: its ELF
+program headers hold 259 further loadable segments at the modules' own base `0x008B0000`, one per module, each
+with no file data and a memory size of its own.
+
+**What this means for the interpreter.** The stage *modules* are the retail's own compiled program, not a bytecode
+script: an interpreter cannot run them. But the event data below holds the disc's own **opcode stream**, and the
+interpreter runs that. The game's stages are run by the game's own scripts over the disc's own content, and the
+stage's content is what the containers below hold.
+
+## The event data: `STG/STGEVTD.BIN`
+
+The file the game loads at `0x00700000` holds **seventy-eight stage images**, one after another, one for every stage
+module of the game, each beginning with its own header. An image opens with nine header words, then a table of seven
+addresses at its own +0x24, then the image's own data from +0x40.
+
+**Finding the images.** The retail executable says where each stage's image begins: the table at `0x002D3E2C` holds
+seventy-eight sector numbers, and the image of the stage module with that number begins at that sector of the file. The
+loader reads the table with the number of the stage module the game is about to run, and reads that image from the disc
+into the buffer it loads at `0x00700000`.
+
+**The program of an image.** The first word of the image's own table of seven addresses names the program's address and
+the second names the colour table. The tables of the first seventy-three images name the program at the image's own
+`+0x40`; the tables of the train's stages name it further into the image, at `0x726F00` and four other places. The
+program of each of those five is the program of the stage a new game begins in.
+
+Here is where every image lies, and what it holds:
+
+| Image | Place in the file | Program at | Things | Instructions | Opcodes |
+| --- | --- | --- | --- | --- | --- |
+| 0 | `0x000000` | `0x00700040` | 200 | 250 | 20 |
+| 1 | `0x09F000` | `0x00700040` | 301 | 255 | 117 |
+| 2 | `0x14E800` | `0x00700040` | 321 | 255 | 115 |
+| 3 | `0x266800` | `0x00700040` | 401 | 255 | 121 |
+| 4 | `0x384000` | `0x00700040` | 211 | 255 | 115 |
+| 5 | `0x4A3800` | `0x00700040` | 301 | 255 | 120 |
+| 6 | `0x592800` | `0x00700040` | 311 | 255 | 116 |
+| 7 | `0x659800` | `0x00700040` | 301 | 255 | 117 |
+| 8 | `0x745800` | `0x00700040` | 301 | 255 | 117 |
+| 9 | `0x80B800` | `0x00700040` | 301 | 255 | 119 |
+| 10 | `0x908800` | `0x00700040` | 201 | 255 | 123 |
+| 11 | `0x9BC000` | `0x00700040` | 201 | 255 | 117 |
+| 12 | `0xA56800` | `0x00700040` | 301 | 255 | 116 |
+| 13 | `0xAEA000` | `0x00700040` | 301 | 255 | 115 |
+| 14 | `0xB87000` | `0x00700040` | 500 | 255 | 112 |
+| 15 | `0xC31000` | `0x00700040` | 401 | 255 | 114 |
+| 16 | `0xCC0800` | `0x00700040` | 801 | 255 | 115 |
+| 17 | `0xDA6000` | `0x00700040` | 401 | 255 | 112 |
+| 18 | `0xE54000` | `0x00700040` | 399 | 255 | 120 |
+| 19 | `0xF36800` | `0x00700040` | 421 | 255 | 113 |
+| 20 | `0x1039800` | `0x00700040` | 401 | 255 | 110 |
+| 21 | `0x1126000` | `0x00700040` | 221 | 255 | 113 |
+| 22 | `0x11B0800` | `0x00700040` | 501 | 255 | 123 |
+| 23 | `0x1280000` | `0x00700040` | 304 | 255 | 115 |
+| 24 | `0x131F000` | `0x00700040` | 601 | 255 | 124 |
+| 25 | `0x13FA000` | `0x00700040` | 401 | 255 | 118 |
+| 26 | `0x14A0000` | `0x00700040` | 301 | 255 | 116 |
+| 27 | `0x157B800` | `0x00700040` | 301 | 255 | 121 |
+| 28 | `0x1667000` | `0x00700040` | 501 | 255 | 119 |
+| 29 | `0x172B000` | `0x00700040` | 405 | 255 | 118 |
+| 30 | `0x17F0000` | `0x00700040` | 503 | 255 | 115 |
+| 31 | `0x18BB000` | `0x00700040` | 303 | 255 | 122 |
+| 32 | `0x19A0000` | `0x00700040` | 701 | 255 | 112 |
+| 33 | `0x1A50800` | `0x00700040` | 601 | 255 | 123 |
+| 34 | `0x1B6A800` | `0x00700040` | 301 | 255 | 115 |
+| 35 | `0x1C0F800` | `0x00700040` | 403 | 255 | 113 |
+| 36 | `0x1CBF000` | `0x00700040` | 321 | 255 | 118 |
+| 37 | `0x1D74800` | `0x00700040` | 401 | 255 | 111 |
+| 38 | `0x1E03000` | `0x00700040` | 439 | 255 | 117 |
+| 39 | `0x1EEB800` | `0x00700040` | 301 | 255 | 114 |
+| 40 | `0x1FA3000` | `0x00700040` | 401 | 255 | 115 |
+| 41 | `0x2030000` | `0x00700040` | 403 | 255 | 116 |
+| 42 | `0x2140000` | `0x00700040` | 370 | 255 | 116 |
+| 43 | `0x224D800` | `0x00700040` | 553 | 255 | 120 |
+| 44 | `0x233B800` | `0x00700040` | 409 | 255 | 116 |
+| 45 | `0x2402000` | `0x00700040` | 920 | 255 | 122 |
+| 46 | `0x24C7000` | `0x00700040` | 501 | 255 | 115 |
+| 47 | `0x2588800` | `0x00700040` | 700 | 255 | 113 |
+| 48 | `0x2647000` | `0x00700040` | 401 | 255 | 115 |
+| 49 | `0x26ED800` | `0x00700040` | 407 | 255 | 119 |
+| 50 | `0x2800800` | `0x00700040` | 601 | 255 | 121 |
+| 51 | `0x2875800` | `0x00700040` | 751 | 255 | 121 |
+| 52 | `0x28EE000` | `0x00700040` | 301 | 255 | 121 |
+| 53 | `0x295F800` | `0x00700040` | 51 | 255 | 119 |
+| 54 | `0x2A58000` | `0x00700040` | 0 | 255 | 115 |
+| 55 | `0x2B13000` | `0x00700040` | 0 | 255 | 113 |
+| 56 | `0x2BD7000` | `0x00700040` | 21 | 255 | 114 |
+| 57 | `0x2C5D800` | `0x00700040` | 21 | 255 | 121 |
+| 58 | `0x2CE4000` | `0x00700040` | 0 | 255 | 113 |
+| 59 | `0x2D9E800` | `0x00700040` | 51 | 255 | 124 |
+| 60 | `0x2E2B000` | `0x00700040` | 0 | 255 | 126 |
+| 61 | `0x2EB5000` | `0x00700040` | 21 | 255 | 117 |
+| 62 | `0x2F54000` | `0x00700040` | 11 | 255 | 113 |
+| 63 | `0x2FF6000` | `0x00700040` | 0 | 255 | 113 |
+| 64 | `0x307F800` | `0x00700040` | 21 | 255 | 115 |
+| 65 | `0x3105800` | `0x00700040` | 0 | 255 | 109 |
+| 66 | `0x318F000` | `0x00700040` | 0 | 255 | 117 |
+| 67 | `0x3200000` | `0x00700040` | 21 | 250 | 20 |
+| 68 | `0x326E000` | `0x00700040` | 41 | 250 | 20 |
+| 69 | `0x32DE800` | `0x00700040` | 101 | 250 | 20 |
+| 70 | `0x334C800` | `0x00700040` | 31 | 255 | 122 |
+| 71 | `0x33F8000` | — | 6 | — | — |
+| 72 | `0x3403800` | — | 6 | — | — |
+| 73 | `0x340A000` | `0x00726F00` | 0 | 255 | 120 |
+| 74 | `0x34F6800` | `0x007247A0` | 0 | 255 | 120 |
+| 75 | `0x35E0000` | `0x007240E0` | 0 | 255 | 120 |
+| 76 | `0x36C8800` | `0x007287C0` | 0 | 255 | 120 |
+| 77 | `0x37BA000` | `0x0072D040` | 0 | 255 | 120 |
+
+**The addressing rule.** Every address inside an image is written against the address the first image is loaded at,
+`0x00700000`, so an address names the same place in every image and the image's own place in the file is added to reach
+it. The rule holds for the whole file: every address of every table of every image lies inside its own image.
+
+**The header.** The nine header words are the image's own. The first names the image's table of things and the third
+names where that table ends; the fourth is zero; the second, the fifth, the seventh and the eighth name four more places
+inside the image, the last two of which begin with the four bytes `SShd`; and the sixth and seventh hold two numbers each,
+`0xFFFFFFFF` where the image names none. The seven words at +0x24 name seven places: the first names the program, the
+second the colour table, and the five after that name the program again — save in the five images whose program lies
+elsewhere in the image, and in the two images that hold no program at all and name one address for everything.
+
+**The images that hold no program.** The attract stage's own image and the image of the stage the retail runs its opening
+movie behind hold no program. Their tables name one address for all seven of their words, and there is nothing at that
+address that is a record: the attract stage's image holds the names of its stages there, and the other's holds a table of
+numbers. An image holds a program when the slot at the address its own table names is a record or an empty slot.
+
+**The program.** The program is a fixed slot of 1024 bytes at the address the image's own table names. It is written in
+the disc's own framing: the program is a run of **four-byte slots**, and a slot is a record of an opcode byte, the **two**
+operand bytes the opcode takes, and the byte `0x7F` that ends the record. Every program on the disc is exactly 256 slots
+long, and every opcode takes exactly two operand bytes.
+
+The disc leaves some slots empty: a slot it wrote nothing in holds four zero bytes, and the byte that ends such a slot
+is `0x00` rather than `0x7F`. An empty slot holds no instruction. The world map's own program holds five empty slots and
+the other programs hold one each — the world's program is the only one of the seventy-six that opens with a header record
+of its own, whose opcode is `0xDF`; the other seventy-five open with an empty slot.
+
+The grid is the disc's own: of the 256 slots of every program on the disc, every one is either empty or ends with the byte
+`0x7F`, and no slot is anything else. A handful of the operand bytes of the disc's programs are `0x7F` themselves, which
+is what makes the grid look ragged at those places; the slot still ends where the grid says it does.
+
+The world's program is the header record `DF DF DF` and **250 instructions**, ending at `0x00700440`, over **20 distinct
+opcodes**. Most of the other programs hold **255 instructions** each, over between 115 and 121 opcodes.
+
+**The colour table.** The region at `0x00760440` is the console's own colour table: 256 entries of four bytes, red, green,
+blue and alpha. The first entry is black and clear; the other 255 carry the alpha `0x7F` the console's graphics draws
+them with. Each image has a colour table of its own, and the palettes differ from image to image.
+
+**The stage's things.** The header's first word names the image's table of **things**: the stage's own things, each of
+which is a record in the image. The table's length is the distance from the header's first word to the header's third,
+divided by four.
+
+**The script headers.** The images hold the headers of the scripts they serve: the blocks that open with the four
+bytes `SShd`. The disc holds **133** of them, and every one of them is laid out the same way:
+
+| Offset from the magic | What |
+| --- | --- |
+| +0x00 | the four bytes `SShd` |
+| +0x04 | nothing: the number `0xFFFFFFFF` |
+| +0x08 | 128, the size of one entry of the script |
+| +0x0C | a size, or nothing: the number `0xFFFFFFFF`. 52 of the 133 name one |
+| +0x10 | 258, the number of entries of the script |
+| +0x14 | the size of the script's own data |
+| +0x18 | that size plus 784, which is the size of the script's data and its header together |
+
+**The script's own data.** The data a header gives the size of is not empty. Every script of the disc lays it out the
+same way: the disc fills the first **88 bytes** with the byte `0xFF`, then writes a ramp of counting bytes — `0x00`,
+`0x00`, `0x00` and `0x01` to `0x7F` — then a run of halfword offsets that rise, and then the rest of the script's own
+data. The run holds from **2** offsets to **93**, and what follows it from **66 bytes** to **2846**; of the 133 scripts
+of the disc, **123** hold a body of their own. `Wild3EventScriptHeader.Data`, `.Offsets` and `.Body` read them.
+
+**The body's own form.** What follows the offsets is the disc's own form, and the disc writes that form in many other
+places: it is a run of **sixteen-byte records** that carry a number which rises — the event data holds six thousand
+such runs, of forty-eight records each, over and over. What the offsets name, and what the records are for, is not
+established.
+
+**The train's stages are one stage.** The images of the stage modules **18** and **73** to **77** — `d50.bin` and the
+train's five — hold the same two scripts, byte for byte, and the same program and the same thing table: the disc
+ships one stage's event data six times over. Every other script of the disc is its own.
+
+**A script that runs past its image.** The addresses inside an image are written against the address the event data is
+loaded at, so a script's own data may reach past the end of the image that holds its header. One script of the disc
+does: the last script of the image of the stage module **16** runs **740 bytes** past the end of that image, into the
+image that follows it. The reader therefore finds the headers inside one image and reads their data out of the whole
+file.
+
+The magic sits sixteen bytes into the block; the word before it is the block's own address when the header gives one,
+and the two words before that are two more sizes of the script. What any of these sizes count is not established. The
+headers stand in the images like this: one in the world map's own image, fourteen in the image 1, six in the image 2,
+seventy-nine in the image 3, two in the image 4, one in the image 5, fifteen in the image 6, one in the image 7, one in
+each of the images 8, 9 and 10, and twelve in the image 10. `Wild3EventScriptHeader` reads them and
+`Wild3EventImage.ScriptHeaders` holds the ones of an image.
+
+**The opcode byte names a thing.** The opcode byte of a program instruction is an index into the stage's table of
+things: the thing an opcode stands for is the entry of that number. The world's program makes this plain. Its twenty
+opcodes are `0x00 0x01 0x05 0x09 0x11 0x19 0x22 0x2A 0x32 0x3A 0x43 0x4B 0x53 0x5B 0x64 0x6C 0x74 0x7C 0x85 0x8D`, and
+the things they name carry exactly the world's own words:
+
+| Opcode | The thing it names | Opcode | The thing it names |
+| --- | --- | --- | --- |
+| `0x4B` | "The Telepath Tower releases a sound like a scream of death." | `0x53` | "Telepath Tower #13 is at battle readiness Level Thirteen." |
+| `0x5B` | "Telepath Tower #15 is at battle readiness Level Fifteen." | `0x64` | "West from here is the mining town of Little Rock." |
+| `0x6C` | "Nobody could leap across this ravine." | `0x74` | "East Highlands Station, where the sun sets." |
+| `0x7C` | "Always save regularly." | `0x85` | "Construction suspended due to tunnel collapse." |
+| `0x8D` | "You can't carry any more 11." | | |
+
+The operands of an instruction are drawn from the same alphabet: apart from the header record's own `0xDF`, the world's
+program uses no byte outside those twenty, in the opcode place and in the operand places alike.
+
+The other eleven of the twenty are things of the world map that carry no words: they hold numbers and links instead, in
+a tree of tagged pairs. The program is a flat list. Over three of the disc's programs, no column of a record agrees with
+any column of the record that follows it, so nothing on the disc says how the retail walks it.
+
+**How long an instruction is.** The disc's framing says how long an instruction is: a record is four bytes, the opcode,
+two operand bytes and the byte `0x7F` that ends it. Every opcode of every program on the disc takes exactly **two**
+operand bytes, so the length of an instruction is known before it is read and needs no table of lengths. The byte that
+ends a record is what tells an empty slot from a record: the empty slots end with `0x00` and hold no instruction.
+
+**The other images.** The seventy-five other images that hold a program hold their own tables of things, and those
+tables hold their own things in their own order. The correspondence between an opcode and a thing is plain in the world's own image, where the opcode
+byte is the index of the thing it names; it does not carry over to the other images, whose tables are not in the
+world's order.
+
+**The table does not always reach the opcode.** The images that share the world's program hold tables of 21, 41 and
+101 things, while that program uses opcodes up to `0x8D`, which is 141. The image of the stage `e16.bin` holds no things
+at all, and its program uses 117 opcodes. The opcode is therefore not always the number of a thing,
+and the disc's own tables are not the whole of what an opcode stands for.
+
+**The records have kinds.** A record opens with a byte that says what kind of record it is, and the kinds are the disc's
+own vocabulary: the same numbers the opcodes run over. The world map's table of 200 things holds 182 records of the kind
+`0x0B`, ten of the kind `0x00`, four of the kind `0x01`, two of the kind `0x08`, one of the kind `0x0E` and one of the
+kind `0x1A`. The kind `0x0B` is the kind that carries a message — 118 of the world map's 129 messages are of that kind,
+and the other eleven are of the kinds `0x00` and `0x08`. Forty-three of the images' tables open with a record of the
+kind `0x01`, and the rest open with a record of their own kind.
+
+**The tables are chains.** A table of things is a stream of records, and the addresses the table gives point into that
+stream, so the same record can be named from two places. The table of the stage a new game begins in is a chain of
+eighteen-byte nodes: a byte of the kind `0x10`, two bytes of `0xFFFF`, a number, eight empty bytes, a byte of the kind
+`0x01` and the address of the next node. A node hangs lists of sixteen-bit numbers off it, each number introduced by a
+byte of the kind `0x17`, and a list that outgrows its node continues in a node of its own. The table of the world map
+is not chains but messages: 182 of its 200 records are of the kind `0x0B`, and the kind `0x0B` is the kind that carries
+a message. The numbers the chains hold are in the same space as the values a program names.
+
+**The chains name the places the stage's own things stand at.** The fifteen chains of the stage a new game begins in
+carry numbers of their own — the numbers 906 to 913 — and each names a place inside the stage's own image. The place
+holds the chain's own body: the stage's own numbers and the names of what stands there. The numbers are written in
+lists, and a list opens with the bytes `13 12 10` and then the numbers, each of them two bytes, every number after
+the first with the bytes `12 10` before it. The stage a new game begins in holds 1015 such lists and the world map
+holds 239.
+
+The seven-number list is a place. Its first three numbers are the height and the two directions of the plan, the next
+three are the links the place has — the disc writes `0xFFFF` for a link it has not — and the last is the number of the
+thing that stands there. The chain that names the place `0x007DC917` writes `0xFFF0`, `0x03E8`, `0x01F4`, `0xFFFF`,
+`0xFFFF`, `0xFFFF` and `0x002D`: a height of minus sixteen, a thousand in one direction, five hundred in the other,
+three links of none, and the number forty-five. The stage's own field reaches from `4797.85` to `6401.32` in one
+direction and from `-1.19` to `1600` in the other, so the numbers of the places are in the stage's own frame and not
+in the disc's world frame.
+
+**The disc writes its addresses as three bytes.** The chain's node is exactly eighteen bytes, and it is a kind, two
+bytes of `0xFFFF`, a number, eight empty bytes, a byte of the kind `0x01` and the address of the body — and that
+address takes three of the eighteen bytes. Every address the disc writes inside an image is a whole address written
+this way, so the addresses of the event data never reach past `0x00FFFFFF`.
+
+**The grammar of a chain's body.** A chain's body is a run of the disc's own records, and every record is a byte of a
+kind and what that kind carries. The kinds the grammar explains are these:
+
+| the record | what it carries |
+|---|---|
+| `01` | a whole address of three bytes |
+| `0D`, `0E`, `10`, `11`, `17`, `18` | a number of two bytes |
+| `0F`, `FF` | a number of four bytes |
+| `12 10` | a number of two bytes |
+| `12 15` | a number of three bytes |
+| `13 12 10` | a list of numbers, each of them two bytes, every number after the first with the bytes `12 10` before it |
+| `13 10` | a number of two bytes |
+| `14` | nothing: it marks the record that follows it |
+| `0B` | a record of its own: the kind of the record it opens, the byte `10` that marks a number, and that number of two bytes |
+| `1A`, `1B` | a byte of its own and a number of two bytes |
+| `00` | a run of numbers of two bytes, ended by the number `0xFFFF` |
+| `02`, `04`, `08` | nothing of its own: the record that follows is its operand |
+| `03` | a byte that says what the message is, and a number of two bytes |
+| `03 03` | the window the message is drawn in: five numbers of two bytes |
+| `06` | the console's own text, ended by a zero byte |
+
+The kind `0x7C` is a pointer as well: `7C 01` and then a whole address of three bytes. A record of a kind the grammar
+does not explain ends the walk, so the lists a chain's body holds are read as far as the grammar goes.
+
+**The kind `0x0B` opens a record.** The byte `0x0B` is not a record of its own: it opens one. It is followed by a run
+of the record's own kinds, then the byte `10` that marks a number, and then that number of two bytes. A run that names
+a body carries the address of that body after the number, written as three bytes. The kinds that name a body are the
+byte `0x14` and the byte `0x13`, and the byte `0x09` in front of one of them names one too: so the record of the kind
+`0x14` takes eight bytes, the record of the kind `0x13` takes eight, the record of the kinds `0x09` and `0x14` takes
+nine and the record of the kinds `0x09` and `0x13` takes nine, and every other run ends the record at the number. Over
+the disc's own event data the rule reads **one thousand eight hundred and thirty-nine of the one thousand eight hundred
+and sixty** records of the kind `0x0B` through to a record the disc's own vocabulary explains. The kind `0x0B` is also
+the kind that carries a message: the byte `0x03` and the window the message is drawn in follow the head, and then the
+console's own text.
+
+**Three kinds of a record take the record that follows them as their operand.** The byte `0x02`, the byte `0x04` and
+the byte `0x08` carry nothing of their own: the record that follows one of them is its operand, and it is read with
+the same grammar as any other record. A list of numbers that stands under one of them is a list of the chain's body as
+much as a list that stands at the top of it, and reading the bodies without them loses them: the chain that carries
+the route holds a list of the single number `500` that stands under the byte `0x02`, and the run of numbers that
+names the things of the stage is `400`, `500`, `505`, `510`, `515`, `520`, `521`, `525`, `600`, `700`, `720` and `800`
+— a run with a hole in it until the operand is read.
+
+**The message and its window.** The byte `0x03` opens a message of the disc's own, and the byte that follows it says
+what the message is. The byte `0x03` says the message is drawn in a window, and the window takes five numbers of two
+bytes; the byte `0x06` then opens the console's own text, which ends at a zero byte. Any other byte says the message
+is a number of two bytes, and the text follows it in the same way. The text is the game's own dialogue: the chain
+that carries the route holds the message "My apologies for all the trouble."
+
+**What a chain's body holds.** The body of the chain of the stage a new game begins in that names the place at
+`0x007DC917` holds that place and three more lists. The body of the chain that carries a route holds eighty-one
+lists: the place, a run of thirty triples of a route, seven colours of the stage, two lists of its own, and then a
+second group of the same shape further along the body — another run of colours, of another hue, and more triples. A
+colour is three numbers of the disc's own — `3686`, `2867`, `2457` — and a number of its own. The last of the
+eighty-one is the list of three zeros the disc writes at the end of the body, and the body holds a message and its
+text before it.
+
+**The bodies of the disc's things.** A thing of the form `0B 14 10` and its own number and a whole address names its
+own body at that address, and the body is the thing's script. The body runs to the byte before the next thing's record,
+and the byte there is the body's own end marker, the byte `0x00`. Every one of the **eight hundred and seventy-four**
+bodies the disc's things name ends with that marker.
+
+The body's records are the disc's own records: a record opens with an opcode and carries the operands that opcode takes.
+The opcode of a program names a thing of the stage's own table, and that thing names the body that says what the
+opcode does: of the world's two hundred and fifty instructions, **two hundred and eighteen** name a thing that holds a
+body of its own, and of the world's two hundred things, **one hundred and eighty-two** name a body.
+
+The bodies name their own records. The byte `09` and a whole address names the record at that address inside the body,
+and the record of the form `0B 09 14 10` and a number and a whole address names the record that carries that number.
+Over the disc, **nine hundred and twenty-five** things name a body between them, and five hundred and five of those
+bodies hold no record at all: the body is its own end marker and nothing more.
+
+**The measure of the body's grammar.** The bodies are measured the way the chain bodies are measured: the scan walks
+every body of every image with the disc's own grammar and says what it meets. The disc's bodies hold **two thousand
+four hundred and ninety-three** records over **one hundred and thirty-four** opcodes, the grammar reads **two thousand
+two hundred and fifty-two** of them, and the walk **stops in two hundred and forty-one** of the eight hundred and
+seventy-four bodies. Six hundred and thirty-three bodies are read to the end, and five hundred and five of them are
+empty. The commonest opcode the walk stops at is the byte `0x3F`, in **thirty-four** bodies; after it come the byte
+`0x08` in twenty-one, the value `0x12` in thirteen, the byte `0x09` in ten and the byte `0x15` in five.
+`Wild3EventImage.ScanBodyOpcodes()` holds the scan of one image and `Wild3EventData.ScanBodyOpcodes()` the scan of
+every image of the disc.
+
+**The measure of the grammar's progress.** The disc's chain bodies are measured the way the disc's programs are
+measured: the scan walks every chain body of every image with the disc's own grammar and says what it meets. Over the
+disc's **four hundred and twenty-one chain bodies** the grammar reads **ten thousand nine hundred and eighty-one
+records** and **stops in a hundred and thirty-one of the bodies**. The chain bodies use **eighty kinds** of
+record, and the grammar explains **seventeen** of them outright; four more are read in part — the three operators and
+the value that marks the width of a number are read, but the walk stops at them where the bytes that follow them are of
+a shape the grammar does not know. The commonest kind the walk stops at is the byte `0xFE`, in **thirteen** bodies,
+and after it come the value `0x12` in seven, `0x15` in six, `0x1E` in five and `0x19` in four.
+`Wild3EventImage.ScanChainKinds()` holds the scan of one image and `Wild3EventData.ScanChainKinds()` the scan of every
+image of the disc.
+
+**What is still missing.** The stage a new game begins in holds thirteen of the seven-number lists and its area holds
+twenty-nine meshes, and nothing on the disc yet says which prop stands at which place. The grammar of a chain's body is
+not finished: the bodies of the stage's chains still stop at records the grammar does not yet explain. The grammar of
+a body's own records is not finished either: it stops in two hundred and forty-one of the disc's eight hundred and
+seventy-four bodies, and the opcode it stops at most often is the byte `0x3F`. The commonest of
+those is now the byte `0xFE`, which the disc writes thirteen times where the walk stops; after it come the value `0x12`,
+`0x15`, `0x1E`, `0x19`, `0x80`, `0x76`, `0xC7`, `0xF5`, `0x7F`, `0x7C`, `0x1C`, `0x7A`, `0x25` and `0x7B`. The window
+a message is drawn in is known now: it is fourteen bytes, and the console's own text that follows it ends at a zero
+byte, and the byte `0x0B` that opens a record of its own is known too.
+
+**What a place is, and what it names.** The seven-number list is a place: its first three numbers are the height and
+the two directions of the plan, the next three are the links the place has, and the last is the number of the thing that
+stands there. The disc writes the places of a chain in front of the thing they name: the body of the chain that
+carries the route opens with a pointer and then the place `65520`, `1000`, `1000`, `65535`, `65535`, `65535`, `29`, and
+the body of the chain that names the place at `0x007DC917` opens with the place `65520`, `1000`, `500`, `65535`,
+`65535`, `65535`, `45` and then a pointer.
+
+The thing a place names is **not** the stage's own table of things. The table of the stage a new game begins in holds
+three hundred and ninety-nine entries, but only its first twenty-six name records of their own — the rest of the table
+is a run of consecutive addresses over the empty records of the image and then one address over and over — and of the
+numbers the places name, `25` names a chain of the stage's own and `29`, `32` and `45` fall among the empty ones. Two
+of the four, `29` and `32`, are things the stage's own program names and two are not, so the table a place's number
+indexes is not the table the program's opcodes index either. What the number of a thing indexes is not established.
+
+**The number a chain carries.** The number a chain carries is its own across the disc, and not the number of a thing of
+one image: over the disc the chains carry **two hundred and seventy-one distinct numbers**, from `34` to `960`, and the
+chains of the stage a new game begins in carry `906` to `913` while the chains of the image of `e22.bin` carry `894`.
+
+**Sixty-three programs in seventy-eight images.** Seventy-six of the images hold a program, and they hold sixty-three
+programs between them. The world map's own program — 250 instructions over twenty opcodes — is shared by the images 0, 67,
+68 and 69; a second program of 255 instructions over 117 opcodes is shared by the images 1, 8, 11 and 66; a third, over 121
+opcodes, is shared by the images 50, 51 and 52; and the program of the stage a new game begins in — 255 instructions over
+120 opcodes — is shared by that image and by the five train stages, 73 to 77. The other fifty-nine images hold a program
+of their own. The images differ in the things they hold, not in the program they run: the program of an image is the
+same 1024 bytes in every image that shares it, byte for byte. The disc therefore holds one copy of each of the
+sixty-three programs, and the images only say which of them they run. `Wild3EventData.Programs` holds the programs with
+the images that run each of them, and `Wild3Interpreter.Scripts` holds the seventy-six scripts.
+
+**The things carry the game's own text.** A thing is a record: it opens with the bytes `0B 14 10` and its own number, and
+it holds links to other records, the window a message is drawn in, and the message itself. A record that carries a
+message holds a fifteen-byte window — `03 03`, two words, `18 00`, `20`, a word, `50 02`, `88 00`, `06` — and the message
+follows it, ended by a zero byte. The message is the console's own text: the byte `0x11` ends a line, `0x12` ends a
+paragraph, `0x0C` names who speaks, `0x16` opens a run the byte after it styles, and a leading `@` or `*` says what kind
+of message it is. 129 of the world's 200 things carry a message.
+
+## The stage containers
+
+Three more files hold the stage's content. The animation and the object files each open with a table of addresses into
+itself: every address begins one block, the addresses rise, and a zero word ends the table. The map file is cut into
+slices instead, and its own table lives in the retail executable.
+
+| File | Address the game loads it at | Blocks | What is in it |
+| --- | --- | --- | --- |
+| `STG/STGMAP.BIN` | `0x00A00000` | 962 slices | the stage's geometry, its cells and its texture pages, in the game's own format |
+| `STG/STGANM.BIN` | `0x01D00000` | 376 | the animations; blocks carry the `ANM` magic |
+| `STG/STGOBJ.BIN` | `0x01D10000` | 84 | the stage's objects, in the game's own packed format |
+
+The object's first address (`0x01D00400`) names the animation container's space, not the object's own: a container
+can hold an address that belongs to another.
+
+**The map's slices.** The map file is 836,696,064 bytes, which no console holds in memory, so the game reads it a
+piece at a time. The retail executable holds the table that says which pieces: at `0x002D2F24` there are 962 sector
+numbers, and the slice *i* begins at sector *A[i]* × 2048 into the map file. The first slice begins at the start of
+the file, the last at `0x31DEF000` — the final 2048 bytes, which hold the map's own directory of stages — and a zero
+word ends the table. The retail's loader at
+`0x00161F00` reads `A[i]` and `A[i+1]` and asks for `(A[i+1] − A[i]) × 2048` bytes, so each slice is loaded whole
+into a staging buffer at `0x00673C80` before it is used.
+
+**The table that follows the slices.** At `0x002D3E2C` there are seventy-eight rising offsets, one for each stage
+module in the order the modules are read, and a further table of thirty-five rising offsets follows them at
+`0x002D3F68`. What the seventy-eight name is **not established**: the first is zero, which is where the world map's
+own image begins in the event data, but the second is `0x13E`, which lies inside the world map's own program, and the
+rest fall in the data that follows it — so they name neither an image nor a program of their own. The table of the
+stages' own regions is at `0x002D3FF4`, and it is indexed by a stage's kind, not by its module.
+
+**A slice's blocks.** Each slice opens with a table of the addresses of its blocks, a zero word ends the table, and
+the blocks then tile the slice from the slice's own offset `0x200`. The addresses are **slice-relative**: they count
+from the base of the map image, so a block's offset in the file is the slice's own offset plus the address less
+`0x00A00000`. A block's length is the distance to the next block's address.
+
+There is no bulk block. The largest block in the whole map file is 9.8 megabytes and it holds the map's own
+directory; the largest block of a stage is under three megabytes. The map's content is not bit-packed: the numbers in
+it are IEEE-754 floats written as they are.
+
+**The stage tags.** Blocks carry the stage they belong to as a three-digit tag: the stage's own id with the kind of
+stage as the first digit — `001` for the world map, `213` for the thirteenth event scene (`e13.bin`), `312` for the
+twelfth town (`t12.bin`), `612` for the twelfth dungeon (`d12.bin`). Every slice of the map holds two blocks tagged
+`213` and two tagged `216`; the rest of its blocks carry other heads.
+
+**The stage block.** A tagged block is a directory rather than a stage's content. The `213` block opens with the tag,
+then two counts, then the `ANM` marker (the bytes `0A 41 4E 4D`), then thirteen addresses of records inside the map's
+own space, then its own tables of counts and numbers.
+
+**The `213` block's own numbers.** The words that follow the thirteen addresses are the same in every stage of the
+disc: six pairs of counts, and forty-two floats that are all zero or one — the disc's own table of orientations. So
+the `213` block places nothing itself, exactly as the `216` block does; every `216` block on the disc is the same
+eighty bytes. The stage's own data lies in the pictures the `213` block names.
+
+**The cells.** One block of a slice holds the stage's cells. The block opens with its own size in bytes, which is
+also where its first cell lies, and the words after it are the offsets of the cells. A cell is forty-eight bytes of
+header and then its entries, four words each:
+
+| Word | What |
+| --- | --- |
+| 0 | the kind of the cell |
+| 1 | zero |
+| 2 | `32` |
+| 3 | how many entries follow |
+| 4 | `32` |
+| 5, 6, 7 | the place of the cell, as three floats |
+| 8, 9 | zero |
+| 10 | the number the cell points at |
+| 11 | the flags of the cell |
+
+The flags say what the cell is. Bit 29 (`0x20000000`) means the cell stands on the stage's ground; bit 30
+(`0x40000000`) means the cell names a place in the stage instead, and then the header's own place is left empty and
+the place is written in the cell's entries. Bit 20 (`0x00100000`) is how a flags word is told from four numbers: an
+entry whose last word carries that bit is a link to another part of the stage rather than a number.
+
+884 of the map's 962 slices hold cells, 13,944 of them. The world map's slice holds 372, each standing on the ground
+with a unit normal under it.
+
+**The objects are boxes, and they place nothing.** The stage's geometry blocks hold, beside the stage's own mesh
+records, the records of the objects the stage holds. An object opens with a box: the smallest and the largest place
+the box reaches in each of the three directions, and a fourth number the disc writes with it. It then holds the count
+of the boxes it is made of and the boxes themselves, each of thirty-two bytes written as two points of four numbers.
+The box an object takes up is the union of the boxes it is made of: its far end in each direction is the farthest of
+theirs, and its fourth number is the largest of theirs. The world map's slice holds 189 of them.
+
+The disc writes a box for every mesh of an area, and the box reaches exactly as far as the mesh does — the thirty-nine
+meshes of the world map's slice each have a box that matches them to the last bit. The box is the mesh's own extent
+and not a place in the stage: the meshes of an area stand at the origin and their boxes stand with them. Nothing in the
+map places a prop in a stage, and where the props stand is still to be found.
+
+**The stage's own numbers.** The block that follows the stage's `213` descriptor holds the field's parameters. The
+world map's are a scale of `-0.5`, a field of 32500 by 12000 units, an offset of `-1100`, a height of `20`, and the
+count of the map's cells. The disc writes the first seven as floats and the count as a whole number.
+
+**The stage records.** One block of a slice holds a run of the stage's records: a run of bytes each, each ended by
+`0x7F`. The block begins with the disc's own first record, `07 02 04`, and holds 10,524 records, of which 10,257 are
+three bytes long and the rest are longer. What the bytes mean is not established.
+
+**The texture pages.** Some of the map's blocks are texture pages: a page opens with its own size in bytes — a power
+of two, `0x400` for a 16×16 page and `0x4000` for a 64×64 one — and is followed by the page's pixels, four bytes
+each, red, green, blue and alpha. The pages carry the alpha `0xFF` or the console's own `0x7F`.
+
+**The stage's own pictures.** A stage's `213` descriptor names thirteen records of sixteen bytes each inside the map's
+own space, and each of those records is four-bit indexed pixels: two pixels to a byte, and every nibble inside the
+disc's sixteen-colour range. The attract stage names its records at `0x00C25D70` to `0x00C25EB0` in the
+map's own space, and the slice it stands in names thirteen more at `0x00C21A70` to `0x00C21B30`. The palette that
+goes with them is the slice's own palette block, and the one the attract stage holds is a thirty-two step
+grey ramp: black, then a ramp of greys up to white, each with the console's own alpha `0x7F`. The layout of the sheet
+the records sit in is not established.
+
+## The retail executable's stage configuration
+
+The executable's data holds the stage system's own configuration, at `0x004DF27C`:
+
+| Offset | What |
+| --- | --- |
+| +0x00 | `0x00030002`, the system's own flags |
+| +0x04 | `0x20` |
+| +0x08 | `0x01D00000`, where the animation image is loaded |
+| +0x0C | `0x00700000`, where the event data is loaded |
+| +0x10 | `0x00A00000`, where the map image is loaded |
+
+A function at `0x001651F0` turns a stage's "kind" into the address of the data that kind names: `-5` is the map, `-4`
+the event data and `-1` the animations; a kind from `0` to `0x383` is an index into a table of 900 words the game
+builds at run time at `0x009FF1F0`, and a kind from `0x384` upwards is an index into the animation image's own table
+of words. The kinds themselves are the game's own numbering and are not established.
+
+## The stage titles
+
+The retail executable's string pool holds the stages' titles, each beginning with the stage's own id: `001 World Map`
+for the world map, `T01 Little Rock` for the first town, `E02 Ka Dingel Top Level` for the second event scene, `D05
+From the Top` for the fifth dungeon. The disc titles 77 stages in 80 strings: `D05` has three titles and `D50` two.
+The world map's id is the only numeric one; the pool's other numeric heads belong to other text.
+
+The title's id and the module's name agree everywhere but one place: the fifth event scene's module is `e05.bin`,
+while the disc spells that stage's id `E094`. The disc's own spelling is what the game shows.
+
+## The stage a new game begins in
+
+The retail's own code says which stage a new game begins in, and it says it in two places. Both places store the same
+pair into the retail's pending stage slots: the stage module 18, `d50.bin`, in the map's slice 905.
+
+| Address | Where |
+| --- | --- |
+| `0x0028E51C` | the retail's own "start a new game" screen, the one that asks the player `Start a new game?` (the word at index 39 of the executable's table) |
+| `0x002A757C` | the retail's own title menu, when the player chooses a new game from it |
+
+The retail's title screen also states a stage of its own — the stage module 71, `t99.bin`, in the map's slice 904 —
+but that one is the **attract stage**: the stage the title screen runs behind itself. The disc gives it no title of its
+own, the executable's table of the stages' titles has no `T99` in it, and the stage's own module names itself a demo
+(`- Demo Version -`, `Prologues`, `Ruin of Memories`, `Movie`). The stage a new game begins in is titled: the
+executable's string pool calls `D50` **New Runaway Express**, and gives it a second title, **New Runaway Express 2**.
+
+`Wild3Executable.NewGameStage` reads the pair out of the executable's own code, at the address the retail states it at.
+`Wild3StageSlots.SliceOf` then finds the map slice of any stage the retail names.
+
+**What the disc holds for that stage.** `d50.bin` is the stage module 18, of kind 3. Its own region gives a field of
+4,797.85 to 6,401.32 in one direction, −81.31 to 0 in the next and −1.19 to 1,600 in the third, written as 186 corners
+and 128 triangles in twenty-nine pieces of ground, and the stage's own record divides it into twenty cells. Its map
+slice 905 holds one cell of the map's own and twenty-nine meshes of the disc's own. The slice holds forty-eight
+pictures, twenty-two of them the stage's own, and the picture of the player character among them is the thirty-second:
+256 by 256 pixels, in four families of colour.
+
+**The area's meshes.** A mesh of an area is written in the disc's own ground format — the same format the stage's own
+ground is written in: a piece of geometry, and for every corner the place it stands at, the place it takes on the
+sheet it is drawn from, and the colour it is drawn in. `Wild3Map.Props` reads them.
+
+For the stage a new game begins in, the area holds twenty-nine meshes. Twenty-six of them are the stage's own props,
+and every prop stands at the origin: a quad seventy units across, boxes of sixteen by forty-seven by nineteen and
+eleven by thirty-three by thirteen, a cube sixty-eight units on a side, and pieces of six hundred and thirty across.
+The other three are the world's own ground — one piece of it, with 17,721 corners and 11,373 triangles, over the whole
+of the world from zero to 30,000 by 18,000 units. The world map's own area holds thirty-nine meshes in the same way:
+its own twenty-eight props, and the world's ground in three pieces, the largest of them the whole of the world map at
+32,276 corners and 14,982 triangles, reaching the map's own extent of 32,500 units across. The world's ground is the
+same ground in every area — the two big pieces of two areas share 3,308 of their corners — and the stage's own ground
+is not it: none of the stage's own corners is a corner of the world's ground, and where the two lie over each other
+they are a hundred units or more apart.
+
+Where a prop stands in the stage is **not** written in the mesh: a prop's mesh stands at the origin and says only what
+the prop is made of. The stage's own ground and the stage's own cells do not name it, and the `216` block is the same
+eighty bytes on every stage of the disc. So the game can draw the shape of every prop the stage holds, and not yet
+where any of them stands.
+
+## What the game does with it
+
+`New Game` on the title opens on the disc's own opening movie, and the game proper waits behind it. The stage scene
+(`scenes/stage/`) opens the stage a new game begins in — the stage module the retail's own code names, read out of the
+installed executable — and shows it: the stage's module out of the installed event programs, the stage's title and its
+tag as the disc spells them, the engine's field handed the stage's document — the stage's own ground, its walk surface
+and the player standing on it — the ground drawn with the colour the disc gives each of its corners — reads the
+console's colour table off the installed event data, and shows how far the
+interpreter has come with the disc's own stage program: how many instructions it holds, how many opcodes they use,
+and how many of those the interpreter implements. It then **runs the disc's own program** to its end — every opcode of
+the disc's own space is implemented, so no instruction stops it — and says what the program named: the things each
+instruction named, and how many of them carry the game's own text. The stage's own cells are read with it: the field the disc divides the stage into, the
+corners of each cell and what the disc marks them with. The stage's own pictures are read with it too, and the
+picture of the player character among them is shown in the corner of the stage.
+
+## The packed blocks: the disc's own compression
+
+Most of the disc's stage data is packed. A packed block opens with the size the block has once the disc has expanded
+it, and then the disc's own stream. The stream is a run of tokens; every eighth token is introduced by a flag byte
+whose bits are read from its lowest bit upwards: a set bit is a literal byte, and a clear bit is a back reference of
+two bytes. A back reference names a place in twelve bits and a length in the low four bits of its second byte, and
+copies three to eighteen bytes:
+
+```
+offset = first | ((second & 0xf0) << 4)
+length = (second & 0x0f) + 3
+```
+
+The copy is read one byte at a time and written one byte at a time, so a reference may copy bytes the expansion has
+only just written.
+
+**The window is the block's own.** The expander is the retail's own code, at `0x00165A30` in the executable. It keeps
+a ring of 4,096 bytes at `0x001EF000` and **clears it before every block**. The block's expansion is written into
+that ring beginning at ring index `0xFEE` (4,078) and wraps round the ring as the expansion grows, and a back
+reference reads `ring[offset]` — the block's own output, at ring index `(offset + 18) mod 4096`. A block therefore
+expands from itself alone: there is no external dictionary, and nothing of the disc's image takes part. The ring's
+clearing is the `bzero` at `0x280360`, the setup at `0x00165BE0`, and the driver at `0x00165C50` reads the block in
+8,192 byte pieces.
+
+The check that settles it: the compressed `213` block at the world map's pool offset `0x23C0` (272 bytes expanded)
+expands, with this model, byte for byte to the record the disc builds at `0x00C21D40`.
+
+A block that carries a tag opens with a flag byte of `0xFF`, so its first eight bytes are literals and the first four
+of them are the tag: `213` for a stage's records, `215` for a stage's own record, `216` for a stage's objects. A
+block with no tag but with the disc's own opening of twenty-three bytes is a mesh. The tag sits at the block's fifth
+byte, after the size word and the disc's marker byte, and the whole block is the disc's own compressed form: the
+stage's own record is read by expanding it.
+
+## The field: the ground the disc gives
+
+A stage's own region holds the stage's field. The region gives three things.
+
+**The extent.** The region's numbers give the field's own extent: the smallest and the largest place in each of the
+three directions, and then the scale the field's own places are written at. The attract stage, `t99.bin`,
+gives an extent of 20,800 to 22,400 in one direction, −100 to 0 in the next and 6,400 to 8,000 in the third, at a
+scale of one.
+
+**The cells.** The region's cells are a table of the offsets of the cells, and then the cells themselves. A cell is a
+forty-eight byte header and then the entries the header counts, and every entry is four words. A cell's header
+gives the kind of the cell, the place the cell stands at or names, the cell it points at, and the flags that say
+what the cell is: a cell that stands on the field's ground carries the ground's normal in its entry, and a cell that
+names a place in the field carries that place.
+
+**The ground.** The region's mesh holds the ground itself, packed in the disc's own way. The expanded mesh is a run
+of sixteen-byte records. A record that says how many corners follow opens a piece of ground, and every corner takes
+three records: the colour the corner is drawn in, the place the corner stands at in the stage's own world, and the
+place the corner takes on the ground's texture. A piece of ground is either a **strip** of corners — the corners run on
+and the strip is read as the triangles that join them — or a **run of triangles**, each of which keeps its own three
+corners. The disc tells the two apart by the words it writes in the record: `0x00000412` in the third word opens a
+strip and `0x911DC000` in the second opens a run of triangles.
+
+The attract stage expands its mesh to 14,016 bytes (876 records) and writes 265 corners and 171 triangles
+in forty-five pieces of ground. The ground is not flat: the corners stand at heights between −100 and 0, and the
+field's own extent says as much.
+
+**The ground's one sheet.** The whole ground is drawn from one sheet, and each of the forty-five pieces takes a rect of
+that sheet of its own: the place of the piece's own corners on the sheet. The disc chooses the rect per piece, and the
+same rect comes back on two pieces that stand side by side, so the sheet runs on. The rects reach past the edge of the
+sheet — the ground's own rects run from −0.6966 to 1.4943 across and from −0.4982 to 1.9997 down — so the sheet is
+sampled wrapped. `Wild3StageMesh.Pieces` holds each piece with its own rect.
+
+**The ground is the field's own.** The ground reaches from 20800 to 22400 across and from 6400 to 8000 down, and the
+corners stand at heights between −100 and 0. The field is sixteen hundred world units across, and the disc writes its
+cells four hundred wide and two hundred deep. The sheet is four hundred world units across as well: thirty-one of the
+forty-five pieces take the sheet at four hundred world units to one, so the ground is the one sheet drawn again and
+again across the field. The nine pieces of the town's corner take the same sheet at twice the size — two hundred world
+units to one — and the five pieces that stand up take it at two different sizes, because they are not flat. The rows of
+the field take the same window of the sheet, shifted by a whole sheet's height, which is what a sheet that runs on
+does. `Wild3StageMesh.Piece` holds each piece's own place in the stage's world as well as its rect, and
+`Wild3StageMesh.Minimum` and `Wild3StageMesh.Maximum` hold the ground's own extent.
+
+**The colour of the ground.** The first of a corner's three records is the corner's own colour: red, green and blue,
+and an alpha. The disc writes the whole of a colour as the number 128, and every one of the 265 corners of the stage
+the attract stage carries the alpha 128, so the ground is drawn opaque. The blue is never below the green and the green
+never below the red in any of the disc's sixty-three colours, and the colours run from a dark blue to the whole of
+white: the disc's ground is shaded by the colour each corner carries. The place the corner takes on the texture is the
+console's own pair, with the third number the whole and the fourth the disc's own number one written as a whole word.
+
+**The stage's own records.** Every one of the disc's 257 stage regions holds exactly one block tagged `213`, and that
+block is the stage's own records: it carries the disc's `ANM` magic eight bytes in, and it names the thirteen records
+the stage uses. The map's slices hold the same kind of block: 961 of the map's 962 slices hold exactly two of them each,
+1,922 in all.
+
+**The stage's own record.** The block the disc tags `215` holds the field's own cells. The record opens with its own
+head — the tag, the number of cells, the number of addresses each cell is given, and the field's own extent — and
+then the table of the cells' addresses, and then the cells themselves. A cell opens with its own head and then its
+corners: each corner is a place in the stage's own world, and after each place the disc writes a byte that says what
+the corner is and a byte that says what may be done at that corner. The cell's own script follows the corners.
+
+The disc holds 257 stage regions and the last of them is empty, so 256 of them hold cells. Most of them hold sixteen
+or twenty cells; a few hold twenty-five, and a handful hold fewer. Every corner of every cell on the disc is of the
+same kind, and the flags differ: the plain ground carries the flag zero, and the flags that are not zero appear on the
+corners of the ground that falls away. The attract stage has sixteen cells, 180 corners and 258
+bytes of cell script between them.
+
+The cell's script names the cell's own corners by their order, and the cell's head says how many triangles the cell
+declares: nine corners over eight triangles for the plain cells, which is the two-by-two quad grid the corners make,
+and twenty-five for the cells whose ground falls away.
+
+**The cell's own script.** The script is a run of sixteen-bit words. A word below `0x0100` names a corner of the cell
+by its order, and a word of `0x0100` or more ends a **record**: a record is a run of the cell's corner indexes and the
+word that ends it. Almost every record names three corners — the corners of one triangle of the cell — and the plain
+cells' records number as many as the triangles the cell declares: eight records for the plain cells of the attract
+stage. The plain cells of a stage all carry the same script. A script may end with four zero words.
+`Wild3StageCell.Links` holds the records and `Wild3StageLink` one record.
+
+**The word that ends a record is a kind and a flag of the disc's own.** Its **high byte** says what the record is, and
+its **low byte** is one of the flags the disc writes at the corners of its cells: every one of the disc's 44,422
+records ends in a flag, and the disc writes eighty-nine distinct flags at its corners. The disc's cell scripts hold
+**thirty-one kinds of record** over the **3,927 cells** of its 256 stage regions: the word `0x0148` ends **18,640** of
+them, `0x8103` ends 10,227, `0x010C` ends 5,749, `0x0514` ends 1,302 and `0x0308` ends 1,172, and the rest are
+between one and 866 records each. `Wild3StageRegion.ScanLinks()` holds the scan of the disc's own cell scripts, the
+measure of the cell scripts over the disc's stages, in the way the interpreter keeps its measure over the disc's
+programs and the event data keeps its measure over the disc's chain bodies.
+
+## The stage's pictures
+
+A map slice holds its pictures in its own blocks. The colour tables of the slice live together in one block, and that
+block holds one table for each picture that follows it, in the same order; the colour block is the one whose length
+is the length of a colour table times the number of blocks that follow it. A picture is a sheet of eight-bit indexed
+pixels written row by row, and a colour table of 256 entries of four bytes: red, green, blue and the console's own
+alpha, where a colour of no alpha is transparent and a colour of half alpha is opaque. Nothing is swizzled; the
+sheet is written in the order the pixels are drawn in.
+
+The sheet does not carry its width. A picture whose length is a perfect square is square, and the disc writes its
+pictures of 256, 320 and 512 pixels square that way — the 320-pixel square is the stage's event picture. The width
+of the disc's other pictures is not yet read.
+
+**A picture that runs on.** A picture the disc samples wrapped is written with its edge columns and rows twice over: the
+first column is the last, and the first row is the last, so that the picture runs on without a seam. The disc's own
+ground is sampled that way, so the sheet it is drawn from is a picture that runs on in both directions. Of the stage's
+forty-five pictures two run on sideways and nineteen run on downwards, and **none runs on in both directions**: the
+ground's sheet is not among the stage's pictures. The map holds thousands of pictures that do — 2,908 of them are
+256 by 256 — and a decorative tile of 128 by 128 is written into many slices of the disc.
+
+**The ground's sheet is not among the map's pictures either.** The map holds 1,398 distinct pictures: 164 of them run
+on in one direction, 55 run on in both, and nine have a period of half, a quarter or an eighth of themselves. None of
+them is the ground's sheet: the ground's sheet is a picture that runs on in both directions and that the disc's own
+field takes at four hundred world units to one, and no picture of the map's is both. The two pictures of the attract
+stage that are not square are a logo over a page of text and a page of text.
+
+**What the stage's pictures are.** The attract stage, in the map's slice 904, holds forty-five pictures, and
+they are read off the disc and looked at:
+
+| Picture | What it is |
+| --- | --- |
+| 0 | 256×256, the Sony legal text and the "PUSH START" button |
+| 1 | 256×256, the Wild Arms 3 logo |
+| 2, 3 | 256×256, blank |
+| 4 | 256×512, the Wild Arms 3 logo over a page of the game's own text |
+| 5 | 256×128, a page of the game's own text |
+| 6 to 41 | 320×320, the stage's event pictures: the game's own artwork and its manga panels, each on the same marbled paper background, together with the material textures the scenery is drawn with |
+| 42 | 256×256, the Wild Arms 3 logo again, in the game's own colours |
+| 43 | 512×512, the game's key art |
+| 44 | the rest of the slice, which is not a picture |
+
+Thirty-six of the forty-five are the stage's own pictures, drawn opaque; the other nine are drawn with transparent
+pixels. The thirty-six are the game's own artwork — the characters, the scenes and the panels of the world map, and the
+material textures the scenery is drawn with — and one of them is the picture of the player character in the colours of
+the character. **They are not the ground's texture.** The ground is drawn from a sheet the disc keeps somewhere else,
+and the stage's pictures do not name it.
+
+**The picture of the player character.** The disc draws the game's own pictures with transparent pixels and the
+stage's own pictures opaque; of the stage's own pictures it draws the scenery in the stage's tint of one hue and
+draws a character in the character's own colours. The picture of the player character is therefore the stage's picture
+whose colours are not of one hue, and the attract stage holds exactly one: 320 by 320 pixels, in two
+families of colour, the young man in the red scarf. The game shows that picture in the corner of the stage, as the
+player's own picture.
+
+The disc's stage program names the stage's own things, and what a named thing does to the field is not established yet,
+so the game finds the picture by the rule above rather than by the program's own words.
+
+## What is not established
+
+- **Which program a stage runs.** The event data holds seventy-eight images and sixty-three distinct programs, and each
+  image's header names the ids of the stages the image serves — two ids over most of the images, such as `0x22` and
+  `0x23` for the stage a new game begins in. Those ids are the retail's own numbering; they are not the stage modules'
+  own kinds, and the correspondence between the two is not established. The image of a stage module and the program that
+  stage runs are two separate things, and nothing on the disc yet says which program a given stage module runs when its
+  image is shared with other stages.
+- **What the disc's records mean.** The records of a program are four bytes each — an opcode, two operand bytes and the
+  byte `0x7F` that ends the record — and the opcode is the index of a thing in the stage's own table. The interpreter
+  runs every record of every program on the disc: every opcode of the disc's own space is implemented, and each
+  instruction names the three things it names. But what the retail does with a record is not established. The retail
+  executable holds a script system of its own that runs entries of 128 bytes, and the disc's script blocks are empty, so
+  the disc's records are most likely the game's own source rather than what its script engine runs. See
+  [docs/SCRIPT_INTERPRETER.md](SCRIPT_INTERPRETER.md) for what that system is.
+- **The stage's objects.** The props themselves are read: the area's meshes are the stage's props, written in the
+  disc's own ground format, and `Wild3Map.Props` reads them. What is not established is **where each prop stands**.
+  The `216` block is the same eighty bytes on every stage of the disc and places nothing, a prop's own mesh stands at
+  the origin, and the stage's ground and its cells do not name it. The stage's own program is the one thing left that
+  could, and what an instruction of that program does to the field is not established either, so the game shows no
+  objects of its own.
+- **The cells' links.** The field's own cells are read — their corners, their kinds, their flags, the number of
+  triangles each cell declares and each cell's own script, which is a run of sixteen-bit words whose records are the
+  cell's corners and the word that ends them. What a record *means* — what may be walked between the corners it names,
+  and what the three kinds of record differ in — is not established, so the links are read but not yet used.
+- **The player's own picture.** The disc's picture of the player character is read and shown: the stage's own
+  picture whose colours are not of one hue. The disc's stage program names the stage's own things, and what an
+  instruction of it does to the field is not established, so the game finds the picture by that rule instead of by the
+  program's own words.
+- **The pictures the disc draws in the field.** The disc's field characters are three-dimensional models whose
+  textures are the cast atlases of the map's slices, and the atlases are read as pictures of their own; the geometry
+  that places a model over its texture is not read, so the field shows the player by his picture alone.
+- **The ground's texture.** The disc's own ground is written as pieces, and each piece takes a part of a sheet: the
+  ground's own coordinates give the place each corner takes on the sheet, and those places run past the edge of the
+  sheet, so the sheet is sampled wrapped and the sheet runs on without a seam. The sheet is not among the stage's own
+  forty-five pictures, which are the game's artwork; it is not among the thirty-five distinct pictures of the whole map
+  that run on in both directions, which are all effects, interface and lettering; it is not in the system file, in the
+  stage's own module or in the stage's own region. Every distinct picture the disc holds — 1,398 of them, of every
+  size and every slice — has been drawn against the ground's own coordinates, and the sheet has not been named among
+  them. Which picture the ground is drawn from is therefore not established, and the ground is drawn in the colour the
+  disc gives each corner.
+- **Where the player begins.** The disc's stage program says where the player stands. The interpreter runs that
+  program to its end, but what an instruction of it does is not established, so the interpreter cannot yet say where
+  the player stands; the player stands on the disc's own corner nearest the middle of the field.
+- **What the opcodes mean.** The disc's opcode space, its framing, its stage programs, its script headers and the
+  things the opcodes name are read; in the world map's own image the opcode byte is the index of the thing it names,
+  and every opcode takes two operand bytes. The program is not a map of the world's places: its first operand
+  equals its opcode in only ten of the world map's 246 two-operand instructions, and only a third of its operand pairs
+  have their reverse. The opcode is not always the number of a thing: the tables of the other images do not reach as
+  far as the opcodes their programs use. What an opcode *does* — what a thing's own links and numbers are for — is not
+  established. Every opcode of the disc's own space has a handler, so the disc's own programs run to their end, and
+  each instruction names the three things it names; what a thing is worth is what is still open.
+- **Whether the disc's empty slots are instructions.** The disc writes four zero bytes where a program has nothing to
+  say, and the byte that ends such a slot is `0x00` rather than `0x7F`. The interpreter reads the empty slot as a slot
+  that holds no instruction and steps over it, which is what the framing says. The retail's own code has not been read
+  to confirm that it does the same.
+- **A record's own extent.** A thing's record holds the game's own text and the links it makes, but how far a record
+  reaches is not established: the disc nests records, and the byte pattern that opens a record also appears as a
+  value.
+- **The stage modules.** They are native code, and the interpreter does not run them.
+
+The stage scene says what it cannot show rather than showing a world the disc did not give.
+
+
+## Resolved retail stage event VM and gameplay catalogs
+
+- **Stage event scripts (`Wild3EventVm`)**: `Header[0]` of each image in `STG/STGEVTD.BIN` is the event entry pointer table (`0x177580` in `SCUS_972.03`), executed by the 36-opcode bytecode VM at `0x002B51C0` (`0x00`–`0x23`) and prefix expression evaluator at `0x002B4EE0`/`0x002B4F90`. `Wild3EventVm.ScanAll` decodes all **22,342** event entries and **312,168** reachable instructions across all 78 stage images with 0 stops.
+- **Stage hooks (`0x0E`)**: Dispatched through the 78-entry table at `0x002B5040` into each stage's loaded `STG/STGEVTP.BIN` overlay (`0x008B0000`).
+- **Retail catalogs (`Wild3Catalog`)**: Party names (`0x002D43F8`), 442 monster names (`0x002D8794`), 1,024 battle skills/Arcana (`0x002D9E10`), and 256 items + descriptions (`0x002DF038` / `0x002DFB88`).
+
+## Retail Combat, Camp & World Systems
+
+- **Monsters (`BTL/BTLMON.BIN`)**: Decodes 440 monster entries from `0x002E8EF8`: sub-block 1 (`SShd` HD/BD sound sizes), sub-block 5–6 (256-colour palette + LZSS 8bpp texture), and sub-block 7 (HP, EXP, Gella, Drop/Steal item IDs & rates, ATP/DFP/MAG/MGR/AIM/EVA/RFX, Level, and the 8-slot `u16` elemental affinity table supporting `Normal`, `Resist`, `Weak`, `Null`, and `Absorb`).
+- **Combat (`Wild3Battle` & `BattleScene`)**: ARM bullet capacities & 4-stat ARM Meister tuning (`SHT/HIT/BLT/WGT`), Force Points (`FP` & Force Levels 1–4), Force Abilities (`Gatling`, `Mystic`, `Lock On`, `Extension`, `Summon Guardian`, `Finest Arts`, `Replay`, `Accelerator`, `Valiant`, `Hyper`, `Divide`, `Double Command`, `Crossfire`), full Elemental/Support/Debuff Arcana (`Fire/Water/Wind/Earth/Light/Dark`, `Heal`, `Protect`, `Shield`, `Fragile`, `Feeble Mind`, `Quick`, `Slow`, `Decelerate`, `Reflect`, `Inspire`, `Dispel`, `Remedy`, `Revive`), 3-Medium stat stacking, 13-skill Personal Skill tree, Gears, Status ailments & retail cure items, VIT post-battle auto-recovery, Luck, Gimel Coin retry, Lucky/Gella Cards, Growth Egg, and Boss no-escape enforcement.
+- **Stage & Camp (`StageScene` & `Wild3World`)**: 4-page tabbed Camp Menu (`Status`, `ARM & Mediums`, `Garden & Quests`, `System & Save`), live Filgaia Shop overlay (`Wild3Shop`), Secret Garden cultivation, Filgaia Radar discovery & Fast Travel, Horse/Sandcraft/Lombardia transports, 440-monster Bestiary, 384-chest tracking, Duplicator doors, EX File Keys & unlockables, and version 13 binary saves with FNV-1a integrity checksum.

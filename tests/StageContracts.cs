@@ -1,0 +1,1291 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using Godot;
+using Wol.Games.Wild3;
+using Wol.Games.Wild3.Runtime;
+using Wol.Games.WildArms.Scripts;
+
+namespace Wol.Games.Wild3.Tests;
+
+/// <summary>
+/// Checks the script containers of the installed disc: the stage modules of the event program file and the header of
+/// the event data file, and that the interpreter owns both. Argument: <c>--install-root=DIR</c>.
+/// </summary>
+public partial class StageContracts : Node
+{
+    public override void _Ready()
+    {
+        try
+        {
+            string root = "";
+            foreach (string argument in OS.GetCmdlineUserArgs())
+                if (argument.StartsWith("--install-root=", StringComparison.Ordinal)) root = argument["--install-root=".Length..];
+            if (root.Length == 0) throw new InvalidOperationException("pass --install-root=");
+
+            byte[] programs = File.ReadAllBytes(Path.Combine(root, "disc", Wild3StageModule.File));
+            byte[] data = File.ReadAllBytes(Path.Combine(root, "disc", Wild3EventData.File));
+            byte[] program = File.ReadAllBytes(Path.Combine(root, "disc", Wild3Executable.File));
+            var executable = new Wild3Executable(program);
+            var stages = Wild3StageModule.ReadAll(programs);
+            var eventData = new Wild3EventData(data, executable.StageImages);
+            var interpreter = new Wild3Interpreter(stages, eventData);
+
+            // Every retail module carries the magic and a name, and the world map is the first of them.
+            if (stages.Count != 78) throw new InvalidOperationException($"The event program file holds {stages.Count} stage modules, not 78.");
+            if (stages[0].Name != "outmap.bin") throw new InvalidOperationException($"The first stage module is {stages[0].Name}, not outmap.bin.");
+            foreach (Wild3StageModule stage in stages)
+            {
+                if (stage.Header.Magic != Wild3StageModule.Magic) throw new InvalidOperationException($"Stage module {stage.Index} does not carry the magic.");
+                if (stage.Name.Length == 0) throw new InvalidOperationException($"Stage module {stage.Index} has no name.");
+                if (stage.Code.Length != (int)stage.Header.DataStart - Wild3StageModule.CodeOffset) throw new InvalidOperationException($"Stage module {stage.Index} does not hold the code its header gives.");
+            }
+            if (interpreter.Stage("t01.bin").Index != 1) throw new InvalidOperationException("The stage catalog does not hold t01.bin.");
+
+            // Every retail module holds its own code and then its own data: the data block opens with sixteen empty
+            // words and then holds a body of the size the header gives.
+            foreach (Wild3StageModule stage in stages)
+            {
+                if (stage.Data.Length != (int)stage.Header.DataSize + Wild3StageModule.DataHeadWords * 4)
+                    throw new InvalidOperationException($"Stage module {stage.Index} does not hold the data its header gives.");
+                if (stage.DataBody.Length != (int)stage.Header.DataSize)
+                    throw new InvalidOperationException($"Stage module {stage.Index} does not hold the body its header gives.");
+            }
+
+            // The bytes that follow a module's own data hold more of the module's own code: seventy-five of the
+            // disc's seventy-eight modules hold some there, and the world map's module, d03.bin and d50.bin do not.
+            int withTail = 0;
+            foreach (Wild3StageModule stage in stages)
+                if (stage.Tail.Span.IndexOfAnyExcept((byte)0) >= 0) withTail++;
+            if (withTail != 75)
+                throw new InvalidOperationException($"{withTail} of the retail's stage modules hold code after their own data, not 75.");
+            if (stages[18].Tail.Length != 119552)
+                throw new InvalidOperationException($"The stage a new game begins in leaves {stages[18].Tail.Length} bytes after its own data, not 119552.");
+            if (stages[1].Tail.Length != 253696)
+                throw new InvalidOperationException($"t01.bin leaves {stages[1].Tail.Length} bytes after its own data, not 253696.");
+
+            // The attract stage — the stage the retail's title screen runs behind itself — names the stages its own
+            // code stands for, and its own body holds the addresses of that code.
+            Wild3StageModule attractStage = stages[71];
+            if (attractStage.Name != "t99.bin")
+                throw new InvalidOperationException($"The attract stage runs from {attractStage.Name}, not t99.bin.");
+            if (attractStage.Names.Count != 4)
+                throw new InvalidOperationException($"The attract stage names {attractStage.Names.Count} stages, not 4.");
+            if (attractStage.Names[0] != "- Demo Version -" || attractStage.Names[1] != "Prologues"
+                || attractStage.Names[2] != "Ruin of Memories" || attractStage.Names[3] != "Movie")
+                throw new InvalidOperationException("The attract stage does not name the stages the disc's own code stands for.");
+            if (attractStage.Addresses.Count != 30)
+                throw new InvalidOperationException($"The attract stage holds {attractStage.Addresses.Count} addresses of code, not 30.");
+            int naming = 0;
+            foreach (Wild3StageModule stage in stages) if (stage.Names.Count > 0) naming++;
+            if (naming != 1)
+                throw new InvalidOperationException($"{naming} of the retail's stage modules name their stages, not 1.");
+
+            // The event data holds one image after another, each with its own header and its own tables.
+            if (eventData.Images.Count != 78) throw new InvalidOperationException($"The event data holds {eventData.Images.Count} stage images, not 78.");
+            if (interpreter.EventData != eventData) throw new InvalidOperationException("The interpreter does not own the event data.");
+            Wild3EventImage eventImage = eventData.ImageAt(0);
+            if (eventImage.Header.Count != Wild3EventImage.HeaderWords) throw new InvalidOperationException("An image's header is not the size the retail disc has.");
+            if (eventImage.Tables.Count != Wild3EventImage.TableWords) throw new InvalidOperationException("An image's table of addresses is not the size the retail disc has.");
+            if (eventImage.Offset != 0) throw new InvalidOperationException("The first image does not begin at the head of the event data.");
+            if (eventImage.Tables[0] != Wild3EventData.ProgramAddress) throw new InvalidOperationException("An image's table does not name the program the disc gives it.");
+            if (eventImage.Tables[1] != Wild3EventData.PaletteAddress) throw new InvalidOperationException("An image's table does not name the colour table the disc gives it.");
+            if (eventImage.Palette.Count != Wild3EventImage.PaletteCount) throw new InvalidOperationException("An image does not hold the console's own 256 colours.");
+            // The opcodes the disc's scripts use are the disc's own opcode space. The operand bytes are the stage's
+            // own numbers and stay inside it, save for the header record, which names itself.
+            int widestOperand = 0;
+            foreach (Wild3EventImage image in eventData.Images)
+            {
+                if (image.Program is not { } stageProgram) continue;
+                foreach (Wild3EventInstruction instruction in stageProgram.Instructions)
+                {
+                    if (instruction.Opcode > Wild3EventScript.LastOpcode)
+                        throw new InvalidOperationException($"A stage program uses opcode 0x{instruction.Opcode:X2}, outside the disc's opcode space.");
+                    if (instruction.Opcode == Wild3EventScript.HeaderOpcode) continue;
+                    if (instruction.First > widestOperand) widestOperand = instruction.First;
+                    if (instruction.Second > widestOperand) widestOperand = instruction.Second;
+                }
+            }
+            if (widestOperand != 0x9D)
+                throw new InvalidOperationException($"The disc's scripts use the operand 0x{widestOperand:X2}, not 0x9D.");
+
+            // The stage's own things: the first table of the image names them and the third names where they end.
+            if (eventImage.Records.Count != 200) throw new InvalidOperationException($"The first image names {eventImage.Records.Count} records, not 200.");
+            if (eventImage.Records[0].Address != 0x007938F9) throw new InvalidOperationException("The first record is not at the address the disc gives it.");
+            if (eventImage.Records[199].Address != 0x0079DC25) throw new InvalidOperationException("The last record is not at the address the disc gives it.");
+            int distinctRecords = eventImage.Records.Select(record => record.Address).Distinct().Count();
+            if (distinctRecords != 163) throw new InvalidOperationException($"The records have {distinctRecords} distinct addresses, not 163.");
+            foreach (Wild3EventRecord record in eventImage.Records)
+                if (!eventImage.Holds(record.Address)) throw new InvalidOperationException($"A record at 0x{record.Address:X8} lies outside its own image.");
+
+            // The disc's own text: the records that carry it are the game's messages.
+            int withText = 0;
+            foreach (Wild3EventRecord record in eventImage.Records)
+                if (record.Text is not null) withText++;
+            if (withText != 129) throw new InvalidOperationException($"{withText} of the first image's records carry text, not 129.");
+            Wild3EventRecord signpost = eventImage.Records[0x64];
+            if (signpost.Text != "West from here is\n the mining town of Little Rock.")
+                throw new InvalidOperationException($"The signpost's own text is not the disc's: {signpost.Text}");
+            if (eventImage.Records[0x8D].Text != "You can't carry any more 11.")
+                throw new InvalidOperationException($"The full inventory's own text is not the disc's: {eventImage.Records[0x8D].Text}");
+            if (eventImage.Records[0x74].Text != "East Highlands Station\n Where the sun sets.")
+                throw new InvalidOperationException($"The station's own text is not the disc's: {eventImage.Records[0x74].Text}");
+            if (eventImage.Records[0x53].Text is not string tower || !tower.StartsWith("Telepath Tower #13 is at battle", StringComparison.Ordinal))
+                throw new InvalidOperationException($"The tower's own text is not the disc's: {eventImage.Records[0x53].Text}");
+
+            // The tables of things differ in shape: the world map's table holds the world's messages, and the table of
+            // the stage a new game begins in holds chains of nodes instead.
+            int worldMessages = eventImage.Records.Count(record => record.Kind == 0x0B);
+            if (worldMessages != 182) throw new InvalidOperationException($"The world map holds {worldMessages} message records, not 182.");
+            Wild3EventImage newGameThings = eventData.ImageAt(18);
+            int chains = newGameThings.Records.Count(record => record.Kind == 0x10);
+            if (chains != 15) throw new InvalidOperationException($"The stage a new game begins in holds {chains} chain records, not 15.");
+            if (newGameThings.Records.Any(record => record.Text is not null))
+                throw new InvalidOperationException("The stage a new game begins in holds a thing with text.");
+
+            // The stage's own chains: each names a place inside the stage's own image, and the numbers the stage
+            // carries run from 906 to 913.
+            if (newGameThings.Chains.Count != chains)
+                throw new InvalidOperationException("The stage a new game begins in does not hold every chain it names.");
+            foreach (Wild3EventRecord chain in newGameThings.Chains)
+            {
+                if (!newGameThings.Holds(chain.ChainTarget))
+                    throw new InvalidOperationException($"A chain names the place 0x{chain.ChainTarget:X8}, which lies outside its own image.");
+                if (chain.ChainNumber == 0) throw new InvalidOperationException("A chain carries no number.");
+            }
+            var chainNumbers = new SortedSet<ushort>(newGameThings.Chains.Select(chain => chain.ChainNumber));
+            if (chainNumbers.Count != 8 || chainNumbers.Min != 906 || chainNumbers.Max != 913)
+                throw new InvalidOperationException($"The stage a new game begins in carries the numbers {chainNumbers.Min} to {chainNumbers.Max}, not 906 to 913.");
+
+            // The stage's own numbers: the lists the disc writes in a run. The stage a new game begins in holds a
+            // thousand and fifteen of them and the world map holds two hundred and thirty-nine.
+            if (newGameThings.Lists.Count != 1015)
+                throw new InvalidOperationException($"The stage a new game begins in holds {newGameThings.Lists.Count} lists of numbers, not 1015.");
+            if (eventImage.Lists.Count != 239)
+                throw new InvalidOperationException($"The world map holds {eventImage.Lists.Count} lists of numbers, not 239.");
+            string lengths = string.Join(", ", newGameThings.Lists.GroupBy(list => list.Values.Count)
+                .OrderBy(group => group.Key).Select(group => $"{group.Key}:{group.Count()}"));
+            if (lengths != "1:356, 2:56, 3:174, 4:165, 5:159, 6:32, 7:40, 9:28, 13:5")
+                throw new InvalidOperationException($"The stage a new game begins in holds the lists {lengths}, not the disc's own.");
+            if (eventImage.Chains.Count != 0)
+                throw new InvalidOperationException($"The world map holds {eventImage.Chains.Count} chains, not none.");
+
+            // The place a chain names: the list the disc writes there is the place a thing stands at — its height,
+            // the two directions of the plan, the links it has and the number of the thing that stands there.
+            if (newGameThings.Thing(14) is not { } placeChain || placeChain.ChainTarget != 0x007DC917)
+                throw new InvalidOperationException("The chain of the stage a new game begins in does not name the place the disc writes.");
+            if (newGameThings.Numbers(0x007DC917) is not { } place)
+                throw new InvalidOperationException("The stage a new game begins in writes no list at 0x007DC917.");
+            if (place.Values.Count != 7)
+                throw new InvalidOperationException($"The list at 0x007DC917 holds {place.Values.Count} numbers, not 7.");
+            if (place.Values[0] != 0xFFF0 || place.Values[1] != 0x03E8 || place.Values[2] != 0x01F4)
+                throw new InvalidOperationException("The list at 0x007DC917 does not hold the place the disc writes.");
+            if (place.Values[3] != 0xFFFF || place.Values[4] != 0xFFFF || place.Values[5] != 0xFFFF || place.Values[6] != 0x002D)
+                throw new InvalidOperationException("The list at 0x007DC917 does not hold the links and the number the disc writes.");
+
+            // A chain's body: the stage's own numbers, in the lists the disc writes them in. The chain that names
+            // the place at 0x007DC917 holds that place and three more lists.
+            if (newGameThings.Thing(14) is not { } bodyChain) throw new InvalidOperationException("The stage a new game begins in holds no chain at its fourteenth place.");
+            IReadOnlyList<Wild3EventNumbers> bodyLists = newGameThings.Numbers(bodyChain);
+            if (bodyLists.Count != 4)
+                throw new InvalidOperationException($"The chain at the stage a new game begins in holds {bodyLists.Count} lists of numbers, not 4.");
+            if (bodyLists[0].Address != 0x007DC917 || bodyLists[0].Values.Count != 7 || bodyLists[0].Values[0] != 0xFFF0)
+                throw new InvalidOperationException("The chain at the stage a new game begins in does not hold the place the disc writes.");
+
+            // The chain of the stage that carries a route: its body holds the place, the route and the colours.
+            if (newGameThings.Thing(23) is not { } routeChain) throw new InvalidOperationException("The stage a new game begins in holds no chain at its twenty-fourth place.");
+            IReadOnlyList<Wild3EventNumbers> route = newGameThings.Numbers(routeChain);
+            if (route.Count != 81)
+                throw new InvalidOperationException($"The chain that carries the route holds {route.Count} lists of numbers, not 81.");
+            if (route[0].Values.Count != 7 || route[0].Values[0] != 0xFFF0 || route[0].Values[1] != 0x03E8 || route[0].Values[2] != 0x03E8)
+                throw new InvalidOperationException("The chain that carries the route does not hold its place.");
+            bool routeColour = false;
+            foreach (Wild3EventNumbers list in route)
+                if (list.Values.Count == 4 && list.Values[0] == 3686 && list.Values[1] == 2867 && list.Values[2] == 2457)
+                    routeColour = true;
+            if (!routeColour)
+                throw new InvalidOperationException("The chain that carries the route does not hold its colours.");
+            // The route itself: thirty lists of three numbers, each of them a step along the route.
+            int steps = 0;
+            for (int step = 2; step < 32; step++)
+                if (route[step].Values.Count == 3) steps++;
+            if (steps != 30)
+                throw new InvalidOperationException($"The chain that carries the route holds {steps} steps, not 30.");
+            // The chain holds a second group of lists, further along its body, and the disc writes the same shape again
+            // there: another run of colours, this time of another hue.
+            bool secondColour = false;
+            foreach (Wild3EventNumbers list in route)
+                if (list.Values.Count == 4 && list.Values[0] == 3686 && list.Values[1] == 4096 && list.Values[2] == 3276)
+                    secondColour = true;
+            if (!secondColour)
+                throw new InvalidOperationException("The chain that carries the route does not hold its second group of colours.");
+            // The chain's body holds a message and the console's own text, and the disc's own grammar reads past
+            // both: the last list of the chain is the one the disc writes at the end of its body.
+            if (route[80].Address != 0x007E0FF9 || route[80].Values.Count != 3
+                || route[80].Values[0] != 0 || route[80].Values[1] != 0 || route[80].Values[2] != 0)
+                throw new InvalidOperationException("The chain that carries the route does not hold the list the disc writes at the end of its body.");
+            // The body holds a run of numbers that name the things of the stage. The disc writes each of them in a
+            // list of its own, and the list that stands under a record that takes another record as its operand is
+            // one of them, so the grammar reads it as well.
+            int[] numbered = { 400, 500, 505, 510, 515, 520, 521, 525, 600, 700, 720, 800 };
+            foreach (int number in numbered)
+            {
+                bool found = false;
+                foreach (Wild3EventNumbers list in route)
+                    if (list.Values.Count == 1 && list.Values[0] == number) found = true;
+                if (!found)
+                    throw new InvalidOperationException($"The chain that carries the route holds none of the disc's own number {number}.");
+            }
+            // Another stage's chain: the disc's own grammar reads its body as far as the last of its numbers, and
+            // that body holds a run of numbers that name the things of its own stage.
+            Wild3EventImage otherThings = eventData.ImageAt(17);
+            IReadOnlyList<Wild3EventNumbers> otherLists = otherThings.Numbers(otherThings.Records[394]);
+            if (otherLists.Count != 50)
+                throw new InvalidOperationException($"The chain of the seventeenth image holds {otherLists.Count} lists of numbers, not 50.");
+            if (otherLists[0].Address != 0x007A8C0E || otherLists[0].Values.Count != 1 || otherLists[0].Values[0] != 0)
+                throw new InvalidOperationException("The chain of the seventeenth image does not hold the list the disc writes first.");
+            int[] otherNumbered = { 180, 185, 200, 205, 210, 300, 350, 352, 355, 360, 365, 375 };
+            foreach (int number in otherNumbered)
+            {
+                bool found = false;
+                foreach (Wild3EventNumbers list in otherLists)
+                    if (list.Values.Count == 1 && list.Values[0] == number) found = true;
+                if (!found)
+                    throw new InvalidOperationException($"The chain of the seventeenth image holds none of the disc's own number {number}.");
+            }
+            // The other chains of the stage: their bodies hold lists of numbers of their own, and the disc's grammar
+            // reads them as far as it goes.
+            if (newGameThings.Thing(4) is not { } wideChain) throw new InvalidOperationException("The stage a new game begins in holds no chain at its fifth place.");
+            if (newGameThings.Numbers(wideChain).Count != 37)
+                throw new InvalidOperationException($"The fifth chain of the stage holds {newGameThings.Numbers(wideChain).Count} lists of numbers, not 37.");
+            if (newGameThings.Thing(24) is not { } farChain) throw new InvalidOperationException("The stage a new game begins in holds no chain at its twenty-fifth place.");
+            if (newGameThings.Numbers(farChain).Count != 33)
+                throw new InvalidOperationException($"The twenty-fifth chain of the stage holds {newGameThings.Numbers(farChain).Count} lists of numbers, not 33.");
+
+            // The stage program: a header record, then the instructions.
+            if (eventImage.Program is not { } worldScript) throw new InvalidOperationException("The first image holds no program of its own.");
+            if (eventImage.ProgramHeader is not { } programHeader) throw new InvalidOperationException("The first image's program does not open with a header record.");
+            if (programHeader.Opcode != 0xDF) throw new InvalidOperationException("The stage program's header record does not carry the opcode the disc gives it.");
+            if (programHeader.OperandCount != 2) throw new InvalidOperationException("The stage program's header record does not hold the disc's two operand bytes.");
+            if (programHeader.Address != 0x00700040) throw new InvalidOperationException("The stage program's header record is not where the disc keeps it.");
+            if (worldScript.Origin != 0x00700044) throw new InvalidOperationException("The stage program does not start where the disc starts it.");
+            if (worldScript.End != 0x00700440) throw new InvalidOperationException($"The stage program ends at {worldScript.End:X8}, not 00700440.");
+            if (worldScript.Instructions.Count != 250) throw new InvalidOperationException($"The stage program holds {worldScript.Instructions.Count} instructions, not 250.");
+            if (programHeader.First != Wild3EventScript.HeaderOpcode || programHeader.Second != Wild3EventScript.HeaderOpcode)
+                throw new InvalidOperationException("The stage program's own header record does not name itself.");
+            Wild3EventInstruction first = worldScript.Instructions[0];
+            if (first.Opcode != 0x09 || first.First != 0x09 || first.Second != 0x09 || first.Address != 0x00700044)
+                throw new InvalidOperationException("The stage program's first instruction is not the one the disc gives it.");
+
+            // The opcodes the disc's stage program uses, and how often.
+            var counts = new Dictionary<byte, int>();
+            foreach (Wild3EventInstruction instruction in worldScript.Instructions)
+            {
+                counts.TryGetValue(instruction.Opcode, out int count);
+                counts[instruction.Opcode] = count + 1;
+            }
+            byte[] expected = [0x00, 0x01, 0x05, 0x09, 0x11, 0x19, 0x22, 0x2A, 0x32, 0x3A, 0x43, 0x4B, 0x53, 0x5B, 0x64, 0x6C, 0x74, 0x7C, 0x85, 0x8D];
+            int[] expectedCounts = [17, 5, 1, 7, 9, 6, 13, 20, 5, 13, 9, 14, 11, 20, 15, 14, 13, 8, 10, 40];
+            if (counts.Count != expected.Length) throw new InvalidOperationException($"The stage program uses {counts.Count} opcodes, not {expected.Length}.");
+            for (int opcode = 0; opcode < expected.Length; opcode++)
+            {
+                if (!counts.TryGetValue(expected[opcode], out int count)) throw new InvalidOperationException($"The stage program does not use opcode 0x{expected[opcode]:X2}.");
+                if (count != expectedCounts[opcode]) throw new InvalidOperationException($"The stage program uses opcode 0x{expected[opcode]:X2} {count} times, not {expectedCounts[opcode]}.");
+            }
+
+            // Every opcode takes two operand bytes, and every record ends with the byte 0x7F: the disc's own
+            // framing gives every instruction four bytes.
+            foreach (Wild3EventInstruction instruction in worldScript.Instructions)
+                if (instruction.OperandCount != Wild3EventScript.OperandBytes)
+                    throw new InvalidOperationException($"The opcode 0x{instruction.Opcode:X2} does not take two operand bytes.");
+
+            // The opcode byte is the index of the thing the opcode names: the thing an opcode stands for is the
+            // entry of that number in the stage's own table of things.
+            if (eventImage.Thing(0x64) is not { } named || named != eventImage.Records[0x64])
+                throw new InvalidOperationException("An opcode does not name the thing of its own number.");
+            if (eventImage.Thing(0x64)?.Text != "West from here is\n the mining town of Little Rock.")
+                throw new InvalidOperationException("The opcode of the signpost does not name the signpost.");
+            if (eventImage.Thing(0x8D)?.Text != "You can't carry any more 11.")
+                throw new InvalidOperationException("The opcode of the full inventory does not name its own text.");
+            if (eventImage.Thing(0xC8) is not null) throw new InvalidOperationException("An opcode outside the disc's opcode space names a thing.");
+
+            // The stage program uses no value outside its own twenty opcodes, in the opcode place and in the operand
+            // places alike.
+            foreach (Wild3EventInstruction instruction in worldScript.Instructions)
+            {
+                if (!expected.Contains(instruction.Opcode))
+                    throw new InvalidOperationException($"The stage program uses opcode 0x{instruction.Opcode:X2}, which is not one of its own.");
+                if (instruction.First != 0x00 && instruction.First != 0x01 && instruction.First != 0x05 && instruction.First != 0x09
+                    && instruction.First != 0x11 && instruction.First != 0x19 && instruction.First != 0x22 && instruction.First != 0x2A
+                    && instruction.First != 0x32 && instruction.First != 0x3A && instruction.First != 0x43 && instruction.First != 0x4B
+                    && instruction.First != 0x53 && instruction.First != 0x5B && instruction.First != 0x64 && instruction.First != 0x6C
+                    && instruction.First != 0x74 && instruction.First != 0x7C)
+                    throw new InvalidOperationException($"The stage program's operands use 0x{instruction.First:X2}, which is not one of its own.");
+                if (instruction.Second != 0x00 && instruction.Second != 0x01 && instruction.Second != 0x05 && instruction.Second != 0x09
+                    && instruction.Second != 0x11 && instruction.Second != 0x19 && instruction.Second != 0x22 && instruction.Second != 0x2A
+                    && instruction.Second != 0x32 && instruction.Second != 0x3A && instruction.Second != 0x43 && instruction.Second != 0x4B
+                    && instruction.Second != 0x53 && instruction.Second != 0x5B && instruction.Second != 0x64 && instruction.Second != 0x6C
+                    && instruction.Second != 0x74 && instruction.Second != 0x7C)
+                    throw new InvalidOperationException($"The stage program's operands use 0x{instruction.Second:X2}, which is not one of its own.");
+            }
+
+            // The records carry the disc's own kinds, and the world map's table is the table of the world map's own
+            // messages: 182 of its 200 records are of the kind that carries a message.
+            var kinds = new Dictionary<byte, int>();
+            foreach (Wild3EventRecord record in eventImage.Records)
+            {
+                kinds.TryGetValue(record.Kind, out int times);
+                kinds[record.Kind] = times + 1;
+            }
+            if (kinds.Count != 6 || kinds[0x0B] != 182 || kinds[0x00] != 10 || kinds[0x01] != 4 || kinds[0x08] != 2 || kinds[0x0E] != 1 || kinds[0x1A] != 1)
+                throw new InvalidOperationException("The world map's table does not hold the kinds the disc gives it.");
+            if (eventImage.Records[0].Kind != 0x01)
+                throw new InvalidOperationException("The world map's table does not open with a record of the disc's own first kind.");
+            int kindsWithText = 0;
+            foreach (Wild3EventRecord record in eventImage.Records)
+            {
+                if (record.Text is null) continue;
+                kindsWithText++;
+                if (record.Kind != 0x0B && record.Kind != 0x00 && record.Kind != 0x08)
+                    throw new InvalidOperationException($"A record of the kind 0x{record.Kind:X2} carries the game's own text.");
+            }
+            if (kindsWithText != withText)
+                throw new InvalidOperationException("The kinds that carry the game's own text do not account for every message.");
+            // Most of the images' tables open with a record of the disc's own first kind; the rest open with their
+            // own, the world map's among them.
+            int openingWithFirst = 0;
+            foreach (Wild3EventImage image in eventData.Images)
+                if (image.Records.Count > 0 && image.Records[0].Kind == 0x01) openingWithFirst++;
+            if (openingWithFirst != 43)
+                throw new InvalidOperationException($"{openingWithFirst} of the disc's images open with a record of the disc's own first kind, not 43.");
+
+            // The disc's seventy-eight images hold sixty-three programs between them: seventy-six of the images hold
+            // a program of their own, and only a few stages share one. The two that hold none are the attract stage
+            // and the stage the retail runs its opening movie behind.
+            var stagePrograms = new List<byte[]>();
+            var programless = new List<string>();
+            for (int index = 0; index < eventData.Images.Count; index++)
+            {
+                Wild3EventImage image = eventData.Images[index];
+                if (image.Program is not { } stageProgram) { programless.Add(stages[index].Name); continue; }
+                stagePrograms.Add(stageProgram.Code.ToArray());
+            }
+            if (programless.Count != 2 || programless[0] != "t99.bin" || programless[1] != "t98.bin")
+                throw new InvalidOperationException($"The images that hold no program are {string.Join(", ", programless)}, not t99.bin and t98.bin.");
+            int distinct = 0;
+            for (int index = 0; index < stagePrograms.Count; index++)
+            {
+                bool seen = false;
+                for (int other = 0; other < index; other++)
+                    if (stagePrograms[other].AsSpan().SequenceEqual(stagePrograms[index])) seen = true;
+                if (!seen) distinct++;
+            }
+            if (distinct != 63)
+                throw new InvalidOperationException($"The disc's images hold {distinct} programs, not 63.");
+
+            // The program of an image sits at the address the image's own table names: the tables of most of the
+            // images name the program at the image's own +0x40, and the tables of the train's stages name it further
+            // into the image. The two images that hold no program name the same address for everything.
+            if (eventImage.ProgramAddress != 0x00700040)
+                throw new InvalidOperationException($"The first image names the program at 0x{eventImage.ProgramAddress:X8}, not 00700040.");
+            if (eventData.ImageAt(73).ProgramAddress != 0x00726F00)
+                throw new InvalidOperationException($"The first of the train's stages names the program at 0x{eventData.ImageAt(73).ProgramAddress:X8}, not 00726F00.");
+            if (eventData.ImageAt(73).Program is not { } trainProgram || trainProgram.Origin != 0x00726F00)
+                throw new InvalidOperationException("The first of the train's stages does not run the program its own table names.");
+            if (eventData.ImageAt(71).ProgramAddress != 0x00700040 || eventData.ImageAt(72).ProgramAddress != 0x00700040)
+                throw new InvalidOperationException("The images that hold no program do not name one address for everything.");
+
+            // The stage the game opens a new game in has a program of its own: 255 instructions over 120 opcodes,
+            // and it names the stage's own things.
+            Wild3EventImage newGameImage = eventData.ImageAt(18);
+            if (newGameImage.Program is not { } newGameProgram)
+                throw new InvalidOperationException("The stage a new game begins in holds no program of its own.");
+            if (newGameProgram.Instructions.Count != 255)
+                throw new InvalidOperationException($"The stage a new game begins in holds {newGameProgram.Instructions.Count} instructions, not 255.");
+            if (newGameProgram.Instructions.Select(instruction => instruction.Opcode).Distinct().Count() != 120)
+                throw new InvalidOperationException("The stage a new game begins in does not use 120 opcodes.");
+            if (newGameImage.Records.Count != 399)
+                throw new InvalidOperationException($"The stage a new game begins in holds {newGameImage.Records.Count} things, not 399.");
+
+            // The world map's program: its operands name the same things its opcodes do, and two of the twenty are
+            // never an operand.
+            var operandValues = new SortedSet<byte>();
+            foreach (Wild3EventInstruction instruction in worldScript.Instructions)
+            {
+                operandValues.Add(instruction.First);
+                operandValues.Add(instruction.Second);
+            }
+            if (operandValues.Count != 18)
+                throw new InvalidOperationException($"The world map's program uses {operandValues.Count} values as operands, not 18.");
+            foreach (byte opcode in expected)
+                if (opcode != 0x85 && opcode != 0x8D && !operandValues.Contains(opcode))
+                    throw new InvalidOperationException($"The world map's program never uses the opcode 0x{opcode:X2} as an operand.");
+            if (operandValues.Contains(0x85) || operandValues.Contains(0x8D))
+                throw new InvalidOperationException("The world map's program uses an opcode as an operand that it never uses as one.");
+
+            // Every image's own table of things names places inside that image.
+            foreach (Wild3EventImage image in eventData.Images)
+                foreach (Wild3EventRecord record in image.Records)
+                    if (!image.Holds(record.Address))
+                        throw new InvalidOperationException($"A thing at 0x{record.Address:X8} lies outside its own image.");
+
+            // The interpreter runs the disc's own program: every opcode of the disc's own space is implemented, so
+            // the program runs to its end and the host is told what every instruction names.
+            var host = new Wild3Host(new Wild3World(0), null, null, null, [], []);
+            interpreter.Image = eventImage;
+            ScriptMachine machine = interpreter.Create(host, 0, 4096);
+            machine.Start(interpreter.Script(0));
+            machine.Run();
+            if (machine.Status != ScriptStatus.Finished)
+                throw new InvalidOperationException("The interpreter did not run the disc's own program to its end.");
+            // Every instruction names three things: the thing the opcode names and the two things its operands name.
+            // The world's own table reaches as far as every one of them, so every instruction names three.
+            if (host.NamedThings != worldScript.Instructions.Count * 3)
+                throw new InvalidOperationException($"The interpreter named {host.NamedThings} things, not {worldScript.Instructions.Count * 3}.");
+            int spoken = 0;
+            foreach (Wild3EventInstruction instruction in worldScript.Instructions)
+            {
+                if (eventImage.Thing(instruction.Opcode)?.Text is not null) spoken++;
+                if (eventImage.Thing(instruction.First)?.Text is not null) spoken++;
+                if (eventImage.Thing(instruction.Second)?.Text is not null) spoken++;
+            }
+            if (host.NamedMessages != spoken)
+                throw new InvalidOperationException($"The interpreter named {host.NamedMessages} things with the game's own text, not {spoken}.");
+
+            // The stage a new game begins in: the interpreter names its things too, and the chains among them carry
+            // the disc's own numbers, which the host is handed.
+            var stageHost = new Wild3Host(new Wild3World(0), null, null, null, [], []);
+            interpreter.Image = newGameImage;
+            ScriptMachine stageMachine = interpreter.Create(stageHost, 0, 4096);
+            stageMachine.Start(interpreter.Script(18));
+            stageMachine.Run();
+            if (stageMachine.Status != ScriptStatus.Finished)
+                throw new InvalidOperationException("The interpreter did not run the stage's own program to its end.");
+            int withNumbers = 0;
+            foreach (Wild3EventInstruction instruction in newGameProgram.Instructions)
+            {
+                if (newGameImage.Thing(instruction.Opcode) is { } namedOpcode && newGameImage.Numbers(namedOpcode).Count > 0) withNumbers++;
+                if (newGameImage.Thing(instruction.First) is { } namedFirst && newGameImage.Numbers(namedFirst).Count > 0) withNumbers++;
+                if (newGameImage.Thing(instruction.Second) is { } namedSecond && newGameImage.Numbers(namedSecond).Count > 0) withNumbers++;
+            }
+            if (stageHost.NamedNumbers != withNumbers)
+                throw new InvalidOperationException($"The interpreter named {stageHost.NamedNumbers} things with the disc's own numbers, not {withNumbers}.");
+            if (withNumbers == 0)
+                throw new InvalidOperationException("The stage a new game begins in names no thing with the disc's own numbers.");
+
+            // The interpreter declares the disc's whole opcode space, and implements every opcode of it.
+            for (int opcode = 0; opcode < Wild3Interpreter.OpcodeCount; opcode++)
+            {
+                if (interpreter.Opcodes.LayoutOf((byte)opcode) is not { } layout) throw new InvalidOperationException($"The interpreter does not declare opcode 0x{opcode:X2}.");
+                if (!layout.HasEndByte || layout.EndByte != Wild3EventScript.RecordEnd)
+                    throw new InvalidOperationException($"Opcode 0x{opcode:X2} does not end with the disc's own byte.");
+            }
+            if (interpreter.Opcodes.LayoutOf(Wild3EventScript.LastOpcode + 1) is not null)
+                throw new InvalidOperationException("The interpreter declares an opcode outside the disc's opcode space.");
+            if (Wild3Interpreter.OpcodeCount != Wild3EventScript.LastOpcode + 1)
+                throw new InvalidOperationException($"The interpreter declares {Wild3Interpreter.OpcodeCount} opcodes, not every byte the disc's programs use.");
+            if (interpreter.Opcodes.Implemented.Count != Wild3Interpreter.OpcodeCount)
+                throw new InvalidOperationException($"The interpreter implements {interpreter.Opcodes.Implemented.Count} opcodes, not every one of the {Wild3Interpreter.OpcodeCount}.");
+
+            // The scanner over every script the disc holds: every opcode they use, how often, where, and that every
+            // one of them is implemented.
+            ScriptOpcodeScan scan = interpreter.ScanScripts();
+            if (!scan.Complete) throw new InvalidOperationException($"The scan stopped at {scan.StoppedAt:X8} instead of reaching the end of the scripts.");
+            // The disc's own scripts use every opcode of the disc's own space but one: the byte 0xAD names nothing
+            // that any script on the disc uses. The byte 0xDF opens a header record rather than an instruction, and
+            // so is not an opcode of a program at all.
+            if (scan.Usages.Count != Wild3Interpreter.OpcodeCount - 1)
+                throw new InvalidOperationException($"The scan found {scan.Usages.Count} opcodes across the disc's scripts, not {Wild3Interpreter.OpcodeCount - 1}.");
+            if (scan.Usages.Any(usage => usage.Opcode == 0xAD))
+                throw new InvalidOperationException("The scan found opcode 0xAD, which the disc's own scripts never use.");
+            foreach (ScriptOpcodeUsage usage in scan.Usages)
+                if (usage.Opcode > Wild3EventScript.LastOpcode) throw new InvalidOperationException($"The scan found opcode 0x{usage.Opcode:X2}, outside the disc's opcode space.");
+            if (!scan.EveryOpcodeImplemented) throw new InvalidOperationException("The scan says an opcode of the disc's scripts is not implemented.");
+            foreach (ScriptOpcodeUsage usage in scan.Usages)
+                if (!usage.Implemented) throw new InvalidOperationException($"The scan says opcode 0x{usage.Opcode:X2} is not implemented.");
+
+            // The scan of the first stage's own program on its own: every opcode it uses, how often and where.
+            ScriptOpcodeScan worldScan = interpreter.Opcodes.Scan(interpreter.Scripts[0]);
+            if (!worldScan.Complete) throw new InvalidOperationException($"The scan stopped at {worldScan.StoppedAt:X8} instead of reaching the end of the stage program.");
+            if (worldScan.Usages.Count != expected.Length) throw new InvalidOperationException($"The scan found {worldScan.Usages.Count} opcodes, not {expected.Length}.");
+            if (worldScan.Usages[0].Opcode != 0x00 || worldScan.Usages[0].Count != 17) throw new InvalidOperationException("The scan does not count the opcodes the disc's stage program uses.");
+            ScriptOpcodeUsage ninth = worldScan.Usages.First(usage => usage.Opcode == 0x09);
+            if (ninth.Addresses[0] != 0x00700044) throw new InvalidOperationException("The scan does not say where the opcode occurs.");
+
+            // The retail executable's tables of the stages: the map's slices, each stage's own region, and where
+            // each stage's own image begins in the event data file.
+            if (executable.MapSlices.Count != Wild3Executable.MapSliceCount)
+                throw new InvalidOperationException($"The executable names {executable.MapSlices.Count} map slices, not {Wild3Executable.MapSliceCount}.");
+            if (executable.StageRegions.Count != Wild3Executable.StageRegionCount)
+                throw new InvalidOperationException($"The executable names {executable.StageRegions.Count} stage regions, not {Wild3Executable.StageRegionCount}.");
+            if (executable.StageImages.Count != Wild3Executable.StageImageCount)
+                throw new InvalidOperationException($"The executable names {executable.StageImages.Count} stage images, not {Wild3Executable.StageImageCount}.");
+            long regionFile = new FileInfo(Path.Combine(root, "disc", Wild3StageRegion.File)).Length;
+            if (executable.StageRegions[^1] + Wild3Executable.SectorBytes != regionFile)
+                throw new InvalidOperationException($"The last stage region begins at {executable.StageRegions[^1]}, which does not reach the end of the stage region file.");
+            if (executable.StageImages[0] != 0)
+                throw new InvalidOperationException("The first stage's image does not begin at the head of the event data file.");
+            if (executable.StageImages[^1] <= executable.StageImages[0])
+                throw new InvalidOperationException("The table of the stages' images does not rise.");
+            long eventFile = new FileInfo(Path.Combine(root, "disc", Wild3EventData.File)).Length;
+            if (executable.StageImages[^1] >= eventFile)
+                throw new InvalidOperationException($"The last stage's image begins at {executable.StageImages[^1]}, past the end of the event data file.");
+
+            // Every stage's own region: the kind in the module's header indexes the executable's table of the
+            // regions, and the region holds the descriptor that names the records the stage uses, the numbers that
+            // give the field's own bounds, and the stage's own script.
+            string regionPath = Path.Combine(root, "disc", Wild3StageRegion.File);
+            int withMesh = 0;
+            foreach (Wild3StageModule stage in stages)
+            {
+                if (stage.Kind >= Wild3Executable.StageRegionCount)
+                    throw new InvalidOperationException($"Stage module {stage.Index} has the kind {stage.Kind}, outside the table of the stages' regions.");
+                var region = new Wild3StageRegion(regionPath, executable, (int)stage.Kind);
+                if (region.Blocks.Count != 7)
+                    throw new InvalidOperationException($"The region of {stage.Name} holds {region.Blocks.Count} blocks, not 7.");
+                float[]? template = null;
+            // Every region holds exactly one of the disc's own "213" records, and it is the stage's own records.
+                int records = region.Descriptors.Count(descriptor => descriptor.Tag == Wild3StageRegion.RecordTag);
+                if (records != 1)
+                    throw new InvalidOperationException($"The region of {stage.Name} holds {records} of the disc's own records, not one.");
+                Wild3StageDescriptor? descriptor = region.RecordDescriptor;
+                if (descriptor is null) throw new InvalidOperationException($"The region of {stage.Name} names no records.");
+                if (descriptor.Pointers.Count != 13)
+                    throw new InvalidOperationException($"The region of {stage.Name} names {descriptor.Pointers.Count} records, not 13.");
+                foreach (uint pointer in descriptor.Pointers)
+                    if (pointer < Wild3Map.Base) throw new InvalidOperationException($"The region of {stage.Name} names the record {pointer:X8}, outside the map image.");
+                // The numbers the descriptor carries after its own addresses are the same in every stage: the disc
+                // writes a fixed table of counts and of orientations, and so the descriptor places nothing. The
+                // stage's own data lies in the pictures the descriptor names.
+                if (descriptor.Values.Count != 48)
+                    throw new InvalidOperationException($"The region of {stage.Name} holds {descriptor.Values.Count} numbers, not 48.");
+                foreach (float value in descriptor.Values.Skip(6))
+                    if (value != 0 && value != 1)
+                        throw new InvalidOperationException($"The region of {stage.Name} holds the number {value}, which the disc's own table does not.");
+                if (template is null) template = descriptor.Values.Skip(6).ToArray();
+                else if (!descriptor.Values.Skip(6).SequenceEqual(template))
+                    throw new InvalidOperationException($"The region of {stage.Name} does not hold the disc's own table of numbers.");
+                Wild3MapNumbers numbers = region.Numbers;
+                if (numbers.Words.Count != 20)
+                    throw new InvalidOperationException($"The region of {stage.Name} holds {numbers.Words.Count} numbers, not 20.");
+                if (numbers.Float(8) != 1)
+                    throw new InvalidOperationException($"The region of {stage.Name} does not write the disc's own one at the ninth word.");
+                if (Math.Abs(numbers.Float(7)) > 1e-30f)
+                    throw new InvalidOperationException($"The region of {stage.Name} does not write the disc's own empty word at the eighth.");
+                for (int word = 0; word < 4; word++)
+                    if (numbers.Float(word) != numbers.Float(word + 12))
+                        throw new InvalidOperationException($"The region of {stage.Name} does not write the field's own place twice.");
+                if (region.Script is null) throw new InvalidOperationException($"The region of {stage.Name} holds no script of its own.");
+                // The stage's own mesh: the field the stage stands in, packed in the disc's own way. Every mesh on the
+                // disc begins the same way, expands to a whole number of sixteen-byte items, and is packed smaller
+                // than it expands to.
+                Wild3PackedBlock? mesh = region.Mesh;
+                if (mesh is not null)
+                {
+                    withMesh++;
+                    if (!mesh.IsMesh) throw new InvalidOperationException($"The region of {stage.Name} does not hold its mesh.");
+                    if (mesh.Tag.Length != 0) throw new InvalidOperationException($"The mesh of {stage.Name} carries the tag {mesh.Tag}.");
+                    if (mesh.ExpandedSize % Wild3PackedBlock.MeshItemBytes != 0)
+                        throw new InvalidOperationException($"The mesh of {stage.Name} expands to {mesh.ExpandedSize} bytes, not a whole number of sixteen-byte items.");
+                    if (mesh.Stored.Length >= mesh.ExpandedSize)
+                        throw new InvalidOperationException($"The mesh of {stage.Name} is not packed smaller than it expands to.");
+                }
+            }
+            if (withMesh != 78)
+                throw new InvalidOperationException($"{withMesh} of the disc's stage regions hold a mesh, not 78.");
+
+            // The attract stage: its own region holds the field the attract stage stands on.
+            var openingRegion = new Wild3StageRegion(regionPath, executable, (int)stages[71].Kind);
+            Wild3PackedBlock? attractMesh = openingRegion.Mesh;
+            if (attractMesh is null) throw new InvalidOperationException("The attract stage holds no mesh.");
+            if (attractMesh.ExpandedSize != 14016)
+                throw new InvalidOperationException($"The attract stage's field expands to {attractMesh.ExpandedSize} bytes, not 14016.");
+            if (attractMesh.MeshItems != 876)
+                throw new InvalidOperationException($"The attract stage's field holds {attractMesh.MeshItems} items, not 876.");
+            if (attractMesh.Stored.Length != 3168)
+                throw new InvalidOperationException($"The attract stage's field is {attractMesh.Stored.Length} bytes on the disc, not 3168.");
+            if (!Wild3PackedBlock.IsMeshHeader(attractMesh.Body))
+                throw new InvalidOperationException("The attract stage's field does not begin the way every mesh on the disc begins.");
+
+            // The attract stage: the disc gives the field its own extent, its own ground level and its
+            // own cells.
+            var attractField = new Wild3StageField(openingRegion);
+            if (!attractField.HasExtent)
+                throw new InvalidOperationException("The attract stage holds no extent of its own.");
+            if (Math.Abs(attractField.Minimum.X - 20800f) > 1f || Math.Abs(attractField.Maximum.X - 22400f) > 1f ||
+                Math.Abs(attractField.Minimum.Y + 100f) > 1f || Math.Abs(attractField.Maximum.Y) > 1f ||
+                Math.Abs(attractField.Minimum.Z - 6400f) > 1f || Math.Abs(attractField.Maximum.Z - 8000f) > 1f)
+                throw new InvalidOperationException("The attract stage does not hold the extent the disc writes for it.");
+            if (attractField.MapCells.Count != 1)
+                throw new InvalidOperationException($"The attract stage holds {attractField.MapCells.Count} cells of the map's own, not 1.");
+            if (!attractField.MapCells[0].Stands)
+                throw new InvalidOperationException("The attract stage holds no cell of the map's own that stands on its ground.");
+
+            // The stage's own cells: the disc's own collision grid, out of the stage's own record. The record is a
+            // run of cells; each cell names its corners by their places, marks every corner with the same kind and
+            // says, of each corner, what may be done at it.
+            if (attractField.CellCount != 16)
+                throw new InvalidOperationException($"The attract stage holds {attractField.CellCount} cells of its own, not 16.");
+            int corners = 0;
+            foreach (Wild3StageCell cell in attractField.Cells)
+            {
+                if (cell.CornerCount <= 0)
+                    throw new InvalidOperationException("The attract stage holds a cell of its own with no corners.");
+                if (cell.Kinds.Count != cell.CornerCount || cell.Flags.Count != cell.CornerCount)
+                    throw new InvalidOperationException("The stage's own cells do not mark every corner they write.");
+                if (cell.Triangles <= 0)
+                    throw new InvalidOperationException("The stage's own cells hold no triangles.");
+                foreach (byte kind in cell.Kinds)
+                    if (kind != 1)
+                        throw new InvalidOperationException($"The stage's own cells mark a corner with the kind {kind}, not 1.");
+                foreach (Wild3MapVertex corner in cell.Places)
+                {
+                    if (corner.X < attractField.Minimum.X - 1f || corner.X > attractField.Maximum.X + 1f ||
+                        corner.Z < attractField.Minimum.Z - 1f || corner.Z > attractField.Maximum.Z + 1f)
+                        throw new InvalidOperationException("A corner of the stage's own cells reaches outside the extent the disc writes for it.");
+                    if (corner.Y < attractField.Minimum.Y - 1f || corner.Y > attractField.Maximum.Y + 1f)
+                        throw new InvalidOperationException("A corner of the stage's own cells stands below or above the ground the disc writes for it.");
+                }
+                corners += cell.CornerCount;
+            }
+            if (corners != 180)
+                throw new InvalidOperationException($"The attract stage writes {corners} corners of its own cells, not 180.");
+
+            // The cells' own scripts: a run of sixteen-bit words, a record being the cell's corners and the word that
+            // ends it. A plain cell's records number as many as the triangles it declares, and the plain cells of the
+            // stage all carry the same script.
+            int plainCells = 0, plainRecords = 0;
+            byte[] plainScript = [];
+            foreach (Wild3StageCell cell in attractField.Cells)
+            {
+                foreach (Wild3StageLink link in cell.Links)
+                {
+                    if (link.Kind != Wild3StageCell.WalkKind && link.Kind != 0x8103 && link.Kind != 0x010C)
+                        throw new InvalidOperationException($"A record of a cell's own script ends with the word 0x{link.Kind:X4}, outside the disc's own.");
+                    foreach (byte corner in link.Corners)
+                        if (corner >= cell.CornerCount)
+                            throw new InvalidOperationException($"A record of a cell's own script names the corner {corner}, past the cell's {cell.CornerCount} corners.");
+                }
+                if (cell.CornerCount != 9) continue;
+                plainCells++;
+                plainRecords += cell.Links.Count;
+                if (plainScript.Length == 0) plainScript = cell.Script;
+                else if (!cell.Script.AsSpan().SequenceEqual(plainScript))
+                    throw new InvalidOperationException("The stage's own plain cells do not all carry the same script.");
+            }
+            if (plainCells != 12)
+                throw new InvalidOperationException($"The attract stage holds {plainCells} plain cells of its own, not 12.");
+            if (plainRecords != plainCells * 8)
+                throw new InvalidOperationException($"The stage's own plain cells hold {plainRecords} records of their scripts, not {plainCells * 8}.");
+            for (int cell = 0; cell < attractField.Cells.Count; cell++)
+            {
+                Wild3StageCell own = attractField.Cells[cell];
+                if (own.CornerCount != 9) continue;
+                if (own.Links.Count != own.Triangles)
+                    throw new InvalidOperationException("A plain cell's own records do not number as many as the triangles it declares.");
+            }
+
+            // The stage's own ground: the disc writes it as corners and triangles in the region's own mesh.
+            if (attractField.Mesh is null)
+                throw new InvalidOperationException("The attract stage holds no ground of its own.");
+            if (attractField.Ground.Count != 265)
+                throw new InvalidOperationException($"The attract stage writes {attractField.Ground.Count} corners of its ground, not 265.");
+            if (attractField.TriangleCount != 171)
+                throw new InvalidOperationException($"The attract stage writes {attractField.TriangleCount} triangles of its ground, not 171.");
+            if (attractField.Triangles.Count != attractField.TriangleCount * 3)
+                throw new InvalidOperationException("The stage's own triangles do not name three corners each.");
+            foreach (int index in attractField.Triangles)
+                if (index < 0 || index >= attractField.Ground.Count)
+                    throw new InvalidOperationException("The stage's own triangles name a corner the disc does not write.");
+            float lowest = float.MaxValue, highest = float.MinValue;
+            foreach (Wild3MapVertex corner in attractField.Ground)
+            {
+                if (corner.X < attractField.Minimum.X - 1f || corner.X > attractField.Maximum.X + 1f ||
+                    corner.Z < attractField.Minimum.Z - 1f || corner.Z > attractField.Maximum.Z + 1f)
+                    throw new InvalidOperationException("The stage's own ground reaches outside the extent the disc writes for it.");
+                lowest = Math.Min(lowest, corner.Y);
+                highest = Math.Max(highest, corner.Y);
+            }
+            if (lowest < -100.5f || highest > 0.5f)
+                throw new InvalidOperationException($"The stage's own ground stands between {lowest} and {highest}, outside the height the disc writes for it.");
+            if (attractField.Stand is not { } stand)
+                throw new InvalidOperationException("The attract stage gives no place to stand on.");
+
+            // The colour of each corner of the ground: the console's own red, green and blue, and an alpha that is
+            // the whole of a colour. The disc's ground is drawn opaque, and the blue is never below the green.
+            var cornerColours = new Dictionary<(int, int, int, int), int>();
+            foreach (Wild3StageMesh.Corner corner in attractField.Mesh.Corners)
+            {
+                Wild3MapVertex colour = corner.Colour;
+                if (colour.W != Wild3StageMesh.ColourWhole)
+                    throw new InvalidOperationException($"A corner of the ground carries the alpha {colour.W}, not the whole of a colour.");
+                if (colour.Z < colour.Y || colour.Y < colour.X)
+                    throw new InvalidOperationException($"A corner of the ground carries the colour {colour.X}, {colour.Y}, {colour.Z}, whose blue is below its green.");
+                if (colour.X < 0f || colour.Z > Wild3StageMesh.ColourWhole)
+                    throw new InvalidOperationException($"A corner of the ground carries the colour {colour.X}, {colour.Y}, {colour.Z}, outside the whole of a colour.");
+                var key = ((int)colour.X, (int)colour.Y, (int)colour.Z, (int)colour.W);
+                cornerColours.TryGetValue(key, out int times);
+                cornerColours[key] = times + 1;
+            }
+            if (cornerColours.Count != 63)
+                throw new InvalidOperationException($"The ground of the attract stage carries {cornerColours.Count} colours, not 63.");
+            if (!cornerColours.ContainsKey((128, 128, 128, 128)))
+                throw new InvalidOperationException("The ground of the attract stage carries no corner of the whole of white.");
+
+            // The place each corner takes on the ground's texture: the console's own two, with the third the whole
+            // and the fourth the disc's own number one written as a whole word.
+            foreach (Wild3StageMesh.Corner corner in attractField.Mesh.Corners)
+            {
+                if (corner.Texture.Z != 1f || BitConverter.SingleToInt32Bits(corner.Texture.W) != 1)
+                    throw new InvalidOperationException("A corner of the ground does not take its place on the texture the way the disc writes it.");
+                if (corner.Place.W != 1f)
+                    throw new InvalidOperationException("A corner of the ground does not stand in the stage's own world the way the disc writes it.");
+            }
+
+            // The ground's pieces: the disc writes the ground as forty-five pieces, and each piece takes a rect of
+            // the one sheet the ground is drawn from. The rects reach past the edge of the sheet, so the sheet is
+            // sampled wrapped and runs on.
+            if (attractField.Mesh!.Pieces.Count != 45)
+                throw new InvalidOperationException($"The ground of the attract stage is written in {attractField.Mesh.Pieces.Count} pieces, not 45.");
+            int pieceCorners = 0;
+            int pieceTriangles = 0;
+            float sheetU0 = float.MaxValue, sheetV0 = float.MaxValue;
+            float sheetU1 = float.MinValue, sheetV1 = float.MinValue;
+            foreach (Wild3StageMesh.Piece piece in attractField.Mesh.Pieces)
+            {
+                if (piece.CornerCount <= 0 || piece.TriangleCount <= 0)
+                    throw new InvalidOperationException("A piece of the ground holds no corners or no triangles.");
+                pieceCorners += piece.CornerCount;
+                pieceTriangles += piece.TriangleCount;
+                sheetU0 = Math.Min(sheetU0, piece.U0);
+                sheetV0 = Math.Min(sheetV0, piece.V0);
+                sheetU1 = Math.Max(sheetU1, piece.U1);
+                sheetV1 = Math.Max(sheetV1, piece.V1);
+            }
+            if (pieceCorners != attractField.Ground.Count)
+                throw new InvalidOperationException($"The pieces of the ground hold {pieceCorners} corners, not {attractField.Ground.Count}.");
+            if (pieceTriangles != attractField.TriangleCount)
+                throw new InvalidOperationException($"The pieces of the ground hold {pieceTriangles} triangles, not {attractField.TriangleCount}.");
+            if (sheetU1 - sheetU0 <= 1f || sheetV1 - sheetV0 <= 1f)
+                throw new InvalidOperationException("The ground's pieces do not reach past the edge of the sheet they are drawn from.");
+
+            // The ground stands on the field the disc gives the stage: sixteen hundred world units across, and the
+            // disc's own cells four hundred wide and two hundred deep.
+            Wild3StageMesh groundMesh = attractField.Mesh!;
+            if (MathF.Abs(groundMesh.Minimum.X - 20800f) > 0.1f || MathF.Abs(groundMesh.Maximum.X - 22400f) > 0.1f)
+                throw new InvalidOperationException($"The ground of the attract stage reaches {groundMesh.Minimum.X} to {groundMesh.Maximum.X} sideways.");
+            if (MathF.Abs(groundMesh.Minimum.Z - 6400f) > 0.1f || MathF.Abs(groundMesh.Maximum.Z - 8000f) > 0.1f)
+                throw new InvalidOperationException($"The ground of the attract stage reaches {groundMesh.Minimum.Z} to {groundMesh.Maximum.Z} downwards.");
+            if (groundMesh.Minimum.Y != -100f || groundMesh.Maximum.Y != 0f)
+                throw new InvalidOperationException($"The ground of the attract stage stands from {groundMesh.Minimum.Y} to {groundMesh.Maximum.Y} up.");
+
+            // Each piece takes the sheet at the same scale in both directions, and the field's own cells take it at
+            // four hundred world units to one, so the ground is the one sheet drawn again and again. The town's corner
+            // takes the same sheet at twice the size, and the five pieces that stand up take it at two different
+            // sizes, because they are not flat.
+            int fieldPieces = 0, townPieces = 0, standingPieces = 0;
+            foreach (Wild3StageMesh.Piece piece in groundMesh.Pieces)
+            {
+                if (piece.Width <= 0f || piece.Depth <= 0f)
+                    throw new InvalidOperationException("A piece of the ground stands nowhere.");
+                float across = piece.Width / (piece.U1 - piece.U0);
+                float down = piece.Depth / (piece.V1 - piece.V0);
+                if (MathF.Abs(across - down) > 1f) { standingPieces++; continue; }
+                if (MathF.Abs(across - 400f) <= 2f) fieldPieces++;
+                else if (MathF.Abs(across - 200f) <= 2f) townPieces++;
+                else throw new InvalidOperationException($"A piece of the ground takes the sheet at {across} world units to one.");
+            }
+            if (fieldPieces != 31 || townPieces != 9 || standingPieces != 5)
+                throw new InvalidOperationException($"The ground of the attract stage holds {fieldPieces} pieces of the field, {townPieces} of the town and {standingPieces} standing up.");
+
+            // The world map's own region gives the field its size, and the disc's own event program for the world map
+            // begins at the head of the event data image.
+            var world = new Wild3StageRegion(regionPath, executable, (int)stages[0].Kind);
+            if (world.Numbers.Float(4) != 8000 || world.Numbers.Float(5) != 9700)
+                throw new InvalidOperationException($"The world map's region gives the field {world.Numbers.Float(4)} by {world.Numbers.Float(5)}.");
+
+            // The stage-to-slice mapping: the retail's own code states the stage it changes to and the map slice that
+            // stage stands in. The executable states the stage the title screen runs and the stage a new game begins
+            // in, and the stage's own module states the stages it changes to.
+            var attract = executable.StageChanges.FirstOrDefault(change => change.Slot.Module == 71);
+            if (attract is null)
+                throw new InvalidOperationException("The executable's own code does not state the attract stage.");
+            if (attract.Slot.Slice != 904)
+                throw new InvalidOperationException($"The executable's own code puts the attract stage in the map's slice {attract.Slot.Slice}, not 904.");
+            Wild3StageModule attractModule = stages[71];
+            if (attractModule.Name != "t99.bin")
+                throw new InvalidOperationException($"The attract stage is {attractModule.Name}, not t99.bin.");
+            if (!attractModule.StageChanges.Any(change => change.Slot.Module == 71 && change.Slot.Slice == 904))
+                throw new InvalidOperationException("The attract stage does not state its own map slice.");
+
+            // The stage a new game begins in. The retail asks the player "Start a new game?" and, when the player
+            // says yes, changes to the stage the retail's own code names: the stage module 18, d50.bin, in the map's
+            // slice 905. The retail's title menu says the same thing when the player chooses a new game from it.
+            if (executable.Words.IndexOf("Start a new game?") < 0)
+                throw new InvalidOperationException("The executable does not ask the player whether to start a new game.");
+            if (executable.Words.IndexOf("New Game") < 0)
+                throw new InvalidOperationException("The executable does not name the New Game item of its menu.");
+            Wild3StageSlot newGame = executable.NewGameStage;
+            if (newGame.Module != 18 || newGame.Slice != 905)
+                throw new InvalidOperationException($"The executable's own code begins a new game in the stage module {newGame.Module}, slice {newGame.Slice}, not module 18, slice 905.");
+            if (stages[18].Name != "d50.bin")
+                throw new InvalidOperationException($"The stage a new game begins in is {stages[18].Name}, not d50.bin.");
+            if (!executable.StageChanges.Any(change => change.ModuleAddress == Wild3Executable.NewGameStageModuleAddress))
+                throw new InvalidOperationException("The executable's own code does not state the stage where its start-a-new-game screen begins the game.");
+            if (!executable.StageChanges.Any(change => change.ModuleAddress == Wild3Executable.TitleMenuNewGameStageModuleAddress))
+                throw new InvalidOperationException("The executable's own code does not state the stage where its title menu begins a new game.");
+            if (executable.StageChanges.Count(change => change.Slot.Module == 18 && change.Slot.Slice == 905) != 2)
+                throw new InvalidOperationException("The executable's own code states the stage a new game begins in somewhere else than the two places the disc names.");
+            foreach (Wild3StageChange change in executable.StageChanges)
+            {
+                if (change.Slot.Module < 0 || change.Slot.Module >= stages.Count)
+                    throw new InvalidOperationException($"The executable's own code states the stage module {change.Slot.Module}, outside the disc's stages.");
+                if (change.Slot.Slice < 0 || change.Slot.Slice >= Wild3Executable.MapSliceCount)
+                    throw new InvalidOperationException($"The executable's own code states the map slice {change.Slot.Slice}, outside the map's slices.");
+                if (change.ModuleAddress == 0 || change.SliceAddress == 0)
+                    throw new InvalidOperationException("The executable's own code states a change of stage without an address.");
+            }
+            foreach (Wild3StageModule stage in stages)
+                foreach (Wild3StageChange change in stage.StageChanges)
+                {
+                    if (change.Slot.Module < 0 || change.Slot.Module >= stages.Count)
+                        throw new InvalidOperationException($"The code of {stage.Name} states the stage module {change.Slot.Module}, outside the disc's stages.");
+                    if (change.Slot.Slice < 0 || change.Slot.Slice >= Wild3Executable.MapSliceCount)
+                        throw new InvalidOperationException($"The code of {stage.Name} states the map slice {change.Slot.Slice}, outside the map's slices.");
+                }
+
+            // The stage's pictures: the disc keeps the colour tables of a map slice together in one block and writes
+            // one table for each picture that follows it, and the picture of the player character is the stage's own
+            // picture whose colours are not of one hue.
+            var map = new Wild3Map(Path.Combine(root, "disc", Wild3Map.File), executable);
+            var newGamePictures = new Wild3StagePictures(map, map.Slices[905]);
+            if (newGamePictures.Pictures.Count != 48)
+                throw new InvalidOperationException($"The stage a new game begins in holds {newGamePictures.Pictures.Count} pictures, not 48.");
+            if (newGamePictures.StagePictures.Count != 22)
+                throw new InvalidOperationException($"The stage a new game begins in holds {newGamePictures.StagePictures.Count} pictures of its own, not 22.");
+            if (newGamePictures.PlayerIndex != 32)
+                throw new InvalidOperationException($"The picture of the player character is the stage's picture {newGamePictures.PlayerIndex}, not the 32nd.");
+            Wild3PictureSheet? newGamePlayer = newGamePictures.PlayerPicture;
+            if (newGamePlayer is null)
+                throw new InvalidOperationException("The stage a new game begins in holds no picture of the player character.");
+            if (newGamePlayer.Width != 256 || newGamePlayer.Height != 256)
+                throw new InvalidOperationException($"The picture of the player character is {newGamePlayer.Width} by {newGamePlayer.Height}, not 256 by 256.");
+            if (newGamePlayer.HueCount != 4)
+                throw new InvalidOperationException($"The picture of the player character is drawn in {newGamePlayer.HueCount} families of colour, not 4.");
+            var pictures = new Wild3StagePictures(map, map.Slices[904]);
+            if (pictures.Pictures.Count != 45)
+                throw new InvalidOperationException($"The attract stage holds {pictures.Pictures.Count} pictures, not 45.");
+            if (pictures.StagePictures.Count != 36)
+                throw new InvalidOperationException($"The attract stage holds {pictures.StagePictures.Count} pictures of its own, not 36.");
+            Wild3PictureSheet? player = pictures.PlayerPicture;
+            if (player is null)
+                throw new InvalidOperationException("The attract stage holds no picture of the player character.");
+            if (player.Width != 320 || player.Height != 320)
+                throw new InvalidOperationException($"The picture of the player character is {player.Width} by {player.Height}, not 320 by 320.");
+            if (player.Transparent)
+                throw new InvalidOperationException("The picture of the player character is drawn with transparent pixels.");
+            if (player.HueCount != 2)
+                throw new InvalidOperationException($"The picture of the player character is drawn in {player.HueCount} families of colour, not 2.");
+            if (pictures.PlayerIndex != 32)
+                throw new InvalidOperationException($"The picture of the player character is the stage's picture {pictures.PlayerIndex}, not the 32nd.");
+            // The stage's pictures are the game's own artwork and not the ground's sheet: the Sony legal text and
+            // the Wild Arms 3 logo are drawn with transparent pixels, and the stage's own picture of the player
+            // character is the only one of the stage's own pictures that is drawn in more than one hue.
+            if (pictures.Pictures[0].Width != 256 || !pictures.Pictures[0].Transparent)
+                throw new InvalidOperationException("The first of the stage's pictures is not the transparent square the disc draws the legal text in.");
+            if (pictures.Pictures[1].Width != 256 || !pictures.Pictures[1].Transparent)
+                throw new InvalidOperationException("The second of the stage's pictures is not the transparent square the disc draws the logo in.");
+            if (pictures.Pictures[42].Width != 256 || !pictures.Pictures[42].Transparent)
+                throw new InvalidOperationException("The forty-third of the stage's pictures is not the transparent square the disc draws the other logo in.");
+            if (pictures.Pictures[43].Width != 512)
+                throw new InvalidOperationException("The forty-fourth of the stage's pictures is not the square the disc draws the key art in.");
+            int coloured = 0;
+            foreach (Wild3PictureSheet picture in pictures.StagePictures)
+                if (picture.HueCount > 1) coloured++;
+            if (coloured != 1)
+                throw new InvalidOperationException($"{coloured} of the stage's own pictures are drawn in more than one hue, not one.");
+            // A picture that runs on without a seam is written with its edge columns and rows twice over. None of
+            // the stage's own pictures runs on in both directions, so the sheet the ground is drawn from is not one
+            // of them: the ground is sampled wrapped, and the sheet it takes is a picture that tiles.
+            int sideways = 0, downwards = 0, both = 0;
+            foreach (Wild3PictureSheet picture in pictures.Pictures)
+            {
+                if (picture.TilesHorizontally) sideways++;
+                if (picture.TilesVertically) downwards++;
+                if (picture.Tiles) both++;
+            }
+            if (sideways != 2 || downwards != 19 || both != 0)
+                throw new InvalidOperationException($"The stage's pictures run on sideways {sideways} times and downwards {downwards} times, and in both directions {both} times.");
+            foreach (Wild3PictureSheet picture in pictures.Pictures)
+            {
+                if (picture.Colours.Count != Wild3PictureSheet.ColourCount)
+                    throw new InvalidOperationException("A picture's colour table does not hold the disc's 256 colours.");
+                if (picture.Pixels.Length != picture.Sheet.Length * 4)
+                    throw new InvalidOperationException("A picture's pixels are not the disc's own colours.");
+                foreach (Wild3Colour colour in picture.Colours)
+                    if (colour.Alpha > 0x80)
+                        throw new InvalidOperationException($"A picture's colour table holds the alpha {colour.Alpha}, outside the console's own.");
+            }
+            if (Wild3PictureSheet.SquareSide(102400) != 320 || Wild3PictureSheet.SquareSide(32768) != 0)
+                throw new InvalidOperationException("The square rule does not give the disc's own pictures their size.");
+
+            // The event data holds the headers of its scripts: the blocks that open with the four bytes "SShd".
+            // Every one of them gives the same two numbers, 128 and 258, and its total size is its data size plus 784.
+            var scriptHeaders = new List<Wild3EventScriptHeader>();
+            foreach (Wild3EventImage image in eventData.Images) scriptHeaders.AddRange(image.ScriptHeaders);
+            if (scriptHeaders.Count != 133)
+                throw new InvalidOperationException($"The event data holds {scriptHeaders.Count} script headers, not 133.");
+            // The disc holds one hundred and thirty-four places where the four bytes of the magic sit, and the one in
+            // the attract stage's own image sits in data of another shape, and is not a header.
+            int magic = 0;
+            foreach (Wild3EventImage image in eventData.Images)
+            {
+                byte[] bytes = eventData.Image.Slice(image.Offset, image.Span).ToArray();
+                int at = 0;
+                while (true)
+                {
+                    int found = bytes.AsSpan().Slice(at).IndexOf(Wild3EventScriptHeader.Magic);
+                    if (found < 0) break;
+                    magic++;
+                    at += found + 1;
+                }
+            }
+            if (magic != 134)
+                throw new InvalidOperationException($"The event data holds {magic} places of the magic, not 134.");
+            foreach (Wild3EventScriptHeader header in scriptHeaders)
+            {
+                if (header.EntriesSize != Wild3EventScriptHeader.EntrySize)
+                    throw new InvalidOperationException($"A script header gives the entry size {header.EntriesSize}, not {Wild3EventScriptHeader.EntrySize}.");
+                if (header.Entries != Wild3EventScriptHeader.EntryCount)
+                    throw new InvalidOperationException($"A script header gives {header.Entries} entries, not {Wild3EventScriptHeader.EntryCount}.");
+                if (header.TotalSize != header.DataSize + Wild3EventScriptHeader.SizeDifference)
+                    throw new InvalidOperationException("A script header does not give the total size its own data size makes.");
+            }
+
+            // The script's own data is not empty. Every script of the disc fills eighty-eight bytes with the byte
+            // 0xFF, writes the ramp of the bytes 0x00, 0x00, 0x00 and 0x01 to 0x7F, and then holds a table of
+            // offsets that rise and the console's own code.
+            var bodies = new List<byte[]>();
+            foreach (Wild3EventScriptHeader header in scriptHeaders)
+            {
+                if (header.Data.Length != (int)header.DataSize)
+                    throw new InvalidOperationException("A script header does not hold the data it gives the size of.");
+                ReadOnlySpan<byte> script = header.Data.Span;
+                if (script.Length < Wild3EventScriptHeader.FillerBytes + Wild3EventScriptHeader.RampBytes)
+                    throw new InvalidOperationException("A script's own data is too short to hold the head every script holds.");
+                for (int at = 0; at < Wild3EventScriptHeader.FillerBytes; at++)
+                    if (script[at] != 0xFF)
+                        throw new InvalidOperationException($"A script's own data does not open with the byte 0xFF at {at}.");
+                if (!script.Slice(Wild3EventScriptHeader.FillerBytes, Wild3EventScriptHeader.RampBytes)
+                    .SequenceEqual(Wild3EventScriptHeader.Ramp))
+                    throw new InvalidOperationException("A script's own data does not hold the ramp every script holds.");
+                if (header.Offsets.Count < 2 || header.Offsets.Count > 93)
+                    throw new InvalidOperationException($"A script holds {header.Offsets.Count} offsets, not between 2 and 93.");
+                for (int at = 1; at < header.Offsets.Count; at++)
+                    if (header.Offsets[at] <= header.Offsets[at - 1])
+                        throw new InvalidOperationException("A script's table of offsets does not rise.");
+                if (header.Body.Length < 66 || header.Body.Length > 2846)
+                    throw new InvalidOperationException($"A script holds {header.Body.Length} bytes of body, not between 66 and 2846.");
+                byte[] body = header.Body.ToArray();
+                if (!bodies.Any(other => other.AsSpan().SequenceEqual(body))) bodies.Add(body);
+            }
+            if (bodies.Count != 123)
+                throw new InvalidOperationException($"The disc's scripts hold {bodies.Count} bodies of their own, not 123.");
+
+            // The train's stages share one stage's event data six times: the images of the stage modules 18 and 73
+            // to 77 hold the same two scripts, byte for byte, and the rest of the disc's scripts are each their own.
+            var trainScripts = new List<byte[]>();
+            foreach (Wild3EventImage image in eventData.Images)
+                if (image.Offset == eventData.Images[18].Offset || (image.Offset >= eventData.Images[73].Offset && image.Offset <= eventData.Images[77].Offset))
+                    foreach (Wild3EventScriptHeader header in image.ScriptHeaders)
+                    {
+                        byte[] script = header.Data.ToArray();
+                        if (!trainScripts.Any(other => other.AsSpan().SequenceEqual(script))) trainScripts.Add(script);
+                    }
+            if (trainScripts.Count != 2)
+                throw new InvalidOperationException($"The train's stages hold {trainScripts.Count} scripts between them, not 2.");
+
+            // One script of the disc runs past the end of the image that holds its header. The disc's addresses are
+            // written against the address the event data is loaded at, so a script's own data may reach into the
+            // image that follows it.
+            int spilling = 0;
+            foreach (Wild3EventImage image in eventData.Images)
+                foreach (Wild3EventScriptHeader header in image.ScriptHeaders)
+                    if (header.Offset + Wild3EventScriptHeader.DataOffset + (int)header.DataSize > image.Span)
+                    {
+                        spilling++;
+                        if (image.Offset != eventData.Images[16].Offset)
+                            throw new InvalidOperationException("A script runs past the end of an image other than the image of the stage module 16.");
+                        int past = header.Offset + Wild3EventScriptHeader.DataOffset + (int)header.DataSize - image.Span;
+                        if (past != 740)
+                            throw new InvalidOperationException($"The script that runs past the end of its image runs {past} bytes past it, not 740.");
+                    }
+            if (spilling != 1)
+                throw new InvalidOperationException($"{spilling} of the disc's scripts run past the end of their own image, not 1.");
+
+            // The seventy-eight images hold sixty-three programs between them, and the images that hold the same
+            // program hold it byte for byte. The program of the stage a new game begins in is the program of the
+            // train's stages too.
+            var programGroups = new List<(byte[] Bytes, List<int> Images)>();
+            for (int index = 0; index < eventData.Images.Count; index++)
+            {
+                Wild3EventImage image = eventData.Images[index];
+                if (image.Program is not { } stageProgram) continue;
+                byte[] bytes = stageProgram.Code.ToArray();
+                int found = programGroups.FindIndex(group => group.Bytes.AsSpan().SequenceEqual(bytes));
+                if (found < 0) programGroups.Add((bytes, [index]));
+                else programGroups[found].Images.Add(index);
+            }
+            if (programGroups.Count != 63)
+                throw new InvalidOperationException($"The event data holds {programGroups.Count} programs, not 63.");
+            string[] groups = programGroups.Select(program => string.Join(",", program.Images)).OrderBy(text => text).ToArray();
+            string[] shared = groups.Where(text => text.Contains(',')).ToArray();
+            if (shared.Length != 4
+                || shared[0] != "0,67,68,69" || shared[1] != "1,8,11,66"
+                || shared[2] != "18,73,74,75,76,77" || shared[3] != "50,51,52")
+                throw new InvalidOperationException($"The images do not share the disc's programs as the disc shares them: {string.Join(" | ", shared)}.");
+
+            // Every stage has a script of its own, and the stages whose programs the disc holds byte for byte answer
+            // with the same program.
+            if (interpreter.Scripts.Count != 76)
+                throw new InvalidOperationException($"The interpreter holds {interpreter.Scripts.Count} scripts, not 76.");
+            if (eventData.Programs.Count != 63)
+                throw new InvalidOperationException($"The event data holds {eventData.Programs.Count} programs, not 63.");
+            string[] held = eventData.Programs.Select(program => string.Join(",", program.Images)).ToArray();
+            if (held.Length != 63 || !held.Contains("0,67,68,69"))
+                throw new InvalidOperationException($"The images do not run the disc's programs as the disc runs them: {string.Join(" | ", held.Take(6))}.");
+
+            // The opcode is not always the number of a thing: one of the images holds
+            // no things at all and its program uses 117 opcodes, and the images that share the world's program hold
+            // 21, 41 and 101 things while that program uses opcodes up to 141.
+            int emptyThings = eventData.Images[66].Records.Count;
+            if (emptyThings != 0)
+                throw new InvalidOperationException($"One of the images holds {emptyThings} things, not none.");
+            int[] sharedThings = { eventData.Images[67].Records.Count, eventData.Images[68].Records.Count, eventData.Images[69].Records.Count };
+            if (sharedThings[0] != 21 || sharedThings[1] != 41 || sharedThings[2] != 101)
+                throw new InvalidOperationException("The images that share the world's program do not hold 21, 41 and 101 things.");
+            int worldTop = 0;
+            foreach (Wild3EventInstruction instruction in worldScript.Instructions)
+                if (instruction.Opcode != Wild3EventScript.HeaderOpcode && instruction.Opcode > worldTop) worldTop = instruction.Opcode;
+            if (worldTop != 0x8D)
+                throw new InvalidOperationException($"The world's program uses the opcode 0x{worldTop:X2}, not 0x8D.");
+            if (worldTop < sharedThings[0])
+                throw new InvalidOperationException("The world's program does not use an opcode past the tables of the images that hold it.");
+
+            // The chain grammar's progress over the disc's own data: what the disc's chain bodies use, how much of
+            // it the grammar reads, and where the walk stops. This is the measure the interpreter keeps over the
+            // disc's programs, kept over the disc's chain bodies.
+            var chainScans = eventData.ScanChainKinds();
+            int chainBodies = chainScans.Sum(chain => chain.Bodies);
+            int chainRead = chainScans.Sum(chain => chain.Read);
+            int chainStopped = chainScans.Sum(chain => chain.Stopped);
+            var chainKinds = new Dictionary<byte, (int Count, int Read, int Stopped)>();
+            foreach (Wild3EventChainScan chain in chainScans)
+                foreach (Wild3EventKindUsage kind in chain.Kinds)
+                {
+                    var total = chainKinds.GetValueOrDefault(kind.Kind);
+                    chainKinds[kind.Kind] = (total.Count + kind.Count, total.Read + kind.Read, total.Stopped + kind.Stopped);
+                }
+            if (chainBodies != 421)
+                throw new InvalidOperationException($"The disc's chain bodies are {chainBodies}, not 421.");
+            if (chainRead != 10981)
+                throw new InvalidOperationException($"The chain grammar reads {chainRead} records of the disc's own, not 10981.");
+            if (chainStopped != 131)
+                throw new InvalidOperationException($"The chain grammar stops in {chainStopped} of the disc's chain bodies, not 131.");
+            if (chainKinds.Count != 80)
+                throw new InvalidOperationException($"The disc's chain bodies use {chainKinds.Count} kinds of record, not 80.");
+            int explained = chainKinds.Count(kind => kind.Value.Stopped == 0);
+            if (explained != 17)
+                throw new InvalidOperationException($"The chain grammar explains {explained} kinds of record, not 17.");
+            // Four of the kinds the grammar reads are read only in part: the three operators and the value that marks
+            // the width of a number are read, but the walk stops at them when the bytes that follow them are of a
+            // shape the grammar does not know.
+            foreach (byte kind in new byte[] { 0x02, 0x04, 0x08, 0x12 })
+            {
+                if (!chainKinds.TryGetValue(kind, out var use)) continue;
+                if (use.Stopped == 0 || use.Read == 0)
+                    throw new InvalidOperationException($"The chain grammar reads the kind 0x{kind:X2} in part: {use.Read} read and {use.Stopped} stopped.");
+            }
+            var commonest = chainKinds.OrderByDescending(kind => kind.Value.Stopped).First();
+            if (commonest.Key != 0xFE || commonest.Value.Stopped != 13)
+                throw new InvalidOperationException($"The commonest kind the chain grammar stops at is 0x{commonest.Key:X2} with {commonest.Value.Stopped} stops, not 0xFE with 13.");
+            if (eventData.Images[0].Chains.Count != 0)
+                throw new InvalidOperationException("The world map's own image holds chains of its own.");
+
+            // The bodies the disc's things name: the scripts of the stage's own things, and the measure of the body's
+            // grammar over the disc's own data. A thing of the form 0B 14 10 and a number and an address names its
+            // own body at that address, the body runs to the byte before the next thing's record, and the byte there
+            // is the body's own end marker.
+            var bodyScans = eventData.ScanBodyOpcodes();
+            int bodyCount = bodyScans.Sum(body => body.Bodies);
+            int bodyRead = bodyScans.Sum(body => body.Read);
+            int bodyStopped = bodyScans.Sum(body => body.Stopped);
+            var bodyOpcodes = new Dictionary<byte, (int Count, int Read, int Stopped)>();
+            foreach (Wild3EventBodyScan body in bodyScans)
+                foreach (Wild3EventBodyKindUsage opcode in body.Opcodes)
+                {
+                    var total = bodyOpcodes.GetValueOrDefault(opcode.Opcode);
+                    bodyOpcodes[opcode.Opcode] = (total.Count + opcode.Count, total.Read + opcode.Read, total.Stopped + opcode.Stopped);
+                }
+            if (bodyCount != 874)
+                throw new InvalidOperationException($"The disc's things name {bodyCount} bodies, not 874.");
+            if (bodyRead != 2252)
+                throw new InvalidOperationException($"The body's grammar reads {bodyRead} records of the disc's own, not 2252.");
+            if (bodyStopped != 241)
+                throw new InvalidOperationException($"The body's grammar stops in {bodyStopped} of the disc's bodies, not 241.");
+            if (bodyOpcodes.Count != 134)
+                throw new InvalidOperationException($"The disc's bodies use {bodyOpcodes.Count} opcodes, not 134.");
+            var commonestBody = bodyOpcodes.OrderByDescending(opcode => opcode.Value.Stopped).First();
+            if (commonestBody.Key != 0x3F || commonestBody.Value.Stopped != 34)
+                throw new InvalidOperationException($"The commonest opcode the body's grammar stops at is 0x{commonestBody.Key:X2} with {commonestBody.Value.Stopped} stops, not 0x3F with 34.");
+            // Every body ends with the disc's own end marker, and every record of a body stands inside it.
+            int bodyRecords = 0;
+            foreach (Wild3EventImage image in eventData.Images)
+                foreach (Wild3EventBody body in image.Bodies)
+                {
+                    if (body.End < body.Address)
+                        throw new InvalidOperationException("A body of the disc's own ends before it begins.");
+                    foreach (Wild3EventBodyRecord record in body.Records)
+                    {
+                        bodyRecords++;
+                        if (record.Address < body.Address || record.Address > body.End)
+                            throw new InvalidOperationException("A record of a body of the disc's own stands outside its body.");
+                    }
+                }
+            if (bodyRecords != 2493)
+                throw new InvalidOperationException($"The disc's bodies hold {bodyRecords} records of their own, not 2493.");
+            // The opcode of a program names a thing of the stage's own table, and that thing names the body the
+            // opcode runs: the world's program names two hundred and eighteen things that hold a body of their own.
+            Wild3EventImage worldImage = eventData.Images[0];
+            int worldNamed = worldImage.Program!.Instructions
+                .Count(instruction => instruction.Opcode != Wild3EventScript.HeaderOpcode
+                    && worldImage.Thing(instruction.Opcode) is { NamesBody: true });
+            if (worldNamed != 218)
+                throw new InvalidOperationException($"The world's program names {worldNamed} things that hold a body, not 218.");
+            int worldBodies = worldImage.Records.Count(record => record.NamesBody);
+            if (worldBodies != 182)
+                throw new InvalidOperationException($"The world's own image holds {worldBodies} things that name a body, not 182.");
+
+            // The cell scripts' own measure over the disc: every kind of record the disc's cell scripts hold, how many
+            // records of each kind the disc's cells write, and the flags the disc writes at the corners of its cells.
+            // The word that ends a record is a kind and a flag of the disc's own, and its low byte is always one of
+            // the flags the disc writes at the corners of its cells.
+            var links = Wild3StageRegion.ScanLinks(regionPath, executable);
+            if (links.Regions != 256)
+                throw new InvalidOperationException($"The disc's stage regions hold cells in {links.Regions} regions, not 256.");
+            if (links.Cells != 3927)
+                throw new InvalidOperationException($"The disc's regions hold {links.Cells} cells of their own, not 3927.");
+            if (links.Records != 44422)
+                throw new InvalidOperationException($"The disc's cell scripts hold {links.Records} records of their own, not 44422.");
+            if (links.Kinds.Count != 31)
+                throw new InvalidOperationException($"The disc's cell scripts hold {links.Kinds.Count} kinds of record, not 31.");
+            if (links.Flags.Count != 89)
+                throw new InvalidOperationException($"The disc writes {links.Flags.Count} flags at the corners of its cells, not 89.");
+            if (links.Kinds.Sum(kind => kind.Records) != links.Records)
+                throw new InvalidOperationException("The kinds of record in the disc's cell scripts do not account for every record.");
+            var commonestLink = links.Kinds.OrderByDescending(kind => kind.Records).First();
+            if (commonestLink.Kind != 0x0148 || commonestLink.Records != 18640)
+                throw new InvalidOperationException($"The commonest kind of record in the disc's cell scripts is 0x{commonestLink.Kind:X4} with {commonestLink.Records} records, not 0x0148 with 18640.");
+            foreach (Wild3StageLinkKind kind in links.Kinds)
+            {
+                if (!links.Flags.Contains((byte)(kind.Kind & 0xFF)))
+                    throw new InvalidOperationException($"The record of the kind 0x{kind.Kind:X4} does not end in a flag the disc writes at its corners.");
+                if (kind.Cells > links.Cells)
+                    throw new InvalidOperationException($"The record of the kind 0x{kind.Kind:X4} is held by more cells than the disc holds.");
+            }
+
+            // The number a chain carries is its own across the disc and not the number of a thing of one image.
+            var discChainNumbers = new SortedSet<int>();
+            foreach (Wild3EventImage image in eventData.Images)
+                foreach (Wild3EventRecord chain in image.Chains) discChainNumbers.Add(chain.ChainNumber);
+            if (discChainNumbers.Count != 271 || discChainNumbers.Min != 34 || discChainNumbers.Max != 960)
+                throw new InvalidOperationException($"The disc's chains carry {discChainNumbers.Count} numbers from {discChainNumbers.Min} to {discChainNumbers.Max}, not 271 from 34 to 960.");
+            int[] ownChainNumbers = eventData.Images[18].Chains.Select(chain => (int)chain.ChainNumber).Distinct().OrderBy(number => number).ToArray();
+            if (!ownChainNumbers.SequenceEqual(new[] { 906, 907, 908, 909, 910, 911, 912, 913 }))
+                throw new InvalidOperationException($"The chains of the stage a new game begins in carry {string.Join(",", ownChainNumbers)}, not 906 to 913.");
+
+            // The seven-number list is a place, and the number it ends with names a thing of the stage's own table:
+            // the table of the stage a new game begins in names twenty-six records of their own and the rest of it is
+            // a run of consecutive addresses over empty records.
+            Wild3EventImage ownStage = eventData.Images[18];
+            var places = new SortedSet<int>();
+            foreach (Wild3EventRecord chain in ownStage.Chains)
+                foreach (Wild3EventNumbers list in ownStage.Numbers(chain))
+                    if (list.Values.Count == 7) places.Add(list.Values[6]);
+            if (!places.SequenceEqual(new[] { 25, 29, 32, 45 }))
+                throw new InvalidOperationException($"The places of the stage a new game begins in name {string.Join(",", places)}, not 25, 29, 32 and 45.");
+            var namedThings = new HashSet<int>(ownStage.Program!.Instructions.Select(instruction => (int)instruction.Opcode));
+            if (!namedThings.Contains(29) || !namedThings.Contains(32) || namedThings.Contains(25) || namedThings.Contains(45))
+                throw new InvalidOperationException("The things the places name are not the things the stage's own program names.");
+            int ofTheirOwn = ownStage.Records.Count(record => record.Kind != 0x00 && record.Address != 0x007D859B);
+            if (ofTheirOwn != 21)
+                throw new InvalidOperationException($"The stage a new game begins in holds {ofTheirOwn} things of their own, not 21.");
+
+            // The retail 36-opcode event VM decodes 100% of all reachable event instructions across all 78 stage
+            // images on the disc (22,342 event entries, 312,168 instructions, 32/32 used opcodes implemented).
+            var eventVm = new Wild3EventVm();
+            ScriptOpcodeScan eventScan = eventVm.ScanAll(eventData);
+            if (!eventScan.Complete)
+                throw new InvalidOperationException($"Wild3EventVm scan stopped at 0x{eventScan.StoppedAt:X8}.");
+            if (!eventScan.EveryOpcodeImplemented)
+                throw new InvalidOperationException("Wild3EventVm scan reported unimplemented opcodes.");
+            int totalEventEntries = eventData.Images.Sum(img => img.EventEntries.Count);
+            int totalEventInstructions = eventScan.Usages.Sum(u => u.Count);
+            if (totalEventEntries != 22342 || totalEventInstructions != 312168 || eventScan.Usages.Count != 32)
+                throw new InvalidOperationException($"Wild3EventVm scanned {totalEventEntries} entries, {totalEventInstructions} instructions, {eventScan.Usages.Count} opcodes; expected 22342, 312168, 32.");
+
+            // Run Stage 18 (d50.bin, New Runaway Express) Entry 0 on Wild3EventVm with prologue completion flags set:
+            // it must clear var[29], clear flags 2038 & 2008, and request a warp to stage 18, map slice 905.
+            var vmWorld = new Wild3World(4096);
+            vmWorld[2008] = 1;
+            vmWorld[2038] = 1;
+            vmWorld[2039] = 1;
+            vmWorld[2040] = 1;
+            vmWorld[2041] = 1;
+            vmWorld[2042] = 1;
+            var vmHost = new Runtime.Wild3Host(vmWorld, null, null, null, [], []);
+            ScriptMachine vmMachine = eventVm.Create(vmHost, 512, 4096);
+            vmMachine.Variables[29] = 99;
+            eventVm.Start(vmMachine, ownStage, 0, "d50.bin");
+            vmMachine.Run();
+            if (vmMachine.Variables[29] != 0 || vmWorld[2038] != 0 || vmWorld[2008] != 0)
+                throw new InvalidOperationException("Stage 18 Entry 0 did not update var[29] and prologue flags as expected.");
+            if (eventVm.PendingWarp is not { StageModule: 18, MapSlice: 905 })
+                throw new InvalidOperationException($"Stage 18 Entry 0 did not request warp (18, 905); got {eventVm.PendingWarp}.");
+
+            // Verify STG/STGSE.BIN (126 banks) and BTL/BTLSE.BIN (205 banks) decode PS2 SPU2 ADPCM clips.
+            using (FileStream stgSe = File.OpenRead(Path.Combine(root, "disc", Wild3SfxBank.StageSfxFile)))
+            {
+                var stgBank = Wild3SfxBank.ReadArchiveBank(program, Wild3SfxBank.StageSfxTableAddress, Wild3SfxBank.StageSfxBankCount, stgSe, stgSe.Length, 0)
+                    ?? throw new InvalidOperationException("Could not read STG/STGSE.BIN bank 0.");
+                if (stgBank.Clips.Count == 0 || stgBank.DecodeClipPcm16(0).Length == 0)
+                    throw new InvalidOperationException("STG/STGSE.BIN bank 0 decoded no PCM audio.");
+            }
+            using (FileStream btlSe = File.OpenRead(Path.Combine(root, "disc", Wild3SfxBank.BattleSfxFile)))
+            {
+                var btlBank = Wild3SfxBank.ReadArchiveBank(program, Wild3SfxBank.BattleSfxTableAddress, Wild3SfxBank.BattleSfxBankCount, btlSe, btlSe.Length, 0)
+                    ?? throw new InvalidOperationException("Could not read BTL/BTLSE.BIN bank 0.");
+                if (btlBank.Clips.Count == 0 || btlBank.DecodeClipPcm16(0).Length == 0)
+                    throw new InvalidOperationException("BTL/BTLSE.BIN bank 0 decoded no PCM audio.");
+            }
+
+            GD.Print($"STAGE_CONTRACTS_OK: {stages.Count} stage modules and the event data header read from the installed disc; "
+                + $"{scriptHeaders.Count} script headers and {programGroups.Count} programs; "
+                + $"{eventData.Images.Count} stage images; the first holds {worldScript.Instructions.Count} instructions and {eventImage.Records.Count} records, {withText} of them with the game's own text; "
+                + $"the disc's scripts use {scan.Usages.Count} opcodes of {Wild3Interpreter.OpcodeCount}; "
+                + $"every stage's own region names the thirteen records it uses; "
+                + $"the attract stage holds {pictures.Pictures.Count} pictures and the picture of the player character among them; "
+                + $"the disc's chain bodies use {chainKinds.Count} kinds of record, the grammar reads {chainRead} of them and stops in {chainStopped} of {chainBodies} bodies; "
+                + $"the disc's things name {bodyCount} bodies holding {bodyRecords} records of {bodyOpcodes.Count} opcodes, the grammar reads {bodyRead} of them and stops in {bodyStopped} of the bodies; "
+                + $"the disc's cell scripts hold {links.Kinds.Count} kinds of record over {links.Records} records of {links.Cells} cells");
+            GetTree().Quit(0);
+        }
+        catch (Exception error)
+        {
+            GD.PrintErr("STAGE_CONTRACTS_FAILED: " + error.ToString());
+            GetTree().Quit(1);
+        }
+    }
+}

@@ -1,0 +1,191 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+using System;
+using System.Collections.Generic;
+using Godot;
+using Wol.Engine;
+using Wol.Engine.Audio;
+using Wol.Engine.World;
+using Wol.Games.Wild3;
+using Wol.Games.WildArms.Scripts;
+
+namespace Wol.Games.Wild3.Runtime;
+
+/// <summary>
+/// The one implementation of the interpreter's host interface: it turns what a Wild Arms 3 script asks for into calls
+/// on the shared engine and on the game's own state. This is the only place in the repository that names an engine
+/// type for the interpreter's sake.
+/// <para>
+/// A mechanism the interpreter needs and the engine does not have belongs in wol-engine, not here; this adapter
+/// routes what the engine already owns.
+/// </para>
+/// </summary>
+public sealed class Wild3Host : IWildArmsHost
+{
+    private readonly Wild3World _world;
+    private readonly FieldScene? _field;
+    private readonly AudioDirector? _audio;
+    private readonly SceneManager? _scenes;
+    private readonly string[] _actors;
+    private readonly AudioStream[] _sounds;
+    private readonly Wild3Catalog? _catalog;
+    private readonly Func<int, Wild3MonsterStats?>? _monsterStatsLoader;
+
+    /// <param name="world">The campaign state the script's values live in.</param>
+    /// <param name="field">The field scene the script moves actors in, when one is running.</param>
+    /// <param name="audio">The engine's sound owner.</param>
+    /// <param name="scenes">The engine's scene owner.</param>
+    /// <param name="actors">The engine's actor id for each of the script's actor numbers.</param>
+    /// <param name="sounds">The sound each of the game's sound numbers plays.</param>
+    public Wild3Host(Wild3World world, FieldScene? field, AudioDirector? audio, SceneManager? scenes, string[] actors, AudioStream[] sounds, Wild3Catalog? catalog = null, Func<int, Wild3MonsterStats?>? monsterStatsLoader = null)
+    {
+        _world = world;
+        _field = field;
+        _audio = audio;
+        _scenes = scenes;
+        _actors = actors;
+        _sounds = sounds;
+        _catalog = catalog;
+        _monsterStatsLoader = monsterStatsLoader;
+    }
+
+    /// <summary>How many things the script has named.</summary>
+    public int NamedThings { get; private set; }
+
+    /// <summary>How many of the named things carry the game's own text.</summary>
+    public int NamedMessages { get; private set; }
+
+    /// <summary>How many of the named things carry the disc's own numbers.</summary>
+    public int NamedNumbers { get; private set; }
+
+    private readonly List<WildArmsMessage> _shownMessages = [];
+    private readonly List<WildArmsSound> _playedSounds = [];
+    private readonly List<WildArmsSound> _stoppedSounds = [];
+    private readonly List<string> _requestedScenes = [];
+
+    /// <summary>Messages shown by the running event script.</summary>
+    public IReadOnlyList<WildArmsMessage> ShownMessages => _shownMessages;
+
+    /// <summary>Sounds requested by the running event script.</summary>
+    public IReadOnlyList<WildArmsSound> PlayedSounds => _playedSounds;
+
+    /// <summary>Sound or BGM stop requests emitted by the running event script.</summary>
+    public IReadOnlyList<WildArmsSound> StoppedSounds => _stoppedSounds;
+
+    /// <summary>Scene transitions requested by the running event script.</summary>
+    public IReadOnlyList<string> RequestedScenes => _requestedScenes;
+
+    public int GetGameValue(int id) => id >= 0 && id < _world.ValueCount ? _world[id] : 0;
+
+    public void SetGameValue(int id, int value) { if (id >= 0 && id < _world.ValueCount) _world[id] = value; }
+
+    public void ShowMessage(in WildArmsMessage message)
+    {
+        _shownMessages.Add(message);
+        if (_field is { } field && _actors.Length > 0)
+        {
+            var dialogue = new DialogueMessage(message.Text);
+            field.OpenDialogue(Actor(0), dialogue, new DialogueStyle(default, default, default, ShowPortrait: message.Portrait >= 0));
+        }
+    }
+
+    public void WaitForMessage()
+    {
+        if (_field is { } field) field.AdvanceDialogue();
+    }
+
+    public void PlaySound(in WildArmsSound sound)
+    {
+        _playedSounds.Add(sound);
+        int number = sound.Bank * 1000 + sound.Sound;
+        if (_audio is { } audio && number >= 0 && number < _sounds.Length)
+            audio.PlaySound(_sounds[number], volume: sound.Volume / 127f, pan: sound.Pan / 63f);
+    }
+
+    public void StopSound(in WildArmsSound sound)
+    {
+        _stoppedSounds.Add(sound);
+        if (_audio is not { } audio) return;
+        if (sound.Bank == 1)
+        {
+            audio.StopMusic();
+            return;
+        }
+        int number = sound.Bank * 1000 + sound.Sound;
+        if (number >= 0 && number < _sounds.Length)
+            audio.StopSound(_sounds[number]);
+    }
+
+    public void MoveActor(int actor, in WildArmsMove move)
+    {
+        if (_field is { } field && actor >= 0 && actor < _actors.Length)
+        {
+            string id = _actors[actor];
+            field.PrepareActorMovement(id);
+            field.SetActorSpeed(id, move.Speed);
+            if (field.Actors.TryGetValue(id, out Node3D? node))
+                node.Position = new Vector3(move.X, node.Position.Y, move.Z);
+        }
+    }
+
+    public void FaceActor(int actor, int direction)
+    {
+        if (_field is { } field && actor >= 0 && actor < _actors.Length)
+            field.TurnActor(_actors[actor], direction * Mathf.Pi / 180f, 0);
+    }
+
+    public void SetCamera(in WildArmsCamera camera)
+    {
+        if (_field is not { } field) return;
+        if (camera.FollowActor >= 0 && camera.FollowActor < _actors.Length) field.FollowCamera(_actors[camera.FollowActor]);
+        else field.SetCameraPoint(CameraPart.Eye, false, new Vector3(camera.X, camera.Height, camera.Z));
+    }
+
+    /// <summary>The active battle started by the script host, if any.</summary>
+    public Wild3Battle? ActiveBattle { get; private set; }
+
+    /// <summary>Clears <see cref="ActiveBattle"/> once the battle overlay has finished.</summary>
+    public void ClearActiveBattle() => ActiveBattle = null;
+
+    public void StartBattle(int formation)
+    {
+        Wild3MonsterStats? stats = _monsterStatsLoader?.Invoke(formation);
+        Wild3Enemy enemy = _catalog is not null ? _catalog.CreateEnemy(formation, stats) : new Wild3Enemy($"Formation {formation}", 60, 14, 6, 40, 35, monsterId: formation);
+        ActiveBattle = new Wild3Battle(formation, _world, [enemy]);
+    }
+
+    public void ChangeScene(string scene)
+    {
+        _requestedScenes.Add(scene);
+        if (_scenes is { } scenes && scene.StartsWith("res://", StringComparison.Ordinal))
+            _ = scenes.ChangeScene(scene);
+    }
+
+    /// <summary>
+    /// The script names a thing: the game counts the things the stage's program named, and how many of them carry
+    /// the game's own text. What a thing does to the world is not established by the disc, so the game does not yet
+    /// act on it.
+    /// </summary>
+    public void NameThing(WildArmsThing? thing, WildArmsThing? first, WildArmsThing? second)
+    {
+        NamedThings += Name(thing);
+        NamedThings += Name(first);
+        NamedThings += Name(second);
+    }
+
+    /// <summary>Counts one named thing, and whether it carries the game's own text and the disc's own numbers.</summary>
+    private int Name(WildArmsThing? thing)
+    {
+        if (thing is not { } named) return 0;
+        if (named.Text is not null) NamedMessages++;
+        if (named.Numbers is { Count: > 0 }) NamedNumbers++;
+        return 1;
+    }
+
+    private string Actor(int actor)
+    {
+        if (actor < 0 || actor >= _actors.Length) throw new ArgumentOutOfRangeException(nameof(actor), $"Wild Arms 3 has no actor {actor}.");
+        return _actors[actor];
+    }
+
+
+}

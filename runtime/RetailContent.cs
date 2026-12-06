@@ -1,0 +1,608 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+using System;
+using System.Collections.Generic;
+using System.IO;
+using Godot;
+using Wol.Games.Wild3;
+using Wol.Games.Wild3.Installation;
+
+namespace Wol.Games.Wild3.Runtime;
+
+/// <summary>
+/// Holds what the player installed from their own disc. Without a verified installation nothing from Wild Arms 3 is
+/// available and the game stays on its installer screen.
+/// </summary>
+public partial class RetailContent : Node
+{
+    /// <summary>Where the installation lives unless the player chooses another place.</summary>
+    public const string DefaultRoot = "user://wildarms3";
+
+    /// <summary>The installation's root, as Godot sees it.</summary>
+    public string Root { get; private set; } = DefaultRoot;
+
+    /// <summary>The installation's root, as the file system sees it.</summary>
+    public string GlobalRoot => ProjectSettings.GlobalizePath(Root);
+
+    /// <summary>Empty when a complete installation is loaded; otherwise the reason the game cannot start.</summary>
+    public string Failure { get; private set; } = "Wild Arms 3 has not been installed from your disc yet.";
+
+    /// <summary>Whether the game may start.</summary>
+    public bool Installed => Failure.Length == 0;
+
+    /// <summary>The interpreter that runs the game's scripts, once the installation is loaded.</summary>
+    public Wild3Interpreter? Interpreter { get; private set; }
+
+    /// <summary>The campaign state the scripts read and write.</summary>
+    public Wild3World World { get; private set; } = new(4096);
+
+    /// <summary>The retail executable, once the installation is loaded.</summary>
+    public Wild3Executable? Executable { get; private set; }
+
+    /// <summary>The title screen, read from the retail executable.</summary>
+    public Wild3Title? TitleScreen { get; private set; }
+
+    /// <summary>The titles of the game's stages, read from the retail executable.</summary>
+    public Wild3StageTitle? StageTitles { get; private set; }
+
+    /// <summary>The retail bitmap font (24x24 and 16x16 faces + kerning metrics) read from <c>SCUS_972.03</c>.</summary>
+    public Wild3Font? RetailFont { get; private set; }
+
+    /// <summary>The streaming music archive (<c>BGM/WA3BGM.DAT</c>, 126 tracks) indexed from <c>SCUS_972.03</c>.</summary>
+    public Wild3BgmArchive? Bgm { get; private set; }
+
+    /// <summary>The retail gameplay catalogs (party names, 442 monsters, 1,024 skills, 256 items) read from <c>SCUS_972.03</c>.</summary>
+    public Wild3Catalog? Catalog { get; private set; }
+
+    /// <summary>The system sound effects bank (<c>SYS/SYS.BIN</c> block 12, 37 PS2 SPU2 ADPCM clips).</summary>
+    public Wild3SfxBank? SfxBank { get; private set; }
+
+    /// <summary>The primary battle sound effects bank (<c>BTL/BTLSE.BIN</c> bank 0).</summary>
+    public Wild3SfxBank? BattleSfxBank { get; private set; }
+
+    /// <summary>The battle monster archive (<c>BTL/BTLMON.BIN</c>, 440 monsters) indexed from <c>SCUS_972.03</c>.</summary>
+    public Wild3MonsterArchive? Monsters { get; private set; }
+    public Wild3FieldModelArchive? FieldModels { get; private set; }
+    public Wild3BattleArenaArchive? BattleArenas { get; private set; }
+
+    /// <summary>The retail system UI/window archive (<c>SYS/SYS.BIN</c>, 14 blocks).</summary>
+    public Wild3SysArchive? SysArchive { get; private set; }
+
+    /// <summary>Path of the installed <c>BTL/BTLMON.BIN</c> archive.</summary>
+    public string MonsterPath => Path.Combine(GlobalRoot, RetailInstallation.DiscFolder, Wild3MonsterArchive.File);
+
+    /// <summary>Path of the installed <c>BGM/WA3BGM.DAT</c> archive.</summary>
+    public string BgmPath => Path.Combine(GlobalRoot, RetailInstallation.DiscFolder, Wild3BgmArchive.File);
+
+    /// <summary>Path of the installed <c>STG/STGMAP.BIN</c> archive.</summary>
+    public string MapPath => Path.Combine(GlobalRoot, RetailInstallation.DiscFolder, Wild3Map.File);
+
+    /// <summary>The path of the disc's opening movie, as the file system sees it.</summary>
+    public string OpeningMovie => Path.Combine(GlobalRoot, RetailInstallation.DiscFolder, "BGM", "OPEN01.PSS");
+
+    /// <summary>Retail Wild Arms 3 dynamic anime opening movies indexed by campaign chapter (8 variants on disc).</summary>
+    public static readonly string[] OpeningMovieFiles =
+    [
+        "OPEN01.PSS",
+        "OPEN02.PSS",
+        "OPEN03.PSS",
+        "OPEN05.PSS",
+        "OPEN07.PSS",
+        "OPEN09.PSS",
+        "OPEN10.PSS",
+        "OPEN12.PSS",
+    ];
+
+    /// <summary>Returns the chapter-matched retail opening FMV path (<c>BGM/OPEN01.PSS</c>..<c>OPEN12.PSS</c>).</summary>
+    public string ResolveOpeningMovie(int chapter = 0)
+    {
+        int idx = Math.Clamp(chapter, 0, OpeningMovieFiles.Length - 1);
+        string path = Path.Combine(GlobalRoot, RetailInstallation.DiscFolder, "BGM", OpeningMovieFiles[idx]);
+        return File.Exists(path) ? path : OpeningMovie;
+    }
+
+    /// <summary>Returns one of the 4 retail intermission/pause FMVs (<c>BGM/STOP01.PSS</c>..<c>STOP04.PSS</c>).</summary>
+    public string ResolveIntermissionMovie(int index)
+    {
+        int idx = Math.Clamp(index, 0, 3) + 1;
+        return Path.Combine(GlobalRoot, RetailInstallation.DiscFolder, "BGM", $"STOP0{idx}.PSS");
+    }
+
+    /// <summary>Path of the retail Ending FMV (<c>BGM/END001.PSS</c>).</summary>
+    public string EndingMovie => Path.Combine(GlobalRoot, RetailInstallation.DiscFolder, "BGM", "END001.PSS");
+
+    public override void _Ready()
+    {
+        foreach (string argument in OS.GetCmdlineUserArgs())
+            if (argument.StartsWith("--install-root=", StringComparison.Ordinal)) Root = argument["--install-root=".Length..];
+        Reload();
+    }
+
+    /// <summary>Loads the installation, or records why it cannot be used.</summary>
+    public void Reload()
+    {
+        Interpreter = null;
+        Executable = null;
+        TitleScreen = null;
+        StageTitles = null;
+        RetailFont = null;
+        Bgm = null;
+        Catalog = null;
+        SfxBank = null;
+        BattleSfxBank = null;
+        Monsters = null;
+        FieldModels = null;
+        BattleArenas = null;
+        try
+        {
+            var installation = new RetailInstallation(GlobalRoot);
+            string failure = installation.Check();
+            if (failure.Length != 0) throw new FileNotFoundException(failure);
+            byte[] programs = File.ReadAllBytes(installation.InstalledFile(Wild3StageModule.File));
+            byte[] data = File.ReadAllBytes(installation.InstalledFile(Wild3EventData.File));
+            byte[] executable = File.ReadAllBytes(installation.InstalledFile(Wild3Executable.File));
+            Executable = new Wild3Executable(executable);
+            Interpreter = new Wild3Interpreter(
+                Wild3StageModule.ReadAll(programs),
+                new Wild3EventData(data, Executable.StageImages));
+            TitleScreen = Wild3Title.Read(Executable);
+            StageTitles = Wild3StageTitle.Read(executable);
+            RetailFont = new Wild3Font(executable);
+            Catalog = new Wild3Catalog(executable);
+            Catalog.EnsureDefaultParty(World);
+            string sysFile = installation.InstalledFile(Wild3SfxBank.File);
+            if (File.Exists(sysFile)) SfxBank = new Wild3SfxBank(File.ReadAllBytes(sysFile));
+            string btlSeFile = installation.InstalledFile(Wild3SfxBank.BattleSfxFile);
+            if (File.Exists(btlSeFile)) { using FileStream s = File.OpenRead(btlSeFile); BattleSfxBank = Wild3SfxBank.ReadArchiveBank(executable, Wild3SfxBank.BattleSfxTableAddress, Wild3SfxBank.BattleSfxBankCount, s, s.Length, 0); }
+            string monFile = installation.InstalledFile(Wild3MonsterArchive.File);
+            if (File.Exists(monFile)) Monsters = new Wild3MonsterArchive(executable, new FileInfo(monFile).Length);
+            string stgOutFile = Path.Combine(GlobalRoot, RetailInstallation.DiscFolder, Wild3FieldModelArchive.FieldOutFile);
+            string stgObjFile = Path.Combine(GlobalRoot, RetailInstallation.DiscFolder, Wild3FieldModelArchive.FieldObjFile);
+            if (File.Exists(stgOutFile) && File.Exists(stgObjFile))
+                FieldModels = new Wild3FieldModelArchive(File.ReadAllBytes(stgOutFile), File.ReadAllBytes(stgObjFile));
+            string karFile = Path.Combine(GlobalRoot, RetailInstallation.DiscFolder, Wild3BattleArenaArchive.ArenaFile);
+            string odtFile = Path.Combine(GlobalRoot, RetailInstallation.DiscFolder, Wild3BattleArenaArchive.BattleObjectFile);
+            if (File.Exists(karFile) && File.Exists(odtFile))
+            {
+                byte[] odtHead = new byte[256];
+                long odtLen;
+                using (FileStream fs = File.OpenRead(odtFile)) { odtLen = fs.Length; _ = fs.Read(odtHead, 0, odtHead.Length); }
+                BattleArenas = new Wild3BattleArenaArchive(File.ReadAllBytes(karFile), odtHead, odtLen);
+            }
+            string bgmFile = installation.InstalledFile(Wild3BgmArchive.File);
+            if (File.Exists(bgmFile))
+                Bgm = new Wild3BgmArchive(executable, new FileInfo(bgmFile).Length);
+            string sysArchiveFile = installation.InstalledFile(Wild3SysArchive.File);
+            if (File.Exists(sysArchiveFile))
+                SysArchive = new Wild3SysArchive(File.ReadAllBytes(sysArchiveFile));
+            Failure = "";
+        }
+        catch (Exception error) when (error is IOException or InvalidDataException or UnauthorizedAccessException or ArgumentException)
+        {
+            Failure = error.Message;
+        }
+    }
+
+    /// <summary>Builds a Godot <see cref="FontFile"/> from the retail executable's 4-bit glyph atlas and kerning table.</summary>
+    public FontFile? CreateGodotFont(Wild3FontFace face = Wild3FontFace.Main24)
+    {
+        if (RetailFont is not { } rf) return null;
+        int size = Wild3Font.GlyphSize(face);
+        var (pixels, width, height, cols) = rf.BuildAtlasRgba(face, 170);
+        var image = Image.CreateFromData(width, height, false, Image.Format.Rgba8, pixels);
+        var font = new FontFile
+        {
+            FixedSize = size,
+            FixedSizeScaleMode = TextServer.FixedSizeScaleMode.Enabled,
+        };
+        var sizeKey = new Vector2I(size, 0);
+        font.SetTextureImage(0, sizeKey, 0, image);
+        font.SetCacheAscent(0, size, size * 0.85f);
+        font.SetCacheDescent(0, size, size * 0.15f);
+        float scale = size / 24f;
+        for (int ch = 0x20; ch <= 0x7E; ch++)
+        {
+            int slot = rf.SlotOf((char)ch);
+            if (slot < 0 || slot >= 170) continue;
+            Wild3GlyphMetrics m = rf.MetricsOf(slot);
+            int gx = (slot % cols) * size;
+            int gy = (slot / cols) * size;
+            font.SetGlyphTextureIdx(0, sizeKey, ch, 0);
+            font.SetGlyphUVRect(0, sizeKey, ch, new Rect2(gx, gy, size, size));
+            font.SetGlyphSize(0, sizeKey, ch, new Vector2(size, size));
+            font.SetGlyphOffset(0, sizeKey, ch, new Vector2(m.LeftBearing * scale, -size * 0.85f));
+            font.SetGlyphAdvance(0, size, ch, new Vector2(Math.Max(4f, m.Advance * scale), 0));
+        }
+        return font;
+    }
+
+    /// <summary>Reads the attract stage's pictures (slice 904: key art, Wild Arms 3 logo, Sony legal / PUSH START).</summary>
+    public IReadOnlyList<Wild3PictureSheet>? LoadAttractPictures()
+    {
+        if (Executable is not { } exe || !File.Exists(MapPath)) return null;
+        var map = new Wild3Map(MapPath, exe);
+        return map.Pictures(map.Slices[904]);
+    }
+
+    /// <summary>Number of campaign Memory Card save slots (0..2).</summary>
+    public const int SaveSlotCount = 3;
+
+    /// <summary>Path of the player's primary (slot 0) campaign save file.</summary>
+    public string SavePath => SavePathForSlot(0);
+
+    /// <summary>Returns the file path for save slot <paramref name="slot"/> (0..2).</summary>
+    public string SavePathForSlot(int slot)
+    {
+        int clamped = Math.Clamp(slot, 0, SaveSlotCount - 1);
+        return clamped == 0 ? Path.Combine(GlobalRoot, "save.bin") : Path.Combine(GlobalRoot, $"save_slot_{clamped}.bin");
+    }
+
+    /// <summary>True when a campaign save exists in <paramref name="slot"/>.</summary>
+    public bool HasSaveInSlot(int slot) => File.Exists(SavePathForSlot(slot));
+
+    /// <summary>Writes the current <see cref="World"/> campaign state to <paramref name="slot"/> (default slot 0).</summary>
+    private static void WriteAllBytesAtomic(string path, byte[] data)
+    {
+        string tmp = path + ".tmp";
+        File.WriteAllBytes(tmp, data);
+        File.Move(tmp, path, overwrite: true);
+    }
+
+    public void SaveCampaign(int slot = 0)
+    {
+        Directory.CreateDirectory(GlobalRoot);
+        WriteAllBytesAtomic(SavePathForSlot(slot), World.SaveToBytes());
+    }
+
+    /// <summary>Loads <see cref="World"/> from <paramref name="slot"/> when present; returns true if loaded.</summary>
+    public bool LoadCampaign(int slot = 0)
+    {
+        string path = SavePathForSlot(slot);
+        if (!File.Exists(path)) return false;
+        try
+        {
+            World.LoadFromBytes(File.ReadAllBytes(path));
+            return true;
+        }
+        catch (Exception ex) when (ex is InvalidDataException or IOException)
+        {
+            return false;
+        }
+    }
+
+    /// <summary>Reads a non-mutating <see cref="Wild3SaveSummary"/> preview from save <paramref name="slot"/> (0..2).</summary>
+    /// <summary>Runtime BGM playback volume in decibels.</summary>
+    public float BgmVolumeDb { get; set; } = -6f;
+
+    /// <summary>Runtime SFX playback volume in decibels.</summary>
+    public float SfxVolumeDb { get; set; } = -4f;
+
+    /// <summary>Master audio mute flag respected by title, stage, and battle audio players.</summary>
+    public bool AudioMuted { get; set; }
+
+    /// <summary>Effective BGM volume in decibels (muted to -80 dB when <see cref="AudioMuted"/> is true).</summary>
+    public float EffectiveBgmVolumeDb => AudioMuted ? -80f : BgmVolumeDb;
+
+    /// <summary>Effective SFX volume in decibels (muted to -80 dB when <see cref="AudioMuted"/> is true).</summary>
+    public float EffectiveSfxVolumeDb => AudioMuted ? -80f : SfxVolumeDb;
+
+    /// <summary>Number of Memory Card save slots (0..2) currently occupied.</summary>
+    public int OccupiedSaveSlotCount
+    {
+        get
+        {
+            int count = 0;
+            for (int i = 0; i < SaveSlotCount; i++) if (HasSaveInSlot(i)) count++;
+            return count;
+        }
+    }
+
+    /// <summary>Path of the automatic warp checkpoint save file.</summary>
+    public string AutoSavePath => Path.Combine(GlobalRoot, "autosave.bin");
+
+    /// <summary>Writes the current <see cref="World"/> state to <see cref="AutoSavePath"/>.</summary>
+    public void AutoSave()
+    {
+        Directory.CreateDirectory(GlobalRoot);
+        WriteAllBytesAtomic(AutoSavePath, World.SaveToBytes());
+    }
+
+    /// <summary>Restores <see cref="World"/> from <see cref="AutoSavePath"/> when present.</summary>
+    public bool LoadAutoSave()
+    {
+        if (!File.Exists(AutoSavePath)) return false;
+        try
+        {
+            World.LoadFromBytes(File.ReadAllBytes(AutoSavePath));
+            return true;
+        }
+        catch (Exception ex) when (ex is InvalidDataException or IOException)
+        {
+            return false;
+        }
+    }
+
+    /// <summary>Returns the exact duration in seconds of BGM track <paramref name="trackIndex"/>.</summary>
+    public double GetBgmTrackDuration(int trackIndex) => Bgm?.TrackLengthSeconds(trackIndex) ?? 0.0;
+
+    /// <summary>Deletes the Memory Card save file in <paramref name="slot"/> (0..2), if present.</summary>
+    public bool DeleteSaveSlot(int slot)
+    {
+        string path = SavePathForSlot(slot);
+        if (!File.Exists(path)) return false;
+        File.Delete(path);
+        return true;
+    }
+
+    /// <summary>Copies a Memory Card save file from <paramref name="fromSlot"/> to <paramref name="toSlot"/>.</summary>
+    public bool CopySaveSlot(int fromSlot, int toSlot)
+    {
+        string src = SavePathForSlot(fromSlot);
+        string dst = SavePathForSlot(toSlot);
+        if (string.Equals(src, dst, StringComparison.Ordinal) || !File.Exists(src)) return false;
+        Directory.CreateDirectory(GlobalRoot);
+        WriteAllBytesAtomic(dst, File.ReadAllBytes(src));
+        return true;
+    }
+
+    public Wild3SaveSummary? ReadSaveSlotSummary(int slot = 0)
+    {
+        string path = SavePathForSlot(slot);
+        if (!File.Exists(path)) return null;
+        try { return Wild3World.ReadSaveSummary(File.ReadAllBytes(path)); }
+        catch (Exception ex) when (ex is InvalidDataException or IOException) { return null; }
+    }
+
+    /// <summary>Decodes one 4bpp UI sheet (e.g. block 2, 512x280 window frames) from <c>SYS/SYS.BIN</c>.</summary>
+    public ImageTexture? LoadSysUiSheet(int blockIndex = 2, int width = 512, int paletteIndex = 0)
+    {
+        if (SysArchive is not { } sys) return null;
+        byte[] rgba = sys.Decode4BppSheetRgba(blockIndex, width, paletteIndex);
+        if (rgba.Length < width * 4) return null;
+        int height = rgba.Length / (width * 4);
+        var img = Image.CreateFromData(width, height, false, Image.Format.Rgba8, rgba);
+        return ImageTexture.CreateFromImage(img);
+    }
+
+    /// <summary>Decodes the retail texture sheet for monster <paramref name="monsterId"/> from <c>BTL/BTLMON.BIN</c>.</summary>
+    public ImageTexture? LoadMonsterTexture(int monsterId)
+    {
+        if (Monsters is not { } monsters || !File.Exists(MonsterPath)) return null;
+        using FileStream stream = File.OpenRead(MonsterPath);
+        if (monsters.DecodeTexture(stream, monsterId) is not { } tex) return null;
+        var img = Image.CreateFromData(tex.Width, tex.Height, false, Image.Format.Rgba8, tex.RgbaPixels);
+        return ImageTexture.CreateFromImage(img);
+    }
+
+    /// <summary>Decodes the retail combat stats for monster <paramref name="monsterId"/> from <c>BTL/BTLMON.BIN</c> sub-block 7.</summary>
+    public Wild3MonsterStats? LoadMonsterStats(int monsterId)
+    {
+        if (Monsters is not { } monsters || !File.Exists(MonsterPath)) return null;
+        using FileStream stream = File.OpenRead(MonsterPath);
+        return monsters.DecodeStats(stream, monsterId);
+    }
+
+    private byte[]? _cachedStgOutBytes;
+
+    private byte[]? _cachedStgObjBytes;
+
+    /// <summary>Decodes entry <paramref name="index"/> (0..255) from <c>STG/STGOUT.BIN</c> into a Godot 3D <see cref="ArrayMesh"/>.</summary>
+    public ArrayMesh? LoadFieldModelMesh(int index)
+    {
+        if (FieldModels is not { } fm) return null;
+        if (_cachedStgOutBytes is null)
+        {
+            string path = Path.Combine(GlobalRoot, RetailInstallation.DiscFolder, Wild3FieldModelArchive.FieldOutFile);
+            if (!File.Exists(path)) return null;
+            _cachedStgOutBytes = File.ReadAllBytes(path);
+        }
+        if (fm.DecodeOutModelMesh(_cachedStgOutBytes, index) is not { TriangleCount: > 0 } m) return null;
+        return BuildStageArrayMesh(m);
+    }
+
+    /// <summary>Decodes one 256x256 8bpp texture sheet (0..3) from <c>BTL/BTLODT.BIN</c>.</summary>
+    public ImageTexture? LoadBattleObjectTexture(int sheetIndex)
+    {
+        if (BattleArenas is not { } arenas) return null;
+        string path = Path.Combine(GlobalRoot, RetailInstallation.DiscFolder, Wild3BattleArenaArchive.BattleObjectFile);
+        if (!File.Exists(path)) return null;
+        using FileStream stream = File.OpenRead(path);
+        if (arenas.DecodeBattleObjectTexture(stream, sheetIndex) is not { } tex) return null;
+        var img = Image.CreateFromData(tex.Width, tex.Height, false, Image.Format.Rgba8, tex.RgbaPixels);
+        return ImageTexture.CreateFromImage(img);
+    }
+
+    /// <summary>Decodes shared field object 256x256 texture sheet <paramref name="sheetIndex"/> (0 or 1) from <c>STG/STGOBJ.BIN</c>.</summary>
+    public ImageTexture? LoadStageObjectTexture(int sheetIndex, int paletteIndex = 0)
+    {
+        if (FieldModels is not { } fm || SysArchive is not { PaletteBytes.Length: >= 1024 } sys) return null;
+        if (_cachedStgObjBytes is null)
+        {
+            string path = Path.Combine(GlobalRoot, RetailInstallation.DiscFolder, Wild3FieldModelArchive.FieldObjFile);
+            if (!File.Exists(path)) return null;
+            _cachedStgObjBytes = File.ReadAllBytes(path);
+        }
+        int palOff = (Math.Abs(paletteIndex) * 1024) % Math.Max(1024, sys.PaletteBytes.Length - 1023);
+        if (fm.DecodeStageObjectTexture(_cachedStgObjBytes, sys.PaletteBytes.AsSpan(palOff, 1024), sheetIndex) is not { } tex)
+            return null;
+        var img = Image.CreateFromData(tex.Width, tex.Height, false, Image.Format.Rgba8, tex.RgbaPixels);
+        return ImageTexture.CreateFromImage(img);
+    }
+
+    /// <summary>Decodes entry <paramref name="index"/> from <c>STG/STGOBJ.BIN</c> into a Godot 3D <see cref="ArrayMesh"/>.</summary>
+    public ArrayMesh? LoadStageObjectMesh(int index)
+    {
+        if (FieldModels is not { } fm) return null;
+        if (_cachedStgObjBytes is null)
+        {
+            string path = Path.Combine(GlobalRoot, RetailInstallation.DiscFolder, Wild3FieldModelArchive.FieldObjFile);
+            if (!File.Exists(path)) return null;
+            _cachedStgObjBytes = File.ReadAllBytes(path);
+        }
+        if (fm.DecodeStageObjectMesh(_cachedStgObjBytes, index) is not { TriangleCount: > 0 } m) return null;
+        return BuildStageArrayMesh(m);
+    }
+
+    private static ArrayMesh BuildStageArrayMesh(Wild3StageMesh m)
+    {
+        var positions = new Vector3[m.Corners.Count];
+        var normals = new Vector3[m.Corners.Count];
+        var colors = new Color[m.Corners.Count];
+        var uvs = new Vector2[m.Corners.Count];
+        for (int i = 0; i < m.Corners.Count; i++)
+        {
+            Wild3StageMesh.Corner c = m.Corners[i];
+            positions[i] = new Vector3(c.Place.X, c.Place.Y, c.Place.Z);
+            colors[i] = new Color(
+                Math.Clamp(c.Colour.X / Wild3StageMesh.ColourWhole, 0f, 1f),
+                Math.Clamp(c.Colour.Y / Wild3StageMesh.ColourWhole, 0f, 1f),
+                Math.Clamp(c.Colour.Z / Wild3StageMesh.ColourWhole, 0f, 1f),
+                Math.Clamp(c.Colour.W / Wild3StageMesh.ColourWhole, 0f, 1f));
+            uvs[i] = new Vector2(c.Texture.X, c.Texture.Y);
+        }
+        var indices = new int[m.Triangles.Count];
+        for (int i = 0; i < m.Triangles.Count; i++) indices[i] = m.Triangles[i];
+        for (int t = 0; t + 2 < indices.Length; t += 3)
+        {
+            int a = indices[t], b = indices[t + 1], c = indices[t + 2];
+            if ((uint)a >= (uint)positions.Length || (uint)b >= (uint)positions.Length || (uint)c >= (uint)positions.Length) continue;
+            Vector3 n = (positions[b] - positions[a]).Cross(positions[c] - positions[a]);
+            if (n.Y < 0f)
+            {
+                (indices[t + 1], indices[t + 2]) = (c, b);
+                n = -n;
+            }
+            normals[a] += n;
+            normals[b] += n;
+            normals[c] += n;
+        }
+        for (int i = 0; i < normals.Length; i++)
+            normals[i] = normals[i].LengthSquared() > 1e-6f ? normals[i].Normalized() : Vector3.Up;
+        var arrays = new Godot.Collections.Array();
+        arrays.Resize((int)Mesh.ArrayType.Max);
+        arrays[(int)Mesh.ArrayType.Vertex] = positions;
+        arrays[(int)Mesh.ArrayType.Normal] = normals;
+        arrays[(int)Mesh.ArrayType.Color] = colors;
+        arrays[(int)Mesh.ArrayType.TexUV] = uvs;
+        arrays[(int)Mesh.ArrayType.Index] = indices;
+        var mesh = new ArrayMesh();
+        mesh.AddSurfaceFromArrays(Mesh.PrimitiveType.Triangles, arrays);
+        return mesh;
+    }
+
+    /// <summary>Builds a Godot 3D <see cref="ArrayMesh"/> for monster <paramref name="monsterId"/> from <c>BTL/BTLMON.BIN</c> sub-block 14, textured with sub-blocks 5–6.</summary>
+    public ArrayMesh? LoadMonsterMesh(int monsterId)
+    {
+        if (Monsters is not { } monsters || !File.Exists(MonsterPath)) return null;
+        using FileStream stream = File.OpenRead(MonsterPath);
+        if (monsters.DecodeMesh(stream, monsterId) is not { } m || m.Vertices.Length == 0 || m.Indices.Length == 0)
+            return null;
+
+        var positions = new Vector3[m.Vertices.Length];
+        var normals = new Vector3[m.Vertices.Length];
+        var uvs = new Vector2[m.Vertices.Length];
+        for (int i = 0; i < m.Vertices.Length; i++)
+        {
+            Wild3MonsterVertex v = m.Vertices[i];
+            positions[i] = new Vector3(v.X, v.Y, v.Z);
+            normals[i] = new Vector3(v.Nx, v.Ny, v.Nz);
+            uvs[i] = new Vector2(v.U, v.V);
+        }
+
+        var arrays = new Godot.Collections.Array();
+        arrays.Resize((int)Mesh.ArrayType.Max);
+        arrays[(int)Mesh.ArrayType.Vertex] = positions;
+        arrays[(int)Mesh.ArrayType.Normal] = normals;
+        arrays[(int)Mesh.ArrayType.TexUV] = uvs;
+        arrays[(int)Mesh.ArrayType.Index] = m.Indices;
+
+        var arrayMesh = new ArrayMesh();
+        arrayMesh.AddSurfaceFromArrays(Mesh.PrimitiveType.Triangles, arrays);
+        var mat = new StandardMaterial3D
+        {
+            AlbedoTexture = LoadMonsterTexture(monsterId),
+            CullMode = BaseMaterial3D.CullModeEnum.Disabled,
+            TextureFilter = BaseMaterial3D.TextureFilterEnum.Linear,
+        };
+        arrayMesh.SurfaceSetMaterial(0, mat);
+        return arrayMesh;
+    }
+
+    /// <summary>Decodes one system sound effect clip from <c>SYS/SYS.BIN</c> block 12 into a mono <see cref="AudioStreamWav"/>.</summary>
+    /// <summary>Loads stage <paramref name="stageIndex"/>'s own sound effect bank from <c>STG/STGSE.BIN</c>.</summary>
+    /// <summary>Loads one of the 205 battle sound effect banks from <c>BTL/BTLSE.BIN</c>.</summary>
+    private byte[]? _cachedExeBytes;
+
+    private byte[]? LoadExecutableBytes()
+    {
+        if (_cachedExeBytes is not null) return _cachedExeBytes;
+        string exePath = Path.Combine(GlobalRoot, RetailInstallation.DiscFolder, Wild3Executable.File);
+        if (!File.Exists(exePath)) return null;
+        _cachedExeBytes = File.ReadAllBytes(exePath);
+        return _cachedExeBytes;
+    }
+
+    public Wild3SfxBank? LoadBattleSfxBank(int bankIndex)
+    {
+        string path = Path.Combine(GlobalRoot, RetailInstallation.DiscFolder, Wild3SfxBank.BattleSfxFile);
+        if (LoadExecutableBytes() is not { } exeBytes || !File.Exists(path)) return null;
+        using FileStream stream = File.OpenRead(path);
+        return Wild3SfxBank.ReadArchiveBank(exeBytes, Wild3SfxBank.BattleSfxTableAddress, Wild3SfxBank.BattleSfxBankCount, stream, stream.Length, bankIndex);
+    }
+
+    public Wild3SfxBank? LoadStageSfxBank(int stageIndex)
+    {
+        string stgSePath = Path.Combine(GlobalRoot, RetailInstallation.DiscFolder, Wild3SfxBank.StageSfxFile);
+        if (LoadExecutableBytes() is not { } exe || !File.Exists(stgSePath)) return null;
+        using FileStream s = File.OpenRead(stgSePath);
+        int idx = Math.Clamp(stageIndex, 0, Wild3SfxBank.StageSfxBankCount - 1);
+        return Wild3SfxBank.ReadArchiveBank(exe, Wild3SfxBank.StageSfxTableAddress, Wild3SfxBank.StageSfxBankCount, s, s.Length, idx);
+    }
+
+    /// <summary>Decodes one battle sound effect clip from <c>BTL/BTLSE.BIN</c> bank 0 into a mono <see cref="AudioStreamWav"/>.</summary>
+    public AudioStreamWav? LoadBattleSfxClip(int clipIndex)
+    {
+        if (BattleSfxBank is not { } bank || bank.Clips.Count == 0) return null;
+        byte[] pcm = bank.DecodeClipPcm16(Math.Abs(clipIndex) % bank.Clips.Count);
+        if (pcm.Length == 0) return null;
+        return new AudioStreamWav { Data = pcm, Format = AudioStreamWav.FormatEnum.Format16Bits, MixRate = Wild3SfxBank.DefaultSampleRate, Stereo = false };
+    }
+
+    public AudioStreamWav? LoadSfxClip(int clipIndex)
+    {
+        if (SfxBank is not { } bank) return null;
+        byte[] pcm = bank.DecodeClipPcm16(clipIndex);
+        if (pcm.Length == 0) return null;
+        return new AudioStreamWav
+        {
+            Data = pcm,
+            Format = AudioStreamWav.FormatEnum.Format16Bits,
+            MixRate = Wild3SfxBank.DefaultSampleRate,
+            Stereo = false,
+        };
+    }
+
+    /// <summary>Decodes up to <paramref name="maxSeconds"/> of a retail BGM track into a Godot <see cref="AudioStreamWav"/>.</summary>
+    private readonly Dictionary<(int Track, int MaxSec), AudioStreamWav> _bgmCache = [];
+
+    public AudioStreamWav? LoadBgmTrack(int trackIndex, int maxSeconds = 0)
+    {
+        if (_bgmCache.TryGetValue((trackIndex, maxSeconds), out AudioStreamWav? cached)) return cached;
+        if (Bgm is not { } bgm || !File.Exists(BgmPath)) return null;
+        using FileStream stream = File.OpenRead(BgmPath);
+        Wild3BgmDecoded decoded = bgm.DecodeTrackWithLoop(stream, trackIndex, maxSeconds);
+        if (decoded.Pcm16Stereo.Length == 0) return null;
+        var wav = new AudioStreamWav
+        {
+            Data = decoded.Pcm16Stereo,
+            Format = AudioStreamWav.FormatEnum.Format16Bits,
+            MixRate = decoded.SampleRate,
+            Stereo = true,
+            LoopMode = AudioStreamWav.LoopModeEnum.Forward,
+            LoopBegin = decoded.LoopStartSample,
+            LoopEnd = decoded.LoopEndSample,
+        };
+        if (_bgmCache.Count >= 12) _bgmCache.Clear();
+        _bgmCache[(trackIndex, maxSeconds)] = wav;
+        return wav;
+    }
+}
