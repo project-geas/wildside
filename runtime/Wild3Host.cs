@@ -29,6 +29,7 @@ public sealed class Wild3Host : IWildArmsHost
     private readonly AudioStream[] _sounds;
     private readonly Wild3Catalog? _catalog;
     private readonly Func<int, Wild3MonsterStats?>? _monsterStatsLoader;
+    private readonly Func<int, AudioStream?>? _bgmLoader;
 
     /// <param name="world">The campaign state the script's values live in.</param>
     /// <param name="field">The field scene the script moves actors in, when one is running.</param>
@@ -36,7 +37,7 @@ public sealed class Wild3Host : IWildArmsHost
     /// <param name="scenes">The engine's scene owner.</param>
     /// <param name="actors">The engine's actor id for each of the script's actor numbers.</param>
     /// <param name="sounds">The sound each of the game's sound numbers plays.</param>
-    public Wild3Host(Wild3World world, FieldScene? field, AudioDirector? audio, SceneManager? scenes, string[] actors, AudioStream[] sounds, Wild3Catalog? catalog = null, Func<int, Wild3MonsterStats?>? monsterStatsLoader = null)
+    public Wild3Host(Wild3World world, FieldScene? field, AudioDirector? audio, SceneManager? scenes, string[] actors, AudioStream[] sounds, Wild3Catalog? catalog = null, Func<int, Wild3MonsterStats?>? monsterStatsLoader = null, Func<int, AudioStream?>? bgmLoader = null)
     {
         _world = world;
         _field = field;
@@ -46,6 +47,7 @@ public sealed class Wild3Host : IWildArmsHost
         _sounds = sounds;
         _catalog = catalog;
         _monsterStatsLoader = monsterStatsLoader;
+        _bgmLoader = bgmLoader;
     }
 
     /// <summary>How many things the script has named.</summary>
@@ -74,6 +76,15 @@ public sealed class Wild3Host : IWildArmsHost
     /// <summary>Scene transitions requested by the running event script.</summary>
     public IReadOnlyList<string> RequestedScenes => _requestedScenes;
 
+    /// <summary>Raised when a running event script requests a BGM track (Bank 1).</summary>
+    public event Action<int>? BgmRequested;
+
+    /// <summary>Raised when a running event script starts a scripted battle formation.</summary>
+    public event Action<int, Wild3Battle>? BattleStarted;
+
+    /// <summary>Raised when a running event script requests a stage/scene transition.</summary>
+    public event Action<string>? SceneChangeRequested;
+
     public int GetGameValue(int id) => id >= 0 && id < _world.ValueCount ? _world[id] : 0;
 
     public void SetGameValue(int id, int value) { if (id >= 0 && id < _world.ValueCount) _world[id] = value; }
@@ -96,6 +107,13 @@ public sealed class Wild3Host : IWildArmsHost
     public void PlaySound(in WildArmsSound sound)
     {
         _playedSounds.Add(sound);
+        if (sound.Bank == 1)
+        {
+            BgmRequested?.Invoke(sound.Sound);
+            if (_audio is { } bgmAudio && _bgmLoader?.Invoke(sound.Sound) is { } bgmStream)
+                bgmAudio.PlayMusic(bgmStream);
+            return;
+        }
         int number = sound.Bank * 1000 + sound.Sound;
         if (_audio is { } audio && number >= 0 && number < _sounds.Length)
             audio.PlaySound(_sounds[number], volume: sound.Volume / 127f, pan: sound.Pan / 63f);
@@ -151,11 +169,13 @@ public sealed class Wild3Host : IWildArmsHost
         Wild3MonsterStats? stats = _monsterStatsLoader?.Invoke(formation);
         Wild3Enemy enemy = _catalog is not null ? _catalog.CreateEnemy(formation, stats) : new Wild3Enemy($"Formation {formation}", 60, 14, 6, 40, 35, monsterId: formation);
         ActiveBattle = new Wild3Battle(formation, _world, [enemy]);
+        BattleStarted?.Invoke(formation, ActiveBattle);
     }
 
     public void ChangeScene(string scene)
     {
         _requestedScenes.Add(scene);
+        SceneChangeRequested?.Invoke(scene);
         if (_scenes is { } scenes && scene.StartsWith("res://", StringComparison.Ordinal))
             _ = scenes.ChangeScene(scene);
     }
@@ -186,6 +206,4 @@ public sealed class Wild3Host : IWildArmsHost
         if (actor < 0 || actor >= _actors.Length) throw new ArgumentOutOfRangeException(nameof(actor), $"Wild Arms 3 has no actor {actor}.");
         return _actors[actor];
     }
-
-
 }

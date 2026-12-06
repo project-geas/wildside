@@ -140,6 +140,7 @@ public sealed class Wild3MonsterArchive
     {
         if (ReadEntrySlice(btlMonStream, monsterId, 64, out int read) is not { } data) return null;
 
+        int p4 = (int)(BinaryPrimitives.ReadUInt32LittleEndian(data.AsSpan(4 * 4, 4)) - ArchiveBase);
         int p5 = (int)(BinaryPrimitives.ReadUInt32LittleEndian(data.AsSpan(5 * 4, 4)) - ArchiveBase);
         int p6 = (int)(BinaryPrimitives.ReadUInt32LittleEndian(data.AsSpan(6 * 4, 4)) - ArchiveBase);
         int p7 = (int)(BinaryPrimitives.ReadUInt32LittleEndian(data.AsSpan(7 * 4, 4)) - ArchiveBase);
@@ -152,11 +153,22 @@ public sealed class Wild3MonsterArchive
         if (indices.Length < 256) return null;
 
         int width = 256;
+        if (p4 >= 0 && p4 + 8 <= read)
+        {
+            int hdrW = BinaryPrimitives.ReadUInt16LittleEndian(data.AsSpan(p4 + 2, 2));
+            if (hdrW is 64 or 128 or 256 or 512 or 1024 && indices.Length >= hdrW)
+                width = hdrW;
+        }
         int height = indices.Length / width;
         byte[] rgba = new byte[width * height * 4];
         for (int i = 0; i < width * height; i++)
         {
-            int palIdx = indices[i] * 4;
+            // PS2 CSM1 8bpp CLUT unswizzle: blocks 8..15 and 16..23 are swapped in every 32-entry group.
+            int ci = indices[i];
+            int blk = ci & 0x18;
+            if (blk == 0x08) ci += 8;
+            else if (blk == 0x10) ci -= 8;
+            int palIdx = ci * 4;
             int dst = i * 4;
             rgba[dst] = palette[palIdx];
             rgba[dst + 1] = palette[palIdx + 1];
@@ -273,9 +285,8 @@ public sealed class Wild3MonsterArchive
         if (mesh.Length < 32) return null;
 
         int streamStart = (int)BinaryPrimitives.ReadUInt32LittleEndian(mesh.AsSpan(0, 4));
-        int streamEnd = (int)BinaryPrimitives.ReadUInt32LittleEndian(mesh.AsSpan(4, 4));
-        if (streamStart < 0 || streamStart >= mesh.Length) return null;
-        if (streamEnd <= streamStart || streamEnd > mesh.Length) streamEnd = mesh.Length;
+        if (streamStart < 4 || streamStart >= mesh.Length) return null;
+        int streamEnd = mesh.Length;
 
         var vertices = new List<Wild3MonsterVertex>();
         var indices = new List<int>();
