@@ -2279,36 +2279,29 @@ public partial class BattleScene : Control
             ActiveBattleMountName = "BattleHorse3D";
             return;
         }
-        if (transport == Wild3Transport.Sandcraft)
+        if (transport is Wild3Transport.Sandcraft or Wild3Transport.Lombardia)
         {
-            var craft = new Node3D { Name = "BattleSandcraft3D", Position = new Vector3(0f, 0f, 12f) };
-            var hullMat = CreateCelMaterial(new Color(0.56f, 0.42f, 0.24f), 0.22f);
-            var brassMat = CreateCelMaterial(new Color(0.78f, 0.64f, 0.28f), 0.25f);
-            var jetMat = CreateEmissiveMaterial(new Color(1.0f, 0.58f, 0.18f), new Color(1.0f, 0.48f, 0.12f), 1.6f);
-            craft.AddChild(new MeshInstance3D { Mesh = new BoxMesh { Size = new Vector3(26f, 2.2f, 11f) }, Position = new Vector3(0f, 1.1f, 0f), MaterialOverride = hullMat });
-            craft.AddChild(new MeshInstance3D { Mesh = new BoxMesh { Size = new Vector3(22f, 0.6f, 9f) }, Position = new Vector3(0f, 2.4f, 0f), MaterialOverride = brassMat });
-            craft.AddChild(new MeshInstance3D { Mesh = new CylinderMesh { TopRadius = 0.7f, BottomRadius = 1.0f, Height = 5.5f }, Position = new Vector3(0f, 3.4f, -5.8f), RotationDegrees = new Vector3(90f, 0f, 0f), MaterialOverride = brassMat });
-            foreach (float tx in new[] { -6f, 6f })
-                craft.AddChild(new MeshInstance3D { Mesh = new CylinderMesh { TopRadius = 1.1f, BottomRadius = 1.5f, Height = 3.0f }, Position = new Vector3(tx, 1.4f, 6.2f), RotationDegrees = new Vector3(90f, 0f, 0f), MaterialOverride = jetMat });
-            _arenaSubViewport.AddChild(craft);
-            _transportMount3D = craft;
-            ActiveBattleMountName = "BattleSandcraft3D";
-        }
-        else if (transport == Wild3Transport.Lombardia)
-        {
-            var dragon = new Node3D { Name = "BattleLombardia3D", Position = new Vector3(0f, -0.6f, 12f) };
-            var armorMat = CreateCelMaterial(new Color(0.76f, 0.16f, 0.22f), 0.24f);
-            var wingMat = CreateCelMaterial(new Color(0.84f, 0.88f, 0.94f), 0.20f);
-            var crestMat = CreateCelMaterial(new Color(0.95f, 0.78f, 0.24f), 0.26f);
-            var jetMat = CreateEmissiveMaterial(new Color(0.28f, 0.82f, 1.0f), new Color(0.22f, 0.76f, 1.0f), 1.8f);
-            dragon.AddChild(new MeshInstance3D { Mesh = new BoxMesh { Size = new Vector3(12f, 2.6f, 16f) }, Position = new Vector3(0f, 1.3f, 0f), MaterialOverride = armorMat });
-            dragon.AddChild(new MeshInstance3D { Mesh = new BoxMesh { Size = new Vector3(38f, 0.5f, 6.5f) }, Position = new Vector3(0f, 1.9f, 1.0f), MaterialOverride = wingMat });
-            dragon.AddChild(new MeshInstance3D { Mesh = new BoxMesh { Size = new Vector3(32f, 0.7f, 1.4f) }, Position = new Vector3(0f, 2.2f, -1.8f), MaterialOverride = crestMat });
-            foreach (float tx in new[] { -4.2f, 4.2f })
-                dragon.AddChild(new MeshInstance3D { Mesh = new CylinderMesh { TopRadius = 0.9f, BottomRadius = 1.4f, Height = 3.2f }, Position = new Vector3(tx, 1.4f, 8.6f), RotationDegrees = new Vector3(90f, 0f, 0f), MaterialOverride = jetMat });
-            _arenaSubViewport.AddChild(dragon);
-            _transportMount3D = dragon;
-            ActiveBattleMountName = "BattleLombardia3D";
+            int retailId = transport == Wild3Transport.Sandcraft ? 5 : 6;
+            string mountName = transport == Wild3Transport.Sandcraft ? "BattleSandcraft3D" : "BattleLombardia3D";
+            var mount = new Node3D { Name = mountName, Position = new Vector3(0f, transport == Wild3Transport.Lombardia ? -0.6f : 0f, 12f) };
+            if (_content.LoadMonsterMesh(retailId) is { } retailMesh)
+            {
+                Aabb bounds = retailMesh.GetAabb();
+                float maxDim = Math.Max(0.1f, Math.Max(bounds.Size.X, Math.Max(bounds.Size.Y, bounds.Size.Z)));
+                float scale = (transport == Wild3Transport.Lombardia ? 26f : 22f) / maxDim;
+                Vector3 center = bounds.Position + bounds.Size * 0.5f;
+                mount.AddChild(new MeshInstance3D
+                {
+                    Name = "RetailTransportMesh",
+                    Mesh = retailMesh,
+                    Scale = new Vector3(scale, scale, scale),
+                    Position = new Vector3(-center.X * scale, -bounds.Position.Y * scale, -center.Z * scale),
+                    RotationDegrees = new Vector3(0f, 180f, 0f),
+                });
+            }
+            _arenaSubViewport.AddChild(mount);
+            _transportMount3D = mount;
+            ActiveBattleMountName = mountName;
         }
     }
 

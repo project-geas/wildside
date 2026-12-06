@@ -1534,39 +1534,24 @@ public partial class StageScene : Node3D
                 foreach (float lz in new[] { -8.5f, 8.5f })
                     mount.AddChild(new MeshInstance3D { Mesh = new BoxMesh { Size = new Vector3(3f, 7.5f, 3f) }, Position = new Vector3(lx, 3.75f, lz), MaterialOverride = bodyMat });
         }
-        else if (mode == Wild3Transport.Sandcraft)
+        else
         {
-            mount.Position = new Vector3(0f, 4f, 0f);
-            var hullMat = CreateCelMaterial(new Color(0.76f, 0.70f, 0.58f), 0.35f);
-            if (_content.LoadStageObjectTexture(0) is { } platingTex) hullMat.AlbedoTexture = platingTex;
-            var glowMat = CreateEmissiveMaterial(new Color(0.28f, 0.88f, 1.0f), new Color(0.28f, 0.88f, 1.0f), 1.8f);
-            mount.AddChild(new MeshInstance3D { Mesh = new BoxMesh { Size = new Vector3(22f, 8f, 34f) }, Position = new Vector3(0f, 7f, 0f), MaterialOverride = hullMat });
-            mount.AddChild(new MeshInstance3D { Mesh = new BoxMesh { Size = new Vector3(8f, 2.5f, 16f) }, Position = new Vector3(-14f, 6f, 4f), RotationDegrees = new Vector3(0f, 0f, -12f), MaterialOverride = hullMat });
-            mount.AddChild(new MeshInstance3D { Mesh = new BoxMesh { Size = new Vector3(8f, 2.5f, 16f) }, Position = new Vector3(14f, 6f, 4f), RotationDegrees = new Vector3(0f, 0f, 12f), MaterialOverride = hullMat });
-            mount.AddChild(new MeshInstance3D { Name = "SandcraftThruster", Mesh = new CylinderMesh { TopRadius = 4f, BottomRadius = 5.5f, Height = 7f }, Position = new Vector3(0f, 7f, 18.5f), RotationDegrees = new Vector3(90f, 0f, 0f), MaterialOverride = glowMat });
-        }
-        else // Lombardia (Cel-Shaded Crimson & Silver Dragon Airship at Aerial Altitude)
-        {
-            mount.Position = new Vector3(0f, 14f, 0f);
-            var dragonMat = CreateCelMaterial(new Color(0.88f, 0.20f, 0.24f), 0.35f);
-            dragonMat.EmissionEnabled = true;
-            dragonMat.Emission = new Color(0.88f, 0.20f, 0.24f);
-            dragonMat.EmissionEnergyMultiplier = 0.36f;
-            var wingMat = CreateCelMaterial(new Color(0.92f, 0.94f, 0.98f), 0.30f);
-            wingMat.EmissionEnabled = true;
-            wingMat.Emission = new Color(0.88f, 0.92f, 0.98f);
-            wingMat.EmissionEnergyMultiplier = 0.34f;
-            var crestMat = CreateCelMaterial(new Color(1.0f, 0.84f, 0.28f), 0.25f);
-            crestMat.EmissionEnabled = true;
-            crestMat.Emission = new Color(1.0f, 0.84f, 0.28f);
-            crestMat.EmissionEnergyMultiplier = 0.38f;
-            var jetMat = CreateEmissiveMaterial(new Color(1.0f, 0.62f, 0.16f), new Color(1.0f, 0.56f, 0.14f), 2.0f);
-            mount.AddChild(new MeshInstance3D { Mesh = new BoxMesh { Size = new Vector3(14f, 10f, 42f) }, Position = new Vector3(0f, 14f, 0f), MaterialOverride = dragonMat });
-            mount.AddChild(new MeshInstance3D { Mesh = new PrismMesh { Size = new Vector3(10f, 10f, 12f) }, Position = new Vector3(0f, 16f, -24f), RotationDegrees = new Vector3(-90f, 0f, 0f), MaterialOverride = crestMat });
-            mount.AddChild(new MeshInstance3D { Name = "WingLeft", Mesh = new BoxMesh { Size = new Vector3(32f, 2.5f, 16f) }, Position = new Vector3(-20f, 16f, 3f), RotationDegrees = new Vector3(0f, 16f, -10f), MaterialOverride = wingMat });
-            mount.AddChild(new MeshInstance3D { Name = "WingRight", Mesh = new BoxMesh { Size = new Vector3(32f, 2.5f, 16f) }, Position = new Vector3(20f, 16f, 3f), RotationDegrees = new Vector3(0f, -16f, 10f), MaterialOverride = wingMat });
-            mount.AddChild(new MeshInstance3D { Mesh = new BoxMesh { Size = new Vector3(20f, 2f, 8f) }, Position = new Vector3(0f, 17f, 20f), MaterialOverride = wingMat });
-            mount.AddChild(new MeshInstance3D { Name = "LombardiaThruster", Mesh = new CylinderMesh { TopRadius = 3.2f, BottomRadius = 5.0f, Height = 8f }, Position = new Vector3(0f, 14f, 24f), RotationDegrees = new Vector3(90f, 0f, 0f), MaterialOverride = jetMat });
+            int retailId = mode == Wild3Transport.Sandcraft ? 5 : 6;
+            mount.Position = new Vector3(0f, mode == Wild3Transport.Lombardia ? 18f : 4f, 0f);
+            if (_content.LoadMonsterMesh(retailId) is { } retailMesh)
+            {
+                Aabb bounds = retailMesh.GetAabb();
+                float maxDim = Math.Max(0.1f, Math.Max(bounds.Size.X, Math.Max(bounds.Size.Y, bounds.Size.Z)));
+                float scale = (mode == Wild3Transport.Lombardia ? 54f : 42f) / maxDim;
+                Vector3 center = bounds.Position + bounds.Size * 0.5f;
+                mount.AddChild(new MeshInstance3D
+                {
+                    Name = mode == Wild3Transport.Lombardia ? "RetailLombardiaMesh" : "RetailSandcraftMesh",
+                    Mesh = retailMesh,
+                    Scale = new Vector3(scale, scale, scale),
+                    Position = new Vector3(-center.X * scale, -bounds.Position.Y * scale, -center.Z * scale),
+                });
+            }
         }
         playerNode.AddChild(mount);
     }
@@ -2895,7 +2880,18 @@ public partial class StageScene : Node3D
     public void RunEvent(int eventIndex)
     {
         if (_eventVm is not { } vm || _eventImage is not { } stage) return;
-        _eventHost = new Wild3Host(_content.World, _field, null, null, ["0"], [], _content.Catalog, _content.LoadMonsterStats);
+        _eventHost = new Wild3Host(_content.World, _field, null, null, ["0"], [], _content.Catalog, _content.LoadMonsterStats, id => _content.LoadBgmTrack(id));
+        _eventHost.BgmRequested += trackId =>
+        {
+            if (trackId >= 0 && trackId < Wild3BgmArchive.TrackCount && _content.LoadBgmTrack(trackId) is { } bgm)
+            {
+                _bgmPlayer ??= new AudioStreamPlayer();
+                if (_bgmPlayer.GetParent() is null) AddChild(_bgmPlayer);
+                _bgmPlayer.VolumeDb = _content.EffectiveBgmVolumeDb;
+                _bgmPlayer.Stream = bgm;
+                _bgmPlayer.Play();
+            }
+        };
         _eventMachine = vm.Create(_eventHost, 512, 4096);
         _waitFrames = 0;
         _shownMessageCount = 0;

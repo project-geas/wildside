@@ -1398,6 +1398,37 @@ public partial class StageContracts : Node
             if (!orbWorld.UseGrowthEgg(0) || orbWorld.Party[0].PsPoints != psBefore + 3 || orbWorld.GetItemCount(Wild3ItemIds.GrowthEgg) != 0)
                 throw new InvalidOperationException("UseGrowthEgg did not consume egg and award +3 PS Points.");
 
+            // Phase 302: Wild3Host live BGM (Bank 1), BattleStarted, and SceneChangeRequested event wiring.
+            var evtWorld = new Wild3World(256);
+            arcCatalog.EnsureDefaultParty(evtWorld);
+            var evtHost = new Wild3Host(evtWorld, null, null, null, ["0"], [], arcCatalog);
+            int firedBgm = -1, firedFormation = -1;
+            string firedScene = "";
+            evtHost.BgmRequested += id => firedBgm = id;
+            evtHost.BattleStarted += (f, _) => firedFormation = f;
+            evtHost.SceneChangeRequested += scName => firedScene = scName;
+            evtHost.PlaySound(new WildArmsSound(Bank: 1, Sound: 7, Volume: 127, Pan: 0));
+            evtHost.StartBattle(98);
+            evtHost.ChangeScene("s04.bin");
+            if (firedBgm != 7 || firedFormation != 98 || firedScene != "s04.bin" || evtHost.ActiveBattle is null)
+                throw new InvalidOperationException($"Wild3Host live event dispatch failed: bgm={firedBgm}, formation={firedFormation}, scene={firedScene}.");
+
+            // Phase 303: Verify BTLMON.BIN sub[4] exact texture dimensions (512x256 Armordrake, 512x512 Sandcraft/Lombardia) & full multi-submesh decode.
+            string monPath = Path.Combine(root, "disc", Wild3MonsterArchive.File);
+            if (System.IO.File.Exists(monPath))
+            {
+                var monArch = new Wild3MonsterArchive(program, new System.IO.FileInfo(monPath).Length);
+                using System.IO.FileStream ms = System.IO.File.OpenRead(monPath);
+                if (monArch.DecodeTexture(ms, 8) is not { Width: 512, Height: 256 })
+                    throw new InvalidOperationException("BTLMON #8 (Armordrake) expected 512x256 texture from sub[4].");
+                if (monArch.DecodeTexture(ms, 5) is not { Width: 512, Height: 512 }
+                    || monArch.DecodeTexture(ms, 6) is not { Width: 512, Height: 512 })
+                    throw new InvalidOperationException("BTLMON #5/#6 (Sandcraft/Lombardia) expected 512x512 textures from sub[4].");
+                if (monArch.DecodeMesh(ms, 5) is not { Vertices.Length: > 4000 }
+                    || monArch.DecodeMesh(ms, 6) is not { Vertices.Length: > 4000 })
+                    throw new InvalidOperationException("BTLMON #5/#6 expected full multi-submesh geometry (>4000 verts).");
+            }
+
             GD.Print($"STAGE_CONTRACTS_OK: {stages.Count} stage modules and the event data header read from the installed disc; "
                 + $"{scriptHeaders.Count} script headers and {programGroups.Count} programs; "
                 + $"{eventData.Images.Count} stage images; the first holds {worldScript.Instructions.Count} instructions and {eventImage.Records.Count} records, {withText} of them with the game's own text; "
