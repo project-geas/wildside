@@ -202,32 +202,26 @@ public partial class BattleScene : Control
         };
         _arenaSubViewport.AddChild(floor);
         _arenaRingMat = new StandardMaterial3D { AlbedoColor = new Color(0.66f, 0.30f, 0.12f), Roughness = 0.95f };
-        var mesaMat = _arenaMesaMat = CreateCelMaterial(new Color(0.56f, 0.30f, 0.18f), 0.45f);
+        var mesaMat = _arenaMesaMat = CreateCelMaterial(new Color(0.36f, 0.20f, 0.14f), 0.75f);
         for (int m = 0; m < 6; m++)
         {
             float mang = m * (MathF.PI * 2f / 6f) + 0.55f;
-            float mh = 18f + (m % 3) * 8f;
+            float mh = 9f + (m % 3) * 4f;
             _arenaSubViewport.AddChild(new MeshInstance3D
             {
-                Mesh = new CylinderMesh { TopRadius = 16f + (m % 2) * 6f, BottomRadius = 26f + (m % 3) * 5f, Height = mh, RadialSegments = 7 },
-                Position = new Vector3(MathF.Cos(mang) * 112f, mh * 0.45f, MathF.Sin(mang) * 112f),
+                Mesh = new CylinderMesh { TopRadius = 22f + (m % 2) * 8f, BottomRadius = 38f + (m % 3) * 6f, Height = mh, RadialSegments = 9 },
+                Position = new Vector3(MathF.Cos(mang) * 138f, mh * 0.42f, MathF.Sin(mang) * 138f),
                 MaterialOverride = mesaMat,
             });
         }
-        var orbRoot = new Node3D { Name = "ArenaCelestialOrb", Position = new Vector3(52f, 18f, -130f) };
-        _arenaOrbMat = CreateEmissiveMaterial(new Color(1.0f, 0.92f, 0.56f), new Color(1.0f, 0.86f, 0.44f), 1.6f);
+        var orbRoot = new Node3D { Name = "ArenaCelestialOrb", Position = new Vector3(52f, 22f, -145f) };
+        _arenaOrbMat = CreateEmissiveMaterial(new Color(1.0f, 0.92f, 0.56f), new Color(1.0f, 0.86f, 0.44f), 1.4f);
         orbRoot.AddChild(new MeshInstance3D
         {
-            Mesh = new SphereMesh { Radius = 11f },
+            Mesh = new SphereMesh { Radius = 8f },
             MaterialOverride = _arenaOrbMat,
         });
-        _arenaOrbHaloMat = CreateEmissiveMaterial(new Color(1.0f, 0.84f, 0.42f, 0.45f), new Color(1.0f, 0.78f, 0.34f), 1.4f, alpha: true);
-        orbRoot.AddChild(new MeshInstance3D
-        {
-            Mesh = new TorusMesh { InnerRadius = 12.2f, OuterRadius = 14.5f },
-            RotationDegrees = new Vector3(78f, 0f, -14f),
-            MaterialOverride = _arenaOrbHaloMat,
-        });
+        _arenaOrbHaloMat = CreateEmissiveMaterial(new Color(1.0f, 0.84f, 0.42f, 0.35f), new Color(1.0f, 0.78f, 0.34f), 1.2f, alpha: true);
         _arenaSubViewport.AddChild(orbRoot);
         ArrayMesh? arenaRelic40 = _content.LoadStageObjectMesh(40);
         ArrayMesh? arenaRelic30 = _content.LoadStageObjectMesh(30);
