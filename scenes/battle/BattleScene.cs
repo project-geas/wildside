@@ -24,6 +24,8 @@ public partial class BattleScene : Control
     private Node3D _enemyRoot3D = null!;
     private Node3D _partyRoot3D = null!;
     private Camera3D _arenaCamera3D = null!;
+    private IReadOnlyList<Wild3BattleCameraShot> _retailCameraShots = [];
+    private int _retailCameraShotIndex;
     private ProceduralSkyMaterial? _arenaSkyMat;
     private StandardMaterial3D? _arenaFloorMat;
     private StandardMaterial3D? _arenaRingMat;
@@ -279,7 +281,15 @@ public partial class BattleScene : Control
             Position = new Vector3(-12f, 9.2f, 13f),
             RotationDegrees = new Vector3(180f, 0f, 0f),
             Visible = false,
-            MaterialOverride = CreateEmissiveMaterial(new Color(0.32f, 0.92f, 1.0f), new Color(0.24f, 0.85f, 1.0f), 1.9f),
+            MaterialOverride = new StandardMaterial3D
+            {
+                AlbedoTexture = _content.LoadBattleEffectTexture(0),
+                AlbedoColor = new Color(0.32f, 0.92f, 1.0f),
+                EmissionEnabled = true,
+                Emission = new Color(0.24f, 0.85f, 1.0f),
+                EmissionEnergyMultiplier = 1.9f,
+                ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded,
+            },
         };
         _arenaSubViewport.AddChild(_activeDrifterChevron3D);
         _activePartyRing3D = new MeshInstance3D
@@ -292,7 +302,16 @@ public partial class BattleScene : Control
         _impactBurst3D = new MeshInstance3D
         {
             Mesh = new SphereMesh { Radius = 3.2f },
-            MaterialOverride = CreateEmissiveMaterial(new Color(1.0f, 0.86f, 0.32f, 0.85f), new Color(1.0f, 0.72f, 0.22f), 2.2f, alpha: true),
+            MaterialOverride = new StandardMaterial3D
+            {
+                AlbedoTexture = _content.LoadGuardianTexture(0),
+                AlbedoColor = new Color(1.0f, 0.86f, 0.32f, 0.85f),
+                EmissionEnabled = true,
+                Emission = new Color(1.0f, 0.72f, 0.22f),
+                EmissionEnergyMultiplier = 2.2f,
+                ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded,
+                Transparency = BaseMaterial3D.TransparencyEnum.Alpha,
+            },
             Visible = false,
         };
         _arenaSubViewport.AddChild(_impactBurst3D);
@@ -912,6 +931,8 @@ public partial class BattleScene : Control
         _enemySprite.Texture = _content.LoadMonsterTexture(monsterIds[0]);
         _enemySprite.Visible = !any3D;
 
+        _retailCameraShots = _content.LoadBattleCameraShots(monsterIds[0]);
+        _retailCameraShotIndex = 0;
         PlayBgmTrack(Battle.IsBossBattle ? 12 : 10);
         string initTag = Battle.Initiative switch
         {
@@ -1331,11 +1352,88 @@ public partial class BattleScene : Control
             if (_sfxPlayer is not null) _sfxPlayer.VolumeDb = _content.EffectiveSfxVolumeDb;
             GetViewport().SetInputAsHandled();
         }
+        else if (@event is InputEventKey { Pressed: true, Keycode: Key.C })
+        {
+            CycleRetailCameraShot();
+            GetViewport().SetInputAsHandled();
+        }
+        else if (@event is InputEventKey { Pressed: true, Keycode: Key.Q })
+        {
+            ExecuteFullPartyRound();
+            GetViewport().SetInputAsHandled();
+        }
         else if (@event.IsActionPressed("ps_circle") || @event.IsActionPressed("ps_start"))
         {
             ConfirmCommand();
             GetViewport().SetInputAsHandled();
         }
+    }
+
+    /// <summary>Advances to the next retail <c>STG/BTLKAR.BIN</c> battle camera shot for this encounter.</summary>
+    public int CycleRetailCameraShot()
+    {
+        if (_retailCameraShots.Count == 0) return 0;
+        _retailCameraShotIndex = (_retailCameraShotIndex + 1) % _retailCameraShots.Count;
+        return _retailCameraShotIndex;
+    }
+
+    /// <summary>
+    /// Executes a full Wild Arms 3 RFX-interleaved battle round for all living party members via
+    /// <see cref="Wild3Battle.ExecuteQueuedRound"/>, updating VFX, retail camera framing, and outcome HUD.
+    /// </summary>
+    public IReadOnlyList<string> ExecuteFullPartyRound(IReadOnlyList<Wild3QueuedCommand>? customCommands = null)
+    {
+        if (Battle is not { Outcome: Wild3BattleOutcome.Ongoing } battle) return [];
+        IReadOnlyList<Wild3QueuedCommand> commands = customCommands ?? BuildDefaultRoundCommands();
+        IReadOnlyList<string> log = battle.ExecuteQueuedRound(commands, _content.Catalog);
+        if (log.Count > 0)
+        {
+            PlayBattleSfx(0);
+            CycleRetailCameraShot();
+            string summary = log[^1];
+            if (battle.Outcome == Wild3BattleOutcome.Victory)
+                _logLabel.Text = FormatVictoryText(summary);
+            else if (battle.Outcome == Wild3BattleOutcome.Defeat)
+                _logLabel.Text = $"{summary} Party defeated...";
+            else
+                _logLabel.Text = string.Join("  ", log.Count > 2 ? [log[^2], log[^1]] : log);
+            RefreshView();
+        }
+        return log;
+    }
+
+    private List<Wild3QueuedCommand> BuildDefaultRoundCommands()
+    {
+        var cmds = new List<Wild3QueuedCommand>(_content.World.Party.Count);
+        int injuredAlly = -1;
+        for (int i = 0; i < _content.World.Party.Count; i++)
+        {
+            Wild3PartyMember m = _content.World.Party[i];
+            if (m.Hp > 0 && m.Hp * 100 < m.MaxHp * 40) { injuredAlly = i; break; }
+        }
+        for (int i = 0; i < _content.World.Party.Count; i++)
+        {
+            Wild3PartyMember m = _content.World.Party[i];
+            if (m.Hp <= 0) continue;
+            if (injuredAlly >= 0 && m.Fp >= 15)
+            {
+                cmds.Add(new Wild3QueuedCommand(i, Wild3BattleCommandKind.HealArcana, injuredAlly, 15));
+                injuredAlly = -1;
+            }
+            else if (m.Bullets <= 0)
+            {
+                cmds.Add(new Wild3QueuedCommand(i, Wild3BattleCommandKind.Reload));
+            }
+            else if (m.Fp >= 25)
+            {
+                cmds.Add(new Wild3QueuedCommand(i, Wild3BattleCommandKind.LockOn, _selectedEnemy, 25));
+            }
+            else
+            {
+                cmds.Add(new Wild3QueuedCommand(i, Wild3BattleCommandKind.Attack, _selectedEnemy));
+            }
+        }
+        return cmds;
     }
 
     public Wild3EnemyAnalysis? AnalyzeSelectedEnemy()
@@ -1921,6 +2019,8 @@ public partial class BattleScene : Control
                 _actionCamEye = new Vector3(ep.X + side, 13.5f, 34f);
                 _actionCamLook = new Vector3(ep.X, 4.5f, ep.Z);
                 _actionCamTimer = 0.85f;
+        if (_retailCameraShots.Count > 0)
+            _retailCameraShotIndex = (_retailCameraShotIndex + 1) % _retailCameraShots.Count;
             }
         }
     }
@@ -2211,6 +2311,16 @@ public partial class BattleScene : Control
         {
             Vector3 defaultEye = new(0f, 18f, 44f);
             Vector3 defaultLook = new(0f, 3.5f, -4f);
+            float targetFov = 42f;
+            if (_retailCameraShots.Count > 0)
+            {
+                Wild3BattleCameraShot shot = _retailCameraShots[_retailCameraShotIndex % _retailCameraShots.Count];
+                // Project the retail STG/BTLKAR.BIN shot angle and FOV onto the arena framing envelope.
+                float yaw = MathF.Atan2(shot.EyeX - shot.TargetX, MathF.Abs(shot.EyeZ - shot.TargetZ) + 20f);
+                defaultEye = new Vector3(MathF.Sin(yaw) * 14f, Math.Clamp(14f + MathF.Abs(shot.EyeY) * 0.12f, 14f, 24f), 44f);
+                targetFov = Math.Clamp(shot.FovDegrees, 38f, 56f);
+            }
+            _arenaCamera3D.Fov = Mathf.Lerp(_arenaCamera3D.Fov, targetFov, Math.Clamp(dt * 4f, 0f, 1f));
             if (_actionCamTimer > 0f)
             {
                 _actionCamTimer = Math.Max(0f, _actionCamTimer - dt);

@@ -1506,7 +1506,6 @@ public sealed class Wild3World(int valueCount)
     /// <summary>Gets the quantity held of retail item <paramref name="itemId"/>.</summary>
     public int GetItemCount(int itemId) => itemId >= 0 && itemId < _items.Length ? _items[itemId] : 0;
 
-    /// <summary>Sets the quantity held of retail item <paramref name="itemId"/>.</summary>
     /// <summary>Decrements <paramref name="itemId"/> by 1 if at least one is in inventory, returning true on success.</summary>
     public bool TryConsumeItem(int itemId)
     {
@@ -1516,6 +1515,7 @@ public sealed class Wild3World(int valueCount)
         return true;
     }
 
+    /// <summary>Sets the quantity held of retail item <paramref name="itemId"/>.</summary>
     public void SetItemCount(int itemId, int count) { if (itemId >= 0 && itemId < _items.Length) _items[itemId] = Math.Clamp(count, 0, 99); }
 
     /// <summary>The value of one of the campaign's values.</summary>

@@ -1184,8 +1184,55 @@ public partial class StageSceneContracts : Node
             content.World.RestAtInn();
 
             // Milestone 3: Wild3BattleArenaArchive (124 STG/BTLKAR.BIN arenas + BTL/BTLODT.BIN battle actor table).
-            if (content.BattleArenas is not { Arenas.Count: 124, BattleObjects.Count: >= 16 })
+            if (content.BattleArenas is not { Arenas.Count: 124, BattleObjects.Count: >= 16, CameraSetCount: 62 })
                 throw new InvalidOperationException($"Wild3BattleArenaArchive unexpected counts: arenas={content.BattleArenas?.Arenas.Count}, objects={content.BattleArenas?.BattleObjects.Count}.");
+            var camShots = content.LoadBattleCameraShots(0);
+            if (camShots.Count < 4 || camShots[0].FovDegrees is < 10f or > 120f)
+                throw new InvalidOperationException($"STG/BTLKAR.BIN camera shots decode failed: count={camShots.Count}.");
+            using (var karStream = System.IO.File.OpenRead(System.IO.Path.Combine(content.GlobalRoot, Installation.RetailInstallation.DiscFolder, Wild3BattleArenaArchive.ArenaFile)))
+            {
+                byte[]? animBlock = content.BattleArenas.DecodeCameraAnimationBlock(karStream, 0);
+                if (animBlock is not { Length: >= 20000 } || animBlock[0] != (byte)'2' || animBlock[1] != (byte)'1' || animBlock[2] != (byte)'3')
+                    throw new InvalidOperationException($"STG/BTLKAR.BIN camera animation block unpack failed: len={animBlock?.Length}.");
+            }
+            // Phase 270-271: Guardian/VFX texture archives (BTL/BTLDMED.BIN, BTL/BTLANM.BIN) + Field/Overworld animation archives (STG/STGANM.BIN, STG/OUTANM.BIN).
+            if (content.GuardianEffects is not { Textures.Count: >= 3 } || content.LoadGuardianTexture(0) is null)
+                throw new InvalidOperationException($"BTL/BTLDMED.BIN Guardian texture decode failed: count={content.GuardianEffects?.Textures.Count}.");
+            if (content.BattleEffects is not { Textures.Count: >= 5 } || content.LoadBattleEffectTexture(0) is null)
+                throw new InvalidOperationException($"BTL/BTLANM.BIN Battle VFX texture decode failed: count={content.BattleEffects?.Textures.Count}.");
+            if (content.StageAnimations is not { Pairs.Count: 188 } || content.OverworldAnimations is not { Pairs.Count: 32 })
+                throw new InvalidOperationException($"Animation archive counts unexpected: stg={content.StageAnimations?.Pairs.Count}, out={content.OverworldAnimations?.Pairs.Count}.");
+            using (var stgAnmStream = System.IO.File.OpenRead(System.IO.Path.Combine(content.GlobalRoot, Installation.RetailInstallation.DiscFolder, Wild3AnimationArchive.StageAnimFile)))
+            {
+                if (content.StageAnimations.DecodeTrack(stgAnmStream, 0) is not { HasAnmMagic: true, UnpackedBytes: >= 10000 })
+                    throw new InvalidOperationException("STG/STGANM.BIN track 0 decode failed.");
+            }
+            using (var outAnmStream = System.IO.File.OpenRead(System.IO.Path.Combine(content.GlobalRoot, Installation.RetailInstallation.DiscFolder, Wild3AnimationArchive.OverworldAnimFile)))
+            {
+                if (content.OverworldAnimations.DecodeTrack(outAnmStream, 0) is not { HasAnmMagic: true, UnpackedBytes: >= 10000 })
+                    throw new InvalidOperationException("STG/OUTANM.BIN track 0 decode failed.");
+            }
+            // Phase 272: Full-party RFX-interleaved battle round queue + retail SCUS_972.03 skill name resolution.
+            {
+                var roundWorld = new Wild3World(256);
+                content.Catalog!.EnsureDefaultParty(roundWorld);
+                var roundBattle = new Wild3Battle(0, roundWorld, [
+                    new Wild3Enemy("Goblin", 500, 12, 5, 10, 10, 10, 5),
+                    new Wild3Enemy("Goblin B", 500, 12, 5, 10, 10, 8, 5),
+                ]);
+                foreach (var pm in roundWorld.Party) { pm.Fp = 50; pm.Bullets = pm.MaxBullets; }
+                var roundLog = roundBattle.ExecuteQueuedRound([
+                    new Wild3QueuedCommand(0, Wild3BattleCommandKind.ProtectArcana),
+                    new Wild3QueuedCommand(1, Wild3BattleCommandKind.Attack, 0),
+                    new Wild3QueuedCommand(2, Wild3BattleCommandKind.LockOn, 0),
+                    new Wild3QueuedCommand(3, Wild3BattleCommandKind.Focus),
+                ], content.Catalog);
+                if (roundLog.Count < 4 || !roundBattle.PartyProtected)
+                    throw new InvalidOperationException($"ExecuteQueuedRound failed: log={roundLog.Count}, protected={roundBattle.PartyProtected}.");
+                string cleanDesc = content.Catalog.FormatItemDescription(4);
+                if (cleanDesc.Contains('{') || !cleanDesc.Contains("Poison", StringComparison.Ordinal))
+                    throw new InvalidOperationException($"FormatItemDescription(4) did not clean retail tag: {cleanDesc}");
+            }
 
             // Whole-archive 256-model STG/STGOUT.BIN sweep: verify LoadFieldModelMesh decodes retail 3D field models cleanly.
             int decodedOutModels = 0;
