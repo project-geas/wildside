@@ -1,0 +1,1037 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+using System;
+using System.Buffers.Binary;
+using System.Collections.Generic;
+using System.Text;
+using Wol.Games.WildArms.Scripts;
+
+namespace Wol.Games.Wild3;
+
+/// <summary>
+/// A stage transition requested by event opcode <c>0x10</c>: the target stage module, map slice, spawn coordinates
+/// and facing angle in the disc's own signed half-words.
+/// </summary>
+public readonly record struct Wild3EventWarp(
+    short StageModule,
+    short MapSlice,
+    short X,
+    short Y,
+    short Z,
+    short Rotation);
+
+/// <summary>A screen fade requested by event opcode <c>0x0F</c>.</summary>
+public readonly record struct Wild3EventFade(sbyte Mode, byte R, byte G, byte B, byte A, byte Frames);
+
+/// <summary>An actor placement requested by event opcode <c>0x11</c>.</summary>
+public readonly record struct Wild3EventActorPlacement(
+    short ActorId,
+    short X,
+    short Y,
+    short Z,
+    short Rotation,
+    short AnimId,
+    short Speed,
+    short Flags);
+
+/// <summary>
+/// Wild Arms 3's retail event script virtual machine: the 36-opcode bytecode interpreter (<c>0x00</c>–<c>0x23</c>)
+/// and expression evaluator (<c>0x00</c>–<c>0x2A</c>) read from <c>SCUS_972.03</c> (<c>0x002B51C0</c>,
+/// <c>0x002B4EE0</c>, <c>0x002B4F90</c>).
+/// <para>
+/// Every opcode is declared and implemented once in <see cref="Opcodes"/> and applies uniformly to every event
+/// script across all 78 stage images of <c>STG/STGEVTD.BIN</c>.
+/// </para>
+/// </summary>
+public sealed class Wild3EventVm
+{
+    /// <summary>The interpreter's name, reported in faults.</summary>
+    public const string Name = "wild3.event";
+
+    /// <summary>How many opcodes the retail dispatch table at <c>0x002B51C0</c> defines (<c>0x00</c>–<c>0x23</c>).</summary>
+    public const int OpcodeCount = 36;
+
+    /// <summary>Maximum Gella enforced by expression write <c>0x21</c> (<c>0x0098967F</c>).</summary>
+    public const int MaxGella = 9_999_999;
+
+    /// <summary>Call target sentinel (<c>0xFFFFFE</c>) that opcode <c>0x01</c> treats as a no-op call.</summary>
+    private const uint NoOpCallTarget = 0xFFFFFE;
+
+    private readonly struct LoopFrame(int startOffset, int endOffset)
+    {
+        public int StartOffset { get; } = startOffset;
+        public int EndOffset { get; } = endOffset;
+    }
+
+    private readonly List<LoopFrame> _loops = [];
+    private readonly List<int> _args = [];
+    private readonly List<int> _argFrames = [];
+    private readonly List<Wild3EventActorPlacement> _placedActors = [];
+    private readonly int[] _actorFacings = new int[64];
+    private readonly List<int> _trace = [];
+    private readonly int[] _localItems = new int[Wild3Catalog.ItemCount];
+    private readonly int[] _stats26 = new int[256];
+    private readonly int[] _stats2A = new int[256];
+    private readonly Random _random;
+    private readonly Wild3World? _world;
+    private readonly Wild3Catalog? _catalog;
+    private int _loopWraps;
+
+    private int _accumulator;
+    private int _localGella;
+    private short _speakerId = -1;
+    private byte _windowMode;
+
+    /// <summary>The single opcode table for all Wild Arms 3 event scripts.</summary>
+    public ScriptOpcodeTable Opcodes { get; } = new(Name);
+
+    /// <summary>The most recent stage transition requested by opcode <c>0x10</c>, if any.</summary>
+    public Wild3EventWarp? PendingWarp { get; private set; }
+
+    /// <summary>The most recent screen fade requested by opcode <c>0x0F</c>, if any.</summary>
+    public Wild3EventFade? ActiveFade { get; private set; }
+
+    /// <summary>Actors placed during the current event run by opcode <c>0x11</c>.</summary>
+    public IReadOnlyList<Wild3EventActorPlacement> PlacedActors => _placedActors;
+
+    /// <summary>The most recent effect/battle request id from opcode <c>0x1C</c>, or -1 if none.</summary>
+    public int LastEffectOrBattle { get; private set; } = -1;
+
+    /// <summary>The most recent stage module hook id invoked by opcode <c>0x0E</c>, or -1 if none.</summary>
+    public int LastStageHook { get; private set; } = -1;
+
+    /// <summary>Optional callback invoked whenever opcode <c>0x0E</c> triggers a stage module hook.</summary>
+    public Action<ushort>? OnStageHook { get; set; }
+
+    /// <summary>Most recent camera target set by opcode <c>0x16</c>, if any.</summary>
+    public WildArmsCamera? LastCamera { get; private set; }
+
+    /// <summary>Total instructions executed since the last <see cref="ResetExecutionState"/>.</summary>
+    public int ExecutedInstructions { get; private set; }
+
+    /// <summary>Peak subroutine call depth observed during execution.</summary>
+    public int MaxCallDepth { get; private set; }
+
+    /// <summary>When true, records every fetched program counter offset in <see cref="TraceLog"/>.</summary>
+    public bool EnableTrace { get; set; }
+
+    /// <summary>Program counter offsets recorded when <see cref="EnableTrace"/> is enabled.</summary>
+    public IReadOnlyList<int> TraceLog => _trace;
+
+    /// <summary>Most recent BGM track ID requested by opcode <c>0x19</c>, or -1 if none.</summary>
+    public int CurrentBgmId { get; private set; } = -1;
+
+    /// <summary>Current dialogue window mode set by opcode <c>0x03</c>.</summary>
+    public byte WindowMode => _windowMode;
+
+    /// <summary>Current dialogue speaker ID set by opcode <c>0x03</c>, or -1 if closed.</summary>
+    public short CurrentSpeakerId => _speakerId;
+
+    /// <summary>Returns the most recent facing direction recorded for <paramref name="actorId"/> by opcode <c>0x1B</c>.</summary>
+    public int ActorFacing(int actorId) => actorId >= 0 && actorId < _actorFacings.Length ? _actorFacings[actorId] : 0;
+
+    /// <summary>Frame count requested by the most recent <c>0x0D</c> wait opcode (0 if not a timed wait).</summary>
+    public int WaitFrames { get; private set; }
+
+    /// <summary>True when the VM yielded on <c>0x06</c>/<c>0x07</c> waiting for the player to advance dialogue.</summary>
+    public bool WaitingForMessage { get; private set; }
+
+    /// <summary>Clears any pending wait state before resuming the machine.</summary>
+    public void ClearWait()
+    {
+        WaitFrames = 0;
+        WaitingForMessage = false;
+    }
+
+    /// <summary>The current Gella balance accessible to event expressions (<c>0x21</c>).</summary>
+    public int Gella
+    {
+        get => _world is not null ? _world.Gella : _localGella;
+        set
+        {
+            int clamped = Math.Clamp(value, 0, MaxGella);
+            if (_world is not null)
+            {
+                if (clamped > _world.Gella) _world.TotalGellaEarned += clamped - _world.Gella;
+                _world.Gella = clamped;
+            }
+            else _localGella = clamped;
+        }
+    }
+
+    /// <summary>The expression accumulator (<c>0x11</c>).</summary>
+    public int Accumulator => _accumulator;
+
+    public Wild3EventVm(Wild3World? world = null, int randomSeed = 0, Wild3Catalog? catalog = null)
+    {
+        _world = world;
+        _catalog = catalog;
+        _random = new Random(randomSeed);
+        RegisterOpcodes();
+    }
+
+    /// <summary>Creates a <see cref="ScriptMachine"/> bound to this VM's opcode table and pre-fetch loop-wrap hook.</summary>
+    public ScriptMachine Create(IWildArmsHost host, int variableCount = 512, int instructionBudget = 4096)
+    {
+        var machine = new ScriptMachine(host, new ScriptVariables(variableCount), Opcodes, instructionBudget);
+        machine.BeforeFetch = WrapLoopBeforeFetch;
+        return machine;
+    }
+
+    /// <summary>Resets transient execution stacks and starts <paramref name="eventIndex"/> in <paramref name="image"/>.</summary>
+    public void Start(ScriptMachine machine, Wild3EventImage image, int eventIndex, string name)
+    {
+        ResetExecutionState();
+        machine.BeforeFetch = WrapLoopBeforeFetch;
+        ScriptProgram program = image.ToEventProgram(name);
+        if (eventIndex < 0 || eventIndex >= program.Entries.Count)
+            throw new ArgumentOutOfRangeException(nameof(eventIndex), $"Event image {name} has {program.Entries.Count} entries; index {eventIndex} is out of range.");
+        machine.Start(program, program.Entries[eventIndex]);
+    }
+
+    /// <summary>Clears transient execution stacks (loops, argument frames, pending warp).</summary>
+    public void ResetExecutionState()
+    {
+        _loops.Clear();
+        _loopWraps = 0;
+        _args.Clear();
+        _argFrames.Clear();
+        _speakerId = -1;
+        _windowMode = 0;
+        PendingWarp = null;
+        ActiveFade = null;
+        _placedActors.Clear();
+        LastStageHook = -1;
+        LastCamera = null;
+        ExecutedInstructions = 0;
+        _trace.Clear();
+        CurrentBgmId = -1;
+        MaxCallDepth = 0;
+        Array.Clear(_actorFacings);
+        LastEffectOrBattle = -1;
+        WaitFrames = 0;
+        WaitingForMessage = false;
+        _accumulator = 0;
+    }
+
+    /// <summary>Scans every reachable event instruction across all images in <paramref name="eventData"/>.</summary>
+    /// <summary>Collects all distinct <c>0x0E</c> stage-module hook IDs referenced across every reachable entry in <paramref name="eventData"/>.</summary>
+    public IReadOnlyList<ushort> CollectStageHooks(Wild3EventData eventData)
+    {
+        var hooks = new HashSet<ushort>();
+        for (int index = 0; index < eventData.Images.Count; index++)
+        {
+            Wild3EventImage image = eventData.ImageAt(index);
+            if (image.EventEntries.Count == 0) continue;
+            ScriptProgram prog = image.ToEventProgram($"stage_{index:D2}");
+            ReadOnlySpan<byte> code = prog.Code.Span;
+            var visited = new HashSet<int>();
+            var queue = new Queue<int>();
+            foreach (int entry in prog.Entries) if (visited.Add(entry)) queue.Enqueue(entry);
+            while (queue.Count > 0)
+            {
+                int pc = queue.Dequeue();
+                if (pc < 0 || pc >= code.Length) continue;
+                byte op = code[pc];
+                ScriptOperandLayout? layout = Opcodes.LayoutOf(op);
+                int opLen = layout?.LengthOf(code[(pc + 1)..]) ?? 0;
+                if (opLen < 0 || pc + 1 + opLen > code.Length) continue;
+                if (op == 0x0E && opLen == 2)
+                    hooks.Add(BinaryPrimitives.ReadUInt16LittleEndian(code.Slice(pc + 1, 2)));
+                foreach (int target in ExtractBranchTargets(op, code.Slice(pc + 1, opLen), prog.Origin))
+                    if (target >= 0 && target < code.Length && visited.Add(target)) queue.Enqueue(target);
+                int next = pc + 1 + opLen;
+                if (!StopsFallThrough(op) && next < code.Length && visited.Add(next)) queue.Enqueue(next);
+            }
+        }
+        var sorted = new List<ushort>(hooks);
+        sorted.Sort();
+        return sorted;
+    }
+
+    public ScriptOpcodeScan ScanAll(Wild3EventData eventData)
+    {
+        var programs = new List<ScriptProgram>(eventData.Images.Count);
+        for (int index = 0; index < eventData.Images.Count; index++)
+        {
+            Wild3EventImage image = eventData.ImageAt(index);
+            if (image.EventEntries.Count == 0) continue;
+            programs.Add(image.ToEventProgram($"stage_{index:D2}"));
+        }
+        return Opcodes.ScanReachable(programs, ExtractBranchTargets, StopsFallThrough);
+    }
+
+    private void RegisterOpcodes()
+    {
+        Opcodes.Register(0x00, "ret", ScriptOperandLayout.None, OpReturn);
+        Opcodes.Register(0x01, "call", LayoutFixed(3), OpCall);
+        Opcodes.Register(0x02, "exit", ScriptOperandLayout.None, OpExit);
+        Opcodes.Register(0x03, "win_open", ScriptOperandLayout.Measured(MeasureWinOpen), OpWinOpen);
+        Opcodes.Register(0x04, "win_close", ScriptOperandLayout.None, OpWinClose);
+        Opcodes.Register(0x05, "win_close_wait", ScriptOperandLayout.None, OpWinClose);
+        Opcodes.Register(0x06, "text", ScriptOperandLayout.Measured(MeasureText), OpText);
+        Opcodes.Register(0x07, "text_wait", ScriptOperandLayout.Measured(MeasureText), OpText);
+        Opcodes.Register(0x08, "assign", ScriptOperandLayout.Measured(MeasureAssign), OpAssign);
+        Opcodes.Register(0x09, "jmp", LayoutFixed(3), OpJump);
+        Opcodes.Register(0x0A, "break", LayoutFixed(3), OpBreak);
+        Opcodes.Register(0x0B, "jz", ScriptOperandLayout.Measured(MeasureBranchExpr), OpBranchIfFalse);
+        Opcodes.Register(0x0C, "while", ScriptOperandLayout.Measured(MeasureBranchExpr), OpWhile);
+        Opcodes.Register(0x0D, "wait", ScriptOperandLayout.Measured(MeasureWait), OpWait);
+        Opcodes.Register(0x0E, "stage_hook", LayoutFixed(2), OpStageHook);
+        Opcodes.Register(0x0F, "fade", ScriptOperandLayout.Measured(MeasureFade), OpFade);
+        Opcodes.Register(0x10, "warp", LayoutFixed(12), OpWarp);
+        Opcodes.Register(0x11, "place", LayoutFixed(16), OpPlace);
+        Opcodes.Register(0x12, "push_arg", ScriptOperandLayout.Measured(MeasureExprRead), OpPushArg);
+        Opcodes.Register(0x13, "args_begin", ScriptOperandLayout.None, OpArgsBegin);
+        Opcodes.Register(0x14, "args_end", ScriptOperandLayout.None, OpArgsEnd);
+        Opcodes.Register(0x15, "flag_trig", LayoutFixed(6), OpSkipAll);
+        Opcodes.Register(0x16, "cam_set", LayoutFixed(14), OpCamera);
+        Opcodes.Register(0x17, "act_action", LayoutFixed(2), OpSkipAll);
+        Opcodes.Register(0x18, "act_action_wait", LayoutFixed(2), OpWaitShort);
+        Opcodes.Register(0x19, "act_path", ScriptOperandLayout.Measured(MeasureActorPath), OpActorPath);
+        Opcodes.Register(0x1A, "sfx", LayoutFixed(3), OpPlaySfx);
+        Opcodes.Register(0x1B, "bgm", LayoutFixed(3), OpPlayBgm);
+        Opcodes.Register(0x1C, "effect_battle", LayoutFixed(5), OpEffectBattle);
+        Opcodes.Register(0x1D, "act_face", LayoutFixed(4), OpActorFace);
+        Opcodes.Register(0x1E, "light", LayoutFixed(10), OpSkipAll);
+        Opcodes.Register(0x1F, "cam_move", LayoutFixed(14), OpCamera);
+        Opcodes.Register(0x20, "act_look", LayoutFixed(4), OpSkipAll);
+        Opcodes.Register(0x21, "subsys", ScriptOperandLayout.None, OpSkipAll);
+        Opcodes.Register(0x22, "sys_param", LayoutFixed(2), OpSkipAll);
+        Opcodes.Register(0x23, "sys_param5", LayoutFixed(10), OpSkipAll);
+    }
+
+    private static ScriptOperandLayout LayoutFixed(int bytes) =>
+        ScriptOperandLayout.Measured(span => span.Length >= bytes ? bytes : -1);
+
+    private static bool StopsFallThrough(byte opcode) => opcode is 0x00 or 0x02 or 0x09 or 0x0A;
+
+    private static IReadOnlyList<uint> ExtractBranchTargets(byte opcode, ReadOnlySpan<byte> operands, uint origin)
+    {
+        switch (opcode)
+        {
+            case 0x01:
+            case 0x09:
+            case 0x0A:
+            {
+                if (operands.Length < 3) return [];
+                uint target = ReadUInt24(operands);
+                return target == NoOpCallTarget ? [] : [target];
+            }
+            case 0x0B:
+            case 0x0C:
+            {
+                int exprLen = MeasureExprRead(operands);
+                if (exprLen < 0 || exprLen + 3 > operands.Length) return [];
+                return [ReadUInt24(operands[exprLen..])];
+            }
+            default:
+                return [];
+        }
+    }
+
+    private static uint ReadUInt24(ReadOnlySpan<byte> bytes) =>
+        (uint)(bytes[0] | (bytes[1] << 8) | (bytes[2] << 16));
+
+    // ---- Operand length measurement (matching SCUS_972.03 exact byte consumption) ----
+
+    private static int MeasureWinOpen(ReadOnlySpan<byte> operands)
+    {
+        if (operands.Length < 3) return -1;
+        int total = operands[0] switch
+        {
+            3 => 13,
+            4 => 9,
+            _ => 3,
+        };
+        return total <= operands.Length ? total : -1;
+    }
+
+    private static int MeasureText(ReadOnlySpan<byte> operands)
+    {
+        int at = 0;
+        while (at < operands.Length)
+        {
+            byte b = operands[at];
+            if (b is 0x00 or 0xFD or 0xFE or 0xFF) return at + 1;
+            if ((b >= 0x81 && b <= 0x9F) || (b >= 0xE0 && b <= 0xFC))
+                at += 2;
+            else
+                at += 1;
+        }
+        return -1;
+    }
+
+    private static int MeasureAssign(ReadOnlySpan<byte> operands)
+    {
+        int rhs = MeasureExprRead(operands);
+        if (rhs < 0) return -1;
+        int lhs = MeasureExprWrite(operands[rhs..]);
+        return lhs < 0 ? -1 : rhs + lhs;
+    }
+
+    private static int MeasureBranchExpr(ReadOnlySpan<byte> operands)
+    {
+        int expr = MeasureExprRead(operands);
+        if (expr < 0 || expr + 3 > operands.Length) return -1;
+        return expr + 3;
+    }
+
+    private static int MeasureWait(ReadOnlySpan<byte> operands)
+    {
+        if (operands.Length < 2) return -1;
+        short mode = BinaryPrimitives.ReadInt16LittleEndian(operands);
+        int total = mode is -6 or -8 or -7 or -14 or -13 or -15 or -2 ? 4 : 2;
+        return total <= operands.Length ? total : -1;
+    }
+
+    private static int MeasureFade(ReadOnlySpan<byte> operands)
+    {
+        if (operands.Length < 1) return -1;
+        int total = (sbyte)operands[0] == -1 ? 9 : 1;
+        return total <= operands.Length ? total : -1;
+    }
+
+    private static int MeasureActorPath(ReadOnlySpan<byte> operands)
+    {
+        if (operands.Length < 2) return -1;
+        int at = 2;
+        while (at + 2 <= operands.Length)
+        {
+            short cmd = BinaryPrimitives.ReadInt16LittleEndian(operands[at..]);
+            if (cmd is -1 or -2) return at + 2;
+            int step = cmd switch
+            {
+                -11 or -13 or -17 or -19 or -20 or -21 or -22 => 4,
+                -12 or -15 or -18 => 10,
+                -14 => 2,
+                -10 => -1,
+                _ => 8,
+            };
+            if (step < 0 || at + step > operands.Length) return -1;
+            at += step;
+        }
+        return -1;
+    }
+
+    private static int MeasureExprRead(ReadOnlySpan<byte> operands)
+    {
+        if (operands.Length < 1) return -1;
+        byte tag = operands[0];
+        if (tag <= 0x08 || (tag >= 0x0A && tag <= 0x0E))
+        {
+            int a = MeasureExprRead(operands[1..]);
+            if (a < 0) return -1;
+            int b = MeasureExprRead(operands[(1 + a)..]);
+            return b < 0 ? -1 : 1 + a + b;
+        }
+        if (tag is 0x09 or 0x12 or 0x13 or 0x14 or 0x22 or 0x26)
+        {
+            int a = MeasureExprRead(operands[1..]);
+            return a < 0 ? -1 : 1 + a;
+        }
+        return tag switch
+        {
+            0x10 => operands.Length >= 3 ? 3 : -1,
+            0x11 or 0x21 or 0x2A => 1,
+            0x15 => operands.Length >= 4 ? 4 : -1,
+            0x16 => operands.Length >= 2 ? 2 : -1,
+            _ => -1,
+        };
+    }
+
+    private static int MeasureExprWrite(ReadOnlySpan<byte> operands)
+    {
+        if (operands.Length < 1) return -1;
+        byte tag = operands[0];
+        if (tag is 0x13 or 0x14 or 0x22 or 0x26 or 0x2A)
+        {
+            int a = MeasureExprRead(operands[1..]);
+            return a < 0 ? -1 : 1 + a;
+        }
+        return tag switch
+        {
+            0x11 or 0x21 => 1,
+            0x16 => operands.Length >= 2 ? 2 : -1,
+            _ => -1,
+        };
+    }
+
+    // ---- Expression evaluation (matching SCUS_972.03 0x171C10 / 0x171C40) ----
+
+    private int EvalExpr(ScriptContext context)
+    {
+        byte tag = context.Reader.ReadByte();
+        switch (tag)
+        {
+            // Binary operators: retail evaluates RHS first, then LHS.
+            case 0x00: { int r = EvalExpr(context); int l = EvalExpr(context); return l == r ? 1 : 0; }
+            case 0x01: { int r = EvalExpr(context); int l = EvalExpr(context); return l != r ? 1 : 0; }
+            case 0x02: { int r = EvalExpr(context); int l = EvalExpr(context); return l > r ? 1 : 0; }
+            case 0x03: { int r = EvalExpr(context); int l = EvalExpr(context); return l >= r ? 1 : 0; }
+            case 0x04: { int r = EvalExpr(context); int l = EvalExpr(context); return l < r ? 1 : 0; }
+            case 0x05: { int r = EvalExpr(context); int l = EvalExpr(context); return l <= r ? 1 : 0; }
+            case 0x06: { int r = EvalExpr(context); int l = EvalExpr(context); return l & r; }
+            case 0x07: { int r = EvalExpr(context); int l = EvalExpr(context); return l | r; }
+            case 0x08: { int r = EvalExpr(context); int l = EvalExpr(context); return l ^ r; }
+            case 0x09: return EvalExpr(context) == 0 ? 1 : 0;
+            case 0x0A: { int r = EvalExpr(context); int l = EvalExpr(context); return l + r; }
+            case 0x0B: { int r = EvalExpr(context); int l = EvalExpr(context); return l - r; }
+            case 0x0C: { int r = EvalExpr(context); int l = EvalExpr(context); return l * r; }
+            case 0x0D: { int r = EvalExpr(context); int l = EvalExpr(context); return r == 0 ? 0 : (l == int.MinValue && r == -1 ? int.MinValue : l / r); }
+            case 0x0E: { int r = EvalExpr(context); int l = EvalExpr(context); return r == 0 || (l == int.MinValue && r == -1) ? 0 : l % r; }
+            case 0x10: return context.Reader.ReadInt16();
+            case 0x11: return _accumulator;
+            case 0x12:
+            {
+                int bound = EvalExpr(context);
+                return bound <= 0 ? 0 : _random.Next(bound);
+            }
+            case 0x13:
+            {
+                int index = NormalizeVariableIndex(EvalExpr(context), context.Variables.Count);
+                return index >= 0 ? context.Variables[index] : 0;
+            }
+            case 0x14:
+            {
+                int flag = EvalExpr(context);
+                return flag < 0 ? 0 : context.Host.GetGameValue(flag);
+            }
+            case 0x15: return (int)context.Reader.ReadUInt24();
+            case 0x16:
+            {
+                int slot = CurrentArgBase() + context.Reader.ReadByte();
+                return slot >= 0 && slot < _args.Count ? _args[slot] : 0;
+            }
+            case 0x21: return Gella;
+            case 0x22:
+            {
+                int item = EvalExpr(context);
+                if (_world is not null) return _world.GetItemCount(item);
+                return item >= 0 && item < _localItems.Length ? _localItems[item] : 0;
+            }
+            case 0x26:
+            {
+                int key = EvalExpr(context);
+                return key >= 0 && key < _stats26.Length ? _stats26[key] : 0;
+            }
+            case 0x2A: return _stats2A[0];
+            default:
+                throw new ScriptFaultException(Name, context.Program.Name, tag, $"expr 0x{tag:X2}",
+                    context.Reader.Address, context.Reader.Offset, []);
+        }
+    }
+
+    private void AssignExpr(ScriptContext context, int value)
+    {
+        byte tag = context.Reader.ReadByte();
+        switch (tag)
+        {
+            case 0x11:
+                _accumulator = value;
+                break;
+            case 0x13:
+            {
+                int index = NormalizeVariableIndex(EvalExpr(context), context.Variables.Count);
+                if (index >= 0) context.Variables[index] = value;
+                break;
+            }
+            case 0x14:
+            {
+                int flag = EvalExpr(context);
+                if (flag >= 0) context.Host.SetGameValue(flag, value);
+                break;
+            }
+            case 0x16:
+            {
+                int slot = CurrentArgBase() + context.Reader.ReadByte();
+                while (_args.Count <= slot) _args.Add(0);
+                _args[slot] = value;
+                break;
+            }
+            case 0x21:
+                Gella = value;
+                break;
+            case 0x22:
+            {
+                int item = EvalExpr(context);
+                if (_world is not null) _world.SetItemCount(item, value);
+                else if (item >= 0 && item < _localItems.Length) _localItems[item] = Math.Clamp(value, 0, 99);
+                break;
+            }
+            case 0x26:
+            {
+                int key = EvalExpr(context);
+                if (key >= 0 && key < _stats26.Length) _stats26[key] = value;
+                break;
+            }
+            case 0x2A:
+            {
+                int key = EvalExpr(context);
+                if (key >= 0 && key < _stats2A.Length) _stats2A[key] = value;
+                break;
+            }
+            default:
+                throw new ScriptFaultException(Name, context.Program.Name, tag, $"lvalue 0x{tag:X2}",
+                    context.Reader.Address, context.Reader.Offset, []);
+        }
+    }
+
+    private int CurrentArgBase() => _argFrames.Count > 0 ? _argFrames[^1] : 0;
+
+    private static int NormalizeVariableIndex(int raw, int count)
+    {
+        if (raw < -199) raw += 319;
+        return raw >= 0 && raw < count ? raw : -1;
+    }
+
+    private static int AddressToOffset(ScriptProgram program, uint address) =>
+        (int)(address - program.Origin);
+
+    /// <summary>Matches retail <c>0x178688</c>: before every opcode fetch, wrap back to the active <c>0x0C</c> loop header when PC reaches its end offset.</summary>
+    private int WrapLoopBeforeFetch(int pc)
+    {
+        ExecutedInstructions++;
+        if (EnableTrace) _trace.Add(pc);
+        while (_loops.Count > 0 && pc == _loops[^1].EndOffset)
+        {
+            if (++_loopWraps > 4096)
+            {
+                _loops.Clear();
+                break;
+            }
+            pc = _loops[^1].StartOffset;
+        }
+        return pc;
+    }
+
+    // ---- Opcode handlers ----
+
+    private void OpReturn(ScriptContext context) => context.Return();
+
+    private void OpCall(ScriptContext context)
+    {
+        uint target = context.Reader.ReadUInt24();
+        if (target == NoOpCallTarget) return;
+        context.Call(AddressToOffset(context.Program, target));
+        if (context.Machine.Depth > MaxCallDepth) MaxCallDepth = context.Machine.Depth;
+    }
+
+    private void OpExit(ScriptContext context)
+    {
+        _loops.Clear();
+        _args.Clear();
+        _argFrames.Clear();
+        WaitingForMessage = false;
+        WaitFrames = 0;
+        context.Abort();
+    }
+
+    private void OpWinOpen(ScriptContext context)
+    {
+        _windowMode = context.Reader.ReadByte();
+        _speakerId = context.Reader.ReadInt16();
+        if (_windowMode == 3) context.Reader.Skip(10);
+        else if (_windowMode == 4) context.Reader.Skip(6);
+    }
+
+    private void OpWinClose(ScriptContext context)
+    {
+        _speakerId = -1;
+        _windowMode = 0;
+        WaitingForMessage = false;
+    }
+
+    private void OpText(ScriptContext context)
+    {
+        ReadOnlySpan<byte> raw = context.Reader.ReadBytes(context.Reader.Remaining);
+        int textLength = raw.Length > 0 ? raw.Length - 1 : 0;
+        string decoded = DecodeEventText(context, raw[..textLength], out string? inlineSpeaker);
+        WaitingForMessage = true;
+        string speaker = !string.IsNullOrEmpty(inlineSpeaker)
+            ? inlineSpeaker
+            : (_catalog?.ResolveSpeakerName(_speakerId) ?? "");
+        context.Host.ShowMessage(new WildArmsMessage(speaker, _speakerId, decoded));
+        context.Wait();
+    }
+
+    private void OpAssign(ScriptContext context)
+    {
+        int value = EvalExpr(context);
+        AssignExpr(context, value);
+        _accumulator = value;
+    }
+
+    private void OpJump(ScriptContext context)
+    {
+        uint target = context.Reader.ReadUInt24();
+        context.Jump(AddressToOffset(context.Program, target));
+    }
+
+    private void OpBreak(ScriptContext context)
+    {
+        uint target = context.Reader.ReadUInt24();
+        if (_loops.Count > 0) _loops.RemoveAt(_loops.Count - 1);
+        context.Jump(AddressToOffset(context.Program, target));
+    }
+
+    private void OpBranchIfFalse(ScriptContext context)
+    {
+        int condition = EvalExpr(context);
+        uint target = context.Reader.ReadUInt24();
+        if (condition == 0)
+            context.Jump(AddressToOffset(context.Program, target));
+    }
+
+    private void OpWhile(ScriptContext context)
+    {
+        int startOffset = context.Address - (int)context.Program.Origin;
+        int condition = EvalExpr(context);
+        uint endAddress = context.Reader.ReadUInt24();
+        int endOffset = AddressToOffset(context.Program, endAddress);
+        if (_loops.Count == 0 || _loops[^1].StartOffset != startOffset)
+            _loops.Add(new LoopFrame(startOffset, endOffset));
+        if (condition == 0)
+        {
+            if (_loops.Count > 0) _loops.RemoveAt(_loops.Count - 1);
+            context.Jump(endOffset);
+        }
+    }
+
+    private void OpWait(ScriptContext context)
+    {
+        short mode = context.Reader.ReadInt16();
+        if (mode is -6 or -8 or -7 or -14 or -13 or -15 or -2)
+            _ = context.Reader.ReadInt16();
+        WaitFrames = mode > 0 ? mode : 1;
+        context.Wait();
+    }
+
+    private void OpStageHook(ScriptContext context)
+    {
+        ushort hook = context.Reader.ReadUInt16();
+        LastStageHook = hook;
+        OnStageHook?.Invoke(hook);
+    }
+
+    private void OpFade(ScriptContext context)
+    {
+        sbyte mode = context.Reader.ReadSByte();
+        if (mode == -1)
+        {
+            byte r = context.Reader.ReadByte();
+            byte g = context.Reader.ReadByte();
+            byte b = context.Reader.ReadByte();
+            byte a = context.Reader.ReadByte();
+            context.Reader.Skip(2);
+            byte frames = context.Reader.ReadByte();
+            context.Reader.Skip(1);
+            ActiveFade = new Wild3EventFade(mode, r, g, b, a, frames);
+        }
+        else
+        {
+            ActiveFade = new Wild3EventFade(mode, 0, 0, 0, mode == 0 ? (byte)0 : (byte)255, 16);
+        }
+    }
+
+    private void OpWarp(ScriptContext context)
+    {
+        short stageModule = context.Reader.ReadInt16();
+        short mapSlice = context.Reader.ReadInt16();
+        short x = context.Reader.ReadInt16();
+        short y = context.Reader.ReadInt16();
+        short z = context.Reader.ReadInt16();
+        short rotation = context.Reader.ReadInt16();
+        PendingWarp = new Wild3EventWarp(stageModule, mapSlice, x, y, z, rotation);
+        context.Host.ChangeScene($"stage:{stageModule}:{mapSlice}");
+        context.Wait();
+    }
+
+    private void OpPlace(ScriptContext context)
+    {
+        short actorId = context.Reader.ReadInt16();
+        short x = context.Reader.ReadInt16();
+        short y = context.Reader.ReadInt16();
+        short z = context.Reader.ReadInt16();
+        short rot = context.Reader.ReadInt16();
+        short anim = context.Reader.ReadInt16();
+        short speed = context.Reader.ReadInt16();
+        short flags = context.Reader.ReadInt16();
+        _placedActors.Add(new Wild3EventActorPlacement(actorId, x, y, z, rot, anim, speed, flags));
+        if (actorId >= 0)
+        {
+            if (actorId < _actorFacings.Length) _actorFacings[actorId] = rot;
+            context.Host.MoveActor(actorId, new WildArmsMove(actorId, x, z, speed, false));
+            context.Host.FaceActor(actorId, rot);
+        }
+    }
+
+    private void OpEffectBattle(ScriptContext context)
+    {
+        byte mode = context.Reader.ReadByte();
+        ushort id = context.Reader.ReadUInt16();
+        _ = context.Reader.ReadUInt16();
+        LastEffectOrBattle = id;
+        if (mode == 1)
+            context.Host.StartBattle(id);
+    }
+
+    private void OpPushArg(ScriptContext context)
+    {
+        _args.Add(EvalExpr(context));
+    }
+
+    private void OpArgsBegin(ScriptContext context)
+    {
+        _argFrames.Add(_args.Count);
+    }
+
+    private void OpArgsEnd(ScriptContext context)
+    {
+        if (_argFrames.Count > 0)
+        {
+            int target = _argFrames[^1];
+            _argFrames.RemoveAt(_argFrames.Count - 1);
+            if (target < _args.Count) _args.RemoveRange(target, _args.Count - target);
+        }
+    }
+
+    private void OpCamera(ScriptContext context)
+    {
+        short x = context.Reader.ReadInt16();
+        short y = context.Reader.ReadInt16();
+        short z = context.Reader.ReadInt16();
+        context.Reader.Skip(8);
+        var cam = new WildArmsCamera(x, z, y, -1, 0);
+        LastCamera = cam;
+        context.Host.SetCamera(cam);
+    }
+
+    private void OpWaitShort(ScriptContext context)
+    {
+        context.Reader.Skip(2);
+        WaitFrames = 1;
+        context.Wait();
+    }
+
+    private void OpActorPath(ScriptContext context)
+    {
+        short actor = context.Reader.ReadInt16();
+        int destX = 0;
+        int destZ = 0;
+        int speed = 0;
+        bool moved = false;
+        while (context.Reader.Remaining >= 2)
+        {
+            short cmd = context.Reader.ReadInt16();
+            if (cmd is -1 or -2) break;
+            switch (cmd)
+            {
+                case -11 or -13 or -17 or -19 or -20 or -21 or -22:
+                    if (context.Reader.Remaining < 2) return;
+                    context.Reader.Skip(2);
+                    break;
+                case -12 or -15 or -18:
+                    if (context.Reader.Remaining < 8) return;
+                    context.Reader.Skip(8);
+                    break;
+                case -14:
+                    break;
+                default:
+                    if (context.Reader.Remaining < 6) return;
+                    destX = cmd;
+                    _ = context.Reader.ReadInt16();
+                    destZ = context.Reader.ReadInt16();
+                    speed = context.Reader.ReadInt16();
+                    moved = true;
+                    break;
+            }
+        }
+        if (moved && actor >= 0)
+            context.Host.MoveActor(actor, new WildArmsMove(actor, destX, destZ, speed, false));
+    }
+
+    private void OpPlaySfx(ScriptContext context)
+    {
+        uint id = context.Reader.ReadUInt24();
+        context.Host.PlaySound(new WildArmsSound(0, (int)id, 127, 0));
+    }
+
+    private void OpPlayBgm(ScriptContext context)
+    {
+        uint id = context.Reader.ReadUInt24();
+        CurrentBgmId = (int)id;
+        if (id == 0) context.Host.StopSound(new WildArmsSound(1, 0, 0, 0));
+        else context.Host.PlaySound(new WildArmsSound(1, (int)id, 127, 0));
+    }
+
+    private void OpActorFace(ScriptContext context)
+    {
+        short actor = context.Reader.ReadInt16();
+        short direction = context.Reader.ReadInt16();
+        if (actor >= 0) { if (actor < _actorFacings.Length) _actorFacings[actor] = direction; context.Host.FaceActor(actor, direction); }
+    }
+
+    private void OpSkipAll(ScriptContext context)
+    {
+        if (context.Reader.Remaining > 0) context.Reader.Skip(context.Reader.Remaining);
+    }
+
+    private string DecodeEventText(ScriptContext context, ReadOnlySpan<byte> text, out string? inlineSpeaker)
+    {
+        inlineSpeaker = null;
+        var builder = new StringBuilder(text.Length);
+        int at = 0;
+        while (at < text.Length)
+        {
+            byte c = text[at];
+            switch (c)
+            {
+                case Wild3EventRecord.LineBreak:
+                case Wild3EventRecord.SpeakerBreak:
+                    builder.Append('\n');
+                    at++;
+                    break;
+                case Wild3EventRecord.ParagraphBreak:
+                    builder.Append('\n').Append('\n');
+                    at++;
+                    break;
+                case Wild3EventRecord.RunStart: // 0x16 + colour digit
+                    at += at + 1 < text.Length ? 2 : 1;
+                    break;
+                case Wild3EventRecord.TextTag:  // 0x06 + 1..N ASCII parameter digits (speed/pause/portrait)
+                    at++;
+                    while (at < text.Length && text[at] >= (byte)'0' && text[at] <= (byte)'9') at++;
+                    break;
+                case 0x02: // Retail inline substitution: 0x02 '0' = party leader name, 0x02 '1'..'9' = script variable V[slot]
+                    if (at + 1 < text.Length)
+                    {
+                        byte slot = text[at + 1];
+                        if (slot == '0' && _world is { Party.Count: > 0 })
+                            builder.Append(_world.Party[Math.Clamp(_world.ActiveLeaderIndex, 0, _world.Party.Count - 1)].Name);
+                        else if (slot == '0' && _catalog is { PartyNames.Count: > 0 })
+                            builder.Append(_catalog.PartyNames[0]);
+                        else if (slot >= (byte)'1' && slot <= (byte)'9')
+                        {
+                            int varIndex = slot - (byte)'0';
+                            int val = varIndex < context.Variables.Count ? context.Variables[varIndex] : _accumulator;
+                            if (val == 0 && _accumulator != 0) val = _accumulator;
+                            builder.Append(val);
+                        }
+                        else
+                        {
+                            builder.Append(_accumulator);
+                        }
+                        at += 2;
+                    }
+                    else
+                    {
+                        at++;
+                    }
+                    break;
+                case 0x05:
+                case 0x10:
+                    at++;
+                    break;
+                case 0x1C: // Inline speaker name header override (e.g. <1C>Robber<11>)
+                    at++;
+                    {
+                        var spk = new StringBuilder(24);
+                        while (at < text.Length
+                            && text[at] != Wild3EventRecord.LineBreak
+                            && text[at] != Wild3EventRecord.SpeakerBreak
+                            && text[at] != Wild3EventRecord.ParagraphBreak)
+                        {
+                            byte sc = text[at];
+                            if (((sc >= 0x81 && sc <= 0x9F) || (sc >= 0xE0 && sc <= 0xFC)) && at + 1 < text.Length)
+                            {
+                                spk.Append(DecodeShiftJis((ushort)((sc << 8) | text[at + 1])));
+                                at += 2;
+                            }
+                            else
+                            {
+                                spk.Append((char)sc);
+                                at++;
+                            }
+                        }
+                        if (at < text.Length && (text[at] == Wild3EventRecord.LineBreak || text[at] == Wild3EventRecord.SpeakerBreak))
+                            at++;
+                        if (spk.Length > 0) inlineSpeaker = spk.ToString().Trim();
+                    }
+                    break;
+                case 0x19: // Inline frame pause (<19>NN, e.g. <19>60)
+                case 0x1D: // Inline window/speed tag (<1D>NNN, e.g. <1D>100)
+                case 0x1F: // Inline voice/portrait ID (<1F>NNNNN, e.g. <1F>00305)
+                    at++;
+                    while (at < text.Length && text[at] >= (byte)'0' && text[at] <= (byte)'9') at++;
+                    break;
+                default:
+                    if (((c >= 0x81 && c <= 0x9F) || (c >= 0xE0 && c <= 0xFC)) && at + 1 < text.Length)
+                    {
+                        ushort sjis = (ushort)((c << 8) | text[at + 1]);
+                        builder.Append(DecodeShiftJis(sjis));
+                        at += 2;
+                    }
+                    else
+                    {
+                        if (c >= 0x20) builder.Append((char)c);
+                        at++;
+                    }
+                    break;
+            }
+        }
+        string result = builder.ToString();
+        if (result.Length > 0 && (result[0] == '@' || result[0] == '*')) result = result[1..];
+        return result;
+    }
+
+    private static string DecodeShiftJis(ushort sjis)
+    {
+        if (sjis >= 0x824F && sjis <= 0x8258) return ((char)('0' + (sjis - 0x824F))).ToString();
+        if (sjis >= 0x8260 && sjis <= 0x8279) return ((char)('A' + (sjis - 0x8260))).ToString();
+        if (sjis >= 0x8281 && sjis <= 0x829A) return ((char)('a' + (sjis - 0x8281))).ToString();
+        return sjis switch
+        {
+            0x8140 => " ",
+            0x8141 => ",",
+            0x8142 => ".",
+            0x8143 => ",",
+            0x8144 => ".",
+            0x8145 => ".",
+            0x8146 => ":",
+            0x8147 => ";",
+            0x8148 => "?",
+            0x8149 => "!",
+            0x815B => "-",
+            0x815C => "-",
+            0x815D => "-",
+            0x815E => "/",
+            0x8160 => "~",
+            0x8163 => "...",
+            0x8164 => "..",
+            0x8165 => "'",
+            0x8166 => "'",
+            0x8167 => "\"",
+            0x8168 => "\"",
+            0x8169 => "(",
+            0x816A => ")",
+            0x816D => "[",
+            0x816E => "]",
+            0x8175 => "\"",
+            0x8176 => "\"",
+            0x8179 => "[",
+            0x817A => "]",
+            0x817B => "+",
+            0x817C => "-",
+            0x817E => "x",
+            0x8181 => "=",
+            0x8193 => "%",
+            0x8194 => "#",
+            0x8195 => "&",
+            0x8196 => "*",
+            0x8199 => "*",
+            0x819A => "*",
+            0x81F4 => "~",
+            _ => " ",
+        };
+    }
+}

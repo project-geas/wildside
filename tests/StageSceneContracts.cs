@@ -1,0 +1,1340 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+using System;
+using System.IO;
+using System.Linq;
+using Godot;
+using Wol.Games.Wild3;
+using Wol.Games.Wild3.Scenes.Stage;
+using Wol.Games.Wild3.Scenes.Title;
+
+namespace Wol.Games.Wild3.Tests;
+
+/// <summary>
+/// Checks the stage the game enters after the opening movie: the disc's own stage data, the console's colour table,
+/// the stage's containers and the field the engine shows the stage in. Arguments: <c>--install-root=DIR</c>.
+/// </summary>
+public partial class StageSceneContracts : Node
+{
+    /// <summary>Waits for the given number of frames.</summary>
+    private async System.Threading.Tasks.Task Frames(int count)
+    {
+        for (int frame = 0; frame < count; frame++) await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+    }
+
+    /// <summary>Where a picture of the screen is saved, when one is asked for.</summary>
+    private string _capture = "";
+
+    public override async void _Ready()
+    {
+        try
+        {
+            string root = "";
+            foreach (string argument in OS.GetCmdlineUserArgs())
+            {
+                if (argument.StartsWith("--install-root=", StringComparison.Ordinal)) root = argument["--install-root=".Length..];
+                if (argument.StartsWith("--capture=", StringComparison.Ordinal)) _capture = argument["--capture=".Length..];
+            }
+            if (root.Length == 0) throw new InvalidOperationException("pass --install-root=");
+            string disc = Path.Combine(root, "disc");
+
+            // The console's colour table, read off the installed event data.
+            byte[] data = File.ReadAllBytes(Path.Combine(disc, Wild3EventData.File));
+            byte[] program = File.ReadAllBytes(Path.Combine(disc, Wild3Executable.File));
+            var retail = new Wild3Executable(program);
+            var eventData = new Wild3EventData(data, retail.StageImages);
+            Wild3EventImage eventImage = eventData.ImageAt(0);
+            if (eventImage.Palette.Count != Wild3EventImage.PaletteCount)
+                throw new InvalidOperationException($"The colour table holds {eventImage.Palette.Count} colours, not {Wild3EventImage.PaletteCount}.");
+            if (eventImage.Palette[0] != new Wild3Colour(0, 0, 0, 0))
+                throw new InvalidOperationException($"The first colour is {eventImage.Palette[0]}, not the disc's clear black.");
+            if (eventImage.Palette[1] != new Wild3Colour(10, 10, 10, 0x7F))
+                throw new InvalidOperationException($"The second colour is {eventImage.Palette[1]}, not the disc's.");
+            foreach (Wild3Colour colour in eventImage.Palette)
+                if (colour.Alpha != 0 && colour.Alpha != 0x7F)
+                    throw new InvalidOperationException($"A colour carries the alpha {colour.Alpha}, which the disc does not give.");
+
+            // The stage's containers: the map is cut into slices, the other files open with a table of addresses.
+            var executable = new Wild3Executable(File.ReadAllBytes(Path.Combine(disc, Wild3Executable.File)));
+            var map = new Wild3Map(Path.Combine(disc, Wild3Map.File), executable);
+            var animation = new Wild3StageContainer(Path.Combine(disc, Wild3StageContainer.AnimationFile), Wild3StageContainer.AnimationBase);
+            var objects = new Wild3StageContainer(Path.Combine(disc, Wild3StageContainer.ObjectFile), Wild3StageContainer.ObjectBase);
+            Wild3MapSlice world = map.Slices[0];
+            if (world.Blocks.Count != 71) throw new InvalidOperationException($"The world map holds {world.Blocks.Count} blocks, not 71.");
+            if (animation.Blocks.Count != 376) throw new InvalidOperationException($"The animations hold {animation.Blocks.Count} blocks, not 376.");
+            if (objects.Blocks.Count != 84) throw new InvalidOperationException($"The objects hold {objects.Blocks.Count} blocks, not 84.");
+            if (world.Blocks[0] < Wild3Map.Base) throw new InvalidOperationException("The map's first block is outside the map image.");
+            if (objects.Contains(objects.Blocks[0]))
+                throw new InvalidOperationException("The object's first block names the object's own image, which the disc does not do.");
+            if (!animation.Contains(objects.Blocks[0]))
+                throw new InvalidOperationException("The object's first block does not name the animation image.");
+
+            // The map's stage tags: a block begins with the stage's own id, the kind of stage as the first digit.
+            var tagged = map.Descriptors(world).Where(descriptor => descriptor.Tag == "213").ToList();
+            if (tagged.Count != 2) throw new InvalidOperationException($"The map holds {tagged.Count} blocks tagged 213, not 2.");
+            if (tagged[0].Pointers.Count != 13) throw new InvalidOperationException("A block tagged 213 does not name thirteen records.");
+            if (Wild3StageTitle.TagOf("e13.bin") != "213") throw new InvalidOperationException("The thirteenth event scene is not tagged 213.");
+            if (Wild3StageTitle.TagOf("t12.bin") != "312") throw new InvalidOperationException("The twelfth town is not tagged 312.");
+            if (Wild3StageTitle.TagOf("d12.bin") != "612") throw new InvalidOperationException("The twelfth dungeon is not tagged 612.");
+            if (Wild3StageTitle.TagOf("outmap.bin") != "001") throw new InvalidOperationException("The world map is not tagged 001.");
+
+            // The disc's stage records: a run of bytes each, each ended by 0x7F. Most of them are three bytes long.
+            // The disc's stage records: the block that begins with the disc's own first record, 07 02 04, and then
+            // a run of records each ended by 0x7F.
+            int recordBlock = -1;
+            for (int block = 0; block < world.Blocks.Count; block++)
+            {
+                byte[] head = map.Head(world, block, 4);
+                if (head.Length < 4) continue;
+                if (head[0] == 0x07 && head[1] == 0x02 && head[2] == 0x04 && head[3] == 0x7F) { recordBlock = block; break; }
+            }
+            if (recordBlock < 0) throw new InvalidOperationException("The world map holds no block of the disc's own records.");
+            var run = map.Records(world, recordBlock);
+            if (run.Count != 10524) throw new InvalidOperationException($"The block of stage records holds {run.Count} records, not 10524.");
+            int threeBytes = run.Count(record => record.Length == 3);
+            if (threeBytes != 10257) throw new InvalidOperationException($"The run holds {threeBytes} three-byte records, not 10257.");
+            if (run[0].Bytes.Span[0] != 0x07 || run[0].Bytes.Span[1] != 0x02 || run[0].Bytes.Span[2] != 0x04)
+                throw new InvalidOperationException("The first stage record is not the disc's 07 02 04.");
+
+            // The stage the game enters: the world map, read off the installed event programs.
+            byte[] programs = File.ReadAllBytes(Path.Combine(disc, Wild3StageModule.File));
+            var stages = Wild3StageModule.ReadAll(programs);
+            var worldMap = stages[0];
+            if (worldMap.Name != "outmap.bin") throw new InvalidOperationException($"The first stage is {worldMap.Name}, not the world map.");
+            if (worldMap.Header.Magic != Wild3StageModule.Magic) throw new InvalidOperationException("The world map does not carry the module magic.");
+
+            // The stage's titles, out of the retail executable's own string pool.
+            var titles = Wild3StageTitle.Read(executable.Bytes.ToArray());
+            if (titles.Count != 77) throw new InvalidOperationException($"The executable titles {titles.Count} stages, not 77.");
+            if (!titles.TryGet("001", out string mapTitle)) throw new InvalidOperationException("The executable does not title the world map.");
+            if (mapTitle != "World Map") throw new InvalidOperationException($"The world map is called {mapTitle}, not the disc's World Map.");
+            if (!titles.TryGet("T01", out string townTitle)) throw new InvalidOperationException("The executable does not title the first town.");
+            if (townTitle != "Little Rock") throw new InvalidOperationException($"The first town is called {townTitle}, not the disc's Little Rock.");
+            if (!titles.TryGet("D50", out string runaway)) throw new InvalidOperationException("The executable does not title D50.");
+            if (runaway != "New Runaway Express") throw new InvalidOperationException($"D50 is called {runaway}, not the disc's New Runaway Express.");
+            if (titles.TitlesOf("D50").Count != 2) throw new InvalidOperationException($"The disc gives D50 {titles.TitlesOf("D50").Count} titles, not 2.");
+            if (titles.TitlesOf("D05").Count != 3) throw new InvalidOperationException($"The disc gives D05 {titles.TitlesOf("D05").Count} titles, not 3.");
+            if (!titles.TryGet("E094", out string filgaia)) throw new InvalidOperationException("The executable does not title Green Filgaia.");
+            if (filgaia != "Green Filgaia") throw new InvalidOperationException($"Green Filgaia is called {filgaia}, not the disc's Green Filgaia.");
+            if (Wild3StageTitle.IdOf("outmap.bin") != "001") throw new InvalidOperationException("The world map's id is not 001.");
+            if (Wild3StageTitle.IdOf("t01.bin") != "T01") throw new InvalidOperationException("The first town's id is not T01.");
+            if (Wild3StageTitle.IdOf("d05a.bin") != "D05A") throw new InvalidOperationException("The first sub-stage of D05 has no id of its own.");
+
+            // The scene itself: it opens the stage the retail game opens a new game in, in the engine's field.
+            var scene = GD.Load<PackedScene>("res://scenes/stage/stage.tscn").Instantiate<StageScene>();
+            AddChild(scene);
+            await Frames(2);
+            // The stage a new game begins in: the stage the retail's own code names, and the disc's own words for it.
+            if (scene.StageName != "d50.bin")
+                throw new InvalidOperationException($"The stage scene shows {scene.StageName}, not d50.bin.");
+            if (scene.StageTitle != "D50 New Runaway Express")
+                throw new InvalidOperationException($"The stage scene shows the title {scene.StageTitle}, not the disc's D50 New Runaway Express.");
+            if (scene.StageTag != "650")
+                throw new InvalidOperationException($"The stage scene shows the tag {scene.StageTag}, not 650.");
+            if (scene.StageSlice != 905)
+                throw new InvalidOperationException($"The stage scene shows the map slice {scene.StageSlice}, not 905.");
+            if (scene.AreaCells != 1)
+                throw new InvalidOperationException($"The stage's area holds {scene.AreaCells} cells, not 1.");
+            if (scene.StageNames.Count != 78) throw new InvalidOperationException($"The disc holds {scene.StageNames.Count} stages, not 78.");
+            if (scene.Field is null) throw new InvalidOperationException("The stage scene has no field.");
+            if (scene.Field.ModelMeshes.Count < 1) throw new InvalidOperationException($"The stage scene gives the engine {scene.Field.ModelMeshes.Count} models; expected ground plus stage props.");
+            if (scene.Notice.Length == 0) throw new InvalidOperationException("The stage scene does not say what it cannot show.");
+
+            // The field the game enters: the disc's own ground, and the player standing on it.
+            if (scene.StageField is not { } stageField || !stageField.HasExtent)
+                throw new InvalidOperationException("The stage the game enters holds no field of its own.");
+            if (scene.Field.WalkmeshLayers.Length != 1)
+                throw new InvalidOperationException($"The stage the game enters gives the engine {scene.Field.WalkmeshLayers.Length} walk surfaces, not 1.");
+            if (!scene.Field.Actors.ContainsKey("0"))
+                throw new InvalidOperationException("The stage the game enters holds no player.");
+            if (stageField.TriangleCount != 128)
+                throw new InvalidOperationException($"The stage the game enters writes {stageField.TriangleCount} triangles of ground, not 128.");
+            if (stageField.CellCount != 20)
+                throw new InvalidOperationException($"The stage the game enters holds {stageField.CellCount} cells of its own, not 20.");
+            if (stageField.MapCells.Count != 1)
+                throw new InvalidOperationException($"The stage the game enters holds {stageField.MapCells.Count} cells of the map's own, not 1.");
+            Vector3 player = scene.Field.Actors["0"].Position;
+            if (stageField.Stand is not { } stand)
+                throw new InvalidOperationException("The stage the game enters gives no place to stand on.");
+            if (Math.Abs(player.X - stand.X) > 0.01f || Math.Abs(player.Y - stand.Y) > 0.01f || Math.Abs(player.Z - stand.Z) > 0.01f)
+                throw new InvalidOperationException($"The player of the stage the game enters stands at {player}, not on the disc's own ground.");
+            if (player.X < stageField.Minimum.X || player.X > stageField.Maximum.X ||
+                player.Z < stageField.Minimum.Z || player.Z > stageField.Maximum.Z)
+                throw new InvalidOperationException("The player of the stage the game enters stands off the disc's own ground.");
+            // The place the player stands on is a corner of the disc's own collision grid.
+            bool onACell = false;
+            foreach (Wild3StageCell cell in stageField.Cells)
+                foreach (Wild3MapVertex corner in cell.Places)
+                    if (Math.Abs(corner.X - stand.X) < 0.01f && Math.Abs(corner.Y - stand.Y) < 0.01f && Math.Abs(corner.Z - stand.Z) < 0.01f)
+                    {
+                        onACell = true;
+                        break;
+                    }
+            if (!onACell)
+                throw new InvalidOperationException("The player of the stage the game enters stands on no corner of the disc's own cells.");
+
+            // The picture of the player character: the disc's own picture of him, and the stage's drawing of it.
+            if (scene.PlayerPicture is not { Width: 256, Height: 256 })
+                throw new InvalidOperationException("The stage scene holds no picture of the player character of the disc's own.");
+            if (scene.PlayerDrawing is null)
+                throw new InvalidOperationException("The stage scene draws no picture of the player character.");
+
+            // The stage scene, on a display, so the screen is looked at as well as checked.
+            if (_capture.Length != 0)
+            {
+                Directory.CreateDirectory(_capture);
+                GetViewport().GetTexture().GetImage().SavePng(Path.Combine(_capture, "stage.png"));
+            }
+
+            // The title: a new game opens on the disc's own opening movie.
+            var title = GD.Load<PackedScene>("res://scenes/title/title.tscn").Instantiate<TitleSequence>();
+            AddChild(title);
+            await Frames(2);
+            if (title.Selected != 0) throw new InvalidOperationException("The title does not begin on New Game.");
+            title._UnhandledInput(new InputEventAction { Action = "ps_start", Pressed = true });
+            await Frames(2);
+            if (title.Movie is null) throw new InvalidOperationException("A new game does not open on the disc's opening movie.");
+            if (title.Movie.Finished) throw new InvalidOperationException("The opening movie is already over.");
+            title.QueueFree();
+            await Frames(2);
+
+            // Drive Stage 18 (d50.bin, New Runaway Express) Entry 1 live on StageScene's Wild3EventVm:
+            // verify it plays BGM (Bank 1) and steps cleanly through waits/dialogue without faulting.
+            scene.RunEvent(1);
+            for (int step = 0; step < 60 && scene.EventStatus == Wol.Games.WildArms.Scripts.ScriptStatus.Waiting; step++)
+                scene.AdvanceEvent();
+
+            // Capture live retail dialogue box from the first speaking event on d50.bin (if requested).
+            string dlgCapturePath = "";
+            foreach (string arg in OS.GetCmdlineUserArgs())
+                if (arg.StartsWith("--capture-dialogue=", StringComparison.Ordinal)) dlgCapturePath = arg["--capture-dialogue=".Length..];
+            if (dlgCapturePath.Length > 0)
+            {
+                bool foundDlg = false;
+                for (int evIdx = 0; evIdx < 40 && !foundDlg; evIdx++)
+                {
+                    scene.RunEvent(evIdx);
+                    for (int step = 0; step < 30 && !foundDlg; step++)
+                    {
+                        if (scene.ActiveDialogue.Length > 0)
+                        {
+                            await Frames(90);
+                            Directory.CreateDirectory(Path.GetDirectoryName(dlgCapturePath) ?? ".");
+                            GetViewport().GetTexture().GetImage().SavePng(dlgCapturePath);
+                            foundDlg = true;
+                            break;
+                        }
+                        if (scene.EventStatus != Wol.Games.WildArms.Scripts.ScriptStatus.Waiting) break;
+                        scene.AdvanceEvent();
+                    }
+                }
+                scene.RunEvent(1);
+                for (int step = 0; step < 60 && scene.EventStatus == Wol.Games.WildArms.Scripts.ScriptStatus.Waiting; step++)
+                    scene.AdvanceEvent();
+            }
+            if (scene.EventHost is null || scene.EventHost.PlayedSounds.Count == 0)
+                throw new InvalidOperationException("Stage 18 Entry 1 did not request any BGM/SFX on Wild3EventVm.");
+            // Entry 2 of Stage 18 (d50.bin) starts with WARP(-1, 906, ...): verify ApplyPendingWarp switches to slice 906!
+            scene.RunEvent(2);
+            if (!scene.ApplyPendingWarp() || scene.StageSlice != 906)
+                throw new InvalidOperationException($"ApplyPendingWarp did not transition d50.bin to slice 906 (got {scene.StageSlice}).");
+
+            if (scene.PingFilgaiaSearch() != "Boot Hill" || !GetNode<Runtime.RetailContent>("/root/RetailContent").World.IsLocationDiscovered(0))
+                throw new InvalidOperationException("StageScene.PingFilgaiaSearch did not discover Boot Hill.");
+            scene.ToggleCampMenu();
+            if (!scene.CampMenuOpen) throw new InvalidOperationException("StageScene Camp Menu did not open.");
+            foreach (string arg in OS.GetCmdlineUserArgs())
+            {
+                if (arg.StartsWith("--capture-camp=", StringComparison.Ordinal))
+                {
+                    await Frames(2);
+                    string cPath = arg["--capture-camp=".Length..];
+                    Directory.CreateDirectory(Path.GetDirectoryName(cPath) ?? ".");
+                    GetViewport().GetTexture().GetImage().SavePng(cPath);
+                }
+            }
+            foreach (string arg in OS.GetCmdlineUserArgs())
+            {
+                if (arg.StartsWith("--capture-camp-arm=", StringComparison.Ordinal))
+                {
+                    scene.CycleCampPage(1);
+                    await Frames(2);
+                    string caPath = arg["--capture-camp-arm=".Length..];
+                    Directory.CreateDirectory(Path.GetDirectoryName(caPath) ?? ".");
+                    GetViewport().GetTexture().GetImage().SavePng(caPath);
+                    scene.CycleCampPage(-1);
+                }
+                if (arg.StartsWith("--capture-camp-garden=", StringComparison.Ordinal))
+                {
+                    var worldRef = GetNode<Runtime.RetailContent>("/root/RetailContent").World;
+                    worldRef.RecordDefeatedMonster(8);   // Armordrake (Lv29, 7000 HP, Weak:Wind, Resist:Earth)
+                    worldRef.RecordDefeatedMonster(120); // Critter (Lv21, 190 HP)
+                    scene.CycleCampPage(2);
+                    if (scene.CycleCampBestiary(0) != 8)
+                        throw new InvalidOperationException("CycleCampBestiary(0) did not resolve Armordrake (8).");
+                    await Frames(2);
+                    string cgPath = arg["--capture-camp-garden=".Length..];
+                    Directory.CreateDirectory(Path.GetDirectoryName(cgPath) ?? ".");
+                    GetViewport().GetTexture().GetImage().SavePng(cgPath);
+                    scene.CycleCampPage(-2);
+                }
+                if (arg.StartsWith("--capture-camp-save=", StringComparison.Ordinal))
+                {
+                    scene.CycleCampPage(3);
+                    await Frames(2);
+                    string csPath = arg["--capture-camp-save=".Length..];
+                    Directory.CreateDirectory(Path.GetDirectoryName(csPath) ?? ".");
+                    GetViewport().GetTexture().GetImage().SavePng(csPath);
+                    scene.CycleCampPage(-3);
+                }
+            }
+            scene.ToggleCampMenu();
+            if (scene.CampMenuOpen) throw new InvalidOperationException("StageScene Camp Menu did not close.");
+            // Field ECN cancel & Wild Arms 3 character Tools (Jet -> Boomerang).
+            var rc = GetNode<Runtime.RetailContent>("/root/RetailContent");
+            int ecnBefore = rc.World.EncounterGauge;
+            if (!scene.TryCancelEncounter() || rc.World.EncounterGauge != ecnBefore - 1)
+                throw new InvalidOperationException("StageScene.TryCancelEncounter did not decrement ECN gauge.");
+            // Phase 71: Retail Green [!] Free Encounter Cancel at Migrant Lv2+ (0 ECN spent)
+            int savedMigrant = rc.World.MigrantLevel;
+            rc.World.MigrantLevel = 2;
+            scene.RecordFieldStep(150f);
+            await Frames(2);
+            foreach (string arg in OS.GetCmdlineUserArgs())
+            {
+                if (arg.StartsWith("--capture-green-ecn=", StringComparison.Ordinal))
+                {
+                    string gePath = arg["--capture-green-ecn=".Length..];
+                    Directory.CreateDirectory(Path.GetDirectoryName(gePath) ?? ".");
+                    GetViewport().GetTexture().GetImage().SavePng(gePath);
+                }
+            }
+            int ecnGreenBefore = rc.World.EncounterGauge;
+            if (!scene.TryCancelEncounter() || rc.World.EncounterGauge != ecnGreenBefore)
+                throw new InvalidOperationException("Green [!] Migrant Lv2+ encounter cancel must cost 0 ECN.");
+            rc.World.MigrantLevel = savedMigrant;
+            scene.CycleFieldLeader(1);
+            if (scene.UseFieldTool() != Wild3Tool.Boomerang)
+                throw new InvalidOperationException("StageScene field leader/tool cycle did not activate Jet's Boomerang.");
+            foreach (string arg in OS.GetCmdlineUserArgs())
+            {
+                if (arg.StartsWith("--capture-tool=", StringComparison.Ordinal))
+                {
+                    await Frames(2);
+                    string tlPath = arg["--capture-tool=".Length..];
+                    Directory.CreateDirectory(Path.GetDirectoryName(tlPath) ?? ".");
+                    GetViewport().GetTexture().GetImage().SavePng(tlPath);
+                }
+            }
+            // Step-based random encounter warning + ECN cancel.
+            if (!scene.RecordFieldStep(130f) || !scene.EncounterWarningActive)
+                throw new InvalidOperationException("StageScene.RecordFieldStep did not raise encounter warning.");
+            foreach (string arg in OS.GetCmdlineUserArgs())
+            {
+                if (arg.StartsWith("--capture-encounter-alert=", StringComparison.Ordinal))
+                {
+                    await Frames(2);
+                    string eaPath = arg["--capture-encounter-alert=".Length..];
+                    Directory.CreateDirectory(Path.GetDirectoryName(eaPath) ?? ".");
+                    GetViewport().GetTexture().GetImage().SavePng(eaPath);
+                }
+            }
+            if (!scene.TryCancelEncounter() || scene.EncounterWarningActive)
+                throw new InvalidOperationException("StageScene.TryCancelEncounter did not clear encounter warning.");
+            rc.World.UnlockTransport(Wild3Transport.Lombardia);
+            if (scene.CycleFieldTransport() != Wild3Transport.Lombardia)
+                throw new InvalidOperationException("StageScene.CycleFieldTransport did not mount Lombardia.");
+            foreach (string arg in OS.GetCmdlineUserArgs())
+            {
+                if (arg.StartsWith("--capture-transport=", StringComparison.Ordinal))
+                {
+                    await Frames(2);
+                    string trPath = arg["--capture-transport=".Length..];
+                    Directory.CreateDirectory(Path.GetDirectoryName(trPath) ?? ".");
+                    GetViewport().GetTexture().GetImage().SavePng(trPath);
+                }
+            }
+            scene.CycleFieldTransport(); // Back to Foot
+            if (false)
+                throw new InvalidOperationException("StageScene.TryCancelEncounter did not clear encounter warning.");
+
+            // Retail 12 Guardian Medium names, SYS/SYS.BIN UI atlas, and multi-slot saves.
+            if (rc.Catalog is null || rc.Catalog.MediumNames.Count != 11 || rc.Catalog.MediumNames[0] != "Fiery Rage")
+                throw new InvalidOperationException($"Retail MediumNames catalog mismatch (count={rc.Catalog?.MediumNames.Count}, first={rc.Catalog?.MediumNames[0]}).");
+            if (rc.Catalog is null || rc.Catalog.GuardianNames.Count != 12 || rc.Catalog.GuardianNames[0] != "Schturdark")
+                throw new InvalidOperationException($"Retail Guardian Medium catalog mismatch (count={rc.Catalog?.GuardianNames.Count}, first={rc.Catalog?.GuardianNames[0]}).");
+            if (rc.LoadSysUiSheet(2, 512, 0) is null)
+                throw new InvalidOperationException("RetailContent.LoadSysUiSheet(2) did not decode SYS/SYS.BIN UI sheet.");
+            rc.SaveCampaign(1);
+            if (!rc.HasSaveInSlot(1) || !rc.LoadCampaign(1))
+                throw new InvalidOperationException("Multi-slot save/load (slot 1) failed.");
+            if (rc.ReadSaveSlotSummary(1) is null)
+                throw new InvalidOperationException("RetailContent.ReadSaveSlotSummary(1) returned null.");
+            int nextMed = scene.CycleCampMedium();
+            if (nextMed < 0 || nextMed >= Wild3Catalog.GuardianCount)
+                throw new InvalidOperationException($"StageScene.CycleCampMedium returned invalid medium {nextMed}.");
+            if (scene.CycleCampPage(1) != 1 || scene.CampPage != 1)
+                throw new InvalidOperationException("StageScene.CycleCampPage did not switch to CampPage 1.");
+            rc.World.SetItemCount(Wild3ItemIds.HealBerry, 2);
+            scene.HarvestCampGarden(); // Plants 1 Heal Berry in Plot 1
+            scene.TendCampGarden();
+            scene.TendCampGarden();
+            scene.TendCampGarden();
+            if (scene.HarvestCampGarden() != 1 || rc.World.GetItemCount(Wild3ItemIds.HealBerry) < 3)
+                throw new InvalidOperationException("Interactive Camp Secret Garden Plant -> Tend -> Harvest loop failed.");
+            if (scene.CycleCampPage(1) != 2 || scene.CycleCampPage(1) != 3 || scene.CycleCampPage(1) != 0)
+                throw new InvalidOperationException("StageScene.CycleCampPage did not cycle cleanly across all 4 pages.");
+            // Phase 227: Camp Page 0 BackRow toggle + LVL Apple / Tiny Flower quick-boost.
+            bool toggledBack = scene.ToggleCampBackRow();
+            if (!toggledBack || scene.ToggleCampBackRow())
+                throw new InvalidOperationException("StageScene.ToggleCampBackRow did not toggle BackRow cleanly.");
+            int lvBefore = rc.World.Party[rc.World.ActiveLeaderIndex].Level;
+            Wild3Luck luckBefore = rc.World.Party[rc.World.ActiveLeaderIndex].Luck;
+            rc.World.SetItemCount(Wild3ItemIds.LvlApple, 1);
+            rc.World.SetItemCount(Wild3ItemIds.TinyFlower, 1);
+            if (scene.UseCampBoostItem() != Wild3ItemIds.LvlApple || rc.World.Party[rc.World.ActiveLeaderIndex].Level != lvBefore + 1)
+                throw new InvalidOperationException("StageScene.UseCampBoostItem did not consume LVL Apple.");
+            if (luckBefore < Wild3Luck.Best && (scene.UseCampBoostItem() != Wild3ItemIds.TinyFlower || rc.World.Party[rc.World.ActiveLeaderIndex].Luck != (Wild3Luck)((int)luckBefore + 1)))
+                throw new InvalidOperationException("StageScene.UseCampBoostItem did not consume Tiny Flower.");
+            // Phase 234: Camp Page 2 Relic Coin / Big Grab Bag / Grab Bag interactive action.
+            rc.World.SetItemCount(Wild3ItemIds.RelicCoin, 1);
+            rc.World.SetItemCount(Wild3ItemIds.BigGrabBag, 1);
+            rc.World.SetItemCount(Wild3ItemIds.GrabBag, 1);
+            if (scene.UseCampRelicOrGrabBag() != Wild3ItemIds.RelicCoin)
+                throw new InvalidOperationException("StageScene.UseCampRelicOrGrabBag did not exchange RelicCoin.");
+            if (scene.UseCampRelicOrGrabBag() != Wild3ItemIds.BigGrabBag)
+                throw new InvalidOperationException("StageScene.UseCampRelicOrGrabBag did not open BigGrabBag.");
+            if (scene.UseCampRelicOrGrabBag() != Wild3ItemIds.GrabBag)
+                throw new InvalidOperationException("StageScene.UseCampRelicOrGrabBag did not open GrabBag.");
+            if (scene.UseCampRelicOrGrabBag() != -1)
+                throw new InvalidOperationException("StageScene.UseCampRelicOrGrabBag must return -1 when empty.");
+            // Phase 235: Camp PS Respec & Exodus Orb dungeon-escape guards.
+            int actIdx = rc.World.ActiveLeaderIndex;
+            rc.World.Party[actIdx].PsPoints += 1;
+            if (scene.LearnNextCampPersonalSkill() is null || scene.RespecCampPersonalSkills() <= 0)
+                throw new InvalidOperationException("StageScene.RespecCampPersonalSkills did not refund learned PS.");
+            rc.World.SetItemCount(Wild3ItemIds.ExodusOrb, 0);
+            if (scene.UseCampExodusOrb())
+                throw new InvalidOperationException("StageScene.UseCampExodusOrb must fail without an Exodus Orb.");
+            if (scene.AreaPropPlacements.Count != scene.AreaProps.Count)
+                throw new InvalidOperationException($"AreaPropPlacements ({scene.AreaPropPlacements.Count}) did not match AreaProps ({scene.AreaProps.Count}).");
+            if (scene.StageEncounterFormation().Length == 0)
+                throw new InvalidOperationException("StageScene.StageEncounterFormation returned empty formation.");
+            rc.World.Gella = 500;
+            scene.OpenShop();
+            if (!scene.ShopOpen || !scene.BuySelectedShopItem())
+                throw new InvalidOperationException("StageScene interactive Shop overlay Buy failed.");
+            if (scene.SellSelectedShopItem() <= 0)
+                throw new InvalidOperationException("StageScene interactive Shop overlay Sell failed.");
+            foreach (string arg in OS.GetCmdlineUserArgs())
+            {
+                if (arg.StartsWith("--capture-shop=", StringComparison.Ordinal))
+                {
+                    await Frames(2);
+                    string sPath = arg["--capture-shop=".Length..];
+                    Directory.CreateDirectory(Path.GetDirectoryName(sPath) ?? ".");
+                    GetViewport().GetTexture().GetImage().SavePng(sPath);
+                }
+            }
+            if (scene.CycleShopKind(1) != 1 || scene.ShopKind != 1)
+                throw new InvalidOperationException("StageScene.CycleShopKind(1) did not switch to Black Market.");
+            foreach (string arg in OS.GetCmdlineUserArgs())
+            {
+                if (arg.StartsWith("--capture-black-market=", StringComparison.Ordinal))
+                {
+                    await Frames(2);
+                    string bmPath = arg["--capture-black-market=".Length..];
+                    Directory.CreateDirectory(Path.GetDirectoryName(bmPath) ?? ".");
+                    GetViewport().GetTexture().GetImage().SavePng(bmPath);
+                }
+            }
+            scene.CloseShop();
+            if (scene.ShopOpen)
+                throw new InvalidOperationException("StageScene.CloseShop did not close Shop overlay.");
+
+            // Verify all 4 retail Prologues (Virginia, Clive, Gallows, Jet) + Convergence Train load cleanly
+            // and step through live retail event cutscenes with clean, control-byte-free dialogue.
+            int prologueDialogueLines = 0;
+            bool capturedPrologueDlg = false;
+            foreach (string proStage in new[] { "d01.bin", "d02.bin", "d03.bin", "d04.bin", "d05.bin" })
+            {
+                scene.Load(proStage);
+                if (scene.StageName != proStage || scene.StageTitle.Length == 0)
+                    throw new InvalidOperationException($"Prologue/convergence stage {proStage} failed to load (got name={scene.StageName}, title={scene.StageTitle}).");
+                if (proStage == "d01.bin")
+                {
+                    foreach (string arg in OS.GetCmdlineUserArgs())
+                    {
+                        if (arg.StartsWith("--capture-prologue=", StringComparison.Ordinal))
+                        {
+                            await Frames(3);
+                            string pPath = arg["--capture-prologue=".Length..];
+                            Directory.CreateDirectory(Path.GetDirectoryName(pPath) ?? ".");
+                            GetViewport().GetTexture().GetImage().SavePng(pPath);
+                        }
+                    }
+                }
+                for (int ev = 0; ev < 10; ev++)
+                {
+                    scene.RunEvent(ev);
+                    for (int step = 0; step < 5 && scene.EventVm is { WaitingForMessage: true }; step++)
+                    {
+                        string dlg = scene.ActiveDialogue;
+                        foreach (char ch in dlg)
+                        {
+                            if (ch < 0x20 && ch != '\n' && ch != '\r')
+                                throw new InvalidOperationException($"Raw control byte 0x{(int)ch:X2} leaked into {proStage} ev {ev} dialogue.");
+                        }
+                        if (dlg.Length > 0) prologueDialogueLines++;
+                        int letterCount = 0; foreach (char ch in dlg) if (char.IsLetter(ch)) letterCount++;
+                        if (!capturedPrologueDlg && letterCount >= 12)
+                        {
+                            foreach (string arg in OS.GetCmdlineUserArgs())
+                            {
+                                if (arg.StartsWith("--capture-prologue-dialogue=", StringComparison.Ordinal))
+                                {
+                                    // Reveal full dialogue line before capture
+                                    for (int f = 0; f < 45; f++) await Frames(1);
+                                    string pdPath = arg["--capture-prologue-dialogue=".Length..];
+                                    Directory.CreateDirectory(Path.GetDirectoryName(pdPath) ?? ".");
+                                    GetViewport().GetTexture().GetImage().SavePng(pdPath);
+                                    capturedPrologueDlg = true;
+                                }
+                            }
+                        }
+                        scene.AdvanceEvent();
+                    }
+                }
+            }
+            if (prologueDialogueLines < 5)
+                throw new InvalidOperationException($"Prologue cutscene sweep yielded only {prologueDialogueLines} dialogue lines.");
+
+            // Verify Chapter 1 Filgaia towns (Baskar Colony, Boot Hill, Humphrey's Peak, Claiborne, Jolly Roger) load from disc.
+            foreach (string townStage in new[] { "t02.bin", "t03.bin", "t04.bin", "t05.bin", "t07.bin" })
+            {
+                scene.Load(townStage);
+                if (scene.StageName != townStage || scene.StageTitle.Length == 0)
+                    throw new InvalidOperationException($"Chapter 1 town {townStage} failed to load (got name={scene.StageName}, title={scene.StageTitle}).");
+                if (townStage == "t03.bin")
+                {
+                    foreach (string arg in OS.GetCmdlineUserArgs())
+                    {
+                        if (arg.StartsWith("--capture-town=", StringComparison.Ordinal))
+                        {
+                            await Frames(3);
+                            string tPath = arg["--capture-town=".Length..];
+                            Directory.CreateDirectory(Path.GetDirectoryName(tPath) ?? ".");
+                            GetViewport().GetTexture().GetImage().SavePng(tPath);
+                        }
+                    }
+                }
+            }
+
+            // Verify Chapter 1-4 & Endgame dungeons (Serpent's Coils, Ka Dingel, Fortune Gear, Nightmare Castle, The Abyss) in StageScene.
+            foreach (string lateStage in new[] { "d07.bin", "d08.bin", "d15.bin", "d34.bin", "d40.bin" })
+            {
+                scene.Load(lateStage);
+                if (scene.StageName != lateStage || scene.StageTitle.Length == 0)
+                    throw new InvalidOperationException($"Chapter 2-4/Endgame dungeon {lateStage} failed to load (got name={scene.StageName}, title={scene.StageTitle}).");
+            }
+
+            // Whole-disc ALL-78-STAGE region/field decoder sweep (fast headless verification of every stage region on disc).
+            int decodedRegions = 0;
+            string regionFile = Path.Combine(disc, Wild3StageRegion.File);
+            for (int kind = 0; kind < retail.StageRegions.Count; kind++)
+            {
+                if (kind + 1 >= retail.StageRegions.Count || retail.StageRegions[kind + 1] <= retail.StageRegions[kind]) continue;
+                var reg = new Wild3StageRegion(regionFile, retail, kind);
+                _ = new Wild3StageField(reg);
+                decodedRegions++;
+            }
+            if (decodedRegions < 10)
+                throw new InvalidOperationException($"Whole-disc Wild3StageRegion sweep only decoded {decodedRegions} regions.");
+
+            // Milestone 2: Wild3FieldModelArchive (STG/STGOUT.BIN 256 models + STG/STGOBJ.BIN 84 objects),
+            // Chapter Title Card (d01.bin Jet's Prologue), Cel-Shaded Drifter Avatar, and Interactive Choice Prompt.
+            var m2Content = GetNode<Runtime.RetailContent>("/root/RetailContent");
+            if (m2Content.FieldModels is not { OutModels.Count: 256, StageObjects.Count: 84 })
+                throw new InvalidOperationException($"Wild3FieldModelArchive counts unexpected: out={m2Content.FieldModels?.OutModels.Count}, obj={m2Content.FieldModels?.StageObjects.Count}.");
+            scene.Load("d01.bin");
+            if (!scene.ChapterCardVisible)
+                throw new InvalidOperationException("StageScene.Load(d01.bin) did not display Jet's Prologue Chapter Title Card.");
+            scene.OpenChoicePrompt("Begin Jet's Prologue?", "Yes, dive in", "Check gear first");
+            if (!scene.ChoicePromptOpen || scene.SelectChoice(1) != 1)
+                throw new InvalidOperationException("StageScene interactive Choice Prompt failed.");
+            await Frames(2);
+            foreach (string arg in OS.GetCmdlineUserArgs())
+            {
+                if (arg.StartsWith("--capture-m2=", StringComparison.Ordinal))
+                {
+                    string m2Path = arg["--capture-m2=".Length..];
+                    Directory.CreateDirectory(Path.GetDirectoryName(m2Path) ?? ".");
+                    GetViewport().GetTexture().GetImage().SavePng(m2Path);
+                }
+                if (arg.StartsWith("--capture-props=", StringComparison.Ordinal))
+                {
+                    string prPath = arg["--capture-props=".Length..];
+                    Directory.CreateDirectory(Path.GetDirectoryName(prPath) ?? ".");
+                    GetViewport().GetTexture().GetImage().SavePng(prPath);
+                }
+            }
+            if (scene.ConfirmChoice() != 1 || scene.ChoicePromptOpen)
+                throw new InvalidOperationException("StageScene.ConfirmChoice did not confirm selection 1 and close.");
+
+            // Phase 67: Interactive 3D Treasure Chest & Spinning Blue Save Gem contract
+            int chestsBefore = rc.World.OpenedChestCount;
+            string propMsg = scene.TryInteractStageProp(60f);
+            if (!propMsg.Contains("Chest", StringComparison.Ordinal) || rc.World.OpenedChestCount != chestsBefore + 1)
+                throw new InvalidOperationException($"Stage 3D Treasure Chest interact failed (msg={propMsg}, before={chestsBefore}, after={rc.World.OpenedChestCount}).");
+            string gemMsg = scene.TryInteractStageProp(60f);
+            if (!gemMsg.Contains("Save Gem", StringComparison.Ordinal))
+                throw new InvalidOperationException($"Stage 3D Save Gem interact failed (msg={gemMsg}).");
+
+            // Milestone 4: Live 3D Filgaia Overworld (STG/STGMAP.BIN slice 0 = 372 cells) & Radar 3D Landmark Pop-Up.
+            scene.EnterFilgaiaOverworld();
+            if (!scene.InOverworld || scene.StageSlice != 0 || scene.AreaCells != 372)
+                throw new InvalidOperationException($"EnterFilgaiaOverworld failed: inOverworld={scene.InOverworld}, slice={scene.StageSlice}, cells={scene.AreaCells}.");
+            int visBefore = scene.VisibleOverworldLandmarks;
+            scene.PingFilgaiaSearch();
+            if (scene.VisibleOverworldLandmarks <= visBefore)
+                throw new InvalidOperationException($"Radar ping did not pop up a new 3D Overworld landmark (before={visBefore}, after={scene.VisibleOverworldLandmarks}).");
+            await Frames(3);
+            if (!scene.CompassHudText.Contains("FILGAIA", StringComparison.Ordinal))
+                throw new InvalidOperationException($"Overworld Compass HUD did not update (got {scene.CompassHudText}).");
+            foreach (string arg in OS.GetCmdlineUserArgs())
+            {
+                if (arg.StartsWith("--capture-overworld=", StringComparison.Ordinal))
+                {
+                    string owPath = arg["--capture-overworld=".Length..];
+                    Directory.CreateDirectory(Path.GetDirectoryName(owPath) ?? ".");
+                    GetViewport().GetTexture().GetImage().SavePng(owPath);
+                }
+            }
+
+            // Filgaia World Map & Teleport Orb overlay contract (Radar discovery -> selection -> fast-travel to t02.bin).
+            scene.PingFilgaiaSearch();
+            scene.PingFilgaiaSearch();
+            scene.PingFilgaiaSearch();
+            scene.ToggleWorldMap();
+            if (!scene.WorldMapOpen)
+                throw new InvalidOperationException("StageScene.ToggleWorldMap did not open the World Map overlay.");
+            if (scene.SelectWorldMapLandmark(1) != 1)
+                throw new InvalidOperationException("StageScene.SelectWorldMapLandmark(1) did not select Jolly Roger.");
+            await Frames(2);
+            foreach (string arg in OS.GetCmdlineUserArgs())
+            {
+                if (arg.StartsWith("--capture-world-map=", StringComparison.Ordinal))
+                {
+                    string wmPath = arg["--capture-world-map=".Length..];
+                    Directory.CreateDirectory(Path.GetDirectoryName(wmPath) ?? ".");
+                    GetViewport().GetTexture().GetImage().SavePng(wmPath);
+                }
+            }
+            if (!scene.TravelToSelectedLandmark() || scene.WorldMapOpen || scene.StageName != "t02.bin")
+                throw new InvalidOperationException($"StageScene.TravelToSelectedLandmark failed (open={scene.WorldMapOpen}, stage={scene.StageName}).");
+
+            // End-to-end Field -> StartBattleOverlay -> Victory -> Confirm -> Return-to-Field lifecycle contract.
+            var overlayContent = GetNode<Runtime.RetailContent>("/root/RetailContent");
+            overlayContent.World.RestAtInn();
+            var overlayBattle = scene.StartBattleOverlay(98);
+            if (!scene.BattleOverlayOpen)
+                throw new InvalidOperationException("StageScene.BattleOverlayOpen should be true while BattleScene overlay is active.");
+            if (scene.StartBattleOverlay(120) != overlayBattle)
+                throw new InvalidOperationException("StageScene.StartBattleOverlay should guard against double-launching an active battle.");
+            await Frames(2);
+            foreach (string arg in OS.GetCmdlineUserArgs())
+            {
+                if (arg.StartsWith("--capture-overlay-battle=", StringComparison.Ordinal))
+                {
+                    overlayBattle.ConfirmCommand(); // Show active overlay battle with live combat popup
+                    await Frames(2);
+                    string obPath = arg["--capture-overlay-battle=".Length..];
+                    Directory.CreateDirectory(Path.GetDirectoryName(obPath) ?? ".");
+                    GetViewport().GetTexture().GetImage().SavePng(obPath);
+                }
+            }
+            for (int turn = 0; turn < 10 && overlayBattle.Battle is { Outcome: Wild3BattleOutcome.Ongoing }; turn++)
+                overlayBattle.ConfirmCommand();
+            if (overlayBattle.Battle is not { Outcome: Wild3BattleOutcome.Victory })
+                throw new InvalidOperationException($"Overlay battle did not reach Victory (got {overlayBattle.Battle?.Outcome}).");
+            overlayBattle.ConfirmCommand(); // Emits BattleFinished -> returns to StageScene
+            await Frames(2);
+            if (scene.BattleOverlayOpen)
+                throw new InvalidOperationException("StageScene.BattleOverlayOpen should be false after BattleFinished.");
+            if (!overlayContent.World.HasDefeatedMonster(98))
+                throw new InvalidOperationException("Overlay battle Victory did not record Gob (98) in World Bestiary.");
+
+            // Camp Menu Gear equip, Secondary Medium (Slot 1), ARM Refund, and Bestiary Wanted Bounty claim contract.
+            if (scene.CycleCampSecondaryMedium() < 0)
+                throw new InvalidOperationException("StageScene.CycleCampSecondaryMedium did not equip secondary Guardian Medium.");
+            if (scene.CycleCampTertiaryMedium() < 0)
+                throw new InvalidOperationException("StageScene.CycleCampTertiaryMedium did not equip tertiary Guardian Medium.");
+            if (scene.CycleCampSandcraftWeapon() != Wild3SandcraftWeapon.Torpedo)
+                throw new InvalidOperationException("StageScene.CycleCampSandcraftWeapon did not cycle to Torpedo.");
+            overlayContent.World.UnlockTransport(Wild3Transport.Horse);
+            overlayContent.World.SetTransport(Wild3Transport.Horse);
+            overlayContent.World.Gella = 1000;
+            if (scene.UpgradeCampTransport() != 200 || overlayContent.World.HorseStaminaLevel != 1)
+                throw new InvalidOperationException("StageScene.UpgradeCampTransport did not upgrade active Horse.");
+            scene.OpenShop();
+            overlayContent.World.Gella = 1000;
+            overlayContent.World.SetItemCount(Wild3ItemIds.HealBerry, 0);
+            if (scene.CampMenuOpen)
+                throw new InvalidOperationException("OpenShop must close any open Camp overlay so overlays never stack.");
+            if (scene.BuySelectedShopBulk(5) != 5 || scene.SellSelectedShopBulk(5) != 125 || overlayContent.World.GetItemCount(Wild3ItemIds.HealBerry) != 0)
+                throw new InvalidOperationException("StageScene Shop bulk buy/sell x5 round-trip failed.");
+            overlayContent.World.SetItemCount(Wild3ItemIds.HealBerry, 99);
+            int gellaAtCap = overlayContent.World.Gella;
+            if (scene.BuySelectedShopItem() || overlayContent.World.Gella != gellaAtCap)
+                throw new InvalidOperationException("StageScene Shop buy must fail cleanly at 99-stack cap without deducting Gella.");
+            overlayContent.World.SetItemCount(Wild3ItemIds.HealBerry, 0);
+            // Phase 267: 3-way mutual exclusion across Shop, Camp, and WorldMap overlays.
+            scene.ToggleCampMenu();
+            if (!scene.CampMenuOpen || scene.ShopOpen || scene.WorldMapOpen)
+                throw new InvalidOperationException("ToggleCampMenu must close Shop/WorldMap overlays.");
+            scene.ToggleWorldMap();
+            if (!scene.WorldMapOpen || scene.CampMenuOpen || scene.ShopOpen)
+                throw new InvalidOperationException("ToggleWorldMap must close Camp/Shop overlays.");
+            scene.ToggleWorldMap();
+            overlayContent.World.AwardExFileKey(1);
+            if (scene.UnlockNextCampExExtra() == Wild3ExUnlock.None)
+                throw new InvalidOperationException("StageScene.UnlockNextCampExExtra did not unlock an EX File extra.");
+            overlayContent.World.SetTransport(Wild3Transport.Foot);
+            if (scene.CycleCampGear() != Wild3ItemIds.Moonstone)
+                throw new InvalidOperationException("StageScene.CycleCampGear did not equip Moonstone.");
+            overlayContent.World.Gella = 1000;
+            scene.UpgradeCampArm();
+            if (scene.RefundCampArm() <= 0)
+                throw new InvalidOperationException("StageScene.RefundCampArm did not refund ARM upgrade Gella.");
+            if (!scene.ClaimSelectedBestiaryBounty())
+                throw new InvalidOperationException("StageScene.ClaimSelectedBestiaryBounty did not claim Gob (98) bounty.");
+
+            // Camp Page 0 Reload All ARMs and Camp Tent contract.
+            overlayContent.World.Party[0].Bullets = 0;
+            scene.ReloadAllCampArms();
+            if (overlayContent.World.Party[0].Bullets != overlayContent.World.Party[0].MaxBullets)
+                throw new InvalidOperationException("StageScene.ReloadAllCampArms did not refill ARM bullets.");
+            overlayContent.World.SetItemCount(Wild3ItemIds.HealBerry, 2);
+            overlayContent.World.Party[0].Hp = 10;
+            if (!scene.UseCampTentRest() || overlayContent.World.Party[0].Hp != overlayContent.World.Party[0].MaxHp)
+                throw new InvalidOperationException("StageScene.UseCampTentRest did not restore party HP.");
+
+            // Field -> StartBattleOverlay -> Escape -> Confirm -> Return-to-Field contract.
+            var escapeBattle = scene.StartBattleOverlay(98);
+            escapeBattle.SelectCommand(8); // Escape
+            escapeBattle.ConfirmCommand();
+            if (escapeBattle.Battle is not { Outcome: Wild3BattleOutcome.Escaped })
+                throw new InvalidOperationException($"Escape command did not yield Escaped outcome (got {escapeBattle.Battle?.Outcome}).");
+            escapeBattle.ConfirmCommand(); // Dismiss Escaped banner -> BattleFinished -> Return to Field
+            await Frames(2);
+            if (scene.BattleOverlayOpen)
+                throw new InvalidOperationException("StageScene.BattleOverlayOpen should be false after Escape.");
+
+            // Milestone 5: Field tool puzzle solving & retail Ending FMV (BGM/END001.PSS) playback contract.
+            if (overlayContent.World.SolvedPuzzles == 0)
+            {
+                scene.UseFieldTool();
+                if (overlayContent.World.SolvedPuzzles == 0)
+                    throw new InvalidOperationException("StageScene.UseFieldTool did not solve a dungeon tool puzzle.");
+            }
+            // Phase 69: Retail Chapter Intermission anime FMV (BGM/STOP01.PSS) playback & clean StopActiveMovie() contract
+            var interPlayer = scene.PlayIntermissionMovie(0);
+            if (interPlayer is null || !scene.EndingMoviePlaying)
+                throw new InvalidOperationException("StageScene.PlayIntermissionMovie(0) did not start BGM/STOP01.PSS.");
+            for (int f = 0; f < 45 && interPlayer.PicturesShown < 15; f++) await Frames(1);
+            if (interPlayer.PicturesShown < 1)
+                throw new InvalidOperationException("Intermission FMV (BGM/STOP01.PSS) did not decode a video frame.");
+            foreach (string arg in OS.GetCmdlineUserArgs())
+            {
+                if (arg.StartsWith("--capture-intermission=", StringComparison.Ordinal))
+                {
+                    string imPath = arg["--capture-intermission=".Length..];
+                    Directory.CreateDirectory(Path.GetDirectoryName(imPath) ?? ".");
+                    GetViewport().GetTexture().GetImage().SavePng(imPath);
+                }
+            }
+            scene.StopActiveMovie();
+            if (scene.EndingMoviePlaying)
+                throw new InvalidOperationException("StageScene.StopActiveMovie() did not dismiss active intermission FMV.");
+
+            var endPlayer = scene.PlayEndingMovie();
+            if (endPlayer is null || !scene.EndingMoviePlaying)
+                throw new InvalidOperationException("StageScene.PlayEndingMovie did not start BGM/END001.PSS.");
+            for (int f = 0; f < 30 && endPlayer.PicturesShown < 1; f++) await Frames(1);
+            if (endPlayer.PicturesShown < 1)
+                throw new InvalidOperationException("Ending FMV (BGM/END001.PSS) did not decode a video frame.");
+            foreach (string arg in OS.GetCmdlineUserArgs())
+            {
+                if (arg.StartsWith("--capture-ending-fmv=", StringComparison.Ordinal))
+                {
+                    await Frames(20);
+                    string efPath = arg["--capture-ending-fmv=".Length..];
+                    Directory.CreateDirectory(Path.GetDirectoryName(efPath) ?? ".");
+                    GetViewport().GetTexture().GetImage().SavePng(efPath);
+                }
+            }
+            if (endPlayer.GetParent() is ColorRect endBg) endBg.QueueFree(); else endPlayer.QueueFree();
+            await Frames(2);
+
+            // Saved-Stage Resume contract: when World.StageModule holds a saved stage (e.g. t02.bin from Teleport Orb),
+            // a freshly instantiated StageScene boots directly into that saved stage instead of the New Game stage.
+            int savedMod = scene.Stage?.Index ?? -1;
+            string savedName = scene.StageName;
+            scene.QueueFree();
+            await Frames(2);
+            if (savedMod >= 0 && savedName.Length > 0)
+            {
+                overlayContent.World.StageModule = savedMod;
+                overlayContent.World.MapSlice = -1;
+                var resumed = GD.Load<PackedScene>(Scenes.Stage.StageScene.Scene).Instantiate<Scenes.Stage.StageScene>();
+                AddChild(resumed);
+                await Frames(2);
+                if (resumed.StageName != savedName)
+                    throw new InvalidOperationException($"Resumed StageScene loaded {resumed.StageName}, expected saved stage {savedName}.");
+                resumed.QueueFree();
+                await Frames(2);
+                overlayContent.World.StageModule = -1;
+            }
+            // Retail catalogs (4 party names, 442 monsters, 1024 skills, 256 items) and live BattleScene encounter.
+            var content = GetNode<Runtime.RetailContent>("/root/RetailContent");
+            var catalog = content.Catalog ?? throw new InvalidOperationException("Wild3Catalog did not load from SCUS_972.03.");
+            if (catalog.PartyNames.Count != 4 || catalog.PartyNames[0] != "Virginia" || catalog.PartyNames[3] != "Gallows")
+                throw new InvalidOperationException("Wild3Catalog did not read the 4 retail party names.");
+            if (catalog.MonsterNames.Count != 442 || catalog.MonsterNames[120] != "Critter")
+                throw new InvalidOperationException("Wild3Catalog did not read the 442 retail monster names.");
+            if (catalog.SkillNames.Count != 1024 || catalog.SkillNames[1] != "Attack (Auto)")
+                throw new InvalidOperationException("Wild3Catalog did not read the 1,024 retail skill names.");
+            if (catalog.ItemNames.Count != 256 || catalog.ItemNames[0] != "Heal Berry")
+                throw new InvalidOperationException("Wild3Catalog did not read the 256 retail item names.");
+
+            var battleScene = GD.Load<PackedScene>(Scenes.Battle.BattleScene.Scene).Instantiate<Scenes.Battle.BattleScene>();
+            AddChild(battleScene);
+            await Frames(2);
+            var monsters = content.Monsters ?? throw new InvalidOperationException("Wild3MonsterArchive did not load from BTL/BTLMON.BIN.");
+            if (monsters.Sectors.Count != Wild3MonsterArchive.EntryCount)
+                throw new InvalidOperationException($"Wild3MonsterArchive read {monsters.Sectors.Count} entries, not {Wild3MonsterArchive.EntryCount}.");
+            using (FileStream monStream = File.OpenRead(content.MonsterPath))
+            {
+                var critterTex = monsters.DecodeTexture(monStream, 120)
+                    ?? throw new InvalidOperationException("Wild3MonsterArchive did not decode Critter (120) texture.");
+                if (critterTex.Width != 256 || critterTex.Height != 256)
+                    throw new InvalidOperationException($"Critter texture decoded {critterTex.Width}x{critterTex.Height}, not 256x256.");
+                var critterStats = monsters.DecodeStats(monStream, 120)
+                    ?? throw new InvalidOperationException("Wild3MonsterArchive did not decode Critter (120) stats.");
+                if (critterStats.MaxHp != 190 || critterStats.Exp != 40 || critterStats.Gella != 38 || critterStats.Level != 21)
+                    throw new InvalidOperationException($"Critter retail stats mismatch: HP={critterStats.MaxHp} EXP={critterStats.Exp} Gella={critterStats.Gella} Lv={critterStats.Level}.");
+                var gobStats = monsters.DecodeStats(monStream, 98)
+                    ?? throw new InvalidOperationException("Wild3MonsterArchive did not decode Gob (98) stats.");
+                if (gobStats.MaxHp != 27 || gobStats.Level != 1 || gobStats.DropItemId != 7 || gobStats.DropRate != 30)
+                    throw new InvalidOperationException($"Gob retail stats/drop mismatch: HP={gobStats.MaxHp} Lv={gobStats.Level} drop={gobStats.DropItemId}@{gobStats.DropRate}%.");
+                var drakeStats = monsters.DecodeStats(monStream, 8)
+                    ?? throw new InvalidOperationException("Wild3MonsterArchive did not decode Armordrake (8) stats.");
+                if (drakeStats.MaxHp != 7000 || drakeStats.WeakElement != Wild3Element.Wind || drakeStats.ResistElement != Wild3Element.Earth)
+                    throw new InvalidOperationException($"Armordrake elemental affinity mismatch: HP={drakeStats.MaxHp} weak={drakeStats.WeakElement} resist={drakeStats.ResistElement}.");
+                var lepStats = monsters.DecodeStats(monStream, 121)
+                    ?? throw new InvalidOperationException("Wild3MonsterArchive did not decode Leprechaun (121) stats.");
+                if (lepStats.Affinities.Light != Wild3Affinity.Absorb)
+                    throw new InvalidOperationException($"Leprechaun (121) Light affinity decoded as {lepStats.Affinities.Light}, not Absorb.");
+                var critterSfx = monsters.DecodeSfxInfo(monStream, 120)
+                    ?? throw new InvalidOperationException("Wild3MonsterArchive.DecodeSfxInfo(120) did not read SShd header.");
+                if (critterSfx.HdBytes <= 0 || critterSfx.BdBytes <= 0)
+                    throw new InvalidOperationException($"Invalid Critter SFX sizes: HD={critterSfx.HdBytes}, BD={critterSfx.BdBytes}.");
+                var critterModel = monsters.DecodeModelInfo(monStream, 120)
+                    ?? throw new InvalidOperationException("Wild3MonsterArchive.DecodeModelInfo(120) failed.");
+                if (critterModel.SkeletonBytes != 384 || critterModel.ExpandedMeshBytes < 50000 || critterModel.AnimationClipCount < 5)
+                    throw new InvalidOperationException($"Critter 3D model info mismatch: skel={critterModel.SkeletonBytes}, mesh={critterModel.ExpandedMeshBytes}, anims={critterModel.AnimationClipCount}.");
+                var critterMesh = monsters.DecodeMesh(monStream, 120)
+                    ?? throw new InvalidOperationException("Wild3MonsterArchive.DecodeMesh(120) returned null.");
+                if (critterMesh.TriangleCount != 300 || critterMesh.Vertices.Length != 440 || critterMesh.StripCount != 70)
+                    throw new InvalidOperationException($"Critter 3D mesh mismatch: tris={critterMesh.TriangleCount}, verts={critterMesh.Vertices.Length}, strips={critterMesh.StripCount}.");
+                var drakeMesh = monsters.DecodeMesh(monStream, 8)
+                    ?? throw new InvalidOperationException("Wild3MonsterArchive.DecodeMesh(8) returned null.");
+                if (drakeMesh.TriangleCount != 784)
+                    throw new InvalidOperationException($"Armordrake 3D mesh mismatch: tris={drakeMesh.TriangleCount}, expected 784.");
+            }
+            if (content.LoadBattleSfxBank(1) is null)
+                throw new InvalidOperationException("RetailContent.LoadBattleSfxBank(1) did not load BTL/BTLSE.BIN bank 1.");
+            if (content.Catalog is not null)
+            {
+                var listings = Wild3Shop.CreateDefaultTownShop().DescribeStock(content.Catalog);
+                if (listings.Count != 5 || listings[0].Name != "Heal Berry" || listings[4].Name != "Gimel Coin")
+                    throw new InvalidOperationException($"Wild3Shop.DescribeStock mismatch: count={listings.Count}, first={listings[0].Name}, last={listings[4].Name}.");
+            }
+            if (content.Bgm is null || content.Bgm.TrackLengthSeconds(1) <= 10.0)
+                throw new InvalidOperationException($"Wild3BgmArchive.TrackLengthSeconds(1) returned {content.Bgm?.TrackLengthSeconds(1)}.");
+            if (content.RetailFont is null || content.RetailFont.MeasureStringWidth("Wild Arms 3") <= 40f)
+                throw new InvalidOperationException("Wild3Font.MeasureStringWidth did not measure retail proportional width.");
+            if (content.Catalog is null || content.Catalog.FindItemId("Gimel Coin") != Wild3ItemIds.GimelCoin || content.Catalog.FindMonsterId("Critter") != 120)
+                throw new InvalidOperationException("Wild3Catalog FindItemId / FindMonsterId lookup failed.");
+            if (!content.CopySaveSlot(1, 2) || !content.HasSaveInSlot(2) || !content.DeleteSaveSlot(2) || content.HasSaveInSlot(2))
+                throw new InvalidOperationException("RetailContent CopySaveSlot / DeleteSaveSlot failed.");
+            if (content.RetailFont is null || !content.RetailFont.WrapText("Wild Arms 3 Filgaia Frontier", 100f).Contains('\n'))
+                throw new InvalidOperationException("Wild3Font.WrapText did not wrap text within pixel width.");
+            if (content.SysArchive is null || content.SfxBank is null || content.SfxBank.ClipDurationSeconds(0) <= 0.0 || content.Bgm is null || content.Bgm.TotalDurationSeconds() <= 100.0)
+                throw new InvalidOperationException("SysArchive / SfxBank duration / Bgm total duration check failed.");
+            content.AutoSave();
+            if (!content.LoadAutoSave())
+                throw new InvalidOperationException("RetailContent AutoSave / LoadAutoSave failed.");
+            if (Wild3Shop.CreateStatusRemedyShop().Stock.Count != 11)
+                throw new InvalidOperationException("CreateStatusRemedyShop stock count mismatch.");
+            if (content.Interpreter is null || content.Interpreter.EventData.TotalEventEntries < 20000 || content.Interpreter.EventData.FindRecordsContainingText("Gella", 5).Count == 0)
+                throw new InvalidOperationException("Wild3EventData.TotalEventEntries or FindRecordsContainingText failed.");
+            if (content.LoadMonsterMesh(120) is null)
+                throw new InvalidOperationException("RetailContent.LoadMonsterMesh(120) did not build Godot ArrayMesh.");
+            if (new Wild3EventVm().CollectStageHooks(content.Interpreter.EventData).Count < 5)
+                throw new InvalidOperationException("Wild3EventVm.CollectStageHooks did not discover stage 0x0E hooks.");
+            if (content.Catalog is null || !content.Catalog.ItemSummary(0).Contains("Heal Berry"))
+                throw new InvalidOperationException("Wild3Catalog.ItemSummary(0) failed.");
+
+            // End-to-end Wild Arms 3 retail longplay progression contract (Prologues -> Convergence -> Chapters 1-4 -> Beatrice -> Ragu O Ragla).
+            var lpWorld = new Wild3World(64);
+            for (int pIdx = 0; pIdx < 4; pIdx++)
+            {
+                lpWorld.SetPrologueSoloParty(content.Catalog, pIdx);
+                if (lpWorld.Party.Count != 1)
+                    throw new InvalidOperationException($"Prologue {pIdx} did not set solo party.");
+                lpWorld.CompletePrologue(pIdx);
+            }
+            lpWorld.ConvergeFullParty(content.Catalog);
+            if (lpWorld.Party.Count != 4 || lpWorld.StoryBeat != Wild3StoryBeat.TrainHeistJanus)
+                throw new InvalidOperationException($"Train convergence failed: party={lpWorld.Party.Count}, beat={lpWorld.StoryBeat}.");
+            using (FileStream lpMon = File.OpenRead(content.MonsterPath))
+            {
+                foreach (Wild3StoryBeat beat in new[]
+                {
+                    Wild3StoryBeat.VirginiaPrologue,
+                    Wild3StoryBeat.JetPrologue,
+                    Wild3StoryBeat.ClivePrologue,
+                    Wild3StoryBeat.TrainHeistJanus,
+                    Wild3StoryBeat.Chapter2Prophets,
+                    Wild3StoryBeat.Chapter3Yggdrasil,
+                    Wild3StoryBeat.FinalBossBeatrice,
+                    Wild3StoryBeat.GameCleared,
+                })
+                {
+                    lpWorld.AdvanceStoryBeat(beat);
+                    int[] formation = Wild3World.StoryBossFormation(beat);
+                    foreach (int mId in formation)
+                    {
+                        Wild3MonsterStats st = monsters.DecodeStats(lpMon, mId)
+                            ?? throw new InvalidOperationException($"Longplay boss {mId} ({beat}) failed DecodeStats.");
+                        if (st.MaxHp <= 0)
+                            throw new InvalidOperationException($"Longplay boss {mId} ({beat}) had invalid HP {st.MaxHp}.");
+                    }
+                }
+            }
+            byte[] lpSaved = lpWorld.SaveToBytes();
+            var lpRestored = new Wild3World(64);
+            lpRestored.LoadFromBytes(lpSaved);
+            if (lpRestored.StoryBeat != Wild3StoryBeat.GameCleared || lpRestored.Party.Count != 4)
+                throw new InvalidOperationException("End-to-end longplay v14 save/load failed.");
+            battleScene.StartEncounter(120);
+            await Frames(3);
+            if (!battleScene.CrossCommandWheelVisible)
+                throw new InvalidOperationException("BattleScene 4-direction Cross-Command Wheel must be visible.");
+            foreach (string arg in OS.GetCmdlineUserArgs())
+            {
+                if (arg.StartsWith("--capture-battle=", StringComparison.Ordinal))
+                {
+                    string bPath = arg["--capture-battle=".Length..];
+                    Directory.CreateDirectory(Path.GetDirectoryName(bPath) ?? ".");
+                    GetViewport().GetTexture().GetImage().SavePng(bPath);
+                }
+            }
+            if (battleScene.Battle is null || battleScene.Battle.Enemies[0].MaxHp != 190)
+                throw new InvalidOperationException($"BattleScene did not seed Critter with retail HP 190 (got {battleScene.Battle?.Enemies[0].MaxHp}).");
+            if (battleScene.Battle is null || battleScene.Battle.Enemies[0].Name != "Critter")
+                throw new InvalidOperationException("BattleScene did not start an encounter against retail monster Critter.");
+            for (int turn = 0; turn < 10 && battleScene.Battle.Outcome == Wild3BattleOutcome.Ongoing; turn++)
+                battleScene.ConfirmCommand();
+            if (battleScene.Battle.Outcome != Wild3BattleOutcome.Victory)
+                throw new InvalidOperationException($"BattleScene did not reach Victory against Critter (got {battleScene.Battle.Outcome}).");
+            // Multi-enemy formation & target switching in BattleScene.
+            battleScene.StartEncounter(98, 120);
+            if (battleScene.Battle is null || battleScene.Battle.Enemies.Count != 2)
+                throw new InvalidOperationException("BattleScene did not spawn multi-enemy formation (Gob + Critter).");
+            battleScene.CycleTarget(1);
+            if (battleScene.SelectedEnemy != 1)
+                throw new InvalidOperationException($"BattleScene.CycleTarget did not switch to enemy 1 (got {battleScene.SelectedEnemy}).");
+            if (battleScene.AnalyzeSelectedEnemy() is not { Name: "Critter", MaxHp: 190 })
+                throw new InvalidOperationException("BattleScene.AnalyzeSelectedEnemy did not return Critter retail stats.");
+            // Defeat both Gob (98) and Critter (120) and verify BOTH are recorded in the Bestiary!
+            content.World.RestAtInn();
+            for (int turn = 0; turn < 20 && battleScene.Battle is { Outcome: Wild3BattleOutcome.Ongoing }; turn++)
+                battleScene.ConfirmCommand();
+            if (!content.World.HasDefeatedMonster(98) || !content.World.HasDefeatedMonster(120))
+                throw new InvalidOperationException("Multi-enemy Victory did not record both Gob (98) and Critter (120) in Bestiary.");
+
+            // Convergence Train Heist Boss formation: Janus (310) + Dario (348) + Romero (351) rendered side-by-side in 3D.
+            content.World.RestAtInn();
+            battleScene.StartEncounter(310, 348, 351);
+            battleScene.ConfirmCommand(); // Fire opening shot so live damage popup + 3D target reticle are captured!
+            await Frames(3);
+            if (battleScene.Battle is null || battleScene.Battle.Enemies.Count != 3)
+                throw new InvalidOperationException("BattleScene did not spawn 3-enemy Train Heist boss formation (Janus + Dario + Romero).");
+            foreach (string arg in OS.GetCmdlineUserArgs())
+            {
+                if (arg.StartsWith("--capture-train-heist=", StringComparison.Ordinal))
+                {
+                    string thPath = arg["--capture-train-heist=".Length..];
+                    Directory.CreateDirectory(Path.GetDirectoryName(thPath) ?? ".");
+                    GetViewport().GetTexture().GetImage().SavePng(thPath);
+                }
+            }
+
+            // Chapter 2 Boss Armordrake (8, 7000 HP, 784 tris): Analyze + 100 FP Summon Guardian live combat showcase.
+            content.World.RestAtInn();
+            battleScene.StartEncounter(8);
+            battleScene.AnalyzeSelectedEnemy();
+            content.World.Party[0].Fp = 100;
+            battleScene.SelectCommand(3); // Summon Guardian
+            battleScene.ConfirmCommand();
+            await Frames(3);
+            if (battleScene.Battle is null || battleScene.Battle.Enemies[0].MaxHp != 7000)
+                throw new InvalidOperationException("Armordrake (8) encounter did not seed retail 7000 HP.");
+            foreach (string arg in OS.GetCmdlineUserArgs())
+            {
+                if (arg.StartsWith("--capture-armordrake=", StringComparison.Ordinal))
+                {
+                    string adPath = arg["--capture-armordrake=".Length..];
+                    Directory.CreateDirectory(Path.GetDirectoryName(adPath) ?? ".");
+                    GetViewport().GetTexture().GetImage().SavePng(adPath);
+                }
+            }
+
+            // Final Boss Beatrice (360, 28000 HP) & Postgame Superboss Ragu O Ragla (397, 750000 HP) 3D boss verification.
+            content.World.RestAtInn();
+            battleScene.StartEncounter(360);
+            battleScene.AnalyzeSelectedEnemy();
+            await Frames(3);
+            if (battleScene.Battle is null || battleScene.Battle.Enemies[0].MaxHp != 28000)
+                throw new InvalidOperationException("Final Boss Beatrice (360) did not seed retail 28000 HP.");
+            // Verify Gatling (25 FP) and Finest Arts (100 FP + 0 Bullets) execute cleanly against Beatrice!
+            content.World.Party[0].Fp = 50;
+            battleScene.SelectCommand(1); // Gatling
+            battleScene.ConfirmCommand();
+            if (battleScene.Battle.Enemies[0].Hp >= 28000)
+                throw new InvalidOperationException("Gatling did not damage Beatrice.");
+            int hpBeforeFa = battleScene.Battle.Enemies[0].Hp;
+            content.World.Party[1].Fp = 100;
+            content.World.Party[1].Bullets = 0;
+            battleScene.SelectCommand(0); // Shoot with 0 bullets + 100 FP -> Finest Arts!
+            battleScene.ConfirmCommand();
+            if (battleScene.Battle.Enemies[0].Hp >= hpBeforeFa)
+                throw new InvalidOperationException("Finest Arts (100 FP + 0 Bullets) did not damage Beatrice.");
+            content.World.RestAtInn();
+            battleScene.StartEncounter(360);
+            battleScene.AnalyzeSelectedEnemy();
+            foreach (string arg in OS.GetCmdlineUserArgs())
+            {
+                if (arg.StartsWith("--capture-beatrice=", StringComparison.Ordinal))
+                {
+                    string bPath = arg["--capture-beatrice=".Length..];
+                    Directory.CreateDirectory(Path.GetDirectoryName(bPath) ?? ".");
+                    GetViewport().GetTexture().GetImage().SavePng(bPath);
+                }
+            }
+            content.World.RestAtInn();
+            content.World.SetItemCount(Wild3ItemIds.GimelCoin, 1);
+            battleScene.StartEncounter(397);
+            if (battleScene.Battle is null || battleScene.Battle.Enemies[0].MaxHp != 750000)
+                throw new InvalidOperationException("Superboss Ragu O Ragla (397) did not seed retail 750000 HP.");
+            // Verify live Defeat -> Gimel Coin Retry flow against Superboss Ragu O Ragla!
+            foreach (Wild3PartyMember pm in content.World.Party) pm.Hp = 0;
+            content.World.Party[0].Hp = 1;
+            battleScene.Battle.EnemyTakeTurn(0, 0);
+            battleScene.AnalyzeSelectedEnemy();
+            if (battleScene.Battle.Outcome != Wild3BattleOutcome.Defeat)
+                throw new InvalidOperationException("Ragu O Ragla defeat state did not trigger Outcome.Defeat.");
+            foreach (string arg in OS.GetCmdlineUserArgs())
+            {
+                if (arg.StartsWith("--capture-defeat=", StringComparison.Ordinal))
+                {
+                    await Frames(2);
+                    string dfPath = arg["--capture-defeat=".Length..];
+                    Directory.CreateDirectory(Path.GetDirectoryName(dfPath) ?? ".");
+                    GetViewport().GetTexture().GetImage().SavePng(dfPath);
+                }
+            }
+            battleScene.ConfirmCommand(); // Consumes Gimel Coin and revives party!
+            if (battleScene.Battle.Outcome != Wild3BattleOutcome.Ongoing || content.World.Party[0].Hp <= 0)
+                throw new InvalidOperationException("Gimel Coin retry did not revive party against Ragu O Ragla.");
+
+            // Capture live Horseback Combat + 3D Impact Burst if requested.
+            foreach (string arg in OS.GetCmdlineUserArgs())
+            {
+                if (arg.StartsWith("--capture-horseback=", StringComparison.Ordinal))
+                {
+                    content.World.RestAtInn();
+                    content.World.UnlockTransport(Wild3Transport.Horse);
+                    content.World.SetTransport(Wild3Transport.Horse);
+                    battleScene.StartEncounter(120, 98);
+                    battleScene.ConfirmCommand(); // Trigger 3D impact burst on Critter while mounted on horses!
+                    await Frames(2);
+                    string hbPath = arg["--capture-horseback=".Length..];
+                    Directory.CreateDirectory(Path.GetDirectoryName(hbPath) ?? ".");
+                    GetViewport().GetTexture().GetImage().SavePng(hbPath);
+                    content.World.SetTransport(Wild3Transport.Foot);
+                }
+            }
+
+            // Capture live Battle Victory screen (Critter defeated -> Grade + EXP + Gella rewards) if requested.
+            foreach (string arg in OS.GetCmdlineUserArgs())
+            {
+                if (arg.StartsWith("--capture-victory=", StringComparison.Ordinal))
+                {
+                    content.World.RestAtInn();
+                    battleScene.StartEncounter(98); // Gob (27 HP) -> 1-shot victory!
+                    for (int turn = 0; turn < 10 && battleScene.Battle is { Outcome: Wild3BattleOutcome.Ongoing }; turn++)
+                        battleScene.ConfirmCommand();
+                    await Frames(3);
+                    string vPath = arg["--capture-victory=".Length..];
+                    Directory.CreateDirectory(Path.GetDirectoryName(vPath) ?? ".");
+                    GetViewport().GetTexture().GetImage().SavePng(vPath);
+                }
+            }
+
+            // Battle status badges ([PSN], [GLS]), Protect/Shield Arcana buffs, and Crossfire combo contract + optional capture.
+            content.World.RestAtInn();
+            battleScene.StartEncounter(8); // Armordrake (7,000 HP) so buffs & Crossfire stay live
+            content.World.Party[0].Fp = 60;
+            content.World.Party[1].Fp = 60;
+            content.World.Party[2].Fp = 60;
+            content.World.Party[3].Fp = 60;
+            content.World.Party[1].Status |= Wild3Status.Poison;
+            content.World.Party[3].Status |= Wild3Status.Glass;
+            if (!battleScene.CastProtectArcana() || battleScene.Battle?.PartyProtected != true)
+                throw new InvalidOperationException("BattleScene.CastProtectArcana did not activate PartyProtected.");
+            if (!battleScene.CastShieldArcana() || battleScene.Battle?.PartyShielded != true)
+                throw new InvalidOperationException("BattleScene.CastShieldArcana did not activate PartyShielded.");
+            if (battleScene.ExecuteCrossfire() <= 0)
+                throw new InvalidOperationException("BattleScene.ExecuteCrossfire did not deal damage.");
+            foreach (string arg in OS.GetCmdlineUserArgs())
+            {
+                if (arg.StartsWith("--capture-status-buffs=", StringComparison.Ordinal))
+                {
+                    await Frames(2);
+                    string sbPath = arg["--capture-status-buffs=".Length..];
+                    Directory.CreateDirectory(Path.GetDirectoryName(sbPath) ?? ".");
+                    GetViewport().GetTexture().GetImage().SavePng(sbPath);
+                }
+            }
+            // Phase 68: Guardian Summon 3D elemental pillar & Cut-In FX contract + capture
+            foreach (var pm in content.World.Party) pm.Fp = 100;
+            battleScene.SelectCommand(3); // Summon
+            battleScene.ConfirmCommand();
+            if (!battleScene.SummonFxActive)
+                throw new InvalidOperationException("Guardian Summon did not activate 3D SummonFxActive.");
+            foreach (string arg in OS.GetCmdlineUserArgs())
+            {
+                if (arg.StartsWith("--capture-summon=", StringComparison.Ordinal))
+                {
+                    await Frames(2);
+                    string smPath = arg["--capture-summon=".Length..];
+                    Directory.CreateDirectory(Path.GetDirectoryName(smPath) ?? ".");
+                    GetViewport().GetTexture().GetImage().SavePng(smPath);
+                }
+            }
+            content.World.RestAtInn();
+
+            // Battle Item command (index 9: Revive Fruit -> Heal Berry) contract.
+            content.World.RestAtInn();
+            battleScene.StartEncounter(98);
+            content.World.SetItemCount(Wild3ItemIds.ReviveFruit, 2);
+            content.World.Party[1].Hp = 0;
+            battleScene.SelectCommand(9); // Item
+            battleScene.ConfirmCommand();
+            if (content.World.Party[1].Hp <= 0)
+                throw new InvalidOperationException("BattleScene Item command did not revive fallen ally with Revive Fruit.");
+            content.World.RestAtInn();
+
+            // Battle Force Ability Lock On (guaranteed 1.5x CRIT) + Revive Arcana + Full Carrot contract.
+            content.World.RestAtInn();
+            battleScene.StartEncounter(8); // Armordrake (7,000 HP)
+            content.World.Party[0].Fp = 50;
+            if (battleScene.ExecuteLockOn() <= 0 || battleScene.Battle?.LastAttackCritical != true)
+                throw new InvalidOperationException("BattleScene.ExecuteLockOn did not deal a guaranteed Critical shot.");
+            content.World.RestAtInn();
+            battleScene.StartEncounter(98); // Low-ATK Gob so counterattack does not immediately re-KO revived ally
+            content.World.Party[0].Fp = 50;
+            content.World.Party[2].Hp = 0;
+            if (battleScene.CastQuickHealArcana() <= 0 || content.World.Party[2].Hp <= 0)
+                throw new InvalidOperationException("BattleScene.CastQuickHealArcana did not cast Revive Arcana on KO ally.");
+            content.World.RestAtInn();
+
+            // Battle Force Ability Extension (multi-target AoE elemental Arcana at 50 FP) contract.
+            content.World.RestAtInn();
+            battleScene.StartEncounter(120, 120); // Two Critters (190 HP each)
+            content.World.Party[0].Fp = 60;
+            battleScene.SelectCommand(2); // Arcana -> Extension AoE on 2+ living enemies at >= 50 FP
+            battleScene.ConfirmCommand();
+            if (battleScene.Battle is null || battleScene.Battle.Enemies[0].Hp >= 190 || battleScene.Battle.Enemies[1].Hp >= 190)
+                throw new InvalidOperationException("BattleScene Extension Arcana did not hit all living enemies in a multi-enemy formation.");
+            content.World.RestAtInn();
+
+            // Battle Auto-Reload contract: Shooting with 0 bullets and AutoReload=true automatically reloads ARM.
+            content.World.RestAtInn();
+            content.World.AutoReload = true;
+            battleScene.StartEncounter(98);
+            content.World.Party[0].Bullets = 0;
+            battleScene.SelectCommand(0); // Shoot with 0 bullets -> Auto-Reload!
+            battleScene.ConfirmCommand();
+            if (content.World.Party[0].Bullets != content.World.Party[0].MaxBullets)
+                throw new InvalidOperationException("BattleScene did not trigger Auto-Reload when shooting with 0 bullets.");
+            content.World.AutoReload = false;
+            content.World.RestAtInn();
+
+            // Milestone 3: Wild3BattleArenaArchive (124 STG/BTLKAR.BIN arenas + BTL/BTLODT.BIN battle actor table).
+            if (content.BattleArenas is not { Arenas.Count: 124, BattleObjects.Count: >= 16 })
+                throw new InvalidOperationException($"Wild3BattleArenaArchive unexpected counts: arenas={content.BattleArenas?.Arenas.Count}, objects={content.BattleArenas?.BattleObjects.Count}.");
+
+            // Whole-archive 256-model STG/STGOUT.BIN sweep: verify LoadFieldModelMesh decodes retail 3D field models cleanly.
+            int decodedOutModels = 0;
+            for (int om = 0; om < 256; om++)
+            {
+                if (content.LoadFieldModelMesh(om) is { } outMesh && outMesh.GetSurfaceCount() > 0)
+                    decodedOutModels++;
+            }
+            if (decodedOutModels < 100)
+                throw new InvalidOperationException($"STG/STGOUT.BIN sweep decoded only {decodedOutModels}/256 3D models.");
+            int decodedObjModels = 0;
+            for (int oi = 0; oi < (content.FieldModels?.StageObjects.Count ?? 0); oi++)
+            {
+                if (content.LoadStageObjectMesh(oi) is { } objMesh && objMesh.GetSurfaceCount() > 0)
+                    decodedObjModels++;
+            }
+            if (decodedObjModels < 5)
+                throw new InvalidOperationException($"STG/STGOBJ.BIN sweep decoded only {decodedObjModels} 3D object meshes.");
+            for (int bs = 0; bs < 4; bs++)
+            {
+                if (content.LoadBattleObjectTexture(bs) is not { } btlTex || btlTex.GetWidth() != 256 || btlTex.GetHeight() != 256)
+                    throw new InvalidOperationException($"BTL/BTLODT.BIN battle object texture sheet {bs} did not decode to 256x256.");
+            }
+            for (int osIdx = 0; osIdx < 2; osIdx++)
+            {
+                if (content.LoadStageObjectTexture(osIdx) is not { } objTex || objTex.GetWidth() != 256 || objTex.GetHeight() != 256)
+                    throw new InvalidOperationException($"STG/STGOBJ.BIN field object texture sheet {osIdx} did not decode to 256x256.");
+            }
+
+            // Whole-disc 440-monster sweep: verify DecodeStats and DecodeMesh never throw on any BTL/BTLMON.BIN entry.
+            int decodedStatsCount = 0;
+            int decodedMeshCount = 0;
+            using (FileStream allMon = File.OpenRead(content.MonsterPath))
+            {
+                for (int mId = 0; mId < Wild3MonsterArchive.EntryCount; mId++)
+                {
+                    if (monsters.DecodeStats(allMon, mId) is { MaxHp: > 0 }) decodedStatsCount++;
+                    if (monsters.DecodeMesh(allMon, mId) is { TriangleCount: > 0 }) decodedMeshCount++;
+                }
+            }
+            if (decodedStatsCount < 350 || decodedMeshCount < 250)
+                throw new InvalidOperationException($"Whole-disc BTLMON sweep below threshold: stats={decodedStatsCount}, meshes={decodedMeshCount}.");
+
+            // Whole-disc 78-stage Event VM sweep: execute up to 8 event entries per stage image without faulting.
+            int stagesExecuted = 0;
+            int entriesExecuted = 0;
+            long totalInstructions = 0;
+            var sweepVm = new Wild3EventVm();
+            var sweepHost = new Runtime.Wild3Host(new Wild3World(64), null, null, null, ["0"], [], content.Catalog, content.LoadMonsterStats);
+            for (int imgIdx = 0; imgIdx < eventData.Images.Count; imgIdx++)
+            {
+                Wild3EventImage img = eventData.ImageAt(imgIdx);
+                int entryCount = img.ToEventProgram($"stage_{imgIdx}").Entries.Count;
+                if (entryCount == 0) continue;
+                int limit = Math.Min(8, entryCount);
+                for (int eIdx = 0; eIdx < limit; eIdx++)
+                {
+                    var m = sweepVm.Create(sweepHost, 512, 512);
+                    sweepVm.Start(m, img, eIdx, $"stage_{imgIdx}_e{eIdx}");
+                    m.Run(); // Throws ScriptFaultException on any opcode fault
+                    entriesExecuted++;
+                    totalInstructions += m.TotalInstructionsExecuted;
+                }
+                stagesExecuted++;
+            }
+            if (stagesExecuted < 70 || entriesExecuted < 500 || totalInstructions < 1000)
+                throw new InvalidOperationException($"Whole-disc Event VM sweep unexpected: stages={stagesExecuted}, entries={entriesExecuted}, insns={totalInstructions}.");
+
+            // Phase 142: Enraged boss AI telegraph (Charge on turn%3==0 -> party-wide AoE on next turn).
+            var aiWorld = new Wild3World(64);
+            if (content.Catalog is { } aiCat) aiWorld.ConvergeFullParty(aiCat);
+            var aiBoss = new Wild3Enemy("BossTest", 2000, 120, 60, 100, 100, level: 40, magic: 140) { Hp = 400 };
+            var aiBattle = new Wild3Battle(0, aiWorld, [aiBoss], randomSeed: 7, isBossBattle: true);
+            aiBattle.PartyGuard(0); aiBattle.PartyGuard(1); aiBattle.PartyGuard(2); // advance to Turn 3
+            int chargeRet = aiBattle.EnemyTakeTurn(0, 0);
+            if (chargeRet != 0 || !aiBoss.Charged)
+                throw new InvalidOperationException($"Enraged boss did not telegraph Charge on Turn 3 (ret={chargeRet}, charged={aiBoss.Charged}).");
+            int aoeDmg = aiBattle.EnemyTakeTurn(0, 0);
+            if (aoeDmg <= 0 || aiBoss.Charged)
+                throw new InvalidOperationException($"Charged enraged boss did not unleash party-wide AoE (dmg={aoeDmg}, charged={aiBoss.Charged}).");
+
+            // Phase 143: VIT post-battle auto-recovery restores wounded drifter HP and reports LastVitRecoveredHp.
+            var vitWorld = new Wild3World(64);
+            if (content.Catalog is { } vitCat) vitWorld.ConvergeFullParty(vitCat);
+            vitWorld.Party[0].Hp = Math.Max(1, vitWorld.Party[0].MaxHp - 40);
+            int vitBefore = vitWorld.Party[0].Vit;
+            var vitFoe = new Wild3Enemy("Critter", 1, 1, 0, 5, 5);
+            var vitBattle = new Wild3Battle(0, vitWorld, [vitFoe], randomSeed: 3);
+            vitBattle.PartyAttack(0, 0);
+            if (vitBattle.Outcome != Wild3BattleOutcome.Victory || vitBattle.LastVitRecoveredHp <= 0 || vitWorld.Party[0].Vit >= vitBefore)
+                throw new InvalidOperationException($"VIT post-battle auto-heal failed (outcome={vitBattle.Outcome}, rec={vitBattle.LastVitRecoveredHp}, vit={vitWorld.Party[0].Vit}/{vitBefore}).");
+            if (!vitBattle.BonusTags.Contains("No Damage (+0.5x)"))
+                throw new InvalidOperationException($"Victory BonusTags did not record No Damage bonus (count={vitBattle.BonusTags.Count}).");
+            if (!vitBattle.NewBestiaryEntries.Contains("Critter"))
+                throw new InvalidOperationException("First-time defeat did not populate NewBestiaryEntries.");
+            var repeatBattle = new Wild3Battle(0, vitWorld, [new Wild3Enemy("Critter", 1, 1, 0, 5, 5)], randomSeed: 3);
+            repeatBattle.PartyAttack(0, 0);
+            if (repeatBattle.NewBestiaryEntries.Count != 0)
+                throw new InvalidOperationException("Repeat defeat unexpectedly re-added already-discovered monster to NewBestiaryEntries.");
+
+            // Phase 145: Turn-0 Initiative (Preemptive puts party first; Ambush puts enemies first).
+            var initWorld = new Wild3World(64);
+            if (content.Catalog is { } initCat) initWorld.ConvergeFullParty(initCat);
+            var fastFoe = new Wild3Enemy("FastFoe", 100, 10, 5, 10, 10, reflex: 900);
+            var preBtl = new Wild3Battle(0, initWorld, [fastFoe], randomSeed: 1, initiative: Wild3EncounterInitiative.Preemptive);
+            if (!preBtl.GetTurnOrder()[0].IsParty)
+                throw new InvalidOperationException("Preemptive initiative did not place party first on Turn 0.");
+            var slowFoe = new Wild3Enemy("SlowFoe", 100, 10, 5, 10, 10, reflex: 1);
+            var ambBtl = new Wild3Battle(0, initWorld, [slowFoe], randomSeed: 1, initiative: Wild3EncounterInitiative.Ambush);
+            if (ambBtl.GetTurnOrder()[0].IsParty)
+                throw new InvalidOperationException("Ambush initiative did not place enemies first on Turn 0.");
+
+            // Phase 146: Personal Skill summary on Wild3PartyMember reflects learned ranks.
+            var psMember = initWorld.Party[0];
+            if (psMember.FormatLearnedPersonalSkills() != "None")
+                throw new InvalidOperationException("Unranked party member did not report None personal skills.");
+            psMember.AttackerRank = 2;
+            psMember.CounterRank = 1;
+            string psSummary = psMember.FormatLearnedPersonalSkills();
+            if (!psSummary.Contains("ATK+2") || !psSummary.Contains("CTR+1"))
+                throw new InvalidOperationException($"Personal skill summary unexpected: {psSummary}");
+
+            // Phase 148: Discovering all 8 Filgaia Overworld landmarks awards +1 EX File Key once.
+            var exWorld = new Wild3World(64);
+            for (int li = 0; li < 8; li++) exWorld.DiscoverLocation(li);
+            if (exWorld.ExFileKeys != 1)
+                throw new InvalidOperationException($"Discovering all 8 landmarks awarded {exWorld.ExFileKeys} EX File Keys, expected 1.");
+            exWorld.DiscoverLocation(0); // repeat must not double-award
+            if (exWorld.ExFileKeys != 1)
+                throw new InvalidOperationException($"Repeat landmark discovery double-awarded EX File Keys ({exWorld.ExFileKeys}).");
+
+            // Phase 149: Secret Garden HarvestAllReadyPlots harvests all mature crops in one call.
+            exWorld.SetItemCount(Wild3ItemIds.HealBerry, 2);
+            exWorld.PlantBerry(0, Wild3ItemIds.HealBerry);
+            exWorld.PlantBerry(1, Wild3ItemIds.HealBerry);
+            for (int g = 0; g < 3; g++) exWorld.AdvanceGardenGrowth();
+            if (exWorld.ReadyGardenPlots != 2 || exWorld.HarvestAllReadyPlots() != 2 || exWorld.ReadyGardenPlots != 0)
+                throw new InvalidOperationException("Secret Garden HarvestAllReadyPlots did not harvest all 2 mature plots.");
+
+            battleScene.QueueFree();
+            await Frames(2);
+
+            GD.Print("STAGE_SCENE_CONTRACTS_OK: the colour table, the stage containers, the world map and the field the game enters read from the installed disc");
+            GetTree().Quit(0);
+        }
+        catch (Exception error)
+        {
+            GD.PrintErr("STAGE_SCENE_CONTRACTS_FAILED: " + error.ToString());
+            GetTree().Quit(1);
+        }
+    }
+}

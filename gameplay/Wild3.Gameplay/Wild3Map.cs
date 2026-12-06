@@ -1,0 +1,738 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+using System;
+using System.Buffers.Binary;
+using System.Collections.Generic;
+using System.IO;
+using System.Text;
+
+namespace Wol.Games.Wild3;
+
+/// <summary>
+/// One of the four numbers a cell's entry is made of. The disc writes them as floats; what each of the four means
+/// depends on the cell, so the record only names them.
+/// </summary>
+public sealed record Wild3MapVertex(float X, float Y, float Z, float W);
+
+/// <summary>
+/// One sixteen-byte entry of a cell.
+/// <para>
+/// The disc writes an entry either as four numbers — a place in the stage, or the normal of the ground under it — or
+/// as a link to another part of the stage. The two are told apart by the last word: a link ends with the disc's
+/// flags, whose twenty-first bit the disc sets, and an entry of numbers does not.
+/// </para>
+/// </summary>
+public sealed record Wild3MapEntry(uint First, uint Second, uint Third, uint Last)
+{
+    /// <summary>The bit the disc sets in the flags of a link.</summary>
+    public const uint FlagsBit = 0x00100000;
+
+    /// <summary>Whether the entry is one of the disc's four numbers.</summary>
+    public bool IsNumber => (Last & FlagsBit) == 0;
+
+    /// <summary>The entry read as the four numbers the disc writes.</summary>
+    public Wild3MapVertex Number => new Wild3MapVertex(
+        BitConverter.Int32BitsToSingle(unchecked((int)First)),
+        BitConverter.Int32BitsToSingle(unchecked((int)Second)),
+        BitConverter.Int32BitsToSingle(unchecked((int)Third)),
+        BitConverter.Int32BitsToSingle(unchecked((int)Last)));
+}
+
+/// <summary>
+/// One cell of a stage: where the cell stands, the number it points at, and the entries it holds.
+/// <para>
+/// A cell is forty-eight bytes of header and then its entries, four words each. The header gives the cell's own
+/// place, the number it points at, and the flags that say what kind of cell it is. What the entries mean is not
+/// established for every kind of cell: the world map's cells hold a unit normal, and the cells that name a place in
+/// the world hold that place.
+/// </para>
+/// </summary>
+public sealed record Wild3MapCell(
+    uint Kind,
+    uint Flags,
+    uint Pointer,
+    float X,
+    float Y,
+    float Z,
+    IReadOnlyList<Wild3MapEntry> Entries)
+{
+    /// <summary>The flag the disc sets on a cell that stands on the stage's ground.</summary>
+    public const uint StandsFlag = 0x20000000;
+
+    /// <summary>The flag the disc sets on a cell that names a place in the stage instead of standing on it.</summary>
+    public const uint NamesFlag = 0x40000000;
+
+    /// <summary>Whether the cell stands on the stage's ground rather than naming a place in it.</summary>
+    public bool Stands => (Flags & StandsFlag) != 0;
+
+    /// <summary>Whether the cell names a place in the stage rather than standing on it.</summary>
+    public bool Names => (Flags & NamesFlag) != 0;
+
+    /// <summary>The entries the disc writes as four numbers.</summary>
+    public IReadOnlyList<Wild3MapVertex> Numbers
+    {
+        get
+        {
+            var numbers = new List<Wild3MapVertex>();
+            foreach (Wild3MapEntry entry in Entries)
+                if (entry.IsNumber) numbers.Add(entry.Number);
+            return numbers;
+        }
+    }
+
+    /// <summary>
+    /// The cells a block of the disc's own holds: a table of the offsets of the cells, and then the cells themselves.
+    /// <para>
+    /// The block opens with the size of its own table in bytes. The table is a list of offsets, one for each cell, and
+    /// a cell is a forty-eight byte header followed by the entries the header counts.
+    /// </para>
+    /// </summary>
+    public static IReadOnlyList<Wild3MapCell> Read(byte[] block)
+    {
+        var cells = new List<Wild3MapCell>();
+        if (block.Length < Wild3Map.CellHeaderBytes) return cells;
+        uint first = BinaryPrimitives.ReadUInt32LittleEndian(block);
+        if (first == 0 || first >= (uint)block.Length) return cells;
+        var offsets = new List<uint>();
+        for (int word = 0; (word + 1) * 4 <= first; word++)
+        {
+            uint value = BinaryPrimitives.ReadUInt32LittleEndian(block.AsSpan(word * 4));
+            if (value == 0) continue;
+            if (value >= (uint)block.Length) break;
+            offsets.Add(value);
+        }
+        for (int cell = 0; cell < offsets.Count; cell++)
+        {
+            uint start = offsets[cell];
+            uint end = cell + 1 < offsets.Count ? offsets[cell + 1] : (uint)block.Length;
+            if (start + Wild3Map.CellHeaderBytes > block.Length) break;
+            var header = block.AsSpan((int)start, Wild3Map.CellHeaderBytes);
+            if (!IsCellHeader(header)) break;
+            uint count = BinaryPrimitives.ReadUInt32LittleEndian(header[12..]);
+            if (start + Wild3Map.CellHeaderBytes + count * Wild3Map.EntryBytes > end) break;
+            var entries = new List<Wild3MapEntry>();
+            for (uint entry = 0; entry < count; entry++)
+            {
+                int at = (int)start + Wild3Map.CellHeaderBytes + (int)entry * Wild3Map.EntryBytes;
+                entries.Add(new Wild3MapEntry(
+                    BinaryPrimitives.ReadUInt32LittleEndian(block.AsSpan(at, 4)),
+                    BinaryPrimitives.ReadUInt32LittleEndian(block.AsSpan(at + 4, 4)),
+                    BinaryPrimitives.ReadUInt32LittleEndian(block.AsSpan(at + 8, 4)),
+                    BinaryPrimitives.ReadUInt32LittleEndian(block.AsSpan(at + 12, 4))));
+            }
+            cells.Add(new Wild3MapCell(
+                BinaryPrimitives.ReadUInt32LittleEndian(header),
+                BinaryPrimitives.ReadUInt32LittleEndian(header[44..]),
+                PointerOf(header),
+                BinaryPrimitives.ReadSingleLittleEndian(header[20..]),
+                BinaryPrimitives.ReadSingleLittleEndian(header[24..]),
+                BinaryPrimitives.ReadSingleLittleEndian(header[28..]),
+                entries));
+        }
+        return cells;
+    }
+
+    /// <summary>
+    /// Whether a record begins with a cell's header: the empty word, the stride the disc writes twice, the empty word
+    /// before the number the cell points at, and the count of the entries that follow.
+    /// <para>
+    /// The word before that one is not empty: it is zero on a cell that stands on the ground and two on a cell that
+    /// names a place, so the header is told apart by the rest of it.
+    /// </para>
+    /// </summary>
+    private static bool IsCellHeader(ReadOnlySpan<byte> header) =>
+        BinaryPrimitives.ReadUInt32LittleEndian(header[4..]) == 0 &&
+        BinaryPrimitives.ReadUInt32LittleEndian(header[8..]) == Wild3Map.CellHeaderStride &&
+        BinaryPrimitives.ReadUInt32LittleEndian(header[16..]) == Wild3Map.CellHeaderStride &&
+        PointerOf(header) != 0;
+
+    /// <summary>
+    /// The cell a cell's header points at. The disc writes that pointer in one of two words: on a cell that stands on
+    /// the ground it is the thirty-seventh word, with its top bit set, and on a cell that names a place in the stage it
+    /// is the forty-first word.
+    /// </summary>
+    private static uint PointerOf(ReadOnlySpan<byte> header)
+    {
+        uint second = BinaryPrimitives.ReadUInt32LittleEndian(header[40..]);
+        if (second != 0) return second;
+        return BinaryPrimitives.ReadUInt32LittleEndian(header[36..]) & 0x7FFFFFFF;
+    }
+
+    /// <summary>
+    /// The place the cell stands at, or names. The disc leaves the header's own place empty on a cell that names a
+    /// place, and puts the place in the cell's entries instead.
+    /// </summary>
+    public Wild3MapVertex Place
+    {
+        get
+        {
+            if (!Names) return new Wild3MapVertex(X, Y, Z, 1);
+            foreach (Wild3MapVertex number in Numbers)
+                if (Math.Abs(number.X) < 1e12f) return number;
+            return new Wild3MapVertex(X, Y, Z, 1);
+        }
+    }
+}
+
+/// <summary>
+/// One box of the disc: the smallest and the largest place it reaches in each of the three directions, and the
+/// fourth number the disc writes with it.
+/// <para>
+/// The disc writes a box as two points of four numbers: the first holds the two ends of the first direction and the
+/// two ends of the second, and the second holds the two ends of the third direction and the fourth number. The
+/// fourth number is the far end of a fourth direction whose near end the disc writes as zero.
+/// </para>
+/// <para>
+/// The disc writes a box for every mesh of an area, and the box is the mesh's own extent: the world map's thirty-nine
+/// meshes are each written with a box that reaches exactly as far as the mesh does. A box therefore says how big a
+/// thing is and not where it stands.
+/// </para>
+/// </summary>
+/// <param name="Minimum">The smallest place the box reaches.</param>
+/// <param name="Maximum">The largest place the box reaches.</param>
+/// <param name="Fourth">The fourth number the disc writes with the box.</param>
+public sealed record Wild3MapBox(Wild3MapVertex Minimum, Wild3MapVertex Maximum, float Fourth);
+
+/// <summary>
+/// An object of the stage: the box it takes up, and the boxes it is made of.
+/// <para>
+/// The disc writes the box the object takes up first and then the boxes it is made of. The box the object takes up
+/// is the union of the boxes it is made of: its far end in each direction is the farthest of theirs, and its fourth
+/// number is the largest of theirs.
+/// </para>
+/// </summary>
+/// <param name="Box">The box the object takes up.</param>
+/// <param name="Boxes">The boxes the object is made of.</param>
+public sealed record Wild3MapObject(Wild3MapBox Box, IReadOnlyList<Wild3MapBox> Boxes);
+
+/// <summary>World-space placement (center &amp; extent) derived from a slice's <c>Wild3MapObject</c> bounding boxes for a stage prop mesh.</summary>
+public readonly record struct Wild3StagePropPlacement(int PropIndex, float X, float Y, float Z, float ExtentX, float ExtentY, float ExtentZ);
+
+/// <summary>
+/// The block that describes a stage: the tag it carries and the records it names inside the map image.
+/// <para>
+/// The tag is three characters and a zero. The block names its records with addresses inside the map image.
+/// </para>
+/// </summary>
+public sealed record Wild3StageDescriptor(string Tag, IReadOnlyList<uint> Pointers, IReadOnlyList<float> Values);
+
+/// <summary>
+/// A stage's own numbers: the words the disc writes where the field's parameters are. The disc writes some of the
+/// words as floats and some as whole numbers, so the words are kept as they are and read as the disc wrote them.
+/// </summary>
+public sealed record Wild3MapNumbers(IReadOnlyList<uint> Words)
+{
+    /// <summary>The count of the stage's cells that the disc's own numbers name.</summary>
+    public int CellCount => Words.Count > 7 ? (int)Words[7] : 0;
+
+    /// <summary>One of the stage's numbers, read as the float the disc wrote it as.</summary>
+    public float Float(int index) =>
+        index >= 0 && index < Words.Count ? BitConverter.Int32BitsToSingle(unchecked((int)Words[index])) : 0;
+}
+
+/// <summary>
+/// One slice of the map file: where it begins, how long it is, and the blocks it holds.
+/// <para>
+/// The map file is a run of slices. Each opens with a table of the addresses of its blocks, a zero word ends the
+/// table, and the blocks then tile the slice from the slice's own offset 0x200 onwards.
+/// </para>
+/// </summary>
+public sealed record Wild3MapSlice(int Index, long Offset, long Length, IReadOnlyList<uint> Blocks);
+
+/// <summary>
+/// The disc's map file, read the way the retail game reads it: as the image it loads at <see cref="Base"/>, cut into
+/// the slices the retail executable's own table names.
+/// <para>
+/// The map file is 836 megabytes and holds every stage's content, so nothing is read whole. The slices are named by
+/// the retail executable, which holds a table of nine hundred and sixty-two sector numbers; each is the sector where a
+/// slice begins. A slice's blocks are read when they are asked for.
+/// </para>
+/// </summary>
+public sealed class Wild3Map
+{
+    /// <summary>The file the map is read from, relative to the installation root.</summary>
+    public const string File = "STG/STGMAP.BIN";
+
+    /// <summary>The address the retail game loads the map image at.</summary>
+    public const uint Base = 0x00A00000;
+
+    /// <summary>How many bytes of a cell's header come before its entries.</summary>
+    public const int CellHeaderBytes = 48;
+
+    /// <summary>How many bytes one entry of a cell takes.</summary>
+    public const int EntryBytes = 16;
+
+    /// <summary>The third and fifth words of every cell's header.</summary>
+    public const uint CellHeaderStride = 32;
+
+    /// <summary>How many bytes of a block's table are read.</summary>
+    private const int TableBytes = 4096;
+
+    /// <summary>The file the map is read from.</summary>
+    public string Path { get; }
+
+    /// <summary>The size of the map image, in bytes.</summary>
+    public long Length { get; }
+
+    /// <summary>The slices the map file is cut into, in the order the retail executable names them.</summary>
+    public IReadOnlyList<Wild3MapSlice> Slices { get; }
+
+    /// <summary>Reads the map file, using the retail executable's own table of its slices.</summary>
+    public Wild3Map(string path, Wild3Executable executable)
+    {
+        Path = path;
+        var slices = new List<Wild3MapSlice>();
+        using (var reader = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read))
+        {
+            Length = reader.Length;
+            IReadOnlyList<uint> starts = executable.MapSlices;
+            for (int index = 0; index < starts.Count; index++)
+            {
+                long start = starts[index];
+                long end = index + 1 < starts.Count ? starts[index + 1] : Length;
+                reader.Seek(start, SeekOrigin.Begin);
+                var table = new byte[TableBytes];
+                int read = reader.Read(table, 0, table.Length);
+                var blocks = new List<uint>();
+                for (int word = 0; (word + 1) * 4 <= read; word++)
+                {
+                    uint address = BinaryPrimitives.ReadUInt32LittleEndian(table.AsSpan(word * 4));
+                    if (address == 0) break;
+                    blocks.Add(address);
+                }
+                slices.Add(new Wild3MapSlice(index, start, end - start, blocks));
+            }
+        }
+        Slices = slices;
+    }
+
+    /// <summary>
+    /// Where a block of a slice begins in the file, or -1 when the address is not in the slice. A slice's addresses
+    /// count from the base of the map image, so the block lies that far into the slice.
+    /// </summary>
+    private long OffsetOf(Wild3MapSlice slice, uint address) =>
+        address < Base || address - Base >= (uint)slice.Length ? -1 : slice.Offset + (address - Base);
+
+    /// <summary>How long a block of a slice is: until the next block begins, or until the slice ends.</summary>
+    private long BlockLength(Wild3MapSlice slice, int index)
+    {
+        long offset = OffsetOf(slice, slice.Blocks[index]);
+        if (offset < 0) return 0;
+        long end = index + 1 < slice.Blocks.Count ? OffsetOf(slice, slice.Blocks[index + 1]) : slice.Offset + slice.Length;
+        if (end < 0) end = slice.Offset + slice.Length;
+        return end - offset;
+    }
+
+    /// <summary>The bytes of one block of a slice.</summary>
+    public byte[] Block(Wild3MapSlice slice, int index)
+    {
+        if (index < 0 || index >= slice.Blocks.Count)
+            throw new ArgumentOutOfRangeException(nameof(index), $"Wild Arms 3's map slice {slice.Index} holds no block {index}.");
+        long offset = OffsetOf(slice, slice.Blocks[index]);
+        long length = BlockLength(slice, index);
+        if (offset < 0 || length <= 0) return [];
+        var bytes = new byte[length];
+        using var reader = new FileStream(Path, FileMode.Open, FileAccess.Read, FileShare.Read);
+        reader.Seek(offset, SeekOrigin.Begin);
+        int read = reader.Read(bytes, 0, bytes.Length);
+        if (read != bytes.Length) throw new EndOfStreamException($"Wild Arms 3's map slice {slice.Index} ends inside block {index}.");
+        return bytes;
+    }
+
+    /// <summary>
+    /// The meshes a slice holds: the blocks and the pool sections that begin the way every mesh on the disc begins.
+    /// <para>
+    /// A slice keeps most of its areas in a pool: a block that opens with the size of its own table, the table being
+    /// groups of five offsets, each naming one of the pool's sections. The sections tile the pool from its first
+    /// offset onwards, and one of them is the area's mesh.
+    /// </para>
+    /// </summary>
+    public IReadOnlyList<Wild3PackedBlock> Meshes(Wild3MapSlice slice)
+    {
+        var meshes = new List<Wild3PackedBlock>();
+        for (int index = 0; index < slice.Blocks.Count; index++)
+        {
+            long offset = OffsetOf(slice, slice.Blocks[index]);
+            long length = BlockLength(slice, index);
+            if (offset < 0 || length <= Wild3PackedBlock.SizeBytes) continue;
+            byte[] head = Read(offset, Wild3PackedBlock.SizeBytes + Wild3PackedBlock.MeshHeader.Length);
+            if (head.Length <= Wild3PackedBlock.SizeBytes) continue;
+            if (Wild3PackedBlock.IsMeshHeader(head.AsSpan(Wild3PackedBlock.SizeBytes)))
+            {
+                meshes.Add(new Wild3PackedBlock(Read(offset, (int)length)));
+                continue;
+            }
+            foreach ((uint section, uint size) in PoolSections(slice, index))
+            {
+                byte[] sectionHead = Read(offset + section, Wild3PackedBlock.SizeBytes + Wild3PackedBlock.MeshHeader.Length);
+                if (sectionHead.Length <= Wild3PackedBlock.SizeBytes) continue;
+                if (!Wild3PackedBlock.IsMeshHeader(sectionHead.AsSpan(Wild3PackedBlock.SizeBytes))) continue;
+                meshes.Add(new Wild3PackedBlock(Read(offset + section, (int)size)));
+            }
+        }
+        return meshes;
+    }
+
+    /// <summary>
+    /// The meshes of an area, read as the disc writes them.
+    /// <para>
+    /// A mesh of an area is written in the disc's own ground format, the same format the stage's own ground is
+    /// written in: a piece of geometry, and for every corner the place it stands at, the place it takes on the
+    /// sheet it is drawn from and the colour it is drawn in.
+    /// </para>
+    /// <para>
+    /// An area holds the stage's own props, and the world's own ground. The mesh of a prop stands at the origin:
+    /// it says what the prop is made of, and not where the prop stands in the stage. The stage's own ground is
+    /// not among these; the region's own mesh is it.
+    /// </para>
+    /// </summary>
+    /// <summary>Computes world-space placements for each prop mesh in <paramref name="slice"/> from its <see cref="Objects"/> boxes or <see cref="Cells"/>.</summary>
+    public IReadOnlyList<Wild3StagePropPlacement> PropPlacements(Wild3MapSlice slice)
+    {
+        IReadOnlyList<Wild3StageMesh> props = Props(slice);
+        if (props.Count == 0) return [];
+        IReadOnlyList<Wild3MapObject> objects = Objects(slice);
+        IReadOnlyList<Wild3MapCell> cells = objects.Count == 0 ? Cells(slice) : [];
+        var result = new List<Wild3StagePropPlacement>(props.Count);
+        for (int i = 0; i < props.Count; i++)
+        {
+            if (i < objects.Count)
+            {
+                Wild3MapBox box = objects[i].Box;
+                float cx = (box.Minimum.X + box.Maximum.X) * 0.5f;
+                float cy = (box.Minimum.Y + box.Maximum.Y) * 0.5f;
+                float cz = (box.Minimum.Z + box.Maximum.Z) * 0.5f;
+                float ex = Math.Abs(box.Maximum.X - box.Minimum.X);
+                float ey = Math.Abs(box.Maximum.Y - box.Minimum.Y);
+                float ez = Math.Abs(box.Maximum.Z - box.Minimum.Z);
+                result.Add(new Wild3StagePropPlacement(i, cx, cy, cz, ex, ey, ez));
+            }
+            else if (i < cells.Count)
+            {
+                Wild3MapVertex p = cells[i].Place;
+                result.Add(new Wild3StagePropPlacement(i, p.X, p.Y, p.Z, 1f, 1f, 1f));
+            }
+            else
+            {
+                result.Add(new Wild3StagePropPlacement(i, 0f, 0f, 0f, 1f, 1f, 1f));
+            }
+        }
+        return result;
+    }
+
+    public IReadOnlyList<Wild3StageMesh> Props(Wild3MapSlice slice)
+    {
+        var props = new List<Wild3StageMesh>();
+        foreach (Wild3PackedBlock mesh in Meshes(slice))
+            props.Add(Wild3StageMesh.Read(mesh.Expand()));
+        return props;
+    }
+
+    /// <summary>
+    /// The pictures a slice holds: the blocks that follow the slice's colour block, each with the
+    /// colour table the disc gives it, in the order the disc holds them.
+    /// <para>
+    /// The colour tables of a slice live together in one block, and that block holds one table
+    /// for each picture that follows it. The colour block is the one whose length is the length
+    /// of a colour table times the number of blocks that follow it.
+    /// </para>
+    /// </summary>
+    public IReadOnlyList<Wild3PictureSheet> Pictures(Wild3MapSlice slice)
+    {
+        var pictures = new List<Wild3PictureSheet>();
+        int colourBlock = -1;
+        for (int index = 0; index < slice.Blocks.Count; index++)
+        {
+            int after = slice.Blocks.Count - index - 1;
+            if (after <= 0) break;
+            if (BlockLength(slice, index) != (long)Wild3PictureSheet.ColourBytes * after) continue;
+            colourBlock = index;
+            break;
+        }
+        if (colourBlock < 0) return pictures;
+        byte[] tables = Block(slice, colourBlock);
+        for (int index = colourBlock + 1; index < slice.Blocks.Count; index++)
+        {
+            int at = (index - colourBlock - 1) * Wild3PictureSheet.ColourBytes;
+            if (at + Wild3PictureSheet.ColourBytes > tables.Length) break;
+            var table = new byte[Wild3PictureSheet.ColourBytes];
+            Array.Copy(tables, at, table, 0, table.Length);
+            pictures.Add(new Wild3PictureSheet(Block(slice, index), table));
+        }
+        return pictures;
+    }
+
+    /// <summary>
+    /// The sections a pool block of a slice holds, and how long each of them is. The pool's own table names the
+    /// sections; the sections tile the pool from its first offset onwards, so each one reaches to the next.
+    /// </summary>
+    private IReadOnlyList<(uint Offset, uint Length)> PoolSections(Wild3MapSlice slice, int block)
+    {
+        var sections = new List<(uint, uint)>();
+        long offset = OffsetOf(slice, slice.Blocks[block]);
+        long length = BlockLength(slice, block);
+        if (offset < 0 || length <= 4) return sections;
+        byte[] table = Read(offset, (int)Math.Min(TableBytes, length));
+        if (table.Length < 4) return sections;
+        uint size = BinaryPrimitives.ReadUInt32LittleEndian(table);
+        if (size < 4 || size > length) return sections;
+        int groups = (int)((size - 4) / 20);
+        var offsets = new List<uint>();
+        for (int group = 0; group < groups; group++)
+        {
+            int at = 4 + group * 5;
+            if ((at + 5) * 4 > table.Length) break;
+            for (int member = 0; member < 5; member++)
+            {
+                uint section = BinaryPrimitives.ReadUInt32LittleEndian(table.AsSpan((at + member) * 4));
+                if (section == 0 || section >= (uint)length) continue;
+                offsets.Add(section);
+            }
+        }
+        offsets.Sort();
+        for (int index = 0; index < offsets.Count; index++)
+        {
+            uint end = index + 1 < offsets.Count ? offsets[index + 1] : (uint)length;
+            sections.Add((offsets[index], end - offsets[index]));
+        }
+        return sections;
+    }
+
+    /// <summary>The bytes of a range of the file.</summary>
+    private byte[] Read(long offset, int count)
+    {
+        if (offset < 0 || count <= 0) return [];
+        var bytes = new byte[count];
+        using var reader = new FileStream(Path, FileMode.Open, FileAccess.Read, FileShare.Read);
+        reader.Seek(offset, SeekOrigin.Begin);
+        int read = reader.Read(bytes, 0, count);
+        if (read != count) Array.Resize(ref bytes, read);
+        return bytes;
+    }
+
+    /// <summary>
+    /// The blocks of a slice that describe a stage: the ones that begin with the tag "213" or "216". Every slice
+    /// holds two of each, one for the stage's own data and one for the stage's objects.
+    /// </summary>
+    public IReadOnlyList<Wild3StageDescriptor> Descriptors(Wild3MapSlice slice)
+    {
+        var descriptors = new List<Wild3StageDescriptor>();
+        for (int index = 0; index < slice.Blocks.Count; index++)
+        {
+            byte[] block = Block(slice, index);
+            if (block.Length < 12) continue;
+            if (block[3] != 0) continue;
+            var tag = Encoding.ASCII.GetString(block, 0, 3);
+            if (tag != "213" && tag != "216") continue;
+            descriptors.Add(ReadDescriptor(tag, block));
+        }
+        return descriptors;
+    }
+
+    /// <summary>
+    /// Reads one stage descriptor: the addresses it names inside the map image, and the numbers that follow them.
+    /// </summary>
+    private Wild3StageDescriptor ReadDescriptor(string tag, byte[] block)
+    {
+        var pointers = new List<uint>();
+        int last = -1;
+        for (int word = 0; (word + 1) * 4 <= block.Length; word++)
+        {
+            uint value = BinaryPrimitives.ReadUInt32LittleEndian(block.AsSpan(word * 4));
+            if (value < Base || value - Base >= (uint)Length) continue;
+            pointers.Add(value);
+            last = word;
+        }
+        var values = new List<float>();
+        for (int word = last + 1; (word + 1) * 4 <= block.Length; word++)
+            values.Add(BinaryPrimitives.ReadSingleLittleEndian(block.AsSpan(word * 4)));
+        return new Wild3StageDescriptor(tag, pointers, values);
+    }
+
+    /// <summary>
+    /// The cells of a slice: the block that holds them is the one whose table names records that begin with a cell's
+    /// header. A slice of the map holds one such block, and the world map's holds three hundred and seventy-two cells.
+    /// </summary>
+    public IReadOnlyList<Wild3MapCell> Cells(Wild3MapSlice slice)
+    {
+        IReadOnlyList<Wild3MapCell> best = [];
+        for (int index = 0; index < slice.Blocks.Count; index++)
+        {
+            long length = BlockLength(slice, index);
+            if (length < CellHeaderBytes) continue;
+            IReadOnlyList<Wild3MapCell> cells = Wild3MapCell.Read(Block(slice, index));
+            if (cells.Count > best.Count) best = cells;
+        }
+        return best;
+    }
+
+    /// <summary>
+    /// The objects of a slice: the records that give an object's middle, its size and the points of its shape. They
+    /// sit in the slice's geometry blocks, beside the stage's own mesh records.
+    /// </summary>
+    public IReadOnlyList<Wild3MapObject> Objects(Wild3MapSlice slice)
+    {
+        var objects = new List<Wild3MapObject>();
+        for (int index = 0; index < slice.Blocks.Count; index++)
+        {
+            long length = BlockLength(slice, index);
+            if (length < 4096) continue;
+            byte[] block = Block(slice, index);
+            uint first = BinaryPrimitives.ReadUInt32LittleEndian(block);
+            if (first == 0 || first >= (uint)length || first % 4 != 0) continue;
+            int count = (int)(first / 4);
+            for (int word = 0; word < count; word++)
+            {
+                uint at = BinaryPrimitives.ReadUInt32LittleEndian(block.AsSpan(word * 4));
+                if (at == 0 || at > (uint)length - 48) continue;
+                Wild3MapObject? found = ReadObject(block, (int)at, (int)length);
+                if (found != null) objects.Add(found);
+            }
+        }
+        return objects;
+    }
+
+    /// <summary>
+    /// Reads an object's record when the bytes hold one: the middle and the radius as numbers, then the half of the
+    /// box, then the count of the points and the points themselves.
+    /// </summary>
+    private static Wild3MapObject? ReadObject(byte[] block, int at, int length)
+    {
+        if (at < 0 || at + 48 > block.Length) return null;
+        float minX = BinaryPrimitives.ReadSingleLittleEndian(block.AsSpan(at, 4));
+        float maxX = BinaryPrimitives.ReadSingleLittleEndian(block.AsSpan(at + 4, 4));
+        float minY = BinaryPrimitives.ReadSingleLittleEndian(block.AsSpan(at + 8, 4));
+        float maxY = BinaryPrimitives.ReadSingleLittleEndian(block.AsSpan(at + 12, 4));
+        float minZ = BinaryPrimitives.ReadSingleLittleEndian(block.AsSpan(at + 16, 4));
+        float maxZ = BinaryPrimitives.ReadSingleLittleEndian(block.AsSpan(at + 20, 4));
+        float fourth = BinaryPrimitives.ReadSingleLittleEndian(block.AsSpan(at + 24, 4));
+        if (!IsNumber(minX) || !IsNumber(maxX) || !IsNumber(minY) || !IsNumber(maxY)) return null;
+        if (!IsNumber(minZ) || !IsNumber(maxZ) || !IsNumber(fourth)) return null;
+        uint count = BinaryPrimitives.ReadUInt32LittleEndian(block.AsSpan(at + 28, 4));
+        if (count == 0 || count > 256) return null;
+        if (BinaryPrimitives.ReadUInt32LittleEndian(block.AsSpan(at + 32, 4)) != 0x3F800000) return null;
+        for (int word = 9; word <= 11; word++)
+            if (BinaryPrimitives.ReadUInt32LittleEndian(block.AsSpan(at + word * 4, 4)) != 0) return null;
+        if (at + 48 + (int)count * 32 > length) return null;
+        var boxes = new List<Wild3MapBox>((int)count);
+        for (uint entry = 0; entry < count; entry++)
+        {
+            int where = at + 48 + (int)entry * 32;
+            boxes.Add(new Wild3MapBox(
+                new Wild3MapVertex(
+                    BinaryPrimitives.ReadSingleLittleEndian(block.AsSpan(where, 4)),
+                    BinaryPrimitives.ReadSingleLittleEndian(block.AsSpan(where + 8, 4)),
+                    BinaryPrimitives.ReadSingleLittleEndian(block.AsSpan(where + 16, 4)),
+                    1),
+                new Wild3MapVertex(
+                    BinaryPrimitives.ReadSingleLittleEndian(block.AsSpan(where + 4, 4)),
+                    BinaryPrimitives.ReadSingleLittleEndian(block.AsSpan(where + 12, 4)),
+                    BinaryPrimitives.ReadSingleLittleEndian(block.AsSpan(where + 20, 4)),
+                    1),
+                BinaryPrimitives.ReadSingleLittleEndian(block.AsSpan(where + 24, 4))));
+        }
+        return new Wild3MapObject(
+            new Wild3MapBox(
+                new Wild3MapVertex(minX, minY, minZ, 1),
+                new Wild3MapVertex(maxX, maxY, maxZ, 1),
+                fourth),
+            boxes);
+    }
+
+    /// <summary>Whether a number the disc wrote is one the disc means as a number.</summary>
+    private static bool IsNumber(float value) =>
+        !float.IsNaN(value) && !float.IsInfinity(value) && Math.Abs(value) < 1e7f;
+
+    /// <summary>
+    /// A stage's own numbers: the block that follows the stage's own descriptor, where the field's parameters are.
+    /// The disc writes the world map's as a scale of -0.5, a field of 32500 by 12000 units and a count of its cells.
+    /// </summary>
+    public Wild3MapNumbers Values(Wild3MapSlice slice)
+    {
+        int descriptor = -1;
+        for (int index = 0; index < slice.Blocks.Count; index++)
+        {
+            byte[] head = Head(slice, index, 4);
+            if (head.Length < 4) continue;
+            if (head[0] == (byte)'2' && head[1] == (byte)'1' && head[2] == (byte)'3' && head[3] == 0)
+            {
+                descriptor = index;
+                break;
+            }
+        }
+        if (descriptor < 0 || descriptor + 1 >= slice.Blocks.Count) return new Wild3MapNumbers([]);
+        byte[] block = Block(slice, descriptor + 1);
+        var words = new List<uint>();
+        for (int word = 0; (word + 1) * 4 <= block.Length; word++)
+        {
+            uint value = BinaryPrimitives.ReadUInt32LittleEndian(block.AsSpan(word * 4));
+            float number = BitConverter.Int32BitsToSingle(unchecked((int)value));
+            if (float.IsNaN(number) || float.IsInfinity(number) || Math.Abs(number) > 1e6f) return new Wild3MapNumbers([]);
+            words.Add(value);
+        }
+        return new Wild3MapNumbers(words);
+    }
+
+    /// <summary>
+    /// The disc's stage records a block of a slice holds: a run of bytes each, each ended by the byte 0x7F. A block
+    /// that holds no records gives none.
+    /// </summary>
+    public IReadOnlyList<Wild3StageRecord> Records(Wild3MapSlice slice, int index)
+    {
+        byte[] block = Block(slice, index);
+        var records = new List<Wild3StageRecord>();
+        int start = 0;
+        for (int at = 0; at < block.Length; at++)
+        {
+            if (block[at] != Wild3StageContainer.RecordEnd) continue;
+            records.Add(new Wild3StageRecord(block.AsMemory(start, at - start)));
+            start = at + 1;
+        }
+        return records;
+    }
+
+    /// <summary>The first bytes of a block of a slice, without reading the whole block.</summary>
+    public byte[] Head(Wild3MapSlice slice, int index, int count)
+    {
+        long offset = OffsetOf(slice, slice.Blocks[index]);
+        long length = BlockLength(slice, index);
+        if (offset < 0 || length <= 0) return [];
+        int wanted = (int)Math.Min(count, length);
+        var head = new byte[wanted];
+        using var reader = new FileStream(Path, FileMode.Open, FileAccess.Read, FileShare.Read);
+        reader.Seek(offset, SeekOrigin.Begin);
+        int read = reader.Read(head, 0, wanted);
+        if (read != wanted) Array.Resize(ref head, read);
+        return head;
+    }
+
+    /// <summary>
+    /// The slices of the map that hold the records a stage names.
+    /// <para>
+    /// The map holds every stage's geometry, and a stage's own descriptor names thirteen records of it. A record's
+    /// address counts from the base of the map image, and the blocks of a slice count from the same base, so a
+    /// record lies in the block of exactly one slice. The slices that hold the most of the records come first.
+    /// </para>
+    /// </summary>
+    public IReadOnlyList<Wild3MapSlice> SlicesOf(IReadOnlyList<uint> addresses)
+    {
+        var counts = new Dictionary<int, int>();
+        foreach (Wild3MapSlice slice in Slices)
+        {
+            for (int index = 0; index < slice.Blocks.Count; index++)
+            {
+                uint from = slice.Blocks[index];
+                uint to = index + 1 < slice.Blocks.Count ? slice.Blocks[index + 1] : Base + (uint)slice.Length;
+                int found = 0;
+                foreach (uint address in addresses)
+                    if (address >= from && address < to) found++;
+                if (found == 0) continue;
+                counts[slice.Index] = counts.TryGetValue(slice.Index, out int held) ? held + found : found;
+            }
+        }
+        var slices = new List<Wild3MapSlice>();
+        foreach (Wild3MapSlice slice in Slices)
+            if (counts.ContainsKey(slice.Index)) slices.Add(slice);
+        slices.Sort((left, right) => counts[right.Index].CompareTo(counts[left.Index]));
+        return slices;
+    }
+}

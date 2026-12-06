@@ -1,0 +1,212 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+using System;
+using System.Buffers.Binary;
+using System.Collections.Generic;
+using System.Text;
+
+namespace Wol.Games.Wild3;
+
+/// <summary>
+/// Wild Arms 3's retail gameplay catalogs read directly from <c>SCUS_972.03</c>:
+/// <list type="bullet">
+/// <item>4 party member names at <c>0x002D43F8</c> (17-byte stride: Virginia, Jet, Clive, Gallows).</item>
+/// <item>442 combatant / monster names at <c>0x002D8794</c>.</item>
+/// <item>1,024 battle skill / Arcana / Force names at <c>0x002D9E10</c>.</item>
+/// <item>256 item names at <c>0x002DF038</c> and their 256 descriptions at <c>0x002DFB88</c>.</item>
+/// </list>
+/// </summary>
+public sealed class Wild3Catalog
+{
+    public const uint PartyNameTableAddress = 0x002D43F8;
+    public const int PartyNameStride = 17;
+    public const int PartyCount = 4;
+    public const int SpeakerCount = 64;
+
+    public const uint MonsterNameTableAddress = 0x002D8794;
+    public const int MonsterCount = 442;
+
+    public const uint SkillNameTableAddress = 0x002D9E10;
+    public const int SkillCount = 1024;
+
+    public const uint ItemNameTableAddress = 0x002DF038;
+    public const uint ItemDescTableAddress = 0x002DFB88;
+    public const int ItemCount = 256;
+
+    public const uint GuardianNameAddress = 0x002D9D50;
+    public const int GuardianCount = 12;
+
+    public const uint MediumNameAddress = 0x002DFB12;
+    public const int MediumNameCount = 11;
+
+    /// <summary>The 4 playable party member names from <c>0x002D43F8</c>.</summary>
+    public IReadOnlyList<string> PartyNames { get; }
+
+    /// <summary>Retail character / NPC speaker names from <c>0x002D43F8</c> (17-byte stride).</summary>
+    public IReadOnlyList<string> SpeakerNames { get; }
+
+    /// <summary>All 442 retail monster / combatant names from <c>0x002D8794</c>.</summary>
+    public IReadOnlyList<string> MonsterNames { get; }
+
+    /// <summary>All 1,024 retail battle skill / Arcana names from <c>0x002D9E10</c>.</summary>
+    public IReadOnlyList<string> SkillNames { get; }
+
+    /// <summary>All 256 retail item names from <c>0x002DF038</c>.</summary>
+    public IReadOnlyList<string> ItemNames { get; }
+
+    /// <summary>All 256 retail item descriptions from <c>0x002DFB88</c>.</summary>
+    public IReadOnlyList<string> ItemDescriptions { get; }
+
+    /// <summary>The 12 retail Guardian Medium names from <c>0x002D9D50</c> (Schturdark, Moor Gault, Fengalon, ...).</summary>
+    public IReadOnlyList<string> GuardianNames { get; }
+
+    /// <summary>The 11 retail Medium item names from <c>0x002DFB12</c> (Fiery Rage, Gale Claw, Moon Spark, ...).</summary>
+    public IReadOnlyList<string> MediumNames { get; }
+
+    public Wild3Catalog(byte[] executable)
+    {
+        PartyNames = ReadFixedStrideStrings(executable, PartyNameTableAddress, PartyCount, PartyNameStride);
+        SpeakerNames = ReadFixedStrideStrings(executable, PartyNameTableAddress, SpeakerCount, PartyNameStride);
+        MonsterNames = ReadPointerStringTable(executable, MonsterNameTableAddress, MonsterCount);
+        SkillNames = ReadPointerStringTable(executable, SkillNameTableAddress, SkillCount);
+        ItemNames = ReadPointerStringTable(executable, ItemNameTableAddress, ItemCount);
+        ItemDescriptions = ReadPointerStringTable(executable, ItemDescTableAddress, ItemCount);
+        GuardianNames = ReadContiguousNullTerminated(executable, GuardianNameAddress, GuardianCount);
+        MediumNames = ReadContiguousNullTerminated(executable, MediumNameAddress, MediumNameCount);
+    }
+
+    /// <summary>Finds the first retail item ID matching <paramref name="name"/> (case-insensitive), or -1.</summary>
+    public int FindItemId(string name) => FindByName(ItemNames, name);
+
+    /// <summary>Finds the first retail monster ID matching <paramref name="name"/> (case-insensitive), or -1.</summary>
+    public int FindMonsterId(string name) => FindByName(MonsterNames, name);
+
+    /// <summary>Finds the first retail battle skill/Arcana ID matching <paramref name="name"/> (case-insensitive), or -1.</summary>
+    public int FindSkillId(string name) => FindByName(SkillNames, name);
+
+    /// <summary>Returns a concise summary of Guardian Medium <paramref name="mediumId"/> (name + retail element).</summary>
+    /// <summary>Formats a retail item's name and description from <c>0x002DF038</c> / <c>0x002DFB88</c>.</summary>
+    public string ItemSummary(int itemId)
+    {
+        if (itemId < 0 || itemId >= ItemNames.Count) return $"Item #{itemId}";
+        string name = ItemNames[itemId].Length > 0 ? ItemNames[itemId] : $"Item #{itemId}";
+        string desc = itemId < ItemDescriptions.Count ? ItemDescriptions[itemId] : "";
+        return desc.Length > 0 ? $"{name}: {desc}" : name;
+    }
+
+    /// <summary>Formats a retail monster's name and decoded <c>BTLMON.BIN</c> stats.</summary>
+    public string MonsterSummary(int monsterId, Wild3MonsterStats? stats = null)
+    {
+        string name = monsterId >= 0 && monsterId < MonsterNames.Count && MonsterNames[monsterId].Length > 0
+            ? MonsterNames[monsterId] : $"Monster #{monsterId}";
+        return stats is { } st
+            ? $"{name} (Lv{st.Level}, HP {st.MaxHp}, EXP {st.Exp}, Gella {st.Gella}, Weak:{st.WeakElement})"
+            : name;
+    }
+
+    public string GuardianSummary(int mediumId)
+    {
+        if (mediumId < 0 || mediumId >= GuardianNames.Count) return "None";
+        return $"{GuardianNames[mediumId]} ({GuardianElement(mediumId)})";
+    }
+
+    private static int FindByName(IReadOnlyList<string> table, string name)
+    {
+        for (int i = 0; i < table.Count; i++)
+            if (table[i].Equals(name, StringComparison.OrdinalIgnoreCase)) return i;
+        return -1;
+    }
+
+    /// <summary>Resolves a retail speaker id from opcode <c>0x03</c> to its character name, or empty when unknown.</summary>
+    public string ResolveSpeakerName(int speakerId)
+    {
+        if (speakerId < 0 || speakerId >= SpeakerNames.Count) return "";
+        string name = SpeakerNames[speakerId];
+        return name.Length > 0 && name[0] >= 0x20 && name[0] < 0x7F ? name : "";
+    }
+
+    /// <summary>Creates an enemy combatant for <paramref name="monsterId"/> using retail <c>BTLMON.BIN</c> stats when provided.</summary>
+    public Wild3Enemy CreateEnemy(int monsterId, Wild3MonsterStats? stats = null)
+    {
+        int id = Math.Clamp(monsterId, 0, MonsterNames.Count - 1);
+        string name = MonsterNames[id].Length > 0 ? MonsterNames[id] : $"Monster {id}";
+        if (stats is { } s)
+            return new Wild3Enemy(name, s.MaxHp, Math.Max(1, s.Atp), Math.Max(0, s.Dfp), s.Gella, s.Exp, s.Level, s.Mag, s.Mgr, s.Rfx, s.Aim, s.Eva, s.DropItemId, s.DropRate, s.StealItemId, s.StealRate, s.WeakElement, s.ResistElement, s.Affinities, monsterId: id);
+        int tier = 1 + (id / 32);
+        return new Wild3Enemy(name, maxHp: 45 + tier * 20, attack: 10 + tier * 3, defense: 4 + tier * 2, gellaReward: 25 + tier * 15, expReward: 20 + tier * 12, monsterId: id);
+    }
+
+    /// <summary>Seeds <paramref name="world"/>'s party roster with the 4 retail party members when empty.</summary>
+    public void EnsureDefaultParty(Wild3World world)
+    {
+        if (world.Party.Count > 0) return;
+        ReadOnlySpan<int> armCapacities = [6, 5, 2, 4];
+        for (int i = 0; i < PartyNames.Count; i++)
+        {
+            int maxBullets = i < armCapacities.Length ? armCapacities[i] : 6;
+            world.Party.Add(new Wild3PartyMember(PartyNames[i], level: 1, maxHp: 180 + i * 20, maxMp: 30, attack: 24 + i * 2, defense: 14 + i, maxBullets: maxBullets) { EquippedMediumId = i });
+        }
+    }
+
+    /// <summary>Returns the retail elemental affinity for Guardian Medium <paramref name="mediumId"/> (0..11).</summary>
+    public static Wild3Element GuardianElement(int mediumId) => mediumId switch
+    {
+        0 or 7 => Wild3Element.Water,
+        1 => Wild3Element.Fire,
+        2 or 10 => Wild3Element.Wind,
+        3 or 11 => Wild3Element.Light,
+        4 or 8 => Wild3Element.Earth,
+        6 or 9 => Wild3Element.Dark,
+        _ => Wild3Element.None,
+    };
+
+    private static IReadOnlyList<string> ReadContiguousNullTerminated(byte[] elf, uint virtualAddress, int count)
+    {
+        int at = FileOffset(virtualAddress);
+        var result = new string[count];
+        for (int i = 0; i < count; i++)
+        {
+            if (at < 0 || at >= elf.Length) { result[i] = ""; continue; }
+            int end = at;
+            while (end < elf.Length && elf[end] != 0) end++;
+            result[i] = Encoding.Latin1.GetString(elf, at, end - at).Trim();
+            at = end + 1;
+        }
+        return result;
+    }
+
+    private static IReadOnlyList<string> ReadFixedStrideStrings(byte[] elf, uint virtualAddress, int count, int stride)
+    {
+        int start = FileOffset(virtualAddress);
+        var result = new string[count];
+        for (int i = 0; i < count; i++)
+        {
+            int off = start + i * stride;
+            result[i] = ReadNullTerminated(elf, off, stride);
+        }
+        return result;
+    }
+
+    private static IReadOnlyList<string> ReadPointerStringTable(byte[] elf, uint tableVirtualAddress, int count)
+    {
+        int tableOff = FileOffset(tableVirtualAddress);
+        var result = new string[count];
+        for (int i = 0; i < count; i++)
+        {
+            uint ptr = BinaryPrimitives.ReadUInt32LittleEndian(elf.AsSpan(tableOff + i * 4, 4));
+            int off = FileOffset(ptr);
+            result[i] = off >= 0 && off < elf.Length ? ReadNullTerminated(elf, off, 256) : "";
+        }
+        return result;
+    }
+
+    private static string ReadNullTerminated(byte[] elf, int offset, int maxLen)
+    {
+        int end = offset;
+        int limit = Math.Min(elf.Length, offset + maxLen);
+        while (end < limit && elf[end] != 0) end++;
+        return Encoding.Latin1.GetString(elf, offset, end - offset).Trim();
+    }
+
+    private static int FileOffset(uint virtualAddress) =>
+        (int)(virtualAddress - Wild3Executable.LoadAddress + Wild3Executable.SegmentOffset);
+}

@@ -1,0 +1,2384 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+using System;
+using System.Collections.Generic;
+using Godot;
+using Wol.Games.Wild3;
+using Wol.Games.Wild3.Runtime;
+
+namespace Wol.Games.Wild3.Scenes.Battle;
+
+/// <summary>
+/// Wild Arms 3's full-screen 3D turn-based battle scene: resolution-independent western HUD, 3-point lit Filgaia
+/// desert arena, multi-enemy live PS2 VIF/GIF 3D monster meshes (<c>BTL/BTLMON.BIN</c> sub-block 14), 3D party
+/// drifters, ARM bullets &amp; Reload, Force Points (FP), Force Abilities, and retail drops directly on <see cref="Wild3World"/>.
+/// </summary>
+public partial class BattleScene : Control
+{
+    public const string Scene = "res://scenes/battle/battle.tscn";
+
+    private RetailContent _content = null!;
+    private Label _enemyLabel = null!;
+    private TextureRect _enemySprite = null!;
+    private SubViewportContainer _arenaViewport3D = null!;
+    private SubViewport _arenaSubViewport = null!;
+    private Node3D _enemyRoot3D = null!;
+    private Node3D _partyRoot3D = null!;
+    private Camera3D _arenaCamera3D = null!;
+    private ProceduralSkyMaterial? _arenaSkyMat;
+    private StandardMaterial3D? _arenaFloorMat;
+    private StandardMaterial3D? _arenaRingMat;
+    private StandardMaterial3D? _arenaMesaMat;
+    private StandardMaterial3D? _arenaOrbMat;
+    private StandardMaterial3D? _arenaOrbHaloMat;
+    private readonly List<MeshInstance3D> _enemyMeshes3D = [];
+    private readonly List<Label3D> _enemyLabels3D = [];
+    private readonly List<Node3D> _partyDrifters3D = [];
+    private MeshInstance3D _activePartyRing3D = null!;
+    private MeshInstance3D _targetReticle3D = null!;
+    private MeshInstance3D _enemyTargetRing3D = null!;
+    private MeshInstance3D _activeDrifterRing3D = null!;
+    private MeshInstance3D _activeDrifterChevron3D = null!;
+    private Label _damagePopupLabel = null!;
+    private PanelContainer? _skillBannerPanel;
+    private Label? _skillBannerLabel;
+    private PanelContainer _outcomeBanner = null!;
+    private Label? _outcomeHeading;
+    private ColorRect? _outcomeDivider;
+    private Label _outcomeBannerLabel = null!;
+    private Label? _outcomeFooterLabel;
+    private float _damagePopupTimer;
+    private float _reticleBobTime;
+    private MeshInstance3D _impactBurst3D = null!;
+    private float _impactBurstTimer;
+    private Node3D? _summonPillar3D;
+    private MeshInstance3D? _muzzleFlash3D;
+    private float _muzzleFlashTimer;
+    private MeshInstance3D? _partySpellAura3D;
+    private float _partyAuraTimer;
+    private float _summonTimer;
+    public bool SummonFxActive => _summonTimer > 0f;
+    private float _actionCamTimer;
+    private Vector3 _actionCamEye = new(0f, 18f, 44f);
+    private Vector3 _actionCamLook = new(0f, 3.5f, -4f);
+    private Label _partyLabel = null!;
+    private Label _logLabel = null!;
+    private Label _activeHeaderLabel = null!;
+    private Label _fpBarTag = null!;
+    private PanelContainer _activePortraitFrame = null!;
+    private TextureRect _activePortraitRect = null!;
+    private int _lastPortraitMember = -1;
+    private ProgressBar _hpBar = null!;
+    private ProgressBar _fpBar = null!;
+    private ProgressBar _enemyHpBar = null!;
+    private static readonly string[] CommandNames = ["Shoot", "Gatling", "Arcana", "Summon", "Mystic", "Steal", "Reload", "Guard", "Escape", "Item"];
+    private static readonly string[] CommandHints =
+    [
+        "1 ARM - Precision ARM shot",
+        "25+ FP - Multi-round ARM barrage",
+        "25 FP - Cast Guardian Arcana",
+        "100 FP - Summon Guardian Medium",
+        "25 FP - Party-wide Mystic item",
+        "0 FP - Pilfer item from foe",
+        "0 FP - Refill ARM chamber",
+        "0 FP - Defend & boost FP",
+        "0 FP - Retreat from battle",
+        "0 FP - Use single-target item",
+    ];
+    private Label[] _commandLabels = Array.Empty<Label>();
+    private Label? _commandHintLabel;
+    private PanelContainer? _crossWheelPanel;
+    private PanelContainer? _cmdPanel;
+    private Label? _crossUp;
+    private Label? _crossRight;
+    private Label? _crossDown;
+    private Label? _crossLeft;
+    public bool CrossCommandWheelVisible => _crossWheelPanel?.Visible ?? false;
+    private int _selectedCommand;
+    private int _selectedEnemy;
+    private int _activeMember;
+    private AudioStreamPlayer? _sfxPlayer;
+    private AudioStreamPlayer? _bgmPlayer;
+
+    public event Action<Wild3BattleOutcome>? BattleFinished;
+    public Wild3Battle? Battle { get; private set; }
+    public int SelectedCommand => _selectedCommand;
+    public int SelectedEnemy => _selectedEnemy;
+
+    public override void _Ready()
+    {
+        _content = GetNode<RetailContent>("/root/RetailContent");
+        SetAnchorsPreset(LayoutPreset.TopLeft);
+        Vector2 vpSize = GetViewport().GetVisibleRect().Size;
+        if (vpSize.X < 320f || vpSize.Y < 240f) vpSize = new Vector2(1280, 720);
+        Size = vpSize;
+
+        // 1. Full-screen 3D Filgaia desert battle arena with 3-point cel-friendly lighting.
+        _arenaViewport3D = new SubViewportContainer
+        {
+            AnchorLeft = 0f,
+            AnchorTop = 0f,
+            AnchorRight = 1f,
+            AnchorBottom = 1f,
+            Stretch = true,
+            MouseFilter = MouseFilterEnum.Ignore,
+        };
+        _arenaSubViewport = new SubViewport
+        {
+            Size = new Vector2I((int)vpSize.X, (int)vpSize.Y),
+            OwnWorld3D = true,
+            RenderTargetUpdateMode = SubViewport.UpdateMode.Always,
+        };
+        var skyMat = _arenaSkyMat = new ProceduralSkyMaterial
+        {
+            SkyTopColor = new Color(0.18f, 0.36f, 0.68f),
+            SkyHorizonColor = new Color(0.95f, 0.66f, 0.38f),
+            GroundHorizonColor = new Color(0.82f, 0.56f, 0.32f),
+            GroundBottomColor = new Color(0.46f, 0.30f, 0.18f),
+        };
+        _arenaSubViewport.AddChild(new WorldEnvironment
+        {
+            Environment = new Godot.Environment
+            {
+                BackgroundMode = Godot.Environment.BGMode.Sky,
+                Sky = new Sky { SkyMaterial = skyMat },
+                AmbientLightSource = Godot.Environment.AmbientSource.Sky,
+                AmbientLightEnergy = 1.05f,
+            },
+        });
+        var floorMat = _arenaFloorMat = new StandardMaterial3D
+        {
+            AlbedoColor = new Color(0.84f, 0.60f, 0.36f),
+            Roughness = 0.94f,
+            Uv1Scale = new Vector3(12f, 12f, 1f),
+        };
+        if (_content.LoadBattleObjectTexture(2) is { } groundTex)
+            floorMat.AlbedoTexture = groundTex;
+        var floor = new MeshInstance3D
+        {
+            Mesh = new CylinderMesh { TopRadius = 160f, BottomRadius = 160f, Height = 2f },
+            Position = new Vector3(0f, -1f, 0f),
+            MaterialOverride = floorMat,
+        };
+        _arenaSubViewport.AddChild(floor);
+        var ringMat = _arenaRingMat = new StandardMaterial3D { AlbedoColor = new Color(0.66f, 0.30f, 0.12f), Roughness = 0.95f };
+        _arenaSubViewport.AddChild(new MeshInstance3D { Mesh = new TorusMesh { InnerRadius = 32f, OuterRadius = 35f }, Position = new Vector3(0f, 0.08f, 0f), MaterialOverride = ringMat });
+        var mesaMat = _arenaMesaMat = CreateCelMaterial(new Color(0.56f, 0.30f, 0.18f), 0.45f);
+        for (int m = 0; m < 6; m++)
+        {
+            float mang = m * (MathF.PI * 2f / 6f) + 0.55f;
+            float mh = 18f + (m % 3) * 8f;
+            _arenaSubViewport.AddChild(new MeshInstance3D
+            {
+                Mesh = new CylinderMesh { TopRadius = 16f + (m % 2) * 6f, BottomRadius = 26f + (m % 3) * 5f, Height = mh, RadialSegments = 7 },
+                Position = new Vector3(MathF.Cos(mang) * 112f, mh * 0.45f, MathF.Sin(mang) * 112f),
+                MaterialOverride = mesaMat,
+            });
+        }
+        var orbRoot = new Node3D { Name = "ArenaCelestialOrb", Position = new Vector3(52f, 18f, -130f) };
+        _arenaOrbMat = new StandardMaterial3D
+        {
+            AlbedoColor = new Color(1.0f, 0.92f, 0.56f),
+            EmissionEnabled = true,
+            Emission = new Color(1.0f, 0.86f, 0.44f),
+            EmissionEnergyMultiplier = 1.6f,
+            ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded,
+        };
+        orbRoot.AddChild(new MeshInstance3D
+        {
+            Mesh = new SphereMesh { Radius = 11f },
+            MaterialOverride = _arenaOrbMat,
+        });
+        _arenaOrbHaloMat = new StandardMaterial3D
+        {
+            AlbedoColor = new Color(1.0f, 0.84f, 0.42f, 0.45f),
+            EmissionEnabled = true,
+            Emission = new Color(1.0f, 0.78f, 0.34f),
+            EmissionEnergyMultiplier = 1.4f,
+            ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded,
+            Transparency = BaseMaterial3D.TransparencyEnum.Alpha,
+        };
+        orbRoot.AddChild(new MeshInstance3D
+        {
+            Mesh = new TorusMesh { InnerRadius = 12.2f, OuterRadius = 14.5f },
+            RotationDegrees = new Vector3(78f, 0f, -14f),
+            MaterialOverride = _arenaOrbHaloMat,
+        });
+        _arenaSubViewport.AddChild(orbRoot);
+        var rockMat = CreateCelMaterial(new Color(0.86f, 0.64f, 0.44f), 0.35f);
+        if (_content.LoadStageObjectTexture(0) is { } arenaRuinTex)
+            rockMat.AlbedoTexture = arenaRuinTex;
+        ArrayMesh? arenaRelic40 = _content.LoadStageObjectMesh(40);
+        ArrayMesh? arenaRelic30 = _content.LoadStageObjectMesh(30);
+        var arenaRelicMat = new StandardMaterial3D
+        {
+            AlbedoTexture = _content.LoadStageObjectTexture(0),
+            AlbedoColor = new Color(0.95f, 0.84f, 0.66f),
+            VertexColorUseAsAlbedo = true,
+            DiffuseMode = BaseMaterial3D.DiffuseModeEnum.Toon,
+            Roughness = 0.80f,
+            CullMode = BaseMaterial3D.CullModeEnum.Disabled,
+        };
+        for (int r = 0; r < 8; r++)
+        {
+            float ang = r * (MathF.PI * 2f / 8f) + 0.35f;
+            float dist = 42f + (r % 2) * 5f;
+            float h = 4.5f + (r % 2) * 3.5f;
+            _arenaSubViewport.AddChild(new MeshInstance3D
+            {
+                Mesh = new BoxMesh { Size = new Vector3(6f + (r % 3) * 2.5f, h, 5.5f) },
+                Position = new Vector3(MathF.Cos(ang) * dist, 2.0f, MathF.Sin(ang) * dist),
+                RotationDegrees = new Vector3(0f, r * 37f, 0f),
+                MaterialOverride = rockMat,
+            });
+            ArrayMesh? relic = (r % 2 == 0) ? (r % 4 == 0 ? arenaRelic40 : arenaRelic30) : null;
+            if (relic is not null)
+            {
+                Aabb rb = relic.GetAabb();
+                float maxD = Math.Max(1f, Math.Max(rb.Size.X, Math.Max(rb.Size.Y, rb.Size.Z)));
+                float sc = 5.8f / maxD;
+                _arenaSubViewport.AddChild(new MeshInstance3D
+                {
+                    Mesh = relic,
+                    Scale = new Vector3(sc, sc, sc),
+                    Position = new Vector3(MathF.Cos(ang) * dist, 2.0f + h * 0.5f - rb.Position.Y * sc, MathF.Sin(ang) * dist),
+                    RotationDegrees = new Vector3(0f, r * 45f, 0f),
+                    MaterialOverride = arenaRelicMat,
+                });
+            }
+        }
+
+        // 3-point lighting: warm key + cool opposite fill + overhead rim so 3D PS2 meshes never show harsh black halves.
+        _arenaSubViewport.AddChild(new DirectionalLight3D { RotationDegrees = new Vector3(-35f, 35f, 0f), LightEnergy = 1.15f, LightColor = new Color(1.0f, 0.95f, 0.86f) });
+        _arenaSubViewport.AddChild(new DirectionalLight3D { RotationDegrees = new Vector3(-25f, -145f, 0f), LightEnergy = 0.85f, LightColor = new Color(0.84f, 0.90f, 1.0f) });
+        _arenaSubViewport.AddChild(new DirectionalLight3D { RotationDegrees = new Vector3(-75f, 180f, 0f), LightEnergy = 0.45f, LightColor = new Color(1.0f, 0.92f, 0.80f) });
+
+        _arenaCamera3D = new Camera3D { Fov = 42f };
+        _arenaSubViewport.AddChild(_arenaCamera3D);
+        _arenaCamera3D.LookAtFromPosition(new Vector3(0f, 18f, 44f), new Vector3(0f, 3.5f, -4f), Vector3.Up);
+
+        _enemyRoot3D = new Node3D { Name = "Enemies3D" };
+        _arenaSubViewport.AddChild(_enemyRoot3D);
+        _partyRoot3D = new Node3D { Name = "Party3D" };
+        _arenaSubViewport.AddChild(_partyRoot3D);
+        BuildPartyDrifters3D();
+
+        _targetReticle3D = new MeshInstance3D
+        {
+            Mesh = new CylinderMesh { TopRadius = 1.6f, BottomRadius = 0.05f, Height = 2.8f },
+            MaterialOverride = new StandardMaterial3D
+            {
+                AlbedoColor = new Color(1.0f, 0.86f, 0.22f),
+                EmissionEnabled = true,
+                Emission = new Color(1.0f, 0.78f, 0.15f),
+                EmissionEnergyMultiplier = 1.4f,
+            },
+            Visible = false,
+        };
+        _arenaSubViewport.AddChild(_targetReticle3D);
+        _enemyTargetRing3D = new MeshInstance3D
+        {
+            Name = "EnemyTargetRing3D",
+            Mesh = new TorusMesh { InnerRadius = 3.2f, OuterRadius = 3.9f },
+            Position = new Vector3(0f, 0.22f, -10f),
+            Visible = false,
+            MaterialOverride = new StandardMaterial3D
+            {
+                AlbedoColor = new Color(1.0f, 0.44f, 0.18f),
+                EmissionEnabled = true,
+                Emission = new Color(1.0f, 0.36f, 0.12f),
+                EmissionEnergyMultiplier = 1.8f,
+                ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded,
+            },
+        };
+        _arenaSubViewport.AddChild(_enemyTargetRing3D);
+        _activeDrifterRing3D = new MeshInstance3D
+        {
+            Name = "ActiveDrifterRing3D",
+            Mesh = new TorusMesh { InnerRadius = 2.1f, OuterRadius = 2.8f },
+            Position = new Vector3(-12f, 0.22f, 13f),
+            Visible = false,
+            MaterialOverride = new StandardMaterial3D
+            {
+                AlbedoColor = new Color(1.0f, 0.88f, 0.26f),
+                EmissionEnabled = true,
+                Emission = new Color(1.0f, 0.82f, 0.18f),
+                EmissionEnergyMultiplier = 1.9f,
+                ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded,
+            },
+        };
+        _arenaSubViewport.AddChild(_activeDrifterRing3D);
+        _activeDrifterChevron3D = new MeshInstance3D
+        {
+            Name = "ActiveDrifterChevron3D",
+            Mesh = new PrismMesh { Size = new Vector3(1.8f, 2.2f, 0.45f) },
+            Position = new Vector3(-12f, 9.2f, 13f),
+            RotationDegrees = new Vector3(180f, 0f, 0f),
+            Visible = false,
+            MaterialOverride = new StandardMaterial3D
+            {
+                AlbedoColor = new Color(0.32f, 0.92f, 1.0f),
+                EmissionEnabled = true,
+                Emission = new Color(0.24f, 0.85f, 1.0f),
+                EmissionEnergyMultiplier = 1.9f,
+                ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded,
+            },
+        };
+        _arenaSubViewport.AddChild(_activeDrifterChevron3D);
+        _activePartyRing3D = new MeshInstance3D
+        {
+            Mesh = new TorusMesh { InnerRadius = 1.9f, OuterRadius = 2.4f },
+            MaterialOverride = new StandardMaterial3D
+            {
+                AlbedoColor = new Color(0.32f, 0.88f, 1.0f),
+                EmissionEnabled = true,
+                Emission = new Color(0.24f, 0.78f, 1.0f),
+                EmissionEnergyMultiplier = 1.3f,
+            },
+            Visible = false,
+        };
+        _arenaSubViewport.AddChild(_activePartyRing3D);
+        _impactBurst3D = new MeshInstance3D
+        {
+            Mesh = new SphereMesh { Radius = 3.2f },
+            MaterialOverride = new StandardMaterial3D
+            {
+                AlbedoColor = new Color(1.0f, 0.86f, 0.32f, 0.85f),
+                Transparency = BaseMaterial3D.TransparencyEnum.Alpha,
+                EmissionEnabled = true,
+                Emission = new Color(1.0f, 0.72f, 0.22f),
+                EmissionEnergyMultiplier = 2.2f,
+                ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded,
+            },
+            Visible = false,
+        };
+        _arenaSubViewport.AddChild(_impactBurst3D);
+        _summonPillar3D = new Node3D { Name = "GuardianSummonPillar", Visible = false, Position = new Vector3(0f, 0f, -10f) };
+        var beamMat = new StandardMaterial3D
+        {
+            AlbedoColor = new Color(0.35f, 0.85f, 1.0f, 0.72f),
+            EmissionEnabled = true,
+            Emission = new Color(0.35f, 0.85f, 1.0f),
+            EmissionEnergyMultiplier = 2.2f,
+            Transparency = BaseMaterial3D.TransparencyEnum.Alpha,
+            ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded,
+            CullMode = BaseMaterial3D.CullModeEnum.Disabled,
+        };
+        _summonPillar3D.AddChild(new MeshInstance3D
+        {
+            Name = "Beam",
+            Mesh = new CylinderMesh { TopRadius = 4.5f, BottomRadius = 6.5f, Height = 28f },
+            Position = new Vector3(0f, 14f, 0f),
+            MaterialOverride = beamMat,
+        });
+        _summonPillar3D.AddChild(new MeshInstance3D
+        {
+            Name = "CoreBeam",
+            Mesh = new CylinderMesh { TopRadius = 1.8f, BottomRadius = 2.6f, Height = 30f },
+            Position = new Vector3(0f, 15f, 0f),
+            MaterialOverride = new StandardMaterial3D
+            {
+                AlbedoColor = new Color(1.0f, 0.98f, 0.92f, 0.88f),
+                EmissionEnabled = true,
+                Emission = new Color(1.0f, 0.98f, 0.92f),
+                EmissionEnergyMultiplier = 3.0f,
+                Transparency = BaseMaterial3D.TransparencyEnum.Alpha,
+                ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded,
+            },
+        });
+        _summonPillar3D.AddChild(new MeshInstance3D
+        {
+            Name = "Halo",
+            Mesh = new TorusMesh { InnerRadius = 7.5f, OuterRadius = 9.0f },
+            Position = new Vector3(0f, 10f, 0f),
+            RotationDegrees = new Vector3(22f, 0f, -14f),
+            MaterialOverride = beamMat,
+        });
+        _summonPillar3D.AddChild(new MeshInstance3D
+        {
+            Name = "UpperHalo",
+            Mesh = new TorusMesh { InnerRadius = 5.5f, OuterRadius = 6.8f },
+            Position = new Vector3(0f, 17f, 0f),
+            RotationDegrees = new Vector3(-24f, 0f, 16f),
+            MaterialOverride = beamMat,
+        });
+        _summonPillar3D.AddChild(new MeshInstance3D
+        {
+            Name = "LowerSigil",
+            Mesh = new TorusMesh { InnerRadius = 11.0f, OuterRadius = 12.6f },
+            Position = new Vector3(0f, 0.45f, 0f),
+            MaterialOverride = beamMat,
+        });
+        _arenaSubViewport.AddChild(_summonPillar3D);
+        _muzzleFlash3D = new MeshInstance3D
+        {
+            Name = "ArmMuzzleFlash3D",
+            Visible = false,
+            Mesh = new SphereMesh { Radius = 1.6f, Height = 3.2f },
+            MaterialOverride = new StandardMaterial3D
+            {
+                AlbedoColor = new Color(1.0f, 0.94f, 0.45f, 0.92f),
+                EmissionEnabled = true,
+                Emission = new Color(1.0f, 0.85f, 0.25f),
+                EmissionEnergyMultiplier = 3.0f,
+                Transparency = BaseMaterial3D.TransparencyEnum.Alpha,
+                ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded,
+            },
+        };
+        _arenaSubViewport.AddChild(_muzzleFlash3D);
+        _partySpellAura3D = new MeshInstance3D
+        {
+            Name = "PartySpellAura3D",
+            Visible = false,
+            Mesh = new CylinderMesh { TopRadius = 15.5f, BottomRadius = 16.5f, Height = 8.5f, RadialSegments = 24 },
+            Position = new Vector3(0f, 4.2f, 12.5f),
+            MaterialOverride = new StandardMaterial3D
+            {
+                AlbedoColor = new Color(0.32f, 0.95f, 0.55f, 0.32f),
+                EmissionEnabled = true,
+                Emission = new Color(0.28f, 0.90f, 0.52f),
+                EmissionEnergyMultiplier = 1.6f,
+                Transparency = BaseMaterial3D.TransparencyEnum.Alpha,
+                CullMode = BaseMaterial3D.CullModeEnum.Disabled,
+                ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded,
+            },
+        };
+        _arenaSubViewport.AddChild(_partySpellAura3D);
+
+        _arenaViewport3D.AddChild(_arenaSubViewport);
+        AddChild(_arenaViewport3D);
+
+        FontFile? font = _content.CreateGodotFont(Wild3FontFace.Compact16);
+
+        // 2. Resolution-independent anchored western blue/gold HUD panels hugging edges cleanly.
+        static StyleBoxFlat MakeBarBg() => new()
+        {
+            BgColor = new Color(0.10f, 0.11f, 0.18f),
+            BorderColor = new Color(0.56f, 0.48f, 0.28f),
+            BorderWidthLeft = 1, BorderWidthRight = 1, BorderWidthTop = 1, BorderWidthBottom = 1,
+        };
+
+        PanelContainer enemyPanel = CreateAnchoredPanel(0.015f, 0.02f, 0.40f, 0.19f);
+        var enemyBox = new VBoxContainer { MouseFilter = MouseFilterEnum.Ignore };
+        enemyBox.AddThemeConstantOverride("separation", 4);
+        _enemyLabel = MakeLabel(font, 16);
+        _enemyLabel.SizeFlagsVertical = SizeFlags.ExpandFill;
+        _enemyHpBar = new ProgressBar { CustomMinimumSize = new Vector2(0, 11), SizeFlagsHorizontal = SizeFlags.ExpandFill, MaxValue = 100, Value = 100, ShowPercentage = false };
+        _enemyHpBar.AddThemeStyleboxOverride("background", MakeBarBg());
+        _enemyHpBar.AddThemeStyleboxOverride("fill", new StyleBoxFlat { BgColor = new Color(0.90f, 0.28f, 0.26f) });
+        enemyBox.AddChild(_enemyLabel);
+        enemyBox.AddChild(_enemyHpBar);
+        enemyPanel.AddChild(enemyBox);
+        AddChild(enemyPanel);
+
+        PanelContainer logPanel = CreateAnchoredPanel(0.42f, 0.02f, 0.985f, 0.14f);
+        _logLabel = MakeLabel(font, 16);
+        logPanel.AddChild(_logLabel);
+        AddChild(logPanel);
+
+        PanelContainer partyPanel = CreateAnchoredPanel(0.015f, 0.72f, 0.475f, 0.985f);
+        var partyBox = new VBoxContainer { MouseFilter = MouseFilterEnum.Ignore };
+        var partyTopRow = new HBoxContainer { MouseFilter = MouseFilterEnum.Ignore };
+        partyTopRow.AddThemeConstantOverride("separation", 8);
+        _partyLabel = MakeLabel(font, 15);
+        _partyLabel.SizeFlagsHorizontal = SizeFlags.ExpandFill;
+        _activePortraitFrame = new PanelContainer
+        {
+            CustomMinimumSize = new Vector2(68, 68),
+            SizeFlagsVertical = SizeFlags.ShrinkCenter,
+            MouseFilter = MouseFilterEnum.Ignore,
+        };
+        var pFrameStyle = new StyleBoxFlat
+        {
+            BgColor = new Color(0.06f, 0.08f, 0.16f, 0.95f),
+            BorderColor = new Color(0.95f, 0.42f, 0.52f),
+            BorderWidthLeft = 2, BorderWidthRight = 2, BorderWidthTop = 2, BorderWidthBottom = 2,
+            ContentMarginLeft = 3, ContentMarginRight = 3, ContentMarginTop = 3, ContentMarginBottom = 3,
+        };
+        _activePortraitFrame.AddThemeStyleboxOverride("panel", pFrameStyle);
+        _activePortraitRect = new TextureRect
+        {
+            CustomMinimumSize = new Vector2(60, 60),
+            ExpandMode = TextureRect.ExpandModeEnum.IgnoreSize,
+            StretchMode = TextureRect.StretchModeEnum.KeepAspectCentered,
+            MouseFilter = MouseFilterEnum.Ignore,
+        };
+        _activePortraitFrame.AddChild(_activePortraitRect);
+        partyTopRow.AddChild(_partyLabel);
+        partyTopRow.AddChild(_activePortraitFrame);
+        partyBox.AddChild(partyTopRow);
+        _activeHeaderLabel = MakeLabel(font, 15);
+        _activeHeaderLabel.Modulate = new Color(1f, 0.92f, 0.58f);
+        partyBox.AddChild(_activeHeaderLabel);
+        var barRow = new HBoxContainer { MouseFilter = MouseFilterEnum.Ignore };
+        barRow.AddThemeConstantOverride("separation", 6);
+        Label hpTag = MakeLabel(font, 13);
+        hpTag.AutowrapMode = TextServer.AutowrapMode.Off;
+        hpTag.Text = "HP";
+        hpTag.Modulate = new Color(0.55f, 0.96f, 0.62f);
+        _hpBar = new ProgressBar { CustomMinimumSize = new Vector2(110, 14), SizeFlagsHorizontal = SizeFlags.ExpandFill, SizeFlagsVertical = SizeFlags.ShrinkCenter, MaxValue = 100, ShowPercentage = false };
+        _hpBar.AddThemeStyleboxOverride("background", MakeBarBg());
+        _hpBar.AddThemeStyleboxOverride("fill", new StyleBoxFlat { BgColor = new Color(0.24f, 0.82f, 0.36f) });
+        _fpBarTag = MakeLabel(font, 13);
+        _fpBarTag.AutowrapMode = TextServer.AutowrapMode.Off;
+        _fpBarTag.Text = "FP L0";
+        _fpBarTag.Modulate = new Color(1f, 0.88f, 0.36f);
+        _fpBar = new ProgressBar { CustomMinimumSize = new Vector2(110, 14), SizeFlagsHorizontal = SizeFlags.ExpandFill, SizeFlagsVertical = SizeFlags.ShrinkCenter, MaxValue = 100, ShowPercentage = false };
+        _fpBar.AddThemeStyleboxOverride("background", MakeBarBg());
+        _fpBar.AddThemeStyleboxOverride("fill", new StyleBoxFlat { BgColor = new Color(0.95f, 0.78f, 0.22f) });
+        foreach (float tick in new[] { 0.25f, 0.50f, 0.75f })
+        {
+            _fpBar.AddChild(new ColorRect
+            {
+                Color = new Color(0.95f, 0.80f, 0.36f, 0.65f),
+                AnchorLeft = tick,
+                AnchorRight = tick,
+                AnchorTop = 0f,
+                AnchorBottom = 1f,
+                OffsetLeft = -0.5f,
+                OffsetRight = 0.5f,
+                MouseFilter = MouseFilterEnum.Ignore,
+            });
+        }
+        barRow.AddChild(hpTag);
+        barRow.AddChild(_hpBar);
+        barRow.AddChild(_fpBarTag);
+        barRow.AddChild(_fpBar);
+        partyBox.AddChild(barRow);
+        partyPanel.AddChild(partyBox);
+        AddChild(partyPanel);
+
+        _crossWheelPanel = CreateAnchoredPanel(0.485f, 0.72f, 0.680f, 0.985f);
+        var crossLayer = new Control { SizeFlagsHorizontal = SizeFlags.ExpandFill, SizeFlagsVertical = SizeFlags.ExpandFill, MouseFilter = MouseFilterEnum.Ignore };
+        crossLayer.AddChild(new ColorRect
+        {
+            Color = new Color(0.95f, 0.78f, 0.34f, 0.32f),
+            AnchorLeft = 0.14f,
+            AnchorRight = 0.86f,
+            AnchorTop = 0.50f,
+            AnchorBottom = 0.50f,
+            OffsetTop = -1f,
+            OffsetBottom = 1f,
+            MouseFilter = MouseFilterEnum.Ignore,
+        });
+        crossLayer.AddChild(new ColorRect
+        {
+            Color = new Color(0.95f, 0.78f, 0.34f, 0.32f),
+            AnchorLeft = 0.50f,
+            AnchorRight = 0.50f,
+            AnchorTop = 0.16f,
+            AnchorBottom = 0.84f,
+            OffsetLeft = -1f,
+            OffsetRight = 1f,
+            MouseFilter = MouseFilterEnum.Ignore,
+        });
+        var crossGrid = new GridContainer { Columns = 3, AnchorRight = 1f, AnchorBottom = 1f, MouseFilter = MouseFilterEnum.Ignore };
+        crossGrid.AddThemeConstantOverride("h_separation", 2);
+        crossGrid.AddThemeConstantOverride("v_separation", 4);
+        Control SpacerCell() => new Control { SizeFlagsHorizontal = SizeFlags.ExpandFill, SizeFlagsVertical = SizeFlags.ExpandFill, MouseFilter = MouseFilterEnum.Ignore };
+        Label CrossCell(string text)
+        {
+            Label lbl = MakeLabel(font, 13);
+            lbl.HorizontalAlignment = HorizontalAlignment.Center;
+            lbl.VerticalAlignment = VerticalAlignment.Center;
+            lbl.SizeFlagsHorizontal = SizeFlags.ExpandFill;
+            lbl.SizeFlagsVertical = SizeFlags.ExpandFill;
+            lbl.AddThemeColorOverride("font_outline_color", new Color(0.04f, 0.04f, 0.08f));
+            lbl.AddThemeConstantOverride("outline_size", 3);
+            lbl.Text = text;
+            return lbl;
+        }
+        crossGrid.AddChild(SpacerCell());
+        _crossUp = CrossCell("▲Shoot");
+        crossGrid.AddChild(_crossUp);
+        crossGrid.AddChild(SpacerCell());
+
+        _crossLeft = CrossCell("◀Item");
+        crossGrid.AddChild(_crossLeft);
+        var centerBox = new CenterContainer { SizeFlagsHorizontal = SizeFlags.ExpandFill, SizeFlagsVertical = SizeFlags.ExpandFill, MouseFilter = MouseFilterEnum.Ignore };
+        var medallion = new PanelContainer { CustomMinimumSize = new Vector2(36, 36), MouseFilter = MouseFilterEnum.Ignore };
+        medallion.AddThemeStyleboxOverride("panel", new StyleBoxFlat
+        {
+            BgColor = new Color(0.06f, 0.09f, 0.22f, 0.96f),
+            BorderColor = new Color(0.98f, 0.84f, 0.36f, 0.95f),
+            BorderWidthLeft = 2,
+            BorderWidthTop = 2,
+            BorderWidthRight = 2,
+            BorderWidthBottom = 2,
+            CornerRadiusTopLeft = 18,
+            CornerRadiusTopRight = 18,
+            CornerRadiusBottomLeft = 18,
+            CornerRadiusBottomRight = 18,
+        });
+        Label emblem = CrossCell("✦");
+        emblem.AddThemeFontSizeOverride("font_size", 20);
+        emblem.Modulate = new Color(1f, 0.88f, 0.36f);
+        medallion.AddChild(emblem);
+        centerBox.AddChild(medallion);
+        crossGrid.AddChild(centerBox);
+        _crossRight = CrossCell("▶Arcana");
+        crossGrid.AddChild(_crossRight);
+
+        crossGrid.AddChild(SpacerCell());
+        _crossDown = CrossCell("▼Guard");
+        crossGrid.AddChild(_crossDown);
+        crossGrid.AddChild(SpacerCell());
+        crossLayer.AddChild(crossGrid);
+        _crossWheelPanel.AddChild(crossLayer);
+        AddChild(_crossWheelPanel);
+
+        _cmdPanel = CreateAnchoredPanel(0.69f, 0.72f, 0.985f, 0.985f);
+        PanelContainer cmdPanel = _cmdPanel;
+        var cmdBox = new VBoxContainer { MouseFilter = MouseFilterEnum.Ignore };
+        cmdBox.AddThemeConstantOverride("separation", 2);
+        var cmdGrid = new GridContainer { Columns = 2, SizeFlagsVertical = SizeFlags.ExpandFill, MouseFilter = MouseFilterEnum.Ignore };
+        _commandLabels = new Label[CommandNames.Length];
+        for (int i = 0; i < CommandNames.Length; i++)
+        {
+            Label cmd = MakeLabel(font, 15);
+            cmd.SizeFlagsHorizontal = SizeFlags.ExpandFill;
+            cmd.Text = " " + CommandNames[i];
+            cmdGrid.AddChild(cmd);
+            _commandLabels[i] = cmd;
+        }
+        cmdBox.AddChild(cmdGrid);
+        _commandHintLabel = MakeLabel(font, 12);
+        _commandHintLabel.AutowrapMode = TextServer.AutowrapMode.Off;
+        _commandHintLabel.TextOverrunBehavior = TextServer.OverrunBehavior.TrimEllipsis;
+        _commandHintLabel.Modulate = new Color(0.84f, 0.92f, 1.0f);
+        _commandHintLabel.Text = CommandHints[0];
+        cmdBox.AddChild(_commandHintLabel);
+        cmdPanel.AddChild(cmdBox);
+        AddChild(cmdPanel);
+
+        _enemySprite = new TextureRect
+        {
+            AnchorLeft = 0.35f,
+            AnchorTop = 0.20f,
+            AnchorRight = 0.65f,
+            AnchorBottom = 0.65f,
+            ExpandMode = TextureRect.ExpandModeEnum.IgnoreSize,
+            StretchMode = TextureRect.StretchModeEnum.KeepAspectCentered,
+            Visible = false,
+        };
+        AddChild(_enemySprite);
+
+        _skillBannerPanel = CreateAnchoredPanel(0.42f, 0.155f, 0.985f, 0.215f);
+        _skillBannerPanel.Visible = false;
+        _skillBannerLabel = MakeLabel(font, 17);
+        _skillBannerLabel.HorizontalAlignment = HorizontalAlignment.Center;
+        _skillBannerLabel.VerticalAlignment = VerticalAlignment.Center;
+        _skillBannerLabel.SizeFlagsHorizontal = SizeFlags.ExpandFill;
+        _skillBannerLabel.SizeFlagsVertical = SizeFlags.ExpandFill;
+        _skillBannerLabel.Modulate = new Color(1f, 0.92f, 0.52f);
+        _skillBannerPanel.AddChild(_skillBannerLabel);
+        AddChild(_skillBannerPanel);
+
+        _damagePopupLabel = new Label
+        {
+            AnchorLeft = 0.25f,
+            AnchorRight = 0.75f,
+            AnchorTop = 0.24f,
+            AnchorBottom = 0.36f,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center,
+            Visible = false,
+            MouseFilter = MouseFilterEnum.Ignore,
+        };
+        if (font is not null) _damagePopupLabel.AddThemeFontOverride("font", font);
+        _damagePopupLabel.AddThemeFontSizeOverride("font_size", 32);
+        _damagePopupLabel.AddThemeColorOverride("font_outline_color", Colors.Black);
+        _damagePopupLabel.AddThemeConstantOverride("outline_size", 8);
+        _damagePopupLabel.AddThemeColorOverride("font_shadow_color", new Color(0f, 0f, 0f, 0.9f));
+        _damagePopupLabel.AddThemeConstantOverride("shadow_offset_x", 2);
+        _damagePopupLabel.AddThemeConstantOverride("shadow_offset_y", 2);
+        AddChild(_damagePopupLabel);
+
+        _outcomeBanner = CreateAnchoredPanel(0.18f, 0.25f, 0.82f, 0.56f);
+        _outcomeBanner.Visible = false;
+        var outcomeBox = new VBoxContainer
+        {
+            Alignment = BoxContainer.AlignmentMode.Center,
+            SizeFlagsHorizontal = SizeFlags.ExpandFill,
+            SizeFlagsVertical = SizeFlags.ExpandFill,
+            MouseFilter = MouseFilterEnum.Ignore,
+        };
+        outcomeBox.AddThemeConstantOverride("separation", 6);
+        _outcomeHeading = MakeLabel(font, 24);
+        _outcomeHeading.HorizontalAlignment = HorizontalAlignment.Center;
+        _outcomeHeading.AddThemeColorOverride("font_outline_color", new Color(0.05f, 0.03f, 0.02f));
+        _outcomeHeading.AddThemeConstantOverride("outline_size", 4);
+        outcomeBox.AddChild(_outcomeHeading);
+
+        _outcomeDivider = new ColorRect
+        {
+            Color = new Color(0.98f, 0.84f, 0.36f, 0.85f),
+            CustomMinimumSize = new Vector2(0f, 2f),
+            SizeFlagsHorizontal = SizeFlags.ExpandFill,
+            MouseFilter = MouseFilterEnum.Ignore,
+        };
+        outcomeBox.AddChild(_outcomeDivider);
+
+        _outcomeBannerLabel = MakeLabel(font, 16);
+        _outcomeBannerLabel.HorizontalAlignment = HorizontalAlignment.Center;
+        _outcomeBannerLabel.VerticalAlignment = VerticalAlignment.Center;
+        _outcomeBannerLabel.SizeFlagsVertical = SizeFlags.ExpandFill;
+        outcomeBox.AddChild(_outcomeBannerLabel);
+
+        _outcomeFooterLabel = MakeLabel(font, 14);
+        _outcomeFooterLabel.HorizontalAlignment = HorizontalAlignment.Center;
+        _outcomeFooterLabel.Modulate = new Color(0.84f, 0.92f, 1.0f);
+        outcomeBox.AddChild(_outcomeFooterLabel);
+
+        _outcomeBanner.AddChild(outcomeBox);
+        AddChild(_outcomeBanner);
+
+        HighlightCommands();
+    }
+
+    private void BuildPartyDrifters3D()
+    {
+        // 4 stylized cel-lit 3D drifters (Virginia, Jet, Clive, Gallows) with signature western coats, hats/hair, and ARM silhouettes.
+        Color[] coatColors = [new(0.46f, 0.22f, 0.72f), new(0.72f, 0.42f, 0.18f), new(0.24f, 0.36f, 0.56f), new(0.20f, 0.54f, 0.44f)];
+        Color[] hairColors = [new(0.56f, 0.28f, 0.14f), new(0.92f, 0.78f, 0.36f), new(0.22f, 0.20f, 0.22f), new(0.46f, 0.22f, 0.16f)];
+        var skinMat = CreateCelMaterial(new Color(0.96f, 0.80f, 0.68f), 0.12f);
+        var gunMetalMat = CreateCelMaterial(new Color(0.32f, 0.35f, 0.42f), 0.08f);
+        var silverMat = CreateCelMaterial(new Color(0.76f, 0.78f, 0.84f), 0.07f);
+        var woodMat = CreateCelMaterial(new Color(0.48f, 0.28f, 0.14f), 0.08f);
+        var bootMat = CreateCelMaterial(new Color(0.24f, 0.16f, 0.12f), 0.10f);
+
+        for (int i = 0; i < 4; i++)
+        {
+            float x = -12f + i * 8f;
+            float torsoScale = i == 3 ? 1.16f : (i == 0 ? 0.92f : 1.0f);
+            float height = i == 3 ? 5.6f : (i == 0 ? 4.9f : 5.3f);
+            var coatMat = CreateCelMaterial(coatColors[i], 0.16f);
+            var hairMat = CreateCelMaterial(hairColors[i], 0.12f);
+            var drifter = new Node3D { Name = $"Drifter_{i}", Position = new Vector3(x, 0f, 13f) };
+
+            // Boots + flared western duster coat + torso
+            drifter.AddChild(new MeshInstance3D
+            {
+                Mesh = new CylinderMesh { TopRadius = 1.15f * torsoScale, BottomRadius = 1.85f * torsoScale, Height = 2.6f, RadialSegments = 10 },
+                Position = new Vector3(0f, 1.55f, 0f),
+                MaterialOverride = coatMat,
+            });
+            drifter.AddChild(new MeshInstance3D
+            {
+                Mesh = new CapsuleMesh { Radius = 1.25f * torsoScale, Height = height * 0.72f },
+                Position = new Vector3(0f, 3.65f, 0f),
+                MaterialOverride = coatMat,
+            });
+            drifter.AddChild(new MeshInstance3D
+            {
+                Mesh = new BoxMesh { Size = new Vector3(0.7f, 0.9f, 1.1f) },
+                Position = new Vector3(-0.6f, 0.45f, -0.1f),
+                MaterialOverride = bootMat,
+            });
+            drifter.AddChild(new MeshInstance3D
+            {
+                Mesh = new BoxMesh { Size = new Vector3(0.7f, 0.9f, 1.1f) },
+                Position = new Vector3(0.6f, 0.45f, -0.1f),
+                MaterialOverride = bootMat,
+            });
+
+            // Head + hair cap
+            float headY = 6.2f + (i == 3 ? 0.35f : (i == 0 ? -0.2f : 0f));
+            drifter.AddChild(new MeshInstance3D
+            {
+                Mesh = new SphereMesh { Radius = 1.18f },
+                Position = new Vector3(0f, headY, 0f),
+                MaterialOverride = skinMat,
+            });
+            drifter.AddChild(new MeshInstance3D
+            {
+                Mesh = new SphereMesh { Radius = 1.24f },
+                Position = new Vector3(0f, headY + 0.25f, 0.18f),
+                MaterialOverride = hairMat,
+            });
+
+            // Character-specific accessories & signature ARM weapons
+            if (i == 0)
+            {
+                // Virginia: crimson flowing scarf + twin dual-wielded ARM pistols
+                var scarfMat = CreateCelMaterial(new Color(0.88f, 0.18f, 0.24f), 0.10f);
+                drifter.AddChild(new MeshInstance3D
+                {
+                    Mesh = new CylinderMesh { TopRadius = 1.1f, BottomRadius = 1.35f, Height = 0.7f, RadialSegments = 10 },
+                    Position = new Vector3(0f, headY - 1.15f, 0f),
+                    MaterialOverride = scarfMat,
+                });
+                drifter.AddChild(new MeshInstance3D
+                {
+                    Mesh = new BoxMesh { Size = new Vector3(0.7f, 0.28f, 2.2f) },
+                    Position = new Vector3(-0.3f, headY - 1.4f, 1.25f),
+                    RotationDegrees = new Vector3(-18f, 12f, 0f),
+                    MaterialOverride = scarfMat,
+                });
+                foreach (float side in new[] { -1.55f, 1.55f })
+                {
+                    drifter.AddChild(new MeshInstance3D
+                    {
+                        Mesh = new BoxMesh { Size = new Vector3(0.32f, 0.36f, 2.1f) },
+                        Position = new Vector3(side, 4.1f, -1.35f),
+                        MaterialOverride = silverMat,
+                    });
+                    drifter.AddChild(new MeshInstance3D
+                    {
+                        Mesh = new BoxMesh { Size = new Vector3(0.28f, 0.75f, 0.42f) },
+                        Position = new Vector3(side, 3.65f, -0.55f),
+                        RotationDegrees = new Vector3(18f, 0f, 0f),
+                        MaterialOverride = woodMat,
+                    });
+                }
+            }
+            else if (i == 1)
+            {
+                // Jet: spiky blonde crest + heavy assault rifle ARM with magazine
+                drifter.AddChild(new MeshInstance3D
+                {
+                    Mesh = new PrismMesh { Size = new Vector3(1.6f, 1.2f, 1.6f) },
+                    Position = new Vector3(0f, headY + 1.25f, 0.1f),
+                    MaterialOverride = hairMat,
+                });
+                drifter.AddChild(new MeshInstance3D
+                {
+                    Mesh = new BoxMesh { Size = new Vector3(0.55f, 0.65f, 3.6f) },
+                    Position = new Vector3(1.55f, 4.1f, -1.75f),
+                    MaterialOverride = gunMetalMat,
+                });
+                drifter.AddChild(new MeshInstance3D
+                {
+                    Mesh = new BoxMesh { Size = new Vector3(0.32f, 1.0f, 0.48f) },
+                    Position = new Vector3(1.55f, 3.4f, -1.8f),
+                    RotationDegrees = new Vector3(-16f, 0f, 0f),
+                    MaterialOverride = silverMat,
+                });
+            }
+            else if (i == 2)
+            {
+                // Clive: wide-brimmed Wild West slouch hat + long scoped sniper rifle ARM
+                var hatMat = CreateCelMaterial(new Color(0.24f, 0.18f, 0.16f), 0.12f);
+                drifter.AddChild(new MeshInstance3D
+                {
+                    Mesh = new CylinderMesh { TopRadius = 2.4f, BottomRadius = 2.5f, Height = 0.24f, RadialSegments = 14 },
+                    Position = new Vector3(0f, headY + 0.95f, 0f),
+                    MaterialOverride = hatMat,
+                });
+                drifter.AddChild(new MeshInstance3D
+                {
+                    Mesh = new CylinderMesh { TopRadius = 1.05f, BottomRadius = 1.25f, Height = 1.15f, RadialSegments = 12 },
+                    Position = new Vector3(0f, headY + 1.55f, 0f),
+                    MaterialOverride = hatMat,
+                });
+                drifter.AddChild(new MeshInstance3D
+                {
+                    Mesh = new BoxMesh { Size = new Vector3(0.38f, 0.44f, 5.2f) },
+                    Position = new Vector3(1.5f, 4.15f, -2.25f),
+                    MaterialOverride = gunMetalMat,
+                });
+                drifter.AddChild(new MeshInstance3D
+                {
+                    Mesh = new CylinderMesh { TopRadius = 0.18f, BottomRadius = 0.20f, Height = 1.4f, RadialSegments = 8 },
+                    Position = new Vector3(1.5f, 4.55f, -1.8f),
+                    RotationDegrees = new Vector3(90f, 0f, 0f),
+                    MaterialOverride = CreateCelMaterial(new Color(0.78f, 0.64f, 0.28f), 0.06f),
+                });
+            }
+            else
+            {
+                // Gallows: broad tribal shoulder mantle + headband + double-barrel shotgun ARM
+                var mantleMat = CreateCelMaterial(new Color(0.84f, 0.68f, 0.36f), 0.12f);
+                drifter.AddChild(new MeshInstance3D
+                {
+                    Mesh = new CylinderMesh { TopRadius = 1.55f, BottomRadius = 2.25f, Height = 1.25f, RadialSegments = 10 },
+                    Position = new Vector3(0f, 4.95f, 0f),
+                    MaterialOverride = mantleMat,
+                });
+                drifter.AddChild(new MeshInstance3D
+                {
+                    Mesh = new CylinderMesh { TopRadius = 1.28f, BottomRadius = 1.28f, Height = 0.36f, RadialSegments = 12 },
+                    Position = new Vector3(0f, headY + 0.42f, 0f),
+                    MaterialOverride = CreateCelMaterial(new Color(0.86f, 0.24f, 0.18f), 0.08f),
+                });
+                drifter.AddChild(new MeshInstance3D
+                {
+                    Mesh = new BoxMesh { Size = new Vector3(0.72f, 0.48f, 3.4f) },
+                    Position = new Vector3(1.75f, 4.25f, -1.65f),
+                    MaterialOverride = gunMetalMat,
+                });
+                drifter.AddChild(new MeshInstance3D
+                {
+                    Mesh = new BoxMesh { Size = new Vector3(0.55f, 0.52f, 1.3f) },
+                    Position = new Vector3(1.75f, 3.95f, -0.35f),
+                    MaterialOverride = woodMat,
+                });
+            }
+
+            drifter.AddChild(new MeshInstance3D
+            {
+                Name = "StatusHalo",
+                Mesh = new TorusMesh { InnerRadius = 1.35f, OuterRadius = 1.68f },
+                Position = new Vector3(0f, headY + 1.85f, 0f),
+                Visible = false,
+                MaterialOverride = new StandardMaterial3D
+                {
+                    AlbedoColor = new Color(0.62f, 0.96f, 0.24f),
+                    EmissionEnabled = true,
+                    Emission = new Color(0.55f, 0.92f, 0.20f),
+                    EmissionEnergyMultiplier = 1.8f,
+                    ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded,
+                },
+            });
+            _partyRoot3D.AddChild(drifter);
+            _partyDrifters3D.Add(drifter);
+        }
+    }
+
+    public void StartEncounter(int monsterId) => StartEncounter([monsterId]);
+
+    public void StartEncounter(params int[] monsterIds)
+    {
+        if (_content.Catalog is not { } catalog || monsterIds.Length == 0) return;
+        catalog.EnsureDefaultParty(_content.World);
+        var enemies = new List<Wild3Enemy>(monsterIds.Length);
+        foreach (int id in monsterIds)
+        {
+            Wild3MonsterStats? stats = _content.LoadMonsterStats(id);
+            enemies.Add(catalog.CreateEnemy(id, stats));
+        }
+        Battle = new Wild3Battle(monsterIds[0], _content.World, enemies);
+        _activeMember = 0;
+        _selectedCommand = 0;
+        _selectedEnemy = 0;
+        _damagePopupTimer = 0f;
+        if (_damagePopupLabel is not null) _damagePopupLabel.Visible = false;
+        if (_skillBannerPanel is not null) _skillBannerPanel.Visible = false;
+        if (_outcomeBanner is not null) _outcomeBanner.Visible = false;
+        _impactBurstTimer = 0f;
+        _summonTimer = 0f;
+        if (_summonPillar3D is not null) _summonPillar3D.Visible = false;
+        _muzzleFlashTimer = 0f;
+        _partyAuraTimer = 0f;
+        if (_partySpellAura3D is not null) _partySpellAura3D.Visible = false;
+        if (_muzzleFlash3D is not null) _muzzleFlash3D.Visible = false;
+        if (_impactBurst3D is not null) _impactBurst3D.Visible = false;
+        SyncHorsebackBattleMounts(Battle.IsHorsebackBattle);
+
+        // Clear previous 3D enemy meshes and mount every enemy in this formation side-by-side!
+        foreach (MeshInstance3D old in _enemyMeshes3D) old.QueueFree();
+        _enemyMeshes3D.Clear();
+        foreach (Label3D oldL in _enemyLabels3D) oldL.QueueFree();
+        _enemyLabels3D.Clear();
+        bool any3D = false;
+        float spacing = monsterIds.Length > 1 ? 15f : 0f;
+        float startX = -0.5f * (monsterIds.Length - 1) * spacing;
+        for (int i = 0; i < monsterIds.Length; i++)
+        {
+            var mi = new MeshInstance3D();
+            if (_content.LoadMonsterMesh(monsterIds[i]) is { } mesh3D)
+            {
+                mi.Mesh = mesh3D;
+                Aabb bounds = mesh3D.GetAabb();
+                float maxDim = Math.Max(0.1f, Math.Max(bounds.Size.X, Math.Max(bounds.Size.Y, bounds.Size.Z)));
+                float scale = 13.5f / maxDim;
+                mi.Scale = new Vector3(scale, scale, scale);
+                Vector3 center = bounds.Position + bounds.Size * 0.5f;
+                float floorOffset = -bounds.Position.Y * scale;
+                float zArc = monsterIds.Length >= 3 && i == monsterIds.Length / 2 ? -3.0f : 0f;
+                mi.Position = new Vector3(startX + i * spacing - center.X * scale, floorOffset, -10f + zArc - center.Z * scale);
+                any3D = true;
+            }
+            _enemyRoot3D.AddChild(mi);
+            _enemyMeshes3D.Add(mi);
+            float lblZArc = monsterIds.Length >= 3 && i == monsterIds.Length / 2 ? -2.2f : 0f;
+            var eLbl = new Label3D
+            {
+                Text = enemies[i].Name,
+                Position = new Vector3(startX + i * spacing, 1.4f, -4.5f + lblZArc),
+                Billboard = BaseMaterial3D.BillboardModeEnum.Enabled,
+                NoDepthTest = true,
+                PixelSize = 0.036f,
+                FontSize = 36,
+                Modulate = Colors.White,
+                OutlineModulate = Colors.Black,
+                OutlineSize = 8,
+            };
+            _enemyRoot3D.AddChild(eLbl);
+            _enemyLabels3D.Add(eLbl);
+        }
+        _enemySprite.Texture = _content.LoadMonsterTexture(monsterIds[0]);
+        _enemySprite.Visible = !any3D;
+
+        int battleTrack = Battle.IsBossBattle ? 12 : 10;
+        if (_content.LoadBgmTrack(battleTrack, maxSeconds: 0) is { } bgm)
+        {
+            _bgmPlayer ??= new AudioStreamPlayer { VolumeDb = _content.EffectiveBgmVolumeDb };
+            if (_bgmPlayer.GetParent() is null) AddChild(_bgmPlayer);
+            _bgmPlayer.Stream = bgm;
+            _bgmPlayer.VolumeDb = _content.EffectiveBgmVolumeDb;
+            _bgmPlayer.Play();
+        }
+        string initTag = Battle.Initiative switch
+        {
+            Wild3EncounterInitiative.Preemptive => "PREEMPTIVE STRIKE! ",
+            Wild3EncounterInitiative.Ambush => "AMBUSH! ",
+            _ => "",
+        };
+        _logLabel.Text = enemies.Count == 1
+            ? $"{initTag}Encountered {enemies[0].Name} (Lv{enemies[0].Level})!"
+            : $"{initTag}Encountered {enemies.Count} enemies ({enemies[0].Name}...)!";
+        bool isFinalBoss = Battle.Enemies.Count > 0 && Battle.Enemies[0].Name.Contains("Beatrice", StringComparison.OrdinalIgnoreCase);
+        if (_arenaSkyMat is not null)
+        {
+            _arenaSkyMat.SkyTopColor = isFinalBoss ? new Color(0.14f, 0.04f, 0.26f) : Battle.IsBossBattle ? new Color(0.28f, 0.10f, 0.24f) : new Color(0.18f, 0.36f, 0.68f);
+            _arenaSkyMat.SkyHorizonColor = isFinalBoss ? new Color(0.74f, 0.16f, 0.38f) : Battle.IsBossBattle ? new Color(0.92f, 0.44f, 0.24f) : new Color(0.95f, 0.66f, 0.38f);
+        }
+        if (_arenaFloorMat is not null)
+        {
+            _arenaFloorMat.AlbedoColor = isFinalBoss ? new Color(0.46f, 0.24f, 0.68f) : Battle.IsBossBattle ? new Color(0.92f, 0.48f, 0.24f) : new Color(0.84f, 0.60f, 0.36f);
+            _arenaFloorMat.EmissionEnabled = isFinalBoss;
+            if (isFinalBoss)
+            {
+                _arenaFloorMat.Emission = new Color(0.20f, 0.04f, 0.30f);
+                _arenaFloorMat.EmissionEnergyMultiplier = 0.55f;
+            }
+        }
+        if (_arenaRingMat is not null)
+        {
+            _arenaRingMat.AlbedoColor = isFinalBoss ? new Color(0.88f, 0.16f, 0.42f) : Battle.IsBossBattle ? new Color(0.86f, 0.42f, 0.14f) : new Color(0.66f, 0.30f, 0.12f);
+            _arenaRingMat.EmissionEnabled = isFinalBoss;
+            if (isFinalBoss)
+            {
+                _arenaRingMat.Emission = new Color(0.85f, 0.14f, 0.38f);
+                _arenaRingMat.EmissionEnergyMultiplier = 0.90f;
+            }
+        }
+        if (_arenaMesaMat is not null)
+        {
+            _arenaMesaMat.AlbedoColor = isFinalBoss ? new Color(0.28f, 0.14f, 0.38f) : Battle.IsBossBattle ? new Color(0.48f, 0.22f, 0.16f) : new Color(0.56f, 0.30f, 0.18f);
+        }
+        if (_arenaOrbMat is not null)
+        {
+            _arenaOrbMat.AlbedoColor = isFinalBoss ? new Color(0.14f, 0.05f, 0.26f) : Battle.IsBossBattle ? new Color(1.0f, 0.46f, 0.20f) : new Color(1.0f, 0.92f, 0.56f);
+            _arenaOrbMat.Emission = isFinalBoss ? new Color(0.32f, 0.10f, 0.48f) : Battle.IsBossBattle ? new Color(1.0f, 0.38f, 0.14f) : new Color(1.0f, 0.86f, 0.44f);
+        }
+        if (_arenaOrbHaloMat is not null)
+        {
+            _arenaOrbHaloMat.AlbedoColor = isFinalBoss ? new Color(0.95f, 0.28f, 0.68f, 0.85f) : Battle.IsBossBattle ? new Color(1.0f, 0.58f, 0.22f, 0.55f) : new Color(1.0f, 0.86f, 0.44f, 0.42f);
+            _arenaOrbHaloMat.Emission = isFinalBoss ? new Color(0.98f, 0.24f, 0.62f) : Battle.IsBossBattle ? new Color(1.0f, 0.48f, 0.16f) : new Color(1.0f, 0.80f, 0.36f);
+        }
+        if (Battle.IsBossBattle && Battle.Enemies.Count > 0 && _skillBannerPanel is not null && _skillBannerLabel is not null)
+        {
+            Wild3Enemy boss = Battle.Enemies[0];
+            string label = boss.Name.Contains("Beatrice", StringComparison.OrdinalIgnoreCase)
+                ? $"* FINAL BOSS: {boss.Name.ToUpperInvariant()} (Lv{boss.Level}) *"
+                : $"* BOSS BATTLE: {boss.Name.ToUpperInvariant()} (Lv{boss.Level}) *";
+            _skillBannerLabel.Text = label;
+            _skillBannerLabel.Modulate = new Color(1f, 0.86f, 0.34f);
+            _skillBannerPanel.Visible = true;
+            _damagePopupTimer = 1.6f;
+            _actionCamEye = new Vector3(-16f, 12f, 30f);
+            _actionCamLook = new Vector3(0f, 6f, -10f);
+            _actionCamTimer = 0.9f;
+        }
+        else if (Battle.Initiative != Wild3EncounterInitiative.Normal && _skillBannerPanel is not null && _skillBannerLabel is not null)
+        {
+            bool pre = Battle.Initiative == Wild3EncounterInitiative.Preemptive;
+            _skillBannerLabel.Text = pre ? "* PREEMPTIVE STRIKE! (+25 FP) *" : "* AMBUSH! *";
+            _skillBannerLabel.Modulate = pre ? new Color(0.32f, 0.96f, 0.52f) : new Color(1.0f, 0.36f, 0.30f);
+            _skillBannerPanel.Visible = true;
+            _damagePopupTimer = 1.6f;
+        }
+        RefreshView();
+    }
+
+    public void SelectCommand(int index)
+    {
+        if (_commandLabels.Length == 0) return;
+        _selectedCommand = ((index % _commandLabels.Length) + _commandLabels.Length) % _commandLabels.Length;
+        HighlightCommands();
+    }
+
+    public void CycleTarget(int delta)
+    {
+        if (Battle is not { Enemies.Count: > 0 } battle) return;
+        int n = battle.Enemies.Count;
+        for (int step = 1; step <= n; step++)
+        {
+            int next = ((_selectedEnemy + delta * step) % n + n) % n;
+            if (battle.Enemies[next].Alive) { _selectedEnemy = next; RefreshView(); return; }
+        }
+    }
+
+    private void EnsureLivingTarget()
+    {
+        if (Battle is not { Enemies.Count: > 0 } battle) return;
+        if (_selectedEnemy >= 0 && _selectedEnemy < battle.Enemies.Count && battle.Enemies[_selectedEnemy].Alive) return;
+        for (int i = 0; i < battle.Enemies.Count; i++)
+            if (battle.Enemies[i].Alive) { _selectedEnemy = i; return; }
+    }
+
+    private int FirstLivingEnemyIndex()
+    {
+        if (Battle is not { } battle) return -1;
+        for (int i = 0; i < battle.Enemies.Count; i++)
+            if (battle.Enemies[i].Alive) return i;
+        return -1;
+    }
+
+    private string FormatVictoryText(string actionText)
+    {
+        if (Battle is not { } battle) return actionText;
+        if (_content.LoadBgmTrack(11, maxSeconds: 0) is { } fanfare)
+        {
+            _bgmPlayer ??= new AudioStreamPlayer();
+            if (_bgmPlayer.GetParent() is null) AddChild(_bgmPlayer);
+            _bgmPlayer.VolumeDb = _content.EffectiveBgmVolumeDb;
+            _bgmPlayer.Stream = fanfare;
+            _bgmPlayer.Play();
+        }
+        var lines = new List<string>
+        {
+            $"{actionText} VICTORY! [Grade {battle.BattleGrade}]",
+            $"+{battle.LastGainedExp} EXP   +{battle.LastGainedGella} Gella (Bonus x{battle.BonusMultiplier:0.0}, Total: {_content.World.Gella})",
+        };
+        if (battle.LeveledUpMembers.Count > 0) lines.Add($"LEVEL UP: {string.Join(", ", battle.LeveledUpMembers)}!");
+        if (battle.DroppedItems.Count > 0 && _content.Catalog is { } catalog)
+        {
+            var names = new List<string>(battle.DroppedItems.Count);
+            foreach (int itemId in battle.DroppedItems)
+                names.Add(itemId >= 0 && itemId < catalog.ItemNames.Count && catalog.ItemNames[itemId].Length > 0 ? catalog.ItemNames[itemId] : $"Item #{itemId}");
+            lines.Add($"Dropped: {string.Join(", ", names)}");
+        }
+        return string.Join("\n", lines);
+    }
+
+    public void ConfirmCommand()
+    {
+        if (Battle is null) return;
+        if (Battle.Outcome == Wild3BattleOutcome.Defeat && Battle.RetryWithGimelCoin())
+        {
+            if (_arenaSkyMat is not null)
+            {
+                _arenaSkyMat.SkyTopColor = Battle.IsBossBattle ? new Color(0.28f, 0.10f, 0.24f) : new Color(0.18f, 0.36f, 0.68f);
+                _arenaSkyMat.SkyHorizonColor = Battle.IsBossBattle ? new Color(0.92f, 0.44f, 0.24f) : new Color(0.95f, 0.66f, 0.38f);
+            }
+            if (_arenaFloorMat is not null)
+                _arenaFloorMat.AlbedoColor = Battle.IsBossBattle ? new Color(0.92f, 0.48f, 0.24f) : new Color(0.84f, 0.60f, 0.36f);
+            if (_bgmPlayer is { Stream: not null, Playing: false }) _bgmPlayer.Play();
+            ShowDamagePopup("GIMEL COIN RETRY!", new Color(1f, 0.90f, 0.32f));
+            PlayBattleSfx(1);
+            _logLabel.Text = "Used Gimel Coin! Party revived for retry!";
+            RefreshView();
+            return;
+        }
+        if (Battle.Outcome != Wild3BattleOutcome.Ongoing) { BattleFinished?.Invoke(Battle.Outcome); return; }
+        Wild3Battle battle = Battle;
+        EnsureLivingTarget();
+        Wild3PartyMember actor = _content.World.Party[_activeMember];
+
+        switch (_selectedCommand)
+        {
+            case 8:
+                if (battle.Escape())
+                {
+                    ShowDamagePopup("ESCAPED!", new Color(0.55f, 0.90f, 1f));
+                    PlayBattleSfx(0);
+                    _logLabel.Text = "Escaped safely!";
+                }
+                else
+                {
+                    ShowDamagePopup("CAN'T ESCAPE!", new Color(1f, 0.45f, 0.35f));
+                    PlayBattleSfx(0);
+                    _logLabel.Text = "Can't escape from a boss battle!";
+                }
+                RefreshView();
+                return;
+            case 9:
+                UseSmartBattleItem();
+                return;
+            case 6:
+                battle.PartyReload(_activeMember);
+                ShowDamagePopup("RELOAD!", new Color(0.55f, 0.88f, 1f));
+                PlayBattleSfx(0);
+                CounterAttack($"{actor.Name} reloads ARM ({actor.Bullets}/{actor.MaxBullets})!");
+                AdvanceMember();
+                RefreshView();
+                return;
+            case 7:
+                if ((battle.HasChargedEnemy || (actor.Hp * 10 <= actor.MaxHp * 4 && actor.Fp >= 25)) && battle.PartyFullGuard(_activeMember))
+                {
+                    ShowDamagePopup("FULL GUARD!", new Color(0.45f, 0.94f, 1f));
+                    PlayBattleSfx(1);
+                    CounterAttack($"{actor.Name} activates Full Guard (75% dmg reduction)!");
+                }
+                else
+                {
+                    battle.PartyGuard(_activeMember);
+                    ShowDamagePopup("GUARD +20 FP", new Color(0.55f, 0.88f, 1f));
+                    CounterAttack($"{actor.Name} guards (+20 FP)!");
+                }
+                AdvanceMember();
+                RefreshView();
+                return;
+            case 5:
+            {
+                int stolenId = battle.PartySteal(_activeMember, _selectedEnemy);
+                if (stolenId >= 0)
+                {
+                    string itemName = _content.Catalog is { } cat && stolenId < cat.ItemNames.Count && cat.ItemNames[stolenId].Length > 0
+                        ? cat.ItemNames[stolenId] : $"Item #{stolenId}";
+                    ShowDamagePopup($"STOLEN: {itemName}!", new Color(1f, 0.90f, 0.30f));
+                    PlayBattleSfx(0);
+                    CounterAttack($"{actor.Name} stole {itemName}!");
+                }
+                else
+                {
+                    bool empty = _selectedEnemy >= 0 && _selectedEnemy < battle.Enemies.Count && (battle.Enemies[_selectedEnemy].Stolen || battle.Enemies[_selectedEnemy].StealItemId < 0);
+                    ShowDamagePopup(empty ? "NOTHING TO STEAL" : "STEAL FAILED", new Color(0.70f, 0.76f, 0.88f));
+                    CounterAttack(empty ? $"Nothing left to steal!" : $"{actor.Name} failed to steal!");
+                }
+                AdvanceMember();
+                RefreshView();
+                return;
+            }
+            case 4:
+            {
+                int mysticItem = battle.SelectBestMysticItem();
+                int result = mysticItem >= 0 ? battle.PartyMystic(_activeMember, mysticItem, 25) : 0;
+                if (result <= 0) _logLabel.Text = $"{actor.Name} needs 25 FP and a usable berry, Revive Fruit, or remedy for Mystic!";
+                else if (mysticItem == Wild3ItemIds.ReviveFruit) { ShowDamagePopup("MYSTIC REVIVE ALL!", new Color(1f, 0.92f, 0.35f)); PlayBattleSfx(1); CounterAttack($"{actor.Name} casts Mystic Revive Fruit (+{result} total HP)!"); AdvanceMember(); }
+                else if (Wild3World.ResolveStatusCureMask(mysticItem) != Wild3Status.None) { ShowDamagePopup("MYSTIC CURE ALL!", new Color(0.45f, 0.95f, 0.92f)); PlayBattleSfx(1); CounterAttack($"{actor.Name} casts Mystic Remedy (cured {result} allies)!"); AdvanceMember(); }
+                else { ShowDamagePopup($"+{result} HP (MYSTIC)", new Color(0.32f, 0.95f, 0.45f)); PlayBattleSfx(1); CounterAttack($"{actor.Name} casts Mystic (+{result} total party HP)!"); AdvanceMember(); }
+                RefreshView();
+                return;
+            }
+            case 3:
+            {
+                int medSlot = battle.SelectBestMediumSlot(_activeMember, _selectedEnemy);
+                int medId = medSlot >= 0 ? actor.GetMediumSlot(medSlot) : -1;
+                int sumDmg = medSlot >= 0 ? battle.PartySummonGuardian(_activeMember, medSlot) : 0;
+                string gName = _content.Catalog is { } cat && medId >= 0 && medId < cat.GuardianNames.Count
+                    ? cat.GuardianNames[medId] : "Guardian";
+                if (sumDmg <= 0 && battle.LastElementalAffinity is Wild3Affinity.Null or Wild3Affinity.Absorb)
+                {
+                    string affTxt = battle.LastElementalAffinity == Wild3Affinity.Absorb ? "ABSORBED!" : "IMMUNE!";
+                    ShowDamagePopup($"{gName.ToUpperInvariant()} {affTxt}", new Color(0.65f, 0.72f, 0.85f));
+                    TriggerGuardianSummonFx(gName, medId, 0);
+                    PlayBattleSfx(0);
+                    CounterAttack($"{actor.Name} summons {gName} - {affTxt}");
+                    AdvanceMember();
+                }
+                else if (sumDmg <= 0) _logLabel.Text = $"{actor.Name} needs 100 FP and an equipped Guardian Medium!";
+                else
+                {
+                    string affTag = battle.LastElementalAffinity == Wild3Affinity.Weak ? " WEAK!" : battle.LastElementalAffinity == Wild3Affinity.Resist ? " RESIST" : "";
+                    ShowDamagePopup($"-{sumDmg} {gName.ToUpperInvariant()}{affTag}", new Color(1f, 0.98f, 0.75f));
+                    TriggerGuardianSummonFx(gName, medId, sumDmg);
+                    PlayBattleSfx(1);
+                    string sumLog = $"{actor.Name} summons {gName} for {sumDmg}{affTag}!";
+                    if (battle.Outcome == Wild3BattleOutcome.Victory) _logLabel.Text = FormatVictoryText(sumLog);
+                    else { EnsureLivingTarget(); CounterAttack(sumLog); AdvanceMember(); }
+                }
+                RefreshView();
+                return;
+            }
+            case 2:
+            {
+                bool useExtension = battle.LivingEnemyCount >= 2 && actor.Fp >= 50;
+                int arcDmg = useExtension
+                    ? battle.PartyExtension(_activeMember, 50)
+                    : battle.PartyArcana(_activeMember, _selectedEnemy, 25);
+                if (arcDmg <= 0 && battle.LastElementalAffinity is Wild3Affinity.Null or Wild3Affinity.Absorb)
+                {
+                    string affTxt = battle.LastElementalAffinity == Wild3Affinity.Absorb ? "ABSORBED!" : "IMMUNE!";
+                    ShowDamagePopup(affTxt, new Color(0.65f, 0.72f, 0.85f));
+                    PlayBattleSfx(0);
+                    CounterAttack($"{actor.Name}'s Arcana was {affTxt}");
+                    AdvanceMember();
+                }
+                else if (arcDmg <= 0) _logLabel.Text = $"{actor.Name} needs 25 FP for Arcana (has {actor.Fp} FP)!";
+                else
+                {
+                    string affTag = battle.LastElementalAffinity == Wild3Affinity.Weak ? " WEAK!" : battle.LastElementalAffinity == Wild3Affinity.Resist ? " RESIST" : "";
+                    string tag = useExtension ? "EXTENSION" : "ARCANA";
+                    Color popCol = battle.LastElementalAffinity == Wild3Affinity.Weak ? new Color(1f, 0.90f, 0.28f) : (useExtension ? new Color(0.42f, 0.96f, 0.92f) : new Color(0.45f, 0.85f, 1f));
+                    ShowDamagePopup($"-{arcDmg} {tag}{affTag}", popCol);
+                    PlayBattleSfx(1);
+                    string verb = useExtension ? $"{actor.Name} casts Extension Arcana across all foes for {arcDmg}{affTag}!" : $"{actor.Name} casts Arcana for {arcDmg}{affTag}!";
+                    if (battle.Outcome == Wild3BattleOutcome.Victory) _logLabel.Text = FormatVictoryText(verb);
+                    else { EnsureLivingTarget(); CounterAttack(verb); AdvanceMember(); }
+                }
+                RefreshView();
+                return;
+            }
+            case 1:
+            {
+                int gatDmg = battle.PartyGatling(_activeMember, _selectedEnemy, 25);
+                if (gatDmg <= 0) _logLabel.Text = $"{actor.Name} needs 25 FP and loaded bullets for Gatling!";
+                else
+                {
+                    ShowDamagePopup($"-{gatDmg} GATLING!", new Color(1f, 0.80f, 0.22f));
+                    PlayBattleSfx(0);
+                    if (battle.Outcome == Wild3BattleOutcome.Victory) _logLabel.Text = FormatVictoryText($"{actor.Name} unleashes Gatling for {gatDmg}!");
+                    else { EnsureLivingTarget(); CounterAttack($"{actor.Name} unleashes Gatling for {gatDmg}!"); AdvanceMember(); }
+                }
+                RefreshView();
+                return;
+            }
+            default:
+            {
+                if (actor.Bullets <= 0)
+                {
+                    if (actor.Fp >= 100)
+                    {
+                        int faDmg = battle.PartyFinestArts(_activeMember, _selectedEnemy);
+                        ShowDamagePopup($"-{faDmg} FINEST ARTS!", new Color(1f, 0.96f, 0.55f));
+                        PlayBattleSfx(1);
+                        if (battle.Outcome == Wild3BattleOutcome.Victory) _logLabel.Text = FormatVictoryText($"{actor.Name} unleashes FINEST ARTS for {faDmg}!");
+                        else { EnsureLivingTarget(); CounterAttack($"{actor.Name} unleashes FINEST ARTS for {faDmg}!"); AdvanceMember(); }
+                        RefreshView();
+                        return;
+                    }
+                    if (_content.World.AutoReload)
+                    {
+                        battle.PartyReload(_activeMember);
+                        ShowDamagePopup("AUTO-RELOAD!", new Color(0.55f, 0.88f, 1f));
+                        PlayBattleSfx(0);
+                        CounterAttack($"{actor.Name} auto-reloads ARM ({actor.Bullets}/{actor.MaxBullets})!");
+                        AdvanceMember();
+                        RefreshView();
+                        return;
+                    }
+                    _logLabel.Text = $"{actor.Name}'s ARM is empty! Choose Reload!";
+                    RefreshView();
+                    return;
+                }
+                int dmg = battle.PartyAttack(_activeMember, _selectedEnemy);
+                if (dmg <= 0)
+                {
+                    string stMsg = actor.Status.HasFlag(Wild3Status.Sleep) ? "ASLEEP!" : actor.Status.HasFlag(Wild3Status.Paralysis) ? "PARALYZED!" : "CONFUSED!";
+                    ShowDamagePopup(stMsg, new Color(0.75f, 0.55f, 0.95f));
+                    CounterAttack($"{actor.Name} cannot act ({stMsg})");
+                    AdvanceMember();
+                }
+                else
+                {
+                    string crit = battle.LastAttackCritical ? " CRITICAL!" : "";
+                    ShowDamagePopup($"-{dmg}{crit}", battle.LastAttackCritical ? new Color(1f, 0.90f, 0.25f) : new Color(1f, 0.42f, 0.30f));
+                    PlayBattleSfx(0);
+                    if (battle.Outcome == Wild3BattleOutcome.Victory) _logLabel.Text = FormatVictoryText($"{actor.Name} shoots for {dmg}!{crit}");
+                    else { EnsureLivingTarget(); CounterAttack($"{actor.Name} shoots for {dmg}!{crit}"); AdvanceMember(); }
+                }
+                RefreshView();
+                return;
+            }
+        }
+    }
+
+    private void CounterAttack(string prefix)
+    {
+        if (Battle is not { } battle) return;
+        int attacker = FirstLivingEnemyIndex();
+        if (attacker < 0) { _logLabel.Text = prefix; return; }
+        int retDmg = battle.EnemyTakeTurn(attacker, _activeMember);
+        int poisonDmg = battle.ApplyEndOfTurnStatus(_activeMember);
+        string poisonText = poisonDmg > 0 ? $" (Poison -{poisonDmg})" : "";
+        if (battle.Outcome == Wild3BattleOutcome.Defeat)
+        {
+            _bgmPlayer?.Stop();
+            int coins = _content.World.GetItemCount(Wild3ItemIds.GimelCoin);
+            _logLabel.Text = coins > 0 ? $"DEFEAT! Press Circle to retry with Gimel Coin ({coins} left)." : "DEFEAT! Press Circle to exit.";
+        }
+        else if (battle.LastAttackEvaded)
+        {
+            ShowDamagePopup("MISS!", new Color(0.55f, 0.90f, 1.0f));
+            string dodger = _activeMember < battle.World.Party.Count ? battle.World.Party[_activeMember].Name : "Drifter";
+            _logLabel.Text = $"{prefix} {dodger} evaded {battle.Enemies[attacker].Name}'s attack!{poisonText}";
+        }
+        else if (battle.LastReflectedDamage > 0)
+        {
+            ShowDamagePopup($"REFLECT -{battle.LastReflectedDamage}!", new Color(0.45f, 0.94f, 1.0f));
+            _logLabel.Text = $"{prefix}  {battle.Enemies[attacker].Name}'s magic bounced back for {battle.LastReflectedDamage}!";
+        }
+        else if (retDmg == 0 && battle.Enemies[attacker].Charged)
+            _logLabel.Text = $"{prefix} {battle.Enemies[attacker].Name} gathers dark energy! (Guard or Dispel!){poisonText}";
+        else
+        {
+            string ctrText = battle.LastCounterDamage > 0 ? $" (COUNTER -{battle.LastCounterDamage}!)" : "";
+            if (battle.LastCounterDamage > 0) ShowDamagePopup($"COUNTER -{battle.LastCounterDamage}!", new Color(1.0f, 0.86f, 0.30f));
+            _logLabel.Text = $"{prefix} {battle.Enemies[attacker].Name} hits for {retDmg}!{ctrText}{poisonText}";
+        }
+    }
+
+    private void AdvanceMember()
+    {
+        int count = _content.World.Party.Count;
+        if (count <= 0) return;
+        for (int i = 1; i <= count; i++)
+        {
+            int next = (_activeMember + i) % count;
+            if (_content.World.Party[next].Hp > 0) { _activeMember = next; return; }
+        }
+    }
+
+    public override void _UnhandledInput(InputEvent @event)
+    {
+        if (@event.IsActionPressed("ps_up")) { SelectCommand(_selectedCommand - 1); GetViewport().SetInputAsHandled(); }
+        else if (@event.IsActionPressed("ps_down")) { SelectCommand(_selectedCommand + 1); GetViewport().SetInputAsHandled(); }
+        else if (@event.IsActionPressed("ps_left")) { CycleTarget(-1); GetViewport().SetInputAsHandled(); }
+        else if (@event.IsActionPressed("ps_right")) { CycleTarget(1); GetViewport().SetInputAsHandled(); }
+        else if (@event.IsActionPressed("ps_l1")) { AnalyzeSelectedEnemy(); GetViewport().SetInputAsHandled(); }
+        else if (@event.IsActionPressed("ps_r1")) { CastQuickHealArcana(); GetViewport().SetInputAsHandled(); }
+        else if (@event.IsActionPressed("ps_l2")) { CastProtectArcana(); GetViewport().SetInputAsHandled(); }
+        else if (@event.IsActionPressed("ps_r2")) { CastShieldArcana(); GetViewport().SetInputAsHandled(); }
+        else if (@event.IsActionPressed("ps_select")) { ExecuteCrossfire(); GetViewport().SetInputAsHandled(); }
+        else if (@event.IsActionPressed("ps_r3")) { ExecuteLockOn(); GetViewport().SetInputAsHandled(); }
+        else if (@event.IsActionPressed("ps_square")) { ToggleActiveRow(); GetViewport().SetInputAsHandled(); }
+        else if (@event.IsActionPressed("ps_triangle")) { ExecuteFocus(); GetViewport().SetInputAsHandled(); }
+        else if (@event is InputEventKey { Pressed: true, Keycode: Key.M })
+        {
+            _content.AudioMuted = !_content.AudioMuted;
+            if (_bgmPlayer is not null) _bgmPlayer.VolumeDb = _content.EffectiveBgmVolumeDb;
+            if (_sfxPlayer is not null) _sfxPlayer.VolumeDb = _content.EffectiveSfxVolumeDb;
+            GetViewport().SetInputAsHandled();
+        }
+        else if (@event.IsActionPressed("ps_circle") || @event.IsActionPressed("ps_start"))
+        {
+            ConfirmCommand();
+            GetViewport().SetInputAsHandled();
+        }
+    }
+
+    public Wild3EnemyAnalysis? AnalyzeSelectedEnemy()
+    {
+        if (Battle is not { } battle || battle.AnalyzeEnemy(_selectedEnemy) is not { } info) return null;
+        _logLabel.Text = $"ANALYZE {info.Name} Lv{info.Level}: HP {info.Hp}/{info.MaxHp} ATP {info.Attack} DFP {info.Defense} MAG {info.Magic} RFX {info.Reflex} Weak:{info.WeakElement}";
+        RefreshView();
+        return info;
+    }
+
+    public int CastQuickHealArcana()
+    {
+        if (Battle is not { Outcome: Wild3BattleOutcome.Ongoing } battle) return 0;
+        for (int i = 0; i < _content.World.Party.Count; i++)
+        {
+            if (_content.World.Party[i].Hp <= 0 && battle.PartyReviveArcana(_activeMember, i, 30))
+            {
+                int rev = _content.World.Party[i].Hp;
+                ShowDamagePopup($"REVIVE +{rev}!", new Color(1f, 0.90f, 0.32f));
+                PlayBattleSfx(1);
+                CounterAttack($"{_content.World.Party[_activeMember].Name} casts Revive Arcana on {_content.World.Party[i].Name}!");
+                AdvanceMember(); RefreshView();
+                return rev;
+            }
+        }
+        int target = _activeMember, mostMissing = -1;
+        for (int i = 0; i < _content.World.Party.Count; i++)
+        {
+            Wild3PartyMember m = _content.World.Party[i];
+            if (m.Hp > 0 && m.MaxHp - m.Hp > mostMissing) { mostMissing = m.MaxHp - m.Hp; target = i; }
+        }
+        int healed = battle.PartyHealArcana(_activeMember, target, 15);
+        if (healed > 0) { ShowDamagePopup($"+{healed} HP", new Color(0.32f, 0.95f, 0.45f)); PlayBattleSfx(1); CounterAttack($"{_content.World.Party[_activeMember].Name} casts Heal Arcana (+{healed} HP)!"); AdvanceMember(); RefreshView(); }
+        else _logLabel.Text = $"{_content.World.Party[_activeMember].Name} needs 15 FP for Heal Arcana!";
+        return healed;
+    }
+
+    /// <summary>Uses the best available recovery item (Revive Fruit -> Nectar/Antidote -> Heal/Potion/Mega Berry).</summary>
+    public bool UseSmartBattleItem()
+    {
+        if (Battle is not { Outcome: Wild3BattleOutcome.Ongoing } battle) return false;
+        Wild3PartyMember actor = _content.World.Party[_activeMember];
+        // 1. Revive any fallen ally with Revive Fruit
+        if (_content.World.GetItemCount(Wild3ItemIds.ReviveFruit) > 0)
+        {
+            for (int i = 0; i < _content.World.Party.Count; i++)
+            {
+                if (_content.World.Party[i].Hp <= 0)
+                {
+                    int rev = battle.PartyUseItem(Wild3ItemIds.ReviveFruit, i);
+                    if (rev > 0)
+                    {
+                        ShowDamagePopup($"REVIVE +{rev} HP!", new Color(1f, 0.90f, 0.32f));
+                        PlayBattleSfx(1);
+                        CounterAttack($"{actor.Name} uses Revive Fruit on {_content.World.Party[i].Name}!");
+                        AdvanceMember(); RefreshView(); return true;
+                    }
+                }
+            }
+        }
+        // 2. Cure status ailments with the best matching retail cure item (Medicine, PixieDust, Pinwheel, Antidote, etc.)
+        for (int i = 0; i < _content.World.Party.Count; i++)
+        {
+            int curedItem = battle.PartyCureBestStatusItem(i);
+            if (curedItem >= 0)
+            {
+                string iName = _content.Catalog is { } cat && curedItem < cat.ItemNames.Count ? cat.ItemNames[curedItem] : $"Item #{curedItem}";
+                ShowDamagePopup("CURED!", new Color(0.42f, 0.92f, 1f));
+                PlayBattleSfx(1);
+                CounterAttack($"{actor.Name} uses {iName} on {_content.World.Party[i].Name}!");
+                AdvanceMember(); RefreshView(); return true;
+            }
+        }
+        // 3. Heal most-injured living non-Diseased ally with Heal/Potion/Mega Berry, or Nectar/Ambrosia
+        int target = _activeMember, mostMissing = 0;
+        for (int i = 0; i < _content.World.Party.Count; i++)
+        {
+            Wild3PartyMember m = _content.World.Party[i];
+            if (m.Hp > 0 && !m.Status.HasFlag(Wild3Status.Disease) && m.MaxHp - m.Hp > mostMissing) { mostMissing = m.MaxHp - m.Hp; target = i; }
+        }
+        if (mostMissing > 0)
+        {
+            ReadOnlySpan<int> berries = [Wild3ItemIds.HealBerry, Wild3ItemIds.PotionBerry, Wild3ItemIds.MegaBerry, Wild3ItemIds.Nectar];
+            foreach (int berry in berries)
+            {
+                if (_content.World.GetItemCount(berry) <= 0) continue;
+                int healed = battle.PartyUseItem(berry, target);
+                if (healed > 0)
+                {
+                    ShowDamagePopup($"+{healed} HP", new Color(0.32f, 0.95f, 0.45f));
+                    PlayBattleSfx(1);
+                    CounterAttack($"{actor.Name} heals {_content.World.Party[target].Name} (+{healed} HP)!");
+                    AdvanceMember(); RefreshView(); return true;
+                }
+            }
+            if (_content.World.GetItemCount(Wild3ItemIds.Ambrosia) > 0)
+            {
+                int amb = battle.PartyUseItem(Wild3ItemIds.Ambrosia, target);
+                if (amb > 0)
+                {
+                    ShowDamagePopup($"AMBROSIA +{amb} HP!", new Color(0.42f, 1f, 0.62f));
+                    PlayBattleSfx(1);
+                    CounterAttack($"{actor.Name} uses Ambrosia (+{amb} total party HP)!");
+                    AdvanceMember(); RefreshView(); return true;
+                }
+            }
+        }
+        // 4. Refill Force Points with Full Carrot or Mini Carrot
+        if (actor.Fp < 100)
+        {
+            foreach (int carrot in new[] { Wild3ItemIds.FullCarrot, Wild3ItemIds.MiniCarrot })
+            {
+                if (_content.World.GetItemCount(carrot) > 0 && battle.PartyUseCarrot(_activeMember, carrot))
+                {
+                    string cName = carrot == Wild3ItemIds.FullCarrot ? "Full Carrot" : "Mini Carrot";
+                    ShowDamagePopup($"{cName.ToUpperInvariant()}!", new Color(1f, 0.65f, 0.18f));
+                    PlayBattleSfx(1);
+                    CounterAttack($"{actor.Name} uses {cName} (FP -> {actor.Fp})!");
+                    AdvanceMember(); RefreshView(); return true;
+                }
+            }
+        }
+        // 5. Activate Lucky Card (2x EXP) or Gella Card (2x Gella) when party is already healthy
+        if (!battle.LuckyCardActive && _content.World.GetItemCount(Wild3ItemIds.LuckyCard) > 0 && battle.PartyUseLuckyCard(_activeMember))
+        {
+            ShowDamagePopup("LUCKY CARD (2x EXP)!", new Color(1f, 0.92f, 0.35f));
+            PlayBattleSfx(1);
+            CounterAttack($"{actor.Name} activates Lucky Card (2x EXP)!");
+            AdvanceMember(); RefreshView(); return true;
+        }
+        if (!battle.GellaCardActive && _content.World.GetItemCount(Wild3ItemIds.GellaCard) > 0 && battle.PartyUseGellaCard(_activeMember))
+        {
+            ShowDamagePopup("GELLA CARD (2x GELLA)!", new Color(1f, 0.84f, 0.25f));
+            PlayBattleSfx(1);
+            CounterAttack($"{actor.Name} activates Gella Card (2x Gella)!");
+            AdvanceMember(); RefreshView(); return true;
+        }
+        _logLabel.Text = $"{actor.Name} has no usable recovery items!";
+        RefreshView();
+        return false;
+    }
+
+    public bool CastDispelArcana()
+    {
+        if (Battle is not { Outcome: Wild3BattleOutcome.Ongoing } battle) return false;
+        EnsureLivingTarget();
+        if (!battle.PartyDispelArcana(_activeMember, _selectedEnemy, 15))
+        {
+            _logLabel.Text = $"{_content.World.Party[_activeMember].Name} needs 15 FP for Dispel!";
+            RefreshView(); return false;
+        }
+        ShowDamagePopup("DISPELLED!", new Color(0.55f, 0.92f, 1f));
+        PlayBattleSfx(1);
+        CounterAttack($"{_content.World.Party[_activeMember].Name} dispelled {battle.Enemies[_selectedEnemy].Name}!");
+        AdvanceMember(); RefreshView(); return true;
+    }
+
+    public bool CastProtectArcana()
+    {
+        if (Battle is not { Outcome: Wild3BattleOutcome.Ongoing } battle) return false;
+        EnsureLivingTarget();
+        if (battle.PartyProtected && _selectedEnemy >= 0 && _selectedEnemy < battle.Enemies.Count && (battle.Enemies[_selectedEnemy].Charged || battle.Enemies[_selectedEnemy].Countering))
+            return CastDispelArcana();
+        if (!battle.PartyProtectArcana(_activeMember, 20))
+        {
+            _logLabel.Text = $"{_content.World.Party[_activeMember].Name} needs 20 FP for Protect Arcana!";
+            return false;
+        }
+        ShowDamagePopup("PROTECT!", new Color(0.45f, 0.86f, 1.0f));
+        PlayBattleSfx(1);
+        CounterAttack($"{_content.World.Party[_activeMember].Name} casts Protect! (Physical damage halved)");
+        AdvanceMember(); RefreshView(); return true;
+    }
+
+    public bool CastShieldArcana()
+    {
+        if (Battle is not { Outcome: Wild3BattleOutcome.Ongoing } battle) return false;
+        if (!battle.PartyShieldArcana(_activeMember, 20))
+        {
+            _logLabel.Text = $"{_content.World.Party[_activeMember].Name} needs 20 FP for Shield Arcana!";
+            return false;
+        }
+        ShowDamagePopup("SHIELD!", new Color(0.72f, 0.56f, 1.0f));
+        PlayBattleSfx(1);
+        CounterAttack($"{_content.World.Party[_activeMember].Name} casts Shield! (Magic damage halved)");
+        AdvanceMember(); RefreshView(); return true;
+    }
+
+    public bool ExecuteFocus()
+    {
+        if (Battle is not { Outcome: Wild3BattleOutcome.Ongoing } battle || !battle.PartyFocus(_activeMember)) return false;
+        ShowDamagePopup("+35 FP", new Color(0.32f, 0.88f, 1.0f));
+        PlayBattleSfx(1);
+        CounterAttack($"{_content.World.Party[_activeMember].Name} focuses (+35 FP)!");
+        AdvanceMember(); RefreshView(); return true;
+    }
+
+    /// <summary>Wild Arms 3 Force Ability — Lock On (25 FP + 1 bullet -> guaranteed 1.5x Critical ARM shot).</summary>
+    public int ExecuteLockOn()
+    {
+        if (Battle is not { Outcome: Wild3BattleOutcome.Ongoing } battle) return 0;
+        EnsureLivingTarget();
+        Wild3PartyMember actor = _content.World.Party[_activeMember];
+        int dmg = battle.PartyLockOn(_activeMember, _selectedEnemy, 25);
+        if (dmg <= 0)
+        {
+            _logLabel.Text = $"{actor.Name} needs 25 FP and 1 bullet for Lock On!";
+            return 0;
+        }
+        ShowDamagePopup($"-{dmg} LOCK ON CRIT!", new Color(1f, 0.90f, 0.25f));
+        PlayBattleSfx(0);
+        if (battle.Outcome == Wild3BattleOutcome.Victory) _logLabel.Text = FormatVictoryText($"{actor.Name} Lock On deals {dmg} CRIT!");
+        else { EnsureLivingTarget(); CounterAttack($"{actor.Name} Lock On deals {dmg} CRIT!"); AdvanceMember(); }
+        RefreshView(); return dmg;
+    }
+
+    public int ExecuteCrossfire()
+    {
+        if (Battle is not { Outcome: Wild3BattleOutcome.Ongoing } battle || _content.World.Party.Count < 2) return 0;
+        EnsureLivingTarget();
+        int partner = (_activeMember + 1) % _content.World.Party.Count;
+        int dmg = battle.PartyCrossfire(_activeMember, partner, _selectedEnemy);
+        if (dmg <= 0) { _logLabel.Text = "Crossfire requires 25 FP and 1 bullet on two allies!"; return 0; }
+        ShowDamagePopup($"-{dmg} CROSSFIRE!", new Color(1f, 0.86f, 0.22f));
+        PlayBattleSfx(0);
+        if (battle.Outcome == Wild3BattleOutcome.Victory) _logLabel.Text = FormatVictoryText($"CROSSFIRE deals {dmg}!");
+        else { EnsureLivingTarget(); CounterAttack($"CROSSFIRE deals {dmg}!"); AdvanceMember(); }
+        RefreshView(); return dmg;
+    }
+
+    public bool ToggleActiveRow()
+    {
+        if (_activeMember < 0 || _activeMember >= _content.World.Party.Count) return false;
+        Wild3PartyMember m = _content.World.Party[_activeMember];
+        bool back = _content.World.ToggleBackRow(_activeMember);
+        _logLabel.Text = $"{m.Name} moved to {(back ? "Back Row (-25% Phys Dmg)" : "Front Row")}.";
+        RefreshView(); return m.BackRow;
+    }
+
+    public bool UseBattleCard(bool gellaCard)
+    {
+        if (Battle is not { Outcome: Wild3BattleOutcome.Ongoing } battle) return false;
+        bool ok = gellaCard ? battle.PartyUseGellaCard(_activeMember) : battle.PartyUseLuckyCard(_activeMember);
+        _logLabel.Text = ok ? (gellaCard ? "Gella Card active (2x Gella)!" : "Lucky Card active (2x EXP)!") : "No card available (or already active).";
+        RefreshView(); return ok;
+    }
+
+    private void RefreshView()
+    {
+        if (Battle is not { } battle) return;
+        var eLines = new List<string>();
+        for (int i = 0; i < battle.Enemies.Count; i++)
+        {
+            Wild3Enemy enemy = battle.Enemies[i];
+            if (i < _enemyMeshes3D.Count) _enemyMeshes3D[i].Visible = enemy.Alive;
+            if (i < _enemyLabels3D.Count)
+            {
+                _enemyLabels3D[i].Visible = enemy.Alive && _summonTimer <= 0f;
+                int ePctInt = (int)MathF.Ceiling(100f * enemy.Hp / Math.Max(1, enemy.MaxHp));
+                string wk = enemy.Analyzed && enemy.WeakElement != Wild3Element.None ? $" [W:{enemy.WeakElement}]" : "";
+                _enemyLabels3D[i].Text = (enemy.Hp < enemy.MaxHp ? $"{enemy.Name} ({ePctInt}%)" : enemy.Name) + wk;
+                Color baseCol = ePctInt <= 25 ? new Color(1.0f, 0.42f, 0.36f)
+                    : (ePctInt <= 50 ? new Color(1.0f, 0.72f, 0.32f)
+                    : (i == _selectedEnemy ? new Color(1.0f, 0.92f, 0.38f) : new Color(0.88f, 0.90f, 0.96f)));
+                _enemyLabels3D[i].Modulate = baseCol;
+            }
+            string mark = i == _selectedEnemy && enemy.Alive ? ">" : " ";
+            string state = enemy.Alive ? $"HP {enemy.Hp}/{enemy.MaxHp} ({enemy.Hp * 100 / Math.Max(1, enemy.MaxHp)}%)" : "DEFEATED";
+            string bossTag = battle.IsBossBattle ? "[BOSS] " : "";
+            string scan = enemy.Analyzed ? $" [Weak:{enemy.WeakElement}]" : "";
+            scan += battle.FormatEnemyStateTags(i);
+            eLines.Add($"{mark}{bossTag}{enemy.Name} Lv{enemy.Level}  {state}{scan}");
+        }
+        var order = battle.GetTurnOrder();
+        if (order.Count > 0)
+        {
+            int take = Math.Min(4, order.Count);
+            var names = new string[take];
+            for (int t = 0; t < take; t++) names[t] = order[t].Name;
+            eLines.Add($"Turn: {string.Join(" > ", names)}");
+            string bonusTag = $"Bonus x{battle.BonusMultiplier:0.0}";
+            string buffs = (battle.IsHorsebackBattle ? (battle.World.HorseStaminaLevel > 0 ? $"[HORSEBACK Lv{battle.World.HorseStaminaLevel}] " : "[HORSEBACK] ") : "") + (battle.IsSandcraftBattle ? $"[SANDCRAFT:{battle.World.SandcraftWeapon} C{battle.World.SandcraftCannonLevel}/H{battle.World.SandcraftHullLevel}] " : "") + (battle.PartyProtected ? "[PROTECT] " : "") + (battle.PartyShielded ? "[SHIELD]" : "");
+            eLines.Add(buffs.Length > 0 ? $"{bonusTag}  {buffs.TrimEnd()}" : bonusTag);
+            if (_selectedEnemy >= 0 && _selectedEnemy < battle.Enemies.Count)
+            {
+                Wild3Enemy sel = battle.Enemies[_selectedEnemy];
+                if (sel.Analyzed)
+                {
+                    string aff = sel.FormatAffinitySummary();
+                    string stealName = !sel.Stolen && sel.StealItemId >= 0 && _content.Catalog is { } cSt && sel.StealItemId < cSt.ItemNames.Count && cSt.ItemNames[sel.StealItemId].Length > 0 ? cSt.ItemNames[sel.StealItemId] : "";
+                    string stealTag = !sel.Stolen && sel.StealItemId >= 0 ? (stealName.Length > 0 ? $" [STEAL:{stealName}]" : " [STEAL]") : "";
+                    if (aff.Length > 0 || stealTag.Length > 0) eLines.Add((aff + stealTag).Trim());
+                }
+            }
+        }
+        _enemyLabel.Text = string.Join("\n", eLines);
+
+        var pLines = new List<string>();
+        for (int i = 0; i < _content.World.Party.Count; i++)
+        {
+            Wild3PartyMember m = _content.World.Party[i];
+            string marker = i == _activeMember ? ">" : " ";
+            pLines.Add($"{marker}{m.Name,-8} HP {m.Hp,3}/{m.MaxHp,-3} FP {m.Fp,3}(L{m.ForceLevel}) ARM {m.Bullets}/{m.MaxBullets}{FormatStatusBadges(m)}{battle.FormatMemberBuffTags(i)}");
+        }
+        _partyLabel.Text = string.Join("\n", pLines);
+        if (_activeMember >= 0 && _activeMember < _content.World.Party.Count)
+        {
+            Wild3PartyMember active = _content.World.Party[_activeMember];
+            string med = _content.Catalog?.GuardianSummary(active.EquippedMediumId) ?? "-";
+            string med1 = active.MediumSlot1 >= 0 ? $" [{_content.Catalog?.GuardianSummary(active.MediumSlot1) ?? "-"}]" : "";
+            string med2 = active.MediumSlot2 >= 0 ? $" [{_content.Catalog?.GuardianSummary(active.MediumSlot2) ?? "-"}]" : "";
+            int loaded = Math.Clamp(active.Bullets, 0, Math.Max(0, active.MaxBullets));
+            int empty = Math.Max(0, active.MaxBullets - loaded);
+            string chambers = new string('*', loaded) + new string('-', empty);
+            string rowTag = (active.BackRow ? " [BACK]" : "") + battle.FormatMemberBuffTags(_activeMember);
+            _activeHeaderLabel.Text = $"{active.Name}{rowTag} - {active.ArmName} [{chambers}] [{med}]{med1}{med2}";
+            _hpBar.MaxValue = Math.Max(1, active.MaxHp);
+            _hpBar.Value = active.Hp;
+            float hpPct = (float)active.Hp / Math.Max(1, active.MaxHp);
+            Color hpCol = hpPct > 0.5f ? new Color(0.24f, 0.82f, 0.36f) : (hpPct > 0.25f ? new Color(0.95f, 0.82f, 0.20f) : new Color(0.92f, 0.24f, 0.22f));
+            _hpBar.AddThemeStyleboxOverride("fill", new StyleBoxFlat { BgColor = hpCol });
+            _fpBar.Value = active.Fp;
+            _fpBarTag.Text = $"FP L{active.Fp / 25}";
+            Color fpCol = active.Fp >= 100 ? new Color(1.0f, 0.55f, 0.15f) : (active.Fp >= 25 ? new Color(0.95f, 0.78f, 0.22f) : new Color(0.30f, 0.78f, 0.95f));
+            _fpBar.AddThemeStyleboxOverride("fill", new StyleBoxFlat { BgColor = fpCol });
+            if (_lastPortraitMember != _activeMember)
+            {
+                _lastPortraitMember = _activeMember;
+                Color[] accents = [new(0.95f, 0.42f, 0.52f), new(0.96f, 0.72f, 0.28f), new(0.45f, 0.72f, 0.96f), new(0.38f, 0.88f, 0.62f)];
+                if (_activePortraitFrame.GetThemeStylebox("panel") is StyleBoxFlat psb)
+                    psb.BorderColor = accents[_activeMember % accents.Length];
+                ImageTexture? sheet = _content.LoadSysUiSheet(7, 256, _activeMember % 4) ?? _content.LoadSysUiSheet(2, 512, 0);
+                if (sheet is not null)
+                {
+                    int cell = Math.Min(64, Math.Min(sheet.GetWidth() / 4, sheet.GetHeight() / 4));
+                    _activePortraitRect.Texture = new AtlasTexture { Atlas = sheet, Region = new Rect2((_activeMember % 4) * cell, 0, cell, cell) };
+                }
+            }
+        }
+        if (_selectedEnemy >= 0 && _selectedEnemy < battle.Enemies.Count)
+        {
+            Wild3Enemy sel = battle.Enemies[_selectedEnemy];
+            _enemyHpBar.MaxValue = Math.Max(1, sel.MaxHp);
+            _enemyHpBar.Value = Math.Max(0, sel.Hp);
+            float ePct = (float)sel.Hp / Math.Max(1, sel.MaxHp);
+            Color eCol = battle.IsBossBattle
+                ? new Color(0.86f, 0.22f, 0.58f)
+                : (ePct > 0.5f ? new Color(0.90f, 0.34f, 0.26f) : new Color(0.96f, 0.68f, 0.20f));
+            _enemyHpBar.AddThemeStyleboxOverride("fill", new StyleBoxFlat { BgColor = eCol });
+            _enemyHpBar.Visible = sel.Alive;
+        }
+        else
+        {
+            _enemyHpBar.Visible = false;
+        }
+        // Position 3D golden target reticle above the currently selected living enemy.
+        if (battle.Outcome == Wild3BattleOutcome.Ongoing && _selectedEnemy >= 0 && _selectedEnemy < _enemyMeshes3D.Count && _selectedEnemy < battle.Enemies.Count && battle.Enemies[_selectedEnemy].Alive)
+        {
+            Vector3 ep = _enemyMeshes3D[_selectedEnemy].Position;
+            _targetReticle3D.Position = new Vector3(ep.X, 12.8f, ep.Z);
+            _targetReticle3D.Visible = true;
+            _enemyTargetRing3D.Position = new Vector3(ep.X, 0.22f, ep.Z);
+            _enemyTargetRing3D.Visible = true;
+        }
+        else
+        {
+            _targetReticle3D.Visible = false;
+            _enemyTargetRing3D.Visible = false;
+        }
+        // Update 3D party drifter poses: KO'd drifters visibly lie down on the desert floor.
+        if (_activeMember >= 0 && _activeMember < _partyDrifters3D.Count && _activeMember < _content.World.Party.Count && _content.World.Party[_activeMember].Hp > 0 && battle.Outcome == Wild3BattleOutcome.Ongoing)
+        {
+            Vector3 dp = _partyDrifters3D[_activeMember].Position;
+            _activeDrifterRing3D.Position = new Vector3(dp.X, 0.22f, dp.Z);
+            _activeDrifterRing3D.Visible = true;
+            _activeDrifterChevron3D.Position = new Vector3(dp.X, 9.2f, dp.Z);
+            _activeDrifterChevron3D.Visible = true;
+        }
+        else
+        {
+            _activeDrifterRing3D.Visible = false;
+            _activeDrifterChevron3D.Visible = false;
+        }
+        for (int i = 0; i < _partyDrifters3D.Count && i < _content.World.Party.Count; i++)
+        {
+            Wild3PartyMember pm = _content.World.Party[i];
+            bool ko = pm.Hp <= 0;
+            Node3D d = _partyDrifters3D[i];
+            if (d.GetNodeOrNull<MeshInstance3D>("StatusHalo") is { } halo)
+            {
+                Wild3Status st = pm.Status & ~Wild3Status.Fallen;
+                halo.Visible = !ko && st != Wild3Status.None;
+                if (halo.Visible && halo.MaterialOverride is StandardMaterial3D hm)
+                {
+                    Color sc = st.HasFlag(Wild3Status.Poison) ? new Color(0.58f, 0.96f, 0.24f)
+                        : st.HasFlag(Wild3Status.Disease) ? new Color(0.96f, 0.56f, 0.16f)
+                        : st.HasFlag(Wild3Status.Glass) ? new Color(0.68f, 0.94f, 1.0f)
+                        : st.HasFlag(Wild3Status.Paralysis) ? new Color(1.0f, 0.92f, 0.24f)
+                        : st.HasFlag(Wild3Status.Sleep) ? new Color(0.48f, 0.66f, 1.0f)
+                        : st.HasFlag(Wild3Status.Confusion) ? new Color(0.96f, 0.34f, 0.88f)
+                        : new Color(0.82f, 0.62f, 1.0f);
+                    hm.AlbedoColor = sc;
+                    hm.Emission = sc;
+                }
+            }
+            float baseX = -12f + i * 8f;
+            d.Position = new Vector3(baseX, ko ? 1.1f : 0f, 13f);
+            d.RotationDegrees = ko ? new Vector3(0f, 0f, 88f) : Vector3.Zero;
+        }
+        if (_activeMember >= 0 && _activeMember < _partyDrifters3D.Count)
+        {
+            Vector3 dp = _partyDrifters3D[_activeMember].Position;
+            _activePartyRing3D.Position = new Vector3(dp.X, 0.25f, dp.Z);
+            _activePartyRing3D.Visible = true;
+        }
+        else
+        {
+            _activePartyRing3D.Visible = false;
+        }
+        if (_outcomeBanner is not null && _outcomeBannerLabel is not null)
+        {
+            void ApplyOutcomeAccent(Color accent)
+            {
+                if (_outcomeHeading is not null) _outcomeHeading.Modulate = accent;
+                if (_outcomeDivider is not null) _outcomeDivider.Color = new Color(accent.R, accent.G, accent.B, 0.85f);
+                if (_outcomeBanner.GetThemeStylebox("panel") is StyleBoxFlat existing)
+                {
+                    var styled = (StyleBoxFlat)existing.Duplicate();
+                    styled.BorderColor = accent;
+                    _outcomeBanner.AddThemeStyleboxOverride("panel", styled);
+                }
+            }
+            if (battle.Outcome == Wild3BattleOutcome.Victory)
+            {
+                _outcomeBanner.Visible = true;
+                ApplyOutcomeAccent(new Color(1.0f, 0.88f, 0.38f));
+                if (_outcomeHeading is not null) _outcomeHeading.Text = $"VICTORY!   [Grade {battle.BattleGrade}]";
+                _outcomeBannerLabel.Modulate = new Color(0.95f, 0.96f, 1.0f);
+                var vLines = new List<string>
+                {
+                    $"+{battle.LastGainedExp} EXP   +{battle.LastGainedGella} Gella   (Bonus x{battle.BonusMultiplier:0.0}  Total: {_content.World.Gella}G)",
+                    battle.FormatCombatSummary(),
+                };
+                if (battle.LeveledUpMembers.Count > 0)
+                    vLines.Add($"LEVEL UP: {string.Join(", ", battle.LeveledUpMembers)}!");
+                if (battle.BonusTags.Count > 0)
+                    vLines.Add($"Bonuses: {string.Join("  |  ", battle.BonusTags)}");
+                if (battle.LastVitRecoveredHp > 0)
+                    vLines.Add($"VIT Auto-Heal: +{battle.LastVitRecoveredHp} HP");
+                if (battle.NewBestiaryEntries.Count > 0)
+                    vLines.Add($"NEW BESTIARY: {string.Join(", ", battle.NewBestiaryEntries)} ({_content.World.DefeatedMonsterCount}/440)");
+                if (_content.World.ReadyGardenPlots > 0)
+                    vLines.Add($"Secret Garden: {_content.World.ReadyGardenPlots} plot(s) READY to harvest!");
+                if (battle.DroppedItems.Count > 0 && _content.Catalog is { } dropCat)
+                {
+                    var dropNames = new List<string>();
+                    foreach (int itemId in battle.DroppedItems)
+                        dropNames.Add(itemId >= 0 && itemId < dropCat.ItemNames.Count ? dropCat.ItemNames[itemId] : $"Item#{itemId}");
+                    vLines.Add($"Spoils: {string.Join(", ", dropNames)}");
+                }
+                var expParts = new List<string>();
+                foreach (Wild3PartyMember pm in _content.World.Party)
+                    expParts.Add($"{pm.Name} Lv{pm.Level} ({(pm.ExpToNextLevel > 0 ? $"Next:{pm.ExpToNextLevel}" : "MAX")})");
+                vLines.Add(string.Join("  ", expParts));
+                _outcomeBannerLabel.Text = string.Join("\n", vLines);
+                if (_outcomeFooterLabel is not null) _outcomeFooterLabel.Text = "[Circle] Continue";
+            }
+            else if (battle.Outcome == Wild3BattleOutcome.Escaped)
+            {
+                _outcomeBanner.Visible = true;
+                ApplyOutcomeAccent(new Color(0.45f, 0.88f, 1.0f));
+                if (_outcomeHeading is not null) _outcomeHeading.Text = "ESCAPED SAFELY!";
+                _outcomeBannerLabel.Modulate = new Color(0.92f, 0.96f, 1.0f);
+                _outcomeBannerLabel.Text = $"The party slipped away from battle.\n{battle.FormatCombatSummary()}";
+                if (_outcomeFooterLabel is not null) _outcomeFooterLabel.Text = "[Circle] Return to Field";
+            }
+            else if (battle.Outcome == Wild3BattleOutcome.Defeat)
+            {
+                int coins = _content.World.GetItemCount(Wild3ItemIds.GimelCoin);
+                _outcomeBanner.Visible = true;
+                ApplyOutcomeAccent(new Color(1.0f, 0.36f, 0.30f));
+                if (_outcomeHeading is not null) _outcomeHeading.Text = "PARTY FALLEN - DEFEAT!";
+                _outcomeBannerLabel.Modulate = new Color(1.0f, 0.84f, 0.80f);
+                _outcomeBannerLabel.Text = (coins > 0
+                    ? $"Gimel Coins Remaining: {coins}"
+                    : "No Gimel Coins remaining.") + $"\n{battle.FormatCombatSummary()}";
+                if (_outcomeFooterLabel is not null)
+                    _outcomeFooterLabel.Text = coins > 0
+                        ? "[Circle] Retry with Gimel Coin   [Cross] Return to Title"
+                        : "[Circle] Return to Title";
+                if (_arenaSkyMat is not null)
+                {
+                    _arenaSkyMat.SkyTopColor = new Color(0.12f, 0.03f, 0.05f);
+                    _arenaSkyMat.SkyHorizonColor = new Color(0.48f, 0.12f, 0.14f);
+                }
+                if (_arenaFloorMat is not null)
+                    _arenaFloorMat.AlbedoColor = new Color(0.45f, 0.28f, 0.24f);
+            }
+            else
+            {
+                _outcomeBanner.Visible = false;
+            }
+        }
+        Color cmdTint = battle.Outcome == Wild3BattleOutcome.Ongoing ? Colors.White : new Color(1f, 1f, 1f, 0.42f);
+        if (_crossWheelPanel is not null) _crossWheelPanel.Modulate = cmdTint;
+        if (_cmdPanel is not null) _cmdPanel.Modulate = cmdTint;
+        HighlightCommands();
+    }
+
+    private void SyncHorsebackBattleMounts(bool horseback)
+    {
+        // Distinct Filgaia steeds per drifter: Virginia (chestnut), Jet (palomino), Clive (black), Gallows (dappled white).
+        Color[] steedCoats = [new(0.60f, 0.34f, 0.18f), new(0.82f, 0.64f, 0.32f), new(0.22f, 0.20f, 0.24f), new(0.84f, 0.84f, 0.86f)];
+        Color[] maneCoats = [new(0.22f, 0.12f, 0.08f), new(0.95f, 0.88f, 0.68f), new(0.10f, 0.10f, 0.12f), new(0.58f, 0.58f, 0.62f)];
+        var saddleMat = CreateCelMaterial(new Color(0.42f, 0.22f, 0.12f), 0.14f);
+        for (int i = 0; i < _partyDrifters3D.Count; i++)
+        {
+            Node3D d = _partyDrifters3D[i];
+            if (d.GetNodeOrNull<Node3D>("BattleHorse3D") is { } oldHorse) oldHorse.QueueFree();
+            if (!horseback) continue;
+            var horse = new Node3D { Name = "BattleHorse3D" };
+            var mat = CreateCelMaterial(steedCoats[i % steedCoats.Length], 0.22f);
+            var maneMat = CreateCelMaterial(maneCoats[i % maneCoats.Length], 0.18f);
+            horse.AddChild(new MeshInstance3D { Mesh = new BoxMesh { Size = new Vector3(2.8f, 2.2f, 5.6f) }, Position = new Vector3(0f, 2.2f, 0f), MaterialOverride = mat });
+            horse.AddChild(new MeshInstance3D { Mesh = new BoxMesh { Size = new Vector3(2.9f, 0.6f, 2.2f) }, Position = new Vector3(0f, 3.2f, 0.1f), MaterialOverride = saddleMat });
+            horse.AddChild(new MeshInstance3D { Mesh = new BoxMesh { Size = new Vector3(1.5f, 2.4f, 1.8f) }, Position = new Vector3(0f, 3.8f, -2.6f), MaterialOverride = mat });
+            horse.AddChild(new MeshInstance3D { Mesh = new BoxMesh { Size = new Vector3(0.7f, 2.0f, 1.0f) }, Position = new Vector3(0f, 3.9f, -1.5f), MaterialOverride = maneMat });
+            horse.AddChild(new MeshInstance3D { Mesh = new BoxMesh { Size = new Vector3(0.65f, 1.8f, 0.7f) }, Position = new Vector3(0f, 2.0f, 3.1f), RotationDegrees = new Vector3(24f, 0f, 0f), MaterialOverride = maneMat });
+            foreach (float lx in new[] { -1.0f, 1.0f })
+                foreach (float lz in new[] { -2.0f, 2.0f })
+                    horse.AddChild(new MeshInstance3D { Mesh = new BoxMesh { Size = new Vector3(0.65f, 1.6f, 0.65f) }, Position = new Vector3(lx, 0.8f, lz), MaterialOverride = mat });
+            d.AddChild(horse);
+        }
+    }
+
+    public void ShowDamagePopup(string text, Color color)
+    {
+        if (_damagePopupLabel is null) return;
+        _damagePopupLabel.Text = text;
+        _damagePopupLabel.Modulate = color;
+        _damagePopupLabel.Visible = true;
+        _damagePopupTimer = 1.25f;
+        if (_skillBannerPanel is not null && _skillBannerLabel is not null)
+        {
+            string actor = _content is not null && _activeMember >= 0 && _activeMember < _content.World.Party.Count
+                ? $"{_content.World.Party[_activeMember].Name} - {_content.World.Party[_activeMember].ArmName}"
+                : "Battle Action";
+            _skillBannerLabel.Text = $"« {actor}: {text} »";
+            _skillBannerLabel.Modulate = color;
+            _skillBannerPanel.Visible = true;
+        }
+        if (_muzzleFlash3D is not null && text.StartsWith("-", StringComparison.Ordinal)
+            && _activeMember >= 0 && _activeMember < _partyDrifters3D.Count)
+        {
+            Vector3 pp = _partyDrifters3D[_activeMember].Position;
+            _muzzleFlash3D.Position = new Vector3(pp.X + 1.4f, pp.Y + 3.2f, pp.Z - 2.6f);
+            _muzzleFlash3D.Scale = new Vector3(1.1f, 1.1f, 1.6f);
+            _muzzleFlash3D.Visible = true;
+            _muzzleFlashTimer = 0.28f;
+        }
+        if (_partySpellAura3D is not null && !text.StartsWith("-", StringComparison.Ordinal))
+        {
+            if (_partySpellAura3D.MaterialOverride is StandardMaterial3D am)
+            {
+                am.AlbedoColor = new Color(color.R, color.G, color.B, 0.30f);
+                am.Emission = color;
+            }
+            _partySpellAura3D.Scale = new Vector3(0.85f, 0.6f, 0.85f);
+            _partySpellAura3D.Visible = true;
+            _partyAuraTimer = 0.65f;
+        }
+        if (_impactBurst3D is not null && text.StartsWith("-", StringComparison.Ordinal)
+            && _selectedEnemy >= 0 && _selectedEnemy < _enemyMeshes3D.Count)
+        {
+            Vector3 ep = _enemyMeshes3D[_selectedEnemy].Position;
+            _impactBurst3D.Position = new Vector3(ep.X, 6.5f, -9f);
+            _impactBurst3D.Scale = new Vector3(1f, 1f, 1f);
+            if (_impactBurst3D.MaterialOverride is StandardMaterial3D bm)
+            {
+                bm.AlbedoColor = new Color(color.R, color.G, color.B, 0.85f);
+                bm.Emission = color;
+            }
+            _impactBurst3D.Visible = true;
+            _impactBurstTimer = 0.45f;
+            if (text.StartsWith("-", StringComparison.Ordinal))
+            {
+                float side = (_activeMember % 2 == 0) ? -9f : 9f;
+                _actionCamEye = new Vector3(ep.X + side, 13.5f, 34f);
+                _actionCamLook = new Vector3(ep.X, 4.5f, ep.Z);
+                _actionCamTimer = 0.85f;
+            }
+        }
+    }
+
+    private static string FormatStatusBadges(Wild3PartyMember m)
+    {
+        if (m.Hp <= 0) return " [KO]";
+        if (m.Status == Wild3Status.None) return "";
+        string b = "";
+        if (m.Status.HasFlag(Wild3Status.Poison)) b += " [PSN]";
+        if (m.Status.HasFlag(Wild3Status.Paralysis)) b += " [PAR]";
+        if (m.Status.HasFlag(Wild3Status.Sleep)) b += " [SLP]";
+        if (m.Status.HasFlag(Wild3Status.Confusion)) b += " [CNF]";
+        if (m.Status.HasFlag(Wild3Status.Disease)) b += " [DIS]";
+        if (m.Status.HasFlag(Wild3Status.Amnesia)) b += " [AMN]";
+        if (m.Status.HasFlag(Wild3Status.Misery)) b += " [MIS]";
+        if (m.Status.HasFlag(Wild3Status.Glass)) b += " [GLS]";
+        if (m.BackRow) b += " [BACK]";
+        return b;
+    }
+
+    private void HighlightCommands()
+    {
+        var gold = new Color(1f, 0.92f, 0.45f);
+        var dim = new Color(0.80f, 0.85f, 0.95f);
+        var unavail = new Color(0.48f, 0.52f, 0.60f);
+        var unavailSel = new Color(0.92f, 0.68f, 0.40f);
+        Wild3PartyMember? active = (_content is not null && _activeMember >= 0 && _activeMember < _content.World.Party.Count)
+            ? _content.World.Party[_activeMember]
+            : null;
+        int bestMysticItem = Battle?.SelectBestMysticItem() ?? -1;
+        bool mysticReviveReady = bestMysticItem == Wild3ItemIds.ReviveFruit;
+        bool hasMysticRemedy = bestMysticItem >= 0 && Wild3World.ResolveStatusCureMask(bestMysticItem) != Wild3Status.None;
+        bool hasMysticItem = Battle is null || bestMysticItem >= 0;
+        Wild3Enemy? selEnemy = Battle is not null && _selectedEnemy >= 0 && _selectedEnemy < Battle.Enemies.Count ? Battle.Enemies[_selectedEnemy] : null;
+        bool stealEmptyKnown = selEnemy is { Analyzed: true } && (selEnemy.Stolen || selEnemy.StealItemId < 0);
+        bool canEscape = Battle?.CanEscape ?? true;
+        for (int i = 0; i < _commandLabels.Length; i++)
+        {
+            bool canUse = active is null || i switch
+            {
+                0 => active.Bullets > 0 || active.Fp >= 100 || (_content?.World.AutoReload ?? false),
+                1 => active.Bullets > 0 && active.Fp >= 25,
+                2 => active.Fp >= 25,
+                3 => active.Fp >= 100 && (active.EquippedMediumId >= 0 || active.MediumSlot1 >= 0 || active.MediumSlot2 >= 0),
+                4 => active.Fp >= 25 && hasMysticItem,
+                5 => !stealEmptyKnown,
+                8 => canEscape,
+                _ => true,
+            };
+            _commandLabels[i].Text = (i == _selectedCommand ? ">" : " ") + CommandNames[i];
+            _commandLabels[i].Modulate = i == _selectedCommand
+                ? (canUse ? gold : unavailSel)
+                : (canUse ? Colors.White : unavail);
+        }
+        if (_commandHintLabel is not null && _selectedCommand >= 0 && _selectedCommand < CommandHints.Length)
+        {
+            if (_selectedCommand == 8 && !canEscape) _commandHintLabel.Text = "Escape blocked in Boss Battle!";
+            else if (_selectedCommand == 0 && active is { Bullets: 0, Fp: >= 100 }) _commandHintLabel.Text = "0 Bullets + 100 FP - FINEST ARTS (5-Hit Ultimate)!";
+            else if (_selectedCommand == 0 && active is { Bullets: 0 } && (_content?.World.AutoReload ?? false)) _commandHintLabel.Text = "0 Bullets - Auto-Reload ARM";
+            else if (_selectedCommand == 2 && active is { Fp: >= 50 } && (Battle?.LivingEnemyCount ?? 0) >= 2) _commandHintLabel.Text = "50 FP - EXTENSION Arcana (All Foes)!";
+            else if (_selectedCommand == 3 && active is { Fp: >= 100 } && Battle is not null && Battle.SelectBestMediumSlot(_activeMember, _selectedEnemy) is >= 0 and var bestSlot)
+            {
+                int medId = active.GetMediumSlot(bestSlot);
+                string gName = _content?.Catalog is { } gCat && medId >= 0 && medId < gCat.GuardianNames.Count ? gCat.GuardianNames[medId] : "Guardian";
+                _commandHintLabel.Text = $"100 FP - Summon {gName} ({Wild3Catalog.GuardianElement(medId)})!";
+            }
+            else if (_selectedCommand == 4 && mysticReviveReady && active is { Fp: >= 25 }) _commandHintLabel.Text = "25 FP - MYSTIC Revive Fruit (Revive All Fallen)!";
+            else if (_selectedCommand == 4 && hasMysticRemedy && active is { Fp: >= 25 }) _commandHintLabel.Text = "25 FP - MYSTIC Remedy (Cure Party Status)!";
+            else if (_selectedCommand == 4 && !hasMysticItem) _commandHintLabel.Text = "Need Healing Berry, Revive Fruit, Remedy, or Nectar for Mystic!";
+            else if (_selectedCommand == 5 && stealEmptyKnown) _commandHintLabel.Text = "Nothing left to steal from this foe.";
+            else if (_selectedCommand == 5 && selEnemy is { Analyzed: true, Stolen: false, StealItemId: >= 0 } && _content?.Catalog is { } sCat && selEnemy.StealItemId < sCat.ItemNames.Count && sCat.ItemNames[selEnemy.StealItemId].Length > 0)
+                _commandHintLabel.Text = $"Pickpocket: {sCat.ItemNames[selEnemy.StealItemId]} (+10 FP)";
+            else if (_selectedCommand == 6 && active is not null)
+                _commandHintLabel.Text = active.Bullets >= active.MaxBullets
+                    ? $"ARM full ({active.Bullets}/{active.MaxBullets}) - Reload for +{5 + active.WeightLevel * 5} FP"
+                    : $"Reload ARM to {active.MaxBullets} rounds (+{5 + active.WeightLevel * 5} FP)";
+            else if (_selectedCommand == 7 && ((Battle?.HasChargedEnemy ?? false) || (active is not null && active.Hp * 10 <= active.MaxHp * 4 && active.Fp >= 25))) _commandHintLabel.Text = "0 FP - FULL GUARD (-75% dmg, +25 FP)!";
+            else if (_selectedCommand == 9 && mysticReviveReady) _commandHintLabel.Text = "Use Revive Fruit on fallen ally!";
+            else _commandHintLabel.Text = CommandHints[_selectedCommand];
+        }
+        if (_crossUp is not null)
+        {
+            _crossUp.Text = _selectedCommand == 1 ? "▲Gatling" : "▲Shoot";
+            _crossUp.Modulate = _selectedCommand is 0 or 1 ? gold : dim;
+        }
+        if (_crossRight is not null)
+        {
+            _crossRight.Text = _selectedCommand == 3 ? "▶Summon" : _selectedCommand == 4 ? "▶Mystic" : "▶Arcana";
+            _crossRight.Modulate = _selectedCommand is 2 or 3 or 4 ? gold : dim;
+        }
+        if (_crossDown is not null)
+        {
+            _crossDown.Text = _selectedCommand == 8 ? "▼Escape" : "▼Guard";
+            _crossDown.Modulate = _selectedCommand is 7 or 8 ? gold : dim;
+        }
+        if (_crossLeft is not null)
+        {
+            _crossLeft.Text = _selectedCommand == 6 ? "◀Reload" : _selectedCommand == 5 ? "◀Steal" : "◀Item";
+            _crossLeft.Modulate = _selectedCommand is 5 or 6 or 9 ? gold : dim;
+        }
+    }
+
+    private static PanelContainer CreateAnchoredPanel(float left, float top, float right, float bottom)
+    {
+        var panel = new PanelContainer
+        {
+            AnchorLeft = left,
+            AnchorTop = top,
+            AnchorRight = right,
+            AnchorBottom = bottom,
+            MouseFilter = MouseFilterEnum.Ignore,
+        };
+        panel.AddThemeStyleboxOverride("panel", new StyleBoxFlat
+        {
+            BgColor = new Color(0.05f, 0.10f, 0.22f, 0.84f),
+            BorderColor = new Color(0.90f, 0.76f, 0.38f, 0.95f),
+            BorderWidthLeft = 2,
+            BorderWidthTop = 2,
+            BorderWidthRight = 2,
+            BorderWidthBottom = 2,
+            CornerRadiusTopLeft = 4,
+            CornerRadiusTopRight = 4,
+            CornerRadiusBottomLeft = 4,
+            CornerRadiusBottomRight = 4,
+            ContentMarginLeft = 10,
+            ContentMarginTop = 6,
+            ContentMarginRight = 10,
+            ContentMarginBottom = 6,
+        });
+        return panel;
+    }
+
+    private static Label MakeLabel(FontFile? font, int fontSize)
+    {
+        var label = new Label
+        {
+            AutowrapMode = TextServer.AutowrapMode.WordSmart,
+            MouseFilter = MouseFilterEnum.Ignore,
+        };
+        if (font is not null) label.AddThemeFontOverride("font", font);
+        label.AddThemeFontSizeOverride("font_size", fontSize);
+        return label;
+    }
+
+    private void PlayBattleSfx(int clipIndex)
+    {
+        if (_content.LoadBattleSfxClip(clipIndex) is not { } clip) return;
+        _sfxPlayer ??= new AudioStreamPlayer { VolumeDb = _content.EffectiveSfxVolumeDb };
+        if (_sfxPlayer.GetParent() is null) AddChild(_sfxPlayer);
+        _sfxPlayer.Stream = clip;
+        _sfxPlayer.VolumeDb = _content.EffectiveSfxVolumeDb;
+        _sfxPlayer.Play();
+    }
+
+    public override void _Process(double delta)
+    {
+        float dt = (float)delta * (_content.World.BattleSpeed switch { 1 => 0.75f, 3 => 1.45f, _ => 1.0f });
+        _reticleBobTime += dt;
+        if (_targetReticle3D is { Visible: true })
+        {
+            _targetReticle3D.RotateY(dt * 2.4f);
+            Vector3 rp = _targetReticle3D.Position;
+            _targetReticle3D.Position = new Vector3(rp.X, 12.8f + MathF.Sin(_reticleBobTime * 5.0f) * 0.7f, rp.Z);
+        }
+        if (_activeDrifterRing3D is { Visible: true })
+        {
+            float pulse = 1.0f + MathF.Sin(_reticleBobTime * 4.5f) * 0.08f;
+            _activeDrifterRing3D.Scale = new Vector3(pulse, 1f, pulse);
+        }
+        if (_activeDrifterChevron3D is { Visible: true } && _activeMember >= 0 && _activeMember < _partyDrifters3D.Count)
+        {
+            Vector3 dp = _partyDrifters3D[_activeMember].Position;
+            _activeDrifterChevron3D.Position = new Vector3(dp.X, 9.4f + MathF.Sin(_reticleBobTime * 5.2f) * 0.45f, dp.Z);
+            _activeDrifterChevron3D.RotateY(dt * 3.0f);
+        }
+        for (int i = 0; i < _partyDrifters3D.Count && i < _content.World.Party.Count; i++)
+        {
+            float baseX = -12f + i * 8f;
+            if (_content.World.Party[i].Hp <= 0)
+            {
+                _partyDrifters3D[i].Position = new Vector3(baseX, 1.0f, 14.0f);
+                _partyDrifters3D[i].RotationDegrees = new Vector3(84f, 0f, 0f);
+                continue;
+            }
+            if (Battle?.Outcome == Wild3BattleOutcome.Victory)
+            {
+                float hop = MathF.Abs(MathF.Sin(_reticleBobTime * 4.8f + i * 0.7f)) * 2.2f;
+                _partyDrifters3D[i].Position = new Vector3(baseX, hop, 11.5f);
+                _partyDrifters3D[i].RotationDegrees = new Vector3(0f, 180f, 0f);
+                continue;
+            }
+            float swayX = MathF.Sin(_reticleBobTime * 1.6f + i * 1.3f) * 0.95f;
+            float swayZ = MathF.Cos(_reticleBobTime * 1.2f + i * 0.9f) * 0.65f;
+            float stepForward = i == _activeMember ? -2.8f : 0f;
+            _partyDrifters3D[i].RotationDegrees = Vector3.Zero;
+            _partyDrifters3D[i].Position = new Vector3(baseX + swayX, 0f, 13f + swayZ + stepForward);
+            if (i == _activeMember && _activePartyRing3D is { Visible: true })
+                _activePartyRing3D.Position = new Vector3(baseX + swayX, 0.25f, 13f + swayZ + stepForward);
+        }
+        for (int ei = 0; ei < _enemyMeshes3D.Count; ei++)
+        {
+            if (!_enemyMeshes3D[ei].Visible) continue;
+            float yaw = MathF.Sin(_reticleBobTime * 1.4f + ei * 1.1f) * 8f;
+            if (_impactBurstTimer > 0f && ei == _selectedEnemy)
+            {
+                float recoil = Math.Clamp(_impactBurstTimer / 0.45f, 0f, 1f);
+                _enemyMeshes3D[ei].RotationDegrees = new Vector3(-14f * recoil, yaw, MathF.Sin(_reticleBobTime * 55f) * 9f * recoil);
+            }
+            else
+            {
+                _enemyMeshes3D[ei].RotationDegrees = new Vector3(0f, yaw, 0f);
+            }
+        }
+        if (_damagePopupTimer > 0f)
+        {
+            _damagePopupTimer -= dt;
+            if (_damagePopupTimer <= 0f)
+            {
+                if (_damagePopupLabel is not null) _damagePopupLabel.Visible = false;
+                if (_skillBannerPanel is not null) _skillBannerPanel.Visible = false;
+            }
+        }
+        if (_summonTimer > 0f && _summonPillar3D is not null)
+        {
+            _summonTimer -= dt;
+            _summonPillar3D.RotationDegrees = new Vector3(0f, _summonTimer * 180f, 0f);
+            float pulse = 0.85f + 0.35f * MathF.Sin(_summonTimer * 10f);
+            _summonPillar3D.Scale = new Vector3(pulse, 1f, pulse);
+            if (_summonTimer <= 0f)
+            {
+                _summonPillar3D.Visible = false;
+                if (Battle is { } b)
+                    for (int li = 0; li < _enemyLabels3D.Count && li < b.Enemies.Count; li++)
+                        _enemyLabels3D[li].Visible = b.Enemies[li].Alive;
+            }
+        }
+        if (_muzzleFlashTimer > 0f && _muzzleFlash3D is not null)
+        {
+            _muzzleFlashTimer -= dt;
+            float ms = Math.Max(0.2f, _muzzleFlashTimer / 0.28f);
+            _muzzleFlash3D.Scale = new Vector3(1.2f * ms, 1.2f * ms, 1.8f * ms);
+            if (_muzzleFlashTimer <= 0f) _muzzleFlash3D.Visible = false;
+        }
+        if (_impactBurstTimer > 0f)
+        {
+            _impactBurstTimer -= dt;
+            float s = 1.0f + (0.45f - Math.Max(0f, _impactBurstTimer)) * 3.0f;
+            if (_impactBurst3D is not null) _impactBurst3D.Scale = new Vector3(s, s, s);
+            if (_impactBurstTimer <= 0f && _impactBurst3D is not null) _impactBurst3D.Visible = false;
+        }
+        if (_partyAuraTimer > 0f && _partySpellAura3D is not null)
+        {
+            _partyAuraTimer -= dt;
+            float prog = 1.0f - Math.Clamp(_partyAuraTimer / 0.65f, 0f, 1f);
+            _partySpellAura3D.Scale = new Vector3(0.85f + prog * 0.30f, 0.6f + prog * 0.7f, 0.85f + prog * 0.30f);
+            _partySpellAura3D.RotateY(dt * 1.8f);
+            if (_partyAuraTimer <= 0f) _partySpellAura3D.Visible = false;
+        }
+        for (int i = 0; i < _enemyMeshes3D.Count; i++)
+            if (_enemyMeshes3D[i].Visible)
+                _enemyMeshes3D[i].RotateY(dt * (i == _selectedEnemy ? 0.55f : 0.25f));
+        if (_arenaCamera3D is not null)
+        {
+            Vector3 defaultEye = new(0f, 18f, 44f);
+            Vector3 defaultLook = new(0f, 3.5f, -4f);
+            if (_actionCamTimer > 0f)
+            {
+                _actionCamTimer = Math.Max(0f, _actionCamTimer - dt);
+                float blend = Math.Clamp(_actionCamTimer / 0.85f, 0f, 1f);
+                Vector3 eye = defaultEye.Lerp(_actionCamEye, blend);
+                Vector3 look = defaultLook.Lerp(_actionCamLook, blend);
+                _arenaCamera3D.LookAtFromPosition(eye, look, Vector3.Up);
+            }
+            else
+            {
+                _arenaCamera3D.LookAtFromPosition(defaultEye, defaultLook, Vector3.Up);
+            }
+        }
+    }
+
+    private static StandardMaterial3D CreateCelMaterial(Color albedo, float outlineThickness = 0.16f)
+    {
+        var outline = new StandardMaterial3D
+        {
+            ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded,
+            AlbedoColor = new Color(0.06f, 0.04f, 0.05f),
+            CullMode = BaseMaterial3D.CullModeEnum.Front,
+            Grow = true,
+            GrowAmount = outlineThickness,
+        };
+        return new StandardMaterial3D
+        {
+            AlbedoColor = albedo,
+            DiffuseMode = BaseMaterial3D.DiffuseModeEnum.Toon,
+            SpecularMode = BaseMaterial3D.SpecularModeEnum.Toon,
+            Roughness = 0.85f,
+            NextPass = outline,
+        };
+    }
+
+    public override void _ExitTree()
+    {
+        if (_bgmPlayer is not null) { _bgmPlayer.Stop(); _bgmPlayer.Stream = null; }
+        if (_sfxPlayer is not null) { _sfxPlayer.Stop(); _sfxPlayer.Stream = null; }
+    }
+
+    private void TriggerGuardianSummonFx(string guardianName, int mediumId, int dmg)
+    {
+        Color col = (Math.Abs(mediumId) % 6) switch
+        {
+            0 => new Color(0.28f, 0.78f, 1.0f),
+            1 => new Color(1.0f, 0.42f, 0.24f),
+            2 => new Color(0.36f, 0.94f, 0.56f),
+            3 => new Color(0.95f, 0.72f, 0.28f),
+            4 => new Color(1.0f, 0.95f, 0.58f),
+            _ => new Color(0.76f, 0.46f, 1.0f),
+        };
+        if (_summonPillar3D is not null)
+        {
+            Vector3 ep = _selectedEnemy >= 0 && _selectedEnemy < _enemyMeshes3D.Count
+                ? _enemyMeshes3D[_selectedEnemy].Position
+                : new Vector3(0f, 0f, -10f);
+            _summonPillar3D.Position = new Vector3(ep.X, 0f, ep.Z);
+            if (_summonPillar3D.GetNodeOrNull<MeshInstance3D>("Beam")?.MaterialOverride is StandardMaterial3D bm)
+            {
+                bm.AlbedoColor = new Color(col.R, col.G, col.B, 0.72f);
+                bm.Emission = col;
+            }
+            _summonPillar3D.Visible = true;
+            _summonTimer = 1.25f;
+            foreach (Label3D el in _enemyLabels3D) el.Visible = false;
+        }
+        if (_skillBannerPanel is not null && _skillBannerLabel is not null)
+        {
+            _skillBannerLabel.Text = $"* GUARDIAN SUMMON: {guardianName.ToUpperInvariant()} (-{dmg}) *";
+            _skillBannerLabel.Modulate = col;
+            _skillBannerPanel.Visible = true;
+        }
+        _actionCamEye = new Vector3(16f, 11f, 28f);
+        _actionCamLook = new Vector3(0f, 9f, -10f);
+        _actionCamTimer = 1.15f;
+    }
+}

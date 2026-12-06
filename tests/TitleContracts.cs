@@ -1,0 +1,283 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+using System;
+using System.Collections.Generic;
+using System.IO;
+using Godot;
+using Wol.Games.Wild3;
+using Wol.Games.Wild3.Scenes.Title;
+
+namespace Wol.Games.Wild3.Tests;
+
+/// <summary>
+/// Checks the title screen of the installed disc: the startup logo the executable defines, the wording of the menu,
+/// and that the screen moves its selection and opens the settings window. Arguments: <c>--install-root=DIR</c> and
+/// optionally <c>--capture=DIR</c> (on a display) to save a picture of the screen.
+/// </summary>
+public partial class TitleContracts : Node
+{
+    private string _capture = "";
+
+    /// <summary>Waits for the given number of frames.</summary>
+    private async System.Threading.Tasks.Task Frames(int count)
+    {
+        for (int frame = 0; frame < count; frame++) await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+    }
+
+    public override async void _Ready()
+    {
+        try
+        {
+            string root = "";
+            foreach (string argument in OS.GetCmdlineUserArgs())
+            {
+                if (argument.StartsWith("--install-root=", StringComparison.Ordinal)) root = argument["--install-root=".Length..];
+                if (argument.StartsWith("--capture=", StringComparison.Ordinal)) _capture = argument["--capture=".Length..];
+            }
+            if (root.Length == 0) throw new InvalidOperationException("pass --install-root=");
+
+            byte[] bytes = File.ReadAllBytes(Path.Combine(root, "disc", Wild3Executable.File));
+            var executable = new Wild3Executable(bytes);
+
+            // The startup logo's definition, read from the installed executable.
+            var logo = executable.BootLogo;
+            if (logo.Lines.Count != 2) throw new InvalidOperationException("The startup logo does not hold two lines of title.");
+            if (logo.Lines[0] != "WILDARMS") throw new InvalidOperationException($"The first line of the title is {logo.Lines[0]}.");
+            if (logo.Lines[1] != "Advanced3rd") throw new InvalidOperationException($"The second line of the title is {logo.Lines[1]}.");
+            if (logo.BackgroundAlpha != 64) throw new InvalidOperationException($"The background's alpha is {logo.BackgroundAlpha}, not 64.");
+            if (logo.BackgroundColours.Count != BootLogo.BackgroundCount) throw new InvalidOperationException("The startup logo does not hold four background colours.");
+            if (logo.BackgroundColours[0] != new TitleColour(128, 13, 0)) throw new InvalidOperationException("The first background colour is not the disc's.");
+            if (logo.BackgroundColours[3] != new TitleColour(128, 87, 15)) throw new InvalidOperationException("The last background colour is not the disc's.");
+            if (logo.LightDirections.Count != BootLogo.LightCount) throw new InvalidOperationException("The startup logo does not hold three lights.");
+            if (logo.LightColours.Count != BootLogo.LightCount) throw new InvalidOperationException("The startup logo does not hold three light colours.");
+            if (logo.Ambient != new TitleColour(31, 31, 31)) throw new InvalidOperationException("The ambient light is not the disc's.");
+
+            // The table of the game's own words, and the menu taken from it.
+            if (executable.Words.Count != Wild3Executable.WordCount) throw new InvalidOperationException("The table of words is not the size the retail disc has.");
+            foreach (string word in new[] { "New Game", "Save Data Management", "Opening movie", "Setting" })
+                if (executable.Words.IndexOf(word) < 0) throw new InvalidOperationException($"The executable does not hold the wording \"{word}\".");
+            var title = Wild3Title.Read(executable);
+            if (title.Items.Count != 4) throw new InvalidOperationException($"The title menu holds {title.Items.Count} items, not 4.");
+            if (title.Items[0].Label != "New Game") throw new InvalidOperationException("The title menu does not begin with New Game.");
+
+            // The screen itself: the menu shows the disc's words, the selection moves, and Setting opens the window.
+            var screen = GD.Load<PackedScene>("res://scenes/title/title.tscn").Instantiate<TitleSequence>();
+            AddChild(screen);
+            await Frames(2);
+            var labels = new List<string>(screen.Labels);
+            if (labels.Count != 4) throw new InvalidOperationException($"The screen shows {labels.Count} items, not 4.");
+            if (labels[0] != "New Game" || labels[3] != "Setting") throw new InvalidOperationException("The screen does not show the disc's wording.");
+            if (screen.Selected != 0) throw new InvalidOperationException("The selection does not begin on the first item.");
+            if (_capture.Length != 0)
+            {
+                await ToSignal(RenderingServer.Singleton, RenderingServer.SignalName.FramePostDraw);
+                Directory.CreateDirectory(_capture);
+                GetViewport().GetTexture().GetImage().SavePng(Path.Combine(_capture, "title.png"));
+                screen.OpenSaveManager();
+                await Frames(2);
+                if (!screen.SaveManagerOpen) throw new InvalidOperationException("TitleSequence.OpenSaveManager did not open Save Data Management overlay.");
+                GetViewport().GetTexture().GetImage().SavePng(Path.Combine(_capture, "save_manager.png"));
+                screen.CloseSaveManager();
+                await Frames(2);
+                screen._UnhandledInput(new InputEventAction { Action = "ps_select", Pressed = true });
+                await Frames(2);
+                if (!screen.SoundTestOpen) throw new InvalidOperationException("ps_select did not open EX File Sound Test.");
+                screen._UnhandledInput(new InputEventAction { Action = "ps_right", Pressed = true });
+                screen._UnhandledInput(new InputEventAction { Action = "ps_circle", Pressed = true });
+                await Frames(2);
+                GetViewport().GetTexture().GetImage().SavePng(Path.Combine(_capture, "sound_test.png"));
+                screen._UnhandledInput(new InputEventAction { Action = "ps_cross", Pressed = true });
+                await Frames(2);
+                if (screen.SoundTestOpen) throw new InvalidOperationException("ps_cross did not close EX File Sound Test.");
+            }
+            screen._UnhandledInput(new InputEventAction { Action = "ps_down", Pressed = true });
+            await Frames(2);
+            if (screen.Selected != 1) throw new InvalidOperationException("Down does not move the selection.");
+            screen._UnhandledInput(new InputEventAction { Action = "ps_circle", Pressed = true });
+            await Frames(2);
+            if (!screen.SaveManagerOpen) throw new InvalidOperationException("Confirming Save Data Management did not open SaveManager.");
+            screen._UnhandledInput(new InputEventAction { Action = "ps_down", Pressed = true });
+            await Frames(1);
+            if (screen.SelectedSaveSlot != 1) throw new InvalidOperationException("Down inside SaveManager did not advance SelectedSaveSlot to 1.");
+            screen._UnhandledInput(new InputEventAction { Action = "ps_cross", Pressed = true });
+            await Frames(1);
+            if (screen.SaveManagerOpen) throw new InvalidOperationException("Cross did not close SaveManager.");
+            screen.CycleSaveSlot(-1);
+            screen._UnhandledInput(new InputEventAction { Action = "ps_up", Pressed = true });
+            await Frames(2);
+            if (screen.Selected != 0) throw new InvalidOperationException("Up does not move the selection back.");
+            for (int move = 0; move < 3; move++)
+            {
+                screen._UnhandledInput(new InputEventAction { Action = "ps_down", Pressed = true });
+                await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+            }
+            if (screen.Selected != 3) throw new InvalidOperationException("The selection does not reach the Settings item.");
+            screen._UnhandledInput(new InputEventAction { Action = "ps_start", Pressed = true });
+            await Frames(2);
+            if (!screen.Settings.Visible) throw new InvalidOperationException("The Settings item does not open the settings window.");
+
+            if (_capture.Length != 0)
+            {
+                await ToSignal(RenderingServer.Singleton, RenderingServer.SignalName.FramePostDraw);
+                GetViewport().GetTexture().GetImage().SavePng(Path.Combine(_capture, "settings.png"));
+            }
+            foreach (string arg in OS.GetCmdlineUserArgs())
+            {
+                if (arg.StartsWith("--capture-settings-audio=", StringComparison.Ordinal))
+                {
+                    string saPath = arg["--capture-settings-audio=".Length..];
+                    screen.Settings.SelectTab(2);
+                    await Frames(2);
+                    Directory.CreateDirectory(Path.GetDirectoryName(saPath) ?? ".");
+                    GetViewport().GetTexture().GetImage().SavePng(saPath);
+                    screen.Settings.SelectTab(0);
+                }
+            }
+
+            // Retail font (24x24 & 16x16 glyphs + proportional kerning metrics) and BGM archive (126 tracks).
+            var content = GetNode<Runtime.RetailContent>("/root/RetailContent");
+            var retailFont = content.RetailFont ?? throw new InvalidOperationException("RetailFont did not load from SCUS_972.03.");
+            int slotA = retailFont.SlotOf('A');
+            int slotI = retailFont.SlotOf('I');
+            int slotW = retailFont.SlotOf('W');
+            if (slotA != 118 || slotI != 126 || slotW != 140)
+                throw new InvalidOperationException($"Unexpected retail font slots: A={slotA}, I={slotI}, W={slotW}.");
+            if (retailFont.MetricsOf(slotA).Advance != 18 || retailFont.MetricsOf(slotI).Advance != 6 || retailFont.MetricsOf(slotW).Advance != 20)
+                throw new InvalidOperationException("Retail font kerning metrics do not match SCUS_972.03.");
+            byte[] glyphA = retailFont.DecodeGlyphRgba(Wild3FontFace.Main24, slotA);
+            int litA = 0;
+            for (int i = 3; i < glyphA.Length; i += 4) if (glyphA[i] > 0) litA++;
+            if (litA < 80) throw new InvalidOperationException($"Retail font glyph A decoded only {litA} lit pixels.");
+
+            var bgm = content.Bgm ?? throw new InvalidOperationException("Wild3BgmArchive did not load from BGM/WA3BGM.DAT.");
+            if (bgm.Tracks.Count != Wild3BgmArchive.TrackCount)
+                throw new InvalidOperationException($"Wild3BgmArchive read {bgm.Tracks.Count} tracks, not {Wild3BgmArchive.TrackCount}.");
+            using (FileStream bgmStream = File.OpenRead(content.BgmPath))
+            {
+                byte[] pcm = bgm.DecodeTrackPcm16(bgmStream, 1, maxSeconds: 1);
+                if (pcm.Length < 48000 * 4) throw new InvalidOperationException("BGM track 1 decoded fewer than 1 second of stereo PCM.");
+                bool anySignal = false;
+                for (int i = 0; i < pcm.Length; i++) if (pcm[i] != 0) { anySignal = true; break; }
+                if (!anySignal) throw new InvalidOperationException("BGM track 1 decoded pure silence.");
+            }
+
+            var sfxBank = content.SfxBank ?? throw new InvalidOperationException("Wild3SfxBank did not load from SYS/SYS.BIN.");
+            if (sfxBank.Clips.Count != 37)
+                throw new InvalidOperationException($"Wild3SfxBank read {sfxBank.Clips.Count} clips, not 37.");
+            byte[] sfxPcm = sfxBank.DecodeClipPcm16(4);
+            if (sfxPcm.Length == 0) throw new InvalidOperationException("Wild3SfxBank clip 4 decoded empty PCM.");
+
+            var sysArchive = new Wild3SysArchive(File.ReadAllBytes(Path.Combine(content.GlobalRoot, Installation.RetailInstallation.DiscFolder, Wild3SysArchive.File)));
+            if (sysArchive.ExpandedBlocks.Count != 11 || sysArchive.ExpandedBlocks[1].Expanded.Length != 71680)
+                throw new InvalidOperationException("Wild3SysArchive did not expand all 11 SYS.BIN blocks.");
+            byte[] uiSheet = sysArchive.Decode4BppSheetRgba(2, 512, 0);
+            if (uiSheet.Length != 512 * 280 * 4)
+                throw new InvalidOperationException($"Wild3SysArchive decoded unexpected UI sheet size {uiSheet.Length}.");
+
+            // Milestone 1: Verify all 8 dynamic opening FMVs, 4 intermission FMVs, and Ending FMV exist on disc.
+            for (int ch = 0; ch < Runtime.RetailContent.OpeningMovieFiles.Length; ch++)
+                if (!File.Exists(content.ResolveOpeningMovie(ch)))
+                    throw new InvalidOperationException($"Missing retail opening FMV for chapter {ch}.");
+            for (int st = 0; st < 4; st++)
+                if (!File.Exists(content.ResolveIntermissionMovie(st)))
+                    throw new InvalidOperationException($"Missing retail intermission FMV STOP0{st + 1}.PSS.");
+            if (!File.Exists(content.EndingMovie))
+                throw new InvalidOperationException("Missing retail ending FMV BGM/END001.PSS.");
+
+            // Milestone 1: Full-length looping BGM decode (Track 0 = ~10.1s).
+            using (FileStream fullBgm = File.OpenRead(content.BgmPath))
+            {
+                Wild3BgmDecoded decoded0 = bgm.DecodeTrackWithLoop(fullBgm, 0, maxSeconds: 0);
+                if (decoded0.LoopEndSample < 400_000 || decoded0.LoopStartSample < 0)
+                    throw new InvalidOperationException($"Full-track BGM decode failed on track 0: samples={decoded0.LoopEndSample}.");
+            }
+
+            // Milestone 1: 4-Drifter Prologue Selection screen contract + optional visual capture.
+            screen.Settings.Hide();
+            screen.OpenPrologueSelect();
+            if (!screen.PrologueSelectOpen)
+                throw new InvalidOperationException("TitleSequence.OpenPrologueSelect did not open Prologue Select.");
+            screen.SelectPrologueIndex(1); // Jet Enduro -> d01.bin
+            await Frames(2);
+            foreach (string arg in OS.GetCmdlineUserArgs())
+            {
+                if (arg.StartsWith("--capture-prologue-select=", StringComparison.Ordinal))
+                {
+                    string psPath = arg["--capture-prologue-select=".Length..];
+                    Directory.CreateDirectory(Path.GetDirectoryName(psPath) ?? ".");
+                    GetViewport().GetTexture().GetImage().SavePng(psPath);
+                }
+            }
+            string chosenStage = screen.ConfirmPrologueSelection(changeScene: false);
+            if (chosenStage != "d01.bin" || content.World.Party.Count != 1 || content.World.Party[0].Name != "Jet" || content.World.StageModule < 0)
+                throw new InvalidOperationException($"Prologue selection failed: stage={chosenStage}, party={content.World.Party.Count}, mod={content.World.StageModule}.");
+            if (content.Catalog is { } catRestore) content.World.ConvergeFullParty(catRestore);
+            content.World.StageModule = -1;
+
+            // Phase 74: EX File Sound Test & 13-FMV Anime Theater contract + optional capture
+            screen.OpenSoundTest();
+            screen.CycleTheaterMovie(8); // STOP01.PSS (9/13)
+            if (!screen.SoundTestOpen || screen.SelectedTheaterMovieName != "STOP01.PSS")
+                throw new InvalidOperationException($"EX File Theater did not select STOP01.PSS (got {screen.SelectedTheaterMovieName}).");
+            await Frames(2);
+            foreach (string arg in OS.GetCmdlineUserArgs())
+            {
+                if (arg.StartsWith("--capture-theater=", StringComparison.Ordinal))
+                {
+                    string thPath = arg["--capture-theater=".Length..];
+                    Directory.CreateDirectory(Path.GetDirectoryName(thPath) ?? ".");
+                    GetViewport().GetTexture().GetImage().SavePng(thPath);
+                }
+            }
+            screen.CloseSoundTest();
+
+            // Phase 120: Optional visual capture of Save Data Management overlay
+            foreach (string arg in OS.GetCmdlineUserArgs())
+            {
+                if (arg.StartsWith("--capture-save-manager=", StringComparison.Ordinal))
+                {
+                    string smPath = arg["--capture-save-manager=".Length..];
+                    screen.OpenSaveManager();
+                    await Frames(2);
+                    Directory.CreateDirectory(Path.GetDirectoryName(smPath) ?? ".");
+                    GetViewport().GetTexture().GetImage().SavePng(smPath);
+                    screen.CloseSaveManager();
+                }
+            }
+
+            // Phase 255: Save Manager CopySelectedSaveSlot and DeleteSelectedSaveSlot contract.
+            screen.OpenSaveManager();
+            await Frames(1);
+            if (!screen.SaveManagerOpen) throw new InvalidOperationException("SaveManagerOpen expected true.");
+            // On an empty slot, CopySelectedSaveSlot returns false cleanly without throwing.
+            int testSlot = screen.SelectedSaveSlot;
+            screen.DeleteSelectedSaveSlot();
+            if (screen.CopySelectedSaveSlot())
+                throw new InvalidOperationException("CopySelectedSaveSlot should return false on an empty slot.");
+            screen.CloseSaveManager();
+
+            // Phase 265: SettingsDialog.ResetAudioGameplayDefaults and RetailContent.CopySaveSlot aliased-slot guard.
+            var rc265 = GetNode<Wol.Games.Wild3.Runtime.RetailContent>("/root/RetailContent");
+            rc265.BgmVolumeDb = -20f;
+            rc265.SfxVolumeDb = -18f;
+            rc265.AudioMuted = true;
+            rc265.World.BattleSpeed = 3;
+            rc265.World.AutoReload = true;
+            screen.Settings.ResetAudioGameplayDefaults();
+            if (rc265.BgmVolumeDb != -6f || rc265.SfxVolumeDb != -4f || rc265.AudioMuted || rc265.World.BattleSpeed != 2 || rc265.World.AutoReload)
+                throw new InvalidOperationException("SettingsDialog.ResetAudioGameplayDefaults did not restore retail defaults.");
+            if (rc265.CopySaveSlot(0, -1))
+                throw new InvalidOperationException("CopySaveSlot must reject aliased clamped slot indices (0 -> -1).");
+
+            screen.QueueFree();
+            await Frames(2);
+
+            GD.Print("TITLE_CONTRACTS_OK: the startup logo, the menu's wording and the settings window read from the installed disc");
+            GetTree().Quit(0);
+        }
+        catch (Exception error)
+        {
+            GD.PrintErr("TITLE_CONTRACTS_FAILED: " + error.ToString());
+            GetTree().Quit(1);
+        }
+    }
+}

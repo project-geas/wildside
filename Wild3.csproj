@@ -1,0 +1,27 @@
+<Project Sdk="Godot.NET.Sdk/4.7.2">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <EnableDynamicLoading>true</EnableDynamicLoading>
+    <Nullable>enable</Nullable>
+    <RootNamespace>Wol.Games.Wild3</RootNamespace>
+    <AssemblyName>Wild3</AssemblyName>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Remove="addons/wol_engine/.godot/**/*.cs" />
+    <Compile Remove="addons/wol_engine/.dependencies/**/*.cs" />
+    <Compile Remove="addons/wol_engine/scripts/**/*.cs" />
+    <Compile Remove="addons/wol_engine/tests/**/*.cs" />
+    <Compile Remove="addons/wol_engine/obj/**/*.cs" />
+    <Compile Remove="addons/wol_engine/bin/**/*.cs" />
+    <!-- The engine's portable core is its own assembly, as in the engine's project. -->
+    <Compile Remove="addons/wol_engine/core/**/*.cs" />
+    <!-- The script libraries are their own assemblies; the game references them. -->
+    <Compile Remove="gameplay/**/*.cs" />
+    <ProjectReference Include="addons/wol_engine/core/WolEngine.Core.csproj" />
+    <!-- The console's own surface is a separate assembly; this game is for that console. -->
+    <ProjectReference Include="addons/wol_engine/core/PS2/WolEngine.PS2.csproj" />
+    <ProjectReference Include="gameplay/WildArms.Scripts/WildArms.Scripts.csproj" />
+    <ProjectReference Include="gameplay/Wild3.Gameplay/Wild3.Gameplay.csproj" />
+  </ItemGroup>
+  <Import Project="addons/wol_engine/GodotApi.props" />
+</Project>

@@ -1,0 +1,743 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+using System;
+using System.Buffers.Binary;
+using System.Collections.Generic;
+using Wol.Games.WildArms.Scripts;
+
+namespace Wol.Games.Wild3;
+
+/// <summary>
+/// One stage's event data off the disc: the stage's own program, the stage's own colour table and the stage's own
+/// records.
+/// <para>
+/// The disc's event data file holds several of these, one after another, each beginning with its own header. Every
+/// address inside an image is written against the address the first image is loaded at, 0x00700000, so an address
+/// names the same place in every image and the image's own place in the file is added to reach it.
+/// </para>
+/// <para>
+/// The image's own table of addresses names its program: the program is the run of 256 four-byte slots that sits at
+/// the address the table's first word gives, and a slot is a record of an opcode, the two operand bytes the opcode
+/// takes, and the byte 0x7F that ends the record. The colour table is the console's own 256 colours, four bytes each,
+/// at the address the table's second word names. The records are the stage's own messages and the data they hold; the
+/// image's first table names them and its third names where they end.
+/// </para>
+/// <para>
+/// Two of the disc's images hold no program at all: the attract stage's own image holds the names of its stages
+/// where the program of the other images sits. An image holds a program when the slot at the address its own table
+/// names is a record or an empty slot; the two images that hold none have nothing there that is.
+/// </para>
+/// <para>
+/// The opcode byte and the operand bytes are both indexes into the image's own table of things. The world map's own
+/// image shows it plainest: the twenty opcodes of the world's program name twenty of the world's own things, and the
+/// world's words are the words of those things. The other images' tables hold their own things in their own order,
+/// and their tables do not always reach as far as the opcodes their programs use, so an opcode is not always the
+/// number of a thing.
+/// </para>
+/// <para>
+/// The image also holds the headers of the scripts it serves: the blocks that open with the four bytes "SShd". The
+/// disc holds 133 of them over its seventy-eight images, and every one of them gives the same two numbers, 128 and 258.
+/// </para>
+/// </summary>
+public sealed class Wild3EventImage
+{
+    /// <summary>The address every image's addresses are written against.</summary>
+    public const uint AddressBase = 0x00700000;
+
+    /// <summary>How many words an image's header holds.</summary>
+    public const int HeaderWords = 9;
+
+    /// <summary>How many words an image's table of addresses holds.</summary>
+    public const int TableWords = 7;
+
+    /// <summary>Where the header sits in the image.</summary>
+    public const int HeaderOffset = 0x00;
+
+    /// <summary>Where the table of addresses sits in the image.</summary>
+    public const int TableOffset = 0x24;
+
+    /// <summary>How many bytes the program's slot takes: 256 slots of four bytes.</summary>
+    public const int ProgramBytes = 0x400;
+
+    /// <summary>How many colours the console's colour table holds.</summary>
+    public const int PaletteCount = 256;
+
+    /// <summary>How many bytes a colour takes.</summary>
+    public const int ColourBytes = 4;
+
+    /// <summary>The byte that opens a list of the disc's own numbers.</summary>
+    public const byte ListBegin = 0x13;
+
+    /// <summary>The byte that follows the byte that opens a list of the disc's own numbers.</summary>
+    public const byte ListMark = 0x12;
+
+    /// <summary>The byte that marks one number of a list of the disc's own numbers.</summary>
+    public const byte NumberMark = 0x10;
+
+    /// <summary>The byte of the kind of a record that carries a whole address.</summary>
+    public const byte PointerTag = 0x01;
+
+    /// <summary>The byte of the kind of a record that marks the record that follows it.</summary>
+    public const byte MarkTag = 0x14;
+
+    /// <summary>The byte of the kind of a record that names a body.</summary>
+    public const byte BodyKind = 0x14;
+
+    /// <summary>The byte of the kind of a record that names a place inside a body.</summary>
+    public const byte BranchKind = 0x09;
+
+    /// <summary>
+    /// The kind of a record that opens a record of its own: the byte 0x0B, then the kind of the record it opens, then
+    /// the byte 0x10 that marks a number, and then the record's own sixteen-bit number. A record of the kind 0x14
+    /// carries a whole address after that head, and every other kind of record ends there.
+    /// </summary>
+    public const byte RecordOpenKind = 0x0B;
+
+
+    /// <summary>The byte of the kind of a record that carries a run of the disc's own numbers.</summary>
+    public const byte RunTag = 0x00;
+
+    /// <summary>
+    /// The kind of a record that carries one number of the disc's own and marks the number with a byte of its own:
+    /// the byte 0x12 and then the byte that marks the width of the number, and then the number itself.
+    /// </summary>
+    public const byte ValueKind = 0x12;
+
+    /// <summary>
+    /// The kind of a record that takes the record that follows it as its operand: the byte 0x08. The record that
+    /// follows one of them is read with the same grammar as any other record.
+    /// </summary>
+    public const byte MarkedKind = 0x08;
+
+    /// <summary>
+    /// The kind of a record that names a whole address the way a pointer does: the byte 0x7C and then the byte 0x01
+    /// and then the address, written as three bytes.
+    /// </summary>
+    public const byte AddressKind = 0x7C;
+
+    /// <summary>The byte that marks a number of the disc's own that is twenty-four bits wide.</summary>
+    public const byte WideNumberMark = 0x15;
+
+    /// <summary>
+    /// The kind of a record that names a message of the disc's own: the byte 0x03, then a byte of its own that says
+    /// what the message is, and then a sixteen-bit number that says which message it is.
+    /// </summary>
+    public const byte MessageKind = 0x03;
+
+    /// <summary>
+    /// The kind of a record that carries the console's own text: the byte 0x06, then the text itself, and then the
+    /// zero byte that ends it.
+    /// </summary>
+    public const byte TextKind = 0x06;
+
+    /// <summary>
+    /// The byte that follows the byte of the kind of a message and says the message is drawn in a window: the byte
+    /// 0x03, the byte 0x03, and the window's own five numbers.
+    /// </summary>
+    public const byte WindowTag = 0x03;
+
+    /// <summary>How many bytes the window of a message takes: the two bytes of its kind and five numbers.</summary>
+    public const int WindowBytes = 14;
+
+    /// <summary>
+    /// The kinds of a record that take the record that follows them as their operand: the byte 0x02, the byte 0x04
+    /// and the byte 0x08. The record that follows one of them is the record's own operand, and it is read with the
+    /// same grammar as any other record.
+    /// </summary>
+    public static readonly byte[] OperatorKinds = [0x02, 0x04, 0x08];
+
+    /// <summary>How deep the disc's own records may nest one inside another.</summary>
+    private const int MaxDepth = 32;
+
+    /// <summary>The kinds of a record that carry one number of the disc's own.</summary>
+    public static readonly byte[] NumberKinds = [0x0D, 0x0E, 0x10, 0x11, 0x17, 0x18];
+
+    /// <summary>
+    /// The kinds of a record that carry one number of the disc's own and one byte of its own beside it: the byte 0x1A
+    /// and the byte 0x1B, each of them followed by three bytes.
+    /// </summary>
+    public static readonly byte[] BesideKinds = [0x1A, 0x1B];
+
+    /// <summary>The kinds of a record that carry one number of the disc's own that is thirty-two bits wide.</summary>
+    public static readonly byte[] WideKinds = [0x0F, 0xFF];
+
+    /// <summary>How many bytes the address a record names takes: the disc writes its addresses as three bytes.</summary>
+    public const int AddressBytes = 3;
+
+    /// <summary>The number that ends a run of the disc's own numbers.</summary>
+    public const ushort RunEnd = 0xFFFF;
+
+    /// <summary>The event data file, as the image was read out of it.</summary>
+    private readonly ReadOnlyMemory<byte> _file;
+
+    /// <summary>The stage the image's header names first, or -1 when it names none.</summary>
+    public int FirstStage { get; }
+
+    /// <summary>The stage the image's header names second, or -1 when it names none.</summary>
+    public int SecondStage { get; }
+
+    /// <summary>The image's header words.</summary>
+    public IReadOnlyList<uint> Header { get; }
+
+    /// <summary>The image's table of addresses.</summary>
+    public IReadOnlyList<uint> Tables { get; }
+
+    /// <summary>The address the image's own table names for the program.</summary>
+    public uint ProgramAddress => Tables[0];
+
+    /// <summary>Whether the image holds a program of its own.</summary>
+    public bool HasProgram { get; }
+
+    /// <summary>The program's own header record, when the program opens with one.</summary>
+    public Wild3EventInstruction? ProgramHeader { get; }
+
+    /// <summary>The stage's own program, when the image holds one.</summary>
+    public Wild3EventScript? Program { get; }
+
+    /// <summary>The stage's own colour table: the console's 256 colours.</summary>
+    public IReadOnlyList<Wild3Colour> Palette { get; }
+
+    /// <summary>The stage's own records: its messages and the data they hold.</summary>
+    public IReadOnlyList<Wild3EventRecord> Records { get; }
+
+    /// <summary>The raw bytes of this stage's event image, loaded at <see cref="AddressBase"/>.</summary>
+    public ReadOnlyMemory<byte> EventBytes => _file.Slice(Offset, Span);
+
+    /// <summary>The event script entry addresses in the pointer table at <c>Header[0]</c>, matching the retail loader.</summary>
+    public IReadOnlyList<uint> EventEntries { get; }
+
+    /// <summary>The headers of the scripts the image holds: the blocks that open with the four bytes "SShd".</summary>
+    public IReadOnlyList<Wild3EventScriptHeader> ScriptHeaders { get; }
+
+    /// <summary>
+    /// The stage's own chains: the records that name a place and the things that stand there.
+    /// <para>
+    /// A chain is a record of the kind 0x10. It opens with the kind, two bytes of its own, the number the chain
+    /// carries, and then the place the chain names. The place is inside the image and holds the chain's own body: the
+    /// numbers of the things that stand there and the names of what they are.
+    /// </para>
+    /// </summary>
+    public IReadOnlyList<Wild3EventRecord> Chains { get; }
+
+    /// <summary>
+    /// The bodies the image's things name: the scripts the stage's own things hold.
+    /// <para>
+    /// A thing of the form 0B 14 10 and a number and an address names its own body at that address, and the body runs
+    /// to the byte before the next thing's record, where the byte 0x00 ends it. The body's records are the disc's own
+    /// records: a record opens with an opcode and carries the operands that opcode takes.
+    /// </para>
+    /// </summary>
+    public IReadOnlyList<Wild3EventBody> Bodies { get; }
+
+    /// <summary>
+    /// Every list of the disc's own numbers the image holds, in the order the disc writes them.
+    /// <para>
+    /// The lists are the stage's own numbers: the places the stage's things stand at, the numbers the stage's script
+    /// branches on, and the counts the stage's own records carry.
+    /// </para>
+    /// </summary>
+    public IReadOnlyList<Wild3EventNumbers> Lists { get; }
+
+    /// <summary>Reads one image out of the disc's event data.</summary>
+    /// <param name="file">The disc's event data.</param>
+    /// <param name="offset">Where the image begins in the file.</param>
+    /// <param name="span">How many bytes of the file the image takes.</param>
+    public Wild3EventImage(ReadOnlyMemory<byte> file, int offset, int span)
+    {
+        Offset = offset;
+        Span = span;
+        _file = file;
+        var bytes = file.Span;
+        var header = new uint[HeaderWords];
+        for (int word = 0; word < header.Length; word++)
+            header[word] = BitConverter.ToUInt32(bytes.Slice(offset + HeaderOffset + 4 * word));
+        Header = header;
+        EventEntries = ReadEventEntries(bytes, offset, span, header[0]);
+        var tables = new uint[TableWords];
+        for (int word = 0; word < tables.Length; word++)
+            tables[word] = BitConverter.ToUInt32(bytes.Slice(offset + TableOffset + 4 * word));
+        Tables = tables;
+        FirstStage = header[5] == 0xFFFFFFFF ? -1 : (int)header[5];
+        SecondStage = header[6] == 0xFFFFFFFF ? -1 : (int)header[6];
+
+        // The image's own table names the address of its program, and the program is the run of slots that sits
+        // there. An image that holds no program has nothing that is a record at that address. A program may open with
+        // a header record of its own, whose opcode is 0xDF; the instructions follow it.
+        uint programAddress = tables[0];
+        int programAt = offset + OffsetInImage(programAddress);
+        if (programAt + ProgramBytes <= bytes.Length)
+        {
+            var slot = bytes.Slice(programAt, ProgramBytes).ToArray();
+            bool record = slot[Wild3EventScript.RecordBytes - 1] == Wild3EventScript.RecordEnd;
+            bool empty = slot[0] == 0 && slot[1] == 0 && slot[2] == 0 && slot[3] == 0;
+            if (record || empty)
+            {
+                int headerLength = 0;
+                if (record && slot[0] == Wild3EventScript.HeaderOpcode)
+                {
+                    headerLength = Wild3EventScript.RecordBytes;
+                    ProgramHeader = new Wild3EventInstruction(slot[0], slot[1], slot[2], programAddress);
+                }
+                HasProgram = true;
+                Program = new Wild3EventScript(slot.AsMemory().Slice(headerLength), programAddress + (uint)headerLength);
+            }
+        }
+
+        int paletteAt = offset + OffsetInImage(tables[1]);
+        var palette = new Wild3Colour[PaletteCount];
+        for (int colour = 0; colour < palette.Length; colour++)
+        {
+            int at = paletteAt + colour * ColourBytes;
+            palette[colour] = new Wild3Colour(bytes[at], bytes[at + 1], bytes[at + 2], bytes[at + 3]);
+        }
+        Palette = palette;
+
+        int count = header[2] > header[0] ? (int)((header[2] - header[0]) / 4) : 0;
+        var records = new List<Wild3EventRecord>(count);
+        for (int index = 0; index < count; index++)
+        {
+            uint address = BitConverter.ToUInt32(bytes.Slice(offset + OffsetInImage(header[0]) + 4 * index));
+            int at = offset + OffsetInImage(address);
+            records.Add(new Wild3EventRecord(index, address, bytes.Slice(at, span - (at - offset)).ToArray()));
+        }
+        Records = records;
+        ScriptHeaders = Wild3EventScriptHeader.ReadAll(file, offset, span);
+        var chains = new List<Wild3EventRecord>();
+        foreach (Wild3EventRecord record in records) if (record.IsChain) chains.Add(record);
+        Chains = chains;
+        Bodies = ReadBodies(records);
+        Lists = ReadLists();
+    }
+
+    /// <summary>
+    /// Reads the bodies the image's things name. A body runs from the address its thing names to the byte before the
+    /// next thing's record, and the byte there is the body's own end marker.
+    /// </summary>
+    private IReadOnlyList<Wild3EventBody> ReadBodies(IReadOnlyList<Wild3EventRecord> records)
+    {
+        var addresses = new List<uint>(records.Count);
+        foreach (Wild3EventRecord record in records) addresses.Add(record.Address);
+        addresses.Sort();
+        var bodies = new List<Wild3EventBody>();
+        var named = new HashSet<uint>();
+        foreach (Wild3EventRecord record in records)
+        {
+            if (!record.NamesBody) continue;
+            uint body = record.BodyAddress;
+            if (!named.Add(body)) continue;
+            int index = addresses.BinarySearch(body);
+            if (index < 0) index = ~index;                     // the first thing's record after the body
+            if (index >= addresses.Count) continue;
+            uint end = addresses[index] - 1;
+            if (end < body || !Holds(end)) continue;
+            bodies.Add(ReadBody(body, end));
+        }
+        bodies.Sort((left, right) => left.Address.CompareTo(right.Address));
+        return bodies;
+    }
+
+    /// <summary>
+    /// Reads the records of one body: they run from the body's own address to the byte before the body's end marker,
+    /// and the walk stops at the first record the disc's own grammar does not explain.
+    /// </summary>
+    private Wild3EventBody ReadBody(uint address, uint end)
+    {
+        var records = new List<Wild3EventBodyRecord>();
+        var bytes = _file.Span;
+        int at = OffsetOf(address);
+        int limit = OffsetOf(end);
+        while (at < limit)
+        {
+            byte opcode = bytes[at];
+            records.Add(new Wild3EventBodyRecord((uint)(AddressBase + at - Offset), opcode));
+            int step = NextRecord(bytes, at, limit);
+            if (step < 0) return new Wild3EventBody(address, end, records, false, opcode);
+            at = step;
+        }
+        return new Wild3EventBody(address, end, records, true, 0);
+    }
+
+    /// <summary>
+    /// What the bodies of this image use: every opcode they hold, how many of each the disc's own grammar reads, how
+    /// many the walk stops at, and how many bodies the walk runs to the end of.
+    /// <para>
+    /// The walk is the same walk the bodies are read with, so the scan measures the grammar over the disc's own data
+    /// and not over a model of it.
+    /// </para>
+    /// </summary>
+    public Wild3EventBodyScan ScanBodyOpcodes()
+    {
+        var counts = new int[256];
+        var reads = new int[256];
+        var stops = new int[256];
+        var addresses = new List<uint>[256];
+        int read = 0;
+        int stopped = 0;
+        foreach (Wild3EventBody body in Bodies)
+        {
+            for (int index = 0; index < body.Records.Count; index++)
+            {
+                Wild3EventBodyRecord record = body.Records[index];
+                counts[record.Opcode]++;
+                (addresses[record.Opcode] ??= []).Add(record.Address);
+                if (!body.Complete && index + 1 == body.Records.Count) continue;
+                reads[record.Opcode]++;
+                read++;
+            }
+            if (body.Complete) continue;
+            stopped++;
+            stops[body.StoppedOpcode]++;
+        }
+        var opcodes = new List<Wild3EventBodyKindUsage>();
+        for (int opcode = 0; opcode < 256; opcode++)
+            if (counts[opcode] > 0)
+                opcodes.Add(new Wild3EventBodyKindUsage((byte)opcode, counts[opcode], reads[opcode], stops[opcode], addresses[opcode]));
+        return new Wild3EventBodyScan(opcodes, Bodies.Count, read, stopped);
+    }
+
+    /// <summary>
+    /// Reads every list of the disc's own numbers the image holds.
+    /// <para>
+    /// A list opens with the bytes 0x13, 0x12 and 0x10 and then the numbers, and every number after the first is
+    /// written the same way, with the bytes 0x12 and 0x10 before it. The scan steps over a whole list when it finds
+    /// one, so the numbers of one list are never read as the beginning of another.
+    /// </para>
+    /// </summary>
+    private IReadOnlyList<Wild3EventNumbers> ReadLists()
+    {
+        var lists = new List<Wild3EventNumbers>();
+        var bytes = _file.Span;
+        int end = Offset + Span;
+        int at = Offset;
+        while (at < end - 5)
+        {
+            if (bytes[at] == ListBegin && bytes[at + 1] == ListMark && bytes[at + 2] == NumberMark)
+            {
+                IReadOnlyList<ushort>? values = ReadList(at, out int next);
+                if (values is null) break;
+                lists.Add(new Wild3EventNumbers((uint)(AddressBase + at - Offset), values));
+                at = next;
+                continue;
+            }
+            at++;
+        }
+        return lists;
+    }
+
+    /// <summary>
+    /// Reads the list of the disc's own numbers that opens at a place, and says where the list ends.
+    /// </summary>
+    private IReadOnlyList<ushort>? ReadList(int at, out int next)
+    {
+        next = at;
+        var bytes = _file.Span;
+        int end = Offset + Span;
+        if (at + 5 > end) return null;
+        if (bytes[at] != ListBegin || bytes[at + 1] != ListMark || bytes[at + 2] != NumberMark) return null;
+        var values = new List<ushort>();
+        values.Add(BinaryPrimitives.ReadUInt16LittleEndian(bytes.Slice(at + 3)));
+        int p = at + 5;
+        while (p + 4 <= end && bytes[p] == ListMark && bytes[p + 1] == NumberMark)
+        {
+            values.Add(BinaryPrimitives.ReadUInt16LittleEndian(bytes.Slice(p + 2)));
+            p += 4;
+        }
+        next = p;
+        return values;
+    }
+
+    /// <summary>
+    /// The list of the disc's own numbers at a place in this image, or null when the disc writes no list there.
+    /// </summary>
+    public Wild3EventNumbers? Numbers(uint address)
+    {
+        if (!Holds(address)) return null;
+        int at = OffsetOf(address);
+        IReadOnlyList<ushort>? values = ReadList(at, out _);
+        return values is null ? null : new Wild3EventNumbers(address, values);
+    }
+
+    /// <summary>
+    /// The lists of the disc's own numbers a chain's body holds, as far as the disc's own grammar explains them.
+    /// <para>
+    /// A chain's body is a run of the disc's own records. A record is a byte of a kind and what that kind carries.
+    /// The kinds the disc's grammar explains are: a pointer, which is the byte 0x01 and a whole address written as
+    /// three bytes; a list of numbers, which opens with the bytes 0x13, 0x12 and 0x10; a number, which is a byte of
+    /// the kind and two bytes of value; a value that marks the width of the number it carries, which is the byte
+    /// 0x12 and then the byte that marks the width and then the number; a message, which is the byte 0x03 and then
+    /// a byte that says what the message is, which is either the window the message is drawn in or a sixteen-bit
+    /// number; the console's own text, which opens with the byte 0x06 and is ended by a zero byte; and the byte
+    /// 0x14, which marks the record that follows it. A run of numbers opens with a byte of the kind 0x00 and is
+    /// ended by the number 0xFFFF.
+    /// <para>
+    /// Three kinds of a record take the record that follows them as their operand: the byte 0x02, the byte 0x04 and
+    /// the byte 0x08. The record that follows one of them is read with the same grammar as any other record, and a
+    /// list of numbers that stands under one of them is a list of the chain's body as much as a list that stands at
+    /// the top of it.
+    /// </para>
+    /// <para>
+    /// A record the grammar does not explain ends the walk, so the lists a chain's body holds are read as far as
+    /// the grammar goes.
+    /// </para>
+    /// </summary>
+    public IReadOnlyList<Wild3EventNumbers> Numbers(Wild3EventRecord record)
+    {
+        var lists = new List<Wild3EventNumbers>();
+        if (!record.IsChain || !Holds(record.ChainTarget)) return lists;
+        var bytes = _file.Span;
+        int end = Offset + Span;
+        int at = OffsetOf(record.ChainTarget);
+        while (at >= 0 && at < end)
+        {
+            byte kind = bytes[at];
+            if (kind == ListBegin)
+            {
+                if (at + 3 > end) break;
+                if (bytes[at + 1] == ListMark && bytes[at + 2] == NumberMark)
+                {
+                    IReadOnlyList<ushort>? values = ReadList(at, out int next);
+                    if (values is null) break;
+                    lists.Add(new Wild3EventNumbers((uint)(AddressBase + at - Offset), values));
+                    at = next;
+                    continue;
+                }
+                if (bytes[at + 1] == NumberMark) { at += 4; continue; }
+                break;
+            }
+            // An operator takes the record that follows it as its operand, and the lists that operand holds are
+            // lists of the chain's body as much as the lists that stand at the top of it.
+            if (Array.IndexOf(OperatorKinds, kind) >= 0) CollectLists(bytes, at + 1, end, lists);
+            int step = NextRecord(bytes, at, end);
+            if (step < 0) break;
+            at = step;
+        }
+        return lists;
+    }
+
+    /// <summary>
+    /// What the chain bodies of this image use: every kind of record they hold, how many of each the disc's own
+    /// grammar reads, how many the walk stops at, and where the records stand.
+    /// <para>
+    /// The walk is the same walk the lists are read with, so the scan measures the grammar over the disc's own data
+    /// and not over a model of it: a kind the walk reads is a kind the disc's framing says, and a kind the walk stops
+    /// at is a kind the framing does not yet say.
+    /// </para>
+    /// </summary>
+    public Wild3EventChainScan ScanChainKinds()
+    {
+        var counts = new int[256];
+        var reads = new int[256];
+        var stops = new int[256];
+        var addresses = new List<uint>[256];
+        int bodies = 0;
+        int read = 0;
+        int stopped = 0;
+        var bytes = _file.Span;
+        int end = Offset + Span;
+        foreach (Wild3EventRecord chain in Chains)
+        {
+            bodies++;
+            if (!Holds(chain.ChainTarget)) continue;
+            int at = OffsetOf(chain.ChainTarget);
+            while (at >= 0 && at < end)
+            {
+                byte kind = bytes[at];
+                counts[kind]++;
+                (addresses[kind] ??= []).Add((uint)(AddressBase + at - Offset));
+                int step = NextRecord(bytes, at, end);
+                if (step < 0)
+                {
+                    stops[kind]++;
+                    stopped++;
+                    break;
+                }
+                reads[kind]++;
+                read++;
+                at = step;
+            }
+        }
+        var kinds = new List<Wild3EventKindUsage>();
+        for (int kind = 0; kind < 256; kind++)
+            if (counts[kind] > 0)
+                kinds.Add(new Wild3EventKindUsage((byte)kind, counts[kind], reads[kind], stops[kind], addresses[kind]));
+        return new Wild3EventChainScan(kinds, bodies, read, stopped);
+    }
+
+    /// <summary>
+    /// The lists the record at <paramref name="at"/> holds: the list the record is, or, when the record is an
+    /// operator, the lists the record's own operand holds.
+    /// </summary>
+    private void CollectLists(ReadOnlySpan<byte> bytes, int at, int end, List<Wild3EventNumbers> lists)
+    {
+        if (at < 0 || at >= end) return;
+        byte kind = bytes[at];
+        if (kind == ListBegin)
+        {
+            if (at + 3 > end) return;
+            if (bytes[at + 1] != ListMark || bytes[at + 2] != NumberMark) return;
+            IReadOnlyList<ushort>? values = ReadList(at, out _);
+            if (values is not null) lists.Add(new Wild3EventNumbers((uint)(AddressBase + at - Offset), values));
+            return;
+        }
+        if (Array.IndexOf(OperatorKinds, kind) < 0) return;
+        CollectLists(bytes, at + 1, end, lists);
+    }
+
+    /// <summary>
+    /// Where the record that opens at a place ends: the place of the record that follows it, or -1 when the disc's own
+    /// grammar does not explain the record that opens there.
+    /// </summary>
+    private static int NextRecord(ReadOnlySpan<byte> bytes, int at, int end, int depth = 0)
+    {
+        byte kind = bytes[at];
+        if (kind == ListBegin)
+        {
+            if (at + 3 > end) return -1;
+            if (bytes[at + 1] == ListMark && bytes[at + 2] == NumberMark)
+            {
+                int p = at + 5;                                     // 13 12 10 and a sixteen-bit number
+                while (p + 4 <= end && bytes[p] == ListMark && bytes[p + 1] == NumberMark) p += 4;
+                return p;
+            }
+            if (bytes[at + 1] == NumberMark) return at + 4;        // 13 10 and a sixteen-bit number
+            return -1;
+        }
+        if (kind == ValueKind)
+        {
+            if (at + 2 > end) return -1;
+            if (bytes[at + 1] == NumberMark) return at + 4;           // 12 10 and a sixteen-bit number
+            if (bytes[at + 1] == WideNumberMark) return at + 5;       // 12 15 and a twenty-four-bit number
+            return -1;
+        }
+        if (kind == AddressKind)
+        {
+            if (at + 2 > end || bytes[at + 1] != PointerTag) return -1;
+            return at + 2 + AddressBytes;                             // 7c 01 and a whole address
+        }
+        if (kind == PointerTag) return at + 1 + AddressBytes;         // 01 and a whole address
+        if (kind == MarkTag) return at + 1;                          // 14, which marks the record that follows
+        if (kind == MessageKind)                                     // 03, a byte that says what the message is
+        {
+            if (at + 2 > end) return -1;
+            if (bytes[at + 1] == WindowTag) return at + WindowBytes;  // 03 03 and the window's own five numbers
+            return at + 4;                                           // 03, that byte, and a sixteen-bit number
+        }
+        if (kind == TextKind)                                       // 06, the console's own text, and the zero that ends it
+        {
+            int p = at + 1;
+            while (p < end && bytes[p] != 0) p++;
+            return p < end ? p + 1 : -1;
+        }
+        if (kind == RecordOpenKind)                                  // 0b, the record's own kinds, and its number
+        {
+            // The record opens with a run of the record's own kinds, then the byte 0x10 and the number the record
+            // carries, and then, when the record's kinds name a body, the address of that body written as three bytes.
+            int at1 = at + 1;
+            while (at1 < end && bytes[at1] != NumberMark) at1++;
+            if (at1 + 3 > end) return -1;
+            int head = 1 + (at1 - at - 1) + 3;
+            if (NamesBody(bytes.Slice(at + 1, at1 - at - 1))) head += AddressBytes;
+            return at + head > end ? -1 : at + head;
+        }
+        if (Array.IndexOf(OperatorKinds, kind) >= 0)                // 02 or 04, and the record that follows it
+        {
+            if (depth >= MaxDepth) return -1;
+            int operand = NextRecord(bytes, at + 1, end, depth + 1);
+            return operand < 0 ? -1 : operand;
+        }
+        if (Array.IndexOf(WideKinds, kind) >= 0) return at + 5;      // 0f or ff and a thirty-two-bit number
+        if (Array.IndexOf(BesideKinds, kind) >= 0) return at + 4;    // 1a or 1b and a byte of its own
+        if (Array.IndexOf(NumberKinds, kind) >= 0) return at + 3;     // a kind and a sixteen-bit number
+        if (kind == RunTag)
+        {
+            int p = at + 1;
+            while (p + 2 <= end)
+            {
+                ushort value = BinaryPrimitives.ReadUInt16LittleEndian(bytes.Slice(p));
+                p += 2;
+                if (value == RunEnd) break;
+            }
+            return p;
+        }
+        return -1;
+    }
+
+    /// <summary>
+    /// Whether a record's own kinds name a body: the kinds 0x14 and 0x13 name one, and the kind 0x09 in front of one
+    /// of them names one too.
+    /// <para>
+    /// The disc writes a record of the form 0B and a run of kinds and the byte 0x10 and a number, and the run says
+    /// what the record is. A run that names a body carries the address of that body after the number.
+    /// </para>
+    /// </summary>
+    private static bool NamesBody(ReadOnlySpan<byte> kinds)
+    {
+        if (kinds.Length == 1) return kinds[0] == MarkTag || kinds[0] == BodyKind;
+        if (kinds.Length == 2) return kinds[0] == BranchKind && (kinds[1] == MarkTag || kinds[1] == BodyKind);
+        return false;
+    }
+
+    /// <summary>
+    /// The thing an opcode names: the stage's own table is indexed by the opcode, so the thing an opcode stands for
+    /// is the entry of that number. A table that holds no entry for the opcode names no thing. The operand bytes of an
+    /// instruction index the same table.
+    /// <para>
+    /// This is the world's own image that shows it plainest: nine of the twenty opcodes of the world's program name
+    /// things that carry the world's own words. The images whose tables are in the same order answer the same way;
+    /// the tables of the other images hold their own things in their own order, and for those the opcode does not
+    /// name the thing the way it does here.
+    /// <para>
+    /// The table does not always reach as far as the opcode: one of the images holds no things at all and its program
+    /// uses 117 opcodes, and the images that share the world's program hold 21, 41 and 101 things while that program
+    /// uses opcodes up to 141. The opcode is therefore not always the number of a thing.
+    /// </para>
+    /// </summary>
+    public Wild3EventRecord? Thing(int opcode) =>
+        opcode >= 0 && opcode < Records.Count ? Records[opcode] : null;
+
+    /// <summary>Where the image begins in the disc's event data.</summary>
+    public int Offset { get; }
+
+    /// <summary>How many bytes of the disc's event data the image takes.</summary>
+    public int Span { get; }
+
+    /// <summary>Where an address the image names sits in the file.</summary>
+    public int OffsetOf(uint address) => Offset + OffsetInImage(address);
+
+    /// <summary>How far into the image an address the image names sits.</summary>
+    public static int OffsetInImage(uint address) => (int)(address - AddressBase);
+
+    /// <summary>Whether an address the image names lies inside the image.</summary>
+    public bool Holds(uint address) =>
+        address >= AddressBase && OffsetInImage(address) < Span;
+
+    /// <summary>Builds a <see cref="ScriptProgram"/> covering this image's event scripts for <see cref="Wild3EventVm"/>.</summary>
+    public ScriptProgram ToEventProgram(string name)
+    {
+        var entries = new int[EventEntries.Count];
+        for (int i = 0; i < EventEntries.Count; i++)
+            entries[i] = OffsetInImage(EventEntries[i]);
+        int init = entries.Length > 0 ? entries[0] : 0;
+        return new ScriptProgram(Wild3EventVm.Name, name, AddressBase, EventBytes, entries, init);
+    }
+
+    private static IReadOnlyList<uint> ReadEventEntries(ReadOnlySpan<byte> file, int offset, int span, uint tableAddress)
+    {
+        if (tableAddress < AddressBase) return [];
+        int start = OffsetInImage(tableAddress);
+        if (start < 0 || start >= span) return [];
+        var entries = new List<uint>();
+        int minTarget = span;
+        int at = start;
+        while (at + 4 <= Math.Min(minTarget, span))
+        {
+            uint target = BinaryPrimitives.ReadUInt32LittleEndian(file.Slice(offset + at, 4));
+            if (target < AddressBase) break;
+            int rel = OffsetInImage(target);
+            if (rel < 0 || rel >= span) break;
+            entries.Add(target);
+            if (rel > at && rel < minTarget) minTarget = rel;
+            at += 4;
+        }
+        return entries;
+    }
+}

@@ -1,0 +1,221 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using Godot;
+using Wol.Games.Wild3;
+
+namespace Wol.Games.Wild3.Tests;
+
+/// <summary>
+/// Checks the map of the installed disc: the slices the retail executable names, the blocks a slice holds, the
+/// descriptors that describe a stage, the cells a stage is made of and the objects it places. Argument:
+/// <c>--install-root=DIR</c>.
+/// </summary>
+public partial class MapContracts : Node
+{
+    public override void _Ready()
+    {
+        try
+        {
+            string root = "";
+            foreach (string argument in OS.GetCmdlineUserArgs())
+                if (argument.StartsWith("--install-root=", StringComparison.Ordinal)) root = argument["--install-root=".Length..];
+            if (root.Length == 0) throw new InvalidOperationException("pass --install-root=");
+
+            byte[] executableBytes = File.ReadAllBytes(Path.Combine(root, "disc", Wild3Executable.File));
+            var executable = new Wild3Executable(executableBytes);
+            var map = new Wild3Map(Path.Combine(root, "disc", Wild3Map.File), executable);
+
+            // The executable's own table of the map's slices: nine hundred and sixty-two sector numbers that rise.
+            if (executable.MapSlices.Count != Wild3Executable.MapSliceCount)
+                throw new InvalidOperationException($"The executable names {executable.MapSlices.Count} map slices, not {Wild3Executable.MapSliceCount}.");
+            if (executable.MapSlices[0] != 0) throw new InvalidOperationException("The first map slice does not begin at the start of the map file.");
+            if (executable.MapSlices[Wild3Executable.MapSliceCount - 1] != 0x31DEF000)
+                throw new InvalidOperationException($"The last map slice begins at {executable.MapSlices[Wild3Executable.MapSliceCount - 1]:X8}, not 31DEF000.");
+            for (int index = 1; index < executable.MapSlices.Count; index++)
+                if (executable.MapSlices[index] <= executable.MapSlices[index - 1])
+                    throw new InvalidOperationException("The executable's table of the map's slices does not rise.");
+
+            // The map file itself.
+            if (map.Length != 836696064) throw new InvalidOperationException($"The map file is {map.Length} bytes long, not 836696064.");
+            if (map.Slices.Count != Wild3Executable.MapSliceCount)
+                throw new InvalidOperationException($"The map file is cut into {map.Slices.Count} slices, not {Wild3Executable.MapSliceCount}.");
+
+            // A slice's blocks: a table of addresses, then the blocks tiling the slice from its own offset 0x200.
+            Wild3MapSlice world = map.Slices[0];
+            if (world.Blocks.Count != 71) throw new InvalidOperationException($"The first slice holds {world.Blocks.Count} blocks, not 71.");
+            if (world.Blocks[0] != Wild3Map.Base + 0x200)
+                throw new InvalidOperationException("The first slice's first block does not begin at the slice's own offset 0x200.");
+            for (int index = 1; index < world.Blocks.Count; index++)
+                if (world.Blocks[index] <= world.Blocks[index - 1])
+                    throw new InvalidOperationException("A slice's blocks do not rise.");
+
+            // The stage descriptors: every slice holds two tagged "213" and two tagged "216".
+            IReadOnlyList<Wild3StageDescriptor> descriptors = map.Descriptors(world);
+            if (descriptors.Count != 4) throw new InvalidOperationException($"The first slice holds {descriptors.Count} stage descriptors, not 4.");
+            if (descriptors.Count(descriptor => descriptor.Tag == "213") != 2 || descriptors.Count(descriptor => descriptor.Tag == "216") != 2)
+                throw new InvalidOperationException("The first slice does not hold two '213' and two '216' descriptors.");
+            foreach (Wild3StageDescriptor descriptor in descriptors)
+            {
+                // The '213' descriptor names the stage's own records; the '216' one is the stage's header.
+                int named = descriptor.Tag == "213" ? 13 : 0;
+                if (descriptor.Pointers.Count != named)
+                    throw new InvalidOperationException($"The {descriptor.Tag} descriptor names {descriptor.Pointers.Count} records, not {named}.");
+                foreach (uint pointer in descriptor.Pointers)
+                    if (pointer < Wild3Map.Base || pointer - Wild3Map.Base >= (uint)map.Length)
+                        throw new InvalidOperationException("A stage descriptor names a record outside the map image.");
+            }
+            // The descriptor block carries the animation magic behind its tag.
+            bool magic = false;
+            for (int index = 0; index < world.Blocks.Count && !magic; index++)
+            {
+                byte[] block = map.Block(world, index);
+                if (block.Length < 12) continue;
+                if (block[3] != 0 || block[0] != (byte)'2' || block[1] != (byte)'1') continue;
+                magic = block[8] == 0x0A && block[9] == 0x41 && block[10] == 0x4E && block[11] == 0x4D;
+            }
+            if (!magic) throw new InvalidOperationException("No stage descriptor of the first slice carries the animation magic.");
+
+            // The world map's cells: three hundred and seventy-two of them.
+            IReadOnlyList<Wild3MapCell> cells = map.Cells(world);
+            if (cells.Count != 372) throw new InvalidOperationException($"The world map holds {cells.Count} cells, not 372.");
+            Wild3MapCell first = cells[0];
+            if (first.Flags != 0x20100001) throw new InvalidOperationException($"The world map's first cell carries the flags {first.Flags:X8}, not 20100001.");
+            if (!first.Stands) throw new InvalidOperationException("The world map's first cell does not stand on the stage's ground.");
+            // The disc writes the first cell's x as the denormal 0x00010000, which is a number so small it is zero.
+            if (Math.Abs(first.X) > 1e-3f || first.Y != 0 || first.Z != 128)
+                throw new InvalidOperationException("The world map's first cell is not where the disc puts it.");
+            if (first.Entries.Count != 1) throw new InvalidOperationException("The world map's first cell does not hold one entry.");
+            Wild3MapVertex entry = first.Numbers[0];
+            if (entry.W != 1) throw new InvalidOperationException("The world map's first cell's entry does not end with the disc's own one.");
+            float length = (float)Math.Sqrt(entry.X * entry.X + entry.Y * entry.Y + entry.Z * entry.Z);
+            if (Math.Abs(length - 1) > 0.001f)
+                throw new InvalidOperationException($"The world map's first cell's entry is not a unit length ({length}).");
+
+            // The world map's own numbers: the field's scale, its length, its offset, its height, and the count of
+            // its cells.
+            Wild3MapNumbers values = map.Values(world);
+            if (values.Words.Count < 8) throw new InvalidOperationException($"The world map's numbers hold {values.Words.Count} values, not the disc's.");
+            float[] expected = [-0.5f, 32500f, -1100f, 20f, 0f, 12000f, 0f];
+            for (int index = 0; index < expected.Length; index++)
+                if (values.Float(index) != expected[index])
+                    throw new InvalidOperationException($"The world map's number {index} is {values.Float(index)}, not {expected[index]}.");
+            // The eighth word is a whole number where the words before it are floats.
+            if (values.Words[7] != 372)
+                throw new InvalidOperationException($"The world map's eighth number is the word {values.Words[7]}, not 372.");
+            if (values.CellCount != cells.Count)
+                throw new InvalidOperationException($"The world map's own count of its cells is {values.CellCount}, not {cells.Count}.");
+
+            // A stage's cells: the places the stage puts its objects, and the ground they stand on.
+            Wild3MapSlice stage = map.Slices[12];
+            IReadOnlyList<Wild3MapCell> stageCells = map.Cells(stage);
+            if (stageCells.Count != 22) throw new InvalidOperationException($"The twelfth slice holds {stageCells.Count} cells, not 22.");
+            Wild3MapCell place = stageCells.First(cell => cell.Names);
+            if (place.Place.X != 280 || place.Place.Y != -140 || place.Place.Z != 35)
+                throw new InvalidOperationException($"The stage's first place is not where the disc puts it ({place.Place.X}, {place.Place.Y}, {place.Place.Z}).");
+            Wild3MapCell ground = stageCells.First(cell => cell.Stands && cell.Numbers.Count > 0);
+            Wild3MapVertex normal = ground.Numbers[0];
+            float up = (float)Math.Sqrt(normal.X * normal.X + normal.Y * normal.Y + normal.Z * normal.Z);
+            if (Math.Abs(up - 1) > 0.001f)
+                throw new InvalidOperationException($"The stage's ground does not carry a unit normal ({up}).");
+
+            // The area's meshes: the stage's own props, each written in the disc's own ground format, and the
+            // ground the stage stands in at the disc's own full detail.
+            IReadOnlyList<Wild3StageMesh> props = map.Props(world);
+            if (props.Count != 39) throw new InvalidOperationException($"The world map's area holds {props.Count} meshes, not 39.");
+            int propCorners = props.Sum(prop => prop.Corners.Count);
+            if (propCorners != 62860) throw new InvalidOperationException($"The world map's area holds {propCorners} corners, not 62860.");
+            if (props[0].Corners.Count != 3 || props[0].TriangleCount != 1)
+                throw new InvalidOperationException("The first of the world map's area's meshes is not the piece the disc writes.");
+            foreach (Wild3StageMesh prop in props)
+                foreach (Wild3StageMesh.Corner corner in prop.Corners)
+                    if (corner.Colour.W <= 0) throw new InvalidOperationException("A corner of the world map's area is drawn with no colour of its own.");
+            float far = props.SelectMany(prop => prop.Corners).Max(corner => corner.Place.X);
+            if (Math.Abs(far - 32500f) > 0.01f)
+                throw new InvalidOperationException($"The world map's own ground reaches {far}, not 32500.");
+            IReadOnlyList<Wild3StageMesh> stageProps = map.Props(stage);
+            if (stageProps.Count != 7) throw new InvalidOperationException($"The twelfth slice holds {stageProps.Count} meshes, not 7.");
+
+            // The objects of the world map: the box each takes up and the boxes it is made of. The box an object
+            // takes up is the union of the boxes it is made of: its far end in each direction is the farthest of
+            // theirs and its fourth number is the largest of theirs.
+            IReadOnlyList<Wild3MapObject> objects = map.Objects(world);
+            if (objects.Count == 0) throw new InvalidOperationException("The world map holds no objects.");
+            foreach (Wild3MapObject item in objects)
+            {
+                if (item.Boxes.Count == 0) throw new InvalidOperationException("An object of the world map holds no boxes.");
+                if (float.IsNaN(item.Box.Fourth) || float.IsInfinity(item.Box.Fourth))
+                    throw new InvalidOperationException("An object of the world map has no size.");
+                if (Math.Abs(item.Box.Minimum.X - item.Boxes.Min(box => box.Minimum.X)) > 0.01f ||
+                    Math.Abs(item.Box.Maximum.X - item.Boxes.Max(box => box.Maximum.X)) > 0.01f ||
+                    Math.Abs(item.Box.Minimum.Y - item.Boxes.Min(box => box.Minimum.Y)) > 0.01f ||
+                    Math.Abs(item.Box.Maximum.Y - item.Boxes.Max(box => box.Maximum.Y)) > 0.01f ||
+                    Math.Abs(item.Box.Minimum.Z - item.Boxes.Min(box => box.Minimum.Z)) > 0.01f ||
+                    Math.Abs(item.Box.Maximum.Z - item.Boxes.Max(box => box.Maximum.Z)) > 0.01f ||
+                    Math.Abs(item.Box.Fourth - item.Boxes.Max(box => box.Fourth)) > 0.01f)
+                    throw new InvalidOperationException("An object of the world map does not take up the union of its own boxes.");
+            }
+            // One object of the world map: the disc gives it a known box.
+            Wild3MapObject firstObject = objects.First(item =>
+                Math.Abs(item.Box.Minimum.X - (-25.45619f)) < 0.01f &&
+                Math.Abs(item.Box.Maximum.X - 48.50224f) < 0.01f &&
+                Math.Abs(item.Box.Minimum.Y - (-91.46317f)) < 0.01f &&
+                Math.Abs(item.Box.Maximum.Y - 1.80119f) < 0.01f);
+            if (firstObject.Boxes.Count != 12)
+                throw new InvalidOperationException($"The world map's object holds {firstObject.Boxes.Count} boxes, not 12.");
+            if (Math.Abs(firstObject.Box.Fourth - 50.32928f) > 0.01f)
+                throw new InvalidOperationException($"The world map's object has the fourth number {firstObject.Box.Fourth}, not 50.32928.");
+
+            // The map as a whole: nearly every slice carries the stage's own records, and most carry cells.
+            int withCells = 0;
+            for (int index = 0; index < map.Slices.Count; index++)
+                if (map.Cells(map.Slices[index]).Count > 0) withCells++;
+            if (withCells < 800)
+                throw new InvalidOperationException($"Only {withCells} of the map's slices hold cells.");
+
+            // The meshes the map holds: every mesh on the disc begins the same way and expands to a whole number of
+            // sixteen-byte items. The world map holds one, and the area of the attract stage holds two.
+            IReadOnlyList<Wild3PackedBlock> worldMeshes = map.Meshes(world);
+            if (worldMeshes.Count != 39) throw new InvalidOperationException($"The world map holds {worldMeshes.Count} meshes, not 39.");
+            foreach (Wild3PackedBlock mesh in worldMeshes)
+            {
+                if (mesh.ExpandedSize % Wild3PackedBlock.MeshItemBytes != 0)
+                    throw new InvalidOperationException($"A mesh of the world map expands to {mesh.ExpandedSize} bytes, not a whole number of sixteen-byte items.");
+                if (mesh.Stored.Length >= mesh.ExpandedSize)
+                    throw new InvalidOperationException("A mesh of the world map is not packed smaller than it expands to.");
+            }
+            IReadOnlyList<Wild3PackedBlock> openingMeshes = map.Meshes(map.Slices[904]);
+            if (openingMeshes.Count != 2) throw new InvalidOperationException($"The area of the stage the game starts on holds {openingMeshes.Count} meshes, not 2.");
+            foreach (Wild3PackedBlock mesh in openingMeshes)
+            {
+                if (mesh.ExpandedSize != 336 || mesh.MeshItems != 21)
+                    throw new InvalidOperationException($"A mesh of the opening area expands to {mesh.ExpandedSize} bytes, not 336.");
+                if (mesh.Tag.Length != 0) throw new InvalidOperationException($"A mesh of the opening area carries the tag {mesh.Tag}.");
+            }
+            // Every mesh of the map expands to a whole number of sixteen-byte items. The map keeps most of its areas
+            // in pools, and the pool's sections hold the meshes.
+            int withMesh = 0;
+            for (int index = 0; index < map.Slices.Count; index += 37)
+                foreach (Wild3PackedBlock mesh in map.Meshes(map.Slices[index]))
+                {
+                    withMesh++;
+                    if (mesh.ExpandedSize % Wild3PackedBlock.MeshItemBytes != 0)
+                        throw new InvalidOperationException($"A mesh of the map expands to {mesh.ExpandedSize} bytes, not a whole number of sixteen-byte items.");
+                    if (mesh.Stored.Length >= mesh.ExpandedSize)
+                        throw new InvalidOperationException("A mesh of the map is not packed smaller than it expands to.");
+                }
+            if (withMesh < 100)
+                throw new InvalidOperationException($"The map's slices hold {withMesh} meshes, not the disc's many.");
+
+            GD.Print($"MAP_CONTRACTS_OK: {map.Slices.Count} map slices, the world map's {cells.Count} cells, {descriptors.Count} stage descriptors, {objects.Count} objects, {withCells} slices with cells and {withMesh} meshes read from the installed disc");
+            GetTree().Quit(0);
+        }
+        catch (Exception error)
+        {
+            GD.PrintErr("MAP_CONTRACTS_FAILED: " + error.ToString());
+            GetTree().Quit(1);
+        }
+    }
+}

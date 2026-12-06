@@ -1,0 +1,1878 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+using System;
+using System.Buffers.Binary;
+using System.Collections.Generic;
+using System.IO;
+using System.Text;
+
+namespace Wol.Games.Wild3;
+
+/// <summary>Retail Wild Arms 3 item IDs from <c>0x002DF038</c> in <c>SCUS_972.03</c>.</summary>
+public static class Wild3ItemIds
+{
+    public const int HealBerry = 0;
+    public const int PotionBerry = 1;
+    public const int MegaBerry = 2;
+    public const int ReviveFruit = 3;
+    public const int Antidote = 4;
+    public const int Medicine = 5;
+    public const int PixieDust = 6;
+    public const int Pinwheel = 7;
+    public const int ToyHammer = 8;
+    public const int PeppyAcorn = 9;
+    public const int BreathMint = 10;
+    public const int SeedPowder = 11;
+    public const int Magicleanser = 12;
+    public const int Nectar = 13;
+    public const int HolyRoot = 14;
+    public const int Ambrosia = 15;
+    public const int TinyFlower = 16;
+    public const int MiniCarrot = 17;
+    public const int FullCarrot = 18;
+    public const int LuckyCard = 19;
+    public const int GellaCard = 20;
+    public const int GrabBag = 21;
+    public const int BigGrabBag = 22;
+    public const int LvlApple = 23;
+    public const int GimelCoin = 24;
+    public const int RelicCoin = 25;
+    public const int Duplicator = 26;
+    public const int ExodusOrb = 27;
+    public const int TeleportOrb = 28;
+    public const int GrowthEgg = 34;
+    public const int Moonstone = 37;
+    public const int WeatherVane = 85;
+    public const int SheriffStar = 91;
+    public const int MigrantSeal = 95;
+    public const int ExFileKey = 97;
+    public const int GoddessIdol = 136;
+}
+
+/// <summary>The four tunable ARM parameters at a Wild Arms 3 ARM Meister (SHT, HIT, BLT, WGT).</summary>
+public enum Wild3ArmStat
+{
+    Shot = 0,
+    Hit = 1,
+    Bullets = 2,
+    Weight = 3,
+}
+
+/// <summary>Filgaia traversal transport modes in Wild Arms 3.</summary>
+public enum Wild3Transport
+{
+    Foot = 0,
+    Horse = 1,
+    Sandcraft = 2,
+    Lombardia = 3,
+}
+
+/// <summary>Equippable Wild Arms 3 Gear modifiers (Defense, Reflex, Status Immunity).</summary>
+/// <summary>Retail EX File extras unlocked by spending EX File Keys.</summary>
+[Flags]
+public enum Wild3ExUnlock
+{
+    None = 0,
+    SoundTest = 1 << 0,
+    MonsterEncyclopedia = 1 << 1,
+    ArtGallery = 1 << 2,
+    EventTheater = 1 << 3,
+    MiniGames = 1 << 4,
+    ExtraBosses = 1 << 5,
+    NewGamePlus = 1 << 6,
+    Costumes = 1 << 7,
+}
+
+/// <summary>Retail Guardian Medium stat bonuses stacked across a character's 3 equipped Medium slots.</summary>
+public readonly record struct Wild3MediumBonus(int Atp, int Dfp, int Mag, int Mgr, int Rfx, int Aim, int Eva);
+
+/// <summary>Retail 3-tier Wild Arms 3 encounter alert state (Green=Free cancel, White=1 ECN, Red=Forced).</summary>
+public enum Wild3EncounterTier
+{
+    GreenFree = 0,
+    WhiteCancellable = 1,
+    RedForced = 2,
+}
+
+/// <summary>Sandcraft weapon loadout for Sea of Sand battles.</summary>
+public enum Wild3SandcraftWeapon
+{
+    Cannon = 0,
+    Torpedo = 1,
+    Beam = 2,
+}
+
+public readonly record struct Wild3Gear(int ItemId, string Name, int BonusDefense, int BonusRfx, Wild3Status Immunity);
+
+/// <summary>Non-mutating preview metadata read from a binary campaign save slot.</summary>
+public readonly record struct Wild3SaveSummary(
+    string LeaderName,
+    int LeaderLevel,
+    int Gella,
+    int StageModule,
+    int MapSlice,
+    double PlayTimeSeconds,
+    int Chapter = 0,
+    bool GameCleared = false,
+    float CompletionPercent = 0f,
+    int ExFileKeys = 0,
+    int DefeatedMonsters = 0);
+
+/// <summary>Wild Arms 3 Personal Skills learned by spending PS Points earned on level-up.</summary>
+public enum Wild3PersonalSkill
+{
+    HpUp = 0,
+    FpAdvance = 1,
+    Counter = 2,
+    Attacker = 3,
+    Defender = 4,
+    Sorcery = 5,
+    Resister = 6,
+    Initiative = 7,
+    StatusLock = 8,
+    GreenThumb = 9,
+    GellaBoost = 10,
+    ExpBoost = 11,
+    ClearMind = 12,
+}
+
+/// <summary>Wild Arms 3 elemental affinities for Arcana spells, Guardian Mediums, and monster weaknesses.</summary>
+public enum Wild3Element
+{
+    None = 0,
+    Fire = 1,
+    Water = 2,
+    Wind = 3,
+    Earth = 4,
+    Light = 5,
+    Dark = 6,
+}
+
+/// <summary>End-to-end Wild Arms 3 retail story progression beats from Runaway Express through Final Boss Beatrice.</summary>
+public enum Wild3StoryBeat
+{
+    RunawayExpressIntro = 0,
+    VirginiaPrologue = 1,
+    JetPrologue = 2,
+    ClivePrologue = 3,
+    GallowsPrologue = 4,
+    TrainHeistJanus = 5,
+    Chapter1Filgaia = 6,
+    Chapter2Prophets = 7,
+    Chapter3Yggdrasil = 8,
+    Chapter4Nightmare = 9,
+    FinalBossBeatrice = 10,
+    GameCleared = 11,
+}
+
+/// <summary>Wild Arms 3 character Luck / Condition rating affecting Criticals, Drops, and Evasion.</summary>
+public enum Wild3Luck
+{
+    Worst = 0,
+    Bad = 1,
+    Normal = 2,
+    Good = 3,
+    Best = 4,
+}
+
+/// <summary>Wild Arms 3 status ailments on a party member.</summary>
+[Flags]
+public enum Wild3Status
+{
+    None = 0,
+    Poison = 1 << 0,
+    Paralysis = 1 << 1,
+    Confusion = 1 << 2,
+    Sleep = 1 << 3,
+    Disease = 1 << 4,
+    Amnesia = 1 << 5,
+    Misery = 1 << 6,
+    Glass = 1 << 7,
+    Fallen = 1 << 8,
+}
+
+/// <summary>Wild Arms 3's signature field exploration tools carried by the four drifters (plus Radar).</summary>
+public enum Wild3Tool
+{
+    Tindercrest = 0, // Virginia
+    Boomerang = 1,   // Jet
+    Bombs = 2,       // Clive
+    Freezer = 3,     // Gallows
+    Radar = 4,       // Filgaia Search / Radar
+}
+
+/// <summary>One party member's combat and progression state in the campaign roster.</summary>
+public sealed class Wild3PartyMember(string name, int level, int maxHp, int maxMp, int attack, int defense, int maxBullets = 6)
+{
+    public string Name { get; set; } = name;
+    public int Level { get; set; } = level;
+    public int Hp { get; set; } = maxHp;
+    public int MaxHp { get; set; } = maxHp;
+    public int Mp { get; set; } = maxMp;
+    public int MaxMp { get; set; } = maxMp;
+    public int Attack { get; set; } = attack;
+    public int Defense { get; set; } = defense;
+    public int Experience { get; set; }
+    public int MaxBullets { get; set; } = Math.Max(1, maxBullets);
+    public int Bullets { get; set; } = Math.Max(1, maxBullets);
+    public int Fp { get; set; } = Math.Clamp(level, 1, 100);
+    public int ForceLevel => Fp / 25;
+    public int ArmUpgradeLevel { get; set; }
+    public int Aim { get; set; } = 85;
+    public int Eva { get; set; } = 15;
+    public int Rfx { get; set; } = 30;
+    public int EquippedMediumId { get; set; } = -1;
+    public int MediumSlot1 { get; set; } = -1;
+    public int MediumSlot2 { get; set; } = -1;
+    public bool BackRow { get; set; }
+    public int GetMediumSlot(int slot) => slot switch { 0 => EquippedMediumId, 1 => MediumSlot1, 2 => MediumSlot2, _ => -1 };
+    public void SetMediumSlot(int slot, int mediumId)
+    {
+        switch (slot) { case 0: EquippedMediumId = mediumId; break; case 1: MediumSlot1 = mediumId; break; case 2: MediumSlot2 = mediumId; break; }
+    }
+    public Wild3Status Status { get; set; } = Wild3Status.None;
+    public int PsPoints { get; set; }
+    public int HpUpRank { get; set; }
+    public int FpAdvanceRank { get; set; }
+    public int CounterRank { get; set; }
+    public int EquippedGearId { get; set; } = -1;
+    public int Vit { get; set; } = 100;
+    public Wild3Luck Luck { get; set; } = Wild3Luck.Normal;
+    public string ArmName { get; set; } = name switch { "Virginia" => "Twin Shooters", "Jet" => "Assault Rifle", "Clive" => "Sniper Rifle", "Gallows" => "Shotgun", _ => "ARM" };
+    public int ShotLevel { get; set; }
+    public int HitLevel { get; set; }
+    public int BulletLevel { get; set; }
+    public int WeightLevel { get; set; }
+    public int AttackerRank { get; set; }
+    public int DefenderRank { get; set; }
+    public int SorceryRank { get; set; }
+    public int ResisterRank { get; set; }
+    public int InitiativeRank { get; set; }
+    public int StatusLockRank { get; set; }
+    public int GreenThumbRank { get; set; }
+    public int GellaBoostRank { get; set; }
+    public int ExpBoostRank { get; set; }
+    public int ClearMindRank { get; set; }
+
+    /// <summary>Formats all learned Personal Skill ranks as a concise summary (or "None" if unspent).</summary>
+    public string FormatLearnedPersonalSkills()
+    {
+        var tags = new List<string>();
+        if (HpUpRank > 0) tags.Add($"HP+{HpUpRank}");
+        if (FpAdvanceRank > 0) tags.Add($"FP+{FpAdvanceRank}");
+        if (CounterRank > 0) tags.Add($"CTR+{CounterRank}");
+        if (AttackerRank > 0) tags.Add($"ATK+{AttackerRank}");
+        if (DefenderRank > 0) tags.Add($"DEF+{DefenderRank}");
+        if (SorceryRank > 0) tags.Add($"MAG+{SorceryRank}");
+        if (ResisterRank > 0) tags.Add($"RES+{ResisterRank}");
+        if (InitiativeRank > 0) tags.Add($"RFX+{InitiativeRank}");
+        if (StatusLockRank > 0) tags.Add($"WARD+{StatusLockRank}");
+        if (GreenThumbRank > 0) tags.Add($"GRN+{GreenThumbRank}");
+        if (GellaBoostRank > 0) tags.Add($"G+{GellaBoostRank}");
+        if (ExpBoostRank > 0) tags.Add($"EXP+{ExpBoostRank}");
+        if (ClearMindRank > 0) tags.Add($"VIT+{ClearMindRank}");
+        return tags.Count > 0 ? string.Join(" ", tags) : "None";
+    }
+    public bool NeedsReload => Bullets <= 0;
+    /// <summary>Retail Wild Arms 3 maximum character level (Lv100 starts every battle with 100 FP).</summary>
+    public const int MaxLevel = 100;
+
+    /// <summary>Remaining EXP required to reach the next level (0 at <see cref="MaxLevel"/>).</summary>
+    public int ExpToNextLevel => Level >= MaxLevel ? 0 : Math.Max(0, Level * 100 - Experience);
+
+    /// <summary>Applies one retail level-up (+25 MaxHp capped at 9999, full HP, +4 ATP, +3 DFP, +2 RFX, +1 PS Point) up to <see cref="MaxLevel"/>.</summary>
+    public bool ApplyLevelUp()
+    {
+        if (Level >= MaxLevel) return false;
+        Level++;
+        MaxHp = Math.Min(9999, MaxHp + 25);
+        Hp = MaxHp;
+        Mp = MaxMp;
+        Attack += 4;
+        Defense += 3;
+        Rfx += 2;
+        PsPoints++;
+        return true;
+    }
+
+    public int ArmPowerRating => Attack * 2 + MaxBullets * 10 + Aim + ArmUpgradeLevel * 15;
+}
+
+/// <summary>
+/// Wild Arms 3's campaign state: the values the game's scripts read and write (flags and counters), the party
+/// roster, Gella, and the active stage/slice. It is the single authoritative mutable state on the game thread.
+/// </summary>
+public sealed class Wild3World(int valueCount)
+{
+    private const uint SaveMagic = 0x33415753; // "SWA3"
+    private const int SaveVersion = 14;
+
+    /// <summary>How many values the campaign state holds.</summary>
+    public int ValueCount { get; } = valueCount;
+
+    private readonly int[] _values = new int[valueCount];
+    private readonly int[] _items = new int[Wild3Catalog.ItemCount];
+    private readonly byte[] _bestiary = new byte[56]; // 448 bits for 440 BTLMON.BIN monsters
+    private readonly int[] _gardenItem = [-1, -1, -1, -1];
+    private readonly int[] _gardenGrowth = new int[4];
+    private readonly byte[] _chests = new byte[48]; // 384 bits for Filgaia treasure chests
+    private readonly List<Wild3PartyMember> _party = [];
+
+    /// <summary>The current Gella balance (0..9,999,999).</summary>
+    public int Gella { get; set; }
+
+    /// <summary>The active stage module index (-1 if unset).</summary>
+    public int StageModule { get; set; } = -1;
+
+    /// <summary>The active map slice index (-1 if unset).</summary>
+    public int MapSlice { get; set; } = -1;
+
+    /// <summary>Wild Arms 3 Migrant Level used to cancel field encounters via the ECN gauge.</summary>
+    /// <summary>Retail Wild Arms 3 maximum Migrant Level (20).</summary>
+    public const int MaxMigrantLevel = 20;
+
+    public int MigrantLevel { get; set; } = 1;
+
+    /// <summary>Wild Arms 3 Encounter Gauge (ECN, 0..10) spent to cancel random encounters on the field.</summary>
+    public int EncounterGauge { get; set; } = 10;
+
+    /// <summary>Index (0..3) of the current lead character on the field, determining the active field Tool.</summary>
+    public int ActiveLeaderIndex { get; set; }
+
+    /// <summary>Total campaign play time in seconds, persisted in saves and shown in the Camp Menu.</summary>
+    public double PlayTimeSeconds { get; set; }
+
+    /// <summary>Bitmask of Filgaia locations discovered via Radar / Search (up to 64 locations).</summary>
+    public ulong DiscoveredLocations { get; set; }
+
+    /// <summary>Current Filgaia transport mode (Foot, Horse, Sandcraft, Lombardia).</summary>
+    public Wild3Transport ActiveTransport { get; private set; } = Wild3Transport.Foot;
+
+    /// <summary>Bitmask of unlocked transport modes (bit 0 = Foot is always unlocked).</summary>
+    public int UnlockedTransports { get; private set; } = 1;
+
+    /// <summary>Count of unlocked Filgaia transports (1..4: Foot, Horse, Sandcraft, Lombardia).</summary>
+    public int UnlockedTransportCount => System.Numerics.BitOperations.PopCount((uint)(UnlockedTransports & 0x0F));
+
+    /// <summary>Movement speed multiplier for <see cref="ActiveTransport"/>.</summary>
+    public float TransportSpeedMultiplier => ActiveTransport switch
+    {
+        Wild3Transport.Horse => 1.8f + HorseStaminaLevel * 0.15f,
+        Wild3Transport.Sandcraft => 2.2f + SandcraftHullLevel * 0.1f,
+        Wild3Transport.Lombardia => 3.5f + LombardiaLevel * 0.25f,
+        _ => 1.0f,
+    };
+
+    /// <summary>Unlocks <paramref name="transport"/> for Filgaia traversal.</summary>
+    public void UnlockTransport(Wild3Transport transport)
+    {
+        if (transport < Wild3Transport.Foot || transport > Wild3Transport.Lombardia) return;
+        UnlockedTransports |= 1 << (int)transport;
+    }
+
+    /// <summary>Mounts or switches to <paramref name="transport"/> if unlocked.</summary>
+    public bool SetTransport(Wild3Transport transport)
+    {
+        if (transport < Wild3Transport.Foot || transport > Wild3Transport.Lombardia) return false;
+        if ((UnlockedTransports & (1 << (int)transport)) == 0) return false;
+        ActiveTransport = transport;
+        return true;
+    }
+
+    /// <summary>Resolves retail Gear stat bonuses for <paramref name="gearItemId"/>.</summary>
+    public static Wild3Gear ResolveGear(int gearItemId) => gearItemId switch
+    {
+        Wild3ItemIds.Moonstone => new Wild3Gear(gearItemId, "Moonstone", 6, 4, Wild3Status.Poison),
+        Wild3ItemIds.WeatherVane => new Wild3Gear(gearItemId, "Weather Vane", 4, 12, Wild3Status.None),
+        Wild3ItemIds.GoddessIdol => new Wild3Gear(gearItemId, "Goddess Idol", 10, 6, Wild3Status.Poison | Wild3Status.Paralysis),
+        Wild3ItemIds.SheriffStar => new Wild3Gear(gearItemId, "Sheriff Star", 20, 20, Wild3Status.Poison | Wild3Status.Paralysis | Wild3Status.Sleep | Wild3Status.Confusion | Wild3Status.Disease | Wild3Status.Amnesia | Wild3Status.Misery | Wild3Status.Glass),
+        _ => new Wild3Gear(-1, "None", 0, 0, Wild3Status.None),
+    };
+
+    /// <summary>Equips Gear <paramref name="gearItemId"/> on <paramref name="memberIndex"/> (or -1 to unequip).</summary>
+    /// <summary>Formats a concise ASCII stat, immunity, and party-equipped summary for retail Gear <paramref name="gearItemId"/>, or empty if not Gear.</summary>
+    public string FormatGearSummary(int gearItemId)
+    {
+        Wild3Gear g = ResolveGear(gearItemId);
+        if (g.ItemId < 0) return "";
+        int equipped = 0;
+        foreach (Wild3PartyMember m in _party) if (m.EquippedGearId == gearItemId) equipped++;
+        string imm = g.Immunity == Wild3Status.None ? ""
+            : (gearItemId == Wild3ItemIds.SheriffStar ? " [Immune:All]" : $" [Immune:{g.Immunity}]");
+        return $"DFP+{g.BonusDefense} RFX+{g.BonusRfx}{imm} (Equipped:{equipped})";
+    }
+
+    public bool EquipGear(int memberIndex, int gearItemId)
+    {
+        if (memberIndex < 0 || memberIndex >= _party.Count) return false;
+        if (gearItemId >= 0 && ResolveGear(gearItemId).ItemId < 0) return false;
+        _party[memberIndex].EquippedGearId = gearItemId;
+        return true;
+    }
+
+    /// <summary>Tunes one of the four retail ARM parameters (SHT, HIT, BLT, WGT) for <paramref name="memberIndex"/>.</summary>
+    public int UpgradeArmStat(int memberIndex, Wild3ArmStat stat)
+    {
+        if (memberIndex < 0 || memberIndex >= _party.Count) return 0;
+        if (stat is not (Wild3ArmStat.Shot or Wild3ArmStat.Hit or Wild3ArmStat.Bullets or Wild3ArmStat.Weight)) return 0;
+        Wild3PartyMember m = _party[memberIndex];
+        if (m.ArmUpgradeLevel >= 15) return 0;
+        int cost = 100 * (m.ArmUpgradeLevel + 1);
+        if (Gella < cost) return 0;
+        Gella -= cost;
+        m.ArmUpgradeLevel++;
+        switch (stat)
+        {
+            case Wild3ArmStat.Shot: m.ShotLevel++; m.Attack += 8; break;
+            case Wild3ArmStat.Hit: m.HitLevel++; m.Aim = Math.Min(100, m.Aim + 5); break;
+            case Wild3ArmStat.Bullets: m.BulletLevel++; m.MaxBullets++; m.Bullets = m.MaxBullets; break;
+            case Wild3ArmStat.Weight: m.WeightLevel++; m.Rfx += 5; break;
+        }
+        return cost;
+    }
+
+    /// <summary>Resets <paramref name="memberIndex"/>'s ARM customizations and refunds 50% of invested Gella.</summary>
+    public int RefundArmUpgrades(int memberIndex)
+    {
+        if (memberIndex < 0 || memberIndex >= _party.Count) return 0;
+        Wild3PartyMember m = _party[memberIndex];
+        if (m.ArmUpgradeLevel <= 0) return 0;
+        int totalInvested = 0;
+        for (int lv = 1; lv <= m.ArmUpgradeLevel; lv++) totalInvested += 100 * lv;
+        int refund = totalInvested / 2;
+        int generalUpgrades = Math.Max(0, m.ArmUpgradeLevel - (m.ShotLevel + m.HitLevel + m.BulletLevel + m.WeightLevel));
+        m.Attack = Math.Max(10, m.Attack - m.ShotLevel * 8 - generalUpgrades * 6);
+        m.Aim = Math.Max(60, m.Aim - m.HitLevel * 5);
+        m.MaxBullets = Math.Max(1, m.MaxBullets - m.BulletLevel - generalUpgrades);
+        m.Bullets = Math.Min(m.Bullets, m.MaxBullets);
+        m.Rfx = Math.Max(10, m.Rfx - m.WeightLevel * 5);
+        m.ArmUpgradeLevel = m.ShotLevel = m.HitLevel = m.BulletLevel = m.WeightLevel = 0;
+        Gella = (int)Math.Min(Wild3EventVm.MaxGella, (long)Gella + refund);
+        return refund;
+    }
+
+    /// <summary>Reloads every party member's ARM to full capacity out of battle.</summary>
+    public void ReloadAllParty()
+    {
+        foreach (Wild3PartyMember m in _party) m.Bullets = m.MaxBullets;
+    }
+
+    /// <summary>Records monster <paramref name="monsterId"/> (0..439) as defeated in the campaign Bestiary; returns true if newly discovered.</summary>
+    public bool RecordDefeatedMonster(int monsterId)
+    {
+        if (monsterId < 0 || monsterId >= Wild3MonsterArchive.EntryCount) return false;
+        if (HasDefeatedMonster(monsterId)) return false;
+        _bestiary[monsterId >> 3] |= (byte)(1 << (monsterId & 7));
+        if (DefeatedMonsterCount == Wild3MonsterArchive.EntryCount) AwardExFileKey(1);
+        return true;
+    }
+
+    /// <summary>True when monster <paramref name="monsterId"/> has been defeated at least once.</summary>
+    public bool HasDefeatedMonster(int monsterId) =>
+        monsterId >= 0 && monsterId < Wild3MonsterArchive.EntryCount && (_bestiary[monsterId >> 3] & (1 << (monsterId & 7))) != 0;
+
+    /// <summary>Total distinct monster species recorded in the campaign Bestiary.</summary>
+    public int DefeatedMonsterCount
+    {
+        get
+        {
+            int count = 0;
+            for (int i = 0; i < _bestiary.Length; i++)
+                count += System.Numerics.BitOperations.PopCount(_bestiary[i]);
+            return count;
+        }
+    }
+
+    /// <summary>Rests at a Filgaia Inn: spends <paramref name="cost"/> Gella to restore full HP, clear status, reload ARMs, and refill ECN.</summary>
+    /// <summary>Retail Wild Arms 3 EX File Keys earned for Sound Test, Art Gallery, and New Game+ extras.</summary>
+    public int ExFileKeys { get; private set; }
+
+    /// <summary>Current campaign chapter (0 = Character Prologues, 1..4 = Main Chapters).</summary>
+    public int CurrentChapter { get; set; }
+
+    /// <summary>Current retail story milestone from Runaway Express intro through Beatrice &amp; Game Cleared.</summary>
+    public Wild3StoryBeat StoryBeat { get; private set; } = Wild3StoryBeat.RunawayExpressIntro;
+
+    /// <summary>Advances <see cref="StoryBeat"/> forward and keeps <see cref="CurrentChapter"/> synchronized.</summary>
+    public void AdvanceStoryBeat(Wild3StoryBeat beat)
+    {
+        if (beat < Wild3StoryBeat.RunawayExpressIntro || beat > Wild3StoryBeat.GameCleared) return;
+        bool newlyCleared = StoryBeat != Wild3StoryBeat.GameCleared && beat == Wild3StoryBeat.GameCleared;
+        if (beat > StoryBeat) StoryBeat = beat;
+        CurrentChapter = StoryBeat switch
+        {
+            <= Wild3StoryBeat.TrainHeistJanus => 0,
+            Wild3StoryBeat.Chapter1Filgaia => 1,
+            Wild3StoryBeat.Chapter2Prophets => 2,
+            Wild3StoryBeat.Chapter3Yggdrasil => 3,
+            _ => 4,
+        };
+        if (newlyCleared) AwardExFileKey(1);
+    }
+
+    /// <summary>Returns the retail <c>BTL/BTLMON.BIN</c> boss formation IDs for <paramref name="beat"/>.</summary>
+    public static int[] StoryBossFormation(Wild3StoryBeat beat) => beat switch
+    {
+        Wild3StoryBeat.VirginiaPrologue => [102],          // Hobgob Boss (Hob's Hideout)
+        Wild3StoryBeat.JetPrologue => [24],                // Tatzelwurm (Doomed to Obscurity)
+        Wild3StoryBeat.ClivePrologue => [63],              // Goldrake (Den of Miasma)
+        Wild3StoryBeat.GallowsPrologue => [98, 98],        // Fallen Sanctuary trial
+        Wild3StoryBeat.TrainHeistJanus => [310, 348, 351], // Janus + Dario + Romero (Runaway Express)
+        Wild3StoryBeat.Chapter2Prophets => [8],            // Armordrake
+        Wild3StoryBeat.Chapter3Yggdrasil => [354],         // Siegfried
+        Wild3StoryBeat.FinalBossBeatrice => [360],         // Beatrice (Final Boss)
+        Wild3StoryBeat.GameCleared => [397],               // Ragu O Ragla (Abyss Floor 100 Superboss)
+        _ => [98],
+    };
+
+    /// <summary>Configures a solo-drifter party for one of the 4 retail character prologues (0=Virginia, 1=Jet, 2=Clive, 3=Gallows).</summary>
+    public void SetPrologueSoloParty(Wild3Catalog catalog, int characterIndex)
+    {
+        if (catalog.PartyNames.Count == 0) return;
+        int idx = Math.Clamp(characterIndex, 0, catalog.PartyNames.Count - 1);
+        ReadOnlySpan<int> armCaps = [6, 5, 2, 4];
+        int cap = idx < armCaps.Length ? armCaps[idx] : 6;
+        _party.Clear();
+        _party.Add(new Wild3PartyMember(catalog.PartyNames[idx], 1, 180 + idx * 20, 30, 24 + idx * 2, 14 + idx, cap) { EquippedMediumId = idx });
+        ActiveLeaderIndex = 0;
+        StoryBeat = (Wild3StoryBeat)(1 + idx);
+    }
+
+    /// <summary>Converges all 4 drifters (Virginia, Jet, Clive, Gallows) into the full party aboard the Runaway Express.</summary>
+    public void ConvergeFullParty(Wild3Catalog catalog)
+    {
+        ReadOnlySpan<int> armCaps = [6, 5, 2, 4];
+        for (int i = 0; i < catalog.PartyNames.Count; i++)
+        {
+            string name = catalog.PartyNames[i];
+            bool exists = false;
+            foreach (Wild3PartyMember m in _party) if (m.Name == name) { exists = true; break; }
+            if (!exists)
+            {
+                int medId = FindMediumOwner(i).MemberIndex < 0 ? i : -1;
+                _party.Add(new Wild3PartyMember(name, 1, 180 + i * 20, 30, 24 + i * 2, 14 + i, armCaps[i]) { EquippedMediumId = medId });
+            }
+        }
+        AdvanceStoryBeat(Wild3StoryBeat.TrainHeistJanus);
+    }
+
+    /// <summary>4-bit mask of completed character prologues (bit 0=Virginia, 1=Jet, 2=Clive, 3=Gallows).</summary>
+    public int CompletedPrologues { get; private set; }
+
+    /// <summary>64-bit mask of claimed Wanted Monster Guild bounties.</summary>
+    public ulong ClaimedBounties { get; private set; }
+
+    /// <summary>Marks character <paramref name="characterIndex"/> (0..3)'s prologue complete; advances to Chapter 1 once all 4 finish.</summary>
+    /// <summary>Number of completed character prologues (0..4).</summary>
+    public int CompletedPrologueCount => System.Numerics.BitOperations.PopCount((uint)(CompletedPrologues & 0x0F));
+
+    /// <summary>Returns the first uncompleted character prologue index (0..3), or 4 (Runaway Express Convergence) once all 4 are complete.</summary>
+    public int NextUncompletedPrologue()
+    {
+        for (int i = 0; i < 4; i++)
+            if ((CompletedPrologues & (1 << i)) == 0) return i;
+        return 4;
+    }
+
+    public bool CompletePrologue(int characterIndex)
+    {
+        if (characterIndex < 0 || characterIndex >= 4) return false;
+        CompletedPrologues |= 1 << characterIndex;
+        if ((CompletedPrologues & 0x0F) == 0x0F && CurrentChapter == 0)
+            CurrentChapter = 1;
+        return true;
+    }
+
+    /// <summary>Opens Filgaia treasure chest <paramref name="chestId"/> (0..383), awarding <paramref name="quantity"/> of <paramref name="itemId"/> once.</summary>
+    public bool OpenChest(int chestId, int itemId, int quantity = 1)
+    {
+        if (chestId < 0 || chestId >= 384 || quantity <= 0 || IsChestOpened(chestId)) return false;
+        _chests[chestId >> 3] |= (byte)(1 << (chestId & 7));
+        if (itemId >= 0 && itemId < Wild3Catalog.ItemCount)
+            SetItemCount(itemId, GetItemCount(itemId) + quantity);
+        if (OpenedChestCount == 318) AwardExFileKey(1);
+        return true;
+    }
+
+    /// <summary>True when Filgaia treasure chest <paramref name="chestId"/> has been opened.</summary>
+    public bool IsChestOpened(int chestId) =>
+        chestId >= 0 && chestId < 384 && (_chests[chestId >> 3] & (1 << (chestId & 7))) != 0;
+
+    /// <summary>Total distinct Filgaia treasure chests opened in this campaign.</summary>
+    public int OpenedChestCount
+    {
+        get
+        {
+            int count = 0;
+            for (int i = 0; i < _chests.Length; i++)
+                count += System.Numerics.BitOperations.PopCount(_chests[i]);
+            return count;
+        }
+    }
+
+    /// <summary>
+    /// Retail EX New Game+: resets story flags, prologues, chapter, and stage position while carrying over
+    /// Gella, EX File Keys, Migrant Level, and Bestiary progress.
+    /// </summary>
+    public void StartNewGamePlus()
+    {
+        Array.Clear(_values);
+        Array.Clear(_chests);
+        StageModule = -1;
+        MapSlice = -1;
+        StoryBeat = Wild3StoryBeat.RunawayExpressIntro;
+        OpenedDoors = 0;
+        CurrentChapter = 0;
+        CompletedPrologues = 0;
+        EncounterGauge = 10;
+        ActiveLeaderIndex = 0;
+        ActiveTransport = Wild3Transport.Foot;
+        foreach (Wild3PartyMember m in _party)
+        {
+            m.Hp = m.MaxHp;
+            m.Mp = m.MaxMp;
+            m.Vit = 100;
+            m.Status = Wild3Status.None;
+            if (m.Luck < Wild3Luck.Normal) m.Luck = Wild3Luck.Normal;
+            m.Bullets = m.MaxBullets;
+            m.Fp = Math.Clamp(m.Level + m.FpAdvanceRank * 5, 0, 100);
+        }
+    }
+
+    /// <summary>10-bit mask of cleared Filgaia Telepath Towers.</summary>
+    public int ClearedTelepathTowers { get; private set; }
+
+    /// <summary>Deepest floor cleared in The Abyss (0..100).</summary>
+    public int AbyssFloorsCleared { get; private set; }
+
+    /// <summary>20-bit mask of solved Millennium Puzzles.</summary>
+    public int SolvedPuzzles { get; private set; }
+
+    /// <summary>Horse stamina upgrade level.</summary>
+    public int HorseStaminaLevel { get; private set; }
+
+    /// <summary>Lombardia dragon flight/breath level.</summary>
+    public int LombardiaLevel { get; private set; }
+
+    /// <summary>Career statistics persisted in save v11.</summary>
+    public long TotalSteps { get; set; }
+    public int TotalBattlesWon { get; set; }
+    public int TotalEscapes { get; set; }
+    public long TotalGellaEarned { get; set; }
+
+    /// <summary>Formats a concise ASCII career statistics summary for Camp Page 3.</summary>
+    public string FormatCareerSummary() => $"Steps:{TotalSteps}  Wins:{TotalBattlesWon}  Escapes:{TotalEscapes}  Earned:{TotalGellaEarned}G";
+
+    /// <summary>Marks Telepath Tower <paramref name="index"/> (0..9) cleared; awards +1 EX File Key when all 10 are cleared.</summary>
+    public bool ClearTelepathTower(int index)
+    {
+        if (index < 0 || index >= 10) return false;
+        int bit = 1 << index;
+        if ((ClearedTelepathTowers & bit) != 0) return false;
+        ClearedTelepathTowers |= bit;
+        if ((ClearedTelepathTowers & 0x3FF) == 0x3FF) AwardExFileKey(1);
+        return true;
+    }
+
+    /// <summary>Records clearing Abyss floor <paramref name="floor"/> (1..100); awards +1 EX File Key on floor 100.</summary>
+    public bool ClearAbyssFloor(int floor)
+    {
+        if (floor <= AbyssFloorsCleared || floor > 100) return false;
+        AbyssFloorsCleared = floor;
+        if (floor == 100) AwardExFileKey(1);
+        return true;
+    }
+
+    /// <summary>Count of cleared Filgaia Telepath Towers (0..10).</summary>
+    public int ClearedTelepathTowerCount => System.Numerics.BitOperations.PopCount((uint)(ClearedTelepathTowers & 0x3FF));
+
+    /// <summary>Count of solved Millennium Puzzles (0..20).</summary>
+    public int SolvedPuzzleCount => System.Numerics.BitOperations.PopCount((uint)(SolvedPuzzles & 0xFFFFF));
+
+    /// <summary>Count of claimed Wanted Monster bounties (0..64).</summary>
+    public int ClaimedBountyCount => System.Numerics.BitOperations.PopCount(ClaimedBounties);
+
+    /// <summary>Marks Millennium Puzzle <paramref name="index"/> (0..19) solved; awards +1 EX File Key when all 20 are solved.</summary>
+    public bool SolvePuzzle(int index)
+    {
+        if (index < 0 || index >= 20) return false;
+        int bit = 1 << index;
+        if ((SolvedPuzzles & bit) != 0) return false;
+        SolvedPuzzles |= bit;
+        if ((SolvedPuzzles & 0xFFFFF) == 0xFFFFF) AwardExFileKey(1);
+        return true;
+    }
+
+    /// <summary>Upgrades Horse stamina with Gella (cost = 200 * (level + 1)).</summary>
+    public int UpgradeHorse()
+    {
+        if (HorseStaminaLevel >= 10) return 0;
+        int cost = 200 * (HorseStaminaLevel + 1);
+        if (Gella < cost) return 0;
+        Gella -= cost;
+        HorseStaminaLevel++;
+        return cost;
+    }
+
+    /// <summary>Upgrades Lombardia dragon with Gella (cost = 500 * (level + 1)).</summary>
+    public int UpgradeLombardia()
+    {
+        if (LombardiaLevel >= 10) return 0;
+        int cost = 500 * (LombardiaLevel + 1);
+        if (Gella < cost) return 0;
+        Gella -= cost;
+        LombardiaLevel++;
+        return cost;
+    }
+
+    /// <summary>Uses a Camp Tent / Shelter (consumes 1 Heal Berry or Tiny Flower) on the world map to fully restore party + VIT + ECN.</summary>
+    public bool UseCampTent()
+    {
+        int itemId = GetItemCount(Wild3ItemIds.HolyRoot) > 0 ? Wild3ItemIds.HolyRoot : Wild3ItemIds.HealBerry;
+        int qty = GetItemCount(itemId);
+        if (qty <= 0) return false;
+        SetItemCount(itemId, qty - 1);
+        RestorePartyAtRest();
+        return true;
+    }
+
+    /// <summary>Claims a Wanted Monster bounty once <paramref name="monsterId"/> is recorded in the Bestiary, awarding Gella + 1 EX File Key.</summary>
+    /// <summary>True when Wanted Monster bounty slot <paramref name="bountyIndex"/> (0..63) has already been claimed.</summary>
+    public bool IsBountyClaimed(int bountyIndex) => bountyIndex >= 0 && bountyIndex < 64 && (ClaimedBounties & (1UL << bountyIndex)) != 0;
+
+    /// <summary>Computes the retail-scaled Wanted Monster Guild Gella bounty for a monster of <paramref name="monsterLevel"/>.</summary>
+    public static int CalculateBountyReward(int monsterLevel) => Math.Max(250, Math.Clamp(monsterLevel, 1, 99) * 150);
+
+    public bool ClaimBounty(int bountyIndex, int monsterId, int rewardGella)
+    {
+        if (bountyIndex < 0 || bountyIndex >= 64 || rewardGella <= 0 || !HasDefeatedMonster(monsterId)) return false;
+        ulong bit = 1UL << bountyIndex;
+        if ((ClaimedBounties & bit) != 0) return false;
+        ClaimedBounties |= bit;
+        AddGella(rewardGella);
+        AwardExFileKey(1);
+        return true;
+    }
+
+    /// <summary>Awards <paramref name="amount"/> Gella with overflow-safe <see cref="Wild3EventVm.MaxGella"/> capping and career <see cref="TotalGellaEarned"/> tracking.</summary>
+    public int AddGella(int amount)
+    {
+        if (amount <= 0) return 0;
+        int before = Gella;
+        Gella = (int)Math.Min(Wild3EventVm.MaxGella, (long)Gella + amount);
+        TotalGellaEarned += amount;
+        return Gella - before;
+    }
+    /// <summary>Awards <paramref name="count"/> EX File Keys.</summary>
+    public void AwardExFileKey(int count = 1) { if (count > 0) ExFileKeys += count; }
+
+    /// <summary>Sandcraft Cannon upgrade level (Sea of Sand combat).</summary>
+    public int SandcraftCannonLevel { get; private set; }
+
+    /// <summary>Sandcraft Hull upgrade level (Sea of Sand combat).</summary>
+    public int SandcraftHullLevel { get; private set; }
+
+    /// <summary>Upgrades the Sandcraft's Cannon or Hull with Gella (cost = 300 * (level + 1)).</summary>
+    public int UpgradeSandcraft(bool cannon)
+    {
+        int cur = cannon ? SandcraftCannonLevel : SandcraftHullLevel;
+        if (cur >= 10) return 0;
+        int cost = 300 * (cur + 1);
+        if (Gella < cost) return 0;
+        Gella -= cost;
+        if (cannon) SandcraftCannonLevel++; else SandcraftHullLevel++;
+        return cost;
+    }
+
+    /// <summary>Cycles the Sandcraft weapon loadout through Cannon, Torpedo, and Beam.</summary>
+    public Wild3SandcraftWeapon CycleSandcraftWeapon()
+    {
+        SandcraftWeapon = (Wild3SandcraftWeapon)(((int)SandcraftWeapon + 1) % 3);
+        return SandcraftWeapon;
+    }
+
+    /// <summary>Returns the Gella cost of the next <see cref="UpgradeActiveTransport"/> call, or 0 when on Foot or already at Lv10 max.</summary>
+    public int NextActiveTransportUpgradeCost() => ActiveTransport switch
+    {
+        Wild3Transport.Horse => HorseStaminaLevel >= 10 ? 0 : 200 * (HorseStaminaLevel + 1),
+        Wild3Transport.Sandcraft => Math.Min(SandcraftCannonLevel, SandcraftHullLevel) >= 10 ? 0 : 300 * (Math.Min(SandcraftCannonLevel, SandcraftHullLevel) + 1),
+        Wild3Transport.Lombardia => LombardiaLevel >= 10 ? 0 : 500 * (LombardiaLevel + 1),
+        _ => 0,
+    };
+
+    /// <summary>Upgrades the currently active transport with Gella (Horse stamina, balanced Sandcraft Cannon/Hull, or Lombardia level). Returns Gella spent, or 0.</summary>
+    public int UpgradeActiveTransport() => ActiveTransport switch
+    {
+        Wild3Transport.Horse => UpgradeHorse(),
+        Wild3Transport.Sandcraft => SandcraftCannonLevel <= SandcraftHullLevel ? UpgradeSandcraft(cannon: true) : UpgradeSandcraft(cannon: false),
+        Wild3Transport.Lombardia => UpgradeLombardia(),
+        _ => 0,
+    };
+
+    /// <summary>Formats a concise ASCII status string for the active Filgaia transport.</summary>
+    public string ActiveTransportUpgradeSummary() => ActiveTransport switch
+    {
+        Wild3Transport.Horse => $"Horse Lv{HorseStaminaLevel}/10",
+        Wild3Transport.Sandcraft => $"Sandcraft:{SandcraftWeapon} C{SandcraftCannonLevel}/H{SandcraftHullLevel}",
+        Wild3Transport.Lombardia => $"Lombardia Lv{LombardiaLevel}/10",
+        _ => "Foot",
+    };
+
+    /// <summary>Secret Garden: plants 1 berry/carrot from inventory into <paramref name="plot"/> (0..3).</summary>
+    public bool PlantBerry(int plot, int itemId)
+    {
+        if (plot < 0 || plot >= 4 || _gardenItem[plot] >= 0) return false;
+        int qty = GetItemCount(itemId);
+        if (qty <= 0) return false;
+        SetItemCount(itemId, qty - 1);
+        _gardenItem[plot] = itemId;
+        _gardenGrowth[plot] = 0;
+        return true;
+    }
+
+    /// <summary>Secret Garden: advances growth of all planted plots by 1 battle (ready to harvest at 3).</summary>
+    public void AdvanceGardenGrowth()
+    {
+        for (int i = 0; i < 4; i++)
+            if (_gardenItem[i] >= 0 && _gardenGrowth[i] < 3) _gardenGrowth[i]++;
+    }
+
+    /// <summary>Returns the planted retail item ID (-1 if empty) and growth stage (0..3) of Secret Garden <paramref name="plot"/> (0..3).</summary>
+    public (int ItemId, int Growth) GetGardenPlot(int plot) =>
+        plot >= 0 && plot < 4 ? (_gardenItem[plot], _gardenGrowth[plot]) : (-1, 0);
+
+    /// <summary>Bestiary completion percentage (0..100%) across all 440 <c>BTL/BTLMON.BIN</c> monsters.</summary>
+    public float BestiaryPercent => DefeatedMonsterCount * 100f / Wild3MonsterArchive.EntryCount;
+
+    /// <summary>Harvests all mature Secret Garden plots (growth &gt;= 3) and returns the number of plots harvested.</summary>
+    public int HarvestAllReadyPlots()
+    {
+        int harvested = 0;
+        for (int plot = 0; plot < 4; plot++)
+            if (HarvestBerry(plot) >= 0) harvested++;
+        return harvested;
+    }
+
+    /// <summary>Number of Secret Garden plots currently ready for harvest (growth &gt;= 3).</summary>
+    public int ReadyGardenPlots
+    {
+        get
+        {
+            int ready = 0;
+            for (int i = 0; i < 4; i++) if (_gardenItem[i] >= 0 && _gardenGrowth[i] >= 3) ready++;
+            return ready;
+        }
+    }
+
+    /// <summary>Items yielded per mature Secret Garden plot (base 2 + party GreenThumb PS ranks).</summary>
+    public int GardenHarvestYield
+    {
+        get
+        {
+            int bonus = 0;
+            foreach (Wild3PartyMember m in _party) bonus += m.GreenThumbRank;
+            return 2 + bonus;
+        }
+    }
+
+    /// <summary>Plants the first available berry/carrot seed from inventory into empty <paramref name="plot"/> (0..3), returning the planted item ID or -1.</summary>
+    public int TryPlantBestAvailableSeed(int plot)
+    {
+        if (plot < 0 || plot >= 4 || _gardenItem[plot] >= 0) return -1;
+        ReadOnlySpan<int> seeds = [Wild3ItemIds.HealBerry, Wild3ItemIds.PotionBerry, Wild3ItemIds.MegaBerry, Wild3ItemIds.MiniCarrot, Wild3ItemIds.FullCarrot, Wild3ItemIds.Nectar, Wild3ItemIds.ReviveFruit, Wild3ItemIds.TinyFlower];
+        foreach (int id in seeds)
+            if (PlantBerry(plot, id)) return id;
+        return -1;
+    }
+
+    /// <summary>Secret Garden: harvests <paramref name="plot"/> when mature (growth &gt;= 3), yielding <see cref="GardenHarvestYield"/> items.</summary>
+    public int HarvestBerry(int plot)
+    {
+        if (plot < 0 || plot >= 4 || _gardenItem[plot] < 0 || _gardenGrowth[plot] < 3) return -1;
+        int itemId = _gardenItem[plot];
+        _gardenItem[plot] = -1;
+        _gardenGrowth[plot] = 0;
+        SetItemCount(itemId, GetItemCount(itemId) + GardenHarvestYield);
+        return itemId;
+    }
+
+    public bool RestAtInn(int cost = 50)
+    {
+        if (cost < 0 || Gella < cost) return false;
+        Gella -= cost;
+        RestorePartyAtRest();
+        return true;
+    }
+
+    private void RestorePartyAtRest()
+    {
+        foreach (Wild3PartyMember m in _party)
+        {
+            m.Hp = m.MaxHp;
+            m.Mp = m.MaxMp;
+            m.Status = Wild3Status.None;
+            m.Bullets = m.MaxBullets;
+            m.Vit = 100;
+            if (m.Luck < Wild3Luck.Normal) m.Luck = Wild3Luck.Normal;
+        }
+        EncounterGauge = 10;
+    }
+
+    /// <summary>Consumes 1 retail Migrant Seal (item 95) from inventory to raise <see cref="MigrantLevel"/> and refill ECN.</summary>
+    public bool UseMigrantSealItem()
+    {
+        if (MigrantLevel >= MaxMigrantLevel) return false;
+        int qty = GetItemCount(Wild3ItemIds.MigrantSeal);
+        if (qty <= 0) return false;
+        SetItemCount(Wild3ItemIds.MigrantSeal, qty - 1);
+        AddMigrantSeal();
+        return true;
+    }
+
+    /// <summary>Fast-travels to a Filgaia stage/slice if <paramref name="locationId"/> has been discovered via Radar.</summary>
+    public bool FastTravelTo(int stageModule, int mapSlice, int locationId)
+    {
+        if (!IsLocationDiscovered(locationId)) return false;
+        StageModule = stageModule;
+        MapSlice = mapSlice;
+        return true;
+    }
+
+    /// <summary>Reorders two party members in the campaign formation.</summary>
+    public bool SwapPartyMembers(int indexA, int indexB)
+    {
+        if (indexA < 0 || indexA >= _party.Count || indexB < 0 || indexB >= _party.Count || indexA == indexB) return false;
+        (_party[indexA], _party[indexB]) = (_party[indexB], _party[indexA]);
+        return true;
+    }
+
+    /// <summary>Reads a <see cref="Wild3SaveSummary"/> preview from <paramref name="payload"/> without mutating live world state.</summary>
+    public static Wild3SaveSummary? ReadSaveSummary(ReadOnlySpan<byte> payload)
+    {
+        try
+        {
+            var probe = new Wild3World(64);
+            probe.LoadFromBytes(payload);
+            int leaderIdx = probe.Party.Count > 0 ? Math.Clamp(probe.ActiveLeaderIndex, 0, probe.Party.Count - 1) : -1;
+            string leader = leaderIdx >= 0 ? probe.Party[leaderIdx].Name : "Drifter";
+            int level = leaderIdx >= 0 ? probe.Party[leaderIdx].Level : 1;
+            return new Wild3SaveSummary(leader, level, probe.Gella, probe.StageModule, probe.MapSlice, probe.PlayTimeSeconds,
+                probe.CurrentChapter, probe.StoryBeat == Wild3StoryBeat.GameCleared, probe.CompletionPercent,
+                probe.ExFileKeys, probe.DefeatedMonsterCount);
+        }
+        catch (Exception)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>Marks Filgaia location <paramref name="locationId"/> (0..63) as discovered via Radar/Search.</summary>
+    public bool DiscoverLocation(int locationId)
+    {
+        if (locationId < 0 || locationId >= 64) return false;
+        ulong bit = 1UL << locationId;
+        bool isNew = (DiscoveredLocations & bit) == 0;
+        DiscoveredLocations |= bit;
+        if (isNew && locationId < 8 && (DiscoveredLocations & 0xFFUL) == 0xFFUL) AwardExFileKey(1);
+        return isNew;
+    }
+
+    /// <summary>Count of discovered Filgaia Overworld Radar landmarks (0..8).</summary>
+    public int DiscoveredLandmarkCount => System.Numerics.BitOperations.PopCount(DiscoveredLocations & 0xFFUL);
+
+    /// <summary>Count of Filgaia doors unlocked using retail Duplicators (0..64).</summary>
+    public int OpenedDoorCount => System.Numerics.BitOperations.PopCount(OpenedDoors);
+
+    /// <summary>True when Filgaia location <paramref name="locationId"/> has been discovered.</summary>
+    public bool IsLocationDiscovered(int locationId) =>
+        locationId >= 0 && locationId < 64 && (DiscoveredLocations & (1UL << locationId)) != 0;
+
+    /// <summary>Raises Migrant Level by 1 (Migrant Seal) and refills the Encounter Gauge (ECN) to 10.</summary>
+    public void AddMigrantSeal()
+    {
+        MigrantLevel = Math.Min(MaxMigrantLevel, MigrantLevel + 1);
+        EncounterGauge = 10;
+    }
+
+    /// <summary>Recharges the Encounter Gauge (ECN) by <paramref name="amount"/>, clamped to 0..10.</summary>
+    public void RechargeEncounterGauge(int amount) =>
+        EncounterGauge = Math.Clamp(EncounterGauge + amount, 0, 10);
+
+    /// <summary>Current campaign encounter danger level (Prologue/Ch.1 = 2, Ch.2 = 3, Ch.3 = 4, Ch.4 = 5).</summary>
+    public int CurrentEncounterDangerLevel => Math.Max(2, CurrentChapter + 1);
+
+    /// <summary>Evaluates the retail 3-tier ECN encounter alert for <paramref name="dangerLevel"/> (defaults to <see cref="CurrentEncounterDangerLevel"/>).</summary>
+    public Wild3EncounterTier EvaluateEncounterTier(int? dangerLevel = null)
+    {
+        int req = Math.Max(1, dangerLevel ?? CurrentEncounterDangerLevel);
+        if (MigrantLevel >= req) return Wild3EncounterTier.GreenFree;
+        return EncounterGauge > 0 ? Wild3EncounterTier.WhiteCancellable : Wild3EncounterTier.RedForced;
+    }
+
+    /// <summary>Attempts to cancel an encounter: FREE (0 ECN) on Green, spends 1 ECN on White, fails on Red.</summary>
+    public bool TryCancelEncounter(int? dangerLevel = null)
+    {
+        Wild3EncounterTier tier = EvaluateEncounterTier(dangerLevel);
+        if (tier == Wild3EncounterTier.RedForced) return false;
+        if (tier == Wild3EncounterTier.WhiteCancellable) EncounterGauge--;
+        return true;
+    }
+
+    /// <summary>Returns the current learned rank of <paramref name="skill"/> on <paramref name="memberIndex"/>.</summary>
+    public int GetPersonalSkillRank(int memberIndex, Wild3PersonalSkill skill)
+    {
+        if (memberIndex < 0 || memberIndex >= _party.Count) return 0;
+        Wild3PartyMember m = _party[memberIndex];
+        return skill switch
+        {
+            Wild3PersonalSkill.HpUp => m.HpUpRank,
+            Wild3PersonalSkill.FpAdvance => m.FpAdvanceRank,
+            Wild3PersonalSkill.Counter => m.CounterRank,
+            Wild3PersonalSkill.Attacker => m.AttackerRank,
+            Wild3PersonalSkill.Defender => m.DefenderRank,
+            Wild3PersonalSkill.Sorcery => m.SorceryRank,
+            Wild3PersonalSkill.Resister => m.ResisterRank,
+            Wild3PersonalSkill.Initiative => m.InitiativeRank,
+            Wild3PersonalSkill.StatusLock => m.StatusLockRank,
+            Wild3PersonalSkill.GreenThumb => m.GreenThumbRank,
+            Wild3PersonalSkill.GellaBoost => m.GellaBoostRank,
+            Wild3PersonalSkill.ExpBoost => m.ExpBoostRank,
+            Wild3PersonalSkill.ClearMind => m.ClearMindRank,
+            _ => 0,
+        };
+    }
+
+    /// <summary>Spends 1 PS Point on <paramref name="memberIndex"/> to rank up the lowest-ranked Personal Skill across all 13 retail skills.</summary>
+    public Wild3PersonalSkill? LearnBalancedPersonalSkill(int memberIndex)
+    {
+        if (memberIndex < 0 || memberIndex >= _party.Count || _party[memberIndex].PsPoints <= 0) return null;
+        ReadOnlySpan<Wild3PersonalSkill> order = [
+            Wild3PersonalSkill.Attacker, Wild3PersonalSkill.Defender, Wild3PersonalSkill.HpUp, Wild3PersonalSkill.FpAdvance,
+            Wild3PersonalSkill.Counter, Wild3PersonalSkill.Sorcery, Wild3PersonalSkill.Resister, Wild3PersonalSkill.Initiative,
+            Wild3PersonalSkill.StatusLock, Wild3PersonalSkill.GreenThumb, Wild3PersonalSkill.GellaBoost, Wild3PersonalSkill.ExpBoost,
+            Wild3PersonalSkill.ClearMind
+        ];
+        Wild3PersonalSkill best = order[0];
+        int minRank = int.MaxValue;
+        foreach (Wild3PersonalSkill sk in order)
+        {
+            int r = GetPersonalSkillRank(memberIndex, sk);
+            if (r < minRank) { minRank = r; best = sk; }
+        }
+        return LearnPersonalSkill(memberIndex, best) ? best : null;
+    }
+
+    /// <summary>Spends 1 PS Point on <paramref name="memberIndex"/> to rank up <paramref name="skill"/>.</summary>
+    public bool LearnPersonalSkill(int memberIndex, Wild3PersonalSkill skill)
+    {
+        if (memberIndex < 0 || memberIndex >= _party.Count) return false;
+        Wild3PartyMember m = _party[memberIndex];
+        if (m.PsPoints <= 0) return false;
+        switch (skill)
+        {
+            case Wild3PersonalSkill.HpUp:
+                m.HpUpRank++;
+                m.MaxHp = Math.Min(9999, m.MaxHp + 15);
+                if (m.Hp > 0) m.Hp = Math.Min(m.MaxHp, m.Hp + 15);
+                break;
+            case Wild3PersonalSkill.FpAdvance: m.FpAdvanceRank++; break;
+            case Wild3PersonalSkill.Counter: m.CounterRank++; break;
+            case Wild3PersonalSkill.Attacker: m.AttackerRank++; break;
+            case Wild3PersonalSkill.Defender: m.DefenderRank++; break;
+            case Wild3PersonalSkill.Sorcery: m.SorceryRank++; break;
+            case Wild3PersonalSkill.Resister: m.ResisterRank++; break;
+            case Wild3PersonalSkill.Initiative: m.InitiativeRank++; m.Rfx += 10; break;
+            case Wild3PersonalSkill.StatusLock: m.StatusLockRank++; break;
+            case Wild3PersonalSkill.GreenThumb: m.GreenThumbRank++; break;
+            case Wild3PersonalSkill.GellaBoost: m.GellaBoostRank++; break;
+            case Wild3PersonalSkill.ExpBoost: m.ExpBoostRank++; break;
+            case Wild3PersonalSkill.ClearMind: m.ClearMindRank++; break;
+            default: return false;
+        }
+        m.PsPoints--;
+        return true;
+    }
+
+    /// <summary>Equips Guardian Medium <paramref name="mediumId"/> (0..11, or -1 to unequip) on <paramref name="memberIndex"/>.</summary>
+    public bool EquipMedium(int memberIndex, int mediumId) => EquipMediumSlot(memberIndex, 0, mediumId);
+
+    /// <summary>Finds which party member and Medium slot (0..2) currently holds <paramref name="mediumId"/>, or (-1, -1) if unequipped.</summary>
+    public (int MemberIndex, int Slot) FindMediumOwner(int mediumId)
+    {
+        if (mediumId < 0 || mediumId >= Wild3Catalog.GuardianCount) return (-1, -1);
+        for (int i = 0; i < _party.Count; i++)
+            for (int s = 0; s < 3; s++)
+                if (_party[i].GetMediumSlot(s) == mediumId) return (i, s);
+        return (-1, -1);
+    }
+
+    /// <summary>Equips Guardian Medium <paramref name="mediumId"/> (0..11, or -1) into <paramref name="slot"/> (0..2) on <paramref name="memberIndex"/>, enforcing retail unique Medium ownership across the party.</summary>
+    public bool EquipMediumSlot(int memberIndex, int slot, int mediumId)
+    {
+        if (memberIndex < 0 || memberIndex >= _party.Count || slot < 0 || slot >= 3) return false;
+        if (mediumId < -1 || mediumId >= Wild3Catalog.GuardianCount) return false;
+        if (mediumId >= 0)
+        {
+            for (int i = 0; i < _party.Count; i++)
+                for (int s = 0; s < 3; s++)
+                    if ((i != memberIndex || s != slot) && _party[i].GetMediumSlot(s) == mediumId)
+                        _party[i].SetMediumSlot(s, -1);
+        }
+        _party[memberIndex].SetMediumSlot(slot, mediumId);
+        return true;
+    }
+
+    /// <summary>Returns the retail stat bonuses for Guardian Medium <paramref name="mediumId"/> (0..11).</summary>
+    public static Wild3MediumBonus ResolveMediumBonus(int mediumId) => mediumId switch
+    {
+        0 => new Wild3MediumBonus(2, 4, 8, 8, 2, 2, 2),   // Schturdark (Water)
+        1 => new Wild3MediumBonus(10, 2, 4, 2, 4, 4, 2),  // Moor Gault (Fire)
+        2 => new Wild3MediumBonus(4, 2, 4, 4, 10, 6, 8),  // Fengalon (Wind)
+        3 => new Wild3MediumBonus(2, 6, 6, 10, 4, 2, 4),  // Raftina (Light)
+        4 => new Wild3MediumBonus(6, 10, 2, 6, 0, 2, 0),  // Justine (Earth)
+        5 => new Wild3MediumBonus(4, 4, 4, 4, 10, 10, 6), // Zephyr (Time)
+        6 => new Wild3MediumBonus(8, 2, 10, 2, 6, 4, 4),  // Luceid (Dark)
+        7 => new Wild3MediumBonus(2, 6, 10, 8, 2, 2, 2),  // Lolithia (Water)
+        8 => new Wild3MediumBonus(8, 10, 2, 4, 0, 4, 0),  // Gorg (Earth)
+        9 => new Wild3MediumBonus(10, 4, 8, 4, 4, 4, 2),  // Nidhogg (Dark)
+        10 => new Wild3MediumBonus(6, 2, 6, 4, 12, 6, 8), // Bamulvris (Wind)
+        11 => new Wild3MediumBonus(4, 4, 6, 6, 8, 8, 8),  // Disaster Luck (Light)
+        _ => default,
+    };
+
+    /// <summary>Computes the combined stat bonus across all 3 equipped Guardian Medium slots of <paramref name="member"/> (deduplicated by Medium ID).</summary>
+    public static Wild3MediumBonus TotalMediumBonus(Wild3PartyMember member)
+    {
+        int m0 = member.EquippedMediumId;
+        int m1 = member.MediumSlot1 == m0 ? -1 : member.MediumSlot1;
+        int m2 = (member.MediumSlot2 == m0 || member.MediumSlot2 == m1) ? -1 : member.MediumSlot2;
+        Wild3MediumBonus b0 = ResolveMediumBonus(m0);
+        Wild3MediumBonus b1 = ResolveMediumBonus(m1);
+        Wild3MediumBonus b2 = ResolveMediumBonus(m2);
+        return new Wild3MediumBonus(
+            b0.Atp + b1.Atp + b2.Atp,
+            b0.Dfp + b1.Dfp + b2.Dfp,
+            b0.Mag + b1.Mag + b2.Mag,
+            b0.Mgr + b1.Mgr + b2.Mgr,
+            b0.Rfx + b1.Rfx + b2.Rfx,
+            b0.Aim + b1.Aim + b2.Aim,
+            b0.Eva + b1.Eva + b2.Eva);
+    }
+
+    /// <summary>Bitmask of unlocked retail EX File extras.</summary>
+    public Wild3ExUnlock UnlockedExExtras { get; private set; }
+
+    /// <summary>Active Sandcraft weapon loadout (Cannon, Torpedo, Beam).</summary>
+    public Wild3SandcraftWeapon SandcraftWeapon { get; set; } = Wild3SandcraftWeapon.Cannon;
+
+    /// <summary>64-bit mask of Filgaia doors unlocked using retail Duplicators (item 26).</summary>
+    public ulong OpenedDoors { get; private set; }
+
+    /// <summary>Battle message/animation speed setting (1=Slow, 2=Normal, 3=Fast).</summary>
+    public int BattleSpeed { get; set; } = 2;
+
+    /// <summary>When true, party members automatically reload when attempting to shoot with 0 bullets.</summary>
+    public bool AutoReload { get; set; }
+
+    /// <summary>Unlocks door <paramref name="doorId"/> (0..63) by consuming 1 retail Duplicator (item 26).</summary>
+    public bool UnlockDoorWithDuplicator(int doorId)
+    {
+        if (doorId < 0 || doorId >= 64) return false;
+        ulong bit = 1UL << doorId;
+        if ((OpenedDoors & bit) != 0) return false;
+        int dups = GetItemCount(Wild3ItemIds.Duplicator);
+        if (dups <= 0) return false;
+        SetItemCount(Wild3ItemIds.Duplicator, dups - 1);
+        OpenedDoors |= bit;
+        return true;
+    }
+
+    /// <summary>True when Duplicator door <paramref name="doorId"/> has been unlocked.</summary>
+    public bool IsDoorUnlocked(int doorId) => doorId >= 0 && doorId < 64 && (OpenedDoors & (1UL << doorId)) != 0;
+
+    /// <summary>Opens a retail Grab Bag (item 21) or Big Grab Bag (item 22), awarding berries/carrots and Gella.</summary>
+    public bool OpenGrabBag(bool big)
+    {
+        int itemId = big ? Wild3ItemIds.BigGrabBag : Wild3ItemIds.GrabBag;
+        int qty = GetItemCount(itemId);
+        if (qty <= 0) return false;
+        SetItemCount(itemId, qty - 1);
+        if (big)
+        {
+            SetItemCount(Wild3ItemIds.PotionBerry, GetItemCount(Wild3ItemIds.PotionBerry) + 2);
+            SetItemCount(Wild3ItemIds.FullCarrot, GetItemCount(Wild3ItemIds.FullCarrot) + 1);
+            AddGella(500);
+        }
+        else
+        {
+            SetItemCount(Wild3ItemIds.HealBerry, GetItemCount(Wild3ItemIds.HealBerry) + 2);
+            SetItemCount(Wild3ItemIds.MiniCarrot, GetItemCount(Wild3ItemIds.MiniCarrot) + 1);
+            AddGella(150);
+        }
+        return true;
+    }
+
+    /// <summary>Count of unlocked retail EX File extras (0..8).</summary>
+    public int UnlockedExCount => System.Numerics.BitOperations.PopCount((uint)UnlockedExExtras & 0xFFu);
+
+    /// <summary>Spends 1 EX File Key to unlock <paramref name="extra"/> in the EX File menu.</summary>
+    public bool UnlockExExtra(Wild3ExUnlock extra)
+    {
+        if (extra == Wild3ExUnlock.None || ExFileKeys <= 0 || UnlockedExExtras.HasFlag(extra)) return false;
+        ExFileKeys--;
+        UnlockedExExtras |= extra;
+        return true;
+    }
+
+    /// <summary>Spends 1 EX File Key to unlock the next locked retail EX File extra in order, returning it (or <see cref="Wild3ExUnlock.None"/>).</summary>
+    public Wild3ExUnlock UnlockNextExExtra()
+    {
+        if (ExFileKeys <= 0) return Wild3ExUnlock.None;
+        ReadOnlySpan<Wild3ExUnlock> order = [
+            Wild3ExUnlock.SoundTest, Wild3ExUnlock.MonsterEncyclopedia, Wild3ExUnlock.ArtGallery, Wild3ExUnlock.EventTheater,
+            Wild3ExUnlock.MiniGames, Wild3ExUnlock.ExtraBosses, Wild3ExUnlock.NewGamePlus, Wild3ExUnlock.Costumes
+        ];
+        foreach (Wild3ExUnlock extra in order)
+            if (UnlockExExtra(extra)) return extra;
+        return Wild3ExUnlock.None;
+    }
+
+    /// <summary>Uses a retail LVL Apple (item 23) to grant +1 Level (+25 HP, +4 ATP, +3 DFP, +2 RFX, +1 PS Point).</summary>
+    public bool UseLvlApple(int memberIndex)
+    {
+        if (memberIndex < 0 || memberIndex >= _party.Count) return false;
+        int qty = GetItemCount(Wild3ItemIds.LvlApple);
+        Wild3PartyMember m = _party[memberIndex];
+        if (qty <= 0 || m.Hp <= 0 || m.Level >= Wild3PartyMember.MaxLevel) return false;
+        SetItemCount(Wild3ItemIds.LvlApple, qty - 1);
+        m.ApplyLevelUp();
+        return true;
+    }
+
+    /// <summary>Uses a retail Tiny Flower (item 16) to raise <paramref name="memberIndex"/>'s Luck rating by 1 step (up to Best).</summary>
+    public bool UseTinyFlower(int memberIndex)
+    {
+        if (memberIndex < 0 || memberIndex >= _party.Count) return false;
+        int qty = GetItemCount(Wild3ItemIds.TinyFlower);
+        Wild3PartyMember m = _party[memberIndex];
+        if (qty <= 0 || m.Hp <= 0 || m.Luck >= Wild3Luck.Best) return false;
+        SetItemCount(Wild3ItemIds.TinyFlower, qty - 1);
+        m.Luck = (Wild3Luck)((int)m.Luck + 1);
+        return true;
+    }
+
+    /// <summary>Opens a locked treasure chest using 1 retail Duplicator (item 26).</summary>
+    public bool OpenLockedChest(int chestId, int itemId, int quantity = 1)
+    {
+        if (chestId < 0 || chestId >= 384 || quantity <= 0 || IsChestOpened(chestId)) return false;
+        int dups = GetItemCount(Wild3ItemIds.Duplicator);
+        if (dups <= 0) return false;
+        SetItemCount(Wild3ItemIds.Duplicator, dups - 1);
+        return OpenChest(chestId, itemId, quantity);
+    }
+
+    /// <summary>Uses retail Seed Powder (item 11) to instantly mature all planted Secret Garden plots.</summary>
+    public bool UseSeedPowder()
+    {
+        int qty = GetItemCount(Wild3ItemIds.SeedPowder);
+        if (qty <= 0) return false;
+        bool anyGrowing = false;
+        for (int i = 0; i < 4; i++) if (_gardenItem[i] >= 0 && _gardenGrowth[i] < 3) { anyGrowing = true; break; }
+        if (!anyGrowing) return false;
+        SetItemCount(Wild3ItemIds.SeedPowder, qty - 1);
+        for (int i = 0; i < 4; i++) if (_gardenItem[i] >= 0) _gardenGrowth[i] = 3;
+        return true;
+    }
+
+    /// <summary>Uses a retail Exodus Orb (item 27) to warp cleanly out of a dungeon to the world map.</summary>
+    public bool UseExodusOrb(int worldMapModule = 0, int worldMapSlice = 0)
+    {
+        int qty = GetItemCount(Wild3ItemIds.ExodusOrb);
+        if (qty <= 0) return false;
+        SetItemCount(Wild3ItemIds.ExodusOrb, qty - 1);
+        StageModule = worldMapModule;
+        MapSlice = worldMapSlice;
+        return true;
+    }
+
+    /// <summary>Exchanges 1 retail Relic Coin (item 25) at the Black Box for 1,000 Gella.</summary>
+    public bool ExchangeRelicCoin()
+    {
+        int qty = GetItemCount(Wild3ItemIds.RelicCoin);
+        if (qty <= 0 || Gella >= Wild3EventVm.MaxGella) return false;
+        SetItemCount(Wild3ItemIds.RelicCoin, qty - 1);
+        AddGella(1000);
+        return true;
+    }
+
+    /// <summary>Resets all Personal Skill ranks on <paramref name="memberIndex"/> at the Baskar Shrine, refunding all spent PS Points.</summary>
+    public int RespecPersonalSkills(int memberIndex)
+    {
+        if (memberIndex < 0 || memberIndex >= _party.Count) return 0;
+        Wild3PartyMember m = _party[memberIndex];
+        int refunded = m.HpUpRank + m.FpAdvanceRank + m.CounterRank + m.AttackerRank + m.DefenderRank + m.SorceryRank
+            + m.ResisterRank + m.InitiativeRank + m.StatusLockRank + m.GreenThumbRank + m.GellaBoostRank + m.ExpBoostRank + m.ClearMindRank;
+        if (refunded <= 0) return 0;
+        m.MaxHp = Math.Max(50, m.MaxHp - m.HpUpRank * 15);
+        m.Hp = Math.Min(m.Hp, m.MaxHp);
+        m.Rfx = Math.Max(10, m.Rfx - m.InitiativeRank * 10);
+        m.HpUpRank = m.FpAdvanceRank = m.CounterRank = m.AttackerRank = m.DefenderRank = m.SorceryRank = 0;
+        m.ResisterRank = m.InitiativeRank = m.StatusLockRank = m.GreenThumbRank = m.GellaBoostRank = m.ExpBoostRank = m.ClearMindRank = 0;
+        m.PsPoints += refunded;
+        return refunded;
+    }
+
+    /// <summary>Overall Filgaia campaign completion percentage (0..100%) across Bestiary, Chests, Telepath Towers, Abyss, and Puzzles.</summary>
+    public float CompletionPercent
+    {
+        get
+        {
+            float bestiary = Math.Min(1f, DefeatedMonsterCount / 440f);
+            float chests = Math.Min(1f, OpenedChestCount / 318f);
+            float towers = ClearedTelepathTowerCount / 10f;
+            float abyss = Math.Min(1f, AbyssFloorsCleared / 100f);
+            float puzzles = SolvedPuzzleCount / 20f;
+            return (bestiary + chests + towers + abyss + puzzles) * 20f;
+        }
+    }
+
+    /// <summary>Revives a KO'd party member (<c>Hp == 0</c>) to 50% MaxHp using a Revive Fruit (item 3).</summary>
+    public bool ReviveMember(int memberIndex, int itemId = Wild3ItemIds.ReviveFruit)
+    {
+        if (memberIndex < 0 || memberIndex >= _party.Count || itemId != Wild3ItemIds.ReviveFruit) return false;
+        Wild3PartyMember m = _party[memberIndex];
+        int qty = GetItemCount(itemId);
+        if (m.Hp > 0 || qty <= 0) return false;
+        SetItemCount(itemId, qty - 1);
+        m.Hp = Math.Max(1, m.MaxHp / 2);
+        m.Status = Wild3Status.None;
+        return true;
+    }
+
+    /// <summary>Cures matching status ailments on living <paramref name="memberIndex"/> using <see cref="ResolveStatusCureMask"/>.</summary>
+    public bool CureMemberStatus(int memberIndex, int itemId = Wild3ItemIds.Antidote)
+    {
+        if (memberIndex < 0 || memberIndex >= _party.Count) return false;
+        Wild3Status cured = ResolveStatusCureMask(itemId);
+        Wild3PartyMember m = _party[memberIndex];
+        int qty = GetItemCount(itemId);
+        if (cured == Wild3Status.None || m.Hp <= 0 || (m.Status & cured) == Wild3Status.None || qty <= 0) return false;
+        SetItemCount(itemId, qty - 1);
+        m.Status &= ~cured;
+        return true;
+    }
+
+    /// <summary>Returns the signature field Tool for <see cref="ActiveLeaderIndex"/>.</summary>
+    public Wild3Tool ActiveTool => (Wild3Tool)(Math.Clamp(ActiveLeaderIndex, 0, 3));
+
+    /// <summary>Toggles <paramref name="memberIndex"/> between Front Row and Back Row (25% physical damage reduction), returning the new <c>BackRow</c> state.</summary>
+    public bool ToggleBackRow(int memberIndex)
+    {
+        if (memberIndex < 0 || memberIndex >= _party.Count) return false;
+        _party[memberIndex].BackRow = !_party[memberIndex].BackRow;
+        return _party[memberIndex].BackRow;
+    }
+
+    /// <summary>Cycles <see cref="ActiveLeaderIndex"/> across the party roster.</summary>
+    public int CycleLeader(int delta)
+    {
+        int count = Math.Max(1, _party.Count);
+        ActiveLeaderIndex = ((ActiveLeaderIndex + delta) % count + count) % count;
+        return ActiveLeaderIndex;
+    }
+
+    /// <summary>Returns the Gella cost of the next ARM upgrade for <paramref name="member"/>, or 0 if already at the retail Lv15 cap.</summary>
+    public static int NextArmUpgradeCost(Wild3PartyMember member) => member.ArmUpgradeLevel >= 15 ? 0 : 100 * (member.ArmUpgradeLevel + 1);
+
+    /// <summary>Upgrades <paramref name="memberIndex"/>'s ARM using Gella (cost = 100 * (ArmUpgradeLevel + 1), max Lv15): +6 ATP, +1 MaxBullets.</summary>
+    public int UpgradeArm(int memberIndex)
+    {
+        if (memberIndex < 0 || memberIndex >= _party.Count) return 0;
+        Wild3PartyMember m = _party[memberIndex];
+        if (m.ArmUpgradeLevel >= 15) return 0;
+        int cost = 100 * (m.ArmUpgradeLevel + 1);
+        if (Gella < cost) return 0;
+        Gella -= cost;
+        m.ArmUpgradeLevel++;
+        m.Attack += 6;
+        m.MaxBullets++;
+        m.Bullets = m.MaxBullets;
+        return cost;
+    }
+
+    /// <summary>Uses a healing berry item out of battle (camp menu) on <paramref name="memberIndex"/>.</summary>
+    public int HealMemberWithItem(int itemId, int memberIndex)
+    {
+        if (memberIndex < 0 || memberIndex >= _party.Count) return 0;
+        int qty = GetItemCount(itemId);
+        if (qty <= 0) return 0;
+        int heal = itemId switch { Wild3ItemIds.HealBerry => 300, Wild3ItemIds.PotionBerry => 1000, Wild3ItemIds.MegaBerry => 3000, Wild3ItemIds.Nectar => 9999, _ => 0 };
+        if (heal <= 0) return 0;
+        Wild3PartyMember target = _party[memberIndex];
+        if (target.Hp <= 0 || target.Hp >= target.MaxHp) return 0;
+        if (target.Status.HasFlag(Wild3Status.Disease) && itemId != Wild3ItemIds.Nectar) return 0;
+        SetItemCount(itemId, qty - 1);
+        if (itemId == Wild3ItemIds.Nectar) target.Status = Wild3Status.None;
+        int before = target.Hp;
+        target.Hp = Math.Min(target.MaxHp, target.Hp + heal);
+        return target.Hp - before;
+    }
+
+    /// <summary>Applies the best available out-of-battle recovery item (ReviveFruit for KO, Nectar/Medicine for Disease, or Heal/Potion/Mega Berry/Nectar) to <paramref name="memberIndex"/>.</summary>
+    public (int ItemId, int RestoredHp) HealBestOutOfBattle(int memberIndex)
+    {
+        if (memberIndex < 0 || memberIndex >= _party.Count) return (-1, 0);
+        Wild3PartyMember m = _party[memberIndex];
+        if (m.Hp <= 0)
+            return ReviveMember(memberIndex, Wild3ItemIds.ReviveFruit) ? (Wild3ItemIds.ReviveFruit, m.Hp) : (-1, 0);
+        if (m.Status.HasFlag(Wild3Status.Disease))
+        {
+            int nec = HealMemberWithItem(Wild3ItemIds.Nectar, memberIndex);
+            if (nec > 0) return (Wild3ItemIds.Nectar, nec);
+            int curedBy = CureBestStatusOutOfBattle(memberIndex);
+            return (curedBy, 0);
+        }
+        if (m.Hp < m.MaxHp)
+        {
+            ReadOnlySpan<int> healers = [Wild3ItemIds.HealBerry, Wild3ItemIds.PotionBerry, Wild3ItemIds.MegaBerry, Wild3ItemIds.Nectar];
+            foreach (int id in healers)
+            {
+                int healed = HealMemberWithItem(id, memberIndex);
+                if (healed > 0) return (id, healed);
+            }
+        }
+        if (m.Status != Wild3Status.None)
+        {
+            int curedBy = CureBestStatusOutOfBattle(memberIndex);
+            if (curedBy >= 0) return (curedBy, 0);
+        }
+        return (-1, 0);
+    }
+
+    /// <summary>Finds the highest-priority party member needing revive, HP healing, or status cure that current inventory can help, and applies the best item.</summary>
+    public (int MemberIndex, int ItemId, int RestoredHp) HealBestPartyMemberOutOfBattle()
+    {
+        if (GetItemCount(Wild3ItemIds.ReviveFruit) > 0)
+        {
+            for (int i = 0; i < _party.Count; i++)
+                if (_party[i].Hp <= 0)
+                {
+                    var (used, healed) = HealBestOutOfBattle(i);
+                    if (used >= 0) return (i, used, healed);
+                }
+        }
+        Span<int> tried = stackalloc int[Math.Min(_party.Count, 16)];
+        int triedCount = 0;
+        while (triedCount < tried.Length)
+        {
+            int best = -1, mostMissing = 0;
+            for (int i = 0; i < _party.Count; i++)
+            {
+                bool skip = false;
+                for (int t = 0; t < triedCount; t++) if (tried[t] == i) { skip = true; break; }
+                if (skip) continue;
+                Wild3PartyMember m = _party[i];
+                if (m.Hp <= 0) continue;
+                int missing = m.MaxHp - m.Hp;
+                if (missing > mostMissing) { mostMissing = missing; best = i; }
+            }
+            if (best < 0) break;
+            tried[triedCount++] = best;
+            var (used, healed) = HealBestOutOfBattle(best);
+            if (used >= 0) return (best, used, healed);
+        }
+        for (int i = 0; i < _party.Count; i++)
+            if (_party[i].Hp > 0 && _party[i].Status != Wild3Status.None)
+            {
+                var (used, healed) = HealBestOutOfBattle(i);
+                if (used >= 0) return (i, used, healed);
+            }
+        return (-1, -1, 0);
+    }
+
+    /// <summary>Maps a retail status-cure item ID to the status flags it cures (single authoritative table for field &amp; battle).</summary>
+    public static Wild3Status ResolveStatusCureMask(int itemId) => itemId switch
+    {
+        Wild3ItemIds.Antidote => Wild3Status.Poison,
+        Wild3ItemIds.Medicine => Wild3Status.Disease,
+        Wild3ItemIds.PixieDust => Wild3Status.Paralysis,
+        Wild3ItemIds.Pinwheel => Wild3Status.Confusion,
+        Wild3ItemIds.ToyHammer => Wild3Status.Amnesia,
+        Wild3ItemIds.PeppyAcorn => Wild3Status.Sleep,
+        Wild3ItemIds.BreathMint => Wild3Status.Misery,
+        Wild3ItemIds.Magicleanser or Wild3ItemIds.HolyRoot => ~Wild3Status.Fallen,
+        _ => Wild3Status.None,
+    };
+
+    /// <summary>Uses the best matching retail status-cure item out of battle on <paramref name="memberIndex"/>. Returns the consumed item ID, or -1.</summary>
+    public int CureBestStatusOutOfBattle(int memberIndex)
+    {
+        if (memberIndex < 0 || memberIndex >= _party.Count) return -1;
+        Wild3PartyMember m = _party[memberIndex];
+        if (m.Hp <= 0 || m.Status == Wild3Status.None) return -1;
+        ReadOnlySpan<int> remedies = [
+            Wild3ItemIds.Medicine, Wild3ItemIds.PixieDust, Wild3ItemIds.Pinwheel, Wild3ItemIds.Antidote,
+            Wild3ItemIds.PeppyAcorn, Wild3ItemIds.ToyHammer, Wild3ItemIds.BreathMint,
+            Wild3ItemIds.Magicleanser, Wild3ItemIds.HolyRoot, Wild3ItemIds.Nectar,
+        ];
+        foreach (int itemId in remedies)
+        {
+            int qty = GetItemCount(itemId);
+            if (qty <= 0) continue;
+            Wild3Status mask = itemId == Wild3ItemIds.Nectar ? ~Wild3Status.Fallen : ResolveStatusCureMask(itemId);
+            if ((m.Status & mask) == Wild3Status.None) continue;
+            SetItemCount(itemId, qty - 1);
+            m.Status &= ~mask;
+            return itemId;
+        }
+        return -1;
+    }
+
+    /// <summary>The campaign party roster.</summary>
+    public IList<Wild3PartyMember> Party => _party;
+
+    /// <summary>Gets the quantity held of retail item <paramref name="itemId"/>.</summary>
+    public int GetItemCount(int itemId) => itemId >= 0 && itemId < _items.Length ? _items[itemId] : 0;
+
+    /// <summary>Sets the quantity held of retail item <paramref name="itemId"/>.</summary>
+    public void SetItemCount(int itemId, int count) { if (itemId >= 0 && itemId < _items.Length) _items[itemId] = Math.Clamp(count, 0, 99); }
+
+    /// <summary>The value of one of the campaign's values.</summary>
+    public int this[int id]
+    {
+        get => _values[id];
+        set => _values[id] = value;
+    }
+
+    /// <summary>Clears every value and resets campaign state so a new game starts cleanly.</summary>
+    public void Clear()
+    {
+        Array.Clear(_values);
+        Array.Clear(_items);
+        Array.Clear(_bestiary);
+        Array.Fill(_gardenItem, -1);
+        Array.Clear(_gardenGrowth);
+        Array.Clear(_chests);
+        ExFileKeys = 0;
+        SandcraftCannonLevel = 0;
+        SandcraftHullLevel = 0;
+        CurrentChapter = 0;
+        CompletedPrologues = 0;
+        ClaimedBounties = 0;
+        ClearedTelepathTowers = 0;
+        AbyssFloorsCleared = 0;
+        SolvedPuzzles = 0;
+        HorseStaminaLevel = 0;
+        LombardiaLevel = 0;
+        TotalSteps = 0;
+        TotalBattlesWon = 0;
+        TotalEscapes = 0;
+        TotalGellaEarned = 0;
+        UnlockedExExtras = Wild3ExUnlock.None;
+        SandcraftWeapon = Wild3SandcraftWeapon.Cannon;
+        OpenedDoors = 0;
+        BattleSpeed = 2;
+        AutoReload = false;
+        StoryBeat = Wild3StoryBeat.RunawayExpressIntro;
+        _party.Clear();
+        Gella = 0;
+        StageModule = -1;
+        MapSlice = -1;
+        MigrantLevel = 1;
+        EncounterGauge = 10;
+        ActiveLeaderIndex = 0;
+        PlayTimeSeconds = 0;
+        DiscoveredLocations = 0;
+        ActiveTransport = Wild3Transport.Foot;
+        UnlockedTransports = 1;
+    }
+
+    /// <summary>Serializes the campaign state into a deterministic binary save boundary payload.</summary>
+    public byte[] SaveToBytes()
+    {
+        using var stream = new MemoryStream();
+        using var writer = new BinaryWriter(stream, Encoding.UTF8, leaveOpen: true);
+        writer.Write(SaveMagic);
+        writer.Write(SaveVersion);
+        writer.Write(Gella);
+        writer.Write(StageModule);
+        writer.Write(MapSlice);
+        writer.Write(_values.Length);
+        for (int i = 0; i < _values.Length; i++) writer.Write(_values[i]);
+        writer.Write(_party.Count);
+        foreach (Wild3PartyMember member in _party)
+        {
+            writer.Write(member.Name);
+            writer.Write(member.Level);
+            writer.Write(member.Hp);
+            writer.Write(member.MaxHp);
+            writer.Write(member.Mp);
+            writer.Write(member.MaxMp);
+            writer.Write(member.Attack);
+            writer.Write(member.Defense);
+            writer.Write(member.Experience);
+            writer.Write(member.MaxBullets);
+            writer.Write(member.Bullets);
+            writer.Write(member.Fp);
+            writer.Write(member.ArmUpgradeLevel);
+            writer.Write(member.Aim);
+            writer.Write(member.Eva);
+            writer.Write(member.Rfx);
+            writer.Write(member.EquippedMediumId);
+            writer.Write((int)member.Status);
+            writer.Write(member.PsPoints);
+            writer.Write(member.HpUpRank);
+            writer.Write(member.FpAdvanceRank);
+            writer.Write(member.CounterRank);
+            writer.Write(member.EquippedGearId);
+            writer.Write(member.Vit);
+            writer.Write((int)member.Luck);
+            writer.Write(member.ShotLevel);
+            writer.Write(member.HitLevel);
+            writer.Write(member.BulletLevel);
+            writer.Write(member.WeightLevel);
+            writer.Write(member.AttackerRank);
+            writer.Write(member.DefenderRank);
+            writer.Write(member.SorceryRank);
+            writer.Write(member.ResisterRank);
+            writer.Write(member.InitiativeRank);
+            writer.Write(member.StatusLockRank);
+            writer.Write(member.GreenThumbRank);
+            writer.Write(member.GellaBoostRank);
+            writer.Write(member.ExpBoostRank);
+            writer.Write(member.ClearMindRank);
+            writer.Write(member.MediumSlot1);
+            writer.Write(member.MediumSlot2);
+            writer.Write(member.BackRow);
+        }
+        writer.Write(_items.Length);
+        for (int i = 0; i < _items.Length; i++) writer.Write(_items[i]);
+        writer.Write(MigrantLevel);
+        writer.Write(EncounterGauge);
+        writer.Write(ActiveLeaderIndex);
+        writer.Write(PlayTimeSeconds);
+        writer.Write(DiscoveredLocations);
+        writer.Write((int)ActiveTransport);
+        writer.Write(UnlockedTransports);
+        writer.Write(_bestiary.Length);
+        writer.Write(_bestiary);
+        writer.Write(ExFileKeys);
+        writer.Write(SandcraftCannonLevel);
+        writer.Write(SandcraftHullLevel);
+        for (int i = 0; i < 4; i++) { writer.Write(_gardenItem[i]); writer.Write(_gardenGrowth[i]); }
+        writer.Write(CurrentChapter);
+        writer.Write(CompletedPrologues);
+        writer.Write(ClaimedBounties);
+        writer.Write(_chests.Length);
+        writer.Write(_chests);
+        writer.Write(ClearedTelepathTowers);
+        writer.Write(AbyssFloorsCleared);
+        writer.Write(SolvedPuzzles);
+        writer.Write(HorseStaminaLevel);
+        writer.Write(LombardiaLevel);
+        writer.Write(TotalSteps);
+        writer.Write(TotalBattlesWon);
+        writer.Write(TotalEscapes);
+        writer.Write(TotalGellaEarned);
+        writer.Write((int)UnlockedExExtras);
+        writer.Write((int)SandcraftWeapon);
+        writer.Write(OpenedDoors);
+        writer.Write(BattleSpeed);
+        writer.Write(AutoReload);
+        writer.Write((int)StoryBeat);
+        writer.Flush();
+        byte[] body = stream.ToArray();
+        uint checksum = ComputeFnv1a(body);
+        byte[] framed = new byte[body.Length + 4];
+        Buffer.BlockCopy(body, 0, framed, 0, body.Length);
+        BinaryPrimitives.WriteUInt32LittleEndian(framed.AsSpan(body.Length, 4), checksum);
+        return framed;
+    }
+
+    /// <summary>Restores the campaign state in place from a binary payload produced by <see cref="SaveToBytes"/>.</summary>
+    public void LoadFromBytes(ReadOnlySpan<byte> payload)
+    {
+        if (payload.Length < 24 || BinaryPrimitives.ReadUInt32LittleEndian(payload) != SaveMagic)
+            throw new InvalidDataException("Not a valid Wild Arms 3 campaign save payload.");
+        using var stream = new MemoryStream(payload.ToArray(), writable: false);
+        using var reader = new BinaryReader(stream, Encoding.UTF8);
+        _ = reader.ReadUInt32();
+        int version = reader.ReadInt32();
+        if (version is < 1 or > SaveVersion)
+            throw new InvalidDataException($"Unsupported Wild Arms 3 save version {version}.");
+        if (version >= 11)
+        {
+            if (payload.Length < 28) throw new InvalidDataException("Truncated v11 save payload.");
+            uint expected = BinaryPrimitives.ReadUInt32LittleEndian(payload.Slice(payload.Length - 4, 4));
+            uint actual = ComputeFnv1a(payload[..^4]);
+            if (expected != actual)
+                throw new InvalidDataException($"Wild Arms 3 save integrity checksum mismatch (expected 0x{expected:X8}, got 0x{actual:X8}).");
+        }
+        Clear();
+        Gella = Math.Clamp(reader.ReadInt32(), 0, Wild3EventVm.MaxGella);
+        StageModule = reader.ReadInt32();
+        MapSlice = reader.ReadInt32();
+        int count = reader.ReadInt32();
+        if (count < 0 || count > 4096) throw new InvalidDataException($"Invalid save value count {count}.");
+        int copy = Math.Min(count, _values.Length);
+        for (int i = 0; i < count; i++)
+        {
+            int val = reader.ReadInt32();
+            if (i < copy) _values[i] = val;
+        }
+        int partyCount = reader.ReadInt32();
+        if (partyCount < 0 || partyCount > 16) throw new InvalidDataException($"Invalid save party count {partyCount}.");
+        for (int i = 0; i < partyCount; i++)
+        {
+            string name = reader.ReadString();
+            int level = reader.ReadInt32();
+            int hp = reader.ReadInt32();
+            int maxHp = reader.ReadInt32();
+            int mp = reader.ReadInt32();
+            int maxMp = reader.ReadInt32();
+            int atk = reader.ReadInt32();
+            int def = reader.ReadInt32();
+            int exp = reader.ReadInt32();
+            int maxBullets = version >= 3 ? reader.ReadInt32() : 6;
+            int bullets = version >= 3 ? reader.ReadInt32() : maxBullets;
+            int fp = version >= 3 ? reader.ReadInt32() : Math.Clamp(level, 1, 100);
+            int armUp = version >= 4 ? reader.ReadInt32() : 0;
+            int aim = version >= 4 ? reader.ReadInt32() : 85;
+            int eva = version >= 4 ? reader.ReadInt32() : 15;
+            int rfx = version >= 4 ? reader.ReadInt32() : 30;
+            _party.Add(new Wild3PartyMember(name, level, maxHp, maxMp, atk, def, maxBullets)
+            {
+                Hp = hp,
+                Mp = mp,
+                Experience = exp,
+                Bullets = bullets,
+                Fp = fp,
+                ArmUpgradeLevel = armUp,
+                Aim = aim,
+                Eva = eva,
+                Rfx = rfx,
+                EquippedMediumId = version >= 5 ? reader.ReadInt32() : -1,
+                Status = version >= 5 ? (Wild3Status)reader.ReadInt32() : Wild3Status.None,
+                PsPoints = version >= 6 ? reader.ReadInt32() : 0,
+                HpUpRank = version >= 6 ? reader.ReadInt32() : 0,
+                FpAdvanceRank = version >= 6 ? reader.ReadInt32() : 0,
+                CounterRank = version >= 6 ? reader.ReadInt32() : 0,
+                EquippedGearId = version >= 7 ? reader.ReadInt32() : -1,
+                Vit = version >= 10 ? reader.ReadInt32() : 100,
+                Luck = version >= 10 ? (Wild3Luck)Math.Clamp(reader.ReadInt32(), 0, 4) : Wild3Luck.Normal,
+                ShotLevel = version >= 11 ? reader.ReadInt32() : 0,
+                HitLevel = version >= 11 ? reader.ReadInt32() : 0,
+                BulletLevel = version >= 11 ? reader.ReadInt32() : 0,
+                WeightLevel = version >= 11 ? reader.ReadInt32() : 0,
+                AttackerRank = version >= 11 ? reader.ReadInt32() : 0,
+                DefenderRank = version >= 11 ? reader.ReadInt32() : 0,
+                SorceryRank = version >= 11 ? reader.ReadInt32() : 0,
+                ResisterRank = version >= 11 ? reader.ReadInt32() : 0,
+                InitiativeRank = version >= 11 ? reader.ReadInt32() : 0,
+                StatusLockRank = version >= 11 ? reader.ReadInt32() : 0,
+                GreenThumbRank = version >= 11 ? reader.ReadInt32() : 0,
+                GellaBoostRank = version >= 11 ? reader.ReadInt32() : 0,
+                ExpBoostRank = version >= 11 ? reader.ReadInt32() : 0,
+                ClearMindRank = version >= 11 ? reader.ReadInt32() : 0,
+                MediumSlot1 = version >= 12 ? reader.ReadInt32() : -1,
+                MediumSlot2 = version >= 12 ? reader.ReadInt32() : -1,
+                BackRow = version >= 12 && reader.ReadBoolean(),
+            });
+        }
+        if (version >= 2)
+        {
+            int itemCount = reader.ReadInt32();
+            if (itemCount < 0 || itemCount > 1024) throw new InvalidDataException($"Invalid save item count {itemCount}.");
+            int itemCopy = Math.Min(itemCount, _items.Length);
+            for (int i = 0; i < itemCount; i++)
+            {
+                int qty = reader.ReadInt32();
+                if (i < itemCopy) _items[i] = Math.Clamp(qty, 0, 99);
+            }
+        }
+        if (version >= 3)
+        {
+            MigrantLevel = Math.Clamp(reader.ReadInt32(), 1, MaxMigrantLevel);
+            EncounterGauge = Math.Clamp(reader.ReadInt32(), 0, 10);
+        }
+        if (version >= 4)
+        {
+            int rawLeader = reader.ReadInt32();
+            ActiveLeaderIndex = _party.Count > 0 ? Math.Clamp(rawLeader, 0, _party.Count - 1) : 0;
+        }
+        if (version >= 5)
+        {
+            PlayTimeSeconds = Math.Max(0.0, reader.ReadDouble());
+        }
+        if (version >= 6)
+        {
+            DiscoveredLocations = reader.ReadUInt64();
+        }
+        if (version >= 7)
+        {
+            ActiveTransport = (Wild3Transport)Math.Clamp(reader.ReadInt32(), 0, 3);
+            UnlockedTransports = reader.ReadInt32() | 1;
+            int bestiaryLen = reader.ReadInt32();
+            if (bestiaryLen < 0 || bestiaryLen > 1024) throw new InvalidDataException($"Invalid save bestiary length {bestiaryLen}.");
+            byte[] b = reader.ReadBytes(bestiaryLen);
+            Array.Copy(b, _bestiary, Math.Min(b.Length, _bestiary.Length));
+        }
+        if (version >= 8)
+        {
+            ExFileKeys = Math.Max(0, reader.ReadInt32());
+            SandcraftCannonLevel = Math.Clamp(reader.ReadInt32(), 0, 10);
+            SandcraftHullLevel = Math.Clamp(reader.ReadInt32(), 0, 10);
+            for (int i = 0; i < 4; i++) { _gardenItem[i] = reader.ReadInt32(); _gardenGrowth[i] = Math.Clamp(reader.ReadInt32(), 0, 3); }
+        }
+        if (version >= 9)
+        {
+            CurrentChapter = reader.ReadInt32();
+            CompletedPrologues = reader.ReadInt32();
+            ClaimedBounties = reader.ReadUInt64();
+        }
+        if (version >= 10)
+        {
+            int chestLen = reader.ReadInt32();
+            if (chestLen < 0 || chestLen > 1024) throw new InvalidDataException($"Invalid save chest length {chestLen}.");
+            byte[] c = reader.ReadBytes(chestLen);
+            Array.Copy(c, _chests, Math.Min(c.Length, _chests.Length));
+        }
+        if (version >= 11)
+        {
+            ClearedTelepathTowers = reader.ReadInt32();
+            AbyssFloorsCleared = Math.Clamp(reader.ReadInt32(), 0, 100);
+            SolvedPuzzles = reader.ReadInt32();
+            HorseStaminaLevel = Math.Clamp(reader.ReadInt32(), 0, 10);
+            LombardiaLevel = Math.Clamp(reader.ReadInt32(), 0, 10);
+            TotalSteps = Math.Max(0L, reader.ReadInt64());
+            TotalBattlesWon = Math.Max(0, reader.ReadInt32());
+            TotalEscapes = Math.Max(0, reader.ReadInt32());
+            TotalGellaEarned = Math.Max(0L, reader.ReadInt64());
+        }
+        if (version >= 12)
+        {
+            UnlockedExExtras = (Wild3ExUnlock)reader.ReadInt32();
+            SandcraftWeapon = (Wild3SandcraftWeapon)Math.Clamp(reader.ReadInt32(), 0, 2);
+        }
+        if (version >= 13)
+        {
+            OpenedDoors = reader.ReadUInt64();
+            BattleSpeed = Math.Clamp(reader.ReadInt32(), 1, 3);
+            AutoReload = reader.ReadBoolean();
+        }
+        if (version >= 14)
+        {
+            StoryBeat = (Wild3StoryBeat)Math.Clamp(reader.ReadInt32(), 0, (int)Wild3StoryBeat.GameCleared);
+        }
+    }
+
+    private static uint ComputeFnv1a(ReadOnlySpan<byte> data)
+    {
+        uint hash = 2166136261u;
+        for (int i = 0; i < data.Length; i++)
+        {
+            hash ^= data[i];
+            hash *= 16777619u;
+        }
+        return hash;
+    }
+}
