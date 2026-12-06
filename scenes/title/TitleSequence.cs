@@ -851,12 +851,6 @@ public partial class TitleSequence : Control
     private static Color BackgroundColour(TitleColour colour) =>
         new(colour.R / 255f, colour.G / 255f, colour.B / 255f);
 
-    /// <summary>The menu's own light colours: the disc's brightest light for the selection.</summary>
-    private static Color SelectedColour(BootLogo logo) => LightColour(logo.LightColours[0]);
-
-    /// <summary>The menu's resting colour: the disc's ambient light.</summary>
-    private static Color RestingColour(BootLogo logo) => LightColour(logo.Ambient);
-
     /// <summary>Paints the selection.</summary>
     private void Highlight()
     {
@@ -931,13 +925,7 @@ public partial class TitleSequence : Control
             {
                 _idleSeconds = 0f;
                 if (File.Exists(_content.OpeningMovie))
-                {
-                    _bgmPlayer?.Stop();
-                    var player = new MoviePlayer { Name = "Opening Movie" };
-                    AddChild(player);
-                    player.Start(PS2Movie.Open(_content.ResolveOpeningMovie(_content.World.CurrentChapter)));
-                    Movie = player;
-                }
+                    StartOpeningMovie();
             }
             return;
         }
@@ -962,11 +950,7 @@ public partial class TitleSequence : Control
             _content.World.StageModule = -1;
             _content.World.MapSlice = -1;
             // A new game opens on the disc's own opening movie; the game proper waits behind it.
-            var player = new MoviePlayer { Name = "Opening Movie" };
-            AddChild(player);
-            player.Start(PS2Movie.Open(_content.ResolveOpeningMovie(_content.World.CurrentChapter)));
-            _bgmPlayer?.Stop();
-            Movie = player;
+            StartOpeningMovie();
             _newGame = true;
             return;
         }
@@ -979,11 +963,7 @@ public partial class TitleSequence : Control
                 return;
             }
             // The console's own movie, opened here and played by the engine's own player.
-            var player = new MoviePlayer { Name = "Opening Movie" };
-            AddChild(player);
-            player.Start(PS2Movie.Open(_content.ResolveOpeningMovie(_content.World.CurrentChapter)));
-            _bgmPlayer?.Stop();
-            Movie = player;
+            StartOpeningMovie();
             return;
         }
         if (item.Id == Wild3Title.Item.SaveData)
@@ -1074,6 +1054,15 @@ public partial class TitleSequence : Control
         else if (input.IsActionPressed("ps_start") || input.IsActionPressed("ps_circle")) _confirm = true;
         else return;
         GetViewport().SetInputAsHandled();
+    }
+
+    private void StartOpeningMovie()
+    {
+        var player = new MoviePlayer { Name = "Opening Movie" };
+        AddChild(player);
+        player.Start(PS2Movie.Open(_content.ResolveOpeningMovie(_content.World.CurrentChapter)));
+        _bgmPlayer?.Stop();
+        Movie = player;
     }
 
     private void PlaySfx(int clipIndex)

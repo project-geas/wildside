@@ -1130,15 +1130,7 @@ public partial class StageScene : Node3D
             _campCardHpBars[i] = hpBar;
         }
         campVBox.AddChild(portraitStrip);
-        _campLabel = new Label
-        {
-            AutowrapMode = TextServer.AutowrapMode.WordSmart,
-            VerticalAlignment = VerticalAlignment.Top,
-            HorizontalAlignment = HorizontalAlignment.Left,
-            SizeFlagsVertical = Control.SizeFlags.ExpandFill,
-        };
-        if (font is not null) _campLabel.AddThemeFontOverride("font", font);
-        _campLabel.AddThemeFontSizeOverride("font_size", 16);
+        _campLabel = CreateOverlayLabel(font, 16);
         campVBox.AddChild(_campLabel);
         _campPanel.AddChild(campVBox);
         AddChild(_campPanel);
@@ -1152,15 +1144,7 @@ public partial class StageScene : Node3D
             AnchorBottom = 0.86f,
         };
         _shopPanel.AddThemeStyleboxOverride("panel", CreateWindowStyle());
-        _shopLabel = new Label
-        {
-            AutowrapMode = TextServer.AutowrapMode.WordSmart,
-            VerticalAlignment = VerticalAlignment.Top,
-            HorizontalAlignment = HorizontalAlignment.Left,
-            SizeFlagsVertical = Control.SizeFlags.ExpandFill,
-        };
-        if (font is not null) _shopLabel.AddThemeFontOverride("font", font);
-        _shopLabel.AddThemeFontSizeOverride("font_size", 17);
+        _shopLabel = CreateOverlayLabel(font, 17);
         _shopPanel.AddChild(_shopLabel);
         AddChild(_shopPanel);
 
@@ -1222,15 +1206,7 @@ public partial class StageScene : Node3D
         wmBarRow.AddChild(compTag);
         wmBarRow.AddChild(_worldMapCompletionBar);
         wmVBox.AddChild(wmBarRow);
-        _worldMapLabel = new Label
-        {
-            AutowrapMode = TextServer.AutowrapMode.WordSmart,
-            VerticalAlignment = VerticalAlignment.Top,
-            HorizontalAlignment = HorizontalAlignment.Left,
-            SizeFlagsVertical = Control.SizeFlags.ExpandFill,
-        };
-        if (font is not null) _worldMapLabel.AddThemeFontOverride("font", font);
-        _worldMapLabel.AddThemeFontSizeOverride("font_size", 16);
+        _worldMapLabel = CreateOverlayLabel(font, 16);
         wmVBox.AddChild(_worldMapLabel);
         _worldMapPanel.AddChild(wmVBox);
         AddChild(_worldMapPanel);
@@ -1340,6 +1316,20 @@ public partial class StageScene : Node3D
 
         _choicePanel.AddChild(choiceBox);
         AddChild(_choicePanel);
+    }
+
+    private static Label CreateOverlayLabel(Font? font, int fontSize)
+    {
+        var label = new Label
+        {
+            AutowrapMode = TextServer.AutowrapMode.WordSmart,
+            VerticalAlignment = VerticalAlignment.Top,
+            HorizontalAlignment = HorizontalAlignment.Left,
+            SizeFlagsVertical = Control.SizeFlags.ExpandFill,
+        };
+        if (font is not null) label.AddThemeFontOverride("font", font);
+        label.AddThemeFontSizeOverride("font_size", fontSize);
+        return label;
     }
 
     /// <summary>Creates a Wild Arms 3 cel-shaded 2-tone Toon material with an inverted-hull black ink outline pass.</summary>
@@ -3482,29 +3472,6 @@ public partial class StageScene : Node3D
             RefreshEcnHud();
         };
         return battle;
-    }
-
-    private string RunStageProgram(Wild3Interpreter interpreter, int image)
-    {
-        Wild3EventImage stage = interpreter.EventData.ImageAt(image);
-        if (stage.Program is null) return "The stage holds no program of its own, so the interpreter runs nothing.";
-        var host = new Wild3Host(_content.World, _field, null, null, [], [], _content.Catalog);
-        ScriptMachine machine = interpreter.Create(host, _content.World.ValueCount, 4096);
-        interpreter.Image = stage;
-        machine.Start(interpreter.Script(image));
-        try
-        {
-            machine.Run();
-        }
-        catch (ScriptFaultException fault)
-        {
-            string operands = fault.Operands.Length == 0
-                ? "none"
-                : string.Join(" ", fault.Operands.Select(value => value.ToString("X2")));
-            string said = stage.Thing(fault.Opcode)?.Text is { } text ? $" The disc's own text for it: \"{text}\"" : "";
-            return $"The interpreter runs the stage's own program and stops at {fault.Address:X8}, on opcode 0x{fault.Opcode:X2} with operands {operands}.{said}";
-        }
-        return $"The interpreter runs the stage's own program to its end: it names {host.NamedThings} things, {host.NamedMessages} of them carrying the game's own text.";
     }
 
     /// <summary>Shows the picture of the player character the disc holds for the stage.</summary>

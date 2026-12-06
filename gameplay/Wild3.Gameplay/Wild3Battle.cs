@@ -326,15 +326,25 @@ public sealed class Wild3Battle
     }
 
     /// <summary>Fires party member <paramref name="memberIndex"/>'s ARM at <paramref name="enemyIndex"/>, consuming 1 bullet and granting +15 FP.</summary>
+    private bool TryResolvePartyAndEnemy(int memberIndex, int enemyIndex, out Wild3PartyMember actor, out Wild3Enemy target, int fpCost = 0)
+    {
+        actor = null!;
+        target = null!;
+        if (fpCost < 0 || Outcome != Wild3BattleOutcome.Ongoing) return false;
+        if (memberIndex < 0 || memberIndex >= World.Party.Count) return false;
+        if (enemyIndex < 0 || enemyIndex >= Enemies.Count) return false;
+        Wild3PartyMember a = World.Party[memberIndex];
+        Wild3Enemy t = Enemies[enemyIndex];
+        if (a.Hp <= 0 || !t.Alive || (fpCost > 0 && a.Fp < fpCost)) return false;
+        actor = a;
+        target = t;
+        return true;
+    }
+
     public int PartyAttack(int memberIndex, int enemyIndex)
     {
         LastAttackCritical = false;
-        if (Outcome != Wild3BattleOutcome.Ongoing) return 0;
-        if (memberIndex < 0 || memberIndex >= World.Party.Count) return 0;
-        if (enemyIndex < 0 || enemyIndex >= Enemies.Count) return 0;
-        Wild3PartyMember actor = World.Party[memberIndex];
-        Wild3Enemy target = Enemies[enemyIndex];
-        if (actor.Hp <= 0 || !target.Alive) return 0;
+        if (!TryResolvePartyAndEnemy(memberIndex, enemyIndex, out Wild3PartyMember actor, out Wild3Enemy target)) return 0;
         if (actor.Bullets <= 0)
         {
             if (World.AutoReload) { PartyReload(memberIndex); return 0; }
@@ -392,12 +402,7 @@ public sealed class Wild3Battle
     /// <summary>Wild Arms 3 Force Ability — Gatling: spends <paramref name="fpCost"/> FP to fire every remaining bullet in one burst.</summary>
     public int PartyGatling(int memberIndex, int enemyIndex, int fpCost = 25)
     {
-        if (fpCost < 0 || Outcome != Wild3BattleOutcome.Ongoing) return 0;
-        if (memberIndex < 0 || memberIndex >= World.Party.Count) return 0;
-        if (enemyIndex < 0 || enemyIndex >= Enemies.Count) return 0;
-        Wild3PartyMember actor = World.Party[memberIndex];
-        Wild3Enemy target = Enemies[enemyIndex];
-        if (actor.Hp <= 0 || !target.Alive || actor.Bullets <= 0 || actor.Fp < fpCost) return 0;
+        if (!TryResolvePartyAndEnemy(memberIndex, enemyIndex, out Wild3PartyMember actor, out Wild3Enemy target, fpCost) || actor.Bullets <= 0) return 0;
         int shots = actor.Bullets;
         actor.Bullets = 0;
         actor.Fp -= fpCost;
@@ -575,12 +580,7 @@ public sealed class Wild3Battle
     /// </summary>
     public int PartySteal(int memberIndex, int enemyIndex)
     {
-        if (Outcome != Wild3BattleOutcome.Ongoing) return -1;
-        if (memberIndex < 0 || memberIndex >= World.Party.Count) return -1;
-        if (enemyIndex < 0 || enemyIndex >= Enemies.Count) return -1;
-        Wild3PartyMember actor = World.Party[memberIndex];
-        Wild3Enemy target = Enemies[enemyIndex];
-        if (actor.Hp <= 0 || !target.Alive) return -1;
+        if (!TryResolvePartyAndEnemy(memberIndex, enemyIndex, out Wild3PartyMember actor, out Wild3Enemy target)) return -1;
         GainForcePoints(actor, 10);
         Turn++;
         if (target.Stolen || target.StealItemId < 0 || target.StealRate <= 0) return -1;
@@ -761,12 +761,7 @@ public sealed class Wild3Battle
     /// <summary>Casts an elemental Force/Arcana skill spending <paramref name="fpCost"/> FP against <paramref name="enemyIndex"/>.</summary>
     public int PartyArcana(int memberIndex, int enemyIndex, int fpCost = 25, Wild3Element element = Wild3Element.None)
     {
-        if (fpCost < 0 || Outcome != Wild3BattleOutcome.Ongoing) return 0;
-        if (memberIndex < 0 || memberIndex >= World.Party.Count) return 0;
-        if (enemyIndex < 0 || enemyIndex >= Enemies.Count) return 0;
-        Wild3PartyMember actor = World.Party[memberIndex];
-        Wild3Enemy target = Enemies[enemyIndex];
-        if (actor.Hp <= 0 || !target.Alive || actor.Fp < fpCost) return 0;
+        if (!TryResolvePartyAndEnemy(memberIndex, enemyIndex, out Wild3PartyMember actor, out Wild3Enemy target, fpCost)) return 0;
         actor.Fp -= fpCost;
         LastElementalAffinity = Wild3Affinity.Normal;
         int bestSlot = element == Wild3Element.None ? SelectBestMediumSlot(memberIndex, enemyIndex) : -1;
@@ -862,12 +857,7 @@ public sealed class Wild3Battle
     /// </summary>
     public int PartyLockOn(int memberIndex, int enemyIndex, int fpCost = 25)
     {
-        if (fpCost < 0 || Outcome != Wild3BattleOutcome.Ongoing) return 0;
-        if (memberIndex < 0 || memberIndex >= World.Party.Count) return 0;
-        if (enemyIndex < 0 || enemyIndex >= Enemies.Count) return 0;
-        Wild3PartyMember actor = World.Party[memberIndex];
-        Wild3Enemy target = Enemies[enemyIndex];
-        if (actor.Hp <= 0 || !target.Alive || actor.Bullets <= 0 || actor.Fp < fpCost) return 0;
+        if (!TryResolvePartyAndEnemy(memberIndex, enemyIndex, out Wild3PartyMember actor, out Wild3Enemy target, fpCost) || actor.Bullets <= 0) return 0;
         actor.Bullets--;
         actor.Fp -= fpCost;
         _usedForce = true;
@@ -994,12 +984,7 @@ public sealed class Wild3Battle
 
     public int PartyFinestArts(int memberIndex, int enemyIndex)
     {
-        if (Outcome != Wild3BattleOutcome.Ongoing) return 0;
-        if (memberIndex < 0 || memberIndex >= World.Party.Count) return 0;
-        if (enemyIndex < 0 || enemyIndex >= Enemies.Count) return 0;
-        Wild3PartyMember actor = World.Party[memberIndex];
-        Wild3Enemy target = Enemies[enemyIndex];
-        if (actor.Hp <= 0 || !target.Alive || actor.Fp < 100 || actor.Bullets != 0) return 0;
+        if (!TryResolvePartyAndEnemy(memberIndex, enemyIndex, out Wild3PartyMember actor, out Wild3Enemy target, 100) || actor.Bullets != 0) return 0;
         actor.Fp = 0;
         _usedForce = true;
         int effAtk = actor.Attack + Wild3World.TotalMediumBonus(actor).Atp;
@@ -1016,12 +1001,7 @@ public sealed class Wild3Battle
     /// <summary>Wild Arms 3 Force Ability — Replay: spends 50 FP to fire 2 consecutive ARM shots at <paramref name="enemyIndex"/>.</summary>
     public int PartyReplay(int memberIndex, int enemyIndex, int fpCost = 50)
     {
-        if (fpCost < 0 || Outcome != Wild3BattleOutcome.Ongoing) return 0;
-        if (memberIndex < 0 || memberIndex >= World.Party.Count) return 0;
-        if (enemyIndex < 0 || enemyIndex >= Enemies.Count) return 0;
-        Wild3PartyMember actor = World.Party[memberIndex];
-        Wild3Enemy target = Enemies[enemyIndex];
-        if (actor.Hp <= 0 || !target.Alive || actor.Fp < fpCost || actor.Bullets <= 0) return 0;
+        if (!TryResolvePartyAndEnemy(memberIndex, enemyIndex, out Wild3PartyMember actor, out Wild3Enemy target, fpCost) || actor.Bullets <= 0) return 0;
         actor.Fp -= fpCost;
         _usedForce = true;
         int shots = Math.Min(2, actor.Bullets);
@@ -1076,12 +1056,7 @@ public sealed class Wild3Battle
     /// <summary>Casts Fragile Arcana (20 FP), halving <paramref name="enemyIndex"/>'s physical Defense for the battle.</summary>
     public bool PartyFragileArcana(int memberIndex, int enemyIndex, int fpCost = 20)
     {
-        if (fpCost < 0 || Outcome != Wild3BattleOutcome.Ongoing) return false;
-        if (memberIndex < 0 || memberIndex >= World.Party.Count) return false;
-        if (enemyIndex < 0 || enemyIndex >= Enemies.Count) return false;
-        Wild3PartyMember actor = World.Party[memberIndex];
-        Wild3Enemy target = Enemies[enemyIndex];
-        if (actor.Hp <= 0 || !target.Alive || target.DefenseHalved || actor.Fp < fpCost) return false;
+        if (!TryResolvePartyAndEnemy(memberIndex, enemyIndex, out Wild3PartyMember actor, out Wild3Enemy target, fpCost) || target.DefenseHalved) return false;
         actor.Fp -= fpCost;
         _usedForce = true;
         target.DefenseHalved = true;
@@ -1211,12 +1186,7 @@ public sealed class Wild3Battle
     /// <summary>Wild Arms 3 Force Ability — Valiant: spends 50 FP to strike with bonus damage proportional to missing HP.</summary>
     public int PartyValiant(int memberIndex, int enemyIndex, int fpCost = 50)
     {
-        if (Outcome != Wild3BattleOutcome.Ongoing) return 0;
-        if (memberIndex < 0 || memberIndex >= World.Party.Count) return 0;
-        if (enemyIndex < 0 || enemyIndex >= Enemies.Count) return 0;
-        Wild3PartyMember actor = World.Party[memberIndex];
-        Wild3Enemy target = Enemies[enemyIndex];
-        if (fpCost < 0 || actor.Hp <= 0 || !target.Alive || actor.Fp < fpCost) return 0;
+        if (!TryResolvePartyAndEnemy(memberIndex, enemyIndex, out Wild3PartyMember actor, out Wild3Enemy target, fpCost)) return 0;
         actor.Fp -= fpCost;
         _usedForce = true;
         int effAtk = (actor.Attack + Wild3World.TotalMediumBonus(actor).Atp) * (100 + actor.AttackerRank * 10) / 100;
@@ -1250,18 +1220,14 @@ public sealed class Wild3Battle
 
     public bool PartyFeebleMindArcana(int memberIndex, int enemyIndex, int fpCost = 20)
     {
-        if (fpCost < 0 || Outcome != Wild3BattleOutcome.Ongoing || memberIndex < 0 || memberIndex >= World.Party.Count || enemyIndex < 0 || enemyIndex >= Enemies.Count) return false;
-        Wild3PartyMember a = World.Party[memberIndex];
-        if (a.Hp <= 0 || !Enemies[enemyIndex].Alive || Enemies[enemyIndex].MagicDefenseHalved || a.Fp < fpCost) return false;
-        a.Fp -= fpCost; _usedForce = true; Enemies[enemyIndex].MagicDefenseHalved = true; Turn++; return true;
+        if (!TryResolvePartyAndEnemy(memberIndex, enemyIndex, out Wild3PartyMember a, out Wild3Enemy e, fpCost) || e.MagicDefenseHalved) return false;
+        a.Fp -= fpCost; _usedForce = true; e.MagicDefenseHalved = true; Turn++; return true;
     }
 
     public bool PartySlowArcana(int memberIndex, int enemyIndex, int fpCost = 20)
     {
-        if (fpCost < 0 || Outcome != Wild3BattleOutcome.Ongoing || memberIndex < 0 || memberIndex >= World.Party.Count || enemyIndex < 0 || enemyIndex >= Enemies.Count) return false;
-        Wild3PartyMember a = World.Party[memberIndex];
-        if (a.Hp <= 0 || !Enemies[enemyIndex].Alive || Enemies[enemyIndex].SpeedHalved || a.Fp < fpCost) return false;
-        a.Fp -= fpCost; _usedForce = true; Enemies[enemyIndex].SpeedHalved = true; Turn++; return true;
+        if (!TryResolvePartyAndEnemy(memberIndex, enemyIndex, out Wild3PartyMember a, out Wild3Enemy e, fpCost) || e.SpeedHalved) return false;
+        a.Fp -= fpCost; _usedForce = true; e.SpeedHalved = true; Turn++; return true;
     }
 
     /// <summary>Casts Reflect Arcana (25 FP) on <paramref name="targetMember"/>, bouncing the next enemy magic attack back.</summary>
@@ -1298,10 +1264,7 @@ public sealed class Wild3Battle
 
     public bool PartyDispelArcana(int memberIndex, int enemyIndex, int fpCost = 15)
     {
-        if (fpCost < 0 || Outcome != Wild3BattleOutcome.Ongoing || memberIndex < 0 || memberIndex >= World.Party.Count || enemyIndex < 0 || enemyIndex >= Enemies.Count) return false;
-        Wild3PartyMember a = World.Party[memberIndex];
-        Wild3Enemy e = Enemies[enemyIndex];
-        if (a.Hp <= 0 || !e.Alive || a.Fp < fpCost) return false;
+        if (!TryResolvePartyAndEnemy(memberIndex, enemyIndex, out Wild3PartyMember a, out Wild3Enemy e, fpCost)) return false;
         a.Fp -= fpCost; _usedForce = true; e.Charged = false; e.Countering = false; Turn++; return true;
     }
 
@@ -1383,9 +1346,7 @@ public sealed class Wild3Battle
 
     public int PartyDoubleCommand(int memberIndex, int enemyIndex, int fpCost = 75)
     {
-        if (fpCost < 0 || Outcome != Wild3BattleOutcome.Ongoing || memberIndex < 0 || memberIndex >= World.Party.Count || enemyIndex < 0 || enemyIndex >= Enemies.Count) return 0;
-        Wild3PartyMember a = World.Party[memberIndex];
-        if (a.Hp <= 0 || !Enemies[enemyIndex].Alive || a.Fp < fpCost || a.Bullets <= 0) return 0;
+        if (!TryResolvePartyAndEnemy(memberIndex, enemyIndex, out Wild3PartyMember a, out _, fpCost) || a.Bullets <= 0) return 0;
         int startTurn = Turn;
         a.Fp -= fpCost; _usedForce = true;
         int d1 = PartyAttack(memberIndex, enemyIndex);
@@ -1418,10 +1379,7 @@ public sealed class Wild3Battle
 
     public int PartyGravity(int memberIndex, int enemyIndex, int fpCost = 30)
     {
-        if (Outcome != Wild3BattleOutcome.Ongoing || IsBossBattle || memberIndex < 0 || memberIndex >= World.Party.Count || enemyIndex < 0 || enemyIndex >= Enemies.Count) return 0;
-        Wild3PartyMember a = World.Party[memberIndex];
-        Wild3Enemy e = Enemies[enemyIndex];
-        if (fpCost < 0 || a.Hp <= 0 || !e.Alive || a.Fp < fpCost) return 0;
+        if (IsBossBattle || !TryResolvePartyAndEnemy(memberIndex, enemyIndex, out Wild3PartyMember a, out Wild3Enemy e, fpCost)) return 0;
         a.Fp -= fpCost; _usedForce = true;
         int dmg = Math.Max(1, e.Hp / 4);
         e.Hp = Math.Max(0, e.Hp - dmg);
@@ -1450,10 +1408,7 @@ public sealed class Wild3Battle
 
     public int PartyPierceShot(int memberIndex, int enemyIndex, int fpCost = 15)
     {
-        if (Outcome != Wild3BattleOutcome.Ongoing || memberIndex < 0 || memberIndex >= World.Party.Count || enemyIndex < 0 || enemyIndex >= Enemies.Count) return 0;
-        Wild3PartyMember a = World.Party[memberIndex];
-        Wild3Enemy t = Enemies[enemyIndex];
-        if (fpCost < 0 || a.Hp <= 0 || !t.Alive || a.Bullets <= 0 || a.Fp < fpCost) return 0;
+        if (!TryResolvePartyAndEnemy(memberIndex, enemyIndex, out Wild3PartyMember a, out Wild3Enemy t, fpCost) || a.Bullets <= 0) return 0;
         a.Bullets--; a.Fp -= fpCost; _usedForce = true;
         int effAtk = a.Attack + Wild3World.TotalMediumBonus(a).Atp;
         int effDef = (t.DefenseHalved ? t.Defense / 2 : t.Defense) / 2;
