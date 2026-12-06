@@ -30,6 +30,9 @@ public partial class BattleScene : Control
 
     /// <summary>Number of party member commands currently staged in the round queue.</summary>
     public int QueuedCommandCount => _queuedCommands.Count;
+
+    /// <summary>When true, <see cref="ConfirmCommand"/> stages each Drifter's command until all living party members are queued, then resolves an RFX-interleaved round.</summary>
+    public bool RoundQueueMode { get; set; }
     private ProceduralSkyMaterial? _arenaSkyMat;
     private StandardMaterial3D? _arenaFloorMat;
     private StandardMaterial3D? _arenaRingMat;
@@ -1090,6 +1093,24 @@ public partial class BattleScene : Control
         Wild3Battle battle = Battle;
         EnsureLivingTarget();
         Wild3PartyMember actor = _content.World.Party[_activeMember];
+        if (RoundQueueMode)
+        {
+            Wild3BattleCommandKind kind = _selectedCommand switch
+            {
+                0 => Wild3BattleCommandKind.Attack,
+                1 => Wild3BattleCommandKind.Guard,
+                2 => Wild3BattleCommandKind.Reload,
+                3 => Wild3BattleCommandKind.Arcana,
+                4 => Wild3BattleCommandKind.Gatling,
+                5 => Wild3BattleCommandKind.Summon,
+                6 => Wild3BattleCommandKind.Extension,
+                7 => Wild3BattleCommandKind.FinestArts,
+                8 => Wild3BattleCommandKind.Escape,
+                _ => Wild3BattleCommandKind.Attack,
+            };
+            QueueActiveMemberCommand(kind, _selectedEnemy);
+            return;
+        }
 
         switch (_selectedCommand)
         {
@@ -1365,6 +1386,21 @@ public partial class BattleScene : Control
         else if (@event is InputEventKey { Pressed: true, Keycode: Key.Q })
         {
             ExecuteFullPartyRound();
+            GetViewport().SetInputAsHandled();
+        }
+        else if (@event is InputEventKey { Pressed: true, Keycode: Key.Tab })
+        {
+            RoundQueueMode = !RoundQueueMode;
+            _queuedCommands.Clear();
+            _logLabel.Text = RoundQueueMode
+                ? "Round Queue Mode ON — stage all Drifters' commands for an RFX-interleaved round ([Cross] undo)."
+                : "Single-Turn Mode ON — commands execute immediately.";
+            RefreshView();
+            GetViewport().SetInputAsHandled();
+        }
+        else if (@event.IsActionPressed("ps_cross") && _queuedCommands.Count > 0)
+        {
+            UndoQueuedCommand();
             GetViewport().SetInputAsHandled();
         }
         else if (@event.IsActionPressed("ps_circle") || @event.IsActionPressed("ps_start"))

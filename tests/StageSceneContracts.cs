@@ -1267,6 +1267,14 @@ public partial class StageSceneContracts : Node
                 battleScene.QueueActiveMemberCommand(Wild3BattleCommandKind.Attack);
                 if (battleScene.QueuedCommandCount != 1 || !battleScene.UndoQueuedCommand() || battleScene.QueuedCommandCount != 0)
                     throw new InvalidOperationException("BattleScene QueueActiveMemberCommand/UndoQueuedCommand failed.");
+                // Phase 284: RoundQueueMode stages all 4 Drifters via ConfirmCommand and resolves the RFX round automatically.
+                battleScene.RoundQueueMode = true;
+                battleScene.SelectCommand(0);
+                int beforeTurn = battleScene.Battle!.Turn;
+                for (int m = 0; m < content.World.Party.Count; m++) battleScene.ConfirmCommand();
+                if (battleScene.QueuedCommandCount != 0 || battleScene.Battle.Turn <= beforeTurn)
+                    throw new InvalidOperationException("BattleScene RoundQueueMode did not auto-resolve full party round.");
+                battleScene.RoundQueueMode = false;
             }
 
             // Whole-archive 256-model STG/STGOUT.BIN sweep: verify LoadFieldModelMesh decodes retail 3D field models cleanly.
