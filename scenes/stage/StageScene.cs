@@ -874,16 +874,7 @@ public partial class StageScene : Node3D
     {
         FontFile? font = _content.CreateGodotFont(Wild3FontFace.Compact16);
 
-        _dialoguePanel = new PanelContainer
-        {
-            Visible = false,
-            AnchorLeft = 0.08f,
-            AnchorRight = 0.92f,
-            AnchorTop = 0.70f,
-            AnchorBottom = 0.94f,
-            MouseFilter = Control.MouseFilterEnum.Ignore,
-        };
-        _dialoguePanel.AddThemeStyleboxOverride("panel", CreateWindowStyle());
+        _dialoguePanel = CreateWindowPanel(0.08f, 0.70f, 0.92f, 0.94f, ignoreMouse: true);
         var dlgRow = new HBoxContainer { MouseFilter = Control.MouseFilterEnum.Ignore };
         dlgRow.AddThemeConstantOverride("separation", 12);
 
@@ -1012,15 +1003,7 @@ public partial class StageScene : Node3D
         _ecnLabel.AddThemeFontSizeOverride("font_size", 16);
         AddChild(_ecnLabel);
 
-        _compassPanel = new PanelContainer
-        {
-            AnchorLeft = 0.015f,
-            AnchorRight = 0.385f,
-            AnchorTop = 0.855f,
-            AnchorBottom = 0.975f,
-            MouseFilter = Control.MouseFilterEnum.Ignore,
-        };
-        _compassPanel.AddThemeStyleboxOverride("panel", CreateWindowStyle());
+        _compassPanel = CreateWindowPanel(0.015f, 0.855f, 0.385f, 0.975f, visible: true, ignoreMouse: true);
         var compassRow = new HBoxContainer { MouseFilter = Control.MouseFilterEnum.Ignore };
         compassRow.AddThemeConstantOverride("separation", 8);
         _compassPortraitFrame = new PanelContainer
@@ -1071,15 +1054,7 @@ public partial class StageScene : Node3D
         };
         AddChild(_fadeRect);
 
-        _campPanel = new PanelContainer
-        {
-            Visible = false,
-            AnchorLeft = 0.08f,
-            AnchorRight = 0.92f,
-            AnchorTop = 0.08f,
-            AnchorBottom = 0.88f,
-        };
-        _campPanel.AddThemeStyleboxOverride("panel", CreateWindowStyle());
+        _campPanel = CreateWindowPanel(0.08f, 0.08f, 0.92f, 0.88f);
         var campVBox = new VBoxContainer { SizeFlagsVertical = Control.SizeFlags.ExpandFill, SizeFlagsHorizontal = Control.SizeFlags.ExpandFill };
         campVBox.AddThemeConstantOverride("separation", 8);
         var portraitStrip = new HBoxContainer { SizeFlagsHorizontal = Control.SizeFlags.ExpandFill, CustomMinimumSize = new Vector2(0, 74) };
@@ -1135,29 +1110,12 @@ public partial class StageScene : Node3D
         _campPanel.AddChild(campVBox);
         AddChild(_campPanel);
 
-        _shopPanel = new PanelContainer
-        {
-            Visible = false,
-            AnchorLeft = 0.10f,
-            AnchorRight = 0.90f,
-            AnchorTop = 0.10f,
-            AnchorBottom = 0.86f,
-        };
-        _shopPanel.AddThemeStyleboxOverride("panel", CreateWindowStyle());
+        _shopPanel = CreateWindowPanel(0.10f, 0.10f, 0.90f, 0.86f);
         _shopLabel = CreateOverlayLabel(font, 17);
         _shopPanel.AddChild(_shopLabel);
         AddChild(_shopPanel);
 
-        _encounterBanner = new PanelContainer
-        {
-            Visible = false,
-            AnchorLeft = 0.28f,
-            AnchorRight = 0.72f,
-            AnchorTop = 0.12f,
-            AnchorBottom = 0.21f,
-            MouseFilter = Control.MouseFilterEnum.Ignore,
-        };
-        _encounterBanner.AddThemeStyleboxOverride("panel", CreateWindowStyle());
+        _encounterBanner = CreateWindowPanel(0.28f, 0.12f, 0.72f, 0.21f, ignoreMouse: true);
         _encounterBannerLabel = new Label
         {
             HorizontalAlignment = HorizontalAlignment.Center,
@@ -1170,15 +1128,7 @@ public partial class StageScene : Node3D
         _encounterBanner.AddChild(_encounterBannerLabel);
         AddChild(_encounterBanner);
 
-        _worldMapPanel = new PanelContainer
-        {
-            Visible = false,
-            AnchorLeft = 0.08f,
-            AnchorRight = 0.92f,
-            AnchorTop = 0.10f,
-            AnchorBottom = 0.84f,
-        };
-        _worldMapPanel.AddThemeStyleboxOverride("panel", CreateWindowStyle());
+        _worldMapPanel = CreateWindowPanel(0.08f, 0.10f, 0.92f, 0.84f);
         var wmVBox = new VBoxContainer { SizeFlagsHorizontal = Control.SizeFlags.ExpandFill, SizeFlagsVertical = Control.SizeFlags.ExpandFill };
         wmVBox.AddThemeConstantOverride("separation", 8);
         var wmBarRow = new HBoxContainer { SizeFlagsHorizontal = Control.SizeFlags.ExpandFill };
@@ -1211,16 +1161,7 @@ public partial class StageScene : Node3D
         _worldMapPanel.AddChild(wmVBox);
         AddChild(_worldMapPanel);
 
-        _chapterCard = new PanelContainer
-        {
-            Visible = false,
-            AnchorLeft = 0.16f,
-            AnchorRight = 0.84f,
-            AnchorTop = 0.12f,
-            AnchorBottom = 0.28f,
-            MouseFilter = Control.MouseFilterEnum.Ignore,
-        };
-        _chapterCard.AddThemeStyleboxOverride("panel", CreateWindowStyle());
+        _chapterCard = CreateWindowPanel(0.16f, 0.12f, 0.84f, 0.28f, ignoreMouse: true);
         var chapterBox = new VBoxContainer
         {
             Alignment = BoxContainer.AlignmentMode.Center,
@@ -1263,15 +1204,7 @@ public partial class StageScene : Node3D
         AddChild(_chapterCard);
 
         _choiceFont = font;
-        _choicePanel = new PanelContainer
-        {
-            Visible = false,
-            AnchorLeft = 0.56f,
-            AnchorRight = 0.95f,
-            AnchorTop = 0.55f,
-            AnchorBottom = 0.82f,
-        };
-        _choicePanel.AddThemeStyleboxOverride("panel", CreateWindowStyle());
+        _choicePanel = CreateWindowPanel(0.56f, 0.55f, 0.95f, 0.82f);
         var choiceBox = new VBoxContainer
         {
             SizeFlagsHorizontal = Control.SizeFlags.ExpandFill,
@@ -1316,6 +1249,23 @@ public partial class StageScene : Node3D
 
         _choicePanel.AddChild(choiceBox);
         AddChild(_choicePanel);
+    }
+
+    private static PanelContainer CreateWindowPanel(
+        float left, float top, float right, float bottom,
+        bool visible = false, bool ignoreMouse = false)
+    {
+        var panel = new PanelContainer
+        {
+            Visible = visible,
+            AnchorLeft = left,
+            AnchorRight = right,
+            AnchorTop = top,
+            AnchorBottom = bottom,
+            MouseFilter = ignoreMouse ? Control.MouseFilterEnum.Ignore : Control.MouseFilterEnum.Stop,
+        };
+        panel.AddThemeStyleboxOverride("panel", CreateWindowStyle());
+        return panel;
     }
 
     private static Label CreateOverlayLabel(Font? font, int fontSize)
