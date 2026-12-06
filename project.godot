@@ -7,6 +7,7 @@ config_version=5
 config/name="Wild Arms 3"
 config/description="Wild Arms 3 on the shared wol-engine. Requires the player's own US disc."
 run/main_scene="res://scenes/startup/startup.tscn"
+config/icon="res://addons/wol_engine/runtime/branding/wol_icon.png"
 config/features=PackedStringArray("4.7", "C#", "Forward Plus")
 
 [autoload]

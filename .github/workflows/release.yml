@@ -249,7 +249,7 @@ jobs:
           fi
           python3 -c "import os; open(os.path.expanduser('~/.config/godot/editor_settings-4.7.tres'), 'w').write(f'[gd_resource type=\"EditorSettings\" format=3]\n\n[resource]\nexport/android/android_sdk_path = \"{os.environ[\"ANDROID_HOME\"]}\"\nexport/android/java_sdk_path = \"{os.environ[\"JAVA_HOME\"]}\"\nexport/android/debug_keystore = \"{os.path.expanduser(\"~/.android/debug.keystore\")}\"\nexport/android/debug_keystore_user = \"androiddebugkey\"\nexport/android/debug_keystore_pass = \"android\"\n')"
           "$GODOT_BIN" --headless --editor --import --path . --quit || true
-          mkdir -p android/build && unzip -qo "$HOME/.local/share/godot/export_templates/${GODOT_TEMPLATE_DIR}/android_source.zip" -d android/build
+          mkdir -p android/build && unzip -qo "$HOME/.local/share/godot/export_templates/${GODOT_TEMPLATE_DIR}/android_source.zip" -d android/build && echo "${GODOT_TEMPLATE_DIR}" > android/.build_version
           "$GODOT_BIN" --headless --path . --export-debug "Android" "$PWD/release-assets/wildside-android-arm64.apk" 2>&1 | tee /tmp/export.log; test ${PIPESTATUS[0]} -eq 0
           (cd release-assets && sha256sum wildside-android-arm64.apk > wildside-android-arm64.apk.sha256)
 
