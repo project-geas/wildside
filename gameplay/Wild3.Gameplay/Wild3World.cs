@@ -194,11 +194,19 @@ public enum Wild3Status
 /// <summary>Wild Arms 3's signature field exploration tools carried by the four drifters (plus Radar).</summary>
 public enum Wild3Tool
 {
-    Tindercrest = 0, // Virginia
-    Boomerang = 1,   // Jet
-    Bombs = 2,       // Clive
-    Freezer = 3,     // Gallows
-    Radar = 4,       // Filgaia Search / Radar
+    Tindercrest = 0,  // Virginia #1
+    Boomerang = 1,    // Jet #1
+    Bombs = 2,        // Clive #1
+    Freezer = 3,      // Gallows #1
+    Radar = 4,        // Filgaia Search / Radar
+    GaleCrest = 5,    // Virginia #2
+    ChangeCrest = 6,  // Virginia #3
+    Accelerator = 7,  // Jet #2
+    Detector = 8,     // Jet #3
+    MightyGloves = 9, // Clive #2
+    Lighter = 10,     // Clive #3
+    SteadyDoll = 11,  // Gallows #2
+    KramerDolls = 12, // Gallows #3
 }
 
 /// <summary>One party member's combat and progression state in the campaign roster.</summary>
@@ -1339,8 +1347,30 @@ public sealed class Wild3World(int valueCount)
         return true;
     }
 
-    /// <summary>Returns the signature field Tool for <see cref="ActiveLeaderIndex"/>.</summary>
-    public Wild3Tool ActiveTool => (Wild3Tool)(Math.Clamp(ActiveLeaderIndex, 0, 3));
+    private readonly int[] _activeToolSlots = new int[4];
+
+    /// <summary>Returns the 3 retail Wild Arms 3 field Tools carried by Drifter <paramref name="memberIndex"/> (0..3).</summary>
+    public static IReadOnlyList<Wild3Tool> ResolveMemberTools(int memberIndex) => Math.Clamp(memberIndex, 0, 3) switch
+    {
+        0 => [Wild3Tool.Tindercrest, Wild3Tool.GaleCrest, Wild3Tool.ChangeCrest],
+        1 => [Wild3Tool.Boomerang, Wild3Tool.Accelerator, Wild3Tool.Detector],
+        2 => [Wild3Tool.Bombs, Wild3Tool.MightyGloves, Wild3Tool.Lighter],
+        _ => [Wild3Tool.Freezer, Wild3Tool.SteadyDoll, Wild3Tool.KramerDolls],
+    };
+
+    /// <summary>Returns the currently selected tool slot (0..2) for Drifter <paramref name="memberIndex"/>.</summary>
+    public int GetActiveToolSlot(int memberIndex) => _activeToolSlots[Math.Clamp(memberIndex, 0, 3)];
+
+    /// <summary>Cycles the active lead Drifter's equipped field Tool across their 3 retail Tools.</summary>
+    public Wild3Tool CycleActiveTool(int delta = 1)
+    {
+        int idx = Math.Clamp(ActiveLeaderIndex, 0, 3);
+        _activeToolSlots[idx] = ((_activeToolSlots[idx] + delta) % 3 + 3) % 3;
+        return ActiveTool;
+    }
+
+    /// <summary>Returns the currently equipped field Tool for <see cref="ActiveLeaderIndex"/>.</summary>
+    public Wild3Tool ActiveTool => ResolveMemberTools(ActiveLeaderIndex)[GetActiveToolSlot(ActiveLeaderIndex)];
 
     /// <summary>Toggles <paramref name="memberIndex"/> between Front Row and Back Row (25% physical damage reduction), returning the new <c>BackRow</c> state.</summary>
     public bool ToggleBackRow(int memberIndex)
