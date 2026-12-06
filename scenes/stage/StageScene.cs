@@ -1898,7 +1898,9 @@ public partial class StageScene : Node3D
         string shopTitle = ShopNames[_shopKind].ToUpperInvariant();
         var lines = new List<string>
         {
-            $"=== FILGAIA {shopTitle} ===   Gella: {_content.World.Gella}G",
+            _shopKind == 1
+                ? $"=== FILGAIA {shopTitle} ===   Gella: {_content.World.Gella}G   Dragon Fossils: {_content.World.GetItemCount(Wild3ItemIds.DragonFossil)}  ([F] Appraise +2500G, [B] 2->Duplicator)"
+                : $"=== FILGAIA {shopTitle} ===   Gella: {_content.World.Gella}G",
             tabs,
             "--------------------------------------------------------------",
         };
@@ -3049,6 +3051,27 @@ public partial class StageScene : Node3D
             if (@event.IsActionPressed("ps_r1")) { BuySelectedShopBulk(5); GetViewport().SetInputAsHandled(); return; }
             if (@event.IsActionPressed("ps_square")) { SellSelectedShopItem(); GetViewport().SetInputAsHandled(); return; }
             if (@event.IsActionPressed("ps_l1")) { SellSelectedShopBulk(5); GetViewport().SetInputAsHandled(); return; }
+            if (_shopKind == 1 && @event is InputEventKey { Pressed: true } bmKey)
+            {
+                if (bmKey.Keycode == Key.F)
+                {
+                    int g = _content.World.AppraiseDragonFossil();
+                    _shopStatus = g > 0 ? $"Appraised Dragon Fossil for +{g}G!" : "No Dragon Fossils to appraise.";
+                    if (g > 0) PlaySfxClip(_content.LoadSfxClip(7));
+                    RefreshShopOverlay();
+                    GetViewport().SetInputAsHandled();
+                    return;
+                }
+                if (bmKey.Keycode == Key.B)
+                {
+                    bool ok = _content.World.TradeDragonFossilsForItem(2, Wild3ItemIds.Duplicator);
+                    _shopStatus = ok ? "Traded 2 Dragon Fossils for 1 Duplicator!" : "Need 2 Dragon Fossils (and room for Duplicator).";
+                    if (ok) PlaySfxClip(_content.LoadSfxClip(7));
+                    RefreshShopOverlay();
+                    GetViewport().SetInputAsHandled();
+                    return;
+                }
+            }
             return;
         }
         if (@event is InputEventKey { Pressed: true, Keycode: Key.F3 })
