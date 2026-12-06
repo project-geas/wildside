@@ -1275,6 +1275,14 @@ public partial class StageSceneContracts : Node
                 if (battleScene.QueuedCommandCount != 0 || battleScene.Battle.Turn <= beforeTurn)
                     throw new InvalidOperationException("BattleScene RoundQueueMode did not auto-resolve full party round.");
                 battleScene.RoundQueueMode = false;
+                // Phase 289-290: Dragon Fossil retail item IDs, appraisal & Black Market barter.
+                if (!content.Catalog!.ItemNames[Wild3ItemIds.DragonFossil].Contains("Dragon Fossil", StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidOperationException($"Unexpected item name at {Wild3ItemIds.DragonFossil}: {content.Catalog.ItemNames[Wild3ItemIds.DragonFossil]}.");
+                pWorld.SetItemCount(Wild3ItemIds.DragonFossil, 4);
+                int appraised = pWorld.AppraiseDragonFossil();
+                bool traded = pWorld.TradeDragonFossilsForItem(2, Wild3ItemIds.Duplicator);
+                if (appraised != 2500 || !traded || pWorld.GetItemCount(Wild3ItemIds.DragonFossil) != 1 || pWorld.GetItemCount(Wild3ItemIds.Duplicator) < 1)
+                    throw new InvalidOperationException($"Dragon Fossil appraisal/trade failed: appraised={appraised}, traded={traded}.");
             }
 
             // Whole-archive 256-model STG/STGOUT.BIN sweep: verify LoadFieldModelMesh decodes retail 3D field models cleanly.

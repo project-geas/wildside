@@ -44,6 +44,8 @@ public static class Wild3ItemIds
     public const int WeatherVane = 85;
     public const int SheriffStar = 91;
     public const int MigrantSeal = 95;
+    public const int DragonIdol = 134;
+    public const int DragonFossil = 139;
     public const int ExFileKey = 97;
     public const int GoddessIdol = 136;
 }
@@ -1505,6 +1507,26 @@ public sealed class Wild3World(int valueCount)
 
     /// <summary>Gets the quantity held of retail item <paramref name="itemId"/>.</summary>
     public int GetItemCount(int itemId) => itemId >= 0 && itemId < _items.Length ? _items[itemId] : 0;
+
+    /// <summary>Appraises one retail Dragon Fossil (item 139) for +2500 Gella.</summary>
+    public int AppraiseDragonFossil()
+    {
+        if (Gella >= Wild3EventVm.MaxGella || !TryConsumeItem(Wild3ItemIds.DragonFossil)) return 0;
+        AddGella(2500);
+        return 2500;
+    }
+
+    /// <summary>Trades <paramref name="fossilCost"/> Dragon Fossils (item 139) at the Black Market for 1 <paramref name="rewardItemId"/>.</summary>
+    public bool TradeDragonFossilsForItem(int fossilCost, int rewardItemId)
+    {
+        if (fossilCost <= 0 || rewardItemId < 0 || rewardItemId >= Wild3Catalog.ItemCount) return false;
+        int held = GetItemCount(Wild3ItemIds.DragonFossil);
+        int curReward = GetItemCount(rewardItemId);
+        if (held < fossilCost || curReward >= 99) return false;
+        SetItemCount(Wild3ItemIds.DragonFossil, held - fossilCost);
+        SetItemCount(rewardItemId, curReward + 1);
+        return true;
+    }
 
     /// <summary>Decrements <paramref name="itemId"/> by 1 if at least one is in inventory, returning true on success.</summary>
     public bool TryConsumeItem(int itemId)
