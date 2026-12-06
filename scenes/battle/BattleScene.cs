@@ -932,7 +932,7 @@ public partial class BattleScene : Control
                 mi.Mesh = mesh3D;
                 Aabb bounds = mesh3D.GetAabb();
                 float maxDim = Math.Max(0.1f, Math.Max(bounds.Size.X, Math.Max(bounds.Size.Y, bounds.Size.Z)));
-                float scale = 13.5f / maxDim;
+                float scale = (Battle.IsBossBattle ? 24f : 15.5f) / maxDim;
                 mi.Scale = new Vector3(scale, scale, scale);
                 Vector3 center = bounds.Position + bounds.Size * 0.5f;
                 float floorOffset = -bounds.Position.Y * scale;
