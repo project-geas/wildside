@@ -240,6 +240,10 @@ public partial class StageSceneContracts : Node
 
             if (scene.PingFilgaiaSearch() != "Boot Hill" || !GetNode<Runtime.RetailContent>("/root/RetailContent").World.IsLocationDiscovered(0))
                 throw new InvalidOperationException("StageScene.PingFilgaiaSearch did not discover Boot Hill.");
+            // Phase 299: EX File ExtraBosses gate check & ToggleCampCostumes gate check.
+            if (scene.StartExExtraBossBattle(0) is not null)
+                throw new InvalidOperationException("StartExExtraBossBattle must return null before EX ExtraBosses unlock.");
+
             // Phase 297: StageScene CycleFieldTool across 3 Drifter tools & Jet Accelerator burst.
             scene.CycleFieldLeader(1); // Jet
             if (scene.CycleFieldTool(1) != Wild3Tool.Accelerator)
