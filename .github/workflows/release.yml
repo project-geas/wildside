@@ -9,9 +9,9 @@ on:
   workflow_dispatch:
     inputs:
       release_tag:
-        description: "Optional tag name (e.g. v0.1.0) to publish a GitHub Release"
+        description: "Release tag (e.g. v0.1.0)"
         required: false
-        default: ""
+        default: "v0.1.0"
 
 concurrency:
   group: wildside-${{ github.ref }}
@@ -24,18 +24,15 @@ env:
   GODOT_VERSION: "4.7.2"
   GODOT_TEMPLATE_DIR: "4.7.2.stable.mono"
   DOTNET_VERSION: "10.0.x"
+  WOL_ENGINE_COMMIT: "5f12f833db10d38160baad7d6d5f36ff075eda40"
+  WOL_ENGINE_RELEASE_URL: "https://github.com/RakuenSoftware/wol-engine-release/releases/download/runtime-5f12f833db10d38160baad7d6d5f36ff075eda40"
 
 jobs:
   verify:
     name: Hygiene, Build & Headless Contracts
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout repository & wol-engine submodule
-        uses: actions/checkout@v5
-        with:
-          submodules: recursive
-          token: ${{ secrets.WOL_ENGINE_TOKEN || github.token }}
-          ssh-key: ${{ secrets.WOL_ENGINE_SSH_KEY }}
+      - uses: actions/checkout@v5
 
       - name: Enforce repository hygiene (no AGENTS.md, no retail disc assets)
         run: |
@@ -54,14 +51,21 @@ jobs:
         with:
           dotnet-version: ${{ env.DOTNET_VERSION }}
 
-      - name: Install Godot 4.7.2 .NET (Linux)
+      - name: Fetch wol-engine-release SDK (linux-x64)
         run: |
-          curl --fail --location "https://downloads.godotengine.org/?version=${GODOT_VERSION}&flavor=stable&slug=mono_linux_x86_64.zip&platform=linux.64" -o /tmp/godot.zip
-          unzip -q /tmp/godot.zip -d /tmp/godot
-          echo "GODOT_BIN=/tmp/godot/Godot_v${GODOT_VERSION}-stable_mono_linux_x86_64/Godot_v${GODOT_VERSION}-stable_mono_linux_x86_64" >> "$GITHUB_ENV"
+          mkdir -p /tmp/wol-sdk addons/wol_engine
+          curl --fail --location "${WOL_ENGINE_RELEASE_URL}/wol-engine-${WOL_ENGINE_COMMIT}-linux-x64.zip" -o "/tmp/wol-sdk/wol-engine-${WOL_ENGINE_COMMIT}-linux-x64.zip"
+          curl --fail --location "${WOL_ENGINE_RELEASE_URL}/wol-engine-${WOL_ENGINE_COMMIT}-linux-x64.zip.sha256" -o "/tmp/wol-sdk/wol-engine-${WOL_ENGINE_COMMIT}-linux-x64.zip.sha256"
+          (cd /tmp/wol-sdk && sha256sum -c "wol-engine-${WOL_ENGINE_COMMIT}-linux-x64.zip.sha256")
+          unzip -q "/tmp/wol-sdk/wol-engine-${WOL_ENGINE_COMMIT}-linux-x64.zip" -d addons/wol_engine
+          EDITOR_REL=$(python3 -c "import json; print(json.load(open('addons/wol_engine/RUNTIME.json'))['editor'])")
+          chmod +x "addons/wol_engine/${EDITOR_REL}"
+          echo "GODOT_BIN=${PWD}/addons/wol_engine/${EDITOR_REL}" >> "$GITHUB_ENV"
 
-      - name: Build Wild3.csproj (Release)
-        run: dotnet build Wild3.csproj -c Release --nologo
+      - name: Build Wild3.csproj (Debug & Release)
+        run: |
+          dotnet build Wild3.csproj -c Debug --nologo
+          dotnet build Wild3.csproj -c Release --nologo
 
       - name: Import project & run boundary contracts
         run: |
@@ -74,29 +78,23 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
-        with:
-          submodules: recursive
-          token: ${{ secrets.WOL_ENGINE_TOKEN || github.token }}
-          ssh-key: ${{ secrets.WOL_ENGINE_SSH_KEY }}
-
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: ${{ env.DOTNET_VERSION }}
 
-      - name: Install Godot 4.7.2 .NET & Export Templates
+      - name: Fetch wol-engine-release SDK (linux-x64) & Godot export templates
         run: |
-          curl --fail --location "https://downloads.godotengine.org/?version=${GODOT_VERSION}&flavor=stable&slug=mono_linux_x86_64.zip&platform=linux.64" -o /tmp/godot.zip
-          unzip -q /tmp/godot.zip -d /tmp/godot
-          echo "GODOT_BIN=/tmp/godot/Godot_v${GODOT_VERSION}-stable_mono_linux_x86_64/Godot_v${GODOT_VERSION}-stable_mono_linux_x86_64" >> "$GITHUB_ENV"
-          mkdir -p "$HOME/.local/share/godot/export_templates/${GODOT_TEMPLATE_DIR}"
+          mkdir -p /tmp/wol-sdk addons/wol_engine "$HOME/.local/share/godot/export_templates/${GODOT_TEMPLATE_DIR}"
+          curl --fail --location "${WOL_ENGINE_RELEASE_URL}/wol-engine-${WOL_ENGINE_COMMIT}-linux-x64.zip" -o "/tmp/wol-sdk/wol-engine-${WOL_ENGINE_COMMIT}-linux-x64.zip"
+          curl --fail --location "${WOL_ENGINE_RELEASE_URL}/wol-engine-${WOL_ENGINE_COMMIT}-linux-x64.zip.sha256" -o "/tmp/wol-sdk/wol-engine-${WOL_ENGINE_COMMIT}-linux-x64.zip.sha256"
+          (cd /tmp/wol-sdk && sha256sum -c "wol-engine-${WOL_ENGINE_COMMIT}-linux-x64.zip.sha256")
+          unzip -q "/tmp/wol-sdk/wol-engine-${WOL_ENGINE_COMMIT}-linux-x64.zip" -d addons/wol_engine
+          EDITOR_REL=$(python3 -c "import json; print(json.load(open('addons/wol_engine/RUNTIME.json'))['editor'])")
+          chmod +x "addons/wol_engine/${EDITOR_REL}"
+          echo "GODOT_BIN=${PWD}/addons/wol_engine/${EDITOR_REL}" >> "$GITHUB_ENV"
           curl --fail --location "https://downloads.godotengine.org/?version=${GODOT_VERSION}&flavor=stable&slug=mono_export_templates.tpz&platform=templates" -o /tmp/templates.tpz
           unzip -q /tmp/templates.tpz -d /tmp/templates_raw
           mv /tmp/templates_raw/templates/* "$HOME/.local/share/godot/export_templates/${GODOT_TEMPLATE_DIR}/"
-
-      - name: Build native wol-engine extension (Linux x86_64)
-        run: |
-          python3 -m pip install --quiet scons==4.11.1
-          python3 -m SCons -C addons/wol_engine game_root=../.. platform=linux target=template_release arch=x86_64 precision=single godot_editor="$GODOT_BIN" -j"$(nproc)" || true
 
       - name: Export Linux x86_64 release
         run: |
@@ -117,27 +115,27 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v5
-        with:
-          submodules: recursive
-          token: ${{ secrets.WOL_ENGINE_TOKEN || github.token }}
-          ssh-key: ${{ secrets.WOL_ENGINE_SSH_KEY }}
-
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: ${{ env.DOTNET_VERSION }}
 
-      - name: Install Godot 4.7.2 .NET & Export Templates
+      - name: Fetch wol-engine-release SDK (windows-x64) & Godot export templates
         shell: pwsh
         run: |
-          $godotUrl = "https://downloads.godotengine.org/?version=$env:GODOT_VERSION&flavor=stable&slug=mono_win64.zip&platform=windows.64"
-          Invoke-WebRequest -Uri $godotUrl -OutFile "$env:TEMP\godot.zip"
-          Expand-Archive -Path "$env:TEMP\godot.zip" -DestinationPath "$env:TEMP\godot" -Force
-          $godotExe = "$env:TEMP\godot\Godot_v$($env:GODOT_VERSION)-stable_mono_win64\Godot_v$($env:GODOT_VERSION)-stable_mono_win64_console.exe"
-          "GODOT_BIN=$godotExe" | Out-File -FilePath $env:GITHUB_ENV -Append
+          New-Item -ItemType Directory -Force -Path "$env:TEMP\wol-sdk", "addons\wol_engine" | Out-Null
+          $zipName = "wol-engine-$($env:WOL_ENGINE_COMMIT)-windows-x64.zip"
+          Invoke-WebRequest -Uri "$($env:WOL_ENGINE_RELEASE_URL)/$zipName" -OutFile "$env:TEMP\wol-sdk\$zipName"
+          Invoke-WebRequest -Uri "$($env:WOL_ENGINE_RELEASE_URL)/$zipName.sha256" -OutFile "$env:TEMP\wol-sdk\$zipName.sha256"
+          $expected = (Get-Content "$env:TEMP\wol-sdk\$zipName.sha256").Split()[0].ToLower()
+          $actual = (Get-FileHash "$env:TEMP\wol-sdk\$zipName" -Algorithm SHA256).Hash.ToLower()
+          if ($actual -ne $expected) { throw "SDK checksum mismatch: $actual != $expected" }
+          Expand-Archive -Path "$env:TEMP\wol-sdk\$zipName" -DestinationPath "addons\wol_engine" -Force
+          $runtime = Get-Content "addons\wol_engine\RUNTIME.json" | ConvertFrom-Json
+          $editorExe = Join-Path (Resolve-Path "addons\wol_engine").Path ($runtime.editor -replace "/", "\")
+          "GODOT_BIN=$editorExe" | Out-File -FilePath $env:GITHUB_ENV -Append
           $tplDir = "$env:APPDATA\Godot\export_templates\$env:GODOT_TEMPLATE_DIR"
           New-Item -ItemType Directory -Force -Path $tplDir | Out-Null
-          $tplUrl = "https://downloads.godotengine.org/?version=$env:GODOT_VERSION&flavor=stable&slug=mono_export_templates.tpz&platform=templates"
-          Invoke-WebRequest -Uri $tplUrl -OutFile "$env:TEMP\templates.zip"
+          Invoke-WebRequest -Uri "https://downloads.godotengine.org/?version=$env:GODOT_VERSION&flavor=stable&slug=mono_export_templates.tpz&platform=templates" -OutFile "$env:TEMP\templates.zip"
           Expand-Archive -Path "$env:TEMP\templates.zip" -DestinationPath "$env:TEMP\templates_raw" -Force
           Move-Item -Path "$env:TEMP\templates_raw\templates\*" -Destination $tplDir -Force
 
@@ -150,7 +148,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Compress-Archive -Path dist\windows-x64\* -DestinationPath release-assets\wildside-windows-x64.zip -Force
           $hash = (Get-FileHash release-assets\wildside-windows-x64.zip -Algorithm SHA256).Hash.ToLower()
-          "$hash  wildside-windows-x64.zip" | Out-File -Encoding ascii -NoNewline release-assets\wildside-windows-x64.zip.sha256
+          "$hash  wildside-windows-x64.zip`n" | Out-File -Encoding ascii -NoNewline release-assets\wildside-windows-x64.zip.sha256
 
       - uses: actions/upload-artifact@v4
         with:
@@ -163,21 +161,20 @@ jobs:
     runs-on: macos-15
     steps:
       - uses: actions/checkout@v5
-        with:
-          submodules: recursive
-          token: ${{ secrets.WOL_ENGINE_TOKEN || github.token }}
-          ssh-key: ${{ secrets.WOL_ENGINE_SSH_KEY }}
-
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: ${{ env.DOTNET_VERSION }}
 
-      - name: Install Godot 4.7.2 .NET & Export Templates
+      - name: Fetch wol-engine-release SDK (macos-universal) & Godot export templates
         run: |
-          curl --fail --location "https://downloads.godotengine.org/?version=${GODOT_VERSION}&flavor=stable&slug=mono_macos.universal.zip&platform=macos.universal" -o /tmp/godot.zip
-          unzip -q /tmp/godot.zip -d /tmp/godot
-          echo "GODOT_BIN=/tmp/godot/Godot_mono.app/Contents/MacOS/Godot" >> "$GITHUB_ENV"
-          mkdir -p "$HOME/Library/Application Support/Godot/export_templates/${GODOT_TEMPLATE_DIR}"
+          mkdir -p /tmp/wol-sdk addons/wol_engine "$HOME/Library/Application Support/Godot/export_templates/${GODOT_TEMPLATE_DIR}"
+          curl --fail --location "${WOL_ENGINE_RELEASE_URL}/wol-engine-${WOL_ENGINE_COMMIT}-macos-universal.zip" -o "/tmp/wol-sdk/wol-engine-${WOL_ENGINE_COMMIT}-macos-universal.zip"
+          curl --fail --location "${WOL_ENGINE_RELEASE_URL}/wol-engine-${WOL_ENGINE_COMMIT}-macos-universal.zip.sha256" -o "/tmp/wol-sdk/wol-engine-${WOL_ENGINE_COMMIT}-macos-universal.zip.sha256"
+          (cd /tmp/wol-sdk && shasum -a 256 -c "wol-engine-${WOL_ENGINE_COMMIT}-macos-universal.zip.sha256")
+          unzip -q "/tmp/wol-sdk/wol-engine-${WOL_ENGINE_COMMIT}-macos-universal.zip" -d addons/wol_engine
+          EDITOR_REL=$(python3 -c "import json; print(json.load(open('addons/wol_engine/RUNTIME.json'))['editor'])")
+          chmod +x "addons/wol_engine/${EDITOR_REL}"
+          echo "GODOT_BIN=${PWD}/addons/wol_engine/${EDITOR_REL}" >> "$GITHUB_ENV"
           curl --fail --location "https://downloads.godotengine.org/?version=${GODOT_VERSION}&flavor=stable&slug=mono_export_templates.tpz&platform=templates" -o /tmp/templates.tpz
           unzip -q /tmp/templates.tpz -d /tmp/templates_raw
           mv /tmp/templates_raw/templates/* "$HOME/Library/Application Support/Godot/export_templates/${GODOT_TEMPLATE_DIR}/"
@@ -200,37 +197,34 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
-        with:
-          submodules: recursive
-          token: ${{ secrets.WOL_ENGINE_TOKEN || github.token }}
-          ssh-key: ${{ secrets.WOL_ENGINE_SSH_KEY }}
-
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: ${{ env.DOTNET_VERSION }}
-
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: "17"
 
-      - name: Install Godot 4.7.2 .NET & Export Templates
+      - name: Fetch wol-engine-release SDK (android-arm64) & Godot export templates
         run: |
-          curl --fail --location "https://downloads.godotengine.org/?version=${GODOT_VERSION}&flavor=stable&slug=mono_linux_x86_64.zip&platform=linux.64" -o /tmp/godot.zip
-          unzip -q /tmp/godot.zip -d /tmp/godot
-          echo "GODOT_BIN=/tmp/godot/Godot_v${GODOT_VERSION}-stable_mono_linux_x86_64/Godot_v${GODOT_VERSION}-stable_mono_linux_x86_64" >> "$GITHUB_ENV"
-          mkdir -p "$HOME/.local/share/godot/export_templates/${GODOT_TEMPLATE_DIR}"
+          mkdir -p /tmp/wol-sdk addons/wol_engine "$HOME/.local/share/godot/export_templates/${GODOT_TEMPLATE_DIR}"
+          curl --fail --location "${WOL_ENGINE_RELEASE_URL}/wol-engine-${WOL_ENGINE_COMMIT}-android-arm64.zip" -o "/tmp/wol-sdk/wol-engine-${WOL_ENGINE_COMMIT}-android-arm64.zip"
+          curl --fail --location "${WOL_ENGINE_RELEASE_URL}/wol-engine-${WOL_ENGINE_COMMIT}-android-arm64.zip.sha256" -o "/tmp/wol-sdk/wol-engine-${WOL_ENGINE_COMMIT}-android-arm64.zip.sha256"
+          (cd /tmp/wol-sdk && sha256sum -c "wol-engine-${WOL_ENGINE_COMMIT}-android-arm64.zip.sha256")
+          unzip -q "/tmp/wol-sdk/wol-engine-${WOL_ENGINE_COMMIT}-android-arm64.zip" -d addons/wol_engine
+          EDITOR_REL=$(python3 -c "import json; print(json.load(open('addons/wol_engine/RUNTIME.json'))['editor'])")
+          chmod +x "addons/wol_engine/${EDITOR_REL}"
+          echo "GODOT_BIN=${PWD}/addons/wol_engine/${EDITOR_REL}" >> "$GITHUB_ENV"
           curl --fail --location "https://downloads.godotengine.org/?version=${GODOT_VERSION}&flavor=stable&slug=mono_export_templates.tpz&platform=templates" -o /tmp/templates.tpz
           unzip -q /tmp/templates.tpz -d /tmp/templates_raw
           mv /tmp/templates_raw/templates/* "$HOME/.local/share/godot/export_templates/${GODOT_TEMPLATE_DIR}/"
 
       - name: Configure Android debug keystore & export APK
         run: |
-          mkdir -p "$HOME/.android" dist/android-arm64 release-assets
+          mkdir -p "$HOME/.android" dist/android-arm64 release-assets "$HOME/.config/godot"
           if [ ! -f "$HOME/.android/debug.keystore" ]; then
             keytool -genkeypair -v -keystore "$HOME/.android/debug.keystore"               -storepass android -alias androiddebugkey -keypass android               -keyalg RSA -keysize 2048 -validity 10000               -dname "CN=Android Debug,O=Android,C=US"
           fi
-          mkdir -p "$HOME/.config/godot"
           cat > "$HOME/.config/godot/editor_settings-4.7.tres" <<EOF
           [gd_resource type="EditorSettings" format=3]
 
@@ -256,21 +250,20 @@ jobs:
     runs-on: macos-15
     steps:
       - uses: actions/checkout@v5
-        with:
-          submodules: recursive
-          token: ${{ secrets.WOL_ENGINE_TOKEN || github.token }}
-          ssh-key: ${{ secrets.WOL_ENGINE_SSH_KEY }}
-
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: ${{ env.DOTNET_VERSION }}
 
-      - name: Install Godot 4.7.2 .NET & Export Templates
+      - name: Fetch wol-engine-release SDK (ios-arm64) & Godot export templates
         run: |
-          curl --fail --location "https://downloads.godotengine.org/?version=${GODOT_VERSION}&flavor=stable&slug=mono_macos.universal.zip&platform=macos.universal" -o /tmp/godot.zip
-          unzip -q /tmp/godot.zip -d /tmp/godot
-          echo "GODOT_BIN=/tmp/godot/Godot_mono.app/Contents/MacOS/Godot" >> "$GITHUB_ENV"
-          mkdir -p "$HOME/Library/Application Support/Godot/export_templates/${GODOT_TEMPLATE_DIR}"
+          mkdir -p /tmp/wol-sdk addons/wol_engine "$HOME/Library/Application Support/Godot/export_templates/${GODOT_TEMPLATE_DIR}"
+          curl --fail --location "${WOL_ENGINE_RELEASE_URL}/wol-engine-${WOL_ENGINE_COMMIT}-ios-arm64.zip" -o "/tmp/wol-sdk/wol-engine-${WOL_ENGINE_COMMIT}-ios-arm64.zip"
+          curl --fail --location "${WOL_ENGINE_RELEASE_URL}/wol-engine-${WOL_ENGINE_COMMIT}-ios-arm64.zip.sha256" -o "/tmp/wol-sdk/wol-engine-${WOL_ENGINE_COMMIT}-ios-arm64.zip.sha256"
+          (cd /tmp/wol-sdk && shasum -a 256 -c "wol-engine-${WOL_ENGINE_COMMIT}-ios-arm64.zip.sha256")
+          unzip -q "/tmp/wol-sdk/wol-engine-${WOL_ENGINE_COMMIT}-ios-arm64.zip" -d addons/wol_engine
+          EDITOR_REL=$(python3 -c "import json; print(json.load(open('addons/wol_engine/RUNTIME.json'))['editor'])")
+          chmod +x "addons/wol_engine/${EDITOR_REL}"
+          echo "GODOT_BIN=${PWD}/addons/wol_engine/${EDITOR_REL}" >> "$GITHUB_ENV"
           curl --fail --location "https://downloads.godotengine.org/?version=${GODOT_VERSION}&flavor=stable&slug=mono_export_templates.tpz&platform=templates" -o /tmp/templates.tpz
           unzip -q /tmp/templates.tpz -d /tmp/templates_raw
           mv /tmp/templates_raw/templates/* "$HOME/Library/Application Support/Godot/export_templates/${GODOT_TEMPLATE_DIR}/"
@@ -298,7 +291,7 @@ jobs:
   release:
     name: Publish 5-OS GitHub Release
     needs: [verify, build-linux, build-windows, build-macos, build-android, build-ios]
-    if: startsWith(github.ref, "refs/tags/v") || (github.event_name == "workflow_dispatch" && inputs.release_tag != "")
+    if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     steps:
       - name: Download all 5 OS build artifacts
@@ -316,8 +309,8 @@ jobs:
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ inputs.release_tag || github.ref_name }}
-          name: "Wildside ${{ inputs.release_tag || github.ref_name }}"
+          tag_name: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || inputs.release_tag || 'v0.1.0' }}
+          name: "Wildside ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || inputs.release_tag || 'v0.1.0' }}"
           generate_release_notes: true
           files: |
             all-assets/*.tar.gz
