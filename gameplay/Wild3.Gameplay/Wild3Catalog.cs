@@ -83,7 +83,6 @@ public sealed class Wild3Catalog
     /// <summary>Finds the first retail battle skill/Arcana ID matching <paramref name="name"/> (case-insensitive), or -1.</summary>
     public int FindSkillId(string name) => FindByName(SkillNames, name);
 
-    /// <summary>Returns a concise summary of Guardian Medium <paramref name="mediumId"/> (name + retail element).</summary>
     /// <summary>Formats a retail item's name and description from <c>0x002DF038</c> / <c>0x002DFB88</c>.</summary>
     public string ItemSummary(int itemId)
     {

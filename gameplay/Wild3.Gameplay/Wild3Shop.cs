@@ -4,7 +4,6 @@ using System.Collections.Generic;
 
 namespace Wol.Games.Wild3;
 
-/// <summary>One retail shop listing: item ID from <c>SCUS_972.03</c> (<c>0x002DF038</c>) and its Gella price.</summary>
 /// <summary>One retail shop listing resolved with its disc name and description from <see cref="Wild3Catalog"/>.</summary>
 public readonly record struct Wild3ShopListing(int ItemId, string Name, string Description, int BuyPrice, int SellPrice);
 

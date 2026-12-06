@@ -802,14 +802,7 @@ public partial class StageScene : Node3D
                 MaterialOverride = CreateCelMaterial(new Color(0.58f, 0.30f, 0.14f), 0.45f),
             };
             var excl = new Node3D { Name = "EncounterExclamation", Visible = false };
-            var exclMat = new StandardMaterial3D
-            {
-                AlbedoColor = new Color(1.0f, 0.96f, 0.72f),
-                EmissionEnabled = true,
-                Emission = new Color(1.0f, 0.92f, 0.40f),
-                EmissionEnergyMultiplier = 1.6f,
-                ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded,
-            };
+            var exclMat = CreateEmissiveMaterial(new Color(1.0f, 0.96f, 0.72f), new Color(1.0f, 0.92f, 0.40f), 1.6f);
             excl.AddChild(new MeshInstance3D
             {
                 Name = "Stem",
@@ -874,16 +867,7 @@ public partial class StageScene : Node3D
     {
         FontFile? font = _content.CreateGodotFont(Wild3FontFace.Compact16);
 
-        _dialoguePanel = new PanelContainer
-        {
-            Visible = false,
-            AnchorLeft = 0.08f,
-            AnchorRight = 0.92f,
-            AnchorTop = 0.70f,
-            AnchorBottom = 0.94f,
-            MouseFilter = Control.MouseFilterEnum.Ignore,
-        };
-        _dialoguePanel.AddThemeStyleboxOverride("panel", CreateWindowStyle());
+        _dialoguePanel = CreateWindowPanel(0.08f, 0.70f, 0.92f, 0.94f, ignoreMouse: true);
         var dlgRow = new HBoxContainer { MouseFilter = Control.MouseFilterEnum.Ignore };
         dlgRow.AddThemeConstantOverride("separation", 12);
 
@@ -926,8 +910,7 @@ public partial class StageScene : Node3D
             Modulate = new Color(1f, 0.92f, 0.55f),
             MouseFilter = Control.MouseFilterEnum.Ignore,
         };
-        if (font is not null) _portraitInitial.AddThemeFontOverride("font", font);
-        _portraitInitial.AddThemeFontSizeOverride("font_size", 13);
+        ApplyFont(_portraitInitial, font, 13);
         _portraitInitial.AddThemeColorOverride("font_shadow_color", Colors.Black);
         _portraitInitial.AddThemeConstantOverride("shadow_offset_x", 1);
         _portraitInitial.AddThemeConstantOverride("shadow_offset_y", 1);
@@ -946,8 +929,7 @@ public partial class StageScene : Node3D
             Modulate = new Color(1f, 0.88f, 0.45f),
             MouseFilter = Control.MouseFilterEnum.Ignore,
         };
-        if (font is not null) _speakerLabel.AddThemeFontOverride("font", font);
-        _speakerLabel.AddThemeFontSizeOverride("font_size", 19);
+        ApplyFont(_speakerLabel, font, 19);
         _speakerLabel.AddThemeColorOverride("font_outline_color", new Color(0.05f, 0.04f, 0.02f));
         _speakerLabel.AddThemeConstantOverride("outline_size", 3);
         dlgBox.AddChild(_speakerLabel);
@@ -971,8 +953,7 @@ public partial class StageScene : Node3D
             SizeFlagsVertical = Control.SizeFlags.ExpandFill,
             MouseFilter = Control.MouseFilterEnum.Ignore,
         };
-        if (font is not null) _dialogueLabel.AddThemeFontOverride("font", font);
-        _dialogueLabel.AddThemeFontSizeOverride("font_size", 18);
+        ApplyFont(_dialogueLabel, font, 18);
         dlgBox.AddChild(_dialogueLabel);
 
         _dialoguePromptLabel = new Label
@@ -982,8 +963,7 @@ public partial class StageScene : Node3D
             Modulate = new Color(1f, 0.90f, 0.42f),
             MouseFilter = Control.MouseFilterEnum.Ignore,
         };
-        if (font is not null) _dialoguePromptLabel.AddThemeFontOverride("font", font);
-        _dialoguePromptLabel.AddThemeFontSizeOverride("font_size", 14);
+        ApplyFont(_dialoguePromptLabel, font, 14);
         dlgBox.AddChild(_dialoguePromptLabel);
         dlgRow.AddChild(dlgBox);
         _dialoguePanel.AddChild(dlgRow);
@@ -1008,19 +988,10 @@ public partial class StageScene : Node3D
             Modulate = new Color(0.95f, 0.90f, 0.62f),
             MouseFilter = Control.MouseFilterEnum.Ignore,
         };
-        if (font is not null) _ecnLabel.AddThemeFontOverride("font", font);
-        _ecnLabel.AddThemeFontSizeOverride("font_size", 16);
+        ApplyFont(_ecnLabel, font, 16);
         AddChild(_ecnLabel);
 
-        _compassPanel = new PanelContainer
-        {
-            AnchorLeft = 0.015f,
-            AnchorRight = 0.385f,
-            AnchorTop = 0.855f,
-            AnchorBottom = 0.975f,
-            MouseFilter = Control.MouseFilterEnum.Ignore,
-        };
-        _compassPanel.AddThemeStyleboxOverride("panel", CreateWindowStyle());
+        _compassPanel = CreateWindowPanel(0.015f, 0.855f, 0.385f, 0.975f, visible: true, ignoreMouse: true);
         var compassRow = new HBoxContainer { MouseFilter = Control.MouseFilterEnum.Ignore };
         compassRow.AddThemeConstantOverride("separation", 8);
         _compassPortraitFrame = new PanelContainer
@@ -1054,8 +1025,7 @@ public partial class StageScene : Node3D
             Modulate = new Color(0.95f, 0.90f, 0.68f),
             MouseFilter = Control.MouseFilterEnum.Ignore,
         };
-        if (font is not null) _compassLabel.AddThemeFontOverride("font", font);
-        _compassLabel.AddThemeFontSizeOverride("font_size", 14);
+        ApplyFont(_compassLabel, font, 14);
         compassRow.AddChild(_compassPortraitFrame);
         compassRow.AddChild(_compassLabel);
         _compassPanel.AddChild(compassRow);
@@ -1071,25 +1041,16 @@ public partial class StageScene : Node3D
         };
         AddChild(_fadeRect);
 
-        _campPanel = new PanelContainer
-        {
-            Visible = false,
-            AnchorLeft = 0.08f,
-            AnchorRight = 0.92f,
-            AnchorTop = 0.08f,
-            AnchorBottom = 0.88f,
-        };
-        _campPanel.AddThemeStyleboxOverride("panel", CreateWindowStyle());
+        _campPanel = CreateWindowPanel(0.08f, 0.08f, 0.92f, 0.88f);
         var campVBox = new VBoxContainer { SizeFlagsVertical = Control.SizeFlags.ExpandFill, SizeFlagsHorizontal = Control.SizeFlags.ExpandFill };
         campVBox.AddThemeConstantOverride("separation", 8);
         var portraitStrip = new HBoxContainer { SizeFlagsHorizontal = Control.SizeFlags.ExpandFill, CustomMinimumSize = new Vector2(0, 74) };
         portraitStrip.AddThemeConstantOverride("separation", 8);
-        Color[] drifterAccents = [new(0.95f, 0.42f, 0.52f), new(0.96f, 0.72f, 0.28f), new(0.45f, 0.72f, 0.96f), new(0.38f, 0.88f, 0.62f)];
         for (int i = 0; i < 4; i++)
         {
             var card = new PanelContainer { SizeFlagsHorizontal = Control.SizeFlags.ExpandFill };
             var cardStyle = CreateWindowStyle();
-            cardStyle.BorderColor = drifterAccents[i];
+            cardStyle.BorderColor = DrifterAccents[i];
             cardStyle.ContentMarginLeft = 8;
             cardStyle.ContentMarginRight = 8;
             cardStyle.ContentMarginTop = 6;
@@ -1105,8 +1066,7 @@ public partial class StageScene : Node3D
             };
             var infoBox = new VBoxContainer { SizeFlagsHorizontal = Control.SizeFlags.ExpandFill };
             var pLabel = new Label { HorizontalAlignment = HorizontalAlignment.Left };
-            if (font is not null) pLabel.AddThemeFontOverride("font", font);
-            pLabel.AddThemeFontSizeOverride("font_size", 14);
+            ApplyFont(pLabel, font, 14);
             var hpBar = new ProgressBar
             {
                 MinValue = 0,
@@ -1130,50 +1090,17 @@ public partial class StageScene : Node3D
             _campCardHpBars[i] = hpBar;
         }
         campVBox.AddChild(portraitStrip);
-        _campLabel = new Label
-        {
-            AutowrapMode = TextServer.AutowrapMode.WordSmart,
-            VerticalAlignment = VerticalAlignment.Top,
-            HorizontalAlignment = HorizontalAlignment.Left,
-            SizeFlagsVertical = Control.SizeFlags.ExpandFill,
-        };
-        if (font is not null) _campLabel.AddThemeFontOverride("font", font);
-        _campLabel.AddThemeFontSizeOverride("font_size", 16);
+        _campLabel = CreateOverlayLabel(font, 16);
         campVBox.AddChild(_campLabel);
         _campPanel.AddChild(campVBox);
         AddChild(_campPanel);
 
-        _shopPanel = new PanelContainer
-        {
-            Visible = false,
-            AnchorLeft = 0.10f,
-            AnchorRight = 0.90f,
-            AnchorTop = 0.10f,
-            AnchorBottom = 0.86f,
-        };
-        _shopPanel.AddThemeStyleboxOverride("panel", CreateWindowStyle());
-        _shopLabel = new Label
-        {
-            AutowrapMode = TextServer.AutowrapMode.WordSmart,
-            VerticalAlignment = VerticalAlignment.Top,
-            HorizontalAlignment = HorizontalAlignment.Left,
-            SizeFlagsVertical = Control.SizeFlags.ExpandFill,
-        };
-        if (font is not null) _shopLabel.AddThemeFontOverride("font", font);
-        _shopLabel.AddThemeFontSizeOverride("font_size", 17);
+        _shopPanel = CreateWindowPanel(0.10f, 0.10f, 0.90f, 0.86f);
+        _shopLabel = CreateOverlayLabel(font, 17);
         _shopPanel.AddChild(_shopLabel);
         AddChild(_shopPanel);
 
-        _encounterBanner = new PanelContainer
-        {
-            Visible = false,
-            AnchorLeft = 0.28f,
-            AnchorRight = 0.72f,
-            AnchorTop = 0.12f,
-            AnchorBottom = 0.21f,
-            MouseFilter = Control.MouseFilterEnum.Ignore,
-        };
-        _encounterBanner.AddThemeStyleboxOverride("panel", CreateWindowStyle());
+        _encounterBanner = CreateWindowPanel(0.28f, 0.12f, 0.72f, 0.21f, ignoreMouse: true);
         _encounterBannerLabel = new Label
         {
             HorizontalAlignment = HorizontalAlignment.Center,
@@ -1181,20 +1108,11 @@ public partial class StageScene : Node3D
             Modulate = new Color(1f, 0.94f, 0.48f),
             MouseFilter = Control.MouseFilterEnum.Ignore,
         };
-        if (font is not null) _encounterBannerLabel.AddThemeFontOverride("font", font);
-        _encounterBannerLabel.AddThemeFontSizeOverride("font_size", 22);
+        ApplyFont(_encounterBannerLabel, font, 22);
         _encounterBanner.AddChild(_encounterBannerLabel);
         AddChild(_encounterBanner);
 
-        _worldMapPanel = new PanelContainer
-        {
-            Visible = false,
-            AnchorLeft = 0.08f,
-            AnchorRight = 0.92f,
-            AnchorTop = 0.10f,
-            AnchorBottom = 0.84f,
-        };
-        _worldMapPanel.AddThemeStyleboxOverride("panel", CreateWindowStyle());
+        _worldMapPanel = CreateWindowPanel(0.08f, 0.10f, 0.92f, 0.84f);
         var wmVBox = new VBoxContainer { SizeFlagsHorizontal = Control.SizeFlags.ExpandFill, SizeFlagsVertical = Control.SizeFlags.ExpandFill };
         wmVBox.AddThemeConstantOverride("separation", 8);
         var wmBarRow = new HBoxContainer { SizeFlagsHorizontal = Control.SizeFlags.ExpandFill };
@@ -1206,14 +1124,12 @@ public partial class StageScene : Node3D
             BorderWidthLeft = 1, BorderWidthRight = 1, BorderWidthTop = 1, BorderWidthBottom = 1,
         };
         var discTag = new Label { Text = "RADAR", Modulate = new Color(1f, 0.88f, 0.36f) };
-        if (font is not null) discTag.AddThemeFontOverride("font", font);
-        discTag.AddThemeFontSizeOverride("font_size", 14);
+        ApplyFont(discTag, font, 14);
         _worldMapDiscoveryBar = new ProgressBar { CustomMinimumSize = new Vector2(120, 14), SizeFlagsHorizontal = Control.SizeFlags.ExpandFill, SizeFlagsVertical = Control.SizeFlags.ShrinkCenter, MaxValue = FilgaiaLandmarks.Length, Value = 0, ShowPercentage = false };
         _worldMapDiscoveryBar.AddThemeStyleboxOverride("background", MakeWmBarBg());
         _worldMapDiscoveryBar.AddThemeStyleboxOverride("fill", new StyleBoxFlat { BgColor = new Color(0.95f, 0.78f, 0.24f) });
         var compTag = new Label { Text = "FILGAIA", Modulate = new Color(0.45f, 0.94f, 0.62f) };
-        if (font is not null) compTag.AddThemeFontOverride("font", font);
-        compTag.AddThemeFontSizeOverride("font_size", 14);
+        ApplyFont(compTag, font, 14);
         _worldMapCompletionBar = new ProgressBar { CustomMinimumSize = new Vector2(120, 14), SizeFlagsHorizontal = Control.SizeFlags.ExpandFill, SizeFlagsVertical = Control.SizeFlags.ShrinkCenter, MaxValue = 100, Value = 0, ShowPercentage = false };
         _worldMapCompletionBar.AddThemeStyleboxOverride("background", MakeWmBarBg());
         _worldMapCompletionBar.AddThemeStyleboxOverride("fill", new StyleBoxFlat { BgColor = new Color(0.26f, 0.86f, 0.48f) });
@@ -1222,29 +1138,12 @@ public partial class StageScene : Node3D
         wmBarRow.AddChild(compTag);
         wmBarRow.AddChild(_worldMapCompletionBar);
         wmVBox.AddChild(wmBarRow);
-        _worldMapLabel = new Label
-        {
-            AutowrapMode = TextServer.AutowrapMode.WordSmart,
-            VerticalAlignment = VerticalAlignment.Top,
-            HorizontalAlignment = HorizontalAlignment.Left,
-            SizeFlagsVertical = Control.SizeFlags.ExpandFill,
-        };
-        if (font is not null) _worldMapLabel.AddThemeFontOverride("font", font);
-        _worldMapLabel.AddThemeFontSizeOverride("font_size", 16);
+        _worldMapLabel = CreateOverlayLabel(font, 16);
         wmVBox.AddChild(_worldMapLabel);
         _worldMapPanel.AddChild(wmVBox);
         AddChild(_worldMapPanel);
 
-        _chapterCard = new PanelContainer
-        {
-            Visible = false,
-            AnchorLeft = 0.16f,
-            AnchorRight = 0.84f,
-            AnchorTop = 0.12f,
-            AnchorBottom = 0.28f,
-            MouseFilter = Control.MouseFilterEnum.Ignore,
-        };
-        _chapterCard.AddThemeStyleboxOverride("panel", CreateWindowStyle());
+        _chapterCard = CreateWindowPanel(0.16f, 0.12f, 0.84f, 0.28f, ignoreMouse: true);
         var chapterBox = new VBoxContainer
         {
             Alignment = BoxContainer.AlignmentMode.Center,
@@ -1259,8 +1158,7 @@ public partial class StageScene : Node3D
             Modulate = new Color(1f, 0.88f, 0.40f),
             MouseFilter = Control.MouseFilterEnum.Ignore,
         };
-        if (font is not null) _chapterCardHeading.AddThemeFontOverride("font", font);
-        _chapterCardHeading.AddThemeFontSizeOverride("font_size", 24);
+        ApplyFont(_chapterCardHeading, font, 24);
         _chapterCardHeading.AddThemeColorOverride("font_outline_color", new Color(0.06f, 0.04f, 0.02f));
         _chapterCardHeading.AddThemeConstantOverride("outline_size", 4);
         chapterBox.AddChild(_chapterCardHeading);
@@ -1279,23 +1177,14 @@ public partial class StageScene : Node3D
             Modulate = new Color(0.95f, 0.96f, 1.0f),
             MouseFilter = Control.MouseFilterEnum.Ignore,
         };
-        if (font is not null) _chapterCardLabel.AddThemeFontOverride("font", font);
-        _chapterCardLabel.AddThemeFontSizeOverride("font_size", 17);
+        ApplyFont(_chapterCardLabel, font, 17);
         chapterBox.AddChild(_chapterCardLabel);
 
         _chapterCard.AddChild(chapterBox);
         AddChild(_chapterCard);
 
         _choiceFont = font;
-        _choicePanel = new PanelContainer
-        {
-            Visible = false,
-            AnchorLeft = 0.56f,
-            AnchorRight = 0.95f,
-            AnchorTop = 0.55f,
-            AnchorBottom = 0.82f,
-        };
-        _choicePanel.AddThemeStyleboxOverride("panel", CreateWindowStyle());
+        _choicePanel = CreateWindowPanel(0.56f, 0.55f, 0.95f, 0.82f);
         var choiceBox = new VBoxContainer
         {
             SizeFlagsHorizontal = Control.SizeFlags.ExpandFill,
@@ -1308,8 +1197,7 @@ public partial class StageScene : Node3D
             AutowrapMode = TextServer.AutowrapMode.WordSmart,
             Modulate = new Color(1.0f, 0.88f, 0.42f),
         };
-        if (font is not null) _choiceQuestionLabel.AddThemeFontOverride("font", font);
-        _choiceQuestionLabel.AddThemeFontSizeOverride("font_size", 18);
+        ApplyFont(_choiceQuestionLabel, font, 18);
         choiceBox.AddChild(_choiceQuestionLabel);
 
         _choiceDivider = new ColorRect
@@ -1334,13 +1222,70 @@ public partial class StageScene : Node3D
             HorizontalAlignment = HorizontalAlignment.Right,
             Modulate = new Color(0.82f, 0.90f, 1.0f),
         };
-        if (font is not null) choiceHint.AddThemeFontOverride("font", font);
-        choiceHint.AddThemeFontSizeOverride("font_size", 13);
+        ApplyFont(choiceHint, font, 13);
         choiceBox.AddChild(choiceHint);
 
         _choicePanel.AddChild(choiceBox);
         AddChild(_choicePanel);
     }
+
+    private static readonly Color[] DrifterAccents =
+    [
+        new(0.95f, 0.42f, 0.52f), new(0.96f, 0.72f, 0.28f),
+        new(0.45f, 0.72f, 0.96f), new(0.38f, 0.88f, 0.62f),
+    ];
+    private static readonly string[] ShopNames = ["General Store", "Black Market", "Gear Shop", "Remedy Shop"];
+    private static readonly string[] CampTabNames = ["1:STATUS", "2:ARM & MEDIUMS", "3:GARDEN & QUESTS", "4:SYSTEM & SAVE"];
+    private static readonly string[] CompassDirs = ["N", "NE", "E", "SE", "S", "SW", "W", "NW"];
+
+    private static PanelContainer CreateWindowPanel(
+        float left, float top, float right, float bottom,
+        bool visible = false, bool ignoreMouse = false)
+    {
+        var panel = new PanelContainer
+        {
+            Visible = visible,
+            AnchorLeft = left,
+            AnchorRight = right,
+            AnchorTop = top,
+            AnchorBottom = bottom,
+            MouseFilter = ignoreMouse ? Control.MouseFilterEnum.Ignore : Control.MouseFilterEnum.Stop,
+        };
+        panel.AddThemeStyleboxOverride("panel", CreateWindowStyle());
+        return panel;
+    }
+
+    private static void ApplyFont(Label label, Font? font, int fontSize)
+    {
+        if (font is not null) label.AddThemeFontOverride("font", font);
+        label.AddThemeFontSizeOverride("font_size", fontSize);
+    }
+
+    private static Label CreateOverlayLabel(Font? font, int fontSize)
+    {
+        var label = new Label
+        {
+            AutowrapMode = TextServer.AutowrapMode.WordSmart,
+            VerticalAlignment = VerticalAlignment.Top,
+            HorizontalAlignment = HorizontalAlignment.Left,
+            SizeFlagsVertical = Control.SizeFlags.ExpandFill,
+        };
+        ApplyFont(label, font, fontSize);
+        return label;
+    }
+
+    private static StandardMaterial3D CreateEmissiveMaterial(
+        Color albedo, Color emission, float energy,
+        bool alpha = false, bool doubleSided = false) => new()
+    {
+        AlbedoColor = albedo,
+        EmissionEnabled = true,
+        Emission = emission,
+        EmissionEnergyMultiplier = energy,
+        ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded,
+        Transparency = alpha ? BaseMaterial3D.TransparencyEnum.Alpha : BaseMaterial3D.TransparencyEnum.Disabled,
+        CullMode = doubleSided ? BaseMaterial3D.CullModeEnum.Disabled : BaseMaterial3D.CullModeEnum.Back,
+    };
 
     /// <summary>Creates a Wild Arms 3 cel-shaded 2-tone Toon material with an inverted-hull black ink outline pass.</summary>
     private static StandardMaterial3D CreateCelMaterial(Color albedo, float outlineThickness = 0.45f)
@@ -1430,8 +1375,7 @@ public partial class StageScene : Node3D
                 Text = (selected ? ">> " : "   ") + _choiceOptions[i],
                 Modulate = selected ? new Color(1.0f, 0.92f, 0.45f) : new Color(0.90f, 0.92f, 0.98f),
             };
-            if (_choiceFont is not null) opt.AddThemeFontOverride("font", _choiceFont);
-            opt.AddThemeFontSizeOverride("font_size", 17);
+            ApplyFont(opt, _choiceFont, 17);
             _choiceOptionsBox.AddChild(opt);
         }
     }
@@ -1581,7 +1525,7 @@ public partial class StageScene : Node3D
             mount.Position = new Vector3(0f, 4f, 0f);
             var hullMat = CreateCelMaterial(new Color(0.76f, 0.70f, 0.58f), 0.35f);
             if (_content.LoadStageObjectTexture(0) is { } platingTex) hullMat.AlbedoTexture = platingTex;
-            var glowMat = new StandardMaterial3D { AlbedoColor = new Color(0.28f, 0.88f, 1.0f), EmissionEnabled = true, Emission = new Color(0.28f, 0.88f, 1.0f), EmissionEnergyMultiplier = 1.8f, ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded };
+            var glowMat = CreateEmissiveMaterial(new Color(0.28f, 0.88f, 1.0f), new Color(0.28f, 0.88f, 1.0f), 1.8f);
             mount.AddChild(new MeshInstance3D { Mesh = new BoxMesh { Size = new Vector3(22f, 8f, 34f) }, Position = new Vector3(0f, 7f, 0f), MaterialOverride = hullMat });
             mount.AddChild(new MeshInstance3D { Mesh = new BoxMesh { Size = new Vector3(8f, 2.5f, 16f) }, Position = new Vector3(-14f, 6f, 4f), RotationDegrees = new Vector3(0f, 0f, -12f), MaterialOverride = hullMat });
             mount.AddChild(new MeshInstance3D { Mesh = new BoxMesh { Size = new Vector3(8f, 2.5f, 16f) }, Position = new Vector3(14f, 6f, 4f), RotationDegrees = new Vector3(0f, 0f, 12f), MaterialOverride = hullMat });
@@ -1602,7 +1546,7 @@ public partial class StageScene : Node3D
             crestMat.EmissionEnabled = true;
             crestMat.Emission = new Color(1.0f, 0.84f, 0.28f);
             crestMat.EmissionEnergyMultiplier = 0.38f;
-            var jetMat = new StandardMaterial3D { AlbedoColor = new Color(1.0f, 0.62f, 0.16f), EmissionEnabled = true, Emission = new Color(1.0f, 0.56f, 0.14f), EmissionEnergyMultiplier = 2.0f, ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded };
+            var jetMat = CreateEmissiveMaterial(new Color(1.0f, 0.62f, 0.16f), new Color(1.0f, 0.56f, 0.14f), 2.0f);
             mount.AddChild(new MeshInstance3D { Mesh = new BoxMesh { Size = new Vector3(14f, 10f, 42f) }, Position = new Vector3(0f, 14f, 0f), MaterialOverride = dragonMat });
             mount.AddChild(new MeshInstance3D { Mesh = new PrismMesh { Size = new Vector3(10f, 10f, 12f) }, Position = new Vector3(0f, 16f, -24f), RotationDegrees = new Vector3(-90f, 0f, 0f), MaterialOverride = crestMat });
             mount.AddChild(new MeshInstance3D { Name = "WingLeft", Mesh = new BoxMesh { Size = new Vector3(32f, 2.5f, 16f) }, Position = new Vector3(-20f, 16f, 3f), RotationDegrees = new Vector3(0f, 16f, -10f), MaterialOverride = wingMat });
@@ -1692,14 +1636,7 @@ public partial class StageScene : Node3D
         }
         _toolFeedbackTimer = 2.0f;
         SpawnFieldToolEffect(tool);
-        if (_content.LoadSfxClip(0) is { } clip)
-        {
-            _sfxPlayer ??= new AudioStreamPlayer();
-            if (_sfxPlayer.GetParent() is null) AddChild(_sfxPlayer);
-            _sfxPlayer.VolumeDb = _content.EffectiveSfxVolumeDb;
-            _sfxPlayer.Stream = clip;
-            _sfxPlayer.Play();
-        }
+        PlaySfxClip(_content.LoadSfxClip(0));
         RefreshEcnHud();
         return tool;
     }
@@ -1771,7 +1708,6 @@ public partial class StageScene : Node3D
         return -1;
     }
 
-    /// <summary>Spends 1 PS Point on the active leader to learn <paramref name="skill"/> from the Camp Menu.</summary>
     /// <summary>Spends 1 PS Point on the active drifter to rank up their lowest-ranked Personal Skill across all 13 skills.</summary>
     public Wild3PersonalSkill? LearnNextCampPersonalSkill()
     {
@@ -1837,7 +1773,6 @@ public partial class StageScene : Node3D
         RefreshCampMenu();
     }
 
-    /// <summary>Cycles across unlocked Filgaia transport modes (Foot, Horse, Sandcraft, Lombardia).</summary>
     /// <summary>Switches between the 4 Camp Menu pages (0=Status, 1=ARM &amp; Mediums, 2=Garden &amp; Quests, 3=System &amp; Save).</summary>
     public int CycleCampPage(int delta)
     {
@@ -1954,9 +1889,8 @@ public partial class StageScene : Node3D
     {
         if (_shopLabel is null || _activeShop is not { } shop || _content.Catalog is not { } catalog) return;
         var listings = shop.DescribeStock(catalog);
-        string[] shopNames = ["General Store", "Black Market", "Gear Shop", "Remedy Shop"];
-        string tabs = string.Join("  ", shopNames.Select((n, idx) => idx == _shopKind ? $">>{n}<<" : n));
-        string shopTitle = shopNames[_shopKind].ToUpperInvariant();
+        string tabs = string.Join("  ", ShopNames.Select((n, idx) => idx == _shopKind ? $">>{n}<<" : n));
+        string shopTitle = ShopNames[_shopKind].ToUpperInvariant();
         var lines = new List<string>
         {
             $"=== FILGAIA {shopTitle} ===   Gella: {_content.World.Gella}G",
@@ -2186,7 +2120,6 @@ public partial class StageScene : Node3D
         _worldMapLabel.Text = string.Join("\n", lines);
     }
 
-    /// <summary>Executes a Wild Arms 3 Filgaia Search / Radar sonar ping, discovering the next hidden landmark.</summary>
     /// <summary>Loads STG/STGMAP.BIN slice 0 (the 372-cell, 39-mesh 3D Filgaia Overworld) with Radar pop-up landmarks.</summary>
     public void EnterFilgaiaOverworld()
     {
@@ -2255,33 +2188,9 @@ public partial class StageScene : Node3D
         var towerMat = CreateCelMaterial(new Color(0.92f, 0.80f, 0.56f), 0.35f);
         if (_content.LoadStageObjectTexture(0) is { } objTex)
             towerMat.AlbedoTexture = objTex;
-        var crystalMat = new StandardMaterial3D
-        {
-            AlbedoColor = new Color(1.0f, 0.92f, 0.38f),
-            EmissionEnabled = true,
-            Emission = new Color(1.0f, 0.85f, 0.25f),
-            EmissionEnergyMultiplier = 1.6f,
-            ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded,
-        };
-        var beaconRingMat = new StandardMaterial3D
-        {
-            AlbedoColor = new Color(1.0f, 0.84f, 0.28f, 0.88f),
-            EmissionEnabled = true,
-            Emission = new Color(1.0f, 0.78f, 0.22f),
-            EmissionEnergyMultiplier = 1.6f,
-            ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded,
-            Transparency = BaseMaterial3D.TransparencyEnum.Alpha,
-        };
-        var beaconBeamMat = new StandardMaterial3D
-        {
-            AlbedoColor = new Color(1.0f, 0.88f, 0.38f, 0.30f),
-            EmissionEnabled = true,
-            Emission = new Color(1.0f, 0.84f, 0.32f),
-            EmissionEnergyMultiplier = 1.4f,
-            ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded,
-            Transparency = BaseMaterial3D.TransparencyEnum.Alpha,
-            CullMode = BaseMaterial3D.CullModeEnum.Disabled,
-        };
+        var crystalMat = CreateEmissiveMaterial(new Color(1.0f, 0.92f, 0.38f), new Color(1.0f, 0.85f, 0.25f), 1.6f);
+        var beaconRingMat = CreateEmissiveMaterial(new Color(1.0f, 0.84f, 0.28f, 0.88f), new Color(1.0f, 0.78f, 0.22f), 1.6f, alpha: true);
+        var beaconBeamMat = CreateEmissiveMaterial(new Color(1.0f, 0.88f, 0.38f, 0.30f), new Color(1.0f, 0.84f, 0.32f), 1.4f, alpha: true, doubleSided: true);
         for (int i = 0; i < FilgaiaLandmarks.Length; i++)
         {
             float angle = i * (MathF.PI * 2f / FilgaiaLandmarks.Length);
@@ -2451,7 +2360,6 @@ public partial class StageScene : Node3D
         return refund;
     }
 
-    /// <summary>Claims a Wanted Monster bounty (+500 Gella, +1 EX Key) for the currently inspected Bestiary monster.</summary>
     /// <summary>Uses a Migrant Seal from Camp Page 2 to raise the party's Migrant Level.</summary>
     public bool UseCampMigrantSeal()
     {
@@ -2514,7 +2422,6 @@ public partial class StageScene : Node3D
         return true;
     }
 
-    /// <summary>Spends 1 EX File Key from Camp Page 3 to unlock the next locked EX File extra.</summary>
     /// <summary>Resets all Personal Skill ranks on the active drifter, refunding all spent PS Points.</summary>
     public int RespecCampPersonalSkills()
     {
@@ -2576,7 +2483,6 @@ public partial class StageScene : Node3D
             _ = scenes.ChangeScene(Scenes.Startup.Startup.TitleScene);
     }
 
-    /// <summary>Cycles the active lead character's equipped retail Guardian Medium (0..11) from the Camp Menu.</summary>
     /// <summary>Cycles through defeated monsters recorded in the 440-entry retail Bestiary.</summary>
     public int CycleCampBestiary(int delta)
     {
@@ -2653,7 +2559,6 @@ public partial class StageScene : Node3D
         return weapon;
     }
 
-    /// <summary>Upgrades the active Filgaia transport (Horse, Sandcraft, or Lombardia) with Gella from Camp Page 2.</summary>
     /// <summary>Exchanges a held Relic Coin (1,000G) or opens a held Big Grab Bag / Grab Bag from Camp Page 2, returning the item ID or -1.</summary>
     public int UseCampRelicOrGrabBag()
     {
@@ -2711,7 +2616,6 @@ public partial class StageScene : Node3D
     private void RefreshCampMenu()
     {
         if (_campLabel is null) return;
-        Color[] drifterAccents = [new(0.95f, 0.42f, 0.52f), new(0.96f, 0.72f, 0.28f), new(0.45f, 0.72f, 0.96f), new(0.38f, 0.88f, 0.62f)];
         for (int i = 0; i < 4; i++)
         {
             if (_campCards[i] is null) continue;
@@ -2722,18 +2626,11 @@ public partial class StageScene : Node3D
             bool isLeader = i == _content.World.ActiveLeaderIndex;
             if (_campCards[i].GetThemeStylebox("panel") is StyleBoxFlat csb)
             {
-                csb.BorderColor = isLeader ? new Color(1.0f, 0.86f, 0.30f) : drifterAccents[i % drifterAccents.Length];
+                csb.BorderColor = isLeader ? new Color(1.0f, 0.86f, 0.30f) : DrifterAccents[i % DrifterAccents.Length];
                 csb.BgColor = isLeader ? new Color(0.11f, 0.16f, 0.34f, 0.96f) : new Color(0.06f, 0.09f, 0.20f, 0.92f);
             }
-            if (_campCardPortraits[i].Texture is null)
-            {
-                ImageTexture? sheet = _content.LoadSysUiSheet(7, 256, i % 4) ?? _content.LoadSysUiSheet(2, 512, 0);
-                if (sheet is not null)
-                {
-                    int cell = Math.Min(64, Math.Min(sheet.GetWidth() / 4, sheet.GetHeight() / 4));
-                    _campCardPortraits[i].Texture = new AtlasTexture { Atlas = sheet, Region = new Rect2((i % 4) * cell, 0, cell, cell) };
-                }
-            }
+            if (_campCardPortraits[i].Texture is null && _content.LoadPortraitTile(i % 4) is { } portrait)
+                _campCardPortraits[i].Texture = portrait;
             string pips = new string('*', Math.Clamp(pm.Bullets, 0, pm.MaxBullets)) + new string('-', Math.Max(0, pm.MaxBullets - pm.Bullets));
             string koTag = pm.Hp <= 0 ? " [KO]" : "";
             _campCardLabels[i].Text = $"{(isLeader ? ">>" : "")}{pm.Name} Lv{pm.Level}{koTag}\nHP {pm.Hp}/{pm.MaxHp} [{pips}]";
@@ -2741,10 +2638,12 @@ public partial class StageScene : Node3D
             _campCardHpBars[i].Value = pm.Hp;
             float hpPct = (float)pm.Hp / Math.Max(1, pm.MaxHp);
             Color hpCol = hpPct > 0.5f ? new Color(0.24f, 0.82f, 0.36f) : (hpPct > 0.25f ? new Color(0.95f, 0.82f, 0.20f) : new Color(0.92f, 0.24f, 0.22f));
-            _campCardHpBars[i].AddThemeStyleboxOverride("fill", new StyleBoxFlat { BgColor = hpCol });
+            if (_campCardHpBars[i].GetThemeStylebox("fill") is StyleBoxFlat hsb)
+                hsb.BgColor = hpCol;
+            else
+                _campCardHpBars[i].AddThemeStyleboxOverride("fill", new StyleBoxFlat { BgColor = hpCol });
         }
-        string[] tabNames = ["1:STATUS", "2:ARM & MEDIUMS", "3:GARDEN & QUESTS", "4:SYSTEM & SAVE"];
-        string tabBar = string.Join("  ", tabNames.Select((t, i) => i == _campPage ? $">>{t}<<" : t));
+        string tabBar = string.Join("  ", CampTabNames.Select((t, i) => i == _campPage ? $">>{t}<<" : t));
         var lines = new List<string>
         {
             $"{tabBar}   [L/R]",
@@ -3312,14 +3211,7 @@ public partial class StageScene : Node3D
                 }
                 if (clip is null && _content.SfxBank is { Clips.Count: > 0 } sfxBank)
                     clip = _content.LoadSfxClip(Math.Abs(snd.Sound) % sfxBank.Clips.Count);
-                if (clip is not null)
-                {
-                    _sfxPlayer ??= new AudioStreamPlayer();
-                    if (_sfxPlayer.GetParent() is null) AddChild(_sfxPlayer);
-                    _sfxPlayer.VolumeDb = _content.EffectiveSfxVolumeDb;
-                    _sfxPlayer.Stream = clip;
-                    _sfxPlayer.Play();
-                }
+                PlaySfxClip(clip);
             }
             else if (snd.Bank == 1 && snd.Sound >= 0 && snd.Sound < Wild3BgmArchive.TrackCount)
             {
@@ -3365,7 +3257,6 @@ public partial class StageScene : Node3D
         return true;
     }
 
-    /// <summary>Opens the retail <see cref="Scenes.Battle.BattleScene"/> over this stage for <paramref name="monsterId"/>.</summary>
     /// <summary>Returns a retail monster formation ID list appropriate for the current stage.</summary>
     public int[] StageEncounterFormation() => ((Stage?.Index ?? 0) % 3) switch
     {
@@ -3374,32 +3265,49 @@ public partial class StageScene : Node3D
         _ => new[] { 98, 120 },
     };
 
-    /// <summary>Launches the retail boss battle formation for the campaign's current <see cref="Wild3World.StoryBeat"/>.</summary>
-    /// <summary>Plays the retail Wild Arms 3 Ending FMV (<c>BGM/END001.PSS</c>) after defeating Final Boss Beatrice.</summary>
     private ColorRect? _movieBackdrop;
     private bool _activeMovieIsEnding;
     private int _intermissionGalleryIndex;
 
-    /// <summary>Plays one of the 4 retail chapter intermission anime FMVs (<c>BGM/STOP01.PSS</c>..<c>STOP04.PSS</c>).</summary>
-    public MoviePlayer? PlayIntermissionMovie(int index)
+    private void PlaySfxClip(AudioStreamWav? clip)
     {
-        string path = _content.ResolveIntermissionMovie(index);
+        if (clip is null) return;
+        _sfxPlayer ??= new AudioStreamPlayer();
+        if (_sfxPlayer.GetParent() is null) AddChild(_sfxPlayer);
+        _sfxPlayer.VolumeDb = _content.EffectiveSfxVolumeDb;
+        _sfxPlayer.Stream = clip;
+        _sfxPlayer.Play();
+    }
+
+    private MoviePlayer? StartFullscreenMovie(string path, string backdropName, string playerName, bool isEnding)
+    {
         if (!File.Exists(path)) return null;
         StopActiveMovie();
-        if (_bgmPlayer is not null && _bgmPlayer.Playing) _bgmPlayer.StreamPaused = true;
+        if (isEnding)
+        {
+            if (_bgmPlayer is not null) { _bgmPlayer.Stop(); _bgmPlayer.Stream = null; }
+        }
+        else if (_bgmPlayer is not null && _bgmPlayer.Playing)
+        {
+            _bgmPlayer.StreamPaused = true;
+        }
         Vector2 vpSize = GetViewport().GetVisibleRect().Size;
-        var backdrop = new ColorRect { Name = "IntermissionMovieBackdrop", Color = Colors.Black, Size = vpSize };
+        var backdrop = new ColorRect { Name = backdropName, Color = Colors.Black, Size = vpSize };
         backdrop.SetAnchorsPreset(Control.LayoutPreset.TopLeft);
-        var player = new MoviePlayer { Name = $"Intermission Movie {index + 1}" };
+        var player = new MoviePlayer { Name = playerName };
         player.SetAnchorsPreset(Control.LayoutPreset.FullRect);
         backdrop.AddChild(player);
         AddChild(backdrop);
         player.Start(PS2Movie.Open(path));
         _movieBackdrop = backdrop;
-        _activeMovieIsEnding = false;
+        _activeMovieIsEnding = isEnding;
         EndingMovie = player;
         return player;
     }
+
+    /// <summary>Plays one of the 4 retail chapter intermission anime FMVs (<c>BGM/STOP01.PSS</c>..<c>STOP04.PSS</c>).</summary>
+    public MoviePlayer? PlayIntermissionMovie(int index) =>
+        StartFullscreenMovie(_content.ResolveIntermissionMovie(index), "IntermissionMovieBackdrop", $"Intermission Movie {index + 1}", isEnding: false);
 
     /// <summary>Stops any active full-screen FMV overlay and resumes stage BGM.</summary>
     public void StopActiveMovie()
@@ -3416,24 +3324,9 @@ public partial class StageScene : Node3D
         }
     }
 
-    public MoviePlayer? PlayEndingMovie()
-    {
-        if (!File.Exists(_content.EndingMovie)) return null;
-        StopActiveMovie();
-        if (_bgmPlayer is not null) { _bgmPlayer.Stop(); _bgmPlayer.Stream = null; }
-        Vector2 vpSize = GetViewport().GetVisibleRect().Size;
-        var backdrop = new ColorRect { Name = "EndingMovieBackdrop", Color = Colors.Black, Size = vpSize };
-        backdrop.SetAnchorsPreset(Control.LayoutPreset.TopLeft);
-        var player = new MoviePlayer { Name = "Ending Movie" };
-        player.SetAnchorsPreset(Control.LayoutPreset.FullRect);
-        backdrop.AddChild(player);
-        AddChild(backdrop);
-        player.Start(PS2Movie.Open(_content.EndingMovie));
-        _movieBackdrop = backdrop;
-        _activeMovieIsEnding = true;
-        EndingMovie = player;
-        return player;
-    }
+    /// <summary>Plays the retail Wild Arms 3 Ending FMV (<c>BGM/END001.PSS</c>) after defeating Final Boss Beatrice.</summary>
+    public MoviePlayer? PlayEndingMovie() =>
+        StartFullscreenMovie(_content.EndingMovie, "EndingMovieBackdrop", "Ending Movie", isEnding: true);
 
     public Scenes.Battle.BattleScene StartStoryBossBattle() =>
         StartBattleOverlay(Wild3World.StoryBossFormation(_content.World.StoryBeat));
@@ -3493,29 +3386,6 @@ public partial class StageScene : Node3D
         return battle;
     }
 
-    private string RunStageProgram(Wild3Interpreter interpreter, int image)
-    {
-        Wild3EventImage stage = interpreter.EventData.ImageAt(image);
-        if (stage.Program is null) return "The stage holds no program of its own, so the interpreter runs nothing.";
-        var host = new Wild3Host(_content.World, _field, null, null, [], [], _content.Catalog);
-        ScriptMachine machine = interpreter.Create(host, _content.World.ValueCount, 4096);
-        interpreter.Image = stage;
-        machine.Start(interpreter.Script(image));
-        try
-        {
-            machine.Run();
-        }
-        catch (ScriptFaultException fault)
-        {
-            string operands = fault.Operands.Length == 0
-                ? "none"
-                : string.Join(" ", fault.Operands.Select(value => value.ToString("X2")));
-            string said = stage.Thing(fault.Opcode)?.Text is { } text ? $" The disc's own text for it: \"{text}\"" : "";
-            return $"The interpreter runs the stage's own program and stops at {fault.Address:X8}, on opcode 0x{fault.Opcode:X2} with operands {operands}.{said}";
-        }
-        return $"The interpreter runs the stage's own program to its end: it names {host.NamedThings} things, {host.NamedMessages} of them carrying the game's own text.";
-    }
-
     /// <summary>Shows the picture of the player character the disc holds for the stage.</summary>
     private void ShowPlayerPicture(Wild3PictureSheet? picture)
     {
@@ -3550,18 +3420,8 @@ public partial class StageScene : Node3D
         _portraitFrame.Visible = show;
         if (!show) return;
         int slot = portraitId >= 0 ? portraitId : Math.Abs(speaker.GetHashCode()) % 16;
-        ImageTexture? sheet = _content.LoadSysUiSheet(7, 256, slot % 4) ?? _content.LoadSysUiSheet(2, 512, 0);
-        if (sheet is not null)
-        {
-            int col = slot % 4;
-            int row = (slot / 4) % 4;
-            int cell = Math.Min(64, Math.Min(sheet.GetWidth() / 4, sheet.GetHeight() / 4));
-            _portraitRect.Texture = new AtlasTexture
-            {
-                Atlas = sheet,
-                Region = new Rect2(col * cell, row * cell, cell, cell),
-            };
-        }
+        if (_content.LoadPortraitTile(slot) is { } portrait)
+            _portraitRect.Texture = portrait;
         string tag = speaker.Length > 0 ? speaker : $"#{portraitId}";
         _portraitInitial.Text = tag.Length > 8 ? tag[..8] : tag;
         Color accent = speaker switch
@@ -3595,21 +3455,15 @@ public partial class StageScene : Node3D
         if (_lastCompassLeader != leaderIdx && _compassPortraitFrame is not null && _compassPortraitRect is not null)
         {
             _lastCompassLeader = leaderIdx;
-            Color[] accents = [new(0.95f, 0.42f, 0.52f), new(0.96f, 0.72f, 0.28f), new(0.45f, 0.72f, 0.96f), new(0.38f, 0.88f, 0.62f)];
             if (_compassPortraitFrame.GetThemeStylebox("panel") is StyleBoxFlat csb)
-                csb.BorderColor = accents[leaderIdx % accents.Length];
-            ImageTexture? sheet = _content.LoadSysUiSheet(7, 256, leaderIdx % 4) ?? _content.LoadSysUiSheet(2, 512, 0);
-            if (sheet is not null)
-            {
-                int cell = Math.Min(64, Math.Min(sheet.GetWidth() / 4, sheet.GetHeight() / 4));
-                _compassPortraitRect.Texture = new AtlasTexture { Atlas = sheet, Region = new Rect2((leaderIdx % 4) * cell, 0, cell, cell) };
-            }
+                csb.BorderColor = DrifterAccents[leaderIdx % DrifterAccents.Length];
+            if (_content.LoadPortraitTile(leaderIdx % 4) is { } portrait)
+                _compassPortraitRect.Texture = portrait;
         }
 
         float yaw = _field.Camera is { } cam ? cam.GlobalRotation.Y : 0f;
         float deg = (yaw * (180f / MathF.PI) % 360f + 360f) % 360f;
-        string[] dirs = ["N", "NE", "E", "SE", "S", "SW", "W", "NW"];
-        string heading = dirs[(int)MathF.Floor((deg + 22.5f) / 45f) % 8];
+        string heading = CompassDirs[(int)MathF.Floor((deg + 22.5f) / 45f) % 8];
 
         if (InOverworld)
         {
@@ -3629,7 +3483,7 @@ public partial class StageScene : Node3D
                         bestDist = d;
                         Vector3 delta = lm.Position - pPos;
                         float bearDeg = (MathF.Atan2(delta.X, -delta.Z) * (180f / MathF.PI) % 360f + 360f) % 360f;
-                        string bearing = dirs[(int)MathF.Floor((bearDeg + 22.5f) / 45f) % 8];
+                        string bearing = CompassDirs[(int)MathF.Floor((bearDeg + 22.5f) / 45f) % 8];
                         nearest = $"{FilgaiaLandmarks[li]} [{bearing} {(int)d}m]";
                     }
                 }
@@ -3694,15 +3548,7 @@ public partial class StageScene : Node3D
             Visible = !opened,
             Mesh = new TorusMesh { InnerRadius = 7.4f, OuterRadius = 8.4f },
             Position = new Vector3(0f, 0.4f, 0f),
-            MaterialOverride = new StandardMaterial3D
-            {
-                AlbedoColor = new Color(1.0f, 0.86f, 0.30f, 0.80f),
-                EmissionEnabled = true,
-                Emission = new Color(1.0f, 0.82f, 0.24f),
-                EmissionEnergyMultiplier = 1.4f,
-                ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded,
-                Transparency = BaseMaterial3D.TransparencyEnum.Alpha,
-            },
+            MaterialOverride = CreateEmissiveMaterial(new Color(1.0f, 0.86f, 0.30f, 0.80f), new Color(1.0f, 0.82f, 0.24f), 1.4f, alpha: true),
         });
         _stageChestLid = new Node3D { Name = "ChestLid", Position = new Vector3(0f, 7f, -4f) };
         _stageChestLid.AddChild(new MeshInstance3D
@@ -3752,15 +3598,7 @@ public partial class StageScene : Node3D
             Name = "SaveGemAuraRing",
             Mesh = new TorusMesh { InnerRadius = 8.2f, OuterRadius = 9.4f },
             Position = new Vector3(0f, 0.4f, 0f),
-            MaterialOverride = new StandardMaterial3D
-            {
-                AlbedoColor = new Color(0.28f, 0.88f, 1.0f, 0.85f),
-                EmissionEnabled = true,
-                Emission = new Color(0.24f, 0.82f, 1.0f),
-                EmissionEnergyMultiplier = 1.7f,
-                ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded,
-                Transparency = BaseMaterial3D.TransparencyEnum.Alpha,
-            },
+            MaterialOverride = CreateEmissiveMaterial(new Color(0.28f, 0.88f, 1.0f, 0.85f), new Color(0.24f, 0.82f, 1.0f), 1.7f, alpha: true),
         });
         _saveGemCrystal = new MeshInstance3D
         {

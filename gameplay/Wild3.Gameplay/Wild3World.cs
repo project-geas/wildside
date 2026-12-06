@@ -66,7 +66,6 @@ public enum Wild3Transport
     Lombardia = 3,
 }
 
-/// <summary>Equippable Wild Arms 3 Gear modifiers (Defense, Reflex, Status Immunity).</summary>
 /// <summary>Retail EX File extras unlocked by spending EX File Keys.</summary>
 [Flags]
 public enum Wild3ExUnlock
@@ -326,7 +325,6 @@ public sealed class Wild3World(int valueCount)
     /// <summary>The active map slice index (-1 if unset).</summary>
     public int MapSlice { get; set; } = -1;
 
-    /// <summary>Wild Arms 3 Migrant Level used to cancel field encounters via the ECN gauge.</summary>
     /// <summary>Retail Wild Arms 3 maximum Migrant Level (20).</summary>
     public const int MaxMigrantLevel = 20;
 
@@ -388,7 +386,6 @@ public sealed class Wild3World(int valueCount)
         _ => new Wild3Gear(-1, "None", 0, 0, Wild3Status.None),
     };
 
-    /// <summary>Equips Gear <paramref name="gearItemId"/> on <paramref name="memberIndex"/> (or -1 to unequip).</summary>
     /// <summary>Formats a concise ASCII stat, immunity, and party-equipped summary for retail Gear <paramref name="gearItemId"/>, or empty if not Gear.</summary>
     public string FormatGearSummary(int gearItemId)
     {
@@ -401,20 +398,30 @@ public sealed class Wild3World(int valueCount)
         return $"DFP+{g.BonusDefense} RFX+{g.BonusRfx}{imm} (Equipped:{equipped})";
     }
 
+    private bool TryGetPartyMember(int memberIndex, out Wild3PartyMember member)
+    {
+        if (memberIndex >= 0 && memberIndex < _party.Count)
+        {
+            member = _party[memberIndex];
+            return true;
+        }
+        member = null!;
+        return false;
+    }
+
     public bool EquipGear(int memberIndex, int gearItemId)
     {
-        if (memberIndex < 0 || memberIndex >= _party.Count) return false;
+        if (!TryGetPartyMember(memberIndex, out Wild3PartyMember m)) return false;
         if (gearItemId >= 0 && ResolveGear(gearItemId).ItemId < 0) return false;
-        _party[memberIndex].EquippedGearId = gearItemId;
+        m.EquippedGearId = gearItemId;
         return true;
     }
 
     /// <summary>Tunes one of the four retail ARM parameters (SHT, HIT, BLT, WGT) for <paramref name="memberIndex"/>.</summary>
     public int UpgradeArmStat(int memberIndex, Wild3ArmStat stat)
     {
-        if (memberIndex < 0 || memberIndex >= _party.Count) return 0;
+        if (!TryGetPartyMember(memberIndex, out Wild3PartyMember m)) return 0;
         if (stat is not (Wild3ArmStat.Shot or Wild3ArmStat.Hit or Wild3ArmStat.Bullets or Wild3ArmStat.Weight)) return 0;
-        Wild3PartyMember m = _party[memberIndex];
         if (m.ArmUpgradeLevel >= 15) return 0;
         int cost = 100 * (m.ArmUpgradeLevel + 1);
         if (Gella < cost) return 0;
@@ -433,8 +440,7 @@ public sealed class Wild3World(int valueCount)
     /// <summary>Resets <paramref name="memberIndex"/>'s ARM customizations and refunds 50% of invested Gella.</summary>
     public int RefundArmUpgrades(int memberIndex)
     {
-        if (memberIndex < 0 || memberIndex >= _party.Count) return 0;
-        Wild3PartyMember m = _party[memberIndex];
+        if (!TryGetPartyMember(memberIndex, out Wild3PartyMember m)) return 0;
         if (m.ArmUpgradeLevel <= 0) return 0;
         int totalInvested = 0;
         for (int lv = 1; lv <= m.ArmUpgradeLevel; lv++) totalInvested += 100 * lv;
@@ -482,7 +488,6 @@ public sealed class Wild3World(int valueCount)
         }
     }
 
-    /// <summary>Rests at a Filgaia Inn: spends <paramref name="cost"/> Gella to restore full HP, clear status, reload ARMs, and refill ECN.</summary>
     /// <summary>Retail Wild Arms 3 EX File Keys earned for Sound Test, Art Gallery, and New Game+ extras.</summary>
     public int ExFileKeys { get; private set; }
 
@@ -561,7 +566,6 @@ public sealed class Wild3World(int valueCount)
     /// <summary>64-bit mask of claimed Wanted Monster Guild bounties.</summary>
     public ulong ClaimedBounties { get; private set; }
 
-    /// <summary>Marks character <paramref name="characterIndex"/> (0..3)'s prologue complete; advances to Chapter 1 once all 4 finish.</summary>
     /// <summary>Number of completed character prologues (0..4).</summary>
     public int CompletedPrologueCount => System.Numerics.BitOperations.PopCount((uint)(CompletedPrologues & 0x0F));
 
@@ -728,14 +732,11 @@ public sealed class Wild3World(int valueCount)
     public bool UseCampTent()
     {
         int itemId = GetItemCount(Wild3ItemIds.HolyRoot) > 0 ? Wild3ItemIds.HolyRoot : Wild3ItemIds.HealBerry;
-        int qty = GetItemCount(itemId);
-        if (qty <= 0) return false;
-        SetItemCount(itemId, qty - 1);
+        if (!TryConsumeItem(itemId)) return false;
         RestorePartyAtRest();
         return true;
     }
 
-    /// <summary>Claims a Wanted Monster bounty once <paramref name="monsterId"/> is recorded in the Bestiary, awarding Gella + 1 EX File Key.</summary>
     /// <summary>True when Wanted Monster bounty slot <paramref name="bountyIndex"/> (0..63) has already been claimed.</summary>
     public bool IsBountyClaimed(int bountyIndex) => bountyIndex >= 0 && bountyIndex < 64 && (ClaimedBounties & (1UL << bountyIndex)) != 0;
 
@@ -821,9 +822,7 @@ public sealed class Wild3World(int valueCount)
     public bool PlantBerry(int plot, int itemId)
     {
         if (plot < 0 || plot >= 4 || _gardenItem[plot] >= 0) return false;
-        int qty = GetItemCount(itemId);
-        if (qty <= 0) return false;
-        SetItemCount(itemId, qty - 1);
+        if (!TryConsumeItem(itemId)) return false;
         _gardenItem[plot] = itemId;
         _gardenGrowth[plot] = 0;
         return true;
@@ -921,9 +920,7 @@ public sealed class Wild3World(int valueCount)
     public bool UseMigrantSealItem()
     {
         if (MigrantLevel >= MaxMigrantLevel) return false;
-        int qty = GetItemCount(Wild3ItemIds.MigrantSeal);
-        if (qty <= 0) return false;
-        SetItemCount(Wild3ItemIds.MigrantSeal, qty - 1);
+        if (!TryConsumeItem(Wild3ItemIds.MigrantSeal)) return false;
         AddMigrantSeal();
         return true;
     }
@@ -1020,8 +1017,7 @@ public sealed class Wild3World(int valueCount)
     /// <summary>Returns the current learned rank of <paramref name="skill"/> on <paramref name="memberIndex"/>.</summary>
     public int GetPersonalSkillRank(int memberIndex, Wild3PersonalSkill skill)
     {
-        if (memberIndex < 0 || memberIndex >= _party.Count) return 0;
-        Wild3PartyMember m = _party[memberIndex];
+        if (!TryGetPartyMember(memberIndex, out Wild3PartyMember m)) return 0;
         return skill switch
         {
             Wild3PersonalSkill.HpUp => m.HpUpRank,
@@ -1044,7 +1040,7 @@ public sealed class Wild3World(int valueCount)
     /// <summary>Spends 1 PS Point on <paramref name="memberIndex"/> to rank up the lowest-ranked Personal Skill across all 13 retail skills.</summary>
     public Wild3PersonalSkill? LearnBalancedPersonalSkill(int memberIndex)
     {
-        if (memberIndex < 0 || memberIndex >= _party.Count || _party[memberIndex].PsPoints <= 0) return null;
+        if (!TryGetPartyMember(memberIndex, out Wild3PartyMember m) || m.PsPoints <= 0) return null;
         ReadOnlySpan<Wild3PersonalSkill> order = [
             Wild3PersonalSkill.Attacker, Wild3PersonalSkill.Defender, Wild3PersonalSkill.HpUp, Wild3PersonalSkill.FpAdvance,
             Wild3PersonalSkill.Counter, Wild3PersonalSkill.Sorcery, Wild3PersonalSkill.Resister, Wild3PersonalSkill.Initiative,
@@ -1064,8 +1060,7 @@ public sealed class Wild3World(int valueCount)
     /// <summary>Spends 1 PS Point on <paramref name="memberIndex"/> to rank up <paramref name="skill"/>.</summary>
     public bool LearnPersonalSkill(int memberIndex, Wild3PersonalSkill skill)
     {
-        if (memberIndex < 0 || memberIndex >= _party.Count) return false;
-        Wild3PartyMember m = _party[memberIndex];
+        if (!TryGetPartyMember(memberIndex, out Wild3PartyMember m)) return false;
         if (m.PsPoints <= 0) return false;
         switch (skill)
         {
@@ -1108,7 +1103,7 @@ public sealed class Wild3World(int valueCount)
     /// <summary>Equips Guardian Medium <paramref name="mediumId"/> (0..11, or -1) into <paramref name="slot"/> (0..2) on <paramref name="memberIndex"/>, enforcing retail unique Medium ownership across the party.</summary>
     public bool EquipMediumSlot(int memberIndex, int slot, int mediumId)
     {
-        if (memberIndex < 0 || memberIndex >= _party.Count || slot < 0 || slot >= 3) return false;
+        if (!TryGetPartyMember(memberIndex, out _) || slot < 0 || slot >= 3) return false;
         if (mediumId < -1 || mediumId >= Wild3Catalog.GuardianCount) return false;
         if (mediumId >= 0)
         {
@@ -1193,9 +1188,7 @@ public sealed class Wild3World(int valueCount)
     public bool OpenGrabBag(bool big)
     {
         int itemId = big ? Wild3ItemIds.BigGrabBag : Wild3ItemIds.GrabBag;
-        int qty = GetItemCount(itemId);
-        if (qty <= 0) return false;
-        SetItemCount(itemId, qty - 1);
+        if (!TryConsumeItem(itemId)) return false;
         if (big)
         {
             SetItemCount(Wild3ItemIds.PotionBerry, GetItemCount(Wild3ItemIds.PotionBerry) + 2);
@@ -1239,11 +1232,8 @@ public sealed class Wild3World(int valueCount)
     /// <summary>Uses a retail LVL Apple (item 23) to grant +1 Level (+25 HP, +4 ATP, +3 DFP, +2 RFX, +1 PS Point).</summary>
     public bool UseLvlApple(int memberIndex)
     {
-        if (memberIndex < 0 || memberIndex >= _party.Count) return false;
-        int qty = GetItemCount(Wild3ItemIds.LvlApple);
-        Wild3PartyMember m = _party[memberIndex];
-        if (qty <= 0 || m.Hp <= 0 || m.Level >= Wild3PartyMember.MaxLevel) return false;
-        SetItemCount(Wild3ItemIds.LvlApple, qty - 1);
+        if (!TryGetPartyMember(memberIndex, out Wild3PartyMember m)) return false;
+        if (m.Hp <= 0 || m.Level >= Wild3PartyMember.MaxLevel || !TryConsumeItem(Wild3ItemIds.LvlApple)) return false;
         m.ApplyLevelUp();
         return true;
     }
@@ -1251,11 +1241,8 @@ public sealed class Wild3World(int valueCount)
     /// <summary>Uses a retail Tiny Flower (item 16) to raise <paramref name="memberIndex"/>'s Luck rating by 1 step (up to Best).</summary>
     public bool UseTinyFlower(int memberIndex)
     {
-        if (memberIndex < 0 || memberIndex >= _party.Count) return false;
-        int qty = GetItemCount(Wild3ItemIds.TinyFlower);
-        Wild3PartyMember m = _party[memberIndex];
-        if (qty <= 0 || m.Hp <= 0 || m.Luck >= Wild3Luck.Best) return false;
-        SetItemCount(Wild3ItemIds.TinyFlower, qty - 1);
+        if (!TryGetPartyMember(memberIndex, out Wild3PartyMember m)) return false;
+        if (m.Hp <= 0 || m.Luck >= Wild3Luck.Best || !TryConsumeItem(Wild3ItemIds.TinyFlower)) return false;
         m.Luck = (Wild3Luck)((int)m.Luck + 1);
         return true;
     }
@@ -1286,9 +1273,7 @@ public sealed class Wild3World(int valueCount)
     /// <summary>Uses a retail Exodus Orb (item 27) to warp cleanly out of a dungeon to the world map.</summary>
     public bool UseExodusOrb(int worldMapModule = 0, int worldMapSlice = 0)
     {
-        int qty = GetItemCount(Wild3ItemIds.ExodusOrb);
-        if (qty <= 0) return false;
-        SetItemCount(Wild3ItemIds.ExodusOrb, qty - 1);
+        if (!TryConsumeItem(Wild3ItemIds.ExodusOrb)) return false;
         StageModule = worldMapModule;
         MapSlice = worldMapSlice;
         return true;
@@ -1297,9 +1282,7 @@ public sealed class Wild3World(int valueCount)
     /// <summary>Exchanges 1 retail Relic Coin (item 25) at the Black Box for 1,000 Gella.</summary>
     public bool ExchangeRelicCoin()
     {
-        int qty = GetItemCount(Wild3ItemIds.RelicCoin);
-        if (qty <= 0 || Gella >= Wild3EventVm.MaxGella) return false;
-        SetItemCount(Wild3ItemIds.RelicCoin, qty - 1);
+        if (Gella >= Wild3EventVm.MaxGella || !TryConsumeItem(Wild3ItemIds.RelicCoin)) return false;
         AddGella(1000);
         return true;
     }
@@ -1307,8 +1290,7 @@ public sealed class Wild3World(int valueCount)
     /// <summary>Resets all Personal Skill ranks on <paramref name="memberIndex"/> at the Baskar Shrine, refunding all spent PS Points.</summary>
     public int RespecPersonalSkills(int memberIndex)
     {
-        if (memberIndex < 0 || memberIndex >= _party.Count) return 0;
-        Wild3PartyMember m = _party[memberIndex];
+        if (!TryGetPartyMember(memberIndex, out Wild3PartyMember m)) return 0;
         int refunded = m.HpUpRank + m.FpAdvanceRank + m.CounterRank + m.AttackerRank + m.DefenderRank + m.SorceryRank
             + m.ResisterRank + m.InitiativeRank + m.StatusLockRank + m.GreenThumbRank + m.GellaBoostRank + m.ExpBoostRank + m.ClearMindRank;
         if (refunded <= 0) return 0;
@@ -1338,11 +1320,8 @@ public sealed class Wild3World(int valueCount)
     /// <summary>Revives a KO'd party member (<c>Hp == 0</c>) to 50% MaxHp using a Revive Fruit (item 3).</summary>
     public bool ReviveMember(int memberIndex, int itemId = Wild3ItemIds.ReviveFruit)
     {
-        if (memberIndex < 0 || memberIndex >= _party.Count || itemId != Wild3ItemIds.ReviveFruit) return false;
-        Wild3PartyMember m = _party[memberIndex];
-        int qty = GetItemCount(itemId);
-        if (m.Hp > 0 || qty <= 0) return false;
-        SetItemCount(itemId, qty - 1);
+        if (itemId != Wild3ItemIds.ReviveFruit || !TryGetPartyMember(memberIndex, out Wild3PartyMember m)) return false;
+        if (m.Hp > 0 || !TryConsumeItem(itemId)) return false;
         m.Hp = Math.Max(1, m.MaxHp / 2);
         m.Status = Wild3Status.None;
         return true;
@@ -1351,12 +1330,9 @@ public sealed class Wild3World(int valueCount)
     /// <summary>Cures matching status ailments on living <paramref name="memberIndex"/> using <see cref="ResolveStatusCureMask"/>.</summary>
     public bool CureMemberStatus(int memberIndex, int itemId = Wild3ItemIds.Antidote)
     {
-        if (memberIndex < 0 || memberIndex >= _party.Count) return false;
+        if (!TryGetPartyMember(memberIndex, out Wild3PartyMember m)) return false;
         Wild3Status cured = ResolveStatusCureMask(itemId);
-        Wild3PartyMember m = _party[memberIndex];
-        int qty = GetItemCount(itemId);
-        if (cured == Wild3Status.None || m.Hp <= 0 || (m.Status & cured) == Wild3Status.None || qty <= 0) return false;
-        SetItemCount(itemId, qty - 1);
+        if (cured == Wild3Status.None || m.Hp <= 0 || (m.Status & cured) == Wild3Status.None || !TryConsumeItem(itemId)) return false;
         m.Status &= ~cured;
         return true;
     }
@@ -1367,9 +1343,9 @@ public sealed class Wild3World(int valueCount)
     /// <summary>Toggles <paramref name="memberIndex"/> between Front Row and Back Row (25% physical damage reduction), returning the new <c>BackRow</c> state.</summary>
     public bool ToggleBackRow(int memberIndex)
     {
-        if (memberIndex < 0 || memberIndex >= _party.Count) return false;
-        _party[memberIndex].BackRow = !_party[memberIndex].BackRow;
-        return _party[memberIndex].BackRow;
+        if (!TryGetPartyMember(memberIndex, out Wild3PartyMember m)) return false;
+        m.BackRow = !m.BackRow;
+        return m.BackRow;
     }
 
     /// <summary>Cycles <see cref="ActiveLeaderIndex"/> across the party roster.</summary>
@@ -1386,8 +1362,7 @@ public sealed class Wild3World(int valueCount)
     /// <summary>Upgrades <paramref name="memberIndex"/>'s ARM using Gella (cost = 100 * (ArmUpgradeLevel + 1), max Lv15): +6 ATP, +1 MaxBullets.</summary>
     public int UpgradeArm(int memberIndex)
     {
-        if (memberIndex < 0 || memberIndex >= _party.Count) return 0;
-        Wild3PartyMember m = _party[memberIndex];
+        if (!TryGetPartyMember(memberIndex, out Wild3PartyMember m)) return 0;
         if (m.ArmUpgradeLevel >= 15) return 0;
         int cost = 100 * (m.ArmUpgradeLevel + 1);
         if (Gella < cost) return 0;
@@ -1402,7 +1377,7 @@ public sealed class Wild3World(int valueCount)
     /// <summary>Uses a healing berry item out of battle (camp menu) on <paramref name="memberIndex"/>.</summary>
     public int HealMemberWithItem(int itemId, int memberIndex)
     {
-        if (memberIndex < 0 || memberIndex >= _party.Count) return 0;
+        if (!TryGetPartyMember(memberIndex, out _)) return 0;
         int qty = GetItemCount(itemId);
         if (qty <= 0) return 0;
         int heal = itemId switch { Wild3ItemIds.HealBerry => 300, Wild3ItemIds.PotionBerry => 1000, Wild3ItemIds.MegaBerry => 3000, Wild3ItemIds.Nectar => 9999, _ => 0 };
@@ -1420,8 +1395,7 @@ public sealed class Wild3World(int valueCount)
     /// <summary>Applies the best available out-of-battle recovery item (ReviveFruit for KO, Nectar/Medicine for Disease, or Heal/Potion/Mega Berry/Nectar) to <paramref name="memberIndex"/>.</summary>
     public (int ItemId, int RestoredHp) HealBestOutOfBattle(int memberIndex)
     {
-        if (memberIndex < 0 || memberIndex >= _party.Count) return (-1, 0);
-        Wild3PartyMember m = _party[memberIndex];
+        if (!TryGetPartyMember(memberIndex, out Wild3PartyMember m)) return (-1, 0);
         if (m.Hp <= 0)
             return ReviveMember(memberIndex, Wild3ItemIds.ReviveFruit) ? (Wild3ItemIds.ReviveFruit, m.Hp) : (-1, 0);
         if (m.Status.HasFlag(Wild3Status.Disease))
@@ -1506,8 +1480,7 @@ public sealed class Wild3World(int valueCount)
     /// <summary>Uses the best matching retail status-cure item out of battle on <paramref name="memberIndex"/>. Returns the consumed item ID, or -1.</summary>
     public int CureBestStatusOutOfBattle(int memberIndex)
     {
-        if (memberIndex < 0 || memberIndex >= _party.Count) return -1;
-        Wild3PartyMember m = _party[memberIndex];
+        if (!TryGetPartyMember(memberIndex, out Wild3PartyMember m)) return -1;
         if (m.Hp <= 0 || m.Status == Wild3Status.None) return -1;
         ReadOnlySpan<int> remedies = [
             Wild3ItemIds.Medicine, Wild3ItemIds.PixieDust, Wild3ItemIds.Pinwheel, Wild3ItemIds.Antidote,
@@ -1534,6 +1507,15 @@ public sealed class Wild3World(int valueCount)
     public int GetItemCount(int itemId) => itemId >= 0 && itemId < _items.Length ? _items[itemId] : 0;
 
     /// <summary>Sets the quantity held of retail item <paramref name="itemId"/>.</summary>
+    /// <summary>Decrements <paramref name="itemId"/> by 1 if at least one is in inventory, returning true on success.</summary>
+    public bool TryConsumeItem(int itemId)
+    {
+        int qty = GetItemCount(itemId);
+        if (qty <= 0) return false;
+        SetItemCount(itemId, qty - 1);
+        return true;
+    }
+
     public void SetItemCount(int itemId, int count) { if (itemId >= 0 && itemId < _items.Length) _items[itemId] = Math.Clamp(count, 0, 99); }
 
     /// <summary>The value of one of the campaign's values.</summary>

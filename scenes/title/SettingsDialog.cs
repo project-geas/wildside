@@ -70,33 +70,8 @@ public sealed partial class SettingsDialog : AcceptDialog
         audioScroll.AddChild(audioBox);
 
         audioBox.AddChild(new Label { Text = "Audio Mixer (SPU-ADPCM BGM & Sound Effects)" });
-        var bgmRow = new HBoxContainer();
-        bgmRow.AddChild(new Label { Text = "BGM Volume:", CustomMinimumSize = new Vector2(180, 0) });
-        _bgmSlider = new HSlider { MinValue = -30, MaxValue = 0, Step = 1, SizeFlagsHorizontal = Control.SizeFlags.ExpandFill };
-        _bgmValueLabel = new Label { CustomMinimumSize = new Vector2(72, 0), HorizontalAlignment = HorizontalAlignment.Right };
-        _bgmSlider.ValueChanged += value =>
-        {
-            if (_content is not null) _content.BgmVolumeDb = (float)value;
-            if (_bgmValueLabel is not null) _bgmValueLabel.Text = $"{value:0} dB";
-            if (GetParent() is TitleSequence ts) ts.SyncAudioVolumes();
-        };
-        bgmRow.AddChild(_bgmSlider);
-        bgmRow.AddChild(_bgmValueLabel);
-        audioBox.AddChild(bgmRow);
-
-        var sfxRow = new HBoxContainer();
-        sfxRow.AddChild(new Label { Text = "SFX Volume:", CustomMinimumSize = new Vector2(180, 0) });
-        _sfxSlider = new HSlider { MinValue = -30, MaxValue = 0, Step = 1, SizeFlagsHorizontal = Control.SizeFlags.ExpandFill };
-        _sfxValueLabel = new Label { CustomMinimumSize = new Vector2(72, 0), HorizontalAlignment = HorizontalAlignment.Right };
-        _sfxSlider.ValueChanged += value =>
-        {
-            if (_content is not null) _content.SfxVolumeDb = (float)value;
-            if (_sfxValueLabel is not null) _sfxValueLabel.Text = $"{value:0} dB";
-            if (GetParent() is TitleSequence ts) ts.SyncAudioVolumes();
-        };
-        sfxRow.AddChild(_sfxSlider);
-        sfxRow.AddChild(_sfxValueLabel);
-        audioBox.AddChild(sfxRow);
+        (_bgmSlider, _bgmValueLabel) = AddVolumeRow(audioBox, "BGM Volume:", v => { if (_content is not null) _content.BgmVolumeDb = v; });
+        (_sfxSlider, _sfxValueLabel) = AddVolumeRow(audioBox, "SFX Volume:", v => { if (_content is not null) _content.SfxVolumeDb = v; });
 
         _muteToggle = new CheckButton { Text = "Mute All Audio (BGM & SFX)" };
         _muteToggle.Toggled += pressed =>
@@ -178,6 +153,24 @@ public sealed partial class SettingsDialog : AcceptDialog
     }
 
     /// <summary>Opens the window with the current values, the fullscreen choice focused.</summary>
+    private (HSlider Slider, Label ValueLabel) AddVolumeRow(VBoxContainer parent, string labelText, Action<float> onChanged)
+    {
+        var row = new HBoxContainer();
+        row.AddChild(new Label { Text = labelText, CustomMinimumSize = new Vector2(180, 0) });
+        var slider = new HSlider { MinValue = -30, MaxValue = 0, Step = 1, SizeFlagsHorizontal = Control.SizeFlags.ExpandFill };
+        var valueLabel = new Label { CustomMinimumSize = new Vector2(72, 0), HorizontalAlignment = HorizontalAlignment.Right };
+        slider.ValueChanged += value =>
+        {
+            onChanged((float)value);
+            valueLabel.Text = $"{value:0} dB";
+            if (GetParent() is TitleSequence ts) ts.SyncAudioVolumes();
+        };
+        row.AddChild(slider);
+        row.AddChild(valueLabel);
+        parent.AddChild(row);
+        return (slider, valueLabel);
+    }
+
     public void Open()
     {
         _graphics.Refresh();

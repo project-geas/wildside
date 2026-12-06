@@ -117,25 +117,28 @@ public sealed class Wild3MonsterArchive
             _sectors[i] = BinaryPrimitives.ReadUInt32LittleEndian(executable.AsSpan(tableOff + i * 4, 4));
     }
 
-    /// <summary>Reads and decodes the 8-bit indexed texture + 256-colour palette for <paramref name="monsterId"/>.</summary>
-    public Wild3MonsterTexture? DecodeTexture(Stream btlMonStream, int monsterId)
+    private byte[]? ReadEntrySlice(Stream btlMonStream, int monsterId, int minBytes, out int read)
     {
+        read = 0;
         if (monsterId < 0 || monsterId >= EntryCount) return null;
         uint s0 = _sectors[monsterId];
         uint s1 = monsterId + 1 < EntryCount ? _sectors[monsterId + 1] : _totalSectors;
         if (s1 <= s0) return null;
-
-        int byteLen = (int)((s1 - s0) * SectorBytes);
-        byte[] data = new byte[byteLen];
+        byte[] data = new byte[(int)((s1 - s0) * SectorBytes)];
         btlMonStream.Seek((long)s0 * SectorBytes, SeekOrigin.Begin);
-        int read = 0;
         while (read < data.Length)
         {
             int n = btlMonStream.Read(data, read, data.Length - read);
             if (n <= 0) break;
             read += n;
         }
-        if (read < 64) return null;
+        return read >= minBytes ? data : null;
+    }
+
+    /// <summary>Reads and decodes the 8-bit indexed texture + 256-colour palette for <paramref name="monsterId"/>.</summary>
+    public Wild3MonsterTexture? DecodeTexture(Stream btlMonStream, int monsterId)
+    {
+        if (ReadEntrySlice(btlMonStream, monsterId, 64, out int read) is not { } data) return null;
 
         int p5 = (int)(BinaryPrimitives.ReadUInt32LittleEndian(data.AsSpan(5 * 4, 4)) - ArchiveBase);
         int p6 = (int)(BinaryPrimitives.ReadUInt32LittleEndian(data.AsSpan(6 * 4, 4)) - ArchiveBase);
@@ -166,22 +169,7 @@ public sealed class Wild3MonsterArchive
     /// <summary>Reads and decodes retail monster stats from sub-block 7 of <paramref name="monsterId"/>.</summary>
     public Wild3MonsterStats? DecodeStats(Stream btlMonStream, int monsterId)
     {
-        if (monsterId < 0 || monsterId >= EntryCount) return null;
-        uint s0 = _sectors[monsterId];
-        uint s1 = monsterId + 1 < EntryCount ? _sectors[monsterId + 1] : _totalSectors;
-        if (s1 <= s0) return null;
-
-        int byteLen = (int)((s1 - s0) * SectorBytes);
-        byte[] data = new byte[byteLen];
-        btlMonStream.Seek((long)s0 * SectorBytes, SeekOrigin.Begin);
-        int read = 0;
-        while (read < data.Length)
-        {
-            int n = btlMonStream.Read(data, read, data.Length - read);
-            if (n <= 0) break;
-            read += n;
-        }
-        if (read < 64) return null;
+        if (ReadEntrySlice(btlMonStream, monsterId, 64, out int read) is not { } data) return null;
 
         int p7 = (int)(BinaryPrimitives.ReadUInt32LittleEndian(data.AsSpan(7 * 4, 4)) - ArchiveBase);
         if (p7 < 0 || p7 + 0x58 > read) return null;
@@ -234,21 +222,7 @@ public sealed class Wild3MonsterArchive
     /// <summary>Reads the PS2 <c>SShd</c> sound bank sizes (HD/BD bytes) from sub-block 1 of <paramref name="monsterId"/>.</summary>
     public Wild3MonsterSfxInfo? DecodeSfxInfo(Stream btlMonStream, int monsterId)
     {
-        if (monsterId < 0 || monsterId >= EntryCount) return null;
-        uint s0 = _sectors[monsterId];
-        uint s1 = monsterId + 1 < EntryCount ? _sectors[monsterId + 1] : _totalSectors;
-        if (s1 <= s0) return null;
-        int byteLen = (int)((s1 - s0) * SectorBytes);
-        byte[] data = new byte[byteLen];
-        btlMonStream.Seek((long)s0 * SectorBytes, SeekOrigin.Begin);
-        int read = 0;
-        while (read < data.Length)
-        {
-            int n = btlMonStream.Read(data, read, data.Length - read);
-            if (n <= 0) break;
-            read += n;
-        }
-        if (read < 64) return null;
+        if (ReadEntrySlice(btlMonStream, monsterId, 64, out int read) is not { } data) return null;
         int p1 = (int)(BinaryPrimitives.ReadUInt32LittleEndian(data.AsSpan(4, 4)) - ArchiveBase);
         if (p1 < 0 || p1 + 16 > read) return null;
         if (data[p1 + 12] != 'S' || data[p1 + 13] != 'S' || data[p1 + 14] != 'h' || data[p1 + 15] != 'd') return null;
@@ -257,25 +231,10 @@ public sealed class Wild3MonsterArchive
         return new Wild3MonsterSfxInfo(monsterId, hdBytes, bdBytes);
     }
 
-    /// <summary>Counts how many of the 440 <c>BTL/BTLMON.BIN</c> entries decode valid retail combat stats.</summary>
     /// <summary>Decodes sub-block 13 (skeleton), LZSS-expands sub-block 14 (3D mesh), and counts <c>213</c> animation clips.</summary>
     public Wild3MonsterModelInfo? DecodeModelInfo(Stream btlMonStream, int monsterId)
     {
-        if (monsterId < 0 || monsterId >= EntryCount) return null;
-        uint s0 = _sectors[monsterId];
-        uint s1 = monsterId + 1 < EntryCount ? _sectors[monsterId + 1] : _totalSectors;
-        if (s1 <= s0) return null;
-        int byteLen = (int)((s1 - s0) * SectorBytes);
-        byte[] data = new byte[byteLen];
-        btlMonStream.Seek((long)s0 * SectorBytes, SeekOrigin.Begin);
-        int read = 0;
-        while (read < data.Length)
-        {
-            int n = btlMonStream.Read(data, read, data.Length - read);
-            if (n <= 0) break;
-            read += n;
-        }
-        if (read < 128) return null;
+        if (ReadEntrySlice(btlMonStream, monsterId, 128, out int read) is not { } data) return null;
         int p13 = (int)(BinaryPrimitives.ReadUInt32LittleEndian(data.AsSpan(13 * 4, 4)) - ArchiveBase);
         int p14 = (int)(BinaryPrimitives.ReadUInt32LittleEndian(data.AsSpan(14 * 4, 4)) - ArchiveBase);
         int p15 = (int)(BinaryPrimitives.ReadUInt32LittleEndian(data.AsSpan(15 * 4, 4)) - ArchiveBase);
@@ -303,21 +262,7 @@ public sealed class Wild3MonsterArchive
     /// </summary>
     public Wild3MonsterMesh? DecodeMesh(Stream btlMonStream, int monsterId)
     {
-        if (monsterId < 0 || monsterId >= EntryCount) return null;
-        uint s0 = _sectors[monsterId];
-        uint s1 = monsterId + 1 < EntryCount ? _sectors[monsterId + 1] : _totalSectors;
-        if (s1 <= s0) return null;
-        int byteLen = (int)((s1 - s0) * SectorBytes);
-        byte[] data = new byte[byteLen];
-        btlMonStream.Seek((long)s0 * SectorBytes, SeekOrigin.Begin);
-        int read = 0;
-        while (read < data.Length)
-        {
-            int n = btlMonStream.Read(data, read, data.Length - read);
-            if (n <= 0) break;
-            read += n;
-        }
-        if (read < 128) return null;
+        if (ReadEntrySlice(btlMonStream, monsterId, 128, out int read) is not { } data) return null;
         int p14 = (int)(BinaryPrimitives.ReadUInt32LittleEndian(data.AsSpan(14 * 4, 4)) - ArchiveBase);
         int p15 = (int)(BinaryPrimitives.ReadUInt32LittleEndian(data.AsSpan(15 * 4, 4)) - ArchiveBase);
         if (p14 < 0 || p15 <= p14 || p15 > read) return null;

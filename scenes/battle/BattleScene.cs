@@ -175,28 +175,13 @@ public partial class BattleScene : Control
             });
         }
         var orbRoot = new Node3D { Name = "ArenaCelestialOrb", Position = new Vector3(52f, 18f, -130f) };
-        _arenaOrbMat = new StandardMaterial3D
-        {
-            AlbedoColor = new Color(1.0f, 0.92f, 0.56f),
-            EmissionEnabled = true,
-            Emission = new Color(1.0f, 0.86f, 0.44f),
-            EmissionEnergyMultiplier = 1.6f,
-            ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded,
-        };
+        _arenaOrbMat = CreateEmissiveMaterial(new Color(1.0f, 0.92f, 0.56f), new Color(1.0f, 0.86f, 0.44f), 1.6f);
         orbRoot.AddChild(new MeshInstance3D
         {
             Mesh = new SphereMesh { Radius = 11f },
             MaterialOverride = _arenaOrbMat,
         });
-        _arenaOrbHaloMat = new StandardMaterial3D
-        {
-            AlbedoColor = new Color(1.0f, 0.84f, 0.42f, 0.45f),
-            EmissionEnabled = true,
-            Emission = new Color(1.0f, 0.78f, 0.34f),
-            EmissionEnergyMultiplier = 1.4f,
-            ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded,
-            Transparency = BaseMaterial3D.TransparencyEnum.Alpha,
-        };
+        _arenaOrbHaloMat = CreateEmissiveMaterial(new Color(1.0f, 0.84f, 0.42f, 0.45f), new Color(1.0f, 0.78f, 0.34f), 1.4f, alpha: true);
         orbRoot.AddChild(new MeshInstance3D
         {
             Mesh = new TorusMesh { InnerRadius = 12.2f, OuterRadius = 14.5f },
@@ -265,13 +250,7 @@ public partial class BattleScene : Control
         _targetReticle3D = new MeshInstance3D
         {
             Mesh = new CylinderMesh { TopRadius = 1.6f, BottomRadius = 0.05f, Height = 2.8f },
-            MaterialOverride = new StandardMaterial3D
-            {
-                AlbedoColor = new Color(1.0f, 0.86f, 0.22f),
-                EmissionEnabled = true,
-                Emission = new Color(1.0f, 0.78f, 0.15f),
-                EmissionEnergyMultiplier = 1.4f,
-            },
+            MaterialOverride = CreateEmissiveMaterial(new Color(1.0f, 0.86f, 0.22f), new Color(1.0f, 0.78f, 0.15f), 1.4f, unshaded: false),
             Visible = false,
         };
         _arenaSubViewport.AddChild(_targetReticle3D);
@@ -281,14 +260,7 @@ public partial class BattleScene : Control
             Mesh = new TorusMesh { InnerRadius = 3.2f, OuterRadius = 3.9f },
             Position = new Vector3(0f, 0.22f, -10f),
             Visible = false,
-            MaterialOverride = new StandardMaterial3D
-            {
-                AlbedoColor = new Color(1.0f, 0.44f, 0.18f),
-                EmissionEnabled = true,
-                Emission = new Color(1.0f, 0.36f, 0.12f),
-                EmissionEnergyMultiplier = 1.8f,
-                ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded,
-            },
+            MaterialOverride = CreateEmissiveMaterial(new Color(1.0f, 0.44f, 0.18f), new Color(1.0f, 0.36f, 0.12f), 1.8f),
         };
         _arenaSubViewport.AddChild(_enemyTargetRing3D);
         _activeDrifterRing3D = new MeshInstance3D
@@ -297,14 +269,7 @@ public partial class BattleScene : Control
             Mesh = new TorusMesh { InnerRadius = 2.1f, OuterRadius = 2.8f },
             Position = new Vector3(-12f, 0.22f, 13f),
             Visible = false,
-            MaterialOverride = new StandardMaterial3D
-            {
-                AlbedoColor = new Color(1.0f, 0.88f, 0.26f),
-                EmissionEnabled = true,
-                Emission = new Color(1.0f, 0.82f, 0.18f),
-                EmissionEnergyMultiplier = 1.9f,
-                ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded,
-            },
+            MaterialOverride = CreateEmissiveMaterial(new Color(1.0f, 0.88f, 0.26f), new Color(1.0f, 0.82f, 0.18f), 1.9f),
         };
         _arenaSubViewport.AddChild(_activeDrifterRing3D);
         _activeDrifterChevron3D = new MeshInstance3D
@@ -314,55 +279,25 @@ public partial class BattleScene : Control
             Position = new Vector3(-12f, 9.2f, 13f),
             RotationDegrees = new Vector3(180f, 0f, 0f),
             Visible = false,
-            MaterialOverride = new StandardMaterial3D
-            {
-                AlbedoColor = new Color(0.32f, 0.92f, 1.0f),
-                EmissionEnabled = true,
-                Emission = new Color(0.24f, 0.85f, 1.0f),
-                EmissionEnergyMultiplier = 1.9f,
-                ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded,
-            },
+            MaterialOverride = CreateEmissiveMaterial(new Color(0.32f, 0.92f, 1.0f), new Color(0.24f, 0.85f, 1.0f), 1.9f),
         };
         _arenaSubViewport.AddChild(_activeDrifterChevron3D);
         _activePartyRing3D = new MeshInstance3D
         {
             Mesh = new TorusMesh { InnerRadius = 1.9f, OuterRadius = 2.4f },
-            MaterialOverride = new StandardMaterial3D
-            {
-                AlbedoColor = new Color(0.32f, 0.88f, 1.0f),
-                EmissionEnabled = true,
-                Emission = new Color(0.24f, 0.78f, 1.0f),
-                EmissionEnergyMultiplier = 1.3f,
-            },
+            MaterialOverride = CreateEmissiveMaterial(new Color(0.32f, 0.88f, 1.0f), new Color(0.24f, 0.78f, 1.0f), 1.3f, unshaded: false),
             Visible = false,
         };
         _arenaSubViewport.AddChild(_activePartyRing3D);
         _impactBurst3D = new MeshInstance3D
         {
             Mesh = new SphereMesh { Radius = 3.2f },
-            MaterialOverride = new StandardMaterial3D
-            {
-                AlbedoColor = new Color(1.0f, 0.86f, 0.32f, 0.85f),
-                Transparency = BaseMaterial3D.TransparencyEnum.Alpha,
-                EmissionEnabled = true,
-                Emission = new Color(1.0f, 0.72f, 0.22f),
-                EmissionEnergyMultiplier = 2.2f,
-                ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded,
-            },
+            MaterialOverride = CreateEmissiveMaterial(new Color(1.0f, 0.86f, 0.32f, 0.85f), new Color(1.0f, 0.72f, 0.22f), 2.2f, alpha: true),
             Visible = false,
         };
         _arenaSubViewport.AddChild(_impactBurst3D);
         _summonPillar3D = new Node3D { Name = "GuardianSummonPillar", Visible = false, Position = new Vector3(0f, 0f, -10f) };
-        var beamMat = new StandardMaterial3D
-        {
-            AlbedoColor = new Color(0.35f, 0.85f, 1.0f, 0.72f),
-            EmissionEnabled = true,
-            Emission = new Color(0.35f, 0.85f, 1.0f),
-            EmissionEnergyMultiplier = 2.2f,
-            Transparency = BaseMaterial3D.TransparencyEnum.Alpha,
-            ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded,
-            CullMode = BaseMaterial3D.CullModeEnum.Disabled,
-        };
+        var beamMat = CreateEmissiveMaterial(new Color(0.35f, 0.85f, 1.0f, 0.72f), new Color(0.35f, 0.85f, 1.0f), 2.2f, alpha: true, doubleSided: true);
         _summonPillar3D.AddChild(new MeshInstance3D
         {
             Name = "Beam",
@@ -375,15 +310,7 @@ public partial class BattleScene : Control
             Name = "CoreBeam",
             Mesh = new CylinderMesh { TopRadius = 1.8f, BottomRadius = 2.6f, Height = 30f },
             Position = new Vector3(0f, 15f, 0f),
-            MaterialOverride = new StandardMaterial3D
-            {
-                AlbedoColor = new Color(1.0f, 0.98f, 0.92f, 0.88f),
-                EmissionEnabled = true,
-                Emission = new Color(1.0f, 0.98f, 0.92f),
-                EmissionEnergyMultiplier = 3.0f,
-                Transparency = BaseMaterial3D.TransparencyEnum.Alpha,
-                ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded,
-            },
+            MaterialOverride = CreateEmissiveMaterial(new Color(1.0f, 0.98f, 0.92f, 0.88f), new Color(1.0f, 0.98f, 0.92f), 3.0f, alpha: true),
         });
         _summonPillar3D.AddChild(new MeshInstance3D
         {
@@ -414,15 +341,7 @@ public partial class BattleScene : Control
             Name = "ArmMuzzleFlash3D",
             Visible = false,
             Mesh = new SphereMesh { Radius = 1.6f, Height = 3.2f },
-            MaterialOverride = new StandardMaterial3D
-            {
-                AlbedoColor = new Color(1.0f, 0.94f, 0.45f, 0.92f),
-                EmissionEnabled = true,
-                Emission = new Color(1.0f, 0.85f, 0.25f),
-                EmissionEnergyMultiplier = 3.0f,
-                Transparency = BaseMaterial3D.TransparencyEnum.Alpha,
-                ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded,
-            },
+            MaterialOverride = CreateEmissiveMaterial(new Color(1.0f, 0.94f, 0.45f, 0.92f), new Color(1.0f, 0.85f, 0.25f), 3.0f, alpha: true),
         };
         _arenaSubViewport.AddChild(_muzzleFlash3D);
         _partySpellAura3D = new MeshInstance3D
@@ -431,16 +350,7 @@ public partial class BattleScene : Control
             Visible = false,
             Mesh = new CylinderMesh { TopRadius = 15.5f, BottomRadius = 16.5f, Height = 8.5f, RadialSegments = 24 },
             Position = new Vector3(0f, 4.2f, 12.5f),
-            MaterialOverride = new StandardMaterial3D
-            {
-                AlbedoColor = new Color(0.32f, 0.95f, 0.55f, 0.32f),
-                EmissionEnabled = true,
-                Emission = new Color(0.28f, 0.90f, 0.52f),
-                EmissionEnergyMultiplier = 1.6f,
-                Transparency = BaseMaterial3D.TransparencyEnum.Alpha,
-                CullMode = BaseMaterial3D.CullModeEnum.Disabled,
-                ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded,
-            },
+            MaterialOverride = CreateEmissiveMaterial(new Color(0.32f, 0.95f, 0.55f, 0.32f), new Color(0.28f, 0.90f, 0.52f), 1.6f, alpha: true, doubleSided: true),
         };
         _arenaSubViewport.AddChild(_partySpellAura3D);
 
@@ -920,14 +830,7 @@ public partial class BattleScene : Control
                 Mesh = new TorusMesh { InnerRadius = 1.35f, OuterRadius = 1.68f },
                 Position = new Vector3(0f, headY + 1.85f, 0f),
                 Visible = false,
-                MaterialOverride = new StandardMaterial3D
-                {
-                    AlbedoColor = new Color(0.62f, 0.96f, 0.24f),
-                    EmissionEnabled = true,
-                    Emission = new Color(0.55f, 0.92f, 0.20f),
-                    EmissionEnergyMultiplier = 1.8f,
-                    ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded,
-                },
+                MaterialOverride = CreateEmissiveMaterial(new Color(0.62f, 0.96f, 0.24f), new Color(0.55f, 0.92f, 0.20f), 1.8f),
             });
             _partyRoot3D.AddChild(drifter);
             _partyDrifters3D.Add(drifter);
@@ -1009,15 +912,7 @@ public partial class BattleScene : Control
         _enemySprite.Texture = _content.LoadMonsterTexture(monsterIds[0]);
         _enemySprite.Visible = !any3D;
 
-        int battleTrack = Battle.IsBossBattle ? 12 : 10;
-        if (_content.LoadBgmTrack(battleTrack, maxSeconds: 0) is { } bgm)
-        {
-            _bgmPlayer ??= new AudioStreamPlayer { VolumeDb = _content.EffectiveBgmVolumeDb };
-            if (_bgmPlayer.GetParent() is null) AddChild(_bgmPlayer);
-            _bgmPlayer.Stream = bgm;
-            _bgmPlayer.VolumeDb = _content.EffectiveBgmVolumeDb;
-            _bgmPlayer.Play();
-        }
+        PlayBgmTrack(Battle.IsBossBattle ? 12 : 10);
         string initTag = Battle.Initiative switch
         {
             Wild3EncounterInitiative.Preemptive => "PREEMPTIVE STRIKE! ",
@@ -1129,14 +1024,7 @@ public partial class BattleScene : Control
     private string FormatVictoryText(string actionText)
     {
         if (Battle is not { } battle) return actionText;
-        if (_content.LoadBgmTrack(11, maxSeconds: 0) is { } fanfare)
-        {
-            _bgmPlayer ??= new AudioStreamPlayer();
-            if (_bgmPlayer.GetParent() is null) AddChild(_bgmPlayer);
-            _bgmPlayer.VolumeDb = _content.EffectiveBgmVolumeDb;
-            _bgmPlayer.Stream = fanfare;
-            _bgmPlayer.Play();
-        }
+        PlayBgmTrack(11);
         var lines = new List<string>
         {
             $"{actionText} VICTORY! [Grade {battle.BattleGrade}]",
@@ -1768,23 +1656,18 @@ public partial class BattleScene : Control
             _hpBar.Value = active.Hp;
             float hpPct = (float)active.Hp / Math.Max(1, active.MaxHp);
             Color hpCol = hpPct > 0.5f ? new Color(0.24f, 0.82f, 0.36f) : (hpPct > 0.25f ? new Color(0.95f, 0.82f, 0.20f) : new Color(0.92f, 0.24f, 0.22f));
-            _hpBar.AddThemeStyleboxOverride("fill", new StyleBoxFlat { BgColor = hpCol });
+            SetBarFillColor(_hpBar, hpCol);
             _fpBar.Value = active.Fp;
             _fpBarTag.Text = $"FP L{active.Fp / 25}";
             Color fpCol = active.Fp >= 100 ? new Color(1.0f, 0.55f, 0.15f) : (active.Fp >= 25 ? new Color(0.95f, 0.78f, 0.22f) : new Color(0.30f, 0.78f, 0.95f));
-            _fpBar.AddThemeStyleboxOverride("fill", new StyleBoxFlat { BgColor = fpCol });
+            SetBarFillColor(_fpBar, fpCol);
             if (_lastPortraitMember != _activeMember)
             {
                 _lastPortraitMember = _activeMember;
-                Color[] accents = [new(0.95f, 0.42f, 0.52f), new(0.96f, 0.72f, 0.28f), new(0.45f, 0.72f, 0.96f), new(0.38f, 0.88f, 0.62f)];
                 if (_activePortraitFrame.GetThemeStylebox("panel") is StyleBoxFlat psb)
-                    psb.BorderColor = accents[_activeMember % accents.Length];
-                ImageTexture? sheet = _content.LoadSysUiSheet(7, 256, _activeMember % 4) ?? _content.LoadSysUiSheet(2, 512, 0);
-                if (sheet is not null)
-                {
-                    int cell = Math.Min(64, Math.Min(sheet.GetWidth() / 4, sheet.GetHeight() / 4));
-                    _activePortraitRect.Texture = new AtlasTexture { Atlas = sheet, Region = new Rect2((_activeMember % 4) * cell, 0, cell, cell) };
-                }
+                    psb.BorderColor = DrifterAccents[_activeMember % DrifterAccents.Length];
+                if (_content.LoadPortraitTile(_activeMember % 4) is { } portrait)
+                    _activePortraitRect.Texture = portrait;
             }
         }
         if (_selectedEnemy >= 0 && _selectedEnemy < battle.Enemies.Count)
@@ -1796,7 +1679,7 @@ public partial class BattleScene : Control
             Color eCol = battle.IsBossBattle
                 ? new Color(0.86f, 0.22f, 0.58f)
                 : (ePct > 0.5f ? new Color(0.90f, 0.34f, 0.26f) : new Color(0.96f, 0.68f, 0.20f));
-            _enemyHpBar.AddThemeStyleboxOverride("fill", new StyleBoxFlat { BgColor = eCol });
+            SetBarFillColor(_enemyHpBar, eCol);
             _enemyHpBar.Visible = sel.Alive;
         }
         else
@@ -2141,6 +2024,30 @@ public partial class BattleScene : Control
         }
     }
 
+    private static readonly Color[] DrifterAccents =
+    [
+        new(0.95f, 0.42f, 0.52f), new(0.96f, 0.72f, 0.28f),
+        new(0.45f, 0.72f, 0.96f), new(0.38f, 0.88f, 0.62f),
+    ];
+
+    private void PlayBgmTrack(int trackIndex)
+    {
+        if (_content.LoadBgmTrack(trackIndex, maxSeconds: 0) is not { } bgm) return;
+        _bgmPlayer ??= new AudioStreamPlayer();
+        if (_bgmPlayer.GetParent() is null) AddChild(_bgmPlayer);
+        _bgmPlayer.VolumeDb = _content.EffectiveBgmVolumeDb;
+        _bgmPlayer.Stream = bgm;
+        _bgmPlayer.Play();
+    }
+
+    private static void SetBarFillColor(ProgressBar bar, Color color)
+    {
+        if (bar.GetThemeStylebox("fill") is StyleBoxFlat sb)
+            sb.BgColor = color;
+        else
+            bar.AddThemeStyleboxOverride("fill", new StyleBoxFlat { BgColor = color });
+    }
+
     private static PanelContainer CreateAnchoredPanel(float left, float top, float right, float bottom)
     {
         var panel = new PanelContainer
@@ -2318,6 +2225,19 @@ public partial class BattleScene : Control
             }
         }
     }
+
+    private static StandardMaterial3D CreateEmissiveMaterial(
+        Color albedo, Color emission, float energy,
+        bool unshaded = true, bool alpha = false, bool doubleSided = false) => new()
+    {
+        AlbedoColor = albedo,
+        EmissionEnabled = true,
+        Emission = emission,
+        EmissionEnergyMultiplier = energy,
+        ShadingMode = unshaded ? BaseMaterial3D.ShadingModeEnum.Unshaded : BaseMaterial3D.ShadingModeEnum.PerPixel,
+        Transparency = alpha ? BaseMaterial3D.TransparencyEnum.Alpha : BaseMaterial3D.TransparencyEnum.Disabled,
+        CullMode = doubleSided ? BaseMaterial3D.CullModeEnum.Disabled : BaseMaterial3D.CullModeEnum.Back,
+    };
 
     private static StandardMaterial3D CreateCelMaterial(Color albedo, float outlineThickness = 0.16f)
     {

@@ -19,7 +19,6 @@ concurrency:
 
 permissions:
   contents: write
-  pull-requests: write
 
 env:
   GODOT_VERSION: "4.7.2"
@@ -183,29 +182,13 @@ jobs:
           codesign --force --deep --sign - addons/wol_engine/editor/Godot.app
           mkdir -p dist/macos-universal release-assets
           "$GODOT_BIN" --headless --editor --import --path . --quit || true
-          "$GODOT_BIN" --headless --path . --export-release "macOS" "$PWD/release-assets/wildside-macos-universal.zip" 2>&1 | tee /tmp/export.log; test ${PIPESTATUS[0]} -eq 0
+          "$GODOT_BIN" --headless --path . --export-release "macOS" "$PWD/release-assets/wildside-macos-universal.zip"
           (cd release-assets && shasum -a 256 wildside-macos-universal.zip > wildside-macos-universal.zip.sha256)
 
       - uses: actions/upload-artifact@v4
         with:
           name: wildside-macos-universal
           path: release-assets/*
-      - name: Report export failure tail on PR
-        if: failure() && github.event_name == 'pull_request'
-        uses: actions/github-script@v7
-        with:
-          script: |
-            const fs = require('fs');
-            const log = fs.existsSync('/tmp/export.log')
-              ? fs.readFileSync('/tmp/export.log', 'utf8').split('\n').slice(-50).join('\n')
-              : 'No /tmp/export.log produced (failed before export step)';
-            await github.rest.issues.createComment({
-              owner: context.repo.owner,
-              repo: context.repo.repo,
-              issue_number: context.issue.number,
-              body: `### Failed job: ${context.job}\n\`\`\`\n${log}\n\`\`\``
-            });
-
 
   build-android:
     name: Build Android (arm64-v8a APK)
@@ -247,29 +230,13 @@ jobs:
           python3 -c "import os; open(os.path.expanduser('~/.config/godot/editor_settings-4.7.tres'), 'w').write(f'[gd_resource type=\"EditorSettings\" format=3]\n\n[resource]\nexport/android/android_sdk_path = \"{os.environ[\"ANDROID_HOME\"]}\"\nexport/android/java_sdk_path = \"{os.environ[\"JAVA_HOME\"]}\"\nexport/android/debug_keystore = \"{os.path.expanduser(\"~/.android/debug.keystore\")}\"\nexport/android/debug_keystore_user = \"androiddebugkey\"\nexport/android/debug_keystore_pass = \"android\"\n')"
           "$GODOT_BIN" --headless --editor --import --path . --quit || true
           mkdir -p android/build && unzip -qo "$HOME/.local/share/godot/export_templates/${GODOT_TEMPLATE_DIR}/android_source.zip" -d android/build && echo "${GODOT_TEMPLATE_DIR}" > android/.build_version
-          "$GODOT_BIN" --headless --path . --export-debug "Android" "$PWD/release-assets/wildside-android-arm64.apk" 2>&1 | tee /tmp/export.log; test ${PIPESTATUS[0]} -eq 0
+          "$GODOT_BIN" --headless --path . --export-debug "Android" "$PWD/release-assets/wildside-android-arm64.apk"
           (cd release-assets && sha256sum wildside-android-arm64.apk > wildside-android-arm64.apk.sha256)
 
       - uses: actions/upload-artifact@v4
         with:
           name: wildside-android-arm64
           path: release-assets/*
-      - name: Report export failure tail on PR
-        if: failure() && github.event_name == 'pull_request'
-        uses: actions/github-script@v7
-        with:
-          script: |
-            const fs = require('fs');
-            const log = fs.existsSync('/tmp/export.log')
-              ? fs.readFileSync('/tmp/export.log', 'utf8').split('\n').slice(-50).join('\n')
-              : 'No /tmp/export.log produced (failed before export step)';
-            await github.rest.issues.createComment({
-              owner: context.repo.owner,
-              repo: context.repo.repo,
-              issue_number: context.issue.number,
-              body: `### Failed job: ${context.job}\n\`\`\`\n${log}\n\`\`\``
-            });
-
 
   build-ios:
     name: Build iOS (arm64)
@@ -301,7 +268,7 @@ jobs:
           codesign --force --deep --sign - addons/wol_engine/editor/Godot.app
           mkdir -p dist/ios-arm64 release-assets
           "$GODOT_BIN" --headless --editor --import --path . --quit || true
-          "$GODOT_BIN" --headless --path . --export-debug "iOS" "$PWD/dist/ios-arm64/Wildside.xcodeproj" 2>&1 | tee /tmp/export.log; test ${PIPESTATUS[0]} -eq 0
+          "$GODOT_BIN" --headless --path . --export-debug "iOS" "$PWD/dist/ios-arm64/Wildside.xcodeproj"
           (cd dist/ios-arm64 && zip -rq ../../release-assets/wildside-ios-xcode.zip .)
           xcodebuild -project dist/ios-arm64/Wildside.xcodeproj -scheme Wildside -configuration Release -sdk iphoneos CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CONFIGURATION_BUILD_DIR="$PWD/dist/ios-build" build || true
           if [ -d dist/ios-build/Wildside.app ]; then
@@ -316,22 +283,6 @@ jobs:
         with:
           name: wildside-ios-arm64
           path: release-assets/*
-      - name: Report export failure tail on PR
-        if: failure() && github.event_name == 'pull_request'
-        uses: actions/github-script@v7
-        with:
-          script: |
-            const fs = require('fs');
-            const log = fs.existsSync('/tmp/export.log')
-              ? fs.readFileSync('/tmp/export.log', 'utf8').split('\n').slice(-50).join('\n')
-              : 'No /tmp/export.log produced (failed before export step)';
-            await github.rest.issues.createComment({
-              owner: context.repo.owner,
-              repo: context.repo.repo,
-              issue_number: context.issue.number,
-              body: `### Failed job: ${context.job}\n\`\`\`\n${log}\n\`\`\``
-            });
-
 
   release:
     name: Publish 5-OS GitHub Release

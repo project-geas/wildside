@@ -119,7 +119,6 @@ public partial class TitleSequence : Control
         return SelectedSaveSlot;
     }
 
-    /// <summary>Opens the Memory Card Save Data Management overlay showing all 3 save slots.</summary>
     /// <summary>Opens the retail 4-Drifter Prologue Selection screen after the New Game opening movie.</summary>
     public void OpenPrologueSelect()
     {
@@ -181,8 +180,6 @@ public partial class TitleSequence : Control
     {
         if (_savePanelLabel is null) return;
         if (_prologueStrip is not null) _prologueStrip.Visible = true;
-        Color[] accents = [new(0.95f, 0.42f, 0.52f), new(0.96f, 0.72f, 0.28f), new(0.45f, 0.72f, 0.96f), new(0.38f, 0.88f, 0.62f)];
-        string[] shortNames = ["Virginia", "Jet", "Clive", "Gallows"];
         for (int i = 0; i < 4; i++)
         {
             if (_prologueCards[i] is null) continue;
@@ -190,22 +187,15 @@ public partial class TitleSequence : Control
             bool cleared = (_content.World.CompletedPrologues & (1 << i)) != 0;
             if (_prologueCards[i].GetThemeStylebox("panel") is StyleBoxFlat csb)
             {
-                csb.BorderColor = selCard ? new Color(1.0f, 0.88f, 0.30f) : accents[i];
+                csb.BorderColor = selCard ? new Color(1.0f, 0.88f, 0.30f) : DrifterAccents[i];
                 csb.BgColor = selCard ? new Color(0.12f, 0.16f, 0.34f, 0.96f) : new Color(0.05f, 0.08f, 0.20f, 0.90f);
             }
-            if (_prologuePortraits[i].Texture is null)
-            {
-                ImageTexture? sheet = _content.LoadSysUiSheet(7, 256, i % 4) ?? _content.LoadSysUiSheet(2, 512, 0);
-                if (sheet is not null)
-                {
-                    int cell = Math.Min(64, Math.Min(sheet.GetWidth() / 4, sheet.GetHeight() / 4));
-                    _prologuePortraits[i].Texture = new AtlasTexture { Atlas = sheet, Region = new Rect2((i % 4) * cell, 0, cell, cell) };
-                }
-            }
-            _prologueCardLabels[i].Text = $"{(SelectedPrologue == i ? ">" : "")}{shortNames[i]}{(cleared ? "*" : "")}";
+            if (_prologuePortraits[i].Texture is null && _content.LoadPortraitTile(i % 4) is { } portrait)
+                _prologuePortraits[i].Texture = portrait;
+            _prologueCardLabels[i].Text = $"{(SelectedPrologue == i ? ">" : "")}{DrifterShortNames[i]}{(cleared ? "*" : "")}";
             _prologueCardLabels[i].Modulate = selCard ? new Color(1.0f, 0.92f, 0.45f) : Colors.White;
         }
-        var lines = new System.Collections.Generic.List<string>
+        var lines = new List<string>
         {
             $"=== SELECT DRIFTER PROLOGUE (NEW GAME) [{_content.World.CompletedPrologueCount}/4] ===",
             "Choose whose story begins first on Filgaia:",
@@ -300,7 +290,7 @@ public partial class TitleSequence : Control
         _ => $"BGM Archive Track #{track:D3}",
     };
 
-    private static string DescribeTheaterMovie(string file) => System.IO.Path.GetFileName(file).ToUpperInvariant() switch
+    private static string DescribeTheaterMovie(string file) => Path.GetFileName(file).ToUpperInvariant() switch
     {
         "OPEN01.PSS" => "Opening Anime - Prologue (Ch.1)",
         "OPEN02.PSS" => "Opening Anime - Chapter 2",
@@ -311,7 +301,7 @@ public partial class TitleSequence : Control
         "STOP03.PSS" => "Intermission III - Clive",
         "STOP04.PSS" => "Intermission IV - Gallows",
         "END001.PSS" => "True Ending - Filgaia Reborn",
-        _ => $"Opening Variant ({System.IO.Path.GetFileNameWithoutExtension(file).ToUpperInvariant()})",
+        _ => $"Opening Variant ({Path.GetFileNameWithoutExtension(file).ToUpperInvariant()})",
     };
 
     /// <summary>Spends 1 EX File Key from the EX File overlay to unlock the next locked extra.</summary>
@@ -347,7 +337,7 @@ public partial class TitleSequence : Control
         for (int i = start; i < end; i++)
         {
             string cur = i == _theaterCursor ? ">>" : "  ";
-            lines.Add($"{cur} {i + 1,2}. {System.IO.Path.GetFileName(TheaterMovies[i]),-11} {DescribeTheaterMovie(TheaterMovies[i])}");
+            lines.Add($"{cur} {i + 1,2}. {Path.GetFileName(TheaterMovies[i]),-11} {DescribeTheaterMovie(TheaterMovies[i])}");
         }
         if (_exFileStatus.Length > 0) lines.Add(_exFileStatus);
         lines.Add("----------------------------------------");
@@ -595,19 +585,10 @@ public partial class TitleSequence : Control
             OffsetBottom = MenuTop + title.Items.Count * MenuStep + 56,
             MouseFilter = MouseFilterEnum.Ignore,
         };
-        menuBack.AddThemeStyleboxOverride("panel", new StyleBoxFlat
-        {
-            BgColor = new Color(0.05f, 0.08f, 0.18f, 0.78f),
-            BorderColor = new Color(0.90f, 0.76f, 0.38f, 0.90f),
-            BorderWidthLeft = 2,
-            BorderWidthTop = 2,
-            BorderWidthRight = 2,
-            BorderWidthBottom = 2,
-            CornerRadiusTopLeft = 4,
-            CornerRadiusTopRight = 4,
-            CornerRadiusBottomLeft = 4,
-            CornerRadiusBottomRight = 4,
-        });
+        menuBack.AddThemeStyleboxOverride("panel", CreateFrameStyle(
+            new Color(0.05f, 0.08f, 0.18f, 0.78f),
+            new Color(0.90f, 0.76f, 0.38f, 0.90f),
+            cornerRadius: 4));
         picture.AddChild(menuBack);
         _menu = new Control { AnchorRight = 1, AnchorBottom = 1 };
         picture.AddChild(_menu);
@@ -698,23 +679,10 @@ public partial class TitleSequence : Control
             OffsetRight = 604,
             OffsetBottom = 418,
         };
-        _savePanel.AddThemeStyleboxOverride("panel", new StyleBoxFlat
-        {
-            BgColor = new Color(0.05f, 0.08f, 0.20f, 0.92f),
-            BorderColor = new Color(0.92f, 0.78f, 0.40f, 0.96f),
-            BorderWidthLeft = 2,
-            BorderWidthTop = 2,
-            BorderWidthRight = 2,
-            BorderWidthBottom = 2,
-            CornerRadiusTopLeft = 6,
-            CornerRadiusTopRight = 6,
-            CornerRadiusBottomLeft = 6,
-            CornerRadiusBottomRight = 6,
-            ContentMarginLeft = 14,
-            ContentMarginRight = 14,
-            ContentMarginTop = 10,
-            ContentMarginBottom = 10,
-        });
+        _savePanel.AddThemeStyleboxOverride("panel", CreateFrameStyle(
+            new Color(0.05f, 0.08f, 0.20f, 0.92f),
+            new Color(0.92f, 0.78f, 0.40f, 0.96f),
+            cornerRadius: 6, marginH: 14, marginV: 10));
         var saveVBox = new VBoxContainer { SizeFlagsVertical = Control.SizeFlags.ExpandFill, SizeFlagsHorizontal = Control.SizeFlags.ExpandFill };
         saveVBox.AddThemeConstantOverride("separation", 6);
         _prologueStrip = new HBoxContainer { Visible = false, SizeFlagsHorizontal = Control.SizeFlags.ExpandFill, CustomMinimumSize = new Vector2(0, 64) };
@@ -722,13 +690,10 @@ public partial class TitleSequence : Control
         for (int i = 0; i < 4; i++)
         {
             var card = new PanelContainer { SizeFlagsHorizontal = Control.SizeFlags.ExpandFill };
-            card.AddThemeStyleboxOverride("panel", new StyleBoxFlat
-            {
-                BgColor = new Color(0.05f, 0.08f, 0.20f, 0.90f),
-                BorderColor = new Color(0.92f, 0.78f, 0.40f, 0.96f),
-                BorderWidthLeft = 2, BorderWidthRight = 2, BorderWidthTop = 2, BorderWidthBottom = 2,
-                ContentMarginLeft = 4, ContentMarginRight = 4, ContentMarginTop = 4, ContentMarginBottom = 4,
-            });
+            card.AddThemeStyleboxOverride("panel", CreateFrameStyle(
+                new Color(0.05f, 0.08f, 0.20f, 0.90f),
+                new Color(0.92f, 0.78f, 0.40f, 0.96f),
+                marginH: 4, marginV: 4));
             var row = new HBoxContainer();
             row.AddThemeConstantOverride("separation", 5);
             var tex = new TextureRect
@@ -852,12 +817,6 @@ public partial class TitleSequence : Control
     private static Color BackgroundColour(TitleColour colour) =>
         new(colour.R / 255f, colour.G / 255f, colour.B / 255f);
 
-    /// <summary>The menu's own light colours: the disc's brightest light for the selection.</summary>
-    private static Color SelectedColour(BootLogo logo) => LightColour(logo.LightColours[0]);
-
-    /// <summary>The menu's resting colour: the disc's ambient light.</summary>
-    private static Color RestingColour(BootLogo logo) => LightColour(logo.Ambient);
-
     /// <summary>Paints the selection.</summary>
     private void Highlight()
     {
@@ -932,13 +891,7 @@ public partial class TitleSequence : Control
             {
                 _idleSeconds = 0f;
                 if (File.Exists(_content.OpeningMovie))
-                {
-                    _bgmPlayer?.Stop();
-                    var player = new MoviePlayer { Name = "Opening Movie" };
-                    AddChild(player);
-                    player.Start(PS2Movie.Open(_content.ResolveOpeningMovie(_content.World.CurrentChapter)));
-                    Movie = player;
-                }
+                    StartOpeningMovie();
             }
             return;
         }
@@ -963,11 +916,7 @@ public partial class TitleSequence : Control
             _content.World.StageModule = -1;
             _content.World.MapSlice = -1;
             // A new game opens on the disc's own opening movie; the game proper waits behind it.
-            var player = new MoviePlayer { Name = "Opening Movie" };
-            AddChild(player);
-            player.Start(PS2Movie.Open(_content.ResolveOpeningMovie(_content.World.CurrentChapter)));
-            _bgmPlayer?.Stop();
-            Movie = player;
+            StartOpeningMovie();
             _newGame = true;
             return;
         }
@@ -980,11 +929,7 @@ public partial class TitleSequence : Control
                 return;
             }
             // The console's own movie, opened here and played by the engine's own player.
-            var player = new MoviePlayer { Name = "Opening Movie" };
-            AddChild(player);
-            player.Start(PS2Movie.Open(_content.ResolveOpeningMovie(_content.World.CurrentChapter)));
-            _bgmPlayer?.Stop();
-            Movie = player;
+            StartOpeningMovie();
             return;
         }
         if (item.Id == Wild3Title.Item.SaveData)
@@ -1075,6 +1020,41 @@ public partial class TitleSequence : Control
         else if (input.IsActionPressed("ps_start") || input.IsActionPressed("ps_circle")) _confirm = true;
         else return;
         GetViewport().SetInputAsHandled();
+    }
+
+    private static readonly Color[] DrifterAccents =
+    [
+        new(0.95f, 0.42f, 0.52f), new(0.96f, 0.72f, 0.28f),
+        new(0.45f, 0.72f, 0.96f), new(0.38f, 0.88f, 0.62f),
+    ];
+    private static readonly string[] DrifterShortNames = ["Virginia", "Jet", "Clive", "Gallows"];
+
+    private static StyleBoxFlat CreateFrameStyle(
+        Color bg, Color border, int cornerRadius = 0, int marginH = 0, int marginV = 0) => new()
+    {
+        BgColor = bg,
+        BorderColor = border,
+        BorderWidthLeft = 2,
+        BorderWidthTop = 2,
+        BorderWidthRight = 2,
+        BorderWidthBottom = 2,
+        CornerRadiusTopLeft = cornerRadius,
+        CornerRadiusTopRight = cornerRadius,
+        CornerRadiusBottomLeft = cornerRadius,
+        CornerRadiusBottomRight = cornerRadius,
+        ContentMarginLeft = marginH,
+        ContentMarginRight = marginH,
+        ContentMarginTop = marginV,
+        ContentMarginBottom = marginV,
+    };
+
+    private void StartOpeningMovie()
+    {
+        var player = new MoviePlayer { Name = "Opening Movie" };
+        AddChild(player);
+        player.Start(PS2Movie.Open(_content.ResolveOpeningMovie(_content.World.CurrentChapter)));
+        _bgmPlayer?.Stop();
+        Movie = player;
     }
 
     private void PlaySfx(int clipIndex)

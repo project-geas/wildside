@@ -213,7 +213,6 @@ public sealed class Wild3EventVm
         _accumulator = 0;
     }
 
-    /// <summary>Scans every reachable event instruction across all images in <paramref name="eventData"/>.</summary>
     /// <summary>Collects all distinct <c>0x0E</c> stage-module hook IDs referenced across every reachable entry in <paramref name="eventData"/>.</summary>
     public IReadOnlyList<ushort> CollectStageHooks(Wild3EventData eventData)
     {
