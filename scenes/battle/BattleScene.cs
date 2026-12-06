@@ -44,6 +44,11 @@ public partial class BattleScene : Control
     private readonly List<MeshInstance3D> _enemyMeshes3D = [];
     private readonly List<Label3D> _enemyLabels3D = [];
     private readonly List<Node3D> _partyDrifters3D = [];
+    private Node3D? _transportMount3D;
+    private float _idleAnimCycleSeconds = 2.0f;
+
+    /// <summary>Name of the active 3D transport platform mounted in the battle arena (<c>None</c>, <c>BattleHorse3D</c>, <c>BattleSandcraft3D</c>, or <c>BattleLombardia3D</c>).</summary>
+    public string ActiveBattleMountName { get; private set; } = "None";
     private MeshInstance3D _activePartyRing3D = null!;
     private MeshInstance3D _targetReticle3D = null!;
     private MeshInstance3D _enemyTargetRing3D = null!;
@@ -916,7 +921,9 @@ public partial class BattleScene : Control
         if (_partySpellAura3D is not null) _partySpellAura3D.Visible = false;
         if (_muzzleFlash3D is not null) _muzzleFlash3D.Visible = false;
         if (_impactBurst3D is not null) _impactBurst3D.Visible = false;
-        SyncHorsebackBattleMounts(Battle.IsHorsebackBattle);
+        if (_content.LoadStageAnimationTrack(0) is { FrameCount: > 0 } anmTrack)
+            _idleAnimCycleSeconds = Math.Clamp(anmTrack.FrameCount / 30f, 0.6f, 4.0f);
+        SyncTransportBattleMounts(Battle.World.ActiveTransport);
 
         // Clear previous 3D enemy meshes and mount every enemy in this formation side-by-side!
         foreach (MeshInstance3D old in _enemyMeshes3D) old.QueueFree();
@@ -2114,8 +2121,13 @@ public partial class BattleScene : Control
         HighlightCommands();
     }
 
-    private void SyncHorsebackBattleMounts(bool horseback)
+    private void SyncTransportBattleMounts(Wild3Transport transport)
     {
+        if (_transportMount3D is not null && GodotObject.IsInstanceValid(_transportMount3D))
+            _transportMount3D.QueueFree();
+        _transportMount3D = null;
+        ActiveBattleMountName = "None";
+
         // Distinct Filgaia steeds per drifter: Virginia (chestnut), Jet (palomino), Clive (black), Gallows (dappled white).
         Color[] steedCoats = [new(0.60f, 0.34f, 0.18f), new(0.82f, 0.64f, 0.32f), new(0.22f, 0.20f, 0.24f), new(0.84f, 0.84f, 0.86f)];
         Color[] maneCoats = [new(0.22f, 0.12f, 0.08f), new(0.95f, 0.88f, 0.68f), new(0.10f, 0.10f, 0.12f), new(0.58f, 0.58f, 0.62f)];
@@ -2124,7 +2136,7 @@ public partial class BattleScene : Control
         {
             Node3D d = _partyDrifters3D[i];
             if (d.GetNodeOrNull<Node3D>("BattleHorse3D") is { } oldHorse) oldHorse.QueueFree();
-            if (!horseback) continue;
+            if (transport != Wild3Transport.Horse) continue;
             var horse = new Node3D { Name = "BattleHorse3D" };
             var mat = CreateCelMaterial(steedCoats[i % steedCoats.Length], 0.22f);
             var maneMat = CreateCelMaterial(maneCoats[i % maneCoats.Length], 0.18f);
@@ -2137,6 +2149,42 @@ public partial class BattleScene : Control
                 foreach (float lz in new[] { -2.0f, 2.0f })
                     horse.AddChild(new MeshInstance3D { Mesh = new BoxMesh { Size = new Vector3(0.65f, 1.6f, 0.65f) }, Position = new Vector3(lx, 0.8f, lz), MaterialOverride = mat });
             d.AddChild(horse);
+        }
+        if (transport == Wild3Transport.Horse)
+        {
+            ActiveBattleMountName = "BattleHorse3D";
+            return;
+        }
+        if (transport == Wild3Transport.Sandcraft)
+        {
+            var craft = new Node3D { Name = "BattleSandcraft3D", Position = new Vector3(0f, 0f, 12f) };
+            var hullMat = CreateCelMaterial(new Color(0.56f, 0.42f, 0.24f), 0.22f);
+            var brassMat = CreateCelMaterial(new Color(0.78f, 0.64f, 0.28f), 0.25f);
+            var jetMat = CreateEmissiveMaterial(new Color(1.0f, 0.58f, 0.18f), new Color(1.0f, 0.48f, 0.12f), 1.6f);
+            craft.AddChild(new MeshInstance3D { Mesh = new BoxMesh { Size = new Vector3(26f, 2.2f, 11f) }, Position = new Vector3(0f, 1.1f, 0f), MaterialOverride = hullMat });
+            craft.AddChild(new MeshInstance3D { Mesh = new BoxMesh { Size = new Vector3(22f, 0.6f, 9f) }, Position = new Vector3(0f, 2.4f, 0f), MaterialOverride = brassMat });
+            craft.AddChild(new MeshInstance3D { Mesh = new CylinderMesh { TopRadius = 0.7f, BottomRadius = 1.0f, Height = 5.5f }, Position = new Vector3(0f, 3.4f, -5.8f), RotationDegrees = new Vector3(90f, 0f, 0f), MaterialOverride = brassMat });
+            foreach (float tx in new[] { -6f, 6f })
+                craft.AddChild(new MeshInstance3D { Mesh = new CylinderMesh { TopRadius = 1.1f, BottomRadius = 1.5f, Height = 3.0f }, Position = new Vector3(tx, 1.4f, 6.2f), RotationDegrees = new Vector3(90f, 0f, 0f), MaterialOverride = jetMat });
+            _arenaSubViewport.AddChild(craft);
+            _transportMount3D = craft;
+            ActiveBattleMountName = "BattleSandcraft3D";
+        }
+        else if (transport == Wild3Transport.Lombardia)
+        {
+            var dragon = new Node3D { Name = "BattleLombardia3D", Position = new Vector3(0f, -0.6f, 12f) };
+            var armorMat = CreateCelMaterial(new Color(0.76f, 0.16f, 0.22f), 0.24f);
+            var wingMat = CreateCelMaterial(new Color(0.84f, 0.88f, 0.94f), 0.20f);
+            var crestMat = CreateCelMaterial(new Color(0.95f, 0.78f, 0.24f), 0.26f);
+            var jetMat = CreateEmissiveMaterial(new Color(0.28f, 0.82f, 1.0f), new Color(0.22f, 0.76f, 1.0f), 1.8f);
+            dragon.AddChild(new MeshInstance3D { Mesh = new BoxMesh { Size = new Vector3(12f, 2.6f, 16f) }, Position = new Vector3(0f, 1.3f, 0f), MaterialOverride = armorMat });
+            dragon.AddChild(new MeshInstance3D { Mesh = new BoxMesh { Size = new Vector3(38f, 0.5f, 6.5f) }, Position = new Vector3(0f, 1.9f, 1.0f), MaterialOverride = wingMat });
+            dragon.AddChild(new MeshInstance3D { Mesh = new BoxMesh { Size = new Vector3(32f, 0.7f, 1.4f) }, Position = new Vector3(0f, 2.2f, -1.8f), MaterialOverride = crestMat });
+            foreach (float tx in new[] { -4.2f, 4.2f })
+                dragon.AddChild(new MeshInstance3D { Mesh = new CylinderMesh { TopRadius = 0.9f, BottomRadius = 1.4f, Height = 3.2f }, Position = new Vector3(tx, 1.4f, 8.6f), RotationDegrees = new Vector3(90f, 0f, 0f), MaterialOverride = jetMat });
+            _arenaSubViewport.AddChild(dragon);
+            _transportMount3D = dragon;
+            ActiveBattleMountName = "BattleLombardia3D";
         }
     }
 
@@ -2394,6 +2442,13 @@ public partial class BattleScene : Control
 
     public override void _Process(double delta)
     {
+        if (_transportMount3D is not null && GodotObject.IsInstanceValid(_transportMount3D))
+        {
+            float omega = MathF.Tau / MathF.Max(0.4f, _idleAnimCycleSeconds);
+            float baseY = ActiveBattleMountName == "BattleLombardia3D" ? -0.6f : 0f;
+            float amp = ActiveBattleMountName == "BattleLombardia3D" ? 0.35f : 0.10f;
+            _transportMount3D.Position = new Vector3(0f, baseY + MathF.Sin((float)Time.GetTicksMsec() * 0.001f * omega) * amp, 12f);
+        }
         float dt = (float)delta * (_content.World.BattleSpeed switch { 1 => 0.75f, 3 => 1.45f, _ => 1.0f });
         _reticleBobTime += dt;
         if (_targetReticle3D is { Visible: true })
