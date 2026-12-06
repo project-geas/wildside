@@ -113,47 +113,40 @@ jobs:
   build-windows:
     name: Build Windows (x86_64)
     needs: verify
-    runs-on: windows-latest
-    timeout-minutes: 15
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: ${{ env.DOTNET_VERSION }}
 
-      - name: Fetch wol-engine-release SDK (windows-x64) & Godot export templates
-        shell: pwsh
+      - name: Fetch wol-engine-release SDKs (linux-x64 editor + windows-x64 native) & export templates
         run: |
-          New-Item -ItemType Directory -Force -Path "$env:TEMP\wol-sdk", "addons\wol_engine" | Out-Null
-          $zipName = "wol-engine-$($env:WOL_ENGINE_COMMIT)-windows-x64.zip"
-          curl.exe --fail --location --silent --show-error "$($env:WOL_ENGINE_RELEASE_URL)/$zipName" -o "$env:TEMP\wol-sdk\$zipName"
-          curl.exe --fail --location --silent --show-error "$($env:WOL_ENGINE_RELEASE_URL)/$zipName.sha256" -o "$env:TEMP\wol-sdk\$zipName.sha256"
-          $expected = (Get-Content "$env:TEMP\wol-sdk\$zipName.sha256").Split()[0].ToLower()
-          $actual = (Get-FileHash "$env:TEMP\wol-sdk\$zipName" -Algorithm SHA256).Hash.ToLower()
-          if ($actual -ne $expected) { throw "SDK checksum mismatch: $actual != $expected" }
-          tar -xf "$env:TEMP\wol-sdk\$zipName" -C "addons\wol_engine"
-          $runtime = Get-Content "addons\wol_engine\RUNTIME.json" | ConvertFrom-Json
-          $editorRel = ($runtime.editor -replace "/", "\") -replace "\.exe$", "_console.exe"
-          $editorExe = Join-Path (Resolve-Path "addons\wol_engine").Path $editorRel
-          if (-not (Test-Path $editorExe)) { $editorExe = Join-Path (Resolve-Path "addons\wol_engine").Path ($runtime.editor -replace "/", "\") }
-          "GODOT_BIN=$editorExe" | Out-File -FilePath $env:GITHUB_ENV -Append
-          $tplDir = "$env:APPDATA\Godot\export_templates\$env:GODOT_TEMPLATE_DIR"
-          New-Item -ItemType Directory -Force -Path $tplDir | Out-Null
-          curl.exe --fail --location --silent --show-error "https://downloads.godotengine.org/?version=$env:GODOT_VERSION&flavor=stable&slug=mono_export_templates.tpz&platform=templates" -o "$env:TEMP\templates.zip"
-          New-Item -ItemType Directory -Force -Path "$env:TEMP\templates_raw" | Out-Null
-          tar -xf "$env:TEMP\templates.zip" -C "$env:TEMP\templates_raw"
-          Move-Item -Path "$env:TEMP\templates_raw\templates\*" -Destination $tplDir -Force
+          mkdir -p /tmp/wol-sdk /tmp/wol-win addons/wol_engine "$HOME/.local/share/godot/export_templates/${GODOT_TEMPLATE_DIR}"
+          curl --fail --location "${WOL_ENGINE_RELEASE_URL}/wol-engine-${WOL_ENGINE_COMMIT}-linux-x64.zip" -o "/tmp/wol-sdk/wol-engine-${WOL_ENGINE_COMMIT}-linux-x64.zip"
+          curl --fail --location "${WOL_ENGINE_RELEASE_URL}/wol-engine-${WOL_ENGINE_COMMIT}-linux-x64.zip.sha256" -o "/tmp/wol-sdk/wol-engine-${WOL_ENGINE_COMMIT}-linux-x64.zip.sha256"
+          (cd /tmp/wol-sdk && sha256sum -c "wol-engine-${WOL_ENGINE_COMMIT}-linux-x64.zip.sha256")
+          unzip -q "/tmp/wol-sdk/wol-engine-${WOL_ENGINE_COMMIT}-linux-x64.zip" -d addons/wol_engine
+          curl --fail --location "${WOL_ENGINE_RELEASE_URL}/wol-engine-${WOL_ENGINE_COMMIT}-windows-x64.zip" -o "/tmp/wol-sdk/wol-engine-${WOL_ENGINE_COMMIT}-windows-x64.zip"
+          curl --fail --location "${WOL_ENGINE_RELEASE_URL}/wol-engine-${WOL_ENGINE_COMMIT}-windows-x64.zip.sha256" -o "/tmp/wol-sdk/wol-engine-${WOL_ENGINE_COMMIT}-windows-x64.zip.sha256"
+          (cd /tmp/wol-sdk && sha256sum -c "wol-engine-${WOL_ENGINE_COMMIT}-windows-x64.zip.sha256")
+          unzip -qo "/tmp/wol-sdk/wol-engine-${WOL_ENGINE_COMMIT}-windows-x64.zip" "native/bin/*" -d addons/wol_engine
+          EDITOR_REL=$(python3 -c "import json; print(json.load(open('addons/wol_engine/RUNTIME.json'))['editor'])")
+          chmod +x "addons/wol_engine/${EDITOR_REL}"
+          echo "GODOT_BIN=${PWD}/addons/wol_engine/${EDITOR_REL}" >> "$GITHUB_ENV"
+          curl --fail --location "https://downloads.godotengine.org/?version=${GODOT_VERSION}&flavor=stable&slug=mono_export_templates.tpz&platform=templates" -o /tmp/templates.tpz
+          unzip -q /tmp/templates.tpz -d /tmp/templates_raw
+          mv /tmp/templates_raw/templates/* "$HOME/.local/share/godot/export_templates/${GODOT_TEMPLATE_DIR}/"
 
       - name: Export Windows x86_64 release
-        shell: pwsh
         run: |
-          New-Item -ItemType Directory -Force -Path dist\windows-x64, release-assets | Out-Null
-          & "$env:GODOT_BIN" --headless --path . --export-release "Windows Desktop" "$PWD\dist\windows-x64\wildside.exe"
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          if (-not (Test-Path "dist\windows-x64\wildside.exe")) { throw "Windows export did not produce dist\windows-x64\wildside.exe" }
-          Compress-Archive -Path dist\windows-x64\* -DestinationPath release-assets\wildside-windows-x64.zip -Force
-          $hash = (Get-FileHash release-assets\wildside-windows-x64.zip -Algorithm SHA256).Hash.ToLower()
-          "$hash  wildside-windows-x64.zip`n" | Out-File -Encoding ascii -NoNewline release-assets\wildside-windows-x64.zip.sha256
+          mkdir -p dist/windows-x64 release-assets
+          "$GODOT_BIN" --headless --editor --import --path . --quit || true
+          "$GODOT_BIN" --headless --path . --export-release "Windows Desktop" "$PWD/dist/windows-x64/wildside.exe"
+          test -f dist/windows-x64/wildside.exe
+          test -f dist/windows-x64/wildside.pck
+          (cd dist/windows-x64 && zip -rq ../../release-assets/wildside-windows-x64.zip .)
+          (cd release-assets && sha256sum wildside-windows-x64.zip > wildside-windows-x64.zip.sha256)
 
       - uses: actions/upload-artifact@v4
         with:
