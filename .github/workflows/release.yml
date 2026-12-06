@@ -182,6 +182,7 @@ jobs:
       - name: Export macOS Universal release
         run: |
           xattr -cr addons/wol_engine/editor/Godot.app || true
+          codesign --force --deep --sign - addons/wol_engine/editor/Godot.app
           mkdir -p dist/macos-universal release-assets
           "$GODOT_BIN" --headless --editor --import --path . --quit || true
           "$GODOT_BIN" --headless --verbose --path . --export-release "macOS" "$PWD/release-assets/wildside-macos-universal.zip"
@@ -219,9 +220,6 @@ jobs:
           curl --fail --location "https://downloads.godotengine.org/?version=${GODOT_VERSION}&flavor=stable&slug=mono_export_templates.tpz&platform=templates" -o /tmp/templates.tpz
           unzip -q /tmp/templates.tpz -d /tmp/templates_raw
           mv /tmp/templates_raw/templates/* "$HOME/.local/share/godot/export_templates/${GODOT_TEMPLATE_DIR}/"
-
-      - name: Install .NET Android workload
-        run: dotnet workload install android
 
       - name: Configure Android debug keystore & export APK
         run: |
@@ -266,12 +264,10 @@ jobs:
           unzip -q /tmp/templates.tpz -d /tmp/templates_raw
           mv /tmp/templates_raw/templates/* "$HOME/Library/Application Support/Godot/export_templates/${GODOT_TEMPLATE_DIR}/"
 
-      - name: Install .NET iOS workload
-        run: dotnet workload install ios
-
       - name: Export iOS Xcode project & build unsigned IPA
         run: |
           xattr -cr addons/wol_engine/editor/Godot.app || true
+          codesign --force --deep --sign - addons/wol_engine/editor/Godot.app
           mkdir -p dist/ios-arm64 release-assets
           "$GODOT_BIN" --headless --editor --import --path . --quit || true
           "$GODOT_BIN" --headless --verbose --path . --export-release "iOS" "$PWD/dist/ios-arm64/Wildside.xcodeproj"
