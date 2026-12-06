@@ -201,8 +201,7 @@ public partial class BattleScene : Control
             MaterialOverride = floorMat,
         };
         _arenaSubViewport.AddChild(floor);
-        var ringMat = _arenaRingMat = new StandardMaterial3D { AlbedoColor = new Color(0.66f, 0.30f, 0.12f), Roughness = 0.95f };
-        _arenaSubViewport.AddChild(new MeshInstance3D { Mesh = new TorusMesh { InnerRadius = 32f, OuterRadius = 35f }, Position = new Vector3(0f, 0.08f, 0f), MaterialOverride = ringMat });
+        _arenaRingMat = new StandardMaterial3D { AlbedoColor = new Color(0.66f, 0.30f, 0.12f), Roughness = 0.95f };
         var mesaMat = _arenaMesaMat = CreateCelMaterial(new Color(0.56f, 0.30f, 0.18f), 0.45f);
         for (int m = 0; m < 6; m++)
         {
@@ -230,42 +229,32 @@ public partial class BattleScene : Control
             MaterialOverride = _arenaOrbHaloMat,
         });
         _arenaSubViewport.AddChild(orbRoot);
-        var rockMat = CreateCelMaterial(new Color(0.76f, 0.54f, 0.36f), 0.25f);
         ArrayMesh? arenaRelic40 = _content.LoadStageObjectMesh(40);
         ArrayMesh? arenaRelic30 = _content.LoadStageObjectMesh(30);
         var arenaRelicMat = new StandardMaterial3D
         {
-            AlbedoTexture = _content.LoadStageObjectTexture(0),
-            AlbedoColor = new Color(0.95f, 0.84f, 0.66f),
+            AlbedoColor = new Color(0.68f, 0.56f, 0.44f),
             VertexColorUseAsAlbedo = true,
             DiffuseMode = BaseMaterial3D.DiffuseModeEnum.Toon,
-            Roughness = 0.80f,
+            Roughness = 0.88f,
             CullMode = BaseMaterial3D.CullModeEnum.Disabled,
         };
-        for (int r = 0; r < 8; r++)
+        for (int r = 0; r < 6; r++)
         {
-            float ang = r * (MathF.PI * 2f / 8f) + 0.35f;
-            float dist = 42f + (r % 2) * 5f;
-            float h = 4.5f + (r % 2) * 3.5f;
-            _arenaSubViewport.AddChild(new MeshInstance3D
-            {
-                Mesh = new BoxMesh { Size = new Vector3(6f + (r % 3) * 2.5f, h, 5.5f) },
-                Position = new Vector3(MathF.Cos(ang) * dist, 2.0f, MathF.Sin(ang) * dist),
-                RotationDegrees = new Vector3(0f, r * 37f, 0f),
-                MaterialOverride = rockMat,
-            });
-            ArrayMesh? relic = (r % 2 == 0) ? (r % 4 == 0 ? arenaRelic40 : arenaRelic30) : null;
+            float ang = r * (MathF.PI * 2f / 6f) + 0.35f;
+            float dist = 48f + (r % 2) * 8f;
+            ArrayMesh? relic = (r % 2 == 0) ? arenaRelic40 : arenaRelic30;
             if (relic is not null)
             {
                 Aabb rb = relic.GetAabb();
                 float maxD = Math.Max(1f, Math.Max(rb.Size.X, Math.Max(rb.Size.Y, rb.Size.Z)));
-                float sc = 5.8f / maxD;
+                float sc = 8.0f / maxD;
                 _arenaSubViewport.AddChild(new MeshInstance3D
                 {
                     Mesh = relic,
                     Scale = new Vector3(sc, sc, sc),
-                    Position = new Vector3(MathF.Cos(ang) * dist, 2.0f + h * 0.5f - rb.Position.Y * sc, MathF.Sin(ang) * dist),
-                    RotationDegrees = new Vector3(0f, r * 45f, 0f),
+                    Position = new Vector3(MathF.Cos(ang) * dist, -rb.Position.Y * sc, MathF.Sin(ang) * dist),
+                    RotationDegrees = new Vector3(0f, r * 55f, 0f),
                     MaterialOverride = arenaRelicMat,
                 });
             }

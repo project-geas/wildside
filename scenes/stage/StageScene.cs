@@ -605,9 +605,15 @@ public partial class StageScene : Node3D
             // The camera looks across the field from where the player stands. The engine takes the azimuth in radians.
             bool isTownStage = StageName.StartsWith("t", StringComparison.OrdinalIgnoreCase);
             if (isTownStage)
-                _field.SetCameraGeometry(165f, 36f, 0.45f, 46f);
+                _field.SetCameraGeometry(155f, 42f, 0.45f, 34f);
             else
-                _field.SetCameraGeometry(310f, 44f, 0f, 45f);
+                _field.SetCameraGeometry(120f, 42f, 0.35f, 34f);
+            Vector3 standPos = _field.Actors["0"].Position;
+            Vector3 initialEye = standPos + _field.CameraOffset;
+            Vector3 initialTarget = standPos + new Vector3(0f, 0.5f, 0f);
+            _field.SetCameraView(initialEye, initialTarget);
+            if (_field.Camera is { } initialCam && initialEye.DistanceSquaredTo(initialTarget) > 0.0001f)
+                initialCam.LookAtFromPosition(initialEye, initialTarget, Vector3.Up);
             _field.FollowCamera("0");
             _field.PrepareDirectionalLight("stage");
             _field.SetDirectionalLight("stage", new Color(1.0f, 0.94f, 0.84f), new Vector3(-0.4f, -1f, -0.6f));
@@ -1506,7 +1512,9 @@ public partial class StageScene : Node3D
         else if (mode == Wild3Transport.Sandcraft)
             _field.SetCameraGeometry(345f, 41f, 0f, 48f);
         else if (!InOverworld && StageName.StartsWith("t", StringComparison.OrdinalIgnoreCase))
-            _field.SetCameraGeometry(165f, 36f, 0.45f, 46f);
+            _field.SetCameraGeometry(155f, 42f, 0.45f, 34f);
+        else if (!InOverworld)
+            _field.SetCameraGeometry(120f, 42f, 0.35f, 34f);
         else
             _field.SetCameraGeometry(310f, 44f, 0f, 45f);
 
@@ -3961,7 +3969,7 @@ public partial class StageScene : Node3D
         {
             Name = "ChestTag",
             Text = "Chest",
-            Visible = !opened,
+            Visible = false,
             Position = new Vector3(0f, 15f, 0f),
             Billboard = BaseMaterial3D.BillboardModeEnum.Enabled,
             NoDepthTest = true,
@@ -4016,6 +4024,7 @@ public partial class StageScene : Node3D
         {
             Name = "SaveGemTag",
             Text = "Save Gem",
+            Visible = false,
             Position = new Vector3(0f, 25f, 0f),
             Billboard = BaseMaterial3D.BillboardModeEnum.Enabled,
             NoDepthTest = true,
