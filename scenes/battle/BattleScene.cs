@@ -111,6 +111,8 @@ public partial class BattleScene : Control
     public bool CrossCommandWheelVisible => _crossWheelPanel?.Visible ?? false;
     private int _selectedCommand;
     private int _selectedArcanaIndex;
+    private int _selectedForceArtIndex;
+    private static readonly string[] ForceArtNames = ["Pierce Shot (15 FP)", "Scatter Shot (20 FP)", "Transfer FP (25 FP)", "Hyper (50 FP)", "Replay (50 FP)", "Valiant (50 FP)", "Double Command (75 FP)"];
     private int _selectedEnemy;
     private int _activeMember;
     private AudioStreamPlayer? _sfxPlayer;
@@ -1469,6 +1471,21 @@ public partial class BattleScene : Control
             ExecuteDraconicGunblaze();
             GetViewport().SetInputAsHandled();
         }
+        else if (@event is InputEventKey { Pressed: true, Keycode: Key.Comma })
+        {
+            CycleForceArt(-1);
+            GetViewport().SetInputAsHandled();
+        }
+        else if (@event is InputEventKey { Pressed: true, Keycode: Key.Period })
+        {
+            CycleForceArt(1);
+            GetViewport().SetInputAsHandled();
+        }
+        else if (@event is InputEventKey { Pressed: true, Keycode: Key.F })
+        {
+            ExecuteSelectedForceArt();
+            GetViewport().SetInputAsHandled();
+        }
         else if (@event is InputEventKey { Pressed: true, Keycode: Key.Tab })
         {
             RoundQueueMode = !RoundQueueMode;
@@ -1532,6 +1549,99 @@ public partial class BattleScene : Control
         _logLabel.Text = $"Cancelled {_content.World.Party[_activeMember].Name}'s queued {last.Kind}.";
         RefreshView();
         return true;
+    }
+
+    /// <summary>Index (0..6) of the currently selected Force Art in the battle Force Arts bar.</summary>
+    public int SelectedForceArtIndex => _selectedForceArtIndex;
+
+    /// <summary>Display label of the currently selected Force Art.</summary>
+    public string SelectedForceArtName => ForceArtNames[_selectedForceArtIndex];
+
+    /// <summary>Cycles the active Force Art (Pierce Shot, Scatter Shot, Transfer FP, Hyper, Replay, Valiant, Double Command).</summary>
+    public string CycleForceArt(int delta = 1)
+    {
+        _selectedForceArtIndex = ((_selectedForceArtIndex + delta) % ForceArtNames.Length + ForceArtNames.Length) % ForceArtNames.Length;
+        string name = ForceArtNames[_selectedForceArtIndex];
+        if (_logLabel is not null)
+            _logLabel.Text = $"Force Art [{_selectedForceArtIndex + 1}/{ForceArtNames.Length}]: {name} ([F] Execute)";
+        RefreshView();
+        return name;
+    }
+
+    /// <summary>Executes the currently selected Force Art for the active Drifter.</summary>
+    public int ExecuteSelectedForceArt()
+    {
+        if (Battle is not { Outcome: Wild3BattleOutcome.Ongoing } battle) return 0;
+        EnsureLivingTarget();
+        Wild3PartyMember actor = _content.World.Party[_activeMember];
+        int magnitude = 0;
+        bool ok = false;
+        string msg = "";
+        Color popCol = new(1f, 0.84f, 0.24f);
+        string popTxt = "";
+        switch (_selectedForceArtIndex)
+        {
+            case 0: // Pierce Shot (15 FP)
+                magnitude = battle.PartyPierceShot(_activeMember, _selectedEnemy, 15);
+                ok = magnitude > 0;
+                msg = ok ? $"{actor.Name} fires Pierce Shot (ignores DFP) for {magnitude}!" : $"{actor.Name} needs 15 FP and bullets for Pierce Shot!";
+                popTxt = $"-{magnitude} PIERCE!";
+                break;
+            case 1: // Scatter Shot (20 FP)
+                magnitude = battle.PartyScatterShot(_activeMember, 20);
+                ok = magnitude > 0;
+                msg = ok ? $"{actor.Name} unleashes Scatter Shot across all foes for {magnitude}!" : $"{actor.Name} needs 20 FP and bullets for Scatter Shot!";
+                popTxt = $"-{magnitude} SCATTER!";
+                break;
+            case 2: // Transfer FP (25 FP)
+            {
+                int ally = -1;
+                for (int i = 1; i < _content.World.Party.Count; i++)
+                {
+                    int cand = (_activeMember + i) % _content.World.Party.Count;
+                    Wild3PartyMember m = _content.World.Party[cand];
+                    if (m.Hp > 0 && m.Fp < 100 && (ally < 0 || m.Fp < _content.World.Party[ally].Fp)) ally = cand;
+                }
+                ok = ally >= 0 && battle.PartyTransferFp(_activeMember, ally, 25);
+                magnitude = ok ? 25 : 0;
+                msg = ok ? $"{actor.Name} transfers 25 FP to {_content.World.Party[ally].Name}!" : $"{actor.Name} needs 25 FP and a living ally for Transfer FP!";
+                popCol = new Color(0.36f, 0.90f, 1f);
+                popTxt = "+25 FP TRANSFER";
+                break;
+            }
+            case 3: // Hyper (50 FP)
+                ok = battle.PartyHyper(_activeMember, 50);
+                magnitude = ok ? 1 : 0;
+                msg = ok ? $"{actor.Name} activates HYPER (2x next ARM attack)!" : $"{actor.Name} needs 50 FP for Hyper (or already active)!";
+                popCol = new Color(1f, 0.45f, 0.18f);
+                popTxt = "HYPER 2x!";
+                break;
+            case 4: // Replay (50 FP)
+                magnitude = battle.PartyReplay(_activeMember, _selectedEnemy, 50);
+                ok = magnitude > 0;
+                msg = ok ? $"{actor.Name} unleashes Replay for {magnitude}!" : $"{actor.Name} needs 50 FP and bullets for Replay!";
+                popTxt = $"-{magnitude} REPLAY!";
+                break;
+            case 5: // Valiant (50 FP)
+                magnitude = battle.PartyValiant(_activeMember, _selectedEnemy, 50);
+                ok = magnitude > 0;
+                msg = ok ? $"{actor.Name} strikes with Valiant for {magnitude}!" : $"{actor.Name} needs 50 FP for Valiant!";
+                popTxt = $"-{magnitude} VALIANT!";
+                break;
+            case 6: // Double Command (75 FP)
+                magnitude = battle.PartyDoubleCommand(_activeMember, _selectedEnemy, 75);
+                ok = magnitude > 0;
+                msg = ok ? $"{actor.Name} executes Double Command for {magnitude}!" : $"{actor.Name} needs 75 FP and bullets for Double Command!";
+                popTxt = $"-{magnitude} DOUBLE CMD!";
+                break;
+        }
+        if (!ok) { _logLabel.Text = msg; return 0; }
+        ShowDamagePopup(popTxt, popCol);
+        PlayBattleSfx(1);
+        if (battle.Outcome == Wild3BattleOutcome.Victory) _logLabel.Text = FormatVictoryText(msg);
+        else { EnsureLivingTarget(); CounterAttack(msg); AdvanceMember(); }
+        RefreshView();
+        return magnitude;
     }
 
     /// <summary>Unleashes Lombardia's <c>Draconic Gunblaze</c> (50 FP) across all foes during an aerial <see cref="Wild3Battle.IsLombardiaBattle"/>.</summary>
@@ -2319,6 +2429,7 @@ public partial class BattleScene : Control
             if (_selectedCommand == 8 && !canEscape) _commandHintLabel.Text = "Escape blocked in Boss Battle!";
             else if (_selectedCommand == 0 && active is { Bullets: 0, Fp: >= 100 }) _commandHintLabel.Text = "0 Bullets + 100 FP - FINEST ARTS (5-Hit Ultimate)!";
             else if (_selectedCommand == 0 && active is { Bullets: 0 } && (_content?.World.AutoReload ?? false)) _commandHintLabel.Text = "0 Bullets - Auto-Reload ARM";
+            else if (_selectedCommand == 1) _commandHintLabel.Text = $"25 FP - Gatling  |  [F] {ForceArtNames[_selectedForceArtIndex]}  [,/.] Switch";
             else if (_selectedCommand == 2)
             {
                 IReadOnlyList<Wild3ArcanaSpell> spells = GetActiveMemberArcana();
