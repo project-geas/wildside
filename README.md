@@ -1,4 +1,4 @@
-# Wild Arms 3
+# Project Wildside
 
 Wild Arms 3 on the shared [wol-engine](../wol-engine). Only players with their own US disc (SCUS-97203) can play:
 the installer copies the disc's files off it, verifies every one of them against the retail digests and keeps them
