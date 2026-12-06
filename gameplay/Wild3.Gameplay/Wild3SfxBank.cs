@@ -109,7 +109,6 @@ public sealed class Wild3SfxBank
         return clips;
     }
 
-    /// <summary>Decodes clip <paramref name="clipIndex"/> into 16-bit signed mono PCM bytes.</summary>
     /// <summary>Returns the exact playback duration in seconds of clip <paramref name="clipIndex"/> (22.05 kHz PS2 ADPCM).</summary>
     public double ClipDurationSeconds(int clipIndex)
     {

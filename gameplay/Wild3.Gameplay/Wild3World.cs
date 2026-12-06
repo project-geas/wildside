@@ -66,7 +66,6 @@ public enum Wild3Transport
     Lombardia = 3,
 }
 
-/// <summary>Equippable Wild Arms 3 Gear modifiers (Defense, Reflex, Status Immunity).</summary>
 /// <summary>Retail EX File extras unlocked by spending EX File Keys.</summary>
 [Flags]
 public enum Wild3ExUnlock
@@ -326,7 +325,6 @@ public sealed class Wild3World(int valueCount)
     /// <summary>The active map slice index (-1 if unset).</summary>
     public int MapSlice { get; set; } = -1;
 
-    /// <summary>Wild Arms 3 Migrant Level used to cancel field encounters via the ECN gauge.</summary>
     /// <summary>Retail Wild Arms 3 maximum Migrant Level (20).</summary>
     public const int MaxMigrantLevel = 20;
 
@@ -388,7 +386,6 @@ public sealed class Wild3World(int valueCount)
         _ => new Wild3Gear(-1, "None", 0, 0, Wild3Status.None),
     };
 
-    /// <summary>Equips Gear <paramref name="gearItemId"/> on <paramref name="memberIndex"/> (or -1 to unequip).</summary>
     /// <summary>Formats a concise ASCII stat, immunity, and party-equipped summary for retail Gear <paramref name="gearItemId"/>, or empty if not Gear.</summary>
     public string FormatGearSummary(int gearItemId)
     {
@@ -482,7 +479,6 @@ public sealed class Wild3World(int valueCount)
         }
     }
 
-    /// <summary>Rests at a Filgaia Inn: spends <paramref name="cost"/> Gella to restore full HP, clear status, reload ARMs, and refill ECN.</summary>
     /// <summary>Retail Wild Arms 3 EX File Keys earned for Sound Test, Art Gallery, and New Game+ extras.</summary>
     public int ExFileKeys { get; private set; }
 
@@ -561,7 +557,6 @@ public sealed class Wild3World(int valueCount)
     /// <summary>64-bit mask of claimed Wanted Monster Guild bounties.</summary>
     public ulong ClaimedBounties { get; private set; }
 
-    /// <summary>Marks character <paramref name="characterIndex"/> (0..3)'s prologue complete; advances to Chapter 1 once all 4 finish.</summary>
     /// <summary>Number of completed character prologues (0..4).</summary>
     public int CompletedPrologueCount => System.Numerics.BitOperations.PopCount((uint)(CompletedPrologues & 0x0F));
 
@@ -735,7 +730,6 @@ public sealed class Wild3World(int valueCount)
         return true;
     }
 
-    /// <summary>Claims a Wanted Monster bounty once <paramref name="monsterId"/> is recorded in the Bestiary, awarding Gella + 1 EX File Key.</summary>
     /// <summary>True when Wanted Monster bounty slot <paramref name="bountyIndex"/> (0..63) has already been claimed.</summary>
     public bool IsBountyClaimed(int bountyIndex) => bountyIndex >= 0 && bountyIndex < 64 && (ClaimedBounties & (1UL << bountyIndex)) != 0;
 

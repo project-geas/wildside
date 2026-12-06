@@ -141,7 +141,6 @@ public sealed class Wild3Font
         return code == 0 ? -1 : SlotOfCode(code);
     }
 
-    /// <summary>Reads the proportional metrics for <paramref name="slot"/> from <c>0x002B3876</c>.</summary>
     /// <summary>Measures the exact proportional pixel width of <paramref name="text"/> using retail kerning metrics.</summary>
     public float MeasureStringWidth(string text, Wild3FontFace face = Wild3FontFace.Main24)
     {

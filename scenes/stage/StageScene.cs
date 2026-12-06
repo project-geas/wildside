@@ -1771,7 +1771,6 @@ public partial class StageScene : Node3D
         return -1;
     }
 
-    /// <summary>Spends 1 PS Point on the active leader to learn <paramref name="skill"/> from the Camp Menu.</summary>
     /// <summary>Spends 1 PS Point on the active drifter to rank up their lowest-ranked Personal Skill across all 13 skills.</summary>
     public Wild3PersonalSkill? LearnNextCampPersonalSkill()
     {
@@ -1837,7 +1836,6 @@ public partial class StageScene : Node3D
         RefreshCampMenu();
     }
 
-    /// <summary>Cycles across unlocked Filgaia transport modes (Foot, Horse, Sandcraft, Lombardia).</summary>
     /// <summary>Switches between the 4 Camp Menu pages (0=Status, 1=ARM &amp; Mediums, 2=Garden &amp; Quests, 3=System &amp; Save).</summary>
     public int CycleCampPage(int delta)
     {
@@ -2186,7 +2184,6 @@ public partial class StageScene : Node3D
         _worldMapLabel.Text = string.Join("\n", lines);
     }
 
-    /// <summary>Executes a Wild Arms 3 Filgaia Search / Radar sonar ping, discovering the next hidden landmark.</summary>
     /// <summary>Loads STG/STGMAP.BIN slice 0 (the 372-cell, 39-mesh 3D Filgaia Overworld) with Radar pop-up landmarks.</summary>
     public void EnterFilgaiaOverworld()
     {
@@ -2451,7 +2448,6 @@ public partial class StageScene : Node3D
         return refund;
     }
 
-    /// <summary>Claims a Wanted Monster bounty (+500 Gella, +1 EX Key) for the currently inspected Bestiary monster.</summary>
     /// <summary>Uses a Migrant Seal from Camp Page 2 to raise the party's Migrant Level.</summary>
     public bool UseCampMigrantSeal()
     {
@@ -2514,7 +2510,6 @@ public partial class StageScene : Node3D
         return true;
     }
 
-    /// <summary>Spends 1 EX File Key from Camp Page 3 to unlock the next locked EX File extra.</summary>
     /// <summary>Resets all Personal Skill ranks on the active drifter, refunding all spent PS Points.</summary>
     public int RespecCampPersonalSkills()
     {
@@ -2576,7 +2571,6 @@ public partial class StageScene : Node3D
             _ = scenes.ChangeScene(Scenes.Startup.Startup.TitleScene);
     }
 
-    /// <summary>Cycles the active lead character's equipped retail Guardian Medium (0..11) from the Camp Menu.</summary>
     /// <summary>Cycles through defeated monsters recorded in the 440-entry retail Bestiary.</summary>
     public int CycleCampBestiary(int delta)
     {
@@ -2653,7 +2647,6 @@ public partial class StageScene : Node3D
         return weapon;
     }
 
-    /// <summary>Upgrades the active Filgaia transport (Horse, Sandcraft, or Lombardia) with Gella from Camp Page 2.</summary>
     /// <summary>Exchanges a held Relic Coin (1,000G) or opens a held Big Grab Bag / Grab Bag from Camp Page 2, returning the item ID or -1.</summary>
     public int UseCampRelicOrGrabBag()
     {
@@ -3365,7 +3358,6 @@ public partial class StageScene : Node3D
         return true;
     }
 
-    /// <summary>Opens the retail <see cref="Scenes.Battle.BattleScene"/> over this stage for <paramref name="monsterId"/>.</summary>
     /// <summary>Returns a retail monster formation ID list appropriate for the current stage.</summary>
     public int[] StageEncounterFormation() => ((Stage?.Index ?? 0) % 3) switch
     {
@@ -3374,7 +3366,6 @@ public partial class StageScene : Node3D
         _ => new[] { 98, 120 },
     };
 
-    /// <summary>Launches the retail boss battle formation for the campaign's current <see cref="Wild3World.StoryBeat"/>.</summary>
     /// <summary>Plays the retail Wild Arms 3 Ending FMV (<c>BGM/END001.PSS</c>) after defeating Final Boss Beatrice.</summary>
     private ColorRect? _movieBackdrop;
     private bool _activeMovieIsEnding;

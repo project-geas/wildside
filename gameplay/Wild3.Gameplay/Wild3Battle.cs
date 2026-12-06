@@ -983,6 +983,15 @@ public sealed class Wild3Battle
     /// Wild Arms 3 Ultimate Force Ability — Finest Arts: requires 100 FP and 0 ARM bullets; spends 100 FP
     /// to unleash a 5-hit armor-piercing barrage against <paramref name="enemyIndex"/>.
     /// </summary>
+    private int ApplyArmDamageModifiers(int memberIndex, Wild3PartyMember actor, int damage, bool isHyper)
+    {
+        if (actor.AttackerRank > 0) damage = damage * (100 + actor.AttackerRank * 10) / 100;
+        if (_inspired.Contains(memberIndex)) damage = damage * 3 / 2;
+        if (isHyper) damage *= 2;
+        if (IsSandcraftBattle) damage = damage * (100 + World.SandcraftCannonLevel * 12) / 100;
+        return damage;
+    }
+
     public int PartyFinestArts(int memberIndex, int enemyIndex)
     {
         if (Outcome != Wild3BattleOutcome.Ongoing) return 0;
@@ -995,10 +1004,7 @@ public sealed class Wild3Battle
         _usedForce = true;
         int effAtk = actor.Attack + Wild3World.TotalMediumBonus(actor).Atp;
         int perHit = Math.Max(1, effAtk * 2);
-        if (actor.AttackerRank > 0) perHit = perHit * (100 + actor.AttackerRank * 10) / 100;
-        if (_inspired.Contains(memberIndex)) perHit = perHit * 3 / 2;
-        if (_hyper.Remove(memberIndex)) perHit *= 2;
-        if (IsSandcraftBattle) perHit = perHit * (100 + World.SandcraftCannonLevel * 12) / 100;
+        perHit = ApplyArmDamageModifiers(memberIndex, actor, perHit, _hyper.Remove(memberIndex));
         int totalDamage = perHit * 5;
         target.Hp = Math.Max(0, target.Hp - totalDamage);
         TotalDamageDealt += totalDamage;
@@ -1452,10 +1458,7 @@ public sealed class Wild3Battle
         int effAtk = a.Attack + Wild3World.TotalMediumBonus(a).Atp;
         int effDef = (t.DefenseHalved ? t.Defense / 2 : t.Defense) / 2;
         int dmg = Math.Max(1, effAtk * 2 * 100 / (100 + Math.Max(0, effDef)));
-        if (a.AttackerRank > 0) dmg = dmg * (100 + a.AttackerRank * 10) / 100;
-        if (_inspired.Contains(memberIndex)) dmg = dmg * 3 / 2;
-        if (_hyper.Remove(memberIndex)) dmg *= 2;
-        if (IsSandcraftBattle) dmg = dmg * (100 + World.SandcraftCannonLevel * 12) / 100;
+        dmg = ApplyArmDamageModifiers(memberIndex, a, dmg, _hyper.Remove(memberIndex));
         t.Hp = Math.Max(0, t.Hp - dmg);
         TotalDamageDealt += dmg; Turn++; EvaluateOutcome(); return dmg;
     }
@@ -1474,10 +1477,7 @@ public sealed class Wild3Battle
             if (!e.Alive) continue;
             int effDef = e.DefenseHalved ? e.Defense / 2 : e.Defense;
             int dmg = Math.Max(1, effAtk * 150 / (100 + Math.Max(0, effDef)));
-            if (a.AttackerRank > 0) dmg = dmg * (100 + a.AttackerRank * 10) / 100;
-            if (_inspired.Contains(memberIndex)) dmg = dmg * 3 / 2;
-            if (isHyper) dmg *= 2;
-            if (IsSandcraftBattle) dmg = dmg * (100 + World.SandcraftCannonLevel * 12) / 100;
+            dmg = ApplyArmDamageModifiers(memberIndex, a, dmg, isHyper);
             e.Hp = Math.Max(0, e.Hp - dmg);
             total += dmg;
         }

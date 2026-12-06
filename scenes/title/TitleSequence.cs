@@ -119,7 +119,6 @@ public partial class TitleSequence : Control
         return SelectedSaveSlot;
     }
 
-    /// <summary>Opens the Memory Card Save Data Management overlay showing all 3 save slots.</summary>
     /// <summary>Opens the retail 4-Drifter Prologue Selection screen after the New Game opening movie.</summary>
     public void OpenPrologueSelect()
     {

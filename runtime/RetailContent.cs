@@ -269,7 +269,6 @@ public partial class RetailContent : Node
         }
     }
 
-    /// <summary>Reads a non-mutating <see cref="Wild3SaveSummary"/> preview from save <paramref name="slot"/> (0..2).</summary>
     /// <summary>Runtime BGM playback volume in decibels.</summary>
     public float BgmVolumeDb { get; set; } = -6f;
 
@@ -527,9 +526,6 @@ public partial class RetailContent : Node
         return arrayMesh;
     }
 
-    /// <summary>Decodes one system sound effect clip from <c>SYS/SYS.BIN</c> block 12 into a mono <see cref="AudioStreamWav"/>.</summary>
-    /// <summary>Loads stage <paramref name="stageIndex"/>'s own sound effect bank from <c>STG/STGSE.BIN</c>.</summary>
-    /// <summary>Loads one of the 205 battle sound effect banks from <c>BTL/BTLSE.BIN</c>.</summary>
     private byte[]? _cachedExeBytes;
 
     private byte[]? LoadExecutableBytes()
