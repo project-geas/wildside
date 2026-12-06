@@ -1366,6 +1366,25 @@ public partial class StageContracts : Node
             if (all12.Count != 12)
                 throw new InvalidOperationException($"Expected 12 distinct retail Drifter field Tools, got {all12.Count}.");
 
+            // Phase 298: SaveVersion 15 persists per-Drifter tool slots & EX File AlternateCostumesActive.
+            var v15World = new Wild3World(256);
+            arcCatalog.EnsureDefaultParty(v15World);
+            v15World.ActiveLeaderIndex = 1;
+            v15World.CycleActiveTool(1); // Jet -> Accelerator (slot 1)
+            v15World.ActiveLeaderIndex = 3;
+            v15World.CycleActiveTool(2); // Gallows -> KramerDolls (slot 2)
+            if (v15World.ToggleAlternateCostumes())
+                throw new InvalidOperationException("ToggleAlternateCostumes must fail before EX File Costumes unlock.");
+            v15World.AwardExFileKey(8);
+            for (int k = 0; k < 8; k++) v15World.UnlockNextExExtra();
+            if (!v15World.ToggleAlternateCostumes() || !v15World.AlternateCostumesActive)
+                throw new InvalidOperationException("ToggleAlternateCostumes failed after unlocking EX File Costumes.");
+            byte[] v15Bytes = v15World.SaveToBytes();
+            var v15Loaded = new Wild3World(256);
+            v15Loaded.LoadFromBytes(v15Bytes);
+            if (v15Loaded.GetActiveToolSlot(1) != 1 || v15Loaded.GetActiveToolSlot(3) != 2 || !v15Loaded.AlternateCostumesActive)
+                throw new InvalidOperationException($"SaveVersion 15 round-trip lost tool slots or EX Costumes: jet={v15Loaded.GetActiveToolSlot(1)}, gal={v15Loaded.GetActiveToolSlot(3)}, alt={v15Loaded.AlternateCostumesActive}.");
+
             GD.Print($"STAGE_CONTRACTS_OK: {stages.Count} stage modules and the event data header read from the installed disc; "
                 + $"{scriptHeaders.Count} script headers and {programGroups.Count} programs; "
                 + $"{eventData.Images.Count} stage images; the first holds {worldScript.Instructions.Count} instructions and {eventImage.Records.Count} records, {withText} of them with the game's own text; "

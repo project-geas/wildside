@@ -1481,12 +1481,17 @@ public partial class StageScene : Node3D
         if (!_field.Actors.TryGetValue("0", out Node3D? playerNode)) return;
         if (playerNode.GetNodeOrNull<Node3D>("DrifterAvatar") is not { } avatar) return;
         int idx = _content.World.ActiveLeaderIndex;
+        bool alt = _content.World.AlternateCostumesActive;
         (Color coatCol, Color scarfCol, Color hairCol) = idx switch
         {
-            1 => (new Color(0.66f, 0.36f, 0.16f), new Color(0.92f, 0.72f, 0.20f), new Color(0.84f, 0.72f, 0.42f)), // Jet
-            2 => (new Color(0.22f, 0.34f, 0.56f), new Color(0.78f, 0.66f, 0.48f), new Color(0.26f, 0.18f, 0.14f)), // Clive
-            3 => (new Color(0.18f, 0.52f, 0.44f), new Color(0.92f, 0.88f, 0.76f), new Color(0.86f, 0.88f, 0.92f)), // Gallows
-            _ => (new Color(0.42f, 0.22f, 0.68f), new Color(0.92f, 0.20f, 0.22f), new Color(0.58f, 0.30f, 0.14f)), // Virginia
+            1 => alt ? (new Color(0.20f, 0.38f, 0.72f), new Color(0.88f, 0.92f, 0.96f), new Color(0.84f, 0.72f, 0.42f))
+                     : (new Color(0.66f, 0.36f, 0.16f), new Color(0.92f, 0.72f, 0.20f), new Color(0.84f, 0.72f, 0.42f)), // Jet
+            2 => alt ? (new Color(0.16f, 0.48f, 0.34f), new Color(0.94f, 0.86f, 0.56f), new Color(0.26f, 0.18f, 0.14f))
+                     : (new Color(0.22f, 0.34f, 0.56f), new Color(0.78f, 0.66f, 0.48f), new Color(0.26f, 0.18f, 0.14f)), // Clive
+            3 => alt ? (new Color(0.24f, 0.20f, 0.58f), new Color(0.96f, 0.80f, 0.26f), new Color(0.86f, 0.88f, 0.92f))
+                     : (new Color(0.18f, 0.52f, 0.44f), new Color(0.92f, 0.88f, 0.76f), new Color(0.86f, 0.88f, 0.92f)), // Gallows
+            _ => alt ? (new Color(0.78f, 0.18f, 0.28f), new Color(0.96f, 0.92f, 0.82f), new Color(0.58f, 0.30f, 0.14f))
+                     : (new Color(0.42f, 0.22f, 0.68f), new Color(0.92f, 0.20f, 0.22f), new Color(0.58f, 0.30f, 0.14f)), // Virginia
         };
         if (avatar.GetNodeOrNull<MeshInstance3D>("Coat")?.MaterialOverride is StandardMaterial3D cm) cm.AlbedoColor = coatCol;
         if (avatar.GetNodeOrNull<MeshInstance3D>("Scarf")?.MaterialOverride is StandardMaterial3D sm) sm.AlbedoColor = scarfCol;
@@ -2448,6 +2453,21 @@ public partial class StageScene : Node3D
         return ok;
     }
 
+    /// <summary>Toggles EX File alternate Drifter costumes from the Camp Menu (requires <see cref="Wild3ExUnlock.Costumes"/>).</summary>
+    public bool ToggleCampCostumes()
+    {
+        if (!_content.World.ToggleAlternateCostumes())
+        {
+            _campStatus = "Unlock Costumes in the EX File (Title Screen) first.";
+            RefreshCampMenu();
+            return false;
+        }
+        SyncFieldAvatarAppearance();
+        _campStatus = _content.World.AlternateCostumesActive ? "EX File Alternate Costumes: ON!" : "EX File Alternate Costumes: OFF.";
+        RefreshCampMenu();
+        return true;
+    }
+
     /// <summary>Starts an EX File New Game+ cycle carrying over Gella, Bestiary, Migrant Lv, and EX Keys.</summary>
     public bool StartCampNewGamePlus()
     {
@@ -3173,6 +3193,12 @@ public partial class StageScene : Node3D
                 {
                     ToggleCampMenu();
                     StartLombardiaSkyBattle();
+                    GetViewport().SetInputAsHandled();
+                    return;
+                }
+                if (questKey.Keycode == Key.C)
+                {
+                    ToggleCampCostumes();
                     GetViewport().SetInputAsHandled();
                     return;
                 }

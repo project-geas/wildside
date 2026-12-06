@@ -313,7 +313,7 @@ public sealed class Wild3PartyMember(string name, int level, int maxHp, int maxM
 public sealed class Wild3World(int valueCount)
 {
     private const uint SaveMagic = 0x33415753; // "SWA3"
-    private const int SaveVersion = 14;
+    private const int SaveVersion = 15;
 
     /// <summary>How many values the campaign state holds.</summary>
     public int ValueCount { get; } = valueCount;
@@ -1372,6 +1372,17 @@ public sealed class Wild3World(int valueCount)
     /// <summary>Returns the currently equipped field Tool for <see cref="ActiveLeaderIndex"/>.</summary>
     public Wild3Tool ActiveTool => ResolveMemberTools(ActiveLeaderIndex)[GetActiveToolSlot(ActiveLeaderIndex)];
 
+    /// <summary>True when EX File alternate Drifter outfits are enabled (requires <see cref="Wild3ExUnlock.Costumes"/>).</summary>
+    public bool AlternateCostumesActive { get; private set; }
+
+    /// <summary>Toggles EX File alternate Drifter outfits; returns false if <see cref="Wild3ExUnlock.Costumes"/> is not unlocked.</summary>
+    public bool ToggleAlternateCostumes()
+    {
+        if (!UnlockedExExtras.HasFlag(Wild3ExUnlock.Costumes)) return false;
+        AlternateCostumesActive = !AlternateCostumesActive;
+        return true;
+    }
+
     /// <summary>Toggles <paramref name="memberIndex"/> between Front Row and Back Row (25% physical damage reduction), returning the new <c>BackRow</c> state.</summary>
     public bool ToggleBackRow(int memberIndex)
     {
@@ -1713,6 +1724,8 @@ public sealed class Wild3World(int valueCount)
         writer.Write(BattleSpeed);
         writer.Write(AutoReload);
         writer.Write((int)StoryBeat);
+        for (int i = 0; i < 4; i++) writer.Write(_activeToolSlots[i]);
+        writer.Write(AlternateCostumesActive);
         writer.Flush();
         byte[] body = stream.ToArray();
         uint checksum = ComputeFnv1a(body);
@@ -1896,6 +1909,11 @@ public sealed class Wild3World(int valueCount)
         if (version >= 14)
         {
             StoryBeat = (Wild3StoryBeat)Math.Clamp(reader.ReadInt32(), 0, (int)Wild3StoryBeat.GameCleared);
+        }
+        if (version >= 15 && stream.Position + 17 <= stream.Length)
+        {
+            for (int i = 0; i < 4; i++) _activeToolSlots[i] = Math.Clamp(reader.ReadInt32(), 0, 2);
+            AlternateCostumesActive = reader.ReadBoolean() && UnlockedExExtras.HasFlag(Wild3ExUnlock.Costumes);
         }
     }
 
