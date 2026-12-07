@@ -348,7 +348,7 @@ public partial class TitleSequence : Control
         }
         if (_exFileStatus.Length > 0) lines.Add(_exFileStatus);
         lines.Add("----------------------------------------");
-        lines.Add("[L/R] BGM  [O] Play  [U/D] FMV  [Sq] Watch  [L1] Unlock  [M] Mute  [X] Back");
+        lines.Add("[L/R] BGM [O] Play [U/D] FMV [Sq] Watch [L1] Unlock [M] Mute [X] Back");
         _savePanelLabel.Text = string.Join("\n", lines);
     }
 
@@ -637,7 +637,7 @@ public partial class TitleSequence : Control
         _menuCursor.AddThemeConstantOverride("shadow_offset_y", 2);
         _menu.AddChild(_menuCursor);
 
-        picture.AddChild(new ColorRect
+        _menu.AddChild(new ColorRect
         {
             Color = new Color(0.90f, 0.76f, 0.38f, 0.65f),
             OffsetLeft = 300,
@@ -660,7 +660,7 @@ public partial class TitleSequence : Control
         FontFile? slotFont = _content.CreateGodotFont(Wild3FontFace.Compact16);
         if (slotFont is not null) _slotLabel.AddThemeFontOverride("font", slotFont);
         _slotLabel.AddThemeFontSizeOverride("font_size", 14);
-        picture.AddChild(_slotLabel);
+        _menu.AddChild(_slotLabel);
 
         var exHint = new Label
         {
@@ -675,7 +675,7 @@ public partial class TitleSequence : Control
         };
         if (slotFont is not null) exHint.AddThemeFontOverride("font", slotFont);
         exHint.AddThemeFontSizeOverride("font_size", 12);
-        picture.AddChild(exHint);
+        _menu.AddChild(exHint);
 
         _savePanel = new PanelContainer
         {
@@ -857,7 +857,7 @@ public partial class TitleSequence : Control
 
     public override void _Process(double delta)
     {
-        if (_menu is not null) _menu.Visible = !_settings.Visible && (_savePanel is null || !_savePanel.Visible);
+        if (_menu is not null) _menu.Visible = !_settings.Visible && !SaveManagerOpen && !SoundTestOpen && !PrologueSelectOpen;
         if (_settings.Visible || SaveManagerOpen || SoundTestOpen || PrologueSelectOpen) return;
         if (Movie is { } movie)
         {
