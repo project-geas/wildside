@@ -214,7 +214,7 @@ public partial class BattleScene : Control
                 MaterialOverride = mesaMat,
             });
         }
-        var orbRoot = new Node3D { Name = "ArenaCelestialOrb", Position = new Vector3(52f, 22f, -145f) };
+        var orbRoot = new Node3D { Name = "ArenaCelestialOrb", Position = new Vector3(68f, 7f, -145f) };
         _arenaOrbMat = CreateEmissiveMaterial(new Color(1.0f, 0.92f, 0.56f), new Color(1.0f, 0.86f, 0.44f), 1.4f);
         orbRoot.AddChild(new MeshInstance3D
         {
