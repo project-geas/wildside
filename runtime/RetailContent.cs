@@ -232,6 +232,12 @@ public partial class RetailContent : Node
             int slot = rf.SlotOf((char)ch);
             if (slot < 0 || slot >= 170) continue;
             Wild3GlyphMetrics m = rf.MetricsOf(slot);
+            if (ch == 0x20)
+            {
+                font.SetGlyphSize(0, sizeKey, ch, Vector2.Zero);
+                font.SetGlyphAdvance(0, size, ch, new Vector2(Math.Max(4f, m.Advance * scale), 0));
+                continue;
+            }
             int gx = (slot % cols) * size;
             int gy = (slot / cols) * size;
             font.SetGlyphTextureIdx(0, sizeKey, ch, 0);
