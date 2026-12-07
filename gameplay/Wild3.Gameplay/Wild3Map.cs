@@ -826,7 +826,7 @@ public sealed class Wild3Map
                 rgba[dst] = r;
                 rgba[dst + 1] = g;
                 rgba[dst + 2] = b;
-                rgba[dst + 3] = 255;
+                rgba[dst + 3] = (byte)Math.Min(255, palAll[pIdx + 3] * 2);
                 int luma = r + g + b;
                 lumaSum += luma;
                 if (i > 0) detailSum += Math.Abs(luma - prevLuma);

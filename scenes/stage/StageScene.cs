@@ -135,6 +135,7 @@ public partial class StageScene : Node3D
     private float _dynamicWalkMinX = -630f, _dynamicWalkMaxX = 630f;
     private bool _hasStaticRoomBounds;
     private float _roomMinX, _roomMaxX, _roomMinZ, _roomMaxZ, _roomMaxY, _roomFloorY, _roomSpawnX, _roomSpawnZ;
+    private readonly List<(Vector3 A, Vector3 B, Vector3 C)> _roomFloorTris = new();
     private bool _suppressEventWarp;
     private bool _openingCutsceneActive;
     private int _openingCutsceneStep;
@@ -544,6 +545,7 @@ public partial class StageScene : Node3D
             _roomMinZ = float.MaxValue; _roomMaxZ = float.MinValue;
             _roomMaxY = 0f;
             _roomFloorY = 0f;
+            _roomFloorTris.Clear();
             int placedDynamicCars = 0;
             bool placedLocomotive = false;
             bool placedTerrain = false;
@@ -616,6 +618,12 @@ public partial class StageScene : Node3D
                                     float flen = fn.Length();
                                     if (flen >= 40f)
                                         blockers.Add((bx0, bx1, by0, by1, bz0, bz1));
+                                    if (isPrimary && flen >= 10f && MathF.Abs(fn.Y) / flen >= 0.55f)
+                                    {
+                                        float fAvgY = (fv0.Y + fv1.Y + fv2.Y) / 3f;
+                                        if (fAvgY <= minY + (maxY - minY) * 0.72f)
+                                            _roomFloorTris.Add((fv0, fv1, fv2));
+                                    }
                                     if (!isPrimary || flen < 120f || MathF.Abs(fn.Y) / flen < 0.85f) continue;
                                     float avgY = (fv0.Y + fv1.Y + fv2.Y) / 3f;
                                     if (avgY > minY + (maxY - minY) * 0.65f) continue; // ignore ceiling triangles
@@ -1109,7 +1117,7 @@ public partial class StageScene : Node3D
         }
         stageSun.Visible = !InOverworld;
         stageSun.LightColor = (isTown || _isDynamicVehicleStage || _hasStaticRoomBounds) ? new Color(1.0f, 0.94f, 0.82f) : new Color(0.86f, 0.86f, 0.98f);
-        stageSun.LightEnergy = (isTown || _isDynamicVehicleStage || _hasStaticRoomBounds) ? 1.75f : 1.05f;
+        stageSun.LightEnergy = (isTown || _isDynamicVehicleStage || _hasStaticRoomBounds) ? 1.15f : 0.95f;
 
         DirectionalLight3D? stageFill = _field.GetNodeOrNull<DirectionalLight3D>("FilgaiaStageFill");
         if (stageFill is null)
@@ -1123,7 +1131,7 @@ public partial class StageScene : Node3D
         }
         stageFill.Visible = !InOverworld;
         stageFill.LightColor = (isTown || _isDynamicVehicleStage || _hasStaticRoomBounds) ? new Color(0.96f, 0.88f, 0.76f) : new Color(0.76f, 0.80f, 0.92f);
-        stageFill.LightEnergy = (_isDynamicVehicleStage || _hasStaticRoomBounds) ? 1.25f : isTown ? 0.75f : 0.55f;
+        stageFill.LightEnergy = (_isDynamicVehicleStage || _hasStaticRoomBounds) ? 0.58f : isTown ? 0.55f : 0.45f;
 
         // 2. Apply clean PS2 vertex-lit cel-shaded material onto 3D stage ground & prop meshes (never paste PlayerDrawing icon onto terrain).
         var stageMat = new StandardMaterial3D
@@ -1182,9 +1190,10 @@ public partial class StageScene : Node3D
                         target.DiffuseMode = BaseMaterial3D.DiffuseModeEnum.Lambert;
                         target.VertexColorUseAsAlbedo = true;
                         target.CullMode = BaseMaterial3D.CullModeEnum.Disabled;
-                        target.Transparency = BaseMaterial3D.TransparencyEnum.Disabled;
+                        target.Transparency = BaseMaterial3D.TransparencyEnum.AlphaScissor;
+                        target.AlphaScissorThreshold = 0.25f;
                         target.TextureRepeat = true;
-                        target.AlbedoColor = new Color(1.65f, 1.65f, 1.65f);
+                        target.AlbedoColor = new Color(1.08f, 1.08f, 1.08f);
                         target.Roughness = 0.85f;
                         target.TextureFilter = BaseMaterial3D.TextureFilterEnum.LinearWithMipmaps;
                     }
@@ -3329,11 +3338,15 @@ public partial class StageScene : Node3D
                     }
                     else if (_hasStaticRoomBounds)
                     {
-                        float padX = Math.Min(16f, (_roomMaxX - _roomMinX) * 0.1f);
-                        float padZ = Math.Min(16f, (_roomMaxZ - _roomMinZ) * 0.1f);
-                        next.X = Math.Clamp(next.X, _roomMinX + padX, _roomMaxX - padX);
-                        next.Z = Math.Clamp(next.Z, _roomMinZ + padZ, _roomMaxZ - padZ);
-                        next.Y = _roomFloorY;
+                        float curY = playerNode.Position.Y;
+                        if (TrySampleRoomFloorY(next.X, next.Z, curY, out float fy))
+                            next.Y = fy;
+                        else if (TrySampleRoomFloorY(next.X, playerNode.Position.Z, curY, out float fxY))
+                            next = new Vector3(next.X, fxY, playerNode.Position.Z);
+                        else if (TrySampleRoomFloorY(playerNode.Position.X, next.Z, curY, out float fzY))
+                            next = new Vector3(playerNode.Position.X, fzY, next.Z);
+                        else
+                            next = playerNode.Position;
                     }
                     else
                     {
@@ -4901,5 +4914,38 @@ public partial class StageScene : Node3D
             }
         }
         return fallbackSlice;
+    }
+
+    private bool TrySampleRoomFloorY(float x, float z, float refY, out float floorY)
+    {
+        floorY = refY;
+        if (_roomFloorTris.Count == 0) return true;
+        float bestDiff = float.MaxValue;
+        bool found = false;
+        for (int i = 0; i < _roomFloorTris.Count; i++)
+        {
+            var (a, b, c) = _roomFloorTris[i];
+            float minX = MathF.Min(a.X, MathF.Min(b.X, c.X)) - 1f;
+            float maxX = MathF.Max(a.X, MathF.Max(b.X, c.X)) + 1f;
+            if (x < minX || x > maxX) continue;
+            float minZ = MathF.Min(a.Z, MathF.Min(b.Z, c.Z)) - 1f;
+            float maxZ = MathF.Max(a.Z, MathF.Max(b.Z, c.Z)) + 1f;
+            if (z < minZ || z > maxZ) continue;
+            float denom = (b.Z - c.Z) * (a.X - c.X) + (c.X - b.X) * (a.Z - c.Z);
+            if (MathF.Abs(denom) < 1e-4f) continue;
+            float w1 = ((b.Z - c.Z) * (x - c.X) + (c.X - b.X) * (z - c.Z)) / denom;
+            float w2 = ((c.Z - a.Z) * (x - c.X) + (a.X - c.X) * (z - c.Z)) / denom;
+            float w3 = 1f - w1 - w2;
+            if (w1 < -0.05f || w2 < -0.05f || w3 < -0.05f) continue;
+            float y = w1 * a.Y + w2 * b.Y + w3 * c.Y;
+            float diff = MathF.Abs(y - refY);
+            if (diff <= 34f && diff < bestDiff)
+            {
+                bestDiff = diff;
+                floorY = y;
+                found = true;
+            }
+        }
+        return found;
     }
 }
