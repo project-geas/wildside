@@ -808,6 +808,7 @@ public sealed class Wild3Map
             int palBase = (k % palCount) * 1024;
             byte[] rgba = new byte[w * h * 4];
             long lumaSum = 0;
+            long satSum = 0;
             int litPixels = 0;
             for (int i = 0; i < w * h; i++)
             {
@@ -826,14 +827,19 @@ public sealed class Wild3Map
                 rgba[dst + 3] = 255;
                 int luma = r + g + b;
                 lumaSum += luma;
+                int cMax = Math.Max(r, Math.Max(g, b));
+                int cMin = Math.Min(r, Math.Min(g, b));
+                satSum += cMax - cMin;
                 if (luma >= 48) litPixels++;
             }
             int avgLuma = (int)(lumaSum / (3L * w * h));
+            int avgSat = (int)(satSum / (w * h));
             int coveragePct = (int)((litPixels * 100L) / (w * h));
             if (avgLuma < 36 || coveragePct < 60) continue;
-            // Prefer dense tiled 128x128 / 256x128 / 256x256 environment surfaces (avoid sparse 512x512 atlases).
+            // Prefer natural tiled 128x128..256x256 stone/wood/sand surfaces; penalize hyper-saturated neon FX/grid sheets.
             int sizeBonus = (w <= 256 && h <= 256 && w >= 128) ? 500 : 100;
-            scored.Add((sizeBonus + coveragePct * 3 + avgLuma, new Wild3StageTexture(k, w, h, rgba)));
+            int satPenalty = avgSat > 95 ? (avgSat - 95) * 6 : 0;
+            scored.Add((sizeBonus + coveragePct * 3 + avgLuma - satPenalty, new Wild3StageTexture(k, w, h, rgba)));
         }
         scored.Sort((a, b) => b.Score.CompareTo(a.Score));
         var result = new List<Wild3StageTexture>(Math.Min(maxTextures, scored.Count));

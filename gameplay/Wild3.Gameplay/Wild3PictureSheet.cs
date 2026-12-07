@@ -101,7 +101,11 @@ public sealed class Wild3PictureSheet
         var pixels = new byte[sheet.Length * 4];
         for (int index = 0; index < sheet.Length; index++)
         {
-            Wild3Colour colour = colours[sheet[index]];
+            int ci = sheet[index];
+            int blk = ci & 0x18;
+            if (blk == 0x08) ci += 8;
+            else if (blk == 0x10) ci -= 8;
+            Wild3Colour colour = colours[ci];
             int at = index * 4;
             pixels[at] = colour.Red;
             pixels[at + 1] = colour.Green;

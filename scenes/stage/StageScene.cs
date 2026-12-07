@@ -3785,10 +3785,18 @@ public partial class StageScene : Node3D
     private void UpdateDialoguePortrait(int portraitId, string speaker)
     {
         if (_portraitFrame is null || _portraitRect is null || _portraitInitial is null) return;
-        bool show = portraitId >= 0 || speaker.Length > 0;
+        int drifterSlot = speaker switch
+        {
+            "Virginia" => 0,
+            "Jet" => 1,
+            "Clive" => 2,
+            "Gallows" => 3,
+            _ => (portraitId is >= 0 and <= 3 ? portraitId : -1),
+        };
+        bool show = drifterSlot >= 0;
         _portraitFrame.Visible = show;
         if (!show) return;
-        int slot = portraitId >= 0 ? portraitId : Math.Abs(speaker.GetHashCode()) % 16;
+        int slot = drifterSlot;
         if (_content.LoadPortraitTile(slot) is { } portrait)
             _portraitRect.Texture = portrait;
         string tag = speaker.Length > 0 ? speaker : $"#{portraitId}";
