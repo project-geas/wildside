@@ -4414,7 +4414,7 @@ public partial class StageScene : Node3D
                     float cx = hc > 0 ? (float)(hx / hc) : bc.X;
                     float cz = hc > 0 ? (float)(hz / hc) : bc.Z;
                     float sScale = 2.0f / MathF.Max(1f, b.Size.Y);
-                    float yawDeg = dIdx == 2 ? -90f : 180f;
+                    const float yawDeg = 180f;
                     var pivot = new Node3D { RotationDegrees = new Vector3(0f, yawDeg, 0f) };
                     pivot.AddChild(new MeshInstance3D { Mesh = dMesh, Scale = new Vector3(sScale, sScale, sScale), Position = new Vector3(-cx * sScale, -b.Position.Y * sScale, -cz * sScale) });
                     _compassPortraitHolder.AddChild(pivot);
@@ -4979,7 +4979,7 @@ public partial class StageScene : Node3D
                     float h = MathF.Max(1f, b.Size.Y);
                     float s = 2.0f / h;
                     // Face-forward yaw so each Drifter looks straight at the portrait camera.
-                    float yawDeg = i switch { 0 => 180f, 1 => 180f, 2 => -90f, _ => 180f };
+                    const float yawDeg = 180f;
                     var pivot = new Node3D { RotationDegrees = new Vector3(0f, yawDeg, 0f) };
                     pivot.AddChild(new MeshInstance3D
                     {

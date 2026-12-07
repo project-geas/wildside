@@ -598,31 +598,29 @@ public partial class RetailContent : Node
     /// (0=Virginia, 1=Jet, 2=Clive, 3=Gallows) from <c>STG/STGMAP.BIN</c> slice 0, textured with their crisp
     /// 256×256 8bpp UV sheet from <c>SYS/SYS.BIN</c> blocks 7–10.
     /// </summary>
-    public ArrayMesh? LoadDrifterMesh(int drifterIndex)
-    {
-        if (drifterIndex < 0 || drifterIndex > 3) return null;
-        if (_drifterMeshes[drifterIndex] is { } cached) return cached;
-        string mapPath = Path.Combine(GlobalRoot, RetailInstallation.DiscFolder, Wild3Map.File);
-        if (!File.Exists(mapPath)) return null;
-        byte[]? standingAnim = null;
-        if (drifterIndex == 0)
-        {
-            string stgAnmPath = Path.Combine(GlobalRoot, RetailInstallation.DiscFolder, Wild3AnimationArchive.StageAnimFile);
-            if (File.Exists(stgAnmPath))
-            {
-                using FileStream af = File.OpenRead(stgAnmPath);
-                if (af.Length >= 0x002710)
-                {
-                    af.Seek(0x000800, SeekOrigin.Begin);
-                    standingAnim = new byte[0x002710 - 0x000800];
-                    af.ReadExactly(standingAnim, 0, standingAnim.Length);
-                }
-            }
-        }
-        using FileStream stream = File.OpenRead(mapPath);
-        if (Wild3MonsterArchive.DecodeDrifterModel(stream, drifterIndex, standingAnim) is not { } m || m.Vertices.Length == 0 || m.Indices.Length == 0)
-            return null;
+    private static readonly (int IdleStart, int IdleEnd, int WalkStart, int WalkEnd)[] DrifterStgAnimRanges =
+    [
+        (0x000800, 0x002710, 0x002710, 0x0052F0), // Virginia (155 bones): 100f idle, 60f walk
+        (0x0772C0, 0x078DE0, 0x078DE0, 0x07B0E0), // Jet      (132 bones): 100f idle, 60f walk
+        (0x0CF120, 0x0D12B0, 0x0D12B0, 0x0D4090), // Clive    (153 bones): 100f idle, 60f walk
+        (0x140F20, 0x143080, 0x143080, 0x146630), // Gallows  (162 bones): 100f idle, 60f walk
+    ];
 
+    private byte[]? ReadStageAnimSlice(int start, int end)
+    {
+        if (end <= start) return null;
+        string stgAnmPath = Path.Combine(GlobalRoot, RetailInstallation.DiscFolder, Wild3AnimationArchive.StageAnimFile);
+        if (!File.Exists(stgAnmPath)) return null;
+        using FileStream af = File.OpenRead(stgAnmPath);
+        if (af.Length < end) return null;
+        af.Seek(start, SeekOrigin.Begin);
+        var buf = new byte[end - start];
+        af.ReadExactly(buf, 0, buf.Length);
+        return buf;
+    }
+
+    private static ArrayMesh BuildDrifterArrayMesh(Wild3MonsterMesh m, Material? mat)
+    {
         var positions = new Vector3[m.Vertices.Length];
         var normals = new Vector3[m.Vertices.Length];
         var uvs = new Vector2[m.Vertices.Length];
@@ -633,16 +631,40 @@ public partial class RetailContent : Node
             normals[i] = new Vector3(v.Nx, v.Ny, v.Nz);
             uvs[i] = new Vector2(v.U, v.V);
         }
-
         var arrays = new Godot.Collections.Array();
         arrays.Resize((int)Mesh.ArrayType.Max);
         arrays[(int)Mesh.ArrayType.Vertex] = positions;
         arrays[(int)Mesh.ArrayType.Normal] = normals;
         arrays[(int)Mesh.ArrayType.TexUV] = uvs;
         arrays[(int)Mesh.ArrayType.Index] = m.Indices;
+        var am = new ArrayMesh();
+        am.AddSurfaceFromArrays(Mesh.PrimitiveType.Triangles, arrays);
+        if (mat is not null) am.SurfaceSetMaterial(0, mat);
+        return am;
+    }
 
-        var arrayMesh = new ArrayMesh();
-        arrayMesh.AddSurfaceFromArrays(Mesh.PrimitiveType.Triangles, arrays);
+    public ArrayMesh? LoadDrifterMesh(int drifterIndex)
+    {
+        if (drifterIndex < 0 || drifterIndex > 3) return null;
+        if (_drifterMeshes[drifterIndex] is { } cached) return cached;
+        var range = DrifterStgAnimRanges[drifterIndex];
+        byte[]? idleAnim = ReadStageAnimSlice(range.IdleStart, range.IdleEnd);
+        string j00Path = Path.Combine(GlobalRoot, RetailInstallation.DiscFolder, "SYS", "J00.BIN");
+        Wild3MonsterMesh? m = null;
+        if (idleAnim is not null && File.Exists(j00Path))
+        {
+            using FileStream jStream = File.OpenRead(j00Path);
+            m = Wild3MonsterArchive.DecodeJ00DrifterModel(jStream, drifterIndex, idleAnim, 0f);
+        }
+        if (m is not { } mesh || mesh.Vertices.Length == 0 || mesh.Indices.Length == 0)
+        {
+            string mapPath = Path.Combine(GlobalRoot, RetailInstallation.DiscFolder, Wild3Map.File);
+            if (!File.Exists(mapPath)) return null;
+            using FileStream stream = File.OpenRead(mapPath);
+            m = Wild3MonsterArchive.DecodeDrifterModel(stream, drifterIndex, drifterIndex == 0 ? idleAnim : null);
+        }
+        if (m is not { } resolved || resolved.Vertices.Length == 0 || resolved.Indices.Length == 0) return null;
+
         var mat = new StandardMaterial3D
         {
             AlbedoTexture = LoadDrifterTexture(drifterIndex),
@@ -652,15 +674,14 @@ public partial class RetailContent : Node
             TextureFilter = BaseMaterial3D.TextureFilterEnum.Linear,
             Roughness = 0.85f,
         };
-        arrayMesh.SurfaceSetMaterial(0, mat);
+        ArrayMesh arrayMesh = BuildDrifterArrayMesh(resolved, mat);
         _drifterMeshes[drifterIndex] = arrayMesh;
         return arrayMesh;
     }
 
     /// <summary>
-    /// Decodes a smooth walking animation frame cycle for Drifter <paramref name="drifterIndex"/> (0..3).
-    /// Virginia uses her retail 60-frame walk cycle from <c>STG/STGANM.BIN</c> (0x002710..0x0052F0);
-    /// Jet, Clive, and Gallows sample their native <c>STG/STGMAP.BIN</c> animations.
+    /// Decodes a smooth 12-frame retail walking cycle for Drifter <paramref name="drifterIndex"/> (0..3)
+    /// from <c>SYS/J00.BIN</c> driven by that Drifter's 60-frame walk track in <c>STG/STGANM.BIN</c>.
     /// </summary>
     public ArrayMesh[] LoadDrifterWalkFrames(int drifterIndex)
     {
@@ -669,60 +690,21 @@ public partial class RetailContent : Node
         ArrayMesh? idleMesh = LoadDrifterMesh(drifterIndex);
         if (idleMesh is null) return [];
         Material? sharedMat = idleMesh.SurfaceGetMaterial(0);
-        string mapPath = Path.Combine(GlobalRoot, RetailInstallation.DiscFolder, Wild3Map.File);
-        if (!File.Exists(mapPath)) return [idleMesh];
+        var range = DrifterStgAnimRanges[drifterIndex];
+        byte[]? walkAnim = ReadStageAnimSlice(range.WalkStart, range.WalkEnd);
+        string j00Path = Path.Combine(GlobalRoot, RetailInstallation.DiscFolder, "SYS", "J00.BIN");
+        if (walkAnim is null || !File.Exists(j00Path)) return [idleMesh];
 
-        byte[]? walkAnim = null;
-        int frameCount = 8;
-        float maxFrame = 60f;
-        if (drifterIndex == 0)
+        const int FrameCount = 12;
+        const float MaxFrame = 60f;
+        var frames = new List<ArrayMesh>(FrameCount);
+        using FileStream jStream = File.OpenRead(j00Path);
+        for (int f = 0; f < FrameCount; f++)
         {
-            frameCount = 12;
-            maxFrame = 60f;
-            string stgAnmPath = Path.Combine(GlobalRoot, RetailInstallation.DiscFolder, Wild3AnimationArchive.StageAnimFile);
-            if (File.Exists(stgAnmPath))
-            {
-                using FileStream af = File.OpenRead(stgAnmPath);
-                if (af.Length >= 0x0052F0)
-                {
-                    af.Seek(0x002710, SeekOrigin.Begin);
-                    walkAnim = new byte[0x0052F0 - 0x002710];
-                    af.ReadExactly(walkAnim, 0, walkAnim.Length);
-                }
-            }
-        }
-        else
-        {
-            maxFrame = drifterIndex == 2 ? 120f : 110f;
-        }
-
-        var frames = new List<ArrayMesh>(frameCount);
-        using FileStream stream = File.OpenRead(mapPath);
-        for (int f = 0; f < frameCount; f++)
-        {
-            float sampleFrame = 1f + (f * (maxFrame - 1f) / frameCount);
-            if (Wild3MonsterArchive.DecodeDrifterModel(stream, drifterIndex, walkAnim, sampleFrame) is not { } m || m.Vertices.Length == 0 || m.Indices.Length == 0)
+            float sampleFrame = 1f + (f * (MaxFrame - 1f) / FrameCount);
+            if (Wild3MonsterArchive.DecodeJ00DrifterModel(jStream, drifterIndex, walkAnim, sampleFrame) is not { } m || m.Vertices.Length == 0 || m.Indices.Length == 0)
                 continue;
-            var positions = new Vector3[m.Vertices.Length];
-            var normals = new Vector3[m.Vertices.Length];
-            var uvs = new Vector2[m.Vertices.Length];
-            for (int i = 0; i < m.Vertices.Length; i++)
-            {
-                Wild3MonsterVertex v = m.Vertices[i];
-                positions[i] = new Vector3(v.X, v.Y, v.Z);
-                normals[i] = new Vector3(v.Nx, v.Ny, v.Nz);
-                uvs[i] = new Vector2(v.U, v.V);
-            }
-            var arrays = new Godot.Collections.Array();
-            arrays.Resize((int)Mesh.ArrayType.Max);
-            arrays[(int)Mesh.ArrayType.Vertex] = positions;
-            arrays[(int)Mesh.ArrayType.Normal] = normals;
-            arrays[(int)Mesh.ArrayType.TexUV] = uvs;
-            arrays[(int)Mesh.ArrayType.Index] = m.Indices;
-            var am = new ArrayMesh();
-            am.AddSurfaceFromArrays(Mesh.PrimitiveType.Triangles, arrays);
-            if (sharedMat is not null) am.SurfaceSetMaterial(0, sharedMat);
-            frames.Add(am);
+            frames.Add(BuildDrifterArrayMesh(m, sharedMat));
         }
         ArrayMesh[] result = frames.Count > 0 ? frames.ToArray() : [idleMesh];
         _drifterWalkFrames[drifterIndex] = result;

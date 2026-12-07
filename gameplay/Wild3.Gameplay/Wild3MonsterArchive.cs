@@ -405,7 +405,8 @@ public sealed class Wild3MonsterArchive
             local[i + 1] = Matrix4x4.CreateScale(sv.X, sv.Y, sv.Z)
                 * Matrix4x4.CreateFromQuaternion(q)
                 * Matrix4x4.CreateTranslation(tv.X, tv.Y, tv.Z);
-            if (invertPelvisFrame && i + 1 == 2)
+            int pelvisBone = boneCount > 7 ? data[p13 + 0x40 + 7 * 4] : 2;
+            if (invertPelvisFrame && i + 1 == pelvisBone)
                 local[i + 1] = Matrix4x4.CreateRotationX(MathF.PI) * local[i + 1];
         }
 
@@ -670,6 +671,62 @@ public sealed class Wild3MonsterArchive
         {
             worldBones = ComputeRestPoseBones(buf, read, p13, p14, p15, p16, sampleFrame: sampleFrame);
         }
+        Dictionary<int, int> drawMap = ParseDrawBoneMap(buf, p12, p13, mesh);
+        return DecodeVifMesh(drifterIndex, mesh, worldBones, drawMap);
+    }
+
+    /// <summary>
+    /// Decodes one of the 4 playable Drifter field rigs (0=Virginia 155b, 1=Jet 132b, 2=Clive 153b, 3=Gallows 162b)
+    /// from <c>SYS/J00.BIN</c> driven by a matching <c>STG/STGANM.BIN</c> packed animation at <paramref name="sampleFrame"/>.
+    /// </summary>
+    public static Wild3MonsterMesh? DecodeJ00DrifterModel(Stream j00Stream, int drifterIndex, byte[] animPacked, float sampleFrame = 0f)
+    {
+        if (drifterIndex < 0 || drifterIndex > 3 || animPacked is not { Length: > 8 }) return null;
+        const uint J00Base = 0x01D00000;
+        var hdr = new byte[12 * 4];
+        j00Stream.Seek(0, SeekOrigin.Begin);
+        int hRead = 0;
+        while (hRead < hdr.Length)
+        {
+            int n = j00Stream.Read(hdr, hRead, hdr.Length - hRead);
+            if (n <= 0) return null;
+            hRead += n;
+        }
+        int drawOff = (int)(BinaryPrimitives.ReadUInt32LittleEndian(hdr.AsSpan((drifterIndex * 3) * 4, 4)) - J00Base);
+        int skelOff = (int)(BinaryPrimitives.ReadUInt32LittleEndian(hdr.AsSpan((drifterIndex * 3 + 1) * 4, 4)) - J00Base);
+        int meshOff = (int)(BinaryPrimitives.ReadUInt32LittleEndian(hdr.AsSpan((drifterIndex * 3 + 2) * 4, 4)) - J00Base);
+        int meshEnd = drifterIndex < 3
+            ? (int)(BinaryPrimitives.ReadUInt32LittleEndian(hdr.AsSpan(((drifterIndex + 1) * 3) * 4, 4)) - J00Base)
+            : (int)j00Stream.Length;
+        if (drawOff <= 0 || skelOff <= drawOff || meshOff <= skelOff || meshEnd <= meshOff) return null;
+
+        int sliceLen = meshEnd - drawOff;
+        if (sliceLen <= 0 || sliceLen > 4 * 1024 * 1024) return null;
+        var buf = new byte[sliceLen];
+        j00Stream.Seek(drawOff, SeekOrigin.Begin);
+        int read = 0;
+        while (read < buf.Length)
+        {
+            int n = j00Stream.Read(buf, read, buf.Length - read);
+            if (n <= 0) break;
+            read += n;
+        }
+        if (read < (meshOff - drawOff) + 16) return null;
+
+        int p12 = 0;
+        int p13 = skelOff - drawOff;
+        int p14 = meshOff - drawOff;
+        int p14End = read;
+
+        byte[] packed = new byte[p14End - p14];
+        Buffer.BlockCopy(buf, p14, packed, 0, packed.Length);
+        byte[] mesh = new Wild3PackedBlock(packed).Expand();
+
+        int skelLen = p14 - p13;
+        var combo = new byte[skelLen + animPacked.Length];
+        Buffer.BlockCopy(buf, p13, combo, 0, skelLen);
+        Buffer.BlockCopy(animPacked, 0, combo, skelLen, animPacked.Length);
+        Matrix4x4[]? worldBones = ComputeRestPoseBones(combo, combo.Length, 0, skelLen, skelLen, combo.Length, invertPelvisFrame: false, sampleFrame: sampleFrame);
         Dictionary<int, int> drawMap = ParseDrawBoneMap(buf, p12, p13, mesh);
         return DecodeVifMesh(drifterIndex, mesh, worldBones, drawMap);
     }

@@ -1965,7 +1965,7 @@ public partial class BattleScene : Control
                         float cx = hc > 0 ? (float)(hx / hc) : bc.X;
                         float cz = hc > 0 ? (float)(hz / hc) : bc.Z;
                         float sScale = 2.0f / MathF.Max(1f, b.Size.Y);
-                        float yawDeg = activeDrifterIdx == 2 ? -90f : 180f;
+                        const float yawDeg = 180f;
                         var pivot = new Node3D { RotationDegrees = new Vector3(0f, yawDeg, 0f) };
                         pivot.AddChild(new MeshInstance3D { Mesh = dMesh, Scale = new Vector3(sScale, sScale, sScale), Position = new Vector3(-cx * sScale, -b.Position.Y * sScale, -cz * sScale) });
                         _activePortraitHolder.AddChild(pivot);
