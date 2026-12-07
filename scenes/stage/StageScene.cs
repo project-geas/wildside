@@ -589,8 +589,8 @@ public partial class StageScene : Node3D
                         _roomMaxY = maxY;
                         float cx = (minX + maxX) * 0.5f;
                         float cz = (minZ + maxZ) * 0.45f;
-                        float bestDistSq = float.MaxValue;
-                        float bestFloorX = cx, bestFloorY = 0f, bestFloorZ = cz;
+                        var candidates = new List<(float X, float Y, float Z, float Score)>();
+                        var blockers = new List<(float X0, float X1, float Y0, float Y1, float Z0, float Z1)>();
                         foreach (Wild3StageModelPart fp in sm.Parts)
                         {
                             if (fp.IsAdditive) continue;
@@ -603,26 +603,53 @@ public partial class StageScene : Node3D
                                 Vector3 fv0 = new(fc0.Place.X, -fc0.Place.Y, fc0.Place.Z);
                                 Vector3 fv1 = new(fc1.Place.X, -fc1.Place.Y, fc1.Place.Z);
                                 Vector3 fv2 = new(fc2.Place.X, -fc2.Place.Y, fc2.Place.Z);
+                                float bx0 = MathF.Min(fv0.X, MathF.Min(fv1.X, fv2.X)), bx1 = MathF.Max(fv0.X, MathF.Max(fv1.X, fv2.X));
+                                float by0 = MathF.Min(fv0.Y, MathF.Min(fv1.Y, fv2.Y)), by1 = MathF.Max(fv0.Y, MathF.Max(fv1.Y, fv2.Y));
+                                float bz0 = MathF.Min(fv0.Z, MathF.Min(fv1.Z, fv2.Z)), bz1 = MathF.Max(fv0.Z, MathF.Max(fv1.Z, fv2.Z));
                                 Vector3 fn = (fv1 - fv0).Cross(fv2 - fv0);
                                 float flen = fn.Length();
+                                if (flen >= 40f && MathF.Abs(fn.Y) / flen < 0.7f)
+                                    blockers.Add((bx0, bx1, by0, by1, bz0, bz1));
                                 if (flen < 120f || MathF.Abs(fn.Y) / flen < 0.85f) continue;
                                 float avgY = (fv0.Y + fv1.Y + fv2.Y) / 3f;
                                 if (avgY > minY + (maxY - minY) * 0.65f) continue; // ignore ceiling triangles
                                 float tx = (fv0.X + fv1.X + fv2.X) / 3f;
                                 float tz = (fv0.Z + fv1.Z + fv2.Z) / 3f;
-                                // Prefer open floor near room center; penalize low pit triangles slightly so we stand on the main walkway.
                                 float dSq = (tx - cx) * (tx - cx) + (tz - cz) * (tz - cz) - avgY * 40f;
-                                if (dSq < bestDistSq)
+                                candidates.Add((tx, avgY, tz, dSq));
+                            }
+                        }
+                        candidates.Sort((a, b) => a.Score.CompareTo(b.Score));
+                        float bestFloorX = cx, bestFloorY = 0f, bestFloorZ = cz;
+                        if (candidates.Count > 0)
+                        {
+                            bestFloorX = candidates[0].X; bestFloorY = candidates[0].Y; bestFloorZ = candidates[0].Z;
+                            int checkLimit = Math.Min(candidates.Count, 80);
+                            for (int ci = 0; ci < checkLimit; ci++)
+                            {
+                                var cand = candidates[ci];
+                                bool occluded = false;
+                                float rayX0 = cand.X - 8f, rayX1 = cand.X + 8f;
+                                float rayY0 = cand.Y + 14f, rayY1 = cand.Y + 42f;
+                                float rayZ0 = cand.Z + 12f, rayZ1 = cand.Z + 76f;
+                                for (int bi = 0; bi < blockers.Count; bi++)
                                 {
-                                    bestDistSq = dSq;
-                                    bestFloorX = tx;
-                                    bestFloorY = avgY;
-                                    bestFloorZ = tz;
+                                    var b = blockers[bi];
+                                    if (b.X1 >= rayX0 && b.X0 <= rayX1 && b.Y1 >= rayY0 && b.Y0 <= rayY1 && b.Z1 >= rayZ0 && b.Z0 <= rayZ1)
+                                    {
+                                        occluded = true;
+                                        break;
+                                    }
+                                }
+                                if (!occluded)
+                                {
+                                    bestFloorX = cand.X; bestFloorY = cand.Y; bestFloorZ = cand.Z;
+                                    break;
                                 }
                             }
                         }
                         _roomSpawnX = bestFloorX;
-                        _roomFloorY = bestDistSq < float.MaxValue ? bestFloorY : 0f;
+                        _roomFloorY = bestFloorY;
                         _roomSpawnZ = bestFloorZ;
                     }
                 }

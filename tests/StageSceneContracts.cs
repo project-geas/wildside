@@ -268,6 +268,15 @@ public partial class StageSceneContracts : Node
                         GD.Print($"PROLOGUE_{idx}: stage={st} slice={ngScene.StageSlice} leader={ngContent.World.ActiveLeaderIndex} p0={pp}");
                         GetViewport().GetTexture().GetImage().SavePng(Path.Combine(captureDir, file));
                     }
+                    if (ngContent.Catalog is { } ch1Cat) ngContent.World.ConvergeFullParty(ch1Cat);
+                    foreach (var (townStage, file) in new[] { ("t01.bin", "08_ch1_boot_hill_t01.png"), ("t03.bin", "09_ch1_baskar_colony_t03.png") })
+                    {
+                        ngScene.Load(townStage, null);
+                        await Frames(6);
+                        Vector3 tp = ngScene.Field?.Actors.TryGetValue("0", out Node3D? tN) == true ? tN.Position : Vector3.Zero;
+                        GD.Print($"CH1_TOWN: stage={townStage} slice={ngScene.StageSlice} p0={tp}");
+                        GetViewport().GetTexture().GetImage().SavePng(Path.Combine(captureDir, file));
+                    }
                 }
 
                 ngScene.QueueFree();
