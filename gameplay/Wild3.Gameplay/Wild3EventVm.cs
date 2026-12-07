@@ -946,15 +946,23 @@ public sealed class Wild3EventVm
                                 spk.Append(DecodeShiftJis((ushort)((sc << 8) | text[at + 1])));
                                 at += 2;
                             }
+                            else if (sc == 0x19 || sc == 0x1D || sc == 0x1F)
+                            {
+                                at++;
+                                while (at < text.Length && text[at] >= (byte)'0' && text[at] <= (byte)'9') at++;
+                            }
                             else
                             {
-                                spk.Append((char)sc);
+                                if (sc >= 0x20) spk.Append((char)sc);
                                 at++;
                             }
                         }
                         if (at < text.Length && (text[at] == Wild3EventRecord.LineBreak || text[at] == Wild3EventRecord.SpeakerBreak))
                             at++;
-                        if (spk.Length > 0) inlineSpeaker = spk.ToString().Trim();
+                        string trimmedSpk = spk.ToString().Trim();
+                        bool hasLetter = false;
+                        foreach (char ch in trimmedSpk) if (char.IsLetter(ch)) { hasLetter = true; break; }
+                        if (hasLetter) inlineSpeaker = trimmedSpk;
                     }
                     break;
                 case 0x19: // Inline frame pause (<19>NN, e.g. <19>60)

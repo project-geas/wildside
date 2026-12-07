@@ -208,12 +208,12 @@ public partial class StageSceneContracts : Node
                 ngContent.World.StageModule = ngContent.Interpreter!.Stage("d50.bin").Index;
                 ngContent.World.MapSlice = -1;
                 ngContent.World[500] = 0;
-                scene.Visible = false;
+                RemoveChild(scene);
                 var ngScene = GD.Load<PackedScene>("res://scenes/stage/stage.tscn").Instantiate<StageScene>();
                 AddChild(ngScene);
                 await Frames(4);
                 Vector3 ngPlayer = ngScene.Field?.Actors.TryGetValue("0", out Node3D? ngP) == true ? ngP.Position : new Vector3(9999f, 9999f, 9999f);
-                GD.Print($"NEWGAME_E2E: stage={ngScene.StageName} p0={ngPlayer} camPos={ngScene.Field?.Camera?.GlobalPosition} camFov={ngScene.Field?.Camera?.Fov} camOff={ngScene.Field?.CameraOffset} camDist={ngScene.Field?.CameraDistance} dlg={ngScene.ActiveDialogue}");
+                GD.Print($"NEWGAME_E2E: stage={ngScene.StageName} slice={ngScene.StageSlice} p0={ngPlayer} camPos={ngScene.Field?.Camera?.GlobalPosition} camFov={ngScene.Field?.Camera?.Fov} camOff={ngScene.Field?.CameraOffset} camDist={ngScene.Field?.CameraDistance} dlg={ngScene.ActiveDialogue}");
                 foreach (string arg in OS.GetCmdlineUserArgs())
                 {
                     if (arg.StartsWith("--capture-newgame=", StringComparison.Ordinal))
@@ -231,8 +231,24 @@ public partial class StageSceneContracts : Node
                 Input.ActionRelease("ps_right");
                 await Frames(2);
                 Vector3 movedPlayer = ngScene.Field?.Actors.TryGetValue("0", out Node3D? ngP2) == true ? ngP2.Position : new Vector3(9999f, 9999f, 9999f);
-                GD.Print($"NEWGAME_AFTER_MOVE: p0={movedPlayer}");
+                GD.Print($"NEWGAME_AFTER_MOVE: slice={ngScene.StageSlice} p0={movedPlayer}");
+                foreach (string arg in OS.GetCmdlineUserArgs())
+                {
+                    if (arg.StartsWith("--capture-newgame=", StringComparison.Ordinal))
+                    {
+                        string ngPath = arg["--capture-newgame=".Length..];
+                        string carPath = Path.Combine(Path.GetDirectoryName(ngPath) ?? ".", "passenger_car_908.png");
+                        ngScene.RunEvent(5);
+                        for (int w = 0; w < 15 && ngScene.EventStatus == Wol.Games.WildArms.Scripts.ScriptStatus.Waiting; w++)
+                            ngScene.AdvanceEvent();
+                        ngScene.ApplyPendingWarp();
+                        await Frames(4);
+                        GetViewport().GetTexture().GetImage().SavePng(carPath);
+                        GD.Print($"NEWGAME_908: slice={ngScene.StageSlice} p0={ngScene.Field?.Actors["0"].Position} camPos={ngScene.Field?.Camera?.GlobalPosition}");
+                    }
+                }
                 ngScene.QueueFree();
+                AddChild(scene);
                 scene.Visible = true;
                 ngContent.World.StageModule = prevStageMod;
                 ngContent.World.MapSlice = prevMapSlice;

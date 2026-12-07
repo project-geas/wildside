@@ -82,6 +82,7 @@ public partial class StageScene : Node3D
     private int _stageChestId = -1;
     private float _saveGemAnimTime;
     private float _transportAnimTime;
+    private float _walkAnimTime;
     private float _stageFadeAlpha;
     private Label? _ecnLabel;
     private PanelContainer? _encounterBanner;
@@ -132,6 +133,8 @@ public partial class StageScene : Node3D
     private bool _encounterWarningActive;
     private bool _isDynamicVehicleStage;
     private float _dynamicWalkMinX = -630f, _dynamicWalkMaxX = 630f;
+    private bool _hasStaticRoomBounds;
+    private float _roomMinX, _roomMaxX, _roomMinZ, _roomMaxZ, _roomMaxY;
     private bool _suppressEventWarp;
     private Vector3? _lastPlayerPos;
     private float _encounterWarningTimer;
@@ -320,6 +323,12 @@ public partial class StageScene : Node3D
                 && _content.World.ValueCount > 500 && _content.World[500] == 0)
             {
                 _content.World[500] = 1;
+                // Retail D50 opening: ev=2 warps from the exterior establishing slice (905) into the passenger car interior (906).
+                RunEvent(2);
+                for (int w = 0; w < 20 && _eventVm?.PendingWarp is null && EventStatus == ScriptStatus.Waiting; w++)
+                    AdvanceEvent();
+                if (_eventVm?.PendingWarp is not null)
+                    ApplyPendingWarp();
                 _suppressEventWarp = true;
                 bool foundOpening = false;
                 for (int ev = 0; ev < 40 && !foundOpening; ev++)
@@ -341,10 +350,12 @@ public partial class StageScene : Node3D
                 _suppressEventWarp = false;
                 if (_field.Actors.TryGetValue("0", out Node3D? openingPlayer))
                 {
-                    if (_isDynamicVehicleStage)
+                    if (_hasStaticRoomBounds)
+                        _field.SetActorPosition("0", new Vector3((_roomMinX + _roomMaxX) * 0.5f, 0f, (_roomMinZ + _roomMaxZ) * 0.45f));
+                    else if (_isDynamicVehicleStage)
                         _field.SetActorPosition("0", Vector3.Zero);
                     Vector3 eye = openingPlayer.Position + _field.CameraOffset;
-                    Vector3 tgt = openingPlayer.Position + new Vector3(0f, _isDynamicVehicleStage ? 16f : 0.5f, 0f);
+                    Vector3 tgt = openingPlayer.Position + new Vector3(0f, (_isDynamicVehicleStage || _hasStaticRoomBounds) ? 16f : 0.5f, 0f);
                     _field.SetCameraView(eye, tgt);
                     if (_field.Camera is { } cam && eye.DistanceSquaredTo(tgt) > 0.0001f)
                         cam.LookAtFromPosition(eye, tgt, Vector3.Up);
@@ -548,6 +559,10 @@ public partial class StageScene : Node3D
             }
 
             _isDynamicVehicleStage = false;
+            _hasStaticRoomBounds = false;
+            _roomMinX = float.MaxValue; _roomMaxX = float.MinValue;
+            _roomMinZ = float.MaxValue; _roomMaxZ = float.MinValue;
+            _roomMaxY = 0f;
             int placedDynamicCars = 0;
             bool placedLocomotive = false;
             bool placedTerrain = false;
@@ -584,6 +599,14 @@ public partial class StageScene : Node3D
                 if (sm.IsStaticRoom)
                 {
                     if (!hasStaticRoom || totalTris < 40) continue;
+                    // Track the primary static room floor bounds (blk[8]) so player & camera stay cleanly inside the room!
+                    if (!_hasStaticRoomBounds)
+                    {
+                        _hasStaticRoomBounds = true;
+                        _roomMinX = minX; _roomMaxX = maxX;
+                        _roomMinZ = minZ; _roomMaxZ = maxZ;
+                        _roomMaxY = maxY;
+                    }
                 }
                 else
                 {
@@ -725,7 +748,6 @@ public partial class StageScene : Node3D
 
             if (_isDynamicVehicleStage)
             {
-                // Append walkable roof deck triangles spanning the coupled train cars at Y = 0 so movement stays on the train!
                 int wBase = corners.Count;
                 float wMinX = Math.Min(nextBackX, -630f);
                 float wMaxX = Math.Max(nextFrontX, 630f);
@@ -736,6 +758,18 @@ public partial class StageScene : Node3D
                 corners.Add(new Godot.Collections.Array { wMaxX, 0f, -wHalfZ });
                 corners.Add(new Godot.Collections.Array { wMaxX, 0f, wHalfZ });
                 corners.Add(new Godot.Collections.Array { wMinX, 0f, wHalfZ });
+                triangles.Add(new Godot.Collections.Dictionary { ["vertices"] = new Godot.Collections.Array { wBase, wBase + 1, wBase + 2 } });
+                triangles.Add(new Godot.Collections.Dictionary { ["vertices"] = new Godot.Collections.Array { wBase, wBase + 2, wBase + 3 } });
+            }
+            else if (_hasStaticRoomBounds)
+            {
+                int wBase = corners.Count;
+                float padX = Math.Min(16f, (_roomMaxX - _roomMinX) * 0.1f);
+                float padZ = Math.Min(16f, (_roomMaxZ - _roomMinZ) * 0.1f);
+                corners.Add(new Godot.Collections.Array { _roomMinX + padX, 0f, _roomMinZ + padZ });
+                corners.Add(new Godot.Collections.Array { _roomMaxX - padX, 0f, _roomMinZ + padZ });
+                corners.Add(new Godot.Collections.Array { _roomMaxX - padX, 0f, _roomMaxZ - padZ });
+                corners.Add(new Godot.Collections.Array { _roomMinX + padX, 0f, _roomMaxZ - padZ });
                 triangles.Add(new Godot.Collections.Dictionary { ["vertices"] = new Godot.Collections.Array { wBase, wBase + 1, wBase + 2 } });
                 triangles.Add(new Godot.Collections.Dictionary { ["vertices"] = new Godot.Collections.Array { wBase, wBase + 2, wBase + 3 } });
             }
@@ -828,6 +862,14 @@ public partial class StageScene : Node3D
             ["walkmeshes"] = walkmeshes,
             ["objects"] = objects,
         };
+        if (_field.Actors.Count > 0 || _field.ModelMeshes.Count > 0)
+        {
+            RemoveChild(_field);
+            _field.QueueFree();
+            _field = new FieldScene { Name = "Field" };
+            AddChild(_field);
+            MoveChild(_field, 0);
+        }
         if (_field.LoadField(document, fieldTextures) != Error.Ok)
         {
             _notice.Text = $"Wild Arms 3 could not open the stage {Stage.Name}.";
@@ -847,6 +889,8 @@ public partial class StageScene : Node3D
             bool isTownStage = StageName.StartsWith("t", StringComparison.OrdinalIgnoreCase);
             if (_isDynamicVehicleStage)
                 _field.SetCameraGeometry(205f, 52f, MathF.PI + 0.62f, 11f);
+            else if (_hasStaticRoomBounds)
+                _field.SetCameraGeometry(Math.Clamp((_roomMaxZ - _roomMinZ) * 0.36f, 72f, 82f), 52f, 0.0f, 18f);
             else if (isTownStage)
                 _field.SetCameraGeometry(155f, 42f, 0.45f, 34f);
             else
@@ -854,8 +898,14 @@ public partial class StageScene : Node3D
             if (_field.Camera is { } stageCam)
                 stageCam.Far = 25000f;
             Vector3 standPos = _field.Actors["0"].Position;
+            if (_hasStaticRoomBounds && (standPos.X < _roomMinX + 8f || standPos.X > _roomMaxX - 8f || standPos.Z < _roomMinZ + 8f || standPos.Z > _roomMaxZ - 8f))
+            {
+                standPos = new Vector3((_roomMinX + _roomMaxX) * 0.5f, 0f, (_roomMinZ + _roomMaxZ) * 0.45f);
+                _field.SetActorPosition("0", standPos);
+            }
+
             Vector3 initialEye = standPos + _field.CameraOffset;
-            Vector3 initialTarget = standPos + new Vector3(0f, 0.5f, 0f);
+            Vector3 initialTarget = standPos + new Vector3(0f, (_isDynamicVehicleStage || _hasStaticRoomBounds) ? 16f : 0.5f, 0f);
             _field.SetCameraView(initialEye, initialTarget);
             if (_field.Camera is { } initialCam && initialEye.DistanceSquaredTo(initialTarget) > 0.0001f)
                 initialCam.LookAtFromPosition(initialEye, initialTarget, Vector3.Up);
@@ -1004,8 +1054,8 @@ public partial class StageScene : Node3D
             _field.AddChild(stageSun);
         }
         stageSun.Visible = !InOverworld;
-        stageSun.LightColor = (isTown || _isDynamicVehicleStage) ? new Color(1.0f, 0.94f, 0.82f) : new Color(0.86f, 0.86f, 0.98f);
-        stageSun.LightEnergy = (isTown || _isDynamicVehicleStage) ? 1.75f : 1.05f;
+        stageSun.LightColor = (isTown || _isDynamicVehicleStage || _hasStaticRoomBounds) ? new Color(1.0f, 0.94f, 0.82f) : new Color(0.86f, 0.86f, 0.98f);
+        stageSun.LightEnergy = (isTown || _isDynamicVehicleStage || _hasStaticRoomBounds) ? 1.75f : 1.05f;
 
         DirectionalLight3D? stageFill = _field.GetNodeOrNull<DirectionalLight3D>("FilgaiaStageFill");
         if (stageFill is null)
@@ -1018,8 +1068,8 @@ public partial class StageScene : Node3D
             _field.AddChild(stageFill);
         }
         stageFill.Visible = !InOverworld;
-        stageFill.LightColor = (isTown || _isDynamicVehicleStage) ? new Color(0.96f, 0.88f, 0.76f) : new Color(0.76f, 0.80f, 0.92f);
-        stageFill.LightEnergy = _isDynamicVehicleStage ? 1.15f : isTown ? 0.75f : 0.55f;
+        stageFill.LightColor = (isTown || _isDynamicVehicleStage || _hasStaticRoomBounds) ? new Color(0.96f, 0.88f, 0.76f) : new Color(0.76f, 0.80f, 0.92f);
+        stageFill.LightEnergy = (_isDynamicVehicleStage || _hasStaticRoomBounds) ? 1.25f : isTown ? 0.75f : 0.55f;
 
         // 2. Apply clean PS2 vertex-lit cel-shaded material onto 3D stage ground & prop meshes (never paste PlayerDrawing icon onto terrain).
         var stageMat = new StandardMaterial3D
@@ -1751,6 +1801,8 @@ public partial class StageScene : Node3D
             _field.SetCameraGeometry(155f, 42f, 0.45f, 34f);
         else if (!InOverworld && _isDynamicVehicleStage)
             _field.SetCameraGeometry(205f, 52f, MathF.PI + 0.62f, 11f);
+        else if (!InOverworld && _hasStaticRoomBounds)
+            _field.SetCameraGeometry(Math.Clamp((_roomMaxZ - _roomMinZ) * 0.36f, 72f, 82f), 52f, 0.0f, 18f);
         else if (!InOverworld)
             _field.SetCameraGeometry(115f, 44f, 0.35f, 34f);
         else
@@ -3218,6 +3270,14 @@ public partial class StageScene : Node3D
                         next.Z = Math.Clamp(next.Z, -124f, 124f);
                         next.Y = 0f;
                     }
+                    else if (_hasStaticRoomBounds)
+                    {
+                        float padX = Math.Min(16f, (_roomMaxX - _roomMinX) * 0.1f);
+                        float padZ = Math.Min(16f, (_roomMaxZ - _roomMinZ) * 0.1f);
+                        next.X = Math.Clamp(next.X, _roomMinX + padX, _roomMaxX - padX);
+                        next.Z = Math.Clamp(next.Z, _roomMinZ + padZ, _roomMaxZ - padZ);
+                        next.Y = 0f;
+                    }
                     else
                     {
                         next.X = Math.Clamp(next.X, sf.Minimum.X, sf.Maximum.X);
@@ -3225,6 +3285,19 @@ public partial class StageScene : Node3D
                     }
                     playerNode.Position = next;
                     playerNode.Rotation = new Vector3(0f, Mathf.Atan2(dir.X, dir.Z), 0f);
+                    if (_content.World.ActiveTransport == Wild3Transport.Foot
+                        && playerNode.GetNodeOrNull<Node3D>("DrifterAvatar") is { } walkAvatar)
+                    {
+                        _walkAnimTime += (float)delta;
+                        walkAvatar.Position = new Vector3(0f, MathF.Abs(MathF.Sin(_walkAnimTime * 11f)) * 2.2f, 0f);
+                        walkAvatar.RotationDegrees = new Vector3(4f, 0f, MathF.Sin(_walkAnimTime * 11f) * 3.5f);
+                    }
+                }
+                else if (_content.World.ActiveTransport == Wild3Transport.Foot
+                    && playerNode.GetNodeOrNull<Node3D>("DrifterAvatar") is { } idleAvatar)
+                {
+                    idleAvatar.Position = idleAvatar.Position.Lerp(Vector3.Zero, Math.Min(1f, (float)delta * 12f));
+                    idleAvatar.RotationDegrees = idleAvatar.RotationDegrees.Lerp(Vector3.Zero, Math.Min(1f, (float)delta * 12f));
                 }
             }
             Vector3 pos = playerNode.Position;
@@ -3646,7 +3719,7 @@ public partial class StageScene : Node3D
                 _speakerLabel.Visible = spkTrim.Length > 0 && !numericSpeaker;
             }
             if (_speakerDivider is not null)
-                _speakerDivider.Visible = msg.Speaker.Length > 0;
+                _speakerDivider.Visible = _speakerLabel is { Visible: true };
             UpdateDialoguePortrait(msg.Portrait, msg.Speaker);
             if (_dialogueLabel is not null && _dialoguePanel is not null)
             {
@@ -3712,7 +3785,14 @@ public partial class StageScene : Node3D
         _content.AutoSave();
         Load(targetStage, targetSlice);
         if (_field.Actors.TryGetValue("0", out Node3D? playerActor))
-            playerActor.Position = new Vector3(warp.X, warp.Y, warp.Z);
+        {
+            bool insideRoom = !_hasStaticRoomBounds
+                || (warp.X >= _roomMinX + 8f && warp.X <= _roomMaxX - 8f && warp.Z >= _roomMinZ + 8f && warp.Z <= _roomMaxZ - 8f);
+            bool insideVehicle = !_isDynamicVehicleStage
+                || (warp.X >= _dynamicWalkMinX && warp.X <= _dynamicWalkMaxX && MathF.Abs(warp.Z) <= 124f);
+            if (insideRoom && insideVehicle)
+                _field.SetActorPosition("0", new Vector3(warp.X, warp.Y, warp.Z));
+        }
         return true;
     }
 
