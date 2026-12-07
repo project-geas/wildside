@@ -496,21 +496,23 @@ public partial class StageScene : Node3D
         var models = new Godot.Collections.Array();
         var objects = new Godot.Collections.Array();
         var fieldTextures = new Godot.Collections.Dictionary();
-        int stageTexCount = 0;
+        string groundTexKey = "";
         if (_map is not null && StageSlice >= 0)
         {
-            foreach (Wild3StageTexture st in _map.DecodeStageTextures(StageSlice, 16))
+            foreach (Wild3StageTexture st in _map.DecodeStageTexturesByIndex(StageSlice))
             {
                 var img = Image.CreateFromData(st.Width, st.Height, false, Image.Format.Rgba8, st.RgbaPixels);
-                fieldTextures[$"stage_tex_{stageTexCount}"] = ImageTexture.CreateFromImage(img);
-                stageTexCount++;
+                fieldTextures[$"stage_tex_{st.Index}"] = ImageTexture.CreateFromImage(img);
             }
+            IReadOnlyList<Wild3StageTexture> ranked = _map.DecodeStageTextures(StageSlice, 1);
+            if (ranked.Count > 0 && fieldTextures.ContainsKey($"stage_tex_{ranked[0].Index}"))
+                groundTexKey = $"stage_tex_{ranked[0].Index}";
+            else
+                foreach (Variant k in fieldTextures.Keys) { groundTexKey = k.AsString(); break; }
         }
-        string groundTexKey = stageTexCount > 0 ? "stage_tex_0" : "";
         if (stageField is { } ground && ground.Mesh is { } mesh && mesh.TriangleCount > 0)
         {
-            // The walk surface names the ground's corners and the triangles that join them; the model draws the same
-            // ground, corner by corner, three at a time.
+            // The walk surface names the ground's corners and the triangles that join them.
             var corners = new Godot.Collections.Array();
             foreach (Wild3StageMesh.Corner corner in mesh.Corners)
                 corners.Add(new Godot.Collections.Array { corner.Place.X, corner.Place.Y, corner.Place.Z });
@@ -530,97 +532,177 @@ public partial class StageScene : Node3D
                 ["vertices"] = corners,
                 ["triangles"] = triangles,
             });
-            var vertices = new Godot.Collections.Array();
-            var texture = new Godot.Collections.Array();
-            var colours = new Godot.Collections.Array();
-            for (int triangle = 0; triangle < mesh.TriangleCount; triangle++)
+
+            // Real 3D stage geometry from STG/STGMAP.BIN with exact blk[0] global texture bindings, real PS2 UVs, and Y-up orientation.
+            IReadOnlyList<Wild3StageModel> stageModels = (_map is not null && area is not null) ? _map.StageModels(area) : [];
+            bool hasStaticRoom = false;
+            foreach (Wild3StageModel sm in stageModels)
             {
-                Wild3StageMesh.Corner c0 = mesh.Corners[mesh.Triangles[triangle * 3]];
-                Wild3StageMesh.Corner c1 = mesh.Corners[mesh.Triangles[triangle * 3 + 1]];
-                Wild3StageMesh.Corner c2 = mesh.Corners[mesh.Triangles[triangle * 3 + 2]];
-                Vector3 e1 = new(c1.Place.X - c0.Place.X, c1.Place.Y - c0.Place.Y, c1.Place.Z - c0.Place.Z);
-                Vector3 e2 = new(c2.Place.X - c0.Place.X, c2.Place.Y - c0.Place.Y, c2.Place.Z - c0.Place.Z);
-                Vector3 fn = e1.Cross(e2);
-                float ax = MathF.Abs(fn.X), ay = MathF.Abs(fn.Y), az = MathF.Abs(fn.Z);
-                bool flipWinding = (ay >= ax && ay >= az) && fn.Y < 0f;
-                for (int corner = 0; corner < 3; corner++)
+                if (!sm.IsStaticRoom) continue;
+                int tris = 0;
+                foreach (Wild3StageModelPart part in sm.Parts) tris += part.Mesh.TriangleCount;
+                if (tris >= 40) { hasStaticRoom = true; break; }
+            }
+
+            int placedDynamicCars = 0;
+            for (int smIdx = 0; smIdx < stageModels.Count; smIdx++)
+            {
+                Wild3StageModel sm = stageModels[smIdx];
+                if (sm.Parts.Count == 0) continue;
+
+                float minX = float.MaxValue, maxX = float.MinValue;
+                float minY = float.MaxValue, maxY = float.MinValue;
+                int totalTris = 0;
+                foreach (Wild3StageModelPart part in sm.Parts)
                 {
-                    int ci = flipWinding && corner > 0 ? (3 - corner) : corner;
-                    Wild3StageMesh.Corner point = mesh.Corners[mesh.Triangles[triangle * 3 + ci]];
-                    vertices.Add(new Godot.Collections.Array { point.Place.X, point.Place.Y, point.Place.Z });
-                    float u = (ay >= ax && ay >= az) ? point.Place.X / 64f : (ax >= az ? point.Place.Z / 64f : point.Place.X / 64f);
-                    float v = (ay >= ax && ay >= az) ? point.Place.Z / 64f : -point.Place.Y / 64f;
-                    texture.Add(new Godot.Collections.Array { u, v });
-                    // The disc's own colour for the corner: the whole of a colour is the number 128.
-                    colours.Add(new Godot.Collections.Array
+                    if (part.IsAdditive) continue;
+                    totalTris += part.Mesh.TriangleCount;
+                    foreach (Wild3StageMesh.Corner c in part.Mesh.Corners)
                     {
-                        Math.Clamp(point.Colour.X / 96f, 0.55f, 1f),
-                        Math.Clamp(point.Colour.Y / 96f, 0.55f, 1f),
-                        Math.Clamp(point.Colour.Z / 96f, 0.55f, 1f),
-                        1f,
+                        float yUp = -c.Place.Y;
+                        if (c.Place.X < minX) minX = c.Place.X;
+                        if (c.Place.X > maxX) maxX = c.Place.X;
+                        if (yUp < minY) minY = yUp;
+                        if (yUp > maxY) maxY = yUp;
+                    }
+                }
+                if (totalTris <= 0) continue;
+
+                float posX = 0f, posY = 0f, posZ = 0f;
+                if (sm.IsStaticRoom)
+                {
+                    if (!hasStaticRoom || totalTris < 40) continue;
+                }
+                else
+                {
+                    // Dynamic blk[16] models: only instantiate architectural vehicles/structures when the slice has no static room.
+                    if (hasStaticRoom) continue;
+                    float spanX = maxX - minX;
+                    float spanY = maxY - minY;
+                    if (sm.Parts.Count < 4 || spanX < 300f || spanX > 2500f || spanY < 100f || spanY > 300f || placedDynamicCars >= 4)
+                        continue;
+                    if (placedDynamicCars == 0)
+                    {
+                        posX = 0f;
+                    }
+                    else
+                    {
+                        int dir = (placedDynamicCars % 2 == 1) ? -1 : 1;
+                        int ring = (placedDynamicCars + 1) / 2;
+                        posX = dir * ring * (spanX + 16f);
+                    }
+                    posY = -maxY;
+                    posZ = 0f;
+                    placedDynamicCars++;
+                }
+
+                var groups = new Godot.Collections.Array();
+                foreach (Wild3StageModelPart part in sm.Parts)
+                {
+                    if (part.IsAdditive) continue;
+                    Wild3StageMesh prop = part.Mesh;
+                    if (prop.TriangleCount <= 0) continue;
+                    var pVerts = new Godot.Collections.Array();
+                    var pUvs = new Godot.Collections.Array();
+                    var pCols = new Godot.Collections.Array();
+                    for (int t = 0; t < prop.TriangleCount; t++)
+                    {
+                        Wild3StageMesh.Corner c0 = prop.Corners[prop.Triangles[t * 3]];
+                        Wild3StageMesh.Corner c1 = prop.Corners[prop.Triangles[t * 3 + 1]];
+                        Wild3StageMesh.Corner c2 = prop.Corners[prop.Triangles[t * 3 + 2]];
+                        Vector3 v0 = new(c0.Place.X, -c0.Place.Y, c0.Place.Z);
+                        Vector3 v1 = new(c1.Place.X, -c1.Place.Y, c1.Place.Z);
+                        Vector3 v2 = new(c2.Place.X, -c2.Place.Y, c2.Place.Z);
+                        Vector3 pfn = (v1 - v0).Cross(v2 - v0);
+                        float pax = MathF.Abs(pfn.X), pay = MathF.Abs(pfn.Y), paz = MathF.Abs(pfn.Z);
+                        // Ensure horizontal roofs/floors always have upward (+Y) normals so sunlight illuminates them.
+                        bool flip = (pay >= pax && pay >= paz) ? (pfn.Y < 0f) : true;
+                        for (int c = 0; c < 3; c++)
+                        {
+                            int pci = flip && c > 0 ? (3 - c) : c;
+                            Wild3StageMesh.Corner pt = prop.Corners[prop.Triangles[t * 3 + pci]];
+                            pVerts.Add(new Godot.Collections.Array { pt.Place.X + posX, -pt.Place.Y + posY, pt.Place.Z + posZ });
+                            pUvs.Add(new Godot.Collections.Array { pt.Texture.X, pt.Texture.Y });
+                            pCols.Add(new Godot.Collections.Array
+                            {
+                                Math.Clamp(pt.Colour.X / 128f, 0.65f, 1f),
+                                Math.Clamp(pt.Colour.Y / 128f, 0.65f, 1f),
+                                Math.Clamp(pt.Colour.Z / 128f, 0.65f, 1f),
+                                1f,
+                            });
+                        }
+                    }
+                    string texKey = $"stage_tex_{part.TextureIndex}";
+                    if (!fieldTextures.ContainsKey(texKey)) texKey = groundTexKey;
+                    groups.Add(new Godot.Collections.Dictionary
+                    {
+                        ["vertices"] = pVerts,
+                        ["uv"] = pUvs,
+                        ["colors"] = pCols,
+                        ["texture"] = texKey,
                     });
                 }
-            }
-            models.Add(new Godot.Collections.Dictionary
-            {
-                ["blocks"] = new Godot.Collections.Array
+                if (groups.Count == 0) continue;
+                int modelId = models.Count;
+                models.Add(new Godot.Collections.Dictionary
                 {
-                    new Godot.Collections.Dictionary
+                    ["blocks"] = new Godot.Collections.Array
                     {
-                        ["groups"] = new Godot.Collections.Array
+                        new Godot.Collections.Dictionary
                         {
-                            new Godot.Collections.Dictionary
-                            {
-                                ["vertices"] = vertices,
-                                ["uv"] = texture,
-                                ["colors"] = colours,
-                                ["texture"] = groundTexKey,
-                            },
+                            ["groups"] = groups,
                         },
                     },
-                },
-            });
-            objects.Add(new Godot.Collections.Dictionary
-            {
-                ["id"] = 1,
-                ["model"] = 0,
-                ["position"] = new Godot.Collections.Array { 0f, 0f, 0f },
-            });
-            for (int propIdx = 0; propIdx < AreaProps.Count; propIdx++)
-            {
-                Wild3StageMesh prop = AreaProps[propIdx];
-                if (prop.TriangleCount <= 0) continue;
-                var pVerts = new Godot.Collections.Array();
-                var pUvs = new Godot.Collections.Array();
-                var pCols = new Godot.Collections.Array();
-                for (int t = 0; t < prop.TriangleCount; t++)
+                });
+                objects.Add(new Godot.Collections.Dictionary
                 {
-                    Wild3StageMesh.Corner p0 = prop.Corners[prop.Triangles[t * 3]];
-                    Wild3StageMesh.Corner p1 = prop.Corners[prop.Triangles[t * 3 + 1]];
-                    Wild3StageMesh.Corner p2 = prop.Corners[prop.Triangles[t * 3 + 2]];
-                    Vector3 pe1 = new(p1.Place.X - p0.Place.X, p1.Place.Y - p0.Place.Y, p1.Place.Z - p0.Place.Z);
-                    Vector3 pe2 = new(p2.Place.X - p0.Place.X, p2.Place.Y - p0.Place.Y, p2.Place.Z - p0.Place.Z);
-                    Vector3 pfn = pe1.Cross(pe2);
-                    float pax = MathF.Abs(pfn.X), pay = MathF.Abs(pfn.Y), paz = MathF.Abs(pfn.Z);
-                    bool pFlip = (pay >= pax && pay >= paz) && pfn.Y < 0f;
-                    for (int c = 0; c < 3; c++)
+                    ["id"] = 10 + smIdx,
+                    ["model"] = modelId,
+                    ["position"] = new Godot.Collections.Array { 0f, 0f, 0f },
+                });
+            }
+
+            // Only draw the flat walkmesh ground visually when the slice has no 3D stage models of its own.
+            if (models.Count == 0)
+            {
+                bool meshHasUvs = false;
+                foreach (Wild3StageMesh.Corner c in mesh.Corners)
+                    if (MathF.Abs(c.Texture.X) > 0.001f || MathF.Abs(c.Texture.Y) > 0.001f) { meshHasUvs = true; break; }
+                var vertices = new Godot.Collections.Array();
+                var texture = new Godot.Collections.Array();
+                var colours = new Godot.Collections.Array();
+                for (int triangle = 0; triangle < mesh.TriangleCount; triangle++)
+                {
+                    Wild3StageMesh.Corner c0 = mesh.Corners[mesh.Triangles[triangle * 3]];
+                    Wild3StageMesh.Corner c1 = mesh.Corners[mesh.Triangles[triangle * 3 + 1]];
+                    Wild3StageMesh.Corner c2 = mesh.Corners[mesh.Triangles[triangle * 3 + 2]];
+                    Vector3 e1 = new(c1.Place.X - c0.Place.X, c1.Place.Y - c0.Place.Y, c1.Place.Z - c0.Place.Z);
+                    Vector3 e2 = new(c2.Place.X - c0.Place.X, c2.Place.Y - c0.Place.Y, c2.Place.Z - c0.Place.Z);
+                    Vector3 fn = e1.Cross(e2);
+                    float ax = MathF.Abs(fn.X), ay = MathF.Abs(fn.Y), az = MathF.Abs(fn.Z);
+                    bool flipWinding = (ay >= ax && ay >= az) && fn.Y < 0f;
+                    for (int corner = 0; corner < 3; corner++)
                     {
-                        int pci = pFlip && c > 0 ? (3 - c) : c;
-                        Wild3StageMesh.Corner pt = prop.Corners[prop.Triangles[t * 3 + pci]];
-                        pVerts.Add(new Godot.Collections.Array { pt.Place.X, pt.Place.Y, pt.Place.Z });
-                        float pu = (pay >= pax && pay >= paz) ? pt.Place.X / 64f : (pax >= paz ? pt.Place.Z / 64f : pt.Place.X / 64f);
-                        float pv = (pay >= pax && pay >= paz) ? pt.Place.Z / 64f : -pt.Place.Y / 64f;
-                        pUvs.Add(new Godot.Collections.Array { pu, pv });
-                        pCols.Add(new Godot.Collections.Array
+                        int ci = flipWinding && corner > 0 ? (3 - corner) : corner;
+                        Wild3StageMesh.Corner point = mesh.Corners[mesh.Triangles[triangle * 3 + ci]];
+                        vertices.Add(new Godot.Collections.Array { point.Place.X, point.Place.Y, point.Place.Z });
+                        if (meshHasUvs)
+                            texture.Add(new Godot.Collections.Array { point.Texture.X, point.Texture.Y });
+                        else
                         {
-                            Math.Clamp(pt.Colour.X / 96f, 0.55f, 1f),
-                            Math.Clamp(pt.Colour.Y / 96f, 0.55f, 1f),
-                            Math.Clamp(pt.Colour.Z / 96f, 0.55f, 1f),
+                            float u = (ay >= ax && ay >= az) ? point.Place.X / 64f : (ax >= az ? point.Place.Z / 64f : point.Place.X / 64f);
+                            float v = (ay >= ax && ay >= az) ? point.Place.Z / 64f : -point.Place.Y / 64f;
+                            texture.Add(new Godot.Collections.Array { u, v });
+                        }
+                        colours.Add(new Godot.Collections.Array
+                        {
+                            Math.Clamp(point.Colour.X / 96f, 0.55f, 1f),
+                            Math.Clamp(point.Colour.Y / 96f, 0.55f, 1f),
+                            Math.Clamp(point.Colour.Z / 96f, 0.55f, 1f),
                             1f,
                         });
                     }
                 }
-                int modelId = models.Count;
                 models.Add(new Godot.Collections.Dictionary
                 {
                     ["blocks"] = new Godot.Collections.Array
@@ -631,23 +713,20 @@ public partial class StageScene : Node3D
                             {
                                 new Godot.Collections.Dictionary
                                 {
-                                    ["vertices"] = pVerts,
-                                    ["uv"] = pUvs,
-                                    ["colors"] = pCols,
-                                    ["texture"] = stageTexCount > 0 ? $"stage_tex_{propIdx % stageTexCount}" : "",
-                                    },
+                                    ["vertices"] = vertices,
+                                    ["uv"] = texture,
+                                    ["colors"] = colours,
+                                    ["texture"] = groundTexKey,
+                                },
                             },
                         },
                     },
                 });
-                Wild3StagePropPlacement pl = propIdx < AreaPropPlacements.Count
-                    ? AreaPropPlacements[propIdx]
-                    : new Wild3StagePropPlacement(propIdx, 0f, 0f, 0f, 1f, 1f, 1f);
                 objects.Add(new Godot.Collections.Dictionary
                 {
-                    ["id"] = 10 + propIdx,
-                    ["model"] = modelId,
-                    ["position"] = new Godot.Collections.Array { pl.X, pl.Y, pl.Z },
+                    ["id"] = 1,
+                    ["model"] = 0,
+                    ["position"] = new Godot.Collections.Array { 0f, 0f, 0f },
                 });
             }
             if (ground.Stand is { } stand)
@@ -896,25 +975,31 @@ public partial class StageScene : Node3D
     {
         if (node is MeshInstance3D mi && mi.GetParent()?.Name != "DrifterAvatar")
         {
-            StandardMaterial3D? ovMat = mi.GetSurfaceOverrideMaterialCount() > 0 ? mi.GetSurfaceOverrideMaterial(0) as StandardMaterial3D : null;
-            StandardMaterial3D? sfMat = mi.Mesh is { } mesh && mesh.GetSurfaceCount() > 0 ? mesh.SurfaceGetMaterial(0) as StandardMaterial3D : null;
-            bool hasTex = (ovMat?.AlbedoTexture is not null) || (sfMat?.AlbedoTexture is not null);
-            if (hasTex)
+            int surfCount = mi.Mesh?.GetSurfaceCount() ?? 0;
+            bool anyTex = false;
+            for (int s = 0; s < surfCount; s++)
             {
-                foreach (StandardMaterial3D? target in new[] { ovMat, sfMat })
+                StandardMaterial3D? ovMat = s < mi.GetSurfaceOverrideMaterialCount() ? mi.GetSurfaceOverrideMaterial(s) as StandardMaterial3D : null;
+                StandardMaterial3D? sfMat = mi.Mesh!.SurfaceGetMaterial(s) as StandardMaterial3D;
+                if (ovMat?.AlbedoTexture is not null || sfMat?.AlbedoTexture is not null)
                 {
-                    if (target is null) continue;
-                    target.ShadingMode = BaseMaterial3D.ShadingModeEnum.PerPixel;
-                    target.DiffuseMode = BaseMaterial3D.DiffuseModeEnum.Toon;
-                    target.VertexColorUseAsAlbedo = true;
-                    target.CullMode = BaseMaterial3D.CullModeEnum.Disabled;
-                    target.TextureRepeat = true;
-                    target.AlbedoColor = new Color(1.35f, 1.35f, 1.35f);
-                    target.Roughness = 0.85f;
-                    target.TextureFilter = BaseMaterial3D.TextureFilterEnum.LinearWithMipmaps;
+                    anyTex = true;
+                    foreach (StandardMaterial3D? target in new[] { ovMat, sfMat })
+                    {
+                        if (target is null) continue;
+                        target.ShadingMode = BaseMaterial3D.ShadingModeEnum.PerPixel;
+                        target.DiffuseMode = BaseMaterial3D.DiffuseModeEnum.Toon;
+                        target.VertexColorUseAsAlbedo = true;
+                        target.CullMode = BaseMaterial3D.CullModeEnum.Disabled;
+                        target.Transparency = BaseMaterial3D.TransparencyEnum.Disabled;
+                        target.TextureRepeat = true;
+                        target.AlbedoColor = new Color(1.35f, 1.35f, 1.35f);
+                        target.Roughness = 0.85f;
+                        target.TextureFilter = BaseMaterial3D.TextureFilterEnum.LinearWithMipmaps;
+                    }
                 }
             }
-            else
+            if (!anyTex)
             {
                 mi.MaterialOverride = mat;
             }
