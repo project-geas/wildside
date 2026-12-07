@@ -1905,7 +1905,7 @@ public partial class StageScene : Node3D
         var lines = new List<string>
         {
             _shopKind == 1
-                ? $"=== FILGAIA {shopTitle} ===   Gella: {_content.World.Gella}G   Dragon Fossils: {_content.World.GetItemCount(Wild3ItemIds.DragonFossil)}  ([F] Appraise +2500G, [B] 2->Duplicator)"
+                ? $"=== FILGAIA {shopTitle} ===  Gella: {_content.World.Gella}G  Fossils: {_content.World.GetItemCount(Wild3ItemIds.DragonFossil)}  [F] Appraise [B] 2->Dup"
                 : $"=== FILGAIA {shopTitle} ===   Gella: {_content.World.Gella}G",
             tabs,
             "--------------------------------------------------------------",
@@ -2214,37 +2214,20 @@ public partial class StageScene : Node3D
                 Position = new Vector3(origin.X + MathF.Cos(angle) * radius, origin.Y, origin.Z + MathF.Sin(angle) * radius),
                 Visible = _content.World.IsLocationDiscovered(i),
             };
-            ArrayMesh? retailMesh = _content.LoadFieldModelMesh(i);
-            if (retailMesh is not null)
+            var outpostMat = CreateCelMaterial(new Color(0.58f, 0.42f, 0.28f), 0.72f);
+            var roofMat = CreateCelMaterial(new Color(0.42f, 0.28f, 0.18f), 0.78f);
+            marker.AddChild(new MeshInstance3D
             {
-                Aabb bounds = retailMesh.GetAabb();
-                float maxDim = Math.Max(1f, Math.Max(bounds.Size.X, Math.Max(bounds.Size.Y, bounds.Size.Z)));
-                float s = 44f / maxDim;
-                var retailMat = new StandardMaterial3D
-                {
-                    AlbedoColor = new Color(0.92f, 0.78f, 0.56f),
-                    VertexColorUseAsAlbedo = true,
-                    Roughness = 0.85f,
-                    DiffuseMode = BaseMaterial3D.DiffuseModeEnum.Toon,
-                    CullMode = BaseMaterial3D.CullModeEnum.Disabled,
-                };
-                marker.AddChild(new MeshInstance3D
-                {
-                    Mesh = retailMesh,
-                    Scale = new Vector3(s, s, s),
-                    Position = new Vector3(-bounds.GetCenter().X * s, -bounds.Position.Y * s + 0.5f, -bounds.GetCenter().Z * s),
-                    MaterialOverride = retailMat,
-                });
-            }
-            else
+                Mesh = new CylinderMesh { TopRadius = 6.5f, BottomRadius = 9.5f, Height = 12f, RadialSegments = 8 },
+                Position = new Vector3(0f, 6f, 0f),
+                MaterialOverride = outpostMat,
+            });
+            marker.AddChild(new MeshInstance3D
             {
-                marker.AddChild(new MeshInstance3D
-                {
-                    Mesh = new CylinderMesh { TopRadius = 7f, BottomRadius = 12f, Height = 24f },
-                    Position = new Vector3(0f, 12f, 0f),
-                    MaterialOverride = towerMat,
-                });
-            }
+                Mesh = new CylinderMesh { TopRadius = 0.8f, BottomRadius = 8.0f, Height = 5.5f, RadialSegments = 8 },
+                Position = new Vector3(0f, 14.5f, 0f),
+                MaterialOverride = roofMat,
+            });
             marker.AddChild(new Label3D
             {
                 Text = FilgaiaLandmarks[i],
@@ -3893,11 +3876,11 @@ public partial class StageScene : Node3D
         _stageChestId = Math.Abs((StageName.Length > 0 ? StageName : "stage").GetHashCode()) % 318;
         bool opened = _content.World.IsChestOpened(_stageChestId);
 
-        var chestWood = CreateCelMaterial(new Color(0.76f, 0.48f, 0.20f), 0.28f);
-        var goldTrim = CreateCelMaterial(new Color(0.98f, 0.84f, 0.28f), 0.20f);
+        var chestWood = CreateCelMaterial(new Color(0.36f, 0.21f, 0.11f), 0.52f);
+        var goldTrim = CreateCelMaterial(new Color(0.64f, 0.48f, 0.20f), 0.38f);
 
         // 1. Interactive 3D Treasure Chest
-        _stageChestNode = new Node3D { Name = "StageTreasureChest", Position = origin + new Vector3(26f, 0f, -14f) };
+        _stageChestNode = new Node3D { Name = "StageTreasureChest", Position = origin + new Vector3(26f, 0f, -14f), Scale = new Vector3(0.68f, 0.68f, 0.68f) };
         _stageChestNode.AddChild(new MeshInstance3D
         {
             Mesh = new BoxMesh { Size = new Vector3(11f, 7f, 8f) },
@@ -3951,8 +3934,8 @@ public partial class StageScene : Node3D
         _stagePropsRoot.AddChild(_stageChestNode);
 
         // 2. Spinning Blue Crystal Save Gem
-        _saveGemNode = new Node3D { Name = "StageSaveGem", Position = origin + new Vector3(-26f, 0f, -14f) };
-        var pedMat = CreateCelMaterial(new Color(0.68f, 0.72f, 0.82f), 0.30f);
+        _saveGemNode = new Node3D { Name = "StageSaveGem", Position = origin + new Vector3(-26f, 0f, -14f), Scale = new Vector3(0.68f, 0.68f, 0.68f) };
+        var pedMat = CreateCelMaterial(new Color(0.42f, 0.40f, 0.38f), 0.55f);
         _saveGemNode.AddChild(new MeshInstance3D
         {
             Mesh = new CylinderMesh { TopRadius = 5.5f, BottomRadius = 7.5f, Height = 8f },
