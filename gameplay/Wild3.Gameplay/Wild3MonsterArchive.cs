@@ -350,7 +350,7 @@ public sealed class Wild3MonsterArchive
         return world;
     }
 
-    private static List<(int Offset, int BoneId)> ParseDrawBoneTable(byte[] data, int p12, int p13)
+    private static List<(int Offset, int BoneId)> ParseDrawBoneTable(byte[] data, int p12, int p13, byte[] mesh)
     {
         var list = new List<(int Offset, int BoneId)>();
         if (p12 < 0 || p13 <= p12 + 16) return list;
@@ -360,6 +360,10 @@ public sealed class Wild3MonsterArchive
             int secOff = (int)BinaryPrimitives.ReadUInt32LittleEndian(data.AsSpan(p12 + h, 4));
             if (secOff == 0) break;
             if (secOff < 0 || secOff + 0x20 > len) continue;
+            int meshSecOff = (h + 4 <= mesh.Length)
+                ? (int)BinaryPrimitives.ReadUInt32LittleEndian(mesh.AsSpan(h, 4))
+                : 0;
+            if (meshSecOff < 0 || meshSecOff >= mesh.Length) meshSecOff = 0;
             int drawCount = (int)BinaryPrimitives.ReadUInt32LittleEndian(data.AsSpan(p12 + secOff + 4, 4));
             int pairOff = (int)BinaryPrimitives.ReadUInt32LittleEndian(data.AsSpan(p12 + secOff + 8, 4));
             if (pairOff < 0x10 || drawCount <= 0 || drawCount > 512) continue;
@@ -368,7 +372,11 @@ public sealed class Wild3MonsterArchive
             {
                 int boneId = (int)BinaryPrimitives.ReadUInt32LittleEndian(data.AsSpan(tableBase + d * 8, 4));
                 int meshOff = (int)BinaryPrimitives.ReadUInt32LittleEndian(data.AsSpan(tableBase + d * 8 + 4, 4));
-                if (meshOff >= 0) list.Add((meshOff, boneId));
+                if (meshOff >= 0)
+                {
+                    int absOff = Math.Max(0, meshSecOff + meshOff - 16);
+                    list.Add((absOff, boneId));
+                }
             }
         }
         list.Sort((a, b) => a.Offset.CompareTo(b.Offset));
@@ -385,12 +393,12 @@ public sealed class Wild3MonsterArchive
         int p16 = (int)(BinaryPrimitives.ReadUInt32LittleEndian(data.AsSpan(16 * 4, 4)) - ArchiveBase);
         if (p14 < 0 || p15 <= p14 || p15 > read) return null;
 
-        Matrix4x4[]? worldBones = ComputeRestPoseBones(data, read, p13, p14, p15, p16);
-        List<(int Offset, int BoneId)> drawBones = ParseDrawBoneTable(data, p12, p13);
-
         byte[] packed = new byte[p15 - p14];
         Buffer.BlockCopy(data, p14, packed, 0, packed.Length);
         byte[] mesh = new Wild3PackedBlock(packed).Expand();
+
+        Matrix4x4[]? worldBones = ComputeRestPoseBones(data, read, p13, p14, p15, p16);
+        List<(int Offset, int BoneId)> drawBones = ParseDrawBoneTable(data, p12, p13, mesh);
         if (mesh.Length < 32) return null;
 
         int streamStart = (int)BinaryPrimitives.ReadUInt32LittleEndian(mesh.AsSpan(0, 4));
@@ -517,7 +525,7 @@ public sealed class Wild3MonsterArchive
         {
             0 => (74, 75, 76, 81), // Virginia (85 bones, upright dual-ARM stance)
             1 => (86, 87, 88, 89), // Jet (109 bones, upright stance)
-            2 => (354, 355, 356, 357), // Clive (155 bones, upright stance)
+            2 => (60, 61, 62, 69), // Clive (91 bones, upright 120f stance)
             _ => (98, 99, 100, 101), // Gallows (68 bones, upright stance)
         };
 
@@ -552,12 +560,12 @@ public sealed class Wild3MonsterArchive
         int p15 = relAnm - relDraw;
         int p16 = relAnmEnd - relDraw;
 
-        Matrix4x4[]? worldBones = ComputeRestPoseBones(buf, read, p13, p14, p15, p16);
-        List<(int Offset, int BoneId)> drawBones = ParseDrawBoneTable(buf, p12, p13);
-
         byte[] packed = new byte[p14End - p14];
         Buffer.BlockCopy(buf, p14, packed, 0, packed.Length);
         byte[] mesh = new Wild3PackedBlock(packed).Expand();
+
+        Matrix4x4[]? worldBones = ComputeRestPoseBones(buf, read, p13, p14, p15, p16);
+        List<(int Offset, int BoneId)> drawBones = ParseDrawBoneTable(buf, p12, p13, mesh);
         if (mesh.Length < 32) return null;
 
         int streamStart = (int)BinaryPrimitives.ReadUInt32LittleEndian(mesh.AsSpan(0, 4));

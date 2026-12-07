@@ -655,7 +655,7 @@ public partial class StageSceneContracts : Node
                     GetViewport().GetTexture().GetImage().SavePng(wmPath);
                 }
             }
-            if (!scene.TravelToSelectedLandmark() || scene.WorldMapOpen || scene.StageName != "t02.bin")
+            if (!scene.TravelToSelectedLandmark() || scene.WorldMapOpen || scene.StageName != "t07.bin")
                 throw new InvalidOperationException($"StageScene.TravelToSelectedLandmark failed (open={scene.WorldMapOpen}, stage={scene.StageName}).");
 
             // End-to-end Field -> StartBattleOverlay -> Victory -> Confirm -> Return-to-Field lifecycle contract.
