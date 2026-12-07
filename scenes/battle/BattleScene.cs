@@ -218,7 +218,7 @@ public partial class BattleScene : Control
         _arenaOrbMat = CreateEmissiveMaterial(new Color(1.0f, 0.92f, 0.56f), new Color(1.0f, 0.86f, 0.44f), 1.4f);
         orbRoot.AddChild(new MeshInstance3D
         {
-            Mesh = new SphereMesh { Radius = 8f },
+            Mesh = new SphereMesh { Radius = 8f, Height = 16f },
             MaterialOverride = _arenaOrbMat,
         });
         _arenaOrbHaloMat = CreateEmissiveMaterial(new Color(1.0f, 0.84f, 0.42f, 0.35f), new Color(1.0f, 0.78f, 0.34f), 1.2f, alpha: true);
