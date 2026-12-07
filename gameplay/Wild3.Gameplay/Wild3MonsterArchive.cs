@@ -273,7 +273,7 @@ public sealed class Wild3MonsterArchive
     /// Decodes the 3D PS2 VIF/GIF triangle-strip mesh from LZSS-compressed sub-block 14 of <paramref name="monsterId"/>,
     /// returning 3D positions, unit normals, UVs, bone indices, and triangle indices ready for any 3D renderer.
     /// </summary>
-    private static Matrix4x4[]? ComputeRestPoseBones(byte[] data, int read, int p13, int p14, int p15, int p16, bool invertPelvisFrame = false)
+    private static Matrix4x4[]? ComputeRestPoseBones(byte[] data, int read, int p13, int p14, int p15, int p16, bool invertPelvisFrame = false, float sampleFrame = 0f)
     {
         if (p13 < 0 || p14 <= p13 + 0x40 || p15 < 0 || p16 <= p15 + 16 || p16 > read) return null;
         if (data[p13] != (byte)'2' || data[p13 + 1] != (byte)'1' || data[p13 + 2] != (byte)'6') return null;
@@ -309,36 +309,102 @@ public sealed class Wild3MonsterArchive
         }
 
         int valPos = (hdrEnd + totalKeys * 2 + 3) & ~3;
+        int keyPos = hdrEnd;
         var local = new Matrix4x4[boneCount];
         local[0] = Matrix4x4.Identity;
         for (int b = 1; b < boneCount; b++)
             local[b] = Matrix4x4.Identity;
 
+        static void FindBracket(byte[] buf, int kOff, int count, float frame, out int k0, out int k1, out float alpha)
+        {
+            if (count <= 1 || frame <= 0f) { k0 = 0; k1 = 0; alpha = 0f; return; }
+            int firstT = BinaryPrimitives.ReadUInt16LittleEndian(buf.AsSpan(kOff, 2));
+            if (frame <= firstT) { k0 = 0; k1 = 0; alpha = 0f; return; }
+            int lastT = BinaryPrimitives.ReadUInt16LittleEndian(buf.AsSpan(kOff + (count - 1) * 2, 2));
+            if (frame >= lastT) { k0 = count - 1; k1 = count - 1; alpha = 0f; return; }
+            for (int k = 0; k < count - 1; k++)
+            {
+                int tA = BinaryPrimitives.ReadUInt16LittleEndian(buf.AsSpan(kOff + k * 2, 2));
+                int tB = BinaryPrimitives.ReadUInt16LittleEndian(buf.AsSpan(kOff + (k + 1) * 2, 2));
+                if (frame >= tA && frame <= tB)
+                {
+                    k0 = k; k1 = k + 1;
+                    alpha = tB > tA ? (frame - tA) / (tB - tA) : 0f;
+                    return;
+                }
+            }
+            k0 = 0; k1 = 0; alpha = 0f;
+        }
+
         for (int i = 0; i < entryCount; i++)
         {
             int stride = c0[i] * 16 + c1[i] * 12 + c2[i] * 12;
             if (valPos + stride > anm.Length || c0[i] < 1 || c1[i] < 1 || c2[i] < 1) break;
-            float qx = BinaryPrimitives.ReadSingleLittleEndian(anm.AsSpan(valPos, 4));
-            float qy = BinaryPrimitives.ReadSingleLittleEndian(anm.AsSpan(valPos + 4, 4));
-            float qz = BinaryPrimitives.ReadSingleLittleEndian(anm.AsSpan(valPos + 8, 4));
-            float qw = BinaryPrimitives.ReadSingleLittleEndian(anm.AsSpan(valPos + 12, 4));
-            int tOff = valPos + c0[i] * 16;
-            float tx = BinaryPrimitives.ReadSingleLittleEndian(anm.AsSpan(tOff, 4));
-            float ty = BinaryPrimitives.ReadSingleLittleEndian(anm.AsSpan(tOff + 4, 4));
-            float tz = BinaryPrimitives.ReadSingleLittleEndian(anm.AsSpan(tOff + 8, 4));
-            int sOff = tOff + c1[i] * 12;
-            float sx = BinaryPrimitives.ReadSingleLittleEndian(anm.AsSpan(sOff, 4));
-            float sy = BinaryPrimitives.ReadSingleLittleEndian(anm.AsSpan(sOff + 4, 4));
-            float sz = BinaryPrimitives.ReadSingleLittleEndian(anm.AsSpan(sOff + 8, 4));
+            int kOff0 = keyPos;
+            int kOff1 = kOff0 + c0[i] * 2;
+            int kOff2 = kOff1 + c1[i] * 2;
+            keyPos = kOff2 + c2[i] * 2;
+
+            FindBracket(anm, kOff0, c0[i], sampleFrame, out int qk0, out int qk1, out float qa);
+            int qo0 = valPos + qk0 * 16;
+            var q0 = Quaternion.Normalize(new Quaternion(
+                BinaryPrimitives.ReadSingleLittleEndian(anm.AsSpan(qo0, 4)),
+                BinaryPrimitives.ReadSingleLittleEndian(anm.AsSpan(qo0 + 4, 4)),
+                BinaryPrimitives.ReadSingleLittleEndian(anm.AsSpan(qo0 + 8, 4)),
+                BinaryPrimitives.ReadSingleLittleEndian(anm.AsSpan(qo0 + 12, 4))));
+            Quaternion q = q0;
+            if (qk1 != qk0 && qa > 0f)
+            {
+                int qo1 = valPos + qk1 * 16;
+                var q1 = Quaternion.Normalize(new Quaternion(
+                    BinaryPrimitives.ReadSingleLittleEndian(anm.AsSpan(qo1, 4)),
+                    BinaryPrimitives.ReadSingleLittleEndian(anm.AsSpan(qo1 + 4, 4)),
+                    BinaryPrimitives.ReadSingleLittleEndian(anm.AsSpan(qo1 + 8, 4)),
+                    BinaryPrimitives.ReadSingleLittleEndian(anm.AsSpan(qo1 + 12, 4))));
+                q = Quaternion.Slerp(q0, q1, qa);
+            }
+            if (!float.IsFinite(q.X)) q = Quaternion.Identity;
+
+            int tBase = valPos + c0[i] * 16;
+            FindBracket(anm, kOff1, c1[i], sampleFrame, out int tk0, out int tk1, out float ta);
+            int to0 = tBase + tk0 * 12;
+            var tv = new Vector3(
+                BinaryPrimitives.ReadSingleLittleEndian(anm.AsSpan(to0, 4)),
+                BinaryPrimitives.ReadSingleLittleEndian(anm.AsSpan(to0 + 4, 4)),
+                BinaryPrimitives.ReadSingleLittleEndian(anm.AsSpan(to0 + 8, 4)));
+            if (tk1 != tk0 && ta > 0f)
+            {
+                int to1 = tBase + tk1 * 12;
+                var tv1 = new Vector3(
+                    BinaryPrimitives.ReadSingleLittleEndian(anm.AsSpan(to1, 4)),
+                    BinaryPrimitives.ReadSingleLittleEndian(anm.AsSpan(to1 + 4, 4)),
+                    BinaryPrimitives.ReadSingleLittleEndian(anm.AsSpan(to1 + 8, 4)));
+                tv = Vector3.Lerp(tv, tv1, ta);
+            }
+
+            int sBase = tBase + c1[i] * 12;
+            FindBracket(anm, kOff2, c2[i], sampleFrame, out int sk0, out int sk1, out float sa);
+            int so0 = sBase + sk0 * 12;
+            var sv = new Vector3(
+                BinaryPrimitives.ReadSingleLittleEndian(anm.AsSpan(so0, 4)),
+                BinaryPrimitives.ReadSingleLittleEndian(anm.AsSpan(so0 + 4, 4)),
+                BinaryPrimitives.ReadSingleLittleEndian(anm.AsSpan(so0 + 8, 4)));
+            if (sk1 != sk0 && sa > 0f)
+            {
+                int so1 = sBase + sk1 * 12;
+                var sv1 = new Vector3(
+                    BinaryPrimitives.ReadSingleLittleEndian(anm.AsSpan(so1, 4)),
+                    BinaryPrimitives.ReadSingleLittleEndian(anm.AsSpan(so1 + 4, 4)),
+                    BinaryPrimitives.ReadSingleLittleEndian(anm.AsSpan(so1 + 8, 4)));
+                sv = Vector3.Lerp(sv, sv1, sa);
+            }
             valPos += stride;
 
-            var q = Quaternion.Normalize(new Quaternion(qx, qy, qz, qw));
-            if (!float.IsFinite(q.X)) q = Quaternion.Identity;
             // Row-vector System.Numerics convention: v_world = v_local * S * R * T * ParentWorld
-            if (invertPelvisFrame && i + 1 >= 7) { tx = -tx; ty = -ty; tz = -tz; }
-            local[i + 1] = Matrix4x4.CreateScale(sx, sy, sz)
+            if (invertPelvisFrame && i + 1 >= 7) tv = -tv;
+            local[i + 1] = Matrix4x4.CreateScale(sv.X, sv.Y, sv.Z)
                 * Matrix4x4.CreateFromQuaternion(q)
-                * Matrix4x4.CreateTranslation(tx, ty, tz);
+                * Matrix4x4.CreateTranslation(tv.X, tv.Y, tv.Z);
             if (invertPelvisFrame && i + 1 == 2)
                 local[i + 1] = Matrix4x4.CreateRotationX(MathF.PI) * local[i + 1];
         }
@@ -518,7 +584,7 @@ public sealed class Wild3MonsterArchive
         return DecodeVifMesh(monsterId, mesh, worldBones, drawMap);
     }
 
-    public static Wild3MonsterMesh? DecodeDrifterModel(Stream stgMapStream, int drifterIndex, byte[]? overrideAnimPacked = null)
+    public static Wild3MonsterMesh? DecodeDrifterModel(Stream stgMapStream, int drifterIndex, byte[]? overrideAnimPacked = null, float sampleFrame = 0f)
     {
         if (drifterIndex < 0 || drifterIndex > 3) return null;
         // Slice 0 header: sub[16] holds the overworld character models (base 0x00A00000).
@@ -598,11 +664,11 @@ public sealed class Wild3MonsterArchive
             var combo = new byte[skelLen + overrideAnimPacked.Length];
             Buffer.BlockCopy(buf, p13, combo, 0, skelLen);
             Buffer.BlockCopy(overrideAnimPacked, 0, combo, skelLen, overrideAnimPacked.Length);
-            worldBones = ComputeRestPoseBones(combo, combo.Length, 0, skelLen, skelLen, combo.Length, invertPelvisFrame: true);
+            worldBones = ComputeRestPoseBones(combo, combo.Length, 0, skelLen, skelLen, combo.Length, invertPelvisFrame: true, sampleFrame: sampleFrame);
         }
         else
         {
-            worldBones = ComputeRestPoseBones(buf, read, p13, p14, p15, p16);
+            worldBones = ComputeRestPoseBones(buf, read, p13, p14, p15, p16, sampleFrame: sampleFrame);
         }
         Dictionary<int, int> drawMap = ParseDrawBoneMap(buf, p12, p13, mesh);
         return DecodeVifMesh(drifterIndex, mesh, worldBones, drawMap);

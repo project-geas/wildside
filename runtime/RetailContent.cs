@@ -591,6 +591,7 @@ public partial class RetailContent : Node
 
     /// <summary>Builds a Godot 3D <see cref="ArrayMesh"/> for monster <paramref name="monsterId"/> from <c>BTL/BTLMON.BIN</c> sub-block 14, textured with sub-blocks 5–6.</summary>
     private readonly ArrayMesh?[] _drifterMeshes = new ArrayMesh?[4];
+    private readonly ArrayMesh[]?[] _drifterWalkFrames = new ArrayMesh[]?[4];
 
     /// <summary>
     /// Decodes and caches the high-poly PS2 3D skeletal model for playable Drifter <paramref name="drifterIndex"/>
@@ -654,6 +655,78 @@ public partial class RetailContent : Node
         arrayMesh.SurfaceSetMaterial(0, mat);
         _drifterMeshes[drifterIndex] = arrayMesh;
         return arrayMesh;
+    }
+
+    /// <summary>
+    /// Decodes a smooth walking animation frame cycle for Drifter <paramref name="drifterIndex"/> (0..3).
+    /// Virginia uses her retail 60-frame walk cycle from <c>STG/STGANM.BIN</c> (0x002710..0x0052F0);
+    /// Jet, Clive, and Gallows sample their native <c>STG/STGMAP.BIN</c> animations.
+    /// </summary>
+    public ArrayMesh[] LoadDrifterWalkFrames(int drifterIndex)
+    {
+        if (drifterIndex < 0 || drifterIndex > 3) return [];
+        if (_drifterWalkFrames[drifterIndex] is { } cached) return cached;
+        ArrayMesh? idleMesh = LoadDrifterMesh(drifterIndex);
+        if (idleMesh is null) return [];
+        Material? sharedMat = idleMesh.SurfaceGetMaterial(0);
+        string mapPath = Path.Combine(GlobalRoot, RetailInstallation.DiscFolder, Wild3Map.File);
+        if (!File.Exists(mapPath)) return [idleMesh];
+
+        byte[]? walkAnim = null;
+        int frameCount = 8;
+        float maxFrame = 60f;
+        if (drifterIndex == 0)
+        {
+            frameCount = 12;
+            maxFrame = 60f;
+            string stgAnmPath = Path.Combine(GlobalRoot, RetailInstallation.DiscFolder, Wild3AnimationArchive.StageAnimFile);
+            if (File.Exists(stgAnmPath))
+            {
+                using FileStream af = File.OpenRead(stgAnmPath);
+                if (af.Length >= 0x0052F0)
+                {
+                    af.Seek(0x002710, SeekOrigin.Begin);
+                    walkAnim = new byte[0x0052F0 - 0x002710];
+                    af.ReadExactly(walkAnim, 0, walkAnim.Length);
+                }
+            }
+        }
+        else
+        {
+            maxFrame = drifterIndex == 2 ? 120f : 110f;
+        }
+
+        var frames = new List<ArrayMesh>(frameCount);
+        using FileStream stream = File.OpenRead(mapPath);
+        for (int f = 0; f < frameCount; f++)
+        {
+            float sampleFrame = 1f + (f * (maxFrame - 1f) / frameCount);
+            if (Wild3MonsterArchive.DecodeDrifterModel(stream, drifterIndex, walkAnim, sampleFrame) is not { } m || m.Vertices.Length == 0 || m.Indices.Length == 0)
+                continue;
+            var positions = new Vector3[m.Vertices.Length];
+            var normals = new Vector3[m.Vertices.Length];
+            var uvs = new Vector2[m.Vertices.Length];
+            for (int i = 0; i < m.Vertices.Length; i++)
+            {
+                Wild3MonsterVertex v = m.Vertices[i];
+                positions[i] = new Vector3(v.X, v.Y, v.Z);
+                normals[i] = new Vector3(v.Nx, v.Ny, v.Nz);
+                uvs[i] = new Vector2(v.U, v.V);
+            }
+            var arrays = new Godot.Collections.Array();
+            arrays.Resize((int)Mesh.ArrayType.Max);
+            arrays[(int)Mesh.ArrayType.Vertex] = positions;
+            arrays[(int)Mesh.ArrayType.Normal] = normals;
+            arrays[(int)Mesh.ArrayType.TexUV] = uvs;
+            arrays[(int)Mesh.ArrayType.Index] = m.Indices;
+            var am = new ArrayMesh();
+            am.AddSurfaceFromArrays(Mesh.PrimitiveType.Triangles, arrays);
+            if (sharedMat is not null) am.SurfaceSetMaterial(0, sharedMat);
+            frames.Add(am);
+        }
+        ArrayMesh[] result = frames.Count > 0 ? frames.ToArray() : [idleMesh];
+        _drifterWalkFrames[drifterIndex] = result;
+        return result;
     }
 
     public ArrayMesh? LoadMonsterMesh(int monsterId)

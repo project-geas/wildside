@@ -156,6 +156,11 @@ public partial class BattleScene : Control
         Vector2 vpSize = GetViewport().GetVisibleRect().Size;
         if (vpSize.X < 320f || vpSize.Y < 240f) vpSize = new Vector2(1280, 720);
         Size = vpSize;
+        GetViewport().SizeChanged += () =>
+        {
+            Vector2 sNow = GetViewport().GetVisibleRect().Size;
+            if (sNow.X >= 320f && sNow.Y >= 240f) Size = sNow;
+        };
 
         // 1. Full-screen 3D Filgaia desert battle arena with 3-point cel-friendly lighting.
         _arenaViewport3D = new SubViewportContainer
@@ -368,7 +373,7 @@ public partial class BattleScene : Control
             BorderWidthLeft = 1, BorderWidthRight = 1, BorderWidthTop = 1, BorderWidthBottom = 1,
         };
 
-        PanelContainer enemyPanel = CreateAnchoredPanel(0.015f, 0.02f, 0.40f, 0.19f);
+        PanelContainer enemyPanel = CreateAnchoredPanel(0.015f, 0.02f, 0.40f, 0.155f);
         var enemyBox = new VBoxContainer { MouseFilter = MouseFilterEnum.Ignore };
         enemyBox.AddThemeConstantOverride("separation", 4);
         _enemyLabel = MakeLabel(font, 16);
@@ -2148,8 +2153,9 @@ public partial class BattleScene : Control
             }
         }
         Color cmdTint = battle.Outcome == Wild3BattleOutcome.Ongoing ? Colors.White : new Color(1f, 1f, 1f, 0.42f);
-        if (_crossWheelPanel is not null) _crossWheelPanel.Modulate = cmdTint;
-        if (_cmdPanel is not null) _cmdPanel.Modulate = cmdTint;
+        bool ongoing = battle.Outcome == Wild3BattleOutcome.Ongoing;
+        if (_crossWheelPanel is not null) { _crossWheelPanel.Visible = ongoing; _crossWheelPanel.Modulate = Colors.White; }
+        if (_cmdPanel is not null) { _cmdPanel.Visible = ongoing; _cmdPanel.Modulate = Colors.White; }
         HighlightCommands();
     }
 
@@ -2493,6 +2499,9 @@ public partial class BattleScene : Control
 
     public override void _Process(double delta)
     {
+        Vector2 vpNow = GetViewport().GetVisibleRect().Size;
+        if (vpNow.X >= 320f && vpNow.Y >= 240f && (MathF.Abs(Size.X - vpNow.X) > 1f || MathF.Abs(Size.Y - vpNow.Y) > 1f))
+            Size = vpNow;
         if (_transportMount3D is not null && GodotObject.IsInstanceValid(_transportMount3D))
         {
             float omega = MathF.Tau / MathF.Max(0.4f, _idleAnimCycleSeconds);

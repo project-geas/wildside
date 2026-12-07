@@ -3390,15 +3390,29 @@ public partial class StageScene : Node3D
                         && playerNode.GetNodeOrNull<Node3D>("DrifterAvatar") is { } walkAvatar)
                     {
                         _walkAnimTime += (float)delta;
-                        walkAvatar.Position = new Vector3(0f, MathF.Abs(MathF.Sin(_walkAnimTime * 11f)) * 2.2f, 0f);
-                        walkAvatar.RotationDegrees = new Vector3(4f, 0f, MathF.Sin(_walkAnimTime * 11f) * 3.5f);
+                        int leaderIdx = Math.Clamp(_content.World.ActiveLeaderIndex, 0, 3);
+                        ArrayMesh[] walkFrames = _content.LoadDrifterWalkFrames(leaderIdx);
+                        if (walkFrames.Length > 0 && walkAvatar.GetNodeOrNull<MeshInstance3D>("DrifterMesh") is { } walkMi)
+                        {
+                            int fi = (int)(_walkAnimTime * 14f) % walkFrames.Length;
+                            if (!ReferenceEquals(walkMi.Mesh, walkFrames[fi])) walkMi.Mesh = walkFrames[fi];
+                        }
+                        walkAvatar.Position = Vector3.Zero;
+                        walkAvatar.RotationDegrees = Vector3.Zero;
                     }
                 }
                 else if (_content.World.ActiveTransport == Wild3Transport.Foot
                     && playerNode.GetNodeOrNull<Node3D>("DrifterAvatar") is { } idleAvatar)
                 {
-                    idleAvatar.Position = idleAvatar.Position.Lerp(Vector3.Zero, Math.Min(1f, (float)delta * 12f));
-                    idleAvatar.RotationDegrees = idleAvatar.RotationDegrees.Lerp(Vector3.Zero, Math.Min(1f, (float)delta * 12f));
+                    int leaderIdx = Math.Clamp(_content.World.ActiveLeaderIndex, 0, 3);
+                    if (_content.LoadDrifterMesh(leaderIdx) is { } idleMesh
+                        && idleAvatar.GetNodeOrNull<MeshInstance3D>("DrifterMesh") is { } idleMi
+                        && !ReferenceEquals(idleMi.Mesh, idleMesh))
+                    {
+                        idleMi.Mesh = idleMesh;
+                    }
+                    idleAvatar.Position = Vector3.Zero;
+                    idleAvatar.RotationDegrees = Vector3.Zero;
                 }
             }
             Vector3 pos = playerNode.Position;
