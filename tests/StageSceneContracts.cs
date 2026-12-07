@@ -223,43 +223,54 @@ public partial class StageSceneContracts : Node
                         GetViewport().GetTexture().GetImage().SavePng(ngPath);
                     }
                 }
-                // Dismiss opening dialogue and actually walk on the train roof to verify movement does NOT teleport Virginia off the train!
-                for (int d = 0; d < 12 && ngScene.EventStatus == Wol.Games.WildArms.Scripts.ScriptStatus.Waiting; d++)
-                    ngScene.AdvanceEvent();
+                // Step through the retail D50 opening train cutscene -> 4-Drifter standoff (slice 910) -> 4-Drifter Prologue Select -> Virginia's Prologue (d01.bin).
+                string? captureDir = null;
+                foreach (string arg in OS.GetCmdlineUserArgs())
+                    if (arg.StartsWith("--capture-newgame=", StringComparison.Ordinal))
+                        captureDir = Path.GetDirectoryName(arg["--capture-newgame=".Length..]) ?? ".";
+
+                for (int step = 0; step < 12 && ngScene.OpeningCutsceneActive && ngScene.StageSlice != 910; step++)
+                    ngScene.AdvanceOpeningCutscene();
+                await Frames(4);
+                GD.Print($"NEWGAME_STANDOFF: slice={ngScene.StageSlice} active={ngScene.OpeningCutsceneActive} dlg={ngScene.ActiveDialogue}");
+                if (captureDir is not null)
+                    GetViewport().GetTexture().GetImage().SavePng(Path.Combine(captureDir, "02_train_standoff_910.png"));
+
+                ngScene.FinishOpeningCutscene();
+                await Frames(4);
+                if (!ngScene.PrologueSelectOpen)
+                    throw new InvalidOperationException("Finishing the D50 opening cutscene did not open the 4-Drifter Prologue Select.");
+                if (captureDir is not null)
+                    GetViewport().GetTexture().GetImage().SavePng(Path.Combine(captureDir, "03_prologue_select.png"));
+
+                string chosenStage = ngScene.ConfirmPrologueSelection();
+                await Frames(6);
+                Vector3 d01Start = ngScene.Field?.Actors.TryGetValue("0", out Node3D? d01P) == true ? d01P.Position : new Vector3(9999f, 9999f, 9999f);
+                GD.Print($"NEWGAME_PROLOGUE: stage={chosenStage} slice={ngScene.StageSlice} party={ngContent.World.Party.Count} p0={d01Start} camPos={ngScene.Field?.Camera?.GlobalPosition}");
+                if (captureDir is not null)
+                    GetViewport().GetTexture().GetImage().SavePng(Path.Combine(captureDir, "04_virginia_prologue_d01.png"));
+
                 Input.ActionPress("ps_right");
                 await Frames(18);
                 Input.ActionRelease("ps_right");
                 await Frames(2);
                 Vector3 movedPlayer = ngScene.Field?.Actors.TryGetValue("0", out Node3D? ngP2) == true ? ngP2.Position : new Vector3(9999f, 9999f, 9999f);
-                GD.Print($"NEWGAME_AFTER_MOVE: slice={ngScene.StageSlice} p0={movedPlayer}");
-                foreach (string arg in OS.GetCmdlineUserArgs())
-                {
-                    if (arg.StartsWith("--capture-newgame=", StringComparison.Ordinal))
-                    {
-                        string ngPath = arg["--capture-newgame=".Length..];
-                        string carPath = Path.Combine(Path.GetDirectoryName(ngPath) ?? ".", "passenger_car_908.png");
-                        ngScene.RunEvent(5);
-                        for (int w = 0; w < 15 && ngScene.EventStatus == Wol.Games.WildArms.Scripts.ScriptStatus.Waiting; w++)
-                            ngScene.AdvanceEvent();
-                        ngScene.ApplyPendingWarp();
-                        await Frames(4);
-                        GetViewport().GetTexture().GetImage().SavePng(carPath);
-                        GD.Print($"NEWGAME_908: slice={ngScene.StageSlice} p0={ngScene.Field?.Actors["0"].Position} camPos={ngScene.Field?.Camera?.GlobalPosition}");
-                    }
-                }
+                GD.Print($"NEWGAME_AFTER_MOVE: stage={ngScene.StageName} p0={movedPlayer} dist={movedPlayer.DistanceTo(d01Start):F2}");
+
                 ngScene.QueueFree();
                 AddChild(scene);
                 scene.Visible = true;
                 ngContent.World.StageModule = prevStageMod;
                 ngContent.World.MapSlice = prevMapSlice;
                 ngContent.World[500] = prevFlag500;
+                if (ngContent.Catalog is { } restoreCat) ngContent.World.ConvergeFullParty(restoreCat);
                 await Frames(2);
                 if (ngPlayer.Length() > 250f || ngPlayer.Y < -5f)
                     throw new InvalidOperationException($"New Game StageScene placed Virginia off the train at {ngPlayer}.");
-                if (movedPlayer.DistanceTo(ngPlayer) < 5f)
-                    throw new InvalidOperationException($"Walking on D50 did not move Virginia (stayed at {movedPlayer}).");
-                if (Math.Abs(movedPlayer.Y) > 5f || Math.Abs(movedPlayer.X) > 1500f || Math.Abs(movedPlayer.Z) > 160f)
-                    throw new InvalidOperationException($"Walking on D50 teleported Virginia off the train to {movedPlayer}.");
+                if (!string.Equals(chosenStage, "d01.bin", StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidOperationException($"Default prologue selection entered {chosenStage} instead of d01.bin.");
+                if (movedPlayer.DistanceTo(d01Start) < 5f)
+                    throw new InvalidOperationException($"Walking in Virginia's prologue (d01.bin) did not move Virginia (stayed at {movedPlayer}).");
             }
 
             // Drive Stage 18 (d50.bin, New Runaway Express) Entry 1 live on StageScene's Wild3EventVm:

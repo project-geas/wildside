@@ -134,8 +134,25 @@ public partial class StageScene : Node3D
     private bool _isDynamicVehicleStage;
     private float _dynamicWalkMinX = -630f, _dynamicWalkMaxX = 630f;
     private bool _hasStaticRoomBounds;
-    private float _roomMinX, _roomMaxX, _roomMinZ, _roomMaxZ, _roomMaxY;
+    private float _roomMinX, _roomMaxX, _roomMinZ, _roomMaxZ, _roomMaxY, _roomFloorY, _roomSpawnX, _roomSpawnZ;
     private bool _suppressEventWarp;
+    private bool _openingCutsceneActive;
+    private int _openingCutsceneStep;
+    private PanelContainer? _prologuePanel;
+    private Label? _prologueLabel;
+    private readonly PanelContainer[] _prologueCards = new PanelContainer[4];
+    private readonly TextureRect[] _prologuePortraits = new TextureRect[4];
+    private readonly Label[] _prologueNames = new Label[4];
+    public bool OpeningCutsceneActive => _openingCutsceneActive;
+    public bool PrologueSelectOpen => _prologuePanel?.Visible ?? false;
+    public int SelectedPrologueIndex { get; private set; }
+    private static readonly (string Drifter, string ShortName, string Subtitle, string Stage, string Gear)[] PrologueChoices =
+    [
+        ("Virginia Maxwell",  "Virginia", "D01 Gob's Hideout",       "d01.bin", "Twin Shooters / Tindercrest"),
+        ("Jet Enduro",        "Jet",      "D04 Doomed to Obscurity", "d04.bin", "Assault Rifle / Boomerang"),
+        ("Clive Winslett",    "Clive",    "D02 Den of Miasma",       "d02.bin", "Sniper Rifle / Bombs"),
+        ("Gallows Carradine", "Gallows",  "D03 Fallen Sanctuary",    "d03.bin", "Shotgun / Freezer"),
+    ];
     private Vector3? _lastPlayerPos;
     private float _encounterWarningTimer;
     private int _campPage;
@@ -322,46 +339,7 @@ public partial class StageScene : Node3D
                     || string.Equals(initialStage, "d05.bin", StringComparison.OrdinalIgnoreCase))
                 && _content.World.ValueCount > 500 && _content.World[500] == 0)
             {
-                _content.World[500] = 1;
-                // Retail D50 opening: ev=2 warps from the exterior establishing slice (905) into the passenger car interior (906).
-                RunEvent(2);
-                for (int w = 0; w < 20 && _eventVm?.PendingWarp is null && EventStatus == ScriptStatus.Waiting; w++)
-                    AdvanceEvent();
-                if (_eventVm?.PendingWarp is not null)
-                    ApplyPendingWarp();
-                _suppressEventWarp = true;
-                bool foundOpening = false;
-                for (int ev = 0; ev < 40 && !foundOpening; ev++)
-                {
-                    RunEvent(ev);
-                    for (int step = 0; step < 30 && !foundOpening; step++)
-                    {
-                        int letters = 0;
-                        foreach (char c in ActiveDialogue) if (char.IsLetter(c)) letters++;
-                        if (_eventVm is { WaitingForMessage: true } && letters >= 8)
-                        {
-                            foundOpening = true;
-                            break;
-                        }
-                        if (EventStatus == ScriptStatus.Waiting) AdvanceEvent();
-                        else break;
-                    }
-                }
-                _suppressEventWarp = false;
-                if (_field.Actors.TryGetValue("0", out Node3D? openingPlayer))
-                {
-                    if (_hasStaticRoomBounds)
-                        _field.SetActorPosition("0", new Vector3((_roomMinX + _roomMaxX) * 0.5f, 0f, (_roomMinZ + _roomMaxZ) * 0.45f));
-                    else if (_isDynamicVehicleStage)
-                        _field.SetActorPosition("0", Vector3.Zero);
-                    Vector3 eye = openingPlayer.Position + _field.CameraOffset;
-                    Vector3 tgt = openingPlayer.Position + new Vector3(0f, (_isDynamicVehicleStage || _hasStaticRoomBounds) ? 16f : 0.5f, 0f);
-                    _field.SetCameraView(eye, tgt);
-                    if (_field.Camera is { } cam && eye.DistanceSquaredTo(tgt) > 0.0001f)
-                        cam.LookAtFromPosition(eye, tgt, Vector3.Up);
-                    _field.FollowCamera("0");
-                }
-                UpdateCompassHud();
+                StartD50OpeningCutscene();
             }
         }
         else
@@ -468,6 +446,8 @@ public partial class StageScene : Node3D
         // The stage's map slice: the retail's own code states the stage it changes to and the slice it stands in.
         _slots ??= new Wild3StageSlots(StageChanges(interpreter));
         StageSlice = overrideSlice ?? _slots.SliceOf(Stage.Index);
+        if (StageSlice < 0 && _map is not null)
+            StageSlice = ResolveFirstOwnMapSlice(interpreter.EventData.ImageAt(Stage.Index), Stage.Index, _map.Slices.Count);
 
         // The stage's own area: the cells and the numbers the disc's map holds for it.
         Wild3MapSlice? area = null;
@@ -563,6 +543,7 @@ public partial class StageScene : Node3D
             _roomMinX = float.MaxValue; _roomMaxX = float.MinValue;
             _roomMinZ = float.MaxValue; _roomMaxZ = float.MinValue;
             _roomMaxY = 0f;
+            _roomFloorY = 0f;
             int placedDynamicCars = 0;
             bool placedLocomotive = false;
             bool placedTerrain = false;
@@ -606,6 +587,42 @@ public partial class StageScene : Node3D
                         _roomMinX = minX; _roomMaxX = maxX;
                         _roomMinZ = minZ; _roomMaxZ = maxZ;
                         _roomMaxY = maxY;
+                        float cx = (minX + maxX) * 0.5f;
+                        float cz = (minZ + maxZ) * 0.45f;
+                        float bestDistSq = float.MaxValue;
+                        float bestFloorX = cx, bestFloorY = 0f, bestFloorZ = cz;
+                        foreach (Wild3StageModelPart fp in sm.Parts)
+                        {
+                            if (fp.IsAdditive) continue;
+                            Wild3StageMesh fm = fp.Mesh;
+                            for (int ft = 0; ft < fm.TriangleCount; ft++)
+                            {
+                                Wild3StageMesh.Corner fc0 = fm.Corners[fm.Triangles[ft * 3]];
+                                Wild3StageMesh.Corner fc1 = fm.Corners[fm.Triangles[ft * 3 + 1]];
+                                Wild3StageMesh.Corner fc2 = fm.Corners[fm.Triangles[ft * 3 + 2]];
+                                Vector3 fv0 = new(fc0.Place.X, -fc0.Place.Y, fc0.Place.Z);
+                                Vector3 fv1 = new(fc1.Place.X, -fc1.Place.Y, fc1.Place.Z);
+                                Vector3 fv2 = new(fc2.Place.X, -fc2.Place.Y, fc2.Place.Z);
+                                Vector3 fn = (fv1 - fv0).Cross(fv2 - fv0);
+                                float flen = fn.Length();
+                                if (flen < 1f || MathF.Abs(fn.Y) / flen < 0.75f) continue;
+                                float avgY = (fv0.Y + fv1.Y + fv2.Y) / 3f;
+                                if (avgY > minY + (maxY - minY) * 0.65f) continue; // ignore ceiling triangles
+                                float tx = (fv0.X + fv1.X + fv2.X) / 3f;
+                                float tz = (fv0.Z + fv1.Z + fv2.Z) / 3f;
+                                float dSq = (tx - cx) * (tx - cx) + (tz - cz) * (tz - cz);
+                                if (dSq < bestDistSq)
+                                {
+                                    bestDistSq = dSq;
+                                    bestFloorX = tx;
+                                    bestFloorY = avgY;
+                                    bestFloorZ = tz;
+                                }
+                            }
+                        }
+                        _roomSpawnX = bestFloorX;
+                        _roomFloorY = bestDistSq < float.MaxValue ? bestFloorY : 0f;
+                        _roomSpawnZ = bestFloorZ;
                     }
                 }
                 else
@@ -766,10 +783,10 @@ public partial class StageScene : Node3D
                 int wBase = corners.Count;
                 float padX = Math.Min(16f, (_roomMaxX - _roomMinX) * 0.1f);
                 float padZ = Math.Min(16f, (_roomMaxZ - _roomMinZ) * 0.1f);
-                corners.Add(new Godot.Collections.Array { _roomMinX + padX, 0f, _roomMinZ + padZ });
-                corners.Add(new Godot.Collections.Array { _roomMaxX - padX, 0f, _roomMinZ + padZ });
-                corners.Add(new Godot.Collections.Array { _roomMaxX - padX, 0f, _roomMaxZ - padZ });
-                corners.Add(new Godot.Collections.Array { _roomMinX + padX, 0f, _roomMaxZ - padZ });
+                corners.Add(new Godot.Collections.Array { _roomMinX + padX, _roomFloorY, _roomMinZ + padZ });
+                corners.Add(new Godot.Collections.Array { _roomMaxX - padX, _roomFloorY, _roomMinZ + padZ });
+                corners.Add(new Godot.Collections.Array { _roomMaxX - padX, _roomFloorY, _roomMaxZ - padZ });
+                corners.Add(new Godot.Collections.Array { _roomMinX + padX, _roomFloorY, _roomMaxZ - padZ });
                 triangles.Add(new Godot.Collections.Dictionary { ["vertices"] = new Godot.Collections.Array { wBase, wBase + 1, wBase + 2 } });
                 triangles.Add(new Godot.Collections.Dictionary { ["vertices"] = new Godot.Collections.Array { wBase, wBase + 2, wBase + 3 } });
             }
@@ -900,7 +917,7 @@ public partial class StageScene : Node3D
             Vector3 standPos = _field.Actors["0"].Position;
             if (_hasStaticRoomBounds && (standPos.X < _roomMinX + 8f || standPos.X > _roomMaxX - 8f || standPos.Z < _roomMinZ + 8f || standPos.Z > _roomMaxZ - 8f))
             {
-                standPos = new Vector3((_roomMinX + _roomMaxX) * 0.5f, 0f, (_roomMinZ + _roomMaxZ) * 0.45f);
+                standPos = new Vector3(_roomSpawnX, _roomFloorY, _roomSpawnZ);
                 _field.SetActorPosition("0", standPos);
             }
 
@@ -1326,6 +1343,7 @@ public partial class StageScene : Node3D
         AddChild(_compassPanel);
         RefreshEcnHud();
 
+        BuildPrologueSelectOverlay(font);
         _fadeRect = new ColorRect
         {
             AnchorRight = 1,
@@ -3238,7 +3256,9 @@ public partial class StageScene : Node3D
         if (BattleOverlayOpen) return;
         if (_field.Actors.TryGetValue("0", out Node3D? playerNode))
         {
-            bool canWalk = (_dialoguePanel is null || !_dialoguePanel.Visible)
+            bool canWalk = !_openingCutsceneActive
+                && !PrologueSelectOpen
+                && (_dialoguePanel is null || !_dialoguePanel.Visible)
                 && (_campPanel is null || !_campPanel.Visible)
                 && (_shopPanel is null || !_shopPanel.Visible)
                 && (_worldMapPanel is null || !_worldMapPanel.Visible)
@@ -3276,7 +3296,7 @@ public partial class StageScene : Node3D
                         float padZ = Math.Min(16f, (_roomMaxZ - _roomMinZ) * 0.1f);
                         next.X = Math.Clamp(next.X, _roomMinX + padX, _roomMaxX - padX);
                         next.Z = Math.Clamp(next.Z, _roomMinZ + padZ, _roomMaxZ - padZ);
-                        next.Y = 0f;
+                        next.Y = _roomFloorY;
                     }
                     else
                     {
@@ -3621,6 +3641,36 @@ public partial class StageScene : Node3D
                 else if (_campPage == 1) RefundCampArm();
                 else if (_campPage == 2) UseCampMigrantSeal();
                 else if (_campPage == 3) { ToggleCampMenu(); PlayIntermissionMovie(_intermissionGalleryIndex++ % 4); }
+                GetViewport().SetInputAsHandled();
+                return;
+            }
+            return;
+        }
+        if (PrologueSelectOpen)
+        {
+            if (@event.IsActionPressed("ps_left") || @event.IsActionPressed("ps_up"))
+                SelectPrologueIndex(-1);
+            else if (@event.IsActionPressed("ps_right") || @event.IsActionPressed("ps_down"))
+                SelectPrologueIndex(1);
+            else if (@event.IsActionPressed("ps_circle") || @event.IsActionPressed("ps_start"))
+                ConfirmPrologueSelection();
+            GetViewport().SetInputAsHandled();
+            return;
+        }
+        if (_openingCutsceneActive)
+        {
+            if (@event.IsActionPressed("ps_start") || @event is InputEventKey { Keycode: Key.Enter or Key.KpEnter or Key.Escape })
+            {
+                FinishOpeningCutscene();
+                GetViewport().SetInputAsHandled();
+                return;
+            }
+            if (@event.IsActionPressed("ps_circle"))
+            {
+                if (_dialogueLabel is { VisibleCharacters: >= 0 } && _dialogueLabel.VisibleCharacters < _dialogueLabel.Text.Length)
+                    _dialogueLabel.VisibleCharacters = -1;
+                else
+                    AdvanceOpeningCutscene();
                 GetViewport().SetInputAsHandled();
                 return;
             }
@@ -4172,7 +4222,9 @@ public partial class StageScene : Node3D
     private void UpdateCompassHud()
     {
         if (_compassPanel is null || _compassLabel is null) return;
-        bool overlayActive = (_dialoguePanel?.Visible ?? false)
+        bool overlayActive = _openingCutsceneActive
+            || PrologueSelectOpen
+            || (_dialoguePanel?.Visible ?? false)
             || (_campPanel?.Visible ?? false)
             || (_shopPanel?.Visible ?? false)
             || (_worldMapPanel?.Visible ?? false)
@@ -4259,6 +4311,7 @@ public partial class StageScene : Node3D
         _stagePropsRoot = null;
         _stageChestNode = null;
         _stageChestLid = null;
+        if (_openingCutsceneActive || string.Equals(StageName, "d50.bin", StringComparison.OrdinalIgnoreCase)) return;
         _saveGemNode = null;
         _saveGemCrystal = null;
         _stageChestId = -1;
@@ -4453,5 +4506,290 @@ public partial class StageScene : Node3D
             return _campStatus;
         }
         return "";
+    }
+
+    /// <summary>Starts the retail D50 New Runaway Express opening cutscene ("The Sting") leading into the 4-Drifter Prologue Select.</summary>
+    private void StartD50OpeningCutscene()
+    {
+        _openingCutsceneActive = true;
+        _openingCutsceneStep = 0;
+        if (_ecnLabel is not null) _ecnLabel.Visible = false;
+        if (_dialoguePromptLabel is not null) _dialoguePromptLabel.Text = "[Circle] Next   [Start] Skip";
+        // Beat 0: warp from exterior establishing slice (905) into passenger car vestibule (slice 906) and run ev[6] ("Miss, please...").
+        Load("d50.bin", 906);
+        RunOpeningCutsceneEvent(6);
+        UpdateCompassHud();
+    }
+
+    private void RunOpeningCutsceneEvent(int evIndex)
+    {
+        _suppressEventWarp = true;
+        RunEvent(evIndex);
+        for (int step = 0; step < 30; step++)
+        {
+            int letters = 0;
+            foreach (char c in ActiveDialogue) if (char.IsLetter(c)) letters++;
+            if (_eventVm is { WaitingForMessage: true } && letters >= 6) break;
+            if (EventStatus == ScriptStatus.Waiting) AdvanceEvent();
+            else break;
+        }
+        _suppressEventWarp = false;
+    }
+
+    /// <summary>Advances the D50 opening train cutscene to the next dialogue line, next train car beat, or the 4-Drifter Prologue Select.</summary>
+    public void AdvanceOpeningCutscene()
+    {
+        if (!_openingCutsceneActive) return;
+        _suppressEventWarp = true;
+        if (_eventVm is { WaitingForMessage: true })
+            AdvanceEvent();
+        for (int step = 0; step < 12 && _eventVm is { WaitingForMessage: false } && EventStatus == ScriptStatus.Waiting; step++)
+            AdvanceEvent();
+        _suppressEventWarp = false;
+
+        if (_eventVm is { WaitingForMessage: true } && ActiveDialogue.Length > 0)
+            return;
+
+        _openingCutsceneStep++;
+        if (_openingCutsceneStep == 1)
+        {
+            // Beat 1: Ark cargo car (slice 910) — "Thank goodness... Everything seems to be in order."
+            Load("d50.bin", 910);
+            SpawnStandoffDrifters();
+            RunOpeningCutsceneEvent(7);
+        }
+        else if (_openingCutsceneStep == 2)
+        {
+            // Beat 2: Ark cargo car standoff — "Heh... Looks like we've got company."
+            RunOpeningCutsceneEvent(21);
+        }
+        else
+        {
+            FinishOpeningCutscene();
+        }
+    }
+
+    private void SpawnStandoffDrifters()
+    {
+        if (!_field.Actors.TryGetValue("0", out Node3D? p0)) return;
+        Vector3 center = p0.Position;
+        var offsets = new (int Id, Vector3 Offset, float Yaw)[]
+        {
+            (1, new Vector3(-36f, 0f, -26f), 0.7f),   // Jet
+            (2, new Vector3( 36f, 0f, -26f), -0.7f),  // Clive
+            (3, new Vector3(  0f, 0f, -44f), 0.0f),   // Gallows
+        };
+        foreach (var (id, off, yaw) in offsets)
+        {
+            if (_content.LoadDrifterMesh(id) is not { } mesh) continue;
+            Aabb bounds = mesh.GetAabb();
+            float targetH = id == 3 ? 31f : (id == 2 ? 30f : 28.5f);
+            float s = bounds.Size.Y > 0.1f ? targetH / bounds.Size.Y : 0.18f;
+            Vector3 bCenter = bounds.GetCenter();
+            var npc = new Node3D
+            {
+                Name = $"StandoffDrifter_{id}",
+                Position = new Vector3(center.X + off.X, center.Y, center.Z + off.Z),
+                Rotation = new Vector3(0f, yaw, 0f),
+                Scale = new Vector3(s, s, s),
+            };
+            npc.AddChild(new MeshInstance3D
+            {
+                Mesh = mesh,
+                Position = new Vector3(-bCenter.X, -bounds.Position.Y, -bCenter.Z),
+            });
+            _field.AddChild(npc);
+        }
+    }
+
+    /// <summary>Completes or skips the D50 opening train cutscene and opens the retail 4-Drifter Prologue Select screen.</summary>
+    public void FinishOpeningCutscene()
+    {
+        _openingCutsceneActive = false;
+        if (_content.World.ValueCount > 500) _content.World[500] = 1;
+        if (_dialoguePanel is not null) _dialoguePanel.Visible = false;
+        if (_dialoguePromptLabel is not null) _dialoguePromptLabel.Text = "[Circle] Next >>";
+        OpenPrologueSelect();
+    }
+
+    private void BuildPrologueSelectOverlay(FontFile? font)
+    {
+        _prologuePanel = CreateWindowPanel(0.10f, 0.14f, 0.90f, 0.86f, visible: false, ignoreMouse: true);
+        var root = new VBoxContainer { MouseFilter = Control.MouseFilterEnum.Ignore };
+        root.AddThemeConstantOverride("separation", 14);
+
+        var title = new Label
+        {
+            Text = "SELECT DRIFTER PROLOGUE",
+            HorizontalAlignment = HorizontalAlignment.Center,
+            Modulate = new Color(1.0f, 0.88f, 0.42f),
+            MouseFilter = Control.MouseFilterEnum.Ignore,
+        };
+        ApplyFont(title, font, 24);
+        root.AddChild(title);
+
+        var cardRow = new HBoxContainer
+        {
+            Alignment = BoxContainer.AlignmentMode.Center,
+            MouseFilter = Control.MouseFilterEnum.Ignore,
+        };
+        cardRow.AddThemeConstantOverride("separation", 18);
+        for (int i = 0; i < 4; i++)
+        {
+            var card = new PanelContainer
+            {
+                CustomMinimumSize = new Vector2(150f, 168f),
+                MouseFilter = Control.MouseFilterEnum.Ignore,
+            };
+            card.AddThemeStyleboxOverride("panel", new StyleBoxFlat
+            {
+                BgColor = new Color(0.06f, 0.09f, 0.19f, 0.96f),
+                BorderColor = new Color(0.45f, 0.52f, 0.72f),
+                BorderWidthLeft = 2, BorderWidthRight = 2, BorderWidthTop = 2, BorderWidthBottom = 2,
+                ContentMarginLeft = 8, ContentMarginRight = 8, ContentMarginTop = 8, ContentMarginBottom = 8,
+            });
+            var col = new VBoxContainer
+            {
+                Alignment = BoxContainer.AlignmentMode.Center,
+                MouseFilter = Control.MouseFilterEnum.Ignore,
+            };
+            col.AddThemeConstantOverride("separation", 6);
+            var tex = new TextureRect
+            {
+                CustomMinimumSize = new Vector2(112f, 112f),
+                ExpandMode = TextureRect.ExpandModeEnum.IgnoreSize,
+                StretchMode = TextureRect.StretchModeEnum.KeepAspectCentered,
+                MouseFilter = Control.MouseFilterEnum.Ignore,
+            };
+            var lbl = new Label
+            {
+                Text = PrologueChoices[i].ShortName,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                Modulate = Colors.White,
+                MouseFilter = Control.MouseFilterEnum.Ignore,
+            };
+            ApplyFont(lbl, font, 16);
+            col.AddChild(tex);
+            col.AddChild(lbl);
+            card.AddChild(col);
+            cardRow.AddChild(card);
+            _prologueCards[i] = card;
+            _prologuePortraits[i] = tex;
+            _prologueNames[i] = lbl;
+        }
+        root.AddChild(cardRow);
+
+        _prologueLabel = new Label
+        {
+            HorizontalAlignment = HorizontalAlignment.Center,
+            SizeFlagsHorizontal = Control.SizeFlags.ExpandFill,
+            SizeFlagsVertical = Control.SizeFlags.ExpandFill,
+            AutowrapMode = TextServer.AutowrapMode.WordSmart,
+            Modulate = new Color(0.95f, 0.94f, 0.86f),
+            MouseFilter = Control.MouseFilterEnum.Ignore,
+        };
+        ApplyFont(_prologueLabel, font, 17);
+        root.AddChild(_prologueLabel);
+
+        _prologuePanel.AddChild(root);
+        AddChild(_prologuePanel);
+    }
+
+    /// <summary>Opens the retail 4-Drifter Prologue Select overlay.</summary>
+    public void OpenPrologueSelect()
+    {
+        if (_prologuePanel is null) return;
+        SelectedPrologueIndex = Math.Clamp(_content.World.NextUncompletedPrologue(), 0, 3);
+        _prologuePanel.Visible = true;
+        if (_ecnLabel is not null) _ecnLabel.Visible = false;
+        RefreshPrologueSelect();
+        UpdateCompassHud();
+    }
+
+    public int SelectPrologueIndex(int delta)
+    {
+        SelectedPrologueIndex = ((SelectedPrologueIndex + delta) % 4 + 4) % 4;
+        RefreshPrologueSelect();
+        return SelectedPrologueIndex;
+    }
+
+    private void RefreshPrologueSelect()
+    {
+        if (_prologueLabel is null) return;
+        for (int i = 0; i < 4; i++)
+        {
+            if (_prologuePortraits[i].Texture is null && _content.LoadPortraitTile(i) is { } pt)
+                _prologuePortraits[i].Texture = pt;
+            bool selected = i == SelectedPrologueIndex;
+            bool cleared = (_content.World.CompletedPrologues & (1 << i)) != 0;
+            if (_prologueCards[i].GetThemeStylebox("panel") is StyleBoxFlat sb)
+            {
+                sb.BorderColor = selected ? new Color(1.0f, 0.86f, 0.32f) : new Color(0.38f, 0.44f, 0.62f);
+                sb.BgColor = selected ? new Color(0.11f, 0.16f, 0.30f, 0.98f) : new Color(0.05f, 0.08f, 0.16f, 0.94f);
+            }
+            _prologueNames[i].Text = $"{(selected ? "> " : "")}{PrologueChoices[i].ShortName}{(cleared ? " [CLEAR]" : "")}";
+            _prologueNames[i].Modulate = selected ? new Color(1.0f, 0.92f, 0.45f) : Colors.White;
+        }
+        var sel = PrologueChoices[SelectedPrologueIndex];
+        _prologueLabel.Text = string.Join("\n", new[]
+        {
+            $"Choose whose prologue begins on Filgaia ({_content.World.CompletedPrologueCount}/4 Complete)",
+            "",
+            $"{sel.Drifter}  —  {sel.Subtitle}",
+            $"Equipment: {sel.Gear}",
+            "",
+            "[Left/Right] Select Drifter    [Circle / Start] Begin Prologue",
+        });
+    }
+
+    /// <summary>Starts the selected Drifter's solo prologue dungeon (D01 Virginia, D04 Jet, D02 Clive, D03 Gallows).</summary>
+    public string ConfirmPrologueSelection()
+    {
+        int choice = Math.Clamp(SelectedPrologueIndex, 0, 3);
+        var sel = PrologueChoices[choice];
+        if (_content.Catalog is { } catalog)
+            _content.World.SetPrologueSoloParty(catalog, choice);
+        _content.World.MapSlice = -1;
+        if (_content.Interpreter is { } interp)
+        {
+            for (int i = 0; i < interp.Stages.Count; i++)
+            {
+                if (string.Equals(interp.Stages[i].Name, sel.Stage, StringComparison.OrdinalIgnoreCase))
+                {
+                    _content.World.StageModule = i;
+                    break;
+                }
+            }
+        }
+        if (_prologuePanel is not null) _prologuePanel.Visible = false;
+        if (_ecnLabel is not null) _ecnLabel.Visible = true;
+        Load(sel.Stage, null);
+        UpdateCompassHud();
+        return sel.Stage;
+    }
+
+    private int ResolveFirstOwnMapSlice(Wild3EventImage image, int stageIndex, int sliceCount)
+    {
+        var probeVm = new Wild3EventVm(null);
+        var probeHost = new Wild3Host(_content.World, _field, null, null, ["0"], [], _content.Catalog, _content.LoadMonsterStats, null);
+        int limit = Math.Min(48, image.EventEntries.Count);
+        for (int ev = 0; ev < limit; ev++)
+        {
+            ScriptMachine m = probeVm.Create(probeHost, 256, 2048);
+            probeVm.Start(m, image, ev, StageName);
+            for (int step = 0; step < 20; step++)
+            {
+                m.Run();
+                if (probeVm.PendingWarp is { } w
+                    && w.MapSlice >= 0 && w.MapSlice < sliceCount
+                    && (w.StageModule < 0 || w.StageModule == stageIndex))
+                {
+                    return w.MapSlice;
+                }
+                if (m.Status == ScriptStatus.Waiting) probeVm.ClearWait();
+                else break;
+            }
+        }
+        return -1;
     }
 }
