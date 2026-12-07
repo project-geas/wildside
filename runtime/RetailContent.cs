@@ -594,22 +594,27 @@ public partial class RetailContent : Node
     private readonly ArrayMesh[]?[] _drifterWalkFrames = new ArrayMesh[]?[4];
     private readonly ArrayMesh[]?[] _drifterIdleFrames = new ArrayMesh[]?[4];
     private readonly ArrayMesh[]?[] _drifterRunFrames = new ArrayMesh[]?[4];
+    private readonly ArrayMesh[]?[,] _drifterBattleClips = new ArrayMesh[]?[4, 18];
     private readonly ArrayMesh[]?[] _monsterIdleFrames = new ArrayMesh[]?[512];
     private readonly ArrayMesh[]?[] _monsterAttackFrames = new ArrayMesh[]?[512];
     private readonly ArrayMesh[]?[] _monsterHurtFrames = new ArrayMesh[]?[512];
     private readonly ArrayMesh[]?[] _monsterDeathFrames = new ArrayMesh[]?[512];
+    private readonly ArrayMesh[]?[] _monsterSpecialFrames = new ArrayMesh[]?[512];
+    private readonly ArrayMesh[]?[] _guardianSummonFrames = new ArrayMesh[]?[12];
+    private readonly ArrayMesh[]?[] _drifterToolFrames = new ArrayMesh[]?[4];
+    private readonly ArrayMesh[]?[] _stgObjFrames = new ArrayMesh[]?[15];
 
     /// <summary>
     /// Decodes and caches the high-poly PS2 3D skeletal model for playable Drifter <paramref name="drifterIndex"/>
     /// (0=Virginia, 1=Jet, 2=Clive, 3=Gallows) from <c>STG/STGMAP.BIN</c> slice 0, textured with their crisp
     /// 256×256 8bpp UV sheet from <c>SYS/SYS.BIN</c> blocks 7–10.
     /// </summary>
-    private static readonly (int IdleStart, int IdleEnd, int WalkStart, int WalkEnd, int RunStart, int RunEnd)[] DrifterStgAnimRanges =
+    private static readonly (int IdleStart, int IdleEnd, int WalkStart, int WalkEnd, int RunStart, int RunEnd, int ToolStart, int ToolEnd)[] DrifterStgAnimRanges =
     [
-        (0x000800, 0x002710, 0x002710, 0x0052F0, 0x00A6D0, 0x00D440), // Virginia (155 bones): 100f idle, 60f walk, 30f run
-        (0x0772C0, 0x078DE0, 0x078DE0, 0x07B0E0, 0x07F2E0, 0x0817A0), // Jet      (132 bones): 100f idle, 60f walk, 30f run
-        (0x0CF120, 0x0D12B0, 0x0D12B0, 0x0D4090, 0x0D91F0, 0x0DC1B0), // Clive    (153 bones): 100f idle, 60f walk, 30f run
-        (0x140F20, 0x143080, 0x143080, 0x146630, 0x14C590, 0x14FA80), // Gallows  (162 bones): 100f idle, 60f walk, 30f run
+        (0x000800, 0x002710, 0x002710, 0x0052F0, 0x00A6D0, 0x00D440, 0x00D440, 0x00FB10), // Virginia (155b): idle, walk, run, tool/action
+        (0x0772C0, 0x078DE0, 0x078DE0, 0x07B0E0, 0x07F2E0, 0x0817A0, 0x0817A0, 0x083B90), // Jet      (132b): idle, walk, run, tool/action
+        (0x0CF120, 0x0D12B0, 0x0D12B0, 0x0D4090, 0x0D91F0, 0x0DC1B0, 0x0DC1B0, 0x0DEA50), // Clive    (153b): idle, walk, run, tool/action
+        (0x140F20, 0x143080, 0x143080, 0x146630, 0x14C590, 0x14FA80, 0x14FA80, 0x1527E0), // Gallows  (162b): idle, walk, run, tool/action
     ];
 
     private byte[]? ReadStageAnimSlice(int start, int end)
@@ -781,6 +786,33 @@ public partial class RetailContent : Node
         return result;
     }
 
+    /// <summary>
+    /// Decodes a smooth 8-frame retail battle animation clip for Drifter <paramref name="drifterIndex"/> (0..3)
+    /// from <c>SYS/J00.BIN</c> driven by <c>BTL/BTLANM.BIN</c> (Idle, Shoot, Gatling, Reload, Arcana, Guard, Item, Hurt, Ko, Victory).
+    /// </summary>
+    public ArrayMesh[] LoadDrifterBattleClipFrames(int drifterIndex, Wild3DrifterBattleClip clip)
+    {
+        if (drifterIndex < 0 || drifterIndex > 3) return [];
+        int ci = Math.Clamp((int)clip, 0, 17);
+        if (_drifterBattleClips[drifterIndex, ci] is { } cached) return cached;
+        ArrayMesh? baseMesh = LoadDrifterMesh(drifterIndex);
+        if (baseMesh is null) return [];
+        Material? sharedMat = baseMesh.SurfaceGetMaterial(0);
+        string j00Path = Path.Combine(GlobalRoot, RetailInstallation.DiscFolder, "SYS", "J00.BIN");
+        string btlAnmPath = Path.Combine(GlobalRoot, RetailInstallation.DiscFolder, "BTL", "BTLANM.BIN");
+        if (!File.Exists(j00Path) || !File.Exists(btlAnmPath)) return LoadDrifterIdleFrames(drifterIndex);
+
+        using FileStream jStream = File.OpenRead(j00Path);
+        using FileStream aStream = File.OpenRead(btlAnmPath);
+        Wild3MonsterMesh[] decoded = Wild3MonsterArchive.DecodeDrifterBattleClip(jStream, aStream, drifterIndex, clip, sampleCount: 8);
+        if (decoded.Length == 0) return LoadDrifterIdleFrames(drifterIndex);
+        var result = new ArrayMesh[decoded.Length];
+        for (int i = 0; i < decoded.Length; i++)
+            result[i] = BuildDrifterArrayMesh(decoded[i], sharedMat);
+        _drifterBattleClips[drifterIndex, ci] = result;
+        return result;
+    }
+
     public ArrayMesh? LoadMonsterMesh(int monsterId)
     {
         if (Monsters is not { } monsters || !File.Exists(MonsterPath)) return null;
@@ -839,6 +871,7 @@ public partial class RetailContent : Node
             Wild3MonsterAnimClip.Attack => _monsterAttackFrames,
             Wild3MonsterAnimClip.Hurt => _monsterHurtFrames,
             Wild3MonsterAnimClip.Death => _monsterDeathFrames,
+            Wild3MonsterAnimClip.Special => _monsterSpecialFrames,
             _ => _monsterIdleFrames,
         };
         if (monsterId >= 0 && monsterId < cache.Length && cache[monsterId] is { } cached)
@@ -864,6 +897,95 @@ public partial class RetailContent : Node
             result[i] = BuildDrifterArrayMesh(decoded[i], sharedMat);
         if (monsterId >= 0 && monsterId < cache.Length)
             cache[monsterId] = result;
+        return result;
+    }
+
+    /// <summary>
+    /// Decodes a smooth 8-frame retail 3D skeletal summon animation for Guardian <paramref name="guardianIndex"/> (0..11)
+    /// from <c>BTL/BTLODT.BIN</c>.
+    /// </summary>
+    public ArrayMesh[] LoadGuardianSummonFrames(int guardianIndex)
+    {
+        int gi = ((guardianIndex % 12) + 12) % 12;
+        if (_guardianSummonFrames[gi] is { } cached) return cached;
+        string odtPath = Path.Combine(GlobalRoot, RetailInstallation.DiscFolder, "BTL", "BTLODT.BIN");
+        if (!File.Exists(odtPath)) return [];
+        using FileStream stream = File.OpenRead(odtPath);
+        Wild3MonsterMesh[] decoded = Wild3MonsterArchive.DecodeGuardianAnimation(stream, gi, sampleCount: 8);
+        if (decoded.Length == 0) return [];
+        var mat = new StandardMaterial3D
+        {
+            AlbedoTexture = LoadGuardianTexture(gi),
+            DiffuseMode = BaseMaterial3D.DiffuseModeEnum.Toon,
+            CullMode = BaseMaterial3D.CullModeEnum.Disabled,
+            Transparency = BaseMaterial3D.TransparencyEnum.AlphaScissor,
+            AlphaScissorThreshold = 0.25f,
+            TextureFilter = BaseMaterial3D.TextureFilterEnum.Linear,
+            Roughness = 0.78f,
+        };
+        var result = new ArrayMesh[decoded.Length];
+        for (int i = 0; i < decoded.Length; i++)
+            result[i] = BuildDrifterArrayMesh(decoded[i], mat);
+        _guardianSummonFrames[gi] = result;
+        return result;
+    }
+
+    /// <summary>
+    /// Decodes an 8-frame retail field Tool / Action animation for Drifter <paramref name="drifterIndex"/> (0..3)
+    /// from <c>SYS/J00.BIN</c> driven by <c>STG/STGANM.BIN</c>.
+    /// </summary>
+    public ArrayMesh[] LoadDrifterToolFrames(int drifterIndex)
+    {
+        if (drifterIndex < 0 || drifterIndex > 3) return [];
+        if (_drifterToolFrames[drifterIndex] is { } cached) return cached;
+        ArrayMesh? baseMesh = LoadDrifterMesh(drifterIndex);
+        if (baseMesh is null) return [];
+        Material? sharedMat = baseMesh.SurfaceGetMaterial(0);
+        var range = DrifterStgAnimRanges[drifterIndex];
+        byte[]? toolAnim = ReadStageAnimSlice(range.ToolStart, range.ToolEnd);
+        string j00Path = Path.Combine(GlobalRoot, RetailInstallation.DiscFolder, "SYS", "J00.BIN");
+        if (toolAnim is null || !File.Exists(j00Path)) return LoadDrifterIdleFrames(drifterIndex);
+
+        const int FrameCount = 8;
+        const float MaxFrame = 21f;
+        var frames = new List<ArrayMesh>(FrameCount);
+        using FileStream jStream = File.OpenRead(j00Path);
+        for (int f = 0; f < FrameCount; f++)
+        {
+            float sampleFrame = 1f + (f * (MaxFrame - 1f) / FrameCount);
+            if (Wild3MonsterArchive.DecodeJ00DrifterModel(jStream, drifterIndex, toolAnim, sampleFrame) is not { } m || m.Vertices.Length == 0 || m.Indices.Length == 0)
+                continue;
+            frames.Add(BuildDrifterArrayMesh(m, sharedMat));
+        }
+        ArrayMesh[] result = frames.Count > 0 ? frames.ToArray() : LoadDrifterIdleFrames(drifterIndex);
+        _drifterToolFrames[drifterIndex] = result;
+        return result;
+    }
+
+    /// <summary>
+    /// Decodes an 8-frame retail skeletal animation for one of the 15 rigged objects in <c>STG/STGOBJ.BIN</c>
+    /// (entries 7..11 hold the 18–23 bone rigged mounts and field objects).
+    /// </summary>
+    public ArrayMesh[] LoadStgObjFrames(int objectIndex)
+    {
+        if (objectIndex < 0 || objectIndex >= 15) return [];
+        if (_stgObjFrames[objectIndex] is { } cached) return cached;
+        string objPath = Path.Combine(GlobalRoot, RetailInstallation.DiscFolder, "STG", "STGOBJ.BIN");
+        if (!File.Exists(objPath)) return [];
+        _cachedStgObjBytes ??= File.ReadAllBytes(objPath);
+        Wild3MonsterMesh[] decoded = Wild3MonsterArchive.DecodeStgObjAnimation(_cachedStgObjBytes, objectIndex, sampleCount: 8);
+        if (decoded.Length == 0) return [];
+        var mat = new StandardMaterial3D
+        {
+            AlbedoColor = new Color(0.68f, 0.52f, 0.34f),
+            DiffuseMode = BaseMaterial3D.DiffuseModeEnum.Toon,
+            CullMode = BaseMaterial3D.CullModeEnum.Disabled,
+            Roughness = 0.82f,
+        };
+        var result = new ArrayMesh[decoded.Length];
+        for (int i = 0; i < decoded.Length; i++)
+            result[i] = BuildDrifterArrayMesh(decoded[i], mat);
+        _stgObjFrames[objectIndex] = result;
         return result;
     }
 

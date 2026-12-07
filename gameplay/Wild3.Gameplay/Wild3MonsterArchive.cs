@@ -8,6 +8,26 @@ using System.Numerics;
 namespace Wol.Games.Wild3;
 
 /// <summary>Retail <c>BTL/BTLMON.BIN</c> even-stride animation slot offsets from <c>sub[15]</c> (verified across all 431 populated entries).</summary>
+/// <summary>Retail <c>BTL/BTLANM.BIN</c> per-Drifter battle clip indices (18 clips per Drifter at slot <c>34 + drifter * 36 + clip * 2</c>).</summary>
+public enum Wild3DrifterBattleClip : int
+{
+    Idle = 0,
+    Move = 1,
+    Hurt = 2,
+    Guard = 3,
+    Item = 4,
+    Reload = 5,
+    Shoot = 6,
+    Gatling = 7,
+    Special = 8,
+    Ko = 12,
+    Arcana = 13,
+    Dodge = 14,
+    Victory = 15,
+    LowHp = 16,
+    Ready = 17,
+}
+
 public enum Wild3MonsterAnimClip : int
 {
     Idle = 0,
@@ -832,6 +852,129 @@ public sealed class Wild3MonsterArchive
             float sf = count > 1 ? 1f + (f * (animFrames - 1f) / count) : 0f;
             Matrix4x4[]? worldBones = ComputeRestPoseBones(stgObjBytes, stgObjBytes.Length, pSkel, pMesh, pAnm, pEnd, sampleFrame: sf);
             if (DecodeVifMesh(objectIndex, mesh, worldBones, drawMap) is { Vertices.Length: > 0, Indices.Length: > 0 } decoded)
+                frames.Add(decoded);
+        }
+        return frames.ToArray();
+    }
+
+    /// <summary>
+    /// Decodes <paramref name="sampleCount"/> smooth skeletal frames for Drifter <paramref name="drifterIndex"/> (0..3)
+    /// from <c>SYS/J00.BIN</c> driven by their real retail battle clip in <c>BTL/BTLANM.BIN</c>.
+    /// </summary>
+    public static Wild3MonsterMesh[] DecodeDrifterBattleClip(Stream j00Stream, Stream btlAnmStream, int drifterIndex, Wild3DrifterBattleClip clip, int sampleCount = 8)
+    {
+        if (drifterIndex < 0 || drifterIndex > 3) return [];
+        int clipIdx = Math.Clamp((int)clip, 0, 17);
+        int slot = 34 + drifterIndex * 36 + clipIdx * 2;
+        const uint AnmBase = 0x01D00000;
+        var ptrBuf = new byte[8];
+        btlAnmStream.Seek(slot * 4, SeekOrigin.Begin);
+        int pr = 0;
+        while (pr < 8)
+        {
+            int n = btlAnmStream.Read(ptrBuf, pr, 8 - pr);
+            if (n <= 0) return [];
+            pr += n;
+        }
+        int a0 = (int)(BinaryPrimitives.ReadUInt32LittleEndian(ptrBuf.AsSpan(0, 4)) - AnmBase);
+        int a1 = (int)(BinaryPrimitives.ReadUInt32LittleEndian(ptrBuf.AsSpan(4, 4)) - AnmBase);
+        if (a0 <= 0 || a1 <= a0 + 16 || a1 > btlAnmStream.Length) return [];
+
+        byte[] animPacked = new byte[a1 - a0];
+        btlAnmStream.Seek(a0, SeekOrigin.Begin);
+        int ar = 0;
+        while (ar < animPacked.Length)
+        {
+            int n = btlAnmStream.Read(animPacked, ar, animPacked.Length - ar);
+            if (n <= 0) break;
+            ar += n;
+        }
+        if (ar < animPacked.Length) return [];
+
+        byte[] anm = (animPacked.Length >= 16 && animPacked[0] == (byte)'2' && animPacked[1] == (byte)'1' && animPacked[2] == (byte)'3')
+            ? animPacked
+            : new Wild3PackedBlock(animPacked).Expand();
+        int animFrames = (anm.Length >= 16 && anm[0] == (byte)'2' && anm[1] == (byte)'1' && anm[2] == (byte)'3')
+            ? BinaryPrimitives.ReadUInt16LittleEndian(anm.AsSpan(6, 2))
+            : 1;
+
+        int count = animFrames > 2 ? Math.Clamp(sampleCount, 1, 16) : 1;
+        var frames = new List<Wild3MonsterMesh>(count);
+        for (int f = 0; f < count; f++)
+        {
+            float sf = count > 1 ? 1f + (f * (animFrames - 1f) / count) : 0f;
+            if (DecodeJ00DrifterModel(j00Stream, drifterIndex, animPacked, sf) is { Vertices.Length: > 0, Indices.Length: > 0 } decoded)
+                frames.Add(decoded);
+        }
+        return frames.ToArray();
+    }
+
+    // Verified BTL/BTLODT.BIN sector byte offsets and skeleton slots for the 12 retail Guardian Summons (entries 60..71).
+    private static readonly (int SectorByteOff, int ByteLen, int SkelSlot)[] GuardianOdtTable =
+    [
+        (0x09A4000, 0x0B2000, 16), // 0: Moor Gault / Fire (135 bones)
+        (0x0A56000, 0x0C8800, 22), // 1: Schturdark / Water (161 bones)
+        (0x0B1E800, 0x0D3000, 20), // 2: Fengalon / Wind (141 bones)
+        (0x0BF1800, 0x0DC000, 23), // 3: Grudiev / Earth (100 bones)
+        (0x0CCD800, 0x0B4000, 20), // 4: Flashing / Light (99 bones)
+        (0x0D81800, 0x0FE800, 14), // 5: Raftina / Love (118 bones)
+        (0x0E80000, 0x0FE800, 45), // 6: Equites / Courage (116 bones)
+        (0x0F7E800, 0x12D000, 13), // 7: Love Charm / Hope (184 bones)
+        (0x10AB800, 0x171800, 23), // 8: Lust Jaw / Desire (203 bones)
+        (0x121D000, 0x0E4800, 28), // 9: Rigdobrite / Moon (171 bones)
+        (0x1301800, 0x13E800, 22), // 10: Justine / Justice (131 bones)
+        (0x1440000, 0x08A000, 16), // 11: Dan Dairam / Time (140 bones)
+    ];
+
+    /// <summary>
+    /// Decodes <paramref name="sampleCount"/> skeletal animation frames for one of the 12 retail Guardian Summon 3D rigs
+    /// from <c>BTL/BTLODT.BIN</c>.
+    /// </summary>
+    public static Wild3MonsterMesh[] DecodeGuardianAnimation(Stream btlOdtStream, int guardianIndex, int sampleCount = 8)
+    {
+        if (guardianIndex < 0) return [];
+        var entry = GuardianOdtTable[guardianIndex % GuardianOdtTable.Length];
+        if (entry.SectorByteOff + entry.ByteLen > btlOdtStream.Length) return [];
+        var data = new byte[entry.ByteLen];
+        btlOdtStream.Seek(entry.SectorByteOff, SeekOrigin.Begin);
+        int read = 0;
+        while (read < data.Length)
+        {
+            int n = btlOdtStream.Read(data, read, data.Length - read);
+            if (n <= 0) break;
+            read += n;
+        }
+        if (read < 0x100) return [];
+
+        int s = entry.SkelSlot;
+        int pDraw = (int)(BinaryPrimitives.ReadUInt32LittleEndian(data.AsSpan((s - 1) * 4, 4)) - ArchiveBase);
+        int pSkel = (int)(BinaryPrimitives.ReadUInt32LittleEndian(data.AsSpan(s * 4, 4)) - ArchiveBase);
+        int pMesh = (int)(BinaryPrimitives.ReadUInt32LittleEndian(data.AsSpan((s + 1) * 4, 4)) - ArchiveBase);
+        int pAnm = (int)(BinaryPrimitives.ReadUInt32LittleEndian(data.AsSpan((s + 2) * 4, 4)) - ArchiveBase);
+        int pEnd = (int)(BinaryPrimitives.ReadUInt32LittleEndian(data.AsSpan((s + 3) * 4, 4)) - ArchiveBase);
+        if (pDraw <= 0 || pSkel <= pDraw || pMesh <= pSkel || pAnm <= pMesh || pEnd <= pAnm || pEnd > read) return [];
+
+        byte[] packed = new byte[pAnm - pMesh];
+        Buffer.BlockCopy(data, pMesh, packed, 0, packed.Length);
+        byte[] mesh = new Wild3PackedBlock(packed).Expand();
+        Dictionary<int, int> drawMap = ParseDrawBoneMap(data, pDraw, pSkel, mesh);
+
+        int animFrames = 0;
+        byte[] rawAnm = new byte[pEnd - pAnm];
+        Buffer.BlockCopy(data, pAnm, rawAnm, 0, rawAnm.Length);
+        byte[] anm = (rawAnm.Length >= 16 && rawAnm[0] == (byte)'2' && rawAnm[1] == (byte)'1' && rawAnm[2] == (byte)'3')
+            ? rawAnm
+            : new Wild3PackedBlock(rawAnm).Expand();
+        if (anm.Length >= 16 && anm[0] == (byte)'2' && anm[1] == (byte)'1' && anm[2] == (byte)'3')
+            animFrames = BinaryPrimitives.ReadUInt16LittleEndian(anm.AsSpan(6, 2));
+
+        int count = animFrames > 2 ? Math.Clamp(sampleCount, 1, 12) : 1;
+        var frames = new List<Wild3MonsterMesh>(count);
+        for (int f = 0; f < count; f++)
+        {
+            float sf = count > 1 ? 1f + (f * (animFrames - 1f) / count) : 0f;
+            Matrix4x4[]? worldBones = ComputeRestPoseBones(data, read, pSkel, pMesh, pAnm, pEnd, sampleFrame: sf);
+            if (DecodeVifMesh(guardianIndex, mesh, worldBones, drawMap) is { Vertices.Length: > 0, Indices.Length: > 0 } decoded)
                 frames.Add(decoded);
         }
         return frames.ToArray();

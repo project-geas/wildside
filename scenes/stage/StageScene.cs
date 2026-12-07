@@ -85,6 +85,7 @@ public partial class StageScene : Node3D
     private float _saveGemAnimTime;
     private float _transportAnimTime;
     private float _walkAnimTime;
+    private float _toolAnimTimer;
     private float _stageFadeAlpha;
     private Label? _ecnLabel;
     private PanelContainer? _encounterBanner;
@@ -1910,6 +1911,22 @@ public partial class StageScene : Node3D
         var mount = new Node3D { Name = "FieldTransportMount3D" };
         if (mode == Wild3Transport.Horse)
         {
+            ArrayMesh[] horseFrames = _content.LoadStgObjFrames(7);
+            if (horseFrames.Length > 0)
+            {
+                ArrayMesh hm = horseFrames[0];
+                Aabb hb = hm.GetAabb();
+                float hs = 22f / MathF.Max(1f, hb.Size.Y);
+                mount.AddChild(new MeshInstance3D
+                {
+                    Name = "RiggedMountMesh",
+                    Mesh = hm,
+                    Scale = new Vector3(hs, hs, hs),
+                    Position = new Vector3(-hb.GetCenter().X * hs, -hb.Position.Y * hs, -hb.GetCenter().Z * hs),
+                });
+                playerNode.AddChild(mount);
+                return;
+            }
             var bodyMat = CreateCelMaterial(new Color(0.58f, 0.34f, 0.18f), 0.35f);
             var maneMat = CreateCelMaterial(new Color(0.22f, 0.14f, 0.10f), 0.25f);
             var hoofMat = CreateCelMaterial(new Color(0.14f, 0.11f, 0.10f), 0.40f);
@@ -3407,11 +3424,23 @@ public partial class StageScene : Node3D
                 {
                     _walkAnimTime += (float)delta;
                     int leaderIdx = Math.Clamp(_content.World.ActiveLeaderIndex, 0, 3);
-                    ArrayMesh[] idleFrames = _content.LoadDrifterIdleFrames(leaderIdx);
-                    if (idleFrames.Length > 0 && idleAvatar.GetNodeOrNull<MeshInstance3D>("DrifterMesh") is { } idleMi)
+                    ArrayMesh[] frames;
+                    float fps;
+                    if (_toolAnimTimer > 0f)
                     {
-                        int fi = (int)(_walkAnimTime * 6f) % idleFrames.Length;
-                        if (!ReferenceEquals(idleMi.Mesh, idleFrames[fi])) idleMi.Mesh = idleFrames[fi];
+                        _toolAnimTimer -= (float)delta;
+                        frames = _content.LoadDrifterToolFrames(leaderIdx);
+                        fps = 14f;
+                    }
+                    else
+                    {
+                        frames = _content.LoadDrifterIdleFrames(leaderIdx);
+                        fps = 6f;
+                    }
+                    if (frames.Length > 0 && idleAvatar.GetNodeOrNull<MeshInstance3D>("DrifterMesh") is { } idleMi)
+                    {
+                        int fi = (int)(_walkAnimTime * fps) % frames.Length;
+                        if (!ReferenceEquals(idleMi.Mesh, frames[fi])) idleMi.Mesh = frames[fi];
                     }
                     idleAvatar.Position = Vector3.Zero;
                     idleAvatar.RotationDegrees = Vector3.Zero;
