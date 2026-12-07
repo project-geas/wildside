@@ -130,6 +130,8 @@ public partial class StageScene : Node3D
     public bool EndingMoviePlaying => EndingMovie is not null && GodotObject.IsInstanceValid(EndingMovie);
     private float _stepAccumulator;
     private bool _encounterWarningActive;
+    private bool _isDynamicVehicleStage;
+    private bool _suppressEventWarp;
     private Vector3? _lastPlayerPos;
     private float _encounterWarningTimer;
     private int _campPage;
@@ -317,6 +319,7 @@ public partial class StageScene : Node3D
                 && _content.World.ValueCount > 500 && _content.World[500] == 0)
             {
                 _content.World[500] = 1;
+                _suppressEventWarp = true;
                 bool foundOpening = false;
                 for (int ev = 0; ev < 40 && !foundOpening; ev++)
                 {
@@ -334,10 +337,13 @@ public partial class StageScene : Node3D
                         else break;
                     }
                 }
+                _suppressEventWarp = false;
                 if (_field.Actors.TryGetValue("0", out Node3D? openingPlayer))
                 {
+                    if (_isDynamicVehicleStage)
+                        _field.SetActorPosition("0", Vector3.Zero);
                     Vector3 eye = openingPlayer.Position + _field.CameraOffset;
-                    Vector3 tgt = openingPlayer.Position + new Vector3(0f, 0.5f, 0f);
+                    Vector3 tgt = openingPlayer.Position + new Vector3(0f, _isDynamicVehicleStage ? 16f : 0.5f, 0f);
                     _field.SetCameraView(eye, tgt);
                     if (_field.Camera is { } cam && eye.DistanceSquaredTo(tgt) > 0.0001f)
                         cam.LookAtFromPosition(eye, tgt, Vector3.Up);
@@ -544,7 +550,13 @@ public partial class StageScene : Node3D
                 if (tris >= 40) { hasStaticRoom = true; break; }
             }
 
+            _isDynamicVehicleStage = false;
             int placedDynamicCars = 0;
+            bool placedLocomotive = false;
+            bool placedTerrain = false;
+            float carRoofY = 297.5f;
+            float nextFrontX = 560f;
+            float nextBackX = -560f;
             for (int smIdx = 0; smIdx < stageModels.Count; smIdx++)
             {
                 Wild3StageModel sm = stageModels[smIdx];
@@ -552,6 +564,7 @@ public partial class StageScene : Node3D
 
                 float minX = float.MaxValue, maxX = float.MinValue;
                 float minY = float.MaxValue, maxY = float.MinValue;
+                float minZ = float.MaxValue, maxZ = float.MinValue;
                 int totalTris = 0;
                 foreach (Wild3StageModelPart part in sm.Parts)
                 {
@@ -564,6 +577,8 @@ public partial class StageScene : Node3D
                         if (c.Place.X > maxX) maxX = c.Place.X;
                         if (yUp < minY) minY = yUp;
                         if (yUp > maxY) maxY = yUp;
+                        if (c.Place.Z < minZ) minZ = c.Place.Z;
+                        if (c.Place.Z > maxZ) maxZ = c.Place.Z;
                     }
                 }
                 if (totalTris <= 0) continue;
@@ -575,25 +590,74 @@ public partial class StageScene : Node3D
                 }
                 else
                 {
-                    // Dynamic blk[16] models: only instantiate architectural vehicles/structures when the slice has no static room.
                     if (hasStaticRoom) continue;
                     float spanX = maxX - minX;
                     float spanY = maxY - minY;
-                    if (sm.Parts.Count < 4 || spanX < 300f || spanX > 2500f || spanY < 100f || spanY > 300f || placedDynamicCars >= 4)
-                        continue;
-                    if (placedDynamicCars == 0)
+                    if (spanX > 5000f && !placedTerrain)
                     {
-                        posX = 0f;
+                        // Align the real desert canyon & railroad tracks directly beneath the train cars:
+                        // find the narrowest track-rail part in Z so the rails run dead-center along Z = 0.
+                        float railCenterZ = (minZ + maxZ) * 0.5f;
+                        float railTopY = 40f;
+                        float bestNarrowZ = float.MaxValue;
+                        foreach (Wild3StageModelPart part in sm.Parts)
+                        {
+                            if (part.Mesh.Corners.Count == 0) continue;
+                            float pMinZ = float.MaxValue, pMaxZ = float.MinValue, pMaxY = float.MinValue;
+                            foreach (Wild3StageMesh.Corner c in part.Mesh.Corners)
+                            {
+                                if (c.Place.Z < pMinZ) pMinZ = c.Place.Z;
+                                if (c.Place.Z > pMaxZ) pMaxZ = c.Place.Z;
+                                float yUp = -c.Place.Y;
+                                if (yUp > pMaxY) pMaxY = yUp;
+                            }
+                            float pSpanZ = pMaxZ - pMinZ;
+                            if (pSpanZ > 50f && pSpanZ < bestNarrowZ && pMaxY < 100f)
+                            {
+                                bestNarrowZ = pSpanZ;
+                                railCenterZ = (pMinZ + pMaxZ) * 0.5f;
+                                railTopY = pMaxY;
+                            }
+                        }
+                        posX = -(minX + maxX) * 0.5f;
+                        posY = -(carRoofY + railTopY);
+                        posZ = -railCenterZ;
+                        placedTerrain = true;
+                        _isDynamicVehicleStage = true;
+                    }
+                    else if (sm.Parts.Count >= 4 && spanX >= 300f && spanX <= 2500f && spanY > 300f && spanY <= 360f && !placedLocomotive)
+                    {
+                        // Couple the locomotive ahead of the center passenger car.
+                        posX = nextFrontX + spanX * 0.5f + 20f;
+                        nextFrontX = posX + spanX * 0.5f;
+                        posY = -carRoofY;
+                        posZ = 0f;
+                        placedLocomotive = true;
+                        _isDynamicVehicleStage = true;
+                    }
+                    else if (sm.Parts.Count >= 4 && spanX >= 300f && spanX <= 2500f && spanY >= 100f && spanY <= 300f && placedDynamicCars < 4)
+                    {
+                        if (placedDynamicCars == 0)
+                        {
+                            posX = 0f;
+                            carRoofY = maxY;
+                            nextFrontX = Math.Max(nextFrontX, maxX);
+                            nextBackX = minX;
+                        }
+                        else
+                        {
+                            posX = nextBackX - spanX * 0.5f - 20f;
+                            nextBackX = posX - spanX * 0.5f;
+                        }
+                        posY = -carRoofY;
+                        posZ = 0f;
+                        placedDynamicCars++;
+                        _isDynamicVehicleStage = true;
                     }
                     else
                     {
-                        int dir = (placedDynamicCars % 2 == 1) ? -1 : 1;
-                        int ring = (placedDynamicCars + 1) / 2;
-                        posX = dir * ring * (spanX + 16f);
+                        continue;
                     }
-                    posY = -maxY;
-                    posZ = 0f;
-                    placedDynamicCars++;
                 }
 
                 var groups = new Godot.Collections.Array();
@@ -762,10 +826,14 @@ public partial class StageScene : Node3D
         {
             // The camera looks across the field from where the player stands. The engine takes the azimuth in radians.
             bool isTownStage = StageName.StartsWith("t", StringComparison.OrdinalIgnoreCase);
-            if (isTownStage)
+            if (_isDynamicVehicleStage)
+                _field.SetCameraGeometry(185f, 52f, MathF.PI - 0.72f, 8f);
+            else if (isTownStage)
                 _field.SetCameraGeometry(155f, 42f, 0.45f, 34f);
             else
                 _field.SetCameraGeometry(115f, 44f, 0.35f, 34f);
+            if (_field.Camera is { } stageCam)
+                stageCam.Far = 25000f;
             Vector3 standPos = _field.Actors["0"].Position;
             Vector3 initialEye = standPos + _field.CameraOffset;
             Vector3 initialTarget = standPos + new Vector3(0f, 0.5f, 0f);
@@ -899,8 +967,8 @@ public partial class StageScene : Node3D
         }
         bool isTown = !InOverworld && StageName.StartsWith("t", StringComparison.OrdinalIgnoreCase);
         bool isDungeon = !InOverworld && !isTown;
-        skyMat.SkyTopColor = InOverworld ? new Color(0.14f, 0.38f, 0.74f) : isTown ? new Color(0.22f, 0.46f, 0.78f) : new Color(0.08f, 0.10f, 0.24f);
-        skyMat.SkyHorizonColor = InOverworld ? new Color(0.94f, 0.68f, 0.38f) : isTown ? new Color(0.96f, 0.78f, 0.54f) : new Color(0.42f, 0.28f, 0.22f);
+        skyMat.SkyTopColor = InOverworld ? new Color(0.14f, 0.38f, 0.74f) : isTown ? new Color(0.22f, 0.46f, 0.78f) : _isDynamicVehicleStage ? new Color(0.16f, 0.24f, 0.48f) : new Color(0.08f, 0.10f, 0.24f);
+        skyMat.SkyHorizonColor = InOverworld ? new Color(0.94f, 0.68f, 0.38f) : isTown ? new Color(0.96f, 0.78f, 0.54f) : _isDynamicVehicleStage ? new Color(0.92f, 0.56f, 0.32f) : new Color(0.42f, 0.28f, 0.22f);
         skyMat.GroundHorizonColor = isDungeon ? new Color(0.24f, 0.18f, 0.14f) : new Color(0.78f, 0.54f, 0.32f);
         skyMat.GroundBottomColor = isDungeon ? new Color(0.10f, 0.08f, 0.08f) : new Color(0.36f, 0.24f, 0.14f);
         if (skyEnv.Environment is { } stageEnv)
@@ -917,8 +985,8 @@ public partial class StageScene : Node3D
             _field.AddChild(stageSun);
         }
         stageSun.Visible = !InOverworld;
-        stageSun.LightColor = isTown ? new Color(1.0f, 0.95f, 0.85f) : new Color(0.86f, 0.86f, 0.98f);
-        stageSun.LightEnergy = isTown ? 1.65f : 1.05f;
+        stageSun.LightColor = (isTown || _isDynamicVehicleStage) ? new Color(1.0f, 0.94f, 0.82f) : new Color(0.86f, 0.86f, 0.98f);
+        stageSun.LightEnergy = (isTown || _isDynamicVehicleStage) ? 1.75f : 1.05f;
 
         DirectionalLight3D? stageFill = _field.GetNodeOrNull<DirectionalLight3D>("FilgaiaStageFill");
         if (stageFill is null)
@@ -931,8 +999,8 @@ public partial class StageScene : Node3D
             _field.AddChild(stageFill);
         }
         stageFill.Visible = !InOverworld;
-        stageFill.LightColor = isTown ? new Color(0.92f, 0.86f, 0.78f) : new Color(0.76f, 0.80f, 0.92f);
-        stageFill.LightEnergy = isTown ? 0.75f : 0.55f;
+        stageFill.LightColor = (isTown || _isDynamicVehicleStage) ? new Color(0.96f, 0.88f, 0.76f) : new Color(0.76f, 0.80f, 0.92f);
+        stageFill.LightEnergy = _isDynamicVehicleStage ? 1.15f : isTown ? 0.75f : 0.55f;
 
         // 2. Apply clean PS2 vertex-lit cel-shaded material onto 3D stage ground & prop meshes (never paste PlayerDrawing icon onto terrain).
         var stageMat = new StandardMaterial3D
@@ -1662,6 +1730,8 @@ public partial class StageScene : Node3D
             _field.SetCameraGeometry(345f, 41f, 0f, 48f);
         else if (!InOverworld && StageName.StartsWith("t", StringComparison.OrdinalIgnoreCase))
             _field.SetCameraGeometry(155f, 42f, 0.45f, 34f);
+        else if (!InOverworld && _isDynamicVehicleStage)
+            _field.SetCameraGeometry(185f, 52f, MathF.PI - 0.72f, 8f);
         else if (!InOverworld)
             _field.SetCameraGeometry(115f, 44f, 0.35f, 34f);
         else
@@ -3034,7 +3104,7 @@ public partial class StageScene : Node3D
         vm.ClearWait();
         if (_dialoguePanel is not null) _dialoguePanel.Visible = false;
         StepLiveEvent();
-        if (vm.PendingWarp is not null) ApplyPendingWarp();
+        if (!_suppressEventWarp && vm.PendingWarp is not null) ApplyPendingWarp();
     }
 
     public override void _Process(double delta)

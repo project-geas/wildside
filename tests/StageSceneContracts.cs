@@ -213,7 +213,7 @@ public partial class StageSceneContracts : Node
                 AddChild(ngScene);
                 await Frames(4);
                 Vector3 ngPlayer = ngScene.Field?.Actors.TryGetValue("0", out Node3D? ngP) == true ? ngP.Position : new Vector3(9999f, 9999f, 9999f);
-                GD.Print($"NEWGAME_E2E: stage={ngScene.StageName} p0={ngPlayer} dlg={ngScene.ActiveDialogue}");
+                GD.Print($"NEWGAME_E2E: stage={ngScene.StageName} p0={ngPlayer} camPos={ngScene.Field?.Camera?.GlobalPosition} camFov={ngScene.Field?.Camera?.Fov} camOff={ngScene.Field?.CameraOffset} camDist={ngScene.Field?.CameraDistance} dlg={ngScene.ActiveDialogue}");
                 foreach (string arg in OS.GetCmdlineUserArgs())
                 {
                     if (arg.StartsWith("--capture-newgame=", StringComparison.Ordinal))
