@@ -548,10 +548,10 @@ public partial class TitleSequence : Control
                 ExpandMode = TextureRect.ExpandModeEnum.IgnoreSize,
                 StretchMode = TextureRect.StretchModeEnum.KeepAspectCentered,
                 MouseFilter = MouseFilterEnum.Ignore,
-                OffsetLeft = 110,
-                OffsetTop = 398,
-                OffsetRight = 530,
-                OffsetBottom = 442,
+                OffsetLeft = 80,
+                OffsetTop = 412,
+                OffsetRight = 560,
+                OffsetBottom = 446,
             });
             HasLegalBanner = true;
         }
