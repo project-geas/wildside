@@ -766,7 +766,7 @@ public sealed class Wild3Map
         }
         if (pRead < 1024) return [];
 
-        var scored = new List<(int Score, Wild3StageTexture Tex)>();
+        var scored = new List<(int Score, int Detail, Wild3StageTexture Tex)>();
         int texCount = slice.Blocks.Count - 22;
         for (int k = 0; k < texCount; k++)
         {
@@ -845,12 +845,16 @@ public sealed class Wild3Map
             int sizeBonus = (w <= 256 && h <= 256 && w >= 128) ? 500 : 100;
             int detailBonus = Math.Min(avgDetail * 10, 320);
             int satPenalty = avgSat > 95 ? (avgSat - 95) * 6 : 0;
-            scored.Add((sizeBonus + detailBonus + coveragePct * 3 + avgLuma - satPenalty, new Wild3StageTexture(k, w, h, rgba)));
+            scored.Add((sizeBonus + detailBonus + coveragePct * 3 + avgLuma - satPenalty, avgDetail, new Wild3StageTexture(k, w, h, rgba)));
         }
         scored.Sort((a, b) => b.Score.CompareTo(a.Score));
         var result = new List<Wild3StageTexture>(Math.Min(maxTextures, scored.Count));
         for (int i = 0; i < scored.Count && result.Count < maxTextures; i++)
-            result.Add(scored[i].Tex);
+            if (scored[i].Detail >= 6)
+                result.Add(scored[i].Tex);
+        if (result.Count == 0)
+            for (int i = 0; i < scored.Count && result.Count < maxTextures; i++)
+                result.Add(scored[i].Tex);
         return result;
     }
 }

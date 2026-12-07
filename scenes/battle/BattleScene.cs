@@ -2118,7 +2118,7 @@ public partial class BattleScene : Control
                     Name = "RetailTransportMesh",
                     Mesh = retailMesh,
                     Scale = new Vector3(scale, scale, scale),
-                    Position = new Vector3(-center.X * scale, -bounds.Position.Y * scale, -center.Z * scale),
+                    Position = new Vector3(center.X * scale, -bounds.Position.Y * scale, center.Z * scale),
                     RotationDegrees = new Vector3(0f, 180f, 0f),
                 });
             }
