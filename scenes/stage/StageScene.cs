@@ -673,7 +673,7 @@ public partial class StageScene : Node3D
             _field.SetDirectionalLight("stage", new Color(1.0f, 0.94f, 0.84f), new Vector3(-0.4f, -1f, -0.6f));
             _field.SetAmbientLight(new Color(0.45f, 0.42f, 0.46f));
             ApplyStageVisuals();
-            SpawnStageFieldProps3D();
+            SpawnStageFieldProps3D(stageField?.Mesh);
         }
 
         // The stage's own colour table: the console's 256 colours, read off the disc.
@@ -3924,7 +3924,31 @@ public partial class StageScene : Node3D
         }
     }
 
-    private void SpawnStageFieldProps3D()
+    private static float SampleGroundSurfaceY(Wild3StageMesh? ground, float x, float z, float fallbackY)
+    {
+        if (ground is null || ground.TriangleCount == 0) return fallbackY;
+        bool hit = false;
+        float bestY = fallbackY;
+        for (int t = 0; t < ground.TriangleCount; t++)
+        {
+            var a = ground.Corners[ground.Triangles[t * 3]].Place;
+            var b = ground.Corners[ground.Triangles[t * 3 + 1]].Place;
+            var c = ground.Corners[ground.Triangles[t * 3 + 2]].Place;
+            float denom = (b.Z - c.Z) * (a.X - c.X) + (c.X - b.X) * (a.Z - c.Z);
+            if (MathF.Abs(denom) < 1e-4f) continue;
+            float u = ((b.Z - c.Z) * (x - c.X) + (c.X - b.X) * (z - c.Z)) / denom;
+            float v = ((c.Z - a.Z) * (x - c.X) + (a.X - c.X) * (z - c.Z)) / denom;
+            float w = 1f - u - v;
+            if (u >= -0.002f && v >= -0.002f && w >= -0.002f)
+            {
+                float y = u * a.Y + v * b.Y + w * c.Y;
+                if (!hit || y > bestY) { bestY = y; hit = true; }
+            }
+        }
+        return hit ? bestY : fallbackY;
+    }
+
+    private void SpawnStageFieldProps3D(Wild3StageMesh? ground = null)
     {
         if (_stagePropsRoot is not null && GodotObject.IsInstanceValid(_stagePropsRoot))
             _stagePropsRoot.QueueFree();
@@ -3945,7 +3969,9 @@ public partial class StageScene : Node3D
         var goldTrim = CreateCelMaterial(new Color(0.64f, 0.48f, 0.20f), 0.38f);
 
         // 1. Interactive 3D Treasure Chest
-        _stageChestNode = new Node3D { Name = "StageTreasureChest", Position = origin + new Vector3(26f, 0f, -14f), Scale = new Vector3(0.68f, 0.68f, 0.68f) };
+        float chestX = origin.X + 26f, chestZ = origin.Z - 14f;
+        float chestY = SampleGroundSurfaceY(ground, chestX, chestZ, origin.Y);
+        _stageChestNode = new Node3D { Name = "StageTreasureChest", Position = new Vector3(chestX, chestY, chestZ), Scale = new Vector3(0.68f, 0.68f, 0.68f) };
         _stageChestNode.AddChild(new MeshInstance3D
         {
             Mesh = new BoxMesh { Size = new Vector3(11f, 7f, 8f) },
@@ -3999,7 +4025,9 @@ public partial class StageScene : Node3D
         _stagePropsRoot.AddChild(_stageChestNode);
 
         // 2. Spinning Blue Crystal Save Gem
-        _saveGemNode = new Node3D { Name = "StageSaveGem", Position = origin + new Vector3(-26f, 0f, -14f), Scale = new Vector3(0.68f, 0.68f, 0.68f) };
+        float gemX = origin.X - 26f, gemZ = origin.Z - 14f;
+        float gemY = SampleGroundSurfaceY(ground, gemX, gemZ, origin.Y);
+        _saveGemNode = new Node3D { Name = "StageSaveGem", Position = new Vector3(gemX, gemY, gemZ), Scale = new Vector3(0.68f, 0.68f, 0.68f) };
         var pedMat = CreateCelMaterial(new Color(0.42f, 0.40f, 0.38f), 0.55f);
         _saveGemNode.AddChild(new MeshInstance3D
         {

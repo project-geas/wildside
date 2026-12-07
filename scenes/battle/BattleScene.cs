@@ -52,6 +52,7 @@ public partial class BattleScene : Control
     public string ActiveBattleMountName { get; private set; } = "None";
     private MeshInstance3D _activePartyRing3D = null!;
     private MeshInstance3D _targetReticle3D = null!;
+    private float _targetReticleBaseY = 12.8f;
     private MeshInstance3D _enemyTargetRing3D = null!;
     private MeshInstance3D _activeDrifterRing3D = null!;
     private MeshInstance3D _activeDrifterChevron3D = null!;
@@ -678,13 +679,24 @@ public partial class BattleScene : Control
                 Aabb bounds = drifterMesh.GetAabb();
                 float h = Math.Max(0.1f, bounds.Size.Y);
                 float sc = targetHeight / h;
-                Vector3 center = bounds.Position + bounds.Size * 0.5f;
+                double sumX = 0, sumZ = 0;
+                int vCount = 0;
+                for (int s = 0; s < drifterMesh.GetSurfaceCount(); s++)
+                {
+                    Godot.Collections.Array arrays = drifterMesh.SurfaceGetArrays(s);
+                    if (arrays.Count > (int)Mesh.ArrayType.Vertex && arrays[(int)Mesh.ArrayType.Vertex].AsVector3Array() is { Length: > 0 } verts)
+                    {
+                        foreach (Vector3 v in verts) { sumX += v.X; sumZ += v.Z; vCount++; }
+                    }
+                }
+                float cx = vCount > 0 ? (float)(sumX / vCount) : bounds.Position.X + bounds.Size.X * 0.5f;
+                float cz = vCount > 0 ? (float)(sumZ / vCount) : bounds.Position.Z + bounds.Size.Z * 0.5f;
                 drifter.AddChild(new MeshInstance3D
                 {
                     Name = "RetailDrifterMesh",
                     Mesh = drifterMesh,
                     Scale = new Vector3(sc, sc, sc),
-                    Position = new Vector3(-center.X * sc, -bounds.Position.Y * sc, -center.Z * sc),
+                    Position = new Vector3(-cx * sc, -bounds.Position.Y * sc, -cz * sc),
                     RotationDegrees = Vector3.Zero,
                 });
             }
@@ -1900,8 +1912,11 @@ public partial class BattleScene : Control
         // Position 3D golden target reticle above the currently selected living enemy.
         if (battle.Outcome == Wild3BattleOutcome.Ongoing && _selectedEnemy >= 0 && _selectedEnemy < _enemyMeshes3D.Count && _selectedEnemy < battle.Enemies.Count && battle.Enemies[_selectedEnemy].Alive)
         {
-            Vector3 ep = _enemyMeshes3D[_selectedEnemy].Position;
-            _targetReticle3D.Position = new Vector3(ep.X, 12.8f, ep.Z);
+            MeshInstance3D selMesh = _enemyMeshes3D[_selectedEnemy];
+            Vector3 ep = selMesh.Position;
+            float topY = selMesh.Mesh is { } sm ? sm.GetAabb().Size.Y * selMesh.Scale.Y : 10.8f;
+            _targetReticleBaseY = Math.Clamp(topY + 1.8f, 12.8f, 21.0f);
+            _targetReticle3D.Position = new Vector3(ep.X, _targetReticleBaseY, ep.Z);
             _targetReticle3D.Visible = true;
             _enemyTargetRing3D.Position = new Vector3(ep.X, 0.22f, ep.Z);
             _enemyTargetRing3D.Visible = true;
@@ -2222,14 +2237,19 @@ public partial class BattleScene : Control
         Wild3Enemy? selEnemy = Battle is not null && _selectedEnemy >= 0 && _selectedEnemy < Battle.Enemies.Count ? Battle.Enemies[_selectedEnemy] : null;
         bool stealEmptyKnown = selEnemy is { Analyzed: true } && (selEnemy.Stolen || selEnemy.StealItemId < 0);
         bool canEscape = Battle?.CanEscape ?? true;
+        IReadOnlyList<Wild3ArcanaSpell> activeArcana = GetActiveMemberArcana();
+        int selectedArcanaCost = activeArcana.Count > 0
+            ? activeArcana[Math.Clamp(_selectedArcanaIndex, 0, activeArcana.Count - 1)].FpCost
+            : 25;
+        bool hasMedium = active is not null && (active.EquippedMediumId >= 0 || active.MediumSlot1 >= 0 || active.MediumSlot2 >= 0);
         for (int i = 0; i < _commandLabels.Length; i++)
         {
             bool canUse = active is null || i switch
             {
                 0 => active.Bullets > 0 || active.Fp >= 100 || (_content?.World.AutoReload ?? false),
                 1 => active.Bullets > 0 && active.Fp >= 25,
-                2 => active.Fp >= 25 && (active.EquippedMediumId >= 0 || active.MediumSlot1 >= 0 || active.MediumSlot2 >= 0),
-                3 => active.Fp >= 100 && (active.EquippedMediumId >= 0 || active.MediumSlot1 >= 0 || active.MediumSlot2 >= 0),
+                2 => hasMedium && active.Fp >= selectedArcanaCost,
+                3 => hasMedium && active.Fp >= 100,
                 4 => active.Fp >= 25 && hasMysticItem,
                 5 => !stealEmptyKnown,
                 8 => canEscape,
@@ -2396,7 +2416,7 @@ public partial class BattleScene : Control
         {
             _targetReticle3D.RotateY(dt * 2.4f);
             Vector3 rp = _targetReticle3D.Position;
-            _targetReticle3D.Position = new Vector3(rp.X, 12.8f + MathF.Sin(_reticleBobTime * 5.0f) * 0.7f, rp.Z);
+            _targetReticle3D.Position = new Vector3(rp.X, _targetReticleBaseY + MathF.Sin(_reticleBobTime * 5.0f) * 0.7f, rp.Z);
         }
         if (_activeDrifterRing3D is { Visible: true })
         {
