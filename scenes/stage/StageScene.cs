@@ -309,7 +309,19 @@ public partial class StageScene : Node3D
             && _content.World.StageModule < interp.Stages.Count)
         {
             int? savedSlice = _content.World.MapSlice >= 0 ? _content.World.MapSlice : null;
-            Load(interp.Stages[_content.World.StageModule].Name, savedSlice);
+            string initialStage = interp.Stages[_content.World.StageModule].Name;
+            Load(initialStage, savedSlice);
+            if (string.Equals(initialStage, "d05.bin", StringComparison.OrdinalIgnoreCase)
+                && _content.World.ValueCount > 500 && _content.World[500] == 0)
+            {
+                _content.World[500] = 1;
+                for (int ev = 0; ev < 12; ev++)
+                {
+                    RunEvent(ev);
+                    if (_eventVm is { WaitingForMessage: true } && ActiveDialogue.Length > 0)
+                        break;
+                }
+            }
         }
         else
         {
