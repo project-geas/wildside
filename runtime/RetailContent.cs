@@ -686,8 +686,12 @@ public partial class RetailContent : Node
         var mat = new StandardMaterial3D
         {
             AlbedoTexture = LoadMonsterTexture(monsterId),
+            DiffuseMode = BaseMaterial3D.DiffuseModeEnum.Toon,
             CullMode = BaseMaterial3D.CullModeEnum.Disabled,
+            Transparency = BaseMaterial3D.TransparencyEnum.AlphaScissor,
+            AlphaScissorThreshold = 0.25f,
             TextureFilter = BaseMaterial3D.TextureFilterEnum.Linear,
+            Roughness = 0.85f,
         };
         arrayMesh.SurfaceSetMaterial(0, mat);
         return arrayMesh;
