@@ -605,12 +605,13 @@ public partial class StageScene : Node3D
                                 Vector3 fv2 = new(fc2.Place.X, -fc2.Place.Y, fc2.Place.Z);
                                 Vector3 fn = (fv1 - fv0).Cross(fv2 - fv0);
                                 float flen = fn.Length();
-                                if (flen < 1f || MathF.Abs(fn.Y) / flen < 0.75f) continue;
+                                if (flen < 120f || MathF.Abs(fn.Y) / flen < 0.85f) continue;
                                 float avgY = (fv0.Y + fv1.Y + fv2.Y) / 3f;
                                 if (avgY > minY + (maxY - minY) * 0.65f) continue; // ignore ceiling triangles
                                 float tx = (fv0.X + fv1.X + fv2.X) / 3f;
                                 float tz = (fv0.Z + fv1.Z + fv2.Z) / 3f;
-                                float dSq = (tx - cx) * (tx - cx) + (tz - cz) * (tz - cz);
+                                // Prefer open floor near room center; penalize low pit triangles slightly so we stand on the main walkway.
+                                float dSq = (tx - cx) * (tx - cx) + (tz - cz) * (tz - cz) - avgY * 40f;
                                 if (dSq < bestDistSq)
                                 {
                                     bestDistSq = dSq;
@@ -907,7 +908,7 @@ public partial class StageScene : Node3D
             if (_isDynamicVehicleStage)
                 _field.SetCameraGeometry(205f, 52f, MathF.PI + 0.62f, 11f);
             else if (_hasStaticRoomBounds)
-                _field.SetCameraGeometry(Math.Clamp((_roomMaxZ - _roomMinZ) * 0.36f, 72f, 82f), 52f, 0.0f, 18f);
+                _field.SetCameraGeometry(Math.Clamp((_roomMaxZ - _roomMinZ) * 0.36f, 72f, 82f), 52f, 0.0f, (_roomMaxY - _roomFloorY) > 260f ? 28f : 18f);
             else if (isTownStage)
                 _field.SetCameraGeometry(155f, 42f, 0.45f, 34f);
             else
@@ -1820,7 +1821,7 @@ public partial class StageScene : Node3D
         else if (!InOverworld && _isDynamicVehicleStage)
             _field.SetCameraGeometry(205f, 52f, MathF.PI + 0.62f, 11f);
         else if (!InOverworld && _hasStaticRoomBounds)
-            _field.SetCameraGeometry(Math.Clamp((_roomMaxZ - _roomMinZ) * 0.36f, 72f, 82f), 52f, 0.0f, 18f);
+            _field.SetCameraGeometry(Math.Clamp((_roomMaxZ - _roomMinZ) * 0.36f, 72f, 82f), 52f, 0.0f, (_roomMaxY - _roomFloorY) > 260f ? 28f : 18f);
         else if (!InOverworld)
             _field.SetCameraGeometry(115f, 44f, 0.35f, 34f);
         else

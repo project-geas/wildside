@@ -958,9 +958,13 @@ public sealed class Wild3Map
             long mLen = BlockLength(slice, meshBlk);
             if (mOff < 0 || mLen <= Wild3PackedBlock.SizeBytes + Wild3PackedBlock.MeshHeader.Length) continue;
             byte[] mRaw = Read(mOff, (int)mLen);
-            if (!Wild3PackedBlock.IsMeshHeader(mRaw.AsSpan(Wild3PackedBlock.SizeBytes))) continue;
+            uint expSize = BinaryPrimitives.ReadUInt32LittleEndian(mRaw.AsSpan(0, Wild3PackedBlock.SizeBytes));
+            if (expSize < 64 || expSize > 8_000_000 || (expSize & 0xFu) != 0) continue;
+            byte[] expanded;
+            try { expanded = new Wild3PackedBlock(mRaw).Expand(); }
+            catch (InvalidDataException) { continue; }
             byte[] dRaw = Block(slice, drawBlk);
-            Wild3StageModel model = ReadModelWithMaterials(dRaw, new Wild3PackedBlock(mRaw).Expand(), texRemap, slot, isStaticRoom: true);
+            Wild3StageModel model = ReadModelWithMaterials(dRaw, expanded, texRemap, slot, isStaticRoom: true);
             if (model.Parts.Count > 0) models.Add(model);
         }
 
