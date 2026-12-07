@@ -491,7 +491,7 @@ public sealed class Wild3MonsterArchive
     /// Decodes one of the 4 playable Drifters' high-poly PS2 3D skeletal models (0=Virginia, 1=Jet, 2=Clive, 3=Gallows)
     /// from <c>STG/STGMAP.BIN</c> slice 0 sub-block 16 using their upright standing rest pose.
     /// </summary>
-    public static Wild3MonsterMesh? DecodeDrifterModel(Stream stgMapStream, int drifterIndex)
+    public static Wild3MonsterMesh? DecodeDrifterModel(Stream stgMapStream, int drifterIndex, byte[]? overrideAnimPacked = null)
     {
         if (drifterIndex < 0 || drifterIndex > 3) return null;
         // Slice 0 header: sub[16] holds the overworld character models (base 0x00A00000).
@@ -523,7 +523,7 @@ public sealed class Wild3MonsterArchive
         // (drawIdx, skelIdx, meshIdx, idleAnmIdx) inside sub[16] pointer table:
         (int iDraw, int iSkel, int iMesh, int iAnm) = drifterIndex switch
         {
-            0 => (74, 75, 76, 81), // Virginia (85 bones, upright dual-ARM stance)
+            0 => (354, 355, 356, 359), // Virginia Maxwell (155 bones, upright standing stance)
             1 => (86, 87, 88, 89), // Jet (109 bones, upright stance)
             2 => (60, 61, 62, 69), // Clive (91 bones, upright 120f stance)
             _ => (112, 113, 114, 115), // Gallows (68 bones, full 8-section upright stance)
@@ -564,7 +564,19 @@ public sealed class Wild3MonsterArchive
         Buffer.BlockCopy(buf, p14, packed, 0, packed.Length);
         byte[] mesh = new Wild3PackedBlock(packed).Expand();
 
-        Matrix4x4[]? worldBones = ComputeRestPoseBones(buf, read, p13, p14, p15, p16);
+        Matrix4x4[]? worldBones;
+        if (overrideAnimPacked is { Length: > 8 })
+        {
+            int skelLen = p14 - p13;
+            var combo = new byte[skelLen + overrideAnimPacked.Length];
+            Buffer.BlockCopy(buf, p13, combo, 0, skelLen);
+            Buffer.BlockCopy(overrideAnimPacked, 0, combo, skelLen, overrideAnimPacked.Length);
+            worldBones = ComputeRestPoseBones(combo, combo.Length, 0, skelLen, skelLen, combo.Length);
+        }
+        else
+        {
+            worldBones = ComputeRestPoseBones(buf, read, p13, p14, p15, p16);
+        }
         List<(int Offset, int BoneId)> drawBones = ParseDrawBoneTable(buf, p12, p13, mesh);
         if (mesh.Length < 32) return null;
 

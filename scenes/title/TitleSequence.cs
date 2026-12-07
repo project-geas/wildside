@@ -868,10 +868,14 @@ public partial class TitleSequence : Control
             if (!_newGame) _bgmPlayer?.Play();
             if (_newGame)
             {
-                // Retail Wild Arms 3 longplay flow: New Game enters D05 Runaway Express (Fargaia Express train) first.
+                // Retail Wild Arms 3 opening flow: New Game enters SCUS_972.03 NewGameStage (D50 New Runaway Express) with Virginia leading.
                 _newGame = false;
-                SelectedPrologue = 4;
-                ConfirmPrologueSelection(changeScene: true);
+                if (_content.Catalog is { } catalog) _content.World.ConvergeFullParty(catalog);
+                _content.World.ActiveLeaderIndex = 0;
+                _content.World.StageModule = -1;
+                _content.World.MapSlice = -1;
+                _bgmPlayer?.Stop();
+                _ = GetNode<SceneManager>("/root/SceneManager").ChangeScene(StageScene.Scene);
             }
             return;
         }

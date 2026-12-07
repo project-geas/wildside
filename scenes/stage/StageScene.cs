@@ -312,14 +312,17 @@ public partial class StageScene : Node3D
             int? savedSlice = _content.World.MapSlice >= 0 ? _content.World.MapSlice : null;
             string initialStage = interp.Stages[_content.World.StageModule].Name;
             Load(initialStage, savedSlice);
-            if (string.Equals(initialStage, "d05.bin", StringComparison.OrdinalIgnoreCase)
+            if ((string.Equals(initialStage, "d50.bin", StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(initialStage, "d05.bin", StringComparison.OrdinalIgnoreCase))
                 && _content.World.ValueCount > 500 && _content.World[500] == 0)
             {
                 _content.World[500] = 1;
                 for (int ev = 0; ev < 12; ev++)
                 {
                     RunEvent(ev);
-                    if (_eventVm is { WaitingForMessage: true } && ActiveDialogue.Length > 0)
+                    int letters = 0;
+                    foreach (char c in ActiveDialogue) if (char.IsLetter(c)) letters++;
+                    if (_eventVm is { WaitingForMessage: true } && letters >= 8)
                         break;
                 }
             }
@@ -373,6 +376,8 @@ public partial class StageScene : Node3D
         AreaCells = 0;
         FieldMesh = null;
         AreaMeshes = [];
+        AreaProps = [];
+        AreaPropPlacements = [];
         StageField = null;
         if (_content.Interpreter is not { } interpreter)
         {
@@ -405,7 +410,8 @@ public partial class StageScene : Node3D
             case "d02.bin": _content.World.ActiveLeaderIndex = 2; ShowChapterTitleCard("CLIVE'S PROLOGUE", "D02 Den of Miasma"); break;
             case "d03.bin": _content.World.ActiveLeaderIndex = 3; ShowChapterTitleCard("GALLOWS' PROLOGUE", "D03 Fallen Sanctuary"); break;
             case "d04.bin": _content.World.ActiveLeaderIndex = 1; ShowChapterTitleCard("JET'S PROLOGUE", "D04 Doomed to Obscurity"); break;
-            case "d05.bin": ShowChapterTitleCard("OPENING - FATEFUL ENCOUNTER", "D05 Runaway Express"); break;
+            case "d05.bin": _content.World.ActiveLeaderIndex = 0; ShowChapterTitleCard("OPENING - FATEFUL ENCOUNTER", "D05 Runaway Express"); break;
+            case "d50.bin": _content.World.ActiveLeaderIndex = 0; break;
             default:
                 if (_chapterCard is not null) _chapterCard.Visible = false;
                 _chapterCardTimer = 0f;
@@ -661,7 +667,7 @@ public partial class StageScene : Node3D
             if (isTownStage)
                 _field.SetCameraGeometry(155f, 42f, 0.45f, 34f);
             else
-                _field.SetCameraGeometry(120f, 42f, 0.35f, 34f);
+                _field.SetCameraGeometry(145f, 38f, 0.35f, 36f);
             Vector3 standPos = _field.Actors["0"].Position;
             Vector3 initialEye = standPos + _field.CameraOffset;
             Vector3 initialTarget = standPos + new Vector3(0f, 0.5f, 0f);
@@ -1553,7 +1559,7 @@ public partial class StageScene : Node3D
         else if (!InOverworld && StageName.StartsWith("t", StringComparison.OrdinalIgnoreCase))
             _field.SetCameraGeometry(155f, 42f, 0.45f, 34f);
         else if (!InOverworld)
-            _field.SetCameraGeometry(120f, 42f, 0.35f, 34f);
+            _field.SetCameraGeometry(145f, 38f, 0.35f, 36f);
         else
             _field.SetCameraGeometry(310f, 44f, 0f, 45f);
 

@@ -603,8 +603,23 @@ public partial class RetailContent : Node
         if (_drifterMeshes[drifterIndex] is { } cached) return cached;
         string mapPath = Path.Combine(GlobalRoot, RetailInstallation.DiscFolder, Wild3Map.File);
         if (!File.Exists(mapPath)) return null;
+        byte[]? standingAnim = null;
+        if (drifterIndex == 0)
+        {
+            string stgAnmPath = Path.Combine(GlobalRoot, RetailInstallation.DiscFolder, Wild3AnimationArchive.StageAnimFile);
+            if (File.Exists(stgAnmPath))
+            {
+                using FileStream af = File.OpenRead(stgAnmPath);
+                if (af.Length >= 0x002710)
+                {
+                    af.Seek(0x000800, SeekOrigin.Begin);
+                    standingAnim = new byte[0x002710 - 0x000800];
+                    af.ReadExactly(standingAnim, 0, standingAnim.Length);
+                }
+            }
+        }
         using FileStream stream = File.OpenRead(mapPath);
-        if (Wild3MonsterArchive.DecodeDrifterModel(stream, drifterIndex) is not { } m || m.Vertices.Length == 0 || m.Indices.Length == 0)
+        if (Wild3MonsterArchive.DecodeDrifterModel(stream, drifterIndex, standingAnim) is not { } m || m.Vertices.Length == 0 || m.Indices.Length == 0)
             return null;
 
         var positions = new Vector3[m.Vertices.Length];
@@ -632,6 +647,8 @@ public partial class RetailContent : Node
             AlbedoTexture = LoadDrifterTexture(drifterIndex),
             DiffuseMode = BaseMaterial3D.DiffuseModeEnum.Toon,
             CullMode = BaseMaterial3D.CullModeEnum.Disabled,
+            Transparency = BaseMaterial3D.TransparencyEnum.AlphaScissor,
+            AlphaScissorThreshold = 0.5f,
             TextureFilter = BaseMaterial3D.TextureFilterEnum.Linear,
             Roughness = 0.85f,
         };
