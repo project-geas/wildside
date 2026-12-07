@@ -325,6 +325,15 @@ public partial class StageScene : Node3D
                     if (_eventVm is { WaitingForMessage: true } && letters >= 8)
                         break;
                 }
+                if (_field.Actors.TryGetValue("0", out Node3D? openingPlayer))
+                {
+                    Vector3 eye = openingPlayer.Position + _field.CameraOffset;
+                    Vector3 tgt = openingPlayer.Position + new Vector3(0f, 0.5f, 0f);
+                    _field.SetCameraView(eye, tgt);
+                    if (_field.Camera is { } cam && eye.DistanceSquaredTo(tgt) > 0.0001f)
+                        cam.LookAtFromPosition(eye, tgt, Vector3.Up);
+                    _field.FollowCamera("0");
+                }
             }
         }
         else
@@ -667,7 +676,7 @@ public partial class StageScene : Node3D
             if (isTownStage)
                 _field.SetCameraGeometry(155f, 42f, 0.45f, 34f);
             else
-                _field.SetCameraGeometry(145f, 38f, 0.35f, 36f);
+                _field.SetCameraGeometry(115f, 44f, 0.35f, 34f);
             Vector3 standPos = _field.Actors["0"].Position;
             Vector3 initialEye = standPos + _field.CameraOffset;
             Vector3 initialTarget = standPos + new Vector3(0f, 0.5f, 0f);
@@ -1559,7 +1568,7 @@ public partial class StageScene : Node3D
         else if (!InOverworld && StageName.StartsWith("t", StringComparison.OrdinalIgnoreCase))
             _field.SetCameraGeometry(155f, 42f, 0.45f, 34f);
         else if (!InOverworld)
-            _field.SetCameraGeometry(145f, 38f, 0.35f, 36f);
+            _field.SetCameraGeometry(115f, 44f, 0.35f, 34f);
         else
             _field.SetCameraGeometry(310f, 44f, 0f, 45f);
 

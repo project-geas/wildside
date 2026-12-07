@@ -872,7 +872,7 @@ public partial class TitleSequence : Control
                 _newGame = false;
                 if (_content.Catalog is { } catalog) _content.World.ConvergeFullParty(catalog);
                 _content.World.ActiveLeaderIndex = 0;
-                _content.World.StageModule = -1;
+                _content.World.StageModule = _content.Interpreter is { } ngInterp ? ngInterp.Stage("d50.bin").Index : -1;
                 _content.World.MapSlice = -1;
                 _bgmPlayer?.Stop();
                 _ = GetNode<SceneManager>("/root/SceneManager").ChangeScene(StageScene.Scene);
