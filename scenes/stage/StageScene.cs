@@ -517,9 +517,11 @@ public partial class StageScene : Node3D
                 Vector3 e2 = new(c2.Place.X - c0.Place.X, c2.Place.Y - c0.Place.Y, c2.Place.Z - c0.Place.Z);
                 Vector3 fn = e1.Cross(e2);
                 float ax = MathF.Abs(fn.X), ay = MathF.Abs(fn.Y), az = MathF.Abs(fn.Z);
+                bool flipWinding = (ay >= ax && ay >= az) && fn.Y < 0f;
                 for (int corner = 0; corner < 3; corner++)
                 {
-                    Wild3StageMesh.Corner point = mesh.Corners[mesh.Triangles[triangle * 3 + corner]];
+                    int ci = flipWinding && corner > 0 ? (3 - corner) : corner;
+                    Wild3StageMesh.Corner point = mesh.Corners[mesh.Triangles[triangle * 3 + ci]];
                     vertices.Add(new Godot.Collections.Array { point.Place.X, point.Place.Y, point.Place.Z });
                     float u = (ay >= ax && ay >= az) ? point.Place.X / 64f : (ax >= az ? point.Place.Z / 64f : point.Place.X / 64f);
                     float v = (ay >= ax && ay >= az) ? point.Place.Z / 64f : -point.Place.Y / 64f;
@@ -575,9 +577,11 @@ public partial class StageScene : Node3D
                     Vector3 pe2 = new(p2.Place.X - p0.Place.X, p2.Place.Y - p0.Place.Y, p2.Place.Z - p0.Place.Z);
                     Vector3 pfn = pe1.Cross(pe2);
                     float pax = MathF.Abs(pfn.X), pay = MathF.Abs(pfn.Y), paz = MathF.Abs(pfn.Z);
+                    bool pFlip = (pay >= pax && pay >= paz) && pfn.Y < 0f;
                     for (int c = 0; c < 3; c++)
                     {
-                        Wild3StageMesh.Corner pt = prop.Corners[prop.Triangles[t * 3 + c]];
+                        int pci = pFlip && c > 0 ? (3 - c) : c;
+                        Wild3StageMesh.Corner pt = prop.Corners[prop.Triangles[t * 3 + pci]];
                         pVerts.Add(new Godot.Collections.Array { pt.Place.X, pt.Place.Y, pt.Place.Z });
                         float pu = (pay >= pax && pay >= paz) ? pt.Place.X / 64f : (pax >= paz ? pt.Place.Z / 64f : pt.Place.X / 64f);
                         float pv = (pay >= pax && pay >= paz) ? pt.Place.Z / 64f : -pt.Place.Y / 64f;
