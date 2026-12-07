@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using Godot;
@@ -2774,7 +2775,7 @@ public partial class StageScene : Node3D
             int bounties = _content.World.ClaimedBountyCount;
             int tuneCost = _content.World.NextActiveTransportUpgradeCost();
             string tuneTag = _content.World.ActiveTransport == Wild3Transport.Foot ? "" : (tuneCost > 0 ? $" [Tune:{tuneCost}G]" : " [MAX]");
-            lines.Add($"Filgaia {Meter((int)_content.World.CompletionPercent, 100, 10)} {_content.World.CompletionPercent:0.0}%   Ride: {_content.World.ActiveTransportUpgradeSummary()}{tuneTag} (x{_content.World.TransportSpeedMultiplier:0.0})   EX Keys:{_content.World.ExFileKeys}");
+            lines.Add($"Filgaia {Meter((int)_content.World.CompletionPercent, 100, 10)} {_content.World.CompletionPercent.ToString("0.0", CultureInfo.InvariantCulture)}%   Ride: {_content.World.ActiveTransportUpgradeSummary()}{tuneTag} (x{_content.World.TransportSpeedMultiplier.ToString("0.0", CultureInfo.InvariantCulture)})   EX Keys:{_content.World.ExFileKeys}");
             lines.Add($"Bestiary {Meter(_content.World.DefeatedMonsterCount, 440)} {_content.World.DefeatedMonsterCount}/440   Chests {Meter(_content.World.OpenedChestCount, 318)} {_content.World.OpenedChestCount}/318  Radar:{_content.World.DiscoveredLandmarkCount}/8  Doors:{_content.World.OpenedDoorCount}");
             lines.Add($"Abyss    {Meter(_content.World.AbyssFloorsCleared, 100)} F{_content.World.AbyssFloorsCleared}/100  Towers {Meter(towers, 10)} {towers}/10  Bounties:{bounties}  Puzzles:{puzzles}/20");
             lines.Add("");
@@ -2824,7 +2825,7 @@ public partial class StageScene : Node3D
                 if (_content.ReadSaveSlotSummary(slot) is { } sum)
                 {
                     string chTag = sum.Chapter == 0 ? "Prol" : $"Ch.{sum.Chapter}";
-                    lines.Add($"{mark} Slot {slot + 1}: {sum.LeaderName,-8} Lv{sum.LeaderLevel,-2} {chTag} ({sum.CompletionPercent:0.0}%) EX:{sum.ExFileKeys} {(sum.GameCleared ? "[CLEAR*] " : "")}{sum.Gella}G {TimeSpan.FromSeconds(sum.PlayTimeSeconds).ToString(@"hh\:mm\:ss")}");
+                    lines.Add($"{mark} Slot {slot + 1}: {sum.LeaderName,-8} Lv{sum.LeaderLevel,-2} {chTag} ({sum.CompletionPercent.ToString("0.0", CultureInfo.InvariantCulture)}%) EX:{sum.ExFileKeys} {(sum.GameCleared ? "[CLEAR*] " : "")}{sum.Gella}G {TimeSpan.FromSeconds(sum.PlayTimeSeconds).ToString(@"hh\:mm\:ss")}");
                 }
                 else
                 {
