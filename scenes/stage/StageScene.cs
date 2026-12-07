@@ -3847,12 +3847,42 @@ public partial class StageScene : Node3D
     }
 
     /// <summary>Returns a retail monster formation ID list appropriate for the current stage.</summary>
-    public int[] StageEncounterFormation() => ((Stage?.Index ?? 0) % 3) switch
+    private int ActivePrologueIndex() => StageName.ToLowerInvariant() switch
     {
-        0 => new[] { 98, 98 },
-        1 => new[] { 120 },
-        _ => new[] { 98, 120 },
+        "d01.bin" => 0, // Virginia: Gob's Hideout
+        "d04.bin" => 1, // Jet: Doomed to Obscurity
+        "d02.bin" => 2, // Clive: Den of Miasma
+        "d03.bin" => 3, // Gallows: Fallen Sanctuary
+        _ => -1,
     };
+
+    public int[] StageEncounterFormation()
+    {
+        int pIdx = ActivePrologueIndex();
+        if (pIdx >= 0 && (_content.World.CompletedPrologues & (1 << pIdx)) == 0)
+        {
+            return pIdx switch
+            {
+                0 => Wild3World.StoryBossFormation(Wild3StoryBeat.VirginiaPrologue),
+                1 => Wild3World.StoryBossFormation(Wild3StoryBeat.JetPrologue),
+                2 => Wild3World.StoryBossFormation(Wild3StoryBeat.ClivePrologue),
+                _ => Wild3World.StoryBossFormation(Wild3StoryBeat.GallowsPrologue),
+            };
+        }
+        if ((string.Equals(StageName, "d50.bin", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(StageName, "d05.bin", StringComparison.OrdinalIgnoreCase))
+            && _content.World.CompletedPrologueCount >= 4
+            && _content.World.StoryBeat == Wild3StoryBeat.TrainHeistJanus)
+        {
+            return Wild3World.StoryBossFormation(Wild3StoryBeat.TrainHeistJanus);
+        }
+        return ((Stage?.Index ?? 0) % 3) switch
+        {
+            0 => new[] { 98, 98 },
+            1 => new[] { 120 },
+            _ => new[] { 98, 120 },
+        };
+    }
 
     private ColorRect? _movieBackdrop;
     private bool _activeMovieIsEnding;
@@ -4136,6 +4166,34 @@ public partial class StageScene : Node3D
                     _content.World.AdvanceStoryBeat(Wild3StoryBeat.GameCleared);
                     _content.World.AwardExFileKey(1);
                     PlayEndingMovie();
+                    return;
+                }
+                int prologueIdx = ActivePrologueIndex();
+                if (prologueIdx >= 0 && (_content.World.CompletedPrologues & (1 << prologueIdx)) == 0)
+                {
+                    _content.World.CompletePrologue(prologueIdx);
+                    if (_content.World.CompletedPrologueCount < 4)
+                    {
+                        if (_bgmPlayer is not null) { _bgmPlayer.VolumeDb = _content.EffectiveBgmVolumeDb; _bgmPlayer.StreamPaused = false; }
+                        OpenPrologueSelect();
+                        return;
+                    }
+                    // All 4 prologues complete: converge all 4 Drifters on the Runaway Express for the Janus/Dario/Romero finale!
+                    if (_content.Catalog is { } cat) _content.World.ConvergeFullParty(cat);
+                    Load("d50.bin", 910);
+                    SpawnStandoffDrifters();
+                    ShowChapterTitleCard("RUNAWAY EXPRESS", "Fateful Encounter — Janus Cascade");
+                    StartBattleOverlay(Wild3World.StoryBossFormation(Wild3StoryBeat.TrainHeistJanus));
+                    return;
+                }
+                int[] janusForm = Wild3World.StoryBossFormation(Wild3StoryBeat.TrainHeistJanus);
+                if (monsterIds.Length == janusForm.Length && monsterIds.SequenceEqual(janusForm))
+                {
+                    _content.World.AdvanceStoryBeat(Wild3StoryBeat.Chapter1Filgaia);
+                    if (_bgmPlayer is not null) { _bgmPlayer.VolumeDb = _content.EffectiveBgmVolumeDb; _bgmPlayer.StreamPaused = false; }
+                    ShowChapterTitleCard("CHAPTER 1", "The World of Filgaia");
+                    if (!InOverworld) ToggleWorldMap();
+                    RefreshEcnHud();
                     return;
                 }
                 int[] bossForm = Wild3World.StoryBossFormation(_content.World.StoryBeat);
@@ -4764,6 +4822,7 @@ public partial class StageScene : Node3D
         if (_prologuePanel is not null) _prologuePanel.Visible = false;
         if (_ecnLabel is not null) _ecnLabel.Visible = true;
         Load(sel.Stage, null);
+        SyncFieldAvatarAppearance();
         UpdateCompassHud();
         return sel.Stage;
     }
@@ -4772,7 +4831,9 @@ public partial class StageScene : Node3D
     {
         var probeVm = new Wild3EventVm(null);
         var probeHost = new Wild3Host(_content.World, _field, null, null, ["0"], [], _content.Catalog, _content.LoadMonsterStats, null);
-        int limit = Math.Min(48, image.EventEntries.Count);
+        int limit = Math.Min(64, image.EventEntries.Count);
+        int fallbackSlice = -1;
+        var seen = new HashSet<int>();
         for (int ev = 0; ev < limit; ev++)
         {
             ScriptMachine m = probeVm.Create(probeHost, 256, 2048);
@@ -4782,14 +4843,26 @@ public partial class StageScene : Node3D
                 m.Run();
                 if (probeVm.PendingWarp is { } w
                     && w.MapSlice >= 0 && w.MapSlice < sliceCount
-                    && (w.StageModule < 0 || w.StageModule == stageIndex))
+                    && (w.StageModule < 0 || w.StageModule == stageIndex)
+                    && seen.Add(w.MapSlice))
                 {
-                    return w.MapSlice;
+                    if (fallbackSlice < 0) fallbackSlice = w.MapSlice;
+                    if (_map is not null)
+                    {
+                        foreach (Wild3StageModel sm in _map.StageModels(_map.Slices[w.MapSlice]))
+                        {
+                            if (!sm.IsStaticRoom) continue;
+                            int tris = 0;
+                            foreach (Wild3StageModelPart p in sm.Parts) if (!p.IsAdditive) tris += p.Mesh.TriangleCount;
+                            if (tris >= 40) return w.MapSlice;
+                        }
+                    }
+                    break;
                 }
                 if (m.Status == ScriptStatus.Waiting) probeVm.ClearWait();
                 else break;
             }
         }
-        return -1;
+        return fallbackSlice;
     }
 }

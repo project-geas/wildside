@@ -256,6 +256,19 @@ public partial class StageSceneContracts : Node
                 await Frames(2);
                 Vector3 movedPlayer = ngScene.Field?.Actors.TryGetValue("0", out Node3D? ngP2) == true ? ngP2.Position : new Vector3(9999f, 9999f, 9999f);
                 GD.Print($"NEWGAME_AFTER_MOVE: stage={ngScene.StageName} p0={movedPlayer} dist={movedPlayer.DistanceTo(d01Start):F2}");
+                if (captureDir is not null)
+                {
+                    foreach (var (idx, file) in new[] { (1, "05_jet_prologue_d04.png"), (2, "06_clive_prologue_d02.png"), (3, "07_gallows_prologue_d03.png") })
+                    {
+                        ngScene.OpenPrologueSelect();
+                        while (ngScene.SelectedPrologueIndex != idx) ngScene.SelectPrologueIndex(1);
+                        string st = ngScene.ConfirmPrologueSelection();
+                        await Frames(6);
+                        Vector3 pp = ngScene.Field?.Actors.TryGetValue("0", out Node3D? pN) == true ? pN.Position : Vector3.Zero;
+                        GD.Print($"PROLOGUE_{idx}: stage={st} slice={ngScene.StageSlice} leader={ngContent.World.ActiveLeaderIndex} p0={pp}");
+                        GetViewport().GetTexture().GetImage().SavePng(Path.Combine(captureDir, file));
+                    }
+                }
 
                 ngScene.QueueFree();
                 AddChild(scene);

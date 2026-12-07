@@ -1070,6 +1070,7 @@ public partial class TitleSequence : Control
         }
         // Retail Wild Arms 3 opening flow: New Game enters SCUS_972.03 NewGameStage (D50 New Runaway Express) with Virginia leading.
         _newGame = false;
+        _content.World.Clear();
         if (_content.Catalog is { } catalog) _content.World.ConvergeFullParty(catalog);
         _content.World.ActiveLeaderIndex = 0;
         _content.World.StageModule = _content.Interpreter is { } ngInterp ? ngInterp.Stage("d50.bin").Index : -1;
