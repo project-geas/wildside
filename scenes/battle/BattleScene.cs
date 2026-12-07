@@ -223,36 +223,7 @@ public partial class BattleScene : Control
         });
         _arenaOrbHaloMat = CreateEmissiveMaterial(new Color(1.0f, 0.84f, 0.42f, 0.35f), new Color(1.0f, 0.78f, 0.34f), 1.2f, alpha: true);
         _arenaSubViewport.AddChild(orbRoot);
-        ArrayMesh? arenaRelic40 = _content.LoadStageObjectMesh(40);
-        ArrayMesh? arenaRelic30 = _content.LoadStageObjectMesh(30);
-        var arenaRelicMat = new StandardMaterial3D
-        {
-            AlbedoColor = new Color(0.68f, 0.56f, 0.44f),
-            VertexColorUseAsAlbedo = true,
-            DiffuseMode = BaseMaterial3D.DiffuseModeEnum.Toon,
-            Roughness = 0.88f,
-            CullMode = BaseMaterial3D.CullModeEnum.Disabled,
-        };
-        for (int r = 0; r < 6; r++)
-        {
-            float ang = r * (MathF.PI * 2f / 6f) + 0.35f;
-            float dist = 48f + (r % 2) * 8f;
-            ArrayMesh? relic = (r % 2 == 0) ? arenaRelic40 : arenaRelic30;
-            if (relic is not null)
-            {
-                Aabb rb = relic.GetAabb();
-                float maxD = Math.Max(1f, Math.Max(rb.Size.X, Math.Max(rb.Size.Y, rb.Size.Z)));
-                float sc = 8.0f / maxD;
-                _arenaSubViewport.AddChild(new MeshInstance3D
-                {
-                    Mesh = relic,
-                    Scale = new Vector3(sc, sc, sc),
-                    Position = new Vector3(MathF.Cos(ang) * dist, -rb.Position.Y * sc, MathF.Sin(ang) * dist),
-                    RotationDegrees = new Vector3(0f, r * 55f, 0f),
-                    MaterialOverride = arenaRelicMat,
-                });
-            }
-        }
+        // Keep the Filgaia desert battle arena open and clear of synthetic floating props.
 
         // 3-point lighting: warm key + cool opposite fill + overhead rim so 3D PS2 meshes never show harsh black halves.
         _arenaSubViewport.AddChild(new DirectionalLight3D { RotationDegrees = new Vector3(-35f, 35f, 0f), LightEnergy = 1.15f, LightColor = new Color(1.0f, 0.95f, 0.86f) });

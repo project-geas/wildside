@@ -526,7 +526,7 @@ public sealed class Wild3MonsterArchive
             0 => (74, 75, 76, 81), // Virginia (85 bones, upright dual-ARM stance)
             1 => (86, 87, 88, 89), // Jet (109 bones, upright stance)
             2 => (60, 61, 62, 69), // Clive (91 bones, upright 120f stance)
-            _ => (98, 99, 100, 101), // Gallows (68 bones, upright stance)
+            _ => (112, 113, 114, 115), // Gallows (68 bones, full 8-section upright stance)
         };
 
         int relDraw = (int)BinaryPrimitives.ReadUInt32LittleEndian(tblBytes.AsSpan(iDraw * 4, 4));

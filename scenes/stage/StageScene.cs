@@ -4017,7 +4017,7 @@ public partial class StageScene : Node3D
                 Roughness = 0.75f,
                 CullMode = BaseMaterial3D.CullModeEnum.Disabled,
             };
-            var relicNode = new Node3D { Name = "StageRetailObject3D", Position = origin + new Vector3(0f, 0f, -26f) };
+            var relicNode = new Node3D { Name = "StageRetailObject3D", Visible = false, Position = origin + new Vector3(0f, 0f, -26f) };
             relicNode.AddChild(new MeshInstance3D
             {
                 Mesh = relicMesh,
