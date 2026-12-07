@@ -387,9 +387,9 @@ public partial class BattleScene : Control
         {
             Name = "PartySpellAura3D",
             Visible = false,
-            Mesh = new CylinderMesh { TopRadius = 5.5f, BottomRadius = 6.0f, Height = 3.2f, RadialSegments = 24 },
-            Position = new Vector3(0f, 1.6f, 12.5f),
-            MaterialOverride = CreateEmissiveMaterial(new Color(0.32f, 0.95f, 0.55f, 0.16f), new Color(0.28f, 0.90f, 0.52f), 1.2f, alpha: true, doubleSided: true),
+            Mesh = new TorusMesh { InnerRadius = 3.6f, OuterRadius = 4.1f },
+            Position = new Vector3(0f, 0.35f, 12.5f),
+            MaterialOverride = CreateEmissiveMaterial(new Color(0.32f, 0.95f, 0.55f, 0.45f), new Color(0.28f, 0.90f, 0.52f), 1.4f, alpha: true),
         };
         _arenaSubViewport.AddChild(_partySpellAura3D);
 
