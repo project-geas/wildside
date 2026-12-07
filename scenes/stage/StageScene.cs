@@ -131,6 +131,7 @@ public partial class StageScene : Node3D
     private float _stepAccumulator;
     private bool _encounterWarningActive;
     private bool _isDynamicVehicleStage;
+    private float _dynamicWalkMinX = -630f, _dynamicWalkMaxX = 630f;
     private bool _suppressEventWarp;
     private Vector3? _lastPlayerPos;
     private float _encounterWarningTimer;
@@ -533,11 +534,7 @@ public partial class StageScene : Node3D
                         mesh.Triangles[triangle * 3 + 2],
                     },
                 });
-            walkmeshes.Add(new Godot.Collections.Dictionary
-            {
-                ["vertices"] = corners,
-                ["triangles"] = triangles,
-            });
+            // Walkmesh layer 0 starts with stageField.Mesh; for dynamic vehicle/train stages we also append the train roof deck below.
 
             // Real 3D stage geometry from STG/STGMAP.BIN with exact blk[0] global texture bindings, real PS2 UVs, and Y-up orientation.
             IReadOnlyList<Wild3StageModel> stageModels = (_map is not null && area is not null) ? _map.StageModels(area) : [];
@@ -689,9 +686,9 @@ public partial class StageScene : Node3D
                             pUvs.Add(new Godot.Collections.Array { pt.Texture.X, pt.Texture.Y });
                             pCols.Add(new Godot.Collections.Array
                             {
-                                Math.Clamp(pt.Colour.X / 128f, 0.65f, 1f),
-                                Math.Clamp(pt.Colour.Y / 128f, 0.65f, 1f),
-                                Math.Clamp(pt.Colour.Z / 128f, 0.65f, 1f),
+                                Math.Clamp(pt.Colour.X / 128f, 0.85f, 1f),
+                                Math.Clamp(pt.Colour.Y / 128f, 0.85f, 1f),
+                                Math.Clamp(pt.Colour.Z / 128f, 0.85f, 1f),
                                 1f,
                             });
                         }
@@ -725,6 +722,28 @@ public partial class StageScene : Node3D
                     ["position"] = new Godot.Collections.Array { 0f, 0f, 0f },
                 });
             }
+
+            if (_isDynamicVehicleStage)
+            {
+                // Append walkable roof deck triangles spanning the coupled train cars at Y = 0 so movement stays on the train!
+                int wBase = corners.Count;
+                float wMinX = Math.Min(nextBackX, -630f);
+                float wMaxX = Math.Max(nextFrontX, 630f);
+                _dynamicWalkMinX = wMinX;
+                _dynamicWalkMaxX = wMaxX;
+                const float wHalfZ = 128f;
+                corners.Add(new Godot.Collections.Array { wMinX, 0f, -wHalfZ });
+                corners.Add(new Godot.Collections.Array { wMaxX, 0f, -wHalfZ });
+                corners.Add(new Godot.Collections.Array { wMaxX, 0f, wHalfZ });
+                corners.Add(new Godot.Collections.Array { wMinX, 0f, wHalfZ });
+                triangles.Add(new Godot.Collections.Dictionary { ["vertices"] = new Godot.Collections.Array { wBase, wBase + 1, wBase + 2 } });
+                triangles.Add(new Godot.Collections.Dictionary { ["vertices"] = new Godot.Collections.Array { wBase, wBase + 2, wBase + 3 } });
+            }
+            walkmeshes.Add(new Godot.Collections.Dictionary
+            {
+                ["vertices"] = corners,
+                ["triangles"] = triangles,
+            });
 
             // Only draw the flat walkmesh ground visually when the slice has no 3D stage models of its own.
             if (models.Count == 0)
@@ -827,7 +846,7 @@ public partial class StageScene : Node3D
             // The camera looks across the field from where the player stands. The engine takes the azimuth in radians.
             bool isTownStage = StageName.StartsWith("t", StringComparison.OrdinalIgnoreCase);
             if (_isDynamicVehicleStage)
-                _field.SetCameraGeometry(185f, 52f, MathF.PI - 0.72f, 8f);
+                _field.SetCameraGeometry(205f, 52f, MathF.PI + 0.62f, 11f);
             else if (isTownStage)
                 _field.SetCameraGeometry(155f, 42f, 0.45f, 34f);
             else
@@ -1056,12 +1075,12 @@ public partial class StageScene : Node3D
                     {
                         if (target is null) continue;
                         target.ShadingMode = BaseMaterial3D.ShadingModeEnum.PerPixel;
-                        target.DiffuseMode = BaseMaterial3D.DiffuseModeEnum.Toon;
+                        target.DiffuseMode = BaseMaterial3D.DiffuseModeEnum.Lambert;
                         target.VertexColorUseAsAlbedo = true;
                         target.CullMode = BaseMaterial3D.CullModeEnum.Disabled;
                         target.Transparency = BaseMaterial3D.TransparencyEnum.Disabled;
                         target.TextureRepeat = true;
-                        target.AlbedoColor = new Color(1.35f, 1.35f, 1.35f);
+                        target.AlbedoColor = new Color(1.65f, 1.65f, 1.65f);
                         target.Roughness = 0.85f;
                         target.TextureFilter = BaseMaterial3D.TextureFilterEnum.LinearWithMipmaps;
                     }
@@ -1731,7 +1750,7 @@ public partial class StageScene : Node3D
         else if (!InOverworld && StageName.StartsWith("t", StringComparison.OrdinalIgnoreCase))
             _field.SetCameraGeometry(155f, 42f, 0.45f, 34f);
         else if (!InOverworld && _isDynamicVehicleStage)
-            _field.SetCameraGeometry(185f, 52f, MathF.PI - 0.72f, 8f);
+            _field.SetCameraGeometry(205f, 52f, MathF.PI + 0.62f, 11f);
         else if (!InOverworld)
             _field.SetCameraGeometry(115f, 44f, 0.35f, 34f);
         else
@@ -3178,11 +3197,32 @@ public partial class StageScene : Node3D
                 float mz = (Input.IsActionPressed("ps_down") ? 1f : 0f) - (Input.IsActionPressed("ps_up") ? 1f : 0f);
                 if (mx != 0f || mz != 0f)
                 {
-                    var dir = new Vector3(mx, 0f, mz).Normalized();
+                    Vector3 dir;
+                    if (_field.Camera is { } moveCam)
+                    {
+                        Vector3 camRight = moveCam.GlobalBasis.X; camRight.Y = 0f;
+                        Vector3 camBack = moveCam.GlobalBasis.Z; camBack.Y = 0f;
+                        if (camRight.LengthSquared() > 0.0001f) camRight = camRight.Normalized();
+                        if (camBack.LengthSquared() > 0.0001f) camBack = camBack.Normalized();
+                        dir = (camRight * mx + camBack * mz).Normalized();
+                    }
+                    else
+                    {
+                        dir = new Vector3(mx, 0f, mz).Normalized();
+                    }
                     float speed = 90f * _content.World.TransportSpeedMultiplier;
                     Vector3 next = playerNode.Position + dir * speed * (float)delta;
-                    next.X = Math.Clamp(next.X, sf.Minimum.X, sf.Maximum.X);
-                    next.Z = Math.Clamp(next.Z, sf.Minimum.Z, sf.Maximum.Z);
+                    if (_isDynamicVehicleStage)
+                    {
+                        next.X = Math.Clamp(next.X, _dynamicWalkMinX, _dynamicWalkMaxX);
+                        next.Z = Math.Clamp(next.Z, -124f, 124f);
+                        next.Y = 0f;
+                    }
+                    else
+                    {
+                        next.X = Math.Clamp(next.X, sf.Minimum.X, sf.Maximum.X);
+                        next.Z = Math.Clamp(next.Z, sf.Minimum.Z, sf.Maximum.Z);
+                    }
                     playerNode.Position = next;
                     playerNode.Rotation = new Vector3(0f, Mathf.Atan2(dir.X, dir.Z), 0f);
                 }
@@ -3599,8 +3639,11 @@ public partial class StageScene : Node3D
             WildArmsMessage msg = host.ShownMessages[^1];
             if (_speakerLabel is not null)
             {
-                _speakerLabel.Text = msg.Speaker;
-                _speakerLabel.Visible = msg.Speaker.Length > 0;
+                string spkTrim = msg.Speaker.Trim();
+                bool numericSpeaker = spkTrim.Length > 0;
+                foreach (char ch in spkTrim) if (!char.IsDigit(ch)) { numericSpeaker = false; break; }
+                _speakerLabel.Text = numericSpeaker ? "" : spkTrim;
+                _speakerLabel.Visible = spkTrim.Length > 0 && !numericSpeaker;
             }
             if (_speakerDivider is not null)
                 _speakerDivider.Visible = msg.Speaker.Length > 0;

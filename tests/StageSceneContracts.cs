@@ -223,6 +223,15 @@ public partial class StageSceneContracts : Node
                         GetViewport().GetTexture().GetImage().SavePng(ngPath);
                     }
                 }
+                // Dismiss opening dialogue and actually walk on the train roof to verify movement does NOT teleport Virginia off the train!
+                for (int d = 0; d < 12 && ngScene.EventStatus == Wol.Games.WildArms.Scripts.ScriptStatus.Waiting; d++)
+                    ngScene.AdvanceEvent();
+                Input.ActionPress("ps_right");
+                await Frames(18);
+                Input.ActionRelease("ps_right");
+                await Frames(2);
+                Vector3 movedPlayer = ngScene.Field?.Actors.TryGetValue("0", out Node3D? ngP2) == true ? ngP2.Position : new Vector3(9999f, 9999f, 9999f);
+                GD.Print($"NEWGAME_AFTER_MOVE: p0={movedPlayer}");
                 ngScene.QueueFree();
                 scene.Visible = true;
                 ngContent.World.StageModule = prevStageMod;
@@ -231,6 +240,10 @@ public partial class StageSceneContracts : Node
                 await Frames(2);
                 if (ngPlayer.Length() > 250f || ngPlayer.Y < -5f)
                     throw new InvalidOperationException($"New Game StageScene placed Virginia off the train at {ngPlayer}.");
+                if (movedPlayer.DistanceTo(ngPlayer) < 5f)
+                    throw new InvalidOperationException($"Walking on D50 did not move Virginia (stayed at {movedPlayer}).");
+                if (Math.Abs(movedPlayer.Y) > 5f || Math.Abs(movedPlayer.X) > 1500f || Math.Abs(movedPlayer.Z) > 160f)
+                    throw new InvalidOperationException($"Walking on D50 teleported Virginia off the train to {movedPlayer}.");
             }
 
             // Drive Stage 18 (d50.bin, New Runaway Express) Entry 1 live on StageScene's Wild3EventVm:
