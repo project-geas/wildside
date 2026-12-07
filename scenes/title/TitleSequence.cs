@@ -857,6 +857,7 @@ public partial class TitleSequence : Control
 
     public override void _Process(double delta)
     {
+        if (_menu is not null) _menu.Visible = !_settings.Visible && (_savePanel is null || !_savePanel.Visible);
         if (_settings.Visible || SaveManagerOpen || SoundTestOpen || PrologueSelectOpen) return;
         if (Movie is { } movie)
         {

@@ -2210,7 +2210,7 @@ public partial class BattleScene : Control
     {
         var gold = new Color(1f, 0.92f, 0.45f);
         var dim = new Color(0.80f, 0.85f, 0.95f);
-        var unavail = new Color(0.48f, 0.52f, 0.60f);
+        var unavail = new Color(0.60f, 0.64f, 0.72f);
         var unavailSel = new Color(0.92f, 0.68f, 0.40f);
         Wild3PartyMember? active = (_content is not null && _activeMember >= 0 && _activeMember < _content.World.Party.Count)
             ? _content.World.Party[_activeMember]
@@ -2228,7 +2228,7 @@ public partial class BattleScene : Control
             {
                 0 => active.Bullets > 0 || active.Fp >= 100 || (_content?.World.AutoReload ?? false),
                 1 => active.Bullets > 0 && active.Fp >= 25,
-                2 => active.Fp >= 25,
+                2 => active.Fp >= 25 && (active.EquippedMediumId >= 0 || active.MediumSlot1 >= 0 || active.MediumSlot2 >= 0),
                 3 => active.Fp >= 100 && (active.EquippedMediumId >= 0 || active.MediumSlot1 >= 0 || active.MediumSlot2 >= 0),
                 4 => active.Fp >= 25 && hasMysticItem,
                 5 => !stealEmptyKnown,
