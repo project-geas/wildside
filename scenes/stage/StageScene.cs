@@ -355,6 +355,9 @@ public partial class StageScene : Node3D
         if (_worldMapPanel is not null) _worldMapPanel.Visible = false;
         _encounterWarningActive = false;
         _encounterWarningTimer = 0f;
+        _toolFeedback = "";
+        _toolFeedbackTimer = 0f;
+        RefreshEcnHud();
         _lastPlayerPos = null;
         InOverworld = overrideSlice == 0;
         VisibleOverworldLandmarks = 0;

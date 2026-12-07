@@ -350,7 +350,7 @@ public partial class BattleScene : Control
         {
             Name = "ArmMuzzleFlash3D",
             Visible = false,
-            Mesh = new SphereMesh { Radius = 1.6f, Height = 3.2f },
+            Mesh = new SphereMesh { Radius = 0.55f, Height = 1.1f },
             MaterialOverride = CreateEmissiveMaterial(new Color(1.0f, 0.94f, 0.45f, 0.92f), new Color(1.0f, 0.85f, 0.25f), 3.0f, alpha: true),
         };
         _arenaSubViewport.AddChild(_muzzleFlash3D);
@@ -1914,9 +1914,9 @@ public partial class BattleScene : Control
         {
             Vector3 dp = _partyDrifters3D[_activeMember].Position;
             _activeDrifterRing3D.Position = new Vector3(dp.X, 0.22f, dp.Z);
-            _activeDrifterRing3D.Visible = true;
+            _activeDrifterRing3D.Visible = false;
             _activeDrifterChevron3D.Position = new Vector3(dp.X, 9.2f, dp.Z);
-            _activeDrifterChevron3D.Visible = true;
+            _activeDrifterChevron3D.Visible = false;
         }
         else
         {
