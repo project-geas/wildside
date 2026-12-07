@@ -43,7 +43,10 @@ public partial class BattleScene : Control
     private StandardMaterial3D? _arenaOrbMat;
     private StandardMaterial3D? _arenaOrbHaloMat;
     private readonly List<MeshInstance3D> _enemyMeshes3D = [];
+    private readonly List<int> _enemyMonsterIds = [];
     private readonly List<ArrayMesh[]> _enemyAnimFrames = [];
+    private readonly List<Wild3MonsterAnimClip> _enemyAnimClip = [];
+    private readonly List<float> _enemyAnimTimer = [];
     private readonly List<Label3D> _enemyLabels3D = [];
     private readonly List<Node3D> _partyDrifters3D = [];
     private Node3D? _transportMount3D;
@@ -801,7 +804,10 @@ public partial class BattleScene : Control
         // Clear previous 3D enemy meshes and mount every enemy in this formation side-by-side!
         foreach (MeshInstance3D old in _enemyMeshes3D) old.QueueFree();
         _enemyMeshes3D.Clear();
+        _enemyMonsterIds.Clear();
         _enemyAnimFrames.Clear();
+        _enemyAnimClip.Clear();
+        _enemyAnimTimer.Clear();
         foreach (Label3D oldL in _enemyLabels3D) oldL.QueueFree();
         _enemyLabels3D.Clear();
         bool any3D = false;
@@ -810,8 +816,11 @@ public partial class BattleScene : Control
         for (int i = 0; i < monsterIds.Length; i++)
         {
             var mi = new MeshInstance3D();
+            _enemyMonsterIds.Add(monsterIds[i]);
             ArrayMesh[] monFrames = _content.LoadMonsterIdleFrames(monsterIds[i]);
             _enemyAnimFrames.Add(monFrames);
+            _enemyAnimClip.Add(Wild3MonsterAnimClip.Idle);
+            _enemyAnimTimer.Add(0f);
             ArrayMesh? mesh3D = monFrames.Length > 0 ? monFrames[0] : _content.LoadMonsterMesh(monsterIds[i]);
             if (mesh3D is not null)
             {
@@ -2290,6 +2299,24 @@ public partial class BattleScene : Control
             }
             _impactBurst3D.Visible = true;
             _impactBurstTimer = 0.45f;
+        if (_selectedEnemy >= 0 && _selectedEnemy < _enemyAnimClip.Count)
+        {
+            bool died = Battle is not null && _selectedEnemy < Battle.Enemies.Count && !Battle.Enemies[_selectedEnemy].Alive;
+            _enemyAnimClip[_selectedEnemy] = died ? Wild3MonsterAnimClip.Death : Wild3MonsterAnimClip.Hurt;
+            _enemyAnimTimer[_selectedEnemy] = died ? 0.65f : 0.45f;
+        }
+        if (Battle is { Outcome: Wild3BattleOutcome.Ongoing })
+        {
+            for (int ei = 0; ei < Battle.Enemies.Count && ei < _enemyAnimClip.Count; ei++)
+            {
+                if (ei != _selectedEnemy && Battle.Enemies[ei].Alive && _enemyAnimTimer[ei] <= 0f)
+                {
+                    _enemyAnimClip[ei] = Wild3MonsterAnimClip.Attack;
+                    _enemyAnimTimer[ei] = 0.55f;
+                    break;
+                }
+            }
+        }
             if (text.StartsWith("-", StringComparison.Ordinal))
             {
                 float side = (_activeMember % 2 == 0) ? -9f : 9f;
@@ -2558,11 +2585,12 @@ public partial class BattleScene : Control
             float stepForward = i == _activeMember ? -2.8f : 0f;
             _partyDrifters3D[meshIdx].RotationDegrees = Vector3.Zero;
             _partyDrifters3D[meshIdx].Position = new Vector3(baseX + swayX, 0f, 6.5f + swayZ + stepForward);
-            ArrayMesh[] dIdle = _content.LoadDrifterIdleFrames(meshIdx);
-            if (dIdle.Length > 1 && _partyDrifters3D[meshIdx].GetNodeOrNull<MeshInstance3D>("DrifterMesh") is { } dMi)
+            bool acting = i == _activeMember && _muzzleFlashTimer > 0f;
+            ArrayMesh[] dFrames = acting ? _content.LoadDrifterRunFrames(meshIdx) : _content.LoadDrifterIdleFrames(meshIdx);
+            if (dFrames.Length > 1 && _partyDrifters3D[meshIdx].GetNodeOrNull<MeshInstance3D>("DrifterMesh") is { } dMi)
             {
-                int dfi = ((int)(_reticleBobTime * 7f) + i * 2) % dIdle.Length;
-                if (!ReferenceEquals(dMi.Mesh, dIdle[dfi])) dMi.Mesh = dIdle[dfi];
+                int dfi = ((int)(_reticleBobTime * (acting ? 18f : 7f)) + i * 2) % dFrames.Length;
+                if (!ReferenceEquals(dMi.Mesh, dFrames[dfi])) dMi.Mesh = dFrames[dfi];
             }
             if (i == _activeMember && _activePartyRing3D is { Visible: true })
                 _activePartyRing3D.Position = new Vector3(baseX + swayX, 0.25f, 6.5f + swayZ + stepForward);
@@ -2570,9 +2598,23 @@ public partial class BattleScene : Control
         for (int ei = 0; ei < _enemyMeshes3D.Count; ei++)
         {
             if (!_enemyMeshes3D[ei].Visible) continue;
-            if (ei < _enemyAnimFrames.Count && _enemyAnimFrames[ei].Length > 1)
+            ArrayMesh[] ef = ei < _enemyAnimFrames.Count ? _enemyAnimFrames[ei] : [];
+            if (ei < _enemyAnimTimer.Count && _enemyAnimTimer[ei] > 0f)
             {
-                ArrayMesh[] ef = _enemyAnimFrames[ei];
+                _enemyAnimTimer[ei] -= dt;
+                Wild3MonsterAnimClip clip = _enemyAnimClip[ei];
+                ArrayMesh[] clipFrames = ei < _enemyMonsterIds.Count ? _content.LoadMonsterClipFrames(_enemyMonsterIds[ei], clip) : [];
+                if (clipFrames.Length > 0)
+                {
+                    float dur = clip == Wild3MonsterAnimClip.Death ? 0.65f : (clip == Wild3MonsterAnimClip.Attack ? 0.55f : 0.45f);
+                    float prog = Math.Clamp(1f - (_enemyAnimTimer[ei] / dur), 0f, 0.999f);
+                    int cfi = (int)(prog * clipFrames.Length);
+                    if (!ReferenceEquals(_enemyMeshes3D[ei].Mesh, clipFrames[cfi])) _enemyMeshes3D[ei].Mesh = clipFrames[cfi];
+                }
+                if (_enemyAnimTimer[ei] <= 0f) _enemyAnimClip[ei] = Wild3MonsterAnimClip.Idle;
+            }
+            else if (ef.Length > 1)
+            {
                 int efi = ((int)(_reticleBobTime * 9f) + ei * 3) % ef.Length;
                 if (!ReferenceEquals(_enemyMeshes3D[ei].Mesh, ef[efi])) _enemyMeshes3D[ei].Mesh = ef[efi];
             }

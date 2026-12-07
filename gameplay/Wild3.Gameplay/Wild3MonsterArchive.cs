@@ -7,6 +7,17 @@ using System.Numerics;
 
 namespace Wol.Games.Wild3;
 
+/// <summary>Retail <c>BTL/BTLMON.BIN</c> even-stride animation slot offsets from <c>sub[15]</c> (verified across all 431 populated entries).</summary>
+public enum Wild3MonsterAnimClip : int
+{
+    Idle = 0,
+    Move = 2,
+    Hurt = 4,
+    Death = 6,
+    Attack = 8,
+    Special = 10,
+}
+
 /// <summary>Retail <c>BTL/BTLMON.BIN</c> sub-block 7 elemental affinity code (<c>+0x48..+0x56</c>).</summary>
 public enum Wild3Affinity : byte
 {
@@ -780,5 +791,49 @@ public sealed class Wild3MonsterArchive
         Matrix4x4[]? worldBones = ComputeRestPoseBones(combo, combo.Length, 0, skelLen, skelLen, combo.Length, invertPelvisFrame: false, sampleFrame: sampleFrame);
         Dictionary<int, int> drawMap = ParseDrawBoneMap(buf, p12, p13, mesh);
         return DecodeVifMesh(drifterIndex, mesh, worldBones, drawMap);
+    }
+
+    /// <summary>
+    /// Decodes <paramref name="sampleCount"/> skeletal animation frames for one of the 15 rigged models
+    /// in <c>STG/STGOBJ.BIN</c> (each entry uses a 5-pointer stride starting at header slot 8: draw, skel, mesh, anm).
+    /// </summary>
+    public static Wild3MonsterMesh[] DecodeStgObjAnimation(byte[] stgObjBytes, int objectIndex, int sampleCount = 8)
+    {
+        if (objectIndex < 0 || objectIndex >= 15 || stgObjBytes.Length < 0x100) return [];
+        const uint ObjBase = 0x01D00000;
+        int baseSlot = 8 + objectIndex * 5;
+        if ((baseSlot + 5) * 4 > stgObjBytes.Length) return [];
+        int pDraw = (int)(BinaryPrimitives.ReadUInt32LittleEndian(stgObjBytes.AsSpan(baseSlot * 4, 4)) - ObjBase);
+        int pSkel = (int)(BinaryPrimitives.ReadUInt32LittleEndian(stgObjBytes.AsSpan((baseSlot + 1) * 4, 4)) - ObjBase);
+        int pMesh = (int)(BinaryPrimitives.ReadUInt32LittleEndian(stgObjBytes.AsSpan((baseSlot + 2) * 4, 4)) - ObjBase);
+        int pAnm = (int)(BinaryPrimitives.ReadUInt32LittleEndian(stgObjBytes.AsSpan((baseSlot + 3) * 4, 4)) - ObjBase);
+        int pEnd = (int)(BinaryPrimitives.ReadUInt32LittleEndian(stgObjBytes.AsSpan((baseSlot + 4) * 4, 4)) - ObjBase);
+        if (pDraw <= 0 || pSkel <= pDraw || pMesh <= pSkel || pAnm <= pMesh || pEnd <= pAnm || pEnd > stgObjBytes.Length)
+            return [];
+
+        byte[] packed = new byte[pAnm - pMesh];
+        Buffer.BlockCopy(stgObjBytes, pMesh, packed, 0, packed.Length);
+        byte[] mesh = new Wild3PackedBlock(packed).Expand();
+        Dictionary<int, int> drawMap = ParseDrawBoneMap(stgObjBytes, pDraw, pSkel, mesh);
+
+        int animFrames = 0;
+        byte[] rawAnm = new byte[pEnd - pAnm];
+        Buffer.BlockCopy(stgObjBytes, pAnm, rawAnm, 0, rawAnm.Length);
+        byte[] anm = (rawAnm.Length >= 16 && rawAnm[0] == (byte)'2' && rawAnm[1] == (byte)'1' && rawAnm[2] == (byte)'3')
+            ? rawAnm
+            : new Wild3PackedBlock(rawAnm).Expand();
+        if (anm.Length >= 16 && anm[0] == (byte)'2' && anm[1] == (byte)'1' && anm[2] == (byte)'3')
+            animFrames = BinaryPrimitives.ReadUInt16LittleEndian(anm.AsSpan(6, 2));
+
+        int count = animFrames > 2 ? Math.Clamp(sampleCount, 1, 12) : 1;
+        var frames = new List<Wild3MonsterMesh>(count);
+        for (int f = 0; f < count; f++)
+        {
+            float sf = count > 1 ? 1f + (f * (animFrames - 1f) / count) : 0f;
+            Matrix4x4[]? worldBones = ComputeRestPoseBones(stgObjBytes, stgObjBytes.Length, pSkel, pMesh, pAnm, pEnd, sampleFrame: sf);
+            if (DecodeVifMesh(objectIndex, mesh, worldBones, drawMap) is { Vertices.Length: > 0, Indices.Length: > 0 } decoded)
+                frames.Add(decoded);
+        }
+        return frames.ToArray();
     }
 }

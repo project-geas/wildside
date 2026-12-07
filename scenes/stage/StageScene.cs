@@ -3391,11 +3391,12 @@ public partial class StageScene : Node3D
                     {
                         _walkAnimTime += (float)delta;
                         int leaderIdx = Math.Clamp(_content.World.ActiveLeaderIndex, 0, 3);
-                        ArrayMesh[] walkFrames = _content.LoadDrifterWalkFrames(leaderIdx);
-                        if (walkFrames.Length > 0 && walkAvatar.GetNodeOrNull<MeshInstance3D>("DrifterMesh") is { } walkMi)
+                        bool sprinting = Input.IsActionPressed("ps_square") || Input.IsKeyPressed(Key.Shift);
+                        ArrayMesh[] moveFrames = sprinting ? _content.LoadDrifterRunFrames(leaderIdx) : _content.LoadDrifterWalkFrames(leaderIdx);
+                        if (moveFrames.Length > 0 && walkAvatar.GetNodeOrNull<MeshInstance3D>("DrifterMesh") is { } walkMi)
                         {
-                            int fi = (int)(_walkAnimTime * 14f) % walkFrames.Length;
-                            if (!ReferenceEquals(walkMi.Mesh, walkFrames[fi])) walkMi.Mesh = walkFrames[fi];
+                            int fi = (int)(_walkAnimTime * (sprinting ? 18f : 14f)) % moveFrames.Length;
+                            if (!ReferenceEquals(walkMi.Mesh, moveFrames[fi])) walkMi.Mesh = moveFrames[fi];
                         }
                         walkAvatar.Position = Vector3.Zero;
                         walkAvatar.RotationDegrees = Vector3.Zero;
