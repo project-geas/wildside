@@ -583,8 +583,8 @@ public partial class StageSceneContracts : Node
                 throw new InvalidOperationException($"Wild3FieldModelArchive counts unexpected: out={m2Content.FieldModels?.OutModels.Count}, obj={m2Content.FieldModels?.StageObjects.Count}.");
             scene.Load("d01.bin");
             if (!scene.ChapterCardVisible)
-                throw new InvalidOperationException("StageScene.Load(d01.bin) did not display Jet's Prologue Chapter Title Card.");
-            scene.OpenChoicePrompt("Begin Jet's Prologue?", "Yes, dive in", "Check gear first");
+                throw new InvalidOperationException("StageScene.Load(d01.bin) did not display Virginia's Prologue Chapter Title Card.");
+            scene.OpenChoicePrompt("Begin Virginia's Prologue?", "Yes, dive in", "Check gear first");
             if (!scene.ChoicePromptOpen || scene.SelectChoice(1) != 1)
                 throw new InvalidOperationException("StageScene interactive Choice Prompt failed.");
             await Frames(2);

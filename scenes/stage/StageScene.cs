@@ -355,6 +355,9 @@ public partial class StageScene : Node3D
         if (_worldMapPanel is not null) _worldMapPanel.Visible = false;
         _encounterWarningActive = false;
         _encounterWarningTimer = 0f;
+        _toolFeedback = "";
+        _toolFeedbackTimer = 0f;
+        RefreshEcnHud();
         _lastPlayerPos = null;
         InOverworld = overrideSlice == 0;
         VisibleOverworldLandmarks = 0;
@@ -505,11 +508,21 @@ public partial class StageScene : Node3D
             var texture = new Godot.Collections.Array();
             var colours = new Godot.Collections.Array();
             for (int triangle = 0; triangle < mesh.TriangleCount; triangle++)
+            {
+                Wild3StageMesh.Corner c0 = mesh.Corners[mesh.Triangles[triangle * 3]];
+                Wild3StageMesh.Corner c1 = mesh.Corners[mesh.Triangles[triangle * 3 + 1]];
+                Wild3StageMesh.Corner c2 = mesh.Corners[mesh.Triangles[triangle * 3 + 2]];
+                Vector3 e1 = new(c1.Place.X - c0.Place.X, c1.Place.Y - c0.Place.Y, c1.Place.Z - c0.Place.Z);
+                Vector3 e2 = new(c2.Place.X - c0.Place.X, c2.Place.Y - c0.Place.Y, c2.Place.Z - c0.Place.Z);
+                Vector3 fn = e1.Cross(e2);
+                float ax = MathF.Abs(fn.X), ay = MathF.Abs(fn.Y), az = MathF.Abs(fn.Z);
                 for (int corner = 0; corner < 3; corner++)
                 {
                     Wild3StageMesh.Corner point = mesh.Corners[mesh.Triangles[triangle * 3 + corner]];
                     vertices.Add(new Godot.Collections.Array { point.Place.X, point.Place.Y, point.Place.Z });
-                    texture.Add(new Godot.Collections.Array { point.Place.X / 64f, point.Place.Z / 64f });
+                    float u = (ay >= ax && ay >= az) ? point.Place.X / 64f : (ax >= az ? point.Place.Z / 64f : point.Place.X / 64f);
+                    float v = (ay >= ax && ay >= az) ? point.Place.Z / 64f : -point.Place.Y / 64f;
+                    texture.Add(new Godot.Collections.Array { u, v });
                     // The disc's own colour for the corner: the whole of a colour is the number 128.
                     colours.Add(new Godot.Collections.Array
                     {
@@ -519,6 +532,7 @@ public partial class StageScene : Node3D
                         1f,
                     });
                 }
+            }
             models.Add(new Godot.Collections.Dictionary
             {
                 ["blocks"] = new Godot.Collections.Array
@@ -552,11 +566,21 @@ public partial class StageScene : Node3D
                 var pUvs = new Godot.Collections.Array();
                 var pCols = new Godot.Collections.Array();
                 for (int t = 0; t < prop.TriangleCount; t++)
+                {
+                    Wild3StageMesh.Corner p0 = prop.Corners[prop.Triangles[t * 3]];
+                    Wild3StageMesh.Corner p1 = prop.Corners[prop.Triangles[t * 3 + 1]];
+                    Wild3StageMesh.Corner p2 = prop.Corners[prop.Triangles[t * 3 + 2]];
+                    Vector3 pe1 = new(p1.Place.X - p0.Place.X, p1.Place.Y - p0.Place.Y, p1.Place.Z - p0.Place.Z);
+                    Vector3 pe2 = new(p2.Place.X - p0.Place.X, p2.Place.Y - p0.Place.Y, p2.Place.Z - p0.Place.Z);
+                    Vector3 pfn = pe1.Cross(pe2);
+                    float pax = MathF.Abs(pfn.X), pay = MathF.Abs(pfn.Y), paz = MathF.Abs(pfn.Z);
                     for (int c = 0; c < 3; c++)
                     {
                         Wild3StageMesh.Corner pt = prop.Corners[prop.Triangles[t * 3 + c]];
                         pVerts.Add(new Godot.Collections.Array { pt.Place.X, pt.Place.Y, pt.Place.Z });
-                        pUvs.Add(new Godot.Collections.Array { pt.Place.X / 64f, pt.Place.Z / 64f });
+                        float pu = (pay >= pax && pay >= paz) ? pt.Place.X / 64f : (pax >= paz ? pt.Place.Z / 64f : pt.Place.X / 64f);
+                        float pv = (pay >= pax && pay >= paz) ? pt.Place.Z / 64f : -pt.Place.Y / 64f;
+                        pUvs.Add(new Godot.Collections.Array { pu, pv });
                         pCols.Add(new Godot.Collections.Array
                         {
                             Math.Clamp(pt.Colour.X / 96f, 0.55f, 1f),
@@ -565,6 +589,7 @@ public partial class StageScene : Node3D
                             1f,
                         });
                     }
+                }
                 int modelId = models.Count;
                 models.Add(new Godot.Collections.Dictionary
                 {
