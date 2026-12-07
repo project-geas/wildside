@@ -1089,6 +1089,12 @@ public partial class BattleScene : Control
             }
             case 2:
             {
+                if (actor.EquippedMediumId < 0 && actor.MediumSlot1 < 0 && actor.MediumSlot2 < 0)
+                {
+                    _logLabel.Text = $"{actor.Name} has no Guardian Medium equipped for Arcana!";
+                    RefreshView();
+                    return;
+                }
                 IReadOnlyList<Wild3ArcanaSpell> spells = GetActiveMemberArcana();
                 if (spells.Count > 0)
                 {
@@ -2265,24 +2271,27 @@ public partial class BattleScene : Control
             if (_selectedCommand == 8 && !canEscape) _commandHintLabel.Text = "Escape blocked in Boss Battle!";
             else if (_selectedCommand == 0 && active is { Bullets: 0, Fp: >= 100 }) _commandHintLabel.Text = "0 Bullets + 100 FP - FINEST ARTS (5-Hit Ultimate)!";
             else if (_selectedCommand == 0 && active is { Bullets: 0 } && (_content?.World.AutoReload ?? false)) _commandHintLabel.Text = "0 Bullets - Auto-Reload ARM";
+            else if (_selectedCommand == 0 && Battle is { IsLombardiaBattle: true }) _commandHintLabel.Text = "1 ARM - Precision shot  |  [G] Draconic Gunblaze (50 FP)";
             else if (_selectedCommand == 1) _commandHintLabel.Text = $"25 FP - Gatling  |  [F] {ForceArtNames[_selectedForceArtIndex]}  [,/.] Switch";
             else if (_selectedCommand == 2)
             {
-                IReadOnlyList<Wild3ArcanaSpell> spells = GetActiveMemberArcana();
-                if (spells.Count > 0)
+                if (!hasMedium)
+                    _commandHintLabel.Text = "Equip a Guardian Medium in Camp to cast Arcana!";
+                else if (activeArcana.Count > 0)
                 {
-                    int si = Math.Clamp(_selectedArcanaIndex, 0, spells.Count - 1);
-                    Wild3ArcanaSpell sp = spells[si];
+                    int si = Math.Clamp(_selectedArcanaIndex, 0, activeArcana.Count - 1);
+                    Wild3ArcanaSpell sp = activeArcana[si];
                     bool ext = !sp.TargetsAlly && !sp.TargetsAllEnemies && active is { Fp: >= 50 } && (Battle?.LivingEnemyCount ?? 0) >= 2;
                     _commandHintLabel.Text = ext
-                        ? $"Arcana [{si + 1}/{spells.Count}]: Extension {sp.Name} (50 FP, All Foes)  [[ / ]] Switch"
-                        : $"Arcana [{si + 1}/{spells.Count}]: {sp.Name} ({sp.FpCost} FP, {sp.Element})  [[ / ]] Switch";
+                        ? $"Arcana [{si + 1}/{activeArcana.Count}]: Extension {sp.Name} (50 FP, All Foes)  [[ / ]] Switch"
+                        : $"Arcana [{si + 1}/{activeArcana.Count}]: {sp.Name} ({sp.FpCost} FP, {sp.Element})  [[ / ]] Switch";
                 }
                 else if (active is { Fp: >= 50 } && (Battle?.LivingEnemyCount ?? 0) >= 2)
                     _commandHintLabel.Text = "50 FP - EXTENSION Arcana (All Foes)!";
                 else
                     _commandHintLabel.Text = CommandHints[_selectedCommand];
             }
+            else if (_selectedCommand == 3 && !hasMedium) _commandHintLabel.Text = "Equip a Guardian Medium in Camp to Summon!";
             else if (_selectedCommand == 3 && active is { Fp: >= 100 } && Battle is not null && Battle.SelectBestMediumSlot(_activeMember, _selectedEnemy) is >= 0 and var bestSlot)
             {
                 int medId = active.GetMediumSlot(bestSlot);
