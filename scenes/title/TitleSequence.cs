@@ -863,20 +863,7 @@ public partial class TitleSequence : Control
         {
             // the movie plays over the title, and the title takes the player back when it is over
             if (!movie.Finished) return;
-            movie.QueueFree();
-            Movie = null;
-            if (!_newGame) _bgmPlayer?.Play();
-            if (_newGame)
-            {
-                // Retail Wild Arms 3 opening flow: New Game enters SCUS_972.03 NewGameStage (D50 New Runaway Express) with Virginia leading.
-                _newGame = false;
-                if (_content.Catalog is { } catalog) _content.World.ConvergeFullParty(catalog);
-                _content.World.ActiveLeaderIndex = 0;
-                _content.World.StageModule = _content.Interpreter is { } ngInterp ? ngInterp.Stage("d50.bin").Index : -1;
-                _content.World.MapSlice = -1;
-                _bgmPlayer?.Stop();
-                _ = GetNode<SceneManager>("/root/SceneManager").ChangeScene(StageScene.Scene);
-            }
+            FinishActiveMovie();
             return;
         }
         int count = _labels.Length;
@@ -956,7 +943,16 @@ public partial class TitleSequence : Control
     public override void _UnhandledInput(InputEvent input)
     {
         if (!input.IsPressed() || input.IsEcho()) return;
-        if (_settings.Visible || Movie is not null) return;
+        if (_settings.Visible) return;
+        if (Movie is not null)
+        {
+            if (input.IsActionPressed("ps_start") || input is InputEventKey { Keycode: Key.Enter or Key.KpEnter or Key.Escape })
+            {
+                FinishActiveMovie();
+                GetViewport().SetInputAsHandled();
+            }
+            return;
+        }
         if (PrologueSelectOpen)
         {
             if (input.IsActionPressed("ps_up")) { SelectPrologueIndex(-1); PlaySfx(4); }
@@ -1059,6 +1055,28 @@ public partial class TitleSequence : Control
         ContentMarginTop = marginV,
         ContentMarginBottom = marginV,
     };
+
+    private void FinishActiveMovie()
+    {
+        if (Movie is { } movie)
+        {
+            movie.QueueFree();
+            Movie = null;
+        }
+        if (!_newGame)
+        {
+            _bgmPlayer?.Play();
+            return;
+        }
+        // Retail Wild Arms 3 opening flow: New Game enters SCUS_972.03 NewGameStage (D50 New Runaway Express) with Virginia leading.
+        _newGame = false;
+        if (_content.Catalog is { } catalog) _content.World.ConvergeFullParty(catalog);
+        _content.World.ActiveLeaderIndex = 0;
+        _content.World.StageModule = _content.Interpreter is { } ngInterp ? ngInterp.Stage("d50.bin").Index : -1;
+        _content.World.MapSlice = -1;
+        _bgmPlayer?.Stop();
+        _ = GetNode<SceneManager>("/root/SceneManager").ChangeScene(StageScene.Scene);
+    }
 
     private void StartOpeningMovie()
     {
