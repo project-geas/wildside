@@ -592,6 +592,8 @@ public partial class RetailContent : Node
     /// <summary>Builds a Godot 3D <see cref="ArrayMesh"/> for monster <paramref name="monsterId"/> from <c>BTL/BTLMON.BIN</c> sub-block 14, textured with sub-blocks 5–6.</summary>
     private readonly ArrayMesh?[] _drifterMeshes = new ArrayMesh?[4];
     private readonly ArrayMesh[]?[] _drifterWalkFrames = new ArrayMesh[]?[4];
+    private readonly ArrayMesh[]?[] _drifterIdleFrames = new ArrayMesh[]?[4];
+    private readonly ArrayMesh[]?[] _monsterIdleFrames = new ArrayMesh[]?[512];
 
     /// <summary>
     /// Decodes and caches the high-poly PS2 3D skeletal model for playable Drifter <paramref name="drifterIndex"/>
@@ -711,6 +713,38 @@ public partial class RetailContent : Node
         return result;
     }
 
+    /// <summary>
+    /// Decodes a smooth 8-frame retail idle breathing cycle for Drifter <paramref name="drifterIndex"/> (0..3)
+    /// from <c>SYS/J00.BIN</c> driven by that Drifter's 100-frame idle track in <c>STG/STGANM.BIN</c>.
+    /// </summary>
+    public ArrayMesh[] LoadDrifterIdleFrames(int drifterIndex)
+    {
+        if (drifterIndex < 0 || drifterIndex > 3) return [];
+        if (_drifterIdleFrames[drifterIndex] is { } cached) return cached;
+        ArrayMesh? baseMesh = LoadDrifterMesh(drifterIndex);
+        if (baseMesh is null) return [];
+        Material? sharedMat = baseMesh.SurfaceGetMaterial(0);
+        var range = DrifterStgAnimRanges[drifterIndex];
+        byte[]? idleAnim = ReadStageAnimSlice(range.IdleStart, range.IdleEnd);
+        string j00Path = Path.Combine(GlobalRoot, RetailInstallation.DiscFolder, "SYS", "J00.BIN");
+        if (idleAnim is null || !File.Exists(j00Path)) return [baseMesh];
+
+        const int FrameCount = 8;
+        const float MaxFrame = 100f;
+        var frames = new List<ArrayMesh>(FrameCount);
+        using FileStream jStream = File.OpenRead(j00Path);
+        for (int f = 0; f < FrameCount; f++)
+        {
+            float sampleFrame = 1f + (f * (MaxFrame - 1f) / FrameCount);
+            if (Wild3MonsterArchive.DecodeJ00DrifterModel(jStream, drifterIndex, idleAnim, sampleFrame) is not { } m || m.Vertices.Length == 0 || m.Indices.Length == 0)
+                continue;
+            frames.Add(BuildDrifterArrayMesh(m, sharedMat));
+        }
+        ArrayMesh[] result = frames.Count > 0 ? frames.ToArray() : [baseMesh];
+        _drifterIdleFrames[drifterIndex] = result;
+        return result;
+    }
+
     public ArrayMesh? LoadMonsterMesh(int monsterId)
     {
         if (Monsters is not { } monsters || !File.Exists(MonsterPath)) return null;
@@ -750,6 +784,36 @@ public partial class RetailContent : Node
         };
         arrayMesh.SurfaceSetMaterial(0, mat);
         return arrayMesh;
+    }
+
+    /// <summary>
+    /// Decodes a smooth 8-frame retail skeletal animation cycle for any monster or boss in <c>BTL/BTLMON.BIN</c>,
+    /// sharing one cel-shaded <see cref="StandardMaterial3D"/> across all frames.
+    /// </summary>
+    public ArrayMesh[] LoadMonsterIdleFrames(int monsterId)
+    {
+        if (monsterId >= 0 && monsterId < _monsterIdleFrames.Length && _monsterIdleFrames[monsterId] is { } cached)
+            return cached;
+        if (Monsters is not { } monsters || !File.Exists(MonsterPath)) return [];
+        using FileStream stream = File.OpenRead(MonsterPath);
+        Wild3MonsterMesh[] decoded = monsters.DecodeMeshAnimation(stream, monsterId, clipIndex: 0, sampleCount: 8);
+        if (decoded.Length == 0) return [];
+        var mat = new StandardMaterial3D
+        {
+            AlbedoTexture = LoadMonsterTexture(monsterId),
+            DiffuseMode = BaseMaterial3D.DiffuseModeEnum.Toon,
+            CullMode = BaseMaterial3D.CullModeEnum.Disabled,
+            Transparency = BaseMaterial3D.TransparencyEnum.AlphaScissor,
+            AlphaScissorThreshold = 0.25f,
+            TextureFilter = BaseMaterial3D.TextureFilterEnum.Linear,
+            Roughness = 0.85f,
+        };
+        var result = new ArrayMesh[decoded.Length];
+        for (int i = 0; i < decoded.Length; i++)
+            result[i] = BuildDrifterArrayMesh(decoded[i], mat);
+        if (monsterId >= 0 && monsterId < _monsterIdleFrames.Length)
+            _monsterIdleFrames[monsterId] = result;
+        return result;
     }
 
     private byte[]? _cachedExeBytes;

@@ -43,6 +43,7 @@ public partial class BattleScene : Control
     private StandardMaterial3D? _arenaOrbMat;
     private StandardMaterial3D? _arenaOrbHaloMat;
     private readonly List<MeshInstance3D> _enemyMeshes3D = [];
+    private readonly List<ArrayMesh[]> _enemyAnimFrames = [];
     private readonly List<Label3D> _enemyLabels3D = [];
     private readonly List<Node3D> _partyDrifters3D = [];
     private Node3D? _transportMount3D;
@@ -800,6 +801,7 @@ public partial class BattleScene : Control
         // Clear previous 3D enemy meshes and mount every enemy in this formation side-by-side!
         foreach (MeshInstance3D old in _enemyMeshes3D) old.QueueFree();
         _enemyMeshes3D.Clear();
+        _enemyAnimFrames.Clear();
         foreach (Label3D oldL in _enemyLabels3D) oldL.QueueFree();
         _enemyLabels3D.Clear();
         bool any3D = false;
@@ -808,7 +810,10 @@ public partial class BattleScene : Control
         for (int i = 0; i < monsterIds.Length; i++)
         {
             var mi = new MeshInstance3D();
-            if (_content.LoadMonsterMesh(monsterIds[i]) is { } mesh3D)
+            ArrayMesh[] monFrames = _content.LoadMonsterIdleFrames(monsterIds[i]);
+            _enemyAnimFrames.Add(monFrames);
+            ArrayMesh? mesh3D = monFrames.Length > 0 ? monFrames[0] : _content.LoadMonsterMesh(monsterIds[i]);
+            if (mesh3D is not null)
             {
                 mi.Mesh = mesh3D;
                 Aabb bounds = mesh3D.GetAabb();
@@ -2553,12 +2558,24 @@ public partial class BattleScene : Control
             float stepForward = i == _activeMember ? -2.8f : 0f;
             _partyDrifters3D[meshIdx].RotationDegrees = Vector3.Zero;
             _partyDrifters3D[meshIdx].Position = new Vector3(baseX + swayX, 0f, 6.5f + swayZ + stepForward);
+            ArrayMesh[] dIdle = _content.LoadDrifterIdleFrames(meshIdx);
+            if (dIdle.Length > 1 && _partyDrifters3D[meshIdx].GetNodeOrNull<MeshInstance3D>("DrifterMesh") is { } dMi)
+            {
+                int dfi = ((int)(_reticleBobTime * 7f) + i * 2) % dIdle.Length;
+                if (!ReferenceEquals(dMi.Mesh, dIdle[dfi])) dMi.Mesh = dIdle[dfi];
+            }
             if (i == _activeMember && _activePartyRing3D is { Visible: true })
                 _activePartyRing3D.Position = new Vector3(baseX + swayX, 0.25f, 6.5f + swayZ + stepForward);
         }
         for (int ei = 0; ei < _enemyMeshes3D.Count; ei++)
         {
             if (!_enemyMeshes3D[ei].Visible) continue;
+            if (ei < _enemyAnimFrames.Count && _enemyAnimFrames[ei].Length > 1)
+            {
+                ArrayMesh[] ef = _enemyAnimFrames[ei];
+                int efi = ((int)(_reticleBobTime * 9f) + ei * 3) % ef.Length;
+                if (!ReferenceEquals(_enemyMeshes3D[ei].Mesh, ef[efi])) _enemyMeshes3D[ei].Mesh = ef[efi];
+            }
             float yaw = MathF.Sin(_reticleBobTime * 1.4f + ei * 1.1f) * 8f;
             if (_impactBurstTimer > 0f && ei == _selectedEnemy)
             {

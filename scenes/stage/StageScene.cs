@@ -3404,12 +3404,13 @@ public partial class StageScene : Node3D
                 else if (_content.World.ActiveTransport == Wild3Transport.Foot
                     && playerNode.GetNodeOrNull<Node3D>("DrifterAvatar") is { } idleAvatar)
                 {
+                    _walkAnimTime += (float)delta;
                     int leaderIdx = Math.Clamp(_content.World.ActiveLeaderIndex, 0, 3);
-                    if (_content.LoadDrifterMesh(leaderIdx) is { } idleMesh
-                        && idleAvatar.GetNodeOrNull<MeshInstance3D>("DrifterMesh") is { } idleMi
-                        && !ReferenceEquals(idleMi.Mesh, idleMesh))
+                    ArrayMesh[] idleFrames = _content.LoadDrifterIdleFrames(leaderIdx);
+                    if (idleFrames.Length > 0 && idleAvatar.GetNodeOrNull<MeshInstance3D>("DrifterMesh") is { } idleMi)
                     {
-                        idleMi.Mesh = idleMesh;
+                        int fi = (int)(_walkAnimTime * 6f) % idleFrames.Length;
+                        if (!ReferenceEquals(idleMi.Mesh, idleFrames[fi])) idleMi.Mesh = idleFrames[fi];
                     }
                     idleAvatar.Position = Vector3.Zero;
                     idleAvatar.RotationDegrees = Vector3.Zero;

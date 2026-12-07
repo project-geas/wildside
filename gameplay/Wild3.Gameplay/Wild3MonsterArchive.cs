@@ -585,6 +585,57 @@ public sealed class Wild3MonsterArchive
         return DecodeVifMesh(monsterId, mesh, worldBones, drawMap);
     }
 
+    /// <summary>
+    /// Decodes <paramref name="sampleCount"/> evenly spaced skeletal animation frames for a <c>BTL/BTLMON.BIN</c>
+    /// monster/boss from its own sub-block <c>15 + clipIndex</c> (<c>213 </c>) animation track.
+    /// </summary>
+    public Wild3MonsterMesh[] DecodeMeshAnimation(Stream btlMonStream, int monsterId, int clipIndex = 0, int sampleCount = 8)
+    {
+        if (ReadEntrySlice(btlMonStream, monsterId, 128, out int read) is not { } data) return [];
+        int p12 = (int)(BinaryPrimitives.ReadUInt32LittleEndian(data.AsSpan(12 * 4, 4)) - ArchiveBase);
+        int p13 = (int)(BinaryPrimitives.ReadUInt32LittleEndian(data.AsSpan(13 * 4, 4)) - ArchiveBase);
+        int p14 = (int)(BinaryPrimitives.ReadUInt32LittleEndian(data.AsSpan(14 * 4, 4)) - ArchiveBase);
+        int p15 = (int)(BinaryPrimitives.ReadUInt32LittleEndian(data.AsSpan(15 * 4, 4)) - ArchiveBase);
+        if (p14 <= 0 || p15 <= p14 || p15 > read) return [];
+
+        int slot = Math.Clamp(15 + clipIndex, 15, 30);
+        int pAnim0 = (int)(BinaryPrimitives.ReadUInt32LittleEndian(data.AsSpan(slot * 4, 4)) - ArchiveBase);
+        int pAnim1 = (int)(BinaryPrimitives.ReadUInt32LittleEndian(data.AsSpan((slot + 1) * 4, 4)) - ArchiveBase);
+        if (pAnim0 < p15 || pAnim1 <= pAnim0 + 16 || pAnim1 > read)
+        {
+            pAnim0 = p15;
+            pAnim1 = (int)(BinaryPrimitives.ReadUInt32LittleEndian(data.AsSpan(16 * 4, 4)) - ArchiveBase);
+        }
+
+        byte[] packed = new byte[p15 - p14];
+        Buffer.BlockCopy(data, p14, packed, 0, packed.Length);
+        byte[] mesh = new Wild3PackedBlock(packed).Expand();
+        Dictionary<int, int> drawMap = ParseDrawBoneMap(data, p12, p13, mesh);
+
+        int animFrames = 0;
+        if (pAnim0 > 0 && pAnim1 > pAnim0 + 16 && pAnim1 <= read)
+        {
+            byte[] rawAnm = new byte[pAnim1 - pAnim0];
+            Buffer.BlockCopy(data, pAnim0, rawAnm, 0, rawAnm.Length);
+            byte[] anm = (rawAnm.Length >= 16 && rawAnm[0] == (byte)'2' && rawAnm[1] == (byte)'1' && rawAnm[2] == (byte)'3')
+                ? rawAnm
+                : new Wild3PackedBlock(rawAnm).Expand();
+            if (anm.Length >= 16 && anm[0] == (byte)'2' && anm[1] == (byte)'1' && anm[2] == (byte)'3')
+                animFrames = BinaryPrimitives.ReadUInt16LittleEndian(anm.AsSpan(6, 2));
+        }
+
+        int count = animFrames > 2 ? Math.Clamp(sampleCount, 1, 16) : 1;
+        var frames = new List<Wild3MonsterMesh>(count);
+        for (int f = 0; f < count; f++)
+        {
+            float sf = count > 1 ? 1f + (f * (animFrames - 1f) / count) : 0f;
+            Matrix4x4[]? worldBones = ComputeRestPoseBones(data, read, p13, p14, pAnim0, pAnim1, sampleFrame: sf);
+            if (DecodeVifMesh(monsterId, mesh, worldBones, drawMap) is { Vertices.Length: > 0, Indices.Length: > 0 } decoded)
+                frames.Add(decoded);
+        }
+        return frames.ToArray();
+    }
+
     public static Wild3MonsterMesh? DecodeDrifterModel(Stream stgMapStream, int drifterIndex, byte[]? overrideAnimPacked = null, float sampleFrame = 0f)
     {
         if (drifterIndex < 0 || drifterIndex > 3) return null;
