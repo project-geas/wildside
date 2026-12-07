@@ -273,7 +273,7 @@ public sealed class Wild3MonsterArchive
     /// Decodes the 3D PS2 VIF/GIF triangle-strip mesh from LZSS-compressed sub-block 14 of <paramref name="monsterId"/>,
     /// returning 3D positions, unit normals, UVs, bone indices, and triangle indices ready for any 3D renderer.
     /// </summary>
-    private static Matrix4x4[]? ComputeRestPoseBones(byte[] data, int read, int p13, int p14, int p15, int p16)
+    private static Matrix4x4[]? ComputeRestPoseBones(byte[] data, int read, int p13, int p14, int p15, int p16, bool invertPelvisFrame = false)
     {
         if (p13 < 0 || p14 <= p13 + 0x40 || p15 < 0 || p16 <= p15 + 16 || p16 > read) return null;
         if (data[p13] != (byte)'2' || data[p13 + 1] != (byte)'1' || data[p13 + 2] != (byte)'6') return null;
@@ -335,9 +335,12 @@ public sealed class Wild3MonsterArchive
             var q = Quaternion.Normalize(new Quaternion(qx, qy, qz, qw));
             if (!float.IsFinite(q.X)) q = Quaternion.Identity;
             // Row-vector System.Numerics convention: v_world = v_local * S * R * T * ParentWorld
+            if (invertPelvisFrame && i + 1 >= 7) { tx = -tx; ty = -ty; tz = -tz; }
             local[i + 1] = Matrix4x4.CreateScale(sx, sy, sz)
                 * Matrix4x4.CreateFromQuaternion(q)
                 * Matrix4x4.CreateTranslation(tx, ty, tz);
+            if (invertPelvisFrame && i + 1 == 2)
+                local[i + 1] = Matrix4x4.CreateRotationX(MathF.PI) * local[i + 1];
         }
 
         var world = new Matrix4x4[boneCount];
@@ -595,7 +598,7 @@ public sealed class Wild3MonsterArchive
             var combo = new byte[skelLen + overrideAnimPacked.Length];
             Buffer.BlockCopy(buf, p13, combo, 0, skelLen);
             Buffer.BlockCopy(overrideAnimPacked, 0, combo, skelLen, overrideAnimPacked.Length);
-            worldBones = ComputeRestPoseBones(combo, combo.Length, 0, skelLen, skelLen, combo.Length);
+            worldBones = ComputeRestPoseBones(combo, combo.Length, 0, skelLen, skelLen, combo.Length, invertPelvisFrame: true);
         }
         else
         {

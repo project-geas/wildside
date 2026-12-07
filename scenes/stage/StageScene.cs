@@ -4433,9 +4433,21 @@ public partial class StageScene : Node3D
         var chestWood = CreateCelMaterial(new Color(0.36f, 0.21f, 0.11f), 0.52f);
         var goldTrim = CreateCelMaterial(new Color(0.64f, 0.48f, 0.20f), 0.38f);
 
-        // 1. Interactive 3D Treasure Chest
+        // 1. Interactive 3D Treasure Chest (grounded on a real floor tile in static rooms)
         float chestX = origin.X + 26f, chestZ = origin.Z - 14f;
         float chestY = SampleGroundSurfaceY(ground, chestX, chestZ, origin.Y);
+        if (_hasStaticRoomBounds)
+        {
+            (float dx, float dz)[] chestOffsets = [(26f, -14f), (22f, 0f), (18f, 14f), (-22f, 0f), (0f, -22f), (0f, 22f), (14f, -10f)];
+            foreach ((float dx, float dz) in chestOffsets)
+            {
+                if (TrySampleRoomFloorY(origin.X + dx, origin.Z + dz, origin.Y, out float fy) && MathF.Abs(fy - origin.Y) <= 12f)
+                {
+                    chestX = origin.X + dx; chestZ = origin.Z + dz; chestY = fy;
+                    break;
+                }
+            }
+        }
         _stageChestNode = new Node3D { Name = "StageTreasureChest", Position = new Vector3(chestX, chestY, chestZ), Scale = new Vector3(0.68f, 0.68f, 0.68f) };
         _stageChestNode.AddChild(new MeshInstance3D
         {
@@ -4489,9 +4501,21 @@ public partial class StageScene : Node3D
         });
         _stagePropsRoot.AddChild(_stageChestNode);
 
-        // 2. Spinning Blue Crystal Save Gem
+        // 2. Spinning Blue Crystal Save Gem (grounded on a real floor tile in static rooms)
         float gemX = origin.X - 26f, gemZ = origin.Z - 14f;
         float gemY = SampleGroundSurfaceY(ground, gemX, gemZ, origin.Y);
+        if (_hasStaticRoomBounds)
+        {
+            (float dx, float dz)[] gemOffsets = [(-26f, -14f), (-22f, 0f), (-18f, 14f), (0f, -22f), (0f, 22f), (-14f, -10f)];
+            foreach ((float dx, float dz) in gemOffsets)
+            {
+                if (TrySampleRoomFloorY(origin.X + dx, origin.Z + dz, origin.Y, out float fy) && MathF.Abs(fy - origin.Y) <= 12f)
+                {
+                    gemX = origin.X + dx; gemZ = origin.Z + dz; gemY = fy;
+                    break;
+                }
+            }
+        }
         _saveGemNode = new Node3D { Name = "StageSaveGem", Position = new Vector3(gemX, gemY, gemZ), Scale = new Vector3(0.68f, 0.68f, 0.68f) };
         var pedMat = CreateCelMaterial(new Color(0.42f, 0.40f, 0.38f), 0.55f);
         _saveGemNode.AddChild(new MeshInstance3D
@@ -4762,13 +4786,40 @@ public partial class StageScene : Node3D
                 MouseFilter = Control.MouseFilterEnum.Ignore,
             };
             col.AddThemeConstantOverride("separation", 6);
-            var tex = new TextureRect
+            var vpContainer = new SubViewportContainer
             {
-                CustomMinimumSize = new Vector2(112f, 112f),
-                ExpandMode = TextureRect.ExpandModeEnum.IgnoreSize,
-                StretchMode = TextureRect.StretchModeEnum.KeepAspectCentered,
+                CustomMinimumSize = new Vector2(128f, 128f),
+                Stretch = true,
                 MouseFilter = Control.MouseFilterEnum.Ignore,
             };
+            var vp = new SubViewport
+            {
+                Size = new Vector2I(160, 160),
+                OwnWorld3D = true,
+                TransparentBg = false,
+                RenderTargetUpdateMode = SubViewport.UpdateMode.WhenVisible,
+                Msaa3D = Viewport.Msaa.Msaa4X,
+            };
+            var env = new WorldEnvironment
+            {
+                Environment = new Godot.Environment
+                {
+                    BackgroundMode = Godot.Environment.BGMode.Color,
+                    BackgroundColor = new Color(0.06f, 0.09f, 0.20f),
+                    AmbientLightSource = Godot.Environment.AmbientSource.Color,
+                    AmbientLightColor = new Color(0.65f, 0.65f, 0.72f),
+                    AmbientLightEnergy = 0.9f,
+                },
+            };
+            vp.AddChild(env);
+            vp.AddChild(new DirectionalLight3D { RotationDegrees = new Vector3(-28f, 25f, 0f), LightEnergy = 1.15f, LightColor = new Color(1f, 0.96f, 0.90f) });
+            vp.AddChild(new DirectionalLight3D { RotationDegrees = new Vector3(-15f, -140f, 0f), LightEnergy = 0.55f, LightColor = new Color(0.75f, 0.85f, 1f) });
+            var cam = new Camera3D { Fov = 32f, Current = true };
+            vp.AddChild(cam);
+            var modelHolder = new Node3D { Name = "BustHolder" };
+            vp.AddChild(modelHolder);
+            vpContainer.AddChild(vp);
+
             var lbl = new Label
             {
                 Text = PrologueChoices[i].ShortName,
@@ -4777,12 +4828,12 @@ public partial class StageScene : Node3D
                 MouseFilter = Control.MouseFilterEnum.Ignore,
             };
             ApplyFont(lbl, font, 16);
-            col.AddChild(tex);
+            col.AddChild(vpContainer);
             col.AddChild(lbl);
             card.AddChild(col);
             cardRow.AddChild(card);
             _prologueCards[i] = card;
-            _prologuePortraits[i] = tex;
+            _prologuePortraits[i] = new TextureRect { Visible = false };
             _prologueNames[i] = lbl;
         }
         root.AddChild(cardRow);
@@ -4826,8 +4877,49 @@ public partial class StageScene : Node3D
         if (_prologueLabel is null) return;
         for (int i = 0; i < 4; i++)
         {
-            if (_prologuePortraits[i].Texture is null && _content.LoadPortraitTile(i) is { } pt)
-                _prologuePortraits[i].Texture = pt;
+            if (_prologueCards[i].FindChild("BustHolder", recursive: true, owned: false) is Node3D bustHolder && bustHolder.GetChildCount() == 0)
+            {
+                if (_content.LoadDrifterMesh(i) is { } dMesh)
+                {
+                    Aabb b = dMesh.GetAabb();
+                    Vector3 bc = b.GetCenter();
+                    float headMinY = b.Position.Y + b.Size.Y * 0.72f;
+                    double hx = 0, hz = 0;
+                    int hc = 0;
+                    for (int si = 0; si < dMesh.GetSurfaceCount(); si++)
+                    {
+                        Godot.Collections.Array arr = dMesh.SurfaceGetArrays(si);
+                        if (arr.Count > (int)Mesh.ArrayType.Vertex && arr[(int)Mesh.ArrayType.Vertex].AsVector3Array() is { } verts)
+                        {
+                            foreach (Vector3 v in verts)
+                            {
+                                if (v.Y >= headMinY) { hx += v.X; hz += v.Z; hc++; }
+                            }
+                        }
+                    }
+                    float cx = hc > 0 ? (float)(hx / hc) : bc.X;
+                    float cz = hc > 0 ? (float)(hz / hc) : bc.Z;
+                    float h = MathF.Max(1f, b.Size.Y);
+                    float s = 2.0f / h;
+                    // Face-forward yaw so each Drifter looks straight at the portrait camera.
+                    float yawDeg = i switch { 0 => 180f, 1 => 180f, 2 => -90f, _ => 180f };
+                    var pivot = new Node3D { RotationDegrees = new Vector3(0f, yawDeg, 0f) };
+                    pivot.AddChild(new MeshInstance3D
+                    {
+                        Mesh = dMesh,
+                        Scale = new Vector3(s, s, s),
+                        Position = new Vector3(-cx * s, -b.Position.Y * s, -cz * s),
+                    });
+                    bustHolder.AddChild(pivot);
+                    if (bustHolder.GetParent()?.GetNodeOrNull<Camera3D>("Camera3D") is { } bCam)
+                        bCam.LookAtFromPosition(new Vector3(0f, 1.56f, 1.85f), new Vector3(0f, 1.50f, 0f), Vector3.Up);
+                    else if (bustHolder.GetParent() is SubViewport svp)
+                    {
+                        foreach (Node ch in svp.GetChildren())
+                            if (ch is Camera3D pCam) { pCam.LookAtFromPosition(new Vector3(0f, 1.56f, 1.85f), new Vector3(0f, 1.50f, 0f), Vector3.Up); break; }
+                    }
+                }
+            }
             bool selected = i == SelectedPrologueIndex;
             bool cleared = (_content.World.CompletedPrologues & (1 << i)) != 0;
             if (_prologueCards[i].GetThemeStylebox("panel") is StyleBoxFlat sb)
