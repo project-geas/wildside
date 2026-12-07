@@ -387,9 +387,9 @@ public partial class BattleScene : Control
         {
             Name = "PartySpellAura3D",
             Visible = false,
-            Mesh = new CylinderMesh { TopRadius = 15.5f, BottomRadius = 16.5f, Height = 8.5f, RadialSegments = 24 },
-            Position = new Vector3(0f, 4.2f, 12.5f),
-            MaterialOverride = CreateEmissiveMaterial(new Color(0.32f, 0.95f, 0.55f, 0.32f), new Color(0.28f, 0.90f, 0.52f), 1.6f, alpha: true, doubleSided: true),
+            Mesh = new CylinderMesh { TopRadius = 5.5f, BottomRadius = 6.0f, Height = 3.2f, RadialSegments = 24 },
+            Position = new Vector3(0f, 1.6f, 12.5f),
+            MaterialOverride = CreateEmissiveMaterial(new Color(0.32f, 0.95f, 0.55f, 0.16f), new Color(0.28f, 0.90f, 0.52f), 1.2f, alpha: true, doubleSided: true),
         };
         _arenaSubViewport.AddChild(_partySpellAura3D);
 
@@ -789,7 +789,8 @@ public partial class BattleScene : Control
                 mi.Mesh = mesh3D;
                 Aabb bounds = mesh3D.GetAabb();
                 float maxDim = Math.Max(0.1f, Math.Max(bounds.Size.X, Math.Max(bounds.Size.Y, bounds.Size.Z)));
-                float scale = (Battle.IsBossBattle ? 24f : 15.5f) / maxDim;
+                float refDim = Math.Max(bounds.Size.Y, maxDim * 0.70f);
+                float scale = (Battle.IsBossBattle ? 22f : 13.5f) / refDim;
                 mi.Scale = new Vector3(scale, scale, scale);
                 Vector3 center = bounds.Position + bounds.Size * 0.5f;
                 float floorOffset = -bounds.Position.Y * scale;
@@ -1827,10 +1828,10 @@ public partial class BattleScene : Control
         {
             Wild3Enemy enemy = battle.Enemies[i];
             if (i < _enemyMeshes3D.Count) _enemyMeshes3D[i].Visible = enemy.Alive;
+            int ePctInt = enemy.Alive ? (int)MathF.Ceiling(100f * enemy.Hp / Math.Max(1, enemy.MaxHp)) : 0;
             if (i < _enemyLabels3D.Count)
             {
                 _enemyLabels3D[i].Visible = enemy.Alive && _summonTimer <= 0f;
-                int ePctInt = (int)MathF.Ceiling(100f * enemy.Hp / Math.Max(1, enemy.MaxHp));
                 string wk = enemy.Analyzed && enemy.WeakElement != Wild3Element.None ? $" [W:{enemy.WeakElement}]" : "";
                 _enemyLabels3D[i].Text = (enemy.Hp < enemy.MaxHp ? $"{enemy.Name} ({ePctInt}%)" : enemy.Name) + wk;
                 Color baseCol = ePctInt <= 25 ? new Color(1.0f, 0.42f, 0.36f)
@@ -1839,7 +1840,7 @@ public partial class BattleScene : Control
                 _enemyLabels3D[i].Modulate = baseCol;
             }
             string mark = i == _selectedEnemy && enemy.Alive ? ">" : " ";
-            string state = enemy.Alive ? $"HP {enemy.Hp}/{enemy.MaxHp} ({enemy.Hp * 100 / Math.Max(1, enemy.MaxHp)}%)" : "DEFEATED";
+            string state = enemy.Alive ? $"HP {enemy.Hp}/{enemy.MaxHp} ({ePctInt}%)" : "DEFEATED";
             string bossTag = battle.IsBossBattle ? "[BOSS] " : "";
             string scan = enemy.Analyzed ? $" [Weak:{enemy.WeakElement}]" : "";
             scan += battle.FormatEnemyStateTags(i);

@@ -2024,20 +2024,20 @@ public partial class StageScene : Node3D
         "Claiborne",
         "Baskar Colony",
         "Humphrey's Peak",
-        "Sunset Peak",
+        "Nightmare Castle",
         "Laxisland",
     ];
 
     private static readonly string[] FilgaiaLandmarkStages =
     [
         "t03.bin",
-        "t02.bin",
-        "d05.bin",
-        "t04.bin",
-        "t05.bin",
         "t07.bin",
+        "d07.bin",
+        "t05.bin",
+        "t02.bin",
+        "t04.bin",
         "d34.bin",
-        "d40.bin",
+        "t08.bin",
     ];
 
     private static readonly string[] FilgaiaLandmarkCoords =
