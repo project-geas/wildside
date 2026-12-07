@@ -186,6 +186,11 @@ public partial class BattleScene : Control
                 Sky = new Sky { SkyMaterial = skyMat },
                 AmbientLightSource = Godot.Environment.AmbientSource.Sky,
                 AmbientLightEnergy = 1.05f,
+                FogEnabled = true,
+                FogMode = Godot.Environment.FogModeEnum.Exponential,
+                FogLightColor = new Color(0.72f, 0.44f, 0.26f),
+                FogDensity = 0.0055f,
+                FogSkyAffect = 0.35f,
             },
         });
         var floorMat = _arenaFloorMat = new StandardMaterial3D
@@ -204,27 +209,9 @@ public partial class BattleScene : Control
         };
         _arenaSubViewport.AddChild(floor);
         _arenaRingMat = new StandardMaterial3D { AlbedoColor = new Color(0.66f, 0.30f, 0.12f), Roughness = 0.95f };
-        var mesaMat = _arenaMesaMat = CreateCelMaterial(new Color(0.36f, 0.20f, 0.14f), 0.75f);
-        for (int m = 0; m < 6; m++)
-        {
-            float mang = m * (MathF.PI * 2f / 6f) + 0.55f;
-            float mh = 9f + (m % 3) * 4f;
-            _arenaSubViewport.AddChild(new MeshInstance3D
-            {
-                Mesh = new CylinderMesh { TopRadius = 22f + (m % 2) * 8f, BottomRadius = 38f + (m % 3) * 6f, Height = mh, RadialSegments = 9 },
-                Position = new Vector3(MathF.Cos(mang) * 138f, mh * 0.42f, MathF.Sin(mang) * 138f),
-                MaterialOverride = mesaMat,
-            });
-        }
-        var orbRoot = new Node3D { Name = "ArenaCelestialOrb", Position = new Vector3(68f, 7f, -145f) };
+        _arenaMesaMat = CreateCelMaterial(new Color(0.36f, 0.20f, 0.14f), 0.75f);
         _arenaOrbMat = CreateEmissiveMaterial(new Color(1.0f, 0.92f, 0.56f), new Color(1.0f, 0.86f, 0.44f), 1.4f);
-        orbRoot.AddChild(new MeshInstance3D
-        {
-            Mesh = new SphereMesh { Radius = 8f, Height = 16f },
-            MaterialOverride = _arenaOrbMat,
-        });
         _arenaOrbHaloMat = CreateEmissiveMaterial(new Color(1.0f, 0.84f, 0.42f, 0.35f), new Color(1.0f, 0.78f, 0.34f), 1.2f, alpha: true);
-        _arenaSubViewport.AddChild(orbRoot);
         // Keep the Filgaia desert battle arena open and clear of synthetic floating props.
 
         // 3-point lighting: warm key + cool opposite fill + overhead rim so 3D PS2 meshes never show harsh black halves.
@@ -234,7 +221,7 @@ public partial class BattleScene : Control
 
         _arenaCamera3D = new Camera3D { Fov = 42f };
         _arenaSubViewport.AddChild(_arenaCamera3D);
-        _arenaCamera3D.LookAtFromPosition(new Vector3(0f, 18f, 44f), new Vector3(0f, 3.5f, -4f), Vector3.Up);
+        _arenaCamera3D.LookAtFromPosition(new Vector3(0f, 16.5f, 41f), new Vector3(0f, -1.0f, -2f), Vector3.Up);
 
         _enemyRoot3D = new Node3D { Name = "Enemies3D" };
         _arenaSubViewport.AddChild(_enemyRoot3D);
@@ -244,7 +231,7 @@ public partial class BattleScene : Control
 
         _targetReticle3D = new MeshInstance3D
         {
-            Mesh = new CylinderMesh { TopRadius = 1.6f, BottomRadius = 0.05f, Height = 2.8f },
+            Mesh = new CylinderMesh { TopRadius = 0.9f, BottomRadius = 0.04f, Height = 1.6f },
             MaterialOverride = CreateEmissiveMaterial(new Color(1.0f, 0.86f, 0.22f), new Color(1.0f, 0.78f, 0.15f), 1.4f, unshaded: false),
             Visible = false,
         };
@@ -309,20 +296,20 @@ public partial class BattleScene : Control
         };
         _arenaSubViewport.AddChild(_impactBurst3D);
         _summonPillar3D = new Node3D { Name = "GuardianSummonPillar", Visible = false, Position = new Vector3(0f, 0f, -10f) };
-        var beamMat = CreateEmissiveMaterial(new Color(0.35f, 0.85f, 1.0f, 0.72f), new Color(0.35f, 0.85f, 1.0f), 2.2f, alpha: true, doubleSided: true);
+        var beamMat = CreateEmissiveMaterial(new Color(0.35f, 0.85f, 1.0f, 0.28f), new Color(0.35f, 0.85f, 1.0f), 1.8f, alpha: true, doubleSided: true);
         _summonPillar3D.AddChild(new MeshInstance3D
         {
             Name = "Beam",
-            Mesh = new CylinderMesh { TopRadius = 4.5f, BottomRadius = 6.5f, Height = 28f },
-            Position = new Vector3(0f, 14f, 0f),
+            Mesh = new CylinderMesh { TopRadius = 2.2f, BottomRadius = 3.2f, Height = 24f },
+            Position = new Vector3(0f, 12f, 0f),
             MaterialOverride = beamMat,
         });
         _summonPillar3D.AddChild(new MeshInstance3D
         {
             Name = "CoreBeam",
-            Mesh = new CylinderMesh { TopRadius = 1.8f, BottomRadius = 2.6f, Height = 30f },
-            Position = new Vector3(0f, 15f, 0f),
-            MaterialOverride = CreateEmissiveMaterial(new Color(1.0f, 0.98f, 0.92f, 0.88f), new Color(1.0f, 0.98f, 0.92f), 3.0f, alpha: true),
+            Mesh = new CylinderMesh { TopRadius = 0.7f, BottomRadius = 1.1f, Height = 26f },
+            Position = new Vector3(0f, 13f, 0f),
+            MaterialOverride = CreateEmissiveMaterial(new Color(1.0f, 0.98f, 0.92f, 0.42f), new Color(1.0f, 0.98f, 0.92f), 2.2f, alpha: true),
         });
         _summonPillar3D.AddChild(new MeshInstance3D
         {
@@ -670,9 +657,9 @@ public partial class BattleScene : Control
 
         for (int i = 0; i < 4; i++)
         {
-            float x = -12f + i * 8f;
+            float x = -9.6f + i * 6.4f;
             float targetHeight = i == 3 ? 7.6f : (i == 0 ? 6.4f : 7.0f);
-            var drifter = new Node3D { Name = $"Drifter_{i}", Position = new Vector3(x, 0f, 13f) };
+            var drifter = new Node3D { Name = $"Drifter_{i}", Position = new Vector3(x, 0f, 6.5f) };
 
             if (_content.LoadDrifterMesh(i) is { } drifterMesh)
             {
@@ -774,12 +761,13 @@ public partial class BattleScene : Control
                 Aabb bounds = mesh3D.GetAabb();
                 float maxDim = Math.Max(0.1f, Math.Max(bounds.Size.X, Math.Max(bounds.Size.Y, bounds.Size.Z)));
                 float refDim = Math.Max(bounds.Size.Y, maxDim * 0.70f);
-                float scale = (Battle.IsBossBattle ? 22f : 13.5f) / refDim;
+                float scale = (Battle.IsBossBattle ? 17.5f : 12.5f) / refDim;
                 mi.Scale = new Vector3(scale, scale, scale);
                 Vector3 center = bounds.Position + bounds.Size * 0.5f;
                 float floorOffset = -bounds.Position.Y * scale;
                 float zArc = monsterIds.Length >= 3 && i == monsterIds.Length / 2 ? -3.0f : 0f;
-                mi.Position = new Vector3(startX + i * spacing - center.X * scale, floorOffset, -10f + zArc - center.Z * scale);
+                mi.RotationDegrees = new Vector3(0f, 180f, 0f);
+                mi.Position = new Vector3(startX + i * spacing + center.X * scale, floorOffset, -10f + zArc + center.Z * scale);
                 any3D = true;
             }
             _enemyRoot3D.AddChild(mi);
@@ -1921,7 +1909,7 @@ public partial class BattleScene : Control
             MeshInstance3D selMesh = _enemyMeshes3D[_selectedEnemy];
             Vector3 ep = selMesh.Position;
             float topY = selMesh.Mesh is { } sm ? sm.GetAabb().Size.Y * selMesh.Scale.Y : 10.8f;
-            _targetReticleBaseY = Math.Clamp(topY + 1.8f, 12.8f, 21.0f);
+            _targetReticleBaseY = Math.Clamp(topY + 1.0f, 8.2f, 14.2f);
             _targetReticle3D.Position = new Vector3(ep.X, _targetReticleBaseY, ep.Z);
             _targetReticle3D.Visible = true;
             _enemyTargetRing3D.Position = new Vector3(ep.X, 0.22f, ep.Z);
@@ -1968,8 +1956,8 @@ public partial class BattleScene : Control
                     hm.Emission = sc;
                 }
             }
-            float baseX = -12f + i * 8f;
-            d.Position = new Vector3(baseX, ko ? 1.1f : 0f, 13f);
+            float baseX = -9.6f + i * 6.4f;
+            d.Position = new Vector3(baseX, ko ? 1.1f : 0f, 6.5f);
             d.RotationDegrees = ko ? new Vector3(0f, 0f, 88f) : Vector3.Zero;
         }
         if (battle.Outcome == Wild3BattleOutcome.Ongoing && _activeMember >= 0 && _activeMember < _partyDrifters3D.Count && _activeMember < _content.World.Party.Count && _content.World.Party[_activeMember].Hp > 0)
@@ -2450,7 +2438,7 @@ public partial class BattleScene : Control
             if (Battle?.Outcome == Wild3BattleOutcome.Victory)
             {
                 float hop = MathF.Abs(MathF.Sin(_reticleBobTime * 4.8f + i * 0.7f)) * 2.2f;
-                _partyDrifters3D[i].Position = new Vector3(baseX, hop, 11.5f);
+                _partyDrifters3D[i].Position = new Vector3(baseX, hop, 5.5f);
                 _partyDrifters3D[i].RotationDegrees = new Vector3(0f, 180f, 0f);
                 continue;
             }
@@ -2458,9 +2446,9 @@ public partial class BattleScene : Control
             float swayZ = MathF.Cos(_reticleBobTime * 1.2f + i * 0.9f) * 0.65f;
             float stepForward = i == _activeMember ? -2.8f : 0f;
             _partyDrifters3D[i].RotationDegrees = Vector3.Zero;
-            _partyDrifters3D[i].Position = new Vector3(baseX + swayX, 0f, 13f + swayZ + stepForward);
+            _partyDrifters3D[i].Position = new Vector3(baseX + swayX, 0f, 6.5f + swayZ + stepForward);
             if (i == _activeMember && _activePartyRing3D is { Visible: true })
-                _activePartyRing3D.Position = new Vector3(baseX + swayX, 0.25f, 13f + swayZ + stepForward);
+                _activePartyRing3D.Position = new Vector3(baseX + swayX, 0.25f, 6.5f + swayZ + stepForward);
         }
         for (int ei = 0; ei < _enemyMeshes3D.Count; ei++)
         {
@@ -2469,11 +2457,11 @@ public partial class BattleScene : Control
             if (_impactBurstTimer > 0f && ei == _selectedEnemy)
             {
                 float recoil = Math.Clamp(_impactBurstTimer / 0.45f, 0f, 1f);
-                _enemyMeshes3D[ei].RotationDegrees = new Vector3(-14f * recoil, yaw, MathF.Sin(_reticleBobTime * 55f) * 9f * recoil);
+                _enemyMeshes3D[ei].RotationDegrees = new Vector3(-14f * recoil, 180f + yaw, MathF.Sin(_reticleBobTime * 55f) * 9f * recoil);
             }
             else
             {
-                _enemyMeshes3D[ei].RotationDegrees = new Vector3(0f, yaw, 0f);
+                _enemyMeshes3D[ei].RotationDegrees = new Vector3(0f, 180f + yaw, 0f);
             }
         }
         if (_damagePopupTimer > 0f)
@@ -2521,28 +2509,25 @@ public partial class BattleScene : Control
             _partySpellAura3D.RotateY(dt * 1.8f);
             if (_partyAuraTimer <= 0f) _partySpellAura3D.Visible = false;
         }
-        for (int i = 0; i < _enemyMeshes3D.Count; i++)
-            if (_enemyMeshes3D[i].Visible)
-                _enemyMeshes3D[i].RotateY(dt * (i == _selectedEnemy ? 0.55f : 0.25f));
         if (_arenaCamera3D is not null)
         {
-            Vector3 defaultEye = new(0f, 18f, 44f);
-            Vector3 defaultLook = new(0f, 3.5f, -4f);
+            Vector3 defaultEye = new(0f, 16.5f, 41f);
+            Vector3 defaultLook = new(0f, -1.0f, -2f);
             float targetFov = 42f;
             if (_retailCameraShots.Count > 0)
             {
                 Wild3BattleCameraShot shot = _retailCameraShots[_retailCameraShotIndex % _retailCameraShots.Count];
-                // Project the retail STG/BTLKAR.BIN shot angle and FOV onto the arena framing envelope.
                 float yaw = MathF.Atan2(shot.EyeX - shot.TargetX, MathF.Abs(shot.EyeZ - shot.TargetZ) + 20f);
-                defaultEye = new Vector3(MathF.Sin(yaw) * 14f, Math.Clamp(14f + MathF.Abs(shot.EyeY) * 0.12f, 14f, 24f), 44f);
-                targetFov = Math.Clamp(shot.FovDegrees, 38f, 56f);
+                defaultEye = new Vector3(MathF.Sin(yaw) * 7f, Math.Clamp(15.5f + MathF.Abs(shot.EyeY) * 0.08f, 15.5f, 20f), 41f);
+                targetFov = Math.Clamp(shot.FovDegrees, 40f, 48f);
             }
             _arenaCamera3D.Fov = Mathf.Lerp(_arenaCamera3D.Fov, targetFov, Math.Clamp(dt * 4f, 0f, 1f));
             if (_actionCamTimer > 0f)
             {
                 _actionCamTimer = Math.Max(0f, _actionCamTimer - dt);
                 float blend = Math.Clamp(_actionCamTimer / 0.85f, 0f, 1f);
-                Vector3 eye = defaultEye.Lerp(_actionCamEye, blend);
+                Vector3 clampedActionEye = new(Math.Clamp(_actionCamEye.X, -8f, 8f), Math.Clamp(_actionCamEye.Y, 13f, 20f), Math.Clamp(_actionCamEye.Z, 34f, 44f));
+                Vector3 eye = defaultEye.Lerp(clampedActionEye, blend);
                 Vector3 look = defaultLook.Lerp(_actionCamLook, blend);
                 _arenaCamera3D.LookAtFromPosition(eye, look, Vector3.Up);
             }

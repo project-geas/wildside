@@ -549,7 +549,7 @@ public sealed class Wild3MonsterArchive
         {
             0 => (354, 355, 356, 359), // Virginia Maxwell (155 bones, upright standing stance)
             1 => (86, 87, 88, 89), // Jet (109 bones, upright stance)
-            2 => (60, 61, 62, 69), // Clive (91 bones, upright 120f stance)
+            2 => (60, 61, 62, 63), // Clive (91 bones, upright 120f stance)
             _ => (112, 113, 114, 115), // Gallows (68 bones, full 8-section upright stance)
         };
 
