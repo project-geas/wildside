@@ -591,35 +591,41 @@ public partial class StageScene : Node3D
                         float cz = (minZ + maxZ) * 0.45f;
                         var candidates = new List<(float X, float Y, float Z, float Score)>();
                         var blockers = new List<(float X0, float X1, float Y0, float Y1, float Z0, float Z1)>();
-                        foreach (Wild3StageModelPart fp in sm.Parts)
+                        bool isTallCavern = !StageName.StartsWith("t", StringComparison.OrdinalIgnoreCase) && (maxY - minY) > 280f;
+                        // Include ALL static room models (both blk[8] room shell and blk[13] furniture/tables/counters) as camera LOS blockers.
+                        foreach (Wild3StageModel otherSm in stageModels)
                         {
-                            if (fp.IsAdditive) continue;
-                            Wild3StageMesh fm = fp.Mesh;
-                            for (int ft = 0; ft < fm.TriangleCount; ft++)
+                            if (!otherSm.IsStaticRoom) continue;
+                            bool isPrimary = ReferenceEquals(otherSm, sm);
+                            foreach (Wild3StageModelPart fp in otherSm.Parts)
                             {
-                                Wild3StageMesh.Corner fc0 = fm.Corners[fm.Triangles[ft * 3]];
-                                Wild3StageMesh.Corner fc1 = fm.Corners[fm.Triangles[ft * 3 + 1]];
-                                Wild3StageMesh.Corner fc2 = fm.Corners[fm.Triangles[ft * 3 + 2]];
-                                Vector3 fv0 = new(fc0.Place.X, -fc0.Place.Y, fc0.Place.Z);
-                                Vector3 fv1 = new(fc1.Place.X, -fc1.Place.Y, fc1.Place.Z);
-                                Vector3 fv2 = new(fc2.Place.X, -fc2.Place.Y, fc2.Place.Z);
-                                float bx0 = MathF.Min(fv0.X, MathF.Min(fv1.X, fv2.X)), bx1 = MathF.Max(fv0.X, MathF.Max(fv1.X, fv2.X));
-                                float by0 = MathF.Min(fv0.Y, MathF.Min(fv1.Y, fv2.Y)), by1 = MathF.Max(fv0.Y, MathF.Max(fv1.Y, fv2.Y));
-                                float bz0 = MathF.Min(fv0.Z, MathF.Min(fv1.Z, fv2.Z)), bz1 = MathF.Max(fv0.Z, MathF.Max(fv1.Z, fv2.Z));
-                                Vector3 fn = (fv1 - fv0).Cross(fv2 - fv0);
-                                float flen = fn.Length();
-                                bool isTallCavern = (maxY - minY) > 280f;
-                                if (flen >= 40f)
-                                    blockers.Add((bx0, bx1, by0, by1, bz0, bz1));
-                                if (flen < 120f || MathF.Abs(fn.Y) / flen < 0.85f) continue;
-                                float avgY = (fv0.Y + fv1.Y + fv2.Y) / 3f;
-                                if (avgY > minY + (maxY - minY) * 0.65f) continue; // ignore ceiling triangles
-                                float tx = (fv0.X + fv1.X + fv2.X) / 3f;
-                                float tz = (fv0.Z + fv1.Z + fv2.Z) / 3f;
-                                // In tall multi-tier dungeons, prefer main elevated walkways; in indoor town rooms, prefer the ground floor (not bar counters/tables).
-                                float elevBias = isTallCavern ? (-avgY * 40f) : (MathF.Abs(avgY) * 160f);
-                                float dSq = (tx - cx) * (tx - cx) + (tz - cz) * (tz - cz) + elevBias;
-                                candidates.Add((tx, avgY, tz, dSq));
+                                if (fp.IsAdditive) continue;
+                                Wild3StageMesh fm = fp.Mesh;
+                                for (int ft = 0; ft < fm.TriangleCount; ft++)
+                                {
+                                    Wild3StageMesh.Corner fc0 = fm.Corners[fm.Triangles[ft * 3]];
+                                    Wild3StageMesh.Corner fc1 = fm.Corners[fm.Triangles[ft * 3 + 1]];
+                                    Wild3StageMesh.Corner fc2 = fm.Corners[fm.Triangles[ft * 3 + 2]];
+                                    Vector3 fv0 = new(fc0.Place.X, -fc0.Place.Y, fc0.Place.Z);
+                                    Vector3 fv1 = new(fc1.Place.X, -fc1.Place.Y, fc1.Place.Z);
+                                    Vector3 fv2 = new(fc2.Place.X, -fc2.Place.Y, fc2.Place.Z);
+                                    float bx0 = MathF.Min(fv0.X, MathF.Min(fv1.X, fv2.X)), bx1 = MathF.Max(fv0.X, MathF.Max(fv1.X, fv2.X));
+                                    float by0 = MathF.Min(fv0.Y, MathF.Min(fv1.Y, fv2.Y)), by1 = MathF.Max(fv0.Y, MathF.Max(fv1.Y, fv2.Y));
+                                    float bz0 = MathF.Min(fv0.Z, MathF.Min(fv1.Z, fv2.Z)), bz1 = MathF.Max(fv0.Z, MathF.Max(fv1.Z, fv2.Z));
+                                    Vector3 fn = (fv1 - fv0).Cross(fv2 - fv0);
+                                    float flen = fn.Length();
+                                    if (flen >= 40f)
+                                        blockers.Add((bx0, bx1, by0, by1, bz0, bz1));
+                                    if (!isPrimary || flen < 120f || MathF.Abs(fn.Y) / flen < 0.85f) continue;
+                                    float avgY = (fv0.Y + fv1.Y + fv2.Y) / 3f;
+                                    if (avgY > minY + (maxY - minY) * 0.65f) continue; // ignore ceiling triangles
+                                    float tx = (fv0.X + fv1.X + fv2.X) / 3f;
+                                    float tz = (fv0.Z + fv1.Z + fv2.Z) / 3f;
+                                    // In tall multi-tier dungeons, prefer main elevated walkways; in towns/indoors, prefer the ground floor (not bar counters/tables).
+                                    float elevBias = isTallCavern ? (-avgY * 40f) : (MathF.Abs(avgY) * 240f);
+                                    float dSq = (tx - cx) * (tx - cx) + (tz - cz) * (tz - cz) + elevBias;
+                                    candidates.Add((tx, avgY, tz, dSq));
+                                }
                             }
                         }
                         candidates.Sort((a, b) => a.Score.CompareTo(b.Score));
