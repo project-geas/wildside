@@ -127,6 +127,7 @@ public partial class TitleSequence : Control
         _soundTestOpen = false;
         _prologueSelectOpen = true;
         _savePanel.Visible = true;
+        if (_menu is not null) _menu.Visible = false;
         RefreshPrologueSelect();
     }
 
@@ -134,6 +135,7 @@ public partial class TitleSequence : Control
     {
         _prologueSelectOpen = false;
         if (_savePanel is not null) _savePanel.Visible = false;
+        if (_menu is not null) _menu.Visible = true;
     }
 
     public int SelectPrologueIndex(int delta)
@@ -225,6 +227,7 @@ public partial class TitleSequence : Control
         _saveManagerStatus = "";
         if (_prologueStrip is not null) _prologueStrip.Visible = false;
         _savePanel.Visible = true;
+        if (_menu is not null) _menu.Visible = false;
         RefreshSaveManager();
     }
 
@@ -233,6 +236,7 @@ public partial class TitleSequence : Control
     {
         _soundTestOpen = false;
         if (_savePanel is not null) _savePanel.Visible = false;
+        if (_menu is not null) _menu.Visible = true;
     }
 
     /// <summary>Opens the EX File Sound Test / Jukebox overlay for all 126 tracks in BGM/WA3BGM.DAT.</summary>
@@ -244,6 +248,7 @@ public partial class TitleSequence : Control
         if (_prologueStrip is not null) _prologueStrip.Visible = false;
         _prologueSelectOpen = false;
         _savePanel.Visible = true;
+        if (_menu is not null) _menu.Visible = false;
         RefreshSoundTest();
     }
 
@@ -252,6 +257,7 @@ public partial class TitleSequence : Control
     {
         _soundTestOpen = false;
         if (_savePanel is not null) _savePanel.Visible = false;
+        if (_menu is not null) _menu.Visible = true;
     }
 
     public int CycleTheaterMovie(int delta)
@@ -537,25 +543,6 @@ public partial class TitleSequence : Control
                 OffsetBottom = 158,
             });
         }
-        if (attract is not null && attract.Count > 0 && attract[0] is { Sized: true } legalPic)
-        {
-            var legalImg = Image.CreateFromData(legalPic.Width, legalPic.Height, false, Image.Format.Rgba8, legalPic.Pixels);
-            // Crop top Sony/Media.Vision legal strip from Picture 0 cleanly.
-            Image legalStrip = legalImg.GetRegion(new Rect2I(0, 0, legalPic.Width, Math.Max(1, legalPic.Height * 38 / 100)));
-            picture.AddChild(new TextureRect
-            {
-                Texture = ImageTexture.CreateFromImage(legalStrip),
-                ExpandMode = TextureRect.ExpandModeEnum.IgnoreSize,
-                StretchMode = TextureRect.StretchModeEnum.KeepAspectCentered,
-                MouseFilter = MouseFilterEnum.Ignore,
-                OffsetLeft = 80,
-                OffsetTop = 412,
-                OffsetRight = 560,
-                OffsetBottom = 446,
-            });
-            HasLegalBanner = true;
-        }
-
         // The PS2X boot logo lines (shown when attract key art is not loaded).
         var lines = hasRetailArt ? Array.Empty<string>() : title.BootLogo.Lines;
         for (int line = 0; line < lines.Count; line++)
@@ -577,6 +564,26 @@ public partial class TitleSequence : Control
 
         // The menu, in the disc's own words, rendered with the retail executable's 24x24 bitmap font.
         FontFile? retailFont = _content.CreateGodotFont(Wild3FontFace.Main24);
+        _menu = new Control { AnchorRight = 1, AnchorBottom = 1 };
+        picture.AddChild(_menu);
+        if (attract is not null && attract.Count > 0 && attract[0] is { Sized: true } legalPic)
+        {
+            var legalImg = Image.CreateFromData(legalPic.Width, legalPic.Height, false, Image.Format.Rgba8, legalPic.Pixels);
+            // Crop top Sony/Media.Vision legal strip from Picture 0 cleanly.
+            Image legalStrip = legalImg.GetRegion(new Rect2I(0, 0, legalPic.Width, Math.Max(1, legalPic.Height * 38 / 100)));
+            _menu.AddChild(new TextureRect
+            {
+                Texture = ImageTexture.CreateFromImage(legalStrip),
+                ExpandMode = TextureRect.ExpandModeEnum.IgnoreSize,
+                StretchMode = TextureRect.StretchModeEnum.KeepAspectCentered,
+                MouseFilter = MouseFilterEnum.Ignore,
+                OffsetLeft = 80,
+                OffsetTop = 412,
+                OffsetRight = 560,
+                OffsetBottom = 446,
+            });
+            HasLegalBanner = true;
+        }
         var menuBack = new PanelContainer
         {
             OffsetLeft = 288,
@@ -589,9 +596,7 @@ public partial class TitleSequence : Control
             new Color(0.05f, 0.08f, 0.18f, 0.78f),
             new Color(0.90f, 0.76f, 0.38f, 0.90f),
             cornerRadius: 4));
-        picture.AddChild(menuBack);
-        _menu = new Control { AnchorRight = 1, AnchorBottom = 1 };
-        picture.AddChild(_menu);
+        _menu.AddChild(menuBack);
         _labels = new Label[title.Items.Count];
         for (int index = 0; index < title.Items.Count; index++)
         {

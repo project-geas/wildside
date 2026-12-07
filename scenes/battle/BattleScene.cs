@@ -2109,14 +2109,19 @@ public partial class BattleScene : Control
             var horse = new Node3D { Name = "BattleHorse3D" };
             var mat = CreateCelMaterial(steedCoats[i % steedCoats.Length], 0.22f);
             var maneMat = CreateCelMaterial(maneCoats[i % maneCoats.Length], 0.18f);
-            horse.AddChild(new MeshInstance3D { Mesh = new BoxMesh { Size = new Vector3(2.8f, 2.2f, 5.6f) }, Position = new Vector3(0f, 2.2f, 0f), MaterialOverride = mat });
-            horse.AddChild(new MeshInstance3D { Mesh = new BoxMesh { Size = new Vector3(2.9f, 0.6f, 2.2f) }, Position = new Vector3(0f, 3.2f, 0.1f), MaterialOverride = saddleMat });
-            horse.AddChild(new MeshInstance3D { Mesh = new BoxMesh { Size = new Vector3(1.5f, 2.4f, 1.8f) }, Position = new Vector3(0f, 3.8f, -2.6f), MaterialOverride = mat });
-            horse.AddChild(new MeshInstance3D { Mesh = new BoxMesh { Size = new Vector3(0.7f, 2.0f, 1.0f) }, Position = new Vector3(0f, 3.9f, -1.5f), MaterialOverride = maneMat });
-            horse.AddChild(new MeshInstance3D { Mesh = new BoxMesh { Size = new Vector3(0.65f, 1.8f, 0.7f) }, Position = new Vector3(0f, 2.0f, 3.1f), RotationDegrees = new Vector3(24f, 0f, 0f), MaterialOverride = maneMat });
-            foreach (float lx in new[] { -1.0f, 1.0f })
-                foreach (float lz in new[] { -2.0f, 2.0f })
-                    horse.AddChild(new MeshInstance3D { Mesh = new BoxMesh { Size = new Vector3(0.65f, 1.6f, 0.65f) }, Position = new Vector3(lx, 0.8f, lz), MaterialOverride = mat });
+            var hoofMat = CreateCelMaterial(new Color(0.14f, 0.11f, 0.10f), 0.40f);
+            horse.AddChild(new MeshInstance3D { Mesh = new CapsuleMesh { Radius = 1.25f, Height = 5.4f }, Position = new Vector3(0f, 2.35f, 0f), RotationDegrees = new Vector3(90f, 0f, 0f), MaterialOverride = mat });
+            horse.AddChild(new MeshInstance3D { Mesh = new CapsuleMesh { Radius = 1.32f, Height = 2.6f }, Position = new Vector3(0f, 2.55f, 0.1f), RotationDegrees = new Vector3(90f, 0f, 0f), Scale = new Vector3(1.0f, 0.85f, 0.52f), MaterialOverride = saddleMat });
+            horse.AddChild(new MeshInstance3D { Mesh = new CylinderMesh { TopRadius = 0.58f, BottomRadius = 0.92f, Height = 2.6f }, Position = new Vector3(0f, 3.6f, -2.2f), RotationDegrees = new Vector3(-28f, 0f, 0f), MaterialOverride = mat });
+            horse.AddChild(new MeshInstance3D { Mesh = new CapsuleMesh { Radius = 0.52f, Height = 1.8f }, Position = new Vector3(0f, 4.55f, -3.2f), RotationDegrees = new Vector3(68f, 0f, 0f), MaterialOverride = mat });
+            horse.AddChild(new MeshInstance3D { Mesh = new CapsuleMesh { Radius = 0.30f, Height = 2.1f }, Position = new Vector3(0f, 3.9f, -1.75f), RotationDegrees = new Vector3(-28f, 0f, 0f), MaterialOverride = maneMat });
+            horse.AddChild(new MeshInstance3D { Mesh = new CylinderMesh { TopRadius = 0.22f, BottomRadius = 0.36f, Height = 2.0f }, Position = new Vector3(0f, 1.9f, 2.95f), RotationDegrees = new Vector3(20f, 0f, 0f), MaterialOverride = maneMat });
+            foreach (float lx in new[] { -0.78f, 0.78f })
+                foreach (float lz in new[] { -1.75f, 1.75f })
+                {
+                    horse.AddChild(new MeshInstance3D { Mesh = new CylinderMesh { TopRadius = 0.34f, BottomRadius = 0.24f, Height = 1.85f }, Position = new Vector3(lx, 1.05f, lz), MaterialOverride = mat });
+                    horse.AddChild(new MeshInstance3D { Mesh = new CylinderMesh { TopRadius = 0.25f, BottomRadius = 0.28f, Height = 0.30f }, Position = new Vector3(lx, 0.15f, lz), MaterialOverride = hoofMat });
+                }
             d.AddChild(horse);
         }
         if (transport == Wild3Transport.Horse)
