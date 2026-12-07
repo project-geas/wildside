@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using Godot;
 using Wol.Engine;
@@ -382,7 +383,7 @@ public partial class TitleSequence : Control
             string chName = sel.Chapter == 0 ? "Prologue" : $"Chapter {sel.Chapter}";
             string ngBadge = sel.GameCleared ? "  [NG+ CLEAR]" : "";
             lines.Add($"Selected Slot {SelectedSaveSlot + 1}: {sel.LeaderName} (Lv{sel.LeaderLevel}) - {chName}{ngBadge}");
-            lines.Add($"Filgaia: {meter} {sel.CompletionPercent:0.0}%  Stage #{sel.StageModule:D2}  Bestiary:{sel.DefeatedMonsters}/440  EX:{sel.ExFileKeys}");
+            lines.Add($"Filgaia: {meter} {sel.CompletionPercent.ToString("0.0", CultureInfo.InvariantCulture)}%  Stage #{sel.StageModule:D2}  Bestiary:{sel.DefeatedMonsters}/440  EX:{sel.ExFileKeys}");
         }
         else
         {
@@ -847,7 +848,7 @@ public partial class TitleSequence : Control
             {
                 string chTag = sum.Chapter == 0 ? "Prol" : $"Ch.{sum.Chapter}";
                 string clr = sum.GameCleared ? " [CLEAR*]" : "";
-                _slotLabel.Text = $"Slot {SelectedSaveSlot + 1}: {sum.LeaderName} Lv{sum.LeaderLevel} {chTag} ({sum.CompletionPercent:0.0}%) {sum.Gella}G{clr}";
+                _slotLabel.Text = $"Slot {SelectedSaveSlot + 1}: {sum.LeaderName} Lv{sum.LeaderLevel} {chTag} ({sum.CompletionPercent.ToString("0.0", CultureInfo.InvariantCulture)}%) {sum.Gella}G{clr}";
             }
             else
                 _slotLabel.Text = $"Slot {SelectedSaveSlot + 1}: Empty";

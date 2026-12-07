@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using Godot;
 using Wol.Games.Wild3;
 using Wol.Games.Wild3.Runtime;
@@ -909,7 +910,7 @@ public partial class BattleScene : Control
         var lines = new List<string>
         {
             $"{actionText} VICTORY! [Grade {battle.BattleGrade}]",
-            $"+{battle.LastGainedExp} EXP   +{battle.LastGainedGella} Gella (Bonus x{battle.BonusMultiplier:0.0}, Total: {_content.World.Gella})",
+            $"+{battle.LastGainedExp} EXP   +{battle.LastGainedGella} Gella (Bonus x{battle.BonusMultiplier.ToString("0.0", CultureInfo.InvariantCulture)}, Total: {_content.World.Gella})",
         };
         if (battle.LeveledUpMembers.Count > 0) lines.Add($"LEVEL UP: {string.Join(", ", battle.LeveledUpMembers)}!");
         if (battle.DroppedItems.Count > 0 && _content.Catalog is { } catalog)
@@ -1824,7 +1825,7 @@ public partial class BattleScene : Control
             var names = new string[take];
             for (int t = 0; t < take; t++) names[t] = order[t].Name;
             eLines.Add($"Turn: {string.Join(" > ", names)}");
-            string bonusTag = $"Bonus x{battle.BonusMultiplier:0.0}";
+            string bonusTag = $"Bonus x{battle.BonusMultiplier.ToString("0.0", CultureInfo.InvariantCulture)}";
             string buffs = (battle.IsHorsebackBattle ? (battle.World.HorseStaminaLevel > 0 ? $"[HORSEBACK Lv{battle.World.HorseStaminaLevel}] " : "[HORSEBACK] ") : "") + (battle.IsSandcraftBattle ? $"[SANDCRAFT:{battle.World.SandcraftWeapon} C{battle.World.SandcraftCannonLevel}/H{battle.World.SandcraftHullLevel}] " : "") + (battle.IsLombardiaBattle ? $"[LOMBARDIA Lv{battle.World.LombardiaLevel} SKY] " : "") + (battle.PartyProtected ? "[PROTECT] " : "") + (battle.PartyShielded ? "[SHIELD]" : "");
             eLines.Add(buffs.Length > 0 ? $"{bonusTag}  {buffs.TrimEnd()}" : bonusTag);
             if (_selectedEnemy >= 0 && _selectedEnemy < battle.Enemies.Count)
@@ -1852,15 +1853,16 @@ public partial class BattleScene : Control
         if (_activeMember >= 0 && _activeMember < _content.World.Party.Count)
         {
             Wild3PartyMember active = _content.World.Party[_activeMember];
-            string med = _content.Catalog?.GuardianSummary(active.EquippedMediumId) ?? "-";
+            string med0 = active.EquippedMediumId >= 0 ? $" [{_content.Catalog?.GuardianSummary(active.EquippedMediumId) ?? "-"}]" : "";
             string med1 = active.MediumSlot1 >= 0 ? $" [{_content.Catalog?.GuardianSummary(active.MediumSlot1) ?? "-"}]" : "";
             string med2 = active.MediumSlot2 >= 0 ? $" [{_content.Catalog?.GuardianSummary(active.MediumSlot2) ?? "-"}]" : "";
+            string meds = (med0.Length + med1.Length + med2.Length) > 0 ? $"{med0}{med1}{med2}" : " [No Medium]";
             int loaded = Math.Clamp(active.Bullets, 0, Math.Max(0, active.MaxBullets));
             int empty = Math.Max(0, active.MaxBullets - loaded);
             string chambers = new string('*', loaded) + new string('-', empty);
             string rowTag = (active.BackRow ? " [BACK]" : "") + battle.FormatMemberBuffTags(_activeMember);
             string queueTag = RoundQueueMode ? $" [QUEUE {_queuedCommands.Count}]" : "";
-            _activeHeaderLabel.Text = $"{active.Name}{rowTag}{queueTag} - {active.ArmName} [{chambers}] [{med}]{med1}{med2}";
+            _activeHeaderLabel.Text = $"{active.Name}{rowTag}{queueTag} - {active.ArmName} [{chambers}]{meds}";
             _hpBar.MaxValue = Math.Max(1, active.MaxHp);
             _hpBar.Value = active.Hp;
             float hpPct = (float)active.Hp / Math.Max(1, active.MaxHp);
@@ -1980,7 +1982,7 @@ public partial class BattleScene : Control
                 _outcomeBannerLabel.Modulate = new Color(0.95f, 0.96f, 1.0f);
                 var vLines = new List<string>
                 {
-                    $"+{battle.LastGainedExp} EXP   +{battle.LastGainedGella} Gella   (Bonus x{battle.BonusMultiplier:0.0}  Total: {_content.World.Gella}G)",
+                    $"+{battle.LastGainedExp} EXP   +{battle.LastGainedGella} Gella   (Bonus x{battle.BonusMultiplier.ToString("0.0", CultureInfo.InvariantCulture)}  Total: {_content.World.Gella}G)",
                     battle.FormatCombatSummary(),
                 };
                 if (battle.LeveledUpMembers.Count > 0)
