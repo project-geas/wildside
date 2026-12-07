@@ -608,14 +608,17 @@ public partial class StageScene : Node3D
                                 float bz0 = MathF.Min(fv0.Z, MathF.Min(fv1.Z, fv2.Z)), bz1 = MathF.Max(fv0.Z, MathF.Max(fv1.Z, fv2.Z));
                                 Vector3 fn = (fv1 - fv0).Cross(fv2 - fv0);
                                 float flen = fn.Length();
-                                if (flen >= 40f && MathF.Abs(fn.Y) / flen < 0.7f)
+                                bool isTallCavern = (maxY - minY) > 280f;
+                                if (flen >= 40f)
                                     blockers.Add((bx0, bx1, by0, by1, bz0, bz1));
                                 if (flen < 120f || MathF.Abs(fn.Y) / flen < 0.85f) continue;
                                 float avgY = (fv0.Y + fv1.Y + fv2.Y) / 3f;
                                 if (avgY > minY + (maxY - minY) * 0.65f) continue; // ignore ceiling triangles
                                 float tx = (fv0.X + fv1.X + fv2.X) / 3f;
                                 float tz = (fv0.Z + fv1.Z + fv2.Z) / 3f;
-                                float dSq = (tx - cx) * (tx - cx) + (tz - cz) * (tz - cz) - avgY * 40f;
+                                // In tall multi-tier dungeons, prefer main elevated walkways; in indoor town rooms, prefer the ground floor (not bar counters/tables).
+                                float elevBias = isTallCavern ? (-avgY * 40f) : (MathF.Abs(avgY) * 160f);
+                                float dSq = (tx - cx) * (tx - cx) + (tz - cz) * (tz - cz) + elevBias;
                                 candidates.Add((tx, avgY, tz, dSq));
                             }
                         }

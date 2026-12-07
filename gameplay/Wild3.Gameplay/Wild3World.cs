@@ -556,17 +556,25 @@ public sealed class Wild3World(int valueCount)
     public void ConvergeFullParty(Wild3Catalog catalog)
     {
         ReadOnlySpan<int> armCaps = [6, 5, 2, 4];
+        var ordered = new List<Wild3PartyMember>(catalog.PartyNames.Count);
         for (int i = 0; i < catalog.PartyNames.Count; i++)
         {
             string name = catalog.PartyNames[i];
-            bool exists = false;
-            foreach (Wild3PartyMember m in _party) if (m.Name == name) { exists = true; break; }
-            if (!exists)
+            Wild3PartyMember? existing = null;
+            foreach (Wild3PartyMember m in _party) if (m.Name == name) { existing = m; break; }
+            if (existing is not null)
+            {
+                ordered.Add(existing);
+            }
+            else
             {
                 int medId = FindMediumOwner(i).MemberIndex < 0 ? i : -1;
-                _party.Add(new Wild3PartyMember(name, 1, 180 + i * 20, 30, 24 + i * 2, 14 + i, armCaps[i]) { EquippedMediumId = medId });
+                ordered.Add(new Wild3PartyMember(name, 1, 180 + i * 20, 30, 24 + i * 2, 14 + i, armCaps[i]) { EquippedMediumId = medId });
             }
         }
+        _party.Clear();
+        _party.AddRange(ordered);
+        ActiveLeaderIndex = 0;
         AdvanceStoryBeat(Wild3StoryBeat.TrainHeistJanus);
     }
 
