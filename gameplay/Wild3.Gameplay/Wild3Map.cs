@@ -236,6 +236,9 @@ public sealed record Wild3MapNumbers(IReadOnlyList<uint> Words)
 /// table, and the blocks then tile the slice from the slice's own offset 0x200 onwards.
 /// </para>
 /// </summary>
+/// <summary>One decoded 8bpp PS2 stage texture sheet from <c>STG/STGMAP.BIN</c> sub-block 22+ paired with its CSM1-unswizzled palette from sub-block 21.</summary>
+public readonly record struct Wild3StageTexture(int Index, int Width, int Height, byte[] RgbaPixels);
+
 public sealed record Wild3MapSlice(int Index, long Offset, long Length, IReadOnlyList<uint> Blocks);
 
 /// <summary>
@@ -734,5 +737,108 @@ public sealed class Wild3Map
             if (counts.ContainsKey(slice.Index)) slices.Add(slice);
         slices.Sort((left, right) => counts[right.Index].CompareTo(counts[left.Index]));
         return slices;
+    }
+
+    /// <summary>
+    /// Decodes up to <paramref name="maxTextures"/> non-empty 8bpp PS2 stage textures from <paramref name="sliceIndex"/>
+    /// (<c>sub[22 + k]</c> paired with its 256-colour CSM1-swizzled RGBA palette at <c>sub[21] + k * 1024</c>).
+    /// </summary>
+    public IReadOnlyList<Wild3StageTexture> DecodeStageTextures(int sliceIndex, int maxTextures = 16)
+    {
+        if (sliceIndex < 0 || sliceIndex >= Slices.Count || maxTextures <= 0) return [];
+        Wild3MapSlice slice = Slices[sliceIndex];
+        if (slice.Blocks.Count <= 22) return [];
+
+        long palOff = OffsetOf(slice, slice.Blocks[21]);
+        long palLen = BlockLength(slice, 21);
+        int palCount = (int)(palLen / 1024);
+        if (palOff < 0 || palCount <= 0) return [];
+
+        using var reader = new FileStream(Path, FileMode.Open, FileAccess.Read, FileShare.Read);
+        byte[] palAll = new byte[palCount * 1024];
+        reader.Seek(palOff, SeekOrigin.Begin);
+        int pRead = 0;
+        while (pRead < palAll.Length)
+        {
+            int n = reader.Read(palAll, pRead, palAll.Length - pRead);
+            if (n <= 0) break;
+            pRead += n;
+        }
+        if (pRead < 1024) return [];
+
+        var scored = new List<(int Score, Wild3StageTexture Tex)>();
+        int texCount = slice.Blocks.Count - 22;
+        for (int k = 0; k < texCount; k++)
+        {
+            long tOff = OffsetOf(slice, slice.Blocks[22 + k]);
+            long tLen = BlockLength(slice, 22 + k);
+            if (tOff < 0 || tLen < 0x1000 || tLen > 0x40000) continue;
+
+            (int w, int h) = tLen switch
+            {
+                0x40000 => (512, 512),
+                0x20000 => (512, 256),
+                0x10000 => (256, 256),
+                0x8000 => (256, 128),
+                0x4000 => (128, 128),
+                0x2000 => (128, 64),
+                0x1000 => (64, 64),
+                _ => (0, 0),
+            };
+            if (w == 0) continue;
+
+            byte[] raw = new byte[w * h];
+            reader.Seek(tOff, SeekOrigin.Begin);
+            int rRead = 0;
+            while (rRead < raw.Length)
+            {
+                int n = reader.Read(raw, rRead, raw.Length - rRead);
+                if (n <= 0) break;
+                rRead += n;
+            }
+            if (rRead < raw.Length) continue;
+
+            bool nonZero = false;
+            for (int i = 0; i < Math.Min(raw.Length, 512); i++)
+            {
+                if (raw[i] != 0) { nonZero = true; break; }
+            }
+            if (!nonZero) continue;
+
+            int palBase = (k % palCount) * 1024;
+            byte[] rgba = new byte[w * h * 4];
+            long lumaSum = 0;
+            int litPixels = 0;
+            for (int i = 0; i < w * h; i++)
+            {
+                int ci = raw[i];
+                int blk = ci & 0x18;
+                if (blk == 0x08) ci += 8;
+                else if (blk == 0x10) ci -= 8;
+                int pIdx = palBase + ci * 4;
+                int dst = i * 4;
+                byte r = palAll[pIdx];
+                byte g = palAll[pIdx + 1];
+                byte b = palAll[pIdx + 2];
+                rgba[dst] = r;
+                rgba[dst + 1] = g;
+                rgba[dst + 2] = b;
+                rgba[dst + 3] = 255;
+                int luma = r + g + b;
+                lumaSum += luma;
+                if (luma >= 48) litPixels++;
+            }
+            int avgLuma = (int)(lumaSum / (3L * w * h));
+            int coveragePct = (int)((litPixels * 100L) / (w * h));
+            if (avgLuma < 36 || coveragePct < 60) continue;
+            // Prefer dense tiled 128x128 / 256x128 / 256x256 environment surfaces (avoid sparse 512x512 atlases).
+            int sizeBonus = (w <= 256 && h <= 256 && w >= 128) ? 500 : 100;
+            scored.Add((sizeBonus + coveragePct * 3 + avgLuma, new Wild3StageTexture(k, w, h, rgba)));
+        }
+        scored.Sort((a, b) => b.Score.CompareTo(a.Score));
+        var result = new List<Wild3StageTexture>(Math.Min(maxTextures, scored.Count));
+        for (int i = 0; i < scored.Count && result.Count < maxTextures; i++)
+            result.Add(scored[i].Tex);
+        return result;
     }
 }

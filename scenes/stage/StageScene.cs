@@ -466,6 +466,18 @@ public partial class StageScene : Node3D
         var walkmeshes = new Godot.Collections.Array();
         var models = new Godot.Collections.Array();
         var objects = new Godot.Collections.Array();
+        var fieldTextures = new Godot.Collections.Dictionary();
+        int stageTexCount = 0;
+        if (_map is not null && StageSlice >= 0)
+        {
+            foreach (Wild3StageTexture st in _map.DecodeStageTextures(StageSlice, 16))
+            {
+                var img = Image.CreateFromData(st.Width, st.Height, false, Image.Format.Rgba8, st.RgbaPixels);
+                fieldTextures[$"stage_tex_{stageTexCount}"] = ImageTexture.CreateFromImage(img);
+                stageTexCount++;
+            }
+        }
+        string groundTexKey = stageTexCount > 0 ? "stage_tex_0" : "";
         if (stageField is { } ground && ground.Mesh is { } mesh && mesh.TriangleCount > 0)
         {
             // The walk surface names the ground's corners and the triangles that join them; the model draws the same
@@ -497,13 +509,13 @@ public partial class StageScene : Node3D
                 {
                     Wild3StageMesh.Corner point = mesh.Corners[mesh.Triangles[triangle * 3 + corner]];
                     vertices.Add(new Godot.Collections.Array { point.Place.X, point.Place.Y, point.Place.Z });
-                    texture.Add(new Godot.Collections.Array { point.Texture.X, point.Texture.Y });
+                    texture.Add(new Godot.Collections.Array { point.Place.X / 64f, point.Place.Z / 64f });
                     // The disc's own colour for the corner: the whole of a colour is the number 128.
                     colours.Add(new Godot.Collections.Array
                     {
-                        point.Colour.X / Wild3StageMesh.ColourWhole,
-                        point.Colour.Y / Wild3StageMesh.ColourWhole,
-                        point.Colour.Z / Wild3StageMesh.ColourWhole,
+                        Math.Clamp(point.Colour.X / 96f, 0.55f, 1f),
+                        Math.Clamp(point.Colour.Y / 96f, 0.55f, 1f),
+                        Math.Clamp(point.Colour.Z / 96f, 0.55f, 1f),
                         1f,
                     });
                 }
@@ -520,7 +532,7 @@ public partial class StageScene : Node3D
                                 ["vertices"] = vertices,
                                 ["uv"] = texture,
                                 ["colors"] = colours,
-                                ["texture"] = "",
+                                ["texture"] = groundTexKey,
                             },
                         },
                     },
@@ -544,12 +556,12 @@ public partial class StageScene : Node3D
                     {
                         Wild3StageMesh.Corner pt = prop.Corners[prop.Triangles[t * 3 + c]];
                         pVerts.Add(new Godot.Collections.Array { pt.Place.X, pt.Place.Y, pt.Place.Z });
-                        pUvs.Add(new Godot.Collections.Array { pt.Texture.X, pt.Texture.Y });
+                        pUvs.Add(new Godot.Collections.Array { pt.Place.X / 64f, pt.Place.Z / 64f });
                         pCols.Add(new Godot.Collections.Array
                         {
-                            pt.Colour.X / Wild3StageMesh.ColourWhole,
-                            pt.Colour.Y / Wild3StageMesh.ColourWhole,
-                            pt.Colour.Z / Wild3StageMesh.ColourWhole,
+                            Math.Clamp(pt.Colour.X / 96f, 0.55f, 1f),
+                            Math.Clamp(pt.Colour.Y / 96f, 0.55f, 1f),
+                            Math.Clamp(pt.Colour.Z / 96f, 0.55f, 1f),
                             1f,
                         });
                     }
@@ -567,8 +579,8 @@ public partial class StageScene : Node3D
                                     ["vertices"] = pVerts,
                                     ["uv"] = pUvs,
                                     ["colors"] = pCols,
-                                    ["texture"] = "",
-                                },
+                                    ["texture"] = stageTexCount > 0 ? $"stage_tex_{propIdx % stageTexCount}" : "",
+                                    },
                             },
                         },
                     },
@@ -599,7 +611,7 @@ public partial class StageScene : Node3D
             ["walkmeshes"] = walkmeshes,
             ["objects"] = objects,
         };
-        if (_field.LoadField(document, new Godot.Collections.Dictionary()) != Error.Ok)
+        if (_field.LoadField(document, fieldTextures) != Error.Ok)
         {
             _notice.Text = $"Wild Arms 3 could not open the stage {Stage.Name}.";
             return;
@@ -814,7 +826,30 @@ public partial class StageScene : Node3D
     private static void ApplyMaterialRecursive(Node node, Material mat)
     {
         if (node is MeshInstance3D mi && mi.GetParent()?.Name != "DrifterAvatar")
-            mi.MaterialOverride = mat;
+        {
+            StandardMaterial3D? ovMat = mi.GetSurfaceOverrideMaterialCount() > 0 ? mi.GetSurfaceOverrideMaterial(0) as StandardMaterial3D : null;
+            StandardMaterial3D? sfMat = mi.Mesh is { } mesh && mesh.GetSurfaceCount() > 0 ? mesh.SurfaceGetMaterial(0) as StandardMaterial3D : null;
+            bool hasTex = (ovMat?.AlbedoTexture is not null) || (sfMat?.AlbedoTexture is not null);
+            if (hasTex)
+            {
+                foreach (StandardMaterial3D? target in new[] { ovMat, sfMat })
+                {
+                    if (target is null) continue;
+                    target.ShadingMode = BaseMaterial3D.ShadingModeEnum.PerPixel;
+                    target.DiffuseMode = BaseMaterial3D.DiffuseModeEnum.Toon;
+                    target.VertexColorUseAsAlbedo = true;
+                    target.CullMode = BaseMaterial3D.CullModeEnum.Disabled;
+                    target.TextureRepeat = true;
+                    target.AlbedoColor = new Color(1.35f, 1.35f, 1.35f);
+                    target.Roughness = 0.85f;
+                    target.TextureFilter = BaseMaterial3D.TextureFilterEnum.LinearWithMipmaps;
+                }
+            }
+            else
+            {
+                mi.MaterialOverride = mat;
+            }
+        }
         foreach (Node child in node.GetChildren())
             ApplyMaterialRecursive(child, mat);
     }
