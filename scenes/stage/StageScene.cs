@@ -1443,9 +1443,7 @@ public partial class StageScene : Node3D
         string ecnBar = "[" + new string('*', ecnFilled) + new string('-', 10 - ecnFilled) + "]";
         Wild3EncounterTier ecnTier = _content.World.EvaluateEncounterTier();
         string baseHud = $"ECN {ecnBar} {ecnFilled}/10  Migrant Lv{_content.World.MigrantLevel}{ride}";
-        string extra = _encounterWarningActive
-            ? (ecnTier == Wild3EncounterTier.GreenFree ? "[!] GREEN ECN - [Circle] FREE Cancel" : ecnTier == Wild3EncounterTier.WhiteCancellable ? "[!] ENCOUNTER - [Circle] Cancel (ECN)" : "[!] RED ECN - Engage!")
-            : _toolFeedback;
+        string extra = _encounterWarningActive ? "" : _toolFeedback;
         _ecnLabel.Text = extra.Length > 0 ? $"{baseHud}\n{extra}" : baseHud;
         if (_encounterBanner is not null && _encounterBannerLabel is not null)
         {
@@ -1525,8 +1523,8 @@ public partial class StageScene : Node3D
         if (playerNode.GetNodeOrNull<Node3D>("DrifterAvatar") is not { } avatar) return;
         int idx = Math.Clamp(_content.World.ActiveLeaderIndex, 0, 3);
         foreach (Node child in playerNode.GetChildren())
-            if (child is VisualInstance3D vi && child.Name != "DrifterAvatar" && child.Name != "FieldTransportMount3D")
-                vi.Visible = false;
+            if (child is Node3D n3 && child.Name != "DrifterAvatar" && child.Name != "FieldTransportMount3D" && child.Name != "FieldToolEffect3D")
+                n3.Visible = false;
         if (avatar.GetNodeOrNull<MeshInstance3D>("RetailDrifterMesh") is { } mi
             && _content.LoadDrifterMesh(idx) is { } drifterMesh)
         {
@@ -2135,6 +2133,7 @@ public partial class StageScene : Node3D
         }
         _worldMapPanel.Visible = open;
         if (open) RefreshWorldMapOverlay();
+        SyncOverworldLandmarks3D();
     }
 
     public int SelectWorldMapLandmark(int delta)
@@ -2325,6 +2324,8 @@ public partial class StageScene : Node3D
             {
                 bool discovered = _content.World.IsLocationDiscovered(i);
                 marker.Visible = discovered;
+                foreach (Node child in marker.GetChildren())
+                    if (child is Label3D tag) tag.Visible = discovered && !WorldMapOpen;
                 if (discovered) vis++;
             }
         }

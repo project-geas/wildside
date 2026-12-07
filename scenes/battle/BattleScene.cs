@@ -714,10 +714,10 @@ public partial class BattleScene : Control
             drifter.AddChild(new MeshInstance3D
             {
                 Name = "StatusHalo",
-                Mesh = new TorusMesh { InnerRadius = 1.35f, OuterRadius = 1.68f },
-                Position = new Vector3(0f, targetHeight + 1.4f, 0f),
+                Mesh = new TorusMesh { InnerRadius = 1.05f, OuterRadius = 1.18f },
+                Position = new Vector3(0f, targetHeight + 1.15f, 0f),
                 Visible = false,
-                MaterialOverride = CreateEmissiveMaterial(new Color(0.62f, 0.96f, 0.24f), new Color(0.55f, 0.92f, 0.20f), 1.8f),
+                MaterialOverride = CreateEmissiveMaterial(new Color(0.62f, 0.96f, 0.24f, 0.72f), new Color(0.55f, 0.92f, 0.20f), 1.4f, alpha: true),
             });
             _partyRoot3D.AddChild(drifter);
             _partyDrifters3D.Add(drifter);
@@ -1948,7 +1948,7 @@ public partial class BattleScene : Control
             if (d.GetNodeOrNull<MeshInstance3D>("StatusHalo") is { } halo)
             {
                 Wild3Status st = pm.Status & ~Wild3Status.Fallen;
-                halo.Visible = !ko && st != Wild3Status.None;
+                halo.Visible = !ko && st != Wild3Status.None && battle.Outcome == Wild3BattleOutcome.Ongoing && _summonTimer <= 0f;
                 if (halo.Visible && halo.MaterialOverride is StandardMaterial3D hm)
                 {
                     Color sc = st.HasFlag(Wild3Status.Poison) ? new Color(0.58f, 0.96f, 0.24f)
@@ -1958,7 +1958,7 @@ public partial class BattleScene : Control
                         : st.HasFlag(Wild3Status.Sleep) ? new Color(0.48f, 0.66f, 1.0f)
                         : st.HasFlag(Wild3Status.Confusion) ? new Color(0.96f, 0.34f, 0.88f)
                         : new Color(0.82f, 0.62f, 1.0f);
-                    hm.AlbedoColor = sc;
+                    hm.AlbedoColor = new Color(sc.R, sc.G, sc.B, 0.72f);
                     hm.Emission = sc;
                 }
             }
@@ -1966,7 +1966,7 @@ public partial class BattleScene : Control
             d.Position = new Vector3(baseX, ko ? 1.1f : 0f, 13f);
             d.RotationDegrees = ko ? new Vector3(0f, 0f, 88f) : Vector3.Zero;
         }
-        if (_activeMember >= 0 && _activeMember < _partyDrifters3D.Count)
+        if (battle.Outcome == Wild3BattleOutcome.Ongoing && _activeMember >= 0 && _activeMember < _partyDrifters3D.Count && _activeMember < _content.World.Party.Count && _content.World.Party[_activeMember].Hp > 0)
         {
             Vector3 dp = _partyDrifters3D[_activeMember].Position;
             _activePartyRing3D.Position = new Vector3(dp.X, 0.25f, dp.Z);
