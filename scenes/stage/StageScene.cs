@@ -317,13 +317,22 @@ public partial class StageScene : Node3D
                 && _content.World.ValueCount > 500 && _content.World[500] == 0)
             {
                 _content.World[500] = 1;
-                for (int ev = 0; ev < 12; ev++)
+                bool foundOpening = false;
+                for (int ev = 0; ev < 40 && !foundOpening; ev++)
                 {
                     RunEvent(ev);
-                    int letters = 0;
-                    foreach (char c in ActiveDialogue) if (char.IsLetter(c)) letters++;
-                    if (_eventVm is { WaitingForMessage: true } && letters >= 8)
-                        break;
+                    for (int step = 0; step < 30 && !foundOpening; step++)
+                    {
+                        int letters = 0;
+                        foreach (char c in ActiveDialogue) if (char.IsLetter(c)) letters++;
+                        if (_eventVm is { WaitingForMessage: true } && letters >= 8)
+                        {
+                            foundOpening = true;
+                            break;
+                        }
+                        if (EventStatus == ScriptStatus.Waiting) AdvanceEvent();
+                        else break;
+                    }
                 }
                 if (_field.Actors.TryGetValue("0", out Node3D? openingPlayer))
                 {
@@ -334,6 +343,7 @@ public partial class StageScene : Node3D
                         cam.LookAtFromPosition(eye, tgt, Vector3.Up);
                     _field.FollowCamera("0");
                 }
+                UpdateCompassHud();
             }
         }
         else

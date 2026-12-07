@@ -197,6 +197,42 @@ public partial class StageSceneContracts : Node
             title.QueueFree();
             await Frames(2);
 
+            // Verify the exact New Game -> StageScene handoff (what TitleSequence.FinishActiveMovie sets):
+            // Virginia must be standing on top of the New Runaway Express train near (0,0,0), NOT underground on empty dirt.
+            {
+                var ngContent = GetNode<Runtime.RetailContent>("/root/RetailContent");
+                int prevStageMod = ngContent.World.StageModule;
+                int prevMapSlice = ngContent.World.MapSlice;
+                int prevFlag500 = ngContent.World[500];
+                ngContent.World.ActiveLeaderIndex = 0;
+                ngContent.World.StageModule = ngContent.Interpreter!.Stage("d50.bin").Index;
+                ngContent.World.MapSlice = -1;
+                ngContent.World[500] = 0;
+                scene.Visible = false;
+                var ngScene = GD.Load<PackedScene>("res://scenes/stage/stage.tscn").Instantiate<StageScene>();
+                AddChild(ngScene);
+                await Frames(4);
+                Vector3 ngPlayer = ngScene.Field?.Actors.TryGetValue("0", out Node3D? ngP) == true ? ngP.Position : new Vector3(9999f, 9999f, 9999f);
+                GD.Print($"NEWGAME_E2E: stage={ngScene.StageName} p0={ngPlayer} dlg={ngScene.ActiveDialogue}");
+                foreach (string arg in OS.GetCmdlineUserArgs())
+                {
+                    if (arg.StartsWith("--capture-newgame=", StringComparison.Ordinal))
+                    {
+                        string ngPath = arg["--capture-newgame=".Length..];
+                        Directory.CreateDirectory(Path.GetDirectoryName(ngPath) ?? ".");
+                        GetViewport().GetTexture().GetImage().SavePng(ngPath);
+                    }
+                }
+                ngScene.QueueFree();
+                scene.Visible = true;
+                ngContent.World.StageModule = prevStageMod;
+                ngContent.World.MapSlice = prevMapSlice;
+                ngContent.World[500] = prevFlag500;
+                await Frames(2);
+                if (ngPlayer.Length() > 250f || ngPlayer.Y < -5f)
+                    throw new InvalidOperationException($"New Game StageScene placed Virginia off the train at {ngPlayer}.");
+            }
+
             // Drive Stage 18 (d50.bin, New Runaway Express) Entry 1 live on StageScene's Wild3EventVm:
             // verify it plays BGM (Bank 1) and steps cleanly through waits/dialogue without faulting.
             scene.RunEvent(1);

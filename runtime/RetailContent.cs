@@ -647,8 +647,7 @@ public partial class RetailContent : Node
             AlbedoTexture = LoadDrifterTexture(drifterIndex),
             DiffuseMode = BaseMaterial3D.DiffuseModeEnum.Toon,
             CullMode = BaseMaterial3D.CullModeEnum.Disabled,
-            Transparency = BaseMaterial3D.TransparencyEnum.AlphaScissor,
-            AlphaScissorThreshold = 0.5f,
+            Transparency = BaseMaterial3D.TransparencyEnum.Disabled,
             TextureFilter = BaseMaterial3D.TextureFilterEnum.Linear,
             Roughness = 0.85f,
         };
