@@ -397,10 +397,10 @@ public partial class StageScene : Node3D
         if (_choicePanel is not null) _choicePanel.Visible = false;
         switch (Stage.Name.ToLowerInvariant())
         {
-            case "d01.bin": ShowChapterTitleCard("VIRGINIA'S PROLOGUE", "D01 Gob's Hideout"); break;
-            case "d02.bin": ShowChapterTitleCard("CLIVE'S PROLOGUE", "D02 Den of Miasma"); break;
-            case "d03.bin": ShowChapterTitleCard("GALLOWS' PROLOGUE", "D03 Fallen Sanctuary"); break;
-            case "d04.bin": ShowChapterTitleCard("JET'S PROLOGUE", "D04 Doomed to Obscurity"); break;
+            case "d01.bin": _content.World.ActiveLeaderIndex = 0; ShowChapterTitleCard("VIRGINIA'S PROLOGUE", "D01 Gob's Hideout"); break;
+            case "d02.bin": _content.World.ActiveLeaderIndex = 2; ShowChapterTitleCard("CLIVE'S PROLOGUE", "D02 Den of Miasma"); break;
+            case "d03.bin": _content.World.ActiveLeaderIndex = 3; ShowChapterTitleCard("GALLOWS' PROLOGUE", "D03 Fallen Sanctuary"); break;
+            case "d04.bin": _content.World.ActiveLeaderIndex = 1; ShowChapterTitleCard("JET'S PROLOGUE", "D04 Doomed to Obscurity"); break;
             case "d05.bin": ShowChapterTitleCard("OPENING - FATEFUL ENCOUNTER", "D05 Runaway Express"); break;
             default:
                 if (_chapterCard is not null) _chapterCard.Visible = false;
@@ -1091,7 +1091,7 @@ public partial class StageScene : Node3D
         _shopPanel.AddChild(_shopLabel);
         AddChild(_shopPanel);
 
-        _encounterBanner = CreateWindowPanel(0.28f, 0.12f, 0.72f, 0.21f, ignoreMouse: true);
+        _encounterBanner = CreateWindowPanel(0.26f, 0.055f, 0.74f, 0.135f, ignoreMouse: true);
         _encounterBannerLabel = new Label
         {
             HorizontalAlignment = HorizontalAlignment.Center,
@@ -1468,9 +1468,13 @@ public partial class StageScene : Node3D
         if (!_field.Actors.TryGetValue("0", out Node3D? playerNode)) return;
         if (playerNode.GetNodeOrNull<Node3D>("DrifterAvatar") is not { } avatar) return;
         int idx = Math.Clamp(_content.World.ActiveLeaderIndex, 0, 3);
+        foreach (Node child in playerNode.GetChildren())
+            if (child is VisualInstance3D vi && child.Name != "DrifterAvatar" && child.Name != "FieldTransportMount3D")
+                vi.Visible = false;
         if (avatar.GetNodeOrNull<MeshInstance3D>("RetailDrifterMesh") is { } mi
             && _content.LoadDrifterMesh(idx) is { } drifterMesh)
         {
+            mi.Mesh = null;
             mi.Mesh = drifterMesh;
             Aabb bounds = drifterMesh.GetAabb();
             float h = Math.Max(0.1f, bounds.Size.Y);
@@ -1508,13 +1512,18 @@ public partial class StageScene : Node3D
         {
             var bodyMat = CreateCelMaterial(new Color(0.58f, 0.34f, 0.18f), 0.35f);
             var maneMat = CreateCelMaterial(new Color(0.22f, 0.14f, 0.10f), 0.25f);
-            mount.AddChild(new MeshInstance3D { Mesh = new BoxMesh { Size = new Vector3(12f, 10f, 24f) }, Position = new Vector3(0f, 10f, 0f), MaterialOverride = bodyMat });
-            mount.AddChild(new MeshInstance3D { Mesh = new BoxMesh { Size = new Vector3(7f, 10f, 8f) }, Position = new Vector3(0f, 17f, -11f), MaterialOverride = bodyMat });
-            mount.AddChild(new MeshInstance3D { Mesh = new BoxMesh { Size = new Vector3(3f, 8f, 4f) }, Position = new Vector3(0f, 18f, -6.5f), MaterialOverride = maneMat });
-            mount.AddChild(new MeshInstance3D { Mesh = new BoxMesh { Size = new Vector3(2.8f, 7f, 3f) }, Position = new Vector3(0f, 9f, 13f), RotationDegrees = new Vector3(22f, 0f, 0f), MaterialOverride = maneMat });
-            foreach (float lx in new[] { -4.2f, 4.2f })
-                foreach (float lz in new[] { -8.5f, 8.5f })
-                    mount.AddChild(new MeshInstance3D { Mesh = new BoxMesh { Size = new Vector3(3f, 7.5f, 3f) }, Position = new Vector3(lx, 3.75f, lz), MaterialOverride = bodyMat });
+            var hoofMat = CreateCelMaterial(new Color(0.14f, 0.11f, 0.10f), 0.40f);
+            mount.AddChild(new MeshInstance3D { Mesh = new CapsuleMesh { Radius = 5.4f, Height = 23f }, Position = new Vector3(0f, 10.5f, 0f), RotationDegrees = new Vector3(90f, 0f, 0f), MaterialOverride = bodyMat });
+            mount.AddChild(new MeshInstance3D { Mesh = new CylinderMesh { TopRadius = 2.6f, BottomRadius = 4.0f, Height = 11.5f }, Position = new Vector3(0f, 16f, -9.5f), RotationDegrees = new Vector3(-28f, 0f, 0f), MaterialOverride = bodyMat });
+            mount.AddChild(new MeshInstance3D { Mesh = new CapsuleMesh { Radius = 2.3f, Height = 8.0f }, Position = new Vector3(0f, 20.2f, -14f), RotationDegrees = new Vector3(68f, 0f, 0f), MaterialOverride = bodyMat });
+            mount.AddChild(new MeshInstance3D { Mesh = new CapsuleMesh { Radius = 1.3f, Height = 9.2f }, Position = new Vector3(0f, 17.2f, -7.6f), RotationDegrees = new Vector3(-28f, 0f, 0f), MaterialOverride = maneMat });
+            mount.AddChild(new MeshInstance3D { Mesh = new CylinderMesh { TopRadius = 1.0f, BottomRadius = 1.6f, Height = 9.0f }, Position = new Vector3(0f, 8.5f, 12.8f), RotationDegrees = new Vector3(20f, 0f, 0f), MaterialOverride = maneMat });
+            foreach (float lx in new[] { -3.4f, 3.4f })
+                foreach (float lz in new[] { -7.6f, 7.6f })
+                {
+                    mount.AddChild(new MeshInstance3D { Mesh = new CylinderMesh { TopRadius = 1.5f, BottomRadius = 1.05f, Height = 8.2f }, Position = new Vector3(lx, 4.6f, lz), MaterialOverride = bodyMat });
+                    mount.AddChild(new MeshInstance3D { Mesh = new CylinderMesh { TopRadius = 1.1f, BottomRadius = 1.25f, Height = 1.4f }, Position = new Vector3(lx, 0.7f, lz), MaterialOverride = hoofMat });
+                }
         }
         else
         {
