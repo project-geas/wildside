@@ -812,6 +812,20 @@ public partial class StageScene : Node3D
         stageSun.LightColor = isTown ? new Color(1.0f, 0.95f, 0.85f) : new Color(0.86f, 0.86f, 0.98f);
         stageSun.LightEnergy = isTown ? 1.65f : 1.05f;
 
+        DirectionalLight3D? stageFill = _field.GetNodeOrNull<DirectionalLight3D>("FilgaiaStageFill");
+        if (stageFill is null)
+        {
+            stageFill = new DirectionalLight3D
+            {
+                Name = "FilgaiaStageFill",
+                RotationDegrees = new Vector3(-38f, -146f, 0f),
+            };
+            _field.AddChild(stageFill);
+        }
+        stageFill.Visible = !InOverworld;
+        stageFill.LightColor = isTown ? new Color(0.92f, 0.86f, 0.78f) : new Color(0.76f, 0.80f, 0.92f);
+        stageFill.LightEnergy = isTown ? 0.75f : 0.55f;
+
         // 2. Apply clean PS2 vertex-lit cel-shaded material onto 3D stage ground & prop meshes (never paste PlayerDrawing icon onto terrain).
         var stageMat = new StandardMaterial3D
         {
@@ -986,12 +1000,24 @@ public partial class StageScene : Node3D
         _dialoguePanel.AddChild(dlgRow);
         AddChild(_dialoguePanel);
 
+        var topHudBar = new ColorRect
+        {
+            Name = "TopHudBackdrop",
+            AnchorLeft = 0f,
+            AnchorRight = 1f,
+            AnchorTop = 0f,
+            AnchorBottom = 0.068f,
+            Color = new Color(0.03f, 0.05f, 0.12f, 0.62f),
+            MouseFilter = Control.MouseFilterEnum.Ignore,
+        };
+        AddChild(topHudBar);
+        MoveChild(topHudBar, _name.GetIndex());
         if (font is not null)
         {
             _name.AddThemeFontOverride("font", font);
             _name.AddThemeFontSizeOverride("font_size", 20);
-            _name.Modulate = new Color(1f, 0.92f, 0.58f);
-            _name.AddThemeColorOverride("font_shadow_color", new Color(0f, 0f, 0f, 0.85f));
+            _name.Modulate = new Color(1f, 0.94f, 0.64f);
+            _name.AddThemeColorOverride("font_shadow_color", new Color(0f, 0f, 0f, 0.90f));
             _name.AddThemeConstantOverride("shadow_offset_x", 2);
             _name.AddThemeConstantOverride("shadow_offset_y", 2);
         }
@@ -999,10 +1025,10 @@ public partial class StageScene : Node3D
         {
             AnchorLeft = 0.50f,
             AnchorRight = 0.99f,
-            AnchorTop = 0.02f,
-            AnchorBottom = 0.08f,
+            AnchorTop = 0.015f,
+            AnchorBottom = 0.075f,
             HorizontalAlignment = HorizontalAlignment.Right,
-            Modulate = new Color(0.95f, 0.90f, 0.62f),
+            Modulate = new Color(0.98f, 0.94f, 0.68f),
             MouseFilter = Control.MouseFilterEnum.Ignore,
         };
         ApplyFont(_ecnLabel, font, 16);
