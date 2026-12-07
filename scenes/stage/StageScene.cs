@@ -2245,37 +2245,17 @@ public partial class StageScene : Node3D
                     MaterialOverride = towerMat,
                 });
             }
-            marker.AddChild(new MeshInstance3D
-            {
-                Name = "EntryBeaconRing",
-                Mesh = new TorusMesh { InnerRadius = 22.0f, OuterRadius = 24.5f },
-                Position = new Vector3(0f, 3.2f, 0f),
-                MaterialOverride = beaconRingMat,
-            });
-            marker.AddChild(new MeshInstance3D
-            {
-                Name = "WaypointBeam",
-                Mesh = new CylinderMesh { TopRadius = 3.4f, BottomRadius = 6.4f, Height = 56f },
-                Position = new Vector3(0f, 28f, 0f),
-                MaterialOverride = beaconBeamMat,
-            });
-            marker.AddChild(new MeshInstance3D
-            {
-                Mesh = new SphereMesh { Radius = 7f },
-                Position = new Vector3(0f, 34f, 0f),
-                MaterialOverride = crystalMat,
-            });
             marker.AddChild(new Label3D
             {
                 Text = FilgaiaLandmarks[i],
-                Position = new Vector3(0f, 48f, 0f),
+                Position = new Vector3(0f, 28f, 0f),
                 Billboard = BaseMaterial3D.BillboardModeEnum.Enabled,
                 NoDepthTest = true,
-                PixelSize = 0.22f,
-                FontSize = 44,
-                Modulate = new Color(1.0f, 0.94f, 0.48f),
+                PixelSize = 0.16f,
+                FontSize = 28,
+                Modulate = new Color(1.0f, 0.94f, 0.68f),
                 OutlineModulate = Colors.Black,
-                OutlineSize = 10,
+                OutlineSize = 8,
             });
             _overworldLandmarksRoot.AddChild(marker);
         }
@@ -3932,7 +3912,7 @@ public partial class StageScene : Node3D
         _stageChestNode.AddChild(new MeshInstance3D
         {
             Name = "ChestHalo",
-            Visible = !opened,
+            Visible = false,
             Mesh = new TorusMesh { InnerRadius = 7.4f, OuterRadius = 8.4f },
             Position = new Vector3(0f, 0.4f, 0f),
             MaterialOverride = CreateEmissiveMaterial(new Color(1.0f, 0.86f, 0.30f, 0.80f), new Color(1.0f, 0.82f, 0.24f), 1.4f, alpha: true),
@@ -3982,6 +3962,7 @@ public partial class StageScene : Node3D
         _saveGemNode.AddChild(new MeshInstance3D
         {
             Name = "SaveGemAuraRing",
+            Visible = false,
             Mesh = new TorusMesh { InnerRadius = 8.2f, OuterRadius = 9.4f },
             Position = new Vector3(0f, 0.4f, 0f),
             MaterialOverride = CreateEmissiveMaterial(new Color(0.28f, 0.88f, 1.0f, 0.85f), new Color(0.24f, 0.82f, 1.0f), 1.7f, alpha: true),
