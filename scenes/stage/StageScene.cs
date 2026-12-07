@@ -71,6 +71,8 @@ public partial class StageScene : Node3D
     private PanelContainer? _compassPanel;
     private PanelContainer? _compassPortraitFrame;
     private TextureRect? _compassPortraitRect;
+    private SubViewport? _compassPortraitViewport;
+    private Node3D? _compassPortraitHolder;
     private int _lastCompassLeader = -1;
     private Label? _compassLabel;
     public string CompassHudText => _compassLabel?.Text ?? "";
@@ -1370,8 +1372,37 @@ public partial class StageScene : Node3D
             CustomMinimumSize = new Vector2(48, 48),
             ExpandMode = TextureRect.ExpandModeEnum.IgnoreSize,
             StretchMode = TextureRect.StretchModeEnum.KeepAspectCentered,
+            Visible = false,
             MouseFilter = Control.MouseFilterEnum.Ignore,
         };
+        var cpSvc = new SubViewportContainer
+        {
+            CustomMinimumSize = new Vector2(48, 48),
+            Stretch = true,
+            MouseFilter = Control.MouseFilterEnum.Ignore,
+        };
+        _compassPortraitViewport = new SubViewport
+        {
+            Size = new Vector2I(96, 96),
+            OwnWorld3D = true,
+            TransparentBg = true,
+            RenderTargetUpdateMode = SubViewport.UpdateMode.Always,
+        };
+        var cpEnv = new Godot.Environment
+        {
+            BackgroundMode = Godot.Environment.BGMode.Color,
+            BackgroundColor = new Color(0.05f, 0.08f, 0.16f, 0f),
+            AmbientLightSource = Godot.Environment.AmbientSource.Color,
+            AmbientLightColor = new Color(0.92f, 0.90f, 0.86f),
+            AmbientLightEnergy = 1.05f,
+        };
+        _compassPortraitViewport.AddChild(new WorldEnvironment { Environment = cpEnv });
+        _compassPortraitViewport.AddChild(new DirectionalLight3D { RotationDegrees = new Vector3(-22f, -20f, 0f), LightEnergy = 1.15f });
+        _compassPortraitViewport.AddChild(new Camera3D { Name = "Camera3D", Fov = 32f, Current = true });
+        _compassPortraitHolder = new Node3D { Name = "BustHolder" };
+        _compassPortraitViewport.AddChild(_compassPortraitHolder);
+        cpSvc.AddChild(_compassPortraitViewport);
+        _compassPortraitFrame.AddChild(cpSvc);
         _compassPortraitFrame.AddChild(_compassPortraitRect);
         _compassLabel = new Label
         {
@@ -4194,6 +4225,8 @@ public partial class StageScene : Node3D
         RefreshEcnHud();
         if (_bgmPlayer is not null && _bgmPlayer.Playing)
             _bgmPlayer.StreamPaused = true;
+        if (_compassPanel is not null) _compassPanel.Visible = false;
+        if (_ecnLabel is not null) _ecnLabel.Visible = false;
         var battle = GD.Load<PackedScene>(Scenes.Battle.BattleScene.Scene).Instantiate<Scenes.Battle.BattleScene>();
         _activeBattleOverlay = battle;
         AddChild(battle);
@@ -4204,6 +4237,8 @@ public partial class StageScene : Node3D
             _launchedBattleFormation = -1;
             _eventHost?.ClearActiveBattle();
             if (GodotObject.IsInstanceValid(battle)) battle.QueueFree();
+            if (_ecnLabel is not null) _ecnLabel.Visible = true;
+            UpdateCompassHud();
             if (outcome == Wild3BattleOutcome.Defeat)
             {
                 ReturnToTitle();
@@ -4341,13 +4376,38 @@ public partial class StageScene : Node3D
         _compassPanel.Visible = !overlayActive;
         if (overlayActive) return;
         int leaderIdx = Math.Clamp(_content.World.ActiveLeaderIndex, 0, 3);
-        if (_lastCompassLeader != leaderIdx && _compassPortraitFrame is not null && _compassPortraitRect is not null)
+        if (_lastCompassLeader != leaderIdx && _compassPortraitFrame is not null)
         {
             _lastCompassLeader = leaderIdx;
             if (_compassPortraitFrame.GetThemeStylebox("panel") is StyleBoxFlat csb)
                 csb.BorderColor = DrifterAccents[leaderIdx % DrifterAccents.Length];
-            if (_content.LoadPortraitTile(leaderIdx % 4) is { } portrait)
-                _compassPortraitRect.Texture = portrait;
+            if (_compassPortraitHolder is not null)
+            {
+                foreach (Node ch in _compassPortraitHolder.GetChildren()) ch.QueueFree();
+                int dIdx = leaderIdx % 4;
+                if (_content.LoadDrifterMesh(dIdx) is { } dMesh)
+                {
+                    Aabb b = dMesh.GetAabb();
+                    Vector3 bc = b.GetCenter();
+                    float headMinY = b.Position.Y + b.Size.Y * 0.72f;
+                    double hx = 0, hz = 0; int hc = 0;
+                    for (int si = 0; si < dMesh.GetSurfaceCount(); si++)
+                    {
+                        Godot.Collections.Array arr = dMesh.SurfaceGetArrays(si);
+                        if (arr.Count > (int)Mesh.ArrayType.Vertex && arr[(int)Mesh.ArrayType.Vertex].AsVector3Array() is { } verts)
+                            foreach (Vector3 v in verts) if (v.Y >= headMinY) { hx += v.X; hz += v.Z; hc++; }
+                    }
+                    float cx = hc > 0 ? (float)(hx / hc) : bc.X;
+                    float cz = hc > 0 ? (float)(hz / hc) : bc.Z;
+                    float sScale = 2.0f / MathF.Max(1f, b.Size.Y);
+                    float yawDeg = dIdx == 2 ? -90f : 180f;
+                    var pivot = new Node3D { RotationDegrees = new Vector3(0f, yawDeg, 0f) };
+                    pivot.AddChild(new MeshInstance3D { Mesh = dMesh, Scale = new Vector3(sScale, sScale, sScale), Position = new Vector3(-cx * sScale, -b.Position.Y * sScale, -cz * sScale) });
+                    _compassPortraitHolder.AddChild(pivot);
+                    if (_compassPortraitViewport?.GetNodeOrNull<Camera3D>("Camera3D") is { } pCam)
+                        pCam.LookAtFromPosition(new Vector3(0f, 1.56f, 1.85f), new Vector3(0f, 1.50f, 0f), Vector3.Up);
+                }
+            }
         }
 
         float yaw = _field.Camera is { } cam ? cam.GlobalRotation.Y : 0f;
@@ -4506,12 +4566,15 @@ public partial class StageScene : Node3D
         float gemY = SampleGroundSurfaceY(ground, gemX, gemZ, origin.Y);
         if (_hasStaticRoomBounds)
         {
-            (float dx, float dz)[] gemOffsets = [(-26f, -14f), (-22f, 0f), (-18f, 14f), (0f, -22f), (0f, 22f), (-14f, -10f)];
+            (float dx, float dz)[] gemOffsets = [(-26f, -14f), (-24f, 18f), (-36f, -12f), (-36f, 12f), (0f, -24f), (0f, 24f), (-22f, 0f), (-14f, -18f)];
             foreach ((float dx, float dz) in gemOffsets)
             {
-                if (TrySampleRoomFloorY(origin.X + dx, origin.Z + dz, origin.Y, out float fy) && MathF.Abs(fy - origin.Y) <= 12f)
+                float gx = origin.X + dx, gz = origin.Z + dz;
+                float distSq = (gx - chestX) * (gx - chestX) + (gz - chestZ) * (gz - chestZ);
+                if (distSq < 22f * 22f) continue;
+                if (TrySampleRoomFloorY(gx, gz, origin.Y, out float fy) && MathF.Abs(fy - origin.Y) <= 12f)
                 {
-                    gemX = origin.X + dx; gemZ = origin.Z + dz; gemY = fy;
+                    gemX = gx; gemZ = gz; gemY = fy;
                     break;
                 }
             }

@@ -84,6 +84,8 @@ public partial class BattleScene : Control
     private Label _fpBarTag = null!;
     private PanelContainer _activePortraitFrame = null!;
     private TextureRect _activePortraitRect = null!;
+    private SubViewport? _activePortraitViewport;
+    private Node3D? _activePortraitHolder;
     private int _lastPortraitMember = -1;
     private ProgressBar _hpBar = null!;
     private ProgressBar _fpBar = null!;
@@ -409,8 +411,38 @@ public partial class BattleScene : Control
             CustomMinimumSize = new Vector2(60, 60),
             ExpandMode = TextureRect.ExpandModeEnum.IgnoreSize,
             StretchMode = TextureRect.StretchModeEnum.KeepAspectCentered,
+            Visible = false,
             MouseFilter = MouseFilterEnum.Ignore,
         };
+        var pSvc = new SubViewportContainer
+        {
+            CustomMinimumSize = new Vector2(60, 60),
+            Stretch = true,
+            MouseFilter = MouseFilterEnum.Ignore,
+        };
+        _activePortraitViewport = new SubViewport
+        {
+            Size = new Vector2I(128, 128),
+            OwnWorld3D = true,
+            TransparentBg = true,
+            RenderTargetUpdateMode = SubViewport.UpdateMode.Always,
+        };
+        var pEnv = new Godot.Environment
+        {
+            BackgroundMode = Godot.Environment.BGMode.Color,
+            BackgroundColor = new Color(0.05f, 0.08f, 0.16f, 0f),
+            AmbientLightSource = Godot.Environment.AmbientSource.Color,
+            AmbientLightColor = new Color(0.92f, 0.90f, 0.86f),
+            AmbientLightEnergy = 1.05f,
+        };
+        _activePortraitViewport.AddChild(new WorldEnvironment { Environment = pEnv });
+        _activePortraitViewport.AddChild(new DirectionalLight3D { RotationDegrees = new Vector3(-22f, -20f, 0f), LightEnergy = 1.15f });
+        var pCam = new Camera3D { Name = "Camera3D", Fov = 32f, Current = true };
+        _activePortraitViewport.AddChild(pCam);
+        _activePortraitHolder = new Node3D { Name = "BustHolder" };
+        _activePortraitViewport.AddChild(_activePortraitHolder);
+        pSvc.AddChild(_activePortraitViewport);
+        _activePortraitFrame.AddChild(pSvc);
         _activePortraitFrame.AddChild(_activePortraitRect);
         partyTopRow.AddChild(_partyLabel);
         partyTopRow.AddChild(_activePortraitFrame);
@@ -538,16 +570,32 @@ public partial class BattleScene : Control
         _cmdPanel = CreateAnchoredPanel(0.69f, 0.72f, 0.985f, 0.985f);
         PanelContainer cmdPanel = _cmdPanel;
         var cmdBox = new VBoxContainer { MouseFilter = MouseFilterEnum.Ignore };
-        cmdBox.AddThemeConstantOverride("separation", 2);
+        cmdBox.AddThemeConstantOverride("separation", 3);
+        Label cmdHdr = MakeLabel(font, 12);
+        cmdHdr.Modulate = new Color(0.96f, 0.82f, 0.38f);
+        cmdHdr.Text = "COMMAND   [Up/Down] Move  [Circle] OK";
+        cmdBox.AddChild(cmdHdr);
         var cmdGrid = new GridContainer { Columns = 2, SizeFlagsVertical = SizeFlags.ExpandFill, MouseFilter = MouseFilterEnum.Ignore };
+        cmdGrid.AddThemeConstantOverride("h_separation", 8);
+        cmdGrid.AddThemeConstantOverride("v_separation", 2);
         _commandLabels = new Label[CommandNames.Length];
+        int half = (CommandNames.Length + 1) / 2;
         for (int i = 0; i < CommandNames.Length; i++)
         {
-            Label cmd = MakeLabel(font, 15);
+            Label cmd = MakeLabel(font, 14);
             cmd.SizeFlagsHorizontal = SizeFlags.ExpandFill;
             cmd.Text = " " + CommandNames[i];
-            cmdGrid.AddChild(cmd);
             _commandLabels[i] = cmd;
+        }
+        // Populate in column-major visual order so Up/Down moves vertically down each column!
+        for (int row = 0; row < half; row++)
+        {
+            cmdGrid.AddChild(_commandLabels[row]);
+            int rightIdx = row + half;
+            if (rightIdx < CommandNames.Length)
+                cmdGrid.AddChild(_commandLabels[rightIdx]);
+            else
+                cmdGrid.AddChild(new Control { MouseFilter = MouseFilterEnum.Ignore });
         }
         cmdBox.AddChild(cmdGrid);
         _commandHintLabel = MakeLabel(font, 12);
@@ -1252,8 +1300,18 @@ public partial class BattleScene : Control
     {
         if (@event.IsActionPressed("ps_up")) { SelectCommand(_selectedCommand - 1); GetViewport().SetInputAsHandled(); }
         else if (@event.IsActionPressed("ps_down")) { SelectCommand(_selectedCommand + 1); GetViewport().SetInputAsHandled(); }
-        else if (@event.IsActionPressed("ps_left")) { CycleTarget(-1); GetViewport().SetInputAsHandled(); }
-        else if (@event.IsActionPressed("ps_right")) { CycleTarget(1); GetViewport().SetInputAsHandled(); }
+        else if (@event.IsActionPressed("ps_left"))
+        {
+            if (Battle is { LivingEnemyCount: > 1 }) CycleTarget(-1);
+            else SelectCommand((_selectedCommand + 5) % CommandNames.Length);
+            GetViewport().SetInputAsHandled();
+        }
+        else if (@event.IsActionPressed("ps_right"))
+        {
+            if (Battle is { LivingEnemyCount: > 1 }) CycleTarget(1);
+            else SelectCommand((_selectedCommand + 5) % CommandNames.Length);
+            GetViewport().SetInputAsHandled();
+        }
         else if (@event.IsActionPressed("ps_l1")) { AnalyzeSelectedEnemy(); GetViewport().SetInputAsHandled(); }
         else if (@event.IsActionPressed("ps_r1")) { CastQuickHealArcana(); GetViewport().SetInputAsHandled(); }
         else if (@event.IsActionPressed("ps_l2")) { CastProtectArcana(); GetViewport().SetInputAsHandled(); }
@@ -1878,13 +1936,38 @@ public partial class BattleScene : Control
             _fpBarTag.Text = $"FP L{active.Fp / 25}";
             Color fpCol = active.Fp >= 100 ? new Color(1.0f, 0.55f, 0.15f) : (active.Fp >= 25 ? new Color(0.95f, 0.78f, 0.22f) : new Color(0.30f, 0.78f, 0.95f));
             SetBarFillColor(_fpBar, fpCol);
-            if (_lastPortraitMember != _activeMember)
+            int activeDrifterIdx = DrifterMeshIndex(active.Name);
+            if (_lastPortraitMember != activeDrifterIdx)
             {
-                _lastPortraitMember = _activeMember;
+                _lastPortraitMember = activeDrifterIdx;
                 if (_activePortraitFrame.GetThemeStylebox("panel") is StyleBoxFlat psb)
-                    psb.BorderColor = DrifterAccents[_activeMember % DrifterAccents.Length];
-                if (_content.LoadPortraitTile(_activeMember % 4) is { } portrait)
-                    _activePortraitRect.Texture = portrait;
+                    psb.BorderColor = DrifterAccents[activeDrifterIdx % DrifterAccents.Length];
+                if (_activePortraitHolder is not null)
+                {
+                    foreach (Node ch in _activePortraitHolder.GetChildren()) ch.QueueFree();
+                    if (_content.LoadDrifterMesh(activeDrifterIdx) is { } dMesh)
+                    {
+                        Aabb b = dMesh.GetAabb();
+                        Vector3 bc = b.GetCenter();
+                        float headMinY = b.Position.Y + b.Size.Y * 0.72f;
+                        double hx = 0, hz = 0; int hc = 0;
+                        for (int si = 0; si < dMesh.GetSurfaceCount(); si++)
+                        {
+                            Godot.Collections.Array arr = dMesh.SurfaceGetArrays(si);
+                            if (arr.Count > (int)Mesh.ArrayType.Vertex && arr[(int)Mesh.ArrayType.Vertex].AsVector3Array() is { } verts)
+                                foreach (Vector3 v in verts) if (v.Y >= headMinY) { hx += v.X; hz += v.Z; hc++; }
+                        }
+                        float cx = hc > 0 ? (float)(hx / hc) : bc.X;
+                        float cz = hc > 0 ? (float)(hz / hc) : bc.Z;
+                        float sScale = 2.0f / MathF.Max(1f, b.Size.Y);
+                        float yawDeg = activeDrifterIdx == 2 ? -90f : 180f;
+                        var pivot = new Node3D { RotationDegrees = new Vector3(0f, yawDeg, 0f) };
+                        pivot.AddChild(new MeshInstance3D { Mesh = dMesh, Scale = new Vector3(sScale, sScale, sScale), Position = new Vector3(-cx * sScale, -b.Position.Y * sScale, -cz * sScale) });
+                        _activePortraitHolder.AddChild(pivot);
+                        if (_activePortraitViewport?.GetNodeOrNull<Camera3D>("Camera3D") is { } pCam)
+                            pCam.LookAtFromPosition(new Vector3(0f, 1.56f, 1.85f), new Vector3(0f, 1.50f, 0f), Vector3.Up);
+                    }
+                }
             }
         }
         if (_selectedEnemy >= 0 && _selectedEnemy < battle.Enemies.Count)
@@ -1934,11 +2017,17 @@ public partial class BattleScene : Control
             _activeDrifterRing3D.Visible = false;
             _activeDrifterChevron3D.Visible = false;
         }
-        for (int i = 0; i < _partyDrifters3D.Count && i < _content.World.Party.Count; i++)
+        foreach (Node3D dn in _partyDrifters3D) dn.Visible = false;
+        int pCount = _content.World.Party.Count;
+        float pStartX = -0.5f * (pCount - 1) * 7.2f;
+        for (int i = 0; i < pCount; i++)
         {
             Wild3PartyMember pm = _content.World.Party[i];
+            int meshIdx = DrifterMeshIndex(pm.Name);
+            if (meshIdx < 0 || meshIdx >= _partyDrifters3D.Count) continue;
             bool ko = pm.Hp <= 0;
-            Node3D d = _partyDrifters3D[i];
+            Node3D d = _partyDrifters3D[meshIdx];
+            d.Visible = true;
             if (d.GetNodeOrNull<MeshInstance3D>("StatusHalo") is { } halo)
             {
                 Wild3Status st = pm.Status & ~Wild3Status.Fallen;
@@ -1956,15 +2045,19 @@ public partial class BattleScene : Control
                     hm.Emission = sc;
                 }
             }
-            float baseX = -9.6f + i * 6.4f;
+            float baseX = pStartX + i * 7.2f;
             d.Position = new Vector3(baseX, ko ? 1.1f : 0f, 6.5f);
             d.RotationDegrees = ko ? new Vector3(0f, 0f, 88f) : Vector3.Zero;
         }
-        if (battle.Outcome == Wild3BattleOutcome.Ongoing && _activeMember >= 0 && _activeMember < _partyDrifters3D.Count && _activeMember < _content.World.Party.Count && _content.World.Party[_activeMember].Hp > 0)
+        if (battle.Outcome == Wild3BattleOutcome.Ongoing && _activeMember >= 0 && _activeMember < pCount && _content.World.Party[_activeMember].Hp > 0)
         {
-            Vector3 dp = _partyDrifters3D[_activeMember].Position;
-            _activePartyRing3D.Position = new Vector3(dp.X, 0.25f, dp.Z);
-            _activePartyRing3D.Visible = true;
+            int actMeshIdx = DrifterMeshIndex(_content.World.Party[_activeMember].Name);
+            if (actMeshIdx >= 0 && actMeshIdx < _partyDrifters3D.Count)
+            {
+                Vector3 dp = _partyDrifters3D[actMeshIdx].Position;
+                _activePartyRing3D.Position = new Vector3(dp.X, 0.25f, dp.Z);
+                _activePartyRing3D.Visible = true;
+            }
         }
         else
         {
@@ -2426,27 +2519,31 @@ public partial class BattleScene : Control
             _activeDrifterChevron3D.Position = new Vector3(dp.X, 9.4f + MathF.Sin(_reticleBobTime * 5.2f) * 0.45f, dp.Z);
             _activeDrifterChevron3D.RotateY(dt * 3.0f);
         }
-        for (int i = 0; i < _partyDrifters3D.Count && i < _content.World.Party.Count; i++)
+        int pCount = _content.World.Party.Count;
+        float pStartX = -0.5f * (pCount - 1) * 7.2f;
+        for (int i = 0; i < pCount; i++)
         {
-            float baseX = -12f + i * 8f;
+            int meshIdx = DrifterMeshIndex(_content.World.Party[i].Name);
+            if (meshIdx < 0 || meshIdx >= _partyDrifters3D.Count) continue;
+            float baseX = pStartX + i * 7.2f;
             if (_content.World.Party[i].Hp <= 0)
             {
-                _partyDrifters3D[i].Position = new Vector3(baseX, 1.0f, 14.0f);
-                _partyDrifters3D[i].RotationDegrees = new Vector3(84f, 0f, 0f);
+                _partyDrifters3D[meshIdx].Position = new Vector3(baseX, 1.0f, 14.0f);
+                _partyDrifters3D[meshIdx].RotationDegrees = new Vector3(84f, 0f, 0f);
                 continue;
             }
             if (Battle?.Outcome == Wild3BattleOutcome.Victory)
             {
                 float hop = MathF.Abs(MathF.Sin(_reticleBobTime * 4.8f + i * 0.7f)) * 2.2f;
-                _partyDrifters3D[i].Position = new Vector3(baseX, hop, 5.5f);
-                _partyDrifters3D[i].RotationDegrees = new Vector3(0f, 180f, 0f);
+                _partyDrifters3D[meshIdx].Position = new Vector3(baseX, hop, 5.5f);
+                _partyDrifters3D[meshIdx].RotationDegrees = new Vector3(0f, 180f, 0f);
                 continue;
             }
             float swayX = MathF.Sin(_reticleBobTime * 1.6f + i * 1.3f) * 0.95f;
             float swayZ = MathF.Cos(_reticleBobTime * 1.2f + i * 0.9f) * 0.65f;
             float stepForward = i == _activeMember ? -2.8f : 0f;
-            _partyDrifters3D[i].RotationDegrees = Vector3.Zero;
-            _partyDrifters3D[i].Position = new Vector3(baseX + swayX, 0f, 6.5f + swayZ + stepForward);
+            _partyDrifters3D[meshIdx].RotationDegrees = Vector3.Zero;
+            _partyDrifters3D[meshIdx].Position = new Vector3(baseX + swayX, 0f, 6.5f + swayZ + stepForward);
             if (i == _activeMember && _activePartyRing3D is { Visible: true })
                 _activePartyRing3D.Position = new Vector3(baseX + swayX, 0.25f, 6.5f + swayZ + stepForward);
         }
@@ -2613,4 +2710,12 @@ public partial class BattleScene : Control
         _actionCamLook = new Vector3(0f, 9f, -10f);
         _actionCamTimer = 1.15f;
     }
+
+    private static int DrifterMeshIndex(string name) => name switch
+    {
+        "Jet" => 1,
+        "Clive" => 2,
+        "Gallows" => 3,
+        _ => 0,
+    };
 }
