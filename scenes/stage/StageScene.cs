@@ -633,7 +633,7 @@ public partial class StageScene : Node3D
             // Walkmesh layer 0 starts with stageField.Mesh; for dynamic vehicle/train stages we also append the train roof deck below.
 
             // Real 3D stage geometry from STG/STGMAP.BIN with exact blk[0] global texture bindings, real PS2 UVs, and Y-up orientation.
-            IReadOnlyList<Wild3StageModel> stageModels = (_map is not null && area is not null) ? _map.StageModels(area) : [];
+            IReadOnlyList<Wild3StageModel> stageModels = (!InOverworld && _map is not null && area is not null) ? _map.StageModels(area) : [];
             bool hasStaticRoom = false;
             foreach (Wild3StageModel sm in stageModels)
             {
@@ -791,7 +791,7 @@ public partial class StageScene : Node3D
                 }
                 else
                 {
-                    if (hasStaticRoom) continue;
+                    if (hasStaticRoom || InOverworld) continue;
                     float spanX = maxX - minX;
                     float spanY = maxY - minY;
                     if (spanX > 5000f && !placedTerrain)
@@ -961,7 +961,7 @@ public partial class StageScene : Node3D
             });
 
             // Only draw the flat walkmesh ground visually when the slice has no 3D stage models of its own.
-            if (models.Count == 0)
+            if (models.Count == 0 && !InOverworld)
             {
                 bool meshHasUvs = false;
                 foreach (Wild3StageMesh.Corner c in mesh.Corners)
@@ -2054,12 +2054,12 @@ public partial class StageScene : Node3D
             _field.SetCameraGeometry(390f, 38f, 0f, 52f);
         else if (mode == Wild3Transport.Sandcraft)
             _field.SetCameraGeometry(345f, 41f, 0f, 48f);
-        else if (!InOverworld && StageName.StartsWith("t", StringComparison.OrdinalIgnoreCase))
-            _field.SetCameraGeometry(155f, 42f, 0.45f, 34f);
         else if (!InOverworld && _isDynamicVehicleStage)
             _field.SetCameraGeometry(205f, 52f, MathF.PI + 0.62f, 11f);
         else if (!InOverworld && _hasStaticRoomBounds)
             _field.SetCameraGeometry(Math.Clamp((_roomMaxZ - _roomMinZ) * 0.36f, 72f, 82f), 52f, 0.0f, (_roomMaxY - _roomFloorY) > 260f ? 28f : 18f);
+        else if (!InOverworld && StageName.StartsWith("t", StringComparison.OrdinalIgnoreCase))
+            _field.SetCameraGeometry(155f, 42f, 0.45f, 34f);
         else if (!InOverworld)
             _field.SetCameraGeometry(115f, 44f, 0.35f, 34f);
         else
@@ -2779,7 +2779,15 @@ public partial class StageScene : Node3D
             Position = new Vector3(origin.X, origin.Y + 0.15f, origin.Z),
             MaterialOverride = desertFloorMat,
         });
-        var mesaMat = CreateCelMaterial(new Color(0.68f, 0.40f, 0.24f), 0.45f);
+        var mesaMat = new StandardMaterial3D
+        {
+            AlbedoTexture = desertGroundTex,
+            AlbedoColor = new Color(0.76f, 0.46f, 0.28f),
+            DiffuseMode = BaseMaterial3D.DiffuseModeEnum.Toon,
+            Roughness = 0.88f,
+            Uv1Triplanar = true,
+            Uv1Scale = new Vector3(0.03f, 0.03f, 0.03f),
+        };
         for (int m = 0; m < 8; m++)
         {
             float mang = m * (MathF.PI * 2f / 8f) + 0.35f;
