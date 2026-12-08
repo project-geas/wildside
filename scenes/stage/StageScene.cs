@@ -5421,9 +5421,9 @@ public partial class StageScene : Node3D
                 var bookNode = new Node3D
                 {
                     Name = "VirginiaSeatedBook",
-                    Position = new Vector3(seatX + 18f, floorY + 50f, seatZ),
-                    RotationDegrees = new Vector3(0f, 0f, -26f),
-                    Scale = new Vector3(1.65f, 1.65f, 1.65f),
+                    Position = new Vector3(seatX + 19f, floorY + 52f, seatZ),
+                    RotationDegrees = new Vector3(180f, 0f, 24f),
+                    Scale = new Vector3(1.45f, 1.45f, 1.45f),
                 };
                 bookNode.AddChild(new MeshInstance3D
                 {
