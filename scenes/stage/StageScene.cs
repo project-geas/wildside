@@ -5436,28 +5436,25 @@ public partial class StageScene : Node3D
             _field.SetCameraGeometry(142f, 56f, 0.0f, 16f);
             if (_field.Actors.TryGetValue("0", out Node3D? p908))
             {
-                float corridorY = TrySampleRoomFloorY(296f, 560f, 0f, out float fy) ? fy : 0f;
-                p908.Position = new Vector3(282f, corridorY, 608f);
-                _cutsceneMoveGoal = new Vector3(282f, corridorY, 560f);
+                float corridorY = TrySampleRoomFloorY(296f, 300f, 0f, out float fy) ? fy : 0f;
+                p908.Position = new Vector3(282f, corridorY, 348f);
+                _cutsceneMoveGoal = new Vector3(282f, corridorY, 296f);
                 _cutsceneTargetYaw = -0.25f;
-                SpawnRetailTrainAttendant(new Vector3(314f, corridorY, 470f), MathF.PI - 0.25f);
-                _tonyMoveGoal = new Vector3(314f, corridorY, 506f);
+                SpawnRetailTrainAttendant(new Vector3(314f, corridorY, 206f), MathF.PI - 0.25f);
+                _tonyMoveGoal = new Vector3(314f, corridorY, 244f);
             }
             RunOpeningCutsceneEvent(5);
         }
         else if (_openingCutsceneStep == 2)
         {
-            // Retail Beat 2 (slice 908 doorway, ev[6]): Virginia and Tony move down to the end of the corridor at the classified cargo car door.
+            // Retail Beat 2 (slice 908 doorway, ev[6]): Virginia and Tony smoothly walk forward to the end of the corridor at the classified cargo car door (no teleport).
             _cutsceneSeated = false;
             if (StageSlice != 908) Load("d50.bin", 908);
             if (_field.Actors.TryGetValue("0", out Node3D? pDoor))
             {
-                float doorZ = 210f;
-                pDoor.Position = new Vector3(282f, pDoor.Position.Y, 260f);
-                _cutsceneMoveGoal = new Vector3(282f, pDoor.Position.Y, doorZ);
+                _cutsceneMoveGoal = new Vector3(282f, pDoor.Position.Y, 210f);
                 _cutsceneTargetYaw = -0.25f;
-                SpawnRetailTrainAttendant(new Vector3(314f, pDoor.Position.Y, 210f), MathF.PI - 0.25f);
-                _tonyMoveGoal = new Vector3(314f, pDoor.Position.Y, doorZ - 52f);
+                _tonyMoveGoal = new Vector3(314f, pDoor.Position.Y, 158f);
             }
             RunOpeningCutsceneEvent(6);
         }
@@ -5512,8 +5509,8 @@ public partial class StageScene : Node3D
                 npc.Visible = true;
         if (_field.GetNodeOrNull<Node3D>("RetailTrainAttendant") is { } tony)
         {
-            _tonyMoveGoal = new Vector3(tony.Position.X + 46f, tony.Position.Y, tony.Position.Z + 22f);
-            tony.Rotation = new Vector3(0f, MathF.PI * 0.74f, 0f);
+            _tonyMoveGoal = new Vector3(tony.Position.X + 26f, tony.Position.Y, tony.Position.Z + 12f);
+            tony.Rotation = new Vector3(0f, MathF.PI * 0.62f, 0f);
             tony.Visible = true;
         }
         if (_field.GetNodeOrNull<OmniLight3D>("ArkCargoCrate/ArkGlowLight") is { } glow)
@@ -5574,7 +5571,7 @@ public partial class StageScene : Node3D
         crate.AddChild(lightsRoot);
         _field.AddChild(crate);
         if (!revealOthers)
-            SpawnRetailTrainAttendant(new Vector3(standoffCenter.X + 68f, basePos.Y, standoffCenter.Z + 44f), MathF.PI * 0.65f);
+            SpawnRetailTrainAttendant(new Vector3(standoffCenter.X + 108f, basePos.Y, standoffCenter.Z + 18f), MathF.PI * 0.56f);
 
         // Place Virginia at front-left of the 4-way standoff around the Ark crate and orient her inward.
         p0.Position = new Vector3(basePos.X - 48f, basePos.Y, basePos.Z + 20f);
