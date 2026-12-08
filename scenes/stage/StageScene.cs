@@ -243,6 +243,9 @@ public partial class StageScene : Node3D
     private bool _suppressEventWarp;
     private bool _openingCutsceneActive;
     private int _openingCutsceneStep;
+    private Vector3? _cutsceneMoveGoal;
+    private float _cutsceneTargetYaw;
+    private bool _cutsceneSeated;
     private PanelContainer? _prologuePanel;
     private Label? _prologueLabel;
     private readonly PanelContainer[] _prologueCards = new PanelContainer[4];
@@ -3739,7 +3742,44 @@ public partial class StageScene : Node3D
         }
         if (_openingCutsceneActive && _field is not null)
         {
-            _walkAnimTime += (float)delta;
+            float csDt = (float)delta;
+            _walkAnimTime += csDt;
+            if (_field.Actors.TryGetValue("0", out Node3D? csP0))
+            {
+                if (_cutsceneMoveGoal is { } goal)
+                {
+                    Vector3 toG = goal - csP0.Position;
+                    toG.Y = 0f;
+                    float dist = toG.Length();
+                    if (dist > 1.2f)
+                    {
+                        float step = MathF.Min(dist, csDt * 42f);
+                        csP0.Position += (toG / dist) * step;
+                        float walkYaw = Mathf.Atan2(-toG.X, -toG.Z);
+                        csP0.Rotation = new Vector3(0f, Mathf.LerpAngle(csP0.Rotation.Y, walkYaw, Math.Clamp(csDt * 8f, 0f, 1f)), 0f);
+                        if (csP0.GetNodeOrNull<MeshInstance3D>("DrifterAvatar/RetailDrifterMesh") is { } csWalkMi)
+                        {
+                            ArrayMesh[] wf = _content.LoadDrifterWalkFrames(0);
+                            if (wf.Length > 0)
+                            {
+                                int wfi = (int)(_walkAnimTime * 12f) % wf.Length;
+                                if (!ReferenceEquals(csWalkMi.Mesh, wf[wfi])) csWalkMi.Mesh = wf[wfi];
+                            }
+                        }
+                    }
+                    else
+                    {
+                        csP0.Position = new Vector3(goal.X, csP0.Position.Y, goal.Z);
+                        csP0.Rotation = new Vector3(0f, _cutsceneTargetYaw, 0f);
+                        _cutsceneMoveGoal = null;
+                    }
+                }
+                else if (_cutsceneSeated && csP0.GetNodeOrNull<Node3D>("DrifterAvatar") is { } seatAv)
+                {
+                    seatAv.Position = new Vector3(0f, -7.5f, 0f);
+                    seatAv.RotationDegrees = new Vector3(-8f, 0f, 0f);
+                }
+            }
             for (int sid = 1; sid <= 3; sid++)
             {
                 if (_field.GetNodeOrNull<MeshInstance3D>($"StandoffDrifter_{sid}/RetailDrifterMesh") is { } sMi)
@@ -5185,10 +5225,15 @@ public partial class StageScene : Node3D
         _openingCutsceneStep = 0;
         if (_ecnLabel is not null) _ecnLabel.Visible = false;
         if (_dialoguePromptLabel is not null) _dialoguePromptLabel.Text = "[Circle / Enter] Next   [Esc] Skip";
-        // Retail Beat 0 (slice 906, ev[4]): First-class passenger car PA deceleration announcement.
+        // Retail Beat 0 (slice 906, ev[4]): Virginia seated on the first-class passenger bench during the PA deceleration announcement.
+        _cutsceneMoveGoal = null;
+        _cutsceneSeated = true;
         Load("d50.bin", 906);
         if (_field.Actors.TryGetValue("0", out Node3D? p906))
-            p906.Position = new Vector3(p906.Position.X + 26f, p906.Position.Y, p906.Position.Z);
+        {
+            p906.Position = new Vector3(p906.Position.X - 6f, p906.Position.Y + 6f, p906.Position.Z + 10f);
+            p906.Rotation = new Vector3(0f, -MathF.PI * 0.5f, 0f); // Seated on left bench, facing right across the car
+        }
         ShowChapterTitleCard("OPENING", "New Runaway Express", 2.6f);
         RunOpeningCutsceneEvent(4);
         UpdateCompassHud();
@@ -5228,23 +5273,43 @@ public partial class StageScene : Node3D
         _openingCutsceneStep++;
         if (_openingCutsceneStep == 1)
         {
-            // Retail Beat 1 (slice 908, ev[5]): Train corridor — Virginia bumps into the rushing attendant ("O-Ouch...!" -> "Thanks for the tip!").
+            // Retail Beat 1 (slice 908, ev[5]): Virginia walks into the train corridor and bumps into the attendant.
+            _cutsceneSeated = false;
             Load("d50.bin", 908);
+            if (_field.Actors.TryGetValue("0", out Node3D? p908))
+            {
+                Vector3 endPos = p908.Position;
+                p908.Position = new Vector3(endPos.X, endPos.Y, endPos.Z + 28f);
+                _cutsceneMoveGoal = endPos;
+                _cutsceneTargetYaw = 0f;
+            }
             RunOpeningCutsceneEvent(5);
         }
         else if (_openingCutsceneStep == 2)
         {
-            // Retail Beat 2 (slice 908 doorway, ev[6]): Outside the classified cargo car ("Miss, please... This car is off limits.").
+            // Retail Beat 2 (slice 908 doorway, ev[6]): Virginia smoothly walks forward to the classified cargo car doorway.
+            _cutsceneSeated = false;
             if (StageSlice != 908) Load("d50.bin", 908);
             if (_field.Actors.TryGetValue("0", out Node3D? pDoor))
-                pDoor.Position = new Vector3(pDoor.Position.X, pDoor.Position.Y, pDoor.Position.Z - 14f);
+            {
+                _cutsceneMoveGoal = new Vector3(pDoor.Position.X, pDoor.Position.Y, pDoor.Position.Z - 16f);
+                _cutsceneTargetYaw = 0f;
+            }
             RunOpeningCutsceneEvent(6);
         }
         else if (_openingCutsceneStep == 3)
         {
-            // Retail Beat 3 (slice 910, ev[7]): Ark cargo car — 4-Drifter standoff ("Thank goodness... Everything seems to be in order." -> "Wow... What are all these lights?").
+            // Retail Beat 3 (slice 910, ev[7]): Virginia smoothly walks into the Ark cargo car for the 4-Drifter standoff.
+            _cutsceneSeated = false;
             Load("d50.bin", 910);
             SpawnStandoffDrifters();
+            if (_field.Actors.TryGetValue("0", out Node3D? p910))
+            {
+                Vector3 standoffSpot = p910.Position;
+                _cutsceneTargetYaw = p910.Rotation.Y;
+                p910.Position = new Vector3(standoffSpot.X, standoffSpot.Y, standoffSpot.Z + 26f);
+                _cutsceneMoveGoal = standoffSpot;
+            }
             RunOpeningCutsceneEvent(7);
         }
         else
@@ -5311,6 +5376,8 @@ public partial class StageScene : Node3D
     public void FinishOpeningCutscene()
     {
         _openingCutsceneActive = false;
+        _cutsceneMoveGoal = null;
+        _cutsceneSeated = false;
         if (_content.World.ValueCount > 500) _content.World[500] = 1;
         if (_dialoguePanel is not null) _dialoguePanel.Visible = false;
         if (_dialoguePromptLabel is not null) _dialoguePromptLabel.Text = "[Circle] Next >>";

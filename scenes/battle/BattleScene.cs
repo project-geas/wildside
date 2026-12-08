@@ -802,7 +802,7 @@ public partial class BattleScene : Control
         for (int i = 0; i < 4; i++)
         {
             float x = -9.6f + i * 6.4f;
-            float targetHeight = i == 3 ? 7.6f : (i == 0 ? 6.4f : 7.0f);
+            float targetHeight = i switch { 0 => 8.2f, 1 => 8.7f, 2 => 9.2f, _ => 9.7f };
             var drifter = new Node3D { Name = $"Drifter_{i}", Position = new Vector3(x, 0f, 6.5f) };
 
             if (_content.LoadDrifterMesh(i) is { } drifterMesh)
