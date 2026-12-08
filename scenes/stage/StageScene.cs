@@ -599,11 +599,13 @@ public partial class StageScene : Node3D
         var models = new Godot.Collections.Array();
         var objects = new Godot.Collections.Array();
         var fieldTextures = new Godot.Collections.Dictionary();
+        var decodedStageTextures = new Dictionary<int, Wild3StageTexture>();
         string groundTexKey = "";
         if (_map is not null && StageSlice >= 0)
         {
             foreach (Wild3StageTexture st in _map.DecodeStageTexturesByIndex(StageSlice))
             {
+                decodedStageTextures[st.Index] = st;
                 var img = Image.CreateFromData(st.Width, st.Height, false, Image.Format.Rgba8, st.RgbaPixels);
                 fieldTextures[$"stage_tex_{st.Index}"] = ImageTexture.CreateFromImage(img);
             }
@@ -657,6 +659,16 @@ public partial class StageScene : Node3D
             float carRoofY = 297.5f;
             float nextFrontX = 560f;
             float nextBackX = -560f;
+            int primaryStaticRoomIdx = -1;
+            int primaryStaticRoomTris = 0;
+            for (int psi = 0; psi < stageModels.Count; psi++)
+            {
+                if (!stageModels[psi].IsStaticRoom) continue;
+                int pTris = 0;
+                foreach (Wild3StageModelPart pp in stageModels[psi].Parts)
+                    if (!pp.IsAdditive) pTris += pp.Mesh.TriangleCount;
+                if (pTris > primaryStaticRoomTris) { primaryStaticRoomTris = pTris; primaryStaticRoomIdx = psi; }
+            }
             for (int smIdx = 0; smIdx < stageModels.Count; smIdx++)
             {
                 Wild3StageModel sm = stageModels[smIdx];
@@ -687,8 +699,8 @@ public partial class StageScene : Node3D
                 if (sm.IsStaticRoom)
                 {
                     if (!hasStaticRoom || totalTris < 40) continue;
-                    // Track the primary static room floor bounds (blk[8]) so player & camera stay cleanly inside the room!
-                    if (!_hasStaticRoomBounds)
+                    // Track the primary static room floor bounds (largest static room model) so player & camera stay cleanly inside the room!
+                    if (!_hasStaticRoomBounds && (smIdx == primaryStaticRoomIdx || primaryStaticRoomIdx < 0))
                     {
                         _hasStaticRoomBounds = true;
                         _roomMinX = minX; _roomMaxX = maxX;
@@ -729,14 +741,28 @@ public partial class StageScene : Node3D
                                         if ((maxY - minY) <= 100f || fAvgY <= minY + (maxY - minY) * 0.72f)
                                             _roomFloorTris.Add((fv0, fv1, fv2));
                                     }
-                                    if (!isPrimary || flen < 120f || MathF.Abs(fn.Y) / flen < 0.85f) continue;
+                                    if (flen < 120f || MathF.Abs(fn.Y) / flen < 0.85f) continue;
                                     float avgY = (fv0.Y + fv1.Y + fv2.Y) / 3f;
                                     if ((maxY - minY) > 100f && avgY > minY + (maxY - minY) * 0.65f) continue; // ignore ceiling triangles
                                     float tx = (fv0.X + fv1.X + fv2.X) / 3f;
                                     float tz = (fv0.Z + fv1.Z + fv2.Z) / 3f;
                                     // In tall multi-tier dungeons, prefer main elevated walkways; in towns/indoors, prefer the ground floor (not bar counters/tables).
                                     float elevBias = isTallCavern ? (-avgY * 40f) : (MathF.Abs(avgY) * 240f);
-                                    float dSq = (tx - cx) * (tx - cx) + (tz - cz) * (tz - cz) + elevBias;
+                                    float avgCol = (fc0.Colour.X + fc0.Colour.Y + fc0.Colour.Z + fc1.Colour.X + fc1.Colour.Y + fc1.Colour.Z + fc2.Colour.X + fc2.Colour.Y + fc2.Colour.Z) / 9f;
+                                    bool darkTexel = false;
+                                    if (decodedStageTextures.TryGetValue(fp.TextureIndex, out Wild3StageTexture dtex) && dtex.Width > 0 && dtex.Height > 0)
+                                    {
+                                        float u = (fc0.Texture.X + fc1.Texture.X + fc2.Texture.X) / 3f;
+                                        float v = (fc0.Texture.Y + fc1.Texture.Y + fc2.Texture.Y) / 3f;
+                                        int px = ((int)(u * dtex.Width) % dtex.Width + dtex.Width) % dtex.Width;
+                                        int py = ((int)(v * dtex.Height) % dtex.Height + dtex.Height) % dtex.Height;
+                                        int pi = (py * dtex.Width + px) * 4;
+                                        if (pi + 2 < dtex.RgbaPixels.Length)
+                                            darkTexel = (dtex.RgbaPixels[pi] + dtex.RgbaPixels[pi + 1] + dtex.RgbaPixels[pi + 2]) < 36;
+                                    }
+                                    float darkBias = (avgCol < 24f || darkTexel) ? 400000f : 0f;
+                                    float secondaryBias = isPrimary ? 0f : 15000f;
+                                    float dSq = (tx - cx) * (tx - cx) + (tz - cz) * (tz - cz) + elevBias + darkBias + secondaryBias;
                                     candidates.Add((tx, avgY, tz, dSq));
                                 }
                             }
@@ -754,10 +780,14 @@ public partial class StageScene : Node3D
                                 float rayX0 = cand.X - 14f, rayX1 = cand.X + 14f;
                                 float rayY0 = cand.Y + 14f, rayY1 = cand.Y + 64f;
                                 float rayZ0 = cand.Z + 10f, rayZ1 = cand.Z + 86f;
+                                float bodyX0 = cand.X - 8f, bodyX1 = cand.X + 8f;
+                                float bodyY0 = cand.Y + 4f, bodyY1 = cand.Y + 32f;
+                                float bodyZ0 = cand.Z - 6f, bodyZ1 = cand.Z + 10f;
                                 for (int bi = 0; bi < blockers.Count; bi++)
                                 {
                                     var b = blockers[bi];
-                                    if (b.X1 >= rayX0 && b.X0 <= rayX1 && b.Y1 >= rayY0 && b.Y0 <= rayY1 && b.Z1 >= rayZ0 && b.Z0 <= rayZ1)
+                                    if ((b.X1 >= rayX0 && b.X0 <= rayX1 && b.Y1 >= rayY0 && b.Y0 <= rayY1 && b.Z1 >= rayZ0 && b.Z0 <= rayZ1)
+                                        || (b.X1 >= bodyX0 && b.X0 <= bodyX1 && b.Y1 >= bodyY0 && b.Y0 <= bodyY1 && b.Z1 >= bodyZ0 && b.Z0 <= bodyZ1))
                                     {
                                         occluded = true;
                                         break;
@@ -1177,17 +1207,27 @@ public partial class StageScene : Node3D
         if (!_hasStaticRoomBounds) return standPos;
         bool outOfRoom = standPos.X < _roomMinX + 8f || standPos.X > _roomMaxX - 8f || standPos.Z < _roomMinZ + 8f || standPos.Z > _roomMaxZ - 8f;
         float snappedY = standPos.Y;
-        bool hasFloor = !outOfRoom && TrySampleRoomFloorY(standPos.X, standPos.Z, standPos.Y, out snappedY);
+        bool hasFloor = !outOfRoom
+            && TrySampleRoomFloorY(standPos.X, standPos.Z, standPos.Y, out snappedY)
+            && TrySampleRoomFloorY(standPos.X - 8f, standPos.Z, snappedY, out float flY) && MathF.Abs(flY - snappedY) <= 12f
+            && TrySampleRoomFloorY(standPos.X + 8f, standPos.Z, snappedY, out float frY) && MathF.Abs(frY - snappedY) <= 12f
+            && TrySampleRoomFloorY(standPos.X, standPos.Z - 8f, snappedY, out float fbY) && MathF.Abs(fbY - snappedY) <= 12f
+            && TrySampleRoomFloorY(standPos.X, standPos.Z + 8f, snappedY, out float ffY) && MathF.Abs(ffY - snappedY) <= 12f
+            && !(MathF.Abs(snappedY) < 1f && _roomFloorY > 50f);
         bool camBlocked = false;
         if (hasFloor)
         {
             float rx0 = standPos.X - 14f, rx1 = standPos.X + 14f;
             float ry0 = snappedY + 14f, ry1 = snappedY + 64f;
             float rz0 = standPos.Z + 10f, rz1 = standPos.Z + 86f;
+            float bx0 = standPos.X - 8f, bx1 = standPos.X + 8f;
+            float by0 = snappedY + 4f, by1 = snappedY + 32f;
+            float bz0 = standPos.Z - 6f, bz1 = standPos.Z + 10f;
             for (int bi = 0; bi < _roomLosBlockers.Count; bi++)
             {
                 var b = _roomLosBlockers[bi];
-                if (b.X1 >= rx0 && b.X0 <= rx1 && b.Y1 >= ry0 && b.Y0 <= ry1 && b.Z1 >= rz0 && b.Z0 <= rz1)
+                if ((b.X1 >= rx0 && b.X0 <= rx1 && b.Y1 >= ry0 && b.Y0 <= ry1 && b.Z1 >= rz0 && b.Z0 <= rz1)
+                    || (b.X1 >= bx0 && b.X0 <= bx1 && b.Y1 >= by0 && b.Y0 <= by1 && b.Z1 >= bz0 && b.Z0 <= bz1))
                 {
                     camBlocked = true;
                     break;
