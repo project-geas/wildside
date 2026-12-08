@@ -643,16 +643,37 @@ public sealed class Wild3MonsterArchive
         byte[] mesh = new Wild3PackedBlock(packed).Expand();
         Dictionary<int, int> drawMap = ParseDrawBoneMap(data, p12, p13, mesh);
 
-        int animFrames = 0;
-        if (pAnim0 > 0 && pAnim1 > pAnim0 + 16 && pAnim1 <= read)
+        static int ProbeAnimFrames(byte[] buf, int limit, int a0, int a1)
         {
-            byte[] rawAnm = new byte[pAnim1 - pAnim0];
-            Buffer.BlockCopy(data, pAnim0, rawAnm, 0, rawAnm.Length);
-            byte[] anm = (rawAnm.Length >= 16 && rawAnm[0] == (byte)'2' && rawAnm[1] == (byte)'1' && rawAnm[2] == (byte)'3')
-                ? rawAnm
-                : new Wild3PackedBlock(rawAnm).Expand();
-            if (anm.Length >= 16 && anm[0] == (byte)'2' && anm[1] == (byte)'1' && anm[2] == (byte)'3')
-                animFrames = BinaryPrimitives.ReadUInt16LittleEndian(anm.AsSpan(6, 2));
+            if (a0 <= 0 || a1 <= a0 + 16 || a1 > limit) return 0;
+            byte[] raw = new byte[a1 - a0];
+            Buffer.BlockCopy(buf, a0, raw, 0, raw.Length);
+            byte[] anm = (raw.Length >= 16 && raw[0] == (byte)'2' && raw[1] == (byte)'1' && raw[2] == (byte)'3')
+                ? raw
+                : new Wild3PackedBlock(raw).Expand();
+            return (anm.Length >= 16 && anm[0] == (byte)'2' && anm[1] == (byte)'1' && anm[2] == (byte)'3')
+                ? BinaryPrimitives.ReadUInt16LittleEndian(anm.AsSpan(6, 2))
+                : 0;
+        }
+
+        int animFrames = ProbeAnimFrames(data, read, pAnim0, pAnim1);
+        if (animFrames <= 2)
+        {
+            for (int candSlot = 15; candSlot <= 29; candSlot += 2)
+            {
+                if ((candSlot + 2) * 4 > read) break;
+                int c0 = (int)(BinaryPrimitives.ReadUInt32LittleEndian(data.AsSpan(candSlot * 4, 4)) - ArchiveBase);
+                int c1 = (int)(BinaryPrimitives.ReadUInt32LittleEndian(data.AsSpan((candSlot + 1) * 4, 4)) - ArchiveBase);
+                if (c0 < p15 || c1 <= c0 + 16 || c1 > read) continue;
+                int cf = ProbeAnimFrames(data, read, c0, c1);
+                if (cf > 2)
+                {
+                    pAnim0 = c0;
+                    pAnim1 = c1;
+                    animFrames = cf;
+                    break;
+                }
+            }
         }
 
         int count = animFrames > 2 ? Math.Clamp(sampleCount, 1, 16) : 1;
