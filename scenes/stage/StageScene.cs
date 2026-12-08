@@ -444,12 +444,15 @@ public partial class StageScene : Node3D
         {
             int? savedSlice = _content.World.MapSlice >= 0 ? _content.World.MapSlice : null;
             string initialStage = interp.Stages[_content.World.StageModule].Name;
-            Load(initialStage, savedSlice);
             if ((string.Equals(initialStage, "d50.bin", StringComparison.OrdinalIgnoreCase)
                     || string.Equals(initialStage, "d05.bin", StringComparison.OrdinalIgnoreCase))
                 && _content.World.ValueCount > 500 && _content.World[500] == 0)
             {
                 StartD50OpeningCutscene();
+            }
+            else
+            {
+                Load(initialStage, savedSlice);
             }
         }
         else
@@ -5473,16 +5476,34 @@ public partial class StageScene : Node3D
         if (!_field.Actors.TryGetValue("0", out Node3D? p0)) return;
         Vector3 basePos = p0.Position;
         Vector3 standoffCenter = new Vector3(basePos.X, basePos.Y, basePos.Z - 48f);
-        // Spawn the classified Ark Scepter cargo crate in the center of the cargo car with its warm mysterious glow!
+        // Spawn the retail Slice 910 classified Ark Scepter cargo crate in the center of the cargo car.
         if (_field.GetNodeOrNull<Node3D>("ArkCargoCrate") is { } oldCrate) oldCrate.QueueFree();
         var crate = new Node3D { Name = "ArkCargoCrate", Position = standoffCenter };
-        var woodMat = new StandardMaterial3D { AlbedoColor = new Color(0.46f, 0.32f, 0.20f), DiffuseMode = BaseMaterial3D.DiffuseModeEnum.Toon, Roughness = 0.92f };
-        if (_content.LoadBattleObjectTexture(2) is { } crateTex) woodMat.AlbedoTexture = crateTex;
-        var bandMat = new StandardMaterial3D { AlbedoColor = new Color(0.62f, 0.54f, 0.34f), DiffuseMode = BaseMaterial3D.DiffuseModeEnum.Toon, Roughness = 0.7f };
-        var glowMat = CreateEmissiveMaterial(new Color(0.75f, 0.95f, 1.0f, 0.72f), new Color(0.55f, 0.88f, 1.0f), 2.4f, alpha: true);
-        crate.AddChild(new MeshInstance3D { Mesh = new BoxMesh { Size = new Vector3(44f, 30f, 30f) }, Position = new Vector3(0f, 15f, 0f), MaterialOverride = woodMat });
-        crate.AddChild(new MeshInstance3D { Mesh = new BoxMesh { Size = new Vector3(46f, 3.2f, 32f) }, Position = new Vector3(0f, 27.5f, 0f), MaterialOverride = bandMat });
-        crate.AddChild(new MeshInstance3D { Mesh = new BoxMesh { Size = new Vector3(36f, 2.0f, 24f) }, Position = new Vector3(0f, 30.2f, 0f), MaterialOverride = glowMat });
+        const float cs = 0.72f;
+        float crateTopY = 0f;
+        if (BuildRetailMapPropMesh(910, 11) is { } crateBaseMesh)
+        {
+            Aabb bb = crateBaseMesh.GetAabb();
+            Vector3 bc = bb.GetCenter();
+            crate.AddChild(new MeshInstance3D
+            {
+                Mesh = crateBaseMesh,
+                Scale = new Vector3(cs, cs, cs),
+                Position = new Vector3(-bc.X * cs, -bb.Position.Y * cs, -bc.Z * cs),
+            });
+            crateTopY = bb.Size.Y * cs;
+        }
+        if (BuildRetailMapPropMesh(910, 10) is { } crateLidMesh)
+        {
+            Aabb lb = crateLidMesh.GetAabb();
+            Vector3 lc = lb.GetCenter();
+            crate.AddChild(new MeshInstance3D
+            {
+                Mesh = crateLidMesh,
+                Scale = new Vector3(cs, cs, cs),
+                Position = new Vector3(-lc.X * cs, crateTopY - lb.Position.Y * cs, -lc.Z * cs),
+            });
+        }
         crate.AddChild(new OmniLight3D { Name = "ArkGlowLight", Position = new Vector3(0f, 42f, 0f), LightColor = new Color(0.72f, 0.92f, 1.0f), LightEnergy = revealOthers ? 3.0f : 0.45f, OmniRange = 180f });
         var lightsRoot = new Node3D { Name = "ArkLightsRoot", Visible = revealOthers };
         var orbMatA = CreateEmissiveMaterial(new Color(0.78f, 0.96f, 1.0f, 0.90f), new Color(0.55f, 0.90f, 1.0f), 3.4f, alpha: true);

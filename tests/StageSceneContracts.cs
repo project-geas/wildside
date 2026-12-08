@@ -230,6 +230,7 @@ public partial class StageSceneContracts : Node
                         captureDir = Path.GetDirectoryName(arg["--capture-newgame=".Length..]) ?? ".";
 
                 int lastTrainSlice = ngScene.StageSlice;
+                bool capturedDoorBeat = false;
                 for (int step = 0; step < 40 && ngScene.OpeningCutsceneActive && ngScene.StageSlice != 910; step++)
                 {
                     ngScene.AdvanceOpeningCutscene();
@@ -239,6 +240,13 @@ public partial class StageSceneContracts : Node
                         await Frames(4);
                         GD.Print($"NEWGAME_TRAIN_BEAT: slice={ngScene.StageSlice} dlg={ngScene.ActiveDialogue}");
                         GetViewport().GetTexture().GetImage().SavePng(Path.Combine(captureDir, $"01b_train_{ngScene.StageSlice}.png"));
+                    }
+                    else if (captureDir is not null && !capturedDoorBeat && ngScene.StageSlice == 908 && ngScene.ActiveDialogue.Contains("off limits", StringComparison.OrdinalIgnoreCase))
+                    {
+                        capturedDoorBeat = true;
+                        await Frames(4);
+                        GD.Print($"NEWGAME_TRAIN_DOOR: slice={ngScene.StageSlice} dlg={ngScene.ActiveDialogue}");
+                        GetViewport().GetTexture().GetImage().SavePng(Path.Combine(captureDir, "01c_train_908_door.png"));
                     }
                 }
                 await Frames(6);
