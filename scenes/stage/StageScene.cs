@@ -751,7 +751,7 @@ public partial class StageScene : Node3D
                             {
                                 var cand = candidates[ci];
                                 bool occluded = false;
-                                float rayX0 = cand.X - 8f, rayX1 = cand.X + 8f;
+                                float rayX0 = cand.X - 14f, rayX1 = cand.X + 14f;
                                 float rayY0 = cand.Y + 14f, rayY1 = cand.Y + 64f;
                                 float rayZ0 = cand.Z + 10f, rayZ1 = cand.Z + 86f;
                                 for (int bi = 0; bi < blockers.Count; bi++)
@@ -1078,37 +1078,7 @@ public partial class StageScene : Node3D
                 _field.SetCameraGeometry(115f, 44f, 0.35f, 34f);
             if (_field.Camera is { } stageCam)
                 stageCam.Far = 25000f;
-            Vector3 standPos = _field.Actors["0"].Position;
-            if (_hasStaticRoomBounds)
-            {
-                bool outOfRoom = standPos.X < _roomMinX + 8f || standPos.X > _roomMaxX - 8f || standPos.Z < _roomMinZ + 8f || standPos.Z > _roomMaxZ - 8f;
-                bool camBlocked = false;
-                if (!outOfRoom)
-                {
-                    float rx0 = standPos.X - 8f, rx1 = standPos.X + 8f;
-                    float ry0 = standPos.Y + 14f, ry1 = standPos.Y + 64f;
-                    float rz0 = standPos.Z + 10f, rz1 = standPos.Z + 86f;
-                    for (int bi = 0; bi < _roomLosBlockers.Count; bi++)
-                    {
-                        var b = _roomLosBlockers[bi];
-                        if (b.X1 >= rx0 && b.X0 <= rx1 && b.Y1 >= ry0 && b.Y0 <= ry1 && b.Z1 >= rz0 && b.Z0 <= rz1)
-                        {
-                            camBlocked = true;
-                            break;
-                        }
-                    }
-                }
-                if (outOfRoom || camBlocked)
-                {
-                    standPos = new Vector3(_roomSpawnX, _roomFloorY, _roomSpawnZ);
-                    _field.SetActorPosition("0", standPos);
-                }
-                else if (TrySampleRoomFloorY(standPos.X, standPos.Z, standPos.Y, out float snappedY) && MathF.Abs(snappedY - standPos.Y) > 0.25f)
-                {
-                    standPos = new Vector3(standPos.X, snappedY, standPos.Z);
-                    _field.SetActorPosition("0", standPos);
-                }
-            }
+            Vector3 standPos = GroundPlayerInStaticRoom(_field.Actors["0"].Position);
 
             Vector3 initialEye = standPos + _field.CameraOffset;
             Vector3 initialTarget = standPos + new Vector3(0f, (_isDynamicVehicleStage || _hasStaticRoomBounds) ? 16f : 0.5f, 0f);
@@ -1185,9 +1155,56 @@ public partial class StageScene : Node3D
         eventVm.OnStageHook = HandleStageHook;
         ScriptOpcodeScan eventScan = eventVm.ScanAll(interpreter.EventData);
         int implemented = eventScan.Usages.Count(usage => usage.Implemented);
+        Vector3 preEventPos = _field.Actors.TryGetValue("0", out Node3D? preP) ? preP.Position : Vector3.Zero;
         _program.Text = $"Wild Arms 3 event VM: {eventImage.EventEntries.Count} event scripts in this stage, "
             + $"{implemented}/{eventScan.Usages.Count} used opcodes implemented ({Wild3EventVm.OpcodeCount} total). "
             + RunStageEvent(eventVm, eventImage, Stage.Name);
+        if (_hasStaticRoomBounds && _field.Actors.TryGetValue("0", out Node3D? postP)
+            && postP.Position.DistanceSquaredTo(preEventPos) > 1f)
+        {
+            Vector3 groundedPost = GroundPlayerInStaticRoom(postP.Position);
+            Vector3 postEye = groundedPost + _field.CameraOffset;
+            Vector3 postTarget = groundedPost + new Vector3(0f, 16f, 0f);
+            _field.SetCameraView(postEye, postTarget);
+            if (_field.Camera is { } postCam && postEye.DistanceSquaredTo(postTarget) > 0.0001f)
+                postCam.LookAtFromPosition(postEye, postTarget, Vector3.Up);
+            SpawnStageFieldProps3D(stageField?.Mesh);
+        }
+    }
+
+    private Vector3 GroundPlayerInStaticRoom(Vector3 standPos)
+    {
+        if (!_hasStaticRoomBounds) return standPos;
+        bool outOfRoom = standPos.X < _roomMinX + 8f || standPos.X > _roomMaxX - 8f || standPos.Z < _roomMinZ + 8f || standPos.Z > _roomMaxZ - 8f;
+        float snappedY = standPos.Y;
+        bool hasFloor = !outOfRoom && TrySampleRoomFloorY(standPos.X, standPos.Z, standPos.Y, out snappedY);
+        bool camBlocked = false;
+        if (hasFloor)
+        {
+            float rx0 = standPos.X - 14f, rx1 = standPos.X + 14f;
+            float ry0 = snappedY + 14f, ry1 = snappedY + 64f;
+            float rz0 = standPos.Z + 10f, rz1 = standPos.Z + 86f;
+            for (int bi = 0; bi < _roomLosBlockers.Count; bi++)
+            {
+                var b = _roomLosBlockers[bi];
+                if (b.X1 >= rx0 && b.X0 <= rx1 && b.Y1 >= ry0 && b.Y0 <= ry1 && b.Z1 >= rz0 && b.Z0 <= rz1)
+                {
+                    camBlocked = true;
+                    break;
+                }
+            }
+        }
+        if (outOfRoom || !hasFloor || camBlocked)
+        {
+            standPos = new Vector3(_roomSpawnX, _roomFloorY, _roomSpawnZ);
+            _field.SetActorPosition("0", standPos);
+        }
+        else if (MathF.Abs(snappedY - standPos.Y) > 0.25f)
+        {
+            standPos = new Vector3(standPos.X, snappedY, standPos.Z);
+            _field.SetActorPosition("0", standPos);
+        }
+        return standPos;
     }
 
     /// <summary>
@@ -4784,6 +4801,12 @@ public partial class StageScene : Node3D
             if (!TrySampleRoomFloorY(px + halfR, pz, cy, out float ry) || MathF.Abs(ry - cy) > 4f) return false;
             if (!TrySampleRoomFloorY(px, pz - halfR, cy, out float by) || MathF.Abs(by - cy) > 4f) return false;
             if (!TrySampleRoomFloorY(px, pz + halfR, cy, out float fy2) || MathF.Abs(fy2 - cy) > 4f) return false;
+            for (int bi = 0; bi < _roomLosBlockers.Count; bi++)
+            {
+                var b = _roomLosBlockers[bi];
+                if (b.X1 >= px - halfR && b.X0 <= px + halfR && b.Y1 >= cy + 3f && b.Y0 <= cy + 24f && b.Z1 >= pz - halfR && b.Z0 <= pz + halfR)
+                    return false;
+            }
             floorY = cy;
             return true;
         }

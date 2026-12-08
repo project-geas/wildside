@@ -70,7 +70,7 @@ public partial class TitleSequence : Control
         ("Jet Enduro",       "D04 Doomed to Obscurity", "d04.bin", "Assault Rifle / Boomerang"),
         ("Clive Winslett",   "D02 Den of Miasma", "d02.bin", "Sniper Rifle / Bombs"),
         ("Gallows Carradine","D03 Fallen Sanctuary", "d03.bin", "Shotgun / Freezer"),
-        ("Runaway Express",  "D05 Runaway Express - Fateful Encounter", "d05.bin", "All 4 Drifters"),
+        ("Runaway Express",  "D50 New Runaway Express - Fateful Encounter", "d50.bin", "All 4 Drifters"),
     ];
     private AudioStreamPlayer? _bgmPlayer;
     private AudioStreamPlayer? _sfxPlayer;
