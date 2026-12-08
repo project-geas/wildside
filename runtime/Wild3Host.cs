@@ -85,6 +85,9 @@ public sealed class Wild3Host : IWildArmsHost
     /// <summary>Raised when a running event script requests a stage/scene transition.</summary>
     public event Action<string>? SceneChangeRequested;
 
+    /// <summary>Raised when a running event script moves an actor, allowing the active scene to animate smooth walking instead of teleporting.</summary>
+    public event Action<int, WildArmsMove>? ActorMoveRequested;
+
     public int GetGameValue(int id) => id >= 0 && id < _world.ValueCount ? _world[id] : 0;
 
     public void SetGameValue(int id, int value) { if (id >= 0 && id < _world.ValueCount) _world[id] = value; }
@@ -135,6 +138,11 @@ public sealed class Wild3Host : IWildArmsHost
 
     public void MoveActor(int actor, in WildArmsMove move)
     {
+        if (ActorMoveRequested is not null)
+        {
+            ActorMoveRequested.Invoke(actor, move);
+            return;
+        }
         if (_field is { } field && actor >= 0 && actor < _actors.Length)
         {
             string id = _actors[actor];

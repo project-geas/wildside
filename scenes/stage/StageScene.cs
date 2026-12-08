@@ -1108,7 +1108,7 @@ public partial class StageScene : Node3D
             if (_isDynamicVehicleStage)
                 _field.SetCameraGeometry(205f, 52f, MathF.PI + 0.62f, 11f);
             else if (_hasStaticRoomBounds)
-                _field.SetCameraGeometry(Math.Clamp((_roomMaxZ - _roomMinZ) * 0.44f, 102f, 118f), 48f, 0.0f, (_roomMaxY - _roomFloorY) > 260f ? 26f : 21f);
+                _field.SetCameraGeometry(Math.Clamp((_roomMaxZ - _roomMinZ) * 0.42f, 96f, 108f), 50f, 0.0f, (_roomMaxY - _roomFloorY) > 260f ? 24f : 20f);
             else if (isTownStage)
                 _field.SetCameraGeometry(155f, 42f, 0.45f, 34f);
             else
@@ -1118,7 +1118,7 @@ public partial class StageScene : Node3D
             Vector3 standPos = GroundPlayerInStaticRoom(_field.Actors["0"].Position);
 
             Vector3 initialEye = standPos + _field.CameraOffset;
-            Vector3 initialTarget = standPos + new Vector3(0f, (_isDynamicVehicleStage || _hasStaticRoomBounds) ? 24f : 0.5f, 0f);
+            Vector3 initialTarget = standPos + new Vector3(0f, (_isDynamicVehicleStage || _hasStaticRoomBounds) ? 30f : 0.5f, 0f);
             _field.SetCameraView(initialEye, initialTarget);
             if (_field.Camera is { } initialCam && initialEye.DistanceSquaredTo(initialTarget) > 0.0001f)
                 initialCam.LookAtFromPosition(initialEye, initialTarget, Vector3.Up);
@@ -1201,7 +1201,7 @@ public partial class StageScene : Node3D
         {
             Vector3 groundedPost = GroundPlayerInStaticRoom(postP.Position);
             Vector3 postEye = groundedPost + _field.CameraOffset;
-            Vector3 postTarget = groundedPost + new Vector3(0f, 24f, 0f);
+            Vector3 postTarget = groundedPost + new Vector3(0f, 30f, 0f);
             _field.SetCameraView(postEye, postTarget);
             if (_field.Camera is { } postCam && postEye.DistanceSquaredTo(postTarget) > 0.0001f)
                 postCam.LookAtFromPosition(postEye, postTarget, Vector3.Up);
@@ -2103,7 +2103,7 @@ public partial class StageScene : Node3D
             mi.Mesh = drifterMesh;
             Aabb bounds = drifterMesh.GetAabb();
             float h = Math.Max(0.1f, bounds.Size.Y);
-            float targetHeight = idx switch { 0 => 40f, 1 => 43f, 2 => 46f, _ => 49f };
+            float targetHeight = idx switch { 0 => 48f, 1 => 51f, 2 => 54f, _ => 57f };
             float sc = targetHeight / h;
             Vector3 center = bounds.Position + bounds.Size * 0.5f;
             mi.Scale = new Vector3(sc, sc, sc);
@@ -2124,7 +2124,7 @@ public partial class StageScene : Node3D
         else if (!InOverworld && _isDynamicVehicleStage)
             _field.SetCameraGeometry(205f, 52f, MathF.PI + 0.62f, 11f);
         else if (!InOverworld && _hasStaticRoomBounds)
-            _field.SetCameraGeometry(Math.Clamp((_roomMaxZ - _roomMinZ) * 0.44f, 102f, 118f), 48f, 0.0f, (_roomMaxY - _roomFloorY) > 260f ? 26f : 21f);
+            _field.SetCameraGeometry(Math.Clamp((_roomMaxZ - _roomMinZ) * 0.42f, 96f, 108f), 50f, 0.0f, (_roomMaxY - _roomFloorY) > 260f ? 24f : 20f);
         else if (!InOverworld && StageName.StartsWith("t", StringComparison.OrdinalIgnoreCase))
             _field.SetCameraGeometry(155f, 42f, 0.45f, 34f);
         else if (!InOverworld)
@@ -3499,6 +3499,17 @@ public partial class StageScene : Node3D
     {
         if (_eventVm is not { } vm || _eventImage is not { } stage) return;
         _eventHost = new Wild3Host(_content.World, _field, null, null, ["0"], [], _content.Catalog, _content.LoadMonsterStats, id => _content.LoadBgmTrack(id));
+        _eventHost.ActorMoveRequested += (actorId, move) =>
+        {
+            // Smoothly walk player actor "0" inside room bounds instead of teleporting!
+            if (actorId == 0 && _field.Actors.TryGetValue("0", out Node3D? a0) && !_cutsceneSeated)
+            {
+                float gx = _hasStaticRoomBounds ? Math.Clamp(move.X, _roomMinX + 16f, _roomMaxX - 16f) : move.X;
+                float gz = _hasStaticRoomBounds ? Math.Clamp(move.Z, _roomMinZ + 16f, _roomMaxZ - 16f) : move.Z;
+                if (new Vector3(gx, a0.Position.Y, gz).DistanceTo(a0.Position) <= 120f)
+                    _cutsceneMoveGoal = new Vector3(gx, a0.Position.Y, gz);
+            }
+        };
         _eventHost.BgmRequested += trackId =>
         {
             if (trackId >= 0 && trackId < Wild3BgmArchive.TrackCount && _content.LoadBgmTrack(trackId) is { } bgm)
@@ -3776,7 +3787,7 @@ public partial class StageScene : Node3D
                 }
                 else if (_cutsceneSeated && csP0.GetNodeOrNull<Node3D>("DrifterAvatar") is { } seatAv)
                 {
-                    seatAv.Position = new Vector3(0f, -4.0f, 0f);
+                    seatAv.Position = new Vector3(0f, 0f, 0f);
                     seatAv.RotationDegrees = new Vector3(-8f, 0f, 0f);
                 }
             }
@@ -5234,8 +5245,10 @@ public partial class StageScene : Node3D
         Load("d50.bin", 906);
         if (_field.Actors.TryGetValue("0", out Node3D? p906))
         {
-            p906.Position = new Vector3(p906.Position.X + 4f, p906.Position.Y, p906.Position.Z + 8f);
-            p906.Rotation = new Vector3(0f, -MathF.PI * 0.5f, 0f); // Seated on left bench edge, feet grounded, facing right across the car
+            float aisleX = p906.Position.X + 22f;
+            float aisleY = TrySampleRoomFloorY(aisleX, p906.Position.Z + 8f, 0f, out float fy) ? fy : 0f;
+            p906.Position = new Vector3(aisleX, aisleY, p906.Position.Z + 8f);
+            p906.Rotation = new Vector3(0f, -MathF.PI * 0.5f, 0f); // Seated against left bench edge with boots on the aisle floor
         }
         ShowChapterTitleCard("OPENING", "New Runaway Express", 2.6f);
         RunOpeningCutsceneEvent(4);
@@ -5355,7 +5368,7 @@ public partial class StageScene : Node3D
         {
             if (_content.LoadDrifterMesh(id) is not { } mesh) continue;
             Aabb bounds = mesh.GetAabb();
-            float targetH = id switch { 1 => 43f, 2 => 46f, _ => 49f };
+            float targetH = id switch { 1 => 51f, 2 => 54f, _ => 57f };
             float s = bounds.Size.Y > 0.1f ? targetH / bounds.Size.Y : 0.32f;
             Vector3 bCenter = bounds.GetCenter();
             Vector3 npcPos = new Vector3(basePos.X + off.X, basePos.Y, basePos.Z + off.Z);
