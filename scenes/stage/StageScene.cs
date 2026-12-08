@@ -793,7 +793,11 @@ public partial class StageScene : Node3D
                                         break;
                                     }
                                 }
-                                if (!occluded)
+                                if (!occluded
+                                    && TrySampleRoomFloorY(cand.X - 12f, cand.Z, cand.Y, out float cly) && MathF.Abs(cly - cand.Y) <= 4f
+                                    && TrySampleRoomFloorY(cand.X + 12f, cand.Z, cand.Y, out float cry) && MathF.Abs(cry - cand.Y) <= 4f
+                                    && TrySampleRoomFloorY(cand.X, cand.Z - 12f, cand.Y, out float cby) && MathF.Abs(cby - cand.Y) <= 4f
+                                    && TrySampleRoomFloorY(cand.X, cand.Z + 12f, cand.Y, out float cfy) && MathF.Abs(cfy - cand.Y) <= 4f)
                                 {
                                     bestFloorX = cand.X; bestFloorY = cand.Y; bestFloorZ = cand.Z;
                                     break;
