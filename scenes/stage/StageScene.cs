@@ -3569,6 +3569,7 @@ public partial class StageScene : Node3D
         _eventHost = new Wild3Host(_content.World, _field, null, null, ["0"], [], _content.Catalog, _content.LoadMonsterStats, id => _content.LoadBgmTrack(id));
         _eventHost.ActorMoveRequested += (actorId, move) =>
         {
+            if (_openingCutsceneActive) return;
             // Smoothly walk player actor "0" inside room bounds instead of teleporting!
             if (actorId == 0 && _field.Actors.TryGetValue("0", out Node3D? a0) && !_cutsceneSeated)
             {
@@ -3580,6 +3581,7 @@ public partial class StageScene : Node3D
         };
         _eventHost.ActorFaceRequested += (actorId, direction) =>
         {
+            if (_openingCutsceneActive) return;
             if (actorId == 0 && !_cutsceneSeated && _field.Actors.TryGetValue("0", out Node3D? a0))
                 _cutsceneTargetYaw = direction * Mathf.Pi / 180f;
         };
@@ -3848,6 +3850,8 @@ public partial class StageScene : Node3D
         }
         if (_openingCutsceneActive && _field is not null)
         {
+            _field.ControlEnabled = false;
+            _field.EventControlledInput = true;
             float csDt = (float)delta;
             _walkAnimTime += csDt;
             if (_field.Actors.TryGetValue("0", out Node3D? csP0))
@@ -3953,7 +3957,7 @@ public partial class StageScene : Node3D
                     torso = csP0.GlobalPosition + new Vector3(0f, 44f, 0f) + sway * 0.35f;
                     camEye = csP0.GlobalPosition + new Vector3(92f, 62f, 58f) + sway;
                 }
-                else if (_openingCutsceneStep == 2 && !ActiveDialogue.Contains("off limits", StringComparison.OrdinalIgnoreCase))
+                else if (_openingCutsceneStep == 2)
                 {
                     // Retail Beat 2 (slice 908, ev[5]): 3/4 corridor angle framing Virginia and Tony close face-to-face after bumping.
                     Vector3 tonyPos = _field.GetNodeOrNull<Node3D>("RetailTrainAttendant")?.GlobalPosition ?? (csP0.GlobalPosition + new Vector3(22f, 0f, -44f));
@@ -3961,7 +3965,7 @@ public partial class StageScene : Node3D
                     torso = mid + new Vector3(0f, 54f, 0f);
                     camEye = new Vector3(334f, csP0.GlobalPosition.Y + 76f, csP0.GlobalPosition.Z + 84f);
                 }
-                else if (_openingCutsceneStep == 3 || (_openingCutsceneStep == 2 && ActiveDialogue.Contains("off limits", StringComparison.OrdinalIgnoreCase)))
+                else if (_openingCutsceneStep == 3)
                 {
                     // Retail Beat 3 (slice 908 doorway, ev[6]): reverse-angle shot past Tony looking back at Virginia's face in the warm-lit corridor.
                     torso = new Vector3(294f, csP0.GlobalPosition.Y + 56f, csP0.GlobalPosition.Z - 6f);
@@ -4113,6 +4117,7 @@ public partial class StageScene : Node3D
             if (_dialogueTail is not null) _dialogueTail.Visible = false;
             if (_dialogueTailOutline is not null) _dialogueTailOutline.Visible = false;
         }
+        if (_openingCutsceneActive) return;
         if (_eventVm is not { } vm || _eventMachine is not { } machine) return;
         if (machine.Status != ScriptStatus.Waiting || vm.WaitingForMessage) return;
         if (_waitFrames > 0)
@@ -6136,6 +6141,11 @@ public partial class StageScene : Node3D
     {
         _openingCutsceneActive = false;
         _cutsceneMoveGoal = null;
+        if (_field is not null)
+        {
+            _field.ControlEnabled = true;
+            _field.EventControlledInput = false;
+        }
         _cutsceneSeated = false;
         if (_content.World.ValueCount > 500) _content.World[500] = 1;
         if (_dialoguePanel is not null) _dialoguePanel.Visible = false;
