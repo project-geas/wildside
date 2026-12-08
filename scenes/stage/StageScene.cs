@@ -60,6 +60,9 @@ public partial class StageScene : Node3D
     private Wild3Map? _map;
     private Wild3StageSlots? _slots;
     private PanelContainer? _dialoguePanel;
+    private Polygon2D? _dialogueTailOutline;
+    private Polygon2D? _dialogueTail;
+    private string _activeDialogueSpeaker = "";
     private Label? _speakerLabel;
     private ColorRect? _speakerDivider;
     private Label? _dialogueLabel;
@@ -245,6 +248,7 @@ public partial class StageScene : Node3D
     private bool _suppressEventWarp;
     private bool _openingCutsceneActive;
     private int _openingCutsceneStep;
+    private static readonly int[] D50OpeningEvents = [3, 4, 5, 6, 7];
     private Vector3? _cutsceneMoveGoal;
     private float _cutsceneTargetYaw;
     private bool _cutsceneSeated;
@@ -1452,7 +1456,49 @@ public partial class StageScene : Node3D
     {
         FontFile? font = _content.CreateGodotFont(Wild3FontFace.Compact16);
 
-        _dialoguePanel = CreateWindowPanel(0.08f, 0.70f, 0.92f, 0.94f, ignoreMouse: true);
+        _dialogueTailOutline = new Polygon2D
+        {
+            Visible = false,
+            Color = new Color(0.14f, 0.10f, 0.08f, 0.96f),
+            ZIndex = 9,
+        };
+        AddChild(_dialogueTailOutline);
+        _dialogueTail = new Polygon2D
+        {
+            Visible = false,
+            Color = new Color(0.97f, 0.94f, 0.87f, 0.97f),
+            ZIndex = 11,
+        };
+        AddChild(_dialogueTail);
+
+        _dialoguePanel = new PanelContainer
+        {
+            Visible = false,
+            ZIndex = 10,
+            Position = new Vector2(360f, 40f),
+            CustomMinimumSize = new Vector2(520f, 96f),
+            MouseFilter = Control.MouseFilterEnum.Ignore,
+        };
+        _dialoguePanel.AddThemeStyleboxOverride("panel", new StyleBoxFlat
+        {
+            BgColor = new Color(0.97f, 0.94f, 0.87f, 0.97f),
+            BorderColor = new Color(0.14f, 0.10f, 0.08f, 0.96f),
+            BorderWidthLeft = 3,
+            BorderWidthTop = 3,
+            BorderWidthRight = 3,
+            BorderWidthBottom = 3,
+            CornerRadiusTopLeft = 18,
+            CornerRadiusTopRight = 18,
+            CornerRadiusBottomLeft = 18,
+            CornerRadiusBottomRight = 18,
+            ContentMarginLeft = 18,
+            ContentMarginTop = 12,
+            ContentMarginRight = 18,
+            ContentMarginBottom = 10,
+            ShadowColor = new Color(0f, 0f, 0f, 0.42f),
+            ShadowSize = 6,
+            ShadowOffset = new Vector2(3f, 4f),
+        });
         var dlgRow = new HBoxContainer { MouseFilter = Control.MouseFilterEnum.Ignore };
         dlgRow.AddThemeConstantOverride("separation", 12);
 
@@ -1511,18 +1557,16 @@ public partial class StageScene : Node3D
         _speakerLabel = new Label
         {
             Visible = false,
-            Modulate = new Color(1f, 0.88f, 0.45f),
+            Modulate = new Color(0.68f, 0.22f, 0.10f),
             MouseFilter = Control.MouseFilterEnum.Ignore,
         };
-        ApplyFont(_speakerLabel, font, 19);
-        _speakerLabel.AddThemeColorOverride("font_outline_color", new Color(0.05f, 0.04f, 0.02f));
-        _speakerLabel.AddThemeConstantOverride("outline_size", 3);
+        ApplyFont(_speakerLabel, font, 17);
         dlgBox.AddChild(_speakerLabel);
 
         _speakerDivider = new ColorRect
         {
             Visible = false,
-            Color = new Color(0.95f, 0.78f, 0.34f, 0.75f),
+            Color = new Color(0.68f, 0.56f, 0.42f, 0.65f),
             CustomMinimumSize = new Vector2(0f, 2f),
             SizeFlagsHorizontal = Control.SizeFlags.ExpandFill,
             MouseFilter = Control.MouseFilterEnum.Ignore,
@@ -1534,6 +1578,7 @@ public partial class StageScene : Node3D
             AutowrapMode = TextServer.AutowrapMode.WordSmart,
             VerticalAlignment = VerticalAlignment.Top,
             HorizontalAlignment = HorizontalAlignment.Left,
+            Modulate = new Color(0.11f, 0.09f, 0.07f),
             SizeFlagsHorizontal = Control.SizeFlags.ExpandFill,
             SizeFlagsVertical = Control.SizeFlags.ExpandFill,
             MouseFilter = Control.MouseFilterEnum.Ignore,
@@ -1545,10 +1590,10 @@ public partial class StageScene : Node3D
         {
             Text = "[Circle] Next >>",
             HorizontalAlignment = HorizontalAlignment.Right,
-            Modulate = new Color(1f, 0.90f, 0.42f),
+            Modulate = new Color(0.46f, 0.34f, 0.20f),
             MouseFilter = Control.MouseFilterEnum.Ignore,
         };
-        ApplyFont(_dialoguePromptLabel, font, 14);
+        ApplyFont(_dialoguePromptLabel, font, 13);
         dlgBox.AddChild(_dialoguePromptLabel);
         dlgRow.AddChild(dlgBox);
         _dialoguePanel.AddChild(dlgRow);
@@ -3533,6 +3578,17 @@ public partial class StageScene : Node3D
                     _cutsceneMoveGoal = new Vector3(gx, a0.Position.Y, gz);
             }
         };
+        _eventHost.ActorFaceRequested += (actorId, direction) =>
+        {
+            if (actorId == 0 && !_cutsceneSeated && _field.Actors.TryGetValue("0", out Node3D? a0))
+                _cutsceneTargetYaw = direction * Mathf.Pi / 180f;
+        };
+        _eventHost.CameraRequested += camera =>
+        {
+            if (_openingCutsceneActive || _field is null) return;
+            if (camera.FollowActor >= 0) _field.FollowCamera("0");
+            else _field.SetCameraPoint(CameraPart.Eye, false, new Vector3(camera.X, camera.Height, camera.Z));
+        };
         _eventHost.BgmRequested += trackId =>
         {
             if (trackId >= 0 && trackId < Wild3BgmArchive.TrackCount && _content.LoadBgmTrack(trackId) is { } bgm)
@@ -3859,6 +3915,25 @@ public partial class StageScene : Node3D
                             }
                         }
                     }
+                    if (_field.GetNodeOrNull<Node3D>("LocomotiveWheelsRoot") is { } wheelsRoot)
+                    {
+                        foreach (Node wc in wheelsRoot.GetChildren())
+                            if (wc is Node3D wheel)
+                                wheel.RotationDegrees = new Vector3(0f, 0f, -_walkAnimTime * 480f);
+                    }
+                    if (_field.GetNodeOrNull<Node3D>("TrainScrollingSceneryRoot") is { } scrollRoot)
+                    {
+                        foreach (Node tc in scrollRoot.GetChildren())
+                        {
+                            if (tc is Node3D prop)
+                            {
+                                Vector3 p = prop.Position;
+                                p.X -= csDt * 1500f;
+                                if (p.X < -1400f) p.X += 4200f;
+                                prop.Position = p;
+                            }
+                        }
+                    }
                     if (_openingExteriorTimer > 0f)
                     {
                         _openingExteriorTimer -= csDt;
@@ -4023,11 +4098,20 @@ public partial class StageScene : Node3D
             if (_chapterCardTimer <= 0f) _chapterCard.Visible = false;
             else if (_chapterCardTimer < 0.6f) _chapterCard.Modulate = new Color(1f, 1f, 1f, Math.Clamp(_chapterCardTimer / 0.6f, 0f, 1f));
         }
-        if (_dialoguePanel is { Visible: true } && _dialogueLabel is { VisibleCharacters: >= 0 })
+        if (_dialoguePanel is { Visible: true })
         {
-            _dialogueRevealChars += (float)delta * 48f;
-            int shown = (int)_dialogueRevealChars;
-            _dialogueLabel.VisibleCharacters = shown >= _dialogueLabel.Text.Length ? -1 : shown;
+            if (_dialogueLabel is { VisibleCharacters: >= 0 })
+            {
+                _dialogueRevealChars += (float)delta * 48f;
+                int shown = (int)_dialogueRevealChars;
+                _dialogueLabel.VisibleCharacters = shown >= _dialogueLabel.Text.Length ? -1 : shown;
+            }
+            UpdateSpeechBalloonPosition();
+        }
+        else
+        {
+            if (_dialogueTail is not null) _dialogueTail.Visible = false;
+            if (_dialogueTailOutline is not null) _dialogueTailOutline.Visible = false;
         }
         if (_eventVm is not { } vm || _eventMachine is not { } machine) return;
         if (machine.Status != ScriptStatus.Waiting || vm.WaitingForMessage) return;
@@ -4424,6 +4508,7 @@ public partial class StageScene : Node3D
                 string displaySpeaker = numericSpeaker ? "" : spkTrim;
                 if (displaySpeaker.Length == 0 && _openingCutsceneActive && _openingCutsceneStep >= 2 && _openingCutsceneStep <= 4)
                     displaySpeaker = "Attendant";
+                _activeDialogueSpeaker = displaySpeaker;
                 _speakerLabel.Text = displaySpeaker;
                 _speakerLabel.Visible = displaySpeaker.Length > 0;
             }
@@ -5429,11 +5514,93 @@ public partial class StageScene : Node3D
     {
         if (_dialogueLabel is null || _dialoguePanel is null) return;
         string page = _dialoguePageIndex >= 0 && _dialoguePageIndex < _dialoguePages.Length ? _dialoguePages[_dialoguePageIndex] : "";
-        string wrapped = _content.RetailFont is { } rf ? rf.WrapText(page, 860f, Wild3FontFace.Compact16) : page;
+        string wrapped = _content.RetailFont is { } rf ? rf.WrapText(page, 490f, Wild3FontFace.Compact16) : page;
         _dialogueLabel.Text = wrapped;
         _dialogueRevealChars = 0f;
         _dialogueLabel.VisibleCharacters = 0;
-        _dialoguePanel.Visible = HasDialogueLetters(wrapped);
+        bool show = HasDialogueLetters(wrapped);
+        _dialoguePanel.Visible = show;
+        if (show) UpdateSpeechBalloonPosition();
+        else
+        {
+            if (_dialogueTail is not null) _dialogueTail.Visible = false;
+            if (_dialogueTailOutline is not null) _dialogueTailOutline.Visible = false;
+        }
+    }
+
+    private void UpdateSpeechBalloonPosition()
+    {
+        if (_dialoguePanel is null || !_dialoguePanel.Visible) return;
+        Vector2 vp = GetViewport()?.GetVisibleRect().Size ?? new Vector2(1280f, 720f);
+        if (vp.X < 320f || vp.Y < 200f) vp = new Vector2(1280f, 720f);
+        Vector2 panelSize = _dialoguePanel.GetCombinedMinimumSize();
+        float bw = Math.Clamp(MathF.Max(panelSize.X, 460f), 420f, 580f);
+        float bh = Math.Clamp(MathF.Max(panelSize.Y, 96f), 96f, 200f);
+        _dialoguePanel.Size = new Vector2(bw, bh);
+
+        // Resolve the 3D world head anchor of the active speaker for Wild Arms 3 comic speech balloons.
+        Node3D? speakerNode = null;
+        float headOffsetY = 98f;
+        if (_activeDialogueSpeaker.Equals("Attendant", StringComparison.OrdinalIgnoreCase)
+            || _activeDialogueSpeaker.Equals("Tony", StringComparison.OrdinalIgnoreCase))
+        {
+            speakerNode = _field?.GetNodeOrNull<Node3D>("RetailTrainAttendant");
+            headOffsetY = 104f;
+        }
+        else if (_activeDialogueSpeaker.Equals("Young Girl", StringComparison.OrdinalIgnoreCase)
+            || _activeDialogueSpeaker.Equals("Virginia", StringComparison.OrdinalIgnoreCase))
+        {
+            if (_field is not null && _field.Actors.TryGetValue("0", out Node3D? p0))
+                speakerNode = p0;
+            headOffsetY = _cutsceneSeated ? 86f : 102f;
+        }
+        else if (_activeDialogueSpeaker.Equals("Jet", StringComparison.OrdinalIgnoreCase))
+            speakerNode = _field?.GetNodeOrNull<Node3D>("StandoffDrifter_1");
+        else if (_activeDialogueSpeaker.Equals("Clive", StringComparison.OrdinalIgnoreCase))
+            speakerNode = _field?.GetNodeOrNull<Node3D>("StandoffDrifter_2");
+        else if (_activeDialogueSpeaker.Equals("Gallows", StringComparison.OrdinalIgnoreCase))
+            speakerNode = _field?.GetNodeOrNull<Node3D>("StandoffDrifter_3");
+
+        Camera3D? cam = _field?.Camera;
+        if (speakerNode is not null && cam is not null)
+        {
+            Vector3 headWorld = speakerNode.GlobalPosition + new Vector3(0f, headOffsetY, 0f);
+            if (!cam.IsPositionBehind(headWorld))
+            {
+                Vector2 sp = cam.UnprojectPosition(headWorld);
+                float bx = Math.Clamp(sp.X - bw * 0.5f, 28f, vp.X - bw - 28f);
+                float by = Math.Clamp(sp.Y - bh - 34f, 24f, vp.Y - bh - 92f);
+                _dialoguePanel.Position = new Vector2(bx, by);
+                if (_dialogueTail is not null && _dialogueTailOutline is not null)
+                {
+                    float tipX = Math.Clamp(sp.X, bx + 34f, bx + bw - 34f);
+                    float tipY = Math.Clamp(sp.Y - 4f, by + bh + 18f, by + bh + 44f);
+                    float baseY = by + bh - 2f;
+                    float leftX = Math.Clamp(tipX - 18f, bx + 20f, bx + bw - 48f);
+                    float rightX = leftX + 28f;
+                    _dialogueTailOutline.Polygon =
+                    [
+                        new Vector2(leftX - 3f, baseY),
+                        new Vector2(rightX + 3f, baseY),
+                        new Vector2(tipX, tipY + 4f),
+                    ];
+                    _dialogueTail.Polygon =
+                    [
+                        new Vector2(leftX, baseY - 2f),
+                        new Vector2(rightX, baseY - 2f),
+                        new Vector2(tipX, tipY),
+                    ];
+                    _dialogueTailOutline.Visible = true;
+                    _dialogueTail.Visible = true;
+                }
+                return;
+            }
+        }
+
+        // PA announcement / narration (no on-screen speaker): float top-left clear of seated Virginia with no tail.
+        _dialoguePanel.Position = new Vector2(44f, 20f);
+        if (_dialogueTail is not null) _dialogueTail.Visible = false;
+        if (_dialogueTailOutline is not null) _dialogueTailOutline.Visible = false;
     }
 
     private void StartD50OpeningCutscene()
@@ -5496,6 +5663,50 @@ public partial class StageScene : Node3D
             });
         }
         _field.AddChild(steamRoot);
+        // Spawn spinning retail Slice 907 train wheels (sm[19..21]) beneath the locomotive and passenger cars.
+        if (_field.GetNodeOrNull<Node3D>("LocomotiveWheelsRoot") is { } oldWheels) oldWheels.QueueFree();
+        var wheelsRoot = new Node3D { Name = "LocomotiveWheelsRoot" };
+        ArrayMesh? bigWheel = BuildRetailMapPropMesh(907, 19);
+        ArrayMesh? midWheel = BuildRetailMapPropMesh(907, 20);
+        if (bigWheel is not null || midWheel is not null)
+        {
+            float[] wheelXs = [1510f, 1340f, 1170f, 980f, 360f, -360f, -1080f];
+            for (int wi = 0; wi < wheelXs.Length; wi++)
+            {
+                ArrayMesh? wm = (wi < 3 ? bigWheel : midWheel) ?? bigWheel ?? midWheel;
+                if (wm is null) continue;
+                Aabb wb = wm.GetAabb();
+                Vector3 wc = wb.GetCenter();
+                var wNode = new Node3D
+                {
+                    Name = $"TrainWheel_{wi}",
+                    Position = new Vector3(wheelXs[wi], -262f, 0f),
+                };
+                wNode.AddChild(new MeshInstance3D
+                {
+                    Mesh = wm,
+                    Position = new Vector3(-wc.X, -wc.Y, -wc.Z),
+                });
+                wheelsRoot.AddChild(wNode);
+            }
+        }
+        _field.AddChild(wheelsRoot);
+        // Spawn scrolling railroad ties and desert scrub/rocks rushing past the train along -X.
+        if (_field.GetNodeOrNull<Node3D>("TrainScrollingSceneryRoot") is { } oldScroll) oldScroll.QueueFree();
+        var scrollRoot = new Node3D { Name = "TrainScrollingSceneryRoot" };
+        var tieMat = new StandardMaterial3D { AlbedoColor = new Color(0.20f, 0.14f, 0.09f), Roughness = 0.95f };
+        var tieMesh = new BoxMesh { Size = new Vector3(26f, 8f, 240f) };
+        for (int ti = 0; ti < 28; ti++)
+        {
+            scrollRoot.AddChild(new MeshInstance3D
+            {
+                Mesh = tieMesh,
+                MaterialOverride = tieMat,
+                Position = new Vector3(-1400f + ti * 150f, -301f, 0f),
+            });
+        }
+        // Scrolling railroad ties along the track provide crisp ground speed without synthetic rock geometry.
+        _field.AddChild(scrollRoot);
         _openingExteriorTimer = 3.2f;
         _field.SetCameraScriptMode(true);
         _field.SetCameraView(new Vector3(2180f, -30f, 640f), new Vector3(680f, -145f, 0f));
@@ -5550,7 +5761,26 @@ public partial class StageScene : Node3D
         _openingCutsceneStep++;
         if (_chapterCard is not null) _chapterCard.Visible = false;
         _chapterCardTimer = 0f;
-        if (_openingCutsceneStep == 1)
+        if (_openingCutsceneStep >= D50OpeningEvents.Length)
+        {
+            FinishOpeningCutscene();
+            return;
+        }
+        // Probe the disc's own event script (ev[4..7]) for its retail WARP target slice before staging the scene.
+        int nextEv = D50OpeningEvents[_openingCutsceneStep];
+        int vmSlice = _openingCutsceneStep switch { 1 => 906, 2 => 908, 3 => 908, _ => 910 };
+        if (_eventVm is not null && _eventImage is not null && nextEv < _eventImage.EventEntries.Count)
+        {
+            var probeWorld = new Wild3World(4096);
+            var probeVm = new Wild3EventVm(probeWorld);
+            var probeHost = new Wild3Host(probeWorld, null, null, null, [], []);
+            ScriptMachine probeMachine = probeVm.Create(probeHost, 512, 4096);
+            probeVm.Start(probeMachine, _eventImage, nextEv, StageName);
+            probeMachine.Run();
+            if (probeVm.PendingWarp is { MapSlice: >= 0 } w)
+                vmSlice = w.MapSlice == 909 ? 908 : w.MapSlice;
+        }
+        if (vmSlice == 906)
         {
             // Retail Beat 1 (slice 906, ev[4]): Virginia at the first-class passenger bench reading her book during the PA deceleration announcement.
             _cutsceneMoveGoal = null;
@@ -5592,7 +5822,7 @@ public partial class StageScene : Node3D
             }
             RunOpeningCutsceneEvent(4);
         }
-        else if (_openingCutsceneStep == 2)
+        else if (vmSlice == 908 && _openingCutsceneStep == 2)
         {
             // Retail Beat 2 (slice 908, ev[5]): Virginia walks down the warm-lit train corridor and bumps face-to-face into Tony.
             _cutsceneSeated = false;
@@ -5611,7 +5841,7 @@ public partial class StageScene : Node3D
             }
             RunOpeningCutsceneEvent(5);
         }
-        else if (_openingCutsceneStep == 3)
+        else if (vmSlice == 908 && _openingCutsceneStep == 3)
         {
             // Retail Beat 3 (slice 908 doorway, ev[6]): reverse-angle shot past Tony as he tries to stop Virginia down the warm-lit corridor.
             _cutsceneSeated = false;
@@ -5624,7 +5854,7 @@ public partial class StageScene : Node3D
             }
             RunOpeningCutsceneEvent(6);
         }
-        else if (_openingCutsceneStep == 4)
+        else if (vmSlice == 910)
         {
             // Retail Beat 4 (slice 910, ev[7]): Virginia smoothly walks into the Ark cargo car; the other 3 Drifters emerge on "What are all these lights?".
             _cutsceneSeated = false;

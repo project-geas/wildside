@@ -87,6 +87,8 @@ public sealed class Wild3Host : IWildArmsHost
 
     /// <summary>Raised when a running event script moves an actor, allowing the active scene to animate smooth walking instead of teleporting.</summary>
     public event Action<int, WildArmsMove>? ActorMoveRequested;
+    public event Action<int, int>? ActorFaceRequested;
+    public event Action<WildArmsCamera>? CameraRequested;
 
     public int GetGameValue(int id) => id >= 0 && id < _world.ValueCount ? _world[id] : 0;
 
@@ -155,12 +157,22 @@ public sealed class Wild3Host : IWildArmsHost
 
     public void FaceActor(int actor, int direction)
     {
+        if (ActorFaceRequested is not null)
+        {
+            ActorFaceRequested.Invoke(actor, direction);
+            return;
+        }
         if (_field is { } field && actor >= 0 && actor < _actors.Length)
             field.TurnActor(_actors[actor], direction * Mathf.Pi / 180f, 0);
     }
 
     public void SetCamera(in WildArmsCamera camera)
     {
+        if (CameraRequested is not null)
+        {
+            CameraRequested.Invoke(camera);
+            return;
+        }
         if (_field is not { } field) return;
         if (camera.FollowActor >= 0 && camera.FollowActor < _actors.Length) field.FollowCamera(_actors[camera.FollowActor]);
         else field.SetCameraPoint(CameraPart.Eye, false, new Vector3(camera.X, camera.Height, camera.Z));
