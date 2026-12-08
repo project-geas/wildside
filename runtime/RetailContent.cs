@@ -592,6 +592,7 @@ public partial class RetailContent : Node
     /// <summary>Builds a Godot 3D <see cref="ArrayMesh"/> for monster <paramref name="monsterId"/> from <c>BTL/BTLMON.BIN</c> sub-block 14, textured with sub-blocks 5–6.</summary>
     private readonly ArrayMesh?[] _drifterMeshes = new ArrayMesh?[4];
     private ArrayMesh? _virginiaSeatedMesh;
+    private readonly Dictionary<(int, int, int, int, int, int), ArrayMesh> _sliceNpcMeshes = new();
     private readonly ArrayMesh[]?[] _drifterWalkFrames = new ArrayMesh[]?[4];
     private readonly ArrayMesh[]?[] _drifterIdleFrames = new ArrayMesh[]?[4];
     private readonly ArrayMesh[]?[] _drifterRunFrames = new ArrayMesh[]?[4];
@@ -706,6 +707,42 @@ public partial class RetailContent : Node
             return idleMesh;
         _virginiaSeatedMesh = BuildDrifterArrayMesh(m, idleMesh.SurfaceGetMaterial(0));
         return _virginiaSeatedMesh;
+    }
+
+    /// <summary>Decodes and caches a rigged stage NPC model from <c>STG/STGMAP.BIN</c> <c>sub[16]</c> with its retail texture sheet.</summary>
+    public ArrayMesh? LoadSliceNpcMesh(Wild3Map map, int sliceIndex, int drawSlot, int skelSlot, int meshSlot, int anmSlot, int textureIndex, float sampleFrame = 0f)
+    {
+        var key = (sliceIndex, drawSlot, skelSlot, meshSlot, anmSlot, textureIndex);
+        if (_sliceNpcMeshes.TryGetValue(key, out ArrayMesh? cached)) return cached;
+        if (sliceIndex < 0 || sliceIndex >= map.Slices.Count) return null;
+        string mapPath = Path.Combine(GlobalRoot, RetailInstallation.DiscFolder, Wild3Map.File);
+        if (!File.Exists(mapPath)) return null;
+        using FileStream fs = File.OpenRead(mapPath);
+        if (Wild3MonsterArchive.DecodeSliceCharacterModel(fs, map.Slices[sliceIndex].Offset, drawSlot, skelSlot, meshSlot, anmSlot, sampleFrame) is not { Vertices.Length: > 0, Indices.Length: > 0 } m)
+            return null;
+        ImageTexture? tex = null;
+        foreach (Wild3StageTexture st in map.DecodeStageTexturesByIndex(sliceIndex))
+        {
+            if (st.Index == textureIndex)
+            {
+                var img = Image.CreateFromData(st.Width, st.Height, false, Image.Format.Rgba8, st.RgbaPixels);
+                tex = ImageTexture.CreateFromImage(img);
+                break;
+            }
+        }
+        var mat = new StandardMaterial3D
+        {
+            AlbedoTexture = tex,
+            DiffuseMode = BaseMaterial3D.DiffuseModeEnum.Toon,
+            SpecularMode = BaseMaterial3D.SpecularModeEnum.Disabled,
+            CullMode = BaseMaterial3D.CullModeEnum.Disabled,
+            Transparency = BaseMaterial3D.TransparencyEnum.Disabled,
+            TextureFilter = BaseMaterial3D.TextureFilterEnum.Linear,
+            Roughness = 1.0f,
+        };
+        ArrayMesh am = BuildDrifterArrayMesh(m, mat);
+        _sliceNpcMeshes[key] = am;
+        return am;
     }
 
     /// <summary>

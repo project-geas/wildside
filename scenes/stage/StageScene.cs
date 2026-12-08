@@ -5379,28 +5379,31 @@ public partial class StageScene : Node3D
         _chapterCardTimer = 0f;
         if (_openingCutsceneStep == 1)
         {
-            // Retail Beat 1 (slice 908, ev[5]): Virginia walks into the train corridor and bumps into the attendant.
+            // Retail Beat 1 (slice 908, ev[5]): Virginia walks down the open train corridor (retail script X=237, Z=560) and bumps into Tony the attendant.
             _cutsceneSeated = false;
             Load("d50.bin", 908);
-            _field.SetCameraGeometry(118f, 60f, 0.0f, 16f);
+            _field.SetCameraGeometry(142f, 56f, 0.0f, 16f);
             if (_field.Actors.TryGetValue("0", out Node3D? p908))
             {
-                Vector3 basePos = p908.Position;
-                p908.Position = new Vector3(basePos.X, basePos.Y, basePos.Z + 12f);
-                _cutsceneMoveGoal = new Vector3(basePos.X, basePos.Y, basePos.Z - 36f);
-                _cutsceneTargetYaw = 0f;
+                float corridorY = TrySampleRoomFloorY(296f, 560f, 0f, out float fy) ? fy : 0f;
+                p908.Position = new Vector3(282f, corridorY, 608f);
+                _cutsceneMoveGoal = new Vector3(282f, corridorY, 560f);
+                _cutsceneTargetYaw = -0.25f;
+                SpawnRetailTrainAttendant(new Vector3(314f, corridorY, 506f), MathF.PI - 0.25f);
             }
             RunOpeningCutsceneEvent(5);
         }
         else if (_openingCutsceneStep == 2)
         {
-            // Retail Beat 2 (slice 908 doorway, ev[6]): Virginia smoothly walks forward to the classified cargo car doorway.
+            // Retail Beat 2 (slice 908 doorway, ev[6]): Virginia smoothly walks forward down the corridor toward the classified cargo car doorway.
             _cutsceneSeated = false;
             if (StageSlice != 908) Load("d50.bin", 908);
             if (_field.Actors.TryGetValue("0", out Node3D? pDoor))
             {
-                _cutsceneMoveGoal = new Vector3(pDoor.Position.X, pDoor.Position.Y, pDoor.Position.Z - 32f);
-                _cutsceneTargetYaw = 0f;
+                float doorZ = MathF.Max(460f, pDoor.Position.Z - 64f);
+                _cutsceneMoveGoal = new Vector3(282f, pDoor.Position.Y, doorZ);
+                _cutsceneTargetYaw = -0.25f;
+                SpawnRetailTrainAttendant(new Vector3(314f, pDoor.Position.Y, doorZ - 52f), MathF.PI - 0.25f);
             }
             RunOpeningCutsceneEvent(6);
         }
@@ -5426,11 +5429,35 @@ public partial class StageScene : Node3D
         }
     }
 
+    private void SpawnRetailTrainAttendant(Vector3 pos, float yaw)
+    {
+        if (_field.GetNodeOrNull<Node3D>("RetailTrainAttendant") is { } oldNpc) oldNpc.QueueFree();
+        if (_map is null) return;
+        if (_content.LoadSliceNpcMesh(_map, 910, 42, 43, 44, 45, 19, 0f) is not { } mesh) return;
+        Aabb bounds = mesh.GetAabb();
+        Vector3 center = bounds.GetCenter();
+        var npc = new Node3D
+        {
+            Name = "RetailTrainAttendant",
+            Position = pos,
+            Rotation = new Vector3(0f, yaw, 0f),
+        };
+        npc.AddChild(new MeshInstance3D
+        {
+            Name = "AttendantMesh",
+            Mesh = mesh,
+            Position = new Vector3(-center.X, -bounds.Position.Y, -center.Z),
+        });
+        _field.AddChild(npc);
+    }
+
     private void RevealStandoffDrifters()
     {
         for (int sid = 1; sid <= 3; sid++)
             if (_field.GetNodeOrNull<Node3D>($"StandoffDrifter_{sid}") is { } npc)
                 npc.Visible = true;
+        if (_field.GetNodeOrNull<Node3D>("RetailTrainAttendant") is { } tony)
+            tony.Visible = false;
         if (_field.GetNodeOrNull<OmniLight3D>("ArkCargoCrate/ArkGlowLight") is { } glow)
             glow.LightEnergy = 3.0f;
         if (_field.GetNodeOrNull<Node3D>("ArkCargoCrate/ArkLightsRoot") is { } lightsRoot)
@@ -5470,6 +5497,8 @@ public partial class StageScene : Node3D
         }
         crate.AddChild(lightsRoot);
         _field.AddChild(crate);
+        if (!revealOthers)
+            SpawnRetailTrainAttendant(new Vector3(standoffCenter.X + 44f, basePos.Y, standoffCenter.Z + 10f), -MathF.PI * 0.5f);
 
         // Place Virginia at front-left of the 4-way standoff around the Ark crate and orient her inward.
         p0.Position = new Vector3(basePos.X - 48f, basePos.Y, basePos.Z + 20f);

@@ -835,6 +835,74 @@ public sealed class Wild3MonsterArchive
     }
 
     /// <summary>
+    /// Decodes a rigged character or NPC model stored in <c>sub[16]</c> of any <c>STG/STGMAP.BIN</c> slice
+    /// from its <c>(drawSlot, skelSlot, meshSlot, anmSlot)</c> pointer-table entries at <paramref name="sampleFrame"/>.
+    /// </summary>
+    public static Wild3MonsterMesh? DecodeSliceCharacterModel(
+        Stream stgMapStream,
+        long sliceOffset,
+        int drawSlot,
+        int skelSlot,
+        int meshSlot,
+        int anmSlot,
+        float sampleFrame = 0f,
+        int modelId = 0)
+    {
+        if (sliceOffset < 0 || drawSlot < 0 || skelSlot < 0 || meshSlot < 0 || anmSlot < 0) return null;
+        var hdr = new byte[18 * 4];
+        stgMapStream.Seek(sliceOffset, SeekOrigin.Begin);
+        int hRead = 0;
+        while (hRead < hdr.Length)
+        {
+            int n = stgMapStream.Read(hdr, hRead, hdr.Length - hRead);
+            if (n <= 0) return null;
+            hRead += n;
+        }
+        uint baseAddr = BinaryPrimitives.ReadUInt32LittleEndian(hdr.AsSpan(0, 4)) & 0xFFF00000;
+        uint sub16Addr = BinaryPrimitives.ReadUInt32LittleEndian(hdr.AsSpan(16 * 4, 4));
+        uint sub17Addr = BinaryPrimitives.ReadUInt32LittleEndian(hdr.AsSpan(17 * 4, 4));
+        if (sub16Addr < baseAddr || sub17Addr <= sub16Addr) return null;
+        int sub16Len = (int)(sub17Addr - sub16Addr);
+        if (sub16Len <= 16 || sub16Len > 16 * 1024 * 1024) return null;
+        long sub16Off = sliceOffset + (sub16Addr - baseAddr);
+
+        var s16 = new byte[sub16Len];
+        stgMapStream.Seek(sub16Off, SeekOrigin.Begin);
+        int read = 0;
+        while (read < s16.Length)
+        {
+            int n = stgMapStream.Read(s16, read, s16.Length - read);
+            if (n <= 0) break;
+            read += n;
+        }
+        if (read < 16) return null;
+
+        int maxSlot = Math.Max(Math.Max(drawSlot, skelSlot), Math.Max(meshSlot, anmSlot)) + 1;
+        if ((maxSlot + 1) * 4 > read) return null;
+        int offDraw = (int)BinaryPrimitives.ReadUInt32LittleEndian(s16.AsSpan(drawSlot * 4, 4));
+        int offSkel = (int)BinaryPrimitives.ReadUInt32LittleEndian(s16.AsSpan(skelSlot * 4, 4));
+        int offMesh = (int)BinaryPrimitives.ReadUInt32LittleEndian(s16.AsSpan(meshSlot * 4, 4));
+        int offMeshEnd = (int)BinaryPrimitives.ReadUInt32LittleEndian(s16.AsSpan((meshSlot + 1) * 4, 4));
+        int offAnm = (int)BinaryPrimitives.ReadUInt32LittleEndian(s16.AsSpan(anmSlot * 4, 4));
+        int offAnmEnd = (int)BinaryPrimitives.ReadUInt32LittleEndian(s16.AsSpan((anmSlot + 1) * 4, 4));
+        if (offDraw <= 0 || offSkel <= offDraw || offMesh <= offSkel || offMeshEnd <= offMesh || offAnm < 0 || offAnmEnd <= offAnm || offMeshEnd > read || offAnmEnd > read)
+            return null;
+
+        byte[] packedMesh = new byte[offMeshEnd - offMesh];
+        Buffer.BlockCopy(s16, offMesh, packedMesh, 0, packedMesh.Length);
+        byte[] mesh = new Wild3PackedBlock(packedMesh).Expand();
+
+        int skelLen = offMesh - offSkel;
+        int anmLen = offAnmEnd - offAnm;
+        var combo = new byte[skelLen + anmLen];
+        Buffer.BlockCopy(s16, offSkel, combo, 0, skelLen);
+        Buffer.BlockCopy(s16, offAnm, combo, skelLen, anmLen);
+        Matrix4x4[]? worldBones = ComputeRestPoseBones(combo, combo.Length, 0, skelLen, skelLen, combo.Length, invertPelvisFrame: false, sampleFrame: sampleFrame);
+        Dictionary<int, int> drawMap = ParseDrawBoneMap(s16, offDraw, offSkel, mesh);
+        return DecodeVifMesh(modelId, mesh, worldBones, drawMap);
+    }
+
+    /// <summary>
     /// Decodes <paramref name="sampleCount"/> skeletal animation frames for one of the 15 rigged models
     /// in <c>STG/STGOBJ.BIN</c> (each entry uses a 5-pointer stride starting at header slot 8: draw, skel, mesh, anm).
     /// </summary>
