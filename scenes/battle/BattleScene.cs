@@ -19,6 +19,7 @@ public partial class BattleScene : Control
 
     private RetailContent _content = null!;
     private PanelContainer? _enemyPanel;
+    private PanelContainer? _partyPanel;
     private PanelContainer? _logPanel;
     private Label _enemyLabel = null!;
     private TextureRect _enemySprite = null!;
@@ -481,7 +482,7 @@ public partial class BattleScene : Control
         logPanel.AddChild(_logLabel);
         AddChild(logPanel);
 
-        PanelContainer partyPanel = CreateAnchoredPanel(0.015f, 0.72f, 0.475f, 0.985f);
+        PanelContainer partyPanel = _partyPanel = CreateAnchoredPanel(0.015f, 0.72f, 0.475f, 0.985f);
         var partyBox = new VBoxContainer { MouseFilter = MouseFilterEnum.Ignore };
         var partyTopRow = new HBoxContainer { MouseFilter = MouseFilterEnum.Ignore };
         partyTopRow.AddThemeConstantOverride("separation", 8);
@@ -2793,7 +2794,7 @@ public partial class BattleScene : Control
         {
             Wild3PartyMember m = _content.World.Party[i];
             string marker = i == _activeMember ? ">" : " ";
-            pLines.Add($"{marker}{m.Name,-8} HP {m.Hp,3}/{m.MaxHp,-3} FP {m.Fp,3}(L{m.ForceLevel}) ARM {m.Bullets}/{m.MaxBullets}{FormatStatusBadges(m)}{battle.FormatMemberBuffTags(i)}");
+            pLines.Add($"{marker}{m.Name,-8} HP {m.Hp,3}/{m.MaxHp,-3} FP {m.Fp,3}(L{m.ForceLevel}) VIT {m.Vit,3}% BLT {m.Bullets}/{m.MaxBullets}{FormatStatusBadges(m)}{battle.FormatMemberBuffTags(i)}");
         }
         _partyLabel.Text = string.Join("\n", pLines);
         if (_content is not null && _activeMember >= 0 && _activeMember < _content.World.Party.Count)
@@ -2802,7 +2803,8 @@ public partial class BattleScene : Control
             string med0 = active.EquippedMediumId >= 0 ? $" [{_content.Catalog?.GuardianSummary(active.EquippedMediumId) ?? "-"}]" : "";
             string med1 = active.MediumSlot1 >= 0 ? $" [{_content.Catalog?.GuardianSummary(active.MediumSlot1) ?? "-"}]" : "";
             string med2 = active.MediumSlot2 >= 0 ? $" [{_content.Catalog?.GuardianSummary(active.MediumSlot2) ?? "-"}]" : "";
-            string meds = (med0.Length + med1.Length + med2.Length) > 0 ? $"{med0}{med1}{med2}" : " [No Medium]";
+            string meds = (med0.Length + med1.Length + med2.Length) > 0 ? $"{med0}{med1}{med2}" : "";
+            if (_partyPanel is not null) _partyPanel.AnchorTop = _content.World.Party.Count <= 1 ? 0.79f : 0.72f;
             int loaded = Math.Clamp(active.Bullets, 0, Math.Max(0, active.MaxBullets));
             int empty = Math.Max(0, active.MaxBullets - loaded);
             string chambers = new string('*', loaded) + new string('-', empty);
