@@ -294,6 +294,28 @@ public partial class StageSceneContracts : Node
                     }
                 }
 
+                // Live audit: Jet solo prologue (Party.Count==1, ActiveLeaderIndex==0, Party[0]=="Jet")
+                // must render and animate Jet's STGANM frames (index 1), NOT Virginia (index 0)!
+                ngScene.OpenPrologueSelect();
+                while (ngScene.SelectedPrologueIndex != 1) ngScene.SelectPrologueIndex(1);
+                ngScene.ConfirmPrologueSelection();
+                await Frames(4);
+                ArrayMesh[] expectedJetIdle = ngContent.LoadDrifterIdleFrames(1);
+                var seenJetMeshes = new System.Collections.Generic.HashSet<Mesh>();
+                for (int jf = 0; jf < 12; jf++)
+                {
+                    await Frames(1);
+                    if (ngScene.Field?.Actors.TryGetValue("0", out Node3D? jp) == true
+                        && jp.GetNodeOrNull<MeshInstance3D>("DrifterAvatar/RetailDrifterMesh") is { Mesh: not null } jMi)
+                    {
+                        foreach (var jm in expectedJetIdle)
+                            if (ReferenceEquals(jMi.Mesh, jm)) { seenJetMeshes.Add(jMi.Mesh); break; }
+                    }
+                }
+                GD.Print($"LIVE_SOLO_JET_AUDIT: party0={ngContent.World.Party[0].Name} leaderIdx={ngContent.World.ActiveLeaderIndex} uniqueJetIdleMeshes={seenJetMeshes.Count}");
+                if (seenJetMeshes.Count < 2)
+                    throw new InvalidOperationException($"Solo Jet prologue did not animate Jet STGANM idle frames (unique={seenJetMeshes.Count}, party0={ngContent.World.Party[0].Name}).");
+
                 ngScene.QueueFree();
                 AddChild(scene);
                 scene.Visible = true;
@@ -1083,6 +1105,28 @@ public partial class StageSceneContracts : Node
                 throw new InvalidOperationException($"Live BattleScene did not animate RetailDrifterMesh across 12 frames (unique={seenBtlDrifterMeshes.Count}).");
             if (seenEnemyIdleMeshes.Count < 2)
                 throw new InvalidOperationException($"Live BattleScene did not animate Enemy mesh across 12 frames (unique={seenEnemyIdleMeshes.Count}).");
+            // Live audit: non-damage Guard command must play Wild3DrifterBattleClip.Guard (not skipped by muzzleFlash!)
+            // AND 1v1 Critter counterattack must play Wild3MonsterAnimClip.Attack!
+            battleScene.SelectCommand(7); // Guard
+            battleScene.ConfirmCommand();
+            ArrayMesh[] expectedGuard = content.LoadDrifterBattleClipFrames(0, Wild3DrifterBattleClip.Guard);
+            ArrayMesh[] expectedMonAtk = content.LoadMonsterClipFrames(120, Wild3MonsterAnimClip.Attack);
+            bool sawGuardMesh = false;
+            bool sawMonAtkMesh = false;
+            for (int gf = 0; gf < 10; gf++)
+            {
+                await Frames(1);
+                if (battleScene.FindChild("RetailDrifterMesh", recursive: true, owned: false) is MeshInstance3D gMi && gMi.Mesh is not null)
+                    foreach (var em in expectedGuard) if (ReferenceEquals(gMi.Mesh, em)) { sawGuardMesh = true; break; }
+                if (enemyRoot is not null && enemyRoot.GetChildCount() > 0 && enemyRoot.GetChild(0) is MeshInstance3D aMi && aMi.Mesh is not null)
+                    foreach (var am in expectedMonAtk) if (ReferenceEquals(aMi.Mesh, am)) { sawMonAtkMesh = true; break; }
+            }
+            GD.Print($"LIVE_ACTION_AUDIT: guardClipPlayed={sawGuardMesh} soloEnemyAtkPlayed={sawMonAtkMesh}");
+            if (!sawGuardMesh)
+                throw new InvalidOperationException("Live BattleScene did not play Guard BTLANM clip on non-damage Guard command.");
+            if (!sawMonAtkMesh)
+                throw new InvalidOperationException("Live BattleScene did not play Monster Attack clip on 1v1 counterattack.");
+            battleScene.SelectCommand(0); // Restore Shoot for the rest of the contract
             if (!battleScene.CrossCommandWheelVisible)
                 throw new InvalidOperationException("BattleScene 4-direction Cross-Command Wheel must be visible.");
             foreach (string arg in OS.GetCmdlineUserArgs())

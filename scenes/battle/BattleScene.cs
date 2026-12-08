@@ -51,6 +51,10 @@ public partial class BattleScene : Control
     private readonly List<Node3D> _partyDrifters3D = [];
     private readonly Wild3DrifterBattleClip[] _drifterClip = [Wild3DrifterBattleClip.Idle, Wild3DrifterBattleClip.Idle, Wild3DrifterBattleClip.Idle, Wild3DrifterBattleClip.Idle];
     private readonly float[] _drifterClipTimer = new float[4];
+    private readonly float[] _drifterClipDuration = [0.72f, 0.72f, 0.72f, 0.72f];
+    private readonly Wild3DrifterBattleClip?[] _drifterQueuedClip = new Wild3DrifterBattleClip?[4];
+    private readonly bool[] _drifterWasKo = new bool[4];
+    private readonly float[] _drifterKoTimer = new float[4];
     private Node3D? _transportMount3D;
     private float _idleAnimCycleSeconds = 2.0f;
 
@@ -1277,15 +1281,31 @@ public partial class BattleScene : Control
 
     private void CounterAttack(string prefix)
     {
-        if (_content is not null && _activeMember >= 0 && _activeMember < _content.World.Party.Count)
-        {
-            int hIdx = DrifterMeshIndex(_content.World.Party[_activeMember].Name);
-            if (_drifterClipTimer[hIdx] <= 0.1f) { _drifterClip[hIdx] = Wild3DrifterBattleClip.Hurt; _drifterClipTimer[hIdx] = 0.50f; }
-        }
         if (Battle is not { } battle) return;
         int attacker = FirstLivingEnemyIndex();
         if (attacker < 0) { _logLabel.Text = prefix; return; }
         int retDmg = battle.EnemyTakeTurn(attacker, _activeMember);
+        if (attacker < _enemyAnimClip.Count && battle.Enemies[attacker].Alive)
+        {
+            _enemyAnimClip[attacker] = (battle.IsBossBattle && ((int)_reticleBobTime & 1) == 1)
+                ? Wild3MonsterAnimClip.Special
+                : Wild3MonsterAnimClip.Attack;
+            _enemyAnimTimer[attacker] = 0.55f;
+        }
+        if (retDmg > 0 && !battle.LastAttackEvaded && _content is not null && _activeMember >= 0 && _activeMember < _content.World.Party.Count)
+        {
+            int hIdx = DrifterMeshIndex(_content.World.Party[_activeMember].Name);
+            if (_drifterClipTimer[hIdx] > 0.05f)
+            {
+                _drifterQueuedClip[hIdx] = Wild3DrifterBattleClip.Hurt;
+            }
+            else
+            {
+                _drifterClip[hIdx] = Wild3DrifterBattleClip.Hurt;
+                _drifterClipDuration[hIdx] = 0.50f;
+                _drifterClipTimer[hIdx] = 0.50f;
+            }
+        }
         int poisonDmg = battle.ApplyEndOfTurnStatus(_activeMember);
         string poisonText = poisonDmg > 0 ? $" (Poison -{poisonDmg})" : "";
         if (battle.Outcome == Wild3BattleOutcome.Defeat)
@@ -2295,14 +2315,6 @@ public partial class BattleScene : Control
             _skillBannerLabel.Modulate = color;
             _skillBannerPanel.Visible = true;
         }
-        if (_muzzleFlash3D is not null && text.StartsWith("-", StringComparison.Ordinal)
-            && _activeMember >= 0 && _activeMember < _partyDrifters3D.Count)
-        {
-            Vector3 pp = _partyDrifters3D[_activeMember].Position;
-            _muzzleFlash3D.Position = new Vector3(pp.X + 1.4f, pp.Y + 3.2f, pp.Z - 2.6f);
-            _muzzleFlash3D.Scale = new Vector3(1.1f, 1.1f, 1.6f);
-            _muzzleFlash3D.Visible = true;
-            _muzzleFlashTimer = 0.28f;
         if (_content is not null && _activeMember >= 0 && _activeMember < _content.World.Party.Count)
         {
             int actIdx = DrifterMeshIndex(_content.World.Party[_activeMember].Name);
@@ -2316,8 +2328,16 @@ public partial class BattleScene : Control
                 7 => Wild3DrifterBattleClip.Guard,
                 _ => Wild3DrifterBattleClip.Special,
             };
+            _drifterClipDuration[actIdx] = 0.72f;
             _drifterClipTimer[actIdx] = 0.72f;
-        }
+            if (_muzzleFlash3D is not null && text.StartsWith("-", StringComparison.Ordinal) && actIdx < _partyDrifters3D.Count)
+            {
+                Vector3 pp = _partyDrifters3D[actIdx].Position;
+                _muzzleFlash3D.Position = new Vector3(pp.X + 1.4f, pp.Y + 3.2f, pp.Z - 2.6f);
+                _muzzleFlash3D.Scale = new Vector3(1.1f, 1.1f, 1.6f);
+                _muzzleFlash3D.Visible = true;
+                _muzzleFlashTimer = 0.28f;
+            }
         }
         if (_partySpellAura3D is not null && !text.StartsWith("-", StringComparison.Ordinal))
         {
@@ -2600,11 +2620,25 @@ public partial class BattleScene : Control
             float pulse = 1.0f + MathF.Sin(_reticleBobTime * 4.5f) * 0.08f;
             _activeDrifterRing3D.Scale = new Vector3(pulse, 1f, pulse);
         }
-        if (_activeDrifterChevron3D is { Visible: true } && _activeMember >= 0 && _activeMember < _partyDrifters3D.Count)
+        if (_activeDrifterChevron3D is { Visible: true } && _activeMember >= 0 && _activeMember < _content.World.Party.Count)
         {
-            Vector3 dp = _partyDrifters3D[_activeMember].Position;
-            _activeDrifterChevron3D.Position = new Vector3(dp.X, 9.4f + MathF.Sin(_reticleBobTime * 5.2f) * 0.45f, dp.Z);
-            _activeDrifterChevron3D.RotateY(dt * 3.0f);
+            int chevIdx = DrifterMeshIndex(_content.World.Party[_activeMember].Name);
+            if (chevIdx >= 0 && chevIdx < _partyDrifters3D.Count)
+            {
+                Vector3 dp = _partyDrifters3D[chevIdx].Position;
+                _activeDrifterChevron3D.Position = new Vector3(dp.X, 9.4f + MathF.Sin(_reticleBobTime * 5.2f) * 0.45f, dp.Z);
+                _activeDrifterChevron3D.RotateY(dt * 3.0f);
+            }
+        }
+        if (_transportMount3D is { } tMount && tMount.GetNodeOrNull<MeshInstance3D>("RetailTransportMesh") is { } tMi)
+        {
+            int tMonId = ActiveBattleMountName == "BattleLombardia3D" ? 6 : 5;
+            ArrayMesh[] tf = _content.LoadMonsterIdleFrames(tMonId);
+            if (tf.Length > 1)
+            {
+                int tfi = (int)(_reticleBobTime * 8f) % tf.Length;
+                if (!ReferenceEquals(tMi.Mesh, tf[tfi])) tMi.Mesh = tf[tfi];
+            }
         }
         int pCount = _content.World.Party.Count;
         float pStartX = -0.5f * (pCount - 1) * 7.2f;
@@ -2618,11 +2652,26 @@ public partial class BattleScene : Control
             {
                 _partyDrifters3D[meshIdx].Position = new Vector3(baseX, 0f, 8.5f);
                 _partyDrifters3D[meshIdx].RotationDegrees = Vector3.Zero;
+                if (!_drifterWasKo[meshIdx])
+                {
+                    _drifterWasKo[meshIdx] = true;
+                    _drifterKoTimer[meshIdx] = 0.65f;
+                }
                 ArrayMesh[] koFrames = _content.LoadDrifterBattleClipFrames(meshIdx, Wild3DrifterBattleClip.Ko);
-                if (koFrames.Length > 0 && dMi is not null && !ReferenceEquals(dMi.Mesh, koFrames[^1]))
-                    dMi.Mesh = koFrames[^1];
+                if (koFrames.Length > 0 && dMi is not null)
+                {
+                    int kfi = koFrames.Length - 1;
+                    if (_drifterKoTimer[meshIdx] > 0f)
+                    {
+                        _drifterKoTimer[meshIdx] -= dt;
+                        float kProg = Math.Clamp(1f - (_drifterKoTimer[meshIdx] / 0.65f), 0f, 0.999f);
+                        kfi = (int)(kProg * koFrames.Length);
+                    }
+                    if (!ReferenceEquals(dMi.Mesh, koFrames[kfi])) dMi.Mesh = koFrames[kfi];
+                }
                 continue;
             }
+            _drifterWasKo[meshIdx] = false;
             if (Battle?.Outcome == Wild3BattleOutcome.Victory)
             {
                 _partyDrifters3D[meshIdx].Position = new Vector3(baseX, 0f, 5.5f);
@@ -2644,23 +2693,42 @@ public partial class BattleScene : Control
             Wild3DrifterBattleClip activeClip = _content.World.Party[i].Hp * 4 < _content.World.Party[i].MaxHp
                 ? Wild3DrifterBattleClip.LowHp
                 : Wild3DrifterBattleClip.Idle;
-            float clipFps = 8f;
+            bool oneShot = false;
+            float oneShotProg = 0f;
             if (_drifterClipTimer[meshIdx] > 0f)
             {
                 _drifterClipTimer[meshIdx] -= dt;
                 activeClip = _drifterClip[meshIdx];
-                clipFps = 14f;
-                if (_drifterClipTimer[meshIdx] <= 0f) _drifterClip[meshIdx] = Wild3DrifterBattleClip.Idle;
+                oneShot = true;
+                float dur = MathF.Max(0.1f, _drifterClipDuration[meshIdx]);
+                oneShotProg = Math.Clamp(1f - (_drifterClipTimer[meshIdx] / dur), 0f, 0.999f);
+                if (_drifterClipTimer[meshIdx] <= 0f)
+                {
+                    if (_drifterQueuedClip[meshIdx] is { } qClip)
+                    {
+                        _drifterQueuedClip[meshIdx] = null;
+                        _drifterClip[meshIdx] = qClip;
+                        _drifterClipDuration[meshIdx] = 0.50f;
+                        _drifterClipTimer[meshIdx] = 0.50f;
+                    }
+                    else
+                    {
+                        _drifterClip[meshIdx] = Wild3DrifterBattleClip.Idle;
+                    }
+                }
             }
             else if (i == _activeMember && _muzzleFlashTimer > 0f)
             {
                 activeClip = Wild3DrifterBattleClip.Shoot;
-                clipFps = 14f;
+                oneShot = true;
+                oneShotProg = Math.Clamp(1f - (_muzzleFlashTimer / 0.28f), 0f, 0.999f);
             }
             ArrayMesh[] dFrames = _content.LoadDrifterBattleClipFrames(meshIdx, activeClip);
             if (dFrames.Length > 0 && dMi is not null)
             {
-                int dfi = ((int)(_reticleBobTime * clipFps) + i * 2) % dFrames.Length;
+                int dfi = oneShot
+                    ? (int)(oneShotProg * dFrames.Length)
+                    : ((int)(_reticleBobTime * 8f) + i * 2) % dFrames.Length;
                 if (!ReferenceEquals(dMi.Mesh, dFrames[dfi])) dMi.Mesh = dFrames[dfi];
             }
             if (_partyDrifters3D[meshIdx].GetNodeOrNull<MeshInstance3D>("BattleHorse3D/RiggedHorseMesh") is { } bhMi)

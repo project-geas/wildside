@@ -1860,11 +1860,24 @@ public partial class StageScene : Node3D
         return leader;
     }
 
+    private int ActiveDrifterIndex()
+    {
+        if (_content.World.Party.Count == 0) return 0;
+        int li = Math.Clamp(_content.World.ActiveLeaderIndex, 0, _content.World.Party.Count - 1);
+        return _content.World.Party[li].Name switch
+        {
+            "Jet" => 1,
+            "Clive" => 2,
+            "Gallows" => 3,
+            _ => 0,
+        };
+    }
+
     private void SyncFieldAvatarAppearance()
     {
         if (!_field.Actors.TryGetValue("0", out Node3D? playerNode)) return;
         if (playerNode.GetNodeOrNull<Node3D>("DrifterAvatar") is not { } avatar) return;
-        int idx = Math.Clamp(_content.World.ActiveLeaderIndex, 0, 3);
+        int idx = ActiveDrifterIndex();
         foreach (Node child in playerNode.GetChildren())
             if (child is Node3D n3 && child.Name != "DrifterAvatar" && child.Name != "FieldTransportMount3D" && child.Name != "FieldToolEffect3D")
                 n3.Visible = false;
@@ -3321,6 +3334,15 @@ public partial class StageScene : Node3D
                     wl.RotationDegrees = new Vector3(0f, 16f, -10f + flap);
                 if (activeMount.GetNodeOrNull<MeshInstance3D>("WingRight") is { } wr)
                     wr.RotationDegrees = new Vector3(0f, -16f, 10f - flap);
+                if (activeMount.GetNodeOrNull<MeshInstance3D>("RetailLombardiaMesh") is { } lMi)
+                {
+                    ArrayMesh[] lf = _content.LoadMonsterIdleFrames(6);
+                    if (lf.Length > 1)
+                    {
+                        int lfi = (int)(_transportAnimTime * 8f) % lf.Length;
+                        if (!ReferenceEquals(lMi.Mesh, lf[lfi])) lMi.Mesh = lf[lfi];
+                    }
+                }
             }
             else if (tMode == Wild3Transport.Sandcraft)
             {
@@ -3328,11 +3350,29 @@ public partial class StageScene : Node3D
                 activeMount.Position = new Vector3(0f, 4f + hover, 0f);
                 if (rideActor.GetNodeOrNull<Node3D>("DrifterAvatar") is { } rider)
                     rider.Position = new Vector3(0f, 14f + hover, 0f);
+                if (activeMount.GetNodeOrNull<MeshInstance3D>("RetailSandcraftMesh") is { } sMi)
+                {
+                    ArrayMesh[] sf = _content.LoadMonsterIdleFrames(5);
+                    if (sf.Length > 1)
+                    {
+                        int sfi = (int)(_transportAnimTime * 8f) % sf.Length;
+                        if (!ReferenceEquals(sMi.Mesh, sf[sfi])) sMi.Mesh = sf[sfi];
+                    }
+                }
             }
             else if (tMode == Wild3Transport.Horse)
             {
                 float sway = MathF.Sin(_transportAnimTime * 3.6f) * 0.45f;
                 activeMount.Position = new Vector3(0f, sway, 0f);
+                if (activeMount.GetNodeOrNull<MeshInstance3D>("RiggedMountMesh") is { } hMi)
+                {
+                    ArrayMesh[] hf = _content.LoadStgObjFrames(7);
+                    if (hf.Length > 1)
+                    {
+                        int hfi = (int)(_transportAnimTime * 8f) % hf.Length;
+                        if (!ReferenceEquals(hMi.Mesh, hf[hfi])) hMi.Mesh = hf[hfi];
+                    }
+                }
             }
         }
         UpdateCompassHud();
@@ -3419,7 +3459,7 @@ public partial class StageScene : Node3D
                         && playerNode.GetNodeOrNull<Node3D>("DrifterAvatar") is { } walkAvatar)
                     {
                         _walkAnimTime += (float)delta;
-                        int leaderIdx = Math.Clamp(_content.World.ActiveLeaderIndex, 0, 3);
+                        int leaderIdx = ActiveDrifterIndex();
                         bool sprinting = Input.IsActionPressed("ps_square") || Input.IsKeyPressed(Key.Shift);
                         ArrayMesh[] moveFrames = sprinting ? _content.LoadDrifterRunFrames(leaderIdx) : _content.LoadDrifterWalkFrames(leaderIdx);
                         if (moveFrames.Length > 0 && walkAvatar.GetNodeOrNull<MeshInstance3D>("RetailDrifterMesh") is { } walkMi)
@@ -3435,7 +3475,7 @@ public partial class StageScene : Node3D
                     && playerNode.GetNodeOrNull<Node3D>("DrifterAvatar") is { } idleAvatar)
                 {
                     _walkAnimTime += (float)delta;
-                    int leaderIdx = Math.Clamp(_content.World.ActiveLeaderIndex, 0, 3);
+                    int leaderIdx = ActiveDrifterIndex();
                     ArrayMesh[] frames;
                     float fps;
                     if (_toolAnimTimer > 0f)
@@ -4448,7 +4488,7 @@ public partial class StageScene : Node3D
             || EndingMoviePlaying;
         _compassPanel.Visible = !overlayActive;
         if (overlayActive) return;
-        int leaderIdx = Math.Clamp(_content.World.ActiveLeaderIndex, 0, 3);
+        int leaderIdx = ActiveDrifterIndex();
         if (_lastCompassLeader != leaderIdx && _compassPortraitFrame is not null)
         {
             _lastCompassLeader = leaderIdx;
