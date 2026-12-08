@@ -724,12 +724,12 @@ public partial class StageScene : Node3D
                                     if (isPrimary && flen >= 10f && MathF.Abs(fn.Y) / flen >= 0.55f)
                                     {
                                         float fAvgY = (fv0.Y + fv1.Y + fv2.Y) / 3f;
-                                        if (fAvgY <= minY + (maxY - minY) * 0.72f)
+                                        if ((maxY - minY) <= 100f || fAvgY <= minY + (maxY - minY) * 0.72f)
                                             _roomFloorTris.Add((fv0, fv1, fv2));
                                     }
                                     if (!isPrimary || flen < 120f || MathF.Abs(fn.Y) / flen < 0.85f) continue;
                                     float avgY = (fv0.Y + fv1.Y + fv2.Y) / 3f;
-                                    if (avgY > minY + (maxY - minY) * 0.65f) continue; // ignore ceiling triangles
+                                    if ((maxY - minY) > 100f && avgY > minY + (maxY - minY) * 0.65f) continue; // ignore ceiling triangles
                                     float tx = (fv0.X + fv1.X + fv2.X) / 3f;
                                     float tz = (fv0.Z + fv1.Z + fv2.Z) / 3f;
                                     // In tall multi-tier dungeons, prefer main elevated walkways; in towns/indoors, prefer the ground floor (not bar counters/tables).
@@ -740,7 +740,7 @@ public partial class StageScene : Node3D
                             }
                         }
                         candidates.Sort((a, b) => a.Score.CompareTo(b.Score));
-                        float bestFloorX = cx, bestFloorY = 0f, bestFloorZ = cz;
+                        float bestFloorX = cx, bestFloorY = minY, bestFloorZ = cz;
                         if (candidates.Count > 0)
                         {
                             bestFloorX = candidates[0].X; bestFloorY = candidates[0].Y; bestFloorZ = candidates[0].Z;
@@ -4828,12 +4828,35 @@ public partial class StageScene : Node3D
             }
         }
         _saveGemNode = new Node3D { Name = "StageSaveGem", Position = new Vector3(gemX, gemY, gemZ), Scale = new Vector3(0.68f, 0.68f, 0.68f) };
-        var pedMat = CreateCelMaterial(new Color(0.42f, 0.40f, 0.38f), 0.55f);
+        var pedMat = new StandardMaterial3D
+        {
+            AlbedoColor = new Color(0.42f, 0.40f, 0.38f),
+            DiffuseMode = BaseMaterial3D.DiffuseModeEnum.Toon,
+            Roughness = 0.85f,
+        };
+        var pedTrimMat = new StandardMaterial3D
+        {
+            AlbedoColor = new Color(0.56f, 0.52f, 0.46f),
+            DiffuseMode = BaseMaterial3D.DiffuseModeEnum.Toon,
+            Roughness = 0.78f,
+        };
         _saveGemNode.AddChild(new MeshInstance3D
         {
-            Mesh = new CylinderMesh { TopRadius = 5.5f, BottomRadius = 7.5f, Height = 8f },
-            Position = new Vector3(0f, 4f, 0f),
+            Mesh = new CylinderMesh { TopRadius = 7.2f, BottomRadius = 8.0f, Height = 2.4f, RadialSegments = 12 },
+            Position = new Vector3(0f, 1.2f, 0f),
+            MaterialOverride = pedTrimMat,
+        });
+        _saveGemNode.AddChild(new MeshInstance3D
+        {
+            Mesh = new CylinderMesh { TopRadius = 5.2f, BottomRadius = 6.4f, Height = 5.4f, RadialSegments = 12 },
+            Position = new Vector3(0f, 5.1f, 0f),
             MaterialOverride = pedMat,
+        });
+        _saveGemNode.AddChild(new MeshInstance3D
+        {
+            Mesh = new CylinderMesh { TopRadius = 5.8f, BottomRadius = 5.4f, Height = 1.2f, RadialSegments = 12 },
+            Position = new Vector3(0f, 8.2f, 0f),
+            MaterialOverride = pedTrimMat,
         });
         var gemMat = new StandardMaterial3D
         {
