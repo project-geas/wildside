@@ -817,6 +817,14 @@ public partial class BattleScene : Control
         _enemyMonsterIds.Clear();
         _enemyAnimFrames.Clear();
         _enemyAnimClip.Clear();
+        for (int di = 0; di < 4; di++)
+        {
+            _drifterClip[di] = Wild3DrifterBattleClip.Idle;
+            _drifterClipTimer[di] = 0f;
+            _drifterQueuedClip[di] = null;
+            _drifterWasKo[di] = false;
+            _drifterKoTimer[di] = 0f;
+        }
         _enemyAnimTimer.Clear();
         foreach (Label3D oldL in _enemyLabels3D) oldL.QueueFree();
         _enemyLabels3D.Clear();

@@ -3476,14 +3476,14 @@ public partial class StageScene : Node3D
                     }
                 }
             }
-            if (!movedThisFrame && _content.World.ActiveTransport == Wild3Transport.Foot
+            if ((!movedThisFrame || _content.World.ActiveTransport != Wild3Transport.Foot)
                 && playerNode.GetNodeOrNull<Node3D>("DrifterAvatar") is { } idleAvatar)
             {
                 _walkAnimTime += (float)delta;
                 int leaderIdx = ActiveDrifterIndex();
                 ArrayMesh[] frames;
                 float fps;
-                if (_toolAnimTimer > 0f)
+                if (_toolAnimTimer > 0f && _content.World.ActiveTransport == Wild3Transport.Foot)
                 {
                     _toolAnimTimer -= (float)delta;
                     frames = _content.LoadDrifterToolFrames(leaderIdx);
@@ -3499,8 +3499,11 @@ public partial class StageScene : Node3D
                     int fi = (int)(_walkAnimTime * fps) % frames.Length;
                     if (!ReferenceEquals(idleMi.Mesh, frames[fi])) idleMi.Mesh = frames[fi];
                 }
-                idleAvatar.Position = Vector3.Zero;
-                idleAvatar.RotationDegrees = Vector3.Zero;
+                if (_content.World.ActiveTransport == Wild3Transport.Foot)
+                {
+                    idleAvatar.Position = Vector3.Zero;
+                    idleAvatar.RotationDegrees = Vector3.Zero;
+                }
             }
             Vector3 pos = playerNode.Position;
             if (_lastPlayerPos is { } prev)
