@@ -324,6 +324,26 @@ public partial class StageSceneContracts : Node
                         GD.Print($"CH1_TOWN: stage={townStage} slice={ngScene.StageSlice} p0={tp}");
                         GetViewport().GetTexture().GetImage().SavePng(Path.Combine(captureDir, file));
                     }
+                    if (ngContent.Catalog is { } soloCat) ngContent.World.SetPrologueSoloParty(soloCat, 0);
+                    ngScene.Load("d01.bin", null);
+                    await Frames(6);
+                    var soloBtl = ngScene.StartBattleOverlay(ngScene.StageEncounterFormation());
+                    await Frames(25);
+                    GetViewport().GetTexture().GetImage().SavePng(Path.Combine(captureDir, "solo_01_crossfire.png"));
+                    // Trigger interactive Shoot via real InputEventAction!
+                    var evCircle = new InputEventAction { Action = "ps_circle", Pressed = true };
+                    soloBtl._UnhandledInput(evCircle); // enters TargetSelect (2 enemies)
+                    await Frames(4);
+                    GetViewport().GetTexture().GetImage().SavePng(Path.Combine(captureDir, "solo_02_target_select.png"));
+                    soloBtl._UnhandledInput(evCircle); // confirms Shoot -> starts Sequential RFX Round Execution!
+                    await Frames(10);
+                    GetViewport().GetTexture().GetImage().SavePng(Path.Combine(captureDir, "solo_03_action_tracer.png"));
+                    await Frames(22);
+                    GetViewport().GetTexture().GetImage().SavePng(Path.Combine(captureDir, "solo_04_impact_popup.png"));
+                    await Frames(60);
+                    GetViewport().GetTexture().GetImage().SavePng(Path.Combine(captureDir, "solo_05_enemy_turn.png"));
+                    if (GodotObject.IsInstanceValid(soloBtl)) soloBtl.QueueFree();
+                    await Frames(2);
                 }
 
                 // Live audit: Jet solo prologue (Party.Count==1, ActiveLeaderIndex==0, Party[0]=="Jet")

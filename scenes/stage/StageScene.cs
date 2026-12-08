@@ -4284,6 +4284,9 @@ public partial class StageScene : Node3D
         int pIdx = ActivePrologueIndex();
         if (pIdx >= 0 && (_content.World.CompletedPrologues & (1 << pIdx)) == 0)
         {
+            // Retail D01 Gob's Hideout: early rooms spawn 2x Gob (98, 98); Hobgob (102) is the deeper boss chamber.
+            if (pIdx == 0 && StageSlice < 11)
+                return [98, 98];
             return pIdx switch
             {
                 0 => Wild3World.StoryBossFormation(Wild3StoryBeat.VirginiaPrologue),
@@ -4597,7 +4600,16 @@ public partial class StageScene : Node3D
                     return;
                 }
                 int prologueIdx = ActivePrologueIndex();
-                if (prologueIdx >= 0 && (_content.World.CompletedPrologues & (1 << prologueIdx)) == 0)
+                int[] prologueBoss = prologueIdx switch
+                {
+                    0 => Wild3World.StoryBossFormation(Wild3StoryBeat.VirginiaPrologue),
+                    1 => Wild3World.StoryBossFormation(Wild3StoryBeat.JetPrologue),
+                    2 => Wild3World.StoryBossFormation(Wild3StoryBeat.ClivePrologue),
+                    3 => Wild3World.StoryBossFormation(Wild3StoryBeat.GallowsPrologue),
+                    _ => [],
+                };
+                bool defeatedPrologueBoss = prologueBoss.Length > 0 && Array.IndexOf(monsterIds, prologueBoss[0]) >= 0;
+                if (prologueIdx >= 0 && defeatedPrologueBoss && (_content.World.CompletedPrologues & (1 << prologueIdx)) == 0)
                 {
                     _content.World.CompletePrologue(prologueIdx);
                     if (_content.World.CompletedPrologueCount < 4)
@@ -5207,24 +5219,32 @@ public partial class StageScene : Node3D
     private void SpawnStandoffDrifters()
     {
         if (!_field.Actors.TryGetValue("0", out Node3D? p0)) return;
-        Vector3 center = p0.Position;
-        var offsets = new (int Id, Vector3 Offset, float Yaw)[]
+        Vector3 basePos = p0.Position;
+        Vector3 standoffCenter = new Vector3(basePos.X, basePos.Y, basePos.Z - 22f);
+        // Place Virginia at front-left of the 4-way standoff and orient her toward the center.
+        p0.Position = new Vector3(basePos.X - 18f, basePos.Y, basePos.Z + 6f);
+        Vector3 vDir = standoffCenter - p0.Position;
+        p0.Rotation = new Vector3(0f, Mathf.Atan2(-vDir.X, -vDir.Z), 0f);
+        var offsets = new (int Id, Vector3 Offset)[]
         {
-            (1, new Vector3(-36f, 0f, -26f), 0.7f),   // Jet
-            (2, new Vector3( 36f, 0f, -26f), -0.7f),  // Clive
-            (3, new Vector3(  0f, 0f, -44f), 0.0f),   // Gallows
+            (1, new Vector3(-32f, 0f, -26f)),  // Jet (back-left)
+            (2, new Vector3( 32f, 0f, -26f)),  // Clive (back-right)
+            (3, new Vector3( 18f, 0f, -44f)),  // Gallows (far-right)
         };
-        foreach (var (id, off, yaw) in offsets)
+        foreach (var (id, off) in offsets)
         {
             if (_content.LoadDrifterMesh(id) is not { } mesh) continue;
             Aabb bounds = mesh.GetAabb();
             float targetH = id == 3 ? 31f : (id == 2 ? 30f : 28.5f);
             float s = bounds.Size.Y > 0.1f ? targetH / bounds.Size.Y : 0.18f;
             Vector3 bCenter = bounds.GetCenter();
+            Vector3 npcPos = new Vector3(basePos.X + off.X, basePos.Y, basePos.Z + off.Z);
+            Vector3 toCenter = standoffCenter - npcPos;
+            float yaw = Mathf.Atan2(-toCenter.X, -toCenter.Z);
             var npc = new Node3D
             {
                 Name = $"StandoffDrifter_{id}",
-                Position = new Vector3(center.X + off.X, center.Y, center.Z + off.Z),
+                Position = npcPos,
                 Rotation = new Vector3(0f, yaw, 0f),
                 Scale = new Vector3(s, s, s),
             };

@@ -40,6 +40,7 @@ public partial class BattleScene : Control
     public IReadOnlyList<Wild3QueuedCommand> QueuedCommands => _queuedCommands;
     private ProceduralSkyMaterial? _arenaSkyMat;
     private StandardMaterial3D? _arenaFloorMat;
+    private Node3D? _dungeonArenaWalls;
     private StandardMaterial3D? _arenaRingMat;
     private StandardMaterial3D? _arenaMesaMat;
     private StandardMaterial3D? _arenaOrbMat;
@@ -271,7 +272,33 @@ public partial class BattleScene : Control
         _arenaMesaMat = CreateCelMaterial(new Color(0.36f, 0.20f, 0.14f), 0.75f);
         _arenaOrbMat = CreateEmissiveMaterial(new Color(1.0f, 0.92f, 0.56f), new Color(1.0f, 0.86f, 0.44f), 1.4f);
         _arenaOrbHaloMat = CreateEmissiveMaterial(new Color(1.0f, 0.84f, 0.42f, 0.35f), new Color(1.0f, 0.78f, 0.34f), 1.2f, alpha: true);
-        // Keep the Filgaia desert battle arena open and clear of synthetic floating props.
+        // Dungeon cavern perimeter pillars/walls (shown in dungeon encounters like D01 Gob's Hideout, hidden on Filgaia overworld).
+        _dungeonArenaWalls = new Node3D { Name = "DungeonArenaWalls", Visible = false };
+        var rockMat = new StandardMaterial3D
+        {
+            AlbedoColor = new Color(0.42f, 0.30f, 0.22f),
+            Roughness = 0.96f,
+        };
+        if (_content.LoadBattleObjectTexture(2) is { } rockTex)
+        {
+            rockMat.AlbedoTexture = rockTex;
+            rockMat.Uv1Scale = new Vector3(2f, 3f, 1f);
+        }
+        for (int wi = 0; wi < 14; wi++)
+        {
+            float ang = wi * (MathF.Tau / 14f) + 0.14f;
+            float rad = 46f + (wi % 3) * 5.5f;
+            float h = 24f + (wi % 4) * 6f;
+            float r = 6.5f + (wi % 3) * 2.5f;
+            _dungeonArenaWalls.AddChild(new MeshInstance3D
+            {
+                Mesh = new CylinderMesh { TopRadius = r * 0.72f, BottomRadius = r, Height = h, RadialSegments = 7 },
+                Position = new Vector3(MathF.Cos(ang) * rad, h * 0.45f, MathF.Sin(ang) * rad),
+                Rotation = new Vector3(0f, ang, 0f),
+                MaterialOverride = rockMat,
+            });
+        }
+        _arenaSubViewport.AddChild(_dungeonArenaWalls);
 
         // 3-point lighting: warm key + cool opposite fill + overhead rim so 3D PS2 meshes never show harsh black halves.
         _arenaSubViewport.AddChild(new DirectionalLight3D { RotationDegrees = new Vector3(-35f, 35f, 0f), LightEnergy = 1.15f, LightColor = new Color(1.0f, 0.95f, 0.86f) });
@@ -1475,6 +1502,8 @@ public partial class BattleScene : Control
                 ? new Color(0.56f, 0.46f, 0.36f)
                 : new Color(0.84f, 0.60f, 0.36f);
         }
+        if (_dungeonArenaWalls is not null)
+            _dungeonArenaWalls.Visible = isDungeon;
     }
 
     public override void _UnhandledInput(InputEvent @event)
@@ -1842,8 +1871,8 @@ public partial class BattleScene : Control
             // Cinematic over-the-shoulder action camera!
             Vector3 dir = toTarget.LengthSquared() > 0.01f ? toTarget.Normalized() : new Vector3(0f, 0f, -1f);
             Vector3 side = new(-dir.Z, 0f, dir.X);
-            _actionCamEye = aPos - dir * 13.5f + side * 5.2f + new Vector3(0f, 7.2f, 0f);
-            _actionCamLook = aPos.Lerp(tPos, 0.55f) + new Vector3(0f, 4.0f, 0f);
+            _actionCamEye = aPos - dir * 17.5f + side * 6.5f + new Vector3(0f, 8.5f, 0f);
+            _actionCamLook = aPos.Lerp(tPos, 0.55f) + new Vector3(0f, 4.2f, 0f);
             _actionCamTimer = _execDuration;
 
             if (meshIdx >= 0 && meshIdx < 4)
@@ -1905,8 +1934,9 @@ public partial class BattleScene : Control
 
             Vector3 dir = toVictim.LengthSquared() > 0.01f ? toVictim.Normalized() : new Vector3(0f, 0f, 1f);
             Vector3 side = new(-dir.Z, 0f, dir.X);
-            _actionCamEye = ePos + dir * 18f + side * 8.5f + new Vector3(0f, 8.2f, 0f);
-            _actionCamLook = ePos.Lerp(vPos, 0.48f) + new Vector3(0f, 4.0f, 0f);
+            Vector3 midEv = ePos.Lerp(vPos, 0.50f);
+            _actionCamEye = midEv + side * 20f + dir * 12f + new Vector3(0f, 11.5f, 0f);
+            _actionCamLook = midEv + new Vector3(0f, 4.5f, 0f);
             _actionCamTimer = _execDuration;
 
             if (step.ActorIndex < _enemyAnimClip.Count)
@@ -2161,12 +2191,12 @@ public partial class BattleScene : Control
         if (_crossDown is not null) { _crossDown.Text = "▼Defend"; _crossDown.Modulate = _crossDir == 2 ? hi : dim; }
         if (_crossLeft is not null) { _crossLeft.Text = "◀Item"; _crossLeft.Modulate = _crossDir == 3 ? hi : dim; }
         if (_cmdPanel is not null) _cmdPanel.Visible = !IsExecutingRound && Battle.Outcome == Wild3BattleOutcome.Ongoing && _uiMode != BattleUiMode.CrossWheel;
+        if (_targetReticle3D is not null) _targetReticle3D.Visible = !IsExecutingRound && Battle.Outcome == Wild3BattleOutcome.Ongoing && _uiMode == BattleUiMode.TargetSelect;
         if (_enemyPanel is not null && Battle.Enemies.Count > 0)
         {
             Wild3Enemy curE = Battle.Enemies[Math.Clamp(_selectedEnemy, 0, Battle.Enemies.Count - 1)];
-            _enemyPanel.Visible = Battle.Outcome == Wild3BattleOutcome.Ongoing && (_uiMode == BattleUiMode.TargetSelect || curE.Analyzed);
+            _enemyPanel.Visible = Battle.Outcome == Wild3BattleOutcome.Ongoing && curE.Analyzed;
             if (_enemyHpBar is not null) _enemyHpBar.Visible = curE.Analyzed;
-            if (!curE.Analyzed) _enemyLabel.Text = $"► {curE.Name}";
         }
 
         if (_cmdHeaderLabel is not null)
@@ -2200,12 +2230,13 @@ public partial class BattleScene : Control
         else if (_uiMode == BattleUiMode.TargetSelect)
         {
             Wild3Enemy tgt = Battle.Enemies[Math.Clamp(_selectedEnemy, 0, Battle.Enemies.Count - 1)];
+            string hpLine = tgt.Analyzed ? $"  HP: {tgt.Hp} / {tgt.MaxHp}" : "  HP: ??? / ???";
             string[] lines =
             [
-                $"► Target: {tgt.Name}",
-                $"  HP: {tgt.Hp} / {tgt.MaxHp}",
-                $"  [Left/Right] Cycle Target",
-                $"  [Circle] Confirm  [Cross] Back",
+                $"► {tgt.Name}",
+                hpLine,
+                "  [Left/Right] Switch Target",
+                "  [Circle] Fire   [Cross] Back",
             ];
             for (int i = 0; i < _commandLabels.Length; i++)
             {
@@ -2213,7 +2244,7 @@ public partial class BattleScene : Control
                 _commandLabels[i].Modulate = i == 0 ? hi : dim;
             }
             if (_commandHintLabel is not null)
-                _commandHintLabel.Text = tgt.Analyzed ? tgt.FormatAffinitySummary() : "Press [Circle] to lock target";
+                _commandHintLabel.Text = tgt.Analyzed ? tgt.FormatAffinitySummary() : "";
         }
         else
         {
@@ -2845,7 +2876,7 @@ public partial class BattleScene : Control
             float topY = selMesh.Mesh is { } sm ? sm.GetAabb().Size.Y * selMesh.Scale.Y : 10.8f;
             _targetReticleBaseY = Math.Clamp(topY + 1.0f, 8.2f, 14.2f);
             _targetReticle3D.Position = new Vector3(ep.X, _targetReticleBaseY, ep.Z);
-            _targetReticle3D.Visible = true;
+            _targetReticle3D.Visible = _uiMode == BattleUiMode.TargetSelect;
             _enemyTargetRing3D.Position = new Vector3(ep.X, 0.22f, ep.Z);
             _enemyTargetRing3D.Visible = false && true;
         }
@@ -3007,7 +3038,7 @@ public partial class BattleScene : Control
         if (_enemyPanel is not null && battle.Enemies.Count > 0)
         {
             Wild3Enemy curE = battle.Enemies[Math.Clamp(_selectedEnemy, 0, battle.Enemies.Count - 1)];
-            _enemyPanel.Visible = ongoing && (_uiMode == BattleUiMode.TargetSelect || curE.Analyzed);
+            _enemyPanel.Visible = ongoing && curE.Analyzed;
             if (_enemyHpBar is not null) _enemyHpBar.Visible = curE.Analyzed;
             if (!curE.Analyzed) _enemyLabel.Text = $"► {curE.Name}";
         }
@@ -3676,6 +3707,59 @@ public partial class BattleScene : Control
                 else
                 {
                     _enemyMeshes3D[ei].Rotation = new Vector3(0f, _cfEnemyYaw[ei], 0f);
+                }
+            }
+        }
+        // Pairwise Cross-Fire separation: prevent enemies or drifters from overlapping/clipping into each other.
+        if (Battle?.Outcome == Wild3BattleOutcome.Ongoing)
+        {
+            const float minEnemySep = 11.5f;
+            for (int a = 0; a < _cfEnemyPos.Count; a++)
+            {
+                if (a >= Battle.Enemies.Count || !Battle.Enemies[a].Alive) continue;
+                for (int b = a + 1; b < _cfEnemyPos.Count; b++)
+                {
+                    if (b >= Battle.Enemies.Count || !Battle.Enemies[b].Alive) continue;
+                    Vector3 diff = _cfEnemyPos[a] - _cfEnemyPos[b];
+                    diff.Y = 0f;
+                    float d = diff.Length();
+                    if (d < minEnemySep)
+                    {
+                        Vector3 push = d > 0.01f ? diff / d : new Vector3(1f, 0f, 0f);
+                        float half = (minEnemySep - d) * 0.52f;
+                        _cfEnemyPos[a] += push * half;
+                        _cfEnemyPos[b] -= push * half;
+                        Vector3 ca = a < _cfEnemyCenterOffset.Count ? _cfEnemyCenterOffset[a] : Vector3.Zero;
+                        float fa = a < _cfEnemyFloorOffset.Count ? _cfEnemyFloorOffset[a] : 0f;
+                        _enemyMeshes3D[a].Position = new Vector3(_cfEnemyPos[a].X + ca.X, fa, _cfEnemyPos[a].Z + ca.Z);
+                        Vector3 cb = b < _cfEnemyCenterOffset.Count ? _cfEnemyCenterOffset[b] : Vector3.Zero;
+                        float fb = b < _cfEnemyFloorOffset.Count ? _cfEnemyFloorOffset[b] : 0f;
+                        _enemyMeshes3D[b].Position = new Vector3(_cfEnemyPos[b].X + cb.X, fb, _cfEnemyPos[b].Z + cb.Z);
+                    }
+                }
+            }
+            const float minPartySep = 5.5f;
+            int pCountSep = Math.Min(_content.World.Party.Count, 4);
+            for (int a = 0; a < pCountSep; a++)
+            {
+                if (_content.World.Party[a].Hp <= 0) continue;
+                int ma = DrifterMeshIndex(_content.World.Party[a].Name);
+                for (int b = a + 1; b < pCountSep; b++)
+                {
+                    if (_content.World.Party[b].Hp <= 0) continue;
+                    int mb = DrifterMeshIndex(_content.World.Party[b].Name);
+                    Vector3 diff = _cfPartyPos[ma] - _cfPartyPos[mb];
+                    diff.Y = 0f;
+                    float d = diff.Length();
+                    if (d < minPartySep)
+                    {
+                        Vector3 push = d > 0.01f ? diff / d : new Vector3(1f, 0f, 0f);
+                        float half = (minPartySep - d) * 0.52f;
+                        _cfPartyPos[ma] += push * half;
+                        _cfPartyPos[mb] -= push * half;
+                        _partyDrifters3D[ma].Position = _cfPartyPos[ma];
+                        _partyDrifters3D[mb].Position = _cfPartyPos[mb];
+                    }
                 }
             }
         }
