@@ -229,7 +229,7 @@ public partial class StageSceneContracts : Node
                     if (arg.StartsWith("--capture-newgame=", StringComparison.Ordinal))
                         captureDir = Path.GetDirectoryName(arg["--capture-newgame=".Length..]) ?? ".";
 
-                for (int step = 0; step < 12 && ngScene.OpeningCutsceneActive && ngScene.StageSlice != 910; step++)
+                for (int step = 0; step < 30 && ngScene.OpeningCutsceneActive && ngScene.StageSlice != 910; step++)
                     ngScene.AdvanceOpeningCutscene();
                 await Frames(4);
                 GD.Print($"NEWGAME_STANDOFF: slice={ngScene.StageSlice} active={ngScene.OpeningCutsceneActive} dlg={ngScene.ActiveDialogue}");

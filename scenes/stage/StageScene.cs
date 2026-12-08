@@ -253,10 +253,10 @@ public partial class StageScene : Node3D
     public int SelectedPrologueIndex { get; private set; }
     private static readonly (string Drifter, string ShortName, string Subtitle, string Stage, string Gear)[] PrologueChoices =
     [
-        ("Virginia Maxwell",  "Virginia", "D01 Gob's Hideout",       "d01.bin", "Twin Shooters / Tindercrest"),
-        ("Jet Enduro",        "Jet",      "D04 Doomed to Obscurity", "d04.bin", "Assault Rifle / Boomerang"),
-        ("Clive Winslett",    "Clive",    "D02 Den of Miasma",       "d02.bin", "Sniper Rifle / Bombs"),
-        ("Gallows Carradine", "Gallows",  "D03 Fallen Sanctuary",    "d03.bin", "Shotgun / Freezer"),
+        ("Virginia Maxwell",  "Virginia", "Gob's Hideout",       "d01.bin", "Rapier Ex / 93R & Tindercrest"),
+        ("Jet Enduro",        "Jet",      "Doomed to Obscurity", "d04.bin", "Airget-lamh B/V2 & Boomerang"),
+        ("Clive Winslett",    "Clive",    "Den of Miasma",       "d02.bin", "Gungnir HAG35 & Bombs"),
+        ("Gallows Carradine", "Gallows",  "Fallen Sanctuary",    "d03.bin", "Coyote M17F & Freezer"),
     ];
     private Vector3? _lastPlayerPos;
     private float _encounterWarningTimer;
@@ -526,11 +526,11 @@ public partial class StageScene : Node3D
         if (_choicePanel is not null) _choicePanel.Visible = false;
         switch (Stage.Name.ToLowerInvariant())
         {
-            case "d01.bin": _content.World.ActiveLeaderIndex = 0; ShowChapterTitleCard("VIRGINIA'S PROLOGUE", "D01 Gob's Hideout"); break;
-            case "d02.bin": _content.World.ActiveLeaderIndex = 2; ShowChapterTitleCard("CLIVE'S PROLOGUE", "D02 Den of Miasma"); break;
-            case "d03.bin": _content.World.ActiveLeaderIndex = 3; ShowChapterTitleCard("GALLOWS' PROLOGUE", "D03 Fallen Sanctuary"); break;
-            case "d04.bin": _content.World.ActiveLeaderIndex = 1; ShowChapterTitleCard("JET'S PROLOGUE", "D04 Doomed to Obscurity"); break;
-            case "d05.bin": _content.World.ActiveLeaderIndex = 0; ShowChapterTitleCard("OPENING - FATEFUL ENCOUNTER", "D05 Runaway Express"); break;
+            case "d01.bin": _content.World.ActiveLeaderIndex = 0; ShowChapterTitleCard("VIRGINIA'S PROLOGUE", "Gob's Hideout"); break;
+            case "d02.bin": _content.World.ActiveLeaderIndex = 2; ShowChapterTitleCard("CLIVE'S PROLOGUE", "Den of Miasma"); break;
+            case "d03.bin": _content.World.ActiveLeaderIndex = 3; ShowChapterTitleCard("GALLOWS' PROLOGUE", "Fallen Sanctuary"); break;
+            case "d04.bin": _content.World.ActiveLeaderIndex = 1; ShowChapterTitleCard("JET'S PROLOGUE", "Doomed to Obscurity"); break;
+            case "d05.bin": _content.World.ActiveLeaderIndex = 0; ShowChapterTitleCard("OPENING - FATEFUL ENCOUNTER", "Runaway Express"); break;
             case "d50.bin": _content.World.ActiveLeaderIndex = 0; break;
             default:
                 if (_chapterCard is not null) _chapterCard.Visible = false;
@@ -1105,7 +1105,7 @@ public partial class StageScene : Node3D
             if (_isDynamicVehicleStage)
                 _field.SetCameraGeometry(205f, 52f, MathF.PI + 0.62f, 11f);
             else if (_hasStaticRoomBounds)
-                _field.SetCameraGeometry(Math.Clamp((_roomMaxZ - _roomMinZ) * 0.36f, 72f, 82f), 52f, 0.0f, (_roomMaxY - _roomFloorY) > 260f ? 28f : 18f);
+                _field.SetCameraGeometry(Math.Clamp((_roomMaxZ - _roomMinZ) * 0.42f, 88f, 108f), 48f, 0.0f, (_roomMaxY - _roomFloorY) > 260f ? 30f : 25f);
             else if (isTownStage)
                 _field.SetCameraGeometry(155f, 42f, 0.45f, 34f);
             else
@@ -1308,7 +1308,7 @@ public partial class StageScene : Node3D
         skyMat.GroundHorizonColor = isDungeon ? new Color(0.24f, 0.18f, 0.14f) : new Color(0.78f, 0.54f, 0.32f);
         skyMat.GroundBottomColor = isDungeon ? new Color(0.10f, 0.08f, 0.08f) : new Color(0.36f, 0.24f, 0.14f);
         if (skyEnv.Environment is { } stageEnv)
-            stageEnv.AmbientLightEnergy = isTown ? 1.25f : InOverworld ? 0.95f : 0.80f;
+            stageEnv.AmbientLightEnergy = isTown ? 1.35f : InOverworld ? 1.05f : 1.30f;
 
         DirectionalLight3D? stageSun = _field.GetNodeOrNull<DirectionalLight3D>("FilgaiaStageSun");
         if (stageSun is null)
@@ -1322,7 +1322,7 @@ public partial class StageScene : Node3D
         }
         stageSun.Visible = !InOverworld;
         stageSun.LightColor = (isTown || _isDynamicVehicleStage || _hasStaticRoomBounds) ? new Color(1.0f, 0.94f, 0.82f) : new Color(0.86f, 0.86f, 0.98f);
-        stageSun.LightEnergy = (isTown || _isDynamicVehicleStage || _hasStaticRoomBounds) ? 1.15f : 0.95f;
+        stageSun.LightEnergy = (isTown || _isDynamicVehicleStage || _hasStaticRoomBounds) ? 1.38f : 1.15f;
 
         DirectionalLight3D? stageFill = _field.GetNodeOrNull<DirectionalLight3D>("FilgaiaStageFill");
         if (stageFill is null)
@@ -1534,10 +1534,12 @@ public partial class StageScene : Node3D
             AnchorTop = 0f,
             AnchorBottom = 0.068f,
             Color = new Color(0.03f, 0.05f, 0.12f, 0.62f),
+            Visible = false,
             MouseFilter = Control.MouseFilterEnum.Ignore,
         };
         AddChild(topHudBar);
         MoveChild(topHudBar, _name.GetIndex());
+        _name.Visible = false;
         if (font is not null)
         {
             _name.AddThemeFontOverride("font", font);
@@ -1555,12 +1557,13 @@ public partial class StageScene : Node3D
             AnchorBottom = 0.075f,
             HorizontalAlignment = HorizontalAlignment.Right,
             Modulate = new Color(0.98f, 0.94f, 0.68f),
+            Visible = false,
             MouseFilter = Control.MouseFilterEnum.Ignore,
         };
         ApplyFont(_ecnLabel, font, 16);
         AddChild(_ecnLabel);
 
-        _compassPanel = CreateWindowPanel(0.015f, 0.855f, 0.385f, 0.975f, visible: true, ignoreMouse: true);
+        _compassPanel = CreateWindowPanel(0.015f, 0.855f, 0.385f, 0.975f, visible: false, ignoreMouse: true);
         var compassRow = new HBoxContainer { MouseFilter = Control.MouseFilterEnum.Ignore };
         compassRow.AddThemeConstantOverride("separation", 8);
         _compassPortraitFrame = new PanelContainer
@@ -2118,7 +2121,7 @@ public partial class StageScene : Node3D
         else if (!InOverworld && _isDynamicVehicleStage)
             _field.SetCameraGeometry(205f, 52f, MathF.PI + 0.62f, 11f);
         else if (!InOverworld && _hasStaticRoomBounds)
-            _field.SetCameraGeometry(Math.Clamp((_roomMaxZ - _roomMinZ) * 0.36f, 72f, 82f), 52f, 0.0f, (_roomMaxY - _roomFloorY) > 260f ? 28f : 18f);
+            _field.SetCameraGeometry(Math.Clamp((_roomMaxZ - _roomMinZ) * 0.42f, 88f, 108f), 48f, 0.0f, (_roomMaxY - _roomFloorY) > 260f ? 30f : 25f);
         else if (!InOverworld && StageName.StartsWith("t", StringComparison.OrdinalIgnoreCase))
             _field.SetCameraGeometry(155f, 42f, 0.45f, 34f);
         else if (!InOverworld)
@@ -4583,7 +4586,7 @@ public partial class StageScene : Node3D
             _launchedBattleFormation = -1;
             _eventHost?.ClearActiveBattle();
             if (GodotObject.IsInstanceValid(battle)) battle.QueueFree();
-            if (_ecnLabel is not null) _ecnLabel.Visible = true;
+            if (_ecnLabel is not null) _ecnLabel.Visible = false;
             UpdateCompassHud();
             if (outcome == Wild3BattleOutcome.Defeat)
             {
@@ -4769,6 +4772,8 @@ public partial class StageScene : Node3D
         float deg = (yaw * (180f / MathF.PI) % 360f + 360f) % 360f;
         string heading = CompassDirs[(int)MathF.Floor((deg + 22.5f) / 45f) % 8];
 
+        if (_compassPanel is not null)
+            _compassPanel.Visible = InOverworld && !_openingCutsceneActive && !PrologueSelectOpen ;
         if (InOverworld)
         {
             int found = 0;
@@ -4840,7 +4845,7 @@ public partial class StageScene : Node3D
         _stageChestId = -1;
         if (InOverworld) return;
 
-        _stagePropsRoot = new Node3D { Name = "StageFieldProps" };
+        _stagePropsRoot = new Node3D { Name = "StageFieldProps", Visible = false };
         Vector3 origin = _field.Actors.TryGetValue("0", out Node3D? pNode) ? pNode.Position : Vector3.Zero;
         _stageChestId = Math.Abs((StageName.Length > 0 ? StageName : "stage").GetHashCode()) % 318;
         bool opened = _content.World.IsChestOpened(_stageChestId);
@@ -5162,8 +5167,9 @@ public partial class StageScene : Node3D
         _openingCutsceneStep = 0;
         if (_ecnLabel is not null) _ecnLabel.Visible = false;
         if (_dialoguePromptLabel is not null) _dialoguePromptLabel.Text = "[Circle] Next   [Start] Skip";
-        // Beat 0: warp from exterior establishing slice (905) into passenger car vestibule (slice 906) and run ev[6] ("Miss, please...").
+        // Beat 0: passenger car vestibule (slice 906) — conductor stops Virginia ("Miss, please... This car is off limits.").
         Load("d50.bin", 906);
+        ShowChapterTitleCard("OPENING", "New Runaway Express", 2.6f);
         RunOpeningCutsceneEvent(6);
         UpdateCompassHud();
     }
@@ -5172,11 +5178,11 @@ public partial class StageScene : Node3D
     {
         _suppressEventWarp = true;
         RunEvent(evIndex);
-        for (int step = 0; step < 30; step++)
+        for (int step = 0; step < 60; step++)
         {
             int letters = 0;
             foreach (char c in ActiveDialogue) if (char.IsLetter(c)) letters++;
-            if (_eventVm is { WaitingForMessage: true } && letters >= 6) break;
+            if (_eventVm is { WaitingForMessage: true } && letters >= 4) break;
             if (EventStatus == ScriptStatus.Waiting) AdvanceEvent();
             else break;
         }
@@ -5190,7 +5196,7 @@ public partial class StageScene : Node3D
         _suppressEventWarp = true;
         if (_eventVm is { WaitingForMessage: true })
             AdvanceEvent();
-        for (int step = 0; step < 12 && _eventVm is { WaitingForMessage: false } && EventStatus == ScriptStatus.Waiting; step++)
+        for (int step = 0; step < 48 && _eventVm is { WaitingForMessage: false } && EventStatus == ScriptStatus.Waiting; step++)
             AdvanceEvent();
         _suppressEventWarp = false;
 
@@ -5200,14 +5206,20 @@ public partial class StageScene : Node3D
         _openingCutsceneStep++;
         if (_openingCutsceneStep == 1)
         {
-            // Beat 1: Ark cargo car (slice 910) — "Thank goodness... Everything seems to be in order."
+            // Beat 1: Advancing through the first-class passenger car (slice 907) toward the Ark cargo car.
+            Load("d50.bin", 907);
+            RunOpeningCutsceneEvent(8);
+        }
+        else if (_openingCutsceneStep == 2)
+        {
+            // Beat 2: Ark cargo car (slice 910) — 4-Drifter standoff ("Thank goodness... Everything seems to be in order.").
             Load("d50.bin", 910);
             SpawnStandoffDrifters();
             RunOpeningCutsceneEvent(7);
         }
-        else if (_openingCutsceneStep == 2)
+        else if (_openingCutsceneStep == 3)
         {
-            // Beat 2: Ark cargo car standoff — "Heh... Looks like we've got company."
+            // Beat 3: Ark cargo car standoff — "Heh... Looks like we've got company."
             RunOpeningCutsceneEvent(21);
         }
         else
@@ -5486,7 +5498,7 @@ public partial class StageScene : Node3D
             }
         }
         if (_prologuePanel is not null) _prologuePanel.Visible = false;
-        if (_ecnLabel is not null) _ecnLabel.Visible = true;
+        if (_ecnLabel is not null) _ecnLabel.Visible = false;
         Load(sel.Stage, null);
         SyncFieldAvatarAppearance();
         UpdateCompassHud();
