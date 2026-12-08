@@ -1105,7 +1105,7 @@ public partial class StageScene : Node3D
             if (_isDynamicVehicleStage)
                 _field.SetCameraGeometry(205f, 52f, MathF.PI + 0.62f, 11f);
             else if (_hasStaticRoomBounds)
-                _field.SetCameraGeometry(Math.Clamp((_roomMaxZ - _roomMinZ) * 0.42f, 88f, 108f), 48f, 0.0f, (_roomMaxY - _roomFloorY) > 260f ? 30f : 25f);
+                _field.SetCameraGeometry(Math.Clamp((_roomMaxZ - _roomMinZ) * 0.44f, 102f, 118f), 48f, 0.0f, (_roomMaxY - _roomFloorY) > 260f ? 26f : 21f);
             else if (isTownStage)
                 _field.SetCameraGeometry(155f, 42f, 0.45f, 34f);
             else
@@ -1115,7 +1115,7 @@ public partial class StageScene : Node3D
             Vector3 standPos = GroundPlayerInStaticRoom(_field.Actors["0"].Position);
 
             Vector3 initialEye = standPos + _field.CameraOffset;
-            Vector3 initialTarget = standPos + new Vector3(0f, (_isDynamicVehicleStage || _hasStaticRoomBounds) ? 16f : 0.5f, 0f);
+            Vector3 initialTarget = standPos + new Vector3(0f, (_isDynamicVehicleStage || _hasStaticRoomBounds) ? 24f : 0.5f, 0f);
             _field.SetCameraView(initialEye, initialTarget);
             if (_field.Camera is { } initialCam && initialEye.DistanceSquaredTo(initialTarget) > 0.0001f)
                 initialCam.LookAtFromPosition(initialEye, initialTarget, Vector3.Up);
@@ -1198,7 +1198,7 @@ public partial class StageScene : Node3D
         {
             Vector3 groundedPost = GroundPlayerInStaticRoom(postP.Position);
             Vector3 postEye = groundedPost + _field.CameraOffset;
-            Vector3 postTarget = groundedPost + new Vector3(0f, 16f, 0f);
+            Vector3 postTarget = groundedPost + new Vector3(0f, 24f, 0f);
             _field.SetCameraView(postEye, postTarget);
             if (_field.Camera is { } postCam && postEye.DistanceSquaredTo(postTarget) > 0.0001f)
                 postCam.LookAtFromPosition(postEye, postTarget, Vector3.Up);
@@ -1351,12 +1351,12 @@ public partial class StageScene : Node3D
         // 3. Attach a visible 3D Virginia drifter avatar onto player actor "0".
         if (_field.Actors.TryGetValue("0", out Node3D? playerNode) && playerNode.GetNodeOrNull<Node3D>("DrifterAvatar") is null)
         {
-            var avatar = new Node3D { Name = "DrifterAvatar", Scale = new Vector3(0.55f, 0.55f, 0.55f) };
+            var avatar = new Node3D { Name = "DrifterAvatar", Scale = Vector3.One };
             avatar.AddChild(new MeshInstance3D { Name = "RetailDrifterMesh" });
             avatar.AddChild(new MeshInstance3D
             {
                 Name = "DrifterGroundShadow",
-                Mesh = new QuadMesh { Size = new Vector2(26f, 26f), Orientation = PlaneMesh.OrientationEnum.Y },
+                Mesh = new QuadMesh { Size = new Vector2(28f, 28f), Orientation = PlaneMesh.OrientationEnum.Y },
                 Position = new Vector3(0f, 0.45f, 0f),
                 MaterialOverride = GetSoftShadowMaterial(),
             });
@@ -1366,14 +1366,14 @@ public partial class StageScene : Node3D
             {
                 Name = "Stem",
                 Mesh = new CapsuleMesh { Radius = 2.4f, Height = 16f },
-                Position = new Vector3(0f, 56f, 0f),
+                Position = new Vector3(0f, 76f, 0f),
                 MaterialOverride = exclMat,
             });
             excl.AddChild(new MeshInstance3D
             {
                 Name = "Dot",
                 Mesh = new SphereMesh { Radius = 2.6f },
-                Position = new Vector3(0f, 44f, 0f),
+                Position = new Vector3(0f, 64f, 0f),
                 MaterialOverride = exclMat,
             });
             avatar.AddChild(excl);
@@ -1745,7 +1745,7 @@ public partial class StageScene : Node3D
         _worldMapPanel.AddChild(wmVBox);
         AddChild(_worldMapPanel);
 
-        _chapterCard = CreateWindowPanel(0.24f, 0.065f, 0.76f, 0.175f, ignoreMouse: true);
+        _chapterCard = CreateWindowPanel(0.24f, 0.020f, 0.76f, 0.125f, ignoreMouse: true);
         var chapterBox = new VBoxContainer
         {
             Alignment = BoxContainer.AlignmentMode.Center,
@@ -2100,7 +2100,7 @@ public partial class StageScene : Node3D
             mi.Mesh = drifterMesh;
             Aabb bounds = drifterMesh.GetAabb();
             float h = Math.Max(0.1f, bounds.Size.Y);
-            float targetHeight = idx == 3 ? 44f : (idx == 0 ? 38f : 41f);
+            float targetHeight = idx switch { 0 => 40f, 1 => 43f, 2 => 46f, _ => 49f };
             float sc = targetHeight / h;
             Vector3 center = bounds.Position + bounds.Size * 0.5f;
             mi.Scale = new Vector3(sc, sc, sc);
@@ -2121,7 +2121,7 @@ public partial class StageScene : Node3D
         else if (!InOverworld && _isDynamicVehicleStage)
             _field.SetCameraGeometry(205f, 52f, MathF.PI + 0.62f, 11f);
         else if (!InOverworld && _hasStaticRoomBounds)
-            _field.SetCameraGeometry(Math.Clamp((_roomMaxZ - _roomMinZ) * 0.42f, 88f, 108f), 48f, 0.0f, (_roomMaxY - _roomFloorY) > 260f ? 30f : 25f);
+            _field.SetCameraGeometry(Math.Clamp((_roomMaxZ - _roomMinZ) * 0.44f, 102f, 118f), 48f, 0.0f, (_roomMaxY - _roomFloorY) > 260f ? 26f : 21f);
         else if (!InOverworld && StageName.StartsWith("t", StringComparison.OrdinalIgnoreCase))
             _field.SetCameraGeometry(155f, 42f, 0.45f, 34f);
         else if (!InOverworld)
@@ -5257,23 +5257,35 @@ public partial class StageScene : Node3D
     {
         if (!_field.Actors.TryGetValue("0", out Node3D? p0)) return;
         Vector3 basePos = p0.Position;
-        Vector3 standoffCenter = new Vector3(basePos.X, basePos.Y, basePos.Z - 22f);
-        // Place Virginia at front-left of the 4-way standoff and orient her toward the center.
-        p0.Position = new Vector3(basePos.X - 18f, basePos.Y, basePos.Z + 6f);
+        Vector3 standoffCenter = new Vector3(basePos.X, basePos.Y, basePos.Z - 26f);
+        // Spawn the classified Ark Scepter cargo crate in the center of the cargo car with its warm mysterious glow!
+        if (_field.GetNodeOrNull<Node3D>("ArkCargoCrate") is { } oldCrate) oldCrate.QueueFree();
+        var crate = new Node3D { Name = "ArkCargoCrate", Position = standoffCenter };
+        var woodMat = new StandardMaterial3D { AlbedoColor = new Color(0.36f, 0.24f, 0.14f), DiffuseMode = BaseMaterial3D.DiffuseModeEnum.Toon, Roughness = 0.92f };
+        var bandMat = new StandardMaterial3D { AlbedoColor = new Color(0.62f, 0.54f, 0.34f), DiffuseMode = BaseMaterial3D.DiffuseModeEnum.Toon, Roughness = 0.7f };
+        var glowMat = CreateEmissiveMaterial(new Color(0.75f, 0.95f, 1.0f, 0.72f), new Color(0.55f, 0.88f, 1.0f), 2.4f, alpha: true);
+        crate.AddChild(new MeshInstance3D { Mesh = new BoxMesh { Size = new Vector3(26f, 18f, 18f) }, Position = new Vector3(0f, 9f, 0f), MaterialOverride = woodMat });
+        crate.AddChild(new MeshInstance3D { Mesh = new BoxMesh { Size = new Vector3(27f, 2.2f, 19f) }, Position = new Vector3(0f, 16.5f, 0f), MaterialOverride = bandMat });
+        crate.AddChild(new MeshInstance3D { Mesh = new BoxMesh { Size = new Vector3(22f, 1.2f, 14f) }, Position = new Vector3(0f, 18.2f, 0f), MaterialOverride = glowMat });
+        crate.AddChild(new OmniLight3D { Position = new Vector3(0f, 24f, 0f), LightColor = new Color(0.72f, 0.92f, 1.0f), LightEnergy = 2.2f, OmniRange = 95f });
+        _field.AddChild(crate);
+
+        // Place Virginia at front-left of the 4-way standoff around the Ark crate and orient her inward.
+        p0.Position = new Vector3(basePos.X - 28f, basePos.Y, basePos.Z + 12f);
         Vector3 vDir = standoffCenter - p0.Position;
         p0.Rotation = new Vector3(0f, Mathf.Atan2(-vDir.X, -vDir.Z), 0f);
         var offsets = new (int Id, Vector3 Offset)[]
         {
-            (1, new Vector3(-32f, 0f, -26f)),  // Jet (back-left)
-            (2, new Vector3( 32f, 0f, -26f)),  // Clive (back-right)
-            (3, new Vector3( 18f, 0f, -44f)),  // Gallows (far-right)
+            (1, new Vector3(-42f, 0f, -26f)),  // Jet (back-left)
+            (2, new Vector3( 42f, 0f, -26f)),  // Clive (back-right)
+            (3, new Vector3( 26f, 0f, -52f)),  // Gallows (far-right)
         };
         foreach (var (id, off) in offsets)
         {
             if (_content.LoadDrifterMesh(id) is not { } mesh) continue;
             Aabb bounds = mesh.GetAabb();
-            float targetH = id == 3 ? 31f : (id == 2 ? 30f : 28.5f);
-            float s = bounds.Size.Y > 0.1f ? targetH / bounds.Size.Y : 0.18f;
+            float targetH = id switch { 1 => 43f, 2 => 46f, _ => 49f };
+            float s = bounds.Size.Y > 0.1f ? targetH / bounds.Size.Y : 0.32f;
             Vector3 bCenter = bounds.GetCenter();
             Vector3 npcPos = new Vector3(basePos.X + off.X, basePos.Y, basePos.Z + off.Z);
             Vector3 toCenter = standoffCenter - npcPos;
