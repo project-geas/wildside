@@ -693,20 +693,26 @@ public partial class RetailContent : Node
         return arrayMesh;
     }
 
-    /// <summary>Decodes Virginia's retail seated pose from <c>SYS/J00.BIN</c> driven by <c>STG/STGANM.BIN</c> pair 27 (<c>0x047320..0x04CB20</c>).</summary>
-    public ArrayMesh? LoadVirginiaSeatedMesh()
+    /// <summary>Decodes Virginia's retail train-cabin seated model from <c>STG/STGMAP.BIN</c> Slice 906 <c>sub[16][54..57]</c>.</summary>
+    public ArrayMesh? LoadVirginiaSeatedMesh(Wild3Map? map = null)
     {
         if (_virginiaSeatedMesh is { } cached) return cached;
         ArrayMesh? idleMesh = LoadDrifterMesh(0);
         if (idleMesh is null) return null;
-        byte[]? seatAnim = ReadStageAnimSlice(0x047320, 0x04CB20);
-        string j00Path = Path.Combine(GlobalRoot, RetailInstallation.DiscFolder, "SYS", "J00.BIN");
-        if (seatAnim is null || !File.Exists(j00Path)) return idleMesh;
-        using FileStream jStream = File.OpenRead(j00Path);
-        if (Wild3MonsterArchive.DecodeJ00DrifterModel(jStream, 0, seatAnim, 10f) is not { Vertices.Length: > 0, Indices.Length: > 0 } m)
-            return idleMesh;
-        _virginiaSeatedMesh = BuildDrifterArrayMesh(m, idleMesh.SurfaceGetMaterial(0));
-        return _virginiaSeatedMesh;
+        if (map is not null && map.Slices.Count > 906)
+        {
+            string mapPath = Path.Combine(GlobalRoot, RetailInstallation.DiscFolder, Wild3Map.File);
+            if (File.Exists(mapPath))
+            {
+                using FileStream fs = File.OpenRead(mapPath);
+                if (Wild3MonsterArchive.DecodeSliceCharacterModel(fs, map.Slices[906].Offset, 54, 55, 56, 57, 0f, modelId: 0) is { Vertices.Length: > 0, Indices.Length: > 0 } m906)
+                {
+                    _virginiaSeatedMesh = BuildDrifterArrayMesh(m906, idleMesh.SurfaceGetMaterial(0));
+                    return _virginiaSeatedMesh;
+                }
+            }
+        }
+        return idleMesh;
     }
 
     /// <summary>Decodes and caches a rigged stage NPC model from <c>STG/STGMAP.BIN</c> <c>sub[16]</c> with its retail texture sheet.</summary>

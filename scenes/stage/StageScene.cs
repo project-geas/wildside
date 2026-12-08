@@ -3808,7 +3808,7 @@ public partial class StageScene : Node3D
                     seatAv.Position = new Vector3(0f, 0f, 0f);
                     seatAv.RotationDegrees = Vector3.Zero;
                     if (seatAv.GetNodeOrNull<MeshInstance3D>("RetailDrifterMesh") is { } seatMi
-                        && _content.LoadVirginiaSeatedMesh() is { } seatMesh
+                        && _content.LoadVirginiaSeatedMesh(_map) is { } seatMesh
                         && !ReferenceEquals(seatMi.Mesh, seatMesh))
                     {
                         seatMi.Mesh = seatMesh;
@@ -5324,7 +5324,7 @@ public partial class StageScene : Node3D
             p906.Position = new Vector3(seatX, floorY, seatZ);
             p906.Rotation = new Vector3(0f, -MathF.PI * 0.5f, 0f);
             if (p906.GetNodeOrNull<MeshInstance3D>("DrifterAvatar/RetailDrifterMesh") is { } seatMi
-                && _content.LoadVirginiaSeatedMesh() is { } seatMesh)
+                && _content.LoadVirginiaSeatedMesh(_map) is { } seatMesh)
             {
                 seatMi.Mesh = seatMesh;
             }
@@ -5457,7 +5457,11 @@ public partial class StageScene : Node3D
             if (_field.GetNodeOrNull<Node3D>($"StandoffDrifter_{sid}") is { } npc)
                 npc.Visible = true;
         if (_field.GetNodeOrNull<Node3D>("RetailTrainAttendant") is { } tony)
-            tony.Visible = false;
+        {
+            tony.Position = new Vector3(tony.Position.X + 68f, tony.Position.Y, tony.Position.Z + 18f);
+            tony.Rotation = new Vector3(0f, MathF.PI * 0.62f, 0f);
+            tony.Visible = true;
+        }
         if (_field.GetNodeOrNull<OmniLight3D>("ArkCargoCrate/ArkGlowLight") is { } glow)
             glow.LightEnergy = 3.0f;
         if (_field.GetNodeOrNull<Node3D>("ArkCargoCrate/ArkLightsRoot") is { } lightsRoot)
@@ -5498,7 +5502,7 @@ public partial class StageScene : Node3D
         crate.AddChild(lightsRoot);
         _field.AddChild(crate);
         if (!revealOthers)
-            SpawnRetailTrainAttendant(new Vector3(standoffCenter.X + 44f, basePos.Y, standoffCenter.Z + 10f), -MathF.PI * 0.5f);
+            SpawnRetailTrainAttendant(new Vector3(standoffCenter.X + 44f, basePos.Y, standoffCenter.Z + 10f), MathF.PI * 0.5f);
 
         // Place Virginia at front-left of the 4-way standoff around the Ark crate and orient her inward.
         p0.Position = new Vector3(basePos.X - 48f, basePos.Y, basePos.Z + 20f);
