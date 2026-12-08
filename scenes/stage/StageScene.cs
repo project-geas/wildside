@@ -3398,12 +3398,14 @@ public partial class StageScene : Node3D
                 && (_shopPanel is null || !_shopPanel.Visible)
                 && (_worldMapPanel is null || !_worldMapPanel.Visible)
                 && (_choicePanel is null || !_choicePanel.Visible);
-            if (canWalk && (StageField is { HasExtent: true } || _hasStaticRoomBounds || _isDynamicVehicleStage))
+            bool movedThisFrame = false;
+            if (canWalk && (StageField is { HasExtent: true } || _hasStaticRoomBounds || _isDynamicVehicleStage || InOverworld))
             {
                 float mx = (Input.IsActionPressed("ps_right") ? 1f : 0f) - (Input.IsActionPressed("ps_left") ? 1f : 0f);
                 float mz = (Input.IsActionPressed("ps_down") ? 1f : 0f) - (Input.IsActionPressed("ps_up") ? 1f : 0f);
                 if (mx != 0f || mz != 0f)
                 {
+                    movedThisFrame = true;
                     Vector3 dir;
                     if (_field.Camera is { } moveCam)
                     {
@@ -3417,7 +3419,9 @@ public partial class StageScene : Node3D
                     {
                         dir = new Vector3(mx, 0f, mz).Normalized();
                     }
-                    float speed = 90f * _content.World.TransportSpeedMultiplier;
+                    bool sprintOnFoot = _content.World.ActiveTransport == Wild3Transport.Foot
+                        && (Input.IsActionPressed("ps_square") || Input.IsKeyPressed(Key.Shift));
+                    float speed = 90f * _content.World.TransportSpeedMultiplier * (sprintOnFoot ? 1.45f : 1f);
                     Vector3 next = playerNode.Position + dir * speed * (float)delta;
                     if (_isDynamicVehicleStage)
                     {
@@ -3471,32 +3475,32 @@ public partial class StageScene : Node3D
                         walkAvatar.RotationDegrees = Vector3.Zero;
                     }
                 }
-                else if (_content.World.ActiveTransport == Wild3Transport.Foot
-                    && playerNode.GetNodeOrNull<Node3D>("DrifterAvatar") is { } idleAvatar)
+            }
+            if (!movedThisFrame && _content.World.ActiveTransport == Wild3Transport.Foot
+                && playerNode.GetNodeOrNull<Node3D>("DrifterAvatar") is { } idleAvatar)
+            {
+                _walkAnimTime += (float)delta;
+                int leaderIdx = ActiveDrifterIndex();
+                ArrayMesh[] frames;
+                float fps;
+                if (_toolAnimTimer > 0f)
                 {
-                    _walkAnimTime += (float)delta;
-                    int leaderIdx = ActiveDrifterIndex();
-                    ArrayMesh[] frames;
-                    float fps;
-                    if (_toolAnimTimer > 0f)
-                    {
-                        _toolAnimTimer -= (float)delta;
-                        frames = _content.LoadDrifterToolFrames(leaderIdx);
-                        fps = 14f;
-                    }
-                    else
-                    {
-                        frames = _content.LoadDrifterIdleFrames(leaderIdx);
-                        fps = 6f;
-                    }
-                    if (frames.Length > 0 && idleAvatar.GetNodeOrNull<MeshInstance3D>("RetailDrifterMesh") is { } idleMi)
-                    {
-                        int fi = (int)(_walkAnimTime * fps) % frames.Length;
-                        if (!ReferenceEquals(idleMi.Mesh, frames[fi])) idleMi.Mesh = frames[fi];
-                    }
-                    idleAvatar.Position = Vector3.Zero;
-                    idleAvatar.RotationDegrees = Vector3.Zero;
+                    _toolAnimTimer -= (float)delta;
+                    frames = _content.LoadDrifterToolFrames(leaderIdx);
+                    fps = 14f;
                 }
+                else
+                {
+                    frames = _content.LoadDrifterIdleFrames(leaderIdx);
+                    fps = 6f;
+                }
+                if (frames.Length > 0 && idleAvatar.GetNodeOrNull<MeshInstance3D>("RetailDrifterMesh") is { } idleMi)
+                {
+                    int fi = (int)(_walkAnimTime * fps) % frames.Length;
+                    if (!ReferenceEquals(idleMi.Mesh, frames[fi])) idleMi.Mesh = frames[fi];
+                }
+                idleAvatar.Position = Vector3.Zero;
+                idleAvatar.RotationDegrees = Vector3.Zero;
             }
             Vector3 pos = playerNode.Position;
             if (_lastPlayerPos is { } prev)

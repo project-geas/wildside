@@ -1677,7 +1677,7 @@ public partial class BattleScene : Control
             if (_content.World.Party[i].Hp <= 0 && battle.PartyReviveArcana(_activeMember, i, 30))
             {
                 int rev = _content.World.Party[i].Hp;
-                ShowDamagePopup($"REVIVE +{rev}!", new Color(1f, 0.90f, 0.32f));
+                ShowDamagePopup($"REVIVE +{rev}!", new Color(1f, 0.90f, 0.32f), Wild3DrifterBattleClip.Arcana);
                 PlayBattleSfx(1);
                 CounterAttack($"{_content.World.Party[_activeMember].Name} casts Revive Arcana on {_content.World.Party[i].Name}!");
                 AdvanceMember(); RefreshView();
@@ -1691,7 +1691,7 @@ public partial class BattleScene : Control
             if (m.Hp > 0 && m.MaxHp - m.Hp > mostMissing) { mostMissing = m.MaxHp - m.Hp; target = i; }
         }
         int healed = battle.PartyHealArcana(_activeMember, target, 15);
-        if (healed > 0) { ShowDamagePopup($"+{healed} HP", new Color(0.32f, 0.95f, 0.45f)); PlayBattleSfx(1); CounterAttack($"{_content.World.Party[_activeMember].Name} casts Heal Arcana (+{healed} HP)!"); AdvanceMember(); RefreshView(); }
+        if (healed > 0) { ShowDamagePopup($"+{healed} HP", new Color(0.32f, 0.95f, 0.45f), Wild3DrifterBattleClip.Arcana); PlayBattleSfx(1); CounterAttack($"{_content.World.Party[_activeMember].Name} casts Heal Arcana (+{healed} HP)!"); AdvanceMember(); RefreshView(); }
         else _logLabel.Text = $"{_content.World.Party[_activeMember].Name} needs 15 FP for Heal Arcana!";
         return healed;
     }
@@ -1827,7 +1827,7 @@ public partial class BattleScene : Control
             _logLabel.Text = $"{_content.World.Party[_activeMember].Name} needs 20 FP for Protect Arcana!";
             return false;
         }
-        ShowDamagePopup("PROTECT!", new Color(0.45f, 0.86f, 1.0f));
+        ShowDamagePopup("PROTECT!", new Color(0.45f, 0.86f, 1.0f), Wild3DrifterBattleClip.Arcana);
         PlayBattleSfx(1);
         CounterAttack($"{_content.World.Party[_activeMember].Name} casts Protect! (Physical damage halved)");
         AdvanceMember(); RefreshView(); return true;
@@ -1841,7 +1841,7 @@ public partial class BattleScene : Control
             _logLabel.Text = $"{_content.World.Party[_activeMember].Name} needs 20 FP for Shield Arcana!";
             return false;
         }
-        ShowDamagePopup("SHIELD!", new Color(0.72f, 0.56f, 1.0f));
+        ShowDamagePopup("SHIELD!", new Color(0.72f, 0.56f, 1.0f), Wild3DrifterBattleClip.Arcana);
         PlayBattleSfx(1);
         CounterAttack($"{_content.World.Party[_activeMember].Name} casts Shield! (Magic damage halved)");
         AdvanceMember(); RefreshView(); return true;
@@ -2289,8 +2289,8 @@ public partial class BattleScene : Control
                     Name = "RetailTransportMesh",
                     Mesh = retailMesh,
                     Scale = new Vector3(scale, scale, scale),
-                    Position = new Vector3(center.X * scale, -bounds.Position.Y * scale, center.Z * scale),
-                    RotationDegrees = new Vector3(0f, 180f, 0f),
+                    Position = new Vector3(-center.X * scale, -bounds.Position.Y * scale, -center.Z * scale),
+                    RotationDegrees = Vector3.Zero,
                 });
             }
             _arenaSubViewport.AddChild(mount);
@@ -2299,7 +2299,7 @@ public partial class BattleScene : Control
         }
     }
 
-    public void ShowDamagePopup(string text, Color color)
+    public void ShowDamagePopup(string text, Color color, Wild3DrifterBattleClip? clipOverride = null)
     {
         if (_damagePopupLabel is null) return;
         _damagePopupLabel.Text = text;
@@ -2315,10 +2315,11 @@ public partial class BattleScene : Control
             _skillBannerLabel.Modulate = color;
             _skillBannerPanel.Visible = true;
         }
-        if (_content is not null && _activeMember >= 0 && _activeMember < _content.World.Party.Count)
+        bool skipActionClip = text is "MISS!" or "ASLEEP!" or "PARALYZED!" or "CONFUSED!" or "GIMEL COIN RETRY!";
+        if (!skipActionClip && _content is not null && _activeMember >= 0 && _activeMember < _content.World.Party.Count)
         {
             int actIdx = DrifterMeshIndex(_content.World.Party[_activeMember].Name);
-            _drifterClip[actIdx] = _selectedCommand switch
+            _drifterClip[actIdx] = clipOverride ?? _selectedCommand switch
             {
                 0 => Wild3DrifterBattleClip.Shoot,
                 1 => Wild3DrifterBattleClip.Gatling,
