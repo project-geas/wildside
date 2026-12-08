@@ -4198,11 +4198,12 @@ public partial class StageScene : Node3D
             UpdateDialoguePortrait(msg.Portrait, msg.Speaker);
             if (_dialogueLabel is not null && _dialoguePanel is not null)
             {
-                string wrapped = _content.RetailFont is { } rf ? rf.WrapText(msg.Text, 500f, Wild3FontFace.Compact16) : msg.Text;
+                string cleaned = CleanRetailEventText(msg.Text);
+                string wrapped = _content.RetailFont is { } rf ? rf.WrapText(cleaned, 500f, Wild3FontFace.Compact16) : cleaned;
                 _dialogueLabel.Text = wrapped;
                 _dialogueRevealChars = 0f;
                 _dialogueLabel.VisibleCharacters = 0;
-                _dialoguePanel.Visible = !string.IsNullOrWhiteSpace(wrapped);
+                _dialoguePanel.Visible = HasDialogueLetters(wrapped);
             }
         }
         while (_playedSoundCount < host.PlayedSounds.Count)
@@ -5161,16 +5162,35 @@ public partial class StageScene : Node3D
     }
 
     /// <summary>Starts the retail D50 New Runaway Express opening cutscene ("The Sting") leading into the 4-Drifter Prologue Select.</summary>
+    private static bool HasDialogueLetters(string text)
+    {
+        int letters = 0;
+        foreach (char c in text) if (char.IsLetter(c)) letters++;
+        return letters >= 2;
+    }
+
+    private static string CleanRetailEventText(string raw)
+    {
+        if (string.IsNullOrEmpty(raw)) return "";
+        string s = raw.Replace("\\(", "(").Replace("\\)", ")")
+            .Replace("072", "Janus").Replace("073", "Dario").Replace("074", "Romero")
+            .Replace("@", "\n");
+        s = System.Text.RegularExpressions.Regex.Replace(s, @"(?<=[.!?a-zA-Z\s])0[0-3]\d\d(?=\s|$|\n)", "");
+        return s.Trim();
+    }
+
     private void StartD50OpeningCutscene()
     {
         _openingCutsceneActive = true;
         _openingCutsceneStep = 0;
         if (_ecnLabel is not null) _ecnLabel.Visible = false;
         if (_dialoguePromptLabel is not null) _dialoguePromptLabel.Text = "[Circle] Next   [Start] Skip";
-        // Beat 0: passenger car vestibule (slice 906) — conductor stops Virginia ("Miss, please... This car is off limits.").
+        // Retail Beat 0 (slice 906, ev[4]): First-class passenger car PA deceleration announcement.
         Load("d50.bin", 906);
+        if (_field.Actors.TryGetValue("0", out Node3D? p906))
+            p906.Position = new Vector3(p906.Position.X + 26f, p906.Position.Y, p906.Position.Z);
         ShowChapterTitleCard("OPENING", "New Runaway Express", 2.6f);
-        RunOpeningCutsceneEvent(6);
+        RunOpeningCutsceneEvent(4);
         UpdateCompassHud();
     }
 
@@ -5178,49 +5198,54 @@ public partial class StageScene : Node3D
     {
         _suppressEventWarp = true;
         RunEvent(evIndex);
-        for (int step = 0; step < 60; step++)
+        for (int step = 0; step < 80; step++)
         {
-            int letters = 0;
-            foreach (char c in ActiveDialogue) if (char.IsLetter(c)) letters++;
-            if (_eventVm is { WaitingForMessage: true } && letters >= 4) break;
+            if (_eventVm is { WaitingForMessage: true } && HasDialogueLetters(ActiveDialogue)) break;
             if (EventStatus == ScriptStatus.Waiting) AdvanceEvent();
             else break;
         }
         _suppressEventWarp = false;
     }
 
-    /// <summary>Advances the D50 opening train cutscene to the next dialogue line, next train car beat, or the 4-Drifter Prologue Select.</summary>
+    /// <summary>Advances the retail D50 opening train sequence (906 ev[4] -> 908 ev[5] -> 909 ev[6] -> 910 ev[7]) into the 4-Drifter Prologue Select.</summary>
     public void AdvanceOpeningCutscene()
     {
         if (!_openingCutsceneActive) return;
         _suppressEventWarp = true;
         if (_eventVm is { WaitingForMessage: true })
             AdvanceEvent();
-        for (int step = 0; step < 48 && _eventVm is { WaitingForMessage: false } && EventStatus == ScriptStatus.Waiting; step++)
+        for (int step = 0; step < 60 && EventStatus == ScriptStatus.Waiting; step++)
+        {
+            if (_eventVm is { WaitingForMessage: true } && HasDialogueLetters(ActiveDialogue))
+                break;
             AdvanceEvent();
+        }
         _suppressEventWarp = false;
 
-        if (_eventVm is { WaitingForMessage: true } && ActiveDialogue.Length > 0)
+        if (_eventVm is { WaitingForMessage: true } && HasDialogueLetters(ActiveDialogue))
             return;
 
         _openingCutsceneStep++;
         if (_openingCutsceneStep == 1)
         {
-            // Beat 1: Advancing through the first-class passenger car (slice 907) toward the Ark cargo car.
-            Load("d50.bin", 907);
-            RunOpeningCutsceneEvent(8);
+            // Retail Beat 1 (slice 908, ev[5]): Train corridor — Virginia bumps into the rushing attendant ("O-Ouch...!" -> "Thanks for the tip!").
+            Load("d50.bin", 908);
+            RunOpeningCutsceneEvent(5);
         }
         else if (_openingCutsceneStep == 2)
         {
-            // Beat 2: Ark cargo car (slice 910) — 4-Drifter standoff ("Thank goodness... Everything seems to be in order.").
-            Load("d50.bin", 910);
-            SpawnStandoffDrifters();
-            RunOpeningCutsceneEvent(7);
+            // Retail Beat 2 (slice 908 doorway, ev[6]): Outside the classified cargo car ("Miss, please... This car is off limits.").
+            if (StageSlice != 908) Load("d50.bin", 908);
+            if (_field.Actors.TryGetValue("0", out Node3D? pDoor))
+                pDoor.Position = new Vector3(pDoor.Position.X, pDoor.Position.Y, pDoor.Position.Z - 14f);
+            RunOpeningCutsceneEvent(6);
         }
         else if (_openingCutsceneStep == 3)
         {
-            // Beat 3: Ark cargo car standoff — "Heh... Looks like we've got company."
-            RunOpeningCutsceneEvent(21);
+            // Retail Beat 3 (slice 910, ev[7]): Ark cargo car — 4-Drifter standoff ("Thank goodness... Everything seems to be in order." -> "Wow... What are all these lights?").
+            Load("d50.bin", 910);
+            SpawnStandoffDrifters();
+            RunOpeningCutsceneEvent(7);
         }
         else
         {

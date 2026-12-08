@@ -229,8 +229,18 @@ public partial class StageSceneContracts : Node
                     if (arg.StartsWith("--capture-newgame=", StringComparison.Ordinal))
                         captureDir = Path.GetDirectoryName(arg["--capture-newgame=".Length..]) ?? ".";
 
-                for (int step = 0; step < 30 && ngScene.OpeningCutsceneActive && ngScene.StageSlice != 910; step++)
+                int lastTrainSlice = ngScene.StageSlice;
+                for (int step = 0; step < 40 && ngScene.OpeningCutsceneActive && ngScene.StageSlice != 910; step++)
+                {
                     ngScene.AdvanceOpeningCutscene();
+                    if (captureDir is not null && ngScene.StageSlice != lastTrainSlice && ngScene.StageSlice == 908)
+                    {
+                        lastTrainSlice = ngScene.StageSlice;
+                        await Frames(4);
+                        GD.Print($"NEWGAME_TRAIN_BEAT: slice={ngScene.StageSlice} dlg={ngScene.ActiveDialogue}");
+                        GetViewport().GetTexture().GetImage().SavePng(Path.Combine(captureDir, $"01b_train_{ngScene.StageSlice}.png"));
+                    }
+                }
                 await Frames(4);
                 GD.Print($"NEWGAME_STANDOFF: slice={ngScene.StageSlice} active={ngScene.OpeningCutsceneActive} dlg={ngScene.ActiveDialogue}");
                 if (captureDir is not null)
