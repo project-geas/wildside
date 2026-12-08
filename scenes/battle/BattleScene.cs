@@ -90,6 +90,44 @@ public partial class BattleScene : Control
     private float _actionCamTimer;
     private Vector3 _actionCamEye = new(0f, 18f, 44f);
     private Vector3 _actionCamLook = new(0f, 3.5f, -4f);
+    private Vector3 _camCurEye = new(0f, 15.5f, 36f);
+    private Vector3 _camCurLook = new(0f, 3.2f, -1f);
+
+    // Retail WA3 Cross-Fire Sequence: continuous arena movement + sequential RFX execution + 4-way Cross Command UI.
+    private enum BattleUiMode { CrossWheel, ForceSubMenu, ItemSubMenu, TargetSelect }
+    private readonly record struct BattleExecStep(bool IsParty, int ActorIndex, Wild3BattleCommandKind Kind, int TargetIndex, int Param, int Reflex);
+    private readonly record struct SubMenuEntry(string Label, Wild3BattleCommandKind Kind, int Param, bool NeedsEnemyTarget, string Hint);
+
+    private BattleUiMode _uiMode = BattleUiMode.CrossWheel;
+    private int _crossDir; // 0=Up(Shoot/Reload), 1=Right(Force/Arcana), 2=Down(Guard), 3=Left(Item)
+    private readonly List<SubMenuEntry> _subMenuItems = [];
+    private int _subMenuIndex;
+    private Wild3BattleCommandKind _pendingKind = Wild3BattleCommandKind.Attack;
+    private int _pendingParam;
+
+    private readonly Queue<BattleExecStep> _execQueue = new();
+    private BattleExecStep? _execCurrent;
+    private float _execElapsed;
+    private bool _execImpactApplied;
+    private float _execDuration = 1.15f;
+    public bool IsExecutingRound => _execCurrent.HasValue || _execQueue.Count > 0;
+
+    private readonly Vector3[] _cfPartyPos = new Vector3[4];
+    private readonly Vector3[] _cfPartyGoal = new Vector3[4];
+    private readonly float[] _cfPartyWait = new float[4];
+    private readonly float[] _cfPartyYaw = new float[4];
+    private readonly List<Vector3> _cfEnemyPos = [];
+    private readonly List<Vector3> _cfEnemyGoal = [];
+    private readonly List<float> _cfEnemyWait = [];
+    private readonly List<float> _cfEnemyYaw = [];
+    private readonly List<float> _cfEnemyFloorOffset = [];
+    private readonly List<Vector3> _cfEnemyCenterOffset = [];
+    private readonly Random _cfRng = new();
+    private MeshInstance3D? _bulletTracer3D;
+    private float _bulletTracerTimer;
+    private Vector3 _bulletTracerFrom;
+    private Vector3 _bulletTracerTo;
+    private Label? _cmdHeaderLabel;
     private Label _partyLabel = null!;
     private Label _logLabel = null!;
     private Label _activeHeaderLabel = null!;
@@ -364,6 +402,14 @@ public partial class BattleScene : Control
             MaterialOverride = CreateEmissiveMaterial(new Color(1.0f, 0.94f, 0.45f, 0.92f), new Color(1.0f, 0.85f, 0.25f), 3.0f, alpha: true),
         };
         _arenaSubViewport.AddChild(_muzzleFlash3D);
+        _bulletTracer3D = new MeshInstance3D
+        {
+            Name = "ArmBulletTracer3D",
+            Visible = false,
+            Mesh = new BoxMesh { Size = new Vector3(0.24f, 0.24f, 1.0f) },
+            MaterialOverride = CreateEmissiveMaterial(new Color(1.0f, 0.96f, 0.58f, 0.96f), new Color(1.0f, 0.86f, 0.28f), 3.6f, alpha: true),
+        };
+        _arenaSubViewport.AddChild(_bulletTracer3D);
         _partySpellAura3D = new MeshInstance3D
         {
             Name = "PartySpellAura3D",
@@ -590,9 +636,9 @@ public partial class BattleScene : Control
         PanelContainer cmdPanel = _cmdPanel;
         var cmdBox = new VBoxContainer { MouseFilter = MouseFilterEnum.Ignore };
         cmdBox.AddThemeConstantOverride("separation", 3);
-        Label cmdHdr = MakeLabel(font, 12);
+        Label cmdHdr = _cmdHeaderLabel = MakeLabel(font, 12);
         cmdHdr.Modulate = new Color(0.96f, 0.82f, 0.38f);
-        cmdHdr.Text = "COMMAND   [Up/Down] Move  [Circle] OK";
+        cmdHdr.Text = "CROSS COMMAND   [D-Pad] Pick  [Circle] OK";
         cmdBox.AddChild(cmdHdr);
         var cmdGrid = new GridContainer { Columns = 2, SizeFlagsVertical = SizeFlags.ExpandFill, MouseFilter = MouseFilterEnum.Ignore };
         cmdGrid.AddThemeConstantOverride("h_separation", 8);
@@ -826,6 +872,32 @@ public partial class BattleScene : Control
             _drifterKoTimer[di] = 0f;
         }
         _enemyAnimTimer.Clear();
+        _cfEnemyPos.Clear();
+        _cfEnemyGoal.Clear();
+        _cfEnemyWait.Clear();
+        _cfEnemyYaw.Clear();
+        _cfEnemyFloorOffset.Clear();
+        _cfEnemyCenterOffset.Clear();
+        _execQueue.Clear();
+        _execCurrent = null;
+        _execElapsed = 0f;
+        _execImpactApplied = false;
+        _bulletTracerTimer = 0f;
+        if (_bulletTracer3D is not null) _bulletTracer3D.Visible = false;
+        _uiMode = BattleUiMode.CrossWheel;
+        _crossDir = 0;
+        _subMenuItems.Clear();
+        _subMenuIndex = 0;
+        int initPCount = _content.World.Party.Count;
+        float initPStartX = -0.5f * (initPCount - 1) * 7.2f;
+        for (int pi = 0; pi < 4; pi++)
+        {
+            float px = pi < initPCount ? initPStartX + pi * 7.2f : (pi - 1.5f) * 7.2f;
+            _cfPartyPos[pi] = new Vector3(px, 0f, 8.5f);
+            _cfPartyGoal[pi] = new Vector3(Math.Clamp(px + (_cfRng.NextSingle() - 0.5f) * 10f, -15f, 15f), 0f, 5f + _cfRng.NextSingle() * 9f);
+            _cfPartyWait[pi] = 0.25f + pi * 0.35f;
+            _cfPartyYaw[pi] = 0f;
+        }
         foreach (Label3D oldL in _enemyLabels3D) oldL.QueueFree();
         _enemyLabels3D.Clear();
         bool any3D = false;
@@ -852,8 +924,25 @@ public partial class BattleScene : Control
                 float floorOffset = -bounds.Position.Y * scale;
                 float zArc = monsterIds.Length >= 3 && i == monsterIds.Length / 2 ? -3.0f : 0f;
                 mi.RotationDegrees = new Vector3(0f, 180f, 0f);
-                mi.Position = new Vector3(startX + i * spacing + center.X * scale, floorOffset, -10f + zArc + center.Z * scale);
+                Vector3 baseEPos = new(startX + i * spacing, 0f, -10f + zArc);
+                _cfEnemyPos.Add(baseEPos);
+                _cfEnemyGoal.Add(new Vector3(Math.Clamp(baseEPos.X + (_cfRng.NextSingle() - 0.5f) * 12f, -15f, 15f), 0f, -14f + _cfRng.NextSingle() * 8f));
+                _cfEnemyWait.Add(0.4f + i * 0.45f);
+                _cfEnemyYaw.Add(MathF.PI);
+                _cfEnemyFloorOffset.Add(floorOffset);
+                _cfEnemyCenterOffset.Add(new Vector3(center.X * scale, 0f, center.Z * scale));
+                mi.Position = new Vector3(baseEPos.X + center.X * scale, floorOffset, baseEPos.Z + center.Z * scale);
                 any3D = true;
+            }
+            else
+            {
+                Vector3 baseEPos = new(startX + i * spacing, 0f, -10f);
+                _cfEnemyPos.Add(baseEPos);
+                _cfEnemyGoal.Add(baseEPos);
+                _cfEnemyWait.Add(1f);
+                _cfEnemyYaw.Add(MathF.PI);
+                _cfEnemyFloorOffset.Add(0f);
+                _cfEnemyCenterOffset.Add(Vector3.Zero);
             }
             _enemyRoot3D.AddChild(mi);
             _enemyMeshes3D.Add(mi);
@@ -952,6 +1041,7 @@ public partial class BattleScene : Control
             _damagePopupTimer = 1.6f;
         }
         RefreshView();
+        RefreshInteractiveUi();
     }
 
     public void SelectCommand(int index)
@@ -1354,96 +1444,786 @@ public partial class BattleScene : Control
         }
     }
 
+    public void ConfigureArenaTheme(string stageName, bool inOverworld)
+    {
+        bool isDungeon = !inOverworld && !stageName.StartsWith("t", StringComparison.OrdinalIgnoreCase);
+        if (_arenaSkyMat is not null)
+        {
+            if (isDungeon)
+            {
+                _arenaSkyMat.SkyTopColor = new Color(0.06f, 0.08f, 0.16f);
+                _arenaSkyMat.SkyHorizonColor = new Color(0.32f, 0.22f, 0.16f);
+                _arenaSkyMat.GroundHorizonColor = new Color(0.22f, 0.16f, 0.12f);
+                _arenaSkyMat.GroundBottomColor = new Color(0.10f, 0.08f, 0.07f);
+            }
+            else
+            {
+                _arenaSkyMat.SkyTopColor = new Color(0.18f, 0.36f, 0.68f);
+                _arenaSkyMat.SkyHorizonColor = new Color(0.95f, 0.66f, 0.38f);
+                _arenaSkyMat.GroundHorizonColor = new Color(0.82f, 0.56f, 0.32f);
+                _arenaSkyMat.GroundBottomColor = new Color(0.46f, 0.30f, 0.18f);
+            }
+        }
+        if (_arenaFloorMat is not null)
+        {
+            _arenaFloorMat.AlbedoColor = isDungeon
+                ? new Color(0.56f, 0.46f, 0.36f)
+                : new Color(0.84f, 0.60f, 0.36f);
+        }
+    }
+
     public override void _UnhandledInput(InputEvent @event)
     {
-        if (@event.IsActionPressed("ps_up")) { SelectCommand(_selectedCommand - 1); GetViewport().SetInputAsHandled(); }
-        else if (@event.IsActionPressed("ps_down")) { SelectCommand(_selectedCommand + 1); GetViewport().SetInputAsHandled(); }
-        else if (@event.IsActionPressed("ps_left"))
-        {
-            if (Battle is { LivingEnemyCount: > 1 }) CycleTarget(-1);
-            else SelectCommand((_selectedCommand + 5) % CommandNames.Length);
-            GetViewport().SetInputAsHandled();
-        }
-        else if (@event.IsActionPressed("ps_right"))
-        {
-            if (Battle is { LivingEnemyCount: > 1 }) CycleTarget(1);
-            else SelectCommand((_selectedCommand + 5) % CommandNames.Length);
-            GetViewport().SetInputAsHandled();
-        }
-        else if (@event.IsActionPressed("ps_l1")) { AnalyzeSelectedEnemy(); GetViewport().SetInputAsHandled(); }
-        else if (@event.IsActionPressed("ps_r1")) { CastQuickHealArcana(); GetViewport().SetInputAsHandled(); }
-        else if (@event.IsActionPressed("ps_l2")) { CastProtectArcana(); GetViewport().SetInputAsHandled(); }
-        else if (@event.IsActionPressed("ps_r2")) { CastShieldArcana(); GetViewport().SetInputAsHandled(); }
-        else if (@event.IsActionPressed("ps_select")) { ExecuteCrossfire(); GetViewport().SetInputAsHandled(); }
-        else if (@event.IsActionPressed("ps_r3")) { ExecuteLockOn(); GetViewport().SetInputAsHandled(); }
-        else if (@event.IsActionPressed("ps_square")) { ToggleActiveRow(); GetViewport().SetInputAsHandled(); }
-        else if (@event.IsActionPressed("ps_triangle")) { ExecuteFocus(); GetViewport().SetInputAsHandled(); }
-        else if (@event is InputEventKey { Pressed: true, Keycode: Key.M })
+        if (@event is InputEventKey { Pressed: true, Keycode: Key.M })
         {
             _content.AudioMuted = !_content.AudioMuted;
             if (_bgmPlayer is not null) _bgmPlayer.VolumeDb = _content.EffectiveBgmVolumeDb;
             if (_sfxPlayer is not null) _sfxPlayer.VolumeDb = _content.EffectiveSfxVolumeDb;
             GetViewport().SetInputAsHandled();
+            return;
         }
-        else if (@event is InputEventKey { Pressed: true, Keycode: Key.C })
+        if (@event is InputEventKey { Pressed: true, Keycode: Key.C })
         {
             CycleRetailCameraShot();
             GetViewport().SetInputAsHandled();
+            return;
         }
-        else if (@event is InputEventKey { Pressed: true, Keycode: Key.Bracketleft })
+        if (Battle is null) return;
+        if (IsExecutingRound) return;
+        if (Battle.Outcome != Wild3BattleOutcome.Ongoing)
         {
-            CycleSelectedArcana(-1);
-            GetViewport().SetInputAsHandled();
+            if (@event.IsActionPressed("ps_circle") || @event.IsActionPressed("ps_start"))
+            {
+                ConfirmCommand();
+                GetViewport().SetInputAsHandled();
+            }
+            return;
         }
-        else if (@event is InputEventKey { Pressed: true, Keycode: Key.Bracketright })
+
+        if (_uiMode == BattleUiMode.TargetSelect)
         {
-            CycleSelectedArcana(1);
-            GetViewport().SetInputAsHandled();
+            if (@event.IsActionPressed("ps_left") || @event.IsActionPressed("ps_up"))
+            {
+                CycleTarget(-1);
+                PlayBattleSfx(0);
+                RefreshInteractiveUi();
+                GetViewport().SetInputAsHandled();
+            }
+            else if (@event.IsActionPressed("ps_right") || @event.IsActionPressed("ps_down"))
+            {
+                CycleTarget(1);
+                PlayBattleSfx(0);
+                RefreshInteractiveUi();
+                GetViewport().SetInputAsHandled();
+            }
+            else if (@event.IsActionPressed("ps_cross"))
+            {
+                _uiMode = BattleUiMode.CrossWheel;
+                RefreshInteractiveUi();
+                GetViewport().SetInputAsHandled();
+            }
+            else if (@event.IsActionPressed("ps_circle") || @event.IsActionPressed("ps_start"))
+            {
+                QueueInteractiveCommand(_pendingKind, _selectedEnemy, _pendingParam);
+                GetViewport().SetInputAsHandled();
+            }
+            return;
         }
-        else if (@event is InputEventKey { Pressed: true, Keycode: Key.Q })
+
+        if (_uiMode == BattleUiMode.ForceSubMenu || _uiMode == BattleUiMode.ItemSubMenu)
         {
-            ExecuteFullPartyRound();
-            GetViewport().SetInputAsHandled();
+            if (@event.IsActionPressed("ps_up"))
+            {
+                if (_subMenuItems.Count > 0) _subMenuIndex = (_subMenuIndex - 1 + _subMenuItems.Count) % _subMenuItems.Count;
+                RefreshInteractiveUi();
+                GetViewport().SetInputAsHandled();
+            }
+            else if (@event.IsActionPressed("ps_down"))
+            {
+                if (_subMenuItems.Count > 0) _subMenuIndex = (_subMenuIndex + 1) % _subMenuItems.Count;
+                RefreshInteractiveUi();
+                GetViewport().SetInputAsHandled();
+            }
+            else if (@event.IsActionPressed("ps_cross"))
+            {
+                _uiMode = BattleUiMode.CrossWheel;
+                RefreshInteractiveUi();
+                GetViewport().SetInputAsHandled();
+            }
+            else if (@event.IsActionPressed("ps_circle") || @event.IsActionPressed("ps_start"))
+            {
+                if (_subMenuItems.Count > 0)
+                {
+                    SubMenuEntry entry = _subMenuItems[_subMenuIndex];
+                    if (entry.NeedsEnemyTarget && Battle.LivingEnemyCount > 1)
+                    {
+                        _pendingKind = entry.Kind;
+                        _pendingParam = entry.Param;
+                        _uiMode = BattleUiMode.TargetSelect;
+                        RefreshInteractiveUi();
+                    }
+                    else
+                    {
+                        QueueInteractiveCommand(entry.Kind, _selectedEnemy, entry.Param);
+                    }
+                }
+                else
+                {
+                    _uiMode = BattleUiMode.CrossWheel;
+                    RefreshInteractiveUi();
+                }
+                GetViewport().SetInputAsHandled();
+            }
+            return;
         }
-        else if (@event is InputEventKey { Pressed: true, Keycode: Key.G } && Battle is { IsLombardiaBattle: true })
-        {
-            ExecuteDraconicGunblaze();
-            GetViewport().SetInputAsHandled();
-        }
-        else if (@event is InputEventKey { Pressed: true, Keycode: Key.Comma })
-        {
-            CycleForceArt(-1);
-            GetViewport().SetInputAsHandled();
-        }
-        else if (@event is InputEventKey { Pressed: true, Keycode: Key.Period })
-        {
-            CycleForceArt(1);
-            GetViewport().SetInputAsHandled();
-        }
-        else if (@event is InputEventKey { Pressed: true, Keycode: Key.F })
-        {
-            ExecuteSelectedForceArt();
-            GetViewport().SetInputAsHandled();
-        }
-        else if (@event is InputEventKey { Pressed: true, Keycode: Key.Tab })
-        {
-            RoundQueueMode = !RoundQueueMode;
-            _queuedCommands.Clear();
-            _logLabel.Text = RoundQueueMode
-                ? "Round Queue Mode ON — stage all Drifters' commands for an RFX-interleaved round ([Cross] undo)."
-                : "Single-Turn Mode ON — commands execute immediately.";
-            RefreshView();
-            GetViewport().SetInputAsHandled();
-        }
+
+        // Retail WA3 4-Way Cross Command Diamond input!
+        if (@event.IsActionPressed("ps_up")) { _crossDir = 0; _selectedCommand = 0; RefreshInteractiveUi(); GetViewport().SetInputAsHandled(); }
+        else if (@event.IsActionPressed("ps_right")) { _crossDir = 1; _selectedCommand = 2; RefreshInteractiveUi(); GetViewport().SetInputAsHandled(); }
+        else if (@event.IsActionPressed("ps_down")) { _crossDir = 2; _selectedCommand = 7; RefreshInteractiveUi(); GetViewport().SetInputAsHandled(); }
+        else if (@event.IsActionPressed("ps_left")) { _crossDir = 3; _selectedCommand = 9; RefreshInteractiveUi(); GetViewport().SetInputAsHandled(); }
+        else if (@event.IsActionPressed("ps_l1")) { CycleTarget(-1); RefreshInteractiveUi(); GetViewport().SetInputAsHandled(); }
+        else if (@event.IsActionPressed("ps_r1")) { CycleTarget(1); RefreshInteractiveUi(); GetViewport().SetInputAsHandled(); }
+        else if (@event.IsActionPressed("ps_l2")) { QueueInteractiveCommand(Wild3BattleCommandKind.Escape, 0, 0); GetViewport().SetInputAsHandled(); }
         else if (@event.IsActionPressed("ps_cross") && _queuedCommands.Count > 0)
         {
             UndoQueuedCommand();
+            RefreshInteractiveUi();
             GetViewport().SetInputAsHandled();
         }
         else if (@event.IsActionPressed("ps_circle") || @event.IsActionPressed("ps_start"))
         {
-            ConfirmCommand();
+            Wild3PartyMember actor = _content.World.Party[_activeMember];
+            if (_crossDir == 0)
+            {
+                if (actor.Bullets <= 0)
+                {
+                    QueueInteractiveCommand(Wild3BattleCommandKind.Reload, 0, 0);
+                }
+                else if (Battle.LivingEnemyCount > 1)
+                {
+                    _pendingKind = Wild3BattleCommandKind.Attack;
+                    _pendingParam = 0;
+                    _uiMode = BattleUiMode.TargetSelect;
+                    RefreshInteractiveUi();
+                }
+                else
+                {
+                    QueueInteractiveCommand(Wild3BattleCommandKind.Attack, _selectedEnemy, 0);
+                }
+            }
+            else if (_crossDir == 1)
+            {
+                OpenForceSubMenu(actor);
+            }
+            else if (_crossDir == 2)
+            {
+                QueueInteractiveCommand(Wild3BattleCommandKind.Guard, 0, 0);
+            }
+            else if (_crossDir == 3)
+            {
+                OpenItemSubMenu();
+            }
             GetViewport().SetInputAsHandled();
+        }
+    }
+
+    private void OpenForceSubMenu(Wild3PartyMember actor)
+    {
+        _subMenuItems.Clear();
+        if (Battle is { } battle)
+        {
+            IReadOnlyList<Wild3ArcanaSpell> arcana = GetActiveMemberArcana();
+            for (int ai = 0; ai < arcana.Count; ai++)
+            {
+                Wild3ArcanaSpell sp = arcana[ai];
+                _subMenuItems.Add(new SubMenuEntry($"{sp.Name} [{sp.FpCost} FP]", Wild3BattleCommandKind.MediumArcana, ai, !sp.TargetsAlly && !sp.TargetsAllEnemies, $"{sp.Element} Arcana ({sp.FpCost} FP)"));
+            }
+            _subMenuItems.Add(new SubMenuEntry($"Gatling [25+ FP, {actor.Bullets}b]", Wild3BattleCommandKind.Gatling, 0, true, "Unload multiple ARM rounds using Force Points"));
+            if (actor.Fp >= 100 && (actor.EquippedMediumId >= 0 || actor.MediumSlot1 >= 0 || actor.MediumSlot2 >= 0))
+                _subMenuItems.Add(new SubMenuEntry("Summon Guardian [100 FP]", Wild3BattleCommandKind.Summon, Math.Max(0, battle.SelectBestMediumSlot(_activeMember, _selectedEnemy)), false, "Invoke equipped Guardian for massive damage"));
+            if (actor.Bullets == 0 && actor.Fp >= 100)
+                _subMenuItems.Add(new SubMenuEntry("Finest Arts [100 FP]", Wild3BattleCommandKind.FinestArts, 0, true, "Unleash empty-clip 100 FP finisher"));
+            _subMenuItems.Add(new SubMenuEntry("Mystic [25 FP]", Wild3BattleCommandKind.Mystic, 0, false, "Amplify a healing item across the whole party"));
+            _subMenuItems.Add(new SubMenuEntry("Reload ARM", Wild3BattleCommandKind.Reload, 0, false, $"Refill ARM chamber ({actor.Bullets}/{actor.MaxBullets})"));
+            _subMenuItems.Add(new SubMenuEntry("Escape", Wild3BattleCommandKind.Escape, 0, false, "Attempt to flee from battle"));
+        }
+        _subMenuIndex = 0;
+        _uiMode = BattleUiMode.ForceSubMenu;
+        RefreshInteractiveUi();
+    }
+
+    private void OpenItemSubMenu()
+    {
+        _subMenuItems.Clear();
+        (int Id, string Name, string Hint)[] battleItems =
+        [
+            (Wild3ItemIds.HealBerry, "Heal Berry", "Restores 100 HP"),
+            (Wild3ItemIds.PotionBerry, "Potion Berry", "Restores 500 HP"),
+            (Wild3ItemIds.MegaBerry, "Mega Berry", "Restores 1000 HP"),
+            (Wild3ItemIds.ReviveFruit, "Revive Fruit", "Revives a fallen ally"),
+            (Wild3ItemIds.Antidote, "Antidote", "Cures Poison"),
+            (Wild3ItemIds.FullCarrot, "Full Carrot", "Fills FP to 100"),
+            (Wild3ItemIds.MiniCarrot, "Mini Carrot", "Restores 50 FP"),
+        ];
+        foreach (var (id, name, hint) in battleItems)
+        {
+            int qty = _content.World.GetItemCount(id);
+            if (qty > 0)
+                _subMenuItems.Add(new SubMenuEntry($"{name} x{qty}", Wild3BattleCommandKind.Item, id, false, hint));
+        }
+        if (_subMenuItems.Count == 0)
+            _subMenuItems.Add(new SubMenuEntry("(No usable items)", Wild3BattleCommandKind.Guard, 0, false, "Press Cross to go back"));
+        _subMenuIndex = 0;
+        _uiMode = BattleUiMode.ItemSubMenu;
+        RefreshInteractiveUi();
+    }
+
+    private void QueueInteractiveCommand(Wild3BattleCommandKind kind, int targetIndex, int param)
+    {
+        if (Battle is not { Outcome: Wild3BattleOutcome.Ongoing }) return;
+        EnsureLivingTarget();
+        int target = targetIndex >= 0 ? targetIndex : _selectedEnemy;
+        _queuedCommands.RemoveAll(c => c.MemberIndex == _activeMember);
+        _queuedCommands.Add(new Wild3QueuedCommand(_activeMember, kind, target, param));
+
+        int livingCount = 0;
+        int nextUnqueued = -1;
+        for (int i = 0; i < _content.World.Party.Count; i++)
+        {
+            if (_content.World.Party[i].Hp <= 0) continue;
+            livingCount++;
+            if (nextUnqueued < 0 && !_queuedCommands.Exists(c => c.MemberIndex == i))
+                nextUnqueued = i;
+        }
+        _uiMode = BattleUiMode.CrossWheel;
+        if (nextUnqueued >= 0 && _queuedCommands.Count < livingCount)
+        {
+            _activeMember = nextUnqueued;
+            _crossDir = 0;
+            _logLabel.Text = $"{_content.World.Party[_activeMember].Name}'s turn — choose a Cross Command.";
+            RefreshView();
+            RefreshInteractiveUi();
+            return;
+        }
+        StartAnimatedRoundExecution();
+    }
+
+    private void StartAnimatedRoundExecution()
+    {
+        if (Battle is not { } battle) return;
+        var steps = new List<BattleExecStep>();
+        foreach (Wild3QueuedCommand q in _queuedCommands)
+        {
+            if (q.MemberIndex < 0 || q.MemberIndex >= _content.World.Party.Count) continue;
+            Wild3PartyMember pm = _content.World.Party[q.MemberIndex];
+            if (pm.Hp <= 0) continue;
+            int rfx = pm.Rfx + Wild3World.ResolveGear(pm.EquippedGearId).BonusRfx + Wild3World.TotalMediumBonus(pm).Rfx + _cfRng.Next(-3, 4);
+            steps.Add(new BattleExecStep(true, q.MemberIndex, q.Kind, q.TargetIndex, q.Param, rfx));
+        }
+        for (int ei = 0; ei < battle.Enemies.Count; ei++)
+        {
+            Wild3Enemy en = battle.Enemies[ei];
+            if (!en.Alive) continue;
+            int rfx = en.Reflex + _cfRng.Next(-3, 4);
+            steps.Add(new BattleExecStep(false, ei, Wild3BattleCommandKind.Attack, 0, 0, rfx));
+        }
+        steps.Sort((a, b) => b.Reflex.CompareTo(a.Reflex));
+        _queuedCommands.Clear();
+        _execQueue.Clear();
+        foreach (BattleExecStep st in steps) _execQueue.Enqueue(st);
+        _execCurrent = null;
+        _execElapsed = 0f;
+        _execImpactApplied = false;
+        if (_crossWheelPanel is not null) _crossWheelPanel.Visible = false;
+        if (_cmdPanel is not null) _cmdPanel.Visible = false;
+        BeginNextExecStep();
+    }
+
+    private void BeginNextExecStep()
+    {
+        if (Battle is not { } battle) { _execCurrent = null; _execQueue.Clear(); return; }
+        while (_execQueue.Count > 0)
+        {
+            if (battle.Outcome != Wild3BattleOutcome.Ongoing) { _execQueue.Clear(); break; }
+            BattleExecStep next = _execQueue.Dequeue();
+            if (next.IsParty)
+            {
+                if (next.ActorIndex < 0 || next.ActorIndex >= _content.World.Party.Count || _content.World.Party[next.ActorIndex].Hp <= 0)
+                    continue;
+                int tgt = next.TargetIndex;
+                if (tgt < 0 || tgt >= battle.Enemies.Count || !battle.Enemies[tgt].Alive)
+                    tgt = FirstLivingEnemyIndex();
+                if (tgt < 0) continue;
+                _selectedEnemy = tgt;
+                _activeMember = next.ActorIndex;
+                _execCurrent = next with { TargetIndex = tgt };
+                _execElapsed = 0f;
+                _execImpactApplied = false;
+                _execDuration = next.Kind == Wild3BattleCommandKind.Summon ? 1.85f : (next.Kind == Wild3BattleCommandKind.Gatling ? 1.35f : 1.15f);
+                StartExecStepPresentation(_execCurrent.Value);
+                return;
+            }
+            else
+            {
+                if (next.ActorIndex < 0 || next.ActorIndex >= battle.Enemies.Count || !battle.Enemies[next.ActorIndex].Alive)
+                    continue;
+                var livingParty = new List<int>();
+                for (int pi = 0; pi < _content.World.Party.Count; pi++)
+                    if (_content.World.Party[pi].Hp > 0) livingParty.Add(pi);
+                if (livingParty.Count == 0) continue;
+                int victim = livingParty[_cfRng.Next(livingParty.Count)];
+                _execCurrent = next with { TargetIndex = victim };
+                _execElapsed = 0f;
+                _execImpactApplied = false;
+                _execDuration = 1.15f;
+                StartExecStepPresentation(_execCurrent.Value);
+                return;
+            }
+        }
+        // Round finished!
+        _execCurrent = null;
+        if (battle.Outcome == Wild3BattleOutcome.Ongoing)
+        {
+            for (int pi = 0; pi < _content.World.Party.Count; pi++)
+                if (_content.World.Party[pi].Hp > 0)
+                    battle.ApplyEndOfTurnStatus(pi);
+            for (int pi = 0; pi < _content.World.Party.Count; pi++)
+                if (_content.World.Party[pi].Hp > 0) { _activeMember = pi; break; }
+            _uiMode = BattleUiMode.CrossWheel;
+            _crossDir = 0;
+            if (_crossWheelPanel is not null) _crossWheelPanel.Visible = true;
+            if (_cmdPanel is not null) _cmdPanel.Visible = true;
+            _logLabel.Text = $"{_content.World.Party[_activeMember].Name}'s turn — choose a Cross Command.";
+        }
+        RefreshView();
+        RefreshInteractiveUi();
+    }
+
+    private void StartExecStepPresentation(BattleExecStep step)
+    {
+        if (Battle is not { } battle) return;
+        if (step.IsParty)
+        {
+            Wild3PartyMember actor = _content.World.Party[step.ActorIndex];
+            int meshIdx = DrifterMeshIndex(actor.Name);
+            Vector3 aPos = meshIdx >= 0 && meshIdx < 4 ? _cfPartyPos[meshIdx] : new Vector3(0f, 0f, 8f);
+            Vector3 tPos = step.TargetIndex >= 0 && step.TargetIndex < _cfEnemyPos.Count ? _cfEnemyPos[step.TargetIndex] : new Vector3(0f, 0f, -10f);
+            Vector3 toTarget = tPos - aPos;
+            if (toTarget.LengthSquared() > 0.01f && meshIdx >= 0 && meshIdx < 4)
+                _cfPartyYaw[meshIdx] = MathF.Atan2(-toTarget.X, -toTarget.Z);
+
+            string moveTitle = step.Kind switch
+            {
+                Wild3BattleCommandKind.Attack => $"{actor.Name} — Shoot",
+                Wild3BattleCommandKind.Gatling => $"{actor.Name} — Gatling!",
+                Wild3BattleCommandKind.MediumArcana => $"{actor.Name} — Arcana",
+                Wild3BattleCommandKind.Summon => $"{actor.Name} — Summon Guardian!",
+                Wild3BattleCommandKind.Mystic => $"{actor.Name} — Mystic!",
+                Wild3BattleCommandKind.Reload => $"{actor.Name} — Reload ARM",
+                Wild3BattleCommandKind.Guard => $"{actor.Name} — Defend",
+                Wild3BattleCommandKind.Item => $"{actor.Name} — Item",
+                Wild3BattleCommandKind.FinestArts => $"{actor.Name} — Finest Arts!",
+                Wild3BattleCommandKind.Escape => "Attempting to Escape...",
+                _ => $"{actor.Name} — Action",
+            };
+            if (_skillBannerPanel is not null && _skillBannerLabel is not null)
+            {
+                _skillBannerLabel.Text = moveTitle;
+                _skillBannerPanel.Visible = true;
+            }
+            _logLabel.Text = moveTitle;
+
+            // Cinematic over-the-shoulder action camera!
+            Vector3 dir = toTarget.LengthSquared() > 0.01f ? toTarget.Normalized() : new Vector3(0f, 0f, -1f);
+            Vector3 side = new(-dir.Z, 0f, dir.X);
+            _actionCamEye = aPos - dir * 13.5f + side * 5.2f + new Vector3(0f, 7.2f, 0f);
+            _actionCamLook = aPos.Lerp(tPos, 0.55f) + new Vector3(0f, 4.0f, 0f);
+            _actionCamTimer = _execDuration;
+
+            if (meshIdx >= 0 && meshIdx < 4)
+            {
+                Wild3DrifterBattleClip clip = step.Kind switch
+                {
+                    Wild3BattleCommandKind.Gatling => Wild3DrifterBattleClip.Gatling,
+                    Wild3BattleCommandKind.MediumArcana or Wild3BattleCommandKind.Summon or Wild3BattleCommandKind.Mystic => Wild3DrifterBattleClip.Arcana,
+                    Wild3BattleCommandKind.Reload => Wild3DrifterBattleClip.Reload,
+                    Wild3BattleCommandKind.Guard => Wild3DrifterBattleClip.Guard,
+                    Wild3BattleCommandKind.Item => Wild3DrifterBattleClip.Item,
+                    _ => Wild3DrifterBattleClip.Shoot,
+                };
+                _drifterClip[meshIdx] = clip;
+                _drifterClipDuration[meshIdx] = 0.72f;
+                _drifterClipTimer[meshIdx] = 0.72f;
+            }
+            if (step.Kind == Wild3BattleCommandKind.Attack || step.Kind == Wild3BattleCommandKind.Gatling || step.Kind == Wild3BattleCommandKind.FinestArts)
+            {
+                if (_muzzleFlash3D is not null)
+                {
+                    _muzzleFlash3D.Position = aPos + dir * 2.4f + new Vector3(0f, 4.4f, 0f);
+                    _muzzleFlash3D.Visible = true;
+                    _muzzleFlashTimer = 0.28f;
+                }
+                _bulletTracerFrom = aPos + dir * 2.2f + new Vector3(0f, 4.4f, 0f);
+                _bulletTracerTo = tPos + new Vector3(0f, 4.6f, 0f);
+                _bulletTracerTimer = step.Kind == Wild3BattleCommandKind.Gatling ? 0.42f : 0.22f;
+                if (_bulletTracer3D is not null) _bulletTracer3D.Visible = true;
+            }
+            else if (step.Kind == Wild3BattleCommandKind.MediumArcana || step.Kind == Wild3BattleCommandKind.Mystic || step.Kind == Wild3BattleCommandKind.Item)
+            {
+                if (_partySpellAura3D is not null)
+                {
+                    _partySpellAura3D.Position = aPos + new Vector3(0f, 0.35f, 0f);
+                    _partySpellAura3D.Visible = true;
+                    _partyAuraTimer = 0.65f;
+                }
+            }
+        }
+        else
+        {
+            Wild3Enemy en = battle.Enemies[step.ActorIndex];
+            Wild3PartyMember victim = _content.World.Party[step.TargetIndex];
+            int vMeshIdx = DrifterMeshIndex(victim.Name);
+            Vector3 ePos = step.ActorIndex < _cfEnemyPos.Count ? _cfEnemyPos[step.ActorIndex] : new Vector3(0f, 0f, -10f);
+            Vector3 vPos = vMeshIdx >= 0 && vMeshIdx < 4 ? _cfPartyPos[vMeshIdx] : new Vector3(0f, 0f, 8f);
+            Vector3 toVictim = vPos - ePos;
+            if (toVictim.LengthSquared() > 0.01f && step.ActorIndex < _cfEnemyYaw.Count)
+                _cfEnemyYaw[step.ActorIndex] = MathF.Atan2(-toVictim.X, -toVictim.Z);
+
+            string moveTitle = $"{en.Name} — Attack!";
+            if (_skillBannerPanel is not null && _skillBannerLabel is not null)
+            {
+                _skillBannerLabel.Text = moveTitle;
+                _skillBannerPanel.Visible = true;
+            }
+            _logLabel.Text = moveTitle;
+
+            Vector3 dir = toVictim.LengthSquared() > 0.01f ? toVictim.Normalized() : new Vector3(0f, 0f, 1f);
+            Vector3 side = new(-dir.Z, 0f, dir.X);
+            _actionCamEye = ePos + dir * 18f + side * 8.5f + new Vector3(0f, 8.2f, 0f);
+            _actionCamLook = ePos.Lerp(vPos, 0.48f) + new Vector3(0f, 4.0f, 0f);
+            _actionCamTimer = _execDuration;
+
+            if (step.ActorIndex < _enemyAnimClip.Count)
+            {
+                _enemyAnimClip[step.ActorIndex] = battle.IsBossBattle && ((int)_reticleBobTime & 1) == 1
+                    ? Wild3MonsterAnimClip.Special
+                    : Wild3MonsterAnimClip.Attack;
+                _enemyAnimTimer[step.ActorIndex] = 0.60f;
+            }
+        }
+    }
+
+    private void ApplyExecStepImpact(BattleExecStep step)
+    {
+        if (Battle is not { } battle) return;
+        if (step.IsParty)
+        {
+            Wild3PartyMember actor = _content.World.Party[step.ActorIndex];
+            int tgt = step.TargetIndex;
+            if (tgt < 0 || tgt >= battle.Enemies.Count || !battle.Enemies[tgt].Alive)
+                tgt = FirstLivingEnemyIndex();
+            Vector3 tPos = tgt >= 0 && tgt < _cfEnemyPos.Count ? _cfEnemyPos[tgt] : new Vector3(0f, 0f, -10f);
+            switch (step.Kind)
+            {
+                case Wild3BattleCommandKind.Attack:
+                {
+                    int dmg = battle.PartyAttack(step.ActorIndex, tgt);
+                    if (dmg == 0 && actor.Bullets == 0)
+                    {
+                        battle.PartyReload(step.ActorIndex);
+                        ShowProjectedPopup("RELOAD!", new Color(0.55f, 0.88f, 1f), _cfPartyPos[Math.Clamp(DrifterMeshIndex(actor.Name), 0, 3)]);
+                        _logLabel.Text = $"{actor.Name} reloads ARM ({actor.Bullets}/{actor.MaxBullets})!";
+                    }
+                    else
+                    {
+                        TriggerEnemyHitFx(tgt, dmg, battle.LastAttackCritical, $"{actor.Name} shoots {battle.Enemies[tgt].Name} for {dmg}!");
+                    }
+                    break;
+                }
+                case Wild3BattleCommandKind.Gatling:
+                {
+                    int dmg = battle.PartyGatling(step.ActorIndex, tgt);
+                    if (dmg > 0) TriggerEnemyHitFx(tgt, dmg, true, $"{actor.Name} unleashes Gatling on {battle.Enemies[tgt].Name} for {dmg}!");
+                    else
+                    {
+                        ShowProjectedPopup("NEED 25 FP!", new Color(1f, 0.55f, 0.35f), _cfPartyPos[Math.Clamp(DrifterMeshIndex(actor.Name), 0, 3)]);
+                        _logLabel.Text = $"{actor.Name} needs 25 FP and bullets for Gatling!";
+                    }
+                    break;
+                }
+                case Wild3BattleCommandKind.MediumArcana:
+                {
+                    IReadOnlyList<Wild3ArcanaSpell> spells = GetActiveMemberArcana();
+                    Wild3ArcanaOutcome res = spells.Count > 0
+                        ? battle.ExecuteArcanaSpell(step.ActorIndex, spells[Math.Clamp(step.Param, 0, spells.Count - 1)], tgt)
+                        : new Wild3ArcanaOutcome(false, 0, false, $"{actor.Name} has no Arcana!");
+                    if (res.Succeeded)
+                    {
+                        if (res.IsHeal)
+                        {
+                            ShowProjectedPopup($"+{res.Magnitude} HP", new Color(0.35f, 0.96f, 0.55f), _cfPartyPos[Math.Clamp(DrifterMeshIndex(actor.Name), 0, 3)]);
+                            PlayBattleSfx(1);
+                        }
+                        else
+                        {
+                            TriggerEnemyHitFx(tgt, res.Magnitude, false, res.Summary);
+                        }
+                        _logLabel.Text = res.Summary;
+                    }
+                    else
+                    {
+                        ShowProjectedPopup("LOW FP!", new Color(1f, 0.55f, 0.35f), _cfPartyPos[Math.Clamp(DrifterMeshIndex(actor.Name), 0, 3)]);
+                        _logLabel.Text = res.Summary;
+                    }
+                    break;
+                }
+                case Wild3BattleCommandKind.Summon:
+                {
+                    int dmg = battle.PartySummonGuardian(step.ActorIndex, step.Param);
+                    if (dmg > 0)
+                    {
+                        int mId = Math.Max(0, actor.GetMediumSlot(step.Param));
+                        TriggerGuardianSummonFx("Guardian", mId, dmg);
+                        TriggerEnemyHitFx(tgt, dmg, true, $"{actor.Name} summons Guardian for {dmg}!");
+                    }
+                    else
+                    {
+                        ShowProjectedPopup("NEED 100 FP!", new Color(1f, 0.55f, 0.35f), _cfPartyPos[Math.Clamp(DrifterMeshIndex(actor.Name), 0, 3)]);
+                        _logLabel.Text = $"{actor.Name} needs 100 FP to Summon!";
+                    }
+                    break;
+                }
+                case Wild3BattleCommandKind.FinestArts:
+                {
+                    int dmg = battle.PartyFinestArts(step.ActorIndex, tgt);
+                    if (dmg > 0) TriggerEnemyHitFx(tgt, dmg, true, $"{actor.Name} unleashes FINEST ARTS for {dmg}!");
+                    break;
+                }
+                case Wild3BattleCommandKind.Mystic:
+                {
+                    int amt = battle.PartyMystic(step.ActorIndex, Wild3ItemIds.HealBerry);
+                    ShowProjectedPopup(amt > 0 ? $"MYSTIC +{amt}" : "NEED 25 FP!", new Color(0.40f, 0.95f, 0.72f), _cfPartyPos[Math.Clamp(DrifterMeshIndex(actor.Name), 0, 3)]);
+                    PlayBattleSfx(1);
+                    _logLabel.Text = amt > 0 ? $"{actor.Name} invokes Mystic! Party healed +{amt} HP!" : $"{actor.Name} needs 25 FP for Mystic!";
+                    break;
+                }
+                case Wild3BattleCommandKind.Reload:
+                    battle.PartyReload(step.ActorIndex);
+                    ShowProjectedPopup("RELOAD!", new Color(0.55f, 0.88f, 1f), _cfPartyPos[Math.Clamp(DrifterMeshIndex(actor.Name), 0, 3)]);
+                    PlayBattleSfx(0);
+                    _logLabel.Text = $"{actor.Name} reloads ARM ({actor.Bullets}/{actor.MaxBullets})!";
+                    break;
+                case Wild3BattleCommandKind.Guard:
+                    battle.PartyGuard(step.ActorIndex);
+                    ShowProjectedPopup("GUARD +20 FP", new Color(0.55f, 0.88f, 1f), _cfPartyPos[Math.Clamp(DrifterMeshIndex(actor.Name), 0, 3)]);
+                    PlayBattleSfx(0);
+                    _logLabel.Text = $"{actor.Name} defends and raises Force Points!";
+                    break;
+                case Wild3BattleCommandKind.Item:
+                {
+                    int healTarget = step.ActorIndex;
+                    if (step.Param == Wild3ItemIds.ReviveFruit)
+                    {
+                        for (int pi = 0; pi < _content.World.Party.Count; pi++)
+                            if (_content.World.Party[pi].Hp <= 0) { healTarget = pi; break; }
+                    }
+                    else
+                    {
+                        float lowRatio = 2f;
+                        for (int pi = 0; pi < _content.World.Party.Count; pi++)
+                        {
+                            var pm = _content.World.Party[pi];
+                            if (pm.Hp > 0 && (float)pm.Hp / pm.MaxHp < lowRatio) { lowRatio = (float)pm.Hp / pm.MaxHp; healTarget = pi; }
+                        }
+                    }
+                    int amt = battle.PartyUseItem(step.Param, healTarget);
+                    ShowProjectedPopup(amt > 0 ? $"+{amt}" : "USED!", new Color(0.35f, 0.96f, 0.55f), _cfPartyPos[Math.Clamp(DrifterMeshIndex(_content.World.Party[healTarget].Name), 0, 3)]);
+                    PlayBattleSfx(1);
+                    _logLabel.Text = $"{actor.Name} used item on {_content.World.Party[healTarget].Name}!";
+                    break;
+                }
+                case Wild3BattleCommandKind.Escape:
+                    if (battle.Escape())
+                    {
+                        ShowProjectedPopup("ESCAPED!", new Color(0.55f, 0.90f, 1f), _cfPartyPos[0]);
+                        PlayBattleSfx(0);
+                        _logLabel.Text = "Escaped safely!";
+                    }
+                    else
+                    {
+                        ShowProjectedPopup("CAN'T ESCAPE!", new Color(1f, 0.45f, 0.35f), _cfPartyPos[0]);
+                        PlayBattleSfx(0);
+                        _logLabel.Text = "Can't escape from this battle!";
+                    }
+                    break;
+            }
+        }
+        else
+        {
+            Wild3Enemy en = battle.Enemies[step.ActorIndex];
+            Wild3PartyMember victim = _content.World.Party[step.TargetIndex];
+            int vMeshIdx = DrifterMeshIndex(victim.Name);
+            Vector3 vPos = vMeshIdx >= 0 && vMeshIdx < 4 ? _cfPartyPos[vMeshIdx] : new Vector3(0f, 0f, 8f);
+            int dmg = battle.EnemyTakeTurn(step.ActorIndex, step.TargetIndex);
+            if (battle.LastAttackEvaded)
+            {
+                ShowProjectedPopup("MISS!", new Color(0.55f, 0.90f, 1.0f), vPos);
+                if (vMeshIdx >= 0 && vMeshIdx < 4)
+                {
+                    _drifterClip[vMeshIdx] = Wild3DrifterBattleClip.Dodge;
+                    _drifterClipDuration[vMeshIdx] = 0.45f;
+                    _drifterClipTimer[vMeshIdx] = 0.45f;
+                }
+                _logLabel.Text = $"{victim.Name} evaded {en.Name}'s attack!";
+            }
+            else if (dmg > 0)
+            {
+                ShowProjectedPopup($"-{dmg}", new Color(1.0f, 0.36f, 0.28f), vPos);
+                PlayBattleSfx(2);
+                if (vMeshIdx >= 0 && vMeshIdx < 4)
+                {
+                    _drifterClip[vMeshIdx] = Wild3DrifterBattleClip.Hurt;
+                    _drifterClipDuration[vMeshIdx] = 0.50f;
+                    _drifterClipTimer[vMeshIdx] = 0.50f;
+                }
+                if (_impactBurst3D is not null)
+                {
+                    _impactBurst3D.Position = vPos + new Vector3(0f, 4.2f, 0f);
+                    _impactBurst3D.Visible = true;
+                    _impactBurstTimer = 0.38f;
+                }
+                _logLabel.Text = $"{en.Name} hits {victim.Name} for {dmg}!";
+            }
+            else if (en.Charged)
+            {
+                ShowProjectedPopup("CHARGING!", new Color(1.0f, 0.72f, 0.28f), _cfEnemyPos[step.ActorIndex]);
+                _logLabel.Text = $"{en.Name} gathers dark energy!";
+            }
+        }
+        RefreshView();
+    }
+
+    private void TriggerEnemyHitFx(int enemyIdx, int dmg, bool critical, string summary)
+    {
+        if (Battle is not { } battle || enemyIdx < 0 || enemyIdx >= battle.Enemies.Count) return;
+        Vector3 ePos = enemyIdx < _cfEnemyPos.Count ? _cfEnemyPos[enemyIdx] : new Vector3(0f, 0f, -10f);
+        ShowProjectedPopup(critical ? $"CRIT {dmg}!" : $"{dmg}", critical ? new Color(1f, 0.88f, 0.22f) : new Color(1f, 0.96f, 0.78f), ePos);
+        PlayBattleSfx(critical ? 2 : 1);
+        if (_impactBurst3D is not null)
+        {
+            _impactBurst3D.Position = ePos + new Vector3(0f, 4.8f, 0f);
+            _impactBurst3D.Visible = true;
+            _impactBurstTimer = 0.45f;
+        }
+        if (enemyIdx < _enemyAnimClip.Count)
+        {
+            bool died = !battle.Enemies[enemyIdx].Alive;
+            _enemyAnimClip[enemyIdx] = died ? Wild3MonsterAnimClip.Death : Wild3MonsterAnimClip.Hurt;
+            _enemyAnimTimer[enemyIdx] = died ? 0.65f : 0.45f;
+        }
+        _logLabel.Text = summary;
+    }
+
+    private void ShowProjectedPopup(string text, Color color, Vector3 worldPos)
+    {
+        if (_damagePopupLabel is null) return;
+        _damagePopupLabel.Text = text;
+        _damagePopupLabel.Modulate = color;
+        _damagePopupLabel.Visible = true;
+        _damagePopupTimer = 0.85f;
+        if (_arenaCamera3D is not null && !_arenaCamera3D.IsPositionBehind(worldPos + new Vector3(0f, 7.5f, 0f)))
+        {
+            Vector2 sp = _arenaCamera3D.UnprojectPosition(worldPos + new Vector3(0f, 7.5f, 0f));
+            Vector2 vp = Size.X > 10f ? Size : new Vector2(1280f, 720f);
+            float cx = Math.Clamp(sp.X / vp.X, 0.14f, 0.86f);
+            float cy = Math.Clamp(sp.Y / vp.Y, 0.18f, 0.64f);
+            _damagePopupLabel.AnchorLeft = cx - 0.16f;
+            _damagePopupLabel.AnchorRight = cx + 0.16f;
+            _damagePopupLabel.AnchorTop = cy - 0.05f;
+            _damagePopupLabel.AnchorBottom = cy + 0.05f;
+        }
+    }
+
+    private void RefreshInteractiveUi()
+    {
+        if (Battle is null || _activeMember < 0 || _activeMember >= _content.World.Party.Count) return;
+        Wild3PartyMember actor = _content.World.Party[_activeMember];
+        Color hi = new(1.0f, 0.94f, 0.36f);
+        Color dim = new(0.82f, 0.86f, 0.94f);
+        if (_crossUp is not null) { _crossUp.Text = actor.Bullets <= 0 ? "▲Reload" : "▲Shoot"; _crossUp.Modulate = _crossDir == 0 ? hi : dim; }
+        if (_crossRight is not null) { _crossRight.Text = "▶Force"; _crossRight.Modulate = _crossDir == 1 ? hi : dim; }
+        if (_crossDown is not null) { _crossDown.Text = "▼Guard"; _crossDown.Modulate = _crossDir == 2 ? hi : dim; }
+        if (_crossLeft is not null) { _crossLeft.Text = "◀Item"; _crossLeft.Modulate = _crossDir == 3 ? hi : dim; }
+
+        if (_cmdHeaderLabel is not null)
+        {
+            _cmdHeaderLabel.Text = _uiMode switch
+            {
+                BattleUiMode.ForceSubMenu => "FORCE / ARCANA   [Up/Down] [Circle] OK  [Cross] Back",
+                BattleUiMode.ItemSubMenu => "ITEMS   [Up/Down] [Circle] Use  [Cross] Back",
+                BattleUiMode.TargetSelect => "SELECT TARGET   [Left/Right] Aim  [Circle] Fire!",
+                _ => $"CROSS COMMAND ({actor.Name})   [D-Pad] [Circle] OK",
+            };
+        }
+        if (_uiMode == BattleUiMode.ForceSubMenu || _uiMode == BattleUiMode.ItemSubMenu)
+        {
+            for (int i = 0; i < _commandLabels.Length; i++)
+            {
+                if (i < _subMenuItems.Count)
+                {
+                    bool sel = i == _subMenuIndex;
+                    _commandLabels[i].Text = (sel ? "► " : "  ") + _subMenuItems[i].Label;
+                    _commandLabels[i].Modulate = sel ? hi : dim;
+                }
+                else
+                {
+                    _commandLabels[i].Text = "";
+                }
+            }
+            if (_commandHintLabel is not null && _subMenuIndex < _subMenuItems.Count)
+                _commandHintLabel.Text = _subMenuItems[_subMenuIndex].Hint;
+        }
+        else if (_uiMode == BattleUiMode.TargetSelect)
+        {
+            Wild3Enemy tgt = Battle.Enemies[Math.Clamp(_selectedEnemy, 0, Battle.Enemies.Count - 1)];
+            string[] lines =
+            [
+                $"► Target: {tgt.Name}",
+                $"  HP: {tgt.Hp} / {tgt.MaxHp}",
+                $"  [Left/Right] Cycle Target",
+                $"  [Circle] Confirm  [Cross] Back",
+            ];
+            for (int i = 0; i < _commandLabels.Length; i++)
+            {
+                _commandLabels[i].Text = i < lines.Length ? lines[i] : "";
+                _commandLabels[i].Modulate = i == 0 ? hi : dim;
+            }
+            if (_commandHintLabel is not null)
+                _commandHintLabel.Text = tgt.Analyzed ? tgt.FormatAffinitySummary() : "Press [Circle] to lock target";
+        }
+        else
+        {
+            string pips = new string('●', Math.Clamp(actor.Bullets, 0, actor.MaxBullets))
+                + new string('○', Math.Max(0, actor.MaxBullets - actor.Bullets));
+            string[] lines =
+            [
+                (_crossDir == 0 ? "► " : "  ") + (actor.Bullets <= 0 ? "▲ Reload ARM" : $"▲ Shoot ({actor.Bullets}/{actor.MaxBullets})"),
+                (_crossDir == 1 ? "► " : "  ") + $"▶ Force / Arcana (FP {actor.Fp})",
+                (_crossDir == 2 ? "► " : "  ") + "▼ Defend (+20 FP)",
+                (_crossDir == 3 ? "► " : "  ") + "◀ Use Item",
+                $"  ARM: {pips}",
+                "  [L1/R1] Aim  [L2] Escape",
+            ];
+            for (int i = 0; i < _commandLabels.Length; i++)
+            {
+                _commandLabels[i].Text = i < lines.Length ? lines[i] : "";
+                _commandLabels[i].Modulate = i == _crossDir ? hi : dim;
+            }
+            if (_commandHintLabel is not null)
+                _commandHintLabel.Text = _queuedCommands.Count > 0
+                    ? $"Queued: {_queuedCommands.Count}  [Cross] Undo previous Drifter"
+                    : "Cross-Fire Sequence — pick your action";
         }
     }
 
@@ -2208,9 +2988,10 @@ public partial class BattleScene : Control
         }
         Color cmdTint = battle.Outcome == Wild3BattleOutcome.Ongoing ? Colors.White : new Color(1f, 1f, 1f, 0.42f);
         bool ongoing = battle.Outcome == Wild3BattleOutcome.Ongoing;
-        if (_crossWheelPanel is not null) { _crossWheelPanel.Visible = ongoing; _crossWheelPanel.Modulate = Colors.White; }
-        if (_cmdPanel is not null) { _cmdPanel.Visible = ongoing; _cmdPanel.Modulate = Colors.White; }
+        if (_crossWheelPanel is not null) { _crossWheelPanel.Visible = ongoing && !IsExecutingRound; _crossWheelPanel.Modulate = Colors.White; }
+        if (_cmdPanel is not null) { _cmdPanel.Visible = ongoing && !IsExecutingRound; _cmdPanel.Modulate = Colors.White; }
         HighlightCommands();
+        if (ongoing && !IsExecutingRound) RefreshInteractiveUi();
     }
 
     private void SyncBattleDrifterCostumes(bool alt)
@@ -2693,15 +3474,59 @@ public partial class BattleScene : Control
                 }
                 continue;
             }
-            float swayX = MathF.Sin(_reticleBobTime * 1.6f + i * 1.3f) * 0.45f;
-            float swayZ = MathF.Cos(_reticleBobTime * 1.2f + i * 0.9f) * 0.35f;
-            float stepForward = i == _activeMember ? -2.2f : 0f;
-            _partyDrifters3D[meshIdx].RotationDegrees = Vector3.Zero;
-            _partyDrifters3D[meshIdx].Position = new Vector3(baseX + swayX, 0f, 6.5f + swayZ + stepForward);
+            bool isRunningCf = false;
+            if (ActiveBattleMountName == "None" && Battle?.Outcome == Wild3BattleOutcome.Ongoing)
+            {
+                bool busy = _drifterClipTimer[meshIdx] > 0f || (_execCurrent is { IsParty: true } ec && ec.ActorIndex == i);
+                if (!busy)
+                {
+                    Vector3 toGoal = _cfPartyGoal[meshIdx] - _cfPartyPos[meshIdx];
+                    toGoal.Y = 0f;
+                    float dist = toGoal.Length();
+                    if (dist > 0.65f)
+                    {
+                        float step = MathF.Min(dist, dt * 8.2f);
+                        _cfPartyPos[meshIdx] += (toGoal / dist) * step;
+                        float moveYaw = MathF.Atan2(-toGoal.X, -toGoal.Z);
+                        _cfPartyYaw[meshIdx] = Mathf.LerpAngle(_cfPartyYaw[meshIdx], moveYaw, Math.Clamp(dt * 8f, 0f, 1f));
+                        isRunningCf = true;
+                    }
+                    else
+                    {
+                        int faceEnemy = Math.Clamp(_selectedEnemy, 0, Math.Max(0, _cfEnemyPos.Count - 1));
+                        if (faceEnemy < _cfEnemyPos.Count)
+                        {
+                            Vector3 toEn = _cfEnemyPos[faceEnemy] - _cfPartyPos[meshIdx];
+                            if (toEn.LengthSquared() > 0.01f)
+                                _cfPartyYaw[meshIdx] = Mathf.LerpAngle(_cfPartyYaw[meshIdx], MathF.Atan2(-toEn.X, -toEn.Z), Math.Clamp(dt * 7f, 0f, 1f));
+                        }
+                        _cfPartyWait[meshIdx] -= dt;
+                        if (_cfPartyWait[meshIdx] <= 0f)
+                        {
+                            _cfPartyWait[meshIdx] = 1.1f + _cfRng.NextSingle() * 1.5f;
+                            float gx = Math.Clamp(baseX + (_cfRng.NextSingle() - 0.5f) * 14f, -16f, 16f);
+                            float gz = 3.5f + _cfRng.NextSingle() * 11.5f;
+                            _cfPartyGoal[meshIdx] = new Vector3(gx, 0f, gz);
+                        }
+                    }
+                }
+                _partyDrifters3D[meshIdx].Position = _cfPartyPos[meshIdx];
+                _partyDrifters3D[meshIdx].Rotation = new Vector3(0f, _cfPartyYaw[meshIdx], 0f);
+            }
+            else
+            {
+                float swayX = MathF.Sin(_reticleBobTime * 1.6f + i * 1.3f) * 0.45f;
+                float swayZ = MathF.Cos(_reticleBobTime * 1.2f + i * 0.9f) * 0.35f;
+                float stepForward = i == _activeMember ? -2.2f : 0f;
+                _partyDrifters3D[meshIdx].RotationDegrees = Vector3.Zero;
+                _partyDrifters3D[meshIdx].Position = new Vector3(baseX + swayX, 0f, 6.5f + swayZ + stepForward);
+            }
 
-            Wild3DrifterBattleClip activeClip = _content.World.Party[i].Hp * 4 < _content.World.Party[i].MaxHp
-                ? Wild3DrifterBattleClip.LowHp
-                : Wild3DrifterBattleClip.Idle;
+            Wild3DrifterBattleClip activeClip = isRunningCf
+                ? Wild3DrifterBattleClip.Move
+                : (_content.World.Party[i].Hp * 4 < _content.World.Party[i].MaxHp
+                    ? Wild3DrifterBattleClip.LowHp
+                    : Wild3DrifterBattleClip.Idle);
             bool oneShot = false;
             float oneShotProg = 0f;
             if (_drifterClipTimer[meshIdx] > 0f)
@@ -2750,7 +3575,9 @@ public partial class BattleScene : Control
                 }
             }
             if (i == _activeMember && _activePartyRing3D is { Visible: true })
-                _activePartyRing3D.Position = new Vector3(baseX + swayX, 0.25f, 6.5f + swayZ + stepForward);
+                _activePartyRing3D.Position = new Vector3(_partyDrifters3D[meshIdx].Position.X, 0.25f, _partyDrifters3D[meshIdx].Position.Z);
+            if (i == _activeMember && _activeDrifterRing3D is { Visible: true })
+                _activeDrifterRing3D.Position = new Vector3(_partyDrifters3D[meshIdx].Position.X, 0.22f, _partyDrifters3D[meshIdx].Position.Z);
         }
         for (int ei = 0; ei < _enemyMeshes3D.Count; ei++)
         {
@@ -2780,16 +3607,82 @@ public partial class BattleScene : Control
                 int efi = ((int)(_reticleBobTime * 9f) + ei * 3) % ef.Length;
                 if (!ReferenceEquals(_enemyMeshes3D[ei].Mesh, ef[efi])) _enemyMeshes3D[ei].Mesh = ef[efi];
             }
-            float yaw = MathF.Sin(_reticleBobTime * 1.4f + ei * 1.1f) * 8f;
-            if (_impactBurstTimer > 0f && ei == _selectedEnemy)
+            if (ei < _cfEnemyPos.Count && Battle?.Outcome == Wild3BattleOutcome.Ongoing && ei < Battle.Enemies.Count && Battle.Enemies[ei].Alive)
             {
-                float recoil = Math.Clamp(_impactBurstTimer / 0.45f, 0f, 1f);
-                _enemyMeshes3D[ei].RotationDegrees = new Vector3(-14f * recoil, 180f + yaw, MathF.Sin(_reticleBobTime * 55f) * 9f * recoil);
+                bool eBusy = (ei < _enemyAnimTimer.Count && _enemyAnimTimer[ei] > 0f)
+                    || (_execCurrent is { IsParty: false } ecE && ecE.ActorIndex == ei);
+                if (!eBusy)
+                {
+                    Vector3 toEGoal = _cfEnemyGoal[ei] - _cfEnemyPos[ei];
+                    toEGoal.Y = 0f;
+                    float eDist = toEGoal.Length();
+                    if (eDist > 0.8f)
+                    {
+                        float eStep = MathF.Min(eDist, dt * 5.8f);
+                        _cfEnemyPos[ei] += (toEGoal / eDist) * eStep;
+                        _cfEnemyYaw[ei] = Mathf.LerpAngle(_cfEnemyYaw[ei], MathF.Atan2(-toEGoal.X, -toEGoal.Z), Math.Clamp(dt * 6f, 0f, 1f));
+                    }
+                    else
+                    {
+                        Vector3 toParty = _cfPartyPos[0] - _cfEnemyPos[ei];
+                        if (toParty.LengthSquared() > 0.01f)
+                            _cfEnemyYaw[ei] = Mathf.LerpAngle(_cfEnemyYaw[ei], MathF.Atan2(-toParty.X, -toParty.Z), Math.Clamp(dt * 5f, 0f, 1f));
+                        _cfEnemyWait[ei] -= dt;
+                        if (_cfEnemyWait[ei] <= 0f)
+                        {
+                            _cfEnemyWait[ei] = 1.4f + _cfRng.NextSingle() * 1.8f;
+                            _cfEnemyGoal[ei] = new Vector3(-15f + _cfRng.NextSingle() * 30f, 0f, -15f + _cfRng.NextSingle() * 11f);
+                        }
+                    }
+                }
+                Vector3 cOff = ei < _cfEnemyCenterOffset.Count ? _cfEnemyCenterOffset[ei] : Vector3.Zero;
+                float fOff = ei < _cfEnemyFloorOffset.Count ? _cfEnemyFloorOffset[ei] : 0f;
+                _enemyMeshes3D[ei].Position = new Vector3(_cfEnemyPos[ei].X + cOff.X, fOff, _cfEnemyPos[ei].Z + cOff.Z);
+                if (ei < _enemyLabels3D.Count)
+                    _enemyLabels3D[ei].Position = new Vector3(_cfEnemyPos[ei].X, 1.4f, _cfEnemyPos[ei].Z + 4.5f);
+                if (ei == _selectedEnemy)
+                {
+                    if (_targetReticle3D is { Visible: true })
+                        _targetReticle3D.Position = new Vector3(_cfEnemyPos[ei].X, _targetReticle3D.Position.Y, _cfEnemyPos[ei].Z);
+                    if (_enemyTargetRing3D is { Visible: true })
+                        _enemyTargetRing3D.Position = new Vector3(_cfEnemyPos[ei].X, 0.22f, _cfEnemyPos[ei].Z);
+                }
+                if (_impactBurstTimer > 0f && ei == _selectedEnemy)
+                {
+                    float recoil = Math.Clamp(_impactBurstTimer / 0.45f, 0f, 1f);
+                    _enemyMeshes3D[ei].Rotation = new Vector3(-0.24f * recoil, _cfEnemyYaw[ei], MathF.Sin(_reticleBobTime * 55f) * 0.16f * recoil);
+                }
+                else
+                {
+                    _enemyMeshes3D[ei].Rotation = new Vector3(0f, _cfEnemyYaw[ei], 0f);
+                }
             }
-            else
+        }
+        // Advance Sequential RFX Round Execution!
+        if (_execCurrent is { } curStep)
+        {
+            _execElapsed += dt;
+            if (!_execImpactApplied && _execElapsed >= 0.42f)
             {
-                _enemyMeshes3D[ei].RotationDegrees = new Vector3(0f, 180f + yaw, 0f);
+                _execImpactApplied = true;
+                ApplyExecStepImpact(curStep);
             }
+            if (_execElapsed >= _execDuration)
+            {
+                BeginNextExecStep();
+            }
+        }
+        if (_bulletTracerTimer > 0f && _bulletTracer3D is not null)
+        {
+            _bulletTracerTimer -= dt;
+            Vector3 mid = (_bulletTracerFrom + _bulletTracerTo) * 0.5f;
+            float len = MathF.Max(0.5f, _bulletTracerFrom.DistanceTo(_bulletTracerTo));
+            float thick = Math.Clamp(_bulletTracerTimer / 0.22f, 0.15f, 1.0f);
+            _bulletTracer3D.Position = mid;
+            if ((_bulletTracerTo - _bulletTracerFrom).LengthSquared() > 0.01f)
+                _bulletTracer3D.LookAt(_bulletTracerTo, Vector3.Up);
+            _bulletTracer3D.Scale = new Vector3(thick, thick, len);
+            if (_bulletTracerTimer <= 0f) _bulletTracer3D.Visible = false;
         }
         if (_damagePopupTimer > 0f)
         {
@@ -2844,30 +3737,25 @@ public partial class BattleScene : Control
         }
         if (_arenaCamera3D is not null)
         {
-            Vector3 defaultEye = new(0f, 16.5f, 41f);
-            Vector3 defaultLook = new(0f, -1.0f, -2f);
+            float orbitAng = _reticleBobTime * 0.24f;
+            Vector3 defaultEye = new(MathF.Sin(orbitAng) * 14f, 13.8f + MathF.Cos(orbitAng * 0.7f) * 1.4f, 32f + MathF.Cos(orbitAng) * 4f);
+            Vector3 defaultLook = new(0f, 3.2f, -1.5f);
             float targetFov = 42f;
-            if (_retailCameraShots.Count > 0)
-            {
-                Wild3BattleCameraShot shot = _retailCameraShots[_retailCameraShotIndex % _retailCameraShots.Count];
-                float yaw = MathF.Atan2(shot.EyeX - shot.TargetX, MathF.Abs(shot.EyeZ - shot.TargetZ) + 20f);
-                defaultEye = new Vector3(MathF.Sin(yaw) * 7f, Math.Clamp(15.5f + MathF.Abs(shot.EyeY) * 0.08f, 15.5f, 20f), 41f);
-                targetFov = Math.Clamp(shot.FovDegrees, 40f, 48f);
-            }
-            _arenaCamera3D.Fov = Mathf.Lerp(_arenaCamera3D.Fov, targetFov, Math.Clamp(dt * 4f, 0f, 1f));
+            Vector3 desiredEye = defaultEye;
+            Vector3 desiredLook = defaultLook;
             if (_actionCamTimer > 0f)
             {
                 _actionCamTimer = Math.Max(0f, _actionCamTimer - dt);
-                float blend = Math.Clamp(_actionCamTimer / 0.85f, 0f, 1f);
-                Vector3 clampedActionEye = new(Math.Clamp(_actionCamEye.X, -8f, 8f), Math.Clamp(_actionCamEye.Y, 13f, 20f), Math.Clamp(_actionCamEye.Z, 34f, 44f));
-                Vector3 eye = defaultEye.Lerp(clampedActionEye, blend);
-                Vector3 look = defaultLook.Lerp(_actionCamLook, blend);
-                _arenaCamera3D.LookAtFromPosition(eye, look, Vector3.Up);
+                desiredEye = _actionCamEye;
+                desiredLook = _actionCamLook;
+                targetFov = 38f;
             }
-            else
-            {
-                _arenaCamera3D.LookAtFromPosition(defaultEye, defaultLook, Vector3.Up);
-            }
+            float camLerp = Math.Clamp(dt * (_actionCamTimer > 0f ? 6.5f : 3.2f), 0f, 1f);
+            _camCurEye = _camCurEye.Lerp(desiredEye, camLerp);
+            _camCurLook = _camCurLook.Lerp(desiredLook, camLerp);
+            _arenaCamera3D.Fov = Mathf.Lerp(_arenaCamera3D.Fov, targetFov, Math.Clamp(dt * 4f, 0f, 1f));
+            if (_camCurEye.DistanceSquaredTo(_camCurLook) > 0.01f)
+                _arenaCamera3D.LookAtFromPosition(_camCurEye, _camCurLook, Vector3.Up);
         }
     }
 

@@ -4573,6 +4573,7 @@ public partial class StageScene : Node3D
         _activeBattleOverlay = battle;
         AddChild(battle);
         battle.StartEncounter(monsterIds);
+        battle.ConfigureArenaTheme(StageName, InOverworld);
         battle.BattleFinished += outcome =>
         {
             if (_activeBattleOverlay == battle) _activeBattleOverlay = null;
