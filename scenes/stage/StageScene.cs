@@ -3743,6 +3743,20 @@ public partial class StageScene : Node3D
                     idleAvatar.RotationDegrees = Vector3.Zero;
                 }
             }
+            if (!InOverworld && _hasStaticRoomBounds)
+            {
+                Vector3 torso = playerNode.GlobalPosition + new Vector3(0f, 26f, 0f);
+                Vector3 camEye = playerNode.GlobalPosition + _field.CameraOffset + new Vector3(0f, 16f, 0f);
+                if (camEye.DistanceSquaredTo(torso) > 0.01f)
+                {
+                    _field.SetCameraScriptMode(true);
+                    _field.SetCameraView(camEye, torso);
+                }
+            }
+            else if (InOverworld)
+            {
+                _field.SetCameraScriptMode(false);
+            }
             Vector3 pos = playerNode.Position;
             if (_lastPlayerPos is { } prev)
             {
@@ -3789,6 +3803,13 @@ public partial class StageScene : Node3D
                 {
                     seatAv.Position = new Vector3(0f, 0f, 0f);
                     seatAv.RotationDegrees = new Vector3(-8f, 0f, 0f);
+                }
+                Vector3 torso = csP0.GlobalPosition + new Vector3(0f, 26f, 0f);
+                Vector3 camEye = csP0.GlobalPosition + _field.CameraOffset + new Vector3(0f, 16f, 0f);
+                if (camEye.DistanceSquaredTo(torso) > 0.01f)
+                {
+                    _field.SetCameraScriptMode(true);
+                    _field.SetCameraView(camEye, torso);
                 }
             }
             for (int sid = 1; sid <= 3; sid++)
@@ -4745,7 +4766,7 @@ public partial class StageScene : Node3D
         if (_portraitFrame is null || _portraitRect is null || _portraitInitial is null) return;
         int drifterSlot = speaker switch
         {
-            "Virginia" => 0,
+            "Virginia" or "Young Girl" => 0,
             "Jet" => 1,
             "Clive" => 2,
             "Gallows" => 3,
@@ -4755,13 +4776,15 @@ public partial class StageScene : Node3D
         _portraitFrame.Visible = show;
         if (!show) return;
         int slot = drifterSlot;
-        if (_content.LoadPortraitTile(slot) is { } portrait)
+        Texture2D? portrait = _content.LoadPortraitTile(slot);
+        if (portrait is not null)
             _portraitRect.Texture = portrait;
         string tag = speaker.Length > 0 ? speaker : $"#{portraitId}";
         _portraitInitial.Text = tag.Length > 8 ? tag[..8] : tag;
+        _portraitInitial.Visible = portrait is null;
         Color accent = speaker switch
         {
-            "Virginia" => new Color(0.95f, 0.42f, 0.52f),
+            "Virginia" or "Young Girl" => new Color(0.95f, 0.42f, 0.52f),
             "Jet" => new Color(0.96f, 0.72f, 0.28f),
             "Clive" => new Color(0.45f, 0.72f, 0.96f),
             "Gallows" => new Color(0.38f, 0.88f, 0.62f),
@@ -5250,7 +5273,6 @@ public partial class StageScene : Node3D
             p906.Position = new Vector3(aisleX, aisleY, p906.Position.Z + 8f);
             p906.Rotation = new Vector3(0f, -MathF.PI * 0.5f, 0f); // Seated against left bench edge with boots on the aisle floor
         }
-        ShowChapterTitleCard("OPENING", "New Runaway Express", 2.6f);
         RunOpeningCutsceneEvent(4);
         UpdateCompassHud();
     }
@@ -5284,7 +5306,11 @@ public partial class StageScene : Node3D
         _suppressEventWarp = false;
 
         if (_eventVm is { WaitingForMessage: true } && HasDialogueLetters(ActiveDialogue))
+        {
+            if (_openingCutsceneStep == 3 && ActiveDialogue.Contains("lights", StringComparison.OrdinalIgnoreCase))
+                RevealStandoffDrifters();
             return;
+        }
 
         _openingCutsceneStep++;
         if (_chapterCard is not null) _chapterCard.Visible = false;
@@ -5294,6 +5320,7 @@ public partial class StageScene : Node3D
             // Retail Beat 1 (slice 908, ev[5]): Virginia walks into the train corridor and bumps into the attendant.
             _cutsceneSeated = false;
             Load("d50.bin", 908);
+            _field.SetCameraGeometry(110f, 50f, 0.0f, 20f);
             if (_field.Actors.TryGetValue("0", out Node3D? p908))
             {
                 Vector3 endPos = p908.Position;
@@ -5317,10 +5344,10 @@ public partial class StageScene : Node3D
         }
         else if (_openingCutsceneStep == 3)
         {
-            // Retail Beat 3 (slice 910, ev[7]): Virginia smoothly walks into the Ark cargo car for the 4-Drifter standoff.
+            // Retail Beat 3 (slice 910, ev[7]): Virginia smoothly walks into the Ark cargo car; the other 3 Drifters emerge on "What are all these lights?".
             _cutsceneSeated = false;
             Load("d50.bin", 910);
-            SpawnStandoffDrifters();
+            SpawnStandoffDrifters(revealOthers: false);
             _field.SetCameraGeometry(122f, 48f, 0.0f, 22f);
             if (_field.Actors.TryGetValue("0", out Node3D? p910))
             {
@@ -5337,7 +5364,16 @@ public partial class StageScene : Node3D
         }
     }
 
-    private void SpawnStandoffDrifters()
+    private void RevealStandoffDrifters()
+    {
+        for (int sid = 1; sid <= 3; sid++)
+            if (_field.GetNodeOrNull<Node3D>($"StandoffDrifter_{sid}") is { } npc)
+                npc.Visible = true;
+        if (_field.GetNodeOrNull<OmniLight3D>("ArkCargoCrate/ArkGlowLight") is { } glow)
+            glow.LightEnergy = 2.6f;
+    }
+
+    private void SpawnStandoffDrifters(bool revealOthers = true)
     {
         if (!_field.Actors.TryGetValue("0", out Node3D? p0)) return;
         Vector3 basePos = p0.Position;
@@ -5345,13 +5381,14 @@ public partial class StageScene : Node3D
         // Spawn the classified Ark Scepter cargo crate in the center of the cargo car with its warm mysterious glow!
         if (_field.GetNodeOrNull<Node3D>("ArkCargoCrate") is { } oldCrate) oldCrate.QueueFree();
         var crate = new Node3D { Name = "ArkCargoCrate", Position = standoffCenter };
-        var woodMat = new StandardMaterial3D { AlbedoColor = new Color(0.36f, 0.24f, 0.14f), DiffuseMode = BaseMaterial3D.DiffuseModeEnum.Toon, Roughness = 0.92f };
+        var woodMat = new StandardMaterial3D { AlbedoColor = new Color(0.46f, 0.32f, 0.20f), DiffuseMode = BaseMaterial3D.DiffuseModeEnum.Toon, Roughness = 0.92f };
+        if (_content.LoadBattleObjectTexture(2) is { } crateTex) woodMat.AlbedoTexture = crateTex;
         var bandMat = new StandardMaterial3D { AlbedoColor = new Color(0.62f, 0.54f, 0.34f), DiffuseMode = BaseMaterial3D.DiffuseModeEnum.Toon, Roughness = 0.7f };
         var glowMat = CreateEmissiveMaterial(new Color(0.75f, 0.95f, 1.0f, 0.72f), new Color(0.55f, 0.88f, 1.0f), 2.4f, alpha: true);
         crate.AddChild(new MeshInstance3D { Mesh = new BoxMesh { Size = new Vector3(26f, 18f, 18f) }, Position = new Vector3(0f, 9f, 0f), MaterialOverride = woodMat });
         crate.AddChild(new MeshInstance3D { Mesh = new BoxMesh { Size = new Vector3(27f, 2.2f, 19f) }, Position = new Vector3(0f, 16.5f, 0f), MaterialOverride = bandMat });
         crate.AddChild(new MeshInstance3D { Mesh = new BoxMesh { Size = new Vector3(22f, 1.2f, 14f) }, Position = new Vector3(0f, 18.2f, 0f), MaterialOverride = glowMat });
-        crate.AddChild(new OmniLight3D { Position = new Vector3(0f, 24f, 0f), LightColor = new Color(0.72f, 0.92f, 1.0f), LightEnergy = 2.2f, OmniRange = 95f });
+        crate.AddChild(new OmniLight3D { Name = "ArkGlowLight", Position = new Vector3(0f, 24f, 0f), LightColor = new Color(0.72f, 0.92f, 1.0f), LightEnergy = revealOthers ? 2.4f : 0.45f, OmniRange = 95f });
         _field.AddChild(crate);
 
         // Place Virginia at front-left of the 4-way standoff around the Ark crate and orient her inward.
@@ -5360,7 +5397,7 @@ public partial class StageScene : Node3D
         p0.Rotation = new Vector3(0f, Mathf.Atan2(-vDir.X, -vDir.Z), 0f);
         var offsets = new (int Id, Vector3 Offset)[]
         {
-            (1, new Vector3(-42f, 0f, -26f)),  // Jet (back-left)
+            (1, new Vector3(-56f, 0f, -18f)),  // Jet (far-left, clear of Virginia)
             (2, new Vector3( 42f, 0f, -26f)),  // Clive (back-right)
             (3, new Vector3( 26f, 0f, -52f)),  // Gallows (far-right)
         };
@@ -5380,6 +5417,7 @@ public partial class StageScene : Node3D
                 Position = npcPos,
                 Rotation = new Vector3(0f, yaw, 0f),
                 Scale = new Vector3(s, s, s),
+                Visible = revealOthers,
             };
             npc.AddChild(new MeshInstance3D
             {

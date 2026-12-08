@@ -242,6 +242,13 @@ public partial class StageSceneContracts : Node
                     }
                 }
                 await Frames(4);
+                if (ngScene.Field?.GetNodeOrNull<Node3D>("StandoffDrifter_1") is { Visible: true })
+                    throw new InvalidOperationException("Standoff Drifters should stay hidden in the shadows until Virginia notices the lights in ev[7].");
+                for (int revealStep = 0; revealStep < 6 && ngScene.OpeningCutsceneActive && !ngScene.ActiveDialogue.Contains("lights", StringComparison.OrdinalIgnoreCase); revealStep++)
+                    ngScene.AdvanceOpeningCutscene();
+                await Frames(6);
+                if (ngScene.Field?.GetNodeOrNull<Node3D>("StandoffDrifter_1") is not { Visible: true })
+                    throw new InvalidOperationException("Standoff Drifters did not emerge when Virginia reached the lights line in ev[7].");
                 GD.Print($"NEWGAME_STANDOFF: slice={ngScene.StageSlice} active={ngScene.OpeningCutsceneActive} dlg={ngScene.ActiveDialogue}");
                 if (captureDir is not null)
                     GetViewport().GetTexture().GetImage().SavePng(Path.Combine(captureDir, "02_train_standoff_910.png"));
