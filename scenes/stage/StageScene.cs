@@ -3839,10 +3839,10 @@ public partial class StageScene : Node3D
                         {
                             if (sc is Node3D puff)
                             {
-                                float age = (_walkAnimTime * 0.85f + si * 0.14f) % 1.4f;
+                                float age = (_walkAnimTime * 0.75f + si * 0.0875f) % 1.4f;
                                 float frac = age / 1.4f;
-                                puff.Position = new Vector3(1485f - frac * 540f, 38f + frac * 150f, MathF.Sin(age * 4f + si) * 18f);
-                                float scVal = 0.65f + frac * 1.45f;
+                                puff.Position = new Vector3(1530f - frac * 620f, 18f + frac * 135f + MathF.Sin(si * 1.7f) * 10f, MathF.Sin(age * 3.5f + si) * 22f);
+                                float scVal = 0.55f + frac * 1.55f;
                                 puff.Scale = new Vector3(scVal, scVal, scVal);
                                 si++;
                             }
@@ -4312,7 +4312,7 @@ public partial class StageScene : Node3D
             }
             if (@event.IsActionPressed("ps_circle") || @event.IsActionPressed("ps_start") || @event is InputEventKey { Keycode: Key.Enter or Key.KpEnter or Key.Space })
             {
-                if (_dialogueLabel is { VisibleCharacters: >= 0 } && _dialogueLabel.VisibleCharacters < _dialogueLabel.Text.Length)
+                if (_dialoguePanel is { Visible: true } && _dialogueLabel is { VisibleCharacters: >= 0 } && _dialogueLabel.VisibleCharacters < _dialogueLabel.Text.Length)
                     _dialogueLabel.VisibleCharacters = -1;
                 else
                     AdvanceOpeningCutscene();
@@ -5471,16 +5471,16 @@ public partial class StageScene : Node3D
             BillboardMode = BaseMaterial3D.BillboardModeEnum.Enabled,
             DepthDrawMode = BaseMaterial3D.DepthDrawModeEnum.Disabled,
         };
-        var steamQuad = new QuadMesh { Size = new Vector2(88f, 88f) };
-        for (int si = 0; si < 10; si++)
+        var steamQuad = new QuadMesh { Size = new Vector2(148f, 118f) };
+        for (int si = 0; si < 16; si++)
         {
-            float frac = (si * 0.14f) % 1.0f;
-            float scVal = 0.65f + frac * 1.45f;
+            float frac = si / 16f;
+            float scVal = 0.55f + frac * 1.55f;
             steamRoot.AddChild(new MeshInstance3D
             {
                 Mesh = steamQuad,
                 MaterialOverride = steamMat,
-                Position = new Vector3(1485f - frac * 540f, 38f + frac * 150f, MathF.Sin(si) * 14f),
+                Position = new Vector3(1530f - frac * 620f, 18f + frac * 135f + MathF.Sin(si * 1.7f) * 10f, MathF.Sin(si) * 20f),
                 Scale = new Vector3(scVal, scVal, scVal),
             });
         }
