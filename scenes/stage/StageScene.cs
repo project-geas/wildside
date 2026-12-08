@@ -3752,8 +3752,8 @@ public partial class StageScene : Node3D
             }
             if (!InOverworld && _hasStaticRoomBounds)
             {
-                Vector3 torso = playerNode.GlobalPosition + new Vector3(0f, 36f, 0f);
-                Vector3 camEye = playerNode.GlobalPosition + _field.CameraOffset + new Vector3(0f, 68f, 0f);
+                Vector3 torso = playerNode.GlobalPosition + new Vector3(0f, 66f, 0f);
+                Vector3 camEye = playerNode.GlobalPosition + _field.CameraOffset + new Vector3(0f, 92f, 0f);
                 if (_roomMaxZ > _roomMinZ + 40f)
                     camEye.Z = Math.Clamp(camEye.Z, _roomMinZ + 12f, _roomMaxZ - 12f);
                 if (camEye.DistanceSquaredTo(torso) > 0.01f)
@@ -5412,6 +5412,26 @@ public partial class StageScene : Node3D
             {
                 seatMi.Mesh = seatMesh;
             }
+            // Spawn Virginia's retail open book (Slice 906 sm[11]) in world coordinates right in her cupped hands.
+            if (_field.GetNodeOrNull<Node3D>("VirginiaSeatedBook") is { } oldBook) oldBook.QueueFree();
+            if (BuildRetailMapPropMesh(906, 11) is { } bookMesh)
+            {
+                Aabb bk = bookMesh.GetAabb();
+                Vector3 bkc = bk.GetCenter();
+                var bookNode = new Node3D
+                {
+                    Name = "VirginiaSeatedBook",
+                    Position = new Vector3(seatX + 18f, floorY + 50f, seatZ),
+                    RotationDegrees = new Vector3(0f, 0f, -26f),
+                    Scale = new Vector3(1.65f, 1.65f, 1.65f),
+                };
+                bookNode.AddChild(new MeshInstance3D
+                {
+                    Mesh = bookMesh,
+                    Position = new Vector3(-bkc.X, -bkc.Y, -bkc.Z),
+                });
+                _field.AddChild(bookNode);
+            }
         }
         RunOpeningCutsceneEvent(4);
         UpdateCompassHud();
@@ -5465,6 +5485,8 @@ public partial class StageScene : Node3D
         {
             // Retail Beat 1 (slice 908, ev[5]): Virginia walks down the warm-lit train corridor and bumps face-to-face into Tony.
             _cutsceneSeated = false;
+            if (_field.GetNodeOrNull<Node3D>("VirginiaSeatedBook") is { } prevBook)
+                prevBook.QueueFree();
             Load("d50.bin", 908);
             _field.SetCameraGeometry(142f, 56f, 0.0f, 16f);
             if (_field.Actors.TryGetValue("0", out Node3D? p908))
@@ -5615,77 +5637,98 @@ public partial class StageScene : Node3D
         }
         crate.AddChild(new OmniLight3D { Name = "ArkGlowLight", Position = new Vector3(0f, 42f, 0f), LightColor = new Color(0.75f, 0.94f, 1.0f), LightEnergy = revealOthers ? 3.6f : 0.45f, OmniRange = 200f });
         var lightsRoot = new Node3D { Name = "ArkLightsRoot", Visible = revealOthers };
+        // Soft feathered radial glow textures (fade smoothly to 0 alpha at all edges — zero hard polygon silhouettes).
+        var softGlowGrad = new Gradient
+        {
+            Offsets = [0.0f, 0.28f, 0.62f, 1.0f],
+            Colors =
+            [
+                new Color(1f, 1f, 1f, 1f),
+                new Color(1f, 1f, 1f, 0.48f),
+                new Color(1f, 1f, 1f, 0.08f),
+                new Color(1f, 1f, 1f, 0f),
+            ],
+        };
+        var softGlowTex = new GradientTexture2D
+        {
+            Gradient = softGlowGrad,
+            Width = 128,
+            Height = 128,
+            Fill = GradientTexture2D.FillEnum.Radial,
+            FillFrom = new Vector2(0.5f, 0.5f),
+            FillTo = new Vector2(0.5f, 0.0f),
+        };
         var shaftMat = new StandardMaterial3D
         {
-            AlbedoColor = new Color(0.55f, 0.90f, 1.0f, 0.13f),
-            EmissionEnabled = true,
-            Emission = new Color(0.65f, 0.92f, 1.0f),
-            EmissionEnergyMultiplier = 1.4f,
+            AlbedoColor = new Color(0.58f, 0.90f, 1.0f, 0.42f),
+            AlbedoTexture = softGlowTex,
             Transparency = BaseMaterial3D.TransparencyEnum.Alpha,
             BlendMode = BaseMaterial3D.BlendModeEnum.Add,
             ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded,
             CullMode = BaseMaterial3D.CullModeEnum.Disabled,
             DepthDrawMode = BaseMaterial3D.DepthDrawModeEnum.Disabled,
         };
-        lightsRoot.AddChild(new MeshInstance3D
+        var shaftQuad = new QuadMesh { Size = new Vector2(72f, 138f) };
+        for (int qi = 0; qi < 3; qi++)
         {
-            Name = "ArkLightShaft",
-            Mesh = new CylinderMesh { BottomRadius = 15f, TopRadius = 32f, Height = 128f, RadialSegments = 16 },
-            MaterialOverride = shaftMat,
-            Position = new Vector3(0f, 84f, 0f),
-        });
+            lightsRoot.AddChild(new MeshInstance3D
+            {
+                Name = $"ArkLightShaft_{qi}",
+                Mesh = shaftQuad,
+                MaterialOverride = shaftMat,
+                Position = new Vector3(0f, 78f, 0f),
+                RotationDegrees = new Vector3(0f, qi * 60f, 0f),
+            });
+        }
         var coreMat = new StandardMaterial3D
         {
-            AlbedoColor = new Color(1.0f, 0.96f, 0.78f, 0.36f),
-            EmissionEnabled = true,
-            Emission = new Color(1.0f, 0.95f, 0.75f),
-            EmissionEnergyMultiplier = 2.2f,
+            AlbedoColor = new Color(1.0f, 0.96f, 0.80f, 0.85f),
+            AlbedoTexture = softGlowTex,
             Transparency = BaseMaterial3D.TransparencyEnum.Alpha,
             BlendMode = BaseMaterial3D.BlendModeEnum.Add,
             ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded,
+            BillboardMode = BaseMaterial3D.BillboardModeEnum.Enabled,
             DepthDrawMode = BaseMaterial3D.DepthDrawModeEnum.Disabled,
         };
         lightsRoot.AddChild(new MeshInstance3D
         {
             Name = "ArkCoreGlow",
-            Mesh = new SphereMesh { Radius = 11f, Height = 18f, RadialSegments = 12, Rings = 6 },
+            Mesh = new QuadMesh { Size = new Vector2(54f, 54f) },
             MaterialOverride = coreMat,
-            Position = new Vector3(0f, 32f, 0f),
+            Position = new Vector3(0f, 34f, 0f),
         });
         var orbMatA = new StandardMaterial3D
         {
-            AlbedoColor = new Color(0.75f, 0.96f, 1.0f, 0.85f),
-            EmissionEnabled = true,
-            Emission = new Color(0.55f, 0.92f, 1.0f),
-            EmissionEnergyMultiplier = 3.8f,
+            AlbedoColor = new Color(0.68f, 0.95f, 1.0f, 0.95f),
+            AlbedoTexture = softGlowTex,
             Transparency = BaseMaterial3D.TransparencyEnum.Alpha,
             BlendMode = BaseMaterial3D.BlendModeEnum.Add,
             ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded,
+            BillboardMode = BaseMaterial3D.BillboardModeEnum.Enabled,
             DepthDrawMode = BaseMaterial3D.DepthDrawModeEnum.Disabled,
         };
         var orbMatB = new StandardMaterial3D
         {
-            AlbedoColor = new Color(1.0f, 0.95f, 0.72f, 0.85f),
-            EmissionEnabled = true,
-            Emission = new Color(1.0f, 0.88f, 0.48f),
-            EmissionEnergyMultiplier = 3.4f,
+            AlbedoColor = new Color(1.0f, 0.94f, 0.65f, 0.95f),
+            AlbedoTexture = softGlowTex,
             Transparency = BaseMaterial3D.TransparencyEnum.Alpha,
             BlendMode = BaseMaterial3D.BlendModeEnum.Add,
             ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded,
+            BillboardMode = BaseMaterial3D.BillboardModeEnum.Enabled,
             DepthDrawMode = BaseMaterial3D.DepthDrawModeEnum.Disabled,
         };
-        var orbSmall = new SphereMesh { Radius = 1.3f, Height = 2.6f, RadialSegments = 8, Rings = 4 };
-        var orbMed = new SphereMesh { Radius = 2.2f, Height = 4.4f, RadialSegments = 8, Rings = 4 };
-        for (int li = 0; li < 18; li++)
+        var orbSmall = new QuadMesh { Size = new Vector2(5.5f, 5.5f) };
+        var orbMed = new QuadMesh { Size = new Vector2(9.0f, 9.0f) };
+        for (int li = 0; li < 22; li++)
         {
             float ang = li * 0.85f;
-            float rad = 5f + (li % 4) * 5.2f;
+            float rad = 4f + (li % 4) * 5.2f;
             lightsRoot.AddChild(new MeshInstance3D
             {
                 Name = $"ArkOrb_{li}",
                 Mesh = (li % 2 == 0) ? orbSmall : orbMed,
                 MaterialOverride = (li % 3 == 0) ? orbMatB : orbMatA,
-                Position = new Vector3(MathF.Cos(ang) * rad, 30f + (li % 6) * 14f, MathF.Sin(ang) * rad),
+                Position = new Vector3(MathF.Cos(ang) * rad, 28f + (li % 6) * 14f, MathF.Sin(ang) * rad),
             });
         }
         crate.AddChild(lightsRoot);
