@@ -248,6 +248,7 @@ public partial class StageScene : Node3D
     private Vector3? _cutsceneMoveGoal;
     private float _cutsceneTargetYaw;
     private bool _cutsceneSeated;
+    private float _openingExteriorTimer;
     private Vector3? _tonyMoveGoal;
     private readonly Vector3?[] _standoffMoveGoals = new Vector3?[4];
     private PanelContainer? _prologuePanel;
@@ -3831,6 +3832,31 @@ public partial class StageScene : Node3D
                 if (_openingCutsceneStep == 0 && StageSlice == 907)
                 {
                     // Retail Beat 0 (slice 907, ev[3]): New Runaway Express locomotive & passenger cars roaring across the Filgaia desert canyon.
+                    if (_field.GetNodeOrNull<Node3D>("LocomotiveSteamRoot") is { } steamRoot)
+                    {
+                        int si = 0;
+                        foreach (Node sc in steamRoot.GetChildren())
+                        {
+                            if (sc is Node3D puff)
+                            {
+                                float age = (_walkAnimTime * 0.85f + si * 0.14f) % 1.4f;
+                                float frac = age / 1.4f;
+                                puff.Position = new Vector3(1485f - frac * 540f, 38f + frac * 150f, MathF.Sin(age * 4f + si) * 18f);
+                                float scVal = 0.65f + frac * 1.45f;
+                                puff.Scale = new Vector3(scVal, scVal, scVal);
+                                si++;
+                            }
+                        }
+                    }
+                    if (_openingExteriorTimer > 0f)
+                    {
+                        _openingExteriorTimer -= csDt;
+                        if (_openingExteriorTimer <= 0f)
+                        {
+                            AdvanceOpeningCutscene();
+                            return;
+                        }
+                    }
                     float pan = MathF.Sin(_walkAnimTime * 0.45f) * 80f;
                     torso = new Vector3(680f, -145f, 0f);
                     camEye = new Vector3(2180f + pan, -30f, 640f);
@@ -5414,9 +5440,56 @@ public partial class StageScene : Node3D
             p907.Position = Vector3.Zero;
             p907.Visible = false;
         }
+        // Spawn soft drifting steam puffs rising from the locomotive stack as it crosses Filgaia.
+        if (_field.GetNodeOrNull<Node3D>("LocomotiveSteamRoot") is { } oldSteam) oldSteam.QueueFree();
+        var steamRoot = new Node3D { Name = "LocomotiveSteamRoot" };
+        var steamGrad = new Gradient
+        {
+            Offsets = [0.0f, 0.35f, 0.70f, 1.0f],
+            Colors =
+            [
+                new Color(0.95f, 0.88f, 0.80f, 0.42f),
+                new Color(0.88f, 0.78f, 0.68f, 0.24f),
+                new Color(0.75f, 0.62f, 0.52f, 0.06f),
+                new Color(0.70f, 0.55f, 0.45f, 0f),
+            ],
+        };
+        var steamTex = new GradientTexture2D
+        {
+            Gradient = steamGrad,
+            Width = 96,
+            Height = 96,
+            Fill = GradientTexture2D.FillEnum.Radial,
+            FillFrom = new Vector2(0.5f, 0.5f),
+            FillTo = new Vector2(0.5f, 0.0f),
+        };
+        var steamMat = new StandardMaterial3D
+        {
+            AlbedoTexture = steamTex,
+            Transparency = BaseMaterial3D.TransparencyEnum.Alpha,
+            ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded,
+            BillboardMode = BaseMaterial3D.BillboardModeEnum.Enabled,
+            DepthDrawMode = BaseMaterial3D.DepthDrawModeEnum.Disabled,
+        };
+        var steamQuad = new QuadMesh { Size = new Vector2(88f, 88f) };
+        for (int si = 0; si < 10; si++)
+        {
+            float frac = (si * 0.14f) % 1.0f;
+            float scVal = 0.65f + frac * 1.45f;
+            steamRoot.AddChild(new MeshInstance3D
+            {
+                Mesh = steamQuad,
+                MaterialOverride = steamMat,
+                Position = new Vector3(1485f - frac * 540f, 38f + frac * 150f, MathF.Sin(si) * 14f),
+                Scale = new Vector3(scVal, scVal, scVal),
+            });
+        }
+        _field.AddChild(steamRoot);
+        _openingExteriorTimer = 3.2f;
         _field.SetCameraScriptMode(true);
         _field.SetCameraView(new Vector3(2180f, -30f, 640f), new Vector3(680f, -145f, 0f));
         _field.Camera?.LookAtFromPosition(new Vector3(2180f, -30f, 640f), new Vector3(680f, -145f, 0f), Vector3.Up);
+        RunOpeningCutsceneEvent(3);
         if (_dialoguePanel is not null) _dialoguePanel.Visible = false;
         if (_chapterCard is not null) _chapterCard.Visible = false;
         UpdateCompassHud();
