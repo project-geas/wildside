@@ -250,9 +250,24 @@ public partial class StageSceneContracts : Node
                 if (captureDir is not null)
                     GetViewport().GetTexture().GetImage().SavePng(Path.Combine(captureDir, "04_virginia_prologue_d01.png"));
 
+                var seenWalkMeshes = new System.Collections.Generic.HashSet<Mesh>();
                 Input.ActionPress("ps_right");
-                await Frames(18);
+                for (int wf = 0; wf < 18; wf++)
+                {
+                    await Frames(1);
+                    if (ngScene.FindChild("RetailDrifterMesh", recursive: true, owned: false) is MeshInstance3D wMi && wMi.Mesh is not null)
+                        seenWalkMeshes.Add(wMi.Mesh);
+                    if (wf == 10 && captureDir is not null)
+                        GetViewport().GetTexture().GetImage().SavePng(Path.Combine(captureDir, "04b_virginia_walking_d01.png"));
+                }
                 Input.ActionRelease("ps_right");
+                float walkYaw = ngScene.Field?.Actors.TryGetValue("0", out Node3D? ngRotP) == true ? ngRotP.Rotation.Y : 0f;
+                float facingX = -MathF.Sin(walkYaw);
+                GD.Print($"LIVE_WALK_AUDIT: uniqueMeshes={seenWalkMeshes.Count} rotY={walkYaw:F2} facingX={facingX:F2}");
+                if (seenWalkMeshes.Count < 2)
+                    throw new InvalidOperationException($"Live D01 walk did not swap RetailDrifterMesh frames (uniqueMeshes={seenWalkMeshes.Count}).");
+                if (facingX < 0.7f)
+                    throw new InvalidOperationException($"Live D01 walk facing is wrong! Moving +X but local -Z faces X={facingX:F2} (rotY={walkYaw:F2}).");
                 await Frames(2);
                 Vector3 movedPlayer = ngScene.Field?.Actors.TryGetValue("0", out Node3D? ngP2) == true ? ngP2.Position : new Vector3(9999f, 9999f, 9999f);
                 GD.Print($"NEWGAME_AFTER_MOVE: stage={ngScene.StageName} p0={movedPlayer} dist={movedPlayer.DistanceTo(d01Start):F2}");
@@ -1052,7 +1067,22 @@ public partial class StageSceneContracts : Node
             if (lpRestored.StoryBeat != Wild3StoryBeat.GameCleared || lpRestored.Party.Count != 4)
                 throw new InvalidOperationException("End-to-end longplay v14 save/load failed.");
             battleScene.StartEncounter(120);
-            await Frames(3);
+            var seenBtlDrifterMeshes = new System.Collections.Generic.HashSet<Mesh>();
+            var seenEnemyIdleMeshes = new System.Collections.Generic.HashSet<Mesh>();
+            Node3D? enemyRoot = battleScene.FindChild("Enemies3D", recursive: true, owned: false) as Node3D;
+            for (int bf = 0; bf < 12; bf++)
+            {
+                await Frames(1);
+                if (battleScene.FindChild("RetailDrifterMesh", recursive: true, owned: false) is MeshInstance3D bMi && bMi.Mesh is not null)
+                    seenBtlDrifterMeshes.Add(bMi.Mesh);
+                if (enemyRoot is not null && enemyRoot.GetChildCount() > 0 && enemyRoot.GetChild(0) is MeshInstance3D eMi && eMi.Mesh is not null)
+                    seenEnemyIdleMeshes.Add(eMi.Mesh);
+            }
+            GD.Print($"LIVE_BATTLE_AUDIT: uniqueDrifterMeshes={seenBtlDrifterMeshes.Count} uniqueEnemyMeshes={seenEnemyIdleMeshes.Count}");
+            if (seenBtlDrifterMeshes.Count < 2)
+                throw new InvalidOperationException($"Live BattleScene did not animate RetailDrifterMesh across 12 frames (unique={seenBtlDrifterMeshes.Count}).");
+            if (seenEnemyIdleMeshes.Count < 2)
+                throw new InvalidOperationException($"Live BattleScene did not animate Enemy mesh across 12 frames (unique={seenEnemyIdleMeshes.Count}).");
             if (!battleScene.CrossCommandWheelVisible)
                 throw new InvalidOperationException("BattleScene 4-direction Cross-Command Wheel must be visible.");
             foreach (string arg in OS.GetCmdlineUserArgs())
@@ -1248,6 +1278,17 @@ public partial class StageSceneContracts : Node
             battleScene.ConfirmCommand();
             if (!battleScene.SummonFxActive)
                 throw new InvalidOperationException("Guardian Summon did not activate 3D SummonFxActive.");
+            var seenGuardianMeshes = new System.Collections.Generic.HashSet<Mesh>();
+            var guardianNode = battleScene.FindChild("GuardianModel3D", recursive: true, owned: false) as MeshInstance3D;
+            for (int gf = 0; gf < 12; gf++)
+            {
+                await Frames(1);
+                if (guardianNode is { Visible: true, Mesh: not null })
+                    seenGuardianMeshes.Add(guardianNode.Mesh);
+            }
+            GD.Print($"LIVE_SUMMON_AUDIT: uniqueGuardianMeshes={seenGuardianMeshes.Count}");
+            if (seenGuardianMeshes.Count < 2)
+                throw new InvalidOperationException($"Live BattleScene did not animate GuardianModel3D across 12 frames (unique={seenGuardianMeshes.Count}).");
             foreach (string arg in OS.GetCmdlineUserArgs())
             {
                 if (arg.StartsWith("--capture-summon=", StringComparison.Ordinal))
@@ -1259,6 +1300,23 @@ public partial class StageSceneContracts : Node
                 }
             }
             content.World.RestAtInn();
+
+            // Live Horseback battle mount animation audit (STG/STGOBJ.BIN RiggedHorseMesh)
+            content.World.UnlockTransport(Wild3Transport.Horse);
+            content.World.SetTransport(Wild3Transport.Horse);
+            battleScene.StartEncounter(120);
+            var seenBattleHorseMeshes = new System.Collections.Generic.HashSet<Mesh>();
+            var battleHorseNode = battleScene.FindChild("RiggedHorseMesh", recursive: true, owned: false) as MeshInstance3D;
+            for (int hf = 0; hf < 12; hf++)
+            {
+                await Frames(1);
+                if (battleHorseNode is { Visible: true, Mesh: not null })
+                    seenBattleHorseMeshes.Add(battleHorseNode.Mesh);
+            }
+            GD.Print($"LIVE_HORSE_AUDIT: uniqueBattleHorseMeshes={seenBattleHorseMeshes.Count}");
+            if (seenBattleHorseMeshes.Count < 2)
+                throw new InvalidOperationException($"Live BattleScene did not animate RiggedHorseMesh across 12 frames (unique={seenBattleHorseMeshes.Count}).");
+            content.World.SetTransport(Wild3Transport.Foot);
 
             // Battle Item command (index 9: Revive Fruit -> Heal Berry) contract.
             content.World.RestAtInn();
@@ -1645,6 +1703,62 @@ public partial class StageSceneContracts : Node
 
             battleScene.QueueFree();
             await Frames(2);
+
+                        // Runtime Animation Validation: verify ALL 6 retail animation pipelines decode >1 frame with real non-zero vertex motion!
+            static float MaxMeshMotion(ArrayMesh[] frames)
+            {
+                if (frames.Length < 2) return 0f;
+                var a0 = frames[0].SurfaceGetArrays(0);
+                var v0 = a0[(int)Mesh.ArrayType.Vertex].AsVector3Array();
+                float maxD = 0f;
+                for (int fi = 1; fi < frames.Length; fi++)
+                {
+                    var af = frames[fi].SurfaceGetArrays(0);
+                    var vf = af[(int)Mesh.ArrayType.Vertex].AsVector3Array();
+                    int n = Math.Min(v0.Length, vf.Length);
+                    for (int vi = 0; vi < n; vi++)
+                    {
+                        float d = v0[vi].DistanceTo(vf[vi]);
+                        if (d > maxD) maxD = d;
+                    }
+                }
+                return maxD;
+            }
+            var contentAudit = GetNode<Wol.Games.Wild3.Runtime.RetailContent>("/root/RetailContent");
+            for (int di = 0; di < 4; di++)
+            {
+                float dIdle = MaxMeshMotion(contentAudit.LoadDrifterIdleFrames(di));
+                float dWalk = MaxMeshMotion(contentAudit.LoadDrifterWalkFrames(di));
+                float dRun = MaxMeshMotion(contentAudit.LoadDrifterRunFrames(di));
+                float dTool = MaxMeshMotion(contentAudit.LoadDrifterToolFrames(di));
+                float dBtlIdle = MaxMeshMotion(contentAudit.LoadDrifterBattleClipFrames(di, Wild3DrifterBattleClip.Idle));
+                float dBtlShoot = MaxMeshMotion(contentAudit.LoadDrifterBattleClipFrames(di, Wild3DrifterBattleClip.Shoot));
+                float dBtlVic = MaxMeshMotion(contentAudit.LoadDrifterBattleClipFrames(di, Wild3DrifterBattleClip.Victory));
+                float dBtlKo = MaxMeshMotion(contentAudit.LoadDrifterBattleClipFrames(di, Wild3DrifterBattleClip.Ko));
+                GD.Print($"ANIM_AUDIT Drifter[{di}]: idle={dIdle:F1} walk={dWalk:F1} run={dRun:F1} tool={dTool:F1} btlIdle={dBtlIdle:F1} shoot={dBtlShoot:F1} vic={dBtlVic:F1} ko={dBtlKo:F1}");
+                if (dWalk < 2f || dRun < 2f || dBtlShoot < 2f || dBtlVic < 2f)
+                    throw new InvalidOperationException($"Drifter[{di}] skeletal animation has insufficient vertex motion (walk={dWalk:F1}, run={dRun:F1}, shoot={dBtlShoot:F1}, vic={dBtlVic:F1}).");
+            }
+            foreach (int mid in new[] { 24, 63, 102, 120, 310, 348, 351, 360 })
+            {
+                float mIdle = MaxMeshMotion(contentAudit.LoadMonsterClipFrames(mid, Wild3MonsterAnimClip.Idle));
+                float mHurt = MaxMeshMotion(contentAudit.LoadMonsterClipFrames(mid, Wild3MonsterAnimClip.Hurt));
+                float mDeath = MaxMeshMotion(contentAudit.LoadMonsterClipFrames(mid, Wild3MonsterAnimClip.Death));
+                float mAtk = MaxMeshMotion(contentAudit.LoadMonsterClipFrames(mid, Wild3MonsterAnimClip.Attack));
+                GD.Print($"ANIM_AUDIT Monster[{mid}]: idle={mIdle:F1} hurt={mHurt:F1} death={mDeath:F1} atk={mAtk:F1}");
+                if (mIdle < 0.5f || mAtk < 0.5f)
+                    throw new InvalidOperationException($"Monster[{mid}] skeletal animation has insufficient motion (idle={mIdle:F1}, atk={mAtk:F1}).");
+            }
+            int animatedGuardians = 0;
+            for (int gi = 0; gi < 12; gi++)
+            {
+                float gMot = MaxMeshMotion(contentAudit.LoadGuardianSummonFrames(gi));
+                if (gMot > 0.5f) animatedGuardians++;
+            }
+            float horseMot = MaxMeshMotion(contentAudit.LoadStgObjFrames(7));
+            GD.Print($"ANIM_AUDIT GuardiansAnimated={animatedGuardians}/12  StgObjHorseMotion={horseMot:F1}");
+            if (animatedGuardians < 10)
+                throw new InvalidOperationException($"Expected >=10 animated Guardian 3D summons, got {animatedGuardians}/12.");
 
             GD.Print("STAGE_SCENE_CONTRACTS_OK: the colour table, the stage containers, the world map and the field the game enters read from the installed disc");
             GetTree().Quit(0);

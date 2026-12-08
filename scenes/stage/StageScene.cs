@@ -1966,6 +1966,7 @@ public partial class StageScene : Node3D
 
     private void SpawnFieldToolEffect(Wild3Tool tool)
     {
+        _toolAnimTimer = 0.60f;
         if (!_field.Actors.TryGetValue("0", out Node3D? playerNode)) return;
         if (_toolEffect3D is not null && GodotObject.IsInstanceValid(_toolEffect3D)) _toolEffect3D.QueueFree();
         _toolEffectKind = tool;
@@ -3357,7 +3358,7 @@ public partial class StageScene : Node3D
                 && (_shopPanel is null || !_shopPanel.Visible)
                 && (_worldMapPanel is null || !_worldMapPanel.Visible)
                 && (_choicePanel is null || !_choicePanel.Visible);
-            if (canWalk && StageField is { HasExtent: true } sf)
+            if (canWalk && (StageField is { HasExtent: true } || _hasStaticRoomBounds || _isDynamicVehicleStage))
             {
                 float mx = (Input.IsActionPressed("ps_right") ? 1f : 0f) - (Input.IsActionPressed("ps_left") ? 1f : 0f);
                 float mz = (Input.IsActionPressed("ps_down") ? 1f : 0f) - (Input.IsActionPressed("ps_up") ? 1f : 0f);
@@ -3396,21 +3397,32 @@ public partial class StageScene : Node3D
                         else
                             next = playerNode.Position;
                     }
-                    else
+                    else if (StageField is { HasExtent: true } sf)
                     {
                         next.X = Math.Clamp(next.X, sf.Minimum.X, sf.Maximum.X);
                         next.Z = Math.Clamp(next.Z, sf.Minimum.Z, sf.Maximum.Z);
                     }
                     playerNode.Position = next;
-                    playerNode.Rotation = new Vector3(0f, Mathf.Atan2(dir.X, dir.Z), 0f);
-                    if (_content.World.ActiveTransport == Wild3Transport.Foot
+                    playerNode.Rotation = new Vector3(0f, Mathf.Atan2(-dir.X, -dir.Z), 0f);
+                    if (_content.World.ActiveTransport == Wild3Transport.Horse
+                        && playerNode.GetNodeOrNull<MeshInstance3D>("FieldTransportMount3D/RiggedMountMesh") is { } horseMi)
+                    {
+                        _walkAnimTime += (float)delta;
+                        ArrayMesh[] hFrames = _content.LoadStgObjFrames(7);
+                        if (hFrames.Length > 1)
+                        {
+                            int hfi = (int)(_walkAnimTime * 14f) % hFrames.Length;
+                            if (!ReferenceEquals(horseMi.Mesh, hFrames[hfi])) horseMi.Mesh = hFrames[hfi];
+                        }
+                    }
+                    else if (_content.World.ActiveTransport == Wild3Transport.Foot
                         && playerNode.GetNodeOrNull<Node3D>("DrifterAvatar") is { } walkAvatar)
                     {
                         _walkAnimTime += (float)delta;
                         int leaderIdx = Math.Clamp(_content.World.ActiveLeaderIndex, 0, 3);
                         bool sprinting = Input.IsActionPressed("ps_square") || Input.IsKeyPressed(Key.Shift);
                         ArrayMesh[] moveFrames = sprinting ? _content.LoadDrifterRunFrames(leaderIdx) : _content.LoadDrifterWalkFrames(leaderIdx);
-                        if (moveFrames.Length > 0 && walkAvatar.GetNodeOrNull<MeshInstance3D>("DrifterMesh") is { } walkMi)
+                        if (moveFrames.Length > 0 && walkAvatar.GetNodeOrNull<MeshInstance3D>("RetailDrifterMesh") is { } walkMi)
                         {
                             int fi = (int)(_walkAnimTime * (sprinting ? 18f : 14f)) % moveFrames.Length;
                             if (!ReferenceEquals(walkMi.Mesh, moveFrames[fi])) walkMi.Mesh = moveFrames[fi];
@@ -3437,7 +3449,7 @@ public partial class StageScene : Node3D
                         frames = _content.LoadDrifterIdleFrames(leaderIdx);
                         fps = 6f;
                     }
-                    if (frames.Length > 0 && idleAvatar.GetNodeOrNull<MeshInstance3D>("DrifterMesh") is { } idleMi)
+                    if (frames.Length > 0 && idleAvatar.GetNodeOrNull<MeshInstance3D>("RetailDrifterMesh") is { } idleMi)
                     {
                         int fi = (int)(_walkAnimTime * fps) % frames.Length;
                         if (!ReferenceEquals(idleMi.Mesh, frames[fi])) idleMi.Mesh = frames[fi];
@@ -3453,6 +3465,22 @@ public partial class StageScene : Node3D
                 if (dist > 0.01f && dist < 50f) RecordFieldStep(dist);
             }
             _lastPlayerPos = pos;
+        }
+        if (_openingCutsceneActive && _field is not null)
+        {
+            _walkAnimTime += (float)delta;
+            for (int sid = 1; sid <= 3; sid++)
+            {
+                if (_field.GetNodeOrNull<MeshInstance3D>($"StandoffDrifter_{sid}/RetailDrifterMesh") is { } sMi)
+                {
+                    ArrayMesh[] sf = _content.LoadDrifterIdleFrames(sid);
+                    if (sf.Length > 1)
+                    {
+                        int sfi = ((int)(_walkAnimTime * 6f) + sid * 2) % sf.Length;
+                        if (!ReferenceEquals(sMi.Mesh, sf[sfi])) sMi.Mesh = sf[sfi];
+                    }
+                }
+            }
         }
         if (_encounterWarningActive && _encounterWarningTimer > 0f)
         {
@@ -4835,6 +4863,7 @@ public partial class StageScene : Node3D
             };
             npc.AddChild(new MeshInstance3D
             {
+                Name = "RetailDrifterMesh",
                 Mesh = mesh,
                 Position = new Vector3(-bCenter.X, -bounds.Position.Y, -bCenter.Z),
             });

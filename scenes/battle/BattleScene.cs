@@ -1277,6 +1277,11 @@ public partial class BattleScene : Control
 
     private void CounterAttack(string prefix)
     {
+        if (_content is not null && _activeMember >= 0 && _activeMember < _content.World.Party.Count)
+        {
+            int hIdx = DrifterMeshIndex(_content.World.Party[_activeMember].Name);
+            if (_drifterClipTimer[hIdx] <= 0.1f) { _drifterClip[hIdx] = Wild3DrifterBattleClip.Hurt; _drifterClipTimer[hIdx] = 0.50f; }
+        }
         if (Battle is not { } battle) return;
         int attacker = FirstLivingEnemyIndex();
         if (attacker < 0) { _logLabel.Text = prefix; return; }
@@ -1286,7 +1291,7 @@ public partial class BattleScene : Control
         if (battle.Outcome == Wild3BattleOutcome.Defeat)
         {
             _bgmPlayer?.Stop();
-            int coins = _content.World.GetItemCount(Wild3ItemIds.GimelCoin);
+            int coins = _content?.World.GetItemCount(Wild3ItemIds.GimelCoin) ?? 0;
             _logLabel.Text = coins > 0 ? $"DEFEAT! Press Circle to retry with Gimel Coin ({coins} left)." : "DEFEAT! Press Circle to exit.";
         }
         else if (battle.LastAttackEvaded)
@@ -1888,7 +1893,7 @@ public partial class BattleScene : Control
         for (int i = 0; i < battle.Enemies.Count; i++)
         {
             Wild3Enemy enemy = battle.Enemies[i];
-            if (i < _enemyMeshes3D.Count) _enemyMeshes3D[i].Visible = enemy.Alive;
+            if (i < _enemyMeshes3D.Count) _enemyMeshes3D[i].Visible = enemy.Alive || (i < _enemyAnimTimer.Count && _enemyAnimTimer[i] > 0f && _enemyAnimClip[i] == Wild3MonsterAnimClip.Death);
             int ePctInt = enemy.Alive ? (int)MathF.Ceiling(100f * enemy.Hp / Math.Max(1, enemy.MaxHp)) : 0;
             if (i < _enemyLabels3D.Count)
             {
@@ -2109,7 +2114,7 @@ public partial class BattleScene : Control
                 _outcomeBannerLabel.Modulate = new Color(0.95f, 0.96f, 1.0f);
                 var vLines = new List<string>
                 {
-                    $"+{battle.LastGainedExp} EXP   +{battle.LastGainedGella} Gella   (Bonus x{battle.BonusMultiplier.ToString("0.0", CultureInfo.InvariantCulture)}  Total: {_content.World.Gella}G)",
+                    $"+{battle.LastGainedExp} EXP   +{battle.LastGainedGella} Gella   (Bonus x{battle.BonusMultiplier.ToString("0.0", CultureInfo.InvariantCulture)}  Total: {battle.World.Gella}G)",
                     battle.FormatCombatSummary(),
                 };
                 if (battle.LeveledUpMembers.Count > 0)
@@ -2118,11 +2123,11 @@ public partial class BattleScene : Control
                     vLines.Add($"Bonuses: {string.Join("  |  ", battle.BonusTags)}");
                 if (battle.LastVitRecoveredHp > 0)
                     vLines.Add($"VIT Auto-Heal: +{battle.LastVitRecoveredHp} HP");
-                if (battle.NewBestiaryEntries.Count > 0)
-                    vLines.Add($"NEW BESTIARY: {string.Join(", ", battle.NewBestiaryEntries)} ({_content.World.DefeatedMonsterCount}/440)");
-                if (_content.World.ReadyGardenPlots > 0)
-                    vLines.Add($"Secret Garden: {_content.World.ReadyGardenPlots} plot(s) READY to harvest!");
-                if (battle.DroppedItems.Count > 0 && _content.Catalog is { } dropCat)
+                if (battle.NewBestiaryEntries.Count > 0 && _content?.World is { } bw)
+                    vLines.Add($"NEW BESTIARY: {string.Join(", ", battle.NewBestiaryEntries)} ({bw.DefeatedMonsterCount}/440)");
+                if (_content?.World is { ReadyGardenPlots: > 0 } gw)
+                    vLines.Add($"Secret Garden: {gw.ReadyGardenPlots} plot(s) READY to harvest!");
+                if (battle.DroppedItems.Count > 0 && _content?.Catalog is { } dropCat)
                 {
                     var dropNames = new List<string>();
                     foreach (int itemId in battle.DroppedItems)
@@ -2130,6 +2135,7 @@ public partial class BattleScene : Control
                     vLines.Add($"Spoils: {string.Join(", ", dropNames)}");
                 }
                 var expParts = new List<string>();
+                if (_content is not null)
                 foreach (Wild3PartyMember pm in _content.World.Party)
                     expParts.Add($"{pm.Name} Lv{pm.Level} ({(pm.ExpToNextLevel > 0 ? $"Next:{pm.ExpToNextLevel}" : "MAX")})");
                 vLines.Add(string.Join("  ", expParts));
@@ -2147,7 +2153,7 @@ public partial class BattleScene : Control
             }
             else if (battle.Outcome == Wild3BattleOutcome.Defeat)
             {
-                int coins = _content.World.GetItemCount(Wild3ItemIds.GimelCoin);
+                int coins = _content?.World.GetItemCount(Wild3ItemIds.GimelCoin) ?? 0;
                 _outcomeBanner.Visible = true;
                 ApplyOutcomeAccent(new Color(1.0f, 0.36f, 0.30f));
                 if (_outcomeHeading is not null) _outcomeHeading.Text = "PARTY FALLEN - DEFEAT!";
@@ -2208,6 +2214,23 @@ public partial class BattleScene : Control
             if (d.GetNodeOrNull<Node3D>("BattleHorse3D") is { } oldHorse) oldHorse.QueueFree();
             if (transport != Wild3Transport.Horse) continue;
             var horse = new Node3D { Name = "BattleHorse3D" };
+            ArrayMesh[] horseFrames = _content.LoadStgObjFrames(7);
+            if (horseFrames.Length > 0)
+            {
+                ArrayMesh hm = horseFrames[0];
+                Aabb hb = hm.GetAabb();
+                float hs = 5.4f / MathF.Max(1f, hb.Size.Y);
+                horse.AddChild(new MeshInstance3D
+                {
+                    Name = "RiggedHorseMesh",
+                    Mesh = hm,
+                    Scale = new Vector3(hs, hs, hs),
+                    Position = new Vector3(-hb.GetCenter().X * hs, -hb.Position.Y * hs, -hb.GetCenter().Z * hs),
+                    MaterialOverride = CreateCelMaterial(steedCoats[i % steedCoats.Length], 0.22f),
+                });
+                d.AddChild(horse);
+                continue;
+            }
             var mat = CreateCelMaterial(steedCoats[i % steedCoats.Length], 0.22f);
             var maneMat = CreateCelMaterial(maneCoats[i % maneCoats.Length], 0.18f);
             var hoofMat = CreateCelMaterial(new Color(0.14f, 0.11f, 0.10f), 0.40f);
@@ -2590,7 +2613,7 @@ public partial class BattleScene : Control
             int meshIdx = DrifterMeshIndex(_content.World.Party[i].Name);
             if (meshIdx < 0 || meshIdx >= _partyDrifters3D.Count) continue;
             float baseX = pStartX + i * 7.2f;
-            var dMi = _partyDrifters3D[meshIdx].GetNodeOrNull<MeshInstance3D>("DrifterMesh");
+            var dMi = _partyDrifters3D[meshIdx].GetNodeOrNull<MeshInstance3D>("RetailDrifterMesh");
             if (_content.World.Party[i].Hp <= 0)
             {
                 _partyDrifters3D[meshIdx].Position = new Vector3(baseX, 0f, 8.5f);
@@ -2640,6 +2663,15 @@ public partial class BattleScene : Control
                 int dfi = ((int)(_reticleBobTime * clipFps) + i * 2) % dFrames.Length;
                 if (!ReferenceEquals(dMi.Mesh, dFrames[dfi])) dMi.Mesh = dFrames[dfi];
             }
+            if (_partyDrifters3D[meshIdx].GetNodeOrNull<MeshInstance3D>("BattleHorse3D/RiggedHorseMesh") is { } bhMi)
+            {
+                ArrayMesh[] bhFrames = _content.LoadStgObjFrames(7);
+                if (bhFrames.Length > 1)
+                {
+                    int bhfi = ((int)(_reticleBobTime * 10f) + i * 2) % bhFrames.Length;
+                    if (!ReferenceEquals(bhMi.Mesh, bhFrames[bhfi])) bhMi.Mesh = bhFrames[bhfi];
+                }
+            }
             if (i == _activeMember && _activePartyRing3D is { Visible: true })
                 _activePartyRing3D.Position = new Vector3(baseX + swayX, 0.25f, 6.5f + swayZ + stepForward);
         }
@@ -2659,7 +2691,12 @@ public partial class BattleScene : Control
                     int cfi = (int)(prog * clipFrames.Length);
                     if (!ReferenceEquals(_enemyMeshes3D[ei].Mesh, clipFrames[cfi])) _enemyMeshes3D[ei].Mesh = clipFrames[cfi];
                 }
-                if (_enemyAnimTimer[ei] <= 0f) _enemyAnimClip[ei] = Wild3MonsterAnimClip.Idle;
+                if (_enemyAnimTimer[ei] <= 0f)
+                {
+                    if (_enemyAnimClip[ei] == Wild3MonsterAnimClip.Death && Battle is not null && ei < Battle.Enemies.Count && !Battle.Enemies[ei].Alive)
+                        _enemyMeshes3D[ei].Visible = false;
+                    _enemyAnimClip[ei] = Wild3MonsterAnimClip.Idle;
+                }
             }
             else if (ef.Length > 1)
             {
