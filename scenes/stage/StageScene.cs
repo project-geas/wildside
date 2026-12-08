@@ -1476,7 +1476,7 @@ public partial class StageScene : Node3D
             Visible = false,
             ZIndex = 10,
             Position = new Vector2(360f, 40f),
-            CustomMinimumSize = new Vector2(520f, 96f),
+            CustomMinimumSize = new Vector2(360f, 88f),
             MouseFilter = Control.MouseFilterEnum.Ignore,
         };
         _dialoguePanel.AddThemeStyleboxOverride("panel", new StyleBoxFlat
@@ -5514,7 +5514,7 @@ public partial class StageScene : Node3D
     {
         if (_dialogueLabel is null || _dialoguePanel is null) return;
         string page = _dialoguePageIndex >= 0 && _dialoguePageIndex < _dialoguePages.Length ? _dialoguePages[_dialoguePageIndex] : "";
-        string wrapped = _content.RetailFont is { } rf ? rf.WrapText(page, 490f, Wild3FontFace.Compact16) : page;
+        string wrapped = _content.RetailFont is { } rf ? rf.WrapText(page, 370f, Wild3FontFace.Compact16) : page;
         _dialogueLabel.Text = wrapped;
         _dialogueRevealChars = 0f;
         _dialogueLabel.VisibleCharacters = 0;
@@ -5534,8 +5534,8 @@ public partial class StageScene : Node3D
         Vector2 vp = GetViewport()?.GetVisibleRect().Size ?? new Vector2(1280f, 720f);
         if (vp.X < 320f || vp.Y < 200f) vp = new Vector2(1280f, 720f);
         Vector2 panelSize = _dialoguePanel.GetCombinedMinimumSize();
-        float bw = Math.Clamp(MathF.Max(panelSize.X, 460f), 420f, 580f);
-        float bh = Math.Clamp(MathF.Max(panelSize.Y, 96f), 96f, 200f);
+        float bw = Math.Clamp(MathF.Max(panelSize.X, 360f), 340f, 450f);
+        float bh = Math.Clamp(MathF.Max(panelSize.Y, 88f), 88f, 190f);
         _dialoguePanel.Size = new Vector2(bw, bh);
 
         // Resolve the 3D world head anchor of the active speaker for Wild Arms 3 comic speech balloons.
@@ -5568,16 +5568,30 @@ public partial class StageScene : Node3D
             if (!cam.IsPositionBehind(headWorld))
             {
                 Vector2 sp = cam.UnprojectPosition(headWorld);
-                float bx = Math.Clamp(sp.X - bw * 0.5f, 28f, vp.X - bw - 28f);
-                float by = Math.Clamp(sp.Y - bh - 34f, 24f, vp.Y - bh - 92f);
+                float bx;
+                float by;
+                if (sp.Y < bh + 44f)
+                {
+                    // Foreground speaker's head is near the top of the frame: place balloon cleanly beside their head.
+                    bool placeLeft = sp.X > vp.X * 0.36f;
+                    bx = placeLeft
+                        ? Math.Clamp(sp.X - bw - 56f, 20f, vp.X - bw - 20f)
+                        : Math.Clamp(sp.X + 76f, 20f, vp.X - bw - 20f);
+                    by = 20f;
+                }
+                else
+                {
+                    bx = Math.Clamp(sp.X - bw * 0.5f, 24f, vp.X - bw - 24f);
+                    by = Math.Clamp(sp.Y - bh - 34f, 20f, vp.Y - bh - 92f);
+                }
                 _dialoguePanel.Position = new Vector2(bx, by);
                 if (_dialogueTail is not null && _dialogueTailOutline is not null)
                 {
-                    float tipX = Math.Clamp(sp.X, bx + 34f, bx + bw - 34f);
-                    float tipY = Math.Clamp(sp.Y - 4f, by + bh + 18f, by + bh + 44f);
+                    float tipX = Math.Clamp(sp.X, bx - 44f, bx + bw + 44f);
+                    float tipY = Math.Clamp(sp.Y - 2f, by + bh + 16f, by + bh + 44f);
                     float baseY = by + bh - 2f;
-                    float leftX = Math.Clamp(tipX - 18f, bx + 20f, bx + bw - 48f);
-                    float rightX = leftX + 28f;
+                    float leftX = Math.Clamp(tipX - 16f, bx + 22f, bx + bw - 48f);
+                    float rightX = leftX + 26f;
                     _dialogueTailOutline.Polygon =
                     [
                         new Vector2(leftX - 3f, baseY),
