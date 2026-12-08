@@ -86,6 +86,106 @@ public partial class StageScene : Node3D
     private float _transportAnimTime;
     private float _walkAnimTime;
     private float _toolAnimTimer;
+    private StandardMaterial3D? _softShadowMat;
+    private ArrayMesh? _retailChestBaseMesh;
+    private ArrayMesh? _retailChestLidMesh;
+
+    private StandardMaterial3D GetSoftShadowMaterial()
+    {
+        if (_softShadowMat is not null) return _softShadowMat;
+        var grad = new Gradient();
+        grad.Offsets = [0.0f, 0.48f, 1.0f];
+        grad.Colors = [new Color(0.02f, 0.02f, 0.04f, 0.48f), new Color(0.02f, 0.02f, 0.04f, 0.22f), new Color(0.02f, 0.02f, 0.04f, 0.0f)];
+        var tex = new GradientTexture2D
+        {
+            Gradient = grad,
+            Width = 64,
+            Height = 64,
+            Fill = GradientTexture2D.FillEnum.Radial,
+            FillFrom = new Vector2(0.5f, 0.5f),
+            FillTo = new Vector2(0.5f, 0.0f),
+        };
+        _softShadowMat = new StandardMaterial3D
+        {
+            AlbedoTexture = tex,
+            Transparency = BaseMaterial3D.TransparencyEnum.Alpha,
+            ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded,
+            CullMode = BaseMaterial3D.CullModeEnum.Disabled,
+            NoDepthTest = false,
+        };
+        return _softShadowMat;
+    }
+
+    private ArrayMesh? BuildRetailMapPropMesh(int sliceIndex, int modelIndex)
+    {
+        if (_map is null || sliceIndex < 0 || sliceIndex >= _map.Slices.Count) return null;
+        Wild3MapSlice sl = _map.Slices[sliceIndex];
+        IReadOnlyList<Wild3StageModel> sms = _map.StageModels(sl);
+        if (modelIndex < 0 || modelIndex >= sms.Count) return null;
+        Wild3StageModel sm = sms[modelIndex];
+        if (sm.Parts.Count == 0) return null;
+        var texMap = new Dictionary<int, ImageTexture>();
+        foreach (Wild3StageTexture st in _map.DecodeStageTexturesByIndex(sliceIndex))
+        {
+            var img = Image.CreateFromData(st.Width, st.Height, false, Image.Format.Rgba8, st.RgbaPixels);
+            texMap[st.Index] = ImageTexture.CreateFromImage(img);
+        }
+        var am = new ArrayMesh();
+        int surfIdx = 0;
+        foreach (Wild3StageModelPart part in sm.Parts)
+        {
+            if (part.IsAdditive || part.Mesh.TriangleCount <= 0) continue;
+            Wild3StageMesh prop = part.Mesh;
+            int vCount = prop.TriangleCount * 3;
+            var verts = new Vector3[vCount];
+            var norms = new Vector3[vCount];
+            var uvs = new Vector2[vCount];
+            var cols = new Color[vCount];
+            for (int t = 0; t < prop.TriangleCount; t++)
+            {
+                Wild3StageMesh.Corner c0 = prop.Corners[prop.Triangles[t * 3]];
+                Wild3StageMesh.Corner c1 = prop.Corners[prop.Triangles[t * 3 + 1]];
+                Wild3StageMesh.Corner c2 = prop.Corners[prop.Triangles[t * 3 + 2]];
+                Vector3 v0 = new(c0.Place.X, -c0.Place.Y, c0.Place.Z);
+                Vector3 v1 = new(c1.Place.X, -c1.Place.Y, c1.Place.Z);
+                Vector3 v2 = new(c2.Place.X, -c2.Place.Y, c2.Place.Z);
+                Vector3 n = (v2 - v0).Cross(v1 - v0);
+                n = n.LengthSquared() > 1e-6f ? n.Normalized() : Vector3.Up;
+                for (int c = 0; c < 3; c++)
+                {
+                    int pci = c > 0 ? (3 - c) : c;
+                    Wild3StageMesh.Corner pt = prop.Corners[prop.Triangles[t * 3 + pci]];
+                    int vi = t * 3 + c;
+                    verts[vi] = new Vector3(pt.Place.X, -pt.Place.Y, pt.Place.Z);
+                    norms[vi] = n;
+                    uvs[vi] = new Vector2(pt.Texture.X, pt.Texture.Y);
+                    cols[vi] = new Color(
+                        Math.Clamp(pt.Colour.X / 128f, 0.45f, 1.35f),
+                        Math.Clamp(pt.Colour.Y / 128f, 0.45f, 1.35f),
+                        Math.Clamp(pt.Colour.Z / 128f, 0.45f, 1.35f),
+                        1f);
+                }
+            }
+            var arr = new Godot.Collections.Array();
+            arr.Resize((int)Mesh.ArrayType.Max);
+            arr[(int)Mesh.ArrayType.Vertex] = verts;
+            arr[(int)Mesh.ArrayType.Normal] = norms;
+            arr[(int)Mesh.ArrayType.TexUV] = uvs;
+            arr[(int)Mesh.ArrayType.Color] = cols;
+            am.AddSurfaceFromArrays(Mesh.PrimitiveType.Triangles, arr);
+            var mat = new StandardMaterial3D
+            {
+                VertexColorUseAsAlbedo = true,
+                DiffuseMode = BaseMaterial3D.DiffuseModeEnum.Toon,
+                CullMode = BaseMaterial3D.CullModeEnum.Disabled,
+                Roughness = 0.72f,
+                TextureFilter = BaseMaterial3D.TextureFilterEnum.LinearWithMipmapsAnisotropic,
+            };
+            if (texMap.TryGetValue(part.TextureIndex, out ImageTexture? it)) mat.AlbedoTexture = it;
+            am.SurfaceSetMaterial(surfIdx++, mat);
+        }
+        return surfIdx > 0 ? am : null;
+    }
     private float _stageFadeAlpha;
     private Label? _ecnLabel;
     private PanelContainer? _encounterBanner;
@@ -1154,15 +1254,9 @@ public partial class StageScene : Node3D
             avatar.AddChild(new MeshInstance3D
             {
                 Name = "DrifterGroundShadow",
-                Mesh = new CylinderMesh { TopRadius = 11.5f, BottomRadius = 11.5f, Height = 0.25f, RadialSegments = 20 },
-                Position = new Vector3(0f, 0.35f, 0f),
-                MaterialOverride = new StandardMaterial3D
-                {
-                    AlbedoColor = new Color(0.02f, 0.02f, 0.04f, 0.42f),
-                    Transparency = BaseMaterial3D.TransparencyEnum.Alpha,
-                    ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded,
-                    CullMode = BaseMaterial3D.CullModeEnum.Disabled,
-                },
+                Mesh = new QuadMesh { Size = new Vector2(26f, 26f), Orientation = PlaneMesh.OrientationEnum.Y },
+                Position = new Vector3(0f, 0.45f, 0f),
+                MaterialOverride = GetSoftShadowMaterial(),
             });
             var excl = new Node3D { Name = "EncounterExclamation", Visible = false };
             var exclMat = CreateEmissiveMaterial(new Color(1.0f, 0.96f, 0.72f), new Color(1.0f, 0.92f, 0.40f), 1.6f);
@@ -4645,39 +4739,15 @@ public partial class StageScene : Node3D
                 }
             }
         }
+        _retailChestBaseMesh ??= BuildRetailMapPropMesh(9, 9);
+        _retailChestLidMesh ??= BuildRetailMapPropMesh(9, 10);
         _stageChestNode = new Node3D { Name = "StageTreasureChest", Position = new Vector3(chestX, chestY, chestZ), Scale = new Vector3(0.68f, 0.68f, 0.68f) };
         _stageChestNode.AddChild(new MeshInstance3D
         {
-            Mesh = new BoxMesh { Size = new Vector3(11f, 7f, 8f) },
-            Position = new Vector3(0f, 3.5f, 0f),
-            MaterialOverride = chestWood,
-        });
-        _stageChestNode.AddChild(new MeshInstance3D
-        {
-            Mesh = new BoxMesh { Size = new Vector3(11.6f, 1.4f, 8.6f) },
-            Position = new Vector3(0f, 6.4f, 0f),
-            MaterialOverride = goldTrim,
-        });
-        _stageChestNode.AddChild(new MeshInstance3D
-        {
-            Name = "ChestClasp",
-            Mesh = new BoxMesh { Size = new Vector3(2.6f, 2.6f, 1.0f) },
-            Position = new Vector3(0f, 6.0f, 4.4f),
-            MaterialOverride = goldTrim,
-        });
-        var propShadowMat = new StandardMaterial3D
-        {
-            AlbedoColor = new Color(0.02f, 0.02f, 0.04f, 0.42f),
-            Transparency = BaseMaterial3D.TransparencyEnum.Alpha,
-            ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded,
-            CullMode = BaseMaterial3D.CullModeEnum.Disabled,
-        };
-        _stageChestNode.AddChild(new MeshInstance3D
-        {
             Name = "ChestGroundShadow",
-            Mesh = new CylinderMesh { TopRadius = 7.6f, BottomRadius = 7.6f, Height = 0.2f, RadialSegments = 20 },
-            Position = new Vector3(0f, 0.25f, 0f),
-            MaterialOverride = propShadowMat,
+            Mesh = new QuadMesh { Size = new Vector2(18f, 18f), Orientation = PlaneMesh.OrientationEnum.Y },
+            Position = new Vector3(0f, 0.35f, 0f),
+            MaterialOverride = GetSoftShadowMaterial(),
         });
         _stageChestNode.AddChild(new MeshInstance3D
         {
@@ -4687,13 +4757,40 @@ public partial class StageScene : Node3D
             Position = new Vector3(0f, 0.4f, 0f),
             MaterialOverride = CreateEmissiveMaterial(new Color(1.0f, 0.86f, 0.30f, 0.80f), new Color(1.0f, 0.82f, 0.24f), 1.4f, alpha: true),
         });
-        _stageChestLid = new Node3D { Name = "ChestLid", Position = new Vector3(0f, 7f, -4f) };
-        _stageChestLid.AddChild(new MeshInstance3D
+        if (_retailChestBaseMesh is not null && _retailChestLidMesh is not null)
         {
-            Mesh = new BoxMesh { Size = new Vector3(11.2f, 2.8f, 8.2f) },
-            Position = new Vector3(0f, 1.4f, 4f),
-            MaterialOverride = goldTrim,
-        });
+            const float cScale = 0.28f;
+            _stageChestNode.AddChild(new MeshInstance3D
+            {
+                Name = "RetailChestBase",
+                Mesh = _retailChestBaseMesh,
+                Scale = new Vector3(cScale, cScale, cScale),
+                Position = new Vector3(0f, 32f * cScale, 18.5f * cScale),
+            });
+            _stageChestLid = new Node3D { Name = "ChestLid", Position = new Vector3(0f, 32f * cScale, 18.5f * cScale) };
+            _stageChestLid.AddChild(new MeshInstance3D
+            {
+                Name = "RetailChestLid",
+                Mesh = _retailChestLidMesh,
+                Scale = new Vector3(cScale, cScale, cScale),
+            });
+        }
+        else
+        {
+            _stageChestNode.AddChild(new MeshInstance3D
+            {
+                Mesh = new BoxMesh { Size = new Vector3(11f, 7f, 8f) },
+                Position = new Vector3(0f, 3.5f, 0f),
+                MaterialOverride = chestWood,
+            });
+            _stageChestLid = new Node3D { Name = "ChestLid", Position = new Vector3(0f, 7f, -4f) };
+            _stageChestLid.AddChild(new MeshInstance3D
+            {
+                Mesh = new BoxMesh { Size = new Vector3(11.2f, 2.8f, 8.2f) },
+                Position = new Vector3(0f, 1.4f, 4f),
+                MaterialOverride = goldTrim,
+            });
+        }
         if (opened) _stageChestLid.RotationDegrees = new Vector3(-75f, 0f, 0f);
         _stageChestNode.AddChild(_stageChestLid);
         _stageChestNode.AddChild(new Label3D
@@ -4749,9 +4846,9 @@ public partial class StageScene : Node3D
         _saveGemNode.AddChild(new MeshInstance3D
         {
             Name = "SaveGemGroundShadow",
-            Mesh = new CylinderMesh { TopRadius = 8.4f, BottomRadius = 8.4f, Height = 0.2f, RadialSegments = 20 },
-            Position = new Vector3(0f, 0.25f, 0f),
-            MaterialOverride = propShadowMat,
+            Mesh = new QuadMesh { Size = new Vector2(20f, 20f), Orientation = PlaneMesh.OrientationEnum.Y },
+            Position = new Vector3(0f, 0.35f, 0f),
+            MaterialOverride = GetSoftShadowMaterial(),
         });
         _saveGemNode.AddChild(new MeshInstance3D
         {
@@ -4763,16 +4860,15 @@ public partial class StageScene : Node3D
         });
         _saveGemCrystal = new MeshInstance3D
         {
-            Mesh = new PrismMesh { Size = new Vector3(7f, 7.5f, 7f) },
+            Mesh = new CylinderMesh { TopRadius = 0.05f, BottomRadius = 4.2f, Height = 7.5f, RadialSegments = 6 },
             Position = new Vector3(0f, 17.5f, 0f),
             MaterialOverride = gemMat,
         };
         _saveGemCrystal.AddChild(new MeshInstance3D
         {
             Name = "LowerCrystal",
-            Mesh = new PrismMesh { Size = new Vector3(7f, 7.5f, 7f) },
-            Position = new Vector3(0f, -7.2f, 0f),
-            RotationDegrees = new Vector3(180f, 0f, 0f),
+            Mesh = new CylinderMesh { TopRadius = 4.2f, BottomRadius = 0.05f, Height = 7.5f, RadialSegments = 6 },
+            Position = new Vector3(0f, -7.5f, 0f),
             MaterialOverride = gemMat,
         });
         _saveGemNode.AddChild(_saveGemCrystal);
