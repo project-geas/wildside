@@ -1033,25 +1033,33 @@ public sealed class Wild3Map
         var parts = new List<Wild3StageModelPart>();
         if (drawHeader.Length >= 0x40)
         {
-            int matCount = (int)BinaryPrimitives.ReadUInt32LittleEndian(drawHeader.AsSpan(0x1C, 4));
-            if (matCount > 0 && matCount <= 64 && 0x30 + matCount * 16 <= drawHeader.Length)
+            uint firstOff = BinaryPrimitives.ReadUInt32LittleEndian(drawHeader.AsSpan(0, 4));
+            if (firstOff >= 0x10 && firstOff < (uint)drawHeader.Length && (firstOff & 3u) == 0)
             {
-                for (int m = 0; m < matCount; m++)
+                int secCount = (int)(firstOff / 4);
+                for (int si = 0; si < secCount; si++)
                 {
-                    int entryOff = 0x30 + m * 16;
-                    uint matFlags = BinaryPrimitives.ReadUInt32LittleEndian(drawHeader.AsSpan(entryOff, 4));
-                    bool isAdditive = matFlags == 0x0Au;
-                    int relOff = (int)BinaryPrimitives.ReadUInt32LittleEndian(drawHeader.AsSpan(entryOff + 4, 4));
-                    int byteLen = (int)BinaryPrimitives.ReadUInt32LittleEndian(drawHeader.AsSpan(entryOff + 8, 4));
-                    int localTex = (int)(BinaryPrimitives.ReadUInt32LittleEndian(drawHeader.AsSpan(entryOff + 12, 4)) & 0xFFu);
-                    int globalTex = RemapTexture(texRemap, modelSlot, localTex);
-                    int start = 0x10 + relOff;
-                    if (relOff < 0 || byteLen <= 0 || start < 0 || start + byteLen > expandedMesh.Length) continue;
-                    byte[] sliceBytes = new byte[byteLen];
-                    Buffer.BlockCopy(expandedMesh, start, sliceBytes, 0, byteLen);
-                    Wild3StageMesh partMesh = Wild3StageMesh.Read(sliceBytes);
-                    if (partMesh.TriangleCount > 0)
-                        parts.Add(new Wild3StageModelPart(partMesh, globalTex, isAdditive));
+                    uint secOff = BinaryPrimitives.ReadUInt32LittleEndian(drawHeader.AsSpan(si * 4, 4));
+                    if (secOff == 0 || secOff == 0xFFFFFFFFu || secOff + 0x20 > (uint)drawHeader.Length) continue;
+                    int matCount = (int)BinaryPrimitives.ReadUInt32LittleEndian(drawHeader.AsSpan((int)secOff + 0x0C, 4));
+                    if (matCount <= 0 || matCount > 256 || (long)secOff + 0x20 + matCount * 16L > drawHeader.Length) continue;
+                    for (int m = 0; m < matCount; m++)
+                    {
+                        int entryOff = (int)secOff + 0x20 + m * 16;
+                        uint matFlags = BinaryPrimitives.ReadUInt32LittleEndian(drawHeader.AsSpan(entryOff, 4));
+                        bool isAdditive = matFlags == 0x0Au;
+                        int relOff = (int)BinaryPrimitives.ReadUInt32LittleEndian(drawHeader.AsSpan(entryOff + 4, 4));
+                        int byteLen = (int)BinaryPrimitives.ReadUInt32LittleEndian(drawHeader.AsSpan(entryOff + 8, 4));
+                        int localTex = (int)(BinaryPrimitives.ReadUInt32LittleEndian(drawHeader.AsSpan(entryOff + 12, 4)) & 0xFFu);
+                        int globalTex = RemapTexture(texRemap, modelSlot, localTex);
+                        int start = 0x10 + relOff;
+                        if (relOff < 0 || byteLen <= 0 || start < 0 || start + byteLen > expandedMesh.Length) continue;
+                        byte[] sliceBytes = new byte[byteLen];
+                        Buffer.BlockCopy(expandedMesh, start, sliceBytes, 0, byteLen);
+                        Wild3StageMesh partMesh = Wild3StageMesh.Read(sliceBytes);
+                        if (partMesh.TriangleCount > 0)
+                            parts.Add(new Wild3StageModelPart(partMesh, globalTex, isAdditive));
+                    }
                 }
             }
         }
