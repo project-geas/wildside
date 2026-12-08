@@ -4195,10 +4195,11 @@ public partial class StageScene : Node3D
             UpdateDialoguePortrait(msg.Portrait, msg.Speaker);
             if (_dialogueLabel is not null && _dialoguePanel is not null)
             {
-                _dialogueLabel.Text = _content.RetailFont is { } rf ? rf.WrapText(msg.Text, 500f, Wild3FontFace.Compact16) : msg.Text;
+                string wrapped = _content.RetailFont is { } rf ? rf.WrapText(msg.Text, 500f, Wild3FontFace.Compact16) : msg.Text;
+                _dialogueLabel.Text = wrapped;
                 _dialogueRevealChars = 0f;
                 _dialogueLabel.VisibleCharacters = 0;
-                _dialoguePanel.Visible = true;
+                _dialoguePanel.Visible = !string.IsNullOrWhiteSpace(wrapped);
             }
         }
         while (_playedSoundCount < host.PlayedSounds.Count)
