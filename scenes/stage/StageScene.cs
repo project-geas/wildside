@@ -3822,7 +3822,7 @@ public partial class StageScene : Node3D
                 Vector3 sway = _cutsceneSeated
                     ? new Vector3(MathF.Sin(_walkAnimTime * 3.8f) * 1.4f, MathF.Cos(_walkAnimTime * 7.6f) * 0.7f, 0f)
                     : Vector3.Zero;
-                Vector3 torso = csP0.GlobalPosition + new Vector3(0f, 56f, 0f) + sway * 0.35f;
+                Vector3 torso = csP0.GlobalPosition + new Vector3(0f, _cutsceneSeated ? 42f : 56f, 0f) + sway * 0.35f;
                 Vector3 camEye = csP0.GlobalPosition + _field.CameraOffset + new Vector3(0f, 28f, 0f) + sway;
                 if (_hasStaticRoomBounds && _roomMaxZ > _roomMinZ + 40f)
                     camEye.Z = Math.Clamp(camEye.Z, _roomMinZ + 12f, _roomMaxZ - 12f);
@@ -5512,8 +5512,8 @@ public partial class StageScene : Node3D
                 npc.Visible = true;
         if (_field.GetNodeOrNull<Node3D>("RetailTrainAttendant") is { } tony)
         {
-            _tonyMoveGoal = new Vector3(tony.Position.X + 68f, tony.Position.Y, tony.Position.Z + 18f);
-            tony.Rotation = new Vector3(0f, MathF.PI * 0.62f, 0f);
+            _tonyMoveGoal = new Vector3(tony.Position.X + 46f, tony.Position.Y, tony.Position.Z + 22f);
+            tony.Rotation = new Vector3(0f, MathF.PI * 0.74f, 0f);
             tony.Visible = true;
         }
         if (_field.GetNodeOrNull<OmniLight3D>("ArkCargoCrate/ArkGlowLight") is { } glow)
@@ -5574,7 +5574,7 @@ public partial class StageScene : Node3D
         crate.AddChild(lightsRoot);
         _field.AddChild(crate);
         if (!revealOthers)
-            SpawnRetailTrainAttendant(new Vector3(standoffCenter.X + 44f, basePos.Y, standoffCenter.Z + 10f), MathF.PI * 0.5f);
+            SpawnRetailTrainAttendant(new Vector3(standoffCenter.X + 68f, basePos.Y, standoffCenter.Z + 44f), MathF.PI * 0.65f);
 
         // Place Virginia at front-left of the 4-way standoff around the Ark crate and orient her inward.
         p0.Position = new Vector3(basePos.X - 48f, basePos.Y, basePos.Z + 20f);
