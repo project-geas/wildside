@@ -706,6 +706,7 @@ public partial class StageScene : Node3D
                 if (totalTris <= 0) continue;
 
                 float posX = 0f, posY = 0f, posZ = 0f;
+                bool flipYaw180 = false;
                 if (sm.IsStaticRoom)
                 {
                     if (!hasStaticRoom || totalTris < 40) continue;
@@ -877,6 +878,7 @@ public partial class StageScene : Node3D
                         nextFrontX = posX + spanX * 0.5f;
                         posY = -carRoofY;
                         posZ = 0f;
+                        flipYaw180 = true; // Retail locomotive nose/headlight faces -X in local space; rotate 180 deg Y to lead forward (+X).
                         placedLocomotive = true;
                         _isDynamicVehicleStage = true;
                     }
@@ -930,7 +932,9 @@ public partial class StageScene : Node3D
                         {
                             int pci = flip && c > 0 ? (3 - c) : c;
                             Wild3StageMesh.Corner pt = prop.Corners[prop.Triangles[t * 3 + pci]];
-                            pVerts.Add(new Godot.Collections.Array { pt.Place.X + posX, -pt.Place.Y + posY, pt.Place.Z + posZ });
+                            float vx = flipYaw180 ? -pt.Place.X : pt.Place.X;
+                            float vz = flipYaw180 ? -pt.Place.Z : pt.Place.Z;
+                            pVerts.Add(new Godot.Collections.Array { vx + posX, -pt.Place.Y + posY, vz + posZ });
                             pUvs.Add(new Godot.Collections.Array { pt.Texture.X, pt.Texture.Y });
                             pCols.Add(new Godot.Collections.Array
                             {
@@ -3824,29 +3828,36 @@ public partial class StageScene : Node3D
                     : Vector3.Zero;
                 Vector3 torso;
                 Vector3 camEye;
-                if (_openingCutsceneStep == 0 && _cutsceneSeated)
+                if (_openingCutsceneStep == 0 && StageSlice == 907)
                 {
-                    // Retail Beat 0 (slice 906): 3/4 front-side cabin shot showing Virginia seated cleanly on the bench with her book.
+                    // Retail Beat 0 (slice 907, ev[3]): New Runaway Express locomotive & passenger cars roaring across the Filgaia desert canyon.
+                    float pan = MathF.Sin(_walkAnimTime * 0.45f) * 80f;
+                    torso = new Vector3(680f, -145f, 0f);
+                    camEye = new Vector3(2180f + pan, -30f, 640f);
+                }
+                else if (_openingCutsceneStep == 1 && _cutsceneSeated)
+                {
+                    // Retail Beat 1 (slice 906, ev[4]): 3/4 front-side cabin shot showing Virginia seated cleanly on the bench with her book.
                     torso = csP0.GlobalPosition + new Vector3(0f, 44f, 0f) + sway * 0.35f;
                     camEye = csP0.GlobalPosition + new Vector3(92f, 62f, 58f) + sway;
                 }
-                else if (_openingCutsceneStep == 1 && !ActiveDialogue.Contains("off limits", StringComparison.OrdinalIgnoreCase))
+                else if (_openingCutsceneStep == 2 && !ActiveDialogue.Contains("off limits", StringComparison.OrdinalIgnoreCase))
                 {
-                    // Retail Beat 1 (slice 908): 3/4 corridor angle framing Virginia and Tony close face-to-face after bumping.
+                    // Retail Beat 2 (slice 908, ev[5]): 3/4 corridor angle framing Virginia and Tony close face-to-face after bumping.
                     Vector3 tonyPos = _field.GetNodeOrNull<Node3D>("RetailTrainAttendant")?.GlobalPosition ?? (csP0.GlobalPosition + new Vector3(22f, 0f, -44f));
                     Vector3 mid = (csP0.GlobalPosition + tonyPos) * 0.5f;
                     torso = mid + new Vector3(0f, 54f, 0f);
                     camEye = new Vector3(334f, csP0.GlobalPosition.Y + 76f, csP0.GlobalPosition.Z + 84f);
                 }
-                else if (_openingCutsceneStep == 2 || (_openingCutsceneStep == 1 && ActiveDialogue.Contains("off limits", StringComparison.OrdinalIgnoreCase)))
+                else if (_openingCutsceneStep == 3 || (_openingCutsceneStep == 2 && ActiveDialogue.Contains("off limits", StringComparison.OrdinalIgnoreCase)))
                 {
-                    // Retail Beat 2 (slice 908 doorway): reverse-angle shot past Tony looking back at Virginia's face in the warm-lit corridor.
+                    // Retail Beat 3 (slice 908 doorway, ev[6]): reverse-angle shot past Tony looking back at Virginia's face in the warm-lit corridor.
                     torso = new Vector3(294f, csP0.GlobalPosition.Y + 56f, csP0.GlobalPosition.Z - 6f);
                     camEye = new Vector3(262f, csP0.GlobalPosition.Y + 74f, 404f);
                 }
-                else if (_openingCutsceneStep == 3 && _field.GetNodeOrNull<Node3D>("ArkCargoCrate") is { } crateNode)
+                else if (_openingCutsceneStep == 4 && _field.GetNodeOrNull<Node3D>("ArkCargoCrate") is { } crateNode)
                 {
-                    // Retail Beat 3 (slice 910): centered cargo-car standoff framing the boarded window, open Ark crate, and all 5 characters.
+                    // Retail Beat 4 (slice 910, ev[7]): centered cargo-car standoff framing the open Ark crate and all 5 characters.
                     torso = crateNode.GlobalPosition + new Vector3(0f, 50f, 0f);
                     camEye = crateNode.GlobalPosition + new Vector3(0f, 84f, 224f);
                 }
@@ -4374,7 +4385,7 @@ public partial class StageScene : Node3D
                 bool numericSpeaker = spkTrim.Length > 0;
                 foreach (char ch in spkTrim) if (!char.IsDigit(ch)) { numericSpeaker = false; break; }
                 string displaySpeaker = numericSpeaker ? "" : spkTrim;
-                if (displaySpeaker.Length == 0 && _openingCutsceneActive && _openingCutsceneStep >= 1 && _openingCutsceneStep <= 3)
+                if (displaySpeaker.Length == 0 && _openingCutsceneActive && _openingCutsceneStep >= 2 && _openingCutsceneStep <= 4)
                     displaySpeaker = "Attendant";
                 _speakerLabel.Text = displaySpeaker;
                 _speakerLabel.Visible = displaySpeaker.Length > 0;
@@ -5394,46 +5405,20 @@ public partial class StageScene : Node3D
         _openingCutsceneStep = 0;
         if (_ecnLabel is not null) _ecnLabel.Visible = false;
         if (_dialoguePromptLabel is not null) _dialoguePromptLabel.Text = "[Circle / Enter] Next   [Esc] Skip";
-        // Retail Beat 0 (slice 906, ev[4]): Virginia at the first-class passenger bench during the PA deceleration announcement.
+        // Retail Beat 0 (slice 907, ev[3]): New Runaway Express steam locomotive and passenger cars roaring across Filgaia.
         _cutsceneMoveGoal = null;
-        _cutsceneSeated = true;
-        Load("d50.bin", 906);
-        _field.SetCameraGeometry(132f, 56f, 0.0f, 16f);
-        if (_field.Actors.TryGetValue("0", out Node3D? p906))
+        _cutsceneSeated = false;
+        Load("d50.bin", 907);
+        if (_field.Actors.TryGetValue("0", out Node3D? p907))
         {
-            // Retail Slice 906 bench (sm[1]) spans X=[14.0, 73.5], Z=[87.5, 210.0]: seat Virginia cleanly centered on the cushion.
-            float seatX = 50f;
-            float seatZ = 138f;
-            float floorY = TrySampleRoomFloorY(96f, seatZ, 0f, out float fy) ? fy : 0f;
-            p906.Position = new Vector3(seatX, floorY, seatZ);
-            p906.Rotation = new Vector3(0f, -MathF.PI * 0.5f, 0f);
-            if (p906.GetNodeOrNull<MeshInstance3D>("DrifterAvatar/RetailDrifterMesh") is { } seatMi
-                && _content.LoadVirginiaSeatedMesh(_map) is { } seatMesh)
-            {
-                seatMi.Mesh = seatMesh;
-            }
-            // Spawn Virginia's retail open book (Slice 906 sm[11]) in world coordinates right in her cupped hands.
-            if (_field.GetNodeOrNull<Node3D>("VirginiaSeatedBook") is { } oldBook) oldBook.QueueFree();
-            if (BuildRetailMapPropMesh(906, 11) is { } bookMesh)
-            {
-                Aabb bk = bookMesh.GetAabb();
-                Vector3 bkc = bk.GetCenter();
-                var bookNode = new Node3D
-                {
-                    Name = "VirginiaSeatedBook",
-                    Position = new Vector3(seatX + 16f, floorY + 48f, seatZ),
-                    RotationDegrees = new Vector3(180f, 0f, 34f),
-                    Scale = Vector3.One,
-                };
-                bookNode.AddChild(new MeshInstance3D
-                {
-                    Mesh = bookMesh,
-                    Position = new Vector3(-bkc.X, -bkc.Y, -bkc.Z),
-                });
-                _field.AddChild(bookNode);
-            }
+            p907.Position = Vector3.Zero;
+            p907.Visible = false;
         }
-        RunOpeningCutsceneEvent(4);
+        _field.SetCameraScriptMode(true);
+        _field.SetCameraView(new Vector3(2180f, -30f, 640f), new Vector3(680f, -145f, 0f));
+        _field.Camera?.LookAtFromPosition(new Vector3(2180f, -30f, 640f), new Vector3(680f, -145f, 0f), Vector3.Up);
+        if (_dialoguePanel is not null) _dialoguePanel.Visible = false;
+        if (_chapterCard is not null) _chapterCard.Visible = false;
         UpdateCompassHud();
     }
 
@@ -5473,7 +5458,7 @@ public partial class StageScene : Node3D
 
         if (_eventVm is { WaitingForMessage: true } && HasDialogueLetters(ActiveDialogue))
         {
-            if (_openingCutsceneStep == 3 && ActiveDialogue.Contains("lights", StringComparison.OrdinalIgnoreCase))
+            if (_openingCutsceneStep == 4 && ActiveDialogue.Contains("lights", StringComparison.OrdinalIgnoreCase))
                 RevealStandoffDrifters();
             return;
         }
@@ -5483,7 +5468,49 @@ public partial class StageScene : Node3D
         _chapterCardTimer = 0f;
         if (_openingCutsceneStep == 1)
         {
-            // Retail Beat 1 (slice 908, ev[5]): Virginia walks down the warm-lit train corridor and bumps face-to-face into Tony.
+            // Retail Beat 1 (slice 906, ev[4]): Virginia at the first-class passenger bench reading her book during the PA deceleration announcement.
+            _cutsceneMoveGoal = null;
+            _cutsceneSeated = true;
+            Load("d50.bin", 906);
+            _field.SetCameraGeometry(132f, 56f, 0.0f, 16f);
+            if (_field.Actors.TryGetValue("0", out Node3D? p906))
+            {
+                p906.Visible = true;
+                float seatX = 50f;
+                float seatZ = 138f;
+                float floorY = TrySampleRoomFloorY(96f, seatZ, 0f, out float fy) ? fy : 0f;
+                p906.Position = new Vector3(seatX, floorY, seatZ);
+                p906.Rotation = new Vector3(0f, -MathF.PI * 0.5f, 0f);
+                if (p906.GetNodeOrNull<MeshInstance3D>("DrifterAvatar/RetailDrifterMesh") is { } seatMi
+                    && _content.LoadVirginiaSeatedMesh(_map) is { } seatMesh)
+                {
+                    seatMi.Mesh = seatMesh;
+                }
+                if (_field.GetNodeOrNull<Node3D>("VirginiaSeatedBook") is { } oldBook) oldBook.QueueFree();
+                if (BuildRetailMapPropMesh(906, 11) is { } bookMesh)
+                {
+                    Aabb bk = bookMesh.GetAabb();
+                    Vector3 bkc = bk.GetCenter();
+                    var bookNode = new Node3D
+                    {
+                        Name = "VirginiaSeatedBook",
+                        Position = new Vector3(seatX + 16f, floorY + 48f, seatZ),
+                        RotationDegrees = new Vector3(180f, 0f, 34f),
+                        Scale = Vector3.One,
+                    };
+                    bookNode.AddChild(new MeshInstance3D
+                    {
+                        Mesh = bookMesh,
+                        Position = new Vector3(-bkc.X, -bkc.Y, -bkc.Z),
+                    });
+                    _field.AddChild(bookNode);
+                }
+            }
+            RunOpeningCutsceneEvent(4);
+        }
+        else if (_openingCutsceneStep == 2)
+        {
+            // Retail Beat 2 (slice 908, ev[5]): Virginia walks down the warm-lit train corridor and bumps face-to-face into Tony.
             _cutsceneSeated = false;
             if (_field.GetNodeOrNull<Node3D>("VirginiaSeatedBook") is { } prevBook)
                 prevBook.QueueFree();
@@ -5500,9 +5527,9 @@ public partial class StageScene : Node3D
             }
             RunOpeningCutsceneEvent(5);
         }
-        else if (_openingCutsceneStep == 2)
+        else if (_openingCutsceneStep == 3)
         {
-            // Retail Beat 2 (slice 908 doorway, ev[6]): reverse-angle shot past Tony as he tries to stop Virginia down the warm-lit corridor.
+            // Retail Beat 3 (slice 908 doorway, ev[6]): reverse-angle shot past Tony as he tries to stop Virginia down the warm-lit corridor.
             _cutsceneSeated = false;
             if (StageSlice != 908) Load("d50.bin", 908);
             if (_field.Actors.TryGetValue("0", out Node3D? pDoor))
@@ -5513,9 +5540,9 @@ public partial class StageScene : Node3D
             }
             RunOpeningCutsceneEvent(6);
         }
-        else if (_openingCutsceneStep == 3)
+        else if (_openingCutsceneStep == 4)
         {
-            // Retail Beat 3 (slice 910, ev[7]): Virginia smoothly walks into the Ark cargo car; the other 3 Drifters emerge on "What are all these lights?".
+            // Retail Beat 4 (slice 910, ev[7]): Virginia smoothly walks into the Ark cargo car; the other 3 Drifters emerge on "What are all these lights?".
             _cutsceneSeated = false;
             Load("d50.bin", 910);
             SpawnStandoffDrifters(revealOthers: false);

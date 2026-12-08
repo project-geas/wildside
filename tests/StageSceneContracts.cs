@@ -234,7 +234,14 @@ public partial class StageSceneContracts : Node
                 for (int step = 0; step < 40 && ngScene.OpeningCutsceneActive && ngScene.StageSlice != 910; step++)
                 {
                     ngScene.AdvanceOpeningCutscene();
-                    if (captureDir is not null && ngScene.StageSlice != lastTrainSlice && ngScene.StageSlice == 908)
+                    if (captureDir is not null && ngScene.StageSlice != lastTrainSlice && ngScene.StageSlice == 906)
+                    {
+                        lastTrainSlice = ngScene.StageSlice;
+                        await Frames(4);
+                        GD.Print($"NEWGAME_TRAIN_CABIN: slice={ngScene.StageSlice} dlg={ngScene.ActiveDialogue}");
+                        GetViewport().GetTexture().GetImage().SavePng(Path.Combine(captureDir, "01a_train_906_cabin.png"));
+                    }
+                    else if (captureDir is not null && ngScene.StageSlice != lastTrainSlice && ngScene.StageSlice == 908)
                     {
                         lastTrainSlice = ngScene.StageSlice;
                         await Frames(4);
