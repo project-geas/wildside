@@ -3776,7 +3776,7 @@ public partial class StageScene : Node3D
                 }
                 else if (_cutsceneSeated && csP0.GetNodeOrNull<Node3D>("DrifterAvatar") is { } seatAv)
                 {
-                    seatAv.Position = new Vector3(0f, -7.5f, 0f);
+                    seatAv.Position = new Vector3(0f, -4.0f, 0f);
                     seatAv.RotationDegrees = new Vector3(-8f, 0f, 0f);
                 }
             }
@@ -4230,8 +4230,11 @@ public partial class StageScene : Node3D
                 string spkTrim = msg.Speaker.Trim();
                 bool numericSpeaker = spkTrim.Length > 0;
                 foreach (char ch in spkTrim) if (!char.IsDigit(ch)) { numericSpeaker = false; break; }
-                _speakerLabel.Text = numericSpeaker ? "" : spkTrim;
-                _speakerLabel.Visible = spkTrim.Length > 0 && !numericSpeaker;
+                string displaySpeaker = numericSpeaker ? "" : spkTrim;
+                if (displaySpeaker.Length == 0 && _openingCutsceneActive && _openingCutsceneStep >= 1 && _openingCutsceneStep <= 3)
+                    displaySpeaker = "Attendant";
+                _speakerLabel.Text = displaySpeaker;
+                _speakerLabel.Visible = displaySpeaker.Length > 0;
             }
             if (_speakerDivider is not null)
                 _speakerDivider.Visible = _speakerLabel is { Visible: true };
@@ -5231,8 +5234,8 @@ public partial class StageScene : Node3D
         Load("d50.bin", 906);
         if (_field.Actors.TryGetValue("0", out Node3D? p906))
         {
-            p906.Position = new Vector3(p906.Position.X - 6f, p906.Position.Y + 6f, p906.Position.Z + 10f);
-            p906.Rotation = new Vector3(0f, -MathF.PI * 0.5f, 0f); // Seated on left bench, facing right across the car
+            p906.Position = new Vector3(p906.Position.X + 4f, p906.Position.Y, p906.Position.Z + 8f);
+            p906.Rotation = new Vector3(0f, -MathF.PI * 0.5f, 0f); // Seated on left bench edge, feet grounded, facing right across the car
         }
         ShowChapterTitleCard("OPENING", "New Runaway Express", 2.6f);
         RunOpeningCutsceneEvent(4);
@@ -5271,6 +5274,8 @@ public partial class StageScene : Node3D
             return;
 
         _openingCutsceneStep++;
+        if (_chapterCard is not null) _chapterCard.Visible = false;
+        _chapterCardTimer = 0f;
         if (_openingCutsceneStep == 1)
         {
             // Retail Beat 1 (slice 908, ev[5]): Virginia walks into the train corridor and bumps into the attendant.
@@ -5303,6 +5308,7 @@ public partial class StageScene : Node3D
             _cutsceneSeated = false;
             Load("d50.bin", 910);
             SpawnStandoffDrifters();
+            _field.SetCameraGeometry(122f, 48f, 0.0f, 22f);
             if (_field.Actors.TryGetValue("0", out Node3D? p910))
             {
                 Vector3 standoffSpot = p910.Position;
