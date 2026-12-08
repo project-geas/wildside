@@ -219,6 +219,8 @@ public partial class StageScene : Node3D
     private string _campStatus = "";
     private int _nextEventIndex = 1;
     private float _dialogueRevealChars;
+    private string[] _dialoguePages = [];
+    private int _dialoguePageIndex;
     private string _toolFeedback = "";
     private float _toolFeedbackTimer;
     private MeshInstance3D? _toolEffect3D;
@@ -1108,7 +1110,7 @@ public partial class StageScene : Node3D
             if (_isDynamicVehicleStage)
                 _field.SetCameraGeometry(205f, 52f, MathF.PI + 0.62f, 11f);
             else if (_hasStaticRoomBounds)
-                _field.SetCameraGeometry(Math.Clamp((_roomMaxZ - _roomMinZ) * 0.42f, 96f, 108f), 50f, 0.0f, (_roomMaxY - _roomFloorY) > 260f ? 24f : 20f);
+                _field.SetCameraGeometry(Math.Clamp((_roomMaxZ - _roomMinZ) * 0.42f, 102f, 108f), 64f, 0.0f, (_roomMaxY - _roomFloorY) > 260f ? 20f : 16f);
             else if (isTownStage)
                 _field.SetCameraGeometry(155f, 42f, 0.45f, 34f);
             else
@@ -1117,8 +1119,10 @@ public partial class StageScene : Node3D
                 stageCam.Far = 25000f;
             Vector3 standPos = GroundPlayerInStaticRoom(_field.Actors["0"].Position);
 
-            Vector3 initialEye = standPos + _field.CameraOffset;
-            Vector3 initialTarget = standPos + new Vector3(0f, (_isDynamicVehicleStage || _hasStaticRoomBounds) ? 30f : 0.5f, 0f);
+            Vector3 initialEye = standPos + _field.CameraOffset + new Vector3(0f, _hasStaticRoomBounds ? 28f : 0f, 0f);
+            if (_hasStaticRoomBounds && _roomMaxZ > _roomMinZ + 40f)
+                initialEye.Z = Math.Clamp(initialEye.Z, _roomMinZ + 12f, _roomMaxZ - 12f);
+            Vector3 initialTarget = standPos + new Vector3(0f, (_isDynamicVehicleStage || _hasStaticRoomBounds) ? 56f : 0.5f, 0f);
             _field.SetCameraView(initialEye, initialTarget);
             if (_field.Camera is { } initialCam && initialEye.DistanceSquaredTo(initialTarget) > 0.0001f)
                 initialCam.LookAtFromPosition(initialEye, initialTarget, Vector3.Up);
@@ -2102,9 +2106,7 @@ public partial class StageScene : Node3D
             mi.Mesh = null;
             mi.Mesh = drifterMesh;
             Aabb bounds = drifterMesh.GetAabb();
-            float h = Math.Max(0.1f, bounds.Size.Y);
-            float targetHeight = idx switch { 0 => 48f, 1 => 51f, 2 => 54f, _ => 57f };
-            float sc = targetHeight / h;
+            float sc = InOverworld ? 0.50f : 1.0f;
             Vector3 center = bounds.Position + bounds.Size * 0.5f;
             mi.Scale = new Vector3(sc, sc, sc);
             mi.Position = new Vector3(-center.X * sc, -bounds.Position.Y * sc, -center.Z * sc);
@@ -2124,7 +2126,7 @@ public partial class StageScene : Node3D
         else if (!InOverworld && _isDynamicVehicleStage)
             _field.SetCameraGeometry(205f, 52f, MathF.PI + 0.62f, 11f);
         else if (!InOverworld && _hasStaticRoomBounds)
-            _field.SetCameraGeometry(Math.Clamp((_roomMaxZ - _roomMinZ) * 0.42f, 96f, 108f), 50f, 0.0f, (_roomMaxY - _roomFloorY) > 260f ? 24f : 20f);
+            _field.SetCameraGeometry(Math.Clamp((_roomMaxZ - _roomMinZ) * 0.42f, 102f, 108f), 64f, 0.0f, (_roomMaxY - _roomFloorY) > 260f ? 20f : 16f);
         else if (!InOverworld && StageName.StartsWith("t", StringComparison.OrdinalIgnoreCase))
             _field.SetCameraGeometry(155f, 42f, 0.45f, 34f);
         else if (!InOverworld)
@@ -3745,8 +3747,10 @@ public partial class StageScene : Node3D
             }
             if (!InOverworld && _hasStaticRoomBounds)
             {
-                Vector3 torso = playerNode.GlobalPosition + new Vector3(0f, 26f, 0f);
-                Vector3 camEye = playerNode.GlobalPosition + _field.CameraOffset + new Vector3(0f, 16f, 0f);
+                Vector3 torso = playerNode.GlobalPosition + new Vector3(0f, 64f, 0f);
+                Vector3 camEye = playerNode.GlobalPosition + _field.CameraOffset + new Vector3(0f, 32f, 0f);
+                if (_roomMaxZ > _roomMinZ + 40f)
+                    camEye.Z = Math.Clamp(camEye.Z, _roomMinZ + 12f, _roomMaxZ - 12f);
                 if (camEye.DistanceSquaredTo(torso) > 0.01f)
                 {
                     _field.SetCameraScriptMode(true);
@@ -3778,7 +3782,7 @@ public partial class StageScene : Node3D
                     float dist = toG.Length();
                     if (dist > 1.2f)
                     {
-                        float step = MathF.Min(dist, csDt * 42f);
+                        float step = MathF.Min(dist, csDt * 96f);
                         csP0.Position += (toG / dist) * step;
                         float walkYaw = Mathf.Atan2(-toG.X, -toG.Z);
                         csP0.Rotation = new Vector3(0f, Mathf.LerpAngle(csP0.Rotation.Y, walkYaw, Math.Clamp(csDt * 8f, 0f, 1f)), 0f);
@@ -3804,8 +3808,10 @@ public partial class StageScene : Node3D
                     seatAv.Position = new Vector3(0f, 0f, 0f);
                     seatAv.RotationDegrees = new Vector3(-8f, 0f, 0f);
                 }
-                Vector3 torso = csP0.GlobalPosition + new Vector3(0f, 26f, 0f);
-                Vector3 camEye = csP0.GlobalPosition + _field.CameraOffset + new Vector3(0f, 16f, 0f);
+                Vector3 torso = csP0.GlobalPosition + new Vector3(0f, 56f, 0f);
+                Vector3 camEye = csP0.GlobalPosition + _field.CameraOffset + new Vector3(0f, 28f, 0f);
+                if (_hasStaticRoomBounds && _roomMaxZ > _roomMinZ + 40f)
+                    camEye.Z = Math.Clamp(camEye.Z, _roomMinZ + 12f, _roomMaxZ - 12f);
                 if (camEye.DistanceSquaredTo(torso) > 0.01f)
                 {
                     _field.SetCameraScriptMode(true);
@@ -4273,12 +4279,9 @@ public partial class StageScene : Node3D
             UpdateDialoguePortrait(msg.Portrait, msg.Speaker);
             if (_dialogueLabel is not null && _dialoguePanel is not null)
             {
-                string cleaned = CleanRetailEventText(msg.Text);
-                string wrapped = _content.RetailFont is { } rf ? rf.WrapText(cleaned, 500f, Wild3FontFace.Compact16) : cleaned;
-                _dialogueLabel.Text = wrapped;
-                _dialogueRevealChars = 0f;
-                _dialogueLabel.VisibleCharacters = 0;
-                _dialoguePanel.Visible = HasDialogueLetters(wrapped);
+                _dialoguePages = SplitRetailEventPages(msg.Text);
+                _dialoguePageIndex = 0;
+                ShowCurrentDialoguePage();
             }
         }
         while (_playedSoundCount < host.PlayedSounds.Count)
@@ -5250,10 +5253,34 @@ public partial class StageScene : Node3D
     {
         if (string.IsNullOrEmpty(raw)) return "";
         string s = raw.Replace("\\(", "(").Replace("\\)", ")")
-            .Replace("072", "Janus").Replace("073", "Dario").Replace("074", "Romero")
-            .Replace("@", "\n");
-        s = System.Text.RegularExpressions.Regex.Replace(s, @"(?<=[.!?a-zA-Z\s])0[0-3]\d\d(?=\s|$|\n)", "");
+            .Replace("072", "Janus").Replace("073", "Dario").Replace("074", "Romero");
+        s = System.Text.RegularExpressions.Regex.Replace(s, @"(?<=[.!?a-zA-Z\s])0[0-3]\d\d(?=\s|$|\n|@)", "");
         return s.Trim();
+    }
+
+    private static string[] SplitRetailEventPages(string raw)
+    {
+        string cleaned = CleanRetailEventText(raw);
+        if (cleaned.Length == 0) return [];
+        string[] parts = cleaned.Split('@', StringSplitOptions.RemoveEmptyEntries);
+        var pages = new List<string>(parts.Length);
+        foreach (string part in parts)
+        {
+            string trimmed = part.Trim();
+            if (trimmed.Length > 0) pages.Add(trimmed);
+        }
+        return pages.Count > 0 ? pages.ToArray() : [cleaned];
+    }
+
+    private void ShowCurrentDialoguePage()
+    {
+        if (_dialogueLabel is null || _dialoguePanel is null) return;
+        string page = _dialoguePageIndex >= 0 && _dialoguePageIndex < _dialoguePages.Length ? _dialoguePages[_dialoguePageIndex] : "";
+        string wrapped = _content.RetailFont is { } rf ? rf.WrapText(page, 500f, Wild3FontFace.Compact16) : page;
+        _dialogueLabel.Text = wrapped;
+        _dialogueRevealChars = 0f;
+        _dialogueLabel.VisibleCharacters = 0;
+        _dialoguePanel.Visible = HasDialogueLetters(wrapped);
     }
 
     private void StartD50OpeningCutscene()
@@ -5262,16 +5289,18 @@ public partial class StageScene : Node3D
         _openingCutsceneStep = 0;
         if (_ecnLabel is not null) _ecnLabel.Visible = false;
         if (_dialoguePromptLabel is not null) _dialoguePromptLabel.Text = "[Circle / Enter] Next   [Esc] Skip";
-        // Retail Beat 0 (slice 906, ev[4]): Virginia seated on the first-class passenger bench during the PA deceleration announcement.
+        // Retail Beat 0 (slice 906, ev[4]): Virginia at the first-class passenger bench during the PA deceleration announcement.
         _cutsceneMoveGoal = null;
         _cutsceneSeated = true;
         Load("d50.bin", 906);
+        _field.SetCameraGeometry(132f, 56f, 0.0f, 16f);
         if (_field.Actors.TryGetValue("0", out Node3D? p906))
         {
-            float aisleX = p906.Position.X + 22f;
-            float aisleY = TrySampleRoomFloorY(aisleX, p906.Position.Z + 8f, 0f, out float fy) ? fy : 0f;
-            p906.Position = new Vector3(aisleX, aisleY, p906.Position.Z + 8f);
-            p906.Rotation = new Vector3(0f, -MathF.PI * 0.5f, 0f); // Seated against left bench edge with boots on the aisle floor
+            float aisleX = p906.Position.X + 18f;
+            float aisleZ = MathF.Min(p906.Position.Z, 78f);
+            float aisleY = TrySampleRoomFloorY(aisleX, aisleZ, 0f, out float fy) ? fy : 0f;
+            p906.Position = new Vector3(aisleX, aisleY, aisleZ);
+            p906.Rotation = new Vector3(0f, -MathF.PI * 0.5f, 0f);
         }
         RunOpeningCutsceneEvent(4);
         UpdateCompassHud();
@@ -5294,6 +5323,12 @@ public partial class StageScene : Node3D
     public void AdvanceOpeningCutscene()
     {
         if (!_openingCutsceneActive) return;
+        if (_dialoguePageIndex + 1 < _dialoguePages.Length)
+        {
+            _dialoguePageIndex++;
+            ShowCurrentDialoguePage();
+            return;
+        }
         _suppressEventWarp = true;
         if (_eventVm is { WaitingForMessage: true })
             AdvanceEvent();
@@ -5320,12 +5355,12 @@ public partial class StageScene : Node3D
             // Retail Beat 1 (slice 908, ev[5]): Virginia walks into the train corridor and bumps into the attendant.
             _cutsceneSeated = false;
             Load("d50.bin", 908);
-            _field.SetCameraGeometry(110f, 50f, 0.0f, 20f);
+            _field.SetCameraGeometry(118f, 60f, 0.0f, 16f);
             if (_field.Actors.TryGetValue("0", out Node3D? p908))
             {
-                Vector3 endPos = p908.Position;
-                p908.Position = new Vector3(endPos.X, endPos.Y, endPos.Z + 28f);
-                _cutsceneMoveGoal = endPos;
+                Vector3 basePos = p908.Position;
+                p908.Position = new Vector3(basePos.X, basePos.Y, basePos.Z + 12f);
+                _cutsceneMoveGoal = new Vector3(basePos.X, basePos.Y, basePos.Z - 36f);
                 _cutsceneTargetYaw = 0f;
             }
             RunOpeningCutsceneEvent(5);
@@ -5337,7 +5372,7 @@ public partial class StageScene : Node3D
             if (StageSlice != 908) Load("d50.bin", 908);
             if (_field.Actors.TryGetValue("0", out Node3D? pDoor))
             {
-                _cutsceneMoveGoal = new Vector3(pDoor.Position.X, pDoor.Position.Y, pDoor.Position.Z - 16f);
+                _cutsceneMoveGoal = new Vector3(pDoor.Position.X, pDoor.Position.Y, pDoor.Position.Z - 32f);
                 _cutsceneTargetYaw = 0f;
             }
             RunOpeningCutsceneEvent(6);
@@ -5348,12 +5383,12 @@ public partial class StageScene : Node3D
             _cutsceneSeated = false;
             Load("d50.bin", 910);
             SpawnStandoffDrifters(revealOthers: false);
-            _field.SetCameraGeometry(122f, 48f, 0.0f, 22f);
+            _field.SetCameraGeometry(215f, 50f, 0.0f, 20f);
             if (_field.Actors.TryGetValue("0", out Node3D? p910))
             {
                 Vector3 standoffSpot = p910.Position;
                 _cutsceneTargetYaw = p910.Rotation.Y;
-                p910.Position = new Vector3(standoffSpot.X, standoffSpot.Y, standoffSpot.Z + 26f);
+                p910.Position = new Vector3(standoffSpot.X, standoffSpot.Y, standoffSpot.Z + 48f);
                 _cutsceneMoveGoal = standoffSpot;
             }
             RunOpeningCutsceneEvent(7);
@@ -5377,7 +5412,7 @@ public partial class StageScene : Node3D
     {
         if (!_field.Actors.TryGetValue("0", out Node3D? p0)) return;
         Vector3 basePos = p0.Position;
-        Vector3 standoffCenter = new Vector3(basePos.X, basePos.Y, basePos.Z - 26f);
+        Vector3 standoffCenter = new Vector3(basePos.X, basePos.Y, basePos.Z - 48f);
         // Spawn the classified Ark Scepter cargo crate in the center of the cargo car with its warm mysterious glow!
         if (_field.GetNodeOrNull<Node3D>("ArkCargoCrate") is { } oldCrate) oldCrate.QueueFree();
         var crate = new Node3D { Name = "ArkCargoCrate", Position = standoffCenter };
@@ -5385,28 +5420,27 @@ public partial class StageScene : Node3D
         if (_content.LoadBattleObjectTexture(2) is { } crateTex) woodMat.AlbedoTexture = crateTex;
         var bandMat = new StandardMaterial3D { AlbedoColor = new Color(0.62f, 0.54f, 0.34f), DiffuseMode = BaseMaterial3D.DiffuseModeEnum.Toon, Roughness = 0.7f };
         var glowMat = CreateEmissiveMaterial(new Color(0.75f, 0.95f, 1.0f, 0.72f), new Color(0.55f, 0.88f, 1.0f), 2.4f, alpha: true);
-        crate.AddChild(new MeshInstance3D { Mesh = new BoxMesh { Size = new Vector3(26f, 18f, 18f) }, Position = new Vector3(0f, 9f, 0f), MaterialOverride = woodMat });
-        crate.AddChild(new MeshInstance3D { Mesh = new BoxMesh { Size = new Vector3(27f, 2.2f, 19f) }, Position = new Vector3(0f, 16.5f, 0f), MaterialOverride = bandMat });
-        crate.AddChild(new MeshInstance3D { Mesh = new BoxMesh { Size = new Vector3(22f, 1.2f, 14f) }, Position = new Vector3(0f, 18.2f, 0f), MaterialOverride = glowMat });
-        crate.AddChild(new OmniLight3D { Name = "ArkGlowLight", Position = new Vector3(0f, 24f, 0f), LightColor = new Color(0.72f, 0.92f, 1.0f), LightEnergy = revealOthers ? 2.4f : 0.45f, OmniRange = 95f });
+        crate.AddChild(new MeshInstance3D { Mesh = new BoxMesh { Size = new Vector3(44f, 30f, 30f) }, Position = new Vector3(0f, 15f, 0f), MaterialOverride = woodMat });
+        crate.AddChild(new MeshInstance3D { Mesh = new BoxMesh { Size = new Vector3(46f, 3.2f, 32f) }, Position = new Vector3(0f, 27.5f, 0f), MaterialOverride = bandMat });
+        crate.AddChild(new MeshInstance3D { Mesh = new BoxMesh { Size = new Vector3(36f, 2.0f, 24f) }, Position = new Vector3(0f, 30.2f, 0f), MaterialOverride = glowMat });
+        crate.AddChild(new OmniLight3D { Name = "ArkGlowLight", Position = new Vector3(0f, 42f, 0f), LightColor = new Color(0.72f, 0.92f, 1.0f), LightEnergy = revealOthers ? 2.4f : 0.45f, OmniRange = 160f });
         _field.AddChild(crate);
 
         // Place Virginia at front-left of the 4-way standoff around the Ark crate and orient her inward.
-        p0.Position = new Vector3(basePos.X - 28f, basePos.Y, basePos.Z + 12f);
+        p0.Position = new Vector3(basePos.X - 48f, basePos.Y, basePos.Z + 20f);
         Vector3 vDir = standoffCenter - p0.Position;
         p0.Rotation = new Vector3(0f, Mathf.Atan2(-vDir.X, -vDir.Z), 0f);
         var offsets = new (int Id, Vector3 Offset)[]
         {
-            (1, new Vector3(-56f, 0f, -18f)),  // Jet (far-left, clear of Virginia)
-            (2, new Vector3( 42f, 0f, -26f)),  // Clive (back-right)
-            (3, new Vector3( 26f, 0f, -52f)),  // Gallows (far-right)
+            (1, new Vector3(-94f, 0f, -34f)),  // Jet (far-left, clear of Virginia)
+            (2, new Vector3( 76f, 0f, -40f)),  // Clive (back-right)
+            (3, new Vector3( 44f, 0f, -92f)),  // Gallows (far-right)
         };
         foreach (var (id, off) in offsets)
         {
             if (_content.LoadDrifterMesh(id) is not { } mesh) continue;
             Aabb bounds = mesh.GetAabb();
-            float targetH = id switch { 1 => 51f, 2 => 54f, _ => 57f };
-            float s = bounds.Size.Y > 0.1f ? targetH / bounds.Size.Y : 0.32f;
+            float s = 1.0f;
             Vector3 bCenter = bounds.GetCenter();
             Vector3 npcPos = new Vector3(basePos.X + off.X, basePos.Y, basePos.Z + off.Z);
             Vector3 toCenter = standoffCenter - npcPos;
