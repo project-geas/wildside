@@ -18,6 +18,8 @@ public partial class BattleScene : Control
     public const string Scene = "res://scenes/battle/battle.tscn";
 
     private RetailContent _content = null!;
+    private PanelContainer? _enemyPanel;
+    private PanelContainer? _logPanel;
     private Label _enemyLabel = null!;
     private TextureRect _enemySprite = null!;
     private SubViewportContainer _arenaViewport3D = null!;
@@ -433,7 +435,7 @@ public partial class BattleScene : Control
             BorderWidthLeft = 1, BorderWidthRight = 1, BorderWidthTop = 1, BorderWidthBottom = 1,
         };
 
-        PanelContainer enemyPanel = CreateAnchoredPanel(0.015f, 0.02f, 0.40f, 0.155f);
+        PanelContainer enemyPanel = _enemyPanel = CreateAnchoredPanel(0.02f, 0.025f, 0.30f, 0.115f);
         var enemyBox = new VBoxContainer { MouseFilter = MouseFilterEnum.Ignore };
         enemyBox.AddThemeConstantOverride("separation", 4);
         _enemyLabel = MakeLabel(font, 16);
@@ -446,7 +448,8 @@ public partial class BattleScene : Control
         enemyPanel.AddChild(enemyBox);
         AddChild(enemyPanel);
 
-        PanelContainer logPanel = CreateAnchoredPanel(0.42f, 0.02f, 0.985f, 0.14f);
+        PanelContainer logPanel = _logPanel = CreateAnchoredPanel(0.42f, 0.02f, 0.985f, 0.14f);
+        logPanel.Visible = false;
         _logLabel = MakeLabel(font, 16);
         logPanel.AddChild(_logLabel);
         AddChild(logPanel);
@@ -625,7 +628,7 @@ public partial class BattleScene : Control
         crossGrid.AddChild(_crossRight);
 
         crossGrid.AddChild(SpacerCell());
-        _crossDown = CrossCell("▼Guard");
+        _crossDown = CrossCell("▼Defend");
         crossGrid.AddChild(_crossDown);
         crossGrid.AddChild(SpacerCell());
         crossLayer.AddChild(crossGrid);
@@ -684,7 +687,7 @@ public partial class BattleScene : Control
         };
         AddChild(_enemySprite);
 
-        _skillBannerPanel = CreateAnchoredPanel(0.42f, 0.155f, 0.985f, 0.215f);
+        _skillBannerPanel = CreateAnchoredPanel(0.26f, 0.025f, 0.74f, 0.095f);
         _skillBannerPanel.Visible = false;
         _skillBannerLabel = MakeLabel(font, 17);
         _skillBannerLabel.HorizontalAlignment = HorizontalAlignment.Center;
@@ -836,6 +839,8 @@ public partial class BattleScene : Control
             Wild3MonsterStats? stats = _content.LoadMonsterStats(id);
             enemies.Add(catalog.CreateEnemy(id, stats));
         }
+        foreach (Wild3PartyMember pm in _content.World.Party)
+            if (pm.Hp > 0) pm.Bullets = pm.MaxBullets;
         Battle = new Wild3Battle(monsterIds[0], _content.World, enemies);
         _activeMember = 0;
         _selectedCommand = 0;
@@ -1182,7 +1187,7 @@ public partial class BattleScene : Control
                 else
                 {
                     battle.PartyGuard(_activeMember);
-                    ShowDamagePopup("GUARD +20 FP", new Color(0.55f, 0.88f, 1f));
+                    ShowDamagePopup("DEFEND +RELOAD", new Color(0.55f, 0.88f, 1f));
                     CounterAttack($"{actor.Name} guards (+20 FP)!");
                 }
                 AdvanceMember();
@@ -2016,7 +2021,7 @@ public partial class BattleScene : Control
                     break;
                 case Wild3BattleCommandKind.Guard:
                     battle.PartyGuard(step.ActorIndex);
-                    ShowProjectedPopup("GUARD +20 FP", new Color(0.55f, 0.88f, 1f), _cfPartyPos[Math.Clamp(DrifterMeshIndex(actor.Name), 0, 3)]);
+                    ShowProjectedPopup("DEFEND +RELOAD", new Color(0.55f, 0.88f, 1f), _cfPartyPos[Math.Clamp(DrifterMeshIndex(actor.Name), 0, 3)]);
                     PlayBattleSfx(0);
                     _logLabel.Text = $"{actor.Name} defends and raises Force Points!";
                     break;
@@ -2153,8 +2158,16 @@ public partial class BattleScene : Control
         Color dim = new(0.82f, 0.86f, 0.94f);
         if (_crossUp is not null) { _crossUp.Text = actor.Bullets <= 0 ? "▲Reload" : "▲Shoot"; _crossUp.Modulate = _crossDir == 0 ? hi : dim; }
         if (_crossRight is not null) { _crossRight.Text = "▶Force"; _crossRight.Modulate = _crossDir == 1 ? hi : dim; }
-        if (_crossDown is not null) { _crossDown.Text = "▼Guard"; _crossDown.Modulate = _crossDir == 2 ? hi : dim; }
+        if (_crossDown is not null) { _crossDown.Text = "▼Defend"; _crossDown.Modulate = _crossDir == 2 ? hi : dim; }
         if (_crossLeft is not null) { _crossLeft.Text = "◀Item"; _crossLeft.Modulate = _crossDir == 3 ? hi : dim; }
+        if (_cmdPanel is not null) _cmdPanel.Visible = !IsExecutingRound && Battle.Outcome == Wild3BattleOutcome.Ongoing && _uiMode != BattleUiMode.CrossWheel;
+        if (_enemyPanel is not null && Battle.Enemies.Count > 0)
+        {
+            Wild3Enemy curE = Battle.Enemies[Math.Clamp(_selectedEnemy, 0, Battle.Enemies.Count - 1)];
+            _enemyPanel.Visible = Battle.Outcome == Wild3BattleOutcome.Ongoing && (_uiMode == BattleUiMode.TargetSelect || curE.Analyzed);
+            if (_enemyHpBar is not null) _enemyHpBar.Visible = curE.Analyzed;
+            if (!curE.Analyzed) _enemyLabel.Text = $"► {curE.Name}";
+        }
 
         if (_cmdHeaderLabel is not null)
         {
@@ -2210,7 +2223,7 @@ public partial class BattleScene : Control
             [
                 (_crossDir == 0 ? "► " : "  ") + (actor.Bullets <= 0 ? "▲ Reload ARM" : $"▲ Shoot ({actor.Bullets}/{actor.MaxBullets})"),
                 (_crossDir == 1 ? "► " : "  ") + $"▶ Force / Arcana (FP {actor.Fp})",
-                (_crossDir == 2 ? "► " : "  ") + "▼ Defend (+20 FP)",
+                (_crossDir == 2 ? "► " : "  ") + "▼ Defend (Reload +20 FP)",
                 (_crossDir == 3 ? "► " : "  ") + "◀ Use Item",
                 $"  ARM: {pips}",
                 "  [L1/R1] Aim  [L2] Escape",
@@ -2834,26 +2847,26 @@ public partial class BattleScene : Control
             _targetReticle3D.Position = new Vector3(ep.X, _targetReticleBaseY, ep.Z);
             _targetReticle3D.Visible = true;
             _enemyTargetRing3D.Position = new Vector3(ep.X, 0.22f, ep.Z);
-            _enemyTargetRing3D.Visible = true;
+            _enemyTargetRing3D.Visible = false && true;
         }
         else
         {
             _targetReticle3D.Visible = false;
-            _enemyTargetRing3D.Visible = false;
+            _enemyTargetRing3D.Visible = false && false;
         }
         // Update 3D party drifter poses: KO'd drifters visibly lie down on the desert floor.
         if (_activeMember >= 0 && _activeMember < _partyDrifters3D.Count && _activeMember < battle.World.Party.Count && battle.World.Party[_activeMember].Hp > 0 && battle.Outcome == Wild3BattleOutcome.Ongoing)
         {
             Vector3 dp = _partyDrifters3D[_activeMember].Position;
             _activeDrifterRing3D.Position = new Vector3(dp.X, 0.22f, dp.Z);
-            _activeDrifterRing3D.Visible = false;
+            _activeDrifterRing3D.Visible = false && false;
             _activeDrifterChevron3D.Position = new Vector3(dp.X, 9.2f, dp.Z);
-            _activeDrifterChevron3D.Visible = false;
+            _activeDrifterChevron3D.Visible = false && false;
         }
         else
         {
-            _activeDrifterRing3D.Visible = false;
-            _activeDrifterChevron3D.Visible = false;
+            _activeDrifterRing3D.Visible = false && false;
+            _activeDrifterChevron3D.Visible = false && false;
         }
         foreach (Node3D dn in _partyDrifters3D) dn.Visible = false;
         int pCount = battle.World.Party.Count;
@@ -2894,12 +2907,12 @@ public partial class BattleScene : Control
             {
                 Vector3 dp = _partyDrifters3D[actMeshIdx].Position;
                 _activePartyRing3D.Position = new Vector3(dp.X, 0.25f, dp.Z);
-                _activePartyRing3D.Visible = true;
+                _activePartyRing3D.Visible = false && true;
             }
         }
         else
         {
-            _activePartyRing3D.Visible = false;
+            _activePartyRing3D.Visible = false && false;
         }
         if (_outcomeBanner is not null && _outcomeBannerLabel is not null)
         {
@@ -2988,8 +3001,16 @@ public partial class BattleScene : Control
         }
         Color cmdTint = battle.Outcome == Wild3BattleOutcome.Ongoing ? Colors.White : new Color(1f, 1f, 1f, 0.42f);
         bool ongoing = battle.Outcome == Wild3BattleOutcome.Ongoing;
+        bool showSubMenu = ongoing && !IsExecutingRound && _uiMode != BattleUiMode.CrossWheel;
         if (_crossWheelPanel is not null) { _crossWheelPanel.Visible = ongoing && !IsExecutingRound; _crossWheelPanel.Modulate = Colors.White; }
-        if (_cmdPanel is not null) { _cmdPanel.Visible = ongoing && !IsExecutingRound; _cmdPanel.Modulate = Colors.White; }
+        if (_cmdPanel is not null) { _cmdPanel.Visible = showSubMenu; _cmdPanel.Modulate = Colors.White; }
+        if (_enemyPanel is not null && battle.Enemies.Count > 0)
+        {
+            Wild3Enemy curE = battle.Enemies[Math.Clamp(_selectedEnemy, 0, battle.Enemies.Count - 1)];
+            _enemyPanel.Visible = ongoing && (_uiMode == BattleUiMode.TargetSelect || curE.Analyzed);
+            if (_enemyHpBar is not null) _enemyHpBar.Visible = curE.Analyzed;
+            if (!curE.Analyzed) _enemyLabel.Text = $"► {curE.Name}";
+        }
         HighlightCommands();
         if (ongoing && !IsExecutingRound) RefreshInteractiveUi();
     }
@@ -3299,7 +3320,7 @@ public partial class BattleScene : Control
         }
         if (_crossDown is not null)
         {
-            _crossDown.Text = _selectedCommand == 8 ? "▼Escape" : "▼Guard";
+            _crossDown.Text = _selectedCommand == 8 ? "▼Escape" : "▼Defend";
             _crossDown.Modulate = _selectedCommand is 7 or 8 ? gold : dim;
         }
         if (_crossLeft is not null)
