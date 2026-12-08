@@ -774,9 +774,9 @@ public partial class StageScene : Node3D
                             pUvs.Add(new Godot.Collections.Array { pt.Texture.X, pt.Texture.Y });
                             pCols.Add(new Godot.Collections.Array
                             {
-                                Math.Clamp(pt.Colour.X / 128f, 0.85f, 1f),
-                                Math.Clamp(pt.Colour.Y / 128f, 0.85f, 1f),
-                                Math.Clamp(pt.Colour.Z / 128f, 0.85f, 1f),
+                                Math.Clamp(pt.Colour.X / 128f, 0.28f, 1.35f),
+                                Math.Clamp(pt.Colour.Y / 128f, 0.28f, 1.35f),
+                                Math.Clamp(pt.Colour.Z / 128f, 0.28f, 1.35f),
                                 1f,
                             });
                         }
@@ -1151,6 +1151,19 @@ public partial class StageScene : Node3D
         {
             var avatar = new Node3D { Name = "DrifterAvatar", Scale = new Vector3(0.55f, 0.55f, 0.55f) };
             avatar.AddChild(new MeshInstance3D { Name = "RetailDrifterMesh" });
+            avatar.AddChild(new MeshInstance3D
+            {
+                Name = "DrifterGroundShadow",
+                Mesh = new CylinderMesh { TopRadius = 11.5f, BottomRadius = 11.5f, Height = 0.25f, RadialSegments = 20 },
+                Position = new Vector3(0f, 0.35f, 0f),
+                MaterialOverride = new StandardMaterial3D
+                {
+                    AlbedoColor = new Color(0.02f, 0.02f, 0.04f, 0.42f),
+                    Transparency = BaseMaterial3D.TransparencyEnum.Alpha,
+                    ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded,
+                    CullMode = BaseMaterial3D.CullModeEnum.Disabled,
+                },
+            });
             var excl = new Node3D { Name = "EncounterExclamation", Visible = false };
             var exclMat = CreateEmissiveMaterial(new Color(1.0f, 0.96f, 0.72f), new Color(1.0f, 0.92f, 0.40f), 1.6f);
             excl.AddChild(new MeshInstance3D
@@ -1198,7 +1211,7 @@ public partial class StageScene : Node3D
                         target.TextureRepeat = true;
                         target.AlbedoColor = new Color(1.08f, 1.08f, 1.08f);
                         target.Roughness = 0.85f;
-                        target.TextureFilter = BaseMaterial3D.TextureFilterEnum.LinearWithMipmaps;
+                        target.TextureFilter = BaseMaterial3D.TextureFilterEnum.LinearWithMipmapsAnisotropic;
                     }
                 }
             }
@@ -1533,7 +1546,7 @@ public partial class StageScene : Node3D
         _worldMapPanel.AddChild(wmVBox);
         AddChild(_worldMapPanel);
 
-        _chapterCard = CreateWindowPanel(0.16f, 0.12f, 0.84f, 0.28f, ignoreMouse: true);
+        _chapterCard = CreateWindowPanel(0.24f, 0.065f, 0.76f, 0.175f, ignoreMouse: true);
         var chapterBox = new VBoxContainer
         {
             Alignment = BoxContainer.AlignmentMode.Center,
@@ -1918,7 +1931,11 @@ public partial class StageScene : Node3D
             _field.SetCameraGeometry(310f, 44f, 0f, 45f);
 
         if (playerNode.GetNodeOrNull<Node3D>("DrifterAvatar") is { } avatar)
+        {
             avatar.Position = new Vector3(0f, mode == Wild3Transport.Foot ? 0f : (mode == Wild3Transport.Lombardia ? 32f : (mode == Wild3Transport.Sandcraft ? 14f : 12f)), 0f);
+            if (avatar.GetNodeOrNull<MeshInstance3D>("DrifterGroundShadow") is { } sh)
+                sh.Visible = mode == Wild3Transport.Foot;
+        }
         if (mode == Wild3Transport.Foot) return;
 
         var mount = new Node3D { Name = "FieldTransportMount3D" };
@@ -4618,7 +4635,7 @@ public partial class StageScene : Node3D
         float chestY = SampleGroundSurfaceY(ground, chestX, chestZ, origin.Y);
         if (_hasStaticRoomBounds)
         {
-            (float dx, float dz)[] chestOffsets = [(26f, -14f), (22f, 0f), (18f, 14f), (-22f, 0f), (0f, -22f), (0f, 22f), (14f, -10f)];
+            (float dx, float dz)[] chestOffsets = [(-26f, -8f), (26f, -8f), (-24f, 10f), (24f, 10f), (-36f, -6f), (36f, -6f), (-22f, 0f), (22f, 0f)];
             foreach ((float dx, float dz) in chestOffsets)
             {
                 if (TrySampleRoomFloorY(origin.X + dx, origin.Z + dz, origin.Y, out float fy) && MathF.Abs(fy - origin.Y) <= 12f)
@@ -4647,6 +4664,20 @@ public partial class StageScene : Node3D
             Mesh = new BoxMesh { Size = new Vector3(2.6f, 2.6f, 1.0f) },
             Position = new Vector3(0f, 6.0f, 4.4f),
             MaterialOverride = goldTrim,
+        });
+        var propShadowMat = new StandardMaterial3D
+        {
+            AlbedoColor = new Color(0.02f, 0.02f, 0.04f, 0.42f),
+            Transparency = BaseMaterial3D.TransparencyEnum.Alpha,
+            ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded,
+            CullMode = BaseMaterial3D.CullModeEnum.Disabled,
+        };
+        _stageChestNode.AddChild(new MeshInstance3D
+        {
+            Name = "ChestGroundShadow",
+            Mesh = new CylinderMesh { TopRadius = 7.6f, BottomRadius = 7.6f, Height = 0.2f, RadialSegments = 20 },
+            Position = new Vector3(0f, 0.25f, 0f),
+            MaterialOverride = propShadowMat,
         });
         _stageChestNode.AddChild(new MeshInstance3D
         {
@@ -4686,7 +4717,7 @@ public partial class StageScene : Node3D
         float gemY = SampleGroundSurfaceY(ground, gemX, gemZ, origin.Y);
         if (_hasStaticRoomBounds)
         {
-            (float dx, float dz)[] gemOffsets = [(-26f, -14f), (-24f, 18f), (-36f, -12f), (-36f, 12f), (0f, -24f), (0f, 24f), (-22f, 0f), (-14f, -18f)];
+            (float dx, float dz)[] gemOffsets = [(-44f, -12f), (-34f, 18f), (34f, -12f), (34f, 18f), (-48f, 6f), (48f, 6f), (-28f, -22f), (28f, -22f)];
             foreach ((float dx, float dz) in gemOffsets)
             {
                 float gx = origin.X + dx, gz = origin.Z + dz;
@@ -4715,6 +4746,13 @@ public partial class StageScene : Node3D
             EmissionEnergyMultiplier = 1.8f,
             Roughness = 0.15f,
         };
+        _saveGemNode.AddChild(new MeshInstance3D
+        {
+            Name = "SaveGemGroundShadow",
+            Mesh = new CylinderMesh { TopRadius = 8.4f, BottomRadius = 8.4f, Height = 0.2f, RadialSegments = 20 },
+            Position = new Vector3(0f, 0.25f, 0f),
+            MaterialOverride = propShadowMat,
+        });
         _saveGemNode.AddChild(new MeshInstance3D
         {
             Name = "SaveGemAuraRing",
