@@ -284,6 +284,14 @@ public partial class StageSceneContracts : Node
                         GetViewport().GetTexture().GetImage().SavePng(Path.Combine(captureDir, file));
                     }
                     if (ngContent.Catalog is { } ch1Cat) ngContent.World.ConvergeFullParty(ch1Cat);
+                    foreach (int d03Slice in new[] { 35, 36, 37, 38, 39, 46 })
+                    {
+                        ngScene.Load("d03.bin", d03Slice);
+                        await Frames(5);
+                        Vector3 gp = ngScene.Field?.Actors.TryGetValue("0", out Node3D? gN) == true ? gN.Position : Vector3.Zero;
+                        GD.Print($"D03_ROOM: slice={d03Slice} p0={gp}");
+                        GetViewport().GetTexture().GetImage().SavePng(Path.Combine(captureDir, $"d03_slice_{d03Slice}.png"));
+                    }
                     foreach (int d04Slice in new[] { 205, 207, 208, 210, 212, 214 })
                     {
                         ngScene.Load("d04.bin", d04Slice);

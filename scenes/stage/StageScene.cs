@@ -4749,15 +4749,39 @@ public partial class StageScene : Node3D
         // 1. Interactive 3D Treasure Chest (grounded on a real floor tile in static rooms)
         float chestX = origin.X + 26f, chestZ = origin.Z - 14f;
         float chestY = SampleGroundSurfaceY(ground, chestX, chestZ, origin.Y);
+        bool PropFootprintClear(float px, float pz, float refY, float halfR, out float floorY)
+        {
+            floorY = refY;
+            if (!TrySampleRoomFloorY(px, pz, refY, out float cy) || MathF.Abs(cy - refY) > 12f) return false;
+            if (!TrySampleRoomFloorY(px - halfR, pz, cy, out float ly) || MathF.Abs(ly - cy) > 4f) return false;
+            if (!TrySampleRoomFloorY(px + halfR, pz, cy, out float ry) || MathF.Abs(ry - cy) > 4f) return false;
+            if (!TrySampleRoomFloorY(px, pz - halfR, cy, out float by) || MathF.Abs(by - cy) > 4f) return false;
+            if (!TrySampleRoomFloorY(px, pz + halfR, cy, out float fy2) || MathF.Abs(fy2 - cy) > 4f) return false;
+            floorY = cy;
+            return true;
+        }
         if (_hasStaticRoomBounds)
         {
-            (float dx, float dz)[] chestOffsets = [(-26f, -8f), (26f, -8f), (-24f, 10f), (24f, 10f), (-36f, -6f), (36f, -6f), (-22f, 0f), (22f, 0f)];
+            (float dx, float dz)[] chestOffsets = [(-26f, -8f), (26f, -8f), (-24f, 10f), (24f, 10f), (-36f, -6f), (36f, -6f), (-22f, 0f), (22f, 0f), (18f, 0f), (-18f, 0f)];
+            bool placed = false;
             foreach ((float dx, float dz) in chestOffsets)
             {
-                if (TrySampleRoomFloorY(origin.X + dx, origin.Z + dz, origin.Y, out float fy) && MathF.Abs(fy - origin.Y) <= 12f)
+                if (PropFootprintClear(origin.X + dx, origin.Z + dz, origin.Y, 6f, out float fy))
                 {
                     chestX = origin.X + dx; chestZ = origin.Z + dz; chestY = fy;
+                    placed = true;
                     break;
+                }
+            }
+            if (!placed)
+            {
+                foreach ((float dx, float dz) in chestOffsets)
+                {
+                    if (TrySampleRoomFloorY(origin.X + dx, origin.Z + dz, origin.Y, out float fy) && MathF.Abs(fy - origin.Y) <= 12f)
+                    {
+                        chestX = origin.X + dx; chestZ = origin.Z + dz; chestY = fy;
+                        break;
+                    }
                 }
             }
         }
@@ -4836,16 +4860,32 @@ public partial class StageScene : Node3D
         float gemY = SampleGroundSurfaceY(ground, gemX, gemZ, origin.Y);
         if (_hasStaticRoomBounds)
         {
-            (float dx, float dz)[] gemOffsets = [(-44f, -12f), (-34f, 18f), (34f, -12f), (34f, 18f), (-48f, 6f), (48f, 6f), (-28f, -22f), (28f, -22f)];
+            (float dx, float dz)[] gemOffsets = [(-44f, -12f), (-34f, 18f), (34f, -12f), (34f, 18f), (-48f, 6f), (48f, 6f), (-28f, -22f), (28f, -22f), (40f, 0f), (-40f, 0f)];
+            bool placedGem = false;
             foreach ((float dx, float dz) in gemOffsets)
             {
                 float gx = origin.X + dx, gz = origin.Z + dz;
                 float distSq = (gx - chestX) * (gx - chestX) + (gz - chestZ) * (gz - chestZ);
                 if (distSq < 22f * 22f) continue;
-                if (TrySampleRoomFloorY(gx, gz, origin.Y, out float fy) && MathF.Abs(fy - origin.Y) <= 12f)
+                if (PropFootprintClear(gx, gz, origin.Y, 6f, out float fy))
                 {
                     gemX = gx; gemZ = gz; gemY = fy;
+                    placedGem = true;
                     break;
+                }
+            }
+            if (!placedGem)
+            {
+                foreach ((float dx, float dz) in gemOffsets)
+                {
+                    float gx = origin.X + dx, gz = origin.Z + dz;
+                    float distSq = (gx - chestX) * (gx - chestX) + (gz - chestZ) * (gz - chestZ);
+                    if (distSq < 22f * 22f) continue;
+                    if (TrySampleRoomFloorY(gx, gz, origin.Y, out float fy) && MathF.Abs(fy - origin.Y) <= 12f)
+                    {
+                        gemX = gx; gemZ = gz; gemY = fy;
+                        break;
+                    }
                 }
             }
         }
