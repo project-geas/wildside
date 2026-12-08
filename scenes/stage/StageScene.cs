@@ -5476,7 +5476,7 @@ public partial class StageScene : Node3D
     {
         var probeVm = new Wild3EventVm(null);
         var probeHost = new Wild3Host(_content.World, _field, null, null, ["0"], [], _content.Catalog, _content.LoadMonsterStats, null);
-        int limit = Math.Min(64, image.EventEntries.Count);
+        int limit = image.EventEntries.Count;
         int fallbackSlice = -1;
         var seen = new HashSet<int>();
         for (int ev = 0; ev < limit; ev++)
