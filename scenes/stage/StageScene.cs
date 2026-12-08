@@ -721,7 +721,7 @@ public partial class StageScene : Node3D
                                     float flen = fn.Length();
                                     if (flen >= 40f)
                                         blockers.Add((bx0, bx1, by0, by1, bz0, bz1));
-                                    if (isPrimary && flen >= 10f && MathF.Abs(fn.Y) / flen >= 0.55f)
+                                    if (flen >= 10f && MathF.Abs(fn.Y) / flen >= 0.55f)
                                     {
                                         float fAvgY = (fv0.Y + fv1.Y + fv2.Y) / 3f;
                                         if ((maxY - minY) <= 100f || fAvgY <= minY + (maxY - minY) * 0.72f)
@@ -768,8 +768,22 @@ public partial class StageScene : Node3D
                                 }
                             }
                         }
+                        float topFloorY = bestFloorY;
+                        for (int fi = 0; fi < _roomFloorTris.Count; fi++)
+                        {
+                            var (a, b, c) = _roomFloorTris[fi];
+                            float denom = (b.Z - c.Z) * (a.X - c.X) + (c.X - b.X) * (a.Z - c.Z);
+                            if (MathF.Abs(denom) < 1e-4f) continue;
+                            float w1 = ((b.Z - c.Z) * (bestFloorX - c.X) + (c.X - b.X) * (bestFloorZ - c.Z)) / denom;
+                            float w2 = ((c.Z - a.Z) * (bestFloorX - c.X) + (a.X - c.X) * (bestFloorZ - c.Z)) / denom;
+                            float w3 = 1f - w1 - w2;
+                            if (w1 < -0.02f || w2 < -0.02f || w3 < -0.02f) continue;
+                            float ty = w1 * a.Y + w2 * b.Y + w3 * c.Y;
+                            if (ty >= bestFloorY - 4f && ty <= bestFloorY + 24f && ty > topFloorY)
+                                topFloorY = ty;
+                        }
                         _roomSpawnX = bestFloorX;
-                        _roomFloorY = bestFloorY;
+                        _roomFloorY = topFloorY;
                         _roomSpawnZ = bestFloorZ;
                     }
                 }
@@ -874,9 +888,9 @@ public partial class StageScene : Node3D
                             pUvs.Add(new Godot.Collections.Array { pt.Texture.X, pt.Texture.Y });
                             pCols.Add(new Godot.Collections.Array
                             {
-                                Math.Clamp(pt.Colour.X / 128f, 0.28f, 1.35f),
-                                Math.Clamp(pt.Colour.Y / 128f, 0.28f, 1.35f),
-                                Math.Clamp(pt.Colour.Z / 128f, 0.28f, 1.35f),
+                                Math.Clamp(pt.Colour.X / 128f, 0.38f, 1.35f),
+                                Math.Clamp(pt.Colour.Y / 128f, 0.38f, 1.35f),
+                                Math.Clamp(pt.Colour.Z / 128f, 0.38f, 1.35f),
                                 1f,
                             });
                         }
@@ -1063,10 +1077,18 @@ public partial class StageScene : Node3D
             if (_field.Camera is { } stageCam)
                 stageCam.Far = 25000f;
             Vector3 standPos = _field.Actors["0"].Position;
-            if (_hasStaticRoomBounds && (standPos.X < _roomMinX + 8f || standPos.X > _roomMaxX - 8f || standPos.Z < _roomMinZ + 8f || standPos.Z > _roomMaxZ - 8f))
+            if (_hasStaticRoomBounds)
             {
-                standPos = new Vector3(_roomSpawnX, _roomFloorY, _roomSpawnZ);
-                _field.SetActorPosition("0", standPos);
+                if (standPos.X < _roomMinX + 8f || standPos.X > _roomMaxX - 8f || standPos.Z < _roomMinZ + 8f || standPos.Z > _roomMaxZ - 8f)
+                {
+                    standPos = new Vector3(_roomSpawnX, _roomFloorY, _roomSpawnZ);
+                    _field.SetActorPosition("0", standPos);
+                }
+                else if (TrySampleRoomFloorY(standPos.X, standPos.Z, standPos.Y, out float snappedY) && MathF.Abs(snappedY - standPos.Y) > 0.25f)
+                {
+                    standPos = new Vector3(standPos.X, snappedY, standPos.Z);
+                    _field.SetActorPosition("0", standPos);
+                }
             }
 
             Vector3 initialEye = standPos + _field.CameraOffset;
@@ -1234,7 +1256,7 @@ public partial class StageScene : Node3D
         }
         stageFill.Visible = !InOverworld;
         stageFill.LightColor = (isTown || _isDynamicVehicleStage || _hasStaticRoomBounds) ? new Color(0.96f, 0.88f, 0.76f) : new Color(0.76f, 0.80f, 0.92f);
-        stageFill.LightEnergy = (_isDynamicVehicleStage || _hasStaticRoomBounds) ? 0.58f : isTown ? 0.55f : 0.45f;
+        stageFill.LightEnergy = (_isDynamicVehicleStage || _hasStaticRoomBounds) ? 0.68f : isTown ? 0.55f : 0.45f;
 
         // 2. Apply clean PS2 vertex-lit cel-shaded material onto 3D stage ground & prop meshes (never paste PlayerDrawing icon onto terrain).
         var stageMat = new StandardMaterial3D
