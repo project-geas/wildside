@@ -1115,7 +1115,7 @@ public partial class StageScene : Node3D
             if (_isDynamicVehicleStage)
                 _field.SetCameraGeometry(205f, 52f, MathF.PI + 0.62f, 11f);
             else if (_hasStaticRoomBounds)
-                _field.SetCameraGeometry(Math.Clamp((_roomMaxZ - _roomMinZ) * 0.42f, 102f, 108f), 64f, 0.0f, (_roomMaxY - _roomFloorY) > 260f ? 20f : 16f);
+                _field.SetCameraGeometry(Math.Clamp((_roomMaxZ - _roomMinZ) * 0.45f, 126f, 148f), 58f, -0.28f, 32f);
             else if (isTownStage)
                 _field.SetCameraGeometry(155f, 42f, 0.45f, 34f);
             else
@@ -3752,8 +3752,8 @@ public partial class StageScene : Node3D
             }
             if (!InOverworld && _hasStaticRoomBounds)
             {
-                Vector3 torso = playerNode.GlobalPosition + new Vector3(0f, 64f, 0f);
-                Vector3 camEye = playerNode.GlobalPosition + _field.CameraOffset + new Vector3(0f, 32f, 0f);
+                Vector3 torso = playerNode.GlobalPosition + new Vector3(0f, 36f, 0f);
+                Vector3 camEye = playerNode.GlobalPosition + _field.CameraOffset + new Vector3(0f, 68f, 0f);
                 if (_roomMaxZ > _roomMinZ + 40f)
                     camEye.Z = Math.Clamp(camEye.Z, _roomMinZ + 12f, _roomMaxZ - 12f);
                 if (camEye.DistanceSquaredTo(torso) > 0.01f)
@@ -3820,16 +3820,48 @@ public partial class StageScene : Node3D
                     }
                 }
                 Vector3 sway = _cutsceneSeated
-                    ? new Vector3(MathF.Sin(_walkAnimTime * 3.8f) * 1.4f, MathF.Cos(_walkAnimTime * 7.6f) * 0.7f, 0f)
+                    ? new Vector3(MathF.Sin(_walkAnimTime * 3.8f) * 1.2f, MathF.Cos(_walkAnimTime * 7.6f) * 0.6f, 0f)
                     : Vector3.Zero;
-                Vector3 torso = csP0.GlobalPosition + new Vector3(0f, _cutsceneSeated ? 42f : 56f, 0f) + sway * 0.35f;
-                Vector3 camEye = csP0.GlobalPosition + _field.CameraOffset + new Vector3(0f, 28f, 0f) + sway;
+                Vector3 torso;
+                Vector3 camEye;
+                if (_openingCutsceneStep == 0 && _cutsceneSeated)
+                {
+                    // Retail Beat 0 (slice 906): 3/4 front-side cabin shot showing Virginia seated cleanly on the bench with her book.
+                    torso = csP0.GlobalPosition + new Vector3(0f, 44f, 0f) + sway * 0.35f;
+                    camEye = csP0.GlobalPosition + new Vector3(92f, 62f, 58f) + sway;
+                }
+                else if (_openingCutsceneStep == 1 && !ActiveDialogue.Contains("off limits", StringComparison.OrdinalIgnoreCase))
+                {
+                    // Retail Beat 1 (slice 908): 3/4 corridor angle framing Virginia and Tony close face-to-face after bumping.
+                    Vector3 tonyPos = _field.GetNodeOrNull<Node3D>("RetailTrainAttendant")?.GlobalPosition ?? (csP0.GlobalPosition + new Vector3(22f, 0f, -44f));
+                    Vector3 mid = (csP0.GlobalPosition + tonyPos) * 0.5f;
+                    torso = mid + new Vector3(0f, 54f, 0f);
+                    camEye = new Vector3(334f, csP0.GlobalPosition.Y + 76f, csP0.GlobalPosition.Z + 84f);
+                }
+                else if (_openingCutsceneStep == 2 || (_openingCutsceneStep == 1 && ActiveDialogue.Contains("off limits", StringComparison.OrdinalIgnoreCase)))
+                {
+                    // Retail Beat 2 (slice 908 doorway): reverse-angle shot past Tony looking back at Virginia's face in the warm-lit corridor.
+                    torso = new Vector3(294f, csP0.GlobalPosition.Y + 56f, csP0.GlobalPosition.Z - 6f);
+                    camEye = new Vector3(262f, csP0.GlobalPosition.Y + 74f, 404f);
+                }
+                else if (_openingCutsceneStep == 3 && _field.GetNodeOrNull<Node3D>("ArkCargoCrate") is { } crateNode)
+                {
+                    // Retail Beat 3 (slice 910): centered cargo-car standoff framing the boarded window, open Ark crate, and all 5 characters.
+                    torso = crateNode.GlobalPosition + new Vector3(0f, 50f, 0f);
+                    camEye = crateNode.GlobalPosition + new Vector3(0f, 84f, 224f);
+                }
+                else
+                {
+                    torso = csP0.GlobalPosition + new Vector3(0f, 56f, 0f) + sway * 0.35f;
+                    camEye = csP0.GlobalPosition + _field.CameraOffset + new Vector3(0f, 28f, 0f) + sway;
+                }
                 if (_hasStaticRoomBounds && _roomMaxZ > _roomMinZ + 40f)
                     camEye.Z = Math.Clamp(camEye.Z, _roomMinZ + 12f, _roomMaxZ - 12f);
                 if (camEye.DistanceSquaredTo(torso) > 0.01f)
                 {
                     _field.SetCameraScriptMode(true);
                     _field.SetCameraView(camEye, torso);
+                    _field.Camera?.LookAtFromPosition(camEye, torso, Vector3.Up);
                 }
             }
             if (_field.GetNodeOrNull<Node3D>("ArkCargoCrate/ArkLightsRoot") is { Visible: true } lightsRoot)
@@ -3837,13 +3869,13 @@ public partial class StageScene : Node3D
                 int li = 0;
                 foreach (Node child in lightsRoot.GetChildren())
                 {
-                    if (child is Node3D orb)
+                    if (child is Node3D orb && orb.Name.ToString().StartsWith("ArkOrb_", StringComparison.Ordinal))
                     {
                         float phase = _walkAnimTime * 1.15f + li * 0.43f;
                         float rise = (phase % 2.4f) / 2.4f;
                         float ang = li * 0.85f + _walkAnimTime * 0.7f;
-                        float rad = 6f + (li % 4) * 5.5f + MathF.Sin(phase * 2f) * 3f;
-                        orb.Position = new Vector3(MathF.Cos(ang) * rad, 28f + rise * 78f, MathF.Sin(ang) * rad);
+                        float rad = 5f + (li % 4) * 5.2f + MathF.Sin(phase * 2f) * 3f;
+                        orb.Position = new Vector3(MathF.Cos(ang) * rad, 26f + rise * 92f, MathF.Sin(ang) * rad);
                         li++;
                     }
                 }
@@ -3886,7 +3918,7 @@ public partial class StageScene : Node3D
                         float sDist = toS.Length();
                         if (sDist > 1.2f)
                         {
-                            sNpc.Position += (toS / sDist) * MathF.Min(sDist, csDt * 92f);
+                            sNpc.Position += (toS / sDist) * MathF.Min(sDist, csDt * 150f);
                             walkingIn = true;
                         }
                         else
@@ -5369,9 +5401,10 @@ public partial class StageScene : Node3D
         _field.SetCameraGeometry(132f, 56f, 0.0f, 16f);
         if (_field.Actors.TryGetValue("0", out Node3D? p906))
         {
-            float seatX = p906.Position.X + 4f;
-            float seatZ = MathF.Min(p906.Position.Z, 78f);
-            float floorY = TrySampleRoomFloorY(p906.Position.X + 20f, seatZ, 0f, out float fy) ? fy : 0f;
+            // Retail Slice 906 bench (sm[1]) spans X=[14.0, 73.5], Z=[87.5, 210.0]: seat Virginia cleanly centered on the cushion.
+            float seatX = 50f;
+            float seatZ = 138f;
+            float floorY = TrySampleRoomFloorY(96f, seatZ, 0f, out float fy) ? fy : 0f;
             p906.Position = new Vector3(seatX, floorY, seatZ);
             p906.Rotation = new Vector3(0f, -MathF.PI * 0.5f, 0f);
             if (p906.GetNodeOrNull<MeshInstance3D>("DrifterAvatar/RetailDrifterMesh") is { } seatMi
@@ -5430,31 +5463,31 @@ public partial class StageScene : Node3D
         _chapterCardTimer = 0f;
         if (_openingCutsceneStep == 1)
         {
-            // Retail Beat 1 (slice 908, ev[5]): Virginia walks down the open train corridor (retail script X=237, Z=560) and bumps into Tony the attendant.
+            // Retail Beat 1 (slice 908, ev[5]): Virginia walks down the warm-lit train corridor and bumps face-to-face into Tony.
             _cutsceneSeated = false;
             Load("d50.bin", 908);
             _field.SetCameraGeometry(142f, 56f, 0.0f, 16f);
             if (_field.Actors.TryGetValue("0", out Node3D? p908))
             {
-                float corridorY = TrySampleRoomFloorY(296f, 560f, 0f, out float fy) ? fy : 0f;
-                p908.Position = new Vector3(282f, corridorY, 608f);
-                _cutsceneMoveGoal = new Vector3(282f, corridorY, 552f);
-                _cutsceneTargetYaw = -0.25f;
-                SpawnRetailTrainAttendant(new Vector3(314f, corridorY, 470f), MathF.PI - 0.25f);
-                _tonyMoveGoal = new Vector3(314f, corridorY, 504f);
+                float corridorY = TrySampleRoomFloorY(296f, 540f, 0f, out float fy) ? fy : 0f;
+                p908.Position = new Vector3(282f, corridorY, 574f);
+                _cutsceneMoveGoal = new Vector3(282f, corridorY, 546f);
+                _cutsceneTargetYaw = -0.32f;
+                SpawnRetailTrainAttendant(new Vector3(304f, corridorY, 488f), MathF.PI - 0.32f);
+                _tonyMoveGoal = new Vector3(304f, corridorY, 504f);
             }
             RunOpeningCutsceneEvent(5);
         }
         else if (_openingCutsceneStep == 2)
         {
-            // Retail Beat 2 (slice 908 doorway, ev[6]): Virginia and Tony smoothly walk forward down the warm-lit corridor (no teleport, no open-void doorway).
+            // Retail Beat 2 (slice 908 doorway, ev[6]): reverse-angle shot past Tony as he tries to stop Virginia down the warm-lit corridor.
             _cutsceneSeated = false;
             if (StageSlice != 908) Load("d50.bin", 908);
             if (_field.Actors.TryGetValue("0", out Node3D? pDoor))
             {
-                _cutsceneMoveGoal = new Vector3(282f, pDoor.Position.Y, 472f);
+                _cutsceneMoveGoal = new Vector3(284f, pDoor.Position.Y, 506f);
                 _cutsceneTargetYaw = -0.25f;
-                _tonyMoveGoal = new Vector3(314f, pDoor.Position.Y, 420f);
+                _tonyMoveGoal = new Vector3(308f, pDoor.Position.Y, 464f);
             }
             RunOpeningCutsceneEvent(6);
         }
@@ -5513,8 +5546,10 @@ public partial class StageScene : Node3D
             tony.Rotation = new Vector3(0f, MathF.PI * 0.62f, 0f);
             tony.Visible = true;
         }
+        if (_field.GetNodeOrNull<Node3D>("ArkCargoCrate/ArkCrateLidHinge") is { } lidHinge)
+            lidHinge.RotationDegrees = new Vector3(-76f, 0f, 0f);
         if (_field.GetNodeOrNull<OmniLight3D>("ArkCargoCrate/ArkGlowLight") is { } glow)
-            glow.LightEnergy = 3.0f;
+            glow.LightEnergy = 3.6f;
         if (_field.GetNodeOrNull<Node3D>("ArkCargoCrate/ArkLightsRoot") is { } lightsRoot)
             lightsRoot.Visible = true;
     }
@@ -5524,6 +5559,25 @@ public partial class StageScene : Node3D
         if (!_field.Actors.TryGetValue("0", out Node3D? p0)) return;
         Vector3 basePos = p0.Position;
         Vector3 standoffCenter = new Vector3(basePos.X, basePos.Y, basePos.Z - 48f);
+        // Board up the open left-wall window in Slice 910 with retail wooden planks (sm[13]) to match "All the windows are boarded up."
+        if (_field.GetNodeOrNull<Node3D>("Slice910WindowBoards") is { } oldBoards) oldBoards.QueueFree();
+        if (BuildRetailMapPropMesh(910, 13) is { } boardMesh)
+        {
+            var boardsRoot = new Node3D { Name = "Slice910WindowBoards" };
+            float[] boardYs = [basePos.Y + 122f, basePos.Y + 148f, basePos.Y + 174f];
+            float[] boardTilts = [-2.5f, 1.8f, -1.5f];
+            for (int bi = 0; bi < boardYs.Length; bi++)
+            {
+                boardsRoot.AddChild(new MeshInstance3D
+                {
+                    Mesh = boardMesh,
+                    Position = new Vector3(76f, boardYs[bi], basePos.Z + 52f),
+                    RotationDegrees = new Vector3(0f, 90f, boardTilts[bi]),
+                    Scale = new Vector3(1.18f, 1.08f, 1.4f),
+                });
+            }
+            _field.AddChild(boardsRoot);
+        }
         // Spawn the retail Slice 910 classified Ark Scepter cargo crate in the center of the cargo car.
         if (_field.GetNodeOrNull<Node3D>("ArkCargoCrate") is { } oldCrate) oldCrate.QueueFree();
         var crate = new Node3D { Name = "ArkCargoCrate", Position = standoffCenter };
@@ -5545,27 +5599,93 @@ public partial class StageScene : Node3D
         {
             Aabb lb = crateLidMesh.GetAabb();
             Vector3 lc = lb.GetCenter();
-            crate.AddChild(new MeshInstance3D
+            var lidHinge = new Node3D
+            {
+                Name = "ArkCrateLidHinge",
+                Position = new Vector3(0f, crateTopY, -35f * cs),
+                RotationDegrees = revealOthers ? new Vector3(-76f, 0f, 0f) : Vector3.Zero,
+            };
+            lidHinge.AddChild(new MeshInstance3D
             {
                 Mesh = crateLidMesh,
                 Scale = new Vector3(cs, cs, cs),
-                Position = new Vector3(-lc.X * cs, crateTopY - lb.Position.Y * cs, -lc.Z * cs),
+                Position = new Vector3(-lc.X * cs, -lb.Position.Y * cs, (35f - lc.Z) * cs),
             });
+            crate.AddChild(lidHinge);
         }
-        crate.AddChild(new OmniLight3D { Name = "ArkGlowLight", Position = new Vector3(0f, 42f, 0f), LightColor = new Color(0.72f, 0.92f, 1.0f), LightEnergy = revealOthers ? 3.0f : 0.45f, OmniRange = 180f });
+        crate.AddChild(new OmniLight3D { Name = "ArkGlowLight", Position = new Vector3(0f, 42f, 0f), LightColor = new Color(0.75f, 0.94f, 1.0f), LightEnergy = revealOthers ? 3.6f : 0.45f, OmniRange = 200f });
         var lightsRoot = new Node3D { Name = "ArkLightsRoot", Visible = revealOthers };
-        var orbMatA = CreateEmissiveMaterial(new Color(0.78f, 0.96f, 1.0f, 0.90f), new Color(0.55f, 0.90f, 1.0f), 3.4f, alpha: true);
-        var orbMatB = CreateEmissiveMaterial(new Color(1.0f, 0.95f, 0.72f, 0.90f), new Color(1.0f, 0.88f, 0.48f), 3.0f, alpha: true);
-        var orbMesh = new SphereMesh { Radius = 2.6f, Height = 5.2f, RadialSegments = 8, Rings = 4 };
-        for (int li = 0; li < 16; li++)
+        var shaftMat = new StandardMaterial3D
+        {
+            AlbedoColor = new Color(0.55f, 0.90f, 1.0f, 0.13f),
+            EmissionEnabled = true,
+            Emission = new Color(0.65f, 0.92f, 1.0f),
+            EmissionEnergyMultiplier = 1.4f,
+            Transparency = BaseMaterial3D.TransparencyEnum.Alpha,
+            BlendMode = BaseMaterial3D.BlendModeEnum.Add,
+            ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded,
+            CullMode = BaseMaterial3D.CullModeEnum.Disabled,
+            DepthDrawMode = BaseMaterial3D.DepthDrawModeEnum.Disabled,
+        };
+        lightsRoot.AddChild(new MeshInstance3D
+        {
+            Name = "ArkLightShaft",
+            Mesh = new CylinderMesh { BottomRadius = 15f, TopRadius = 32f, Height = 128f, RadialSegments = 16 },
+            MaterialOverride = shaftMat,
+            Position = new Vector3(0f, 84f, 0f),
+        });
+        var coreMat = new StandardMaterial3D
+        {
+            AlbedoColor = new Color(1.0f, 0.96f, 0.78f, 0.36f),
+            EmissionEnabled = true,
+            Emission = new Color(1.0f, 0.95f, 0.75f),
+            EmissionEnergyMultiplier = 2.2f,
+            Transparency = BaseMaterial3D.TransparencyEnum.Alpha,
+            BlendMode = BaseMaterial3D.BlendModeEnum.Add,
+            ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded,
+            DepthDrawMode = BaseMaterial3D.DepthDrawModeEnum.Disabled,
+        };
+        lightsRoot.AddChild(new MeshInstance3D
+        {
+            Name = "ArkCoreGlow",
+            Mesh = new SphereMesh { Radius = 11f, Height = 18f, RadialSegments = 12, Rings = 6 },
+            MaterialOverride = coreMat,
+            Position = new Vector3(0f, 32f, 0f),
+        });
+        var orbMatA = new StandardMaterial3D
+        {
+            AlbedoColor = new Color(0.75f, 0.96f, 1.0f, 0.85f),
+            EmissionEnabled = true,
+            Emission = new Color(0.55f, 0.92f, 1.0f),
+            EmissionEnergyMultiplier = 3.8f,
+            Transparency = BaseMaterial3D.TransparencyEnum.Alpha,
+            BlendMode = BaseMaterial3D.BlendModeEnum.Add,
+            ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded,
+            DepthDrawMode = BaseMaterial3D.DepthDrawModeEnum.Disabled,
+        };
+        var orbMatB = new StandardMaterial3D
+        {
+            AlbedoColor = new Color(1.0f, 0.95f, 0.72f, 0.85f),
+            EmissionEnabled = true,
+            Emission = new Color(1.0f, 0.88f, 0.48f),
+            EmissionEnergyMultiplier = 3.4f,
+            Transparency = BaseMaterial3D.TransparencyEnum.Alpha,
+            BlendMode = BaseMaterial3D.BlendModeEnum.Add,
+            ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded,
+            DepthDrawMode = BaseMaterial3D.DepthDrawModeEnum.Disabled,
+        };
+        var orbSmall = new SphereMesh { Radius = 1.3f, Height = 2.6f, RadialSegments = 8, Rings = 4 };
+        var orbMed = new SphereMesh { Radius = 2.2f, Height = 4.4f, RadialSegments = 8, Rings = 4 };
+        for (int li = 0; li < 18; li++)
         {
             float ang = li * 0.85f;
-            float rad = 6f + (li % 4) * 5.5f;
+            float rad = 5f + (li % 4) * 5.2f;
             lightsRoot.AddChild(new MeshInstance3D
             {
-                Mesh = orbMesh,
+                Name = $"ArkOrb_{li}",
+                Mesh = (li % 2 == 0) ? orbSmall : orbMed,
                 MaterialOverride = (li % 3 == 0) ? orbMatB : orbMatA,
-                Position = new Vector3(MathF.Cos(ang) * rad, 32f + (li % 6) * 12f, MathF.Sin(ang) * rad),
+                Position = new Vector3(MathF.Cos(ang) * rad, 30f + (li % 6) * 14f, MathF.Sin(ang) * rad),
             });
         }
         crate.AddChild(lightsRoot);
@@ -5574,14 +5694,14 @@ public partial class StageScene : Node3D
             SpawnRetailTrainAttendant(new Vector3(standoffCenter.X + 108f, basePos.Y, standoffCenter.Z + 18f), MathF.PI * 0.56f);
 
         // Place Virginia at front-left of the 4-way standoff around the Ark crate and orient her inward.
-        p0.Position = new Vector3(basePos.X - 48f, basePos.Y, basePos.Z + 20f);
+        p0.Position = new Vector3(basePos.X - 30f, basePos.Y, basePos.Z + 32f);
         Vector3 vDir = standoffCenter - p0.Position;
         p0.Rotation = new Vector3(0f, Mathf.Atan2(-vDir.X, -vDir.Z), 0f);
         var offsets = new (int Id, Vector3 Offset)[]
         {
-            (1, new Vector3(-94f, 0f, -34f)),  // Jet (far-left, clear of Virginia)
-            (2, new Vector3( 76f, 0f, -40f)),  // Clive (back-right)
-            (3, new Vector3( 44f, 0f, -92f)),  // Gallows (far-right)
+            (1, new Vector3(-110f, 0f, -26f)), // Jet (far-left, completely clear of Virginia)
+            (2, new Vector3(  76f, 0f, -40f)), // Clive (back-right)
+            (3, new Vector3(  44f, 0f, -92f)), // Gallows (far-right)
         };
         for (int i = 0; i < _standoffMoveGoals.Length; i++) _standoffMoveGoals[i] = null;
         foreach (var (id, off) in offsets)
@@ -5593,7 +5713,7 @@ public partial class StageScene : Node3D
             Vector3 npcPos = new Vector3(basePos.X + off.X, basePos.Y, basePos.Z + off.Z);
             Vector3 toCenter = standoffCenter - npcPos;
             float yaw = Mathf.Atan2(-toCenter.X, -toCenter.Z);
-            Vector3 startPos = revealOthers ? npcPos : npcPos - toCenter.Normalized() * 32f;
+            Vector3 startPos = revealOthers ? npcPos : npcPos - toCenter.Normalized() * 10f;
             _standoffMoveGoals[id] = revealOthers ? null : npcPos;
             var npc = new Node3D
             {
