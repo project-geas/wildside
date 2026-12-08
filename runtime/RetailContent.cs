@@ -680,10 +680,11 @@ public partial class RetailContent : Node
         {
             AlbedoTexture = LoadDrifterTexture(drifterIndex),
             DiffuseMode = BaseMaterial3D.DiffuseModeEnum.Toon,
+            SpecularMode = BaseMaterial3D.SpecularModeEnum.Disabled,
             CullMode = BaseMaterial3D.CullModeEnum.Disabled,
             Transparency = BaseMaterial3D.TransparencyEnum.Disabled,
             TextureFilter = BaseMaterial3D.TextureFilterEnum.Linear,
-            Roughness = 0.85f,
+            Roughness = 1.0f,
         };
         ArrayMesh arrayMesh = BuildDrifterArrayMesh(resolved, mat);
         _drifterMeshes[drifterIndex] = arrayMesh;

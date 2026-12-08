@@ -4084,13 +4084,13 @@ public partial class StageScene : Node3D
         }
         if (_openingCutsceneActive)
         {
-            if (@event.IsActionPressed("ps_start") || @event is InputEventKey { Keycode: Key.Enter or Key.KpEnter or Key.Escape })
+            if (@event is InputEventKey { Keycode: Key.Escape })
             {
                 FinishOpeningCutscene();
                 GetViewport().SetInputAsHandled();
                 return;
             }
-            if (@event.IsActionPressed("ps_circle"))
+            if (@event.IsActionPressed("ps_circle") || @event.IsActionPressed("ps_start") || @event is InputEventKey { Keycode: Key.Enter or Key.KpEnter or Key.Space })
             {
                 if (_dialogueLabel is { VisibleCharacters: >= 0 } && _dialogueLabel.VisibleCharacters < _dialogueLabel.Text.Length)
                     _dialogueLabel.VisibleCharacters = -1;
@@ -5184,7 +5184,7 @@ public partial class StageScene : Node3D
         _openingCutsceneActive = true;
         _openingCutsceneStep = 0;
         if (_ecnLabel is not null) _ecnLabel.Visible = false;
-        if (_dialoguePromptLabel is not null) _dialoguePromptLabel.Text = "[Circle] Next   [Start] Skip";
+        if (_dialoguePromptLabel is not null) _dialoguePromptLabel.Text = "[Circle / Enter] Next   [Esc] Skip";
         // Retail Beat 0 (slice 906, ev[4]): First-class passenger car PA deceleration announcement.
         Load("d50.bin", 906);
         if (_field.Actors.TryGetValue("0", out Node3D? p906))
@@ -5418,6 +5418,8 @@ public partial class StageScene : Node3D
     /// <summary>Opens the retail 4-Drifter Prologue Select overlay.</summary>
     public void OpenPrologueSelect()
     {
+        if (_chapterCard is not null) _chapterCard.Visible = false;
+        _chapterCardTimer = 0f;
         if (_prologuePanel is null) return;
         SelectedPrologueIndex = Math.Clamp(_content.World.NextUncompletedPrologue(), 0, 3);
         _prologuePanel.Visible = true;
