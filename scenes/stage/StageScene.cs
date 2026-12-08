@@ -5436,25 +5436,25 @@ public partial class StageScene : Node3D
             _field.SetCameraGeometry(142f, 56f, 0.0f, 16f);
             if (_field.Actors.TryGetValue("0", out Node3D? p908))
             {
-                float corridorY = TrySampleRoomFloorY(296f, 300f, 0f, out float fy) ? fy : 0f;
-                p908.Position = new Vector3(282f, corridorY, 348f);
-                _cutsceneMoveGoal = new Vector3(282f, corridorY, 296f);
+                float corridorY = TrySampleRoomFloorY(296f, 560f, 0f, out float fy) ? fy : 0f;
+                p908.Position = new Vector3(282f, corridorY, 608f);
+                _cutsceneMoveGoal = new Vector3(282f, corridorY, 552f);
                 _cutsceneTargetYaw = -0.25f;
-                SpawnRetailTrainAttendant(new Vector3(314f, corridorY, 206f), MathF.PI - 0.25f);
-                _tonyMoveGoal = new Vector3(314f, corridorY, 244f);
+                SpawnRetailTrainAttendant(new Vector3(314f, corridorY, 470f), MathF.PI - 0.25f);
+                _tonyMoveGoal = new Vector3(314f, corridorY, 504f);
             }
             RunOpeningCutsceneEvent(5);
         }
         else if (_openingCutsceneStep == 2)
         {
-            // Retail Beat 2 (slice 908 doorway, ev[6]): Virginia and Tony smoothly walk forward to the end of the corridor at the classified cargo car door (no teleport).
+            // Retail Beat 2 (slice 908 doorway, ev[6]): Virginia and Tony smoothly walk forward down the warm-lit corridor (no teleport, no open-void doorway).
             _cutsceneSeated = false;
             if (StageSlice != 908) Load("d50.bin", 908);
             if (_field.Actors.TryGetValue("0", out Node3D? pDoor))
             {
-                _cutsceneMoveGoal = new Vector3(282f, pDoor.Position.Y, 210f);
+                _cutsceneMoveGoal = new Vector3(282f, pDoor.Position.Y, 472f);
                 _cutsceneTargetYaw = -0.25f;
-                _tonyMoveGoal = new Vector3(314f, pDoor.Position.Y, 158f);
+                _tonyMoveGoal = new Vector3(314f, pDoor.Position.Y, 420f);
             }
             RunOpeningCutsceneEvent(6);
         }
