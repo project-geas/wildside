@@ -1325,7 +1325,18 @@ public partial class StageScene : Node3D
         skyMat.GroundHorizonColor = _isDynamicVehicleStage ? new Color(0.74f, 0.44f, 0.24f) : isDungeon ? new Color(0.24f, 0.18f, 0.14f) : new Color(0.78f, 0.54f, 0.32f);
         skyMat.GroundBottomColor = _isDynamicVehicleStage ? new Color(0.36f, 0.24f, 0.14f) : isDungeon ? new Color(0.10f, 0.08f, 0.08f) : new Color(0.36f, 0.24f, 0.14f);
         if (skyEnv.Environment is { } stageEnv)
+        {
             stageEnv.AmbientLightEnergy = isTown ? 1.35f : InOverworld ? 1.05f : 1.30f;
+            stageEnv.FogEnabled = _isDynamicVehicleStage;
+            if (_isDynamicVehicleStage)
+            {
+                stageEnv.FogMode = Godot.Environment.FogModeEnum.Exponential;
+                stageEnv.FogLightColor = new Color(0.74f, 0.42f, 0.24f);
+                stageEnv.FogLightEnergy = 0.9f;
+                stageEnv.FogDensity = 0.00018f;
+                stageEnv.FogSkyAffect = 0.25f;
+            }
+        }
 
         DirectionalLight3D? stageSun = _field.GetNodeOrNull<DirectionalLight3D>("FilgaiaStageSun");
         if (stageSun is null)
