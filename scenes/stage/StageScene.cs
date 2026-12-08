@@ -1321,8 +1321,8 @@ public partial class StageScene : Node3D
         bool isDungeon = !InOverworld && !isTown;
         skyMat.SkyTopColor = InOverworld ? new Color(0.14f, 0.38f, 0.74f) : isTown ? new Color(0.22f, 0.46f, 0.78f) : _isDynamicVehicleStage ? new Color(0.16f, 0.24f, 0.48f) : new Color(0.08f, 0.10f, 0.24f);
         skyMat.SkyHorizonColor = InOverworld ? new Color(0.94f, 0.68f, 0.38f) : isTown ? new Color(0.96f, 0.78f, 0.54f) : _isDynamicVehicleStage ? new Color(0.92f, 0.56f, 0.32f) : new Color(0.42f, 0.28f, 0.22f);
-        skyMat.GroundHorizonColor = isDungeon ? new Color(0.24f, 0.18f, 0.14f) : new Color(0.78f, 0.54f, 0.32f);
-        skyMat.GroundBottomColor = isDungeon ? new Color(0.10f, 0.08f, 0.08f) : new Color(0.36f, 0.24f, 0.14f);
+        skyMat.GroundHorizonColor = _isDynamicVehicleStage ? new Color(0.74f, 0.44f, 0.24f) : isDungeon ? new Color(0.24f, 0.18f, 0.14f) : new Color(0.78f, 0.54f, 0.32f);
+        skyMat.GroundBottomColor = _isDynamicVehicleStage ? new Color(0.36f, 0.24f, 0.14f) : isDungeon ? new Color(0.10f, 0.08f, 0.08f) : new Color(0.36f, 0.24f, 0.14f);
         if (skyEnv.Environment is { } stageEnv)
             stageEnv.AmbientLightEnergy = isTown ? 1.35f : InOverworld ? 1.05f : 1.30f;
 
@@ -5494,7 +5494,7 @@ public partial class StageScene : Node3D
                     var bookNode = new Node3D
                     {
                         Name = "VirginiaSeatedBook",
-                        Position = new Vector3(seatX + 16f, floorY + 48f, seatZ),
+                        Position = new Vector3(seatX + 17.5f, floorY + 50.5f, seatZ),
                         RotationDegrees = new Vector3(180f, 0f, 34f),
                         Scale = Vector3.One,
                     };
