@@ -248,6 +248,8 @@ public partial class StageScene : Node3D
     private Vector3? _cutsceneMoveGoal;
     private float _cutsceneTargetYaw;
     private bool _cutsceneSeated;
+    private Vector3? _tonyMoveGoal;
+    private readonly Vector3?[] _standoffMoveGoals = new Vector3?[4];
     private PanelContainer? _prologuePanel;
     private Label? _prologueLabel;
     private readonly PanelContainer[] _prologueCards = new PanelContainer[4];
@@ -3817,8 +3819,11 @@ public partial class StageScene : Node3D
                         seatMi.Mesh = seatMesh;
                     }
                 }
-                Vector3 torso = csP0.GlobalPosition + new Vector3(0f, 56f, 0f);
-                Vector3 camEye = csP0.GlobalPosition + _field.CameraOffset + new Vector3(0f, 28f, 0f);
+                Vector3 sway = _cutsceneSeated
+                    ? new Vector3(MathF.Sin(_walkAnimTime * 3.8f) * 1.4f, MathF.Cos(_walkAnimTime * 7.6f) * 0.7f, 0f)
+                    : Vector3.Zero;
+                Vector3 torso = csP0.GlobalPosition + new Vector3(0f, 56f, 0f) + sway * 0.35f;
+                Vector3 camEye = csP0.GlobalPosition + _field.CameraOffset + new Vector3(0f, 28f, 0f) + sway;
                 if (_hasStaticRoomBounds && _roomMaxZ > _roomMinZ + 40f)
                     camEye.Z = Math.Clamp(camEye.Z, _roomMinZ + 12f, _roomMaxZ - 12f);
                 if (camEye.DistanceSquaredTo(torso) > 0.01f)
@@ -3843,14 +3848,57 @@ public partial class StageScene : Node3D
                     }
                 }
             }
+            if (_field.GetNodeOrNull<Node3D>("RetailTrainAttendant") is { Visible: true } tonyNode)
+            {
+                if (_tonyMoveGoal is { } tGoal)
+                {
+                    Vector3 toT = tGoal - tonyNode.Position;
+                    toT.Y = 0f;
+                    float tDist = toT.Length();
+                    if (tDist > 1.2f)
+                        tonyNode.Position += (toT / tDist) * MathF.Min(tDist, csDt * 84f);
+                    else
+                    {
+                        tonyNode.Position = new Vector3(tGoal.X, tonyNode.Position.Y, tGoal.Z);
+                        _tonyMoveGoal = null;
+                    }
+                }
+                if (_map is not null && tonyNode.GetNodeOrNull<MeshInstance3D>("AttendantMesh") is { } tonyMi)
+                {
+                    ArrayMesh[] tf = _content.LoadSliceNpcFrames(_map, 910, 42, 43, 44, 45, 19);
+                    if (tf.Length > 1)
+                    {
+                        int tfi = (int)(_walkAnimTime * 6f) % tf.Length;
+                        if (!ReferenceEquals(tonyMi.Mesh, tf[tfi])) tonyMi.Mesh = tf[tfi];
+                    }
+                }
+            }
             for (int sid = 1; sid <= 3; sid++)
             {
-                if (_field.GetNodeOrNull<MeshInstance3D>($"StandoffDrifter_{sid}/RetailDrifterMesh") is { } sMi)
+                if (_field.GetNodeOrNull<Node3D>($"StandoffDrifter_{sid}") is { Visible: true } sNpc
+                    && sNpc.GetNodeOrNull<MeshInstance3D>("RetailDrifterMesh") is { } sMi)
                 {
-                    ArrayMesh[] sf = _content.LoadDrifterIdleFrames(sid);
+                    bool walkingIn = false;
+                    if (_standoffMoveGoals[sid] is { } sGoal)
+                    {
+                        Vector3 toS = sGoal - sNpc.Position;
+                        toS.Y = 0f;
+                        float sDist = toS.Length();
+                        if (sDist > 1.2f)
+                        {
+                            sNpc.Position += (toS / sDist) * MathF.Min(sDist, csDt * 92f);
+                            walkingIn = true;
+                        }
+                        else
+                        {
+                            sNpc.Position = new Vector3(sGoal.X, sNpc.Position.Y, sGoal.Z);
+                            _standoffMoveGoals[sid] = null;
+                        }
+                    }
+                    ArrayMesh[] sf = walkingIn ? _content.LoadDrifterWalkFrames(sid) : _content.LoadDrifterIdleFrames(sid);
                     if (sf.Length > 1)
                     {
-                        int sfi = ((int)(_walkAnimTime * 6f) + sid * 2) % sf.Length;
+                        int sfi = ((int)(_walkAnimTime * (walkingIn ? 12f : 6f)) + sid * 2) % sf.Length;
                         if (!ReferenceEquals(sMi.Mesh, sf[sfi])) sMi.Mesh = sf[sfi];
                     }
                 }
@@ -5392,21 +5440,24 @@ public partial class StageScene : Node3D
                 p908.Position = new Vector3(282f, corridorY, 608f);
                 _cutsceneMoveGoal = new Vector3(282f, corridorY, 560f);
                 _cutsceneTargetYaw = -0.25f;
-                SpawnRetailTrainAttendant(new Vector3(314f, corridorY, 506f), MathF.PI - 0.25f);
+                SpawnRetailTrainAttendant(new Vector3(314f, corridorY, 470f), MathF.PI - 0.25f);
+                _tonyMoveGoal = new Vector3(314f, corridorY, 506f);
             }
             RunOpeningCutsceneEvent(5);
         }
         else if (_openingCutsceneStep == 2)
         {
-            // Retail Beat 2 (slice 908 doorway, ev[6]): Virginia smoothly walks forward down the corridor toward the classified cargo car doorway.
+            // Retail Beat 2 (slice 908 doorway, ev[6]): Virginia and Tony move down to the end of the corridor at the classified cargo car door.
             _cutsceneSeated = false;
             if (StageSlice != 908) Load("d50.bin", 908);
             if (_field.Actors.TryGetValue("0", out Node3D? pDoor))
             {
-                float doorZ = MathF.Max(460f, pDoor.Position.Z - 64f);
+                float doorZ = 210f;
+                pDoor.Position = new Vector3(282f, pDoor.Position.Y, 260f);
                 _cutsceneMoveGoal = new Vector3(282f, pDoor.Position.Y, doorZ);
                 _cutsceneTargetYaw = -0.25f;
-                SpawnRetailTrainAttendant(new Vector3(314f, pDoor.Position.Y, doorZ - 52f), MathF.PI - 0.25f);
+                SpawnRetailTrainAttendant(new Vector3(314f, pDoor.Position.Y, 210f), MathF.PI - 0.25f);
+                _tonyMoveGoal = new Vector3(314f, pDoor.Position.Y, doorZ - 52f);
             }
             RunOpeningCutsceneEvent(6);
         }
@@ -5461,7 +5512,7 @@ public partial class StageScene : Node3D
                 npc.Visible = true;
         if (_field.GetNodeOrNull<Node3D>("RetailTrainAttendant") is { } tony)
         {
-            tony.Position = new Vector3(tony.Position.X + 68f, tony.Position.Y, tony.Position.Z + 18f);
+            _tonyMoveGoal = new Vector3(tony.Position.X + 68f, tony.Position.Y, tony.Position.Z + 18f);
             tony.Rotation = new Vector3(0f, MathF.PI * 0.62f, 0f);
             tony.Visible = true;
         }
@@ -5535,6 +5586,7 @@ public partial class StageScene : Node3D
             (2, new Vector3( 76f, 0f, -40f)),  // Clive (back-right)
             (3, new Vector3( 44f, 0f, -92f)),  // Gallows (far-right)
         };
+        for (int i = 0; i < _standoffMoveGoals.Length; i++) _standoffMoveGoals[i] = null;
         foreach (var (id, off) in offsets)
         {
             if (_content.LoadDrifterMesh(id) is not { } mesh) continue;
@@ -5544,10 +5596,12 @@ public partial class StageScene : Node3D
             Vector3 npcPos = new Vector3(basePos.X + off.X, basePos.Y, basePos.Z + off.Z);
             Vector3 toCenter = standoffCenter - npcPos;
             float yaw = Mathf.Atan2(-toCenter.X, -toCenter.Z);
+            Vector3 startPos = revealOthers ? npcPos : npcPos - toCenter.Normalized() * 32f;
+            _standoffMoveGoals[id] = revealOthers ? null : npcPos;
             var npc = new Node3D
             {
                 Name = $"StandoffDrifter_{id}",
-                Position = npcPos,
+                Position = startPos,
                 Rotation = new Vector3(0f, yaw, 0f),
                 Scale = new Vector3(s, s, s),
                 Visible = revealOthers,

@@ -593,6 +593,7 @@ public partial class RetailContent : Node
     private readonly ArrayMesh?[] _drifterMeshes = new ArrayMesh?[4];
     private ArrayMesh? _virginiaSeatedMesh;
     private readonly Dictionary<(int, int, int, int, int, int), ArrayMesh> _sliceNpcMeshes = new();
+    private readonly Dictionary<(int, int, int, int, int, int), ArrayMesh[]> _sliceNpcFrames = new();
     private readonly ArrayMesh[]?[] _drifterWalkFrames = new ArrayMesh[]?[4];
     private readonly ArrayMesh[]?[] _drifterIdleFrames = new ArrayMesh[]?[4];
     private readonly ArrayMesh[]?[] _drifterRunFrames = new ArrayMesh[]?[4];
@@ -749,6 +750,31 @@ public partial class RetailContent : Node
         ArrayMesh am = BuildDrifterArrayMesh(m, mat);
         _sliceNpcMeshes[key] = am;
         return am;
+    }
+
+    /// <summary>Decodes an 8-frame retail animation cycle for a rigged stage NPC in <c>STG/STGMAP.BIN</c> <c>sub[16]</c>.</summary>
+    public ArrayMesh[] LoadSliceNpcFrames(Wild3Map map, int sliceIndex, int drawSlot, int skelSlot, int meshSlot, int anmSlot, int textureIndex)
+    {
+        var key = (sliceIndex, drawSlot, skelSlot, meshSlot, anmSlot, textureIndex);
+        if (_sliceNpcFrames.TryGetValue(key, out ArrayMesh[]? cached)) return cached;
+        ArrayMesh? baseMesh = LoadSliceNpcMesh(map, sliceIndex, drawSlot, skelSlot, meshSlot, anmSlot, textureIndex, 0f);
+        if (baseMesh is null) return [];
+        Material? sharedMat = baseMesh.SurfaceGetMaterial(0);
+        string mapPath = Path.Combine(GlobalRoot, RetailInstallation.DiscFolder, Wild3Map.File);
+        if (!File.Exists(mapPath)) return [baseMesh];
+        const int FrameCount = 8;
+        var frames = new List<ArrayMesh>(FrameCount);
+        using FileStream fs = File.OpenRead(mapPath);
+        long sliceOff = map.Slices[sliceIndex].Offset;
+        for (int f = 0; f < FrameCount; f++)
+        {
+            float sf = f * 6f;
+            if (Wild3MonsterArchive.DecodeSliceCharacterModel(fs, sliceOff, drawSlot, skelSlot, meshSlot, anmSlot, sf) is { Vertices.Length: > 0, Indices.Length: > 0 } m)
+                frames.Add(BuildDrifterArrayMesh(m, sharedMat));
+        }
+        ArrayMesh[] result = frames.Count > 0 ? frames.ToArray() : [baseMesh];
+        _sliceNpcFrames[key] = result;
+        return result;
     }
 
     /// <summary>
