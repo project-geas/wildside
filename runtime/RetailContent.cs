@@ -591,6 +591,7 @@ public partial class RetailContent : Node
 
     /// <summary>Builds a Godot 3D <see cref="ArrayMesh"/> for monster <paramref name="monsterId"/> from <c>BTL/BTLMON.BIN</c> sub-block 14, textured with sub-blocks 5–6.</summary>
     private readonly ArrayMesh?[] _drifterMeshes = new ArrayMesh?[4];
+    private ArrayMesh? _virginiaSeatedMesh;
     private readonly ArrayMesh[]?[] _drifterWalkFrames = new ArrayMesh[]?[4];
     private readonly ArrayMesh[]?[] _drifterIdleFrames = new ArrayMesh[]?[4];
     private readonly ArrayMesh[]?[] _drifterRunFrames = new ArrayMesh[]?[4];
@@ -689,6 +690,22 @@ public partial class RetailContent : Node
         ArrayMesh arrayMesh = BuildDrifterArrayMesh(resolved, mat);
         _drifterMeshes[drifterIndex] = arrayMesh;
         return arrayMesh;
+    }
+
+    /// <summary>Decodes Virginia's retail seated pose from <c>SYS/J00.BIN</c> driven by <c>STG/STGANM.BIN</c> pair 27 (<c>0x047320..0x04CB20</c>).</summary>
+    public ArrayMesh? LoadVirginiaSeatedMesh()
+    {
+        if (_virginiaSeatedMesh is { } cached) return cached;
+        ArrayMesh? idleMesh = LoadDrifterMesh(0);
+        if (idleMesh is null) return null;
+        byte[]? seatAnim = ReadStageAnimSlice(0x047320, 0x04CB20);
+        string j00Path = Path.Combine(GlobalRoot, RetailInstallation.DiscFolder, "SYS", "J00.BIN");
+        if (seatAnim is null || !File.Exists(j00Path)) return idleMesh;
+        using FileStream jStream = File.OpenRead(j00Path);
+        if (Wild3MonsterArchive.DecodeJ00DrifterModel(jStream, 0, seatAnim, 10f) is not { Vertices.Length: > 0, Indices.Length: > 0 } m)
+            return idleMesh;
+        _virginiaSeatedMesh = BuildDrifterArrayMesh(m, idleMesh.SurfaceGetMaterial(0));
+        return _virginiaSeatedMesh;
     }
 
     /// <summary>

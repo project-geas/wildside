@@ -3806,7 +3806,13 @@ public partial class StageScene : Node3D
                 else if (_cutsceneSeated && csP0.GetNodeOrNull<Node3D>("DrifterAvatar") is { } seatAv)
                 {
                     seatAv.Position = new Vector3(0f, 0f, 0f);
-                    seatAv.RotationDegrees = new Vector3(-8f, 0f, 0f);
+                    seatAv.RotationDegrees = Vector3.Zero;
+                    if (seatAv.GetNodeOrNull<MeshInstance3D>("RetailDrifterMesh") is { } seatMi
+                        && _content.LoadVirginiaSeatedMesh() is { } seatMesh
+                        && !ReferenceEquals(seatMi.Mesh, seatMesh))
+                    {
+                        seatMi.Mesh = seatMesh;
+                    }
                 }
                 Vector3 torso = csP0.GlobalPosition + new Vector3(0f, 56f, 0f);
                 Vector3 camEye = csP0.GlobalPosition + _field.CameraOffset + new Vector3(0f, 28f, 0f);
@@ -3816,6 +3822,22 @@ public partial class StageScene : Node3D
                 {
                     _field.SetCameraScriptMode(true);
                     _field.SetCameraView(camEye, torso);
+                }
+            }
+            if (_field.GetNodeOrNull<Node3D>("ArkCargoCrate/ArkLightsRoot") is { Visible: true } lightsRoot)
+            {
+                int li = 0;
+                foreach (Node child in lightsRoot.GetChildren())
+                {
+                    if (child is Node3D orb)
+                    {
+                        float phase = _walkAnimTime * 1.15f + li * 0.43f;
+                        float rise = (phase % 2.4f) / 2.4f;
+                        float ang = li * 0.85f + _walkAnimTime * 0.7f;
+                        float rad = 6f + (li % 4) * 5.5f + MathF.Sin(phase * 2f) * 3f;
+                        orb.Position = new Vector3(MathF.Cos(ang) * rad, 28f + rise * 78f, MathF.Sin(ang) * rad);
+                        li++;
+                    }
                 }
             }
             for (int sid = 1; sid <= 3; sid++)
@@ -5296,11 +5318,16 @@ public partial class StageScene : Node3D
         _field.SetCameraGeometry(132f, 56f, 0.0f, 16f);
         if (_field.Actors.TryGetValue("0", out Node3D? p906))
         {
-            float aisleX = p906.Position.X + 18f;
-            float aisleZ = MathF.Min(p906.Position.Z, 78f);
-            float aisleY = TrySampleRoomFloorY(aisleX, aisleZ, 0f, out float fy) ? fy : 0f;
-            p906.Position = new Vector3(aisleX, aisleY, aisleZ);
+            float seatX = p906.Position.X + 4f;
+            float seatZ = MathF.Min(p906.Position.Z, 78f);
+            float floorY = TrySampleRoomFloorY(p906.Position.X + 20f, seatZ, 0f, out float fy) ? fy : 0f;
+            p906.Position = new Vector3(seatX, floorY, seatZ);
             p906.Rotation = new Vector3(0f, -MathF.PI * 0.5f, 0f);
+            if (p906.GetNodeOrNull<MeshInstance3D>("DrifterAvatar/RetailDrifterMesh") is { } seatMi
+                && _content.LoadVirginiaSeatedMesh() is { } seatMesh)
+            {
+                seatMi.Mesh = seatMesh;
+            }
         }
         RunOpeningCutsceneEvent(4);
         UpdateCompassHud();
@@ -5405,7 +5432,9 @@ public partial class StageScene : Node3D
             if (_field.GetNodeOrNull<Node3D>($"StandoffDrifter_{sid}") is { } npc)
                 npc.Visible = true;
         if (_field.GetNodeOrNull<OmniLight3D>("ArkCargoCrate/ArkGlowLight") is { } glow)
-            glow.LightEnergy = 2.6f;
+            glow.LightEnergy = 3.0f;
+        if (_field.GetNodeOrNull<Node3D>("ArkCargoCrate/ArkLightsRoot") is { } lightsRoot)
+            lightsRoot.Visible = true;
     }
 
     private void SpawnStandoffDrifters(bool revealOthers = true)
@@ -5423,7 +5452,23 @@ public partial class StageScene : Node3D
         crate.AddChild(new MeshInstance3D { Mesh = new BoxMesh { Size = new Vector3(44f, 30f, 30f) }, Position = new Vector3(0f, 15f, 0f), MaterialOverride = woodMat });
         crate.AddChild(new MeshInstance3D { Mesh = new BoxMesh { Size = new Vector3(46f, 3.2f, 32f) }, Position = new Vector3(0f, 27.5f, 0f), MaterialOverride = bandMat });
         crate.AddChild(new MeshInstance3D { Mesh = new BoxMesh { Size = new Vector3(36f, 2.0f, 24f) }, Position = new Vector3(0f, 30.2f, 0f), MaterialOverride = glowMat });
-        crate.AddChild(new OmniLight3D { Name = "ArkGlowLight", Position = new Vector3(0f, 42f, 0f), LightColor = new Color(0.72f, 0.92f, 1.0f), LightEnergy = revealOthers ? 2.4f : 0.45f, OmniRange = 160f });
+        crate.AddChild(new OmniLight3D { Name = "ArkGlowLight", Position = new Vector3(0f, 42f, 0f), LightColor = new Color(0.72f, 0.92f, 1.0f), LightEnergy = revealOthers ? 3.0f : 0.45f, OmniRange = 180f });
+        var lightsRoot = new Node3D { Name = "ArkLightsRoot", Visible = revealOthers };
+        var orbMatA = CreateEmissiveMaterial(new Color(0.78f, 0.96f, 1.0f, 0.90f), new Color(0.55f, 0.90f, 1.0f), 3.4f, alpha: true);
+        var orbMatB = CreateEmissiveMaterial(new Color(1.0f, 0.95f, 0.72f, 0.90f), new Color(1.0f, 0.88f, 0.48f), 3.0f, alpha: true);
+        var orbMesh = new SphereMesh { Radius = 2.6f, Height = 5.2f, RadialSegments = 8, Rings = 4 };
+        for (int li = 0; li < 16; li++)
+        {
+            float ang = li * 0.85f;
+            float rad = 6f + (li % 4) * 5.5f;
+            lightsRoot.AddChild(new MeshInstance3D
+            {
+                Mesh = orbMesh,
+                MaterialOverride = (li % 3 == 0) ? orbMatB : orbMatA,
+                Position = new Vector3(MathF.Cos(ang) * rad, 32f + (li % 6) * 12f, MathF.Sin(ang) * rad),
+            });
+        }
+        crate.AddChild(lightsRoot);
         _field.AddChild(crate);
 
         // Place Virginia at front-left of the 4-way standoff around the Ark crate and orient her inward.
