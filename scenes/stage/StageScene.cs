@@ -5381,7 +5381,7 @@ public partial class StageScene : Node3D
     {
         if (_dialogueLabel is null || _dialoguePanel is null) return;
         string page = _dialoguePageIndex >= 0 && _dialoguePageIndex < _dialoguePages.Length ? _dialoguePages[_dialoguePageIndex] : "";
-        string wrapped = _content.RetailFont is { } rf ? rf.WrapText(page, 500f, Wild3FontFace.Compact16) : page;
+        string wrapped = _content.RetailFont is { } rf ? rf.WrapText(page, 860f, Wild3FontFace.Compact16) : page;
         _dialogueLabel.Text = wrapped;
         _dialogueRevealChars = 0f;
         _dialogueLabel.VisibleCharacters = 0;
@@ -5421,9 +5421,9 @@ public partial class StageScene : Node3D
                 var bookNode = new Node3D
                 {
                     Name = "VirginiaSeatedBook",
-                    Position = new Vector3(seatX + 19f, floorY + 52f, seatZ),
-                    RotationDegrees = new Vector3(180f, 0f, 24f),
-                    Scale = new Vector3(1.45f, 1.45f, 1.45f),
+                    Position = new Vector3(seatX + 16f, floorY + 48f, seatZ),
+                    RotationDegrees = new Vector3(180f, 0f, 34f),
+                    Scale = Vector3.One,
                 };
                 bookNode.AddChild(new MeshInstance3D
                 {
