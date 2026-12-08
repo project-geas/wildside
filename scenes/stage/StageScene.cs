@@ -239,6 +239,7 @@ public partial class StageScene : Node3D
     private bool _hasStaticRoomBounds;
     private float _roomMinX, _roomMaxX, _roomMinZ, _roomMaxZ, _roomMaxY, _roomFloorY, _roomSpawnX, _roomSpawnZ;
     private readonly List<(Vector3 A, Vector3 B, Vector3 C)> _roomFloorTris = new();
+    private readonly List<(float X0, float X1, float Y0, float Y1, float Z0, float Z1)> _roomLosBlockers = new();
     private bool _suppressEventWarp;
     private bool _openingCutsceneActive;
     private int _openingCutsceneStep;
@@ -649,6 +650,7 @@ public partial class StageScene : Node3D
             _roomMaxY = 0f;
             _roomFloorY = 0f;
             _roomFloorTris.Clear();
+            _roomLosBlockers.Clear();
             int placedDynamicCars = 0;
             bool placedLocomotive = false;
             bool placedTerrain = false;
@@ -695,7 +697,7 @@ public partial class StageScene : Node3D
                         float cx = (minX + maxX) * 0.5f;
                         float cz = (minZ + maxZ) * 0.45f;
                         var candidates = new List<(float X, float Y, float Z, float Score)>();
-                        var blockers = new List<(float X0, float X1, float Y0, float Y1, float Z0, float Z1)>();
+                        var blockers = _roomLosBlockers;
                         bool isTallCavern = !StageName.StartsWith("t", StringComparison.OrdinalIgnoreCase) && (maxY - minY) > 280f;
                         // Include ALL static room models (both blk[8] room shell and blk[13] furniture/tables/counters) as camera LOS blockers.
                         foreach (Wild3StageModel otherSm in stageModels)
@@ -744,14 +746,14 @@ public partial class StageScene : Node3D
                         if (candidates.Count > 0)
                         {
                             bestFloorX = candidates[0].X; bestFloorY = candidates[0].Y; bestFloorZ = candidates[0].Z;
-                            int checkLimit = Math.Min(candidates.Count, 80);
+                            int checkLimit = Math.Min(candidates.Count, 1200);
                             for (int ci = 0; ci < checkLimit; ci++)
                             {
                                 var cand = candidates[ci];
                                 bool occluded = false;
                                 float rayX0 = cand.X - 8f, rayX1 = cand.X + 8f;
-                                float rayY0 = cand.Y + 14f, rayY1 = cand.Y + 42f;
-                                float rayZ0 = cand.Z + 12f, rayZ1 = cand.Z + 76f;
+                                float rayY0 = cand.Y + 14f, rayY1 = cand.Y + 64f;
+                                float rayZ0 = cand.Z + 10f, rayZ1 = cand.Z + 86f;
                                 for (int bi = 0; bi < blockers.Count; bi++)
                                 {
                                     var b = blockers[bi];
@@ -1079,7 +1081,24 @@ public partial class StageScene : Node3D
             Vector3 standPos = _field.Actors["0"].Position;
             if (_hasStaticRoomBounds)
             {
-                if (standPos.X < _roomMinX + 8f || standPos.X > _roomMaxX - 8f || standPos.Z < _roomMinZ + 8f || standPos.Z > _roomMaxZ - 8f)
+                bool outOfRoom = standPos.X < _roomMinX + 8f || standPos.X > _roomMaxX - 8f || standPos.Z < _roomMinZ + 8f || standPos.Z > _roomMaxZ - 8f;
+                bool camBlocked = false;
+                if (!outOfRoom)
+                {
+                    float rx0 = standPos.X - 8f, rx1 = standPos.X + 8f;
+                    float ry0 = standPos.Y + 14f, ry1 = standPos.Y + 64f;
+                    float rz0 = standPos.Z + 10f, rz1 = standPos.Z + 86f;
+                    for (int bi = 0; bi < _roomLosBlockers.Count; bi++)
+                    {
+                        var b = _roomLosBlockers[bi];
+                        if (b.X1 >= rx0 && b.X0 <= rx1 && b.Y1 >= ry0 && b.Y0 <= ry1 && b.Z1 >= rz0 && b.Z0 <= rz1)
+                        {
+                            camBlocked = true;
+                            break;
+                        }
+                    }
+                }
+                if (outOfRoom || camBlocked)
                 {
                     standPos = new Vector3(_roomSpawnX, _roomFloorY, _roomSpawnZ);
                     _field.SetActorPosition("0", standPos);
@@ -4760,29 +4779,34 @@ public partial class StageScene : Node3D
             floorY = cy;
             return true;
         }
+        bool chestGrounded = !_hasStaticRoomBounds;
         if (_hasStaticRoomBounds)
         {
-            (float dx, float dz)[] chestOffsets = [(-26f, -8f), (26f, -8f), (-24f, 10f), (24f, 10f), (-36f, -6f), (36f, -6f), (-22f, 0f), (22f, 0f), (18f, 0f), (-18f, 0f)];
-            bool placed = false;
+            (float dx, float dz)[] chestOffsets = [(-26f, -8f), (26f, -8f), (-24f, 10f), (24f, 10f), (-36f, -6f), (36f, -6f), (-22f, 0f), (22f, 0f), (-18f, -6f), (-18f, 6f), (18f, -6f), (18f, 6f), (-14f, 0f), (14f, 0f), (0f, -18f), (0f, 18f)];
             foreach ((float dx, float dz) in chestOffsets)
             {
                 if (PropFootprintClear(origin.X + dx, origin.Z + dz, origin.Y, 6f, out float fy))
                 {
                     chestX = origin.X + dx; chestZ = origin.Z + dz; chestY = fy;
-                    placed = true;
+                    chestGrounded = true;
                     break;
                 }
             }
-            if (!placed)
+            if (!chestGrounded)
             {
                 foreach ((float dx, float dz) in chestOffsets)
                 {
                     if (TrySampleRoomFloorY(origin.X + dx, origin.Z + dz, origin.Y, out float fy) && MathF.Abs(fy - origin.Y) <= 12f)
                     {
                         chestX = origin.X + dx; chestZ = origin.Z + dz; chestY = fy;
+                        chestGrounded = true;
                         break;
                     }
                 }
+            }
+            if (!chestGrounded)
+            {
+                chestX = origin.X - 14f; chestZ = origin.Z; chestY = origin.Y;
             }
         }
         _retailChestBaseMesh ??= BuildRetailMapPropMesh(9, 9);
