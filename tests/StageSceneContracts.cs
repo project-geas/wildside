@@ -349,6 +349,8 @@ public partial class StageSceneContracts : Node
                     {
                         // D50's script opens the Character Selection itself (stage hook 3) and waits on the choice
                         await Frames(30);
+                        if (Math.Abs(ngScene.FieldSkyBrightness - 0.25f) > 0.01f)
+                            throw new InvalidOperationException($"The Character Selection's sky is drawn at {ngScene.FieldSkyBrightness}, not dimmed with the field to 1024.");
                         if (ngScene.PrologueSelectLine != "Girl in First Class: Difficulty \u2605\u2606\u2606")
                             throw new InvalidOperationException($"The Character Selection opened on '{ngScene.PrologueSelectLine}', not retail's Virginia line.");
                         if (captureDir is not null)

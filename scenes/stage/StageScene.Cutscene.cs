@@ -241,6 +241,9 @@ public partial class StageScene
         if (_openingTitleOverlay is not null) _openingTitleOverlay.Visible = false;
         _cloudsActive = false;
         SetSkyBackdrop(-1);
+        FieldSkyBrightness = 1f;
+        if (_skyBackdrop?.GetChildOrNull<TextureRect>(0) is { } skyPicture) skyPicture.SelfModulate = Colors.White;
+        if (_field?.GetNodeOrNull<WorldEnvironment>("FilgaiaSky")?.Environment is { } skyEnv) skyEnv.BackgroundEnergyMultiplier = 1f;
         if (_arkGlowLight is not null && GodotObject.IsInstanceValid(_arkGlowLight)) { _arkGlowLight.QueueFree(); _arkGlowLight = null; }
         if (_cloudOverlay is not null) _cloudOverlay.Visible = false;
 
@@ -1344,6 +1347,9 @@ public partial class StageScene
     }
 
     /// <summary>Brightens or darkens the field's own models, leaving its actors as they are.</summary>
+    /// <summary>How bright the field's sky is drawn, 1 as built; stage hook 2029 sets it with the field.</summary>
+    public float FieldSkyBrightness { get; private set; } = 1f;
+
     private void HandleScriptFieldBrightness(int r, int g, int b)
     {
         if (_field is null) return;
@@ -1358,6 +1364,11 @@ public partial class StageScene
             if (character) actors.Add(kv.Value);
         }
         var tint = new Color(Math.Clamp(r / 4096f, 0f, 2f), Math.Clamp(g / 4096f, 0f, 2f), Math.Clamp(b / 4096f, 0f, 2f));
+        // the sky is the field's too: at the Character Selection's 1024 the longplay's sky is as dark as the room
+        if (_skyBackdrop?.GetChildOrNull<TextureRect>(0) is { } skyPicture) skyPicture.SelfModulate = tint;
+        if (_field.GetNodeOrNull<WorldEnvironment>("FilgaiaSky")?.Environment is { } skyEnv)
+            skyEnv.BackgroundEnergyMultiplier = (tint.R + tint.G + tint.B) / 3f;
+        FieldSkyBrightness = (tint.R + tint.G + tint.B) / 3f;
         var stack = new Stack<Node>();
         stack.Push(_field);
         while (stack.Count > 0)

@@ -1049,3 +1049,8 @@ Two stage hooks change an actor's look:
   block-0 record names. The third value is not yet understood.
 - **Hook 2087 (actor, x, y, z)** scales the actor in thousandths. The Boss is set to 1200; Virginia is set to 950 in
   the train scenes.
+
+Stage hook 2029 sets the field's brightness, and the sky is part of the field: the slice's sky picture (or the
+default sky) dims with the room. At the Character Selection's 1024, the longplay's sky is as black as the room around
+it. Retail stores each value as value ÷ 4096 (the hook divides by 4096.0), so 2048 is half brightness and 4096 as
+built.
