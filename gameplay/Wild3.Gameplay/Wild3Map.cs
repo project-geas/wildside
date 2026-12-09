@@ -1043,6 +1043,12 @@ public sealed class Wild3Map
                     if (secOff == 0 || secOff == 0xFFFFFFFFu || secOff + 0x20 > (uint)drawHeader.Length) continue;
                     int matCount = (int)BinaryPrimitives.ReadUInt32LittleEndian(drawHeader.AsSpan((int)secOff + 0x0C, 4));
                     if (matCount <= 0 || matCount > 256 || (long)secOff + 0x20 + matCount * 16L > drawHeader.Length) continue;
+                    // The expanded mesh opens with one offset for each draw section: a material's bytes lie at its
+                    // section's offset plus its own. A slice of one section starts it at 0x10; Boot Hill's thirty
+                    // sections spread across the whole mesh.
+                    if (si * 4 + 4 > expandedMesh.Length) continue;
+                    long sectionStart = BinaryPrimitives.ReadUInt32LittleEndian(expandedMesh.AsSpan(si * 4, 4));
+                    if (sectionStart <= 0 || sectionStart >= expandedMesh.Length) continue;
                     for (int m = 0; m < matCount; m++)
                     {
                         int entryOff = (int)secOff + 0x20 + m * 16;
@@ -1052,10 +1058,10 @@ public sealed class Wild3Map
                         int byteLen = (int)BinaryPrimitives.ReadUInt32LittleEndian(drawHeader.AsSpan(entryOff + 8, 4));
                         int localTex = (int)(BinaryPrimitives.ReadUInt32LittleEndian(drawHeader.AsSpan(entryOff + 12, 4)) & 0xFFu);
                         int globalTex = RemapTexture(texRemap, modelSlot, localTex);
-                        int start = 0x10 + relOff;
-                        if (relOff < 0 || byteLen <= 0 || start < 0 || start + byteLen > expandedMesh.Length) continue;
+                        long start = sectionStart + relOff;
+                        if (relOff < 0 || byteLen <= 0 || start + byteLen > expandedMesh.Length) continue;
                         byte[] sliceBytes = new byte[byteLen];
-                        Buffer.BlockCopy(expandedMesh, start, sliceBytes, 0, byteLen);
+                        Buffer.BlockCopy(expandedMesh, (int)start, sliceBytes, 0, byteLen);
                         Wild3StageMesh partMesh = Wild3StageMesh.Read(sliceBytes);
                         if (partMesh.TriangleCount > 0)
                             parts.Add(new Wild3StageModelPart(partMesh, globalTex, isAdditive));

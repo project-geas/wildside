@@ -209,6 +209,16 @@ public partial class MapContracts : Node
             if (withMesh < 100)
                 throw new InvalidOperationException($"The map's slices hold {withMesh} meshes, not the disc's many.");
 
+            // Boot Hill (slice 161) draws its static models in thirty sections: each material is read from its own
+            // section's offset, so the house-front sheet (texture 16) dresses walls, not the ground.
+            float tallestHouseFront = 0f;
+            foreach (Wild3StageModel model in map.StageModels(map.Slices[161]))
+                foreach (Wild3StageModelPart part in model.Parts)
+                    if (part.TextureIndex == 16)
+                        tallestHouseFront = Math.Max(tallestHouseFront, part.Mesh.Maximum.Y - part.Mesh.Minimum.Y);
+            if (tallestHouseFront < 300f)
+                throw new InvalidOperationException($"Boot Hill's house fronts stand {tallestHouseFront} high; a section's materials were read from the wrong place.");
+
             GD.Print($"MAP_CONTRACTS_OK: {map.Slices.Count} map slices, the world map's {cells.Count} cells, {descriptors.Count} stage descriptors, {objects.Count} objects, {withCells} slices with cells and {withMesh} meshes read from the installed disc");
             GetTree().Quit(0);
         }

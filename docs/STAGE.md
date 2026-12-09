@@ -944,3 +944,11 @@ In a text, 0x03 and a digit is that Drifter's name (0 Virginia, 1 Jet, 2 Clive, 
 
 Only the player's own steps count towards an encounter: the script moving a Drifter does not, and no encounter starts
 while a script scene runs.
+
+## Static models in sections
+
+A slice's static model (blocks 6 and 8, and 11 and 13) is drawn in sections. The expanded mesh opens with one offset
+for each draw section, and a material's bytes lie at its section's offset plus the material's own offset. A slice of
+one section, such as D50's cars, starts it at 0x10; Boot Hill's thirty sections spread across the whole mesh, and read
+from the wrong place their house fronts lay on the ground. The map contract checks that Boot Hill's house-front sheet
+(texture 16) stands at least 300 high.
