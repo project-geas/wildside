@@ -1086,3 +1086,16 @@ against the longplay (Boot Hill's Jet stood on the right). The field now turns t
 negating Y and Z, which keeps its handedness: positions, model corners and normals, the ground and its walk surface
 (whose triangles are named the other way round so they stay face up), the camera's eye, target and roll, and every
 turn about Y or Z (negated). Boot Hill's Jet, Tesla and Virginia now stand left to right as the longplay shows them.
+
+### The walking camera
+
+Script command 2021 sets the camera that follows the player: pitch, yaw and roll in 4096ths of a turn, the eye's
+distance from the player and the picture's focal length in pixels (-1 leaves a value as it is). Every Gob's Hideout room
+sends 45 degrees, yaw 0, distance 1024 and focal 1024. The console projects with that focal length on a 224-line field
+scaled by 0.47 down the picture, which is a 26.4-degree vertical view of the 4:3 picture; Virginia (99 units tall) then
+fills a fifth of the picture's height, as she does in the longplay. The field takes this block in place of the made-up
+room camera whenever a script has set it.
+
+Still unlike retail: from that eye the building's outer shell (the near wall and its rim) stands between the camera and
+the room, where retail draws none of it. Strips in the room models carry a +1/-1 facing number in their header record,
+but culling by it alone opens holes in Jet's ruins, so the shell is not hidden yet.

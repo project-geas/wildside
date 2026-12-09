@@ -1468,6 +1468,16 @@ public partial class StageScene
             float intensity = Math.Clamp(a2 / 1024f, 0.5f, 3.0f);
             _arkGlowLight.LightEnergy = 3.5f * intensity;
         }
+        else if (hook == 2021)
+        {
+            // The field camera's block: pitch, yaw and roll in 4096ths of a turn, the eye's distance from what it follows,
+            // and the picture's focal length in pixels. -1 leaves a value as it is; a last argument of 0 sets it at once.
+            if (a1 is not (-1 or -2)) _fieldCameraPitch = a1 * Ps2RotToRad;
+            if (a2 is not (-1 or -2)) _fieldCameraYaw = -a2 * Ps2RotToRad;
+            if (a4 is not (-1 or -2)) _fieldCameraDistance = a4;
+            if (a5 is not (-1 or -2)) _fieldCameraFocal = a5;
+            if (a6 == 0) ApplyFieldCamera();
+        }
         else if (hook == 2104 && a1 >= 0)
         {
             // the slice's sky picture behind the field: 905 names its storm sky (picture 33), 906 its own copy (25)
@@ -1478,6 +1488,22 @@ public partial class StageScene
             // one of the slice's pictures, a4 by a5, centred on the picture: the opening's caption is picture 35, 512 by 128
             ShowSlicePicture(a1, a4, a5, 9f);
         }
+    }
+
+    private float? _fieldCameraPitch, _fieldCameraYaw, _fieldCameraDistance, _fieldCameraFocal;
+
+    /// <summary>
+    /// Points the camera that follows the player as the stage's script set it with hook 2021: true when the script has
+    /// given the whole block. The focal length is in pixels of the 640-wide picture, so a 4:3 picture's vertical angle is
+    /// twice the angle whose tangent is 240 over it.
+    /// </summary>
+    private bool ApplyFieldCamera()
+    {
+        if (_field is null || _fieldCameraPitch is not { } pitch || _fieldCameraDistance is not { } distance || _fieldCameraFocal is not { } focal || focal <= 0f)
+            return false;
+        float fov = 2f * MathF.Atan(240f / focal) * 180f / MathF.PI;
+        _field.SetCameraGeometry(distance, fov, _fieldCameraYaw ?? 0f, pitch * 180f / MathF.PI);
+        return true;
     }
 
     /// <summary>The current slice's pictures, read once a slice.</summary>

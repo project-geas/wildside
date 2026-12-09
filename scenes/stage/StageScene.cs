@@ -1182,7 +1182,8 @@ public partial class StageScene : Node3D
         {
             // The camera looks across the field from where the player stands. The engine takes the azimuth in radians.
             bool isTownStage = StageName.StartsWith("t", StringComparison.OrdinalIgnoreCase);
-            if (_isDynamicVehicleStage)
+            if (ApplyFieldCamera()) { }
+            else if (_isDynamicVehicleStage)
                 _field.SetCameraGeometry(205f, 52f, MathF.PI + 0.62f, 11f);
             else if (_hasStaticRoomBounds)
                 _field.SetCameraGeometry(Math.Clamp((_roomMaxZ - _roomMinZ) * 0.45f, 126f, 148f), 58f, -0.28f, 32f);
@@ -1195,7 +1196,7 @@ public partial class StageScene : Node3D
             Vector3 standPos = GroundPlayerInStaticRoom(_field.Actors["0"].Position);
 
             Vector3 initialEye = standPos + _field.CameraOffset + new Vector3(0f, _hasStaticRoomBounds ? 28f : 0f, 0f);
-            if (_hasStaticRoomBounds && _roomMaxZ > _roomMinZ + 40f)
+            if (_hasStaticRoomBounds && _fieldCameraPitch is null && _roomMaxZ > _roomMinZ + 40f)
                 initialEye.Z = Math.Clamp(initialEye.Z, _roomMinZ + 12f, _roomMaxZ - 12f);
             Vector3 initialTarget = standPos + new Vector3(0f, (_isDynamicVehicleStage || _hasStaticRoomBounds) ? 56f : 0.5f, 0f);
             _field.SetCameraView(initialEye, initialTarget);
@@ -2205,6 +2206,7 @@ public partial class StageScene : Node3D
             _field.SetCameraGeometry(390f, 38f, 0f, 52f);
         else if (mode == Wild3Transport.Sandcraft)
             _field.SetCameraGeometry(345f, 41f, 0f, 48f);
+        else if (!InOverworld && ApplyFieldCamera()) { }
         else if (!InOverworld && _isDynamicVehicleStage)
             _field.SetCameraGeometry(205f, 52f, MathF.PI + 0.62f, 11f);
         else if (!InOverworld && _hasStaticRoomBounds)
@@ -3847,7 +3849,7 @@ public partial class StageScene : Node3D
                     idleAvatar.RotationDegrees = Vector3.Zero;
                 }
             }
-            if (!ScriptCutsceneActive && !InOverworld && _hasStaticRoomBounds)
+            if (!ScriptCutsceneActive && !InOverworld && _hasStaticRoomBounds && _fieldCameraPitch is null)
             {
                 Vector3 torso = playerNode.GlobalPosition + new Vector3(0f, 66f, 0f);
                 Vector3 camEye = playerNode.GlobalPosition + _field.CameraOffset + new Vector3(0f, 92f, 0f);
