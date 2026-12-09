@@ -5354,6 +5354,16 @@ public partial class StageScene : Node3D
     public Mesh? ScriptActorMesh(int actorId) =>
         _scriptActors.TryGetValue(actorId, out Node3D? n) && GodotObject.IsInstanceValid(n) ? n.GetNodeOrNull<MeshInstance3D>("NpcMesh")?.Mesh : null;
 
+    /// <summary>A script actor's height scale, or 0 when the actor is not out.</summary>
+    public float ScriptActorScale(int actorId) =>
+        _scriptActors.TryGetValue(actorId, out Node3D? n) && GodotObject.IsInstanceValid(n) ? n.Scale.Y : 0f;
+
+    /// <summary>The texture a script NPC's first surface is drawn with now, its override included.</summary>
+    public Texture2D? ScriptActorTexture(int actorId) =>
+        _scriptActors.TryGetValue(actorId, out Node3D? n) && GodotObject.IsInstanceValid(n) && n.GetNodeOrNull<MeshInstance3D>("NpcMesh") is { Mesh: { } m } mi
+            ? ((mi.GetSurfaceOverrideMaterial(0) ?? m.SurfaceGetMaterial(0)) as StandardMaterial3D)?.AlbedoTexture
+            : null;
+
     public bool CaptionTopBarVisible => _dialoguePanel is { Visible: true } && _captionTopBar is { Visible: true };
 
     private void LayoutDialogueWindow()

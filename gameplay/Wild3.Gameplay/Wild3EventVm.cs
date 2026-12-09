@@ -865,6 +865,11 @@ public sealed class Wild3EventVm
             case 2033:
                 context.Host.SetActorTint(v1, v2, v3, v4);
                 break;
+            // 2101 dresses an actor in another texture of the slice: Boot Hill's Hobgob Boss (72) shares the
+            // Hobgobs' model (slot 20) and wears the red texture 47 through (72, 47, 1). The third value is unread.
+            case 2101:
+                context.Host.SetActorTexture(v1, v2);
+                break;
             case 2087:
                 context.Host.ScaleActor(v1, v2, v3, v4);
                 break;

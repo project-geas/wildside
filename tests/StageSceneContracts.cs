@@ -294,6 +294,13 @@ public partial class StageSceneContracts : Node
                         if (lastCaption.Contains("Feed you!?", StringComparison.Ordinal)
                             && (ngScene.ScriptActorMesh(70) is not { } teslaMesh || ngScene.ScriptActorMesh(72) is not { } bossMesh || ReferenceEquals(teslaMesh, bossMesh)))
                             throw new InvalidOperationException("Tesla and the Hobgob Boss are not each drawn in their own model of Boot Hill's slice.");
+                        // hook 2087 (72, 1200, 1200, 1200) makes the Boss a fifth larger than built
+                        if (lastCaption.Contains("Feed you!?", StringComparison.Ordinal) && ngScene.ScriptActorScale(72) is var bossScale && Math.Abs(bossScale - 1.2f) > 0.01f)
+                            throw new InvalidOperationException($"The Hobgob Boss stands at scale {bossScale}, not the 1.2 hook 2087's 1200 gives him.");
+                        // hook 2101 (72, 47) dresses the Hobgob Boss in the red texture; the other Hobgobs (73) stay green
+                        if (lastCaption.Contains("Feed you!?", StringComparison.Ordinal)
+                            && (ngScene.ScriptActorTexture(72) is not { } bossTexture || ReferenceEquals(bossTexture, ngScene.ScriptActorTexture(73))))
+                            throw new InvalidOperationException("The Hobgob Boss wears the Hobgobs' green texture, not the red one hook 2101 gives him.");
                         if (lastCaption.Contains("Feed you!?", StringComparison.Ordinal) && ngScene.CaptionTopBarVisible)
                             throw new InvalidOperationException("The narration's top bar stayed up through Tesla's dialogue.");
                         // the Hobgob Boss is named once, in his first line's header; Tesla is named with <04>018

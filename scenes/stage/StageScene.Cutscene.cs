@@ -259,6 +259,7 @@ public partial class StageScene
         host.ActorSlideRequested += HandleScriptActorSlide;
         host.ActorAlphaRequested += HandleScriptActorAlpha;
         host.ActorTintRequested += HandleScriptActorTint;
+        host.ActorTextureRequested += HandleScriptActorTexture;
         host.FieldBrightnessRequested += HandleScriptFieldBrightness;
         host.PlayerControlLockRequested += HandleScriptControlLock;
         host.StageHookInvoked += HandleScriptStageHook;
@@ -1267,9 +1268,10 @@ public partial class StageScene
     {
         Node3D? node = ResolveOrSpawnScriptActor(actorId);
         if (node is null) return;
-        float fx = sx > 0 ? Math.Clamp(sx / 4096f, 0.1f, 4f) : 1f;
-        float fy = sy > 0 ? Math.Clamp(sy / 4096f, 0.1f, 4f) : 1f;
-        float fz = sz > 0 ? Math.Clamp(sz / 4096f, 0.1f, 4f) : 1f;
+        // hook 2087 scales in thousandths: Virginia's train scene sets her to 950, Boot Hill's Hobgob Boss to 1200
+        float fx = sx > 0 ? Math.Clamp(sx / 1000f, 0.1f, 4f) : 1f;
+        float fy = sy > 0 ? Math.Clamp(sy / 1000f, 0.1f, 4f) : 1f;
+        float fz = sz > 0 ? Math.Clamp(sz / 1000f, 0.1f, 4f) : 1f;
         node.Scale = new Vector3(fx, fy, fz);
     }
 
@@ -1318,6 +1320,24 @@ public partial class StageScene
             Math.Clamp(b / 4096f, 0f, 2f),
             1f);
         ApplyActorTintRecursive(node, tint);
+    }
+
+    /// <summary>Dresses a script NPC in another texture of the current slice, keeping its model and animation.</summary>
+    private void HandleScriptActorTexture(int actorId, int texture)
+    {
+        if (_map is null || StageSlice < 0 || StageSlice >= _map.Slices.Count) return;
+        if (ResolveOrSpawnScriptActor(actorId)?.GetNodeOrNull<MeshInstance3D>("NpcMesh") is not { Mesh: { } mesh } mi) return;
+        if (_content.LoadSliceTexture(_map, StageSlice, texture) is not { } tex) return;
+        for (int s = 0; s < mesh.GetSurfaceCount(); s++)
+        {
+            if ((mi.GetSurfaceOverrideMaterial(s) ?? mesh.SurfaceGetMaterial(s)) is not StandardMaterial3D std) continue;
+            if (mi.GetSurfaceOverrideMaterial(s) is null)
+            {
+                std = (StandardMaterial3D)std.Duplicate();
+                mi.SetSurfaceOverrideMaterial(s, std);
+            }
+            std.AlbedoTexture = tex;
+        }
     }
 
     /// <summary>Brightens or darkens the field's own models, leaving its actors as they are.</summary>

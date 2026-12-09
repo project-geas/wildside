@@ -79,6 +79,9 @@ public interface IWildArmsHost
     /// <summary>Sets an actor's RGB lighting/tint in 12-bit fixed point (4096 = 1.0).</summary>
     void SetActorTint(int actor, int r, int g, int b) { }
 
+    /// <summary>Dresses an actor's model in texture <paramref name="texture"/> of the scene it stands in.</summary>
+    void SetActorTexture(int actor, int texture) { }
+
     /// <summary>Sets the brightness of the field's own models, not its actors, in 12-bit fixed point (4096 = 1.0).</summary>
     void SetFieldBrightness(int r, int g, int b) { }
 

@@ -98,6 +98,7 @@ public sealed class Wild3Host : IWildArmsHost
     public event Action<int, int, int, int, int>? ActorSlideRequested;
     public event Action<int, int>? ActorAlphaRequested;
     public event Action<int, int, int, int>? ActorTintRequested;
+    public event Action<int, int>? ActorTextureRequested;
     public event Action<bool>? PlayerControlLockRequested;
     public event Action<int, int, int, int, int, int, int>? StageHookInvoked;
     public event Action<int, int, int, int>? ScrollingPropRequested;
@@ -217,6 +218,7 @@ public sealed class Wild3Host : IWildArmsHost
 
     public void SetActorAlpha(int actor, int alpha) => ActorAlphaRequested?.Invoke(actor, alpha);
     public void SetActorTint(int actor, int r, int g, int b) => ActorTintRequested?.Invoke(actor, r, g, b);
+    public void SetActorTexture(int actor, int texture) => ActorTextureRequested?.Invoke(actor, texture);
     public event Action<int, int, int>? FieldBrightnessRequested;
     public void SetFieldBrightness(int r, int g, int b) => FieldBrightnessRequested?.Invoke(r, g, b);
 

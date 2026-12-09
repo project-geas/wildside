@@ -1037,3 +1037,11 @@ Boot Hill's slice 161 holds eight people at slots 18 to 25, each with its own te
 the Hobgobs from slot 19, and the townspeople. A slot whose model is rigid and empty carries its geometry as a stage
 prop instead. Until slots were read, every NPC wore one fixed model (slice 910's slot 0), so Boot Hill's
 crowd never appeared.
+
+Two stage hooks change an actor's look:
+
+- **Hook 2101 (actor, texture, n)** dresses the actor in another texture of the slice. Boot Hill's Hobgob Boss (72)
+  shares the Hobgobs' model (slot 20) and is called with (72, 47, 1). Texture 47 is the red Hobgob, a sheet no
+  block-0 record names. The third value is not yet understood.
+- **Hook 2087 (actor, x, y, z)** scales the actor in thousandths. The Boss is set to 1200; Virginia is set to 950 in
+  the train scenes.

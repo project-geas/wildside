@@ -613,6 +613,7 @@ public partial class RetailContent : Node
     private ArrayMesh? _virginiaSeatedMesh;
     private readonly Dictionary<(int, int, int, int, int, int), ArrayMesh> _sliceNpcMeshes = new();
     private readonly Dictionary<(int, int, int, int, int, int), ArrayMesh[]> _sliceNpcFrames = new();
+    private readonly Dictionary<(int Slice, int Texture), ImageTexture?> _sliceTextures = new();
     private readonly ArrayMesh[]?[] _drifterWalkFrames = new ArrayMesh[]?[4];
     private readonly ArrayMesh[]?[] _drifterIdleFrames = new ArrayMesh[]?[4];
     private readonly ArrayMesh[]?[] _drifterRunFrames = new ArrayMesh[]?[4];
@@ -746,16 +747,7 @@ public partial class RetailContent : Node
         using FileStream fs = File.OpenRead(mapPath);
         if (Wild3MonsterArchive.DecodeSliceCharacterModel(fs, map.Slices[sliceIndex].Offset, drawSlot, skelSlot, meshSlot, anmSlot, sampleFrame) is not { Vertices.Length: > 0, Indices.Length: > 0 } m)
             return null;
-        ImageTexture? tex = null;
-        foreach (Wild3StageTexture st in map.DecodeStageTexturesByIndex(sliceIndex))
-        {
-            if (st.Index == textureIndex)
-            {
-                var img = Image.CreateFromData(st.Width, st.Height, false, Image.Format.Rgba8, st.RgbaPixels);
-                tex = ImageTexture.CreateFromImage(img);
-                break;
-            }
-        }
+        ImageTexture? tex = LoadSliceTexture(map, sliceIndex, textureIndex);
         var mat = new StandardMaterial3D
         {
             AlbedoTexture = tex,
@@ -769,6 +761,22 @@ public partial class RetailContent : Node
         ArrayMesh am = BuildDrifterArrayMesh(m, mat);
         _sliceNpcMeshes[key] = am;
         return am;
+    }
+
+    /// <summary>Decodes and caches texture <paramref name="textureIndex"/> of a slice's texture sheets.</summary>
+    public ImageTexture? LoadSliceTexture(Wild3Map map, int sliceIndex, int textureIndex)
+    {
+        if (_sliceTextures.TryGetValue((sliceIndex, textureIndex), out ImageTexture? cached)) return cached;
+        if (sliceIndex < 0 || sliceIndex >= map.Slices.Count) return null;
+        ImageTexture? tex = null;
+        foreach (Wild3StageTexture st in map.DecodeStageTexturesByIndex(sliceIndex))
+        {
+            if (st.Index != textureIndex) continue;
+            tex = ImageTexture.CreateFromImage(Image.CreateFromData(st.Width, st.Height, false, Image.Format.Rgba8, st.RgbaPixels));
+            break;
+        }
+        _sliceTextures[(sliceIndex, textureIndex)] = tex;
+        return tex;
     }
 
     /// <summary>Decodes an 8-frame retail animation cycle for a rigged stage NPC in <c>STG/STGMAP.BIN</c> <c>sub[16]</c>.</summary>
