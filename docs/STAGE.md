@@ -1250,3 +1250,7 @@ turned so that its camera looks from the room's middle. The room's faces are sor
 camera, so that camera draws the battle, set each time the battle aims its own, and kept inside the room's walls; the
 player and the script's actors stand aside until the battle ends. Retail's own battle cameras (STG/BTLKAR.BIN) and its
 formation spacing are not yet used, so enemies can stand in a narrow room's walls.
+Choosing a target opens the Target window at the right (899.8 s): from x 465 to 631, a dark tab named "Target" from
+y 300 whose right edge slants down to 562 at y 326, a tan body from 327 to 388 listing the living enemies 18 apart
+from y 338, the chosen one in a lighter box, and a dark shadow under it. The ammo tab rides the status window's top
+left, x 0 to 144 from y 333, with the ARM's loaded and full counts ("5/ 5") in light bold digits.

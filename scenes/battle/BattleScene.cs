@@ -71,6 +71,7 @@ public partial class BattleScene : Control
         _actionBannerLabel.AddThemeColorOverride("font_color", StatusInk);
         _actionBanner.AddChild(_actionBannerLabel);
         _statusLayer.AddChild(_actionBanner);
+        BuildTargetWindow(stripes);
         LayStatusOverPicture();
     }
 
@@ -135,6 +136,100 @@ public partial class BattleScene : Control
         // picture is the field's, and its own viewport shows nothing
         if (_arenaViewport3D is not null) _arenaViewport3D.Visible = false;
         AimArenaCamera(new Vector3(0f, 16.5f, 41f), new Vector3(0f, -1.0f, -2f));
+    }
+
+    private Control? _targetWindow;
+    private readonly List<Label> _targetRows = [];
+    private Panel? _targetChoice;
+    private Label? _ammoLabel;
+    private static readonly Color StatusLight = Color.Color8(230, 214, 178), StatusChoiceRim = Color.Color8(233, 213, 156), StatusChoice = Color.Color8(176, 156, 97);
+
+    /// <summary>
+    /// The Target window and the ammo tab, as the longplay's first battle shows them (899.8 s), in picture pixels. The
+    /// Target window stands at the right from x 465 to 631: a dark tab named "Target" from y 300, its right edge
+    /// slanting down to 562 at y 326, a tan body from 327 to 388 with the enemies a row each, 18 apart from y 338, the
+    /// chosen one in a lighter box, and a dark shadow under it. The ammo tab rides the status window's top left, x 0
+    /// to 144 from y 333, the ARM's loaded and full counts in light bold digits.
+    /// </summary>
+    private void BuildTargetWindow(Image stripes)
+    {
+        if (_statusLayer is null || _content is null) return;
+        FontFile? face = _content.CreateGodotFont(Wild3FontFace.Main24);
+        Label Text(Control parent, string text, Color colour, Vector2 at, float width)
+        {
+            var label = new Label { Text = text, Position = at, Size = new Vector2(width, 22f), MouseFilter = MouseFilterEnum.Ignore };
+            if (face is not null) label.AddThemeFontOverride("font", face);
+            label.AddThemeFontSizeOverride("font_size", 20);
+            label.AddThemeColorOverride("font_color", colour);
+            parent.AddChild(label);
+            return label;
+        }
+        _targetWindow = new Control { Name = "TargetWindow", Size = new Vector2(640f, 448f), Visible = false, MouseFilter = MouseFilterEnum.Ignore, ZIndex = 1 };
+        _targetWindow.AddChild(new ColorRect { Color = StatusEdge, Position = new Vector2(471f, 388f), Size = new Vector2(166f, 13f), MouseFilter = MouseFilterEnum.Ignore });
+        var body = new Panel { Position = new Vector2(465f, 326f), Size = new Vector2(166f, 63f), MouseFilter = MouseFilterEnum.Ignore };
+        body.AddThemeStyleboxOverride("panel", new StyleBoxFlat
+        {
+            BgColor = StatusTan, BorderColor = StatusEdge,
+            BorderWidthLeft = 2, BorderWidthTop = 2, BorderWidthRight = 2, BorderWidthBottom = 2,
+        });
+        body.AddChild(new TextureRect
+        {
+            Texture = ImageTexture.CreateFromImage(stripes), StretchMode = TextureRect.StretchModeEnum.Tile,
+            Position = new Vector2(3f, 3f), Size = new Vector2(160f, 57f), MouseFilter = MouseFilterEnum.Ignore,
+        });
+        _targetWindow.AddChild(body);
+        _targetWindow.AddChild(new Polygon2D
+        {
+            Polygon = [new(465f, 327f), new(465f, 302f), new(468f, 300f), new(541f, 300f), new(563f, 327f)],
+            Color = StatusEdge,
+        });
+        _targetWindow.AddChild(new ColorRect { Color = StatusLight, Position = new Vector2(468f, 323f), Size = new Vector2(88f, 2f), MouseFilter = MouseFilterEnum.Ignore });
+        Text(_targetWindow, "Target", StatusLight, new Vector2(470f, 301f), 80f);
+        _targetChoice = new Panel { Position = new Vector2(480f, 337f), Size = new Vector2(146f, 21f), MouseFilter = MouseFilterEnum.Ignore };
+        _targetChoice.AddThemeStyleboxOverride("panel", new StyleBoxFlat
+        {
+            BgColor = StatusChoice, BorderColor = StatusChoiceRim,
+            BorderWidthLeft = 1, BorderWidthTop = 2, BorderWidthRight = 1, BorderWidthBottom = 1,
+        });
+        _targetWindow.AddChild(_targetChoice);
+        for (int row = 0; row < 3; row++) _targetRows.Add(Text(_targetWindow, "", StatusInk, new Vector2(482f, 337f + row * 18f), 140f));
+        _statusLayer.AddChild(_targetWindow);
+
+        var tab = new Polygon2D
+        {
+            Name = "AmmoTab",
+            Polygon = [new(0f, 358f), new(0f, 335f), new(3f, 333f), new(119f, 333f), new(144f, 358f)],
+            Color = StatusEdge,
+        };
+        _statusLayer.AddChild(tab);
+        _statusLayer.AddChild(new ColorRect { Color = StatusLight, Position = new Vector2(7f, 354f), Size = new Vector2(128f, 2f), MouseFilter = MouseFilterEnum.Ignore });
+        _ammoLabel = new Label { Position = new Vector2(40f, 338f), Size = new Vector2(82f, 18f), HorizontalAlignment = HorizontalAlignment.Right, MouseFilter = MouseFilterEnum.Ignore };
+        if (_content.CreateBoldFont() is { } bold) _ammoLabel.AddThemeFontOverride("font", bold);
+        _ammoLabel.AddThemeFontSizeOverride("font_size", 16);
+        _ammoLabel.AddThemeColorOverride("font_color", StatusLight);
+        _statusLayer.AddChild(_ammoLabel);
+    }
+
+    private void RefreshTargetWindow()
+    {
+        if (_targetWindow is null || Battle is null || _content is null) return;
+        bool choosing = !IsExecutingRound && Battle.Outcome == Wild3BattleOutcome.Ongoing && _uiMode == BattleUiMode.TargetSelect;
+        _targetWindow.Visible = choosing;
+        if (_activeMember >= 0 && _activeMember < _content.World.Party.Count && _ammoLabel is not null)
+        {
+            Wild3PartyMember m = _content.World.Party[_activeMember];
+            _ammoLabel.Text = $"{m.Bullets}/ {m.MaxBullets}";
+        }
+        if (!choosing) return;
+        int shown = 0, chosenRow = 0;
+        for (int i = 0; i < Battle.Enemies.Count && shown < _targetRows.Count; i++)
+        {
+            if (!Battle.Enemies[i].Alive) continue;
+            if (i == _selectedEnemy) chosenRow = shown;
+            _targetRows[shown++].Text = Battle.Enemies[i].Name;
+        }
+        for (int r = shown; r < _targetRows.Count; r++) _targetRows[r].Text = "";
+        if (_targetChoice is not null) _targetChoice.Position = new Vector2(480f, 337f + chosenRow * 18f);
     }
 
     private Panel? _actionBanner;
@@ -2393,6 +2488,7 @@ public partial class BattleScene : Control
         if (_crossLeft is not null) { _crossLeft.Text = "◀Item"; _crossLeft.Modulate = _crossDir == 3 ? hi : dim; }
         if (_cmdPanel is not null) _cmdPanel.Visible = !IsExecutingRound && Battle.Outcome == Wild3BattleOutcome.Ongoing && _uiMode != BattleUiMode.CrossWheel;
         if (_targetReticle3D is not null) _targetReticle3D.Visible = !IsExecutingRound && Battle.Outcome == Wild3BattleOutcome.Ongoing && _uiMode == BattleUiMode.TargetSelect;
+        RefreshTargetWindow();
         if (_enemyPanel is not null && Battle.Enemies.Count > 0)
         {
             Wild3Enemy curE = Battle.Enemies[Math.Clamp(_selectedEnemy, 0, Battle.Enemies.Count - 1)];
