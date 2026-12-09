@@ -88,6 +88,7 @@ public partial class StageScene
     private Control? _starfieldOverlay;
     private bool _starfieldActive;
     private bool _shootingStarActive;
+    private OmniLight3D? _arkGlowLight;
     private readonly List<(ColorRect Rect, float BaseAlpha, float Phase, float Speed)> _starDots = [];
 
     private int _cutsceneBeat;
@@ -197,6 +198,7 @@ public partial class StageScene
         if (_openingTitleOverlay is not null) _openingTitleOverlay.Visible = false;
         _starfieldActive = false;
         _shootingStarActive = false;
+        if (_arkGlowLight is not null && GodotObject.IsInstanceValid(_arkGlowLight)) { _arkGlowLight.QueueFree(); _arkGlowLight = null; }
         if (_starfieldOverlay is not null) _starfieldOverlay.Visible = false;
 
     }
@@ -1200,6 +1202,34 @@ public partial class StageScene
         {
             _shootingStarActive = !_shootingStarActive;
         }
+        else if (hook == 3 && _field?.GetNodeOrNull<WorldEnvironment>("FilgaiaSky") is { Environment: { } env3 })
+        {
+            float r = Math.Clamp(a1 / 4096f, 0.25f, 1.5f);
+            float g = Math.Clamp(a2 / 4096f, 0.25f, 1.5f);
+            float b = Math.Clamp(a3 / 4096f, 0.25f, 1.5f);
+            env3.AmbientLightColor = new Color(r, g, b);
+        }
+        else if (hook == 7 && _field is not null)
+        {
+            if (_arkGlowLight is null || !GodotObject.IsInstanceValid(_arkGlowLight))
+            {
+                _arkGlowLight = new OmniLight3D
+                {
+                    Name = "ArkCrateGlowLight",
+                    LightColor = new Color(1.0f, 0.88f, 0.48f),
+                    LightEnergy = 4.5f,
+                    OmniRange = 420f,
+                };
+                _field.AddChild(_arkGlowLight);
+            }
+            _arkGlowLight.Position = Ps2ToGodotPos(a1, a2, a3) + new Vector3(0f, 28f, 0f);
+            _arkGlowLight.Visible = true;
+        }
+        else if (hook is 8 or 10 && _arkGlowLight is not null && GodotObject.IsInstanceValid(_arkGlowLight))
+        {
+            float intensity = Math.Clamp(a2 / 1024f, 0.5f, 3.0f);
+            _arkGlowLight.LightEnergy = 3.5f * intensity;
+        }
         else if (hook == 39 && a1 == 35)
         {
             ShowCenteredOpeningTitle("WILD ARMS 3", "Prologue  —  New Runaway Express", 9f);
@@ -1247,6 +1277,7 @@ public partial class StageScene
             _starDots.Add((dot, baseA, phase, speed));
         }
         AddChild(_starfieldOverlay);
+        if (_fadeRect is not null) MoveChild(_fadeRect, GetChildCount() - 1);
         if (_openingTitleOverlay is not null)
             MoveChild(_openingTitleOverlay, GetChildCount() - 1);
     }
@@ -1289,6 +1320,7 @@ public partial class StageScene
             box.AddChild(subLbl);
             _openingTitleOverlay.AddChild(box);
             AddChild(_openingTitleOverlay);
+            if (_fadeRect is not null) MoveChild(_fadeRect, GetChildCount() - 1);
         }
         _openingTitleElapsed = 0f;
         _openingTitleDuration = durationSeconds;
