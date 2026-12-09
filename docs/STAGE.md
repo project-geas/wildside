@@ -1060,5 +1060,7 @@ full size like the dialogue.
 
 Every face has its own metrics table: the executable's layout reads `0x2B35D0 + style × 0x2A6 + slot × 2`, with the
 face's style in a global. The main 24-pixel face's table starts at 0x2B35D0, and the 0x2B3876 we used to read is the
-second face's. With its own table the main face sets "I'm all right." 144 pixels wide, against 149 before. The
-longplay's line is 123 wide and its letters stand about a fifth taller. How retail scales the glyphs is not yet read.
+second face's. The layout (0x11CE50) moves on by the glyph's metric advance less one, and by 8 less one for the space
+(0x8140). The fifth face adds 2 to every glyph and gives the space 6; the compact face gives the space 6. Set that
+way, "I'm all right." advances 117 pixels and inks 122, against the longplay's 123. The Character Selection's line inks
+347 against 349. The longplay's letters are still darker and heavier than ours.

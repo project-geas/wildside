@@ -150,14 +150,8 @@ public sealed class Wild3Font
     public float MeasureStringWidth(string text, Wild3FontFace face = Wild3FontFace.Main24)
     {
         if (string.IsNullOrEmpty(text)) return 0f;
-        float scale = GlyphSize(face) / 24f;
         float total = 0f;
-        foreach (char ch in text)
-        {
-            int slot = SlotOf(ch);
-            float adv = slot >= 0 ? Math.Max(4f, MetricsOf(slot, face).Advance * scale) : 8f * scale;
-            total += adv;
-        }
+        foreach (char ch in text) total += SlotOf(ch) >= 0 ? AdvanceOf(ch, face) : 7f;
         return total;
     }
 
@@ -186,6 +180,22 @@ public sealed class Wild3Font
             lines.Add(current);
         }
         return string.Join("\n", lines);
+    }
+
+    /// <summary>
+    /// How far the executable's layout moves along after <paramref name="ch"/> in <paramref name="face"/>: the face's
+    /// metric advance less one, the space (0x8140) 8 less one. The fifth face (style 5) widens every glyph by 2 and its
+    /// space is 6; the compact face (style 4) gives the space 6 and every other glyph its advance less one.
+    /// </summary>
+    public int AdvanceOf(char ch, Wild3FontFace face = Wild3FontFace.Main24)
+    {
+        ushort code = AsciiToCode(ch);
+        bool space = code == 0x8140;
+        if (face == Wild3FontFace.Compact16) return space ? 6 : MetricsOf(SlotOfCode(code), face).Advance - 1;
+        int advance = MetricsOf(SlotOfCode(code), face).Advance;
+        if (face == Wild3FontFace.Alt16) advance += 2;
+        if (space) advance = face == Wild3FontFace.Alt16 ? 6 : 8;
+        return advance - 1;
     }
 
     /// <summary>The proportional metrics of <paramref name="slot"/> in <paramref name="face"/>'s own table.</summary>

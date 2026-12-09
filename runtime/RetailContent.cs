@@ -226,7 +226,6 @@ public partial class RetailContent : Node
         font.SetTextureImage(0, sizeKey, 0, image);
         font.SetCacheAscent(0, size, size * 0.85f);
         font.SetCacheDescent(0, size, size * 0.15f);
-        float scale = size / 24f;
         // the printable ASCII, and the corner quotes 「 」 that open and close a speaker's lines (Shift-JIS 0x8175, 0x8176)
         var characters = new List<(int Char, int Slot)>();
         for (int ascii = 0x20; ascii <= 0x7E; ascii++) characters.Add((ascii, rf.SlotOf((char)ascii)));
@@ -239,10 +238,12 @@ public partial class RetailContent : Node
         {
             if (slot < 0 || slot >= 170) continue;
             Wild3GlyphMetrics m = rf.MetricsOf(slot, face);
+            // the executable's own layout: each glyph advances by its face's metric less one, the space by 7
+            float advance = ch < 0x80 ? rf.AdvanceOf((char)ch, face) : m.Advance - 1;
             if (ch == 0x20)
             {
                 font.SetGlyphSize(0, sizeKey, ch, Vector2.Zero);
-                font.SetGlyphAdvance(0, size, ch, new Vector2(Math.Max(4f, m.Advance * scale), 0));
+                font.SetGlyphAdvance(0, size, ch, new Vector2(advance, 0));
                 continue;
             }
             int gx = (slot % cols) * size;
@@ -250,8 +251,8 @@ public partial class RetailContent : Node
             font.SetGlyphTextureIdx(0, sizeKey, ch, 0);
             font.SetGlyphUVRect(0, sizeKey, ch, new Rect2(gx, gy, size, size));
             font.SetGlyphSize(0, sizeKey, ch, new Vector2(size, size));
-            font.SetGlyphOffset(0, sizeKey, ch, new Vector2(m.LeftBearing * scale, -size * 0.85f));
-            font.SetGlyphAdvance(0, size, ch, new Vector2(Math.Max(4f, m.Advance * scale), 0));
+            font.SetGlyphOffset(0, sizeKey, ch, new Vector2(m.LeftBearing, -size * 0.85f));
+            font.SetGlyphAdvance(0, size, ch, new Vector2(advance, 0));
         }
         return font;
     }

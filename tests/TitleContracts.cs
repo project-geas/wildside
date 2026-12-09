@@ -196,6 +196,10 @@ public partial class TitleContracts : Node
                 throw new InvalidOperationException("Retail font kerning metrics do not match SCUS_972.03's main face.");
             if (retailFont.MetricsOf(slotA, Wild3FontFace.Alt24).Advance != 18 || retailFont.MetricsOf(slotI, Wild3FontFace.Alt24).Advance != 6 || retailFont.MetricsOf(slotW, Wild3FontFace.Alt24).Advance != 20)
                 throw new InvalidOperationException("Retail font kerning metrics do not match SCUS_972.03's second face.");
+            // the layout advances each glyph by its metric less one and the space by 7, which sets the longplay's
+            // "I'm all right." 123 pixels wide
+            if (retailFont.MeasureStringWidth("I'm all right.") != 117f)
+                throw new InvalidOperationException($"\"I'm all right.\" advances {retailFont.MeasureStringWidth("I'm all right.")}, not retail's 117.");
             byte[] glyphA = retailFont.DecodeGlyphRgba(Wild3FontFace.Main24, slotA);
             int litA = 0;
             for (int i = 3; i < glyphA.Length; i += 4) if (glyphA[i] > 0) litA++;
