@@ -290,7 +290,7 @@ public partial class StageScene : Node3D
     private ScriptMachine? _eventMachine;
     private Wild3Host? _eventHost;
     private Wild3EventImage? _eventImage;
-    private int _waitFrames;
+    private float _waitSeconds;
     private int _shownMessageCount;
     private int _playedSoundCount;
     private AudioStreamPlayer? _bgmPlayer;
@@ -3614,7 +3614,7 @@ public partial class StageScene : Node3D
             }
         };
         _eventMachine = vm.Create(_eventHost, 512, 4096);
-        _waitFrames = 0;
+        _waitSeconds = 0f;
         _shownMessageCount = 0;
         _playedSoundCount = 0;
         if (_dialoguePanel is not null) _dialoguePanel.Visible = false;
@@ -3627,7 +3627,7 @@ public partial class StageScene : Node3D
     {
         if (_eventVm is not { } vm || _eventMachine is not { } machine) return;
         if (machine.Status != ScriptStatus.Waiting) return;
-        _waitFrames = 0;
+        _waitSeconds = 0f;
         vm.ClearWait();
         if (_dialoguePanel is not null) _dialoguePanel.Visible = false;
         StepLiveEvent();
@@ -3928,10 +3928,10 @@ public partial class StageScene : Node3D
             return;
         }
         if (!IsScriptWaitSatisfied(vm)) return;
-        if (_waitFrames > 0)
+        if (_waitSeconds > 0f)
         {
-            _waitFrames--;
-            if (_waitFrames > 0) return;
+            _waitSeconds -= (float)delta;
+            if (_waitSeconds > 0f) return;
         }
         vm.ClearWait();
         StepLiveEvent();
@@ -4370,7 +4370,7 @@ public partial class StageScene : Node3D
             StartBattleOverlay(scriptBattle.FormationId);
         }
         if (machine.Status == ScriptStatus.Waiting && !vm.WaitingForMessage)
-            _waitFrames = Math.Max(1, vm.WaitFrames);
+            _waitSeconds = Math.Max(1, vm.WaitFrames) / 60f;
     }
 
     /// <summary>Applies any pending stage/slice transition requested by event opcode <c>0x10</c>.</summary>

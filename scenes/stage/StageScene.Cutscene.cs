@@ -982,9 +982,9 @@ public partial class StageScene
         {
             -1 => !_fadeActive,
             -2 or -6 => !IsActorTrackBusy(vm.WaitArg),
-            -3 => !_cameraTrack.IsInterpolating,
-            -4 => !AnyActorTrackBusy(),
-            -5 => _dialoguePanel is not { Visible: true },
+            -3 => _cameraTrack.EyeDuration <= 0f || _cameraTrack.EyeElapsed >= _cameraTrack.EyeDuration,
+            -4 => _cameraTrack.TargetDuration <= 0f || _cameraTrack.TargetElapsed >= _cameraTrack.TargetDuration,
+            -5 => true,
             _ => true,
         };
     }
@@ -1018,7 +1018,7 @@ public partial class StageScene
 
     private void HandleScriptSceneTint(WildArmsSceneTint tint)
     {
-        if (_field?.GetNodeOrNull<WorldEnvironment>("StageWorldEnvironment") is { Environment: { } env })
+        if (_field?.GetNodeOrNull<WorldEnvironment>("FilgaiaSky") is { Environment: { } env })
         {
             float r = Math.Clamp(tint.ToR / 4096f, 0.25f, 1.5f);
             float g = Math.Clamp(tint.ToG / 4096f, 0.25f, 1.5f);
