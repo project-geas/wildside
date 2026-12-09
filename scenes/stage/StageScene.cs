@@ -4904,6 +4904,11 @@ public partial class StageScene : Node3D
             _bgmPlayer.StreamPaused = true;
         if (_compassPanel is not null) _compassPanel.Visible = false;
         if (_ecnLabel is not null) _ecnLabel.Visible = false;
+        // the field's last picture, which the battle opens by shattering
+        Image? fieldPicture = GetViewport().GetTexture()?.GetImage();
+        Vector2 shatterFocus = GetViewport().GetVisibleRect().Size * 0.5f;
+        if (_field.Camera is { } focusCamera && _field.Actors.TryGetValue("0", out Node3D? focusActor) && !focusCamera.IsPositionBehind(focusActor.GlobalPosition))
+            shatterFocus = focusCamera.UnprojectPosition(focusActor.GlobalPosition + new Vector3(0f, 40f, 0f));
         var battle = GD.Load<PackedScene>(Scenes.Battle.BattleScene.Scene).Instantiate<Scenes.Battle.BattleScene>();
         _activeBattleOverlay = battle;
         AddChild(battle);
@@ -4924,6 +4929,7 @@ public partial class StageScene : Node3D
             foreach (Node3D actor in _scriptActors.Values)
                 if (actor.Visible) { actor.Visible = false; hiddenActors.Add(actor); }
         }
+        if (fieldPicture is not null) battle.ShatterFrom(fieldPicture, shatterFocus);
         battle.BattleFinished += outcome =>
         {
             if (_activeBattleOverlay == battle) _activeBattleOverlay = null;

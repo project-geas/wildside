@@ -233,6 +233,120 @@ public partial class BattleScene : Control
         if (_targetChoice is not null) _targetChoice.Position = new Vector2(480f, 337f + chosenRow * 18f);
     }
 
+    /// <summary>
+    /// The encounter's opening, as the longplay's first battle shows it (896.5 to 898.3 s): the field's last picture
+    /// breaks into small triangular shards that come away from the outside in, the player's surroundings last, and
+    /// tumble down over the battle for about 1.7 s.
+    /// </summary>
+    private sealed partial class EncounterShatter : Control
+    {
+        private const float CellPixels = 26f, Release = 0.75f, Fall = 0.95f;
+        private readonly Texture2D _picture;
+        private readonly Vector2[] _corners;
+        private readonly Vector2[] _uv;
+        private readonly float[] _delay, _spin, _spinRate;
+        private readonly Vector2[] _drift;
+        private float _time;
+
+        public EncounterShatter(Image picture, Vector2 focus)
+        {
+            Name = "EncounterShatter";
+            MouseFilter = MouseFilterEnum.Ignore;
+            _picture = ImageTexture.CreateFromImage(picture);
+            Vector2 size = new(picture.GetWidth(), picture.GetHeight());
+            Size = size;
+            int columns = Math.Max(1, (int)(size.X / CellPixels)), rows = Math.Max(1, (int)(size.Y / CellPixels));
+            var random = new Random(0x5A11);
+            var grid = new Vector2[(columns + 1) * (rows + 1)];
+            for (int y = 0; y <= rows; y++)
+                for (int x = 0; x <= columns; x++)
+                {
+                    float jx = x == 0 || x == columns ? 0f : (float)(random.NextDouble() - 0.5) * CellPixels * 0.7f;
+                    float jy = y == 0 || y == rows ? 0f : (float)(random.NextDouble() - 0.5) * CellPixels * 0.7f;
+                    grid[y * (columns + 1) + x] = new Vector2(x * size.X / columns + jx, y * size.Y / rows + jy);
+                }
+            int count = columns * rows * 2;
+            _corners = new Vector2[count * 3];
+            _uv = new Vector2[count * 3];
+            _delay = new float[count];
+            _spin = new float[count];
+            _spinRate = new float[count];
+            _drift = new Vector2[count];
+            float reach = Math.Max(Math.Max(focus.Length(), (size - focus).Length()), Math.Max(new Vector2(size.X - focus.X, focus.Y).Length(), new Vector2(focus.X, size.Y - focus.Y).Length()));
+            int t = 0;
+            for (int y = 0; y < rows; y++)
+                for (int x = 0; x < columns; x++)
+                {
+                    Vector2 a = grid[y * (columns + 1) + x], b = grid[y * (columns + 1) + x + 1];
+                    Vector2 c = grid[(y + 1) * (columns + 1) + x], d = grid[(y + 1) * (columns + 1) + x + 1];
+                    bool flip = random.Next(2) == 0;
+                    Vector2[][] halves = flip ? [[a, b, d], [a, d, c]] : [[a, b, c], [b, d, c]];
+                    foreach (Vector2[] tri in halves)
+                    {
+                        for (int k = 0; k < 3; k++) { _corners[t * 3 + k] = tri[k]; _uv[t * 3 + k] = tri[k] / size; }
+                        Vector2 centre = (tri[0] + tri[1] + tri[2]) / 3f;
+                        float outside = Math.Clamp((centre - focus).Length() / reach, 0f, 1f);
+                        _delay[t] = (1f - outside) * Release + (float)random.NextDouble() * 0.12f;
+                        _spin[t] = (float)random.NextDouble() * MathF.Tau;
+                        _spinRate[t] = 6f + (float)random.NextDouble() * 10f;
+                        Vector2 away = (centre - focus).Normalized();
+                        _drift[t] = away * (60f + (float)random.NextDouble() * 140f) + new Vector2((float)(random.NextDouble() - 0.5) * 80f, -(float)random.NextDouble() * 60f);
+                        t++;
+                    }
+                }
+        }
+
+        public override void _Process(double delta)
+        {
+            _time += (float)delta;
+            if (_time > Release + 0.12f + Fall) { QueueFree(); return; }
+            QueueRedraw();
+        }
+
+        public override void _Draw()
+        {
+            var points = new Vector2[3];
+            var uvs = new Vector2[3];
+            var colours = new Color[3];
+            for (int i = 0; i < _delay.Length; i++)
+            {
+                float age = _time - _delay[i];
+                if (age > Fall) continue;
+                Vector2 centre = (_corners[i * 3] + _corners[i * 3 + 1] + _corners[i * 3 + 2]) / 3f;
+                float tumble = 1f, shade = 1f;
+                Vector2 at = centre;
+                if (age > 0f)
+                {
+                    at = centre + _drift[i] * age + new Vector2(0f, 900f * age * age);
+                    float turn = _spin[i] + _spinRate[i] * age;
+                    tumble = MathF.Cos(turn);
+                    // a shard turned edge-on to the light goes dark, as retail's do
+                    shade = 0.25f + 0.75f * MathF.Abs(tumble);
+                }
+                float scale = age > 0f ? 1f - 0.35f * age / Fall : 1f;
+                for (int k = 0; k < 3; k++)
+                {
+                    Vector2 r = (_corners[i * 3 + k] - centre) * scale;
+                    points[k] = at + new Vector2(r.X * tumble, r.Y);
+                    uvs[k] = _uv[i * 3 + k];
+                    colours[k] = new Color(shade, shade, shade);
+                }
+                DrawPolygon(points, colours, uvs, _picture);
+            }
+        }
+    }
+
+    /// <summary>Opens the battle by breaking <paramref name="picture"/>, the field's last frame, into shards around <paramref name="focus"/>.</summary>
+    public void ShatterFrom(Image picture, Vector2 focus)
+    {
+        if (picture.IsEmpty()) return;
+        var layer = new CanvasLayer { Name = "EncounterShatterLayer", Layer = 60 };
+        layer.AddChild(new EncounterShatter(picture, focus));
+        AddChild(layer);
+        GetTree().CreateTimer(Release() + 0.2f).Timeout += () => { if (GodotObject.IsInstanceValid(layer)) layer.QueueFree(); };
+        static float Release() => 0.75f + 0.12f + 0.95f;
+    }
+
     private Control? _hitCounter;
     private readonly List<TextureRect> _hitDigits = [];
     private Texture2D? _hitDigitSheet;

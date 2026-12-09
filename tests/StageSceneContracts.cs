@@ -517,7 +517,14 @@ public partial class StageSceneContracts : Node
                     ngScene.Load("d01.bin", null);
                     await Frames(6);
                     var soloBtl = ngScene.StartBattleOverlay(ngScene.StageEncounterFormation());
-                    await Frames(25);
+                    await Frames(1);
+                    if (soloBtl.FindChild("EncounterShatter", true, false) is null)
+                        throw new InvalidOperationException("A field encounter opens without shattering the field's picture, as the longplay's does.");
+                    await Frames(17);
+                    SaveScreen(Path.Combine(captureDir, "solo_00_shatter.png"));
+                    await Frames(30);
+                    SaveScreen(Path.Combine(captureDir, "solo_00_shatter_late.png"));
+                    await Frames(70);
                     // retail fights in the room the encounter came in, so the battle draws no picture of its own
                     if (soloBtl.FindChild("BattleRoot", true, false) is null)
                         throw new InvalidOperationException("A field encounter's battle is not standing in the field's room, as the longplay's is.");

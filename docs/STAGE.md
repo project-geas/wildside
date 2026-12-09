@@ -1257,3 +1257,14 @@ left, x 0 to 144 from y 333, with the ARM's loaded and full counts ("5/ 5") in l
 From an action's second hit the count shows at the top right (902 s): the sheet's large digits stretched to 18 by 40,
 the last from x 551 at y 8.5, and HITS! in the bold face, a letter every 12 pixels from 576 at y 32, white on a dark
 rim. It closes with the action's name.
+
+An encounter opens by shattering the field's last picture (896 to 898 s): it breaks into small triangular shards
+that come away from the outside in, the player's surroundings last (over 0.75 s), and tumble down over the battle,
+darkening as they turn edge-on, until about 1.8 s after the encounter began.
+
+The battle's command cross (899 s) is five boxes in a plus above the chosen Drifter, gold-rimmed, each with a picture:
+an explosion (the middle), a megaphone, a pad, a card and a ring of arrows. These pictures were not found on the disc:
+not in `SYS/SYS.BIN` (blocks 1 and 2 are the 4-bit UI sheets, 3 to 6 rain, 7 to 11 the Drifters' and ARMs' 8-bit
+textures), `SYS/J00.BIN`, the battle overlays and battle-field programs (`BTLOVR.BIN`, `BTLDMEP.BIN`, code and small
+data only), the battle stages (`BTLDMED.BIN`, `BTLODT.BIN`: 8-bit textures behind a 16-byte header of width, height
+and depth and a 256-colour palette), the mounts (`BTLANM.BIN`), or the executable, which holds no palette.
