@@ -314,8 +314,21 @@ public partial class StageScene
 
     private Node3D? SpawnScriptStageProp(int actorId, short modelSlot)
     {
-        if (_map is null || _field is null) return null;
+        if (_map is null || _field is null || StageSlice < 0 || StageSlice >= _map.Slices.Count || modelSlot < 0) return null;
+        IReadOnlyList<Wild3StageModel> sms = _map.StageModels(_map.Slices[StageSlice]);
         int modelIndex = 9 + modelSlot;
+        if (modelIndex < 0 || modelIndex >= sms.Count)
+        {
+            modelIndex = -1;
+            int dynIdx = 0;
+            for (int i = 0; i < sms.Count; i++)
+            {
+                if (sms[i].IsStaticRoom) continue;
+                if (dynIdx == modelSlot) { modelIndex = i; break; }
+                dynIdx++;
+            }
+        }
+        if (modelIndex < 0) return null;
         ArrayMesh? mesh = BuildRetailMapPropMesh(StageSlice, modelIndex);
         if (mesh is null) return null;
         var root = new Node3D { Name = $"ScriptProp_{actorId}_sm{modelIndex}", Visible = true };

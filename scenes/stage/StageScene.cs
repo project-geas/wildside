@@ -1332,7 +1332,7 @@ public partial class StageScene : Node3D
         if (skyEnv.Environment is { } stageEnv)
         {
             stageEnv.AmbientLightEnergy = isTown ? 1.35f : InOverworld ? 1.05f : 1.30f;
-            stageEnv.FogEnabled = _isDynamicVehicleStage;
+            stageEnv.FogEnabled = _isDynamicVehicleStage && !_scriptCutsceneMode;
             if (_isDynamicVehicleStage)
             {
                 stageEnv.FogMode = Godot.Environment.FogModeEnum.Exponential;
