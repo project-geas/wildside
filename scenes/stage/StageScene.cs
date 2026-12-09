@@ -303,6 +303,45 @@ public partial class StageScene : Node3D
             if (child is CanvasItem item && child.Name != "Heading") item.Visible = all;
     }
     public int SelectedPrologueIndex { get; private set; }
+
+    private TextureRect? _choiceMark;
+
+    /// <summary>
+    /// The Character Selection hangs the disc's green triangle (SYS block 2) over the chosen Drifter's head, in the
+    /// green the longplay shows it: a mark of the picture, drawn at half its width (11 by 21 of the 640 by 448 picture)
+    /// whatever the distance, as the longplay shows it.
+    /// </summary>
+    private void UpdateChoiceMark()
+    {
+        Node3D? chosen = null;
+        bool show = PrologueSelectOpen && _field?.Camera is not null && _prologuePanel is not null
+            && _scriptActors.TryGetValue(SelectedPrologueIndex == 0 ? 0 : -100 - SelectedPrologueIndex, out chosen)
+            && GodotObject.IsInstanceValid(chosen) && chosen.IsInsideTree();
+        if (!show || chosen is null || _prologuePanel is null || _field?.Camera is not { } camera)
+        {
+            if (_choiceMark is not null && GodotObject.IsInstanceValid(_choiceMark)) _choiceMark.Visible = false;
+            return;
+        }
+        if (_choiceMark is null || !GodotObject.IsInstanceValid(_choiceMark))
+        {
+            _choiceMark = new TextureRect
+            {
+                Name = "ChoiceMark",
+                Texture = _content.LoadSysMark(Wild3SysArchive.ChoiceMark, new Color(134 / 255f, 182 / 255f, 146 / 255f)),
+                ExpandMode = TextureRect.ExpandModeEnum.IgnoreSize,
+                StretchMode = TextureRect.StretchModeEnum.Scale,
+                Size = new Vector2(Wild3SysArchive.ChoiceMark.Width * 0.5f, Wild3SysArchive.ChoiceMark.Height),
+                MouseFilter = Control.MouseFilterEnum.Ignore,
+            };
+            _prologuePanel.AddChild(_choiceMark);
+        }
+        Vector3 head = chosen.GlobalPosition + new Vector3(0f, 112f, 0f);
+        _choiceMark.Visible = !camera.IsPositionBehind(head);
+        Vector2 onScreen = camera.UnprojectPosition(head);
+        Vector2 local = (onScreen - _prologuePanel.Position) / _prologuePanel.Scale;
+        _choiceMark.Position = local - new Vector2(_choiceMark.Size.X * 0.5f, _choiceMark.Size.Y);
+    }
+
     /// <summary>The stage each Drifter's prologue opens in: Virginia D01, Jet D04, Clive D02, Gallows D03.</summary>
     private static readonly string[] PrologueStages = ["d01.bin", "d04.bin", "d02.bin", "d03.bin"];
     private Vector3? _lastPlayerPos;
@@ -1446,21 +1485,17 @@ public partial class StageScene : Node3D
                 Position = new Vector3(0f, 0.45f, 0f),
                 MaterialOverride = GetSoftShadowMaterial(),
             });
+            // the disc's own "!" (SYS block 2), standing over her head; its colour is the encounter's tier
             var excl = new Node3D { Name = "EncounterExclamation", Visible = false };
-            var exclMat = CreateEmissiveMaterial(new Color(1.0f, 0.96f, 0.72f), new Color(1.0f, 0.92f, 0.40f), 1.6f);
-            excl.AddChild(new MeshInstance3D
+            excl.AddChild(new Sprite3D
             {
-                Name = "Stem",
-                Mesh = new CapsuleMesh { Radius = 2.4f, Height = 16f },
-                Position = new Vector3(0f, 76f, 0f),
-                MaterialOverride = exclMat,
-            });
-            excl.AddChild(new MeshInstance3D
-            {
-                Name = "Dot",
-                Mesh = new SphereMesh { Radius = 2.6f },
-                Position = new Vector3(0f, 64f, 0f),
-                MaterialOverride = exclMat,
+                Name = "Mark",
+                Texture = _content.LoadSysMark(Wild3SysArchive.EncounterMark, Colors.White),
+                PixelSize = 1f,
+                Billboard = BaseMaterial3D.BillboardModeEnum.Enabled,
+                Shaded = false,
+                NoDepthTest = true,
+                Position = new Vector3(0f, 100f + Wild3SysArchive.EncounterMark.Height * 0.5f, 0f),
             });
             avatar.AddChild(excl);
             playerNode.AddChild(avatar);
@@ -2105,11 +2140,11 @@ public partial class StageScene : Node3D
             && pNode.GetNodeOrNull<Node3D>("DrifterAvatar/EncounterExclamation") is { } exclNode)
         {
             exclNode.Visible = _encounterWarningActive;
-            if (_encounterWarningActive && exclNode.GetNodeOrNull<MeshInstance3D>("Stem")?.MaterialOverride is StandardMaterial3D em)
-            {
-                em.AlbedoColor = ecnTier == Wild3EncounterTier.GreenFree ? new Color(0.28f, 0.98f, 0.48f) : ecnTier == Wild3EncounterTier.WhiteCancellable ? new Color(1.0f, 0.96f, 0.72f) : new Color(1.0f, 0.24f, 0.20f);
-                em.Emission = ecnTier == Wild3EncounterTier.GreenFree ? new Color(0.22f, 0.95f, 0.42f) : ecnTier == Wild3EncounterTier.WhiteCancellable ? new Color(1.0f, 0.92f, 0.40f) : new Color(1.0f, 0.20f, 0.16f);
-            }
+            // the longplay's green (the Character Selection's mark) and white "!"; the red is not seen there yet
+            if (_encounterWarningActive && exclNode.GetNodeOrNull<Sprite3D>("Mark") is { } mark)
+                mark.Modulate = ecnTier == Wild3EncounterTier.GreenFree ? new Color(134 / 255f, 182 / 255f, 146 / 255f)
+                    : ecnTier == Wild3EncounterTier.WhiteCancellable ? new Color(150 / 255f, 150 / 255f, 121 / 255f)
+                    : new Color(1.0f, 0.24f, 0.20f);
         }
     }
 
@@ -3700,6 +3735,7 @@ public partial class StageScene : Node3D
             }
         }
         UpdateCompassHud();
+        UpdateChoiceMark();
         _content.World.PlayTimeSeconds += delta;
         if (EndingMovie is { } endMovie)
         {

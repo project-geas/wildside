@@ -58,6 +58,33 @@ public sealed class Wild3SysArchive
     public const int BoldFaceBlock = 1, BoldFaceSheetWidth = 512, BoldFaceTop = 40, BoldFaceCell = 12, BoldFaceHeight = 16, BoldFaceSolid = 13;
     public const string BoldFaceCharacters = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789:/?!.-";
 
+    /// <summary>
+    /// Block 2 (a 512-wide 4-bit sheet) holds the field's marks at its left edge: the hand-drawn "!" shown over the
+    /// player when an enemy is near (17 by 47 from 3, 65) and the down-pointing triangle the Character Selection hangs
+    /// over the chosen Drifter (22 by 21 from 0, 120). A pixel's value is its coverage, 15 being solid.
+    /// </summary>
+    public const int MarkBlock = 2, MarkSheetWidth = 512, MarkSolid = 15;
+    public static readonly (int X, int Y, int Width, int Height) EncounterMark = (3, 65, 17, 47), ChoiceMark = (0, 120, 22, 21);
+
+    /// <summary>A rectangle of a 4-bit sheet as coverage, 0 to 255, row by row.</summary>
+    public byte[] Coverage(int blockIndex, int sheetWidth, (int X, int Y, int Width, int Height) rect, int solid)
+    {
+        var coverage = new byte[rect.Width * rect.Height];
+        foreach (Wild3SysBlock block in ExpandedBlocks)
+        {
+            if (block.Index != blockIndex) continue;
+            for (int y = 0; y < rect.Height; y++)
+                for (int x = 0; x < rect.Width; x++)
+                {
+                    int i = (rect.Y + y) * sheetWidth + rect.X + x;
+                    if ((i >> 1) >= block.Expanded.Length) continue;
+                    int value = (i & 1) == 0 ? block.Expanded[i >> 1] & 0x0F : block.Expanded[i >> 1] >> 4;
+                    coverage[y * rect.Width + x] = (byte)Math.Min(255, value * 255 / solid);
+                }
+        }
+        return coverage;
+    }
+
     /// <summary>The bold face's row of cells as coverage, 0 to 255, <see cref="BoldFaceSheetWidth"/> by <see cref="BoldFaceHeight"/>.</summary>
     public byte[] BoldFaceCoverage()
     {

@@ -1203,3 +1203,13 @@ as built and the rest at a quarter, so only she or he stands out of the dark, as
 frames swap (a script NPC's clip) gets its light put back on each new frame.
 
 The field's own sun and ambient light (`ApplyStageVisuals`) are not from the disc and should give way to these.
+
+### The field's marks
+
+SYS block 2, a 512-wide 4-bit sheet whose values are coverage (15 solid), holds the field's marks at its left edge: the
+hand-drawn "!" shown over the player when an enemy is near (17 by 47 from 3, 65) and a down-pointing triangle (22 by 21
+from 0, 120). The Character Selection hangs the triangle over the chosen Drifter's head at half its width, 11 by 21 of
+the 640 by 448 picture whatever the distance, in the longplay's green (134, 182, 146). The "!" stands over the player in
+the encounter's colour: the green the same, the white the longplay's (150, 150, 121) under Gob's Hideout's tutorial; the
+red has not been seen in the longplay yet and keeps the earlier colour. Which of block 0's palettes the console draws
+them with is not read yet, so the colours are the longplay's.

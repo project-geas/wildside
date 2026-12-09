@@ -439,6 +439,22 @@ public partial class RetailContent : Node
     private static ImageTexture CreateRgbaTexture(int width, int height, byte[] rgba) =>
         ImageTexture.CreateFromImage(Image.CreateFromData(width, height, false, Image.Format.Rgba8, rgba));
 
+    /// <summary>One of the field's marks from <c>SYS/SYS.BIN</c>, drawn in <paramref name="colour"/> by its coverage.</summary>
+    public ImageTexture? LoadSysMark((int X, int Y, int Width, int Height) rect, Color colour)
+    {
+        if (SysArchive is not { } sys) return null;
+        byte[] coverage = sys.Coverage(Wild3SysArchive.MarkBlock, Wild3SysArchive.MarkSheetWidth, rect, Wild3SysArchive.MarkSolid);
+        var rgba = new byte[coverage.Length * 4];
+        for (int i = 0; i < coverage.Length; i++)
+        {
+            rgba[i * 4] = (byte)(colour.R * 255f);
+            rgba[i * 4 + 1] = (byte)(colour.G * 255f);
+            rgba[i * 4 + 2] = (byte)(colour.B * 255f);
+            rgba[i * 4 + 3] = coverage[i];
+        }
+        return CreateRgbaTexture(rect.Width, rect.Height, rgba);
+    }
+
     /// <summary>Decodes one 4bpp UI sheet (e.g. block 2, 512x280 window frames) from <c>SYS/SYS.BIN</c>.</summary>
     public ImageTexture? LoadSysUiSheet(int blockIndex = 2, int width = 512, int paletteIndex = 0)
     {

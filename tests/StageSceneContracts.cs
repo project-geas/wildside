@@ -365,6 +365,8 @@ public partial class StageSceneContracts : Node
                             throw new InvalidOperationException($"The Character Selection's sky is drawn at {ngScene.FieldSkyBrightness}, not dimmed with the field to 1024.");
                         if (ngScene.PrologueSelectLine != "Girl in First Class: Difficulty \u2605\u2606\u2606")
                             throw new InvalidOperationException($"The Character Selection opened on '{ngScene.PrologueSelectLine}', not retail's Virginia line.");
+                        if (ngScene.FindChild("ChoiceMark", true, false) is not TextureRect { Visible: true, Texture: not null })
+                            throw new InvalidOperationException("The Character Selection does not hang the disc's green mark over the chosen Drifter, as the longplay shows.");
                         if (captureDir is not null)
                             SaveScreen(Path.Combine(captureDir, "03_prologue_select.png"));
                         ngScene.ConfirmPrologueSelection();
@@ -431,8 +433,10 @@ public partial class StageSceneContracts : Node
                 {
                     await Frames(2);
                     Vector3 before = turnCam.GlobalBasis.Z with { Y = 0f };
+                    // held for three console frames: the contract's frames are not capped, so two of them can pass
+                    // inside one console frame and the press would never be seen
                     Input.ActionPress("ps_r1");
-                    await Frames(2);
+                    await ToSignal(GetTree().CreateTimer(0.05), SceneTreeTimer.SignalName.Timeout);
                     Input.ActionRelease("ps_r1");
                     await ToSignal(GetTree().CreateTimer(0.6), SceneTreeTimer.SignalName.Timeout);
                     Vector3 after = turnCam.GlobalBasis.Z with { Y = 0f };
@@ -441,7 +445,7 @@ public partial class StageSceneContracts : Node
                     if (MathF.Abs(turnedDeg - 45f) > 3f)
                         throw new InvalidOperationException($"A tap of R1 turned the walking camera {turnedDeg:F1} degrees, not the console's 45.");
                     Input.ActionPress("ps_l1"); Input.ActionPress("ps_r1");
-                    await Frames(3);
+                    await ToSignal(GetTree().CreateTimer(0.05), SceneTreeTimer.SignalName.Timeout);
                     Input.ActionRelease("ps_l1"); Input.ActionRelease("ps_r1");
                     await ToSignal(GetTree().CreateTimer(0.3), SceneTreeTimer.SignalName.Timeout);
                     Vector3 back = turnCam.GlobalBasis.Z with { Y = 0f };
