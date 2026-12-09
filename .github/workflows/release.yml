@@ -54,8 +54,8 @@ jobs:
       - name: Fetch wol-engine-release SDK (linux-x64)
         run: |
           mkdir -p /tmp/wol-sdk addons/wol_engine
-          curl --fail --location "${WOL_ENGINE_RELEASE_URL}/wol-engine-${WOL_ENGINE_COMMIT}-linux-x64.zip" -o "/tmp/wol-sdk/wol-engine-${WOL_ENGINE_COMMIT}-linux-x64.zip"
-          curl --fail --location "${WOL_ENGINE_RELEASE_URL}/wol-engine-${WOL_ENGINE_COMMIT}-linux-x64.zip.sha256" -o "/tmp/wol-sdk/wol-engine-${WOL_ENGINE_COMMIT}-linux-x64.zip.sha256"
+          curl --fail --location --retry 4 --retry-delay 5 --retry-all-errors "${WOL_ENGINE_RELEASE_URL}/wol-engine-${WOL_ENGINE_COMMIT}-linux-x64.zip" -o "/tmp/wol-sdk/wol-engine-${WOL_ENGINE_COMMIT}-linux-x64.zip"
+          curl --fail --location --retry 4 --retry-delay 5 --retry-all-errors "${WOL_ENGINE_RELEASE_URL}/wol-engine-${WOL_ENGINE_COMMIT}-linux-x64.zip.sha256" -o "/tmp/wol-sdk/wol-engine-${WOL_ENGINE_COMMIT}-linux-x64.zip.sha256"
           (cd /tmp/wol-sdk && sha256sum -c "wol-engine-${WOL_ENGINE_COMMIT}-linux-x64.zip.sha256")
           unzip -q "/tmp/wol-sdk/wol-engine-${WOL_ENGINE_COMMIT}-linux-x64.zip" -d addons/wol_engine
           EDITOR_REL=$(python3 -c "import json; print(json.load(open('addons/wol_engine/RUNTIME.json'))['editor'])")
@@ -85,14 +85,14 @@ jobs:
       - name: Fetch wol-engine-release SDK (linux-x64) & Godot export templates
         run: |
           mkdir -p /tmp/wol-sdk addons/wol_engine "$HOME/.local/share/godot/export_templates/${GODOT_TEMPLATE_DIR}"
-          curl --fail --location "${WOL_ENGINE_RELEASE_URL}/wol-engine-${WOL_ENGINE_COMMIT}-linux-x64.zip" -o "/tmp/wol-sdk/wol-engine-${WOL_ENGINE_COMMIT}-linux-x64.zip"
-          curl --fail --location "${WOL_ENGINE_RELEASE_URL}/wol-engine-${WOL_ENGINE_COMMIT}-linux-x64.zip.sha256" -o "/tmp/wol-sdk/wol-engine-${WOL_ENGINE_COMMIT}-linux-x64.zip.sha256"
+          curl --fail --location --retry 4 --retry-delay 5 --retry-all-errors "${WOL_ENGINE_RELEASE_URL}/wol-engine-${WOL_ENGINE_COMMIT}-linux-x64.zip" -o "/tmp/wol-sdk/wol-engine-${WOL_ENGINE_COMMIT}-linux-x64.zip"
+          curl --fail --location --retry 4 --retry-delay 5 --retry-all-errors "${WOL_ENGINE_RELEASE_URL}/wol-engine-${WOL_ENGINE_COMMIT}-linux-x64.zip.sha256" -o "/tmp/wol-sdk/wol-engine-${WOL_ENGINE_COMMIT}-linux-x64.zip.sha256"
           (cd /tmp/wol-sdk && sha256sum -c "wol-engine-${WOL_ENGINE_COMMIT}-linux-x64.zip.sha256")
           unzip -q "/tmp/wol-sdk/wol-engine-${WOL_ENGINE_COMMIT}-linux-x64.zip" -d addons/wol_engine
           EDITOR_REL=$(python3 -c "import json; print(json.load(open('addons/wol_engine/RUNTIME.json'))['editor'])")
           chmod +x "addons/wol_engine/${EDITOR_REL}"
           echo "GODOT_BIN=${PWD}/addons/wol_engine/${EDITOR_REL}" >> "$GITHUB_ENV"
-          curl --fail --location "https://downloads.godotengine.org/?version=${GODOT_VERSION}&flavor=stable&slug=mono_export_templates.tpz&platform=templates" -o /tmp/templates.tpz
+          curl --fail --location --retry 4 --retry-delay 5 --retry-all-errors "https://downloads.godotengine.org/?version=${GODOT_VERSION}&flavor=stable&slug=mono_export_templates.tpz&platform=templates" -o /tmp/templates.tpz
           unzip -q /tmp/templates.tpz -d /tmp/templates_raw
           mv /tmp/templates_raw/templates/* "$HOME/.local/share/godot/export_templates/${GODOT_TEMPLATE_DIR}/"
 
@@ -122,18 +122,18 @@ jobs:
       - name: Fetch wol-engine-release SDKs (linux-x64 editor + windows-x64 native) & export templates
         run: |
           mkdir -p /tmp/wol-sdk /tmp/wol-win addons/wol_engine "$HOME/.local/share/godot/export_templates/${GODOT_TEMPLATE_DIR}"
-          curl --fail --location "${WOL_ENGINE_RELEASE_URL}/wol-engine-${WOL_ENGINE_COMMIT}-linux-x64.zip" -o "/tmp/wol-sdk/wol-engine-${WOL_ENGINE_COMMIT}-linux-x64.zip"
-          curl --fail --location "${WOL_ENGINE_RELEASE_URL}/wol-engine-${WOL_ENGINE_COMMIT}-linux-x64.zip.sha256" -o "/tmp/wol-sdk/wol-engine-${WOL_ENGINE_COMMIT}-linux-x64.zip.sha256"
+          curl --fail --location --retry 4 --retry-delay 5 --retry-all-errors "${WOL_ENGINE_RELEASE_URL}/wol-engine-${WOL_ENGINE_COMMIT}-linux-x64.zip" -o "/tmp/wol-sdk/wol-engine-${WOL_ENGINE_COMMIT}-linux-x64.zip"
+          curl --fail --location --retry 4 --retry-delay 5 --retry-all-errors "${WOL_ENGINE_RELEASE_URL}/wol-engine-${WOL_ENGINE_COMMIT}-linux-x64.zip.sha256" -o "/tmp/wol-sdk/wol-engine-${WOL_ENGINE_COMMIT}-linux-x64.zip.sha256"
           (cd /tmp/wol-sdk && sha256sum -c "wol-engine-${WOL_ENGINE_COMMIT}-linux-x64.zip.sha256")
           unzip -q "/tmp/wol-sdk/wol-engine-${WOL_ENGINE_COMMIT}-linux-x64.zip" -d addons/wol_engine
-          curl --fail --location "${WOL_ENGINE_RELEASE_URL}/wol-engine-${WOL_ENGINE_COMMIT}-windows-x64.zip" -o "/tmp/wol-sdk/wol-engine-${WOL_ENGINE_COMMIT}-windows-x64.zip"
-          curl --fail --location "${WOL_ENGINE_RELEASE_URL}/wol-engine-${WOL_ENGINE_COMMIT}-windows-x64.zip.sha256" -o "/tmp/wol-sdk/wol-engine-${WOL_ENGINE_COMMIT}-windows-x64.zip.sha256"
+          curl --fail --location --retry 4 --retry-delay 5 --retry-all-errors "${WOL_ENGINE_RELEASE_URL}/wol-engine-${WOL_ENGINE_COMMIT}-windows-x64.zip" -o "/tmp/wol-sdk/wol-engine-${WOL_ENGINE_COMMIT}-windows-x64.zip"
+          curl --fail --location --retry 4 --retry-delay 5 --retry-all-errors "${WOL_ENGINE_RELEASE_URL}/wol-engine-${WOL_ENGINE_COMMIT}-windows-x64.zip.sha256" -o "/tmp/wol-sdk/wol-engine-${WOL_ENGINE_COMMIT}-windows-x64.zip.sha256"
           (cd /tmp/wol-sdk && sha256sum -c "wol-engine-${WOL_ENGINE_COMMIT}-windows-x64.zip.sha256")
           unzip -qo "/tmp/wol-sdk/wol-engine-${WOL_ENGINE_COMMIT}-windows-x64.zip" "native/bin/*" -d addons/wol_engine
           EDITOR_REL=$(python3 -c "import json; print(json.load(open('addons/wol_engine/RUNTIME.json'))['editor'])")
           chmod +x "addons/wol_engine/${EDITOR_REL}"
           echo "GODOT_BIN=${PWD}/addons/wol_engine/${EDITOR_REL}" >> "$GITHUB_ENV"
-          curl --fail --location "https://downloads.godotengine.org/?version=${GODOT_VERSION}&flavor=stable&slug=mono_export_templates.tpz&platform=templates" -o /tmp/templates.tpz
+          curl --fail --location --retry 4 --retry-delay 5 --retry-all-errors "https://downloads.godotengine.org/?version=${GODOT_VERSION}&flavor=stable&slug=mono_export_templates.tpz&platform=templates" -o /tmp/templates.tpz
           unzip -q /tmp/templates.tpz -d /tmp/templates_raw
           mv /tmp/templates_raw/templates/* "$HOME/.local/share/godot/export_templates/${GODOT_TEMPLATE_DIR}/"
 
@@ -165,14 +165,14 @@ jobs:
       - name: Fetch wol-engine-release SDK (macos-universal) & Godot export templates
         run: |
           mkdir -p /tmp/wol-sdk addons/wol_engine "$HOME/Library/Application Support/Godot/export_templates/${GODOT_TEMPLATE_DIR}"
-          curl --fail --location "${WOL_ENGINE_RELEASE_URL}/wol-engine-${WOL_ENGINE_COMMIT}-macos-universal.zip" -o "/tmp/wol-sdk/wol-engine-${WOL_ENGINE_COMMIT}-macos-universal.zip"
-          curl --fail --location "${WOL_ENGINE_RELEASE_URL}/wol-engine-${WOL_ENGINE_COMMIT}-macos-universal.zip.sha256" -o "/tmp/wol-sdk/wol-engine-${WOL_ENGINE_COMMIT}-macos-universal.zip.sha256"
+          curl --fail --location --retry 4 --retry-delay 5 --retry-all-errors "${WOL_ENGINE_RELEASE_URL}/wol-engine-${WOL_ENGINE_COMMIT}-macos-universal.zip" -o "/tmp/wol-sdk/wol-engine-${WOL_ENGINE_COMMIT}-macos-universal.zip"
+          curl --fail --location --retry 4 --retry-delay 5 --retry-all-errors "${WOL_ENGINE_RELEASE_URL}/wol-engine-${WOL_ENGINE_COMMIT}-macos-universal.zip.sha256" -o "/tmp/wol-sdk/wol-engine-${WOL_ENGINE_COMMIT}-macos-universal.zip.sha256"
           (cd /tmp/wol-sdk && shasum -a 256 -c "wol-engine-${WOL_ENGINE_COMMIT}-macos-universal.zip.sha256")
           unzip -q "/tmp/wol-sdk/wol-engine-${WOL_ENGINE_COMMIT}-macos-universal.zip" -d addons/wol_engine
           EDITOR_REL=$(python3 -c "import json; print(json.load(open('addons/wol_engine/RUNTIME.json'))['editor'])")
           chmod +x "addons/wol_engine/${EDITOR_REL}"
           echo "GODOT_BIN=${PWD}/addons/wol_engine/${EDITOR_REL}" >> "$GITHUB_ENV"
-          curl --fail --location "https://downloads.godotengine.org/?version=${GODOT_VERSION}&flavor=stable&slug=mono_export_templates.tpz&platform=templates" -o /tmp/templates.tpz
+          curl --fail --location --retry 4 --retry-delay 5 --retry-all-errors "https://downloads.godotengine.org/?version=${GODOT_VERSION}&flavor=stable&slug=mono_export_templates.tpz&platform=templates" -o /tmp/templates.tpz
           unzip -q /tmp/templates.tpz -d /tmp/templates_raw
           mv /tmp/templates_raw/templates/* "$HOME/Library/Application Support/Godot/export_templates/${GODOT_TEMPLATE_DIR}/"
 
@@ -207,14 +207,14 @@ jobs:
       - name: Fetch wol-engine-release SDK (android-arm64) & Godot export templates
         run: |
           mkdir -p /tmp/wol-sdk addons/wol_engine "$HOME/.local/share/godot/export_templates/${GODOT_TEMPLATE_DIR}"
-          curl --fail --location "${WOL_ENGINE_RELEASE_URL}/wol-engine-${WOL_ENGINE_COMMIT}-android-arm64.zip" -o "/tmp/wol-sdk/wol-engine-${WOL_ENGINE_COMMIT}-android-arm64.zip"
-          curl --fail --location "${WOL_ENGINE_RELEASE_URL}/wol-engine-${WOL_ENGINE_COMMIT}-android-arm64.zip.sha256" -o "/tmp/wol-sdk/wol-engine-${WOL_ENGINE_COMMIT}-android-arm64.zip.sha256"
+          curl --fail --location --retry 4 --retry-delay 5 --retry-all-errors "${WOL_ENGINE_RELEASE_URL}/wol-engine-${WOL_ENGINE_COMMIT}-android-arm64.zip" -o "/tmp/wol-sdk/wol-engine-${WOL_ENGINE_COMMIT}-android-arm64.zip"
+          curl --fail --location --retry 4 --retry-delay 5 --retry-all-errors "${WOL_ENGINE_RELEASE_URL}/wol-engine-${WOL_ENGINE_COMMIT}-android-arm64.zip.sha256" -o "/tmp/wol-sdk/wol-engine-${WOL_ENGINE_COMMIT}-android-arm64.zip.sha256"
           (cd /tmp/wol-sdk && sha256sum -c "wol-engine-${WOL_ENGINE_COMMIT}-android-arm64.zip.sha256")
           unzip -q "/tmp/wol-sdk/wol-engine-${WOL_ENGINE_COMMIT}-android-arm64.zip" -d addons/wol_engine
           EDITOR_REL=$(python3 -c "import json; print(json.load(open('addons/wol_engine/RUNTIME.json'))['editor'])")
           chmod +x "addons/wol_engine/${EDITOR_REL}"
           echo "GODOT_BIN=${PWD}/addons/wol_engine/${EDITOR_REL}" >> "$GITHUB_ENV"
-          curl --fail --location "https://downloads.godotengine.org/?version=${GODOT_VERSION}&flavor=stable&slug=mono_export_templates.tpz&platform=templates" -o /tmp/templates.tpz
+          curl --fail --location --retry 4 --retry-delay 5 --retry-all-errors "https://downloads.godotengine.org/?version=${GODOT_VERSION}&flavor=stable&slug=mono_export_templates.tpz&platform=templates" -o /tmp/templates.tpz
           unzip -q /tmp/templates.tpz -d /tmp/templates_raw
           mv /tmp/templates_raw/templates/* "$HOME/.local/share/godot/export_templates/${GODOT_TEMPLATE_DIR}/"
 
@@ -251,14 +251,14 @@ jobs:
       - name: Fetch wol-engine-release SDK (ios-arm64) & Godot export templates
         run: |
           mkdir -p /tmp/wol-sdk addons/wol_engine "$HOME/Library/Application Support/Godot/export_templates/${GODOT_TEMPLATE_DIR}"
-          curl --fail --location "${WOL_ENGINE_RELEASE_URL}/wol-engine-${WOL_ENGINE_COMMIT}-ios-arm64.zip" -o "/tmp/wol-sdk/wol-engine-${WOL_ENGINE_COMMIT}-ios-arm64.zip"
-          curl --fail --location "${WOL_ENGINE_RELEASE_URL}/wol-engine-${WOL_ENGINE_COMMIT}-ios-arm64.zip.sha256" -o "/tmp/wol-sdk/wol-engine-${WOL_ENGINE_COMMIT}-ios-arm64.zip.sha256"
+          curl --fail --location --retry 4 --retry-delay 5 --retry-all-errors "${WOL_ENGINE_RELEASE_URL}/wol-engine-${WOL_ENGINE_COMMIT}-ios-arm64.zip" -o "/tmp/wol-sdk/wol-engine-${WOL_ENGINE_COMMIT}-ios-arm64.zip"
+          curl --fail --location --retry 4 --retry-delay 5 --retry-all-errors "${WOL_ENGINE_RELEASE_URL}/wol-engine-${WOL_ENGINE_COMMIT}-ios-arm64.zip.sha256" -o "/tmp/wol-sdk/wol-engine-${WOL_ENGINE_COMMIT}-ios-arm64.zip.sha256"
           (cd /tmp/wol-sdk && shasum -a 256 -c "wol-engine-${WOL_ENGINE_COMMIT}-ios-arm64.zip.sha256")
           unzip -q "/tmp/wol-sdk/wol-engine-${WOL_ENGINE_COMMIT}-ios-arm64.zip" -d addons/wol_engine
           EDITOR_REL=$(python3 -c "import json; print(json.load(open('addons/wol_engine/RUNTIME.json'))['editor'])")
           chmod +x "addons/wol_engine/${EDITOR_REL}"
           echo "GODOT_BIN=${PWD}/addons/wol_engine/${EDITOR_REL}" >> "$GITHUB_ENV"
-          curl --fail --location "https://downloads.godotengine.org/?version=${GODOT_VERSION}&flavor=stable&slug=mono_export_templates.tpz&platform=templates" -o /tmp/templates.tpz
+          curl --fail --location --retry 4 --retry-delay 5 --retry-all-errors "https://downloads.godotengine.org/?version=${GODOT_VERSION}&flavor=stable&slug=mono_export_templates.tpz&platform=templates" -o /tmp/templates.tpz
           unzip -q /tmp/templates.tpz -d /tmp/templates_raw
           mv /tmp/templates_raw/templates/* "$HOME/Library/Application Support/Godot/export_templates/${GODOT_TEMPLATE_DIR}/"
 
