@@ -473,8 +473,16 @@ public partial class StageScene : Node3D
         ClearSliceCutsceneState();
         _notice.Text = "";
         _program.Text = "";
-        _stageFadeAlpha = 0.75f;
-        if (_fadeRect is not null) _fadeRect.Color = new Color(0f, 0f, 0f, _stageFadeAlpha);
+        if (_scriptCutsceneMode)
+        {
+            _stageFadeAlpha = 0f;
+            if (!preserveLiveEvent && _fadeRect is not null) _fadeRect.Color = new Color(0f, 0f, 0f, 1f);
+        }
+        else
+        {
+            _stageFadeAlpha = 0.75f;
+            if (_fadeRect is not null) _fadeRect.Color = new Color(0f, 0f, 0f, _stageFadeAlpha);
+        }
         if (_dialoguePanel is not null) _dialoguePanel.Visible = false;
         if (_campPanel is not null) _campPanel.Visible = false;
         if (_shopPanel is not null) _shopPanel.Visible = false;
@@ -831,7 +839,7 @@ public partial class StageScene : Node3D
                     if (hasStaticRoom || InOverworld) continue;
                     float spanX = maxX - minX;
                     float spanY = maxY - minY;
-                    if (spanX > 5000f && !placedTerrain)
+                    if (!_scriptCutsceneMode && spanX > 5000f && !placedTerrain)
                     {
                         // Align the real desert canyon & railroad tracks directly beneath the train cars:
                         // find the narrowest track-rail part in Z so the rails run dead-center along Z = 0.
@@ -1138,7 +1146,8 @@ public partial class StageScene : Node3D
                 initialCam.LookAtFromPosition(initialEye, initialTarget, Vector3.Up);
             _field.ControlEnabled = false;
             _field.EventControlledInput = true;
-            _field.FollowCamera("0");
+            if (_scriptCutsceneMode) _field.SetCameraScriptMode(true);
+            else _field.FollowCamera("0");
             _field.PrepareDirectionalLight("stage");
             _field.SetDirectionalLight("stage", new Color(1.0f, 0.94f, 0.84f), new Vector3(-0.4f, -1f, -0.6f));
             _field.SetAmbientLight(new Color(0.45f, 0.42f, 0.46f));
@@ -3626,7 +3635,7 @@ public partial class StageScene : Node3D
 
     public override void _Process(double delta)
     {
-        if (_stageFadeAlpha > 0f && _fadeRect is not null)
+        if (!ScriptCutsceneActive && _stageFadeAlpha > 0f && _fadeRect is not null)
         {
             _stageFadeAlpha = Math.Max(0f, _stageFadeAlpha - (float)delta * 3.5f);
             _fadeRect.Color = new Color(0f, 0f, 0f, _stageFadeAlpha);

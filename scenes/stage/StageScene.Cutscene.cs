@@ -68,8 +68,9 @@ public partial class StageScene
     private sealed class ScrollingPropState
     {
         public int ActorId;
-        public float Speed;
-        public float Period;
+        public float StepPerSecond;
+        public float Span;
+        public int Axis;
         public Vector3 Origin;
         public float Offset;
     }
@@ -85,8 +86,7 @@ public partial class StageScene
     private bool _scriptCutsceneMode;
     private float _dialogueAutoAdvanceTimer;
     private bool _windowIsAnnouncement;
-    private bool _trainConvoyActive;
-    private float _trainConvoyOffset;
+
 
     // Screen fade interpolation state driven by 0x0F FADE.
     private bool _fadeActive;
@@ -179,8 +179,9 @@ public partial class StageScene
         _cameraTrack.RumbleAmp = 0f;
         _cutsceneBeat = 0;
         _dialogueAutoAdvanceTimer = 0f;
-        _trainConvoyActive = false;
-        _trainConvoyOffset = 0f;
+        if (_chapterCard is not null) _chapterCard.Visible = false;
+        _chapterCardTimer = 0f;
+
     }
 
     private void WireCutsceneHostEvents(Wild3Host host)
@@ -396,15 +397,19 @@ public partial class StageScene
         _attachedActors.Add((childActor, parentActor, slot));
     }
 
-    private void HandleScriptScrollingProp(int actorId, int speed, int period, int axis)
+    private void HandleScriptScrollingProp(int actorId, int stepPerFrame, int periodFrames, int axis)
     {
         Node3D? node = ResolveOrSpawnScriptActor(actorId);
         if (node is null) return;
+        float span = MathF.Abs(stepPerFrame * Math.Max(1, periodFrames));
+        if (span < 1f) return;
+        _scrollingProps.RemoveAll(sp => sp.ActorId == actorId);
         _scrollingProps.Add(new ScrollingPropState
         {
             ActorId = actorId,
-            Speed = speed * 12f,
-            Period = Math.Max(400f, period * 60f),
+            StepPerSecond = stepPerFrame * 60f,
+            Span = span,
+            Axis = axis,
             Origin = node.Position,
             Offset = 0f,
         });
@@ -884,30 +889,23 @@ public partial class StageScene
             }
         }
 
-        // Tick coupled train convoy (hook 46) along the desert rail line.
-        if (_trainConvoyActive)
-        {
-            _trainConvoyOffset += dt * 420f;
-            float baseX = _cameraTrack.HasTarget ? _cameraTrack.TargetCurrent.X : 16055f;
-            float baseZ = _cameraTrack.HasTarget ? _cameraTrack.TargetCurrent.Z : 5750f;
-            for (int carIdx = 0; carIdx < 8; carIdx++)
-            {
-                int carActor = 11 + carIdx;
-                if (_scriptActors.TryGetValue(carActor, out Node3D? car) && GodotObject.IsInstanceValid(car))
-                {
-                    car.Visible = true;
-                    car.Position = new Vector3(baseX - carIdx * 780f + (_trainConvoyOffset % 2400f) - 1200f, 0f, baseZ);
-                }
-            }
-        }
-
-        // Tick scrolling scenery props (hook 2).
+        // Tick scrolling scenery props (hook 1 / hook 2).
         foreach (ScrollingPropState sp in _scrollingProps)
         {
             if (_scriptActors.TryGetValue(sp.ActorId, out Node3D? node) && GodotObject.IsInstanceValid(node))
             {
-                sp.Offset = (sp.Offset + sp.Speed * dt) % sp.Period;
-                node.Position = sp.Origin + new Vector3(-sp.Offset, 0f, 0f);
+                sp.Offset += sp.StepPerSecond * dt;
+                if (sp.StepPerSecond >= 0f)
+                {
+                    while (sp.Offset >= sp.Span) sp.Offset -= sp.Span;
+                }
+                else
+                {
+                    while (sp.Offset <= -sp.Span) sp.Offset += sp.Span;
+                }
+                node.Position = sp.Axis == 1
+                    ? sp.Origin + new Vector3(0f, 0f, sp.Offset)
+                    : sp.Origin + new Vector3(sp.Offset, 0f, 0f);
             }
         }
 
@@ -1078,11 +1076,7 @@ public partial class StageScene
 
     private void HandleScriptStageHook(int hook, int a1, int a2, int a3, int a4, int a5, int a6)
     {
-        if (hook == 46)
-        {
-            _trainConvoyActive = !_trainConvoyActive;
-        }
-        else if (hook == 35)
+        if (hook == 39 && a1 == 35)
         {
             ShowChapterTitleCard("WILD ARMS 3", "New Runaway Express");
         }

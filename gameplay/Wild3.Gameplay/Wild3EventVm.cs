@@ -839,12 +839,7 @@ public sealed class Wild3EventVm
             case 2020:
                 context.Host.SetActorAlpha(v1, v2);
                 break;
-            case 2029:
-                context.Host.ScaleActor(0, v1, v2, v3);
-                break;
-            case 2030:
-            case 2031:
-            case 2033:
+            case 2087:
                 context.Host.ScaleActor(v1, v2, v3, v4);
                 break;
             case 2070:
@@ -890,7 +885,7 @@ public sealed class Wild3EventVm
             case 1:
             case 2:
                 if (context.Variables.Count > 4)
-                    context.Host.SetScrollingProp(context.Variables[1], context.Variables[4], context.Variables[3], context.Variables[2]);
+                    context.Host.SetScrollingProp(context.Variables[1], context.Variables[3], context.Variables[4], context.Variables[2]);
                 break;
         }
     }
