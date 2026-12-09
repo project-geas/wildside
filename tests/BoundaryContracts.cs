@@ -2223,16 +2223,17 @@ public partial class BoundaryContracts : Node
                 if (bMy.SelectBestMysticItem() != Wild3ItemIds.ReviveFruit)
                     throw new InvalidOperationException("SelectBestMysticItem did not prioritize ReviveFruit for KO ally.");
             }
-            // Phase 253: Wild3EventVm OpPlace facing, OpWaitShort WaitFrames=1, and OpPlayBgm(0) StopSound.
+            // Phase 253: Wild3EventVm OpPlace 3-axis rotY facing, OpActorHide (0x18), OpWait (0x0D), and OpPlayBgm(0) StopSound.
             {
                 var vm253 = new Wild3EventVm();
                 var host253 = new RecordingHost();
                 var m253 = vm253.Create(host253);
-                // 0x11 place(actor=2, x=10, y=0, z=20, rot=90, anim=0, speed=4, flags=0), 0x1B bgm(0), 0x18 act_action_wait(0), 0x00 ret
+                // 0x11 place(actor=2, x=10, y=0, z=20, rotX=0, rotY=90, rotZ=0, flags=0), 0x1B bgm(0), 0x18 act_hide(0), 0x0D wait(1), 0x00 ret
                 byte[] progBytes = [
-                    0x11, 2, 0, 10, 0, 0, 0, 20, 0, 90, 0, 0, 0, 4, 0, 0, 0,
+                    0x11, 2, 0, 10, 0, 0, 0, 20, 0, 0, 0, 90, 0, 0, 0, 0, 0,
                     0x1B, 0, 0, 0,
                     0x18, 0, 0,
+                    0x0D, 1, 0,
                     0x00
                 ];
                 var prog253 = new ScriptProgram(Wild3EventVm.Name, "phase253", 0, progBytes, [0], 0);
@@ -2451,6 +2452,64 @@ public partial class BoundaryContracts : Node
                 int chargedBounce = b268.LastReflectedDamage;
                 if (chargedBounce != baseBounce * 3 / 2 || boss268.Charged)
                     throw new InvalidOperationException($"Charged Reflect bounce mismatch: base={baseBounce}, charged={chargedBounce}, stillCharged={boss268.Charged}.");
+            }
+            // Full 36-opcode Wild3EventVm contract: verify 0x03 (mode 3), 0x05, 0x15, 0x16, 0x17, 0x18, 0x1A, 0x1B (play/stop/restore), 0x1C, 0x1E, 0x1F, 0x20, 0x21, 0x22, 0x23.
+            {
+                var vmAll = new Wild3EventVm();
+                var hostAll = new RecordingHost();
+                var mAll = vmAll.Create(hostAll);
+                byte[] fullOps = [
+                    // 0x03 win_open mode=3 spk=-9 rect=(34, 24, 32, 592, 136)
+                    0x03, 3, 0xF7, 0xFF, 34, 0, 24, 0, 32, 0, 0x50, 0x02, 136, 0,
+                    // 0x15 act_anim(actor=0, anim=16385, flags=0)
+                    0x15, 0, 0, 0x01, 0x40, 0, 0,
+                    // 0x16 scene_tint(4096,4096,4096 -> 3198,3198,3198, 4096)
+                    0x16, 0x00, 0x10, 0x00, 0x10, 0x00, 0x10, 0x7E, 0x0C, 0x7E, 0x0C, 0x7E, 0x0C, 0x00, 0x10,
+                    // 0x17 act_show(121), 0x18 act_hide(121)
+                    0x17, 121, 0,
+                    0x18, 121, 0,
+                    // 0x1A sfx(15, vol=32, flags=0)
+                    0x1A, 15, 32, 0,
+                    // 0x1B bgm(5, 0), bgm(0, 0), bgm(255, 0) -> restores track 5!
+                    0x1B, 5, 0, 0,
+                    0x1B, 0, 0, 0,
+                    0x1B, 0xFF, 0, 0,
+                    // 0x1C effect_battle(id=42, param=7, mode=0)
+                    0x1C, 42, 0, 7, 0, 0,
+                    // 0x1E screen_overlay(alpha=96, 0, 0, 640, 224)
+                    0x1E, 96, 0, 0, 0, 0, 0, 0x80, 0x02, 224, 0,
+                    // 0x1F scene_tint_move(3198.. -> 4096.., 4096)
+                    0x1F, 0x7E, 0x0C, 0x7E, 0x0C, 0x7E, 0x0C, 0x00, 0x10, 0x00, 0x10, 0x00, 0x10, 0x00, 0x10,
+                    // 0x20 act_look(151, 150)
+                    0x20, 151, 0, 150, 0,
+                    // 0x21 subsys
+                    0x21,
+                    // 0x22 battle_formation(389)
+                    0x22, 0x85, 0x01,
+                    // 0x23 party_roster(4, 0, 1, 2, 3)
+                    0x23, 4, 0, 0, 0, 1, 0, 2, 0, 3, 0,
+                    // 0x05 win_close_wait
+                    0x05,
+                    0x00
+                ];
+                mAll.Start(new ScriptProgram(Wild3EventVm.Name, "all36", 0, fullOps, [0], 0), 0);
+                mAll.Run();
+                if (vmAll.LastActorAnimation is not { Actor: 0, AnimationId: 16385 })
+                    throw new InvalidOperationException("Opcode 0x15 act_anim did not decode properly.");
+                if (vmAll.LastSceneTint is not { ToR: 4096, FromR: 3198 })
+                    throw new InvalidOperationException("Opcode 0x16/0x1F scene_tint did not decode properly.");
+                if (vmAll.CurrentBgmId != 5)
+                    throw new InvalidOperationException($"Opcode 0x1B BGM restore (0xFF) expected 5, got {vmAll.CurrentBgmId}.");
+                if (vmAll.LastScriptEffect is not { Id: 42, Parameter: 7, Mode: 0 })
+                    throw new InvalidOperationException("Opcode 0x1C effect_battle did not decode properly.");
+                if (vmAll.ActiveScreenOverlay is not { Alpha: 96, Width: 640, Height: 224 })
+                    throw new InvalidOperationException("Opcode 0x1E screen_overlay did not decode properly.");
+                if (vmAll.LastEffectOrBattle != 389)
+                    throw new InvalidOperationException($"Opcode 0x22 battle_formation expected 389, got {vmAll.LastEffectOrBattle}.");
+                if (vmAll.LastPartyRoster is not { Count: 4, Slot0: 0, Slot1: 1, Slot2: 2, Slot3: 3 })
+                    throw new InvalidOperationException("Opcode 0x23 party_roster did not decode properly.");
+                if (mAll.Status != ScriptStatus.Waiting || vmAll.WaitMode != -5)
+                    throw new InvalidOperationException("Opcode 0x05 win_close_wait did not yield with WaitMode=-5.");
             }
             GD.Print("BOUNDARY_CONTRACTS_OK: the script libraries name no engine type; the interpreter runs, budgets, calls and faults with the script address; the scanner lists the opcodes a program uses");
             GetTree().Quit(0);

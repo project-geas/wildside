@@ -826,7 +826,7 @@ public sealed class Wild3Map
                 rgba[dst] = r;
                 rgba[dst + 1] = g;
                 rgba[dst + 2] = b;
-                rgba[dst + 3] = 255;
+                rgba[dst + 3] = (byte)Math.Min(255, palAll[pIdx + 3] * 2);
                 int luma = r + g + b;
                 lumaSum += luma;
                 if (i > 0) detailSum += Math.Abs(luma - prevLuma);
@@ -857,4 +857,225 @@ public sealed class Wild3Map
                 result.Add(scored[i].Tex);
         return result;
     }
+
+    /// <summary>
+    /// Decodes all 8bpp stage textures in slice <paramref name="sliceIndex"/> in exact disc block order
+    /// (<c>blk[22 + k]</c> paired with CSM1-unswizzled palette <c>k</c> from <c>blk[21]</c>), so material
+    /// <c>TextureIndex</c> values map 1-to-1 to their true PS2 texture sheets.
+    /// </summary>
+    public IReadOnlyList<Wild3StageTexture> DecodeStageTexturesByIndex(int sliceIndex)
+    {
+        if (sliceIndex < 0 || sliceIndex >= Slices.Count) return [];
+        Wild3MapSlice slice = Slices[sliceIndex];
+        if (slice.Blocks.Count <= 22) return [];
+
+        long palOff = OffsetOf(slice, slice.Blocks[21]);
+        long palLen = BlockLength(slice, 21);
+        int palCount = (int)(palLen / 1024);
+        if (palOff < 0 || palCount <= 0) return [];
+
+        using var reader = new FileStream(Path, FileMode.Open, FileAccess.Read, FileShare.Read);
+        byte[] palAll = new byte[palCount * 1024];
+        reader.Seek(palOff, SeekOrigin.Begin);
+        int pRead = 0;
+        while (pRead < palAll.Length)
+        {
+            int n = reader.Read(palAll, pRead, palAll.Length - pRead);
+            if (n <= 0) break;
+            pRead += n;
+        }
+        if (pRead < 1024) return [];
+
+        int texCount = slice.Blocks.Count - 22;
+        var result = new List<Wild3StageTexture>(texCount);
+        for (int k = 0; k < texCount; k++)
+        {
+            long tOff = OffsetOf(slice, slice.Blocks[22 + k]);
+            long tLen = BlockLength(slice, 22 + k);
+            (int w, int h) = tLen switch
+            {
+                0x40000 => (512, 512),
+                0x20000 => (512, 256),
+                0x10000 => (256, 256),
+                0x8000 => (256, 128),
+                0x4000 => (128, 128),
+                0x2000 => (128, 64),
+                0x1000 => (64, 64),
+                0x800 => (64, 32),
+                0x400 => (32, 32),
+                0x200 => (32, 16),
+                0x100 => (16, 16),
+                _ => (0, 0),
+            };
+            if (tOff < 0 || w == 0) continue;
+
+            byte[] raw = new byte[w * h];
+            reader.Seek(tOff, SeekOrigin.Begin);
+            int rRead = 0;
+            while (rRead < raw.Length)
+            {
+                int n = reader.Read(raw, rRead, raw.Length - rRead);
+                if (n <= 0) break;
+                rRead += n;
+            }
+            if (rRead < raw.Length) continue;
+
+            int palBase = (k % palCount) * 1024;
+            byte[] rgba = new byte[w * h * 4];
+            for (int i = 0; i < w * h; i++)
+            {
+                int ci = raw[i];
+                int blk = ci & 0x18;
+                if (blk == 0x08) ci += 8;
+                else if (blk == 0x10) ci -= 8;
+                int pIdx = palBase + ci * 4;
+                int dst = i * 4;
+                rgba[dst] = palAll[pIdx];
+                rgba[dst + 1] = palAll[pIdx + 1];
+                rgba[dst + 2] = palAll[pIdx + 2];
+                rgba[dst + 3] = 255;
+            }
+            result.Add(new Wild3StageTexture(k, w, h, rgba));
+        }
+        return result;
+    }
+
+    /// <summary>
+    /// Reads every 3D stage model in <paramref name="slice"/> with its real per-material texture bindings:
+    /// static room models (<c>blk[6]+blk[8]</c> and <c>blk[11]+blk[13]</c>) and dynamic pool models in
+    /// <c>blk[16]</c> (6-section stride <c>sec[i-2]</c> draw header + <c>sec[i]</c> mesh).
+    /// </summary>
+    public IReadOnlyList<Wild3StageModel> StageModels(Wild3MapSlice slice)
+    {
+        var models = new List<Wild3StageModel>();
+        // blk[0] holds the 0x30-byte-per-model global texture remap table starting at 0x40:
+        // slot 0 = static blk[8], slot 1 = static blk[13], slot 2+m = dynamic blk[16] model m.
+        byte[] texRemap = slice.Blocks.Count > 0 ? Block(slice, 0) : [];
+
+        // Static room models: blk[6]+blk[8] (slot 0) and blk[11]+blk[13] (slot 1).
+        foreach ((int slot, int drawBlk, int meshBlk) in new[] { (0, 6, 8), (1, 11, 13) })
+        {
+            if (meshBlk >= slice.Blocks.Count) continue;
+            long mOff = OffsetOf(slice, slice.Blocks[meshBlk]);
+            long mLen = BlockLength(slice, meshBlk);
+            if (mOff < 0 || mLen <= Wild3PackedBlock.SizeBytes + Wild3PackedBlock.MeshHeader.Length) continue;
+            byte[] mRaw = Read(mOff, (int)mLen);
+            uint expSize = BinaryPrimitives.ReadUInt32LittleEndian(mRaw.AsSpan(0, Wild3PackedBlock.SizeBytes));
+            if (expSize < 64 || expSize > 8_000_000 || (expSize & 0xFu) != 0) continue;
+            byte[] expanded;
+            try { expanded = new Wild3PackedBlock(mRaw).Expand(); }
+            catch (InvalidDataException) { continue; }
+            byte[] dRaw = Block(slice, drawBlk);
+            Wild3StageModel model = ReadModelWithMaterials(dRaw, expanded, texRemap, slot, isStaticRoom: true);
+            if (model.Parts.Count > 0) models.Add(model);
+        }
+
+        // Dynamic prop/object pool in blk[16]: 6-section stride (draw, skel, mesh, anm, pad, next).
+        if (slice.Blocks.Count > 16)
+        {
+            long pOff = OffsetOf(slice, slice.Blocks[16]);
+            long pLen = BlockLength(slice, 16);
+            if (pOff >= 0 && pLen > 64)
+            {
+                byte[] pool = Read(pOff, (int)pLen);
+                uint first = BinaryPrimitives.ReadUInt32LittleEndian(pool);
+                if (first >= 24 && first < (uint)pool.Length && first % 4 == 0)
+                {
+                    int secCount = (int)(first / 4);
+                    var secs = new uint[secCount];
+                    for (int s = 0; s < secCount; s++)
+                        secs[s] = BinaryPrimitives.ReadUInt32LittleEndian(pool.AsSpan(s * 4, 4));
+                    int dynSlot = 0;
+                    for (int s = 2; s < secCount; s++)
+                    {
+                        uint mStart = secs[s];
+                        if (mStart == 0 || mStart >= (uint)pool.Length) continue;
+                        uint mEnd = (s + 1 < secCount && secs[s + 1] > mStart) ? secs[s + 1] : (uint)pool.Length;
+                        int mSize = (int)(mEnd - mStart);
+                        if (mSize <= Wild3PackedBlock.SizeBytes + Wild3PackedBlock.MeshHeader.Length) continue;
+                        if (!Wild3PackedBlock.IsMeshHeader(pool.AsSpan((int)mStart + Wild3PackedBlock.SizeBytes))) continue;
+                        byte[] mBuf = new byte[mSize];
+                        Buffer.BlockCopy(pool, (int)mStart, mBuf, 0, mSize);
+                        byte[] dBuf = [];
+                        if (s >= 2 && secs[s - 2] > 0 && secs[s - 2] < (uint)pool.Length)
+                        {
+                            uint dStart = secs[s - 2];
+                            uint dEnd = (secs[s - 1] > dStart) ? secs[s - 1] : mStart;
+                            if (dEnd > dStart && dEnd <= (uint)pool.Length)
+                            {
+                                dBuf = new byte[dEnd - dStart];
+                                Buffer.BlockCopy(pool, (int)dStart, dBuf, 0, dBuf.Length);
+                            }
+                        }
+                        Wild3StageModel model = ReadModelWithMaterials(dBuf, new Wild3PackedBlock(mBuf).Expand(), texRemap, 2 + dynSlot, isStaticRoom: false);
+                        dynSlot++;
+                        if (model.Parts.Count > 0) models.Add(model);
+                    }
+                }
+            }
+        }
+        return models;
+    }
+
+    private static int RemapTexture(byte[] texRemap, int modelSlot, int localTexId)
+    {
+        int rowOff = 0x40 + modelSlot * 0x30;
+        if (localTexId >= 0 && localTexId < 0x30 && rowOff + localTexId < texRemap.Length)
+        {
+            byte mapped = texRemap[rowOff + localTexId];
+            if (mapped != 0xFF) return mapped;
+        }
+        return localTexId;
+    }
+
+    private static Wild3StageModel ReadModelWithMaterials(byte[] drawHeader, byte[] expandedMesh, byte[] texRemap, int modelSlot, bool isStaticRoom)
+    {
+        var parts = new List<Wild3StageModelPart>();
+        if (drawHeader.Length >= 0x40)
+        {
+            uint firstOff = BinaryPrimitives.ReadUInt32LittleEndian(drawHeader.AsSpan(0, 4));
+            if (firstOff >= 0x10 && firstOff < (uint)drawHeader.Length && (firstOff & 3u) == 0)
+            {
+                int secCount = (int)(firstOff / 4);
+                for (int si = 0; si < secCount; si++)
+                {
+                    uint secOff = BinaryPrimitives.ReadUInt32LittleEndian(drawHeader.AsSpan(si * 4, 4));
+                    if (secOff == 0 || secOff == 0xFFFFFFFFu || secOff + 0x20 > (uint)drawHeader.Length) continue;
+                    int matCount = (int)BinaryPrimitives.ReadUInt32LittleEndian(drawHeader.AsSpan((int)secOff + 0x0C, 4));
+                    if (matCount <= 0 || matCount > 256 || (long)secOff + 0x20 + matCount * 16L > drawHeader.Length) continue;
+                    for (int m = 0; m < matCount; m++)
+                    {
+                        int entryOff = (int)secOff + 0x20 + m * 16;
+                        uint matFlags = BinaryPrimitives.ReadUInt32LittleEndian(drawHeader.AsSpan(entryOff, 4));
+                        bool isAdditive = matFlags == 0x0Au;
+                        int relOff = (int)BinaryPrimitives.ReadUInt32LittleEndian(drawHeader.AsSpan(entryOff + 4, 4));
+                        int byteLen = (int)BinaryPrimitives.ReadUInt32LittleEndian(drawHeader.AsSpan(entryOff + 8, 4));
+                        int localTex = (int)(BinaryPrimitives.ReadUInt32LittleEndian(drawHeader.AsSpan(entryOff + 12, 4)) & 0xFFu);
+                        int globalTex = RemapTexture(texRemap, modelSlot, localTex);
+                        int start = 0x10 + relOff;
+                        if (relOff < 0 || byteLen <= 0 || start < 0 || start + byteLen > expandedMesh.Length) continue;
+                        byte[] sliceBytes = new byte[byteLen];
+                        Buffer.BlockCopy(expandedMesh, start, sliceBytes, 0, byteLen);
+                        Wild3StageMesh partMesh = Wild3StageMesh.Read(sliceBytes);
+                        if (partMesh.TriangleCount > 0)
+                            parts.Add(new Wild3StageModelPart(partMesh, globalTex, isAdditive));
+                    }
+                }
+            }
+        }
+        if (parts.Count == 0)
+        {
+            Wild3StageMesh whole = Wild3StageMesh.Read(expandedMesh);
+            if (whole.TriangleCount > 0)
+                parts.Add(new Wild3StageModelPart(whole, RemapTexture(texRemap, modelSlot, 0)));
+        }
+        return new Wild3StageModel(isStaticRoom, parts);
+    }
 }
+
+/// <summary>One material sub-mesh of a stage model with its exact PS2 texture index in the slice.</summary>
+public sealed record Wild3StageModelPart(Wild3StageMesh Mesh, int TextureIndex, bool IsAdditive = false);
+
+/// <summary>One 3D stage model (static room geometry or dynamic prop pool entry) with per-material parts.</summary>
+public sealed record Wild3StageModel(bool IsStaticRoom, IReadOnlyList<Wild3StageModelPart> Parts);
+

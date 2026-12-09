@@ -20,7 +20,8 @@ public readonly record struct WildArmsThing(int Kind, string? Text, IReadOnlyLis
 /// <param name="Speaker">The name above the text; empty when nobody speaks.</param>
 /// <param name="Portrait">The portrait the speaker is drawn with, or -1 for none.</param>
 /// <param name="Text">The text of the message.</param>
-public readonly record struct WildArmsMessage(string Speaker, int Portrait, string Text);
+/// <param name="AutoAdvanceFrames">Optional frame duration after which a scripted message auto-advances (0 = wait for input).</param>
+public readonly record struct WildArmsMessage(string Speaker, int Portrait, string Text, int AutoAdvanceFrames = 0);
 
 /// <summary>A sound the script starts: what kind of sound it is, which one, and how loud and where.</summary>
 /// <param name="Bank">The sound bank the sound is in.</param>
@@ -37,6 +38,36 @@ public readonly record struct WildArmsSound(int Bank, int Sound, int Volume, int
 /// <param name="Wait">Whether the script waits for the move to finish.</param>
 public readonly record struct WildArmsMove(int Actor, int X, int Z, int Speed, bool Wait);
 
+/// <summary>A direct 3D actor placement with 3-axis rotation in fixed-point turns (4096 = 360 degrees).</summary>
+public readonly record struct WildArmsActorPlacement(
+    int Actor,
+    int X,
+    int Y,
+    int Z,
+    int RotX,
+    int RotY,
+    int RotZ,
+    int Flags);
+
+/// <summary>One command inside a concurrent scripted actor track.</summary>
+public enum WildArmsPathStepKind
+{
+    Waypoint,
+    Move,
+    Rotate,
+    PlayAnimation,
+    WaitBeat,
+    WaitComplete,
+    SetTiming,
+    SetMode,
+}
+
+/// <summary>A single step in a concurrent actor choreography track.</summary>
+public readonly record struct WildArmsPathStep(WildArmsPathStepKind Kind, int A, int B = 0, int C = 0, int D = 0);
+
+/// <summary>A concurrent per-actor choreography track driven by script beat counters and frame timers.</summary>
+public readonly record struct WildArmsActorTrack(int Actor, IReadOnlyList<WildArmsPathStep> Steps);
+
 /// <summary>The camera the script asks for: where it looks, what it follows and how it moves.</summary>
 /// <param name="X">The camera's field x.</param>
 /// <param name="Z">The camera's field z.</param>
@@ -44,3 +75,30 @@ public readonly record struct WildArmsMove(int Actor, int X, int Z, int Speed, b
 /// <param name="FollowActor">The actor the camera follows, or -1 for a fixed camera.</param>
 /// <param name="Speed">How fast the camera moves to its new place.</param>
 public readonly record struct WildArmsCamera(int X, int Z, int Height, int FollowActor, int Speed);
+
+/// <summary>A single keyframe inside a scripted camera track.</summary>
+public readonly record struct WildArmsCameraKeyframe(int Type, int Beat, int X, int Y, int Z, int Duration);
+
+/// <summary>A concurrent keyframed camera track synchronized to the script's beat counter.</summary>
+public readonly record struct WildArmsCameraTrack(IReadOnlyList<WildArmsCameraKeyframe> Keyframes, bool AutoAdvance = false);
+
+/// <summary>A screen fade or flash transition requested by a script.</summary>
+public readonly record struct WildArmsFade(byte FromR, byte FromG, byte FromB, byte ToR, byte ToG, byte ToB, byte BlendMode, byte Frames);
+
+/// <summary>A dialogue or announcement window opened by opcode <c>0x03</c>.</summary>
+public readonly record struct WildArmsWindow(byte Mode, short SpeakerId, short Style, short X, short Y, short Width, short Height);
+
+/// <summary>An actor animation command requested by opcode <c>0x15</c>.</summary>
+public readonly record struct WildArmsActorAnimation(int Actor, int AnimationId, int Flags);
+
+/// <summary>A scene ambient tint / color scale transition requested by opcodes <c>0x16</c> / <c>0x1F</c> (4096 = 1.0).</summary>
+public readonly record struct WildArmsSceneTint(int FromR, int FromG, int FromB, int ToR, int ToG, int ToB, int DurationOrSpeed);
+
+/// <summary>A screen-space blur/tint overlay requested by opcode <c>0x1E</c>.</summary>
+public readonly record struct WildArmsScreenOverlay(int Alpha, int X, int Y, int Width, int Height);
+
+/// <summary>A visual effect or scripted encounter trigger requested by opcode <c>0x1C</c>.</summary>
+public readonly record struct WildArmsScriptEffect(int Id, int Parameter, int Mode);
+
+/// <summary>A scripted party roster configuration requested by opcode <c>0x23</c>.</summary>
+public readonly record struct WildArmsPartyRoster(int Count, int Slot0, int Slot1, int Slot2, int Slot3);

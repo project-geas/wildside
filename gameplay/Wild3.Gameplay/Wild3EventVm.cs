@@ -74,6 +74,7 @@ public sealed class Wild3EventVm
     private readonly Random _random;
     private readonly Wild3World? _world;
     private readonly Wild3Catalog? _catalog;
+    private Wild3EventImage? _currentImage;
     private int _loopWraps;
 
     private int _accumulator;
@@ -117,8 +118,31 @@ public sealed class Wild3EventVm
     /// <summary>Program counter offsets recorded when <see cref="EnableTrace"/> is enabled.</summary>
     public IReadOnlyList<int> TraceLog => _trace;
 
-    /// <summary>Most recent BGM track ID requested by opcode <c>0x19</c>, or -1 if none.</summary>
+    private int _previousBgmId = -1;
+
+    /// <summary>Most recent BGM track ID requested by opcode <c>0x1B</c>, or -1 if none.</summary>
     public int CurrentBgmId { get; private set; } = -1;
+
+    /// <summary>Most recent window opened by opcode <c>0x03</c>, if any.</summary>
+    public WildArmsWindow? CurrentWindow { get; private set; }
+
+    /// <summary>Most recent actor animation requested by opcode <c>0x15</c>, if any.</summary>
+    public WildArmsActorAnimation? LastActorAnimation { get; private set; }
+
+    /// <summary>Most recent scene tint requested by opcodes <c>0x16</c> / <c>0x1F</c>, if any.</summary>
+    public WildArmsSceneTint? LastSceneTint { get; private set; }
+
+    /// <summary>Most recent screen overlay requested by opcode <c>0x1E</c>, if any.</summary>
+    public WildArmsScreenOverlay? ActiveScreenOverlay { get; private set; }
+
+    /// <summary>Most recent scripted effect requested by opcode <c>0x1C</c>, if any.</summary>
+    public WildArmsScriptEffect? LastScriptEffect { get; private set; }
+
+    /// <summary>Most recent subsystem id invoked by opcode <c>0x21</c>, or -1 if none.</summary>
+    public int LastSubsystem { get; private set; } = -1;
+
+    /// <summary>Most recent party roster configured by opcode <c>0x23</c>, if any.</summary>
+    public WildArmsPartyRoster? LastPartyRoster { get; private set; }
 
     /// <summary>Current dialogue window mode set by opcode <c>0x03</c>.</summary>
     public byte WindowMode => _windowMode;
@@ -132,6 +156,15 @@ public sealed class Wild3EventVm
     /// <summary>Frame count requested by the most recent <c>0x0D</c> wait opcode (0 if not a timed wait).</summary>
     public int WaitFrames { get; private set; }
 
+    /// <summary>Wait mode from the most recent <c>0x0D</c> wait opcode (0 for positive frame wait, negative for sync wait).</summary>
+    public short WaitMode { get; private set; }
+
+    /// <summary>Optional wait argument (e.g. target actor id for modes -2/-6, or frame count for mode -15).</summary>
+    public short WaitArg { get; private set; }
+
+    /// <summary>Most recent cutscene beat value written to variable 122.</summary>
+    public int CutsceneBeat { get; private set; }
+
     /// <summary>True when the VM yielded on <c>0x06</c>/<c>0x07</c> waiting for the player to advance dialogue.</summary>
     public bool WaitingForMessage { get; private set; }
 
@@ -139,8 +172,13 @@ public sealed class Wild3EventVm
     public void ClearWait()
     {
         WaitFrames = 0;
+        WaitMode = 0;
+        WaitArg = 0;
         WaitingForMessage = false;
     }
+
+    /// <summary>Clears <see cref="PendingWarp"/> once the host has processed the stage/slice transition.</summary>
+    public void ClearPendingWarp() => PendingWarp = null;
 
     /// <summary>The current Gella balance accessible to event expressions (<c>0x21</c>).</summary>
     public int Gella
@@ -181,6 +219,7 @@ public sealed class Wild3EventVm
     public void Start(ScriptMachine machine, Wild3EventImage image, int eventIndex, string name)
     {
         ResetExecutionState();
+        _currentImage = image;
         machine.BeforeFetch = WrapLoopBeforeFetch;
         ScriptProgram program = image.ToEventProgram(name);
         if (eventIndex < 0 || eventIndex >= program.Entries.Count)
@@ -204,11 +243,22 @@ public sealed class Wild3EventVm
         LastCamera = null;
         ExecutedInstructions = 0;
         _trace.Clear();
+        _previousBgmId = -1;
         CurrentBgmId = -1;
+        CurrentWindow = null;
+        LastActorAnimation = null;
+        LastSceneTint = null;
+        ActiveScreenOverlay = null;
+        LastScriptEffect = null;
+        LastSubsystem = -1;
+        LastPartyRoster = null;
         MaxCallDepth = 0;
         Array.Clear(_actorFacings);
         LastEffectOrBattle = -1;
         WaitFrames = 0;
+        WaitMode = 0;
+        WaitArg = 0;
+        CutsceneBeat = 0;
         WaitingForMessage = false;
         _accumulator = 0;
     }
@@ -266,9 +316,9 @@ public sealed class Wild3EventVm
         Opcodes.Register(0x02, "exit", ScriptOperandLayout.None, OpExit);
         Opcodes.Register(0x03, "win_open", ScriptOperandLayout.Measured(MeasureWinOpen), OpWinOpen);
         Opcodes.Register(0x04, "win_close", ScriptOperandLayout.None, OpWinClose);
-        Opcodes.Register(0x05, "win_close_wait", ScriptOperandLayout.None, OpWinClose);
+        Opcodes.Register(0x05, "win_close_wait", ScriptOperandLayout.None, OpWinCloseWait);
         Opcodes.Register(0x06, "text", ScriptOperandLayout.Measured(MeasureText), OpText);
-        Opcodes.Register(0x07, "text_wait", ScriptOperandLayout.Measured(MeasureText), OpText);
+        Opcodes.Register(0x07, "text_wait", ScriptOperandLayout.Measured(MeasureText), OpTextWait);
         Opcodes.Register(0x08, "assign", ScriptOperandLayout.Measured(MeasureAssign), OpAssign);
         Opcodes.Register(0x09, "jmp", LayoutFixed(3), OpJump);
         Opcodes.Register(0x0A, "break", LayoutFixed(3), OpBreak);
@@ -282,21 +332,21 @@ public sealed class Wild3EventVm
         Opcodes.Register(0x12, "push_arg", ScriptOperandLayout.Measured(MeasureExprRead), OpPushArg);
         Opcodes.Register(0x13, "args_begin", ScriptOperandLayout.None, OpArgsBegin);
         Opcodes.Register(0x14, "args_end", ScriptOperandLayout.None, OpArgsEnd);
-        Opcodes.Register(0x15, "flag_trig", LayoutFixed(6), OpSkipAll);
-        Opcodes.Register(0x16, "cam_set", LayoutFixed(14), OpCamera);
-        Opcodes.Register(0x17, "act_action", LayoutFixed(2), OpSkipAll);
-        Opcodes.Register(0x18, "act_action_wait", LayoutFixed(2), OpWaitShort);
+        Opcodes.Register(0x15, "act_anim", LayoutFixed(6), OpActorAnim);
+        Opcodes.Register(0x16, "scene_tint", LayoutFixed(14), OpSceneTint);
+        Opcodes.Register(0x17, "act_show", LayoutFixed(2), OpActorShow);
+        Opcodes.Register(0x18, "act_hide", LayoutFixed(2), OpActorHide);
         Opcodes.Register(0x19, "act_path", ScriptOperandLayout.Measured(MeasureActorPath), OpActorPath);
         Opcodes.Register(0x1A, "sfx", LayoutFixed(3), OpPlaySfx);
         Opcodes.Register(0x1B, "bgm", LayoutFixed(3), OpPlayBgm);
         Opcodes.Register(0x1C, "effect_battle", LayoutFixed(5), OpEffectBattle);
         Opcodes.Register(0x1D, "act_face", LayoutFixed(4), OpActorFace);
-        Opcodes.Register(0x1E, "light", LayoutFixed(10), OpSkipAll);
-        Opcodes.Register(0x1F, "cam_move", LayoutFixed(14), OpCamera);
-        Opcodes.Register(0x20, "act_look", LayoutFixed(4), OpSkipAll);
-        Opcodes.Register(0x21, "subsys", ScriptOperandLayout.None, OpSkipAll);
-        Opcodes.Register(0x22, "sys_param", LayoutFixed(2), OpSkipAll);
-        Opcodes.Register(0x23, "sys_param5", LayoutFixed(10), OpSkipAll);
+        Opcodes.Register(0x1E, "screen_overlay", LayoutFixed(10), OpScreenOverlay);
+        Opcodes.Register(0x1F, "scene_tint_move", LayoutFixed(14), OpSceneTint);
+        Opcodes.Register(0x20, "act_look", LayoutFixed(4), OpActorLook);
+        Opcodes.Register(0x21, "subsys", ScriptOperandLayout.None, OpSubsystem);
+        Opcodes.Register(0x22, "battle_formation", LayoutFixed(2), OpBattleFormation);
+        Opcodes.Register(0x23, "party_roster", LayoutFixed(10), OpPartyRoster);
     }
 
     private static ScriptOperandLayout LayoutFixed(int bytes) =>
@@ -513,7 +563,7 @@ public sealed class Wild3EventVm
                 int key = EvalExpr(context);
                 return key >= 0 && key < _stats26.Length ? _stats26[key] : 0;
             }
-            case 0x2A: return _stats2A[0];
+            case 0x2A: return _world is not null ? _world.ActiveLeaderIndex : _stats2A[0];
             default:
                 throw new ScriptFaultException(Name, context.Program.Name, tag, $"expr 0x{tag:X2}",
                     context.Reader.Address, context.Reader.Offset, []);
@@ -531,7 +581,15 @@ public sealed class Wild3EventVm
             case 0x13:
             {
                 int index = NormalizeVariableIndex(EvalExpr(context), context.Variables.Count);
-                if (index >= 0) context.Variables[index] = value;
+                if (index >= 0)
+                {
+                    context.Variables[index] = value;
+                    if (index == 122)
+                    {
+                        CutsceneBeat = value;
+                        context.Host.SetCutsceneBeat(value);
+                    }
+                }
                 break;
             }
             case 0x14:
@@ -566,6 +624,8 @@ public sealed class Wild3EventVm
             case 0x2A:
             {
                 int key = EvalExpr(context);
+                if (key == 0 && _world is not null && value >= 0 && value < _world.Party.Count)
+                    _world.ActiveLeaderIndex = value;
                 if (key >= 0 && key < _stats2A.Length) _stats2A[key] = value;
                 break;
             }
@@ -629,27 +689,57 @@ public sealed class Wild3EventVm
     {
         _windowMode = context.Reader.ReadByte();
         _speakerId = context.Reader.ReadInt16();
-        if (_windowMode == 3) context.Reader.Skip(10);
-        else if (_windowMode == 4) context.Reader.Skip(6);
+        short style = 0, x = 0, y = 0, w = 0, h = 0;
+        if (_windowMode == 3)
+        {
+            style = context.Reader.ReadInt16();
+            x = context.Reader.ReadInt16();
+            y = context.Reader.ReadInt16();
+            w = context.Reader.ReadInt16();
+            h = context.Reader.ReadInt16();
+        }
+        else if (_windowMode == 4)
+        {
+            style = context.Reader.ReadInt16();
+            x = context.Reader.ReadInt16();
+            y = context.Reader.ReadInt16();
+        }
+        var win = new WildArmsWindow(_windowMode, _speakerId, style, x, y, w, h);
+        CurrentWindow = win;
+        context.Host.OpenWindow(win);
     }
 
     private void OpWinClose(ScriptContext context)
     {
         _speakerId = -1;
         _windowMode = 0;
+        CurrentWindow = null;
         WaitingForMessage = false;
+        context.Host.CloseMessage();
     }
 
-    private void OpText(ScriptContext context)
+    private void OpWinCloseWait(ScriptContext context)
+    {
+        OpWinClose(context);
+        WaitMode = -5;
+        WaitFrames = 1;
+        context.Wait();
+    }
+
+    private void OpText(ScriptContext context) => ShowDecodedText(context, allowAutoAdvance: true);
+
+    private void OpTextWait(ScriptContext context) => ShowDecodedText(context, allowAutoAdvance: false);
+
+    private void ShowDecodedText(ScriptContext context, bool allowAutoAdvance)
     {
         ReadOnlySpan<byte> raw = context.Reader.ReadBytes(context.Reader.Remaining);
         int textLength = raw.Length > 0 ? raw.Length - 1 : 0;
-        string decoded = DecodeEventText(context, raw[..textLength], out string? inlineSpeaker);
+        string decoded = DecodeEventText(context, raw[..textLength], out string? inlineSpeaker, out int autoAdvanceFrames);
         WaitingForMessage = true;
         string speaker = !string.IsNullOrEmpty(inlineSpeaker)
             ? inlineSpeaker
             : (_catalog?.ResolveSpeakerName(_speakerId) ?? "");
-        context.Host.ShowMessage(new WildArmsMessage(speaker, _speakerId, decoded));
+        context.Host.ShowMessage(new WildArmsMessage(speaker, _speakerId, decoded, allowAutoAdvance ? autoAdvanceFrames : 0));
         context.Wait();
     }
 
@@ -670,6 +760,7 @@ public sealed class Wild3EventVm
     {
         uint target = context.Reader.ReadUInt24();
         if (_loops.Count > 0) _loops.RemoveAt(_loops.Count - 1);
+        if (_loops.Count == 0) _loopWraps = 0;
         context.Jump(AddressToOffset(context.Program, target));
     }
 
@@ -692,6 +783,7 @@ public sealed class Wild3EventVm
         if (condition == 0)
         {
             if (_loops.Count > 0) _loops.RemoveAt(_loops.Count - 1);
+            if (_loops.Count == 0) _loopWraps = 0;
             context.Jump(endOffset);
         }
     }
@@ -699,9 +791,25 @@ public sealed class Wild3EventVm
     private void OpWait(ScriptContext context)
     {
         short mode = context.Reader.ReadInt16();
+        short arg = 0;
         if (mode is -6 or -8 or -7 or -14 or -13 or -15 or -2)
-            _ = context.Reader.ReadInt16();
-        WaitFrames = mode > 0 ? mode : 1;
+            arg = context.Reader.ReadInt16();
+        WaitArg = arg;
+        if (mode > 0)
+        {
+            WaitMode = 0;
+            WaitFrames = mode;
+        }
+        else if (mode == -15)
+        {
+            WaitMode = mode;
+            WaitFrames = arg > 0 ? arg : 1;
+        }
+        else
+        {
+            WaitMode = mode;
+            WaitFrames = 1;
+        }
         context.Wait();
     }
 
@@ -710,6 +818,86 @@ public sealed class Wild3EventVm
         ushort hook = context.Reader.ReadUInt16();
         LastStageHook = hook;
         OnStageHook?.Invoke(hook);
+        int v1 = context.Variables.Count > 1 ? context.Variables[1] : 0;
+        int v2 = context.Variables.Count > 2 ? context.Variables[2] : 0;
+        int v3 = context.Variables.Count > 3 ? context.Variables[3] : 0;
+        int v4 = context.Variables.Count > 4 ? context.Variables[4] : 0;
+        int v5 = context.Variables.Count > 5 ? context.Variables[5] : 0;
+        int v6 = context.Variables.Count > 6 ? context.Variables[6] : 0;
+        context.Host.InvokeStageHook(hook, v1, v2, v3, v4, v5, v6);
+        switch (hook)
+        {
+            case 2002:
+                context.Host.SetCameraPoint(v1 == 1, v2, v3, v4, 0);
+                break;
+            case 2006:
+                context.Host.SetCameraPoint(v1 == 1, v2, v3, v4, v5);
+                break;
+            case 2005:
+                if (context.Variables.Count > 1)
+                    context.Host.SetLetterbox(context.Variables[1] != 0);
+                break;
+
+            case 2020:
+                context.Host.SetActorAlpha(v1, v2);
+                break;
+            case 2029:
+                context.Host.SetActorTint(0, v1, v2, v3);
+                break;
+            case 2030:
+            case 2031:
+            case 2033:
+                context.Host.SetActorTint(v1, v2, v3, v4);
+                break;
+            case 2087:
+                context.Host.ScaleActor(v1, v2, v3, v4);
+                break;
+            case 2070:
+                context.Host.SlideActorTimed(v1, 0, v2, 0, v3 > 0 ? v3 : 30);
+                break;
+            case 2128:
+                context.Host.SetPlayerControlLocked(true);
+                break;
+            case 2129:
+                context.Host.SetPlayerControlLocked(false);
+                break;
+            case 2077:
+                if (context.Variables.Count > 3 && context.Variables[1] != 0)
+                    context.Host.AttachActor(context.Variables[1], context.Variables[2], context.Variables[3]);
+                else
+                    context.Host.SetCamera(new WildArmsCamera(0, 0, 0, 0, 0));
+                break;
+            case 2133:
+                if (context.Variables.Count > 3)
+                    context.Host.RotateActorTimed(context.Variables[1], context.Variables[2], context.Variables[3]);
+                break;
+            case 2080:
+                context.Host.StartCameraTrack(new WildArmsCameraTrack([]));
+                break;
+            case 2082:
+            {
+                if (_currentImage is not null && context.Variables.Count > 1)
+                {
+                    uint addr = unchecked((uint)context.Variables[1]);
+                    if (_currentImage.Holds(addr))
+                        context.Host.StartCameraTrack(_currentImage.ReadCameraTrack(addr, autoAdvance: v2 != 0));
+                }
+                break;
+            }
+            case 2112:
+                CutsceneBeat = 0;
+                context.Host.SetCutsceneBeat(0);
+                break;
+            case 56:
+                if (context.Variables.Count > 3)
+                    context.Host.AttachActor(context.Variables[1], context.Variables[2], context.Variables[3]);
+                break;
+            case 1:
+            case 2:
+                if (context.Variables.Count > 4)
+                    context.Host.SetScrollingProp(context.Variables[1], context.Variables[3], context.Variables[4], context.Variables[2]);
+                break;
+        }
     }
 
     private void OpFade(ScriptContext context)
@@ -717,18 +905,23 @@ public sealed class Wild3EventVm
         sbyte mode = context.Reader.ReadSByte();
         if (mode == -1)
         {
-            byte r = context.Reader.ReadByte();
-            byte g = context.Reader.ReadByte();
-            byte b = context.Reader.ReadByte();
-            byte a = context.Reader.ReadByte();
-            context.Reader.Skip(2);
+            byte fromR = context.Reader.ReadByte();
+            byte fromG = context.Reader.ReadByte();
+            byte fromB = context.Reader.ReadByte();
+            byte toR = context.Reader.ReadByte();
+            byte toG = context.Reader.ReadByte();
+            byte toB = context.Reader.ReadByte();
+            byte blendMode = context.Reader.ReadByte();
             byte frames = context.Reader.ReadByte();
-            context.Reader.Skip(1);
-            ActiveFade = new Wild3EventFade(mode, r, g, b, a, frames);
+            ActiveFade = new Wild3EventFade(mode, fromR, fromG, fromB, toR, frames);
+            context.Host.SetFade(new WildArmsFade(fromR, fromG, fromB, toR, toG, toB, blendMode, frames));
         }
         else
         {
-            ActiveFade = new Wild3EventFade(mode, 0, 0, 0, mode == 0 ? (byte)0 : (byte)255, 16);
+            byte target = mode == 0 ? (byte)0 : (byte)255;
+            byte start = (byte)(255 - target);
+            ActiveFade = new Wild3EventFade(mode, 0, 0, 0, target, 16);
+            context.Host.SetFade(new WildArmsFade(start, start, start, target, target, target, 2, 16));
         }
     }
 
@@ -751,26 +944,25 @@ public sealed class Wild3EventVm
         short x = context.Reader.ReadInt16();
         short y = context.Reader.ReadInt16();
         short z = context.Reader.ReadInt16();
-        short rot = context.Reader.ReadInt16();
-        short anim = context.Reader.ReadInt16();
-        short speed = context.Reader.ReadInt16();
+        short rotX = context.Reader.ReadInt16();
+        short rotY = context.Reader.ReadInt16();
+        short rotZ = context.Reader.ReadInt16();
         short flags = context.Reader.ReadInt16();
-        _placedActors.Add(new Wild3EventActorPlacement(actorId, x, y, z, rot, anim, speed, flags));
-        if (actorId >= 0)
-        {
-            if (actorId < _actorFacings.Length) _actorFacings[actorId] = rot;
-            context.Host.MoveActor(actorId, new WildArmsMove(actorId, x, z, speed, false));
-            context.Host.FaceActor(actorId, rot);
-        }
+        _placedActors.Add(new Wild3EventActorPlacement(actorId, x, y, z, rotX, rotY, rotZ, flags));
+        if (actorId >= 0 && actorId < _actorFacings.Length) _actorFacings[actorId] = rotY;
+        context.Host.PlaceActor(new WildArmsActorPlacement(actorId, x, y, z, rotX, rotY, rotZ, flags));
     }
 
     private void OpEffectBattle(ScriptContext context)
     {
+        short id = context.Reader.ReadInt16();
+        short param = context.Reader.ReadInt16();
         byte mode = context.Reader.ReadByte();
-        ushort id = context.Reader.ReadUInt16();
-        _ = context.Reader.ReadUInt16();
         LastEffectOrBattle = id;
-        if (mode == 1)
+        var eff = new WildArmsScriptEffect(id, param, mode);
+        LastScriptEffect = eff;
+        context.Host.TriggerEffect(eff);
+        if (mode == 1 && id >= 0)
             context.Host.StartBattle(id);
     }
 
@@ -794,27 +986,53 @@ public sealed class Wild3EventVm
         }
     }
 
-    private void OpCamera(ScriptContext context)
+    private void OpActorAnim(ScriptContext context)
     {
-        short x = context.Reader.ReadInt16();
-        short y = context.Reader.ReadInt16();
-        short z = context.Reader.ReadInt16();
-        context.Reader.Skip(8);
-        var cam = new WildArmsCamera(x, z, y, -1, 0);
-        LastCamera = cam;
-        context.Host.SetCamera(cam);
+        short actor = context.Reader.ReadInt16();
+        short animId = context.Reader.ReadInt16();
+        short flags = context.Reader.ReadInt16();
+        var anim = new WildArmsActorAnimation(actor, animId, flags);
+        LastActorAnimation = anim;
+        context.Host.PlayActorAnimation(anim);
     }
 
-    private void OpWaitShort(ScriptContext context)
+    private void OpSceneTint(ScriptContext context)
     {
-        context.Reader.Skip(2);
-        WaitFrames = 1;
-        context.Wait();
+        short fromR = context.Reader.ReadInt16();
+        short fromG = context.Reader.ReadInt16();
+        short fromB = context.Reader.ReadInt16();
+        short toR = context.Reader.ReadInt16();
+        short toG = context.Reader.ReadInt16();
+        short toB = context.Reader.ReadInt16();
+        short durationOrSpeed = context.Reader.ReadInt16();
+        var tint = new WildArmsSceneTint(fromR, fromG, fromB, toR, toG, toB, durationOrSpeed);
+        LastSceneTint = tint;
+        context.Host.SetSceneTint(tint);
+    }
+
+    private void OpActorShow(ScriptContext context)
+    {
+        short actor = context.Reader.ReadInt16();
+        context.Host.SetActorVisible(actor, true);
+    }
+
+    private void OpActorHide(ScriptContext context)
+    {
+        short actor = context.Reader.ReadInt16();
+        context.Host.SetActorVisible(actor, false);
+    }
+
+    private void OpActorLook(ScriptContext context)
+    {
+        short actor = context.Reader.ReadInt16();
+        short target = context.Reader.ReadInt16();
+        context.Host.LookActorAt(actor, target);
     }
 
     private void OpActorPath(ScriptContext context)
     {
         short actor = context.Reader.ReadInt16();
+        var steps = new List<WildArmsPathStep>();
         int destX = 0;
         int destZ = 0;
         int speed = 0;
@@ -825,59 +1043,160 @@ public sealed class Wild3EventVm
             if (cmd is -1 or -2) break;
             switch (cmd)
             {
-                case -11 or -13 or -17 or -19 or -20 or -21 or -22:
-                    if (context.Reader.Remaining < 2) return;
-                    context.Reader.Skip(2);
+                case -11:
+                    if (context.Reader.Remaining < 2) break;
+                    steps.Add(new WildArmsPathStep(WildArmsPathStepKind.PlayAnimation, context.Reader.ReadInt16()));
                     break;
-                case -12 or -15 or -18:
-                    if (context.Reader.Remaining < 8) return;
-                    context.Reader.Skip(8);
+                case -12:
+                {
+                    if (context.Reader.Remaining < 8) break;
+                    short x = context.Reader.ReadInt16();
+                    short y = context.Reader.ReadInt16();
+                    short z = context.Reader.ReadInt16();
+                    short frames = context.Reader.ReadInt16();
+                    steps.Add(new WildArmsPathStep(WildArmsPathStepKind.Move, x, y, z, frames));
                     break;
+                }
                 case -14:
+                    steps.Add(new WildArmsPathStep(WildArmsPathStepKind.WaitComplete, 0));
+                    break;
+                case -15:
+                case -18:
+                {
+                    if (context.Reader.Remaining < 8) break;
+                    short rx = context.Reader.ReadInt16();
+                    short ry = context.Reader.ReadInt16();
+                    short rz = context.Reader.ReadInt16();
+                    short frames = context.Reader.ReadInt16();
+                    steps.Add(new WildArmsPathStep(WildArmsPathStepKind.Rotate, rx, ry, rz, frames));
+                    break;
+                }
+                case -17:
+                    if (context.Reader.Remaining < 2) break;
+                    steps.Add(new WildArmsPathStep(WildArmsPathStepKind.WaitBeat, context.Reader.ReadInt16()));
+                    break;
+                case -19:
+                    if (context.Reader.Remaining < 2) break;
+                    steps.Add(new WildArmsPathStep(WildArmsPathStepKind.SetTiming, context.Reader.ReadInt16()));
+                    break;
+                case -20:
+                case -13:
+                case -21:
+                case -22:
+                    if (context.Reader.Remaining < 2) break;
+                    steps.Add(new WildArmsPathStep(WildArmsPathStepKind.SetMode, cmd, context.Reader.ReadInt16()));
                     break;
                 default:
-                    if (context.Reader.Remaining < 6) return;
-                    destX = cmd;
-                    _ = context.Reader.ReadInt16();
-                    destZ = context.Reader.ReadInt16();
-                    speed = context.Reader.ReadInt16();
+                {
+                    if (context.Reader.Remaining < 6) break;
+                    short x = cmd;
+                    short y = context.Reader.ReadInt16();
+                    short z = context.Reader.ReadInt16();
+                    short spd = context.Reader.ReadInt16();
+                    steps.Add(new WildArmsPathStep(WildArmsPathStepKind.Waypoint, x, y, z, spd));
+                    destX = x;
+                    destZ = z;
+                    speed = spd;
                     moved = true;
                     break;
+                }
             }
         }
+        if (steps.Count > 0)
+            context.Host.StartActorTrack(new WildArmsActorTrack(actor, steps));
         if (moved && actor >= 0)
             context.Host.MoveActor(actor, new WildArmsMove(actor, destX, destZ, speed, false));
     }
 
     private void OpPlaySfx(ScriptContext context)
     {
-        uint id = context.Reader.ReadUInt24();
-        context.Host.PlaySound(new WildArmsSound(0, (int)id, 127, 0));
+        byte sfxId = context.Reader.ReadByte();
+        byte volume = context.Reader.ReadByte();
+        byte flags = context.Reader.ReadByte();
+        if ((flags & 0x80) != 0)
+            context.Host.StopSound(new WildArmsSound(0, sfxId, 0, 0));
+        else
+            context.Host.PlaySound(new WildArmsSound(0, sfxId, volume > 0 ? Math.Clamp((int)volume, 1, 127) : 127, 0));
     }
 
     private void OpPlayBgm(ScriptContext context)
     {
-        uint id = context.Reader.ReadUInt24();
-        CurrentBgmId = (int)id;
-        if (id == 0) context.Host.StopSound(new WildArmsSound(1, 0, 0, 0));
-        else context.Host.PlaySound(new WildArmsSound(1, (int)id, 127, 0));
+        byte trackId = context.Reader.ReadByte();
+        ushort flags = context.Reader.ReadUInt16();
+        int fadeParam = (flags & 0xFF) > 0 ? Math.Clamp(flags & 0xFF, 0, 63) : 0;
+        if (trackId == 0)
+        {
+            if (CurrentBgmId > 0) _previousBgmId = CurrentBgmId;
+            CurrentBgmId = 0;
+            context.Host.StopSound(new WildArmsSound(1, 0, 0, fadeParam));
+        }
+        else if (trackId == 0xFF)
+        {
+            if (_previousBgmId > 0)
+            {
+                CurrentBgmId = _previousBgmId;
+                context.Host.PlaySound(new WildArmsSound(1, _previousBgmId, 127, fadeParam));
+            }
+        }
+        else
+        {
+            if (CurrentBgmId > 0) _previousBgmId = CurrentBgmId;
+            CurrentBgmId = trackId;
+            context.Host.PlaySound(new WildArmsSound(1, trackId, 127, fadeParam));
+        }
     }
 
     private void OpActorFace(ScriptContext context)
     {
         short actor = context.Reader.ReadInt16();
         short direction = context.Reader.ReadInt16();
-        if (actor >= 0) { if (actor < _actorFacings.Length) _actorFacings[actor] = direction; context.Host.FaceActor(actor, direction); }
+        if (actor >= 0 && actor < _actorFacings.Length) _actorFacings[actor] = direction;
+        context.Host.FaceActor(actor, direction);
     }
 
-    private void OpSkipAll(ScriptContext context)
+    private void OpScreenOverlay(ScriptContext context)
     {
-        if (context.Reader.Remaining > 0) context.Reader.Skip(context.Reader.Remaining);
+        short alpha = context.Reader.ReadInt16();
+        short x = context.Reader.ReadInt16();
+        short y = context.Reader.ReadInt16();
+        short width = context.Reader.ReadInt16();
+        short height = context.Reader.ReadInt16();
+        var overlay = new WildArmsScreenOverlay(alpha, x, y, width, height);
+        ActiveScreenOverlay = overlay;
+        context.Host.SetScreenOverlay(overlay);
     }
 
-    private string DecodeEventText(ScriptContext context, ReadOnlySpan<byte> text, out string? inlineSpeaker)
+    private void OpSubsystem(ScriptContext context)
+    {
+        int subsysId = context.Variables.Count > 0 ? context.Variables[0] : _accumulator;
+        LastSubsystem = subsysId;
+        context.Host.InvokeSubsystem(subsysId);
+    }
+
+    private void OpBattleFormation(ScriptContext context)
+    {
+        short formationId = context.Reader.ReadInt16();
+        LastEffectOrBattle = formationId;
+        if (formationId >= 0)
+            context.Host.StartBattle(formationId);
+    }
+
+    private void OpPartyRoster(ScriptContext context)
+    {
+        short count = context.Reader.ReadInt16();
+        short s0 = context.Reader.ReadInt16();
+        short s1 = context.Reader.ReadInt16();
+        short s2 = context.Reader.ReadInt16();
+        short s3 = context.Reader.ReadInt16();
+        var roster = new WildArmsPartyRoster(count, s0, s1, s2, s3);
+        LastPartyRoster = roster;
+        context.Host.SetPartyRoster(roster);
+    }
+
+    private string DecodeEventText(ScriptContext context, ReadOnlySpan<byte> text, out string? inlineSpeaker, out int autoAdvanceFrames)
     {
         inlineSpeaker = null;
+        autoAdvanceFrames = 0;
         var builder = new StringBuilder(text.Length);
         int at = 0;
         while (at < text.Length)
@@ -946,22 +1265,47 @@ public sealed class Wild3EventVm
                                 spk.Append(DecodeShiftJis((ushort)((sc << 8) | text[at + 1])));
                                 at += 2;
                             }
+                            else if (sc == 0x04 || sc == 0x19 || sc == 0x1D || sc == 0x1F)
+                            {
+                                at++;
+                                while (at < text.Length && text[at] >= (byte)'0' && text[at] <= (byte)'9') at++;
+                            }
                             else
                             {
-                                spk.Append((char)sc);
+                                if (sc >= 0x20) spk.Append((char)sc);
                                 at++;
                             }
                         }
                         if (at < text.Length && (text[at] == Wild3EventRecord.LineBreak || text[at] == Wild3EventRecord.SpeakerBreak))
                             at++;
-                        if (spk.Length > 0) inlineSpeaker = spk.ToString().Trim();
+                        string trimmedSpk = spk.ToString().Trim();
+                        bool hasLetter = false;
+                        foreach (char ch in trimmedSpk) if (char.IsLetter(ch)) { hasLetter = true; break; }
+                        if (hasLetter) inlineSpeaker = trimmedSpk;
                     }
                     break;
-                case 0x19: // Inline frame pause (<19>NN, e.g. <19>60)
+                case 0x04: // Inline speaker/actor macro (<04>NNN)
                 case 0x1D: // Inline window/speed tag (<1D>NNN, e.g. <1D>100)
                 case 0x1F: // Inline voice/portrait ID (<1F>NNNNN, e.g. <1F>00305)
                     at++;
                     while (at < text.Length && text[at] >= (byte)'0' && text[at] <= (byte)'9') at++;
+                    break;
+                case 0x09: // Inline auto-advance frame count (<09>NNNN)
+                case 0x19: // Inline frame pause (<19>NN, e.g. <19>60)
+                {
+                    at++;
+                    int num = 0;
+                    while (at < text.Length && text[at] >= (byte)'0' && text[at] <= (byte)'9')
+                    {
+                        num = num * 10 + (text[at] - (byte)'0');
+                        at++;
+                    }
+                    autoAdvanceFrames += num;
+                    break;
+                }
+                case 0x15: // Inline auto-close/continue marker
+                    at++;
+                    if (autoAdvanceFrames == 0) autoAdvanceFrames = 120;
                     break;
                 default:
                     if (((c >= 0x81 && c <= 0x9F) || (c >= 0xE0 && c <= 0xFC)) && at + 1 < text.Length)

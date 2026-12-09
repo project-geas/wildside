@@ -85,6 +85,37 @@ public sealed class Wild3Host : IWildArmsHost
     /// <summary>Raised when a running event script requests a stage/scene transition.</summary>
     public event Action<string>? SceneChangeRequested;
 
+    /// <summary>Raised when a running event script moves an actor, allowing the active scene to animate smooth walking instead of teleporting.</summary>
+    public event Action<int, WildArmsMove>? ActorMoveRequested;
+    public event Action<int, int>? ActorFaceRequested;
+    public event Action<int, bool>? ActorVisibilityRequested;
+    public event Action<WildArmsActorPlacement>? ActorPlaceRequested;
+    public event Action<WildArmsActorTrack>? ActorTrackRequested;
+    public event Action<int, int>? ActorLookRequested;
+    public event Action<int, int, int>? ActorAttachRequested;
+    public event Action<int, int, int, int>? ActorScaleRequested;
+    public event Action<int, int, int>? ActorTimedRotateRequested;
+    public event Action<int, int, int, int, int>? ActorSlideRequested;
+    public event Action<int, int>? ActorAlphaRequested;
+    public event Action<int, int, int, int>? ActorTintRequested;
+    public event Action<bool>? PlayerControlLockRequested;
+    public event Action<int, int, int, int, int, int, int>? StageHookInvoked;
+    public event Action<int, int, int, int>? ScrollingPropRequested;
+    public event Action<WildArmsCamera>? CameraRequested;
+    public event Action<WildArmsCameraTrack>? CameraTrackRequested;
+    public event Action<bool, int, int, int, int>? CameraPointRequested;
+    public event Action<WildArmsFade>? FadeRequested;
+    public event Action<int>? CutsceneBeatChanged;
+    public event Action<bool>? LetterboxRequested;
+    public event Action? MessageCloseRequested;
+    public event Action<WildArmsWindow>? WindowOpenRequested;
+    public event Action<WildArmsActorAnimation>? ActorAnimationRequested;
+    public event Action<WildArmsSceneTint>? SceneTintRequested;
+    public event Action<WildArmsScreenOverlay>? ScreenOverlayRequested;
+    public event Action<WildArmsScriptEffect>? ScriptEffectRequested;
+    public event Action<int>? SubsystemRequested;
+    public event Action<WildArmsPartyRoster>? PartyRosterRequested;
+
     public int GetGameValue(int id) => id >= 0 && id < _world.ValueCount ? _world[id] : 0;
 
     public void SetGameValue(int id, int value) { if (id >= 0 && id < _world.ValueCount) _world[id] = value; }
@@ -102,6 +133,13 @@ public sealed class Wild3Host : IWildArmsHost
     public void WaitForMessage()
     {
         if (_field is { } field) field.AdvanceDialogue();
+    }
+
+    public void OpenWindow(in WildArmsWindow window) => WindowOpenRequested?.Invoke(window);
+
+    public void CloseMessage()
+    {
+        MessageCloseRequested?.Invoke();
     }
 
     public void PlaySound(in WildArmsSound sound)
@@ -135,6 +173,11 @@ public sealed class Wild3Host : IWildArmsHost
 
     public void MoveActor(int actor, in WildArmsMove move)
     {
+        if (ActorMoveRequested is not null)
+        {
+            ActorMoveRequested.Invoke(actor, move);
+            return;
+        }
         if (_field is { } field && actor >= 0 && actor < _actors.Length)
         {
             string id = _actors[actor];
@@ -147,16 +190,73 @@ public sealed class Wild3Host : IWildArmsHost
 
     public void FaceActor(int actor, int direction)
     {
+        if (ActorFaceRequested is not null)
+        {
+            ActorFaceRequested.Invoke(actor, direction);
+            return;
+        }
         if (_field is { } field && actor >= 0 && actor < _actors.Length)
             field.TurnActor(_actors[actor], direction * Mathf.Pi / 180f, 0);
     }
 
+    public void SetActorVisible(int actor, bool visible) => ActorVisibilityRequested?.Invoke(actor, visible);
+
+    public void PlaceActor(in WildArmsActorPlacement placement) => ActorPlaceRequested?.Invoke(placement);
+
+    public void StartActorTrack(in WildArmsActorTrack track) => ActorTrackRequested?.Invoke(track);
+
+    public void LookActorAt(int actor, int targetActor) => ActorLookRequested?.Invoke(actor, targetActor);
+
+    public void AttachActor(int childActor, int parentActor, int slot) => ActorAttachRequested?.Invoke(childActor, parentActor, slot);
+
+    public void ScaleActor(int actor, int sx, int sy, int sz) => ActorScaleRequested?.Invoke(actor, sx, sy, sz);
+
+    public void RotateActorTimed(int actor, int rotDelta, int frames) => ActorTimedRotateRequested?.Invoke(actor, rotDelta, frames);
+
+    public void SlideActorTimed(int actor, int dx, int dy, int dz, int frames) => ActorSlideRequested?.Invoke(actor, dx, dy, dz, frames);
+
+    public void SetActorAlpha(int actor, int alpha) => ActorAlphaRequested?.Invoke(actor, alpha);
+    public void SetActorTint(int actor, int r, int g, int b) => ActorTintRequested?.Invoke(actor, r, g, b);
+
+    public void SetPlayerControlLocked(bool locked) => PlayerControlLockRequested?.Invoke(locked);
+
+    public void InvokeStageHook(int hook, int a1, int a2, int a3, int a4, int a5, int a6) => StageHookInvoked?.Invoke(hook, a1, a2, a3, a4, a5, a6);
+
+    public void SetScrollingProp(int actor, int speed, int period, int axis) => ScrollingPropRequested?.Invoke(actor, speed, period, axis);
+
     public void SetCamera(in WildArmsCamera camera)
     {
+        if (CameraRequested is not null)
+        {
+            CameraRequested.Invoke(camera);
+            return;
+        }
         if (_field is not { } field) return;
         if (camera.FollowActor >= 0 && camera.FollowActor < _actors.Length) field.FollowCamera(_actors[camera.FollowActor]);
         else field.SetCameraPoint(CameraPart.Eye, false, new Vector3(camera.X, camera.Height, camera.Z));
     }
+
+    public void StartCameraTrack(in WildArmsCameraTrack track) => CameraTrackRequested?.Invoke(track);
+
+    public void SetCameraPoint(bool isTarget, int x, int y, int z, int frames) => CameraPointRequested?.Invoke(isTarget, x, y, z, frames);
+
+    public void SetFade(in WildArmsFade fade) => FadeRequested?.Invoke(fade);
+
+    public void SetCutsceneBeat(int beat) => CutsceneBeatChanged?.Invoke(beat);
+
+    public void SetLetterbox(bool enabled) => LetterboxRequested?.Invoke(enabled);
+
+    public void PlayActorAnimation(in WildArmsActorAnimation animation) => ActorAnimationRequested?.Invoke(animation);
+
+    public void SetSceneTint(in WildArmsSceneTint tint) => SceneTintRequested?.Invoke(tint);
+
+    public void SetScreenOverlay(in WildArmsScreenOverlay overlay) => ScreenOverlayRequested?.Invoke(overlay);
+
+    public void TriggerEffect(in WildArmsScriptEffect effect) => ScriptEffectRequested?.Invoke(effect);
+
+    public void InvokeSubsystem(int subsystemId) => SubsystemRequested?.Invoke(subsystemId);
+
+    public void SetPartyRoster(in WildArmsPartyRoster roster) => PartyRosterRequested?.Invoke(roster);
 
     /// <summary>The active battle started by the script host, if any.</summary>
     public Wild3Battle? ActiveBattle { get; private set; }

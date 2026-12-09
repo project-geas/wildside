@@ -197,6 +197,219 @@ public partial class StageSceneContracts : Node
             title.QueueFree();
             await Frames(2);
 
+            // Verify the exact New Game -> StageScene handoff (what TitleSequence.FinishActiveMovie sets):
+            // Virginia must be standing on top of the New Runaway Express train near (0,0,0), NOT underground on empty dirt.
+            {
+                var ngContent = GetNode<Runtime.RetailContent>("/root/RetailContent");
+                int prevStageMod = ngContent.World.StageModule;
+                int prevMapSlice = ngContent.World.MapSlice;
+                int prevFlag500 = ngContent.World[500];
+                ngContent.World.ActiveLeaderIndex = 0;
+                ngContent.World.StageModule = ngContent.Interpreter!.Stage("d50.bin").Index;
+                ngContent.World.MapSlice = -1;
+                ngContent.World[500] = 0;
+                RemoveChild(scene);
+                var ngScene = GD.Load<PackedScene>("res://scenes/stage/stage.tscn").Instantiate<StageScene>();
+                AddChild(ngScene);
+                await Frames(4);
+                Vector3 ngPlayer = ngScene.Field?.Actors.TryGetValue("0", out Node3D? ngP) == true ? ngP.Position : new Vector3(9999f, 9999f, 9999f);
+                GD.Print($"NEWGAME_E2E: stage={ngScene.StageName} slice={ngScene.StageSlice} p0={ngPlayer} camPos={ngScene.Field?.Camera?.GlobalPosition} camFov={ngScene.Field?.Camera?.Fov} camOff={ngScene.Field?.CameraOffset} camDist={ngScene.Field?.CameraDistance} dlg={ngScene.ActiveDialogue}");
+                foreach (string arg in OS.GetCmdlineUserArgs())
+                {
+                    if (arg.StartsWith("--capture-newgame=", StringComparison.Ordinal))
+                    {
+                        string ngPath = arg["--capture-newgame=".Length..];
+                        Directory.CreateDirectory(Path.GetDirectoryName(ngPath) ?? ".");
+                        GetViewport().GetTexture().GetImage().SavePng(ngPath);
+                    }
+                }
+                // Step through the retail D50 opening train cutscene -> 4-Drifter standoff (slice 910) -> 4-Drifter Prologue Select -> Virginia's Prologue (d01.bin).
+                string? captureDir = null;
+                foreach (string arg in OS.GetCmdlineUserArgs())
+                    if (arg.StartsWith("--capture-newgame=", StringComparison.Ordinal))
+                        captureDir = Path.GetDirectoryName(arg["--capture-newgame=".Length..]) ?? ".";
+
+                var capturedSlices = new System.Collections.Generic.HashSet<int>();
+                bool capturedLights = false;
+                for (int step = 0; step < 260 && ngScene.ScriptCutsceneActive; step++)
+                {
+                    if (ngScene.EventVm?.PendingWarp is not null)
+                        ngScene.ApplyPendingWarp();
+                    else if (ngScene.EventStatus == Wol.Games.WildArms.Scripts.ScriptStatus.Waiting)
+                        ngScene.AdvanceEvent();
+                    await Frames(2);
+
+                    int sl = ngScene.StageSlice;
+                    if (sl != 905 && (captureDir is null || ngScene.CurrentFadeAlpha < 0.25f) && capturedSlices.Add(sl))
+                    {
+                        await Frames(6);
+                        GD.Print($"NEWGAME_SLICE_{sl}: beat={ngScene.EventVm?.CutsceneBeat} dlg={ngScene.ActiveDialogue}");
+                        if (captureDir is not null)
+                            GetViewport().GetTexture().GetImage().SavePng(Path.Combine(captureDir, $"01_slice_{sl}.png"));
+                    }
+                    if (captureDir is not null && sl == 910 && !capturedLights && ngScene.ActiveDialogue.Contains("lights", StringComparison.OrdinalIgnoreCase))
+                    {
+                        capturedLights = true;
+                        await Frames(4);
+                        GD.Print($"NEWGAME_STANDOFF_910: beat={ngScene.EventVm?.CutsceneBeat} dlg={ngScene.ActiveDialogue}");
+                        GetViewport().GetTexture().GetImage().SavePng(Path.Combine(captureDir, "02_train_standoff_910.png"));
+                    }
+                    if (sl == 910 && capturedLights && (ngScene.EventVm?.CutsceneBeat ?? 0) >= 800)
+                        break;
+                }
+                if (!capturedSlices.Contains(906) || !capturedSlices.Contains(908) || !capturedSlices.Contains(910))
+                    throw new InvalidOperationException($"Real d50.bin ev[0] script did not traverse retail slices 906, 908, 910 (visited: {string.Join(",", capturedSlices)}).");
+                if (captureDir is not null && !capturedLights)
+                    GetViewport().GetTexture().GetImage().SavePng(Path.Combine(captureDir, "02_train_standoff_910.png"));
+
+                ngScene.FinishScriptCutscene();
+                await Frames(4);
+                if (!ngScene.PrologueSelectOpen)
+                    throw new InvalidOperationException("Finishing the D50 opening cutscene did not open the 4-Drifter Prologue Select.");
+                if (captureDir is not null)
+                    GetViewport().GetTexture().GetImage().SavePng(Path.Combine(captureDir, "03_prologue_select.png"));
+
+                string chosenStage = ngScene.ConfirmPrologueSelection();
+                await Frames(6);
+                Vector3 d01Start = ngScene.Field?.Actors.TryGetValue("0", out Node3D? d01P) == true ? d01P.Position : new Vector3(9999f, 9999f, 9999f);
+                GD.Print($"NEWGAME_PROLOGUE: stage={chosenStage} slice={ngScene.StageSlice} party={ngContent.World.Party.Count} p0={d01Start} camPos={ngScene.Field?.Camera?.GlobalPosition}");
+                if (captureDir is not null)
+                    GetViewport().GetTexture().GetImage().SavePng(Path.Combine(captureDir, "04_virginia_prologue_d01.png"));
+
+                var seenWalkMeshes = new System.Collections.Generic.HashSet<Mesh>();
+                Input.ActionPress("ps_right");
+                for (int wf = 0; wf < 18; wf++)
+                {
+                    await Frames(1);
+                    if (ngScene.FindChild("RetailDrifterMesh", recursive: true, owned: false) is MeshInstance3D wMi && wMi.Mesh is not null)
+                        seenWalkMeshes.Add(wMi.Mesh);
+                    if (wf == 10 && captureDir is not null)
+                        GetViewport().GetTexture().GetImage().SavePng(Path.Combine(captureDir, "04b_virginia_walking_d01.png"));
+                }
+                Input.ActionRelease("ps_right");
+                float walkYaw = ngScene.Field?.Actors.TryGetValue("0", out Node3D? ngRotP) == true ? ngRotP.Rotation.Y : 0f;
+                float facingX = -MathF.Sin(walkYaw);
+                GD.Print($"LIVE_WALK_AUDIT: uniqueMeshes={seenWalkMeshes.Count} rotY={walkYaw:F2} facingX={facingX:F2}");
+                if (seenWalkMeshes.Count < 2)
+                    throw new InvalidOperationException($"Live D01 walk did not swap RetailDrifterMesh frames (uniqueMeshes={seenWalkMeshes.Count}).");
+                if (facingX < 0.7f)
+                    throw new InvalidOperationException($"Live D01 walk facing is wrong! Moving +X but local -Z faces X={facingX:F2} (rotY={walkYaw:F2}).");
+                await Frames(2);
+                Vector3 movedPlayer = ngScene.Field?.Actors.TryGetValue("0", out Node3D? ngP2) == true ? ngP2.Position : new Vector3(9999f, 9999f, 9999f);
+                GD.Print($"NEWGAME_AFTER_MOVE: stage={ngScene.StageName} p0={movedPlayer} dist={movedPlayer.DistanceTo(d01Start):F2}");
+                if (captureDir is not null)
+                {
+                    foreach (var (idx, file) in new[] { (1, "05_jet_prologue_d04.png"), (2, "06_clive_prologue_d02.png"), (3, "07_gallows_prologue_d03.png") })
+                    {
+                        ngScene.OpenPrologueSelect();
+                        while (ngScene.SelectedPrologueIndex != idx) ngScene.SelectPrologueIndex(1);
+                        string st = ngScene.ConfirmPrologueSelection();
+                        await Frames(6);
+                        Vector3 pp = ngScene.Field?.Actors.TryGetValue("0", out Node3D? pN) == true ? pN.Position : Vector3.Zero;
+                        GD.Print($"PROLOGUE_{idx}: stage={st} slice={ngScene.StageSlice} leader={ngContent.World.ActiveLeaderIndex} p0={pp}");
+                        GetViewport().GetTexture().GetImage().SavePng(Path.Combine(captureDir, file));
+                    }
+                    if (ngContent.Catalog is { } ch1Cat) ngContent.World.ConvergeFullParty(ch1Cat);
+                    foreach (int d02Slice in new[] { 24, 26, 27, 28, 29, 30, 31 })
+                    {
+                        ngScene.Load("d02.bin", d02Slice);
+                        await Frames(5);
+                        Vector3 cp = ngScene.Field?.Actors.TryGetValue("0", out Node3D? cN) == true ? cN.Position : Vector3.Zero;
+                        GD.Print($"D02_ROOM: slice={d02Slice} p0={cp}");
+                        GetViewport().GetTexture().GetImage().SavePng(Path.Combine(captureDir, $"d02_slice_{d02Slice}.png"));
+                    }
+                    foreach (int d03Slice in new[] { 35, 36, 37, 38, 39, 46 })
+                    {
+                        ngScene.Load("d03.bin", d03Slice);
+                        await Frames(5);
+                        Vector3 gp = ngScene.Field?.Actors.TryGetValue("0", out Node3D? gN) == true ? gN.Position : Vector3.Zero;
+                        GD.Print($"D03_ROOM: slice={d03Slice} p0={gp}");
+                        GetViewport().GetTexture().GetImage().SavePng(Path.Combine(captureDir, $"d03_slice_{d03Slice}.png"));
+                    }
+                    foreach (int d04Slice in new[] { 205, 207, 208, 210, 212, 214 })
+                    {
+                        ngScene.Load("d04.bin", d04Slice);
+                        await Frames(5);
+                        Vector3 jp = ngScene.Field?.Actors.TryGetValue("0", out Node3D? jN) == true ? jN.Position : Vector3.Zero;
+                        GD.Print($"D04_ROOM: slice={d04Slice} p0={jp}");
+                        GetViewport().GetTexture().GetImage().SavePng(Path.Combine(captureDir, $"d04_slice_{d04Slice}.png"));
+                    }
+                    foreach (int d01Slice in new[] { 9, 10, 11, 12 })
+                    {
+                        ngScene.Load("d01.bin", d01Slice);
+                        await Frames(5);
+                        Vector3 dp = ngScene.Field?.Actors.TryGetValue("0", out Node3D? dN) == true ? dN.Position : Vector3.Zero;
+                        GD.Print($"D01_ROOM: slice={d01Slice} p0={dp}");
+                        GetViewport().GetTexture().GetImage().SavePng(Path.Combine(captureDir, $"d01_slice_{d01Slice}.png"));
+                    }
+                    foreach (var (townStage, file) in new[] { ("t01.bin", "08_ch1_boot_hill_t01.png"), ("t03.bin", "09_ch1_baskar_colony_t03.png") })
+                    {
+                        ngScene.Load(townStage, null);
+                        await Frames(6);
+                        Vector3 tp = ngScene.Field?.Actors.TryGetValue("0", out Node3D? tN) == true ? tN.Position : Vector3.Zero;
+                        GD.Print($"CH1_TOWN: stage={townStage} slice={ngScene.StageSlice} p0={tp}");
+                        GetViewport().GetTexture().GetImage().SavePng(Path.Combine(captureDir, file));
+                    }
+                    if (ngContent.Catalog is { } soloCat) ngContent.World.SetPrologueSoloParty(soloCat, 0);
+                    ngScene.Load("d01.bin", null);
+                    await Frames(6);
+                    var soloBtl = ngScene.StartBattleOverlay(ngScene.StageEncounterFormation());
+                    await Frames(25);
+                    GetViewport().GetTexture().GetImage().SavePng(Path.Combine(captureDir, "solo_01_crossfire.png"));
+                    // Trigger interactive Shoot via real InputEventAction!
+                    var evCircle = new InputEventAction { Action = "ps_circle", Pressed = true };
+                    soloBtl._UnhandledInput(evCircle); // enters TargetSelect (2 enemies)
+                    await Frames(4);
+                    GetViewport().GetTexture().GetImage().SavePng(Path.Combine(captureDir, "solo_02_target_select.png"));
+                    soloBtl._UnhandledInput(evCircle); // confirms Shoot -> starts Sequential RFX Round Execution!
+                    await Frames(10);
+                    GetViewport().GetTexture().GetImage().SavePng(Path.Combine(captureDir, "solo_03_action_tracer.png"));
+                    await Frames(22);
+                    GetViewport().GetTexture().GetImage().SavePng(Path.Combine(captureDir, "solo_04_impact_popup.png"));
+                    await Frames(60);
+                    GetViewport().GetTexture().GetImage().SavePng(Path.Combine(captureDir, "solo_05_enemy_turn.png"));
+                    if (GodotObject.IsInstanceValid(soloBtl)) soloBtl.QueueFree();
+                    await Frames(2);
+                }
+
+                // Live audit: Jet solo prologue (Party.Count==1, ActiveLeaderIndex==0, Party[0]=="Jet")
+                // must render and animate Jet's STGANM frames (index 1), NOT Virginia (index 0)!
+                ngScene.OpenPrologueSelect();
+                while (ngScene.SelectedPrologueIndex != 1) ngScene.SelectPrologueIndex(1);
+                ngScene.ConfirmPrologueSelection();
+                await Frames(4);
+                ArrayMesh[] expectedJetIdle = ngContent.LoadDrifterIdleFrames(1);
+                var seenJetMeshes = new System.Collections.Generic.HashSet<Mesh>();
+                for (int jf = 0; jf < 12; jf++)
+                {
+                    await Frames(1);
+                    if (ngScene.Field?.Actors.TryGetValue("0", out Node3D? jp) == true
+                        && jp.GetNodeOrNull<MeshInstance3D>("DrifterAvatar/RetailDrifterMesh") is { Mesh: not null } jMi)
+                    {
+                        foreach (var jm in expectedJetIdle)
+                            if (ReferenceEquals(jMi.Mesh, jm)) { seenJetMeshes.Add(jMi.Mesh); break; }
+                    }
+                }
+                GD.Print($"LIVE_SOLO_JET_AUDIT: party0={ngContent.World.Party[0].Name} leaderIdx={ngContent.World.ActiveLeaderIndex} uniqueJetIdleMeshes={seenJetMeshes.Count}");
+                if (seenJetMeshes.Count < 2)
+                    throw new InvalidOperationException($"Solo Jet prologue did not animate Jet STGANM idle frames (unique={seenJetMeshes.Count}, party0={ngContent.World.Party[0].Name}).");
+
+                ngScene.QueueFree();
+                AddChild(scene);
+                scene.Visible = true;
+                ngContent.World.StageModule = prevStageMod;
+                ngContent.World.MapSlice = prevMapSlice;
+                ngContent.World[500] = prevFlag500;
+                if (ngContent.Catalog is { } restoreCat) ngContent.World.ConvergeFullParty(restoreCat);
+                await Frames(2);
+                if (!float.IsFinite(ngPlayer.X) || !float.IsFinite(ngPlayer.Y) || !float.IsFinite(ngPlayer.Z))
+                    throw new InvalidOperationException($"New Game StageScene placed Virginia at non-finite coordinates {ngPlayer}.");
+                if (!string.Equals(chosenStage, "d01.bin", StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidOperationException($"Default prologue selection entered {chosenStage} instead of d01.bin.");
+                if (movedPlayer.DistanceTo(d01Start) < 5f)
+                    throw new InvalidOperationException($"Walking in Virginia's prologue (d01.bin) did not move Virginia (stayed at {movedPlayer}).");
+            }
+
             // Drive Stage 18 (d50.bin, New Runaway Express) Entry 1 live on StageScene's Wild3EventVm:
             // verify it plays BGM (Bank 1) and steps cleanly through waits/dialogue without faulting.
             scene.RunEvent(1);
@@ -954,7 +1167,44 @@ public partial class StageSceneContracts : Node
             if (lpRestored.StoryBeat != Wild3StoryBeat.GameCleared || lpRestored.Party.Count != 4)
                 throw new InvalidOperationException("End-to-end longplay v14 save/load failed.");
             battleScene.StartEncounter(120);
-            await Frames(3);
+            var seenBtlDrifterMeshes = new System.Collections.Generic.HashSet<Mesh>();
+            var seenEnemyIdleMeshes = new System.Collections.Generic.HashSet<Mesh>();
+            Node3D? enemyRoot = battleScene.FindChild("Enemies3D", recursive: true, owned: false) as Node3D;
+            for (int bf = 0; bf < 12; bf++)
+            {
+                await Frames(1);
+                if (battleScene.FindChild("RetailDrifterMesh", recursive: true, owned: false) is MeshInstance3D bMi && bMi.Mesh is not null)
+                    seenBtlDrifterMeshes.Add(bMi.Mesh);
+                if (enemyRoot is not null && enemyRoot.GetChildCount() > 0 && enemyRoot.GetChild(0) is MeshInstance3D eMi && eMi.Mesh is not null)
+                    seenEnemyIdleMeshes.Add(eMi.Mesh);
+            }
+            GD.Print($"LIVE_BATTLE_AUDIT: uniqueDrifterMeshes={seenBtlDrifterMeshes.Count} uniqueEnemyMeshes={seenEnemyIdleMeshes.Count}");
+            if (seenBtlDrifterMeshes.Count < 2)
+                throw new InvalidOperationException($"Live BattleScene did not animate RetailDrifterMesh across 12 frames (unique={seenBtlDrifterMeshes.Count}).");
+            if (seenEnemyIdleMeshes.Count < 2)
+                throw new InvalidOperationException($"Live BattleScene did not animate Enemy mesh across 12 frames (unique={seenEnemyIdleMeshes.Count}).");
+            // Live audit: non-damage Guard command must play Wild3DrifterBattleClip.Guard (not skipped by muzzleFlash!)
+            // AND 1v1 Critter counterattack must play Wild3MonsterAnimClip.Attack!
+            battleScene.SelectCommand(7); // Guard
+            battleScene.ConfirmCommand();
+            ArrayMesh[] expectedGuard = content.LoadDrifterBattleClipFrames(0, Wild3DrifterBattleClip.Guard);
+            ArrayMesh[] expectedMonAtk = content.LoadMonsterClipFrames(120, Wild3MonsterAnimClip.Attack);
+            bool sawGuardMesh = false;
+            bool sawMonAtkMesh = false;
+            for (int gf = 0; gf < 10; gf++)
+            {
+                await Frames(1);
+                if (battleScene.FindChild("RetailDrifterMesh", recursive: true, owned: false) is MeshInstance3D gMi && gMi.Mesh is not null)
+                    foreach (var em in expectedGuard) if (ReferenceEquals(gMi.Mesh, em)) { sawGuardMesh = true; break; }
+                if (enemyRoot is not null && enemyRoot.GetChildCount() > 0 && enemyRoot.GetChild(0) is MeshInstance3D aMi && aMi.Mesh is not null)
+                    foreach (var am in expectedMonAtk) if (ReferenceEquals(aMi.Mesh, am)) { sawMonAtkMesh = true; break; }
+            }
+            GD.Print($"LIVE_ACTION_AUDIT: guardClipPlayed={sawGuardMesh} soloEnemyAtkPlayed={sawMonAtkMesh}");
+            if (!sawGuardMesh)
+                throw new InvalidOperationException("Live BattleScene did not play Guard BTLANM clip on non-damage Guard command.");
+            if (!sawMonAtkMesh)
+                throw new InvalidOperationException("Live BattleScene did not play Monster Attack clip on 1v1 counterattack.");
+            battleScene.SelectCommand(0); // Restore Shoot for the rest of the contract
             if (!battleScene.CrossCommandWheelVisible)
                 throw new InvalidOperationException("BattleScene 4-direction Cross-Command Wheel must be visible.");
             foreach (string arg in OS.GetCmdlineUserArgs())
@@ -1150,6 +1400,17 @@ public partial class StageSceneContracts : Node
             battleScene.ConfirmCommand();
             if (!battleScene.SummonFxActive)
                 throw new InvalidOperationException("Guardian Summon did not activate 3D SummonFxActive.");
+            var seenGuardianMeshes = new System.Collections.Generic.HashSet<Mesh>();
+            var guardianNode = battleScene.FindChild("GuardianModel3D", recursive: true, owned: false) as MeshInstance3D;
+            for (int gf = 0; gf < 12; gf++)
+            {
+                await Frames(1);
+                if (guardianNode is { Visible: true, Mesh: not null })
+                    seenGuardianMeshes.Add(guardianNode.Mesh);
+            }
+            GD.Print($"LIVE_SUMMON_AUDIT: uniqueGuardianMeshes={seenGuardianMeshes.Count}");
+            if (seenGuardianMeshes.Count < 2)
+                throw new InvalidOperationException($"Live BattleScene did not animate GuardianModel3D across 12 frames (unique={seenGuardianMeshes.Count}).");
             foreach (string arg in OS.GetCmdlineUserArgs())
             {
                 if (arg.StartsWith("--capture-summon=", StringComparison.Ordinal))
@@ -1161,6 +1422,23 @@ public partial class StageSceneContracts : Node
                 }
             }
             content.World.RestAtInn();
+
+            // Live Horseback battle mount animation audit (STG/STGOBJ.BIN RiggedHorseMesh)
+            content.World.UnlockTransport(Wild3Transport.Horse);
+            content.World.SetTransport(Wild3Transport.Horse);
+            battleScene.StartEncounter(120);
+            var seenBattleHorseMeshes = new System.Collections.Generic.HashSet<Mesh>();
+            var battleHorseNode = battleScene.FindChild("RiggedHorseMesh", recursive: true, owned: false) as MeshInstance3D;
+            for (int hf = 0; hf < 12; hf++)
+            {
+                await Frames(1);
+                if (battleHorseNode is { Visible: true, Mesh: not null })
+                    seenBattleHorseMeshes.Add(battleHorseNode.Mesh);
+            }
+            GD.Print($"LIVE_HORSE_AUDIT: uniqueBattleHorseMeshes={seenBattleHorseMeshes.Count}");
+            if (seenBattleHorseMeshes.Count < 2)
+                throw new InvalidOperationException($"Live BattleScene did not animate RiggedHorseMesh across 12 frames (unique={seenBattleHorseMeshes.Count}).");
+            content.World.SetTransport(Wild3Transport.Foot);
 
             // Battle Item command (index 9: Revive Fruit -> Heal Berry) contract.
             content.World.RestAtInn();
@@ -1547,6 +1825,62 @@ public partial class StageSceneContracts : Node
 
             battleScene.QueueFree();
             await Frames(2);
+
+                        // Runtime Animation Validation: verify ALL 6 retail animation pipelines decode >1 frame with real non-zero vertex motion!
+            static float MaxMeshMotion(ArrayMesh[] frames)
+            {
+                if (frames.Length < 2) return 0f;
+                var a0 = frames[0].SurfaceGetArrays(0);
+                var v0 = a0[(int)Mesh.ArrayType.Vertex].AsVector3Array();
+                float maxD = 0f;
+                for (int fi = 1; fi < frames.Length; fi++)
+                {
+                    var af = frames[fi].SurfaceGetArrays(0);
+                    var vf = af[(int)Mesh.ArrayType.Vertex].AsVector3Array();
+                    int n = Math.Min(v0.Length, vf.Length);
+                    for (int vi = 0; vi < n; vi++)
+                    {
+                        float d = v0[vi].DistanceTo(vf[vi]);
+                        if (d > maxD) maxD = d;
+                    }
+                }
+                return maxD;
+            }
+            var contentAudit = GetNode<Wol.Games.Wild3.Runtime.RetailContent>("/root/RetailContent");
+            for (int di = 0; di < 4; di++)
+            {
+                float dIdle = MaxMeshMotion(contentAudit.LoadDrifterIdleFrames(di));
+                float dWalk = MaxMeshMotion(contentAudit.LoadDrifterWalkFrames(di));
+                float dRun = MaxMeshMotion(contentAudit.LoadDrifterRunFrames(di));
+                float dTool = MaxMeshMotion(contentAudit.LoadDrifterToolFrames(di));
+                float dBtlIdle = MaxMeshMotion(contentAudit.LoadDrifterBattleClipFrames(di, Wild3DrifterBattleClip.Idle));
+                float dBtlShoot = MaxMeshMotion(contentAudit.LoadDrifterBattleClipFrames(di, Wild3DrifterBattleClip.Shoot));
+                float dBtlVic = MaxMeshMotion(contentAudit.LoadDrifterBattleClipFrames(di, Wild3DrifterBattleClip.Victory));
+                float dBtlKo = MaxMeshMotion(contentAudit.LoadDrifterBattleClipFrames(di, Wild3DrifterBattleClip.Ko));
+                GD.Print($"ANIM_AUDIT Drifter[{di}]: idle={dIdle:F1} walk={dWalk:F1} run={dRun:F1} tool={dTool:F1} btlIdle={dBtlIdle:F1} shoot={dBtlShoot:F1} vic={dBtlVic:F1} ko={dBtlKo:F1}");
+                if (dWalk < 2f || dRun < 2f || dBtlShoot < 2f || dBtlVic < 2f)
+                    throw new InvalidOperationException($"Drifter[{di}] skeletal animation has insufficient vertex motion (walk={dWalk:F1}, run={dRun:F1}, shoot={dBtlShoot:F1}, vic={dBtlVic:F1}).");
+            }
+            foreach (int mid in new[] { 24, 63, 102, 120, 310, 348, 351, 360 })
+            {
+                float mIdle = MaxMeshMotion(contentAudit.LoadMonsterClipFrames(mid, Wild3MonsterAnimClip.Idle));
+                float mHurt = MaxMeshMotion(contentAudit.LoadMonsterClipFrames(mid, Wild3MonsterAnimClip.Hurt));
+                float mDeath = MaxMeshMotion(contentAudit.LoadMonsterClipFrames(mid, Wild3MonsterAnimClip.Death));
+                float mAtk = MaxMeshMotion(contentAudit.LoadMonsterClipFrames(mid, Wild3MonsterAnimClip.Attack));
+                GD.Print($"ANIM_AUDIT Monster[{mid}]: idle={mIdle:F1} hurt={mHurt:F1} death={mDeath:F1} atk={mAtk:F1}");
+                if (mIdle < 0.5f || mAtk < 0.5f)
+                    throw new InvalidOperationException($"Monster[{mid}] skeletal animation has insufficient motion (idle={mIdle:F1}, atk={mAtk:F1}).");
+            }
+            int animatedGuardians = 0;
+            for (int gi = 0; gi < 12; gi++)
+            {
+                float gMot = MaxMeshMotion(contentAudit.LoadGuardianSummonFrames(gi));
+                if (gMot > 0.5f) animatedGuardians++;
+            }
+            float horseMot = MaxMeshMotion(contentAudit.LoadStgObjFrames(7));
+            GD.Print($"ANIM_AUDIT GuardiansAnimated={animatedGuardians}/12  StgObjHorseMotion={horseMot:F1}");
+            if (animatedGuardians < 10)
+                throw new InvalidOperationException($"Expected >=10 animated Guardian 3D summons, got {animatedGuardians}/12.");
 
             GD.Print("STAGE_SCENE_CONTRACTS_OK: the colour table, the stage containers, the world map and the field the game enters read from the installed disc");
             GetTree().Quit(0);

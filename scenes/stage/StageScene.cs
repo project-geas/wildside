@@ -60,6 +60,9 @@ public partial class StageScene : Node3D
     private Wild3Map? _map;
     private Wild3StageSlots? _slots;
     private PanelContainer? _dialoguePanel;
+    private Polygon2D? _dialogueTailOutline;
+    private Polygon2D? _dialogueTail;
+    private string _activeDialogueSpeaker = "";
     private Label? _speakerLabel;
     private ColorRect? _speakerDivider;
     private Label? _dialogueLabel;
@@ -71,6 +74,8 @@ public partial class StageScene : Node3D
     private PanelContainer? _compassPanel;
     private PanelContainer? _compassPortraitFrame;
     private TextureRect? _compassPortraitRect;
+    private SubViewport? _compassPortraitViewport;
+    private Node3D? _compassPortraitHolder;
     private int _lastCompassLeader = -1;
     private Label? _compassLabel;
     public string CompassHudText => _compassLabel?.Text ?? "";
@@ -82,6 +87,129 @@ public partial class StageScene : Node3D
     private int _stageChestId = -1;
     private float _saveGemAnimTime;
     private float _transportAnimTime;
+    private float _walkAnimTime;
+    private float _toolAnimTimer;
+    private StandardMaterial3D? _softShadowMat;
+    private ArrayMesh? _retailChestBaseMesh;
+    private ArrayMesh? _retailChestLidMesh;
+
+    private StandardMaterial3D GetSoftShadowMaterial()
+    {
+        if (_softShadowMat is not null) return _softShadowMat;
+        var grad = new Gradient();
+        grad.Offsets = [0.0f, 0.48f, 1.0f];
+        grad.Colors = [new Color(0.02f, 0.02f, 0.04f, 0.48f), new Color(0.02f, 0.02f, 0.04f, 0.22f), new Color(0.02f, 0.02f, 0.04f, 0.0f)];
+        var tex = new GradientTexture2D
+        {
+            Gradient = grad,
+            Width = 64,
+            Height = 64,
+            Fill = GradientTexture2D.FillEnum.Radial,
+            FillFrom = new Vector2(0.5f, 0.5f),
+            FillTo = new Vector2(0.5f, 0.0f),
+        };
+        _softShadowMat = new StandardMaterial3D
+        {
+            AlbedoTexture = tex,
+            Transparency = BaseMaterial3D.TransparencyEnum.Alpha,
+            ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded,
+            CullMode = BaseMaterial3D.CullModeEnum.Disabled,
+            NoDepthTest = false,
+        };
+        return _softShadowMat;
+    }
+
+    private ArrayMesh? BuildRetailMapPropMesh(int sliceIndex, int modelIndex)
+    {
+        if (_map is null || sliceIndex < 0 || sliceIndex >= _map.Slices.Count) return null;
+        Wild3MapSlice sl = _map.Slices[sliceIndex];
+        IReadOnlyList<Wild3StageModel> sms = _map.StageModels(sl);
+        if (modelIndex < 0 || modelIndex >= sms.Count) return null;
+        Wild3StageModel sm = sms[modelIndex];
+        if (sm.Parts.Count == 0) return null;
+        var texMap = new Dictionary<int, (ImageTexture Tex, bool HasAlpha, bool HasSemiAlpha)>();
+        foreach (Wild3StageTexture st in _map.DecodeStageTexturesByIndex(sliceIndex))
+        {
+            bool hasAlpha = false, hasSemiAlpha = false;
+            byte[] px = st.RgbaPixels;
+            for (int pi = 3; pi < px.Length; pi += 4)
+            {
+                byte a = px[pi];
+                if (a < 250)
+                {
+                    hasAlpha = true;
+                    if (a > 12) { hasSemiAlpha = true; break; }
+                }
+            }
+            var img = Image.CreateFromData(st.Width, st.Height, false, Image.Format.Rgba8, px);
+            texMap[st.Index] = (ImageTexture.CreateFromImage(img), hasAlpha, hasSemiAlpha);
+        }
+        var am = new ArrayMesh();
+        int surfIdx = 0;
+        foreach (Wild3StageModelPart part in sm.Parts)
+        {
+            if (part.IsAdditive || part.Mesh.TriangleCount <= 0) continue;
+            Wild3StageMesh prop = part.Mesh;
+            int vCount = prop.TriangleCount * 3;
+            var verts = new Vector3[vCount];
+            var norms = new Vector3[vCount];
+            var uvs = new Vector2[vCount];
+            var cols = new Color[vCount];
+            for (int t = 0; t < prop.TriangleCount; t++)
+            {
+                Wild3StageMesh.Corner c0 = prop.Corners[prop.Triangles[t * 3]];
+                Wild3StageMesh.Corner c1 = prop.Corners[prop.Triangles[t * 3 + 1]];
+                Wild3StageMesh.Corner c2 = prop.Corners[prop.Triangles[t * 3 + 2]];
+                Vector3 v0 = new(c0.Place.X, -c0.Place.Y, c0.Place.Z);
+                Vector3 v1 = new(c1.Place.X, -c1.Place.Y, c1.Place.Z);
+                Vector3 v2 = new(c2.Place.X, -c2.Place.Y, c2.Place.Z);
+                Vector3 n = (v2 - v0).Cross(v1 - v0);
+                n = n.LengthSquared() > 1e-6f ? n.Normalized() : Vector3.Up;
+                for (int c = 0; c < 3; c++)
+                {
+                    int pci = c > 0 ? (3 - c) : c;
+                    Wild3StageMesh.Corner pt = prop.Corners[prop.Triangles[t * 3 + pci]];
+                    int vi = t * 3 + c;
+                    verts[vi] = new Vector3(pt.Place.X, -pt.Place.Y, pt.Place.Z);
+                    norms[vi] = n;
+                    uvs[vi] = new Vector2(pt.Texture.X, pt.Texture.Y);
+                    cols[vi] = new Color(
+                        Math.Clamp(pt.Colour.X / 128f, 0.45f, 1.35f),
+                        Math.Clamp(pt.Colour.Y / 128f, 0.45f, 1.35f),
+                        Math.Clamp(pt.Colour.Z / 128f, 0.45f, 1.35f),
+                        1f);
+                }
+            }
+            var arr = new Godot.Collections.Array();
+            arr.Resize((int)Mesh.ArrayType.Max);
+            arr[(int)Mesh.ArrayType.Vertex] = verts;
+            arr[(int)Mesh.ArrayType.Normal] = norms;
+            arr[(int)Mesh.ArrayType.TexUV] = uvs;
+            arr[(int)Mesh.ArrayType.Color] = cols;
+            am.AddSurfaceFromArrays(Mesh.PrimitiveType.Triangles, arr);
+            var mat = new StandardMaterial3D
+            {
+                VertexColorUseAsAlbedo = true,
+                DiffuseMode = BaseMaterial3D.DiffuseModeEnum.Toon,
+                CullMode = BaseMaterial3D.CullModeEnum.Disabled,
+                Roughness = 0.72f,
+                TextureFilter = BaseMaterial3D.TextureFilterEnum.LinearWithMipmapsAnisotropic,
+            };
+            if (texMap.TryGetValue(part.TextureIndex, out var ti))
+            {
+                mat.AlbedoTexture = ti.Tex;
+                if (ti.HasSemiAlpha)
+                    mat.Transparency = BaseMaterial3D.TransparencyEnum.Alpha;
+                else if (ti.HasAlpha)
+                {
+                    mat.Transparency = BaseMaterial3D.TransparencyEnum.AlphaScissor;
+                    mat.AlphaScissorThreshold = 0.25f;
+                }
+            }
+            am.SurfaceSetMaterial(surfIdx++, mat);
+        }
+        return surfIdx > 0 ? am : null;
+    }
     private float _stageFadeAlpha;
     private Label? _ecnLabel;
     private PanelContainer? _encounterBanner;
@@ -115,6 +243,8 @@ public partial class StageScene : Node3D
     private string _campStatus = "";
     private int _nextEventIndex = 1;
     private float _dialogueRevealChars;
+    private string[] _dialoguePages = [];
+    private int _dialoguePageIndex;
     private string _toolFeedback = "";
     private float _toolFeedbackTimer;
     private MeshInstance3D? _toolEffect3D;
@@ -130,6 +260,29 @@ public partial class StageScene : Node3D
     public bool EndingMoviePlaying => EndingMovie is not null && GodotObject.IsInstanceValid(EndingMovie);
     private float _stepAccumulator;
     private bool _encounterWarningActive;
+    private bool _isDynamicVehicleStage;
+    private float _dynamicWalkMinX = -630f, _dynamicWalkMaxX = 630f;
+    private bool _hasStaticRoomBounds;
+    private float _roomMinX, _roomMaxX, _roomMinZ, _roomMaxZ, _roomMaxY, _roomFloorY, _roomSpawnX, _roomSpawnZ;
+    private readonly List<(Vector3 A, Vector3 B, Vector3 C)> _roomFloorTris = new();
+    private readonly List<(float X0, float X1, float Y0, float Y1, float Z0, float Z1)> _roomLosBlockers = new();
+    private bool _suppressEventWarp;
+    private Vector3? _cutsceneMoveGoal;
+    private float _cutsceneTargetYaw;
+    private PanelContainer? _prologuePanel;
+    private Label? _prologueLabel;
+    private readonly PanelContainer[] _prologueCards = new PanelContainer[4];
+    private readonly TextureRect[] _prologuePortraits = new TextureRect[4];
+    private readonly Label[] _prologueNames = new Label[4];
+    public bool PrologueSelectOpen => _prologuePanel?.Visible ?? false;
+    public int SelectedPrologueIndex { get; private set; }
+    private static readonly (string Drifter, string ShortName, string Subtitle, string Stage, string Gear)[] PrologueChoices =
+    [
+        ("Virginia Maxwell",  "Virginia", "Gob's Hideout",       "d01.bin", "Rapier Ex / 93R & Tindercrest"),
+        ("Jet Enduro",        "Jet",      "Doomed to Obscurity", "d04.bin", "Airget-lamh B/V2 & Boomerang"),
+        ("Clive Winslett",    "Clive",    "Den of Miasma",       "d02.bin", "Gungnir HAG35 & Bombs"),
+        ("Gallows Carradine", "Gallows",  "Fallen Sanctuary",    "d03.bin", "Coyote M17F & Freezer"),
+    ];
     private Vector3? _lastPlayerPos;
     private float _encounterWarningTimer;
     private int _campPage;
@@ -158,7 +311,7 @@ public partial class StageScene : Node3D
     private ScriptMachine? _eventMachine;
     private Wild3Host? _eventHost;
     private Wild3EventImage? _eventImage;
-    private int _waitFrames;
+    private float _waitSeconds;
     private int _shownMessageCount;
     private int _playedSoundCount;
     private AudioStreamPlayer? _bgmPlayer;
@@ -311,18 +464,10 @@ public partial class StageScene : Node3D
         {
             int? savedSlice = _content.World.MapSlice >= 0 ? _content.World.MapSlice : null;
             string initialStage = interp.Stages[_content.World.StageModule].Name;
+            _scriptCutsceneMode = (string.Equals(initialStage, "d50.bin", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(initialStage, "d05.bin", StringComparison.OrdinalIgnoreCase))
+                && _content.World.ValueCount > 500 && _content.World[500] == 0;
             Load(initialStage, savedSlice);
-            if (string.Equals(initialStage, "d05.bin", StringComparison.OrdinalIgnoreCase)
-                && _content.World.ValueCount > 500 && _content.World[500] == 0)
-            {
-                _content.World[500] = 1;
-                for (int ev = 0; ev < 12; ev++)
-                {
-                    RunEvent(ev);
-                    if (_eventVm is { WaitingForMessage: true } && ActiveDialogue.Length > 0)
-                        break;
-                }
-            }
         }
         else
         {
@@ -344,12 +489,21 @@ public partial class StageScene : Node3D
     }
 
     /// <summary>Loads the named stage from the installation and shows it.</summary>
-    public void Load(string stage, int? overrideSlice = null)
+    public void Load(string stage, int? overrideSlice = null, bool preserveLiveEvent = false)
     {
+        ClearSliceCutsceneState();
         _notice.Text = "";
         _program.Text = "";
-        _stageFadeAlpha = 0.75f;
-        if (_fadeRect is not null) _fadeRect.Color = new Color(0f, 0f, 0f, _stageFadeAlpha);
+        if (_scriptCutsceneMode)
+        {
+            _stageFadeAlpha = 0f;
+            if (!preserveLiveEvent && _fadeRect is not null) _fadeRect.Color = new Color(0f, 0f, 0f, 1f);
+        }
+        else
+        {
+            _stageFadeAlpha = 0.75f;
+            if (_fadeRect is not null) _fadeRect.Color = new Color(0f, 0f, 0f, _stageFadeAlpha);
+        }
         if (_dialoguePanel is not null) _dialoguePanel.Visible = false;
         if (_campPanel is not null) _campPanel.Visible = false;
         if (_shopPanel is not null) _shopPanel.Visible = false;
@@ -373,6 +527,8 @@ public partial class StageScene : Node3D
         AreaCells = 0;
         FieldMesh = null;
         AreaMeshes = [];
+        AreaProps = [];
+        AreaPropPlacements = [];
         StageField = null;
         if (_content.Interpreter is not { } interpreter)
         {
@@ -401,11 +557,12 @@ public partial class StageScene : Node3D
         if (_choicePanel is not null) _choicePanel.Visible = false;
         switch (Stage.Name.ToLowerInvariant())
         {
-            case "d01.bin": _content.World.ActiveLeaderIndex = 0; ShowChapterTitleCard("VIRGINIA'S PROLOGUE", "D01 Gob's Hideout"); break;
-            case "d02.bin": _content.World.ActiveLeaderIndex = 2; ShowChapterTitleCard("CLIVE'S PROLOGUE", "D02 Den of Miasma"); break;
-            case "d03.bin": _content.World.ActiveLeaderIndex = 3; ShowChapterTitleCard("GALLOWS' PROLOGUE", "D03 Fallen Sanctuary"); break;
-            case "d04.bin": _content.World.ActiveLeaderIndex = 1; ShowChapterTitleCard("JET'S PROLOGUE", "D04 Doomed to Obscurity"); break;
-            case "d05.bin": ShowChapterTitleCard("OPENING - FATEFUL ENCOUNTER", "D05 Runaway Express"); break;
+            case "d01.bin": _content.World.ActiveLeaderIndex = 0; ShowChapterTitleCard("VIRGINIA'S PROLOGUE", "Gob's Hideout"); break;
+            case "d02.bin": _content.World.ActiveLeaderIndex = 2; ShowChapterTitleCard("CLIVE'S PROLOGUE", "Den of Miasma"); break;
+            case "d03.bin": _content.World.ActiveLeaderIndex = 3; ShowChapterTitleCard("GALLOWS' PROLOGUE", "Fallen Sanctuary"); break;
+            case "d04.bin": _content.World.ActiveLeaderIndex = 1; ShowChapterTitleCard("JET'S PROLOGUE", "Doomed to Obscurity"); break;
+            case "d05.bin": _content.World.ActiveLeaderIndex = 0; ShowChapterTitleCard("OPENING - FATEFUL ENCOUNTER", "Runaway Express"); break;
+            case "d50.bin": _content.World.ActiveLeaderIndex = 0; break;
             default:
                 if (_chapterCard is not null) _chapterCard.Visible = false;
                 _chapterCardTimer = 0f;
@@ -425,6 +582,8 @@ public partial class StageScene : Node3D
         // The stage's map slice: the retail's own code states the stage it changes to and the slice it stands in.
         _slots ??= new Wild3StageSlots(StageChanges(interpreter));
         StageSlice = overrideSlice ?? _slots.SliceOf(Stage.Index);
+        if (StageSlice < 0 && _map is not null)
+            StageSlice = ResolveFirstOwnMapSlice(interpreter.EventData.ImageAt(Stage.Index), Stage.Index, _map.Slices.Count);
 
         // The stage's own area: the cells and the numbers the disc's map holds for it.
         Wild3MapSlice? area = null;
@@ -471,21 +630,25 @@ public partial class StageScene : Node3D
         var models = new Godot.Collections.Array();
         var objects = new Godot.Collections.Array();
         var fieldTextures = new Godot.Collections.Dictionary();
-        int stageTexCount = 0;
+        var decodedStageTextures = new Dictionary<int, Wild3StageTexture>();
+        string groundTexKey = "";
         if (_map is not null && StageSlice >= 0)
         {
-            foreach (Wild3StageTexture st in _map.DecodeStageTextures(StageSlice, 16))
+            foreach (Wild3StageTexture st in _map.DecodeStageTexturesByIndex(StageSlice))
             {
+                decodedStageTextures[st.Index] = st;
                 var img = Image.CreateFromData(st.Width, st.Height, false, Image.Format.Rgba8, st.RgbaPixels);
-                fieldTextures[$"stage_tex_{stageTexCount}"] = ImageTexture.CreateFromImage(img);
-                stageTexCount++;
+                fieldTextures[$"stage_tex_{st.Index}"] = ImageTexture.CreateFromImage(img);
             }
+            IReadOnlyList<Wild3StageTexture> ranked = _map.DecodeStageTextures(StageSlice, 1);
+            if (ranked.Count > 0 && fieldTextures.ContainsKey($"stage_tex_{ranked[0].Index}"))
+                groundTexKey = $"stage_tex_{ranked[0].Index}";
+            else
+                foreach (Variant k in fieldTextures.Keys) { groundTexKey = k.AsString(); break; }
         }
-        string groundTexKey = stageTexCount > 0 ? "stage_tex_0" : "";
         if (stageField is { } ground && ground.Mesh is { } mesh && mesh.TriangleCount > 0)
         {
-            // The walk surface names the ground's corners and the triangles that join them; the model draws the same
-            // ground, corner by corner, three at a time.
+            // The walk surface names the ground's corners and the triangles that join them.
             var corners = new Godot.Collections.Array();
             foreach (Wild3StageMesh.Corner corner in mesh.Corners)
                 corners.Add(new Godot.Collections.Array { corner.Place.X, corner.Place.Y, corner.Place.Z });
@@ -500,102 +663,423 @@ public partial class StageScene : Node3D
                         mesh.Triangles[triangle * 3 + 2],
                     },
                 });
+            // Walkmesh layer 0 starts with stageField.Mesh; for dynamic vehicle/train stages we also append the train roof deck below.
+
+            // Real 3D stage geometry from STG/STGMAP.BIN with exact blk[0] global texture bindings, real PS2 UVs, and Y-up orientation.
+            IReadOnlyList<Wild3StageModel> stageModels = (!InOverworld && _map is not null && area is not null) ? _map.StageModels(area) : [];
+            bool hasStaticRoom = false;
+            foreach (Wild3StageModel sm in stageModels)
+            {
+                if (!sm.IsStaticRoom) continue;
+                int tris = 0;
+                foreach (Wild3StageModelPart part in sm.Parts) tris += part.Mesh.TriangleCount;
+                if (tris >= 40) { hasStaticRoom = true; break; }
+            }
+
+            _isDynamicVehicleStage = false;
+            _hasStaticRoomBounds = false;
+            _roomMinX = float.MaxValue; _roomMaxX = float.MinValue;
+            _roomMinZ = float.MaxValue; _roomMaxZ = float.MinValue;
+            _roomMaxY = 0f;
+            _roomFloorY = 0f;
+            _roomFloorTris.Clear();
+            _roomLosBlockers.Clear();
+            int placedDynamicCars = 0;
+            bool placedLocomotive = false;
+            bool placedTerrain = false;
+            float carRoofY = 297.5f;
+            float nextFrontX = 560f;
+            float nextBackX = -560f;
+            int primaryStaticRoomIdx = -1;
+            int primaryStaticRoomTris = 0;
+            for (int psi = 0; psi < stageModels.Count; psi++)
+            {
+                if (!stageModels[psi].IsStaticRoom) continue;
+                int pTris = 0;
+                foreach (Wild3StageModelPart pp in stageModels[psi].Parts)
+                    if (!pp.IsAdditive) pTris += pp.Mesh.TriangleCount;
+                if (pTris > primaryStaticRoomTris) { primaryStaticRoomTris = pTris; primaryStaticRoomIdx = psi; }
+            }
+            for (int smIdx = 0; smIdx < stageModels.Count; smIdx++)
+            {
+                Wild3StageModel sm = stageModels[smIdx];
+                if (sm.Parts.Count == 0) continue;
+
+                float minX = float.MaxValue, maxX = float.MinValue;
+                float minY = float.MaxValue, maxY = float.MinValue;
+                float minZ = float.MaxValue, maxZ = float.MinValue;
+                int totalTris = 0;
+                foreach (Wild3StageModelPart part in sm.Parts)
+                {
+                    if (part.IsAdditive) continue;
+                    totalTris += part.Mesh.TriangleCount;
+                    foreach (Wild3StageMesh.Corner c in part.Mesh.Corners)
+                    {
+                        float yUp = -c.Place.Y;
+                        if (c.Place.X < minX) minX = c.Place.X;
+                        if (c.Place.X > maxX) maxX = c.Place.X;
+                        if (yUp < minY) minY = yUp;
+                        if (yUp > maxY) maxY = yUp;
+                        if (c.Place.Z < minZ) minZ = c.Place.Z;
+                        if (c.Place.Z > maxZ) maxZ = c.Place.Z;
+                    }
+                }
+                if (totalTris <= 0) continue;
+
+                float posX = 0f, posY = 0f, posZ = 0f;
+                bool flipYaw180 = false;
+                if (sm.IsStaticRoom)
+                {
+                    if (!hasStaticRoom || totalTris < 40) continue;
+                    // Track the primary static room floor bounds (largest static room model) so player & camera stay cleanly inside the room!
+                    if (!_hasStaticRoomBounds && (smIdx == primaryStaticRoomIdx || primaryStaticRoomIdx < 0))
+                    {
+                        _hasStaticRoomBounds = true;
+                        _roomMinX = minX; _roomMaxX = maxX;
+                        _roomMinZ = minZ; _roomMaxZ = maxZ;
+                        _roomMaxY = maxY;
+                        float cx = (minX + maxX) * 0.5f;
+                        float cz = (minZ + maxZ) * 0.45f;
+                        var candidates = new List<(float X, float Y, float Z, float Score)>();
+                        var blockers = _roomLosBlockers;
+                        bool isTallCavern = !StageName.StartsWith("t", StringComparison.OrdinalIgnoreCase) && (maxY - minY) > 280f;
+                        // Include ALL static room models (both blk[8] room shell and blk[13] furniture/tables/counters) as camera LOS blockers.
+                        foreach (Wild3StageModel otherSm in stageModels)
+                        {
+                            if (!otherSm.IsStaticRoom) continue;
+                            bool isPrimary = ReferenceEquals(otherSm, sm);
+                            foreach (Wild3StageModelPart fp in otherSm.Parts)
+                            {
+                                if (fp.IsAdditive) continue;
+                                Wild3StageMesh fm = fp.Mesh;
+                                for (int ft = 0; ft < fm.TriangleCount; ft++)
+                                {
+                                    Wild3StageMesh.Corner fc0 = fm.Corners[fm.Triangles[ft * 3]];
+                                    Wild3StageMesh.Corner fc1 = fm.Corners[fm.Triangles[ft * 3 + 1]];
+                                    Wild3StageMesh.Corner fc2 = fm.Corners[fm.Triangles[ft * 3 + 2]];
+                                    Vector3 fv0 = new(fc0.Place.X, -fc0.Place.Y, fc0.Place.Z);
+                                    Vector3 fv1 = new(fc1.Place.X, -fc1.Place.Y, fc1.Place.Z);
+                                    Vector3 fv2 = new(fc2.Place.X, -fc2.Place.Y, fc2.Place.Z);
+                                    float bx0 = MathF.Min(fv0.X, MathF.Min(fv1.X, fv2.X)), bx1 = MathF.Max(fv0.X, MathF.Max(fv1.X, fv2.X));
+                                    float by0 = MathF.Min(fv0.Y, MathF.Min(fv1.Y, fv2.Y)), by1 = MathF.Max(fv0.Y, MathF.Max(fv1.Y, fv2.Y));
+                                    float bz0 = MathF.Min(fv0.Z, MathF.Min(fv1.Z, fv2.Z)), bz1 = MathF.Max(fv0.Z, MathF.Max(fv1.Z, fv2.Z));
+                                    Vector3 fn = (fv1 - fv0).Cross(fv2 - fv0);
+                                    float flen = fn.Length();
+                                    if (flen >= 40f)
+                                        blockers.Add((bx0, bx1, by0, by1, bz0, bz1));
+                                    if (flen >= 10f && MathF.Abs(fn.Y) / flen >= 0.55f)
+                                    {
+                                        float fAvgY = (fv0.Y + fv1.Y + fv2.Y) / 3f;
+                                        if ((maxY - minY) <= 100f || fAvgY <= minY + (maxY - minY) * 0.72f)
+                                            _roomFloorTris.Add((fv0, fv1, fv2));
+                                    }
+                                    if (flen < 120f || MathF.Abs(fn.Y) / flen < 0.85f) continue;
+                                    float avgY = (fv0.Y + fv1.Y + fv2.Y) / 3f;
+                                    if ((maxY - minY) > 100f && avgY > minY + (maxY - minY) * 0.65f) continue; // ignore ceiling triangles
+                                    float tx = (fv0.X + fv1.X + fv2.X) / 3f;
+                                    float tz = (fv0.Z + fv1.Z + fv2.Z) / 3f;
+                                    // In tall multi-tier dungeons, prefer main elevated walkways; in towns/indoors, prefer the ground floor (not bar counters/tables).
+                                    float elevBias = isTallCavern ? (-avgY * 40f) : (MathF.Abs(avgY) * 240f);
+                                    float avgCol = (fc0.Colour.X + fc0.Colour.Y + fc0.Colour.Z + fc1.Colour.X + fc1.Colour.Y + fc1.Colour.Z + fc2.Colour.X + fc2.Colour.Y + fc2.Colour.Z) / 9f;
+                                    bool darkTexel = false;
+                                    if (decodedStageTextures.TryGetValue(fp.TextureIndex, out Wild3StageTexture dtex) && dtex.Width > 0 && dtex.Height > 0)
+                                    {
+                                        float u = (fc0.Texture.X + fc1.Texture.X + fc2.Texture.X) / 3f;
+                                        float v = (fc0.Texture.Y + fc1.Texture.Y + fc2.Texture.Y) / 3f;
+                                        int px = ((int)(u * dtex.Width) % dtex.Width + dtex.Width) % dtex.Width;
+                                        int py = ((int)(v * dtex.Height) % dtex.Height + dtex.Height) % dtex.Height;
+                                        int pi = (py * dtex.Width + px) * 4;
+                                        if (pi + 2 < dtex.RgbaPixels.Length)
+                                            darkTexel = (dtex.RgbaPixels[pi] + dtex.RgbaPixels[pi + 1] + dtex.RgbaPixels[pi + 2]) < 36;
+                                    }
+                                    float darkBias = (avgCol < 24f || darkTexel) ? 400000f : 0f;
+                                    float secondaryBias = isPrimary ? 0f : 15000f;
+                                    float dSq = (tx - cx) * (tx - cx) + (tz - cz) * (tz - cz) + elevBias + darkBias + secondaryBias;
+                                    candidates.Add((tx, avgY, tz, dSq));
+                                }
+                            }
+                        }
+                        candidates.Sort((a, b) => a.Score.CompareTo(b.Score));
+                        float bestFloorX = cx, bestFloorY = minY, bestFloorZ = cz;
+                        if (candidates.Count > 0)
+                        {
+                            bestFloorX = candidates[0].X; bestFloorY = candidates[0].Y; bestFloorZ = candidates[0].Z;
+                            int checkLimit = Math.Min(candidates.Count, 1200);
+                            for (int ci = 0; ci < checkLimit; ci++)
+                            {
+                                var cand = candidates[ci];
+                                bool occluded = false;
+                                float rayX0 = cand.X - 14f, rayX1 = cand.X + 14f;
+                                float rayY0 = cand.Y + 14f, rayY1 = cand.Y + 64f;
+                                float rayZ0 = cand.Z + 10f, rayZ1 = cand.Z + 86f;
+                                float bodyX0 = cand.X - 8f, bodyX1 = cand.X + 8f;
+                                float bodyY0 = cand.Y + 4f, bodyY1 = cand.Y + 32f;
+                                float bodyZ0 = cand.Z - 6f, bodyZ1 = cand.Z + 10f;
+                                for (int bi = 0; bi < blockers.Count; bi++)
+                                {
+                                    var b = blockers[bi];
+                                    if ((b.X1 >= rayX0 && b.X0 <= rayX1 && b.Y1 >= rayY0 && b.Y0 <= rayY1 && b.Z1 >= rayZ0 && b.Z0 <= rayZ1)
+                                        || (b.X1 >= bodyX0 && b.X0 <= bodyX1 && b.Y1 >= bodyY0 && b.Y0 <= bodyY1 && b.Z1 >= bodyZ0 && b.Z0 <= bodyZ1))
+                                    {
+                                        occluded = true;
+                                        break;
+                                    }
+                                }
+                                if (!occluded
+                                    && TrySampleRoomFloorY(cand.X - 12f, cand.Z, cand.Y, out float cly) && MathF.Abs(cly - cand.Y) <= 4f
+                                    && TrySampleRoomFloorY(cand.X + 12f, cand.Z, cand.Y, out float cry) && MathF.Abs(cry - cand.Y) <= 4f
+                                    && TrySampleRoomFloorY(cand.X, cand.Z - 12f, cand.Y, out float cby) && MathF.Abs(cby - cand.Y) <= 4f
+                                    && TrySampleRoomFloorY(cand.X, cand.Z + 12f, cand.Y, out float cfy) && MathF.Abs(cfy - cand.Y) <= 4f)
+                                {
+                                    bestFloorX = cand.X; bestFloorY = cand.Y; bestFloorZ = cand.Z;
+                                    break;
+                                }
+                            }
+                        }
+                        float topFloorY = bestFloorY;
+                        for (int fi = 0; fi < _roomFloorTris.Count; fi++)
+                        {
+                            var (a, b, c) = _roomFloorTris[fi];
+                            float denom = (b.Z - c.Z) * (a.X - c.X) + (c.X - b.X) * (a.Z - c.Z);
+                            if (MathF.Abs(denom) < 1e-4f) continue;
+                            float w1 = ((b.Z - c.Z) * (bestFloorX - c.X) + (c.X - b.X) * (bestFloorZ - c.Z)) / denom;
+                            float w2 = ((c.Z - a.Z) * (bestFloorX - c.X) + (a.X - c.X) * (bestFloorZ - c.Z)) / denom;
+                            float w3 = 1f - w1 - w2;
+                            if (w1 < -0.02f || w2 < -0.02f || w3 < -0.02f) continue;
+                            float ty = w1 * a.Y + w2 * b.Y + w3 * c.Y;
+                            if (ty >= bestFloorY - 4f && ty <= bestFloorY + 24f && ty > topFloorY)
+                                topFloorY = ty;
+                        }
+                        _roomSpawnX = bestFloorX;
+                        _roomFloorY = topFloorY;
+                        _roomSpawnZ = bestFloorZ;
+                    }
+                }
+                else
+                {
+                    if (hasStaticRoom || InOverworld) continue;
+                    float spanX = maxX - minX;
+                    float spanY = maxY - minY;
+                    if (spanX > 5000f) { _isDynamicVehicleStage = true; }
+                    if (!_scriptCutsceneMode && spanX > 5000f && !placedTerrain)
+                    {
+                        // Align the real desert canyon & railroad tracks directly beneath the train cars:
+                        // find the narrowest track-rail part in Z so the rails run dead-center along Z = 0.
+                        float railCenterZ = (minZ + maxZ) * 0.5f;
+                        float railTopY = 40f;
+                        float bestNarrowZ = float.MaxValue;
+                        foreach (Wild3StageModelPart part in sm.Parts)
+                        {
+                            if (part.Mesh.Corners.Count == 0) continue;
+                            float pMinZ = float.MaxValue, pMaxZ = float.MinValue, pMaxY = float.MinValue;
+                            foreach (Wild3StageMesh.Corner c in part.Mesh.Corners)
+                            {
+                                if (c.Place.Z < pMinZ) pMinZ = c.Place.Z;
+                                if (c.Place.Z > pMaxZ) pMaxZ = c.Place.Z;
+                                float yUp = -c.Place.Y;
+                                if (yUp > pMaxY) pMaxY = yUp;
+                            }
+                            float pSpanZ = pMaxZ - pMinZ;
+                            if (pSpanZ > 50f && pSpanZ < bestNarrowZ && pMaxY < 100f)
+                            {
+                                bestNarrowZ = pSpanZ;
+                                railCenterZ = (pMinZ + pMaxZ) * 0.5f;
+                                railTopY = pMaxY;
+                            }
+                        }
+                        if (_scriptCutsceneMode)
+                        {
+                            posX = 0f;
+                            posY = 0f;
+                            posZ = 0f;
+                        }
+                        else
+                        {
+                            posX = -(minX + maxX) * 0.5f;
+                            posY = -(carRoofY + railTopY);
+                            posZ = -railCenterZ;
+                        }
+                        placedTerrain = true;
+                        _isDynamicVehicleStage = true;
+                    }
+                    else if (!_scriptCutsceneMode && sm.Parts.Count >= 4 && spanX >= 300f && spanX <= 2500f && spanY > 300f && spanY <= 360f && !placedLocomotive)
+                    {
+                        // Couple the locomotive ahead of the center passenger car.
+                        posX = nextFrontX + spanX * 0.5f + 20f;
+                        nextFrontX = posX + spanX * 0.5f;
+                        posY = -carRoofY;
+                        posZ = 0f;
+                        flipYaw180 = true; // Retail locomotive nose/headlight faces -X in local space; rotate 180 deg Y to lead forward (+X).
+                        placedLocomotive = true;
+                        _isDynamicVehicleStage = true;
+                    }
+                    else if (!_scriptCutsceneMode && sm.Parts.Count >= 4 && spanX >= 300f && spanX <= 2500f && spanY >= 100f && spanY <= 300f && placedDynamicCars < 4)
+                    {
+                        if (placedDynamicCars == 0)
+                        {
+                            posX = 0f;
+                            carRoofY = maxY;
+                            nextFrontX = Math.Max(nextFrontX, maxX);
+                            nextBackX = minX;
+                        }
+                        else
+                        {
+                            posX = nextBackX - spanX * 0.5f - 20f;
+                            nextBackX = posX - spanX * 0.5f;
+                        }
+                        posY = -carRoofY;
+                        posZ = 0f;
+                        placedDynamicCars++;
+                        _isDynamicVehicleStage = true;
+                    }
+                    else
+                    {
+                        continue;
+                    }
+                }
+
+                var groups = new Godot.Collections.Array();
+                foreach (Wild3StageModelPart part in sm.Parts)
+                {
+                    if (part.IsAdditive) continue;
+                    Wild3StageMesh prop = part.Mesh;
+                    if (prop.TriangleCount <= 0) continue;
+                    var pVerts = new Godot.Collections.Array();
+                    var pUvs = new Godot.Collections.Array();
+                    var pCols = new Godot.Collections.Array();
+                    for (int t = 0; t < prop.TriangleCount; t++)
+                    {
+                        Wild3StageMesh.Corner c0 = prop.Corners[prop.Triangles[t * 3]];
+                        Wild3StageMesh.Corner c1 = prop.Corners[prop.Triangles[t * 3 + 1]];
+                        Wild3StageMesh.Corner c2 = prop.Corners[prop.Triangles[t * 3 + 2]];
+                        Vector3 v0 = new(c0.Place.X, -c0.Place.Y, c0.Place.Z);
+                        Vector3 v1 = new(c1.Place.X, -c1.Place.Y, c1.Place.Z);
+                        Vector3 v2 = new(c2.Place.X, -c2.Place.Y, c2.Place.Z);
+                        Vector3 pfn = (v1 - v0).Cross(v2 - v0);
+                        float pax = MathF.Abs(pfn.X), pay = MathF.Abs(pfn.Y), paz = MathF.Abs(pfn.Z);
+                        // Ensure horizontal roofs/floors always have upward (+Y) normals so sunlight illuminates them.
+                        bool flip = (pay >= pax && pay >= paz) ? (pfn.Y < 0f) : true;
+                        for (int c = 0; c < 3; c++)
+                        {
+                            int pci = flip && c > 0 ? (3 - c) : c;
+                            Wild3StageMesh.Corner pt = prop.Corners[prop.Triangles[t * 3 + pci]];
+                            float vx = flipYaw180 ? -pt.Place.X : pt.Place.X;
+                            float vz = flipYaw180 ? -pt.Place.Z : pt.Place.Z;
+                            pVerts.Add(new Godot.Collections.Array { vx + posX, -pt.Place.Y + posY, vz + posZ });
+                            pUvs.Add(new Godot.Collections.Array { pt.Texture.X, pt.Texture.Y });
+                            pCols.Add(new Godot.Collections.Array
+                            {
+                                Math.Clamp(pt.Colour.X / 128f, 0.38f, 1.35f),
+                                Math.Clamp(pt.Colour.Y / 128f, 0.38f, 1.35f),
+                                Math.Clamp(pt.Colour.Z / 128f, 0.38f, 1.35f),
+                                1f,
+                            });
+                        }
+                    }
+                    string texKey = $"stage_tex_{part.TextureIndex}";
+                    if (!fieldTextures.ContainsKey(texKey)) texKey = groundTexKey;
+                    groups.Add(new Godot.Collections.Dictionary
+                    {
+                        ["vertices"] = pVerts,
+                        ["uv"] = pUvs,
+                        ["colors"] = pCols,
+                        ["texture"] = texKey,
+                    });
+                }
+                if (groups.Count == 0) continue;
+                int modelId = models.Count;
+                models.Add(new Godot.Collections.Dictionary
+                {
+                    ["blocks"] = new Godot.Collections.Array
+                    {
+                        new Godot.Collections.Dictionary
+                        {
+                            ["groups"] = groups,
+                        },
+                    },
+                });
+                objects.Add(new Godot.Collections.Dictionary
+                {
+                    ["id"] = 10 + smIdx,
+                    ["model"] = modelId,
+                    ["position"] = new Godot.Collections.Array { 0f, 0f, 0f },
+                });
+            }
+
+            if (_isDynamicVehicleStage)
+            {
+                int wBase = corners.Count;
+                float wMinX = Math.Min(nextBackX, -630f);
+                float wMaxX = Math.Max(nextFrontX, 630f);
+                _dynamicWalkMinX = wMinX;
+                _dynamicWalkMaxX = wMaxX;
+                const float wHalfZ = 128f;
+                corners.Add(new Godot.Collections.Array { wMinX, 0f, -wHalfZ });
+                corners.Add(new Godot.Collections.Array { wMaxX, 0f, -wHalfZ });
+                corners.Add(new Godot.Collections.Array { wMaxX, 0f, wHalfZ });
+                corners.Add(new Godot.Collections.Array { wMinX, 0f, wHalfZ });
+                triangles.Add(new Godot.Collections.Dictionary { ["vertices"] = new Godot.Collections.Array { wBase, wBase + 1, wBase + 2 } });
+                triangles.Add(new Godot.Collections.Dictionary { ["vertices"] = new Godot.Collections.Array { wBase, wBase + 2, wBase + 3 } });
+            }
+            else if (_hasStaticRoomBounds)
+            {
+                int wBase = corners.Count;
+                float padX = Math.Min(16f, (_roomMaxX - _roomMinX) * 0.1f);
+                float padZ = Math.Min(16f, (_roomMaxZ - _roomMinZ) * 0.1f);
+                corners.Add(new Godot.Collections.Array { _roomMinX + padX, _roomFloorY, _roomMinZ + padZ });
+                corners.Add(new Godot.Collections.Array { _roomMaxX - padX, _roomFloorY, _roomMinZ + padZ });
+                corners.Add(new Godot.Collections.Array { _roomMaxX - padX, _roomFloorY, _roomMaxZ - padZ });
+                corners.Add(new Godot.Collections.Array { _roomMinX + padX, _roomFloorY, _roomMaxZ - padZ });
+                triangles.Add(new Godot.Collections.Dictionary { ["vertices"] = new Godot.Collections.Array { wBase, wBase + 1, wBase + 2 } });
+                triangles.Add(new Godot.Collections.Dictionary { ["vertices"] = new Godot.Collections.Array { wBase, wBase + 2, wBase + 3 } });
+            }
             walkmeshes.Add(new Godot.Collections.Dictionary
             {
                 ["vertices"] = corners,
                 ["triangles"] = triangles,
             });
-            var vertices = new Godot.Collections.Array();
-            var texture = new Godot.Collections.Array();
-            var colours = new Godot.Collections.Array();
-            for (int triangle = 0; triangle < mesh.TriangleCount; triangle++)
+
+            // Only draw the flat walkmesh ground visually when the slice has no 3D stage models of its own.
+            if (models.Count == 0 && !InOverworld)
             {
-                Wild3StageMesh.Corner c0 = mesh.Corners[mesh.Triangles[triangle * 3]];
-                Wild3StageMesh.Corner c1 = mesh.Corners[mesh.Triangles[triangle * 3 + 1]];
-                Wild3StageMesh.Corner c2 = mesh.Corners[mesh.Triangles[triangle * 3 + 2]];
-                Vector3 e1 = new(c1.Place.X - c0.Place.X, c1.Place.Y - c0.Place.Y, c1.Place.Z - c0.Place.Z);
-                Vector3 e2 = new(c2.Place.X - c0.Place.X, c2.Place.Y - c0.Place.Y, c2.Place.Z - c0.Place.Z);
-                Vector3 fn = e1.Cross(e2);
-                float ax = MathF.Abs(fn.X), ay = MathF.Abs(fn.Y), az = MathF.Abs(fn.Z);
-                bool flipWinding = (ay >= ax && ay >= az) && fn.Y < 0f;
-                for (int corner = 0; corner < 3; corner++)
+                bool meshHasUvs = false;
+                foreach (Wild3StageMesh.Corner c in mesh.Corners)
+                    if (MathF.Abs(c.Texture.X) > 0.001f || MathF.Abs(c.Texture.Y) > 0.001f) { meshHasUvs = true; break; }
+                var vertices = new Godot.Collections.Array();
+                var texture = new Godot.Collections.Array();
+                var colours = new Godot.Collections.Array();
+                for (int triangle = 0; triangle < mesh.TriangleCount; triangle++)
                 {
-                    int ci = flipWinding && corner > 0 ? (3 - corner) : corner;
-                    Wild3StageMesh.Corner point = mesh.Corners[mesh.Triangles[triangle * 3 + ci]];
-                    vertices.Add(new Godot.Collections.Array { point.Place.X, point.Place.Y, point.Place.Z });
-                    float u = (ay >= ax && ay >= az) ? point.Place.X / 64f : (ax >= az ? point.Place.Z / 64f : point.Place.X / 64f);
-                    float v = (ay >= ax && ay >= az) ? point.Place.Z / 64f : -point.Place.Y / 64f;
-                    texture.Add(new Godot.Collections.Array { u, v });
-                    // The disc's own colour for the corner: the whole of a colour is the number 128.
-                    colours.Add(new Godot.Collections.Array
+                    Wild3StageMesh.Corner c0 = mesh.Corners[mesh.Triangles[triangle * 3]];
+                    Wild3StageMesh.Corner c1 = mesh.Corners[mesh.Triangles[triangle * 3 + 1]];
+                    Wild3StageMesh.Corner c2 = mesh.Corners[mesh.Triangles[triangle * 3 + 2]];
+                    Vector3 e1 = new(c1.Place.X - c0.Place.X, c1.Place.Y - c0.Place.Y, c1.Place.Z - c0.Place.Z);
+                    Vector3 e2 = new(c2.Place.X - c0.Place.X, c2.Place.Y - c0.Place.Y, c2.Place.Z - c0.Place.Z);
+                    Vector3 fn = e1.Cross(e2);
+                    float ax = MathF.Abs(fn.X), ay = MathF.Abs(fn.Y), az = MathF.Abs(fn.Z);
+                    bool flipWinding = (ay >= ax && ay >= az) && fn.Y < 0f;
+                    for (int corner = 0; corner < 3; corner++)
                     {
-                        Math.Clamp(point.Colour.X / 96f, 0.55f, 1f),
-                        Math.Clamp(point.Colour.Y / 96f, 0.55f, 1f),
-                        Math.Clamp(point.Colour.Z / 96f, 0.55f, 1f),
-                        1f,
-                    });
-                }
-            }
-            models.Add(new Godot.Collections.Dictionary
-            {
-                ["blocks"] = new Godot.Collections.Array
-                {
-                    new Godot.Collections.Dictionary
-                    {
-                        ["groups"] = new Godot.Collections.Array
+                        int ci = flipWinding && corner > 0 ? (3 - corner) : corner;
+                        Wild3StageMesh.Corner point = mesh.Corners[mesh.Triangles[triangle * 3 + ci]];
+                        vertices.Add(new Godot.Collections.Array { point.Place.X, point.Place.Y, point.Place.Z });
+                        if (meshHasUvs)
+                            texture.Add(new Godot.Collections.Array { point.Texture.X, point.Texture.Y });
+                        else
                         {
-                            new Godot.Collections.Dictionary
-                            {
-                                ["vertices"] = vertices,
-                                ["uv"] = texture,
-                                ["colors"] = colours,
-                                ["texture"] = groundTexKey,
-                            },
-                        },
-                    },
-                },
-            });
-            objects.Add(new Godot.Collections.Dictionary
-            {
-                ["id"] = 1,
-                ["model"] = 0,
-                ["position"] = new Godot.Collections.Array { 0f, 0f, 0f },
-            });
-            for (int propIdx = 0; propIdx < AreaProps.Count; propIdx++)
-            {
-                Wild3StageMesh prop = AreaProps[propIdx];
-                if (prop.TriangleCount <= 0) continue;
-                var pVerts = new Godot.Collections.Array();
-                var pUvs = new Godot.Collections.Array();
-                var pCols = new Godot.Collections.Array();
-                for (int t = 0; t < prop.TriangleCount; t++)
-                {
-                    Wild3StageMesh.Corner p0 = prop.Corners[prop.Triangles[t * 3]];
-                    Wild3StageMesh.Corner p1 = prop.Corners[prop.Triangles[t * 3 + 1]];
-                    Wild3StageMesh.Corner p2 = prop.Corners[prop.Triangles[t * 3 + 2]];
-                    Vector3 pe1 = new(p1.Place.X - p0.Place.X, p1.Place.Y - p0.Place.Y, p1.Place.Z - p0.Place.Z);
-                    Vector3 pe2 = new(p2.Place.X - p0.Place.X, p2.Place.Y - p0.Place.Y, p2.Place.Z - p0.Place.Z);
-                    Vector3 pfn = pe1.Cross(pe2);
-                    float pax = MathF.Abs(pfn.X), pay = MathF.Abs(pfn.Y), paz = MathF.Abs(pfn.Z);
-                    bool pFlip = (pay >= pax && pay >= paz) && pfn.Y < 0f;
-                    for (int c = 0; c < 3; c++)
-                    {
-                        int pci = pFlip && c > 0 ? (3 - c) : c;
-                        Wild3StageMesh.Corner pt = prop.Corners[prop.Triangles[t * 3 + pci]];
-                        pVerts.Add(new Godot.Collections.Array { pt.Place.X, pt.Place.Y, pt.Place.Z });
-                        float pu = (pay >= pax && pay >= paz) ? pt.Place.X / 64f : (pax >= paz ? pt.Place.Z / 64f : pt.Place.X / 64f);
-                        float pv = (pay >= pax && pay >= paz) ? pt.Place.Z / 64f : -pt.Place.Y / 64f;
-                        pUvs.Add(new Godot.Collections.Array { pu, pv });
-                        pCols.Add(new Godot.Collections.Array
+                            float u = (ay >= ax && ay >= az) ? point.Place.X / 64f : (ax >= az ? point.Place.Z / 64f : point.Place.X / 64f);
+                            float v = (ay >= ax && ay >= az) ? point.Place.Z / 64f : -point.Place.Y / 64f;
+                            texture.Add(new Godot.Collections.Array { u, v });
+                        }
+                        colours.Add(new Godot.Collections.Array
                         {
-                            Math.Clamp(pt.Colour.X / 96f, 0.55f, 1f),
-                            Math.Clamp(pt.Colour.Y / 96f, 0.55f, 1f),
-                            Math.Clamp(pt.Colour.Z / 96f, 0.55f, 1f),
+                            Math.Clamp(point.Colour.X / 96f, 0.55f, 1f),
+                            Math.Clamp(point.Colour.Y / 96f, 0.55f, 1f),
+                            Math.Clamp(point.Colour.Z / 96f, 0.55f, 1f),
                             1f,
                         });
                     }
                 }
-                int modelId = models.Count;
                 models.Add(new Godot.Collections.Dictionary
                 {
                     ["blocks"] = new Godot.Collections.Array
@@ -606,23 +1090,20 @@ public partial class StageScene : Node3D
                             {
                                 new Godot.Collections.Dictionary
                                 {
-                                    ["vertices"] = pVerts,
-                                    ["uv"] = pUvs,
-                                    ["colors"] = pCols,
-                                    ["texture"] = stageTexCount > 0 ? $"stage_tex_{propIdx % stageTexCount}" : "",
-                                    },
+                                    ["vertices"] = vertices,
+                                    ["uv"] = texture,
+                                    ["colors"] = colours,
+                                    ["texture"] = groundTexKey,
+                                },
                             },
                         },
                     },
                 });
-                Wild3StagePropPlacement pl = propIdx < AreaPropPlacements.Count
-                    ? AreaPropPlacements[propIdx]
-                    : new Wild3StagePropPlacement(propIdx, 0f, 0f, 0f, 1f, 1f, 1f);
                 objects.Add(new Godot.Collections.Dictionary
                 {
-                    ["id"] = 10 + propIdx,
-                    ["model"] = modelId,
-                    ["position"] = new Godot.Collections.Array { pl.X, pl.Y, pl.Z },
+                    ["id"] = 1,
+                    ["model"] = 0,
+                    ["position"] = new Godot.Collections.Array { 0f, 0f, 0f },
                 });
             }
             if (ground.Stand is { } stand)
@@ -641,6 +1122,14 @@ public partial class StageScene : Node3D
             ["walkmeshes"] = walkmeshes,
             ["objects"] = objects,
         };
+        if (_field.Actors.Count > 0 || _field.ModelMeshes.Count > 0)
+        {
+            RemoveChild(_field);
+            _field.QueueFree();
+            _field = new FieldScene { Name = "Field" };
+            AddChild(_field);
+            MoveChild(_field, 0);
+        }
         if (_field.LoadField(document, fieldTextures) != Error.Ok)
         {
             _notice.Text = $"Wild Arms 3 could not open the stage {Stage.Name}.";
@@ -658,22 +1147,34 @@ public partial class StageScene : Node3D
         {
             // The camera looks across the field from where the player stands. The engine takes the azimuth in radians.
             bool isTownStage = StageName.StartsWith("t", StringComparison.OrdinalIgnoreCase);
-            if (isTownStage)
+            if (_isDynamicVehicleStage)
+                _field.SetCameraGeometry(205f, 52f, MathF.PI + 0.62f, 11f);
+            else if (_hasStaticRoomBounds)
+                _field.SetCameraGeometry(Math.Clamp((_roomMaxZ - _roomMinZ) * 0.45f, 126f, 148f), 58f, -0.28f, 32f);
+            else if (isTownStage)
                 _field.SetCameraGeometry(155f, 42f, 0.45f, 34f);
             else
-                _field.SetCameraGeometry(120f, 42f, 0.35f, 34f);
-            Vector3 standPos = _field.Actors["0"].Position;
-            Vector3 initialEye = standPos + _field.CameraOffset;
-            Vector3 initialTarget = standPos + new Vector3(0f, 0.5f, 0f);
+                _field.SetCameraGeometry(115f, 44f, 0.35f, 34f);
+            if (_field.Camera is { } stageCam)
+                stageCam.Far = 25000f;
+            Vector3 standPos = GroundPlayerInStaticRoom(_field.Actors["0"].Position);
+
+            Vector3 initialEye = standPos + _field.CameraOffset + new Vector3(0f, _hasStaticRoomBounds ? 28f : 0f, 0f);
+            if (_hasStaticRoomBounds && _roomMaxZ > _roomMinZ + 40f)
+                initialEye.Z = Math.Clamp(initialEye.Z, _roomMinZ + 12f, _roomMaxZ - 12f);
+            Vector3 initialTarget = standPos + new Vector3(0f, (_isDynamicVehicleStage || _hasStaticRoomBounds) ? 56f : 0.5f, 0f);
             _field.SetCameraView(initialEye, initialTarget);
             if (_field.Camera is { } initialCam && initialEye.DistanceSquaredTo(initialTarget) > 0.0001f)
                 initialCam.LookAtFromPosition(initialEye, initialTarget, Vector3.Up);
-            _field.FollowCamera("0");
+            _field.ControlEnabled = false;
+            _field.EventControlledInput = true;
+            if (_scriptCutsceneMode) _field.SetCameraScriptMode(true);
+            else _field.FollowCamera("0");
             _field.PrepareDirectionalLight("stage");
             _field.SetDirectionalLight("stage", new Color(1.0f, 0.94f, 0.84f), new Vector3(-0.4f, -1f, -0.6f));
             _field.SetAmbientLight(new Color(0.45f, 0.42f, 0.46f));
             ApplyStageVisuals();
-            SpawnStageFieldProps3D(stageField?.Mesh);
+            if (!_scriptCutsceneMode) SpawnStageFieldProps3D(stageField?.Mesh);
         }
 
         // The stage's own colour table: the console's 256 colours, read off the disc.
@@ -733,14 +1234,74 @@ public partial class StageScene : Node3D
 
         // The retail 36-opcode event VM (0x00..0x23): scan all 78 stage images and run entry 0 of this stage.
         _stageSfxBank = _content.LoadStageSfxBank(Stage.Index);
-        _nextEventIndex = 1;
-        var eventVm = new Wild3EventVm(_content.World, catalog: _content.Catalog);
-        eventVm.OnStageHook = HandleStageHook;
-        ScriptOpcodeScan eventScan = eventVm.ScanAll(interpreter.EventData);
-        int implemented = eventScan.Usages.Count(usage => usage.Implemented);
-        _program.Text = $"Wild Arms 3 event VM: {eventImage.EventEntries.Count} event scripts in this stage, "
-            + $"{implemented}/{eventScan.Usages.Count} used opcodes implemented ({Wild3EventVm.OpcodeCount} total). "
-            + RunStageEvent(eventVm, eventImage, Stage.Name);
+        if (!preserveLiveEvent)
+        {
+            _nextEventIndex = 1;
+            var eventVm = new Wild3EventVm(_content.World, catalog: _content.Catalog);
+            eventVm.OnStageHook = HandleStageHook;
+            ScriptOpcodeScan eventScan = eventVm.ScanAll(interpreter.EventData);
+            int implemented = eventScan.Usages.Count(usage => usage.Implemented);
+            _program.Text = $"Wild Arms 3 event VM: {eventImage.EventEntries.Count} event scripts in this stage, "
+                + $"{implemented}/{eventScan.Usages.Count} used opcodes implemented ({Wild3EventVm.OpcodeCount} total). "
+                + RunStageEvent(eventVm, eventImage, Stage.Name);
+        }
+        Vector3 preEventPosCheck = _field.Actors.TryGetValue("0", out Node3D? preP2) ? preP2.Position : Vector3.Zero;
+        if (_hasStaticRoomBounds && !ScriptCutsceneActive && _field.Actors.TryGetValue("0", out Node3D? postP)
+            && postP.Position.DistanceSquaredTo(preEventPosCheck) > 1f)
+        {
+            Vector3 groundedPost = GroundPlayerInStaticRoom(postP.Position);
+            Vector3 postEye = groundedPost + _field.CameraOffset;
+            Vector3 postTarget = groundedPost + new Vector3(0f, 30f, 0f);
+            _field.SetCameraView(postEye, postTarget);
+            if (_field.Camera is { } postCam && postEye.DistanceSquaredTo(postTarget) > 0.0001f)
+                postCam.LookAtFromPosition(postEye, postTarget, Vector3.Up);
+            SpawnStageFieldProps3D(stageField?.Mesh);
+        }
+    }
+
+    private Vector3 GroundPlayerInStaticRoom(Vector3 standPos)
+    {
+        if (!_hasStaticRoomBounds) return standPos;
+        bool outOfRoom = standPos.X < _roomMinX + 8f || standPos.X > _roomMaxX - 8f || standPos.Z < _roomMinZ + 8f || standPos.Z > _roomMaxZ - 8f;
+        float snappedY = standPos.Y;
+        bool hasFloor = !outOfRoom
+            && TrySampleRoomFloorY(standPos.X, standPos.Z, standPos.Y, out snappedY)
+            && TrySampleRoomFloorY(standPos.X - 8f, standPos.Z, snappedY, out float flY) && MathF.Abs(flY - snappedY) <= 12f
+            && TrySampleRoomFloorY(standPos.X + 8f, standPos.Z, snappedY, out float frY) && MathF.Abs(frY - snappedY) <= 12f
+            && TrySampleRoomFloorY(standPos.X, standPos.Z - 8f, snappedY, out float fbY) && MathF.Abs(fbY - snappedY) <= 12f
+            && TrySampleRoomFloorY(standPos.X, standPos.Z + 8f, snappedY, out float ffY) && MathF.Abs(ffY - snappedY) <= 12f
+            && !(MathF.Abs(snappedY) < 1f && _roomFloorY > 50f);
+        bool camBlocked = false;
+        if (hasFloor)
+        {
+            float rx0 = standPos.X - 14f, rx1 = standPos.X + 14f;
+            float ry0 = snappedY + 14f, ry1 = snappedY + 64f;
+            float rz0 = standPos.Z + 10f, rz1 = standPos.Z + 86f;
+            float bx0 = standPos.X - 8f, bx1 = standPos.X + 8f;
+            float by0 = snappedY + 4f, by1 = snappedY + 32f;
+            float bz0 = standPos.Z - 6f, bz1 = standPos.Z + 10f;
+            for (int bi = 0; bi < _roomLosBlockers.Count; bi++)
+            {
+                var b = _roomLosBlockers[bi];
+                if ((b.X1 >= rx0 && b.X0 <= rx1 && b.Y1 >= ry0 && b.Y0 <= ry1 && b.Z1 >= rz0 && b.Z0 <= rz1)
+                    || (b.X1 >= bx0 && b.X0 <= bx1 && b.Y1 >= by0 && b.Y0 <= by1 && b.Z1 >= bz0 && b.Z0 <= bz1))
+                {
+                    camBlocked = true;
+                    break;
+                }
+            }
+        }
+        if (outOfRoom || !hasFloor || camBlocked)
+        {
+            standPos = new Vector3(_roomSpawnX, _roomFloorY, _roomSpawnZ);
+            _field.SetActorPosition("0", standPos);
+        }
+        else if (MathF.Abs(snappedY - standPos.Y) > 0.25f)
+        {
+            standPos = new Vector3(standPos.X, snappedY, standPos.Z);
+            _field.SetActorPosition("0", standPos);
+        }
+        return standPos;
     }
 
     /// <summary>
@@ -795,12 +1356,23 @@ public partial class StageScene : Node3D
         }
         bool isTown = !InOverworld && StageName.StartsWith("t", StringComparison.OrdinalIgnoreCase);
         bool isDungeon = !InOverworld && !isTown;
-        skyMat.SkyTopColor = InOverworld ? new Color(0.14f, 0.38f, 0.74f) : isTown ? new Color(0.22f, 0.46f, 0.78f) : new Color(0.08f, 0.10f, 0.24f);
-        skyMat.SkyHorizonColor = InOverworld ? new Color(0.94f, 0.68f, 0.38f) : isTown ? new Color(0.96f, 0.78f, 0.54f) : new Color(0.42f, 0.28f, 0.22f);
-        skyMat.GroundHorizonColor = isDungeon ? new Color(0.24f, 0.18f, 0.14f) : new Color(0.78f, 0.54f, 0.32f);
-        skyMat.GroundBottomColor = isDungeon ? new Color(0.10f, 0.08f, 0.08f) : new Color(0.36f, 0.24f, 0.14f);
+        skyMat.SkyTopColor = InOverworld ? new Color(0.14f, 0.38f, 0.74f) : isTown ? new Color(0.22f, 0.46f, 0.78f) : _isDynamicVehicleStage ? new Color(0.16f, 0.24f, 0.48f) : new Color(0.08f, 0.10f, 0.24f);
+        skyMat.SkyHorizonColor = InOverworld ? new Color(0.94f, 0.68f, 0.38f) : isTown ? new Color(0.96f, 0.78f, 0.54f) : _isDynamicVehicleStage ? new Color(0.92f, 0.56f, 0.32f) : new Color(0.42f, 0.28f, 0.22f);
+        skyMat.GroundHorizonColor = _isDynamicVehicleStage ? new Color(0.74f, 0.44f, 0.24f) : isDungeon ? new Color(0.24f, 0.18f, 0.14f) : new Color(0.78f, 0.54f, 0.32f);
+        skyMat.GroundBottomColor = _isDynamicVehicleStage ? new Color(0.36f, 0.24f, 0.14f) : isDungeon ? new Color(0.10f, 0.08f, 0.08f) : new Color(0.36f, 0.24f, 0.14f);
         if (skyEnv.Environment is { } stageEnv)
-            stageEnv.AmbientLightEnergy = isTown ? 1.25f : InOverworld ? 0.95f : 0.80f;
+        {
+            stageEnv.AmbientLightEnergy = isTown ? 1.35f : InOverworld ? 1.05f : 1.30f;
+            stageEnv.FogEnabled = _isDynamicVehicleStage && !_scriptCutsceneMode;
+            if (_isDynamicVehicleStage)
+            {
+                stageEnv.FogMode = Godot.Environment.FogModeEnum.Exponential;
+                stageEnv.FogLightColor = new Color(0.74f, 0.42f, 0.24f);
+                stageEnv.FogLightEnergy = 0.9f;
+                stageEnv.FogDensity = 0.00018f;
+                stageEnv.FogSkyAffect = 0.25f;
+            }
+        }
 
         DirectionalLight3D? stageSun = _field.GetNodeOrNull<DirectionalLight3D>("FilgaiaStageSun");
         if (stageSun is null)
@@ -813,8 +1385,8 @@ public partial class StageScene : Node3D
             _field.AddChild(stageSun);
         }
         stageSun.Visible = !InOverworld;
-        stageSun.LightColor = isTown ? new Color(1.0f, 0.95f, 0.85f) : new Color(0.86f, 0.86f, 0.98f);
-        stageSun.LightEnergy = isTown ? 1.65f : 1.05f;
+        stageSun.LightColor = (isTown || _isDynamicVehicleStage || _hasStaticRoomBounds) ? new Color(1.0f, 0.94f, 0.82f) : new Color(0.86f, 0.86f, 0.98f);
+        stageSun.LightEnergy = (isTown || _isDynamicVehicleStage || _hasStaticRoomBounds) ? 1.38f : 1.15f;
 
         DirectionalLight3D? stageFill = _field.GetNodeOrNull<DirectionalLight3D>("FilgaiaStageFill");
         if (stageFill is null)
@@ -827,8 +1399,8 @@ public partial class StageScene : Node3D
             _field.AddChild(stageFill);
         }
         stageFill.Visible = !InOverworld;
-        stageFill.LightColor = isTown ? new Color(0.92f, 0.86f, 0.78f) : new Color(0.76f, 0.80f, 0.92f);
-        stageFill.LightEnergy = isTown ? 0.75f : 0.55f;
+        stageFill.LightColor = (isTown || _isDynamicVehicleStage || _hasStaticRoomBounds) ? new Color(0.96f, 0.88f, 0.76f) : new Color(0.76f, 0.80f, 0.92f);
+        stageFill.LightEnergy = (_isDynamicVehicleStage || _hasStaticRoomBounds) ? 0.68f : isTown ? 0.55f : 0.45f;
 
         // 2. Apply clean PS2 vertex-lit cel-shaded material onto 3D stage ground & prop meshes (never paste PlayerDrawing icon onto terrain).
         var stageMat = new StandardMaterial3D
@@ -843,22 +1415,29 @@ public partial class StageScene : Node3D
         // 3. Attach a visible 3D Virginia drifter avatar onto player actor "0".
         if (_field.Actors.TryGetValue("0", out Node3D? playerNode) && playerNode.GetNodeOrNull<Node3D>("DrifterAvatar") is null)
         {
-            var avatar = new Node3D { Name = "DrifterAvatar", Scale = new Vector3(0.55f, 0.55f, 0.55f) };
+            var avatar = new Node3D { Name = "DrifterAvatar", Scale = Vector3.One };
             avatar.AddChild(new MeshInstance3D { Name = "RetailDrifterMesh" });
+            avatar.AddChild(new MeshInstance3D
+            {
+                Name = "DrifterGroundShadow",
+                Mesh = new QuadMesh { Size = new Vector2(28f, 28f), Orientation = PlaneMesh.OrientationEnum.Y },
+                Position = new Vector3(0f, 0.45f, 0f),
+                MaterialOverride = GetSoftShadowMaterial(),
+            });
             var excl = new Node3D { Name = "EncounterExclamation", Visible = false };
             var exclMat = CreateEmissiveMaterial(new Color(1.0f, 0.96f, 0.72f), new Color(1.0f, 0.92f, 0.40f), 1.6f);
             excl.AddChild(new MeshInstance3D
             {
                 Name = "Stem",
                 Mesh = new CapsuleMesh { Radius = 2.4f, Height = 16f },
-                Position = new Vector3(0f, 56f, 0f),
+                Position = new Vector3(0f, 76f, 0f),
                 MaterialOverride = exclMat,
             });
             excl.AddChild(new MeshInstance3D
             {
                 Name = "Dot",
                 Mesh = new SphereMesh { Radius = 2.6f },
-                Position = new Vector3(0f, 44f, 0f),
+                Position = new Vector3(0f, 64f, 0f),
                 MaterialOverride = exclMat,
             });
             avatar.AddChild(excl);
@@ -871,25 +1450,32 @@ public partial class StageScene : Node3D
     {
         if (node is MeshInstance3D mi && mi.GetParent()?.Name != "DrifterAvatar")
         {
-            StandardMaterial3D? ovMat = mi.GetSurfaceOverrideMaterialCount() > 0 ? mi.GetSurfaceOverrideMaterial(0) as StandardMaterial3D : null;
-            StandardMaterial3D? sfMat = mi.Mesh is { } mesh && mesh.GetSurfaceCount() > 0 ? mesh.SurfaceGetMaterial(0) as StandardMaterial3D : null;
-            bool hasTex = (ovMat?.AlbedoTexture is not null) || (sfMat?.AlbedoTexture is not null);
-            if (hasTex)
+            int surfCount = mi.Mesh?.GetSurfaceCount() ?? 0;
+            bool anyTex = false;
+            for (int s = 0; s < surfCount; s++)
             {
-                foreach (StandardMaterial3D? target in new[] { ovMat, sfMat })
+                StandardMaterial3D? ovMat = s < mi.GetSurfaceOverrideMaterialCount() ? mi.GetSurfaceOverrideMaterial(s) as StandardMaterial3D : null;
+                StandardMaterial3D? sfMat = mi.Mesh!.SurfaceGetMaterial(s) as StandardMaterial3D;
+                if (ovMat?.AlbedoTexture is not null || sfMat?.AlbedoTexture is not null)
                 {
-                    if (target is null) continue;
-                    target.ShadingMode = BaseMaterial3D.ShadingModeEnum.PerPixel;
-                    target.DiffuseMode = BaseMaterial3D.DiffuseModeEnum.Toon;
-                    target.VertexColorUseAsAlbedo = true;
-                    target.CullMode = BaseMaterial3D.CullModeEnum.Disabled;
-                    target.TextureRepeat = true;
-                    target.AlbedoColor = new Color(1.35f, 1.35f, 1.35f);
-                    target.Roughness = 0.85f;
-                    target.TextureFilter = BaseMaterial3D.TextureFilterEnum.LinearWithMipmaps;
+                    anyTex = true;
+                    foreach (StandardMaterial3D? target in new[] { ovMat, sfMat })
+                    {
+                        if (target is null) continue;
+                        target.ShadingMode = BaseMaterial3D.ShadingModeEnum.PerPixel;
+                        target.DiffuseMode = BaseMaterial3D.DiffuseModeEnum.Lambert;
+                        target.VertexColorUseAsAlbedo = true;
+                        target.CullMode = BaseMaterial3D.CullModeEnum.Disabled;
+                        target.Transparency = BaseMaterial3D.TransparencyEnum.AlphaScissor;
+                        target.AlphaScissorThreshold = 0.25f;
+                        target.TextureRepeat = true;
+                        target.AlbedoColor = new Color(1.08f, 1.08f, 1.08f);
+                        target.Roughness = 0.85f;
+                        target.TextureFilter = BaseMaterial3D.TextureFilterEnum.LinearWithMipmapsAnisotropic;
+                    }
                 }
             }
-            else
+            if (!anyTex)
             {
                 mi.MaterialOverride = mat;
             }
@@ -902,7 +1488,49 @@ public partial class StageScene : Node3D
     {
         FontFile? font = _content.CreateGodotFont(Wild3FontFace.Compact16);
 
-        _dialoguePanel = CreateWindowPanel(0.08f, 0.70f, 0.92f, 0.94f, ignoreMouse: true);
+        _dialogueTailOutline = new Polygon2D
+        {
+            Visible = false,
+            Color = new Color(0.14f, 0.10f, 0.08f, 0.96f),
+            ZIndex = 9,
+        };
+        AddChild(_dialogueTailOutline);
+        _dialogueTail = new Polygon2D
+        {
+            Visible = false,
+            Color = new Color(0.97f, 0.94f, 0.87f, 0.97f),
+            ZIndex = 11,
+        };
+        AddChild(_dialogueTail);
+
+        _dialoguePanel = new PanelContainer
+        {
+            Visible = false,
+            ZIndex = 10,
+            Position = new Vector2(360f, 40f),
+            CustomMinimumSize = new Vector2(360f, 88f),
+            MouseFilter = Control.MouseFilterEnum.Ignore,
+        };
+        _dialoguePanel.AddThemeStyleboxOverride("panel", new StyleBoxFlat
+        {
+            BgColor = new Color(0.97f, 0.94f, 0.87f, 0.97f),
+            BorderColor = new Color(0.14f, 0.10f, 0.08f, 0.96f),
+            BorderWidthLeft = 3,
+            BorderWidthTop = 3,
+            BorderWidthRight = 3,
+            BorderWidthBottom = 3,
+            CornerRadiusTopLeft = 18,
+            CornerRadiusTopRight = 18,
+            CornerRadiusBottomLeft = 18,
+            CornerRadiusBottomRight = 18,
+            ContentMarginLeft = 18,
+            ContentMarginTop = 12,
+            ContentMarginRight = 18,
+            ContentMarginBottom = 10,
+            ShadowColor = new Color(0f, 0f, 0f, 0.42f),
+            ShadowSize = 6,
+            ShadowOffset = new Vector2(3f, 4f),
+        });
         var dlgRow = new HBoxContainer { MouseFilter = Control.MouseFilterEnum.Ignore };
         dlgRow.AddThemeConstantOverride("separation", 12);
 
@@ -961,18 +1589,16 @@ public partial class StageScene : Node3D
         _speakerLabel = new Label
         {
             Visible = false,
-            Modulate = new Color(1f, 0.88f, 0.45f),
+            Modulate = new Color(0.68f, 0.22f, 0.10f),
             MouseFilter = Control.MouseFilterEnum.Ignore,
         };
-        ApplyFont(_speakerLabel, font, 19);
-        _speakerLabel.AddThemeColorOverride("font_outline_color", new Color(0.05f, 0.04f, 0.02f));
-        _speakerLabel.AddThemeConstantOverride("outline_size", 3);
+        ApplyFont(_speakerLabel, font, 17);
         dlgBox.AddChild(_speakerLabel);
 
         _speakerDivider = new ColorRect
         {
             Visible = false,
-            Color = new Color(0.95f, 0.78f, 0.34f, 0.75f),
+            Color = new Color(0.68f, 0.56f, 0.42f, 0.65f),
             CustomMinimumSize = new Vector2(0f, 2f),
             SizeFlagsHorizontal = Control.SizeFlags.ExpandFill,
             MouseFilter = Control.MouseFilterEnum.Ignore,
@@ -984,6 +1610,7 @@ public partial class StageScene : Node3D
             AutowrapMode = TextServer.AutowrapMode.WordSmart,
             VerticalAlignment = VerticalAlignment.Top,
             HorizontalAlignment = HorizontalAlignment.Left,
+            Modulate = new Color(0.11f, 0.09f, 0.07f),
             SizeFlagsHorizontal = Control.SizeFlags.ExpandFill,
             SizeFlagsVertical = Control.SizeFlags.ExpandFill,
             MouseFilter = Control.MouseFilterEnum.Ignore,
@@ -995,10 +1622,10 @@ public partial class StageScene : Node3D
         {
             Text = "[Circle] Next >>",
             HorizontalAlignment = HorizontalAlignment.Right,
-            Modulate = new Color(1f, 0.90f, 0.42f),
+            Modulate = new Color(0.46f, 0.34f, 0.20f),
             MouseFilter = Control.MouseFilterEnum.Ignore,
         };
-        ApplyFont(_dialoguePromptLabel, font, 14);
+        ApplyFont(_dialoguePromptLabel, font, 13);
         dlgBox.AddChild(_dialoguePromptLabel);
         dlgRow.AddChild(dlgBox);
         _dialoguePanel.AddChild(dlgRow);
@@ -1012,10 +1639,12 @@ public partial class StageScene : Node3D
             AnchorTop = 0f,
             AnchorBottom = 0.068f,
             Color = new Color(0.03f, 0.05f, 0.12f, 0.62f),
+            Visible = false,
             MouseFilter = Control.MouseFilterEnum.Ignore,
         };
         AddChild(topHudBar);
         MoveChild(topHudBar, _name.GetIndex());
+        _name.Visible = false;
         if (font is not null)
         {
             _name.AddThemeFontOverride("font", font);
@@ -1033,12 +1662,13 @@ public partial class StageScene : Node3D
             AnchorBottom = 0.075f,
             HorizontalAlignment = HorizontalAlignment.Right,
             Modulate = new Color(0.98f, 0.94f, 0.68f),
+            Visible = false,
             MouseFilter = Control.MouseFilterEnum.Ignore,
         };
         ApplyFont(_ecnLabel, font, 16);
         AddChild(_ecnLabel);
 
-        _compassPanel = CreateWindowPanel(0.015f, 0.855f, 0.385f, 0.975f, visible: true, ignoreMouse: true);
+        _compassPanel = CreateWindowPanel(0.015f, 0.855f, 0.385f, 0.975f, visible: false, ignoreMouse: true);
         var compassRow = new HBoxContainer { MouseFilter = Control.MouseFilterEnum.Ignore };
         compassRow.AddThemeConstantOverride("separation", 8);
         _compassPortraitFrame = new PanelContainer
@@ -1060,8 +1690,37 @@ public partial class StageScene : Node3D
             CustomMinimumSize = new Vector2(48, 48),
             ExpandMode = TextureRect.ExpandModeEnum.IgnoreSize,
             StretchMode = TextureRect.StretchModeEnum.KeepAspectCentered,
+            Visible = false,
             MouseFilter = Control.MouseFilterEnum.Ignore,
         };
+        var cpSvc = new SubViewportContainer
+        {
+            CustomMinimumSize = new Vector2(48, 48),
+            Stretch = true,
+            MouseFilter = Control.MouseFilterEnum.Ignore,
+        };
+        _compassPortraitViewport = new SubViewport
+        {
+            Size = new Vector2I(96, 96),
+            OwnWorld3D = true,
+            TransparentBg = true,
+            RenderTargetUpdateMode = SubViewport.UpdateMode.Always,
+        };
+        var cpEnv = new Godot.Environment
+        {
+            BackgroundMode = Godot.Environment.BGMode.Color,
+            BackgroundColor = new Color(0.05f, 0.08f, 0.16f, 0f),
+            AmbientLightSource = Godot.Environment.AmbientSource.Color,
+            AmbientLightColor = new Color(0.92f, 0.90f, 0.86f),
+            AmbientLightEnergy = 1.05f,
+        };
+        _compassPortraitViewport.AddChild(new WorldEnvironment { Environment = cpEnv });
+        _compassPortraitViewport.AddChild(new DirectionalLight3D { RotationDegrees = new Vector3(-22f, -20f, 0f), LightEnergy = 1.15f });
+        _compassPortraitViewport.AddChild(new Camera3D { Name = "Camera3D", Fov = 32f, Current = true });
+        _compassPortraitHolder = new Node3D { Name = "BustHolder" };
+        _compassPortraitViewport.AddChild(_compassPortraitHolder);
+        cpSvc.AddChild(_compassPortraitViewport);
+        _compassPortraitFrame.AddChild(cpSvc);
         _compassPortraitFrame.AddChild(_compassPortraitRect);
         _compassLabel = new Label
         {
@@ -1079,6 +1738,7 @@ public partial class StageScene : Node3D
         AddChild(_compassPanel);
         RefreshEcnHud();
 
+        BuildPrologueSelectOverlay(font);
         _fadeRect = new ColorRect
         {
             AnchorRight = 1,
@@ -1190,7 +1850,7 @@ public partial class StageScene : Node3D
         _worldMapPanel.AddChild(wmVBox);
         AddChild(_worldMapPanel);
 
-        _chapterCard = CreateWindowPanel(0.16f, 0.12f, 0.84f, 0.28f, ignoreMouse: true);
+        _chapterCard = CreateWindowPanel(0.24f, 0.020f, 0.76f, 0.125f, ignoreMouse: true);
         var chapterBox = new VBoxContainer
         {
             Alignment = BoxContainer.AlignmentMode.Center,
@@ -1443,9 +2103,7 @@ public partial class StageScene : Node3D
         string ecnBar = "[" + new string('*', ecnFilled) + new string('-', 10 - ecnFilled) + "]";
         Wild3EncounterTier ecnTier = _content.World.EvaluateEncounterTier();
         string baseHud = $"ECN {ecnBar} {ecnFilled}/10  Migrant Lv{_content.World.MigrantLevel}{ride}";
-        string extra = _encounterWarningActive
-            ? (ecnTier == Wild3EncounterTier.GreenFree ? "[!] GREEN ECN - [Circle] FREE Cancel" : ecnTier == Wild3EncounterTier.WhiteCancellable ? "[!] ENCOUNTER - [Circle] Cancel (ECN)" : "[!] RED ECN - Engage!")
-            : _toolFeedback;
+        string extra = _encounterWarningActive ? "" : _toolFeedback;
         _ecnLabel.Text = extra.Length > 0 ? $"{baseHud}\n{extra}" : baseHud;
         if (_encounterBanner is not null && _encounterBannerLabel is not null)
         {
@@ -1519,23 +2177,34 @@ public partial class StageScene : Node3D
         return leader;
     }
 
+    private int ActiveDrifterIndex()
+    {
+        if (_content.World.Party.Count == 0) return 0;
+        int li = Math.Clamp(_content.World.ActiveLeaderIndex, 0, _content.World.Party.Count - 1);
+        return _content.World.Party[li].Name switch
+        {
+            "Jet" => 1,
+            "Clive" => 2,
+            "Gallows" => 3,
+            _ => 0,
+        };
+    }
+
     private void SyncFieldAvatarAppearance()
     {
         if (!_field.Actors.TryGetValue("0", out Node3D? playerNode)) return;
         if (playerNode.GetNodeOrNull<Node3D>("DrifterAvatar") is not { } avatar) return;
-        int idx = Math.Clamp(_content.World.ActiveLeaderIndex, 0, 3);
+        int idx = ActiveDrifterIndex();
         foreach (Node child in playerNode.GetChildren())
-            if (child is VisualInstance3D vi && child.Name != "DrifterAvatar" && child.Name != "FieldTransportMount3D")
-                vi.Visible = false;
+            if (child is Node3D n3 && child.Name != "DrifterAvatar" && child.Name != "FieldTransportMount3D" && child.Name != "FieldToolEffect3D")
+                n3.Visible = false;
         if (avatar.GetNodeOrNull<MeshInstance3D>("RetailDrifterMesh") is { } mi
             && _content.LoadDrifterMesh(idx) is { } drifterMesh)
         {
             mi.Mesh = null;
             mi.Mesh = drifterMesh;
             Aabb bounds = drifterMesh.GetAabb();
-            float h = Math.Max(0.1f, bounds.Size.Y);
-            float targetHeight = idx == 3 ? 44f : (idx == 0 ? 38f : 41f);
-            float sc = targetHeight / h;
+            float sc = InOverworld ? 0.50f : 1.0f;
             Vector3 center = bounds.Position + bounds.Size * 0.5f;
             mi.Scale = new Vector3(sc, sc, sc);
             mi.Position = new Vector3(-center.X * sc, -bounds.Position.Y * sc, -center.Z * sc);
@@ -1552,20 +2221,44 @@ public partial class StageScene : Node3D
             _field.SetCameraGeometry(390f, 38f, 0f, 52f);
         else if (mode == Wild3Transport.Sandcraft)
             _field.SetCameraGeometry(345f, 41f, 0f, 48f);
+        else if (!InOverworld && _isDynamicVehicleStage)
+            _field.SetCameraGeometry(205f, 52f, MathF.PI + 0.62f, 11f);
+        else if (!InOverworld && _hasStaticRoomBounds)
+            _field.SetCameraGeometry(Math.Clamp((_roomMaxZ - _roomMinZ) * 0.42f, 102f, 108f), 64f, 0.0f, (_roomMaxY - _roomFloorY) > 260f ? 20f : 16f);
         else if (!InOverworld && StageName.StartsWith("t", StringComparison.OrdinalIgnoreCase))
             _field.SetCameraGeometry(155f, 42f, 0.45f, 34f);
         else if (!InOverworld)
-            _field.SetCameraGeometry(120f, 42f, 0.35f, 34f);
+            _field.SetCameraGeometry(115f, 44f, 0.35f, 34f);
         else
             _field.SetCameraGeometry(310f, 44f, 0f, 45f);
 
         if (playerNode.GetNodeOrNull<Node3D>("DrifterAvatar") is { } avatar)
+        {
             avatar.Position = new Vector3(0f, mode == Wild3Transport.Foot ? 0f : (mode == Wild3Transport.Lombardia ? 32f : (mode == Wild3Transport.Sandcraft ? 14f : 12f)), 0f);
+            if (avatar.GetNodeOrNull<MeshInstance3D>("DrifterGroundShadow") is { } sh)
+                sh.Visible = mode == Wild3Transport.Foot;
+        }
         if (mode == Wild3Transport.Foot) return;
 
         var mount = new Node3D { Name = "FieldTransportMount3D" };
         if (mode == Wild3Transport.Horse)
         {
+            ArrayMesh[] horseFrames = _content.LoadStgObjFrames(7);
+            if (horseFrames.Length > 0)
+            {
+                ArrayMesh hm = horseFrames[0];
+                Aabb hb = hm.GetAabb();
+                float hs = 22f / MathF.Max(1f, hb.Size.Y);
+                mount.AddChild(new MeshInstance3D
+                {
+                    Name = "RiggedMountMesh",
+                    Mesh = hm,
+                    Scale = new Vector3(hs, hs, hs),
+                    Position = new Vector3(-hb.GetCenter().X * hs, -hb.Position.Y * hs, -hb.GetCenter().Z * hs),
+                });
+                playerNode.AddChild(mount);
+                return;
+            }
             var bodyMat = CreateCelMaterial(new Color(0.58f, 0.34f, 0.18f), 0.35f);
             var maneMat = CreateCelMaterial(new Color(0.22f, 0.14f, 0.10f), 0.25f);
             var hoofMat = CreateCelMaterial(new Color(0.14f, 0.11f, 0.10f), 0.40f);
@@ -1605,6 +2298,7 @@ public partial class StageScene : Node3D
 
     private void SpawnFieldToolEffect(Wild3Tool tool)
     {
+        _toolAnimTimer = 0.60f;
         if (!_field.Actors.TryGetValue("0", out Node3D? playerNode)) return;
         if (_toolEffect3D is not null && GodotObject.IsInstanceValid(_toolEffect3D)) _toolEffect3D.QueueFree();
         _toolEffectKind = tool;
@@ -2135,6 +2829,7 @@ public partial class StageScene : Node3D
         }
         _worldMapPanel.Visible = open;
         if (open) RefreshWorldMapOverlay();
+        SyncOverworldLandmarks3D();
     }
 
     public int SelectWorldMapLandmark(int delta)
@@ -2251,7 +2946,15 @@ public partial class StageScene : Node3D
             Position = new Vector3(origin.X, origin.Y + 0.15f, origin.Z),
             MaterialOverride = desertFloorMat,
         });
-        var mesaMat = CreateCelMaterial(new Color(0.68f, 0.40f, 0.24f), 0.45f);
+        var mesaMat = new StandardMaterial3D
+        {
+            AlbedoTexture = desertGroundTex,
+            AlbedoColor = new Color(0.76f, 0.46f, 0.28f),
+            DiffuseMode = BaseMaterial3D.DiffuseModeEnum.Toon,
+            Roughness = 0.88f,
+            Uv1Triplanar = true,
+            Uv1Scale = new Vector3(0.03f, 0.03f, 0.03f),
+        };
         for (int m = 0; m < 8; m++)
         {
             float mang = m * (MathF.PI * 2f / 8f) + 0.35f;
@@ -2325,6 +3028,8 @@ public partial class StageScene : Node3D
             {
                 bool discovered = _content.World.IsLocationDiscovered(i);
                 marker.Visible = discovered;
+                foreach (Node child in marker.GetChildren())
+                    if (child is Label3D tag) tag.Visible = discovered && !WorldMapOpen;
                 if (discovered) vis++;
             }
         }
@@ -2894,6 +3599,30 @@ public partial class StageScene : Node3D
     {
         if (_eventVm is not { } vm || _eventImage is not { } stage) return;
         _eventHost = new Wild3Host(_content.World, _field, null, null, ["0"], [], _content.Catalog, _content.LoadMonsterStats, id => _content.LoadBgmTrack(id));
+        WireCutsceneHostEvents(_eventHost);
+        _eventHost.ActorMoveRequested += (actorId, move) =>
+        {
+            if (ScriptCutsceneActive) return;
+            if (actorId == 0 && _field.Actors.TryGetValue("0", out Node3D? a0))
+            {
+                float gx = _hasStaticRoomBounds ? Math.Clamp(move.X, _roomMinX + 16f, _roomMaxX - 16f) : move.X;
+                float gz = _hasStaticRoomBounds ? Math.Clamp(move.Z, _roomMinZ + 16f, _roomMaxZ - 16f) : move.Z;
+                if (new Vector3(gx, a0.Position.Y, gz).DistanceTo(a0.Position) <= 120f)
+                    _cutsceneMoveGoal = new Vector3(gx, a0.Position.Y, gz);
+            }
+        };
+        _eventHost.ActorFaceRequested += (actorId, direction) =>
+        {
+            if (ScriptCutsceneActive) return;
+            if (actorId == 0 && _field.Actors.TryGetValue("0", out Node3D? a0))
+                _cutsceneTargetYaw = direction * Mathf.Pi / 180f;
+        };
+        _eventHost.CameraRequested += camera =>
+        {
+            if (ScriptCutsceneActive || _field is null) return;
+            if (camera.FollowActor >= 0) _field.FollowCamera("0");
+            else _field.SetCameraPoint(CameraPart.Eye, false, new Vector3(camera.X, camera.Height, camera.Z));
+        };
         _eventHost.BgmRequested += trackId =>
         {
             if (trackId >= 0 && trackId < Wild3BgmArchive.TrackCount && _content.LoadBgmTrack(trackId) is { } bgm)
@@ -2906,7 +3635,7 @@ public partial class StageScene : Node3D
             }
         };
         _eventMachine = vm.Create(_eventHost, 512, 4096);
-        _waitFrames = 0;
+        _waitSeconds = 0f;
         _shownMessageCount = 0;
         _playedSoundCount = 0;
         if (_dialoguePanel is not null) _dialoguePanel.Visible = false;
@@ -2919,16 +3648,16 @@ public partial class StageScene : Node3D
     {
         if (_eventVm is not { } vm || _eventMachine is not { } machine) return;
         if (machine.Status != ScriptStatus.Waiting) return;
-        _waitFrames = 0;
+        _waitSeconds = 0f;
         vm.ClearWait();
         if (_dialoguePanel is not null) _dialoguePanel.Visible = false;
         StepLiveEvent();
-        if (vm.PendingWarp is not null) ApplyPendingWarp();
+        if (!_suppressEventWarp && vm.PendingWarp is not null) ApplyPendingWarp();
     }
 
     public override void _Process(double delta)
     {
-        if (_stageFadeAlpha > 0f && _fadeRect is not null)
+        if (!ScriptCutsceneActive && _stageFadeAlpha > 0f && _fadeRect is not null)
         {
             _stageFadeAlpha = Math.Max(0f, _stageFadeAlpha - (float)delta * 3.5f);
             _fadeRect.Color = new Color(0f, 0f, 0f, _stageFadeAlpha);
@@ -2956,6 +3685,15 @@ public partial class StageScene : Node3D
                     wl.RotationDegrees = new Vector3(0f, 16f, -10f + flap);
                 if (activeMount.GetNodeOrNull<MeshInstance3D>("WingRight") is { } wr)
                     wr.RotationDegrees = new Vector3(0f, -16f, 10f - flap);
+                if (activeMount.GetNodeOrNull<MeshInstance3D>("RetailLombardiaMesh") is { } lMi)
+                {
+                    ArrayMesh[] lf = _content.LoadMonsterIdleFrames(6);
+                    if (lf.Length > 1)
+                    {
+                        int lfi = (int)(_transportAnimTime * 8f) % lf.Length;
+                        if (!ReferenceEquals(lMi.Mesh, lf[lfi])) lMi.Mesh = lf[lfi];
+                    }
+                }
             }
             else if (tMode == Wild3Transport.Sandcraft)
             {
@@ -2963,11 +3701,29 @@ public partial class StageScene : Node3D
                 activeMount.Position = new Vector3(0f, 4f + hover, 0f);
                 if (rideActor.GetNodeOrNull<Node3D>("DrifterAvatar") is { } rider)
                     rider.Position = new Vector3(0f, 14f + hover, 0f);
+                if (activeMount.GetNodeOrNull<MeshInstance3D>("RetailSandcraftMesh") is { } sMi)
+                {
+                    ArrayMesh[] sf = _content.LoadMonsterIdleFrames(5);
+                    if (sf.Length > 1)
+                    {
+                        int sfi = (int)(_transportAnimTime * 8f) % sf.Length;
+                        if (!ReferenceEquals(sMi.Mesh, sf[sfi])) sMi.Mesh = sf[sfi];
+                    }
+                }
             }
             else if (tMode == Wild3Transport.Horse)
             {
                 float sway = MathF.Sin(_transportAnimTime * 3.6f) * 0.45f;
                 activeMount.Position = new Vector3(0f, sway, 0f);
+                if (activeMount.GetNodeOrNull<MeshInstance3D>("RiggedMountMesh") is { } hMi)
+                {
+                    ArrayMesh[] hf = _content.LoadStgObjFrames(7);
+                    if (hf.Length > 1)
+                    {
+                        int hfi = (int)(_transportAnimTime * 8f) % hf.Length;
+                        if (!ReferenceEquals(hMi.Mesh, hf[hfi])) hMi.Mesh = hf[hfi];
+                    }
+                }
             }
         }
         UpdateCompassHud();
@@ -2986,25 +3742,136 @@ public partial class StageScene : Node3D
         if (BattleOverlayOpen) return;
         if (_field.Actors.TryGetValue("0", out Node3D? playerNode))
         {
-            bool canWalk = (_dialoguePanel is null || !_dialoguePanel.Visible)
+            bool canWalk = !ScriptCutsceneActive
+                && !PrologueSelectOpen
+                && (_dialoguePanel is null || !_dialoguePanel.Visible)
                 && (_campPanel is null || !_campPanel.Visible)
                 && (_shopPanel is null || !_shopPanel.Visible)
                 && (_worldMapPanel is null || !_worldMapPanel.Visible)
                 && (_choicePanel is null || !_choicePanel.Visible);
-            if (canWalk && StageField is { HasExtent: true } sf)
+            bool movedThisFrame = false;
+            if (canWalk && (StageField is { HasExtent: true } || _hasStaticRoomBounds || _isDynamicVehicleStage || InOverworld))
             {
                 float mx = (Input.IsActionPressed("ps_right") ? 1f : 0f) - (Input.IsActionPressed("ps_left") ? 1f : 0f);
                 float mz = (Input.IsActionPressed("ps_down") ? 1f : 0f) - (Input.IsActionPressed("ps_up") ? 1f : 0f);
                 if (mx != 0f || mz != 0f)
                 {
-                    var dir = new Vector3(mx, 0f, mz).Normalized();
-                    float speed = 90f * _content.World.TransportSpeedMultiplier;
+                    movedThisFrame = true;
+                    Vector3 dir;
+                    if (_field.Camera is { } moveCam)
+                    {
+                        Vector3 camRight = moveCam.GlobalBasis.X; camRight.Y = 0f;
+                        Vector3 camBack = moveCam.GlobalBasis.Z; camBack.Y = 0f;
+                        if (camRight.LengthSquared() > 0.0001f) camRight = camRight.Normalized();
+                        if (camBack.LengthSquared() > 0.0001f) camBack = camBack.Normalized();
+                        dir = (camRight * mx + camBack * mz).Normalized();
+                    }
+                    else
+                    {
+                        dir = new Vector3(mx, 0f, mz).Normalized();
+                    }
+                    bool sprintOnFoot = _content.World.ActiveTransport == Wild3Transport.Foot
+                        && (Input.IsActionPressed("ps_square") || Input.IsKeyPressed(Key.Shift));
+                    float speed = 90f * _content.World.TransportSpeedMultiplier * (sprintOnFoot ? 1.45f : 1f);
                     Vector3 next = playerNode.Position + dir * speed * (float)delta;
-                    next.X = Math.Clamp(next.X, sf.Minimum.X, sf.Maximum.X);
-                    next.Z = Math.Clamp(next.Z, sf.Minimum.Z, sf.Maximum.Z);
+                    if (_isDynamicVehicleStage)
+                    {
+                        next.X = Math.Clamp(next.X, _dynamicWalkMinX, _dynamicWalkMaxX);
+                        next.Z = Math.Clamp(next.Z, -124f, 124f);
+                        next.Y = 0f;
+                    }
+                    else if (_hasStaticRoomBounds)
+                    {
+                        float curY = playerNode.Position.Y;
+                        if (TrySampleRoomFloorY(next.X, next.Z, curY, out float fy))
+                            next.Y = fy;
+                        else if (TrySampleRoomFloorY(next.X, playerNode.Position.Z, curY, out float fxY))
+                            next = new Vector3(next.X, fxY, playerNode.Position.Z);
+                        else if (TrySampleRoomFloorY(playerNode.Position.X, next.Z, curY, out float fzY))
+                            next = new Vector3(playerNode.Position.X, fzY, next.Z);
+                        else
+                            next = playerNode.Position;
+                    }
+                    else if (StageField is { HasExtent: true } sf)
+                    {
+                        next.X = Math.Clamp(next.X, sf.Minimum.X, sf.Maximum.X);
+                        next.Z = Math.Clamp(next.Z, sf.Minimum.Z, sf.Maximum.Z);
+                    }
                     playerNode.Position = next;
-                    playerNode.Rotation = new Vector3(0f, Mathf.Atan2(dir.X, dir.Z), 0f);
+                    playerNode.Rotation = new Vector3(0f, Mathf.Atan2(-dir.X, -dir.Z), 0f);
+                    if (_content.World.ActiveTransport == Wild3Transport.Horse
+                        && playerNode.GetNodeOrNull<MeshInstance3D>("FieldTransportMount3D/RiggedMountMesh") is { } horseMi)
+                    {
+                        _walkAnimTime += (float)delta;
+                        ArrayMesh[] hFrames = _content.LoadStgObjFrames(7);
+                        if (hFrames.Length > 1)
+                        {
+                            int hfi = (int)(_walkAnimTime * 14f) % hFrames.Length;
+                            if (!ReferenceEquals(horseMi.Mesh, hFrames[hfi])) horseMi.Mesh = hFrames[hfi];
+                        }
+                    }
+                    else if (_content.World.ActiveTransport == Wild3Transport.Foot
+                        && playerNode.GetNodeOrNull<Node3D>("DrifterAvatar") is { } walkAvatar)
+                    {
+                        _walkAnimTime += (float)delta;
+                        int leaderIdx = ActiveDrifterIndex();
+                        bool sprinting = Input.IsActionPressed("ps_square") || Input.IsKeyPressed(Key.Shift);
+                        ArrayMesh[] moveFrames = sprinting ? _content.LoadDrifterRunFrames(leaderIdx) : _content.LoadDrifterWalkFrames(leaderIdx);
+                        if (moveFrames.Length > 0 && walkAvatar.GetNodeOrNull<MeshInstance3D>("RetailDrifterMesh") is { } walkMi)
+                        {
+                            int fi = (int)(_walkAnimTime * (sprinting ? 18f : 14f)) % moveFrames.Length;
+                            if (!ReferenceEquals(walkMi.Mesh, moveFrames[fi])) walkMi.Mesh = moveFrames[fi];
+                        }
+                        walkAvatar.Position = Vector3.Zero;
+                        walkAvatar.RotationDegrees = Vector3.Zero;
+                    }
                 }
+            }
+            if (!ScriptCutsceneActive
+                && (!movedThisFrame || _content.World.ActiveTransport != Wild3Transport.Foot)
+                && playerNode.GetNodeOrNull<Node3D>("DrifterAvatar") is { } idleAvatar)
+            {
+                _walkAnimTime += (float)delta;
+                int leaderIdx = ActiveDrifterIndex();
+                ArrayMesh[] frames;
+                float fps;
+                if (_toolAnimTimer > 0f && _content.World.ActiveTransport == Wild3Transport.Foot)
+                {
+                    _toolAnimTimer -= (float)delta;
+                    frames = _content.LoadDrifterToolFrames(leaderIdx);
+                    fps = 14f;
+                }
+                else
+                {
+                    frames = _content.LoadDrifterIdleFrames(leaderIdx);
+                    fps = 6f;
+                }
+                if (frames.Length > 0 && idleAvatar.GetNodeOrNull<MeshInstance3D>("RetailDrifterMesh") is { } idleMi)
+                {
+                    int fi = (int)(_walkAnimTime * fps) % frames.Length;
+                    if (!ReferenceEquals(idleMi.Mesh, frames[fi])) idleMi.Mesh = frames[fi];
+                }
+                if (_content.World.ActiveTransport == Wild3Transport.Foot)
+                {
+                    idleAvatar.Position = Vector3.Zero;
+                    idleAvatar.RotationDegrees = Vector3.Zero;
+                }
+            }
+            if (!ScriptCutsceneActive && !InOverworld && _hasStaticRoomBounds)
+            {
+                Vector3 torso = playerNode.GlobalPosition + new Vector3(0f, 66f, 0f);
+                Vector3 camEye = playerNode.GlobalPosition + _field.CameraOffset + new Vector3(0f, 92f, 0f);
+                if (_roomMaxZ > _roomMinZ + 40f)
+                    camEye.Z = Math.Clamp(camEye.Z, _roomMinZ + 12f, _roomMaxZ - 12f);
+                if (camEye.DistanceSquaredTo(torso) > 0.01f)
+                {
+                    _field.SetCameraScriptMode(true);
+                    _field.SetCameraView(camEye, torso);
+                }
+            }
+            else if (InOverworld)
+            {
+                _field.SetCameraScriptMode(false);
             }
             Vector3 pos = playerNode.Position;
             if (_lastPlayerPos is { } prev)
@@ -3014,6 +3881,7 @@ public partial class StageScene : Node3D
             }
             _lastPlayerPos = pos;
         }
+        TickScriptCutscene((float)delta);
         if (_encounterWarningActive && _encounterWarningTimer > 0f)
         {
             _encounterWarningTimer -= (float)delta;
@@ -3053,18 +3921,38 @@ public partial class StageScene : Node3D
             if (_chapterCardTimer <= 0f) _chapterCard.Visible = false;
             else if (_chapterCardTimer < 0.6f) _chapterCard.Modulate = new Color(1f, 1f, 1f, Math.Clamp(_chapterCardTimer / 0.6f, 0f, 1f));
         }
-        if (_dialoguePanel is { Visible: true } && _dialogueLabel is { VisibleCharacters: >= 0 })
+        if (_dialoguePanel is { Visible: true })
         {
-            _dialogueRevealChars += (float)delta * 48f;
-            int shown = (int)_dialogueRevealChars;
-            _dialogueLabel.VisibleCharacters = shown >= _dialogueLabel.Text.Length ? -1 : shown;
+            if (_dialogueLabel is { VisibleCharacters: >= 0 })
+            {
+                _dialogueRevealChars += (float)delta * 48f;
+                int shown = (int)_dialogueRevealChars;
+                _dialogueLabel.VisibleCharacters = shown >= _dialogueLabel.Text.Length ? -1 : shown;
+            }
+            UpdateSpeechBalloonPosition();
+        }
+        else
+        {
+            if (_dialogueTail is not null) _dialogueTail.Visible = false;
+            if (_dialogueTailOutline is not null) _dialogueTailOutline.Visible = false;
         }
         if (_eventVm is not { } vm || _eventMachine is not { } machine) return;
-        if (machine.Status != ScriptStatus.Waiting || vm.WaitingForMessage) return;
-        if (_waitFrames > 0)
+        if (_scriptCutsceneMode && machine.Status == ScriptStatus.Finished)
         {
-            _waitFrames--;
-            if (_waitFrames > 0) return;
+            FinishScriptCutscene();
+            return;
+        }
+        if (machine.Status != ScriptStatus.Waiting || vm.WaitingForMessage) return;
+        if (vm.PendingWarp is not null && !_suppressEventWarp)
+        {
+            ApplyPendingWarp();
+            return;
+        }
+        if (!IsScriptWaitSatisfied(vm)) return;
+        if (_waitSeconds > 0f)
+        {
+            _waitSeconds -= (float)delta;
+            if (_waitSeconds > 0f) return;
         }
         vm.ClearWait();
         StepLiveEvent();
@@ -3332,6 +4220,36 @@ public partial class StageScene : Node3D
             }
             return;
         }
+        if (PrologueSelectOpen)
+        {
+            if (@event.IsActionPressed("ps_left") || @event.IsActionPressed("ps_up"))
+                SelectPrologueIndex(-1);
+            else if (@event.IsActionPressed("ps_right") || @event.IsActionPressed("ps_down"))
+                SelectPrologueIndex(1);
+            else if (@event.IsActionPressed("ps_circle") || @event.IsActionPressed("ps_start"))
+                ConfirmPrologueSelection();
+            GetViewport().SetInputAsHandled();
+            return;
+        }
+        if (ScriptCutsceneActive)
+        {
+            if (@event is InputEventKey { Pressed: true, Keycode: Key.Escape })
+            {
+                FinishScriptCutscene();
+                GetViewport().SetInputAsHandled();
+                return;
+            }
+            if (@event.IsActionPressed("ps_circle") || @event.IsActionPressed("ps_start") || @event is InputEventKey { Pressed: true, Keycode: Key.Enter or Key.KpEnter or Key.Space })
+            {
+                if (_dialoguePanel is { Visible: true } && _dialogueLabel is { VisibleCharacters: >= 0 } && _dialogueLabel.VisibleCharacters < _dialogueLabel.Text.Length)
+                    _dialogueLabel.VisibleCharacters = -1;
+                else if (_eventVm is { WaitingForMessage: true })
+                    AdvanceEvent();
+                GetViewport().SetInputAsHandled();
+                return;
+            }
+            return;
+        }
         if (@event.IsActionPressed("ps_select"))
         {
             StartBattleOverlay(StageEncounterFormation());
@@ -3418,18 +4336,24 @@ public partial class StageScene : Node3D
             WildArmsMessage msg = host.ShownMessages[^1];
             if (_speakerLabel is not null)
             {
-                _speakerLabel.Text = msg.Speaker;
-                _speakerLabel.Visible = msg.Speaker.Length > 0;
+                string spkTrim = msg.Speaker.Trim();
+                bool numericSpeaker = spkTrim.Length > 0;
+                foreach (char ch in spkTrim) if (!char.IsDigit(ch)) { numericSpeaker = false; break; }
+                string displaySpeaker = numericSpeaker ? "" : spkTrim;
+
+                _activeDialogueSpeaker = displaySpeaker;
+                _speakerLabel.Text = displaySpeaker;
+                _speakerLabel.Visible = displaySpeaker.Length > 0;
             }
             if (_speakerDivider is not null)
-                _speakerDivider.Visible = msg.Speaker.Length > 0;
+                _speakerDivider.Visible = _speakerLabel is { Visible: true };
             UpdateDialoguePortrait(msg.Portrait, msg.Speaker);
             if (_dialogueLabel is not null && _dialoguePanel is not null)
             {
-                _dialogueLabel.Text = _content.RetailFont is { } rf ? rf.WrapText(msg.Text, 500f, Wild3FontFace.Compact16) : msg.Text;
-                _dialogueRevealChars = 0f;
-                _dialogueLabel.VisibleCharacters = 0;
-                _dialoguePanel.Visible = true;
+                _dialoguePages = SplitRetailEventPages(msg.Text);
+                _dialoguePageIndex = 0;
+                ShowCurrentDialoguePage();
+                _dialogueAutoAdvanceTimer = msg.AutoAdvanceFrames > 0 ? msg.AutoAdvanceFrames * Ps2FrameSeconds : 0f;
             }
         }
         while (_playedSoundCount < host.PlayedSounds.Count)
@@ -3460,18 +4384,14 @@ public partial class StageScene : Node3D
                 }
             }
         }
-        if (_fadeRect is not null && vm.ActiveFade is { } fade)
-        {
-            float alpha = fade.Mode == 0 ? 0f : fade.A / 255f;
-            _fadeRect.Color = new Color(fade.R / 255f, fade.G / 255f, fade.B / 255f, Math.Clamp(alpha, 0f, 0.85f));
-        }
+
         if (host.ActiveBattle is { } scriptBattle && scriptBattle.FormationId != _launchedBattleFormation)
         {
             _launchedBattleFormation = scriptBattle.FormationId;
             StartBattleOverlay(scriptBattle.FormationId);
         }
         if (machine.Status == ScriptStatus.Waiting && !vm.WaitingForMessage)
-            _waitFrames = Math.Max(1, vm.WaitFrames);
+            _waitSeconds = Math.Max(1, vm.WaitFrames) / 60f;
     }
 
     /// <summary>Applies any pending stage/slice transition requested by event opcode <c>0x10</c>.</summary>
@@ -3486,19 +4406,67 @@ public partial class StageScene : Node3D
         _content.World.StageModule = warp.StageModule >= 0 ? warp.StageModule : (Stage?.Index ?? -1);
         _content.World.MapSlice = targetSlice ?? StageSlice;
         _content.AutoSave();
-        Load(targetStage, targetSlice);
+        bool sameStageScriptWarp = warp.StageModule < 0 && _eventVm is not null && _eventMachine is not null && _scriptCutsceneMode;
+        Load(targetStage, targetSlice, preserveLiveEvent: sameStageScriptWarp);
+        if (sameStageScriptWarp && _eventVm is not null)
+        {
+            _eventVm.ClearPendingWarp();
+            _eventVm.ClearWait();
+            StepLiveEvent();
+            return true;
+        }
         if (_field.Actors.TryGetValue("0", out Node3D? playerActor))
-            playerActor.Position = new Vector3(warp.X, warp.Y, warp.Z);
+        {
+            bool insideRoom = !_hasStaticRoomBounds
+                || (warp.X >= _roomMinX + 8f && warp.X <= _roomMaxX - 8f && warp.Z >= _roomMinZ + 8f && warp.Z <= _roomMaxZ - 8f);
+            bool insideVehicle = !_isDynamicVehicleStage
+                || (warp.X >= _dynamicWalkMinX && warp.X <= _dynamicWalkMaxX && MathF.Abs(warp.Z) <= 124f);
+            if (insideRoom && insideVehicle)
+                _field.SetActorPosition("0", new Vector3(warp.X, warp.Y, warp.Z));
+        }
         return true;
     }
 
     /// <summary>Returns a retail monster formation ID list appropriate for the current stage.</summary>
-    public int[] StageEncounterFormation() => ((Stage?.Index ?? 0) % 3) switch
+    private int ActivePrologueIndex() => StageName.ToLowerInvariant() switch
     {
-        0 => new[] { 98, 98 },
-        1 => new[] { 120 },
-        _ => new[] { 98, 120 },
+        "d01.bin" => 0, // Virginia: Gob's Hideout
+        "d04.bin" => 1, // Jet: Doomed to Obscurity
+        "d02.bin" => 2, // Clive: Den of Miasma
+        "d03.bin" => 3, // Gallows: Fallen Sanctuary
+        _ => -1,
     };
+
+    public int[] StageEncounterFormation()
+    {
+        int pIdx = ActivePrologueIndex();
+        if (pIdx >= 0 && (_content.World.CompletedPrologues & (1 << pIdx)) == 0)
+        {
+            // Retail D01 Gob's Hideout: early rooms spawn 2x Gob (98, 98); Hobgob (102) is the deeper boss chamber.
+            if (pIdx == 0 && StageSlice < 11)
+                return [98, 98];
+            return pIdx switch
+            {
+                0 => Wild3World.StoryBossFormation(Wild3StoryBeat.VirginiaPrologue),
+                1 => Wild3World.StoryBossFormation(Wild3StoryBeat.JetPrologue),
+                2 => Wild3World.StoryBossFormation(Wild3StoryBeat.ClivePrologue),
+                _ => Wild3World.StoryBossFormation(Wild3StoryBeat.GallowsPrologue),
+            };
+        }
+        if ((string.Equals(StageName, "d50.bin", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(StageName, "d05.bin", StringComparison.OrdinalIgnoreCase))
+            && _content.World.CompletedPrologueCount >= 4
+            && _content.World.StoryBeat == Wild3StoryBeat.TrainHeistJanus)
+        {
+            return Wild3World.StoryBossFormation(Wild3StoryBeat.TrainHeistJanus);
+        }
+        return ((Stage?.Index ?? 0) % 3) switch
+        {
+            0 => new[] { 98, 98 },
+            1 => new[] { 120 },
+            _ => new[] { 98, 120 },
+        };
+    }
 
     private ColorRect? _movieBackdrop;
     private bool _activeMovieIsEnding;
@@ -3760,16 +4728,21 @@ public partial class StageScene : Node3D
         RefreshEcnHud();
         if (_bgmPlayer is not null && _bgmPlayer.Playing)
             _bgmPlayer.StreamPaused = true;
+        if (_compassPanel is not null) _compassPanel.Visible = false;
+        if (_ecnLabel is not null) _ecnLabel.Visible = false;
         var battle = GD.Load<PackedScene>(Scenes.Battle.BattleScene.Scene).Instantiate<Scenes.Battle.BattleScene>();
         _activeBattleOverlay = battle;
         AddChild(battle);
         battle.StartEncounter(monsterIds);
+        battle.ConfigureArenaTheme(StageName, InOverworld);
         battle.BattleFinished += outcome =>
         {
             if (_activeBattleOverlay == battle) _activeBattleOverlay = null;
             _launchedBattleFormation = -1;
             _eventHost?.ClearActiveBattle();
             if (GodotObject.IsInstanceValid(battle)) battle.QueueFree();
+            if (_ecnLabel is not null) _ecnLabel.Visible = false;
+            UpdateCompassHud();
             if (outcome == Wild3BattleOutcome.Defeat)
             {
                 ReturnToTitle();
@@ -3782,6 +4755,42 @@ public partial class StageScene : Node3D
                     _content.World.AdvanceStoryBeat(Wild3StoryBeat.GameCleared);
                     _content.World.AwardExFileKey(1);
                     PlayEndingMovie();
+                    return;
+                }
+                int prologueIdx = ActivePrologueIndex();
+                int[] prologueBoss = prologueIdx switch
+                {
+                    0 => Wild3World.StoryBossFormation(Wild3StoryBeat.VirginiaPrologue),
+                    1 => Wild3World.StoryBossFormation(Wild3StoryBeat.JetPrologue),
+                    2 => Wild3World.StoryBossFormation(Wild3StoryBeat.ClivePrologue),
+                    3 => Wild3World.StoryBossFormation(Wild3StoryBeat.GallowsPrologue),
+                    _ => [],
+                };
+                bool defeatedPrologueBoss = prologueBoss.Length > 0 && Array.IndexOf(monsterIds, prologueBoss[0]) >= 0;
+                if (prologueIdx >= 0 && defeatedPrologueBoss && (_content.World.CompletedPrologues & (1 << prologueIdx)) == 0)
+                {
+                    _content.World.CompletePrologue(prologueIdx);
+                    if (_content.World.CompletedPrologueCount < 4)
+                    {
+                        if (_bgmPlayer is not null) { _bgmPlayer.VolumeDb = _content.EffectiveBgmVolumeDb; _bgmPlayer.StreamPaused = false; }
+                        OpenPrologueSelect();
+                        return;
+                    }
+                    // All 4 prologues complete: converge all 4 Drifters on the Runaway Express for the Janus/Dario/Romero finale!
+                    if (_content.Catalog is { } cat) _content.World.ConvergeFullParty(cat);
+                    Load("d50.bin", 910);
+                    ShowChapterTitleCard("RUNAWAY EXPRESS", "Fateful Encounter — Janus Cascade");
+                    StartBattleOverlay(Wild3World.StoryBossFormation(Wild3StoryBeat.TrainHeistJanus));
+                    return;
+                }
+                int[] janusForm = Wild3World.StoryBossFormation(Wild3StoryBeat.TrainHeistJanus);
+                if (monsterIds.Length == janusForm.Length && monsterIds.SequenceEqual(janusForm))
+                {
+                    _content.World.AdvanceStoryBeat(Wild3StoryBeat.Chapter1Filgaia);
+                    if (_bgmPlayer is not null) { _bgmPlayer.VolumeDb = _content.EffectiveBgmVolumeDb; _bgmPlayer.StreamPaused = false; }
+                    ShowChapterTitleCard("CHAPTER 1", "The World of Filgaia");
+                    if (!InOverworld) ToggleWorldMap();
+                    RefreshEcnHud();
                     return;
                 }
                 int[] bossForm = Wild3World.StoryBossFormation(_content.World.StoryBeat);
@@ -3835,7 +4844,7 @@ public partial class StageScene : Node3D
         if (_portraitFrame is null || _portraitRect is null || _portraitInitial is null) return;
         int drifterSlot = speaker switch
         {
-            "Virginia" => 0,
+            "Virginia" or "Young Girl" => 0,
             "Jet" => 1,
             "Clive" => 2,
             "Gallows" => 3,
@@ -3845,13 +4854,15 @@ public partial class StageScene : Node3D
         _portraitFrame.Visible = show;
         if (!show) return;
         int slot = drifterSlot;
-        if (_content.LoadPortraitTile(slot) is { } portrait)
+        Texture2D? portrait = _content.LoadPortraitTile(slot);
+        if (portrait is not null)
             _portraitRect.Texture = portrait;
         string tag = speaker.Length > 0 ? speaker : $"#{portraitId}";
         _portraitInitial.Text = tag.Length > 8 ? tag[..8] : tag;
+        _portraitInitial.Visible = portrait is null;
         Color accent = speaker switch
         {
-            "Virginia" => new Color(0.95f, 0.42f, 0.52f),
+            "Virginia" or "Young Girl" => new Color(0.95f, 0.42f, 0.52f),
             "Jet" => new Color(0.96f, 0.72f, 0.28f),
             "Clive" => new Color(0.45f, 0.72f, 0.96f),
             "Gallows" => new Color(0.38f, 0.88f, 0.62f),
@@ -3868,7 +4879,9 @@ public partial class StageScene : Node3D
     private void UpdateCompassHud()
     {
         if (_compassPanel is null || _compassLabel is null) return;
-        bool overlayActive = (_dialoguePanel?.Visible ?? false)
+        bool overlayActive = ScriptCutsceneActive
+            || PrologueSelectOpen
+            || (_dialoguePanel?.Visible ?? false)
             || (_campPanel?.Visible ?? false)
             || (_shopPanel?.Visible ?? false)
             || (_worldMapPanel?.Visible ?? false)
@@ -3876,20 +4889,47 @@ public partial class StageScene : Node3D
             || EndingMoviePlaying;
         _compassPanel.Visible = !overlayActive;
         if (overlayActive) return;
-        int leaderIdx = Math.Clamp(_content.World.ActiveLeaderIndex, 0, 3);
-        if (_lastCompassLeader != leaderIdx && _compassPortraitFrame is not null && _compassPortraitRect is not null)
+        int leaderIdx = ActiveDrifterIndex();
+        if (_lastCompassLeader != leaderIdx && _compassPortraitFrame is not null)
         {
             _lastCompassLeader = leaderIdx;
             if (_compassPortraitFrame.GetThemeStylebox("panel") is StyleBoxFlat csb)
                 csb.BorderColor = DrifterAccents[leaderIdx % DrifterAccents.Length];
-            if (_content.LoadPortraitTile(leaderIdx % 4) is { } portrait)
-                _compassPortraitRect.Texture = portrait;
+            if (_compassPortraitHolder is not null)
+            {
+                foreach (Node ch in _compassPortraitHolder.GetChildren()) ch.QueueFree();
+                int dIdx = leaderIdx % 4;
+                if (_content.LoadDrifterMesh(dIdx) is { } dMesh)
+                {
+                    Aabb b = dMesh.GetAabb();
+                    Vector3 bc = b.GetCenter();
+                    float headMinY = b.Position.Y + b.Size.Y * 0.72f;
+                    double hx = 0, hz = 0; int hc = 0;
+                    for (int si = 0; si < dMesh.GetSurfaceCount(); si++)
+                    {
+                        Godot.Collections.Array arr = dMesh.SurfaceGetArrays(si);
+                        if (arr.Count > (int)Mesh.ArrayType.Vertex && arr[(int)Mesh.ArrayType.Vertex].AsVector3Array() is { } verts)
+                            foreach (Vector3 v in verts) if (v.Y >= headMinY) { hx += v.X; hz += v.Z; hc++; }
+                    }
+                    float cx = hc > 0 ? (float)(hx / hc) : bc.X;
+                    float cz = hc > 0 ? (float)(hz / hc) : bc.Z;
+                    float sScale = 2.0f / MathF.Max(1f, b.Size.Y);
+                    const float yawDeg = 180f;
+                    var pivot = new Node3D { RotationDegrees = new Vector3(0f, yawDeg, 0f) };
+                    pivot.AddChild(new MeshInstance3D { Mesh = dMesh, Scale = new Vector3(sScale, sScale, sScale), Position = new Vector3(-cx * sScale, -b.Position.Y * sScale, -cz * sScale) });
+                    _compassPortraitHolder.AddChild(pivot);
+                    if (_compassPortraitViewport?.GetNodeOrNull<Camera3D>("Camera3D") is { } pCam)
+                        pCam.LookAtFromPosition(new Vector3(0f, 1.56f, 1.85f), new Vector3(0f, 1.50f, 0f), Vector3.Up);
+                }
+            }
         }
 
         float yaw = _field.Camera is { } cam ? cam.GlobalRotation.Y : 0f;
         float deg = (yaw * (180f / MathF.PI) % 360f + 360f) % 360f;
         string heading = CompassDirs[(int)MathF.Floor((deg + 22.5f) / 45f) % 8];
 
+        if (_compassPanel is not null)
+            _compassPanel.Visible = InOverworld && !ScriptCutsceneActive && !PrologueSelectOpen;
         if (InOverworld)
         {
             int found = 0;
@@ -3955,12 +4995,13 @@ public partial class StageScene : Node3D
         _stagePropsRoot = null;
         _stageChestNode = null;
         _stageChestLid = null;
+        if (ScriptCutsceneActive || string.Equals(StageName, "d50.bin", StringComparison.OrdinalIgnoreCase)) return;
         _saveGemNode = null;
         _saveGemCrystal = null;
         _stageChestId = -1;
         if (InOverworld) return;
 
-        _stagePropsRoot = new Node3D { Name = "StageFieldProps" };
+        _stagePropsRoot = new Node3D { Name = "StageFieldProps", Visible = false };
         Vector3 origin = _field.Actors.TryGetValue("0", out Node3D? pNode) ? pNode.Position : Vector3.Zero;
         _stageChestId = Math.Abs((StageName.Length > 0 ? StageName : "stage").GetHashCode()) % 318;
         bool opened = _content.World.IsChestOpened(_stageChestId);
@@ -3968,28 +5009,65 @@ public partial class StageScene : Node3D
         var chestWood = CreateCelMaterial(new Color(0.36f, 0.21f, 0.11f), 0.52f);
         var goldTrim = CreateCelMaterial(new Color(0.64f, 0.48f, 0.20f), 0.38f);
 
-        // 1. Interactive 3D Treasure Chest
+        // 1. Interactive 3D Treasure Chest (grounded on a real floor tile in static rooms)
         float chestX = origin.X + 26f, chestZ = origin.Z - 14f;
         float chestY = SampleGroundSurfaceY(ground, chestX, chestZ, origin.Y);
+        bool PropFootprintClear(float px, float pz, float refY, float halfR, out float floorY)
+        {
+            floorY = refY;
+            if (!TrySampleRoomFloorY(px, pz, refY, out float cy) || MathF.Abs(cy - refY) > 12f) return false;
+            if (!TrySampleRoomFloorY(px - halfR, pz, cy, out float ly) || MathF.Abs(ly - cy) > 4f) return false;
+            if (!TrySampleRoomFloorY(px + halfR, pz, cy, out float ry) || MathF.Abs(ry - cy) > 4f) return false;
+            if (!TrySampleRoomFloorY(px, pz - halfR, cy, out float by) || MathF.Abs(by - cy) > 4f) return false;
+            if (!TrySampleRoomFloorY(px, pz + halfR, cy, out float fy2) || MathF.Abs(fy2 - cy) > 4f) return false;
+            for (int bi = 0; bi < _roomLosBlockers.Count; bi++)
+            {
+                var b = _roomLosBlockers[bi];
+                if (b.X1 >= px - halfR && b.X0 <= px + halfR && b.Y1 >= cy + 3f && b.Y0 <= cy + 24f && b.Z1 >= pz - halfR && b.Z0 <= pz + halfR)
+                    return false;
+            }
+            floorY = cy;
+            return true;
+        }
+        bool chestGrounded = !_hasStaticRoomBounds;
+        if (_hasStaticRoomBounds)
+        {
+            (float dx, float dz)[] chestOffsets = [(-26f, -8f), (26f, -8f), (-24f, 10f), (24f, 10f), (-36f, -6f), (36f, -6f), (-22f, 0f), (22f, 0f), (-18f, -6f), (-18f, 6f), (18f, -6f), (18f, 6f), (-14f, 0f), (14f, 0f), (0f, -18f), (0f, 18f)];
+            foreach ((float dx, float dz) in chestOffsets)
+            {
+                if (PropFootprintClear(origin.X + dx, origin.Z + dz, origin.Y, 6f, out float fy))
+                {
+                    chestX = origin.X + dx; chestZ = origin.Z + dz; chestY = fy;
+                    chestGrounded = true;
+                    break;
+                }
+            }
+            if (!chestGrounded)
+            {
+                foreach ((float dx, float dz) in chestOffsets)
+                {
+                    if (TrySampleRoomFloorY(origin.X + dx, origin.Z + dz, origin.Y, out float fy) && MathF.Abs(fy - origin.Y) <= 12f)
+                    {
+                        chestX = origin.X + dx; chestZ = origin.Z + dz; chestY = fy;
+                        chestGrounded = true;
+                        break;
+                    }
+                }
+            }
+            if (!chestGrounded)
+            {
+                chestX = origin.X - 14f; chestZ = origin.Z; chestY = origin.Y;
+            }
+        }
+        _retailChestBaseMesh ??= BuildRetailMapPropMesh(9, 9);
+        _retailChestLidMesh ??= BuildRetailMapPropMesh(9, 10);
         _stageChestNode = new Node3D { Name = "StageTreasureChest", Position = new Vector3(chestX, chestY, chestZ), Scale = new Vector3(0.68f, 0.68f, 0.68f) };
         _stageChestNode.AddChild(new MeshInstance3D
         {
-            Mesh = new BoxMesh { Size = new Vector3(11f, 7f, 8f) },
-            Position = new Vector3(0f, 3.5f, 0f),
-            MaterialOverride = chestWood,
-        });
-        _stageChestNode.AddChild(new MeshInstance3D
-        {
-            Mesh = new BoxMesh { Size = new Vector3(11.6f, 1.4f, 8.6f) },
-            Position = new Vector3(0f, 6.4f, 0f),
-            MaterialOverride = goldTrim,
-        });
-        _stageChestNode.AddChild(new MeshInstance3D
-        {
-            Name = "ChestClasp",
-            Mesh = new BoxMesh { Size = new Vector3(2.6f, 2.6f, 1.0f) },
-            Position = new Vector3(0f, 6.0f, 4.4f),
-            MaterialOverride = goldTrim,
+            Name = "ChestGroundShadow",
+            Mesh = new QuadMesh { Size = new Vector2(18f, 18f), Orientation = PlaneMesh.OrientationEnum.Y },
+            Position = new Vector3(0f, 0.35f, 0f),
+            MaterialOverride = GetSoftShadowMaterial(),
         });
         _stageChestNode.AddChild(new MeshInstance3D
         {
@@ -3999,13 +5077,40 @@ public partial class StageScene : Node3D
             Position = new Vector3(0f, 0.4f, 0f),
             MaterialOverride = CreateEmissiveMaterial(new Color(1.0f, 0.86f, 0.30f, 0.80f), new Color(1.0f, 0.82f, 0.24f), 1.4f, alpha: true),
         });
-        _stageChestLid = new Node3D { Name = "ChestLid", Position = new Vector3(0f, 7f, -4f) };
-        _stageChestLid.AddChild(new MeshInstance3D
+        if (_retailChestBaseMesh is not null && _retailChestLidMesh is not null)
         {
-            Mesh = new BoxMesh { Size = new Vector3(11.2f, 2.8f, 8.2f) },
-            Position = new Vector3(0f, 1.4f, 4f),
-            MaterialOverride = goldTrim,
-        });
+            const float cScale = 0.28f;
+            _stageChestNode.AddChild(new MeshInstance3D
+            {
+                Name = "RetailChestBase",
+                Mesh = _retailChestBaseMesh,
+                Scale = new Vector3(cScale, cScale, cScale),
+                Position = new Vector3(0f, 32f * cScale, 18.5f * cScale),
+            });
+            _stageChestLid = new Node3D { Name = "ChestLid", Position = new Vector3(0f, 32f * cScale, 18.5f * cScale) };
+            _stageChestLid.AddChild(new MeshInstance3D
+            {
+                Name = "RetailChestLid",
+                Mesh = _retailChestLidMesh,
+                Scale = new Vector3(cScale, cScale, cScale),
+            });
+        }
+        else
+        {
+            _stageChestNode.AddChild(new MeshInstance3D
+            {
+                Mesh = new BoxMesh { Size = new Vector3(11f, 7f, 8f) },
+                Position = new Vector3(0f, 3.5f, 0f),
+                MaterialOverride = chestWood,
+            });
+            _stageChestLid = new Node3D { Name = "ChestLid", Position = new Vector3(0f, 7f, -4f) };
+            _stageChestLid.AddChild(new MeshInstance3D
+            {
+                Mesh = new BoxMesh { Size = new Vector3(11.2f, 2.8f, 8.2f) },
+                Position = new Vector3(0f, 1.4f, 4f),
+                MaterialOverride = goldTrim,
+            });
+        }
         if (opened) _stageChestLid.RotationDegrees = new Vector3(-75f, 0f, 0f);
         _stageChestNode.AddChild(_stageChestLid);
         _stageChestNode.AddChild(new Label3D
@@ -4024,16 +5129,70 @@ public partial class StageScene : Node3D
         });
         _stagePropsRoot.AddChild(_stageChestNode);
 
-        // 2. Spinning Blue Crystal Save Gem
+        // 2. Spinning Blue Crystal Save Gem (grounded on a real floor tile in static rooms)
         float gemX = origin.X - 26f, gemZ = origin.Z - 14f;
         float gemY = SampleGroundSurfaceY(ground, gemX, gemZ, origin.Y);
+        if (_hasStaticRoomBounds)
+        {
+            (float dx, float dz)[] gemOffsets = [(-44f, -12f), (-34f, 18f), (34f, -12f), (34f, 18f), (-48f, 6f), (48f, 6f), (-28f, -22f), (28f, -22f), (40f, 0f), (-40f, 0f)];
+            bool placedGem = false;
+            foreach ((float dx, float dz) in gemOffsets)
+            {
+                float gx = origin.X + dx, gz = origin.Z + dz;
+                float distSq = (gx - chestX) * (gx - chestX) + (gz - chestZ) * (gz - chestZ);
+                if (distSq < 22f * 22f) continue;
+                if (PropFootprintClear(gx, gz, origin.Y, 6f, out float fy))
+                {
+                    gemX = gx; gemZ = gz; gemY = fy;
+                    placedGem = true;
+                    break;
+                }
+            }
+            if (!placedGem)
+            {
+                foreach ((float dx, float dz) in gemOffsets)
+                {
+                    float gx = origin.X + dx, gz = origin.Z + dz;
+                    float distSq = (gx - chestX) * (gx - chestX) + (gz - chestZ) * (gz - chestZ);
+                    if (distSq < 22f * 22f) continue;
+                    if (TrySampleRoomFloorY(gx, gz, origin.Y, out float fy) && MathF.Abs(fy - origin.Y) <= 12f)
+                    {
+                        gemX = gx; gemZ = gz; gemY = fy;
+                        break;
+                    }
+                }
+            }
+        }
         _saveGemNode = new Node3D { Name = "StageSaveGem", Position = new Vector3(gemX, gemY, gemZ), Scale = new Vector3(0.68f, 0.68f, 0.68f) };
-        var pedMat = CreateCelMaterial(new Color(0.42f, 0.40f, 0.38f), 0.55f);
+        var pedMat = new StandardMaterial3D
+        {
+            AlbedoColor = new Color(0.42f, 0.40f, 0.38f),
+            DiffuseMode = BaseMaterial3D.DiffuseModeEnum.Toon,
+            Roughness = 0.85f,
+        };
+        var pedTrimMat = new StandardMaterial3D
+        {
+            AlbedoColor = new Color(0.56f, 0.52f, 0.46f),
+            DiffuseMode = BaseMaterial3D.DiffuseModeEnum.Toon,
+            Roughness = 0.78f,
+        };
         _saveGemNode.AddChild(new MeshInstance3D
         {
-            Mesh = new CylinderMesh { TopRadius = 5.5f, BottomRadius = 7.5f, Height = 8f },
-            Position = new Vector3(0f, 4f, 0f),
+            Mesh = new CylinderMesh { TopRadius = 7.2f, BottomRadius = 8.0f, Height = 2.4f, RadialSegments = 12 },
+            Position = new Vector3(0f, 1.2f, 0f),
+            MaterialOverride = pedTrimMat,
+        });
+        _saveGemNode.AddChild(new MeshInstance3D
+        {
+            Mesh = new CylinderMesh { TopRadius = 5.2f, BottomRadius = 6.4f, Height = 5.4f, RadialSegments = 12 },
+            Position = new Vector3(0f, 5.1f, 0f),
             MaterialOverride = pedMat,
+        });
+        _saveGemNode.AddChild(new MeshInstance3D
+        {
+            Mesh = new CylinderMesh { TopRadius = 5.8f, BottomRadius = 5.4f, Height = 1.2f, RadialSegments = 12 },
+            Position = new Vector3(0f, 8.2f, 0f),
+            MaterialOverride = pedTrimMat,
         });
         var gemMat = new StandardMaterial3D
         {
@@ -4045,6 +5204,13 @@ public partial class StageScene : Node3D
         };
         _saveGemNode.AddChild(new MeshInstance3D
         {
+            Name = "SaveGemGroundShadow",
+            Mesh = new QuadMesh { Size = new Vector2(20f, 20f), Orientation = PlaneMesh.OrientationEnum.Y },
+            Position = new Vector3(0f, 0.35f, 0f),
+            MaterialOverride = GetSoftShadowMaterial(),
+        });
+        _saveGemNode.AddChild(new MeshInstance3D
+        {
             Name = "SaveGemAuraRing",
             Visible = false,
             Mesh = new TorusMesh { InnerRadius = 8.2f, OuterRadius = 9.4f },
@@ -4053,16 +5219,15 @@ public partial class StageScene : Node3D
         });
         _saveGemCrystal = new MeshInstance3D
         {
-            Mesh = new PrismMesh { Size = new Vector3(7f, 7.5f, 7f) },
+            Mesh = new CylinderMesh { TopRadius = 0.05f, BottomRadius = 4.2f, Height = 7.5f, RadialSegments = 6 },
             Position = new Vector3(0f, 17.5f, 0f),
             MaterialOverride = gemMat,
         };
         _saveGemCrystal.AddChild(new MeshInstance3D
         {
             Name = "LowerCrystal",
-            Mesh = new PrismMesh { Size = new Vector3(7f, 7.5f, 7f) },
-            Position = new Vector3(0f, -7.2f, 0f),
-            RotationDegrees = new Vector3(180f, 0f, 0f),
+            Mesh = new CylinderMesh { TopRadius = 4.2f, BottomRadius = 0.05f, Height = 7.5f, RadialSegments = 6 },
+            Position = new Vector3(0f, -7.5f, 0f),
             MaterialOverride = gemMat,
         });
         _saveGemNode.AddChild(_saveGemCrystal);
@@ -4149,5 +5314,448 @@ public partial class StageScene : Node3D
             return _campStatus;
         }
         return "";
+    }
+
+    /// <summary>Starts the retail D50 New Runaway Express opening cutscene ("The Sting") leading into the 4-Drifter Prologue Select.</summary>
+    private static bool HasDialogueLetters(string text)
+    {
+        int letters = 0;
+        foreach (char c in text) if (char.IsLetter(c)) letters++;
+        return letters >= 2;
+    }
+
+    private static string CleanRetailEventText(string raw)
+    {
+        if (string.IsNullOrEmpty(raw)) return "";
+        string s = raw.Replace("\\(", "(").Replace("\\)", ")")
+            .Replace("072", "Janus").Replace("073", "Dario").Replace("074", "Romero");
+        s = System.Text.RegularExpressions.Regex.Replace(s, @"(?<=[.!?a-zA-Z\s])0[0-3]\d\d(?=\s|$|\n|@)", "");
+        return s.Trim();
+    }
+
+    private static string[] SplitRetailEventPages(string raw)
+    {
+        string cleaned = CleanRetailEventText(raw);
+        if (cleaned.Length == 0) return [];
+        string[] parts = cleaned.Split('@', StringSplitOptions.RemoveEmptyEntries);
+        var pages = new List<string>(parts.Length);
+        foreach (string part in parts)
+        {
+            string trimmed = part.Trim();
+            if (trimmed.Length > 0) pages.Add(trimmed);
+        }
+        return pages.Count > 0 ? pages.ToArray() : [cleaned];
+    }
+
+    private void ShowCurrentDialoguePage()
+    {
+        if (_dialogueLabel is null || _dialoguePanel is null) return;
+        string page = _dialoguePageIndex >= 0 && _dialoguePageIndex < _dialoguePages.Length ? _dialoguePages[_dialoguePageIndex] : "";
+        string wrapped = _content.RetailFont is { } rf ? rf.WrapText(page, 370f, Wild3FontFace.Compact16) : page;
+        _dialogueLabel.Text = wrapped;
+        _dialogueRevealChars = 0f;
+        _dialogueLabel.VisibleCharacters = 0;
+        bool show = HasDialogueLetters(wrapped);
+        _dialoguePanel.Visible = show;
+        if (show) UpdateSpeechBalloonPosition();
+        else
+        {
+            if (_dialogueTail is not null) _dialogueTail.Visible = false;
+            if (_dialogueTailOutline is not null) _dialogueTailOutline.Visible = false;
+        }
+    }
+
+    private void UpdateSpeechBalloonPosition()
+    {
+        if (_dialoguePanel is null || !_dialoguePanel.Visible) return;
+        if (_windowIsAnnouncement)
+        {
+            if (_dialogueTail is not null) _dialogueTail.Visible = false;
+            if (_dialogueTailOutline is not null) _dialogueTailOutline.Visible = false;
+            return;
+        }
+        Vector2 vp = GetViewport()?.GetVisibleRect().Size ?? new Vector2(1280f, 720f);
+        if (vp.X < 320f || vp.Y < 200f) vp = new Vector2(1280f, 720f);
+        Vector2 panelSize = _dialoguePanel.GetCombinedMinimumSize();
+        float bw = Math.Clamp(MathF.Max(panelSize.X, 360f), 340f, 450f);
+        float bh = Math.Clamp(MathF.Max(panelSize.Y, 88f), 88f, 190f);
+        _dialoguePanel.Size = new Vector2(bw, bh);
+
+        // Resolve the 3D world head anchor of the active speaker for Wild Arms 3 comic speech balloons.
+        Node3D? speakerNode = null;
+        float headOffsetY = 98f;
+        if (_activeDialogueSpeaker.Equals("Attendant", StringComparison.OrdinalIgnoreCase)
+            || _activeDialogueSpeaker.Equals("Tony", StringComparison.OrdinalIgnoreCase))
+        {
+            speakerNode = _field?.GetNodeOrNull<Node3D>("RetailTrainAttendant");
+            headOffsetY = 104f;
+        }
+        else if (_activeDialogueSpeaker.Equals("Young Girl", StringComparison.OrdinalIgnoreCase)
+            || _activeDialogueSpeaker.Equals("Virginia", StringComparison.OrdinalIgnoreCase))
+        {
+            if (_field is not null && _field.Actors.TryGetValue("0", out Node3D? p0))
+                speakerNode = p0;
+            headOffsetY = 96f;
+        }
+        else if (_activeDialogueSpeaker.Equals("Jet", StringComparison.OrdinalIgnoreCase))
+            speakerNode = _scriptActors.GetValueOrDefault(-101);
+        else if (_activeDialogueSpeaker.Equals("Clive", StringComparison.OrdinalIgnoreCase))
+            speakerNode = _scriptActors.GetValueOrDefault(-102);
+        else if (_activeDialogueSpeaker.Equals("Gallows", StringComparison.OrdinalIgnoreCase))
+            speakerNode = _scriptActors.GetValueOrDefault(-103);
+
+        Camera3D? cam = _field?.Camera;
+        if (speakerNode is not null && cam is not null)
+        {
+            Vector3 headWorld = speakerNode.GlobalPosition + new Vector3(0f, headOffsetY, 0f);
+            if (!cam.IsPositionBehind(headWorld))
+            {
+                Vector2 sp = cam.UnprojectPosition(headWorld);
+                float bx;
+                float by;
+                if (sp.Y < bh + 44f)
+                {
+                    // Foreground speaker's head is near the top of the frame: place balloon cleanly beside their head.
+                    bool placeLeft = sp.X > vp.X * 0.36f;
+                    bx = placeLeft
+                        ? Math.Clamp(sp.X - bw - 56f, 20f, vp.X - bw - 20f)
+                        : Math.Clamp(sp.X + 76f, 20f, vp.X - bw - 20f);
+                    by = 20f;
+                }
+                else
+                {
+                    bx = Math.Clamp(sp.X - bw * 0.5f, 24f, vp.X - bw - 24f);
+                    by = Math.Clamp(sp.Y - bh - 34f, 20f, vp.Y - bh - 92f);
+                }
+                _dialoguePanel.Position = new Vector2(bx, by);
+                if (_dialogueTail is not null && _dialogueTailOutline is not null)
+                {
+                    float tipX = Math.Clamp(sp.X, bx - 44f, bx + bw + 44f);
+                    float tipY = Math.Clamp(sp.Y - 2f, by + bh + 16f, by + bh + 44f);
+                    float baseY = by + bh - 2f;
+                    float leftX = Math.Clamp(tipX - 16f, bx + 22f, bx + bw - 48f);
+                    float rightX = leftX + 26f;
+                    _dialogueTailOutline.Polygon =
+                    [
+                        new Vector2(leftX - 3f, baseY),
+                        new Vector2(rightX + 3f, baseY),
+                        new Vector2(tipX, tipY + 4f),
+                    ];
+                    _dialogueTail.Polygon =
+                    [
+                        new Vector2(leftX, baseY - 2f),
+                        new Vector2(rightX, baseY - 2f),
+                        new Vector2(tipX, tipY),
+                    ];
+                    _dialogueTailOutline.Visible = true;
+                    _dialogueTail.Visible = true;
+                }
+                return;
+            }
+        }
+
+        // PA announcement / narration (no on-screen speaker): float top-left clear of seated Virginia with no tail.
+        _dialoguePanel.Position = new Vector2(44f, 20f);
+        if (_dialogueTail is not null) _dialogueTail.Visible = false;
+        if (_dialogueTailOutline is not null) _dialogueTailOutline.Visible = false;
+    }
+
+    private void BuildPrologueSelectOverlay(FontFile? font)
+    {
+        _prologuePanel = CreateWindowPanel(0.10f, 0.14f, 0.90f, 0.86f, visible: false, ignoreMouse: true);
+        var root = new VBoxContainer { MouseFilter = Control.MouseFilterEnum.Ignore };
+        root.AddThemeConstantOverride("separation", 14);
+
+        var title = new Label
+        {
+            Text = "SELECT DRIFTER PROLOGUE",
+            HorizontalAlignment = HorizontalAlignment.Center,
+            Modulate = new Color(1.0f, 0.88f, 0.42f),
+            MouseFilter = Control.MouseFilterEnum.Ignore,
+        };
+        ApplyFont(title, font, 24);
+        root.AddChild(title);
+
+        var cardRow = new HBoxContainer
+        {
+            Alignment = BoxContainer.AlignmentMode.Center,
+            MouseFilter = Control.MouseFilterEnum.Ignore,
+        };
+        cardRow.AddThemeConstantOverride("separation", 18);
+        for (int i = 0; i < 4; i++)
+        {
+            var card = new PanelContainer
+            {
+                CustomMinimumSize = new Vector2(150f, 168f),
+                MouseFilter = Control.MouseFilterEnum.Ignore,
+            };
+            card.AddThemeStyleboxOverride("panel", new StyleBoxFlat
+            {
+                BgColor = new Color(0.06f, 0.09f, 0.19f, 0.96f),
+                BorderColor = new Color(0.45f, 0.52f, 0.72f),
+                BorderWidthLeft = 2, BorderWidthRight = 2, BorderWidthTop = 2, BorderWidthBottom = 2,
+                ContentMarginLeft = 8, ContentMarginRight = 8, ContentMarginTop = 8, ContentMarginBottom = 8,
+            });
+            var col = new VBoxContainer
+            {
+                Alignment = BoxContainer.AlignmentMode.Center,
+                MouseFilter = Control.MouseFilterEnum.Ignore,
+            };
+            col.AddThemeConstantOverride("separation", 6);
+            var vpContainer = new SubViewportContainer
+            {
+                CustomMinimumSize = new Vector2(128f, 128f),
+                Stretch = true,
+                MouseFilter = Control.MouseFilterEnum.Ignore,
+            };
+            var vp = new SubViewport
+            {
+                Size = new Vector2I(160, 160),
+                OwnWorld3D = true,
+                TransparentBg = false,
+                RenderTargetUpdateMode = SubViewport.UpdateMode.WhenVisible,
+                Msaa3D = Viewport.Msaa.Msaa4X,
+            };
+            var env = new WorldEnvironment
+            {
+                Environment = new Godot.Environment
+                {
+                    BackgroundMode = Godot.Environment.BGMode.Color,
+                    BackgroundColor = new Color(0.06f, 0.09f, 0.20f),
+                    AmbientLightSource = Godot.Environment.AmbientSource.Color,
+                    AmbientLightColor = new Color(0.65f, 0.65f, 0.72f),
+                    AmbientLightEnergy = 0.9f,
+                },
+            };
+            vp.AddChild(env);
+            vp.AddChild(new DirectionalLight3D { RotationDegrees = new Vector3(-28f, 25f, 0f), LightEnergy = 1.15f, LightColor = new Color(1f, 0.96f, 0.90f) });
+            vp.AddChild(new DirectionalLight3D { RotationDegrees = new Vector3(-15f, -140f, 0f), LightEnergy = 0.55f, LightColor = new Color(0.75f, 0.85f, 1f) });
+            var cam = new Camera3D { Fov = 32f, Current = true };
+            vp.AddChild(cam);
+            var modelHolder = new Node3D { Name = "BustHolder" };
+            vp.AddChild(modelHolder);
+            vpContainer.AddChild(vp);
+
+            var lbl = new Label
+            {
+                Text = PrologueChoices[i].ShortName,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                Modulate = Colors.White,
+                MouseFilter = Control.MouseFilterEnum.Ignore,
+            };
+            ApplyFont(lbl, font, 16);
+            col.AddChild(vpContainer);
+            col.AddChild(lbl);
+            card.AddChild(col);
+            cardRow.AddChild(card);
+            _prologueCards[i] = card;
+            _prologuePortraits[i] = new TextureRect { Visible = false };
+            _prologueNames[i] = lbl;
+        }
+        root.AddChild(cardRow);
+
+        _prologueLabel = new Label
+        {
+            HorizontalAlignment = HorizontalAlignment.Center,
+            SizeFlagsHorizontal = Control.SizeFlags.ExpandFill,
+            SizeFlagsVertical = Control.SizeFlags.ExpandFill,
+            AutowrapMode = TextServer.AutowrapMode.WordSmart,
+            Modulate = new Color(0.95f, 0.94f, 0.86f),
+            MouseFilter = Control.MouseFilterEnum.Ignore,
+        };
+        ApplyFont(_prologueLabel, font, 17);
+        root.AddChild(_prologueLabel);
+
+        _prologuePanel.AddChild(root);
+        AddChild(_prologuePanel);
+    }
+
+    /// <summary>Opens the retail 4-Drifter Prologue Select overlay.</summary>
+    public void OpenPrologueSelect()
+    {
+        if (_chapterCard is not null) _chapterCard.Visible = false;
+        _chapterCardTimer = 0f;
+        if (_prologuePanel is null) return;
+        SelectedPrologueIndex = Math.Clamp(_content.World.NextUncompletedPrologue(), 0, 3);
+        _prologuePanel.Visible = true;
+        if (_ecnLabel is not null) _ecnLabel.Visible = false;
+        RefreshPrologueSelect();
+        UpdateCompassHud();
+    }
+
+    public int SelectPrologueIndex(int delta)
+    {
+        SelectedPrologueIndex = ((SelectedPrologueIndex + delta) % 4 + 4) % 4;
+        RefreshPrologueSelect();
+        return SelectedPrologueIndex;
+    }
+
+    private void RefreshPrologueSelect()
+    {
+        if (_prologueLabel is null) return;
+        for (int i = 0; i < 4; i++)
+        {
+            if (_prologueCards[i].FindChild("BustHolder", recursive: true, owned: false) is Node3D bustHolder && bustHolder.GetChildCount() == 0)
+            {
+                if (_content.LoadDrifterMesh(i) is { } dMesh)
+                {
+                    Aabb b = dMesh.GetAabb();
+                    Vector3 bc = b.GetCenter();
+                    float headMinY = b.Position.Y + b.Size.Y * 0.72f;
+                    double hx = 0, hz = 0;
+                    int hc = 0;
+                    for (int si = 0; si < dMesh.GetSurfaceCount(); si++)
+                    {
+                        Godot.Collections.Array arr = dMesh.SurfaceGetArrays(si);
+                        if (arr.Count > (int)Mesh.ArrayType.Vertex && arr[(int)Mesh.ArrayType.Vertex].AsVector3Array() is { } verts)
+                        {
+                            foreach (Vector3 v in verts)
+                            {
+                                if (v.Y >= headMinY) { hx += v.X; hz += v.Z; hc++; }
+                            }
+                        }
+                    }
+                    float cx = hc > 0 ? (float)(hx / hc) : bc.X;
+                    float cz = hc > 0 ? (float)(hz / hc) : bc.Z;
+                    float h = MathF.Max(1f, b.Size.Y);
+                    float s = 2.0f / h;
+                    // Face-forward yaw so each Drifter looks straight at the portrait camera.
+                    const float yawDeg = 180f;
+                    var pivot = new Node3D { RotationDegrees = new Vector3(0f, yawDeg, 0f) };
+                    pivot.AddChild(new MeshInstance3D
+                    {
+                        Mesh = dMesh,
+                        Scale = new Vector3(s, s, s),
+                        Position = new Vector3(-cx * s, -b.Position.Y * s, -cz * s),
+                    });
+                    bustHolder.AddChild(pivot);
+                    if (bustHolder.GetParent()?.GetNodeOrNull<Camera3D>("Camera3D") is { } bCam)
+                        bCam.LookAtFromPosition(new Vector3(0f, 1.56f, 1.85f), new Vector3(0f, 1.50f, 0f), Vector3.Up);
+                    else if (bustHolder.GetParent() is SubViewport svp)
+                    {
+                        foreach (Node ch in svp.GetChildren())
+                            if (ch is Camera3D pCam) { pCam.LookAtFromPosition(new Vector3(0f, 1.56f, 1.85f), new Vector3(0f, 1.50f, 0f), Vector3.Up); break; }
+                    }
+                }
+            }
+            bool selected = i == SelectedPrologueIndex;
+            bool cleared = (_content.World.CompletedPrologues & (1 << i)) != 0;
+            if (_prologueCards[i].GetThemeStylebox("panel") is StyleBoxFlat sb)
+            {
+                sb.BorderColor = selected ? new Color(1.0f, 0.86f, 0.32f) : new Color(0.38f, 0.44f, 0.62f);
+                sb.BgColor = selected ? new Color(0.11f, 0.16f, 0.30f, 0.98f) : new Color(0.05f, 0.08f, 0.16f, 0.94f);
+            }
+            _prologueNames[i].Text = $"{(selected ? "> " : "")}{PrologueChoices[i].ShortName}{(cleared ? " [CLEAR]" : "")}";
+            _prologueNames[i].Modulate = selected ? new Color(1.0f, 0.92f, 0.45f) : Colors.White;
+        }
+        var sel = PrologueChoices[SelectedPrologueIndex];
+        _prologueLabel.Text = string.Join("\n", new[]
+        {
+            $"Choose whose prologue begins on Filgaia ({_content.World.CompletedPrologueCount}/4 Complete)",
+            "",
+            $"{sel.Drifter}  —  {sel.Subtitle}",
+            $"Equipment: {sel.Gear}",
+            "",
+            "[Left/Right] Select Drifter    [Circle / Start] Begin Prologue",
+        });
+    }
+
+    /// <summary>Starts the selected Drifter's solo prologue dungeon (D01 Virginia, D04 Jet, D02 Clive, D03 Gallows).</summary>
+    public string ConfirmPrologueSelection()
+    {
+        int choice = Math.Clamp(SelectedPrologueIndex, 0, 3);
+        var sel = PrologueChoices[choice];
+        if (_content.Catalog is { } catalog)
+            _content.World.SetPrologueSoloParty(catalog, choice);
+        _content.World.MapSlice = -1;
+        if (_content.Interpreter is { } interp)
+        {
+            for (int i = 0; i < interp.Stages.Count; i++)
+            {
+                if (string.Equals(interp.Stages[i].Name, sel.Stage, StringComparison.OrdinalIgnoreCase))
+                {
+                    _content.World.StageModule = i;
+                    break;
+                }
+            }
+        }
+        if (_prologuePanel is not null) _prologuePanel.Visible = false;
+        if (_ecnLabel is not null) _ecnLabel.Visible = false;
+        Load(sel.Stage, null);
+        SyncFieldAvatarAppearance();
+        UpdateCompassHud();
+        return sel.Stage;
+    }
+
+    private int ResolveFirstOwnMapSlice(Wild3EventImage image, int stageIndex, int sliceCount)
+    {
+        var probeVm = new Wild3EventVm(null);
+        var probeHost = new Wild3Host(_content.World, _field, null, null, ["0"], [], _content.Catalog, _content.LoadMonsterStats, null);
+        int limit = image.EventEntries.Count;
+        int fallbackSlice = -1;
+        var seen = new HashSet<int>();
+        for (int ev = 0; ev < limit; ev++)
+        {
+            ScriptMachine m = probeVm.Create(probeHost, 256, 2048);
+            probeVm.Start(m, image, ev, StageName);
+            for (int step = 0; step < 20; step++)
+            {
+                m.Run();
+                if (probeVm.PendingWarp is { } w
+                    && w.MapSlice >= 0 && w.MapSlice < sliceCount
+                    && (w.StageModule < 0 || w.StageModule == stageIndex)
+                    && seen.Add(w.MapSlice))
+                {
+                    if (fallbackSlice < 0) fallbackSlice = w.MapSlice;
+                    if (_map is not null)
+                    {
+                        foreach (Wild3StageModel sm in _map.StageModels(_map.Slices[w.MapSlice]))
+                        {
+                            if (!sm.IsStaticRoom) continue;
+                            int tris = 0;
+                            foreach (Wild3StageModelPart p in sm.Parts) if (!p.IsAdditive) tris += p.Mesh.TriangleCount;
+                            if (tris >= 40) return w.MapSlice;
+                        }
+                    }
+                    break;
+                }
+                if (m.Status == ScriptStatus.Waiting) probeVm.ClearWait();
+                else break;
+            }
+        }
+        return fallbackSlice;
+    }
+
+    private bool TrySampleRoomFloorY(float x, float z, float refY, out float floorY)
+    {
+        floorY = refY;
+        if (_roomFloorTris.Count == 0) return true;
+        float bestDiff = float.MaxValue;
+        bool found = false;
+        for (int i = 0; i < _roomFloorTris.Count; i++)
+        {
+            var (a, b, c) = _roomFloorTris[i];
+            float minX = MathF.Min(a.X, MathF.Min(b.X, c.X)) - 1f;
+            float maxX = MathF.Max(a.X, MathF.Max(b.X, c.X)) + 1f;
+            if (x < minX || x > maxX) continue;
+            float minZ = MathF.Min(a.Z, MathF.Min(b.Z, c.Z)) - 1f;
+            float maxZ = MathF.Max(a.Z, MathF.Max(b.Z, c.Z)) + 1f;
+            if (z < minZ || z > maxZ) continue;
+            float denom = (b.Z - c.Z) * (a.X - c.X) + (c.X - b.X) * (a.Z - c.Z);
+            if (MathF.Abs(denom) < 1e-4f) continue;
+            float w1 = ((b.Z - c.Z) * (x - c.X) + (c.X - b.X) * (z - c.Z)) / denom;
+            float w2 = ((c.Z - a.Z) * (x - c.X) + (a.X - c.X) * (z - c.Z)) / denom;
+            float w3 = 1f - w1 - w2;
+            if (w1 < -0.05f || w2 < -0.05f || w3 < -0.05f) continue;
+            float y = w1 * a.Y + w2 * b.Y + w3 * c.Y;
+            float diff = MathF.Abs(y - refY);
+            if (diff <= 34f && diff < bestDiff)
+            {
+                bestDiff = diff;
+                floorY = y;
+                found = true;
+            }
+        }
+        return found;
     }
 }

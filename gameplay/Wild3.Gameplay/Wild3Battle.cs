@@ -1153,6 +1153,7 @@ public sealed class Wild3Battle
     {
         if (!TryResolvePartyMember(memberIndex, out Wild3PartyMember actor)) return;
         _guarding.Add(memberIndex);
+        actor.Bullets = actor.MaxBullets;
         GainForcePoints(actor, 20);
         Turn++;
     }

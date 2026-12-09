@@ -38,6 +38,20 @@ namespace Wol.Games.Wild3;
 /// disc holds 133 of them over its seventy-eight images, and every one of them gives the same two numbers, 128 and 258.
 /// </para>
 /// </summary>
+/// <summary>One 32-byte actor or prop definition from a stage event image's <c>Header[1]</c> table.</summary>
+public readonly record struct Wild3StageActorDef(
+    int ActorId,
+    short ModelSlot,
+    short Flags,
+    short SubFlags)
+{
+    /// <summary>True when this entry represents a rigged NPC character (<c>0xC000</c>).</summary>
+    public bool IsCharacter => Flags == -16384;
+
+    /// <summary>True when this entry represents a dynamic stage-model prop (<c>0x8000</c>).</summary>
+    public bool IsStageModel => Flags == -32768;
+}
+
 public sealed class Wild3EventImage
 {
     /// <summary>The address every image's addresses are written against.</summary>
@@ -205,6 +219,9 @@ public sealed class Wild3EventImage
     /// <summary>The event script entry addresses in the pointer table at <c>Header[0]</c>, matching the retail loader.</summary>
     public IReadOnlyList<uint> EventEntries { get; }
 
+    /// <summary>Stage actor and prop definitions read from <c>Header[1]</c> (32 bytes per actor id).</summary>
+    public IReadOnlyList<Wild3StageActorDef> ActorDefinitions { get; }
+
     /// <summary>The headers of the scripts the image holds: the blocks that open with the four bytes "SShd".</summary>
     public IReadOnlyList<Wild3EventScriptHeader> ScriptHeaders { get; }
 
@@ -252,6 +269,7 @@ public sealed class Wild3EventImage
             header[word] = BitConverter.ToUInt32(bytes.Slice(offset + HeaderOffset + 4 * word));
         Header = header;
         EventEntries = ReadEventEntries(bytes, offset, span, header[0]);
+        ActorDefinitions = ReadActorDefinitions(bytes, offset, span, header[1], header[0]);
         var tables = new uint[TableWords];
         for (int word = 0; word < tables.Length; word++)
             tables[word] = BitConverter.ToUInt32(bytes.Slice(offset + TableOffset + 4 * word));
@@ -718,6 +736,49 @@ public sealed class Wild3EventImage
             entries[i] = OffsetInImage(EventEntries[i]);
         int init = entries.Length > 0 ? entries[0] : 0;
         return new ScriptProgram(Wild3EventVm.Name, name, AddressBase, EventBytes, entries, init);
+    }
+
+    /// <summary>Reads a 12-byte-per-record camera keyframe track (<c>type, beat, x, y, z, dur</c>, terminated by <c>type == 0</c>) from <paramref name="address"/>.</summary>
+    public WildArmsCameraTrack ReadCameraTrack(uint address, bool autoAdvance = false)
+    {
+        if (!Holds(address)) return new WildArmsCameraTrack([], autoAdvance);
+        ReadOnlySpan<byte> data = EventBytes.Span;
+        int pos = OffsetInImage(address);
+        var frames = new List<WildArmsCameraKeyframe>();
+        while (pos + 12 <= data.Length && frames.Count < 8192)
+        {
+            short type = BinaryPrimitives.ReadInt16LittleEndian(data.Slice(pos, 2));
+            short beat = BinaryPrimitives.ReadInt16LittleEndian(data.Slice(pos + 2, 2));
+            short x = BinaryPrimitives.ReadInt16LittleEndian(data.Slice(pos + 4, 2));
+            short y = BinaryPrimitives.ReadInt16LittleEndian(data.Slice(pos + 6, 2));
+            short z = BinaryPrimitives.ReadInt16LittleEndian(data.Slice(pos + 8, 2));
+            short dur = BinaryPrimitives.ReadInt16LittleEndian(data.Slice(pos + 10, 2));
+            if (type == 0) break;
+            if (type < 0 || type > 32) break;
+            frames.Add(new WildArmsCameraKeyframe(type, beat, x, y, z, dur));
+            pos += 12;
+        }
+        return new WildArmsCameraTrack(frames, autoAdvance);
+    }
+
+    private static IReadOnlyList<Wild3StageActorDef> ReadActorDefinitions(
+        ReadOnlySpan<byte> file, int offset, int span, uint tableAddress, uint endAddress)
+    {
+        if (tableAddress < AddressBase || endAddress <= tableAddress) return [];
+        int start = OffsetInImage(tableAddress);
+        int end = Math.Min(OffsetInImage(endAddress), span);
+        if (start < 0 || start >= end) return [];
+        int count = (end - start) / 32;
+        var defs = new List<Wild3StageActorDef>(count);
+        for (int i = 0; i < count; i++)
+        {
+            int at = offset + start + i * 32;
+            short modelSlot = BinaryPrimitives.ReadInt16LittleEndian(file.Slice(at + 4, 2));
+            short flags = BinaryPrimitives.ReadInt16LittleEndian(file.Slice(at + 22, 2));
+            short subFlags = BinaryPrimitives.ReadInt16LittleEndian(file.Slice(at + 26, 2));
+            defs.Add(new Wild3StageActorDef(i, modelSlot, flags, subFlags));
+        }
+        return defs;
     }
 
     private static IReadOnlyList<uint> ReadEventEntries(ReadOnlySpan<byte> file, int offset, int span, uint tableAddress)

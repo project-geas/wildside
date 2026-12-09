@@ -70,7 +70,7 @@ public partial class TitleSequence : Control
         ("Jet Enduro",       "D04 Doomed to Obscurity", "d04.bin", "Assault Rifle / Boomerang"),
         ("Clive Winslett",   "D02 Den of Miasma", "d02.bin", "Sniper Rifle / Bombs"),
         ("Gallows Carradine","D03 Fallen Sanctuary", "d03.bin", "Shotgun / Freezer"),
-        ("Runaway Express",  "D05 Runaway Express - Fateful Encounter", "d05.bin", "All 4 Drifters"),
+        ("Runaway Express",  "D50 New Runaway Express - Fateful Encounter", "d50.bin", "All 4 Drifters"),
     ];
     private AudioStreamPlayer? _bgmPlayer;
     private AudioStreamPlayer? _sfxPlayer;
@@ -348,7 +348,7 @@ public partial class TitleSequence : Control
         }
         if (_exFileStatus.Length > 0) lines.Add(_exFileStatus);
         lines.Add("----------------------------------------");
-        lines.Add("[L/R] BGM  [O] Play  [U/D] FMV  [Sq] Watch  [L1] Unlock  [M] Mute  [X] Back");
+        lines.Add("[L/R] BGM [O] Play [U/D] FMV [Sq] Watch [L1] Unlock [M] Mute [X] Back");
         _savePanelLabel.Text = string.Join("\n", lines);
     }
 
@@ -637,7 +637,7 @@ public partial class TitleSequence : Control
         _menuCursor.AddThemeConstantOverride("shadow_offset_y", 2);
         _menu.AddChild(_menuCursor);
 
-        picture.AddChild(new ColorRect
+        _menu.AddChild(new ColorRect
         {
             Color = new Color(0.90f, 0.76f, 0.38f, 0.65f),
             OffsetLeft = 300,
@@ -660,7 +660,7 @@ public partial class TitleSequence : Control
         FontFile? slotFont = _content.CreateGodotFont(Wild3FontFace.Compact16);
         if (slotFont is not null) _slotLabel.AddThemeFontOverride("font", slotFont);
         _slotLabel.AddThemeFontSizeOverride("font_size", 14);
-        picture.AddChild(_slotLabel);
+        _menu.AddChild(_slotLabel);
 
         var exHint = new Label
         {
@@ -675,7 +675,7 @@ public partial class TitleSequence : Control
         };
         if (slotFont is not null) exHint.AddThemeFontOverride("font", slotFont);
         exHint.AddThemeFontSizeOverride("font_size", 12);
-        picture.AddChild(exHint);
+        _menu.AddChild(exHint);
 
         _savePanel = new PanelContainer
         {
@@ -857,22 +857,13 @@ public partial class TitleSequence : Control
 
     public override void _Process(double delta)
     {
-        if (_menu is not null) _menu.Visible = !_settings.Visible && (_savePanel is null || !_savePanel.Visible);
+        if (_menu is not null) _menu.Visible = !_settings.Visible && !SaveManagerOpen && !SoundTestOpen && !PrologueSelectOpen;
         if (_settings.Visible || SaveManagerOpen || SoundTestOpen || PrologueSelectOpen) return;
         if (Movie is { } movie)
         {
             // the movie plays over the title, and the title takes the player back when it is over
             if (!movie.Finished) return;
-            movie.QueueFree();
-            Movie = null;
-            if (!_newGame) _bgmPlayer?.Play();
-            if (_newGame)
-            {
-                // Retail Wild Arms 3 longplay flow: New Game enters D05 Runaway Express (Fargaia Express train) first.
-                _newGame = false;
-                SelectedPrologue = 4;
-                ConfirmPrologueSelection(changeScene: true);
-            }
+            FinishActiveMovie();
             return;
         }
         int count = _labels.Length;
@@ -952,7 +943,16 @@ public partial class TitleSequence : Control
     public override void _UnhandledInput(InputEvent input)
     {
         if (!input.IsPressed() || input.IsEcho()) return;
-        if (_settings.Visible || Movie is not null) return;
+        if (_settings.Visible) return;
+        if (Movie is not null)
+        {
+            if (input.IsActionPressed("ps_start") || input is InputEventKey { Keycode: Key.Enter or Key.KpEnter or Key.Escape })
+            {
+                FinishActiveMovie();
+                GetViewport().SetInputAsHandled();
+            }
+            return;
+        }
         if (PrologueSelectOpen)
         {
             if (input.IsActionPressed("ps_up")) { SelectPrologueIndex(-1); PlaySfx(4); }
@@ -1055,6 +1055,29 @@ public partial class TitleSequence : Control
         ContentMarginTop = marginV,
         ContentMarginBottom = marginV,
     };
+
+    private void FinishActiveMovie()
+    {
+        if (Movie is { } movie)
+        {
+            movie.QueueFree();
+            Movie = null;
+        }
+        if (!_newGame)
+        {
+            _bgmPlayer?.Play();
+            return;
+        }
+        // Retail Wild Arms 3 opening flow: New Game enters SCUS_972.03 NewGameStage (D50 New Runaway Express) with Virginia leading.
+        _newGame = false;
+        _content.World.Clear();
+        if (_content.Catalog is { } catalog) _content.World.ConvergeFullParty(catalog);
+        _content.World.ActiveLeaderIndex = 0;
+        _content.World.StageModule = _content.Interpreter is { } ngInterp ? ngInterp.Stage("d50.bin").Index : -1;
+        _content.World.MapSlice = -1;
+        _bgmPlayer?.Stop();
+        _ = GetNode<SceneManager>("/root/SceneManager").ChangeScene(StageScene.Scene);
+    }
 
     private void StartOpeningMovie()
     {
