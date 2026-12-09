@@ -1232,3 +1232,11 @@ a cyan-rimmed track between circles at (58.1, 65.7) radius 40.5 and (59.1, 59.2)
 and fills from the bottom by ECN out of 10, red (200, 32, 10) shading to orange (192, 110, 0). The orange disc, radius
 23, carries the Migrant level in the sheet's large digits at their own 18 by 24; below, a blue box holds the sheet's
 ECN word at half size and the count, a slash and 10 in the counters' 13 by 17 digits.
+
+### The battle's status window
+
+The longplay's first battle (Gob's Hideout, 903 s) shows a tan striped window across the whole picture from y 357 to
+the bottom, edged and banded along the top as the dialogue window is. Each party member has a column: the name centred
+at y 373 in the 16-pixel face, HP and FP in green (3, 63, 0) from x 254 at y 393 and 413 in the bold face, the numbers
+in dark ink (42, 23, 0) ending at 384, and FP's gauge from 323 to 384, a blue bar for the share of 100 FP over four dark
+red force segments. The battle draws it in place of its earlier, made-up party panel.

@@ -20,6 +20,102 @@ public partial class BattleScene : Control
     private RetailContent _content = null!;
     private PanelContainer? _enemyPanel;
     private PanelContainer? _partyPanel;
+
+    // The status window as the longplay's first battle shows it (Gob's Hideout, 903 s), in the console's 640 by 448
+    // picture: a tan striped window across the whole width from y 357 to the bottom, its 2-pixel edge and 4-pixel dark
+    // band along the top as the dialogue window has, and one column a party member holding the name, HP and FP.
+    private static readonly Color StatusTan = new(0.553f, 0.490f, 0.290f), StatusStripe = new(0.506f, 0.443f, 0.243f),
+        StatusEdge = new(0.23f, 0.15f, 0.06f), StatusInk = Color.Color8(42, 23, 0), StatusGreen = Color.Color8(3, 63, 0),
+        StatusBarGround = Color.Color8(46, 41, 40), StatusBarFill = Color.Color8(110, 122, 142), StatusForce = Color.Color8(105, 34, 0);
+    private Control? _statusLayer;
+    private readonly List<(Label Name, Label HpNumbers, Label FpNumber, ColorRect FpFill)> _statusColumns = [];
+
+    private void BuildStatusWindow()
+    {
+        if (_content is null) return;
+        _statusLayer = new Control { Name = "StatusWindow", Size = new Vector2(640f, 448f), MouseFilter = MouseFilterEnum.Ignore, ZIndex = 4 };
+        AddChild(_statusLayer);
+        var stripes = Image.CreateEmpty(1, 4, false, Image.Format.Rgba8);
+        for (int row = 0; row < 4; row++) stripes.SetPixel(0, row, row < 2 ? StatusTan : StatusStripe);
+        var window = new Panel { Position = new Vector2(1f, 357f), Size = new Vector2(638f, 92f), MouseFilter = MouseFilterEnum.Ignore };
+        window.AddThemeStyleboxOverride("panel", new StyleBoxFlat
+        {
+            BgColor = StatusTan, BorderColor = StatusEdge,
+            BorderWidthLeft = 2, BorderWidthTop = 2, BorderWidthRight = 2, BorderWidthBottom = 2,
+        });
+        window.AddChild(new TextureRect
+        {
+            Texture = ImageTexture.CreateFromImage(stripes), StretchMode = TextureRect.StretchModeEnum.Tile,
+            Position = new Vector2(3f, 7f), Size = new Vector2(632f, 82f), MouseFilter = MouseFilterEnum.Ignore,
+        });
+        window.AddChild(new ColorRect { Color = StatusEdge, Position = new Vector2(2f, 2f), Size = new Vector2(634f, 4f), MouseFilter = MouseFilterEnum.Ignore });
+        _statusLayer.AddChild(window);
+        LayStatusOverPicture();
+    }
+
+    private void LayStatusOverPicture()
+    {
+        if (_statusLayer is null) return;
+        Vector2 vp = GetViewport()?.GetVisibleRect().Size ?? new Vector2(1280f, 720f);
+        float frameWidth = vp.Y * 4f / 3f;
+        _statusLayer.Scale = new Vector2(frameWidth / 640f, vp.Y / 448f);
+        _statusLayer.Position = new Vector2((vp.X - frameWidth) * 0.5f, 0f);
+    }
+
+    /// <summary>
+    /// One column a member, the window's width shared between them; in each the name is centred on the column at
+    /// y 373, the green HP and FP from 254 at y 393 and 413 (as the longplay's single column places them), the numbers
+    /// in the bold face ending at 384, and FP's gauge from 323 to 384: a blue bar the share of 100 FP over four dark red
+    /// force segments.
+    /// </summary>
+    private void RefreshStatusWindow()
+    {
+        if (_statusLayer is null || _content is null) return;
+        IList<Wild3PartyMember> party = _content.World.Party;
+        if (_statusColumns.Count != party.Count)
+        {
+            foreach (Node child in _statusLayer.GetChildren()) if (child.Name.ToString().StartsWith("Column", StringComparison.Ordinal)) child.QueueFree();
+            _statusColumns.Clear();
+            FontFile? nameFont = _content.CreateGodotFont(Wild3FontFace.Compact16);
+            FontFile? boldFont = _content.CreateBoldFont();
+            float width = 640f / Math.Max(1, party.Count);
+            for (int i = 0; i < party.Count; i++)
+            {
+                var column = new Control { Name = $"Column{i}", Position = new Vector2(width * i + width * 0.5f - 320f, 0f), Size = new Vector2(640f, 448f), MouseFilter = MouseFilterEnum.Ignore };
+                Label Text(Font? font, int size, Color colour, Vector2 at, float w, HorizontalAlignment align)
+                {
+                    var label = new Label { Position = at, Size = new Vector2(w, 18f), HorizontalAlignment = align, MouseFilter = MouseFilterEnum.Ignore };
+                    if (font is not null) label.AddThemeFontOverride("font", font);
+                    label.AddThemeFontSizeOverride("font_size", size);
+                    label.AddThemeColorOverride("font_color", colour);
+                    column.AddChild(label);
+                    return label;
+                }
+                Label name = Text(nameFont, 16, StatusInk, new Vector2(220f, 371f), 200f, HorizontalAlignment.Center);
+                Text(boldFont, 16, StatusGreen, new Vector2(254f, 393f), 30f, HorizontalAlignment.Left).Text = "HP";
+                Label hp = Text(boldFont, 16, StatusInk, new Vector2(284f, 393f), 100f, HorizontalAlignment.Right);
+                Text(boldFont, 16, StatusGreen, new Vector2(254f, 413f), 30f, HorizontalAlignment.Left).Text = "FP";
+                Label fp = Text(boldFont, 16, StatusInk, new Vector2(270f, 413f), 50f, HorizontalAlignment.Right);
+                column.AddChild(new ColorRect { Color = StatusEdge, Position = new Vector2(322f, 414f), Size = new Vector2(63f, 18f), MouseFilter = MouseFilterEnum.Ignore });
+                column.AddChild(new ColorRect { Color = StatusBarGround, Position = new Vector2(323f, 415f), Size = new Vector2(61f, 8f), MouseFilter = MouseFilterEnum.Ignore });
+                var fill = new ColorRect { Color = StatusBarFill, Position = new Vector2(323f, 415f), Size = new Vector2(0f, 8f), MouseFilter = MouseFilterEnum.Ignore };
+                column.AddChild(fill);
+                for (int seg = 0; seg < 4; seg++)
+                    column.AddChild(new ColorRect { Color = StatusForce, Position = new Vector2(323f + seg * 15.5f, 425f), Size = new Vector2(14f, 6f), MouseFilter = MouseFilterEnum.Ignore });
+                _statusLayer.AddChild(column);
+                _statusColumns.Add((name, hp, fp, fill));
+            }
+        }
+        for (int i = 0; i < party.Count; i++)
+        {
+            Wild3PartyMember m = party[i];
+            var (name, hp, fp, fill) = _statusColumns[i];
+            name.Text = m.Name;
+            hp.Text = $"{m.Hp,3}/ {m.MaxHp,3}";
+            fp.Text = m.Fp.ToString(CultureInfo.InvariantCulture);
+            fill.Size = new Vector2(61f * Math.Clamp(m.Fp, 0, 100) / 100f, 8f);
+        }
+    }
     private PanelContainer? _logPanel;
     private Label _enemyLabel = null!;
     private TextureRect _enemySprite = null!;
@@ -482,6 +578,7 @@ public partial class BattleScene : Control
         logPanel.AddChild(_logLabel);
         AddChild(logPanel);
 
+        BuildStatusWindow();
         PanelContainer partyPanel = _partyPanel = CreateAnchoredPanel(0.015f, 0.72f, 0.475f, 0.985f);
         var partyBox = new VBoxContainer { MouseFilter = MouseFilterEnum.Ignore };
         var partyTopRow = new HBoxContainer { MouseFilter = MouseFilterEnum.Ignore };
@@ -583,6 +680,8 @@ public partial class BattleScene : Control
         partyBox.AddChild(barRow);
         partyPanel.AddChild(partyBox);
         AddChild(partyPanel);
+        // retail has no such panel: the status window stands in its place
+        partyPanel.Visible = false;
 
         _crossWheelPanel = CreateAnchoredPanel(0.485f, 0.72f, 0.680f, 0.985f);
         var crossLayer = new Control { SizeFlagsHorizontal = SizeFlags.ExpandFill, SizeFlagsVertical = SizeFlags.ExpandFill, MouseFilter = MouseFilterEnum.Ignore };
@@ -2797,6 +2896,7 @@ public partial class BattleScene : Control
             pLines.Add($"{marker}{m.Name,-8} HP {m.Hp,3}/{m.MaxHp,-3} FP {m.Fp,3}(L{m.ForceLevel}) VIT {m.Vit,3}% BLT {m.Bullets}/{m.MaxBullets}{FormatStatusBadges(m)}{battle.FormatMemberBuffTags(i)}");
         }
         _partyLabel.Text = string.Join("\n", pLines);
+        RefreshStatusWindow();
         if (_content is not null && _activeMember >= 0 && _activeMember < _content.World.Party.Count)
         {
             Wild3PartyMember active = _content.World.Party[_activeMember];
