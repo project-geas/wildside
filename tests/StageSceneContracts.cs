@@ -286,6 +286,8 @@ public partial class StageSceneContracts : Node
                 await Frames(4);
                 if (!ngScene.PrologueSelectOpen)
                     throw new InvalidOperationException("Finishing the D50 opening cutscene did not open the 4-Drifter Prologue Select.");
+                if (ngScene.PrologueSelectLine != "Girl in First Class: Difficulty \u2605\u2606\u2606")
+                    throw new InvalidOperationException($"The Character Selection opened on '{ngScene.PrologueSelectLine}', not retail's Virginia line.");
                 if (captureDir is not null)
                     SaveScreen(Path.Combine(captureDir, "03_prologue_select.png"));
 

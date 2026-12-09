@@ -232,6 +232,9 @@ public partial class RetailContent : Node
         for (int ascii = 0x20; ascii <= 0x7E; ascii++) characters.Add((ascii, rf.SlotOf((char)ascii)));
         characters.Add(('\u300C', rf.SlotOfCode(0x8175)));
         characters.Add(('\u300D', rf.SlotOfCode(0x8176)));
+        // the stars of the Character Selection's difficulty, filled and open (Shift-JIS 0x819A, 0x8199)
+        characters.Add(('\u2605', rf.SlotOfCode(0x819A)));
+        characters.Add(('\u2606', rf.SlotOfCode(0x8199)));
         foreach ((int ch, int slot) in characters)
         {
             if (slot < 0 || slot >= 170) continue;

@@ -273,20 +273,20 @@ public partial class StageScene : Node3D
     private bool _suppressEventWarp;
     private Vector3? _cutsceneMoveGoal;
     private float _cutsceneTargetYaw;
-    private PanelContainer? _prologuePanel;
+    private Control? _prologuePanel;
     private Label? _prologueLabel;
-    private readonly PanelContainer[] _prologueCards = new PanelContainer[4];
-    private readonly TextureRect[] _prologuePortraits = new TextureRect[4];
-    private readonly Label[] _prologueNames = new Label[4];
+    public string PrologueSelectLine => _prologueLabel?.Text ?? "";
+
+    /// <summary>
+    /// Each Drifter's difficulty on the retail Character Selection, read off the retail longplay: Virginia one star,
+    /// Jet two, Clive three, Gallows two. The epithets are the executable's own words.
+    /// </summary>
+    private static readonly int[] PrologueDifficulty = [1, 2, 3, 2];
+    private static readonly string[] PrologueEpithets = ["Girl in First Class", "Boy Who Broke In", "A Drifter Guardsman", "A Suspicious Intruder"];
     public bool PrologueSelectOpen => _prologuePanel?.Visible ?? false;
     public int SelectedPrologueIndex { get; private set; }
-    private static readonly (string Drifter, string ShortName, string Subtitle, string Stage, string Gear)[] PrologueChoices =
-    [
-        ("Virginia Maxwell",  "Virginia", "Gob's Hideout",       "d01.bin", "Rapier Ex / 93R & Tindercrest"),
-        ("Jet Enduro",        "Jet",      "Doomed to Obscurity", "d04.bin", "Airget-lamh B/V2 & Boomerang"),
-        ("Clive Winslett",    "Clive",    "Den of Miasma",       "d02.bin", "Gungnir HAG35 & Bombs"),
-        ("Gallows Carradine", "Gallows",  "Fallen Sanctuary",    "d03.bin", "Coyote M17F & Freezer"),
-    ];
+    /// <summary>The stage each Drifter's prologue opens in: Virginia D01, Jet D04, Clive D02, Gallows D03.</summary>
+    private static readonly string[] PrologueStages = ["d01.bin", "d04.bin", "d02.bin", "d03.bin"];
     private Vector3? _lastPlayerPos;
     private float _encounterWarningTimer;
     private int _campPage;
@@ -5333,114 +5333,75 @@ public partial class StageScene : Node3D
         }
     }
 
+    /// <summary>
+    /// The retail Character Selection, laid out in the console's 640 by 448 pixels over the scene it opens in: the
+    /// "Character Selection" lettering at the top (picture 32 of slice 910: "Character" in rows 0 to 39, "Selection" in
+    /// rows 49 to 87, drawn side by side from (144, 10)), and one tan window at the foot naming the chosen Drifter and
+    /// their difficulty.
+    /// </summary>
     private void BuildPrologueSelectOverlay(FontFile? font)
     {
-        _prologuePanel = CreateWindowPanel(0.10f, 0.14f, 0.90f, 0.86f, visible: false, ignoreMouse: true);
-        var root = new VBoxContainer { MouseFilter = Control.MouseFilterEnum.Ignore };
-        root.AddThemeConstantOverride("separation", 14);
-
-        var title = new Label
+        _prologuePanel = new Control
         {
-            Text = "SELECT DRIFTER PROLOGUE",
-            HorizontalAlignment = HorizontalAlignment.Center,
-            Modulate = new Color(1.0f, 0.88f, 0.42f),
+            Name = "CharacterSelection",
+            Visible = false,
+            Size = new Vector2(640f, 448f),
+            ZIndex = 10,
             MouseFilter = Control.MouseFilterEnum.Ignore,
         };
-        ApplyFont(title, font, 24);
-        root.AddChild(title);
-
-        var cardRow = new HBoxContainer
+        var stripes = Image.CreateEmpty(1, 4, false, Image.Format.Rgba8);
+        for (int row = 0; row < 4; row++) stripes.SetPixel(0, row, row < 2 ? DialogueTan : DialogueStripe);
+        var window = new Panel { Position = new Vector2(24f, 374f), Size = new Vector2(592f, 57f), MouseFilter = Control.MouseFilterEnum.Ignore };
+        window.AddThemeStyleboxOverride("panel", new StyleBoxFlat
         {
-            Alignment = BoxContainer.AlignmentMode.Center,
+            BgColor = DialogueTan,
+            BorderColor = DialogueEdge,
+            BorderWidthLeft = 2, BorderWidthTop = 2, BorderWidthRight = 2, BorderWidthBottom = 2,
+        });
+        window.AddChild(new TextureRect
+        {
+            Texture = ImageTexture.CreateFromImage(stripes),
+            StretchMode = TextureRect.StretchModeEnum.Tile,
+            Position = new Vector2(3f, 7f),
+            Size = new Vector2(586f, 47f),
             MouseFilter = Control.MouseFilterEnum.Ignore,
-        };
-        cardRow.AddThemeConstantOverride("separation", 18);
-        for (int i = 0; i < 4; i++)
-        {
-            var card = new PanelContainer
-            {
-                CustomMinimumSize = new Vector2(150f, 168f),
-                MouseFilter = Control.MouseFilterEnum.Ignore,
-            };
-            card.AddThemeStyleboxOverride("panel", new StyleBoxFlat
-            {
-                BgColor = new Color(0.06f, 0.09f, 0.19f, 0.96f),
-                BorderColor = new Color(0.45f, 0.52f, 0.72f),
-                BorderWidthLeft = 2, BorderWidthRight = 2, BorderWidthTop = 2, BorderWidthBottom = 2,
-                ContentMarginLeft = 8, ContentMarginRight = 8, ContentMarginTop = 8, ContentMarginBottom = 8,
-            });
-            var col = new VBoxContainer
-            {
-                Alignment = BoxContainer.AlignmentMode.Center,
-                MouseFilter = Control.MouseFilterEnum.Ignore,
-            };
-            col.AddThemeConstantOverride("separation", 6);
-            var vpContainer = new SubViewportContainer
-            {
-                CustomMinimumSize = new Vector2(128f, 128f),
-                Stretch = true,
-                MouseFilter = Control.MouseFilterEnum.Ignore,
-            };
-            var vp = new SubViewport
-            {
-                Size = new Vector2I(160, 160),
-                OwnWorld3D = true,
-                TransparentBg = false,
-                RenderTargetUpdateMode = SubViewport.UpdateMode.WhenVisible,
-                Msaa3D = Viewport.Msaa.Msaa4X,
-            };
-            var env = new WorldEnvironment
-            {
-                Environment = new Godot.Environment
-                {
-                    BackgroundMode = Godot.Environment.BGMode.Color,
-                    BackgroundColor = new Color(0.06f, 0.09f, 0.20f),
-                    AmbientLightSource = Godot.Environment.AmbientSource.Color,
-                    AmbientLightColor = new Color(0.65f, 0.65f, 0.72f),
-                    AmbientLightEnergy = 0.9f,
-                },
-            };
-            vp.AddChild(env);
-            vp.AddChild(new DirectionalLight3D { RotationDegrees = new Vector3(-28f, 25f, 0f), LightEnergy = 1.15f, LightColor = new Color(1f, 0.96f, 0.90f) });
-            vp.AddChild(new DirectionalLight3D { RotationDegrees = new Vector3(-15f, -140f, 0f), LightEnergy = 0.55f, LightColor = new Color(0.75f, 0.85f, 1f) });
-            var cam = new Camera3D { Fov = 32f, Current = true };
-            vp.AddChild(cam);
-            var modelHolder = new Node3D { Name = "BustHolder" };
-            vp.AddChild(modelHolder);
-            vpContainer.AddChild(vp);
-
-            var lbl = new Label
-            {
-                Text = PrologueChoices[i].ShortName,
-                HorizontalAlignment = HorizontalAlignment.Center,
-                Modulate = Colors.White,
-                MouseFilter = Control.MouseFilterEnum.Ignore,
-            };
-            ApplyFont(lbl, font, 16);
-            col.AddChild(vpContainer);
-            col.AddChild(lbl);
-            card.AddChild(col);
-            cardRow.AddChild(card);
-            _prologueCards[i] = card;
-            _prologuePortraits[i] = new TextureRect { Visible = false };
-            _prologueNames[i] = lbl;
-        }
-        root.AddChild(cardRow);
-
+        });
+        window.AddChild(new ColorRect { Color = DialogueEdge, Position = new Vector2(2f, 2f), Size = new Vector2(588f, 4f), MouseFilter = Control.MouseFilterEnum.Ignore });
+        _prologuePanel.AddChild(window);
         _prologueLabel = new Label
         {
+            Position = new Vector2(24f, 388f),
+            Size = new Vector2(592f, 30f),
             HorizontalAlignment = HorizontalAlignment.Center,
-            SizeFlagsHorizontal = Control.SizeFlags.ExpandFill,
-            SizeFlagsVertical = Control.SizeFlags.ExpandFill,
-            AutowrapMode = TextServer.AutowrapMode.WordSmart,
-            Modulate = new Color(0.95f, 0.94f, 0.86f),
             MouseFilter = Control.MouseFilterEnum.Ignore,
         };
-        ApplyFont(_prologueLabel, font, 17);
-        root.AddChild(_prologueLabel);
-
-        _prologuePanel.AddChild(root);
+        ApplyFont(_prologueLabel, _content.CreateGodotFont(Wild3FontFace.Main24) ?? font, 19);
+        _prologueLabel.AddThemeColorOverride("font_color", DialogueInk);
+        _prologuePanel.AddChild(_prologueLabel);
         AddChild(_prologuePanel);
+    }
+
+    /// <summary>Puts the "Character Selection" lettering of the slice the selection opens in at the top.</summary>
+    private void ShowCharacterSelectionHeading()
+    {
+        if (_prologuePanel is null || _prologuePanel.HasNode("Heading")) return;
+        // D50's last slice, the cargo car the selection opens in, carries the lettering as its picture 32
+        if (_content.LoadSlicePictures(910) is not { Count: > 32 } pictures || !pictures[32].Sized) return;
+        var sheet = ImageTexture.CreateFromImage(Image.CreateFromData(pictures[32].Width, pictures[32].Height, false, Image.Format.Rgba8, pictures[32].Pixels));
+        var heading = new Control { Name = "Heading", MouseFilter = Control.MouseFilterEnum.Ignore };
+        heading.AddChild(new TextureRect
+        {
+            Texture = new AtlasTexture { Atlas = sheet, Region = new Rect2(0f, 0f, 175f, 40f) },
+            Position = new Vector2(144f, 10f),
+            MouseFilter = Control.MouseFilterEnum.Ignore,
+        });
+        heading.AddChild(new TextureRect
+        {
+            Texture = new AtlasTexture { Atlas = sheet, Region = new Rect2(0f, 49f, 163f, 39f) },
+            Position = new Vector2(333f, 10f),
+            MouseFilter = Control.MouseFilterEnum.Ignore,
+        });
+        _prologuePanel.AddChild(heading);
     }
 
     /// <summary>Opens the retail 4-Drifter Prologue Select overlay.</summary>
@@ -5451,6 +5412,7 @@ public partial class StageScene : Node3D
         if (_prologuePanel is null) return;
         SelectedPrologueIndex = Math.Clamp(_content.World.NextUncompletedPrologue(), 0, 3);
         _prologuePanel.Visible = true;
+        ShowCharacterSelectionHeading();
         if (_ecnLabel is not null) _ecnLabel.Visible = false;
         RefreshPrologueSelect();
         UpdateCompassHud();
@@ -5465,79 +5427,17 @@ public partial class StageScene : Node3D
 
     private void RefreshPrologueSelect()
     {
-        if (_prologueLabel is null) return;
-        for (int i = 0; i < 4; i++)
-        {
-            if (_prologueCards[i].FindChild("BustHolder", recursive: true, owned: false) is Node3D bustHolder && bustHolder.GetChildCount() == 0)
-            {
-                if (_content.LoadDrifterMesh(i) is { } dMesh)
-                {
-                    Aabb b = dMesh.GetAabb();
-                    Vector3 bc = b.GetCenter();
-                    float headMinY = b.Position.Y + b.Size.Y * 0.72f;
-                    double hx = 0, hz = 0;
-                    int hc = 0;
-                    for (int si = 0; si < dMesh.GetSurfaceCount(); si++)
-                    {
-                        Godot.Collections.Array arr = dMesh.SurfaceGetArrays(si);
-                        if (arr.Count > (int)Mesh.ArrayType.Vertex && arr[(int)Mesh.ArrayType.Vertex].AsVector3Array() is { } verts)
-                        {
-                            foreach (Vector3 v in verts)
-                            {
-                                if (v.Y >= headMinY) { hx += v.X; hz += v.Z; hc++; }
-                            }
-                        }
-                    }
-                    float cx = hc > 0 ? (float)(hx / hc) : bc.X;
-                    float cz = hc > 0 ? (float)(hz / hc) : bc.Z;
-                    float h = MathF.Max(1f, b.Size.Y);
-                    float s = 2.0f / h;
-                    // Face-forward yaw so each Drifter looks straight at the portrait camera.
-                    const float yawDeg = 180f;
-                    var pivot = new Node3D { RotationDegrees = new Vector3(0f, yawDeg, 0f) };
-                    pivot.AddChild(new MeshInstance3D
-                    {
-                        Mesh = dMesh,
-                        Scale = new Vector3(s, s, s),
-                        Position = new Vector3(-cx * s, -b.Position.Y * s, -cz * s),
-                    });
-                    bustHolder.AddChild(pivot);
-                    if (bustHolder.GetParent()?.GetNodeOrNull<Camera3D>("Camera3D") is { } bCam)
-                        bCam.LookAtFromPosition(new Vector3(0f, 1.56f, 1.85f), new Vector3(0f, 1.50f, 0f), Vector3.Up);
-                    else if (bustHolder.GetParent() is SubViewport svp)
-                    {
-                        foreach (Node ch in svp.GetChildren())
-                            if (ch is Camera3D pCam) { pCam.LookAtFromPosition(new Vector3(0f, 1.56f, 1.85f), new Vector3(0f, 1.50f, 0f), Vector3.Up); break; }
-                    }
-                }
-            }
-            bool selected = i == SelectedPrologueIndex;
-            bool cleared = (_content.World.CompletedPrologues & (1 << i)) != 0;
-            if (_prologueCards[i].GetThemeStylebox("panel") is StyleBoxFlat sb)
-            {
-                sb.BorderColor = selected ? new Color(1.0f, 0.86f, 0.32f) : new Color(0.38f, 0.44f, 0.62f);
-                sb.BgColor = selected ? new Color(0.11f, 0.16f, 0.30f, 0.98f) : new Color(0.05f, 0.08f, 0.16f, 0.94f);
-            }
-            _prologueNames[i].Text = $"{(selected ? "> " : "")}{PrologueChoices[i].ShortName}{(cleared ? " [CLEAR]" : "")}";
-            _prologueNames[i].Modulate = selected ? new Color(1.0f, 0.92f, 0.45f) : Colors.White;
-        }
-        var sel = PrologueChoices[SelectedPrologueIndex];
-        _prologueLabel.Text = string.Join("\n", new[]
-        {
-            $"Choose whose prologue begins on Filgaia ({_content.World.CompletedPrologueCount}/4 Complete)",
-            "",
-            $"{sel.Drifter}  —  {sel.Subtitle}",
-            $"Equipment: {sel.Gear}",
-            "",
-            "[Left/Right] Select Drifter    [Circle / Start] Begin Prologue",
-        });
+        if (_prologueLabel is null || _prologuePanel is null) return;
+        LayOverPicture(_prologuePanel);
+        int stars = PrologueDifficulty[SelectedPrologueIndex];
+        _prologueLabel.Text = $"{PrologueEpithets[SelectedPrologueIndex]}: Difficulty {new string('\u2605', stars)}{new string('\u2606', 3 - stars)}";
     }
 
     /// <summary>Starts the selected Drifter's solo prologue dungeon (D01 Virginia, D04 Jet, D02 Clive, D03 Gallows).</summary>
     public string ConfirmPrologueSelection()
     {
         int choice = Math.Clamp(SelectedPrologueIndex, 0, 3);
-        var sel = PrologueChoices[choice];
+        string stage = PrologueStages[choice];
         if (_content.Catalog is { } catalog)
             _content.World.SetPrologueSoloParty(catalog, choice);
         _content.World.MapSlice = -1;
@@ -5545,7 +5445,7 @@ public partial class StageScene : Node3D
         {
             for (int i = 0; i < interp.Stages.Count; i++)
             {
-                if (string.Equals(interp.Stages[i].Name, sel.Stage, StringComparison.OrdinalIgnoreCase))
+                if (string.Equals(interp.Stages[i].Name, stage, StringComparison.OrdinalIgnoreCase))
                 {
                     _content.World.StageModule = i;
                     break;
@@ -5554,10 +5454,10 @@ public partial class StageScene : Node3D
         }
         if (_prologuePanel is not null) _prologuePanel.Visible = false;
         if (_ecnLabel is not null) _ecnLabel.Visible = false;
-        Load(sel.Stage, null);
+        Load(stage, null);
         SyncFieldAvatarAppearance();
         UpdateCompassHud();
-        return sel.Stage;
+        return stage;
     }
 
     private int ResolveFirstOwnMapSlice(Wild3EventImage image, int stageIndex, int sliceCount)

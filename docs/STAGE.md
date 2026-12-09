@@ -913,3 +913,12 @@ black in the longplay's olive and grey; the clouds' exact motion is the stage mo
   are unshaded, not lit by lamps.
 - A fade in blend mode 1 adds its value to the picture (the storm's lightning: 63 or 127 down to 0); it is drawn with an
   additive blend on its own rectangle and runs beside a darkening fade (blend mode 2), as slice 910 starts both at once.
+
+## Character Selection
+
+When D50's opening ends the game asks whose story comes first, as the console's Character Selection does: the lettering
+"Character Selection" (picture 32 of slice 910, its two words drawn side by side from (144, 10)) over the scene, and
+one tan window at the foot, (24, 374) to (616, 431), naming the Drifter by the executable's epithet and their
+difficulty as read off the retail longplay: "Girl in First Class: Difficulty ★☆☆", "Boy Who Broke In: Difficulty ★★☆",
+"A Drifter Guardsman: Difficulty ★★★" and "A Suspicious Intruder: Difficulty ★★☆". Left and right change the Drifter;
+Circle begins their prologue.
