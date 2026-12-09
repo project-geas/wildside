@@ -50,7 +50,41 @@ public partial class BattleScene : Control
         });
         window.AddChild(new ColorRect { Color = StatusEdge, Position = new Vector2(2f, 2f), Size = new Vector2(634f, 4f), MouseFilter = MouseFilterEnum.Ignore });
         _statusLayer.AddChild(window);
+
+        // the action's name, as the longplay shows "Shoot": a window of the same make from (161, 8), 318 by 38, the
+        // name centred in it
+        _actionBanner = new Panel { Name = "ActionBanner", Position = new Vector2(161f, 8f), Size = new Vector2(318f, 38f), Visible = false, MouseFilter = MouseFilterEnum.Ignore };
+        _actionBanner.AddThemeStyleboxOverride("panel", new StyleBoxFlat
+        {
+            BgColor = StatusTan, BorderColor = StatusEdge,
+            BorderWidthLeft = 2, BorderWidthTop = 2, BorderWidthRight = 2, BorderWidthBottom = 2,
+        });
+        _actionBanner.AddChild(new TextureRect
+        {
+            Texture = ImageTexture.CreateFromImage(stripes), StretchMode = TextureRect.StretchModeEnum.Tile,
+            Position = new Vector2(3f, 9f), Size = new Vector2(312f, 26f), MouseFilter = MouseFilterEnum.Ignore,
+        });
+        _actionBanner.AddChild(new ColorRect { Color = StatusEdge, Position = new Vector2(2f, 2f), Size = new Vector2(314f, 4f), MouseFilter = MouseFilterEnum.Ignore });
+        _actionBannerLabel = new Label { Position = new Vector2(0f, 10f), Size = new Vector2(318f, 22f), HorizontalAlignment = HorizontalAlignment.Center, MouseFilter = MouseFilterEnum.Ignore };
+        if (_content.CreateGodotFont(Wild3FontFace.Main24) is { } bannerFont) _actionBannerLabel.AddThemeFontOverride("font", bannerFont);
+        _actionBannerLabel.AddThemeFontSizeOverride("font_size", 20);
+        _actionBannerLabel.AddThemeColorOverride("font_color", StatusInk);
+        _actionBanner.AddChild(_actionBannerLabel);
+        _statusLayer.AddChild(_actionBanner);
         LayStatusOverPicture();
+    }
+
+    private Panel? _actionBanner;
+    private Label? _actionBannerLabel;
+    private float _actionBannerTimer;
+
+    /// <summary>Names the action being taken in the banner, for as long as the action plays.</summary>
+    private void ShowActionName(string name)
+    {
+        if (_actionBanner is null || _actionBannerLabel is null) return;
+        _actionBannerLabel.Text = name;
+        _actionBanner.Visible = true;
+        _actionBannerTimer = 1.25f;
     }
 
     private void LayStatusOverPicture()
@@ -824,6 +858,9 @@ public partial class BattleScene : Control
         _skillBannerLabel.Modulate = new Color(1f, 0.92f, 0.52f);
         _skillBannerPanel.AddChild(_skillBannerLabel);
         AddChild(_skillBannerPanel);
+        // retail has no such banner; the action's name has its own window (ShowActionName)
+        _skillBannerPanel.Hide();
+        _skillBannerPanel.VisibilityChanged += () => { if (_skillBannerPanel.Visible) _skillBannerPanel.Hide(); };
 
         _damagePopupLabel = new Label
         {
@@ -3249,15 +3286,7 @@ public partial class BattleScene : Control
         _damagePopupLabel.Modulate = color;
         _damagePopupLabel.Visible = true;
         _damagePopupTimer = 1.25f;
-        if (_skillBannerPanel is not null && _skillBannerLabel is not null)
-        {
-            string actor = _content is not null && _activeMember >= 0 && _activeMember < _content.World.Party.Count
-                ? $"{_content.World.Party[_activeMember].Name} - {_content.World.Party[_activeMember].ArmName}"
-                : "Battle Action";
-            _skillBannerLabel.Text = $"« {actor}: {text} »";
-            _skillBannerLabel.Modulate = color;
-            _skillBannerPanel.Visible = true;
-        }
+        if (_selectedCommand >= 0 && _selectedCommand < CommandNames.Length) ShowActionName(CommandNames[_selectedCommand]);
         bool skipActionClip = text is "MISS!" or "ASLEEP!" or "PARALYZED!" or "CONFUSED!" or "GIMEL COIN RETRY!";
         if (!skipActionClip && _content is not null && _activeMember >= 0 && _activeMember < _content.World.Party.Count)
         {
@@ -3890,6 +3919,11 @@ public partial class BattleScene : Control
                 _bulletTracer3D.LookAt(_bulletTracerTo, Vector3.Up);
             _bulletTracer3D.Scale = new Vector3(thick, thick, len);
             if (_bulletTracerTimer <= 0f) _bulletTracer3D.Visible = false;
+        }
+        if (_actionBannerTimer > 0f)
+        {
+            _actionBannerTimer -= dt;
+            if (_actionBannerTimer <= 0f && _actionBanner is not null) _actionBanner.Visible = false;
         }
         if (_damagePopupTimer > 0f)
         {

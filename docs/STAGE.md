@@ -1240,3 +1240,5 @@ the bottom, edged and banded along the top as the dialogue window is. Each party
 at y 373 in the 16-pixel face, HP and FP in green (3, 63, 0) from x 254 at y 393 and 413 in the bold face, the numbers
 in dark ink (42, 23, 0) ending at 384, and FP's gauge from 323 to 384, a blue bar for the share of 100 FP over four dark
 red force segments. The battle draws it in place of its earlier, made-up party panel.
+The action's name has its own window of the same make at the top, from (161, 8), 318 by 38, the name centred in it
+("Shoot" at 900 s). The earlier made-up banner, which named the member, the ARM and the result, no longer shows.
