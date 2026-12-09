@@ -1054,3 +1054,8 @@ Stage hook 2029 sets the field's brightness, and the sky is part of the field: t
 default sky) dims with the room. At the Character Selection's 1024, the longplay's sky is as black as the room around
 it. Retail stores each value as value ÷ 4096 (the hook divides by 4096.0), so 2048 is half brightness and 4096 as
 built.
+
+The Character Selection's line sits in the Enter Name window (592 by 58 from (24, 374)), set in the 24-pixel face at
+full size like the dialogue. The longplay's text in every window is packed tighter than ours (about 0.83 of the
+advances the executable's metric table gives) and drawn taller and bolder. How retail lays out a line from those
+metrics is not yet read.

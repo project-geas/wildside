@@ -5448,34 +5448,9 @@ public partial class StageScene : Node3D
             ZIndex = 10,
             MouseFilter = Control.MouseFilterEnum.Ignore,
         };
-        var stripes = Image.CreateEmpty(1, 4, false, Image.Format.Rgba8);
-        for (int row = 0; row < 4; row++) stripes.SetPixel(0, row, row < 2 ? DialogueTan : DialogueStripe);
-        var window = new Panel { Position = new Vector2(24f, 374f), Size = new Vector2(592f, 57f), MouseFilter = Control.MouseFilterEnum.Ignore };
-        window.AddThemeStyleboxOverride("panel", new StyleBoxFlat
-        {
-            BgColor = DialogueTan,
-            BorderColor = DialogueEdge,
-            BorderWidthLeft = 2, BorderWidthTop = 2, BorderWidthRight = 2, BorderWidthBottom = 2,
-        });
-        window.AddChild(new TextureRect
-        {
-            Texture = ImageTexture.CreateFromImage(stripes),
-            StretchMode = TextureRect.StretchModeEnum.Tile,
-            Position = new Vector2(3f, 7f),
-            Size = new Vector2(586f, 47f),
-            MouseFilter = Control.MouseFilterEnum.Ignore,
-        });
-        window.AddChild(new ColorRect { Color = DialogueEdge, Position = new Vector2(2f, 2f), Size = new Vector2(588f, 4f), MouseFilter = Control.MouseFilterEnum.Ignore });
-        _prologuePanel.AddChild(window);
-        _prologueLabel = new Label
-        {
-            Position = new Vector2(24f, 388f),
-            Size = new Vector2(592f, 30f),
-            HorizontalAlignment = HorizontalAlignment.Center,
-            MouseFilter = Control.MouseFilterEnum.Ignore,
-        };
-        ApplyFont(_prologueLabel, _content.CreateGodotFont(Wild3FontFace.Main24) ?? font, 19);
-        _prologueLabel.AddThemeColorOverride("font_color", DialogueInk);
+        // the longplay's window is Enter Name's, 592 by 58 from (24, 374), its line set in the 24-pixel face at full size
+        _prologuePanel.AddChild(TanWindow(new Rect2(24f, 374f, 592f, 58f)));
+        _prologueLabel = NameLabel("", new Vector2(24f, 384f), new Vector2(592f, 44f), 24);
         _prologuePanel.AddChild(_prologueLabel);
         AddChild(_prologuePanel);
     }
