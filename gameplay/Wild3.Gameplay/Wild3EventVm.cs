@@ -159,6 +159,9 @@ public sealed class Wild3EventVm
     /// <summary>Wait mode from the most recent <c>0x0D</c> wait opcode (0 for positive frame wait, negative for sync wait).</summary>
     public short WaitMode { get; private set; }
 
+    /// <summary>Optional wait argument (e.g. target actor id for modes -2/-6, or frame count for mode -15).</summary>
+    public short WaitArg { get; private set; }
+
     /// <summary>Most recent cutscene beat value written to variable 122.</summary>
     public int CutsceneBeat { get; private set; }
 
@@ -170,6 +173,7 @@ public sealed class Wild3EventVm
     {
         WaitFrames = 0;
         WaitMode = 0;
+        WaitArg = 0;
         WaitingForMessage = false;
     }
 
@@ -253,6 +257,7 @@ public sealed class Wild3EventVm
         LastEffectOrBattle = -1;
         WaitFrames = 0;
         WaitMode = 0;
+        WaitArg = 0;
         CutsceneBeat = 0;
         WaitingForMessage = false;
         _accumulator = 0;
@@ -558,7 +563,7 @@ public sealed class Wild3EventVm
                 int key = EvalExpr(context);
                 return key >= 0 && key < _stats26.Length ? _stats26[key] : 0;
             }
-            case 0x2A: return _stats2A[0];
+            case 0x2A: return _world is not null ? _world.ActiveLeaderIndex : _stats2A[0];
             default:
                 throw new ScriptFaultException(Name, context.Program.Name, tag, $"expr 0x{tag:X2}",
                     context.Reader.Address, context.Reader.Offset, []);
@@ -619,6 +624,8 @@ public sealed class Wild3EventVm
             case 0x2A:
             {
                 int key = EvalExpr(context);
+                if (key == 0 && _world is not null && value >= 0 && value < _world.Party.Count)
+                    _world.ActiveLeaderIndex = value;
                 if (key >= 0 && key < _stats2A.Length) _stats2A[key] = value;
                 break;
             }
@@ -781,6 +788,7 @@ public sealed class Wild3EventVm
         short arg = 0;
         if (mode is -6 or -8 or -7 or -14 or -13 or -15 or -2)
             arg = context.Reader.ReadInt16();
+        WaitArg = arg;
         if (mode > 0)
         {
             WaitMode = 0;
@@ -806,6 +814,22 @@ public sealed class Wild3EventVm
         OnStageHook?.Invoke(hook);
         switch (hook)
         {
+            case 2002:
+                context.Host.CloseMessage();
+                break;
+            case 2005:
+                if (context.Variables.Count > 1)
+                    context.Host.SetLetterbox(context.Variables[1] != 0);
+                break;
+            case 2006:
+                context.Host.SetLetterbox(false);
+                break;
+            case 2077:
+                context.Host.SetCamera(new WildArmsCamera(0, 0, 0, 0, 0));
+                break;
+            case 2080:
+                context.Host.StartCameraTrack(new WildArmsCameraTrack([]));
+                break;
             case 2082:
             {
                 if (_currentImage is not null && context.Variables.Count > 1)
@@ -816,9 +840,9 @@ public sealed class Wild3EventVm
                 }
                 break;
             }
-            case 2005:
-                if (context.Variables.Count > 1)
-                    context.Host.SetLetterbox(context.Variables[1] != 0);
+            case 2112:
+                CutsceneBeat = 0;
+                context.Host.SetCutsceneBeat(0);
                 break;
             case 56:
                 if (context.Variables.Count > 3)

@@ -31,6 +31,9 @@ public partial class StageScene
         public float RotElapsed;
         public float RotDuration;
         public int CurrentAnim = -1;
+        public float AnimTimer;
+        public float DelayTimer;
+        public float SpeedScale = 1f;
         public bool Finished;
     }
 
@@ -187,6 +190,9 @@ public partial class StageScene
         host.SceneTintRequested += HandleScriptSceneTint;
         host.ScreenOverlayRequested += HandleScriptScreenOverlay;
         host.PartyRosterRequested += HandleScriptPartyRoster;
+        host.WindowOpenRequested += HandleScriptWindowOpen;
+        host.ScriptEffectRequested += HandleScriptEffect;
+        host.SubsystemRequested += HandleScriptSubsystem;
         host.MessageCloseRequested += () =>
         {
             if (_dialoguePanel is not null) _dialoguePanel.Visible = false;
@@ -553,6 +559,15 @@ public partial class StageScene
         Node3D? node = ResolveOrSpawnScriptActor(track.ActorId);
         if (node is null) { track.Finished = true; return; }
 
+        // Advance active frame delay (-19) and one-shot animation timer (-11 with 0x8000).
+        if (track.DelayTimer > 0f)
+        {
+            track.DelayTimer = MathF.Max(0f, track.DelayTimer - dt);
+            if (track.DelayTimer > 0f) return;
+        }
+        if (track.AnimTimer > 0f)
+            track.AnimTimer = MathF.Max(0f, track.AnimTimer - dt);
+
         // Advance active interpolation.
         if (track.Moving)
         {
@@ -599,7 +614,7 @@ public partial class StageScene
                     track.Index++;
                     break;
                 case WildArmsPathStepKind.WaitComplete:
-                    if (track.Moving || track.Rotating) return;
+                    if (track.Moving || track.Rotating || track.AnimTimer > 0f) return;
                     track.Index++;
                     break;
                 case WildArmsPathStepKind.Move:
@@ -666,7 +681,36 @@ public partial class StageScene
                     break;
                 }
                 case WildArmsPathStepKind.PlayAnimation:
+                {
+                    bool oneShot = (step.A & 0x8000) != 0;
                     track.CurrentAnim = step.A & 0x7FFF;
+                    if (oneShot) track.AnimTimer = 0.35f / MathF.Max(0.25f, track.SpeedScale);
+                    track.Index++;
+                    break;
+                }
+                case WildArmsPathStepKind.SetTiming:
+                    if (step.A > 0)
+                    {
+                        track.DelayTimer = step.A * Ps2FrameSeconds;
+                        track.Index++;
+                        return;
+                    }
+                    track.Index++;
+                    break;
+                case WildArmsPathStepKind.SetMode:
+                    switch (step.A)
+                    {
+                        case -13:
+                            node.Rotation = new Vector3(node.Rotation.X, step.B * Ps2RotToRad, node.Rotation.Z);
+                            break;
+                        case -20:
+                            node.Visible = step.B == 0;
+                            break;
+                        case -21:
+                        case -22:
+                            track.SpeedScale = step.B > 0 ? Math.Clamp(step.B / 100f, 0.25f, 4f) : 1f;
+                            break;
+                    }
                     track.Index++;
                     break;
                 default:
@@ -714,10 +758,13 @@ public partial class StageScene
         }
     }
 
+    private bool IsActorTrackBusy(int actorId) =>
+        _actorTracks.TryGetValue(actorId, out ActiveActorTrack? t) && (t.Moving || t.Rotating || t.AnimTimer > 0f);
+
     private bool AnyActorTrackBusy()
     {
         foreach (ActiveActorTrack t in _actorTracks.Values)
-            if (t.Moving || t.Rotating) return true;
+            if (t.Moving || t.Rotating || t.AnimTimer > 0f) return true;
         return false;
     }
 
@@ -766,8 +813,10 @@ public partial class StageScene
         return vm.WaitMode switch
         {
             -1 => !_fadeActive,
+            -2 or -6 => !IsActorTrackBusy(vm.WaitArg),
             -3 => !_cameraTrack.IsInterpolating,
             -4 => !AnyActorTrackBusy(),
+            -5 => _dialoguePanel is not { Visible: true },
             _ => true,
         };
     }
@@ -823,5 +872,44 @@ public partial class StageScene
     {
         if (roster.Slot0 >= 0 && roster.Slot0 < _content.World.Party.Count)
             _content.World.ActiveLeaderIndex = roster.Slot0;
+    }
+
+    private void HandleScriptWindowOpen(WildArmsWindow window)
+    {
+        if (_dialoguePanel is null) return;
+        if (window.Mode == 3 && window.Width >= 200 && window.Height >= 48)
+        {
+            // Mode 3 announcement / PA window: center cleanly near top/bottom using retail proportions.
+            Vector2 vp = GetViewport()?.GetVisibleRect().Size ?? new Vector2(1280f, 720f);
+            float sx = vp.X / 640f;
+            float sy = vp.Y / 224f;
+            _dialoguePanel.Position = new Vector2(Math.Clamp(window.X * sx, 24f, vp.X - 360f), Math.Clamp(window.Y * sy, 24f, vp.Y - 180f));
+        }
+    }
+
+    private void HandleScriptEffect(WildArmsScriptEffect effect)
+    {
+        if (effect.Mode == 0 && effect.Id > 0 && _fadeRect is not null && !_fadeActive)
+        {
+            // Brief subtle screen pulse for scripted non-battle visual cues.
+            _fadeFromColor = new Color(1f, 0.96f, 0.85f, 0.25f);
+            _fadeToColor = new Color(1f, 0.96f, 0.85f, 0f);
+            _fadeElapsed = 0f;
+            _fadeDuration = 0.18f;
+            _fadeActive = true;
+        }
+    }
+
+    private void HandleScriptSubsystem(int subsystemId)
+    {
+        switch (subsystemId)
+        {
+            case 1:
+                if (!CampMenuOpen) ToggleCampMenu();
+                break;
+            case 2:
+                OpenShop();
+                break;
+        }
     }
 }
