@@ -418,12 +418,36 @@ public partial class StageSceneContracts : Node
                 float walkYaw = ngScene.Field?.Actors.TryGetValue("0", out Node3D? ngRotP) == true ? ngRotP.Rotation.Y : 0f;
                 // the disc's models face their own +Z once turned into Godot's axes (Virginia shows her back walking
                 // away from the camera in Gob's Hideout, as in the longplay)
-                float facingX = MathF.Sin(walkYaw);
+                // pressing right walks toward the camera's right, flattened onto the ground
+                Vector3 camRight = ngScene.Field?.Camera is { } walkCam ? (walkCam.GlobalBasis.X with { Y = 0f }).Normalized() : Vector3.Right;
+                float facingX = new Vector3(MathF.Sin(walkYaw), 0f, MathF.Cos(walkYaw)).Dot(camRight);
                 GD.Print($"LIVE_WALK_AUDIT: uniqueMeshes={seenWalkMeshes.Count} rotY={walkYaw:F2} facingX={facingX:F2}");
                 if (seenWalkMeshes.Count < 2)
                     throw new InvalidOperationException($"Live D01 walk did not swap RetailDrifterMesh frames (uniqueMeshes={seenWalkMeshes.Count}).");
                 if (facingX < 0.7f)
-                    throw new InvalidOperationException($"Live D01 walk facing is wrong! Moving +X but local +Z faces X={facingX:F2} (rotY={walkYaw:F2}).");
+                    throw new InvalidOperationException($"Live D01 walk facing is wrong! Moving toward the camera's right but local +Z faces it by {facingX:F2} (rotY={walkYaw:F2}).");
+                // a tap of R1 turns the walking camera 45 degrees (pi/64 a frame for 16 frames); L1 and R1 together put it back
+                if (ngScene.Field?.Camera is { } turnCam)
+                {
+                    await Frames(2);
+                    Vector3 before = turnCam.GlobalBasis.Z with { Y = 0f };
+                    Input.ActionPress("ps_r1");
+                    await Frames(2);
+                    Input.ActionRelease("ps_r1");
+                    await ToSignal(GetTree().CreateTimer(0.6), SceneTreeTimer.SignalName.Timeout);
+                    Vector3 after = turnCam.GlobalBasis.Z with { Y = 0f };
+                    float turnedDeg = before.Normalized().AngleTo(after.Normalized()) * 180f / MathF.PI;
+                    GD.Print($"LIVE_CAMERA_TURN: {turnedDeg:F1} degrees");
+                    if (MathF.Abs(turnedDeg - 45f) > 3f)
+                        throw new InvalidOperationException($"A tap of R1 turned the walking camera {turnedDeg:F1} degrees, not the console's 45.");
+                    Input.ActionPress("ps_l1"); Input.ActionPress("ps_r1");
+                    await Frames(3);
+                    Input.ActionRelease("ps_l1"); Input.ActionRelease("ps_r1");
+                    await ToSignal(GetTree().CreateTimer(0.3), SceneTreeTimer.SignalName.Timeout);
+                    Vector3 back = turnCam.GlobalBasis.Z with { Y = 0f };
+                    if (before.Normalized().AngleTo(back.Normalized()) > 0.05f)
+                        throw new InvalidOperationException("L1 and R1 together did not put the walking camera back where the script set it.");
+                }
                 await Frames(2);
                 Vector3 movedPlayer = ngScene.Field?.Actors.TryGetValue("0", out Node3D? ngP2) == true ? ngP2.Position : new Vector3(9999f, 9999f, 9999f);
                 GD.Print($"NEWGAME_AFTER_MOVE: stage={ngScene.StageName} p0={movedPlayer} dist={movedPlayer.DistanceTo(d01Start):F2}");

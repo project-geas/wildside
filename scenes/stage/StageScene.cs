@@ -3723,6 +3723,7 @@ public partial class StageScene : Node3D
                 && (_worldMapPanel is null || !_worldMapPanel.Visible)
                 && (_choicePanel is null || !_choicePanel.Visible);
             bool movedThisFrame = false;
+            if (canWalk && !InOverworld) TurnFieldCamera(delta);
             if (canWalk && (StageField is { HasExtent: true } || _hasStaticRoomBounds || _isDynamicVehicleStage || InOverworld))
             {
                 float mx = (Input.IsActionPressed("ps_right") ? 1f : 0f) - (Input.IsActionPressed("ps_left") ? 1f : 0f);
@@ -3841,6 +3842,14 @@ public partial class StageScene : Node3D
                     _field.SetCameraScriptMode(true);
                     _field.SetCameraView(camEye, torso);
                 }
+            }
+            else if (!ScriptCutsceneActive && !InOverworld && _fieldCameraPitch is not null && _field.CameraOffset.LengthSquared() > 0.01f)
+            {
+                // the camera the script set (hook 2021) watches the player from its pitch, yaw and distance as they walk
+                Vector3 watched = playerNode.GlobalPosition + new Vector3(0f, (_isDynamicVehicleStage || _hasStaticRoomBounds) ? 56f : 0.5f, 0f);
+                _field.SetCameraScriptMode(true);
+                _field.SetCameraView(watched + _field.CameraOffset, watched);
+                _field.Camera?.LookAtFromPosition(watched + _field.CameraOffset, watched, Vector3.Up);
             }
             else if (InOverworld)
             {
@@ -4380,6 +4389,9 @@ public partial class StageScene : Node3D
         _content.World.StageModule = warp.StageModule >= 0 ? warp.StageModule : (Stage?.Index ?? -1);
         _content.World.MapSlice = targetSlice ?? StageSlice;
         _content.AutoSave();
+        // the warp's last number turns the walking camera's heading for the room it enters: the script's own camera yaw
+        // (hook 2021) is counted from it, and -1 keeps the heading the player had
+        if (warp.Rotation != -1) _fieldCameraHeading = -warp.Rotation * Ps2RotToRad;
         bool sameStageScriptWarp = warp.StageModule < 0 && _eventVm is not null && _eventMachine is not null && _scriptCutsceneMode;
         Load(targetStage, targetSlice, preserveLiveEvent: sameStageScriptWarp);
         if (sameStageScriptWarp && _eventVm is not null)

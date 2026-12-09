@@ -1094,7 +1094,18 @@ distance from the player and the picture's focal length in pixels (-1 leaves a v
 sends 45 degrees, yaw 0, distance 1024 and focal 1024. The console projects with that focal length on a 224-line field
 scaled by 0.47 down the picture, which is a 26.4-degree vertical view of the 4:3 picture; Virginia (99 units tall) then
 fills a fifth of the picture's height, as she does in the longplay. The field takes this block in place of the made-up
-room camera whenever a script has set it.
+room camera whenever a script has set it, and the camera follows the player with it each frame while they can walk.
+
+The yaw is counted from the room's heading, which the warp that enters the room gives as its last number (in 4096ths of
+a turn; -1 keeps the heading). Gob's Hideout's slice 8 is entered with 1024, so its camera looks down the long room from
+behind the doorway Virginia comes in by, with the room's 45-degree wall behind the camera; with no heading the near wall
+stands between the camera and her. A room entered by different doors is entered with different headings (slice 10 has
+-1024, 2048 and 1024).
+
+L1 and R1 turn the walking camera as the console does (0x13CA98 onward): a press queues 512 when nothing is queued, and
+each frame the camera turns pi/64 and the queue runs 32 toward empty, so a tap turns it 45 degrees over 16 frames and a
+held button keeps it turning. Both together set it back (the console sets the yaw from a heading at 0x663F8A, which the
+compass also adds to the camera's yaw).
 
 ### Faces and the room's shell
 

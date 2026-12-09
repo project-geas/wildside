@@ -1530,7 +1530,8 @@ public partial class StageScene
             // The field camera's block: pitch, yaw and roll in 4096ths of a turn, the eye's distance from what it follows,
             // and the picture's focal length in pixels. -1 leaves a value as it is; a last argument of 0 sets it at once.
             if (a1 is not (-1 or -2)) _fieldCameraPitch = a1 * Ps2RotToRad;
-            if (a2 is not (-1 or -2)) _fieldCameraYaw = -a2 * Ps2RotToRad;
+            if (a2 is not (-1 or -2)) _fieldCameraYaw = _fieldCameraDefaultYaw = -a2 * Ps2RotToRad;
+            _fieldCameraTurnLeft = 0f;
             if (a4 is not (-1 or -2)) _fieldCameraDistance = a4;
             if (a5 is not (-1 or -2)) _fieldCameraFocal = a5;
             if (a6 == 0) ApplyFieldCamera();
@@ -1578,6 +1579,38 @@ public partial class StageScene
     }
 
     private float? _fieldCameraPitch, _fieldCameraYaw, _fieldCameraDistance, _fieldCameraFocal;
+    private float _fieldCameraDefaultYaw, _fieldCameraTurnLeft, _fieldCameraFrames, _fieldCameraHeading;
+
+    /// <summary>
+    /// The player turns the walking camera as the console does: a shoulder button queues 512 when nothing is queued
+    /// (L1 one way, R1 the other), and each frame the camera turns pi/64 and the queue runs 32 toward empty, so a press
+    /// turns it 45 degrees over 16 frames and holding keeps it turning. Both together put it back where the script set it.
+    /// </summary>
+    private void TurnFieldCamera(double delta)
+    {
+        if (_fieldCameraPitch is null) return;
+        bool left = Input.IsActionPressed("ps_l1"), right = Input.IsActionPressed("ps_r1");
+        _fieldCameraFrames += (float)delta / Ps2FrameSeconds;
+        bool turned = false;
+        while (_fieldCameraFrames >= 1f)
+        {
+            _fieldCameraFrames -= 1f;
+            if (left && right)
+            {
+                _fieldCameraYaw = _fieldCameraDefaultYaw;
+                _fieldCameraTurnLeft = 0f;
+                turned = true;
+                continue;
+            }
+            if (_fieldCameraTurnLeft == 0f && (left || right)) _fieldCameraTurnLeft = left ? -512f : 512f;
+            if (_fieldCameraTurnLeft == 0f) continue;
+            float step = MathF.PI / 64f * MathF.Sign(_fieldCameraTurnLeft);
+            _fieldCameraYaw = (_fieldCameraYaw ?? 0f) - step;
+            _fieldCameraTurnLeft -= 32f * MathF.Sign(_fieldCameraTurnLeft);
+            turned = true;
+        }
+        if (turned) ApplyFieldCamera();
+    }
 
     /// <summary>
     /// Points the camera that follows the player as the stage's script set it with hook 2021: true when the script has
@@ -1589,7 +1622,7 @@ public partial class StageScene
         if (_field is null || _fieldCameraPitch is not { } pitch || _fieldCameraDistance is not { } distance || _fieldCameraFocal is not { } focal || focal <= 0f)
             return false;
         float fov = 2f * MathF.Atan(240f / focal) * 180f / MathF.PI;
-        _field.SetCameraGeometry(distance, fov, _fieldCameraYaw ?? 0f, pitch * 180f / MathF.PI);
+        _field.SetCameraGeometry(distance, fov, (_fieldCameraYaw ?? 0f) + _fieldCameraHeading, pitch * 180f / MathF.PI);
         return true;
     }
 
