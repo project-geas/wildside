@@ -78,6 +78,9 @@ public sealed class Wild3SysArchive
     /// <summary>The words ECN (37 by 18 from 392, 80) and the slash (10 by 16 from 444, 40) of the ECN gauge, same sheet.</summary>
     public static readonly (int X, int Y, int Width, int Height) EcnWord = (392, 80, 37, 18), Slash = (444, 40, 10, 16);
 
+    /// <summary>The word TOOLS: (62 by 18 from 280, 80), same sheet, shown before the field tool's icon.</summary>
+    public static readonly (int X, int Y, int Width, int Height) ToolsWord = (280, 80, 62, 18);
+
     /// <summary>
     /// One 16-colour palette out of block 0. The console keeps them as 256-colour tables whose rows of eight are
     /// interleaved: a block of 32 entries holds rows 0, 2, 1, 3 in that order, so the first 16 colours are rows 0 and

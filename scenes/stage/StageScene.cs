@@ -328,6 +328,7 @@ public partial class StageScene : Node3D
         }
         Word(Wild3SysArchive.GellaWord, new Vector2(10f, 398f));
         Word(Wild3SysArchive.TimeWord, new Vector2(10f, 419f));
+        Word(Wild3SysArchive.ToolsWord, new Vector2(533f, 15f));
         _counterDigits = _content.LoadSysPicture(Wild3SysArchive.CounterBlock, Wild3SysArchive.CounterSheetWidth,
             (Wild3SysArchive.CounterDigitX, Wild3SysArchive.CounterDigitY, Wild3SysArchive.CounterDigitCell * 10, Wild3SysArchive.CounterDigitHeight),
             Wild3SysArchive.CounterWordClut, false);

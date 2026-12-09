@@ -1222,7 +1222,8 @@ scenes. Both are the disc's own: SYS block 1 holds the words GELLA (56 by 18 fro
 palettes are 256-colour tables whose rows of eight are stored 0, 2, 1, 3, so a block of 32 entries gives two 16-colour
 palettes (rows 0 and 2, and rows 1 and 3). The longplay at Gob's Hideout places GELLA at (10, 398) of the 640 by 448
 picture with the amount ending at 162, and TIME at (10, 419) with hours, minutes and seconds from 63; the digits are
-drawn 13 by 17, 13 apart. The made-up encounter banner is gone: retail shows only the "!" over the player.
+drawn 13 by 17, 13 apart. TOOLS: (62 by 18 from 280, 80) sits at (533, 15); the tool icon after it is not
+yet found on the disc. The made-up encounter banner is gone: retail shows only the "!" over the player.
 
 The ECN gauge at the upper left is not a picture on the disc: retail draws it, so it is drawn here as the longplay
 shows it at Gob's Hideout. A blue C band (outer edge a circle at (60.2, 61.1) radius 56, inner edge one at (55.2, 62.8)
