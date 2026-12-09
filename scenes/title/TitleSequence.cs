@@ -709,6 +709,13 @@ public partial class TitleSequence : Control
             Color = WindowEdge,
         };
         _menu.AddChild(tab);
+        // the light outline the longplay shows round the tab, joining the window's own
+        _menu.AddChild(new Line2D
+        {
+            Points = [new(8.5f, 45), new(8.5f, 23.5f), new(13.5f, 18.5f), new(68.5f, 18.5f), new(93, 45)],
+            Width = 1,
+            DefaultColor = WindowLight,
+        });
         _menu.AddChild(WindowLabel(loadWord, retailFont, new Vector2(16, 29), WindowLight));
         // the window's frame behind its panels: a light outline, and light tan between the panels
         var windowFrame = new Panel { Position = new Vector2(8, 45), Size = new Vector2(624, 358), MouseFilter = MouseFilterEnum.Ignore };
@@ -733,6 +740,9 @@ public partial class TitleSequence : Control
         }
         _menuCursor = new Panel { MouseFilter = MouseFilterEnum.Ignore };
         _menuCursor.AddThemeStyleboxOverride("panel", CursorStyle());
+        // the box's dark shadow under its bottom and right edges, as the longplay shows it
+        _menuCursor.AddChild(new ColorRect { Color = WindowEdge, AnchorTop = 1, AnchorBottom = 1, AnchorRight = 1, OffsetLeft = 2, OffsetRight = 2, OffsetBottom = 2, MouseFilter = MouseFilterEnum.Ignore });
+        _menuCursor.AddChild(new ColorRect { Color = WindowEdge, AnchorLeft = 1, AnchorRight = 1, AnchorBottom = 1, OffsetTop = 2, OffsetRight = 2, MouseFilter = MouseFilterEnum.Ignore });
         _menu.AddChild(_menuCursor);
 
         // the files show while the cursor is on them; on the choices the cards show only their names
