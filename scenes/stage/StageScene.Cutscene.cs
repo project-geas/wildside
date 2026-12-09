@@ -90,6 +90,8 @@ public partial class StageScene
     private bool _shootingStarActive;
     private OmniLight3D? _arkGlowLight;
     private readonly List<(ColorRect Rect, float BaseAlpha, float Phase, float Speed)> _starDots = [];
+    private readonly List<(ColorRect Rect, float BaseX, float Speed)> _skyClouds = [];
+    private ColorRect? _shootingStarRect;
 
     private int _cutsceneBeat;
     private float _cutsceneClock;
@@ -968,7 +970,7 @@ public partial class StageScene
             }
         }
 
-        // Tick twinkling starfield overlay (hook 4 / hook 5).
+        // Tick twinkling starfield, drifting twilight clouds, and shooting star (hook 4 / hook 5).
         if (_starfieldActive && _starfieldOverlay is { Visible: true })
         {
             for (int si = 0; si < _starDots.Count; si++)
@@ -976,6 +978,31 @@ public partial class StageScene
                 var st = _starDots[si];
                 float twinkle = 0.55f + 0.45f * MathF.Sin(_cutsceneClock * st.Speed + st.Phase);
                 st.Rect.Color = new Color(0.96f, 0.95f, 1.0f, st.BaseAlpha * twinkle);
+            }
+            for (int ci = 0; ci < _skyClouds.Count; ci++)
+            {
+                var cl = _skyClouds[ci];
+                float x = (cl.BaseX + _cutsceneClock * cl.Speed) % 1.4f - 0.2f;
+                cl.Rect.AnchorLeft = x;
+                cl.Rect.AnchorRight = x + 0.36f;
+            }
+            if (_shootingStarRect is not null)
+            {
+                float cycle = _cutsceneClock % 4.5f;
+                bool showStreak = _shootingStarActive && cycle < 0.75f;
+                _shootingStarRect.Visible = showStreak;
+                if (showStreak)
+                {
+                    float u = cycle / 0.75f;
+                    float sx = 0.18f + u * 0.58f;
+                    float sy = 0.12f + u * 0.24f;
+                    _shootingStarRect.AnchorLeft = sx;
+                    _shootingStarRect.AnchorRight = sx;
+                    _shootingStarRect.AnchorTop = sy;
+                    _shootingStarRect.AnchorBottom = sy;
+                    float a = MathF.Sin(u * MathF.PI) * 0.92f;
+                    _shootingStarRect.Color = new Color(1.0f, 0.96f, 0.84f, a);
+                }
             }
         }
 
@@ -1254,20 +1281,21 @@ public partial class StageScene
             AnchorLeft = 0f,
             AnchorTop = 0f,
             AnchorRight = 1f,
-            AnchorBottom = 0.62f,
+            AnchorBottom = 0.49f,
             MouseFilter = Control.MouseFilterEnum.Ignore,
             Visible = false,
         };
         _starDots.Clear();
+        _skyClouds.Clear();
         uint seed = 0x57413353u;
-        for (int i = 0; i < 90; i++)
+        for (int i = 0; i < 110; i++)
         {
             seed = seed * 1664525u + 1013904223u;
             float rx = ((seed >> 8) & 0xFFFF) / 65535f;
             seed = seed * 1664525u + 1013904223u;
             float ry = ((seed >> 8) & 0xFFFF) / 65535f;
             seed = seed * 1664525u + 1013904223u;
-            float sz = 1.5f + (((seed >> 8) & 0xFF) / 255f) * 2.2f;
+            float sz = 2.0f + (((seed >> 8) & 0xFF) / 255f) * 3.0f;
             float baseA = 0.35f + (((seed >> 16) & 0xFF) / 255f) * 0.6f;
             float phase = (((seed >> 24) & 0xFF) / 255f) * MathF.Tau;
             float speed = 1.4f + (i % 5) * 0.55f;
@@ -1285,6 +1313,34 @@ public partial class StageScene
             _starfieldOverlay.AddChild(dot);
             _starDots.Add((dot, baseA, phase, speed));
         }
+        // Soft drifting night-sky cloud bands above the desert horizon.
+        for (int ci = 0; ci < 5; ci++)
+        {
+            float baseX = ci * 0.27f;
+            float topY = 0.56f + (ci % 3) * 0.13f;
+            var cloud = new ColorRect
+            {
+                AnchorLeft = baseX,
+                AnchorRight = baseX + 0.36f,
+                AnchorTop = topY,
+                AnchorBottom = topY + 0.08f,
+                Color = new Color(0.55f, 0.34f, 0.26f, 0.14f + (ci % 2) * 0.06f),
+                MouseFilter = Control.MouseFilterEnum.Ignore,
+            };
+            _starfieldOverlay.AddChild(cloud);
+            _skyClouds.Add((cloud, baseX, 0.018f + ci * 0.004f));
+        }
+        // Shooting star streak (active while hook 5 is enabled).
+        _shootingStarRect = new ColorRect
+        {
+            OffsetRight = 64f,
+            OffsetBottom = 2.5f,
+            RotationDegrees = 22f,
+            Color = new Color(1.0f, 0.96f, 0.84f, 0f),
+            Visible = false,
+            MouseFilter = Control.MouseFilterEnum.Ignore,
+        };
+        _starfieldOverlay.AddChild(_shootingStarRect);
         AddChild(_starfieldOverlay);
         if (_fadeRect is not null) MoveChild(_fadeRect, GetChildCount() - 1);
         if (_openingTitleOverlay is not null)
