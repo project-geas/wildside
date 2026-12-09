@@ -907,13 +907,14 @@ public partial class StageSceneContracts : Node
                 throw new InvalidOperationException($"Whole-disc Wild3StageRegion sweep only decoded {decodedRegions} regions.");
 
             // Milestone 2: Wild3FieldModelArchive (STG/STGOUT.BIN 256 models + STG/STGOBJ.BIN 84 objects),
-            // Chapter Title Card (d01.bin Jet's Prologue), Cel-Shaded Drifter Avatar, and Interactive Choice Prompt.
+            // no chapter banner on d01.bin, Cel-Shaded Drifter Avatar, and Interactive Choice Prompt.
             var m2Content = GetNode<Runtime.RetailContent>("/root/RetailContent");
             if (m2Content.FieldModels is not { OutModels.Count: 256, StageObjects.Count: 84 })
                 throw new InvalidOperationException($"Wild3FieldModelArchive counts unexpected: out={m2Content.FieldModels?.OutModels.Count}, obj={m2Content.FieldModels?.StageObjects.Count}.");
             scene.Load("d01.bin");
-            if (!scene.ChapterCardVisible)
-                throw new InvalidOperationException("StageScene.Load(d01.bin) did not display Virginia's Prologue Chapter Title Card.");
+            // retail opens a prologue with no banner: the place name is the stage's own picture, typed over the field
+            if (scene.ChapterCardVisible)
+                throw new InvalidOperationException("StageScene.Load(d01.bin) put up a made-up chapter banner retail does not show.");
             scene.OpenChoicePrompt("Begin Virginia's Prologue?", "Yes, dive in", "Check gear first");
             if (!scene.ChoicePromptOpen || scene.SelectChoice(1) != 1)
                 throw new InvalidOperationException("StageScene interactive Choice Prompt failed.");

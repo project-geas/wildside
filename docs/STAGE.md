@@ -1104,3 +1104,12 @@ agrees, and marks it one-sided; a run of single triangles names no face and is d
 the disc's own order (standing the world up is a half turn about X, which keeps it) and draws only that side. Corner
 colours are used as the disc writes them, with no floor: the building's outer shell is coloured black, so seen from the
 walking camera's eye outside the room it stands dark around the lit room, as in the longplay.
+
+### The place name
+
+Retail opens a prologue with no banner. After Boot Hill the script loads Gob's Hideout's slice 22 (the house outside,
+Gobs carrying crates in, Virginia walking up) and types the place name over it in white, a letter at a time, before the
+door scene (slice 7, "Yikes..."). The name is the slice's own picture 17: a 512 by 128 picture the disc stores as 256 by
+256 (the right half below the left), "Gob's Hideout" in the console's typewriter face. The made-up banners ("VIRGINIA'S
+PROLOGUE / Gob's Hideout" and the others) are gone. Not yet drawn: what makes slice 22 show picture 17 is not found;
+none of its commands (2005, 2021, 2038, 2039, 2048, 2073, 2077, 2082, 2104, 2112) opens a window or names it.

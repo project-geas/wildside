@@ -591,11 +591,11 @@ public partial class StageScene : Node3D
         if (_choicePanel is not null) _choicePanel.Visible = false;
         switch (Stage.Name.ToLowerInvariant())
         {
-            case "d01.bin": _content.World.ActiveLeaderIndex = 0; ShowChapterTitleCard("VIRGINIA'S PROLOGUE", "Gob's Hideout"); break;
-            case "d02.bin": _content.World.ActiveLeaderIndex = 2; ShowChapterTitleCard("CLIVE'S PROLOGUE", "Den of Miasma"); break;
-            case "d03.bin": _content.World.ActiveLeaderIndex = 3; ShowChapterTitleCard("GALLOWS' PROLOGUE", "Fallen Sanctuary"); break;
-            case "d04.bin": _content.World.ActiveLeaderIndex = 1; ShowChapterTitleCard("JET'S PROLOGUE", "Doomed to Obscurity"); break;
-            case "d05.bin": _content.World.ActiveLeaderIndex = 0; ShowChapterTitleCard("OPENING - FATEFUL ENCOUNTER", "Runaway Express"); break;
+            case "d01.bin": _content.World.ActiveLeaderIndex = 0; break;
+            case "d02.bin": _content.World.ActiveLeaderIndex = 2; break;
+            case "d03.bin": _content.World.ActiveLeaderIndex = 3; break;
+            case "d04.bin": _content.World.ActiveLeaderIndex = 1; break;
+            case "d05.bin": _content.World.ActiveLeaderIndex = 0; break;
             case "d50.bin": _content.World.ActiveLeaderIndex = 0; break;
             default:
                 if (_chapterCard is not null) _chapterCard.Visible = false;
@@ -4773,7 +4773,6 @@ public partial class StageScene : Node3D
                     // All 4 prologues complete: converge all 4 Drifters on the Runaway Express for the Janus/Dario/Romero finale!
                     if (_content.Catalog is { } cat) _content.World.ConvergeFullParty(cat);
                     Load("d50.bin", 910);
-                    ShowChapterTitleCard("RUNAWAY EXPRESS", "Fateful Encounter — Janus Cascade");
                     StartBattleOverlay(Wild3World.StoryBossFormation(Wild3StoryBeat.TrainHeistJanus));
                     return;
                 }
@@ -4782,7 +4781,6 @@ public partial class StageScene : Node3D
                 {
                     _content.World.AdvanceStoryBeat(Wild3StoryBeat.Chapter1Filgaia);
                     if (_bgmPlayer is not null) { _bgmPlayer.VolumeDb = _content.EffectiveBgmVolumeDb; _bgmPlayer.StreamPaused = false; }
-                    ShowChapterTitleCard("CHAPTER 1", "The World of Filgaia");
                     if (!InOverworld) ToggleWorldMap();
                     RefreshEcnHud();
                     return;
