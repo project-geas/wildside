@@ -285,6 +285,9 @@ public partial class StageSceneContracts : Node
                         lastCaption = ngScene.ActiveDialogue;
                         sawBootHillCaption |= lastCaption.StartsWith("Two weeks before the fateful encounter", StringComparison.Ordinal);
                         captionsNamedVirginia |= lastCaption.StartsWith("Virginia Maxwell, age eighteen.", StringComparison.Ordinal);
+                        // the narration's camera flies the track's path of 6s and 8s high over the town
+                        if (lastCaption.StartsWith("Virginia Maxwell, age eighteen.", StringComparison.Ordinal) && (ngScene.Field?.Camera?.GlobalPosition.Y ?? 0f) < 500f)
+                            throw new InvalidOperationException($"Boot Hill's narration camera stands at {ngScene.Field?.Camera?.GlobalPosition}, not high over the town as retail's.");
                         if (lastCaption.StartsWith("Virginia Maxwell, age eighteen.", StringComparison.Ordinal) && !ngScene.CaptionTopBarVisible)
                             throw new InvalidOperationException("Boot Hill's narration band came without the black bar across the top the longplay shows.");
                         if (lastCaption.Contains("Feed you!?", StringComparison.Ordinal) && ngScene.CaptionTopBarVisible)

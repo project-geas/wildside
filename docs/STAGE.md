@@ -1008,3 +1008,16 @@ A full-width style-3 band at the foot of the screen, such as Boot Hill's narrati
 black on to the screen's last line. It also comes with a black bar across the top of the screen: in the longplay, the
 scene shows only between line 41 and the band while the narration is up, and comes back whole for the dialogue
 after it.
+
+## Camera paths
+
+A camera track (hook 2082) also holds paths, besides its sets (1 eye, 2 target), its roll (3) and its field of view
+(4):
+
+- **Keys 6 and 8** are the points of an eye path and a target path. Each point's beat is its time along the path, in
+  frames from the path's first point. Boot Hill's narration flies one: six points 50 frames apart, from
+  (1569, −878, 1905) over the crowd. The camera passes through the points on a smooth (Catmull-Rom) curve.
+- **Keys 7 and 9** ease the eye or target to a point over the key's frames.
+
+A path runs until a set or an eased move of the same end takes over. Until keys 6 to 9 were read, Boot Hill's camera
+stayed low by the houses through the whole narration.

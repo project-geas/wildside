@@ -59,10 +59,31 @@ public partial class StageScene
         public float RollCurrent;
         public float RumbleAmp;
 
+        // a path of keys 6 (eye) and 8 (target): each key's beat is its time along the path, in frames
+        public List<(float Frame, Vector3 At)> EyePath = [], TargetPath = [];
+        public float EyePathClock, TargetPathClock;
+        public readonly HashSet<int> PathKeysTaken = [];
+
         public bool IsInterpolating =>
             (EyeDuration > 0f && EyeElapsed < EyeDuration)
             || (TargetDuration > 0f && TargetElapsed < TargetDuration)
-            || (FovDuration > 0f && FovElapsed < FovDuration);
+            || (FovDuration > 0f && FovElapsed < FovDuration)
+            || EyePath.Count > 0 || TargetPath.Count > 0;
+
+        /// <summary>Where a path stands <paramref name="clock"/> frames in, through its points on a Catmull-Rom curve.</summary>
+        public static Vector3 OnPath(List<(float Frame, Vector3 At)> path, float clock)
+        {
+            if (clock <= path[0].Frame) return path[0].At;
+            for (int i = 0; i + 1 < path.Count; i++)
+            {
+                if (clock > path[i + 1].Frame) continue;
+                float span = path[i + 1].Frame - path[i].Frame;
+                float t = span > 0f ? (clock - path[i].Frame) / span : 1f;
+                Vector3 before = path[Math.Max(0, i - 1)].At, after = path[Math.Min(path.Count - 1, i + 2)].At;
+                return path[i].At.CubicInterpolate(path[i + 1].At, before, after, t);
+            }
+            return path[^1].At;
+        }
     }
 
     private sealed class ScrollingPropState
@@ -494,6 +515,9 @@ public partial class StageScene
         _cameraTrack.FovDuration = 0f;
         _cameraTrack.RollCurrent = 0f;
         _cameraTrack.RumbleAmp = 0f;
+        _cameraTrack.EyePath = [];
+        _cameraTrack.TargetPath = [];
+        _cameraTrack.PathKeysTaken.Clear();
         ConsumeCameraKeyframesForBeat(_cameraTrack.AutoAdvance ? 0 : _cutsceneBeat);
         ApplyCutsceneCamera(0f);
     }
@@ -617,11 +641,64 @@ public partial class StageScene
             WildArmsCameraKeyframe kf = _cameraTrack.Keyframes[_cameraTrack.NextIndex];
             if (kf.Beat > beat) break;
             _cameraTrack.NextIndex++;
+            if (_cameraTrack.PathKeysTaken.Contains(_cameraTrack.NextIndex - 1)) continue;
             float dur = kf.Duration > 0 ? kf.Duration * Ps2FrameSeconds : 0f;
             switch (kf.Type)
             {
+                case 6: // the eye's path: this key and the 6s after it, up to the next eye key of another kind
+                case 8: // the target's path, of 8s
+                {
+                    var path = new List<(float Frame, Vector3 At)>();
+                    for (int k = _cameraTrack.NextIndex - 1; k < _cameraTrack.Keyframes.Count; k++)
+                    {
+                        WildArmsCameraKeyframe point = _cameraTrack.Keyframes[k];
+                        if (point.Type == kf.Type)
+                        {
+                            path.Add((point.Beat - kf.Beat, Ps2ToGodotPos(point.X, point.Y, point.Z)));
+                            _cameraTrack.PathKeysTaken.Add(k);
+                        }
+                        // an eye path ends at the next eye set (1) or eased move (7); a target path at 2 or 9
+                        else if (kf.Type == 6 ? point.Type is 1 or 7 : point.Type is 2 or 9) break;
+                    }
+                    if (kf.Type == 6)
+                    {
+                        _cameraTrack.EyePath = path;
+                        _cameraTrack.EyePathClock = 0f;
+                        _cameraTrack.EyeCurrent = path[0].At;
+                        _cameraTrack.EyeDuration = 0f;
+                        _cameraTrack.HasEye = true;
+                    }
+                    else
+                    {
+                        _cameraTrack.TargetPath = path;
+                        _cameraTrack.TargetPathClock = 0f;
+                        _cameraTrack.TargetCurrent = path[0].At;
+                        _cameraTrack.TargetDuration = 0f;
+                        _cameraTrack.HasTarget = true;
+                    }
+                    break;
+                }
+                case 7: // the eye eases to a point over the key's frames
+                    _cameraTrack.EyePath = [];
+                    _cameraTrack.EyeStart = _cameraTrack.EyeCurrent;
+                    _cameraTrack.EyeEnd = Ps2ToGodotPos(kf.X, kf.Y, kf.Z);
+                    _cameraTrack.EyeElapsed = 0f;
+                    _cameraTrack.EyeDuration = _cameraTrack.HasEye ? dur : 0f;
+                    if (!_cameraTrack.HasEye) _cameraTrack.EyeCurrent = _cameraTrack.EyeEnd;
+                    _cameraTrack.HasEye = true;
+                    break;
+                case 9: // the target eases to a point
+                    _cameraTrack.TargetPath = [];
+                    _cameraTrack.TargetStart = _cameraTrack.TargetCurrent;
+                    _cameraTrack.TargetEnd = Ps2ToGodotPos(kf.X, kf.Y, kf.Z);
+                    _cameraTrack.TargetElapsed = 0f;
+                    _cameraTrack.TargetDuration = _cameraTrack.HasTarget ? dur : 0f;
+                    if (!_cameraTrack.HasTarget) _cameraTrack.TargetCurrent = _cameraTrack.TargetEnd;
+                    _cameraTrack.HasTarget = true;
+                    break;
                 case 1: // Eye position
                 {
+                    _cameraTrack.EyePath = [];
                     Vector3 pos = Ps2ToGodotPos(kf.X, kf.Y, kf.Z);
                     if (!_cameraTrack.HasEye || dur <= 0f)
                     {
@@ -643,6 +720,7 @@ public partial class StageScene
                 }
                 case 2: // Look-at target
                 {
+                    _cameraTrack.TargetPath = [];
                     Vector3 pos = Ps2ToGodotPos(kf.X, kf.Y, kf.Z);
                     if (!_cameraTrack.HasTarget || dur <= 0f)
                     {
@@ -699,6 +777,16 @@ public partial class StageScene
         {
             _cameraTrack.AutoFrame += dt * 60f;
             ConsumeCameraKeyframesForBeat((int)_cameraTrack.AutoFrame);
+        }
+        if (_cameraTrack.EyePath.Count > 0)
+        {
+            _cameraTrack.EyePathClock += dt * 60f;
+            _cameraTrack.EyeCurrent = ActiveCameraTrack.OnPath(_cameraTrack.EyePath, _cameraTrack.EyePathClock);
+        }
+        if (_cameraTrack.TargetPath.Count > 0)
+        {
+            _cameraTrack.TargetPathClock += dt * 60f;
+            _cameraTrack.TargetCurrent = ActiveCameraTrack.OnPath(_cameraTrack.TargetPath, _cameraTrack.TargetPathClock);
         }
         if (_cameraTrack.EyeDuration > 0f && _cameraTrack.EyeElapsed < _cameraTrack.EyeDuration)
         {
