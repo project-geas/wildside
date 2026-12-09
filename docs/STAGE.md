@@ -903,3 +903,13 @@ streaks (42) and a rock (43). The script calls stage hook 4 with 1 to start the 
 width and height to show a caption: `39 35 0 0 512 128` is "It was a dark and stormy night...", which the longplay
 shows centred at (64, 160) on the 640 by 448 screen. The storm is drawn from cloud pictures 44 to 46, drifting over
 black in the longplay's olive and grey; the clouds' exact motion is the stage module's own and is approximated.
+
+## Sky, light and the script's fades
+
+- Stage hook 2104 names one of the slice's pictures as the sky: D50's slices name their copies of the storm sky (905
+  picture 33, 906 picture 25, 907 picture 27). It is drawn behind the whole field, and the field is then lit by a dim
+  blue ambient; a slice that names no sky keeps the field's own.
+- Stage models, room and prop alike, are lit by the colours baked into their corners, as the console lights them: they
+  are unshaded, not lit by lamps.
+- A fade in blend mode 1 adds its value to the picture (the storm's lightning: 63 or 127 down to 0); it is drawn with an
+  additive blend on its own rectangle and runs beside a darkening fade (blend mode 2), as slice 910 starts both at once.

@@ -91,6 +91,7 @@ public partial class StageScene
     private int _slicePicturesOf = -1;
     private OmniLight3D? _arkGlowLight;
     private readonly List<(TextureRect Rect, float Speed)> _cloudLayers = [];
+    private CanvasLayer? _skyBackdrop;
 
     /// <summary>The storm's three bands, lit as the retail longplay shows them: olive, blue grey and dark olive.</summary>
     private static readonly Color[] CloudTints =
@@ -107,6 +108,15 @@ public partial class StageScene
 
     // Screen fade interpolation state driven by 0x0F FADE.
     private bool _fadeActive;
+
+    /// <summary>
+    /// The script's additive fades (blend mode 1, such as the storm's lightning) add their value to the picture, as the
+    /// console does; they are drawn on their own rectangle with an additive blend, apart from the darkening fades.
+    /// </summary>
+    private ColorRect? _flashRect;
+    private Color _flashFrom, _flashTo;
+    private float _flashElapsed, _flashDuration;
+    private bool _flashActive;
     private Color _fadeFromColor = Colors.Transparent;
     private Color _fadeToColor = Colors.Transparent;
     private float _fadeElapsed;
@@ -204,6 +214,7 @@ public partial class StageScene
         _openingTitleElapsed = 0f;
         if (_openingTitleOverlay is not null) _openingTitleOverlay.Visible = false;
         _cloudsActive = false;
+        SetSkyBackdrop(-1);
         if (_arkGlowLight is not null && GodotObject.IsInstanceValid(_arkGlowLight)) { _arkGlowLight.QueueFree(); _arkGlowLight = null; }
         if (_cloudOverlay is not null) _cloudOverlay.Visible = false;
 
@@ -536,12 +547,35 @@ public partial class StageScene
         float fromAvg = (fade.FromR + fade.FromG + fade.FromB) / (3f * 255f);
         float toAvg = (fade.ToR + fade.ToG + fade.ToB) / (3f * 255f);
         bool isAdditive = fade.BlendMode == 1;
-        Color baseColor = isAdditive ? new Color(1f, 1f, 1f, 1f) : new Color(0f, 0f, 0f, 1f);
-        _fadeFromColor = new Color(baseColor.R, baseColor.G, baseColor.B, Math.Clamp(fromAvg, 0f, 1f));
-        _fadeToColor = new Color(baseColor.R, baseColor.G, baseColor.B, Math.Clamp(toAvg, 0f, 1f));
         int delta = Math.Max(Math.Abs(fade.ToR - fade.FromR), Math.Max(Math.Abs(fade.ToG - fade.FromG), Math.Abs(fade.ToB - fade.FromB)));
         int step = fade.Frames;
         int frameCount = (delta == 0 || step == 0 || step >= 255) ? 0 : Math.Max(1, (delta + step - 1) / step);
+        if (isAdditive)
+        {
+            if (_flashRect is null)
+            {
+                _flashRect = new ColorRect
+                {
+                    Name = "ScriptFlash",
+                    AnchorRight = 1,
+                    AnchorBottom = 1,
+                    Color = Colors.Black,
+                    Material = new CanvasItemMaterial { BlendMode = CanvasItemMaterial.BlendModeEnum.Add },
+                    MouseFilter = Control.MouseFilterEnum.Ignore,
+                };
+                _fadeRect.AddSibling(_flashRect);
+            }
+            // the flash runs beside a darkening fade, as the console runs both at once
+            _flashFrom = new Color(fade.FromR / 255f, fade.FromG / 255f, fade.FromB / 255f, 1f);
+            _flashTo = new Color(fade.ToR / 255f, fade.ToG / 255f, fade.ToB / 255f, 1f);
+            _flashElapsed = 0f;
+            _flashDuration = frameCount * Ps2FrameSeconds;
+            _flashActive = _flashDuration > 0f;
+            _flashRect.Color = _flashActive ? _flashFrom : _flashTo;
+            return;
+        }
+        _fadeFromColor = new Color(0f, 0f, 0f, Math.Clamp(fromAvg, 0f, 1f));
+        _fadeToColor = new Color(0f, 0f, 0f, Math.Clamp(toAvg, 0f, 1f));
         _fadeElapsed = 0f;
         _fadeDuration = frameCount * Ps2FrameSeconds;
         _fadeActive = _fadeDuration > 0f;
@@ -929,6 +963,12 @@ public partial class StageScene
         _cutsceneClock += dt;
 
         // Tick screen fade (0x0F).
+        if (_flashActive && _flashRect is not null)
+        {
+            _flashElapsed = MathF.Min(_flashDuration, _flashElapsed + dt);
+            _flashRect.Color = _flashFrom.Lerp(_flashTo, _flashDuration > 0f ? _flashElapsed / _flashDuration : 1f);
+            if (_flashElapsed >= _flashDuration) _flashActive = false;
+        }
         if (_fadeActive && _fadeRect is not null)
         {
             _fadeElapsed = MathF.Min(_fadeDuration, _fadeElapsed + dt);
@@ -1046,7 +1086,7 @@ public partial class StageScene
     {
         return vm.WaitMode switch
         {
-            -1 => !_fadeActive,
+            -1 => !_fadeActive && !_flashActive,
             -2 or -6 => !IsActorTrackBusy(vm.WaitArg),
             -3 => _cameraTrack.EyeDuration <= 0f || _cameraTrack.EyeElapsed >= _cameraTrack.EyeDuration,
             -4 => _cameraTrack.TargetDuration <= 0f || _cameraTrack.TargetElapsed >= _cameraTrack.TargetDuration,
@@ -1064,6 +1104,8 @@ public partial class StageScene
         if (_screenOverlayRect is not null) _screenOverlayRect.Visible = false;
         _fadeActive = false;
         if (_fadeRect is not null) _fadeRect.Color = new Color(0f, 0f, 0f, 0f);
+        if (_flashRect is not null) _flashRect.Color = Colors.Black;
+        _flashActive = false;
         if (_dialoguePanel is not null) _dialoguePanel.Visible = false;
         if (_field is not null) _field.SetCameraScriptMode(false);
         if (_content.World.ValueCount > 500) _content.World[500] = 1;
@@ -1116,15 +1158,8 @@ public partial class StageScene
 
     private void HandleScriptEffect(WildArmsScriptEffect effect)
     {
-        if (effect.Mode == 0 && effect.Id > 0 && _fadeRect is not null && !_fadeActive)
-        {
-            // Brief subtle screen pulse for scripted non-battle visual cues.
-            _fadeFromColor = new Color(1f, 0.96f, 0.85f, 0.25f);
-            _fadeToColor = new Color(1f, 0.96f, 0.85f, 0f);
-            _fadeElapsed = 0f;
-            _fadeDuration = 0.18f;
-            _fadeActive = true;
-        }
+        // The effect's picture is the stage module's own and is not drawn yet; the screen is left as it is rather than
+        // flashed with a pulse the console does not show.
     }
 
     private void HandleScriptActorScale(int actorId, int sx, int sy, int sz)
@@ -1260,6 +1295,11 @@ public partial class StageScene
             float intensity = Math.Clamp(a2 / 1024f, 0.5f, 3.0f);
             _arkGlowLight.LightEnergy = 3.5f * intensity;
         }
+        else if (hook == 2104 && a1 >= 0)
+        {
+            // the slice's sky picture behind the field: 905 names its storm sky (picture 33), 906 its own copy (25)
+            SetSkyBackdrop(a1);
+        }
         else if (hook == 39)
         {
             // one of the slice's pictures, a4 by a5, centred on the picture: the opening's caption is picture 35, 512 by 128
@@ -1289,6 +1329,48 @@ public partial class StageScene
         bool redrawn = width > 0 && height > 0 && width * height == sheet.Width * sheet.Height;
         return ImageTexture.CreateFromImage(Image.CreateFromData(
             redrawn ? width : sheet.Width, redrawn ? height : sheet.Height, false, Image.Format.Rgba8, sheet.Pixels));
+    }
+
+    /// <summary>
+    /// Draws one of the slice's pictures as the sky, behind the whole field, as the stage module draws it; -1 returns
+    /// the field to its own sky. The night it brings lights the field with a dim blue ambient.
+    /// </summary>
+    private void SetSkyBackdrop(int picture)
+    {
+        WorldEnvironment? sky = _field?.GetNodeOrNull<WorldEnvironment>("FilgaiaSky");
+        ImageTexture? texture = picture >= 0 ? SlicePictureTexture(picture, 0, 0) : null;
+        if (texture is null)
+        {
+            if (_skyBackdrop is not null) _skyBackdrop.Visible = false;
+            if (sky?.Environment is { BackgroundMode: Godot.Environment.BGMode.Canvas } back)
+            {
+                back.BackgroundMode = Godot.Environment.BGMode.Sky;
+                back.AmbientLightSource = Godot.Environment.AmbientSource.Sky;
+            }
+            return;
+        }
+        if (_skyBackdrop is null)
+        {
+            _skyBackdrop = new CanvasLayer { Name = "SkyBackdropLayer", Layer = -1 };
+            _skyBackdrop.AddChild(new TextureRect
+            {
+                ExpandMode = TextureRect.ExpandModeEnum.IgnoreSize,
+                StretchMode = TextureRect.StretchModeEnum.KeepAspectCovered,
+                AnchorRight = 1f,
+                AnchorBottom = 1f,
+                MouseFilter = Control.MouseFilterEnum.Ignore,
+            });
+            AddChild(_skyBackdrop);
+        }
+        ((TextureRect)_skyBackdrop.GetChild(0)).Texture = texture;
+        _skyBackdrop.Visible = true;
+        if (sky?.Environment is { } env)
+        {
+            env.BackgroundMode = Godot.Environment.BGMode.Canvas;
+            env.BackgroundCanvasMaxLayer = -1;
+            env.AmbientLightSource = Godot.Environment.AmbientSource.Color;
+            env.AmbientLightColor = new Color(0.42f, 0.46f, 0.62f);
+        }
     }
 
     /// <summary>Lays a layer of the console's 640 by 448 pixels over the 4:3 picture.</summary>

@@ -193,10 +193,10 @@ public partial class StageScene : Node3D
             am.AddSurfaceFromArrays(Mesh.PrimitiveType.Triangles, arr);
             var mat = new StandardMaterial3D
             {
+                // lit by the colours baked into its corners, as the console lights its stage models
+                ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded,
                 VertexColorUseAsAlbedo = true,
-                DiffuseMode = BaseMaterial3D.DiffuseModeEnum.Toon,
                 CullMode = BaseMaterial3D.CullModeEnum.Disabled,
-                Roughness = 0.72f,
                 TextureFilter = BaseMaterial3D.TextureFilterEnum.LinearWithMipmapsAnisotropic,
             };
             if (texMap.TryGetValue(part.TextureIndex, out var ti))
@@ -1466,14 +1466,14 @@ public partial class StageScene : Node3D
                     foreach (StandardMaterial3D? target in new[] { ovMat, sfMat })
                     {
                         if (target is null) continue;
-                        target.ShadingMode = BaseMaterial3D.ShadingModeEnum.PerPixel;
-                        target.DiffuseMode = BaseMaterial3D.DiffuseModeEnum.Lambert;
+                        // the console lights its stages by the colours baked into each corner, not by lamps
+                        target.ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded;
                         target.VertexColorUseAsAlbedo = true;
                         target.CullMode = BaseMaterial3D.CullModeEnum.Disabled;
                         target.Transparency = BaseMaterial3D.TransparencyEnum.AlphaScissor;
                         target.AlphaScissorThreshold = 0.25f;
                         target.TextureRepeat = true;
-                        target.AlbedoColor = new Color(1.08f, 1.08f, 1.08f);
+                        target.AlbedoColor = Colors.White;
                         target.Roughness = 0.85f;
                         target.TextureFilter = BaseMaterial3D.TextureFilterEnum.LinearWithMipmapsAnisotropic;
                     }

@@ -251,7 +251,7 @@ public partial class StageSceneContracts : Node
 
                 var capturedSlices = new System.Collections.Generic.HashSet<int>();
                 bool capturedLights = false;
-                for (int step = 0; step < 260 && ngScene.ScriptCutsceneActive; step++)
+                for (int step = 0; step < 400 && ngScene.ScriptCutsceneActive; step++)
                 {
                     if (ngScene.EventVm?.PendingWarp is not null)
                         ngScene.ApplyPendingWarp();
