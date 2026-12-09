@@ -242,6 +242,12 @@ public readonly record struct Wild3StageTexture(int Index, int Width, int Height
 public sealed record Wild3MapSlice(int Index, long Offset, long Length, IReadOnlyList<uint> Blocks);
 
 /// <summary>
+/// Where one actor's rigged model lies in a slice's block 16: its draw table, skeleton, packed mesh and first
+/// animation sections, and the slice texture its block-0 record names.
+/// </summary>
+public readonly record struct Wild3ActorModel(int DrawSection, int SkeletonSection, int MeshSection, int AnimationSection, int TextureIndex);
+
+/// <summary>
 /// The disc's map file, read the way the retail game reads it: as the image it loads at <see cref="Base"/>, cut into
 /// the slices the retail executable's own table names.
 /// <para>
@@ -339,6 +345,43 @@ public sealed class Wild3Map
         int read = reader.Read(bytes, 0, bytes.Length);
         if (read != bytes.Length) throw new EndOfStreamException($"Wild Arms 3's map slice {slice.Index} ends inside block {index}.");
         return bytes;
+    }
+
+    /// <summary>The models every slice's block 16 opens with, ahead of the models its actors name by slot.</summary>
+    public const int SharedPoolModels = 7;
+
+    /// <summary>
+    /// The rigged model an actor with model slot <paramref name="modelSlot"/> wears in <paramref name="slice"/>, or
+    /// null when the slot names no rigged model there.
+    /// <para>
+    /// Block 16's models are counted by their skeletons (sections that open <c>"216"</c>); each model's draw table
+    /// sits just before its skeleton, its mesh and first animation just after. Every slice opens with the same
+    /// <see cref="SharedPoolModels"/> empty models, so slot <c>s</c> is pool model <c>7 + s</c>, and block 0's
+    /// 0x30-byte record <c>2 + 7 + s</c> (from 0x40) names its texture. Boot Hill's slice 161 carries Tesla in slot
+    /// 18 and the Hobgobs from slot 19, each with a texture of its own.
+    /// </para>
+    /// </summary>
+    public Wild3ActorModel? ActorModel(Wild3MapSlice slice, int modelSlot)
+    {
+        if (modelSlot < 0 || slice.Blocks.Count <= 16) return null;
+        byte[] pool = Block(slice, 16);
+        if (pool.Length < 8) return null;
+        uint first = BinaryPrimitives.ReadUInt32LittleEndian(pool);
+        if (first < 8 || first % 4 != 0 || first >= (uint)pool.Length) return null;
+        int sections = (int)(first / 4);
+        int want = SharedPoolModels + modelSlot, model = 0;
+        for (int i = 1; i + 2 < sections; i++)
+        {
+            uint start = BinaryPrimitives.ReadUInt32LittleEndian(pool.AsSpan(i * 4));
+            if (start + 8 > (uint)pool.Length || pool[start] != (byte)'2' || pool[start + 1] != (byte)'1' || pool[start + 2] != (byte)'6')
+                continue;
+            if (model++ != want) continue;
+            byte[] textures = Block(slice, 0);
+            int record = 0x40 + (2 + want) * 0x30;
+            int texture = record < textures.Length ? textures[record] : -1;
+            return new Wild3ActorModel(i - 1, i, i + 1, i + 2, texture);
+        }
+        return null;
     }
 
     /// <summary>

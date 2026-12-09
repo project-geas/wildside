@@ -97,6 +97,8 @@ public partial class StageScene
     }
 
     private readonly Dictionary<int, Node3D> _scriptActors = new();
+    // each script NPC's animation frames, decoded from the model its definition's slot names
+    private readonly Dictionary<Node3D, ArrayMesh[]> _scriptNpcFrames = new();
     private readonly Dictionary<int, ActiveActorTrack> _actorTracks = new();
     private readonly List<ScrollingPropState> _scrollingProps = [];
     private readonly List<(int Child, int Parent, int Slot)> _attachedActors = [];
@@ -216,6 +218,7 @@ public partial class StageScene
                 kv.Value.QueueFree();
         }
         _scriptActors.Clear();
+        _scriptNpcFrames.Clear();
         _actorTracks.Clear();
         _scrollingProps.Clear();
         _attachedActors.Clear();
@@ -315,7 +318,8 @@ public partial class StageScene
             Wild3StageActorDef def = _eventImage.ActorDefinitions[actorId];
             if (def.IsCharacter)
             {
-                Node3D? npc = SpawnScriptNpc(actorId);
+                // a slot whose pool model is rigid (an empty skeleton) carries its geometry as a stage prop
+                Node3D? npc = SpawnScriptNpc(actorId, def.ModelSlot) ?? SpawnScriptStageProp(actorId, def.ModelSlot);
                 if (npc is not null)
                 {
                     _scriptActors[actorId] = npc;
@@ -360,14 +364,14 @@ public partial class StageScene
         return root;
     }
 
-    private Node3D? SpawnScriptNpc(int actorId)
+    private Node3D? SpawnScriptNpc(int actorId, short modelSlot)
     {
-        if (_map is null || _field is null) return null;
-        ArrayMesh[] frames = _content.LoadSliceNpcFrames(_map, StageSlice, 42, 43, 44, 45, 19);
-        if (frames.Length == 0)
-            frames = _content.LoadSliceNpcFrames(_map, 910, 42, 43, 44, 45, 19);
+        if (_map is null || _field is null || StageSlice < 0 || StageSlice >= _map.Slices.Count) return null;
+        if (_map.ActorModel(_map.Slices[StageSlice], modelSlot) is not { } model) return null;
+        ArrayMesh[] frames = _content.LoadSliceNpcFrames(_map, StageSlice, model.DrawSection, model.SkeletonSection, model.MeshSection, model.AnimationSection, model.TextureIndex);
         if (frames.Length == 0) return null;
         Aabb nb = frames[0].GetAabb();
+        if (nb.Size.Y < 1f) return null;
         Vector3 nc = nb.GetCenter();
         var root = new Node3D { Name = $"ScriptNpc_{actorId}", Visible = true };
         root.AddChild(new MeshInstance3D
@@ -377,6 +381,7 @@ public partial class StageScene
             Position = new Vector3(-nc.X, -nb.Position.Y, -nc.Z),
         });
         _field.AddChild(root);
+        _scriptNpcFrames[root] = frames;
         return root;
     }
 
@@ -1026,11 +1031,8 @@ public partial class StageScene
                 if (!ReferenceEquals(mi.Mesh, frames[idx])) mi.Mesh = frames[idx];
             }
         }
-        else if (node.GetNodeOrNull<MeshInstance3D>("NpcMesh") is { } npcMi && _map is not null)
+        else if (node.GetNodeOrNull<MeshInstance3D>("NpcMesh") is { } npcMi && _scriptNpcFrames.TryGetValue(node, out ArrayMesh[]? frames))
         {
-            ArrayMesh[] frames = _content.LoadSliceNpcFrames(_map, StageSlice, 42, 43, 44, 45, 19);
-            if (frames.Length == 0)
-                frames = _content.LoadSliceNpcFrames(_map, 910, 42, 43, 44, 45, 19);
             if (frames.Length > 1)
             {
                 int idx = (int)(_cutsceneClock * (walking ? 10f : 5f)) % frames.Length;

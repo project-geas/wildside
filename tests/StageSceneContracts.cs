@@ -290,6 +290,10 @@ public partial class StageSceneContracts : Node
                             throw new InvalidOperationException($"Boot Hill's narration camera stands at {ngScene.Field?.Camera?.GlobalPosition}, not high over the town as retail's.");
                         if (lastCaption.StartsWith("Virginia Maxwell, age eighteen.", StringComparison.Ordinal) && !ngScene.CaptionTopBarVisible)
                             throw new InvalidOperationException("Boot Hill's narration band came without the black bar across the top the longplay shows.");
+                        // every NPC wears the pool model its definition's slot names: Tesla slot 18, the Hobgob Boss slot 20
+                        if (lastCaption.Contains("Feed you!?", StringComparison.Ordinal)
+                            && (ngScene.ScriptActorMesh(70) is not { } teslaMesh || ngScene.ScriptActorMesh(72) is not { } bossMesh || ReferenceEquals(teslaMesh, bossMesh)))
+                            throw new InvalidOperationException("Tesla and the Hobgob Boss are not each drawn in their own model of Boot Hill's slice.");
                         if (lastCaption.Contains("Feed you!?", StringComparison.Ordinal) && ngScene.CaptionTopBarVisible)
                             throw new InvalidOperationException("The narration's top bar stayed up through Tesla's dialogue.");
                         // the Hobgob Boss is named once, in his first line's header; Tesla is named with <04>018

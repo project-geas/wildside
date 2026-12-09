@@ -1021,3 +1021,19 @@ A camera track (hook 2082) also holds paths, besides its sets (1 eye, 2 target),
 
 A path runs until a set or an eased move of the same end takes over. Until keys 6 to 9 were read, Boot Hill's camera
 stayed low by the houses through the whole narration.
+
+## Actor models
+
+A character actor's definition names a model slot (the int16 at +28). The slot picks a rigged model from the
+current slice's block 16, a pool of sections:
+
+- The pool's models are counted by their skeletons, the sections that open `"216"`. A model's draw table sits just
+  before its skeleton, and its packed mesh and first animation just after.
+- Every slice opens with the same seven empty models, so slot `s` is pool model `7 + s`. Stage props count the same
+  way (`StageModels` index `9 + s`, after the two static rooms).
+- Block 0's 0x30-byte records from 0x40 name each model's texture: record `2 + m` belongs to pool model `m`.
+
+Boot Hill's slice 161 holds eight people at slots 18 to 25, each with its own texture (39 to 46): Tesla at slot 18,
+the Hobgobs from slot 19, and the townspeople. A slot whose model is rigid and empty carries its geometry as a stage
+prop instead. Until slots were read, every NPC wore slot 0 of slice 910 (the train's conductor), so Boot Hill's
+crowd never appeared.

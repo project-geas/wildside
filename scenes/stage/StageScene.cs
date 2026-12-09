@@ -5350,6 +5350,10 @@ public partial class StageScene : Node3D
     private const float CaptionTopBarHeight = 41f;
 
     /// <summary>True while the black bar across the top of a narration band is drawn.</summary>
+    /// <summary>The mesh a script NPC is drawn with now, or null when the actor has none.</summary>
+    public Mesh? ScriptActorMesh(int actorId) =>
+        _scriptActors.TryGetValue(actorId, out Node3D? n) && GodotObject.IsInstanceValid(n) ? n.GetNodeOrNull<MeshInstance3D>("NpcMesh")?.Mesh : null;
+
     public bool CaptionTopBarVisible => _dialoguePanel is { Visible: true } && _captionTopBar is { Visible: true };
 
     private void LayoutDialogueWindow()
