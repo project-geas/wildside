@@ -940,14 +940,37 @@ public partial class StageScene
         foreach (ActiveActorTrack track in _actorTracks.Values)
             AdvanceActorTrack(track, dt);
 
-        // Tick attached child actors (hook 56 / 2077): keep child anchored to parent transform.
+        // Tick attached child actors (hook 56 / 2077): mount wheelsets at their retail bogie axle slots (0..13) and spin.
         foreach ((int childId, int parentId, int slot) in _attachedActors)
         {
             if (_scriptActors.TryGetValue(childId, out Node3D? child) && GodotObject.IsInstanceValid(child)
                 && _scriptActors.TryGetValue(parentId, out Node3D? parent) && GodotObject.IsInstanceValid(parent))
             {
-                if (child.Position.DistanceSquaredTo(parent.Position) > 100000f || slot < 0)
+                if (slot >= 0 && slot <= 13)
+                {
+                    Vector3 localOffset = slot switch
+                    {
+                        0 => new Vector3(-430f, -12f, 0f), // Locomotive front pilot wheel
+                        1 => new Vector3(-150f,   9f, 0f), // Locomotive drive wheel 1
+                        2 => new Vector3(  20f,   9f, 0f), // Locomotive drive wheel 2
+                        3 => new Vector3( 190f,   9f, 0f), // Locomotive drive wheel 3
+                        4 => new Vector3(-220f,   0f, 0f), // Tender front axle
+                        5 => new Vector3( 220f,   0f, 0f), // Tender rear axle
+                        6 or 10 => new Vector3(-440f, -12f, 0f), // Car front bogie axle 1
+                        7 or 11 => new Vector3(-320f, -12f, 0f), // Car front bogie axle 2
+                        8 or 12 => new Vector3( 320f, -12f, 0f), // Car rear bogie axle 1
+                        9 or 13 => new Vector3( 440f, -12f, 0f), // Car rear bogie axle 2
+                        _ => Vector3.Zero,
+                    };
+                    child.Visible = parent.Visible;
+                    child.Position = parent.Position + parent.Basis * localOffset;
+                    float spin = _scrollingProps.Count > 0 ? _cutsceneClock * 11f : 0f;
+                    child.Rotation = new Vector3(parent.Rotation.X, parent.Rotation.Y, parent.Rotation.Z + spin);
+                }
+                else if (child.Position.DistanceSquaredTo(parent.Position) > 100000f || slot < 0)
+                {
                     child.Position = parent.Position;
+                }
             }
         }
 
