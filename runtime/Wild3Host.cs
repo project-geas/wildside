@@ -102,6 +102,7 @@ public sealed class Wild3Host : IWildArmsHost
     public event Action<int, int, int, int>? ScrollingPropRequested;
     public event Action<WildArmsCamera>? CameraRequested;
     public event Action<WildArmsCameraTrack>? CameraTrackRequested;
+    public event Action<bool, int, int, int, int>? CameraPointRequested;
     public event Action<WildArmsFade>? FadeRequested;
     public event Action<int>? CutsceneBeatChanged;
     public event Action<bool>? LetterboxRequested;
@@ -234,6 +235,8 @@ public sealed class Wild3Host : IWildArmsHost
     }
 
     public void StartCameraTrack(in WildArmsCameraTrack track) => CameraTrackRequested?.Invoke(track);
+
+    public void SetCameraPoint(bool isTarget, int x, int y, int z, int frames) => CameraPointRequested?.Invoke(isTarget, x, y, z, frames);
 
     public void SetFade(in WildArmsFade fade) => FadeRequested?.Invoke(fade);
 

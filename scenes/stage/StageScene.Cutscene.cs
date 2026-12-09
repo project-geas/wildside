@@ -193,6 +193,7 @@ public partial class StageScene
         host.PlayerControlLockRequested += HandleScriptControlLock;
         host.ScrollingPropRequested += HandleScriptScrollingProp;
         host.CameraTrackRequested += HandleScriptCameraTrack;
+        host.CameraPointRequested += HandleScriptCameraPoint;
         host.FadeRequested += HandleScriptFade;
         host.CutsceneBeatChanged += HandleScriptBeatChanged;
         host.LetterboxRequested += HandleScriptLetterbox;
@@ -406,6 +407,52 @@ public partial class StageScene
         _cameraTrack.RollCurrent = 0f;
         _cameraTrack.RumbleAmp = 0f;
         ConsumeCameraKeyframesForBeat(_cameraTrack.AutoAdvance ? 0 : _cutsceneBeat);
+        ApplyCutsceneCamera(0f);
+    }
+
+    private void HandleScriptCameraPoint(bool isTarget, int x, int y, int z, int frames)
+    {
+        _cameraTrack.Active = true;
+        Vector3 pos = Ps2ToGodotPos(x, y, z);
+        float dur = frames > 0 ? frames * Ps2FrameSeconds : 0f;
+        if (!isTarget)
+        {
+            if (!_cameraTrack.HasEye || dur <= 0f)
+            {
+                _cameraTrack.EyeStart = pos;
+                _cameraTrack.EyeEnd = pos;
+                _cameraTrack.EyeCurrent = pos;
+                _cameraTrack.EyeElapsed = 0f;
+                _cameraTrack.EyeDuration = 0f;
+                _cameraTrack.HasEye = true;
+            }
+            else
+            {
+                _cameraTrack.EyeStart = _cameraTrack.EyeCurrent;
+                _cameraTrack.EyeEnd = pos;
+                _cameraTrack.EyeElapsed = 0f;
+                _cameraTrack.EyeDuration = dur;
+            }
+        }
+        else
+        {
+            if (!_cameraTrack.HasTarget || dur <= 0f)
+            {
+                _cameraTrack.TargetStart = pos;
+                _cameraTrack.TargetEnd = pos;
+                _cameraTrack.TargetCurrent = pos;
+                _cameraTrack.TargetElapsed = 0f;
+                _cameraTrack.TargetDuration = 0f;
+                _cameraTrack.HasTarget = true;
+            }
+            else
+            {
+                _cameraTrack.TargetStart = _cameraTrack.TargetCurrent;
+                _cameraTrack.TargetEnd = pos;
+                _cameraTrack.TargetElapsed = 0f;
+                _cameraTrack.TargetDuration = dur;
+            }
+        }
         ApplyCutsceneCamera(0f);
     }
 

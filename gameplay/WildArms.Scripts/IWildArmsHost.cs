@@ -91,6 +91,9 @@ public interface IWildArmsHost
     /// <summary>Starts a keyframed camera track synchronized to the script's beat counter.</summary>
     void StartCameraTrack(in WildArmsCameraTrack track) { }
 
+    /// <summary>Sets or interpolates the camera eye (<paramref name="isTarget"/>=false) or look-at target (<paramref name="isTarget"/>=true) over <paramref name="frames"/> (<c>hook 2002</c> / <c>hook 2006</c>).</summary>
+    void SetCameraPoint(bool isTarget, int x, int y, int z, int frames) { }
+
     /// <summary>Starts a screen fade or flash transition.</summary>
     void SetFade(in WildArmsFade fade) { }
 

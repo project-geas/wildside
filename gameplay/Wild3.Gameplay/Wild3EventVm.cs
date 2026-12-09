@@ -826,7 +826,10 @@ public sealed class Wild3EventVm
         switch (hook)
         {
             case 2002:
-                context.Host.CloseMessage();
+                context.Host.SetCameraPoint(v1 == 1, v2, v3, v4, 0);
+                break;
+            case 2006:
+                context.Host.SetCameraPoint(v1 == 1, v2, v3, v4, v5);
                 break;
             case 2005:
                 if (context.Variables.Count > 1)
@@ -884,6 +887,7 @@ public sealed class Wild3EventVm
                 if (context.Variables.Count > 3)
                     context.Host.AttachActor(context.Variables[1], context.Variables[2], context.Variables[3]);
                 break;
+            case 1:
             case 2:
                 if (context.Variables.Count > 4)
                     context.Host.SetScrollingProp(context.Variables[1], context.Variables[4], context.Variables[3], context.Variables[2]);

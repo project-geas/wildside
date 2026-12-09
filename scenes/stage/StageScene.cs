@@ -857,9 +857,18 @@ public partial class StageScene : Node3D
                                 railTopY = pMaxY;
                             }
                         }
-                        posX = -(minX + maxX) * 0.5f;
-                        posY = -(carRoofY + railTopY);
-                        posZ = -railCenterZ;
+                        if (_scriptCutsceneMode)
+                        {
+                            posX = 0f;
+                            posY = 0f;
+                            posZ = 0f;
+                        }
+                        else
+                        {
+                            posX = -(minX + maxX) * 0.5f;
+                            posY = -(carRoofY + railTopY);
+                            posZ = -railCenterZ;
+                        }
                         placedTerrain = true;
                         _isDynamicVehicleStage = true;
                     }
