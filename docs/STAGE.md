@@ -952,3 +952,15 @@ for each draw section, and a material's bytes lie at its section's offset plus t
 one section, such as D50's cars, starts it at 0x10; Boot Hill's thirty sections spread across the whole mesh, and read
 from the wrong place their house fronts lay on the ground. The map contract checks that Boot Hill's house-front sheet
 (texture 16) stands at least 300 high.
+
+## Speakers and captions
+
+The executable's name table holds 112 names of 17 bytes: the four Drifters twice (0 to 7), then the people of Filgaia
+from 8 ("Tesla" is 26, "Uncle Gob" 111). A text names one with `<04>N`, which is entry 8 + N: Tesla's lines open with
+the header `<1C><04>018<11>`. A window's speaker number names a Drifter by itself (0 to 7); anyone else is named in the
+text, and a speaker named once in a scene keeps the name: the Hobgob Boss's first line carries `<1C>Hobgob Boss<11>`
+and his later lines no header.
+
+A mode-3 window of style 3 is a black box with its lines centred in it: Boot Hill's "Two weeks before the fateful
+encounter..." in (100, 200, 440 by 60) and its narration in the band (0, 352, 640 by 88). D50's announcement (style 34)
+keeps its bare lines at the top left.

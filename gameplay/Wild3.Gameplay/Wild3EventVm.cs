@@ -80,6 +80,9 @@ public sealed class Wild3EventVm
     private int _accumulator;
     private int _localGella;
     private short _speakerId = -1;
+
+    /// <summary>The names the scene's speakers were last given, by the window's speaker number.</summary>
+    private readonly Dictionary<int, string> _speakerNames = [];
     private byte _windowMode;
 
     /// <summary>The single opcode table for all Wild Arms 3 event scripts.</summary>
@@ -740,9 +743,14 @@ public sealed class Wild3EventVm
         string decoded = DecodeEventText(context, raw[..textLength], out string? inlineSpeaker, out int autoAdvanceFrames);
         bool goesOn = raw[..textLength].IndexOf((byte)0x15) >= 0 && autoAdvanceFrames == 120;
         WaitingForMessage = !goesOn;
+        // a speaker named once in a scene keeps the name: the Hobgob Boss's later lines carry no header of their own
+        if (!string.IsNullOrEmpty(inlineSpeaker) && _speakerId >= 0) _speakerNames[_speakerId] = inlineSpeaker;
         string speaker = !string.IsNullOrEmpty(inlineSpeaker)
             ? inlineSpeaker
-            : (_catalog?.ResolveSpeakerName(_speakerId) ?? "");
+            : _speakerId >= 0 && _speakerNames.TryGetValue(_speakerId, out string? named)
+                ? named
+                // the window's speaker number names a Drifter by itself (0 to 7); anyone else is named in the text
+                : _speakerId < Wild3Catalog.PeopleNameBase ? (_catalog?.ResolveSpeakerName(_speakerId) ?? "") : "";
         context.Host.ShowMessage(new WildArmsMessage(speaker, _speakerId, decoded, allowAutoAdvance && !goesOn ? autoAdvanceFrames : 0));
         // a text that ends in 0x15 leaves its window up and lets the script go on, as D50's Character Selection does
         if (!goesOn) context.Wait();
@@ -1199,6 +1207,18 @@ public sealed class Wild3EventVm
         context.Host.SetPartyRoster(roster);
     }
 
+    /// <summary>Reads the digits of a <c>&lt;04&gt;</c> name and gives the name: person N is entry 8 + N.</summary>
+    private string PersonName(ReadOnlySpan<byte> text, ref int at)
+    {
+        int number = 0;
+        while (at < text.Length && text[at] >= (byte)'0' && text[at] <= (byte)'9')
+        {
+            number = number * 10 + (text[at] - (byte)'0');
+            at++;
+        }
+        return _catalog?.ResolveSpeakerName(Wild3Catalog.PeopleNameBase + number) ?? "";
+    }
+
     private string DecodeEventText(ScriptContext context, ReadOnlySpan<byte> text, out string? inlineSpeaker, out int autoAdvanceFrames)
     {
         inlineSpeaker = null;
@@ -1286,7 +1306,12 @@ public sealed class Wild3EventVm
                                 spk.Append(DecodeShiftJis((ushort)((sc << 8) | text[at + 1])));
                                 at += 2;
                             }
-                            else if (sc == 0x04 || sc == 0x19 || sc == 0x1D || sc == 0x1F)
+                            else if (sc == 0x04)
+                            {
+                                at++;
+                                spk.Append(PersonName(text, ref at));
+                            }
+                            else if (sc == 0x19 || sc == 0x1D || sc == 0x1F)
                             {
                                 at++;
                                 while (at < text.Length && text[at] >= (byte)'0' && text[at] <= (byte)'9') at++;
@@ -1305,7 +1330,10 @@ public sealed class Wild3EventVm
                         if (hasLetter) inlineSpeaker = trimmedSpk;
                     }
                     break;
-                case 0x04: // Inline speaker/actor macro (<04>NNN)
+                case 0x04: // <04>NNN: the name of person NNN of Filgaia
+                    at++;
+                    builder.Append(PersonName(text, ref at));
+                    break;
                 case 0x1D: // Inline window/speed tag (<1D>NNN, e.g. <1D>100)
                 case 0x1F: // Inline voice/portrait ID (<1F>NNNNN, e.g. <1F>00305)
                     at++;

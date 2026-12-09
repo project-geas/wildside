@@ -285,6 +285,11 @@ public partial class StageSceneContracts : Node
                         lastCaption = ngScene.ActiveDialogue;
                         sawBootHillCaption |= lastCaption.StartsWith("Two weeks before the fateful encounter", StringComparison.Ordinal);
                         captionsNamedVirginia |= lastCaption.StartsWith("Virginia Maxwell, age eighteen.", StringComparison.Ordinal);
+                        // the Hobgob Boss is named once, in his first line's header; Tesla is named with <04>018
+                        if (lastCaption.StartsWith("Gob-gob! Me am strong", StringComparison.Ordinal) && ngScene.ActiveDialogueSpeaker != "Hobgob Boss")
+                            throw new InvalidOperationException($"The Hobgob Boss's later line was given to '{ngScene.ActiveDialogueSpeaker}'.");
+                        if (lastCaption.Contains("Feed you!?", StringComparison.Ordinal) && ngScene.ActiveDialogueSpeaker != "Tesla")
+                            throw new InvalidOperationException($"Tesla's line was given to '{ngScene.ActiveDialogueSpeaker}'.");
                         GD.Print($"NEWGAME_BOOT_HILL: slice={sl} beat={ngScene.EventVm?.CutsceneBeat} text={lastCaption.Replace("\n", " ")}");
                         if (captureDir is not null && captionShots < 10)
                         {

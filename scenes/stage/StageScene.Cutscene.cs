@@ -104,6 +104,8 @@ public partial class StageScene
     private bool _scriptCutsceneMode;
     private float _dialogueAutoAdvanceTimer;
     private bool _windowIsAnnouncement;
+    private Rect2? _captionBox;
+    private ColorRect? _captionFill;
 
 
     // Screen fade interpolation state driven by 0x0F FADE.
@@ -1157,6 +1159,11 @@ public partial class StageScene
     {
         // a wide mode-3 window is an announcement: bare lines with no window, laid out with the dialogue layer
         _windowIsAnnouncement = window.Mode == 3 && window.Width >= 200 && window.Height >= 48;
+        // style 3 is a black box with its lines centred in it: "Two weeks before the fateful encounter..." in
+        // (100, 200, 440 by 60) and the narration's band (0, 352, 640 by 88) in Boot Hill
+        _captionBox = _windowIsAnnouncement && (window.Style & 3) == 3
+            ? new Rect2(window.X, window.Y, window.Width, window.Height)
+            : null;
     }
 
     private void HandleScriptEffect(WildArmsScriptEffect effect)

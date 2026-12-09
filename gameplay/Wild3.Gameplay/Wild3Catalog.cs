@@ -53,7 +53,14 @@ public sealed class Wild3Catalog
     public const uint PartyNameTableAddress = 0x002D43F8;
     public const int PartyNameStride = 17;
     public const int PartyCount = 4;
-    public const int SpeakerCount = 64;
+    /// <summary>
+    /// The names the texts call people by: the four Drifters twice (0 to 7), then the people of Filgaia from 8 ("Tesla"
+    /// is 26, "Uncle Gob" 111). A text names one with <c>&lt;04&gt;N</c>, which is entry 8 + N.
+    /// </summary>
+    public const int SpeakerCount = 112;
+
+    /// <summary>Where the people of Filgaia start among the names, after the Drifters' two sets.</summary>
+    public const int PeopleNameBase = 8;
 
     public const uint MonsterNameTableAddress = 0x002D8794;
     public const int MonsterCount = 442;

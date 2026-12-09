@@ -353,6 +353,9 @@ public partial class StageScene : Node3D
     /// <summary>The currently displayed retail dialogue message, or empty when none is open.</summary>
     public string ActiveDialogue => _dialogueLabel?.Visible == true ? _dialogueLabel.Text : "";
 
+    /// <summary>The name on the dialogue window's tab, or empty for an announcement.</summary>
+    public string ActiveDialogueSpeaker => _dialoguePanel?.Visible == true ? _activeDialogueSpeaker : "";
+
     /// <summary>The engine's field the stage runs in.</summary>
     public FieldScene Field => _field;
 
@@ -5343,6 +5346,25 @@ public partial class StageScene : Node3D
         if (_dialogueWindow is not null) _dialogueWindow.Visible = !announcement;
         _dialogueLabel.Position = announcement ? AnnouncementTextAt : DialogueTextAt;
         _dialogueLabel.Size = announcement ? new Vector2(600f, 200f) : new Vector2(420f, 124f);
+        _dialogueLabel.HorizontalAlignment = HorizontalAlignment.Left;
+        _dialogueLabel.VerticalAlignment = VerticalAlignment.Top;
+        Rect2? box = announcement ? _captionBox : null;
+        if (box is { } caption)
+        {
+            if (_captionFill is null)
+            {
+                _captionFill = new ColorRect { Name = "CaptionBox", Color = Colors.Black, MouseFilter = Control.MouseFilterEnum.Ignore };
+                _dialoguePanel.AddChild(_captionFill);
+                _dialoguePanel.MoveChild(_captionFill, 0);
+            }
+            _captionFill.Position = caption.Position;
+            _captionFill.Size = caption.Size;
+            _dialogueLabel.Position = caption.Position;
+            _dialogueLabel.Size = caption.Size;
+            _dialogueLabel.HorizontalAlignment = HorizontalAlignment.Center;
+            _dialogueLabel.VerticalAlignment = VerticalAlignment.Center;
+        }
+        if (_captionFill is not null) _captionFill.Visible = box is not null;
         _dialogueLabel.AddThemeColorOverride("font_color", announcement ? Colors.White : DialogueInk);
         if (announcement)
         {
