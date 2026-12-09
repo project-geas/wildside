@@ -760,6 +760,7 @@ public sealed class Wild3EventVm
     {
         uint target = context.Reader.ReadUInt24();
         if (_loops.Count > 0) _loops.RemoveAt(_loops.Count - 1);
+        if (_loops.Count == 0) _loopWraps = 0;
         context.Jump(AddressToOffset(context.Program, target));
     }
 
@@ -782,6 +783,7 @@ public sealed class Wild3EventVm
         if (condition == 0)
         {
             if (_loops.Count > 0) _loops.RemoveAt(_loops.Count - 1);
+            if (_loops.Count == 0) _loopWraps = 0;
             context.Jump(endOffset);
         }
     }
@@ -1148,7 +1150,8 @@ public sealed class Wild3EventVm
     {
         short actor = context.Reader.ReadInt16();
         short direction = context.Reader.ReadInt16();
-        if (actor >= 0) { if (actor < _actorFacings.Length) _actorFacings[actor] = direction; context.Host.FaceActor(actor, direction); }
+        if (actor >= 0 && actor < _actorFacings.Length) _actorFacings[actor] = direction;
+        context.Host.FaceActor(actor, direction);
     }
 
     private void OpScreenOverlay(ScriptContext context)

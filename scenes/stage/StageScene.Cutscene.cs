@@ -209,6 +209,7 @@ public partial class StageScene
         host.ActorPlaceRequested += HandleScriptActorPlace;
         host.ActorTrackRequested += HandleScriptActorTrack;
         host.ActorLookRequested += HandleScriptActorLook;
+        host.ActorFaceRequested += HandleScriptActorFace;
         host.ActorAttachRequested += HandleScriptActorAttach;
         host.ActorScaleRequested += HandleScriptActorScale;
         host.ActorTimedRotateRequested += HandleScriptActorTimedRotate;
@@ -397,6 +398,14 @@ public partial class StageScene
         };
         _actorTracks[track.Actor] = active;
         AdvanceActorTrack(active, 0f);
+    }
+
+    private void HandleScriptActorFace(int actorId, int direction)
+    {
+        if (!ScriptCutsceneActive) return;
+        Node3D? node = ResolveOrSpawnScriptActor(actorId);
+        if (node is null) return;
+        node.Rotation = new Vector3(node.Rotation.X, direction * Ps2RotToRad, node.Rotation.Z);
     }
 
     private void HandleScriptActorLook(int actorId, int targetActorId)
