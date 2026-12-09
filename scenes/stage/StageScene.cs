@@ -253,6 +253,7 @@ public partial class StageScene : Node3D
     private float _cutsceneTargetYaw;
     private bool _cutsceneSeated;
     private float _openingExteriorTimer;
+    private float _arkLidOpenTarget;
     private Vector3? _tonyMoveGoal;
     private readonly Vector3?[] _standoffMoveGoals = new Vector3?[4];
     private PanelContainer? _prologuePanel;
@@ -1140,6 +1141,8 @@ public partial class StageScene : Node3D
             _field.SetCameraView(initialEye, initialTarget);
             if (_field.Camera is { } initialCam && initialEye.DistanceSquaredTo(initialTarget) > 0.0001f)
                 initialCam.LookAtFromPosition(initialEye, initialTarget, Vector3.Up);
+            _field.ControlEnabled = false;
+            _field.EventControlledInput = true;
             _field.FollowCamera("0");
             _field.PrepareDirectionalLight("stage");
             _field.SetDirectionalLight("stage", new Color(1.0f, 0.94f, 0.84f), new Vector3(-0.4f, -1f, -0.6f));
@@ -3882,6 +3885,11 @@ public partial class StageScene : Node3D
                         csP0.Position = new Vector3(goal.X, csP0.Position.Y, goal.Z);
                         csP0.Rotation = new Vector3(0f, _cutsceneTargetYaw, 0f);
                         _cutsceneMoveGoal = null;
+                        if (csP0.GetNodeOrNull<MeshInstance3D>("DrifterAvatar/RetailDrifterMesh") is { } csIdleMi)
+                        {
+                            ArrayMesh[] idf = _content.LoadDrifterIdleFrames(0);
+                            if (idf.Length > 0 && !ReferenceEquals(csIdleMi.Mesh, idf[0])) csIdleMi.Mesh = idf[0];
+                        }
                     }
                 }
                 else if (_cutsceneSeated && csP0.GetNodeOrNull<Node3D>("DrifterAvatar") is { } seatAv)
@@ -3990,6 +3998,12 @@ public partial class StageScene : Node3D
                     _field.SetCameraView(camEye, torso);
                     _field.Camera?.LookAtFromPosition(camEye, torso, Vector3.Up);
                 }
+            }
+            if (_field.GetNodeOrNull<Node3D>("ArkCargoCrate/ArkCrateLidHinge") is { } animLid)
+            {
+                Vector3 r = animLid.RotationDegrees;
+                r.X = Mathf.MoveToward(r.X, _arkLidOpenTarget, csDt * 180f);
+                animLid.RotationDegrees = r;
             }
             if (_field.GetNodeOrNull<Node3D>("ArkCargoCrate/ArkLightsRoot") is { Visible: true } lightsRoot)
             {
@@ -5928,8 +5942,7 @@ public partial class StageScene : Node3D
             tony.Rotation = new Vector3(0f, MathF.PI * 0.62f, 0f);
             tony.Visible = true;
         }
-        if (_field.GetNodeOrNull<Node3D>("ArkCargoCrate/ArkCrateLidHinge") is { } lidHinge)
-            lidHinge.RotationDegrees = new Vector3(-76f, 0f, 0f);
+        _arkLidOpenTarget = -76f;
         if (_field.GetNodeOrNull<OmniLight3D>("ArkCargoCrate/ArkGlowLight") is { } glow)
             glow.LightEnergy = 3.6f;
         if (_field.GetNodeOrNull<Node3D>("ArkCargoCrate/ArkLightsRoot") is { } lightsRoot)
@@ -5962,6 +5975,7 @@ public partial class StageScene : Node3D
         }
         // Spawn the retail Slice 910 classified Ark Scepter cargo crate in the center of the cargo car.
         if (_field.GetNodeOrNull<Node3D>("ArkCargoCrate") is { } oldCrate) oldCrate.QueueFree();
+        _arkLidOpenTarget = revealOthers ? -76f : 0f;
         var crate = new Node3D { Name = "ArkCargoCrate", Position = standoffCenter };
         const float cs = 0.72f;
         float crateTopY = 0f;
@@ -6143,8 +6157,8 @@ public partial class StageScene : Node3D
         _cutsceneMoveGoal = null;
         if (_field is not null)
         {
-            _field.ControlEnabled = true;
-            _field.EventControlledInput = false;
+            _field.ControlEnabled = false;
+            _field.EventControlledInput = true;
         }
         _cutsceneSeated = false;
         if (_content.World.ValueCount > 500) _content.World[500] = 1;
