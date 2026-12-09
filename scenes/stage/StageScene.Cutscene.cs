@@ -583,6 +583,8 @@ public partial class StageScene
         if (_fadeRect is null) return;
         float fromAvg = (fade.FromR + fade.FromG + fade.FromB) / (3f * 255f);
         float toAvg = (fade.ToR + fade.ToG + fade.ToB) / (3f * 255f);
+        // blend mode 1 takes its colour off the screen: slice 910 opens the boxcar with a fade from 255 to 0 in this
+        // mode beside a fade in from black, and the longplay shows the car coming up out of the dark, never a flash
         bool isAdditive = fade.BlendMode == 1;
         int delta = Math.Max(Math.Abs(fade.ToR - fade.FromR), Math.Max(Math.Abs(fade.ToG - fade.FromG), Math.Abs(fade.ToB - fade.FromB)));
         int step = fade.Frames;
@@ -597,12 +599,12 @@ public partial class StageScene
                     AnchorRight = 1,
                     AnchorBottom = 1,
                     Color = Colors.Black,
-                    Material = new CanvasItemMaterial { BlendMode = CanvasItemMaterial.BlendModeEnum.Add },
+                    Material = new CanvasItemMaterial { BlendMode = CanvasItemMaterial.BlendModeEnum.Sub },
                     MouseFilter = Control.MouseFilterEnum.Ignore,
                 };
                 _fadeRect.AddSibling(_flashRect);
             }
-            // the flash runs beside a darkening fade, as the console runs both at once
+            // the subtracting fade runs beside the darkening one, as the console runs both at once
             _flashFrom = new Color(fade.FromR / 255f, fade.FromG / 255f, fade.FromB / 255f, 1f);
             _flashTo = new Color(fade.ToR / 255f, fade.ToG / 255f, fade.ToB / 255f, 1f);
             _flashElapsed = 0f;

@@ -1153,3 +1153,9 @@ in the longplay.
 After a model's mesh its animations follow two sections apart, each with a short section after it, so clip n is
 `AnimationSection + 2n`. A path's "play animation" step picks the actor's clip: the second Gob plays clip 1 and holds
 its crate up on its back.
+
+### Fades that take colour off
+
+A fade in blend mode 1 subtracts its colour from the picture. Slice 910 opens the boxcar with a mode-1 fade from 255
+to 0 beside a mode-2 fade in from black; drawn as added light it left a grey haze over the car and the dialogue, where
+the longplay shows the car coming up out of the dark with no flash.
