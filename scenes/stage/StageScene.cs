@@ -246,22 +246,13 @@ public partial class StageScene : Node3D
     private readonly List<(Vector3 A, Vector3 B, Vector3 C)> _roomFloorTris = new();
     private readonly List<(float X0, float X1, float Y0, float Y1, float Z0, float Z1)> _roomLosBlockers = new();
     private bool _suppressEventWarp;
-    private bool _openingCutsceneActive;
-    private int _openingCutsceneStep;
-    private static readonly int[] D50OpeningEvents = [3, 4, 5, 6, 7];
     private Vector3? _cutsceneMoveGoal;
     private float _cutsceneTargetYaw;
-    private bool _cutsceneSeated;
-    private float _openingExteriorTimer;
-    private float _arkLidOpenTarget;
-    private Vector3? _tonyMoveGoal;
-    private readonly Vector3?[] _standoffMoveGoals = new Vector3?[4];
     private PanelContainer? _prologuePanel;
     private Label? _prologueLabel;
     private readonly PanelContainer[] _prologueCards = new PanelContainer[4];
     private readonly TextureRect[] _prologuePortraits = new TextureRect[4];
     private readonly Label[] _prologueNames = new Label[4];
-    public bool OpeningCutsceneActive => _openingCutsceneActive;
     public bool PrologueSelectOpen => _prologuePanel?.Visible ?? false;
     public int SelectedPrologueIndex { get; private set; }
     private static readonly (string Drifter, string ShortName, string Subtitle, string Stage, string Gear)[] PrologueChoices =
@@ -452,16 +443,10 @@ public partial class StageScene : Node3D
         {
             int? savedSlice = _content.World.MapSlice >= 0 ? _content.World.MapSlice : null;
             string initialStage = interp.Stages[_content.World.StageModule].Name;
-            if ((string.Equals(initialStage, "d50.bin", StringComparison.OrdinalIgnoreCase)
-                    || string.Equals(initialStage, "d05.bin", StringComparison.OrdinalIgnoreCase))
-                && _content.World.ValueCount > 500 && _content.World[500] == 0)
-            {
-                StartD50OpeningCutscene();
-            }
-            else
-            {
-                Load(initialStage, savedSlice);
-            }
+            _scriptCutsceneMode = (string.Equals(initialStage, "d50.bin", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(initialStage, "d05.bin", StringComparison.OrdinalIgnoreCase))
+                && _content.World.ValueCount > 500 && _content.World[500] == 0;
+            Load(initialStage, savedSlice);
         }
         else
         {
@@ -483,8 +468,9 @@ public partial class StageScene : Node3D
     }
 
     /// <summary>Loads the named stage from the installation and shows it.</summary>
-    public void Load(string stage, int? overrideSlice = null)
+    public void Load(string stage, int? overrideSlice = null, bool preserveLiveEvent = false)
     {
+        ClearSliceCutsceneState();
         _notice.Text = "";
         _program.Text = "";
         _stageFadeAlpha = 0.75f;
@@ -1208,17 +1194,20 @@ public partial class StageScene : Node3D
 
         // The retail 36-opcode event VM (0x00..0x23): scan all 78 stage images and run entry 0 of this stage.
         _stageSfxBank = _content.LoadStageSfxBank(Stage.Index);
-        _nextEventIndex = 1;
-        var eventVm = new Wild3EventVm(_content.World, catalog: _content.Catalog);
-        eventVm.OnStageHook = HandleStageHook;
-        ScriptOpcodeScan eventScan = eventVm.ScanAll(interpreter.EventData);
-        int implemented = eventScan.Usages.Count(usage => usage.Implemented);
-        Vector3 preEventPos = _field.Actors.TryGetValue("0", out Node3D? preP) ? preP.Position : Vector3.Zero;
-        _program.Text = $"Wild Arms 3 event VM: {eventImage.EventEntries.Count} event scripts in this stage, "
-            + $"{implemented}/{eventScan.Usages.Count} used opcodes implemented ({Wild3EventVm.OpcodeCount} total). "
-            + RunStageEvent(eventVm, eventImage, Stage.Name);
-        if (_hasStaticRoomBounds && _field.Actors.TryGetValue("0", out Node3D? postP)
-            && postP.Position.DistanceSquaredTo(preEventPos) > 1f)
+        if (!preserveLiveEvent)
+        {
+            _nextEventIndex = 1;
+            var eventVm = new Wild3EventVm(_content.World, catalog: _content.Catalog);
+            eventVm.OnStageHook = HandleStageHook;
+            ScriptOpcodeScan eventScan = eventVm.ScanAll(interpreter.EventData);
+            int implemented = eventScan.Usages.Count(usage => usage.Implemented);
+            _program.Text = $"Wild Arms 3 event VM: {eventImage.EventEntries.Count} event scripts in this stage, "
+                + $"{implemented}/{eventScan.Usages.Count} used opcodes implemented ({Wild3EventVm.OpcodeCount} total). "
+                + RunStageEvent(eventVm, eventImage, Stage.Name);
+        }
+        Vector3 preEventPosCheck = _field.Actors.TryGetValue("0", out Node3D? preP2) ? preP2.Position : Vector3.Zero;
+        if (_hasStaticRoomBounds && !ScriptCutsceneActive && _field.Actors.TryGetValue("0", out Node3D? postP)
+            && postP.Position.DistanceSquaredTo(preEventPosCheck) > 1f)
         {
             Vector3 groundedPost = GroundPlayerInStaticRoom(postP.Position);
             Vector3 postEye = groundedPost + _field.CameraOffset;
@@ -3570,11 +3559,11 @@ public partial class StageScene : Node3D
     {
         if (_eventVm is not { } vm || _eventImage is not { } stage) return;
         _eventHost = new Wild3Host(_content.World, _field, null, null, ["0"], [], _content.Catalog, _content.LoadMonsterStats, id => _content.LoadBgmTrack(id));
+        WireCutsceneHostEvents(_eventHost);
         _eventHost.ActorMoveRequested += (actorId, move) =>
         {
-            if (_openingCutsceneActive) return;
-            // Smoothly walk player actor "0" inside room bounds instead of teleporting!
-            if (actorId == 0 && _field.Actors.TryGetValue("0", out Node3D? a0) && !_cutsceneSeated)
+            if (ScriptCutsceneActive) return;
+            if (actorId == 0 && _field.Actors.TryGetValue("0", out Node3D? a0))
             {
                 float gx = _hasStaticRoomBounds ? Math.Clamp(move.X, _roomMinX + 16f, _roomMaxX - 16f) : move.X;
                 float gz = _hasStaticRoomBounds ? Math.Clamp(move.Z, _roomMinZ + 16f, _roomMaxZ - 16f) : move.Z;
@@ -3584,13 +3573,13 @@ public partial class StageScene : Node3D
         };
         _eventHost.ActorFaceRequested += (actorId, direction) =>
         {
-            if (_openingCutsceneActive) return;
-            if (actorId == 0 && !_cutsceneSeated && _field.Actors.TryGetValue("0", out Node3D? a0))
+            if (ScriptCutsceneActive) return;
+            if (actorId == 0 && _field.Actors.TryGetValue("0", out Node3D? a0))
                 _cutsceneTargetYaw = direction * Mathf.Pi / 180f;
         };
         _eventHost.CameraRequested += camera =>
         {
-            if (_openingCutsceneActive || _field is null) return;
+            if (ScriptCutsceneActive || _field is null) return;
             if (camera.FollowActor >= 0) _field.FollowCamera("0");
             else _field.SetCameraPoint(CameraPart.Eye, false, new Vector3(camera.X, camera.Height, camera.Z));
         };
@@ -3713,7 +3702,7 @@ public partial class StageScene : Node3D
         if (BattleOverlayOpen) return;
         if (_field.Actors.TryGetValue("0", out Node3D? playerNode))
         {
-            bool canWalk = !_openingCutsceneActive
+            bool canWalk = !ScriptCutsceneActive
                 && !PrologueSelectOpen
                 && (_dialoguePanel is null || !_dialoguePanel.Visible)
                 && (_campPanel is null || !_campPanel.Visible)
@@ -3851,232 +3840,7 @@ public partial class StageScene : Node3D
             }
             _lastPlayerPos = pos;
         }
-        if (_openingCutsceneActive && _field is not null)
-        {
-            _field.ControlEnabled = false;
-            _field.EventControlledInput = true;
-            float csDt = (float)delta;
-            _walkAnimTime += csDt;
-            if (_field.Actors.TryGetValue("0", out Node3D? csP0))
-            {
-                if (_cutsceneMoveGoal is { } goal)
-                {
-                    Vector3 toG = goal - csP0.Position;
-                    toG.Y = 0f;
-                    float dist = toG.Length();
-                    if (dist > 1.2f)
-                    {
-                        float step = MathF.Min(dist, csDt * 96f);
-                        csP0.Position += (toG / dist) * step;
-                        float walkYaw = Mathf.Atan2(-toG.X, -toG.Z);
-                        csP0.Rotation = new Vector3(0f, Mathf.LerpAngle(csP0.Rotation.Y, walkYaw, Math.Clamp(csDt * 8f, 0f, 1f)), 0f);
-                        if (csP0.GetNodeOrNull<MeshInstance3D>("DrifterAvatar/RetailDrifterMesh") is { } csWalkMi)
-                        {
-                            ArrayMesh[] wf = _content.LoadDrifterWalkFrames(0);
-                            if (wf.Length > 0)
-                            {
-                                int wfi = (int)(_walkAnimTime * 12f) % wf.Length;
-                                if (!ReferenceEquals(csWalkMi.Mesh, wf[wfi])) csWalkMi.Mesh = wf[wfi];
-                            }
-                        }
-                    }
-                    else
-                    {
-                        csP0.Position = new Vector3(goal.X, csP0.Position.Y, goal.Z);
-                        csP0.Rotation = new Vector3(0f, _cutsceneTargetYaw, 0f);
-                        _cutsceneMoveGoal = null;
-                        if (csP0.GetNodeOrNull<MeshInstance3D>("DrifterAvatar/RetailDrifterMesh") is { } csIdleMi)
-                        {
-                            ArrayMesh[] idf = _content.LoadDrifterIdleFrames(0);
-                            if (idf.Length > 0 && !ReferenceEquals(csIdleMi.Mesh, idf[0])) csIdleMi.Mesh = idf[0];
-                        }
-                    }
-                }
-                else if (_cutsceneSeated && csP0.GetNodeOrNull<Node3D>("DrifterAvatar") is { } seatAv)
-                {
-                    seatAv.Position = new Vector3(0f, 0f, 0f);
-                    seatAv.RotationDegrees = Vector3.Zero;
-                    if (seatAv.GetNodeOrNull<MeshInstance3D>("RetailDrifterMesh") is { } seatMi
-                        && _content.LoadVirginiaSeatedMesh(_map) is { } seatMesh
-                        && !ReferenceEquals(seatMi.Mesh, seatMesh))
-                    {
-                        seatMi.Mesh = seatMesh;
-                    }
-                }
-                Vector3 sway = _cutsceneSeated
-                    ? new Vector3(MathF.Sin(_walkAnimTime * 3.8f) * 1.2f, MathF.Cos(_walkAnimTime * 7.6f) * 0.6f, 0f)
-                    : Vector3.Zero;
-                Vector3 torso;
-                Vector3 camEye;
-                if (_openingCutsceneStep == 0 && StageSlice == 907)
-                {
-                    // Retail Beat 0 (slice 907, ev[3]): New Runaway Express locomotive & passenger cars roaring across the Filgaia desert canyon.
-                    if (_field.GetNodeOrNull<Node3D>("LocomotiveSteamRoot") is { } steamRoot)
-                    {
-                        int si = 0;
-                        foreach (Node sc in steamRoot.GetChildren())
-                        {
-                            if (sc is Node3D puff)
-                            {
-                                float age = (_walkAnimTime * 0.75f + si * 0.0875f) % 1.4f;
-                                float frac = age / 1.4f;
-                                puff.Position = new Vector3(1530f - frac * 620f, 18f + frac * 135f + MathF.Sin(si * 1.7f) * 10f, MathF.Sin(age * 3.5f + si) * 22f);
-                                float scVal = 0.55f + frac * 1.55f;
-                                puff.Scale = new Vector3(scVal, scVal, scVal);
-                                si++;
-                            }
-                        }
-                    }
-                    if (_field.GetNodeOrNull<Node3D>("LocomotiveWheelsRoot") is { } wheelsRoot)
-                    {
-                        foreach (Node wc in wheelsRoot.GetChildren())
-                            if (wc is Node3D wheel)
-                                wheel.RotationDegrees = new Vector3(0f, 0f, -_walkAnimTime * 480f);
-                    }
-                    if (_field.GetNodeOrNull<Node3D>("TrainScrollingSceneryRoot") is { } scrollRoot)
-                    {
-                        foreach (Node tc in scrollRoot.GetChildren())
-                        {
-                            if (tc is Node3D prop)
-                            {
-                                Vector3 p = prop.Position;
-                                p.X -= csDt * 1500f;
-                                if (p.X < -1400f) p.X += 4200f;
-                                prop.Position = p;
-                            }
-                        }
-                    }
-                    if (_openingExteriorTimer > 0f)
-                    {
-                        _openingExteriorTimer -= csDt;
-                        if (_openingExteriorTimer <= 0f)
-                        {
-                            AdvanceOpeningCutscene();
-                            return;
-                        }
-                    }
-                    float pan = MathF.Sin(_walkAnimTime * 0.45f) * 80f;
-                    torso = new Vector3(680f, -145f, 0f);
-                    camEye = new Vector3(2180f + pan, -30f, 640f);
-                }
-                else if (_openingCutsceneStep == 1 && _cutsceneSeated)
-                {
-                    // Retail Beat 1 (slice 906, ev[4]): 3/4 front-side cabin shot showing Virginia seated cleanly on the bench with her book.
-                    torso = csP0.GlobalPosition + new Vector3(0f, 44f, 0f) + sway * 0.35f;
-                    camEye = csP0.GlobalPosition + new Vector3(92f, 62f, 58f) + sway;
-                }
-                else if (_openingCutsceneStep == 2)
-                {
-                    // Retail Beat 2 (slice 908, ev[5]): 3/4 corridor angle framing Virginia and Tony close face-to-face after bumping.
-                    Vector3 tonyPos = _field.GetNodeOrNull<Node3D>("RetailTrainAttendant")?.GlobalPosition ?? (csP0.GlobalPosition + new Vector3(22f, 0f, -44f));
-                    Vector3 mid = (csP0.GlobalPosition + tonyPos) * 0.5f;
-                    torso = mid + new Vector3(0f, 54f, 0f);
-                    camEye = new Vector3(334f, csP0.GlobalPosition.Y + 76f, csP0.GlobalPosition.Z + 84f);
-                }
-                else if (_openingCutsceneStep == 3)
-                {
-                    // Retail Beat 3 (slice 908 doorway, ev[6]): reverse-angle shot past Tony looking back at Virginia's face in the warm-lit corridor.
-                    torso = new Vector3(294f, csP0.GlobalPosition.Y + 56f, csP0.GlobalPosition.Z - 6f);
-                    camEye = new Vector3(262f, csP0.GlobalPosition.Y + 74f, 404f);
-                }
-                else if (_openingCutsceneStep == 4 && _field.GetNodeOrNull<Node3D>("ArkCargoCrate") is { } crateNode)
-                {
-                    // Retail Beat 4 (slice 910, ev[7]): centered cargo-car standoff framing the open Ark crate and all 5 characters.
-                    torso = crateNode.GlobalPosition + new Vector3(0f, 50f, 0f);
-                    camEye = crateNode.GlobalPosition + new Vector3(0f, 84f, 224f);
-                }
-                else
-                {
-                    torso = csP0.GlobalPosition + new Vector3(0f, 56f, 0f) + sway * 0.35f;
-                    camEye = csP0.GlobalPosition + _field.CameraOffset + new Vector3(0f, 28f, 0f) + sway;
-                }
-                if (_hasStaticRoomBounds && _roomMaxZ > _roomMinZ + 40f)
-                    camEye.Z = Math.Clamp(camEye.Z, _roomMinZ + 12f, _roomMaxZ - 12f);
-                if (camEye.DistanceSquaredTo(torso) > 0.01f)
-                {
-                    _field.SetCameraScriptMode(true);
-                    _field.SetCameraView(camEye, torso);
-                    _field.Camera?.LookAtFromPosition(camEye, torso, Vector3.Up);
-                }
-            }
-            if (_field.GetNodeOrNull<Node3D>("ArkCargoCrate/ArkCrateLidHinge") is { } animLid)
-            {
-                Vector3 r = animLid.RotationDegrees;
-                r.X = Mathf.MoveToward(r.X, _arkLidOpenTarget, csDt * 180f);
-                animLid.RotationDegrees = r;
-            }
-            if (_field.GetNodeOrNull<Node3D>("ArkCargoCrate/ArkLightsRoot") is { Visible: true } lightsRoot)
-            {
-                int li = 0;
-                foreach (Node child in lightsRoot.GetChildren())
-                {
-                    if (child is Node3D orb && orb.Name.ToString().StartsWith("ArkOrb_", StringComparison.Ordinal))
-                    {
-                        float phase = _walkAnimTime * 1.15f + li * 0.43f;
-                        float rise = (phase % 2.4f) / 2.4f;
-                        float ang = li * 0.85f + _walkAnimTime * 0.7f;
-                        float rad = 5f + (li % 4) * 5.2f + MathF.Sin(phase * 2f) * 3f;
-                        orb.Position = new Vector3(MathF.Cos(ang) * rad, 26f + rise * 92f, MathF.Sin(ang) * rad);
-                        li++;
-                    }
-                }
-            }
-            if (_field.GetNodeOrNull<Node3D>("RetailTrainAttendant") is { Visible: true } tonyNode)
-            {
-                if (_tonyMoveGoal is { } tGoal)
-                {
-                    Vector3 toT = tGoal - tonyNode.Position;
-                    toT.Y = 0f;
-                    float tDist = toT.Length();
-                    if (tDist > 1.2f)
-                        tonyNode.Position += (toT / tDist) * MathF.Min(tDist, csDt * 84f);
-                    else
-                    {
-                        tonyNode.Position = new Vector3(tGoal.X, tonyNode.Position.Y, tGoal.Z);
-                        _tonyMoveGoal = null;
-                    }
-                }
-                if (_map is not null && tonyNode.GetNodeOrNull<MeshInstance3D>("AttendantMesh") is { } tonyMi)
-                {
-                    ArrayMesh[] tf = _content.LoadSliceNpcFrames(_map, 910, 42, 43, 44, 45, 19);
-                    if (tf.Length > 1)
-                    {
-                        int tfi = (int)(_walkAnimTime * 6f) % tf.Length;
-                        if (!ReferenceEquals(tonyMi.Mesh, tf[tfi])) tonyMi.Mesh = tf[tfi];
-                    }
-                }
-            }
-            for (int sid = 1; sid <= 3; sid++)
-            {
-                if (_field.GetNodeOrNull<Node3D>($"StandoffDrifter_{sid}") is { Visible: true } sNpc
-                    && sNpc.GetNodeOrNull<MeshInstance3D>("RetailDrifterMesh") is { } sMi)
-                {
-                    bool walkingIn = false;
-                    if (_standoffMoveGoals[sid] is { } sGoal)
-                    {
-                        Vector3 toS = sGoal - sNpc.Position;
-                        toS.Y = 0f;
-                        float sDist = toS.Length();
-                        if (sDist > 1.2f)
-                        {
-                            sNpc.Position += (toS / sDist) * MathF.Min(sDist, csDt * 150f);
-                            walkingIn = true;
-                        }
-                        else
-                        {
-                            sNpc.Position = new Vector3(sGoal.X, sNpc.Position.Y, sGoal.Z);
-                            _standoffMoveGoals[sid] = null;
-                        }
-                    }
-                    ArrayMesh[] sf = walkingIn ? _content.LoadDrifterWalkFrames(sid) : _content.LoadDrifterIdleFrames(sid);
-                    if (sf.Length > 1)
-                    {
-                        int sfi = ((int)(_walkAnimTime * (walkingIn ? 12f : 6f)) + sid * 2) % sf.Length;
-                        if (!ReferenceEquals(sMi.Mesh, sf[sfi])) sMi.Mesh = sf[sfi];
-                    }
-                }
-            }
-        }
+        TickScriptCutscene((float)delta);
         if (_encounterWarningActive && _encounterWarningTimer > 0f)
         {
             _encounterWarningTimer -= (float)delta;
@@ -4131,9 +3895,19 @@ public partial class StageScene : Node3D
             if (_dialogueTail is not null) _dialogueTail.Visible = false;
             if (_dialogueTailOutline is not null) _dialogueTailOutline.Visible = false;
         }
-        if (_openingCutsceneActive) return;
         if (_eventVm is not { } vm || _eventMachine is not { } machine) return;
+        if (_scriptCutsceneMode && machine.Status == ScriptStatus.Finished)
+        {
+            FinishScriptCutscene();
+            return;
+        }
         if (machine.Status != ScriptStatus.Waiting || vm.WaitingForMessage) return;
+        if (vm.PendingWarp is not null && !_suppressEventWarp)
+        {
+            ApplyPendingWarp();
+            return;
+        }
+        if (!IsScriptWaitSatisfied(vm)) return;
         if (_waitFrames > 0)
         {
             _waitFrames--;
@@ -4416,20 +4190,20 @@ public partial class StageScene : Node3D
             GetViewport().SetInputAsHandled();
             return;
         }
-        if (_openingCutsceneActive)
+        if (ScriptCutsceneActive)
         {
-            if (@event is InputEventKey { Keycode: Key.Escape })
+            if (@event is InputEventKey { Pressed: true, Keycode: Key.Escape })
             {
-                FinishOpeningCutscene();
+                FinishScriptCutscene();
                 GetViewport().SetInputAsHandled();
                 return;
             }
-            if (@event.IsActionPressed("ps_circle") || @event.IsActionPressed("ps_start") || @event is InputEventKey { Keycode: Key.Enter or Key.KpEnter or Key.Space })
+            if (@event.IsActionPressed("ps_circle") || @event.IsActionPressed("ps_start") || @event is InputEventKey { Pressed: true, Keycode: Key.Enter or Key.KpEnter or Key.Space })
             {
                 if (_dialoguePanel is { Visible: true } && _dialogueLabel is { VisibleCharacters: >= 0 } && _dialogueLabel.VisibleCharacters < _dialogueLabel.Text.Length)
                     _dialogueLabel.VisibleCharacters = -1;
-                else
-                    AdvanceOpeningCutscene();
+                else if (_eventVm is { WaitingForMessage: true })
+                    AdvanceEvent();
                 GetViewport().SetInputAsHandled();
                 return;
             }
@@ -4525,8 +4299,7 @@ public partial class StageScene : Node3D
                 bool numericSpeaker = spkTrim.Length > 0;
                 foreach (char ch in spkTrim) if (!char.IsDigit(ch)) { numericSpeaker = false; break; }
                 string displaySpeaker = numericSpeaker ? "" : spkTrim;
-                if (displaySpeaker.Length == 0 && _openingCutsceneActive && _openingCutsceneStep >= 2 && _openingCutsceneStep <= 4)
-                    displaySpeaker = "Attendant";
+
                 _activeDialogueSpeaker = displaySpeaker;
                 _speakerLabel.Text = displaySpeaker;
                 _speakerLabel.Visible = displaySpeaker.Length > 0;
@@ -4539,6 +4312,7 @@ public partial class StageScene : Node3D
                 _dialoguePages = SplitRetailEventPages(msg.Text);
                 _dialoguePageIndex = 0;
                 ShowCurrentDialoguePage();
+                _dialogueAutoAdvanceTimer = msg.AutoAdvanceFrames > 0 ? msg.AutoAdvanceFrames * Ps2FrameSeconds : 0f;
             }
         }
         while (_playedSoundCount < host.PlayedSounds.Count)
@@ -4569,11 +4343,7 @@ public partial class StageScene : Node3D
                 }
             }
         }
-        if (_fadeRect is not null && vm.ActiveFade is { } fade)
-        {
-            float alpha = fade.Mode == 0 ? 0f : fade.A / 255f;
-            _fadeRect.Color = new Color(fade.R / 255f, fade.G / 255f, fade.B / 255f, Math.Clamp(alpha, 0f, 0.85f));
-        }
+
         if (host.ActiveBattle is { } scriptBattle && scriptBattle.FormationId != _launchedBattleFormation)
         {
             _launchedBattleFormation = scriptBattle.FormationId;
@@ -4595,7 +4365,15 @@ public partial class StageScene : Node3D
         _content.World.StageModule = warp.StageModule >= 0 ? warp.StageModule : (Stage?.Index ?? -1);
         _content.World.MapSlice = targetSlice ?? StageSlice;
         _content.AutoSave();
-        Load(targetStage, targetSlice);
+        bool sameStageScriptWarp = warp.StageModule < 0 && _eventVm is not null && _eventMachine is not null && _scriptCutsceneMode;
+        Load(targetStage, targetSlice, preserveLiveEvent: sameStageScriptWarp);
+        if (sameStageScriptWarp && _eventVm is not null)
+        {
+            _eventVm.ClearPendingWarp();
+            _eventVm.ClearWait();
+            StepLiveEvent();
+            return true;
+        }
         if (_field.Actors.TryGetValue("0", out Node3D? playerActor))
         {
             bool insideRoom = !_hasStaticRoomBounds
@@ -4960,7 +4738,6 @@ public partial class StageScene : Node3D
                     // All 4 prologues complete: converge all 4 Drifters on the Runaway Express for the Janus/Dario/Romero finale!
                     if (_content.Catalog is { } cat) _content.World.ConvergeFullParty(cat);
                     Load("d50.bin", 910);
-                    SpawnStandoffDrifters();
                     ShowChapterTitleCard("RUNAWAY EXPRESS", "Fateful Encounter — Janus Cascade");
                     StartBattleOverlay(Wild3World.StoryBossFormation(Wild3StoryBeat.TrainHeistJanus));
                     return;
@@ -5061,7 +4838,7 @@ public partial class StageScene : Node3D
     private void UpdateCompassHud()
     {
         if (_compassPanel is null || _compassLabel is null) return;
-        bool overlayActive = _openingCutsceneActive
+        bool overlayActive = ScriptCutsceneActive
             || PrologueSelectOpen
             || (_dialoguePanel?.Visible ?? false)
             || (_campPanel?.Visible ?? false)
@@ -5111,7 +4888,7 @@ public partial class StageScene : Node3D
         string heading = CompassDirs[(int)MathF.Floor((deg + 22.5f) / 45f) % 8];
 
         if (_compassPanel is not null)
-            _compassPanel.Visible = InOverworld && !_openingCutsceneActive && !PrologueSelectOpen ;
+            _compassPanel.Visible = InOverworld && !ScriptCutsceneActive && !PrologueSelectOpen;
         if (InOverworld)
         {
             int found = 0;
@@ -5177,7 +4954,7 @@ public partial class StageScene : Node3D
         _stagePropsRoot = null;
         _stageChestNode = null;
         _stageChestLid = null;
-        if (_openingCutsceneActive || string.Equals(StageName, "d50.bin", StringComparison.OrdinalIgnoreCase)) return;
+        if (ScriptCutsceneActive || string.Equals(StageName, "d50.bin", StringComparison.OrdinalIgnoreCase)) return;
         _saveGemNode = null;
         _saveGemCrystal = null;
         _stageChestId = -1;
@@ -5571,14 +5348,14 @@ public partial class StageScene : Node3D
         {
             if (_field is not null && _field.Actors.TryGetValue("0", out Node3D? p0))
                 speakerNode = p0;
-            headOffsetY = _cutsceneSeated ? 86f : 102f;
+            headOffsetY = 96f;
         }
         else if (_activeDialogueSpeaker.Equals("Jet", StringComparison.OrdinalIgnoreCase))
-            speakerNode = _field?.GetNodeOrNull<Node3D>("StandoffDrifter_1");
+            speakerNode = _scriptActors.GetValueOrDefault(-101);
         else if (_activeDialogueSpeaker.Equals("Clive", StringComparison.OrdinalIgnoreCase))
-            speakerNode = _field?.GetNodeOrNull<Node3D>("StandoffDrifter_2");
+            speakerNode = _scriptActors.GetValueOrDefault(-102);
         else if (_activeDialogueSpeaker.Equals("Gallows", StringComparison.OrdinalIgnoreCase))
-            speakerNode = _field?.GetNodeOrNull<Node3D>("StandoffDrifter_3");
+            speakerNode = _scriptActors.GetValueOrDefault(-103);
 
         Camera3D? cam = _field?.Camera;
         if (speakerNode is not null && cam is not null)
@@ -5634,537 +5411,6 @@ public partial class StageScene : Node3D
         _dialoguePanel.Position = new Vector2(44f, 20f);
         if (_dialogueTail is not null) _dialogueTail.Visible = false;
         if (_dialogueTailOutline is not null) _dialogueTailOutline.Visible = false;
-    }
-
-    private void StartD50OpeningCutscene()
-    {
-        _openingCutsceneActive = true;
-        _openingCutsceneStep = 0;
-        if (_ecnLabel is not null) _ecnLabel.Visible = false;
-        if (_dialoguePromptLabel is not null) _dialoguePromptLabel.Text = "[Circle / Enter] Next   [Esc] Skip";
-        // Retail Beat 0 (slice 907, ev[3]): New Runaway Express steam locomotive and passenger cars roaring across Filgaia.
-        _cutsceneMoveGoal = null;
-        _cutsceneSeated = false;
-        Load("d50.bin", 907);
-        if (_field.Actors.TryGetValue("0", out Node3D? p907))
-        {
-            p907.Position = Vector3.Zero;
-            p907.Visible = false;
-        }
-        // Spawn soft drifting steam puffs rising from the locomotive stack as it crosses Filgaia.
-        if (_field.GetNodeOrNull<Node3D>("LocomotiveSteamRoot") is { } oldSteam) oldSteam.QueueFree();
-        var steamRoot = new Node3D { Name = "LocomotiveSteamRoot" };
-        var steamGrad = new Gradient
-        {
-            Offsets = [0.0f, 0.35f, 0.70f, 1.0f],
-            Colors =
-            [
-                new Color(0.95f, 0.88f, 0.80f, 0.42f),
-                new Color(0.88f, 0.78f, 0.68f, 0.24f),
-                new Color(0.75f, 0.62f, 0.52f, 0.06f),
-                new Color(0.70f, 0.55f, 0.45f, 0f),
-            ],
-        };
-        var steamTex = new GradientTexture2D
-        {
-            Gradient = steamGrad,
-            Width = 96,
-            Height = 96,
-            Fill = GradientTexture2D.FillEnum.Radial,
-            FillFrom = new Vector2(0.5f, 0.5f),
-            FillTo = new Vector2(0.5f, 0.0f),
-        };
-        var steamMat = new StandardMaterial3D
-        {
-            AlbedoTexture = steamTex,
-            Transparency = BaseMaterial3D.TransparencyEnum.Alpha,
-            ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded,
-            BillboardMode = BaseMaterial3D.BillboardModeEnum.Enabled,
-            DepthDrawMode = BaseMaterial3D.DepthDrawModeEnum.Disabled,
-        };
-        var steamQuad = new QuadMesh { Size = new Vector2(148f, 118f) };
-        for (int si = 0; si < 16; si++)
-        {
-            float frac = si / 16f;
-            float scVal = 0.55f + frac * 1.55f;
-            steamRoot.AddChild(new MeshInstance3D
-            {
-                Mesh = steamQuad,
-                MaterialOverride = steamMat,
-                Position = new Vector3(1530f - frac * 620f, 18f + frac * 135f + MathF.Sin(si * 1.7f) * 10f, MathF.Sin(si) * 20f),
-                Scale = new Vector3(scVal, scVal, scVal),
-            });
-        }
-        _field.AddChild(steamRoot);
-        // Spawn spinning retail Slice 907 train wheels (sm[19..21]) beneath the locomotive and passenger cars.
-        if (_field.GetNodeOrNull<Node3D>("LocomotiveWheelsRoot") is { } oldWheels) oldWheels.QueueFree();
-        var wheelsRoot = new Node3D { Name = "LocomotiveWheelsRoot" };
-        ArrayMesh? bigWheel = BuildRetailMapPropMesh(907, 19);
-        ArrayMesh? midWheel = BuildRetailMapPropMesh(907, 20);
-        if (bigWheel is not null || midWheel is not null)
-        {
-            float[] wheelXs = [1510f, 1340f, 1170f, 980f, 360f, -360f, -1080f];
-            for (int wi = 0; wi < wheelXs.Length; wi++)
-            {
-                ArrayMesh? wm = (wi < 3 ? bigWheel : midWheel) ?? bigWheel ?? midWheel;
-                if (wm is null) continue;
-                Aabb wb = wm.GetAabb();
-                Vector3 wc = wb.GetCenter();
-                var wNode = new Node3D
-                {
-                    Name = $"TrainWheel_{wi}",
-                    Position = new Vector3(wheelXs[wi], -262f, 0f),
-                };
-                wNode.AddChild(new MeshInstance3D
-                {
-                    Mesh = wm,
-                    Position = new Vector3(-wc.X, -wc.Y, -wc.Z),
-                });
-                wheelsRoot.AddChild(wNode);
-            }
-        }
-        _field.AddChild(wheelsRoot);
-        // Spawn scrolling railroad ties and desert scrub/rocks rushing past the train along -X.
-        if (_field.GetNodeOrNull<Node3D>("TrainScrollingSceneryRoot") is { } oldScroll) oldScroll.QueueFree();
-        var scrollRoot = new Node3D { Name = "TrainScrollingSceneryRoot" };
-        var tieMat = new StandardMaterial3D { AlbedoColor = new Color(0.20f, 0.14f, 0.09f), Roughness = 0.95f };
-        var tieMesh = new BoxMesh { Size = new Vector3(26f, 8f, 240f) };
-        for (int ti = 0; ti < 28; ti++)
-        {
-            scrollRoot.AddChild(new MeshInstance3D
-            {
-                Mesh = tieMesh,
-                MaterialOverride = tieMat,
-                Position = new Vector3(-1400f + ti * 150f, -301f, 0f),
-            });
-        }
-        // Scrolling railroad ties along the track provide crisp ground speed without synthetic rock geometry.
-        _field.AddChild(scrollRoot);
-        _openingExteriorTimer = 3.2f;
-        _field.SetCameraScriptMode(true);
-        _field.SetCameraView(new Vector3(2180f, -30f, 640f), new Vector3(680f, -145f, 0f));
-        _field.Camera?.LookAtFromPosition(new Vector3(2180f, -30f, 640f), new Vector3(680f, -145f, 0f), Vector3.Up);
-        RunOpeningCutsceneEvent(3);
-        if (_dialoguePanel is not null) _dialoguePanel.Visible = false;
-        if (_chapterCard is not null) _chapterCard.Visible = false;
-        UpdateCompassHud();
-    }
-
-    private void RunOpeningCutsceneEvent(int evIndex)
-    {
-        _suppressEventWarp = true;
-        RunEvent(evIndex);
-        for (int step = 0; step < 80; step++)
-        {
-            if (_eventVm is { WaitingForMessage: true } && HasDialogueLetters(ActiveDialogue)) break;
-            if (EventStatus == ScriptStatus.Waiting) AdvanceEvent();
-            else break;
-        }
-        _suppressEventWarp = false;
-    }
-
-    /// <summary>Advances the retail D50 opening train sequence (906 ev[4] -> 908 ev[5] -> 909 ev[6] -> 910 ev[7]) into the 4-Drifter Prologue Select.</summary>
-    public void AdvanceOpeningCutscene()
-    {
-        if (!_openingCutsceneActive) return;
-        if (_dialoguePageIndex + 1 < _dialoguePages.Length)
-        {
-            _dialoguePageIndex++;
-            ShowCurrentDialoguePage();
-            return;
-        }
-        _suppressEventWarp = true;
-        if (_eventVm is { WaitingForMessage: true })
-            AdvanceEvent();
-        for (int step = 0; step < 60 && EventStatus == ScriptStatus.Waiting; step++)
-        {
-            if (_eventVm is { WaitingForMessage: true } && HasDialogueLetters(ActiveDialogue))
-                break;
-            AdvanceEvent();
-        }
-        _suppressEventWarp = false;
-
-        if (_eventVm is { WaitingForMessage: true } && HasDialogueLetters(ActiveDialogue))
-        {
-            if (_openingCutsceneStep == 4 && ActiveDialogue.Contains("lights", StringComparison.OrdinalIgnoreCase))
-                RevealStandoffDrifters();
-            return;
-        }
-
-        _openingCutsceneStep++;
-        if (_chapterCard is not null) _chapterCard.Visible = false;
-        _chapterCardTimer = 0f;
-        if (_openingCutsceneStep >= D50OpeningEvents.Length)
-        {
-            FinishOpeningCutscene();
-            return;
-        }
-        // Probe the disc's own event script (ev[4..7]) for its retail WARP target slice before staging the scene.
-        int nextEv = D50OpeningEvents[_openingCutsceneStep];
-        int vmSlice = _openingCutsceneStep switch { 1 => 906, 2 => 908, 3 => 908, _ => 910 };
-        if (_eventVm is not null && _eventImage is not null && nextEv < _eventImage.EventEntries.Count)
-        {
-            var probeWorld = new Wild3World(4096);
-            var probeVm = new Wild3EventVm(probeWorld);
-            var probeHost = new Wild3Host(probeWorld, null, null, null, [], []);
-            ScriptMachine probeMachine = probeVm.Create(probeHost, 512, 4096);
-            probeVm.Start(probeMachine, _eventImage, nextEv, StageName);
-            probeMachine.Run();
-            if (probeVm.PendingWarp is { MapSlice: >= 0 } w)
-                vmSlice = w.MapSlice == 909 ? 908 : w.MapSlice;
-        }
-        if (vmSlice == 906)
-        {
-            // Retail Beat 1 (slice 906, ev[4]): Virginia at the first-class passenger bench reading her book during the PA deceleration announcement.
-            _cutsceneMoveGoal = null;
-            _cutsceneSeated = true;
-            Load("d50.bin", 906);
-            _field.SetCameraGeometry(132f, 56f, 0.0f, 16f);
-            if (_field.Actors.TryGetValue("0", out Node3D? p906))
-            {
-                p906.Visible = true;
-                float seatX = 50f;
-                float seatZ = 138f;
-                float floorY = TrySampleRoomFloorY(96f, seatZ, 0f, out float fy) ? fy : 0f;
-                p906.Position = new Vector3(seatX, floorY, seatZ);
-                p906.Rotation = new Vector3(0f, -MathF.PI * 0.5f, 0f);
-                if (p906.GetNodeOrNull<MeshInstance3D>("DrifterAvatar/RetailDrifterMesh") is { } seatMi
-                    && _content.LoadVirginiaSeatedMesh(_map) is { } seatMesh)
-                {
-                    seatMi.Mesh = seatMesh;
-                }
-                if (_field.GetNodeOrNull<Node3D>("VirginiaSeatedBook") is { } oldBook) oldBook.QueueFree();
-                if (BuildRetailMapPropMesh(906, 11) is { } bookMesh)
-                {
-                    Aabb bk = bookMesh.GetAabb();
-                    Vector3 bkc = bk.GetCenter();
-                    var bookNode = new Node3D
-                    {
-                        Name = "VirginiaSeatedBook",
-                        Position = new Vector3(seatX + 17.5f, floorY + 50.5f, seatZ),
-                        RotationDegrees = new Vector3(180f, 0f, 34f),
-                        Scale = Vector3.One,
-                    };
-                    bookNode.AddChild(new MeshInstance3D
-                    {
-                        Mesh = bookMesh,
-                        Position = new Vector3(-bkc.X, -bkc.Y, -bkc.Z),
-                    });
-                    _field.AddChild(bookNode);
-                }
-            }
-            RunOpeningCutsceneEvent(4);
-        }
-        else if (vmSlice == 908 && _openingCutsceneStep == 2)
-        {
-            // Retail Beat 2 (slice 908, ev[5]): Virginia walks down the warm-lit train corridor and bumps face-to-face into Tony.
-            _cutsceneSeated = false;
-            if (_field.GetNodeOrNull<Node3D>("VirginiaSeatedBook") is { } prevBook)
-                prevBook.QueueFree();
-            Load("d50.bin", 908);
-            _field.SetCameraGeometry(142f, 56f, 0.0f, 16f);
-            if (_field.Actors.TryGetValue("0", out Node3D? p908))
-            {
-                float corridorY = TrySampleRoomFloorY(296f, 540f, 0f, out float fy) ? fy : 0f;
-                p908.Position = new Vector3(282f, corridorY, 574f);
-                _cutsceneMoveGoal = new Vector3(282f, corridorY, 546f);
-                _cutsceneTargetYaw = -0.32f;
-                SpawnRetailTrainAttendant(new Vector3(304f, corridorY, 488f), MathF.PI - 0.32f);
-                _tonyMoveGoal = new Vector3(304f, corridorY, 504f);
-            }
-            RunOpeningCutsceneEvent(5);
-        }
-        else if (vmSlice == 908 && _openingCutsceneStep == 3)
-        {
-            // Retail Beat 3 (slice 908 doorway, ev[6]): reverse-angle shot past Tony as he tries to stop Virginia down the warm-lit corridor.
-            _cutsceneSeated = false;
-            if (StageSlice != 908) Load("d50.bin", 908);
-            if (_field.Actors.TryGetValue("0", out Node3D? pDoor))
-            {
-                _cutsceneMoveGoal = new Vector3(284f, pDoor.Position.Y, 506f);
-                _cutsceneTargetYaw = -0.25f;
-                _tonyMoveGoal = new Vector3(308f, pDoor.Position.Y, 464f);
-            }
-            RunOpeningCutsceneEvent(6);
-        }
-        else if (vmSlice == 910)
-        {
-            // Retail Beat 4 (slice 910, ev[7]): Virginia smoothly walks into the Ark cargo car; the other 3 Drifters emerge on "What are all these lights?".
-            _cutsceneSeated = false;
-            Load("d50.bin", 910);
-            SpawnStandoffDrifters(revealOthers: false);
-            _field.SetCameraGeometry(215f, 50f, 0.0f, 20f);
-            if (_field.Actors.TryGetValue("0", out Node3D? p910))
-            {
-                Vector3 standoffSpot = p910.Position;
-                _cutsceneTargetYaw = p910.Rotation.Y;
-                p910.Position = new Vector3(standoffSpot.X, standoffSpot.Y, standoffSpot.Z + 48f);
-                _cutsceneMoveGoal = standoffSpot;
-            }
-            RunOpeningCutsceneEvent(7);
-        }
-        else
-        {
-            FinishOpeningCutscene();
-        }
-    }
-
-    private void SpawnRetailTrainAttendant(Vector3 pos, float yaw)
-    {
-        if (_field.GetNodeOrNull<Node3D>("RetailTrainAttendant") is { } oldNpc) oldNpc.QueueFree();
-        if (_map is null) return;
-        if (_content.LoadSliceNpcMesh(_map, 910, 42, 43, 44, 45, 19, 0f) is not { } mesh) return;
-        Aabb bounds = mesh.GetAabb();
-        Vector3 center = bounds.GetCenter();
-        var npc = new Node3D
-        {
-            Name = "RetailTrainAttendant",
-            Position = pos,
-            Rotation = new Vector3(0f, yaw, 0f),
-        };
-        npc.AddChild(new MeshInstance3D
-        {
-            Name = "AttendantMesh",
-            Mesh = mesh,
-            Position = new Vector3(-center.X, -bounds.Position.Y, -center.Z),
-        });
-        _field.AddChild(npc);
-    }
-
-    private void RevealStandoffDrifters()
-    {
-        for (int sid = 1; sid <= 3; sid++)
-            if (_field.GetNodeOrNull<Node3D>($"StandoffDrifter_{sid}") is { } npc)
-                npc.Visible = true;
-        if (_field.GetNodeOrNull<Node3D>("RetailTrainAttendant") is { } tony)
-        {
-            _tonyMoveGoal = new Vector3(tony.Position.X + 26f, tony.Position.Y, tony.Position.Z + 12f);
-            tony.Rotation = new Vector3(0f, MathF.PI * 0.62f, 0f);
-            tony.Visible = true;
-        }
-        _arkLidOpenTarget = -76f;
-        if (_field.GetNodeOrNull<OmniLight3D>("ArkCargoCrate/ArkGlowLight") is { } glow)
-            glow.LightEnergy = 3.6f;
-        if (_field.GetNodeOrNull<Node3D>("ArkCargoCrate/ArkLightsRoot") is { } lightsRoot)
-            lightsRoot.Visible = true;
-    }
-
-    private void SpawnStandoffDrifters(bool revealOthers = true)
-    {
-        if (!_field.Actors.TryGetValue("0", out Node3D? p0)) return;
-        Vector3 basePos = p0.Position;
-        Vector3 standoffCenter = new Vector3(basePos.X, basePos.Y, basePos.Z - 48f);
-        // Board up the open left-wall window in Slice 910 with retail wooden planks (sm[13]) to match "All the windows are boarded up."
-        if (_field.GetNodeOrNull<Node3D>("Slice910WindowBoards") is { } oldBoards) oldBoards.QueueFree();
-        if (BuildRetailMapPropMesh(910, 13) is { } boardMesh)
-        {
-            var boardsRoot = new Node3D { Name = "Slice910WindowBoards" };
-            float[] boardYs = [basePos.Y + 122f, basePos.Y + 148f, basePos.Y + 174f];
-            float[] boardTilts = [-2.5f, 1.8f, -1.5f];
-            for (int bi = 0; bi < boardYs.Length; bi++)
-            {
-                boardsRoot.AddChild(new MeshInstance3D
-                {
-                    Mesh = boardMesh,
-                    Position = new Vector3(76f, boardYs[bi], basePos.Z + 52f),
-                    RotationDegrees = new Vector3(0f, 90f, boardTilts[bi]),
-                    Scale = new Vector3(1.18f, 1.08f, 1.4f),
-                });
-            }
-            _field.AddChild(boardsRoot);
-        }
-        // Spawn the retail Slice 910 classified Ark Scepter cargo crate in the center of the cargo car.
-        if (_field.GetNodeOrNull<Node3D>("ArkCargoCrate") is { } oldCrate) oldCrate.QueueFree();
-        _arkLidOpenTarget = revealOthers ? -76f : 0f;
-        var crate = new Node3D { Name = "ArkCargoCrate", Position = standoffCenter };
-        const float cs = 0.72f;
-        float crateTopY = 0f;
-        if (BuildRetailMapPropMesh(910, 11) is { } crateBaseMesh)
-        {
-            Aabb bb = crateBaseMesh.GetAabb();
-            Vector3 bc = bb.GetCenter();
-            crate.AddChild(new MeshInstance3D
-            {
-                Mesh = crateBaseMesh,
-                Scale = new Vector3(cs, cs, cs),
-                Position = new Vector3(-bc.X * cs, -bb.Position.Y * cs, -bc.Z * cs),
-            });
-            crateTopY = bb.Size.Y * cs;
-        }
-        if (BuildRetailMapPropMesh(910, 10) is { } crateLidMesh)
-        {
-            Aabb lb = crateLidMesh.GetAabb();
-            Vector3 lc = lb.GetCenter();
-            var lidHinge = new Node3D
-            {
-                Name = "ArkCrateLidHinge",
-                Position = new Vector3(0f, crateTopY, -35f * cs),
-                RotationDegrees = revealOthers ? new Vector3(-76f, 0f, 0f) : Vector3.Zero,
-            };
-            lidHinge.AddChild(new MeshInstance3D
-            {
-                Mesh = crateLidMesh,
-                Scale = new Vector3(cs, cs, cs),
-                Position = new Vector3(-lc.X * cs, -lb.Position.Y * cs, (35f - lc.Z) * cs),
-            });
-            crate.AddChild(lidHinge);
-        }
-        crate.AddChild(new OmniLight3D { Name = "ArkGlowLight", Position = new Vector3(0f, 42f, 0f), LightColor = new Color(0.75f, 0.94f, 1.0f), LightEnergy = revealOthers ? 3.6f : 0.45f, OmniRange = 200f });
-        var lightsRoot = new Node3D { Name = "ArkLightsRoot", Visible = revealOthers };
-        // Soft feathered radial glow textures (fade smoothly to 0 alpha at all edges — zero hard polygon silhouettes).
-        var softGlowGrad = new Gradient
-        {
-            Offsets = [0.0f, 0.28f, 0.62f, 1.0f],
-            Colors =
-            [
-                new Color(1f, 1f, 1f, 1f),
-                new Color(1f, 1f, 1f, 0.48f),
-                new Color(1f, 1f, 1f, 0.08f),
-                new Color(1f, 1f, 1f, 0f),
-            ],
-        };
-        var softGlowTex = new GradientTexture2D
-        {
-            Gradient = softGlowGrad,
-            Width = 128,
-            Height = 128,
-            Fill = GradientTexture2D.FillEnum.Radial,
-            FillFrom = new Vector2(0.5f, 0.5f),
-            FillTo = new Vector2(0.5f, 0.0f),
-        };
-        var shaftMat = new StandardMaterial3D
-        {
-            AlbedoColor = new Color(0.58f, 0.90f, 1.0f, 0.42f),
-            AlbedoTexture = softGlowTex,
-            Transparency = BaseMaterial3D.TransparencyEnum.Alpha,
-            BlendMode = BaseMaterial3D.BlendModeEnum.Add,
-            ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded,
-            CullMode = BaseMaterial3D.CullModeEnum.Disabled,
-            DepthDrawMode = BaseMaterial3D.DepthDrawModeEnum.Disabled,
-        };
-        var shaftQuad = new QuadMesh { Size = new Vector2(72f, 138f) };
-        for (int qi = 0; qi < 3; qi++)
-        {
-            lightsRoot.AddChild(new MeshInstance3D
-            {
-                Name = $"ArkLightShaft_{qi}",
-                Mesh = shaftQuad,
-                MaterialOverride = shaftMat,
-                Position = new Vector3(0f, 78f, 0f),
-                RotationDegrees = new Vector3(0f, qi * 60f, 0f),
-            });
-        }
-        var coreMat = new StandardMaterial3D
-        {
-            AlbedoColor = new Color(1.0f, 0.96f, 0.80f, 0.85f),
-            AlbedoTexture = softGlowTex,
-            Transparency = BaseMaterial3D.TransparencyEnum.Alpha,
-            BlendMode = BaseMaterial3D.BlendModeEnum.Add,
-            ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded,
-            BillboardMode = BaseMaterial3D.BillboardModeEnum.Enabled,
-            DepthDrawMode = BaseMaterial3D.DepthDrawModeEnum.Disabled,
-        };
-        lightsRoot.AddChild(new MeshInstance3D
-        {
-            Name = "ArkCoreGlow",
-            Mesh = new QuadMesh { Size = new Vector2(54f, 54f) },
-            MaterialOverride = coreMat,
-            Position = new Vector3(0f, 34f, 0f),
-        });
-        var orbMatA = new StandardMaterial3D
-        {
-            AlbedoColor = new Color(0.68f, 0.95f, 1.0f, 0.95f),
-            AlbedoTexture = softGlowTex,
-            Transparency = BaseMaterial3D.TransparencyEnum.Alpha,
-            BlendMode = BaseMaterial3D.BlendModeEnum.Add,
-            ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded,
-            BillboardMode = BaseMaterial3D.BillboardModeEnum.Enabled,
-            DepthDrawMode = BaseMaterial3D.DepthDrawModeEnum.Disabled,
-        };
-        var orbMatB = new StandardMaterial3D
-        {
-            AlbedoColor = new Color(1.0f, 0.94f, 0.65f, 0.95f),
-            AlbedoTexture = softGlowTex,
-            Transparency = BaseMaterial3D.TransparencyEnum.Alpha,
-            BlendMode = BaseMaterial3D.BlendModeEnum.Add,
-            ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded,
-            BillboardMode = BaseMaterial3D.BillboardModeEnum.Enabled,
-            DepthDrawMode = BaseMaterial3D.DepthDrawModeEnum.Disabled,
-        };
-        var orbSmall = new QuadMesh { Size = new Vector2(5.5f, 5.5f) };
-        var orbMed = new QuadMesh { Size = new Vector2(9.0f, 9.0f) };
-        for (int li = 0; li < 22; li++)
-        {
-            float ang = li * 0.85f;
-            float rad = 4f + (li % 4) * 5.2f;
-            lightsRoot.AddChild(new MeshInstance3D
-            {
-                Name = $"ArkOrb_{li}",
-                Mesh = (li % 2 == 0) ? orbSmall : orbMed,
-                MaterialOverride = (li % 3 == 0) ? orbMatB : orbMatA,
-                Position = new Vector3(MathF.Cos(ang) * rad, 28f + (li % 6) * 14f, MathF.Sin(ang) * rad),
-            });
-        }
-        crate.AddChild(lightsRoot);
-        _field.AddChild(crate);
-        if (!revealOthers)
-            SpawnRetailTrainAttendant(new Vector3(standoffCenter.X + 108f, basePos.Y, standoffCenter.Z + 18f), MathF.PI * 0.56f);
-
-        // Place Virginia at front-left of the 4-way standoff around the Ark crate and orient her inward.
-        p0.Position = new Vector3(basePos.X - 30f, basePos.Y, basePos.Z + 32f);
-        Vector3 vDir = standoffCenter - p0.Position;
-        p0.Rotation = new Vector3(0f, Mathf.Atan2(-vDir.X, -vDir.Z), 0f);
-        var offsets = new (int Id, Vector3 Offset)[]
-        {
-            (1, new Vector3(-110f, 0f, -26f)), // Jet (far-left, completely clear of Virginia)
-            (2, new Vector3(  76f, 0f, -40f)), // Clive (back-right)
-            (3, new Vector3(  44f, 0f, -92f)), // Gallows (far-right)
-        };
-        for (int i = 0; i < _standoffMoveGoals.Length; i++) _standoffMoveGoals[i] = null;
-        foreach (var (id, off) in offsets)
-        {
-            if (_content.LoadDrifterMesh(id) is not { } mesh) continue;
-            Aabb bounds = mesh.GetAabb();
-            float s = 1.0f;
-            Vector3 bCenter = bounds.GetCenter();
-            Vector3 npcPos = new Vector3(basePos.X + off.X, basePos.Y, basePos.Z + off.Z);
-            Vector3 toCenter = standoffCenter - npcPos;
-            float yaw = Mathf.Atan2(-toCenter.X, -toCenter.Z);
-            Vector3 startPos = revealOthers ? npcPos : npcPos - toCenter.Normalized() * 10f;
-            _standoffMoveGoals[id] = revealOthers ? null : npcPos;
-            var npc = new Node3D
-            {
-                Name = $"StandoffDrifter_{id}",
-                Position = startPos,
-                Rotation = new Vector3(0f, yaw, 0f),
-                Scale = new Vector3(s, s, s),
-                Visible = revealOthers,
-            };
-            npc.AddChild(new MeshInstance3D
-            {
-                Name = "RetailDrifterMesh",
-                Mesh = mesh,
-                Position = new Vector3(-bCenter.X, -bounds.Position.Y, -bCenter.Z),
-            });
-            _field.AddChild(npc);
-        }
-    }
-
-    /// <summary>Completes or skips the D50 opening train cutscene and opens the retail 4-Drifter Prologue Select screen.</summary>
-    public void FinishOpeningCutscene()
-    {
-        _openingCutsceneActive = false;
-        _cutsceneMoveGoal = null;
-        if (_field is not null)
-        {
-            _field.ControlEnabled = false;
-            _field.EventControlledInput = true;
-        }
-        _cutsceneSeated = false;
-        if (_content.World.ValueCount > 500) _content.World[500] = 1;
-        if (_dialoguePanel is not null) _dialoguePanel.Visible = false;
-        if (_dialoguePromptLabel is not null) _dialoguePromptLabel.Text = "[Circle] Next >>";
-        OpenPrologueSelect();
     }
 
     private void BuildPrologueSelectOverlay(FontFile? font)

@@ -28,6 +28,9 @@ public interface IWildArmsHost
     /// <summary>Waits until the player has advanced the message that is showing.</summary>
     void WaitForMessage();
 
+    /// <summary>Closes the currently open message window.</summary>
+    void CloseMessage() { }
+
     /// <summary>Starts a sound effect or a music track.</summary>
     void PlaySound(in WildArmsSound sound);
 
@@ -40,8 +43,38 @@ public interface IWildArmsHost
     /// <summary>Turns an actor to face <paramref name="direction"/>.</summary>
     void FaceActor(int actor, int direction);
 
+    /// <summary>Shows or hides an actor in the active scene.</summary>
+    void SetActorVisible(int actor, bool visible) { }
+
+    /// <summary>Places an actor directly at a 3D position and 3-axis rotation.</summary>
+    void PlaceActor(in WildArmsActorPlacement placement) { }
+
+    /// <summary>Starts a concurrent choreography track on an actor.</summary>
+    void StartActorTrack(in WildArmsActorTrack track) { }
+
+    /// <summary>Turns an actor's gaze toward another actor.</summary>
+    void LookActorAt(int actor, int targetActor) { }
+
+    /// <summary>Attaches a child actor (such as a wheel or prop) to a parent actor slot.</summary>
+    void AttachActor(int childActor, int parentActor, int slot) { }
+
+    /// <summary>Configures a scrolling scenery actor (such as moving terrain).</summary>
+    void SetScrollingProp(int actor, int speed, int period, int axis) { }
+
     /// <summary>The camera the script asks the field to use.</summary>
     void SetCamera(in WildArmsCamera camera);
+
+    /// <summary>Starts a keyframed camera track synchronized to the script's beat counter.</summary>
+    void StartCameraTrack(in WildArmsCameraTrack track) { }
+
+    /// <summary>Starts a screen fade or flash transition.</summary>
+    void SetFade(in WildArmsFade fade) { }
+
+    /// <summary>Advances the active cutscene beat counter.</summary>
+    void SetCutsceneBeat(int beat) { }
+
+    /// <summary>Toggles cinematic letterbox bars.</summary>
+    void SetLetterbox(bool enabled) { }
 
     /// <summary>Starts the battle with the formation the script names.</summary>
     void StartBattle(int formation);

@@ -2223,16 +2223,17 @@ public partial class BoundaryContracts : Node
                 if (bMy.SelectBestMysticItem() != Wild3ItemIds.ReviveFruit)
                     throw new InvalidOperationException("SelectBestMysticItem did not prioritize ReviveFruit for KO ally.");
             }
-            // Phase 253: Wild3EventVm OpPlace facing, OpWaitShort WaitFrames=1, and OpPlayBgm(0) StopSound.
+            // Phase 253: Wild3EventVm OpPlace 3-axis rotY facing, OpActorHide (0x18), OpWait (0x0D), and OpPlayBgm(0) StopSound.
             {
                 var vm253 = new Wild3EventVm();
                 var host253 = new RecordingHost();
                 var m253 = vm253.Create(host253);
-                // 0x11 place(actor=2, x=10, y=0, z=20, rot=90, anim=0, speed=4, flags=0), 0x1B bgm(0), 0x18 act_action_wait(0), 0x00 ret
+                // 0x11 place(actor=2, x=10, y=0, z=20, rotX=0, rotY=90, rotZ=0, flags=0), 0x1B bgm(0), 0x18 act_hide(0), 0x0D wait(1), 0x00 ret
                 byte[] progBytes = [
-                    0x11, 2, 0, 10, 0, 0, 0, 20, 0, 90, 0, 0, 0, 4, 0, 0, 0,
+                    0x11, 2, 0, 10, 0, 0, 0, 20, 0, 0, 0, 90, 0, 0, 0, 0, 0,
                     0x1B, 0, 0, 0,
                     0x18, 0, 0,
+                    0x0D, 1, 0,
                     0x00
                 ];
                 var prog253 = new ScriptProgram(Wild3EventVm.Name, "phase253", 0, progBytes, [0], 0);

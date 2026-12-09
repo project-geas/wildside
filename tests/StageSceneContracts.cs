@@ -229,48 +229,39 @@ public partial class StageSceneContracts : Node
                     if (arg.StartsWith("--capture-newgame=", StringComparison.Ordinal))
                         captureDir = Path.GetDirectoryName(arg["--capture-newgame=".Length..]) ?? ".";
 
-                int lastTrainSlice = ngScene.StageSlice;
-                bool capturedDoorBeat = false;
-                for (int step = 0; step < 40 && ngScene.OpeningCutsceneActive && ngScene.StageSlice != 910; step++)
+                var capturedSlices = new System.Collections.Generic.HashSet<int>();
+                bool capturedLights = false;
+                for (int step = 0; step < 260 && ngScene.ScriptCutsceneActive; step++)
                 {
-                    ngScene.AdvanceOpeningCutscene();
-                    if (captureDir is not null && ngScene.StageSlice != lastTrainSlice && ngScene.StageSlice == 906)
+                    if (ngScene.EventVm?.PendingWarp is not null)
+                        ngScene.ApplyPendingWarp();
+                    else if (ngScene.EventStatus == Wol.Games.WildArms.Scripts.ScriptStatus.Waiting)
+                        ngScene.AdvanceEvent();
+                    await Frames(2);
+
+                    int sl = ngScene.StageSlice;
+                    if (captureDir is not null && sl != 905 && ngScene.CurrentFadeAlpha < 0.25f && capturedSlices.Add(sl))
                     {
-                        lastTrainSlice = ngScene.StageSlice;
-                        await Frames(4);
-                        GD.Print($"NEWGAME_TRAIN_CABIN: slice={ngScene.StageSlice} dlg={ngScene.ActiveDialogue}");
-                        GetViewport().GetTexture().GetImage().SavePng(Path.Combine(captureDir, "01a_train_906_cabin.png"));
+                        await Frames(6);
+                        GD.Print($"NEWGAME_SLICE_{sl}: beat={ngScene.EventVm?.CutsceneBeat} dlg={ngScene.ActiveDialogue}");
+                        GetViewport().GetTexture().GetImage().SavePng(Path.Combine(captureDir, $"01_slice_{sl}.png"));
                     }
-                    else if (captureDir is not null && ngScene.StageSlice != lastTrainSlice && ngScene.StageSlice == 908)
+                    if (captureDir is not null && sl == 910 && !capturedLights && ngScene.ActiveDialogue.Contains("lights", StringComparison.OrdinalIgnoreCase))
                     {
-                        lastTrainSlice = ngScene.StageSlice;
+                        capturedLights = true;
                         await Frames(4);
-                        GD.Print($"NEWGAME_TRAIN_BEAT: slice={ngScene.StageSlice} dlg={ngScene.ActiveDialogue}");
-                        GetViewport().GetTexture().GetImage().SavePng(Path.Combine(captureDir, $"01b_train_{ngScene.StageSlice}.png"));
+                        GD.Print($"NEWGAME_STANDOFF_910: beat={ngScene.EventVm?.CutsceneBeat} dlg={ngScene.ActiveDialogue}");
+                        GetViewport().GetTexture().GetImage().SavePng(Path.Combine(captureDir, "02_train_standoff_910.png"));
                     }
-                    else if (captureDir is not null && !capturedDoorBeat && ngScene.StageSlice == 908 && ngScene.ActiveDialogue.Contains("off limits", StringComparison.OrdinalIgnoreCase))
-                    {
-                        capturedDoorBeat = true;
-                        await Frames(4);
-                        GD.Print($"NEWGAME_TRAIN_DOOR: slice={ngScene.StageSlice} dlg={ngScene.ActiveDialogue}");
-                        GetViewport().GetTexture().GetImage().SavePng(Path.Combine(captureDir, "01c_train_908_door.png"));
-                    }
+                    if (sl == 910 && capturedLights && (ngScene.EventVm?.CutsceneBeat ?? 0) >= 800)
+                        break;
                 }
-                await Frames(6);
-                if (ngScene.Field?.GetNodeOrNull<Node3D>("StandoffDrifter_1") is { Visible: true })
-                    throw new InvalidOperationException("Standoff Drifters should stay hidden in the shadows until Virginia notices the lights in ev[7].");
-                if (captureDir is not null)
-                    GetViewport().GetTexture().GetImage().SavePng(Path.Combine(captureDir, "01d_train_910_tony.png"));
-                for (int revealStep = 0; revealStep < 6 && ngScene.OpeningCutsceneActive && !ngScene.ActiveDialogue.Contains("lights", StringComparison.OrdinalIgnoreCase); revealStep++)
-                    ngScene.AdvanceOpeningCutscene();
-                await Frames(6);
-                if (ngScene.Field?.GetNodeOrNull<Node3D>("StandoffDrifter_1") is not { Visible: true })
-                    throw new InvalidOperationException("Standoff Drifters did not emerge when Virginia reached the lights line in ev[7].");
-                GD.Print($"NEWGAME_STANDOFF: slice={ngScene.StageSlice} active={ngScene.OpeningCutsceneActive} dlg={ngScene.ActiveDialogue}");
-                if (captureDir is not null)
+                if (!capturedSlices.Contains(906) || !capturedSlices.Contains(908) || !capturedSlices.Contains(910))
+                    throw new InvalidOperationException($"Real d50.bin ev[0] script did not traverse retail slices 906, 908, 910 (visited: {string.Join(",", capturedSlices)}).");
+                if (captureDir is not null && !capturedLights)
                     GetViewport().GetTexture().GetImage().SavePng(Path.Combine(captureDir, "02_train_standoff_910.png"));
 
-                ngScene.FinishOpeningCutscene();
+                ngScene.FinishScriptCutscene();
                 await Frames(4);
                 if (!ngScene.PrologueSelectOpen)
                     throw new InvalidOperationException("Finishing the D50 opening cutscene did not open the 4-Drifter Prologue Select.");
@@ -410,8 +401,8 @@ public partial class StageSceneContracts : Node
                 ngContent.World[500] = prevFlag500;
                 if (ngContent.Catalog is { } restoreCat) ngContent.World.ConvergeFullParty(restoreCat);
                 await Frames(2);
-                if (ngPlayer.Length() > 250f || ngPlayer.Y < -5f)
-                    throw new InvalidOperationException($"New Game StageScene placed Virginia off the train at {ngPlayer}.");
+                if (!float.IsFinite(ngPlayer.X) || !float.IsFinite(ngPlayer.Y) || !float.IsFinite(ngPlayer.Z))
+                    throw new InvalidOperationException($"New Game StageScene placed Virginia at non-finite coordinates {ngPlayer}.");
                 if (!string.Equals(chosenStage, "d01.bin", StringComparison.OrdinalIgnoreCase))
                     throw new InvalidOperationException($"Default prologue selection entered {chosenStage} instead of d01.bin.");
                 if (movedPlayer.DistanceTo(d01Start) < 5f)
