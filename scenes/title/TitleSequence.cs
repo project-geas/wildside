@@ -33,9 +33,22 @@ public partial class TitleSequence : Control
     private const int MenuRight = 40, MenuTop = 196, MenuStep = 34, FontSize = 22;
     /// <summary>Where the console draws the attract stage's logo and legal lines on its 640x448 picture (measured off a retail longplay).</summary>
     private const int LogoLeft = 0, LogoTop = 28, LegalTop = 392;
+    /// <summary>
+    /// After Start the console fades the logo out linearly over 120 frames, holds black for 15, then shows the menu window
+    /// in a single frame (measured off a retail longplay at 60 frames a second).
+    /// </summary>
+    public const int LogoFadeFrames = 120, MenuDelayFrames = 15;
 
     private RetailContent _content = null!;
     private Control _menu = null!;
+    private Control _titlePicture = null!;
+    private int _startFrames = -1;
+
+    /// <summary>True while the title shows only its logo and waits for Start, as the retail title does.</summary>
+    public bool AwaitingStart { get; private set; } = true;
+
+    /// <summary>True from Start until the menu window appears: the logo fades out and the screen holds black.</summary>
+    public bool LeavingLogo => _startFrames >= 0;
     private Label[] _labels = Array.Empty<Label>();
     private SettingsDialog _settings = null!;
     private Label _notice = null!;
@@ -512,6 +525,8 @@ public partial class TitleSequence : Control
         // The console's title picture, as the retail longplay shows it: black, the attract stage's gold logo
         // (slice 904, Pictures 1-3 side by side) and the two legal lines out of Picture 0, all at 1:1 on 640x448.
         picture.AddChild(new ColorRect { Color = Colors.Black, AnchorRight = 1, AnchorBottom = 1, MouseFilter = MouseFilterEnum.Ignore });
+        _titlePicture = new Control { AnchorRight = 1, AnchorBottom = 1, MouseFilter = MouseFilterEnum.Ignore };
+        picture.AddChild(_titlePicture);
         IReadOnlyList<Wild3PictureSheet>? attract = _content.LoadAttractPictures();
         bool hasRetailArt = attract is not null && attract.Count > 3
             && attract[0].Sized && attract[1].Sized && attract[2].Sized && attract[3].Sized;
@@ -520,7 +535,7 @@ public partial class TitleSequence : Control
             for (int part = 0; part < 3; part++)
             {
                 Wild3PictureSheet sheet = attract![1 + part];
-                picture.AddChild(new TextureRect
+                _titlePicture.AddChild(new TextureRect
                 {
                     Texture = ImageTexture.CreateFromImage(Image.CreateFromData(sheet.Width, sheet.Height, false, Image.Format.Rgba8, sheet.Pixels)),
                     MouseFilter = MouseFilterEnum.Ignore,
@@ -530,14 +545,14 @@ public partial class TitleSequence : Control
             }
             Image legal = Image.CreateFromData(attract![0].Width, attract[0].Height, false, Image.Format.Rgba8, attract[0].Pixels);
             // Picture 0 keeps each 512-wide line as two 256-wide halves, 48 rows apart.
-            AddAttractLine(picture, legal, 128, 176, 24, new Vector2(64, LegalTop));
-            AddAttractLine(picture, legal, 152, 200, 24, new Vector2(64, LegalTop + 24));
+            AddAttractLine(_titlePicture, legal, 128, 176, 24, new Vector2(64, LegalTop));
+            AddAttractLine(_titlePicture, legal, 152, 200, 24, new Vector2(64, LegalTop + 24));
             HasLegalBanner = true;
         }
         else
         {
             // The logo the executable's PS2X block defines, for an installation without the attract stage's pictures.
-            picture.AddChild(new ColorRect { AnchorRight = 1, AnchorBottom = 1, Material = BackgroundMaterial(title.BootLogo) });
+            _titlePicture.AddChild(new ColorRect { AnchorRight = 1, AnchorBottom = 1, Material = BackgroundMaterial(title.BootLogo) });
             var lines = title.BootLogo.Lines;
             for (int line = 0; line < lines.Count; line++)
             {
@@ -553,7 +568,7 @@ public partial class TitleSequence : Control
                     Material = TitleMaterial(title.BootLogo),
                 };
                 label.AddThemeFontSizeOverride("font_size", line == 0 ? 44 : 30);
-                picture.AddChild(label);
+                _titlePicture.AddChild(label);
             }
         }
 
@@ -852,13 +867,35 @@ public partial class TitleSequence : Control
 
     public override void _Process(double delta)
     {
-        if (_menu is not null) _menu.Visible = !_settings.Visible && !SaveManagerOpen && !SoundTestOpen && !PrologueSelectOpen;
+        if (_menu is not null) _menu.Visible = !AwaitingStart && !LeavingLogo && !_settings.Visible && !SaveManagerOpen && !SoundTestOpen && !PrologueSelectOpen;
         if (_settings.Visible || SaveManagerOpen || SoundTestOpen || PrologueSelectOpen) return;
+        if (LeavingLogo)
+        {
+            // one step a frame, as the console counts it
+            _startFrames++;
+            if (_titlePicture is not null)
+            {
+                _titlePicture.Modulate = new Color(1, 1, 1, Math.Max(0f, 1f - _startFrames / (float)LogoFadeFrames));
+                _titlePicture.Visible = _startFrames < LogoFadeFrames;
+            }
+            if (_startFrames >= LogoFadeFrames + MenuDelayFrames) _startFrames = -1;
+            return;
+        }
         if (Movie is { } movie)
         {
             // the movie plays over the title, and the title takes the player back when it is over
             if (!movie.Finished) return;
             FinishActiveMovie();
+            return;
+        }
+        if (AwaitingStart)
+        {
+            _idleSeconds += (float)delta;
+            if (_idleSeconds >= IdleAttractSeconds)
+            {
+                _idleSeconds = 0f;
+                if (File.Exists(_content.OpeningMovie)) StartOpeningMovie();
+            }
             return;
         }
         int count = _labels.Length;
@@ -1004,6 +1041,16 @@ public partial class TitleSequence : Control
             GetViewport().SetInputAsHandled();
             return;
         }
+        if (AwaitingStart || LeavingLogo)
+        {
+            if (AwaitingStart && (input.IsActionPressed("ps_start") || input.IsActionPressed("ps_circle")
+                || input is InputEventKey { Keycode: Key.Enter or Key.KpEnter }))
+            {
+                PressStart();
+                GetViewport().SetInputAsHandled();
+            }
+            return;
+        }
         if (input.IsActionPressed("ps_up")) _moveUp = true;
         else if (input.IsActionPressed("ps_down")) _moveDown = true;
         else if (input.IsActionPressed("ps_left")) { CycleSaveSlot(-1); PlaySfx(4); }
@@ -1040,6 +1087,16 @@ public partial class TitleSequence : Control
         ContentMarginTop = marginV,
         ContentMarginBottom = marginV,
     };
+
+    /// <summary>Start on the title: the logo begins to fade, and the menu window follows it.</summary>
+    public void PressStart()
+    {
+        if (!AwaitingStart) return;
+        AwaitingStart = false;
+        _idleSeconds = 0f;
+        _startFrames = 0;
+        PlaySfx(7);
+    }
 
     private void FinishActiveMovie()
     {

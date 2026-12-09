@@ -67,11 +67,26 @@ public partial class TitleContracts : Node
             if (labels.Count != 4) throw new InvalidOperationException($"The screen shows {labels.Count} items, not 4.");
             if (labels[0] != "New Game" || labels[3] != "Setting") throw new InvalidOperationException("The screen does not show the disc's wording.");
             if (screen.Selected != 0) throw new InvalidOperationException("The selection does not begin on the first item.");
+            // As on the console, the title shows only its logo until Start; up and down do nothing yet.
+            if (!screen.AwaitingStart) throw new InvalidOperationException("The title does not wait for Start.");
             if (_capture.Length != 0)
             {
                 await ToSignal(RenderingServer.Singleton, RenderingServer.SignalName.FramePostDraw);
                 Directory.CreateDirectory(_capture);
                 GetViewport().GetTexture().GetImage().SavePng(Path.Combine(_capture, "title.png"));
+            }
+            screen._UnhandledInput(new InputEventAction { Action = "ps_down", Pressed = true });
+            await Frames(2);
+            if (screen.Selected != 0 || !screen.AwaitingStart) throw new InvalidOperationException("Down moves the menu before Start.");
+            screen._UnhandledInput(new InputEventAction { Action = "ps_start", Pressed = true });
+            await Frames(2);
+            if (screen.AwaitingStart || !screen.LeavingLogo) throw new InvalidOperationException("Start does not begin the logo's fade.");
+            await Frames(TitleSequence.LogoFadeFrames + TitleSequence.MenuDelayFrames + 2);
+            if (screen.LeavingLogo) throw new InvalidOperationException("The menu window does not follow the logo's fade.");
+            if (_capture.Length != 0)
+            {
+                await ToSignal(RenderingServer.Singleton, RenderingServer.SignalName.FramePostDraw);
+                GetViewport().GetTexture().GetImage().SavePng(Path.Combine(_capture, "title_menu.png"));
                 screen.OpenSaveManager();
                 await Frames(2);
                 if (!screen.SaveManagerOpen) throw new InvalidOperationException("TitleSequence.OpenSaveManager did not open Save Data Management overlay.");

@@ -83,6 +83,8 @@ public partial class MovieContracts : Node
             var screen = GD.Load<PackedScene>("res://scenes/title/title.tscn").Instantiate<TitleSequence>();
             AddChild(screen);
             await Frames(2);
+            screen._UnhandledInput(new InputEventAction { Action = "ps_start", Pressed = true });
+            await Frames(TitleSequence.LogoFadeFrames + TitleSequence.MenuDelayFrames + 2);
             for (int move = 0; move < 2; move++)
             {
                 screen._UnhandledInput(new InputEventAction { Action = "ps_down", Pressed = true });
