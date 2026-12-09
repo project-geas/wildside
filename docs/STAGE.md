@@ -1067,3 +1067,14 @@ way, "I'm all right." advances 117 pixels and inks 122, against the longplay's 1
 
 The windows' colours are measured off the longplay, where the dialogue window and the Character Selection's agree:
 the tan stripes are (141, 125, 74) and (129, 113, 62), opaque, and the ink is (46, 27, 0).
+
+### Light and colour, as the longplay shows them
+
+- The console multiplies a texture by its corners' colours in the picture's own (display) scale, so the stage's
+  vertex colours are sRGB to the engine (`VertexColorIsSrgb`). Read as linear light they washed dark rooms out and
+  greyed the ground; read this way the Boot Hill ground has the longplay's darker green.
+- Characters are lit smoothly (Lambert) by the stage's one directional light from in front and above, and the ambient,
+  without the extra sun and fill lamps this game used to add: Jet's hat measures (209, 149, 60) against the longplay's
+  (199, 156, 49).
+- The console draws both sides of a model alike and lights it by its corners' normals. Godot reverses the normals of a
+  triangle seen from behind, so each character triangle is wound counter-clockwise about its own corners' normals.

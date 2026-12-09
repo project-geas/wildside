@@ -671,7 +671,17 @@ public partial class RetailContent : Node
         arrays[(int)Mesh.ArrayType.Vertex] = positions;
         arrays[(int)Mesh.ArrayType.Normal] = normals;
         arrays[(int)Mesh.ArrayType.TexUV] = uvs;
-        arrays[(int)Mesh.ArrayType.Index] = m.Indices;
+        // The console lights a model by its corners' normals and draws both sides alike, so a triangle's winding never
+        // darkens it. Godot lights a triangle seen from behind with its normals reversed and takes counter-clockwise triangles as
+        // their front: every triangle is wound counter-clockwise about its corners' normals, so each is lit by the disc's normals.
+        int[] indices = (int[])m.Indices.Clone();
+        for (int t = 0; t + 2 < indices.Length; t += 3)
+        {
+            Vector3 a = positions[indices[t]], b = positions[indices[t + 1]], c = positions[indices[t + 2]];
+            Vector3 corners = normals[indices[t]] + normals[indices[t + 1]] + normals[indices[t + 2]];
+            if ((b - a).Cross(c - a).Dot(corners) < 0f) (indices[t + 1], indices[t + 2]) = (indices[t + 2], indices[t + 1]);
+        }
+        arrays[(int)Mesh.ArrayType.Index] = indices;
         var am = new ArrayMesh();
         am.AddSurfaceFromArrays(Mesh.PrimitiveType.Triangles, arrays);
         if (mat is not null) am.SurfaceSetMaterial(0, mat);
@@ -703,7 +713,7 @@ public partial class RetailContent : Node
         var mat = new StandardMaterial3D
         {
             AlbedoTexture = LoadDrifterTexture(drifterIndex),
-            DiffuseMode = BaseMaterial3D.DiffuseModeEnum.Toon,
+            DiffuseMode = BaseMaterial3D.DiffuseModeEnum.Lambert,
             SpecularMode = BaseMaterial3D.SpecularModeEnum.Disabled,
             CullMode = BaseMaterial3D.CullModeEnum.Disabled,
             Transparency = BaseMaterial3D.TransparencyEnum.Disabled,
@@ -752,7 +762,7 @@ public partial class RetailContent : Node
         var mat = new StandardMaterial3D
         {
             AlbedoTexture = tex,
-            DiffuseMode = BaseMaterial3D.DiffuseModeEnum.Toon,
+            DiffuseMode = BaseMaterial3D.DiffuseModeEnum.Lambert,
             SpecularMode = BaseMaterial3D.SpecularModeEnum.Disabled,
             CullMode = BaseMaterial3D.CullModeEnum.Disabled,
             Transparency = BaseMaterial3D.TransparencyEnum.Disabled,

@@ -196,6 +196,8 @@ public partial class StageScene : Node3D
                 // lit by the colours baked into its corners, as the console lights its stage models
                 ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded,
                 VertexColorUseAsAlbedo = true,
+                // the console multiplies texture by corner colour in the picture's own (display) scale
+                VertexColorIsSrgb = true,
                 CullMode = BaseMaterial3D.CullModeEnum.Disabled,
                 TextureFilter = BaseMaterial3D.TextureFilterEnum.LinearWithMipmapsAnisotropic,
             };
@@ -1203,7 +1205,7 @@ public partial class StageScene : Node3D
             if (_scriptCutsceneMode) _field.SetCameraScriptMode(true);
             else _field.FollowCamera("0");
             _field.PrepareDirectionalLight("stage");
-            _field.SetDirectionalLight("stage", new Color(1.0f, 0.94f, 0.84f), new Vector3(-0.4f, -1f, -0.6f));
+            _field.SetDirectionalLight("stage", new Color(1.0f, 0.94f, 0.84f), new Vector3(-0.4f, -1f, 0.6f));
             _field.SetAmbientLight(new Color(0.45f, 0.42f, 0.46f));
             ApplyStageVisuals();
             if (!_scriptCutsceneMode) SpawnStageFieldProps3D(stageField?.Mesh);
@@ -1416,7 +1418,7 @@ public partial class StageScene : Node3D
             };
             _field.AddChild(stageSun);
         }
-        stageSun.Visible = !InOverworld;
+        stageSun.Visible = false;
         stageSun.LightColor = (isTown || _isDynamicVehicleStage || _hasStaticRoomBounds) ? new Color(1.0f, 0.94f, 0.82f) : new Color(0.86f, 0.86f, 0.98f);
         stageSun.LightEnergy = (isTown || _isDynamicVehicleStage || _hasStaticRoomBounds) ? 1.38f : 1.15f;
 
@@ -1430,7 +1432,7 @@ public partial class StageScene : Node3D
             };
             _field.AddChild(stageFill);
         }
-        stageFill.Visible = !InOverworld;
+        stageFill.Visible = false;
         stageFill.LightColor = (isTown || _isDynamicVehicleStage || _hasStaticRoomBounds) ? new Color(0.96f, 0.88f, 0.76f) : new Color(0.76f, 0.80f, 0.92f);
         stageFill.LightEnergy = (_isDynamicVehicleStage || _hasStaticRoomBounds) ? 0.68f : isTown ? 0.55f : 0.45f;
 
@@ -1497,6 +1499,8 @@ public partial class StageScene : Node3D
                         // the console lights its stages by the colours baked into each corner, not by lamps
                         target.ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded;
                         target.VertexColorUseAsAlbedo = true;
+                        // the console multiplies texture by corner colour in the picture's own (display) scale
+                        target.VertexColorIsSrgb = true;
                         target.CullMode = BaseMaterial3D.CullModeEnum.Disabled;
                         target.Transparency = BaseMaterial3D.TransparencyEnum.AlphaScissor;
                         target.AlphaScissorThreshold = 0.25f;
