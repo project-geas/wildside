@@ -43,7 +43,8 @@ public partial class TitleSequence : Control
     /// <summary>The Load window's colours, read off the retail longplay: tan panels with dark stripes and edges.</summary>
     private static readonly Color WindowTan = new(0.569f, 0.498f, 0.306f), WindowStripe = new(0.522f, 0.463f, 0.263f),
         WindowEdge = new(0.23f, 0.13f, 0.01f), WindowInk = new(0.18f, 0.106f, 0.0f), WindowLight = new(0.86f, 0.80f, 0.62f),
-        SlotInk = new(0.02f, 0.24f, 0.0f), CursorLight = new(0.98f, 0.94f, 0.76f);
+        SlotInk = new(0.02f, 0.24f, 0.0f), CursorLight = new(0.98f, 0.94f, 0.76f),
+        WindowGap = new(0.62f, 0.56f, 0.36f);
     /// <summary>Where the console draws the attract stage's logo and legal lines on its 640x448 picture (measured off a retail longplay).</summary>
     private const int LogoLeft = 0, LogoTop = 28, LegalTop = 392;
     /// <summary>
@@ -709,6 +710,15 @@ public partial class TitleSequence : Control
         };
         _menu.AddChild(tab);
         _menu.AddChild(WindowLabel(loadWord, retailFont, new Vector2(16, 29), WindowLight));
+        // the window's frame behind its panels: a light outline, and light tan between the panels
+        var windowFrame = new Panel { Position = new Vector2(8, 45), Size = new Vector2(624, 358), MouseFilter = MouseFilterEnum.Ignore };
+        windowFrame.AddThemeStyleboxOverride("panel", new StyleBoxFlat
+        {
+            BgColor = WindowGap,
+            BorderColor = WindowLight,
+            BorderWidthLeft = 1, BorderWidthTop = 1, BorderWidthRight = 1, BorderWidthBottom = 1,
+        });
+        _menu.AddChild(windowFrame);
         AddWindowPanel(_menu, new Rect2(10, 47, 620, 36));
         AddWindowPanel(_menu, new Rect2(10, 87, 620, 196));
         AddWindowPanel(_menu, new Rect2(10, 285, 620, 116));
@@ -1016,6 +1026,26 @@ public partial class TitleSequence : Control
             MouseFilter = MouseFilterEnum.Ignore,
         });
         panel.AddChild(new ColorRect { Color = WindowEdge, Position = new Vector2(2, 2), Size = new Vector2(at.Size.X - 4, 4), MouseFilter = MouseFilterEnum.Ignore });
+        // the dotted dark line the longplay shows just inside a panel's left and bottom edges
+        var across = Image.CreateEmpty(4, 1, false, Image.Format.Rgba8);
+        var down = Image.CreateEmpty(1, 4, false, Image.Format.Rgba8);
+        for (int dot = 0; dot < 2; dot++) { across.SetPixel(dot, 0, WindowEdge); down.SetPixel(0, dot, WindowEdge); }
+        panel.AddChild(new TextureRect
+        {
+            Texture = ImageTexture.CreateFromImage(across),
+            StretchMode = TextureRect.StretchModeEnum.Tile,
+            Position = new Vector2(3, at.Size.Y - 4),
+            Size = new Vector2(at.Size.X - 6, 1),
+            MouseFilter = MouseFilterEnum.Ignore,
+        });
+        panel.AddChild(new TextureRect
+        {
+            Texture = ImageTexture.CreateFromImage(down),
+            StretchMode = TextureRect.StretchModeEnum.Tile,
+            Position = new Vector2(3, 7),
+            Size = new Vector2(1, at.Size.Y - 11),
+            MouseFilter = MouseFilterEnum.Ignore,
+        });
     }
 
     /// <summary>A file on a Memory Card: the retail window draws each as a red book with a gold label.</summary>

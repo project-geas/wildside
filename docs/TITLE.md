@@ -216,8 +216,9 @@ A glyph's 4-bit coverage is drawn as twice its share of opaque, clamped: the con
 the longplay's words carry that much ink (`New Game` sums 46065 of darkness over its background, ours 44598; with a
 plain linear coverage, 32291).
 
-The window is drawn by this game in the measured places and colours: the retail panel and icon pictures (the light
-bevels, the dotted borders between panels, the bevelled cursor) are not assembled from `SYS/SYS.BIN` yet, and the retail
+The panels sit in a frame with a light outline and light tan between them, and each carries a dotted dark line inside
+its left and bottom edges, as the longplay shows. The window is drawn by this game in the measured places and colours:
+the retail panel and icon pictures (the tab's outline, the bevelled cursor) are not assembled from `SYS/SYS.BIN` yet, and the retail
 window's bold face for `SLOT 1` and the file numbers is not decoded yet.
 
 ## Captures
