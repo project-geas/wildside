@@ -1110,6 +1110,8 @@ walking camera's eye outside the room it stands dark around the lit room, as in 
 Retail opens a prologue with no banner. After Boot Hill the script loads Gob's Hideout's slice 22 (the house outside,
 Gobs carrying crates in, Virginia walking up) and types the place name over it in white, a letter at a time, before the
 door scene (slice 7, "Yikes..."). The name is the slice's own picture 17: a 512 by 128 picture the disc stores as 256 by
-256 (the right half below the left), "Gob's Hideout" in the console's typewriter face. The made-up banners ("VIRGINIA'S
-PROLOGUE / Gob's Hideout" and the others) are gone. Not yet drawn: what makes slice 22 show picture 17 is not found;
-none of its commands (2005, 2021, 2038, 2039, 2048, 2073, 2077, 2082, 2104, 2112) opens a window or names it.
+256 (the right half below the left), "Gob's Hideout" in the console's typewriter face. The made-up banners ("VIRGINIA'S PROLOGUE / Gob's Hideout" and the others) are gone. Command 2048 types it: its
+first value is the slice's picture (17 in Gob's Hideout and Jet's ruins, 5 in Clive's den), and the console sets up 32
+columns of 16 pixels, column i starting 4 frames after the one before; a column comes up over 8 frames. The name is
+512 wide and stands centred across, its top 110 lines down the 448-line picture, and stays until the stage changes.
+A slice without that picture (Gob's Hideout's rooms call 2048 with 26 and hold fewer pictures) shows nothing.

@@ -253,7 +253,7 @@ public partial class StageSceneContracts : Node
                 var capturedSlices = new System.Collections.Generic.HashSet<int>();
                 bool capturedLights = false;
                 bool selectionTaken = false, nameEntered = false;
-                bool sawBootHillCaption = false;
+                bool sawBootHillCaption = false, placeNameSeen = false;
                 bool captionsNamedVirginia = false;
                 string lastCaption = "";
                 int captionShots = 0;
@@ -266,6 +266,17 @@ public partial class StageSceneContracts : Node
                     await Frames(2);
 
                     int sl = ngScene.StageSlice;
+                    if (!placeNameSeen && ngScene.PlaceNamePicture == 17 && ngScene.StageName == "d01.bin" && sl == 22)
+                    {
+                        // the script holds 240 frames after it starts the name: the name types out in that time
+                        placeNameSeen = true;
+                        var typing = System.Diagnostics.Stopwatch.StartNew();
+                        while (!ngScene.PlaceNameTyped && typing.Elapsed.TotalSeconds < 4.0) await Frames(1);
+                        if (!ngScene.PlaceNameTyped)
+                            throw new InvalidOperationException("Gob's Hideout's place name did not type out in the 240 frames its script holds for it.");
+                        if (captureDir is not null)
+                            SaveScreen(Path.Combine(captureDir, "03c_place_name.png"));
+                    }
                     if (sl != 905 && (captureDir is null || ngScene.CurrentFadeAlpha < 0.25f) && capturedSlices.Add(sl))
                     {
                         await Frames(6);
@@ -366,6 +377,8 @@ public partial class StageSceneContracts : Node
                     throw new InvalidOperationException("D50's script never opened Enter Name (subsystem 0) after the Character Selection, as retail does.");
                 await Frames(10);
                 GD.Print($"NEWGAME_SCRIPT_PROLOGUE: stage={ngScene.StageName} slice={ngScene.StageSlice} party={ngContent.World.Party.Count}");
+                if (!placeNameSeen)
+                    throw new InvalidOperationException("Gob's Hideout's slice 22 never typed its place name (command 2048, the slice's picture 17), as retail does.");
                 if (!sawBootHillCaption)
                     throw new InvalidOperationException("Choosing Virginia did not take the script to Boot Hill (t03) and its caption \"Two weeks before the fateful encounter...\", as retail does.");
                 if (!capturedSlices.Contains(906) || !capturedSlices.Contains(908) || !capturedSlices.Contains(910))

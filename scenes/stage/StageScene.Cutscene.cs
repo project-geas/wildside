@@ -239,6 +239,8 @@ public partial class StageScene
         _openingTitleDuration = 0f;
         _openingTitleElapsed = 0f;
         if (_openingTitleOverlay is not null) _openingTitleOverlay.Visible = false;
+        _placeName?.QueueFree();
+        _placeName = null;
         _cloudsActive = false;
         SetSkyBackdrop(-1);
         FieldSkyBrightness = 1f;
@@ -1153,6 +1155,14 @@ public partial class StageScene
         }
 
         if (_openingTitleOverlay is { Visible: true }) LayOverPicture(_openingTitleOverlay);
+        if (_placeName is not null)
+        {
+            LayOverPicture(_placeName);
+            _placeNameFrames += dt / Ps2FrameSeconds;
+            for (int column = 0; column < _placeName.GetChildCount(); column++)
+                if (_placeName.GetChild(column) is TextureRect cell)
+                    cell.Modulate = new Color(1f, 1f, 1f, Math.Clamp((_placeNameFrames - PlaceNameColumnFrames * column) / PlaceNameFadeFrames, 0f, 1f));
+        }
         // Tick centered opening title overlay (hook 39: 2s fade-in, 5s hold, 2s fade-out).
         if (_openingTitleDuration > 0f && _openingTitleOverlay is not null)
         {
@@ -1478,6 +1488,11 @@ public partial class StageScene
             if (a5 is not (-1 or -2)) _fieldCameraFocal = a5;
             if (a6 == 0) ApplyFieldCamera();
         }
+        else if (hook == 2048)
+        {
+            // the place name, typed: the slice's picture a1, when the slice carries one
+            TypePlaceName(a1);
+        }
         else if (hook == 2104 && a1 >= 0)
         {
             // the slice's sky picture behind the field: 905 names its storm sky (picture 33), 906 its own copy (25)
@@ -1651,6 +1666,61 @@ public partial class StageScene
     }
 
     /// <summary>Shows one of the slice's pictures centred on the picture, fading in over 2 s and out over the last 2.</summary>
+    /// <summary>The place name's columns: the console types the name a column of 16 pixels at a time, 32 to a name.</summary>
+    private const int PlaceNameColumns = 32, PlaceNameColumnWidth = 16;
+
+    /// <summary>Frames between one column and the next, and the frames a column takes to come up.</summary>
+    private const float PlaceNameColumnFrames = 4f, PlaceNameFadeFrames = 8f;
+
+    /// <summary>Where the name stands in the 640 by 448 picture: centred across, its top 110 lines down, as the longplay shows it.</summary>
+    private static readonly Vector2 PlaceNamePlace = new((640 - PlaceNameColumns * PlaceNameColumnWidth) / 2, 110);
+
+    private Control? _placeName;
+    private float _placeNameFrames;
+
+    /// <summary>The slice picture the place name was last typed from, or -1.</summary>
+    public int PlaceNamePicture { get; private set; } = -1;
+
+    /// <summary>Whether the place name is up and typed in full.</summary>
+    public bool PlaceNameTyped => _placeName is not null && _placeNameFrames >= PlaceNameColumns * PlaceNameColumnFrames + PlaceNameFadeFrames;
+
+    /// <summary>
+    /// Command 2048: types the place name, the slice's picture <paramref name="picture"/>, over the field, a column at a
+    /// time; it stays until the stage changes. The name is 512 pixels wide (32 columns of 16), and the disc keeps a
+    /// picture that wide in blocks as wide as the stored sheet, laid one under the next.
+    /// </summary>
+    private void TypePlaceName(int picture)
+    {
+        if (SlicePictures() is not { } pictures || picture < 0 || picture >= pictures.Count || !pictures[picture].Sized) return;
+        Wild3PictureSheet sheet = pictures[picture];
+        int width = PlaceNameColumns * PlaceNameColumnWidth;
+        if (width % sheet.Width != 0 || sheet.Height % (width / sheet.Width) != 0) return;
+        int blocks = width / sheet.Width, height = sheet.Height / blocks;
+        var stored = Image.CreateFromData(sheet.Width, sheet.Height, false, Image.Format.Rgba8, sheet.Pixels);
+        var name = Image.CreateEmpty(width, height, false, Image.Format.Rgba8);
+        for (int block = 0; block < blocks; block++)
+            name.BlitRect(stored, new Rect2I(0, block * height, sheet.Width, height), new Vector2I(block * sheet.Width, 0));
+        var texture = ImageTexture.CreateFromImage(name);
+        _placeName?.QueueFree();
+        _placeName = new Control { Name = "PlaceName", Size = new Vector2(640f, 448f), MouseFilter = Control.MouseFilterEnum.Ignore };
+        for (int column = 0; column < PlaceNameColumns; column++)
+        {
+            _placeName.AddChild(new TextureRect
+            {
+                Texture = new AtlasTexture { Atlas = texture, Region = new Rect2(column * PlaceNameColumnWidth, 0, PlaceNameColumnWidth, height) },
+                Position = PlaceNamePlace + new Vector2(column * PlaceNameColumnWidth, 0f),
+                Size = new Vector2(PlaceNameColumnWidth, height),
+                Modulate = new Color(1f, 1f, 1f, 0f),
+                MouseFilter = Control.MouseFilterEnum.Ignore,
+            });
+        }
+        AddChild(_placeName);
+        if (_fadeRect is not null) MoveChild(_fadeRect, GetChildCount() - 1);
+        LayOverPicture(_placeName);
+        _placeNameFrames = 0f;
+        PlaceNamePicture = picture;
+    }
+
     private void ShowSlicePicture(int index, int width, int height, float durationSeconds)
     {
         if (SlicePictureTexture(index, width, height) is not { } texture) return;
