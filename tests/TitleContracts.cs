@@ -113,11 +113,11 @@ public partial class TitleContracts : Node
                 await Frames(2);
                 if (screen.SoundTestOpen) throw new InvalidOperationException("ps_cross did not close EX File Sound Test.");
             }
-            // The Load window: Circle on Load moves onto the files, the arrows walk the two cards' 15 files each,
-            // Triangle opens copy and delete, Cross goes back to the choices, and Right reaches Setting.
-            screen._UnhandledInput(new InputEventAction { Action = "ps_circle", Pressed = true });
-            await Frames(2);
-            if (!screen.ChoosingFile || screen.SelectedSaveSlot != 0) throw new InvalidOperationException("Load does not move onto SLOT 1's first file.");
+            // The Load window, as the longplay shows it: it opens on SLOT 1's file 01; the arrows walk the two cards'
+            // 15 files each, Triangle opens copy and delete, Up from SLOT 1 goes to the choices and hides the files,
+            // and New Game asks "Start a new game?" with the cursor on NO.
+            if (!screen.ChoosingFile || screen.SelectedSaveSlot != 0 || screen.Selected != 0)
+                throw new InvalidOperationException("The Load window does not open on SLOT 1's file 01.");
             screen._UnhandledInput(new InputEventAction { Action = "ps_right", Pressed = true });
             await Frames(1);
             screen._UnhandledInput(new InputEventAction { Action = "ps_down", Pressed = true });
@@ -135,18 +135,30 @@ public partial class TitleContracts : Node
             screen._UnhandledInput(new InputEventAction { Action = "ps_cross", Pressed = true });
             await Frames(1);
             if (screen.SaveManagerOpen) throw new InvalidOperationException("Cross did not close SaveManager.");
-            screen._UnhandledInput(new InputEventAction { Action = "ps_up", Pressed = true });
-            screen._UnhandledInput(new InputEventAction { Action = "ps_left", Pressed = true });
-            await Frames(1);
-            if (screen.SelectedSaveSlot != 1 && screen.SelectedSaveSlot != 0) throw new InvalidOperationException("The cursor does not walk back to SLOT 1.");
-            screen._UnhandledInput(new InputEventAction { Action = "ps_cross", Pressed = true });
-            await Frames(2);
-            if (screen.ChoosingFile || screen.Selected != 0) throw new InvalidOperationException("Cross does not return to the window's choices.");
             for (int move = 0; move < 2; move++)
             {
-                screen._UnhandledInput(new InputEventAction { Action = "ps_right", Pressed = true });
-                await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+                screen._UnhandledInput(new InputEventAction { Action = "ps_up", Pressed = true });
+                await Frames(1);
             }
+            if (screen.ChoosingFile) throw new InvalidOperationException("Up from SLOT 1 does not go back to the choices.");
+            screen._UnhandledInput(new InputEventAction { Action = "ps_right", Pressed = true });
+            await Frames(1);
+            screen._UnhandledInput(new InputEventAction { Action = "ps_circle", Pressed = true });
+            await Frames(2);
+            if (!screen.AskingNewGame || screen.AnswerYes) throw new InvalidOperationException("New Game does not ask first, with the cursor on NO.");
+            screen._UnhandledInput(new InputEventAction { Action = "ps_up", Pressed = true });
+            await Frames(1);
+            if (!screen.AnswerYes) throw new InvalidOperationException("Up does not move the answer to YES.");
+            if (_capture.Length != 0)
+            {
+                await ToSignal(RenderingServer.Singleton, RenderingServer.SignalName.FramePostDraw);
+                SaveScreen(Path.Combine(_capture, "new_game_question.png"));
+            }
+            screen._UnhandledInput(new InputEventAction { Action = "ps_cross", Pressed = true });
+            await Frames(1);
+            if (screen.AskingNewGame) throw new InvalidOperationException("Cross does not close the question.");
+            screen._UnhandledInput(new InputEventAction { Action = "ps_right", Pressed = true });
+            await Frames(1);
             if (screen.Selected != 2) throw new InvalidOperationException("The selection does not reach the Setting tab.");
             screen._UnhandledInput(new InputEventAction { Action = "ps_start", Pressed = true });
             await Frames(2);

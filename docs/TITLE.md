@@ -197,10 +197,12 @@ y 285, all tan with fine dark stripes. The choices are the executable's own word
 `Setting` after them. `SLOT 1` and `SLOT 2` each hold 15 files, `01` to `15`, 40 pixels apart, and a card with no save
 shows `No Wild Arms 3 save data detected.`
 
-- Left and Right move between the choices. Circle on `Load` moves onto the files; Circle on a file loads it.
-- On the files, Left and Right walk a card's 15 files and Up and Down change card. Triangle opens copy and delete;
-  Cross goes back to the choices.
-- `New Game` goes straight to the opening stage; `Setting` opens the settings window.
+- The window opens with the cursor on SLOT 1's file 01. Left and Right walk a card's 15 files, Up and Down change
+  card, and Circle loads the chosen file. Triangle opens copy and delete.
+- Up from SLOT 1 (or Cross) goes to the choices, and the files hide: the cards show only their names. Left and Right
+  move between the choices; Down from `Load` goes back to the files.
+- `New Game` dims the window and asks `Start a new game?` with `YES` over `NO`, the cursor on `NO`. `YES` goes straight
+  to the opening stage. `Setting` opens the settings window.
 
 Saves are 30 files, card `n`'s file `f` being file `n * 15 + f`; files 0 to 2 keep their earlier names, so earlier
 saves stay where they were. The window is drawn by this game in the measured places and colours: the retail panel and

@@ -87,7 +87,15 @@ public partial class TitleSequence : Control
     private SettingsDialog _settings = null!;
     private Label _notice = null!;
     private Label? _slotLabel;
-    private Panel? _menuCursor, _fileCursor;
+    private Panel? _menuCursor, _fileCursor, _answerCursor;
+    private Control _files = null!;
+    private Control? _newGameQuestion;
+
+    /// <summary>True while the window asks "Start a new game?".</summary>
+    public bool AskingNewGame => _newGameQuestion is { Visible: true };
+
+    /// <summary>The answer the cursor is on while the window asks: true for YES. It starts on NO.</summary>
+    public bool AnswerYes { get; private set; }
     private readonly Label[] _cardNotes = new Label[RetailContent.SaveCardCount];
     private readonly Control[] _fileIcons = new Control[RetailContent.SaveSlotCount];
 
@@ -669,22 +677,25 @@ public partial class TitleSequence : Control
         _menuCursor.AddThemeStyleboxOverride("panel", CursorStyle());
         _menu.AddChild(_menuCursor);
 
+        // the files show while the cursor is on them; on the choices the cards show only their names
+        _files = new Control { Size = ScreenSize, MouseFilter = MouseFilterEnum.Ignore };
+        _menu.AddChild(_files);
         for (int card = 0; card < RetailContent.SaveCardCount; card++)
         {
             float top = CardTop + card * CardStep;
             _menu.AddChild(WindowLabel($"SLOT {card + 1}", retailFont, new Vector2(24, top), SlotInk));
             _cardNotes[card] = WindowLabel(noSaveWord, retailFont, new Vector2(120, top), WindowInk);
-            _menu.AddChild(_cardNotes[card]);
+            _files.AddChild(_cardNotes[card]);
             for (int file = 0; file < RetailContent.SaveFilesPerCard; file++)
             {
                 float left = FileLeft + file * FileStep;
-                _fileIcons[card * RetailContent.SaveFilesPerCard + file] = AddFileIcon(_menu, new Vector2(left + 6, top + 26));
+                _fileIcons[card * RetailContent.SaveFilesPerCard + file] = AddFileIcon(_files, new Vector2(left + 6, top + 26));
                 var number = WindowLabel($"{file + 1:D2}", retailFont, new Vector2(left, top + 58), WindowInk);
                 number.Size = new Vector2(FileStep - 4, 24);
                 number.HorizontalAlignment = HorizontalAlignment.Center;
-                _menu.AddChild(number);
+                _files.AddChild(number);
             }
-            _menu.AddChild(new Polygon2D
+            _files.AddChild(new Polygon2D
             {
                 Polygon = [new(622, top + 34), new(630, top + 41), new(622, top + 48)],
                 Color = new Color(0.20f, 0.55f, 0.22f),
@@ -692,13 +703,35 @@ public partial class TitleSequence : Control
         }
         _fileCursor = new Panel { MouseFilter = MouseFilterEnum.Ignore, Size = new Vector2(FileStep, 62) };
         _fileCursor.AddThemeStyleboxOverride("panel", CursorStyle());
-        _menu.AddChild(_fileCursor);
+        _files.AddChild(_fileCursor);
 
         FontFile? slotFont = _content.CreateGodotFont(Wild3FontFace.Compact16);
         _slotLabel = WindowLabel("", slotFont, new Vector2(26, 300), WindowInk);
         _slotLabel.AddThemeFontSizeOverride("font_size", 16);
         _slotLabel.Size = new Vector2(590, 90);
         _menu.AddChild(_slotLabel);
+
+        // New Game asks first, as the retail window does: the window dims behind "Start a new game?", YES over NO,
+        // with the cursor on NO
+        _newGameQuestion = new Control { Size = ScreenSize, Visible = false, MouseFilter = MouseFilterEnum.Ignore };
+        _newGameQuestion.AddChild(new ColorRect { Color = new Color(0, 0, 0, 0.55f), Size = ScreenSize, MouseFilter = MouseFilterEnum.Ignore });
+        _newGameQuestion.AddChild(new ColorRect { Color = new Color(0, 0, 0, 0.7f), Position = new Vector2(112, 130), Size = new Vector2(432, 134), MouseFilter = MouseFilterEnum.Ignore });
+        AddWindowPanel(_newGameQuestion, new Rect2(104, 122, 432, 134));
+        var question = WindowLabel(words?.Require("Start a new game?") ?? "", retailFont, new Vector2(104, 146), WindowInk);
+        question.Size = new Vector2(432, 24);
+        question.HorizontalAlignment = HorizontalAlignment.Center;
+        _newGameQuestion.AddChild(question);
+        for (int answer = 0; answer < 2; answer++)
+        {
+            var line = WindowLabel(words?.Require(answer == 0 ? "YES" : "NO") ?? "", retailFont, new Vector2(104, 196 + answer * 22), WindowInk);
+            line.Size = new Vector2(432, 22);
+            line.HorizontalAlignment = HorizontalAlignment.Center;
+            _newGameQuestion.AddChild(line);
+        }
+        _answerCursor = new Panel { MouseFilter = MouseFilterEnum.Ignore, Size = new Vector2(48, 22) };
+        _answerCursor.AddThemeStyleboxOverride("panel", CursorStyle());
+        _newGameQuestion.AddChild(_answerCursor);
+        _menu.AddChild(_newGameQuestion);
 
         _savePanel = new PanelContainer
         {
@@ -876,7 +909,9 @@ public partial class TitleSequence : Control
         int card = SelectedSaveSlot / RetailContent.SaveFilesPerCard, file = SelectedSaveSlot % RetailContent.SaveFilesPerCard;
         _fileCursor.Position = new Vector2(FileLeft + file * FileStep - 2, CardTop + card * CardStep + 22);
         bool onLoad = title(_selected) == Wild3Title.Item.Load;
-        _fileCursor.Visible = ChoosingFile || onLoad;
+        _fileCursor.Visible = ChoosingFile;
+        _files.Visible = ChoosingFile;
+        if (_answerCursor is not null) _answerCursor.Position = new Vector2(296, AnswerYes ? 196 : 218);
         for (int c = 0; c < RetailContent.SaveCardCount; c++)
         {
             bool any = false;
@@ -887,7 +922,7 @@ public partial class TitleSequence : Control
             _fileIcons[slot].Modulate = _content.HasSaveInSlot(slot) ? Colors.White : new Color(1, 1, 1, 0.92f);
         if (_slotLabel is not null)
         {
-            if (!(ChoosingFile || onLoad)) _slotLabel.Text = "";
+            if (!ChoosingFile) _slotLabel.Text = "";
             else if (_content.ReadSaveSlotSummary(SelectedSaveSlot) is { } sum)
             {
                 string chapter = sum.Chapter == 0 ? "Prologue" : $"Chapter {sum.Chapter}";
@@ -969,7 +1004,15 @@ public partial class TitleSequence : Control
                 _titlePicture.Modulate = new Color(1, 1, 1, Math.Max(0f, 1f - _startFrames / (float)LogoFadeFrames));
                 _titlePicture.Visible = _startFrames < LogoFadeFrames;
             }
-            if (_startFrames >= LogoFadeFrames + MenuDelayFrames) _startFrames = -1;
+            if (_startFrames >= LogoFadeFrames + MenuDelayFrames)
+            {
+                // the window opens with the cursor on SLOT 1's first file
+                _startFrames = -1;
+                _selected = 0;
+                SelectedSaveSlot = 0;
+                ChoosingFile = true;
+                Highlight();
+            }
             return;
         }
         if (Movie is { } movie)
@@ -1003,7 +1046,29 @@ public partial class TitleSequence : Control
         int count = _labels.Length;
         if (count == 0) return;
         if (_moveBack || _moveNext || _moveUp || _moveDown || _confirm) _idleSeconds = 0f;
-        if (ChoosingFile)
+        if (AskingNewGame)
+        {
+            if ((_moveUp && !AnswerYes) || (_moveDown && AnswerYes))
+            {
+                AnswerYes = !AnswerYes;
+                Highlight();
+                PlaySfx(4);
+            }
+        }
+        else if (ChoosingFile && _moveUp && SelectedSaveSlot < RetailContent.SaveFilesPerCard)
+        {
+            // up from SLOT 1 goes back to the choices
+            ChoosingFile = false;
+            Highlight();
+            PlaySfx(4);
+        }
+        else if (!ChoosingFile && _moveDown && _content.TitleScreen!.Items[_selected].Id == Wild3Title.Item.Load)
+        {
+            ChoosingFile = true;
+            Highlight();
+            PlaySfx(4);
+        }
+        else if (ChoosingFile)
         {
             // left and right along a card's 15 files, up and down between the two cards
             int card = SelectedSaveSlot / RetailContent.SaveFilesPerCard, file = SelectedSaveSlot % RetailContent.SaveFilesPerCard;
@@ -1050,10 +1115,18 @@ public partial class TitleSequence : Control
             _settings.Open();
             return;
         }
+        if (AskingNewGame)
+        {
+            _newGameQuestion!.Visible = false;
+            if (AnswerYes) StartNewGame();
+            return;
+        }
         if (item.Id == Wild3Title.Item.NewGame)
         {
-            // Retail New Game goes straight to the opening stage; the movie belongs to the boot, not to New Game.
-            StartNewGame();
+            // YES goes straight to the opening stage; the movie belongs to the boot, not to New Game
+            AnswerYes = false;
+            _newGameQuestion!.Visible = true;
+            Highlight();
             return;
         }
         if (item.Id == Wild3Title.Item.Load)
@@ -1183,6 +1256,7 @@ public partial class TitleSequence : Control
         else if (input.IsActionPressed("ps_down")) _moveDown = true;
         else if (input.IsActionPressed("ps_left")) _moveBack = true;
         else if (input.IsActionPressed("ps_right")) _moveNext = true;
+        else if (AskingNewGame && input.IsActionPressed("ps_cross")) { _newGameQuestion!.Visible = false; PlaySfx(4); }
         else if (ChoosingFile && input.IsActionPressed("ps_cross")) { ChoosingFile = false; Highlight(); PlaySfx(4); }
         else if (ChoosingFile && input.IsActionPressed("ps_triangle")) { OpenSaveManager(); PlaySfx(7); }
         else if (input is InputEventKey { Pressed: true, Keycode: Key.M }) { ToggleAudioMute(); }
