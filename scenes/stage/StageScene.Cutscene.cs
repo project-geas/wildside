@@ -1,0 +1,775 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+using System;
+using System.Collections.Generic;
+using Godot;
+using Wol.Engine.World;
+using Wol.Games.Wild3;
+using Wol.Games.Wild3.Runtime;
+using Wol.Games.WildArms.Scripts;
+
+namespace Wol.Games.Wild3.Scenes.Stage;
+
+public partial class StageScene
+{
+    private const float Ps2FrameSeconds = 1f / 60f;
+    private const float Ps2RotToRad = (2f * MathF.PI) / 4096f;
+
+    private sealed class ActiveActorTrack
+    {
+        public int ActorId;
+        public IReadOnlyList<WildArmsPathStep> Steps = [];
+        public int Index;
+        public bool Moving;
+        public Vector3 MoveStart;
+        public Vector3 MoveEnd;
+        public float MoveElapsed;
+        public float MoveDuration;
+        public bool FaceOnMove;
+        public bool Rotating;
+        public Vector3 RotStart;
+        public Vector3 RotEnd;
+        public float RotElapsed;
+        public float RotDuration;
+        public int CurrentAnim = -1;
+        public bool Finished;
+    }
+
+    private sealed class ActiveCameraTrack
+    {
+        public IReadOnlyList<WildArmsCameraKeyframe> Keyframes = [];
+        public int NextIndex;
+        public bool Active;
+
+        public Vector3 EyeStart, EyeEnd, EyeCurrent;
+        public float EyeElapsed, EyeDuration;
+        public bool HasEye;
+
+        public Vector3 TargetStart, TargetEnd, TargetCurrent;
+        public float TargetElapsed, TargetDuration;
+        public bool HasTarget;
+
+        public float FovStart = 55f, FovEnd = 55f, FovCurrent = 55f;
+        public float FovElapsed, FovDuration;
+
+        public float RollCurrent;
+        public float RumbleAmp;
+
+        public bool IsInterpolating =>
+            (EyeDuration > 0f && EyeElapsed < EyeDuration)
+            || (TargetDuration > 0f && TargetElapsed < TargetDuration)
+            || (FovDuration > 0f && FovElapsed < FovDuration);
+    }
+
+    private sealed class ScrollingPropState
+    {
+        public int ActorId;
+        public float Speed;
+        public float Period;
+        public Vector3 Origin;
+        public float Offset;
+    }
+
+    private readonly Dictionary<int, Node3D> _scriptActors = new();
+    private readonly Dictionary<int, ActiveActorTrack> _actorTracks = new();
+    private readonly List<ScrollingPropState> _scrollingProps = [];
+    private readonly List<(int Child, int Parent, int Slot)> _attachedActors = [];
+    private readonly ActiveCameraTrack _cameraTrack = new();
+
+    private int _cutsceneBeat;
+    private float _cutsceneClock;
+    private bool _scriptCutsceneMode;
+    private float _dialogueAutoAdvanceTimer;
+
+    // Screen fade interpolation state driven by 0x0F FADE.
+    private bool _fadeActive;
+    private Color _fadeFromColor = Colors.Transparent;
+    private Color _fadeToColor = Colors.Transparent;
+    private float _fadeElapsed;
+    private float _fadeDuration;
+
+    // Cinematic letterbox bars driven by hook 2005.
+    private ColorRect? _letterboxTop;
+    private ColorRect? _letterboxBottom;
+    
+    /// <summary>True when a scripted cutscene event (such as a stage's auto-run <c>ev[0]</c>) is actively controlling the scene.</summary>
+    public bool ScriptCutsceneActive => _scriptCutsceneMode && _eventMachine is { Status: ScriptStatus.Running or ScriptStatus.Waiting };
+
+    /// <summary>True when any cutscene (script-driven) is active; kept as a property alias for contracts.</summary>
+    public bool OpeningCutsceneActive => ScriptCutsceneActive;
+
+    /// <summary>Current screen fade overlay opacity (0 = clear, 1 = fully faded).</summary>
+    public float CurrentFadeAlpha => _fadeRect?.Color.A ?? 0f;
+
+    private void EnsureCutsceneOverlays()
+    {
+        if (_letterboxTop is not null && _letterboxBottom is not null) return;
+        CanvasLayer? parent = _fadeRect?.GetParent() as CanvasLayer;
+        if (parent is null)
+        {
+            parent = new CanvasLayer { Name = "CutsceneOverlayLayer", Layer = 25 };
+            AddChild(parent);
+        }
+        _letterboxTop = new ColorRect
+        {
+            Name = "LetterboxTop",
+            Color = new Color(0f, 0f, 0f, 1f),
+            Visible = false,
+            MouseFilter = Control.MouseFilterEnum.Ignore,
+            AnchorLeft = 0f,
+            AnchorRight = 1f,
+            AnchorTop = 0f,
+            AnchorBottom = 0f,
+            OffsetBottom = 56f,
+        };
+        _letterboxBottom = new ColorRect
+        {
+            Name = "LetterboxBottom",
+            Color = new Color(0f, 0f, 0f, 1f),
+            Visible = false,
+            MouseFilter = Control.MouseFilterEnum.Ignore,
+            AnchorLeft = 0f,
+            AnchorRight = 1f,
+            AnchorTop = 1f,
+            AnchorBottom = 1f,
+            OffsetTop = -56f,
+        };
+        parent.AddChild(_letterboxTop);
+        parent.AddChild(_letterboxBottom);
+    }
+
+    private void ClearSliceCutsceneState()
+    {
+        foreach (KeyValuePair<int, Node3D> kv in _scriptActors)
+        {
+            if (kv.Key != 0 && kv.Key != -100 && GodotObject.IsInstanceValid(kv.Value))
+                kv.Value.QueueFree();
+        }
+        _scriptActors.Clear();
+        _actorTracks.Clear();
+        _scrollingProps.Clear();
+        _attachedActors.Clear();
+        _cameraTrack.Active = false;
+        _cameraTrack.Keyframes = [];
+        _cameraTrack.NextIndex = 0;
+        _cameraTrack.HasEye = false;
+        _cameraTrack.HasTarget = false;
+        _cameraTrack.RumbleAmp = 0f;
+        _cutsceneBeat = 0;
+        _dialogueAutoAdvanceTimer = 0f;
+    }
+
+    private void WireCutsceneHostEvents(Wild3Host host)
+    {
+        host.ActorVisibilityRequested += HandleScriptActorVisible;
+        host.ActorPlaceRequested += HandleScriptActorPlace;
+        host.ActorTrackRequested += HandleScriptActorTrack;
+        host.ActorLookRequested += HandleScriptActorLook;
+        host.ActorAttachRequested += HandleScriptActorAttach;
+        host.ScrollingPropRequested += HandleScriptScrollingProp;
+        host.CameraTrackRequested += HandleScriptCameraTrack;
+        host.FadeRequested += HandleScriptFade;
+        host.CutsceneBeatChanged += HandleScriptBeatChanged;
+        host.LetterboxRequested += HandleScriptLetterbox;
+        host.MessageCloseRequested += () =>
+        {
+            if (_dialoguePanel is not null) _dialoguePanel.Visible = false;
+            _dialogueAutoAdvanceTimer = 0f;
+        };
+    }
+
+    private static Vector3 Ps2ToGodotPos(int x, int y, int z) => new(x, -y, z);
+
+    private static Vector3 Ps2ToGodotRot(int rx, int ry, int rz) =>
+        new(rx * Ps2RotToRad, ry * Ps2RotToRad, rz * Ps2RotToRad);
+
+    private Node3D? ResolveOrSpawnScriptActor(int actorId)
+    {
+        if (_field is null) return null;
+        if (_scriptActors.TryGetValue(actorId, out Node3D? existing) && GodotObject.IsInstanceValid(existing))
+            return existing;
+
+        // Player / Party Drifters: 0 or -100 = Virginia (0), -101 = Jet (1), -102 = Clive (2), -103 = Gallows (3).
+        if (actorId == 0 || actorId == -100)
+        {
+            if (_field.Actors.TryGetValue("0", out Node3D? p0))
+            {
+                _scriptActors[actorId] = p0;
+                return p0;
+            }
+            return null;
+        }
+        if (actorId is -101 or -102 or -103)
+        {
+            int partyIndex = -(actorId + 100); // 1, 2, 3
+            Node3D drifterNode = SpawnScriptPartyDrifter(partyIndex);
+            _scriptActors[actorId] = drifterNode;
+            return drifterNode;
+        }
+
+        // Stage-defined NPC or dynamic StageModel prop from Header[1] ActorDefinitions.
+        if (_eventImage is not null && actorId >= 0 && actorId < _eventImage.ActorDefinitions.Count)
+        {
+            Wild3StageActorDef def = _eventImage.ActorDefinitions[actorId];
+            if (def.IsCharacter)
+            {
+                Node3D? npc = SpawnScriptNpc(actorId);
+                if (npc is not null)
+                {
+                    _scriptActors[actorId] = npc;
+                    return npc;
+                }
+            }
+            else if (def.IsStageModel)
+            {
+                Node3D? prop = SpawnScriptStageProp(actorId, def.ModelSlot);
+                if (prop is not null)
+                {
+                    _scriptActors[actorId] = prop;
+                    return prop;
+                }
+            }
+        }
+
+        // Fallback pivot node so attachments/tracks never drop coordinates.
+        var pivot = new Node3D { Name = $"ScriptActor_{actorId}" };
+        _field.AddChild(pivot);
+        _scriptActors[actorId] = pivot;
+        return pivot;
+    }
+
+    private Node3D SpawnScriptPartyDrifter(int partyIndex)
+    {
+        var root = new Node3D { Name = $"ScriptDrifter_{partyIndex}", Visible = true };
+        ArrayMesh[] frames = _content.LoadDrifterIdleFrames(partyIndex);
+        ArrayMesh? mesh = frames.Length > 0 ? frames[0] : _content.LoadDrifterMesh(partyIndex);
+        if (mesh is not null)
+        {
+            Aabb b = mesh.GetAabb();
+            Vector3 c = b.GetCenter();
+            root.AddChild(new MeshInstance3D
+            {
+                Name = "RetailDrifterMesh",
+                Mesh = mesh,
+                Position = new Vector3(-c.X, -b.Position.Y, -c.Z),
+            });
+        }
+        _field!.AddChild(root);
+        return root;
+    }
+
+    private Node3D? SpawnScriptNpc(int actorId)
+    {
+        if (_map is null || _field is null) return null;
+        ArrayMesh[] frames = _content.LoadSliceNpcFrames(_map, StageSlice, 42, 43, 44, 45, 19);
+        if (frames.Length == 0)
+            frames = _content.LoadSliceNpcFrames(_map, 910, 42, 43, 44, 45, 19);
+        if (frames.Length == 0) return null;
+        Aabb nb = frames[0].GetAabb();
+        Vector3 nc = nb.GetCenter();
+        var root = new Node3D { Name = $"ScriptNpc_{actorId}", Visible = true };
+        root.AddChild(new MeshInstance3D
+        {
+            Name = "NpcMesh",
+            Mesh = frames[0],
+            Position = new Vector3(-nc.X, -nb.Position.Y, -nc.Z),
+        });
+        _field.AddChild(root);
+        return root;
+    }
+
+    private Node3D? SpawnScriptStageProp(int actorId, short modelSlot)
+    {
+        if (_map is null || _field is null) return null;
+        int modelIndex = 9 + modelSlot;
+        ArrayMesh? mesh = BuildRetailMapPropMesh(StageSlice, modelIndex);
+        if (mesh is null) return null;
+        var root = new Node3D { Name = $"ScriptProp_{actorId}_sm{modelIndex}", Visible = true };
+        root.AddChild(new MeshInstance3D
+        {
+            Name = "PropMesh",
+            Mesh = mesh,
+        });
+        _field.AddChild(root);
+        return root;
+    }
+
+    private void HandleScriptActorVisible(int actorId, bool visible)
+    {
+        if (!visible && !_scriptActors.ContainsKey(actorId) && actorId != 0 && actorId != -100)
+            return;
+        Node3D? node = ResolveOrSpawnScriptActor(actorId);
+        if (node is not null)
+            node.Visible = visible;
+    }
+
+    private void HandleScriptActorPlace(WildArmsActorPlacement placement)
+    {
+        Node3D? node = ResolveOrSpawnScriptActor(placement.Actor);
+        if (node is null) return;
+        node.Visible = true;
+        node.Position = Ps2ToGodotPos(placement.X, placement.Y, placement.Z);
+        node.Rotation = Ps2ToGodotRot(placement.RotX, placement.RotY, placement.RotZ);
+    }
+
+    private void HandleScriptActorTrack(WildArmsActorTrack track)
+    {
+        if (!_scriptCutsceneMode && (track.Actor == 0 || track.Actor == -100)) return;
+        _ = ResolveOrSpawnScriptActor(track.Actor);
+        var active = new ActiveActorTrack
+        {
+            ActorId = track.Actor,
+            Steps = track.Steps,
+            Index = 0,
+        };
+        _actorTracks[track.Actor] = active;
+        AdvanceActorTrack(active, 0f);
+    }
+
+    private void HandleScriptActorLook(int actorId, int targetActorId)
+    {
+        Node3D? a = ResolveOrSpawnScriptActor(actorId);
+        Node3D? b = ResolveOrSpawnScriptActor(targetActorId);
+        if (a is null || b is null) return;
+        Vector3 dir = b.GlobalPosition - a.GlobalPosition;
+        dir.Y = 0f;
+        if (dir.LengthSquared() > 1e-4f)
+            a.Rotation = new Vector3(a.Rotation.X, Mathf.Atan2(-dir.X, -dir.Z), a.Rotation.Z);
+    }
+
+    private void HandleScriptActorAttach(int childActor, int parentActor, int slot)
+    {
+        _ = ResolveOrSpawnScriptActor(childActor);
+        _ = ResolveOrSpawnScriptActor(parentActor);
+        _attachedActors.Add((childActor, parentActor, slot));
+    }
+
+    private void HandleScriptScrollingProp(int actorId, int speed, int period, int axis)
+    {
+        Node3D? node = ResolveOrSpawnScriptActor(actorId);
+        if (node is null) return;
+        _scrollingProps.Add(new ScrollingPropState
+        {
+            ActorId = actorId,
+            Speed = speed * 12f,
+            Period = Math.Max(400f, period * 60f),
+            Origin = node.Position,
+            Offset = 0f,
+        });
+    }
+
+    private void HandleScriptCameraTrack(WildArmsCameraTrack track)
+    {
+        _cameraTrack.Keyframes = track.Keyframes;
+        _cameraTrack.NextIndex = 0;
+        _cameraTrack.Active = track.Keyframes.Count > 0;
+        _cameraTrack.HasEye = false;
+        _cameraTrack.HasTarget = false;
+        _cameraTrack.EyeDuration = 0f;
+        _cameraTrack.TargetDuration = 0f;
+        _cameraTrack.FovDuration = 0f;
+        _cameraTrack.RollCurrent = 0f;
+        _cameraTrack.RumbleAmp = 0f;
+        ConsumeCameraKeyframesForBeat(_cutsceneBeat);
+        ApplyCutsceneCamera(0f);
+    }
+
+    private void HandleScriptFade(WildArmsFade fade)
+    {
+        if (_fadeRect is null) return;
+        float fromAvg = (fade.FromR + fade.FromG + fade.FromB) / (3f * 255f);
+        float toAvg = (fade.ToR + fade.ToG + fade.ToB) / (3f * 255f);
+        bool isAdditive = fade.BlendMode == 1;
+        Color baseColor = isAdditive ? new Color(1f, 1f, 1f, 1f) : new Color(0f, 0f, 0f, 1f);
+        _fadeFromColor = new Color(baseColor.R, baseColor.G, baseColor.B, Math.Clamp(fromAvg, 0f, 1f));
+        _fadeToColor = new Color(baseColor.R, baseColor.G, baseColor.B, Math.Clamp(toAvg, 0f, 1f));
+        _fadeElapsed = 0f;
+        _fadeDuration = fade.Frames <= 1 ? 0f : fade.Frames * Ps2FrameSeconds;
+        _fadeActive = _fadeDuration > 0f;
+        _fadeRect.Color = _fadeActive ? _fadeFromColor : _fadeToColor;
+    }
+
+    private void HandleScriptBeatChanged(int beat)
+    {
+        _cutsceneBeat = beat;
+        ConsumeCameraKeyframesForBeat(beat);
+        foreach (ActiveActorTrack track in _actorTracks.Values)
+            AdvanceActorTrack(track, 0f);
+    }
+
+    private void HandleScriptLetterbox(bool enabled)
+    {
+        EnsureCutsceneOverlays();
+        if (_letterboxTop is not null) _letterboxTop.Visible = enabled;
+        if (_letterboxBottom is not null) _letterboxBottom.Visible = enabled;
+    }
+
+    private void ConsumeCameraKeyframesForBeat(int beat)
+    {
+        if (!_cameraTrack.Active) return;
+        while (_cameraTrack.NextIndex < _cameraTrack.Keyframes.Count)
+        {
+            WildArmsCameraKeyframe kf = _cameraTrack.Keyframes[_cameraTrack.NextIndex];
+            if (kf.Beat > beat) break;
+            _cameraTrack.NextIndex++;
+            float dur = kf.Duration > 0 ? kf.Duration * Ps2FrameSeconds : 0f;
+            switch (kf.Type)
+            {
+                case 1: // Eye position
+                {
+                    Vector3 pos = Ps2ToGodotPos(kf.X, kf.Y, kf.Z);
+                    if (!_cameraTrack.HasEye || dur <= 0f)
+                    {
+                        _cameraTrack.EyeStart = pos;
+                        _cameraTrack.EyeEnd = pos;
+                        _cameraTrack.EyeCurrent = pos;
+                        _cameraTrack.EyeElapsed = 0f;
+                        _cameraTrack.EyeDuration = 0f;
+                        _cameraTrack.HasEye = true;
+                    }
+                    else
+                    {
+                        _cameraTrack.EyeStart = _cameraTrack.EyeCurrent;
+                        _cameraTrack.EyeEnd = pos;
+                        _cameraTrack.EyeElapsed = 0f;
+                        _cameraTrack.EyeDuration = dur;
+                    }
+                    break;
+                }
+                case 2: // Look-at target
+                {
+                    Vector3 pos = Ps2ToGodotPos(kf.X, kf.Y, kf.Z);
+                    if (!_cameraTrack.HasTarget || dur <= 0f)
+                    {
+                        _cameraTrack.TargetStart = pos;
+                        _cameraTrack.TargetEnd = pos;
+                        _cameraTrack.TargetCurrent = pos;
+                        _cameraTrack.TargetElapsed = 0f;
+                        _cameraTrack.TargetDuration = 0f;
+                        _cameraTrack.HasTarget = true;
+                    }
+                    else
+                    {
+                        _cameraTrack.TargetStart = _cameraTrack.TargetCurrent;
+                        _cameraTrack.TargetEnd = pos;
+                        _cameraTrack.TargetElapsed = 0f;
+                        _cameraTrack.TargetDuration = dur;
+                    }
+                    break;
+                }
+                case 3: // Roll / tilt
+                    _cameraTrack.RollCurrent = kf.Z * Ps2RotToRad;
+                    break;
+                case 4: // FOV
+                {
+                    float fov = Math.Clamp(kf.X / 100f, 20f, 88f);
+                    if (dur <= 0f)
+                    {
+                        _cameraTrack.FovStart = fov;
+                        _cameraTrack.FovEnd = fov;
+                        _cameraTrack.FovCurrent = fov;
+                        _cameraTrack.FovElapsed = 0f;
+                        _cameraTrack.FovDuration = 0f;
+                    }
+                    else
+                    {
+                        _cameraTrack.FovStart = _cameraTrack.FovCurrent;
+                        _cameraTrack.FovEnd = fov;
+                        _cameraTrack.FovElapsed = 0f;
+                        _cameraTrack.FovDuration = dur;
+                    }
+                    break;
+                }
+                case 12: // Train/scene rumble
+                    _cameraTrack.RumbleAmp = kf.X != 0 ? Math.Clamp(kf.Y / 50f, 0.2f, 2.5f) : 0f;
+                    break;
+            }
+        }
+    }
+
+    private void ApplyCutsceneCamera(float dt)
+    {
+        if (!_cameraTrack.Active || _field is null) return;
+        if (_cameraTrack.EyeDuration > 0f && _cameraTrack.EyeElapsed < _cameraTrack.EyeDuration)
+        {
+            _cameraTrack.EyeElapsed = MathF.Min(_cameraTrack.EyeDuration, _cameraTrack.EyeElapsed + dt);
+            float t = _cameraTrack.EyeElapsed / _cameraTrack.EyeDuration;
+            _cameraTrack.EyeCurrent = _cameraTrack.EyeStart.Lerp(_cameraTrack.EyeEnd, t);
+        }
+        if (_cameraTrack.TargetDuration > 0f && _cameraTrack.TargetElapsed < _cameraTrack.TargetDuration)
+        {
+            _cameraTrack.TargetElapsed = MathF.Min(_cameraTrack.TargetDuration, _cameraTrack.TargetElapsed + dt);
+            float t = _cameraTrack.TargetElapsed / _cameraTrack.TargetDuration;
+            _cameraTrack.TargetCurrent = _cameraTrack.TargetStart.Lerp(_cameraTrack.TargetEnd, t);
+        }
+        if (_cameraTrack.FovDuration > 0f && _cameraTrack.FovElapsed < _cameraTrack.FovDuration)
+        {
+            _cameraTrack.FovElapsed = MathF.Min(_cameraTrack.FovDuration, _cameraTrack.FovElapsed + dt);
+            float t = _cameraTrack.FovElapsed / _cameraTrack.FovDuration;
+            _cameraTrack.FovCurrent = Mathf.Lerp(_cameraTrack.FovStart, _cameraTrack.FovEnd, t);
+        }
+        if (!_cameraTrack.HasEye || !_cameraTrack.HasTarget) return;
+
+        Vector3 rumble = _cameraTrack.RumbleAmp > 0f
+            ? new Vector3(
+                MathF.Sin(_cutsceneClock * 23f) * _cameraTrack.RumbleAmp * 0.45f,
+                MathF.Cos(_cutsceneClock * 31f) * _cameraTrack.RumbleAmp * 0.35f,
+                0f)
+            : Vector3.Zero;
+        Vector3 eye = _cameraTrack.EyeCurrent + rumble;
+        Vector3 target = _cameraTrack.TargetCurrent + rumble * 0.4f;
+        if (eye.DistanceSquaredTo(target) < 0.01f)
+            eye += new Vector3(0f, 10f, 20f);
+        _field.SetCameraScriptMode(true);
+        _field.SetCameraView(eye, target);
+        if (_field.Camera is { } cam)
+        {
+            cam.Fov = _cameraTrack.FovCurrent;
+            cam.LookAtFromPosition(eye, target, Vector3.Up);
+            if (MathF.Abs(_cameraTrack.RollCurrent) > 1e-4f)
+                cam.RotateObjectLocal(Vector3.Forward, _cameraTrack.RollCurrent);
+        }
+    }
+
+    private void AdvanceActorTrack(ActiveActorTrack track, float dt)
+    {
+        if (track.Finished) return;
+        Node3D? node = ResolveOrSpawnScriptActor(track.ActorId);
+        if (node is null) { track.Finished = true; return; }
+
+        // Advance active interpolation.
+        if (track.Moving)
+        {
+            track.MoveElapsed = MathF.Min(track.MoveDuration, track.MoveElapsed + dt);
+            float t = track.MoveDuration > 0f ? track.MoveElapsed / track.MoveDuration : 1f;
+            node.Position = track.MoveStart.Lerp(track.MoveEnd, t);
+            if (track.FaceOnMove)
+            {
+                Vector3 d = track.MoveEnd - track.MoveStart;
+                d.Y = 0f;
+                if (d.LengthSquared() > 1e-3f)
+                    node.Rotation = new Vector3(node.Rotation.X, Mathf.Atan2(-d.X, -d.Z), node.Rotation.Z);
+            }
+            UpdateScriptActorMeshAnimation(track.ActorId, node, walking: true);
+            if (track.MoveElapsed >= track.MoveDuration)
+                track.Moving = false;
+        }
+        else
+        {
+            UpdateScriptActorMeshAnimation(track.ActorId, node, walking: false);
+        }
+
+        if (track.Rotating)
+        {
+            track.RotElapsed = MathF.Min(track.RotDuration, track.RotElapsed + dt);
+            float t = track.RotDuration > 0f ? track.RotElapsed / track.RotDuration : 1f;
+            node.Rotation = new Vector3(
+                Mathf.LerpAngle(track.RotStart.X, track.RotEnd.X, t),
+                Mathf.LerpAngle(track.RotStart.Y, track.RotEnd.Y, t),
+                Mathf.LerpAngle(track.RotStart.Z, track.RotEnd.Z, t));
+            if (track.RotElapsed >= track.RotDuration)
+                track.Rotating = false;
+        }
+
+        // Process ready steps.
+        int safety = 0;
+        while (track.Index < track.Steps.Count && safety++ < 64)
+        {
+            WildArmsPathStep step = track.Steps[track.Index];
+            switch (step.Kind)
+            {
+                case WildArmsPathStepKind.WaitBeat:
+                    if (_cutsceneBeat < step.A) return;
+                    track.Index++;
+                    break;
+                case WildArmsPathStepKind.WaitComplete:
+                    if (track.Moving || track.Rotating) return;
+                    track.Index++;
+                    break;
+                case WildArmsPathStepKind.Move:
+                {
+                    if (track.Moving) return;
+                    Vector3 dest = Ps2ToGodotPos(step.A, step.B, step.C);
+                    if (_hasStaticRoomBounds && step.B == 0)
+                        dest.Y = _roomFloorY;
+                    int frames = step.D;
+                    if (frames == -1 || frames == 0)
+                    {
+                        node.Visible = true;
+                        node.Position = dest;
+                    }
+                    else
+                    {
+                        node.Visible = true;
+                        track.MoveStart = node.Position;
+                        track.MoveEnd = dest;
+                        track.MoveElapsed = 0f;
+                        track.MoveDuration = Math.Abs(frames) * Ps2FrameSeconds;
+                        track.FaceOnMove = frames > 0;
+                        track.Moving = true;
+                    }
+                    track.Index++;
+                    if (track.Moving) return;
+                    break;
+                }
+                case WildArmsPathStepKind.Waypoint:
+                {
+                    if (track.Moving) return;
+                    Vector3 dest = Ps2ToGodotPos(step.A, step.B, step.C);
+                    if (_hasStaticRoomBounds && step.B == 0)
+                        dest.Y = _roomFloorY;
+                    float dist = node.Position.DistanceTo(dest);
+                    float spd = Math.Max(20f, Math.Abs(step.D) * 4f);
+                    node.Visible = true;
+                    track.MoveStart = node.Position;
+                    track.MoveEnd = dest;
+                    track.MoveElapsed = 0f;
+                    track.MoveDuration = Math.Max(Ps2FrameSeconds, dist / spd);
+                    track.FaceOnMove = true;
+                    track.Moving = true;
+                    track.Index++;
+                    return;
+                }
+                case WildArmsPathStepKind.Rotate:
+                {
+                    Vector3 rot = Ps2ToGodotRot(step.A, step.B, step.C);
+                    int frames = step.D;
+                    if (frames <= 0)
+                    {
+                        node.Rotation = rot;
+                    }
+                    else
+                    {
+                        track.RotStart = node.Rotation;
+                        track.RotEnd = rot;
+                        track.RotElapsed = 0f;
+                        track.RotDuration = frames * Ps2FrameSeconds;
+                        track.Rotating = true;
+                    }
+                    track.Index++;
+                    break;
+                }
+                case WildArmsPathStepKind.PlayAnimation:
+                    track.CurrentAnim = step.A & 0x7FFF;
+                    track.Index++;
+                    break;
+                default:
+                    track.Index++;
+                    break;
+            }
+        }
+        if (track.Index >= track.Steps.Count && !track.Moving && !track.Rotating)
+            track.Finished = true;
+    }
+
+    private void UpdateScriptActorMeshAnimation(int actorId, Node3D node, bool walking)
+    {
+        if (actorId is 0 or -100 or -101 or -102 or -103)
+        {
+            int partyIndex = actorId < 0 ? -(actorId + 100) : 0;
+            MeshInstance3D? mi = node.GetNodeOrNull<MeshInstance3D>("DrifterAvatar/RetailDrifterMesh")
+                ?? node.GetNodeOrNull<MeshInstance3D>("RetailDrifterMesh");
+            if (mi is null) return;
+            if (!walking && partyIndex == 0 && StageSlice == 906 && _map is not null
+                && _content.LoadVirginiaSeatedMesh(_map) is { } seatedMesh)
+            {
+                if (!ReferenceEquals(mi.Mesh, seatedMesh)) mi.Mesh = seatedMesh;
+                return;
+            }
+            ArrayMesh[] frames = walking
+                ? _content.LoadDrifterWalkFrames(partyIndex)
+                : _content.LoadDrifterIdleFrames(partyIndex);
+            if (frames.Length > 0)
+            {
+                int idx = (int)(_cutsceneClock * (walking ? 12f : 6f)) % frames.Length;
+                if (!ReferenceEquals(mi.Mesh, frames[idx])) mi.Mesh = frames[idx];
+            }
+        }
+        else if (node.GetNodeOrNull<MeshInstance3D>("NpcMesh") is { } npcMi && _map is not null)
+        {
+            ArrayMesh[] frames = _content.LoadSliceNpcFrames(_map, StageSlice, 42, 43, 44, 45, 19);
+            if (frames.Length == 0)
+                frames = _content.LoadSliceNpcFrames(_map, 910, 42, 43, 44, 45, 19);
+            if (frames.Length > 1)
+            {
+                int idx = (int)(_cutsceneClock * (walking ? 10f : 5f)) % frames.Length;
+                if (!ReferenceEquals(npcMi.Mesh, frames[idx])) npcMi.Mesh = frames[idx];
+            }
+        }
+    }
+
+    private bool AnyActorTrackBusy()
+    {
+        foreach (ActiveActorTrack t in _actorTracks.Values)
+            if (t.Moving || t.Rotating) return true;
+        return false;
+    }
+
+    private void TickScriptCutscene(float dt)
+    {
+        _cutsceneClock += dt;
+
+        // Tick screen fade (0x0F).
+        if (_fadeActive && _fadeRect is not null)
+        {
+            _fadeElapsed = MathF.Min(_fadeDuration, _fadeElapsed + dt);
+            float t = _fadeDuration > 0f ? _fadeElapsed / _fadeDuration : 1f;
+            _fadeRect.Color = _fadeFromColor.Lerp(_fadeToColor, t);
+            if (_fadeElapsed >= _fadeDuration)
+                _fadeActive = false;
+        }
+
+        // Tick concurrent actor tracks (0x19).
+        foreach (ActiveActorTrack track in _actorTracks.Values)
+            AdvanceActorTrack(track, dt);
+
+        // Tick scrolling scenery props (hook 2).
+        foreach (ScrollingPropState sp in _scrollingProps)
+        {
+            if (_scriptActors.TryGetValue(sp.ActorId, out Node3D? node) && GodotObject.IsInstanceValid(node))
+            {
+                sp.Offset = (sp.Offset + sp.Speed * dt) % sp.Period;
+                node.Position = sp.Origin + new Vector3(-sp.Offset, 0f, 0f);
+            }
+        }
+
+        // Tick camera keyframe track (hook 2082).
+        ApplyCutsceneCamera(dt);
+
+        // Tick auto-advance timer on scripted dialogue balloons.
+        if (_eventVm is { WaitingForMessage: true } && _dialogueAutoAdvanceTimer > 0f)
+        {
+            _dialogueAutoAdvanceTimer -= dt;
+            if (_dialogueAutoAdvanceTimer <= 0f)
+                AdvanceEvent();
+        }
+    }
+
+    private bool IsScriptWaitSatisfied(Wild3EventVm vm)
+    {
+        return vm.WaitMode switch
+        {
+            -1 => !_fadeActive,
+            -3 => !_cameraTrack.IsInterpolating,
+            -4 => !AnyActorTrackBusy(),
+            _ => true,
+        };
+    }
+
+    /// <summary>Ends the active scripted cutscene cleanly and hands off to Prologue Select (if prologue hub) or gameplay.</summary>
+    public void FinishScriptCutscene()
+    {
+        _scriptCutsceneMode = false;
+        _dialogueAutoAdvanceTimer = 0f;
+        HandleScriptLetterbox(false);
+        _fadeActive = false;
+        if (_fadeRect is not null) _fadeRect.Color = new Color(0f, 0f, 0f, 0f);
+        if (_dialoguePanel is not null) _dialoguePanel.Visible = false;
+        if (_field is not null) _field.SetCameraScriptMode(false);
+        if (_content.World.ValueCount > 500) _content.World[500] = 1;
+        if (_content.World.CompletedPrologues == 0
+            && string.Equals(StageName, "d50.bin", StringComparison.OrdinalIgnoreCase))
+        {
+            OpenPrologueSelect();
+        }
+    }
+}
