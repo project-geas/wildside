@@ -75,7 +75,7 @@ public partial class TitleSequence : Control
     private AudioStreamPlayer? _bgmPlayer;
     private AudioStreamPlayer? _sfxPlayer;
     private int _selected;
-    private bool _confirm, _moveUp, _moveDown, _newGame;
+    private bool _confirm, _moveUp, _moveDown;
     private float _idleSeconds;
 
     /// <summary>Seconds of title-screen inactivity before the retail opening movie attract loop plays.</summary>
@@ -274,7 +274,6 @@ public partial class TitleSequence : Control
         string path = Path.Combine(Path.GetDirectoryName(_content.OpeningMovie) ?? "", TheaterMovies[_theaterCursor]);
         if (!File.Exists(path)) return false;
         CloseSoundTest();
-        _newGame = false;
         _bgmPlayer?.Stop();
         var player = new MoviePlayer { Name = "EX File Theater Movie" };
         player.SetAnchorsPreset(LayoutPreset.FullRect);
@@ -480,6 +479,11 @@ public partial class TitleSequence : Control
             return;
         }
         BuildScreen(title, frame);
+        if (_content.BootMoviePending)
+        {
+            _content.BootMoviePending = false;
+            if (File.Exists(_content.OpeningMovie)) StartOpeningMovie();
+        }
     }
 
     /// <summary>Builds the screen: the logo in its own picture, and the menu over it.</summary>
@@ -905,18 +909,8 @@ public partial class TitleSequence : Control
         }
         if (item.Id == Wild3Title.Item.NewGame)
         {
-            if (!File.Exists(_content.OpeningMovie))
-            {
-                _notice.Text = "The opening movie is not in the installation.";
-                _notice.Visible = true;
-                return;
-            }
-            // Reset saved stage coordinates so New Game always enters the disc's opening stage.
-            _content.World.StageModule = -1;
-            _content.World.MapSlice = -1;
-            // A new game opens on the disc's own opening movie; the game proper waits behind it.
-            StartOpeningMovie();
-            _newGame = true;
+            // Retail New Game goes straight to the opening stage; the movie belongs to the boot, not to New Game.
+            StartNewGame();
             return;
         }
         if (item.Id == Wild3Title.Item.OpeningMovie)
@@ -1063,18 +1057,21 @@ public partial class TitleSequence : Control
             movie.QueueFree();
             Movie = null;
         }
-        if (!_newGame)
-        {
-            _bgmPlayer?.Play();
-            return;
-        }
-        // Retail Wild Arms 3 opening flow: New Game enters SCUS_972.03 NewGameStage (D50 New Runaway Express) with Virginia leading.
-        _newGame = false;
+        _bgmPlayer?.Play();
+    }
+
+    /// <summary>
+    /// Starts a new game the way the retail New Game does: the D50 New Runaway Express opening with Virginia leading
+    /// and the converged party. <paramref name="changeScene"/> false prepares the campaign without leaving the title.
+    /// </summary>
+    public void StartNewGame(bool changeScene = true)
+    {
         _content.World.Clear();
         if (_content.Catalog is { } catalog) _content.World.ConvergeFullParty(catalog);
         _content.World.ActiveLeaderIndex = 0;
         _content.World.StageModule = _content.Interpreter is { } ngInterp ? ngInterp.Stage("d50.bin").Index : -1;
         _content.World.MapSlice = -1;
+        if (!changeScene) return;
         _bgmPlayer?.Stop();
         _ = GetNode<SceneManager>("/root/SceneManager").ChangeScene(StageScene.Scene);
     }

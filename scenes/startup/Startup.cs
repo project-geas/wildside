@@ -66,7 +66,12 @@ public partial class Startup : Control
         if (_captureInstallerPath.Length > 0) _captureDelayFrames = 3;
     }
 
-    private void StartTitle() => _ = GetNode<SceneManager>("/root/SceneManager").ChangeScene(TitleScene);
+    private void StartTitle()
+    {
+        // Switching the console on plays the opening movie before the title, as the retail boot does.
+        _content.BootMoviePending = true;
+        _ = GetNode<SceneManager>("/root/SceneManager").ChangeScene(TitleScene);
+    }
 
     private void BuildInstaller()
     {

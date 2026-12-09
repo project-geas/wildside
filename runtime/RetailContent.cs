@@ -312,6 +312,12 @@ public partial class RetailContent : Node
     /// <summary>Master audio mute flag respected by title, stage, and battle audio players.</summary>
     public bool AudioMuted { get; set; }
 
+    /// <summary>
+    /// Set when the console has just been switched on: the retail boot plays the opening movie before the title logo.
+    /// The title clears it when it starts the movie, so a return to the title does not play it again.
+    /// </summary>
+    public bool BootMoviePending { get; set; }
+
     /// <summary>Effective BGM volume in decibels (muted to -80 dB when <see cref="AudioMuted"/> is true).</summary>
     public float EffectiveBgmVolumeDb => AudioMuted ? -80f : BgmVolumeDb;
 

@@ -98,7 +98,8 @@ engine's graphics panel and its controls panel) and the title waits while it is 
 
 ### What `New Game` begins
 
-`New Game` plays the disc's own opening movie and then hands over to the stage scene. The retail's own code says
+`New Game` hands over to the stage scene directly; the opening movie plays once at boot, before the title, as a retail
+longplay of the US disc shows (movie, then the logos and title, then New Game straight into the opening). The retail's own code says
 which stage a new game begins in, and it says it twice: at `0x0028E51C`, where the retail's own "start a new game"
 screen — the one that asks the player `Start a new game?` — changes to it, and at `0x002A757C`, where the retail's
 title menu changes to it. Both state the same pair: the stage module 18, `d50.bin`, in the map's slice 905, which the

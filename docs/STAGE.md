@@ -619,7 +619,7 @@ where any of them stands.
 
 ## What the game does with it
 
-`New Game` on the title opens on the disc's own opening movie, and the game proper waits behind it. The stage scene
+`New Game` on the title goes straight to the game proper (the opening movie plays at boot, before the title). The stage scene
 (`scenes/stage/`) opens the stage a new game begins in — the stage module the retail's own code names, read out of the
 installed executable — and shows it: the stage's module out of the installed event programs, the stage's title and its
 tag as the disc spells them, the engine's field handed the stage's document — the stage's own ground, its walk surface

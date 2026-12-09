@@ -185,19 +185,28 @@ public partial class StageSceneContracts : Node
                 GetViewport().GetTexture().GetImage().SavePng(Path.Combine(_capture, "stage.png"));
             }
 
-            // The title: a new game opens on the disc's own opening movie.
+            // The title: as in the retail longplay, a new game goes straight to the D50 opening stage, with no movie first.
             var title = GD.Load<PackedScene>("res://scenes/title/title.tscn").Instantiate<TitleSequence>();
             AddChild(title);
             await Frames(2);
             if (title.Selected != 0) throw new InvalidOperationException("The title does not begin on New Game.");
-            title._UnhandledInput(new InputEventAction { Action = "ps_start", Pressed = true });
-            await Frames(2);
-            if (title.Movie is null) throw new InvalidOperationException("A new game does not open on the disc's opening movie.");
-            if (title.Movie.Finished) throw new InvalidOperationException("The opening movie is already over.");
+            if (title.Movie is not null) throw new InvalidOperationException("The title plays the boot movie without a boot.");
+            {
+                var ngContent = GetNode<Runtime.RetailContent>("/root/RetailContent");
+                int keepStage = ngContent.World.StageModule, keepSlice = ngContent.World.MapSlice;
+                title.StartNewGame(changeScene: false);
+                if (title.Movie is not null) throw new InvalidOperationException("A new game opens on a movie; retail goes straight to the opening stage.");
+                if (ngContent.World.StageModule != ngContent.Interpreter!.Stage("d50.bin").Index)
+                    throw new InvalidOperationException($"A new game enters stage module {ngContent.World.StageModule}, not D50.");
+                if (ngContent.World.MapSlice != -1 || ngContent.World.ActiveLeaderIndex != 0)
+                    throw new InvalidOperationException("A new game does not enter D50's own slice with Virginia leading.");
+                ngContent.World.StageModule = keepStage;
+                ngContent.World.MapSlice = keepSlice;
+            }
             title.QueueFree();
             await Frames(2);
 
-            // Verify the exact New Game -> StageScene handoff (what TitleSequence.FinishActiveMovie sets):
+            // Verify the exact New Game -> StageScene handoff (what TitleSequence.StartNewGame sets):
             // Virginia must be standing on top of the New Runaway Express train near (0,0,0), NOT underground on empty dirt.
             {
                 var ngContent = GetNode<Runtime.RetailContent>("/root/RetailContent");
