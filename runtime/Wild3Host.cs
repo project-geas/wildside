@@ -100,6 +100,13 @@ public sealed class Wild3Host : IWildArmsHost
     public event Action<int>? CutsceneBeatChanged;
     public event Action<bool>? LetterboxRequested;
     public event Action? MessageCloseRequested;
+    public event Action<WildArmsWindow>? WindowOpenRequested;
+    public event Action<WildArmsActorAnimation>? ActorAnimationRequested;
+    public event Action<WildArmsSceneTint>? SceneTintRequested;
+    public event Action<WildArmsScreenOverlay>? ScreenOverlayRequested;
+    public event Action<WildArmsScriptEffect>? ScriptEffectRequested;
+    public event Action<int>? SubsystemRequested;
+    public event Action<WildArmsPartyRoster>? PartyRosterRequested;
 
     public int GetGameValue(int id) => id >= 0 && id < _world.ValueCount ? _world[id] : 0;
 
@@ -119,6 +126,8 @@ public sealed class Wild3Host : IWildArmsHost
     {
         if (_field is { } field) field.AdvanceDialogue();
     }
+
+    public void OpenWindow(in WildArmsWindow window) => WindowOpenRequested?.Invoke(window);
 
     public void CloseMessage()
     {
@@ -213,6 +222,18 @@ public sealed class Wild3Host : IWildArmsHost
     public void SetCutsceneBeat(int beat) => CutsceneBeatChanged?.Invoke(beat);
 
     public void SetLetterbox(bool enabled) => LetterboxRequested?.Invoke(enabled);
+
+    public void PlayActorAnimation(in WildArmsActorAnimation animation) => ActorAnimationRequested?.Invoke(animation);
+
+    public void SetSceneTint(in WildArmsSceneTint tint) => SceneTintRequested?.Invoke(tint);
+
+    public void SetScreenOverlay(in WildArmsScreenOverlay overlay) => ScreenOverlayRequested?.Invoke(overlay);
+
+    public void TriggerEffect(in WildArmsScriptEffect effect) => ScriptEffectRequested?.Invoke(effect);
+
+    public void InvokeSubsystem(int subsystemId) => SubsystemRequested?.Invoke(subsystemId);
+
+    public void SetPartyRoster(in WildArmsPartyRoster roster) => PartyRosterRequested?.Invoke(roster);
 
     /// <summary>The active battle started by the script host, if any.</summary>
     public Wild3Battle? ActiveBattle { get; private set; }

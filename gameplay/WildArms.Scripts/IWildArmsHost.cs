@@ -28,6 +28,9 @@ public interface IWildArmsHost
     /// <summary>Waits until the player has advanced the message that is showing.</summary>
     void WaitForMessage();
 
+    /// <summary>Opens a message window with mode, speaker id, and optional layout rectangle.</summary>
+    void OpenWindow(in WildArmsWindow window) { }
+
     /// <summary>Closes the currently open message window.</summary>
     void CloseMessage() { }
 
@@ -52,6 +55,9 @@ public interface IWildArmsHost
     /// <summary>Starts a concurrent choreography track on an actor.</summary>
     void StartActorTrack(in WildArmsActorTrack track) { }
 
+    /// <summary>Plays a scripted animation on an actor (<c>0x15</c>).</summary>
+    void PlayActorAnimation(in WildArmsActorAnimation animation) { }
+
     /// <summary>Turns an actor's gaze toward another actor.</summary>
     void LookActorAt(int actor, int targetActor) { }
 
@@ -75,6 +81,21 @@ public interface IWildArmsHost
 
     /// <summary>Toggles cinematic letterbox bars.</summary>
     void SetLetterbox(bool enabled) { }
+
+    /// <summary>Applies a scene ambient tint / lighting scale (<c>0x16</c> / <c>0x1F</c>).</summary>
+    void SetSceneTint(in WildArmsSceneTint tint) { }
+
+    /// <summary>Applies a screen-space motion-blur/tint overlay (<c>0x1E</c>).</summary>
+    void SetScreenOverlay(in WildArmsScreenOverlay overlay) { }
+
+    /// <summary>Triggers a scripted visual effect or battle event (<c>0x1C</c>).</summary>
+    void TriggerEffect(in WildArmsScriptEffect effect) { }
+
+    /// <summary>Invokes a game subsystem menu/service (<c>0x21</c>) with the current accumulator/variable state.</summary>
+    void InvokeSubsystem(int subsystemId) { }
+
+    /// <summary>Configures the active party roster slots (<c>0x23</c>).</summary>
+    void SetPartyRoster(in WildArmsPartyRoster roster) { }
 
     /// <summary>Starts the battle with the formation the script names.</summary>
     void StartBattle(int formation);

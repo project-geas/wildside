@@ -240,11 +240,12 @@ public partial class StageSceneContracts : Node
                     await Frames(2);
 
                     int sl = ngScene.StageSlice;
-                    if (captureDir is not null && sl != 905 && ngScene.CurrentFadeAlpha < 0.25f && capturedSlices.Add(sl))
+                    if (sl != 905 && (captureDir is null || ngScene.CurrentFadeAlpha < 0.25f) && capturedSlices.Add(sl))
                     {
                         await Frames(6);
                         GD.Print($"NEWGAME_SLICE_{sl}: beat={ngScene.EventVm?.CutsceneBeat} dlg={ngScene.ActiveDialogue}");
-                        GetViewport().GetTexture().GetImage().SavePng(Path.Combine(captureDir, $"01_slice_{sl}.png"));
+                        if (captureDir is not null)
+                            GetViewport().GetTexture().GetImage().SavePng(Path.Combine(captureDir, $"01_slice_{sl}.png"));
                     }
                     if (captureDir is not null && sl == 910 && !capturedLights && ngScene.ActiveDialogue.Contains("lights", StringComparison.OrdinalIgnoreCase))
                     {

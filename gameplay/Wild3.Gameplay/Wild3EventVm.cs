@@ -118,8 +118,31 @@ public sealed class Wild3EventVm
     /// <summary>Program counter offsets recorded when <see cref="EnableTrace"/> is enabled.</summary>
     public IReadOnlyList<int> TraceLog => _trace;
 
-    /// <summary>Most recent BGM track ID requested by opcode <c>0x19</c>, or -1 if none.</summary>
+    private int _previousBgmId = -1;
+
+    /// <summary>Most recent BGM track ID requested by opcode <c>0x1B</c>, or -1 if none.</summary>
     public int CurrentBgmId { get; private set; } = -1;
+
+    /// <summary>Most recent window opened by opcode <c>0x03</c>, if any.</summary>
+    public WildArmsWindow? CurrentWindow { get; private set; }
+
+    /// <summary>Most recent actor animation requested by opcode <c>0x15</c>, if any.</summary>
+    public WildArmsActorAnimation? LastActorAnimation { get; private set; }
+
+    /// <summary>Most recent scene tint requested by opcodes <c>0x16</c> / <c>0x1F</c>, if any.</summary>
+    public WildArmsSceneTint? LastSceneTint { get; private set; }
+
+    /// <summary>Most recent screen overlay requested by opcode <c>0x1E</c>, if any.</summary>
+    public WildArmsScreenOverlay? ActiveScreenOverlay { get; private set; }
+
+    /// <summary>Most recent scripted effect requested by opcode <c>0x1C</c>, if any.</summary>
+    public WildArmsScriptEffect? LastScriptEffect { get; private set; }
+
+    /// <summary>Most recent subsystem id invoked by opcode <c>0x21</c>, or -1 if none.</summary>
+    public int LastSubsystem { get; private set; } = -1;
+
+    /// <summary>Most recent party roster configured by opcode <c>0x23</c>, if any.</summary>
+    public WildArmsPartyRoster? LastPartyRoster { get; private set; }
 
     /// <summary>Current dialogue window mode set by opcode <c>0x03</c>.</summary>
     public byte WindowMode => _windowMode;
@@ -216,7 +239,15 @@ public sealed class Wild3EventVm
         LastCamera = null;
         ExecutedInstructions = 0;
         _trace.Clear();
+        _previousBgmId = -1;
         CurrentBgmId = -1;
+        CurrentWindow = null;
+        LastActorAnimation = null;
+        LastSceneTint = null;
+        ActiveScreenOverlay = null;
+        LastScriptEffect = null;
+        LastSubsystem = -1;
+        LastPartyRoster = null;
         MaxCallDepth = 0;
         Array.Clear(_actorFacings);
         LastEffectOrBattle = -1;
@@ -280,7 +311,7 @@ public sealed class Wild3EventVm
         Opcodes.Register(0x02, "exit", ScriptOperandLayout.None, OpExit);
         Opcodes.Register(0x03, "win_open", ScriptOperandLayout.Measured(MeasureWinOpen), OpWinOpen);
         Opcodes.Register(0x04, "win_close", ScriptOperandLayout.None, OpWinClose);
-        Opcodes.Register(0x05, "win_close_wait", ScriptOperandLayout.None, OpWinClose);
+        Opcodes.Register(0x05, "win_close_wait", ScriptOperandLayout.None, OpWinCloseWait);
         Opcodes.Register(0x06, "text", ScriptOperandLayout.Measured(MeasureText), OpText);
         Opcodes.Register(0x07, "text_wait", ScriptOperandLayout.Measured(MeasureText), OpText);
         Opcodes.Register(0x08, "assign", ScriptOperandLayout.Measured(MeasureAssign), OpAssign);
@@ -296,8 +327,8 @@ public sealed class Wild3EventVm
         Opcodes.Register(0x12, "push_arg", ScriptOperandLayout.Measured(MeasureExprRead), OpPushArg);
         Opcodes.Register(0x13, "args_begin", ScriptOperandLayout.None, OpArgsBegin);
         Opcodes.Register(0x14, "args_end", ScriptOperandLayout.None, OpArgsEnd);
-        Opcodes.Register(0x15, "flag_trig", LayoutFixed(6), OpSkipAll);
-        Opcodes.Register(0x16, "cam_set", LayoutFixed(14), OpCamera);
+        Opcodes.Register(0x15, "act_anim", LayoutFixed(6), OpActorAnim);
+        Opcodes.Register(0x16, "scene_tint", LayoutFixed(14), OpSceneTint);
         Opcodes.Register(0x17, "act_show", LayoutFixed(2), OpActorShow);
         Opcodes.Register(0x18, "act_hide", LayoutFixed(2), OpActorHide);
         Opcodes.Register(0x19, "act_path", ScriptOperandLayout.Measured(MeasureActorPath), OpActorPath);
@@ -305,12 +336,12 @@ public sealed class Wild3EventVm
         Opcodes.Register(0x1B, "bgm", LayoutFixed(3), OpPlayBgm);
         Opcodes.Register(0x1C, "effect_battle", LayoutFixed(5), OpEffectBattle);
         Opcodes.Register(0x1D, "act_face", LayoutFixed(4), OpActorFace);
-        Opcodes.Register(0x1E, "light", LayoutFixed(10), OpSkipAll);
-        Opcodes.Register(0x1F, "cam_move", LayoutFixed(14), OpCamera);
+        Opcodes.Register(0x1E, "screen_overlay", LayoutFixed(10), OpScreenOverlay);
+        Opcodes.Register(0x1F, "scene_tint_move", LayoutFixed(14), OpSceneTint);
         Opcodes.Register(0x20, "act_look", LayoutFixed(4), OpActorLook);
-        Opcodes.Register(0x21, "subsys", ScriptOperandLayout.None, OpSkipAll);
-        Opcodes.Register(0x22, "sys_param", LayoutFixed(2), OpSkipAll);
-        Opcodes.Register(0x23, "sys_param5", LayoutFixed(10), OpSkipAll);
+        Opcodes.Register(0x21, "subsys", ScriptOperandLayout.None, OpSubsystem);
+        Opcodes.Register(0x22, "battle_formation", LayoutFixed(2), OpBattleFormation);
+        Opcodes.Register(0x23, "party_roster", LayoutFixed(10), OpPartyRoster);
     }
 
     private static ScriptOperandLayout LayoutFixed(int bytes) =>
@@ -651,16 +682,41 @@ public sealed class Wild3EventVm
     {
         _windowMode = context.Reader.ReadByte();
         _speakerId = context.Reader.ReadInt16();
-        if (_windowMode == 3) context.Reader.Skip(10);
-        else if (_windowMode == 4) context.Reader.Skip(6);
+        short style = 0, x = 0, y = 0, w = 0, h = 0;
+        if (_windowMode == 3)
+        {
+            style = context.Reader.ReadInt16();
+            x = context.Reader.ReadInt16();
+            y = context.Reader.ReadInt16();
+            w = context.Reader.ReadInt16();
+            h = context.Reader.ReadInt16();
+        }
+        else if (_windowMode == 4)
+        {
+            style = context.Reader.ReadInt16();
+            x = context.Reader.ReadInt16();
+            y = context.Reader.ReadInt16();
+        }
+        var win = new WildArmsWindow(_windowMode, _speakerId, style, x, y, w, h);
+        CurrentWindow = win;
+        context.Host.OpenWindow(win);
     }
 
     private void OpWinClose(ScriptContext context)
     {
         _speakerId = -1;
         _windowMode = 0;
+        CurrentWindow = null;
         WaitingForMessage = false;
         context.Host.CloseMessage();
+    }
+
+    private void OpWinCloseWait(ScriptContext context)
+    {
+        OpWinClose(context);
+        WaitMode = -5;
+        WaitFrames = 1;
+        context.Wait();
     }
 
     private void OpText(ScriptContext context)
@@ -830,11 +886,14 @@ public sealed class Wild3EventVm
 
     private void OpEffectBattle(ScriptContext context)
     {
+        short id = context.Reader.ReadInt16();
+        short param = context.Reader.ReadInt16();
         byte mode = context.Reader.ReadByte();
-        ushort id = context.Reader.ReadUInt16();
-        _ = context.Reader.ReadUInt16();
         LastEffectOrBattle = id;
-        if (mode == 1)
+        var eff = new WildArmsScriptEffect(id, param, mode);
+        LastScriptEffect = eff;
+        context.Host.TriggerEffect(eff);
+        if (mode == 1 && id >= 0)
             context.Host.StartBattle(id);
     }
 
@@ -858,15 +917,28 @@ public sealed class Wild3EventVm
         }
     }
 
-    private void OpCamera(ScriptContext context)
+    private void OpActorAnim(ScriptContext context)
     {
-        short x = context.Reader.ReadInt16();
-        short y = context.Reader.ReadInt16();
-        short z = context.Reader.ReadInt16();
-        context.Reader.Skip(8);
-        var cam = new WildArmsCamera(x, z, y, -1, 0);
-        LastCamera = cam;
-        context.Host.SetCamera(cam);
+        short actor = context.Reader.ReadInt16();
+        short animId = context.Reader.ReadInt16();
+        short flags = context.Reader.ReadInt16();
+        var anim = new WildArmsActorAnimation(actor, animId, flags);
+        LastActorAnimation = anim;
+        context.Host.PlayActorAnimation(anim);
+    }
+
+    private void OpSceneTint(ScriptContext context)
+    {
+        short fromR = context.Reader.ReadInt16();
+        short fromG = context.Reader.ReadInt16();
+        short fromB = context.Reader.ReadInt16();
+        short toR = context.Reader.ReadInt16();
+        short toG = context.Reader.ReadInt16();
+        short toB = context.Reader.ReadInt16();
+        short durationOrSpeed = context.Reader.ReadInt16();
+        var tint = new WildArmsSceneTint(fromR, fromG, fromB, toR, toG, toB, durationOrSpeed);
+        LastSceneTint = tint;
+        context.Host.SetSceneTint(tint);
     }
 
     private void OpActorShow(ScriptContext context)
@@ -969,16 +1041,39 @@ public sealed class Wild3EventVm
 
     private void OpPlaySfx(ScriptContext context)
     {
-        uint id = context.Reader.ReadUInt24();
-        context.Host.PlaySound(new WildArmsSound(0, (int)id, 127, 0));
+        byte sfxId = context.Reader.ReadByte();
+        byte volume = context.Reader.ReadByte();
+        byte flags = context.Reader.ReadByte();
+        if ((flags & 0x80) != 0)
+            context.Host.StopSound(new WildArmsSound(0, sfxId, 0, 0));
+        else
+            context.Host.PlaySound(new WildArmsSound(0, sfxId, volume > 0 ? Math.Clamp((int)volume, 1, 127) : 127, 0));
     }
 
     private void OpPlayBgm(ScriptContext context)
     {
-        uint id = context.Reader.ReadUInt24();
-        CurrentBgmId = (int)id;
-        if (id == 0) context.Host.StopSound(new WildArmsSound(1, 0, 0, 0));
-        else context.Host.PlaySound(new WildArmsSound(1, (int)id, 127, 0));
+        byte trackId = context.Reader.ReadByte();
+        _ = context.Reader.ReadUInt16();
+        if (trackId == 0)
+        {
+            if (CurrentBgmId > 0) _previousBgmId = CurrentBgmId;
+            CurrentBgmId = 0;
+            context.Host.StopSound(new WildArmsSound(1, 0, 0, 0));
+        }
+        else if (trackId == 0xFF)
+        {
+            if (_previousBgmId > 0)
+            {
+                CurrentBgmId = _previousBgmId;
+                context.Host.PlaySound(new WildArmsSound(1, _previousBgmId, 127, 0));
+            }
+        }
+        else
+        {
+            if (CurrentBgmId > 0) _previousBgmId = CurrentBgmId;
+            CurrentBgmId = trackId;
+            context.Host.PlaySound(new WildArmsSound(1, trackId, 127, 0));
+        }
     }
 
     private void OpActorFace(ScriptContext context)
@@ -988,9 +1083,43 @@ public sealed class Wild3EventVm
         if (actor >= 0) { if (actor < _actorFacings.Length) _actorFacings[actor] = direction; context.Host.FaceActor(actor, direction); }
     }
 
-    private void OpSkipAll(ScriptContext context)
+    private void OpScreenOverlay(ScriptContext context)
     {
-        if (context.Reader.Remaining > 0) context.Reader.Skip(context.Reader.Remaining);
+        short alpha = context.Reader.ReadInt16();
+        short x = context.Reader.ReadInt16();
+        short y = context.Reader.ReadInt16();
+        short width = context.Reader.ReadInt16();
+        short height = context.Reader.ReadInt16();
+        var overlay = new WildArmsScreenOverlay(alpha, x, y, width, height);
+        ActiveScreenOverlay = overlay;
+        context.Host.SetScreenOverlay(overlay);
+    }
+
+    private void OpSubsystem(ScriptContext context)
+    {
+        int subsysId = context.Variables.Count > 0 ? context.Variables[0] : _accumulator;
+        LastSubsystem = subsysId;
+        context.Host.InvokeSubsystem(subsysId);
+    }
+
+    private void OpBattleFormation(ScriptContext context)
+    {
+        short formationId = context.Reader.ReadInt16();
+        LastEffectOrBattle = formationId;
+        if (formationId >= 0)
+            context.Host.StartBattle(formationId);
+    }
+
+    private void OpPartyRoster(ScriptContext context)
+    {
+        short count = context.Reader.ReadInt16();
+        short s0 = context.Reader.ReadInt16();
+        short s1 = context.Reader.ReadInt16();
+        short s2 = context.Reader.ReadInt16();
+        short s3 = context.Reader.ReadInt16();
+        var roster = new WildArmsPartyRoster(count, s0, s1, s2, s3);
+        LastPartyRoster = roster;
+        context.Host.SetPartyRoster(roster);
     }
 
     private string DecodeEventText(ScriptContext context, ReadOnlySpan<byte> text, out string? inlineSpeaker, out int autoAdvanceFrames)

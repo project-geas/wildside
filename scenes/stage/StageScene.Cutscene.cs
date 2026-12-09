@@ -90,6 +90,7 @@ public partial class StageScene
     // Cinematic letterbox bars driven by hook 2005.
     private ColorRect? _letterboxTop;
     private ColorRect? _letterboxBottom;
+    private ColorRect? _screenOverlayRect;
     
     /// <summary>True when a scripted cutscene event (such as a stage's auto-run <c>ev[0]</c>) is actively controlling the scene.</summary>
     public bool ScriptCutsceneActive => _scriptCutsceneMode && _eventMachine is { Status: ScriptStatus.Running or ScriptStatus.Waiting };
@@ -135,6 +136,18 @@ public partial class StageScene
         };
         parent.AddChild(_letterboxTop);
         parent.AddChild(_letterboxBottom);
+        _screenOverlayRect = new ColorRect
+        {
+            Name = "ScriptScreenOverlay",
+            Color = new Color(0.08f, 0.05f, 0.03f, 0f),
+            Visible = false,
+            MouseFilter = Control.MouseFilterEnum.Ignore,
+            AnchorLeft = 0f,
+            AnchorRight = 1f,
+            AnchorTop = 0f,
+            AnchorBottom = 1f,
+        };
+        parent.AddChild(_screenOverlayRect);
     }
 
     private void ClearSliceCutsceneState()
@@ -170,6 +183,10 @@ public partial class StageScene
         host.FadeRequested += HandleScriptFade;
         host.CutsceneBeatChanged += HandleScriptBeatChanged;
         host.LetterboxRequested += HandleScriptLetterbox;
+        host.ActorAnimationRequested += HandleScriptActorAnimation;
+        host.SceneTintRequested += HandleScriptSceneTint;
+        host.ScreenOverlayRequested += HandleScriptScreenOverlay;
+        host.PartyRosterRequested += HandleScriptPartyRoster;
         host.MessageCloseRequested += () =>
         {
             if (_dialoguePanel is not null) _dialoguePanel.Visible = false;
@@ -761,6 +778,7 @@ public partial class StageScene
         _scriptCutsceneMode = false;
         _dialogueAutoAdvanceTimer = 0f;
         HandleScriptLetterbox(false);
+        if (_screenOverlayRect is not null) _screenOverlayRect.Visible = false;
         _fadeActive = false;
         if (_fadeRect is not null) _fadeRect.Color = new Color(0f, 0f, 0f, 0f);
         if (_dialoguePanel is not null) _dialoguePanel.Visible = false;
@@ -771,5 +789,39 @@ public partial class StageScene
         {
             OpenPrologueSelect();
         }
+    }
+
+    private void HandleScriptActorAnimation(WildArmsActorAnimation anim)
+    {
+        Node3D? node = ResolveOrSpawnScriptActor(anim.Actor);
+        if (node is null) return;
+        bool walking = (anim.AnimationId & 0xFF) is 1 or 2;
+        UpdateScriptActorMeshAnimation(anim.Actor, node, walking);
+    }
+
+    private void HandleScriptSceneTint(WildArmsSceneTint tint)
+    {
+        if (_field?.GetNodeOrNull<WorldEnvironment>("StageWorldEnvironment") is { Environment: { } env })
+        {
+            float r = Math.Clamp(tint.ToR / 4096f, 0.25f, 1.5f);
+            float g = Math.Clamp(tint.ToG / 4096f, 0.25f, 1.5f);
+            float b = Math.Clamp(tint.ToB / 4096f, 0.25f, 1.5f);
+            env.AmbientLightEnergy = Math.Clamp((r + g + b) / 3f, 0.35f, 1.35f);
+        }
+    }
+
+    private void HandleScriptScreenOverlay(WildArmsScreenOverlay overlay)
+    {
+        EnsureCutsceneOverlays();
+        if (_screenOverlayRect is null) return;
+        float alpha = Math.Clamp(overlay.Alpha / 255f, 0f, 0.65f);
+        _screenOverlayRect.Visible = alpha > 0.01f;
+        _screenOverlayRect.Color = new Color(0.10f, 0.06f, 0.03f, alpha);
+    }
+
+    private void HandleScriptPartyRoster(WildArmsPartyRoster roster)
+    {
+        if (roster.Slot0 >= 0 && roster.Slot0 < _content.World.Party.Count)
+            _content.World.ActiveLeaderIndex = roster.Slot0;
     }
 }

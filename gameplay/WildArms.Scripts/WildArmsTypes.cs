@@ -84,3 +84,21 @@ public readonly record struct WildArmsCameraTrack(IReadOnlyList<WildArmsCameraKe
 
 /// <summary>A screen fade or flash transition requested by a script.</summary>
 public readonly record struct WildArmsFade(byte FromR, byte FromG, byte FromB, byte ToR, byte ToG, byte ToB, byte BlendMode, byte Frames);
+
+/// <summary>A dialogue or announcement window opened by opcode <c>0x03</c>.</summary>
+public readonly record struct WildArmsWindow(byte Mode, short SpeakerId, short Style, short X, short Y, short Width, short Height);
+
+/// <summary>An actor animation command requested by opcode <c>0x15</c>.</summary>
+public readonly record struct WildArmsActorAnimation(int Actor, int AnimationId, int Flags);
+
+/// <summary>A scene ambient tint / color scale transition requested by opcodes <c>0x16</c> / <c>0x1F</c> (4096 = 1.0).</summary>
+public readonly record struct WildArmsSceneTint(int FromR, int FromG, int FromB, int ToR, int ToG, int ToB, int DurationOrSpeed);
+
+/// <summary>A screen-space blur/tint overlay requested by opcode <c>0x1E</c>.</summary>
+public readonly record struct WildArmsScreenOverlay(int Alpha, int X, int Y, int Width, int Height);
+
+/// <summary>A visual effect or scripted encounter trigger requested by opcode <c>0x1C</c>.</summary>
+public readonly record struct WildArmsScriptEffect(int Id, int Parameter, int Mode);
+
+/// <summary>A scripted party roster configuration requested by opcode <c>0x23</c>.</summary>
+public readonly record struct WildArmsPartyRoster(int Count, int Slot0, int Slot1, int Slot2, int Slot3);
