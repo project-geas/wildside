@@ -82,6 +82,7 @@ public partial class StageScene
     private float _cutsceneClock;
     private bool _scriptCutsceneMode;
     private float _dialogueAutoAdvanceTimer;
+    private bool _windowIsAnnouncement;
 
     // Screen fade interpolation state driven by 0x0F FADE.
     private bool _fadeActive;
@@ -202,6 +203,7 @@ public partial class StageScene
         {
             if (_dialoguePanel is not null) _dialoguePanel.Visible = false;
             _dialogueAutoAdvanceTimer = 0f;
+            _windowIsAnnouncement = false;
         };
     }
 
@@ -791,6 +793,17 @@ public partial class StageScene
         foreach (ActiveActorTrack track in _actorTracks.Values)
             AdvanceActorTrack(track, dt);
 
+        // Tick attached child actors (hook 56 / 2077): keep child anchored to parent transform.
+        foreach ((int childId, int parentId, int slot) in _attachedActors)
+        {
+            if (_scriptActors.TryGetValue(childId, out Node3D? child) && GodotObject.IsInstanceValid(child)
+                && _scriptActors.TryGetValue(parentId, out Node3D? parent) && GodotObject.IsInstanceValid(parent))
+            {
+                if (child.Position.DistanceSquaredTo(parent.Position) > 100000f || slot < 0)
+                    child.Position = parent.Position;
+            }
+        }
+
         // Tick scrolling scenery props (hook 2).
         foreach (ScrollingPropState sp in _scrollingProps)
         {
@@ -881,10 +894,10 @@ public partial class StageScene
 
     private void HandleScriptWindowOpen(WildArmsWindow window)
     {
+        _windowIsAnnouncement = window.Mode == 3 && window.Width >= 200 && window.Height >= 48;
         if (_dialoguePanel is null) return;
-        if (window.Mode == 3 && window.Width >= 200 && window.Height >= 48)
+        if (_windowIsAnnouncement)
         {
-            // Mode 3 announcement / PA window: center cleanly near top/bottom using retail proportions.
             Vector2 vp = GetViewport()?.GetVisibleRect().Size ?? new Vector2(1280f, 720f);
             float sx = vp.X / 640f;
             float sy = vp.Y / 224f;

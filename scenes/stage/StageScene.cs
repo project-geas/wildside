@@ -5327,6 +5327,12 @@ public partial class StageScene : Node3D
     private void UpdateSpeechBalloonPosition()
     {
         if (_dialoguePanel is null || !_dialoguePanel.Visible) return;
+        if (_windowIsAnnouncement)
+        {
+            if (_dialogueTail is not null) _dialogueTail.Visible = false;
+            if (_dialogueTailOutline is not null) _dialogueTailOutline.Visible = false;
+            return;
+        }
         Vector2 vp = GetViewport()?.GetVisibleRect().Size ?? new Vector2(1280f, 720f);
         if (vp.X < 320f || vp.Y < 200f) vp = new Vector2(1280f, 720f);
         Vector2 panelSize = _dialoguePanel.GetCombinedMinimumSize();

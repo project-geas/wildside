@@ -318,7 +318,7 @@ public sealed class Wild3EventVm
         Opcodes.Register(0x04, "win_close", ScriptOperandLayout.None, OpWinClose);
         Opcodes.Register(0x05, "win_close_wait", ScriptOperandLayout.None, OpWinCloseWait);
         Opcodes.Register(0x06, "text", ScriptOperandLayout.Measured(MeasureText), OpText);
-        Opcodes.Register(0x07, "text_wait", ScriptOperandLayout.Measured(MeasureText), OpText);
+        Opcodes.Register(0x07, "text_wait", ScriptOperandLayout.Measured(MeasureText), OpTextWait);
         Opcodes.Register(0x08, "assign", ScriptOperandLayout.Measured(MeasureAssign), OpAssign);
         Opcodes.Register(0x09, "jmp", LayoutFixed(3), OpJump);
         Opcodes.Register(0x0A, "break", LayoutFixed(3), OpBreak);
@@ -726,7 +726,11 @@ public sealed class Wild3EventVm
         context.Wait();
     }
 
-    private void OpText(ScriptContext context)
+    private void OpText(ScriptContext context) => ShowDecodedText(context, allowAutoAdvance: true);
+
+    private void OpTextWait(ScriptContext context) => ShowDecodedText(context, allowAutoAdvance: false);
+
+    private void ShowDecodedText(ScriptContext context, bool allowAutoAdvance)
     {
         ReadOnlySpan<byte> raw = context.Reader.ReadBytes(context.Reader.Remaining);
         int textLength = raw.Length > 0 ? raw.Length - 1 : 0;
@@ -735,7 +739,7 @@ public sealed class Wild3EventVm
         string speaker = !string.IsNullOrEmpty(inlineSpeaker)
             ? inlineSpeaker
             : (_catalog?.ResolveSpeakerName(_speakerId) ?? "");
-        context.Host.ShowMessage(new WildArmsMessage(speaker, _speakerId, decoded, autoAdvanceFrames));
+        context.Host.ShowMessage(new WildArmsMessage(speaker, _speakerId, decoded, allowAutoAdvance ? autoAdvanceFrames : 0));
         context.Wait();
     }
 
@@ -1111,26 +1115,27 @@ public sealed class Wild3EventVm
     private void OpPlayBgm(ScriptContext context)
     {
         byte trackId = context.Reader.ReadByte();
-        _ = context.Reader.ReadUInt16();
+        ushort flags = context.Reader.ReadUInt16();
+        int fadeParam = (flags & 0xFF) > 0 ? Math.Clamp(flags & 0xFF, 0, 63) : 0;
         if (trackId == 0)
         {
             if (CurrentBgmId > 0) _previousBgmId = CurrentBgmId;
             CurrentBgmId = 0;
-            context.Host.StopSound(new WildArmsSound(1, 0, 0, 0));
+            context.Host.StopSound(new WildArmsSound(1, 0, 0, fadeParam));
         }
         else if (trackId == 0xFF)
         {
             if (_previousBgmId > 0)
             {
                 CurrentBgmId = _previousBgmId;
-                context.Host.PlaySound(new WildArmsSound(1, _previousBgmId, 127, 0));
+                context.Host.PlaySound(new WildArmsSound(1, _previousBgmId, 127, fadeParam));
             }
         }
         else
         {
             if (CurrentBgmId > 0) _previousBgmId = CurrentBgmId;
             CurrentBgmId = trackId;
-            context.Host.PlaySound(new WildArmsSound(1, trackId, 127, 0));
+            context.Host.PlaySound(new WildArmsSound(1, trackId, 127, fadeParam));
         }
     }
 
