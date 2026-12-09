@@ -839,6 +839,7 @@ public partial class StageScene : Node3D
                     if (hasStaticRoom || InOverworld) continue;
                     float spanX = maxX - minX;
                     float spanY = maxY - minY;
+                    if (spanX > 5000f) { _isDynamicVehicleStage = true; }
                     if (!_scriptCutsceneMode && spanX > 5000f && !placedTerrain)
                     {
                         // Align the real desert canyon & railroad tracks directly beneath the train cars:

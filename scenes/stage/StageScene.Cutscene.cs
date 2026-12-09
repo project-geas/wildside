@@ -80,6 +80,11 @@ public partial class StageScene
     private readonly List<ScrollingPropState> _scrollingProps = [];
     private readonly List<(int Child, int Parent, int Slot)> _attachedActors = [];
     private readonly ActiveCameraTrack _cameraTrack = new();
+    private IReadOnlyList<WildArmsCameraKeyframe>? _savedBeatKeyframes;
+    private int _savedBeatNextIndex;
+    private CenterContainer? _openingTitleOverlay;
+    private float _openingTitleElapsed;
+    private float _openingTitleDuration;
 
     private int _cutsceneBeat;
     private float _cutsceneClock;
@@ -181,6 +186,11 @@ public partial class StageScene
         _dialogueAutoAdvanceTimer = 0f;
         if (_chapterCard is not null) _chapterCard.Visible = false;
         _chapterCardTimer = 0f;
+        _savedBeatKeyframes = null;
+        _savedBeatNextIndex = 0;
+        _openingTitleDuration = 0f;
+        _openingTitleElapsed = 0f;
+        if (_openingTitleOverlay is not null) _openingTitleOverlay.Visible = false;
 
     }
 
@@ -417,6 +427,21 @@ public partial class StageScene
 
     private void HandleScriptCameraTrack(WildArmsCameraTrack track)
     {
+        if (track.AutoAdvance)
+        {
+            _openingTitleDuration = 0f;
+            if (_openingTitleOverlay is not null) _openingTitleOverlay.Visible = false;
+            if (_cameraTrack.Active && !_cameraTrack.AutoAdvance && _cameraTrack.Keyframes.Count > 0)
+            {
+                _savedBeatKeyframes = _cameraTrack.Keyframes;
+                _savedBeatNextIndex = _cameraTrack.NextIndex;
+            }
+        }
+        else if (!track.AutoAdvance)
+        {
+            _savedBeatKeyframes = null;
+            _savedBeatNextIndex = 0;
+        }
         _cameraTrack.Keyframes = track.Keyframes;
         _cameraTrack.NextIndex = 0;
         _cameraTrack.Active = track.Keyframes.Count > 0;
@@ -500,6 +525,15 @@ public partial class StageScene
     private void HandleScriptBeatChanged(int beat)
     {
         _cutsceneBeat = beat;
+        if (_cameraTrack.AutoAdvance && _savedBeatKeyframes is not null && beat >= 100)
+        {
+            _cameraTrack.Keyframes = _savedBeatKeyframes;
+            _cameraTrack.NextIndex = _savedBeatNextIndex;
+            _cameraTrack.AutoAdvance = false;
+            _cameraTrack.Active = true;
+            _savedBeatKeyframes = null;
+            _savedBeatNextIndex = 0;
+        }
         ConsumeCameraKeyframesForBeat(beat);
         foreach (ActiveActorTrack track in _actorTracks.Values)
             AdvanceActorTrack(track, 0f);
@@ -909,6 +943,27 @@ public partial class StageScene
             }
         }
 
+        // Tick centered opening title overlay (hook 39: 2s fade-in, 5s hold, 2s fade-out).
+        if (_openingTitleDuration > 0f && _openingTitleOverlay is not null)
+        {
+            _openingTitleElapsed += dt;
+            if (_openingTitleElapsed >= _openingTitleDuration)
+            {
+                _openingTitleOverlay.Visible = false;
+                _openingTitleDuration = 0f;
+            }
+            else
+            {
+                float alpha = _openingTitleElapsed < 2f
+                    ? _openingTitleElapsed / 2f
+                    : (_openingTitleElapsed > _openingTitleDuration - 2f
+                        ? (_openingTitleDuration - _openingTitleElapsed) / 2f
+                        : 1f);
+                _openingTitleOverlay.Modulate = new Color(1f, 1f, 1f, Math.Clamp(alpha, 0f, 1f));
+                _openingTitleOverlay.Visible = true;
+            }
+        }
+
         // Tick camera keyframe track (hook 2082).
         ApplyCutsceneCamera(dt);
 
@@ -1078,7 +1133,55 @@ public partial class StageScene
     {
         if (hook == 39 && a1 == 35)
         {
-            ShowChapterTitleCard("WILD ARMS 3", "New Runaway Express");
+            ShowCenteredOpeningTitle("WILD ARMS 3", "Prologue  —  New Runaway Express", 9f);
+        }
+    }
+
+    private void ShowCenteredOpeningTitle(string mainTitle, string subtitle, float durationSeconds)
+    {
+        if (_openingTitleOverlay is null)
+        {
+            _openingTitleOverlay = new CenterContainer
+            {
+                Name = "OpeningTitleOverlay",
+                AnchorLeft = 0f,
+                AnchorTop = 0f,
+                AnchorRight = 1f,
+                AnchorBottom = 1f,
+                MouseFilter = Control.MouseFilterEnum.Ignore,
+                Visible = false,
+            };
+            var box = new VBoxContainer { Alignment = BoxContainer.AlignmentMode.Center };
+            box.AddThemeConstantOverride("separation", 14);
+            var titleLbl = new Label
+            {
+                Text = mainTitle,
+                HorizontalAlignment = HorizontalAlignment.Center,
+            };
+            titleLbl.AddThemeFontSizeOverride("font_size", 56);
+            titleLbl.AddThemeColorOverride("font_color", new Color(0.98f, 0.94f, 0.84f));
+            titleLbl.AddThemeColorOverride("font_outline_color", new Color(0.08f, 0.05f, 0.03f, 0.9f));
+            titleLbl.AddThemeConstantOverride("outline_size", 6);
+            var subLbl = new Label
+            {
+                Text = subtitle,
+                HorizontalAlignment = HorizontalAlignment.Center,
+            };
+            subLbl.AddThemeFontSizeOverride("font_size", 24);
+            subLbl.AddThemeColorOverride("font_color", new Color(0.95f, 0.78f, 0.45f));
+            subLbl.AddThemeColorOverride("font_outline_color", new Color(0.08f, 0.05f, 0.03f, 0.85f));
+            subLbl.AddThemeConstantOverride("outline_size", 4);
+            box.AddChild(titleLbl);
+            box.AddChild(subLbl);
+            _openingTitleOverlay.AddChild(box);
+            AddChild(_openingTitleOverlay);
+        }
+        _openingTitleElapsed = 0f;
+        _openingTitleDuration = durationSeconds;
+        if (_openingTitleOverlay is not null)
+        {
+            _openingTitleOverlay.Modulate = new Color(1f, 1f, 1f, 0f);
+            _openingTitleOverlay.Visible = true;
         }
     }
 
