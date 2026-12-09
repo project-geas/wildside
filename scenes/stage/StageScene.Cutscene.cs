@@ -82,16 +82,21 @@ public partial class StageScene
     private readonly ActiveCameraTrack _cameraTrack = new();
     private IReadOnlyList<WildArmsCameraKeyframe>? _savedBeatKeyframes;
     private int _savedBeatNextIndex;
-    private CenterContainer? _openingTitleOverlay;
+    private Control? _openingTitleOverlay;
     private float _openingTitleElapsed;
     private float _openingTitleDuration;
-    private Control? _starfieldOverlay;
-    private bool _starfieldActive;
-    private bool _shootingStarActive;
+    private Control? _cloudOverlay;
+    private bool _cloudsActive;
+    private IReadOnlyList<Wild3PictureSheet>? _slicePictures;
+    private int _slicePicturesOf = -1;
     private OmniLight3D? _arkGlowLight;
-    private readonly List<(ColorRect Rect, float BaseAlpha, float Phase, float Speed)> _starDots = [];
-    private readonly List<(TextureRect Rect, float BaseX, float Speed)> _skyClouds = [];
-    private ColorRect? _shootingStarRect;
+    private readonly List<(TextureRect Rect, float Speed)> _cloudLayers = [];
+
+    /// <summary>The storm's three bands, lit as the retail longplay shows them: olive, blue grey and dark olive.</summary>
+    private static readonly Color[] CloudTints =
+    [
+        new(0.40f, 0.38f, 0.17f, 1f), new(0.24f, 0.26f, 0.28f, 1f), new(0.26f, 0.26f, 0.12f, 1f),
+    ];
 
     private int _cutsceneBeat;
     private float _cutsceneClock;
@@ -198,10 +203,9 @@ public partial class StageScene
         _openingTitleDuration = 0f;
         _openingTitleElapsed = 0f;
         if (_openingTitleOverlay is not null) _openingTitleOverlay.Visible = false;
-        _starfieldActive = false;
-        _shootingStarActive = false;
+        _cloudsActive = false;
         if (_arkGlowLight is not null && GodotObject.IsInstanceValid(_arkGlowLight)) { _arkGlowLight.QueueFree(); _arkGlowLight = null; }
-        if (_starfieldOverlay is not null) _starfieldOverlay.Visible = false;
+        if (_cloudOverlay is not null) _cloudOverlay.Visible = false;
 
     }
 
@@ -992,42 +996,19 @@ public partial class StageScene
             }
         }
 
-        // Tick twinkling starfield, drifting twilight clouds, and shooting star (hook 4 / hook 5).
-        if (_starfieldActive && _starfieldOverlay is { Visible: true })
+        // Drift the opening's storm clouds (hook 4), each layer at its own pace, wrapping round.
+        if (_cloudsActive && _cloudOverlay is { Visible: true })
         {
-            for (int si = 0; si < _starDots.Count; si++)
+            LayOverPicture(_cloudOverlay);
+            foreach ((TextureRect layer, float speed) in _cloudLayers)
             {
-                var st = _starDots[si];
-                float twinkle = 0.55f + 0.45f * MathF.Sin(_cutsceneClock * st.Speed + st.Phase);
-                st.Rect.Color = new Color(0.96f, 0.95f, 1.0f, st.BaseAlpha * twinkle);
-            }
-            for (int ci = 0; ci < _skyClouds.Count; ci++)
-            {
-                var cl = _skyClouds[ci];
-                float x = (cl.BaseX + _cutsceneClock * cl.Speed) % 1.4f - 0.2f;
-                cl.Rect.AnchorLeft = x;
-                cl.Rect.AnchorRight = x + 0.36f;
-            }
-            if (_shootingStarRect is not null)
-            {
-                float cycle = _cutsceneClock % 4.5f;
-                bool showStreak = _shootingStarActive && cycle < 0.75f;
-                _shootingStarRect.Visible = showStreak;
-                if (showStreak)
-                {
-                    float u = cycle / 0.75f;
-                    float sx = 0.18f + u * 0.58f;
-                    float sy = 0.12f + u * 0.24f;
-                    _shootingStarRect.AnchorLeft = sx;
-                    _shootingStarRect.AnchorRight = sx;
-                    _shootingStarRect.AnchorTop = sy;
-                    _shootingStarRect.AnchorBottom = sy;
-                    float a = MathF.Sin(u * MathF.PI) * 0.92f;
-                    _shootingStarRect.Color = new Color(1.0f, 0.96f, 0.84f, a);
-                }
+                float x = layer.Position.X - speed * dt;
+                if (x < -640f) x += 1280f;
+                layer.Position = new Vector2(x, layer.Position.Y);
             }
         }
 
+        if (_openingTitleOverlay is { Visible: true }) LayOverPicture(_openingTitleOverlay);
         // Tick centered opening title overlay (hook 39: 2s fade-in, 5s hold, 2s fade-out).
         if (_openingTitleDuration > 0f && _openingTitleOverlay is not null)
         {
@@ -1245,14 +1226,11 @@ public partial class StageScene
     {
         if (hook == 4)
         {
-            _starfieldActive = !_starfieldActive;
-            EnsureStarfieldOverlay();
-            if (_starfieldOverlay is not null) _starfieldOverlay.Visible = _starfieldActive;
-            if (_starfieldActive) ApplyOpeningSkyPalette(true);
-        }
-        else if (hook == 5)
-        {
-            _shootingStarActive = !_shootingStarActive;
+            // the opening's storm clouds over black, out of the slice's own cloud pictures
+            _cloudsActive = a1 != 0;
+            EnsureCloudOverlay();
+            if (_cloudOverlay is not null) _cloudOverlay.Visible = _cloudsActive;
+            if (_cloudsActive) ApplyOpeningSkyPalette(true);
         }
         else if (hook == 3 && _field?.GetNodeOrNull<WorldEnvironment>("FilgaiaSky") is { Environment: { } env3 })
         {
@@ -1282,102 +1260,89 @@ public partial class StageScene
             float intensity = Math.Clamp(a2 / 1024f, 0.5f, 3.0f);
             _arkGlowLight.LightEnergy = 3.5f * intensity;
         }
-        else if (hook == 39 && a1 == 35)
+        else if (hook == 39)
         {
-            ShowCenteredOpeningTitle("WILD ARMS 3", "Prologue  —  New Runaway Express", 9f);
+            // one of the slice's pictures, a4 by a5, centred on the picture: the opening's caption is picture 35, 512 by 128
+            ShowSlicePicture(a1, a4, a5, 9f);
         }
     }
 
-    private void EnsureStarfieldOverlay()
+    /// <summary>The current slice's pictures, read once a slice.</summary>
+    private IReadOnlyList<Wild3PictureSheet>? SlicePictures()
     {
-        if (_starfieldOverlay is not null) return;
-        _starfieldOverlay = new Control
+        if (_slicePicturesOf != StageSlice)
         {
-            Name = "CutsceneStarfieldOverlay",
-            AnchorLeft = 0f,
-            AnchorTop = 0f,
-            AnchorRight = 1f,
-            AnchorBottom = 0.72f,
+            _slicePicturesOf = StageSlice;
+            _slicePictures = _content.LoadSlicePictures(StageSlice);
+        }
+        return _slicePictures;
+    }
+
+    /// <summary>
+    /// One of the slice's pictures as a texture. A picture the script draws wider than it is stored, such as the 512 by
+    /// 128 captions stored as 256 by 256, holds its rows side by side, so its pixels are read again at the drawn size.
+    /// </summary>
+    private ImageTexture? SlicePictureTexture(int index, int width, int height)
+    {
+        if (SlicePictures() is not { } pictures || index < 0 || index >= pictures.Count || !pictures[index].Sized) return null;
+        Wild3PictureSheet sheet = pictures[index];
+        bool redrawn = width > 0 && height > 0 && width * height == sheet.Width * sheet.Height;
+        return ImageTexture.CreateFromImage(Image.CreateFromData(
+            redrawn ? width : sheet.Width, redrawn ? height : sheet.Height, false, Image.Format.Rgba8, sheet.Pixels));
+    }
+
+    /// <summary>Lays a layer of the console's 640 by 448 pixels over the 4:3 picture.</summary>
+    private void LayOverPicture(Control layer)
+    {
+        Vector2 vp = GetViewport()?.GetVisibleRect().Size ?? new Vector2(1280f, 720f);
+        float frameWidth = vp.Y * 4f / 3f;
+        layer.Scale = new Vector2(frameWidth / 640f, vp.Y / 448f);
+        layer.Position = new Vector2((vp.X - frameWidth) * 0.5f, 0f);
+    }
+
+    /// <summary>
+    /// The D50 opening's storm: black, with the slice's three cloud bands (pictures 44 to 46) drifting over it, lit
+    /// in the olive grey of the retail longplay.
+    /// </summary>
+    private void EnsureCloudOverlay()
+    {
+        if (_cloudOverlay is not null) return;
+        _cloudOverlay = new Control
+        {
+            Name = "OpeningCloudOverlay",
+            Size = new Vector2(640f, 448f),
+            ClipContents = true,
             MouseFilter = Control.MouseFilterEnum.Ignore,
             Visible = false,
         };
-        _starDots.Clear();
-        _skyClouds.Clear();
-        uint seed = 0x57413353u;
-        for (int i = 0; i < 120; i++)
+        _cloudOverlay.AddChild(new ColorRect { Color = Colors.Black, Size = new Vector2(640f, 448f), MouseFilter = Control.MouseFilterEnum.Ignore });
+        _cloudLayers.Clear();
+        var add = new CanvasItemMaterial { BlendMode = CanvasItemMaterial.BlendModeEnum.Add };
+        for (int band = 0; band < 3; band++)
         {
-            seed = seed * 1664525u + 1013904223u;
-            float rx = ((seed >> 8) & 0xFFFF) / 65535f;
-            seed = seed * 1664525u + 1013904223u;
-            float ry = ((seed >> 8) & 0xFFFF) / 65535f;
-            seed = seed * 1664525u + 1013904223u;
-            float sz = 1.6f + (((seed >> 8) & 0xFF) / 255f) * 2.4f;
-            float baseA = (0.30f + (((seed >> 16) & 0xFF) / 255f) * 0.65f) * (1.0f - ry * 0.55f);
-            float phase = (((seed >> 24) & 0xFF) / 255f) * MathF.Tau;
-            float speed = 1.4f + (i % 5) * 0.55f;
-            var dot = new ColorRect
+            if (SlicePictureTexture(44 + band, 0, 0) is not { } clouds) continue;
+            // each band is spread over the whole picture, twice side by side so that it can drift and wrap
+            for (int copy = 0; copy < 2; copy++)
             {
-                AnchorLeft = rx,
-                AnchorRight = rx,
-                AnchorTop = ry,
-                AnchorBottom = ry,
-                OffsetRight = sz,
-                OffsetBottom = sz,
-                Color = new Color(0.96f, 0.95f, 1.0f, baseA),
-                MouseFilter = Control.MouseFilterEnum.Ignore,
-            };
-            _starfieldOverlay.AddChild(dot);
-            _starDots.Add((dot, baseA, phase, speed));
+                var layer = new TextureRect
+                {
+                    Texture = clouds,
+                    ExpandMode = TextureRect.ExpandModeEnum.IgnoreSize,
+                    StretchMode = TextureRect.StretchModeEnum.Scale,
+                    FlipV = band == 1,
+                    Position = new Vector2(copy * 640f - band * 210f, -90f + (band - 1) * 40f),
+                    Size = new Vector2(640f, 628f),
+                    Material = add,
+                    Modulate = CloudTints[band],
+                    MouseFilter = Control.MouseFilterEnum.Ignore,
+                };
+                _cloudOverlay.AddChild(layer);
+                _cloudLayers.Add((layer, 8f + band * 5f));
+            }
         }
-        // Soft feathered radial-gradient cloud wisps (never sharp-edged rectangles).
-        var wispGrad = new Gradient();
-        wispGrad.SetOffset(0, 0f);
-        wispGrad.SetColor(0, new Color(0.62f, 0.36f, 0.34f, 0.22f));
-        wispGrad.AddPoint(0.45f, new Color(0.42f, 0.24f, 0.28f, 0.10f));
-        wispGrad.SetOffset(wispGrad.GetPointCount() - 1, 1f);
-        wispGrad.SetColor(wispGrad.GetPointCount() - 1, new Color(0.20f, 0.12f, 0.20f, 0f));
-        var wispTex = new GradientTexture2D
-        {
-            Gradient = wispGrad,
-            Fill = GradientTexture2D.FillEnum.Radial,
-            FillFrom = new Vector2(0.5f, 0.5f),
-            FillTo = new Vector2(0.5f, 0f),
-            Width = 256,
-            Height = 96,
-        };
-        for (int ci = 0; ci < 5; ci++)
-        {
-            float baseX = ci * 0.27f;
-            float topY = 0.54f + (ci % 3) * 0.14f;
-            var cloud = new TextureRect
-            {
-                Texture = wispTex,
-                ExpandMode = TextureRect.ExpandModeEnum.IgnoreSize,
-                StretchMode = TextureRect.StretchModeEnum.Scale,
-                AnchorLeft = baseX,
-                AnchorRight = baseX + 0.42f,
-                AnchorTop = topY,
-                AnchorBottom = topY + 0.22f,
-                MouseFilter = Control.MouseFilterEnum.Ignore,
-            };
-            _starfieldOverlay.AddChild(cloud);
-            _skyClouds.Add((cloud, baseX, 0.012f + ci * 0.003f));
-        }
-        // Shooting star streak (active while hook 5 is enabled).
-        _shootingStarRect = new ColorRect
-        {
-            OffsetRight = 64f,
-            OffsetBottom = 2.5f,
-            RotationDegrees = 22f,
-            Color = new Color(1.0f, 0.96f, 0.84f, 0f),
-            Visible = false,
-            MouseFilter = Control.MouseFilterEnum.Ignore,
-        };
-        _starfieldOverlay.AddChild(_shootingStarRect);
-        AddChild(_starfieldOverlay);
+        AddChild(_cloudOverlay);
+        if (_openingTitleOverlay is not null) MoveChild(_openingTitleOverlay, GetChildCount() - 1);
         if (_fadeRect is not null) MoveChild(_fadeRect, GetChildCount() - 1);
-        if (_openingTitleOverlay is not null)
-            MoveChild(_openingTitleOverlay, GetChildCount() - 1);
     }
 
     private void ApplyOpeningSkyPalette(bool nightSkyActive)
@@ -1404,53 +1369,31 @@ public partial class StageScene
         }
     }
 
-    private void ShowCenteredOpeningTitle(string mainTitle, string subtitle, float durationSeconds)
+    /// <summary>Shows one of the slice's pictures centred on the picture, fading in over 2 s and out over the last 2.</summary>
+    private void ShowSlicePicture(int index, int width, int height, float durationSeconds)
     {
-        if (_openingTitleOverlay is null)
+        if (SlicePictureTexture(index, width, height) is not { } texture) return;
+        _openingTitleOverlay?.QueueFree();
+        _openingTitleOverlay = new Control
         {
-            _openingTitleOverlay = new CenterContainer
-            {
-                Name = "OpeningTitleOverlay",
-                AnchorLeft = 0f,
-                AnchorTop = 0f,
-                AnchorRight = 1f,
-                AnchorBottom = 1f,
-                MouseFilter = Control.MouseFilterEnum.Ignore,
-                Visible = false,
-            };
-            var box = new VBoxContainer { Alignment = BoxContainer.AlignmentMode.Center };
-            box.AddThemeConstantOverride("separation", 14);
-            var titleLbl = new Label
-            {
-                Text = mainTitle,
-                HorizontalAlignment = HorizontalAlignment.Center,
-            };
-            titleLbl.AddThemeFontSizeOverride("font_size", 56);
-            titleLbl.AddThemeColorOverride("font_color", new Color(0.98f, 0.94f, 0.84f));
-            titleLbl.AddThemeColorOverride("font_outline_color", new Color(0.08f, 0.05f, 0.03f, 0.9f));
-            titleLbl.AddThemeConstantOverride("outline_size", 6);
-            var subLbl = new Label
-            {
-                Text = subtitle,
-                HorizontalAlignment = HorizontalAlignment.Center,
-            };
-            subLbl.AddThemeFontSizeOverride("font_size", 24);
-            subLbl.AddThemeColorOverride("font_color", new Color(0.95f, 0.78f, 0.45f));
-            subLbl.AddThemeColorOverride("font_outline_color", new Color(0.08f, 0.05f, 0.03f, 0.85f));
-            subLbl.AddThemeConstantOverride("outline_size", 4);
-            box.AddChild(titleLbl);
-            box.AddChild(subLbl);
-            _openingTitleOverlay.AddChild(box);
-            AddChild(_openingTitleOverlay);
-            if (_fadeRect is not null) MoveChild(_fadeRect, GetChildCount() - 1);
-        }
+            Name = "SlicePictureOverlay",
+            Size = new Vector2(640f, 448f),
+            MouseFilter = Control.MouseFilterEnum.Ignore,
+        };
+        Vector2 size = texture.GetSize();
+        _openingTitleOverlay.AddChild(new TextureRect
+        {
+            Texture = texture,
+            Position = (new Vector2(640f, 448f) - size) * 0.5f,
+            Size = size,
+            MouseFilter = Control.MouseFilterEnum.Ignore,
+        });
+        AddChild(_openingTitleOverlay);
+        if (_fadeRect is not null) MoveChild(_fadeRect, GetChildCount() - 1);
+        LayOverPicture(_openingTitleOverlay);
         _openingTitleElapsed = 0f;
         _openingTitleDuration = durationSeconds;
-        if (_openingTitleOverlay is not null)
-        {
-            _openingTitleOverlay.Modulate = new Color(1f, 1f, 1f, 0f);
-            _openingTitleOverlay.Visible = true;
-        }
+        _openingTitleOverlay.Modulate = new Color(1f, 1f, 1f, 0f);
     }
 
     private void HandleScriptSubsystem(int subsystemId)

@@ -894,3 +894,12 @@ under it set in by the quote's width), and the speaker's portrait faded into the
 window: its white lines sit at the picture's top left. The disc breaks its own lines.
 
 Stage hook 2005 is not a letterbox: the longplay shows no bars through the D50 opening, which calls it.
+
+## The D50 opening's storm and caption
+
+Slice 905 carries the opening's own pictures: the night storm sky (33), the captions (35 to 39, each 512 by 128 stored
+as 256 by 256 with its rows side by side), the `WILD ARMS 3` lettering (40), cloud pictures (41, 44 to 46), rain
+streaks (42) and a rock (43). The script calls stage hook 4 with 1 to start the storm, and hook 39 with a picture,
+width and height to show a caption: `39 35 0 0 512 128` is "It was a dark and stormy night...", which the longplay
+shows centred at (64, 160) on the 640 by 448 screen. The storm is drawn from cloud pictures 44 to 46, drifting over
+black in the longplay's olive and grey; the clouds' exact motion is the stage module's own and is approximated.

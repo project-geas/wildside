@@ -232,6 +232,17 @@ public partial class StageSceneContracts : Node
                         SaveScreen(ngPath);
                     }
                 }
+                // The opening's first seconds at their own pace: the storm clouds, then the caption over them.
+                foreach (string arg in OS.GetCmdlineUserArgs())
+                    if (arg.StartsWith("--capture-newgame=", StringComparison.Ordinal))
+                    {
+                        string dir = Path.GetDirectoryName(arg["--capture-newgame=".Length..]) ?? ".";
+                        for (int second = 1; second <= 6; second++)
+                        {
+                            await Frames(60);
+                            SaveScreen(Path.Combine(dir, $"00_opening_{second}s.png"));
+                        }
+                    }
                 // Step through the retail D50 opening train cutscene -> 4-Drifter standoff (slice 910) -> 4-Drifter Prologue Select -> Virginia's Prologue (d01.bin).
                 string? captureDir = null;
                 foreach (string arg in OS.GetCmdlineUserArgs())

@@ -254,11 +254,14 @@ public partial class RetailContent : Node
     }
 
     /// <summary>Reads the attract stage's pictures (slice 904: key art, Wild Arms 3 logo, Sony legal / PUSH START).</summary>
-    public IReadOnlyList<Wild3PictureSheet>? LoadAttractPictures()
+    public IReadOnlyList<Wild3PictureSheet>? LoadAttractPictures() => LoadSlicePictures(904);
+
+    /// <summary>Reads the pictures a map slice carries, such as the D50 opening's clouds and captions in slice 905.</summary>
+    public IReadOnlyList<Wild3PictureSheet>? LoadSlicePictures(int slice)
     {
         if (Executable is not { } exe || !File.Exists(MapPath)) return null;
         var map = new Wild3Map(MapPath, exe);
-        return map.Pictures(map.Slices[904]);
+        return slice >= 0 && slice < map.Slices.Count ? map.Pictures(map.Slices[slice]) : null;
     }
 
     /// <summary>The retail Load window's two Memory Cards, SLOT 1 and SLOT 2, of 15 files each.</summary>
