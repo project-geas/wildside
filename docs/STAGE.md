@@ -884,3 +884,13 @@ The stage scene says what it cannot show rather than showing a world the disc di
 - **Monsters (`BTL/BTLMON.BIN`)**: Decodes 440 monster entries from `0x002E8EF8`: sub-block 1 (`SShd` HD/BD sound sizes), sub-block 5–6 (256-colour palette + LZSS 8bpp texture), and sub-block 7 (HP, EXP, Gella, Drop/Steal item IDs & rates, ATP/DFP/MAG/MGR/AIM/EVA/RFX, Level, and the 8-slot `u16` elemental affinity table supporting `Normal`, `Resist`, `Weak`, `Null`, and `Absorb`).
 - **Combat (`Wild3Battle` & `BattleScene`)**: ARM bullet capacities & 4-stat ARM Meister tuning (`SHT/HIT/BLT/WGT`), Force Points (`FP` & Force Levels 1–4), Force Abilities (`Gatling`, `Mystic`, `Lock On`, `Extension`, `Summon Guardian`, `Finest Arts`, `Replay`, `Accelerator`, `Valiant`, `Hyper`, `Divide`, `Double Command`, `Crossfire`), full Elemental/Support/Debuff Arcana (`Fire/Water/Wind/Earth/Light/Dark`, `Heal`, `Protect`, `Shield`, `Fragile`, `Feeble Mind`, `Quick`, `Slow`, `Decelerate`, `Reflect`, `Inspire`, `Dispel`, `Remedy`, `Revive`), 3-Medium stat stacking, 13-skill Personal Skill tree, Gears, Status ailments & retail cure items, VIT post-battle auto-recovery, Luck, Gimel Coin retry, Lucky/Gella Cards, Growth Egg, and Boss no-escape enforcement.
 - **Stage & Camp (`StageScene` & `Wild3World`)**: 4-page tabbed Camp Menu (`Status`, `ARM & Mediums`, `Garden & Quests`, `System & Save`), live Filgaia Shop overlay (`Wild3Shop`), Secret Garden cultivation, Filgaia Radar discovery & Fast Travel, Horse/Sandcraft/Lombardia transports, 440-monster Bestiary, 384-chest tracking, Duplicator doors, EX File Keys & unlockables, and version 13 binary saves with FNV-1a integrity checksum.
+
+## The dialogue window
+
+As the retail longplay shows it, every spoken line is set in one window at the foot of the picture, laid out in the
+console's 640 by 448 pixels over the 4:3 frame: a dark tab with the speaker's name at (26, 268), a tan striped window
+from (26, 292) to (614, 430), the lines in the executable's 24-pixel face opening with the corner quote 「 (the lines
+under it set in by the quote's width), and the speaker's portrait faded into the window's right. An announcement has no
+window: its white lines sit at the picture's top left. The disc breaks its own lines.
+
+Stage hook 2005 is not a letterbox: the longplay shows no bars through the D50 opening, which calls it.

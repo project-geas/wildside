@@ -59,14 +59,18 @@ public partial class StageScene : Node3D
     private TextureRect _portrait = null!;
     private Wild3Map? _map;
     private Wild3StageSlots? _slots;
-    private PanelContainer? _dialoguePanel;
-    private Polygon2D? _dialogueTailOutline;
-    private Polygon2D? _dialogueTail;
+    private Control? _dialoguePanel, _dialogueWindow;
+    private Polygon2D? _speakerTab;
+
+    /// <summary>The retail dialogue window's colours, read off the retail longplay.</summary>
+    private static readonly Color DialogueTan = new(0.60f, 0.55f, 0.43f, 0.92f), DialogueStripe = new(0.53f, 0.48f, 0.37f, 0.92f),
+        DialogueEdge = new(0.23f, 0.15f, 0.06f), DialogueInk = new(0.22f, 0.15f, 0.07f), DialogueLight = new(0.90f, 0.84f, 0.70f);
+
+    /// <summary>Where a speaker's lines start in the window, and where an announcement's bare lines start.</summary>
+    private static readonly Vector2 DialogueTextAt = new(40f, 304f), AnnouncementTextAt = new(16f, 20f);
     private string _activeDialogueSpeaker = "";
     private Label? _speakerLabel;
-    private ColorRect? _speakerDivider;
     private Label? _dialogueLabel;
-    private Label? _dialoguePromptLabel;
     private PanelContainer? _portraitFrame;
     private TextureRect? _portraitRect;
     private Label? _portraitInitial;
@@ -1488,73 +1492,57 @@ public partial class StageScene : Node3D
     {
         FontFile? font = _content.CreateGodotFont(Wild3FontFace.Compact16);
 
-        _dialogueTailOutline = new Polygon2D
-        {
-            Visible = false,
-            Color = new Color(0.14f, 0.10f, 0.08f, 0.96f),
-            ZIndex = 9,
-        };
-        AddChild(_dialogueTailOutline);
-        _dialogueTail = new Polygon2D
-        {
-            Visible = false,
-            Color = new Color(0.97f, 0.94f, 0.87f, 0.97f),
-            ZIndex = 11,
-        };
-        AddChild(_dialogueTail);
-
-        _dialoguePanel = new PanelContainer
+        // The retail dialogue window, measured off the retail longplay on the console's 640 by 448 screen: a dark tab
+        // with the speaker's name at (26, 268), a tan striped window from (26, 292) to (614, 430), the lines in the
+        // 24-pixel face with the speaker's portrait faded into the window's right. The whole layer is laid out in the
+        // console's pixels and scaled onto the 4:3 picture.
+        FontFile? lineFont = _content.CreateGodotFont(Wild3FontFace.Main24);
+        _dialoguePanel = new Control
         {
             Visible = false,
             ZIndex = 10,
-            Position = new Vector2(360f, 40f),
-            CustomMinimumSize = new Vector2(360f, 88f),
+            Size = new Vector2(640f, 448f),
             MouseFilter = Control.MouseFilterEnum.Ignore,
         };
-        _dialoguePanel.AddThemeStyleboxOverride("panel", new StyleBoxFlat
+        _dialogueWindow = new Control { Size = new Vector2(640f, 448f), MouseFilter = Control.MouseFilterEnum.Ignore };
+        _dialoguePanel.AddChild(_dialogueWindow);
+        var stripes = Image.CreateEmpty(1, 4, false, Image.Format.Rgba8);
+        for (int row = 0; row < 4; row++) stripes.SetPixel(0, row, row < 2 ? DialogueTan : DialogueStripe);
+        var window = new Panel { Position = new Vector2(26f, 292f), Size = new Vector2(588f, 138f), MouseFilter = Control.MouseFilterEnum.Ignore };
+        window.AddThemeStyleboxOverride("panel", new StyleBoxFlat
         {
-            BgColor = new Color(0.97f, 0.94f, 0.87f, 0.97f),
-            BorderColor = new Color(0.14f, 0.10f, 0.08f, 0.96f),
-            BorderWidthLeft = 3,
-            BorderWidthTop = 3,
-            BorderWidthRight = 3,
-            BorderWidthBottom = 3,
-            CornerRadiusTopLeft = 18,
-            CornerRadiusTopRight = 18,
-            CornerRadiusBottomLeft = 18,
-            CornerRadiusBottomRight = 18,
-            ContentMarginLeft = 18,
-            ContentMarginTop = 12,
-            ContentMarginRight = 18,
-            ContentMarginBottom = 10,
-            ShadowColor = new Color(0f, 0f, 0f, 0.42f),
-            ShadowSize = 6,
-            ShadowOffset = new Vector2(3f, 4f),
+            BgColor = DialogueTan,
+            BorderColor = DialogueEdge,
+            BorderWidthLeft = 2, BorderWidthTop = 2, BorderWidthRight = 2, BorderWidthBottom = 2,
         });
-        var dlgRow = new HBoxContainer { MouseFilter = Control.MouseFilterEnum.Ignore };
-        dlgRow.AddThemeConstantOverride("separation", 12);
+        window.AddChild(new TextureRect
+        {
+            Texture = ImageTexture.CreateFromImage(stripes),
+            StretchMode = TextureRect.StretchModeEnum.Tile,
+            Position = new Vector2(3f, 7f),
+            Size = new Vector2(582f, 128f),
+            MouseFilter = Control.MouseFilterEnum.Ignore,
+        });
+        window.AddChild(new ColorRect { Color = DialogueEdge, Position = new Vector2(2f, 2f), Size = new Vector2(584f, 4f), MouseFilter = Control.MouseFilterEnum.Ignore });
+        _dialogueWindow.AddChild(window);
+        _speakerTab = new Polygon2D
+        {
+            Polygon = [new(26f, 293f), new(26f, 271f), new(30f, 268f), new(90f, 268f), new(106f, 284f), new(106f, 293f)],
+            Color = DialogueEdge,
+            Visible = false,
+        };
+        _dialogueWindow.AddChild(_speakerTab);
 
         _portraitFrame = new PanelContainer
         {
             Visible = false,
-            CustomMinimumSize = new Vector2(80f, 80f),
-            SizeFlagsVertical = Control.SizeFlags.ShrinkCenter,
+            Position = new Vector2(458f, 296f),
+            Size = new Vector2(144f, 132f),
+            Modulate = new Color(1f, 1f, 1f, 0.45f),
             MouseFilter = Control.MouseFilterEnum.Ignore,
         };
-        _portraitFrame.AddThemeStyleboxOverride("panel", new StyleBoxFlat
-        {
-            BgColor = new Color(0.08f, 0.12f, 0.24f, 0.95f),
-            BorderColor = new Color(0.95f, 0.78f, 0.34f, 0.95f),
-            BorderWidthLeft = 2,
-            BorderWidthTop = 2,
-            BorderWidthRight = 2,
-            BorderWidthBottom = 2,
-            CornerRadiusTopLeft = 4,
-            CornerRadiusTopRight = 4,
-            CornerRadiusBottomLeft = 4,
-            CornerRadiusBottomRight = 4,
-        });
-        var portraitStack = new Control { CustomMinimumSize = new Vector2(72f, 72f), MouseFilter = Control.MouseFilterEnum.Ignore };
+        _portraitFrame.AddThemeStyleboxOverride("panel", new StyleBoxEmpty());
+        var portraitStack = new Control { MouseFilter = Control.MouseFilterEnum.Ignore };
         _portraitRect = new TextureRect
         {
             AnchorRight = 1f,
@@ -1564,71 +1552,33 @@ public partial class StageScene : Node3D
             MouseFilter = Control.MouseFilterEnum.Ignore,
         };
         portraitStack.AddChild(_portraitRect);
-        _portraitInitial = new Label
-        {
-            AnchorRight = 1f,
-            AnchorBottom = 1f,
-            HorizontalAlignment = HorizontalAlignment.Center,
-            VerticalAlignment = VerticalAlignment.Bottom,
-            Modulate = new Color(1f, 0.92f, 0.55f),
-            MouseFilter = Control.MouseFilterEnum.Ignore,
-        };
-        ApplyFont(_portraitInitial, font, 13);
-        _portraitInitial.AddThemeColorOverride("font_shadow_color", Colors.Black);
-        _portraitInitial.AddThemeConstantOverride("shadow_offset_x", 1);
-        _portraitInitial.AddThemeConstantOverride("shadow_offset_y", 1);
+        _portraitInitial = new Label { Visible = false, MouseFilter = Control.MouseFilterEnum.Ignore };
         portraitStack.AddChild(_portraitInitial);
         _portraitFrame.AddChild(portraitStack);
-        dlgRow.AddChild(_portraitFrame);
+        _dialogueWindow.AddChild(_portraitFrame);
 
-        var dlgBox = new VBoxContainer
-        {
-            SizeFlagsHorizontal = Control.SizeFlags.ExpandFill,
-            MouseFilter = Control.MouseFilterEnum.Ignore,
-        };
         _speakerLabel = new Label
         {
             Visible = false,
-            Modulate = new Color(0.68f, 0.22f, 0.10f),
+            Position = new Vector2(34f, 270f),
             MouseFilter = Control.MouseFilterEnum.Ignore,
         };
-        ApplyFont(_speakerLabel, font, 17);
-        dlgBox.AddChild(_speakerLabel);
-
-        _speakerDivider = new ColorRect
-        {
-            Visible = false,
-            Color = new Color(0.68f, 0.56f, 0.42f, 0.65f),
-            CustomMinimumSize = new Vector2(0f, 2f),
-            SizeFlagsHorizontal = Control.SizeFlags.ExpandFill,
-            MouseFilter = Control.MouseFilterEnum.Ignore,
-        };
-        dlgBox.AddChild(_speakerDivider);
+        ApplyFont(_speakerLabel, font, 16);
+        _speakerLabel.AddThemeColorOverride("font_color", DialogueLight);
+        _dialogueWindow.AddChild(_speakerLabel);
 
         _dialogueLabel = new Label
         {
-            AutowrapMode = TextServer.AutowrapMode.WordSmart,
+            Position = DialogueTextAt,
+            Size = new Vector2(420f, 124f),
             VerticalAlignment = VerticalAlignment.Top,
             HorizontalAlignment = HorizontalAlignment.Left,
-            Modulate = new Color(0.11f, 0.09f, 0.07f),
-            SizeFlagsHorizontal = Control.SizeFlags.ExpandFill,
-            SizeFlagsVertical = Control.SizeFlags.ExpandFill,
             MouseFilter = Control.MouseFilterEnum.Ignore,
         };
-        ApplyFont(_dialogueLabel, font, 18);
-        dlgBox.AddChild(_dialogueLabel);
-
-        _dialoguePromptLabel = new Label
-        {
-            Text = "[Circle] Next >>",
-            HorizontalAlignment = HorizontalAlignment.Right,
-            Modulate = new Color(0.46f, 0.34f, 0.20f),
-            MouseFilter = Control.MouseFilterEnum.Ignore,
-        };
-        ApplyFont(_dialoguePromptLabel, font, 13);
-        dlgBox.AddChild(_dialoguePromptLabel);
-        dlgRow.AddChild(dlgBox);
-        _dialoguePanel.AddChild(dlgRow);
+        ApplyFont(_dialogueLabel, lineFont ?? font, 24);
+        _dialogueLabel.AddThemeConstantOverride("line_spacing", 4);
+        _dialogueLabel.AddThemeColorOverride("font_color", DialogueInk);
+        _dialoguePanel.AddChild(_dialogueLabel);
         AddChild(_dialoguePanel);
 
         var topHudBar = new ColorRect
@@ -3930,12 +3880,7 @@ public partial class StageScene : Node3D
                 int shown = (int)_dialogueRevealChars;
                 _dialogueLabel.VisibleCharacters = shown >= _dialogueLabel.Text.Length ? -1 : shown;
             }
-            UpdateSpeechBalloonPosition();
-        }
-        else
-        {
-            if (_dialogueTail is not null) _dialogueTail.Visible = false;
-            if (_dialogueTailOutline is not null) _dialogueTailOutline.Visible = false;
+            LayoutDialogueWindow();
         }
         if (_eventVm is not { } vm || _eventMachine is not { } machine) return;
         if (_scriptCutsceneMode && machine.Status == ScriptStatus.Finished)
@@ -4345,9 +4290,8 @@ public partial class StageScene : Node3D
                 _activeDialogueSpeaker = displaySpeaker;
                 _speakerLabel.Text = displaySpeaker;
                 _speakerLabel.Visible = displaySpeaker.Length > 0;
+                if (_speakerTab is not null) _speakerTab.Visible = _speakerLabel.Visible;
             }
-            if (_speakerDivider is not null)
-                _speakerDivider.Visible = _speakerLabel is { Visible: true };
             UpdateDialoguePortrait(msg.Portrait, msg.Speaker);
             if (_dialogueLabel is not null && _dialoguePanel is not null)
             {
@@ -4860,21 +4804,7 @@ public partial class StageScene : Node3D
             _portraitRect.Texture = portrait;
         string tag = speaker.Length > 0 ? speaker : $"#{portraitId}";
         _portraitInitial.Text = tag.Length > 8 ? tag[..8] : tag;
-        _portraitInitial.Visible = portrait is null;
-        Color accent = speaker switch
-        {
-            "Virginia" or "Young Girl" => new Color(0.95f, 0.42f, 0.52f),
-            "Jet" => new Color(0.96f, 0.72f, 0.28f),
-            "Clive" => new Color(0.45f, 0.72f, 0.96f),
-            "Gallows" => new Color(0.38f, 0.88f, 0.62f),
-            _ => new Color(0.95f, 0.78f, 0.34f),
-        };
-        if (_portraitFrame.GetThemeStylebox("panel") is StyleBoxFlat sb)
-            sb.BorderColor = accent;
-        if (_speakerLabel is not null)
-            _speakerLabel.Modulate = accent;
-        if (_speakerDivider is not null)
-            _speakerDivider.Color = new Color(accent.R, accent.G, accent.B, 0.75f);
+        _portraitInitial.Visible = false;
     }
 
     private void UpdateCompassHud()
@@ -5352,113 +5282,55 @@ public partial class StageScene : Node3D
     {
         if (_dialogueLabel is null || _dialoguePanel is null) return;
         string page = _dialoguePageIndex >= 0 && _dialoguePageIndex < _dialoguePages.Length ? _dialoguePages[_dialoguePageIndex] : "";
-        string wrapped = _content.RetailFont is { } rf ? rf.WrapText(page, 370f, Wild3FontFace.Compact16) : page;
+        // The disc breaks its own lines; a speaker's lines open with a corner quote and the lines under it are set in by
+        // the quote's width, as the retail window sets them.
+        bool spoken = !_windowIsAnnouncement && _activeDialogueSpeaker.Length > 0;
+        string wrapped = _content.RetailFont is { } rf ? rf.WrapText(page, spoken ? 400f : 560f, Wild3FontFace.Main24) : page;
+        if (spoken && HasDialogueLetters(wrapped)) wrapped = "\u300C" + wrapped.Replace("\n", "\n  ");
         _dialogueLabel.Text = wrapped;
         _dialogueRevealChars = 0f;
         _dialogueLabel.VisibleCharacters = 0;
         bool show = HasDialogueLetters(wrapped);
         _dialoguePanel.Visible = show;
-        if (show) UpdateSpeechBalloonPosition();
-        else
-        {
-            if (_dialogueTail is not null) _dialogueTail.Visible = false;
-            if (_dialogueTailOutline is not null) _dialogueTailOutline.Visible = false;
-        }
+        if (show) LayoutDialogueWindow();
     }
 
-    private void UpdateSpeechBalloonPosition()
+    /// <summary>
+    /// Lays the dialogue layer over the 4:3 picture. A speaker's lines sit in the retail window; an announcement has no
+    /// window and no speaker, and its bare white lines sit at the picture's top left, as the retail opening shows them.
+    /// </summary>
+    private void LayoutDialogueWindow()
     {
-        if (_dialoguePanel is null || !_dialoguePanel.Visible) return;
-        if (_windowIsAnnouncement)
-        {
-            if (_dialogueTail is not null) _dialogueTail.Visible = false;
-            if (_dialogueTailOutline is not null) _dialogueTailOutline.Visible = false;
-            return;
-        }
+        if (_dialoguePanel is null || _dialogueLabel is null || !_dialoguePanel.Visible) return;
         Vector2 vp = GetViewport()?.GetVisibleRect().Size ?? new Vector2(1280f, 720f);
-        if (vp.X < 320f || vp.Y < 200f) vp = new Vector2(1280f, 720f);
-        Vector2 panelSize = _dialoguePanel.GetCombinedMinimumSize();
-        float bw = Math.Clamp(MathF.Max(panelSize.X, 360f), 340f, 450f);
-        float bh = Math.Clamp(MathF.Max(panelSize.Y, 88f), 88f, 190f);
-        _dialoguePanel.Size = new Vector2(bw, bh);
-
-        // Resolve the 3D world head anchor of the active speaker for Wild Arms 3 comic speech balloons.
-        Node3D? speakerNode = null;
-        float headOffsetY = 98f;
-        if (_activeDialogueSpeaker.Equals("Attendant", StringComparison.OrdinalIgnoreCase)
-            || _activeDialogueSpeaker.Equals("Tony", StringComparison.OrdinalIgnoreCase))
+        // the console's 640 by 448 picture fills a 4:3 frame, so its pixels are wider than they are tall
+        float frameWidth = vp.Y * 4f / 3f;
+        _dialoguePanel.Scale = new Vector2(frameWidth / 640f, vp.Y / 448f);
+        _dialoguePanel.Position = new Vector2((vp.X - frameWidth) * 0.5f, 0f);
+        bool announcement = _windowIsAnnouncement || _activeDialogueSpeaker.Length == 0;
+        if (_speakerTab is not null && _speakerLabel is not null)
         {
-            speakerNode = _field?.GetNodeOrNull<Node3D>("RetailTrainAttendant");
-            headOffsetY = 104f;
+            // the tab fits the speaker's name, with the slant of its right edge after it
+            float right = 34f + _speakerLabel.GetMinimumSize().X + 6f;
+            _speakerTab.Polygon = [new(26f, 293f), new(26f, 271f), new(30f, 268f), new(right, 268f), new(right + 16f, 284f), new(right + 16f, 293f)];
         }
-        else if (_activeDialogueSpeaker.Equals("Young Girl", StringComparison.OrdinalIgnoreCase)
-            || _activeDialogueSpeaker.Equals("Virginia", StringComparison.OrdinalIgnoreCase))
+        if (_dialogueWindow is not null) _dialogueWindow.Visible = !announcement;
+        _dialogueLabel.Position = announcement ? AnnouncementTextAt : DialogueTextAt;
+        _dialogueLabel.Size = announcement ? new Vector2(600f, 200f) : new Vector2(420f, 124f);
+        _dialogueLabel.AddThemeColorOverride("font_color", announcement ? Colors.White : DialogueInk);
+        if (announcement)
         {
-            if (_field is not null && _field.Actors.TryGetValue("0", out Node3D? p0))
-                speakerNode = p0;
-            headOffsetY = 96f;
+            _dialogueLabel.AddThemeColorOverride("font_shadow_color", new Color(0f, 0f, 0f, 0.8f));
+            _dialogueLabel.AddThemeConstantOverride("shadow_offset_x", 1);
+            _dialogueLabel.AddThemeConstantOverride("shadow_offset_y", 1);
         }
-        else if (_activeDialogueSpeaker.Equals("Jet", StringComparison.OrdinalIgnoreCase))
-            speakerNode = _scriptActors.GetValueOrDefault(-101);
-        else if (_activeDialogueSpeaker.Equals("Clive", StringComparison.OrdinalIgnoreCase))
-            speakerNode = _scriptActors.GetValueOrDefault(-102);
-        else if (_activeDialogueSpeaker.Equals("Gallows", StringComparison.OrdinalIgnoreCase))
-            speakerNode = _scriptActors.GetValueOrDefault(-103);
-
-        Camera3D? cam = _field?.Camera;
-        if (speakerNode is not null && cam is not null)
+        else
         {
-            Vector3 headWorld = speakerNode.GlobalPosition + new Vector3(0f, headOffsetY, 0f);
-            if (!cam.IsPositionBehind(headWorld))
-            {
-                Vector2 sp = cam.UnprojectPosition(headWorld);
-                float bx;
-                float by;
-                if (sp.Y < bh + 44f)
-                {
-                    // Foreground speaker's head is near the top of the frame: place balloon cleanly beside their head.
-                    bool placeLeft = sp.X > vp.X * 0.36f;
-                    bx = placeLeft
-                        ? Math.Clamp(sp.X - bw - 56f, 20f, vp.X - bw - 20f)
-                        : Math.Clamp(sp.X + 76f, 20f, vp.X - bw - 20f);
-                    by = 20f;
-                }
-                else
-                {
-                    bx = Math.Clamp(sp.X - bw * 0.5f, 24f, vp.X - bw - 24f);
-                    by = Math.Clamp(sp.Y - bh - 34f, 20f, vp.Y - bh - 92f);
-                }
-                _dialoguePanel.Position = new Vector2(bx, by);
-                if (_dialogueTail is not null && _dialogueTailOutline is not null)
-                {
-                    float tipX = Math.Clamp(sp.X, bx - 44f, bx + bw + 44f);
-                    float tipY = Math.Clamp(sp.Y - 2f, by + bh + 16f, by + bh + 44f);
-                    float baseY = by + bh - 2f;
-                    float leftX = Math.Clamp(tipX - 16f, bx + 22f, bx + bw - 48f);
-                    float rightX = leftX + 26f;
-                    _dialogueTailOutline.Polygon =
-                    [
-                        new Vector2(leftX - 3f, baseY),
-                        new Vector2(rightX + 3f, baseY),
-                        new Vector2(tipX, tipY + 4f),
-                    ];
-                    _dialogueTail.Polygon =
-                    [
-                        new Vector2(leftX, baseY - 2f),
-                        new Vector2(rightX, baseY - 2f),
-                        new Vector2(tipX, tipY),
-                    ];
-                    _dialogueTailOutline.Visible = true;
-                    _dialogueTail.Visible = true;
-                }
-                return;
-            }
+            // the retail lines carry a soft dark shadow down and to the right
+            _dialogueLabel.AddThemeColorOverride("font_shadow_color", new Color(DialogueInk, 0.45f));
+            _dialogueLabel.AddThemeConstantOverride("shadow_offset_x", 1);
+            _dialogueLabel.AddThemeConstantOverride("shadow_offset_y", 1);
         }
-
-        // PA announcement / narration (no on-screen speaker): float top-left clear of seated Virginia with no tail.
-        _dialoguePanel.Position = new Vector2(44f, 20f);
-        if (_dialogueTail is not null) _dialogueTail.Visible = false;
-        if (_dialogueTailOutline is not null) _dialogueTailOutline.Visible = false;
     }
 
     private void BuildPrologueSelectOverlay(FontFile? font)

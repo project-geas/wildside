@@ -227,9 +227,13 @@ public partial class RetailContent : Node
         font.SetCacheAscent(0, size, size * 0.85f);
         font.SetCacheDescent(0, size, size * 0.15f);
         float scale = size / 24f;
-        for (int ch = 0x20; ch <= 0x7E; ch++)
+        // the printable ASCII, and the corner quotes 「 」 that open and close a speaker's lines (Shift-JIS 0x8175, 0x8176)
+        var characters = new List<(int Char, int Slot)>();
+        for (int ascii = 0x20; ascii <= 0x7E; ascii++) characters.Add((ascii, rf.SlotOf((char)ascii)));
+        characters.Add(('\u300C', rf.SlotOfCode(0x8175)));
+        characters.Add(('\u300D', rf.SlotOfCode(0x8176)));
+        foreach ((int ch, int slot) in characters)
         {
-            int slot = rf.SlotOf((char)ch);
             if (slot < 0 || slot >= 170) continue;
             Wild3GlyphMetrics m = rf.MetricsOf(slot);
             if (ch == 0x20)

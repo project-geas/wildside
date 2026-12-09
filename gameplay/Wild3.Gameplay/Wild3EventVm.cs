@@ -825,6 +825,7 @@ public sealed class Wild3EventVm
         int v5 = context.Variables.Count > 5 ? context.Variables[5] : 0;
         int v6 = context.Variables.Count > 6 ? context.Variables[6] : 0;
         context.Host.InvokeStageHook(hook, v1, v2, v3, v4, v5, v6);
+        // Hook 2005 is not a letterbox: the retail longplay shows no bars through the D50 opening, which calls it.
         switch (hook)
         {
             case 2002:
@@ -833,11 +834,6 @@ public sealed class Wild3EventVm
             case 2006:
                 context.Host.SetCameraPoint(v1 == 1, v2, v3, v4, v5);
                 break;
-            case 2005:
-                if (context.Variables.Count > 1)
-                    context.Host.SetLetterbox(context.Variables[1] != 0);
-                break;
-
             case 2020:
                 context.Host.SetActorAlpha(v1, v2);
                 break;

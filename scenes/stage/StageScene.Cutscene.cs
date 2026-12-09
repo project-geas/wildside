@@ -1129,15 +1129,8 @@ public partial class StageScene
 
     private void HandleScriptWindowOpen(WildArmsWindow window)
     {
+        // a wide mode-3 window is an announcement: bare lines with no window, laid out with the dialogue layer
         _windowIsAnnouncement = window.Mode == 3 && window.Width >= 200 && window.Height >= 48;
-        if (_dialoguePanel is null) return;
-        if (_windowIsAnnouncement)
-        {
-            Vector2 vp = GetViewport()?.GetVisibleRect().Size ?? new Vector2(1280f, 720f);
-            float sx = vp.X / 640f;
-            float sy = vp.Y / 224f;
-            _dialoguePanel.Position = new Vector2(Math.Clamp(window.X * sx, 24f, vp.X - 360f), Math.Clamp(window.Y * sy, 24f, vp.Y - 180f));
-        }
     }
 
     private void HandleScriptEffect(WildArmsScriptEffect effect)
