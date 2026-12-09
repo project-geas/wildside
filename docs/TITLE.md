@@ -169,3 +169,24 @@ gamescope --backend headless -w 1280 -h 720 -W 1280 -H 720 -- \
 
 - Draws the console's title picture as a retail longplay of the US disc shows it: black, the gold logo of slice 904 Pictures 1-3 side by side at (0, 28), and the two legal lines out of Picture 0 at (64, 392) and (64, 416). Picture 0 keeps each 512-wide line as two 256-wide halves 48 rows apart (the "Presents" card at rows 0/64 and 32/96, the legal lines at rows 128/176 and 152/200, `PUSH START button` at row 224). The key art (Picture 43) and the small logo (Picture 42) are not on the retail title. It also uses the retail 24×24 bitmap font (`Wild3Font`), title BGM (`BGM/WA3BGM.DAT`), and system SFX (`SYS/SYS.BIN` block 12).
 - Supports 3 Memory Card save slots (`ps_left`/`ps_right`) with non-mutating `Wild3SaveSummary` previews, 30-second idle opening movie attract loop (`MV/WA3OP.PSS`), EX File Sound Test (`PlaySoundTestTrack`), and `M`-key master audio mute.
+
+## The boot and the title, as a retail longplay shows them
+
+Measured off LongplayArchive's "Longplay of Wild Arms 3 (1/4)" (NTSC, US disc), at the console's 60 frames a second;
+`scenes/title/TitleSequence.cs` plays it the same way and `tests/TitleContracts.cs` checks it.
+
+| Step | Frames | What the screen shows |
+| --- | --- | --- |
+| Opening movie | its own length | `BGM/OPEN01.PSS`, from switching on |
+| Black | 240 | |
+| Presents card | 120 in, 180 held, 120 out | Picture 0 rows 0/64 and 32/96 at (64, 192) and (64, 224) |
+| MEDIA.VISION card | about 570 | in the longplay; its picture is not located on the disc yet (not in any map slice) |
+| Black | 70 | |
+| Title arrives | 8 | the logo shrinks from 2.5 times its size about (320, 155) as it fades in |
+| Title waits | until Start | `PUSH START button` (Picture 0 row 224 at (192, 320)) blinks 30 frames on, 30 off |
+| Start | 120 + 15 | the logo fades out linearly, then 15 frames of black |
+| Menu window | | appears in a single frame |
+
+Start skips the movie and the cards. The longplay's window after Start is the Load window (tabs `Load` and
+`New Game`, `SLOT 1` / `SLOT 2` each with 15 file icons and `No Wild Arms 3 save data detected.`); its frame pieces are
+in `SYS/SYS.BIN` block 2 but are not assembled yet, so the menu keeps this repository's own window for now.

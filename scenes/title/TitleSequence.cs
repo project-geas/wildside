@@ -39,10 +39,36 @@ public partial class TitleSequence : Control
     /// </summary>
     public const int LogoFadeFrames = 120, MenuDelayFrames = 15;
 
+    /// <summary>
+    /// The boot after the opening movie, measured off a retail longplay at 60 frames a second: 240 frames of black, the
+    /// "Sony Computer Entertainment America Presents" card (120 frames in, 180 held, 120 out), then black until the title.
+    /// The longplay shows the MEDIA.VISION card in that gap; its picture is not located on the disc yet.
+    /// </summary>
+    public const int BootBlackFrames = 240, CardFadeFrames = 120, CardHoldFrames = 180, CardGapFrames = 70;
+
+    /// <summary>The title arrives with its logo shrinking from 2.5 times to its own size over 8 frames.</summary>
+    public const int IntroFrames = 8;
+    private const float IntroScale = 2.5f;
+
+    /// <summary>"PUSH START button" blinks 30 frames on and 30 off while the title waits for Start.</summary>
+    public const int BlinkFrames = 30;
+
+    /// <summary>Where the logo's own centre sits: the shrink of the title's arrival is about this point.</summary>
+    private static readonly Vector2 LogoCentre = new(320, 155);
+
     private RetailContent _content = null!;
     private Control _menu = null!;
     private Control _titlePicture = null!;
-    private int _startFrames = -1;
+    private Control? _logo, _presents;
+    private TextureRect? _pushStart;
+    private int _startFrames = -1, _bootCardFrames = -1, _introFrames = -1, _blinkFrames;
+    private bool _bootSequence;
+
+    /// <summary>True while the boot shows its cards between the opening movie and the title.</summary>
+    public bool ShowingBootCards => _bootCardFrames >= 0;
+
+    /// <summary>Whether "PUSH START button" is lit on this frame.</summary>
+    public bool PushStartLit => _pushStart is { Visible: true };
 
     /// <summary>True while the title shows only its logo and waits for Start, as the retail title does.</summary>
     public bool AwaitingStart { get; private set; } = true;
@@ -496,9 +522,14 @@ public partial class TitleSequence : Control
         BuildScreen(title, frame);
         if (_content.BootMoviePending)
         {
+            // switched on: the opening movie, then the boot's cards, then the title
             _content.BootMoviePending = false;
+            _bootSequence = true;
+            _titlePicture.Visible = false;
             if (File.Exists(_content.OpeningMovie)) StartOpeningMovie();
+            else BeginBootCards();
         }
+        else BeginIntro();
     }
 
     /// <summary>Builds the screen: the logo in its own picture, and the menu over it.</summary>
@@ -532,10 +563,12 @@ public partial class TitleSequence : Control
             && attract[0].Sized && attract[1].Sized && attract[2].Sized && attract[3].Sized;
         if (hasRetailArt)
         {
+            _logo = new Control { Size = ScreenSize, PivotOffset = LogoCentre, MouseFilter = MouseFilterEnum.Ignore };
+            _titlePicture.AddChild(_logo);
             for (int part = 0; part < 3; part++)
             {
                 Wild3PictureSheet sheet = attract![1 + part];
-                _titlePicture.AddChild(new TextureRect
+                _logo.AddChild(new TextureRect
                 {
                     Texture = ImageTexture.CreateFromImage(Image.CreateFromData(sheet.Width, sheet.Height, false, Image.Format.Rgba8, sheet.Pixels)),
                     MouseFilter = MouseFilterEnum.Ignore,
@@ -548,6 +581,23 @@ public partial class TitleSequence : Control
             AddAttractLine(_titlePicture, legal, 128, 176, 24, new Vector2(64, LegalTop));
             AddAttractLine(_titlePicture, legal, 152, 200, 24, new Vector2(64, LegalTop + 24));
             HasLegalBanner = true;
+            // "PUSH START button" is Picture 0's row 224, drawn centred under the logo.
+            var push = Image.CreateEmpty(legal.GetWidth(), 24, false, Image.Format.Rgba8);
+            push.BlitRect(legal, new Rect2I(0, 224, legal.GetWidth(), 24), Vector2I.Zero);
+            _pushStart = new TextureRect
+            {
+                Texture = ImageTexture.CreateFromImage(push),
+                MouseFilter = MouseFilterEnum.Ignore,
+                Position = new Vector2(192, 320),
+                Size = new Vector2(legal.GetWidth(), 24),
+                Visible = false,
+            };
+            _titlePicture.AddChild(_pushStart);
+            // The boot's card: "Sony Computer Entertainment America" / "Presents", Picture 0's rows 0/64 and 32/96.
+            _presents = new Control { Size = ScreenSize, Visible = false, MouseFilter = MouseFilterEnum.Ignore };
+            AddAttractLine(_presents, legal, 0, 64, 32, new Vector2(64, 192));
+            AddAttractLine(_presents, legal, 32, 96, 32, new Vector2(64, 224));
+            picture.AddChild(_presents);
         }
         else
         {
@@ -888,8 +938,19 @@ public partial class TitleSequence : Control
             FinishActiveMovie();
             return;
         }
+        if (ShowingBootCards)
+        {
+            StepBootCards();
+            return;
+        }
         if (AwaitingStart)
         {
+            if (_introFrames >= 0 && _introFrames <= IntroFrames) StepIntro();
+            else if (_pushStart is not null)
+            {
+                _pushStart.Visible = _blinkFrames / BlinkFrames % 2 == 0;
+                _blinkFrames++;
+            }
             _idleSeconds += (float)delta;
             if (_idleSeconds >= IdleAttractSeconds)
             {
@@ -1041,6 +1102,18 @@ public partial class TitleSequence : Control
             GetViewport().SetInputAsHandled();
             return;
         }
+        if (ShowingBootCards)
+        {
+            if (input.IsActionPressed("ps_start") || input.IsActionPressed("ps_circle")
+                || input is InputEventKey { Keycode: Key.Enter or Key.KpEnter })
+            {
+                _bootCardFrames = -1;
+                if (_presents is not null) _presents.Visible = false;
+                BeginIntro();
+                GetViewport().SetInputAsHandled();
+            }
+            return;
+        }
         if (AwaitingStart || LeavingLogo)
         {
             if (AwaitingStart && (input.IsActionPressed("ps_start") || input.IsActionPressed("ps_circle")
@@ -1095,6 +1168,8 @@ public partial class TitleSequence : Control
         AwaitingStart = false;
         _idleSeconds = 0f;
         _startFrames = 0;
+        _introFrames = IntroFrames + 1;
+        if (_logo is not null) _logo.Scale = Vector2.One;
         PlaySfx(7);
     }
 
@@ -1105,7 +1180,57 @@ public partial class TitleSequence : Control
             movie.QueueFree();
             Movie = null;
         }
+        if (_bootSequence)
+        {
+            _bootSequence = false;
+            BeginBootCards();
+            return;
+        }
         _bgmPlayer?.Play();
+    }
+
+    private void BeginBootCards()
+    {
+        _bgmPlayer?.Stop();
+        _titlePicture.Visible = false;
+        _bootCardFrames = 0;
+    }
+
+    /// <summary>One frame of the boot's cards: black, the Presents card in, held and out, then black before the title.</summary>
+    private void StepBootCards()
+    {
+        int frame = _bootCardFrames++;
+        int card = frame - BootBlackFrames;
+        float alpha = card < 0 ? 0f
+            : card < CardFadeFrames ? card / (float)CardFadeFrames
+            : card < CardFadeFrames + CardHoldFrames ? 1f
+            : Math.Max(0f, 1f - (card - CardFadeFrames - CardHoldFrames) / (float)CardFadeFrames);
+        if (_presents is not null)
+        {
+            _presents.Visible = alpha > 0f;
+            _presents.Modulate = new Color(1, 1, 1, alpha);
+        }
+        if (frame < BootBlackFrames + 2 * CardFadeFrames + CardHoldFrames + CardGapFrames) return;
+        _bootCardFrames = -1;
+        BeginIntro();
+    }
+
+    /// <summary>The title arrives: the logo shrinks into place as it fades in, and the title music starts.</summary>
+    private void BeginIntro()
+    {
+        _titlePicture.Visible = true;
+        _introFrames = 0;
+        _blinkFrames = 0;
+        if (_bgmPlayer is { Playing: false } bgm) bgm.Play();
+        StepIntro();
+    }
+
+    private void StepIntro()
+    {
+        float t = Math.Min(1f, _introFrames / (float)IntroFrames);
+        if (_logo is not null) _logo.Scale = Vector2.One * (IntroScale + (1f - IntroScale) * t);
+        _titlePicture.Modulate = new Color(1, 1, 1, 0.3f + 0.7f * t);
+        _introFrames++;
     }
 
     /// <summary>

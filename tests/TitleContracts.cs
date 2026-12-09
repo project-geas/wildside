@@ -69,6 +69,14 @@ public partial class TitleContracts : Node
             if (screen.Selected != 0) throw new InvalidOperationException("The selection does not begin on the first item.");
             // As on the console, the title shows only its logo until Start; up and down do nothing yet.
             if (!screen.AwaitingStart) throw new InvalidOperationException("The title does not wait for Start.");
+            if (screen.ShowingBootCards) throw new InvalidOperationException("The title shows the boot's cards without a boot.");
+            // the logo settles, and "PUSH START button" blinks 30 frames on and 30 off
+            await Frames(TitleSequence.IntroFrames + 2);
+            bool litFirst = screen.PushStartLit;
+            await Frames(TitleSequence.BlinkFrames);
+            if (screen.PushStartLit == litFirst) throw new InvalidOperationException("PUSH START button does not blink.");
+            await Frames(TitleSequence.BlinkFrames);
+            if (screen.PushStartLit != litFirst) throw new InvalidOperationException("PUSH START button does not blink every 30 frames.");
             if (_capture.Length != 0)
             {
                 await ToSignal(RenderingServer.Singleton, RenderingServer.SignalName.FramePostDraw);
@@ -285,6 +293,32 @@ public partial class TitleContracts : Node
 
             screen.QueueFree();
             await Frames(2);
+
+            // The boot, as the retail longplay shows it: the opening movie, then the Presents card, then the title.
+            {
+                var bootContent = GetNode<Runtime.RetailContent>("/root/RetailContent");
+                bootContent.BootMoviePending = true;
+                var boot = GD.Load<PackedScene>("res://scenes/title/title.tscn").Instantiate<TitleSequence>();
+                AddChild(boot);
+                await Frames(2);
+                if (bootContent.BootMoviePending) throw new InvalidOperationException("The title does not take the boot's movie.");
+                if (boot.Movie is null) throw new InvalidOperationException("Switching on does not play the opening movie.");
+                boot._UnhandledInput(new InputEventAction { Action = "ps_start", Pressed = true });
+                await Frames(2);
+                if (!boot.ShowingBootCards) throw new InvalidOperationException("The boot's cards do not follow the opening movie.");
+                if (!boot.AwaitingStart || boot.PushStartLit) throw new InvalidOperationException("The title shows during the boot's cards.");
+                await Frames(TitleSequence.BootBlackFrames + TitleSequence.CardFadeFrames + 10);
+                if (_capture.Length != 0)
+                {
+                    await ToSignal(RenderingServer.Singleton, RenderingServer.SignalName.FramePostDraw);
+                    GetViewport().GetTexture().GetImage().SavePng(Path.Combine(_capture, "boot_presents.png"));
+                }
+                boot._UnhandledInput(new InputEventAction { Action = "ps_start", Pressed = true });
+                await Frames(TitleSequence.IntroFrames + 4);
+                if (boot.ShowingBootCards || !boot.AwaitingStart) throw new InvalidOperationException("Start does not skip the boot's cards to the title.");
+                boot.QueueFree();
+                await Frames(2);
+            }
 
             GD.Print("TITLE_CONTRACTS_OK: the startup logo, the menu's wording and the settings window read from the installed disc");
             GetTree().Quit(0);
