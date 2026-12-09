@@ -222,7 +222,7 @@ public sealed class Wild3Font
         {
             byte packed = _elf[off + (i >> 1)];
             int nib = (i & 1) == 0 ? (packed & 0x0F) : (packed >> 4);
-            byte alpha = (byte)(nib * 17);
+            byte alpha = (byte)Math.Min(255, nib * 34);
             int dst = i * 4;
             rgba[dst] = 255;
             rgba[dst + 1] = 255;

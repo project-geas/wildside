@@ -205,9 +205,18 @@ shows `No Wild Arms 3 save data detected.`
   to the opening stage. `Setting` opens the settings window.
 
 Saves are 30 files, card `n`'s file `f` being file `n * 15 + f`; files 0 to 2 keep their earlier names, so earlier
-saves stay where they were. The window is drawn by this game in the measured places and colours: the retail panel and
-icon pictures are not assembled from `SYS/SYS.BIN` yet, and the retail window's bold face for `SLOT 1` and the file
-numbers is not decoded yet, so those use the executable's 24-pixel face.
+saves stay where they were. The window writes in the executable's 16 by 16 face (style 4) at its own size, whose widths
+are the longplay's (`New Game` 88 pixels against 87, the card note 300 against about 292), in the dialogue's measured ink
+(46, 27, 0) and a slot green of (6, 61, 1); its tan stripes are (145, 127, 78) and (133, 118, 67). The box on the chosen
+choice stays while the cursor is on the files, as the longplay shows it on `Load`.
+
+A glyph's 4-bit coverage is drawn as twice its share of opaque, clamped: the console's alpha counts 0x80 as opaque, and
+the longplay's words carry that much ink (`New Game` sums 46065 of darkness over its background, ours 44598; with a
+plain linear coverage, 32291).
+
+The window is drawn by this game in the measured places and colours: the retail panel and icon pictures (the light
+bevels, the dotted borders between panels, the bevelled cursor) are not assembled from `SYS/SYS.BIN` yet, and the retail
+window's bold face for `SLOT 1` and the file numbers is not decoded yet.
 
 ## Captures
 

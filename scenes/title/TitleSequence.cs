@@ -30,15 +30,20 @@ public partial class TitleSequence : Control
     /// <summary>The 640 by 448 picture the console shows in NTSC mode.</summary>
     public static readonly Vector2 ScreenSize = new(640, 448);
 
-    private const int FontSize = 20;
+    /// <summary>
+    /// The Load window writes in the executable's 16 by 16 face (style 4) at its own size: its widths are the
+    /// longplay's (`New Game` 88 pixels, the card note 300).
+    /// </summary>
+    private const Wild3FontFace WindowFace = Wild3FontFace.Compact16;
+    private const int FontSize = 16;
 
     /// <summary>The Load window's measures on the 640 by 448 screen, read off the retail longplay.</summary>
     private const float CardTop = 96, CardStep = 88, FileLeft = 22, FileStep = 40;
 
     /// <summary>The Load window's colours, read off the retail longplay: tan panels with dark stripes and edges.</summary>
-    private static readonly Color WindowTan = new(0.60f, 0.52f, 0.33f), WindowStripe = new(0.54f, 0.46f, 0.28f),
-        WindowEdge = new(0.23f, 0.13f, 0.01f), WindowInk = new(0.27f, 0.20f, 0.07f), WindowLight = new(0.86f, 0.80f, 0.62f),
-        SlotInk = new(0.02f, 0.36f, 0.14f), CursorLight = new(0.98f, 0.94f, 0.76f);
+    private static readonly Color WindowTan = new(0.569f, 0.498f, 0.306f), WindowStripe = new(0.522f, 0.463f, 0.263f),
+        WindowEdge = new(0.23f, 0.13f, 0.01f), WindowInk = new(0.18f, 0.106f, 0.0f), WindowLight = new(0.86f, 0.80f, 0.62f),
+        SlotInk = new(0.02f, 0.24f, 0.0f), CursorLight = new(0.98f, 0.94f, 0.76f);
     /// <summary>Where the console draws the attract stage's logo and legal lines on its 640x448 picture (measured off a retail longplay).</summary>
     private const int LogoLeft = 0, LogoTop = 28, LegalTop = 392;
     /// <summary>
@@ -689,7 +694,7 @@ public partial class TitleSequence : Control
 
         // The window after Start, as the retail longplay shows it: a "Load" tab over a row of choices, the two Memory
         // Cards with 15 files each, and a pane that describes the chosen file. The words are the executable's own.
-        FontFile? retailFont = _content.CreateGodotFont(Wild3FontFace.Main24);
+        FontFile? retailFont = _content.CreateGodotFont(WindowFace);
         _menu = new Control { Size = ScreenSize, MouseFilter = MouseFilterEnum.Ignore };
         picture.AddChild(_menu);
         var words = _content.Executable?.Words;
@@ -948,7 +953,7 @@ public partial class TitleSequence : Control
         Label chosen = _labels[_selected];
         _menuCursor.Position = chosen.Position + new Vector2(-6, -2);
         _menuCursor.Size = new Vector2(chosen.GetMinimumSize().X + 12, 26);
-        _menuCursor.Visible = !ChoosingFile;
+        _menuCursor.Visible = true;
         int card = SelectedSaveSlot / RetailContent.SaveFilesPerCard, file = SelectedSaveSlot % RetailContent.SaveFilesPerCard;
         _fileCursor.Position = new Vector2(FileLeft + file * FileStep - 2, CardTop + card * CardStep + 22);
         bool onLoad = title(_selected) == Wild3Title.Item.Load;
