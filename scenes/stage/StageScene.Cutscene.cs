@@ -90,7 +90,7 @@ public partial class StageScene
     private bool _shootingStarActive;
     private OmniLight3D? _arkGlowLight;
     private readonly List<(ColorRect Rect, float BaseAlpha, float Phase, float Speed)> _starDots = [];
-    private readonly List<(ColorRect Rect, float BaseX, float Speed)> _skyClouds = [];
+    private readonly List<(TextureRect Rect, float BaseX, float Speed)> _skyClouds = [];
     private ColorRect? _shootingStarRect;
 
     private int _cutsceneBeat;
@@ -1233,6 +1233,7 @@ public partial class StageScene
             _starfieldActive = !_starfieldActive;
             EnsureStarfieldOverlay();
             if (_starfieldOverlay is not null) _starfieldOverlay.Visible = _starfieldActive;
+            ApplyOpeningSkyPalette(_starfieldActive);
         }
         else if (hook == 5)
         {
@@ -1281,22 +1282,22 @@ public partial class StageScene
             AnchorLeft = 0f,
             AnchorTop = 0f,
             AnchorRight = 1f,
-            AnchorBottom = 0.49f,
+            AnchorBottom = 0.72f,
             MouseFilter = Control.MouseFilterEnum.Ignore,
             Visible = false,
         };
         _starDots.Clear();
         _skyClouds.Clear();
         uint seed = 0x57413353u;
-        for (int i = 0; i < 110; i++)
+        for (int i = 0; i < 120; i++)
         {
             seed = seed * 1664525u + 1013904223u;
             float rx = ((seed >> 8) & 0xFFFF) / 65535f;
             seed = seed * 1664525u + 1013904223u;
             float ry = ((seed >> 8) & 0xFFFF) / 65535f;
             seed = seed * 1664525u + 1013904223u;
-            float sz = 2.0f + (((seed >> 8) & 0xFF) / 255f) * 3.0f;
-            float baseA = 0.35f + (((seed >> 16) & 0xFF) / 255f) * 0.6f;
+            float sz = 1.6f + (((seed >> 8) & 0xFF) / 255f) * 2.4f;
+            float baseA = (0.30f + (((seed >> 16) & 0xFF) / 255f) * 0.65f) * (1.0f - ry * 0.55f);
             float phase = (((seed >> 24) & 0xFF) / 255f) * MathF.Tau;
             float speed = 1.4f + (i % 5) * 0.55f;
             var dot = new ColorRect
@@ -1313,22 +1314,39 @@ public partial class StageScene
             _starfieldOverlay.AddChild(dot);
             _starDots.Add((dot, baseA, phase, speed));
         }
-        // Soft drifting night-sky cloud bands above the desert horizon.
+        // Soft feathered radial-gradient cloud wisps (never sharp-edged rectangles).
+        var wispGrad = new Gradient();
+        wispGrad.SetOffset(0, 0f);
+        wispGrad.SetColor(0, new Color(0.62f, 0.36f, 0.34f, 0.22f));
+        wispGrad.AddPoint(0.45f, new Color(0.42f, 0.24f, 0.28f, 0.10f));
+        wispGrad.SetOffset(wispGrad.GetPointCount() - 1, 1f);
+        wispGrad.SetColor(wispGrad.GetPointCount() - 1, new Color(0.20f, 0.12f, 0.20f, 0f));
+        var wispTex = new GradientTexture2D
+        {
+            Gradient = wispGrad,
+            Fill = GradientTexture2D.FillEnum.Radial,
+            FillFrom = new Vector2(0.5f, 0.5f),
+            FillTo = new Vector2(0.5f, 0f),
+            Width = 256,
+            Height = 96,
+        };
         for (int ci = 0; ci < 5; ci++)
         {
             float baseX = ci * 0.27f;
-            float topY = 0.56f + (ci % 3) * 0.13f;
-            var cloud = new ColorRect
+            float topY = 0.54f + (ci % 3) * 0.14f;
+            var cloud = new TextureRect
             {
+                Texture = wispTex,
+                ExpandMode = TextureRect.ExpandModeEnum.IgnoreSize,
+                StretchMode = TextureRect.StretchModeEnum.Scale,
                 AnchorLeft = baseX,
-                AnchorRight = baseX + 0.36f,
+                AnchorRight = baseX + 0.42f,
                 AnchorTop = topY,
-                AnchorBottom = topY + 0.08f,
-                Color = new Color(0.55f, 0.34f, 0.26f, 0.14f + (ci % 2) * 0.06f),
+                AnchorBottom = topY + 0.22f,
                 MouseFilter = Control.MouseFilterEnum.Ignore,
             };
             _starfieldOverlay.AddChild(cloud);
-            _skyClouds.Add((cloud, baseX, 0.018f + ci * 0.004f));
+            _skyClouds.Add((cloud, baseX, 0.012f + ci * 0.003f));
         }
         // Shooting star streak (active while hook 5 is enabled).
         _shootingStarRect = new ColorRect
@@ -1345,6 +1363,30 @@ public partial class StageScene
         if (_fadeRect is not null) MoveChild(_fadeRect, GetChildCount() - 1);
         if (_openingTitleOverlay is not null)
             MoveChild(_openingTitleOverlay, GetChildCount() - 1);
+    }
+
+    private void ApplyOpeningSkyPalette(bool nightSkyActive)
+    {
+        if (_field?.GetNodeOrNull<WorldEnvironment>("FilgaiaSky")?.Environment?.Sky?.SkyMaterial is not ProceduralSkyMaterial skyMat)
+            return;
+        if (nightSkyActive)
+        {
+            skyMat.SkyTopColor = new Color(0.03f, 0.05f, 0.15f);
+            skyMat.SkyHorizonColor = new Color(0.24f, 0.13f, 0.20f);
+            skyMat.GroundHorizonColor = new Color(0.24f, 0.13f, 0.20f);
+            skyMat.GroundBottomColor = new Color(0.04f, 0.03f, 0.08f);
+            skyMat.SkyCurve = 0.26f;
+            skyMat.GroundCurve = 0.26f;
+        }
+        else
+        {
+            skyMat.SkyTopColor = new Color(0.16f, 0.24f, 0.48f);
+            skyMat.SkyHorizonColor = new Color(0.92f, 0.56f, 0.32f);
+            skyMat.GroundHorizonColor = new Color(0.74f, 0.44f, 0.24f);
+            skyMat.GroundBottomColor = new Color(0.36f, 0.24f, 0.14f);
+            skyMat.SkyCurve = 0.15f;
+            skyMat.GroundCurve = 0.02f;
+        }
     }
 
     private void ShowCenteredOpeningTitle(string mainTitle, string subtitle, float durationSeconds)
