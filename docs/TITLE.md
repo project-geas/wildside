@@ -208,7 +208,9 @@ Saves are 30 files, card `n`'s file `f` being file `n * 15 + f`; files 0 to 2 ke
 saves stay where they were. The window writes in the executable's 16 by 16 face (style 4) at its own size, whose widths
 are the longplay's (`New Game` 88 pixels against 87, the card note 300 against about 292), in the dialogue's measured ink
 (46, 27, 0) and a slot green of (6, 61, 1); its tan stripes are (145, 127, 78) and (133, 118, 67). The box on the chosen
-choice stays while the cursor is on the files, as the longplay shows it on `Load`.
+choice stays while the cursor is on the files, as the longplay shows it on `Load`. Measured rows on the 448-line screen: the tab's `Load` at
+(16, 29), the choices at y 58, the cards from y 103 (88 apart) with their file numbers 65 below, and the choice box 2
+pixels left of and above its word, 10 wider and 21 tall.
 
 A glyph's 4-bit coverage is drawn as twice its share of opaque, clamped: the console's alpha counts 0x80 as opaque, and
 the longplay's words carry that much ink (`New Game` sums 46065 of darkness over its background, ours 44598; with a

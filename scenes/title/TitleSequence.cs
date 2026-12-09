@@ -38,7 +38,7 @@ public partial class TitleSequence : Control
     private const int FontSize = 16;
 
     /// <summary>The Load window's measures on the 640 by 448 screen, read off the retail longplay.</summary>
-    private const float CardTop = 96, CardStep = 88, FileLeft = 22, FileStep = 40;
+    private const float CardTop = 103, CardStep = 88, FileLeft = 22, FileStep = 40;
 
     /// <summary>The Load window's colours, read off the retail longplay: tan panels with dark stripes and edges.</summary>
     private static readonly Color WindowTan = new(0.569f, 0.498f, 0.306f), WindowStripe = new(0.522f, 0.463f, 0.263f),
@@ -708,7 +708,7 @@ public partial class TitleSequence : Control
             Color = WindowEdge,
         };
         _menu.AddChild(tab);
-        _menu.AddChild(WindowLabel(loadWord, retailFont, new Vector2(18, 22), WindowLight));
+        _menu.AddChild(WindowLabel(loadWord, retailFont, new Vector2(16, 29), WindowLight));
         AddWindowPanel(_menu, new Rect2(10, 47, 620, 36));
         AddWindowPanel(_menu, new Rect2(10, 87, 620, 196));
         AddWindowPanel(_menu, new Rect2(10, 285, 620, 116));
@@ -717,7 +717,7 @@ public partial class TitleSequence : Control
         float tabX = 26;
         for (int index = 0; index < title.Items.Count; index++)
         {
-            _labels[index] = WindowLabel(title.Items[index].Label, retailFont, new Vector2(tabX, 54), WindowInk);
+            _labels[index] = WindowLabel(title.Items[index].Label, retailFont, new Vector2(tabX, 58), WindowInk);
             _menu.AddChild(_labels[index]);
             tabX += _labels[index].GetMinimumSize().X + 26;
         }
@@ -738,7 +738,7 @@ public partial class TitleSequence : Control
             {
                 float left = FileLeft + file * FileStep;
                 _fileIcons[card * RetailContent.SaveFilesPerCard + file] = AddFileIcon(_files, new Vector2(left + 6, top + 26));
-                var number = WindowLabel($"{file + 1:D2}", retailFont, new Vector2(left, top + 58), WindowInk);
+                var number = WindowLabel($"{file + 1:D2}", retailFont, new Vector2(left, top + 65), WindowInk);
                 number.Size = new Vector2(FileStep - 4, 24);
                 number.HorizontalAlignment = HorizontalAlignment.Center;
                 _files.AddChild(number);
@@ -951,8 +951,8 @@ public partial class TitleSequence : Control
     {
         if (_content.TitleScreen is null || _menuCursor is null || _fileCursor is null) return;
         Label chosen = _labels[_selected];
-        _menuCursor.Position = chosen.Position + new Vector2(-6, -2);
-        _menuCursor.Size = new Vector2(chosen.GetMinimumSize().X + 12, 26);
+        _menuCursor.Position = chosen.Position + new Vector2(-2, -2);
+        _menuCursor.Size = new Vector2(chosen.GetMinimumSize().X + 10, 21);
         _menuCursor.Visible = true;
         int card = SelectedSaveSlot / RetailContent.SaveFilesPerCard, file = SelectedSaveSlot % RetailContent.SaveFilesPerCard;
         _fileCursor.Position = new Vector2(FileLeft + file * FileStep - 2, CardTop + card * CardStep + 22);
