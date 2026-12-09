@@ -452,6 +452,7 @@ public partial class StageScene
         {
             _openingTitleDuration = 0f;
             if (_openingTitleOverlay is not null) _openingTitleOverlay.Visible = false;
+            ApplyOpeningSkyPalette(false);
             if (_cameraTrack.Active && !_cameraTrack.AutoAdvance && _cameraTrack.Keyframes.Count > 0)
             {
                 _savedBeatKeyframes = _cameraTrack.Keyframes;
@@ -1233,7 +1234,7 @@ public partial class StageScene
             _starfieldActive = !_starfieldActive;
             EnsureStarfieldOverlay();
             if (_starfieldOverlay is not null) _starfieldOverlay.Visible = _starfieldActive;
-            ApplyOpeningSkyPalette(_starfieldActive);
+            if (_starfieldActive) ApplyOpeningSkyPalette(true);
         }
         else if (hook == 5)
         {
