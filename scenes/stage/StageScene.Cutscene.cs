@@ -1161,7 +1161,11 @@ public partial class StageScene
             _placeNameFrames += dt / Ps2FrameSeconds;
             for (int column = 0; column < _placeName.GetChildCount(); column++)
                 if (_placeName.GetChild(column) is TextureRect cell)
-                    cell.Modulate = new Color(1f, 1f, 1f, Math.Clamp((_placeNameFrames - PlaceNameColumnFrames * column) / PlaceNameFadeFrames, 0f, 1f));
+                {
+                    float age = _placeNameFrames - PlaceNameDelayFrames - PlaceNameColumnFrames * column;
+                    float alpha = Math.Min(Math.Clamp(age / PlaceNameFadeFrames, 0f, 1f), Math.Clamp(1f - (age - PlaceNameHoldFrames) / PlaceNameWipeFrames, 0f, 1f));
+                    cell.Modulate = new Color(1f, 1f, 1f, alpha);
+                }
         }
         // Tick centered opening title overlay (hook 39: 2s fade-in, 5s hold, 2s fade-out).
         if (_openingTitleDuration > 0f && _openingTitleOverlay is not null)
@@ -1669,8 +1673,13 @@ public partial class StageScene
     /// <summary>The place name's columns: the console types the name a column of 16 pixels at a time, 32 to a name.</summary>
     private const int PlaceNameColumns = 32, PlaceNameColumnWidth = 16;
 
-    /// <summary>Frames between one column and the next, and the frames a column takes to come up.</summary>
-    private const float PlaceNameColumnFrames = 4f, PlaceNameFadeFrames = 8f;
+    /// <summary>
+    /// The name's timing in console frames, measured off the longplay: the first column starts 22 frames after the
+    /// command, each next one 2.5 frames later, and a column comes up over 20 frames; 202 frames after a column
+    /// started it goes again, over 18 frames, so the name wipes off from the left just before the scene fades out.
+    /// </summary>
+    private const float PlaceNameDelayFrames = 22f, PlaceNameColumnFrames = 2.5f, PlaceNameFadeFrames = 20f,
+        PlaceNameHoldFrames = 202f, PlaceNameWipeFrames = 18f;
 
     /// <summary>Where the name stands in the 640 by 448 picture: centred across, its top 110 lines down, as the longplay shows it.</summary>
     private static readonly Vector2 PlaceNamePlace = new((640 - PlaceNameColumns * PlaceNameColumnWidth) / 2, 110);
@@ -1682,11 +1691,13 @@ public partial class StageScene
     public int PlaceNamePicture { get; private set; } = -1;
 
     /// <summary>Whether the place name is up and typed in full.</summary>
-    public bool PlaceNameTyped => _placeName is not null && _placeNameFrames >= PlaceNameColumns * PlaceNameColumnFrames + PlaceNameFadeFrames;
+    public bool PlaceNameTyped => _placeName is not null
+        && _placeNameFrames >= PlaceNameDelayFrames + (PlaceNameColumns - 1) * PlaceNameColumnFrames + PlaceNameFadeFrames
+        && _placeNameFrames < PlaceNameDelayFrames + PlaceNameHoldFrames;
 
     /// <summary>
     /// Command 2048: types the place name, the slice's picture <paramref name="picture"/>, over the field, a column at a
-    /// time; it stays until the stage changes. The name is 512 pixels wide (32 columns of 16), and the disc keeps a
+    /// time; it wipes off the same way a few seconds later. The name is 512 pixels wide (32 columns of 16), and the disc keeps a
     /// picture that wide in blocks as wide as the stored sheet, laid one under the next.
     /// </summary>
     private void TypePlaceName(int picture)

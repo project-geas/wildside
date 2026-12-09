@@ -240,7 +240,7 @@ public partial class StageSceneContracts : Node
                         string dir = Path.GetDirectoryName(arg["--capture-newgame=".Length..]) ?? ".";
                         for (int second = 1; second <= 6; second++)
                         {
-                            await Frames(60);
+                            await Frames(6);
                             SaveScreen(Path.Combine(dir, $"00_opening_{second}s.png"));
                         }
                     }

@@ -1112,8 +1112,12 @@ Gobs carrying crates in, Virginia walking up) and types the place name over it i
 door scene (slice 7, "Yikes..."). The name is the slice's own picture 17: a 512 by 128 picture the disc stores as 256 by
 256 (the right half below the left), "Gob's Hideout" in the console's typewriter face. The made-up banners ("VIRGINIA'S PROLOGUE / Gob's Hideout" and the others) are gone. Command 2048 types it: its
 first value is the slice's picture (17 in Gob's Hideout and Jet's ruins, 5 in Clive's den), and the console sets up 32
-columns of 16 pixels, column i starting 4 frames after the one before; a column comes up over 8 frames. The name is
-512 wide and stands centred across, its top 110 lines down the 448-line picture, and stays until the stage changes.
+columns of 16 pixels. Measured off the longplay in console frames: the first column starts 22 frames after the command,
+each next one 2.5 frames later, and a column comes up over 20 frames; 202 frames after a column started it goes again,
+over 18 frames, so the name wipes off from the left just before the script's fade (the script waits 240 frames after
+the command, then fades). The name is 512 wide and stands centred across, its top 110 lines down the 448-line picture.
+The New Game contract skips the script's waits; run at the console's pace, slice 22 plays as the longplay does (the
+Gobs carry the crates in, the camera pulls back, Virginia walks up, the name types and wipes, the scene fades).
 A slice without that picture (Gob's Hideout's rooms call 2048 with 26 and hold fewer pictures) shows nothing.
 ### Pictures with a tail
 
