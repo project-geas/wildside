@@ -1064,3 +1064,6 @@ second face's. The layout (0x11CE50) moves on by the glyph's metric advance less
 (0x8140). The fifth face adds 2 to every glyph and gives the space 6; the compact face gives the space 6. Set that
 way, "I'm all right." advances 117 pixels and inks 122, against the longplay's 123. The Character Selection's line inks
 347 against 349. The longplay's letters are still darker and heavier than ours.
+
+The windows' colours are measured off the longplay, where the dialogue window and the Character Selection's agree:
+the tan stripes are (141, 125, 74) and (129, 113, 62), opaque, and the ink is (46, 27, 0).

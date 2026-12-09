@@ -63,8 +63,8 @@ public partial class StageScene : Node3D
     private Polygon2D? _speakerTab;
 
     /// <summary>The retail dialogue window's colours, read off the retail longplay.</summary>
-    private static readonly Color DialogueTan = new(0.60f, 0.55f, 0.43f, 0.92f), DialogueStripe = new(0.53f, 0.48f, 0.37f, 0.92f),
-        DialogueEdge = new(0.23f, 0.15f, 0.06f), DialogueInk = new(0.22f, 0.15f, 0.07f), DialogueLight = new(0.90f, 0.84f, 0.70f);
+    private static readonly Color DialogueTan = new(0.553f, 0.490f, 0.290f), DialogueStripe = new(0.506f, 0.443f, 0.243f),
+        DialogueEdge = new(0.23f, 0.15f, 0.06f), DialogueInk = new(0.18f, 0.106f, 0.0f), DialogueLight = new(0.90f, 0.84f, 0.70f);
 
     /// <summary>Where a speaker's lines start in the window, and where an announcement's bare lines start.</summary>
     private static readonly Vector2 DialogueTextAt = new(40f, 304f), AnnouncementTextAt = new(16f, 20f);
