@@ -335,7 +335,100 @@ public partial class StageScene : Node3D
         LayOverPicture(_fieldCounters);
     }
 
-    private void SetCounterDigits(List<TextureRect> slots, string text, float x, float y)
+    private Control? _ecnGauge;
+    private readonly List<TextureRect> _ecnLevelDigits = [], _ecnCountDigits = [];
+    private TextureRect? _ecnSlash;
+
+    /// <summary>
+    /// The ECN gauge at the picture's upper left, traced from the longplay at Gob's Hideout (640 by 448 picture
+    /// coordinates). A blue C band runs from 258 degrees at the bottom round the left to 36 degrees at the top right,
+    /// about the level disc at (59.8, 61.1); inside it a track, rimmed in cyan, runs from 247 to 45 degrees between an
+    /// inner circle at (58.1, 65.7) radius 40.5 and an outer one at (59.1, 59.2) radius 52.1, and fills from the
+    /// bottom in proportion to ECN, red at the bottom to orange at the top. The orange disc, radius 23, carries the
+    /// Migrant level; a blue box below holds ECN and the count out of 10.
+    /// </summary>
+    private void EnsureEcnGauge()
+    {
+        if (_ecnGauge is not null && GodotObject.IsInstanceValid(_ecnGauge)) return;
+        _ecnGauge = new Control { Name = "EcnGauge", Size = new Vector2(130f, 125f), MouseFilter = Control.MouseFilterEnum.Ignore };
+        _fieldCounters!.AddChild(_ecnGauge);
+        _fieldCounters.MoveChild(_ecnGauge, 0);
+        _ecnGauge.Draw += DrawEcnGauge;
+        var ecn = new TextureRect
+        {
+            Texture = _content.LoadSysPicture(Wild3SysArchive.CounterBlock, Wild3SysArchive.CounterSheetWidth, Wild3SysArchive.EcnWord, Wild3SysArchive.CounterWordClut, false),
+            ExpandMode = TextureRect.ExpandModeEnum.IgnoreSize, StretchMode = TextureRect.StretchModeEnum.Scale,
+            Position = new Vector2(36.5f, 88.5f), MouseFilter = Control.MouseFilterEnum.Ignore,
+        };
+        ecn.Size = new Vector2(18.5f, 9f);
+        _fieldCounters.AddChild(ecn);
+        _ecnSlash = new TextureRect
+        {
+            Texture = _content.LoadSysPicture(Wild3SysArchive.CounterBlock, Wild3SysArchive.CounterSheetWidth, Wild3SysArchive.Slash, Wild3SysArchive.CounterWordClut, false),
+            Size = new Vector2(10f, 16f), MouseFilter = Control.MouseFilterEnum.Ignore,
+        };
+        _fieldCounters.AddChild(_ecnSlash);
+    }
+
+    private static readonly Vector2 EcnPivot = new(59.8f, 61.1f);
+
+    /// <summary>The point at <paramref name="degrees"/> (counter-clockwise, picture up) from the gauge's pivot on a circle.</summary>
+    private static Vector2 EcnRim(Vector3 circle, float degrees)
+    {
+        var u = new Vector2(MathF.Cos(degrees * MathF.PI / 180f), -MathF.Sin(degrees * MathF.PI / 180f));
+        Vector2 f = EcnPivot - new Vector2(circle.X, circle.Y);
+        float b = f.Dot(u), c = f.LengthSquared() - circle.Z * circle.Z;
+        return EcnPivot + u * (-b + MathF.Sqrt(Math.Max(0f, b * b - c)));
+    }
+
+    private static Vector2[] EcnBand(Vector3 inner, Vector3 outer, float from, float to)
+    {
+        const int steps = 48;
+        var points = new Vector2[steps * 2 + 2];
+        for (int i = 0; i <= steps; i++)
+        {
+            float a = from + (to - from) * i / steps;
+            points[i] = EcnRim(outer, a);
+            points[steps * 2 + 1 - i] = EcnRim(inner, a);
+        }
+        return points;
+    }
+
+    private void DrawEcnGauge()
+    {
+        if (_ecnGauge is null) return;
+        var blue = Color.Color8(4, 16, 135);
+        var cyan = Color.Color8(56, 190, 220);
+        var bandInner = new Vector3(55.2f, 62.8f, 31.4f);
+        var bandOuter = new Vector3(60.2f, 61.1f, 56.0f);
+        var trackInner = new Vector3(58.1f, 65.7f, 40.5f);
+        var trackOuter = new Vector3(59.1f, 59.2f, 52.1f);
+        const float trackFrom = 247f, trackTo = 45f;
+        _ecnGauge.DrawColoredPolygon(EcnBand(bandInner, bandOuter, 258f, 36f), blue);
+        _ecnGauge.DrawRect(new Rect2(25f, 91f, 91f, 27f), blue);
+        Vector2[] track = EcnBand(trackInner, trackOuter, trackFrom, trackTo);
+        _ecnGauge.DrawColoredPolygon(track, Colors.Black);
+        float fill = Math.Clamp(_content.World.EncounterGauge, 0, 10) / 10f;
+        if (fill > 0f)
+        {
+            Vector2[] filled = EcnBand(trackInner, trackOuter, trackFrom, trackFrom + (trackTo - trackFrom) * fill);
+            var colours = new Color[filled.Length];
+            int half = filled.Length / 2;
+            for (int i = 0; i < filled.Length; i++)
+            {
+                float t = (i < half ? i : filled.Length - 1 - i) / (float)(half - 1) * fill;
+                colours[i] = Color.Color8(200, 32, 10).Lerp(Color.Color8(192, 110, 0), t);
+            }
+            _ecnGauge.DrawPolygon(filled, colours);
+        }
+        var rim = new Vector2[track.Length + 1];
+        track.CopyTo(rim, 0);
+        rim[^1] = track[0];
+        _ecnGauge.DrawPolyline(rim, cyan, 1.5f, true);
+        _ecnGauge.DrawCircle(EcnPivot, 23f, Color.Color8(150, 58, 0));
+    }
+
+    private void SetCounterDigits(List<TextureRect> slots, string text, float x, float y, float width = 13f, float height = 17f, float pitch = 13f)
     {
         int used = 0;
         foreach (char ch in text)
@@ -352,8 +445,8 @@ public partial class StageScene : Node3D
             if (used >= slots.Count) { var digit = new TextureRect { MouseFilter = Control.MouseFilterEnum.Ignore, ExpandMode = TextureRect.ExpandModeEnum.IgnoreSize, StretchMode = TextureRect.StretchModeEnum.Scale }; _fieldCounters!.AddChild(digit); slots.Add(digit); }
             TextureRect d = slots[used++];
             d.Texture = new AtlasTexture { Atlas = _counterDigits, Region = new Rect2((ch - '0') * Wild3SysArchive.CounterDigitCell, 0, Wild3SysArchive.CounterDigitCell, Wild3SysArchive.CounterDigitHeight) };
-            d.Position = new Vector2(x, y); d.Size = new Vector2(13f, 17f); d.Visible = true;
-            x += 13f;
+            d.Position = new Vector2(x, y); d.Size = new Vector2(width, height); d.Visible = true;
+            x += pitch;
         }
         for (int i = used; i < slots.Count; i++) slots[i].Visible = false;
     }
@@ -373,9 +466,22 @@ public partial class StageScene : Node3D
         int gella = Math.Max(0, _content.World.Gella);
         long seconds = (long)_content.World.PlayTimeSeconds;
         string time = $"{Math.Min(999, seconds / 3600):000}:{seconds / 60 % 60:00}:{seconds % 60:00}";
-        string key = $"{gella}|{time}";
+        int ecn = Math.Clamp(_content.World.EncounterGauge, 0, 10), level = Math.Clamp(_content.World.MigrantLevel, 0, 99);
+        string key = $"{gella}|{time}|{ecn}|{level}";
         if (key == _countersShown) return;
         _countersShown = key;
+        EnsureEcnGauge();
+        _ecnGauge!.QueueRedraw();
+        // the level sits in a two-cell field centred on the disc, drawn at the sheet's own 18 by 24
+        string lv = level.ToString(CultureInfo.InvariantCulture);
+        SetCounterDigits(_ecnLevelDigits, lv, 43.5f + 18f * (2 - lv.Length), 50.5f, 18f, 24f, 18f);
+        // the count: 13 by 17 digits from 66.7, the slash after the first number, then the 10
+        string count = ecn.ToString(CultureInfo.InvariantCulture);
+        float countEnd = 66.7f + 13f * count.Length;
+        SetCounterDigits(_ecnCountDigits, count + "10", 0f, 96.5f);
+        for (int i = 0; i < _ecnCountDigits.Count && i < count.Length + 2; i++)
+            _ecnCountDigits[i].Position = new Vector2(i < count.Length ? 66.7f + 13f * i : countEnd + 9.3f + 13f * (i - count.Length), 96.5f);
+        _ecnSlash!.Position = new Vector2(countEnd + 0f, 97f);
         string amount = gella.ToString(CultureInfo.InvariantCulture);
         SetCounterDigits(_gellaDigits, amount, 162f - 13f * amount.Length, 398f);
         SetCounterDigits(_timeDigits, time, 63f, 419f);

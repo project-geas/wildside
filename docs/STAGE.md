@@ -1223,3 +1223,11 @@ palettes are 256-colour tables whose rows of eight are stored 0, 2, 1, 3, so a b
 palettes (rows 0 and 2, and rows 1 and 3). The longplay at Gob's Hideout places GELLA at (10, 398) of the 640 by 448
 picture with the amount ending at 162, and TIME at (10, 419) with hours, minutes and seconds from 63; the digits are
 drawn 13 by 17, 13 apart. The made-up encounter banner is gone: retail shows only the "!" over the player.
+
+The ECN gauge at the upper left is not a picture on the disc: retail draws it, so it is drawn here as the longplay
+shows it at Gob's Hideout. A blue C band (outer edge a circle at (60.2, 61.1) radius 56, inner edge one at (55.2, 62.8)
+radius 31.4) runs from 258 degrees round the left to 36 degrees, measured about the level disc at (59.8, 61.1). Inside it
+a cyan-rimmed track between circles at (58.1, 65.7) radius 40.5 and (59.1, 59.2) radius 52.1 runs from 247 to 45 degrees
+and fills from the bottom by ECN out of 10, red (200, 32, 10) shading to orange (192, 110, 0). The orange disc, radius
+23, carries the Migrant level in the sheet's large digits at their own 18 by 24; below, a blue box holds the sheet's
+ECN word at half size and the count, a slash and 10 in the counters' 13 by 17 digits.

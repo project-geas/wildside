@@ -75,6 +75,9 @@ public sealed class Wild3SysArchive
     public static readonly (int X, int Y, int Width, int Height) GellaWord = (456, 80, 56, 18), TimeWord = (344, 80, 46, 18);
     public const int CounterDigitX = 0, CounterDigitY = 56, CounterDigitCell = 18, CounterDigitHeight = 24;
 
+    /// <summary>The words ECN (37 by 18 from 392, 80) and the slash (10 by 16 from 444, 40) of the ECN gauge, same sheet.</summary>
+    public static readonly (int X, int Y, int Width, int Height) EcnWord = (392, 80, 37, 18), Slash = (444, 40, 10, 16);
+
     /// <summary>
     /// One 16-colour palette out of block 0. The console keeps them as 256-colour tables whose rows of eight are
     /// interleaved: a block of 32 entries holds rows 0, 2, 1, 3 in that order, so the first 16 colours are rows 0 and

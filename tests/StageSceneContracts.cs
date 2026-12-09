@@ -431,6 +431,8 @@ public partial class StageSceneContracts : Node
                 // walking a stage, retail shows GELLA and TIME at the picture's lower left, drawn from the disc's sheet
                 if (ngScene.FindChild("FieldCounters", true, false) is not Control { Visible: true } counters || counters.GetChildCount() < 4)
                     throw new InvalidOperationException("Walking Gob's Hideout shows no GELLA and TIME counters, as the longplay does.");
+                if (counters.FindChild("EcnGauge", true, false) is not Control { Visible: true })
+                    throw new InvalidOperationException("Walking Gob's Hideout shows no ECN gauge at the upper left, as the longplay does.");
                 // a tap of R1 turns the walking camera 45 degrees (pi/64 a frame for 16 frames); L1 and R1 together put it back
                 if (ngScene.Field?.Camera is { } turnCam)
                 {
