@@ -257,6 +257,37 @@ public partial class RetailContent : Node
         return font;
     }
 
+    /// <summary>The Load window's bold slab-serif face out of <c>SYS/SYS.BIN</c>: 12-pixel cells, 16 rows tall.</summary>
+    public FontFile? CreateBoldFont()
+    {
+        if (SysArchive is not { } sys) return null;
+        const int size = Wild3SysArchive.BoldFaceHeight, cell = Wild3SysArchive.BoldFaceCell;
+        byte[] coverage = sys.BoldFaceCoverage();
+        var pixels = new byte[coverage.Length * 4];
+        for (int i = 0; i < coverage.Length; i++)
+        {
+            pixels[i * 4] = pixels[i * 4 + 1] = pixels[i * 4 + 2] = 255;
+            pixels[i * 4 + 3] = coverage[i];
+        }
+        var font = new FontFile { FixedSize = size, FixedSizeScaleMode = TextServer.FixedSizeScaleMode.Enabled };
+        var sizeKey = new Vector2I(size, 0);
+        font.SetGlyphAdvance(0, size, ' ', new Vector2(cell, 0));
+        font.SetGlyphSize(0, sizeKey, ' ', Vector2.Zero);
+        font.SetTextureImage(0, sizeKey, 0, Image.CreateFromData(Wild3SysArchive.BoldFaceSheetWidth, size, false, Image.Format.Rgba8, pixels));
+        font.SetCacheAscent(0, size, size * 0.85f);
+        font.SetCacheDescent(0, size, size * 0.15f);
+        for (int index = 0; index < Wild3SysArchive.BoldFaceCharacters.Length; index++)
+        {
+            char ch = Wild3SysArchive.BoldFaceCharacters[index];
+            font.SetGlyphAdvance(0, size, ch, new Vector2(cell, 0));
+            font.SetGlyphTextureIdx(0, sizeKey, ch, 0);
+            font.SetGlyphUVRect(0, sizeKey, ch, new Rect2(index * cell, 0, cell, size));
+            font.SetGlyphSize(0, sizeKey, ch, new Vector2(cell, size));
+            font.SetGlyphOffset(0, sizeKey, ch, new Vector2(0, -size * 0.85f));
+        }
+        return font;
+    }
+
     /// <summary>Reads the attract stage's pictures (slice 904: key art, Wild Arms 3 logo, Sony legal / PUSH START).</summary>
     public IReadOnlyList<Wild3PictureSheet>? LoadAttractPictures() => LoadSlicePictures(904);
 

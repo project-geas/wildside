@@ -38,7 +38,7 @@ public partial class TitleSequence : Control
     private const int FontSize = 16;
 
     /// <summary>The Load window's measures on the 640 by 448 screen, read off the retail longplay.</summary>
-    private const float CardTop = 103, CardStep = 88, FileLeft = 22, FileStep = 40;
+    private const float CardTop = 103, CardStep = 87, FileLeft = 22, FileStep = 40;
 
     /// <summary>The Load window's colours, read off the retail longplay: tan panels with dark stripes and edges.</summary>
     private static readonly Color WindowTan = new(0.569f, 0.498f, 0.306f), WindowStripe = new(0.522f, 0.463f, 0.263f),
@@ -696,6 +696,8 @@ public partial class TitleSequence : Control
         // The window after Start, as the retail longplay shows it: a "Load" tab over a row of choices, the two Memory
         // Cards with 15 files each, and a pane that describes the chosen file. The words are the executable's own.
         FontFile? retailFont = _content.CreateGodotFont(WindowFace);
+        // `SLOT 1` and the file numbers are in the bold slab-serif face of SYS/SYS.BIN, as the longplay shows them
+        FontFile? boldFont = _content.CreateBoldFont();
         _menu = new Control { Size = ScreenSize, MouseFilter = MouseFilterEnum.Ignore };
         picture.AddChild(_menu);
         var words = _content.Executable?.Words;
@@ -751,14 +753,14 @@ public partial class TitleSequence : Control
         for (int card = 0; card < RetailContent.SaveCardCount; card++)
         {
             float top = CardTop + card * CardStep;
-            _menu.AddChild(WindowLabel($"SLOT {card + 1}", retailFont, new Vector2(24, top), SlotInk));
+            _menu.AddChild(WindowLabel($"SLOT {card + 1}", boldFont ?? retailFont, new Vector2(24, top + 2), SlotInk));
             _cardNotes[card] = WindowLabel(noSaveWord, retailFont, new Vector2(120, top), WindowInk);
             _files.AddChild(_cardNotes[card]);
             for (int file = 0; file < RetailContent.SaveFilesPerCard; file++)
             {
                 float left = FileLeft + file * FileStep;
                 _fileIcons[card * RetailContent.SaveFilesPerCard + file] = AddFileIcon(_files, new Vector2(left + 6, top + 26));
-                var number = WindowLabel($"{file + 1:D2}", retailFont, new Vector2(left, top + 65), WindowInk);
+                var number = WindowLabel($"{file + 1:D2}", boldFont ?? retailFont, new Vector2(left, top + 64), WindowInk);
                 number.Size = new Vector2(FileStep - 4, 24);
                 number.HorizontalAlignment = HorizontalAlignment.Center;
                 _files.AddChild(number);

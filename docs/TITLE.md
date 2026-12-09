@@ -208,8 +208,11 @@ Saves are 30 files, card `n`'s file `f` being file `n * 15 + f`; files 0 to 2 ke
 saves stay where they were. The window writes in the executable's 16 by 16 face (style 4) at its own size, whose widths
 are the longplay's (`New Game` 88 pixels against 87, the card note 300 against about 292), in the dialogue's measured ink
 (46, 27, 0) and a slot green of (6, 61, 1); its tan stripes are (145, 127, 78) and (133, 118, 67). The box on the chosen
-choice stays while the cursor is on the files, as the longplay shows it on `Load`. Measured rows on the 448-line screen: the tab's `Load` at
-(16, 29), the choices at y 58, the cards from y 103 (88 apart) with their file numbers 65 below, and the choice box 2
+choice stays while the cursor is on the files, as the longplay shows it on `Load`. `SLOT 1` and the file numbers are in
+the bold slab-serif face of `SYS/SYS.BIN` block 1: a 512-wide 4-bit sheet (read 256 wide it looks like two images
+interleaved row by row) whose row 40 holds 12 by 16 cells `A`-`Z`, `0`-`9`, `:`, `/`, `?`, `!`, `.`, `-` (a space advances one cell), a pixel's
+value being its coverage with 13 solid. `SLOT 1` is six cells, 72 pixels, against the longplay's 71. Measured rows on the 448-line screen: the tab's `Load` at
+(16, 29), the choices at y 58, the cards from y 103 (87 apart) with `SLOT` 2 and their file numbers 64 below, and the choice box 2
 pixels left of and above its word, 10 wider and 21 tall.
 
 A glyph's 4-bit coverage is drawn as twice its share of opaque, clamped: the console's alpha counts 0x80 as opaque, and
@@ -218,8 +221,7 @@ plain linear coverage, 32291).
 
 The panels sit in a frame with a light outline and light tan between them, and each carries a dotted dark line inside
 its left and bottom edges, as the longplay shows. The window is drawn by this game in the measured places and colours:
-the retail panel and icon pictures (the tab's outline, the bevelled cursor) are not assembled from `SYS/SYS.BIN` yet, and the retail
-window's bold face for `SLOT 1` and the file numbers is not decoded yet.
+the retail panel and icon pictures (the tab's outline, the bevelled cursor) are not assembled from `SYS/SYS.BIN` yet, .
 
 ## Captures
 

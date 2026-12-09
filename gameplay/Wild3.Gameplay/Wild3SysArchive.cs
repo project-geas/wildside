@@ -51,6 +51,33 @@ public sealed class Wild3SysArchive
     }
 
     /// <summary>
+    /// The bold slab-serif face the Load window writes `SLOT 1` and the file numbers in: block 1 is a 512-wide 4-bit sheet,
+    /// and from its row 40 it holds 12 by 16 cells in the order of <see cref="BoldFaceCharacters"/>. A pixel's value is its
+    /// coverage, 13 being solid. The face has no space: a space advances one cell.
+    /// </summary>
+    public const int BoldFaceBlock = 1, BoldFaceSheetWidth = 512, BoldFaceTop = 40, BoldFaceCell = 12, BoldFaceHeight = 16, BoldFaceSolid = 13;
+    public const string BoldFaceCharacters = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789:/?!.-";
+
+    /// <summary>The bold face's row of cells as coverage, 0 to 255, <see cref="BoldFaceSheetWidth"/> by <see cref="BoldFaceHeight"/>.</summary>
+    public byte[] BoldFaceCoverage()
+    {
+        var coverage = new byte[BoldFaceSheetWidth * BoldFaceHeight];
+        Wild3SysBlock? found = null;
+        foreach (Wild3SysBlock b in ExpandedBlocks)
+            if (b.Index == BoldFaceBlock) { found = b; break; }
+        if (found is not { } block) return coverage;
+        for (int y = 0; y < BoldFaceHeight; y++)
+            for (int x = 0; x < BoldFaceSheetWidth; x++)
+            {
+                int i = (BoldFaceTop + y) * BoldFaceSheetWidth + x;
+                if ((i >> 1) >= block.Expanded.Length) continue;
+                int value = (i & 1) == 0 ? block.Expanded[i >> 1] & 0x0F : block.Expanded[i >> 1] >> 4;
+                coverage[y * BoldFaceSheetWidth + x] = (byte)Math.Min(255, value * 255 / BoldFaceSolid);
+            }
+        return coverage;
+    }
+
+    /// <summary>
     /// Decodes a 4-bit indexed sheet from <see cref="ExpandedBlocks"/> (e.g. block 2 = 512×280 UI/window frames)
     /// into RGBA8 pixels using 16-colour palette <paramref name="paletteIndex"/> from block 0.
     /// </summary>

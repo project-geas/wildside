@@ -185,6 +185,21 @@ public partial class TitleContracts : Node
             // Retail font (24x24 & 16x16 glyphs + proportional kerning metrics) and BGM archive (126 tracks).
             var content = GetNode<Runtime.RetailContent>("/root/RetailContent");
             var retailFont = content.RetailFont ?? throw new InvalidOperationException("RetailFont did not load from SCUS_972.03.");
+            {
+                // the Load window's bold face: block 1 of SYS/SYS.BIN, a 512-wide sheet whose 12 by 16 cells hold A-Z and 0-9
+                var sys = content.SysArchive ?? throw new InvalidOperationException("SYS/SYS.BIN did not load.");
+                byte[] bold = sys.BoldFaceCoverage();
+                int Ink(char ch)
+                {
+                    int cell = Wild3SysArchive.BoldFaceCharacters.IndexOf(ch) * Wild3SysArchive.BoldFaceCell, sum = 0;
+                    for (int y = 0; y < Wild3SysArchive.BoldFaceHeight; y++)
+                        for (int x = 0; x < Wild3SysArchive.BoldFaceCell; x++)
+                            if (bold[y * Wild3SysArchive.BoldFaceSheetWidth + cell + x] > 128) sum++;
+                    return sum;
+                }
+                foreach (char ch in "SLOT0123456789/")
+                    if (Ink(ch) < 10) throw new InvalidOperationException($"The bold face's '{ch}' cell holds no glyph.");
+            }
             int slotA = retailFont.SlotOf('A');
             int slotI = retailFont.SlotOf('I');
             int slotW = retailFont.SlotOf('W');
