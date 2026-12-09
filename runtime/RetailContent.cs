@@ -238,7 +238,7 @@ public partial class RetailContent : Node
         foreach ((int ch, int slot) in characters)
         {
             if (slot < 0 || slot >= 170) continue;
-            Wild3GlyphMetrics m = rf.MetricsOf(slot);
+            Wild3GlyphMetrics m = rf.MetricsOf(slot, face);
             if (ch == 0x20)
             {
                 font.SetGlyphSize(0, sizeKey, ch, Vector2.Zero);

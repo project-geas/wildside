@@ -190,8 +190,12 @@ public partial class TitleContracts : Node
             int slotW = retailFont.SlotOf('W');
             if (slotA != 118 || slotI != 126 || slotW != 140)
                 throw new InvalidOperationException($"Unexpected retail font slots: A={slotA}, I={slotI}, W={slotW}.");
-            if (retailFont.MetricsOf(slotA).Advance != 18 || retailFont.MetricsOf(slotI).Advance != 6 || retailFont.MetricsOf(slotW).Advance != 20)
-                throw new InvalidOperationException("Retail font kerning metrics do not match SCUS_972.03.");
+            // each face has its own table from 0x2B35D0 (0x2A6 bytes apiece): the main face's A, I and W advance 19, 5
+            // and 23; the next face's 18, 6 and 20
+            if (retailFont.MetricsOf(slotA).Advance != 19 || retailFont.MetricsOf(slotI).Advance != 5 || retailFont.MetricsOf(slotW).Advance != 23)
+                throw new InvalidOperationException("Retail font kerning metrics do not match SCUS_972.03's main face.");
+            if (retailFont.MetricsOf(slotA, Wild3FontFace.Alt24).Advance != 18 || retailFont.MetricsOf(slotI, Wild3FontFace.Alt24).Advance != 6 || retailFont.MetricsOf(slotW, Wild3FontFace.Alt24).Advance != 20)
+                throw new InvalidOperationException("Retail font kerning metrics do not match SCUS_972.03's second face.");
             byte[] glyphA = retailFont.DecodeGlyphRgba(Wild3FontFace.Main24, slotA);
             int litA = 0;
             for (int i = 3; i < glyphA.Length; i += 4) if (glyphA[i] > 0) litA++;

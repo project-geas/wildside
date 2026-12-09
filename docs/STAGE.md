@@ -1056,6 +1056,9 @@ it. Retail stores each value as value ÷ 4096 (the hook divides by 4096.0), so 2
 built.
 
 The Character Selection's line sits in the Enter Name window (592 by 58 from (24, 374)), set in the 24-pixel face at
-full size like the dialogue. The longplay's text in every window is packed tighter than ours (about 0.83 of the
-advances the executable's metric table gives) and drawn taller and bolder. How retail lays out a line from those
-metrics is not yet read.
+full size like the dialogue.
+
+Every face has its own metrics table: the executable's layout reads `0x2B35D0 + style × 0x2A6 + slot × 2`, with the
+face's style in a global. The main 24-pixel face's table starts at 0x2B35D0, and the 0x2B3876 we used to read is the
+second face's. With its own table the main face sets "I'm all right." 144 pixels wide, against 149 before. The
+longplay's line is 123 wide and its letters stand about a fifth taller. How retail scales the glyphs is not yet read.
