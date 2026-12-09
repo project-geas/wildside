@@ -751,7 +751,10 @@ public partial class StageScene
                     break;
                 case 4: // FOV
                 {
-                    float fov = Math.Clamp(kf.X / 100f, 20f, 88f);
+                    // the key holds the picture's horizontal angle in hundredths of a degree; the camera takes the
+                    // vertical angle of the 4:3 picture, which frames Boot Hill's close-ups as tight as retail's
+                    float across = Math.Clamp(kf.X / 100f, 20f, 88f) * Mathf.Pi / 180f;
+                    float fov = 2f * Mathf.Atan(Mathf.Tan(across / 2f) * 3f / 4f) * 180f / Mathf.Pi;
                     if (dur <= 0f)
                     {
                         _cameraTrack.FovStart = fov;

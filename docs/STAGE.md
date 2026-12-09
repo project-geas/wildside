@@ -1012,7 +1012,11 @@ after it.
 ## Camera paths
 
 A camera track (hook 2082) also holds paths, besides its sets (1 eye, 2 target), its roll (3) and its field of view
-(4):
+(4). Key 4's value is the picture's horizontal angle in hundredths of a degree. The camera takes the matching
+vertical angle of a 4:3 picture: 5443 is 54.4° across and 42.1° up. Read as a vertical angle, it framed Boot Hill's
+close-ups a third wider than the longplay.
+
+The paths:
 
 - **Keys 6 and 8** are the points of an eye path and a target path. Each point's beat is its time along the path, in
   frames from the path's first point. Boot Hill's narration flies one: six points 50 frames apart, from
