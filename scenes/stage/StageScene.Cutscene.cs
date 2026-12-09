@@ -287,10 +287,14 @@ public partial class StageScene
         };
     }
 
-    private static Vector3 Ps2ToGodotPos(int x, int y, int z) => new(x, -y, z);
+    /// <summary>
+    /// The console's world has Y down; turning it half round about X (Y and Z both negated) stands it up without
+    /// mirroring it, so the field reads left to right as the longplay shows it.
+    /// </summary>
+    private static Vector3 Ps2ToGodotPos(int x, int y, int z) => new(x, -y, -z);
 
     private static Vector3 Ps2ToGodotRot(int rx, int ry, int rz) =>
-        new(rx * Ps2RotToRad, ry * Ps2RotToRad, rz * Ps2RotToRad);
+        new(rx * Ps2RotToRad, -ry * Ps2RotToRad, -rz * Ps2RotToRad);
 
     private Node3D? ResolveOrSpawnScriptActor(int actorId)
     {
@@ -455,7 +459,7 @@ public partial class StageScene
         if (!ScriptCutsceneActive) return;
         Node3D? node = ResolveOrSpawnScriptActor(actorId);
         if (node is null) return;
-        node.Rotation = new Vector3(node.Rotation.X, direction * Ps2RotToRad, node.Rotation.Z);
+        node.Rotation = new Vector3(node.Rotation.X, -direction * Ps2RotToRad, node.Rotation.Z);
     }
 
     private void HandleScriptActorLook(int actorId, int targetActorId)
@@ -750,7 +754,7 @@ public partial class StageScene
                     break;
                 }
                 case 3: // Roll / tilt
-                    _cameraTrack.RollCurrent = kf.Z * Ps2RotToRad;
+                    _cameraTrack.RollCurrent = -kf.Z * Ps2RotToRad;
                     break;
                 case 4: // FOV
                 {
@@ -990,7 +994,7 @@ public partial class StageScene
                     switch (step.A)
                     {
                         case -13:
-                            node.Rotation = new Vector3(node.Rotation.X, step.B * Ps2RotToRad, node.Rotation.Z);
+                            node.Rotation = new Vector3(node.Rotation.X, -step.B * Ps2RotToRad, node.Rotation.Z);
                             break;
                         case -20:
                             node.Visible = step.B == 0;
@@ -1291,7 +1295,7 @@ public partial class StageScene
             _actorTracks[actorId] = t;
         }
         t.RotStart = node.Rotation;
-        t.RotEnd = node.Rotation + new Vector3(0f, rotDelta * Ps2RotToRad, 0f);
+        t.RotEnd = node.Rotation + new Vector3(0f, -rotDelta * Ps2RotToRad, 0f);
         t.RotElapsed = 0f;
         t.RotDuration = Math.Max(Ps2FrameSeconds, Math.Abs(frames) * Ps2FrameSeconds);
         t.Rotating = true;

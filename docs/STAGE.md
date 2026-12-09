@@ -1078,3 +1078,11 @@ the tan stripes are (141, 125, 74) and (129, 113, 62), opaque, and the ink is (4
   (199, 156, 49).
 - The console draws both sides of a model alike and lights it by its corners' normals. Godot reverses the normals of a
   triangle seen from behind, so each character triangle is wound counter-clockwise about its own corners' normals.
+
+### The world's handedness
+
+The console's world has Y down. Negating Y alone stood it up as a mirror image: every scene read right to left
+against the longplay (Boot Hill's Jet stood on the right). The field now turns the disc's world half round about X,
+negating Y and Z, which keeps its handedness: positions, model corners and normals, the ground and its walk surface
+(whose triangles are named the other way round so they stay face up), the camera's eye, target and roll, and every
+turn about Y or Z (negated). Boot Hill's Jet, Tesla and Virginia now stand left to right as the longplay shows them.

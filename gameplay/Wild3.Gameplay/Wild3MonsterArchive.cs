@@ -563,12 +563,12 @@ public sealed class Wild3MonsterArchive
                                 Matrix4x4 boneMat = worldBones[vBone];
                                 Vector3 tp = Vector3.Transform(new Vector3(x, y, z), boneMat);
                                 Vector3 tn = Vector3.TransformNormal(new Vector3(nx, ny, nz), boneMat);
-                                x = tp.X; y = -tp.Y; z = tp.Z;
-                                nx = tn.X; ny = -tn.Y; nz = tn.Z;
+                                x = tp.X; y = -tp.Y; z = -tp.Z;
+                                nx = tn.X; ny = -tn.Y; nz = -tn.Z;
                             }
                             else
                             {
-                                y = -y; ny = -ny;
+                                y = -y; ny = -ny; z = -z; nz = -nz;
                             }
                             vertices.Add(new Wild3MonsterVertex(x, y, z, nx, ny, nz, u, tv, vBone));
                         }

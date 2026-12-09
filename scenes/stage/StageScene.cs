@@ -164,9 +164,9 @@ public partial class StageScene : Node3D
                 Wild3StageMesh.Corner c0 = prop.Corners[prop.Triangles[t * 3]];
                 Wild3StageMesh.Corner c1 = prop.Corners[prop.Triangles[t * 3 + 1]];
                 Wild3StageMesh.Corner c2 = prop.Corners[prop.Triangles[t * 3 + 2]];
-                Vector3 v0 = new(c0.Place.X, -c0.Place.Y, c0.Place.Z);
-                Vector3 v1 = new(c1.Place.X, -c1.Place.Y, c1.Place.Z);
-                Vector3 v2 = new(c2.Place.X, -c2.Place.Y, c2.Place.Z);
+                Vector3 v0 = new(c0.Place.X, -c0.Place.Y, (-c0.Place.Z));
+                Vector3 v1 = new(c1.Place.X, -c1.Place.Y, (-c1.Place.Z));
+                Vector3 v2 = new(c2.Place.X, -c2.Place.Y, (-c2.Place.Z));
                 Vector3 n = (v2 - v0).Cross(v1 - v0);
                 n = n.LengthSquared() > 1e-6f ? n.Normalized() : Vector3.Up;
                 for (int c = 0; c < 3; c++)
@@ -174,7 +174,7 @@ public partial class StageScene : Node3D
                     int pci = c > 0 ? (3 - c) : c;
                     Wild3StageMesh.Corner pt = prop.Corners[prop.Triangles[t * 3 + pci]];
                     int vi = t * 3 + c;
-                    verts[vi] = new Vector3(pt.Place.X, -pt.Place.Y, pt.Place.Z);
+                    verts[vi] = new Vector3(pt.Place.X, -pt.Place.Y, (-pt.Place.Z));
                     norms[vi] = n;
                     uvs[vi] = new Vector2(pt.Texture.X, pt.Texture.Y);
                     cols[vi] = new Color(
@@ -685,16 +685,17 @@ public partial class StageScene : Node3D
             // The walk surface names the ground's corners and the triangles that join them.
             var corners = new Godot.Collections.Array();
             foreach (Wild3StageMesh.Corner corner in mesh.Corners)
-                corners.Add(new Godot.Collections.Array { corner.Place.X, corner.Place.Y, corner.Place.Z });
+                corners.Add(new Godot.Collections.Array { corner.Place.X, corner.Place.Y, (-corner.Place.Z) });
             var triangles = new Godot.Collections.Array();
             for (int triangle = 0; triangle < mesh.TriangleCount; triangle++)
                 triangles.Add(new Godot.Collections.Dictionary
                 {
                     ["vertices"] = new Godot.Collections.Array
                     {
+                        // negating Z turns each triangle over: its corners are named the other way round
                         mesh.Triangles[triangle * 3],
-                        mesh.Triangles[triangle * 3 + 1],
                         mesh.Triangles[triangle * 3 + 2],
+                        mesh.Triangles[triangle * 3 + 1],
                     },
                 });
             // Walkmesh layer 0 starts with stageField.Mesh; for dynamic vehicle/train stages we also append the train roof deck below.
@@ -754,8 +755,8 @@ public partial class StageScene : Node3D
                         if (c.Place.X > maxX) maxX = c.Place.X;
                         if (yUp < minY) minY = yUp;
                         if (yUp > maxY) maxY = yUp;
-                        if (c.Place.Z < minZ) minZ = c.Place.Z;
-                        if (c.Place.Z > maxZ) maxZ = c.Place.Z;
+                        if ((-c.Place.Z) < minZ) minZ = (-c.Place.Z);
+                        if ((-c.Place.Z) > maxZ) maxZ = (-c.Place.Z);
                     }
                 }
                 if (totalTris <= 0) continue;
@@ -791,9 +792,9 @@ public partial class StageScene : Node3D
                                     Wild3StageMesh.Corner fc0 = fm.Corners[fm.Triangles[ft * 3]];
                                     Wild3StageMesh.Corner fc1 = fm.Corners[fm.Triangles[ft * 3 + 1]];
                                     Wild3StageMesh.Corner fc2 = fm.Corners[fm.Triangles[ft * 3 + 2]];
-                                    Vector3 fv0 = new(fc0.Place.X, -fc0.Place.Y, fc0.Place.Z);
-                                    Vector3 fv1 = new(fc1.Place.X, -fc1.Place.Y, fc1.Place.Z);
-                                    Vector3 fv2 = new(fc2.Place.X, -fc2.Place.Y, fc2.Place.Z);
+                                    Vector3 fv0 = new(fc0.Place.X, -fc0.Place.Y, (-fc0.Place.Z));
+                                    Vector3 fv1 = new(fc1.Place.X, -fc1.Place.Y, (-fc1.Place.Z));
+                                    Vector3 fv2 = new(fc2.Place.X, -fc2.Place.Y, (-fc2.Place.Z));
                                     float bx0 = MathF.Min(fv0.X, MathF.Min(fv1.X, fv2.X)), bx1 = MathF.Max(fv0.X, MathF.Max(fv1.X, fv2.X));
                                     float by0 = MathF.Min(fv0.Y, MathF.Min(fv1.Y, fv2.Y)), by1 = MathF.Max(fv0.Y, MathF.Max(fv1.Y, fv2.Y));
                                     float bz0 = MathF.Min(fv0.Z, MathF.Min(fv1.Z, fv2.Z)), bz1 = MathF.Max(fv0.Z, MathF.Max(fv1.Z, fv2.Z));
@@ -908,8 +909,8 @@ public partial class StageScene : Node3D
                             float pMinZ = float.MaxValue, pMaxZ = float.MinValue, pMaxY = float.MinValue;
                             foreach (Wild3StageMesh.Corner c in part.Mesh.Corners)
                             {
-                                if (c.Place.Z < pMinZ) pMinZ = c.Place.Z;
-                                if (c.Place.Z > pMaxZ) pMaxZ = c.Place.Z;
+                                if ((-c.Place.Z) < pMinZ) pMinZ = (-c.Place.Z);
+                                if ((-c.Place.Z) > pMaxZ) pMaxZ = (-c.Place.Z);
                                 float yUp = -c.Place.Y;
                                 if (yUp > pMaxY) pMaxY = yUp;
                             }
@@ -986,9 +987,9 @@ public partial class StageScene : Node3D
                         Wild3StageMesh.Corner c0 = prop.Corners[prop.Triangles[t * 3]];
                         Wild3StageMesh.Corner c1 = prop.Corners[prop.Triangles[t * 3 + 1]];
                         Wild3StageMesh.Corner c2 = prop.Corners[prop.Triangles[t * 3 + 2]];
-                        Vector3 v0 = new(c0.Place.X, -c0.Place.Y, c0.Place.Z);
-                        Vector3 v1 = new(c1.Place.X, -c1.Place.Y, c1.Place.Z);
-                        Vector3 v2 = new(c2.Place.X, -c2.Place.Y, c2.Place.Z);
+                        Vector3 v0 = new(c0.Place.X, -c0.Place.Y, (-c0.Place.Z));
+                        Vector3 v1 = new(c1.Place.X, -c1.Place.Y, (-c1.Place.Z));
+                        Vector3 v2 = new(c2.Place.X, -c2.Place.Y, (-c2.Place.Z));
                         Vector3 pfn = (v1 - v0).Cross(v2 - v0);
                         float pax = MathF.Abs(pfn.X), pay = MathF.Abs(pfn.Y), paz = MathF.Abs(pfn.Z);
                         // Ensure horizontal roofs/floors always have upward (+Y) normals so sunlight illuminates them.
@@ -998,7 +999,7 @@ public partial class StageScene : Node3D
                             int pci = flip && c > 0 ? (3 - c) : c;
                             Wild3StageMesh.Corner pt = prop.Corners[prop.Triangles[t * 3 + pci]];
                             float vx = flipYaw180 ? -pt.Place.X : pt.Place.X;
-                            float vz = flipYaw180 ? -pt.Place.Z : pt.Place.Z;
+                            float vz = flipYaw180 ? -(-pt.Place.Z) : (-pt.Place.Z);
                             pVerts.Add(new Godot.Collections.Array { vx + posX, -pt.Place.Y + posY, vz + posZ });
                             pUvs.Add(new Godot.Collections.Array { pt.Texture.X, pt.Texture.Y });
                             pCols.Add(new Godot.Collections.Array
@@ -1087,8 +1088,8 @@ public partial class StageScene : Node3D
                     Wild3StageMesh.Corner c0 = mesh.Corners[mesh.Triangles[triangle * 3]];
                     Wild3StageMesh.Corner c1 = mesh.Corners[mesh.Triangles[triangle * 3 + 1]];
                     Wild3StageMesh.Corner c2 = mesh.Corners[mesh.Triangles[triangle * 3 + 2]];
-                    Vector3 e1 = new(c1.Place.X - c0.Place.X, c1.Place.Y - c0.Place.Y, c1.Place.Z - c0.Place.Z);
-                    Vector3 e2 = new(c2.Place.X - c0.Place.X, c2.Place.Y - c0.Place.Y, c2.Place.Z - c0.Place.Z);
+                    Vector3 e1 = new(c1.Place.X - c0.Place.X, c1.Place.Y - c0.Place.Y, (-c1.Place.Z) - (-c0.Place.Z));
+                    Vector3 e2 = new(c2.Place.X - c0.Place.X, c2.Place.Y - c0.Place.Y, (-c2.Place.Z) - (-c0.Place.Z));
                     Vector3 fn = e1.Cross(e2);
                     float ax = MathF.Abs(fn.X), ay = MathF.Abs(fn.Y), az = MathF.Abs(fn.Z);
                     bool flipWinding = (ay >= ax && ay >= az) && fn.Y < 0f;
@@ -1096,13 +1097,13 @@ public partial class StageScene : Node3D
                     {
                         int ci = flipWinding && corner > 0 ? (3 - corner) : corner;
                         Wild3StageMesh.Corner point = mesh.Corners[mesh.Triangles[triangle * 3 + ci]];
-                        vertices.Add(new Godot.Collections.Array { point.Place.X, point.Place.Y, point.Place.Z });
+                        vertices.Add(new Godot.Collections.Array { point.Place.X, point.Place.Y, (-point.Place.Z) });
                         if (meshHasUvs)
                             texture.Add(new Godot.Collections.Array { point.Texture.X, point.Texture.Y });
                         else
                         {
-                            float u = (ay >= ax && ay >= az) ? point.Place.X / 64f : (ax >= az ? point.Place.Z / 64f : point.Place.X / 64f);
-                            float v = (ay >= ax && ay >= az) ? point.Place.Z / 64f : -point.Place.Y / 64f;
+                            float u = (ay >= ax && ay >= az) ? point.Place.X / 64f : (ax >= az ? (-point.Place.Z) / 64f : point.Place.X / 64f);
+                            float v = (ay >= ax && ay >= az) ? (-point.Place.Z) / 64f : -point.Place.Y / 64f;
                             texture.Add(new Godot.Collections.Array { u, v });
                         }
                         colours.Add(new Godot.Collections.Array
@@ -1145,7 +1146,7 @@ public partial class StageScene : Node3D
                 {
                     ["id"] = 0,
                     ["sprite"] = true,
-                    ["position"] = new Godot.Collections.Array { stand.X, stand.Y, stand.Z },
+                    ["position"] = new Godot.Collections.Array { stand.X, stand.Y, -stand.Z },
                 });
         }
         var document = new Godot.Collections.Dictionary

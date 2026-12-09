@@ -155,10 +155,11 @@ public partial class StageSceneContracts : Node
             Vector3 player = scene.Field.Actors["0"].Position;
             if (stageField.Stand is not { } stand)
                 throw new InvalidOperationException("The stage the game enters gives no place to stand on.");
-            if (Math.Abs(player.X - stand.X) > 0.01f || Math.Abs(player.Y - stand.Y) > 0.01f || Math.Abs(player.Z - stand.Z) > 0.01f)
+            // the field stands the disc's world up half turned about X, so the disc's Z is negated
+            if (Math.Abs(player.X - stand.X) > 0.01f || Math.Abs(player.Y - stand.Y) > 0.01f || Math.Abs(player.Z + stand.Z) > 0.01f)
                 throw new InvalidOperationException($"The player of the stage the game enters stands at {player}, not on the disc's own ground.");
             if (player.X < stageField.Minimum.X || player.X > stageField.Maximum.X ||
-                player.Z < stageField.Minimum.Z || player.Z > stageField.Maximum.Z)
+                -player.Z < stageField.Minimum.Z || -player.Z > stageField.Maximum.Z)
                 throw new InvalidOperationException("The player of the stage the game enters stands off the disc's own ground.");
             // The place the player stands on is a corner of the disc's own collision grid.
             bool onACell = false;
