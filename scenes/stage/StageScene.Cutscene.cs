@@ -233,6 +233,7 @@ public partial class StageScene
         host.ActorSlideRequested += HandleScriptActorSlide;
         host.ActorAlphaRequested += HandleScriptActorAlpha;
         host.ActorTintRequested += HandleScriptActorTint;
+        host.FieldBrightnessRequested += HandleScriptFieldBrightness;
         host.PlayerControlLockRequested += HandleScriptControlLock;
         host.StageHookInvoked += HandleScriptStageHook;
         host.ScrollingPropRequested += HandleScriptScrollingProp;
@@ -1107,13 +1108,15 @@ public partial class StageScene
         if (_flashRect is not null) _flashRect.Color = Colors.Black;
         _flashActive = false;
         if (_dialoguePanel is not null) _dialoguePanel.Visible = false;
-        if (_field is not null) _field.SetCameraScriptMode(false);
         if (_content.World.ValueCount > 500) _content.World[500] = 1;
         if (_content.World.CompletedPrologues == 0
             && string.Equals(StageName, "d50.bin", StringComparison.OrdinalIgnoreCase))
         {
+            // the Character Selection is drawn over the standoff the opening ends on: the script's camera stays
             OpenPrologueSelect();
+            return;
         }
+        if (_field is not null) _field.SetCameraScriptMode(false);
     }
 
     private void HandleScriptActorAnimation(WildArmsActorAnimation anim)
@@ -1212,11 +1215,44 @@ public partial class StageScene
         Node3D? node = ResolveOrSpawnScriptActor(actorId);
         if (node is null) return;
         Color tint = new(
-            Math.Clamp(r / 4096f, 0.20f, 1.6f),
-            Math.Clamp(g / 4096f, 0.20f, 1.6f),
-            Math.Clamp(b / 4096f, 0.20f, 1.6f),
+            Math.Clamp(r / 4096f, 0f, 2f),
+            Math.Clamp(g / 4096f, 0f, 2f),
+            Math.Clamp(b / 4096f, 0f, 2f),
             1f);
         ApplyActorTintRecursive(node, tint);
+    }
+
+    /// <summary>Brightens or darkens the field's own models, leaving its actors as they are.</summary>
+    private void HandleScriptFieldBrightness(int r, int g, int b)
+    {
+        if (_field is null) return;
+        // the characters keep their own light: the player, the Drifters and every script actor the stage defines as a
+        // character; the stage's models and props are the field
+        var actors = new HashSet<Node>();
+        if (_field.Actors.TryGetValue("0", out Node3D? player)) actors.Add(player);
+        foreach (KeyValuePair<int, Node3D> kv in _scriptActors)
+        {
+            bool character = kv.Key < 0
+                || (_eventImage is not null && kv.Key < _eventImage.ActorDefinitions.Count && _eventImage.ActorDefinitions[kv.Key].IsCharacter);
+            if (character) actors.Add(kv.Value);
+        }
+        var tint = new Color(Math.Clamp(r / 4096f, 0f, 2f), Math.Clamp(g / 4096f, 0f, 2f), Math.Clamp(b / 4096f, 0f, 2f));
+        var stack = new Stack<Node>();
+        stack.Push(_field);
+        while (stack.Count > 0)
+        {
+            Node node = stack.Pop();
+            if (actors.Contains(node)) continue;
+            if (node is MeshInstance3D { Mesh: not null } mi)
+            {
+                for (int s = 0; s < mi.Mesh.GetSurfaceCount(); s++)
+                {
+                    if ((mi.GetSurfaceOverrideMaterial(s) ?? mi.MaterialOverride ?? mi.Mesh.SurfaceGetMaterial(s)) is StandardMaterial3D std)
+                        std.AlbedoColor = new Color(tint.R, tint.G, tint.B, std.AlbedoColor.A);
+                }
+            }
+            foreach (Node child in node.GetChildren()) stack.Push(child);
+        }
     }
 
     private static void ApplyActorTintRecursive(Node node, Color tint)
@@ -1267,12 +1303,13 @@ public partial class StageScene
             if (_cloudOverlay is not null) _cloudOverlay.Visible = _cloudsActive;
             if (_cloudsActive) ApplyOpeningSkyPalette(true);
         }
-        else if (hook == 3 && _field?.GetNodeOrNull<WorldEnvironment>("FilgaiaSky") is { Environment: { } env3 })
+        else if (hook == 3)
         {
-            float r = Math.Clamp(a1 / 4096f, 0.25f, 1.5f);
-            float g = Math.Clamp(a2 / 4096f, 0.25f, 1.5f);
-            float b = Math.Clamp(a3 / 4096f, 0.25f, 1.5f);
-            env3.AmbientLightColor = new Color(r, g, b);
+            // D50's own Character Selection: the module reads the pad, keeps the chosen Drifter in register 9 and clears
+            // register 8 when one is taken; the script lights the choice and goes on to their prologue
+            OpenPrologueSelect();
+            _prologueSelectByScript = true;
+            WriteScriptRegister(9, SelectedPrologueIndex);
         }
         else if (hook == 7 && _field is not null)
         {

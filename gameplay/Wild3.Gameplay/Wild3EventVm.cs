@@ -735,12 +735,14 @@ public sealed class Wild3EventVm
         ReadOnlySpan<byte> raw = context.Reader.ReadBytes(context.Reader.Remaining);
         int textLength = raw.Length > 0 ? raw.Length - 1 : 0;
         string decoded = DecodeEventText(context, raw[..textLength], out string? inlineSpeaker, out int autoAdvanceFrames);
-        WaitingForMessage = true;
+        bool goesOn = raw[..textLength].IndexOf((byte)0x15) >= 0 && autoAdvanceFrames == 120;
+        WaitingForMessage = !goesOn;
         string speaker = !string.IsNullOrEmpty(inlineSpeaker)
             ? inlineSpeaker
             : (_catalog?.ResolveSpeakerName(_speakerId) ?? "");
-        context.Host.ShowMessage(new WildArmsMessage(speaker, _speakerId, decoded, allowAutoAdvance ? autoAdvanceFrames : 0));
-        context.Wait();
+        context.Host.ShowMessage(new WildArmsMessage(speaker, _speakerId, decoded, allowAutoAdvance && !goesOn ? autoAdvanceFrames : 0));
+        // a text that ends in 0x15 leaves its window up and lets the script go on, as D50's Character Selection does
+        if (!goesOn) context.Wait();
     }
 
     private void OpAssign(ScriptContext context)
@@ -837,10 +839,15 @@ public sealed class Wild3EventVm
             case 2020:
                 context.Host.SetActorAlpha(v1, v2);
                 break;
+            // 2029 is the field's own brightness, 2030 a party Drifter's by place in the party (the actor the script
+            // names -100 - place), 2031 and 2033 a stage actor's; 4096 is as built. D50's Character Selection sets the
+            // field to 1024 and lights the chosen Drifter at 4096 against the others at 1024.
             case 2029:
-                context.Host.SetActorTint(0, v1, v2, v3);
+                context.Host.SetFieldBrightness(v1, v2, v3);
                 break;
             case 2030:
+                context.Host.SetActorTint(-100 - v1, v2, v3, v4);
+                break;
             case 2031:
             case 2033:
                 context.Host.SetActorTint(v1, v2, v3, v4);
@@ -1241,6 +1248,9 @@ public sealed class Wild3EventVm
                     {
                         at++;
                     }
+                    break;
+                case 0x01: // 0x01 + digit: a line the stage module's own code writes into the window
+                    at += at + 1 < text.Length ? 2 : 1;
                     break;
                 case 0x05:
                 case 0x10:

@@ -916,9 +916,18 @@ black in the longplay's olive and grey; the clouds' exact motion is the stage mo
 
 ## Character Selection
 
-When D50's opening ends the game asks whose story comes first, as the console's Character Selection does: the lettering
-"Character Selection" (picture 32 of slice 910, its two words drawn side by side from (144, 10)) over the scene, and
-one tan window at the foot, (24, 374) to (616, 431), naming the Drifter by the executable's epithet and their
-difficulty as read off the retail longplay: "Girl in First Class: Difficulty ★☆☆", "Boy Who Broke In: Difficulty ★★☆",
-"A Drifter Guardsman: Difficulty ★★★" and "A Suspicious Intruder: Difficulty ★★☆". Left and right change the Drifter;
-Circle begins their prologue.
+The selection is D50's own: at beat 1210 of slice 910 the script sets register 8 to 1, calls stage hook 3 (the stage
+module's selection), opens a window at (24, 368), 592 by 56, whose text `<01>0<15>` is a line the module writes, sets the
+field's brightness to 1024 (hook 2029) and loops a frame at a time while register 8 is 1, lighting the Drifter in
+register 9 at 4096 and the other three at 1024 (hook 2030, by place in the party). The adapter answers as the module
+does: hook 3 opens the selection, left and right write the cursor to register 9 and Circle writes 0 to register 8. The
+script then closes the window, fades to black and warps to the chosen Drifter's prologue: Virginia's opens in Boot Hill
+(t03, slice 161), as the retail longplay shows.
+
+What the module draws: the lettering "Character Selection" (picture 32 of slice 910, its two words side by side from
+(144, 10)) and in the window the Drifter's epithet from the executable and their difficulty as read off the longplay:
+"Girl in First Class: Difficulty ★☆☆", "Boy Who Broke In: Difficulty ★★☆", "A Drifter Guardsman: Difficulty ★★★" and
+"A Suspicious Intruder: Difficulty ★★☆".
+
+A text that ends in 0x15 leaves its window up and lets the script go on; 0x01 and a digit is a line the stage module
+writes into the window.

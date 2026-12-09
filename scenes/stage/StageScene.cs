@@ -277,6 +277,16 @@ public partial class StageScene : Node3D
     private Label? _prologueLabel;
     public string PrologueSelectLine => _prologueLabel?.Text ?? "";
 
+    /// <summary>True while D50's script runs the selection (stage hook 3): the choice goes back to the script.</summary>
+    private bool _prologueSelectByScript;
+
+    /// <summary>Answers the script as the stage module's own code does, by writing one of its registers.</summary>
+    private void WriteScriptRegister(int index, int value)
+    {
+        if (_eventMachine is { } machine && index >= 0 && index < machine.Variables.Count)
+            machine.Variables[index] = value;
+    }
+
     /// <summary>
     /// Each Drifter's difficulty on the retail Character Selection, read off the retail longplay: Virginia one star,
     /// Jet two, Clive three, Gallows two. The epithets are the executable's own words.
@@ -5421,6 +5431,7 @@ public partial class StageScene : Node3D
     public int SelectPrologueIndex(int delta)
     {
         SelectedPrologueIndex = ((SelectedPrologueIndex + delta) % 4 + 4) % 4;
+        if (_prologueSelectByScript) WriteScriptRegister(9, SelectedPrologueIndex);
         RefreshPrologueSelect();
         return SelectedPrologueIndex;
     }
@@ -5438,6 +5449,18 @@ public partial class StageScene : Node3D
     {
         int choice = Math.Clamp(SelectedPrologueIndex, 0, 3);
         string stage = PrologueStages[choice];
+        if (_prologueSelectByScript && ScriptCutsceneActive)
+        {
+            // the script takes the choice from here
+            _prologueSelectByScript = false;
+            if (_content.Catalog is { } soloCatalog)
+                _content.World.SetPrologueSoloParty(soloCatalog, choice);
+            if (_prologuePanel is not null) _prologuePanel.Visible = false;
+            WriteScriptRegister(9, choice);
+            WriteScriptRegister(8, 0);
+            return stage;
+        }
+        _prologueSelectByScript = false;
         if (_content.Catalog is { } catalog)
             _content.World.SetPrologueSoloParty(catalog, choice);
         _content.World.MapSlice = -1;
@@ -5454,6 +5477,7 @@ public partial class StageScene : Node3D
         }
         if (_prologuePanel is not null) _prologuePanel.Visible = false;
         if (_ecnLabel is not null) _ecnLabel.Visible = false;
+        if (_field is not null) _field.SetCameraScriptMode(false);
         Load(stage, null);
         SyncFieldAvatarAppearance();
         UpdateCompassHud();

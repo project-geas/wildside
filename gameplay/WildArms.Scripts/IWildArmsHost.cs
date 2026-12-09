@@ -79,6 +79,9 @@ public interface IWildArmsHost
     /// <summary>Sets an actor's RGB lighting/tint in 12-bit fixed point (4096 = 1.0).</summary>
     void SetActorTint(int actor, int r, int g, int b) { }
 
+    /// <summary>Sets the brightness of the field's own models, not its actors, in 12-bit fixed point (4096 = 1.0).</summary>
+    void SetFieldBrightness(int r, int g, int b) { }
+
     /// <summary>Locks or unlocks player field movement control.</summary>
     void SetPlayerControlLocked(bool locked) { }
 

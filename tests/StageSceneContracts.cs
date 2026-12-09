@@ -243,7 +243,7 @@ public partial class StageSceneContracts : Node
                             SaveScreen(Path.Combine(dir, $"00_opening_{second}s.png"));
                         }
                     }
-                // Step through the retail D50 opening train cutscene -> 4-Drifter standoff (slice 910) -> 4-Drifter Prologue Select -> Virginia's Prologue (d01.bin).
+                // Step through the retail D50 opening train cutscene -> the standoff (slice 910) -> the script's Character Selection -> Virginia's prologue in Boot Hill (t03).
                 string? captureDir = null;
                 foreach (string arg in OS.GetCmdlineUserArgs())
                     if (arg.StartsWith("--capture-newgame=", StringComparison.Ordinal))
@@ -251,7 +251,8 @@ public partial class StageSceneContracts : Node
 
                 var capturedSlices = new System.Collections.Generic.HashSet<int>();
                 bool capturedLights = false;
-                for (int step = 0; step < 400 && ngScene.ScriptCutsceneActive; step++)
+                bool selectionTaken = false;
+                for (int step = 0; step < 1200 && ngScene.ScriptCutsceneActive; step++)
                 {
                     if (ngScene.EventVm?.PendingWarp is not null)
                         ngScene.ApplyPendingWarp();
@@ -274,23 +275,38 @@ public partial class StageSceneContracts : Node
                         GD.Print($"NEWGAME_STANDOFF_910: beat={ngScene.EventVm?.CutsceneBeat} dlg={ngScene.ActiveDialogue}");
                         SaveScreen(Path.Combine(captureDir, "02_train_standoff_910.png"));
                     }
-                    if (sl == 910 && capturedLights && (ngScene.EventVm?.CutsceneBeat ?? 0) >= 800)
-                        break;
+                    if (ngScene.PrologueSelectOpen && !selectionTaken)
+                    {
+                        // D50's script opens the Character Selection itself (stage hook 3) and waits on the choice
+                        await Frames(30);
+                        if (ngScene.PrologueSelectLine != "Girl in First Class: Difficulty \u2605\u2606\u2606")
+                            throw new InvalidOperationException($"The Character Selection opened on '{ngScene.PrologueSelectLine}', not retail's Virginia line.");
+                        if (captureDir is not null)
+                            SaveScreen(Path.Combine(captureDir, "03_prologue_select.png"));
+                        ngScene.ConfirmPrologueSelection();
+                        selectionTaken = true;
+                    }
+                }
+                if (!selectionTaken)
+                    throw new InvalidOperationException("D50's opening script never opened the Character Selection (stage hook 3).");
+                await Frames(10);
+                GD.Print($"NEWGAME_SCRIPT_PROLOGUE: stage={ngScene.StageName} slice={ngScene.StageSlice} party={ngContent.World.Party.Count}");
+                if (!string.Equals(ngScene.StageName, "t03.bin", StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidOperationException($"Choosing Virginia did not take the script to Boot Hill (t03), as retail does, but to {ngScene.StageName}.");
+                if (captureDir is not null)
+                {
+                    for (int second = 1; second <= 4; second++)
+                    {
+                        await Frames(60);
+                        SaveScreen(Path.Combine(captureDir, $"03b_virginia_boot_hill_{second}s.png"));
+                    }
                 }
                 if (!capturedSlices.Contains(906) || !capturedSlices.Contains(908) || !capturedSlices.Contains(910))
                     throw new InvalidOperationException($"Real d50.bin ev[0] script did not traverse retail slices 906, 908, 910 (visited: {string.Join(",", capturedSlices)}).");
                 if (captureDir is not null && !capturedLights)
                     SaveScreen(Path.Combine(captureDir, "02_train_standoff_910.png"));
 
-                ngScene.FinishScriptCutscene();
-                await Frames(4);
-                if (!ngScene.PrologueSelectOpen)
-                    throw new InvalidOperationException("Finishing the D50 opening cutscene did not open the 4-Drifter Prologue Select.");
-                if (ngScene.PrologueSelectLine != "Girl in First Class: Difficulty \u2605\u2606\u2606")
-                    throw new InvalidOperationException($"The Character Selection opened on '{ngScene.PrologueSelectLine}', not retail's Virginia line.");
-                if (captureDir is not null)
-                    SaveScreen(Path.Combine(captureDir, "03_prologue_select.png"));
-
+                ngScene.OpenPrologueSelect();
                 string chosenStage = ngScene.ConfirmPrologueSelection();
                 await Frames(6);
                 Vector3 d01Start = ngScene.Field?.Actors.TryGetValue("0", out Node3D? d01P) == true ? d01P.Position : new Vector3(9999f, 9999f, 9999f);
@@ -402,7 +418,9 @@ public partial class StageSceneContracts : Node
                 await Frames(4);
                 ArrayMesh[] expectedJetIdle = ngContent.LoadDrifterIdleFrames(1);
                 var seenJetMeshes = new System.Collections.Generic.HashSet<Mesh>();
-                for (int jf = 0; jf < 12; jf++)
+                // Jet's idle animates by time, not by frame: watch until a second frame shows, for up to two seconds
+                var jetClock = System.Diagnostics.Stopwatch.StartNew();
+                while (seenJetMeshes.Count < 2 && jetClock.ElapsedMilliseconds < 2000)
                 {
                     await Frames(1);
                     if (ngScene.Field?.Actors.TryGetValue("0", out Node3D? jp) == true
@@ -1451,7 +1469,9 @@ public partial class StageSceneContracts : Node
             battleScene.StartEncounter(120);
             var seenBattleHorseMeshes = new System.Collections.Generic.HashSet<Mesh>();
             var battleHorseNode = battleScene.FindChild("RiggedHorseMesh", recursive: true, owned: false) as MeshInstance3D;
-            for (int hf = 0; hf < 12; hf++)
+            // the horse animates by time, not by frame: watch until a second frame shows, for up to two seconds
+            var horseClock = System.Diagnostics.Stopwatch.StartNew();
+            while (seenBattleHorseMeshes.Count < 2 && horseClock.ElapsedMilliseconds < 2000)
             {
                 await Frames(1);
                 if (battleHorseNode is { Visible: true, Mesh: not null })
@@ -1459,7 +1479,7 @@ public partial class StageSceneContracts : Node
             }
             GD.Print($"LIVE_HORSE_AUDIT: uniqueBattleHorseMeshes={seenBattleHorseMeshes.Count}");
             if (seenBattleHorseMeshes.Count < 2)
-                throw new InvalidOperationException($"Live BattleScene did not animate RiggedHorseMesh across 12 frames (unique={seenBattleHorseMeshes.Count}).");
+                throw new InvalidOperationException($"Live BattleScene did not animate RiggedHorseMesh within two seconds (unique={seenBattleHorseMeshes.Count}).");
             content.World.SetTransport(Wild3Transport.Foot);
 
             // Battle Item command (index 9: Revive Fruit -> Heal Berry) contract.
