@@ -812,6 +812,13 @@ public sealed class Wild3EventVm
         ushort hook = context.Reader.ReadUInt16();
         LastStageHook = hook;
         OnStageHook?.Invoke(hook);
+        int v1 = context.Variables.Count > 1 ? context.Variables[1] : 0;
+        int v2 = context.Variables.Count > 2 ? context.Variables[2] : 0;
+        int v3 = context.Variables.Count > 3 ? context.Variables[3] : 0;
+        int v4 = context.Variables.Count > 4 ? context.Variables[4] : 0;
+        int v5 = context.Variables.Count > 5 ? context.Variables[5] : 0;
+        int v6 = context.Variables.Count > 6 ? context.Variables[6] : 0;
+        context.Host.InvokeStageHook(hook, v1, v2, v3, v4, v5, v6);
         switch (hook)
         {
             case 2002:
@@ -824,11 +831,25 @@ public sealed class Wild3EventVm
             case 2006:
                 context.Host.SetLetterbox(false);
                 break;
+            case 2020:
+                context.Host.SetActorAlpha(v1, v2);
+                break;
+            case 2029:
+                context.Host.ScaleActor(0, v1, v2, v3);
+                break;
             case 2030:
             case 2031:
             case 2033:
-                if (context.Variables.Count > 4)
-                    context.Host.ScaleActor(context.Variables[1], context.Variables[2], context.Variables[3], context.Variables[4]);
+                context.Host.ScaleActor(v1, v2, v3, v4);
+                break;
+            case 2070:
+                context.Host.SlideActorTimed(v1, 0, v2, 0, v3 > 0 ? v3 : 30);
+                break;
+            case 2128:
+                context.Host.SetPlayerControlLocked(true);
+                break;
+            case 2129:
+                context.Host.SetPlayerControlLocked(false);
                 break;
             case 2077:
                 if (context.Variables.Count > 3 && context.Variables[1] != 0)

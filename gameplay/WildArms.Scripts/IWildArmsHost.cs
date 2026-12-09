@@ -70,6 +70,18 @@ public interface IWildArmsHost
     /// <summary>Rotates an actor smoothly by <paramref name="rotDelta"/> (4096 = 360 degrees) over <paramref name="frames"/>.</summary>
     void RotateActorTimed(int actor, int rotDelta, int frames) { }
 
+    /// <summary>Slides an actor by a relative delta over <paramref name="frames"/>.</summary>
+    void SlideActorTimed(int actor, int dx, int dy, int dz, int frames) { }
+
+    /// <summary>Sets an actor's opacity/alpha (0..255).</summary>
+    void SetActorAlpha(int actor, int alpha) { }
+
+    /// <summary>Locks or unlocks player field movement control.</summary>
+    void SetPlayerControlLocked(bool locked) { }
+
+    /// <summary>Invoked for every <c>0x0E</c> stage or global hook with its <c>V[1..6]</c> argument registers.</summary>
+    void InvokeStageHook(int hook, int a1, int a2, int a3, int a4, int a5, int a6) { }
+
     /// <summary>Configures a scrolling scenery actor (such as moving terrain).</summary>
     void SetScrollingProp(int actor, int speed, int period, int axis) { }
 

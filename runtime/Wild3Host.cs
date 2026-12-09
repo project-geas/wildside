@@ -95,6 +95,10 @@ public sealed class Wild3Host : IWildArmsHost
     public event Action<int, int, int>? ActorAttachRequested;
     public event Action<int, int, int, int>? ActorScaleRequested;
     public event Action<int, int, int>? ActorTimedRotateRequested;
+    public event Action<int, int, int, int, int>? ActorSlideRequested;
+    public event Action<int, int>? ActorAlphaRequested;
+    public event Action<bool>? PlayerControlLockRequested;
+    public event Action<int, int, int, int, int, int, int>? StageHookInvoked;
     public event Action<int, int, int, int>? ScrollingPropRequested;
     public event Action<WildArmsCamera>? CameraRequested;
     public event Action<WildArmsCameraTrack>? CameraTrackRequested;
@@ -206,6 +210,14 @@ public sealed class Wild3Host : IWildArmsHost
     public void ScaleActor(int actor, int sx, int sy, int sz) => ActorScaleRequested?.Invoke(actor, sx, sy, sz);
 
     public void RotateActorTimed(int actor, int rotDelta, int frames) => ActorTimedRotateRequested?.Invoke(actor, rotDelta, frames);
+
+    public void SlideActorTimed(int actor, int dx, int dy, int dz, int frames) => ActorSlideRequested?.Invoke(actor, dx, dy, dz, frames);
+
+    public void SetActorAlpha(int actor, int alpha) => ActorAlphaRequested?.Invoke(actor, alpha);
+
+    public void SetPlayerControlLocked(bool locked) => PlayerControlLockRequested?.Invoke(locked);
+
+    public void InvokeStageHook(int hook, int a1, int a2, int a3, int a4, int a5, int a6) => StageHookInvoked?.Invoke(hook, a1, a2, a3, a4, a5, a6);
 
     public void SetScrollingProp(int actor, int speed, int period, int axis) => ScrollingPropRequested?.Invoke(actor, speed, period, axis);
 

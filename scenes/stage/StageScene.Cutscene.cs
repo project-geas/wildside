@@ -183,6 +183,9 @@ public partial class StageScene
         host.ActorAttachRequested += HandleScriptActorAttach;
         host.ActorScaleRequested += HandleScriptActorScale;
         host.ActorTimedRotateRequested += HandleScriptActorTimedRotate;
+        host.ActorSlideRequested += HandleScriptActorSlide;
+        host.ActorAlphaRequested += HandleScriptActorAlpha;
+        host.PlayerControlLockRequested += HandleScriptControlLock;
         host.ScrollingPropRequested += HandleScriptScrollingProp;
         host.CameraTrackRequested += HandleScriptCameraTrack;
         host.FadeRequested += HandleScriptFade;
@@ -927,6 +930,40 @@ public partial class StageScene
         t.RotDuration = Math.Max(Ps2FrameSeconds, Math.Abs(frames) * Ps2FrameSeconds);
         t.Rotating = true;
         t.Finished = false;
+    }
+
+    private void HandleScriptActorSlide(int actorId, int dx, int dy, int dz, int frames)
+    {
+        Node3D? node = ResolveOrSpawnScriptActor(actorId);
+        if (node is null) return;
+        if (!_actorTracks.TryGetValue(actorId, out ActiveActorTrack? t))
+        {
+            t = new ActiveActorTrack { ActorId = actorId, Steps = [] };
+            _actorTracks[actorId] = t;
+        }
+        t.MoveStart = node.Position;
+        t.MoveEnd = node.Position + Ps2ToGodotPos(dx, dy, dz);
+        t.MoveElapsed = 0f;
+        t.MoveDuration = Math.Max(Ps2FrameSeconds, Math.Abs(frames) * Ps2FrameSeconds);
+        t.FaceOnMove = false;
+        t.Moving = true;
+        t.Finished = false;
+    }
+
+    private void HandleScriptActorAlpha(int actorId, int alpha)
+    {
+        Node3D? node = ResolveOrSpawnScriptActor(actorId);
+        if (node is not null)
+            node.Visible = alpha != 0;
+    }
+
+    private void HandleScriptControlLock(bool locked)
+    {
+        if (_field is not null)
+        {
+            _field.ControlEnabled = !locked;
+            _field.EventControlledInput = locked;
+        }
     }
 
     private void HandleScriptSubsystem(int subsystemId)
