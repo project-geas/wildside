@@ -74,6 +74,69 @@ public partial class BattleScene : Control
         LayStatusOverPicture();
     }
 
+    private Node3D? _battleRoot;
+
+    /// <summary>Aims the battle camera from <paramref name="eye"/> at <paramref name="look"/>, both in the battle's own space.</summary>
+    private void AimArenaCamera(Vector3 eye, Vector3 look)
+    {
+        if (_arenaCamera3D is null) return;
+        if (_battleRoot is { } root && root.IsInsideTree())
+        {
+            Vector3 at = root.ToGlobal(eye);
+            // the camera stays inside the room's walls, as the field's own does
+            if (_roomFloor is { } floor && floor.Size.X > 40f && floor.Size.Z > 40f)
+                at = new Vector3(Math.Clamp(at.X, floor.Position.X + 12f, floor.End.X - 12f), at.Y, Math.Clamp(at.Z, floor.Position.Z + 12f, floor.End.Z - 12f));
+            _arenaCamera3D.LookAtFromPosition(at, root.ToGlobal(look), root.GlobalBasis.Y.Normalized());
+        }
+        else
+            _arenaCamera3D.LookAtFromPosition(eye, look, Vector3.Up);
+        // in a room, the field's own camera draws the room and the battle alike, from where the battle's would
+        if (_roomCamera is { } room && GodotObject.IsInstanceValid(room))
+        {
+            room.GlobalTransform = _arenaCamera3D.GlobalTransform;
+            room.Fov = _arenaCamera3D.Fov;
+        }
+    }
+
+    private Camera3D? _roomCamera;
+    private Aabb? _roomFloor;
+
+    /// <summary>
+    /// Fights in the room the encounter came in, as retail does: the longplay's first battle is drawn in the hideout
+    /// room Virginia was walking (897 s), not on a stage of its own. The battle's own sky, floor and rock walls go, and
+    /// everything else stands in <paramref name="world"/> at <paramref name="origin"/>, its camera's side towards
+    /// <paramref name="towardCamera"/>, ten times the battle's own scale (a Drifter is 8 units tall in battle and 80
+    /// on the field).
+    /// </summary>
+    public void FightInRoom(Camera3D roomCamera, Vector3 origin, Vector3 towardCamera, Aabb? roomFloor = null)
+    {
+        _roomFloor = roomFloor;
+        if (_arenaSubViewport is null || _battleRoot is not null || roomCamera.GetWorld3D() is not { } world) return;
+        _roomCamera = roomCamera;
+        const float scale = 10f;
+        var root = new Node3D { Name = "BattleRoot" };
+        foreach (Node child in _arenaSubViewport.GetChildren())
+        {
+            if (child is WorldEnvironment || child.Name == "ArenaFloor" || child == _dungeonArenaWalls) { child.QueueFree(); continue; }
+            _arenaSubViewport.RemoveChild(child);
+            root.AddChild(child);
+        }
+        _dungeonArenaWalls = new Node3D { Name = "DungeonArenaWalls", Visible = false };
+        _arenaSubViewport.OwnWorld3D = false;
+        _arenaSubViewport.World3D = world;
+        _arenaSubViewport.AddChild(root);
+        Vector3 back = towardCamera with { Y = 0f };
+        if (back.LengthSquared() < 1e-4f) back = Vector3.Back;
+        back = back.Normalized();
+        Basis turn = new(Vector3.Up.Cross(back).Normalized(), Vector3.Up, back);
+        root.Transform = new Transform3D(turn.Scaled(new Vector3(scale, scale, scale)), origin);
+        _battleRoot = root;
+        // the room is the field's to draw (its faces are sorted and culled for the field's own camera), so the battle's
+        // picture is the field's, and its own viewport shows nothing
+        if (_arenaViewport3D is not null) _arenaViewport3D.Visible = false;
+        AimArenaCamera(new Vector3(0f, 16.5f, 41f), new Vector3(0f, -1.0f, -2f));
+    }
+
     private Panel? _actionBanner;
     private Label? _actionBannerLabel;
     private float _actionBannerTimer;
@@ -394,6 +457,7 @@ public partial class BattleScene : Control
             floorMat.AlbedoTexture = groundTex;
         var floor = new MeshInstance3D
         {
+            Name = "ArenaFloor",
             Mesh = new CylinderMesh { TopRadius = 160f, BottomRadius = 160f, Height = 2f },
             Position = new Vector3(0f, -1f, 0f),
             MaterialOverride = floorMat,
@@ -438,7 +502,7 @@ public partial class BattleScene : Control
 
         _arenaCamera3D = new Camera3D { Fov = 42f };
         _arenaSubViewport.AddChild(_arenaCamera3D);
-        _arenaCamera3D.LookAtFromPosition(new Vector3(0f, 16.5f, 41f), new Vector3(0f, -1.0f, -2f), Vector3.Up);
+        AimArenaCamera(new Vector3(0f, 16.5f, 41f), new Vector3(0f, -1.0f, -2f));
 
         _enemyRoot3D = new Node3D { Name = "Enemies3D" };
         _arenaSubViewport.AddChild(_enemyRoot3D);
@@ -3996,7 +4060,7 @@ public partial class BattleScene : Control
             _camCurLook = _camCurLook.Lerp(desiredLook, camLerp);
             _arenaCamera3D.Fov = Mathf.Lerp(_arenaCamera3D.Fov, targetFov, Math.Clamp(dt * 4f, 0f, 1f));
             if (_camCurEye.DistanceSquaredTo(_camCurLook) > 0.01f)
-                _arenaCamera3D.LookAtFromPosition(_camCurEye, _camCurLook, Vector3.Up);
+                AimArenaCamera(_camCurEye, _camCurLook);
         }
     }
 

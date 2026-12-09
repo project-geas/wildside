@@ -1242,3 +1242,11 @@ in dark ink (42, 23, 0) ending at 384, and FP's gauge from 323 to 384, a blue ba
 red force segments. The battle draws it in place of its earlier, made-up party panel.
 The action's name has its own window of the same make at the top, from (161, 8), 318 by 38, the name centred in it
 ("Shoot" at 900 s). The earlier made-up banner, which named the member, the ARM and the result, no longer shows.
+
+A field encounter is fought in the room it came in, as the longplay's first battle is (the hideout room at 897 s, not
+a stage of its own). The battle's own sky, floor and rock walls go; its party, enemies and effects stand in the field's
+world where the player was, at ten times the battle's scale (a Drifter is 8 units tall in battle, 80 on the field),
+turned so that its camera looks from the room's middle. The room's faces are sorted and culled for the field's own
+camera, so that camera draws the battle, set each time the battle aims its own, and kept inside the room's walls; the
+player and the script's actors stand aside until the battle ends. Retail's own battle cameras (STG/BTLKAR.BIN) and its
+formation spacing are not yet used, so enemies can stand in a narrow room's walls.

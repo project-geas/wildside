@@ -4015,7 +4015,11 @@ public partial class StageScene : Node3D
                     idleAvatar.RotationDegrees = Vector3.Zero;
                 }
             }
-            if (!ScriptCutsceneActive && !InOverworld && _hasStaticRoomBounds && _fieldCameraPitch is null)
+            if (BattleOverlayOpen)
+            {
+                // a battle in the room aims the field's camera itself
+            }
+            else if (!ScriptCutsceneActive && !InOverworld && _hasStaticRoomBounds && _fieldCameraPitch is null)
             {
                 Vector3 torso = playerNode.GlobalPosition + new Vector3(0f, 66f, 0f);
                 Vector3 camEye = playerNode.GlobalPosition + _field.CameraOffset + new Vector3(0f, 92f, 0f);
@@ -4905,9 +4909,25 @@ public partial class StageScene : Node3D
         AddChild(battle);
         battle.StartEncounter(monsterIds);
         battle.ConfigureArenaTheme(StageName, InOverworld);
+        // retail fights in the room the encounter came in: the battle stands where the player was, its camera on the
+        // room's side, and the field's own actors stand aside until it ends
+        var hiddenActors = new List<Node3D>();
+        if (!InOverworld && _field.Camera is { } fieldCamera && _field.Actors.TryGetValue("0", out Node3D? standing))
+        {
+            // the fight stands where the player was, the camera towards the room's middle so that it stays inside
+            Vector3 roomCentre = _hasStaticRoomBounds ? new Vector3((_roomMinX + _roomMaxX) * 0.5f, standing.GlobalPosition.Y, (_roomMinZ + _roomMaxZ) * 0.5f) : standing.GlobalPosition + _field.CameraOffset;
+            Aabb? floor = _hasStaticRoomBounds ? new Aabb(new Vector3(_roomMinX, 0f, _roomMinZ), new Vector3(_roomMaxX - _roomMinX, 1f, _roomMaxZ - _roomMinZ)) : null;
+            battle.FightInRoom(fieldCamera, standing.GlobalPosition, roomCentre - standing.GlobalPosition, floor);
+            // the field's actors include the room's own models: only the player and the script's actors stand aside
+            standing.Visible = false;
+            hiddenActors.Add(standing);
+            foreach (Node3D actor in _scriptActors.Values)
+                if (actor.Visible) { actor.Visible = false; hiddenActors.Add(actor); }
+        }
         battle.BattleFinished += outcome =>
         {
             if (_activeBattleOverlay == battle) _activeBattleOverlay = null;
+            foreach (Node3D actor in hiddenActors) if (GodotObject.IsInstanceValid(actor)) actor.Visible = true;
             _launchedBattleFormation = -1;
             _eventHost?.ClearActiveBattle();
             if (GodotObject.IsInstanceValid(battle)) battle.QueueFree();

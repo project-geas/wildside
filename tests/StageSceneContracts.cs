@@ -518,6 +518,9 @@ public partial class StageSceneContracts : Node
                     await Frames(6);
                     var soloBtl = ngScene.StartBattleOverlay(ngScene.StageEncounterFormation());
                     await Frames(25);
+                    // retail fights in the room the encounter came in, so the battle draws no picture of its own
+                    if (soloBtl.FindChild("BattleRoot", true, false) is null)
+                        throw new InvalidOperationException("A field encounter's battle is not standing in the field's room, as the longplay's is.");
                     SaveScreen(Path.Combine(captureDir, "solo_01_crossfire.png"));
                     // Trigger interactive Shoot via real InputEventAction!
                     var evCircle = new InputEventAction { Action = "ps_circle", Pressed = true };
