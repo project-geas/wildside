@@ -769,7 +769,7 @@ public partial class StageScene
                 {
                     if (track.Moving) return;
                     Vector3 dest = Ps2ToGodotPos(step.A, step.B, step.C);
-                    if (_hasStaticRoomBounds && step.B == 0)
+                    if (!_scriptCutsceneMode && _hasStaticRoomBounds && step.B == 0)
                         dest.Y = _roomFloorY;
                     int frames = step.D;
                     if (frames == -1 || frames == 0)
@@ -795,7 +795,7 @@ public partial class StageScene
                 {
                     if (track.Moving) return;
                     Vector3 dest = Ps2ToGodotPos(step.A, step.B, step.C);
-                    if (_hasStaticRoomBounds && step.B == 0)
+                    if (!_scriptCutsceneMode && _hasStaticRoomBounds && step.B == 0)
                         dest.Y = _roomFloorY;
                     float dist = node.Position.DistanceTo(dest);
                     float spd = Math.Max(20f, Math.Abs(step.D) * 4f);
@@ -884,9 +884,7 @@ public partial class StageScene
                 if (!ReferenceEquals(mi.Mesh, seatedMesh))
                 {
                     mi.Mesh = seatedMesh;
-                    Aabb sb = seatedMesh.GetAabb();
-                    Vector3 sc = sb.GetCenter();
-                    mi.Position = new Vector3(-sc.X, -sb.Position.Y, -sc.Z);
+                    mi.Position = Vector3.Zero;
                 }
                 return;
             }

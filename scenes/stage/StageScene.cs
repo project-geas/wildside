@@ -1174,7 +1174,7 @@ public partial class StageScene : Node3D
             _field.SetDirectionalLight("stage", new Color(1.0f, 0.94f, 0.84f), new Vector3(-0.4f, -1f, -0.6f));
             _field.SetAmbientLight(new Color(0.45f, 0.42f, 0.46f));
             ApplyStageVisuals();
-            SpawnStageFieldProps3D(stageField?.Mesh);
+            if (!_scriptCutsceneMode) SpawnStageFieldProps3D(stageField?.Mesh);
         }
 
         // The stage's own colour table: the console's 256 colours, read off the disc.
