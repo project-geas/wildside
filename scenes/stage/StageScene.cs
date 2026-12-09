@@ -83,13 +83,6 @@ public partial class StageScene : Node3D
     private int _lastCompassLeader = -1;
     private Label? _compassLabel;
     public string CompassHudText => _compassLabel?.Text ?? "";
-    private Node3D? _stagePropsRoot;
-    private Node3D? _stageChestNode;
-    private Node3D? _stageChestLid;
-    private Node3D? _saveGemNode;
-    private MeshInstance3D? _saveGemCrystal;
-    private int _stageChestId = -1;
-    private float _saveGemAnimTime;
     private float _transportAnimTime;
     private float _walkAnimTime;
     private float _toolAnimTimer;
@@ -1205,7 +1198,6 @@ public partial class StageScene : Node3D
             _field.SetDirectionalLight("stage", new Color(1.0f, 0.94f, 0.84f), new Vector3(-0.4f, -1f, 0.6f));
             _field.SetAmbientLight(new Color(0.45f, 0.42f, 0.46f));
             ApplyStageVisuals();
-            if (!_scriptCutsceneMode) SpawnStageFieldProps3D(stageField?.Mesh);
         }
 
         // The stage's own colour table: the console's 256 colours, read off the disc.
@@ -1286,7 +1278,6 @@ public partial class StageScene : Node3D
             _field.SetCameraView(postEye, postTarget);
             if (_field.Camera is { } postCam && postEye.DistanceSquaredTo(postTarget) > 0.0001f)
                 postCam.LookAtFromPosition(postEye, postTarget, Vector3.Up);
-            SpawnStageFieldProps3D(stageField?.Mesh);
         }
     }
 
@@ -3650,12 +3641,6 @@ public partial class StageScene : Node3D
             _stageFadeAlpha = Math.Max(0f, _stageFadeAlpha - (float)delta * 3.5f);
             _fadeRect.Color = new Color(0f, 0f, 0f, _stageFadeAlpha);
         }
-        if (_saveGemCrystal is not null && GodotObject.IsInstanceValid(_saveGemCrystal))
-        {
-            _saveGemAnimTime += (float)delta;
-            _saveGemCrystal.RotationDegrees = new Vector3(0f, _saveGemAnimTime * 95f, 0f);
-            _saveGemCrystal.Position = new Vector3(0f, 15.5f + MathF.Sin(_saveGemAnimTime * 3.2f) * 1.4f, 0f);
-        }
         if (_content.World.ActiveTransport != Wild3Transport.Foot
             && _field.Actors.TryGetValue("0", out Node3D? rideActor)
             && rideActor.GetNodeOrNull<Node3D>("FieldTransportMount3D") is { } activeMount)
@@ -4299,11 +4284,6 @@ public partial class StageScene : Node3D
         if (_encounterWarningActive && @event.IsActionPressed("ps_circle"))
         {
             if (!TryCancelEncounter()) StartBattleOverlay(StageEncounterFormation());
-            GetViewport().SetInputAsHandled();
-            return;
-        }
-        if (!InOverworld && @event.IsActionPressed("ps_circle") && TryInteractStageProp().Length > 0)
-        {
             GetViewport().SetInputAsHandled();
             return;
         }
@@ -4963,334 +4943,6 @@ public partial class StageScene : Node3D
             }
         }
         return hit ? bestY : fallbackY;
-    }
-
-    private void SpawnStageFieldProps3D(Wild3StageMesh? ground = null)
-    {
-        if (_stagePropsRoot is not null && GodotObject.IsInstanceValid(_stagePropsRoot))
-            _stagePropsRoot.QueueFree();
-        _stagePropsRoot = null;
-        _stageChestNode = null;
-        _stageChestLid = null;
-        if (ScriptCutsceneActive || string.Equals(StageName, "d50.bin", StringComparison.OrdinalIgnoreCase)) return;
-        _saveGemNode = null;
-        _saveGemCrystal = null;
-        _stageChestId = -1;
-        if (InOverworld) return;
-
-        _stagePropsRoot = new Node3D { Name = "StageFieldProps", Visible = false };
-        Vector3 origin = _field.Actors.TryGetValue("0", out Node3D? pNode) ? pNode.Position : Vector3.Zero;
-        _stageChestId = Math.Abs((StageName.Length > 0 ? StageName : "stage").GetHashCode()) % 318;
-        bool opened = _content.World.IsChestOpened(_stageChestId);
-
-        var chestWood = CreateCelMaterial(new Color(0.36f, 0.21f, 0.11f), 0.52f);
-        var goldTrim = CreateCelMaterial(new Color(0.64f, 0.48f, 0.20f), 0.38f);
-
-        // 1. Interactive 3D Treasure Chest (grounded on a real floor tile in static rooms)
-        float chestX = origin.X + 26f, chestZ = origin.Z - 14f;
-        float chestY = SampleGroundSurfaceY(ground, chestX, chestZ, origin.Y);
-        bool PropFootprintClear(float px, float pz, float refY, float halfR, out float floorY)
-        {
-            floorY = refY;
-            if (!TrySampleRoomFloorY(px, pz, refY, out float cy) || MathF.Abs(cy - refY) > 12f) return false;
-            if (!TrySampleRoomFloorY(px - halfR, pz, cy, out float ly) || MathF.Abs(ly - cy) > 4f) return false;
-            if (!TrySampleRoomFloorY(px + halfR, pz, cy, out float ry) || MathF.Abs(ry - cy) > 4f) return false;
-            if (!TrySampleRoomFloorY(px, pz - halfR, cy, out float by) || MathF.Abs(by - cy) > 4f) return false;
-            if (!TrySampleRoomFloorY(px, pz + halfR, cy, out float fy2) || MathF.Abs(fy2 - cy) > 4f) return false;
-            for (int bi = 0; bi < _roomLosBlockers.Count; bi++)
-            {
-                var b = _roomLosBlockers[bi];
-                if (b.X1 >= px - halfR && b.X0 <= px + halfR && b.Y1 >= cy + 3f && b.Y0 <= cy + 24f && b.Z1 >= pz - halfR && b.Z0 <= pz + halfR)
-                    return false;
-            }
-            floorY = cy;
-            return true;
-        }
-        bool chestGrounded = !_hasStaticRoomBounds;
-        if (_hasStaticRoomBounds)
-        {
-            (float dx, float dz)[] chestOffsets = [(-26f, -8f), (26f, -8f), (-24f, 10f), (24f, 10f), (-36f, -6f), (36f, -6f), (-22f, 0f), (22f, 0f), (-18f, -6f), (-18f, 6f), (18f, -6f), (18f, 6f), (-14f, 0f), (14f, 0f), (0f, -18f), (0f, 18f)];
-            foreach ((float dx, float dz) in chestOffsets)
-            {
-                if (PropFootprintClear(origin.X + dx, origin.Z + dz, origin.Y, 6f, out float fy))
-                {
-                    chestX = origin.X + dx; chestZ = origin.Z + dz; chestY = fy;
-                    chestGrounded = true;
-                    break;
-                }
-            }
-            if (!chestGrounded)
-            {
-                foreach ((float dx, float dz) in chestOffsets)
-                {
-                    if (TrySampleRoomFloorY(origin.X + dx, origin.Z + dz, origin.Y, out float fy) && MathF.Abs(fy - origin.Y) <= 12f)
-                    {
-                        chestX = origin.X + dx; chestZ = origin.Z + dz; chestY = fy;
-                        chestGrounded = true;
-                        break;
-                    }
-                }
-            }
-            if (!chestGrounded)
-            {
-                chestX = origin.X - 14f; chestZ = origin.Z; chestY = origin.Y;
-            }
-        }
-        _retailChestBaseMesh ??= BuildRetailMapPropMesh(9, 9);
-        _retailChestLidMesh ??= BuildRetailMapPropMesh(9, 10);
-        _stageChestNode = new Node3D { Name = "StageTreasureChest", Position = new Vector3(chestX, chestY, chestZ), Scale = new Vector3(0.68f, 0.68f, 0.68f) };
-        _stageChestNode.AddChild(new MeshInstance3D
-        {
-            Name = "ChestGroundShadow",
-            Mesh = new QuadMesh { Size = new Vector2(18f, 18f), Orientation = PlaneMesh.OrientationEnum.Y },
-            Position = new Vector3(0f, 0.35f, 0f),
-            MaterialOverride = GetSoftShadowMaterial(),
-        });
-        _stageChestNode.AddChild(new MeshInstance3D
-        {
-            Name = "ChestHalo",
-            Visible = false,
-            Mesh = new TorusMesh { InnerRadius = 7.4f, OuterRadius = 8.4f },
-            Position = new Vector3(0f, 0.4f, 0f),
-            MaterialOverride = CreateEmissiveMaterial(new Color(1.0f, 0.86f, 0.30f, 0.80f), new Color(1.0f, 0.82f, 0.24f), 1.4f, alpha: true),
-        });
-        if (_retailChestBaseMesh is not null && _retailChestLidMesh is not null)
-        {
-            const float cScale = 0.28f;
-            _stageChestNode.AddChild(new MeshInstance3D
-            {
-                Name = "RetailChestBase",
-                Mesh = _retailChestBaseMesh,
-                Scale = new Vector3(cScale, cScale, cScale),
-                Position = new Vector3(0f, 32f * cScale, 18.5f * cScale),
-            });
-            _stageChestLid = new Node3D { Name = "ChestLid", Position = new Vector3(0f, 32f * cScale, 18.5f * cScale) };
-            _stageChestLid.AddChild(new MeshInstance3D
-            {
-                Name = "RetailChestLid",
-                Mesh = _retailChestLidMesh,
-                Scale = new Vector3(cScale, cScale, cScale),
-            });
-        }
-        else
-        {
-            _stageChestNode.AddChild(new MeshInstance3D
-            {
-                Mesh = new BoxMesh { Size = new Vector3(11f, 7f, 8f) },
-                Position = new Vector3(0f, 3.5f, 0f),
-                MaterialOverride = chestWood,
-            });
-            _stageChestLid = new Node3D { Name = "ChestLid", Position = new Vector3(0f, 7f, -4f) };
-            _stageChestLid.AddChild(new MeshInstance3D
-            {
-                Mesh = new BoxMesh { Size = new Vector3(11.2f, 2.8f, 8.2f) },
-                Position = new Vector3(0f, 1.4f, 4f),
-                MaterialOverride = goldTrim,
-            });
-        }
-        if (opened) _stageChestLid.RotationDegrees = new Vector3(-75f, 0f, 0f);
-        _stageChestNode.AddChild(_stageChestLid);
-        _stageChestNode.AddChild(new Label3D
-        {
-            Name = "ChestTag",
-            Text = "Chest",
-            Visible = false,
-            Position = new Vector3(0f, 15f, 0f),
-            Billboard = BaseMaterial3D.BillboardModeEnum.Enabled,
-            NoDepthTest = true,
-            PixelSize = 0.14f,
-            FontSize = 36,
-            Modulate = new Color(1.0f, 0.90f, 0.42f),
-            OutlineModulate = Colors.Black,
-            OutlineSize = 8,
-        });
-        _stagePropsRoot.AddChild(_stageChestNode);
-
-        // 2. Spinning Blue Crystal Save Gem (grounded on a real floor tile in static rooms)
-        float gemX = origin.X - 26f, gemZ = origin.Z - 14f;
-        float gemY = SampleGroundSurfaceY(ground, gemX, gemZ, origin.Y);
-        if (_hasStaticRoomBounds)
-        {
-            (float dx, float dz)[] gemOffsets = [(-44f, -12f), (-34f, 18f), (34f, -12f), (34f, 18f), (-48f, 6f), (48f, 6f), (-28f, -22f), (28f, -22f), (40f, 0f), (-40f, 0f)];
-            bool placedGem = false;
-            foreach ((float dx, float dz) in gemOffsets)
-            {
-                float gx = origin.X + dx, gz = origin.Z + dz;
-                float distSq = (gx - chestX) * (gx - chestX) + (gz - chestZ) * (gz - chestZ);
-                if (distSq < 22f * 22f) continue;
-                if (PropFootprintClear(gx, gz, origin.Y, 6f, out float fy))
-                {
-                    gemX = gx; gemZ = gz; gemY = fy;
-                    placedGem = true;
-                    break;
-                }
-            }
-            if (!placedGem)
-            {
-                foreach ((float dx, float dz) in gemOffsets)
-                {
-                    float gx = origin.X + dx, gz = origin.Z + dz;
-                    float distSq = (gx - chestX) * (gx - chestX) + (gz - chestZ) * (gz - chestZ);
-                    if (distSq < 22f * 22f) continue;
-                    if (TrySampleRoomFloorY(gx, gz, origin.Y, out float fy) && MathF.Abs(fy - origin.Y) <= 12f)
-                    {
-                        gemX = gx; gemZ = gz; gemY = fy;
-                        break;
-                    }
-                }
-            }
-        }
-        _saveGemNode = new Node3D { Name = "StageSaveGem", Position = new Vector3(gemX, gemY, gemZ), Scale = new Vector3(0.68f, 0.68f, 0.68f) };
-        var pedMat = new StandardMaterial3D
-        {
-            AlbedoColor = new Color(0.42f, 0.40f, 0.38f),
-            DiffuseMode = BaseMaterial3D.DiffuseModeEnum.Toon,
-            Roughness = 0.85f,
-        };
-        var pedTrimMat = new StandardMaterial3D
-        {
-            AlbedoColor = new Color(0.56f, 0.52f, 0.46f),
-            DiffuseMode = BaseMaterial3D.DiffuseModeEnum.Toon,
-            Roughness = 0.78f,
-        };
-        _saveGemNode.AddChild(new MeshInstance3D
-        {
-            Mesh = new CylinderMesh { TopRadius = 7.2f, BottomRadius = 8.0f, Height = 2.4f, RadialSegments = 12 },
-            Position = new Vector3(0f, 1.2f, 0f),
-            MaterialOverride = pedTrimMat,
-        });
-        _saveGemNode.AddChild(new MeshInstance3D
-        {
-            Mesh = new CylinderMesh { TopRadius = 5.2f, BottomRadius = 6.4f, Height = 5.4f, RadialSegments = 12 },
-            Position = new Vector3(0f, 5.1f, 0f),
-            MaterialOverride = pedMat,
-        });
-        _saveGemNode.AddChild(new MeshInstance3D
-        {
-            Mesh = new CylinderMesh { TopRadius = 5.8f, BottomRadius = 5.4f, Height = 1.2f, RadialSegments = 12 },
-            Position = new Vector3(0f, 8.2f, 0f),
-            MaterialOverride = pedTrimMat,
-        });
-        var gemMat = new StandardMaterial3D
-        {
-            AlbedoColor = new Color(0.28f, 0.78f, 1.0f),
-            EmissionEnabled = true,
-            Emission = new Color(0.22f, 0.68f, 1.0f),
-            EmissionEnergyMultiplier = 1.8f,
-            Roughness = 0.15f,
-        };
-        _saveGemNode.AddChild(new MeshInstance3D
-        {
-            Name = "SaveGemGroundShadow",
-            Mesh = new QuadMesh { Size = new Vector2(20f, 20f), Orientation = PlaneMesh.OrientationEnum.Y },
-            Position = new Vector3(0f, 0.35f, 0f),
-            MaterialOverride = GetSoftShadowMaterial(),
-        });
-        _saveGemNode.AddChild(new MeshInstance3D
-        {
-            Name = "SaveGemAuraRing",
-            Visible = false,
-            Mesh = new TorusMesh { InnerRadius = 8.2f, OuterRadius = 9.4f },
-            Position = new Vector3(0f, 0.4f, 0f),
-            MaterialOverride = CreateEmissiveMaterial(new Color(0.28f, 0.88f, 1.0f, 0.85f), new Color(0.24f, 0.82f, 1.0f), 1.7f, alpha: true),
-        });
-        _saveGemCrystal = new MeshInstance3D
-        {
-            Mesh = new CylinderMesh { TopRadius = 0.05f, BottomRadius = 4.2f, Height = 7.5f, RadialSegments = 6 },
-            Position = new Vector3(0f, 17.5f, 0f),
-            MaterialOverride = gemMat,
-        };
-        _saveGemCrystal.AddChild(new MeshInstance3D
-        {
-            Name = "LowerCrystal",
-            Mesh = new CylinderMesh { TopRadius = 4.2f, BottomRadius = 0.05f, Height = 7.5f, RadialSegments = 6 },
-            Position = new Vector3(0f, -7.5f, 0f),
-            MaterialOverride = gemMat,
-        });
-        _saveGemNode.AddChild(_saveGemCrystal);
-        _saveGemNode.AddChild(new Label3D
-        {
-            Name = "SaveGemTag",
-            Text = "Save Gem",
-            Visible = false,
-            Position = new Vector3(0f, 25f, 0f),
-            Billboard = BaseMaterial3D.BillboardModeEnum.Enabled,
-            NoDepthTest = true,
-            PixelSize = 0.14f,
-            FontSize = 36,
-            Modulate = new Color(0.58f, 0.92f, 1.0f),
-            OutlineModulate = Colors.Black,
-            OutlineSize = 8,
-        });
-        _stagePropsRoot.AddChild(_saveGemNode);
-
-        // 3. Real decoded PS2 3D field object mesh from STG/STGOBJ.BIN (entries 40 / 30 / 25) textured with sheet 0
-        int[] relicSlots = [40, 30, 25, 35];
-        int pickSlot = relicSlots[Math.Abs((StageName.Length > 0 ? StageName : "stage").GetHashCode()) % relicSlots.Length];
-        ArrayMesh? relicMesh = _content.LoadStageObjectMesh(pickSlot)
-            ?? _content.LoadStageObjectMesh(40)
-            ?? _content.LoadStageObjectMesh(30);
-        if (relicMesh is not null)
-        {
-            Aabb bounds = relicMesh.GetAabb();
-            float maxDim = Math.Max(1f, Math.Max(bounds.Size.X, Math.Max(bounds.Size.Y, bounds.Size.Z)));
-            float sc = 18f / maxDim;
-            var relicMat = new StandardMaterial3D
-            {
-                AlbedoColor = new Color(0.96f, 0.90f, 0.78f),
-                VertexColorUseAsAlbedo = true,
-                DiffuseMode = BaseMaterial3D.DiffuseModeEnum.Toon,
-                Roughness = 0.75f,
-                CullMode = BaseMaterial3D.CullModeEnum.Disabled,
-            };
-            var relicNode = new Node3D { Name = "StageRetailObject3D", Visible = false, Position = origin + new Vector3(0f, 0f, -26f) };
-            relicNode.AddChild(new MeshInstance3D
-            {
-                Mesh = relicMesh,
-                Scale = new Vector3(sc, sc, sc),
-                Position = new Vector3(-bounds.GetCenter().X * sc, -bounds.Position.Y * sc, -bounds.GetCenter().Z * sc),
-                MaterialOverride = relicMat,
-            });
-            _stagePropsRoot.AddChild(relicNode);
-        }
-
-        _field.AddChild(_stagePropsRoot);
-    }
-
-    /// <summary>Interacts with the nearest stage 3D Treasure Chest or Save Gem within <paramref name="maxDistance"/>.</summary>
-    public string TryInteractStageProp(float maxDistance = 42f)
-    {
-        if (InOverworld) return "";
-        Vector3 pPos = _field.Actors.TryGetValue("0", out Node3D? pNode) ? pNode.Position : Vector3.Zero;
-        if (_stageChestNode is not null && GodotObject.IsInstanceValid(_stageChestNode)
-            && _stageChestId >= 0 && !_content.World.IsChestOpened(_stageChestId)
-            && pPos.DistanceTo(_stageChestNode.Position) <= maxDistance)
-        {
-            if (_content.World.OpenChest(_stageChestId, 1, 1))
-            {
-                _content.World.Gella += 150;
-                if (_stageChestLid is not null && GodotObject.IsInstanceValid(_stageChestLid))
-                    _stageChestLid.RotationDegrees = new Vector3(-75f, 0f, 0f);
-                if (_stageChestNode.GetNodeOrNull<Label3D>("ChestTag") is { } chestTag)
-                    chestTag.Visible = false;
-                if (_stageChestNode.GetNodeOrNull<Node3D>("ChestHalo") is { } chestHalo)
-                    chestHalo.Visible = false;
-                _campStatus = $"Opened Chest! +Heal Berry & +150 Gella ({_content.World.OpenedChestCount}/318)";
-                RefreshEcnHud();
-                return _campStatus;
-            }
-        }
-        if (_saveGemNode is not null && GodotObject.IsInstanceValid(_saveGemNode)
-            && pPos.DistanceTo(_saveGemNode.Position) <= maxDistance)
-        {
-            _content.World.RestAtInn(0);
-            ReloadAllCampArms();
-            SaveFromCamp();
-            _campStatus = "Save Gem: Party HP/ARM restored & saved to Slot 0!";
-            RefreshEcnHud();
-            return _campStatus;
-        }
-        return "";
     }
 
     /// <summary>Starts the retail D50 New Runaway Express opening cutscene ("The Sting") leading into the 4-Drifter Prologue Select.</summary>

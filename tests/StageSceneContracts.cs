@@ -950,15 +950,6 @@ public partial class StageSceneContracts : Node
             if (scene.ConfirmChoice() != 1 || scene.ChoicePromptOpen)
                 throw new InvalidOperationException("StageScene.ConfirmChoice did not confirm selection 1 and close.");
 
-            // Phase 67: Interactive 3D Treasure Chest & Spinning Blue Save Gem contract
-            int chestsBefore = rc.World.OpenedChestCount;
-            string propMsg = scene.TryInteractStageProp(60f);
-            if (!propMsg.Contains("Chest", StringComparison.Ordinal) || rc.World.OpenedChestCount != chestsBefore + 1)
-                throw new InvalidOperationException($"Stage 3D Treasure Chest interact failed (msg={propMsg}, before={chestsBefore}, after={rc.World.OpenedChestCount}).");
-            string gemMsg = scene.TryInteractStageProp(60f);
-            if (!gemMsg.Contains("Save Gem", StringComparison.Ordinal))
-                throw new InvalidOperationException($"Stage 3D Save Gem interact failed (msg={gemMsg}).");
-
             // Milestone 4: Live 3D Filgaia Overworld (STG/STGMAP.BIN slice 0 = 372 cells) & Radar 3D Landmark Pop-Up.
             scene.EnterFilgaiaOverworld();
             if (!scene.InOverworld || scene.StageSlice != 0 || scene.AreaCells != 372)
