@@ -127,11 +127,22 @@ public partial class StageScene : Node3D
         if (modelIndex < 0 || modelIndex >= sms.Count) return null;
         Wild3StageModel sm = sms[modelIndex];
         if (sm.Parts.Count == 0) return null;
-        var texMap = new Dictionary<int, ImageTexture>();
+        var texMap = new Dictionary<int, (ImageTexture Tex, bool HasAlpha, bool HasSemiAlpha)>();
         foreach (Wild3StageTexture st in _map.DecodeStageTexturesByIndex(sliceIndex))
         {
-            var img = Image.CreateFromData(st.Width, st.Height, false, Image.Format.Rgba8, st.RgbaPixels);
-            texMap[st.Index] = ImageTexture.CreateFromImage(img);
+            bool hasAlpha = false, hasSemiAlpha = false;
+            byte[] px = st.RgbaPixels;
+            for (int pi = 3; pi < px.Length; pi += 4)
+            {
+                byte a = px[pi];
+                if (a < 250)
+                {
+                    hasAlpha = true;
+                    if (a > 12) { hasSemiAlpha = true; break; }
+                }
+            }
+            var img = Image.CreateFromData(st.Width, st.Height, false, Image.Format.Rgba8, px);
+            texMap[st.Index] = (ImageTexture.CreateFromImage(img), hasAlpha, hasSemiAlpha);
         }
         var am = new ArrayMesh();
         int surfIdx = 0;
@@ -184,7 +195,17 @@ public partial class StageScene : Node3D
                 Roughness = 0.72f,
                 TextureFilter = BaseMaterial3D.TextureFilterEnum.LinearWithMipmapsAnisotropic,
             };
-            if (texMap.TryGetValue(part.TextureIndex, out ImageTexture? it)) mat.AlbedoTexture = it;
+            if (texMap.TryGetValue(part.TextureIndex, out var ti))
+            {
+                mat.AlbedoTexture = ti.Tex;
+                if (ti.HasSemiAlpha)
+                    mat.Transparency = BaseMaterial3D.TransparencyEnum.Alpha;
+                else if (ti.HasAlpha)
+                {
+                    mat.Transparency = BaseMaterial3D.TransparencyEnum.AlphaScissor;
+                    mat.AlphaScissorThreshold = 0.25f;
+                }
+            }
             am.SurfaceSetMaterial(surfIdx++, mat);
         }
         return surfIdx > 0 ? am : null;

@@ -85,6 +85,10 @@ public partial class StageScene
     private CenterContainer? _openingTitleOverlay;
     private float _openingTitleElapsed;
     private float _openingTitleDuration;
+    private Control? _starfieldOverlay;
+    private bool _starfieldActive;
+    private bool _shootingStarActive;
+    private readonly List<(ColorRect Rect, float BaseAlpha, float Phase, float Speed)> _starDots = [];
 
     private int _cutsceneBeat;
     private float _cutsceneClock;
@@ -191,6 +195,9 @@ public partial class StageScene
         _openingTitleDuration = 0f;
         _openingTitleElapsed = 0f;
         if (_openingTitleOverlay is not null) _openingTitleOverlay.Visible = false;
+        _starfieldActive = false;
+        _shootingStarActive = false;
+        if (_starfieldOverlay is not null) _starfieldOverlay.Visible = false;
 
     }
 
@@ -943,6 +950,17 @@ public partial class StageScene
             }
         }
 
+        // Tick twinkling starfield overlay (hook 4 / hook 5).
+        if (_starfieldActive && _starfieldOverlay is { Visible: true })
+        {
+            for (int si = 0; si < _starDots.Count; si++)
+            {
+                var st = _starDots[si];
+                float twinkle = 0.55f + 0.45f * MathF.Sin(_cutsceneClock * st.Speed + st.Phase);
+                st.Rect.Color = new Color(0.96f, 0.95f, 1.0f, st.BaseAlpha * twinkle);
+            }
+        }
+
         // Tick centered opening title overlay (hook 39: 2s fade-in, 5s hold, 2s fade-out).
         if (_openingTitleDuration > 0f && _openingTitleOverlay is not null)
         {
@@ -1131,10 +1149,65 @@ public partial class StageScene
 
     private void HandleScriptStageHook(int hook, int a1, int a2, int a3, int a4, int a5, int a6)
     {
-        if (hook == 39 && a1 == 35)
+        if (hook == 4)
+        {
+            _starfieldActive = !_starfieldActive;
+            EnsureStarfieldOverlay();
+            if (_starfieldOverlay is not null) _starfieldOverlay.Visible = _starfieldActive;
+        }
+        else if (hook == 5)
+        {
+            _shootingStarActive = !_shootingStarActive;
+        }
+        else if (hook == 39 && a1 == 35)
         {
             ShowCenteredOpeningTitle("WILD ARMS 3", "Prologue  —  New Runaway Express", 9f);
         }
+    }
+
+    private void EnsureStarfieldOverlay()
+    {
+        if (_starfieldOverlay is not null) return;
+        _starfieldOverlay = new Control
+        {
+            Name = "CutsceneStarfieldOverlay",
+            AnchorLeft = 0f,
+            AnchorTop = 0f,
+            AnchorRight = 1f,
+            AnchorBottom = 0.62f,
+            MouseFilter = Control.MouseFilterEnum.Ignore,
+            Visible = false,
+        };
+        _starDots.Clear();
+        uint seed = 0x57413353u;
+        for (int i = 0; i < 90; i++)
+        {
+            seed = seed * 1664525u + 1013904223u;
+            float rx = ((seed >> 8) & 0xFFFF) / 65535f;
+            seed = seed * 1664525u + 1013904223u;
+            float ry = ((seed >> 8) & 0xFFFF) / 65535f;
+            seed = seed * 1664525u + 1013904223u;
+            float sz = 1.5f + (((seed >> 8) & 0xFF) / 255f) * 2.2f;
+            float baseA = 0.35f + (((seed >> 16) & 0xFF) / 255f) * 0.6f;
+            float phase = (((seed >> 24) & 0xFF) / 255f) * MathF.Tau;
+            float speed = 1.4f + (i % 5) * 0.55f;
+            var dot = new ColorRect
+            {
+                AnchorLeft = rx,
+                AnchorRight = rx,
+                AnchorTop = ry,
+                AnchorBottom = ry,
+                OffsetRight = sz,
+                OffsetBottom = sz,
+                Color = new Color(0.96f, 0.95f, 1.0f, baseA),
+                MouseFilter = Control.MouseFilterEnum.Ignore,
+            };
+            _starfieldOverlay.AddChild(dot);
+            _starDots.Add((dot, baseA, phase, speed));
+        }
+        AddChild(_starfieldOverlay);
+        if (_openingTitleOverlay is not null)
+            MoveChild(_openingTitleOverlay, GetChildCount() - 1);
     }
 
     private void ShowCenteredOpeningTitle(string mainTitle, string subtitle, float durationSeconds)
