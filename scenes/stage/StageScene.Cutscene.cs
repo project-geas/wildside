@@ -1505,6 +1505,21 @@ public partial class StageScene
             if (a5 is not (-1 or -2)) _fieldCameraFocal = a5;
             if (a6 == 0) ApplyFieldCamera();
         }
+        else if (hook == 2070 && (a6 & 0x7C0) == 0)
+        {
+            // move actor a1 to (a2, a3, a4) over a5 frames in a straight line; with any of flags 0x7000 the place is
+            // taken from the actor's own, and -1 keeps an axis where it is (slice 910 slides the crate's board open)
+            if (ResolveOrSpawnScriptActor(a1) is { } mover)
+            {
+                bool relative = (a6 & 0x7000) != 0;
+                Vector3 now = new(mover.Position.X, -mover.Position.Y, -mover.Position.Z);
+                float Axis(int value, float current) => value == -1 ? current : relative ? current + value : value;
+                Vector3 to = new(Axis(a2, now.X), Axis(a3, now.Y), Axis(a4, now.Z));
+                Vector3 delta = to - now;
+                if (a5 > 0) HandleScriptActorSlide(a1, (int)delta.X, (int)delta.Y, (int)delta.Z, a5);
+                else mover.Position = Ps2ToGodotPos((int)to.X, (int)to.Y, (int)to.Z);
+            }
+        }
         else if (hook == 2048)
         {
             // the place name, typed: the slice's picture a1, when the slice carries one

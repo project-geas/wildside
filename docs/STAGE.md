@@ -1159,3 +1159,13 @@ its crate up on its back.
 A fade in blend mode 1 subtracts its colour from the picture. Slice 910 opens the boxcar with a mode-1 fade from 255
 to 0 beside a mode-2 fade in from black; drawn as added light it left a grey haze over the car and the dialogue, where
 the longplay shows the car coming up out of the dark with no flash.
+
+### Moving an actor to a place
+
+Command 2070 moves actor a1 to (a2, a3, a4) in a straight line over a5 frames (at once when a5 is 0). With any of flags
+0x7000 in a6 the place is counted from the actor's own, and -1 keeps an axis where it is; flags 0x400 and 0xC0 select
+other ways of moving that are not read yet. Slice 910 slides the crate's board (actor 146) 70 along x over 120 frames.
+
+Still to read in slice 910: the light motes that fill the boxcar before "Wow... What are all these lights?" (not
+commands 2070 or 2133, nor `subsys`), command 2133 (an actor drifting about a point, with random headings from an
+eight-way table), and the lighting commands 2027-2033 and 2145.
