@@ -416,12 +416,14 @@ public partial class StageSceneContracts : Node
                 }
                 Input.ActionRelease("ps_right");
                 float walkYaw = ngScene.Field?.Actors.TryGetValue("0", out Node3D? ngRotP) == true ? ngRotP.Rotation.Y : 0f;
-                float facingX = -MathF.Sin(walkYaw);
+                // the disc's models face their own +Z once turned into Godot's axes (Virginia shows her back walking
+                // away from the camera in Gob's Hideout, as in the longplay)
+                float facingX = MathF.Sin(walkYaw);
                 GD.Print($"LIVE_WALK_AUDIT: uniqueMeshes={seenWalkMeshes.Count} rotY={walkYaw:F2} facingX={facingX:F2}");
                 if (seenWalkMeshes.Count < 2)
                     throw new InvalidOperationException($"Live D01 walk did not swap RetailDrifterMesh frames (uniqueMeshes={seenWalkMeshes.Count}).");
                 if (facingX < 0.7f)
-                    throw new InvalidOperationException($"Live D01 walk facing is wrong! Moving +X but local -Z faces X={facingX:F2} (rotY={walkYaw:F2}).");
+                    throw new InvalidOperationException($"Live D01 walk facing is wrong! Moving +X but local +Z faces X={facingX:F2} (rotY={walkYaw:F2}).");
                 await Frames(2);
                 Vector3 movedPlayer = ngScene.Field?.Actors.TryGetValue("0", out Node3D? ngP2) == true ? ngP2.Position : new Vector3(9999f, 9999f, 9999f);
                 GD.Print($"NEWGAME_AFTER_MOVE: stage={ngScene.StageName} p0={movedPlayer} dist={movedPlayer.DistanceTo(d01Start):F2}");

@@ -90,8 +90,11 @@ public readonly record struct Wild3MonsterMesh(
     int MonsterId,
     Wild3MonsterVertex[] Vertices,
     int[] Indices,
-    int StripCount)
+    int StripCount,
+    Matrix4x4[]? Joints = null)
 {
+    // Joints: the posed joints in the console's own axes (row vectors), as the vertices were placed by them; a script
+    // hangs one actor on another's joint by its number.
     public int TriangleCount => Indices.Length / 3;
 }
 
@@ -595,7 +598,7 @@ public sealed class Wild3MonsterArchive
                 pos += 4;
             }
         }
-        return new Wild3MonsterMesh(id, vertices.ToArray(), indices.ToArray(), strips);
+        return new Wild3MonsterMesh(id, vertices.ToArray(), indices.ToArray(), strips, worldBones);
     }
 
     public Wild3MonsterMesh? DecodeMesh(Stream btlMonStream, int monsterId)

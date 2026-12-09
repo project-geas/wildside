@@ -822,6 +822,30 @@ public partial class RetailContent : Node
     }
 
     /// <summary>Decodes an 8-frame retail animation cycle for a rigged stage NPC in <c>STG/STGMAP.BIN</c> <c>sub[16]</c>.</summary>
+    private readonly Dictionary<Mesh, Transform3D[]> _meshJoints = new(ReferenceEqualityComparer.Instance);
+
+    /// <summary>The joints a posed frame was drawn by, in the frame's own space, or null when it keeps none.</summary>
+    public Transform3D[]? JointsOf(Mesh frame) => _meshJoints.TryGetValue(frame, out Transform3D[]? joints) ? joints : null;
+
+    /// <summary>
+    /// The console's joints in Godot's axes: the vertices are turned over Y and Z (x, -y, -z), so a joint's turn and
+    /// place are turned over the same two axes.
+    /// </summary>
+    private static Transform3D[] GodotJoints(System.Numerics.Matrix4x4[] joints)
+    {
+        var result = new Transform3D[joints.Length];
+        for (int i = 0; i < joints.Length; i++)
+        {
+            System.Numerics.Matrix4x4 m = joints[i];
+            // a row-vector matrix sends the console's x axis to its first row; flipping y and z on both sides
+            var x = new Vector3(m.M11, -m.M12, -m.M13);
+            var y = -new Vector3(m.M21, -m.M22, -m.M23);
+            var z = -new Vector3(m.M31, -m.M32, -m.M33);
+            result[i] = new Transform3D(new Basis(x, y, z), new Vector3(m.M41, -m.M42, -m.M43));
+        }
+        return result;
+    }
+
     public ArrayMesh[] LoadSliceNpcFrames(Wild3Map map, int sliceIndex, int drawSlot, int skelSlot, int meshSlot, int anmSlot, int textureIndex)
     {
         var key = (sliceIndex, drawSlot, skelSlot, meshSlot, anmSlot, textureIndex);
@@ -839,7 +863,11 @@ public partial class RetailContent : Node
         {
             float sf = f * 6f;
             if (Wild3MonsterArchive.DecodeSliceCharacterModel(fs, sliceOff, drawSlot, skelSlot, meshSlot, anmSlot, sf) is { Vertices.Length: > 0, Indices.Length: > 0 } m)
-                frames.Add(BuildDrifterArrayMesh(m, sharedMat));
+            {
+                ArrayMesh frame = BuildDrifterArrayMesh(m, sharedMat);
+                if (m.Joints is { } joints) _meshJoints[frame] = GodotJoints(joints);
+                frames.Add(frame);
+            }
         }
         ArrayMesh[] result = frames.Count > 0 ? frames.ToArray() : [baseMesh];
         _sliceNpcFrames[key] = result;

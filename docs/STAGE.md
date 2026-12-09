@@ -1126,3 +1126,17 @@ picture 20, asked for by command 2104) is 256 by 256 followed by 1,696 bytes. A 
 less than a sixteenth of it is read as that square, so the hideout stands under its own cloudy green sky, as in the
 longplay. Sheets that make no square and carry more than that (256 by 128 pictures, the Media Vision card) are left
 unsized; their real shape is in a texture table the slice loader builds that is not read yet.
+
+### Facing and carrying
+
+The disc's character models face their own +Z once their corners are turned into Godot's axes (x, -y, -z): an actor
+walking, the player walking, and an actor told to look at another are turned so their +Z points the way they go. In
+Gob's Hideout's slice 22, run at the console's pace, Virginia shows her back walking up to the house and the Gobs show
+their sacks going in, as in the longplay.
+
+Command 2077 hangs one actor on another: its values are the child, the parent and a slot. The console keeps the slot
+as the parent model's joint number when it is 0 or more (a negative slot names one of the model's own attach points),
+and the child is drawn by that joint as the parent is posed. The posed character frames keep their joints, and the
+child takes the joint's place and turn each frame: Gob's Hideout's Gobs carry the chest and the crystal (actors 402 and
+403 on joint 61) instead of leaving them on the ground. The Gobs still play their walk where retail plays a carrying
+pose, so what they carry sits lower than in the longplay.

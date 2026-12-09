@@ -472,7 +472,7 @@ public partial class StageScene
         Vector3 dir = b.GlobalPosition - a.GlobalPosition;
         dir.Y = 0f;
         if (dir.LengthSquared() > 1e-4f)
-            a.Rotation = new Vector3(a.Rotation.X, Mathf.Atan2(-dir.X, -dir.Z), a.Rotation.Z);
+            a.Rotation = new Vector3(a.Rotation.X, Mathf.Atan2(dir.X, dir.Z), a.Rotation.Z);
     }
 
     private void HandleScriptActorAttach(int childActor, int parentActor, int slot)
@@ -874,7 +874,7 @@ public partial class StageScene
                 Vector3 d = track.MoveEnd - track.MoveStart;
                 d.Y = 0f;
                 if (d.LengthSquared() > 1e-3f)
-                    node.Rotation = new Vector3(node.Rotation.X, Mathf.Atan2(-d.X, -d.Z), node.Rotation.Z);
+                    node.Rotation = new Vector3(node.Rotation.X, Mathf.Atan2(d.X, d.Z), node.Rotation.Z);
             }
             UpdateScriptActorMeshAnimation(track.ActorId, node, walking: true);
             if (track.MoveElapsed >= track.MoveDuration)
@@ -1094,7 +1094,17 @@ public partial class StageScene
             if (_scriptActors.TryGetValue(childId, out Node3D? child) && GodotObject.IsInstanceValid(child)
                 && _scriptActors.TryGetValue(parentId, out Node3D? parent) && GodotObject.IsInstanceValid(parent))
             {
-                if (slot >= 0 && slot <= 13)
+                // command 2077 keeps the slot as the parent's joint number (a negative slot names one of the model's
+                // own attach points instead): the child's model hangs from that joint as the parent is posed this frame
+                if (parent.GetNodeOrNull<MeshInstance3D>("NpcMesh") is { Mesh: { } posed } parentMesh
+                    && _content.JointsOf(posed) is { } joints && slot >= 0 && slot < joints.Length)
+                {
+                    Vector3 childOffset = child.GetChildCount() > 0 && child.GetChild(0) is Node3D childMesh ? childMesh.Position : Vector3.Zero;
+                    child.Visible = parent.Visible;
+                    child.GlobalTransform = parent.GlobalTransform * new Transform3D(Basis.Identity, parentMesh.Position)
+                        * joints[slot] * new Transform3D(Basis.Identity, -childOffset);
+                }
+                else if (slot >= 0 && slot <= 13)
                 {
                     Vector3 localOffset = slot switch
                     {

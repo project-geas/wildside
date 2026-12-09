@@ -3771,7 +3771,7 @@ public partial class StageScene : Node3D
                         next.Z = Math.Clamp(next.Z, sf.Minimum.Z, sf.Maximum.Z);
                     }
                     playerNode.Position = next;
-                    playerNode.Rotation = new Vector3(0f, Mathf.Atan2(-dir.X, -dir.Z), 0f);
+                    playerNode.Rotation = new Vector3(0f, Mathf.Atan2(dir.X, dir.Z), 0f);
                     if (_content.World.ActiveTransport == Wild3Transport.Horse
                         && playerNode.GetNodeOrNull<MeshInstance3D>("FieldTransportMount3D/RiggedMountMesh") is { } horseMi)
                     {
