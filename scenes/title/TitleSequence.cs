@@ -31,6 +31,8 @@ public partial class TitleSequence : Control
     public static readonly Vector2 ScreenSize = new(640, 448);
 
     private const int MenuRight = 40, MenuTop = 196, MenuStep = 34, FontSize = 22;
+    /// <summary>Where the console draws the attract stage's logo and legal lines on its 640x448 picture (measured off a retail longplay).</summary>
+    private const int LogoLeft = 0, LogoTop = 28, LegalTop = 392;
 
     private RetailContent _content = null!;
     private Control _menu = null!;
@@ -507,88 +509,58 @@ public partial class TitleSequence : Control
             AnchorBottom = 1,
         });
 
-        // The logo's background: the four colours the disc names, blended across the picture.
-        var background = new ColorRect { AnchorRight = 1, AnchorBottom = 1, Material = BackgroundMaterial(title.BootLogo) };
-        picture.AddChild(background);
-
-        // The retail attract stage's key art (slice 904, Picture 43) and Wild Arms 3 logo (Picture 42).
+        // The console's title picture, as the retail longplay shows it: black, the attract stage's gold logo
+        // (slice 904, Pictures 1-3 side by side) and the two legal lines out of Picture 0, all at 1:1 on 640x448.
+        picture.AddChild(new ColorRect { Color = Colors.Black, AnchorRight = 1, AnchorBottom = 1, MouseFilter = MouseFilterEnum.Ignore });
         IReadOnlyList<Wild3PictureSheet>? attract = _content.LoadAttractPictures();
-        bool hasRetailArt = false;
-        if (attract is not null && attract.Count > 43 && attract[43] is { Sized: true } keyArt)
+        bool hasRetailArt = attract is not null && attract.Count > 3
+            && attract[0].Sized && attract[1].Sized && attract[2].Sized && attract[3].Sized;
+        if (hasRetailArt)
         {
-            var keyImg = Image.CreateFromData(keyArt.Width, keyArt.Height, false, Image.Format.Rgba8, keyArt.Pixels);
-            // Crop out the right-hand promo text margin so only the clean Virginia & Jet desert key art fills the 4:3 frame.
-            int cleanW = Math.Max(1, keyArt.Width * 76 / 100);
-            Image croppedKey = keyImg.GetRegion(new Rect2I(0, 0, cleanW, keyArt.Height));
-            picture.AddChild(new TextureRect
+            for (int part = 0; part < 3; part++)
             {
-                Texture = ImageTexture.CreateFromImage(croppedKey),
-                ExpandMode = TextureRect.ExpandModeEnum.IgnoreSize,
-                StretchMode = TextureRect.StretchModeEnum.KeepAspectCovered,
-                MouseFilter = MouseFilterEnum.Ignore,
-                AnchorRight = 1,
-                AnchorBottom = 1,
-            });
-            hasRetailArt = true;
+                Wild3PictureSheet sheet = attract![1 + part];
+                picture.AddChild(new TextureRect
+                {
+                    Texture = ImageTexture.CreateFromImage(Image.CreateFromData(sheet.Width, sheet.Height, false, Image.Format.Rgba8, sheet.Pixels)),
+                    MouseFilter = MouseFilterEnum.Ignore,
+                    Position = new Vector2(LogoLeft + part * sheet.Width, LogoTop),
+                    Size = new Vector2(sheet.Width, sheet.Height),
+                });
+            }
+            Image legal = Image.CreateFromData(attract![0].Width, attract[0].Height, false, Image.Format.Rgba8, attract[0].Pixels);
+            // Picture 0 keeps each 512-wide line as two 256-wide halves, 48 rows apart.
+            AddAttractLine(picture, legal, 128, 176, 24, new Vector2(64, LegalTop));
+            AddAttractLine(picture, legal, 152, 200, 24, new Vector2(64, LegalTop + 24));
+            HasLegalBanner = true;
         }
-        if (attract is not null && attract.Count > 42 && attract[42] is { Sized: true } logoPic)
+        else
         {
-            var logoImg = Image.CreateFromData(logoPic.Width, logoPic.Height, false, Image.Format.Rgba8, logoPic.Pixels);
-            // Picture 42 packs the Wild Arms 3 emblem in its upper half and an empty UI frame below it; crop to the emblem.
-            Image emblem = logoImg.GetRegion(new Rect2I(0, 0, logoPic.Width, Math.Max(1, logoPic.Height * 56 / 100)));
-            picture.AddChild(new TextureRect
+            // The logo the executable's PS2X block defines, for an installation without the attract stage's pictures.
+            picture.AddChild(new ColorRect { AnchorRight = 1, AnchorBottom = 1, Material = BackgroundMaterial(title.BootLogo) });
+            var lines = title.BootLogo.Lines;
+            for (int line = 0; line < lines.Count; line++)
             {
-                Texture = ImageTexture.CreateFromImage(emblem),
-                ExpandMode = TextureRect.ExpandModeEnum.IgnoreSize,
-                StretchMode = TextureRect.StretchModeEnum.KeepAspectCentered,
-                MouseFilter = MouseFilterEnum.Ignore,
-                OffsetLeft = 90,
-                OffsetTop = 10,
-                OffsetRight = 550,
-                OffsetBottom = 158,
-            });
-        }
-        // The PS2X boot logo lines (shown when attract key art is not loaded).
-        var lines = hasRetailArt ? Array.Empty<string>() : title.BootLogo.Lines;
-        for (int line = 0; line < lines.Count; line++)
-        {
-            var label = new Label
-            {
-                Text = lines[line],
-                HorizontalAlignment = HorizontalAlignment.Center,
-                VerticalAlignment = VerticalAlignment.Center,
-                AnchorRight = 1,
-                OffsetBottom = 96 + line * 52,
-                OffsetTop = 48 + line * 52,
-                Modulate = Colors.White,
-                Material = TitleMaterial(title.BootLogo),
-            };
-            label.AddThemeFontSizeOverride("font_size", line == 0 ? 44 : 30);
-            picture.AddChild(label);
+                var label = new Label
+                {
+                    Text = lines[line],
+                    HorizontalAlignment = HorizontalAlignment.Center,
+                    VerticalAlignment = VerticalAlignment.Center,
+                    AnchorRight = 1,
+                    OffsetBottom = 96 + line * 52,
+                    OffsetTop = 48 + line * 52,
+                    Modulate = Colors.White,
+                    Material = TitleMaterial(title.BootLogo),
+                };
+                label.AddThemeFontSizeOverride("font_size", line == 0 ? 44 : 30);
+                picture.AddChild(label);
+            }
         }
 
         // The menu, in the disc's own words, rendered with the retail executable's 24x24 bitmap font.
         FontFile? retailFont = _content.CreateGodotFont(Wild3FontFace.Main24);
         _menu = new Control { AnchorRight = 1, AnchorBottom = 1 };
         picture.AddChild(_menu);
-        if (attract is not null && attract.Count > 0 && attract[0] is { Sized: true } legalPic)
-        {
-            var legalImg = Image.CreateFromData(legalPic.Width, legalPic.Height, false, Image.Format.Rgba8, legalPic.Pixels);
-            // Crop top Sony/Media.Vision legal strip from Picture 0 cleanly.
-            Image legalStrip = legalImg.GetRegion(new Rect2I(0, 0, legalPic.Width, Math.Max(1, legalPic.Height * 38 / 100)));
-            _menu.AddChild(new TextureRect
-            {
-                Texture = ImageTexture.CreateFromImage(legalStrip),
-                ExpandMode = TextureRect.ExpandModeEnum.IgnoreSize,
-                StretchMode = TextureRect.StretchModeEnum.KeepAspectCentered,
-                MouseFilter = MouseFilterEnum.Ignore,
-                OffsetLeft = 80,
-                OffsetTop = 412,
-                OffsetRight = 560,
-                OffsetBottom = 446,
-            });
-            HasLegalBanner = true;
-        }
         var menuBack = new PanelContainer
         {
             OffsetLeft = 288,
@@ -748,6 +720,25 @@ public partial class TitleSequence : Control
     }
 
     /// <summary>The background's shader: the four colours the disc names, blended across the picture.</summary>
+    /// <summary>
+    /// Draws one 512-wide line of an attract picture that the disc stores as two 256-wide halves: the left half's
+    /// rows start at <paramref name="leftRow"/>, the right half's at <paramref name="rightRow"/>.
+    /// </summary>
+    private static void AddAttractLine(Node parent, Image sheet, int leftRow, int rightRow, int height, Vector2 at)
+    {
+        int half = sheet.GetWidth();
+        var line = Image.CreateEmpty(half * 2, height, false, Image.Format.Rgba8);
+        line.BlitRect(sheet, new Rect2I(0, leftRow, half, height), Vector2I.Zero);
+        line.BlitRect(sheet, new Rect2I(0, rightRow, half, height), new Vector2I(half, 0));
+        parent.AddChild(new TextureRect
+        {
+            Texture = ImageTexture.CreateFromImage(line),
+            MouseFilter = MouseFilterEnum.Ignore,
+            Position = at,
+            Size = new Vector2(half * 2, height),
+        });
+    }
+
     private static ShaderMaterial BackgroundMaterial(BootLogo logo)
     {
         var shader = new Shader

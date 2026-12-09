@@ -162,10 +162,10 @@ gamescope --backend headless -w 1280 -h 720 -W 1280 -H 720 -- \
 
 - **Retail bitmap font (`gameplay/Wild3.Gameplay/Wild3Font.cs`)**: The executable (`SCUS_972.03`) holds the 4-bit anti-aliased glyph bitmaps directly in-image at `0x00477950` (24x24, 288 bytes/glyph, Style 0), `0x0048F6B0` (Style 1/2), `0x004A7410` (Style 3), `0x004BF170` (16x16, 128 bytes/glyph, Style 4), and `0x004C9AF0` (Style 5), indexed by the 11-group table at `0x002B3490` with proportional `(sbyte leftBearing, byte advance)` metrics at `0x002B3876`. `RetailContent.CreateGodotFont()` builds a Godot `FontFile` directly from these bitmaps and metrics.
 - **`SYS/SYS.BIN` & `STG/STGOBJ.BIN`**: Pointer-table archives based at `0x01D00000` whose texture/UI blocks decompress with the same LZSS ring expander (`Wild3PackedBlock.Expand()`).
-- **Title art & logo**: Drawn from the attract stage (`STG/STGMAP.BIN` slice 904, Picture 43 key art 512x512 and Picture 42 Wild Arms 3 logo 256x256).
+- **Title art & logo**: Drawn from the attract stage (`STG/STGMAP.BIN` slice 904, Pictures 1-3: the gold Wild Arms 3 logo, 768x256 across three 256x256 sheets; Picture 0: the legal lines).
 - **Title music (`gameplay/Wild3.Gameplay/Wild3BgmArchive.cs`)**: `SCUS_972.03` holds the 126-track sector table for `BGM/WA3BGM.DAT` at `0x002D2800` (2048-byte stereo-interleaved PS2 SPU2 ADPCM at 48 kHz).
 
 ## Retail Title Extras & Memory Card Slots
 
-- Displays slice 904 Picture 43 (key art), Picture 42 (Wild Arms 3 logo), and Picture 0 (Sony/Media.Vision legal & PUSH START sheet) with the retail 24×24 bitmap font (`Wild3Font`), title BGM (`BGM/WA3BGM.DAT`), and system SFX (`SYS/SYS.BIN` block 12).
+- Draws the console's title picture as a retail longplay of the US disc shows it: black, the gold logo of slice 904 Pictures 1-3 side by side at (0, 28), and the two legal lines out of Picture 0 at (64, 392) and (64, 416). Picture 0 keeps each 512-wide line as two 256-wide halves 48 rows apart (the "Presents" card at rows 0/64 and 32/96, the legal lines at rows 128/176 and 152/200, `PUSH START button` at row 224). The key art (Picture 43) and the small logo (Picture 42) are not on the retail title. It also uses the retail 24×24 bitmap font (`Wild3Font`), title BGM (`BGM/WA3BGM.DAT`), and system SFX (`SYS/SYS.BIN` block 12).
 - Supports 3 Memory Card save slots (`ps_left`/`ps_right`) with non-mutating `Wild3SaveSummary` previews, 30-second idle opening movie attract loop (`MV/WA3OP.PSS`), EX File Sound Test (`PlaySoundTestTrack`), and `M`-key master audio mute.
