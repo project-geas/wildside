@@ -2950,7 +2950,8 @@ public partial class BattleScene : Control
             int ePctInt = enemy.Alive ? (int)MathF.Ceiling(100f * enemy.Hp / Math.Max(1, enemy.MaxHp)) : 0;
             if (i < _enemyLabels3D.Count)
             {
-                _enemyLabels3D[i].Visible = enemy.Alive && _summonTimer <= 0f;
+                // retail names no enemy over its head; names show only in the Target window
+                _enemyLabels3D[i].Visible = false;
                 string wk = enemy.Analyzed && enemy.WeakElement != Wild3Element.None ? $" [W:{enemy.WeakElement}]" : "";
                 _enemyLabels3D[i].Text = (enemy.Hp < enemy.MaxHp ? $"{enemy.Name} ({ePctInt}%)" : enemy.Name) + wk;
                 Color baseCol = ePctInt <= 25 ? new Color(1.0f, 0.42f, 0.36f)
