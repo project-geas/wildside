@@ -93,6 +93,8 @@ public sealed class Wild3Host : IWildArmsHost
     public event Action<WildArmsActorTrack>? ActorTrackRequested;
     public event Action<int, int>? ActorLookRequested;
     public event Action<int, int, int>? ActorAttachRequested;
+    public event Action<int, int, int, int>? ActorScaleRequested;
+    public event Action<int, int, int>? ActorTimedRotateRequested;
     public event Action<int, int, int, int>? ScrollingPropRequested;
     public event Action<WildArmsCamera>? CameraRequested;
     public event Action<WildArmsCameraTrack>? CameraTrackRequested;
@@ -200,6 +202,10 @@ public sealed class Wild3Host : IWildArmsHost
     public void LookActorAt(int actor, int targetActor) => ActorLookRequested?.Invoke(actor, targetActor);
 
     public void AttachActor(int childActor, int parentActor, int slot) => ActorAttachRequested?.Invoke(childActor, parentActor, slot);
+
+    public void ScaleActor(int actor, int sx, int sy, int sz) => ActorScaleRequested?.Invoke(actor, sx, sy, sz);
+
+    public void RotateActorTimed(int actor, int rotDelta, int frames) => ActorTimedRotateRequested?.Invoke(actor, rotDelta, frames);
 
     public void SetScrollingProp(int actor, int speed, int period, int axis) => ScrollingPropRequested?.Invoke(actor, speed, period, axis);
 

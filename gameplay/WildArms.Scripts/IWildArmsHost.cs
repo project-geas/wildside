@@ -64,6 +64,12 @@ public interface IWildArmsHost
     /// <summary>Attaches a child actor (such as a wheel or prop) to a parent actor slot.</summary>
     void AttachActor(int childActor, int parentActor, int slot) { }
 
+    /// <summary>Scales an actor in 12-bit fixed point (4096 = 1.0).</summary>
+    void ScaleActor(int actor, int sx, int sy, int sz) { }
+
+    /// <summary>Rotates an actor smoothly by <paramref name="rotDelta"/> (4096 = 360 degrees) over <paramref name="frames"/>.</summary>
+    void RotateActorTimed(int actor, int rotDelta, int frames) { }
+
     /// <summary>Configures a scrolling scenery actor (such as moving terrain).</summary>
     void SetScrollingProp(int actor, int speed, int period, int axis) { }
 

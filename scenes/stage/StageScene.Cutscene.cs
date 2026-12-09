@@ -181,6 +181,8 @@ public partial class StageScene
         host.ActorTrackRequested += HandleScriptActorTrack;
         host.ActorLookRequested += HandleScriptActorLook;
         host.ActorAttachRequested += HandleScriptActorAttach;
+        host.ActorScaleRequested += HandleScriptActorScale;
+        host.ActorTimedRotateRequested += HandleScriptActorTimedRotate;
         host.ScrollingPropRequested += HandleScriptScrollingProp;
         host.CameraTrackRequested += HandleScriptCameraTrack;
         host.FadeRequested += HandleScriptFade;
@@ -898,6 +900,33 @@ public partial class StageScene
             _fadeDuration = 0.18f;
             _fadeActive = true;
         }
+    }
+
+    private void HandleScriptActorScale(int actorId, int sx, int sy, int sz)
+    {
+        Node3D? node = ResolveOrSpawnScriptActor(actorId);
+        if (node is null) return;
+        float fx = sx > 0 ? Math.Clamp(sx / 4096f, 0.1f, 4f) : 1f;
+        float fy = sy > 0 ? Math.Clamp(sy / 4096f, 0.1f, 4f) : 1f;
+        float fz = sz > 0 ? Math.Clamp(sz / 4096f, 0.1f, 4f) : 1f;
+        node.Scale = new Vector3(fx, fy, fz);
+    }
+
+    private void HandleScriptActorTimedRotate(int actorId, int rotDelta, int frames)
+    {
+        Node3D? node = ResolveOrSpawnScriptActor(actorId);
+        if (node is null) return;
+        if (!_actorTracks.TryGetValue(actorId, out ActiveActorTrack? t))
+        {
+            t = new ActiveActorTrack { ActorId = actorId, Steps = [] };
+            _actorTracks[actorId] = t;
+        }
+        t.RotStart = node.Rotation;
+        t.RotEnd = node.Rotation + new Vector3(0f, rotDelta * Ps2RotToRad, 0f);
+        t.RotElapsed = 0f;
+        t.RotDuration = Math.Max(Ps2FrameSeconds, Math.Abs(frames) * Ps2FrameSeconds);
+        t.Rotating = true;
+        t.Finished = false;
     }
 
     private void HandleScriptSubsystem(int subsystemId)

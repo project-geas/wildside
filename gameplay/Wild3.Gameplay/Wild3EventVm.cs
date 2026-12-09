@@ -824,8 +824,21 @@ public sealed class Wild3EventVm
             case 2006:
                 context.Host.SetLetterbox(false);
                 break;
+            case 2030:
+            case 2031:
+            case 2033:
+                if (context.Variables.Count > 4)
+                    context.Host.ScaleActor(context.Variables[1], context.Variables[2], context.Variables[3], context.Variables[4]);
+                break;
             case 2077:
-                context.Host.SetCamera(new WildArmsCamera(0, 0, 0, 0, 0));
+                if (context.Variables.Count > 3 && context.Variables[1] != 0)
+                    context.Host.AttachActor(context.Variables[1], context.Variables[2], context.Variables[3]);
+                else
+                    context.Host.SetCamera(new WildArmsCamera(0, 0, 0, 0, 0));
+                break;
+            case 2133:
+                if (context.Variables.Count > 3)
+                    context.Host.RotateActorTimed(context.Variables[1], context.Variables[2], context.Variables[3]);
                 break;
             case 2080:
                 context.Host.StartCameraTrack(new WildArmsCameraTrack([]));
