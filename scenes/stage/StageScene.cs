@@ -342,8 +342,8 @@ public partial class StageScene : Node3D
 
     /// <summary>
     /// The ECN gauge at the picture's upper left, traced from the longplay at Gob's Hideout (640 by 448 picture
-    /// coordinates). A blue C band runs from 258 degrees at the bottom round the left to 36 degrees at the top right,
-    /// about the level disc at (59.8, 61.1); inside it a track, rimmed in cyan, runs from 247 to 45 degrees between an
+    /// coordinates). A blue C band runs from 268 degrees at the bottom round the left to 36 degrees at the top right,
+    /// about the level disc at (59.8, 61.1); inside it a track, rimmed in cyan, runs from 257 to 45 degrees between an
     /// inner circle at (58.1, 65.7) radius 40.5 and an outer one at (59.1, 59.2) radius 52.1, and fills from the
     /// bottom in proportion to ECN, red at the bottom to orange at the top. The orange disc, radius 23, carries the
     /// Migrant level; a blue box below holds ECN and the count out of 10.
@@ -404,8 +404,8 @@ public partial class StageScene : Node3D
         var bandOuter = new Vector3(60.2f, 61.1f, 56.0f);
         var trackInner = new Vector3(58.1f, 65.7f, 40.5f);
         var trackOuter = new Vector3(59.1f, 59.2f, 52.1f);
-        const float trackFrom = 247f, trackTo = 45f;
-        _ecnGauge.DrawColoredPolygon(EcnBand(bandInner, bandOuter, 258f, 36f), blue);
+        const float trackFrom = 257f, trackTo = 45f;
+        _ecnGauge.DrawColoredPolygon(EcnBand(bandInner, bandOuter, 268f, 36f), blue);
         _ecnGauge.DrawRect(new Rect2(25f, 91f, 91f, 27f), blue);
         Vector2[] track = EcnBand(trackInner, trackOuter, trackFrom, trackTo);
         _ecnGauge.DrawColoredPolygon(track, Colors.Black);

@@ -1227,8 +1227,8 @@ yet found on the disc. The made-up encounter banner is gone: retail shows only t
 
 The ECN gauge at the upper left is not a picture on the disc: retail draws it, so it is drawn here as the longplay
 shows it at Gob's Hideout. A blue C band (outer edge a circle at (60.2, 61.1) radius 56, inner edge one at (55.2, 62.8)
-radius 31.4) runs from 258 degrees round the left to 36 degrees, measured about the level disc at (59.8, 61.1). Inside it
-a cyan-rimmed track between circles at (58.1, 65.7) radius 40.5 and (59.1, 59.2) radius 52.1 runs from 247 to 45 degrees
+radius 31.4) runs from 268 degrees round the left to 36 degrees, measured about the level disc at (59.8, 61.1). Inside it
+a cyan-rimmed track between circles at (58.1, 65.7) radius 40.5 and (59.1, 59.2) radius 52.1 runs from 257 to 45 degrees
 and fills from the bottom by ECN out of 10, red (200, 32, 10) shading to orange (192, 110, 0). The orange disc, radius
 23, carries the Migrant level in the sheet's large digits at their own 18 by 24; below, a blue box holds the sheet's
 ECN word at half size and the count, a slash and 10 in the counters' 13 by 17 digits.
