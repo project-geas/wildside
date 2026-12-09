@@ -1096,6 +1096,11 @@ scaled by 0.47 down the picture, which is a 26.4-degree vertical view of the 4:3
 fills a fifth of the picture's height, as she does in the longplay. The field takes this block in place of the made-up
 room camera whenever a script has set it.
 
-Still unlike retail: from that eye the building's outer shell (the near wall and its rim) stands between the camera and
-the room, where retail draws none of it. Strips in the room models carry a +1/-1 facing number in their header record,
-but culling by it alone opens holes in Jet's ruins, so the shell is not hidden yet.
+### Faces and the room's shell
+
+A room model's strips carry a +1/-1 number in their header record that says which side of the strip is its face; every
+second triangle of a strip is turned over from the one before. The decoder names each strip triangle so all of a strip
+agrees, and marks it one-sided; a run of single triangles names no face and is drawn from both sides. The field keeps
+the disc's own order (standing the world up is a half turn about X, which keeps it) and draws only that side. Corner
+colours are used as the disc writes them, with no floor: the building's outer shell is coloured black, so seen from the
+walking camera's eye outside the room it stands dark around the lit room, as in the longplay.

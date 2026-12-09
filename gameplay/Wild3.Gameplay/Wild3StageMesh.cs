@@ -123,14 +123,21 @@ public sealed class Wild3StageMesh
     /// <summary>The triangles of the ground: three corner indexes for each triangle.</summary>
     public IReadOnlyList<int> Triangles { get; }
 
+    /// <summary>
+    /// For each triangle, whether the disc gives it one face only. A strip's record names the side it faces, and the
+    /// console draws that side alone; a run of single triangles names none and shows from both.
+    /// </summary>
+    public IReadOnlyList<bool> OneSided { get; }
+
     /// <summary>How many triangles the ground holds.</summary>
     public int TriangleCount => Triangles.Count / 3;
 
     /// <summary>Reads the ground the disc's own expansion holds.</summary>
-    public Wild3StageMesh(IReadOnlyList<Corner> corners, IReadOnlyList<int> triangles, IReadOnlyList<Piece> pieces)
+    public Wild3StageMesh(IReadOnlyList<Corner> corners, IReadOnlyList<int> triangles, IReadOnlyList<Piece> pieces, IReadOnlyList<bool>? oneSided = null)
     {
         Corners = corners;
         Triangles = triangles;
+        OneSided = oneSided ?? new bool[triangles.Count / 3];
         Pieces = pieces;
         float x0 = float.MaxValue, y0 = float.MaxValue, z0 = float.MaxValue;
         float x1 = float.MinValue, y1 = float.MinValue, z1 = float.MinValue;
@@ -155,6 +162,7 @@ public sealed class Wild3StageMesh
     public static Wild3StageMesh Read(byte[] expansion)
     {
         var corners = new List<Corner>();
+        var oneSided = new List<bool>();
         var triangles = new List<int>();
         var pieces = new List<Piece>();
         int records = expansion.Length / RecordBytes;
@@ -184,11 +192,17 @@ public sealed class Wild3StageMesh
             int firstTriangle = triangles.Count;
             if (strip)
             {
+                // A strip turns each triangle over from the one before, so every second one is named the other way
+                // round, and the record's last number (+1 or -1) says which side of the strip is its face: the
+                // triangles are named so that side comes round counter-clockwise.
+                bool turned = BitConverter.Int32BitsToSingle(unchecked((int)BinaryPrimitives.ReadUInt32LittleEndian(expansion.AsSpan(record * RecordBytes + 12, 4)))) > 0f;
                 for (int corner = 2; corner < needed; corner++)
                 {
+                    bool swap = ((corner & 1) == 1) != turned;
                     triangles.Add(firstCorner + corner - 2);
-                    triangles.Add(firstCorner + corner - 1);
-                    triangles.Add(firstCorner + corner);
+                    triangles.Add(firstCorner + (swap ? corner : corner - 1));
+                    triangles.Add(firstCorner + (swap ? corner - 1 : corner));
+                    oneSided.Add(true);
                 }
             }
             else
@@ -198,6 +212,7 @@ public sealed class Wild3StageMesh
                     triangles.Add(firstCorner + triangle * 3);
                     triangles.Add(firstCorner + triangle * 3 + 1);
                     triangles.Add(firstCorner + triangle * 3 + 2);
+                    oneSided.Add(false);
                 }
             }
             // The piece takes a rect of the ground's one texture: the place of its own corners on the sheet.
@@ -227,7 +242,7 @@ public sealed class Wild3StageMesh
             pieces.Add(new Piece(firstCorner, needed, firstTriangle, (triangles.Count - firstTriangle) / 3, x0, z0, x1, z1, y0, y1, u0, v0, u1, v1));
             record = at + needed * CornerRecords;
         }
-        return new Wild3StageMesh(corners, triangles, pieces);
+        return new Wild3StageMesh(corners, triangles, pieces, oneSided);
     }
 
     /// <summary>Reads the four numbers of one record.</summary>

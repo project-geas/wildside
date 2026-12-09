@@ -178,9 +178,9 @@ public partial class StageScene : Node3D
                     norms[vi] = n;
                     uvs[vi] = new Vector2(pt.Texture.X, pt.Texture.Y);
                     cols[vi] = new Color(
-                        Math.Clamp(pt.Colour.X / 128f, 0.45f, 1.35f),
-                        Math.Clamp(pt.Colour.Y / 128f, 0.45f, 1.35f),
-                        Math.Clamp(pt.Colour.Z / 128f, 0.45f, 1.35f),
+                        Math.Clamp(pt.Colour.X / 128f, 0f, 2f),
+                        Math.Clamp(pt.Colour.Y / 128f, 0f, 2f),
+                        Math.Clamp(pt.Colour.Z / 128f, 0f, 2f),
                         1f);
                 }
             }
@@ -982,18 +982,13 @@ public partial class StageScene : Node3D
                     var pVerts = new Godot.Collections.Array();
                     var pUvs = new Godot.Collections.Array();
                     var pCols = new Godot.Collections.Array();
+                    // The disc names each triangle with its face side counter-clockwise; standing the world up turns
+                    // it round about X, which keeps that, and drawing a model mirrored (flipYaw180 negates X) turns it
+                    // over. A triangle the disc gives no face side is drawn both ways round, so it shows from both.
                     for (int t = 0; t < prop.TriangleCount; t++)
+                    for (int side = 0; side < (prop.OneSided[t] ? 1 : 2); side++)
                     {
-                        Wild3StageMesh.Corner c0 = prop.Corners[prop.Triangles[t * 3]];
-                        Wild3StageMesh.Corner c1 = prop.Corners[prop.Triangles[t * 3 + 1]];
-                        Wild3StageMesh.Corner c2 = prop.Corners[prop.Triangles[t * 3 + 2]];
-                        Vector3 v0 = new(c0.Place.X, -c0.Place.Y, (-c0.Place.Z));
-                        Vector3 v1 = new(c1.Place.X, -c1.Place.Y, (-c1.Place.Z));
-                        Vector3 v2 = new(c2.Place.X, -c2.Place.Y, (-c2.Place.Z));
-                        Vector3 pfn = (v1 - v0).Cross(v2 - v0);
-                        float pax = MathF.Abs(pfn.X), pay = MathF.Abs(pfn.Y), paz = MathF.Abs(pfn.Z);
-                        // Ensure horizontal roofs/floors always have upward (+Y) normals so sunlight illuminates them.
-                        bool flip = (pay >= pax && pay >= paz) ? (pfn.Y < 0f) : true;
+                        bool flip = flipYaw180 != (side == 1);
                         for (int c = 0; c < 3; c++)
                         {
                             int pci = flip && c > 0 ? (3 - c) : c;
@@ -1004,9 +999,9 @@ public partial class StageScene : Node3D
                             pUvs.Add(new Godot.Collections.Array { pt.Texture.X, pt.Texture.Y });
                             pCols.Add(new Godot.Collections.Array
                             {
-                                Math.Clamp(pt.Colour.X / 128f, 0.38f, 1.35f),
-                                Math.Clamp(pt.Colour.Y / 128f, 0.38f, 1.35f),
-                                Math.Clamp(pt.Colour.Z / 128f, 0.38f, 1.35f),
+                                Math.Clamp(pt.Colour.X / 128f, 0f, 2f),
+                                Math.Clamp(pt.Colour.Y / 128f, 0f, 2f),
+                                Math.Clamp(pt.Colour.Z / 128f, 0f, 2f),
                                 1f,
                             });
                         }
@@ -1503,7 +1498,8 @@ public partial class StageScene : Node3D
                         target.VertexColorUseAsAlbedo = true;
                         // the console multiplies texture by corner colour in the picture's own (display) scale
                         target.VertexColorIsSrgb = true;
-                        target.CullMode = BaseMaterial3D.CullModeEnum.Disabled;
+                        // the console draws only the side each triangle faces: a room's near wall, seen from outside, is gone
+                        target.CullMode = BaseMaterial3D.CullModeEnum.Front;
                         target.Transparency = BaseMaterial3D.TransparencyEnum.AlphaScissor;
                         target.AlphaScissorThreshold = 0.25f;
                         target.TextureRepeat = true;
