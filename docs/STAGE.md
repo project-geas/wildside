@@ -1197,4 +1197,9 @@ three where they end, and the seventh how many frames they take (at least one).
   the motes pass. 2032 and 2033 write a second colour beside it in the same two ways, and 2029 sets the default; how
   the console mixes the two is not read yet, so only the first is drawn. 2145 hands its values to another system.
 
+2029's level scales every character's own light too, 2048 being plain (the field's models take it as before). The
+Character Selection sets the level to 1024, the chosen Drifter to 4096 and the others to 1024: the chosen one is drawn
+as built and the rest at a quarter, so only she or he stands out of the dark, as in the longplay. A character whose
+frames swap (a script NPC's clip) gets its light put back on each new frame.
+
 The field's own sun and ambient light (`ApplyStageVisuals`) are not from the disc and should give way to these.

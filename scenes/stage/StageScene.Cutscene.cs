@@ -105,8 +105,26 @@ public partial class StageScene
     private readonly Dictionary<Node3D, Wild3ActorModel> _scriptNpcModels = [];
     private readonly Dictionary<int, Color> _actorLight = [];
 
+    /// <summary>The level every character's own light is multiplied by (stage hook 2029, 2048 the plain level).</summary>
+    private Color _actorLevel = Colors.White;
+
+    /// <summary>Draws every character again with its own light times the level.</summary>
+    private void RelightActors()
+    {
+        var done = new HashSet<Node3D>();
+        foreach (KeyValuePair<int, Node3D> kv in _scriptActors)
+        {
+            if (!GodotObject.IsInstanceValid(kv.Value) || !done.Add(kv.Value)) continue;
+            Color own = _actorLight.TryGetValue(kv.Key, out Color held) ? held
+                : kv.Key == -100 && _actorLight.TryGetValue(0, out Color first) ? first : Colors.White;
+            LightActor(kv.Value, own * _actorLevel);
+        }
+    }
+
+    private readonly Dictionary<(Material, Color), BaseMaterial3D> _litMaterials = [];
+
     /// <summary>Draws every mesh of an actor with its colour scaled by the actor's light.</summary>
-    private static void LightActor(Node3D actor, Color light)
+    private void LightActor(Node3D actor, Color light)
     {
         foreach (Node child in actor.FindChildren("*", "MeshInstance3D", true, false))
         {
@@ -124,8 +142,10 @@ public partial class StageScene
 
         BaseMaterial3D Lit(BaseMaterial3D own)
         {
+            if (_litMaterials.TryGetValue((own, light), out BaseMaterial3D? kept)) return kept;
             var lit = (BaseMaterial3D)own.Duplicate();
             lit.AlbedoColor = new Color(own.AlbedoColor.R * light.R, own.AlbedoColor.G * light.G, own.AlbedoColor.B * light.B, own.AlbedoColor.A);
+            _litMaterials[(own, light)] = lit;
             return lit;
         }
     }
@@ -248,6 +268,8 @@ public partial class StageScene
         _scriptNpcFrames.Clear();
         _scriptNpcModels.Clear();
         _actorLight.Clear();
+        _actorLevel = Colors.White;
+        _litMaterials.Clear();
         if (_field?.Actors.TryGetValue("0", out Node3D? playerLit) == true)
             foreach (Node child in playerLit.FindChildren("*", "MeshInstance3D", true, false))
                 if (child is MeshInstance3D mi) mi.MaterialOverride = null;
@@ -1082,7 +1104,13 @@ public partial class StageScene
             if (frames.Length > 1)
             {
                 int idx = (int)(_cutsceneClock * (walking ? 10f : 5f)) % frames.Length;
-                if (!ReferenceEquals(npcMi.Mesh, frames[idx])) npcMi.Mesh = frames[idx];
+                if (!ReferenceEquals(npcMi.Mesh, frames[idx]))
+                {
+                    npcMi.Mesh = frames[idx];
+                    // a new frame drops the surfaces' own materials: the actor's light goes back on
+                    Color own = _actorLight.TryGetValue(actorId, out Color held) ? held : Colors.White;
+                    if (own * _actorLevel != Colors.White) LightActor(node, own * _actorLevel);
+                }
             }
         }
     }
@@ -1430,6 +1458,10 @@ public partial class StageScene
         if (_field.GetNodeOrNull<WorldEnvironment>("FilgaiaSky")?.Environment is { } skyEnv)
             skyEnv.BackgroundEnergyMultiplier = (tint.R + tint.G + tint.B) / 3f;
         FieldSkyBrightness = (tint.R + tint.G + tint.B) / 3f;
+        // the characters' own lights are scaled by the same level, 2048 being plain: at the Character Selection's 1024
+        // the chosen Drifter (4096) is drawn as built and the rest (1024) at a quarter, as in the longplay
+        _actorLevel = new Color(Math.Clamp(r / 2048f, 0f, 4f), Math.Clamp(g / 2048f, 0f, 4f), Math.Clamp(b / 2048f, 0f, 4f));
+        RelightActors();
         var stack = new Stack<Node>();
         stack.Push(_field);
         while (stack.Count > 0)
@@ -1559,7 +1591,7 @@ public partial class StageScene
             Color now = _actorLight.TryGetValue(actor, out Color held) ? held : Colors.White;
             var light = new Color(a2 == -1 ? now.R : a2 / 2048f, a3 == -1 ? now.G : a3 / 2048f, a4 == -1 ? now.B : a4 / 2048f);
             _actorLight[actor] = light;
-            if (ResolveOrSpawnScriptActor(actor) is { } lit) LightActor(lit, light);
+            if (ResolveOrSpawnScriptActor(actor) is { } lit) LightActor(lit, light * _actorLevel);
         }
         else if (hook == 2048)
         {
