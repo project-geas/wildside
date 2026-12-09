@@ -42,6 +42,8 @@ public partial class StageScene
         public IReadOnlyList<WildArmsCameraKeyframe> Keyframes = [];
         public int NextIndex;
         public bool Active;
+        public bool AutoAdvance;
+        public float AutoFrame;
 
         public Vector3 EyeStart, EyeEnd, EyeCurrent;
         public float EyeElapsed, EyeDuration;
@@ -166,6 +168,8 @@ public partial class StageScene
         _scrollingProps.Clear();
         _attachedActors.Clear();
         _cameraTrack.Active = false;
+        _cameraTrack.AutoAdvance = false;
+        _cameraTrack.AutoFrame = 0f;
         _cameraTrack.Keyframes = [];
         _cameraTrack.NextIndex = 0;
         _cameraTrack.HasEye = false;
@@ -392,6 +396,8 @@ public partial class StageScene
         _cameraTrack.Keyframes = track.Keyframes;
         _cameraTrack.NextIndex = 0;
         _cameraTrack.Active = track.Keyframes.Count > 0;
+        _cameraTrack.AutoAdvance = track.AutoAdvance;
+        _cameraTrack.AutoFrame = 0f;
         _cameraTrack.HasEye = false;
         _cameraTrack.HasTarget = false;
         _cameraTrack.EyeDuration = 0f;
@@ -399,7 +405,7 @@ public partial class StageScene
         _cameraTrack.FovDuration = 0f;
         _cameraTrack.RollCurrent = 0f;
         _cameraTrack.RumbleAmp = 0f;
-        ConsumeCameraKeyframesForBeat(_cutsceneBeat);
+        ConsumeCameraKeyframesForBeat(_cameraTrack.AutoAdvance ? 0 : _cutsceneBeat);
         ApplyCutsceneCamera(0f);
     }
 
@@ -412,8 +418,11 @@ public partial class StageScene
         Color baseColor = isAdditive ? new Color(1f, 1f, 1f, 1f) : new Color(0f, 0f, 0f, 1f);
         _fadeFromColor = new Color(baseColor.R, baseColor.G, baseColor.B, Math.Clamp(fromAvg, 0f, 1f));
         _fadeToColor = new Color(baseColor.R, baseColor.G, baseColor.B, Math.Clamp(toAvg, 0f, 1f));
+        int delta = Math.Max(Math.Abs(fade.ToR - fade.FromR), Math.Max(Math.Abs(fade.ToG - fade.FromG), Math.Abs(fade.ToB - fade.FromB)));
+        int step = fade.Frames;
+        int frameCount = (delta == 0 || step == 0 || step >= 255) ? 0 : Math.Max(1, (delta + step - 1) / step);
         _fadeElapsed = 0f;
-        _fadeDuration = fade.Frames <= 1 ? 0f : fade.Frames * Ps2FrameSeconds;
+        _fadeDuration = frameCount * Ps2FrameSeconds;
         _fadeActive = _fadeDuration > 0f;
         _fadeRect.Color = _fadeActive ? _fadeFromColor : _fadeToColor;
     }
@@ -519,6 +528,11 @@ public partial class StageScene
     private void ApplyCutsceneCamera(float dt)
     {
         if (!_cameraTrack.Active || _field is null) return;
+        if (_cameraTrack.AutoAdvance && dt > 0f)
+        {
+            _cameraTrack.AutoFrame += dt * 60f;
+            ConsumeCameraKeyframesForBeat((int)_cameraTrack.AutoFrame);
+        }
         if (_cameraTrack.EyeDuration > 0f && _cameraTrack.EyeElapsed < _cameraTrack.EyeDuration)
         {
             _cameraTrack.EyeElapsed = MathF.Min(_cameraTrack.EyeDuration, _cameraTrack.EyeElapsed + dt);
@@ -553,6 +567,7 @@ public partial class StageScene
         _field.SetCameraView(eye, target);
         if (_field.Camera is { } cam)
         {
+            cam.Far = 60000f;
             cam.Fov = _cameraTrack.FovCurrent;
             cam.LookAtFromPosition(eye, target, Vector3.Up);
             if (MathF.Abs(_cameraTrack.RollCurrent) > 1e-4f)

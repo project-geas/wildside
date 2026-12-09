@@ -739,13 +739,13 @@ public sealed class Wild3EventImage
     }
 
     /// <summary>Reads a 12-byte-per-record camera keyframe track (<c>type, beat, x, y, z, dur</c>, terminated by <c>type == 0</c>) from <paramref name="address"/>.</summary>
-    public WildArmsCameraTrack ReadCameraTrack(uint address)
+    public WildArmsCameraTrack ReadCameraTrack(uint address, bool autoAdvance = false)
     {
-        if (!Holds(address)) return new WildArmsCameraTrack([]);
+        if (!Holds(address)) return new WildArmsCameraTrack([], autoAdvance);
         ReadOnlySpan<byte> data = EventBytes.Span;
         int pos = OffsetInImage(address);
         var frames = new List<WildArmsCameraKeyframe>();
-        while (pos + 12 <= data.Length && frames.Count < 256)
+        while (pos + 12 <= data.Length && frames.Count < 8192)
         {
             short type = BinaryPrimitives.ReadInt16LittleEndian(data.Slice(pos, 2));
             short beat = BinaryPrimitives.ReadInt16LittleEndian(data.Slice(pos + 2, 2));
@@ -758,7 +758,7 @@ public sealed class Wild3EventImage
             frames.Add(new WildArmsCameraKeyframe(type, beat, x, y, z, dur));
             pos += 12;
         }
-        return new WildArmsCameraTrack(frames);
+        return new WildArmsCameraTrack(frames, autoAdvance);
     }
 
     private static IReadOnlyList<Wild3StageActorDef> ReadActorDefinitions(

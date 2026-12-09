@@ -832,9 +832,7 @@ public sealed class Wild3EventVm
                 if (context.Variables.Count > 1)
                     context.Host.SetLetterbox(context.Variables[1] != 0);
                 break;
-            case 2006:
-                context.Host.SetLetterbox(false);
-                break;
+
             case 2020:
                 context.Host.SetActorAlpha(v1, v2);
                 break;
@@ -874,7 +872,7 @@ public sealed class Wild3EventVm
                 {
                     uint addr = unchecked((uint)context.Variables[1]);
                     if (_currentImage.Holds(addr))
-                        context.Host.StartCameraTrack(_currentImage.ReadCameraTrack(addr));
+                        context.Host.StartCameraTrack(_currentImage.ReadCameraTrack(addr, autoAdvance: v2 != 0));
                 }
                 break;
             }

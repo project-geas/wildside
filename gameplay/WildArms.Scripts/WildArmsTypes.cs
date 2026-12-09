@@ -80,7 +80,7 @@ public readonly record struct WildArmsCamera(int X, int Z, int Height, int Follo
 public readonly record struct WildArmsCameraKeyframe(int Type, int Beat, int X, int Y, int Z, int Duration);
 
 /// <summary>A concurrent keyframed camera track synchronized to the script's beat counter.</summary>
-public readonly record struct WildArmsCameraTrack(IReadOnlyList<WildArmsCameraKeyframe> Keyframes);
+public readonly record struct WildArmsCameraTrack(IReadOnlyList<WildArmsCameraKeyframe> Keyframes, bool AutoAdvance = false);
 
 /// <summary>A screen fade or flash transition requested by a script.</summary>
 public readonly record struct WildArmsFade(byte FromR, byte FromG, byte FromB, byte ToR, byte ToG, byte ToB, byte BlendMode, byte Frames);
