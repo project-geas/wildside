@@ -313,7 +313,7 @@ public sealed class Wild3PartyMember(string name, int level, int maxHp, int maxM
 public sealed class Wild3World(int valueCount)
 {
     private const uint SaveMagic = 0x33415753; // "SWA3"
-    private const int SaveVersion = 15;
+    private const int SaveVersion = 16;
 
     /// <summary>How many values the campaign state holds.</summary>
     public int ValueCount { get; } = valueCount;
@@ -545,6 +545,30 @@ public sealed class Wild3World(int valueCount)
         _ => [98],
     };
 
+    /// <summary>The four Drifters: 0 Virginia, 1 Jet, 2 Clive, 3 Gallows.</summary>
+    public const int DrifterCount = 4;
+
+    /// <summary>The most letters the Enter Name window takes for a Drifter's name.</summary>
+    public const int MaxDrifterNameLength = 8;
+
+    private readonly string?[] _drifterNames = new string?[DrifterCount];
+
+    /// <summary>The name the player gave Drifter <paramref name="drifter"/>, or null while they bear the retail name.</summary>
+    public string? DrifterName(int drifter) => drifter is >= 0 and < DrifterCount ? _drifterNames[drifter] : null;
+
+    /// <summary>
+    /// Names Drifter <paramref name="drifter"/>, as the Enter Name window does, and renames the party member who bore
+    /// the old name.
+    /// </summary>
+    public void NameDrifter(Wild3Catalog catalog, int drifter, string name)
+    {
+        if (drifter is < 0 or >= DrifterCount || name.Length is 0 or > MaxDrifterNameLength) return;
+        string old = _drifterNames[drifter] ?? (drifter < catalog.PartyNames.Count ? catalog.PartyNames[drifter] : "");
+        _drifterNames[drifter] = name;
+        foreach (Wild3PartyMember member in _party)
+            if (member.Name == old) member.Name = name;
+    }
+
     /// <summary>Configures a solo-drifter party for one of the 4 retail character prologues (0=Virginia, 1=Jet, 2=Clive, 3=Gallows).</summary>
     public void SetPrologueSoloParty(Wild3Catalog catalog, int characterIndex)
     {
@@ -553,7 +577,7 @@ public sealed class Wild3World(int valueCount)
         ReadOnlySpan<int> armCaps = [6, 5, 2, 4];
         int cap = idx < armCaps.Length ? armCaps[idx] : 6;
         _party.Clear();
-        _party.Add(new Wild3PartyMember(catalog.PartyNames[idx], 1, 180 + idx * 20, 30, 24 + idx * 2, 14 + idx, cap) { EquippedMediumId = -1 });
+        _party.Add(new Wild3PartyMember(_drifterNames[idx] ?? catalog.PartyNames[idx], 1, 180 + idx * 20, 30, 24 + idx * 2, 14 + idx, cap) { EquippedMediumId = -1 });
         ActiveLeaderIndex = 0;
         StoryBeat = (Wild3StoryBeat)(1 + idx);
     }
@@ -1624,6 +1648,7 @@ public sealed class Wild3World(int valueCount)
     /// <summary>Clears every value and resets campaign state so a new game starts cleanly.</summary>
     public void Clear()
     {
+        Array.Clear(_drifterNames);
         Array.Clear(_values);
         ScriptRegisters.Clear();
         Array.Clear(_items);
@@ -1760,6 +1785,7 @@ public sealed class Wild3World(int valueCount)
         writer.Write((int)StoryBeat);
         for (int i = 0; i < 4; i++) writer.Write(_activeToolSlots[i]);
         writer.Write(AlternateCostumesActive);
+        for (int i = 0; i < DrifterCount; i++) writer.Write(_drifterNames[i] ?? "");
         writer.Flush();
         byte[] body = stream.ToArray();
         uint checksum = ComputeFnv1a(body);
@@ -1950,6 +1976,14 @@ public sealed class Wild3World(int valueCount)
         {
             for (int i = 0; i < 4; i++) _activeToolSlots[i] = Math.Clamp(reader.ReadInt32(), 0, 2);
             AlternateCostumesActive = reader.ReadBoolean() && UnlockedExExtras.HasFlag(Wild3ExUnlock.Costumes);
+        }
+        if (version >= 16)
+        {
+            for (int i = 0; i < DrifterCount; i++)
+            {
+                string name = reader.ReadString();
+                _drifterNames[i] = name.Length is > 0 and <= MaxDrifterNameLength ? name : null;
+            }
         }
     }
 

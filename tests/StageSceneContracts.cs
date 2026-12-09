@@ -251,7 +251,7 @@ public partial class StageSceneContracts : Node
 
                 var capturedSlices = new System.Collections.Generic.HashSet<int>();
                 bool capturedLights = false;
-                bool selectionTaken = false;
+                bool selectionTaken = false, nameEntered = false;
                 bool sawBootHillCaption = false;
                 bool captionsNamedVirginia = false;
                 string lastCaption = "";
@@ -302,6 +302,31 @@ public partial class StageSceneContracts : Node
                             SaveScreen(Path.Combine(captureDir, $"03b_boot_hill_{captionShots++:D2}.png"));
                         }
                     }
+                    if (ngScene.NameEntryOpen)
+                    {
+                        // subsystem 0 after the Character Selection: retail's Enter Name window, for Virginia
+                        await Frames(10);
+                        if (ngScene.NameEntryPrompt != "Girl in First Class: Please enter a name." || ngScene.NameEntryText != "Virginia" || ngScene.NameEntryBust != 0 || ngScene.NameEntrySelection != "A")
+                            throw new InvalidOperationException($"Enter Name opened as '{ngScene.NameEntryPrompt}' with '{ngScene.NameEntryText}', bust {ngScene.NameEntryBust}, on '{ngScene.NameEntrySelection}'; retail shows Virginia's prompt, name and bust with the cursor on A.");
+                        // the window types, takes back and resets as the retail one does
+                        // the window types, takes back and walks to OK as the retail one does
+                        ngScene.TypeNameEntry('A');
+                        ngScene.EraseNameEntry();
+                        if (ngScene.NameEntryText != "Virgini")
+                            throw new InvalidOperationException($"Enter Name typed and erased to '{ngScene.NameEntryText}', not 'Virgini'.");
+                        ngScene.TypeNameEntry('a');
+                        if (captureDir is not null)
+                            SaveScreen(Path.Combine(captureDir, "03a_enter_name.png"));
+                        // down the A column to the buttons, then along them to OK
+                        for (int walk = 0; walk < 7; walk++) ngScene.MoveNameEntry(0, 1);
+                        for (int walk = 0; walk < 4 && ngScene.NameEntrySelection != "OK"; walk++) ngScene.MoveNameEntry(1, 0);
+                        if (ngScene.NameEntryText != "Virginia" || ngScene.NameEntrySelection != "OK")
+                            throw new InvalidOperationException($"Enter Name came back as '{ngScene.NameEntryText}' on '{ngScene.NameEntrySelection}', not Virginia on OK.");
+                        ngScene.PressNameEntry();
+                        if (ngScene.NameEntryOpen || ngContent.World.DrifterName(0) != "Virginia")
+                            throw new InvalidOperationException("OK did not close Enter Name and name Virginia.");
+                        nameEntered = true;
+                    }
                     if (ngScene.PrologueSelectOpen && !selectionTaken)
                     {
                         // D50's script opens the Character Selection itself (stage hook 3) and waits on the choice
@@ -316,6 +341,8 @@ public partial class StageSceneContracts : Node
                 }
                 if (!selectionTaken)
                     throw new InvalidOperationException("D50's opening script never opened the Character Selection (stage hook 3).");
+                if (!nameEntered)
+                    throw new InvalidOperationException("D50's script never opened Enter Name (subsystem 0) after the Character Selection, as retail does.");
                 await Frames(10);
                 GD.Print($"NEWGAME_SCRIPT_PROLOGUE: stage={ngScene.StageName} slice={ngScene.StageSlice} party={ngContent.World.Party.Count}");
                 if (!sawBootHillCaption)

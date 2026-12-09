@@ -1087,6 +1087,7 @@ public partial class StageScene
 
     private bool IsScriptWaitSatisfied(Wild3EventVm vm)
     {
+        if (NameEntryOpen) return false;
         return vm.WaitMode switch
         {
             -1 => !_fadeActive && !_flashActive,
@@ -1526,6 +1527,10 @@ public partial class StageScene
     {
         switch (subsystemId)
         {
+            case 0:
+                // Enter Name: the script names the Drifter in its variable 2 and the bust in its variable 3
+                OpenNameEntry(ReadScriptRegister(2), ReadScriptRegister(3));
+                break;
             case 1:
                 if (!CampMenuOpen) ToggleCampMenu();
                 break;

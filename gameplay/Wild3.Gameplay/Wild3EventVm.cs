@@ -750,7 +750,9 @@ public sealed class Wild3EventVm
             : _speakerId >= 0 && _speakerNames.TryGetValue(_speakerId, out string? named)
                 ? named
                 // the window's speaker number names a Drifter by itself (0 to 7); anyone else is named in the text
-                : _speakerId < Wild3Catalog.PeopleNameBase ? (_catalog?.ResolveSpeakerName(_speakerId) ?? "") : "";
+                : _speakerId < Wild3Catalog.PeopleNameBase
+                    ? _world?.DrifterName(_speakerId % Wild3World.DrifterCount) ?? _catalog?.ResolveSpeakerName(_speakerId) ?? ""
+                    : "";
         context.Host.ShowMessage(new WildArmsMessage(speaker, bust, decoded, allowAutoAdvance && !goesOn ? autoAdvanceFrames : 0));
         // a text that ends in 0x15 leaves its window up and lets the script go on, as D50's Character Selection does
         if (!goesOn) context.Wait();
@@ -1185,6 +1187,8 @@ public sealed class Wild3EventVm
         int subsysId = context.Variables.Count > 0 ? context.Variables[0] : _accumulator;
         LastSubsystem = subsysId;
         context.Host.InvokeSubsystem(subsysId);
+        // the retail handler gives the subsystem the frame and yields; the host holds the script while it is open
+        context.Wait();
     }
 
     private void OpBattleFormation(ScriptContext context)
@@ -1280,7 +1284,8 @@ public sealed class Wild3EventVm
                     if (at + 1 < text.Length && text[at + 1] >= (byte)'0' && text[at + 1] <= (byte)'9')
                     {
                         int drifter = text[at + 1] - (byte)'0';
-                        if (_catalog is { } names && drifter < names.PartyNames.Count) builder.Append(names.PartyNames[drifter]);
+                        if (_world?.DrifterName(drifter) is { } given) builder.Append(given);
+                        else if (_catalog is { } names && drifter < names.PartyNames.Count) builder.Append(names.PartyNames[drifter]);
                         at += 2;
                     }
                     else

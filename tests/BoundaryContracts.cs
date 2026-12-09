@@ -2494,6 +2494,11 @@ public partial class BoundaryContracts : Node
                 ];
                 mAll.Start(new ScriptProgram(Wild3EventVm.Name, "all36", 0, fullOps, [0], 0), 0);
                 mAll.Run();
+                // 0x21 gives the frame to its subsystem and yields, as the retail handler does
+                if (mAll.Status != ScriptStatus.Waiting || vmAll.LastEffectOrBattle == 389)
+                    throw new InvalidOperationException("Opcode 0x21 subsys did not yield to its subsystem.");
+                vmAll.ClearWait();
+                mAll.Run();
                 if (vmAll.LastActorAnimation is not { Actor: 0, AnimationId: 16385 })
                     throw new InvalidOperationException("Opcode 0x15 act_anim did not decode properly.");
                 if (vmAll.LastSceneTint is not { ToR: 4096, FromR: 3198 })

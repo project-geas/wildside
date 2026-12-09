@@ -1385,6 +1385,15 @@ public partial class StageContracts : Node
             if (v15Loaded.GetActiveToolSlot(1) != 1 || v15Loaded.GetActiveToolSlot(3) != 2 || !v15Loaded.AlternateCostumesActive)
                 throw new InvalidOperationException($"SaveVersion 15 round-trip lost tool slots or EX Costumes: jet={v15Loaded.GetActiveToolSlot(1)}, gal={v15Loaded.GetActiveToolSlot(3)}, alt={v15Loaded.AlternateCostumesActive}.");
 
+            // Enter Name: a Drifter's given name renames the party member who bore it and survives a save (version 16)
+            var nameWorld = new Wild3World(256);
+            arcCatalog.EnsureDefaultParty(nameWorld);
+            nameWorld.NameDrifter(arcCatalog, 1, "Jett");
+            var nameLoaded = new Wild3World(256);
+            nameLoaded.LoadFromBytes(nameWorld.SaveToBytes());
+            if (nameWorld.Party[1].Name != "Jett" || nameLoaded.DrifterName(1) != "Jett" || nameLoaded.DrifterName(0) is not null || nameLoaded.Party[1].Name != "Jett")
+                throw new InvalidOperationException($"Enter Name's Jett did not rename the party or survive a save: {nameWorld.Party[1].Name}, {nameLoaded.DrifterName(1)}.");
+
             // Phase 301: Retail Teleport Orb fast-travel & Growth Egg (+3 PS Points) contracts.
             var orbWorld = new Wild3World(256);
             arcCatalog.EnsureDefaultParty(orbWorld);

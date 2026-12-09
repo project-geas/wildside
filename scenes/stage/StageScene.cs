@@ -287,13 +287,26 @@ public partial class StageScene : Node3D
             machine.Variables[index] = value;
     }
 
+    private int ReadScriptRegister(int index) =>
+        _eventMachine is { } machine && index >= 0 && index < machine.Variables.Count ? machine.Variables[index] : 0;
+
     /// <summary>
     /// Each Drifter's difficulty on the retail Character Selection, read off the retail longplay: Virginia one star,
     /// Jet two, Clive three, Gallows two. The epithets are the executable's own words.
     /// </summary>
     private static readonly int[] PrologueDifficulty = [1, 2, 3, 2];
     private static readonly string[] PrologueEpithets = ["Girl in First Class", "Boy Who Broke In", "A Drifter Guardsman", "A Suspicious Intruder"];
-    public bool PrologueSelectOpen => _prologuePanel?.Visible ?? false;
+    public bool PrologueSelectOpen => _prologuePanel is { Visible: true } && !_prologueTaken;
+
+    // the choice is taken but the heading stays over the dark scene through Enter Name, as the longplay shows
+    private bool _prologueTaken;
+
+    private void ShowPrologueSelectParts(bool all)
+    {
+        if (_prologuePanel is null) return;
+        foreach (Node child in _prologuePanel.GetChildren())
+            if (child is CanvasItem item && child.Name != "Heading") item.Visible = all;
+    }
     public int SelectedPrologueIndex { get; private set; }
     /// <summary>The stage each Drifter's prologue opens in: Virginia D01, Jet D04, Clive D02, Gallows D03.</summary>
     private static readonly string[] PrologueStages = ["d01.bin", "d04.bin", "d02.bin", "d03.bin"];
@@ -508,6 +521,8 @@ public partial class StageScene : Node3D
     /// <summary>Loads the named stage from the installation and shows it.</summary>
     public void Load(string stage, int? overrideSlice = null, bool preserveLiveEvent = false)
     {
+        if (_prologueTaken && _prologuePanel is not null) _prologuePanel.Visible = false;
+        _prologueTaken = false;
         ClearSliceCutsceneState();
         _notice.Text = "";
         _program.Text = "";
@@ -4186,6 +4201,7 @@ public partial class StageScene : Node3D
             }
             return;
         }
+        if (HandleNameEntryInput(@event)) return;
         if (PrologueSelectOpen)
         {
             if (@event.IsActionPressed("ps_left") || @event.IsActionPressed("ps_up"))
@@ -5459,6 +5475,8 @@ public partial class StageScene : Node3D
         _chapterCardTimer = 0f;
         if (_prologuePanel is null) return;
         SelectedPrologueIndex = Math.Clamp(_content.World.NextUncompletedPrologue(), 0, 3);
+        _prologueTaken = false;
+        ShowPrologueSelectParts(true);
         _prologuePanel.Visible = true;
         ShowCharacterSelectionHeading();
         if (_ecnLabel is not null) _ecnLabel.Visible = false;
@@ -5493,7 +5511,8 @@ public partial class StageScene : Node3D
             _prologueSelectByScript = false;
             if (_content.Catalog is { } soloCatalog)
                 _content.World.SetPrologueSoloParty(soloCatalog, choice);
-            if (_prologuePanel is not null) _prologuePanel.Visible = false;
+            ShowPrologueSelectParts(false);
+            _prologueTaken = true;
             WriteScriptRegister(9, choice);
             WriteScriptRegister(8, 0);
             return stage;

@@ -979,3 +979,27 @@ busts follow one after another: 192 by 128 pixels, one colour number each, row b
 
 A text without `<1D>` shows no bust. The window draws the bust at its own size in its lower right corner, faded into
 the tan, as the longplay shows.
+
+## Enter Name
+
+Opcode 0x21 reads no operands. The retail handler picks one of eleven subsystems from the script's own state, gives it
+the frame and yields, and the script waits until the subsystem is done. D50 calls subsystem 0 once the Character
+Selection is taken, with the chosen Drifter in its variable 2 and 4 times the Drifter in its variable 3. D50 holds six
+busts of each Drifter, so variable 3 names the first: Virginia 0, Jet 4, Clive 8, Gallows 12. Subsystem 0 is the
+Enter Name window, which the longplay shows at exactly that point.
+
+The window's words are the executable's ("Enter Name", "Reset", "OK", ": Please enter a name.", after the Drifter's
+epithet). It is laid out from the longplay on the 640 by 448 screen:
+
+- the tab at (34, 10)
+- the prompt window at (34, 34, 572 by 46)
+- the name, in a box at (221, 98, 200 by 32), with its cursor on the last letter
+- four groups of letters on a grid with 20-pixel columns and 21-pixel rows (from x 92, 216, 340 and 458, and y 164),
+  with the Drifter's bust faded into the lower right corner
+- the ←, →, Reset and OK buttons along y 392
+
+The cursor opens on A. Circle writes a letter at the name's cursor or presses a button, Cross takes a letter back,
+and Start goes to OK. A name holds up to 8 letters. The "Character Selection" heading stays up behind the window.
+
+The name the player gives is kept with the campaign (save version 16). Each `<03>N` and each Drifter speaker then
+reads it, and the party member who bore the old name takes the new one.
