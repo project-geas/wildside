@@ -526,14 +526,25 @@ public partial class StageSceneContracts : Node
                     var evCircle = new InputEventAction { Action = "ps_circle", Pressed = true };
                     soloBtl._UnhandledInput(evCircle); // enters TargetSelect (2 enemies)
                     await Frames(4);
+                    if (soloBtl.FindChild("TargetWindow", true, false) is not Control { Visible: true })
+                        throw new InvalidOperationException("Choosing a target shows no Target window, as the longplay's battle does.");
                     SaveScreen(Path.Combine(captureDir, "solo_02_target_select.png"));
                     soloBtl._UnhandledInput(evCircle); // confirms Shoot -> starts Sequential RFX Round Execution!
                     await Frames(10);
                     SaveScreen(Path.Combine(captureDir, "solo_03_action_tracer.png"));
                     await Frames(22);
                     SaveScreen(Path.Combine(captureDir, "solo_04_impact_popup.png"));
+                    if (soloBtl.FindChild("TargetWindow", true, false) is Control { Visible: true })
+                        throw new InvalidOperationException("The Target window stays up while the action plays; retail closes it.");
                     await Frames(60);
                     SaveScreen(Path.Combine(captureDir, "solo_05_enemy_turn.png"));
+                    // a second hit within one action counts up, as the longplay's "2 HITS!"
+                    soloBtl.ShowDamagePopup("21", Colors.White);
+                    soloBtl.ShowDamagePopup("36", Colors.White);
+                    await Frames(2);
+                    if (soloBtl.FindChild("HitCounter", true, false) is not Control { Visible: true })
+                        throw new InvalidOperationException("Two hits in one action show no hit count, as the longplay's battle does.");
+                    SaveScreen(Path.Combine(captureDir, "solo_06_hits.png"));
                     if (GodotObject.IsInstanceValid(soloBtl)) soloBtl.QueueFree();
                     await Frames(2);
                 }

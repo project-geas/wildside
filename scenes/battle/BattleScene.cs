@@ -72,6 +72,7 @@ public partial class BattleScene : Control
         _actionBanner.AddChild(_actionBannerLabel);
         _statusLayer.AddChild(_actionBanner);
         BuildTargetWindow(stripes);
+        BuildHitCounter();
         LayStatusOverPicture();
     }
 
@@ -232,6 +233,57 @@ public partial class BattleScene : Control
         if (_targetChoice is not null) _targetChoice.Position = new Vector2(480f, 337f + chosenRow * 18f);
     }
 
+    private Control? _hitCounter;
+    private readonly List<TextureRect> _hitDigits = [];
+    private Texture2D? _hitDigitSheet;
+    private int _hitsThisAction;
+
+    /// <summary>
+    /// The hit count at the top right, as the longplay shows "2 HITS!" (902 s): the sheet's large digits stretched to
+    /// 18 by 40 with the last cell from x 551 at y 8.5, and HITS! in the bold face, a letter every 12 pixels from 576
+    /// at y 32, white on a dark rim.
+    /// </summary>
+    private void BuildHitCounter()
+    {
+        if (_statusLayer is null || _content is null) return;
+        _hitCounter = new Control { Name = "HitCounter", Size = new Vector2(640f, 448f), Visible = false, MouseFilter = MouseFilterEnum.Ignore };
+        _hitDigitSheet = _content.LoadSysPicture(Wild3SysArchive.CounterBlock, Wild3SysArchive.CounterSheetWidth,
+            (Wild3SysArchive.CounterDigitX, Wild3SysArchive.CounterDigitY, Wild3SysArchive.CounterDigitCell * 10, Wild3SysArchive.CounterDigitHeight),
+            Wild3SysArchive.CounterWordClut, false);
+        var hits = new Label { Text = "HITS!", Position = new Vector2(576f, 31f), Size = new Vector2(64f, 18f), MouseFilter = MouseFilterEnum.Ignore };
+        if (_content.CreateBoldFont() is { } bold) hits.AddThemeFontOverride("font", bold);
+        hits.AddThemeFontSizeOverride("font_size", 16);
+        hits.AddThemeColorOverride("font_color", Colors.White);
+        hits.AddThemeColorOverride("font_outline_color", Color.Color8(20, 20, 20));
+        hits.AddThemeConstantOverride("outline_size", 3);
+        _hitCounter.AddChild(hits);
+        _statusLayer.AddChild(_hitCounter);
+    }
+
+    /// <summary>Counts one more hit of the action under way; from the second, the count shows.</summary>
+    private void CountHit()
+    {
+        _hitsThisAction++;
+        if (_hitCounter is null || _hitsThisAction < 2) return;
+        string count = Math.Min(_hitsThisAction, 99).ToString(CultureInfo.InvariantCulture);
+        for (int i = 0; i < count.Length; i++)
+        {
+            if (i >= _hitDigits.Count)
+            {
+                var cell = new TextureRect { ExpandMode = TextureRect.ExpandModeEnum.IgnoreSize, StretchMode = TextureRect.StretchModeEnum.Scale, MouseFilter = MouseFilterEnum.Ignore };
+                _hitCounter.AddChild(cell);
+                _hitDigits.Add(cell);
+            }
+            TextureRect digit = _hitDigits[i];
+            digit.Texture = new AtlasTexture { Atlas = _hitDigitSheet, Region = new Rect2((count[i] - '0') * Wild3SysArchive.CounterDigitCell, 0, Wild3SysArchive.CounterDigitCell, Wild3SysArchive.CounterDigitHeight) };
+            digit.Position = new Vector2(551f - 18f * (count.Length - 1 - i), 8.5f);
+            digit.Size = new Vector2(18f, 40f);
+            digit.Visible = true;
+        }
+        for (int i = count.Length; i < _hitDigits.Count; i++) _hitDigits[i].Visible = false;
+        _hitCounter.Visible = true;
+    }
+
     private Panel? _actionBanner;
     private Label? _actionBannerLabel;
     private float _actionBannerTimer;
@@ -240,6 +292,12 @@ public partial class BattleScene : Control
     private void ShowActionName(string name)
     {
         if (_actionBanner is null || _actionBannerLabel is null) return;
+        if (!_actionBanner.Visible || _actionBannerLabel.Text != name)
+        {
+            // a new action: its hits are counted afresh
+            _hitsThisAction = 0;
+            if (_hitCounter is not null) _hitCounter.Visible = false;
+        }
         _actionBannerLabel.Text = name;
         _actionBanner.Visible = true;
         _actionBannerTimer = 1.25f;
@@ -3448,6 +3506,7 @@ public partial class BattleScene : Control
         _damagePopupLabel.Visible = true;
         _damagePopupTimer = 1.25f;
         if (_selectedCommand >= 0 && _selectedCommand < CommandNames.Length) ShowActionName(CommandNames[_selectedCommand]);
+        if (int.TryParse(text, NumberStyles.Integer, CultureInfo.InvariantCulture, out _)) CountHit();
         bool skipActionClip = text is "MISS!" or "ASLEEP!" or "PARALYZED!" or "CONFUSED!" or "GIMEL COIN RETRY!";
         if (!skipActionClip && _content is not null && _activeMember >= 0 && _activeMember < _content.World.Party.Count)
         {
@@ -4081,10 +4140,15 @@ public partial class BattleScene : Control
             _bulletTracer3D.Scale = new Vector3(thick, thick, len);
             if (_bulletTracerTimer <= 0f) _bulletTracer3D.Visible = false;
         }
+        RefreshTargetWindow();
         if (_actionBannerTimer > 0f)
         {
             _actionBannerTimer -= dt;
-            if (_actionBannerTimer <= 0f && _actionBanner is not null) _actionBanner.Visible = false;
+            if (_actionBannerTimer <= 0f && _actionBanner is not null)
+            {
+                _actionBanner.Visible = false;
+                if (_hitCounter is not null) _hitCounter.Visible = false;
+            }
         }
         if (_damagePopupTimer > 0f)
         {
