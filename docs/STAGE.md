@@ -1035,5 +1035,5 @@ current slice's block 16, a pool of sections:
 
 Boot Hill's slice 161 holds eight people at slots 18 to 25, each with its own texture (39 to 46): Tesla at slot 18,
 the Hobgobs from slot 19, and the townspeople. A slot whose model is rigid and empty carries its geometry as a stage
-prop instead. Until slots were read, every NPC wore slot 0 of slice 910 (the train's conductor), so Boot Hill's
+prop instead. Until slots were read, every NPC wore one fixed model (slice 910's slot 0), so Boot Hill's
 crowd never appeared.
