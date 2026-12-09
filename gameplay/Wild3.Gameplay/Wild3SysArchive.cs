@@ -66,6 +66,53 @@ public sealed class Wild3SysArchive
     public const int MarkBlock = 2, MarkSheetWidth = 512, MarkSolid = 15;
     public static readonly (int X, int Y, int Width, int Height) EncounterMark = (3, 65, 17, 47), ChoiceMark = (0, 120, 22, 21);
 
+    /// <summary>
+    /// The field's counters (block 1, a 512-wide 4-bit sheet): the words GELLA (56 by 18 from 456, 80) and TIME (46 by
+    /// 18 from 344, 80) and the large digits 0 to 9 (18 by 24 a cell from 0, 56), all in the grey ramp of palette
+    /// block 12's first half. The field draws the digits at 13 by 17.
+    /// </summary>
+    public const int CounterBlock = 1, CounterSheetWidth = 512, CounterWordClut = 12;
+    public static readonly (int X, int Y, int Width, int Height) GellaWord = (456, 80, 56, 18), TimeWord = (344, 80, 46, 18);
+    public const int CounterDigitX = 0, CounterDigitY = 56, CounterDigitCell = 18, CounterDigitHeight = 24;
+
+    /// <summary>
+    /// One 16-colour palette out of block 0. The console keeps them as 256-colour tables whose rows of eight are
+    /// interleaved: a block of 32 entries holds rows 0, 2, 1, 3 in that order, so the first 16 colours are rows 0 and
+    /// 2 and the second 16 rows 1 and 3. Alpha is the console's (128 opaque), doubled.
+    /// </summary>
+    public Color32[] Clut16(int clutBlock, bool secondHalf)
+    {
+        var colours = new Color32[16];
+        for (int i = 0; i < 16; i++)
+        {
+            int row = (i < 8 ? 0 : 2) + (secondHalf ? 1 : 0);
+            int p = (clutBlock * 32 + row * 8 + (i & 7)) * 4;
+            if (p + 3 >= PaletteBytes.Length) continue;
+            colours[i] = new Color32(PaletteBytes[p], PaletteBytes[p + 1], PaletteBytes[p + 2], (byte)Math.Min(255, PaletteBytes[p + 3] * 2));
+        }
+        return colours;
+    }
+
+    /// <summary>A rectangle of a 4-bit sheet in a palette, as RGBA row by row.</summary>
+    public byte[] DecodeRectRgba(int blockIndex, int sheetWidth, (int X, int Y, int Width, int Height) rect, Color32[] palette)
+    {
+        var rgba = new byte[rect.Width * rect.Height * 4];
+        foreach (Wild3SysBlock block in ExpandedBlocks)
+        {
+            if (block.Index != blockIndex) continue;
+            for (int y = 0; y < rect.Height; y++)
+                for (int x = 0; x < rect.Width; x++)
+                {
+                    int i = (rect.Y + y) * sheetWidth + rect.X + x;
+                    if ((i >> 1) >= block.Expanded.Length) continue;
+                    Color32 c = palette[(i & 1) == 0 ? block.Expanded[i >> 1] & 0x0F : block.Expanded[i >> 1] >> 4];
+                    int o = (y * rect.Width + x) * 4;
+                    rgba[o] = c.R; rgba[o + 1] = c.G; rgba[o + 2] = c.B; rgba[o + 3] = c.A;
+                }
+        }
+        return rgba;
+    }
+
     /// <summary>A rectangle of a 4-bit sheet as coverage, 0 to 255, row by row.</summary>
     public byte[] Coverage(int blockIndex, int sheetWidth, (int X, int Y, int Width, int Height) rect, int solid)
     {
@@ -181,3 +228,6 @@ public sealed class Wild3SysArchive
         return (PaletteBytes[off], PaletteBytes[off + 1], PaletteBytes[off + 2], (byte)Math.Min(255, PaletteBytes[off + 3] * 2));
     }
 }
+
+/// <summary>One colour of a console palette: red, green, blue and alpha, 0 to 255.</summary>
+public readonly record struct Color32(byte R, byte G, byte B, byte A);

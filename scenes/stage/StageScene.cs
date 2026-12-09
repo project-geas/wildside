@@ -211,8 +211,6 @@ public partial class StageScene : Node3D
     }
     private float _stageFadeAlpha;
     private Label? _ecnLabel;
-    private PanelContainer? _encounterBanner;
-    private Label? _encounterBannerLabel;
     private PanelContainer? _worldMapPanel;
     private Label? _worldMapLabel;
     private ProgressBar? _worldMapDiscoveryBar;
@@ -303,6 +301,85 @@ public partial class StageScene : Node3D
             if (child is CanvasItem item && child.Name != "Heading") item.Visible = all;
     }
     public int SelectedPrologueIndex { get; private set; }
+
+    private Control? _fieldCounters;
+    private Texture2D? _counterDigits, _counterColon;
+    private readonly List<TextureRect> _gellaDigits = [], _timeDigits = [];
+
+    /// <summary>
+    /// The field's counters as the longplay shows them at Gob's Hideout (picture coordinates of the 640 by 448 frame):
+    /// the word GELLA at (10, 398) with the amount ending at 162, and TIME at (10, 419) with hours, minutes and seconds
+    /// from 63, the digits 13 apart and each colon taking 6 more. The words and digits are the disc's (SYS block 1).
+    /// </summary>
+    private void EnsureFieldCounters()
+    {
+        if (_fieldCounters is not null && GodotObject.IsInstanceValid(_fieldCounters)) return;
+        _fieldCounters = new Control { Name = "FieldCounters", Size = new Vector2(640f, 448f), MouseFilter = Control.MouseFilterEnum.Ignore, ZIndex = 5 };
+        AddChild(_fieldCounters);
+        TextureRect Word((int X, int Y, int Width, int Height) rect, Vector2 at)
+        {
+            var word = new TextureRect
+            {
+                Texture = _content.LoadSysPicture(Wild3SysArchive.CounterBlock, Wild3SysArchive.CounterSheetWidth, rect, Wild3SysArchive.CounterWordClut, false),
+                Position = at, Size = new Vector2(rect.Width, rect.Height), MouseFilter = Control.MouseFilterEnum.Ignore,
+            };
+            _fieldCounters!.AddChild(word);
+            return word;
+        }
+        Word(Wild3SysArchive.GellaWord, new Vector2(10f, 398f));
+        Word(Wild3SysArchive.TimeWord, new Vector2(10f, 419f));
+        _counterDigits = _content.LoadSysPicture(Wild3SysArchive.CounterBlock, Wild3SysArchive.CounterSheetWidth,
+            (Wild3SysArchive.CounterDigitX, Wild3SysArchive.CounterDigitY, Wild3SysArchive.CounterDigitCell * 10, Wild3SysArchive.CounterDigitHeight),
+            Wild3SysArchive.CounterWordClut, false);
+        _counterColon = _content.LoadSysPicture(Wild3SysArchive.CounterBlock, Wild3SysArchive.CounterSheetWidth, (210, 81, 5, 14), Wild3SysArchive.CounterWordClut, false);
+        LayOverPicture(_fieldCounters);
+    }
+
+    private void SetCounterDigits(List<TextureRect> slots, string text, float x, float y)
+    {
+        int used = 0;
+        foreach (char ch in text)
+        {
+            if (ch == ':')
+            {
+                x += 2f;
+                if (used >= slots.Count) { var colon = new TextureRect { MouseFilter = Control.MouseFilterEnum.Ignore }; _fieldCounters!.AddChild(colon); slots.Add(colon); }
+                TextureRect c = slots[used++];
+                c.Texture = _counterColon; c.Position = new Vector2(x, y + 2f); c.Size = new Vector2(5f, 14f); c.Visible = true;
+                x += 4f;
+                continue;
+            }
+            if (used >= slots.Count) { var digit = new TextureRect { MouseFilter = Control.MouseFilterEnum.Ignore, ExpandMode = TextureRect.ExpandModeEnum.IgnoreSize, StretchMode = TextureRect.StretchModeEnum.Scale }; _fieldCounters!.AddChild(digit); slots.Add(digit); }
+            TextureRect d = slots[used++];
+            d.Texture = new AtlasTexture { Atlas = _counterDigits, Region = new Rect2((ch - '0') * Wild3SysArchive.CounterDigitCell, 0, Wild3SysArchive.CounterDigitCell, Wild3SysArchive.CounterDigitHeight) };
+            d.Position = new Vector2(x, y); d.Size = new Vector2(13f, 17f); d.Visible = true;
+            x += 13f;
+        }
+        for (int i = used; i < slots.Count; i++) slots[i].Visible = false;
+    }
+
+    private string _countersShown = "";
+
+    /// <summary>Shows the counters while the player walks a stage, as retail does, and hides them over anything else.</summary>
+    private void UpdateFieldCounters(bool show)
+    {
+        if (!show)
+        {
+            if (_fieldCounters is not null && GodotObject.IsInstanceValid(_fieldCounters)) _fieldCounters.Visible = false;
+            return;
+        }
+        EnsureFieldCounters();
+        _fieldCounters!.Visible = true;
+        int gella = Math.Max(0, _content.World.Gella);
+        long seconds = (long)_content.World.PlayTimeSeconds;
+        string time = $"{Math.Min(999, seconds / 3600):000}:{seconds / 60 % 60:00}:{seconds % 60:00}";
+        string key = $"{gella}|{time}";
+        if (key == _countersShown) return;
+        _countersShown = key;
+        string amount = gella.ToString(CultureInfo.InvariantCulture);
+        SetCounterDigits(_gellaDigits, amount, 162f - 13f * amount.Length, 398f);
+        SetCounterDigits(_timeDigits, time, 63f, 419f);
+    }
 
     private TextureRect? _choiceMark;
 
@@ -1814,18 +1891,6 @@ public partial class StageScene : Node3D
         _shopPanel.AddChild(_shopLabel);
         AddChild(_shopPanel);
 
-        _encounterBanner = CreateWindowPanel(0.26f, 0.055f, 0.74f, 0.135f, ignoreMouse: true);
-        _encounterBannerLabel = new Label
-        {
-            HorizontalAlignment = HorizontalAlignment.Center,
-            VerticalAlignment = VerticalAlignment.Center,
-            Modulate = new Color(1f, 0.94f, 0.48f),
-            MouseFilter = Control.MouseFilterEnum.Ignore,
-        };
-        ApplyFont(_encounterBannerLabel, font, 22);
-        _encounterBanner.AddChild(_encounterBannerLabel);
-        AddChild(_encounterBanner);
-
         _worldMapPanel = CreateWindowPanel(0.08f, 0.10f, 0.92f, 0.84f);
         var wmVBox = new VBoxContainer { SizeFlagsHorizontal = Control.SizeFlags.ExpandFill, SizeFlagsVertical = Control.SizeFlags.ExpandFill };
         wmVBox.AddThemeConstantOverride("separation", 8);
@@ -2112,30 +2177,6 @@ public partial class StageScene : Node3D
         string baseHud = $"ECN {ecnBar} {ecnFilled}/10  Migrant Lv{_content.World.MigrantLevel}{ride}";
         string extra = _encounterWarningActive ? "" : _toolFeedback;
         _ecnLabel.Text = extra.Length > 0 ? $"{baseHud}\n{extra}" : baseHud;
-        if (_encounterBanner is not null && _encounterBannerLabel is not null)
-        {
-            _encounterBanner.Visible = _encounterWarningActive;
-            if (_encounterWarningActive)
-            {
-                if (_chapterCard is not null) _chapterCard.Visible = false;
-                Color tierColor = ecnTier switch
-                {
-                    Wild3EncounterTier.GreenFree => new Color(0.32f, 0.96f, 0.48f),
-                    Wild3EncounterTier.WhiteCancellable => new Color(1f, 0.94f, 0.48f),
-                    _ => new Color(1f, 0.36f, 0.28f),
-                };
-                _encounterBannerLabel.Text = ecnTier switch
-                {
-                    Wild3EncounterTier.GreenFree => $"[!] GREEN ENCOUNTER!   [Circle] FREE Cancel (Migrant Lv{_content.World.MigrantLevel})",
-                    Wild3EncounterTier.WhiteCancellable => $"[!] ENCOUNTER!   [Circle] Cancel (ECN {ecnFilled}/10)",
-                    _ => "[!] RED ENCOUNTER!   (ECN Empty - Engage!)",
-                };
-                _encounterBannerLabel.Modulate = tierColor;
-                StyleBoxFlat bannerStyle = CreateWindowStyle();
-                bannerStyle.BorderColor = tierColor;
-                _encounterBanner.AddThemeStyleboxOverride("panel", bannerStyle);
-            }
-        }
         if (_field.Actors.TryGetValue("0", out Node3D? pNode)
             && pNode.GetNodeOrNull<Node3D>("DrifterAvatar/EncounterExclamation") is { } exclNode)
         {
@@ -4893,6 +4934,7 @@ public partial class StageScene : Node3D
             || BattleOverlayOpen
             || EndingMoviePlaying;
         _compassPanel.Visible = !overlayActive;
+        UpdateFieldCounters(!overlayActive && !InOverworld && _field is not null && _field.Actors.ContainsKey("0"));
         if (overlayActive) return;
         int leaderIdx = ActiveDrifterIndex();
         if (_lastCompassLeader != leaderIdx && _compassPortraitFrame is not null)

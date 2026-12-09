@@ -428,6 +428,9 @@ public partial class StageSceneContracts : Node
                     throw new InvalidOperationException($"Live D01 walk did not swap RetailDrifterMesh frames (uniqueMeshes={seenWalkMeshes.Count}).");
                 if (facingX < 0.7f)
                     throw new InvalidOperationException($"Live D01 walk facing is wrong! Moving toward the camera's right but local +Z faces it by {facingX:F2} (rotY={walkYaw:F2}).");
+                // walking a stage, retail shows GELLA and TIME at the picture's lower left, drawn from the disc's sheet
+                if (ngScene.FindChild("FieldCounters", true, false) is not Control { Visible: true } counters || counters.GetChildCount() < 4)
+                    throw new InvalidOperationException("Walking Gob's Hideout shows no GELLA and TIME counters, as the longplay does.");
                 // a tap of R1 turns the walking camera 45 degrees (pi/64 a frame for 16 frames); L1 and R1 together put it back
                 if (ngScene.Field?.Camera is { } turnCam)
                 {

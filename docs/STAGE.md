@@ -1213,3 +1213,13 @@ the 640 by 448 picture whatever the distance, in the longplay's green (134, 182,
 the encounter's colour: the green the same, the white the longplay's (150, 150, 121) under Gob's Hideout's tutorial; the
 red has not been seen in the longplay yet and keeps the earlier colour. Which of block 0's palettes the console draws
 them with is not read yet, so the colours are the longplay's.
+
+### The field's counters
+
+Walking a stage, retail shows GELLA and TIME at the lower left of the picture and hides them under messages, menus and
+scenes. Both are the disc's own: SYS block 1 holds the words GELLA (56 by 18 from 456, 80) and TIME (46 by 18 from 344,
+80) and large digits 0 to 9 (18 by 24 cells from 0, 56). They are drawn in the grey ramp of palette block 12: block 0's
+palettes are 256-colour tables whose rows of eight are stored 0, 2, 1, 3, so a block of 32 entries gives two 16-colour
+palettes (rows 0 and 2, and rows 1 and 3). The longplay at Gob's Hideout places GELLA at (10, 398) of the 640 by 448
+picture with the amount ending at 162, and TIME at (10, 419) with hours, minutes and seconds from 63; the digits are
+drawn 13 by 17, 13 apart. The made-up encounter banner is gone: retail shows only the "!" over the player.

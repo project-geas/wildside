@@ -439,6 +439,13 @@ public partial class RetailContent : Node
     private static ImageTexture CreateRgbaTexture(int width, int height, byte[] rgba) =>
         ImageTexture.CreateFromImage(Image.CreateFromData(width, height, false, Image.Format.Rgba8, rgba));
 
+    /// <summary>A rectangle of a <c>SYS/SYS.BIN</c> sheet drawn in one of its 16-colour palettes.</summary>
+    public ImageTexture? LoadSysPicture(int blockIndex, int sheetWidth, (int X, int Y, int Width, int Height) rect, int clutBlock, bool secondHalf)
+    {
+        if (SysArchive is not { } sys) return null;
+        return CreateRgbaTexture(rect.Width, rect.Height, sys.DecodeRectRgba(blockIndex, sheetWidth, rect, sys.Clut16(clutBlock, secondHalf)));
+    }
+
     /// <summary>One of the field's marks from <c>SYS/SYS.BIN</c>, drawn in <paramref name="colour"/> by its coverage.</summary>
     public ImageTexture? LoadSysMark((int X, int Y, int Width, int Height) rect, Color colour)
     {
