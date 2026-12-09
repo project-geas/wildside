@@ -180,7 +180,7 @@ Measured off LongplayArchive's "Longplay of Wild Arms 3 (1/4)" (NTSC, US disc), 
 | Opening movie | its own length | `BGM/OPEN01.PSS`, from switching on |
 | Black | 240 | |
 | Presents card | 120 in, 180 held, 120 out | Picture 0 rows 0/64 and 32/96 at (64, 192) and (64, 224) |
-| MEDIA.VISION card | about 570 | in the longplay; its picture is not located on the disc yet (not in any map slice) |
+| MEDIA.VISION card | 576 | slice 904's Picture 4, a 512 by 256 sheet (plain logo above, logo with its arc below), its halves drawn at (138, 139): straight after the Presents card the logo grows up from its baseline over 136, the arc sweeps in from the left 2 pixels a frame over 176, it holds 152 and fades over 112 |
 | Black | 70 | |
 | Title arrives | 8 | the logo shrinks from 2.5 times its size about (320, 155) as it fades in |
 | Title waits | until Start | `PUSH START button` (Picture 0 row 224 at (192, 320)) blinks 30 frames on, 30 off |

@@ -49,10 +49,25 @@ public partial class TitleSequence : Control
 
     /// <summary>
     /// The boot after the opening movie, measured off a retail longplay at 60 frames a second: 240 frames of black, the
-    /// "Sony Computer Entertainment America Presents" card (120 frames in, 180 held, 120 out), then black until the title.
-    /// The longplay shows the MEDIA.VISION card in that gap; its picture is not located on the disc yet.
+    /// "Sony Computer Entertainment America Presents" card (120 frames in, 180 held, 120 out), the MEDIA.VISION card,
+    /// then 70 frames of black before the title.
     /// </summary>
     public const int BootBlackFrames = 240, CardFadeFrames = 120, CardHoldFrames = 180, CardGapFrames = 70;
+
+    /// <summary>
+    /// The MEDIA.VISION card, measured off the retail longplay: it follows the Presents card's fade with no gap, its logo
+    /// grows up from its baseline over 136 frames, the blue arc sweeps in from the left two pixels a frame for 176, the
+    /// card holds 152 and fades out over 112.
+    /// </summary>
+    public const int MediaVisionGrowFrames = 136, MediaVisionArcFrames = 176, MediaVisionHoldFrames = 152, MediaVisionFadeFrames = 112;
+    public const int MediaVisionFrames = MediaVisionGrowFrames + MediaVisionArcFrames + MediaVisionHoldFrames + MediaVisionFadeFrames;
+
+    /// <summary>
+    /// The attract stage's Picture 4 is the MEDIA.VISION card, a 512 by 256 sheet: the plain logo in its upper 128 rows
+    /// and the logo with its arc in its lower 128. The console draws a half at (138, 139).
+    /// </summary>
+    private const int MediaVisionPicture = 4, MediaVisionWidth = 512, MediaVisionHalf = 128, MediaVisionArcStep = 2;
+    private static readonly Vector2 MediaVisionAt = new(138, 139);
 
     /// <summary>The title arrives with its logo shrinking from 2.5 times to its own size over 8 frames.</summary>
     public const int IntroFrames = 8;
@@ -67,13 +82,16 @@ public partial class TitleSequence : Control
     private RetailContent _content = null!;
     private Control _menu = null!;
     private Control _titlePicture = null!;
-    private Control? _logo, _presents;
+    private Control? _logo, _presents, _mediaVision, _mediaVisionArc;
     private TextureRect? _pushStart;
     private int _startFrames = -1, _bootCardFrames = -1, _introFrames = -1, _blinkFrames;
     private bool _bootSequence;
 
     /// <summary>True while the boot shows its cards between the opening movie and the title.</summary>
     public bool ShowingBootCards => _bootCardFrames >= 0;
+
+    /// <summary>True while the boot shows the MEDIA.VISION card.</summary>
+    public bool ShowingMediaVision => _mediaVision is { Visible: true };
 
     /// <summary>Whether "PUSH START button" is lit on this frame.</summary>
     public bool PushStartLit => _pushStart is { Visible: true };
@@ -620,6 +638,31 @@ public partial class TitleSequence : Control
             AddAttractLine(_presents, legal, 0, 64, 32, new Vector2(64, 192));
             AddAttractLine(_presents, legal, 32, 96, 32, new Vector2(64, 224));
             picture.AddChild(_presents);
+            if (attract.Count > MediaVisionPicture && attract[MediaVisionPicture].Sheet.Length == MediaVisionWidth * 2 * MediaVisionHalf)
+            {
+                Image card = Image.CreateFromData(MediaVisionWidth, 2 * MediaVisionHalf, false, Image.Format.Rgba8, attract[MediaVisionPicture].Pixels);
+                _mediaVision = new Control
+                {
+                    Position = MediaVisionAt,
+                    Size = new Vector2(MediaVisionWidth, MediaVisionHalf),
+                    PivotOffset = new Vector2(0, MediaVisionHalf),
+                    Visible = false,
+                    MouseFilter = MouseFilterEnum.Ignore,
+                };
+                _mediaVision.AddChild(new TextureRect
+                {
+                    Texture = ImageTexture.CreateFromImage(card.GetRegion(new Rect2I(0, 0, MediaVisionWidth, MediaVisionHalf))),
+                    MouseFilter = MouseFilterEnum.Ignore,
+                });
+                _mediaVisionArc = new Control { ClipContents = true, Size = new Vector2(0, MediaVisionHalf), MouseFilter = MouseFilterEnum.Ignore };
+                _mediaVisionArc.AddChild(new TextureRect
+                {
+                    Texture = ImageTexture.CreateFromImage(card.GetRegion(new Rect2I(0, MediaVisionHalf, MediaVisionWidth, MediaVisionHalf))),
+                    MouseFilter = MouseFilterEnum.Ignore,
+                });
+                _mediaVision.AddChild(_mediaVisionArc);
+                picture.AddChild(_mediaVision);
+            }
         }
         else
         {
@@ -1237,6 +1280,7 @@ public partial class TitleSequence : Control
             {
                 _bootCardFrames = -1;
                 if (_presents is not null) _presents.Visible = false;
+                if (_mediaVision is not null) _mediaVision.Visible = false;
                 BeginIntro();
                 GetViewport().SetInputAsHandled();
             }
@@ -1327,7 +1371,7 @@ public partial class TitleSequence : Control
         _bootCardFrames = 0;
     }
 
-    /// <summary>One frame of the boot's cards: black, the Presents card in, held and out, then black before the title.</summary>
+    /// <summary>One frame of the boot's cards: black, the Presents card in, held and out, the MEDIA.VISION card, then black before the title.</summary>
     private void StepBootCards()
     {
         int frame = _bootCardFrames++;
@@ -1341,7 +1385,16 @@ public partial class TitleSequence : Control
             _presents.Visible = alpha > 0f;
             _presents.Modulate = new Color(1, 1, 1, alpha);
         }
-        if (frame < BootBlackFrames + 2 * CardFadeFrames + CardHoldFrames + CardGapFrames) return;
+        int mv = card - 2 * CardFadeFrames - CardHoldFrames;
+        if (_mediaVision is not null && _mediaVisionArc is not null)
+        {
+            _mediaVision.Visible = mv >= 0 && mv < MediaVisionFrames;
+            _mediaVision.Scale = new Vector2(1, Math.Clamp((mv + 1) / (float)MediaVisionGrowFrames, 1f / MediaVisionHalf, 1f));
+            _mediaVisionArc.Size = new Vector2(Math.Clamp((mv - MediaVisionGrowFrames) * MediaVisionArcStep, 0, MediaVisionWidth), MediaVisionHalf);
+            int fade = mv - MediaVisionGrowFrames - MediaVisionArcFrames - MediaVisionHoldFrames;
+            _mediaVision.Modulate = new Color(1, 1, 1, fade <= 0 ? 1f : Math.Max(0f, 1f - fade / (float)MediaVisionFadeFrames));
+        }
+        if (frame < BootBlackFrames + 2 * CardFadeFrames + CardHoldFrames + MediaVisionFrames + CardGapFrames) return;
         _bootCardFrames = -1;
         BeginIntro();
     }

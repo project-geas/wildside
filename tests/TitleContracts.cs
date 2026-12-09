@@ -347,6 +347,14 @@ public partial class TitleContracts : Node
                     await ToSignal(RenderingServer.Singleton, RenderingServer.SignalName.FramePostDraw);
                     SaveScreen(Path.Combine(_capture, "boot_presents.png"));
                 }
+                if (boot.ShowingMediaVision) throw new InvalidOperationException("The MEDIA.VISION card shows over the Presents card.");
+                await Frames(TitleSequence.CardHoldFrames + TitleSequence.CardFadeFrames + TitleSequence.MediaVisionGrowFrames + TitleSequence.MediaVisionArcFrames + 10);
+                if (!boot.ShowingMediaVision) throw new InvalidOperationException("The MEDIA.VISION card (the attract stage's Picture 4) does not follow the Presents card.");
+                if (_capture.Length != 0)
+                {
+                    await ToSignal(RenderingServer.Singleton, RenderingServer.SignalName.FramePostDraw);
+                    SaveScreen(Path.Combine(_capture, "boot_mediavision.png"));
+                }
                 boot._UnhandledInput(new InputEventAction { Action = "ps_start", Pressed = true });
                 await Frames(TitleSequence.IntroFrames + 4);
                 if (boot.ShowingBootCards || !boot.AwaitingStart) throw new InvalidOperationException("Start does not skip the boot's cards to the title.");
