@@ -285,6 +285,10 @@ public partial class StageSceneContracts : Node
                         lastCaption = ngScene.ActiveDialogue;
                         sawBootHillCaption |= lastCaption.StartsWith("Two weeks before the fateful encounter", StringComparison.Ordinal);
                         captionsNamedVirginia |= lastCaption.StartsWith("Virginia Maxwell, age eighteen.", StringComparison.Ordinal);
+                        if (lastCaption.StartsWith("Virginia Maxwell, age eighteen.", StringComparison.Ordinal) && !ngScene.CaptionTopBarVisible)
+                            throw new InvalidOperationException("Boot Hill's narration band came without the black bar across the top the longplay shows.");
+                        if (lastCaption.Contains("Feed you!?", StringComparison.Ordinal) && ngScene.CaptionTopBarVisible)
+                            throw new InvalidOperationException("The narration's top bar stayed up through Tesla's dialogue.");
                         // the Hobgob Boss is named once, in his first line's header; Tesla is named with <04>018
                         if (lastCaption.StartsWith("Gob-gob! Me am strong", StringComparison.Ordinal) && ngScene.ActiveDialogueSpeaker != "Hobgob Boss")
                             throw new InvalidOperationException($"The Hobgob Boss's later line was given to '{ngScene.ActiveDialogueSpeaker}'.");

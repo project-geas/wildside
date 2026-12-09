@@ -5344,6 +5344,14 @@ public partial class StageScene : Node3D
     /// Lays the dialogue layer over the 4:3 picture. A speaker's lines sit in the retail window; an announcement has no
     /// window and no speaker, and its bare white lines sit at the picture's top left, as the retail opening shows them.
     /// </summary>
+    private ColorRect? _captionTopBar;
+
+    /// <summary>The black bar over a narration band's scene, measured off the longplay: 41 of the 448 lines.</summary>
+    private const float CaptionTopBarHeight = 41f;
+
+    /// <summary>True while the black bar across the top of a narration band is drawn.</summary>
+    public bool CaptionTopBarVisible => _dialoguePanel is { Visible: true } && _captionTopBar is { Visible: true };
+
     private void LayoutDialogueWindow()
     {
         if (_dialoguePanel is null || _dialogueLabel is null || !_dialoguePanel.Visible) return;
@@ -5375,12 +5383,25 @@ public partial class StageScene : Node3D
             }
             _captionFill.Position = caption.Position;
             _captionFill.Size = caption.Size;
+            // a band across the foot of the screen comes with a black bar across its top: in the longplay Boot Hill's
+            // narration shows the scene between line 41 and its band, and the bar goes with the band
+            bool band = caption.Position.X <= 0f && caption.Size.X >= 640f && caption.End.Y >= 440f;
+            if (_captionTopBar is null)
+            {
+                _captionTopBar = new ColorRect { Name = "CaptionTopBar", Color = Colors.Black, Size = new Vector2(640f, CaptionTopBarHeight), MouseFilter = Control.MouseFilterEnum.Ignore };
+                _dialoguePanel.AddChild(_captionTopBar);
+                _dialoguePanel.MoveChild(_captionTopBar, 0);
+            }
+            _captionTopBar.Visible = band;
+            // and the band's black runs on to the foot of the screen
+            if (band) _captionFill.Size = new Vector2(640f, 448f - caption.Position.Y);
             _dialogueLabel.Position = caption.Position;
             _dialogueLabel.Size = caption.Size;
             _dialogueLabel.HorizontalAlignment = HorizontalAlignment.Center;
             _dialogueLabel.VerticalAlignment = VerticalAlignment.Center;
         }
         if (_captionFill is not null) _captionFill.Visible = box is not null;
+        if (_captionTopBar is not null && box is null) _captionTopBar.Visible = false;
         _dialogueLabel.AddThemeColorOverride("font_color", announcement ? Colors.White : DialogueInk);
         if (announcement)
         {

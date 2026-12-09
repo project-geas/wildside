@@ -1003,3 +1003,8 @@ and Start goes to OK. A name holds up to 8 letters. The "Character Selection" he
 
 The name the player gives is kept with the campaign (save version 16). Each `<03>N` and each Drifter speaker then
 reads it, and the party member who bore the old name takes the new one.
+
+A full-width style-3 band at the foot of the screen, such as Boot Hill's narration at (0, 352, 640 by 88), runs its
+black on to the screen's last line. It also comes with a black bar across the top of the screen: in the longplay, the
+scene shows only between line 41 and the band while the narration is up, and comes back whole for the dialogue
+after it.
