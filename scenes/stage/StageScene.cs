@@ -3608,7 +3608,12 @@ public partial class StageScene : Node3D
     public void AdvanceEvent()
     {
         if (_eventVm is not { } vm || _eventMachine is not { } machine) return;
-        if (machine.Status != ScriptStatus.Waiting) return;
+        if (machine.Status != ScriptStatus.Waiting)
+        {
+            // a message the finished event left up closes on the button
+            if (_dialoguePanel is not null) _dialoguePanel.Visible = false;
+            return;
+        }
         _waitSeconds = 0f;
         vm.ClearWait();
         if (_dialoguePanel is not null) _dialoguePanel.Visible = false;
@@ -3838,12 +3843,13 @@ public partial class StageScene : Node3D
             if (_lastPlayerPos is { } prev)
             {
                 float dist = prev.DistanceTo(pos);
-                if (dist > 0.01f && dist < 50f) RecordFieldStep(dist);
+                // only the player's own steps count towards an encounter, never the script moving them
+                if (dist > 0.01f && dist < 50f && !ScriptCutsceneActive) RecordFieldStep(dist);
             }
             _lastPlayerPos = pos;
         }
         TickScriptCutscene((float)delta);
-        if (_encounterWarningActive && _encounterWarningTimer > 0f)
+        if (_encounterWarningActive && _encounterWarningTimer > 0f && !ScriptCutsceneActive)
         {
             _encounterWarningTimer -= (float)delta;
             if (_encounterWarningTimer <= 0f)
@@ -4204,6 +4210,16 @@ public partial class StageScene : Node3D
                 GetViewport().SetInputAsHandled();
                 return;
             }
+            return;
+        }
+        if (_dialoguePanel is { Visible: true } && @event.IsActionPressed("ps_circle"))
+        {
+            // a field event's message takes the button before anything else on the field does
+            if (_dialogueLabel is { VisibleCharacters: >= 0 } && _dialogueLabel.VisibleCharacters < _dialogueLabel.Text.Length)
+                _dialogueLabel.VisibleCharacters = -1;
+            else
+                AdvanceEvent();
+            GetViewport().SetInputAsHandled();
             return;
         }
         if (@event.IsActionPressed("ps_select"))

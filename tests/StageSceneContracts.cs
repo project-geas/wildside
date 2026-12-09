@@ -252,6 +252,10 @@ public partial class StageSceneContracts : Node
                 var capturedSlices = new System.Collections.Generic.HashSet<int>();
                 bool capturedLights = false;
                 bool selectionTaken = false;
+                bool sawBootHillCaption = false;
+                bool captionsNamedVirginia = false;
+                string lastCaption = "";
+                int captionShots = 0;
                 for (int step = 0; step < 1200 && ngScene.ScriptCutsceneActive; step++)
                 {
                     if (ngScene.EventVm?.PendingWarp is not null)
@@ -275,6 +279,19 @@ public partial class StageSceneContracts : Node
                         GD.Print($"NEWGAME_STANDOFF_910: beat={ngScene.EventVm?.CutsceneBeat} dlg={ngScene.ActiveDialogue}");
                         SaveScreen(Path.Combine(captureDir, "02_train_standoff_910.png"));
                     }
+                    if (selectionTaken && string.Equals(ngScene.StageName, "t03.bin", StringComparison.OrdinalIgnoreCase)
+                        && ngScene.ActiveDialogue.Length > 0 && ngScene.ActiveDialogue != lastCaption)
+                    {
+                        lastCaption = ngScene.ActiveDialogue;
+                        sawBootHillCaption |= lastCaption.StartsWith("Two weeks before the fateful encounter", StringComparison.Ordinal);
+                        captionsNamedVirginia |= lastCaption.StartsWith("Virginia Maxwell, age eighteen.", StringComparison.Ordinal);
+                        GD.Print($"NEWGAME_BOOT_HILL: slice={sl} beat={ngScene.EventVm?.CutsceneBeat} text={lastCaption.Replace("\n", " ")}");
+                        if (captureDir is not null && captionShots < 10)
+                        {
+                            await Frames(20);
+                            SaveScreen(Path.Combine(captureDir, $"03b_boot_hill_{captionShots++:D2}.png"));
+                        }
+                    }
                     if (ngScene.PrologueSelectOpen && !selectionTaken)
                     {
                         // D50's script opens the Character Selection itself (stage hook 3) and waits on the choice
@@ -291,21 +308,17 @@ public partial class StageSceneContracts : Node
                     throw new InvalidOperationException("D50's opening script never opened the Character Selection (stage hook 3).");
                 await Frames(10);
                 GD.Print($"NEWGAME_SCRIPT_PROLOGUE: stage={ngScene.StageName} slice={ngScene.StageSlice} party={ngContent.World.Party.Count}");
-                if (!string.Equals(ngScene.StageName, "t03.bin", StringComparison.OrdinalIgnoreCase))
-                    throw new InvalidOperationException($"Choosing Virginia did not take the script to Boot Hill (t03), as retail does, but to {ngScene.StageName}.");
-                if (captureDir is not null)
-                {
-                    for (int second = 1; second <= 4; second++)
-                    {
-                        await Frames(60);
-                        SaveScreen(Path.Combine(captureDir, $"03b_virginia_boot_hill_{second}s.png"));
-                    }
-                }
+                if (!sawBootHillCaption)
+                    throw new InvalidOperationException("Choosing Virginia did not take the script to Boot Hill (t03) and its caption \"Two weeks before the fateful encounter...\", as retail does.");
                 if (!capturedSlices.Contains(906) || !capturedSlices.Contains(908) || !capturedSlices.Contains(910))
                     throw new InvalidOperationException($"Real d50.bin ev[0] script did not traverse retail slices 906, 908, 910 (visited: {string.Join(",", capturedSlices)}).");
                 if (captureDir is not null && !capturedLights)
                     SaveScreen(Path.Combine(captureDir, "02_train_standoff_910.png"));
 
+                if (!lastCaption.Contains("Virginia", StringComparison.Ordinal) && !captionsNamedVirginia)
+                    throw new InvalidOperationException("Boot Hill's captions did not name Virginia where the script asks for Drifter 0's name.");
+                // the audits below start each prologue directly, from clear registers
+                ngContent.World.ScriptRegisters.Clear();
                 ngScene.OpenPrologueSelect();
                 string chosenStage = ngScene.ConfirmPrologueSelection();
                 await Frames(6);
@@ -314,6 +327,12 @@ public partial class StageSceneContracts : Node
                 if (captureDir is not null)
                     SaveScreen(Path.Combine(captureDir, "04_virginia_prologue_d01.png"));
 
+                // the prologue's entry event may leave a message up ("There's no turning back now."): dismiss it, as a player does
+                for (int dismiss = 0; dismiss < 20 && (ngScene.ActiveDialogue.Length > 0 || ngScene.EventStatus == Wol.Games.WildArms.Scripts.ScriptStatus.Waiting); dismiss++)
+                {
+                    ngScene.AdvanceEvent();
+                    await Frames(2);
+                }
                 var seenWalkMeshes = new System.Collections.Generic.HashSet<Mesh>();
                 Input.ActionPress("ps_right");
                 for (int wf = 0; wf < 18; wf++)

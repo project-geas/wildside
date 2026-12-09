@@ -210,7 +210,10 @@ public sealed class Wild3EventVm
     /// <summary>Creates a <see cref="ScriptMachine"/> bound to this VM's opcode table and pre-fetch loop-wrap hook.</summary>
     public ScriptMachine Create(IWildArmsHost host, int variableCount = 512, int instructionBudget = 4096)
     {
-        var machine = new ScriptMachine(host, new ScriptVariables(variableCount), Opcodes, instructionBudget);
+        ScriptVariables registers = _world is { ScriptRegisters: { } shared } && shared.Count == variableCount
+            ? shared
+            : new ScriptVariables(variableCount);
+        var machine = new ScriptMachine(host, registers, Opcodes, instructionBudget);
         machine.BeforeFetch = WrapLoopBeforeFetch;
         return machine;
     }
@@ -1251,6 +1254,18 @@ public sealed class Wild3EventVm
                     break;
                 case 0x01: // 0x01 + digit: a line the stage module's own code writes into the window
                     at += at + 1 < text.Length ? 2 : 1;
+                    break;
+                case Wild3EventRecord.WindowTag: // 0x03 + digit: the name of that Drifter (0 Virginia, 1 Jet, 2 Clive, 3 Gallows)
+                    if (at + 1 < text.Length && text[at + 1] >= (byte)'0' && text[at + 1] <= (byte)'9')
+                    {
+                        int drifter = text[at + 1] - (byte)'0';
+                        if (_catalog is { } names && drifter < names.PartyNames.Count) builder.Append(names.PartyNames[drifter]);
+                        at += 2;
+                    }
+                    else
+                    {
+                        at++;
+                    }
                     break;
                 case 0x05:
                 case 0x10:

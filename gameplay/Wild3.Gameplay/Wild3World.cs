@@ -326,6 +326,12 @@ public sealed class Wild3World(int valueCount)
     private readonly byte[] _chests = new byte[48]; // 384 bits for Filgaia treasure chests
     private readonly List<Wild3PartyMember> _party = [];
 
+    /// <summary>
+    /// The event scripts' registers. There is one set for the whole game, as on the console: what one stage's script
+    /// leaves in them is what the next stage's reads, such as the scene D50 asks Boot Hill to play in register 100.
+    /// </summary>
+    public Wol.Games.WildArms.Scripts.ScriptVariables ScriptRegisters { get; } = new(512);
+
     /// <summary>The current Gella balance (0..9,999,999).</summary>
     public int Gella { get; set; }
 
@@ -638,6 +644,7 @@ public sealed class Wild3World(int valueCount)
     public void StartNewGamePlus()
     {
         Array.Clear(_values);
+        ScriptRegisters.Clear();
         Array.Clear(_chests);
         StageModule = -1;
         MapSlice = -1;
@@ -1618,6 +1625,7 @@ public sealed class Wild3World(int valueCount)
     public void Clear()
     {
         Array.Clear(_values);
+        ScriptRegisters.Clear();
         Array.Clear(_items);
         Array.Clear(_bestiary);
         Array.Fill(_gardenItem, -1);
@@ -1770,6 +1778,8 @@ public sealed class Wild3World(int valueCount)
         using var reader = new BinaryReader(stream, Encoding.UTF8);
         _ = reader.ReadUInt32();
         int version = reader.ReadInt32();
+        // a save is made at rest, between scenes: the registers start clear
+        ScriptRegisters.Clear();
         if (version is < 1 or > SaveVersion)
             throw new InvalidDataException($"Unsupported Wild Arms 3 save version {version}.");
         if (version >= 11)

@@ -931,3 +931,16 @@ What the module draws: the lettering "Character Selection" (picture 32 of slice 
 
 A text that ends in 0x15 leaves its window up and lets the script go on; 0x01 and a digit is a line the stage module
 writes into the window.
+
+## One set of registers
+
+The event scripts share one set of 512 registers for the whole game (`Wild3World.ScriptRegisters`), as on the console:
+what one stage's script leaves in them is what the next stage's reads. D50 puts the scene Boot Hill is to play in
+register 100 before it warps, and t03's entry event reads it to play Virginia's prologue ("Two weeks before the fateful
+encounter...", then the Gobs in the village, then "Where's Virginia?") before the script takes her to Gob's Hideout
+(D01). New Game, New Game+ and loading a save clear them.
+
+In a text, 0x03 and a digit is that Drifter's name (0 Virginia, 1 Jet, 2 Clive, 3 Gallows).
+
+Only the player's own steps count towards an encounter: the script moving a Drifter does not, and no encounter starts
+while a script scene runs.
