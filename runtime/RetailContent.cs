@@ -257,13 +257,16 @@ public partial class RetailContent : Node
         return map.Pictures(map.Slices[904]);
     }
 
-    /// <summary>Number of campaign Memory Card save slots (0..2).</summary>
-    public const int SaveSlotCount = 3;
+    /// <summary>The retail Load window's two Memory Cards, SLOT 1 and SLOT 2, of 15 files each.</summary>
+    public const int SaveCardCount = 2, SaveFilesPerCard = 15;
+
+    /// <summary>Number of campaign save files: card <c>n</c>'s file <c>f</c> is <c>n * 15 + f</c>.</summary>
+    public const int SaveSlotCount = SaveCardCount * SaveFilesPerCard;
 
     /// <summary>Path of the player's primary (slot 0) campaign save file.</summary>
     public string SavePath => SavePathForSlot(0);
 
-    /// <summary>Returns the file path for save slot <paramref name="slot"/> (0..2).</summary>
+    /// <summary>Returns the file path for save file <paramref name="slot"/> (0..29).</summary>
     public string SavePathForSlot(int slot)
     {
         int clamped = Math.Clamp(slot, 0, SaveSlotCount - 1);
@@ -324,7 +327,7 @@ public partial class RetailContent : Node
     /// <summary>Effective SFX volume in decibels (muted to -80 dB when <see cref="AudioMuted"/> is true).</summary>
     public float EffectiveSfxVolumeDb => AudioMuted ? -80f : SfxVolumeDb;
 
-    /// <summary>Number of Memory Card save slots (0..2) currently occupied.</summary>
+    /// <summary>Number of save files (0..29) currently occupied.</summary>
     public int OccupiedSaveSlotCount
     {
         get

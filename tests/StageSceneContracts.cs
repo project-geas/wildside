@@ -182,14 +182,14 @@ public partial class StageSceneContracts : Node
             if (_capture.Length != 0)
             {
                 Directory.CreateDirectory(_capture);
-                GetViewport().GetTexture().GetImage().SavePng(Path.Combine(_capture, "stage.png"));
+                SaveScreen(Path.Combine(_capture, "stage.png"));
             }
 
             // The title: as in the retail longplay, a new game goes straight to the D50 opening stage, with no movie first.
             var title = GD.Load<PackedScene>("res://scenes/title/title.tscn").Instantiate<TitleSequence>();
             AddChild(title);
             await Frames(2);
-            if (title.Selected != 0) throw new InvalidOperationException("The title does not begin on New Game.");
+            if (title.Selected != 0) throw new InvalidOperationException("The title's window does not begin on Load, as retail does.");
             if (title.Movie is not null) throw new InvalidOperationException("The title plays the boot movie without a boot.");
             {
                 var ngContent = GetNode<Runtime.RetailContent>("/root/RetailContent");
@@ -229,7 +229,7 @@ public partial class StageSceneContracts : Node
                     {
                         string ngPath = arg["--capture-newgame=".Length..];
                         Directory.CreateDirectory(Path.GetDirectoryName(ngPath) ?? ".");
-                        GetViewport().GetTexture().GetImage().SavePng(ngPath);
+                        SaveScreen(ngPath);
                     }
                 }
                 // Step through the retail D50 opening train cutscene -> 4-Drifter standoff (slice 910) -> 4-Drifter Prologue Select -> Virginia's Prologue (d01.bin).
@@ -254,14 +254,14 @@ public partial class StageSceneContracts : Node
                         await Frames(6);
                         GD.Print($"NEWGAME_SLICE_{sl}: beat={ngScene.EventVm?.CutsceneBeat} dlg={ngScene.ActiveDialogue}");
                         if (captureDir is not null)
-                            GetViewport().GetTexture().GetImage().SavePng(Path.Combine(captureDir, $"01_slice_{sl}.png"));
+                            SaveScreen(Path.Combine(captureDir, $"01_slice_{sl}.png"));
                     }
                     if (captureDir is not null && sl == 910 && !capturedLights && ngScene.ActiveDialogue.Contains("lights", StringComparison.OrdinalIgnoreCase))
                     {
                         capturedLights = true;
                         await Frames(4);
                         GD.Print($"NEWGAME_STANDOFF_910: beat={ngScene.EventVm?.CutsceneBeat} dlg={ngScene.ActiveDialogue}");
-                        GetViewport().GetTexture().GetImage().SavePng(Path.Combine(captureDir, "02_train_standoff_910.png"));
+                        SaveScreen(Path.Combine(captureDir, "02_train_standoff_910.png"));
                     }
                     if (sl == 910 && capturedLights && (ngScene.EventVm?.CutsceneBeat ?? 0) >= 800)
                         break;
@@ -269,21 +269,21 @@ public partial class StageSceneContracts : Node
                 if (!capturedSlices.Contains(906) || !capturedSlices.Contains(908) || !capturedSlices.Contains(910))
                     throw new InvalidOperationException($"Real d50.bin ev[0] script did not traverse retail slices 906, 908, 910 (visited: {string.Join(",", capturedSlices)}).");
                 if (captureDir is not null && !capturedLights)
-                    GetViewport().GetTexture().GetImage().SavePng(Path.Combine(captureDir, "02_train_standoff_910.png"));
+                    SaveScreen(Path.Combine(captureDir, "02_train_standoff_910.png"));
 
                 ngScene.FinishScriptCutscene();
                 await Frames(4);
                 if (!ngScene.PrologueSelectOpen)
                     throw new InvalidOperationException("Finishing the D50 opening cutscene did not open the 4-Drifter Prologue Select.");
                 if (captureDir is not null)
-                    GetViewport().GetTexture().GetImage().SavePng(Path.Combine(captureDir, "03_prologue_select.png"));
+                    SaveScreen(Path.Combine(captureDir, "03_prologue_select.png"));
 
                 string chosenStage = ngScene.ConfirmPrologueSelection();
                 await Frames(6);
                 Vector3 d01Start = ngScene.Field?.Actors.TryGetValue("0", out Node3D? d01P) == true ? d01P.Position : new Vector3(9999f, 9999f, 9999f);
                 GD.Print($"NEWGAME_PROLOGUE: stage={chosenStage} slice={ngScene.StageSlice} party={ngContent.World.Party.Count} p0={d01Start} camPos={ngScene.Field?.Camera?.GlobalPosition}");
                 if (captureDir is not null)
-                    GetViewport().GetTexture().GetImage().SavePng(Path.Combine(captureDir, "04_virginia_prologue_d01.png"));
+                    SaveScreen(Path.Combine(captureDir, "04_virginia_prologue_d01.png"));
 
                 var seenWalkMeshes = new System.Collections.Generic.HashSet<Mesh>();
                 Input.ActionPress("ps_right");
@@ -293,7 +293,7 @@ public partial class StageSceneContracts : Node
                     if (ngScene.FindChild("RetailDrifterMesh", recursive: true, owned: false) is MeshInstance3D wMi && wMi.Mesh is not null)
                         seenWalkMeshes.Add(wMi.Mesh);
                     if (wf == 10 && captureDir is not null)
-                        GetViewport().GetTexture().GetImage().SavePng(Path.Combine(captureDir, "04b_virginia_walking_d01.png"));
+                        SaveScreen(Path.Combine(captureDir, "04b_virginia_walking_d01.png"));
                 }
                 Input.ActionRelease("ps_right");
                 float walkYaw = ngScene.Field?.Actors.TryGetValue("0", out Node3D? ngRotP) == true ? ngRotP.Rotation.Y : 0f;
@@ -316,7 +316,7 @@ public partial class StageSceneContracts : Node
                         await Frames(6);
                         Vector3 pp = ngScene.Field?.Actors.TryGetValue("0", out Node3D? pN) == true ? pN.Position : Vector3.Zero;
                         GD.Print($"PROLOGUE_{idx}: stage={st} slice={ngScene.StageSlice} leader={ngContent.World.ActiveLeaderIndex} p0={pp}");
-                        GetViewport().GetTexture().GetImage().SavePng(Path.Combine(captureDir, file));
+                        SaveScreen(Path.Combine(captureDir, file));
                     }
                     if (ngContent.Catalog is { } ch1Cat) ngContent.World.ConvergeFullParty(ch1Cat);
                     foreach (int d02Slice in new[] { 24, 26, 27, 28, 29, 30, 31 })
@@ -325,7 +325,7 @@ public partial class StageSceneContracts : Node
                         await Frames(5);
                         Vector3 cp = ngScene.Field?.Actors.TryGetValue("0", out Node3D? cN) == true ? cN.Position : Vector3.Zero;
                         GD.Print($"D02_ROOM: slice={d02Slice} p0={cp}");
-                        GetViewport().GetTexture().GetImage().SavePng(Path.Combine(captureDir, $"d02_slice_{d02Slice}.png"));
+                        SaveScreen(Path.Combine(captureDir, $"d02_slice_{d02Slice}.png"));
                     }
                     foreach (int d03Slice in new[] { 35, 36, 37, 38, 39, 46 })
                     {
@@ -333,7 +333,7 @@ public partial class StageSceneContracts : Node
                         await Frames(5);
                         Vector3 gp = ngScene.Field?.Actors.TryGetValue("0", out Node3D? gN) == true ? gN.Position : Vector3.Zero;
                         GD.Print($"D03_ROOM: slice={d03Slice} p0={gp}");
-                        GetViewport().GetTexture().GetImage().SavePng(Path.Combine(captureDir, $"d03_slice_{d03Slice}.png"));
+                        SaveScreen(Path.Combine(captureDir, $"d03_slice_{d03Slice}.png"));
                     }
                     foreach (int d04Slice in new[] { 205, 207, 208, 210, 212, 214 })
                     {
@@ -341,7 +341,7 @@ public partial class StageSceneContracts : Node
                         await Frames(5);
                         Vector3 jp = ngScene.Field?.Actors.TryGetValue("0", out Node3D? jN) == true ? jN.Position : Vector3.Zero;
                         GD.Print($"D04_ROOM: slice={d04Slice} p0={jp}");
-                        GetViewport().GetTexture().GetImage().SavePng(Path.Combine(captureDir, $"d04_slice_{d04Slice}.png"));
+                        SaveScreen(Path.Combine(captureDir, $"d04_slice_{d04Slice}.png"));
                     }
                     foreach (int d01Slice in new[] { 9, 10, 11, 12 })
                     {
@@ -349,7 +349,7 @@ public partial class StageSceneContracts : Node
                         await Frames(5);
                         Vector3 dp = ngScene.Field?.Actors.TryGetValue("0", out Node3D? dN) == true ? dN.Position : Vector3.Zero;
                         GD.Print($"D01_ROOM: slice={d01Slice} p0={dp}");
-                        GetViewport().GetTexture().GetImage().SavePng(Path.Combine(captureDir, $"d01_slice_{d01Slice}.png"));
+                        SaveScreen(Path.Combine(captureDir, $"d01_slice_{d01Slice}.png"));
                     }
                     foreach (var (townStage, file) in new[] { ("t01.bin", "08_ch1_boot_hill_t01.png"), ("t03.bin", "09_ch1_baskar_colony_t03.png") })
                     {
@@ -357,26 +357,26 @@ public partial class StageSceneContracts : Node
                         await Frames(6);
                         Vector3 tp = ngScene.Field?.Actors.TryGetValue("0", out Node3D? tN) == true ? tN.Position : Vector3.Zero;
                         GD.Print($"CH1_TOWN: stage={townStage} slice={ngScene.StageSlice} p0={tp}");
-                        GetViewport().GetTexture().GetImage().SavePng(Path.Combine(captureDir, file));
+                        SaveScreen(Path.Combine(captureDir, file));
                     }
                     if (ngContent.Catalog is { } soloCat) ngContent.World.SetPrologueSoloParty(soloCat, 0);
                     ngScene.Load("d01.bin", null);
                     await Frames(6);
                     var soloBtl = ngScene.StartBattleOverlay(ngScene.StageEncounterFormation());
                     await Frames(25);
-                    GetViewport().GetTexture().GetImage().SavePng(Path.Combine(captureDir, "solo_01_crossfire.png"));
+                    SaveScreen(Path.Combine(captureDir, "solo_01_crossfire.png"));
                     // Trigger interactive Shoot via real InputEventAction!
                     var evCircle = new InputEventAction { Action = "ps_circle", Pressed = true };
                     soloBtl._UnhandledInput(evCircle); // enters TargetSelect (2 enemies)
                     await Frames(4);
-                    GetViewport().GetTexture().GetImage().SavePng(Path.Combine(captureDir, "solo_02_target_select.png"));
+                    SaveScreen(Path.Combine(captureDir, "solo_02_target_select.png"));
                     soloBtl._UnhandledInput(evCircle); // confirms Shoot -> starts Sequential RFX Round Execution!
                     await Frames(10);
-                    GetViewport().GetTexture().GetImage().SavePng(Path.Combine(captureDir, "solo_03_action_tracer.png"));
+                    SaveScreen(Path.Combine(captureDir, "solo_03_action_tracer.png"));
                     await Frames(22);
-                    GetViewport().GetTexture().GetImage().SavePng(Path.Combine(captureDir, "solo_04_impact_popup.png"));
+                    SaveScreen(Path.Combine(captureDir, "solo_04_impact_popup.png"));
                     await Frames(60);
-                    GetViewport().GetTexture().GetImage().SavePng(Path.Combine(captureDir, "solo_05_enemy_turn.png"));
+                    SaveScreen(Path.Combine(captureDir, "solo_05_enemy_turn.png"));
                     if (GodotObject.IsInstanceValid(soloBtl)) soloBtl.QueueFree();
                     await Frames(2);
                 }
@@ -441,7 +441,7 @@ public partial class StageSceneContracts : Node
                         {
                             await Frames(90);
                             Directory.CreateDirectory(Path.GetDirectoryName(dlgCapturePath) ?? ".");
-                            GetViewport().GetTexture().GetImage().SavePng(dlgCapturePath);
+                            SaveScreen(dlgCapturePath);
                             foundDlg = true;
                             break;
                         }
@@ -497,7 +497,7 @@ public partial class StageSceneContracts : Node
                     await Frames(2);
                     string cPath = arg["--capture-camp=".Length..];
                     Directory.CreateDirectory(Path.GetDirectoryName(cPath) ?? ".");
-                    GetViewport().GetTexture().GetImage().SavePng(cPath);
+                    SaveScreen(cPath);
                 }
             }
             foreach (string arg in OS.GetCmdlineUserArgs())
@@ -508,7 +508,7 @@ public partial class StageSceneContracts : Node
                     await Frames(2);
                     string caPath = arg["--capture-camp-arm=".Length..];
                     Directory.CreateDirectory(Path.GetDirectoryName(caPath) ?? ".");
-                    GetViewport().GetTexture().GetImage().SavePng(caPath);
+                    SaveScreen(caPath);
                     scene.CycleCampPage(-1);
                 }
                 if (arg.StartsWith("--capture-camp-garden=", StringComparison.Ordinal))
@@ -522,7 +522,7 @@ public partial class StageSceneContracts : Node
                     await Frames(2);
                     string cgPath = arg["--capture-camp-garden=".Length..];
                     Directory.CreateDirectory(Path.GetDirectoryName(cgPath) ?? ".");
-                    GetViewport().GetTexture().GetImage().SavePng(cgPath);
+                    SaveScreen(cgPath);
                     scene.CycleCampPage(-2);
                 }
                 if (arg.StartsWith("--capture-camp-save=", StringComparison.Ordinal))
@@ -531,7 +531,7 @@ public partial class StageSceneContracts : Node
                     await Frames(2);
                     string csPath = arg["--capture-camp-save=".Length..];
                     Directory.CreateDirectory(Path.GetDirectoryName(csPath) ?? ".");
-                    GetViewport().GetTexture().GetImage().SavePng(csPath);
+                    SaveScreen(csPath);
                     scene.CycleCampPage(-3);
                 }
             }
@@ -553,7 +553,7 @@ public partial class StageSceneContracts : Node
                 {
                     string gePath = arg["--capture-green-ecn=".Length..];
                     Directory.CreateDirectory(Path.GetDirectoryName(gePath) ?? ".");
-                    GetViewport().GetTexture().GetImage().SavePng(gePath);
+                    SaveScreen(gePath);
                 }
             }
             int ecnGreenBefore = rc.World.EncounterGauge;
@@ -570,7 +570,7 @@ public partial class StageSceneContracts : Node
                     await Frames(2);
                     string tlPath = arg["--capture-tool=".Length..];
                     Directory.CreateDirectory(Path.GetDirectoryName(tlPath) ?? ".");
-                    GetViewport().GetTexture().GetImage().SavePng(tlPath);
+                    SaveScreen(tlPath);
                 }
             }
             // Step-based random encounter warning + ECN cancel.
@@ -583,7 +583,7 @@ public partial class StageSceneContracts : Node
                     await Frames(2);
                     string eaPath = arg["--capture-encounter-alert=".Length..];
                     Directory.CreateDirectory(Path.GetDirectoryName(eaPath) ?? ".");
-                    GetViewport().GetTexture().GetImage().SavePng(eaPath);
+                    SaveScreen(eaPath);
                 }
             }
             if (!scene.TryCancelEncounter() || scene.EncounterWarningActive)
@@ -598,7 +598,7 @@ public partial class StageSceneContracts : Node
                     await Frames(2);
                     string trPath = arg["--capture-transport=".Length..];
                     Directory.CreateDirectory(Path.GetDirectoryName(trPath) ?? ".");
-                    GetViewport().GetTexture().GetImage().SavePng(trPath);
+                    SaveScreen(trPath);
                 }
             }
             scene.CycleFieldTransport(); // Back to Foot
@@ -680,7 +680,7 @@ public partial class StageSceneContracts : Node
                     await Frames(2);
                     string sPath = arg["--capture-shop=".Length..];
                     Directory.CreateDirectory(Path.GetDirectoryName(sPath) ?? ".");
-                    GetViewport().GetTexture().GetImage().SavePng(sPath);
+                    SaveScreen(sPath);
                 }
             }
             if (scene.CycleShopKind(1) != 1 || scene.ShopKind != 1)
@@ -692,7 +692,7 @@ public partial class StageSceneContracts : Node
                     await Frames(2);
                     string bmPath = arg["--capture-black-market=".Length..];
                     Directory.CreateDirectory(Path.GetDirectoryName(bmPath) ?? ".");
-                    GetViewport().GetTexture().GetImage().SavePng(bmPath);
+                    SaveScreen(bmPath);
                 }
             }
             scene.CloseShop();
@@ -717,7 +717,7 @@ public partial class StageSceneContracts : Node
                             await Frames(3);
                             string pPath = arg["--capture-prologue=".Length..];
                             Directory.CreateDirectory(Path.GetDirectoryName(pPath) ?? ".");
-                            GetViewport().GetTexture().GetImage().SavePng(pPath);
+                            SaveScreen(pPath);
                         }
                     }
                 }
@@ -744,7 +744,7 @@ public partial class StageSceneContracts : Node
                                     for (int f = 0; f < 45; f++) await Frames(1);
                                     string pdPath = arg["--capture-prologue-dialogue=".Length..];
                                     Directory.CreateDirectory(Path.GetDirectoryName(pdPath) ?? ".");
-                                    GetViewport().GetTexture().GetImage().SavePng(pdPath);
+                                    SaveScreen(pdPath);
                                     capturedPrologueDlg = true;
                                 }
                             }
@@ -771,7 +771,7 @@ public partial class StageSceneContracts : Node
                             await Frames(3);
                             string tPath = arg["--capture-town=".Length..];
                             Directory.CreateDirectory(Path.GetDirectoryName(tPath) ?? ".");
-                            GetViewport().GetTexture().GetImage().SavePng(tPath);
+                            SaveScreen(tPath);
                         }
                     }
                 }
@@ -816,13 +816,13 @@ public partial class StageSceneContracts : Node
                 {
                     string m2Path = arg["--capture-m2=".Length..];
                     Directory.CreateDirectory(Path.GetDirectoryName(m2Path) ?? ".");
-                    GetViewport().GetTexture().GetImage().SavePng(m2Path);
+                    SaveScreen(m2Path);
                 }
                 if (arg.StartsWith("--capture-props=", StringComparison.Ordinal))
                 {
                     string prPath = arg["--capture-props=".Length..];
                     Directory.CreateDirectory(Path.GetDirectoryName(prPath) ?? ".");
-                    GetViewport().GetTexture().GetImage().SavePng(prPath);
+                    SaveScreen(prPath);
                 }
             }
             if (scene.ConfirmChoice() != 1 || scene.ChoicePromptOpen)
@@ -854,7 +854,7 @@ public partial class StageSceneContracts : Node
                 {
                     string owPath = arg["--capture-overworld=".Length..];
                     Directory.CreateDirectory(Path.GetDirectoryName(owPath) ?? ".");
-                    GetViewport().GetTexture().GetImage().SavePng(owPath);
+                    SaveScreen(owPath);
                 }
             }
 
@@ -874,7 +874,7 @@ public partial class StageSceneContracts : Node
                 {
                     string wmPath = arg["--capture-world-map=".Length..];
                     Directory.CreateDirectory(Path.GetDirectoryName(wmPath) ?? ".");
-                    GetViewport().GetTexture().GetImage().SavePng(wmPath);
+                    SaveScreen(wmPath);
                 }
             }
             if (!scene.TravelToSelectedLandmark() || scene.WorldMapOpen || scene.StageName != "t07.bin")
@@ -897,7 +897,7 @@ public partial class StageSceneContracts : Node
                     await Frames(2);
                     string obPath = arg["--capture-overlay-battle=".Length..];
                     Directory.CreateDirectory(Path.GetDirectoryName(obPath) ?? ".");
-                    GetViewport().GetTexture().GetImage().SavePng(obPath);
+                    SaveScreen(obPath);
                 }
             }
             for (int turn = 0; turn < 10 && overlayBattle.Battle is { Outcome: Wild3BattleOutcome.Ongoing }; turn++)
@@ -997,7 +997,7 @@ public partial class StageSceneContracts : Node
                 {
                     string imPath = arg["--capture-intermission=".Length..];
                     Directory.CreateDirectory(Path.GetDirectoryName(imPath) ?? ".");
-                    GetViewport().GetTexture().GetImage().SavePng(imPath);
+                    SaveScreen(imPath);
                 }
             }
             scene.StopActiveMovie();
@@ -1017,7 +1017,7 @@ public partial class StageSceneContracts : Node
                     await Frames(20);
                     string efPath = arg["--capture-ending-fmv=".Length..];
                     Directory.CreateDirectory(Path.GetDirectoryName(efPath) ?? ".");
-                    GetViewport().GetTexture().GetImage().SavePng(efPath);
+                    SaveScreen(efPath);
                 }
             }
             if (endPlayer.GetParent() is ColorRect endBg) endBg.QueueFree(); else endPlayer.QueueFree();
@@ -1222,7 +1222,7 @@ public partial class StageSceneContracts : Node
                 {
                     string bPath = arg["--capture-battle=".Length..];
                     Directory.CreateDirectory(Path.GetDirectoryName(bPath) ?? ".");
-                    GetViewport().GetTexture().GetImage().SavePng(bPath);
+                    SaveScreen(bPath);
                 }
             }
             if (battleScene.Battle is null || battleScene.Battle.Enemies[0].MaxHp != 190)
@@ -1262,7 +1262,7 @@ public partial class StageSceneContracts : Node
                 {
                     string thPath = arg["--capture-train-heist=".Length..];
                     Directory.CreateDirectory(Path.GetDirectoryName(thPath) ?? ".");
-                    GetViewport().GetTexture().GetImage().SavePng(thPath);
+                    SaveScreen(thPath);
                 }
             }
 
@@ -1282,7 +1282,7 @@ public partial class StageSceneContracts : Node
                 {
                     string adPath = arg["--capture-armordrake=".Length..];
                     Directory.CreateDirectory(Path.GetDirectoryName(adPath) ?? ".");
-                    GetViewport().GetTexture().GetImage().SavePng(adPath);
+                    SaveScreen(adPath);
                 }
             }
 
@@ -1315,7 +1315,7 @@ public partial class StageSceneContracts : Node
                 {
                     string bPath = arg["--capture-beatrice=".Length..];
                     Directory.CreateDirectory(Path.GetDirectoryName(bPath) ?? ".");
-                    GetViewport().GetTexture().GetImage().SavePng(bPath);
+                    SaveScreen(bPath);
                 }
             }
             content.World.RestAtInn();
@@ -1337,7 +1337,7 @@ public partial class StageSceneContracts : Node
                     await Frames(2);
                     string dfPath = arg["--capture-defeat=".Length..];
                     Directory.CreateDirectory(Path.GetDirectoryName(dfPath) ?? ".");
-                    GetViewport().GetTexture().GetImage().SavePng(dfPath);
+                    SaveScreen(dfPath);
                 }
             }
             battleScene.ConfirmCommand(); // Consumes Gimel Coin and revives party!
@@ -1357,7 +1357,7 @@ public partial class StageSceneContracts : Node
                     await Frames(2);
                     string hbPath = arg["--capture-horseback=".Length..];
                     Directory.CreateDirectory(Path.GetDirectoryName(hbPath) ?? ".");
-                    GetViewport().GetTexture().GetImage().SavePng(hbPath);
+                    SaveScreen(hbPath);
                     content.World.SetTransport(Wild3Transport.Foot);
                 }
             }
@@ -1374,7 +1374,7 @@ public partial class StageSceneContracts : Node
                     await Frames(3);
                     string vPath = arg["--capture-victory=".Length..];
                     Directory.CreateDirectory(Path.GetDirectoryName(vPath) ?? ".");
-                    GetViewport().GetTexture().GetImage().SavePng(vPath);
+                    SaveScreen(vPath);
                 }
             }
 
@@ -1400,7 +1400,7 @@ public partial class StageSceneContracts : Node
                     await Frames(2);
                     string sbPath = arg["--capture-status-buffs=".Length..];
                     Directory.CreateDirectory(Path.GetDirectoryName(sbPath) ?? ".");
-                    GetViewport().GetTexture().GetImage().SavePng(sbPath);
+                    SaveScreen(sbPath);
                 }
             }
             // Phase 68: Guardian Summon 3D elemental pillar & Cut-In FX contract + capture
@@ -1427,7 +1427,7 @@ public partial class StageSceneContracts : Node
                     await Frames(2);
                     string smPath = arg["--capture-summon=".Length..];
                     Directory.CreateDirectory(Path.GetDirectoryName(smPath) ?? ".");
-                    GetViewport().GetTexture().GetImage().SavePng(smPath);
+                    SaveScreen(smPath);
                 }
             }
             content.World.RestAtInn();
@@ -1899,5 +1899,28 @@ public partial class StageSceneContracts : Node
             GD.PrintErr("STAGE_SCENE_CONTRACTS_FAILED: " + error.ToString());
             GetTree().Quit(1);
         }
+    }
+
+    /// <summary>
+    /// Saves the screen as the display shows it. With the engine's HDR on, the screen is kept in linear light and the
+    /// display encodes it to sRGB; the saved picture is encoded the same way, so it can be set beside a retail capture.
+    /// </summary>
+    private void SaveScreen(string path)
+    {
+        Image screen = GetViewport().GetTexture().GetImage();
+        if (GetViewport().UseHdr2D)
+        {
+            screen.Convert(Image.Format.Rgbaf);
+            byte[] data = screen.GetData();
+            var encoded = new byte[data.Length / 4];
+            for (int i = 0; i < encoded.Length; i++)
+            {
+                float v = Math.Clamp(BitConverter.ToSingle(data, i * 4), 0f, 1f);
+                if (i % 4 != 3) v = v <= 0.0031308f ? v * 12.92f : 1.055f * MathF.Pow(v, 1f / 2.4f) - 0.055f;
+                encoded[i] = (byte)Math.Round(v * 255f);
+            }
+            screen = Image.CreateFromData(screen.GetWidth(), screen.GetHeight(), false, Image.Format.Rgba8, encoded);
+        }
+        screen.SavePng(path);
     }
 }

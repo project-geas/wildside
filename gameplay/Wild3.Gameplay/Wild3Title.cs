@@ -23,13 +23,11 @@ public sealed class Wild3Title
     /// <summary>The menu's items, in the order the title shows them.</summary>
     public enum Item
     {
+        /// <summary>Choose a saved game on one of the two Memory Cards.</summary>
+        Load,
         /// <summary>Start a new game.</summary>
         NewGame,
-        /// <summary>Open the saved games.</summary>
-        SaveData,
-        /// <summary>Watch the opening movie.</summary>
-        OpeningMovie,
-        /// <summary>The settings this game adds to the retail menu.</summary>
+        /// <summary>The settings this game adds to the retail window, as a third tab.</summary>
         Settings,
     }
 
@@ -65,9 +63,9 @@ public sealed class Wild3Title
         var words = executable.Words;
         var items = new[]
         {
+            // the retail window after Start: "Load" and "New Game", and this game's "Setting" after them
+            new MenuItem(Item.Load, words.Require("Load")),
             new MenuItem(Item.NewGame, words.Require("New Game")),
-            new MenuItem(Item.SaveData, words.Require("Save Data Management")),
-            new MenuItem(Item.OpeningMovie, words.Require("Opening movie")),
             new MenuItem(Item.Settings, words.Require("Setting")),
         };
         return new Wild3Title(executable.BootLogo, items);

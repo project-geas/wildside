@@ -187,6 +187,28 @@ Measured off LongplayArchive's "Longplay of Wild Arms 3 (1/4)" (NTSC, US disc), 
 | Start | 120 + 15 | the logo fades out linearly, then 15 frames of black |
 | Menu window | | appears in a single frame |
 
-Start skips the movie and the cards. The longplay's window after Start is the Load window (tabs `Load` and
-`New Game`, `SLOT 1` / `SLOT 2` each with 15 file icons and `No Wild Arms 3 save data detected.`); its frame pieces are
-in `SYS/SYS.BIN` block 2 but are not assembled yet, so the menu keeps this repository's own window for now.
+Start skips the movie and the cards.
+
+## The Load window
+
+The window after Start is the retail Load window, measured off the same longplay on the 640 by 448 screen: a dark
+`Load` tab at (10, 20), the choices' panel at y 47, the two Memory Cards' panel at y 87 and the description pane at
+y 285, all tan with fine dark stripes. The choices are the executable's own words `Load` and `New Game`; this game adds
+`Setting` after them. `SLOT 1` and `SLOT 2` each hold 15 files, `01` to `15`, 40 pixels apart, and a card with no save
+shows `No Wild Arms 3 save data detected.`
+
+- Left and Right move between the choices. Circle on `Load` moves onto the files; Circle on a file loads it.
+- On the files, Left and Right walk a card's 15 files and Up and Down change card. Triangle opens copy and delete;
+  Cross goes back to the choices.
+- `New Game` goes straight to the opening stage; `Setting` opens the settings window.
+
+Saves are 30 files, card `n`'s file `f` being file `n * 15 + f`; files 0 to 2 keep their earlier names, so earlier
+saves stay where they were. The window is drawn by this game in the measured places and colours: the retail panel and
+icon pictures are not assembled from `SYS/SYS.BIN` yet, and the retail window's bold face for `SLOT 1` and the file
+numbers is not decoded yet, so those use the executable's 24-pixel face.
+
+## Captures
+
+The engine keeps the screen in linear light (HDR 2D) and the display encodes it to sRGB. The contracts' captures
+encode the screen the same way before saving it, so a capture shows what the display shows and can be set beside a
+retail capture.

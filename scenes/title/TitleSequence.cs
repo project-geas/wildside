@@ -30,7 +30,15 @@ public partial class TitleSequence : Control
     /// <summary>The 640 by 448 picture the console shows in NTSC mode.</summary>
     public static readonly Vector2 ScreenSize = new(640, 448);
 
-    private const int MenuRight = 40, MenuTop = 196, MenuStep = 34, FontSize = 22;
+    private const int FontSize = 20;
+
+    /// <summary>The Load window's measures on the 640 by 448 screen, read off the retail longplay.</summary>
+    private const float CardTop = 96, CardStep = 88, FileLeft = 22, FileStep = 40;
+
+    /// <summary>The Load window's colours, read off the retail longplay: tan panels with dark stripes and edges.</summary>
+    private static readonly Color WindowTan = new(0.60f, 0.52f, 0.33f), WindowStripe = new(0.54f, 0.46f, 0.28f),
+        WindowEdge = new(0.23f, 0.13f, 0.01f), WindowInk = new(0.27f, 0.20f, 0.07f), WindowLight = new(0.86f, 0.80f, 0.62f),
+        SlotInk = new(0.02f, 0.36f, 0.14f), CursorLight = new(0.98f, 0.94f, 0.76f);
     /// <summary>Where the console draws the attract stage's logo and legal lines on its 640x448 picture (measured off a retail longplay).</summary>
     private const int LogoLeft = 0, LogoTop = 28, LegalTop = 392;
     /// <summary>
@@ -79,7 +87,12 @@ public partial class TitleSequence : Control
     private SettingsDialog _settings = null!;
     private Label _notice = null!;
     private Label? _slotLabel;
-    private Label? _menuCursor;
+    private Panel? _menuCursor, _fileCursor;
+    private readonly Label[] _cardNotes = new Label[RetailContent.SaveCardCount];
+    private readonly Control[] _fileIcons = new Control[RetailContent.SaveSlotCount];
+
+    /// <summary>True while the cursor is on the Memory Cards' files rather than on the window's choices.</summary>
+    public bool ChoosingFile { get; private set; }
     private PanelContainer? _savePanel;
     private Label? _savePanelLabel;
     private HBoxContainer? _prologueStrip;
@@ -116,7 +129,7 @@ public partial class TitleSequence : Control
     private AudioStreamPlayer? _bgmPlayer;
     private AudioStreamPlayer? _sfxPlayer;
     private int _selected;
-    private bool _confirm, _moveUp, _moveDown;
+    private bool _confirm, _moveBack, _moveNext, _moveUp, _moveDown;
     private float _idleSeconds;
 
     /// <summary>Seconds of title-screen inactivity before the retail opening movie attract loop plays.</summary>
@@ -148,10 +161,10 @@ public partial class TitleSequence : Control
     /// <summary>True when the retail Sony/Media.Vision legal &amp; PUSH START sheet (slice 904, Picture 0) is mounted.</summary>
     public bool HasLegalBanner { get; private set; }
 
-    /// <summary>Active Memory Card save slot (0..2) used by Save Data Management.</summary>
+    /// <summary>The chosen file: card <c>n</c>'s file <c>f</c> is <c>n * 15 + f</c>.</summary>
     public int SelectedSaveSlot { get; private set; }
 
-    /// <summary>Cycles <see cref="SelectedSaveSlot"/> across the 3 Memory Card save slots.</summary>
+    /// <summary>Cycles <see cref="SelectedSaveSlot"/> across the 30 files of the two Memory Cards.</summary>
     public int CycleSaveSlot(int delta)
     {
         SelectedSaveSlot = ((SelectedSaveSlot + delta) % RetailContent.SaveSlotCount + RetailContent.SaveSlotCount) % RetailContent.SaveSlotCount;
@@ -401,7 +414,8 @@ public partial class TitleSequence : Control
             "----------------------------------------",
         };
         Wild3SaveSummary? selectedInfo = null;
-        for (int s = 0; s < RetailContent.SaveSlotCount; s++)
+        int firstShown = Math.Clamp(SelectedSaveSlot - 4, 0, RetailContent.SaveSlotCount - 9);
+        for (int s = firstShown; s < firstShown + 9; s++)
         {
             string cur = s == SelectedSaveSlot ? ">>" : "  ";
             if (_content.ReadSaveSlotSummary(s) is not { } info)
@@ -622,101 +636,69 @@ public partial class TitleSequence : Control
             }
         }
 
-        // The menu, in the disc's own words, rendered with the retail executable's 24x24 bitmap font.
+        // The window after Start, as the retail longplay shows it: a "Load" tab over a row of choices, the two Memory
+        // Cards with 15 files each, and a pane that describes the chosen file. The words are the executable's own.
         FontFile? retailFont = _content.CreateGodotFont(Wild3FontFace.Main24);
-        _menu = new Control { AnchorRight = 1, AnchorBottom = 1 };
+        _menu = new Control { Size = ScreenSize, MouseFilter = MouseFilterEnum.Ignore };
         picture.AddChild(_menu);
-        var menuBack = new PanelContainer
+        var words = _content.Executable?.Words;
+        string loadWord = title.Items[0].Label;
+        string noSaveWord = words?.Require("No Wild Arms 3 save data detected.") ?? "";
+
+        // the tab, the choices' panel, the cards' panel and the description pane
+        var tab = new Polygon2D
         {
-            OffsetLeft = 288,
-            OffsetTop = MenuTop - 12,
-            OffsetRight = 616,
-            OffsetBottom = MenuTop + title.Items.Count * MenuStep + 56,
-            MouseFilter = MouseFilterEnum.Ignore,
+            Polygon = [new(10, 47), new(10, 24), new(14, 20), new(68, 20), new(90, 44), new(90, 47)],
+            Color = WindowEdge,
         };
-        menuBack.AddThemeStyleboxOverride("panel", CreateFrameStyle(
-            new Color(0.05f, 0.08f, 0.18f, 0.78f),
-            new Color(0.90f, 0.76f, 0.38f, 0.90f),
-            cornerRadius: 4));
-        _menu.AddChild(menuBack);
+        _menu.AddChild(tab);
+        _menu.AddChild(WindowLabel(loadWord, retailFont, new Vector2(18, 22), WindowLight));
+        AddWindowPanel(_menu, new Rect2(10, 47, 620, 36));
+        AddWindowPanel(_menu, new Rect2(10, 87, 620, 196));
+        AddWindowPanel(_menu, new Rect2(10, 285, 620, 116));
+
         _labels = new Label[title.Items.Count];
+        float tabX = 26;
         for (int index = 0; index < title.Items.Count; index++)
         {
-            var label = new Label
-            {
-                Text = title.Items[index].Label,
-                HorizontalAlignment = HorizontalAlignment.Right,
-                AnchorRight = 1,
-                AnchorBottom = 1,
-                OffsetRight = -MenuRight,
-                OffsetTop = MenuTop + index * MenuStep,
-                OffsetBottom = MenuTop + index * MenuStep + FontSize + 8,
-                MouseFilter = MouseFilterEnum.Ignore,
-            };
-            if (retailFont is not null) label.AddThemeFontOverride("font", retailFont);
-            label.AddThemeFontSizeOverride("font_size", FontSize);
-            label.AddThemeColorOverride("font_shadow_color", new Color(0f, 0f, 0f, 0.85f));
-            label.AddThemeConstantOverride("shadow_offset_x", 2);
-            label.AddThemeConstantOverride("shadow_offset_y", 2);
-            _menu.AddChild(label);
-            _labels[index] = label;
+            _labels[index] = WindowLabel(title.Items[index].Label, retailFont, new Vector2(tabX, 54), WindowInk);
+            _menu.AddChild(_labels[index]);
+            tabX += _labels[index].GetMinimumSize().X + 26;
         }
-        _menuCursor = new Label
-        {
-            Text = ">>",
-            OffsetLeft = 298,
-            OffsetTop = MenuTop,
-            OffsetRight = 336,
-            OffsetBottom = MenuTop + FontSize + 8,
-            Modulate = new Color(1.0f, 0.88f, 0.36f, 1.0f),
-            MouseFilter = MouseFilterEnum.Ignore,
-        };
-        if (retailFont is not null) _menuCursor.AddThemeFontOverride("font", retailFont);
-        _menuCursor.AddThemeFontSizeOverride("font_size", FontSize);
-        _menuCursor.AddThemeColorOverride("font_shadow_color", new Color(0f, 0f, 0f, 0.85f));
-        _menuCursor.AddThemeConstantOverride("shadow_offset_x", 2);
-        _menuCursor.AddThemeConstantOverride("shadow_offset_y", 2);
+        _menuCursor = new Panel { MouseFilter = MouseFilterEnum.Ignore };
+        _menuCursor.AddThemeStyleboxOverride("panel", CursorStyle());
         _menu.AddChild(_menuCursor);
 
-        _menu.AddChild(new ColorRect
+        for (int card = 0; card < RetailContent.SaveCardCount; card++)
         {
-            Color = new Color(0.90f, 0.76f, 0.38f, 0.65f),
-            OffsetLeft = 300,
-            OffsetTop = MenuTop + title.Items.Count * MenuStep + 3,
-            OffsetRight = 604,
-            OffsetBottom = MenuTop + title.Items.Count * MenuStep + 5,
-            MouseFilter = MouseFilterEnum.Ignore,
-        });
+            float top = CardTop + card * CardStep;
+            _menu.AddChild(WindowLabel($"SLOT {card + 1}", retailFont, new Vector2(24, top), SlotInk));
+            _cardNotes[card] = WindowLabel(noSaveWord, retailFont, new Vector2(120, top), WindowInk);
+            _menu.AddChild(_cardNotes[card]);
+            for (int file = 0; file < RetailContent.SaveFilesPerCard; file++)
+            {
+                float left = FileLeft + file * FileStep;
+                _fileIcons[card * RetailContent.SaveFilesPerCard + file] = AddFileIcon(_menu, new Vector2(left + 6, top + 26));
+                var number = WindowLabel($"{file + 1:D2}", retailFont, new Vector2(left, top + 58), WindowInk);
+                number.Size = new Vector2(FileStep - 4, 24);
+                number.HorizontalAlignment = HorizontalAlignment.Center;
+                _menu.AddChild(number);
+            }
+            _menu.AddChild(new Polygon2D
+            {
+                Polygon = [new(622, top + 34), new(630, top + 41), new(622, top + 48)],
+                Color = new Color(0.20f, 0.55f, 0.22f),
+            });
+        }
+        _fileCursor = new Panel { MouseFilter = MouseFilterEnum.Ignore, Size = new Vector2(FileStep, 62) };
+        _fileCursor.AddThemeStyleboxOverride("panel", CursorStyle());
+        _menu.AddChild(_fileCursor);
 
-        _slotLabel = new Label
-        {
-            OffsetLeft = 296,
-            OffsetTop = MenuTop + title.Items.Count * MenuStep + 10,
-            OffsetRight = 604,
-            OffsetBottom = MenuTop + title.Items.Count * MenuStep + 32,
-            HorizontalAlignment = HorizontalAlignment.Right,
-            Modulate = new Color(0.95f, 0.90f, 0.65f, 0.95f),
-            MouseFilter = MouseFilterEnum.Ignore,
-        };
         FontFile? slotFont = _content.CreateGodotFont(Wild3FontFace.Compact16);
-        if (slotFont is not null) _slotLabel.AddThemeFontOverride("font", slotFont);
-        _slotLabel.AddThemeFontSizeOverride("font_size", 14);
+        _slotLabel = WindowLabel("", slotFont, new Vector2(26, 300), WindowInk);
+        _slotLabel.AddThemeFontSizeOverride("font_size", 16);
+        _slotLabel.Size = new Vector2(590, 90);
         _menu.AddChild(_slotLabel);
-
-        var exHint = new Label
-        {
-            Text = "[L/R] Slot   [Select] EX File Theater",
-            OffsetLeft = 296,
-            OffsetTop = MenuTop + title.Items.Count * MenuStep + 32,
-            OffsetRight = 604,
-            OffsetBottom = MenuTop + title.Items.Count * MenuStep + 52,
-            HorizontalAlignment = HorizontalAlignment.Right,
-            Modulate = new Color(0.76f, 0.86f, 1.0f, 0.90f),
-            MouseFilter = MouseFilterEnum.Ignore,
-        };
-        if (slotFont is not null) exHint.AddThemeFontOverride("font", slotFont);
-        exHint.AddThemeFontSizeOverride("font_size", 12);
-        _menu.AddChild(exHint);
 
         _savePanel = new PanelContainer
         {
@@ -883,37 +865,96 @@ public partial class TitleSequence : Control
     private static Color BackgroundColour(TitleColour colour) =>
         new(colour.R / 255f, colour.G / 255f, colour.B / 255f);
 
-    /// <summary>Paints the selection.</summary>
+    /// <summary>Paints the selection: the box on the chosen choice or file, the cards' notes and the file's description.</summary>
     private void Highlight()
     {
-        if (_content.TitleScreen is not { } title) return;
-        var selected = new Color(1.0f, 0.90f, 0.40f, 1.0f);
-        var resting = new Color(0.92f, 0.94f, 0.98f, 0.95f);
-        bool hasSave = _content.HasSaveInSlot(SelectedSaveSlot);
-        for (int index = 0; index < _labels.Length; index++)
+        if (_content.TitleScreen is null || _menuCursor is null || _fileCursor is null) return;
+        Label chosen = _labels[_selected];
+        _menuCursor.Position = chosen.Position + new Vector2(-6, -2);
+        _menuCursor.Size = new Vector2(chosen.GetMinimumSize().X + 12, 26);
+        _menuCursor.Visible = !ChoosingFile;
+        int card = SelectedSaveSlot / RetailContent.SaveFilesPerCard, file = SelectedSaveSlot % RetailContent.SaveFilesPerCard;
+        _fileCursor.Position = new Vector2(FileLeft + file * FileStep - 2, CardTop + card * CardStep + 22);
+        bool onLoad = title(_selected) == Wild3Title.Item.Load;
+        _fileCursor.Visible = ChoosingFile || onLoad;
+        for (int c = 0; c < RetailContent.SaveCardCount; c++)
         {
-            Color c = index == _selected ? selected : resting;
-            if (!hasSave && index < title.Items.Count && title.Items[index].Id == Wild3Title.Item.SaveData)
-                c = new Color(c.R, c.G, c.B, index == _selected ? 0.95f : 0.68f);
-            _labels[index].AddThemeColorOverride("font_color", c);
+            bool any = false;
+            for (int f = 0; f < RetailContent.SaveFilesPerCard && !any; f++) any = _content.HasSaveInSlot(c * RetailContent.SaveFilesPerCard + f);
+            _cardNotes[c].Visible = !any;
         }
-        if (_menuCursor is not null)
-        {
-            _menuCursor.OffsetTop = MenuTop + _selected * MenuStep;
-            _menuCursor.OffsetBottom = MenuTop + _selected * MenuStep + FontSize + 8;
-        }
+        for (int slot = 0; slot < _fileIcons.Length; slot++)
+            _fileIcons[slot].Modulate = _content.HasSaveInSlot(slot) ? Colors.White : new Color(1, 1, 1, 0.92f);
         if (_slotLabel is not null)
         {
-            if (_content.ReadSaveSlotSummary(SelectedSaveSlot) is { } sum)
+            if (!(ChoosingFile || onLoad)) _slotLabel.Text = "";
+            else if (_content.ReadSaveSlotSummary(SelectedSaveSlot) is { } sum)
             {
-                string chTag = sum.Chapter == 0 ? "Prol" : $"Ch.{sum.Chapter}";
-                string clr = sum.GameCleared ? " [CLEAR*]" : "";
-                _slotLabel.Text = $"Slot {SelectedSaveSlot + 1}: {sum.LeaderName} Lv{sum.LeaderLevel} {chTag} ({sum.CompletionPercent.ToString("0.0", CultureInfo.InvariantCulture)}%) {sum.Gella}G{clr}";
+                string chapter = sum.Chapter == 0 ? "Prologue" : $"Chapter {sum.Chapter}";
+                var time = TimeSpan.FromSeconds(Math.Max(0, sum.PlayTimeSeconds));
+                _slotLabel.Text = $"{sum.LeaderName}  Lv {sum.LeaderLevel}   {chapter}\n"
+                    + $"{(int)time.TotalHours:00}:{time.Minutes:00}:{time.Seconds:00}   {sum.Gella} Gella";
             }
-            else
-                _slotLabel.Text = $"Slot {SelectedSaveSlot + 1}: Empty";
+            else _slotLabel.Text = "";
         }
+
+        Wild3Title.Item title(int index) => _content.TitleScreen!.Items[index].Id;
     }
+
+    /// <summary>One line of the Load window, in the retail font.</summary>
+    private static Label WindowLabel(string text, FontFile? font, Vector2 at, Color ink)
+    {
+        var label = new Label { Text = text, Position = at, MouseFilter = MouseFilterEnum.Ignore };
+        if (font is not null) label.AddThemeFontOverride("font", font);
+        label.AddThemeFontSizeOverride("font_size", FontSize);
+        label.AddThemeColorOverride("font_color", ink);
+        return label;
+    }
+
+    /// <summary>One of the Load window's tan panels: a dark edge, a dark band along its top and fine dark stripes.</summary>
+    private static void AddWindowPanel(Control parent, Rect2 at)
+    {
+        var stripes = Image.CreateEmpty(1, 4, false, Image.Format.Rgba8);
+        for (int row = 0; row < 4; row++) stripes.SetPixel(0, row, row < 2 ? WindowTan : WindowStripe);
+        var panel = new Panel { Position = at.Position, Size = at.Size, MouseFilter = MouseFilterEnum.Ignore };
+        panel.AddThemeStyleboxOverride("panel", new StyleBoxFlat
+        {
+            BgColor = WindowTan,
+            BorderColor = WindowEdge,
+            BorderWidthLeft = 2, BorderWidthTop = 2, BorderWidthRight = 2, BorderWidthBottom = 2,
+        });
+        parent.AddChild(panel);
+        panel.AddChild(new TextureRect
+        {
+            Texture = ImageTexture.CreateFromImage(stripes),
+            StretchMode = TextureRect.StretchModeEnum.Tile,
+            Position = new Vector2(3, 7),
+            Size = at.Size - new Vector2(6, 10),
+            MouseFilter = MouseFilterEnum.Ignore,
+        });
+        panel.AddChild(new ColorRect { Color = WindowEdge, Position = new Vector2(2, 2), Size = new Vector2(at.Size.X - 4, 4), MouseFilter = MouseFilterEnum.Ignore });
+    }
+
+    /// <summary>A file on a Memory Card: the retail window draws each as a red book with a gold label.</summary>
+    private static Control AddFileIcon(Control parent, Vector2 at)
+    {
+        var icon = new Control { Position = at, Size = new Vector2(26, 30), MouseFilter = MouseFilterEnum.Ignore };
+        icon.AddChild(new ColorRect { Color = new Color(0.16f, 0.07f, 0.02f, 0.75f), Position = new Vector2(4, 4), Size = new Vector2(22, 26) });
+        icon.AddChild(new ColorRect { Color = new Color(0.28f, 0.02f, 0.01f), Position = new Vector2(0, 0), Size = new Vector2(22, 26) });
+        icon.AddChild(new ColorRect { Color = new Color(0.36f, 0.04f, 0.03f), Position = new Vector2(3, 1), Size = new Vector2(18, 23) });
+        icon.AddChild(new ColorRect { Color = new Color(0.48f, 0.10f, 0.10f), Position = new Vector2(3, 18), Size = new Vector2(18, 2) });
+        icon.AddChild(new ColorRect { Color = new Color(0.78f, 0.55f, 0.20f), Position = new Vector2(7, 4), Size = new Vector2(10, 7) });
+        parent.AddChild(icon);
+        return icon;
+    }
+
+    /// <summary>The Load window's selection box: a light frame with a faint fill.</summary>
+    private static StyleBoxFlat CursorStyle() => new()
+    {
+        BgColor = new Color(1, 1, 1, 0.08f),
+        BorderColor = CursorLight,
+        BorderWidthLeft = 2, BorderWidthTop = 2, BorderWidthRight = 2, BorderWidthBottom = 2,
+    };
 
     public override void _Process(double delta)
     {
@@ -961,21 +1002,34 @@ public partial class TitleSequence : Control
         }
         int count = _labels.Length;
         if (count == 0) return;
-        if (_moveUp || _moveDown || _confirm) _idleSeconds = 0f;
-        if (_moveUp && _selected > 0)
+        if (_moveBack || _moveNext || _moveUp || _moveDown || _confirm) _idleSeconds = 0f;
+        if (ChoosingFile)
+        {
+            // left and right along a card's 15 files, up and down between the two cards
+            int card = SelectedSaveSlot / RetailContent.SaveFilesPerCard, file = SelectedSaveSlot % RetailContent.SaveFilesPerCard;
+            int toFile = Math.Clamp(file + (_moveNext ? 1 : 0) - (_moveBack ? 1 : 0), 0, RetailContent.SaveFilesPerCard - 1);
+            int toCard = Math.Clamp(card + (_moveDown ? 1 : 0) - (_moveUp ? 1 : 0), 0, RetailContent.SaveCardCount - 1);
+            int to = toCard * RetailContent.SaveFilesPerCard + toFile;
+            if (to != SelectedSaveSlot)
+            {
+                SelectedSaveSlot = to;
+                Highlight();
+                PlaySfx(4);
+            }
+        }
+        else if (_moveBack && _selected > 0)
         {
             _selected--;
             Highlight();
             PlaySfx(4);
         }
-        else if (_moveDown && _selected < count - 1)
+        else if (_moveNext && _selected < count - 1)
         {
             _selected++;
             Highlight();
             PlaySfx(4);
         }
-        _moveUp = false;
-        _moveDown = false;
+        _moveBack = _moveNext = _moveUp = _moveDown = false;
         if (!_confirm)
         {
             _idleSeconds += (float)delta;
@@ -1002,21 +1056,22 @@ public partial class TitleSequence : Control
             StartNewGame();
             return;
         }
-        if (item.Id == Wild3Title.Item.OpeningMovie)
+        if (item.Id == Wild3Title.Item.Load)
         {
-            if (!File.Exists(_content.OpeningMovie))
+            // the first press moves onto the files; the next loads the chosen one
+            if (!ChoosingFile)
             {
-                _notice.Text = "The opening movie is not in the installation.";
-                _notice.Visible = true;
+                ChoosingFile = true;
+                Highlight();
                 return;
             }
-            // The console's own movie, opened here and played by the engine's own player.
-            StartOpeningMovie();
-            return;
-        }
-        if (item.Id == Wild3Title.Item.SaveData)
-        {
-            OpenSaveManager();
+            if (!_content.LoadCampaign(SelectedSaveSlot))
+            {
+                PlaySfx(4);
+                return;
+            }
+            _bgmPlayer?.Stop();
+            _ = GetNode<SceneManager>("/root/SceneManager").ChangeScene(StageScene.Scene);
             return;
         }
         _notice.Text = $"{item.Label} is not available yet.";
@@ -1126,8 +1181,10 @@ public partial class TitleSequence : Control
         }
         if (input.IsActionPressed("ps_up")) _moveUp = true;
         else if (input.IsActionPressed("ps_down")) _moveDown = true;
-        else if (input.IsActionPressed("ps_left")) { CycleSaveSlot(-1); PlaySfx(4); }
-        else if (input.IsActionPressed("ps_right")) { CycleSaveSlot(1); PlaySfx(4); }
+        else if (input.IsActionPressed("ps_left")) _moveBack = true;
+        else if (input.IsActionPressed("ps_right")) _moveNext = true;
+        else if (ChoosingFile && input.IsActionPressed("ps_cross")) { ChoosingFile = false; Highlight(); PlaySfx(4); }
+        else if (ChoosingFile && input.IsActionPressed("ps_triangle")) { OpenSaveManager(); PlaySfx(7); }
         else if (input is InputEventKey { Pressed: true, Keycode: Key.M }) { ToggleAudioMute(); }
         else if (input.IsActionPressed("ps_select")) { OpenSoundTest(); PlaySfx(7); }
         else if (input.IsActionPressed("ps_start") || input.IsActionPressed("ps_circle")) _confirm = true;

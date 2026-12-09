@@ -3553,18 +3553,19 @@ public partial class StageScene : Node3D
             lines.Add($"EX File Keys: {_content.World.ExFileKeys}   Unlocked ({_content.World.UnlockedExCount}/8): {_content.World.UnlockedExExtras}{(_content.World.StoryBeat == Wild3StoryBeat.GameCleared ? "   [NG+ READY]" : "")}");
             lines.Add($"Career: {_content.World.FormatCareerSummary()}");
             lines.Add("");
-            lines.Add("MEMORY CARD (PS2) - 3 SLOTS:");
-            for (int slot = 0; slot < RetailContent.SaveSlotCount; slot++)
+            lines.Add($"MEMORY CARD (PS2) - SLOT {_campSaveSlot / RetailContent.SaveFilesPerCard + 1}:");
+            int firstShown = Math.Clamp(_campSaveSlot - 2, 0, RetailContent.SaveSlotCount - 5);
+            for (int slot = firstShown; slot < firstShown + 5; slot++)
             {
                 string mark = slot == _campSaveSlot ? ">>" : "  ";
                 if (_content.ReadSaveSlotSummary(slot) is { } sum)
                 {
                     string chTag = sum.Chapter == 0 ? "Prol" : $"Ch.{sum.Chapter}";
-                    lines.Add($"{mark} Slot {slot + 1}: {sum.LeaderName,-8} Lv{sum.LeaderLevel,-2} {chTag} ({sum.CompletionPercent.ToString("0.0", CultureInfo.InvariantCulture)}%) EX:{sum.ExFileKeys} {(sum.GameCleared ? "[CLEAR*] " : "")}{sum.Gella}G {TimeSpan.FromSeconds(sum.PlayTimeSeconds).ToString(@"hh\:mm\:ss")}");
+                    lines.Add($"{mark} {slot / RetailContent.SaveFilesPerCard + 1}-{slot % RetailContent.SaveFilesPerCard + 1:D2}: {sum.LeaderName,-8} Lv{sum.LeaderLevel,-2} {chTag} ({sum.CompletionPercent.ToString("0.0", CultureInfo.InvariantCulture)}%) EX:{sum.ExFileKeys} {(sum.GameCleared ? "[CLEAR*] " : "")}{sum.Gella}G {TimeSpan.FromSeconds(sum.PlayTimeSeconds).ToString(@"hh\:mm\:ss")}");
                 }
                 else
                 {
-                    lines.Add($"{mark} Slot {slot + 1}: (Empty)");
+                    lines.Add($"{mark} {slot / RetailContent.SaveFilesPerCard + 1}-{slot % RetailContent.SaveFilesPerCard + 1:D2}: (Empty)");
                 }
             }
             lines.Add("");
