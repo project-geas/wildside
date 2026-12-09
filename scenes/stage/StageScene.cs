@@ -872,7 +872,7 @@ public partial class StageScene : Node3D
                         placedTerrain = true;
                         _isDynamicVehicleStage = true;
                     }
-                    else if (sm.Parts.Count >= 4 && spanX >= 300f && spanX <= 2500f && spanY > 300f && spanY <= 360f && !placedLocomotive)
+                    else if (!_scriptCutsceneMode && sm.Parts.Count >= 4 && spanX >= 300f && spanX <= 2500f && spanY > 300f && spanY <= 360f && !placedLocomotive)
                     {
                         // Couple the locomotive ahead of the center passenger car.
                         posX = nextFrontX + spanX * 0.5f + 20f;
@@ -883,7 +883,7 @@ public partial class StageScene : Node3D
                         placedLocomotive = true;
                         _isDynamicVehicleStage = true;
                     }
-                    else if (sm.Parts.Count >= 4 && spanX >= 300f && spanX <= 2500f && spanY >= 100f && spanY <= 300f && placedDynamicCars < 4)
+                    else if (!_scriptCutsceneMode && sm.Parts.Count >= 4 && spanX >= 300f && spanX <= 2500f && spanY >= 100f && spanY <= 300f && placedDynamicCars < 4)
                     {
                         if (placedDynamicCars == 0)
                         {
@@ -3796,7 +3796,8 @@ public partial class StageScene : Node3D
                     }
                 }
             }
-            if ((!movedThisFrame || _content.World.ActiveTransport != Wild3Transport.Foot)
+            if (!ScriptCutsceneActive
+                && (!movedThisFrame || _content.World.ActiveTransport != Wild3Transport.Foot)
                 && playerNode.GetNodeOrNull<Node3D>("DrifterAvatar") is { } idleAvatar)
             {
                 _walkAnimTime += (float)delta;
@@ -3825,7 +3826,7 @@ public partial class StageScene : Node3D
                     idleAvatar.RotationDegrees = Vector3.Zero;
                 }
             }
-            if (!InOverworld && _hasStaticRoomBounds)
+            if (!ScriptCutsceneActive && !InOverworld && _hasStaticRoomBounds)
             {
                 Vector3 torso = playerNode.GlobalPosition + new Vector3(0f, 66f, 0f);
                 Vector3 camEye = playerNode.GlobalPosition + _field.CameraOffset + new Vector3(0f, 92f, 0f);

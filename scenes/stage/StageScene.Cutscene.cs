@@ -85,6 +85,8 @@ public partial class StageScene
     private bool _scriptCutsceneMode;
     private float _dialogueAutoAdvanceTimer;
     private bool _windowIsAnnouncement;
+    private bool _trainConvoyActive;
+    private float _trainConvoyOffset;
 
     // Screen fade interpolation state driven by 0x0F FADE.
     private bool _fadeActive;
@@ -177,6 +179,8 @@ public partial class StageScene
         _cameraTrack.RumbleAmp = 0f;
         _cutsceneBeat = 0;
         _dialogueAutoAdvanceTimer = 0f;
+        _trainConvoyActive = false;
+        _trainConvoyOffset = 0f;
     }
 
     private void WireCutsceneHostEvents(Wild3Host host)
@@ -191,6 +195,7 @@ public partial class StageScene
         host.ActorSlideRequested += HandleScriptActorSlide;
         host.ActorAlphaRequested += HandleScriptActorAlpha;
         host.PlayerControlLockRequested += HandleScriptControlLock;
+        host.StageHookInvoked += HandleScriptStageHook;
         host.ScrollingPropRequested += HandleScriptScrollingProp;
         host.CameraTrackRequested += HandleScriptCameraTrack;
         host.CameraPointRequested += HandleScriptCameraPoint;
@@ -879,6 +884,23 @@ public partial class StageScene
             }
         }
 
+        // Tick coupled train convoy (hook 46) along the desert rail line.
+        if (_trainConvoyActive)
+        {
+            _trainConvoyOffset += dt * 420f;
+            float baseX = _cameraTrack.HasTarget ? _cameraTrack.TargetCurrent.X : 16055f;
+            float baseZ = _cameraTrack.HasTarget ? _cameraTrack.TargetCurrent.Z : 5750f;
+            for (int carIdx = 0; carIdx < 8; carIdx++)
+            {
+                int carActor = 11 + carIdx;
+                if (_scriptActors.TryGetValue(carActor, out Node3D? car) && GodotObject.IsInstanceValid(car))
+                {
+                    car.Visible = true;
+                    car.Position = new Vector3(baseX - carIdx * 780f + (_trainConvoyOffset % 2400f) - 1200f, 0f, baseZ);
+                }
+            }
+        }
+
         // Tick scrolling scenery props (hook 2).
         foreach (ScrollingPropState sp in _scrollingProps)
         {
@@ -1051,6 +1073,18 @@ public partial class StageScene
         {
             _field.ControlEnabled = !locked;
             _field.EventControlledInput = locked;
+        }
+    }
+
+    private void HandleScriptStageHook(int hook, int a1, int a2, int a3, int a4, int a5, int a6)
+    {
+        if (hook == 46)
+        {
+            _trainConvoyActive = !_trainConvoyActive;
+        }
+        else if (hook == 35)
+        {
+            ShowChapterTitleCard("WILD ARMS 3", "New Runaway Express");
         }
     }
 
