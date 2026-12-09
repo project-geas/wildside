@@ -1140,3 +1140,16 @@ and the child is drawn by that joint as the parent is posed. The posed character
 child takes the joint's place and turn each frame: Gob's Hideout's Gobs carry the chest and the crystal (actors 402 and
 403 on joint 61) instead of leaving them on the ground. The Gobs still play their walk where retail plays a carrying
 pose, so what they carry sits lower than in the longplay.
+
+### Pool models and clips
+
+A slice's pool (block 16) numbers its models by their skeletons, the same count `ActorModel` uses: a script actor's
+slot s is pool model `SharedPoolModels + s`, whether the model is rigged or rigid, and block 0's texture record for it
+is `2 +` that number. Some pool models carry no rigid mesh (Gob's Hideout's Gob, pool model 8), so a model's place in
+the list of drawable models is not its number: the earlier `9 + slot` rule picked the crystal for slice 22's actor 403
+and a train part for the boxcar in slice 910. Now both Gobs carry crates and the standoff stands in the dark boxcar, as
+in the longplay.
+
+After a model's mesh its animations follow two sections apart, each with a short section after it, so clip n is
+`AnimationSection + 2n`. A path's "play animation" step picks the actor's clip: the second Gob plays clip 1 and holds
+its crate up on its back.

@@ -102,6 +102,7 @@ public partial class StageScene
     private readonly Dictionary<int, ActiveActorTrack> _actorTracks = new();
     private readonly List<ScrollingPropState> _scrollingProps = [];
     private readonly List<(int Child, int Parent, int Slot)> _attachedActors = [];
+    private readonly Dictionary<Node3D, Wild3ActorModel> _scriptNpcModels = [];
     private readonly ActiveCameraTrack _cameraTrack = new();
     private IReadOnlyList<WildArmsCameraKeyframe>? _savedBeatKeyframes;
     private int _savedBeatNextIndex;
@@ -219,6 +220,7 @@ public partial class StageScene
         }
         _scriptActors.Clear();
         _scriptNpcFrames.Clear();
+        _scriptNpcModels.Clear();
         _actorTracks.Clear();
         _scrollingProps.Clear();
         _attachedActors.Clear();
@@ -392,6 +394,7 @@ public partial class StageScene
         });
         _field.AddChild(root);
         _scriptNpcFrames[root] = frames;
+        _scriptNpcModels[root] = model;
         return root;
     }
 
@@ -399,18 +402,10 @@ public partial class StageScene
     {
         if (_map is null || _field is null || StageSlice < 0 || StageSlice >= _map.Slices.Count || modelSlot < 0) return null;
         IReadOnlyList<Wild3StageModel> sms = _map.StageModels(_map.Slices[StageSlice]);
-        int modelIndex = 9 + modelSlot;
-        if (modelIndex < 0 || modelIndex >= sms.Count)
-        {
-            modelIndex = -1;
-            int dynIdx = 0;
-            for (int i = 0; i < sms.Count; i++)
-            {
-                if (sms[i].IsStaticRoom) continue;
-                if (dynIdx == modelSlot) { modelIndex = i; break; }
-                dynIdx++;
-            }
-        }
+        // an actor's slot names the slice's pool model past the models every slice shares, as for characters
+        int modelIndex = -1;
+        for (int i = 0; i < sms.Count; i++)
+            if (sms[i].PoolModel == Wild3Map.SharedPoolModels + modelSlot) { modelIndex = i; break; }
         if (modelIndex < 0) return null;
         ArrayMesh? mesh = BuildRetailMapPropMesh(StageSlice, modelIndex);
         if (mesh is null) return null;
@@ -1046,6 +1041,12 @@ public partial class StageScene
         }
         else if (node.GetNodeOrNull<MeshInstance3D>("NpcMesh") is { } npcMi && _scriptNpcFrames.TryGetValue(node, out ArrayMesh[]? frames))
         {
+            // the script's "play animation" picks the model's clip: animation n is the model's section 2n past its first
+            int clip = _actorTracks.TryGetValue(actorId, out ActiveActorTrack? clipTrack) ? clipTrack.CurrentAnim : 0;
+            if (clip > 0 && _map is not null && _scriptNpcModels.TryGetValue(node, out Wild3ActorModel model)
+                && _content.LoadSliceNpcFrames(_map, StageSlice, model.DrawSection, model.SkeletonSection, model.MeshSection,
+                    model.AnimationSection + 2 * clip, model.TextureIndex) is { Length: > 0 } clipFrames)
+                frames = clipFrames;
             if (frames.Length > 1)
             {
                 int idx = (int)(_cutsceneClock * (walking ? 10f : 5f)) % frames.Length;

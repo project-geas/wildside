@@ -355,7 +355,9 @@ public sealed class Wild3Map
     /// null when the slot names no rigged model there.
     /// <para>
     /// Block 16's models are counted by their skeletons (sections that open <c>"216"</c>); each model's draw table
-    /// sits just before its skeleton, its mesh and first animation just after. Every slice opens with the same
+    /// sits just before its skeleton, its mesh and first animation just after. A model's animations follow its mesh
+    /// two sections apart, each followed by a short section of its own: animation n is section
+    /// <c>AnimationSection + 2n</c>. Every slice opens with the same
     /// <see cref="SharedPoolModels"/> empty models, so slot <c>s</c> is pool model <c>7 + s</c>, and block 0's
     /// 0x30-byte record <c>2 + 7 + s</c> (from 0x40) names its texture. Boot Hill's slice 161 carries Tesla in slot
     /// 18 and the Hobgobs from slot 19, each with a texture of its own.
@@ -992,7 +994,7 @@ public sealed class Wild3Map
     {
         var models = new List<Wild3StageModel>();
         // blk[0] holds the 0x30-byte-per-model global texture remap table starting at 0x40:
-        // slot 0 = static blk[8], slot 1 = static blk[13], slot 2+m = dynamic blk[16] model m.
+        // slot 0 = static blk[8], slot 1 = static blk[13], slot 2+m = blk[16]'s pool model m (counted by skeletons).
         byte[] texRemap = slice.Blocks.Count > 0 ? Block(slice, 0) : [];
 
         // Static room models: blk[6]+blk[8] (slot 0) and blk[11]+blk[13] (slot 1).
@@ -1050,7 +1052,12 @@ public sealed class Wild3Map
                                 Buffer.BlockCopy(pool, (int)dStart, dBuf, 0, dBuf.Length);
                             }
                         }
-                        Wild3StageModel model = ReadModelWithMaterials(dBuf, new Wild3PackedBlock(mBuf).Expand(), texRemap, 2 + dynSlot, isStaticRoom: false);
+                        // the pool counts its models by their skeletons ("216"), the section before each mesh
+                        int poolModel = -1;
+                        for (int k = 1; k < s; k++)
+                            if (secs[k] + 3 <= (uint)pool.Length && pool[secs[k]] == (byte)'2' && pool[secs[k] + 1] == (byte)'1' && pool[secs[k] + 2] == (byte)'6')
+                                poolModel++;
+                        Wild3StageModel model = ReadModelWithMaterials(dBuf, new Wild3PackedBlock(mBuf).Expand(), texRemap, 2 + (poolModel >= 0 ? poolModel : dynSlot), isStaticRoom: false) with { PoolModel = poolModel };
                         dynSlot++;
                         if (model.Parts.Count > 0) models.Add(model);
                     }
@@ -1126,5 +1133,9 @@ public sealed class Wild3Map
 public sealed record Wild3StageModelPart(Wild3StageMesh Mesh, int TextureIndex, bool IsAdditive = false);
 
 /// <summary>One 3D stage model (static room geometry or dynamic prop pool entry) with per-material parts.</summary>
-public sealed record Wild3StageModel(bool IsStaticRoom, IReadOnlyList<Wild3StageModelPart> Parts);
+public sealed record Wild3StageModel(bool IsStaticRoom, IReadOnlyList<Wild3StageModelPart> Parts)
+{
+    /// <summary>The model's number in the slice's pool, counted by skeletons as actor slots count them, or -1 for a room.</summary>
+    public int PoolModel { get; init; } = -1;
+}
 
