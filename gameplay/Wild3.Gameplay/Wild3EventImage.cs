@@ -213,6 +213,59 @@ public sealed class Wild3EventImage
     /// <summary>The stage's own records: its messages and the data they hold.</summary>
     public IReadOnlyList<Wild3EventRecord> Records { get; }
 
+    /// <summary>A bust's width in pixels: every bust is 192 by 128 pixels of one byte each.</summary>
+    public const int BustWidth = 192;
+
+    /// <summary>A bust's height in pixels.</summary>
+    public const int BustHeight = 128;
+
+    /// <summary>The first bust number of the stage's own people; a number below it names a Drifter's bust.</summary>
+    public const int PeopleBustBase = 100;
+
+    /// <summary>How many of the Drifters' busts the image holds: from its table's first address to its second.</summary>
+    public int DrifterBustCount => BustCount(Tables[0], Tables[1]);
+
+    /// <summary>How many busts of the stage's own people the image holds: from its table's second address to the
+    /// address its header's eighth word names.</summary>
+    public int PeopleBustCount => BustCount(Tables[1], Header[7]);
+
+    /// <summary>
+    /// Decodes bust <paramref name="number"/> as a text's <c>&lt;1D&gt;</c> names it into 192 by 128 RGBA pixels, or
+    /// null when the image holds no such bust. A block of busts opens with its own 256 colours in the console's order
+    /// and the busts follow it one after another, each a row-major picture of colour numbers; colour 0 is clear.
+    /// </summary>
+    public byte[]? DecodeBust(int number)
+    {
+        bool people = number >= PeopleBustBase;
+        int index = people ? number - PeopleBustBase : number;
+        uint block = people ? Tables[1] : Tables[0];
+        if (index < 0 || index >= (people ? PeopleBustCount : DrifterBustCount)) return null;
+        ReadOnlySpan<byte> bytes = _file.Span;
+        int colours = Offset + OffsetInImage(block);
+        int pixels = colours + PaletteCount * 4 + index * BustWidth * BustHeight;
+        byte[] rgba = new byte[BustWidth * BustHeight * 4];
+        for (int i = 0; i < BustWidth * BustHeight; i++)
+        {
+            int c = bytes[pixels + i];
+            // the console keeps a colour table's eight-colour runs 8 to 15 and 16 to 23 of every 32 swapped
+            int stored = (c & 0x18) == 0x08 ? c + 8 : (c & 0x18) == 0x10 ? c - 8 : c;
+            int at = colours + stored * 4;
+            rgba[i * 4] = bytes[at];
+            rgba[i * 4 + 1] = bytes[at + 1];
+            rgba[i * 4 + 2] = bytes[at + 2];
+            rgba[i * 4 + 3] = (byte)Math.Min(255, bytes[at + 3] * 2);
+        }
+        return rgba;
+    }
+
+    private int BustCount(uint from, uint to)
+    {
+        long length = (long)to - from - PaletteCount * 4;
+        const int bust = BustWidth * BustHeight;
+        if (from < AddressBase || length < bust || length % bust != 0) return 0;
+        return OffsetInImage(to) <= Span ? (int)(length / bust) : 0;
+    }
+
     /// <summary>The raw bytes of this stage's event image, loaded at <see cref="AddressBase"/>.</summary>
     public ReadOnlyMemory<byte> EventBytes => _file.Slice(Offset, Span);
 

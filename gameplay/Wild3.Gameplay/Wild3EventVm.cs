@@ -740,7 +740,7 @@ public sealed class Wild3EventVm
     {
         ReadOnlySpan<byte> raw = context.Reader.ReadBytes(context.Reader.Remaining);
         int textLength = raw.Length > 0 ? raw.Length - 1 : 0;
-        string decoded = DecodeEventText(context, raw[..textLength], out string? inlineSpeaker, out int autoAdvanceFrames);
+        string decoded = DecodeEventText(context, raw[..textLength], out string? inlineSpeaker, out int autoAdvanceFrames, out int bust);
         bool goesOn = raw[..textLength].IndexOf((byte)0x15) >= 0 && autoAdvanceFrames == 120;
         WaitingForMessage = !goesOn;
         // a speaker named once in a scene keeps the name: the Hobgob Boss's later lines carry no header of their own
@@ -751,7 +751,7 @@ public sealed class Wild3EventVm
                 ? named
                 // the window's speaker number names a Drifter by itself (0 to 7); anyone else is named in the text
                 : _speakerId < Wild3Catalog.PeopleNameBase ? (_catalog?.ResolveSpeakerName(_speakerId) ?? "") : "";
-        context.Host.ShowMessage(new WildArmsMessage(speaker, _speakerId, decoded, allowAutoAdvance && !goesOn ? autoAdvanceFrames : 0));
+        context.Host.ShowMessage(new WildArmsMessage(speaker, bust, decoded, allowAutoAdvance && !goesOn ? autoAdvanceFrames : 0));
         // a text that ends in 0x15 leaves its window up and lets the script go on, as D50's Character Selection does
         if (!goesOn) context.Wait();
     }
@@ -1219,10 +1219,11 @@ public sealed class Wild3EventVm
         return _catalog?.ResolveSpeakerName(Wild3Catalog.PeopleNameBase + number) ?? "";
     }
 
-    private string DecodeEventText(ScriptContext context, ReadOnlySpan<byte> text, out string? inlineSpeaker, out int autoAdvanceFrames)
+    private string DecodeEventText(ScriptContext context, ReadOnlySpan<byte> text, out string? inlineSpeaker, out int autoAdvanceFrames, out int bust)
     {
         inlineSpeaker = null;
         autoAdvanceFrames = 0;
+        bust = -1;
         var builder = new StringBuilder(text.Length);
         int at = 0;
         while (at < text.Length)
@@ -1334,7 +1335,14 @@ public sealed class Wild3EventVm
                     at++;
                     builder.Append(PersonName(text, ref at));
                     break;
-                case 0x1D: // Inline window/speed tag (<1D>NNN, e.g. <1D>100)
+                case 0x1D: // <1D>NNN: the bust drawn in the window, a Drifter's below 100 and the stage's own person's from 100
+                {
+                    at++;
+                    int number = 0, digits = 0;
+                    while (at < text.Length && text[at] >= (byte)'0' && text[at] <= (byte)'9') { number = number * 10 + (text[at] - (byte)'0'); at++; digits++; }
+                    if (digits > 0) bust = number;
+                    break;
+                }
                 case 0x1F: // Inline voice/portrait ID (<1F>NNNNN, e.g. <1F>00305)
                     at++;
                     while (at < text.Length && text[at] >= (byte)'0' && text[at] <= (byte)'9') at++;

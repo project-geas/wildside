@@ -1546,12 +1546,13 @@ public partial class StageScene : Node3D
         };
         _dialogueWindow.AddChild(_speakerTab);
 
+        // the speaker's bust, 192 by 128, sits in the window's lower right corner, faded into the tan
         _portraitFrame = new PanelContainer
         {
             Visible = false,
-            Position = new Vector2(458f, 296f),
-            Size = new Vector2(144f, 132f),
-            Modulate = new Color(1f, 1f, 1f, 0.45f),
+            Position = new Vector2(614f - 2f - Wild3EventImage.BustWidth, 430f - 2f - Wild3EventImage.BustHeight),
+            Size = new Vector2(Wild3EventImage.BustWidth, Wild3EventImage.BustHeight),
+            Modulate = new Color(1f, 1f, 1f, 0.4f),
             MouseFilter = Control.MouseFilterEnum.Ignore,
         };
         _portraitFrame.AddThemeStyleboxOverride("panel", new StyleBoxEmpty());
@@ -4321,7 +4322,7 @@ public partial class StageScene : Node3D
                 _speakerLabel.Visible = displaySpeaker.Length > 0;
                 if (_speakerTab is not null) _speakerTab.Visible = _speakerLabel.Visible;
             }
-            UpdateDialoguePortrait(msg.Portrait, msg.Speaker);
+            UpdateDialoguePortrait(msg.Portrait);
             if (_dialogueLabel is not null && _dialoguePanel is not null)
             {
                 _dialoguePages = SplitRetailEventPages(msg.Text);
@@ -4813,28 +4814,27 @@ public partial class StageScene : Node3D
         if (_sfxPlayer is not null) { _sfxPlayer.Stop(); _sfxPlayer.Stream = null; }
     }
 
-    private void UpdateDialoguePortrait(int portraitId, string speaker)
+    /// <summary>Shows the bust a text names with <c>&lt;1D&gt;</c>, read out of the stage's own event image, or none.</summary>
+    private void UpdateDialoguePortrait(int bust)
     {
-        if (_portraitFrame is null || _portraitRect is null || _portraitInitial is null) return;
-        int drifterSlot = speaker switch
+        if (_portraitFrame is null || _portraitRect is null) return;
+        Texture2D? texture = null;
+        if (bust >= 0 && _eventImage is { } image && !_bustTextures.TryGetValue((image, bust), out texture))
         {
-            "Virginia" or "Young Girl" => 0,
-            "Jet" => 1,
-            "Clive" => 2,
-            "Gallows" => 3,
-            _ => (portraitId is >= 0 and <= 3 ? portraitId : -1),
-        };
-        bool show = drifterSlot >= 0;
-        _portraitFrame.Visible = show;
-        if (!show) return;
-        int slot = drifterSlot;
-        Texture2D? portrait = _content.LoadPortraitTile(slot);
-        if (portrait is not null)
-            _portraitRect.Texture = portrait;
-        string tag = speaker.Length > 0 ? speaker : $"#{portraitId}";
-        _portraitInitial.Text = tag.Length > 8 ? tag[..8] : tag;
-        _portraitInitial.Visible = false;
+            texture = image.DecodeBust(bust) is { } rgba
+                ? ImageTexture.CreateFromImage(Image.CreateFromData(Wild3EventImage.BustWidth, Wild3EventImage.BustHeight, false, Image.Format.Rgba8, rgba))
+                : null;
+            _bustTextures[(image, bust)] = texture;
+        }
+        _portraitRect.Texture = texture;
+        _portraitFrame.Visible = texture is not null;
+        DialogueBust = texture is null ? -1 : bust;
     }
+
+    private readonly Dictionary<(Wild3EventImage, int), Texture2D?> _bustTextures = [];
+
+    /// <summary>The bust number the dialogue window shows, or -1 for none.</summary>
+    public int DialogueBust { get; private set; } = -1;
 
     private void UpdateCompassHud()
     {

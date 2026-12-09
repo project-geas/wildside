@@ -964,3 +964,18 @@ and his later lines no header.
 A mode-3 window of style 3 is a black box with its lines centred in it: Boot Hill's "Two weeks before the fateful
 encounter..." in (100, 200, 440 by 60) and its narration in the band (0, 352, 640 by 88). D50's announcement (style 34)
 keeps its bare lines at the top left.
+
+## Busts
+
+A text names the bust its window shows with `<1D>N`. Each stage's event image holds two blocks of busts, and each
+block opens with its own 256 colours in the console's order (runs 8 to 15 and 16 to 23 of every 32 swapped). The
+busts follow one after another: 192 by 128 pixels, one colour number each, row by row, with colour 0 clear.
+
+- Below 100, N is a Drifter's bust. That block runs from the image table's first address (0x700040) to its second;
+  t03 holds 24, and a stage holds between 16 and 28.
+- From 100, N − 100 is one of the stage's own people. That block runs from the table's second address to the address
+  the header's eighth word names (where the sound headers begin). t03's fourteen include Tesla (`<1D>100`), Shalte
+  (101) and the Hobgob Boss (112).
+
+A text without `<1D>` shows no bust. The window draws the bust at its own size in its lower right corner, faded into
+the tan, as the longplay shows.

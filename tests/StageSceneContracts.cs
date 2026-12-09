@@ -290,6 +290,11 @@ public partial class StageSceneContracts : Node
                             throw new InvalidOperationException($"The Hobgob Boss's later line was given to '{ngScene.ActiveDialogueSpeaker}'.");
                         if (lastCaption.Contains("Feed you!?", StringComparison.Ordinal) && ngScene.ActiveDialogueSpeaker != "Tesla")
                             throw new InvalidOperationException($"Tesla's line was given to '{ngScene.ActiveDialogueSpeaker}'.");
+                        // <1D>100 and <1D>112 name busts 0 and 12 of t03's own people: Tesla's and the Hobgob Boss's
+                        if (lastCaption.StartsWith("Gob-gob! Me am strong", StringComparison.Ordinal) && ngScene.DialogueBust != 112)
+                            throw new InvalidOperationException($"The Hobgob Boss's line shows bust {ngScene.DialogueBust}, not 112.");
+                        if (lastCaption.Contains("Feed you!?", StringComparison.Ordinal) && ngScene.DialogueBust != 100)
+                            throw new InvalidOperationException($"Tesla's line shows bust {ngScene.DialogueBust}, not 100.");
                         GD.Print($"NEWGAME_BOOT_HILL: slice={sl} beat={ngScene.EventVm?.CutsceneBeat} text={lastCaption.Replace("\n", " ")}");
                         if (captureDir is not null && captionShots < 10)
                         {
