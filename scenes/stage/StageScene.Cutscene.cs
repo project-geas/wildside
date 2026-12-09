@@ -212,6 +212,7 @@ public partial class StageScene
         host.ActorTimedRotateRequested += HandleScriptActorTimedRotate;
         host.ActorSlideRequested += HandleScriptActorSlide;
         host.ActorAlphaRequested += HandleScriptActorAlpha;
+        host.ActorTintRequested += HandleScriptActorTint;
         host.PlayerControlLockRequested += HandleScriptControlLock;
         host.StageHookInvoked += HandleScriptStageHook;
         host.ScrollingPropRequested += HandleScriptScrollingProp;
@@ -866,7 +867,13 @@ public partial class StageScene
             if (!walking && partyIndex == 0 && StageSlice == 906 && _map is not null
                 && _content.LoadVirginiaSeatedMesh(_map) is { } seatedMesh)
             {
-                if (!ReferenceEquals(mi.Mesh, seatedMesh)) mi.Mesh = seatedMesh;
+                if (!ReferenceEquals(mi.Mesh, seatedMesh))
+                {
+                    mi.Mesh = seatedMesh;
+                    Aabb sb = seatedMesh.GetAabb();
+                    Vector3 sc = sb.GetCenter();
+                    mi.Position = new Vector3(-sc.X, -sb.Position.Y, -sc.Z);
+                }
                 return;
             }
             ArrayMesh[] frames = walking
@@ -1129,6 +1136,40 @@ public partial class StageScene
         t.FaceOnMove = false;
         t.Moving = true;
         t.Finished = false;
+    }
+
+    private void HandleScriptActorTint(int actorId, int r, int g, int b)
+    {
+        Node3D? node = ResolveOrSpawnScriptActor(actorId);
+        if (node is null) return;
+        Color tint = new(
+            Math.Clamp(r / 4096f, 0.20f, 1.6f),
+            Math.Clamp(g / 4096f, 0.20f, 1.6f),
+            Math.Clamp(b / 4096f, 0.20f, 1.6f),
+            1f);
+        ApplyActorTintRecursive(node, tint);
+    }
+
+    private static void ApplyActorTintRecursive(Node node, Color tint)
+    {
+        if (node is MeshInstance3D mi && mi.Mesh is not null)
+        {
+            for (int s = 0; s < mi.Mesh.GetSurfaceCount(); s++)
+            {
+                Material? mat = mi.GetSurfaceOverrideMaterial(s) ?? mi.Mesh.SurfaceGetMaterial(s);
+                if (mat is StandardMaterial3D std)
+                {
+                    if (mi.GetSurfaceOverrideMaterial(s) is null)
+                    {
+                        std = (StandardMaterial3D)std.Duplicate();
+                        mi.SetSurfaceOverrideMaterial(s, std);
+                    }
+                    std.AlbedoColor = new Color(tint.R, tint.G, tint.B, std.AlbedoColor.A);
+                }
+            }
+        }
+        foreach (Node child in node.GetChildren())
+            ApplyActorTintRecursive(child, tint);
     }
 
     private void HandleScriptActorAlpha(int actorId, int alpha)

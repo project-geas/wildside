@@ -76,6 +76,9 @@ public interface IWildArmsHost
     /// <summary>Sets an actor's opacity/alpha (0..255).</summary>
     void SetActorAlpha(int actor, int alpha) { }
 
+    /// <summary>Sets an actor's RGB lighting/tint in 12-bit fixed point (4096 = 1.0).</summary>
+    void SetActorTint(int actor, int r, int g, int b) { }
+
     /// <summary>Locks or unlocks player field movement control.</summary>
     void SetPlayerControlLocked(bool locked) { }
 

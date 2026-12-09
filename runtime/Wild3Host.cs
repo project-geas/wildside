@@ -97,6 +97,7 @@ public sealed class Wild3Host : IWildArmsHost
     public event Action<int, int, int>? ActorTimedRotateRequested;
     public event Action<int, int, int, int, int>? ActorSlideRequested;
     public event Action<int, int>? ActorAlphaRequested;
+    public event Action<int, int, int, int>? ActorTintRequested;
     public event Action<bool>? PlayerControlLockRequested;
     public event Action<int, int, int, int, int, int, int>? StageHookInvoked;
     public event Action<int, int, int, int>? ScrollingPropRequested;
@@ -215,6 +216,7 @@ public sealed class Wild3Host : IWildArmsHost
     public void SlideActorTimed(int actor, int dx, int dy, int dz, int frames) => ActorSlideRequested?.Invoke(actor, dx, dy, dz, frames);
 
     public void SetActorAlpha(int actor, int alpha) => ActorAlphaRequested?.Invoke(actor, alpha);
+    public void SetActorTint(int actor, int r, int g, int b) => ActorTintRequested?.Invoke(actor, r, g, b);
 
     public void SetPlayerControlLocked(bool locked) => PlayerControlLockRequested?.Invoke(locked);
 

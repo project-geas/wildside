@@ -839,6 +839,14 @@ public sealed class Wild3EventVm
             case 2020:
                 context.Host.SetActorAlpha(v1, v2);
                 break;
+            case 2029:
+                context.Host.SetActorTint(0, v1, v2, v3);
+                break;
+            case 2030:
+            case 2031:
+            case 2033:
+                context.Host.SetActorTint(v1, v2, v3, v4);
+                break;
             case 2087:
                 context.Host.ScaleActor(v1, v2, v3, v4);
                 break;
