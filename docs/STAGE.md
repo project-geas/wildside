@@ -1180,7 +1180,10 @@ three where they end, and the seventh how many frames they take (at least one).
 - 2028 moves the three integers at 0x6690D0; the frame's drawing (around 0x140FC0) reads them and, when any is not
   zero, draws a whole-screen colour with them, so it is a screen tint rather than a light. Slice 910 uses 16,16,64 and
   5,5,32, then 0,0,0 to 32,32,64 and back.
-- 2030 (light 0-3 and a colour) and 2031/2033/2145 (an actor and a colour) are next to read; 2030 runs 71 times in the
-  boxcar and is the likeliest source of the light motes' colour pulses.
+- 2030 and 2031 write a character's light colour, each channel in 4096ths, into its 880-byte record (2030 names party
+  member 0-3, 2031 a script actor; -1 keeps a channel). 2048 is the plain colour, so the actor is drawn with its colour
+  scaled by value / 2048: the boxcar's star props sit at 512 and 1024, and Virginia's light pulses 1024, 1536, 2048 as
+  the motes pass. 2032 and 2033 write a second colour beside it in the same two ways, and 2029 sets the default; how
+  the console mixes the two is not read yet, so only the first is drawn. 2145 hands its values to another system.
 
 The field's own sun and ambient light (`ApplyStageVisuals`) are not from the disc and should give way to these.

@@ -103,6 +103,32 @@ public partial class StageScene
     private readonly List<ScrollingPropState> _scrollingProps = [];
     private readonly List<(int Child, int Parent, int Slot)> _attachedActors = [];
     private readonly Dictionary<Node3D, Wild3ActorModel> _scriptNpcModels = [];
+    private readonly Dictionary<int, Color> _actorLight = [];
+
+    /// <summary>Draws every mesh of an actor with its colour scaled by the actor's light.</summary>
+    private static void LightActor(Node3D actor, Color light)
+    {
+        foreach (Node child in actor.FindChildren("*", "MeshInstance3D", true, false))
+        {
+            if (child is not MeshInstance3D mi || mi.Mesh is null) continue;
+            if (mi.Mesh.GetSurfaceCount() == 1 && mi.Mesh.SurfaceGetMaterial(0) is BaseMaterial3D one)
+            {
+                // a character swaps its posed frame every few frames: its one material is held across the swap
+                mi.MaterialOverride = Lit(one);
+                continue;
+            }
+            for (int surface = 0; surface < mi.Mesh.GetSurfaceCount(); surface++)
+                if (mi.Mesh.SurfaceGetMaterial(surface) is BaseMaterial3D own)
+                    mi.SetSurfaceOverrideMaterial(surface, Lit(own));
+        }
+
+        BaseMaterial3D Lit(BaseMaterial3D own)
+        {
+            var lit = (BaseMaterial3D)own.Duplicate();
+            lit.AlbedoColor = new Color(own.AlbedoColor.R * light.R, own.AlbedoColor.G * light.G, own.AlbedoColor.B * light.B, own.AlbedoColor.A);
+            return lit;
+        }
+    }
     private readonly ActiveCameraTrack _cameraTrack = new();
     private IReadOnlyList<WildArmsCameraKeyframe>? _savedBeatKeyframes;
     private int _savedBeatNextIndex;
@@ -221,6 +247,10 @@ public partial class StageScene
         _scriptActors.Clear();
         _scriptNpcFrames.Clear();
         _scriptNpcModels.Clear();
+        _actorLight.Clear();
+        if (_field?.Actors.TryGetValue("0", out Node3D? playerLit) == true)
+            foreach (Node child in playerLit.FindChildren("*", "MeshInstance3D", true, false))
+                if (child is MeshInstance3D mi) mi.MaterialOverride = null;
         _actorTracks.Clear();
         _scrollingProps.Clear();
         _attachedActors.Clear();
@@ -1519,6 +1549,16 @@ public partial class StageScene
                 if (a5 > 0) HandleScriptActorSlide(a1, (int)delta.X, (int)delta.Y, (int)delta.Z, a5);
                 else mover.Position = Ps2ToGodotPos((int)to.X, (int)to.Y, (int)to.Z);
             }
+        }
+        else if (hook is 2030 or 2031)
+        {
+            // a character's light colour, per channel in 4096ths with 2048 the plain colour (-1 keeps a channel):
+            // 2030 names a party member (0-3), 2031 a script actor
+            int actor = hook == 2030 ? (a1 == 0 ? 0 : -100 - a1) : a1;
+            Color now = _actorLight.TryGetValue(actor, out Color held) ? held : Colors.White;
+            var light = new Color(a2 == -1 ? now.R : a2 / 2048f, a3 == -1 ? now.G : a3 / 2048f, a4 == -1 ? now.B : a4 / 2048f);
+            _actorLight[actor] = light;
+            if (ResolveOrSpawnScriptActor(actor) is { } lit) LightActor(lit, light);
         }
         else if (hook == 2048)
         {
