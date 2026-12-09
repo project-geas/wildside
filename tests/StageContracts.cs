@@ -922,7 +922,8 @@ public partial class StageContracts : Node
             {
                 if (picture.Colours.Count != Wild3PictureSheet.ColourCount)
                     throw new InvalidOperationException("A picture's colour table does not hold the disc's 256 colours.");
-                if (picture.Pixels.Length != picture.Sheet.Length * 4)
+                // a sized picture keeps its own square; a short tail the disc writes after it is not drawn
+                if (picture.Pixels.Length != (picture.Sized ? picture.Width * picture.Height : picture.Sheet.Length) * 4)
                     throw new InvalidOperationException("A picture's pixels are not the disc's own colours.");
                 foreach (Wild3Colour colour in picture.Colours)
                     if (colour.Alpha > 0x80)

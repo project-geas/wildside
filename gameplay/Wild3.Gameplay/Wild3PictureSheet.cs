@@ -93,13 +93,15 @@ public sealed class Wild3PictureSheet
         }
         Colours = colours;
         int side = SquareSide(sheet.Length);
+        if (side == 0) side = SquareWithTail(sheet.Length);
         if (side > 0)
         {
             Width = side;
             Height = side;
         }
-        var pixels = new byte[sheet.Length * 4];
-        for (int index = 0; index < sheet.Length; index++)
+        int drawn = side > 0 ? side * side : sheet.Length;
+        var pixels = new byte[drawn * 4];
+        for (int index = 0; index < drawn; index++)
         {
             int ci = sheet[index];
             int blk = ci & 0x18;
@@ -139,6 +141,19 @@ public sealed class Wild3PictureSheet
             if (sheet[first] != sheet[last]) return false;
         }
         return true;
+    }
+
+    /// <summary>
+    /// The side of the square a sheet holds when the disc writes a short tail after it, or zero. Gob's Hideout's sky
+    /// (slice 22, picture 20) is 256 by 256 with 1,696 bytes after it; a tail under a sixteenth of the square is not
+    /// part of the picture.
+    /// </summary>
+    public static int SquareWithTail(int length)
+    {
+        int side = 1;
+        while ((side * 2) * (side * 2) <= length) side *= 2;
+        int tail = length - side * side;
+        return side >= 16 && tail > 0 && tail * 16 < side * side ? side : 0;
     }
 
     /// <summary>

@@ -1115,3 +1115,10 @@ first value is the slice's picture (17 in Gob's Hideout and Jet's ruins, 5 in Cl
 columns of 16 pixels, column i starting 4 frames after the one before; a column comes up over 8 frames. The name is
 512 wide and stands centred across, its top 110 lines down the 448-line picture, and stays until the stage changes.
 A slice without that picture (Gob's Hideout's rooms call 2048 with 26 and hold fewer pictures) shows nothing.
+### Pictures with a tail
+
+Some slice pictures are a power-of-two square with a short run of bytes after it: Gob's Hideout's sky (slice 22,
+picture 20, asked for by command 2104) is 256 by 256 followed by 1,696 bytes. A sheet whose length passes a square by
+less than a sixteenth of it is read as that square, so the hideout stands under its own cloudy green sky, as in the
+longplay. Sheets that make no square and carry more than that (256 by 128 pictures, the Media Vision card) are left
+unsized; their real shape is in a texture table the slice loader builds that is not read yet.
