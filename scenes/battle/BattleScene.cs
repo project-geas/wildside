@@ -27,7 +27,7 @@ public partial class BattleScene : Control
     // band along the top as the dialogue window has, and one column a party member holding the name, HP and FP.
     private static readonly Color StatusTan = new(0.553f, 0.490f, 0.290f), StatusStripe = new(0.506f, 0.443f, 0.243f),
         StatusEdge = new(0.23f, 0.15f, 0.06f), StatusInk = Color.Color8(42, 23, 0), StatusGreen = Color.Color8(3, 63, 0),
-        StatusBarGround = Color.Color8(46, 41, 40), StatusBarFill = Color.Color8(110, 122, 142), StatusForce = Color.Color8(105, 34, 0);
+        StatusBarGround = Color.Color8(46, 41, 40), StatusBarFill = Color.Color8(110, 122, 142), StatusForce = Color.Color8(96, 43, 14), StatusForceLit = Color.Color8(235, 102, 38);
     private Control? _statusLayer;
     private readonly List<(Label Name, Label HpNumbers, Label FpNumber, ColorRect FpFill)> _statusColumns = [];
 
@@ -941,6 +941,20 @@ public partial class BattleScene : Control
     /// force segments.
     /// </summary>
     private readonly List<TextureRect> _statusEmblems = [];
+
+    /// <summary>How long "FORCE LEVEL UP !" stands in the FP row: the longplay shows it from 10:13.75 to 10:15.</summary>
+    private const float ForceLevelUpSeconds = 1.3f;
+
+    private sealed class StatusForceRow(Control row, ColorRect[] segments, Label message, int level)
+    {
+        public Control Row { get; } = row;
+        public ColorRect[] Segments { get; } = segments;
+        public Label Message { get; } = message;
+        public int Level { get; set; } = level;
+        public float ShowFor { get; set; }
+    }
+
+    private readonly List<StatusForceRow> _statusForce = [];
     private IReadOnlyList<Texture2D?> _statusBusts = [];
 
     /// <summary>
@@ -962,6 +976,7 @@ public partial class BattleScene : Control
             foreach (Node child in _statusLayer.GetChildren()) if (child.Name.ToString().StartsWith("Column", StringComparison.Ordinal)) child.QueueFree();
             _statusColumns.Clear();
             _statusEmblems.Clear();
+            _statusForce.Clear();
             FontFile? nameFont = _content.CreateGodotFont(Wild3FontFace.Compact16);
             FontFile? boldFont = _content.CreateBoldFont();
             float width = 640f / Math.Max(1, party.Count);
@@ -994,14 +1009,41 @@ public partial class BattleScene : Control
                 Label name = Text(nameFont, 16, StatusInk, new Vector2(220f, 371f), 200f, HorizontalAlignment.Center);
                 Text(boldFont, 16, StatusGreen, new Vector2(254f, 393f), 30f, HorizontalAlignment.Left).Text = "HP";
                 Label hp = Text(boldFont, 16, StatusInk, new Vector2(284f, 393f), 100f, HorizontalAlignment.Right);
-                Text(boldFont, 16, StatusGreen, new Vector2(254f, 413f), 30f, HorizontalAlignment.Left).Text = "FP";
-                Label fp = Text(boldFont, 16, StatusInk, new Vector2(270f, 413f), 50f, HorizontalAlignment.Right);
-                column.AddChild(new ColorRect { Color = StatusEdge, Position = new Vector2(322f, 414f), Size = new Vector2(63f, 18f), MouseFilter = MouseFilterEnum.Ignore });
-                column.AddChild(new ColorRect { Color = StatusBarGround, Position = new Vector2(323f, 415f), Size = new Vector2(61f, 8f), MouseFilter = MouseFilterEnum.Ignore });
+                // the FP row: its label, figure, gauge and force segments, which "FORCE LEVEL UP !" stands in for a while
+                var fpRow = new Control { Name = "FpRow", Size = new Vector2(640f, 448f), MouseFilter = MouseFilterEnum.Ignore };
+                column.AddChild(fpRow);
+                Label RowText(Font? font, Color colour, Vector2 at, float w, HorizontalAlignment align)
+                {
+                    Label label = Text(font, 16, colour, at, w, align);
+                    column.RemoveChild(label);
+                    fpRow.AddChild(label);
+                    return label;
+                }
+                RowText(boldFont, StatusGreen, new Vector2(254f, 413f), 30f, HorizontalAlignment.Left).Text = "FP";
+                Label fp = RowText(boldFont, StatusInk, new Vector2(270f, 413f), 50f, HorizontalAlignment.Right);
+                fpRow.AddChild(new ColorRect { Color = StatusEdge, Position = new Vector2(322f, 414f), Size = new Vector2(63f, 18f), MouseFilter = MouseFilterEnum.Ignore });
+                fpRow.AddChild(new ColorRect { Color = StatusBarGround, Position = new Vector2(323f, 415f), Size = new Vector2(61f, 8f), MouseFilter = MouseFilterEnum.Ignore });
                 var fill = new ColorRect { Color = StatusBarFill, Position = new Vector2(323f, 415f), Size = new Vector2(0f, 8f), MouseFilter = MouseFilterEnum.Ignore };
-                column.AddChild(fill);
+                fpRow.AddChild(fill);
+                var segments = new ColorRect[4];
                 for (int seg = 0; seg < 4; seg++)
-                    column.AddChild(new ColorRect { Color = StatusForce, Position = new Vector2(323f + seg * 15.5f, 425f), Size = new Vector2(14f, 6f), MouseFilter = MouseFilterEnum.Ignore });
+                    fpRow.AddChild(segments[seg] = new ColorRect { Color = StatusForce, Position = new Vector2(323f + seg * 15.5f, 425f), Size = new Vector2(14f, 6f), MouseFilter = MouseFilterEnum.Ignore });
+                Label forceUp = Text(boldFont, 16, StatusGreen, new Vector2(254f, 413f), 131f, HorizontalAlignment.Center);
+                forceUp.Name = "ForceLevelUp";
+                forceUp.Text = "FORCE LEVEL UP !";
+                forceUp.Visible = false;
+                // retail narrows the words to the row's span, from the label's x 254 to the gauge's end at 385
+                if (boldFont is not null)
+                {
+                    float wide = boldFont.GetStringSize(forceUp.Text, HorizontalAlignment.Left, -1, 16).X;
+                    if (wide > 131f)
+                    {
+                        forceUp.HorizontalAlignment = HorizontalAlignment.Left;
+                        forceUp.Size = new Vector2(wide, 18f);
+                        forceUp.Scale = new Vector2(131f / wide, 1f);
+                    }
+                }
+                _statusForce.Add(new StatusForceRow(fpRow, segments, forceUp, party[i].ForceLevel));
                 _statusLayer.AddChild(column);
                 _statusColumns.Add((name, hp, fp, fill));
             }
@@ -1015,6 +1057,13 @@ public partial class BattleScene : Control
             hp.Text = $"{m.Hp,3}/ {m.MaxHp,3}";
             fp.Text = m.Fp.ToString(CultureInfo.InvariantCulture);
             fill.Size = new Vector2(61f * Math.Clamp(m.Fp, 0, 100) / 100f, 8f);
+            // a lit segment for each 25 FP; a level gained shows "FORCE LEVEL UP !" in the row a while (10:13.75 to 10:15)
+            StatusForceRow force = _statusForce[i];
+            for (int seg = 0; seg < force.Segments.Length; seg++) force.Segments[seg].Color = m.ForceLevel > seg ? StatusForceLit : StatusForce;
+            if (m.ForceLevel > force.Level) force.ShowFor = ForceLevelUpSeconds;
+            force.Level = m.ForceLevel;
+            force.Row.Visible = force.ShowFor <= 0f;
+            force.Message.Visible = force.ShowFor > 0f;
         }
     }
     private PanelContainer? _logPanel;
@@ -4498,6 +4547,14 @@ public partial class BattleScene : Control
 
     public override void _Process(double delta)
     {
+        foreach (StatusForceRow force in _statusForce)
+        {
+            if (force.ShowFor <= 0f) continue;
+            force.ShowFor -= (float)delta;
+            if (force.ShowFor > 0f) continue;
+            force.Row.Visible = true;
+            force.Message.Visible = false;
+        }
         Vector2 vpNow = GetViewport().GetVisibleRect().Size;
         if (vpNow.X >= 320f && vpNow.Y >= 240f && (MathF.Abs(Size.X - vpNow.X) > 1f || MathF.Abs(Size.Y - vpNow.Y) > 1f))
             Size = vpNow;

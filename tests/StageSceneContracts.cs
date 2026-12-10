@@ -825,6 +825,24 @@ public partial class StageSceneContracts : Node
                     if (soloBtl.FindChild("HitCounter", true, false) is not Control { Visible: true })
                         throw new InvalidOperationException("Two hits in one action show no hit count, as the longplay's battle does.");
                     SaveScreen(Path.Combine(captureDir, "solo_06_hits.png"));
+                    // FP passing 25 lights the first force segment and stands "FORCE LEVEL UP !" in the FP row a while,
+                    // as the longplay's 19 to 25 does (10:13.75 to 10:15)
+                    if (ngWorld.Party.Count > 0 && soloBtl.Battle?.Outcome is Wild3BattleOutcome.Ongoing)
+                    {
+                        Wild3PartyMember forceMember = ngWorld.Party[0];
+                        int fpWas = forceMember.Fp;
+                        forceMember.Fp = 24;
+                        await Frames(2);
+                        forceMember.Fp = 26;
+                        await Frames(3);
+                        if (soloBtl.FindChild("ForceLevelUp", true, false) is not Label { Visible: true })
+                            throw new InvalidOperationException("FP passing 25 shows no \"FORCE LEVEL UP !\" in the status window, as the longplay's does.");
+                        SaveScreen(Path.Combine(captureDir, "solo_06b_force_level_up.png"));
+                        await Frames(100);
+                        if (soloBtl.FindChild("ForceLevelUp", true, false) is Label { Visible: true })
+                            throw new InvalidOperationException("\"FORCE LEVEL UP !\" stays in the status window; the longplay's gives way to the FP row.");
+                        forceMember.Fp = fpWas;
+                    }
                     for (int turn = 0; turn < 30 && soloBtl.Battle is { Outcome: Wild3BattleOutcome.Ongoing }; turn++)
                     {
                         soloBtl.ConfirmCommand();
