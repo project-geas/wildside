@@ -213,6 +213,30 @@ public sealed class Wild3SysArchive
     /// Decodes an 8-bit indexed sheet from <see cref="ExpandedBlocks"/> (e.g. blocks 7–10 = 256×256 Drifter character
     /// sheets) into RGBA8 pixels using 256-colour CSM1-unswizzled palette <paramref name="palette256Index"/> from block 0.
     /// </summary>
+    /// <summary>The 256-colour palette of block 0 the interface's icons are drawn in (block 0's bytes from 0x4400).</summary>
+    public const int IconPalette = 17;
+
+    /// <summary>Colours eight-bit palette indexes by 256-colour palette <paramref name="palette256Index"/> of block 0.</summary>
+    public byte[] ColourIndexes(ReadOnlySpan<byte> indexes, int palette256Index)
+    {
+        int palBase = palette256Index * 1024;
+        if (palBase < 0 || palBase + 1024 > PaletteBytes.Length) return [];
+        byte[] rgba = new byte[indexes.Length * 4];
+        for (int i = 0; i < indexes.Length; i++)
+        {
+            int ci = indexes[i];
+            int blk = ci & 0x18;
+            if (blk == 0x08) ci += 8;
+            else if (blk == 0x10) ci -= 8;
+            int p = palBase + ci * 4;
+            rgba[i * 4] = PaletteBytes[p];
+            rgba[i * 4 + 1] = PaletteBytes[p + 1];
+            rgba[i * 4 + 2] = PaletteBytes[p + 2];
+            rgba[i * 4 + 3] = (byte)Math.Min(255, PaletteBytes[p + 3] * 2);
+        }
+        return rgba;
+    }
+
     public byte[] Decode8BppSheetRgba(int blockIndex, int width, int palette256Index)
     {
         Wild3SysBlock? found = null;

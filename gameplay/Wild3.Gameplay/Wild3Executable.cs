@@ -114,6 +114,27 @@ public sealed class Wild3Executable
     /// </summary>
     public IReadOnlyList<uint> MapSlices { get; }
 
+    /// <summary>
+    /// The interface's icons: 24 by 20 pixels each, eight bits a pixel, kept one after another from 0x30B690 (the draw
+    /// at 0x1268xx passes 24, 20 and 0x30B690 + 480 times the icon to the upload at 0x11ddd0, which sends them as
+    /// PSMT8). They are coloured by SYS.BIN's palette <see cref="Wild3SysArchive.IconPalette"/>. The first row holds
+    /// the action window's blue diamond (0), the System window's row icons (Controller 5, Sound 6, Compass 7, Battle
+    /// Speed 8, Battle Command 9, Cursor 10, Screen 11, Screen Saver 12, Load 13) and its grey and green choice boxes
+    /// (14, 15); the item icons follow.
+    /// </summary>
+    public const uint IconSheetAddress = 0x0030B690;
+    public const int IconWidth = 24, IconHeight = 20, IconCount = 245;
+
+    private readonly byte[] _icons;
+
+    /// <summary>One interface icon's palette indexes, row by row, or none when there is no such icon.</summary>
+    public byte[] Icon(int index)
+    {
+        int size = IconWidth * IconHeight;
+        if (index < 0 || index >= IconCount || (index + 1) * size > _icons.Length) return [];
+        return _icons.AsSpan(index * size, size).ToArray();
+    }
+
     /// <summary>Where the table of experience is kept, and how many levels it reaches.</summary>
     public const uint ExperienceTableAddress = 0x004DBB34;
     public const int ExperienceLevels = 99;
@@ -176,6 +197,10 @@ public sealed class Wild3Executable
         for (int index = 0; index < ExperienceLevels; index++)
             levels[index] = BinaryPrimitives.ReadInt32LittleEndian(bytes.AsSpan(experience + index * 4, 4));
         ExperienceTable = levels;
+        int icons = OffsetOf(IconSheetAddress);
+        if (icons < 0 || icons + IconCount * IconWidth * IconHeight > bytes.Length)
+            throw new InvalidDataException("The executable is too small to hold the interface's icons.");
+        _icons = bytes.AsSpan(icons, IconCount * IconWidth * IconHeight).ToArray();
         StageRegions = ReadStageRegions(bytes);
         StageImages = ReadStageImages(bytes);
         StageChanges = Wild3StageSlots.ReadChanges(

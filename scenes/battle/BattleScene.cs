@@ -66,11 +66,21 @@ public partial class BattleScene : Control
             Position = new Vector2(3f, 9f), Size = new Vector2(312f, 26f), MouseFilter = MouseFilterEnum.Ignore,
         });
         _actionBanner.AddChild(new ColorRect { Color = StatusEdge, Position = new Vector2(2f, 2f), Size = new Vector2(314f, 4f), MouseFilter = MouseFilterEnum.Ignore });
-        _actionBannerLabel = new Label { Position = new Vector2(0f, 10f), Size = new Vector2(318f, 22f), HorizontalAlignment = HorizontalAlignment.Center, MouseFilter = MouseFilterEnum.Ignore };
+        // the name follows the blue diamond (icon 0), the two centred together: "Shoot" at 912 s has the diamond's cell
+        // at (284, 19) and the word from x 307
+        var bannerRow = new HBoxContainer { Name = "ActionBannerRow", Position = new Vector2(0f, 10f), Size = new Vector2(318f, 22f), Alignment = BoxContainer.AlignmentMode.Center, MouseFilter = MouseFilterEnum.Ignore };
+        bannerRow.AddThemeConstantOverride("separation", -1);
+        bannerRow.AddChild(new TextureRect
+        {
+            Name = "ActionBannerGem", Texture = _content.LoadInterfaceIcon(0), CustomMinimumSize = new Vector2(24f, 20f),
+            StretchMode = TextureRect.StretchModeEnum.KeepCentered, SizeFlagsVertical = Control.SizeFlags.ShrinkCenter, MouseFilter = MouseFilterEnum.Ignore,
+        });
+        _actionBannerLabel = new Label { MouseFilter = MouseFilterEnum.Ignore };
         if (_content.CreateGodotFont(Wild3FontFace.Main24) is { } bannerFont) _actionBannerLabel.AddThemeFontOverride("font", bannerFont);
         _actionBannerLabel.AddThemeFontSizeOverride("font_size", 20);
         _actionBannerLabel.AddThemeColorOverride("font_color", StatusInk);
-        _actionBanner.AddChild(_actionBannerLabel);
+        bannerRow.AddChild(_actionBannerLabel);
+        _actionBanner.AddChild(bannerRow);
         _statusLayer.AddChild(_actionBanner);
         BuildTargetWindow(stripes);
         BuildSystemWindow(stripes);
@@ -216,7 +226,7 @@ public partial class BattleScene : Control
 
     private Control? _systemWindow;
     private Panel? _systemChoice;
-    private readonly List<(Panel Left, Panel Right)> _systemMarks = [];
+    private readonly List<(TextureRect Left, TextureRect Right)> _systemMarks = [];
     private int _systemRow = 1;
 
     /// <summary>Whether the System window is open over the battle.</summary>
@@ -269,6 +279,14 @@ public partial class BattleScene : Control
         });
         _systemWindow.AddChild(new ColorRect { Color = StatusLight, Position = new Vector2(428f, 45f), Size = new Vector2(112f, 2f), MouseFilter = MouseFilterEnum.Ignore });
         Text("System", StatusLight, new Vector2(460f, 23f), 80f);
+        TextureRect Icon(int index, Vector2 at)
+        {
+            var icon = new TextureRect { Texture = _content.LoadInterfaceIcon(index), Position = at, Size = new Vector2(24f, 20f), MouseFilter = MouseFilterEnum.Ignore };
+            _systemWindow!.AddChild(icon);
+            return icon;
+        }
+        // the tab carries the controller's icon, the rows their own (Load 13, then 5 to 12), at the spots the longplay shows
+        Icon(5, new Vector2(430f, 27f));
         _systemChoice = new Panel { Position = new Vector2(92f, 69f), Size = new Vector2(458f, 22f), MouseFilter = MouseFilterEnum.Ignore };
         _systemChoice.AddThemeStyleboxOverride("panel", new StyleBoxFlat
         {
@@ -276,19 +294,16 @@ public partial class BattleScene : Control
             BorderWidthLeft = 1, BorderWidthTop = 1, BorderWidthRight = 1, BorderWidthBottom = 1,
         });
         _systemWindow.AddChild(_systemChoice);
-        Panel Mark(Vector2 at)
-        {
-            var mark = new Panel { Position = at, Size = new Vector2(13f, 13f), MouseFilter = MouseFilterEnum.Ignore };
-            _systemWindow!.AddChild(mark);
-            return mark;
-        }
         for (int row = 0; row < SystemRows.Length; row++)
         {
             float y = 61f + row * 25f;
             bool offered = row > 0;
+            TextureRect rowIcon = Icon(row == 0 ? 13 : 4 + row, new Vector2(96f, 60f + row * 25f));
+            if (!offered) rowIcon.Modulate = new Color(1f, 1f, 1f, 0.45f);
             Text(SystemRows[row].Label, offered ? StatusInk : new Color(StatusInk, 0.35f), new Vector2(117f, y), 168f);
             if (!offered) { _systemMarks.Add((null!, null!)); continue; }
-            _systemMarks.Add((Mark(new Vector2(287f, y + 6f)), Mark(new Vector2(430f, y + 6f))));
+            // each choice's box is an icon of its own: 15 green when taken, 14 grey when not
+            _systemMarks.Add((Icon(14, new Vector2(284f, 60f + row * 25f)), Icon(14, new Vector2(428f, 60f + row * 25f))));
             Text(SystemRows[row].Left, StatusInk, new Vector2(304f, y), 120f);
             Text(SystemRows[row].Right, StatusInk, new Vector2(448f, y), 100f);
         }
@@ -327,13 +342,12 @@ public partial class BattleScene : Control
     private void RefreshSystemWindow()
     {
         if (_systemWindow is null) return;
-        var chosen = new StyleBoxFlat { BgColor = Color.Color8(64, 160, 40), BorderColor = StatusEdge, BorderWidthLeft = 2, BorderWidthTop = 2, BorderWidthRight = 2, BorderWidthBottom = 2 };
-        var other = new StyleBoxFlat { BgColor = Color.Color8(96, 96, 88), BorderColor = StatusEdge, BorderWidthLeft = 2, BorderWidthTop = 2, BorderWidthRight = 2, BorderWidthBottom = 2 };
+        Texture2D? chosen = _content.LoadInterfaceIcon(15), other = _content.LoadInterfaceIcon(14);
         for (int row = 1; row < _systemMarks.Count; row++)
         {
             bool right = SystemRight(row);
-            _systemMarks[row].Left.AddThemeStyleboxOverride("panel", right ? other : chosen);
-            _systemMarks[row].Right.AddThemeStyleboxOverride("panel", right ? chosen : other);
+            _systemMarks[row].Left.Texture = right ? other : chosen;
+            _systemMarks[row].Right.Texture = right ? chosen : other;
         }
         if (_systemChoice is not null) _systemChoice.Position = new Vector2(92f, 59f + _systemRow * 25f);
     }
@@ -510,6 +524,9 @@ public partial class BattleScene : Control
     /// Drifters (65 to 318 and 322 to 575, y 44 to 213 and 217 to 387) with LV and name, HP, VIT and its gauge, EXP won
     /// and held, NXT and the condition, and a bar (y 390 to 431) with the Gella won and held, the button and EXIT.
     /// </summary>
+    /// <summary>Where the items' icons begin among the interface's icons: item n is icon 64 + n (the draw at 0x126840).</summary>
+    private const int ItemIconBase = 64;
+
     private void ShowResultsPage(int page)
     {
         if (_statusLayer is null || _content is null || Battle is not { } battle) return;
@@ -571,10 +588,14 @@ public partial class BattleScene : Control
                 foreach (IGrouping<int, int> drop in battle.DroppedItems.GroupBy(id => id))
                 {
                     string name = drop.Key >= 0 && drop.Key < catalog.ItemNames.Count ? catalog.ItemNames[drop.Key] : "";
+                    // each item's own icon (64 + the item's number), as the longplay's Heal Berry at (296, 88)
+                    root.AddChild(new TextureRect { Texture = _content.LoadInterfaceIcon(ItemIconBase + drop.Key), Position = new Vector2(296f, 88f + row * 21f), Size = new Vector2(24f, 20f), MouseFilter = MouseFilterEnum.Ignore });
                     Text(name, 316f, 98f + row * 21f, 150f, StatusInk, false, 17);
                     Text(drop.Count().ToString(CultureInfo.InvariantCulture), 440f, 98f + row * 21f, 45f, StatusInk, true, 15, HorizontalAlignment.Right);
                     if (++row >= 6) break;
                 }
+            // no item: the longplay's list reads "Nothing" (1402 s), in the item names' column
+            if (row == 0) Text("Nothing", 296f, 98f, 150f, StatusInk, false, 17);
             Text("⊗", 366f, 266f, 22f, Color.Color8(60, 60, 70), false, 20);
             Text("NEXT PAGE", 400f, 266f, 110f, green, true, 15);
         }

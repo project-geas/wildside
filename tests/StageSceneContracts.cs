@@ -536,6 +536,16 @@ public partial class StageSceneContracts : Node
                     if (!soloBtl.SystemWindowOpen || soloBtl.FindChild("SystemWindow", true, false) is not Control { Visible: true })
                         throw new InvalidOperationException("Select does not open the battle's System window.");
                     SaveScreen(Path.Combine(captureDir, "solo_01b_system.png"));
+                    // the System window's icons are the executable's: rows 13 and 5 to 12, boxes 14 and 15, all 24 by 20
+                    var iconContent = GetNode<Runtime.RetailContent>("/root/RetailContent");
+                    foreach (int iconIndex in new[] { 0, 5, 12, 13, 14, 15 })
+                        if (iconContent.LoadInterfaceIcon(iconIndex) is not { } iconTex || iconTex.GetWidth() != 24 || iconTex.GetHeight() != 20
+                            || iconTex.GetImage().GetPixel(12, 10).A <= 0f && iconTex.GetImage().GetPixel(8, 10).A <= 0f)
+                            throw new InvalidOperationException($"Interface icon {iconIndex} did not decode from the executable as a 24 by 20 picture.");
+                    // the green box is green: retail's taken choice
+                    Color greenBox = iconContent.LoadInterfaceIcon(15)!.GetImage().GetPixel(12, 10);
+                    if (!(greenBox.G > greenBox.R + 0.2f && greenBox.G > greenBox.B + 0.2f))
+                        throw new InvalidOperationException($"Interface icon 15 (the taken choice's box) is {greenBox}, not green.");
                     bool wasCustom = ngWorld.ControllerCustomize;
                     soloBtl._UnhandledInput(new InputEventAction { Action = "ps_right", Pressed = true });
                     if (!ngWorld.ControllerCustomize) throw new InvalidOperationException("The System window's right press did not take Controller's Customize.");
@@ -1281,7 +1291,7 @@ public partial class StageSceneContracts : Node
                     throw new InvalidOperationException($"Critter retail stats mismatch: HP={critterStats.MaxHp} EXP={critterStats.Exp} Gella={critterStats.Gella} Lv={critterStats.Level}.");
                 var gobStats = monsters.DecodeStats(monStream, 98)
                     ?? throw new InvalidOperationException("Wild3MonsterArchive did not decode Gob (98) stats.");
-                if (gobStats.MaxHp != 27 || gobStats.Level != 1 || gobStats.DropItemId != 7 || gobStats.DropRate != 30)
+                if (gobStats.MaxHp != 27 || gobStats.Level != 1 || gobStats.DropItemId != 0 || gobStats.DropRate != 7)
                     throw new InvalidOperationException($"Gob retail stats/drop mismatch: HP={gobStats.MaxHp} Lv={gobStats.Level} drop={gobStats.DropItemId}@{gobStats.DropRate}%.");
                 // two Gobs pay 2 EXP and 4 Gella in the longplay's Results (946.5 s)
                 if (gobStats.Exp != 1 || gobStats.Gella != 2)

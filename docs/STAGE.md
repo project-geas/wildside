@@ -1367,3 +1367,25 @@ through the console's video-memory layout, which is not yet modelled. SYS.BIN's 
 digits and frame pieces but no icons; its blocks 7 to 11 are character and weapon textures. BTLOVR.BIN holds 192 small
 code overlays named batlo###.bin (loaded at 0x1980000), and BTLDMEP.BIN 77 named batld*.bin; they are likely the
 monsters' battle routines, which would decide the action an enemy takes.
+
+## The interface's icons
+
+The icons are 24 by 20 pixels, eight bits a pixel, kept one after another in the executable from 0x30B690 (file
+offset 0x20D790), 480 bytes each; the draw at 0x126840 passes 24, 20 and 0x30B690 + 480 times the icon to the upload
+at 0x11ddd0, which sends them to video memory as PSMT8 with the palette at 0x2318, filled from SYS.BIN block 0's bytes
+0x4400 on (256-colour palette 17, CSM1 order). Against the longplay's System window that palette fits far better than
+any other (mean difference 59 against 120 for the next). The sheet runs to about 245 icons:
+
+- 0 the blue diamond before an action's name (the "Shoot" banner at 912 s has it at (284, 19) with the word from 307);
+- 5 to 13 the System window's rows (Controller, Sound, Compass, Battle Speed, Battle Command, Cursor, Screen, Screen
+  Saver, Load), drawn at (96, 60 + 25 row), the controller's also on the tab at (430, 27);
+- 14 and 15 the System window's grey and green choice boxes, at x 284 and 428;
+- 64 + n item n's icon (the draw computes 0x40 + the item; 0x100, no item, is icon 63): Heal Berry (0) at (296, 88) on
+  the Results page; the Results list reads "Nothing" when no item drops.
+
+## Monster drops
+
+A monster's stats block holds items with their chances in percent: +0x0C with +0x0E, and +0x10 and +0x12 with +0x14
+and +0x16. The first is the drop and the second the steal; 0xFFFF is no item. Gob holds Heal Berry at 7, Heal Berry at
+30 and Potion Berry at 15, and the longplay's Gobs leave a Heal Berry. (We had read the 7, a chance, as the item, which
+made Gob drop a Pinwheel.) Which pair retail uses for dropping and which for stealing is not yet read.

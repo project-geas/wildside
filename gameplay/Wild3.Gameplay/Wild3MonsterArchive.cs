@@ -237,10 +237,15 @@ public sealed class Wild3MonsterArchive
         int aim = BinaryPrimitives.ReadUInt16LittleEndian(s.Slice(0x20, 2));
         int eva = BinaryPrimitives.ReadUInt16LittleEndian(s.Slice(0x22, 2));
         int rfx = BinaryPrimitives.ReadUInt16LittleEndian(s.Slice(0x24, 2));
-        int dropItem = BinaryPrimitives.ReadUInt16LittleEndian(s.Slice(0x0E, 2));
-        int stealItem = BinaryPrimitives.ReadUInt16LittleEndian(s.Slice(0x12, 2));
-        int dropRate = BinaryPrimitives.ReadUInt16LittleEndian(s.Slice(0x14, 2));
-        int stealRate = BinaryPrimitives.ReadUInt16LittleEndian(s.Slice(0x16, 2));
+        // items and their chances in percent: +0x0C with +0x0E, then +0x10 and +0x12 with +0x14 and +0x16. Gob holds
+        // Heal Berry at 7, Heal Berry at 30 and Potion Berry at 15; the longplay's Gobs leave a Heal Berry. The first
+        // pair is taken as the drop and the second as the steal; which pair retail uses for which is not yet read.
+        int dropItem = BinaryPrimitives.ReadUInt16LittleEndian(s.Slice(0x0C, 2));
+        int dropRate = BinaryPrimitives.ReadUInt16LittleEndian(s.Slice(0x0E, 2));
+        int stealItem = BinaryPrimitives.ReadUInt16LittleEndian(s.Slice(0x10, 2));
+        int stealRate = BinaryPrimitives.ReadUInt16LittleEndian(s.Slice(0x14, 2));
+        if (dropItem == 0xFFFF) dropRate = 0;
+        if (stealItem == 0xFFFF) stealRate = 0;
         int level = BinaryPrimitives.ReadUInt16LittleEndian(s.Slice(0x2C, 2));
         if (hp <= 0) return null;
         var actions = new List<int>();

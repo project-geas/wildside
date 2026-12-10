@@ -447,6 +447,20 @@ public partial class RetailContent : Node
         return LoadSysPicture(blockIndex, sheetWidth, rect, sys.Clut16(clutBlock, secondHalf));
     }
 
+    private readonly Dictionary<int, ImageTexture> _icons = [];
+
+    /// <summary>One of the interface's 24 by 20 icons, from the executable, in SYS.BIN's icon palette.</summary>
+    public ImageTexture? LoadInterfaceIcon(int index)
+    {
+        if (_icons.TryGetValue(index, out ImageTexture? held)) return held;
+        if (SysArchive is not { } sys || Executable is not { } exe) return null;
+        byte[] indexes = exe.Icon(index);
+        if (indexes.Length == 0) return null;
+        byte[] rgba = sys.ColourIndexes(indexes, Wild3SysArchive.IconPalette);
+        if (rgba.Length == 0) return null;
+        return _icons[index] = CreateRgbaTexture(Wild3Executable.IconWidth, Wild3Executable.IconHeight, rgba);
+    }
+
     /// <summary>A rectangle of one of <c>SYS/SYS.BIN</c>'s 4-bit sheets in <paramref name="palette"/>.</summary>
     public ImageTexture? LoadSysPicture(int blockIndex, int sheetWidth, (int X, int Y, int Width, int Height) rect, Color32[] palette)
     {
