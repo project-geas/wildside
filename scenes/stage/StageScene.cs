@@ -603,6 +603,45 @@ public partial class StageScene : Node3D
 
     private TextureRect? _choiceMark;
 
+    // The window's "more" arrow: block 2's down-pointing mark, green, at the foot of the window once its page is all
+    // shown. The longplay's book (676 s) draws it 22 by 16 from (309, 420) and blinks it, 20 frames on in every 50.
+    private TextureRect? _pageArrow;
+    private float _pageArrowClock;
+    private const int PageArrowCycleFrames = 50, PageArrowOnFrames = 20;
+
+    private void UpdatePageArrow(double delta)
+    {
+        bool waiting = _dialogueLabel is { VisibleCharacters: -1 } && _dialogueWindow is { Visible: true }
+            && _choiceAnswers == 0 && _dialogueAutoAdvanceTimer <= 0f;
+        if (!waiting)
+        {
+            _pageArrowClock = 0f;
+            if (_pageArrow is not null) _pageArrow.Visible = false;
+            return;
+        }
+        if ((_pageArrow is null || !GodotObject.IsInstanceValid(_pageArrow)) && _dialoguePanel is not null)
+        {
+            _pageArrow = new TextureRect
+            {
+                Name = "PageArrow",
+                Texture = _content.LoadSysMark(Wild3SysArchive.ChoiceMark, new Color(94 / 255f, 136 / 255f, 41 / 255f)),
+                ExpandMode = TextureRect.ExpandModeEnum.IgnoreSize,
+                StretchMode = TextureRect.StretchModeEnum.Scale,
+                Position = new Vector2(309f, 420f),
+                Size = new Vector2(22f, 16f),
+                MouseFilter = Control.MouseFilterEnum.Ignore,
+            };
+            _dialoguePanel.AddChild(_pageArrow);
+        }
+        if (_pageArrow is null) return;
+        int frame = (int)(_pageArrowClock / Ps2FrameSeconds) % PageArrowCycleFrames;
+        _pageArrow.Visible = frame < PageArrowOnFrames;
+        _pageArrowClock += (float)delta;
+    }
+
+    /// <summary>Whether the window's "more" arrow is drawn now.</summary>
+    public bool PageArrowShown => _pageArrow is { Visible: true } && _dialoguePanel is { Visible: true };
+
     /// <summary>
     /// The Character Selection hangs the disc's green triangle (SYS block 2) over the chosen Drifter's head, in the
     /// green the longplay shows it: a mark of the picture, drawn at half its width (11 by 21 of the 640 by 448 picture)
@@ -4237,7 +4276,9 @@ public partial class StageScene : Node3D
             if (_choiceAnswers > 0 && _dialogueLabel is { VisibleCharacters: -1 } && _choicePanel is not { Visible: true })
                 ShowChoiceMenu(_choiceAnswers == 2 && _eventHost?.ShownMessages is { Count: > 0 } shown2 && shown2[^1].Choice == 9);
             LayoutDialogueWindow();
+            UpdatePageArrow(delta);
         }
+        else if (_pageArrow is not null) _pageArrow.Visible = false;
         if (_eventVm is not { } vm || _eventMachine is not { } machine) return;
         if (_scriptCutsceneMode && machine.Status == ScriptStatus.Finished)
         {
@@ -5347,12 +5388,13 @@ public partial class StageScene : Node3D
     {
         string cleaned = CleanRetailEventText(raw);
         if (cleaned.Length == 0) return [];
-        string[] parts = cleaned.Split('@', StringSplitOptions.RemoveEmptyEntries);
+        // each '@' opens a page under the corner quote, and stays at its head for the page to be drawn so
+        string[] parts = System.Text.RegularExpressions.Regex.Split(cleaned, "(?=@)");
         var pages = new List<string>(parts.Length);
         foreach (string part in parts)
         {
             string trimmed = part.Trim();
-            if (trimmed.Length > 0) pages.Add(trimmed);
+            if (trimmed.Trim('@').Trim().Length > 0) pages.Add(trimmed);
         }
         return pages.Count > 0 ? pages.ToArray() : [cleaned];
     }
@@ -5364,8 +5406,12 @@ public partial class StageScene : Node3D
         // The disc breaks its own lines; a speaker's lines open with a corner quote and the lines under it are set in by
         // the quote's width, as the retail window sets them.
         bool spoken = !_windowIsAnnouncement && _activeDialogueSpeaker.Length > 0;
+        // a page the disc opens with '@' is set under the corner quote, with a speaker or without: d01's book reads
+        // "「Just like birds of passage," in a window of no speaker (676 s); narration has no '@' and no quote
+        bool quoted = page.StartsWith('@');
+        if (quoted) page = page[1..].TrimStart();
         string wrapped = _content.RetailFont is { } rf ? rf.WrapText(page, spoken ? 400f : 560f, Wild3FontFace.Main24) : page;
-        if (spoken && HasDialogueLetters(wrapped)) wrapped = "\u300C" + wrapped.Replace("\n", "\n  ");
+        if (quoted && HasDialogueLetters(wrapped)) wrapped = "\u300C" + wrapped.Replace("\n", "\n  ");
         // a notice's later lines hang under the text after its star: the library's notice sets them 17 pixels in
         else if (wrapped.StartsWith('*')) wrapped = wrapped.Replace("\n", "\n" + Runtime.RetailContent.NoticeIndent);
         _dialogueLabel.Text = wrapped;
@@ -5410,7 +5456,7 @@ public partial class StageScene : Node3D
         float frameWidth = vp.Y * 4f / 3f;
         _dialoguePanel.Scale = new Vector2(frameWidth / 640f, vp.Y / 448f);
         _dialoguePanel.Position = new Vector2((vp.X - frameWidth) * 0.5f, 0f);
-        bool announcement = _windowIsAnnouncement || _activeDialogueSpeaker.Length == 0;
+        bool announcement = _windowIsAnnouncement || (_activeDialogueSpeaker.Length == 0 && !_windowFramed);
         if (_speakerTab is not null && _speakerLabel is not null)
         {
             // the tab fits the speaker's name, with the slant of its right edge after it

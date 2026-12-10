@@ -174,6 +174,8 @@ public partial class StageScene
     private bool _scriptCutsceneMode;
     private float _dialogueAutoAdvanceTimer;
     private bool _windowIsAnnouncement;
+    // the open window is the parchment window by its own style, so its lines are drawn in it even with no speaker
+    private bool _windowFramed;
 
     /// <summary>Where a notice window's lines start: 12 and 14 in from its corner, or null with no notice window.</summary>
     private Vector2? _announcementTextAt;
@@ -343,6 +345,7 @@ public partial class StageScene
             if (_dialoguePanel is not null) _dialoguePanel.Visible = false;
             _dialogueAutoAdvanceTimer = 0f;
             _windowIsAnnouncement = false;
+            _windowFramed = false;
             _announcementTextAt = null;
         };
     }
@@ -1349,8 +1352,10 @@ public partial class StageScene
 
     private void HandleScriptWindowOpen(WildArmsWindow window)
     {
-        // a wide mode-3 window is an announcement: bare lines with no window, laid out with the dialogue layer
-        _windowIsAnnouncement = window.Mode == 3 && window.Width >= 200 && window.Height >= 48;
+        // a window's frame is its style's low two bits: 0 the parchment window (d01's book pages, style 0x80 at 24, 288),
+        // 2 bare lines (the library's notice, 0x12 at 24, 32) and 3 the black caption box
+        _windowIsAnnouncement = window.Mode == 3 && (window.Style & 3) >= 2 && window.Width >= 200 && window.Height >= 48;
+        _windowFramed = window.Mode == 3 && (window.Style & 3) == 0 && window.Width >= 200 && window.Height >= 48;
         // the longplay's library notice opens its window at (24, 32) and its first letter's ink starts at (38, 46)
         _announcementTextAt = _windowIsAnnouncement ? new Vector2(window.X + 12f, window.Y + 14f) : null;
         // style 3 is a black box with its lines centred in it: "Two weeks before the fateful encounter..." in

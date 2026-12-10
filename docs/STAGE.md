@@ -1526,3 +1526,51 @@ A stage entered straight into the room its scripts warp to (the prologue's start
 where that warp stands the player, turned as its last number says. d01's warp (8, 735, -69, 175, 1024) puts Virginia by
 room 8's east door, looking west, as the longplay's first field picture shows (637.9 s). That door's own point (3, at
 805, -70, 170) is a step to her right.
+
+## A window's frame, the corner quote and the arrow
+
+A mode-3 window (opcode 0x03) gives a style, a place and a size. The style's low two bits are its frame:
+- 0 is the parchment window. d01's book pages open style 0x80 at (24, 288), 592 by 136 (the subroutine at 0x79D298), and
+  the longplay draws them in the parchment window with no speaker tab (676 s).
+- 2 is bare lines. The book's prompt opens style 0x12 at (24, 32) (0x79D289), and the opening's announcement opens 0x22.
+- 3 is the black caption box ("Two weeks before the fateful encounter...").
+
+Across the disc's scripts style 0x02 is the most common (1,737 opens, at 24, 288), then 0x01, 0x22, 0x03, 0x12 and 0x80.
+
+A page that opens with `@` is set under the opening corner quote 「 (the font's `@`, code 0x8175), with its later lines
+set in. That holds with a speaker (`<1C>Hobgob Boss<11>@Gob-gob!`) or without one (the book's `@Just like birds of
+passage,`). Narration ("Her life and the village...") has no `@` and no quote. The interpreter keeps the `@` for the
+field to draw. Each `@` starts a page.
+
+Once a page is all shown and waits for the button, the window's foot carries a green down-pointing arrow. It is block 2's
+mark at (0, 120), the one the Character Selection hangs over the chosen Drifter, drawn 22 by 16 from (309, 420) in
+(94, 136, 41) (the video's 82, 119, 36 over its 0.87 level). It blinks: the longplay shows it for about 10 of every 25
+pictures, 20 of every 50 frames.
+
+d01's room 9 has two books. "(Birds of Passage)" reads "As its verdure recedes...", and "(To Those Who Come and Go)"
+reads "Just like birds of passage..." (the one the longplay's player opened).
+
+## The rooms' colour (open)
+
+Retail's d01 rooms are warm: dark away from the candles and yellow near them, with almost no blue (room 8 at 637.9 s,
+room 9 at 671 s). Ours show the rooms' baked corner colours over their textures, and those are dark and bluish: room 8's
+walls average (12, 17, 21) to (23, 25, 24) of 128, and its stone textures are neutral grey (palettes 0, 1, 5 and 6).
+Against the longplay, ours needs about (1, 1, 0.45) in room 8 and (0.9, 0.95, 0.2) in room 9 to match.
+
+The video's own colour is sound. The HUD's blue box and white words come out at the video's 0.87 level with their hue
+kept, and outdoors (Gob's Hideout from outside, 550 s) retail and ours have the same balance. The cast is the rooms'
+own:
+- d01's scripts set no scene tint (opcode 0x16 runs only in d50).
+- No room 8 material is additive, so nothing is drawn as a pool of light.
+- Reading the corner colours as blue, green, red turns the candle light blue, so they are red, green, blue.
+
+Block 1 of each slice holds two colour triples after the camera's numbers:
+- towns and the world map: 4096 (as built)
+- d01's rooms: (80, 90, 90), and (100, 100, 100) in room 7
+- d02: (70, 100, 110)
+- d04: (100, 90, 70)
+
+The code at 0x1C4AAC reads a record laid out like it (+0x0E to +0x12 as a vector, +0x14 to +0x18 scaled by a constant
+over 2048), but that record belongs to an actor. The corners go to the vector unit as four floats each (colour, place,
+texture), so the room's light is most likely applied there. Reading that program is the next step. Retail's casts differ
+by place: Jet's dungeon is green-yellow and the shrine at 61 to 73 minutes is deep blue.

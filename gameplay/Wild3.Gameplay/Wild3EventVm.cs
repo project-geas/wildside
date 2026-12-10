@@ -1411,10 +1411,9 @@ public sealed class Wild3EventVm
                     break;
             }
         }
-        string result = builder.ToString();
-        // '@' opens a speaker's lines and the field draws its corner quote itself; '*' opens a notice and is drawn
-        if (result.Length > 0 && result[0] == '@') result = result[1..];
-        return result;
+        // '@' opens a page drawn under the opening corner quote, with a speaker or without (the book's pages in d01),
+        // and stays for the field to draw; '*' opens a notice and is drawn as it is
+        return builder.ToString();
     }
 
     private static string DecodeShiftJis(ushort sjis)

@@ -564,8 +564,18 @@ public partial class StageSceneContracts : Node
                         if (ngScene.ConfirmChoice() != 0)
                             throw new InvalidOperationException("Confirming the bookshelf's question did not answer Yes.");
                         await Frames(2);
-                        if (!ngScene.ActiveDialogue.StartsWith("As its verdure recedes", StringComparison.Ordinal))
+                        if (!ngScene.ActiveDialogue.StartsWith("\u300CAs its verdure recedes", StringComparison.Ordinal))
                             throw new InvalidOperationException($"Answering Yes did not read the book: {ngScene.ActiveDialogue}");
+                        await Frames(150);
+                        // the page is drawn in the parchment window its style asks for (0x80), under the corner quote its
+                        // '@' asks for, and the window's green arrow blinks at its foot once the page is all shown
+                        if (ngScene.FindChild("PageArrow", true, false) is null)
+                            throw new InvalidOperationException("The book's page shows no arrow at the window's foot, as the longplay does (676 s).");
+                        bool arrowOn = false, arrowOff = false;
+                        for (int f = 0; f < 60; f++) { if (ngScene.PageArrowShown) arrowOn = true; else arrowOff = true; await Frames(1); }
+                        if (!arrowOn || !arrowOff)
+                            throw new InvalidOperationException("The window's arrow does not blink on the book's page, as the longplay's does.");
+                        SaveScreen(Path.Combine(captureDir, "d01_book_page.png"));
                         for (int f = 0; f < 30 && ngScene.EventStatus == Wol.Games.WildArms.Scripts.ScriptStatus.Waiting; f++) { ngScene.AdvanceEvent(); await Frames(2); }
                     }
                     foreach (var (townStage, file) in new[] { ("t01.bin", "08_ch1_boot_hill_t01.png"), ("t03.bin", "09_ch1_baskar_colony_t03.png") })
