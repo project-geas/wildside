@@ -1438,3 +1438,26 @@ low byte): bits 29 and 30 hold 0, 1 or 2, and bit 20 is set. They do not choose 
 palettes as textures (room 9's neighbours: slice 10 has 21 of each, 12 has 13, 13 has 21, 14 has 22), so the pairing
 of texture k with palette k stands. The warm cast is still to be found; the leads left are the d01 module's own code,
 which runs every frame, and the console's lighting setup around 0x144650, should it colour the rooms' corners.
+
+## What starts a room's events (open)
+
+Each room lists its event points in slice block 2: 32-byte records of (event entry, x, y, z, 0, heading, ...) after an
+empty first record. Gob's Hideout's doors are the low entries, one small script each that calls 0x79F3C8, sets game value
+0x1000 + n to 1 and warps: slice 8 holds 3 (to slice 7, at 805, -70, 170), 4 (to slice 9, at 245, -210, 315) and 5;
+slice 9 holds 6 (back to slice 8, at 245, -70, 35). The rest are things to examine, whose scripts open straight into their
+message (room 9's 77 to 89: "…catches your eye. Would you like to read it?"), with no test of the button in the
+script.
+
+Nothing in the record says which points start on contact and which on the button. The executable starts an event entry
+through 0x1774a0(entry, kind). The table of entries is the word at 0x664070, and the kinds run from 0x7d0 to 0x7d6, plus
+0x7ef. Its callers include:
+
+- 0x13864c, kind 0x7d0, entry 0xc3;
+- 0x138188 and 0x138988, kind 0x7d3, from an object's definition (+0x44, entry at +0xc, flags at +0x14, bit 0x400);
+- 0x1eb3b4, kind 0x7d6;
+- 0x1ecc9c, 0x1eccd0 and 0x1eccfc, kind 0x7ef. This is an object against object test that fires when the two are
+  within 100 units in x and z (40 for type 0x32) and between -250 and 46 apart in height.
+
+The objects' definitions are not block 2's records (+0xc there is empty), so how block 2's points become objects, and
+their kinds, is still to read. Until then our field does not walk from room to room; circle cycles the stage's events
+in turn, which retail does not do.
