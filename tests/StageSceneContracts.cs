@@ -708,6 +708,9 @@ public partial class StageSceneContracts : Node
                     // the turn opens on the first cross (Fight in the middle, 898.6 s); circle opens Fight's own cross
                     if (soloBtl.FindChild("CommandCross", true, false) is not Control { Visible: true })
                         throw new InvalidOperationException("The turn shows no command cross of the disc's icons, as the longplay's does.");
+                    // the ammo tab stands only with the Target window (899.5 s), not under the cross (898.5 s)
+                    if (soloBtl.FindChild("AmmoTab", true, false) is Node2D { Visible: true })
+                        throw new InvalidOperationException("The ammo tab stands under the command cross; the longplay shows it only while a target is chosen.");
                     soloBtl._UnhandledInput(evCircle);
                     await Frames(2);
                     SaveScreen(Path.Combine(captureDir, "solo_01c_fight_cross.png"));
@@ -715,6 +718,8 @@ public partial class StageSceneContracts : Node
                     await Frames(4);
                     if (soloBtl.FindChild("TargetWindow", true, false) is not Control { Visible: true })
                         throw new InvalidOperationException("Choosing a target shows no Target window, as the longplay's battle does.");
+                    if (soloBtl.FindChild("AmmoTab", true, false) is not Node2D { Visible: true } || ngWorld.Party[0].MaxBullets != 5)
+                        throw new InvalidOperationException($"Choosing a target shows no ammo tab of Virginia's five shots (she holds {ngWorld.Party[0].MaxBullets}), as the longplay's \"5/ 5\" does.");
                     SaveScreen(Path.Combine(captureDir, "solo_02_target_select.png"));
                     soloBtl._UnhandledInput(evCircle); // confirms Shoot -> starts Sequential RFX Round Execution!
                     await Frames(10);

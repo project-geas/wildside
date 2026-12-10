@@ -581,7 +581,8 @@ public sealed class Wild3World(int valueCount)
     {
         if (catalog.PartyNames.Count == 0) return;
         int idx = Math.Clamp(characterIndex, 0, catalog.PartyNames.Count - 1);
-        ReadOnlySpan<int> armCaps = [6, 5, 2, 4];
+        // Virginia's ARM holds five: the longplay's tab reads "5/ 5" when she first takes aim in the hideout (899.5 s)
+        ReadOnlySpan<int> armCaps = [5, 5, 2, 4];
         int cap = idx < armCaps.Length ? armCaps[idx] : 6;
         _party.Clear();
         _party.Add(new Wild3PartyMember(_drifterNames[idx] ?? catalog.PartyNames[idx], 1, 180 + idx * 20, 30, 24 + idx * 2, 14 + idx, cap) { EquippedMediumId = -1 });
@@ -592,7 +593,7 @@ public sealed class Wild3World(int valueCount)
     /// <summary>Converges all 4 drifters (Virginia, Jet, Clive, Gallows) into the full party aboard the Runaway Express.</summary>
     public void ConvergeFullParty(Wild3Catalog catalog)
     {
-        ReadOnlySpan<int> armCaps = [6, 5, 2, 4];
+        ReadOnlySpan<int> armCaps = [5, 5, 2, 4];
         var ordered = new List<Wild3PartyMember>(catalog.PartyNames.Count);
         for (int i = 0; i < catalog.PartyNames.Count; i++)
         {

@@ -1253,7 +1253,8 @@ formation spacing are not yet used, so enemies can stand in a narrow room's wall
 Choosing a target opens the Target window at the right (899.8 s): from x 465 to 631, a dark tab named "Target" from
 y 300 whose right edge slants down to 562 at y 326, a tan body from 327 to 388 listing the living enemies 18 apart
 from y 338, the chosen one in a lighter box, and a dark shadow under it. The ammo tab rides the status window's top
-left, x 0 to 144 from y 333, with the ARM's loaded and full counts ("5/ 5") in light bold digits.
+left, x 0 to 144 from y 333, with the ARM's loaded and full counts ("5/ 5") in light bold digits. It stands only with the Target window: the longplay shows no tab under the command cross
+(898.5 s) or through the actions. Virginia's ARM holds five shots.
 From an action's second hit the count shows at the top right (902 s): the sheet's large digits stretched to 18 by 40,
 the last from x 551 at y 8.5, and HITS! in the bold face, a letter every 12 pixels from 576 at y 32, white on a dark
 rim. It closes with the action's name.

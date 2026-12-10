@@ -157,6 +157,8 @@ public partial class BattleScene : Control
     private readonly List<Label> _targetRows = [];
     private Panel? _targetChoice;
     private Label? _ammoLabel;
+    private Polygon2D? _ammoTab;
+    private ColorRect? _ammoTabRule;
     private static readonly Color StatusLight = Color.Color8(230, 214, 178), StatusChoiceRim = Color.Color8(233, 213, 156), StatusChoice = Color.Color8(176, 156, 97);
 
     /// <summary>
@@ -210,14 +212,16 @@ public partial class BattleScene : Control
         for (int row = 0; row < 3; row++) _targetRows.Add(Text(_targetWindow, "", StatusInk, new Vector2(482f, 337f + row * 18f), 140f));
         _statusLayer.AddChild(_targetWindow);
 
-        var tab = new Polygon2D
+        // the tab stands only while a target is chosen: the longplay shows "5/ 5" with the Target window (899.5 s) and
+        // no tab under the command cross (898.5 s) or the actions
+        var tab = _ammoTab = new Polygon2D
         {
             Name = "AmmoTab",
             Polygon = [new(0f, 358f), new(0f, 335f), new(3f, 333f), new(119f, 333f), new(144f, 358f)],
             Color = StatusEdge,
         };
         _statusLayer.AddChild(tab);
-        _statusLayer.AddChild(new ColorRect { Name = "AmmoTabRule", Color = StatusLight, Position = new Vector2(7f, 354f), Size = new Vector2(128f, 2f), MouseFilter = MouseFilterEnum.Ignore });
+        _statusLayer.AddChild(_ammoTabRule = new ColorRect { Name = "AmmoTabRule", Color = StatusLight, Position = new Vector2(7f, 354f), Size = new Vector2(128f, 2f), MouseFilter = MouseFilterEnum.Ignore });
         _ammoLabel = new Label { Position = new Vector2(40f, 338f), Size = new Vector2(82f, 18f), HorizontalAlignment = HorizontalAlignment.Right, MouseFilter = MouseFilterEnum.Ignore };
         if (_content.CreateBoldFont() is { } bold) _ammoLabel.AddThemeFontOverride("font", bold);
         _ammoLabel.AddThemeFontSizeOverride("font_size", 16);
@@ -478,6 +482,9 @@ public partial class BattleScene : Control
         if (_targetWindow is null || Battle is null || _content is null) return;
         bool choosing = !IsExecutingRound && Battle.Outcome == Wild3BattleOutcome.Ongoing && _uiMode == BattleUiMode.TargetSelect;
         _targetWindow.Visible = choosing;
+        if (_ammoTab is not null) _ammoTab.Visible = choosing;
+        if (_ammoTabRule is not null) _ammoTabRule.Visible = choosing;
+        if (_ammoLabel is not null) _ammoLabel.Visible = choosing;
         if (_activeMember >= 0 && _activeMember < _content.World.Party.Count && _ammoLabel is not null)
         {
             Wild3PartyMember m = _content.World.Party[_activeMember];
@@ -4711,13 +4718,11 @@ public partial class BattleScene : Control
             if (_bulletTracerTimer <= 0f) _bulletTracer3D.Visible = false;
         }
         RefreshTargetWindow();
-        // the System window stands alone over the turn: the cross and the ammo tab go while it is up
+        // the System window stands alone over the turn: the cross goes while it is up (the ammo tab only stands with the
+        // Target window)
         // the cross is the disc's icons now; the old worded cross stays hidden
         if (_crossWheelPanel is not null) _crossWheelPanel.Visible = false;
         RefreshCommandCross((float)Time.GetTicksMsec() / 1000f);
-        if (_ammoLabel is not null) _ammoLabel.Visible = !SystemWindowOpen;
-        if (_statusLayer?.GetNodeOrNull<Polygon2D>("AmmoTab") is { } ammoTab) ammoTab.Visible = !SystemWindowOpen;
-        if (_statusLayer?.GetNodeOrNull<ColorRect>("AmmoTabRule") is { } ammoRule) ammoRule.Visible = !SystemWindowOpen;
         if (_actionBannerTimer > 0f)
         {
             _actionBannerTimer -= dt;
