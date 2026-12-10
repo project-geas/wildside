@@ -552,6 +552,17 @@ public partial class StageSceneContracts : Node
                     if (soloBtl.FindChild("HitCounter", true, false) is not Control { Visible: true })
                         throw new InvalidOperationException("Two hits in one action show no hit count, as the longplay's battle does.");
                     SaveScreen(Path.Combine(captureDir, "solo_06_hits.png"));
+                    for (int turn = 0; turn < 30 && soloBtl.Battle is { Outcome: Wild3BattleOutcome.Ongoing }; turn++)
+                    {
+                        soloBtl.ConfirmCommand();
+                        await Frames(2);
+                    }
+                    for (int wait = 0; wait < 600 && soloBtl.IsExecutingRound; wait++) await Frames(1);
+                    await Frames(10);
+                    SaveScreen(Path.Combine(captureDir, "solo_07_results_1.png"));
+                    soloBtl._UnhandledInput(new InputEventAction { Action = "ps_cross", Pressed = true });
+                    await Frames(4);
+                    SaveScreen(Path.Combine(captureDir, "solo_08_results_2.png"));
                     if (GodotObject.IsInstanceValid(soloBtl)) soloBtl.QueueFree();
                     await Frames(2);
                 }
@@ -1073,6 +1084,17 @@ public partial class StageSceneContracts : Node
                 overlayBattle.ConfirmCommand();
             if (overlayBattle.Battle is not { Outcome: Wild3BattleOutcome.Victory })
                 throw new InvalidOperationException($"Overlay battle did not reach Victory (got {overlayBattle.Battle?.Outcome}).");
+            await Frames(2);
+            // retail ends a won battle in its two-page Results window (the longplay, 946.5 and 947.5 s)
+            string? resultsDir = OS.GetCmdlineUserArgs().FirstOrDefault(a => a.StartsWith("--capture-results=", StringComparison.Ordinal))?["--capture-results=".Length..];
+            if (overlayBattle.FindChild("ResultsWindow", true, false) is not Control)
+                throw new InvalidOperationException("A won battle shows no Results window, as the longplay's does.");
+            if (resultsDir is not null) { Directory.CreateDirectory(resultsDir); SaveScreen(Path.Combine(resultsDir, "results_1.png")); }
+            overlayBattle._UnhandledInput(new InputEventAction { Action = "ps_circle", Pressed = true });
+            await Frames(2);
+            if (resultsDir is not null) SaveScreen(Path.Combine(resultsDir, "results_2.png"));
+            if (!scene.BattleOverlayOpen)
+                throw new InvalidOperationException("The Results window's first page must turn to the second, not end the battle.");
             overlayBattle.ConfirmCommand(); // Emits BattleFinished -> returns to StageScene
             await Frames(2);
             if (scene.BattleOverlayOpen)

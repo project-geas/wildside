@@ -1272,3 +1272,12 @@ and depth and a 256-colour palette), the mounts (`BTLANM.BIN`), or the executabl
 A hit's number is drawn on the struck enemy in the damage digits (block 1, 16 by 16 a cell from 240, 128), a white
 figure on a black rim, as the longplay's "21" (902 s). No palette block gives these cells a clear ground with a black
 rim and a white figure, so they are drawn in the indices' own order: 1 to 3 black, rising to white from 11, 15 clear.
+
+A won battle ends in the Results window over a black picture, in two pages (946.5 and 947.5 s), each turned by the
+button. Page one: a dark tab named Results (x 65 to 167 from y 16), the EXP and Gella won (65 to 277, y 44 to 108),
+each Drifter's EXP BONUS RATE (y 113 to 241), the Items won with their counts (283 to 515, y 44 to 241), and a bar
+(y 247 to 285) with the button and NEXT PAGE. Page two: a panel for each of four Drifters (65 to 318 and 322 to 575,
+y 44 to 213 and 217 to 387) with LV and the name, HP, VIT and its orange gauge, the EXP won and held, NXT and
+CONDITION GREEN!, and a bar (y 390 to 431) with the Gella won and held, the button and EXIT. Retail also lays each
+Drifter's faded portrait behind their panel, draws the items' icons and the button as pictures, and counts HP and
+VIT up while the page shows; those are not yet drawn.

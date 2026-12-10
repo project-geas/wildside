@@ -74,6 +74,7 @@ public partial class BattleScene : Control
         _statusLayer.AddChild(_actionBanner);
         BuildTargetWindow(stripes);
         BuildHitCounter();
+        _resultsStripes = stripes;
         LayStatusOverPicture();
     }
 
@@ -346,6 +347,123 @@ public partial class BattleScene : Control
         AddChild(layer);
         GetTree().CreateTimer(Release() + 0.2f).Timeout += () => { if (GodotObject.IsInstanceValid(layer)) layer.QueueFree(); };
         static float Release() => 0.75f + 0.12f + 0.95f;
+    }
+
+    private Image? _resultsStripes;
+    private Control? _resultsWindow;
+    private int _resultsPage;
+
+    /// <summary>
+    /// The Results window a won battle ends in, as the longplay's first battle shows it, in picture pixels over a black
+    /// picture. Page one (946.5 s): a dark tab named Results at the top left (65 to 167 from y 16); the EXP and Gella
+    /// won (65 to 277, y 44 to 108); the EXP BONUS RATE of each Drifter (y 113 to 241); the Items won (283 to 515, y 44
+    /// to 241); and a bar (y 247 to 285) with the button and NEXT PAGE. Page two (947.5 s): a panel for each of four
+    /// Drifters (65 to 318 and 322 to 575, y 44 to 213 and 217 to 387) with LV and name, HP, VIT and its gauge, EXP won
+    /// and held, NXT and the condition, and a bar (y 390 to 431) with the Gella won and held, the button and EXIT.
+    /// </summary>
+    private void ShowResultsPage(int page)
+    {
+        if (_statusLayer is null || _content is null || Battle is not { } battle) return;
+        _resultsWindow?.QueueFree();
+        _resultsPage = page;
+        var root = new Control { Name = "ResultsWindow", Size = new Vector2(640f, 448f), MouseFilter = MouseFilterEnum.Ignore, ZIndex = 8 };
+        root.AddChild(new ColorRect { Color = Colors.Black, Position = new Vector2(-400f, -200f), Size = new Vector2(1440f, 848f), MouseFilter = MouseFilterEnum.Ignore });
+        FontFile? face = _content.CreateGodotFont(Wild3FontFace.Main24);
+        FontFile? bold = _content.CreateBoldFont();
+        void Box(float x0, float y0, float x1, float y1)
+        {
+            var panel = new Panel { Position = new Vector2(x0, y0), Size = new Vector2(x1 - x0, y1 - y0), MouseFilter = MouseFilterEnum.Ignore };
+            panel.AddThemeStyleboxOverride("panel", new StyleBoxFlat
+            {
+                BgColor = StatusTan, BorderColor = StatusEdge,
+                BorderWidthLeft = 2, BorderWidthTop = 2, BorderWidthRight = 2, BorderWidthBottom = 2,
+            });
+            if (_resultsStripes is not null)
+                panel.AddChild(new TextureRect
+                {
+                    Texture = ImageTexture.CreateFromImage(_resultsStripes), StretchMode = TextureRect.StretchModeEnum.Tile,
+                    Position = new Vector2(2f, 2f), Size = new Vector2(x1 - x0 - 4f, y1 - y0 - 4f), MouseFilter = MouseFilterEnum.Ignore,
+                });
+            panel.AddChild(new ColorRect { Color = StatusEdge, Position = new Vector2(2f, 2f), Size = new Vector2(x1 - x0 - 4f, 4f), MouseFilter = MouseFilterEnum.Ignore });
+            root.AddChild(panel);
+        }
+        void Text(string text, float x, float y, float width, Color colour, bool heavy, int size = 16, HorizontalAlignment align = HorizontalAlignment.Left)
+        {
+            var label = new Label { Text = text, Position = new Vector2(x, y - size * 0.6f), Size = new Vector2(width, size * 1.2f), HorizontalAlignment = align, MouseFilter = MouseFilterEnum.Ignore };
+            if ((heavy ? bold : face) is { } f) label.AddThemeFontOverride("font", f);
+            label.AddThemeFontSizeOverride("font_size", size);
+            label.AddThemeColorOverride("font_color", colour);
+            root.AddChild(label);
+        }
+        Color green = Color.Color8(3, 63, 0);
+        root.AddChild(new Polygon2D { Polygon = [new(65f, 44f), new(65f, 18f), new(68f, 16f), new(148f, 16f), new(168f, 44f)], Color = StatusEdge });
+        root.AddChild(new ColorRect { Color = StatusLight, Position = new Vector2(68f, 41f), Size = new Vector2(92f, 2f), MouseFilter = MouseFilterEnum.Ignore });
+        Text("Results", 73f, 31f, 90f, StatusLight, false, 18);
+        if (page == 1)
+        {
+            Box(65f, 44f, 277f, 108f);
+            Box(65f, 113f, 277f, 241f);
+            Box(283f, 44f, 515f, 241f);
+            Box(65f, 247f, 515f, 285f);
+            Text("EXP", 80f, 65f, 80f, green, false, 18);
+            Text("Gella", 80f, 87f, 80f, green, false, 18);
+            Text(battle.LastGainedExp.ToString(CultureInfo.InvariantCulture), 180f, 65f, 85f, StatusInk, true, 15, HorizontalAlignment.Right);
+            Text(battle.LastGainedGella.ToString(CultureInfo.InvariantCulture), 180f, 87f, 85f, StatusInk, true, 15, HorizontalAlignment.Right);
+            Text("EXP BONUS RATE", 80f, 136f, 190f, green, true, 15);
+            string rate = "x " + battle.BonusMultiplier.ToString("0.0", CultureInfo.InvariantCulture);
+            for (int i = 0; i < _content.World.Party.Count && i < 4; i++)
+            {
+                Text(_content.World.Party[i].Name, 80f, 158f + i * 21f, 120f, StatusInk, false, 17);
+                Text(rate, 180f, 158f + i * 21f, 85f, StatusInk, true, 15, HorizontalAlignment.Right);
+            }
+            Text("Items", 296f, 67f, 100f, green, false, 17);
+            int row = 0;
+            if (_content.Catalog is { } catalog)
+                foreach (IGrouping<int, int> drop in battle.DroppedItems.GroupBy(id => id))
+                {
+                    string name = drop.Key >= 0 && drop.Key < catalog.ItemNames.Count ? catalog.ItemNames[drop.Key] : "";
+                    Text(name, 316f, 98f + row * 21f, 150f, StatusInk, false, 17);
+                    Text(drop.Count().ToString(CultureInfo.InvariantCulture), 440f, 98f + row * 21f, 45f, StatusInk, true, 15, HorizontalAlignment.Right);
+                    if (++row >= 6) break;
+                }
+            Text("⊗", 366f, 266f, 22f, Color.Color8(60, 60, 70), false, 20);
+            Text("NEXT PAGE", 400f, 266f, 110f, green, true, 15);
+        }
+        else
+        {
+            float[] xs = [65f, 322f];
+            float[] ys = [44f, 217f];
+            for (int i = 0; i < 4; i++)
+            {
+                float x0 = xs[i % 2], y0 = ys[i / 2];
+                Box(x0, y0, x0 + 253f, y0 + (i < 2 ? 169f : 170f));
+                if (i >= _content.World.Party.Count) continue;
+                Wild3PartyMember m = _content.World.Party[i];
+                float x = x0 + 15f;
+                Text("LV", x, y0 + 22f, 60f, green, true, 15);
+                Text(m.Level.ToString(CultureInfo.InvariantCulture), x + 45f, y0 + 22f, 60f, StatusInk, true, 15, HorizontalAlignment.Right);
+                Text(m.Name, x + 114f, y0 + 22f, 120f, StatusInk, false, 17);
+                Text("HP", x, y0 + 43f, 60f, green, true, 15);
+                Text($"{m.Hp,3}/ {m.MaxHp,3}", x + 45f, y0 + 43f, 99f, StatusInk, true, 15, HorizontalAlignment.Right);
+                Text("VIT", x, y0 + 64f, 60f, green, true, 15);
+                Text($"{m.Vit,3}/100", x + 45f, y0 + 64f, 89f, StatusInk, true, 15, HorizontalAlignment.Right);
+                root.AddChild(new ColorRect { Color = Color.Color8(40, 34, 30), Position = new Vector2(x0 + 155f, y0 + 57f), Size = new Vector2(82f, 12f), MouseFilter = MouseFilterEnum.Ignore });
+                root.AddChild(new ColorRect { Color = Color.Color8(236, 120, 40), Position = new Vector2(x0 + 156f, y0 + 58f), Size = new Vector2(80f * Math.Clamp(m.Vit, 0, 100) / 100f, 10f), MouseFilter = MouseFilterEnum.Ignore });
+                Text("EXP", x, y0 + 105f, 60f, green, true, 15);
+                Text($"{battle.LastGainedExp}+", x + 60f, y0 + 105f, 80f, StatusInk, true, 15, HorizontalAlignment.Right);
+                Text(m.Experience.ToString(CultureInfo.InvariantCulture), x + 140f, y0 + 105f, 83f, StatusInk, true, 15, HorizontalAlignment.Right);
+                Text("NXT", x, y0 + 126f, 60f, green, true, 15);
+                Text(m.ExpToNextLevel.ToString(CultureInfo.InvariantCulture), x + 60f, y0 + 126f, 70f, StatusInk, true, 15, HorizontalAlignment.Right);
+                if (m.Hp > 0) Text("CONDITION GREEN!", x, y0 + 147f, 230f, green, true, 15);
+            }
+            Box(65f, 390f, 575f, 431f);
+            Text("Gella", 80f, 411f, 80f, green, false, 18);
+            Text($"{battle.LastGainedGella}+", 160f, 411f, 80f, StatusInk, true, 15, HorizontalAlignment.Right);
+            Text(_content.World.Gella.ToString(CultureInfo.InvariantCulture), 243f, 411f, 80f, StatusInk, true, 15, HorizontalAlignment.Right);
+            Text("⊗", 477f, 411f, 22f, Color.Color8(60, 60, 70), false, 20);
+            Text("EXIT", 512f, 411f, 60f, green, true, 15);
+        }
+        _statusLayer.AddChild(_resultsWindow = root);
     }
 
     private Control? _hitCounter;
@@ -2027,7 +2145,15 @@ public partial class BattleScene : Control
         if (IsExecutingRound) return;
         if (Battle.Outcome != Wild3BattleOutcome.Ongoing)
         {
-            if (@event.IsActionPressed("ps_circle") || @event.IsActionPressed("ps_start"))
+            if (Battle.Outcome == Wild3BattleOutcome.Victory && _resultsPage == 1
+                && (@event.IsActionPressed("ps_circle") || @event.IsActionPressed("ps_cross") || @event.IsActionPressed("ps_start")))
+            {
+                ShowResultsPage(2);
+                GetViewport().SetInputAsHandled();
+                return;
+            }
+            if (@event.IsActionPressed("ps_circle") || @event.IsActionPressed("ps_start")
+                || (Battle.Outcome == Wild3BattleOutcome.Victory && @event.IsActionPressed("ps_cross")))
             {
                 ConfirmCommand();
                 GetViewport().SetInputAsHandled();
@@ -3466,7 +3592,9 @@ public partial class BattleScene : Control
             }
             if (battle.Outcome == Wild3BattleOutcome.Victory)
             {
-                _outcomeBanner.Visible = true;
+                // retail ends a won battle in its Results window, not a banner
+                _outcomeBanner.Visible = false;
+                if (_resultsPage == 0) ShowResultsPage(1);
                 ApplyOutcomeAccent(new Color(1.0f, 0.88f, 0.38f));
                 if (_outcomeHeading is not null) _outcomeHeading.Text = $"VICTORY!   [Grade {battle.BattleGrade}]";
                 _outcomeBannerLabel.Modulate = new Color(0.95f, 0.96f, 1.0f);
