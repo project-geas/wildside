@@ -1575,3 +1575,16 @@ The code at 0x1C4AAC reads a record laid out like it (+0x0E to +0x12 as a vector
 over 2048), but that record belongs to an actor. The corners go to the vector unit as four floats each (colour, place,
 texture), so the room's light is most likely applied there. Reading that program is the next step. Retail's casts differ
 by place: Jet's dungeon is green-yellow and the shrine at 61 to 73 minutes is deep blue.
+
+## A slice's own walking camera, and the end of a script's shot
+
+Block 1 of every slice holds, in halfwords 4 to 6, the walking camera the field keeps until a script's hook 2021 changes
+it: the pitch in 4096ths of a turn, the eye's distance from what it follows and the focal length in pixels. 744 slices
+hold (512, 1024, 1024), 45 degrees up and 1024 away, d01's rooms among them; 100 hold (250, 1320, 1024); Boot Hill's
+saloon and Baskar's houses hold (267, 760, 1024). `Wild3Map.FieldCamera` reads it, and the stage seeds its camera from
+it on every load, yaw back to the default. Before this, one room's camera carried into the next one.
+
+A script's camera track (hook 2082's keyframes) lets go when its cutscene finishes. Room 7's last shot, the door and
+"It's time to fly.", used to stay on screen because the track kept writing it every frame. Now the field's camera takes
+over above Virginia at the north door, as the longplay cuts at 577 s. Still open: a dark box (slot 1 section 7,
+texture 26, grey (32, 32, 32)) beside Baskar's west door in slice 162 stands between the low camera and the room.

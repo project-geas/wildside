@@ -492,7 +492,10 @@ public partial class StageScene
         Node3D? node = ResolveOrSpawnScriptActor(placement.Actor);
         if (node is null) return;
         node.Visible = true;
-        node.Position = Ps2ToGodotPos(placement.X, placement.Y, placement.Z);
+        // (-1, -1, -1) is no place: the actor stays where it stands. Room 7's script shows actor 0 that way after the
+        // warp has stood her at the north door (328, -70, 525), where the longplay's field opens on her (577 s)
+        if ((placement.X, placement.Y, placement.Z) != (-1, -1, -1))
+            node.Position = Ps2ToGodotPos(placement.X, placement.Y, placement.Z);
         node.Rotation = Ps2ToGodotRot(placement.RotX, placement.RotY, placement.RotZ);
     }
 
@@ -1313,7 +1316,17 @@ public partial class StageScene
             OpenPrologueSelect();
             return;
         }
-        if (_field is not null) _field.SetCameraScriptMode(false);
+        // the script's camera lets go: room 7's last shot (the door, "It's time to fly.") gives way to the field's camera
+        // over Virginia, as the longplay cuts at 577 s
+        _cameraTrack.Active = false;
+        _cameraTrack.HasEye = false;
+        _cameraTrack.HasTarget = false;
+        if (_field is not null)
+        {
+            // the field's own camera takes the player up again where the script left them
+            _field.SetCameraScriptMode(false);
+            _field.FollowCamera("0");
+        }
     }
 
     private void HandleScriptActorAnimation(WildArmsActorAnimation anim)

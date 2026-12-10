@@ -639,6 +639,9 @@ public partial class StageScene : Node3D
         _pageArrowClock += (float)delta;
     }
 
+    /// <summary>Whether a message's page is up and all of it shown.</summary>
+    public bool DialoguePageShown => _dialoguePanel is { Visible: true } && _dialogueLabel is { VisibleCharacters: -1 };
+
     /// <summary>Whether the window's "more" arrow is drawn now.</summary>
     public bool PageArrowShown => _pageArrow is { Visible: true } && _dialoguePanel is { Visible: true };
 
@@ -1605,6 +1608,17 @@ public partial class StageScene : Node3D
                 _field.SetCameraGeometry(115f, 44f, 0.35f, 34f);
             if (_field.Camera is { } stageCam)
                 stageCam.Far = 25000f;
+            // the slice's own walking camera (block 1) stands until a script's hook 2021 changes it: d01's room 7 opens
+            // its field from 45 degrees up and 1024 away (512, 1024, 1024), as the longplay does at 577 s
+            if (_map is { } camMap && StageSlice >= 0 && StageSlice < camMap.Slices.Count && camMap.FieldCamera(camMap.Slices[StageSlice]) is { } ownCamera)
+            {
+                _fieldCameraPitch = ownCamera.Pitch * Ps2RotToRad;
+                _fieldCameraDistance = ownCamera.Distance;
+                _fieldCameraFocal = ownCamera.Focal;
+                _fieldCameraYaw = _fieldCameraDefaultYaw = 0f;
+                _fieldCameraTurnLeft = 0f;
+                ApplyFieldCamera();
+            }
             Vector3 standPos = GroundPlayerInStaticRoom(_field.Actors["0"].Position);
 
             Vector3 initialEye = standPos + _field.CameraOffset + new Vector3(0f, _hasStaticRoomBounds ? 28f : 0f, 0f);
@@ -4207,6 +4221,7 @@ public partial class StageScene : Node3D
                 {
                     _field.SetCameraScriptMode(true);
                     _field.SetCameraView(camEye, torso);
+                    _field.Camera?.LookAtFromPosition(camEye, torso, Vector3.Up);
                 }
             }
             else if (!ScriptCutsceneActive && !InOverworld && _fieldCameraPitch is not null && _field.CameraOffset.LengthSquared() > 0.01f)

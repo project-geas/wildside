@@ -222,6 +222,49 @@ public partial class StageSceneContracts : Node
                 var ngScene = GD.Load<PackedScene>("res://scenes/stage/stage.tscn").Instantiate<StageScene>();
                 AddChild(ngScene);
                 await Frames(4);
+                // --timeline=<dir>: the opening at the game's own pace, answered as a player answers it (a page 45 frames
+                // after it is all shown, Virginia at the Character Selection, the name as given), with a picture every
+                // half second and a line for each slice and message, to lay beside the longplay
+                foreach (string arg in OS.GetCmdlineUserArgs())
+                {
+                    if (!arg.StartsWith("--timeline=", StringComparison.Ordinal)) continue;
+                    string timelineDir = arg["--timeline=".Length..];
+                    Directory.CreateDirectory(timelineDir);
+                    using var timelineLog = new StreamWriter(Path.Combine(timelineDir, "timeline.txt"));
+                    int lastSlice = int.MinValue, pageHeld = 0;
+                    string lastLine = "";
+                    for (int frame = 0; frame < 60 * 480; frame++)
+                    {
+                        if (ngScene.StageSlice != lastSlice)
+                        {
+                            lastSlice = ngScene.StageSlice;
+                            timelineLog.WriteLine($"{frame / 60f,8:F2} slice {ngScene.StageName} {lastSlice}");
+                        }
+                        if (ngScene.ActiveDialogue.Length > 0 && ngScene.ActiveDialogue != lastLine)
+                        {
+                            lastLine = ngScene.ActiveDialogue;
+                            timelineLog.WriteLine($"{frame / 60f,8:F2} text {lastLine.Replace("\n", " ")}");
+                        }
+                        if (frame % 30 == 0) SaveScreen(Path.Combine(timelineDir, $"t{frame / 30:D4}.png"));
+                        if (ngScene.StageName == "d01.bin" && !ngScene.ScriptCutsceneActive && ngScene.StageSlice == 8) break;
+                        if (ngScene.PrologueSelectOpen && pageHeld++ > 45) { timelineLog.WriteLine($"{frame / 60f,8:F2} choose Virginia"); ngScene.ConfirmPrologueSelection(); pageHeld = 0; }
+                        else if (ngScene.NameEntryOpen && pageHeld++ > 45)
+                        {
+                            for (int walk = 0; walk < 7; walk++) ngScene.MoveNameEntry(0, 1);
+                            for (int walk = 0; walk < 4 && ngScene.NameEntrySelection != "OK"; walk++) ngScene.MoveNameEntry(1, 0);
+                            ngScene.PressNameEntry();
+                            timelineLog.WriteLine($"{frame / 60f,8:F2} name {ngContent.World.DrifterName(0)}");
+                            pageHeld = 0;
+                        }
+                        else if (ngScene.ChoicePromptOpen && pageHeld++ > 45) { ngScene.ConfirmChoice(); pageHeld = 0; }
+                        else if (ngScene.EventVm is { WaitingForMessage: true } && ngScene.DialoguePageShown && pageHeld++ > 45) { ngScene.AdvanceEvent(); pageHeld = 0; }
+                        await Frames(1);
+                    }
+                    timelineLog.WriteLine($"end {ngScene.StageName} {ngScene.StageSlice}");
+                    GD.Print($"TIMELINE_DONE: {timelineDir}");
+                    GetTree().Quit();
+                    return;
+                }
                 Vector3 ngPlayer = ngScene.Field?.Actors.TryGetValue("0", out Node3D? ngP) == true ? ngP.Position : new Vector3(9999f, 9999f, 9999f);
                 GD.Print($"NEWGAME_E2E: stage={ngScene.StageName} slice={ngScene.StageSlice} p0={ngPlayer} camPos={ngScene.Field?.Camera?.GlobalPosition} camFov={ngScene.Field?.Camera?.Fov} camOff={ngScene.Field?.CameraOffset} camDist={ngScene.Field?.CameraDistance} dlg={ngScene.ActiveDialogue}");
                 foreach (string arg in OS.GetCmdlineUserArgs())
@@ -379,6 +422,18 @@ public partial class StageSceneContracts : Node
                     throw new InvalidOperationException("D50's script never opened Enter Name (subsystem 0) after the Character Selection, as retail does.");
                 await Frames(10);
                 GD.Print($"NEWGAME_SCRIPT_PROLOGUE: stage={ngScene.StageName} slice={ngScene.StageSlice} party={ngContent.World.Party.Count}");
+                // room 7's cutscene ends with Virginia where its warp stood her, the north door (328, -70, 525), and the
+                // field's camera on her from above, as the longplay's field opens (577 s)
+                await Frames(20);
+                Vector3 room7At = ngScene.Field?.Actors.TryGetValue("0", out Node3D? r7P) == true ? r7P.GlobalPosition : Vector3.Zero;
+                Vector3 room7Eye = ngScene.Field?.Camera?.GlobalPosition ?? Vector3.Zero;
+                GD.Print($"NEWGAME_ROOM7_FIELD: p0={room7At} cam={room7Eye} cut={ngScene.ScriptCutsceneActive} offset={ngScene.Field?.CameraOffset} status={ngScene.EventStatus}");
+                if (ngScene.StageSlice == 7 && (MathF.Abs(room7At.X - 328f) > 40f || MathF.Abs(room7At.Z + 525f) > 40f))
+                    throw new InvalidOperationException($"Room 7's cutscene leaves Virginia at {room7At}, not at the north door its warp gives (328, -525 in the field's axes).");
+                if (ngScene.StageSlice == 7 && (room7Eye.Y < room7At.Y + 300f || new Vector2(room7Eye.X - room7At.X, room7Eye.Z - room7At.Z).Length() > 900f))
+                    throw new InvalidOperationException($"Room 7's field camera stands at {room7Eye}, not above Virginia at {room7At}.");
+                if (captureDir is not null)
+                    SaveScreen(Path.Combine(captureDir, "03d_room7_field.png"));
                 if (!placeNameSeen)
                     throw new InvalidOperationException("Gob's Hideout's slice 22 never typed its place name (command 2048, the slice's picture 17), as retail does.");
                 if (!sawBootHillCaption)

@@ -340,6 +340,23 @@ public sealed class Wild3Map
     }
 
     /// <summary>The bytes of one block of a slice.</summary>
+    /// <summary>
+    /// The slice's own walking camera, block 1's halfwords 4 to 6: the pitch in 4096ths of a turn, the eye's distance
+    /// from what it follows and the picture's focal length in pixels, the numbers hook 2021 takes. 744 slices hold
+    /// (512, 1024, 1024), d01's rooms among them; Boot Hill's saloon holds (267, 760, 1024). Null when the block is
+    /// short or a number is not positive.
+    /// </summary>
+    public (int Pitch, int Distance, int Focal)? FieldCamera(Wild3MapSlice slice)
+    {
+        if (slice.Blocks.Count <= 1) return null;
+        byte[] head = Block(slice, 1);
+        if (head.Length < 14) return null;
+        int pitch = BinaryPrimitives.ReadInt16LittleEndian(head.AsSpan(8));
+        int distance = BinaryPrimitives.ReadInt16LittleEndian(head.AsSpan(10));
+        int focal = BinaryPrimitives.ReadInt16LittleEndian(head.AsSpan(12));
+        return pitch > 0 && distance > 0 && focal > 0 ? (pitch, distance, focal) : null;
+    }
+
     /// <summary>The slice's event points (block 2), each with its box from block 3.</summary>
     public IReadOnlyList<Wild3EventPoint> EventPoints(Wild3MapSlice slice)
     {
