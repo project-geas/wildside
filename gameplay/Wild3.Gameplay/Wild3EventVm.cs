@@ -986,6 +986,12 @@ public sealed class Wild3EventVm
         context.Host.PlaceActor(new WildArmsActorPlacement(actorId, x, y, z, rotX, rotY, rotZ, flags));
     }
 
+    /// <summary>
+    /// Starts a battle: a formation, an arena and a mode byte. The executable's handler (0x176940) hands all three
+    /// to its battle setup whatever the mode; mode 255 only skips its call of hook 2043 first, and it returns -1, which
+    /// stops the script for the frame. Gob's Hideout's
+    /// ambush is formation 18 in arena 6 with mode 0, and every dungeon names one battle with mode 0.
+    /// </summary>
     private void OpEffectBattle(ScriptContext context)
     {
         short id = context.Reader.ReadInt16();
@@ -995,8 +1001,13 @@ public sealed class Wild3EventVm
         var eff = new WildArmsScriptEffect(id, param, mode);
         LastScriptEffect = eff;
         context.Host.TriggerEffect(eff);
-        if (mode == 1 && id >= 0)
+        if (id >= 0)
             context.Host.StartBattle(id);
+        // the handler returns -1 and the script yields there: the ambush's after-battle code (0x7A850F) fades the room
+        // back in and Virginia speaks only once the battle is over, as in the longplay (10:17)
+        WaitMode = 0;
+        WaitFrames = 1;
+        context.Wait();
     }
 
     private void OpPushArg(ScriptContext context)

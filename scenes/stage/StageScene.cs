@@ -4019,7 +4019,8 @@ public partial class StageScene : Node3D
     public void RunEvent(int eventIndex)
     {
         if (_eventVm is not { } vm || _eventImage is not { } stage) return;
-        _eventHost = new Wild3Host(_content.World, _field, null, null, ["0"], [], _content.Catalog, _content.LoadMonsterStats, id => _content.LoadBgmTrack(id));
+        _eventHost = new Wild3Host(_content.World, _field, null, null, ["0"], [], _content.Catalog, _content.LoadMonsterStats, id => _content.LoadBgmTrack(id),
+            formation => _content.Executable?.FormationMonsters(formation) ?? []);
         WireCutsceneHostEvents(_eventHost);
         _eventHost.ActorMoveRequested += (actorId, move) =>
         {
@@ -4851,7 +4852,9 @@ public partial class StageScene : Node3D
         if (host.ActiveBattle is { } scriptBattle && scriptBattle.FormationId != _launchedBattleFormation)
         {
             _launchedBattleFormation = scriptBattle.FormationId;
-            StartBattleOverlay(scriptBattle.FormationId);
+            var formationMonsters = new int[scriptBattle.Enemies.Count];
+            for (int index = 0; index < formationMonsters.Length; index++) formationMonsters[index] = scriptBattle.Enemies[index].MonsterId;
+            StartBattleOverlay(formationMonsters);
         }
         if (machine.Status == ScriptStatus.Waiting && !vm.WaitingForMessage)
             _waitSeconds = Math.Max(1, vm.WaitFrames) / 60f;
@@ -4880,23 +4883,13 @@ public partial class StageScene : Node3D
         _content.AutoSave();
         // the warp's last number faces the player and leaves the camera alone: Gob's Hideout's door into room 9 gives
         // 2048 and the longplay looks north from behind Virginia there (671 s), as the script's yaw of 0 does
-        bool sameStageScriptWarp = warp.StageModule < 0 && _eventVm is not null && _eventMachine is not null && _scriptCutsceneMode;
+        // a warp within the stage changes the room under the script and the script goes on: room 7's west door (entry 2)
+        // warps to room 8 and then plays the Gobs' ambush and starts the first battle, as the longplay does at 9:50
+        bool sameStageScriptWarp = warp.StageModule < 0 && _eventVm is not null && _eventMachine is not null;
         int fadesBefore = _scriptFadeCount;
         Load(targetStage, targetSlice, preserveLiveEvent: sameStageScriptWarp);
         // a script that goes on in the new room stands the room's own objects as a new stage's first script does
         if (sameStageScriptWarp) StandRoomObjects();
-        // the room comes up out of black when its own script asks for no fade: the longplay's door from the room with
-        // holes into the corridor (855.8 s) clears in five of its 30 pictures a second, about eight frames
-        if (!sameStageScriptWarp && _scriptFadeCount == fadesBefore && _fadeRect is not null)
-        {
-            _stageFadeAlpha = 0f;
-            _fadeFromColor = new Color(0f, 0f, 0f, 1f);
-            _fadeToColor = new Color(0f, 0f, 0f, 0f);
-            _fadeElapsed = 0f;
-            _fadeDuration = RoomFadeInFrames * Ps2FrameSeconds;
-            _fadeActive = true;
-            _fadeRect.Color = _fadeFromColor;
-        }
         // the player stands where the warp says, whether the script goes on in the new room or not: the prologue's
         // last warp in d01 puts Virginia by room 8's east door (735, -69, 175), where the longplay's field opens
         if (_field.Actors.ContainsKey("0") && (warp.X, warp.Y, warp.Z) != (-1, -1, -1))
@@ -4919,6 +4912,19 @@ public partial class StageScene : Node3D
             _eventVm.ClearPendingWarp();
             _eventVm.ClearWait();
             StepLiveEvent();
+        }
+        // the room comes up out of black when its script, going on or newly started, asks for no fade: the longplay's
+        // door from the room with holes into the corridor (855.8 s) clears in five of its 30 pictures a second, about
+        // eight frames. Room 8's door into room 9 (entry 4) ends with its warp and leaves the room to this.
+        if (!(sameStageScriptWarp && _scriptCutsceneMode) && _scriptFadeCount == fadesBefore && _fadeRect is not null)
+        {
+            _stageFadeAlpha = 0f;
+            _fadeFromColor = new Color(0f, 0f, 0f, 1f);
+            _fadeToColor = new Color(0f, 0f, 0f, 0f);
+            _fadeElapsed = 0f;
+            _fadeDuration = RoomFadeInFrames * Ps2FrameSeconds;
+            _fadeActive = true;
+            _fadeRect.Color = _fadeFromColor;
         }
         return true;
     }
@@ -5252,9 +5258,13 @@ public partial class StageScene : Node3D
                 if (actor.Visible) { actor.Visible = false; hiddenActors.Add(actor); }
         }
         if (fieldPicture is not null) battle.ShatterFrom(fieldPicture, shatterFocus);
+        // the battle is a screen of its own: a script that fades the field to black before it (Gob's Hideout's ambush)
+        // leaves the field's fade for its own fade back in once the battle is over
+        if (_fadeRect is not null) _fadeRect.Visible = false;
         battle.BattleFinished += outcome =>
         {
             if (_activeBattleOverlay == battle) _activeBattleOverlay = null;
+            if (_fadeRect is not null) _fadeRect.Visible = true;
             foreach (Node3D actor in hiddenActors) if (GodotObject.IsInstanceValid(actor)) actor.Visible = true;
             _launchedBattleFormation = -1;
             _eventHost?.ClearActiveBattle();

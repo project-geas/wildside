@@ -1775,20 +1775,32 @@ it). The formation is still chosen by the old guess.
 The white "!" (a cancellable encounter) is drawn at the longplay's (255, 255, 232) (881.5 s). The grey (150, 150,
 121) it had been tinted was darker than anything the longplay shows.
 
-## Room 8's Gob ambush, what is known
+## Room 8's Gob ambush and the first battle
 
-The longplay leaves room 7 by its south-west door (entry 2, at 20, -87, 175; 9:46). The Gobs ambush Virginia on the
-stairs of the room beyond (9:50 to 9:58), the first battle follows (9:58 to 10:17), and the field opens by room 8's
-east door afterwards (10:38).
+The longplay leaves room 7 by its west door (entry 2, at 20, -87, 175; 9:48). The Gobs ambush Virginia on room 8's
+stairs (9:50 to 9:58), the first battle follows (10:00 to 10:16), and she says "So this is what it's like to actually
+fight..." by room 8's east door afterwards (10:17).
 
-In ours, the door warps to slice 8 and its script finishes with no ambush and no battle. Running entry 0 there does
-nothing either. Room 8's contact points (entries 3, 4 and 5) are its doors.
+All of it is entry 2's own script. It fades out, sets flag 0x1001 and warps to slice 8 at (735, -69, 175). Then it goes
+on in the new room: it calls the slice's arrival routine (0x7A2FEE) and, while flag 233 is clear, it plays the ambush
+(0x7A83FA). It sets flag 233, starts formation 18 in arena 6 with mode 0, and runs the after-battle code (0x7A850F).
+That code fades the room in from white (subtracting, eight steps) and Virginia speaks. Three things kept this from
+running, and each now follows retail:
 
-A trace of the door's script after the warp shows the arrival code reading story variable 0x1001 and comparing it with
-99 (A3063) and 100 (A3074) before it branches on. The ambush is likely behind a value of that variable which our
-opening does not set. The contract suite reaches room 8 by the prologue's own warp instead, so it does not yet cover
-this path.
+- A warp within the stage changes the room under the running script and the script goes on. It used to go on only in
+  the opening's cutscene stages, and a door's script ended at its warp. The room still comes up out of black by itself
+  when the script, going on or not, asks for no fade: room 8's door into room 9 (entry 4) ends with its warp.
+- Opcode 0x1C is the scripts' battle. The executable's handler (0x176940) reads a formation, an arena and a mode byte
+  and hands all three to its battle setup (0x1E01F0) whatever the mode; mode 255 only skips hook 2043 first. A
+  formation of 9998 draws the area's random battle (0x1F6ED0) and an arena of 9998 takes the room's own. The handler
+  returns -1 and the script yields there; the field's script stands still while the battle is fought.
+- The battle setup's 0x1E0150 reads the formation table at 0x44E350: 4096 records of 26 bytes. From the third byte, six
+  halfwords each name a monster in their low ten bits (0 ends the list) and count it in bits 2 to 4 of their high byte.
+  Formation 18 is two Gobs (98), 35 one Hobgob Boss (102), 36 one Goldrake (63).
 
-The scripts' battle opcode (0x22) hands its number to the host, which takes it as one monster. Formation numbers are not
-yet decoded: the slice tables name 118 for the hideout, and no table pairing Gob (98) twice has been found in the
-executable, BTLOVR.BIN, BTLODT.BIN or BTLKAR.BIN.
+Room 7's south-east corner (entry 51) is a button event: it opens the north door's close-up (9:46) and sets flag 200.
+Opcode 0x22 is used only three times on the disc (d13 and d28).
+
+Still open: the slices' block 4 numbers (118 in the hideout) are encounter groups for the random picker, not
+formations; the ambush's Gobs stand untextured in the cutscene; and the battle stands where Virginia stood, by the
+stairs, where the longplay's first battle stands on arena 6's open floor.

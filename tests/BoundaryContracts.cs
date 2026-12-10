@@ -2500,6 +2500,11 @@ public partial class BoundaryContracts : Node
                 ];
                 mAll.Start(new ScriptProgram(Wild3EventVm.Name, "all36", 0, fullOps, [0], 0), 0);
                 mAll.Run();
+                // 0x1C starts its battle and yields, as the retail handler (0x176940) returns -1
+                if (mAll.Status != ScriptStatus.Waiting || vmAll.LastScriptEffect is not { Id: 42 } || vmAll.ActiveScreenOverlay is not null)
+                    throw new InvalidOperationException("Opcode 0x1C effect_battle did not yield after starting its battle.");
+                vmAll.ClearWait();
+                mAll.Run();
                 // 0x21 gives the frame to its subsystem and yields, as the retail handler does
                 if (mAll.Status != ScriptStatus.Waiting || vmAll.LastEffectOrBattle == 389)
                     throw new InvalidOperationException("Opcode 0x21 subsys did not yield to its subsystem.");

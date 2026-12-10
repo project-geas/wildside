@@ -1307,6 +1307,8 @@ public partial class StageScene
     private bool IsScriptWaitSatisfied(Wild3EventVm vm)
     {
         if (NameEntryOpen) return false;
+        // the field's script stands still while a battle it started is fought
+        if (BattleOverlayOpen) return false;
         return vm.WaitMode switch
         {
             -1 => !_fadeActive && !_flashActive,

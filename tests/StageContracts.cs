@@ -1411,16 +1411,22 @@ public partial class StageContracts : Node
             // Phase 302: Wild3Host live BGM (Bank 1), BattleStarted, and SceneChangeRequested event wiring.
             var evtWorld = new Wild3World(256);
             arcCatalog.EnsureDefaultParty(evtWorld);
-            var evtHost = new Wild3Host(evtWorld, null, null, null, ["0"], [], arcCatalog);
+            // the executable's formation table: Gob's Hideout's ambush (18) is two Gobs, its boss (35) one Hobgob Boss
+            // (102), Clive's Den of Miasma (36) one Goldrake (63); a number past the table names nobody
+            if (!executable.FormationMonsters(18).SequenceEqual([98, 98]) || !executable.FormationMonsters(35).SequenceEqual([102])
+                || !executable.FormationMonsters(36).SequenceEqual([63]) || executable.FormationMonsters(Wild3Executable.FormationCount).Count != 0)
+                throw new InvalidOperationException($"The formation table reads 18 as [{string.Join(",", executable.FormationMonsters(18))}], 35 as [{string.Join(",", executable.FormationMonsters(35))}].");
+            var evtHost = new Wild3Host(evtWorld, null, null, null, ["0"], [], arcCatalog, formationMonsters: executable.FormationMonsters);
             int firedBgm = -1, firedFormation = -1;
             string firedScene = "";
             evtHost.BgmRequested += id => firedBgm = id;
             evtHost.BattleStarted += (f, _) => firedFormation = f;
             evtHost.SceneChangeRequested += scName => firedScene = scName;
             evtHost.PlaySound(new WildArmsSound(Bank: 1, Sound: 7, Volume: 127, Pan: 0));
-            evtHost.StartBattle(98);
+            evtHost.StartBattle(18);
             evtHost.ChangeScene("s04.bin");
-            if (firedBgm != 7 || firedFormation != 98 || firedScene != "s04.bin" || evtHost.ActiveBattle is null)
+            if (firedBgm != 7 || firedFormation != 18 || firedScene != "s04.bin" || evtHost.ActiveBattle is not { Enemies.Count: 2 } evtBattle
+                || evtBattle.Enemies.Any(enemy => enemy.MonsterId != 98))
                 throw new InvalidOperationException($"Wild3Host live event dispatch failed: bgm={firedBgm}, formation={firedFormation}, scene={firedScene}.");
 
             // Phase 303: Verify BTLMON.BIN sub[4] exact texture dimensions (512x256 Armordrake, 512x512 Sandcraft/Lombardia) & full multi-submesh decode.

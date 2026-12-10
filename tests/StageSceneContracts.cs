@@ -480,6 +480,61 @@ public partial class StageSceneContracts : Node
 
                 if (!lastCaption.Contains("Virginia", StringComparison.Ordinal) && !captionsNamedVirginia)
                     throw new InvalidOperationException("Boot Hill's captions did not name Virginia where the script asks for Drifter 0's name.");
+                // room 7's west door (entry 2) warps to room 8 and its script goes on there: the Gobs' ambush plays and the
+                // first battle starts, formation 18 of the executable's table, two Gobs (98), as the longplay shows (9:50 to 10:00)
+                if (ngScene.StageSlice == 7)
+                {
+                    ngScene.Field?.SetActorPosition("0", new Vector3(40f, 70f, -175f));
+                    await Frames(3);
+                    ngScene.Field?.SetActorPosition("0", new Vector3(20f, 70f, -175f));
+                    bool ambushCutscene = false;
+                    for (int t = 0; t < 4000 && !ngScene.BattleOverlayOpen; t++)
+                    {
+                        await Frames(1);
+                        if (ngScene.StageSlice == 8 && ngScene.EventStatus != Wol.Games.WildArms.Scripts.ScriptStatus.Finished) ambushCutscene = true;
+                        if (t % 20 == 0 && ngScene.ActiveDialogue.Length > 0) ngScene.AdvanceEvent();
+                        if (captureDir is not null && t == 120) SaveScreen(Path.Combine(captureDir, "03f_room8_ambush.png"));
+                    }
+                    if (!ambushCutscene || !ngScene.BattleOverlayOpen)
+                        throw new InvalidOperationException($"Room 7's west door did not lead into room 8's ambush and its battle (slice {ngScene.StageSlice}, cutscene {ambushCutscene}, battle {ngScene.BattleOverlayOpen}).");
+                    var ambush = ngScene.StartBattleOverlay(98);
+                    int[] ambushMonsters = ambush.Battle?.Enemies.Select(enemy => enemy.MonsterId).ToArray() ?? [];
+                    if (ambushMonsters.Length != 2 || ambushMonsters.Any(monster => monster != 98))
+                        throw new InvalidOperationException($"The ambush's battle stands [{string.Join(",", ambushMonsters)}], not formation 18's two Gobs (98).");
+                    await Frames(60);
+                    if (captureDir is not null) SaveScreen(Path.Combine(captureDir, "03g_first_battle.png"));
+                    for (int turn = 0; turn < 20 && ambush.Battle is { Outcome: Wild3BattleOutcome.Ongoing }; turn++)
+                    {
+                        ambush.ConfirmCommand();
+                        await Frames(2);
+                    }
+                    if (ambush.Battle is not { Outcome: Wild3BattleOutcome.Victory })
+                        throw new InvalidOperationException($"The ambush's battle did not end in victory (got {ambush.Battle?.Outcome}).");
+                    ambush._UnhandledInput(new InputEventAction { Action = "ps_circle", Pressed = true });
+                    await Frames(2);
+                    ambush.ConfirmCommand();
+                    // the script waits out the battle, then fades the room back in and Virginia speaks (10:17)
+                    bool spokeAfter = false;
+                    // the window's last line stays in its label once the window closes: only a new line is the script's
+                    string staleLine = ngScene.ActiveDialogue;
+                    for (int t = 0; t < 1200 && ngScene.EventStatus != Wol.Games.WildArms.Scripts.ScriptStatus.Finished; t++)
+                    {
+                        await Frames(1);
+                        if (ngScene.ActiveDialogue.Contains("actually fight", StringComparison.Ordinal))
+                        {
+                            if (!spokeAfter && ngScene.CurrentFadeAlpha > 0.01f)
+                                throw new InvalidOperationException($"Virginia speaks after the first battle behind the fade ({ngScene.CurrentFadeAlpha:0.00}).");
+                            if (!spokeAfter && captureDir is not null) SaveScreen(Path.Combine(captureDir, "03h_after_first_battle.png"));
+                            spokeAfter = true;
+                        }
+                        if (t % 20 == 0 && ngScene.ActiveDialogue.Length > 0 && ngScene.ActiveDialogue != staleLine) ngScene.AdvanceEvent();
+                    }
+                    if (ngScene.BattleOverlayOpen)
+                        throw new InvalidOperationException("The ambush's battle stayed open after its Results.");
+                    if (!spokeAfter)
+                        throw new InvalidOperationException("Virginia never said \"So this is what it's like to actually fight...\" after the first battle.");
+                    GD.Print($"AMBUSH: slice={ngScene.StageSlice} status={ngScene.EventStatus} p0={ngScene.Field?.Actors["0"].Position}");
+                }
                 // the audits below start each prologue directly, from clear registers
                 ngContent.World.ScriptRegisters.Clear();
                 ngScene.OpenPrologueSelect();

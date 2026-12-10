@@ -155,6 +155,38 @@ public sealed class Wild3Executable
         return _icons.AsSpan(index * size, size).ToArray();
     }
 
+    /// <summary>
+    /// Where the table of battle formations is kept: 4096 records of 26 bytes, the number a script's battle opcode
+    /// (0x1C) names being the record's place. The executable's battle setup (0x1E0150) reads a record's six halfwords
+    /// from its third byte on: the low ten bits name a monster and stop the list at 0, and bits 2 to 4 of the
+    /// halfword's high byte count how many of that monster stand in the battle.
+    /// </summary>
+    public const uint FormationTableAddress = 0x0044E350;
+    public const int FormationBytes = 26, FormationCount = 4096, FormationKinds = 6;
+
+    private readonly byte[] _formations;
+
+    /// <summary>
+    /// The monsters a battle formation puts on the field, one entry per monster: Gob's Hideout's ambush (18) is two
+    /// Gobs (98), as the longplay shows at 9:58, and the hideout's boss (35) one Hobgob Boss (102). A number past the
+    /// table names no monster.
+    /// </summary>
+    public IReadOnlyList<int> FormationMonsters(int formation)
+    {
+        if (formation < 0 || formation >= FormationCount) return [];
+        ReadOnlySpan<byte> record = _formations.AsSpan(formation * FormationBytes, FormationBytes);
+        var monsters = new List<int>();
+        for (int kind = 0; kind < FormationKinds; kind++)
+        {
+            int slot = BinaryPrimitives.ReadUInt16LittleEndian(record[(2 + kind * 2)..]);
+            int monster = slot & 0x3FF;
+            if (monster == 0) break;
+            int count = (record[3 + kind * 2] >> 2) & 7;
+            for (int copy = 0; copy < count; copy++) monsters.Add(monster);
+        }
+        return monsters;
+    }
+
     /// <summary>Where the table of experience is kept, and how many levels it reaches.</summary>
     public const uint ExperienceTableAddress = 0x004DBB34;
     public const int ExperienceLevels = 99;
@@ -225,6 +257,10 @@ public sealed class Wild3Executable
         if (commandIcons < 0 || commandIcons + CommandIconCount * CommandIconSize * CommandIconSize > bytes.Length)
             throw new InvalidDataException("The executable is too small to hold the battle's command icons.");
         _commandIcons = bytes.AsSpan(commandIcons, CommandIconCount * CommandIconSize * CommandIconSize).ToArray();
+        int formations = OffsetOf(FormationTableAddress);
+        if (formations < 0 || formations + FormationCount * FormationBytes > bytes.Length)
+            throw new InvalidDataException("The executable is too small to hold the table of battle formations.");
+        _formations = bytes.AsSpan(formations, FormationCount * FormationBytes).ToArray();
         StageRegions = ReadStageRegions(bytes);
         StageImages = ReadStageImages(bytes);
         StageChanges = Wild3StageSlots.ReadChanges(
