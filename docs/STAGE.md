@@ -1302,3 +1302,6 @@ makes a running object whose kind is V1; its per-frame half (0x1a8d70) writes a 
 draws a picture over the whole screen with alpha blending (ALPHA_1), the picture being 0x39a + the kind (948 for 26,
 looked up through 0x1651f0). So retail lays a screen-wide picture over these rooms; where picture 948 is kept on the
 disc is not yet found, and we draw no such picture.
+The lookup at 0x1651f0 takes a picture number from 900 (0x384) up through the table whose address the field keeps at
+$gp-0x7de4, entry number less 900: picture 948 is that table's entry 48. The table is filled when a file is loaded;
+which file is not yet read.
