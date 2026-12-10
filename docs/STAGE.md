@@ -1995,3 +1995,13 @@ The executable sets $gp to 0x4E7070 at its entry (0x10005C), so the battle overl
 (BTLOVR module 142, 0x1986E94 onward) write 0x4E0A58 to 0x4E0A64, not the camera table's pointer at 0x5B99F4. No
 instruction on the disc stores to 0x5B99F4 by its address, so it is presumably filled by a block copy; the battle
 camera's table is still not found.
+
+## Spell damage in the longplay
+
+Part 1's banners (one frame a second, the banner's brown edge and tan face) give 765 command runs. Blue gems are
+plain and enemy actions, red gems Medium and Drifter skills, purple gems Arcana. The first damaging spell is Gallows'
+Refrigerate at 4062 s and 4075 s: Gallows at 136/157 HP is level 4 in the executable's table (MAG 33), and his two
+casts hit the spiky foe that uses "Prickly" for 181 and 135, both drawn in red. That foe is most likely the Pillbug
+(monster 83: level 3, MGR 2, water code 1). The two hits are 34% apart, so retail's spell damage has a wide random
+spread, and two samples cannot fix its multiplier, spread and what code 1 does together; the field's spell formulas
+stay our own until the executable's damage routine is read.
