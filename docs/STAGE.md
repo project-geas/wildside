@@ -1755,3 +1755,19 @@ They do not explain the cast.
 Neither a single fog blend nor a single multiply fits the samples. Together with the pool of light that follows
 Virginia, this points to lights the console adds to the corners while the game runs, from light sources still to be
 found in the slice.
+
+## Where random battles come
+
+Block 4 of a slice holds:
+
+- sixteen numbers, apparently its formations: 118 throughout Gob's Hideout, 106 in t03, 126 and 112 in other dungeons;
+- at halfword 32, the slice's encounter area;
+- at halfwords 33 and 34, two more numbers: 500 and 100 in most slices, 400 and 100 in room 8.
+
+A dungeon's slices share one area: the hideout's rooms 6, d02's 4, d03's 7. The 309 slices of area 1 bring no random
+battle: towns, the train, room 7 and the hideout's boss room. Neither do area 0's first slices. The longplay's walk
+through room 7 meets nothing (578 to 590 s), and its first fight is room 8's scripted ambush (9:53). Ours had raised
+the "!" in every room after 120 units of walking, and now raises it only in an area above 1.
+
+Still open: reading the formations (118) as the battle's monsters, and the step count before a battle (500 may be
+it). The formation is still chosen by the old guess.

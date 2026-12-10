@@ -2570,6 +2570,10 @@ public partial class StageScene : Node3D
     public bool RecordFieldStep(float distance, float threshold = 120f)
     {
         if (distance <= 0f) return _encounterWarningActive;
+        // a slice of encounter area 0 or 1 (a town, the train, room 7) brings no random battle
+        if (!InOverworld && _map is { } encMap && StageSlice >= 0 && StageSlice < encMap.Slices.Count
+            && encMap.EncounterArea(encMap.Slices[StageSlice]) is 0 or 1)
+            return _encounterWarningActive;
         _stepAccumulator += distance;
         _content.World.TotalSteps += (long)Math.Max(1f, distance);
         if (_stepAccumulator >= threshold)

@@ -357,6 +357,19 @@ public sealed class Wild3Map
         return pitch > 0 && distance > 0 && focal > 0 ? (pitch, distance, focal) : null;
     }
 
+    /// <summary>
+    /// The encounter area the slice belongs to: block 4's halfword 32, after sixteen entries naming its formations.
+    /// A dungeon's slices share one number (Gob's Hideout's rooms hold 6, Clive's 4, Gallows's 7). Towns, the train,
+    /// room 7 and the hideout's boss room hold 1, and the first slices 0: no random battle comes there, as none does in
+    /// the longplay's room 7 (578 to 590 s). -1 when the block is short.
+    /// </summary>
+    public int EncounterArea(Wild3MapSlice slice)
+    {
+        if (slice.Blocks.Count <= 4) return -1;
+        byte[] table = Block(slice, 4);
+        return table.Length < 66 ? -1 : BinaryPrimitives.ReadInt16LittleEndian(table.AsSpan(64));
+    }
+
     /// <summary>The slice's event points (block 2), each with its box from block 3.</summary>
     public IReadOnlyList<Wild3EventPoint> EventPoints(Wild3MapSlice slice)
     {

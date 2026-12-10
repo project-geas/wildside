@@ -452,6 +452,9 @@ public partial class StageSceneContracts : Node
                     SaveScreen(Path.Combine(captureDir, "03e_room7_south.png"));
                     Vector3 southAt = ngScene.Field?.Actors.TryGetValue("0", out Node3D? sP) == true ? sP.GlobalPosition : Vector3.Zero;
                     GD.Print($"ROOM7_SOUTH: p0={southAt}");
+                    // room 7 is encounter area 1: the walk raises no "!", as the longplay's walk there raises none (578 to 590 s)
+                    if (ngScene.EncounterWarningActive)
+                        throw new InvalidOperationException("Walking room 7 raised an encounter warning; its slice is encounter area 1, and the longplay meets nothing there.");
                     ngScene.Field?.SetActorPosition("0", room7At);
                     await Frames(2);
                 }
@@ -965,7 +968,12 @@ public partial class StageSceneContracts : Node
                     SaveScreen(tlPath);
                 }
             }
-            // Step-based random encounter warning + ECN cancel.
+            // Step-based random encounter warning + ECN cancel, in a slice of encounter area 6 (the hideout's room 9): the
+            // train (906) is area 0 and brings none
+            if (scene.StageSlice == 906 && scene.RecordFieldStep(130f))
+                throw new InvalidOperationException("Walking the train raised an encounter warning; its slice brings no random battle.");
+            scene.Load("d01.bin", 9);
+            await Frames(4);
             if (!scene.RecordFieldStep(130f) || !scene.EncounterWarningActive)
                 throw new InvalidOperationException("StageScene.RecordFieldStep did not raise encounter warning.");
             foreach (string arg in OS.GetCmdlineUserArgs())
