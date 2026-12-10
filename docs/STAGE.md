@@ -1977,6 +1977,12 @@ A new game sets each Drifter up at 0x12F6B0 and 0x12F8E8:
   The other seven halfwords go to the member's 406, 396, 398, 400, 408, 402 and 404; which statistic each is has not
   been read, so the field takes only HP from the table, on a new game and at each level gained.
 
+The executable names its statistics in two lists: ATT, DEF, MAG, MGR, RFX, AIM, EVA and SHT at 0x4DAE40, 8 bytes
+each, and ATT, DEF, MAG, MGR, EVA, RFX, HIT and LCK at 0x2DE8F0. 0x18D640 adds an item's seven signed bonus bytes
+(0x4DD5C0, 8 bytes an item) onto the member's statistics in the order 406, 396, 398, 400, 404, 408, 402. No code read
+so far ties a label to an offset, so the seven are still unnamed. Virginia's at level 1 are 12, 12, 18, 16, 18, 27
+and 29 in the table's order.
+
 The ARM records follow at 0x4DD5C0, 320 bytes a Drifter. From +0xD8 each holds a 20-byte entry for each tune-up
 level, opening with its load, as the tune-up screen reads it (0x2934E4): Virginia's open 5, 6, 7. The first entries
 are the longplay's opening loads, 5, 4, 2 and 3, and a new game takes them from there.
