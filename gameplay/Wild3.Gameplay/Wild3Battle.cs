@@ -242,6 +242,10 @@ public sealed class Wild3Battle
     public int LastGainedExp { get; private set; }
     public int LastVitRecoveredHp { get; private set; }
 
+    /// <summary>Each party member's HP and VIT as the battle was won, before VIT paid for the missing HP, by party place.</summary>
+    public IReadOnlyList<(int Hp, int Vit)> HpVitBeforeRecovery => _hpVitBeforeRecovery;
+    private readonly List<(int Hp, int Vit)> _hpVitBeforeRecovery = [];
+
     /// <summary>Total Gella awarded upon <see cref="Wild3BattleOutcome.Victory"/>.</summary>
     public int LastGainedGella { get; private set; }
 
@@ -2119,6 +2123,8 @@ public sealed class Wild3Battle
             }
             World.AdvanceGardenGrowth();
             World.RechargeEncounterGauge(1);
+            _hpVitBeforeRecovery.Clear();
+            foreach (Wild3PartyMember member in World.Party) _hpVitBeforeRecovery.Add((member.Hp, member.Vit));
             foreach (Wild3PartyMember member in World.Party)
             {
                 if (member.Hp <= 0) continue;

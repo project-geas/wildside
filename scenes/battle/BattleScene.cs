@@ -444,11 +444,27 @@ public partial class BattleScene : Control
                 Text(m.Level.ToString(CultureInfo.InvariantCulture), x + 45f, y0 + 22f, 60f, StatusInk, true, 15, HorizontalAlignment.Right);
                 Text(m.Name, x + 114f, y0 + 22f, 120f, StatusInk, false, 17);
                 Text("HP", x, y0 + 43f, 60f, green, true, 15);
-                Text($"{m.Hp,3}/ {m.MaxHp,3}", x + 45f, y0 + 43f, 99f, StatusInk, true, 15, HorizontalAlignment.Right);
                 Text("VIT", x, y0 + 64f, 60f, green, true, 15);
-                Text($"{m.Vit,3}/100", x + 45f, y0 + 64f, 89f, StatusInk, true, 15, HorizontalAlignment.Right);
                 root.AddChild(new ColorRect { Color = Color.Color8(40, 34, 30), Position = new Vector2(x0 + 155f, y0 + 57f), Size = new Vector2(82f, 12f), MouseFilter = MouseFilterEnum.Ignore });
-                root.AddChild(new ColorRect { Color = Color.Color8(236, 120, 40), Position = new Vector2(x0 + 156f, y0 + 58f), Size = new Vector2(80f * Math.Clamp(m.Vit, 0, 100) / 100f, 10f), MouseFilter = MouseFilterEnum.Ignore });
+                // HP climbs and VIT drains as VIT pays for the missing HP, as the longplay's page two shows
+                (int hpFrom, int vitFrom) = i < battle.HpVitBeforeRecovery.Count ? battle.HpVitBeforeRecovery[i] : (m.Hp, m.Vit);
+                int hpCount = root.GetChildCount();
+                Text("", x + 45f, y0 + 43f, 99f, StatusInk, true, 15, HorizontalAlignment.Right);
+                var hpLabel = (Label)root.GetChild(hpCount);
+                Text("", x + 45f, y0 + 64f, 89f, StatusInk, true, 15, HorizontalAlignment.Right);
+                var vitLabel = (Label)root.GetChild(hpCount + 1);
+                var vitBar = new ColorRect { Color = Color.Color8(236, 120, 40), Position = new Vector2(x0 + 156f, y0 + 58f), MouseFilter = MouseFilterEnum.Ignore };
+                root.AddChild(vitBar);
+                int hpTo = m.Hp, vitTo = m.Vit, maxHp = m.MaxHp;
+                void Show(float t)
+                {
+                    int hp = (int)MathF.Round(Mathf.Lerp(hpFrom, hpTo, t)), vit = (int)MathF.Round(Mathf.Lerp(vitFrom, vitTo, t));
+                    hpLabel.Text = $"{hp,3}/ {maxHp,3}";
+                    vitLabel.Text = $"{vit,3}/100";
+                    vitBar.Size = new Vector2(80f * Math.Clamp(vit, 0, 100) / 100f, 10f);
+                }
+                Show(0f);
+                root.CreateTween().TweenMethod(Callable.From<float>(Show), 0f, 1f, Math.Max(0.1f, Math.Abs(hpTo - hpFrom) * 0.25f)).SetDelay(0.3f);
                 Text("EXP", x, y0 + 105f, 60f, green, true, 15);
                 Text($"{battle.LastGainedExp}+", x + 60f, y0 + 105f, 80f, StatusInk, true, 15, HorizontalAlignment.Right);
                 Text(m.Experience.ToString(CultureInfo.InvariantCulture), x + 140f, y0 + 105f, 83f, StatusInk, true, 15, HorizontalAlignment.Right);

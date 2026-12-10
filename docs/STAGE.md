@@ -1279,8 +1279,9 @@ each Drifter's EXP BONUS RATE (y 113 to 241), the Items won with their counts (2
 (y 247 to 285) with the button and NEXT PAGE. Page two: a panel for each of four Drifters (65 to 318 and 322 to 575,
 y 44 to 213 and 217 to 387) with LV and the name, HP, VIT and its orange gauge, the EXP won and held, NXT and
 CONDITION GREEN!, and a bar (y 390 to 431) with the Gella won and held, the button and EXIT. Retail also lays each
-Drifter's faded portrait behind their panel, draws the items' icons and the button as pictures, and counts HP and
-VIT up while the page shows; those are not yet drawn.
+Drifter's faded portrait behind their panel, and draws the items' icons and the button as pictures; those are not yet drawn. On page two HP climbs and VIT
+drains together, about four HP a second, as VIT pays for the HP the battle took (947 to 948 s: 23/31 at VIT 92 to
+31/31 at VIT 65).
 
 ## Encounters
 
