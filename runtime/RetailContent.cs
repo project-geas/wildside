@@ -461,6 +461,20 @@ public partial class RetailContent : Node
         return _icons[index] = CreateRgbaTexture(Wild3Executable.IconWidth, Wild3Executable.IconHeight, rgba);
     }
 
+    private readonly Dictionary<int, ImageTexture> _commandIcons = [];
+
+    /// <summary>One of the battle's 32 by 32 command icons, from the executable, in SYS.BIN's command palette.</summary>
+    public ImageTexture? LoadCommandIcon(int index)
+    {
+        if (_commandIcons.TryGetValue(index, out ImageTexture? held)) return held;
+        if (SysArchive is not { } sys || Executable is not { } exe) return null;
+        byte[] indexes = exe.CommandIcon(index);
+        if (indexes.Length == 0) return null;
+        byte[] rgba = sys.ColourIndexes(indexes, Wild3SysArchive.CommandIconPalette);
+        if (rgba.Length == 0) return null;
+        return _commandIcons[index] = CreateRgbaTexture(Wild3Executable.CommandIconSize, Wild3Executable.CommandIconSize, rgba);
+    }
+
     /// <summary>A rectangle of one of <c>SYS/SYS.BIN</c>'s 4-bit sheets in <paramref name="palette"/>.</summary>
     public ImageTexture? LoadSysPicture(int blockIndex, int sheetWidth, (int X, int Y, int Width, int Height) rect, Color32[] palette)
     {

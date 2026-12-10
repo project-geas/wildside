@@ -216,6 +216,9 @@ public sealed class Wild3SysArchive
     /// <summary>The 256-colour palette of block 0 the interface's icons are drawn in (block 0's bytes from 0x4400).</summary>
     public const int IconPalette = 17;
 
+    /// <summary>The 256-colour palette of block 0 the battle's command icons are drawn in (bytes from 0x4000).</summary>
+    public const int CommandIconPalette = 16;
+
     /// <summary>Colours eight-bit palette indexes by 256-colour palette <paramref name="palette256Index"/> of block 0.</summary>
     public byte[] ColourIndexes(ReadOnlySpan<byte> indexes, int palette256Index)
     {

@@ -127,6 +127,26 @@ public sealed class Wild3Executable
 
     private readonly byte[] _icons;
 
+    /// <summary>
+    /// The battle's command icons: 32 by 32, eight bits a pixel, from 0x301690, 1024 bytes each (the draw at 0x12257c
+    /// adds the icon times 0x400), forty of them up to the small icons; coloured by SYS.BIN's palette
+    /// <see cref="Wild3SysArchive.CommandIconPalette"/>. The longplay's first cross (899 s) shows 14 (the burst, Fight)
+    /// in the middle with 12, 13 (the horn), 15 (the controller) and 16 around it; Fight's own cross has 19 (the gun) in
+    /// the middle with 17, 18, 20 and 21.
+    /// </summary>
+    public const uint CommandIconAddress = 0x00301690;
+    public const int CommandIconSize = 32, CommandIconCount = 40;
+
+    private readonly byte[] _commandIcons;
+
+    /// <summary>One command icon's palette indexes, row by row, or none when there is no such icon.</summary>
+    public byte[] CommandIcon(int index)
+    {
+        int size = CommandIconSize * CommandIconSize;
+        if (index < 0 || index >= CommandIconCount) return [];
+        return _commandIcons.AsSpan(index * size, size).ToArray();
+    }
+
     /// <summary>One interface icon's palette indexes, row by row, or none when there is no such icon.</summary>
     public byte[] Icon(int index)
     {
@@ -201,6 +221,10 @@ public sealed class Wild3Executable
         if (icons < 0 || icons + IconCount * IconWidth * IconHeight > bytes.Length)
             throw new InvalidDataException("The executable is too small to hold the interface's icons.");
         _icons = bytes.AsSpan(icons, IconCount * IconWidth * IconHeight).ToArray();
+        int commandIcons = OffsetOf(CommandIconAddress);
+        if (commandIcons < 0 || commandIcons + CommandIconCount * CommandIconSize * CommandIconSize > bytes.Length)
+            throw new InvalidDataException("The executable is too small to hold the battle's command icons.");
+        _commandIcons = bytes.AsSpan(commandIcons, CommandIconCount * CommandIconSize * CommandIconSize).ToArray();
         StageRegions = ReadStageRegions(bytes);
         StageImages = ReadStageImages(bytes);
         StageChanges = Wild3StageSlots.ReadChanges(

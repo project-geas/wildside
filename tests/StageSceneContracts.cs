@@ -556,6 +556,12 @@ public partial class StageSceneContracts : Node
                     if (soloBtl.SystemWindowOpen) throw new InvalidOperationException("Cross does not close the battle's System window.");
                     // Trigger interactive Shoot via real InputEventAction!
                     var evCircle = new InputEventAction { Action = "ps_circle", Pressed = true };
+                    // the turn opens on the first cross (Fight in the middle, 898.6 s); circle opens Fight's own cross
+                    if (soloBtl.FindChild("CommandCross", true, false) is not Control { Visible: true })
+                        throw new InvalidOperationException("The turn shows no command cross of the disc's icons, as the longplay's does.");
+                    soloBtl._UnhandledInput(evCircle);
+                    await Frames(2);
+                    SaveScreen(Path.Combine(captureDir, "solo_01c_fight_cross.png"));
                     soloBtl._UnhandledInput(evCircle); // enters TargetSelect (2 enemies)
                     await Frames(4);
                     if (soloBtl.FindChild("TargetWindow", true, false) is not Control { Visible: true })
@@ -1439,6 +1445,7 @@ public partial class StageSceneContracts : Node
             if (!sawMonAtkMesh)
                 throw new InvalidOperationException("Live BattleScene did not play Monster Attack clip on 1v1 counterattack.");
             battleScene.SelectCommand(0); // Restore Shoot for the rest of the contract
+            await Frames(1);
             if (!battleScene.CrossCommandWheelVisible)
                 throw new InvalidOperationException("BattleScene 4-direction Cross-Command Wheel must be visible.");
             foreach (string arg in OS.GetCmdlineUserArgs())

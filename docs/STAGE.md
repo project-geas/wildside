@@ -1389,3 +1389,14 @@ A monster's stats block holds items with their chances in percent: +0x0C with +0
 and +0x16. The first is the drop and the second the steal; 0xFFFF is no item. Gob holds Heal Berry at 7, Heal Berry at
 30 and Potion Berry at 15, and the longplay's Gobs leave a Heal Berry. (We had read the 7, a chance, as the item, which
 made Gob drop a Pinwheel.) Which pair retail uses for dropping and which for stealing is not yet read.
+
+## The command cross
+
+The battle's command icons are 32 by 32, eight bits a pixel, from 0x301690 in the executable, 1024 bytes each (the
+draw at 0x12257c adds the icon times 0x400), forty of them, in SYS.BIN block 0's palette 16 (bytes from 0x4000; it fits
+the longplay's cross at 59 against 108 for the next). The longplay's turn opens on a first cross (898.6 s): the burst
+(14, Fight) in the middle at (304, 166), the horn (13) to the left, the controller (15) to the right, and 12 above and
+16 below dimmed to about 0.3. The cursor's cell swells about a quarter larger. Taking Fight opens Fight's own cross
+(899.6 s): the gun (19) in the middle, the bag (17) above, the green figure (20) to the left, the star (18) dimmed to
+the right and the shield (21) below. Ours reads them as Fight, Escape and the System window on the first cross, and
+Shoot (or Reload), Item, Force and Defend on Fight's; what the dimmed cells offer when they are lit is not yet known.

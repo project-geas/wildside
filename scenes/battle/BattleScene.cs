@@ -84,6 +84,7 @@ public partial class BattleScene : Control
         _statusLayer.AddChild(_actionBanner);
         BuildTargetWindow(stripes);
         BuildSystemWindow(stripes);
+        BuildCommandCross();
         BuildHitCounter();
         _resultsStripes = stripes;
         LayStatusOverPicture();
@@ -222,6 +223,102 @@ public partial class BattleScene : Control
         _ammoLabel.AddThemeFontSizeOverride("font_size", 16);
         _ammoLabel.AddThemeColorOverride("font_color", StatusLight);
         _statusLayer.AddChild(_ammoLabel);
+    }
+
+    /// <summary>Which cross is up: 0 the first (Fight, Escape, System), 1 Fight's own (Shoot, Item, Force, Defend).</summary>
+    private int _crossLevel;
+
+    /// <summary>The cell the cursor is on: 0 the middle, 1 up, 2 right, 3 down, 4 left.</summary>
+    private int _crossCell;
+
+    private Control? _commandCross;
+    private readonly TextureRect[] _commandCells = new TextureRect[5];
+
+    /// <summary>The cells' corners as the longplay draws them (899 s): the middle at (304, 166), the others 32 away.</summary>
+    private static readonly Vector2[] CommandCellAt = [new(304f, 166f), new(304f, 134f), new(336f, 166f), new(304f, 198f), new(272f, 166f)];
+
+    /// <summary>
+    /// Each cross's icons by cell (middle, up, right, down, left). The first cross has the burst (Fight) in the middle,
+    /// the horn (Escape) to the left and the controller (System) to the right, its upper and lower cells dimmed; Fight's
+    /// has the gun (Shoot) in the middle, the bag (Item) above, the figure (Force) to the left, the star dimmed to the
+    /// right and the shield (Defend) below, as at 899.6 s.
+    /// </summary>
+    private static readonly int[][] CommandCrossIcons = [[14, 12, 15, 16, 13], [19, 17, 18, 21, 20]];
+
+    private static bool CommandCellOffered(int level, int cell) => level == 0 ? cell is 0 or 2 or 4 : cell != 2;
+
+    private void BuildCommandCross()
+    {
+        if (_statusLayer is null || _content is null) return;
+        _commandCross = new Control { Name = "CommandCross", Size = new Vector2(640f, 448f), Visible = false, MouseFilter = MouseFilterEnum.Ignore };
+        // the middle cell last, so that it stands over its neighbours when it is drawn large
+        foreach (int cell in new[] { 1, 2, 3, 4, 0 })
+        {
+            _commandCells[cell] = new TextureRect
+            {
+                Name = $"CommandCell{cell}", Position = CommandCellAt[cell], Size = new Vector2(32f, 32f),
+                PivotOffset = new Vector2(16f, 16f), MouseFilter = MouseFilterEnum.Ignore,
+            };
+            _commandCross.AddChild(_commandCells[cell]);
+        }
+        _statusLayer.AddChild(_commandCross);
+    }
+
+    /// <summary>The cross's icons for its level, the offered cells bright and the rest dimmed, the cursor's cell larger.</summary>
+    private void RefreshCommandCross(float time)
+    {
+        if (_commandCross is null || _content is null || Battle is null) return;
+        bool shown = !IsExecutingRound && Battle.Outcome == Wild3BattleOutcome.Ongoing && _uiMode == BattleUiMode.CrossWheel && !SystemWindowOpen;
+        _commandCross.Visible = shown;
+        if (!shown) return;
+        for (int cell = 0; cell < 5; cell++)
+        {
+            TextureRect icon = _commandCells[cell];
+            icon.Texture = _content.LoadCommandIcon(CommandCrossIcons[_crossLevel][cell]);
+            icon.Modulate = CommandCellOffered(_crossLevel, cell) ? Colors.White : new Color(0.3f, 0.3f, 0.3f);
+            // the cursor's cell swells and breathes, about a quarter larger (898.8 s)
+            float swell = cell == _crossCell ? 1.2f + 0.05f * MathF.Sin(time * 6f) : 1f;
+            icon.Scale = new Vector2(swell, swell);
+            icon.ZIndex = cell == _crossCell ? 1 : 0;
+        }
+    }
+
+    /// <summary>
+    /// The cross's input. A direction puts the cursor on that cell, or back on the middle from the opposite one; circle
+    /// takes the cell: on the first cross Fight opens Fight's cross, Escape flees and the controller opens the System
+    /// window; on Fight's cross the cell becomes the command the battle already knows (Shoot or Reload, Item, Force,
+    /// Defend). Cross on Fight's cross with nothing queued goes back to the first.
+    /// </summary>
+    private bool CommandCrossInput(InputEvent @event)
+    {
+        int Toward(int cell) => _crossCell == 0 ? cell : (_crossCell == (cell + 1) % 4 + 1 ? 0 : cell);
+        int move = @event.IsActionPressed("ps_up") ? 1 : @event.IsActionPressed("ps_right") ? 2 : @event.IsActionPressed("ps_down") ? 3 : @event.IsActionPressed("ps_left") ? 4 : 0;
+        if (move != 0)
+        {
+            int next = Toward(move);
+            if (CommandCellOffered(_crossLevel, next)) _crossCell = next;
+            if (_crossLevel == 1) _crossDir = _crossCell switch { 1 => 3, 4 => 1, 3 => 2, _ => 0 };
+            RefreshInteractiveUi();
+            return true;
+        }
+        if (@event.IsActionPressed("ps_cross") && _crossLevel == 1 && _queuedCommands.Count == 0)
+        {
+            _crossLevel = 0; _crossCell = 0; _crossDir = 0;
+            RefreshInteractiveUi();
+            return true;
+        }
+        if (_crossLevel == 0 && (@event.IsActionPressed("ps_circle") || @event.IsActionPressed("ps_start")))
+        {
+            switch (_crossCell)
+            {
+                case 0: _crossLevel = 1; _crossCell = 0; _crossDir = 0; RefreshInteractiveUi(); break;
+                case 2: ToggleSystemWindow(); break;
+                case 4: QueueInteractiveCommand(Wild3BattleCommandKind.Escape, 0, 0); break;
+            }
+            return true;
+        }
+        // Fight's cross takes the battle's own command for its cell (set above as the cursor moved)
+        return false;
     }
 
     private Control? _systemWindow;
@@ -956,7 +1053,7 @@ public partial class BattleScene : Control
     private Label? _crossRight;
     private Label? _crossDown;
     private Label? _crossLeft;
-    public bool CrossCommandWheelVisible => _crossWheelPanel?.Visible ?? false;
+    public bool CrossCommandWheelVisible => _commandCross?.Visible ?? false;
     private int _selectedCommand;
     private int _selectedArcanaIndex;
     private int _selectedForceArtIndex;
@@ -1722,7 +1819,7 @@ public partial class BattleScene : Control
         _bulletTracerTimer = 0f;
         if (_bulletTracer3D is not null) _bulletTracer3D.Visible = false;
         _uiMode = BattleUiMode.CrossWheel;
-        _crossDir = 0;
+        _crossDir = 0; _crossLevel = 0; _crossCell = 0;
         _subMenuItems.Clear();
         _subMenuIndex = 0;
         int initPCount = _content.World.Party.Count;
@@ -2431,6 +2528,7 @@ public partial class BattleScene : Control
             return;
         }
 
+        if (CommandCrossInput(@event)) { GetViewport().SetInputAsHandled(); return; }
         // Retail WA3 4-Way Cross Command Diamond input!
         if (@event.IsActionPressed("ps_up")) { _crossDir = 0; _selectedCommand = 0; RefreshInteractiveUi(); GetViewport().SetInputAsHandled(); }
         else if (@event.IsActionPressed("ps_right")) { _crossDir = 1; _selectedCommand = 2; RefreshInteractiveUi(); GetViewport().SetInputAsHandled(); }
@@ -2554,7 +2652,7 @@ public partial class BattleScene : Control
         if (nextUnqueued >= 0 && _queuedCommands.Count < livingCount)
         {
             _activeMember = nextUnqueued;
-            _crossDir = 0;
+            _crossDir = 0; _crossLevel = 0; _crossCell = 0;
             _logLabel.Text = $"{_content.World.Party[_activeMember].Name}'s turn — choose a Cross Command.";
             RefreshView();
             RefreshInteractiveUi();
@@ -2645,7 +2743,7 @@ public partial class BattleScene : Control
             for (int pi = 0; pi < _content.World.Party.Count; pi++)
                 if (_content.World.Party[pi].Hp > 0) { _activeMember = pi; break; }
             _uiMode = BattleUiMode.CrossWheel;
-            _crossDir = 0;
+            _crossDir = 0; _crossLevel = 0; _crossCell = 0;
             if (_crossWheelPanel is not null) _crossWheelPanel.Visible = true;
             if (_cmdPanel is not null) _cmdPanel.Visible = true;
             _logLabel.Text = $"{_content.World.Party[_activeMember].Name}'s turn — choose a Cross Command.";
@@ -4614,7 +4712,9 @@ public partial class BattleScene : Control
         }
         RefreshTargetWindow();
         // the System window stands alone over the turn: the cross and the ammo tab go while it is up
-        if (_crossWheelPanel is not null && SystemWindowOpen) _crossWheelPanel.Visible = false;
+        // the cross is the disc's icons now; the old worded cross stays hidden
+        if (_crossWheelPanel is not null) _crossWheelPanel.Visible = false;
+        RefreshCommandCross((float)Time.GetTicksMsec() / 1000f);
         if (_ammoLabel is not null) _ammoLabel.Visible = !SystemWindowOpen;
         if (_statusLayer?.GetNodeOrNull<Polygon2D>("AmmoTab") is { } ammoTab) ammoTab.Visible = !SystemWindowOpen;
         if (_statusLayer?.GetNodeOrNull<ColorRect>("AmmoTabRule") is { } ammoRule) ammoRule.Visible = !SystemWindowOpen;
