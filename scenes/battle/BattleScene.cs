@@ -1284,7 +1284,7 @@ public partial class BattleScene : Control
         "1 ARM - Precision ARM shot",
         "25+ FP - Multi-round ARM barrage",
         "25 FP - Cast Guardian Arcana",
-        "100 FP - Summon Guardian Medium",
+        "All FP - Summon Guardian Medium",
         "25 FP - Party-wide Mystic item",
         "0 FP - Pilfer item from foe",
         "0 FP - Refill ARM chamber",
@@ -2844,8 +2844,8 @@ public partial class BattleScene : Control
                 _subMenuItems.Add(new SubMenuEntry($"{sp.Name} [{sp.FpCost} FP]", Wild3BattleCommandKind.MediumArcana, ai, !sp.TargetsAlly && !sp.TargetsAllEnemies, $"{sp.Element} Arcana ({sp.FpCost} FP)"));
             }
             _subMenuItems.Add(new SubMenuEntry($"Gatling [25+ FP, {actor.Bullets}b]", Wild3BattleCommandKind.Gatling, 0, true, "Unload multiple ARM rounds using Force Points"));
-            if (actor.Fp >= 100 && (actor.EquippedMediumId >= 0 || actor.MediumSlot1 >= 0 || actor.MediumSlot2 >= 0))
-                _subMenuItems.Add(new SubMenuEntry("Summon Guardian [100 FP]", Wild3BattleCommandKind.Summon, Math.Max(0, battle.SelectBestMediumSlot(_activeMember, _selectedEnemy)), false, "Invoke equipped Guardian for massive damage"));
+            if (actor.Fp >= 1 && (actor.EquippedMediumId >= 0 || actor.MediumSlot1 >= 0 || actor.MediumSlot2 >= 0))
+                _subMenuItems.Add(new SubMenuEntry("Summon Guardian [ALL FP]", Wild3BattleCommandKind.Summon, Math.Max(0, battle.SelectBestMediumSlot(_activeMember, _selectedEnemy)), false, "Invoke equipped Guardian for massive damage"));
             if (actor.Bullets == 0 && actor.Fp >= 100)
                 _subMenuItems.Add(new SubMenuEntry("Finest Arts [100 FP]", Wild3BattleCommandKind.FinestArts, 0, true, "Unleash empty-clip 100 FP finisher"));
             _subMenuItems.Add(new SubMenuEntry("Mystic [25 FP]", Wild3BattleCommandKind.Mystic, 0, false, "Amplify a healing item across the whole party"));
@@ -3194,8 +3194,8 @@ public partial class BattleScene : Control
                     }
                     else
                     {
-                        ShowProjectedPopup("NEED 100 FP!", new Color(1f, 0.55f, 0.35f), _cfPartyPos[Math.Clamp(DrifterMeshIndex(actor.Name), 0, 3)]);
-                        _logLabel.Text = $"{actor.Name} needs 100 FP to Summon!";
+                        ShowProjectedPopup("NEED FP!", new Color(1f, 0.55f, 0.35f), _cfPartyPos[Math.Clamp(DrifterMeshIndex(actor.Name), 0, 3)]);
+                        _logLabel.Text = $"{actor.Name} needs FP to Summon!";
                     }
                     break;
                 }
@@ -4492,11 +4492,11 @@ public partial class BattleScene : Control
                     _commandHintLabel.Text = CommandHints[_selectedCommand];
             }
             else if (_selectedCommand == 3 && !hasMedium) _commandHintLabel.Text = "Equip a Guardian Medium in Camp to Summon!";
-            else if (_selectedCommand == 3 && active is { Fp: >= 100 } && Battle is not null && Battle.SelectBestMediumSlot(_activeMember, _selectedEnemy) is >= 0 and var bestSlot)
+            else if (_selectedCommand == 3 && active is { Fp: >= 1 } && Battle is not null && Battle.SelectBestMediumSlot(_activeMember, _selectedEnemy) is >= 0 and var bestSlot)
             {
                 int medId = active.GetMediumSlot(bestSlot);
                 string gName = _content?.Catalog is { } gCat && medId >= 0 && medId < gCat.GuardianNames.Count ? gCat.GuardianNames[medId] : "Guardian";
-                _commandHintLabel.Text = $"100 FP - Summon {gName} ({Wild3Catalog.GuardianElement(medId)})!";
+                _commandHintLabel.Text = $"All FP - Summon {gName} ({Wild3Catalog.GuardianElement(medId)})!";
             }
             else if (_selectedCommand == 4 && mysticReviveReady && active is { Fp: >= 25 }) _commandHintLabel.Text = "25 FP - MYSTIC Revive Fruit (Revive All Fallen)!";
             else if (_selectedCommand == 4 && hasMysticRemedy && active is { Fp: >= 25 }) _commandHintLabel.Text = "25 FP - MYSTIC Remedy (Cure Party Status)!";

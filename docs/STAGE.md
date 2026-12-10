@@ -2076,3 +2076,10 @@ opening ATT with ARM. The Force abilities' records (94 to 117) carry power 0 and
 At 1:07:20 to 1:08:00 Pillbugs (ATT 15) strike Gallows (157 HP, level 4, DEF 26 bare) for 2, 3 and 2 (143, 141, 138,
 136). The executable's attack, (ATT x 2 - DEF) at 80 to 119 percent, gives 3 or 4 on his bare DEF and 2 or 3 with one
 point more from what he wears: the figures fit the formula, his equipment unseen.
+
+## What a summon costs
+
+The longplay's part 2 settles the summon's hundredths factor (halfword 9942). Gallows's Force menu reads "Summon, FP Cost
+ALL" at 43 FP (5:49:46), and his summon at 5:50:16 ("Dark Destruction") takes his FP from 77 to 0: a summon is offered
+at any FP, spends all of it, and the summon damage (MAG x 8 - MGR) is taken in hundredths of the FP spent, as the
+Guardians' records allow (1 to 100). That summon struck a boss on its weakness for 9604.
