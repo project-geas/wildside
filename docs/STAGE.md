@@ -1983,6 +1983,6 @@ each, and ATT, DEF, MAG, MGR, EVA, RFX, HIT and LCK at 0x2DE8F0. 0x18D640 adds a
 so far ties a label to an offset, so the seven are still unnamed. Virginia's at level 1 are 12, 12, 18, 16, 18, 27
 and 29 in the table's order.
 
-The ARM records follow at 0x4DD5C0, 320 bytes a Drifter. From +0xD8 each holds a 20-byte entry for each tune-up
-level, opening with its load, as the tune-up screen reads it (0x2934E4): Virginia's open 5, 6, 7. The first entries
+The ARMs' tune-up table is at 0x4DD698, 320 bytes a Drifter: a 20-byte entry for each tune-up level, opening with its
+load, as the tune-up screen reads it (0x2934E4): Virginia's open 5, 6, 7. The first entries
 are the longplay's opening loads, 5, 4, 2 and 3, and a new game takes them from there.

@@ -221,9 +221,9 @@ public sealed class Wild3Executable
     public const uint DrifterStartLevelAddress = 0x004DB870;
 
     /// <summary>
-    /// Where each Drifter's ARM's load is kept: the ARM records start at 0x4DD5C0, 320 bytes each, and from +0xD8 hold
-    /// one 20-byte entry for each tune-up level, opening with its load (the tune-up screen reads it at 0x2934E4). The
-    /// first entries are the longplay's opening 5, 4, 2 and 3.
+    /// Where each Drifter's ARM's load is kept: from 0x4DD698, 320 bytes a Drifter, one 20-byte entry for each tune-up
+    /// level, opening with its load (the tune-up screen reads it at 0x2934E4). The first entries are the longplay's
+    /// opening 5, 4, 2 and 3.
     /// </summary>
     public const uint DrifterArmLoadAddress = 0x004DD698;
     public const int DrifterArmBytes = 320;
