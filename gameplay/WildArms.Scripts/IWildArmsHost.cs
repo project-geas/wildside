@@ -88,11 +88,6 @@ public interface IWildArmsHost
     /// <summary>Locks or unlocks player field movement control.</summary>
     void SetPlayerControlLocked(bool locked) { }
 
-    /// <summary>
-    /// Arms the field's random encounters: one comes when the player has moved for <paramref name="frames"/> frames.
-    /// </summary>
-    void SetEncounterCountdown(int frames) { }
-
     /// <summary>Invoked for every <c>0x0E</c> stage or global hook with its <c>V[1..6]</c> argument registers.</summary>
     void InvokeStageHook(int hook, int a1, int a2, int a3, int a4, int a5, int a6) { }
 

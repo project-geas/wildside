@@ -1284,9 +1284,10 @@ VIT up while the page shows; those are not yet drawn.
 
 ## Encounters
 
-A room's script arms its encounters with hook 2043, whose value the executable keeps as a count of frames (the word at
-0x66B274, stored by the hook's handler at 0x1a88f0). The field's per-frame routine (0x145990) counts it down by one a
-frame while bit 31 of the field's flags ($gp-0x7424) is set, and when it is spent calls the encounter (0x1a0fe0) and
-sets bit 23. Gob's Hideout arms 512. We count the frames the player moves under their own control, start again after
-each encounter, and give a room that never calls 2043 no encounters. What sets bit 31 is not yet found; that it means
-the player is moving is our reading of the longplay, where encounters come only while walking.
+What starts a field encounter is not yet read from the executable; ours comes after 120 units of the player's own
+walking. Two leads, neither of them the countdown. The hooks' handlers (the table at file offset 0x1ee090, eight bytes
+an entry from hook 2029) take their arguments from the script's registers V1 to V4 at 0x66B274 to 0x66B280: 2029 and
+2032 divide V1 to V3 by 4096. Hook 2043 only copies the halfword at 0x664896 into V1, so it reads a value for the
+script and arms nothing. The field's per-frame routine at 0x145990 counts the word at 0x66B274 (V1) down while bit 31 of
+$gp-0x7424 is set, and at zero, with the halfword at 0x5b9e60 equal to 1 and bit 23 clear, calls 0x1a0fe0 and sets
+bit 23; which script waits on that count is not yet known.

@@ -100,7 +100,6 @@ public sealed class Wild3Host : IWildArmsHost
     public event Action<int, int, int, int>? ActorTintRequested;
     public event Action<int, int>? ActorTextureRequested;
     public event Action<bool>? PlayerControlLockRequested;
-    public event Action<int>? EncounterCountdownRequested;
     public event Action<int, int, int, int, int, int, int>? StageHookInvoked;
     public event Action<int, int, int, int>? ScrollingPropRequested;
     public event Action<WildArmsCamera>? CameraRequested;
@@ -224,8 +223,6 @@ public sealed class Wild3Host : IWildArmsHost
     public void SetFieldBrightness(int r, int g, int b) => FieldBrightnessRequested?.Invoke(r, g, b);
 
     public void SetPlayerControlLocked(bool locked) => PlayerControlLockRequested?.Invoke(locked);
-
-    public void SetEncounterCountdown(int frames) => EncounterCountdownRequested?.Invoke(frames);
 
     public void InvokeStageHook(int hook, int a1, int a2, int a3, int a4, int a5, int a6) => StageHookInvoked?.Invoke(hook, a1, a2, a3, a4, a5, a6);
 

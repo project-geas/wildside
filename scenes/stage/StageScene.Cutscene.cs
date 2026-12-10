@@ -321,7 +321,6 @@ public partial class StageScene
         host.ActorTextureRequested += HandleScriptActorTexture;
         host.FieldBrightnessRequested += HandleScriptFieldBrightness;
         host.PlayerControlLockRequested += HandleScriptControlLock;
-        host.EncounterCountdownRequested += ArmEncounterCountdown;
         host.StageHookInvoked += HandleScriptStageHook;
         host.ScrollingPropRequested += HandleScriptScrollingProp;
         host.CameraTrackRequested += HandleScriptCameraTrack;
