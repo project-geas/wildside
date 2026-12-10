@@ -1959,3 +1959,8 @@ Battle map 11 ("batldrnv") holds no model: only 256 by 256 grey textures and sma
 draws it whole. No slice of the disc names it as its encounter area (areas run 0 to 68, with 11 absent), so no random
 battle stands on it; a battle that names it falls back to the field room. Whether a script's battle (opcode 0x1C)
 names it has not been checked.
+
+The cast does not come from the scripts either. Across the disc's reachable scripts, opcode 0x16 (scene tint) appears
+6 times and 0x1F never; d01's 0x0F calls are fades between the picture and black or white. A blend done over the 3D
+picture before the windows are drawn would fit (the windows' tan matches the longplay's), but nothing found so far
+draws one.
