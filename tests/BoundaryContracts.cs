@@ -805,7 +805,7 @@ public partial class BoundaryContracts : Node
                 var eEva = new Wild3Enemy("Brawler", 2000, 30, 10, 0, 0, aim: 50);
                 var bEva = new Wild3Battle(0, wEva, [eEva], randomSeed: 42);
                 int evades = 0, hits = 0;
-                for (int t = 0; t < 40; t++)
+                for (int t = 0; t < 120; t++)
                 {
                     int dmg = bEva.EnemyAttack(0, 0);
                     if (bEva.LastAttackEvaded)

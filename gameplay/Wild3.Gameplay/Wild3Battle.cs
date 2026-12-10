@@ -768,12 +768,14 @@ public sealed class Wild3Battle
         if (actor.AttackerRank > 0) baseDmg = baseDmg * (100 + actor.AttackerRank * 10) / 100;
         if (_inspired.Contains(memberIndex)) baseDmg = baseDmg * 3 / 2;
         if (_hyper.Remove(memberIndex)) baseDmg *= 2;
-        int luckBonus = actor.Luck switch { Wild3Luck.Worst => -5, Wild3Luck.Bad => -2, Wild3Luck.Good => 8, Wild3Luck.Best => 15, _ => 0 };
-        int critChance = Math.Clamp(5 + Math.Max(0, actor.Aim + med.Aim - target.Eva) / 10 + luckBonus + sandcraftCritBonus, 1, 70);
+        // the executable's critical hit (0x215028..0x215070, 0x2138E8..0x213A68): rand() % 48 < (luck - 2) * 2 + 5
+        // (1/48 Worst, 3/48 Bad, 5/48 Normal, 7/48 Good, 9/48 Best), dealing 2.0x damage (+0.25x per skill 0x16 rank)
+        int luckTier = actor.Luck switch { Wild3Luck.Worst => 0, Wild3Luck.Bad => 1, Wild3Luck.Good => 3, Wild3Luck.Best => 4, _ => 2 };
+        int critThreshold = (luckTier - 2) * 2 + 5 + (sandcraftCritBonus > 0 ? 10 : 0);
         int damage = baseDmg;
-        if (_random.Next(100) < critChance)
+        if (_random.Next(48) < critThreshold)
         {
-            damage = actor.HitLevel >= 3 ? Math.Max(baseDmg + 1, baseDmg * 7 / 4) : Math.Max(baseDmg + 1, baseDmg * 3 / 2);
+            damage = baseDmg * 2;
             LastAttackCritical = true;
         }
         target.Hp = Math.Max(0, target.Hp - damage);
@@ -1034,11 +1036,13 @@ public sealed class Wild3Battle
         LastReflectedDamage = 0;
         Wild3MediumBonus targetMed = Wild3World.TotalMediumBonus(target);
         int horseEva = (IsHorsebackBattle ? World.HorseStaminaLevel * 4 : 0) + (IsLombardiaBattle ? 10 + World.LombardiaLevel * 5 : 0);
-        if ((targetMed.Eva > 0 || horseEva > 0) && !target.Status.HasFlag(Wild3Status.Sleep) && !target.Status.HasFlag(Wild3Status.Paralysis))
+        if (!target.Status.HasFlag(Wild3Status.Sleep) && !target.Status.HasFlag(Wild3Status.Paralysis))
         {
-            int luckEva = target.Luck switch { Wild3Luck.Best => 10, Wild3Luck.Good => 5, Wild3Luck.Bad => -3, Wild3Luck.Worst => -5, _ => 0 };
-            int evadeChance = Math.Clamp(targetMed.Eva + horseEva + luckEva - Math.Max(0, actor.Aim - 50) / 5, 0, 50);
-            if (evadeChance > 0 && _random.Next(100) < evadeChance)
+            // the executable's hit/evade test (0x214DF8..0x214EC0): rand() % 1000 < 900 + attacker.AIM - target.EVA hits;
+            // otherwise the attack misses/is evaded
+            int totalEva = target.Eva + targetMed.Eva + horseEva;
+            int hitThreshold = 900 + actor.Aim - totalEva;
+            if (_random.Next(1000) >= hitThreshold)
             {
                 LastAttackEvaded = true;
                 _log.Add($"{target.Name} evaded {actor.Name}'s attack!");
