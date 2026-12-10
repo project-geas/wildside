@@ -501,7 +501,7 @@ public partial class StageSceneContracts : Node
                         throw new InvalidOperationException($"Room 7's west door did not lead into room 8's ambush and its battle (slice {ngScene.StageSlice}, cutscene {ambushCutscene}, battle {ngScene.BattleOverlayOpen}).");
                     var ambush = ngScene.StartBattleOverlay(98);
                     int[] ambushMonsters = ambush.Battle?.Enemies.Select(enemy => enemy.MonsterId).ToArray() ?? [];
-                    if (ambushMonsters.Length != 2 || ambushMonsters.Any(monster => monster != 98))
+                    if (ambush.Battle?.FormationId != 18 || ambushMonsters.Length != 2 || ambushMonsters.Any(monster => monster != 98))
                         throw new InvalidOperationException($"The ambush's battle stands [{string.Join(",", ambushMonsters)}], not formation 18's two Gobs (98).");
                     await Frames(60);
                     if (captureDir is not null) SaveScreen(Path.Combine(captureDir, "03g_first_battle.png"));
@@ -2375,6 +2375,16 @@ public partial class StageSceneContracts : Node
             if (battleScene.ExecuteSelectedForceArt() <= 0)
                 throw new InvalidOperationException("BattleScene ExecuteSelectedForceArt (Double Command) failed.");
 
+            // Formations 36 and 37 both fight monster 63, but the disc gives them different cameras.
+            battleScene.StartEncounter(Wild3EncounterInitiative.Normal, 36, [63]);
+            if (battleScene.Battle?.FormationId != 36 || battleScene.BattleCamera != 4)
+                throw new InvalidOperationException("Formation 36 did not use camera 4.");
+            battleScene.StartEncounter(Wild3EncounterInitiative.Normal, 37, [63]);
+            if (battleScene.Battle?.FormationId != 37 || battleScene.BattleCamera != 5)
+                throw new InvalidOperationException("Formation 37 did not use camera 5.");
+            battleScene.StartEncounter(63);
+            if (battleScene.BattleCamera != 0)
+                throw new InvalidOperationException("A monster-only encounter should return to camera 0.");
             battleScene.QueueFree();
             await Frames(2);
 

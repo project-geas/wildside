@@ -1241,7 +1241,7 @@ public partial class BattleScene : Control
     private float _battleCameraTurn;
 
     /// <summary>The executable's battle camera this battle uses, as its formation names it; entry 0 by default.</summary>
-    public int BattleCamera { get; set; }
+    public int BattleCamera { get; private set; }
     private MeshInstance3D _impactBurst3D = null!;
     private float _impactBurstTimer;
     private Node3D? _summonPillar3D;
@@ -2037,7 +2037,10 @@ public partial class BattleScene : Control
     public void StartEncounter(params int[] monsterIds) => StartEncounter(Wild3EncounterInitiative.Normal, monsterIds);
 
     /// <summary>Starts a battle against <paramref name="monsterIds"/> with the opening the encounter rolled.</summary>
-    public void StartEncounter(Wild3EncounterInitiative initiative, params int[] monsterIds)
+    public void StartEncounter(Wild3EncounterInitiative initiative, params int[] monsterIds) =>
+        StartEncounter(initiative, null, monsterIds);
+
+    internal void StartEncounter(Wild3EncounterInitiative initiative, int? formationId, int[] monsterIds)
     {
         if (_content.Catalog is not { } catalog || monsterIds.Length == 0) return;
         catalog.EnsureDefaultParty(_content.World);
@@ -2049,7 +2052,9 @@ public partial class BattleScene : Control
         }
         foreach (Wild3PartyMember pm in _content.World.Party)
             if (pm.Hp > 0) pm.Bullets = pm.MaxBullets;
-        Battle = new Wild3Battle(monsterIds[0], _content.World, enemies, initiative: initiative);
+        Battle = new Wild3Battle(formationId ?? monsterIds[0], _content.World, enemies, initiative: initiative);
+        BattleCamera = formationId is { } idForCamera ? _content.Executable?.FormationCamera(idForCamera) ?? 0 : 0;
+        _battleCameraTurn = 0f;
         _activeMember = 0;
         _selectedCommand = 0;
         _selectedEnemy = 0;
