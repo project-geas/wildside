@@ -1187,6 +1187,9 @@ public partial class StageSceneContracts : Node
                     await Frames(1);
                     outlineAt = scene.AnswerOutlineAt;
                 }
+                // the tab's name is lettered in the rim's tan, as the longplay's peaks at (148, 130, 89) (55:58)
+                if (scene.SpeakerInk is not { } nameInk || nameInk.R > 0.7f || nameInk.R < 0.5f)
+                    throw new InvalidOperationException($"The tab names Gallows in {scene.SpeakerInk}, not the longplay's tan (148, 130, 89).");
                 GD.Print($"LISTED_ANSWERS: outline={outlineAt} arrow={scene.PageArrowShown} text={scene.ActiveDialogue.Replace("\n", " / ")}");
                 if (outlineAt != new Vector2(32f, 307f) || !scene.ActiveDialogue.StartsWith("1. I can't tell you.", StringComparison.Ordinal) || scene.ChoiceMenuVisible || scene.PageArrowShown)
                     throw new InvalidOperationException($"Gallows's answers came up as '{scene.ActiveDialogue}' outlined at {outlineAt}, not his list outlined from (32, 307) as the longplay shows.");

@@ -1676,8 +1676,11 @@ The speaker's tab is rimmed the same way along its top (y 266), its left side an
 the name at y 285. The lines are 27 pixels apart, with capitals from 317 to 329 on the first line and 344 to 356 on the
 second. Ours had been 28 apart and 6 pixels higher, and now match the longplay row for row.
 
-Still open: the tab's name is lettered narrower and brighter than the longplay's, and the window's inner edge is dotted
-in the longplay.
+The tab's name is lettered in the rim's tan: the longplay's letters peak at (148, 130, 89), against our earlier
+(231, 216, 180). Its letters also stand 2 pixels further apart than the text's, so "Gallows" spans the longplay's
+width.
+
+Still open: the window's inner edge is dotted in the longplay.
 
 ## The Drifters' opening strength and the Results rate
 

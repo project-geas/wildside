@@ -70,6 +70,7 @@ public partial class StageScene : Node3D
     private static readonly Vector2 DialogueTextAt = new(40f, 310f), AnnouncementTextAt = new(16f, 20f);
     private string _activeDialogueSpeaker = "";
     private Label? _speakerLabel;
+    public Color? SpeakerInk => _speakerLabel is { Visible: true } name ? name.GetThemeColor("font_color") : null;
     private Label? _dialogueLabel;
     private PanelContainer? _portraitFrame;
     private TextureRect? _portraitRect;
@@ -2046,8 +2047,10 @@ public partial class StageScene : Node3D
             Position = new Vector2(34f, 270f),
             MouseFilter = Control.MouseFilterEnum.Ignore,
         };
-        ApplyFont(_speakerLabel, font, 16);
-        _speakerLabel.AddThemeColorOverride("font_color", DialogueLight);
+        // the name's letters stand further apart than the text's: "Gallows" spans 79 pixels in the longplay (55:58)
+        ApplyFont(_speakerLabel, font is null ? null : new FontVariation { BaseFont = font, SpacingGlyph = 2 }, 16);
+        // the name is lettered in the rim's own tan: the longplay's letters peak at (148, 130, 89) (55:58, 9:41)
+        _speakerLabel.AddThemeColorOverride("font_color", DialogueRim);
         _dialogueWindow.AddChild(_speakerLabel);
 
         _dialogueLabel = new Label
