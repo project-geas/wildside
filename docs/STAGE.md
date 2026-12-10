@@ -1697,3 +1697,23 @@ battle now pays the longplay's EXP 2 and Gella 4.
 
 Still open: the Gob's Heal Berry. The disc gives item 0 with a rate byte of 7, which we roll as 7 in 100; the longplay's
 first battle dropped one, which one sample cannot confirm or refute.
+
+## Battle camera shots (STG/BTLKAR.BIN), what is known
+
+An odd slot of BTLKAR.BIN (432 bytes in the first sets) holds:
+
+- a summary of seven floats and the count 12;
+- four words (1.0, 0, 0, 0);
+- twelve records of seven floats and a zero word, 32 bytes each, from byte 48.
+
+It is not the 48-byte Eye, Target, FOV and Roll record `DecodeCameraShots` assumes. In the first set's records:
+
+- the first column runs from -11 to -36, the second from 12 to 36 and the third from -40 to -108;
+- the last two run from 38 to 55, the seventh always at least the sixth;
+- the summary is each column's extreme.
+
+The battle still uses its own orbit rather than these shots, and the longplay's high, wide opening view (10:02) is not
+yet matched.
+
+The status window's faded figure behind each Drifter's numbers (10:04, 1:01:52) is not the dialogue bust, nor in
+SYS.BIN's picture blocks 1 to 11. It is still to be found, in BTL/BTLOVR.BIN or the executable.
