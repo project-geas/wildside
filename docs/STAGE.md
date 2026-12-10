@@ -1540,7 +1540,8 @@ Across the disc's scripts style 0x02 is the most common (1,737 opens, at 24, 288
 A page that opens with `@` is set under the opening corner quote 「 (the font's `@`, code 0x8175), with its later lines
 set in. That holds with a speaker (`<1C>Hobgob Boss<11>@Gob-gob!`) or without one (the book's `@Just like birds of
 passage,`). Narration ("Her life and the village...") has no `@` and no quote. The interpreter keeps the `@` for the
-field to draw. Each `@` starts a page.
+field to draw. Each `@` starts a page. The button turns to the next page in the same window before the script goes on:
+the longplay's book turns from "Just like birds of passage," to "It is a trackless path they wander.".
 
 Once a page is all shown and waits for the button, the window's foot carries a green down-pointing arrow. It is block 2's
 mark at (0, 120), the one the Character Selection hangs over the chosen Drifter, drawn 22 by 16 from (309, 420) in
