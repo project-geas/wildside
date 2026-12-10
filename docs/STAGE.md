@@ -1324,3 +1324,21 @@ and raises the level while the total reaches the next entry; NXT is the next ent
 The longplay's first fight is two Gobs (Target window at 899.8 s), and its Results (946.5 s) show EXP 2 and Gella 4.
 A Gob's stats block holds 2 at +0x04 and 1 at +0x08, so +0x04 is the Gella a monster pays and +0x08 its EXP (the
 other way round from what we first read). The reward is the plain sum over the enemies.
+
+## Gob's Hideout's colour (open)
+
+Room 9 in the longplay (671 s) is dark and warm: the middle of the picture averages 14, 12, 3 against our 40, 32, 21,
+and the walls above the bookcases are black. What has been ruled out:
+
+- no lighting hook runs in the hideout's rooms: slices 9 to 12 call 2021, 2043 and 2048 (the place name) and none of
+  2029 to 2032;
+- the corner colours are neutral and dim (room 9's two room models average 26, 29, 28 and 24, 27, 26 of 128), and
+  every corner's alpha is 128, so nothing is blended away;
+- the wall shell (the second room model, blk[11]+blk[13]) decodes as plaster over wood panelling, and drawn with its
+  corner colours its walls come out about 17, 21, 19, already near black; hiding it leaves a picture close to the
+  longplay's;
+- the actor definitions (32 bytes each) carry a model slot and flags, no colour; the slice's number block holds only
+  the room's bounds;
+- there is no exposure or colour adjustment on our side.
+
+Where retail's warm cast (red and green kept, blue nearly gone) comes from is not yet found.
