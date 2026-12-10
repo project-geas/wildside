@@ -100,7 +100,7 @@ public readonly record struct Wild3MonsterMesh(
 
 /// <summary>
 /// Decoded retail monster stats from sub-block 7 (8,896 bytes) of a <c>BTL/BTLMON.BIN</c> monster entry:
-/// <c>+0x00</c> HP, <c>+0x04</c> EXP, <c>+0x08</c> Gella, <c>+0x18..+0x24</c> ATP/DFP/MAG/MGR/AIM/EVA/RFX,
+/// <c>+0x00</c> HP, <c>+0x04</c> Gella, <c>+0x08</c> EXP, <c>+0x18..+0x24</c> ATP/DFP/MAG/MGR/AIM/EVA/RFX,
 /// and <c>+0x2C</c> Level. The monster's actions follow as records 0x74 bytes apart from <c>+0x184</c>, each opening
 /// with its number in the executable's table of skill names (Gob's first is 209, "Reckless"); a zero ends them.
 /// </summary>
@@ -227,8 +227,9 @@ public sealed class Wild3MonsterArchive
 
         ReadOnlySpan<byte> s = data.AsSpan(p7, 0x58);
         int hp = (int)BinaryPrimitives.ReadUInt32LittleEndian(s.Slice(0x00, 4));
-        int exp = (int)BinaryPrimitives.ReadUInt32LittleEndian(s.Slice(0x04, 4));
-        int gella = (int)BinaryPrimitives.ReadUInt32LittleEndian(s.Slice(0x08, 4));
+        // Gella before EXP: the longplay's two Gobs (2 and 1 here) pay 4 Gella and 2 EXP
+        int gella = (int)BinaryPrimitives.ReadUInt32LittleEndian(s.Slice(0x04, 4));
+        int exp = (int)BinaryPrimitives.ReadUInt32LittleEndian(s.Slice(0x08, 4));
         int atp = BinaryPrimitives.ReadUInt16LittleEndian(s.Slice(0x18, 2));
         int dfp = BinaryPrimitives.ReadUInt16LittleEndian(s.Slice(0x1A, 2));
         int mag = BinaryPrimitives.ReadUInt16LittleEndian(s.Slice(0x1C, 2));

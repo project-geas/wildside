@@ -1262,12 +1262,15 @@ public partial class StageSceneContracts : Node
                     throw new InvalidOperationException($"Critter texture decoded {critterTex.Width}x{critterTex.Height}, not 256x256.");
                 var critterStats = monsters.DecodeStats(monStream, 120)
                     ?? throw new InvalidOperationException("Wild3MonsterArchive did not decode Critter (120) stats.");
-                if (critterStats.MaxHp != 190 || critterStats.Exp != 40 || critterStats.Gella != 38 || critterStats.Level != 21)
+                if (critterStats.MaxHp != 190 || critterStats.Exp != 38 || critterStats.Gella != 40 || critterStats.Level != 21)
                     throw new InvalidOperationException($"Critter retail stats mismatch: HP={critterStats.MaxHp} EXP={critterStats.Exp} Gella={critterStats.Gella} Lv={critterStats.Level}.");
                 var gobStats = monsters.DecodeStats(monStream, 98)
                     ?? throw new InvalidOperationException("Wild3MonsterArchive did not decode Gob (98) stats.");
                 if (gobStats.MaxHp != 27 || gobStats.Level != 1 || gobStats.DropItemId != 7 || gobStats.DropRate != 30)
                     throw new InvalidOperationException($"Gob retail stats/drop mismatch: HP={gobStats.MaxHp} Lv={gobStats.Level} drop={gobStats.DropItemId}@{gobStats.DropRate}%.");
+                // two Gobs pay 2 EXP and 4 Gella in the longplay's Results (946.5 s)
+                if (gobStats.Exp != 1 || gobStats.Gella != 2)
+                    throw new InvalidOperationException($"Gob reads EXP {gobStats.Exp} and Gella {gobStats.Gella}, not 1 and 2.");
                 // the longplay's Gob attacks under the name "Reckless": skill 209, the first of its listed actions
                 if (gobStats.Actions is not [209, 214, 248, 529])
                     throw new InvalidOperationException($"Gob's actions read {string.Join(",", gobStats.Actions ?? [])}, not 209,214,248,529.");
