@@ -54,6 +54,13 @@ public readonly record struct Wild3StageActorDef(
     /// <summary>The object's event starts as soon as the player touches it (+0x14 bit 0), as a door's does.</summary>
     public bool StartsOnContact => (EventFlags & 1) != 0;
 
+    /// <summary>
+    /// Whether a button-started point must pass retail's facing test (0x177DA0 -> 0x177BC0): points whose +0x12
+    /// (<see cref="ContactFlags"/>) has bit 0 or 0x2000 start at once; the rest require the player's forward ray to
+    /// meet the point's box.
+    /// </summary>
+    public bool RequiresFacing => !StartsOnContact && (ContactFlags & 0x2001) == 0;
+
     /// <summary>True when this entry represents a rigged NPC character (<c>0xC000</c>).</summary>
     public bool IsCharacter => Flags == -16384;
 

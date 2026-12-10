@@ -252,7 +252,53 @@ public sealed record Wild3MapSlice(int Index, long Offset, long Length, IReadOnl
 /// place and its half sizes (the height runs up from the place, so it is negative).
 /// </summary>
 public readonly record struct Wild3EventPoint(int Entry, short X, short Y, short Z, short Heading,
-    short OffsetX, short OffsetY, short OffsetZ, short HalfX, short Height, short HalfZ);
+    short OffsetX, short OffsetY, short OffsetZ, short HalfX, short Height, short HalfZ)
+{
+    /// <summary>The forward ray length 0x177BC0 casts (-1000.0, 0xC47A0000 in PS2 local -Z).</summary>
+    public const float FacingRayLength = 1000f;
+
+    /// <summary>
+    /// Retail's 2D forward-ray vs. box test (0x177BC0 -> 0x177760): true when a player at
+    /// (<paramref name="playerX"/>, <paramref name="playerZ"/>) facing (<paramref name="forwardX"/>,
+    /// <paramref name="forwardZ"/>) in the disc's XZ plane faces this point's block-3 box.
+    /// </summary>
+    public bool IsFacedBy(float playerX, float playerZ, float forwardX, float forwardZ)
+    {
+        float cx = X + OffsetX, cz = Z + OffsetZ;
+        float hx = MathF.Abs(HalfX), hz = MathF.Abs(HalfZ);
+        if (hx <= 0f || hz <= 0f) return true;
+        float minX = cx - hx, maxX = cx + hx, minZ = cz - hz, maxZ = cz + hz;
+        if (playerX >= minX && playerX <= maxX && playerZ >= minZ && playerZ <= maxZ) return true;
+
+        float dx = forwardX * FacingRayLength, dz = forwardZ * FacingRayLength;
+        float tMin = 0f, tMax = 1f;
+        if (MathF.Abs(dx) < 1e-6f)
+        {
+            if (playerX < minX || playerX > maxX) return false;
+        }
+        else
+        {
+            float t1 = (minX - playerX) / dx, t2 = (maxX - playerX) / dx;
+            if (t1 > t2) (t1, t2) = (t2, t1);
+            tMin = MathF.Max(tMin, t1);
+            tMax = MathF.Min(tMax, t2);
+            if (tMin > tMax) return false;
+        }
+        if (MathF.Abs(dz) < 1e-6f)
+        {
+            if (playerZ < minZ || playerZ > maxZ) return false;
+        }
+        else
+        {
+            float t1 = (minZ - playerZ) / dz, t2 = (maxZ - playerZ) / dz;
+            if (t1 > t2) (t1, t2) = (t2, t1);
+            tMin = MathF.Max(tMin, t1);
+            tMax = MathF.Min(tMax, t2);
+            if (tMin > tMax) return false;
+        }
+        return tMin <= tMax && tMax >= 0f && tMin <= 1f;
+    }
+}
 
 /// <summary>
 /// Where one actor's rigged model lies in a slice's block 16: its draw table, skeleton, packed mesh and first

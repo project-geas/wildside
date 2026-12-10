@@ -309,8 +309,16 @@ public partial class StageScene : Node3D
         // the room's first frame only notes what the player stands on, so arriving on a door does not take it again
         if (previous < 0) return false;
         if (touched is not { } point || point.Entry >= image.EventEntries.Count) return false;
-        bool onContact = point.Entry < image.ActorDefinitions.Count && image.ActorDefinitions[point.Entry].StartsOnContact;
+        bool hasDef = point.Entry < image.ActorDefinitions.Count;
+        bool onContact = hasDef && image.ActorDefinitions[point.Entry].StartsOnContact;
         if (onContact ? previous == point.Entry : !buttonPressed) return false;
+        if (!onContact && hasDef && image.ActorDefinitions[point.Entry].RequiresFacing
+            && _field?.Actors.TryGetValue("0", out Node3D? player) == true)
+        {
+            float yaw = player.Rotation.Y;
+            if (!point.IsFacedBy(field.X, -field.Z, MathF.Sin(yaw), -MathF.Cos(yaw)))
+                return false;
+        }
         RunEvent(point.Entry);
         return true;
     }

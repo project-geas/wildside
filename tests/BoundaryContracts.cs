@@ -955,6 +955,19 @@ public partial class BoundaryContracts : Node
                     throw new InvalidOperationException("A 4-member party all holding Personal Skill 53 (Initiative) should clear code 3 to Normal (code 0).");
                 if (Wild3Battle.RollEncounterInitiative(0, 0, 0, 100, wInit.Party, new Random(1)) != Wild3EncounterInitiative.Normal)
                     throw new InvalidOperationException("4x Personal Skill 53 (100% check) should clear Ambush (code 2) to Normal (code 0).");
+
+                // Retail field facing test (0x177BC0 -> 0x177760) & +0x12 ContactFlags gating (0x177DA0):
+                var shelf = new Wild3EventPoint(51, 200, -70, 300, 0, 0, 0, 0, 50, -70, 20);
+                if (!shelf.IsFacedBy(200f, 250f, 0f, 1f))
+                    throw new InvalidOperationException("Facing north toward a north bookshelf should pass 0x177BC0.");
+                if (shelf.IsFacedBy(200f, 250f, 0f, -1f))
+                    throw new InvalidOperationException("Facing away from a bookshelf should fail 0x177BC0.");
+                if (!shelf.IsFacedBy(200f, 300f, 0f, -1f))
+                    throw new InvalidOperationException("Standing inside a point's box should pass 0x177BC0.");
+                if (!new Wild3StageActorDef(1, 0, 0, 0, ContactFlags: 0, EventFlags: 0).RequiresFacing
+                    || new Wild3StageActorDef(1, 0, 0, 0, ContactFlags: 0x0001, EventFlags: 0).RequiresFacing
+                    || new Wild3StageActorDef(1, 0, 0, 0, ContactFlags: 0x2000, EventFlags: 0).RequiresFacing)
+                    throw new InvalidOperationException("Wild3StageActorDef.RequiresFacing did not match 0x177DA0 (+0x12 bits 0 and 0x2000).");
             }
 
             // Phase 164: Retail Glass (2x magic damage) & Disease (blocks VIT auto-heal & camp berries, cured by Nectar) contract.
