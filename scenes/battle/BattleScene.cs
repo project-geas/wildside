@@ -102,7 +102,30 @@ public partial class BattleScene : Control
     /// The first Drifter stands at the right as the party faces the enemies and the last at the left: the longplay's
     /// command turn behind Gallows (part 2, 23:27) sees Jet, Clive and Virginia stand off to his right in that order.
     /// </summary>
-    private const float PartyRing = 35f, EnemyLine = -35f;
+    private const float PartyRing = 35f, EnemyLine = -27f;
+
+    /// <summary>
+    /// Where each enemy starts, from <c>0x1700F0</c> and the angle table at <c>0x002B4EA0</c>: on a circle of radius
+    /// 270 (27 in battle units) at angles [0], [-0.3, 0.3], [-0.6, 0, 0.6], [-0.6, -0.2, 0.2, 0.6] for 1 to 4 enemies.
+    /// </summary>
+    private Vector3 EnemyStartPlace(int index, int count)
+    {
+        const float radius = 27f;
+        float angle;
+        if (count >= 1 && count <= Wild3Executable.BattleAngleRows && _content?.Executable?.BattlePlacementAngles is { } table)
+        {
+            angle = table[count - 1][Math.Clamp(index, 0, Wild3Executable.BattleAngleCols - 1)];
+        }
+        else if (count <= 1)
+        {
+            angle = 0f;
+        }
+        else
+        {
+            angle = -0.6f + 1.2f * index / (count - 1);
+        }
+        return new Vector3(radius * MathF.Sin(angle), 0f, -radius * MathF.Cos(angle));
+    }
 
     private static Vector3 PartyStartPlace(int index, int count)
     {
@@ -2133,8 +2156,6 @@ public partial class BattleScene : Control
         foreach (Label3D oldL in _enemyLabels3D) oldL.QueueFree();
         _enemyLabels3D.Clear();
         bool any3D = false;
-        float spacing = monsterIds.Length > 1 ? 15f : 0f;
-        float startX = -0.5f * (monsterIds.Length - 1) * spacing;
         for (int i = 0; i < monsterIds.Length; i++)
         {
             var mi = new MeshInstance3D();
@@ -2144,20 +2165,17 @@ public partial class BattleScene : Control
             _enemyAnimClip.Add(Wild3MonsterAnimClip.Idle);
             _enemyAnimTimer.Add(0f);
             ArrayMesh? mesh3D = monFrames.Length > 0 ? monFrames[0] : _content.LoadMonsterMesh(monsterIds[i]);
+            Vector3 baseEPos = EnemyStartPlace(i, monsterIds.Length);
             if (mesh3D is not null)
             {
                 mi.Mesh = mesh3D;
                 Aabb bounds = mesh3D.GetAabb();
-                float maxDim = Math.Max(0.1f, Math.Max(bounds.Size.X, Math.Max(bounds.Size.Y, bounds.Size.Z)));
-                float refDim = Math.Max(bounds.Size.Y, maxDim * 0.70f);
                 // at the disc's own size, as the Drifters are: a Gob (84 high) stands a little under Virginia (99)
                 float scale = DiscModelScale;
                 mi.Scale = new Vector3(scale, scale, scale);
                 Vector3 center = bounds.Position + bounds.Size * 0.5f;
                 float floorOffset = -bounds.Position.Y * scale;
-                float zArc = monsterIds.Length >= 3 && i == monsterIds.Length / 2 ? -3.0f : 0f;
                 mi.Rotation = new Vector3(0f, MathF.PI + ModelFront, 0f);
-                Vector3 baseEPos = new(startX + i * spacing, 0f, EnemyLine + zArc);
                 _cfEnemyPos.Add(baseEPos);
                 _cfEnemyGoal.Add(new Vector3(Math.Clamp(baseEPos.X + (_cfRng.NextSingle() - 0.5f) * 12f, -15f, 15f), 0f, EnemyLine - 4f + _cfRng.NextSingle() * 8f));
                 _cfEnemyWait.Add(0.4f + i * 0.45f);
@@ -2169,7 +2187,6 @@ public partial class BattleScene : Control
             }
             else
             {
-                Vector3 baseEPos = new(startX + i * spacing, 0f, EnemyLine);
                 _cfEnemyPos.Add(baseEPos);
                 _cfEnemyGoal.Add(baseEPos);
                 _cfEnemyWait.Add(1f);
@@ -2179,11 +2196,10 @@ public partial class BattleScene : Control
             }
             _enemyRoot3D.AddChild(mi);
             _enemyMeshes3D.Add(mi);
-            float lblZArc = monsterIds.Length >= 3 && i == monsterIds.Length / 2 ? -2.2f : 0f;
             var eLbl = new Label3D
             {
                 Text = enemies[i].Name,
-                Position = new Vector3(startX + i * spacing, 1.4f, -4.5f + lblZArc),
+                Position = new Vector3(baseEPos.X, 1.4f, baseEPos.Z),
                 Billboard = BaseMaterial3D.BillboardModeEnum.Enabled,
                 NoDepthTest = true,
                 PixelSize = 0.036f,

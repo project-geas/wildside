@@ -256,14 +256,23 @@ public sealed class Wild3Executable
     public const uint BattleCameraAddress = 0x00468350;
     public const int BattleCameraCount = 128;
 
-    /// <summary>
-    /// The executable's battle action table (0x00468950): 1,024 records of 60 bytes each (61,440 bytes, running right up
+    /// <summary>The executable's battle action table (0x00468950): 1,024 records of 60 bytes each (61,440 bytes, running right up
     /// to the bitmap font at 0x00477950). Records 1–2 are ordinary attacks (power 2, kind 0), 10–21 are the 12 Guardian
     /// Summons (kind 3, FP 1–100), 25–72 are the 48 Arcana spells (kind 1), 94–105 are Sandcraft commands, and 110–117
     /// are Lombardia's actions.
     /// </summary>
     public const uint ActionTableAddress = 0x00468950;
     public const int ActionCount = 1024, ActionBytes = 60;
+
+    /// <summary>
+    /// The battle placement angle table at <c>0x002B4EA0</c> (0x1700F0): four rows of four floats (radians) for 1 to 4
+    /// slots on the circle of radius 270 (<c>0x43870000</c>): [0], [-0.3, 0.3], [-0.6, 0, 0.6], [-0.6, -0.2, 0.2, 0.6].
+    /// </summary>
+    public const uint BattleAngleTableAddress = 0x002B4EA0;
+    public const int BattleAngleRows = 4, BattleAngleCols = 4;
+
+    /// <summary>The 4x4 float angle table (radians) read from <see cref="BattleAngleTableAddress"/>.</summary>
+    public IReadOnlyList<IReadOnlyList<float>> BattlePlacementAngles { get; }
 
     /// <summary>All 1,024 retail battle action records read from <see cref="ActionTableAddress"/>.</summary>
     public IReadOnlyList<Wild3ActionRecord> Actions { get; }
@@ -417,6 +426,18 @@ public sealed class Wild3Executable
                 BinaryPrimitives.ReadUInt16LittleEndian(rec[40..]));
         }
         Actions = actionList;
+        int angleTable = OffsetOf(BattleAngleTableAddress);
+        if (angleTable < 0 || angleTable + BattleAngleRows * BattleAngleCols * 4 > bytes.Length)
+            throw new InvalidDataException("The executable is too small to hold the battle placement angle table.");
+        var angleRows = new IReadOnlyList<float>[BattleAngleRows];
+        for (int r = 0; r < BattleAngleRows; r++)
+        {
+            var cols = new float[BattleAngleCols];
+            for (int c = 0; c < BattleAngleCols; c++)
+                cols[c] = BinaryPrimitives.ReadSingleLittleEndian(bytes.AsSpan(angleTable + (r * BattleAngleCols + c) * 4, 4));
+            angleRows[r] = cols;
+        }
+        BattlePlacementAngles = angleRows;
         int icons = OffsetOf(IconSheetAddress);
         if (icons < 0 || icons + IconCount * IconWidth * IconHeight > bytes.Length)
             throw new InvalidDataException("The executable is too small to hold the interface's icons.");

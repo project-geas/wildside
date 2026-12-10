@@ -939,6 +939,22 @@ public partial class BoundaryContracts : Node
                 wEcn.SetItemCount(Wild3ItemIds.EncounterGaugeWidener, 9);
                 if (wEcn.EncounterGaugeLimit != 50)
                     throw new InvalidOperationException("The encounter gauge stops at 50.");
+
+                // Retail encounter initiative (0x1F7560, 0x18D1C0, 0x1F7030, 0x18EE10(0x35)):
+                var wInit = new Wild3World(64);
+                wInit.Party.Add(new Wild3PartyMember("Virginia", 1, 31, 12, 12, 18));
+                wInit.Party.Add(new Wild3PartyMember("Jet", 3, 71, 20, 18, 14));
+                wInit.Party.Add(new Wild3PartyMember("Clive", 5, 153, 30, 26, 20));
+                if (Wild3Battle.RollEncounterInitiative(0, 100, 0, 0, wInit.Party, new Random(1)) != Wild3EncounterInitiative.Ambush)
+                    throw new InvalidOperationException("A 3-member party under enemyFirst weight should open in Ambush (code 2).");
+                wInit.Party.Add(new Wild3PartyMember("Gallows", 3, 117, 18, 20, 28));
+                if (Wild3Battle.RollEncounterInitiative(0, 100, 0, 0, wInit.Party, new Random(1)) != Wild3EncounterInitiative.Surrounded)
+                    throw new InvalidOperationException("A 4-member party lacking Initiative under enemyFirst weight should open in Surrounded (code 3).");
+                foreach (var pm in wInit.Party) pm.InitiativeRank = 1;
+                if (Wild3Battle.RollEncounterInitiative(0, 100, 0, 0, wInit.Party, new Random(1)) != Wild3EncounterInitiative.Normal)
+                    throw new InvalidOperationException("A 4-member party all holding Personal Skill 53 (Initiative) should clear code 3 to Normal (code 0).");
+                if (Wild3Battle.RollEncounterInitiative(0, 0, 0, 100, wInit.Party, new Random(1)) != Wild3EncounterInitiative.Normal)
+                    throw new InvalidOperationException("4x Personal Skill 53 (100% check) should clear Ambush (code 2) to Normal (code 0).");
             }
 
             // Phase 164: Retail Glass (2x magic damage) & Disease (blocks VIT auto-heal & camp berries, cured by Nectar) contract.

@@ -13,12 +13,13 @@ public enum Wild3BattleOutcome
     Escaped,
 }
 
-/// <summary>Battle opening initiative: Normal, Preemptive (+25 FP party advantage), or Ambush (halved starting FP).</summary>
+/// <summary>Battle opening initiative from 0x1F7560: Normal (0), Preemptive (1), Ambush (2), or Surrounded/Pincer (3).</summary>
 public enum Wild3EncounterInitiative
 {
     Normal = 0,
     Preemptive = 1,
     Ambush = 2,
+    Surrounded = 3,
 }
 
 /// <summary>One entry in the RFX-sorted turn order for a Wild Arms 3 battle round.</summary>
@@ -282,7 +283,7 @@ public sealed class Wild3Battle
         {
             int startFp = member.Level + member.FpAdvanceRank * 5;
             if (initiative == Wild3EncounterInitiative.Preemptive) startFp += 25;
-            else if (initiative == Wild3EncounterInitiative.Ambush) startFp /= 2;
+            else if (initiative is Wild3EncounterInitiative.Ambush or Wild3EncounterInitiative.Surrounded) startFp /= 2;
             member.Fp = Math.Clamp(startFp, 1, 100);
         }
         if (world.UnlockedExExtras.HasFlag(Wild3ExUnlock.MonsterEncyclopedia))
@@ -586,11 +587,61 @@ public sealed class Wild3Battle
             if (Turn == 0 && a.IsParty != b.IsParty)
             {
                 if (Initiative == Wild3EncounterInitiative.Preemptive) return a.IsParty ? -1 : 1;
-                if (Initiative == Wild3EncounterInitiative.Ambush) return a.IsParty ? 1 : -1;
+                if (Initiative is Wild3EncounterInitiative.Ambush or Wild3EncounterInitiative.Surrounded) return a.IsParty ? 1 : -1;
             }
             return b.Reflex.CompareTo(a.Reflex);
         });
         return order;
+    }
+
+    /// <summary>
+    /// Rolls retail battle opening initiative from <c>0x1F7560</c> (<c>0x18D1C0</c>, <c>0x1F7030</c>, <c>0x18EE10(0x35)</c>).
+    /// Under the second weight, a full 4-Drifter party enters <see cref="Wild3EncounterInitiative.Surrounded"/> (code 3)
+    /// when at least one member lacks Personal Skill 53 (<see cref="Wild3PersonalSkill.Initiative"/>), or <see cref="Wild3EncounterInitiative.Normal"/>
+    /// when all four hold it. Any <see cref="Wild3EncounterInitiative.Ambush"/> (code 2) becomes <see cref="Wild3EncounterInitiative.Normal"/>
+    /// when <c>rng.Next(100) &lt;= 25 * initiativeCount</c>.
+    /// </summary>
+    public static Wild3EncounterInitiative RollEncounterInitiative(
+        int normalWeight,
+        int enemyFirstWeight,
+        int partyFirstWeight,
+        int enemyLastWeight,
+        IList<Wild3PartyMember> party,
+        Random rng)
+    {
+        int total = normalWeight + enemyFirstWeight + partyFirstWeight + enemyLastWeight;
+        if (total <= 0) return Wild3EncounterInitiative.Normal;
+        int roll = rng.Next(total);
+        if (roll < normalWeight) return Wild3EncounterInitiative.Normal;
+
+        Wild3EncounterInitiative code;
+        if (roll < normalWeight + enemyFirstWeight)
+        {
+            if (party.Count >= 4)
+            {
+                bool anyWithoutInitiative = false;
+                for (int i = 0; i < Math.Min(4, party.Count); i++)
+                    if (party[i].InitiativeRank <= 0) { anyWithoutInitiative = true; break; }
+                return anyWithoutInitiative ? Wild3EncounterInitiative.Surrounded : Wild3EncounterInitiative.Normal;
+            }
+            code = Wild3EncounterInitiative.Ambush;
+        }
+        else if (roll < normalWeight + enemyFirstWeight + partyFirstWeight)
+        {
+            return Wild3EncounterInitiative.Preemptive;
+        }
+        else
+        {
+            code = Wild3EncounterInitiative.Ambush;
+        }
+
+        // 0x1F760C..0x1F764C: count active party members with Personal Skill 53 (0x35); if rand % 100 <= 25 * count, clear ambush to code 0
+        int initiativeCount = 0;
+        for (int i = 0; i < Math.Min(4, party.Count); i++)
+            if (party[i].Hp > 0 && party[i].InitiativeRank > 0) initiativeCount++;
+        if (initiativeCount > 0 && rng.Next(100) <= 25 * initiativeCount)
+            return Wild3EncounterInitiative.Normal;
+        return code;
     }
 
     /// <summary>Grants Force Points to <paramref name="member"/>, halving gains while afflicted with retail <see cref="Wild3Status.Misery"/>.</summary>
