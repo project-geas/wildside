@@ -73,6 +73,7 @@ public partial class BattleScene : Control
         _actionBanner.AddChild(_actionBannerLabel);
         _statusLayer.AddChild(_actionBanner);
         BuildTargetWindow(stripes);
+        BuildSystemWindow(stripes);
         BuildHitCounter();
         _resultsStripes = stripes;
         LayStatusOverPicture();
@@ -205,12 +206,160 @@ public partial class BattleScene : Control
             Color = StatusEdge,
         };
         _statusLayer.AddChild(tab);
-        _statusLayer.AddChild(new ColorRect { Color = StatusLight, Position = new Vector2(7f, 354f), Size = new Vector2(128f, 2f), MouseFilter = MouseFilterEnum.Ignore });
+        _statusLayer.AddChild(new ColorRect { Name = "AmmoTabRule", Color = StatusLight, Position = new Vector2(7f, 354f), Size = new Vector2(128f, 2f), MouseFilter = MouseFilterEnum.Ignore });
         _ammoLabel = new Label { Position = new Vector2(40f, 338f), Size = new Vector2(82f, 18f), HorizontalAlignment = HorizontalAlignment.Right, MouseFilter = MouseFilterEnum.Ignore };
         if (_content.CreateBoldFont() is { } bold) _ammoLabel.AddThemeFontOverride("font", bold);
         _ammoLabel.AddThemeFontSizeOverride("font_size", 16);
         _ammoLabel.AddThemeColorOverride("font_color", StatusLight);
         _statusLayer.AddChild(_ammoLabel);
+    }
+
+    private Control? _systemWindow;
+    private Panel? _systemChoice;
+    private readonly List<(Panel Left, Panel Right)> _systemMarks = [];
+    private int _systemRow = 1;
+
+    /// <summary>Whether the System window is open over the battle.</summary>
+    public bool SystemWindowOpen => _systemWindow?.Visible == true;
+
+    /// <summary>The System window's rows: its label and its two choices (Load, the first, is not offered in battle).</summary>
+    private static readonly (string Label, string Left, string Right)[] SystemRows =
+    [
+        ("Load", "", ""), ("Controller", "Normal", "Customize"), ("Sound", "Stereo", "Mono"), ("Compass", "ON", "OFF"),
+        ("Battle Speed", "Normal", "Turbo"), ("Battle Command", "Neutral", "Fixed"), ("Cursor", "Return", "Memory"),
+        ("Screen", "Normal", "Customize"), ("Screen Saver", "ON", "OFF"),
+    ];
+
+    /// <summary>
+    /// The System window as the longplay opens it on Virginia's turn (915 to 939 s): a tan window from (81, 48) to
+    /// (557, 300) under a "System" tab at its top right, nine rows 25 apart from y 70, the label at x 117, the two choices'
+    /// boxes at x 287 and 430 with their words beside them; the chosen box is green, the other grey, and the row the
+    /// cursor is on is ringed. Load is greyed in battle. The rows' and the tab's icons are not yet found on the disc.
+    /// </summary>
+    private void BuildSystemWindow(Image stripes)
+    {
+        if (_statusLayer is null || _content is null) return;
+        FontFile? face = _content.CreateGodotFont(Wild3FontFace.Main24);
+        void Text(string text, Color colour, Vector2 at, float width)
+        {
+            var label = new Label { Text = text, Position = at, Size = new Vector2(width, 22f), MouseFilter = MouseFilterEnum.Ignore };
+            if (face is not null) label.AddThemeFontOverride("font", face);
+            // a little smaller than the Target window's words: "Battle Command" spans 134 pixels
+            label.AddThemeFontSizeOverride("font_size", 18);
+            label.AddThemeColorOverride("font_color", colour);
+            _systemWindow!.AddChild(label);
+        }
+        _systemWindow = new Control { Name = "SystemWindow", Size = new Vector2(640f, 448f), Visible = false, MouseFilter = MouseFilterEnum.Ignore, ZIndex = 2 };
+        var body = new Panel { Position = new Vector2(81f, 48f), Size = new Vector2(476f, 252f), MouseFilter = MouseFilterEnum.Ignore };
+        body.AddThemeStyleboxOverride("panel", new StyleBoxFlat
+        {
+            BgColor = StatusTan, BorderColor = StatusEdge,
+            BorderWidthLeft = 2, BorderWidthTop = 2, BorderWidthRight = 2, BorderWidthBottom = 2,
+        });
+        body.AddChild(new TextureRect
+        {
+            Texture = ImageTexture.CreateFromImage(stripes), StretchMode = TextureRect.StretchModeEnum.Tile,
+            Position = new Vector2(3f, 3f), Size = new Vector2(470f, 246f), MouseFilter = MouseFilterEnum.Ignore,
+        });
+        _systemWindow.AddChild(body);
+        _systemWindow.AddChild(new Polygon2D
+        {
+            Polygon = [new(425f, 49f), new(425f, 24f), new(428f, 22f), new(530f, 22f), new(552f, 49f)],
+            Color = StatusEdge,
+        });
+        _systemWindow.AddChild(new ColorRect { Color = StatusLight, Position = new Vector2(428f, 45f), Size = new Vector2(112f, 2f), MouseFilter = MouseFilterEnum.Ignore });
+        Text("System", StatusLight, new Vector2(460f, 23f), 80f);
+        _systemChoice = new Panel { Position = new Vector2(92f, 69f), Size = new Vector2(458f, 22f), MouseFilter = MouseFilterEnum.Ignore };
+        _systemChoice.AddThemeStyleboxOverride("panel", new StyleBoxFlat
+        {
+            BgColor = new Color(StatusChoice, 0.35f), BorderColor = StatusChoiceRim,
+            BorderWidthLeft = 1, BorderWidthTop = 1, BorderWidthRight = 1, BorderWidthBottom = 1,
+        });
+        _systemWindow.AddChild(_systemChoice);
+        Panel Mark(Vector2 at)
+        {
+            var mark = new Panel { Position = at, Size = new Vector2(13f, 13f), MouseFilter = MouseFilterEnum.Ignore };
+            _systemWindow!.AddChild(mark);
+            return mark;
+        }
+        for (int row = 0; row < SystemRows.Length; row++)
+        {
+            float y = 61f + row * 25f;
+            bool offered = row > 0;
+            Text(SystemRows[row].Label, offered ? StatusInk : new Color(StatusInk, 0.35f), new Vector2(117f, y), 168f);
+            if (!offered) { _systemMarks.Add((null!, null!)); continue; }
+            _systemMarks.Add((Mark(new Vector2(287f, y + 6f)), Mark(new Vector2(430f, y + 6f))));
+            Text(SystemRows[row].Left, StatusInk, new Vector2(304f, y), 120f);
+            Text(SystemRows[row].Right, StatusInk, new Vector2(448f, y), 100f);
+        }
+        _statusLayer.AddChild(_systemWindow);
+        RefreshSystemWindow();
+    }
+
+    /// <summary>Whether a System row's right-hand choice is the one taken.</summary>
+    private bool SystemRight(int row)
+    {
+        Wild3World w = _content.World;
+        return row switch
+        {
+            1 => w.ControllerCustomize, 2 => w.SoundMono, 3 => w.CompassOff, 4 => w.BattleSpeed >= 3,
+            5 => w.BattleCommandFixed, 6 => w.CursorMemory, 7 => w.ScreenCustomize, 8 => w.ScreenSaverOff, _ => false,
+        };
+    }
+
+    /// <summary>Takes a System row's left or right choice.</summary>
+    private void SetSystemRight(int row, bool right)
+    {
+        Wild3World w = _content.World;
+        switch (row)
+        {
+            case 1: w.ControllerCustomize = right; break;
+            case 2: w.SoundMono = right; break;
+            case 3: w.CompassOff = right; break;
+            case 4: w.BattleSpeed = right ? 3 : 2; break;
+            case 5: w.BattleCommandFixed = right; break;
+            case 6: w.CursorMemory = right; break;
+            case 7: w.ScreenCustomize = right; break;
+            case 8: w.ScreenSaverOff = right; break;
+        }
+    }
+
+    private void RefreshSystemWindow()
+    {
+        if (_systemWindow is null) return;
+        var chosen = new StyleBoxFlat { BgColor = Color.Color8(64, 160, 40), BorderColor = StatusEdge, BorderWidthLeft = 2, BorderWidthTop = 2, BorderWidthRight = 2, BorderWidthBottom = 2 };
+        var other = new StyleBoxFlat { BgColor = Color.Color8(96, 96, 88), BorderColor = StatusEdge, BorderWidthLeft = 2, BorderWidthTop = 2, BorderWidthRight = 2, BorderWidthBottom = 2 };
+        for (int row = 1; row < _systemMarks.Count; row++)
+        {
+            bool right = SystemRight(row);
+            _systemMarks[row].Left.AddThemeStyleboxOverride("panel", right ? other : chosen);
+            _systemMarks[row].Right.AddThemeStyleboxOverride("panel", right ? chosen : other);
+        }
+        if (_systemChoice is not null) _systemChoice.Position = new Vector2(92f, 59f + _systemRow * 25f);
+    }
+
+    /// <summary>Opens or closes the System window.</summary>
+    public void ToggleSystemWindow()
+    {
+        if (_systemWindow is null) return;
+        _systemWindow.Visible = !_systemWindow.Visible;
+        if (_systemWindow.Visible) { _systemRow = 1; RefreshSystemWindow(); }
+        RefreshInteractiveUi();
+    }
+
+    /// <summary>The System window's input: up and down move the cursor over the offered rows, left and right or circle take a choice, cross or select close it.</summary>
+    private bool SystemWindowInput(InputEvent @event)
+    {
+        if (!SystemWindowOpen) return false;
+        if (@event.IsActionPressed("ps_up")) _systemRow = _systemRow <= 1 ? SystemRows.Length - 1 : _systemRow - 1;
+        else if (@event.IsActionPressed("ps_down")) _systemRow = _systemRow >= SystemRows.Length - 1 ? 1 : _systemRow + 1;
+        else if (@event.IsActionPressed("ps_left")) SetSystemRight(_systemRow, false);
+        else if (@event.IsActionPressed("ps_right")) SetSystemRight(_systemRow, true);
+        else if (@event.IsActionPressed("ps_circle")) SetSystemRight(_systemRow, !SystemRight(_systemRow));
+        else if (@event.IsActionPressed("ps_cross") || @event.IsActionPressed("ps_select")) { ToggleSystemWindow(); return true; }
+        else return true;
+        RefreshSystemWindow();
+        return true;
     }
 
     private void RefreshTargetWindow()
@@ -2159,6 +2308,13 @@ public partial class BattleScene : Control
         }
         if (Battle is null) return;
         if (IsExecutingRound) return;
+        if (SystemWindowInput(@event)) { GetViewport().SetInputAsHandled(); return; }
+        if (Battle.Outcome == Wild3BattleOutcome.Ongoing && @event.IsActionPressed("ps_select"))
+        {
+            ToggleSystemWindow();
+            GetViewport().SetInputAsHandled();
+            return;
+        }
         if (Battle.Outcome != Wild3BattleOutcome.Ongoing)
         {
             if (Battle.Outcome == Wild3BattleOutcome.Victory && _resultsPage == 1
@@ -3685,7 +3841,7 @@ public partial class BattleScene : Control
         Color cmdTint = battle.Outcome == Wild3BattleOutcome.Ongoing ? Colors.White : new Color(1f, 1f, 1f, 0.42f);
         bool ongoing = battle.Outcome == Wild3BattleOutcome.Ongoing;
         bool showSubMenu = ongoing && !IsExecutingRound && _uiMode != BattleUiMode.CrossWheel;
-        if (_crossWheelPanel is not null) { _crossWheelPanel.Visible = ongoing && !IsExecutingRound; _crossWheelPanel.Modulate = Colors.White; }
+        if (_crossWheelPanel is not null) { _crossWheelPanel.Visible = ongoing && !IsExecutingRound && !SystemWindowOpen; _crossWheelPanel.Modulate = Colors.White; }
         if (_cmdPanel is not null) { _cmdPanel.Visible = showSubMenu; _cmdPanel.Modulate = Colors.White; }
         if (_enemyPanel is not null && battle.Enemies.Count > 0)
         {
@@ -4436,6 +4592,11 @@ public partial class BattleScene : Control
             if (_bulletTracerTimer <= 0f) _bulletTracer3D.Visible = false;
         }
         RefreshTargetWindow();
+        // the System window stands alone over the turn: the cross and the ammo tab go while it is up
+        if (_crossWheelPanel is not null && SystemWindowOpen) _crossWheelPanel.Visible = false;
+        if (_ammoLabel is not null) _ammoLabel.Visible = !SystemWindowOpen;
+        if (_statusLayer?.GetNodeOrNull<Polygon2D>("AmmoTab") is { } ammoTab) ammoTab.Visible = !SystemWindowOpen;
+        if (_statusLayer?.GetNodeOrNull<ColorRect>("AmmoTabRule") is { } ammoRule) ammoRule.Visible = !SystemWindowOpen;
         if (_actionBannerTimer > 0f)
         {
             _actionBannerTimer -= dt;

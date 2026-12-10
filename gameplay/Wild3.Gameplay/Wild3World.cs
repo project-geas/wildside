@@ -317,7 +317,7 @@ public sealed class Wild3PartyMember(string name, int level, int maxHp, int maxM
 public sealed class Wild3World(int valueCount)
 {
     private const uint SaveMagic = 0x33415753; // "SWA3"
-    private const int SaveVersion = 16;
+    private const int SaveVersion = 17;
 
     /// <summary>How many values the campaign state holds.</summary>
     public int ValueCount { get; } = valueCount;
@@ -1221,6 +1221,19 @@ public sealed class Wild3World(int valueCount)
     /// <summary>Battle message/animation speed setting (1=Slow, 2=Normal, 3=Fast).</summary>
     public int BattleSpeed { get; set; } = 2;
 
+    /// <summary>
+    /// The System window's choices other than Battle Speed, each false for its first (left) choice: Controller
+    /// Normal/Customize, Sound Stereo/Mono, Compass ON/OFF, Battle Command Neutral/Fixed, Cursor Return/Memory, Screen
+    /// Normal/Customize and Screen Saver ON/OFF.
+    /// </summary>
+    public bool ControllerCustomize { get; set; }
+    public bool SoundMono { get; set; }
+    public bool CompassOff { get; set; }
+    public bool BattleCommandFixed { get; set; }
+    public bool CursorMemory { get; set; }
+    public bool ScreenCustomize { get; set; }
+    public bool ScreenSaverOff { get; set; }
+
     /// <summary>When true, party members automatically reload when attempting to shoot with 0 bullets.</summary>
     public bool AutoReload { get; set; }
 
@@ -1682,6 +1695,7 @@ public sealed class Wild3World(int valueCount)
         SandcraftWeapon = Wild3SandcraftWeapon.Cannon;
         OpenedDoors = 0;
         BattleSpeed = 2;
+        ControllerCustomize = SoundMono = CompassOff = BattleCommandFixed = CursorMemory = ScreenCustomize = ScreenSaverOff = false;
         AutoReload = false;
         StoryBeat = Wild3StoryBeat.RunawayExpressIntro;
         _party.Clear();
@@ -1793,6 +1807,8 @@ public sealed class Wild3World(int valueCount)
         for (int i = 0; i < 4; i++) writer.Write(_activeToolSlots[i]);
         writer.Write(AlternateCostumesActive);
         for (int i = 0; i < DrifterCount; i++) writer.Write(_drifterNames[i] ?? "");
+        writer.Write((byte)((ControllerCustomize ? 1 : 0) | (SoundMono ? 2 : 0) | (CompassOff ? 4 : 0) | (BattleCommandFixed ? 8 : 0)
+            | (CursorMemory ? 16 : 0) | (ScreenCustomize ? 32 : 0) | (ScreenSaverOff ? 64 : 0)));
         writer.Flush();
         byte[] body = stream.ToArray();
         uint checksum = ComputeFnv1a(body);
@@ -1991,6 +2007,13 @@ public sealed class Wild3World(int valueCount)
                 string name = reader.ReadString();
                 _drifterNames[i] = name.Length is > 0 and <= MaxDrifterNameLength ? name : null;
             }
+        }
+        if (version >= 17)
+        {
+            byte system = reader.ReadByte();
+            ControllerCustomize = (system & 1) != 0; SoundMono = (system & 2) != 0; CompassOff = (system & 4) != 0;
+            BattleCommandFixed = (system & 8) != 0; CursorMemory = (system & 16) != 0; ScreenCustomize = (system & 32) != 0;
+            ScreenSaverOff = (system & 64) != 0;
         }
     }
 

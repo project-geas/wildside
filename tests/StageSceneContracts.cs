@@ -529,6 +529,21 @@ public partial class StageSceneContracts : Node
                     if (soloBtl.FindChild("BattleRoot", true, false) is null)
                         throw new InvalidOperationException("A field encounter's battle is not standing in the field's room, as the longplay's is.");
                     SaveScreen(Path.Combine(captureDir, "solo_01_crossfire.png"));
+                    // select opens the System window over the turn (longplay 915 s), right takes a row's second choice, cross closes it
+                    var ngWorld = GetNode<Runtime.RetailContent>("/root/RetailContent").World;
+                    soloBtl._UnhandledInput(new InputEventAction { Action = "ps_select", Pressed = true });
+                    await Frames(2);
+                    if (!soloBtl.SystemWindowOpen || soloBtl.FindChild("SystemWindow", true, false) is not Control { Visible: true })
+                        throw new InvalidOperationException("Select does not open the battle's System window.");
+                    SaveScreen(Path.Combine(captureDir, "solo_01b_system.png"));
+                    bool wasCustom = ngWorld.ControllerCustomize;
+                    soloBtl._UnhandledInput(new InputEventAction { Action = "ps_right", Pressed = true });
+                    if (!ngWorld.ControllerCustomize) throw new InvalidOperationException("The System window's right press did not take Controller's Customize.");
+                    soloBtl._UnhandledInput(new InputEventAction { Action = "ps_left", Pressed = true });
+                    ngWorld.ControllerCustomize = wasCustom;
+                    soloBtl._UnhandledInput(new InputEventAction { Action = "ps_cross", Pressed = true });
+                    await Frames(2);
+                    if (soloBtl.SystemWindowOpen) throw new InvalidOperationException("Cross does not close the battle's System window.");
                     // Trigger interactive Shoot via real InputEventAction!
                     var evCircle = new InputEventAction { Action = "ps_circle", Pressed = true };
                     soloBtl._UnhandledInput(evCircle); // enters TargetSelect (2 enemies)

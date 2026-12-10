@@ -1342,3 +1342,15 @@ and the walls above the bookcases are black. What has been ruled out:
 - there is no exposure or colour adjustment on our side.
 
 Where retail's warm cast (red and green kept, blue nearly gone) comes from is not yet found.
+
+## The battle's System window
+
+The longplay opens a System window on Virginia's turn (915 to 939 s) with the command cross and the ammo tab gone: a
+tan window from (81, 48) to (557, 300) under a "System" tab at its top right, nine rows 25 apart from y 70 (Load,
+greyed in battle; Controller Normal/Customize; Sound Stereo/Mono; Compass ON/OFF; Battle Speed Normal/Turbo; Battle
+Command Neutral/Fixed; Cursor Return/Memory; Screen Normal/Customize; Screen Saver ON/OFF). Each choice has a box, green
+when taken and grey when not, the left ones at x 287 and the right at x 430; the cursor's row is ringed. Ours opens
+on Select during a turn, moves with up and down, takes a choice with left, right or circle, and closes on cross or
+Select; the choices are kept in the campaign state and the save (version 17). Battle Speed's Normal and Turbo are our
+speeds 2 and 3. The rows' and tab's icons are not yet found on the disc, and the longplay does not show which button
+opens the window.
