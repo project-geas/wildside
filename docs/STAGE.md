@@ -1927,3 +1927,10 @@ holds the table has not been found. Battle map 6's blocks 53 and 54 are bounding
 55, is 1536 bytes, the table's size, but it does not read as triples. The only code that builds an address near the pointer, in BTLDMEP's
 "batld40", treats 0x5B99E8 as an array of 32-byte GS texture descriptors, which puts 0x5B99F4 inside the first one;
 how the camera code's reading of it as a pointer fits is not known.
+
+## The drop roll
+
+At victory, 0x1FF6C4 draws a number below 100 for each enemy and compares it with the halfword at +0x0E of the enemy's
+stats. When the number is lower, the item at +0x0C joins the spoils list, which holds at most 24 entries (its count is
+at 0x5BECEE). A Gob leaves its Heal Berry 7 times in 100. Another path (0x1FF540) draws against the rate plus +48 plus
+one instead, when the record at 0x5BECE0 holds 16 at +2.

@@ -1279,19 +1279,28 @@ public partial class BoundaryContracts : Node
                     throw new InvalidOperationException("Expected 0 EXP remaining at Lv100.");
             }
 
-            // Phase 185: Retail party Luck item-drop bonus (+20% on Best Luck -> 80% base becomes guaranteed 100% drop).
+            // the drop: the executable's victory (0x1FF6C4) draws below 100 against the enemy's own rate, luck aside,
+            // and the spoils stop at 24
             {
                 var wLk = new Wild3World(64);
                 wLk.Party.Add(new Wild3PartyMember("Virginia", 5, 300, 30, 30, 15, maxBullets: 6) { Luck = Wild3Luck.Best });
                 for (int trial = 0; trial < 10; trial++)
                 {
                     wLk.Party[0].Bullets = 6;
-                    var eLk = new Wild3Enemy("Goblin", 1, 5, 0, 10, 10, dropItemId: Wild3ItemIds.HealBerry, dropRate: 80);
-                    var bLk = new Wild3Battle(0, wLk, [eLk], randomSeed: 100 + trial);
+                    var always = new Wild3Enemy("Goblin", 1, 5, 0, 10, 10, dropItemId: Wild3ItemIds.HealBerry, dropRate: 100);
+                    var bLk = new Wild3Battle(0, wLk, [always], randomSeed: 100 + trial);
                     bLk.PartyAttack(0, 0);
                     if (bLk.Outcome != Wild3BattleOutcome.Victory || bLk.DroppedItems.Count != 1 || bLk.DroppedItems[0] != Wild3ItemIds.HealBerry)
-                        throw new InvalidOperationException($"Best Luck (+20%) did not guarantee 80% base drop on trial {trial}.");
+                        throw new InvalidOperationException($"A rate of 100 did not leave its item on trial {trial}.");
+                    wLk.Party[0].Bullets = 6;
+                    var never = new Wild3Enemy("Goblin", 1, 5, 0, 10, 10, dropItemId: Wild3ItemIds.HealBerry, dropRate: 0);
+                    var bNo = new Wild3Battle(0, wLk, [never], randomSeed: 200 + trial);
+                    bNo.PartyAttack(0, 0);
+                    if (bNo.DroppedItems.Count != 0)
+                        throw new InvalidOperationException($"Best Luck made a rate of 0 leave an item on trial {trial}; retail draws against the rate alone.");
                 }
+                if (Wild3Battle.SpoilsLimit != 24)
+                    throw new InvalidOperationException("A victory's spoils stop at 24 in the executable (0x5BECEE).");
             }
 
             // Phase 186: Retail 20/20 Millennium Puzzles EX File Key milestone & unified quest counter properties.

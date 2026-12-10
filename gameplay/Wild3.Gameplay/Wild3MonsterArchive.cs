@@ -239,7 +239,8 @@ public sealed class Wild3MonsterArchive
         int rfx = BinaryPrimitives.ReadUInt16LittleEndian(s.Slice(0x24, 2));
         // items and their chances in percent: +0x0C with +0x0E, then +0x10 and +0x12 with +0x14 and +0x16. Gob holds
         // Heal Berry at 7, Heal Berry at 30 and Potion Berry at 15; the longplay's Gobs leave a Heal Berry. The first
-        // pair is taken as the drop and the second as the steal; which pair retail uses for which is not yet read.
+        // pair is the drop: the executable's victory (0x1FF6C4) draws rand % 100 against +0x0E and, under it, adds the
+        // +0x0C item to the spoils, at most 24 (0x5BECEE). The second pair is taken as the steal.
         int dropItem = BinaryPrimitives.ReadUInt16LittleEndian(s.Slice(0x0C, 2));
         int dropRate = BinaryPrimitives.ReadUInt16LittleEndian(s.Slice(0x0E, 2));
         int stealItem = BinaryPrimitives.ReadUInt16LittleEndian(s.Slice(0x10, 2));

@@ -182,6 +182,9 @@ public sealed class Wild3Battle
     private readonly HashSet<int> _reflecting = [];
     private readonly HashSet<int> _fledEnemies = [];
     private readonly List<int> _droppedItems = [];
+
+    /// <summary>The most items one victory leaves: the executable counts its spoils at 0x5BECEE and stops at 24.</summary>
+    public const int SpoilsLimit = 24;
     private readonly List<string> _leveledUpMembers = [];
     private readonly List<Wild3Enemy> _enemies;
     private readonly List<string> _log = [];
@@ -2048,21 +2051,15 @@ public sealed class Wild3Battle
             Outcome = Wild3BattleOutcome.Victory;
             int totalGella = 0;
             int totalExp = 0;
-            int dropLuckBonus = 0;
-            foreach (Wild3PartyMember m in World.Party)
-            {
-                if (m.Hp <= 0) continue;
-                int b = m.Luck switch { Wild3Luck.Best => 20, Wild3Luck.Good => 10, Wild3Luck.Bad => -5, Wild3Luck.Worst => -10, _ => 0 };
-                if (b > dropLuckBonus) dropLuckBonus = b;
-            }
             for (int ei = 0; ei < Enemies.Count; ei++)
             {
                 if (_fledEnemies.Contains(ei)) continue;
                 Wild3Enemy enemy = Enemies[ei];
                 totalGella += enemy.GellaReward;
                 totalExp += enemy.ExpReward;
-                int effDropRate = enemy.DropRate > 0 ? Math.Clamp(enemy.DropRate + dropLuckBonus, 1, 100) : 0;
-                if (enemy.DropItemId >= 0 && effDropRate > 0 && _random.Next(100) < effDropRate)
+                // the executable's victory (0x1FF6C4): a number below 100 under the enemy's own rate leaves its item, and
+                // the spoils hold at most 24
+                if (enemy.DropItemId >= 0 && enemy.DropRate > 0 && _droppedItems.Count < SpoilsLimit && _random.Next(100) < enemy.DropRate)
                 {
                     World.SetItemCount(enemy.DropItemId, World.GetItemCount(enemy.DropItemId) + 1);
                     _droppedItems.Add(enemy.DropItemId);
