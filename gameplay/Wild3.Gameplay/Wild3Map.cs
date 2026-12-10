@@ -1145,7 +1145,9 @@ public sealed class Wild3Map
                     {
                         int entryOff = (int)secOff + 0x20 + m * 16;
                         uint matFlags = BinaryPrimitives.ReadUInt32LittleEndian(drawHeader.AsSpan(entryOff, 4));
-                        bool isAdditive = matFlags == 0x0Au;
+                        // bit 1 adds the material to what is behind it: Baskar's doorway light (texture 26, a streaked
+                        // ramp from black to white under grey 32 corners) and a black square at the origin that adds nothing
+                        bool isAdditive = (matFlags & 0x02u) != 0;
                         int relOff = (int)BinaryPrimitives.ReadUInt32LittleEndian(drawHeader.AsSpan(entryOff + 4, 4));
                         int byteLen = (int)BinaryPrimitives.ReadUInt32LittleEndian(drawHeader.AsSpan(entryOff + 8, 4));
                         int localTex = (int)(BinaryPrimitives.ReadUInt32LittleEndian(drawHeader.AsSpan(entryOff + 12, 4)) & 0xFFu);
@@ -1160,6 +1162,7 @@ public sealed class Wild3Map
                             {
                                 Section = si,
                                 SectionFlags = BinaryPrimitives.ReadInt32LittleEndian(drawHeader.AsSpan((int)secOff, 4)),
+                                MaterialFlags = matFlags,
                             });
                     }
                 }
@@ -1183,6 +1186,9 @@ public sealed record Wild3StageModelPart(Wild3StageMesh Mesh, int TextureIndex, 
 
     /// <summary>The first word of the section's 32-byte header.</summary>
     public int SectionFlags { get; init; }
+
+    /// <summary>The first word of the material's 16-byte entry: bit 1 (0x02, 0x0A) draws it added to what is behind.</summary>
+    public uint MaterialFlags { get; init; }
 }
 
 /// <summary>One 3D stage model (static room geometry or dynamic prop pool entry) with per-material parts.</summary>

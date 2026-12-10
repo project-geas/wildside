@@ -1586,5 +1586,17 @@ it on every load, yaw back to the default. Before this, one room's camera carrie
 
 A script's camera track (hook 2082's keyframes) lets go when its cutscene finishes. Room 7's last shot, the door and
 "It's time to fly.", used to stay on screen because the track kept writing it every frame. Now the field's camera takes
-over above Virginia at the north door, as the longplay cuts at 577 s. Still open: a dark box (slot 1 section 7,
-texture 26, grey (32, 32, 32)) beside Baskar's west door in slice 162 stands between the low camera and the room.
+over above Virginia at the north door, as the longplay cuts at 577 s.
+
+## Materials that add
+
+Bit 1 of a material's flags word (the first word of its 16-byte entry) adds the material to what lies behind it. 0x02
+and 0x0A both carry it. Baskar's house in slice 162 has two such materials:
+
+- the light through its west door: slot 1 section 7, texture 26, a streaked ramp from black to white under grey 32
+  corners;
+- a black 70-square at the origin, which adds nothing.
+
+These parts are drawn with the add blend and no depth write. Before, a material with flag 0x02 was drawn opaque and
+stood as a dark box in front of the room; parts with 0x0A were left out altogether. Added light never counts as a wall
+the camera hides, and does not count toward a room's bounds.

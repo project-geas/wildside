@@ -1357,7 +1357,6 @@ public partial class StageScene : Node3D
                 var sectionGroups = new SortedDictionary<int, Godot.Collections.Array>();
                 foreach (Wild3StageModelPart part in sm.Parts)
                 {
-                    if (part.IsAdditive) continue;
                     Wild3StageMesh prop = part.Mesh;
                     if (prop.TriangleCount <= 0) continue;
                     var pVerts = new Godot.Collections.Array();
@@ -1396,6 +1395,8 @@ public partial class StageScene : Node3D
                         ["uv"] = pUvs,
                         ["colors"] = pCols,
                         ["texture"] = texKey,
+                        // an additive material lights what is behind it and hides nothing
+                        ["blend"] = part.IsAdditive ? "add" : "opaque",
                     });
                 }
                 if (wallModel)
@@ -1425,7 +1426,9 @@ public partial class StageScene : Node3D
                         models.Add(new Godot.Collections.Dictionary { ["blocks"] = new Godot.Collections.Array { new Godot.Collections.Dictionary { ["groups"] = sectionGroup } } });
                         int id = RoomWallObjectBase + section;
                         objects.Add(new Godot.Collections.Dictionary { ["id"] = id, ["model"] = sectionModel, ["position"] = new Godot.Collections.Array { 0f, 0f, 0f } });
-                        (Vector3 lo, Vector3 hi) = spans[section];
+                        // a section of light alone (Baskar's doorway) blocks no view
+                        if (!spans.TryGetValue(section, out var span)) continue;
+                        (Vector3 lo, Vector3 hi) = span;
                         Vector3 middle = (lo + hi) * 0.5f;
                         var outward = new Vector2(middle.X - roomMiddle.X, middle.Z - roomMiddle.Z);
                         // a small fixture on a wall stays (room 8's candle stands are 26 across); a wall, a corner post or a
