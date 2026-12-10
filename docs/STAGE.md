@@ -1885,6 +1885,16 @@ its blue. A blend towards a dark olive of about (40, 35, 0), such as the console
 Where that colour is kept is not yet found, so nothing applies it yet. Battle maps hold no block 1. Map 6's block 53
 is its parts' bounding boxes, and its program (`batld04`) is still to be read for lights.
 
+The console's fog colour (GS register FOGCOL) is built at 0x13F640 from words at 0x4E7AE0, 0x4E7AE4 and 0x4E7AE8,
+used when 0x4E7AD0 is set. Two routines set them:
+
+- 0x163FF0 restores them from the kept state at 0x663F80 to 0x663F86: red, green, blue and an on/off density.
+- 0x171374 sets them from a switch of presets (0x171200 onward), each a bright haze with a density near 40 to 64,
+  such as (172, 222, 254) or (252, 212, 126).
+
+None of the presets is a dark olive, so the fog explains the overworld's distance haze, not the hideout's warm, dark
+cast.
+
 ## The random battles' rate
 
 Block 4's settings are copied to 0x576690 (0x1F6F70): setting 0 is the battle map, 1 a threshold (400 or 500 in
