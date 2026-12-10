@@ -845,10 +845,6 @@ public sealed class Wild3Battle
         return totalHealed;
     }
 
-    /// <summary>
-    /// Wild Arms 3 Force Ability — Summon Guardian: spends 100 FP to summon <paramref name="memberIndex"/>'s equipped
-    /// Guardian Medium (<see cref="Wild3PartyMember.EquippedMediumId"/>), striking all living enemies with elemental damage.
-    /// </summary>
     /// <summary>Selects the best equipped Guardian Medium slot (0..2) on <paramref name="memberIndex"/> (preferring Weak and avoiding Null/Absorb on analyzed <paramref name="targetEnemyIndex"/>), or -1 if none equipped.</summary>
     public int SelectBestMediumSlot(int memberIndex, int targetEnemyIndex = -1)
     {
@@ -883,9 +879,13 @@ public sealed class Wild3Battle
     /// <summary>The power of a Guardian's summon, from its action record (records 10 to 21 of 0x468950, power at +6).</summary>
     public const int SummonPower = 8;
 
+    /// <summary>
+    /// With at least 1 FP, spends all of <paramref name="memberIndex"/>'s FP to summon the Guardian in
+    /// <paramref name="mediumSlot"/> and strike all living enemies with elemental damage.
+    /// </summary>
     public int PartySummonGuardian(int memberIndex, int mediumSlot = 0)
     {
-        // a summon is offered at any FP and spends all of it (the longplay's Force menu reads "FP Cost ALL" at 43 FP, and
+        // a summon spends all FP (the longplay's Force menu reads "FP Cost ALL" at 43 FP, and
         // Gallows's summon at 5:50:16 takes him from 77 to 0); the records allow 1 to 100
         if (!TryResolvePartyMember(memberIndex, out Wild3PartyMember actor, 1)) return 0;
         int medId = actor.GetMediumSlot(mediumSlot);

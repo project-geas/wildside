@@ -2437,10 +2437,13 @@ public partial class BattleScene : Control
             {
                 int medSlot = battle.SelectBestMediumSlot(_activeMember, _selectedEnemy);
                 int medId = medSlot >= 0 ? actor.GetMediumSlot(medSlot) : -1;
-                int sumDmg = medSlot >= 0 ? battle.PartySummonGuardian(_activeMember, medSlot) : 0;
+                int turn = battle.Turn;
+                int sumDmg = battle.PartySummonGuardian(_activeMember, medSlot);
                 string gName = _content.Catalog is { } cat && medId >= 0 && medId < cat.GuardianNames.Count
                     ? cat.GuardianNames[medId] : "Guardian";
-                if (sumDmg <= 0 && battle.LastElementalAffinity is Wild3Affinity.Null or Wild3Affinity.Absorb)
+                if (battle.Turn == turn)
+                    _logLabel.Text = $"{actor.Name} needs at least 1 FP and an equipped Guardian Medium!";
+                else if (sumDmg <= 0 && battle.LastElementalAffinity is Wild3Affinity.Null or Wild3Affinity.Absorb)
                 {
                     string affTxt = battle.LastElementalAffinity == Wild3Affinity.Absorb ? "ABSORBED!" : "IMMUNE!";
                     ShowDamagePopup($"{gName.ToUpperInvariant()} {affTxt}", new Color(0.65f, 0.72f, 0.85f));
@@ -2449,7 +2452,6 @@ public partial class BattleScene : Control
                     CounterAttack($"{actor.Name} summons {gName} - {affTxt}");
                     AdvanceMember();
                 }
-                else if (sumDmg <= 0) _logLabel.Text = $"{actor.Name} needs 100 FP and an equipped Guardian Medium!";
                 else
                 {
                     string affTag = battle.LastElementalAffinity == Wild3Affinity.Weak ? " WEAK!" : battle.LastElementalAffinity == Wild3Affinity.Resist ? " RESIST" : "";
@@ -3212,17 +3214,20 @@ public partial class BattleScene : Control
                 }
                 case Wild3BattleCommandKind.Summon:
                 {
+                    int turn = battle.Turn;
                     int dmg = battle.PartySummonGuardian(step.ActorIndex, step.Param);
-                    if (dmg > 0)
+                    if (battle.Turn != turn)
                     {
                         int mId = Math.Max(0, actor.GetMediumSlot(step.Param));
                         TriggerGuardianSummonFx("Guardian", mId, dmg);
-                        TriggerEnemyHitFx(tgt, dmg, true, $"{actor.Name} summons Guardian for {dmg}!");
+                        string summary = $"{actor.Name} summons Guardian for {dmg}!";
+                        if (dmg > 0) TriggerEnemyHitFx(tgt, dmg, true, summary);
+                        else _logLabel.Text = summary;
                     }
                     else
                     {
                         ShowProjectedPopup("NEED FP!", new Color(1f, 0.55f, 0.35f), _cfPartyPos[Math.Clamp(DrifterMeshIndex(actor.Name), 0, 3)]);
-                        _logLabel.Text = $"{actor.Name} needs FP to Summon!";
+                        _logLabel.Text = $"{actor.Name} needs at least 1 FP and an equipped Guardian Medium!";
                     }
                     break;
                 }
@@ -4480,7 +4485,7 @@ public partial class BattleScene : Control
                 0 => active.Bullets > 0 || active.Fp >= 100 || (_content?.World.AutoReload ?? false),
                 1 => active.Bullets > 0 && active.Fp >= 25,
                 2 => hasMedium && active.Fp >= selectedArcanaCost,
-                3 => hasMedium && active.Fp >= 100,
+                3 => hasMedium && active.Fp >= 1,
                 4 => active.Fp >= 25 && hasMysticItem,
                 5 => !stealEmptyKnown,
                 8 => canEscape,
@@ -4517,6 +4522,7 @@ public partial class BattleScene : Control
                     _commandHintLabel.Text = CommandHints[_selectedCommand];
             }
             else if (_selectedCommand == 3 && !hasMedium) _commandHintLabel.Text = "Equip a Guardian Medium in Camp to Summon!";
+            else if (_selectedCommand == 3 && active is { Fp: < 1 }) _commandHintLabel.Text = "Summon requires at least 1 FP.";
             else if (_selectedCommand == 3 && active is { Fp: >= 1 } && Battle is not null && Battle.SelectBestMediumSlot(_activeMember, _selectedEnemy) is >= 0 and var bestSlot)
             {
                 int medId = active.GetMediumSlot(bestSlot);
