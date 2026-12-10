@@ -787,6 +787,21 @@ public partial class BattleScene : Control
                 Box(x0, y0, x0 + 253f, y0 + (i < 2 ? 169f : 170f));
                 if (i >= _content.World.Party.Count) continue;
                 Wild3PartyMember m = _content.World.Party[i];
+                // the member's bust, faded behind the figures as on the status window (10:17)
+                if (i < _statusBusts.Count && _statusBusts[i] is { } bust)
+                {
+                    var bustClip = new Control { Name = "ResultsBust", Position = new Vector2(x0 + 4f, y0 + 3f), Size = new Vector2(245f, i < 2 ? 163f : 164f), ClipContents = true, MouseFilter = MouseFilterEnum.Ignore };
+                    bustClip.AddChild(new TextureRect
+                    {
+                        Texture = bust,
+                        Position = new Vector2(28f, 0f),
+                        Size = new Vector2(Wild3EventImage.BustWidth, Wild3EventImage.BustHeight),
+                        ExpandMode = TextureRect.ExpandModeEnum.IgnoreSize,
+                        Modulate = new Color(1f, 1f, 1f, 0.4f),
+                        MouseFilter = MouseFilterEnum.Ignore,
+                    });
+                    root.AddChild(bustClip);
+                }
                 float x = x0 + 15f;
                 Text("LV", x, y0 + 22f, 60f, green, true, 15);
                 Text(m.Level.ToString(CultureInfo.InvariantCulture), x + 45f, y0 + 22f, 60f, StatusInk, true, 15, HorizontalAlignment.Right);
@@ -801,7 +816,16 @@ public partial class BattleScene : Control
                 var hpLabel = (Label)root.GetChild(hpCount);
                 Text("", x + 45f, y0 + 64f, 89f, StatusInk, true, 15, HorizontalAlignment.Right);
                 var vitLabel = (Label)root.GetChild(hpCount + 1);
-                var vitBar = new ColorRect { Color = Color.Color8(236, 120, 40), Position = new Vector2(x0 + 156f, y0 + 58f), MouseFilter = MouseFilterEnum.Ignore };
+                // the gauge darkens to the left, from (236, 135, 56) at its full end to (155, 50, 0) at its start (10:17),
+                // and a shorter gauge cuts the ramp rather than squeezing it
+                var vitBar = new Control { Position = new Vector2(x0 + 156f, y0 + 58f), ClipContents = true, MouseFilter = MouseFilterEnum.Ignore };
+                vitBar.AddChild(new TextureRect
+                {
+                    Texture = new GradientTexture2D { Width = 80, Height = 1, Gradient = new Gradient { Colors = [Color.Color8(155, 50, 0), Color.Color8(236, 135, 56)], Offsets = [0f, 1f] } },
+                    Size = new Vector2(80f, 10f),
+                    ExpandMode = TextureRect.ExpandModeEnum.IgnoreSize,
+                    MouseFilter = MouseFilterEnum.Ignore,
+                });
                 root.AddChild(vitBar);
                 int hpTo = m.Hp, vitTo = m.Vit, maxHp = m.MaxHp;
                 void Show(float t)
@@ -815,7 +839,8 @@ public partial class BattleScene : Control
                 root.CreateTween().TweenMethod(Callable.From<float>(Show), 0f, 1f, Math.Max(0.1f, Math.Abs(hpTo - hpFrom) * 0.25f)).SetDelay(0.3f);
                 Text("EXP", x, y0 + 105f, 60f, green, true, 15);
                 Text($"{battle.LastGainedExp}+", x + 60f, y0 + 105f, 80f, StatusInk, true, 15, HorizontalAlignment.Right);
-                Text(m.Experience.ToString(CultureInfo.InvariantCulture), x + 140f, y0 + 105f, 83f, StatusInk, true, 15, HorizontalAlignment.Right);
+                // the total before the battle, beside what it brought: "2+ 0" for Virginia's first (10:17 to 10:19)
+                Text(Math.Max(0, m.Experience - battle.LastGainedExp).ToString(CultureInfo.InvariantCulture), x + 140f, y0 + 105f, 83f, StatusInk, true, 15, HorizontalAlignment.Right);
                 Text("NXT", x, y0 + 126f, 60f, green, true, 15);
                 Text(m.ExpToNextLevel(_content.World.ExperienceTable).ToString(CultureInfo.InvariantCulture), x + 60f, y0 + 126f, 70f, StatusInk, true, 15, HorizontalAlignment.Right);
                 if (m.Hp > 0) Text("CONDITION GREEN!", x, y0 + 147f, 230f, green, true, 15);
@@ -823,7 +848,7 @@ public partial class BattleScene : Control
             Box(65f, 390f, 575f, 431f);
             Text("Gella", 80f, 411f, 80f, green, false, 18);
             Text($"{battle.LastGainedGella}+", 160f, 411f, 80f, StatusInk, true, 15, HorizontalAlignment.Right);
-            Text(_content.World.Gella.ToString(CultureInfo.InvariantCulture), 243f, 411f, 80f, StatusInk, true, 15, HorizontalAlignment.Right);
+            Text(Math.Max(0, _content.World.Gella - battle.LastGainedGella).ToString(CultureInfo.InvariantCulture), 243f, 411f, 80f, StatusInk, true, 15, HorizontalAlignment.Right);
             Text("⊗", 477f, 411f, 22f, Color.Color8(60, 60, 70), false, 20);
             Text("EXIT", 512f, 411f, 60f, green, true, 15);
         }
