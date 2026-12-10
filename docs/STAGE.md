@@ -2070,3 +2070,9 @@ The action record's kind (+12) picks the damage (0x2129D0 onward), each at (80 +
 The attack records (1 and 2 of 0x468950) carry power 2 and kind 0, so an ordinary attack deals (ATT x 2 - DEF) at
 80 to 119 percent (0x21259C). The longplay's first Shoot, Virginia's 33 on a Gob (DEF 15), lies in that spread for her
 opening ATT with ARM. The Force abilities' records (94 to 117) carry power 0 and take their own formulas, still to be read.
+
+## An enemy's attack in the longplay
+
+At 1:07:20 to 1:08:00 Pillbugs (ATT 15) strike Gallows (157 HP, level 4, DEF 26 bare) for 2, 3 and 2 (143, 141, 138,
+136). The executable's attack, (ATT x 2 - DEF) at 80 to 119 percent, gives 3 or 4 on his bare DEF and 2 or 3 with one
+point more from what he wears: the figures fit the formula, his equipment unseen.
