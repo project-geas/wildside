@@ -1327,3 +1327,10 @@ The executable keeps the total experience each level from 2 to 100 takes, as 99 
 EXP is the running total, not the amount since the last level: the longplay's Results show Virginia at level 1 with
 EXP 4 and NXT 3 after two Gobs (2 EXP each). Battle adds the reward to the total, caps it at the table's last entry
 and raises the level while the total reaches the next entry; NXT is the next entry less the total.
+
+## Battle rewards (open)
+
+The longplay's first fight is two Gobs (Target window at 899.8 s). Each Gob's stats block gives 2 EXP and 1 Gella
+(+0x04 and +0x08), yet the Results at 946.5 s show EXP 2 and Gella 4, where we pay 4 and 2. Later Results read
+EXP 6 / Gella 8 (1402 s, 2066 s) and EXP 8 / Gella 10 (2233 s), whose enemies are not yet identified. The rule that
+turns the stats into the reward is not read yet, and the reward is left as the plain sum.
