@@ -5055,6 +5055,23 @@ public partial class BattleScene : Control
             float targetFov = 42f;
             Vector3 desiredEye = defaultEye;
             Vector3 desiredLook = defaultLook;
+            // while a command is chosen the camera stands behind the chooser's right shoulder, looking past them into the
+            // field (the longplay at 14:59: Virginia, 99 high, fills 53 % of the height at 30 % across, the horizon
+            // crossing her at 72); measured from the picture, not yet read from the executable
+            if (_actionCamTimer <= 0f && CommandChoiceShown && _activeMember >= 0 && _activeMember < _content.World.Party.Count)
+            {
+                Vector3 chooser = _cfPartyPos[Math.Clamp(DrifterMeshIndex(_content.World.Party[_activeMember].Name), 0, 3)];
+                Vector3 field = Vector3.Zero;
+                int living = 0;
+                for (int ei = 0; ei < _cfEnemyPos.Count && ei < (Battle?.Enemies.Count ?? 0); ei++)
+                    if (Battle!.Enemies[ei].Alive) { field += _cfEnemyPos[ei]; living++; }
+                field = living > 0 ? field / living : chooser + new Vector3(0f, 0f, -10f);
+                Vector3 ahead = new Vector3(field.X - chooser.X, 0f, field.Z - chooser.Z);
+                ahead = ahead.LengthSquared() > 0.01f ? ahead.Normalized() : new Vector3(0f, 0f, -1f);
+                Vector3 right = ahead.Cross(Vector3.Up).Normalized();
+                desiredEye = chooser - ahead * 24f + right * 4.9f + Vector3.Up * 7.2f;
+                desiredLook = desiredEye + ahead * 10f - Vector3.Up * 0.77f;
+            }
             if (_actionCamTimer > 0f)
             {
                 _actionCamTimer = Math.Max(0f, _actionCamTimer - dt);
