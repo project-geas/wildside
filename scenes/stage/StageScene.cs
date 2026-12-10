@@ -2545,10 +2545,10 @@ public partial class StageScene : Node3D
         int idx = _content.World.ActiveLeaderIndex;
         string leader = idx >= 0 && idx < _content.World.Party.Count ? _content.World.Party[idx].Name : "Virginia";
         string ride = _content.World.ActiveTransport != Wild3Transport.Foot ? $" ({_content.World.ActiveTransport})" : "";
-        int ecnFilled = Math.Clamp(_content.World.EncounterGauge, 0, 10);
-        string ecnBar = "[" + new string('*', ecnFilled) + new string('-', 10 - ecnFilled) + "]";
+        int ecnLimit = _content.World.EncounterGaugeLimit, ecnFilled = Math.Clamp(_content.World.EncounterGauge, 0, ecnLimit);
+        string ecnBar = "[" + new string('*', ecnFilled) + new string('-', ecnLimit - ecnFilled) + "]";
         Wild3EncounterTier ecnTier = _content.World.EvaluateEncounterTier(EncounterFormationLevel);
-        string baseHud = $"ECN {ecnBar} {ecnFilled}/10  Migrant Lv{_content.World.MigrantLevel}{ride}";
+        string baseHud = $"ECN {ecnBar} {ecnFilled}/{ecnLimit}  Migrant Lv{_content.World.MigrantLevel}{ride}";
         string extra = _encounterWarningActive ? "" : _toolFeedback;
         _ecnLabel.Text = extra.Length > 0 ? $"{baseHud}\n{extra}" : baseHud;
         if (_field.Actors.TryGetValue("0", out Node3D? pNode)

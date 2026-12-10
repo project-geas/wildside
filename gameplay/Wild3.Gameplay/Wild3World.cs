@@ -44,6 +44,8 @@ public static class Wild3ItemIds
     public const int WeatherVane = 85;
     public const int SheriffStar = 91;
     public const int MigrantSeal = 95;
+    /// <summary>The item after the Migrant Seal, each held widening the encounter gauge by 10 (0x18CE70).</summary>
+    public const int EncounterGaugeWidener = 96;
     public const int DragonIdol = 134;
     public const int DragonFossil = 139;
     public const int ExFileKey = 97;
@@ -359,6 +361,12 @@ public sealed class Wild3World(int valueCount)
 
     /// <summary>Wild Arms 3 Encounter Gauge (ECN, 0..10) spent to cancel random encounters on the field.</summary>
     public int EncounterGauge { get; set; } = 10;
+
+    /// <summary>
+    /// How full the encounter gauge can be: 10, and 10 more for each of up to four of item 96 held, as the executable
+    /// caps it at every change (0x18CE70).
+    /// </summary>
+    public int EncounterGaugeLimit => (Math.Min(GetItemCount(Wild3ItemIds.EncounterGaugeWidener), 4) + 1) * 10;
 
     /// <summary>Index (0..3) of the current lead character on the field, determining the active field Tool.</summary>
     public int ActiveLeaderIndex { get; set; }
@@ -976,7 +984,7 @@ public sealed class Wild3World(int valueCount)
             m.Vit = 100;
             if (m.Luck < Wild3Luck.Normal) m.Luck = Wild3Luck.Normal;
         }
-        EncounterGauge = 10;
+        EncounterGauge = EncounterGaugeLimit;
     }
 
     /// <summary>Consumes 1 retail Migrant Seal (item 95) from inventory to raise <see cref="MigrantLevel"/> and refill ECN.</summary>
@@ -1050,12 +1058,12 @@ public sealed class Wild3World(int valueCount)
     public void AddMigrantSeal()
     {
         MigrantLevel = Math.Min(MaxMigrantLevel, MigrantLevel + 1);
-        EncounterGauge = 10;
+        EncounterGauge = EncounterGaugeLimit;
     }
 
     /// <summary>Recharges the Encounter Gauge (ECN) by <paramref name="amount"/>, clamped to 0..10.</summary>
     public void RechargeEncounterGauge(int amount) =>
-        EncounterGauge = Math.Clamp(EncounterGauge + amount, 0, 10);
+        EncounterGauge = Math.Clamp(EncounterGauge + amount, 0, EncounterGaugeLimit);
 
     /// <summary>
     /// The "!" a random battle of <paramref name="formationLevel"/> raises, as the executable judges it (0x1F8060): the
@@ -1955,7 +1963,7 @@ public sealed class Wild3World(int valueCount)
         if (version >= 3)
         {
             MigrantLevel = Math.Clamp(reader.ReadInt32(), 1, MaxMigrantLevel);
-            EncounterGauge = Math.Clamp(reader.ReadInt32(), 0, 10);
+            EncounterGauge = Math.Clamp(reader.ReadInt32(), 0, 50);
         }
         if (version >= 4)
         {

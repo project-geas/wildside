@@ -1946,5 +1946,5 @@ ambush. When a random battle comes, the executable draws its formation at once a
 - Short of it, the "!" is white when the encounter gauge (0x664EF0) covers the shortfall, which a cancel spends.
 - Otherwise it is red.
 
-The field draws the formation when the "!" rises and fights that one. The gauge's own scale on the console is not
-yet read; the field keeps it at 10.
+The field draws the formation when the "!" rises and fights that one. Every change to the gauge is capped by 0x18CE70:
+10, and 10 more for each of item 96 held, up to four, so at most 50. A gain (0x18E4B0) adds a percentage of that cap.

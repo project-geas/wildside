@@ -915,6 +915,16 @@ public partial class BoundaryContracts : Node
                 int gaugeBefore = wEcn.EncounterGauge;
                 if (wEcn.EvaluateEncounterTier(3) != Wild3EncounterTier.GreenFree || !wEcn.TryCancelEncounter(3) || wEcn.EncounterGauge != gaugeBefore)
                     throw new InvalidOperationException("Migrant Lv3 against a level 3 battle should be green and free.");
+                // the gauge holds 10, and 10 more for each of up to four of item 96 (0x18CE70)
+                if (wEcn.EncounterGaugeLimit != 10)
+                    throw new InvalidOperationException("The encounter gauge should hold 10 with no item 96.");
+                wEcn.SetItemCount(Wild3ItemIds.EncounterGaugeWidener, 2);
+                wEcn.RechargeEncounterGauge(100);
+                if (wEcn.EncounterGaugeLimit != 30 || wEcn.EncounterGauge != 30)
+                    throw new InvalidOperationException($"Two of item 96 should let the gauge hold 30, not {wEcn.EncounterGauge}.");
+                wEcn.SetItemCount(Wild3ItemIds.EncounterGaugeWidener, 9);
+                if (wEcn.EncounterGaugeLimit != 50)
+                    throw new InvalidOperationException("The encounter gauge stops at 50.");
             }
 
             // Phase 164: Retail Glass (2x magic damage) & Disease (blocks VIT auto-heal & camp berries, cured by Nectar) contract.
