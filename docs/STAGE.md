@@ -1293,23 +1293,14 @@ script and arms nothing. The field's per-frame routine at 0x145990 counts the wo
 $gp-0x7424 is set, and at zero, with the halfword at 0x5b9e60 equal to 1 and bit 23 clear, calls 0x1a0fe0 and sets
 bit 23; which script waits on that count is not yet known.
 
-## The rooms' screen picture (hook 2048)
+## Hook 2048: a texture upload
 
-Gob's Hideout's rooms are much darker in the longplay than their corner colours make them, warm where the light
-falls and olive throughout (slice 9 at 671 s: the middle of the picture averages 14, 12, 3 against our 40, 32, 21).
-Each of them calls hook 2048 with 26 on entering (slice 9 calls only 2021, 2043 and 2048). 2048's handler (0x1a8c50)
-makes a running object whose kind is V1; its per-frame half (0x1a8d70) writes a GS packet that copies the frame and
-draws a picture over the whole screen with alpha blending (ALPHA_1), the picture being 0x39a + the kind (948 for 26,
-looked up through 0x1651f0). So retail lays a screen-wide picture over these rooms; where picture 948 is kept on the
-disc is not yet found, and we draw no such picture.
-The lookup at 0x1651f0 takes a picture number from 900 (0x384) up through the table whose address the field keeps at
-$gp-0x7de4, entry number less 900: picture 948 is that table's entry 48. The table is filled when a file is loaded;
-which file is not yet read.
-The table pointers the lookup reads are static data: $gp is 0x4e7070, and the words at 0x4df284, 0x4df288 and
-0x4df28c hold 0x1d00000, 0x700000 and 0xa00000. Pictures from 900 are therefore entries of the table at 0xa00000,
-where the map slices are loaded (STGMAP.BIN's slices are addressed from 0x00A00000). But slice 9's table ends after
-42 blocks, so its entry 48 is empty: either the table at 0xa00000 holds something else while the field runs, or the
-number hook 2048 draws is not 948. This is not yet settled.
+Each of Gob's Hideout's rooms calls hook 2048 with 26 on entering. Its handler (0x1a8c50) makes a running object
+holding V1; the object's per-frame half (0x1a8d70) builds a GS packet that sets BITBLTBUF, TRXPOS, TRXREG and TRXDIR
+(0x50-0x53) and sends image data: a transfer into video memory, that is, a texture replaced every frame (an animated
+texture), with the destination read from a table in memory by V1. The data's address comes through the lookup at
+0x1651f0: numbers from 900 index the table at 0xa00000 (the loaded map slice), lower ones the table at 0x1d00000.
+It draws nothing over the screen, so it is not why the rooms are darker in the longplay than ours.
 
 ## Enemy action names
 
@@ -1325,7 +1316,7 @@ and the meaning of the rest of each record, is not yet read.
 The executable keeps the total experience each level from 2 to 100 takes, as 99 words at 0x4dbb34: 7, 26, 63, 124,
 215, 342, 511, 728, 999 (level + 1, cubed, less one, up to level 10), then faster, ending at 9,999,999. A member's
 EXP is the running total, not the amount since the last level: the longplay's Results show Virginia at level 1 with
-EXP 4 and NXT 3 after two Gobs (2 EXP each). Battle adds the reward to the total, caps it at the table's last entry
+EXP 4 and NXT 3 after the two Gobs' 2 EXP (1 each) on top of an earlier 2. Battle adds the reward to the total, caps it at the table's last entry
 and raises the level while the total reaches the next entry; NXT is the next entry less the total.
 
 ## Battle rewards
