@@ -1765,7 +1765,10 @@ public partial class BattleScene : Control
 
     public void StartEncounter(int monsterId) => StartEncounter([monsterId]);
 
-    public void StartEncounter(params int[] monsterIds)
+    public void StartEncounter(params int[] monsterIds) => StartEncounter(Wild3EncounterInitiative.Normal, monsterIds);
+
+    /// <summary>Starts a battle against <paramref name="monsterIds"/> with the opening the encounter rolled.</summary>
+    public void StartEncounter(Wild3EncounterInitiative initiative, params int[] monsterIds)
     {
         if (_content.Catalog is not { } catalog || monsterIds.Length == 0) return;
         catalog.EnsureDefaultParty(_content.World);
@@ -1777,7 +1780,7 @@ public partial class BattleScene : Control
         }
         foreach (Wild3PartyMember pm in _content.World.Party)
             if (pm.Hp > 0) pm.Bullets = pm.MaxBullets;
-        Battle = new Wild3Battle(monsterIds[0], _content.World, enemies);
+        Battle = new Wild3Battle(monsterIds[0], _content.World, enemies, initiative: initiative);
         _activeMember = 0;
         _selectedCommand = 0;
         _selectedEnemy = 0;

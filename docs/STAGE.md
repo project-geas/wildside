@@ -1823,3 +1823,12 @@ with 0 before its battle. The longplay shows no Gella, time or ECN counters over
 them over the north door's close-up (entry 51, 9:46), which never calls the hook. The field's counters and compass
 now hide while the last call said 1. A newly loaded stage starts with them on; a script that goes on in a new room
 keeps its setting.
+
+## How a random battle opens
+
+Group 0 of a slice's block 4 starts with four weights; the list builder (0x1F6D90) keeps their running sums at
+0x5766A0 to 0x5766A6. The encounter code (0x1F7560) draws a number below the total. It gives code 0 under the first
+weight, code 2 under the second, code 1 under the third and code 2 past it. (Under the second it gives code 3 instead
+when a check through 0x18D1C0 and 0x1F7030 passes; that check is not yet named.) A code 2 becomes code 1 with 25 chances in 100 for each count of item or skill 55.
+Because of that, code 1 is read as the party striking first and code 2 as the enemy doing so. Gob's Hideout's rooms
+weigh 95, 0, 5, 0. The field now rolls this for every random battle. Item 55 and code 3 are still left out.

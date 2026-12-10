@@ -4344,7 +4344,7 @@ public partial class StageScene : Node3D
             {
                 _encounterWarningActive = false;
                 RefreshEcnHud();
-                if (StageEncounterFormation() is { Length: > 0 } encountered) StartBattleOverlay(encountered);
+                if (StageEncounterFormation() is { Length: > 0 } encountered) StartBattleOverlay(RollEncounterInitiative(), encountered);
             }
         }
         if (_acceleratorTimer > 0f) _acceleratorTimer = Math.Max(0f, _acceleratorTimer - (float)delta);
@@ -4718,7 +4718,7 @@ public partial class StageScene : Node3D
         }
         if (@event.IsActionPressed("ps_select"))
         {
-            if (StageEncounterFormation() is { Length: > 0 } selected) StartBattleOverlay(selected);
+            if (StageEncounterFormation() is { Length: > 0 } selected) StartBattleOverlay(RollEncounterInitiative(), selected);
             GetViewport().SetInputAsHandled();
             return;
         }
@@ -4769,7 +4769,7 @@ public partial class StageScene : Node3D
         }
         if (_encounterWarningActive && @event.IsActionPressed("ps_circle"))
         {
-            if (!TryCancelEncounter() && StageEncounterFormation() is { Length: > 0 } met) StartBattleOverlay(met);
+            if (!TryCancelEncounter() && StageEncounterFormation() is { Length: > 0 } met) StartBattleOverlay(RollEncounterInitiative(), met);
             GetViewport().SetInputAsHandled();
             return;
         }
@@ -4958,6 +4958,26 @@ public partial class StageScene : Node3D
     }
 
     private readonly Random _encounterRandom = new();
+
+    /// <summary>
+    /// How a random battle here opens. The executable (0x1F7560) draws a number below the sum of the slice's four
+    /// opening weights and gives code 0 under the first, code 2 under the second (code 3 in a case it checks through
+    /// 0x18D1C0 and 0x1F7030, not yet named), code 1 under the third and code 2 past it. A code 2 becomes code 1 with
+    /// 25 chances in 100 for each count of item or skill 55, so code 1 is taken as the party striking first and code 2
+    /// as the enemy doing so. Gob's Hideout's rooms weigh 95, 0, 5, 0. Item 55's turn and code 3 are left out.
+    /// </summary>
+    public Wild3EncounterInitiative RollEncounterInitiative()
+    {
+        if (_map is not { } map || StageSlice < 0 || StageSlice >= map.Slices.Count) return Wild3EncounterInitiative.Normal;
+        if (map.EncounterOpenings(map.Slices[StageSlice]) is not { } weights) return Wild3EncounterInitiative.Normal;
+        int total = weights.Normal + weights.EnemyFirst + weights.PartyFirst + weights.EnemyLast;
+        if (total <= 0) return Wild3EncounterInitiative.Normal;
+        int roll = _encounterRandom.Next(total);
+        if (roll < weights.Normal) return Wild3EncounterInitiative.Normal;
+        if (roll < weights.Normal + weights.EnemyFirst) return Wild3EncounterInitiative.Ambush;
+        if (roll < weights.Normal + weights.EnemyFirst + weights.PartyFirst) return Wild3EncounterInitiative.Preemptive;
+        return Wild3EncounterInitiative.Ambush;
+    }
 
     private ColorRect? _movieBackdrop;
     private bool _activeMovieIsEnding;
@@ -5210,7 +5230,10 @@ public partial class StageScene : Node3D
     public Scenes.Battle.BattleScene StartBattleOverlay(int monsterId) => StartBattleOverlay([monsterId]);
 
     /// <summary>Opens the retail <see cref="Scenes.Battle.BattleScene"/> over this stage for a multi-enemy formation.</summary>
-    public Scenes.Battle.BattleScene StartBattleOverlay(params int[] monsterIds)
+    public Scenes.Battle.BattleScene StartBattleOverlay(params int[] monsterIds) => StartBattleOverlay(Wild3EncounterInitiative.Normal, monsterIds);
+
+    /// <summary>Opens the battle over the field against <paramref name="monsterIds"/>, opening as <paramref name="initiative"/> says.</summary>
+    public Scenes.Battle.BattleScene StartBattleOverlay(Wild3EncounterInitiative initiative, params int[] monsterIds)
     {
         if (_activeBattleOverlay is not null && GodotObject.IsInstanceValid(_activeBattleOverlay))
             return _activeBattleOverlay;
@@ -5229,7 +5252,7 @@ public partial class StageScene : Node3D
         var battle = GD.Load<PackedScene>(Scenes.Battle.BattleScene.Scene).Instantiate<Scenes.Battle.BattleScene>();
         _activeBattleOverlay = battle;
         AddChild(battle);
-        battle.StartEncounter(monsterIds);
+        battle.StartEncounter(initiative, monsterIds);
         battle.ConfigureArenaTheme(StageName, InOverworld);
         // retail fights in the room the encounter came in: the battle stands where the player was, its camera on the
         // room's side, and the field's own actors stand aside until it ends

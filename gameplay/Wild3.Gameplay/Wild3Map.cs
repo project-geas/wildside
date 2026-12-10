@@ -239,6 +239,11 @@ public sealed record Wild3MapNumbers(IReadOnlyList<uint> Words)
 /// <summary>One decoded 8bpp PS2 stage texture sheet from <c>STG/STGMAP.BIN</c> sub-block 22+ paired with its CSM1-unswizzled palette from sub-block 21.</summary>
 public readonly record struct Wild3StageTexture(int Index, int Width, int Height, byte[] RgbaPixels);
 
+/// <summary>
+/// A slice's weights for how a random battle opens: as usual, the enemy first, the party first, the enemy again.
+/// </summary>
+public readonly record struct Wild3EncounterOpenings(int Normal, int EnemyFirst, int PartyFirst, int EnemyLast);
+
 public sealed record Wild3MapSlice(int Index, long Offset, long Length, IReadOnlyList<uint> Blocks);
 
 /// <summary>
@@ -379,6 +384,23 @@ public sealed class Wild3Map
             formations.Add(formation);
         }
         return [];
+    }
+
+    /// <summary>
+    /// The four weights a random battle's opening is drawn by: group 0's first four halfwords (0x1F6D90 keeps their
+    /// running sums). Gob's Hideout's rooms hold 95, 0, 5 and 0. Null when the block is short.
+    /// </summary>
+    public Wild3EncounterOpenings? EncounterOpenings(Wild3MapSlice slice)
+    {
+        if (slice.Blocks.Count <= 4) return null;
+        byte[] block = Block(slice, 4);
+        if (block.Length < 4) return null;
+        uint group = BinaryPrimitives.ReadUInt32LittleEndian(block);
+        if (group > (uint)block.Length - 16) return null;
+        ReadOnlySpan<byte> head = block.AsSpan((int)group, 8);
+        return new Wild3EncounterOpenings(
+            BinaryPrimitives.ReadInt16LittleEndian(head), BinaryPrimitives.ReadInt16LittleEndian(head[2..]),
+            BinaryPrimitives.ReadInt16LittleEndian(head[4..]), BinaryPrimitives.ReadInt16LittleEndian(head[6..]));
     }
 
     /// <summary>
