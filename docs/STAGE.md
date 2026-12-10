@@ -1896,3 +1896,15 @@ count back to 0 (0x1381B8). The field now does this, at 10 a frame. The byte at 
 sets it from its second argument, blending over the third (5). Motion 1 is set at 0x137BFC. Motion 2 is set at
 0x1396C4, after a speed is worked out at 0x18FD50, so it reads as the walk to motion 1's run; motion 4 (20 a frame)
 would be faster still. Our field has one pace, the run, and fills the gauge at the run's 10. Lists 1 to 4 of group 0 are empty throughout the hideout.
+
+## The rest of a formation record
+
+A formation's 26 bytes hold more than its six monster slots (bytes 2 to 13):
+
+- **Byte 0:** 1 for the ambush's formation 18, 2 or 3 for the hideout's 175 to 180, and 0x81 for the scripted 35 and
+  36.
+- **Byte 1:** 0, 1 or 9.
+- **Bytes 14 to 25:** six more halfwords, 0x0400 or 0x2400, one beside each slot.
+
+Byte 0 reads as a placement pattern with 0x80 a flag, but the table it would index has not been found. The battle
+still stands its party and enemies at placeholder positions.
