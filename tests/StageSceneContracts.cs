@@ -1584,6 +1584,9 @@ public partial class StageSceneContracts : Node
             lpRestored.LoadFromBytes(lpSaved);
             if (lpRestored.StoryBeat != Wild3StoryBeat.GameCleared || lpRestored.Party.Count != 4)
                 throw new InvalidOperationException("End-to-end longplay v14 save/load failed.");
+            // the audit meets a late monster (120) with the opening party, whose Virginia holds 31 HP: it fights at the HP a
+            // party meeting that monster carries, so the Guard clip is not cut short by her fall
+            foreach (Wild3PartyMember rested in content.World.Party) rested.Hp = rested.MaxHp = 999;
             battleScene.StartEncounter(120);
             var seenBtlDrifterMeshes = new System.Collections.Generic.HashSet<Mesh>();
             var seenEnemyIdleMeshes = new System.Collections.Generic.HashSet<Mesh>();
@@ -2094,8 +2097,9 @@ public partial class StageSceneContracts : Node
             vitBattle.PartyAttack(0, 0);
             if (vitBattle.Outcome != Wild3BattleOutcome.Victory || vitBattle.LastVitRecoveredHp <= 0 || vitWorld.Party[0].Vit >= vitBefore)
                 throw new InvalidOperationException($"VIT post-battle auto-heal failed (outcome={vitBattle.Outcome}, rec={vitBattle.LastVitRecoveredHp}, vit={vitWorld.Party[0].Vit}/{vitBefore}).");
-            if (!vitBattle.BonusTags.Contains("No Damage (+0.5x)"))
-                throw new InvalidOperationException($"Victory BonusTags did not record No Damage bonus (count={vitBattle.BonusTags.Count}).");
+            // the longplay rates an unhurt victory x 1.0 (10:16): no bonus is tagged for it
+            if (vitBattle.BonusMultiplier != 1.0f || vitBattle.BonusTags.Count != 0)
+                throw new InvalidOperationException($"An unhurt victory was rated x {vitBattle.BonusMultiplier} with {vitBattle.BonusTags.Count} tags; the longplay rates it x 1.0.");
             if (!vitBattle.NewBestiaryEntries.Contains("Critter"))
                 throw new InvalidOperationException("First-time defeat did not populate NewBestiaryEntries.");
             var repeatBattle = new Wild3Battle(0, vitWorld, [new Wild3Enemy("Critter", 1, 1, 0, 5, 5)], randomSeed: 3);

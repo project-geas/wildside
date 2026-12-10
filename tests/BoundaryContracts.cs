@@ -182,8 +182,9 @@ public partial class BoundaryContracts : Node
             battle.PartyAttack(0, 0);
             if (battle.Outcome != Wild3BattleOutcome.Victory)
                 throw new InvalidOperationException($"Expected battle victory after 51 damage to 50 HP enemy; got {battle.Outcome}.");
-            if (worldB.Gella != 12495)
-                throw new InvalidOperationException($"Expected Gella 12495 (1.5x zero-damage bonus) after victory; got {worldB.Gella}.");
+            // the longplay's bonus rate stays x 1.0 for an unhurt party (10:16)
+            if (worldB.Gella != 12445)
+                throw new InvalidOperationException($"Expected Gella 12445 (the enemy's 100 at the longplay's x 1.0 rate) after victory; got {worldB.Gella}.");
 
             // Guard and Item healing in Wild3Battle.
             worldB.SetItemCount(0, 2);
@@ -299,8 +300,9 @@ public partial class BoundaryContracts : Node
             int magHit = elemBattle.EnemyMagicAttack(0, 0);
             if (magHit <= 0) throw new InvalidOperationException("EnemyMagicAttack did not deal magic damage.");
             worldC.Party[0].Fp = 100;
+            worldC.Party[0].Experience = worldC.ExperienceTable[Math.Clamp(worldC.Party[0].Level - 1, 0, worldC.ExperienceTable.Count - 1)] - 1;
             int sumDmg = elemBattle.PartySummonGuardian(0);
-            if (sumDmg <= 0 || elemBattle.Outcome != Wild3BattleOutcome.Victory || elemBattle.LastGainedExp != 525 || elemBattle.LeveledUpMembers.Count == 0)
+            if (sumDmg <= 0 || elemBattle.Outcome != Wild3BattleOutcome.Victory || elemBattle.LastGainedExp != 350 || elemBattle.LeveledUpMembers.Count == 0)
                 throw new InvalidOperationException($"Guardian Summon / Victory summary failed: sumDmg={sumDmg}, outcome={elemBattle.Outcome}, exp={elemBattle.LastGainedExp}.");
 
             // Round 4: Personal Skills (PS Points), Wild3Shop Buy/Sell, Lock On, Extension, Analyze, Gimel Coin Retry, Migrant Seal, Radar Discovery (save v6).
@@ -1021,8 +1023,8 @@ public partial class BoundaryContracts : Node
                     throw new InvalidOperationException("PartyRemedyArcana did not cure Disease.");
                 eS2.Hp = 1;
                 bS2.PartyAttack(0, 0);
-                if (!bS2.BonusTags.Contains("Force Mastery (+0.5x)"))
-                    throw new InvalidOperationException("Support Arcana did not award Force Mastery (+0.5x) bonus tag.");
+                if (bS2.BonusTags.Contains("Force Mastery (+0.5x)"))
+                    throw new InvalidOperationException("Support Arcana tagged a Force bonus; the longplay's rate stays x 1.0 after a Force.");
             }
 
             // Phase 168: CounterRank scaling, Medium ATP, TotalDamageDealt, LastCounterDamage & Paralysis block contract.
@@ -1651,8 +1653,8 @@ public partial class BoundaryContracts : Node
                 if (bR.Turn != 0 || bR.TotalDamageTaken != 0 || bR.PartyProtected || eR.DefenseHalved || eR.SpeedHalved || eR.Charged)
                     throw new InvalidOperationException("RetryWithGimelCoin did not fully reset per-battle state.");
                 bR.PartyAttack(0, 0); // Clean 1-shot Victory on retry
-                if (bR.Outcome != Wild3BattleOutcome.Victory || bR.BonusMultiplier < 1.5f)
-                    throw new InvalidOperationException($"Clean Gimel Coin retry should earn No Damage bonus: mult={bR.BonusMultiplier}.");
+                if (bR.Outcome != Wild3BattleOutcome.Victory || bR.BonusMultiplier != 1.0f)
+                    throw new InvalidOperationException($"A clean Gimel Coin retry should win at the longplay's x 1.0 rate: mult={bR.BonusMultiplier}.");
             }
             // Phase 214: Wild3Battle.PartyUseItem guards KO, Disease, and full-HP targets before consuming berries.
             {
@@ -1755,7 +1757,7 @@ public partial class BoundaryContracts : Node
                 if (!bRef.PartyReflectArcana(0, 0, 25))
                     throw new InvalidOperationException("PartyReflectArcana failed.");
                 int dmgToParty = bRef.EnemyMagicAttack(0, 0);
-                if (dmgToParty != 0 || bRef.LastReflectedDamage != 45 || bRef.TotalDamageDealt != 45 || bRef.Outcome != Wild3BattleOutcome.Victory || bRef.BonusMultiplier < 2.0f)
+                if (dmgToParty != 0 || bRef.LastReflectedDamage != 45 || bRef.TotalDamageDealt != 45 || bRef.Outcome != Wild3BattleOutcome.Victory || bRef.BonusMultiplier != 1.0f)
                     throw new InvalidOperationException($"Reflect parity mismatch: dmg={dmgToParty}, ref={bRef.LastReflectedDamage}, dealt={bRef.TotalDamageDealt}, mult={bRef.BonusMultiplier}.");
             }
             // Phase 222: Single authoritative ResolveStatusCureMask (Pinwheel=Confusion, PeppyAcorn=Sleep) and healthy-target guards.

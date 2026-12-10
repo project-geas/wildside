@@ -1678,3 +1678,22 @@ second. Ours had been 28 apart and 6 pixels higher, and now match the longplay r
 
 Still open: the tab's name is lettered narrower and brighter than the longplay's, and the window's inner edge is dotted
 in the longplay.
+
+## The Drifters' opening strength and the Results rate
+
+The longplay's first battles show each Drifter's opening maximum HP and ARM load:
+
+- Virginia: 31 and "5/ 5" (899.5 s);
+- Jet: 71 and "3/ 4" (1865 s);
+- Clive: 153 and "1/ 2" (4959 s);
+- Gallows: 117 and "3/ 3" (3710 s).
+
+A search of the executable and the battle archives found no table holding these together, so they come from the
+longplay until the disc's own source is found.
+
+The Results window rates experience x 1.0 after a battle where Virginia was never hit and reached a Force level (10:16),
+and after Gallows's first (1:04:20). There is no bonus for an unhurt party or for a Force, and the hideout's first
+battle now pays the longplay's EXP 2 and Gella 4.
+
+Still open: the Gob's Heal Berry. The disc gives item 0 with a rate byte of 7, which we roll as 7 in 100; the longplay's
+first battle dropped one, which one sample cannot confirm or refute.

@@ -577,15 +577,18 @@ public sealed class Wild3World(int valueCount)
     }
 
     /// <summary>Configures a solo-drifter party for one of the 4 retail character prologues (0=Virginia, 1=Jet, 2=Clive, 3=Gallows).</summary>
+    // Each Drifter's opening maximum HP and ARM load, in the party's order (Virginia, Jet, Clive, Gallows), as the
+    // longplay's first battles show them: Virginia 31 and "5/ 5" (899.5 s), Jet 71 and "3/ 4" (1865 s), Clive 153 and
+    // "1/ 2" (4959 s), Gallows 117 and "3/ 3" (3710 s).
+    private static readonly int[] DrifterOpeningHp = [31, 71, 153, 117];
+    private static readonly int[] DrifterArmLoad = [5, 4, 2, 3];
+
     public void SetPrologueSoloParty(Wild3Catalog catalog, int characterIndex)
     {
         if (catalog.PartyNames.Count == 0) return;
         int idx = Math.Clamp(characterIndex, 0, catalog.PartyNames.Count - 1);
-        // Virginia's ARM holds five: the longplay's tab reads "5/ 5" when she first takes aim in the hideout (899.5 s)
-        ReadOnlySpan<int> armCaps = [5, 5, 2, 4];
-        int cap = idx < armCaps.Length ? armCaps[idx] : 6;
         _party.Clear();
-        _party.Add(new Wild3PartyMember(_drifterNames[idx] ?? catalog.PartyNames[idx], 1, 180 + idx * 20, 30, 24 + idx * 2, 14 + idx, cap) { EquippedMediumId = -1 });
+        _party.Add(new Wild3PartyMember(_drifterNames[idx] ?? catalog.PartyNames[idx], 1, DrifterOpeningHp[idx % 4], 30, 24 + idx * 2, 14 + idx, DrifterArmLoad[idx % 4]) { EquippedMediumId = -1 });
         ActiveLeaderIndex = 0;
         StoryBeat = (Wild3StoryBeat)(1 + idx);
     }
@@ -593,7 +596,6 @@ public sealed class Wild3World(int valueCount)
     /// <summary>Converges all 4 drifters (Virginia, Jet, Clive, Gallows) into the full party aboard the Runaway Express.</summary>
     public void ConvergeFullParty(Wild3Catalog catalog)
     {
-        ReadOnlySpan<int> armCaps = [5, 5, 2, 4];
         var ordered = new List<Wild3PartyMember>(catalog.PartyNames.Count);
         for (int i = 0; i < catalog.PartyNames.Count; i++)
         {
@@ -607,7 +609,7 @@ public sealed class Wild3World(int valueCount)
             else
             {
                 int medId = FindMediumOwner(i).MemberIndex < 0 ? i : -1;
-                ordered.Add(new Wild3PartyMember(name, 1, 180 + i * 20, 30, 24 + i * 2, 14 + i, armCaps[i]) { EquippedMediumId = medId });
+                ordered.Add(new Wild3PartyMember(name, 1, DrifterOpeningHp[i % 4], 30, 24 + i * 2, 14 + i, DrifterArmLoad[i % 4]) { EquippedMediumId = medId });
             }
         }
         _party.Clear();
