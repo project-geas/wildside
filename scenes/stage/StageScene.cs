@@ -1989,8 +1989,6 @@ public partial class StageScene : Node3D
         window.AddThemeStyleboxOverride("panel", new StyleBoxFlat
         {
             BgColor = DialogueTan,
-            BorderColor = DialogueEdge,
-            BorderWidthLeft = 2, BorderWidthTop = 2, BorderWidthRight = 2, BorderWidthBottom = 2,
         });
         window.AddChild(new TextureRect
         {
@@ -2000,7 +1998,18 @@ public partial class StageScene : Node3D
             Size = new Vector2(580f, 125f),
             MouseFilter = Control.MouseFilterEnum.Ignore,
         });
-        window.AddChild(new ColorRect { Color = DialogueEdge, Position = new Vector2(2f, 2f), Size = new Vector2(582f, 3f), MouseFilter = Control.MouseFilterEnum.Ignore });
+        window.AddChild(new ColorRect { Color = DialogueEdge, Position = new Vector2(0f, 0f), Size = new Vector2(586f, 5f), MouseFilter = Control.MouseFilterEnum.Ignore });
+        // inside the tan column the left, right and bottom edges are dotted, dark and tan pixel by pixel (55:58, 9:41)
+        var dots = Image.CreateEmpty(2, 2, false, Image.Format.Rgba8);
+        dots.SetPixel(0, 0, DialogueInk); dots.SetPixel(1, 1, DialogueInk);
+        dots.SetPixel(1, 0, DialogueTan); dots.SetPixel(0, 1, DialogueTan);
+        var dotted = ImageTexture.CreateFromImage(dots);
+        foreach (Rect2 edge in new[] { new Rect2(1f, 5f, 1f, 128f), new Rect2(584f, 5f, 1f, 128f), new Rect2(1f, 133f, 584f, 1f) })
+            window.AddChild(new TextureRect
+            {
+                Texture = dotted, StretchMode = TextureRect.StretchModeEnum.Tile, TextureFilter = CanvasItem.TextureFilterEnum.Nearest,
+                Position = edge.Position, Size = edge.Size, MouseFilter = Control.MouseFilterEnum.Ignore,
+            });
         _dialogueWindow.AddChild(window);
         _speakerTab = new Polygon2D
         {

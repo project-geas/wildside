@@ -1680,7 +1680,8 @@ The tab's name is lettered in the rim's tan: the longplay's letters peak at (148
 (231, 216, 180). Its letters also stand 2 pixels further apart than the text's, so "Gallows" spans the longplay's
 width.
 
-Still open: the window's inner edge is dotted in the longplay.
+Inside a tan column, the window's left, right and bottom edges are a dotted line, dark and tan pixel by pixel. The top
+keeps its solid dark band, as the longplay draws it (55:58).
 
 ## The Drifters' opening strength and the Results rate
 
