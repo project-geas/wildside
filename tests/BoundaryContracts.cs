@@ -636,7 +636,7 @@ public partial class BoundaryContracts : Node
                 throw new InvalidOperationException("PartyCrossfire or Battle Log failed.");
             if (!tacBattle.PartyCover(1, 0) || !tacBattle.EnemyShiftWeakness(0, Wild3Element.Water))
                 throw new InvalidOperationException("PartyCover or EnemyShiftWeakness failed.");
-            if (!tacBattle.EnemyCallReinforcement(new Wild3Enemy("Imp", 50, 8, 4, 10, 10)) || tacBattle.Enemies.Count != 2)
+            if (!tacBattle.EnemyCallReinforcement(new Wild3Enemy("Imp", 50, 40, 4, 10, 10)) || tacBattle.Enemies.Count != 2)
                 throw new InvalidOperationException("EnemyCallReinforcement failed.");
             if (tacBattle.EnemySelfDestruct(1) <= 0 || tacBattle.Enemies[1].Alive)
                 throw new InvalidOperationException("EnemySelfDestruct failed.");
@@ -1520,9 +1520,10 @@ public partial class BoundaryContracts : Node
                 if (divideDmg != effAtk0 * 3)
                     throw new InvalidOperationException($"PartyDivide parity mismatch: dmg={divideDmg}, expected={effAtk0 * 3}.");
                 int crossDmg = bF.PartyCrossfire(0, 1, 0);
-                int expectedCross = (effAtk0 + effAtk1) * 3 * 100 / 150;
-                if (crossDmg != expectedCross)
-                    throw new InvalidOperationException($"PartyCrossfire parity mismatch: dmg={crossDmg}, expected={expectedCross}.");
+                // half again on the pair's retail attack, ((ATT + ATT) x 2 - DEF 50) at 80 to 119 percent
+                int crossBase = Math.Max(0, (effAtk0 + effAtk1) * 2 - 50) * 3 / 2;
+                if (crossDmg < crossBase * 80 / 100 || crossDmg > crossBase * 119 / 100)
+                    throw new InvalidOperationException($"PartyCrossfire parity mismatch: dmg={crossDmg}, expected {crossBase * 80 / 100} to {crossBase * 119 / 100}.");
             }
             // Phase 198: Sandcraft weapon loadout cycling and active transport upgrade summary.
             {
@@ -1884,7 +1885,7 @@ public partial class BoundaryContracts : Node
                 wHy.Party[0].Fp = 100;
                 bHy.PartyHyper(0, 50);
                 int hyperScatter = bHy.PartyScatterShot(0, 20);
-                if (hyperScatter != baseScatter * 2)
+                if (hyperScatter < baseScatter * 2 * 80 / 119 || hyperScatter > baseScatter * 2 * 119 / 80)
                     throw new InvalidOperationException($"PartyScatterShot Hyper mismatch: base={baseScatter}, hyper={hyperScatter}.");
                 wHy.Party[0].Bullets = 6; wHy.Party[0].Fp = 100;
                 int baseRep = bHy.PartyReplay(0, 0, 50);

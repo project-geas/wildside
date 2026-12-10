@@ -926,7 +926,7 @@ public sealed class Wild3Battle
         {
             if (!enemy.Alive) continue;
             int effDef = (enemy.DefenseHalved ? enemy.Defense / 2 : enemy.Defense) / 2;
-            int dmg = Math.Max(1, power * 2 * 100 / (100 + Math.Max(0, effDef)));
+            int dmg = Math.Max(0, power * AttackPower - effDef) * (80 + _random.Next(40)) / 100;
             enemy.Hp = Math.Max(0, enemy.Hp - dmg);
             total += dmg;
         }
@@ -996,7 +996,8 @@ public sealed class Wild3Battle
         int effDef = target.Defense + Wild3World.ResolveGear(target.EquippedGearId).BonusDefense + targetMed.Dfp + (IsSandcraftBattle ? World.SandcraftHullLevel * 10 : 0) + (IsLombardiaBattle ? 12 + World.LombardiaLevel * 10 : 0);
         int atk = actor.Enraged ? actor.Attack * 5 / 4 : actor.Attack;
         if (actor.Charged) { atk *= 2; actor.Charged = false; }
-        int damage = Math.Max(1, atk * 2 * 100 / (100 + Math.Max(0, effDef)));
+        // the enemies' attack records (200 on, kind 0) carry power 2 as the party's do: (ATT x 2 - DEF) at 80 to 119 percent
+        int damage = Math.Max(0, atk * AttackPower - effDef) * (80 + _random.Next(40)) / 100;
         if (target.DefenderRank > 0) damage = Math.Max(1, damage * Math.Max(20, 100 - target.DefenderRank * 10) / 100);
         if (target.BackRow) damage = Math.Max(1, damage * 3 / 4);
         if (target.Status.HasFlag(Wild3Status.Glass)) damage *= 2;
@@ -1486,7 +1487,7 @@ public sealed class Wild3Battle
             Wild3PartyMember target = World.Party[i];
             if (target.Hp <= 0) continue;
             int effDef = target.Defense + Wild3World.ResolveGear(target.EquippedGearId).BonusDefense + Wild3World.TotalMediumBonus(target).Dfp + (IsSandcraftBattle ? World.SandcraftHullLevel * 10 : 0) + (IsLombardiaBattle ? 12 + World.LombardiaLevel * 10 : 0);
-            int dmg = Math.Max(1, atk * 150 / (100 + Math.Max(0, effDef)));
+            int dmg = Math.Max(0, atk * AttackPower - effDef) * 3 / 4 * (80 + _random.Next(40)) / 100;
             if (target.DefenderRank > 0) dmg = Math.Max(1, dmg * Math.Max(20, 100 - target.DefenderRank * 10) / 100);
             if (target.BackRow) dmg = Math.Max(1, dmg * 3 / 4);
             if (target.Status.HasFlag(Wild3Status.Glass)) dmg *= 2;
@@ -1868,7 +1869,7 @@ public sealed class Wild3Battle
         {
             if (!e.Alive) continue;
             int effDef = e.DefenseHalved ? e.Defense / 2 : e.Defense;
-            int dmg = Math.Max(1, effAtk * 150 / (100 + Math.Max(0, effDef)));
+            int dmg = Math.Max(0, effAtk * AttackPower - effDef) * 3 / 4 * (80 + _random.Next(40)) / 100;
             dmg = ApplyArmDamageModifiers(memberIndex, a, dmg, isHyper);
             e.Hp = Math.Max(0, e.Hp - dmg);
             total += dmg;
@@ -1932,7 +1933,7 @@ public sealed class Wild3Battle
         if (_inspired.Contains(memberB)) atkB = atkB * 3 / 2;
         if (_hyper.Remove(memberB)) atkB *= 2;
         int effDef = t.DefenseHalved ? t.Defense / 2 : t.Defense;
-        int dmg = Math.Max(1, (atkA + atkB) * 3 * 100 / (100 + Math.Max(0, effDef)));
+        int dmg = Math.Max(0, (atkA + atkB) * AttackPower - effDef) * 3 / 2 * (80 + _random.Next(40)) / 100;
         if (IsSandcraftBattle) dmg = dmg * (100 + World.SandcraftCannonLevel * 12) / 100;
         t.Hp = Math.Max(0, t.Hp - dmg);
         TotalDamageDealt += dmg;
