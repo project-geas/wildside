@@ -2149,3 +2149,14 @@ this check.
 emitters `0x17B9F0`, `0x17BA30` and `0x17BA70`, and the battle-map fog switch `0x170E70` (jump table at `0x4D9F70`,
 72 maps), where map 6 jumps straight to `0x171374` (`D = -1`, fog off). So map 6's warm, low-blue cast does not come
 from `batld04`; its source in the common VU1/GS path remains open.
+
+## Retail Hit/Evade (0x214DF8), Critical Hit (0x215028, 0x2138E8), and Formation Escape Flags (0x209814)
+
+- **Hit / Evade (`0x214DF8`–`0x214EC0`)**: rolls `r = rand() % 1000` (`0x3E8`) against `900 + attacker.AIM - target.EVA`
+  (`0x384` + `+0x26E0` - `+0x26E2`); `r < threshold` hits and otherwise misses/evades.
+- **Critical Hit (`0x215028`–`0x215070`, `0x2138E8`–`0x213A68`)**: rolls `r = rand() % 48` (`0x30`) against
+  `(luck - 2) * 2 + 5` (1/48 Worst, 3/48 Bad, 5/48 Normal, 7/48 Good, 9/48 Best) plus `0x18DFE0(1)`. On a critical hit
+  (`+0x28E0`), damage is multiplied by `2.0 + 0.25 * skill(0x16)` (`0x40000000` + `0x3E800000`).
+- **Formation Boss & No-Escape Flags (`0x209814`)**: bit 0 of a formation's byte 1 blocks escape (`35`, `36`, `37` set;
+  `18`, `175`–`180` clear), and bit 7 of byte 0 (`0x80`) marks boss/scripted formations. `Wild3Executable` exposes both
+  and `BattleScene` passes them into `Wild3Battle`.

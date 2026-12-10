@@ -2089,7 +2089,10 @@ public partial class BattleScene : Control
         }
         foreach (Wild3PartyMember pm in _content.World.Party)
             if (pm.Hp > 0) pm.Bullets = pm.MaxBullets;
-        Battle = new Wild3Battle(formationId ?? monsterIds[0], _content.World, enemies, initiative: initiative);
+        bool? formationBoss = formationId is { } fid && _content.Executable is { } fExe
+            ? fExe.FormationIsBoss(fid) || fExe.FormationEscapeBlocked(fid)
+            : null;
+        Battle = new Wild3Battle(formationId ?? monsterIds[0], _content.World, enemies, isBossBattle: formationBoss, initiative: initiative);
         BattleCamera = formationId is { } idForCamera ? _content.Executable?.FormationCamera(idForCamera) ?? 0 : 0;
         _battleCameraTurn = 0f;
         _activeMember = 0;
@@ -2151,7 +2154,7 @@ public partial class BattleScene : Control
             _cfPartyPos[meshIndex] = start;
             _cfPartyGoal[meshIndex] = start + new Vector3((_cfRng.NextSingle() - 0.5f) * 10f, 0f, (_cfRng.NextSingle() - 0.5f) * 9f);
             _cfPartyWait[meshIndex] = 0.25f + pi * 0.35f;
-            _cfPartyYaw[meshIndex] = 0f;
+            _cfPartyYaw[meshIndex] = initiative == Wild3EncounterInitiative.Ambush ? MathF.PI : 0f;
         }
         foreach (Label3D oldL in _enemyLabels3D) oldL.QueueFree();
         _enemyLabels3D.Clear();
@@ -2166,6 +2169,9 @@ public partial class BattleScene : Control
             _enemyAnimTimer.Add(0f);
             ArrayMesh? mesh3D = monFrames.Length > 0 ? monFrames[0] : _content.LoadMonsterMesh(monsterIds[i]);
             Vector3 baseEPos = EnemyStartPlace(i, monsterIds.Length);
+            bool behindParty = initiative == Wild3EncounterInitiative.Surrounded && (i & 1) == 1;
+            if (behindParty) baseEPos = new Vector3(baseEPos.X, 0f, PartyRing + 27f);
+            float enemyYaw = behindParty ? 0f : MathF.PI;
             if (mesh3D is not null)
             {
                 mi.Mesh = mesh3D;
@@ -2175,11 +2181,11 @@ public partial class BattleScene : Control
                 mi.Scale = new Vector3(scale, scale, scale);
                 Vector3 center = bounds.Position + bounds.Size * 0.5f;
                 float floorOffset = -bounds.Position.Y * scale;
-                mi.Rotation = new Vector3(0f, MathF.PI + ModelFront, 0f);
+                mi.Rotation = new Vector3(0f, enemyYaw + ModelFront, 0f);
                 _cfEnemyPos.Add(baseEPos);
-                _cfEnemyGoal.Add(new Vector3(Math.Clamp(baseEPos.X + (_cfRng.NextSingle() - 0.5f) * 12f, -15f, 15f), 0f, EnemyLine - 4f + _cfRng.NextSingle() * 8f));
+                _cfEnemyGoal.Add(new Vector3(Math.Clamp(baseEPos.X + (_cfRng.NextSingle() - 0.5f) * 12f, -15f, 15f), 0f, baseEPos.Z - 4f + _cfRng.NextSingle() * 8f));
                 _cfEnemyWait.Add(0.4f + i * 0.45f);
-                _cfEnemyYaw.Add(MathF.PI);
+                _cfEnemyYaw.Add(enemyYaw);
                 _cfEnemyFloorOffset.Add(floorOffset);
                 _cfEnemyCenterOffset.Add(new Vector3(center.X * scale, 0f, center.Z * scale));
                 mi.Position = new Vector3(baseEPos.X + center.X * scale, floorOffset, baseEPos.Z + center.Z * scale);

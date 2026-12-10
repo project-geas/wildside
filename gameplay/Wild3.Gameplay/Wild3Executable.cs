@@ -286,6 +286,14 @@ public sealed class Wild3Executable
     /// <summary>The battle camera a formation names: its byte 1, halved.</summary>
     public int FormationCamera(int formation) =>
         formation >= 0 && formation < FormationCount ? _formations[formation * FormationBytes + 1] >> 1 : 0;
+
+    /// <summary>Whether the formation's byte 1 bit 0 blocks escape (0x209814): true for bosses such as 35, 36, 37.</summary>
+    public bool FormationEscapeBlocked(int formation) =>
+        formation >= 0 && formation < FormationCount && (_formations[formation * FormationBytes + 1] & 1) != 0;
+
+    /// <summary>Whether the formation's byte 0 top bit (0x80) marks a boss/scripted formation (e.g. 35, 36, 37).</summary>
+    public bool FormationIsBoss(int formation) =>
+        formation >= 0 && formation < FormationCount && (_formations[formation * FormationBytes] & 0x80) != 0;
     public const int DrifterArmBytes = 320;
 
     /// <summary>Each Drifter's ARM load before any tune-up.</summary>
