@@ -101,7 +101,8 @@ public readonly record struct Wild3MonsterMesh(
 /// <summary>
 /// Decoded retail monster stats from sub-block 7 (8,896 bytes) of a <c>BTL/BTLMON.BIN</c> monster entry:
 /// <c>+0x00</c> HP, <c>+0x04</c> EXP, <c>+0x08</c> Gella, <c>+0x18..+0x24</c> ATP/DFP/MAG/MGR/AIM/EVA/RFX,
-/// and <c>+0x2C</c> Level.
+/// and <c>+0x2C</c> Level. The monster's actions follow as records 0x74 bytes apart from <c>+0x184</c>, each opening
+/// with its number in the executable's table of skill names (Gob's first is 209, "Reckless"); a zero ends them.
 /// </summary>
 public readonly record struct Wild3MonsterStats(
     int MonsterId,
@@ -122,7 +123,8 @@ public readonly record struct Wild3MonsterStats(
     int StealRate = 0,
     Wild3Element WeakElement = Wild3Element.None,
     Wild3Element ResistElement = Wild3Element.None,
-    Wild3ElementAffinities Affinities = default);
+    Wild3ElementAffinities Affinities = default,
+    int[]? Actions = null);
 
 /// <summary>
 /// Wild Arms 3's battle monster archive (<c>BTL/BTLMON.BIN</c>): 440 monster entries indexed by the sector table at
@@ -137,6 +139,8 @@ public sealed class Wild3MonsterArchive
     public const uint ArchiveBase = 0x01D00000;
     public const int EntryCount = 440;
     public const int SectorBytes = 2048;
+    /// <summary>Where a monster's first action record lies in its stats block, how far apart the records are, and how long the block is.</summary>
+    public const int ActionFirst = 0x184, ActionStride = 0x74, StatsBytes = 8896;
 
     private readonly uint[] _sectors = new uint[EntryCount];
     private readonly uint _totalSectors;
@@ -238,6 +242,13 @@ public sealed class Wild3MonsterArchive
         int stealRate = BinaryPrimitives.ReadUInt16LittleEndian(s.Slice(0x16, 2));
         int level = BinaryPrimitives.ReadUInt16LittleEndian(s.Slice(0x2C, 2));
         if (hp <= 0) return null;
+        var actions = new List<int>();
+        for (int at = p7 + ActionFirst; at + 2 <= read && at + 2 <= p7 + StatsBytes; at += ActionStride)
+        {
+            int action = BinaryPrimitives.ReadUInt16LittleEndian(data.AsSpan(at, 2));
+            if (action == 0) break;
+            actions.Add(action);
+        }
 
         static Wild3Affinity ToAffinity(ushort raw) => raw <= 4 ? (Wild3Affinity)raw : Wild3Affinity.Normal;
         var aff = new Wild3ElementAffinities(
@@ -263,7 +274,7 @@ public sealed class Wild3MonsterArchive
             monsterId, hp, exp, gella, Math.Max(1, level), atp, dfp, mag, mgr, aim, eva, rfx,
             dropRate > 0 ? dropItem : -1, dropRate,
             stealRate > 0 ? stealItem : -1, stealRate,
-            weak, resist, aff);
+            weak, resist, aff, actions.ToArray());
     }
 
     /// <summary>Reads the PS2 <c>SShd</c> sound bank sizes (HD/BD bytes) from sub-block 1 of <paramref name="monsterId"/>.</summary>

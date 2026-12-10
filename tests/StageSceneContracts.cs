@@ -1265,6 +1265,9 @@ public partial class StageSceneContracts : Node
                     ?? throw new InvalidOperationException("Wild3MonsterArchive did not decode Gob (98) stats.");
                 if (gobStats.MaxHp != 27 || gobStats.Level != 1 || gobStats.DropItemId != 7 || gobStats.DropRate != 30)
                     throw new InvalidOperationException($"Gob retail stats/drop mismatch: HP={gobStats.MaxHp} Lv={gobStats.Level} drop={gobStats.DropItemId}@{gobStats.DropRate}%.");
+                // the longplay's Gob attacks under the name "Reckless": skill 209, the first of its listed actions
+                if (gobStats.Actions is not [209, 214, 248, 529])
+                    throw new InvalidOperationException($"Gob's actions read {string.Join(",", gobStats.Actions ?? [])}, not 209,214,248,529.");
                 var drakeStats = monsters.DecodeStats(monStream, 8)
                     ?? throw new InvalidOperationException("Wild3MonsterArchive did not decode Armordrake (8) stats.");
                 if (drakeStats.MaxHp != 7000 || drakeStats.WeakElement != Wild3Element.Wind || drakeStats.ResistElement != Wild3Element.Earth)

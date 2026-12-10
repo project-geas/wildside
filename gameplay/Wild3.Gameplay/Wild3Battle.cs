@@ -96,6 +96,8 @@ public sealed class Wild3Enemy(
 {
     public int MonsterId { get; } = monsterId;
     public string Name { get; } = name;
+    /// <summary>The names of the monster's actions as the disc lists them; its plain attack is shown by the first.</summary>
+    public IReadOnlyList<string> Actions { get; init; } = [];
     public int Hp { get; set; } = maxHp;
     public int MaxHp { get; } = maxHp;
     public int Attack { get; } = attack;

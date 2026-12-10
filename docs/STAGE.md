@@ -1310,3 +1310,12 @@ The table pointers the lookup reads are static data: $gp is 0x4e7070, and the wo
 where the map slices are loaded (STGMAP.BIN's slices are addressed from 0x00A00000). But slice 9's table ends after
 42 blocks, so its entry 48 is empty: either the table at 0xa00000 holds something else while the field runs, or the
 number hook 2048 draws is not 948. This is not yet settled.
+
+## Enemy action names
+
+A monster's stats block (sub-block 7 of its BTLMON.BIN entry) lists its actions after the stats, as records 0x74 bytes
+apart from +0x184; each opens with the action's number in the executable's skill-name table, and a zero ends them.
+Gob (98) lists 209 "Reckless", 214 "No, you go!", 248 "Gob Army" and 529 "Reckless"; Hobgob (102) lists "Battle Axe",
+"Tackle", "Grin and Bear It" and "Regaining balance." When an enemy attacks, the action window shows the first action
+the monster lists, which is the "Reckless" the longplay shows for Gob's attack. Which action retail picks on a turn,
+and the meaning of the rest of each record, is not yet read.
