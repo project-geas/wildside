@@ -1639,12 +1639,12 @@ warp within the stage. Room 7's points:
 
 The north door now stands closed in dark green, as the longplay shows it.
 
-Still open in room 7:
+Both items once open here came from the lens a script's shot left on the camera (see "The field's lens after a
+script's shot"):
 
-- Retail's walking camera is about 1.2 times closer than (512, 1024, 1024) puts ours: the north door is 64 pixels wide
-  against our 52. Room 8 matches with the same numbers.
-- Retail draws the room's southern corner posts and a bench, a barrel and a box along the south side, while leaving the
-  south wall out. Section flags do not decide this: room 8's south wall has flag 0 like room 7's corner posts.
+- the walking camera now frames the room as the longplay does;
+- walked south (the contract's 03e_room7_south.png), Virginia shows the southern corner posts, the bench, the barrel
+  and the box, as at 584 s. They had stood outside the too-wide picture's reach, not been missing.
 
 ## Around a room
 

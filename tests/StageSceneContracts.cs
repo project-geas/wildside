@@ -442,6 +442,19 @@ public partial class StageSceneContracts : Node
                     throw new InvalidOperationException($"Room 7's field camera keeps a {ngScene.Field?.Camera?.Fov} degree lens, not the slice's focal length's 24.68.");
                 if (ngScene.StageSlice == 7 && ngContent.World.PlayTimeSeconds > 2.0)
                     throw new InvalidOperationException($"The play clock reads {ngContent.World.PlayTimeSeconds:F1} s as room 7's field opens; the longplay's reads 0:00.");
+                // walk her south across the room, as the longplay does from 579 s, to show its south side (584 s)
+                if (ngScene.StageSlice == 7 && captureDir is not null)
+                {
+                    Input.ActionPress("ps_down");
+                    await Frames(150);
+                    Input.ActionRelease("ps_down");
+                    await Frames(4);
+                    SaveScreen(Path.Combine(captureDir, "03e_room7_south.png"));
+                    Vector3 southAt = ngScene.Field?.Actors.TryGetValue("0", out Node3D? sP) == true ? sP.GlobalPosition : Vector3.Zero;
+                    GD.Print($"ROOM7_SOUTH: p0={southAt}");
+                    ngScene.Field?.SetActorPosition("0", room7At);
+                    await Frames(2);
+                }
                 // block 2's entry 54 names slot 3 of d01's definitions: the north door's leaf, on its hinge at (350, -70, 565)
                 if (ngScene.StageSlice == 7
                     && (ngScene.Field?.FindChild("ScriptProp_54_*", true, false) is not Node3D northDoor || northDoor.Position.DistanceTo(new Vector3(350f, 70f, -565f)) > 1f))
