@@ -1988,3 +1988,10 @@ opens on ATT 20 and AIM 34, and her Shoot hits a Gob for 34 against the longplay
 The ARMs' tune-up table is at 0x4DD698, 320 bytes a Drifter: a 20-byte entry for each tune-up level, opening with its
 load, as the tune-up screen reads it (0x2934E4): Virginia's open 5, 6, 7. The first entries
 are the longplay's opening loads, 5, 4, 2 and 3, and a new game takes them from there.
+
+## The global pointer and the camera pointer
+
+The executable sets $gp to 0x4E7070 at its entry (0x10005C), so the battle overlay's $gp-relative stores near -26124
+(BTLOVR module 142, 0x1986E94 onward) write 0x4E0A58 to 0x4E0A64, not the camera table's pointer at 0x5B99F4. No
+instruction on the disc stores to 0x5B99F4 by its address, so it is presumably filled by a block copy; the battle
+camera's table is still not found.
