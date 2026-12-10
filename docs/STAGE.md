@@ -2083,3 +2083,13 @@ The longplay's part 2 settles the summon's hundredths factor (halfword 9942). Ga
 ALL" at 43 FP (5:49:46), and his summon at 5:50:16 ("Dark Destruction") takes his FP from 77 to 0: a summon is offered
 at any FP, spends all of it, and the summon damage (MAG x 8 - MGR) is taken in hundredths of the FP spent, as the
 Guardians' records allow (1 to 100). That summon struck a boss on its weakness for 9604.
+
+## Where the fighters start
+
+The executable's battle set-up (0x1707E0) stands the party on a circle of 350 about the battle's middle: the first
+Drifter at three quarters of a turn, each next one stepped back along the circle 0.02 radians at a time until the two
+stand as far apart as their two sizes (50 each, written at 0x167314), then the whole row turned so that its middle is
+straight across from the enemies. A lone Drifter stands straight across. Back attacks (0x16E9F0), pincers (0x16F3E0)
+and the line formation (0x16F080, which stacks the enemies in depth within 400) are flag bits that replace it. The
+longplay's first battle (10:04) stands Virginia so on the hall's side away from the stairs, facing them, with the Gobs
+far ahead at the stairs' foot; this port stands the enemies mirrored, 350 the other side of the middle.
