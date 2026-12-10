@@ -1832,3 +1832,19 @@ weight, code 2 under the second, code 1 under the third and code 2 past it. (Und
 when a check through 0x18D1C0 and 0x1F7030 passes; that check is not yet named.) A code 2 becomes code 1 with 25 chances in 100 for each count of item or skill 55.
 Because of that, code 1 is read as the party striking first and code 2 as the enemy doing so. Gob's Hideout's rooms
 weigh 95, 0, 5, 0. The field now rolls this for every random battle. Item 55 and code 3 are still left out.
+
+## A battle's arena number
+
+Opcode 0x1C passes its arena number (6 for the ambush) to 0x1E01F0, which keeps it at 0x576E56. The battle reads it
+in three places:
+
+- **Two routines:** a table at 0x2B2B50 holds a pair of routine addresses for each arena (8 bytes per arena). Arenas
+  2, 6 and 7 share 0x19C0310 and 0x19C0810; arenas 0, 5 and 8 share 0x1713D0 and 0x171950. Addresses at 0x19C0000
+  are code loaded for the battle, not part of the executable.
+- **A stretch of BTLKAR.BIN:** a table of sector numbers at 0x2E98F0 gives each arena its stretch of `STG/BTLKAR.BIN`
+  (0x167E10). Arena 6 is sectors 1055 to 1276 and arena 1 is sectors 154 to 365. Those stretches are neither the
+  stage packing nor PS2 sound frames; they are read through 0x147550 and 0x1475F0, which are not yet traced.
+
+The 132-slot camera tables at the front of BTLKAR.BIN lie before sector 154, so they are a separate part of the file.
+The battle's place and camera in the room (the longplay's first battle is on room 8's lower floor) come from this
+arena data and code, which is still to be read.
