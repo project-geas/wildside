@@ -1717,3 +1717,19 @@ yet matched.
 
 The status window's faded figure behind each Drifter's numbers (10:04, 1:01:52) is not the dialogue bust, nor in
 SYS.BIN's picture blocks 1 to 11. It is still to be found, in BTL/BTLOVR.BIN or the executable.
+
+## The field's lens after a script's shot, and the play clock
+
+A script's FOV key belongs to its shot. Room 7's last key (45 degrees across, 34.5 top to bottom) had stayed on the
+camera after the cutscene, so the field was drawn 1.4 times too wide. When a cutscene ends, the field now takes back the
+slice's own focal length. That focal length is in picture pixels, so the 448-line picture spans 2 atan(224 / focal)
+from top to bottom: 24.7 degrees at 1024. Room 7's field now frames the room as the longplay does at 577.5 s, and room
+8's floor tiles are the longplay's size (638.5 s).
+
+The play clock runs only while the player has the field, battles included:
+
+- it reads 0:00 as room 7's field opens after the whole opening (577 s);
+- 7 s of walking from 13:00 to 13:07 add 7 s;
+- the 42 s from 12:04 to 12:46, mostly talk, add only 7 s.
+
+It stops during cutscenes and while a dialogue window is open.

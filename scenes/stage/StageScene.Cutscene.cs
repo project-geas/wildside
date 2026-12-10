@@ -1348,6 +1348,9 @@ public partial class StageScene
             // the field's own camera takes the player up again where the script left them
             _field.SetCameraScriptMode(false);
             _field.FollowCamera("0");
+            // and with its own lens: the script's last FOV key (room 7's 45 degrees across) is the shot's, not the
+            // field's, and the longplay's room 7 field is framed at the slice's focal length (579 s)
+            ApplyFieldCamera();
         }
     }
 
@@ -1700,8 +1703,10 @@ public partial class StageScene
     {
         if (_field is null || _fieldCameraPitch is not { } pitch || _fieldCameraDistance is not { } distance || _fieldCameraFocal is not { } focal || focal <= 0f)
             return false;
-        float fov = 2f * MathF.Atan(240f / focal) * 180f / MathF.PI;
+        // the focal length is in picture pixels: the 448-line picture spans 2 atan(224 / focal) top to bottom
+        float fov = 2f * MathF.Atan(224f / focal) * 180f / MathF.PI;
         _field.SetCameraGeometry(distance, fov, (_fieldCameraYaw ?? 0f) + _fieldCameraHeading, pitch * 180f / MathF.PI);
+        if (_field.Camera is { } cam) cam.Fov = fov;
         return true;
     }
 

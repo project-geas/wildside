@@ -436,6 +436,12 @@ public partial class StageSceneContracts : Node
                     throw new InvalidOperationException($"Room 7's cutscene leaves Virginia at {room7At}, not at the north door its warp gives (328, -525 in the field's axes).");
                 if (ngScene.StageSlice == 7 && (room7Eye.Y < room7At.Y + 300f || new Vector2(room7Eye.X - room7At.X, room7Eye.Z - room7At.Z).Length() > 900f))
                     throw new InvalidOperationException($"Room 7's field camera stands at {room7Eye}, not above Virginia at {room7At}.");
+                // the field takes back its own lens (focal 1024: 2 atan(224 / 1024) top to bottom) from the script's last
+                // shot, and its clock, stopped through the opening, reads 0:00 as the longplay's does (577.5 s)
+                if (ngScene.StageSlice == 7 && (ngScene.Field?.Camera is not { } r7Cam || MathF.Abs(r7Cam.Fov - 24.68f) > 0.1f))
+                    throw new InvalidOperationException($"Room 7's field camera keeps a {ngScene.Field?.Camera?.Fov} degree lens, not the slice's focal length's 24.68.");
+                if (ngScene.StageSlice == 7 && ngContent.World.PlayTimeSeconds > 2.0)
+                    throw new InvalidOperationException($"The play clock reads {ngContent.World.PlayTimeSeconds:F1} s as room 7's field opens; the longplay's reads 0:00.");
                 // block 2's entry 54 names slot 3 of d01's definitions: the north door's leaf, on its hinge at (350, -70, 565)
                 if (ngScene.StageSlice == 7
                     && (ngScene.Field?.FindChild("ScriptProp_54_*", true, false) is not Node3D northDoor || northDoor.Position.DistanceTo(new Vector3(350f, 70f, -565f)) > 1f))

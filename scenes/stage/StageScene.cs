@@ -4140,7 +4140,10 @@ public partial class StageScene : Node3D
         }
         UpdateCompassHud();
         UpdateChoiceMark();
-        _content.World.PlayTimeSeconds += delta;
+        // the clock runs while the player has the field (and through its battles): the longplay's reads 0:00 as room 7's
+        // field opens after the whole opening (577 s), and the hideout's 42 s of talk at 12:04 to 12:46 add only 7
+        if (!ScriptCutsceneActive && _dialoguePanel is not { Visible: true })
+            _content.World.PlayTimeSeconds += delta;
         if (EndingMovie is { } endMovie)
         {
             if (endMovie.Finished)
