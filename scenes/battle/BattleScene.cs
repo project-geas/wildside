@@ -99,6 +99,13 @@ public partial class BattleScene : Control
     /// </summary>
     private const float ModelFront = MathF.PI;
 
+    /// <summary>
+    /// The size the battle draws the disc's models at: they are written in the field's units, as the battle maps are,
+    /// and the battle's own units are ten of those. Virginia's model is 99 high and a Gob's 84, and the longplay's
+    /// battle shows them that near in height (10:10).
+    /// </summary>
+    private const float DiscModelScale = 0.1f;
+
     /// <summary>Aims the battle camera from <paramref name="eye"/> at <paramref name="look"/>, both in the battle's own space.</summary>
     private void AimArenaCamera(Vector3 eye, Vector3 look)
     {
@@ -1894,7 +1901,8 @@ public partial class BattleScene : Control
             {
                 Aabb bounds = drifterMesh.GetAabb();
                 float h = Math.Max(0.1f, bounds.Size.Y);
-                float sc = targetHeight / h;
+                // the disc's models share the field's units, a tenth of which is the battle's: Virginia stands 99
+                float sc = DiscModelScale;
                 double sumX = 0, sumZ = 0;
                 int vCount = 0;
                 for (int s = 0; s < drifterMesh.GetSurfaceCount(); s++)
@@ -2039,7 +2047,8 @@ public partial class BattleScene : Control
                 Aabb bounds = mesh3D.GetAabb();
                 float maxDim = Math.Max(0.1f, Math.Max(bounds.Size.X, Math.Max(bounds.Size.Y, bounds.Size.Z)));
                 float refDim = Math.Max(bounds.Size.Y, maxDim * 0.70f);
-                float scale = (Battle.IsBossBattle ? 17.5f : 12.5f) / refDim;
+                // at the disc's own size, as the Drifters are: a Gob (84 high) stands a little under Virginia (99)
+                float scale = DiscModelScale;
                 mi.Scale = new Vector3(scale, scale, scale);
                 Vector3 center = bounds.Position + bounds.Size * 0.5f;
                 float floorOffset = -bounds.Position.Y * scale;
