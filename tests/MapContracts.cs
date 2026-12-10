@@ -39,6 +39,10 @@ public partial class MapContracts : Node
             if (map.Slices.Count > 8 && map.EncounterOpenings(map.Slices[8]) is var openings && openings != new Wild3EncounterOpenings(95, 0, 5, 0))
                 throw new InvalidOperationException($"Room 8's opening weights read {openings}, not 95, 0, 5, 0.");
 
+            // and fills its encounter gauge to 400 with odds of 100 (block 4's settings 1 and 2)
+            if (map.Slices.Count > 8 && map.EncounterRate(map.Slices[8]) is var rate && rate != (400, 100))
+                throw new InvalidOperationException($"Room 8's encounter rate reads {rate}, not a gauge of 400 with odds of 100.");
+
             // room 8's last texture block runs on to the slice's end; it still holds the Gobs' 256 by 256 picture (texture 12)
             if (map.Slices.Count > 8 && !map.DecodeStageTexturesByIndex(8).Any(texture => texture.Index == 12 && texture.Width == 256 && texture.Height == 256))
                 throw new InvalidOperationException("Room 8 decodes no 256 by 256 texture 12, the Gobs' picture.");

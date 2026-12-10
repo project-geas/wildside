@@ -330,7 +330,9 @@ public partial class StageScene : Node3D
     public bool BattleOverlayOpen => _activeBattleOverlay is not null && GodotObject.IsInstanceValid(_activeBattleOverlay);
     public MoviePlayer? EndingMovie { get; private set; }
     public bool EndingMoviePlaying => EndingMovie is not null && GodotObject.IsInstanceValid(EndingMovie);
-    private float _stepAccumulator;
+    private const int EncounterGaugePerFrame = 10, EncounterGaugeRestart = 90;
+    private int _encounterGauge = EncounterGaugeRestart;
+    private int _encounterPasses;
     private bool _encounterWarningActive;
     private bool _isDynamicVehicleStage;
     private float _dynamicWalkMinX = -630f, _dynamicWalkMaxX = 630f;
@@ -2566,24 +2568,32 @@ public partial class StageScene : Node3D
         if (!_content.World.TryCancelEncounter()) return false;
         _encounterWarningActive = false;
         _encounterWarningTimer = 0f;
-        _stepAccumulator = 0f;
         RefreshEcnHud();
         return true;
     }
 
-    /// <summary>Accumulates field movement distance; raises the retail [!] encounter warning once threshold is reached.</summary>
-    public bool RecordFieldStep(float distance, float threshold = 120f)
+    /// <summary>
+    /// Counts one frame of the player's own movement towards a random battle, as the executable does (0x1F7E40 to
+    /// 0x1F8030): a gauge fills by 10 a frame (the executable's amount for an actor whose movement state is 1, taken as
+    /// the field's run), and each time it passes the slice's threshold it starts again at 90, one more pass is counted,
+    /// and the [!] warning comes when a number drawn below the slice's odds falls under the count. The count starts
+    /// again after a battle. Outside a slice with a rate (the world map) a pass every 400 is taken with odds of 100.
+    /// </summary>
+    public bool RecordFieldStep(float distance)
     {
-        if (distance <= 0f) return _encounterWarningActive;
+        if (distance <= 0f || _encounterWarningActive) return _encounterWarningActive;
         // a slice of encounter area 0 or 1 (a town, the train, room 7) brings no random battle
-        if (!InOverworld && _map is { } encMap && StageSlice >= 0 && StageSlice < encMap.Slices.Count
-            && encMap.EncounterArea(encMap.Slices[StageSlice]) is 0 or 1)
+        Wild3MapSlice? slice = !InOverworld && _map is { } encMap && StageSlice >= 0 && StageSlice < encMap.Slices.Count ? encMap.Slices[StageSlice] : null;
+        if (slice is not null && _map!.EncounterArea(slice) is 0 or 1)
             return _encounterWarningActive;
-        _stepAccumulator += distance;
+        (int threshold, int odds) = slice is not null && _map!.EncounterRate(slice) is { Threshold: > 0, Odds: > 0 } rate ? rate : (400, 100);
         _content.World.TotalSteps += (long)Math.Max(1f, distance);
-        if (_stepAccumulator >= threshold)
+        _encounterGauge += EncounterGaugePerFrame;
+        if (_encounterGauge <= threshold) return _encounterWarningActive;
+        _encounterGauge = EncounterGaugeRestart;
+        _encounterPasses++;
+        if (_encounterRandom.Next(odds) < _encounterPasses)
         {
-            _stepAccumulator = 0f;
             _encounterWarningActive = true;
             _encounterWarningTimer = 2.5f;
             RefreshEcnHud();
@@ -5243,6 +5253,8 @@ public partial class StageScene : Node3D
             return _activeBattleOverlay;
         _encounterWarningActive = false;
         _encounterWarningTimer = 0f;
+        // a battle starts the passes' count again (0x1381B8)
+        _encounterPasses = 0;
         RefreshEcnHud();
         if (_bgmPlayer is not null && _bgmPlayer.Playing)
             _bgmPlayer.StreamPaused = true;

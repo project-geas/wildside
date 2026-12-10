@@ -1884,3 +1884,13 @@ in room 8. Its halfwords 4 to 7 read 512, 1024, 1024 and -80. 100/128 accounts f
 its blue. A blend towards a dark olive of about (40, 35, 0), such as the console's fog, fits all three channels.
 Where that colour is kept is not yet found, so nothing applies it yet. Battle maps hold no block 1. Map 6's block 53
 is its parts' bounding boxes, and its program (`batld04`) is still to be read for lights.
+
+## The random battles' rate
+
+Block 4's settings are copied to 0x576690 (0x1F6F70): setting 0 is the battle map, 1 a threshold (400 or 500 in
+Gob's Hideout) and 2 the odds (100). Each frame the player moves, the executable adds to a gauge at 0x576E80. It adds
+20, 10 or 4 by a byte of the actor's movement state (offset 328: 4, 1, 2), and 10 or 5 in other cases.
+Once the gauge passes the threshold (0x576E84, set from setting 1), it goes back to 90 and a count at 0x576E86 rises
+by one; a number drawn below the odds (0x576E88) that falls under the count brings the battle. A battle sets the
+count back to 0 (0x1381B8). The field now does this, at 10 a frame: which movement state the field's run is has
+not been read, and 10 is the run's amount if it is state 1. Lists 1 to 4 of group 0 are empty throughout the hideout.

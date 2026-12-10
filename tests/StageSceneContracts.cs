@@ -1006,7 +1006,7 @@ public partial class StageSceneContracts : Node
             // Phase 71: Retail Green [!] Free Encounter Cancel at Migrant Lv2+ (0 ECN spent)
             int savedMigrant = rc.World.MigrantLevel;
             rc.World.MigrantLevel = 2;
-            scene.RecordFieldStep(150f);
+            for (int frame = 0; frame < 4000 && !scene.EncounterWarningActive; frame++) scene.RecordFieldStep(4f);
             await Frames(2);
             foreach (string arg in OS.GetCmdlineUserArgs())
             {
@@ -1036,11 +1036,17 @@ public partial class StageSceneContracts : Node
             }
             // Step-based random encounter warning + ECN cancel, in a slice of encounter area 6 (the hideout's room 9): the
             // train (906) is area 0 and brings none
-            if (scene.StageSlice == 906 && scene.RecordFieldStep(130f))
+            bool trainWarned = false;
+            for (int frame = 0; frame < 4000 && scene.StageSlice == 906 && !trainWarned; frame++) trainWarned = scene.RecordFieldStep(4f);
+            if (trainWarned)
                 throw new InvalidOperationException("Walking the train raised an encounter warning; its slice brings no random battle.");
             scene.Load("d01.bin", 9);
             await Frames(4);
-            if (!scene.RecordFieldStep(130f) || !scene.EncounterWarningActive)
+            // the gauge passes room 9's 500 every 41 frames and the odds of a battle grow by one in 100 a pass, so the
+            // warning comes within a hundred passes
+            int warnedAt = -1;
+            for (int frame = 0; frame < 4200 && warnedAt < 0; frame++) if (scene.RecordFieldStep(4f)) warnedAt = frame;
+            if (warnedAt < 0 || !scene.EncounterWarningActive)
                 throw new InvalidOperationException("StageScene.RecordFieldStep did not raise encounter warning.");
             foreach (string arg in OS.GetCmdlineUserArgs())
             {

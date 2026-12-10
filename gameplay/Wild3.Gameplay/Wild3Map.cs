@@ -387,6 +387,20 @@ public sealed class Wild3Map
     }
 
     /// <summary>
+    /// The slice's encounter rate: block 4's settings 1 and 2 (halfwords 33 and 34). The executable (0x1F7F68) fills a
+    /// gauge as the player moves and, each time it passes <c>Threshold</c>, sets it back to 90, counts one more pass
+    /// and brings a battle when a number drawn below <c>Odds</c> falls under the count. Gob's Hideout's rooms hold 400
+    /// or 500, and 100. Null when the block is short.
+    /// </summary>
+    public (int Threshold, int Odds)? EncounterRate(Wild3MapSlice slice)
+    {
+        if (slice.Blocks.Count <= 4) return null;
+        byte[] table = Block(slice, 4);
+        if (table.Length < 70) return null;
+        return (BinaryPrimitives.ReadInt16LittleEndian(table.AsSpan(66)), BinaryPrimitives.ReadInt16LittleEndian(table.AsSpan(68)));
+    }
+
+    /// <summary>
     /// The four weights a random battle's opening is drawn by: group 0's first four halfwords (0x1F6D90 keeps their
     /// running sums). Gob's Hideout's rooms hold 95, 0, 5 and 0. Null when the block is short.
     /// </summary>
