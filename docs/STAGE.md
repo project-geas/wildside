@@ -1948,3 +1948,10 @@ ambush. When a random battle comes, the executable draws its formation at once a
 
 The field draws the formation when the "!" rises and fights that one. Every change to the gauge is capped by 0x18CE70:
 10, and 10 more for each of item 96 held, up to four, so at most 50. A gain (0x18E4B0) adds a percentage of that cap.
+
+## Battle map 11
+
+Battle map 11 ("batldrnv") holds no model: only 256 by 256 grey textures and small tables, so its program presumably
+draws it whole. No slice of the disc names it as its encounter area (areas run 0 to 68, with 11 absent), so no random
+battle stands on it; a battle that names it falls back to the field room. Whether a script's battle (opcode 0x1C)
+names it has not been checked.
