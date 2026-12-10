@@ -1815,3 +1815,11 @@ not yet read.
 
 Still open: the ambush's Gobs stand untextured in the cutscene; and the battle stands where Virginia stood, by the
 stairs, where the longplay's first battle stands on arena 6's open floor.
+
+## Hook 2005: the field's display
+
+Routine 0x79F4DA stores its argument and calls hook 2005. Gob's Hideout's ambush calls it with 1 as it begins and
+with 0 before its battle. The longplay shows no Gella, time or ECN counters over the ambush (9:50 to 9:58), but keeps
+them over the north door's close-up (entry 51, 9:46), which never calls the hook. The field's counters and compass
+now hide while the last call said 1. A newly loaded stage starts with them on; a script that goes on in a new room
+keeps its setting.

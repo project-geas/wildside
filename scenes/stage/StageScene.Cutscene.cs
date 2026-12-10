@@ -1570,8 +1570,16 @@ public partial class StageScene
         }
     }
 
+    /// <summary>
+    /// True while the scripts have turned the field's display off with hook 2005: Gob's Hideout's ambush (0x7A83FA)
+    /// calls it with 1 as it begins and 0 as it ends (through 0x79F4DA), and the longplay shows no counters over it
+    /// (9:50 to 9:58), where the north door's close-up, which never calls it, keeps them (9:46).
+    /// </summary>
+    private bool _scriptHidesFieldDisplay;
+
     private void HandleScriptStageHook(int hook, int a1, int a2, int a3, int a4, int a5, int a6)
     {
+        if (hook == 2005) _scriptHidesFieldDisplay = a1 != 0;
         if (hook == 4)
         {
             // the opening's storm clouds over black, out of the slice's own cloud pictures

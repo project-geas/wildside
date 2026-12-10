@@ -572,6 +572,9 @@ public partial class StageScene : Node3D
 
     private string _countersShown = "";
 
+    /// <summary>True while the field's counters (Gella, time, the ECN gauge) are on screen.</summary>
+    public bool FieldCountersShown => _fieldCounters is not null && GodotObject.IsInstanceValid(_fieldCounters) && _fieldCounters.Visible;
+
     /// <summary>Shows the counters while the player walks a stage, as retail does, and hides them over anything else.</summary>
     private void UpdateFieldCounters(bool show)
     {
@@ -911,6 +914,8 @@ public partial class StageScene : Node3D
     {
         if (_prologueTaken && _prologuePanel is not null) _prologuePanel.Visible = false;
         _prologueTaken = false;
+        // a stage starts with the field's display on; a script going on in the new room keeps what it set
+        if (!preserveLiveEvent) _scriptHidesFieldDisplay = false;
         ClearSliceCutsceneState();
         _notice.Text = "";
         _program.Text = "";
@@ -5375,6 +5380,7 @@ public partial class StageScene : Node3D
     {
         if (_compassPanel is null || _compassLabel is null) return;
         bool overlayActive = ScriptCutsceneActive
+            || _scriptHidesFieldDisplay
             || PrologueSelectOpen
             || (_dialoguePanel?.Visible ?? false)
             || (_campPanel?.Visible ?? false)

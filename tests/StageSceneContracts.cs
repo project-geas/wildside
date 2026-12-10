@@ -494,6 +494,8 @@ public partial class StageSceneContracts : Node
                         if (ngScene.StageSlice == 8 && ngScene.EventStatus != Wol.Games.WildArms.Scripts.ScriptStatus.Finished) ambushCutscene = true;
                         if (t % 20 == 0 && ngScene.ActiveDialogue.Length > 0) ngScene.AdvanceEvent();
                         if (captureDir is not null && t == 120) SaveScreen(Path.Combine(captureDir, "03f_room8_ambush.png"));
+                        if (t == 120 && ngScene.FieldCountersShown)
+                            throw new InvalidOperationException("The field's counters stay up over the ambush, which hook 2005 hides as the longplay does (9:50).");
                     }
                     if (!ambushCutscene || !ngScene.BattleOverlayOpen)
                         throw new InvalidOperationException($"Room 7's west door did not lead into room 8's ambush and its battle (slice {ngScene.StageSlice}, cutscene {ambushCutscene}, battle {ngScene.BattleOverlayOpen}).");
@@ -742,7 +744,11 @@ public partial class StageSceneContracts : Node
                     if (ngContent.Catalog is { } soloCat) ngContent.World.SetPrologueSoloParty(soloCat, 0);
                     ngScene.Load("d01.bin", null);
                     await Frames(6);
-                    var soloBtl = ngScene.StartBattleOverlay(ngScene.StageEncounterFormation());
+                    // the hideout's random battles draw from formations 175 to 180; this audit fights 176, two Gobs, so that
+                    // a target is chosen between them as in the longplay's battle (899.5 s)
+                    if (ngScene.StageEncounterFormation().Length == 0)
+                        throw new InvalidOperationException("Gob's Hideout's slice names no random battle.");
+                    var soloBtl = ngScene.StartBattleOverlay([.. ngContent.Executable!.FormationMonsters(176)]);
                     await Frames(1);
                     if (soloBtl.FindChild("EncounterShatter", true, false) is null)
                         throw new InvalidOperationException("A field encounter opens without shattering the field's picture, as the longplay's does.");
