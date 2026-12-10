@@ -1037,7 +1037,7 @@ public sealed class Wild3Map
             catch (InvalidDataException) { continue; }
             byte[] dRaw = Block(slice, drawBlk);
             Wild3StageModel model = ReadModelWithMaterials(dRaw, expanded, texRemap, slot, isStaticRoom: true);
-            if (model.Parts.Count > 0) models.Add(model);
+            if (model.Parts.Count > 0) models.Add(model with { RoomSlot = slot });
         }
 
         // Dynamic prop/object pool in blk[16]: 6-section stride (draw, skel, mesh, anm, pad, next).
@@ -1139,7 +1139,11 @@ public sealed class Wild3Map
                         Buffer.BlockCopy(expandedMesh, (int)start, sliceBytes, 0, byteLen);
                         Wild3StageMesh partMesh = Wild3StageMesh.Read(sliceBytes);
                         if (partMesh.TriangleCount > 0)
-                            parts.Add(new Wild3StageModelPart(partMesh, globalTex, isAdditive));
+                            parts.Add(new Wild3StageModelPart(partMesh, globalTex, isAdditive)
+                            {
+                                Section = si,
+                                SectionFlags = BinaryPrimitives.ReadInt32LittleEndian(drawHeader.AsSpan((int)secOff, 4)),
+                            });
                     }
                 }
             }
@@ -1155,12 +1159,25 @@ public sealed class Wild3Map
 }
 
 /// <summary>One material sub-mesh of a stage model with its exact PS2 texture index in the slice.</summary>
-public sealed record Wild3StageModelPart(Wild3StageMesh Mesh, int TextureIndex, bool IsAdditive = false);
+public sealed record Wild3StageModelPart(Wild3StageMesh Mesh, int TextureIndex, bool IsAdditive = false)
+{
+    /// <summary>The draw section of the model the part is drawn in, or -1 for a model read whole.</summary>
+    public int Section { get; init; } = -1;
+
+    /// <summary>The first word of the section's 32-byte header.</summary>
+    public int SectionFlags { get; init; }
+}
 
 /// <summary>One 3D stage model (static room geometry or dynamic prop pool entry) with per-material parts.</summary>
 public sealed record Wild3StageModel(bool IsStaticRoom, IReadOnlyList<Wild3StageModelPart> Parts)
 {
     /// <summary>The model's number in the slice's pool, counted by skeletons as actor slots count them, or -1 for a room.</summary>
     public int PoolModel { get; init; } = -1;
+
+    /// <summary>
+    /// Which of the room's two models this is: 0 for the floor and what stands in the room (blocks 6 and 8), 1 for its
+    /// walls and corner posts, one draw section each (blocks 11 and 13), or -1 for a pool model.
+    /// </summary>
+    public int RoomSlot { get; init; } = -1;
 }
 

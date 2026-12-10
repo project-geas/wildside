@@ -1499,18 +1499,30 @@ out the same way, and the invented choice window it replaces is gone.
 Still open: how a listed question (`<13>2` and the like) marks its answer on screen, and the book's lines in the
 parchment window (style 66 at 24, 368).
 
-## The walking camera and the walls in front of it (open)
+## The walking camera and the walls in front of it
 
 Retail's camera in room 9 doesn't turn. It looks north from behind Virginia all the way from the door (671 s) to the
-bookshelves (673 s) and follows her. Ours, given the door's warp heading 2048, looks south from the far side. The
-first room after the opening (slice 8, 637.9 s, entered without a warp) gets heading 0, faces the same way as retail,
-and still shows a slab across the lower half of the picture where retail shows the floor.
+bookshelves (673 s) and follows her. A warp's last number faces the player (2048 has Virginia facing north into room 9);
+it doesn't turn the camera, which keeps the room's hook (d01 hook 2021: pitch 512, yaw 0, distance 1024, focal 1024).
 
-The slab in slice 8 is the room shell's own wall. The camera's line to Virginia (eye at 396, 990, 537 in the field;
-Virginia at 396, 210, -187) crosses a 35-thick wall, full height (420), at disc z 35 to 70. Its far face is culled and
-its near face is drawn. In retail the floor is seen right up to that wall (to y ≈ 357 of the picture), so retail
-doesn't draw it from there. Room 8's shell is one draw section with five materials, and the floor tiles' squash
-(about 23 against 30 pixels) puts retail's pitch near 50°, close to the script's 512 (45°). So neither the section
-headers nor the pitch accounts for the difference. What retail hides, and why, is the next thing to read in the
-executable's field camera. The warp's last number probably faces the player (2048 has Virginia facing north into
-room 9) rather than turning the camera.
+A room's static models come in two slots. Slot 0 (blocks 10/12) is the floor and the furniture. Slot 1 (blocks 11/13)
+is the room's walls, its corner posts and a few fixtures, one draw section each. In room 9, sections 0, 5, 3 and 7 are
+the south, north, west and east walls, and 1, 2, 4 and 6 are the corners. In room 8, 5, 4, 6 and 7 are the walls, 0 to
+3 the corners, and 8 to 11 the candle stands. Retail doesn't draw the slot-1 pieces on the camera's side of the room: in
+room 8 (637.9 s) the floor is seen right up to the south edge, where a full-height wall stands between the camera and
+Virginia, and in room 9 (671.3 s) the south wall is gone.
+
+The field draws each slot-1 section as its own piece and, every frame, leaves out a piece whose outward direction from
+the middle of the room (in x and z) points toward the camera by more than 0.38 of its length. A piece is subject to this
+when it stands at least 0.6 of the walls' height or is 100 or more across. A small fixture stays, such as a candle stand
+26 across. Boot Hill saloon's front doorway (section 10, 175 across, 140 of the walls' 262) is wide, so it goes with the
+south wall.
+
+Since a wall between the camera and the player is no longer drawn, a place by such a wall is a good place to stand. The
+field used to move the player away from one to the room's guessed spawn. It no longer does, and a warp's place now
+applies even when the script goes on running in the new room.
+
+A stage entered straight into the room its scripts warp to (the prologue's start from the Character Selection) starts
+where that warp stands the player, turned as its last number says. d01's warp (8, 735, -69, 175, 1024) puts Virginia by
+room 8's east door, looking west, as the longplay's first field picture shows (637.9 s). That door's own point (3, at
+805, -70, 170) is a step to her right.

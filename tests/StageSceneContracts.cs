@@ -397,6 +397,9 @@ public partial class StageSceneContracts : Node
                 await Frames(6);
                 Vector3 d01Start = ngScene.Field?.Actors.TryGetValue("0", out Node3D? d01P) == true ? d01P.Position : new Vector3(9999f, 9999f, 9999f);
                 GD.Print($"NEWGAME_PROLOGUE: stage={chosenStage} slice={ngScene.StageSlice} party={ngContent.World.Party.Count} p0={d01Start} camPos={ngScene.Field?.Camera?.GlobalPosition}");
+                // d01's own warp into room 8 (735, -69, 175) stands Virginia by its east door, as at 637.9 s
+                if (ngScene.StageSlice == 8 && (MathF.Abs(d01Start.X - 735f) > 1f || MathF.Abs(d01Start.Z + 175f) > 1f))
+                    throw new InvalidOperationException($"Virginia's prologue starts at {d01Start}, not where d01's warp into room 8 stands her (735, -175 in the field's axes).");
                 if (captureDir is not null)
                     SaveScreen(Path.Combine(captureDir, "04_virginia_prologue_d01.png"));
 
@@ -407,7 +410,8 @@ public partial class StageSceneContracts : Node
                     await Frames(2);
                 }
                 var seenWalkMeshes = new System.Collections.Generic.HashSet<Mesh>();
-                Input.ActionPress("ps_right");
+                // she starts by the east door, whose own point is a step to her right: walk her left, into the room
+                Input.ActionPress("ps_left");
                 for (int wf = 0; wf < 18; wf++)
                 {
                     await Frames(1);
@@ -416,18 +420,18 @@ public partial class StageSceneContracts : Node
                     if (wf == 10 && captureDir is not null)
                         SaveScreen(Path.Combine(captureDir, "04b_virginia_walking_d01.png"));
                 }
-                Input.ActionRelease("ps_right");
+                Input.ActionRelease("ps_left");
                 float walkYaw = ngScene.Field?.Actors.TryGetValue("0", out Node3D? ngRotP) == true ? ngRotP.Rotation.Y : 0f;
                 // the disc's models face their own +Z once turned into Godot's axes (Virginia shows her back walking
                 // away from the camera in Gob's Hideout, as in the longplay)
-                // pressing right walks toward the camera's right, flattened onto the ground
+                // pressing left walks toward the camera's left, flattened onto the ground
                 Vector3 camRight = ngScene.Field?.Camera is { } walkCam ? (walkCam.GlobalBasis.X with { Y = 0f }).Normalized() : Vector3.Right;
-                float facingX = new Vector3(MathF.Sin(walkYaw), 0f, MathF.Cos(walkYaw)).Dot(camRight);
+                float facingX = -new Vector3(MathF.Sin(walkYaw), 0f, MathF.Cos(walkYaw)).Dot(camRight);
                 GD.Print($"LIVE_WALK_AUDIT: uniqueMeshes={seenWalkMeshes.Count} rotY={walkYaw:F2} facingX={facingX:F2}");
                 if (seenWalkMeshes.Count < 2)
                     throw new InvalidOperationException($"Live D01 walk did not swap RetailDrifterMesh frames (uniqueMeshes={seenWalkMeshes.Count}).");
                 if (facingX < 0.7f)
-                    throw new InvalidOperationException($"Live D01 walk facing is wrong! Moving toward the camera's right but local +Z faces it by {facingX:F2} (rotY={walkYaw:F2}).");
+                    throw new InvalidOperationException($"Live D01 walk facing is wrong! Moving toward the camera's left but local +Z faces it by {facingX:F2} (rotY={walkYaw:F2}).");
                 // walking a stage, retail shows GELLA and TIME at the picture's lower left, drawn from the disc's sheet
                 if (ngScene.FindChild("FieldCounters", true, false) is not Control { Visible: true } counters || counters.GetChildCount() < 4)
                     throw new InvalidOperationException("Walking Gob's Hideout shows no GELLA and TIME counters, as the longplay does.");
@@ -505,7 +509,7 @@ public partial class StageSceneContracts : Node
                     }
                     // each room entered through one of its doors as d01's script warps give them (image 14): the slice,
                     // where Virginia stands and the heading the walking camera counts from
-                    foreach (var (d01Slice, wx, wz, wr) in new[] { (9, 245, 105, 2048), (10, 315, 315, 1024), (12, 525, 1435, 1024), (13, 560, 805, 0), (14, 175, 105, 2048) })
+                    foreach (var (d01Slice, wx, wz, wr) in new[] { (7, 328, 525, 0), (9, 245, 105, 2048), (10, 315, 315, 1024), (12, 525, 1435, 1024), (13, 560, 805, 0), (14, 175, 105, 2048) })
                     {
                         ngScene.TakeWarp(new Wild3EventWarp(14, (short)d01Slice, (short)wx, -70, (short)wz, (short)wr));
                         await Frames(5);
@@ -518,7 +522,8 @@ public partial class StageSceneContracts : Node
                     // walking onto a door starts its event (definition +0x14 bit 0) and the event's warp takes the room on:
                     // room 8's point 4 stands at (245, -210, 315) and leads into slice 9
                     ngScene.TakeWarp(new Wild3EventWarp(14, 8, 735, -69, 175, 1024));
-                    await Frames(5);
+                    await Frames(12);
+                    SaveScreen(Path.Combine(captureDir, "d01_slice_8_east.png"));
                     if (ngScene.Field?.Actors.TryGetValue("0", out Node3D? doorWalker) == true)
                     {
                         ngScene.Field.SetActorPosition("0", new Vector3(245f, 210f, -315f));
@@ -531,6 +536,9 @@ public partial class StageSceneContracts : Node
                             throw new InvalidOperationException($"Walking onto room 8's door to room 9 left the field in slice {ngScene.StageSlice}.");
                         // the room comes up out of the door's black by itself, as the longplay's rooms do
                         await Frames(12);
+                        // room 9's walls are drawn section by section, and those on the camera's side are left out
+                        if (ngScene.RoomWallCount < 4 || ngScene.RoomWallsShown >= ngScene.RoomWallCount || ngScene.RoomWallsShown == 0)
+                            throw new InvalidOperationException($"Room 9 drew {ngScene.RoomWallsShown} of its {ngScene.RoomWallCount} wall sections; the camera's side should be left out.");
                         if (ngScene.CurrentFadeAlpha > 0.01f)
                             throw new InvalidOperationException($"Room 9 was still behind the door's fade ({ngScene.CurrentFadeAlpha:0.00}) 12 frames after it.");
                         // a bookshelf (point 77, a thin box at 213, -70, 526) waits for the button

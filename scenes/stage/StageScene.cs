@@ -326,6 +326,45 @@ public partial class StageScene : Node3D
     private float _roomMinX, _roomMaxX, _roomMinZ, _roomMaxZ, _roomMaxY, _roomFloorY, _roomSpawnX, _roomSpawnZ;
     private readonly List<(Vector3 A, Vector3 B, Vector3 C)> _roomFloorTris = new();
     private readonly List<(float X0, float X1, float Y0, float Y1, float Z0, float Z1)> _roomLosBlockers = new();
+
+    /// <summary>The room's walls and corner posts: their object in the field and which way they face out of the room.</summary>
+    private readonly List<(int Id, Vector2 Outward)> _roomWalls = new();
+
+    /// <summary>The object numbers the room's wall sections take in the field, one for each draw section.</summary>
+    private const int RoomWallObjectBase = 5000;
+
+    /// <summary>
+    /// Leaves out the walls on the camera's side of the room, as the longplay does. Gob's Hideout's room 9, seen looking
+    /// north, shows no south wall (671 s), and room 8 shows its floor and north wall but not the south wall (637.9 s).
+    /// A wall or corner post goes when it faces out of the room within about 67 degrees of the camera's back, so a
+    /// camera turned 45 degrees loses both walls on its side.
+    /// </summary>
+    private void UpdateRoomWalls()
+    {
+        if (_roomWalls.Count == 0 || _field?.Camera is not { } camera) return;
+        Vector3 back = camera.GlobalTransform.Basis.Z;
+        var behind = new Vector2(back.X, back.Z);
+        if (behind.LengthSquared() < 1e-6f) return;
+        behind = behind.Normalized();
+        foreach ((int id, Vector2 outward) in _roomWalls)
+            if (_field.GetNodeOrNull<Node3D>($"Geometry/Actor{id}") is { } wall)
+                wall.Visible = outward.Dot(behind) <= 0.38f;
+    }
+
+    /// <summary>How many of the room's wall sections are drawn now.</summary>
+    public int RoomWallsShown
+    {
+        get
+        {
+            int shown = 0;
+            foreach ((int id, _) in _roomWalls)
+                if (_field?.GetNodeOrNull<Node3D>($"Geometry/Actor{id}") is { Visible: true }) shown++;
+            return shown;
+        }
+    }
+
+    /// <summary>How many of the room's sections are full-height walls and posts.</summary>
+    public int RoomWallCount => _roomWalls.Count;
     private bool _suppressEventWarp;
     private Vector3? _cutsceneMoveGoal;
     private float _cutsceneTargetYaw;
@@ -907,6 +946,7 @@ public partial class StageScene : Node3D
         // The stage's map slice: the retail's own code states the stage it changes to and the slice it stands in.
         _slots ??= new Wild3StageSlots(StageChanges(interpreter));
         StageSlice = overrideSlice ?? _slots.SliceOf(Stage.Index);
+        _firstOwnWarp = null;
         if (StageSlice < 0 && _map is not null)
             StageSlice = ResolveFirstOwnMapSlice(interpreter.EventData.ImageAt(Stage.Index), Stage.Index, _map.Slices.Count);
 
@@ -1014,6 +1054,7 @@ public partial class StageScene : Node3D
             _roomFloorY = 0f;
             _roomFloorTris.Clear();
             _roomLosBlockers.Clear();
+            _roomWalls.Clear();
             int placedDynamicCars = 0;
             bool placedLocomotive = false;
             bool placedTerrain = false;
@@ -1269,6 +1310,9 @@ public partial class StageScene : Node3D
                 }
 
                 var groups = new Godot.Collections.Array();
+                // the room's walls are drawn section by section, so the walls on the camera's side can be left out
+                bool wallModel = sm.RoomSlot == 1;
+                var sectionGroups = new SortedDictionary<int, Godot.Collections.Array>();
                 foreach (Wild3StageModelPart part in sm.Parts)
                 {
                     if (part.IsAdditive) continue;
@@ -1303,13 +1347,52 @@ public partial class StageScene : Node3D
                     }
                     string texKey = $"stage_tex_{part.TextureIndex}";
                     if (!fieldTextures.ContainsKey(texKey)) texKey = groundTexKey;
-                    groups.Add(new Godot.Collections.Dictionary
+                    if (wallModel && !sectionGroups.ContainsKey(part.Section)) sectionGroups[part.Section] = new Godot.Collections.Array();
+                    (wallModel ? sectionGroups[part.Section] : groups).Add(new Godot.Collections.Dictionary
                     {
                         ["vertices"] = pVerts,
                         ["uv"] = pUvs,
                         ["colors"] = pCols,
                         ["texture"] = texKey,
                     });
+                }
+                if (wallModel)
+                {
+                    float wallY0 = float.MaxValue, wallY1 = float.MinValue;
+                    var spans = new Dictionary<int, (Vector3 Min, Vector3 Max)>();
+                    foreach (Wild3StageModelPart part in sm.Parts)
+                    {
+                        if (part.IsAdditive) continue;
+                        (Vector3 lo, Vector3 hi) = spans.TryGetValue(part.Section, out var held) ? held : (new Vector3(float.MaxValue, float.MaxValue, float.MaxValue), new Vector3(float.MinValue, float.MinValue, float.MinValue));
+                        foreach (Wild3StageMesh.Corner c in part.Mesh.Corners)
+                        {
+                            Vector3 at = new(c.Place.X, -c.Place.Y, -c.Place.Z);
+                            lo = lo.Min(at);
+                            hi = hi.Max(at);
+                        }
+                        spans[part.Section] = (lo, hi);
+                        wallY0 = MathF.Min(wallY0, lo.Y);
+                        wallY1 = MathF.Max(wallY1, hi.Y);
+                    }
+                    Vector3 roomMiddle = Vector3.Zero;
+                    foreach ((Vector3 lo, Vector3 hi) in spans.Values) roomMiddle += (lo + hi) * 0.5f;
+                    roomMiddle /= Math.Max(1, spans.Count);
+                    foreach ((int section, Godot.Collections.Array sectionGroup) in sectionGroups)
+                    {
+                        int sectionModel = models.Count;
+                        models.Add(new Godot.Collections.Dictionary { ["blocks"] = new Godot.Collections.Array { new Godot.Collections.Dictionary { ["groups"] = sectionGroup } } });
+                        int id = RoomWallObjectBase + section;
+                        objects.Add(new Godot.Collections.Dictionary { ["id"] = id, ["model"] = sectionModel, ["position"] = new Godot.Collections.Array { 0f, 0f, 0f } });
+                        (Vector3 lo, Vector3 hi) = spans[section];
+                        Vector3 middle = (lo + hi) * 0.5f;
+                        var outward = new Vector2(middle.X - roomMiddle.X, middle.Z - roomMiddle.Z);
+                        // a small fixture on a wall stays (room 8's candle stands are 26 across); a wall, a corner post or a
+                        // wide piece such as Boot Hill saloon's doorway (175 across, 140 of the walls' 262) is left out
+                        bool blocksView = hi.Y - lo.Y >= (wallY1 - wallY0) * 0.6f || MathF.Max(hi.X - lo.X, hi.Z - lo.Z) >= 100f;
+                        if (blocksView && outward.LengthSquared() > 1f)
+                            _roomWalls.Add((id, outward.Normalized()));
+                    }
+                    continue;
                 }
                 if (groups.Count == 0) continue;
                 int modelId = models.Count;
@@ -1570,6 +1653,14 @@ public partial class StageScene : Node3D
                 + RunStageEvent(eventVm, eventImage, Stage.Name);
         }
         Vector3 preEventPosCheck = _field.Actors.TryGetValue("0", out Node3D? preP2) ? preP2.Position : Vector3.Zero;
+        // a stage entered straight into the room its scripts warp to starts where that warp stands the player: d01's
+        // (8, 735, -69, 175) is by room 8's east door, where the longplay's field opens (637.9 s)
+        // turned as its last number says (1024: she looks west along the wall, as at 637.9 s)
+        if (_firstOwnWarp is { } ownWarp && !ScriptCutsceneActive && _field.Actors.TryGetValue("0", out Node3D? ownWalker))
+        {
+            _field.SetActorPosition("0", Ps2ToGodotPos(ownWarp.X, ownWarp.Y, ownWarp.Z));
+            if (ownWarp.Rotation >= 0) ownWalker.Rotation = Ps2ToGodotRot(0, ownWarp.Rotation, 0);
+        }
         if (_hasStaticRoomBounds && !ScriptCutsceneActive && _field.Actors.TryGetValue("0", out Node3D? postP)
             && postP.Position.DistanceSquaredTo(preEventPosCheck) > 1f)
         {
@@ -1594,27 +1685,8 @@ public partial class StageScene : Node3D
             && TrySampleRoomFloorY(standPos.X, standPos.Z - 8f, snappedY, out float fbY) && MathF.Abs(fbY - snappedY) <= 12f
             && TrySampleRoomFloorY(standPos.X, standPos.Z + 8f, snappedY, out float ffY) && MathF.Abs(ffY - snappedY) <= 12f
             && !(MathF.Abs(snappedY) < 1f && _roomFloorY > 50f);
-        bool camBlocked = false;
-        if (hasFloor)
-        {
-            float rx0 = standPos.X - 14f, rx1 = standPos.X + 14f;
-            float ry0 = snappedY + 14f, ry1 = snappedY + 64f;
-            float rz0 = standPos.Z + 10f, rz1 = standPos.Z + 86f;
-            float bx0 = standPos.X - 8f, bx1 = standPos.X + 8f;
-            float by0 = snappedY + 4f, by1 = snappedY + 32f;
-            float bz0 = standPos.Z - 6f, bz1 = standPos.Z + 10f;
-            for (int bi = 0; bi < _roomLosBlockers.Count; bi++)
-            {
-                var b = _roomLosBlockers[bi];
-                if ((b.X1 >= rx0 && b.X0 <= rx1 && b.Y1 >= ry0 && b.Y0 <= ry1 && b.Z1 >= rz0 && b.Z0 <= rz1)
-                    || (b.X1 >= bx0 && b.X0 <= bx1 && b.Y1 >= by0 && b.Y0 <= by1 && b.Z1 >= bz0 && b.Z0 <= bz1))
-                {
-                    camBlocked = true;
-                    break;
-                }
-            }
-        }
-        if (outOfRoom || !hasFloor || camBlocked)
+        // a wall between the camera and the player is left out of the picture (UpdateRoomWalls), so standing by one is fine
+        if (outOfRoom || !hasFloor)
         {
             standPos = new Vector3(_roomSpawnX, _roomFloorY, _roomSpawnZ);
             _field.SetActorPosition("0", standPos);
@@ -4113,6 +4185,7 @@ public partial class StageScene : Node3D
             _lastPlayerPos = pos;
         }
         TickScriptCutscene((float)delta);
+        UpdateRoomWalls();
         if (_encounterWarningActive && _encounterWarningTimer > 0f && !ScriptCutsceneActive)
         {
             _encounterWarningTimer -= (float)delta;
@@ -4647,9 +4720,8 @@ public partial class StageScene : Node3D
         _content.World.StageModule = warp.StageModule >= 0 ? warp.StageModule : (Stage?.Index ?? -1);
         _content.World.MapSlice = targetSlice ?? StageSlice;
         _content.AutoSave();
-        // the warp's last number turns the walking camera's heading for the room it enters: the script's own camera yaw
-        // (hook 2021) is counted from it, and -1 keeps the heading the player had
-        if (warp.Rotation != -1) _fieldCameraHeading = -warp.Rotation * Ps2RotToRad;
+        // the warp's last number faces the player and leaves the camera alone: Gob's Hideout's door into room 9 gives
+        // 2048 and the longplay looks north from behind Virginia there (671 s), as the script's yaw of 0 does
         bool sameStageScriptWarp = warp.StageModule < 0 && _eventVm is not null && _eventMachine is not null && _scriptCutsceneMode;
         int fadesBefore = _scriptFadeCount;
         Load(targetStage, targetSlice, preserveLiveEvent: sameStageScriptWarp);
@@ -4665,14 +4737,9 @@ public partial class StageScene : Node3D
             _fadeActive = true;
             _fadeRect.Color = _fadeFromColor;
         }
-        if (sameStageScriptWarp && _eventVm is not null)
-        {
-            _eventVm.ClearPendingWarp();
-            _eventVm.ClearWait();
-            StepLiveEvent();
-            return true;
-        }
-        if (_field.Actors.TryGetValue("0", out Node3D? playerActor))
+        // the player stands where the warp says, whether the script goes on in the new room or not: the prologue's
+        // last warp in d01 puts Virginia by room 8's east door (735, -69, 175), where the longplay's field opens
+        if (_field.Actors.ContainsKey("0") && (warp.X, warp.Y, warp.Z) != (-1, -1, -1))
         {
             // the warp's place is in the disc's own axes, which the field stands up as the script's placements do
             Vector3 at = Ps2ToGodotPos(warp.X, warp.Y, warp.Z);
@@ -4682,6 +4749,12 @@ public partial class StageScene : Node3D
                 || (at.X >= _dynamicWalkMinX && at.X <= _dynamicWalkMaxX && MathF.Abs(at.Z) <= 124f);
             if (insideRoom && insideVehicle)
                 _field.SetActorPosition("0", at);
+        }
+        if (sameStageScriptWarp && _eventVm is not null)
+        {
+            _eventVm.ClearPendingWarp();
+            _eventVm.ClearWait();
+            StepLiveEvent();
         }
         return true;
     }
@@ -5516,6 +5589,9 @@ public partial class StageScene : Node3D
         return stage;
     }
 
+    // the stage's own warp into the room it opens in, when the room came from its scripts: the player stands where it says
+    private Wild3EventWarp? _firstOwnWarp;
+
     private int ResolveFirstOwnMapSlice(Wild3EventImage image, int stageIndex, int sliceCount)
     {
         var probeVm = new Wild3EventVm(null);
@@ -5543,7 +5619,11 @@ public partial class StageScene : Node3D
                             if (!sm.IsStaticRoom) continue;
                             int tris = 0;
                             foreach (Wild3StageModelPart p in sm.Parts) if (!p.IsAdditive) tris += p.Mesh.TriangleCount;
-                            if (tris >= 40) return w.MapSlice;
+                            if (tris >= 40)
+                            {
+                                _firstOwnWarp = w;
+                                return w.MapSlice;
+                            }
                         }
                     }
                     break;
