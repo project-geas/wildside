@@ -1934,3 +1934,17 @@ At victory, 0x1FF6C4 draws a number below 100 for each enemy and compares it wit
 stats. When the number is lower, the item at +0x0C joins the spoils list, which holds at most 24 entries (its count is
 at 0x5BECEE). A Gob leaves its Heal Berry 7 times in 100. Another path (0x1FF540) draws against the rate plus +48 plus
 one instead, when the record at 0x5BECE0 holds 16 at +2.
+
+## The "!" and the formation's level
+
+A formation's first byte, below its top bit, is its level: 2 or 3 for the hideout's random formations, 1 for the
+ambush. When a random battle comes, the executable draws its formation at once and judges the "!" by it (0x18CF60,
+0x1F8060):
+
+- The party's level is the Migrant Seals held (item 95, counted by 0x18CD90) plus one, at most 20.
+- At or above the formation's level, the "!" is green and cancels for nothing.
+- Short of it, the "!" is white when the encounter gauge (0x664EF0) covers the shortfall, which a cancel spends.
+- Otherwise it is red.
+
+The field draws the formation when the "!" rises and fights that one. The gauge's own scale on the console is not
+yet read; the field keeps it at 10.

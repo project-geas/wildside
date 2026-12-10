@@ -1018,27 +1018,8 @@ public partial class StageSceneContracts : Node
             if (scene.CampMenuOpen) throw new InvalidOperationException("StageScene Camp Menu did not close.");
             // Field ECN cancel & Wild Arms 3 character Tools (Jet -> Boomerang).
             var rc = GetNode<Runtime.RetailContent>("/root/RetailContent");
-            int ecnBefore = rc.World.EncounterGauge;
-            if (!scene.TryCancelEncounter() || rc.World.EncounterGauge != ecnBefore - 1)
-                throw new InvalidOperationException("StageScene.TryCancelEncounter did not decrement ECN gauge.");
-            // Phase 71: Retail Green [!] Free Encounter Cancel at Migrant Lv2+ (0 ECN spent)
-            int savedMigrant = rc.World.MigrantLevel;
-            rc.World.MigrantLevel = 2;
-            for (int frame = 0; frame < 4000 && !scene.EncounterWarningActive; frame++) scene.RecordFieldStep(4f);
-            await Frames(2);
-            foreach (string arg in OS.GetCmdlineUserArgs())
-            {
-                if (arg.StartsWith("--capture-green-ecn=", StringComparison.Ordinal))
-                {
-                    string gePath = arg["--capture-green-ecn=".Length..];
-                    Directory.CreateDirectory(Path.GetDirectoryName(gePath) ?? ".");
-                    SaveScreen(gePath);
-                }
-            }
-            int ecnGreenBefore = rc.World.EncounterGauge;
-            if (!scene.TryCancelEncounter() || rc.World.EncounterGauge != ecnGreenBefore)
-                throw new InvalidOperationException("Green [!] Migrant Lv2+ encounter cancel must cost 0 ECN.");
-            rc.World.MigrantLevel = savedMigrant;
+            if (scene.TryCancelEncounter())
+                throw new InvalidOperationException("StageScene.TryCancelEncounter cancelled with no \"!\" standing.");
             scene.CycleFieldLeader(1);
             if (scene.UseFieldTool() != Wild3Tool.Boomerang)
                 throw new InvalidOperationException("StageScene field leader/tool cycle did not activate Jet's Boomerang.");
@@ -1076,8 +1057,22 @@ public partial class StageSceneContracts : Node
                     SaveScreen(eaPath);
                 }
             }
+            // the hideout's formations are level 2 and 3 against Migrant Level 1: white, spending the shortfall
+            int hideoutLevel = scene.EncounterFormationLevel, ecnBefore = rc.World.EncounterGauge;
+            if (hideoutLevel is not (2 or 3))
+                throw new InvalidOperationException($"Room 9's formation is level {hideoutLevel}; the hideout's are 2 and 3.");
             if (!scene.TryCancelEncounter() || scene.EncounterWarningActive)
                 throw new InvalidOperationException("StageScene.TryCancelEncounter did not clear encounter warning.");
+            if (rc.World.EncounterGauge != ecnBefore - (hideoutLevel - rc.World.MigrantLevel))
+                throw new InvalidOperationException($"A white cancel left the gauge at {rc.World.EncounterGauge} from {ecnBefore}; it spends the shortfall.");
+            // a Migrant Level at the formation's own level cancels green, for nothing
+            int savedMigrant = rc.World.MigrantLevel;
+            rc.World.MigrantLevel = Wild3World.MaxMigrantLevel;
+            for (int frame = 0; frame < 4200 && !scene.EncounterWarningActive; frame++) scene.RecordFieldStep(4f);
+            int ecnGreenBefore = rc.World.EncounterGauge;
+            if (!scene.EncounterWarningActive || !scene.TryCancelEncounter() || rc.World.EncounterGauge != ecnGreenBefore)
+                throw new InvalidOperationException("A green \"!\" must cancel for nothing.");
+            rc.World.MigrantLevel = savedMigrant;
             rc.World.UnlockTransport(Wild3Transport.Lombardia);
             if (scene.CycleFieldTransport() != Wild3Transport.Lombardia)
                 throw new InvalidOperationException("StageScene.CycleFieldTransport did not mount Lombardia.");

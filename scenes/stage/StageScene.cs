@@ -936,6 +936,7 @@ public partial class StageScene : Node3D
         if (_shopPanel is not null) _shopPanel.Visible = false;
         if (_worldMapPanel is not null) _worldMapPanel.Visible = false;
         _encounterWarningActive = false;
+        _encounterFormation = -1;
         _encounterWarningTimer = 0f;
         _toolFeedback = "";
         _toolFeedbackTimer = 0f;
@@ -2546,7 +2547,7 @@ public partial class StageScene : Node3D
         string ride = _content.World.ActiveTransport != Wild3Transport.Foot ? $" ({_content.World.ActiveTransport})" : "";
         int ecnFilled = Math.Clamp(_content.World.EncounterGauge, 0, 10);
         string ecnBar = "[" + new string('*', ecnFilled) + new string('-', 10 - ecnFilled) + "]";
-        Wild3EncounterTier ecnTier = _content.World.EvaluateEncounterTier();
+        Wild3EncounterTier ecnTier = _content.World.EvaluateEncounterTier(EncounterFormationLevel);
         string baseHud = $"ECN {ecnBar} {ecnFilled}/10  Migrant Lv{_content.World.MigrantLevel}{ride}";
         string extra = _encounterWarningActive ? "" : _toolFeedback;
         _ecnLabel.Text = extra.Length > 0 ? $"{baseHud}\n{extra}" : baseHud;
@@ -2562,10 +2563,17 @@ public partial class StageScene : Node3D
         }
     }
 
-    /// <summary>Cancels an encounter using <see cref="Wild3World.TryCancelEncounter"/> (FREE on Green, -1 ECN on White, fails on Red).</summary>
+    /// <summary>The formation the standing "!" will fight, drawn when it rises as retail draws it; -1 with none.</summary>
+    private int _encounterFormation = -1;
+
+    /// <summary>The level of the formation the "!" stands for, 0 with none.</summary>
+    public int EncounterFormationLevel => _content.Executable?.FormationLevel(_encounterFormation) ?? 0;
+
+    /// <summary>Cancels the standing "!": free when green, the shortfall off the gauge when white, not when red.</summary>
     public bool TryCancelEncounter()
     {
-        if (!_content.World.TryCancelEncounter()) return false;
+        if (!_encounterWarningActive || !_content.World.TryCancelEncounter(EncounterFormationLevel)) return false;
+        _encounterFormation = -1;
         _encounterWarningActive = false;
         _encounterWarningTimer = 0f;
         RefreshEcnHud();
@@ -2594,6 +2602,7 @@ public partial class StageScene : Node3D
         _encounterPasses++;
         if (_encounterRandom.Next(odds) < _encounterPasses)
         {
+            _encounterFormation = DrawEncounterFormation();
             _encounterWarningActive = true;
             _encounterWarningTimer = 2.5f;
             RefreshEcnHud();
@@ -4962,10 +4971,17 @@ public partial class StageScene : Node3D
     /// </summary>
     public int[] StageEncounterFormation()
     {
-        if (_map is not { } map || StageSlice < 0 || StageSlice >= map.Slices.Count || _content.Executable is not { } executable) return [];
+        int formation = _encounterFormation >= 0 ? _encounterFormation : DrawEncounterFormation();
+        _encounterFormation = -1;
+        return formation >= 0 && _content.Executable is { } executable ? [.. executable.FormationMonsters(formation)] : [];
+    }
+
+    /// <summary>One of the slice's formations, drawn evenly; -1 where the slice names none.</summary>
+    private int DrawEncounterFormation()
+    {
+        if (_map is not { } map || StageSlice < 0 || StageSlice >= map.Slices.Count) return -1;
         IReadOnlyList<int> formations = map.EncounterFormations(map.Slices[StageSlice]);
-        if (formations.Count == 0) return [];
-        return [.. executable.FormationMonsters(formations[_encounterRandom.Next(formations.Count)])];
+        return formations.Count == 0 ? -1 : formations[_encounterRandom.Next(formations.Count)];
     }
 
     private readonly Random _encounterRandom = new();

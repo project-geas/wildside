@@ -181,6 +181,13 @@ public sealed class Wild3Executable
     private readonly byte[] _formations;
 
     /// <summary>
+    /// A formation's level, its first byte below the top bit: the hideout's random formations are 2 and 3. The
+    /// executable (0x18CF60) sets it against the Migrant Seals held, plus one and at most 20, to colour the "!".
+    /// </summary>
+    public int FormationLevel(int formation) =>
+        formation >= 0 && formation < FormationCount ? _formations[formation * FormationBytes] & 0x7F : 0;
+
+    /// <summary>
     /// The monsters a battle formation puts on the field, one entry per monster: Gob's Hideout's ambush (18) is two
     /// Gobs (98), as the longplay shows at 9:58, and the hideout's boss (35) one Hobgob Boss (102). A number past the
     /// table names no monster.

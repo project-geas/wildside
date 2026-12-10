@@ -1057,23 +1057,24 @@ public sealed class Wild3World(int valueCount)
     public void RechargeEncounterGauge(int amount) =>
         EncounterGauge = Math.Clamp(EncounterGauge + amount, 0, 10);
 
-    /// <summary>Current campaign encounter danger level (Prologue/Ch.1 = 2, Ch.2 = 3, Ch.3 = 4, Ch.4 = 5).</summary>
-    public int CurrentEncounterDangerLevel => Math.Max(2, CurrentChapter + 1);
-
-    /// <summary>Evaluates the retail 3-tier ECN encounter alert for <paramref name="dangerLevel"/> (defaults to <see cref="CurrentEncounterDangerLevel"/>).</summary>
-    public Wild3EncounterTier EvaluateEncounterTier(int? dangerLevel = null)
+    /// <summary>
+    /// The "!" a random battle of <paramref name="formationLevel"/> raises, as the executable judges it (0x1F8060): the
+    /// Migrant Level at or above the formation's level is green and free; short of it, a gauge that covers the
+    /// shortfall is white; otherwise red.
+    /// </summary>
+    public Wild3EncounterTier EvaluateEncounterTier(int formationLevel)
     {
-        int req = Math.Max(1, dangerLevel ?? CurrentEncounterDangerLevel);
-        if (MigrantLevel >= req) return Wild3EncounterTier.GreenFree;
-        return EncounterGauge > 0 ? Wild3EncounterTier.WhiteCancellable : Wild3EncounterTier.RedForced;
+        int margin = Math.Min(MigrantLevel, MaxMigrantLevel) - formationLevel;
+        if (margin >= 0) return Wild3EncounterTier.GreenFree;
+        return EncounterGauge + margin >= 0 ? Wild3EncounterTier.WhiteCancellable : Wild3EncounterTier.RedForced;
     }
 
-    /// <summary>Attempts to cancel an encounter: FREE (0 ECN) on Green, spends 1 ECN on White, fails on Red.</summary>
-    public bool TryCancelEncounter(int? dangerLevel = null)
+    /// <summary>Cancels a battle of <paramref name="formationLevel"/>: free on green, the shortfall off the gauge on white, not on red.</summary>
+    public bool TryCancelEncounter(int formationLevel)
     {
-        Wild3EncounterTier tier = EvaluateEncounterTier(dangerLevel);
+        Wild3EncounterTier tier = EvaluateEncounterTier(formationLevel);
         if (tier == Wild3EncounterTier.RedForced) return false;
-        if (tier == Wild3EncounterTier.WhiteCancellable) EncounterGauge--;
+        if (tier == Wild3EncounterTier.WhiteCancellable) EncounterGauge -= formationLevel - MigrantLevel;
         return true;
     }
 

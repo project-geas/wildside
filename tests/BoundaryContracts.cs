@@ -897,23 +897,24 @@ public partial class BoundaryContracts : Node
                     throw new InvalidOperationException($"MonsterEncyclopedia auto-analyze mismatch: known={eKnown.Analyzed}, unknown={eUnknown.Analyzed}.");
             }
 
-            // Phase 163: Retail 3-tier ECN encounter evaluation & Migrant Seal danger scaling in Wild3World.
+            // the "!" as the executable judges it (0x1F8060): the Migrant Level against the formation's level, the gauge
+            // covering a shortfall, which a cancel spends
             {
-                var wEcn = new Wild3World(64) { MigrantLevel = 1, EncounterGauge = 1, CurrentChapter = 2 };
-                if (wEcn.CurrentEncounterDangerLevel != 3 || wEcn.EvaluateEncounterTier() != Wild3EncounterTier.WhiteCancellable)
-                    throw new InvalidOperationException("Ch.2 Migrant Lv1 with 1 ECN should be WhiteCancellable (danger=3).");
-                if (!wEcn.TryCancelEncounter() || wEcn.EncounterGauge != 0)
-                    throw new InvalidOperationException("WhiteCancellable cancel did not decrement ECN to 0.");
-                if (wEcn.EvaluateEncounterTier() != Wild3EncounterTier.RedForced || wEcn.TryCancelEncounter())
-                    throw new InvalidOperationException("0 ECN below danger level should be RedForced and uncancellable.");
+                var wEcn = new Wild3World(64) { MigrantLevel = 1, EncounterGauge = 3 };
+                if (wEcn.EvaluateEncounterTier(3) != Wild3EncounterTier.WhiteCancellable)
+                    throw new InvalidOperationException("Migrant Lv1 with 3 in the gauge should cancel a level 3 battle white.");
+                if (!wEcn.TryCancelEncounter(3) || wEcn.EncounterGauge != 1)
+                    throw new InvalidOperationException("A white cancel should spend the two levels the party falls short by.");
+                if (wEcn.EvaluateEncounterTier(3) != Wild3EncounterTier.RedForced || wEcn.TryCancelEncounter(3))
+                    throw new InvalidOperationException("A gauge of 1 short by 2 should be red and not cancel.");
+                if (wEcn.EvaluateEncounterTier(2) != Wild3EncounterTier.WhiteCancellable)
+                    throw new InvalidOperationException("A gauge of 1 short by 1 should be white.");
                 wEcn.SetItemCount(Wild3ItemIds.MigrantSeal, 2);
-                wEcn.UseMigrantSealItem(); // Lv2
-                wEcn.UseMigrantSealItem(); // Lv3 == dangerLevel 3 -> GreenFree!
-                if (wEcn.EvaluateEncounterTier() != Wild3EncounterTier.GreenFree)
-                    throw new InvalidOperationException("Migrant Lv3 in Ch.2 (danger=3) should be GreenFree.");
+                wEcn.UseMigrantSealItem();
+                wEcn.UseMigrantSealItem();
                 int gaugeBefore = wEcn.EncounterGauge;
-                if (!wEcn.TryCancelEncounter() || wEcn.EncounterGauge != gaugeBefore)
-                    throw new InvalidOperationException("GreenFree cancel should succeed with 0 ECN cost.");
+                if (wEcn.EvaluateEncounterTier(3) != Wild3EncounterTier.GreenFree || !wEcn.TryCancelEncounter(3) || wEcn.EncounterGauge != gaugeBefore)
+                    throw new InvalidOperationException("Migrant Lv3 against a level 3 battle should be green and free.");
             }
 
             // Phase 164: Retail Glass (2x magic damage) & Disease (blocks VIT auto-heal & camp berries, cured by Nectar) contract.
