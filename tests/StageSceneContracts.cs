@@ -1145,6 +1145,35 @@ public partial class StageSceneContracts : Node
                 }
             }
 
+            // listed answers stand in the speaker's own window, one a line without the corner quote, the chosen one
+            // outlined from (32, 307) as the longplay shows Gallows's to Ellen (55:58). Her talk needs his prologue's
+            // story, so his list is read from the disc and put up as the script's text would be (<1D>012, <13>2).
+            {
+                byte[] eventFile = File.ReadAllBytes(Path.Combine(disc, "STG", "STGEVTD.BIN"));
+                int listAt = eventFile.AsSpan().IndexOf("1. I can't tell you. It's a secret."u8);
+                int listEnd = listAt < 0 ? -1 : eventFile.AsSpan(listAt).IndexOf((byte)0x13);
+                if (listAt < 0 || listEnd < 0 || eventFile[listAt + listEnd + 1] != (byte)'2')
+                    throw new InvalidOperationException("The disc holds no two-answer list for Gallows to Ellen.");
+                string listed = System.Text.Encoding.ASCII.GetString(eventFile, listAt, listEnd).Replace('\u0011', '\n');
+                scene.Load("t02.bin");
+                scene.PresentMessage(new Wol.Games.WildArms.Scripts.WildArmsMessage("Gallows", 12, listed, 0, 2));
+                Vector2? outlineAt = null;
+                for (int f = 0; f < 600 && outlineAt is null; f++)
+                {
+                    await Frames(1);
+                    outlineAt = scene.AnswerOutlineAt;
+                }
+                GD.Print($"LISTED_ANSWERS: outline={outlineAt} arrow={scene.PageArrowShown} text={scene.ActiveDialogue.Replace("\n", " / ")}");
+                if (outlineAt != new Vector2(32f, 307f) || !scene.ActiveDialogue.StartsWith("1. I can't tell you.", StringComparison.Ordinal) || scene.ChoiceMenuVisible || scene.PageArrowShown)
+                    throw new InvalidOperationException($"Gallows's answers came up as '{scene.ActiveDialogue}' outlined at {outlineAt}, not his list outlined from (32, 307) as the longplay shows.");
+                foreach (string arg in OS.GetCmdlineUserArgs())
+                    if (arg.StartsWith("--capture-newgame=", StringComparison.Ordinal))
+                        SaveScreen(Path.Combine(Path.GetDirectoryName(arg["--capture-newgame=".Length..]) ?? ".", "t02_listed_answers.png"));
+                scene.SelectChoice(1);
+                if (scene.AnswerOutlineAt is not { } second || second.Y <= 307f + 20f || second.Y >= 307f + 34f)
+                    throw new InvalidOperationException($"The second answer's outline stands at {scene.AnswerOutlineAt}, not a line below the first.");
+            }
+
             // Verify Chapter 1-4 & Endgame dungeons (Serpent's Coils, Ka Dingel, Fortune Gear, Nightmare Castle, The Abyss) in StageScene.
             foreach (string lateStage in new[] { "d07.bin", "d08.bin", "d15.bin", "d34.bin", "d40.bin" })
             {

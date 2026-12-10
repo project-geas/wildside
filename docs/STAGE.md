@@ -1650,3 +1650,30 @@ Still open in room 7:
 A walled room (one with a static room's bounds) clears to black around itself, as the longplay's rooms of Gob's Hideout
 do (580 s, 671 s). Before, the procedural sky showed through as brown (19, 13, 15). The sky still gives the room its
 ambient light, and a script's own sky picture still replaces the background.
+
+## Questions with listed answers
+
+A text ending in `<13>N` with N from 2 to 8 lists its answers itself, one to a line, on the message's last page, in the
+speaker's own window and without the corner quote. Gallows's "1. I can't tell you. It's a secret." and "2. I wanna run
+away and be free." to Ellen are an example. The longplay outlines the chosen answer from (32, 307) to (609, 335), light
+along the top and left and dark along the right and bottom, with nothing drawn inside (55:58). Each answer below steps
+the outline down one text line. The menu, and the buttons that move it, wait for the last page; on earlier pages the
+button turns the page and the arrow blinks. Yes and No (code 9) keep their own olive menu.
+
+Ellen's talk needs Gallows's prologue story, which the contract suite does not build, so the contract puts his list,
+read from the disc, through `PresentMessage`, the path every script message takes.
+
+## The window's rim and its lines
+
+The longplay rims the dialogue window in a light line outside its dark edge:
+
+- light from x 24 to 26 and from y 290 to 292, and on the far sides 613 to 615 and 427 to 429;
+- dark at x 27 and 28 and from y 294 to 297;
+- the stripes start at (29, 299).
+
+The speaker's tab is rimmed the same way along its top (y 266), its left side and its slant, and has a light line under
+the name at y 285. The lines are 27 pixels apart, with capitals from 317 to 329 on the first line and 344 to 356 on the
+second. Ours had been 28 apart and 6 pixels higher, and now match the longplay row for row.
+
+Still open: the tab's name is lettered narrower and brighter than the longplay's, and the window's inner edge is dotted
+in the longplay.

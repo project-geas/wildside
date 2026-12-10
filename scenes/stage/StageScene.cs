@@ -64,10 +64,10 @@ public partial class StageScene : Node3D
 
     /// <summary>The retail dialogue window's colours, read off the retail longplay.</summary>
     private static readonly Color DialogueTan = new(0.553f, 0.490f, 0.290f), DialogueStripe = new(0.506f, 0.443f, 0.243f),
-        DialogueEdge = new(0.23f, 0.15f, 0.06f), DialogueInk = new(0.18f, 0.106f, 0.0f), DialogueLight = new(0.90f, 0.84f, 0.70f);
+        DialogueEdge = new(0.23f, 0.15f, 0.06f), DialogueRim = new(0.62f, 0.53f, 0.35f), DialogueInk = new(0.18f, 0.106f, 0.0f), DialogueLight = new(0.90f, 0.84f, 0.70f);
 
     /// <summary>Where a speaker's lines start in the window, and where an announcement's bare lines start.</summary>
-    private static readonly Vector2 DialogueTextAt = new(40f, 304f), AnnouncementTextAt = new(16f, 20f);
+    private static readonly Vector2 DialogueTextAt = new(40f, 310f), AnnouncementTextAt = new(16f, 20f);
     private string _activeDialogueSpeaker = "";
     private Label? _speakerLabel;
     private Label? _dialogueLabel;
@@ -229,6 +229,14 @@ public partial class StageScene : Node3D
     /// <summary>The Yes/No menu a question (<c>&lt;13&gt;9</c>) puts up under its text, in the picture's pixels.</summary>
     private Control? _choicePanel;
     private Control? _choiceHighlight;
+    private Control? _answerOutline;
+    private Line2D? _speakerTabRim, _speakerTabUnderline;
+
+    /// <summary>
+    /// The outline round a listed answer: the longplay frames Gallows's "1. I can't tell you." from x 32 to 609 and y 307
+    /// to 335 (55:58), light along its top and left, dark along its right and bottom, and draws nothing inside.
+    /// </summary>
+    private static readonly Rect2 AnswerOutline = new(32f, 307f, 578f, 29f);
     private FontFile? _choiceFont;
 
     /// <summary>How many answers the waiting question offers, or 0 when no question waits.</summary>
@@ -237,6 +245,9 @@ public partial class StageScene : Node3D
     public bool ChoicePromptOpen => _choiceAnswers > 0;
     public int SelectedChoice => _selectedChoice;
     public bool ChoiceMenuVisible => _choicePanel is { Visible: true };
+
+    /// <summary>Where the outline round the chosen listed answer stands, or null when no list is asked.</summary>
+    public Vector2? AnswerOutlineAt => _answerOutline is { Visible: true } outline ? outline.Position : null;
 
     /// <summary>
     /// The longplay's Yes/No under the library's notice (674 s): an olive band from (44, 190) to (132, 258), brightest
@@ -612,7 +623,7 @@ public partial class StageScene : Node3D
     private void UpdatePageArrow(double delta)
     {
         bool waiting = _dialogueLabel is { VisibleCharacters: -1 } && _dialogueWindow is { Visible: true }
-            && _choiceAnswers == 0 && _dialogueAutoAdvanceTimer <= 0f;
+            && (_choiceAnswers == 0 || _dialoguePageIndex < _dialoguePages.Length - 1) && _dialogueAutoAdvanceTimer <= 0f;
         if (!waiting)
         {
             _pageArrowClock = 0f;
@@ -963,6 +974,7 @@ public partial class StageScene : Node3D
         }
         _name.Text = StageTitle.Length > 0 ? StageTitle : Stage.Name;
         if (_choicePanel is not null) _choicePanel.Visible = false;
+        if (_answerOutline is not null) _answerOutline.Visible = false;
         _choiceAnswers = 0;
         switch (Stage.Name.ToLowerInvariant())
         {
@@ -1962,7 +1974,17 @@ public partial class StageScene : Node3D
         _dialoguePanel.AddChild(_dialogueWindow);
         var stripes = Image.CreateEmpty(1, 4, false, Image.Format.Rgba8);
         for (int row = 0; row < 4; row++) stripes.SetPixel(0, row, row < 2 ? DialogueTan : DialogueStripe);
-        var window = new Panel { Position = new Vector2(26f, 292f), Size = new Vector2(588f, 138f), MouseFilter = Control.MouseFilterEnum.Ignore };
+        // the longplay rims the window in a light line outside its dark edge: light from x 24 to 26 and y 290 to 292,
+        // dark at x 27 and 28 and y 294 to 297, the stripes from (29, 299); 613 to 615 and 427 to 429 on the far sides
+        var rim = new Panel { Position = new Vector2(24f, 290f), Size = new Vector2(592f, 140f), MouseFilter = Control.MouseFilterEnum.Ignore };
+        rim.AddThemeStyleboxOverride("panel", new StyleBoxFlat
+        {
+            DrawCenter = false,
+            BorderColor = DialogueRim,
+            BorderWidthLeft = 3, BorderWidthTop = 3, BorderWidthRight = 3, BorderWidthBottom = 3,
+        });
+        _dialogueWindow.AddChild(rim);
+        var window = new Panel { Position = new Vector2(27f, 293f), Size = new Vector2(586f, 135f), MouseFilter = Control.MouseFilterEnum.Ignore };
         window.AddThemeStyleboxOverride("panel", new StyleBoxFlat
         {
             BgColor = DialogueTan,
@@ -1974,10 +1996,10 @@ public partial class StageScene : Node3D
             Texture = ImageTexture.CreateFromImage(stripes),
             StretchMode = TextureRect.StretchModeEnum.Tile,
             Position = new Vector2(3f, 7f),
-            Size = new Vector2(582f, 128f),
+            Size = new Vector2(580f, 125f),
             MouseFilter = Control.MouseFilterEnum.Ignore,
         });
-        window.AddChild(new ColorRect { Color = DialogueEdge, Position = new Vector2(2f, 2f), Size = new Vector2(584f, 4f), MouseFilter = Control.MouseFilterEnum.Ignore });
+        window.AddChild(new ColorRect { Color = DialogueEdge, Position = new Vector2(2f, 2f), Size = new Vector2(582f, 3f), MouseFilter = Control.MouseFilterEnum.Ignore });
         _dialogueWindow.AddChild(window);
         _speakerTab = new Polygon2D
         {
@@ -1986,6 +2008,12 @@ public partial class StageScene : Node3D
             Visible = false,
         };
         _dialogueWindow.AddChild(_speakerTab);
+        // the tab is rimmed as the window is, along its top (y 266), its left and its slant, and lined under the name
+        // (y 285)
+        _speakerTabRim = new Line2D { Width = 2f, DefaultColor = DialogueRim, Visible = false };
+        _dialogueWindow.AddChild(_speakerTabRim);
+        _speakerTabUnderline = new Line2D { Width = 2f, DefaultColor = DialogueRim, Visible = false };
+        _dialogueWindow.AddChild(_speakerTabUnderline);
 
         // the speaker's bust, 192 by 128, sits in the window's lower right corner, faded into the tan
         _portraitFrame = new PanelContainer
@@ -2031,7 +2059,7 @@ public partial class StageScene : Node3D
             MouseFilter = Control.MouseFilterEnum.Ignore,
         };
         ApplyFont(_dialogueLabel, lineFont ?? font, 24);
-        _dialogueLabel.AddThemeConstantOverride("line_spacing", 4);
+        _dialogueLabel.AddThemeConstantOverride("line_spacing", 3);
         _dialogueLabel.AddThemeColorOverride("font_color", DialogueInk);
         _dialoguePanel.AddChild(_dialogueLabel);
         AddChild(_dialoguePanel);
@@ -2388,10 +2416,31 @@ public partial class StageScene : Node3D
         _chapterCardTimer = durationSeconds;
     }
 
-    /// <summary>Puts up the question the text asked once its text is all shown: Yes and No for code 9.</summary>
+    /// <summary>
+    /// Puts up the question the text asked once its last page is all shown: Yes and No for code 9; otherwise the answers
+    /// the page lists, one a line, the chosen one outlined.
+    /// </summary>
     private void ShowChoiceMenu(bool yesNo)
     {
         if (_dialoguePanel is null) return;
+        if (!yesNo)
+        {
+            if (_answerOutline is null || !GodotObject.IsInstanceValid(_answerOutline))
+            {
+                _answerOutline = new Control { Name = "AnswerOutline", Size = AnswerOutline.Size, MouseFilter = Control.MouseFilterEnum.Ignore };
+                Color light = new(1f, 0.98f, 0.7f), dark = new(0.34f, 0.29f, 0.11f);
+                Vector2 size = AnswerOutline.Size;
+                _answerOutline.AddChild(new ColorRect { Color = light, Size = new Vector2(size.X, 2f), MouseFilter = Control.MouseFilterEnum.Ignore });
+                _answerOutline.AddChild(new ColorRect { Color = light, Size = new Vector2(2f, size.Y), MouseFilter = Control.MouseFilterEnum.Ignore });
+                _answerOutline.AddChild(new ColorRect { Color = dark, Position = new Vector2(0f, size.Y - 2f), Size = new Vector2(size.X, 2f), MouseFilter = Control.MouseFilterEnum.Ignore });
+                _answerOutline.AddChild(new ColorRect { Color = dark, Position = new Vector2(size.X - 2f, 0f), Size = new Vector2(2f, size.Y), MouseFilter = Control.MouseFilterEnum.Ignore });
+                _dialoguePanel.AddChild(_answerOutline);
+            }
+            _answerOutline.Visible = true;
+            if (_choicePanel is not null) _choicePanel.Visible = false;
+            RefreshChoiceMenu();
+            return;
+        }
         if (_choicePanel is null)
         {
             _choicePanel = new Control { Name = "ChoiceMenu", Size = new Vector2(640f, 448f), MouseFilter = Control.MouseFilterEnum.Ignore };
@@ -2456,6 +2505,7 @@ public partial class StageScene : Node3D
         int answer = _selectedChoice;
         _choiceAnswers = 0;
         if (_choicePanel is not null) _choicePanel.Visible = false;
+        if (_answerOutline is not null) _answerOutline.Visible = false;
         _eventVm?.AnswerChoice(answer);
         AdvanceEvent();
         return answer;
@@ -2464,6 +2514,8 @@ public partial class StageScene : Node3D
     private void RefreshChoiceMenu()
     {
         if (_choiceHighlight is not null) _choiceHighlight.Position = ChoiceBoxAt + new Vector2(0f, ChoiceLinePitch * _selectedChoice);
+        if (_answerOutline is not null && _dialogueLabel is not null)
+            _answerOutline.Position = AnswerOutline.Position + new Vector2(0f, (_dialogueLabel.GetLineHeight() + _dialogueLabel.GetThemeConstant("line_spacing")) * _selectedChoice);
     }
 
     private void RefreshEcnHud()
@@ -4308,7 +4360,8 @@ public partial class StageScene : Node3D
                 _dialogueLabel.VisibleCharacters = shown >= _dialogueLabel.Text.Length ? -1 : shown;
             }
             // the question's menu comes up once its text is all shown
-            if (_choiceAnswers > 0 && _dialogueLabel is { VisibleCharacters: -1 } && _choicePanel is not { Visible: true })
+            if (_choiceAnswers > 0 && _dialoguePageIndex >= _dialoguePages.Length - 1 && _dialogueLabel is { VisibleCharacters: -1 }
+                && _choicePanel is not { Visible: true } && _answerOutline is not { Visible: true })
                 ShowChoiceMenu(_choiceAnswers == 2 && _eventHost?.ShownMessages is { Count: > 0 } shown2 && shown2[^1].Choice == 9);
             LayoutDialogueWindow();
             UpdatePageArrow(delta);
@@ -4356,7 +4409,7 @@ public partial class StageScene : Node3D
             GetViewport().SetInputAsHandled();
             return;
         }
-        if (_choiceAnswers > 0 && _dialogueLabel is { VisibleCharacters: -1 })
+        if (_choiceAnswers > 0 && (_choicePanel is { Visible: true } || _answerOutline is { Visible: true }))
         {
             if (@event.IsActionPressed("ps_up")) { SelectChoice(-1); GetViewport().SetInputAsHandled(); return; }
             if (@event.IsActionPressed("ps_down")) { SelectChoice(1); GetViewport().SetInputAsHandled(); return; }
@@ -4705,6 +4758,39 @@ public partial class StageScene : Node3D
             GetViewport().SetInputAsHandled();
     }
 
+    /// <summary>
+    /// Puts a message the script shows into the window: its speaker, bust, pages and question. The scene's own script
+    /// steps hand it each new message; a check can hand it one read from the disc.
+    /// </summary>
+    public void PresentMessage(WildArmsMessage msg)
+    {
+        if (_speakerLabel is not null)
+        {
+            string spkTrim = msg.Speaker.Trim();
+            bool numericSpeaker = spkTrim.Length > 0;
+            foreach (char ch in spkTrim) if (!char.IsDigit(ch)) { numericSpeaker = false; break; }
+            string displaySpeaker = numericSpeaker ? "" : spkTrim;
+
+            _activeDialogueSpeaker = displaySpeaker;
+            _speakerLabel.Text = displaySpeaker;
+            _speakerLabel.Visible = displaySpeaker.Length > 0;
+            if (_speakerTab is not null) _speakerTab.Visible = _speakerLabel.Visible;
+        }
+        UpdateDialoguePortrait(msg.Portrait);
+        if (_dialogueLabel is not null && _dialoguePanel is not null)
+        {
+            _dialoguePages = SplitRetailEventPages(msg.Text);
+            _dialoguePageIndex = 0;
+            _dialoguePageHolds = msg.PageHolds is { } holds && holds.Count == _dialoguePages.Length ? [.. holds] : null;
+            _choiceAnswers = Wild3EventVm.ChoiceAnswers(msg.Choice);
+            _selectedChoice = 0;
+            if (_choicePanel is not null) _choicePanel.Visible = false;
+            if (_answerOutline is not null) _answerOutline.Visible = false;
+            _dialogueAutoAdvanceTimer = msg.AutoAdvanceFrames > 0 ? msg.AutoAdvanceFrames * Ps2FrameSeconds : 0f;
+            ShowCurrentDialoguePage();
+        }
+    }
+
     private void StepLiveEvent()
     {
         if (_eventVm is not { } vm || _eventMachine is not { } machine || _eventHost is not { } host) return;
@@ -4712,31 +4798,7 @@ public partial class StageScene : Node3D
         if (host.ShownMessages.Count > _shownMessageCount)
         {
             _shownMessageCount = host.ShownMessages.Count;
-            WildArmsMessage msg = host.ShownMessages[^1];
-            if (_speakerLabel is not null)
-            {
-                string spkTrim = msg.Speaker.Trim();
-                bool numericSpeaker = spkTrim.Length > 0;
-                foreach (char ch in spkTrim) if (!char.IsDigit(ch)) { numericSpeaker = false; break; }
-                string displaySpeaker = numericSpeaker ? "" : spkTrim;
-
-                _activeDialogueSpeaker = displaySpeaker;
-                _speakerLabel.Text = displaySpeaker;
-                _speakerLabel.Visible = displaySpeaker.Length > 0;
-                if (_speakerTab is not null) _speakerTab.Visible = _speakerLabel.Visible;
-            }
-            UpdateDialoguePortrait(msg.Portrait);
-            if (_dialogueLabel is not null && _dialoguePanel is not null)
-            {
-                _dialoguePages = SplitRetailEventPages(msg.Text);
-                _dialoguePageIndex = 0;
-                _dialoguePageHolds = msg.PageHolds is { } holds && holds.Count == _dialoguePages.Length ? [.. holds] : null;
-                _choiceAnswers = Wild3EventVm.ChoiceAnswers(msg.Choice);
-                _selectedChoice = 0;
-                if (_choicePanel is not null) _choicePanel.Visible = false;
-                _dialogueAutoAdvanceTimer = msg.AutoAdvanceFrames > 0 ? msg.AutoAdvanceFrames * Ps2FrameSeconds : 0f;
-                ShowCurrentDialoguePage();
-            }
+            PresentMessage(host.ShownMessages[^1]);
         }
         while (_playedSoundCount < host.PlayedSounds.Count)
         {
@@ -5507,12 +5569,14 @@ public partial class StageScene : Node3D
         {
             // the tab fits the speaker's name, with the slant of its right edge after it
             float right = 34f + _speakerLabel.GetMinimumSize().X + 6f;
-            _speakerTab.Polygon = [new(26f, 293f), new(26f, 271f), new(30f, 268f), new(right, 268f), new(right + 16f, 284f), new(right + 16f, 293f)];
+            _speakerTab.Polygon = [new(26f, 293f), new(26f, 267f), new(right, 267f), new(right + 16f, 283f), new(right + 16f, 293f)];
+            if (_speakerTabRim is not null) { _speakerTabRim.Points = [new(25f, 291f), new(25f, 266f), new(right + 0.5f, 266f), new(right + 17f, 282.5f), new(right + 17f, 291f)]; _speakerTabRim.Visible = _speakerTab.Visible; }
+            if (_speakerTabUnderline is not null) { _speakerTabUnderline.Points = [new(26f, 285f), new(right + 16f, 285f)]; _speakerTabUnderline.Visible = _speakerTab.Visible; }
         }
         if (_dialogueWindow is not null) _dialogueWindow.Visible = !announcement;
         _dialogueLabel.Position = announcement ? _announcementTextAt ?? AnnouncementTextAt : DialogueTextAt;
         // a notice window's lines are 26 apart: the library's notice's three lines start at 49, 75 and 100
-        _dialogueLabel.AddThemeConstantOverride("line_spacing", announcement && _announcementTextAt is not null ? 2 : 4);
+        _dialogueLabel.AddThemeConstantOverride("line_spacing", announcement && _announcementTextAt is not null ? 2 : 3);
         _dialogueLabel.Size = announcement ? new Vector2(600f, 200f) : new Vector2(420f, 124f);
         _dialogueLabel.HorizontalAlignment = HorizontalAlignment.Left;
         _dialogueLabel.VerticalAlignment = VerticalAlignment.Top;
