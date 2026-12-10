@@ -1842,9 +1842,13 @@ in three places:
   2, 6 and 7 share 0x19C0310 and 0x19C0810; arenas 0, 5 and 8 share 0x1713D0 and 0x171950. Addresses at 0x19C0000
   are code loaded for the battle, not part of the executable.
 - **A stretch of BTLKAR.BIN:** a table of sector numbers at 0x2E98F0 gives each arena its stretch of `STG/BTLKAR.BIN`
-  (0x167E10). Arena 6 is sectors 1055 to 1276 and arena 1 is sectors 154 to 365. Those stretches are neither the
-  stage packing nor PS2 sound frames; they are read through 0x147550 and 0x1475F0, which are not yet traced.
+  (0x167E10). Arena 6 is sectors 1055 to 1276 and arena 1 is sectors 154 to 365. They are read through
+  0x147550 and 0x1475F0, which queue load commands. Arena 6's stretch is 42 packed blocks tagged "213"; each expands to
+  an animation that opens with "ANM" and a list of frame addresses. These are the battle's animations, not a stage.
 
 The 132-slot camera tables at the front of BTLKAR.BIN lie before sector 154, so they are a separate part of the file.
-The battle's place and camera in the room (the longplay's first battle is on room 8's lower floor) come from this
-arena data and code, which is still to be read.
+The longplay's first battle (10:02) is drawn in a wide hall with a stone floor, a back wall with two torches and
+barrels. Neither room 7 nor room 8 looks like it: standing the battle at room 8's middle, or at Virginia's place on
+room 8's lower floor, shows only the stairs. The hall is probably a battle map of its own, chosen by the arena or the
+slice's encounter settings (the first setting is 6 in Gob's Hideout, the ambush's arena number). That is still to be
+found.
