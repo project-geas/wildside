@@ -1186,6 +1186,12 @@ public partial class BattleScene : Control
     private Label? _outcomeFooterLabel;
     private float _damagePopupTimer;
     private float _reticleBobTime;
+
+    /// <summary>How far the executable's battle camera has turned about the battle's middle.</summary>
+    private float _battleCameraTurn;
+
+    /// <summary>The executable's battle camera this battle uses, as its formation names it; entry 0 by default.</summary>
+    public int BattleCamera { get; set; }
     private MeshInstance3D _impactBurst3D = null!;
     private float _impactBurstTimer;
     private Node3D? _summonPillar3D;
@@ -5013,6 +5019,17 @@ public partial class BattleScene : Control
             float orbitAng = _reticleBobTime * 0.24f;
             Vector3 defaultEye = new(MathF.Sin(orbitAng) * 14f, 13.8f + MathF.Cos(orbitAng * 0.7f) * 1.4f, 32f + MathF.Cos(orbitAng) * 4f);
             Vector3 defaultLook = new(0f, 3.2f, -1.5f);
+            // the executable's camera: the formation's entry of the table at 0x468350, its eye turned about the battle's
+            // middle by 0.005 a frame at the same height and distance (0x1E7284), stood up as the battle map is (x, -y, -z)
+            if (_content.Executable is { BattleCameras.Count: > 0 } exe)
+            {
+                var cam = exe.BattleCameras[Math.Clamp(BattleCamera, 0, exe.BattleCameras.Count - 1)];
+                _battleCameraTurn += 0.005f * 60f * dt;
+                float radius = MathF.Sqrt(cam.EyeX * cam.EyeX + cam.EyeZ * cam.EyeZ);
+                float turn = MathF.Atan2(cam.EyeZ, cam.EyeX) + _battleCameraTurn;
+                defaultEye = new Vector3(radius * MathF.Cos(turn), -cam.EyeY, -radius * MathF.Sin(turn)) * DiscModelScale;
+                defaultLook = new Vector3(cam.AtX, -cam.AtY, -cam.AtZ) * DiscModelScale;
+            }
             float targetFov = 42f;
             Vector3 desiredEye = defaultEye;
             Vector3 desiredLook = defaultLook;

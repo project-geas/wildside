@@ -2030,3 +2030,15 @@ Gallows' Refrigerate on the Pillbug is so 3 x (MAG x 2 - 2) x 3/4 at 80 to 119 p
 holds the longplay's 135 and 181 (MAG 33 alone tops out at 171, so his Medium adds a few points). The field's single-
 target Arcana now uses this formula at power 2 and the executable's affinity bits and factors; summons and Extension
 keep their own figures until their records are read.
+
+## The battle camera
+
+The battle's camera table is in the executable at 0x468350, the 1,536 bytes before the action records: 128 eyes of
+three halfwords, then the 128 targets at +768, in the battle's own space (y down). Eighteen entries are filled. A
+battle points work + 0x42B64 (0x5B99F4) at it (0x16D598, which also moves entry 10), so no instruction names
+0x5B99F4. The camera reads the entry its formation's byte 1 names, halved (0x1E71F8); 4,062 of the 4,096 formations,
+Gob's Hideout's ambush (18) among them, name entry 0: the eye at (-225, -170, -534) and the target at the battle's
+middle. While a command is chosen (0x1E7284) the eye turns about the middle by 0.005 a frame, keeping its height and
+its distance across the floor. The field stands the entry up as it stands the battle map up, (x, -y, -z) at a tenth,
+and turns it the same way; the longplay's first battle shows the camera moving while Virginia's command is chosen
+(603 s to 604 s). Where the battle stands its actors is not found yet.

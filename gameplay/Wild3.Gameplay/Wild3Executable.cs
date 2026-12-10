@@ -233,6 +233,21 @@ public sealed class Wild3Executable
     /// opening 5, 4, 2 and 3.
     /// </summary>
     public const uint DrifterArmLoadAddress = 0x004DD698;
+
+    /// <summary>
+    /// The battle's cameras (0x468350): 128 eyes of three halfwords, then 128 targets 768 bytes on, in the battle's
+    /// own space. A battle (0x16D598) points at this table and reads the entry its formation's byte 1 names, halved
+    /// (0x1E71F8); 4,062 of the 4,096 formations name entry 0.
+    /// </summary>
+    public const uint BattleCameraAddress = 0x00468350;
+    public const int BattleCameraCount = 128;
+
+    /// <summary>Each battle camera's eye and target, in the battle's own space (y down).</summary>
+    public IReadOnlyList<(int EyeX, int EyeY, int EyeZ, int AtX, int AtY, int AtZ)> BattleCameras { get; }
+
+    /// <summary>The battle camera a formation names: its byte 1, halved.</summary>
+    public int FormationCamera(int formation) =>
+        formation >= 0 && formation < FormationCount ? _formations[formation * FormationBytes + 1] >> 1 : 0;
     public const int DrifterArmBytes = 320;
 
     /// <summary>Each Drifter's ARM load before any tune-up.</summary>
@@ -346,6 +361,14 @@ public sealed class Wild3Executable
                 BinaryPrimitives.ReadInt16LittleEndian(bytes.AsSpan(arms - 8 + drifter * DrifterArmBytes, 2)),
                 BinaryPrimitives.ReadInt16LittleEndian(bytes.AsSpan(arms - 4 + drifter * DrifterArmBytes, 2)));
         DrifterArms = armStats;
+        int cameras = OffsetOf(BattleCameraAddress);
+        var cameraList = new (int, int, int, int, int, int)[BattleCameraCount];
+        for (int k = 0; k < BattleCameraCount; k++)
+        {
+            short At(int offset) => BinaryPrimitives.ReadInt16LittleEndian(bytes.AsSpan(cameras + offset, 2));
+            cameraList[k] = (At(k * 6), At(k * 6 + 2), At(k * 6 + 4), At(768 + k * 6), At(770 + k * 6), At(772 + k * 6));
+        }
+        BattleCameras = cameraList;
         int icons = OffsetOf(IconSheetAddress);
         if (icons < 0 || icons + IconCount * IconWidth * IconHeight > bytes.Length)
             throw new InvalidDataException("The executable is too small to hold the interface's icons.");

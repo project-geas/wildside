@@ -46,6 +46,8 @@ public partial class MapContracts : Node
                 virginia.ApplyLevelUp(startWorld.StatsFor(virginia));
                 if (virginia.MaxHp != 42 || virginia.Attack != 14 + 8 || virginia.Rfx != 35)
                     throw new InvalidOperationException("Virginia's level 2 statistics should be the executable's (42 HP, ATT 14 + 8, RFX 35).");
+                if (executable.BattleCameras[0] != (-225, -170, -534, 0, 0, 0) || executable.FormationCamera(18) != 0)
+                    throw new InvalidOperationException($"The executable's battle camera 0 reads {executable.BattleCameras[0]}, and formation 18 names {executable.FormationCamera(18)}, not (-225, -170, -534) at the middle and 0.");
             }
 
             // Gob's Hideout's room 8 draws its random battles from formations 175 to 180 (block 4's group 0), one to three
