@@ -5257,6 +5257,26 @@ public partial class StageScene : Node3D
         _activeBattleOverlay = battle;
         AddChild(battle);
         battle.StartEncounter(initiative, monsterIds);
+        // the stage's event image holds the Drifters' busts, four each in the Drifters' order; the first is the one
+        // the battle's status window shows
+        var busts = new List<Texture2D?>();
+        foreach (Wild3PartyMember member in _content.World.Party)
+        {
+            int drifter = member.Drifter;
+            for (int d = 0; drifter < 0 && d < 4; d++)
+                if (member.Name == (_content.World.DrifterName(d) ?? (_content.Catalog is { } names && d < names.PartyNames.Count ? names.PartyNames[d] : null)))
+                    drifter = d;
+            Texture2D? bust = null;
+            if (drifter >= 0 && _eventImage is { } image && !_bustTextures.TryGetValue((image, drifter * DrifterBusts), out bust))
+            {
+                bust = image.DecodeBust(drifter * DrifterBusts) is { } rgba
+                    ? ImageTexture.CreateFromImage(Image.CreateFromData(Wild3EventImage.BustWidth, Wild3EventImage.BustHeight, false, Image.Format.Rgba8, rgba))
+                    : null;
+                _bustTextures[(image, drifter * DrifterBusts)] = bust;
+            }
+            busts.Add(bust);
+        }
+        battle.SetStatusBusts(busts);
         battle.ConfigureArenaTheme(StageName, InOverworld);
         // retail fights in the room the encounter came in: the battle stands where the player was, its camera on the
         // room's side, and the field's own actors stand aside until it ends
@@ -5407,6 +5427,9 @@ public partial class StageScene : Node3D
     }
 
     private readonly Dictionary<(Wild3EventImage, int), Texture2D?> _bustTextures = [];
+
+    /// <summary>How many busts each Drifter has at the front of an event image's Drifter busts.</summary>
+    private const int DrifterBusts = 4;
 
     /// <summary>The bust number the dialogue window shows, or -1 for none.</summary>
     public int DialogueBust { get; private set; } = -1;

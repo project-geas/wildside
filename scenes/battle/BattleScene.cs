@@ -915,6 +915,19 @@ public partial class BattleScene : Control
     /// in the bold face ending at 384, and FP's gauge from 323 to 384: a blue bar the share of 100 FP over four dark red
     /// force segments.
     /// </summary>
+    private readonly List<TextureRect> _statusEmblems = [];
+    private IReadOnlyList<Texture2D?> _statusBusts = [];
+
+    /// <summary>
+    /// The busts the status window fades behind each member's name and numbers, in the party's order: the longplay
+    /// shows Virginia's first bust there (10:07), the one the Results window shows behind her figures (10:17).
+    /// </summary>
+    public void SetStatusBusts(IReadOnlyList<Texture2D?> busts)
+    {
+        _statusBusts = busts;
+        RefreshStatusWindow();
+    }
+
     private void RefreshStatusWindow()
     {
         if (_statusLayer is null || _content is null) return;
@@ -923,6 +936,7 @@ public partial class BattleScene : Control
         {
             foreach (Node child in _statusLayer.GetChildren()) if (child.Name.ToString().StartsWith("Column", StringComparison.Ordinal)) child.QueueFree();
             _statusColumns.Clear();
+            _statusEmblems.Clear();
             FontFile? nameFont = _content.CreateGodotFont(Wild3FontFace.Compact16);
             FontFile? boldFont = _content.CreateBoldFont();
             float width = 640f / Math.Max(1, party.Count);
@@ -938,6 +952,20 @@ public partial class BattleScene : Control
                     column.AddChild(label);
                     return label;
                 }
+                // the member's bust, faded into the tan behind the name and numbers and cut by the window's frame
+                var emblemClip = new Control { Position = new Vector2(224f, 364f), Size = new Vector2(Wild3EventImage.BustWidth, 82f), ClipContents = true, MouseFilter = MouseFilterEnum.Ignore };
+                var emblem = new TextureRect
+                {
+                    Name = "StatusEmblem",
+                    Position = new Vector2(0f, -1f),
+                    Size = new Vector2(Wild3EventImage.BustWidth, Wild3EventImage.BustHeight),
+                    ExpandMode = TextureRect.ExpandModeEnum.IgnoreSize,
+                    Modulate = new Color(1f, 1f, 1f, 0.4f),
+                    MouseFilter = MouseFilterEnum.Ignore,
+                };
+                emblemClip.AddChild(emblem);
+                column.AddChild(emblemClip);
+                _statusEmblems.Add(emblem);
                 Label name = Text(nameFont, 16, StatusInk, new Vector2(220f, 371f), 200f, HorizontalAlignment.Center);
                 Text(boldFont, 16, StatusGreen, new Vector2(254f, 393f), 30f, HorizontalAlignment.Left).Text = "HP";
                 Label hp = Text(boldFont, 16, StatusInk, new Vector2(284f, 393f), 100f, HorizontalAlignment.Right);
@@ -958,6 +986,7 @@ public partial class BattleScene : Control
             Wild3PartyMember m = party[i];
             var (name, hp, fp, fill) = _statusColumns[i];
             name.Text = m.Name;
+            _statusEmblems[i].Texture = i < _statusBusts.Count ? _statusBusts[i] : null;
             hp.Text = $"{m.Hp,3}/ {m.MaxHp,3}";
             fp.Text = m.Fp.ToString(CultureInfo.InvariantCulture);
             fill.Size = new Vector2(61f * Math.Clamp(m.Fp, 0, 100) / 100f, 8f);

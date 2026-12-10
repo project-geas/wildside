@@ -244,7 +244,7 @@ public sealed class Wild3Catalog
         for (int i = 0; i < PartyNames.Count; i++)
         {
             int maxBullets = i < armCapacities.Length ? armCapacities[i] : 6;
-            world.Party.Add(new Wild3PartyMember(PartyNames[i], level: 1, maxHp: 180 + i * 20, maxMp: 30, attack: 24 + i * 2, defense: 14 + i, maxBullets: maxBullets) { EquippedMediumId = i });
+            world.Party.Add(new Wild3PartyMember(PartyNames[i], level: 1, maxHp: 180 + i * 20, maxMp: 30, attack: 24 + i * 2, defense: 14 + i, maxBullets: maxBullets) { EquippedMediumId = i, Drifter = i });
         }
     }
 

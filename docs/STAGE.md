@@ -1861,3 +1861,10 @@ The camera's path is not yet read either.
 
 The 132-slot camera tables at the front of `STG/BTLKAR.BIN` are a separate thing; its later stretches hold battle
 animations (packed "213" blocks of "ANM").
+
+## The battle status window's bust
+
+Each stage's event image holds the Drifters' busts four to a Drifter, in the Drifters' order (d01 holds 24: Virginia,
+Jet, Clive and Gallows four each, then more of Virginia). The longplay's battle status window shows the member's
+first bust faded behind the name and numbers (10:07), cut by the window's frame, as the Results window shows it
+behind her figures (10:17). The status window now draws bust Drifter × 4 there, at the dialogue window's 40%.

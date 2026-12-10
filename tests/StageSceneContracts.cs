@@ -762,6 +762,9 @@ public partial class StageSceneContracts : Node
                         throw new InvalidOperationException("A field encounter in Gob's Hideout is not drawn on battle map 6's hall, as the longplay's is.");
                     if (ngContent.LoadBattleMap(6) is not { } hall || hall.Textures.Count != 16 || hall.Model.Parts.Sum(part => part.Mesh.TriangleCount) < 10000)
                         throw new InvalidOperationException("Battle map 6 does not read as the hall's sixteen textures and its model.");
+                    // Virginia's first bust stands faded behind her name and numbers (10:07)
+                    if (soloBtl.FindChild("StatusEmblem", true, false) is not TextureRect { Texture: { } emblemTexture } || emblemTexture.GetWidth() != Wild3EventImage.BustWidth)
+                        throw new InvalidOperationException("The battle's status window shows no bust behind Virginia's figures, as the longplay's does.");
                     SaveScreen(Path.Combine(captureDir, "solo_01_crossfire.png"));
                     // select opens the System window over the turn (longplay 915 s), right takes a row's second choice, cross closes it
                     var ngWorld = GetNode<Runtime.RetailContent>("/root/RetailContent").World;

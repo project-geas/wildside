@@ -213,6 +213,10 @@ public enum Wild3Tool
 public sealed class Wild3PartyMember(string name, int level, int maxHp, int maxMp, int attack, int defense, int maxBullets = 6)
 {
     public string Name { get; set; } = name;
+
+    /// <summary>Which Drifter the member is (0 Virginia, 1 Jet, 2 Clive, 3 Gallows), or -1 when not one of them.</summary>
+    public int Drifter { get; init; } = -1;
+
     public int Level { get; set; } = level;
     public int Hp { get; set; } = maxHp;
     public int MaxHp { get; set; } = maxHp;
@@ -588,7 +592,7 @@ public sealed class Wild3World(int valueCount)
         if (catalog.PartyNames.Count == 0) return;
         int idx = Math.Clamp(characterIndex, 0, catalog.PartyNames.Count - 1);
         _party.Clear();
-        _party.Add(new Wild3PartyMember(_drifterNames[idx] ?? catalog.PartyNames[idx], 1, DrifterOpeningHp[idx % 4], 30, 24 + idx * 2, 14 + idx, DrifterArmLoad[idx % 4]) { EquippedMediumId = -1 });
+        _party.Add(new Wild3PartyMember(_drifterNames[idx] ?? catalog.PartyNames[idx], 1, DrifterOpeningHp[idx % 4], 30, 24 + idx * 2, 14 + idx, DrifterArmLoad[idx % 4]) { EquippedMediumId = -1, Drifter = idx });
         ActiveLeaderIndex = 0;
         StoryBeat = (Wild3StoryBeat)(1 + idx);
     }
@@ -609,7 +613,7 @@ public sealed class Wild3World(int valueCount)
             else
             {
                 int medId = FindMediumOwner(i).MemberIndex < 0 ? i : -1;
-                ordered.Add(new Wild3PartyMember(name, 1, DrifterOpeningHp[i % 4], 30, 24 + i * 2, 14 + i, DrifterArmLoad[i % 4]) { EquippedMediumId = medId });
+                ordered.Add(new Wild3PartyMember(name, 1, DrifterOpeningHp[i % 4], 30, 24 + i * 2, 14 + i, DrifterArmLoad[i % 4]) { EquippedMediumId = medId, Drifter = i });
             }
         }
         _party.Clear();
