@@ -1774,3 +1774,21 @@ it). The formation is still chosen by the old guess.
 
 The white "!" (a cancellable encounter) is drawn at the longplay's (255, 255, 232) (881.5 s). The grey (150, 150,
 121) it had been tinted was darker than anything the longplay shows.
+
+## Room 8's Gob ambush, what is known
+
+The longplay leaves room 7 by its south-west door (entry 2, at 20, -87, 175; 9:46). The Gobs ambush Virginia on the
+stairs of the room beyond (9:50 to 9:58), the first battle follows (9:58 to 10:17), and the field opens by room 8's
+east door afterwards (10:38).
+
+In ours, the door warps to slice 8 and its script finishes with no ambush and no battle. Running entry 0 there does
+nothing either. Room 8's contact points (entries 3, 4 and 5) are its doors.
+
+A trace of the door's script after the warp shows the arrival code reading story variable 0x1001 and comparing it with
+99 (A3063) and 100 (A3074) before it branches on. The ambush is likely behind a value of that variable which our
+opening does not set. The contract suite reaches room 8 by the prologue's own warp instead, so it does not yet cover
+this path.
+
+The scripts' battle opcode (0x22) hands its number to the host, which takes it as one monster. Formation numbers are not
+yet decoded: the slice tables name 118 for the hideout, and no table pairing Gob (98) twice has been found in the
+executable, BTLOVR.BIN, BTLODT.BIN or BTLKAR.BIN.
