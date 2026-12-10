@@ -242,6 +242,14 @@ public readonly record struct Wild3StageTexture(int Index, int Width, int Height
 public sealed record Wild3MapSlice(int Index, long Offset, long Length, IReadOnlyList<uint> Blocks);
 
 /// <summary>
+/// One of a room's event points: slice block 2 lists them as 32-byte records of the event entry, the place (in the
+/// disc's axes) and a heading; the object's box is block 3's 16-byte record of the same number, an offset from the
+/// place and its half sizes (the height runs up from the place, so it is negative).
+/// </summary>
+public readonly record struct Wild3EventPoint(int Entry, short X, short Y, short Z, short Heading,
+    short OffsetX, short OffsetY, short OffsetZ, short HalfX, short Height, short HalfZ);
+
+/// <summary>
 /// Where one actor's rigged model lies in a slice's block 16: its draw table, skeleton, packed mesh and first
 /// animation sections, and the slice texture its block-0 record names.
 /// </summary>
@@ -332,6 +340,23 @@ public sealed class Wild3Map
     }
 
     /// <summary>The bytes of one block of a slice.</summary>
+    /// <summary>The slice's event points (block 2), each with its box from block 3.</summary>
+    public IReadOnlyList<Wild3EventPoint> EventPoints(Wild3MapSlice slice)
+    {
+        if (slice.Blocks.Count <= 3) return [];
+        byte[] points = Block(slice, 2), boxes = Block(slice, 3);
+        var result = new List<Wild3EventPoint>();
+        for (int at = 0; at + 32 <= points.Length; at += 32)
+        {
+            short entry = BinaryPrimitives.ReadInt16LittleEndian(points.AsSpan(at));
+            if (entry <= 0) continue;
+            short Half(int field) => entry * 16 + 16 <= boxes.Length ? BinaryPrimitives.ReadInt16LittleEndian(boxes.AsSpan(entry * 16 + field * 2)) : (short)0;
+            short Point(int field) => BinaryPrimitives.ReadInt16LittleEndian(points.AsSpan(at + field * 2));
+            result.Add(new Wild3EventPoint(entry, Point(1), Point(2), Point(3), Point(5), Half(0), Half(1), Half(2), Half(3), Half(4), Half(5)));
+        }
+        return result;
+    }
+
     public byte[] Block(Wild3MapSlice slice, int index)
     {
         if (index < 0 || index >= slice.Blocks.Count)

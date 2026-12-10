@@ -1439,25 +1439,26 @@ palettes as textures (room 9's neighbours: slice 10 has 21 of each, 12 has 13, 1
 of texture k with palette k stands. The warm cast is still to be found; the leads left are the d01 module's own code,
 which runs every frame, and the console's lighting setup around 0x144650, should it colour the rooms' corners.
 
-## What starts a room's events (open)
+## What starts a room's events
 
 Each room lists its event points in slice block 2: 32-byte records of (event entry, x, y, z, 0, heading, ...) after an
-empty first record. Gob's Hideout's doors are the low entries, one small script each that calls 0x79F3C8, sets game value
-0x1000 + n to 1 and warps: slice 8 holds 3 (to slice 7, at 805, -70, 170), 4 (to slice 9, at 245, -210, 315) and 5;
-slice 9 holds 6 (back to slice 8, at 245, -70, 35). The rest are things to examine, whose scripts open straight into their
-message (room 9's 77 to 89: "…catches your eye. Would you like to read it?"), with no test of the button in the
-script.
+empty first record. The point's box is block 3's 16-byte record of the same number: an offset from the place, then the
+half sizes in x and z and the height (negative, upward). Gob's Hideout's doors are 70 by 70 by 70; room 9's bookshelves
+are 104 by 10. The image's 32-byte definitions (Header[1]) are numbered the same way, and definition n names entry n at
++0xc.
 
-Nothing in the record says which points start on contact and which on the button. The executable starts an event entry
-through 0x1774a0(entry, kind). The table of entries is the word at 0x664070, and the kinds run from 0x7d0 to 0x7d6, plus
-0x7ef. Its callers include:
+The executable starts an entry through 0x1774a0(entry, kind); the table of entries is the word at 0x664070. The field's
+contact test (0x1f0a00) treats the player as a box 30 to each side and 100 tall about where they stand. It overlaps
+that box with each object's box and keeps the nearest, as a one-based number at 0x668dd0. The point checker (0x177da0)
+then decides by the definition:
 
-- 0x13864c, kind 0x7d0, entry 0xc3;
-- 0x138188 and 0x138988, kind 0x7d3, from an object's definition (+0x44, entry at +0xc, flags at +0x14, bit 0x400);
-- 0x1eb3b4, kind 0x7d6;
-- 0x1ecc9c, 0x1eccd0 and 0x1eccfc, kind 0x7ef. This is an object against object test that fires when the two are
-  within 100 units in x and z (40 for type 0x32) and between -250 and 46 apart in height.
+- +0x14 bit 0 starts the entry on contact, and not again while the player stays on the same entry. The doors (+0x14 =
+  1) are these.
+- Otherwise the entry starts on the button (bit 0x800000 of the pad word at $gp-0x7480). A point whose +0x12 has bit
+  0 or 0x2000 starts at once, and the rest must pass a facing test (0x177bc0) first. That test is not read yet, so ours
+  starts any such point on the button.
 
-The objects' definitions are not block 2's records (+0xc there is empty), so how block 2's points become objects, and
-their kinds, is still to read. Until then our field does not walk from room to room; circle cycles the stage's events
-in turn, which retail does not do.
+A door's script calls 0x79F3C8 (a fade), sets game value 0x1000 + n to 1 and warps. Ours now does the same: walking onto
+room 8's door 4 takes the field to room 9, and circle at a bookshelf starts its event. Circle no longer cycles through
+the stage's events.
+

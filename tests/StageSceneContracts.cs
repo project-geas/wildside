@@ -515,6 +515,33 @@ public partial class StageSceneContracts : Node
                             throw new InvalidOperationException($"A warp into d01 slice {d01Slice} stands Virginia at {dp}, not at its door ({wx}, {-wz}) in the field's axes.");
                         SaveScreen(Path.Combine(captureDir, $"d01_slice_{d01Slice}.png"));
                     }
+                    // walking onto a door starts its event (definition +0x14 bit 0) and the event's warp takes the room on:
+                    // room 8's point 4 stands at (245, -210, 315) and leads into slice 9
+                    ngScene.TakeWarp(new Wild3EventWarp(14, 8, 735, -69, 175, 1024));
+                    await Frames(5);
+                    if (ngScene.Field?.Actors.TryGetValue("0", out Node3D? doorWalker) == true)
+                    {
+                        ngScene.Field.SetActorPosition("0", new Vector3(245f, 210f, -315f));
+                        for (int f = 0; f < 120 && ngScene.StageSlice == 8; f++)
+                        {
+                            await Frames(1);
+                            ngScene.AdvanceEvent();
+                        }
+                        if (ngScene.StageSlice != 9)
+                            throw new InvalidOperationException($"Walking onto room 8's door to room 9 left the field in slice {ngScene.StageSlice}.");
+                        // a bookshelf (point 77, a thin box at 213, -70, 526) waits for the button
+                        await Frames(5);
+                        ngScene.Field.SetActorPosition("0", new Vector3(213f, 70f, -500f));
+                        await Frames(5);
+                        if (ngScene.EventStatus is Wol.Games.WildArms.Scripts.ScriptStatus.Running or Wol.Games.WildArms.Scripts.ScriptStatus.Waiting || ngScene.StageSlice != 9)
+                            throw new InvalidOperationException("Standing at a bookshelf started its event without the button.");
+                        ngScene._UnhandledInput(new InputEventAction { Action = "ps_circle", Pressed = true });
+                        await Frames(2);
+                        if (ngScene.EventStatus is not (Wol.Games.WildArms.Scripts.ScriptStatus.Running or Wol.Games.WildArms.Scripts.ScriptStatus.Waiting))
+                            throw new InvalidOperationException($"Circle at a bookshelf did not start its event (status {ngScene.EventStatus}).");
+                        SaveScreen(Path.Combine(captureDir, "d01_bookshelf.png"));
+                        for (int f = 0; f < 30 && ngScene.EventStatus == Wol.Games.WildArms.Scripts.ScriptStatus.Waiting; f++) { ngScene.AdvanceEvent(); await Frames(2); }
+                    }
                     foreach (var (townStage, file) in new[] { ("t01.bin", "08_ch1_boot_hill_t01.png"), ("t03.bin", "09_ch1_baskar_colony_t03.png") })
                     {
                         ngScene.Load(townStage, null);

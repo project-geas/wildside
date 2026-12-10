@@ -38,13 +38,22 @@ namespace Wol.Games.Wild3;
 /// disc holds 133 of them over its seventy-eight images, and every one of them gives the same two numbers, 128 and 258.
 /// </para>
 /// </summary>
-/// <summary>One 32-byte actor or prop definition from a stage event image's <c>Header[1]</c> table.</summary>
+/// <summary>
+/// One 32-byte actor or prop definition from a stage event image's <c>Header[1]</c> table. Definition n names event
+/// entry n at +0xC; the field reads two words of flags beside it when the player meets the object (0x177da0):
+/// <see cref="ContactFlags"/> (+0x12) and <see cref="EventFlags"/> (+0x14).
+/// </summary>
 public readonly record struct Wild3StageActorDef(
     int ActorId,
     short ModelSlot,
     short Flags,
-    short SubFlags)
+    short SubFlags,
+    short ContactFlags = 0,
+    short EventFlags = 0)
 {
+    /// <summary>The object's event starts as soon as the player touches it (+0x14 bit 0), as a door's does.</summary>
+    public bool StartsOnContact => (EventFlags & 1) != 0;
+
     /// <summary>True when this entry represents a rigged NPC character (<c>0xC000</c>).</summary>
     public bool IsCharacter => Flags == -16384;
 
@@ -829,7 +838,9 @@ public sealed class Wild3EventImage
             short modelSlot = BinaryPrimitives.ReadInt16LittleEndian(file.Slice(at + 4, 2));
             short flags = BinaryPrimitives.ReadInt16LittleEndian(file.Slice(at + 22, 2));
             short subFlags = BinaryPrimitives.ReadInt16LittleEndian(file.Slice(at + 26, 2));
-            defs.Add(new Wild3StageActorDef(i, modelSlot, flags, subFlags));
+            short contactFlags = BinaryPrimitives.ReadInt16LittleEndian(file.Slice(at + 18, 2));
+            short eventFlags = BinaryPrimitives.ReadInt16LittleEndian(file.Slice(at + 20, 2));
+            defs.Add(new Wild3StageActorDef(i, modelSlot, flags, subFlags, contactFlags, eventFlags));
         }
         return defs;
     }

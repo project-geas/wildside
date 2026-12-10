@@ -238,7 +238,59 @@ public partial class StageScene : Node3D
     public int LastConfirmedChoice { get; private set; } = -1;
     private Wild3SfxBank? _stageSfxBank;
     private string _campStatus = "";
-    private int _nextEventIndex = 1;
+
+    /// <summary>The room's event points (slice blocks 2 and 3), read when the slice loads.</summary>
+    private IReadOnlyList<Wild3EventPoint> _eventPoints = [];
+
+    /// <summary>The event entry of the point the player last touched, as retail keeps it (0x668dd0), or 0.</summary>
+    private int _contactEntry;
+
+    /// <summary>Whether an event the field started is still running.</summary>
+    private bool FieldEventRunning => _eventMachine is { Status: ScriptStatus.Running or ScriptStatus.Waiting };
+
+    /// <summary>
+    /// The point whose box the player's box overlaps, nearest first, as retail's contact test does (0x1f0a00): the
+    /// player is a box 30 to each side and 100 tall about where they stand, and each point's box is its place plus the
+    /// offset, out to its half sizes, up to its height. Places are in the disc's axes, so the player's are turned back.
+    /// </summary>
+    private Wild3EventPoint? TouchedPoint(Vector3 field)
+    {
+        float px = field.X, py = -field.Y, pz = -field.Z;
+        Wild3EventPoint? best = null;
+        float bestDistance = float.MaxValue;
+        foreach (Wild3EventPoint point in _eventPoints)
+        {
+            if (point.HalfX == 0 || point.HalfZ == 0) continue;
+            float cx = point.X + point.OffsetX, cy = point.Y + point.OffsetY, cz = point.Z + point.OffsetZ;
+            if (MathF.Abs(px - cx) > 30f + MathF.Abs(point.HalfX) || MathF.Abs(pz - cz) > 30f + MathF.Abs(point.HalfZ)) continue;
+            // heights grow upward as negative numbers: the player spans py-100..py and the box cy+height..cy
+            float boxTop = cy + Math.Min((int)point.Height, 0), boxBottom = cy + Math.Max((int)point.Height, 0);
+            if (py - 100f > boxBottom || py < boxTop) continue;
+            float distance = (px - cx) * (px - cx) + (pz - cz) * (pz - cz);
+            if (distance < bestDistance) { bestDistance = distance; best = point; }
+        }
+        return best;
+    }
+
+    /// <summary>
+    /// The field's event start as retail's (0x177da0): a point whose definition starts on contact (+0x14 bit 0, the
+    /// doors) runs its entry when the player comes onto it, and not again while they stay on the same entry; any other
+    /// point runs its entry when the player presses circle on it.
+    /// </summary>
+    private bool StartTouchedEvent(Vector3 field, bool buttonPressed)
+    {
+        if (_eventImage is not { } image || FieldEventRunning) return false;
+        Wild3EventPoint? touched = TouchedPoint(field);
+        int previous = _contactEntry;
+        _contactEntry = touched?.Entry ?? 0;
+        // the room's first frame only notes what the player stands on, so arriving on a door does not take it again
+        if (previous < 0) return false;
+        if (touched is not { } point || point.Entry >= image.EventEntries.Count) return false;
+        bool onContact = point.Entry < image.ActorDefinitions.Count && image.ActorDefinitions[point.Entry].StartsOnContact;
+        if (onContact ? previous == point.Entry : !buttonPressed) return false;
+        RunEvent(point.Entry);
+        return true;
+    }
     private float _dialogueRevealChars;
     private string[] _dialoguePages = [];
     private int _dialoguePageIndex;
@@ -845,6 +897,10 @@ public partial class StageScene : Node3D
         StageSlice = overrideSlice ?? _slots.SliceOf(Stage.Index);
         if (StageSlice < 0 && _map is not null)
             StageSlice = ResolveFirstOwnMapSlice(interpreter.EventData.ImageAt(Stage.Index), Stage.Index, _map.Slices.Count);
+
+        _eventPoints = _map is { } pointMap && StageSlice >= 0 && StageSlice < pointMap.Slices.Count
+            ? pointMap.EventPoints(pointMap.Slices[StageSlice]) : [];
+        _contactEntry = -1;
 
         // The stage's own area: the cells and the numbers the disc's map holds for it.
         Wild3MapSlice? area = null;
@@ -1493,7 +1549,6 @@ public partial class StageScene : Node3D
         _stageSfxBank = _content.LoadStageSfxBank(Stage.Index);
         if (!preserveLiveEvent)
         {
-            _nextEventIndex = 1;
             var eventVm = new Wild3EventVm(_content.World, catalog: _content.Catalog);
             eventVm.OnStageHook = HandleStageHook;
             ScriptOpcodeScan eventScan = eventVm.ScanAll(interpreter.EventData);
@@ -4055,6 +4110,7 @@ public partial class StageScene : Node3D
                 _field.SetCameraScriptMode(false);
             }
             Vector3 pos = playerNode.Position;
+            if (!ScriptCutsceneActive && !InOverworld) StartTouchedEvent(pos, false);
             if (_lastPlayerPos is { } prev)
             {
                 float dist = prev.DistanceTo(pos);
@@ -4500,13 +4556,9 @@ public partial class StageScene : Node3D
             GetViewport().SetInputAsHandled();
             return;
         }
-        if (@event.IsActionPressed("ps_circle") && _eventImage is { EventEntries.Count: > 1 })
-        {
-            int idx = _nextEventIndex % _eventImage.EventEntries.Count;
-            _nextEventIndex = idx + 1;
-            RunEvent(idx);
+        if (@event.IsActionPressed("ps_circle") && _field.Actors.TryGetValue("0", out Node3D? walker)
+            && StartTouchedEvent(walker.Position, true))
             GetViewport().SetInputAsHandled();
-        }
     }
 
     private void StepLiveEvent()
