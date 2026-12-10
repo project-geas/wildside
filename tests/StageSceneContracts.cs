@@ -433,6 +433,12 @@ public partial class StageSceneContracts : Node
                     throw new InvalidOperationException("Walking Gob's Hideout shows no GELLA and TIME counters, as the longplay does.");
                 if (counters.FindChild("EcnGauge", true, false) is not Control { Visible: true })
                     throw new InvalidOperationException("Walking Gob's Hideout shows no ECN gauge at the upper left, as the longplay does.");
+                // after TOOLS, nothing in the opening (671 s), where the party holds no tool; a held tool shows its 32 by
+                // 32 command icon (Jet's boomerang, 1730 s)
+                if (counters.FindChild("ToolIcon", true, false) is not TextureRect toolIcon || toolIcon.Texture is not null)
+                    throw new InvalidOperationException("The opening shows a tool after TOOLS, but the longplay shows none there.");
+                if (GetNode<Runtime.RetailContent>("/root/RetailContent").LoadCommandIcon(3) is not { } boomerang || boomerang.GetWidth() != 32)
+                    throw new InvalidOperationException("The boomerang's command icon (3) does not read from the executable.");
                 // a tap of R1 turns the walking camera 45 degrees (pi/64 a frame for 16 frames); L1 and R1 together put it back
                 if (ngScene.Field?.Camera is { } turnCam)
                 {

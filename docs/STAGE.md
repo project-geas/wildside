@@ -1400,3 +1400,16 @@ the longplay's cross at 59 against 108 for the next). The longplay's turn opens 
 (899.6 s): the gun (19) in the middle, the bag (17) above, the green figure (20) to the left, the star (18) dimmed to
 the right and the shield (21) below. Ours reads them as Fight, Escape and the System window on the first cross, and
 Shoot (or Reload), Item, Force and Defend on Fight's; what the dimmed cells offer when they are lit is not yet known.
+
+## The tool after TOOLS
+
+The executable names the twelve tools in a table at 0x2D6478: Tindercrest, Galecrest, Changecrest, Boomerang, Radar,
+Radical Sneakers, Bomb, Mighty Gloves, Grappling Hook, Freezer Doll, Steady Doll, Kramer Dolls (a message escape of
+type 7 reads it through 0x66B270). The first twelve command icons are the same tools in the same order, so a tool's
+icon is its number. The field draws the held tool's icon at (600, 8) of the picture, 32 by 32 in its frame (Jet's
+boomerang from 1730 s). The opening shows TOOLS with nothing after it (671 s), so a new game holds no tool; the world
+keeps the held tools as twelve bits, saved since save version 18. Open: the opcode that hands a tool over, and where
+the HUD's drawer reads the active tool.
+
+The Results window's button is a round dark button with a light ⊗ (946.6 s). It matches none of the small or large
+icons and none of the font's glyphs; its picture is still to be found.

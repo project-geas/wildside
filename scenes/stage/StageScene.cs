@@ -305,6 +305,20 @@ public partial class StageScene : Node3D
     private Control? _fieldCounters;
     private Texture2D? _counterDigits, _counterColon;
     private readonly List<TextureRect> _gellaDigits = [], _timeDigits = [];
+    private TextureRect? _toolIcon;
+
+    /// <summary>
+    /// The tool's icon after TOOLS: one of the battle's 32 by 32 command icons, at (600, 8) of the picture (the longplay
+    /// shows Jet's boomerang, icon 3, there at 1730 s), and nothing while the party holds no such tool. The first twelve
+    /// icons are the tools in the disc's own order (the name table at 0x2D6478), so a tool's icon is its number.
+    /// </summary>
+    private static int ToolIconOf(Wild3Tool tool) => tool switch
+    {
+        Wild3Tool.Tindercrest => 0, Wild3Tool.GaleCrest => 1, Wild3Tool.ChangeCrest => 2, Wild3Tool.Boomerang => 3,
+        Wild3Tool.Radar or Wild3Tool.Detector => 4, Wild3Tool.Accelerator => 5, Wild3Tool.Bombs => 6,
+        Wild3Tool.MightyGloves => 7, Wild3Tool.Lighter => 8, Wild3Tool.Freezer => 9, Wild3Tool.SteadyDoll => 10,
+        _ => 11,
+    };
 
     /// <summary>
     /// The field's counters as the longplay shows them at Gob's Hideout (picture coordinates of the 640 by 448 frame):
@@ -329,6 +343,8 @@ public partial class StageScene : Node3D
         Word(Wild3SysArchive.GellaWord, new Vector2(10f, 398f));
         Word(Wild3SysArchive.TimeWord, new Vector2(10f, 419f));
         Word(Wild3SysArchive.ToolsWord, new Vector2(533f, 15f));
+        _toolIcon = new TextureRect { Name = "ToolIcon", Position = new Vector2(600f, 8f), Size = new Vector2(32f, 32f), MouseFilter = Control.MouseFilterEnum.Ignore };
+        _fieldCounters.AddChild(_toolIcon);
         _counterDigits = _content.LoadSysPicture(Wild3SysArchive.CounterBlock, Wild3SysArchive.CounterSheetWidth,
             (Wild3SysArchive.CounterDigitX, Wild3SysArchive.CounterDigitY, Wild3SysArchive.CounterDigitCell * 10, Wild3SysArchive.CounterDigitHeight),
             Wild3SysArchive.CounterWordClut, false);
@@ -464,6 +480,11 @@ public partial class StageScene : Node3D
         }
         EnsureFieldCounters();
         _fieldCounters!.Visible = true;
+        if (_toolIcon is not null)
+        {
+            int tool = ToolIconOf(_content.World.ActiveTool);
+            _toolIcon.Texture = _content.World.HoldsTool(tool) ? _content.LoadCommandIcon(tool) : null;
+        }
         int gella = Math.Max(0, _content.World.Gella);
         long seconds = (long)_content.World.PlayTimeSeconds;
         string time = $"{Math.Min(999, seconds / 3600):000}:{seconds / 60 % 60:00}:{seconds % 60:00}";

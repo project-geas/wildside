@@ -317,7 +317,7 @@ public sealed class Wild3PartyMember(string name, int level, int maxHp, int maxM
 public sealed class Wild3World(int valueCount)
 {
     private const uint SaveMagic = 0x33415753; // "SWA3"
-    private const int SaveVersion = 17;
+    private const int SaveVersion = 18;
 
     /// <summary>How many values the campaign state holds.</summary>
     public int ValueCount { get; } = valueCount;
@@ -1234,6 +1234,17 @@ public sealed class Wild3World(int valueCount)
     public bool ScreenCustomize { get; set; }
     public bool ScreenSaverOff { get; set; }
 
+    /// <summary>
+    /// Which of the twelve tools the party holds, one bit per disc tool number (the executable's table at 0x2D6478:
+    /// Tindercrest, Galecrest, Changecrest, Boomerang, Radar, Radical Sneakers, Bomb, Mighty Gloves, Grappling Hook,
+    /// Freezer Doll, Steady Doll, Kramer Dolls). A new game holds none: the longplay's opening shows TOOLS with nothing
+    /// after it (671 s), and Jet's chapter opens holding the boomerang (1730 s), so a script hands tools out.
+    /// </summary>
+    public int ToolsHeld { get; set; }
+
+    /// <summary>Whether the party holds the tool numbered <paramref name="number"/> on the disc.</summary>
+    public bool HoldsTool(int number) => number is >= 0 and < 12 && (ToolsHeld & (1 << number)) != 0;
+
     /// <summary>When true, party members automatically reload when attempting to shoot with 0 bullets.</summary>
     public bool AutoReload { get; set; }
 
@@ -1696,6 +1707,7 @@ public sealed class Wild3World(int valueCount)
         OpenedDoors = 0;
         BattleSpeed = 2;
         ControllerCustomize = SoundMono = CompassOff = BattleCommandFixed = CursorMemory = ScreenCustomize = ScreenSaverOff = false;
+        ToolsHeld = 0;
         AutoReload = false;
         StoryBeat = Wild3StoryBeat.RunawayExpressIntro;
         _party.Clear();
@@ -1809,6 +1821,7 @@ public sealed class Wild3World(int valueCount)
         for (int i = 0; i < DrifterCount; i++) writer.Write(_drifterNames[i] ?? "");
         writer.Write((byte)((ControllerCustomize ? 1 : 0) | (SoundMono ? 2 : 0) | (CompassOff ? 4 : 0) | (BattleCommandFixed ? 8 : 0)
             | (CursorMemory ? 16 : 0) | (ScreenCustomize ? 32 : 0) | (ScreenSaverOff ? 64 : 0)));
+        writer.Write((ushort)ToolsHeld);
         writer.Flush();
         byte[] body = stream.ToArray();
         uint checksum = ComputeFnv1a(body);
@@ -2015,6 +2028,7 @@ public sealed class Wild3World(int valueCount)
             BattleCommandFixed = (system & 8) != 0; CursorMemory = (system & 16) != 0; ScreenCustomize = (system & 32) != 0;
             ScreenSaverOff = (system & 64) != 0;
         }
+        if (version >= 18) ToolsHeld = reader.ReadUInt16() & 0xFFF;
     }
 
     private static uint ComputeFnv1a(ReadOnlySpan<byte> data)
