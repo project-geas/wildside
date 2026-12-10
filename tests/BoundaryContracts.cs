@@ -1208,6 +1208,27 @@ public partial class BoundaryContracts : Node
                     throw new InvalidOperationException($"Expected Absorb affinity healing enemy, got {bEl.LastElementalAffinity}, hp={eAbs.Hp}.");
             }
 
+            // A summon spends all the caster's FP, however much, and deals in proportion: the longplay's Force menu reads
+            // "FP Cost ALL" at 43 FP, and Gallows's summon (5:50:16) takes him from 77 to 0.
+            {
+                long full = 0, part = 0;
+                for (int seed = 1; seed <= 20; seed++)
+                {
+                    var wAll = new Wild3World(64);
+                    wAll.Party.Add(new Wild3PartyMember("Gallows", 20, 900, 100, 60, 40, maxBullets: 6) { Magic = 120 });
+                    wAll.EquipMediumSlot(0, 0, 1);
+                    var bAll = new Wild3Battle(0, wAll, [new Wild3Enemy("Target", 99999, 10, 10, 10, 10)], randomSeed: seed);
+                    wAll.Party[0].Fp = 43;
+                    part += bAll.PartySummonGuardian(0);
+                    if (wAll.Party[0].Fp != 0)
+                        throw new InvalidOperationException($"A summon at 43 FP left {wAll.Party[0].Fp} FP; retail spends all.");
+                    wAll.Party[0].Fp = 100;
+                    full += bAll.PartySummonGuardian(0);
+                }
+                if (part <= 0 || part * 100 < full * 30 || part * 100 > full * 56)
+                    throw new InvalidOperationException($"A summon at 43 FP dealt {part} against {full} at 100; retail deals in proportion to the FP spent.");
+            }
+
             // Phase 177: Guardian Summon Null/Absorb affinity + Luck/Aim-boosted PartySteal idempotency contract.
             {
                 var wSm = new Wild3World(64);

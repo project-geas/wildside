@@ -93,6 +93,34 @@ public partial class BattleScene : Control
     /// </summary>
     private const float DiscModelScale = 0.1f;
 
+    /// <summary>
+    /// Where the party starts, from the executable's battle set-up (0x1707E0): every Drifter stands on a circle of 350
+    /// about the battle's middle (35 in the battle's units), a lone one straight across from the enemies. Each next one
+    /// steps 0.02 radians along the circle from the one before until the two stand as far apart as their two sizes,
+    /// 50 each (0x167314), so 0.30 radians; the row is then turned so its middle is straight across. The longplay's
+    /// first battle stands Virginia so, facing the hall's stairs with the Gobs far ahead of her (10:04).
+    /// The first Drifter stands at the right as the party faces the enemies and the last at the left: the longplay's
+    /// command turn behind Gallows (part 2, 23:27) sees Jet, Clive and Virginia stand off to his right in that order.
+    /// </summary>
+    private const float PartyRing = 35f, EnemyLine = -35f;
+
+    private static Vector3 PartyStartPlace(int index, int count)
+    {
+        const float radius = 350f, size = 50f, step = 0.02f;
+        var angles = new float[Math.Max(1, count)];
+        angles[0] = 3f * MathF.PI / 2f;
+        for (int i = 1; i < angles.Length; i++)
+        {
+            float angle = angles[i - 1];
+            do angle -= step;
+            while (2f * radius * MathF.Sin((angles[i - 1] - angle) / 2f) < size + size);
+            angles[i] = angle;
+        }
+        float turn = count <= 1 ? angles[0] - MathF.PI : (angles[^1] - MathF.PI / 2f) / 2f;
+        float at = angles[Math.Clamp(index, 0, angles.Length - 1)] - turn;
+        return new Vector3(-PartyRing * MathF.Sin(at), 0f, -PartyRing * MathF.Cos(at));
+    }
+
     /// <summary>Aims the battle camera from <paramref name="eye"/> at <paramref name="look"/>, both in the battle's own space.</summary>
     private void AimArenaCamera(Vector3 eye, Vector3 look)
     {
@@ -151,7 +179,7 @@ public partial class BattleScene : Control
         // the room is the field's to draw (its faces are sorted and culled for the field's own camera), so the battle's
         // picture is the field's, and its own viewport shows nothing
         if (_arenaViewport3D is not null) _arenaViewport3D.Visible = false;
-        AimArenaCamera(new Vector3(0f, 16.5f, 41f), new Vector3(0f, -1.0f, -2f));
+        AimArenaCamera(new Vector3(0f, 16.5f, PartyRing + 32.5f), new Vector3(0f, -1.0f, PartyRing - 10.5f));
     }
 
     /// <summary>
@@ -218,7 +246,7 @@ public partial class BattleScene : Control
             root.AddChild(new MeshInstance3D { Mesh = tool.Commit(), MaterialOverride = material });
         }
         _arenaSubViewport.AddChild(root);
-        AimArenaCamera(new Vector3(0f, 16.5f, 41f), new Vector3(0f, -1.0f, -2f));
+        AimArenaCamera(new Vector3(0f, 16.5f, PartyRing + 32.5f), new Vector3(0f, -1.0f, PartyRing - 10.5f));
     }
 
     private Control? _targetWindow;
@@ -1284,7 +1312,7 @@ public partial class BattleScene : Control
         "1 ARM - Precision ARM shot",
         "25+ FP - Multi-round ARM barrage",
         "25 FP - Cast Guardian Arcana",
-        "100 FP - Summon Guardian Medium",
+        "All FP - Summon Guardian Medium",
         "25 FP - Party-wide Mystic item",
         "0 FP - Pilfer item from foe",
         "0 FP - Refill ARM chamber",
@@ -1443,7 +1471,7 @@ public partial class BattleScene : Control
 
         _arenaCamera3D = new Camera3D { Fov = 42f };
         _arenaSubViewport.AddChild(_arenaCamera3D);
-        AimArenaCamera(new Vector3(0f, 16.5f, 41f), new Vector3(0f, -1.0f, -2f));
+        AimArenaCamera(new Vector3(0f, 16.5f, PartyRing + 32.5f), new Vector3(0f, -1.0f, PartyRing - 10.5f));
 
         _enemyRoot3D = new Node3D { Name = "Enemies3D" };
         _arenaSubViewport.AddChild(_enemyRoot3D);
@@ -1462,7 +1490,7 @@ public partial class BattleScene : Control
         {
             Name = "EnemyTargetRing3D",
             Mesh = new TorusMesh { InnerRadius = 3.2f, OuterRadius = 3.9f },
-            Position = new Vector3(0f, 0.22f, -10f),
+            Position = new Vector3(0f, 0.22f, EnemyLine),
             Visible = false,
             MaterialOverride = CreateEmissiveMaterial(new Color(1.0f, 0.44f, 0.18f), new Color(1.0f, 0.36f, 0.12f), 1.8f),
         };
@@ -1517,7 +1545,7 @@ public partial class BattleScene : Control
             Visible = false,
         };
         _arenaSubViewport.AddChild(_impactBurst3D);
-        _summonPillar3D = new Node3D { Name = "GuardianSummonPillar", Visible = false, Position = new Vector3(0f, 0f, -10f) };
+        _summonPillar3D = new Node3D { Name = "GuardianSummonPillar", Visible = false, Position = new Vector3(0f, 0f, EnemyLine) };
         var beamMat = CreateEmissiveMaterial(new Color(0.35f, 0.85f, 1.0f, 0.28f), new Color(0.35f, 0.85f, 1.0f), 1.8f, alpha: true, doubleSided: true);
         _summonPillar3D.AddChild(new MeshInstance3D
         {
@@ -2074,12 +2102,11 @@ public partial class BattleScene : Control
         _subMenuItems.Clear();
         _subMenuIndex = 0;
         int initPCount = _content.World.Party.Count;
-        float initPStartX = -0.5f * (initPCount - 1) * 7.2f;
         for (int pi = 0; pi < 4; pi++)
         {
-            float px = pi < initPCount ? initPStartX + pi * 7.2f : (pi - 1.5f) * 7.2f;
-            _cfPartyPos[pi] = new Vector3(px, 0f, 8.5f);
-            _cfPartyGoal[pi] = new Vector3(Math.Clamp(px + (_cfRng.NextSingle() - 0.5f) * 10f, -15f, 15f), 0f, 5f + _cfRng.NextSingle() * 9f);
+            Vector3 start = pi < initPCount ? PartyStartPlace(pi, initPCount) : PartyStartPlace(pi, 4);
+            _cfPartyPos[pi] = start;
+            _cfPartyGoal[pi] = start + new Vector3((_cfRng.NextSingle() - 0.5f) * 10f, 0f, (_cfRng.NextSingle() - 0.5f) * 9f);
             _cfPartyWait[pi] = 0.25f + pi * 0.35f;
             _cfPartyYaw[pi] = 0f;
         }
@@ -2110,9 +2137,9 @@ public partial class BattleScene : Control
                 float floorOffset = -bounds.Position.Y * scale;
                 float zArc = monsterIds.Length >= 3 && i == monsterIds.Length / 2 ? -3.0f : 0f;
                 mi.Rotation = new Vector3(0f, MathF.PI + ModelFront, 0f);
-                Vector3 baseEPos = new(startX + i * spacing, 0f, -10f + zArc);
+                Vector3 baseEPos = new(startX + i * spacing, 0f, EnemyLine + zArc);
                 _cfEnemyPos.Add(baseEPos);
-                _cfEnemyGoal.Add(new Vector3(Math.Clamp(baseEPos.X + (_cfRng.NextSingle() - 0.5f) * 12f, -15f, 15f), 0f, -14f + _cfRng.NextSingle() * 8f));
+                _cfEnemyGoal.Add(new Vector3(Math.Clamp(baseEPos.X + (_cfRng.NextSingle() - 0.5f) * 12f, -15f, 15f), 0f, EnemyLine - 4f + _cfRng.NextSingle() * 8f));
                 _cfEnemyWait.Add(0.4f + i * 0.45f);
                 _cfEnemyYaw.Add(MathF.PI);
                 _cfEnemyFloorOffset.Add(floorOffset);
@@ -2122,7 +2149,7 @@ public partial class BattleScene : Control
             }
             else
             {
-                Vector3 baseEPos = new(startX + i * spacing, 0f, -10f);
+                Vector3 baseEPos = new(startX + i * spacing, 0f, EnemyLine);
                 _cfEnemyPos.Add(baseEPos);
                 _cfEnemyGoal.Add(baseEPos);
                 _cfEnemyWait.Add(1f);
@@ -2214,8 +2241,8 @@ public partial class BattleScene : Control
             _skillBannerLabel.Modulate = new Color(1f, 0.86f, 0.34f);
             _skillBannerPanel.Visible = true;
             _damagePopupTimer = 1.6f;
-            _actionCamEye = new Vector3(-16f, 12f, 30f);
-            _actionCamLook = new Vector3(0f, 6f, -10f);
+            _actionCamEye = new Vector3(-16f, 12f, PartyRing + 21.5f);
+            _actionCamLook = new Vector3(0f, 6f, EnemyLine);
             _actionCamTimer = 0.9f;
         }
         else if (Battle.Initiative != Wild3EncounterInitiative.Normal && _skillBannerPanel is not null && _skillBannerLabel is not null)
@@ -2844,8 +2871,8 @@ public partial class BattleScene : Control
                 _subMenuItems.Add(new SubMenuEntry($"{sp.Name} [{sp.FpCost} FP]", Wild3BattleCommandKind.MediumArcana, ai, !sp.TargetsAlly && !sp.TargetsAllEnemies, $"{sp.Element} Arcana ({sp.FpCost} FP)"));
             }
             _subMenuItems.Add(new SubMenuEntry($"Gatling [25+ FP, {actor.Bullets}b]", Wild3BattleCommandKind.Gatling, 0, true, "Unload multiple ARM rounds using Force Points"));
-            if (actor.Fp >= 100 && (actor.EquippedMediumId >= 0 || actor.MediumSlot1 >= 0 || actor.MediumSlot2 >= 0))
-                _subMenuItems.Add(new SubMenuEntry("Summon Guardian [100 FP]", Wild3BattleCommandKind.Summon, Math.Max(0, battle.SelectBestMediumSlot(_activeMember, _selectedEnemy)), false, "Invoke equipped Guardian for massive damage"));
+            if (actor.Fp >= 1 && (actor.EquippedMediumId >= 0 || actor.MediumSlot1 >= 0 || actor.MediumSlot2 >= 0))
+                _subMenuItems.Add(new SubMenuEntry("Summon Guardian [ALL FP]", Wild3BattleCommandKind.Summon, Math.Max(0, battle.SelectBestMediumSlot(_activeMember, _selectedEnemy)), false, "Invoke equipped Guardian for massive damage"));
             if (actor.Bullets == 0 && actor.Fp >= 100)
                 _subMenuItems.Add(new SubMenuEntry("Finest Arts [100 FP]", Wild3BattleCommandKind.FinestArts, 0, true, "Unleash empty-clip 100 FP finisher"));
             _subMenuItems.Add(new SubMenuEntry("Mystic [25 FP]", Wild3BattleCommandKind.Mystic, 0, false, "Amplify a healing item across the whole party"));
@@ -3012,7 +3039,7 @@ public partial class BattleScene : Control
             Wild3PartyMember actor = _content.World.Party[step.ActorIndex];
             int meshIdx = DrifterMeshIndex(actor.Name);
             Vector3 aPos = meshIdx >= 0 && meshIdx < 4 ? _cfPartyPos[meshIdx] : new Vector3(0f, 0f, 8f);
-            Vector3 tPos = step.TargetIndex >= 0 && step.TargetIndex < _cfEnemyPos.Count ? _cfEnemyPos[step.TargetIndex] : new Vector3(0f, 0f, -10f);
+            Vector3 tPos = step.TargetIndex >= 0 && step.TargetIndex < _cfEnemyPos.Count ? _cfEnemyPos[step.TargetIndex] : new Vector3(0f, 0f, EnemyLine);
             Vector3 toTarget = tPos - aPos;
             if (toTarget.LengthSquared() > 0.01f && meshIdx >= 0 && meshIdx < 4)
                 _cfPartyYaw[meshIdx] = MathF.Atan2(-toTarget.X, -toTarget.Z);
@@ -3088,7 +3115,7 @@ public partial class BattleScene : Control
             Wild3Enemy en = battle.Enemies[step.ActorIndex];
             Wild3PartyMember victim = _content.World.Party[step.TargetIndex];
             int vMeshIdx = DrifterMeshIndex(victim.Name);
-            Vector3 ePos = step.ActorIndex < _cfEnemyPos.Count ? _cfEnemyPos[step.ActorIndex] : new Vector3(0f, 0f, -10f);
+            Vector3 ePos = step.ActorIndex < _cfEnemyPos.Count ? _cfEnemyPos[step.ActorIndex] : new Vector3(0f, 0f, EnemyLine);
             Vector3 vPos = vMeshIdx >= 0 && vMeshIdx < 4 ? _cfPartyPos[vMeshIdx] : new Vector3(0f, 0f, 8f);
             Vector3 toVictim = vPos - ePos;
             if (toVictim.LengthSquared() > 0.01f && step.ActorIndex < _cfEnemyYaw.Count)
@@ -3128,7 +3155,7 @@ public partial class BattleScene : Control
             int tgt = step.TargetIndex;
             if (tgt < 0 || tgt >= battle.Enemies.Count || !battle.Enemies[tgt].Alive)
                 tgt = FirstLivingEnemyIndex();
-            Vector3 tPos = tgt >= 0 && tgt < _cfEnemyPos.Count ? _cfEnemyPos[tgt] : new Vector3(0f, 0f, -10f);
+            Vector3 tPos = tgt >= 0 && tgt < _cfEnemyPos.Count ? _cfEnemyPos[tgt] : new Vector3(0f, 0f, EnemyLine);
             switch (step.Kind)
             {
                 case Wild3BattleCommandKind.Attack:
@@ -3194,8 +3221,8 @@ public partial class BattleScene : Control
                     }
                     else
                     {
-                        ShowProjectedPopup("NEED 100 FP!", new Color(1f, 0.55f, 0.35f), _cfPartyPos[Math.Clamp(DrifterMeshIndex(actor.Name), 0, 3)]);
-                        _logLabel.Text = $"{actor.Name} needs 100 FP to Summon!";
+                        ShowProjectedPopup("NEED FP!", new Color(1f, 0.55f, 0.35f), _cfPartyPos[Math.Clamp(DrifterMeshIndex(actor.Name), 0, 3)]);
+                        _logLabel.Text = $"{actor.Name} needs FP to Summon!";
                     }
                     break;
                 }
@@ -3314,7 +3341,7 @@ public partial class BattleScene : Control
     private void TriggerEnemyHitFx(int enemyIdx, int dmg, bool critical, string summary)
     {
         if (Battle is not { } battle || enemyIdx < 0 || enemyIdx >= battle.Enemies.Count) return;
-        Vector3 ePos = enemyIdx < _cfEnemyPos.Count ? _cfEnemyPos[enemyIdx] : new Vector3(0f, 0f, -10f);
+        Vector3 ePos = enemyIdx < _cfEnemyPos.Count ? _cfEnemyPos[enemyIdx] : new Vector3(0f, 0f, EnemyLine);
         ShowProjectedPopup(critical ? $"CRIT {dmg}!" : $"{dmg}", critical ? new Color(1f, 0.88f, 0.22f) : new Color(1f, 0.96f, 0.78f), ePos);
         PlayBattleSfx(critical ? 2 : 1);
         if (_impactBurst3D is not null)
@@ -4078,7 +4105,6 @@ public partial class BattleScene : Control
         }
         foreach (Node3D dn in _partyDrifters3D) dn.Visible = false;
         int pCount = battle.World.Party.Count;
-        float pStartX = -0.5f * (pCount - 1) * 7.2f;
         for (int i = 0; i < pCount; i++)
         {
             Wild3PartyMember pm = battle.World.Party[i];
@@ -4104,8 +4130,7 @@ public partial class BattleScene : Control
                     hm.Emission = sc;
                 }
             }
-            float baseX = pStartX + i * 7.2f;
-            d.Position = new Vector3(baseX, ko ? 1.1f : 0f, 6.5f);
+            d.Position = PartyStartPlace(i, pCount) + new Vector3(0f, ko ? 1.1f : 0f, 0f);
             d.RotationDegrees = ko ? new Vector3(0f, 0f, 88f) : Vector3.Zero;
         }
         if (battle.Outcome == Wild3BattleOutcome.Ongoing && _activeMember >= 0 && _activeMember < pCount && battle.World.Party[_activeMember].Hp > 0)
@@ -4492,11 +4517,11 @@ public partial class BattleScene : Control
                     _commandHintLabel.Text = CommandHints[_selectedCommand];
             }
             else if (_selectedCommand == 3 && !hasMedium) _commandHintLabel.Text = "Equip a Guardian Medium in Camp to Summon!";
-            else if (_selectedCommand == 3 && active is { Fp: >= 100 } && Battle is not null && Battle.SelectBestMediumSlot(_activeMember, _selectedEnemy) is >= 0 and var bestSlot)
+            else if (_selectedCommand == 3 && active is { Fp: >= 1 } && Battle is not null && Battle.SelectBestMediumSlot(_activeMember, _selectedEnemy) is >= 0 and var bestSlot)
             {
                 int medId = active.GetMediumSlot(bestSlot);
                 string gName = _content?.Catalog is { } gCat && medId >= 0 && medId < gCat.GuardianNames.Count ? gCat.GuardianNames[medId] : "Guardian";
-                _commandHintLabel.Text = $"100 FP - Summon {gName} ({Wild3Catalog.GuardianElement(medId)})!";
+                _commandHintLabel.Text = $"All FP - Summon {gName} ({Wild3Catalog.GuardianElement(medId)})!";
             }
             else if (_selectedCommand == 4 && mysticReviveReady && active is { Fp: >= 25 }) _commandHintLabel.Text = "25 FP - MYSTIC Revive Fruit (Revive All Fallen)!";
             else if (_selectedCommand == 4 && hasMysticRemedy && active is { Fp: >= 25 }) _commandHintLabel.Text = "25 FP - MYSTIC Remedy (Cure Party Status)!";
@@ -4664,16 +4689,15 @@ public partial class BattleScene : Control
             }
         }
         int pCount = _content.World.Party.Count;
-        float pStartX = -0.5f * (pCount - 1) * 7.2f;
         for (int i = 0; i < pCount; i++)
         {
             int meshIdx = DrifterMeshIndex(_content.World.Party[i].Name);
             if (meshIdx < 0 || meshIdx >= _partyDrifters3D.Count) continue;
-            float baseX = pStartX + i * 7.2f;
+            Vector3 basePlace = PartyStartPlace(i, pCount);
             var dMi = _partyDrifters3D[meshIdx].GetNodeOrNull<MeshInstance3D>("RetailDrifterMesh");
             if (_content.World.Party[i].Hp <= 0)
             {
-                _partyDrifters3D[meshIdx].Position = new Vector3(baseX, 0f, 8.5f);
+                _partyDrifters3D[meshIdx].Position = basePlace;
                 _partyDrifters3D[meshIdx].Rotation = new Vector3(0f, ModelFront, 0f);
                 if (!_drifterWasKo[meshIdx])
                 {
@@ -4697,7 +4721,7 @@ public partial class BattleScene : Control
             _drifterWasKo[meshIdx] = false;
             if (Battle?.Outcome == Wild3BattleOutcome.Victory)
             {
-                _partyDrifters3D[meshIdx].Position = new Vector3(baseX, 0f, 5.5f);
+                _partyDrifters3D[meshIdx].Position = basePlace;
                 _partyDrifters3D[meshIdx].Rotation = new Vector3(0f, MathF.PI + ModelFront, 0f);
                 ArrayMesh[] vicFrames = _content.LoadDrifterBattleClipFrames(meshIdx, Wild3DrifterBattleClip.Victory);
                 if (vicFrames.Length > 0 && dMi is not null)
@@ -4737,9 +4761,7 @@ public partial class BattleScene : Control
                         if (_cfPartyWait[meshIdx] <= 0f)
                         {
                             _cfPartyWait[meshIdx] = 1.1f + _cfRng.NextSingle() * 1.5f;
-                            float gx = Math.Clamp(baseX + (_cfRng.NextSingle() - 0.5f) * 14f, -16f, 16f);
-                            float gz = 3.5f + _cfRng.NextSingle() * 11.5f;
-                            _cfPartyGoal[meshIdx] = new Vector3(gx, 0f, gz);
+                            _cfPartyGoal[meshIdx] = basePlace + new Vector3((_cfRng.NextSingle() - 0.5f) * 14f, 0f, (_cfRng.NextSingle() - 0.5f) * 11.5f);
                         }
                     }
                 }
@@ -4752,7 +4774,7 @@ public partial class BattleScene : Control
                 float swayZ = MathF.Cos(_reticleBobTime * 1.2f + i * 0.9f) * 0.35f;
                 float stepForward = i == _activeMember ? -2.2f : 0f;
                 _partyDrifters3D[meshIdx].Rotation = new Vector3(0f, ModelFront, 0f);
-                _partyDrifters3D[meshIdx].Position = new Vector3(baseX + swayX, 0f, 6.5f + swayZ + stepForward);
+                _partyDrifters3D[meshIdx].Position = basePlace + new Vector3(swayX, 0f, swayZ - 2f + stepForward);
             }
 
             Wild3DrifterBattleClip activeClip = isRunningCf
@@ -4864,7 +4886,7 @@ public partial class BattleScene : Control
                         if (_cfEnemyWait[ei] <= 0f)
                         {
                             _cfEnemyWait[ei] = 1.4f + _cfRng.NextSingle() * 1.8f;
-                            _cfEnemyGoal[ei] = new Vector3(-15f + _cfRng.NextSingle() * 30f, 0f, -15f + _cfRng.NextSingle() * 11f);
+                            _cfEnemyGoal[ei] = new Vector3(-15f + _cfRng.NextSingle() * 30f, 0f, EnemyLine - 5f + _cfRng.NextSingle() * 11f);
                         }
                     }
                 }
@@ -5065,7 +5087,7 @@ public partial class BattleScene : Control
                 int living = 0;
                 for (int ei = 0; ei < _cfEnemyPos.Count && ei < (Battle?.Enemies.Count ?? 0); ei++)
                     if (Battle!.Enemies[ei].Alive) { field += _cfEnemyPos[ei]; living++; }
-                field = living > 0 ? field / living : chooser + new Vector3(0f, 0f, -10f);
+                field = living > 0 ? field / living : chooser + new Vector3(0f, 0f, EnemyLine);
                 Vector3 ahead = new Vector3(field.X - chooser.X, 0f, field.Z - chooser.Z);
                 ahead = ahead.LengthSquared() > 0.01f ? ahead.Normalized() : new Vector3(0f, 0f, -1f);
                 Vector3 right = ahead.Cross(Vector3.Up).Normalized();
@@ -5142,7 +5164,7 @@ public partial class BattleScene : Control
         {
             Vector3 ep = _selectedEnemy >= 0 && _selectedEnemy < _enemyMeshes3D.Count
                 ? _enemyMeshes3D[_selectedEnemy].Position
-                : new Vector3(0f, 0f, -10f);
+                : new Vector3(0f, 0f, EnemyLine);
             _summonPillar3D.Position = new Vector3(ep.X, 0f, ep.Z);
             if (_summonPillar3D.GetNodeOrNull<MeshInstance3D>("Beam")?.MaterialOverride is StandardMaterial3D bm)
             {
@@ -5172,8 +5194,8 @@ public partial class BattleScene : Control
             _skillBannerLabel.Modulate = col;
             _skillBannerPanel.Visible = true;
         }
-        _actionCamEye = new Vector3(16f, 11f, 28f);
-        _actionCamLook = new Vector3(0f, 9f, -10f);
+        _actionCamEye = new Vector3(16f, 11f, PartyRing + 19.5f);
+        _actionCamLook = new Vector3(0f, 9f, EnemyLine);
         _actionCamTimer = 1.15f;
     }
 

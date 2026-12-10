@@ -885,9 +885,12 @@ public sealed class Wild3Battle
 
     public int PartySummonGuardian(int memberIndex, int mediumSlot = 0)
     {
-        if (!TryResolvePartyMember(memberIndex, out Wild3PartyMember actor, 100)) return 0;
+        // a summon is offered at any FP and spends all of it (the longplay's Force menu reads "FP Cost ALL" at 43 FP, and
+        // Gallows's summon at 5:50:16 takes him from 77 to 0); the records allow 1 to 100
+        if (!TryResolvePartyMember(memberIndex, out Wild3PartyMember actor, 1)) return 0;
         int medId = actor.GetMediumSlot(mediumSlot);
         if (medId < 0) return 0;
+        int spent = Math.Clamp(actor.Fp, 1, 100);
         actor.Fp = 0;
         LastElementalAffinity = Wild3Affinity.Normal;
         Wild3Element elem = Wild3Catalog.GuardianElement(medId);
@@ -897,9 +900,9 @@ public sealed class Wild3Battle
             if (!enemy.Alive) continue;
             int effMag = actor.SpellPower + Wild3World.TotalMediumBonus(actor).Mag;
             int effMdf = enemy.MagicDefenseHalved ? enemy.MagicDefense / 2 : enemy.MagicDefense;
-            // the executable's summon (kind 3, 0x212FE4): (MAG x power - MGR), times the caster's 9942 in hundredths
-            // (taken as the FP spent, all 100 here), then 80 to 119 percent; the Guardians' records carry power 8
-            int baseDmg = Math.Max(0, (effMag * SummonPower - effMdf) * 100 / 100) * (80 + _random.Next(40)) / 100;
+            // the executable's summon (kind 3, 0x212FE4): (MAG x power - MGR), times the caster's 9942 in hundredths, the
+            // FP spent, then 80 to 119 percent; the Guardians' records carry power 8
+            int baseDmg = Math.Max(0, (effMag * SummonPower - effMdf) * spent / 100) * (80 + _random.Next(40)) / 100;
             if (actor.SorceryRank > 0) baseDmg = baseDmg * (100 + actor.SorceryRank * 15) / 100;
             totalDamage += ApplyElementalHit(baseDmg, elem, enemy);
         }
