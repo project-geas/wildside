@@ -2001,7 +2001,32 @@ camera's table is still not found.
 Part 1's banners (one frame a second, the banner's brown edge and tan face) give 765 command runs. Blue gems are
 plain and enemy actions, red gems Medium and Drifter skills, purple gems Arcana. The first damaging spell is Gallows'
 Refrigerate at 4062 s and 4075 s: Gallows at 136/157 HP is level 4 in the executable's table (MAG 33), and his two
-casts hit the spiky foe that uses "Prickly" for 181 and 135, both drawn in red. That foe is most likely the Pillbug
-(monster 83: level 3, MGR 2, water code 1). The two hits are 34% apart, so retail's spell damage has a wide random
-spread, and two samples cannot fix its multiplier, spread and what code 1 does together; the field's spell formulas
-stay our own until the executable's damage routine is read.
+casts hit the Pillbug (monster 83, MGR 2), which uses "Prickly", for 181 and 135.
+
+## Battle damage in the executable
+
+The battle's actors are 10,848 bytes each from 0x576E90. At the start of a battle 0x2079E0 fills a Drifter's from the
+status window's combiner (0x18D540): ATT at 9944, DEF 9946, MAG 9948, MGR 9950, AIM's base 9952, EVA 9954, RFX 9956,
+ATT's base 9958 and AIM 9960. Actions are 60-byte records from 0x468950 (pointer at 0x5B99F0, set by 0x16CC30): the
+element bits at +0, FP at +2 and +4, power at +6, flags at +8 and +9, kind at +12 (1 is a spell) and a special formula
+type at +40. The damage routine (0x20D3F0) reads the kind into one register and the power, plus the levels of skills 45
+and 46, into another, and then:
+
+- a spell (0x212B48): (MAG x power x m / 16 - MGR x g) x 3/4, at least 0, times (80 + rand % 40) / 100;
+- an attack (0x21259C): (ATT x power x m / 16 - DEF x g x f) times (80 + rand % 40) / 100.
+
+m is 16, or 12 when the target's byte 9969 (attacks) or 9971 (spells) is set, and 4 less again under the state at
+10136. g is 1 on the ordinary path (0x2101B4) and 0 when skill 28 applies (0x210580). f is 0 when the action's +62 is
+set. Petrify, Pressure and Refrigerate (records 25, 29 and 30) carry power 2.
+
+Then 0x201450 matches the action's element bits against the target's eight halfwords at 10032, one an element and
+each a set of bits, tested in this order: 32 and 16 (codes 6 and 5, no damage, with an effect), 8 absorb (4), 4 null
+(3), 2 resist (2), 1 weak (1). Through the table at 0x4DB560 a weakness multiplies by 3 plus a quarter of skill 40's
+level, resistance divides by 3, null gives 0 and absorption negates. A monster's halfwords are its BTLMON sub-block 7
+values from +0x48, so the Pillbug's water value 1 is a weakness, Armordrake's earth 1 and wind 2 are weakness and
+resistance, and the Leprechaun's light 4 is null.
+
+Gallows' Refrigerate on the Pillbug is so 3 x (MAG x 2 - 2) x 3/4 at 80 to 119 percent: 123 to 183 at MAG 36, which
+holds the longplay's 135 and 181 (MAG 33 alone tops out at 171, so his Medium adds a few points). The field's single-
+target Arcana now uses this formula at power 2 and the executable's affinity bits and factors; summons and Extension
+keep their own figures until their records are read.

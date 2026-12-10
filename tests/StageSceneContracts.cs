@@ -993,7 +993,7 @@ public partial class StageSceneContracts : Node
                 if (arg.StartsWith("--capture-camp-garden=", StringComparison.Ordinal))
                 {
                     var worldRef = GetNode<Runtime.RetailContent>("/root/RetailContent").World;
-                    worldRef.RecordDefeatedMonster(8);   // Armordrake (Lv29, 7000 HP, Weak:Wind, Resist:Earth)
+                    worldRef.RecordDefeatedMonster(8);   // Armordrake (Lv29, 7000 HP, Weak:Earth, Resist:Wind)
                     worldRef.RecordDefeatedMonster(120); // Critter (Lv21, 190 HP)
                     scene.CycleCampPage(2);
                     if (scene.CycleCampBestiary(0) != 8)
@@ -1606,12 +1606,16 @@ public partial class StageSceneContracts : Node
                     throw new InvalidOperationException($"Gob's actions read {string.Join(",", gobStats.Actions ?? [])}, not 209,214,248,529.");
                 var drakeStats = monsters.DecodeStats(monStream, 8)
                     ?? throw new InvalidOperationException("Wild3MonsterArchive did not decode Armordrake (8) stats.");
-                if (drakeStats.MaxHp != 7000 || drakeStats.WeakElement != Wild3Element.Wind || drakeStats.ResistElement != Wild3Element.Earth)
+                if (drakeStats.MaxHp != 7000 || drakeStats.WeakElement != Wild3Element.Earth || drakeStats.ResistElement != Wild3Element.Wind)
                     throw new InvalidOperationException($"Armordrake elemental affinity mismatch: HP={drakeStats.MaxHp} weak={drakeStats.WeakElement} resist={drakeStats.ResistElement}.");
                 var lepStats = monsters.DecodeStats(monStream, 121)
                     ?? throw new InvalidOperationException("Wild3MonsterArchive did not decode Leprechaun (121) stats.");
-                if (lepStats.Affinities.Light != Wild3Affinity.Absorb)
-                    throw new InvalidOperationException($"Leprechaun (121) Light affinity decoded as {lepStats.Affinities.Light}, not Absorb.");
+                if (lepStats.Affinities.Light != Wild3Affinity.Null || lepStats.Affinities.Fire != Wild3Affinity.Weak)
+                    throw new InvalidOperationException($"Leprechaun (121) affinities decoded as Light {lepStats.Affinities.Light}, Fire {lepStats.Affinities.Fire}, not the executable's null (4) and weak (1).");
+                var pillbugStats = monsters.DecodeStats(monStream, 83)
+                    ?? throw new InvalidOperationException("Wild3MonsterArchive did not decode Pillbug (83) stats.");
+                if (pillbugStats.Affinities.Water != Wild3Affinity.Weak)
+                    throw new InvalidOperationException($"Pillbug (83) Water affinity decoded as {pillbugStats.Affinities.Water}, not weak: the longplay's Refrigerate hits it for 135 and 181.");
                 var critterSfx = monsters.DecodeSfxInfo(monStream, 120)
                     ?? throw new InvalidOperationException("Wild3MonsterArchive.DecodeSfxInfo(120) did not read SShd header.");
                 if (critterSfx.HdBytes <= 0 || critterSfx.BdBytes <= 0)

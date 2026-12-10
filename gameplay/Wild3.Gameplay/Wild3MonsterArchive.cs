@@ -38,7 +38,7 @@ public enum Wild3MonsterAnimClip : int
     Special = 10,
 }
 
-/// <summary>Retail <c>BTL/BTLMON.BIN</c> sub-block 7 elemental affinity code (<c>+0x48..+0x56</c>).</summary>
+/// <summary>A monster's affinity for one element, decoded from the bits of <c>BTL/BTLMON.BIN</c> sub-block 7 (<c>+0x48..+0x56</c>).</summary>
 public enum Wild3Affinity : byte
 {
     Normal = 0,
@@ -257,7 +257,15 @@ public sealed class Wild3MonsterArchive
             actions.Add(action);
         }
 
-        static Wild3Affinity ToAffinity(ushort raw) => raw <= 4 ? (Wild3Affinity)raw : Wild3Affinity.Normal;
+        // each element's value is a set of bits, which the executable (0x201450) tests in this order: 32 and 16 (no
+        // damage, with an effect), 8 absorb, 4 null, 2 resist, 1 weak
+        static Wild3Affinity ToAffinity(ushort raw) =>
+            (raw & 0x30) != 0 ? Wild3Affinity.Null
+            : (raw & 8) != 0 ? Wild3Affinity.Absorb
+            : (raw & 4) != 0 ? Wild3Affinity.Null
+            : (raw & 2) != 0 ? Wild3Affinity.Resist
+            : (raw & 1) != 0 ? Wild3Affinity.Weak
+            : Wild3Affinity.Normal;
         var aff = new Wild3ElementAffinities(
             Fire: ToAffinity(BinaryPrimitives.ReadUInt16LittleEndian(s.Slice(0x48, 2))),
             Water: ToAffinity(BinaryPrimitives.ReadUInt16LittleEndian(s.Slice(0x4A, 2))),

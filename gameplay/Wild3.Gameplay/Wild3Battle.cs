@@ -607,15 +607,16 @@ public sealed class Wild3Battle
         LastElementalAffinity = aff;
         switch (aff)
         {
+            // the executable's affinity step (0x2134E4): weak triples, resist divides by 3, null zeroes, absorb heals
             case Wild3Affinity.Weak:
             {
-                int dmg = Math.Max(1, baseDamage * 2);
+                int dmg = Math.Max(1, baseDamage * 3);
                 target.Hp = Math.Max(0, target.Hp - dmg);
                 return dmg;
             }
             case Wild3Affinity.Resist:
             {
-                int dmg = Math.Max(1, baseDamage / 2);
+                int dmg = Math.Max(1, baseDamage / 3);
                 target.Hp = Math.Max(0, target.Hp - dmg);
                 return dmg;
             }
@@ -1129,6 +1130,12 @@ public sealed class Wild3Battle
         return actual;
     }
 
+    /// <summary>
+    /// The power of the first damaging Arcana, from the executable's ability records (0x468950, 60 bytes each, power
+    /// at +6): Petrify, Pressure and Refrigerate all carry 2.
+    /// </summary>
+    public const int ArcanaPower = 2;
+
     /// <summary>Casts an elemental Force/Arcana skill spending <paramref name="fpCost"/> FP against <paramref name="enemyIndex"/>.</summary>
     public int PartyArcana(int memberIndex, int enemyIndex, int fpCost = 25, Wild3Element element = Wild3Element.None)
     {
@@ -1139,7 +1146,8 @@ public sealed class Wild3Battle
         Wild3Element elem = element != Wild3Element.None ? element : (bestSlot >= 0 ? Wild3Catalog.GuardianElement(actor.GetMediumSlot(bestSlot)) : Wild3Element.None);
         int effMDef = target.MagicDefenseHalved ? target.MagicDefense / 2 : target.MagicDefense;
         int effMag = actor.SpellPower + Wild3World.TotalMediumBonus(actor).Mag;
-        int baseDmg = Math.Max(1, effMag * 4 * 100 / (100 + Math.Max(0, effMDef)));
+        // the executable's spell damage (0x212B48): (MAG x power - MGR) x 3/4, at least 0, then 80 to 119 percent
+        int baseDmg = Math.Max(0, (effMag * ArcanaPower - effMDef) * 3 / 4) * (80 + _random.Next(40)) / 100;
         if (actor.SorceryRank > 0) baseDmg = baseDmg * (100 + actor.SorceryRank * 15) / 100;
         int damage = ApplyElementalHit(baseDmg, elem, target);
         TotalDamageDealt += damage;

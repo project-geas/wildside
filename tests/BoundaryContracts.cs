@@ -340,8 +340,8 @@ public partial class BoundaryContracts : Node
                 20,
                 worldD,
                 [
-                    new Wild3Enemy("Boss", 500, 999, 10, 100, 100, level: 10, weakElement: Wild3Element.Fire),
-                    new Wild3Enemy("Add", 300, 10, 10, 50, 50, level: 8, weakElement: Wild3Element.Fire),
+                    new Wild3Enemy("Boss", 5000, 999, 10, 100, 100, level: 10, weakElement: Wild3Element.Fire),
+                    new Wild3Enemy("Add", 3000, 10, 10, 50, 50, level: 8, weakElement: Wild3Element.Fire),
                 ],
                 randomSeed: 3);
             if (forceBattle.AnalyzeEnemy(0) is not { Name: "Boss", WeakElement: Wild3Element.Fire })
@@ -1154,6 +1154,24 @@ public partial class BoundaryContracts : Node
                 wCu.SetItemCount(Wild3ItemIds.Magicleanser, 1);
                 if (bCu.PartyCureBestStatusItem(0) != Wild3ItemIds.Magicleanser || wCu.Party[0].Status != Wild3Status.None)
                     throw new InvalidOperationException("PartyCureBestStatusItem did not use Magicleanser for Glass.");
+            }
+
+            // The executable's spell damage: (MAG x 2 - MGR) x 3/4 at 80 to 119 percent, tripled on a weakness. Gallows
+            // (MAG 36 here) casting Refrigerate on the water-weak Pillbug (MGR 2) gives 52 before the spread, so 123 to
+            // 183, which holds the longplay's 135 and 181.
+            {
+                var wSp = new Wild3World(64);
+                wSp.Party.Add(new Wild3PartyMember("Gallows", 4, 157, 30, 24, 26) { Magic = 36, MagicDefense = 32 });
+                for (int seed = 0; seed < 40; seed++)
+                {
+                    var bug = new Wild3Enemy("Pillbug", 54000, 15, 64, 0, 0, magicDefense: 2,
+                        affinities: new Wild3ElementAffinities(Water: Wild3Affinity.Weak));
+                    var bSp = new Wild3Battle(0, wSp, [bug], randomSeed: seed);
+                    wSp.Party[0].Fp = 100;
+                    int hit = bSp.PartyArcana(0, 0, 10, Wild3Element.Water);
+                    if (hit < 3 * (52 * 80 / 100) || hit > 3 * (52 * 119 / 100) || hit % 3 != 0)
+                        throw new InvalidOperationException($"Refrigerate on a water-weak MGR 2 foe at MAG 36 hit for {hit}, outside the executable's 123 to 183.");
+                }
             }
 
             // Phase 176: Wild3Battle.LastElementalAffinity (Weak, Resist, Null, Absorb) contract.
