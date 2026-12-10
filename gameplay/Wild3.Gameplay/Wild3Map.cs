@@ -358,7 +358,32 @@ public sealed class Wild3Map
     }
 
     /// <summary>
-    /// The encounter area the slice belongs to: block 4's halfword 32, after sixteen entries naming its formations.
+    /// The formations a random battle in the slice draws from. Block 4 (the executable's resource 904) opens with
+    /// sixteen words, each the offset of an encounter group in the block; the executable's picker (0x1F6ED0) reads
+    /// group 0 through 0x1F6D90: eight halfwords, then five lists each ended by -1, the first naming formations. It
+    /// draws one of them evenly. Gob's Hideout's rooms name formations 175 to 180, one to three Gobs, as the longplay's
+    /// battles there show (14:42). Empty when the block is short or names none.
+    /// </summary>
+    public IReadOnlyList<int> EncounterFormations(Wild3MapSlice slice)
+    {
+        if (slice.Blocks.Count <= 4) return [];
+        byte[] block = Block(slice, 4);
+        if (block.Length < 4) return [];
+        uint group = BinaryPrimitives.ReadUInt32LittleEndian(block);
+        if (group > (uint)block.Length - 16) return [];
+        var formations = new List<int>();
+        for (int at = (int)group + 16; at + 2 <= block.Length; at += 2)
+        {
+            short formation = BinaryPrimitives.ReadInt16LittleEndian(block.AsSpan(at));
+            if (formation == -1) return formations;
+            formations.Add(formation);
+        }
+        return [];
+    }
+
+    /// <summary>
+    /// The encounter area the slice belongs to: block 4's halfword 32, the first halfword after the sixteen group
+    /// offsets. It matches the arena the slice's script battles name (Gob's Hideout's ambush is arena 6).
     /// A dungeon's slices share one number (Gob's Hideout's rooms hold 6, Clive's 4, Gallows's 7). Towns, the train,
     /// room 7 and the hideout's boss room hold 1, and the first slices 0: no random battle comes there, as none does in
     /// the longplay's room 7 (578 to 590 s). -1 when the block is short.

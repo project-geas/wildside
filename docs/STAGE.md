@@ -1801,6 +1801,17 @@ running, and each now follows retail:
 Room 7's south-east corner (entry 51) is a button event: it opens the north door's close-up (9:46) and sets flag 200.
 Opcode 0x22 is used only three times on the disc (d13 and d28).
 
-Still open: the slices' block 4 numbers (118 in the hideout) are encounter groups for the random picker, not
-formations; the ambush's Gobs stand untextured in the cutscene; and the battle stands where Virginia stood, by the
+## Random battles' formations
+
+A slice's block 4 is the executable's resource 904. `$gp` is 0x4E7070 (the program's entry sets it), and the word at
+gp-32228 is 0x00A00000: the address STGMAP.BIN's stage block loads at, whose header names resources 900 to 911. The
+block opens with sixteen words, each the offset of an encounter group in the block (only those inside it are groups).
+Then come eight halfwords, the first of them the slice's arena: Gob's Hideout's rooms hold 6, as does the ambush's
+battle; room 7 holds 1. Group 0 follows at byte 80. The random battle's picker (0x1F6ED0) builds group 0 through
+0x1F6D90: four halfwords summed in turn, four more kept, then five lists each ended by -1. It draws one of the first
+list's formations evenly (a random number modulo the list's length). Gob's Hideout's rooms all name formations 175 to
+180, which are one, two, two, two, three and three Gobs. What group 0's 95 and 5 and the other four lists decide is
+not yet read.
+
+Still open: the ambush's Gobs stand untextured in the cutscene; and the battle stands where Virginia stood, by the
 stairs, where the longplay's first battle stands on arena 6's open floor.

@@ -4339,7 +4339,7 @@ public partial class StageScene : Node3D
             {
                 _encounterWarningActive = false;
                 RefreshEcnHud();
-                StartBattleOverlay(StageEncounterFormation());
+                if (StageEncounterFormation() is { Length: > 0 } encountered) StartBattleOverlay(encountered);
             }
         }
         if (_acceleratorTimer > 0f) _acceleratorTimer = Math.Max(0f, _acceleratorTimer - (float)delta);
@@ -4713,7 +4713,7 @@ public partial class StageScene : Node3D
         }
         if (@event.IsActionPressed("ps_select"))
         {
-            StartBattleOverlay(StageEncounterFormation());
+            if (StageEncounterFormation() is { Length: > 0 } selected) StartBattleOverlay(selected);
             GetViewport().SetInputAsHandled();
             return;
         }
@@ -4764,7 +4764,7 @@ public partial class StageScene : Node3D
         }
         if (_encounterWarningActive && @event.IsActionPressed("ps_circle"))
         {
-            if (!TryCancelEncounter()) StartBattleOverlay(StageEncounterFormation());
+            if (!TryCancelEncounter() && StageEncounterFormation() is { Length: > 0 } met) StartBattleOverlay(met);
             GetViewport().SetInputAsHandled();
             return;
         }
@@ -4939,36 +4939,20 @@ public partial class StageScene : Node3D
         _ => -1,
     };
 
+    /// <summary>
+    /// The monsters of a random battle here: the slice's encounter table names its formations and retail draws one of
+    /// them evenly (0x1F6ED0); the executable's formation table names the formation's monsters. Empty where the slice
+    /// names none.
+    /// </summary>
     public int[] StageEncounterFormation()
     {
-        int pIdx = ActivePrologueIndex();
-        if (pIdx >= 0 && (_content.World.CompletedPrologues & (1 << pIdx)) == 0)
-        {
-            // Retail D01 Gob's Hideout: early rooms spawn 2x Gob (98, 98); Hobgob (102) is the deeper boss chamber.
-            if (pIdx == 0 && StageSlice < 11)
-                return [98, 98];
-            return pIdx switch
-            {
-                0 => Wild3World.StoryBossFormation(Wild3StoryBeat.VirginiaPrologue),
-                1 => Wild3World.StoryBossFormation(Wild3StoryBeat.JetPrologue),
-                2 => Wild3World.StoryBossFormation(Wild3StoryBeat.ClivePrologue),
-                _ => Wild3World.StoryBossFormation(Wild3StoryBeat.GallowsPrologue),
-            };
-        }
-        if ((string.Equals(StageName, "d50.bin", StringComparison.OrdinalIgnoreCase)
-                || string.Equals(StageName, "d05.bin", StringComparison.OrdinalIgnoreCase))
-            && _content.World.CompletedPrologueCount >= 4
-            && _content.World.StoryBeat == Wild3StoryBeat.TrainHeistJanus)
-        {
-            return Wild3World.StoryBossFormation(Wild3StoryBeat.TrainHeistJanus);
-        }
-        return ((Stage?.Index ?? 0) % 3) switch
-        {
-            0 => new[] { 98, 98 },
-            1 => new[] { 120 },
-            _ => new[] { 98, 120 },
-        };
+        if (_map is not { } map || StageSlice < 0 || StageSlice >= map.Slices.Count || _content.Executable is not { } executable) return [];
+        IReadOnlyList<int> formations = map.EncounterFormations(map.Slices[StageSlice]);
+        if (formations.Count == 0) return [];
+        return [.. executable.FormationMonsters(formations[_encounterRandom.Next(formations.Count)])];
     }
+
+    private readonly Random _encounterRandom = new();
 
     private ColorRect? _movieBackdrop;
     private bool _activeMovieIsEnding;

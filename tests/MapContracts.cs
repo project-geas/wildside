@@ -28,6 +28,13 @@ public partial class MapContracts : Node
             var executable = new Wild3Executable(executableBytes);
             var map = new Wild3Map(Path.Combine(root, "disc", Wild3Map.File), executable);
 
+            // Gob's Hideout's room 8 draws its random battles from formations 175 to 180 (block 4's group 0), one to three
+            // Gobs (98) each, as the longplay's battles there show
+            if (map.Slices.Count > 8 && map.EncounterFormations(map.Slices[8]) is var hideout
+                && (!hideout.SequenceEqual([175, 176, 177, 178, 179, 180])
+                    || hideout.Any(formation => executable.FormationMonsters(formation) is not { Count: >= 1 and <= 3 } gobs || gobs.Any(monster => monster != 98))))
+                throw new InvalidOperationException($"Room 8's encounter table names [{string.Join(",", hideout)}], not formations 175 to 180 of Gobs.");
+
             // The executable's own table of the map's slices: nine hundred and sixty-two sector numbers that rise.
             if (executable.MapSlices.Count != Wild3Executable.MapSliceCount)
                 throw new InvalidOperationException($"The executable names {executable.MapSlices.Count} map slices, not {Wild3Executable.MapSliceCount}.");
