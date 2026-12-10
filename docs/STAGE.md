@@ -1406,10 +1406,16 @@ Shoot (or Reload), Item, Force and Defend on Fight's; what the dimmed cells offe
 The executable names the twelve tools in a table at 0x2D6478: Tindercrest, Galecrest, Changecrest, Boomerang, Radar,
 Radical Sneakers, Bomb, Mighty Gloves, Grappling Hook, Freezer Doll, Steady Doll, Kramer Dolls (a message escape of
 type 7 reads it through 0x66B270). The first twelve command icons are the same tools in the same order, so a tool's
-icon is its number. The field draws the held tool's icon at (600, 8) of the picture, 32 by 32 in its frame (Jet's
-boomerang from 1730 s). The opening shows TOOLS with nothing after it (671 s), so a new game holds no tool; the world
-keeps the held tools as twelve bits, saved since save version 18. Open: the opcode that hands a tool over, and where
-the HUD's drawer reads the active tool.
+icon is its number.
+
+The field's drawer is at 0x262780: TOOLS at x 532 (0x214), then the icon at (600, 8) (0x258), 32 by 32. It takes the
+lead (the word at 0x6648B0) and their record at 0x664A30 plus 0xB0 a member: three tool slots as halfwords from +6 and
+the active slot at +0xC. An empty slot is negative and draws nothing, and the opening shows TOOLS with nothing after it
+(671 s). A script hands a tool over through expression tag 0x2A. The evaluator's readers are at 0x2B4EE0 and its writers
+at 0x2B4F90, one per tag. 0x2A's reader (0x172300) returns 0. Its writer (0x172310) reads one operand it does not use and
+stores the assigned tool number n in member n/3's slot n%3, so 0–2 are Virginia's, 3–5 Jet's, 6–8 Clive's and 9–11
+Gallows'. The longplay's Tindercrest appears after TOOLS in the mansion's first rooms (about 700 s), with the hint that
+it lights candles. The world keeps the twelve slots, saved since save version 18.
 
 The Results window's button is a round dark button with a light ⊗ (946.6 s). It matches none of the small or large
 icons and none of the font's glyphs; its picture is still to be found.

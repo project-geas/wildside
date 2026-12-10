@@ -209,17 +209,20 @@ public partial class BoundaryContracts : Node
             // Wild3EventVm bound to Wild3World mutates Gella (0x21) and Items (0x22) directly in place.
             var unifiedVm = new Wild3EventVm(worldB);
             var unifiedMachine = unifiedVm.Create(eventHost, 16, 64);
-            // ASSIGN Gella = 500; ASSIGN Item[0] = 9; RET
+            // ASSIGN Gella = 500; ASSIGN Item[0] = 9; ASSIGN tool[0] = 3 (retail's 0x2A writer hands the boomerang over); RET
             byte[] unifiedCode =
             [
                 0x08, 0x10, 0xF4, 0x01, 0x21,
                 0x08, 0x10, 0x09, 0x00, 0x22, 0x10, 0x00, 0x00,
+                0x08, 0x10, 0x03, 0x00, 0x2A, 0x10, 0x00, 0x00,
                 0x00,
             ];
             unifiedMachine.Start(new ScriptProgram(Wild3EventVm.Name, "unified", Wild3EventImage.AddressBase, unifiedCode, [0], 0), 0);
             unifiedMachine.Run();
             if (worldB.Gella != 500 || worldB.GetItemCount(0) != 9)
                 throw new InvalidOperationException($"Wild3EventVm did not mutate Wild3World directly: Gella={worldB.Gella}, Item[0]={worldB.GetItemCount(0)}.");
+            if (worldB.ToolInSlot(1, 0) != 3 || worldB.ToolInSlot(0, 0) != -1)
+                throw new InvalidOperationException("Assigning tool 3 through tag 0x2A must put the boomerang in Jet's first slot and leave the rest empty.");
 
             // Shift-JIS 2-byte event text decoding: 0x8163 ("...") and 0x8260 ("A") and 0x8149 ("!").
             var sjisHost = new RecordingHost();

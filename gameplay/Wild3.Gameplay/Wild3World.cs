@@ -1235,15 +1235,25 @@ public sealed class Wild3World(int valueCount)
     public bool ScreenSaverOff { get; set; }
 
     /// <summary>
-    /// Which of the twelve tools the party holds, one bit per disc tool number (the executable's table at 0x2D6478:
-    /// Tindercrest, Galecrest, Changecrest, Boomerang, Radar, Radical Sneakers, Bomb, Mighty Gloves, Grappling Hook,
-    /// Freezer Doll, Steady Doll, Kramer Dolls). A new game holds none: the longplay's opening shows TOOLS with nothing
-    /// after it (671 s), and Jet's chapter opens holding the boomerang (1730 s), so a script hands tools out.
+    /// The Drifters' tool slots, three each, as retail keeps them in each member's record (0x664A30 plus 0xB0 a member,
+    /// halfwords from +6): a slot holds the disc's tool number (the executable's names at 0x2D6478: Tindercrest,
+    /// Galecrest, Changecrest, Boomerang, Radar, Radical Sneakers, Bomb, Mighty Gloves, Grappling Hook, Freezer Doll,
+    /// Steady Doll, Kramer Dolls) or -1 while empty. A new game holds none: the longplay's opening shows TOOLS with
+    /// nothing after it (671 s) until a script hands the Tindercrest over.
     /// </summary>
-    public int ToolsHeld { get; set; }
+    private readonly short[] _toolSlots = [-1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1];
 
-    /// <summary>Whether the party holds the tool numbered <paramref name="number"/> on the disc.</summary>
-    public bool HoldsTool(int number) => number is >= 0 and < 12 && (ToolsHeld & (1 << number)) != 0;
+    /// <summary>The tool in <paramref name="member"/>'s <paramref name="slot"/>, or -1 when it is empty.</summary>
+    public int ToolInSlot(int member, int slot) => member is >= 0 and < 4 && slot is >= 0 and < 3 ? _toolSlots[member * 3 + slot] : -1;
+
+    /// <summary>
+    /// Hands tool <paramref name="number"/> over as retail's script does (the writer of expression tag 0x2A, 0x172310):
+    /// it goes into member number/3's slot number%3, so each tool has one place.
+    /// </summary>
+    public void GiveTool(int number)
+    {
+        if (number is >= 0 and < 12) _toolSlots[number] = (short)number;
+    }
 
     /// <summary>When true, party members automatically reload when attempting to shoot with 0 bullets.</summary>
     public bool AutoReload { get; set; }
@@ -1707,7 +1717,7 @@ public sealed class Wild3World(int valueCount)
         OpenedDoors = 0;
         BattleSpeed = 2;
         ControllerCustomize = SoundMono = CompassOff = BattleCommandFixed = CursorMemory = ScreenCustomize = ScreenSaverOff = false;
-        ToolsHeld = 0;
+        Array.Fill(_toolSlots, (short)-1);
         AutoReload = false;
         StoryBeat = Wild3StoryBeat.RunawayExpressIntro;
         _party.Clear();
@@ -1821,7 +1831,7 @@ public sealed class Wild3World(int valueCount)
         for (int i = 0; i < DrifterCount; i++) writer.Write(_drifterNames[i] ?? "");
         writer.Write((byte)((ControllerCustomize ? 1 : 0) | (SoundMono ? 2 : 0) | (CompassOff ? 4 : 0) | (BattleCommandFixed ? 8 : 0)
             | (CursorMemory ? 16 : 0) | (ScreenCustomize ? 32 : 0) | (ScreenSaverOff ? 64 : 0)));
-        writer.Write((ushort)ToolsHeld);
+        foreach (short tool in _toolSlots) writer.Write(tool);
         writer.Flush();
         byte[] body = stream.ToArray();
         uint checksum = ComputeFnv1a(body);
@@ -2028,7 +2038,12 @@ public sealed class Wild3World(int valueCount)
             BattleCommandFixed = (system & 8) != 0; CursorMemory = (system & 16) != 0; ScreenCustomize = (system & 32) != 0;
             ScreenSaverOff = (system & 64) != 0;
         }
-        if (version >= 18) ToolsHeld = reader.ReadUInt16() & 0xFFF;
+        if (version >= 18)
+            for (int i = 0; i < _toolSlots.Length; i++)
+            {
+                short tool = reader.ReadInt16();
+                _toolSlots[i] = tool == i ? tool : (short)-1;
+            }
     }
 
     private static uint ComputeFnv1a(ReadOnlySpan<byte> data)

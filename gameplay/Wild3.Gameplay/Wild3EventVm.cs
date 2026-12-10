@@ -70,7 +70,6 @@ public sealed class Wild3EventVm
     private readonly List<int> _trace = [];
     private readonly int[] _localItems = new int[Wild3Catalog.ItemCount];
     private readonly int[] _stats26 = new int[256];
-    private readonly int[] _stats2A = new int[256];
     private readonly Random _random;
     private readonly Wild3World? _world;
     private readonly Wild3Catalog? _catalog;
@@ -569,7 +568,8 @@ public sealed class Wild3EventVm
                 int key = EvalExpr(context);
                 return key >= 0 && key < _stats26.Length ? _stats26[key] : 0;
             }
-            case 0x2A: return _world is not null ? _world.ActiveLeaderIndex : _stats2A[0];
+            // retail's reader for 0x2A (0x172300) returns 0 and reads nothing more
+            case 0x2A: return 0;
             default:
                 throw new ScriptFaultException(Name, context.Program.Name, tag, $"expr 0x{tag:X2}",
                     context.Reader.Address, context.Reader.Offset, []);
@@ -629,10 +629,9 @@ public sealed class Wild3EventVm
             }
             case 0x2A:
             {
-                int key = EvalExpr(context);
-                if (key == 0 && _world is not null && value >= 0 && value < _world.Party.Count)
-                    _world.ActiveLeaderIndex = value;
-                if (key >= 0 && key < _stats2A.Length) _stats2A[key] = value;
+                // retail's writer (0x172310) reads one operand it does not use, then hands tool `value` over
+                EvalExpr(context);
+                _world?.GiveTool(value);
                 break;
             }
             default:
