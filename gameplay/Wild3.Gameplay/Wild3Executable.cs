@@ -208,6 +208,24 @@ public sealed class Wild3Executable
         return monsters;
     }
 
+    /// <summary>
+    /// Where each Drifter's level-by-level statistics are kept: 1600 bytes a Drifter (Virginia, Jet, Clive, Gallows),
+    /// 16 a level for 100 levels, opening with the level's maximum HP. A new game (0x12F8E8) reads its maximum HP from
+    /// here at the Drifter's starting level; the longplay's 31, 71, 153 and 117 are Virginia's at 1, Jet's at 3,
+    /// Clive's at 5 and Gallows' at 3.
+    /// </summary>
+    public const uint DrifterStatsAddress = 0x004DBCC0;
+    public const int DrifterCount = 4, DrifterStatLevels = 100, DrifterStatBytes = 16;
+
+    /// <summary>Where each Drifter's starting level is kept, a byte each (0x12F6B0).</summary>
+    public const uint DrifterStartLevelAddress = 0x004DB870;
+
+    /// <summary>Each Drifter's maximum HP at each level from 1 to 100.</summary>
+    public IReadOnlyList<IReadOnlyList<int>> DrifterHpByLevel { get; }
+
+    /// <summary>The level each Drifter begins the game at: 1, 3, 5 and 3.</summary>
+    public IReadOnlyList<int> DrifterStartLevels { get; }
+
     /// <summary>Where the table of experience is kept, and how many levels it reaches.</summary>
     public const uint ExperienceTableAddress = 0x004DBB34;
     public const int ExperienceLevels = 99;
@@ -270,6 +288,21 @@ public sealed class Wild3Executable
         for (int index = 0; index < ExperienceLevels; index++)
             levels[index] = BinaryPrimitives.ReadInt32LittleEndian(bytes.AsSpan(experience + index * 4, 4));
         ExperienceTable = levels;
+        int stats = OffsetOf(DrifterStatsAddress), starts = OffsetOf(DrifterStartLevelAddress);
+        if (stats < 0 || stats + DrifterCount * DrifterStatLevels * DrifterStatBytes > bytes.Length || starts < 0 || starts + DrifterCount > bytes.Length)
+            throw new InvalidDataException("The executable is too small to hold the Drifters' statistics.");
+        var hpByLevel = new IReadOnlyList<int>[DrifterCount];
+        var startLevels = new int[DrifterCount];
+        for (int drifter = 0; drifter < DrifterCount; drifter++)
+        {
+            var hp = new int[DrifterStatLevels];
+            for (int level = 0; level < DrifterStatLevels; level++)
+                hp[level] = BinaryPrimitives.ReadInt16LittleEndian(bytes.AsSpan(stats + (drifter * DrifterStatLevels + level) * DrifterStatBytes, 2));
+            hpByLevel[drifter] = hp;
+            startLevels[drifter] = bytes[starts + drifter];
+        }
+        DrifterHpByLevel = hpByLevel;
+        DrifterStartLevels = startLevels;
         int icons = OffsetOf(IconSheetAddress);
         if (icons < 0 || icons + IconCount * IconWidth * IconHeight > bytes.Length)
             throw new InvalidDataException("The executable is too small to hold the interface's icons.");

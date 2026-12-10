@@ -28,6 +28,22 @@ public partial class MapContracts : Node
             var executable = new Wild3Executable(executableBytes);
             var map = new Wild3Map(Path.Combine(root, "disc", Wild3Map.File), executable);
 
+            // a new game's Drifters start at their own levels with that level's maximum HP from the executable's table:
+            // the longplay's Virginia 31, Jet 71, Clive 153 and Gallows 117
+            if (!executable.DrifterStartLevels.SequenceEqual([1, 3, 5, 3]))
+                throw new InvalidOperationException($"The Drifters start at levels [{string.Join(",", executable.DrifterStartLevels)}], not 1, 3, 5 and 3.");
+            {
+                var startWorld = new Wild3World(64) { ExperienceTable = executable.ExperienceTable, DrifterHpByLevel = executable.DrifterHpByLevel, DrifterStartLevels = executable.DrifterStartLevels };
+                int[] opening = [31, 71, 153, 117];
+                for (int drifter = 0; drifter < 4; drifter++)
+                    if (startWorld.NewDrifter("d", drifter) is var made && (made.MaxHp != opening[drifter] || made.Level != executable.DrifterStartLevels[drifter]))
+                        throw new InvalidOperationException($"Drifter {drifter} starts at level {made.Level} with {made.MaxHp} HP, not the longplay's {opening[drifter]}.");
+                Wild3PartyMember virginia = startWorld.NewDrifter("Virginia", 0);
+                virginia.ApplyLevelUp(startWorld.DrifterHpByLevel[0]);
+                if (virginia.MaxHp != startWorld.DrifterHpByLevel[0][1])
+                    throw new InvalidOperationException("Virginia's level 2 HP should be the executable's, not 25 more than level 1's.");
+            }
+
             // Gob's Hideout's room 8 draws its random battles from formations 175 to 180 (block 4's group 0), one to three
             // Gobs (98) each, as the longplay's battles there show
             if (map.Slices.Count > 8 && map.EncounterFormations(map.Slices[8]) is var hideout

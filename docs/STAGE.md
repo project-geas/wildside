@@ -1964,3 +1964,17 @@ The cast does not come from the scripts either. Across the disc's reachable scri
 6 times and 0x1F never; d01's 0x0F calls are fades between the picture and black or white. A blend done over the 3D
 picture before the windows are drawn would fit (the windows' tan matches the longplay's), but nothing found so far
 draws one.
+
+## The Drifters' starting levels and HP
+
+A new game sets each Drifter up at 0x12F6B0 and 0x12F8E8:
+
+- **Level:** a byte each at 0x4DB870: Virginia 1, Jet 3, Clive 5, Gallows 3.
+- **EXP:** the total that level takes, from the table of experience.
+- **VIT:** 100.
+- **Statistics:** 0x4DBCC0 holds 1600 bytes a Drifter, 16 for each of 100 levels. The level's first halfword is its
+  maximum HP: Virginia 31 at level 1, Jet 71 at 3, Clive 153 at 5 and Gallows 117 at 3, the longplay's own figures.
+  The other seven halfwords go to the member's 406, 396, 398, 400, 408, 402 and 404; which statistic each is has not
+  been read, so the field takes only HP from the table, on a new game and at each level gained.
+
+The ARM loads (5, 4, 2, 3) are still the longplay's.

@@ -299,11 +299,12 @@ public sealed class Wild3PartyMember(string name, int level, int maxHp, int maxM
         Level >= MaxLevel || Level < 1 || Level - 1 >= table.Count ? 0 : Math.Max(0, table[Level - 1] - Experience);
 
     /// <summary>Applies one retail level-up (+25 MaxHp capped at 9999, full HP, +4 ATP, +3 DFP, +2 RFX, +1 PS Point) up to <see cref="MaxLevel"/>.</summary>
-    public bool ApplyLevelUp()
+    public bool ApplyLevelUp(IReadOnlyList<int>? hpByLevel = null)
     {
         if (Level >= MaxLevel) return false;
         Level++;
-        MaxHp = Math.Min(9999, MaxHp + 25);
+        // a Drifter's maximum HP is the disc's for the new level; others keep the old +25
+        MaxHp = hpByLevel is not null && Level - 1 < hpByLevel.Count ? hpByLevel[Level - 1] : Math.Min(9999, MaxHp + 25);
         Hp = MaxHp;
         Mp = MaxMp;
         Attack += 4;
@@ -330,6 +331,28 @@ public sealed class Wild3World(int valueCount)
 
     /// <summary>The total EXP each level from 2 to 100 takes, as the executable keeps it; set when the disc is read.</summary>
     public IReadOnlyList<int> ExperienceTable { get; set; } = [];
+
+    /// <summary>Each Drifter's maximum HP at each level from 1, from the executable (<c>0x4DBCC0</c>); empty when not read.</summary>
+    public IReadOnlyList<IReadOnlyList<int>> DrifterHpByLevel { get; set; } = [];
+
+    /// <summary>The level each Drifter begins at, from the executable (<c>0x4DB870</c>); empty when not read.</summary>
+    public IReadOnlyList<int> DrifterStartLevels { get; set; } = [];
+
+    /// <summary>
+    /// A Drifter as a new game makes them (0x12F6B0, 0x12F8E8): at their starting level, with that level's maximum HP
+    /// and the experience the level takes. Without the executable's tables, level 1 and the longplay's opening HP.
+    /// </summary>
+    public Wild3PartyMember NewDrifter(string name, int drifter)
+    {
+        int level = drifter < DrifterStartLevels.Count ? Math.Max(1, DrifterStartLevels[drifter]) : 1;
+        int maxHp = drifter < DrifterHpByLevel.Count && level - 1 < DrifterHpByLevel[drifter].Count
+            ? DrifterHpByLevel[drifter][level - 1] : DrifterOpeningHp[drifter % 4];
+        return new Wild3PartyMember(name, level, maxHp, 30, 24 + drifter * 2, 14 + drifter, DrifterArmLoad[drifter % 4])
+        {
+            Drifter = drifter,
+            Experience = level >= 2 && level - 2 < ExperienceTable.Count ? ExperienceTable[level - 2] : 0,
+        };
+    }
 
     private readonly int[] _values = new int[valueCount];
     private readonly int[] _items = new int[Wild3Catalog.ItemCount];
@@ -589,8 +612,9 @@ public sealed class Wild3World(int valueCount)
     }
 
     /// <summary>Configures a solo-drifter party for one of the 4 retail character prologues (0=Virginia, 1=Jet, 2=Clive, 3=Gallows).</summary>
-    // Each Drifter's opening maximum HP and ARM load, in the party's order (Virginia, Jet, Clive, Gallows), as the
-    // longplay's first battles show them: Virginia 31 and "5/ 5" (899.5 s), Jet 71 and "3/ 4" (1865 s), Clive 153 and
+    // Each Drifter's opening maximum HP (used only when the executable's table is not read; NewDrifter reads it from
+    // 0x4DBCC0) and ARM load, in the party's order (Virginia, Jet, Clive, Gallows), as the longplay's first battles show
+    // them: Virginia 31 and "5/ 5" (899.5 s), Jet 71 and "3/ 4" (1865 s), Clive 153 and
     // "1/ 2" (4959 s), Gallows 117 and "3/ 3" (3710 s).
     private static readonly int[] DrifterOpeningHp = [31, 71, 153, 117];
     private static readonly int[] DrifterArmLoad = [5, 4, 2, 3];
@@ -600,7 +624,9 @@ public sealed class Wild3World(int valueCount)
         if (catalog.PartyNames.Count == 0) return;
         int idx = Math.Clamp(characterIndex, 0, catalog.PartyNames.Count - 1);
         _party.Clear();
-        _party.Add(new Wild3PartyMember(_drifterNames[idx] ?? catalog.PartyNames[idx], 1, DrifterOpeningHp[idx % 4], 30, 24 + idx * 2, 14 + idx, DrifterArmLoad[idx % 4]) { EquippedMediumId = -1, Drifter = idx });
+        Wild3PartyMember solo = NewDrifter(_drifterNames[idx] ?? catalog.PartyNames[idx], idx);
+        solo.EquippedMediumId = -1;
+        _party.Add(solo);
         ActiveLeaderIndex = 0;
         StoryBeat = (Wild3StoryBeat)(1 + idx);
     }
@@ -621,7 +647,9 @@ public sealed class Wild3World(int valueCount)
             else
             {
                 int medId = FindMediumOwner(i).MemberIndex < 0 ? i : -1;
-                ordered.Add(new Wild3PartyMember(name, 1, DrifterOpeningHp[i % 4], 30, 24 + i * 2, 14 + i, DrifterArmLoad[i % 4]) { EquippedMediumId = medId, Drifter = i });
+                Wild3PartyMember joined = NewDrifter(name, i);
+                joined.EquippedMediumId = medId;
+                ordered.Add(joined);
             }
         }
         _party.Clear();
@@ -1340,7 +1368,7 @@ public sealed class Wild3World(int valueCount)
     {
         if (!TryGetPartyMember(memberIndex, out Wild3PartyMember m)) return false;
         if (m.Hp <= 0 || m.Level >= Wild3PartyMember.MaxLevel || !TryConsumeItem(Wild3ItemIds.LvlApple)) return false;
-        m.ApplyLevelUp();
+        m.ApplyLevelUp(m.Drifter >= 0 && m.Drifter < DrifterHpByLevel.Count ? DrifterHpByLevel[m.Drifter] : null);
         return true;
     }
 
