@@ -1417,6 +1417,12 @@ public partial class StageSceneContracts : Node
             overlayBattle._UnhandledInput(new InputEventAction { Action = "ps_circle", Pressed = true });
             await Frames(2);
             if (resultsDir is not null) SaveScreen(Path.Combine(resultsDir, "results_2.png"));
+            // the second page counts its Gella across, a point a frame, to the total and nothing left (10:17)
+            await Frames(overlayBattle.Battle!.LastGainedGella + 30);
+            string gellaNow = $"{overlayContent.World.Gella}+";
+            if (!overlayBattle.FindChildren("*", "Label", true, false).OfType<Label>().Any(l => l.Visible && l.Text == gellaNow))
+                throw new InvalidOperationException($"Results did not count its Gella across to \"{gellaNow}\" as the longplay's does.");
+            if (resultsDir is not null) SaveScreen(Path.Combine(resultsDir, "results_2_counted.png"));
             if (!scene.BattleOverlayOpen)
                 throw new InvalidOperationException("The Results window's first page must turn to the second, not end the battle.");
             overlayBattle.ConfirmCommand(); // Emits BattleFinished -> returns to StageScene

@@ -738,13 +738,14 @@ public partial class BattleScene : Control
             panel.AddChild(new ColorRect { Color = StatusEdge, Position = new Vector2(2f, 2f), Size = new Vector2(x1 - x0 - 4f, 4f), MouseFilter = MouseFilterEnum.Ignore });
             root.AddChild(panel);
         }
-        void Text(string text, float x, float y, float width, Color colour, bool heavy, int size = 16, HorizontalAlignment align = HorizontalAlignment.Left)
+        Label Text(string text, float x, float y, float width, Color colour, bool heavy, int size = 16, HorizontalAlignment align = HorizontalAlignment.Left)
         {
             var label = new Label { Text = text, Position = new Vector2(x, y - size * 0.6f), Size = new Vector2(width, size * 1.2f), HorizontalAlignment = align, MouseFilter = MouseFilterEnum.Ignore };
             if ((heavy ? bold : face) is { } f) label.AddThemeFontOverride("font", f);
             label.AddThemeFontSizeOverride("font_size", size);
             label.AddThemeColorOverride("font_color", colour);
             root.AddChild(label);
+            return label;
         }
         Color green = Color.Color8(3, 63, 0);
         root.AddChild(new Polygon2D { Polygon = [new(65f, 44f), new(65f, 18f), new(68f, 16f), new(148f, 16f), new(168f, 44f)], Color = StatusEdge });
@@ -845,17 +846,36 @@ public partial class BattleScene : Control
                 Show(0f);
                 root.CreateTween().TweenMethod(Callable.From<float>(Show), 0f, 1f, Math.Max(0.1f, Math.Abs(hpTo - hpFrom) * 0.25f)).SetDelay(0.3f);
                 Text("EXP", x, y0 + 105f, 60f, green, true, 15);
-                Text($"{battle.LastGainedExp}+", x + 60f, y0 + 105f, 80f, StatusInk, true, 15, HorizontalAlignment.Right);
-                // the total before the battle, beside what it brought: "2+ 0" for Virginia's first (10:17 to 10:19)
-                Text(Math.Max(0, m.Experience - battle.LastGainedExp).ToString(CultureInfo.InvariantCulture), x + 140f, y0 + 105f, 83f, StatusInk, true, 15, HorizontalAlignment.Right);
+                // the total, then what the battle still has to give, counted across a point a frame: Virginia's first
+                // reads "0+ 2" as the page opens and "2+ 0" a frame on, her NXT falling 7 to 5 (10:17)
+                int expGain = battle.LastGainedExp, expTotal = m.Experience, nxtNow = m.ExpToNextLevel(_content.World.ExperienceTable);
+                Label expSoFar = Text("", x + 60f, y0 + 105f, 80f, StatusInk, true, 15, HorizontalAlignment.Right);
+                Label expLeft = Text("", x + 140f, y0 + 105f, 83f, StatusInk, true, 15, HorizontalAlignment.Right);
                 Text("NXT", x, y0 + 126f, 60f, green, true, 15);
-                Text(m.ExpToNextLevel(_content.World.ExperienceTable).ToString(CultureInfo.InvariantCulture), x + 60f, y0 + 126f, 70f, StatusInk, true, 15, HorizontalAlignment.Right);
+                Label nxt = Text("", x + 60f, y0 + 126f, 70f, StatusInk, true, 15, HorizontalAlignment.Right);
+                void CountExp(int given)
+                {
+                    expSoFar.Text = $"{Math.Max(0, expTotal - expGain + given)}+";
+                    expLeft.Text = (expGain - given).ToString(CultureInfo.InvariantCulture);
+                    nxt.Text = (nxtNow + expGain - given).ToString(CultureInfo.InvariantCulture);
+                }
+                CountExp(0);
+                if (expGain > 0) root.CreateTween().TweenMethod(Callable.From<int>(CountExp), 0, expGain, expGain / ResultsCountPerSecond).SetDelay(1f / 60f);
                 if (m.Hp > 0) Text("CONDITION GREEN!", x, y0 + 147f, 230f, green, true, 15);
             }
             Box(65f, 390f, 575f, 431f);
             Text("Gella", 80f, 411f, 80f, green, false, 18);
-            Text($"{battle.LastGainedGella}+", 160f, 411f, 80f, StatusInk, true, 15, HorizontalAlignment.Right);
-            Text(Math.Max(0, _content.World.Gella - battle.LastGainedGella).ToString(CultureInfo.InvariantCulture), 243f, 411f, 80f, StatusInk, true, 15, HorizontalAlignment.Right);
+            // counted as EXP is: "0+ 4", "2+ 2", "4+ 0" a frame apart (10:17)
+            int gellaGain = battle.LastGainedGella, gellaTotal = _content.World.Gella;
+            Label gellaSoFar = Text("", 160f, 411f, 80f, StatusInk, true, 15, HorizontalAlignment.Right);
+            Label gellaLeft = Text("", 243f, 411f, 80f, StatusInk, true, 15, HorizontalAlignment.Right);
+            void CountGella(int given)
+            {
+                gellaSoFar.Text = $"{Math.Max(0, gellaTotal - gellaGain + given)}+";
+                gellaLeft.Text = (gellaGain - given).ToString(CultureInfo.InvariantCulture);
+            }
+            CountGella(0);
+            if (gellaGain > 0) root.CreateTween().TweenMethod(Callable.From<int>(CountGella), 0, gellaGain, gellaGain / ResultsCountPerSecond).SetDelay(1f / 60f);
             Text("⊗", 477f, 411f, 22f, Color.Color8(60, 60, 70), false, 20);
             Text("EXIT", 512f, 411f, 60f, green, true, 15);
         }
@@ -951,6 +971,9 @@ public partial class BattleScene : Control
 
     /// <summary>How long "FORCE LEVEL UP !" stands in the FP row: the longplay shows it from 10:13.75 to 10:15.</summary>
     private const float ForceLevelUpSeconds = 1.3f;
+
+    /// <summary>How fast Results counts EXP and Gella across: a point a frame, the longplay's 4 Gella taking four (10:17).</summary>
+    private const float ResultsCountPerSecond = 60f;
 
     private sealed class StatusForceRow(Control row, ColorRect[] segments, Label message, int level)
     {
