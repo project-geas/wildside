@@ -99,6 +99,8 @@ public partial class BattleScene : Control
     /// steps 0.02 radians along the circle from the one before until the two stand as far apart as their two sizes,
     /// 50 each (0x167314), so 0.30 radians; the row is then turned so its middle is straight across. The longplay's
     /// first battle stands Virginia so, facing the hall's stairs with the Gobs far ahead of her (10:04).
+    /// The first Drifter stands at the right as the party faces the enemies and the last at the left: the longplay's
+    /// command turn behind Gallows (part 2, 23:27) sees Jet, Clive and Virginia stand off to his right in that order.
     /// </summary>
     private const float PartyRing = 35f, EnemyLine = -35f;
 
@@ -116,7 +118,7 @@ public partial class BattleScene : Control
         }
         float turn = count <= 1 ? angles[0] - MathF.PI : (angles[^1] - MathF.PI / 2f) / 2f;
         float at = angles[Math.Clamp(index, 0, angles.Length - 1)] - turn;
-        return new Vector3(PartyRing * MathF.Sin(at), 0f, -PartyRing * MathF.Cos(at));
+        return new Vector3(-PartyRing * MathF.Sin(at), 0f, -PartyRing * MathF.Cos(at));
     }
 
     /// <summary>Aims the battle camera from <paramref name="eye"/> at <paramref name="look"/>, both in the battle's own space.</summary>

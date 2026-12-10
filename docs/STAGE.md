@@ -2092,4 +2092,6 @@ stand as far apart as their two sizes (50 each, written at 0x167314), then the w
 straight across from the enemies. A lone Drifter stands straight across. Back attacks (0x16E9F0), pincers (0x16F3E0)
 and the line formation (0x16F080, which stacks the enemies in depth within 400) are flag bits that replace it. The
 longplay's first battle (10:04) stands Virginia so on the hall's side away from the stairs, facing them, with the Gobs
-far ahead at the stairs' foot; this port stands the enemies mirrored, 350 the other side of the middle.
+far ahead at the stairs' foot; this port stands the enemies mirrored, 350 the other side of the middle. The first
+Drifter stands at the right as the party faces the enemies: behind Gallows (part 2, 23:27) Jet, Clive and Virginia
+stand off to his right in that order.
