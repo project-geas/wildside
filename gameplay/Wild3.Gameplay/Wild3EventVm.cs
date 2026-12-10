@@ -879,6 +879,11 @@ public sealed class Wild3EventVm
             case 2128:
                 context.Host.SetPlayerControlLocked(true);
                 break;
+            // 2043 arms the room's encounters: the executable keeps its value as a count of frames (0x66B274) and
+            // counts it down a frame at a time, calling the encounter when it runs out. Gob's Hideout gives 512.
+            case 2043:
+                context.Host.SetEncounterCountdown(v1);
+                break;
             case 2129:
                 context.Host.SetPlayerControlLocked(false);
                 break;

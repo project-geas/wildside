@@ -760,6 +760,9 @@ public partial class StageScene : Node3D
         if (_worldMapPanel is not null) _worldMapPanel.Visible = false;
         _encounterWarningActive = false;
         _encounterWarningTimer = 0f;
+        // a room has no encounters until its own script arms them (hook 2043)
+        _encounterArmedFrames = -1;
+        _encounterCountdown = -1f;
         _toolFeedback = "";
         _toolFeedbackTimer = 0f;
         RefreshEcnHud();
@@ -2303,6 +2306,35 @@ public partial class StageScene : Node3D
         _encounterWarningActive = false;
         _encounterWarningTimer = 0f;
         _stepAccumulator = 0f;
+        RefreshEcnHud();
+        return true;
+    }
+
+    private int _encounterArmedFrames = -1;
+    private float _encounterCountdown = -1f;
+
+    /// <summary>The frames of movement left before the room's next encounter, or -1 when the room has none armed.</summary>
+    public float EncounterCountdown => _encounterCountdown;
+
+    /// <summary>
+    /// Arms the room's encounters (hook 2043): one comes when the player has moved for <paramref name="frames"/>
+    /// frames, and the count starts again after it. A room whose script never arms them has none.
+    /// </summary>
+    public void ArmEncounterCountdown(int frames)
+    {
+        _encounterArmedFrames = frames > 0 ? frames : -1;
+        _encounterCountdown = _encounterArmedFrames;
+    }
+
+    /// <summary>Counts the armed encounter down by the frames the player moved; raises the [!] warning at zero.</summary>
+    public bool CountEncounterFrames(float frames)
+    {
+        if (_encounterCountdown < 0f || _encounterWarningActive) return _encounterWarningActive;
+        _encounterCountdown -= frames;
+        if (_encounterCountdown > 0f) return false;
+        _encounterCountdown = _encounterArmedFrames;
+        _encounterWarningActive = true;
+        _encounterWarningTimer = 2.5f;
         RefreshEcnHud();
         return true;
     }
@@ -4048,7 +4080,11 @@ public partial class StageScene : Node3D
             {
                 float dist = prev.DistanceTo(pos);
                 // only the player's own steps count towards an encounter, never the script moving them
-                if (dist > 0.01f && dist < 50f && !ScriptCutsceneActive) RecordFieldStep(dist);
+                if (dist > 0.01f && dist < 50f && !ScriptCutsceneActive)
+                {
+                    _content.World.TotalSteps += (long)Math.Max(1f, dist);
+                    CountEncounterFrames((float)delta * 60f);
+                }
             }
             _lastPlayerPos = pos;
         }

@@ -516,6 +516,9 @@ public partial class StageSceneContracts : Node
                     if (ngContent.Catalog is { } soloCat) ngContent.World.SetPrologueSoloParty(soloCat, 0);
                     ngScene.Load("d01.bin", null);
                     await Frames(6);
+                    // Gob's Hideout arms its encounters through hook 2043 with 512 frames of movement
+                    if (ngScene.EncounterCountdown is < 400f or > 512f)
+                        throw new InvalidOperationException($"Gob's Hideout does not arm its encounters with hook 2043's 512 frames (countdown {ngScene.EncounterCountdown}).");
                     var soloBtl = ngScene.StartBattleOverlay(ngScene.StageEncounterFormation());
                     await Frames(1);
                     if (soloBtl.FindChild("EncounterShatter", true, false) is null)

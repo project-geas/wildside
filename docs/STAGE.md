@@ -1281,3 +1281,12 @@ y 44 to 213 and 217 to 387) with LV and the name, HP, VIT and its orange gauge, 
 CONDITION GREEN!, and a bar (y 390 to 431) with the Gella won and held, the button and EXIT. Retail also lays each
 Drifter's faded portrait behind their panel, draws the items' icons and the button as pictures, and counts HP and
 VIT up while the page shows; those are not yet drawn.
+
+## Encounters
+
+A room's script arms its encounters with hook 2043, whose value the executable keeps as a count of frames (the word at
+0x66B274, stored by the hook's handler at 0x1a88f0). The field's per-frame routine (0x145990) counts it down by one a
+frame while bit 31 of the field's flags ($gp-0x7424) is set, and when it is spent calls the encounter (0x1a0fe0) and
+sets bit 23. Gob's Hideout arms 512. We count the frames the player moves under their own control, start again after
+each encounter, and give a room that never calls 2043 no encounters. What sets bit 31 is not yet found; that it means
+the player is moving is our reading of the longplay, where encounters come only while walking.
