@@ -338,6 +338,9 @@ public sealed class Wild3World(int valueCount)
     /// <summary>The level each Drifter begins at, from the executable (<c>0x4DB870</c>); empty when not read.</summary>
     public IReadOnlyList<int> DrifterStartLevels { get; set; } = [];
 
+    /// <summary>Each Drifter's ARM load before any tune-up, from the executable (<c>0x4DD698</c>); empty when not read.</summary>
+    public IReadOnlyList<int> DrifterArmLoads { get; set; } = [];
+
     /// <summary>
     /// A Drifter as a new game makes them (0x12F6B0, 0x12F8E8): at their starting level, with that level's maximum HP
     /// and the experience the level takes. Without the executable's tables, level 1 and the longplay's opening HP.
@@ -347,7 +350,8 @@ public sealed class Wild3World(int valueCount)
         int level = drifter < DrifterStartLevels.Count ? Math.Max(1, DrifterStartLevels[drifter]) : 1;
         int maxHp = drifter < DrifterHpByLevel.Count && level - 1 < DrifterHpByLevel[drifter].Count
             ? DrifterHpByLevel[drifter][level - 1] : DrifterOpeningHp[drifter % 4];
-        return new Wild3PartyMember(name, level, maxHp, 30, 24 + drifter * 2, 14 + drifter, DrifterArmLoad[drifter % 4])
+        int load = drifter < DrifterArmLoads.Count ? DrifterArmLoads[drifter] : DrifterArmLoad[drifter % 4];
+        return new Wild3PartyMember(name, level, maxHp, 30, 24 + drifter * 2, 14 + drifter, load)
         {
             Drifter = drifter,
             Experience = level >= 2 && level - 2 < ExperienceTable.Count ? ExperienceTable[level - 2] : 0,

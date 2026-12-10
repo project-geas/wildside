@@ -30,6 +30,8 @@ public partial class MapContracts : Node
 
             // a new game's Drifters start at their own levels with that level's maximum HP from the executable's table:
             // the longplay's Virginia 31, Jet 71, Clive 153 and Gallows 117
+            if (!executable.DrifterArmLoads.SequenceEqual([5, 4, 2, 3]))
+                throw new InvalidOperationException($"The Drifters' ARMs load [{string.Join(",", executable.DrifterArmLoads)}], not the longplay's 5, 4, 2 and 3.");
             if (!executable.DrifterStartLevels.SequenceEqual([1, 3, 5, 3]))
                 throw new InvalidOperationException($"The Drifters start at levels [{string.Join(",", executable.DrifterStartLevels)}], not 1, 3, 5 and 3.");
             {

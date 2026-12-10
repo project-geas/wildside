@@ -159,6 +159,7 @@ public partial class RetailContent : Node
             World.ExperienceTable = Executable.ExperienceTable;
             World.DrifterHpByLevel = Executable.DrifterHpByLevel;
             World.DrifterStartLevels = Executable.DrifterStartLevels;
+            World.DrifterArmLoads = Executable.DrifterArmLoads;
             Catalog.EnsureDefaultParty(World);
             string sysFile = installation.InstalledFile(Wild3SfxBank.File);
             if (File.Exists(sysFile)) SfxBank = new Wild3SfxBank(File.ReadAllBytes(sysFile));

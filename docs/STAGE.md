@@ -1977,4 +1977,6 @@ A new game sets each Drifter up at 0x12F6B0 and 0x12F8E8:
   The other seven halfwords go to the member's 406, 396, 398, 400, 408, 402 and 404; which statistic each is has not
   been read, so the field takes only HP from the table, on a new game and at each level gained.
 
-The ARM loads (5, 4, 2, 3) are still the longplay's.
+The ARM records follow at 0x4DD5C0, 320 bytes a Drifter. From +0xD8 each holds a 20-byte entry for each tune-up
+level, opening with its load, as the tune-up screen reads it (0x2934E4): Virginia's open 5, 6, 7. The first entries
+are the longplay's opening loads, 5, 4, 2 and 3, and a new game takes them from there.

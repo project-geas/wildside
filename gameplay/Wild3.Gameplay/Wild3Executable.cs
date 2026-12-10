@@ -220,6 +220,17 @@ public sealed class Wild3Executable
     /// <summary>Where each Drifter's starting level is kept, a byte each (0x12F6B0).</summary>
     public const uint DrifterStartLevelAddress = 0x004DB870;
 
+    /// <summary>
+    /// Where each Drifter's ARM's load is kept: the ARM records start at 0x4DD5C0, 320 bytes each, and from +0xD8 hold
+    /// one 20-byte entry for each tune-up level, opening with its load (the tune-up screen reads it at 0x2934E4). The
+    /// first entries are the longplay's opening 5, 4, 2 and 3.
+    /// </summary>
+    public const uint DrifterArmLoadAddress = 0x004DD698;
+    public const int DrifterArmBytes = 320;
+
+    /// <summary>Each Drifter's ARM load before any tune-up.</summary>
+    public IReadOnlyList<int> DrifterArmLoads { get; }
+
     /// <summary>Each Drifter's maximum HP at each level from 1 to 100.</summary>
     public IReadOnlyList<IReadOnlyList<int>> DrifterHpByLevel { get; }
 
@@ -303,6 +314,13 @@ public sealed class Wild3Executable
         }
         DrifterHpByLevel = hpByLevel;
         DrifterStartLevels = startLevels;
+        int arms = OffsetOf(DrifterArmLoadAddress);
+        if (arms < 0 || arms + DrifterCount * DrifterArmBytes > bytes.Length)
+            throw new InvalidDataException("The executable is too small to hold the Drifters' ARMs.");
+        var loads = new int[DrifterCount];
+        for (int drifter = 0; drifter < DrifterCount; drifter++)
+            loads[drifter] = BinaryPrimitives.ReadInt16LittleEndian(bytes.AsSpan(arms + drifter * DrifterArmBytes, 2));
+        DrifterArmLoads = loads;
         int icons = OffsetOf(IconSheetAddress);
         if (icons < 0 || icons + IconCount * IconWidth * IconHeight > bytes.Length)
             throw new InvalidDataException("The executable is too small to hold the interface's icons.");
