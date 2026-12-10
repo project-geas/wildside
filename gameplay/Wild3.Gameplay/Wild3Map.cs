@@ -1017,6 +1017,12 @@ public sealed class Wild3Map
         {
             long tOff = OffsetOf(slice, slice.Blocks[22 + k]);
             long tLen = BlockLength(slice, 22 + k);
+            // the slice's last block runs on to the slice's end: Gob's Hideout's room 8 keeps the Gobs' 256 by 256
+            // picture (texture 12, palette 12 of 13) in a last block of 0x106A0 bytes, so it takes the largest size
+            // that fits
+            if (k == texCount - 1)
+                foreach (long size in new long[] { 0x40000, 0x20000, 0x10000, 0x8000, 0x4000, 0x2000, 0x1000, 0x800, 0x400, 0x200, 0x100 })
+                    if (tLen > size && tLen < size * 2) { tLen = size; break; }
             (int w, int h) = tLen switch
             {
                 0x40000 => (512, 512),

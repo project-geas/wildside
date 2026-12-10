@@ -35,6 +35,10 @@ public partial class MapContracts : Node
                     || hideout.Any(formation => executable.FormationMonsters(formation) is not { Count: >= 1 and <= 3 } gobs || gobs.Any(monster => monster != 98))))
                 throw new InvalidOperationException($"Room 8's encounter table names [{string.Join(",", hideout)}], not formations 175 to 180 of Gobs.");
 
+            // room 8's last texture block runs on to the slice's end; it still holds the Gobs' 256 by 256 picture (texture 12)
+            if (map.Slices.Count > 8 && !map.DecodeStageTexturesByIndex(8).Any(texture => texture.Index == 12 && texture.Width == 256 && texture.Height == 256))
+                throw new InvalidOperationException("Room 8 decodes no 256 by 256 texture 12, the Gobs' picture.");
+
             // The executable's own table of the map's slices: nine hundred and sixty-two sector numbers that rise.
             if (executable.MapSlices.Count != Wild3Executable.MapSliceCount)
                 throw new InvalidOperationException($"The executable names {executable.MapSlices.Count} map slices, not {Wild3Executable.MapSliceCount}.");
