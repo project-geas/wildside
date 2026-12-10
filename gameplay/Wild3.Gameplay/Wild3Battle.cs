@@ -886,7 +886,7 @@ public sealed class Wild3Battle
         foreach (Wild3Enemy enemy in Enemies)
         {
             if (!enemy.Alive) continue;
-            int effMag = actor.Attack + Wild3World.TotalMediumBonus(actor).Mag;
+            int effMag = actor.SpellPower + Wild3World.TotalMediumBonus(actor).Mag;
             int effMdf = enemy.MagicDefenseHalved ? enemy.MagicDefense / 2 : enemy.MagicDefense;
             int baseDmg = Math.Max(1, effMag * 6 * 100 / (100 + Math.Max(0, effMdf)));
             if (actor.SorceryRank > 0) baseDmg = baseDmg * (100 + actor.SorceryRank * 15) / 100;
@@ -1043,7 +1043,7 @@ public sealed class Wild3Battle
             Turn++; EvaluateOutcome(); return 0;
         }
         int power = Math.Max(actor.Magic, actor.Attack);
-        int effMgr = target.Defense + Wild3World.ResolveGear(target.EquippedGearId).BonusDefense + Wild3World.TotalMediumBonus(target).Mgr * 2 + (IsSandcraftBattle ? World.SandcraftHullLevel * 10 : 0) + (IsLombardiaBattle ? 12 + World.LombardiaLevel * 10 : 0);
+        int effMgr = target.SpellDefense + Wild3World.ResolveGear(target.EquippedGearId).BonusDefense + Wild3World.TotalMediumBonus(target).Mgr * 2 + (IsSandcraftBattle ? World.SandcraftHullLevel * 10 : 0) + (IsLombardiaBattle ? 12 + World.LombardiaLevel * 10 : 0);
         if (actor.Enraged) power = power * 5 / 4;
         if (actor.Charged) { power = power * 3 / 2; actor.Charged = false; }
         int damage = Math.Max(1, power * 2 * 100 / (100 + Math.Max(0, effMgr / 2)));
@@ -1138,7 +1138,7 @@ public sealed class Wild3Battle
         int bestSlot = element == Wild3Element.None ? SelectBestMediumSlot(memberIndex, enemyIndex) : -1;
         Wild3Element elem = element != Wild3Element.None ? element : (bestSlot >= 0 ? Wild3Catalog.GuardianElement(actor.GetMediumSlot(bestSlot)) : Wild3Element.None);
         int effMDef = target.MagicDefenseHalved ? target.MagicDefense / 2 : target.MagicDefense;
-        int effMag = actor.Attack + Wild3World.TotalMediumBonus(actor).Mag;
+        int effMag = actor.SpellPower + Wild3World.TotalMediumBonus(actor).Mag;
         int baseDmg = Math.Max(1, effMag * 4 * 100 / (100 + Math.Max(0, effMDef)));
         if (actor.SorceryRank > 0) baseDmg = baseDmg * (100 + actor.SorceryRank * 15) / 100;
         int damage = ApplyElementalHit(baseDmg, elem, target);
@@ -1257,7 +1257,7 @@ public sealed class Wild3Battle
         foreach (Wild3Enemy enemy in Enemies)
         {
             if (!enemy.Alive) continue;
-            int effMag = actor.Attack + Wild3World.TotalMediumBonus(actor).Mag;
+            int effMag = actor.SpellPower + Wild3World.TotalMediumBonus(actor).Mag;
             int effMDef = enemy.MagicDefenseHalved ? enemy.MagicDefense / 2 : enemy.MagicDefense;
             int baseDmg = Math.Max(1, effMag * 3 * 100 / (100 + Math.Max(0, effMDef)));
             if (actor.SorceryRank > 0) baseDmg = baseDmg * (100 + actor.SorceryRank * 15) / 100;

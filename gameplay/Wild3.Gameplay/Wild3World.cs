@@ -322,6 +322,12 @@ public sealed class Wild3PartyMember(string name, int level, int maxHp, int maxM
     /// <summary>MAG, as the executable's statistics table gives it.</summary>
     public int Magic { get; set; }
 
+    /// <summary>What a spell the member casts works from: MAG once the executable's table has given it, ATT before.</summary>
+    public int SpellPower => Magic > 0 ? Magic : Attack;
+
+    /// <summary>What the member meets a spell with: MGR once the executable's table has given it, DEF before.</summary>
+    public int SpellDefense => MagicDefense > 0 ? MagicDefense : Defense;
+
     /// <summary>MGR, as the executable's statistics table gives it.</summary>
     public int MagicDefense { get; set; }
 
