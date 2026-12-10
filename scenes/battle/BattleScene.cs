@@ -857,7 +857,12 @@ public partial class BattleScene : Control
                 {
                     expSoFar.Text = $"{Math.Max(0, expTotal - expGain + given)}+";
                     expLeft.Text = (expGain - given).ToString(CultureInfo.InvariantCulture);
-                    nxt.Text = (nxtNow + expGain - given).ToString(CultureInfo.InvariantCulture);
+                    // NXT from the running total, so a count that crosses a level shows the next one's distance
+                    int soFar = Math.Max(0, expTotal - expGain + given), toNext = nxtNow + expGain - given;
+                    if (nxtNow > 0 || given < expGain)
+                        foreach (int need in _content.World.ExperienceTable)
+                            if (need > soFar) { toNext = need - soFar; break; }
+                    nxt.Text = (given == expGain ? nxtNow : toNext).ToString(CultureInfo.InvariantCulture);
                 }
                 CountExp(0);
                 if (expGain > 0) root.CreateTween().TweenMethod(Callable.From<int>(CountExp), 0, expGain, expGain / ResultsCountPerSecond).SetDelay(1f / 60f);
