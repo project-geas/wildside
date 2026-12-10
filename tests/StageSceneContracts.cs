@@ -1943,12 +1943,12 @@ public partial class StageSceneContracts : Node
                     SaveScreen(sbPath);
                 }
             }
-            // Phase 68: Guardian Summon 3D elemental pillar & Cut-In FX contract + capture
-            foreach (var pm in content.World.Party) pm.Fp = 100;
+            // Guardian Summon is available below 100 FP and still plays the 3D cut-in.
+            foreach (var pm in content.World.Party) pm.Fp = 43;
             battleScene.SelectCommand(3); // Summon
             battleScene.ConfirmCommand();
             if (!battleScene.SummonFxActive)
-                throw new InvalidOperationException("Guardian Summon did not activate 3D SummonFxActive.");
+                throw new InvalidOperationException("Guardian Summon at 43 FP did not activate the 3D cut-in.");
             var seenGuardianMeshes = new System.Collections.Generic.HashSet<Mesh>();
             var guardianNode = battleScene.FindChild("GuardianModel3D", recursive: true, owned: false) as MeshInstance3D;
             for (int gf = 0; gf < 12; gf++)
