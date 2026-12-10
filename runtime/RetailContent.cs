@@ -212,6 +212,12 @@ public partial class RetailContent : Node
     }
 
     /// <summary>Builds a Godot <see cref="FontFile"/> from the retail executable's 4-bit glyph atlas and kerning table.</summary>
+    /// <summary>The character the field sets a notice's later lines in with: no ink, the star's advance.</summary>
+    public const char NoticeIndent = '\u2002';
+
+    /// <summary>How far a notice's later lines are set in, in the 24-pixel face, measured off the longplay.</summary>
+    public const float NoticeIndentWidth = 19f;
+
     public FontFile? CreateGodotFont(Wild3FontFace face = Wild3FontFace.Main24)
     {
         if (RetailFont is not { } rf) return null;
@@ -235,6 +241,8 @@ public partial class RetailContent : Node
         // the parenthesis an escaped \( or \) draws (0x8169, 0x816A); a bare one draws a title's corner brackets
         characters.Add(('\uFF08', rf.SlotOfCode(0x8169)));
         characters.Add(('\uFF09', rf.SlotOfCode(0x816A)));
+        // a notice's lines after its first hang under the text after its star: an empty glyph
+        characters.Add((NoticeIndent, rf.SlotOfCode(0x8196)));
         // the stars of the Character Selection's difficulty, filled and open (Shift-JIS 0x819A, 0x8199)
         characters.Add(('\u2605', rf.SlotOfCode(0x819A)));
         characters.Add(('\u2606', rf.SlotOfCode(0x8199)));
@@ -244,7 +252,9 @@ public partial class RetailContent : Node
             Wild3GlyphMetrics m = rf.MetricsOf(slot, face);
             // the executable's own layout: each glyph advances by its face's metric less one, the space by 7
             float advance = ch < 0x80 ? rf.AdvanceOf((char)ch, face) : m.Advance - 1;
-            if (ch == 0x20)
+            // the longplay's library notice sets its later lines 18 pixels right of its star's ink (38 to 56)
+            if (ch == NoticeIndent) advance = NoticeIndentWidth * size / 24f;
+            if (ch == 0x20 || ch == NoticeIndent)
             {
                 font.SetGlyphSize(0, sizeKey, ch, Vector2.Zero);
                 font.SetGlyphAdvance(0, size, ch, new Vector2(advance, 0));

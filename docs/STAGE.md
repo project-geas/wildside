@@ -1479,6 +1479,23 @@ A notice window (mode 3, wide) sets its lines 12 and 14 in from its corner. The 
 the longplay's first letter's ink starts at (38, 46) in the picture; ours now matches it. The band behind the notice is
 the room's own light, darker by 10% at most, so nothing is drawn behind the lines.
 
-Still open here: the camera turns round within room 9 as the player walks north. It looks from the door's side at the
-table (671 s), then from the south at the bookshelves and the window (673 s). Ours keeps the door's view. Also open:
-the Yes/No menu the notice asks with, and the book's lines in the parchment window (style 66 at 24, 368).
+A notice's later lines hang 19 pixels in from its first, and its lines are 26 apart. The longplay sets the library's three
+lines at 49, 75 and 100, with the second and third starting at 56 against the star's 38.
+
+## Questions
+
+A text asks a question with the code `<13>N`. N answers are listed in the text itself (`1. Sleep.` and `2. Stay
+awake.`, then `<13>2`), and `<13>9` asks Yes or No; the disc's text holds it 216 times. The script reads the answer
+from its accumulator, the first answer as 0. The library's bookshelf closes the window and goes on with
+`jz accumulator == 0` to its book, so Yes reads it. The words are the executable's own (words 89 and 90 of the table at
+0x2e408c).
+
+The longplay's Yes/No (674 s) comes up once the text is all shown. It is an olive band from (44, 190) to (132, 258),
+brightest under the words at (53, 53, 24) over the black room and fading out to both sides. The words are in the
+16-pixel face: Yes's ink runs from (75, 205) to (103, 217), and No's starts 21 below. The chosen word sits in a
+bevelled box from (70, 202), 36 by 20, light on the top and left and dark on the bottom and right. Ours now lays it
+out the same way, and the invented choice window it replaces is gone.
+
+Still open: how a listed question (`<13>2` and the like) marks its answer on screen; the camera turning round within
+room 9 as the player walks north, from the door's view of the table (671 s) to the south's view of the bookshelves
+(673 s), where ours keeps the door's view; and the book's lines in the parchment window (style 66 at 24, 368).

@@ -542,13 +542,22 @@ public partial class StageSceneContracts : Node
                         await Frames(2);
                         if (ngScene.EventStatus is not (Wol.Games.WildArms.Scripts.ScriptStatus.Running or Wol.Games.WildArms.Scripts.ScriptStatus.Waiting))
                             throw new InvalidOperationException($"Circle at a bookshelf did not start its event (status {ngScene.EventStatus}).");
-                        await Frames(20);
+                        await Frames(150);
+                        // the notice asks Yes or No (<13>9) and its menu comes up once the text is all shown
+                        if (!ngScene.ChoicePromptOpen || !ngScene.ChoiceMenuVisible || ngScene.SelectedChoice != 0)
+                            throw new InvalidOperationException($"The bookshelf's question put up no Yes/No menu (open {ngScene.ChoicePromptOpen}, shown {ngScene.ChoiceMenuVisible}).");
                         SaveScreen(Path.Combine(captureDir, "d01_bookshelf.png"));
                         // the notice keeps its star and draws the title's parentheses as the corner brackets 『 』
                         if (!ngScene.ActiveDialogue.StartsWith("*(Birds of Passage)", StringComparison.Ordinal))
                             throw new InvalidOperationException($"The bookshelf's notice is not the disc's own: {ngScene.ActiveDialogue}");
                         if (GetNode<Runtime.RetailContent>("/root/RetailContent").RetailFont is { } noticeFont && noticeFont.SlotOf('(') != noticeFont.SlotOfCode(0x8177))
                             throw new InvalidOperationException("A bare parenthesis is not drawn as the corner bracket the executable draws.");
+                        // Yes reads the book: its first page is the disc's own
+                        if (ngScene.ConfirmChoice() != 0)
+                            throw new InvalidOperationException("Confirming the bookshelf's question did not answer Yes.");
+                        await Frames(2);
+                        if (!ngScene.ActiveDialogue.StartsWith("As its verdure recedes", StringComparison.Ordinal))
+                            throw new InvalidOperationException($"Answering Yes did not read the book: {ngScene.ActiveDialogue}");
                         for (int f = 0; f < 30 && ngScene.EventStatus == Wol.Games.WildArms.Scripts.ScriptStatus.Waiting; f++) { ngScene.AdvanceEvent(); await Frames(2); }
                     }
                     foreach (var (townStage, file) in new[] { ("t01.bin", "08_ch1_boot_hill_t01.png"), ("t03.bin", "09_ch1_baskar_colony_t03.png") })
@@ -1072,9 +1081,6 @@ public partial class StageSceneContracts : Node
             // retail opens a prologue with no banner: the place name is the stage's own picture, typed over the field
             if (scene.ChapterCardVisible)
                 throw new InvalidOperationException("StageScene.Load(d01.bin) put up a made-up chapter banner retail does not show.");
-            scene.OpenChoicePrompt("Begin Virginia's Prologue?", "Yes, dive in", "Check gear first");
-            if (!scene.ChoicePromptOpen || scene.SelectChoice(1) != 1)
-                throw new InvalidOperationException("StageScene interactive Choice Prompt failed.");
             await Frames(2);
             foreach (string arg in OS.GetCmdlineUserArgs())
             {
@@ -1091,8 +1097,6 @@ public partial class StageSceneContracts : Node
                     SaveScreen(prPath);
                 }
             }
-            if (scene.ConfirmChoice() != 1 || scene.ChoicePromptOpen)
-                throw new InvalidOperationException("StageScene.ConfirmChoice did not confirm selection 1 and close.");
 
             // Milestone 4: Live 3D Filgaia Overworld (STG/STGMAP.BIN slice 0 = 372 cells) & Radar 3D Landmark Pop-Up.
             scene.EnterFilgaiaOverworld();

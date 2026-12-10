@@ -205,6 +205,9 @@ public sealed class Wild3EventRecord
                 case TextTag:
                     at++;
                     break;
+                case 0x13:                // <13>N: the question the text asks, drawn as a menu and not as text
+                    at += at + 1 < text.Length && text[at + 1] is >= (byte)'0' and <= (byte)'9' ? 2 : 1;
+                    break;
                 case (byte)'\\' when at + 1 < text.Length && text[at + 1] is (byte)'(' or (byte)')':
                     // an escaped parenthesis is drawn as one; a bare one is the corner brackets of a title
                     builder.Append(text[at + 1] == (byte)'(' ? '\uFF08' : '\uFF09');

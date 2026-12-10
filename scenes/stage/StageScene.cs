@@ -226,16 +226,27 @@ public partial class StageScene : Node3D
     private float _chapterCardTimer;
     public bool ChapterCardVisible => _chapterCard is { Visible: true };
 
-    private PanelContainer? _choicePanel;
-    private Label? _choiceQuestionLabel;
-    private ColorRect? _choiceDivider;
-    private VBoxContainer? _choiceOptionsBox;
-    private Font? _choiceFont;
-    private string _choiceQuestion = "";
-    private string[] _choiceOptions = [];
+    /// <summary>The Yes/No menu a question (<c>&lt;13&gt;9</c>) puts up under its text, in the picture's pixels.</summary>
+    private Control? _choicePanel;
+    private Control? _choiceHighlight;
+    private FontFile? _choiceFont;
+
+    /// <summary>How many answers the waiting question offers, or 0 when no question waits.</summary>
+    private int _choiceAnswers;
     private int _selectedChoice;
-    public bool ChoicePromptOpen => _choicePanel is { Visible: true };
-    public int LastConfirmedChoice { get; private set; } = -1;
+    public bool ChoicePromptOpen => _choiceAnswers > 0;
+    public int SelectedChoice => _selectedChoice;
+    public bool ChoiceMenuVisible => _choicePanel is { Visible: true };
+
+    /// <summary>
+    /// The longplay's Yes/No under the library's notice (674 s): an olive band from (44, 190) to (132, 258), brightest
+    /// under the words (53, 53, 24 on the black room) and fading out to both sides; the words in the 24-pixel face, Yes
+    /// at (73, 205) in the 16-pixel face (its ink from 75 to 103 and 205 to 217) and No 21 below; the chosen word in a
+    /// bevelled box from (70, 202), 36 by 20, light on its top and left edges (about 115) and dark on its bottom and right.
+    /// </summary>
+    private static readonly Rect2 ChoiceBand = new(44f, 190f, 88f, 68f);
+    private static readonly Vector2 ChoiceWordAt = new(73f, 205f), ChoiceBoxAt = new(70f, 202f), ChoiceBoxSize = new(36f, 20f);
+    private const float ChoiceLinePitch = 21f;
     private Wild3SfxBank? _stageSfxBank;
     private string _campStatus = "";
 
@@ -868,6 +879,7 @@ public partial class StageScene : Node3D
         }
         _name.Text = StageTitle.Length > 0 ? StageTitle : Stage.Name;
         if (_choicePanel is not null) _choicePanel.Visible = false;
+        _choiceAnswers = 0;
         switch (Stage.Name.ToLowerInvariant())
         {
             case "d01.bin": _content.World.ActiveLeaderIndex = 0; break;
@@ -2135,50 +2147,7 @@ public partial class StageScene : Node3D
         _chapterCard.AddChild(chapterBox);
         AddChild(_chapterCard);
 
-        _choiceFont = font;
-        _choicePanel = CreateWindowPanel(0.56f, 0.55f, 0.95f, 0.82f);
-        var choiceBox = new VBoxContainer
-        {
-            SizeFlagsHorizontal = Control.SizeFlags.ExpandFill,
-            SizeFlagsVertical = Control.SizeFlags.ExpandFill,
-        };
-        choiceBox.AddThemeConstantOverride("separation", 6);
 
-        _choiceQuestionLabel = new Label
-        {
-            AutowrapMode = TextServer.AutowrapMode.WordSmart,
-            Modulate = new Color(1.0f, 0.88f, 0.42f),
-        };
-        ApplyFont(_choiceQuestionLabel, font, 18);
-        choiceBox.AddChild(_choiceQuestionLabel);
-
-        _choiceDivider = new ColorRect
-        {
-            Color = new Color(0.95f, 0.78f, 0.34f, 0.75f),
-            CustomMinimumSize = new Vector2(0f, 2f),
-            SizeFlagsHorizontal = Control.SizeFlags.ExpandFill,
-        };
-        choiceBox.AddChild(_choiceDivider);
-
-        _choiceOptionsBox = new VBoxContainer
-        {
-            SizeFlagsHorizontal = Control.SizeFlags.ExpandFill,
-            SizeFlagsVertical = Control.SizeFlags.ExpandFill,
-        };
-        _choiceOptionsBox.AddThemeConstantOverride("separation", 4);
-        choiceBox.AddChild(_choiceOptionsBox);
-
-        var choiceHint = new Label
-        {
-            Text = "[U/D] Choose   [Circle] Confirm",
-            HorizontalAlignment = HorizontalAlignment.Right,
-            Modulate = new Color(0.82f, 0.90f, 1.0f),
-        };
-        ApplyFont(choiceHint, font, 13);
-        choiceBox.AddChild(choiceHint);
-
-        _choicePanel.AddChild(choiceBox);
-        AddChild(_choicePanel);
 
         _puzzlePanel = CreateWindowPanel(0.20f, 0.14f, 0.80f, 0.82f);
         _puzzleLabel = CreateOverlayLabel(font, 17);
@@ -2283,58 +2252,82 @@ public partial class StageScene : Node3D
         _chapterCardTimer = durationSeconds;
     }
 
-    /// <summary>Opens an interactive retail dialogue choice box (e.g. Yes / No or branch options).</summary>
-    public void OpenChoicePrompt(string question, params string[] options)
+    /// <summary>Puts up the question the text asked once its text is all shown: Yes and No for code 9.</summary>
+    private void ShowChoiceMenu(bool yesNo)
     {
-        if (_choicePanel is null || options.Length == 0) return;
-        _choiceQuestion = question;
-        _choiceOptions = options;
-        _selectedChoice = 0;
-        LastConfirmedChoice = -1;
-        _choicePanel.Visible = true;
-        RefreshChoicePrompt();
+        if (_dialoguePanel is null) return;
+        if (_choicePanel is null)
+        {
+            _choicePanel = new Control { Name = "ChoiceMenu", Size = new Vector2(640f, 448f), MouseFilter = Control.MouseFilterEnum.Ignore };
+            var band = new Gradient();
+            Color olive = new(0.42f, 0.42f, 0.19f);
+            band.SetColor(0, new Color(olive, 0f));
+            band.SetColor(1, new Color(olive, 0f));
+            band.AddPoint(0.35f, new Color(olive, 0.5f));
+            band.AddPoint(0.7f, new Color(olive, 0.5f));
+            _choicePanel.AddChild(new TextureRect
+            {
+                Texture = new GradientTexture2D { Gradient = band, Width = 88, Height = 1 },
+                Position = ChoiceBand.Position,
+                Size = ChoiceBand.Size,
+                ExpandMode = TextureRect.ExpandModeEnum.IgnoreSize,
+                StretchMode = TextureRect.StretchModeEnum.Scale,
+                MouseFilter = Control.MouseFilterEnum.Ignore,
+            });
+            _choiceHighlight = new Control { Size = ChoiceBoxSize, MouseFilter = Control.MouseFilterEnum.Ignore };
+            Color light = new(0.45f, 0.45f, 0.42f), dark = new(0.08f, 0.08f, 0.06f);
+            _choiceHighlight.AddChild(new ColorRect { Color = new Color(0.25f, 0.25f, 0.18f, 0.6f), Size = ChoiceBoxSize, MouseFilter = Control.MouseFilterEnum.Ignore });
+            _choiceHighlight.AddChild(new ColorRect { Color = light, Size = new Vector2(ChoiceBoxSize.X, 1f), MouseFilter = Control.MouseFilterEnum.Ignore });
+            _choiceHighlight.AddChild(new ColorRect { Color = light, Size = new Vector2(1f, ChoiceBoxSize.Y), MouseFilter = Control.MouseFilterEnum.Ignore });
+            _choiceHighlight.AddChild(new ColorRect { Color = dark, Position = new Vector2(0f, ChoiceBoxSize.Y - 1f), Size = new Vector2(ChoiceBoxSize.X, 1f), MouseFilter = Control.MouseFilterEnum.Ignore });
+            _choiceHighlight.AddChild(new ColorRect { Color = dark, Position = new Vector2(ChoiceBoxSize.X - 1f, 0f), Size = new Vector2(1f, ChoiceBoxSize.Y), MouseFilter = Control.MouseFilterEnum.Ignore });
+            _choicePanel.AddChild(_choiceHighlight);
+            GameStrings? words = _content.Executable?.Words;
+            string[] answers = words is null ? [] : [words.Require("Yes"), words.Require("No")];
+            for (int i = 0; i < answers.Length; i++)
+            {
+                var word = new Label
+                {
+                    Text = answers[i],
+                    Position = ChoiceWordAt + new Vector2(0f, ChoiceLinePitch * i),
+                    MouseFilter = Control.MouseFilterEnum.Ignore,
+                };
+                ApplyFont(word, _choiceFont ??= _content.CreateGodotFont(Wild3FontFace.Compact16), 16);
+                word.AddThemeColorOverride("font_color", Colors.White);
+                word.AddThemeColorOverride("font_shadow_color", new Color(0f, 0f, 0f, 0.8f));
+                word.AddThemeConstantOverride("shadow_offset_x", 1);
+                word.AddThemeConstantOverride("shadow_offset_y", 1);
+                _choicePanel.AddChild(word);
+            }
+            _dialoguePanel.AddChild(_choicePanel);
+        }
+        _choicePanel.Visible = yesNo;
+        RefreshChoiceMenu();
     }
 
     public int SelectChoice(int delta)
     {
-        if (_choiceOptions.Length == 0) return 0;
-        _selectedChoice = ((_selectedChoice + delta) % _choiceOptions.Length + _choiceOptions.Length) % _choiceOptions.Length;
-        RefreshChoicePrompt();
+        if (_choiceAnswers == 0) return 0;
+        _selectedChoice = ((_selectedChoice + delta) % _choiceAnswers + _choiceAnswers) % _choiceAnswers;
+        RefreshChoiceMenu();
         return _selectedChoice;
     }
 
+    /// <summary>Gives the chosen answer to the waiting script, which reads it as its accumulator, and lets it go on.</summary>
     public int ConfirmChoice()
     {
-        if (!ChoicePromptOpen) return -1;
-        LastConfirmedChoice = _selectedChoice;
+        if (_choiceAnswers == 0) return -1;
+        int answer = _selectedChoice;
+        _choiceAnswers = 0;
         if (_choicePanel is not null) _choicePanel.Visible = false;
-        if (_eventMachine is { Variables.Count: > 0 }) _eventMachine.Variables[0] = LastConfirmedChoice;
-        return LastConfirmedChoice;
+        _eventVm?.AnswerChoice(answer);
+        AdvanceEvent();
+        return answer;
     }
 
-    private void RefreshChoicePrompt()
+    private void RefreshChoiceMenu()
     {
-        if (_choiceOptionsBox is null) return;
-        bool hasQ = _choiceQuestion.Length > 0;
-        if (_choiceQuestionLabel is not null)
-        {
-            _choiceQuestionLabel.Visible = hasQ;
-            _choiceQuestionLabel.Text = _choiceQuestion;
-        }
-        if (_choiceDivider is not null) _choiceDivider.Visible = hasQ;
-        foreach (Node child in _choiceOptionsBox.GetChildren())
-            child.QueueFree();
-        for (int i = 0; i < _choiceOptions.Length; i++)
-        {
-            bool selected = i == _selectedChoice;
-            var opt = new Label
-            {
-                Text = (selected ? ">> " : "   ") + _choiceOptions[i],
-                Modulate = selected ? new Color(1.0f, 0.92f, 0.45f) : new Color(0.90f, 0.92f, 0.98f),
-            };
-            ApplyFont(opt, _choiceFont, 17);
-            _choiceOptionsBox.AddChild(opt);
-        }
+        if (_choiceHighlight is not null) _choiceHighlight.Position = ChoiceBoxAt + new Vector2(0f, ChoiceLinePitch * _selectedChoice);
     }
 
     private void RefreshEcnHud()
@@ -3971,7 +3964,7 @@ public partial class StageScene : Node3D
                 && (_campPanel is null || !_campPanel.Visible)
                 && (_shopPanel is null || !_shopPanel.Visible)
                 && (_worldMapPanel is null || !_worldMapPanel.Visible)
-                && (_choicePanel is null || !_choicePanel.Visible);
+                && _choiceAnswers == 0;
             bool movedThisFrame = false;
             if (canWalk && !InOverworld) TurnFieldCamera(delta);
             if (canWalk && (StageField is { HasExtent: true } || _hasStaticRoomBounds || _isDynamicVehicleStage || InOverworld))
@@ -4167,6 +4160,9 @@ public partial class StageScene : Node3D
                 int shown = (int)_dialogueRevealChars;
                 _dialogueLabel.VisibleCharacters = shown >= _dialogueLabel.Text.Length ? -1 : shown;
             }
+            // the question's menu comes up once its text is all shown
+            if (_choiceAnswers > 0 && _dialogueLabel is { VisibleCharacters: -1 } && _choicePanel is not { Visible: true })
+                ShowChoiceMenu(_choiceAnswers == 2 && _eventHost?.ShownMessages is { Count: > 0 } shown2 && shown2[^1].Choice == 9);
             LayoutDialogueWindow();
         }
         if (_eventVm is not { } vm || _eventMachine is not { } machine) return;
@@ -4211,12 +4207,11 @@ public partial class StageScene : Node3D
             GetViewport().SetInputAsHandled();
             return;
         }
-        if (_choicePanel is { Visible: true })
+        if (_choiceAnswers > 0 && _dialogueLabel is { VisibleCharacters: -1 })
         {
             if (@event.IsActionPressed("ps_up")) { SelectChoice(-1); GetViewport().SetInputAsHandled(); return; }
             if (@event.IsActionPressed("ps_down")) { SelectChoice(1); GetViewport().SetInputAsHandled(); return; }
-            if (@event.IsActionPressed("ps_circle") || @event.IsActionPressed("ps_start")) { ConfirmChoice(); GetViewport().SetInputAsHandled(); return; }
-            return;
+            if (@event.IsActionPressed("ps_circle")) { ConfirmChoice(); GetViewport().SetInputAsHandled(); return; }
         }
         if (_puzzlePanel is { Visible: true } && ActivePuzzle is { } puzzle)
         {
@@ -4586,6 +4581,9 @@ public partial class StageScene : Node3D
             {
                 _dialoguePages = SplitRetailEventPages(msg.Text);
                 _dialoguePageIndex = 0;
+                _choiceAnswers = Wild3EventVm.ChoiceAnswers(msg.Choice);
+                _selectedChoice = 0;
+                if (_choicePanel is not null) _choicePanel.Visible = false;
                 ShowCurrentDialoguePage();
                 _dialogueAutoAdvanceTimer = msg.AutoAdvanceFrames > 0 ? msg.AutoAdvanceFrames * Ps2FrameSeconds : 0f;
             }
@@ -5295,6 +5293,8 @@ public partial class StageScene : Node3D
         bool spoken = !_windowIsAnnouncement && _activeDialogueSpeaker.Length > 0;
         string wrapped = _content.RetailFont is { } rf ? rf.WrapText(page, spoken ? 400f : 560f, Wild3FontFace.Main24) : page;
         if (spoken && HasDialogueLetters(wrapped)) wrapped = "\u300C" + wrapped.Replace("\n", "\n  ");
+        // a notice's later lines hang under the text after its star: the library's notice sets them 17 pixels in
+        else if (wrapped.StartsWith('*')) wrapped = wrapped.Replace("\n", "\n" + Runtime.RetailContent.NoticeIndent);
         _dialogueLabel.Text = wrapped;
         _dialogueRevealChars = 0f;
         _dialogueLabel.VisibleCharacters = 0;
@@ -5346,6 +5346,8 @@ public partial class StageScene : Node3D
         }
         if (_dialogueWindow is not null) _dialogueWindow.Visible = !announcement;
         _dialogueLabel.Position = announcement ? _announcementTextAt ?? AnnouncementTextAt : DialogueTextAt;
+        // a notice window's lines are 26 apart: the library's notice's three lines start at 49, 75 and 100
+        _dialogueLabel.AddThemeConstantOverride("line_spacing", announcement && _announcementTextAt is not null ? 2 : 4);
         _dialogueLabel.Size = announcement ? new Vector2(600f, 200f) : new Vector2(420f, 124f);
         _dialogueLabel.HorizontalAlignment = HorizontalAlignment.Left;
         _dialogueLabel.VerticalAlignment = VerticalAlignment.Top;

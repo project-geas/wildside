@@ -21,7 +21,8 @@ public readonly record struct WildArmsThing(int Kind, string? Text, IReadOnlyLis
 /// <param name="Portrait">The portrait the speaker is drawn with, or -1 for none.</param>
 /// <param name="Text">The text of the message.</param>
 /// <param name="AutoAdvanceFrames">Optional frame duration after which a scripted message auto-advances (0 = wait for input).</param>
-public readonly record struct WildArmsMessage(string Speaker, int Portrait, string Text, int AutoAdvanceFrames = 0);
+/// <param name="Choice">The question the message asks: 0 for none, otherwise the code the text gives it.</param>
+public readonly record struct WildArmsMessage(string Speaker, int Portrait, string Text, int AutoAdvanceFrames = 0, int Choice = 0);
 
 /// <summary>A sound the script starts: what kind of sound it is, which one, and how loud and where.</summary>
 /// <param name="Bank">The sound bank the sound is in.</param>

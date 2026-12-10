@@ -510,6 +510,18 @@ public sealed class Wild3EventVm
         };
     }
 
+    /// <summary>The text code that asks a question (<c>&lt;13&gt;N</c>).</summary>
+    public const byte ChoiceTag = 0x13;
+
+    /// <summary>The answers a question code offers: N listed answers, or Yes and No for code 9.</summary>
+    public static int ChoiceAnswers(int choice) => choice == 9 ? 2 : choice;
+
+    /// <summary>
+    /// Gives the answer to the question the waiting text asked: the script reads it as the accumulator, the first
+    /// answer as 0 (the library's bookshelf reads its book when <c>accumulator == 0</c>, the Yes).
+    /// </summary>
+    public void AnswerChoice(int answer) => _accumulator = answer;
+
     // ---- Expression evaluation (matching SCUS_972.03 0x171C10 / 0x171C40) ----
 
     private int EvalExpr(ScriptContext context)
@@ -739,7 +751,7 @@ public sealed class Wild3EventVm
     {
         ReadOnlySpan<byte> raw = context.Reader.ReadBytes(context.Reader.Remaining);
         int textLength = raw.Length > 0 ? raw.Length - 1 : 0;
-        string decoded = DecodeEventText(context, raw[..textLength], out string? inlineSpeaker, out int autoAdvanceFrames, out int bust);
+        string decoded = DecodeEventText(context, raw[..textLength], out string? inlineSpeaker, out int autoAdvanceFrames, out int bust, out int choice);
         bool goesOn = raw[..textLength].IndexOf((byte)0x15) >= 0 && autoAdvanceFrames == 120;
         WaitingForMessage = !goesOn;
         // a speaker named once in a scene keeps the name: the Hobgob Boss's later lines carry no header of their own
@@ -752,7 +764,7 @@ public sealed class Wild3EventVm
                 : _speakerId < Wild3Catalog.PeopleNameBase
                     ? _world?.DrifterName(_speakerId % Wild3World.DrifterCount) ?? _catalog?.ResolveSpeakerName(_speakerId) ?? ""
                     : "";
-        context.Host.ShowMessage(new WildArmsMessage(speaker, bust, decoded, allowAutoAdvance && !goesOn ? autoAdvanceFrames : 0));
+        context.Host.ShowMessage(new WildArmsMessage(speaker, bust, decoded, allowAutoAdvance && !goesOn ? autoAdvanceFrames : 0, choice));
         // a text that ends in 0x15 leaves its window up and lets the script go on, as D50's Character Selection does
         if (!goesOn) context.Wait();
     }
@@ -1227,11 +1239,12 @@ public sealed class Wild3EventVm
         return _catalog?.ResolveSpeakerName(Wild3Catalog.PeopleNameBase + number) ?? "";
     }
 
-    private string DecodeEventText(ScriptContext context, ReadOnlySpan<byte> text, out string? inlineSpeaker, out int autoAdvanceFrames, out int bust)
+    private string DecodeEventText(ScriptContext context, ReadOnlySpan<byte> text, out string? inlineSpeaker, out int autoAdvanceFrames, out int bust, out int choice)
     {
         inlineSpeaker = null;
         autoAdvanceFrames = 0;
         bust = -1;
+        choice = 0;
         var builder = new StringBuilder(text.Length);
         int at = 0;
         while (at < text.Length)
@@ -1369,6 +1382,10 @@ public sealed class Wild3EventVm
                     autoAdvanceFrames += num;
                     break;
                 }
+                case ChoiceTag: // <13>N: the text asks a question; N answers are listed in it, and 9 asks Yes or No
+                    at++;
+                    if (at < text.Length && text[at] >= (byte)'0' && text[at] <= (byte)'9') choice = text[at++] - (byte)'0';
+                    break;
                 case 0x15: // Inline auto-close/continue marker
                     at++;
                     if (autoAdvanceFrames == 0) autoAdvanceFrames = 120;
