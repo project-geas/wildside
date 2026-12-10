@@ -2550,7 +2550,7 @@ public partial class StageScene : Node3D
             // the longplay's green (the Character Selection's mark) and white "!"; the red is not seen there yet
             if (_encounterWarningActive && exclNode.GetNodeOrNull<Sprite3D>("Mark") is { } mark)
                 mark.Modulate = ecnTier == Wild3EncounterTier.GreenFree ? new Color(134 / 255f, 182 / 255f, 146 / 255f)
-                    : ecnTier == Wild3EncounterTier.WhiteCancellable ? new Color(150 / 255f, 150 / 255f, 121 / 255f)
+                    : ecnTier == Wild3EncounterTier.WhiteCancellable ? new Color(1f, 1f, 232 / 255f) // the longplay's "!" peaks at (255, 255, 232) (881.5 s)
                     : new Color(1.0f, 0.24f, 0.20f);
         }
     }

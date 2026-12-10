@@ -1771,3 +1771,6 @@ the "!" in every room after 120 units of walking, and now raises it only in an a
 
 Still open: reading the formations (118) as the battle's monsters, and the step count before a battle (500 may be
 it). The formation is still chosen by the old guess.
+
+The white "!" (a cancellable encounter) is drawn at the longplay's (255, 255, 232) (881.5 s). The grey (150, 150,
+121) it had been tinted was darker than anything the longplay shows.
