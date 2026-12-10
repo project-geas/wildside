@@ -568,6 +568,10 @@ public partial class BattleScene : Control
         if (_ammoLabel is not null) _ammoLabel.Visible = choosing;
         if (_activeMember >= 0 && _activeMember < _content.World.Party.Count && _ammoLabel is not null)
         {
+            float shift = 640f / Math.Max(1, _content.World.Party.Count) * _activeMember;
+            if (_ammoTab is not null) _ammoTab.Position = new Vector2(shift, 0f);
+            if (_ammoTabRule is not null) _ammoTabRule.Position = new Vector2(7f + shift, 354f);
+            _ammoLabel.Position = new Vector2(40f + shift, 338f);
             Wild3PartyMember m = _content.World.Party[_activeMember];
             _ammoLabel.Text = $"{m.Bullets}/ {m.MaxBullets}";
         }
@@ -1002,6 +1006,9 @@ public partial class BattleScene : Control
         RefreshStatusWindow();
     }
 
+    /// <summary>True while the acting member's command is being chosen: on the cross, in a menu or picking a target.</summary>
+    private bool CommandChoiceShown => Battle is { Outcome: Wild3BattleOutcome.Ongoing } && !IsExecutingRound;
+
     private void RefreshStatusWindow()
     {
         if (_statusLayer is null || _content is null) return;
@@ -1078,13 +1085,25 @@ public partial class BattleScene : Control
                         forceUp.Scale = new Vector2(131f / wide, 1f);
                     }
                 }
+                column.AddChild(new ColorRect
+                {
+                    Name = "Shade", Color = new Color(0f, 0f, 0f, 0.9f), Visible = false, MouseFilter = MouseFilterEnum.Ignore,
+                    Position = new Vector2(320f - width * 0.5f, 357f), Size = new Vector2(width, 92f),
+                });
                 _statusForce.Add(new StatusForceRow(fpRow, segments, forceUp, party[i].ForceLevel));
                 _statusLayer.AddChild(column);
                 _statusColumns.Add((name, hp, fp, fill));
             }
         }
+        // while a command is chosen the other members' boxes darken to about a third, the acting member's staying lit
+        // (the longplay at 7:05:41, (56, 54, 22) behind against (169, 150, 90) lit); the shade blends in linear light, where 0.9 black leaves about a third of the shown level, and the ammunition tab stands over
+        // the acting member's box ("3/" over Jet at 7:05:44)
+        bool choosing = CommandChoiceShown;
+        float spread = 640f / Math.Max(1, party.Count);
         for (int i = 0; i < party.Count; i++)
         {
+            if (_statusLayer.GetNodeOrNull<Control>($"Column{i}")?.GetNodeOrNull<ColorRect>("Shade") is { } shade)
+                shade.Visible = choosing && i != _activeMember;
             Wild3PartyMember m = party[i];
             var (name, hp, fp, fill) = _statusColumns[i];
             name.Text = m.Name;
