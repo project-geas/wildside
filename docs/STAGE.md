@@ -2054,3 +2054,13 @@ halfwords 9 to 14 (0x663F62 on) are read by 0x164DF8, 0x196D94 and 0x1C4524 as t
 gives the longplay's warm, nearly blueless cast of the hideout and of battle map 6, whose status window still matches
 the disc's colours to within a few levels (129, 112, 61 against 133, 118, 67), so the cast is the game's drawing, not
 the recording's. Its source is still to be found.
+
+## Kinds of damage
+
+The action record's kind (+12) picks the damage (0x2129D0 onward), each at (80 + rand % 40) / 100 with m as above:
+
+- kind 1, a spell: (MAG x power x m / 16 - MGR x g) x 3/4;
+- kind 2: MAG x power x m / 16 - MGR;
+- kind 3, a Guardian's summon (records 10 to 21, power 8, FP 1 to 100): (MAG x power x m / 16 - MGR) times the
+  caster's halfword 9942 in hundredths. Nothing writes 9942 by name; it is taken as the FP spent, which the field's
+  summon always spends whole, so the field's summon deals MAG x 8 - MGR at the spread.

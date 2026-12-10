@@ -875,6 +875,9 @@ public sealed class Wild3Battle
         return bestSlot;
     }
 
+    /// <summary>The power of a Guardian's summon, from its action record (records 10 to 21 of 0x468950, power at +6).</summary>
+    public const int SummonPower = 8;
+
     public int PartySummonGuardian(int memberIndex, int mediumSlot = 0)
     {
         if (!TryResolvePartyMember(memberIndex, out Wild3PartyMember actor, 100)) return 0;
@@ -889,7 +892,9 @@ public sealed class Wild3Battle
             if (!enemy.Alive) continue;
             int effMag = actor.SpellPower + Wild3World.TotalMediumBonus(actor).Mag;
             int effMdf = enemy.MagicDefenseHalved ? enemy.MagicDefense / 2 : enemy.MagicDefense;
-            int baseDmg = Math.Max(1, effMag * 6 * 100 / (100 + Math.Max(0, effMdf)));
+            // the executable's summon (kind 3, 0x212FE4): (MAG x power - MGR), times the caster's 9942 in hundredths
+            // (taken as the FP spent, all 100 here), then 80 to 119 percent; the Guardians' records carry power 8
+            int baseDmg = Math.Max(0, (effMag * SummonPower - effMdf) * 100 / 100) * (80 + _random.Next(40)) / 100;
             if (actor.SorceryRank > 0) baseDmg = baseDmg * (100 + actor.SorceryRank * 15) / 100;
             totalDamage += ApplyElementalHit(baseDmg, elem, enemy);
         }
