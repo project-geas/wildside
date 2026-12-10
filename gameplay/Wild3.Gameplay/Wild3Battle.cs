@@ -1267,7 +1267,9 @@ public sealed class Wild3Battle
             if (!enemy.Alive) continue;
             int effMag = actor.SpellPower + Wild3World.TotalMediumBonus(actor).Mag;
             int effMDef = enemy.MagicDefenseHalved ? enemy.MagicDefense / 2 : enemy.MagicDefense;
-            int baseDmg = Math.Max(1, effMag * 3 * 100 / (100 + Math.Max(0, effMDef)));
+            // the executable's spell damage runs once a target and holds no count of targets (0x212B48), so each enemy
+            // takes what the spell alone would deal it
+            int baseDmg = Math.Max(0, (effMag * ArcanaPower - effMDef) * 3 / 4) * (80 + _random.Next(40)) / 100;
             if (actor.SorceryRank > 0) baseDmg = baseDmg * (100 + actor.SorceryRank * 15) / 100;
             totalDamage += ApplyElementalHit(baseDmg, elem, enemy);
         }
