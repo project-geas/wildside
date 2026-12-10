@@ -1711,7 +1711,9 @@ public partial class StageSceneContracts : Node
                 throw new InvalidOperationException("End-to-end longplay v14 save/load failed.");
             // the audit meets a late monster (120) with the opening party, whose Virginia holds 31 HP: it fights at the HP a
             // party meeting that monster carries, so the Guard clip is not cut short by her fall
-            foreach (Wild3PartyMember rested in content.World.Party) rested.Hp = rested.MaxHp = 999;
+            // and with the strength of such a party, the retail attack ((ATT x 2 - DEF) at 80 to 119 percent) leaving the
+            // opening party's ATT short of the Critter's DEF 82
+            foreach (Wild3PartyMember rested in content.World.Party) { rested.Hp = rested.MaxHp = 999; rested.Attack = 999; }
             battleScene.StartEncounter(120);
             var seenBtlDrifterMeshes = new System.Collections.Generic.HashSet<Mesh>();
             var seenEnemyIdleMeshes = new System.Collections.Generic.HashSet<Mesh>();

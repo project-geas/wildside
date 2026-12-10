@@ -818,7 +818,7 @@ public partial class BoundaryContracts : Node
             // Phase 159: Sea of Sand Sandcraft combat parity (Cannon/Torpedo/Beam loadouts & Cannon/Hull upgrades).
             {
                 var wFoot = new Wild3World(64) { Gella = 5000 };
-                wFoot.Party.Add(new Wild3PartyMember("Virginia", 10, 500, 30, 30, 20, maxBullets: 6));
+                wFoot.Party.Add(new Wild3PartyMember("Virginia", 10, 500, 30, 150, 20, maxBullets: 6));
                 var bFoot = new Wild3Battle(0, wFoot, [new Wild3Enemy("SandWorm", 5000, 60, 200, 0, 0, magicDefense: 20)], randomSeed: 11);
                 if (bFoot.IsSandcraftBattle) throw new InvalidOperationException("Foot battle flagged IsSandcraftBattle.");
                 int footDmg = bFoot.PartyAttack(0, 0);
@@ -831,12 +831,22 @@ public partial class BoundaryContracts : Node
                 wSand.UpgradeSandcraft(cannon: true);  // Cannon Lv2
                 wSand.UpgradeSandcraft(cannon: false);
                 wSand.UpgradeSandcraft(cannon: false); // Hull Lv2
-                wSand.Party.Add(new Wild3PartyMember("Virginia", 10, 500, 30, 30, 20, maxBullets: 6));
+                wSand.Party.Add(new Wild3PartyMember("Virginia", 10, 500, 30, 150, 20, maxBullets: 6));
                 var bSand = new Wild3Battle(0, wSand, [new Wild3Enemy("SandWorm", 5000, 60, 200, 0, 0, magicDefense: 20)], randomSeed: 11);
                 if (!bSand.IsSandcraftBattle) throw new InvalidOperationException("Sandcraft battle did not set IsSandcraftBattle.");
-                int cannonDmg = bSand.PartyAttack(0, 0);
-                wSand.SandcraftWeapon = Wild3SandcraftWeapon.Torpedo;
-                int torpedoDmg = bSand.PartyAttack(0, 0);
+                // the retail attack rolls 80 to 119 percent and may land a critical: the weapons are weighed over twenty fights
+                int cannonDmg = 0, torpedoDmg = 0;
+                for (int seed = 1; seed <= 20; seed++)
+                {
+                    wSand.Party[0].Bullets = wSand.Party[0].MaxBullets;
+                    wSand.SandcraftWeapon = Wild3SandcraftWeapon.Cannon;
+                    cannonDmg += new Wild3Battle(0, wSand, [new Wild3Enemy("SandWorm", 5000, 60, 200, 0, 0, magicDefense: 20)], randomSeed: seed).PartyAttack(0, 0);
+                    wSand.Party[0].Bullets = wSand.Party[0].MaxBullets;
+                    wSand.SandcraftWeapon = Wild3SandcraftWeapon.Torpedo;
+                    torpedoDmg += new Wild3Battle(0, wSand, [new Wild3Enemy("SandWorm", 5000, 60, 200, 0, 0, magicDefense: 20)], randomSeed: seed).PartyAttack(0, 0);
+                }
+                cannonDmg /= 20;
+                torpedoDmg /= 20;
                 int sandTaken = bSand.EnemyAttack(0, 0);
                 if (cannonDmg <= footDmg)
                     throw new InvalidOperationException($"Sandcraft Cannon Lv2 did not beat Foot damage: foot={footDmg}, cannon={cannonDmg}.");

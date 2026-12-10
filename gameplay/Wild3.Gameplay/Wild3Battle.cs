@@ -637,6 +637,9 @@ public sealed class Wild3Battle
         }
     }
 
+    /// <summary>The power of an ordinary attack, from its action record (records 1 and 2 of 0x468950, power at +6).</summary>
+    public const int AttackPower = 2;
+
     /// <summary>Fires party member <paramref name="memberIndex"/>'s ARM at <paramref name="enemyIndex"/>, consuming 1 bullet and granting +15 FP.</summary>
     private bool TryResolvePartyMember(int memberIndex, out Wild3PartyMember actor, int fpCost = 0)
     {
@@ -708,7 +711,9 @@ public sealed class Wild3Battle
                     break;
             }
         }
-        int baseDmg = Math.Max(1, effAtk * 2 * 100 / (100 + Math.Max(0, effDef)));
+        // the executable's attack (0x21259C): (ATT x power - DEF), then 80 to 119 percent; the attack records (1 and 2 of
+        // 0x468950) carry power 2
+        int baseDmg = Math.Max(0, effAtk * AttackPower - effDef) * (80 + _random.Next(40)) / 100;
         if (actor.AttackerRank > 0) baseDmg = baseDmg * (100 + actor.AttackerRank * 10) / 100;
         if (_inspired.Contains(memberIndex)) baseDmg = baseDmg * 3 / 2;
         if (_hyper.Remove(memberIndex)) baseDmg *= 2;

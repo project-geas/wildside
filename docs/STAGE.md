@@ -2064,3 +2064,9 @@ The action record's kind (+12) picks the damage (0x2129D0 onward), each at (80 +
 - kind 3, a Guardian's summon (records 10 to 21, power 8, FP 1 to 100): (MAG x power x m / 16 - MGR) times the
   caster's halfword 9942 in hundredths. Nothing writes 9942 by name; it is taken as the FP spent, which the field's
   summon always spends whole, so the field's summon deals MAG x 8 - MGR at the spread.
+
+## The ordinary attack
+
+The attack records (1 and 2 of 0x468950) carry power 2 and kind 0, so an ordinary attack deals (ATT x 2 - DEF) at
+80 to 119 percent (0x21259C). The longplay's first Shoot, Virginia's 33 on a Gob (DEF 15), lies in that spread for her
+opening ATT with ARM. The Force abilities' records (94 to 117) carry power 0 and take their own formulas, still to be read.
