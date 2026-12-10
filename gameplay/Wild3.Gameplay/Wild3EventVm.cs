@@ -1002,7 +1002,7 @@ public sealed class Wild3EventVm
         LastScriptEffect = eff;
         context.Host.TriggerEffect(eff);
         if (id >= 0)
-            context.Host.StartBattle(id);
+            context.Host.StartBattle(id, param);
         // the handler returns -1 and the script yields there: the ambush's after-battle code (0x7A850F) fades the room
         // back in and Virginia speaks only once the battle is over, as in the longplay (10:17)
         WaitMode = 0;
@@ -1219,12 +1219,16 @@ public sealed class Wild3EventVm
         context.Wait();
     }
 
+    /// <summary>The arena number that names the battle map of the room a battle comes in.</summary>
+    public const int RoomBattleMap = 9998;
+
     private void OpBattleFormation(ScriptContext context)
     {
         short formationId = context.Reader.ReadInt16();
         LastEffectOrBattle = formationId;
+        // it names no arena: the battle is drawn on the room's own map, as opcode 0x1C's 9998 asks
         if (formationId >= 0)
-            context.Host.StartBattle(formationId);
+            context.Host.StartBattle(formationId, RoomBattleMap);
     }
 
     private void OpPartyRoster(ScriptContext context)

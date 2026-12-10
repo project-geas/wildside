@@ -92,6 +92,13 @@ public partial class BattleScene : Control
 
     private Node3D? _battleRoot;
 
+    /// <summary>
+    /// The turn that faces a battle model the way its yaw says. The yaws here face a model's -Z towards what it looks
+    /// at, and the disc's models, stood up (x, -y, -z), look along +Z: unturned, the Gobs showed the party their packs and
+    /// Virginia faced the camera, where the longplay's battle (10:03) shows the Gobs' faces and Virginia's back.
+    /// </summary>
+    private const float ModelFront = MathF.PI;
+
     /// <summary>Aims the battle camera from <paramref name="eye"/> at <paramref name="look"/>, both in the battle's own space.</summary>
     private void AimArenaCamera(Vector3 eye, Vector3 look)
     {
@@ -150,6 +157,73 @@ public partial class BattleScene : Control
         // the room is the field's to draw (its faces are sorted and culled for the field's own camera), so the battle's
         // picture is the field's, and its own viewport shows nothing
         if (_arenaViewport3D is not null) _arenaViewport3D.Visible = false;
+        AimArenaCamera(new Vector3(0f, 16.5f, 41f), new Vector3(0f, -1.0f, -2f));
+    }
+
+    /// <summary>
+    /// The disc's draw of a battle map's texture: the texture times the corner's colour, which 128 leaves as it is, and
+    /// nothing lit; a material that adds to what is behind it adds.
+    /// </summary>
+    private const string BattleMapShader = """
+        shader_type spatial;
+        render_mode unshaded, cull_disabled, depth_draw_opaque;
+        uniform sampler2D picture : filter_linear, repeat_enable;
+        void fragment() {
+            // the console works on the stored values: the texture's own, times the corner's, then shown as they are
+            vec4 texel = texture(picture, UV);
+            if (texel.a < 0.02) discard;
+            vec3 shown = clamp(texel.rgb * COLOR.rgb * 2.0, 0.0, 1.0);
+            ALBEDO = mix(shown / 12.92, pow((shown + 0.055) / 1.055, vec3(2.4)), step(0.04045, shown));
+        }
+        """;
+
+    /// <summary>
+    /// Draws the battle on battle map <paramref name="map"/> from <c>BTL/BTLDMED.BIN</c>, the place retail draws it:
+    /// Gob's Hideout's battles stand in map 6's stone hall (the longplay's first battle, 10:02), not in the room the
+    /// encounter came in. The map is written in the field's units, ten times the battle's own, standing up as the
+    /// field stands its rooms up (x, -y, -z), its middle the battle's middle; the stand-in floor, rocks and sky go.
+    /// </summary>
+    public void FightOnMap(Wild3BattleMap map)
+    {
+        if (_arenaSubViewport is null || _battleRoot is not null) return;
+        foreach (Node child in _arenaSubViewport.GetChildren())
+            if (child is WorldEnvironment || child.Name == "ArenaFloor" || child == _dungeonArenaWalls) child.QueueFree();
+        _dungeonArenaWalls = new Node3D { Name = "DungeonArenaWalls", Visible = false };
+        _arenaSubViewport.AddChild(new WorldEnvironment
+        {
+            Environment = new Godot.Environment
+            {
+                BackgroundMode = Godot.Environment.BGMode.Color,
+                BackgroundColor = Colors.Black,
+                AmbientLightSource = Godot.Environment.AmbientSource.Color,
+                AmbientLightColor = new Color(0.55f, 0.55f, 0.55f),
+            },
+        });
+        var shader = new Shader { Code = BattleMapShader };
+        var pictures = new ImageTexture?[map.Textures.Count];
+        foreach (Wild3StageTexture texture in map.Textures)
+            pictures[texture.Index] = ImageTexture.CreateFromImage(Image.CreateFromData(texture.Width, texture.Height, false, Image.Format.Rgba8, texture.RgbaPixels));
+        const float scale = 0.1f;
+        var root = new Node3D { Name = "BattleMap" };
+        foreach (Wild3StageModelPart part in map.Model.Parts)
+        {
+            Wild3StageMesh mesh = part.Mesh;
+            var tool = new SurfaceTool();
+            tool.Begin(Mesh.PrimitiveType.Triangles);
+            for (int t = 0; t < mesh.TriangleCount; t++)
+                for (int c = 0; c < 3; c++)
+                {
+                    Wild3StageMesh.Corner corner = mesh.Corners[mesh.Triangles[t * 3 + c]];
+                    tool.SetColor(new Color(Math.Clamp(corner.Colour.X / 255f, 0f, 1f), Math.Clamp(corner.Colour.Y / 255f, 0f, 1f), Math.Clamp(corner.Colour.Z / 255f, 0f, 1f)));
+                    tool.SetUV(new Vector2(corner.Texture.X, corner.Texture.Y));
+                    tool.AddVertex(new Vector3(corner.Place.X, -corner.Place.Y, -corner.Place.Z) * scale);
+                }
+            var material = new ShaderMaterial { Shader = shader };
+            if (part.TextureIndex >= 0 && part.TextureIndex < pictures.Length) material.SetShaderParameter("picture", pictures[part.TextureIndex]);
+            if (part.IsAdditive) material.RenderPriority = 1;
+            root.AddChild(new MeshInstance3D { Mesh = tool.Commit(), MaterialOverride = material });
+        }
+        _arenaSubViewport.AddChild(root);
         AimArenaCamera(new Vector3(0f, 16.5f, 41f), new Vector3(0f, -1.0f, -2f));
     }
 
@@ -1867,7 +1941,7 @@ public partial class BattleScene : Control
                 Vector3 center = bounds.Position + bounds.Size * 0.5f;
                 float floorOffset = -bounds.Position.Y * scale;
                 float zArc = monsterIds.Length >= 3 && i == monsterIds.Length / 2 ? -3.0f : 0f;
-                mi.RotationDegrees = new Vector3(0f, 180f, 0f);
+                mi.Rotation = new Vector3(0f, MathF.PI + ModelFront, 0f);
                 Vector3 baseEPos = new(startX + i * spacing, 0f, -10f + zArc);
                 _cfEnemyPos.Add(baseEPos);
                 _cfEnemyGoal.Add(new Vector3(Math.Clamp(baseEPos.X + (_cfRng.NextSingle() - 0.5f) * 12f, -15f, 15f), 0f, -14f + _cfRng.NextSingle() * 8f));
@@ -4424,7 +4498,7 @@ public partial class BattleScene : Control
             if (_content.World.Party[i].Hp <= 0)
             {
                 _partyDrifters3D[meshIdx].Position = new Vector3(baseX, 0f, 8.5f);
-                _partyDrifters3D[meshIdx].RotationDegrees = Vector3.Zero;
+                _partyDrifters3D[meshIdx].Rotation = new Vector3(0f, ModelFront, 0f);
                 if (!_drifterWasKo[meshIdx])
                 {
                     _drifterWasKo[meshIdx] = true;
@@ -4448,7 +4522,7 @@ public partial class BattleScene : Control
             if (Battle?.Outcome == Wild3BattleOutcome.Victory)
             {
                 _partyDrifters3D[meshIdx].Position = new Vector3(baseX, 0f, 5.5f);
-                _partyDrifters3D[meshIdx].RotationDegrees = new Vector3(0f, 180f, 0f);
+                _partyDrifters3D[meshIdx].Rotation = new Vector3(0f, MathF.PI + ModelFront, 0f);
                 ArrayMesh[] vicFrames = _content.LoadDrifterBattleClipFrames(meshIdx, Wild3DrifterBattleClip.Victory);
                 if (vicFrames.Length > 0 && dMi is not null)
                 {
@@ -4494,14 +4568,14 @@ public partial class BattleScene : Control
                     }
                 }
                 _partyDrifters3D[meshIdx].Position = _cfPartyPos[meshIdx];
-                _partyDrifters3D[meshIdx].Rotation = new Vector3(0f, _cfPartyYaw[meshIdx], 0f);
+                _partyDrifters3D[meshIdx].Rotation = new Vector3(0f, _cfPartyYaw[meshIdx] + ModelFront, 0f);
             }
             else
             {
                 float swayX = MathF.Sin(_reticleBobTime * 1.6f + i * 1.3f) * 0.45f;
                 float swayZ = MathF.Cos(_reticleBobTime * 1.2f + i * 0.9f) * 0.35f;
                 float stepForward = i == _activeMember ? -2.2f : 0f;
-                _partyDrifters3D[meshIdx].RotationDegrees = Vector3.Zero;
+                _partyDrifters3D[meshIdx].Rotation = new Vector3(0f, ModelFront, 0f);
                 _partyDrifters3D[meshIdx].Position = new Vector3(baseX + swayX, 0f, 6.5f + swayZ + stepForward);
             }
 
@@ -4633,11 +4707,11 @@ public partial class BattleScene : Control
                 if (_impactBurstTimer > 0f && ei == _selectedEnemy)
                 {
                     float recoil = Math.Clamp(_impactBurstTimer / 0.45f, 0f, 1f);
-                    _enemyMeshes3D[ei].Rotation = new Vector3(-0.24f * recoil, _cfEnemyYaw[ei], MathF.Sin(_reticleBobTime * 55f) * 0.16f * recoil);
+                    _enemyMeshes3D[ei].Rotation = new Vector3(-0.24f * recoil, _cfEnemyYaw[ei] + ModelFront, MathF.Sin(_reticleBobTime * 55f) * 0.16f * recoil);
                 }
                 else
                 {
-                    _enemyMeshes3D[ei].Rotation = new Vector3(0f, _cfEnemyYaw[ei], 0f);
+                    _enemyMeshes3D[ei].Rotation = new Vector3(0f, _cfEnemyYaw[ei] + ModelFront, 0f);
                 }
             }
         }

@@ -1833,22 +1833,31 @@ when a check through 0x18D1C0 and 0x1F7030 passes; that check is not yet named.)
 Because of that, code 1 is read as the party striking first and code 2 as the enemy doing so. Gob's Hideout's rooms
 weigh 95, 0, 5, 0. The field now rolls this for every random battle. Item 55 and code 3 are still left out.
 
-## A battle's arena number
+## A battle's arena number: the battle map
 
-Opcode 0x1C passes its arena number (6 for the ambush) to 0x1E01F0, which keeps it at 0x576E56. The battle reads it
-in three places:
+Opcode 0x1C passes its arena number (6 for the ambush) to 0x1E01F0, which keeps it at 0x576E56; 9998 names the
+room's own, block 4's first setting (6 across Gob's Hideout). The number picks a battle map:
 
-- **Two routines:** a table at 0x2B2B50 holds a pair of routine addresses for each arena (8 bytes per arena). Arenas
-  2, 6 and 7 share 0x19C0310 and 0x19C0810; arenas 0, 5 and 8 share 0x1713D0 and 0x171950. Addresses at 0x19C0000
-  are code loaded for the battle, not part of the executable.
-- **A stretch of BTLKAR.BIN:** a table of sector numbers at 0x2E98F0 gives each arena its stretch of `STG/BTLKAR.BIN`
-  (0x167E10). Arena 6 is sectors 1055 to 1276 and arena 1 is sectors 154 to 365. They are read through
-  0x147550 and 0x1475F0, which queue load commands. Arena 6's stretch is 42 packed blocks tagged "213"; each expands to
-  an animation that opens with "ANM" and a list of frame addresses. These are the battle's animations, not a stage.
+- The executable's sector table at 0x2E98F0 gives the 77 maps' stretches of `BTL/BTLDMED.BIN` (map 6 is sectors 1055
+  to 1276), read by 0x167E10.
+- Each map has a program in `BTL/BTLDMEP.BIN`, one module of base 0x19C0000 every 64 KB, named for its kind
+  ("batld04.bin" for maps 2, 6 and 7, "batldtes.bin" for 0, 5 and 8). The routine table at 0x2B2B50 holds each
+  map's two entry points: maps 2, 6 and 7 share 0x19C0310 and 0x19C0810, and the "batldtes" maps use the
+  executable's own 0x1713D0 and 0x171950.
+- A map opens with block addresses based at 0x1D00000. From the second block come its textures, three blocks
+  each: a 16-byte header (width and height at halfwords 2 and 6), a 1,024-byte palette and the packed picture. A
+  skeleton ("216") and an animation ("ANM") follow, then the model as a draw header and a packed mesh in the
+  stage's own format.
 
-The 132-slot camera tables at the front of BTLKAR.BIN lie before sector 154, so they are a separate part of the file.
-The longplay's first battle (10:02) is drawn in a wide hall with a stone floor, a back wall with two torches and
-barrels. Neither room 7 nor room 8 looks like it: standing the battle at room 8's middle, or at Virginia's place on
-room 8's lower floor, shows only the stairs. The hall is probably a battle map of its own, chosen by the arena or the
-slice's encounter settings (the first setting is 6 in Gob's Hideout, the ambush's arena number). That is still to be
-found.
+Map 6 is a stone hall 1,960 across, with a staircase, pillars, barrels and torches, as the longplay's first battle
+shows it (10:02). Battles are now drawn on it, at one tenth of the field's scale, with the corner colours applied
+as the console does. 76 of the 77 maps read; map 11 ("batldrnv") holds no model this reader recognises.
+
+The battle's models look along +Z, so their turns now add half a turn: the Gobs face Virginia and she shows the
+camera her back, as at 10:03.
+
+Still open: retail's hall is darker and olive where ours is blue-grey, which is probably the map program's lighting.
+The camera's path is not yet read either.
+
+The 132-slot camera tables at the front of `STG/BTLKAR.BIN` are a separate thing; its later stretches hold battle
+animations (packed "213" blocks of "ANM").

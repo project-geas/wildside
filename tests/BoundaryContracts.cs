@@ -2550,7 +2550,7 @@ public partial class BoundaryContracts : Node
         public void MoveActor(int actor, in WildArmsMove move) { }
         public void FaceActor(int actor, int direction) { }
         public void SetCamera(in WildArmsCamera camera) { }
-        public void StartBattle(int formation) { }
+        public void StartBattle(int formation, int arena) { }
         public void ChangeScene(string scene) { }
         public void NameThing(WildArmsThing? thing, WildArmsThing? first, WildArmsThing? second) { }
     }

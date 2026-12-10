@@ -627,6 +627,27 @@ public partial class RetailContent : Node
     public ImageTexture? LoadBattleEffectTexture(int textureIndex = 0) =>
         LoadBattleEffectArchiveTexture(BattleEffects, Wild3BattleEffectArchive.BattleEffectFile, textureIndex);
 
+    private readonly Dictionary<int, Wild3BattleMap?> _battleMaps = [];
+
+    /// <summary>
+    /// Reads battle map <paramref name="map"/> from <c>BTL/BTLDMED.BIN</c>, through the executable's sector table; null
+    /// when the table names no such map or the map holds no model.
+    /// </summary>
+    public Wild3BattleMap? LoadBattleMap(int map)
+    {
+        if (_battleMaps.TryGetValue(map, out Wild3BattleMap? cached)) return cached;
+        Wild3BattleMap? read = null;
+        string path = Path.Combine(GlobalRoot, RetailInstallation.DiscFolder, Wild3BattleMap.File);
+        if (Executable?.BattleMapSectors(map) is { } sectors && File.Exists(path))
+        {
+            using FileStream stream = File.OpenRead(path);
+            try { read = Wild3BattleMap.Read(stream, sectors); }
+            catch (InvalidDataException) { read = null; }
+        }
+        _battleMaps[map] = read;
+        return read;
+    }
+
     /// <summary>Decodes one 256x256 8bpp texture sheet (0..3) from <c>BTL/BTLODT.BIN</c>.</summary>
     public ImageTexture? LoadBattleObjectTexture(int sheetIndex)
     {

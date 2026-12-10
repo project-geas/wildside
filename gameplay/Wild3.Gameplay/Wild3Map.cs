@@ -1186,7 +1186,7 @@ public sealed class Wild3Map
         return localTexId;
     }
 
-    private static Wild3StageModel ReadModelWithMaterials(byte[] drawHeader, byte[] expandedMesh, byte[] texRemap, int modelSlot, bool isStaticRoom)
+    internal static Wild3StageModel ReadModelWithMaterials(byte[] drawHeader, byte[] expandedMesh, byte[] texRemap, int modelSlot, bool isStaticRoom)
     {
         var parts = new List<Wild3StageModelPart>();
         if (drawHeader.Length >= 0x40)

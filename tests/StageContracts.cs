@@ -1423,7 +1423,7 @@ public partial class StageContracts : Node
             evtHost.BattleStarted += (f, _) => firedFormation = f;
             evtHost.SceneChangeRequested += scName => firedScene = scName;
             evtHost.PlaySound(new WildArmsSound(Bank: 1, Sound: 7, Volume: 127, Pan: 0));
-            evtHost.StartBattle(18);
+            evtHost.StartBattle(18, 6);
             evtHost.ChangeScene("s04.bin");
             if (firedBgm != 7 || firedFormation != 18 || firedScene != "s04.bin" || evtHost.ActiveBattle is not { Enemies.Count: 2 } evtBattle
                 || evtBattle.Enemies.Any(enemy => enemy.MonsterId != 98))

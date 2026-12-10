@@ -757,9 +757,11 @@ public partial class StageSceneContracts : Node
                     await Frames(30);
                     SaveScreen(Path.Combine(captureDir, "solo_00_shatter_late.png"));
                     await Frames(70);
-                    // retail fights in the room the encounter came in, so the battle draws no picture of its own
-                    if (soloBtl.FindChild("BattleRoot", true, false) is null)
-                        throw new InvalidOperationException("A field encounter's battle is not standing in the field's room, as the longplay's is.");
+                    // retail draws the hideout's battles on battle map 6, a stone hall (10:02), not in the room they come in
+                    if (soloBtl.FindChild("BattleMap", true, false) is null || soloBtl.FindChild("BattleRoot", true, false) is not null)
+                        throw new InvalidOperationException("A field encounter in Gob's Hideout is not drawn on battle map 6's hall, as the longplay's is.");
+                    if (ngContent.LoadBattleMap(6) is not { } hall || hall.Textures.Count != 16 || hall.Model.Parts.Sum(part => part.Mesh.TriangleCount) < 10000)
+                        throw new InvalidOperationException("Battle map 6 does not read as the hall's sixteen textures and its model.");
                     SaveScreen(Path.Combine(captureDir, "solo_01_crossfire.png"));
                     // select opens the System window over the turn (longplay 915 s), right takes a row's second choice, cross closes it
                     var ngWorld = GetNode<Runtime.RetailContent>("/root/RetailContent").World;

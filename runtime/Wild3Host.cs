@@ -269,12 +269,16 @@ public sealed class Wild3Host : IWildArmsHost
     /// <summary>Clears <see cref="ActiveBattle"/> once the battle overlay has finished.</summary>
     public void ClearActiveBattle() => ActiveBattle = null;
 
+    /// <summary>The battle map the script's battle is drawn on, as the script names it (9998: the room's own).</summary>
+    public int ActiveBattleArena { get; private set; } = -1;
+
     /// <summary>
     /// Starts the battle the executable's formation table names: one enemy for each monster the record counts. A
     /// formation that names no monster starts nothing.
     /// </summary>
-    public void StartBattle(int formation)
+    public void StartBattle(int formation, int arena)
     {
+        ActiveBattleArena = arena;
         IReadOnlyList<int> monsters = _formationMonsters?.Invoke(formation) ?? [];
         if (monsters.Count == 0) return;
         var enemies = new List<Wild3Enemy>(monsters.Count);

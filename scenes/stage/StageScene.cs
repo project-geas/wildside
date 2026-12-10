@@ -4857,6 +4857,7 @@ public partial class StageScene : Node3D
         if (host.ActiveBattle is { } scriptBattle && scriptBattle.FormationId != _launchedBattleFormation)
         {
             _launchedBattleFormation = scriptBattle.FormationId;
+            _launchedBattleArena = host.ActiveBattleArena;
             var formationMonsters = new int[scriptBattle.Enemies.Count];
             for (int index = 0; index < formationMonsters.Length; index++) formationMonsters[index] = scriptBattle.Enemies[index].MonsterId;
             StartBattleOverlay(formationMonsters);
@@ -5230,6 +5231,9 @@ public partial class StageScene : Node3D
     public Scenes.Battle.BattleScene StartBattleOverlay(int monsterId) => StartBattleOverlay([monsterId]);
 
     /// <summary>Opens the retail <see cref="Scenes.Battle.BattleScene"/> over this stage for a multi-enemy formation.</summary>
+    /// <summary>The arena the script's battle names, taken by the next battle the field opens; -1 for the room's own.</summary>
+    private int _launchedBattleArena = -1;
+
     public Scenes.Battle.BattleScene StartBattleOverlay(params int[] monsterIds) => StartBattleOverlay(Wild3EncounterInitiative.Normal, monsterIds);
 
     /// <summary>Opens the battle over the field against <paramref name="monsterIds"/>, opening as <paramref name="initiative"/> says.</summary>
@@ -5257,7 +5261,15 @@ public partial class StageScene : Node3D
         // retail fights in the room the encounter came in: the battle stands where the player was, its camera on the
         // room's side, and the field's own actors stand aside until it ends
         var hiddenActors = new List<Node3D>();
-        if (!InOverworld && _field.Camera is { } fieldCamera && _field.Actors.TryGetValue("0", out Node3D? standing))
+        // retail draws the battle on the battle map its arena number names: a script's own, or the room's (block 4's
+        // first setting, 6 across Gob's Hideout) for a random battle and a script's 9998
+        int arena = _launchedBattleArena;
+        _launchedBattleArena = -1;
+        if (arena is < 0 or 9998 && _map is { } arenaMap && StageSlice >= 0 && StageSlice < arenaMap.Slices.Count)
+            arena = arenaMap.EncounterArea(arenaMap.Slices[StageSlice]);
+        if (!InOverworld && arena >= 0 && _content.LoadBattleMap(arena) is { } battleMap)
+            battle.FightOnMap(battleMap);
+        else if (!InOverworld && _field.Camera is { } fieldCamera && _field.Actors.TryGetValue("0", out Node3D? standing))
         {
             // the fight stands where the player was, the camera towards the room's middle so that it stays inside
             Vector3 roomCentre = _hasStaticRoomBounds ? new Vector3((_roomMinX + _roomMaxX) * 0.5f, standing.GlobalPosition.Y, (_roomMinZ + _roomMaxZ) * 0.5f) : standing.GlobalPosition + _field.CameraOffset;

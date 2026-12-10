@@ -161,6 +161,20 @@ public sealed class Wild3Executable
     /// from its third byte on: the low ten bits name a monster and stop the list at 0, and bits 2 to 4 of the
     /// halfword's high byte count how many of that monster stand in the battle.
     /// </summary>
+    /// <summary>
+    /// The battle maps' sector table: the first sector of each of the 77 battle maps in <c>BTL/BTLDMED.BIN</c>, then the
+    /// sector the last one ends at. The executable (0x167E10) loads a battle's map by its arena number through it.
+    /// </summary>
+    public const uint BattleMapTableAddress = 0x002E98F0;
+    public const int BattleMapCount = 77;
+
+    private readonly int[] _battleMapSectors;
+
+    /// <summary>The sectors battle map <paramref name="map"/> takes in <c>BTL/BTLDMED.BIN</c>, or null past the table.</summary>
+    public (int First, int End)? BattleMapSectors(int map) =>
+        map >= 0 && map < BattleMapCount && _battleMapSectors[map + 1] > _battleMapSectors[map]
+            ? (_battleMapSectors[map], _battleMapSectors[map + 1]) : null;
+
     public const uint FormationTableAddress = 0x0044E350;
     public const int FormationBytes = 26, FormationCount = 4096, FormationKinds = 6;
 
@@ -257,6 +271,12 @@ public sealed class Wild3Executable
         if (commandIcons < 0 || commandIcons + CommandIconCount * CommandIconSize * CommandIconSize > bytes.Length)
             throw new InvalidDataException("The executable is too small to hold the battle's command icons.");
         _commandIcons = bytes.AsSpan(commandIcons, CommandIconCount * CommandIconSize * CommandIconSize).ToArray();
+        int battleMaps = OffsetOf(BattleMapTableAddress);
+        if (battleMaps < 0 || battleMaps + (BattleMapCount + 1) * 4 > bytes.Length)
+            throw new InvalidDataException("The executable holds no battle map table.");
+        _battleMapSectors = new int[BattleMapCount + 1];
+        for (int map = 0; map <= BattleMapCount; map++)
+            _battleMapSectors[map] = BinaryPrimitives.ReadInt32LittleEndian(bytes.AsSpan(battleMaps + map * 4));
         int formations = OffsetOf(FormationTableAddress);
         if (formations < 0 || formations + FormationCount * FormationBytes > bytes.Length)
             throw new InvalidDataException("The executable is too small to hold the table of battle formations.");

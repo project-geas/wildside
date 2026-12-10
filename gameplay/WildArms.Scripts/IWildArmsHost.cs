@@ -127,8 +127,11 @@ public interface IWildArmsHost
     /// <summary>Configures the active party roster slots (<c>0x23</c>).</summary>
     void SetPartyRoster(in WildArmsPartyRoster roster) { }
 
-    /// <summary>Starts the battle with the formation the script names.</summary>
-    void StartBattle(int formation);
+    /// <summary>
+    /// Starts the battle with the formation the script names, drawn on battle map <paramref name="arena"/>; 9998 names
+    /// the map of the room the battle comes in.
+    /// </summary>
+    void StartBattle(int formation, int arena);
 
     /// <summary>Leaves the running scene for another one, named by the script.</summary>
     void ChangeScene(string scene);
