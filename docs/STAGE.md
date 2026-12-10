@@ -1905,7 +1905,11 @@ by one; a number drawn below the odds (0x576E88) that falls under the count brin
 count back to 0 (0x1381B8). The field now does this, at 10 a frame. The byte at 328 is the player's motion: 0x12CDA0
 sets it from its second argument, blending over the third (5). Motion 1 is set at 0x137BFC. Motion 2 is set at
 0x1396C4, after a speed is worked out at 0x18FD50, so it reads as the walk to motion 1's run; motion 4 (20 a frame)
-would be faster still. Our field has one pace, the run, and fills the gauge at the run's 10. Lists 1 to 4 of group 0 are empty throughout the hideout.
+would be faster still. Our field has one pace, the run, and fills the gauge at the run's 10. On a closer reading the constant callers (motion 1 at
+0x137BFC, 0x139798; 2 at 0x1396C4; 3, 5, 6, 10, 19 to 22, 39 to 44 elsewhere) are other actors and scripted
+sequences: 0x137BFC follows another actor and 0x1396C4 to 0x139798 step a 60-frame sequence. The player's own motion
+is passed in from a computed value, so which motion its walk and run are, and hence 4 or 10 or 20 a frame, is still
+not read. Lists 1 to 4 of group 0 are empty throughout the hideout.
 
 ## The rest of a formation record
 
