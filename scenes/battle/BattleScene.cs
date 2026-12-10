@@ -2,6 +2,7 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.Linq;
 using Godot;
 using Wol.Games.Wild3;
 using Wol.Games.Wild3.Runtime;
@@ -531,6 +532,31 @@ public partial class BattleScene : Control
     private MeshInstance3D _activeDrifterRing3D = null!;
     private MeshInstance3D _activeDrifterChevron3D = null!;
     private Label _damagePopupLabel = null!;
+    private HBoxContainer? _damageDigits;
+    private Texture2D? _damageDigitSheet;
+
+    /// <summary>
+    /// Writes a hit's number in the sheet's damage digits, as retail draws "21" on the struck enemy (902 s): a cell
+    /// 16 by 16 drawn 36 by 50 on the 1280 by 720 picture. Words such as MISS! keep the label's own face.
+    /// </summary>
+    private void SetDamageDigits(string text)
+    {
+        if (_damageDigits is null) return;
+        string number = text.TrimStart('-', '+');
+        bool digits = _damageDigitSheet is not null && number.Length is > 0 and <= 6 && number.All(char.IsAsciiDigit);
+        _damageDigits.Visible = digits;
+        _damagePopupLabel.SelfModulate = digits ? Colors.Transparent : Colors.White;
+        if (!digits) return;
+        while (_damageDigits.GetChildCount() < number.Length)
+            _damageDigits.AddChild(new TextureRect { ExpandMode = TextureRect.ExpandModeEnum.IgnoreSize, StretchMode = TextureRect.StretchModeEnum.Scale, CustomMinimumSize = new Vector2(36f, 50f), SizeFlagsVertical = Control.SizeFlags.ShrinkCenter, MouseFilter = MouseFilterEnum.Ignore });
+        for (int i = 0; i < _damageDigits.GetChildCount(); i++)
+        {
+            var cell = (TextureRect)_damageDigits.GetChild(i);
+            cell.Visible = i < number.Length;
+            if (i < number.Length)
+                cell.Texture = new AtlasTexture { Atlas = _damageDigitSheet, Region = new Rect2((number[i] - '0') * Wild3SysArchive.DamageDigitCell, 0, Wild3SysArchive.DamageDigitCell, Wild3SysArchive.DamageDigitCell) };
+        }
+    }
     private PanelContainer? _skillBannerPanel;
     private Label? _skillBannerLabel;
     private PanelContainer _outcomeBanner = null!;
@@ -1212,6 +1238,13 @@ public partial class BattleScene : Control
         _damagePopupLabel.AddThemeConstantOverride("shadow_offset_x", 2);
         _damagePopupLabel.AddThemeConstantOverride("shadow_offset_y", 2);
         AddChild(_damagePopupLabel);
+        _damageDigits = new HBoxContainer { Name = "DamageDigits", Alignment = BoxContainer.AlignmentMode.Center, MouseFilter = MouseFilterEnum.Ignore, Visible = false };
+        _damageDigits.AddThemeConstantOverride("separation", 0);
+        _damageDigits.SetAnchorsPreset(LayoutPreset.FullRect);
+        _damagePopupLabel.AddChild(_damageDigits);
+        _damageDigitSheet = _content?.LoadSysPicture(Wild3SysArchive.CounterBlock, Wild3SysArchive.CounterSheetWidth,
+            (Wild3SysArchive.DamageDigitX, Wild3SysArchive.DamageDigitY, Wild3SysArchive.DamageDigitCell * 10, Wild3SysArchive.DamageDigitCell),
+            Wild3SysArchive.DamageDigitPalette());
 
         _outcomeBanner = CreateAnchoredPanel(0.18f, 0.25f, 0.82f, 0.56f);
         _outcomeBanner.Visible = false;
@@ -2634,6 +2667,7 @@ public partial class BattleScene : Control
         _damagePopupLabel.Text = text;
         _damagePopupLabel.Modulate = color;
         _damagePopupLabel.Visible = true;
+        SetDamageDigits(text);
         _damagePopupTimer = 0.85f;
         if (_arenaCamera3D is not null && !_arenaCamera3D.IsPositionBehind(worldPos + new Vector3(0f, 7.5f, 0f)))
         {
@@ -3618,6 +3652,7 @@ public partial class BattleScene : Control
         _damagePopupLabel.Text = text;
         _damagePopupLabel.Modulate = color;
         _damagePopupLabel.Visible = true;
+        SetDamageDigits(text);
         _damagePopupTimer = 1.25f;
         if (_selectedCommand >= 0 && _selectedCommand < CommandNames.Length) ShowActionName(CommandNames[_selectedCommand]);
         if (int.TryParse(text, NumberStyles.Integer, CultureInfo.InvariantCulture, out _)) CountHit();

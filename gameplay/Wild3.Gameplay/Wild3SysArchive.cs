@@ -75,6 +75,28 @@ public sealed class Wild3SysArchive
     public static readonly (int X, int Y, int Width, int Height) GellaWord = (456, 80, 56, 18), TimeWord = (344, 80, 46, 18);
     public const int CounterDigitX = 0, CounterDigitY = 56, CounterDigitCell = 18, CounterDigitHeight = 24;
 
+    /// <summary>
+    /// The damage digits 0 to 9 (block 1, 16 by 16 a cell from 240, 128): a light figure on a dark rim, index 15 being
+    /// the cell's ground. A hit's number is drawn in them on the struck enemy, as the longplay's "21" (902 s).
+    /// </summary>
+    public const int DamageDigitX = 240, DamageDigitY = 128, DamageDigitCell = 16, DamageDigitGround = 15;
+
+    /// <summary>
+    /// The damage digits' colours by index, as the longplay shows them: 1 to 3 the black rim, 4 to 10 rising to the
+    /// white figure of 11 and above, 0 and the ground clear. No palette block of the disc's colours gives a clear
+    /// ground with a black rim and a white figure, so the ramp is the indices' own order.
+    /// </summary>
+    public static Color32[] DamageDigitPalette()
+    {
+        var colours = new Color32[16];
+        for (int i = 1; i < DamageDigitGround; i++)
+        {
+            byte v = (byte)Math.Clamp((i - 3) * 32, 0, 255);
+            colours[i] = new Color32(v, v, v, 255);
+        }
+        return colours;
+    }
+
     /// <summary>The words ECN (37 by 18 from 392, 80) and the slash (10 by 16 from 444, 40) of the ECN gauge, same sheet.</summary>
     public static readonly (int X, int Y, int Width, int Height) EcnWord = (392, 80, 37, 18), Slash = (444, 40, 10, 16);
 

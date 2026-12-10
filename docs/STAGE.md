@@ -1268,3 +1268,7 @@ not in `SYS/SYS.BIN` (blocks 1 and 2 are the 4-bit UI sheets, 3 to 6 rain, 7 to 
 textures), `SYS/J00.BIN`, the battle overlays and battle-field programs (`BTLOVR.BIN`, `BTLDMEP.BIN`, code and small
 data only), the battle stages (`BTLDMED.BIN`, `BTLODT.BIN`: 8-bit textures behind a 16-byte header of width, height
 and depth and a 256-colour palette), the mounts (`BTLANM.BIN`), or the executable, which holds no palette.
+
+A hit's number is drawn on the struck enemy in the damage digits (block 1, 16 by 16 a cell from 240, 128), a white
+figure on a black rim, as the longplay's "21" (902 s). No palette block gives these cells a clear ground with a black
+rim and a white figure, so they are drawn in the indices' own order: 1 to 3 black, rising to white from 11, 15 clear.

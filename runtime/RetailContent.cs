@@ -443,7 +443,14 @@ public partial class RetailContent : Node
     public ImageTexture? LoadSysPicture(int blockIndex, int sheetWidth, (int X, int Y, int Width, int Height) rect, int clutBlock, bool secondHalf)
     {
         if (SysArchive is not { } sys) return null;
-        return CreateRgbaTexture(rect.Width, rect.Height, sys.DecodeRectRgba(blockIndex, sheetWidth, rect, sys.Clut16(clutBlock, secondHalf)));
+        return LoadSysPicture(blockIndex, sheetWidth, rect, sys.Clut16(clutBlock, secondHalf));
+    }
+
+    /// <summary>A rectangle of one of <c>SYS/SYS.BIN</c>'s 4-bit sheets in <paramref name="palette"/>.</summary>
+    public ImageTexture? LoadSysPicture(int blockIndex, int sheetWidth, (int X, int Y, int Width, int Height) rect, Color32[] palette)
+    {
+        if (SysArchive is not { } sys) return null;
+        return CreateRgbaTexture(rect.Width, rect.Height, sys.DecodeRectRgba(blockIndex, sheetWidth, rect, palette));
     }
 
     /// <summary>One of the field's marks from <c>SYS/SYS.BIN</c>, drawn in <paramref name="colour"/> by its coverage.</summary>
