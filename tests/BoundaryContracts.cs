@@ -949,7 +949,7 @@ public partial class BoundaryContracts : Node
                 var bSt = new Wild3Battle(0, wSt, [eSt], randomSeed: 9);
                 int normalMagic = bSt.EnemyMagicAttack(0, 0);
                 wSt.Party[0].Status = Wild3Status.Glass;
-                int glassMagic = bSt.EnemyMagicAttack(0, 0);
+                int glassMagic = new Wild3Battle(0, wSt, [eSt], randomSeed: 9).EnemyMagicAttack(0, 0);
                 if (glassMagic != normalMagic * 2)
                     throw new InvalidOperationException($"Glass did not double EnemyMagicAttack: normal={normalMagic}, glass={glassMagic}.");
 

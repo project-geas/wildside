@@ -5518,7 +5518,7 @@ public partial class StageScene : Node3D
             }
         }
 
-        float yaw = _field.Camera is { } cam ? cam.GlobalRotation.Y : 0f;
+        float yaw = _field?.Camera is { } cam ? cam.GlobalRotation.Y : 0f;
         float deg = (yaw * (180f / MathF.PI) % 360f + 360f) % 360f;
         string heading = CompassDirs[(int)MathF.Floor((deg + 22.5f) / 45f) % 8];
 
@@ -5529,7 +5529,7 @@ public partial class StageScene : Node3D
             int found = 0;
             string nearest = "Press [L2] Radar to reveal";
             float bestDist = float.MaxValue;
-            Vector3 pPos = _field.Actors.TryGetValue("0", out Node3D? p) ? p.Position : Vector3.Zero;
+            Vector3 pPos = _field is not null && _field.Actors.TryGetValue("0", out Node3D? p) ? p.Position : Vector3.Zero;
             for (int li = 0; li < FilgaiaLandmarks.Length; li++)
             {
                 if (!_content.World.IsLocationDiscovered(li)) continue;

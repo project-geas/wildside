@@ -999,14 +999,16 @@ public sealed class Wild3Battle
         int effDef = target.Defense + Wild3World.ResolveGear(target.EquippedGearId).BonusDefense + targetMed.Dfp + (IsSandcraftBattle ? World.SandcraftHullLevel * 10 : 0) + (IsLombardiaBattle ? 12 + World.LombardiaLevel * 10 : 0);
         int atk = actor.Enraged ? actor.Attack * 5 / 4 : actor.Attack;
         if (actor.Charged) { atk *= 2; actor.Charged = false; }
-        // the enemies' attack records (200 on, kind 0) carry power 2 as the party's do: (ATT x 2 - DEF) at 80 to 119 percent
-        int damage = Math.Max(0, atk * AttackPower - effDef) * (80 + _random.Next(40)) / 100;
-        if (target.DefenderRank > 0) damage = Math.Max(1, damage * Math.Max(20, 100 - target.DefenderRank * 10) / 100);
-        if (target.BackRow) damage = Math.Max(1, damage * 3 / 4);
+        // the executable's attack (0x21242C, 0x21256C, 0x21259C): (ATT x power x m / 16 - DEF) at 80 to 119 percent,
+        // where m starts at 16, drops to 12 under Protect (byte 9969), and drops by 4 again under Guard (state 10136)
+        bool fullGuard = _fullGuarding.Remove(memberIndex);
+        bool guarding = !fullGuard && _guarding.Remove(memberIndex);
+        int mPhys = (PartyProtected ? 12 : 16) - (guarding || fullGuard ? 4 : 0);
+        int damage = Math.Max(0, atk * AttackPower * mPhys / 16 - effDef) * (80 + _random.Next(40)) / 100;
+        if (target.DefenderRank > 0) damage = Math.Max(0, damage * Math.Max(20, 100 - target.DefenderRank * 10) / 100);
+        if (target.BackRow) damage = Math.Max(0, damage * 3 / 4);
         if (target.Status.HasFlag(Wild3Status.Glass)) damage *= 2;
-        if (PartyProtected) damage = Math.Max(1, damage / 2);
-        if (_fullGuarding.Remove(memberIndex)) damage = Math.Max(1, damage / 4);
-        else if (_guarding.Remove(memberIndex)) damage = Math.Max(1, damage / 2);
+        if (fullGuard) damage = damage / 2;
         target.Hp = Math.Max(0, target.Hp - damage);
         TotalDamageTaken += damage;
         if (target.Hp <= 0) target.Status |= Wild3Status.Fallen;
@@ -1019,7 +1021,7 @@ public sealed class Wild3Battle
                 target.Bullets--;
                 int ctrAtk = target.Attack + targetMed.Atp + (IsSandcraftBattle ? World.SandcraftCannonLevel * 12 : 0) + (IsLombardiaBattle ? 10 + World.LombardiaLevel * 10 : 0);
                 int ctrDef = actor.DefenseHalved ? actor.Defense / 2 : actor.Defense;
-                int counterDmg = Math.Max(1, ctrAtk * 2 * 100 / (100 + Math.Max(0, ctrDef)));
+                int counterDmg = Math.Max(0, ctrAtk * AttackPower - ctrDef) * (80 + _random.Next(40)) / 100;
                 if (target.AttackerRank > 0) counterDmg = counterDmg * (100 + target.AttackerRank * 10) / 100;
                 if (_inspired.Contains(memberIndex)) counterDmg = counterDmg * 3 / 2;
                 if (target.CounterRank > 1) counterDmg = counterDmg * (100 + (target.CounterRank - 1) * 20) / 100;
@@ -1058,15 +1060,18 @@ public sealed class Wild3Battle
             Turn++; EvaluateOutcome(); return 0;
         }
         int power = Math.Max(actor.Magic, actor.Attack);
-        int effMgr = target.SpellDefense + Wild3World.ResolveGear(target.EquippedGearId).BonusDefense + Wild3World.TotalMediumBonus(target).Mgr * 2 + (IsSandcraftBattle ? World.SandcraftHullLevel * 10 : 0) + (IsLombardiaBattle ? 12 + World.LombardiaLevel * 10 : 0);
+        int effMgr = target.SpellDefense + Wild3World.ResolveGear(target.EquippedGearId).BonusDefense + Wild3World.TotalMediumBonus(target).Mgr + (IsSandcraftBattle ? World.SandcraftHullLevel * 10 : 0) + (IsLombardiaBattle ? 12 + World.LombardiaLevel * 10 : 0);
         if (actor.Enraged) power = power * 5 / 4;
         if (actor.Charged) { power = power * 3 / 2; actor.Charged = false; }
-        int damage = Math.Max(1, power * 2 * 100 / (100 + Math.Max(0, effMgr / 2)));
-        if (target.ResisterRank > 0) damage = Math.Max(1, damage * Math.Max(20, 100 - target.ResisterRank * 15) / 100);
+        // the executable's spell (0x212458, 0x212A48, 0x212B48): (MAG x power x m / 16 - MGR) x 3/4 at 80 to 119 percent,
+        // where m starts at 16, drops to 12 under Shield (byte 9971), and drops by 4 again under Guard (state 10136)
+        bool fullGuard = _fullGuarding.Remove(memberIndex);
+        bool guarding = !fullGuard && _guarding.Remove(memberIndex);
+        int mMag = (PartyShielded ? 12 : 16) - (guarding || fullGuard ? 4 : 0);
+        int damage = Math.Max(0, (power * ArcanaPower * mMag / 16 - effMgr) * 3 / 4) * (80 + _random.Next(40)) / 100;
+        if (target.ResisterRank > 0) damage = Math.Max(0, damage * Math.Max(20, 100 - target.ResisterRank * 15) / 100);
         if (target.Status.HasFlag(Wild3Status.Glass)) damage *= 2;
-        if (PartyShielded) damage = Math.Max(1, damage / 2);
-        if (_fullGuarding.Remove(memberIndex)) damage = Math.Max(1, damage / 4);
-        else if (_guarding.Remove(memberIndex)) damage = Math.Max(1, damage / 2);
+        if (fullGuard) damage = damage / 2;
         target.Hp = Math.Max(0, target.Hp - damage);
         TotalDamageTaken += damage;
         if (target.Hp <= 0) target.Status |= Wild3Status.Fallen;
@@ -1490,13 +1495,14 @@ public sealed class Wild3Battle
             Wild3PartyMember target = World.Party[i];
             if (target.Hp <= 0) continue;
             int effDef = target.Defense + Wild3World.ResolveGear(target.EquippedGearId).BonusDefense + Wild3World.TotalMediumBonus(target).Dfp + (IsSandcraftBattle ? World.SandcraftHullLevel * 10 : 0) + (IsLombardiaBattle ? 12 + World.LombardiaLevel * 10 : 0);
-            int dmg = Math.Max(0, atk * AttackPower - effDef) * 3 / 4 * (80 + _random.Next(40)) / 100;
-            if (target.DefenderRank > 0) dmg = Math.Max(1, dmg * Math.Max(20, 100 - target.DefenderRank * 10) / 100);
-            if (target.BackRow) dmg = Math.Max(1, dmg * 3 / 4);
+            bool fullGuard = _fullGuarding.Remove(i);
+            bool guarding = !fullGuard && _guarding.Remove(i);
+            int mPhys = (PartyProtected ? 12 : 16) - (guarding || fullGuard ? 4 : 0);
+            int dmg = Math.Max(0, atk * AttackPower * mPhys / 16 - effDef) * 3 / 4 * (80 + _random.Next(40)) / 100;
+            if (target.DefenderRank > 0) dmg = Math.Max(0, dmg * Math.Max(20, 100 - target.DefenderRank * 10) / 100);
+            if (target.BackRow) dmg = Math.Max(0, dmg * 3 / 4);
             if (target.Status.HasFlag(Wild3Status.Glass)) dmg *= 2;
-            if (PartyProtected) dmg = Math.Max(1, dmg / 2);
-            if (_fullGuarding.Remove(i)) dmg = Math.Max(1, dmg / 4);
-            else if (_guarding.Remove(i)) dmg = Math.Max(1, dmg / 2);
+            if (fullGuard) dmg = dmg / 2;
             target.Hp = Math.Max(0, target.Hp - dmg);
             TotalDamageTaken += dmg;
             if (target.Hp <= 0) target.Status |= Wild3Status.Fallen;
