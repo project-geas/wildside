@@ -1908,3 +1908,10 @@ A formation's 26 bytes hold more than its six monster slots (bytes 2 to 13):
 
 Byte 0 reads as a placement pattern with 0x80 a flag, but the table it would index has not been found. The battle
 still stands its party and enemies at placeholder positions.
+
+Byte 1 picks the battle's camera. 0x1F2500 halves it and indexes a table, through the pointer at 0x5B99F4, of 128
+halfword triples, with a second set of 128 at +768. It turns both into floats, the first set as the eye and the second
+as the point looked at. 0x16D5BC writes entry 10 for one scripted case: (-165, -40, -710) looking at (-5, -150, 125).
+No instruction stores the pointer directly, so it is presumably filled by a loop over a loaded file's blocks; which file
+holds the table has not been found. Battle map 6's blocks 53 and 54 are bounding volumes, not cameras. Its last block,
+55, is 1536 bytes, the table's size, but it does not read as triples.
