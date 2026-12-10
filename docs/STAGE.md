@@ -1914,4 +1914,6 @@ halfword triples, with a second set of 128 at +768. It turns both into floats, t
 as the point looked at. 0x16D5BC writes entry 10 for one scripted case: (-165, -40, -710) looking at (-5, -150, 125).
 No instruction stores the pointer directly, so it is presumably filled by a loop over a loaded file's blocks; which file
 holds the table has not been found. Battle map 6's blocks 53 and 54 are bounding volumes, not cameras. Its last block,
-55, is 1536 bytes, the table's size, but it does not read as triples.
+55, is 1536 bytes, the table's size, but it does not read as triples. The only code that builds an address near the pointer, in BTLDMEP's
+"batld40", treats 0x5B99E8 as an array of 32-byte GS texture descriptors, which puts 0x5B99F4 inside the first one;
+how the camera code's reading of it as a pointer fits is not known.
