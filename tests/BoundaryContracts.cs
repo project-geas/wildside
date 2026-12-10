@@ -379,6 +379,9 @@ public partial class BoundaryContracts : Node
             if (worldE.Party[0].EquippedGearId != Wild3ItemIds.SheriffStar || worldE.ActiveTransport != Wild3Transport.Horse || !worldE.HasDefeatedMonster(10))
                 throw new InvalidOperationException("Wild3World v7 save/load did not preserve Gear, Transport, and Bestiary.");
 
+            // Armordrake's DEF 187 asks the strength of the party that meets it: the retail attack is ATT x 2 - DEF
+            int openingAttack = worldE.Party[0].Attack;
+            worldE.Party[0].Attack = 200;
             var bossBattle = new Wild3Battle(8, worldE, [new Wild3Enemy("Armordrake", 7000, 149, 187, 0, 0, level: 29, reflex: 84)], randomSeed: 5);
             if (!bossBattle.IsBossBattle || bossBattle.Escape())
                 throw new InvalidOperationException("Boss battle (Armordrake) allowed Escape.");
@@ -403,6 +406,7 @@ public partial class BoundaryContracts : Node
             int repDmg = bossBattle.PartyReplay(0, 0, 50);
             if (repDmg <= 0 || worldE.Party[0].Bullets != 0)
                 throw new InvalidOperationException($"PartyReplay failed: dmg={repDmg}, bullets={worldE.Party[0].Bullets}.");
+            worldE.Party[0].Attack = openingAttack;
             worldE.Party[0].Fp = 100;
             int finestDmg = bossBattle.PartyFinestArts(0, 0);
             if (finestDmg <= 0 || worldE.Party[0].Fp != 0)
@@ -1505,10 +1509,12 @@ public partial class BoundaryContracts : Node
                 wF.Party[0].Hp = 400; // 100 missing HP
                 int effAtk0 = (30 + medAtp) * 130 / 100;
                 int effAtk1 = 30 * 130 / 100;
-                int expectedValiant = effAtk0 * 2 * 100 / 150 + 100;
+                // the retail attack (ATT x 2 - DEF 50) at 80 to 119 percent, and the 100 missing HP on top
+                int valiantLow = Math.Max(0, effAtk0 * 2 - 50) * 80 / 100 + 100;
+                int valiantHigh = Math.Max(0, effAtk0 * 2 - 50) * 119 / 100 + 100;
                 int valiantDmg = bF.PartyValiant(0, 0, 50);
-                if (medAtp <= 0 || valiantDmg != expectedValiant || bF.TotalDamageDealt != expectedValiant)
-                    throw new InvalidOperationException($"PartyValiant parity mismatch: dmg={valiantDmg}, expected={expectedValiant}, tracked={bF.TotalDamageDealt}.");
+                if (medAtp <= 0 || valiantDmg < valiantLow || valiantDmg > valiantHigh || bF.TotalDamageDealt != valiantDmg)
+                    throw new InvalidOperationException($"PartyValiant parity mismatch: dmg={valiantDmg}, expected {valiantLow} to {valiantHigh}, tracked={bF.TotalDamageDealt}.");
                 wF.Party[0].Fp = 100; wF.Party[1].Fp = 100;
                 int divideDmg = bF.PartyDivide(0, 25);
                 if (divideDmg != effAtk0 * 3)
@@ -1868,7 +1874,8 @@ public partial class BoundaryContracts : Node
                 if (!bHy.FormatMemberBuffTags(0).Contains("[HYPER]"))
                     throw new InvalidOperationException("FormatMemberBuffTags missing [HYPER].");
                 int hyperPierce = bHy.PartyPierceShot(0, 0, 15);
-                if (hyperPierce != basePierce * 2)
+                // each shot rolls the retail 80 to 119 percent afresh, so the doubled shot lies within that roll of twice the first
+                if (hyperPierce < basePierce * 2 * 80 / 119 || hyperPierce > basePierce * 2 * 119 / 80)
                     throw new InvalidOperationException($"PartyPierceShot Hyper mismatch: base={basePierce}, hyper={hyperPierce}.");
                 if (bHy.FormatMemberBuffTags(0).Contains("[HYPER]"))
                     throw new InvalidOperationException("PartyPierceShot did not consume Hyper.");
@@ -1884,7 +1891,7 @@ public partial class BoundaryContracts : Node
                 wHy.Party[0].Fp = 100;
                 bHy.PartyHyper(0, 50);
                 int hyperRep = bHy.PartyReplay(0, 0, 50);
-                if (hyperRep != baseRep * 2)
+                if (hyperRep < baseRep * 2 * 80 / 119 || hyperRep > baseRep * 2 * 119 / 80)
                     throw new InvalidOperationException($"PartyReplay Hyper mismatch: base={baseRep}, hyper={hyperRep}.");
                 wHy.Party[0].Bullets = 6; wHy.Party[1].Bullets = 6; wHy.Party[0].Fp = 100; wHy.Party[1].Fp = 100;
                 int baseCf = bHy.PartyCrossfire(0, 1, 0);

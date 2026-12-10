@@ -745,7 +745,7 @@ public sealed class Wild3Battle
         actor.Fp -= fpCost;
         int effAtk = actor.Attack + Wild3World.TotalMediumBonus(actor).Atp + (IsSandcraftBattle ? World.SandcraftCannonLevel * 12 : 0) + (IsLombardiaBattle ? 10 + World.LombardiaLevel * 10 : 0);
         int effDef = target.DefenseHalved ? target.Defense / 2 : target.Defense;
-        int perShot = Math.Max(1, effAtk * 2 * 100 / (100 + Math.Max(0, effDef)));
+        int perShot = Math.Max(0, effAtk * AttackPower - effDef) * (80 + _random.Next(40)) / 100;
         if (actor.AttackerRank > 0) perShot = perShot * (100 + actor.AttackerRank * 10) / 100;
         if (_inspired.Contains(memberIndex)) perShot = perShot * 3 / 2;
         if (_hyper.Remove(memberIndex)) perShot *= 2;
@@ -1245,7 +1245,7 @@ public sealed class Wild3Battle
         actor.Fp -= fpCost;
         int effAtk = actor.Attack + Wild3World.TotalMediumBonus(actor).Atp + (IsSandcraftBattle ? World.SandcraftCannonLevel * 12 : 0) + (IsLombardiaBattle ? 10 + World.LombardiaLevel * 10 : 0);
         int effDef = target.DefenseHalved ? target.Defense / 2 : target.Defense;
-        int baseDmg = Math.Max(1, effAtk * 2 * 100 / (100 + Math.Max(0, effDef)));
+        int baseDmg = Math.Max(0, effAtk * AttackPower - effDef) * (80 + _random.Next(40)) / 100;
         if (actor.AttackerRank > 0) baseDmg = baseDmg * (100 + actor.AttackerRank * 10) / 100;
         if (_inspired.Contains(memberIndex)) baseDmg = baseDmg * 3 / 2;
         if (_hyper.Remove(memberIndex)) baseDmg *= 2;
@@ -1384,7 +1384,7 @@ public sealed class Wild3Battle
         actor.Bullets -= shots;
         int effAtk = actor.Attack + Wild3World.TotalMediumBonus(actor).Atp + (IsSandcraftBattle ? World.SandcraftCannonLevel * 12 : 0) + (IsLombardiaBattle ? 10 + World.LombardiaLevel * 10 : 0);
         int effDef = target.DefenseHalved ? target.Defense / 2 : target.Defense;
-        int perShot = Math.Max(1, effAtk * 2 * 100 / (100 + Math.Max(0, effDef)));
+        int perShot = Math.Max(0, effAtk * AttackPower - effDef) * (80 + _random.Next(40)) / 100;
         if (actor.AttackerRank > 0) perShot = perShot * (100 + actor.AttackerRank * 10) / 100;
         if (_inspired.Contains(memberIndex)) perShot = perShot * 3 / 2;
         if (_hyper.Remove(memberIndex)) perShot *= 2;
@@ -1534,7 +1534,7 @@ public sealed class Wild3Battle
         if (_hyper.Remove(memberIndex)) effAtk *= 2;
         int effDef = target.DefenseHalved ? target.Defense / 2 : target.Defense;
         int missingHpBonus = Math.Max(0, actor.MaxHp - actor.Hp);
-        int damage = Math.Max(1, effAtk * 2 * 100 / (100 + Math.Max(0, effDef)) + missingHpBonus);
+        int damage = Math.Max(0, effAtk * AttackPower - effDef) * (80 + _random.Next(40)) / 100 + missingHpBonus;
         target.Hp = Math.Max(0, target.Hp - damage);
         TotalDamageDealt += damage;
         Turn++;
@@ -1851,7 +1851,7 @@ public sealed class Wild3Battle
         a.Bullets--; a.Fp -= fpCost;
         int effAtk = a.Attack + Wild3World.TotalMediumBonus(a).Atp;
         int effDef = (t.DefenseHalved ? t.Defense / 2 : t.Defense) / 2;
-        int dmg = Math.Max(1, effAtk * 2 * 100 / (100 + Math.Max(0, effDef)));
+        int dmg = Math.Max(0, effAtk * AttackPower - effDef) * (80 + _random.Next(40)) / 100;
         dmg = ApplyArmDamageModifiers(memberIndex, a, dmg, _hyper.Remove(memberIndex));
         t.Hp = Math.Max(0, t.Hp - dmg);
         TotalDamageDealt += dmg; Turn++; EvaluateOutcome(); return dmg;
