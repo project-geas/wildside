@@ -3301,19 +3301,22 @@ public partial class BattleScene : Control
                     break;
                 }
                 case Wild3BattleCommandKind.Escape:
+                {
+                    Vector3 escapePosition = _partyDrifters3D[DrifterMeshIndex(actor.Name)].Position;
                     if (battle.Escape())
                     {
-                        ShowProjectedPopup("ESCAPED!", new Color(0.55f, 0.90f, 1f), _cfPartyPos[0]);
+                        ShowProjectedPopup("ESCAPED!", new Color(0.55f, 0.90f, 1f), escapePosition);
                         PlayBattleSfx(0);
                         _logLabel.Text = "Escaped safely!";
                     }
                     else
                     {
-                        ShowProjectedPopup("CAN'T ESCAPE!", new Color(1f, 0.45f, 0.35f), _cfPartyPos[0]);
+                        ShowProjectedPopup("CAN'T ESCAPE!", new Color(1f, 0.45f, 0.35f), escapePosition);
                         PlayBattleSfx(0);
                         _logLabel.Text = "Can't escape from this battle!";
                     }
                     break;
+                }
             }
         }
         else
@@ -4715,6 +4718,7 @@ public partial class BattleScene : Control
             }
         }
         int pCount = _content.World.Party.Count;
+        int firstLivingMesh = -1;
         for (int i = 0; i < pCount; i++)
         {
             int meshIdx = DrifterMeshIndex(_content.World.Party[i].Name);
@@ -4744,6 +4748,7 @@ public partial class BattleScene : Control
                 }
                 continue;
             }
+            if (firstLivingMesh < 0) firstLivingMesh = meshIdx;
             _drifterWasKo[meshIdx] = false;
             if (Battle?.Outcome == Wild3BattleOutcome.Victory)
             {
@@ -4905,9 +4910,13 @@ public partial class BattleScene : Control
                     }
                     else
                     {
-                        Vector3 toParty = _cfPartyPos[0] - _cfEnemyPos[ei];
-                        if (toParty.LengthSquared() > 0.01f)
-                            _cfEnemyYaw[ei] = Mathf.LerpAngle(_cfEnemyYaw[ei], MathF.Atan2(-toParty.X, -toParty.Z), Math.Clamp(dt * 5f, 0f, 1f));
+                        if (firstLivingMesh >= 0)
+                        {
+                            Vector3 toParty = _partyDrifters3D[firstLivingMesh].Position - _cfEnemyPos[ei];
+                            toParty.Y = 0f;
+                            if (toParty.LengthSquared() > 0.01f)
+                                _cfEnemyYaw[ei] = Mathf.LerpAngle(_cfEnemyYaw[ei], MathF.Atan2(-toParty.X, -toParty.Z), Math.Clamp(dt * 5f, 0f, 1f));
+                        }
                         _cfEnemyWait[ei] -= dt;
                         if (_cfEnemyWait[ei] <= 0f)
                         {
