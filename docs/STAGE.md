@@ -1419,3 +1419,20 @@ it lights candles. The world keeps the twelve slots, saved since save version 18
 
 The Results window's button is a round dark button with a light ⊗ (946.6 s). It matches none of the small or large
 icons and none of the font's glyphs; its picture is still to be found.
+
+## Gob's Hideout's doors
+
+The hideout's room changes are script warps (opcode 0x10, image 14), each giving the slice, where Virginia stands and
+the room's heading: slice 9 from (245, -70, 105) at 2048; slice 10 from (315, -70, 315) at 1024, (105, -140, 805) at
+-1024 and (210, -70, 105) at 2048; slice 12 from (525, -70, 1435), (245, -70, 210) and (105, -69, 525); slice 13 from
+(875, -70, 490), (560, -70, 805) and (560, -70, 105); slice 14 from (175, -70, 105). The place is in the disc's axes and
+the field stands it up as the script's placements do (x, -y, -z); before, a warp put the player at the raw numbers,
+outside the room. The longplay's order after room 9 (the library, where the Tindercrest is handed over about 710 s) is
+a dark room with two torches (760 s), the room with holes in its floor (810 to 830 s), the corridor of slice 12 (852 s)
+and the railed room of slice 13 (858 s).
+
+The rooms' surfaces lose nearly all their blue in the longplay while Virginia keeps hers: room 9's carpet averages 37,
+23, 1 against our 46, 27, 14, the table 74, 48, 3 against our 83, 62, 40, and her dress 73, 39, 84 against 93, 53, 77.
+Every material of the hideout's rooms has flag 0. Its texture word carries more than the texture number we read (its
+low byte): bits 29 and 30 hold 0, 1 or 2, and bit 20 is set. Whether those bits choose a palette, and so the colour, is
+the next thing to read.

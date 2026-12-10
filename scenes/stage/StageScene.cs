@@ -4577,9 +4577,12 @@ public partial class StageScene : Node3D
     }
 
     /// <summary>Applies any pending stage/slice transition requested by event opcode <c>0x10</c>.</summary>
-    public bool ApplyPendingWarp()
+    public bool ApplyPendingWarp() => _eventVm?.PendingWarp is { } warp && TakeWarp(warp);
+
+    /// <summary>Takes a warp as opcode 0x10 gives it: the stage and slice, where the player stands and the room's heading.</summary>
+    public bool TakeWarp(Wild3EventWarp warp)
     {
-        if (_eventVm?.PendingWarp is not { } warp || _content.Interpreter is not { } interpreter) return false;
+        if (_content.Interpreter is not { } interpreter) return false;
         string targetStage = warp.StageModule >= 0 && warp.StageModule < interpreter.Stages.Count
             ? interpreter.Stages[warp.StageModule].Name
             : StageName;
@@ -4602,12 +4605,14 @@ public partial class StageScene : Node3D
         }
         if (_field.Actors.TryGetValue("0", out Node3D? playerActor))
         {
+            // the warp's place is in the disc's own axes, which the field stands up as the script's placements do
+            Vector3 at = Ps2ToGodotPos(warp.X, warp.Y, warp.Z);
             bool insideRoom = !_hasStaticRoomBounds
-                || (warp.X >= _roomMinX + 8f && warp.X <= _roomMaxX - 8f && warp.Z >= _roomMinZ + 8f && warp.Z <= _roomMaxZ - 8f);
+                || (at.X >= _roomMinX + 8f && at.X <= _roomMaxX - 8f && at.Z >= _roomMinZ + 8f && at.Z <= _roomMaxZ - 8f);
             bool insideVehicle = !_isDynamicVehicleStage
-                || (warp.X >= _dynamicWalkMinX && warp.X <= _dynamicWalkMaxX && MathF.Abs(warp.Z) <= 124f);
+                || (at.X >= _dynamicWalkMinX && at.X <= _dynamicWalkMaxX && MathF.Abs(at.Z) <= 124f);
             if (insideRoom && insideVehicle)
-                _field.SetActorPosition("0", new Vector3(warp.X, warp.Y, warp.Z));
+                _field.SetActorPosition("0", at);
         }
         return true;
     }

@@ -503,12 +503,16 @@ public partial class StageSceneContracts : Node
                         GD.Print($"D04_ROOM: slice={d04Slice} p0={jp}");
                         SaveScreen(Path.Combine(captureDir, $"d04_slice_{d04Slice}.png"));
                     }
-                    foreach (int d01Slice in new[] { 9, 10, 11, 12 })
+                    // each room entered through one of its doors as d01's script warps give them (image 14): the slice,
+                    // where Virginia stands and the heading the walking camera counts from
+                    foreach (var (d01Slice, wx, wz, wr) in new[] { (9, 245, 105, 2048), (10, 315, 315, 1024), (12, 525, 1435, 1024), (13, 560, 805, 0), (14, 175, 105, 2048) })
                     {
-                        ngScene.Load("d01.bin", d01Slice);
+                        ngScene.TakeWarp(new Wild3EventWarp(14, (short)d01Slice, (short)wx, -70, (short)wz, (short)wr));
                         await Frames(5);
                         Vector3 dp = ngScene.Field?.Actors.TryGetValue("0", out Node3D? dN) == true ? dN.Position : Vector3.Zero;
                         GD.Print($"D01_ROOM: slice={d01Slice} p0={dp}");
+                        if (MathF.Abs(dp.X - wx) > 1f || MathF.Abs(dp.Z + wz) > 1f)
+                            throw new InvalidOperationException($"A warp into d01 slice {d01Slice} stands Virginia at {dp}, not at its door ({wx}, {-wz}) in the field's axes.");
                         SaveScreen(Path.Combine(captureDir, $"d01_slice_{d01Slice}.png"));
                     }
                     foreach (var (townStage, file) in new[] { ("t01.bin", "08_ch1_boot_hill_t01.png"), ("t03.bin", "09_ch1_baskar_colony_t03.png") })
