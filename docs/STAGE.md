@@ -1354,3 +1354,16 @@ on Select during a turn, moves with up and down, takes a choice with left, right
 Select; the choices are kept in the campaign state and the save (version 17). Battle Speed's Normal and Turbo are our
 speeds 2 and 3. The rows' and tab's icons are not yet found on the disc, and the longplay does not show which button
 opens the window.
+
+## Where the interface icons are
+
+The icons no picture file holds (the System window's row icons, the diamond, ring and triangle marks, framed square
+icons that look like the item and command icons) are in the executable itself, between file offsets 0x1d0000 and
+0x210000, beside the ECN gauge's art. Read as plain rows they come out only partly: as 8-bit rows 24 bytes wide, the run
+from 0x20d000 shows the diamond, ring, shield, triangles, the compass, the cross of Battle Command and the "Z" of the
+Screen Saver, each cut and repeated, and no plain width (16 to 48, 4 or 8 bits) gives them whole. The area is most
+likely sent to video memory as one block in one pixel format and drawn from in another, so the icons are reached
+through the console's video-memory layout, which is not yet modelled. SYS.BIN's blocks 1 and 2 hold the HUD words,
+digits and frame pieces but no icons; its blocks 7 to 11 are character and weapon textures. BTLOVR.BIN holds 192 small
+code overlays named batlo###.bin (loaded at 0x1980000), and BTLDMEP.BIN 77 named batld*.bin; they are likely the
+monsters' battle routines, which would decide the action an enemy takes.
