@@ -1643,3 +1643,9 @@ Still open in room 7:
   against our 52. Room 8 matches with the same numbers.
 - Retail draws the room's southern corner posts and a bench, a barrel and a box along the south side, while leaving the
   south wall out. Section flags do not decide this: room 8's south wall has flag 0 like room 7's corner posts.
+
+## Around a room
+
+A walled room (one with a static room's bounds) clears to black around itself, as the longplay's rooms of Gob's Hideout
+do (580 s, 671 s). Before, the procedural sky showed through as brown (19, 13, 15). The sky still gives the room its
+ambient light, and a script's own sky picture still replaces the background.

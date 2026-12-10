@@ -1817,6 +1817,11 @@ public partial class StageScene : Node3D
         if (skyEnv.Environment is { } stageEnv)
         {
             stageEnv.AmbientLightEnergy = isTown ? 1.35f : InOverworld ? 1.05f : 1.30f;
+            // a walled room clears to black around itself, as the longplay's rooms of Gob's Hideout do (580 s, 671 s);
+            // the sky still lights the room. A script's own sky picture takes the background over again.
+            stageEnv.BackgroundMode = _hasStaticRoomBounds && !InOverworld ? Godot.Environment.BGMode.Color : Godot.Environment.BGMode.Sky;
+            stageEnv.BackgroundColor = Colors.Black;
+            stageEnv.AmbientLightSource = Godot.Environment.AmbientSource.Sky;
             stageEnv.FogEnabled = _isDynamicVehicleStage && !_scriptCutsceneMode;
             if (_isDynamicVehicleStage)
             {

@@ -440,6 +440,9 @@ public partial class StageSceneContracts : Node
                 if (ngScene.StageSlice == 7
                     && (ngScene.Field?.FindChild("ScriptProp_54_*", true, false) is not Node3D northDoor || northDoor.Position.DistanceTo(new Vector3(350f, 70f, -565f)) > 1f))
                     throw new InvalidOperationException("Room 7's north door does not stand where block 2's entry 54 puts it, as the longplay shows it closed (580 s).");
+                if (ngScene.StageSlice == 7 && ngScene.Field?.GetNodeOrNull<WorldEnvironment>("FilgaiaSky")?.Environment is { } room7Env
+                    && (room7Env.BackgroundMode != Godot.Environment.BGMode.Color || room7Env.BackgroundColor != Colors.Black))
+                    throw new InvalidOperationException($"Room 7 is drawn over {room7Env.BackgroundMode} {room7Env.BackgroundColor}, not the black the longplay's rooms stand in.");
                 if (!narrationPaged)
                     throw new InvalidOperationException("Boot Hill's narration never showed \"Her life and the village...\" as a caption of its own.");
                 if (captureDir is not null)
