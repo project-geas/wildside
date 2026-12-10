@@ -1600,3 +1600,46 @@ and 0x0A both carry it. Baskar's house in slice 162 has two such materials:
 These parts are drawn with the add blend and no depth write. Before, a material with flag 0x02 was drawn opaque and
 stood as a dark box in front of the room; parts with 0x0A were left out altogether. Added light never counts as a wall
 the camera hides, and does not count toward a room's bounds.
+
+## Captions that turn their own pages
+
+In a text, `<10>` clears the window for the next page once the current page's `<19>NN` holds have run, and `<17>`
+starts a centred line. Baskar's narration reads:
+
+```
+<03>0 Maxwell, age eighteen.<11><19>60…<10><17>Her life and the village…<11><17>always been graced with peace and tranquility.<19>60×5<10><17>That all changed…
+```
+
+The decoder writes a form feed for each such `<10>` and hands the stage the frames of each page's holds
+(`WildArmsMessage.PageHolds`). The stage holds each page for its own time, 260 frames for the first and 300 for each one
+after, and a page without holds waits for the button. Before `@` (with only digit tags between them, as in room 7's
+`@Yikes...<12><10><1F>00001@Rusty hinges`), the quote opens the page itself and `<10>` adds nothing.
+
+Measured from the New Game confirm (2:50 in the longplay), the New Game timeline (`--timeline=<dir>`) now keeps to
+retail within 2 to 4 seconds up to the Character Selection (retail +239 s, ours 237.5 s). Gob's Hideout's exterior
+keeps the same beats (hideout, Virginia, the place name, black, room 7) over 19 s against retail's 22. The timeline
+leaves timed pages to their own clock, since the player in the longplay does too.
+
+## A room's own objects
+
+Each point of block 2 names a definition in the stage image's actor table. Where that definition is a pool model (bit 15
+of its flags without bit 14), the room stands the slice's pool model `SharedPoolModels + slot` at the point, turned by
+its heading in 4096ths of a turn, before any of its scripts run. This happens on a stage's first script and on a script
+warp within the stage. Room 7's points:
+
+| Entry | Slot | Point | Object |
+|---|---|---|---|
+| 53 | 0 | (55, -87, 140), heading 1024 | west door |
+| 51 and 57 | 1 | (442, -82, 90) | candle stand |
+| 52 | 2 | (430, -70, 90) | plank |
+| 54 | 3 | (350, -70, 565) | north door's leaf, on its hinge |
+| 424 | 4 | (315, -70, 595), heading 2048 | doorway behind it |
+
+The north door now stands closed in dark green, as the longplay shows it.
+
+Still open in room 7:
+
+- Retail's walking camera is about 1.2 times closer than (512, 1024, 1024) puts ours: the north door is 64 pixels wide
+  against our 52. Room 8 matches with the same numbers.
+- Retail draws the room's southern corner posts and a bench, a barrel and a box along the south side, while leaving the
+  south wall out. Section flags do not decide this: room 8's south wall has flag 0 like room 7's corner posts.

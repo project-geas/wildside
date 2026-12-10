@@ -751,7 +751,7 @@ public sealed class Wild3EventVm
     {
         ReadOnlySpan<byte> raw = context.Reader.ReadBytes(context.Reader.Remaining);
         int textLength = raw.Length > 0 ? raw.Length - 1 : 0;
-        string decoded = DecodeEventText(context, raw[..textLength], out string? inlineSpeaker, out int autoAdvanceFrames, out int bust, out int choice);
+        string decoded = DecodeEventText(context, raw[..textLength], out string? inlineSpeaker, out int autoAdvanceFrames, out int bust, out int choice, out List<int>? pageHolds);
         bool goesOn = raw[..textLength].IndexOf((byte)0x15) >= 0 && autoAdvanceFrames == 120;
         WaitingForMessage = !goesOn;
         // a speaker named once in a scene keeps the name: the Hobgob Boss's later lines carry no header of their own
@@ -764,7 +764,8 @@ public sealed class Wild3EventVm
                 : _speakerId < Wild3Catalog.PeopleNameBase
                     ? _world?.DrifterName(_speakerId % Wild3World.DrifterCount) ?? _catalog?.ResolveSpeakerName(_speakerId) ?? ""
                     : "";
-        context.Host.ShowMessage(new WildArmsMessage(speaker, bust, decoded, allowAutoAdvance && !goesOn ? autoAdvanceFrames : 0, choice));
+        bool timed = allowAutoAdvance && !goesOn;
+        context.Host.ShowMessage(new WildArmsMessage(speaker, bust, decoded, timed ? autoAdvanceFrames : 0, choice, timed ? pageHolds : null));
         // a text that ends in 0x15 leaves its window up and lets the script go on, as D50's Character Selection does
         if (!goesOn) context.Wait();
     }
@@ -1239,14 +1240,15 @@ public sealed class Wild3EventVm
         return _catalog?.ResolveSpeakerName(Wild3Catalog.PeopleNameBase + number) ?? "";
     }
 
-    private string DecodeEventText(ScriptContext context, ReadOnlySpan<byte> text, out string? inlineSpeaker, out int autoAdvanceFrames, out int bust, out int choice)
+    private string DecodeEventText(ScriptContext context, ReadOnlySpan<byte> text, out string? inlineSpeaker, out int autoAdvanceFrames, out int bust, out int choice, out List<int>? pageHolds)
     {
         inlineSpeaker = null;
         autoAdvanceFrames = 0;
         bust = -1;
         choice = 0;
+        pageHolds = null;
         var builder = new StringBuilder(text.Length);
-        int at = 0;
+        int at = 0, pageStart = 0, pageHold = 0;
         while (at < text.Length)
         {
             byte c = text[at];
@@ -1311,8 +1313,27 @@ public sealed class Wild3EventVm
                     }
                     break;
                 case 0x05:
-                case 0x10:
                     at++;
+                    break;
+                case 0x10:
+                    // the window clears and the next page follows once this one's holds have run: Baskar's narration
+                    // ("Virginia Maxwell, age eighteen." <10> "Her life and the village…") turns its pages so. Before
+                    // an '@' the quote opens the page itself, past any tag with digits between them (room 7's
+                    // "@Yikes...<12><10><1F>00001@Rusty hinges").
+                    at++;
+                    int next = at;
+                    while (next < text.Length && text[next] is 0x19 or 0x1D or 0x1F or 0x09)
+                    {
+                        next++;
+                        while (next < text.Length && text[next] >= (byte)'0' && text[next] <= (byte)'9') next++;
+                    }
+                    if (next < text.Length && text[next] != (byte)'@' && !string.IsNullOrWhiteSpace(builder.ToString(pageStart, builder.Length - pageStart)))
+                    {
+                        builder.Append('\f');
+                        pageStart = builder.Length;
+                        (pageHolds ??= []).Add(pageHold);
+                        pageHold = 0;
+                    }
                     break;
                 case 0x1C: // Inline speaker name header override (e.g. <1C>Robber<11>)
                     at++;
@@ -1380,6 +1401,7 @@ public sealed class Wild3EventVm
                         at++;
                     }
                     autoAdvanceFrames += num;
+                    pageHold += num;
                     break;
                 }
                 case ChoiceTag: // <13>N: the text asks a question; N answers are listed in it, and 9 asks Yes or No
@@ -1411,6 +1433,7 @@ public sealed class Wild3EventVm
                     break;
             }
         }
+        pageHolds?.Add(pageHold);
         // '@' opens a page drawn under the opening corner quote, with a speaker or without (the book's pages in d01),
         // and stays for the field to draw; '*' opens a notice and is drawn as it is
         return builder.ToString();

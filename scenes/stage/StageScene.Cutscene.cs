@@ -173,6 +173,7 @@ public partial class StageScene
     private float _cutsceneClock;
     private bool _scriptCutsceneMode;
     private float _dialogueAutoAdvanceTimer;
+    private int[]? _dialoguePageHolds;
     private bool _windowIsAnnouncement;
     // the open window is the parchment window by its own style, so its lines are drawn in it even with no speaker
     private bool _windowFramed;
@@ -455,6 +456,27 @@ public partial class StageScene
         _scriptNpcFrames[root] = frames;
         _scriptNpcModels[root] = model;
         return root;
+    }
+
+    /// <summary>
+    /// Stands the room's own objects before its scripts run: each point of block 2 whose definition is a pool model puts
+    /// that model there, turned by the point's heading. Room 7's north door leaf (entry 54, slot 3) hangs on its hinge at
+    /// (350, -70, 565), the dark doorway behind it (entry 424) and the west door (entry 53, turned 1024) stand so, as the
+    /// longplay shows them at 577 s. A script that names the entry later moves the same object.
+    /// </summary>
+    private void StandRoomObjects()
+    {
+        if (_eventImage is not { } image) return;
+        foreach (Wild3EventPoint point in _eventPoints)
+        {
+            if (point.Entry < 0 || point.Entry >= image.ActorDefinitions.Count) continue;
+            Wild3StageActorDef def = image.ActorDefinitions[point.Entry];
+            if (!def.IsStageModel || def.ModelSlot < 0) continue;
+            var spawned = ResolveOrSpawnScriptActor(point.Entry);
+            if (spawned is not { } node) continue;
+            node.Position = Ps2ToGodotPos(point.X, point.Y, point.Z);
+            node.Rotation = Ps2ToGodotRot(0, point.Heading, 0);
+        }
     }
 
     private Node3D? SpawnScriptStageProp(int actorId, short modelSlot)

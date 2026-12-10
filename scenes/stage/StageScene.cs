@@ -642,6 +642,9 @@ public partial class StageScene : Node3D
     /// <summary>Whether a message's page is up and all of it shown.</summary>
     public bool DialoguePageShown => _dialoguePanel is { Visible: true } && _dialogueLabel is { VisibleCharacters: -1 };
 
+    /// <summary>Whether the message on screen turns on its own clock, as Baskar's narration does.</summary>
+    public bool DialogueTimed => _dialogueAutoAdvanceTimer > 0f;
+
     /// <summary>Whether the window's "more" arrow is drawn now.</summary>
     public bool PageArrowShown => _pageArrow is { Visible: true } && _dialoguePanel is { Visible: true };
 
@@ -3924,6 +3927,7 @@ public partial class StageScene : Node3D
     {
         _eventVm = vm;
         _eventImage = stage;
+        StandRoomObjects();
         if (stage.EventEntries.Count == 0) return "The stage holds no event scripts.";
         RunEvent(0);
         string warp = vm.PendingWarp is { } w ? $" Requested warp to stage {w.StageModule} slice {w.MapSlice}." : "";
@@ -4721,11 +4725,12 @@ public partial class StageScene : Node3D
             {
                 _dialoguePages = SplitRetailEventPages(msg.Text);
                 _dialoguePageIndex = 0;
+                _dialoguePageHolds = msg.PageHolds is { } holds && holds.Count == _dialoguePages.Length ? [.. holds] : null;
                 _choiceAnswers = Wild3EventVm.ChoiceAnswers(msg.Choice);
                 _selectedChoice = 0;
                 if (_choicePanel is not null) _choicePanel.Visible = false;
-                ShowCurrentDialoguePage();
                 _dialogueAutoAdvanceTimer = msg.AutoAdvanceFrames > 0 ? msg.AutoAdvanceFrames * Ps2FrameSeconds : 0f;
+                ShowCurrentDialoguePage();
             }
         }
         while (_playedSoundCount < host.PlayedSounds.Count)
@@ -4792,6 +4797,8 @@ public partial class StageScene : Node3D
         bool sameStageScriptWarp = warp.StageModule < 0 && _eventVm is not null && _eventMachine is not null && _scriptCutsceneMode;
         int fadesBefore = _scriptFadeCount;
         Load(targetStage, targetSlice, preserveLiveEvent: sameStageScriptWarp);
+        // a script that goes on in the new room stands the room's own objects as a new stage's first script does
+        if (sameStageScriptWarp) StandRoomObjects();
         // the room comes up out of black when its own script asks for no fade: the longplay's door from the room with
         // holes into the corridor (855.8 s) clears in five of its 30 pictures a second, about eight frames
         if (!sameStageScriptWarp && _scriptFadeCount == fadesBefore && _fadeRect is not null)
@@ -5414,8 +5421,9 @@ public partial class StageScene : Node3D
     {
         string cleaned = CleanRetailEventText(raw);
         if (cleaned.Length == 0) return [];
-        // each '@' opens a page under the corner quote, and stays at its head for the page to be drawn so
-        string[] parts = System.Text.RegularExpressions.Regex.Split(cleaned, "(?=@)");
+        // a form feed clears the window for the next page; each '@' opens a page under the corner quote, and stays at
+        // its head for the page to be drawn so
+        string[] parts = System.Text.RegularExpressions.Regex.Split(cleaned, "\f|(?=@)");
         var pages = new List<string>(parts.Length);
         foreach (string part in parts)
         {
@@ -5427,6 +5435,9 @@ public partial class StageScene : Node3D
 
     private void ShowCurrentDialoguePage()
     {
+        // a text that turns its own pages holds each one for its own frames; a page with no hold waits for the button
+        if (_dialoguePageHolds is { } pageHolds && _dialoguePageIndex < pageHolds.Length)
+            _dialogueAutoAdvanceTimer = pageHolds[_dialoguePageIndex] * Ps2FrameSeconds;
         if (_dialogueLabel is null || _dialoguePanel is null) return;
         string page = _dialoguePageIndex >= 0 && _dialoguePageIndex < _dialoguePages.Length ? _dialoguePages[_dialoguePageIndex] : "";
         // The disc breaks its own lines; a speaker's lines open with a corner quote and the lines under it are set in by

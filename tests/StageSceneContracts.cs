@@ -257,7 +257,7 @@ public partial class StageSceneContracts : Node
                             pageHeld = 0;
                         }
                         else if (ngScene.ChoicePromptOpen && pageHeld++ > 45) { ngScene.ConfirmChoice(); pageHeld = 0; }
-                        else if (ngScene.EventVm is { WaitingForMessage: true } && ngScene.DialoguePageShown && pageHeld++ > 45) { ngScene.AdvanceEvent(); pageHeld = 0; }
+                        else if (ngScene.EventVm is { WaitingForMessage: true } && ngScene.DialoguePageShown && !ngScene.DialogueTimed && pageHeld++ > 45) { ngScene.AdvanceEvent(); pageHeld = 0; }
                         await Frames(1);
                     }
                     timelineLog.WriteLine($"end {ngScene.StageName} {ngScene.StageSlice}");
@@ -296,7 +296,7 @@ public partial class StageSceneContracts : Node
                 var capturedSlices = new System.Collections.Generic.HashSet<int>();
                 bool capturedLights = false;
                 bool selectionTaken = false, nameEntered = false;
-                bool sawBootHillCaption = false, placeNameSeen = false;
+                bool sawBootHillCaption = false, placeNameSeen = false, narrationPaged = false;
                 bool captionsNamedVirginia = false;
                 string lastCaption = "";
                 int captionShots = 0;
@@ -340,6 +340,10 @@ public partial class StageSceneContracts : Node
                         lastCaption = ngScene.ActiveDialogue;
                         sawBootHillCaption |= lastCaption.StartsWith("Two weeks before the fateful encounter", StringComparison.Ordinal);
                         captionsNamedVirginia |= lastCaption.StartsWith("Virginia Maxwell, age eighteen.", StringComparison.Ordinal);
+                        // <10> clears the narration's window for its next caption, each held for its own <19> frames
+                        if (lastCaption.StartsWith("Virginia Maxwell, age eighteen.", StringComparison.Ordinal) && (lastCaption.Contains("Her life", StringComparison.Ordinal) || !ngScene.DialogueTimed))
+                            throw new InvalidOperationException($"Boot Hill's narration opened as '{lastCaption.Replace("\n", " ")}' (timed: {ngScene.DialogueTimed}), not the one caption the longplay holds by itself.");
+                        narrationPaged |= lastCaption.StartsWith("Her life and the village", StringComparison.Ordinal) && !lastCaption.Contains("That all changed", StringComparison.Ordinal);
                         // the narration's camera flies the track's path of 6s and 8s high over the town
                         if (lastCaption.StartsWith("Virginia Maxwell, age eighteen.", StringComparison.Ordinal) && (ngScene.Field?.Camera?.GlobalPosition.Y ?? 0f) < 500f)
                             throw new InvalidOperationException($"Boot Hill's narration camera stands at {ngScene.Field?.Camera?.GlobalPosition}, not high over the town as retail's.");
@@ -432,6 +436,12 @@ public partial class StageSceneContracts : Node
                     throw new InvalidOperationException($"Room 7's cutscene leaves Virginia at {room7At}, not at the north door its warp gives (328, -525 in the field's axes).");
                 if (ngScene.StageSlice == 7 && (room7Eye.Y < room7At.Y + 300f || new Vector2(room7Eye.X - room7At.X, room7Eye.Z - room7At.Z).Length() > 900f))
                     throw new InvalidOperationException($"Room 7's field camera stands at {room7Eye}, not above Virginia at {room7At}.");
+                // block 2's entry 54 names slot 3 of d01's definitions: the north door's leaf, on its hinge at (350, -70, 565)
+                if (ngScene.StageSlice == 7
+                    && (ngScene.Field?.FindChild("ScriptProp_54_*", true, false) is not Node3D northDoor || northDoor.Position.DistanceTo(new Vector3(350f, 70f, -565f)) > 1f))
+                    throw new InvalidOperationException("Room 7's north door does not stand where block 2's entry 54 puts it, as the longplay shows it closed (580 s).");
+                if (!narrationPaged)
+                    throw new InvalidOperationException("Boot Hill's narration never showed \"Her life and the village...\" as a caption of its own.");
                 if (captureDir is not null)
                     SaveScreen(Path.Combine(captureDir, "03d_room7_field.png"));
                 if (!placeNameSeen)

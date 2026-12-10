@@ -57,8 +57,11 @@ public readonly record struct Wild3StageActorDef(
     /// <summary>True when this entry represents a rigged NPC character (<c>0xC000</c>).</summary>
     public bool IsCharacter => Flags == -16384;
 
-    /// <summary>True when this entry represents a dynamic stage-model prop (<c>0x8000</c>).</summary>
-    public bool IsStageModel => Flags == -32768;
+    /// <summary>
+    /// True when this entry is one of the slice's pool models (bit 15 without bit 14): room 7's doors, plank and candle
+    /// stand, among them entry 51's 0xA012 beside entry 57's 0x8000 at the same place.
+    /// </summary>
+    public bool IsStageModel => (Flags & 0xC000) == 0x8000;
 }
 
 public sealed class Wild3EventImage
