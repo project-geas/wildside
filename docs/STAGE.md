@@ -1868,3 +1868,19 @@ Each stage's event image holds the Drifters' busts four to a Drifter, in the Dri
 Jet, Clive and Gallows four each, then more of Virginia). The longplay's battle status window shows the member's
 first bust faded behind the name and numbers (10:07), cut by the window's frame, as the Results window shows it
 behind her figures (10:17). The status window now draws bust Drifter × 4 there, at the dialogue window's 40%.
+
+## The rooms' colour, measured against the longplay
+
+The longplay's interface colours match ours within a few levels (the Results window's tan reads (141, 123, 73)
+there and (141, 124, 73) here), so the footage carries no tint of its own. Its stage geometry is darker and warmer
+than ours:
+
+- **Room 7's wall:** (88, 84, 49) at 9:46 against our (120, 115, 97). Red and green fall to about 0.73 and blue to
+  0.5. Its darkest wall reads (37, 33, 0).
+- **Battle map 6's floor:** about (70, 68, 45) against our (115, 125, 130).
+
+A room's block 1 holds a colour twice on the console's 0 to 128 scale: (100, 100, 100) in room 7 and (80, 90, 90)
+in room 8. Its halfwords 4 to 7 read 512, 1024, 1024 and -80. 100/128 accounts for room 7's red and green but not
+its blue. A blend towards a dark olive of about (40, 35, 0), such as the console's fog, fits all three channels.
+Where that colour is kept is not yet found, so nothing applies it yet. Battle maps hold no block 1. Map 6's block 53
+is its parts' bounding boxes, and its program (`batld04`) is still to be read for lights.
