@@ -188,7 +188,11 @@ public partial class BattleScene : Control
     /// </summary>
     private const string BattleMapShader = """
         shader_type spatial;
+        #ifdef BATTLE_MAP_ADDITIVE
+        render_mode unshaded, cull_disabled, blend_add, depth_draw_never;
+        #else
         render_mode unshaded, cull_disabled, depth_draw_opaque;
+        #endif
         uniform sampler2D picture : filter_linear, repeat_enable;
         void fragment() {
             // the console works on the stored values: the texture's own, times the corner's, then shown as they are
@@ -196,6 +200,9 @@ public partial class BattleScene : Control
             if (texel.a < 0.02) discard;
             vec3 shown = clamp(texel.rgb * COLOR.rgb * 2.0, 0.0, 1.0);
             ALBEDO = mix(shown / 12.92, pow((shown + 0.055) / 1.055, vec3(2.4)), step(0.04045, shown));
+            #ifdef BATTLE_MAP_ADDITIVE
+            ALPHA = texel.a;
+            #endif
         }
         """;
 
@@ -222,6 +229,7 @@ public partial class BattleScene : Control
             },
         });
         var shader = new Shader { Code = BattleMapShader };
+        Shader? additiveShader = null;
         var pictures = new ImageTexture?[map.Textures.Count];
         foreach (Wild3StageTexture texture in map.Textures)
             pictures[texture.Index] = ImageTexture.CreateFromImage(Image.CreateFromData(texture.Width, texture.Height, false, Image.Format.Rgba8, texture.RgbaPixels));
@@ -240,9 +248,15 @@ public partial class BattleScene : Control
                     tool.SetUV(new Vector2(corner.Texture.X, corner.Texture.Y));
                     tool.AddVertex(new Vector3(corner.Place.X, -corner.Place.Y, -corner.Place.Z) * scale);
                 }
-            var material = new ShaderMaterial { Shader = shader };
-            if (part.TextureIndex >= 0 && part.TextureIndex < pictures.Length) material.SetShaderParameter("picture", pictures[part.TextureIndex]);
-            if (part.IsAdditive) material.RenderPriority = 1;
+            if (part.IsAdditive)
+                additiveShader ??= new Shader { Code = "#define BATTLE_MAP_ADDITIVE\n" + BattleMapShader };
+            var material = new ShaderMaterial
+            {
+                Shader = part.IsAdditive ? additiveShader : shader,
+                RenderPriority = part.IsAdditive ? 1 : 0,
+            };
+            if (part.TextureIndex >= 0 && part.TextureIndex < pictures.Length && pictures[part.TextureIndex] is { } picture)
+                material.SetShaderParameter("picture", picture);
             root.AddChild(new MeshInstance3D { Mesh = tool.Commit(), MaterialOverride = material });
         }
         _arenaSubViewport.AddChild(root);
@@ -1241,7 +1255,7 @@ public partial class BattleScene : Control
     private float _battleCameraTurn;
 
     /// <summary>The executable's battle camera this battle uses, as its formation names it; entry 0 by default.</summary>
-    public int BattleCamera { get; set; }
+    public int BattleCamera { get; private set; }
     private MeshInstance3D _impactBurst3D = null!;
     private float _impactBurstTimer;
     private Node3D? _summonPillar3D;
@@ -2037,7 +2051,10 @@ public partial class BattleScene : Control
     public void StartEncounter(params int[] monsterIds) => StartEncounter(Wild3EncounterInitiative.Normal, monsterIds);
 
     /// <summary>Starts a battle against <paramref name="monsterIds"/> with the opening the encounter rolled.</summary>
-    public void StartEncounter(Wild3EncounterInitiative initiative, params int[] monsterIds)
+    public void StartEncounter(Wild3EncounterInitiative initiative, params int[] monsterIds) =>
+        StartEncounter(initiative, null, monsterIds);
+
+    internal void StartEncounter(Wild3EncounterInitiative initiative, int? formationId, int[] monsterIds)
     {
         if (_content.Catalog is not { } catalog || monsterIds.Length == 0) return;
         catalog.EnsureDefaultParty(_content.World);
@@ -2049,7 +2066,9 @@ public partial class BattleScene : Control
         }
         foreach (Wild3PartyMember pm in _content.World.Party)
             if (pm.Hp > 0) pm.Bullets = pm.MaxBullets;
-        Battle = new Wild3Battle(monsterIds[0], _content.World, enemies, initiative: initiative);
+        Battle = new Wild3Battle(formationId ?? monsterIds[0], _content.World, enemies, initiative: initiative);
+        BattleCamera = formationId is { } idForCamera ? _content.Executable?.FormationCamera(idForCamera) ?? 0 : 0;
+        _battleCameraTurn = 0f;
         _activeMember = 0;
         _selectedCommand = 0;
         _selectedEnemy = 0;
@@ -2102,13 +2121,14 @@ public partial class BattleScene : Control
         _subMenuItems.Clear();
         _subMenuIndex = 0;
         int initPCount = _content.World.Party.Count;
-        for (int pi = 0; pi < 4; pi++)
+        for (int pi = 0; pi < initPCount; pi++)
         {
-            Vector3 start = pi < initPCount ? PartyStartPlace(pi, initPCount) : PartyStartPlace(pi, 4);
-            _cfPartyPos[pi] = start;
-            _cfPartyGoal[pi] = start + new Vector3((_cfRng.NextSingle() - 0.5f) * 10f, 0f, (_cfRng.NextSingle() - 0.5f) * 9f);
-            _cfPartyWait[pi] = 0.25f + pi * 0.35f;
-            _cfPartyYaw[pi] = 0f;
+            int meshIndex = DrifterMeshIndex(_content.World.Party[pi].Name);
+            Vector3 start = PartyStartPlace(pi, initPCount);
+            _cfPartyPos[meshIndex] = start;
+            _cfPartyGoal[meshIndex] = start + new Vector3((_cfRng.NextSingle() - 0.5f) * 10f, 0f, (_cfRng.NextSingle() - 0.5f) * 9f);
+            _cfPartyWait[meshIndex] = 0.25f + pi * 0.35f;
+            _cfPartyYaw[meshIndex] = 0f;
         }
         foreach (Label3D oldL in _enemyLabels3D) oldL.QueueFree();
         _enemyLabels3D.Clear();
@@ -3281,19 +3301,22 @@ public partial class BattleScene : Control
                     break;
                 }
                 case Wild3BattleCommandKind.Escape:
+                {
+                    Vector3 escapePosition = _partyDrifters3D[DrifterMeshIndex(actor.Name)].Position;
                     if (battle.Escape())
                     {
-                        ShowProjectedPopup("ESCAPED!", new Color(0.55f, 0.90f, 1f), _cfPartyPos[0]);
+                        ShowProjectedPopup("ESCAPED!", new Color(0.55f, 0.90f, 1f), escapePosition);
                         PlayBattleSfx(0);
                         _logLabel.Text = "Escaped safely!";
                     }
                     else
                     {
-                        ShowProjectedPopup("CAN'T ESCAPE!", new Color(1f, 0.45f, 0.35f), _cfPartyPos[0]);
+                        ShowProjectedPopup("CAN'T ESCAPE!", new Color(1f, 0.45f, 0.35f), escapePosition);
                         PlayBattleSfx(0);
                         _logLabel.Text = "Can't escape from this battle!";
                     }
                     break;
+                }
             }
         }
         else
@@ -4695,6 +4718,7 @@ public partial class BattleScene : Control
             }
         }
         int pCount = _content.World.Party.Count;
+        int firstLivingMesh = -1;
         for (int i = 0; i < pCount; i++)
         {
             int meshIdx = DrifterMeshIndex(_content.World.Party[i].Name);
@@ -4724,6 +4748,7 @@ public partial class BattleScene : Control
                 }
                 continue;
             }
+            if (firstLivingMesh < 0) firstLivingMesh = meshIdx;
             _drifterWasKo[meshIdx] = false;
             if (Battle?.Outcome == Wild3BattleOutcome.Victory)
             {
@@ -4885,9 +4910,13 @@ public partial class BattleScene : Control
                     }
                     else
                     {
-                        Vector3 toParty = _cfPartyPos[0] - _cfEnemyPos[ei];
-                        if (toParty.LengthSquared() > 0.01f)
-                            _cfEnemyYaw[ei] = Mathf.LerpAngle(_cfEnemyYaw[ei], MathF.Atan2(-toParty.X, -toParty.Z), Math.Clamp(dt * 5f, 0f, 1f));
+                        if (firstLivingMesh >= 0)
+                        {
+                            Vector3 toParty = _partyDrifters3D[firstLivingMesh].Position - _cfEnemyPos[ei];
+                            toParty.Y = 0f;
+                            if (toParty.LengthSquared() > 0.01f)
+                                _cfEnemyYaw[ei] = Mathf.LerpAngle(_cfEnemyYaw[ei], MathF.Atan2(-toParty.X, -toParty.Z), Math.Clamp(dt * 5f, 0f, 1f));
+                        }
                         _cfEnemyWait[ei] -= dt;
                         if (_cfEnemyWait[ei] <= 0f)
                         {

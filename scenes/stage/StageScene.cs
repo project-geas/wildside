@@ -2590,9 +2590,9 @@ public partial class StageScene : Node3D
     public bool RecordFieldStep(float distance)
     {
         if (distance <= 0f || _encounterWarningActive) return _encounterWarningActive;
-        // a slice of encounter area 0 or 1 (a town, the train, room 7) brings no random battle
+        // A slice without a field encounter table or in area 0 or 1 brings no random battle.
         Wild3MapSlice? slice = !InOverworld && _map is { } encMap && StageSlice >= 0 && StageSlice < encMap.Slices.Count ? encMap.Slices[StageSlice] : null;
-        if (slice is not null && _map!.EncounterArea(slice) is 0 or 1)
+        if (slice is not null && _map!.EncounterArea(slice) <= 1)
             return _encounterWarningActive;
         (int threshold, int odds) = slice is not null && _map!.EncounterRate(slice) is { Threshold: > 0, Odds: > 0 } rate ? rate : (400, 100);
         _content.World.TotalSteps += (long)Math.Max(1f, distance);
@@ -4363,7 +4363,7 @@ public partial class StageScene : Node3D
             {
                 _encounterWarningActive = false;
                 RefreshEcnHud();
-                if (StageEncounterFormation() is { Length: > 0 } encountered) StartBattleOverlay(RollEncounterInitiative(), encountered);
+                StartRandomBattle();
             }
         }
         if (_acceleratorTimer > 0f) _acceleratorTimer = Math.Max(0f, _acceleratorTimer - (float)delta);
@@ -4737,7 +4737,7 @@ public partial class StageScene : Node3D
         }
         if (@event.IsActionPressed("ps_select"))
         {
-            if (StageEncounterFormation() is { Length: > 0 } selected) StartBattleOverlay(RollEncounterInitiative(), selected);
+            StartRandomBattle();
             GetViewport().SetInputAsHandled();
             return;
         }
@@ -4788,7 +4788,7 @@ public partial class StageScene : Node3D
         }
         if (_encounterWarningActive && @event.IsActionPressed("ps_circle"))
         {
-            if (!TryCancelEncounter() && StageEncounterFormation() is { Length: > 0 } met) StartBattleOverlay(RollEncounterInitiative(), met);
+            if (!TryCancelEncounter()) StartRandomBattle();
             GetViewport().SetInputAsHandled();
             return;
         }
@@ -4876,10 +4876,9 @@ public partial class StageScene : Node3D
         if (host.ActiveBattle is { } scriptBattle && scriptBattle.FormationId != _launchedBattleFormation)
         {
             _launchedBattleFormation = scriptBattle.FormationId;
-            _launchedBattleArena = host.ActiveBattleArena;
             var formationMonsters = new int[scriptBattle.Enemies.Count];
             for (int index = 0; index < formationMonsters.Length; index++) formationMonsters[index] = scriptBattle.Enemies[index].MonsterId;
-            StartBattleOverlay(formationMonsters);
+            StartBattleOverlay(Wild3EncounterInitiative.Normal, formationMonsters, scriptBattle.FormationId, host.ActiveBattleArena);
         }
         if (machine.Status == ScriptStatus.Waiting && !vm.WaitingForMessage)
             _waitSeconds = Math.Max(1, vm.WaitFrames) / 60f;
@@ -4969,11 +4968,20 @@ public partial class StageScene : Node3D
     /// them evenly (0x1F6ED0); the executable's formation table names the formation's monsters. Empty where the slice
     /// names none.
     /// </summary>
-    public int[] StageEncounterFormation()
+    public int[] StageEncounterFormation() => StageEncounterFormation(out _);
+
+    private int[] StageEncounterFormation(out int formation)
     {
-        int formation = _encounterFormation >= 0 ? _encounterFormation : DrawEncounterFormation();
+        formation = _encounterFormation >= 0 ? _encounterFormation : DrawEncounterFormation();
         _encounterFormation = -1;
         return formation >= 0 && _content.Executable is { } executable ? [.. executable.FormationMonsters(formation)] : [];
+    }
+
+    private void StartRandomBattle()
+    {
+        int[] monsters = StageEncounterFormation(out int formation);
+        if (monsters.Length > 0)
+            StartBattleOverlay(RollEncounterInitiative(), monsters, formation, -1);
     }
 
     /// <summary>One of the slice's formations, drawn evenly; -1 where the slice names none.</summary>
@@ -5257,13 +5265,13 @@ public partial class StageScene : Node3D
     public Scenes.Battle.BattleScene StartBattleOverlay(int monsterId) => StartBattleOverlay([monsterId]);
 
     /// <summary>Opens the retail <see cref="Scenes.Battle.BattleScene"/> over this stage for a multi-enemy formation.</summary>
-    /// <summary>The arena the script's battle names, taken by the next battle the field opens; -1 for the room's own.</summary>
-    private int _launchedBattleArena = -1;
-
     public Scenes.Battle.BattleScene StartBattleOverlay(params int[] monsterIds) => StartBattleOverlay(Wild3EncounterInitiative.Normal, monsterIds);
 
     /// <summary>Opens the battle over the field against <paramref name="monsterIds"/>, opening as <paramref name="initiative"/> says.</summary>
-    public Scenes.Battle.BattleScene StartBattleOverlay(Wild3EncounterInitiative initiative, params int[] monsterIds)
+    public Scenes.Battle.BattleScene StartBattleOverlay(Wild3EncounterInitiative initiative, params int[] monsterIds) =>
+        StartBattleOverlay(initiative, monsterIds, null, -1);
+
+    private Scenes.Battle.BattleScene StartBattleOverlay(Wild3EncounterInitiative initiative, int[] monsterIds, int? formationId, int arena)
     {
         if (_activeBattleOverlay is not null && GodotObject.IsInstanceValid(_activeBattleOverlay))
             return _activeBattleOverlay;
@@ -5284,7 +5292,7 @@ public partial class StageScene : Node3D
         var battle = GD.Load<PackedScene>(Scenes.Battle.BattleScene.Scene).Instantiate<Scenes.Battle.BattleScene>();
         _activeBattleOverlay = battle;
         AddChild(battle);
-        battle.StartEncounter(initiative, monsterIds);
+        battle.StartEncounter(initiative, formationId, monsterIds);
         // the stage's event image holds the Drifters' busts, four each in the Drifters' order; the first is the one
         // the battle's status window shows
         var busts = new List<Texture2D?>();
@@ -5311,8 +5319,6 @@ public partial class StageScene : Node3D
         var hiddenActors = new List<Node3D>();
         // retail draws the battle on the battle map its arena number names: a script's own, or the room's (block 4's
         // first setting, 6 across Gob's Hideout) for a random battle and a script's 9998
-        int arena = _launchedBattleArena;
-        _launchedBattleArena = -1;
         if (arena is < 0 or 9998 && _map is { } arenaMap && StageSlice >= 0 && StageSlice < arenaMap.Slices.Count)
             arena = arenaMap.EncounterArea(arenaMap.Slices[StageSlice]);
         if (!InOverworld && arena >= 0 && _content.LoadBattleMap(arena) is { } battleMap)
