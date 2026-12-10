@@ -188,7 +188,11 @@ public partial class BattleScene : Control
     /// </summary>
     private const string BattleMapShader = """
         shader_type spatial;
+        #ifdef BATTLE_MAP_ADDITIVE
+        render_mode unshaded, cull_disabled, blend_add, depth_draw_never;
+        #else
         render_mode unshaded, cull_disabled, depth_draw_opaque;
+        #endif
         uniform sampler2D picture : filter_linear, repeat_enable;
         void fragment() {
             // the console works on the stored values: the texture's own, times the corner's, then shown as they are
@@ -196,6 +200,9 @@ public partial class BattleScene : Control
             if (texel.a < 0.02) discard;
             vec3 shown = clamp(texel.rgb * COLOR.rgb * 2.0, 0.0, 1.0);
             ALBEDO = mix(shown / 12.92, pow((shown + 0.055) / 1.055, vec3(2.4)), step(0.04045, shown));
+            #ifdef BATTLE_MAP_ADDITIVE
+            ALPHA = texel.a;
+            #endif
         }
         """;
 
@@ -222,6 +229,7 @@ public partial class BattleScene : Control
             },
         });
         var shader = new Shader { Code = BattleMapShader };
+        Shader? additiveShader = null;
         var pictures = new ImageTexture?[map.Textures.Count];
         foreach (Wild3StageTexture texture in map.Textures)
             pictures[texture.Index] = ImageTexture.CreateFromImage(Image.CreateFromData(texture.Width, texture.Height, false, Image.Format.Rgba8, texture.RgbaPixels));
@@ -240,9 +248,15 @@ public partial class BattleScene : Control
                     tool.SetUV(new Vector2(corner.Texture.X, corner.Texture.Y));
                     tool.AddVertex(new Vector3(corner.Place.X, -corner.Place.Y, -corner.Place.Z) * scale);
                 }
-            var material = new ShaderMaterial { Shader = shader };
-            if (part.TextureIndex >= 0 && part.TextureIndex < pictures.Length) material.SetShaderParameter("picture", pictures[part.TextureIndex]);
-            if (part.IsAdditive) material.RenderPriority = 1;
+            if (part.IsAdditive)
+                additiveShader ??= new Shader { Code = "#define BATTLE_MAP_ADDITIVE\n" + BattleMapShader };
+            var material = new ShaderMaterial
+            {
+                Shader = part.IsAdditive ? additiveShader : shader,
+                RenderPriority = part.IsAdditive ? 1 : 0,
+            };
+            if (part.TextureIndex >= 0 && part.TextureIndex < pictures.Length && pictures[part.TextureIndex] is { } picture)
+                material.SetShaderParameter("picture", picture);
             root.AddChild(new MeshInstance3D { Mesh = tool.Commit(), MaterialOverride = material });
         }
         _arenaSubViewport.AddChild(root);

@@ -2394,6 +2394,19 @@ public partial class StageSceneContracts : Node
                     || solo.Position.DistanceTo(new Vector3(0f, 0f, 35f)) > 0.01f)
                     throw new InvalidOperationException($"Solo Drifter {drifter} did not start at the middle of the party's side.");
             }
+            if (content.LoadBattleMap(4) is not { } miasma || miasma.Model.Parts.Count(part => part.IsAdditive) != 1)
+                throw new InvalidOperationException("Battle map 4 should have one additive material.");
+            battleScene.FightOnMap(miasma);
+            await Frames(2);
+            var mapRoot = battleScene.FindChild("BattleMap", true, false) as Node3D;
+            if (mapRoot is null || mapRoot.GetChildCount() != miasma.Model.Parts.Count)
+                throw new InvalidOperationException("Battle map 4 did not draw all its parts.");
+            var surfaces = mapRoot.GetChildren().OfType<MeshInstance3D>()
+                .Select(instance => instance.MaterialOverride as ShaderMaterial).ToArray();
+            int additivePart = miasma.Model.Parts.ToList().FindIndex(part => part.IsAdditive);
+            Shader? additive = surfaces[additivePart]?.Shader;
+            if (additive is null || surfaces.Where((_, index) => index != additivePart).Any(material => material?.Shader == additive))
+                throw new InvalidOperationException("Battle map 4 drew its additive part with the opaque shader.");
             battleScene.QueueFree();
             await Frames(2);
 
