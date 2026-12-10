@@ -1696,8 +1696,8 @@ public partial class StageScene
 
     /// <summary>
     /// Points the camera that follows the player as the stage's script set it with hook 2021: true when the script has
-    /// given the whole block. The focal length is in pixels of the 640-wide picture, so a 4:3 picture's vertical angle is
-    /// twice the angle whose tangent is 240 over it.
+    /// given the whole block. The focal length is in pixels of the 448-line picture, so its vertical angle is twice the
+    /// angle whose tangent is 224 over it.
     /// </summary>
     private bool ApplyFieldCamera()
     {

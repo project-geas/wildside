@@ -1733,3 +1733,21 @@ The play clock runs only while the player has the field, battles included:
 - the 42 s from 12:04 to 12:46, mostly talk, add only 7 s.
 
 It stops during cutscenes and while a dialogue window is open.
+
+## Room light, what is known
+
+The longplay's rooms carry a strong warm cast that ours lack. The video itself is neutral (the HUD's white lettering
+reads 255, 255, 255 in both):
+
+- room 7's floor is (97, 78, 7) in the longplay and (112, 92, 42) in ours, and its plaster (94, 89, 42) against
+  (112, 107, 90);
+- room 8 is dark away from its candles.
+
+Room corners average 0.3 to 0.44 of the plain colour, slightly warm, and are multiplied as the console does. No stage
+hook room 7 or room 8 calls sets a light: hooks 2005, 2021, 2024, 2043, 2048, 2082 and 2112. Block 1's halfwords 9 to
+14 hold two colour triplets in hundredths: 100 in room 7, a cool (80, 90, 90) in rooms 8, 9 and 22, and 4096 in t03.
+They do not explain the cast.
+
+Neither a single fog blend nor a single multiply fits the samples. Together with the pool of light that follows
+Virginia, this points to lights the console adds to the corners while the game runs, from light sources still to be
+found in the slice.
