@@ -4628,6 +4628,12 @@ public partial class StageScene : Node3D
             _waitSeconds = Math.Max(1, vm.WaitFrames) / 60f;
     }
 
+    /// <summary>The frames a room takes to come up out of black after a warp.</summary>
+    private const int RoomFadeInFrames = 8;
+
+    /// <summary>Counts the fades scripts have asked for, so a warp can tell whether the new room set its own.</summary>
+    private int _scriptFadeCount;
+
     /// <summary>Applies any pending stage/slice transition requested by event opcode <c>0x10</c>.</summary>
     public bool ApplyPendingWarp() => _eventVm?.PendingWarp is { } warp && TakeWarp(warp);
 
@@ -4647,7 +4653,20 @@ public partial class StageScene : Node3D
         // (hook 2021) is counted from it, and -1 keeps the heading the player had
         if (warp.Rotation != -1) _fieldCameraHeading = -warp.Rotation * Ps2RotToRad;
         bool sameStageScriptWarp = warp.StageModule < 0 && _eventVm is not null && _eventMachine is not null && _scriptCutsceneMode;
+        int fadesBefore = _scriptFadeCount;
         Load(targetStage, targetSlice, preserveLiveEvent: sameStageScriptWarp);
+        // the room comes up out of black when its own script asks for no fade: the longplay's door from the room with
+        // holes into the corridor (855.8 s) clears in five of its 30 pictures a second, about eight frames
+        if (!sameStageScriptWarp && _scriptFadeCount == fadesBefore && _fadeRect is not null)
+        {
+            _stageFadeAlpha = 0f;
+            _fadeFromColor = new Color(0f, 0f, 0f, 1f);
+            _fadeToColor = new Color(0f, 0f, 0f, 0f);
+            _fadeElapsed = 0f;
+            _fadeDuration = RoomFadeInFrames * Ps2FrameSeconds;
+            _fadeActive = true;
+            _fadeRect.Color = _fadeFromColor;
+        }
         if (sameStageScriptWarp && _eventVm is not null)
         {
             _eventVm.ClearPendingWarp();
@@ -5326,7 +5345,7 @@ public partial class StageScene : Node3D
             _speakerTab.Polygon = [new(26f, 293f), new(26f, 271f), new(30f, 268f), new(right, 268f), new(right + 16f, 284f), new(right + 16f, 293f)];
         }
         if (_dialogueWindow is not null) _dialogueWindow.Visible = !announcement;
-        _dialogueLabel.Position = announcement ? AnnouncementTextAt : DialogueTextAt;
+        _dialogueLabel.Position = announcement ? _announcementTextAt ?? AnnouncementTextAt : DialogueTextAt;
         _dialogueLabel.Size = announcement ? new Vector2(600f, 200f) : new Vector2(420f, 124f);
         _dialogueLabel.HorizontalAlignment = HorizontalAlignment.Left;
         _dialogueLabel.VerticalAlignment = VerticalAlignment.Top;

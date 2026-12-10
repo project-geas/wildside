@@ -1462,3 +1462,23 @@ A door's script calls 0x79F3C8 (a fade), sets game value 0x1000 + n to 1 and war
 room 8's door 4 takes the field to room 9, and circle at a bookshelf starts its event. Circle no longer cycles through
 the stage's events.
 
+
+## After a door, and a notice's text
+
+A door's script fades to black (blend mode 2, step 16) and warps. The longplay's door from the room with holes into
+the corridor (855.8 s) holds black while the room loads, then clears in about five of the video's 30 pictures a second.
+So a warp now brings the room up out of black over 8 frames, unless the new room's own script starts a fade first.
+
+The executable's text routine (0x11b190) turns ASCII into the font's Shift-JIS codes. Its table differs from a plain
+reading in one place: a bare `(` and `)` become 0x8177 and 0x8178, the white corner brackets `『』` that set off a
+title. Only an escaped `\(` or `\)` gives a parenthesis (0x8169, 0x816a); the disc's text holds 833 and 980 of those.
+A notice's leading `*` is drawn (0x8196), as the longplay shows `*『To Those Who Come and Go』 catches your eye.`;
+only a speaker's `@` is taken off, because the field draws that corner quote itself.
+
+A notice window (mode 3, wide) sets its lines 12 and 14 in from its corner. The library's notice opens at (24, 32), and
+the longplay's first letter's ink starts at (38, 46) in the picture; ours now matches it. The band behind the notice is
+the room's own light, darker by 10% at most, so nothing is drawn behind the lines.
+
+Still open here: the camera turns round within room 9 as the player walks north. It looks from the door's side at the
+table (671 s), then from the south at the bookshelves and the window (673 s). Ours keeps the door's view. Also open:
+the Yes/No menu the notice asks with, and the book's lines in the parchment window (style 66 at 24, 368).

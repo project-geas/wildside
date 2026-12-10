@@ -132,7 +132,7 @@ public partial class StageContracts : Node
                 throw new InvalidOperationException($"The full inventory's own text is not the disc's: {eventImage.Records[0x8D].Text}");
             if (eventImage.Records[0x74].Text != "East Highlands Station\n Where the sun sets.")
                 throw new InvalidOperationException($"The station's own text is not the disc's: {eventImage.Records[0x74].Text}");
-            if (eventImage.Records[0x53].Text is not string tower || !tower.StartsWith("Telepath Tower #13 is at battle", StringComparison.Ordinal))
+            if (eventImage.Records[0x53].Text is not string tower || !tower.StartsWith("*Telepath Tower #13 is at battle", StringComparison.Ordinal))
                 throw new InvalidOperationException($"The tower's own text is not the disc's: {eventImage.Records[0x53].Text}");
 
             // The tables of things differ in shape: the world map's table holds the world's messages, and the table of

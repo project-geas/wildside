@@ -1380,6 +1380,12 @@ public sealed class Wild3EventVm
                         builder.Append(DecodeShiftJis(sjis));
                         at += 2;
                     }
+                    else if (c == (byte)'\\' && at + 1 < text.Length && text[at + 1] is (byte)'(' or (byte)')')
+                    {
+                        // an escaped parenthesis is drawn as one; a bare one is the corner brackets of a title
+                        builder.Append(text[at + 1] == (byte)'(' ? '\uFF08' : '\uFF09');
+                        at += 2;
+                    }
                     else
                     {
                         if (c >= 0x20) builder.Append((char)c);
@@ -1389,7 +1395,8 @@ public sealed class Wild3EventVm
             }
         }
         string result = builder.ToString();
-        if (result.Length > 0 && (result[0] == '@' || result[0] == '*')) result = result[1..];
+        // '@' opens a speaker's lines and the field draws its corner quote itself; '*' opens a notice and is drawn
+        if (result.Length > 0 && result[0] == '@') result = result[1..];
         return result;
     }
 

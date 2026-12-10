@@ -529,8 +529,11 @@ public partial class StageSceneContracts : Node
                         }
                         if (ngScene.StageSlice != 9)
                             throw new InvalidOperationException($"Walking onto room 8's door to room 9 left the field in slice {ngScene.StageSlice}.");
+                        // the room comes up out of the door's black by itself, as the longplay's rooms do
+                        await Frames(12);
+                        if (ngScene.CurrentFadeAlpha > 0.01f)
+                            throw new InvalidOperationException($"Room 9 was still behind the door's fade ({ngScene.CurrentFadeAlpha:0.00}) 12 frames after it.");
                         // a bookshelf (point 77, a thin box at 213, -70, 526) waits for the button
-                        await Frames(5);
                         ngScene.Field.SetActorPosition("0", new Vector3(213f, 70f, -500f));
                         await Frames(5);
                         if (ngScene.EventStatus is Wol.Games.WildArms.Scripts.ScriptStatus.Running or Wol.Games.WildArms.Scripts.ScriptStatus.Waiting || ngScene.StageSlice != 9)
@@ -539,7 +542,13 @@ public partial class StageSceneContracts : Node
                         await Frames(2);
                         if (ngScene.EventStatus is not (Wol.Games.WildArms.Scripts.ScriptStatus.Running or Wol.Games.WildArms.Scripts.ScriptStatus.Waiting))
                             throw new InvalidOperationException($"Circle at a bookshelf did not start its event (status {ngScene.EventStatus}).");
+                        await Frames(20);
                         SaveScreen(Path.Combine(captureDir, "d01_bookshelf.png"));
+                        // the notice keeps its star and draws the title's parentheses as the corner brackets 『 』
+                        if (!ngScene.ActiveDialogue.StartsWith("*(Birds of Passage)", StringComparison.Ordinal))
+                            throw new InvalidOperationException($"The bookshelf's notice is not the disc's own: {ngScene.ActiveDialogue}");
+                        if (GetNode<Runtime.RetailContent>("/root/RetailContent").RetailFont is { } noticeFont && noticeFont.SlotOf('(') != noticeFont.SlotOfCode(0x8177))
+                            throw new InvalidOperationException("A bare parenthesis is not drawn as the corner bracket the executable draws.");
                         for (int f = 0; f < 30 && ngScene.EventStatus == Wol.Games.WildArms.Scripts.ScriptStatus.Waiting; f++) { ngScene.AdvanceEvent(); await Frames(2); }
                     }
                     foreach (var (townStage, file) in new[] { ("t01.bin", "08_ch1_boot_hill_t01.png"), ("t03.bin", "09_ch1_baskar_colony_t03.png") })

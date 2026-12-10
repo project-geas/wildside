@@ -98,8 +98,12 @@ public sealed class Wild3Font
             '-' => 0x815B,
             '/' => 0x815E,
             '\'' => 0x8166,
-            '(' => 0x8169,
-            ')' => 0x816A,
+            // the routine draws a bare parenthesis as the white corner brackets that set off a title, 『 and 』, and only
+            // an escaped one (\( and \), which the text decoders turn into the full-width pair) as a parenthesis
+            '(' => 0x8177,
+            ')' => 0x8178,
+            '\uFF08' => 0x8169,
+            '\uFF09' => 0x816A,
             '<' => 0x8173,
             '>' => 0x8174,
             '@' => 0x8175,

@@ -174,6 +174,9 @@ public partial class StageScene
     private bool _scriptCutsceneMode;
     private float _dialogueAutoAdvanceTimer;
     private bool _windowIsAnnouncement;
+
+    /// <summary>Where a notice window's lines start: 12 and 14 in from its corner, or null with no notice window.</summary>
+    private Vector2? _announcementTextAt;
     private Rect2? _captionBox;
     private ColorRect? _captionFill;
 
@@ -340,6 +343,7 @@ public partial class StageScene
             if (_dialoguePanel is not null) _dialoguePanel.Visible = false;
             _dialogueAutoAdvanceTimer = 0f;
             _windowIsAnnouncement = false;
+            _announcementTextAt = null;
         };
     }
 
@@ -632,6 +636,7 @@ public partial class StageScene
 
     private void HandleScriptFade(WildArmsFade fade)
     {
+        _scriptFadeCount++;
         if (_fadeRect is null) return;
         float fromAvg = (fade.FromR + fade.FromG + fade.FromB) / (3f * 255f);
         float toAvg = (fade.ToR + fade.ToG + fade.ToB) / (3f * 255f);
@@ -1346,6 +1351,8 @@ public partial class StageScene
     {
         // a wide mode-3 window is an announcement: bare lines with no window, laid out with the dialogue layer
         _windowIsAnnouncement = window.Mode == 3 && window.Width >= 200 && window.Height >= 48;
+        // the longplay's library notice opens its window at (24, 32) and its first letter's ink starts at (38, 46)
+        _announcementTextAt = _windowIsAnnouncement ? new Vector2(window.X + 12f, window.Y + 14f) : null;
         // style 3 is a black box with its lines centred in it: "Two weeks before the fateful encounter..." in
         // (100, 200, 440 by 60) and the narration's band (0, 352, 640 by 88) in Boot Hill
         _captionBox = _windowIsAnnouncement && (window.Style & 3) == 3
