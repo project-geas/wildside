@@ -2385,6 +2385,15 @@ public partial class StageSceneContracts : Node
             battleScene.StartEncounter(63);
             if (battleScene.BattleCamera != 0)
                 throw new InvalidOperationException("A monster-only encounter should return to camera 0.");
+            for (int drifter = 0; drifter < 4; drifter++)
+            {
+                content.World.SetPrologueSoloParty(catalog, drifter);
+                battleScene.StartEncounter(98);
+                battleScene._Process(0);
+                if (battleScene.FindChild($"Drifter_{drifter}", true, false) is not Node3D { Visible: true } solo
+                    || solo.Position.DistanceTo(new Vector3(0f, 0f, 35f)) > 0.01f)
+                    throw new InvalidOperationException($"Solo Drifter {drifter} did not start at the middle of the party's side.");
+            }
             battleScene.QueueFree();
             await Frames(2);
 

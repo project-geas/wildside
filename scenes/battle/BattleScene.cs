@@ -2107,13 +2107,14 @@ public partial class BattleScene : Control
         _subMenuItems.Clear();
         _subMenuIndex = 0;
         int initPCount = _content.World.Party.Count;
-        for (int pi = 0; pi < 4; pi++)
+        for (int pi = 0; pi < initPCount; pi++)
         {
-            Vector3 start = pi < initPCount ? PartyStartPlace(pi, initPCount) : PartyStartPlace(pi, 4);
-            _cfPartyPos[pi] = start;
-            _cfPartyGoal[pi] = start + new Vector3((_cfRng.NextSingle() - 0.5f) * 10f, 0f, (_cfRng.NextSingle() - 0.5f) * 9f);
-            _cfPartyWait[pi] = 0.25f + pi * 0.35f;
-            _cfPartyYaw[pi] = 0f;
+            int meshIndex = DrifterMeshIndex(_content.World.Party[pi].Name);
+            Vector3 start = PartyStartPlace(pi, initPCount);
+            _cfPartyPos[meshIndex] = start;
+            _cfPartyGoal[meshIndex] = start + new Vector3((_cfRng.NextSingle() - 0.5f) * 10f, 0f, (_cfRng.NextSingle() - 0.5f) * 9f);
+            _cfPartyWait[meshIndex] = 0.25f + pi * 0.35f;
+            _cfPartyYaw[meshIndex] = 0f;
         }
         foreach (Label3D oldL in _enemyLabels3D) oldL.QueueFree();
         _enemyLabels3D.Clear();
