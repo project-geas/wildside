@@ -2044,3 +2044,13 @@ middle. While a command is chosen (0x1E7284) the eye turns about the middle by 0
 its distance across the floor. The field stands the entry up as it stands the battle map up, (x, -y, -z) at a tenth,
 and turns it the same way; the longplay's first battle shows the camera moving while Virginia's command is chosen
 (603 s to 604 s). Where the battle stands its actors is not found yet.
+
+## Where a room's colours come from
+
+Entering a slice copies block 1's first 64 bytes to 0x663F50 (0x161FE0, resource 901). Its halfwords 24 to 27 land at
+0x663F80 to 0x663F86, the fog state 0x163FF0 hands to the console: zero, so off, in every room of Gob's Hideout. Its
+halfwords 9 to 14 (0x663F62 on) are read by 0x164DF8, 0x196D94 and 0x1C4524 as two light colours in hundredths
+(4096 standing for 100) for the characters: plain in room 7 and a cool (0.8, 0.9, 0.9) in rooms 8 to 11. Neither
+gives the longplay's warm, nearly blueless cast of the hideout and of battle map 6, whose status window still matches
+the disc's colours to within a few levels (129, 112, 61 against 133, 118, 67), so the cast is the game's drawing, not
+the recording's. Its source is still to be found.
