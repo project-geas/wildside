@@ -1292,3 +1292,13 @@ an entry from hook 2029) take their arguments from the script's registers V1 to 
 script and arms nothing. The field's per-frame routine at 0x145990 counts the word at 0x66B274 (V1) down while bit 31 of
 $gp-0x7424 is set, and at zero, with the halfword at 0x5b9e60 equal to 1 and bit 23 clear, calls 0x1a0fe0 and sets
 bit 23; which script waits on that count is not yet known.
+
+## The rooms' screen picture (hook 2048)
+
+Gob's Hideout's rooms are much darker in the longplay than their corner colours make them, warm where the light
+falls and olive throughout (slice 9 at 671 s: the middle of the picture averages 14, 12, 3 against our 40, 32, 21).
+Each of them calls hook 2048 with 26 on entering (slice 9 calls only 2021, 2043 and 2048). 2048's handler (0x1a8c50)
+makes a running object whose kind is V1; its per-frame half (0x1a8d70) writes a GS packet that copies the frame and
+draws a picture over the whole screen with alpha blending (ALPHA_1), the picture being 0x39a + the kind (948 for 26,
+looked up through 0x1651f0). So retail lays a screen-wide picture over these rooms; where picture 948 is kept on the
+disc is not yet found, and we draw no such picture.
