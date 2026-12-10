@@ -38,19 +38,6 @@ public partial class BattleScene : Control
         AddChild(_statusLayer);
         var stripes = Image.CreateEmpty(1, 4, false, Image.Format.Rgba8);
         for (int row = 0; row < 4; row++) stripes.SetPixel(0, row, row < 2 ? StatusTan : StatusStripe);
-        var window = new Panel { Position = new Vector2(1f, 357f), Size = new Vector2(638f, 92f), MouseFilter = MouseFilterEnum.Ignore };
-        window.AddThemeStyleboxOverride("panel", new StyleBoxFlat
-        {
-            BgColor = StatusTan, BorderColor = StatusEdge,
-            BorderWidthLeft = 2, BorderWidthTop = 2, BorderWidthRight = 2, BorderWidthBottom = 2,
-        });
-        window.AddChild(new TextureRect
-        {
-            Texture = ImageTexture.CreateFromImage(stripes), StretchMode = TextureRect.StretchModeEnum.Tile,
-            Position = new Vector2(3f, 7f), Size = new Vector2(632f, 82f), MouseFilter = MouseFilterEnum.Ignore,
-        });
-        window.AddChild(new ColorRect { Color = StatusEdge, Position = new Vector2(2f, 2f), Size = new Vector2(634f, 4f), MouseFilter = MouseFilterEnum.Ignore });
-        _statusLayer.AddChild(window);
 
         // the action's name, as the longplay shows "Shoot": a window of the same make from (161, 8), 318 by 38, the
         // name centred in it
@@ -1034,6 +1021,22 @@ public partial class BattleScene : Control
                     column.AddChild(label);
                     return label;
                 }
+                // each member has a window of its own, 4 short of the column with a gap of 4 between (the longplay: Virginia's
+                // from x 2 to 158, Clive's from 162 to 318)
+                var box = new Panel { Name = "Box", Position = new Vector2(322f - width * 0.5f, 357f), Size = new Vector2(width - 4f, 92f), MouseFilter = MouseFilterEnum.Ignore };
+                box.AddThemeStyleboxOverride("panel", new StyleBoxFlat
+                {
+                    BgColor = StatusTan, BorderColor = StatusEdge,
+                    BorderWidthLeft = 2, BorderWidthTop = 2, BorderWidthRight = 2, BorderWidthBottom = 2,
+                });
+                if (_resultsStripes is not null)
+                    box.AddChild(new TextureRect
+                    {
+                        Texture = ImageTexture.CreateFromImage(_resultsStripes), StretchMode = TextureRect.StretchModeEnum.Tile,
+                        Position = new Vector2(3f, 7f), Size = new Vector2(width - 10f, 82f), MouseFilter = MouseFilterEnum.Ignore,
+                    });
+                box.AddChild(new ColorRect { Color = StatusEdge, Position = new Vector2(2f, 2f), Size = new Vector2(width - 8f, 4f), MouseFilter = MouseFilterEnum.Ignore });
+                column.AddChild(box);
                 // the member's bust, faded into the tan behind the name and numbers and cut by the window's frame
                 var emblemClip = new Control { Position = new Vector2(224f, 364f), Size = new Vector2(Wild3EventImage.BustWidth, 82f), ClipContents = true, MouseFilter = MouseFilterEnum.Ignore };
                 var emblem = new TextureRect
@@ -1088,7 +1091,7 @@ public partial class BattleScene : Control
                 column.AddChild(new ColorRect
                 {
                     Name = "Shade", Color = new Color(0f, 0f, 0f, 0.9f), Visible = false, MouseFilter = MouseFilterEnum.Ignore,
-                    Position = new Vector2(320f - width * 0.5f, 357f), Size = new Vector2(width, 92f),
+                    Position = new Vector2(322f - width * 0.5f, 357f), Size = new Vector2(width - 4f, 92f),
                 });
                 _statusForce.Add(new StatusForceRow(fpRow, segments, forceUp, party[i].ForceLevel));
                 _statusLayer.AddChild(column);
