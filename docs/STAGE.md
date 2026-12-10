@@ -1908,8 +1908,10 @@ sets it from its second argument, blending over the third (5). Motion 1 is set a
 would be faster still. Our field has one pace, the run, and fills the gauge at the run's 10. On a closer reading the constant callers (motion 1 at
 0x137BFC, 0x139798; 2 at 0x1396C4; 3, 5, 6, 10, 19 to 22, 39 to 44 elsewhere) are other actors and scripted
 sequences: 0x137BFC follows another actor and 0x1396C4 to 0x139798 step a 60-frame sequence. The player's own motion
-is passed in from a computed value, so which motion its walk and run are, and hence 4 or 10 or 20 a frame, is still
-not read. Lists 1 to 4 of group 0 are empty throughout the hideout.
+is chosen by 0x138D20. On its ordinary path (none of the special states at 0x664500 onward set) it compares a speed
+with 125.0 (0x13927C): at 125 or more the player takes motion 1, below it the 2 still held from 0x138D88. The run so
+adds 10 a frame and the walk 4; motions 3 and 4 (4 at a speed of 9 or more, 20 a frame) belong to the state flagged at
+0x664534. The field's one pace is the run, and fills the gauge at 10, as retail's run does. Lists 1 to 4 of group 0 are empty throughout the hideout.
 
 ## The rest of a formation record
 
