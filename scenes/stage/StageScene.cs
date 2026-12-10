@@ -3974,6 +3974,14 @@ public partial class StageScene : Node3D
     public void AdvanceEvent()
     {
         if (_eventVm is not { } vm || _eventMachine is not { } machine) return;
+        // the button turns a message's page (0x12) before it lets the script go on: the longplay's book turns from
+        // "Just like birds of passage," to "It is a trackless path they wander." in the same window
+        if (_dialoguePanel is { Visible: true } && _dialoguePageIndex + 1 < _dialoguePages.Length)
+        {
+            _dialoguePageIndex++;
+            ShowCurrentDialoguePage();
+            return;
+        }
         if (machine.Status != ScriptStatus.Waiting)
         {
             // a message the finished event left up closes on the button

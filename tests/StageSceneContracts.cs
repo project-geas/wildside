@@ -576,6 +576,11 @@ public partial class StageSceneContracts : Node
                         if (!arrowOn || !arrowOff)
                             throw new InvalidOperationException("The window's arrow does not blink on the book's page, as the longplay's does.");
                         SaveScreen(Path.Combine(captureDir, "d01_book_page.png"));
+                        // the button turns the book's page in the same window
+                        ngScene.AdvanceEvent();
+                        await Frames(2);
+                        if (!ngScene.ActiveDialogue.StartsWith("\u300CLong ago, the forces of this world", StringComparison.Ordinal))
+                            throw new InvalidOperationException($"The button did not turn the book to its second page: {ngScene.ActiveDialogue}");
                         for (int f = 0; f < 30 && ngScene.EventStatus == Wol.Games.WildArms.Scripts.ScriptStatus.Waiting; f++) { ngScene.AdvanceEvent(); await Frames(2); }
                     }
                     foreach (var (townStage, file) in new[] { ("t01.bin", "08_ch1_boot_hill_t01.png"), ("t03.bin", "09_ch1_baskar_colony_t03.png") })
