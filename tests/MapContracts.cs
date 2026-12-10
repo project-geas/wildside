@@ -65,6 +65,11 @@ public partial class MapContracts : Node
             if (map.Slices.Count > 8 && map.EncounterRate(map.Slices[8]) is var rate && rate != (400, 100))
                 throw new InvalidOperationException($"Room 8's encounter rate reads {rate}, not a gauge of 400 with odds of 100.");
 
+            Wild3MapSlice alternateLayout = map.Slices[204];
+            if (map.EncounterArea(alternateLayout) != -1 || map.EncounterRate(alternateLayout) is not null
+                || map.EncounterOpenings(alternateLayout) is not null || map.EncounterFormations(alternateLayout).Count != 0)
+                throw new InvalidOperationException("Slice 204's alternate block layout was read as a regular field encounter table.");
+
             // room 8's last texture block runs on to the slice's end; it still holds the Gobs' 256 by 256 picture (texture 12)
             if (map.Slices.Count > 8 && !map.DecodeStageTexturesByIndex(8).Any(texture => texture.Index == 12 && texture.Width == 256 && texture.Height == 256))
                 throw new InvalidOperationException("Room 8 decodes no 256 by 256 texture 12, the Gobs' picture.");

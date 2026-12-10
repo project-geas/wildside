@@ -362,6 +362,21 @@ public sealed class Wild3Map
         return pitch > 0 && distance > 0 && focal > 0 ? (pitch, distance, focal) : null;
     }
 
+    private const int EncounterHeaderBytes = 80;
+    private const int EncounterGroupHeaderBytes = 16;
+
+    /// <summary>
+    /// Reads the regular field encounter block. Its first group follows the sixteen offsets and eight settings.
+    /// A block with a different layout has no regular field encounter settings.
+    /// </summary>
+    private ReadOnlySpan<byte> FieldEncounterBlock(Wild3MapSlice slice)
+    {
+        if (slice.Blocks.Count <= 4) return [];
+        byte[] block = Block(slice, 4);
+        return block.Length >= EncounterHeaderBytes + EncounterGroupHeaderBytes
+            && BinaryPrimitives.ReadUInt32LittleEndian(block) == EncounterHeaderBytes ? block : [];
+    }
+
     /// <summary>
     /// The formations a random battle in the slice draws from. Block 4 (the executable's resource 904) opens with
     /// sixteen words, each the offset of an encounter group in the block; the executable's picker (0x1F6ED0) reads
@@ -371,16 +386,13 @@ public sealed class Wild3Map
     /// </summary>
     public IReadOnlyList<int> EncounterFormations(Wild3MapSlice slice)
     {
-        if (slice.Blocks.Count <= 4) return [];
-        byte[] block = Block(slice, 4);
-        if (block.Length < 4) return [];
-        uint group = BinaryPrimitives.ReadUInt32LittleEndian(block);
-        if (group > (uint)block.Length - 16) return [];
+        ReadOnlySpan<byte> block = FieldEncounterBlock(slice);
         var formations = new List<int>();
-        for (int at = (int)group + 16; at + 2 <= block.Length; at += 2)
+        for (int at = EncounterHeaderBytes + EncounterGroupHeaderBytes; at + 2 <= block.Length; at += 2)
         {
-            short formation = BinaryPrimitives.ReadInt16LittleEndian(block.AsSpan(at));
+            short formation = BinaryPrimitives.ReadInt16LittleEndian(block[at..]);
             if (formation == -1) return formations;
+            if (formation < 0 || formation >= Wild3Executable.FormationCount) return [];
             formations.Add(formation);
         }
         return [];
@@ -394,10 +406,8 @@ public sealed class Wild3Map
     /// </summary>
     public (int Threshold, int Odds)? EncounterRate(Wild3MapSlice slice)
     {
-        if (slice.Blocks.Count <= 4) return null;
-        byte[] table = Block(slice, 4);
-        if (table.Length < 70) return null;
-        return (BinaryPrimitives.ReadInt16LittleEndian(table.AsSpan(66)), BinaryPrimitives.ReadInt16LittleEndian(table.AsSpan(68)));
+        ReadOnlySpan<byte> table = FieldEncounterBlock(slice);
+        return table.IsEmpty ? null : (BinaryPrimitives.ReadInt16LittleEndian(table[66..]), BinaryPrimitives.ReadInt16LittleEndian(table[68..]));
     }
 
     /// <summary>
@@ -406,12 +416,9 @@ public sealed class Wild3Map
     /// </summary>
     public Wild3EncounterOpenings? EncounterOpenings(Wild3MapSlice slice)
     {
-        if (slice.Blocks.Count <= 4) return null;
-        byte[] block = Block(slice, 4);
-        if (block.Length < 4) return null;
-        uint group = BinaryPrimitives.ReadUInt32LittleEndian(block);
-        if (group > (uint)block.Length - 16) return null;
-        ReadOnlySpan<byte> head = block.AsSpan((int)group, 8);
+        ReadOnlySpan<byte> block = FieldEncounterBlock(slice);
+        if (block.IsEmpty) return null;
+        ReadOnlySpan<byte> head = block[EncounterHeaderBytes..];
         return new Wild3EncounterOpenings(
             BinaryPrimitives.ReadInt16LittleEndian(head), BinaryPrimitives.ReadInt16LittleEndian(head[2..]),
             BinaryPrimitives.ReadInt16LittleEndian(head[4..]), BinaryPrimitives.ReadInt16LittleEndian(head[6..]));
@@ -426,9 +433,8 @@ public sealed class Wild3Map
     /// </summary>
     public int EncounterArea(Wild3MapSlice slice)
     {
-        if (slice.Blocks.Count <= 4) return -1;
-        byte[] table = Block(slice, 4);
-        return table.Length < 66 ? -1 : BinaryPrimitives.ReadInt16LittleEndian(table.AsSpan(64));
+        ReadOnlySpan<byte> table = FieldEncounterBlock(slice);
+        return table.IsEmpty ? -1 : BinaryPrimitives.ReadInt16LittleEndian(table[64..]);
     }
 
     /// <summary>The slice's event points (block 2), each with its box from block 3.</summary>

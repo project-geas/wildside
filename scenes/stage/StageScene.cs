@@ -2590,9 +2590,9 @@ public partial class StageScene : Node3D
     public bool RecordFieldStep(float distance)
     {
         if (distance <= 0f || _encounterWarningActive) return _encounterWarningActive;
-        // a slice of encounter area 0 or 1 (a town, the train, room 7) brings no random battle
+        // A slice without a field encounter table or in area 0 or 1 brings no random battle.
         Wild3MapSlice? slice = !InOverworld && _map is { } encMap && StageSlice >= 0 && StageSlice < encMap.Slices.Count ? encMap.Slices[StageSlice] : null;
-        if (slice is not null && _map!.EncounterArea(slice) is 0 or 1)
+        if (slice is not null && _map!.EncounterArea(slice) <= 1)
             return _encounterWarningActive;
         (int threshold, int odds) = slice is not null && _map!.EncounterRate(slice) is { Threshold: > 0, Odds: > 0 } rate ? rate : (400, 100);
         _content.World.TotalSteps += (long)Math.Max(1f, distance);
