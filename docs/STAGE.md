@@ -1892,5 +1892,7 @@ Gob's Hideout) and 2 the odds (100). Each frame the player moves, the executable
 20, 10 or 4 by a byte of the actor's movement state (offset 328: 4, 1, 2), and 10 or 5 in other cases.
 Once the gauge passes the threshold (0x576E84, set from setting 1), it goes back to 90 and a count at 0x576E86 rises
 by one; a number drawn below the odds (0x576E88) that falls under the count brings the battle. A battle sets the
-count back to 0 (0x1381B8). The field now does this, at 10 a frame: which movement state the field's run is has
-not been read, and 10 is the run's amount if it is state 1. Lists 1 to 4 of group 0 are empty throughout the hideout.
+count back to 0 (0x1381B8). The field now does this, at 10 a frame. The byte at 328 is the player's motion: 0x12CDA0
+sets it from its second argument, blending over the third (5). Motion 1 is set at 0x137BFC. Motion 2 is set at
+0x1396C4, after a speed is worked out at 0x18FD50, so it reads as the walk to motion 1's run; motion 4 (20 a frame)
+would be faster still. Our field has one pace, the run, and fills the gauge at the run's 10. Lists 1 to 4 of group 0 are empty throughout the hideout.
