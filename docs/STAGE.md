@@ -1496,6 +1496,21 @@ brightest under the words at (53, 53, 24) over the black room and fading out to 
 bevelled box from (70, 202), 36 by 20, light on the top and left and dark on the bottom and right. Ours now lays it
 out the same way, and the invented choice window it replaces is gone.
 
-Still open: how a listed question (`<13>2` and the like) marks its answer on screen; the camera turning round within
-room 9 as the player walks north, from the door's view of the table (671 s) to the south's view of the bookshelves
-(673 s), where ours keeps the door's view; and the book's lines in the parchment window (style 66 at 24, 368).
+Still open: how a listed question (`<13>2` and the like) marks its answer on screen, and the book's lines in the
+parchment window (style 66 at 24, 368).
+
+## The walking camera and the walls in front of it (open)
+
+Retail's camera in room 9 doesn't turn. It looks north from behind Virginia all the way from the door (671 s) to the
+bookshelves (673 s) and follows her. Ours, given the door's warp heading 2048, looks south from the far side. The
+first room after the opening (slice 8, 637.9 s, entered without a warp) gets heading 0, faces the same way as retail,
+and still shows a slab across the lower half of the picture where retail shows the floor.
+
+The slab in slice 8 is the room shell's own wall. The camera's line to Virginia (eye at 396, 990, 537 in the field;
+Virginia at 396, 210, -187) crosses a 35-thick wall, full height (420), at disc z 35 to 70. Its far face is culled and
+its near face is drawn. In retail the floor is seen right up to that wall (to y ≈ 357 of the picture), so retail
+doesn't draw it from there. Room 8's shell is one draw section with five materials, and the floor tiles' squash
+(about 23 against 30 pixels) puts retail's pitch near 50°, close to the script's 512 (45°). So neither the section
+headers nor the pitch accounts for the difference. What retail hides, and why, is the next thing to read in the
+executable's field camera. The warp's last number probably faces the player (2048 has Virginia facing north into
+room 9) rather than turning the camera.
