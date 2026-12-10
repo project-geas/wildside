@@ -1434,5 +1434,7 @@ and the railed room of slice 13 (858 s).
 The rooms' surfaces lose nearly all their blue in the longplay while Virginia keeps hers: room 9's carpet averages 37,
 23, 1 against our 46, 27, 14, the table 74, 48, 3 against our 83, 62, 40, and her dress 73, 39, 84 against 93, 53, 77.
 Every material of the hideout's rooms has flag 0. Its texture word carries more than the texture number we read (its
-low byte): bits 29 and 30 hold 0, 1 or 2, and bit 20 is set. Whether those bits choose a palette, and so the colour, is
-the next thing to read.
+low byte): bits 29 and 30 hold 0, 1 or 2, and bit 20 is set. They do not choose a palette: every slice has exactly as many
+palettes as textures (room 9's neighbours: slice 10 has 21 of each, 12 has 13, 13 has 21, 14 has 22), so the pairing
+of texture k with palette k stands. The warm cast is still to be found; the leads left are the d01 module's own code,
+which runs every frame, and the console's lighting setup around 0x144650, should it colour the rooms' corners.
