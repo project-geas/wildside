@@ -54,7 +54,8 @@ executable's table of the game's words. The Settings item is added here and word
 
 ## The game proper
 
-`New Game` opens on the disc's own opening movie, and the stage scene waits behind it. The stage scene opens the
+Switching on plays the disc's own opening movie before the title, as the retail boot does; `New Game` goes straight
+to the stage scene, with no movie first. The stage scene opens the
 world map's module out of the installed event programs, shows the stage's title and its tag as the retail executable
 spells them, hands the engine's field the stage's document, and reads the console's own colour table off the
 installed event data.

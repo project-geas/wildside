@@ -59,14 +59,19 @@ public partial class StageScene : Node3D
     private TextureRect _portrait = null!;
     private Wild3Map? _map;
     private Wild3StageSlots? _slots;
-    private PanelContainer? _dialoguePanel;
-    private Polygon2D? _dialogueTailOutline;
-    private Polygon2D? _dialogueTail;
+    private Control? _dialoguePanel, _dialogueWindow;
+    private Polygon2D? _speakerTab;
+
+    /// <summary>The retail dialogue window's colours, read off the retail longplay.</summary>
+    private static readonly Color DialogueTan = new(0.553f, 0.490f, 0.290f), DialogueStripe = new(0.506f, 0.443f, 0.243f),
+        DialogueEdge = new(0.23f, 0.15f, 0.06f), DialogueRim = new(0.62f, 0.53f, 0.35f), DialogueInk = new(0.18f, 0.106f, 0.0f), DialogueLight = new(0.90f, 0.84f, 0.70f);
+
+    /// <summary>Where a speaker's lines start in the window, and where an announcement's bare lines start.</summary>
+    private static readonly Vector2 DialogueTextAt = new(40f, 310f), AnnouncementTextAt = new(16f, 20f);
     private string _activeDialogueSpeaker = "";
     private Label? _speakerLabel;
-    private ColorRect? _speakerDivider;
+    public Color? SpeakerInk => _speakerLabel is { Visible: true } name ? name.GetThemeColor("font_color") : null;
     private Label? _dialogueLabel;
-    private Label? _dialoguePromptLabel;
     private PanelContainer? _portraitFrame;
     private TextureRect? _portraitRect;
     private Label? _portraitInitial;
@@ -79,13 +84,6 @@ public partial class StageScene : Node3D
     private int _lastCompassLeader = -1;
     private Label? _compassLabel;
     public string CompassHudText => _compassLabel?.Text ?? "";
-    private Node3D? _stagePropsRoot;
-    private Node3D? _stageChestNode;
-    private Node3D? _stageChestLid;
-    private Node3D? _saveGemNode;
-    private MeshInstance3D? _saveGemCrystal;
-    private int _stageChestId = -1;
-    private float _saveGemAnimTime;
     private float _transportAnimTime;
     private float _walkAnimTime;
     private float _toolAnimTimer;
@@ -160,9 +158,9 @@ public partial class StageScene : Node3D
                 Wild3StageMesh.Corner c0 = prop.Corners[prop.Triangles[t * 3]];
                 Wild3StageMesh.Corner c1 = prop.Corners[prop.Triangles[t * 3 + 1]];
                 Wild3StageMesh.Corner c2 = prop.Corners[prop.Triangles[t * 3 + 2]];
-                Vector3 v0 = new(c0.Place.X, -c0.Place.Y, c0.Place.Z);
-                Vector3 v1 = new(c1.Place.X, -c1.Place.Y, c1.Place.Z);
-                Vector3 v2 = new(c2.Place.X, -c2.Place.Y, c2.Place.Z);
+                Vector3 v0 = new(c0.Place.X, -c0.Place.Y, (-c0.Place.Z));
+                Vector3 v1 = new(c1.Place.X, -c1.Place.Y, (-c1.Place.Z));
+                Vector3 v2 = new(c2.Place.X, -c2.Place.Y, (-c2.Place.Z));
                 Vector3 n = (v2 - v0).Cross(v1 - v0);
                 n = n.LengthSquared() > 1e-6f ? n.Normalized() : Vector3.Up;
                 for (int c = 0; c < 3; c++)
@@ -170,13 +168,13 @@ public partial class StageScene : Node3D
                     int pci = c > 0 ? (3 - c) : c;
                     Wild3StageMesh.Corner pt = prop.Corners[prop.Triangles[t * 3 + pci]];
                     int vi = t * 3 + c;
-                    verts[vi] = new Vector3(pt.Place.X, -pt.Place.Y, pt.Place.Z);
+                    verts[vi] = new Vector3(pt.Place.X, -pt.Place.Y, (-pt.Place.Z));
                     norms[vi] = n;
                     uvs[vi] = new Vector2(pt.Texture.X, pt.Texture.Y);
                     cols[vi] = new Color(
-                        Math.Clamp(pt.Colour.X / 128f, 0.45f, 1.35f),
-                        Math.Clamp(pt.Colour.Y / 128f, 0.45f, 1.35f),
-                        Math.Clamp(pt.Colour.Z / 128f, 0.45f, 1.35f),
+                        Math.Clamp(pt.Colour.X / 128f, 0f, 2f),
+                        Math.Clamp(pt.Colour.Y / 128f, 0f, 2f),
+                        Math.Clamp(pt.Colour.Z / 128f, 0f, 2f),
                         1f);
                 }
             }
@@ -189,10 +187,12 @@ public partial class StageScene : Node3D
             am.AddSurfaceFromArrays(Mesh.PrimitiveType.Triangles, arr);
             var mat = new StandardMaterial3D
             {
+                // lit by the colours baked into its corners, as the console lights its stage models
+                ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded,
                 VertexColorUseAsAlbedo = true,
-                DiffuseMode = BaseMaterial3D.DiffuseModeEnum.Toon,
+                // the console multiplies texture by corner colour in the picture's own (display) scale
+                VertexColorIsSrgb = true,
                 CullMode = BaseMaterial3D.CullModeEnum.Disabled,
-                Roughness = 0.72f,
                 TextureFilter = BaseMaterial3D.TextureFilterEnum.LinearWithMipmapsAnisotropic,
             };
             if (texMap.TryGetValue(part.TextureIndex, out var ti))
@@ -212,8 +212,6 @@ public partial class StageScene : Node3D
     }
     private float _stageFadeAlpha;
     private Label? _ecnLabel;
-    private PanelContainer? _encounterBanner;
-    private Label? _encounterBannerLabel;
     private PanelContainer? _worldMapPanel;
     private Label? _worldMapLabel;
     private ProgressBar? _worldMapDiscoveryBar;
@@ -229,19 +227,93 @@ public partial class StageScene : Node3D
     private float _chapterCardTimer;
     public bool ChapterCardVisible => _chapterCard is { Visible: true };
 
-    private PanelContainer? _choicePanel;
-    private Label? _choiceQuestionLabel;
-    private ColorRect? _choiceDivider;
-    private VBoxContainer? _choiceOptionsBox;
-    private Font? _choiceFont;
-    private string _choiceQuestion = "";
-    private string[] _choiceOptions = [];
+    /// <summary>The Yes/No menu a question (<c>&lt;13&gt;9</c>) puts up under its text, in the picture's pixels.</summary>
+    private Control? _choicePanel;
+    private Control? _choiceHighlight;
+    private Control? _answerOutline;
+    private Line2D? _speakerTabRim, _speakerTabUnderline;
+
+    /// <summary>
+    /// The outline round a listed answer: the longplay frames Gallows's "1. I can't tell you." from x 32 to 609 and y 307
+    /// to 335 (55:58), light along its top and left, dark along its right and bottom, and draws nothing inside.
+    /// </summary>
+    private static readonly Rect2 AnswerOutline = new(32f, 307f, 578f, 29f);
+    private FontFile? _choiceFont;
+
+    /// <summary>How many answers the waiting question offers, or 0 when no question waits.</summary>
+    private int _choiceAnswers;
     private int _selectedChoice;
-    public bool ChoicePromptOpen => _choicePanel is { Visible: true };
-    public int LastConfirmedChoice { get; private set; } = -1;
+    public bool ChoicePromptOpen => _choiceAnswers > 0;
+    public int SelectedChoice => _selectedChoice;
+    public bool ChoiceMenuVisible => _choicePanel is { Visible: true };
+
+    /// <summary>Where the outline round the chosen listed answer stands, or null when no list is asked.</summary>
+    public Vector2? AnswerOutlineAt => _answerOutline is { Visible: true } outline ? outline.Position : null;
+
+    /// <summary>
+    /// The longplay's Yes/No under the library's notice (674 s): an olive band from (44, 190) to (132, 258), brightest
+    /// under the words (53, 53, 24 on the black room) and fading out to both sides; the words in the 24-pixel face, Yes
+    /// at (73, 205) in the 16-pixel face (its ink from 75 to 103 and 205 to 217) and No 21 below; the chosen word in a
+    /// bevelled box from (70, 202), 36 by 20, light on its top and left edges (about 115) and dark on its bottom and right.
+    /// </summary>
+    private static readonly Rect2 ChoiceBand = new(44f, 190f, 88f, 68f);
+    private static readonly Vector2 ChoiceWordAt = new(73f, 205f), ChoiceBoxAt = new(70f, 202f), ChoiceBoxSize = new(36f, 20f);
+    private const float ChoiceLinePitch = 21f;
     private Wild3SfxBank? _stageSfxBank;
     private string _campStatus = "";
-    private int _nextEventIndex = 1;
+
+    /// <summary>The room's event points (slice blocks 2 and 3), read when the slice loads.</summary>
+    private IReadOnlyList<Wild3EventPoint> _eventPoints = [];
+
+    /// <summary>The event entry of the point the player last touched, as retail keeps it (0x668dd0), or 0.</summary>
+    private int _contactEntry;
+
+    /// <summary>Whether an event the field started is still running.</summary>
+    private bool FieldEventRunning => _eventMachine is { Status: ScriptStatus.Running or ScriptStatus.Waiting };
+
+    /// <summary>
+    /// The point whose box the player's box overlaps, nearest first, as retail's contact test does (0x1f0a00): the
+    /// player is a box 30 to each side and 100 tall about where they stand, and each point's box is its place plus the
+    /// offset, out to its half sizes, up to its height. Places are in the disc's axes, so the player's are turned back.
+    /// </summary>
+    private Wild3EventPoint? TouchedPoint(Vector3 field)
+    {
+        float px = field.X, py = -field.Y, pz = -field.Z;
+        Wild3EventPoint? best = null;
+        float bestDistance = float.MaxValue;
+        foreach (Wild3EventPoint point in _eventPoints)
+        {
+            if (point.HalfX == 0 || point.HalfZ == 0) continue;
+            float cx = point.X + point.OffsetX, cy = point.Y + point.OffsetY, cz = point.Z + point.OffsetZ;
+            if (MathF.Abs(px - cx) > 30f + MathF.Abs(point.HalfX) || MathF.Abs(pz - cz) > 30f + MathF.Abs(point.HalfZ)) continue;
+            // heights grow upward as negative numbers: the player spans py-100..py and the box cy+height..cy
+            float boxTop = cy + Math.Min((int)point.Height, 0), boxBottom = cy + Math.Max((int)point.Height, 0);
+            if (py - 100f > boxBottom || py < boxTop) continue;
+            float distance = (px - cx) * (px - cx) + (pz - cz) * (pz - cz);
+            if (distance < bestDistance) { bestDistance = distance; best = point; }
+        }
+        return best;
+    }
+
+    /// <summary>
+    /// The field's event start as retail's (0x177da0): a point whose definition starts on contact (+0x14 bit 0, the
+    /// doors) runs its entry when the player comes onto it, and not again while they stay on the same entry; any other
+    /// point runs its entry when the player presses circle on it.
+    /// </summary>
+    private bool StartTouchedEvent(Vector3 field, bool buttonPressed)
+    {
+        if (_eventImage is not { } image || FieldEventRunning) return false;
+        Wild3EventPoint? touched = TouchedPoint(field);
+        int previous = _contactEntry;
+        _contactEntry = touched?.Entry ?? 0;
+        // the room's first frame only notes what the player stands on, so arriving on a door does not take it again
+        if (previous < 0) return false;
+        if (touched is not { } point || point.Entry >= image.EventEntries.Count) return false;
+        bool onContact = point.Entry < image.ActorDefinitions.Count && image.ActorDefinitions[point.Entry].StartsOnContact;
+        if (onContact ? previous == point.Entry : !buttonPressed) return false;
+        RunEvent(point.Entry);
+        return true;
+    }
     private float _dialogueRevealChars;
     private string[] _dialoguePages = [];
     private int _dialoguePageIndex;
@@ -258,7 +330,9 @@ public partial class StageScene : Node3D
     public bool BattleOverlayOpen => _activeBattleOverlay is not null && GodotObject.IsInstanceValid(_activeBattleOverlay);
     public MoviePlayer? EndingMovie { get; private set; }
     public bool EndingMoviePlaying => EndingMovie is not null && GodotObject.IsInstanceValid(EndingMovie);
-    private float _stepAccumulator;
+    private const int EncounterGaugePerFrame = 10, EncounterGaugeRestart = 90;
+    private int _encounterGauge = EncounterGaugeRestart;
+    private int _encounterPasses;
     private bool _encounterWarningActive;
     private bool _isDynamicVehicleStage;
     private float _dynamicWalkMinX = -630f, _dynamicWalkMaxX = 630f;
@@ -266,23 +340,369 @@ public partial class StageScene : Node3D
     private float _roomMinX, _roomMaxX, _roomMinZ, _roomMaxZ, _roomMaxY, _roomFloorY, _roomSpawnX, _roomSpawnZ;
     private readonly List<(Vector3 A, Vector3 B, Vector3 C)> _roomFloorTris = new();
     private readonly List<(float X0, float X1, float Y0, float Y1, float Z0, float Z1)> _roomLosBlockers = new();
+
+    /// <summary>The room's walls and corner posts: their object in the field and which way they face out of the room.</summary>
+    private readonly List<(int Id, Vector2 Outward)> _roomWalls = new();
+
+    /// <summary>The object numbers the room's wall sections take in the field, one for each draw section.</summary>
+    private const int RoomWallObjectBase = 5000;
+
+    /// <summary>
+    /// Leaves out the walls on the camera's side of the room, as the longplay does. Gob's Hideout's room 9, seen looking
+    /// north, shows no south wall (671 s), and room 8 shows its floor and north wall but not the south wall (637.9 s).
+    /// A wall or corner post goes when it faces out of the room within about 67 degrees of the camera's back, so a
+    /// camera turned 45 degrees loses both walls on its side.
+    /// </summary>
+    private void UpdateRoomWalls()
+    {
+        if (_roomWalls.Count == 0 || _field?.Camera is not { } camera) return;
+        Vector3 back = camera.GlobalTransform.Basis.Z;
+        var behind = new Vector2(back.X, back.Z);
+        if (behind.LengthSquared() < 1e-6f) return;
+        behind = behind.Normalized();
+        foreach ((int id, Vector2 outward) in _roomWalls)
+            if (_field.GetNodeOrNull<Node3D>($"Geometry/Actor{id}") is { } wall)
+                wall.Visible = outward.Dot(behind) <= 0.38f;
+    }
+
+    /// <summary>How many of the room's wall sections are drawn now.</summary>
+    public int RoomWallsShown
+    {
+        get
+        {
+            int shown = 0;
+            foreach ((int id, _) in _roomWalls)
+                if (_field?.GetNodeOrNull<Node3D>($"Geometry/Actor{id}") is { Visible: true }) shown++;
+            return shown;
+        }
+    }
+
+    /// <summary>How many of the room's sections are full-height walls and posts.</summary>
+    public int RoomWallCount => _roomWalls.Count;
     private bool _suppressEventWarp;
     private Vector3? _cutsceneMoveGoal;
     private float _cutsceneTargetYaw;
-    private PanelContainer? _prologuePanel;
+    private Control? _prologuePanel;
     private Label? _prologueLabel;
-    private readonly PanelContainer[] _prologueCards = new PanelContainer[4];
-    private readonly TextureRect[] _prologuePortraits = new TextureRect[4];
-    private readonly Label[] _prologueNames = new Label[4];
-    public bool PrologueSelectOpen => _prologuePanel?.Visible ?? false;
+    public string PrologueSelectLine => _prologueLabel?.Text ?? "";
+
+    /// <summary>True while D50's script runs the selection (stage hook 3): the choice goes back to the script.</summary>
+    private bool _prologueSelectByScript;
+
+    /// <summary>Answers the script as the stage module's own code does, by writing one of its registers.</summary>
+    private void WriteScriptRegister(int index, int value)
+    {
+        if (_eventMachine is { } machine && index >= 0 && index < machine.Variables.Count)
+            machine.Variables[index] = value;
+    }
+
+    private int ReadScriptRegister(int index) =>
+        _eventMachine is { } machine && index >= 0 && index < machine.Variables.Count ? machine.Variables[index] : 0;
+
+    /// <summary>
+    /// Each Drifter's difficulty on the retail Character Selection, read off the retail longplay: Virginia one star,
+    /// Jet two, Clive three, Gallows two. The epithets are the executable's own words.
+    /// </summary>
+    private static readonly int[] PrologueDifficulty = [1, 2, 3, 2];
+    private static readonly string[] PrologueEpithets = ["Girl in First Class", "Boy Who Broke In", "A Drifter Guardsman", "A Suspicious Intruder"];
+    public bool PrologueSelectOpen => _prologuePanel is { Visible: true } && !_prologueTaken;
+
+    // the choice is taken but the heading stays over the dark scene through Enter Name, as the longplay shows
+    private bool _prologueTaken;
+
+    private void ShowPrologueSelectParts(bool all)
+    {
+        if (_prologuePanel is null) return;
+        foreach (Node child in _prologuePanel.GetChildren())
+            if (child is CanvasItem item && child.Name != "Heading") item.Visible = all;
+    }
     public int SelectedPrologueIndex { get; private set; }
-    private static readonly (string Drifter, string ShortName, string Subtitle, string Stage, string Gear)[] PrologueChoices =
-    [
-        ("Virginia Maxwell",  "Virginia", "Gob's Hideout",       "d01.bin", "Rapier Ex / 93R & Tindercrest"),
-        ("Jet Enduro",        "Jet",      "Doomed to Obscurity", "d04.bin", "Airget-lamh B/V2 & Boomerang"),
-        ("Clive Winslett",    "Clive",    "Den of Miasma",       "d02.bin", "Gungnir HAG35 & Bombs"),
-        ("Gallows Carradine", "Gallows",  "Fallen Sanctuary",    "d03.bin", "Coyote M17F & Freezer"),
-    ];
+
+    private Control? _fieldCounters;
+    private Texture2D? _counterDigits, _counterColon;
+    private readonly List<TextureRect> _gellaDigits = [], _timeDigits = [];
+    private TextureRect? _toolIcon;
+
+
+    /// <summary>
+    /// The field's counters as the longplay shows them at Gob's Hideout (picture coordinates of the 640 by 448 frame):
+    /// the word GELLA at (10, 398) with the amount ending at 162, and TIME at (10, 419) with hours, minutes and seconds
+    /// from 63, the digits 13 apart and each colon taking 6 more. The words and digits are the disc's (SYS block 1).
+    /// </summary>
+    private void EnsureFieldCounters()
+    {
+        if (_fieldCounters is not null && GodotObject.IsInstanceValid(_fieldCounters)) return;
+        _fieldCounters = new Control { Name = "FieldCounters", Size = new Vector2(640f, 448f), MouseFilter = Control.MouseFilterEnum.Ignore, ZIndex = 5 };
+        AddChild(_fieldCounters);
+        TextureRect Word((int X, int Y, int Width, int Height) rect, Vector2 at)
+        {
+            var word = new TextureRect
+            {
+                Texture = _content.LoadSysPicture(Wild3SysArchive.CounterBlock, Wild3SysArchive.CounterSheetWidth, rect, Wild3SysArchive.CounterWordClut, false),
+                Position = at, Size = new Vector2(rect.Width, rect.Height), MouseFilter = Control.MouseFilterEnum.Ignore,
+            };
+            _fieldCounters!.AddChild(word);
+            return word;
+        }
+        Word(Wild3SysArchive.GellaWord, new Vector2(10f, 398f));
+        Word(Wild3SysArchive.TimeWord, new Vector2(10f, 419f));
+        Word(Wild3SysArchive.ToolsWord, new Vector2(533f, 15f));
+        _toolIcon = new TextureRect { Name = "ToolIcon", Position = new Vector2(600f, 8f), Size = new Vector2(32f, 32f), MouseFilter = Control.MouseFilterEnum.Ignore };
+        _fieldCounters.AddChild(_toolIcon);
+        _counterDigits = _content.LoadSysPicture(Wild3SysArchive.CounterBlock, Wild3SysArchive.CounterSheetWidth,
+            (Wild3SysArchive.CounterDigitX, Wild3SysArchive.CounterDigitY, Wild3SysArchive.CounterDigitCell * 10, Wild3SysArchive.CounterDigitHeight),
+            Wild3SysArchive.CounterWordClut, false);
+        _counterColon = _content.LoadSysPicture(Wild3SysArchive.CounterBlock, Wild3SysArchive.CounterSheetWidth, (210, 81, 5, 14), Wild3SysArchive.CounterWordClut, false);
+        LayOverPicture(_fieldCounters);
+    }
+
+    private Control? _ecnGauge;
+    private readonly List<TextureRect> _ecnLevelDigits = [], _ecnCountDigits = [];
+    private TextureRect? _ecnSlash;
+
+    /// <summary>
+    /// The ECN gauge at the picture's upper left, traced from the longplay at Gob's Hideout (640 by 448 picture
+    /// coordinates). A blue C band runs from 268 degrees at the bottom round the left to 36 degrees at the top right,
+    /// about the level disc at (59.8, 61.1); inside it a track, rimmed in cyan, runs from 257 to 45 degrees between an
+    /// inner circle at (58.1, 65.7) radius 40.5 and an outer one at (59.1, 59.2) radius 52.1, and fills from the
+    /// bottom in proportion to ECN, red at the bottom to orange at the top. The orange disc, radius 23, carries the
+    /// Migrant level; a blue box below holds ECN and the count out of 10.
+    /// </summary>
+    private void EnsureEcnGauge()
+    {
+        if (_ecnGauge is not null && GodotObject.IsInstanceValid(_ecnGauge)) return;
+        _ecnGauge = new Control { Name = "EcnGauge", Size = new Vector2(130f, 125f), MouseFilter = Control.MouseFilterEnum.Ignore };
+        _fieldCounters!.AddChild(_ecnGauge);
+        _fieldCounters.MoveChild(_ecnGauge, 0);
+        _ecnGauge.Draw += DrawEcnGauge;
+        var ecn = new TextureRect
+        {
+            Texture = _content.LoadSysPicture(Wild3SysArchive.CounterBlock, Wild3SysArchive.CounterSheetWidth, Wild3SysArchive.EcnWord, Wild3SysArchive.CounterWordClut, false),
+            ExpandMode = TextureRect.ExpandModeEnum.IgnoreSize, StretchMode = TextureRect.StretchModeEnum.Scale,
+            Position = new Vector2(36.5f, 88.5f), MouseFilter = Control.MouseFilterEnum.Ignore,
+        };
+        ecn.Size = new Vector2(18.5f, 9f);
+        _fieldCounters.AddChild(ecn);
+        _ecnSlash = new TextureRect
+        {
+            Texture = _content.LoadSysPicture(Wild3SysArchive.CounterBlock, Wild3SysArchive.CounterSheetWidth, Wild3SysArchive.Slash, Wild3SysArchive.CounterWordClut, false),
+            Size = new Vector2(10f, 16f), MouseFilter = Control.MouseFilterEnum.Ignore,
+        };
+        _fieldCounters.AddChild(_ecnSlash);
+    }
+
+    private static readonly Vector2 EcnPivot = new(59.8f, 61.1f);
+
+    /// <summary>The point at <paramref name="degrees"/> (counter-clockwise, picture up) from the gauge's pivot on a circle.</summary>
+    private static Vector2 EcnRim(Vector3 circle, float degrees)
+    {
+        var u = new Vector2(MathF.Cos(degrees * MathF.PI / 180f), -MathF.Sin(degrees * MathF.PI / 180f));
+        Vector2 f = EcnPivot - new Vector2(circle.X, circle.Y);
+        float b = f.Dot(u), c = f.LengthSquared() - circle.Z * circle.Z;
+        return EcnPivot + u * (-b + MathF.Sqrt(Math.Max(0f, b * b - c)));
+    }
+
+    private static Vector2[] EcnBand(Vector3 inner, Vector3 outer, float from, float to)
+    {
+        const int steps = 48;
+        var points = new Vector2[steps * 2 + 2];
+        for (int i = 0; i <= steps; i++)
+        {
+            float a = from + (to - from) * i / steps;
+            points[i] = EcnRim(outer, a);
+            points[steps * 2 + 1 - i] = EcnRim(inner, a);
+        }
+        return points;
+    }
+
+    private void DrawEcnGauge()
+    {
+        if (_ecnGauge is null) return;
+        var blue = Color.Color8(4, 16, 135);
+        var cyan = Color.Color8(56, 190, 220);
+        var bandInner = new Vector3(55.2f, 62.8f, 31.4f);
+        var bandOuter = new Vector3(60.2f, 61.1f, 56.0f);
+        var trackInner = new Vector3(58.1f, 65.7f, 40.5f);
+        var trackOuter = new Vector3(59.1f, 59.2f, 52.1f);
+        const float trackFrom = 257f, trackTo = 45f;
+        _ecnGauge.DrawColoredPolygon(EcnBand(bandInner, bandOuter, 268f, 36f), blue);
+        _ecnGauge.DrawRect(new Rect2(25f, 91f, 91f, 27f), blue);
+        Vector2[] track = EcnBand(trackInner, trackOuter, trackFrom, trackTo);
+        _ecnGauge.DrawColoredPolygon(track, Colors.Black);
+        float fill = Math.Clamp(_content.World.EncounterGauge, 0, 10) / 10f;
+        if (fill > 0f)
+        {
+            Vector2[] filled = EcnBand(trackInner, trackOuter, trackFrom, trackFrom + (trackTo - trackFrom) * fill);
+            var colours = new Color[filled.Length];
+            int half = filled.Length / 2;
+            for (int i = 0; i < filled.Length; i++)
+            {
+                float t = (i < half ? i : filled.Length - 1 - i) / (float)(half - 1) * fill;
+                colours[i] = Color.Color8(200, 32, 10).Lerp(Color.Color8(192, 110, 0), t);
+            }
+            _ecnGauge.DrawPolygon(filled, colours);
+        }
+        var rim = new Vector2[track.Length + 1];
+        track.CopyTo(rim, 0);
+        rim[^1] = track[0];
+        _ecnGauge.DrawPolyline(rim, cyan, 1.5f, true);
+        _ecnGauge.DrawCircle(EcnPivot, 23f, Color.Color8(150, 58, 0));
+    }
+
+    private void SetCounterDigits(List<TextureRect> slots, string text, float x, float y, float width = 13f, float height = 17f, float pitch = 13f)
+    {
+        int used = 0;
+        foreach (char ch in text)
+        {
+            if (ch == ':')
+            {
+                x += 2f;
+                if (used >= slots.Count) { var colon = new TextureRect { MouseFilter = Control.MouseFilterEnum.Ignore }; _fieldCounters!.AddChild(colon); slots.Add(colon); }
+                TextureRect c = slots[used++];
+                c.Texture = _counterColon; c.Position = new Vector2(x, y + 2f); c.Size = new Vector2(5f, 14f); c.Visible = true;
+                x += 4f;
+                continue;
+            }
+            if (used >= slots.Count) { var digit = new TextureRect { MouseFilter = Control.MouseFilterEnum.Ignore, ExpandMode = TextureRect.ExpandModeEnum.IgnoreSize, StretchMode = TextureRect.StretchModeEnum.Scale }; _fieldCounters!.AddChild(digit); slots.Add(digit); }
+            TextureRect d = slots[used++];
+            d.Texture = new AtlasTexture { Atlas = _counterDigits, Region = new Rect2((ch - '0') * Wild3SysArchive.CounterDigitCell, 0, Wild3SysArchive.CounterDigitCell, Wild3SysArchive.CounterDigitHeight) };
+            d.Position = new Vector2(x, y); d.Size = new Vector2(width, height); d.Visible = true;
+            x += pitch;
+        }
+        for (int i = used; i < slots.Count; i++) slots[i].Visible = false;
+    }
+
+    private string _countersShown = "";
+
+    /// <summary>True while the field's counters (Gella, time, the ECN gauge) are on screen.</summary>
+    public bool FieldCountersShown => _fieldCounters is not null && GodotObject.IsInstanceValid(_fieldCounters) && _fieldCounters.Visible;
+
+    /// <summary>Shows the counters while the player walks a stage, as retail does, and hides them over anything else.</summary>
+    private void UpdateFieldCounters(bool show)
+    {
+        if (!show)
+        {
+            if (_fieldCounters is not null && GodotObject.IsInstanceValid(_fieldCounters)) _fieldCounters.Visible = false;
+            return;
+        }
+        EnsureFieldCounters();
+        _fieldCounters!.Visible = true;
+        if (_toolIcon is not null)
+        {
+            // retail's drawer (0x262780) takes the lead's active slot and draws nothing for an empty one
+            int lead = _content.World.ActiveLeaderIndex;
+            int tool = _content.World.ToolInSlot(lead, _content.World.GetActiveToolSlot(lead));
+            _toolIcon.Texture = tool >= 0 ? _content.LoadCommandIcon(tool) : null;
+        }
+        int gella = Math.Max(0, _content.World.Gella);
+        long seconds = (long)_content.World.PlayTimeSeconds;
+        string time = $"{Math.Min(999, seconds / 3600):000}:{seconds / 60 % 60:00}:{seconds % 60:00}";
+        int ecn = Math.Clamp(_content.World.EncounterGauge, 0, 10), level = Math.Clamp(_content.World.MigrantLevel, 0, 99);
+        string key = $"{gella}|{time}|{ecn}|{level}";
+        if (key == _countersShown) return;
+        _countersShown = key;
+        EnsureEcnGauge();
+        _ecnGauge!.QueueRedraw();
+        // the level sits in a two-cell field centred on the disc, drawn at the sheet's own 18 by 24
+        string lv = level.ToString(CultureInfo.InvariantCulture);
+        SetCounterDigits(_ecnLevelDigits, lv, 43.5f + 18f * (2 - lv.Length), 50.5f, 18f, 24f, 18f);
+        // the count: 13 by 17 digits from 66.7, the slash after the first number, then the 10
+        string count = ecn.ToString(CultureInfo.InvariantCulture);
+        float countEnd = 66.7f + 13f * count.Length;
+        SetCounterDigits(_ecnCountDigits, count + "10", 0f, 96.5f);
+        for (int i = 0; i < _ecnCountDigits.Count && i < count.Length + 2; i++)
+            _ecnCountDigits[i].Position = new Vector2(i < count.Length ? 66.7f + 13f * i : countEnd + 9.3f + 13f * (i - count.Length), 96.5f);
+        _ecnSlash!.Position = new Vector2(countEnd + 0f, 97f);
+        string amount = gella.ToString(CultureInfo.InvariantCulture);
+        SetCounterDigits(_gellaDigits, amount, 162f - 13f * amount.Length, 398f);
+        SetCounterDigits(_timeDigits, time, 63f, 419f);
+    }
+
+    private TextureRect? _choiceMark;
+
+    // The window's "more" arrow: block 2's down-pointing mark, green, at the foot of the window once its page is all
+    // shown. The longplay's book (676 s) draws it 22 by 16 from (309, 420) and blinks it, 20 frames on in every 50.
+    private TextureRect? _pageArrow;
+    private float _pageArrowClock;
+    private const int PageArrowCycleFrames = 50, PageArrowOnFrames = 20;
+
+    private void UpdatePageArrow(double delta)
+    {
+        bool waiting = _dialogueLabel is { VisibleCharacters: -1 } && _dialogueWindow is { Visible: true }
+            && (_choiceAnswers == 0 || _dialoguePageIndex < _dialoguePages.Length - 1) && _dialogueAutoAdvanceTimer <= 0f;
+        if (!waiting)
+        {
+            _pageArrowClock = 0f;
+            if (_pageArrow is not null) _pageArrow.Visible = false;
+            return;
+        }
+        if ((_pageArrow is null || !GodotObject.IsInstanceValid(_pageArrow)) && _dialoguePanel is not null)
+        {
+            _pageArrow = new TextureRect
+            {
+                Name = "PageArrow",
+                Texture = _content.LoadSysMark(Wild3SysArchive.ChoiceMark, new Color(94 / 255f, 136 / 255f, 41 / 255f)),
+                ExpandMode = TextureRect.ExpandModeEnum.IgnoreSize,
+                StretchMode = TextureRect.StretchModeEnum.Scale,
+                Position = new Vector2(309f, 420f),
+                Size = new Vector2(22f, 16f),
+                MouseFilter = Control.MouseFilterEnum.Ignore,
+            };
+            _dialoguePanel.AddChild(_pageArrow);
+        }
+        if (_pageArrow is null) return;
+        int frame = (int)(_pageArrowClock / Ps2FrameSeconds) % PageArrowCycleFrames;
+        _pageArrow.Visible = frame < PageArrowOnFrames;
+        _pageArrowClock += (float)delta;
+    }
+
+    /// <summary>Whether a message's page is up and all of it shown.</summary>
+    public bool DialoguePageShown => _dialoguePanel is { Visible: true } && _dialogueLabel is { VisibleCharacters: -1 };
+
+    /// <summary>Whether the message on screen turns on its own clock, as Baskar's narration does.</summary>
+    public bool DialogueTimed => _dialogueAutoAdvanceTimer > 0f;
+
+    /// <summary>Whether the window's "more" arrow is drawn now.</summary>
+    public bool PageArrowShown => _pageArrow is { Visible: true } && _dialoguePanel is { Visible: true };
+
+    /// <summary>
+    /// The Character Selection hangs the disc's green triangle (SYS block 2) over the chosen Drifter's head, in the
+    /// green the longplay shows it: a mark of the picture, drawn at half its width (11 by 21 of the 640 by 448 picture)
+    /// whatever the distance, as the longplay shows it.
+    /// </summary>
+    private void UpdateChoiceMark()
+    {
+        Node3D? chosen = null;
+        bool show = PrologueSelectOpen && _field?.Camera is not null && _prologuePanel is not null
+            && _scriptActors.TryGetValue(SelectedPrologueIndex == 0 ? 0 : -100 - SelectedPrologueIndex, out chosen)
+            && GodotObject.IsInstanceValid(chosen) && chosen.IsInsideTree();
+        if (!show || chosen is null || _prologuePanel is null || _field?.Camera is not { } camera)
+        {
+            if (_choiceMark is not null && GodotObject.IsInstanceValid(_choiceMark)) _choiceMark.Visible = false;
+            return;
+        }
+        if (_choiceMark is null || !GodotObject.IsInstanceValid(_choiceMark))
+        {
+            _choiceMark = new TextureRect
+            {
+                Name = "ChoiceMark",
+                Texture = _content.LoadSysMark(Wild3SysArchive.ChoiceMark, new Color(134 / 255f, 182 / 255f, 146 / 255f)),
+                ExpandMode = TextureRect.ExpandModeEnum.IgnoreSize,
+                StretchMode = TextureRect.StretchModeEnum.Scale,
+                Size = new Vector2(Wild3SysArchive.ChoiceMark.Width * 0.5f, Wild3SysArchive.ChoiceMark.Height),
+                MouseFilter = Control.MouseFilterEnum.Ignore,
+            };
+            _prologuePanel.AddChild(_choiceMark);
+        }
+        Vector3 head = chosen.GlobalPosition + new Vector3(0f, 112f, 0f);
+        _choiceMark.Visible = !camera.IsPositionBehind(head);
+        Vector2 onScreen = camera.UnprojectPosition(head);
+        Vector2 local = (onScreen - _prologuePanel.Position) / _prologuePanel.Scale;
+        _choiceMark.Position = local - new Vector2(_choiceMark.Size.X * 0.5f, _choiceMark.Size.Y);
+    }
+
+    /// <summary>The stage each Drifter's prologue opens in: Virginia D01, Jet D04, Clive D02, Gallows D03.</summary>
+    private static readonly string[] PrologueStages = ["d01.bin", "d04.bin", "d02.bin", "d03.bin"];
     private Vector3? _lastPlayerPos;
     private float _encounterWarningTimer;
     private int _campPage;
@@ -338,6 +758,9 @@ public partial class StageScene : Node3D
 
     /// <summary>The currently displayed retail dialogue message, or empty when none is open.</summary>
     public string ActiveDialogue => _dialogueLabel?.Visible == true ? _dialogueLabel.Text : "";
+
+    /// <summary>The name on the dialogue window's tab, or empty for an announcement.</summary>
+    public string ActiveDialogueSpeaker => _dialoguePanel?.Visible == true ? _activeDialogueSpeaker : "";
 
     /// <summary>The engine's field the stage runs in.</summary>
     public FieldScene Field => _field;
@@ -491,6 +914,10 @@ public partial class StageScene : Node3D
     /// <summary>Loads the named stage from the installation and shows it.</summary>
     public void Load(string stage, int? overrideSlice = null, bool preserveLiveEvent = false)
     {
+        if (_prologueTaken && _prologuePanel is not null) _prologuePanel.Visible = false;
+        _prologueTaken = false;
+        // a stage starts with the field's display on; a script going on in the new room keeps what it set
+        if (!preserveLiveEvent) _scriptHidesFieldDisplay = false;
         ClearSliceCutsceneState();
         _notice.Text = "";
         _program.Text = "";
@@ -509,6 +936,7 @@ public partial class StageScene : Node3D
         if (_shopPanel is not null) _shopPanel.Visible = false;
         if (_worldMapPanel is not null) _worldMapPanel.Visible = false;
         _encounterWarningActive = false;
+        _encounterFormation = -1;
         _encounterWarningTimer = 0f;
         _toolFeedback = "";
         _toolFeedbackTimer = 0f;
@@ -555,13 +983,15 @@ public partial class StageScene : Node3D
         }
         _name.Text = StageTitle.Length > 0 ? StageTitle : Stage.Name;
         if (_choicePanel is not null) _choicePanel.Visible = false;
+        if (_answerOutline is not null) _answerOutline.Visible = false;
+        _choiceAnswers = 0;
         switch (Stage.Name.ToLowerInvariant())
         {
-            case "d01.bin": _content.World.ActiveLeaderIndex = 0; ShowChapterTitleCard("VIRGINIA'S PROLOGUE", "Gob's Hideout"); break;
-            case "d02.bin": _content.World.ActiveLeaderIndex = 2; ShowChapterTitleCard("CLIVE'S PROLOGUE", "Den of Miasma"); break;
-            case "d03.bin": _content.World.ActiveLeaderIndex = 3; ShowChapterTitleCard("GALLOWS' PROLOGUE", "Fallen Sanctuary"); break;
-            case "d04.bin": _content.World.ActiveLeaderIndex = 1; ShowChapterTitleCard("JET'S PROLOGUE", "Doomed to Obscurity"); break;
-            case "d05.bin": _content.World.ActiveLeaderIndex = 0; ShowChapterTitleCard("OPENING - FATEFUL ENCOUNTER", "Runaway Express"); break;
+            case "d01.bin": _content.World.ActiveLeaderIndex = 0; break;
+            case "d02.bin": _content.World.ActiveLeaderIndex = 2; break;
+            case "d03.bin": _content.World.ActiveLeaderIndex = 3; break;
+            case "d04.bin": _content.World.ActiveLeaderIndex = 1; break;
+            case "d05.bin": _content.World.ActiveLeaderIndex = 0; break;
             case "d50.bin": _content.World.ActiveLeaderIndex = 0; break;
             default:
                 if (_chapterCard is not null) _chapterCard.Visible = false;
@@ -582,8 +1012,13 @@ public partial class StageScene : Node3D
         // The stage's map slice: the retail's own code states the stage it changes to and the slice it stands in.
         _slots ??= new Wild3StageSlots(StageChanges(interpreter));
         StageSlice = overrideSlice ?? _slots.SliceOf(Stage.Index);
+        _firstOwnWarp = null;
         if (StageSlice < 0 && _map is not null)
             StageSlice = ResolveFirstOwnMapSlice(interpreter.EventData.ImageAt(Stage.Index), Stage.Index, _map.Slices.Count);
+
+        _eventPoints = _map is { } pointMap && StageSlice >= 0 && StageSlice < pointMap.Slices.Count
+            ? pointMap.EventPoints(pointMap.Slices[StageSlice]) : [];
+        _contactEntry = -1;
 
         // The stage's own area: the cells and the numbers the disc's map holds for it.
         Wild3MapSlice? area = null;
@@ -651,16 +1086,17 @@ public partial class StageScene : Node3D
             // The walk surface names the ground's corners and the triangles that join them.
             var corners = new Godot.Collections.Array();
             foreach (Wild3StageMesh.Corner corner in mesh.Corners)
-                corners.Add(new Godot.Collections.Array { corner.Place.X, corner.Place.Y, corner.Place.Z });
+                corners.Add(new Godot.Collections.Array { corner.Place.X, corner.Place.Y, (-corner.Place.Z) });
             var triangles = new Godot.Collections.Array();
             for (int triangle = 0; triangle < mesh.TriangleCount; triangle++)
                 triangles.Add(new Godot.Collections.Dictionary
                 {
                     ["vertices"] = new Godot.Collections.Array
                     {
+                        // negating Z turns each triangle over: its corners are named the other way round
                         mesh.Triangles[triangle * 3],
-                        mesh.Triangles[triangle * 3 + 1],
                         mesh.Triangles[triangle * 3 + 2],
+                        mesh.Triangles[triangle * 3 + 1],
                     },
                 });
             // Walkmesh layer 0 starts with stageField.Mesh; for dynamic vehicle/train stages we also append the train roof deck below.
@@ -684,6 +1120,7 @@ public partial class StageScene : Node3D
             _roomFloorY = 0f;
             _roomFloorTris.Clear();
             _roomLosBlockers.Clear();
+            _roomWalls.Clear();
             int placedDynamicCars = 0;
             bool placedLocomotive = false;
             bool placedTerrain = false;
@@ -720,8 +1157,8 @@ public partial class StageScene : Node3D
                         if (c.Place.X > maxX) maxX = c.Place.X;
                         if (yUp < minY) minY = yUp;
                         if (yUp > maxY) maxY = yUp;
-                        if (c.Place.Z < minZ) minZ = c.Place.Z;
-                        if (c.Place.Z > maxZ) maxZ = c.Place.Z;
+                        if ((-c.Place.Z) < minZ) minZ = (-c.Place.Z);
+                        if ((-c.Place.Z) > maxZ) maxZ = (-c.Place.Z);
                     }
                 }
                 if (totalTris <= 0) continue;
@@ -757,9 +1194,9 @@ public partial class StageScene : Node3D
                                     Wild3StageMesh.Corner fc0 = fm.Corners[fm.Triangles[ft * 3]];
                                     Wild3StageMesh.Corner fc1 = fm.Corners[fm.Triangles[ft * 3 + 1]];
                                     Wild3StageMesh.Corner fc2 = fm.Corners[fm.Triangles[ft * 3 + 2]];
-                                    Vector3 fv0 = new(fc0.Place.X, -fc0.Place.Y, fc0.Place.Z);
-                                    Vector3 fv1 = new(fc1.Place.X, -fc1.Place.Y, fc1.Place.Z);
-                                    Vector3 fv2 = new(fc2.Place.X, -fc2.Place.Y, fc2.Place.Z);
+                                    Vector3 fv0 = new(fc0.Place.X, -fc0.Place.Y, (-fc0.Place.Z));
+                                    Vector3 fv1 = new(fc1.Place.X, -fc1.Place.Y, (-fc1.Place.Z));
+                                    Vector3 fv2 = new(fc2.Place.X, -fc2.Place.Y, (-fc2.Place.Z));
                                     float bx0 = MathF.Min(fv0.X, MathF.Min(fv1.X, fv2.X)), bx1 = MathF.Max(fv0.X, MathF.Max(fv1.X, fv2.X));
                                     float by0 = MathF.Min(fv0.Y, MathF.Min(fv1.Y, fv2.Y)), by1 = MathF.Max(fv0.Y, MathF.Max(fv1.Y, fv2.Y));
                                     float bz0 = MathF.Min(fv0.Z, MathF.Min(fv1.Z, fv2.Z)), bz1 = MathF.Max(fv0.Z, MathF.Max(fv1.Z, fv2.Z));
@@ -874,8 +1311,8 @@ public partial class StageScene : Node3D
                             float pMinZ = float.MaxValue, pMaxZ = float.MinValue, pMaxY = float.MinValue;
                             foreach (Wild3StageMesh.Corner c in part.Mesh.Corners)
                             {
-                                if (c.Place.Z < pMinZ) pMinZ = c.Place.Z;
-                                if (c.Place.Z > pMaxZ) pMaxZ = c.Place.Z;
+                                if ((-c.Place.Z) < pMinZ) pMinZ = (-c.Place.Z);
+                                if ((-c.Place.Z) > pMaxZ) pMaxZ = (-c.Place.Z);
                                 float yUp = -c.Place.Y;
                                 if (yUp > pMaxY) pMaxY = yUp;
                             }
@@ -939,52 +1376,92 @@ public partial class StageScene : Node3D
                 }
 
                 var groups = new Godot.Collections.Array();
+                // the room's walls are drawn section by section, so the walls on the camera's side can be left out
+                bool wallModel = sm.RoomSlot == 1;
+                var sectionGroups = new SortedDictionary<int, Godot.Collections.Array>();
                 foreach (Wild3StageModelPart part in sm.Parts)
                 {
-                    if (part.IsAdditive) continue;
                     Wild3StageMesh prop = part.Mesh;
                     if (prop.TriangleCount <= 0) continue;
                     var pVerts = new Godot.Collections.Array();
                     var pUvs = new Godot.Collections.Array();
                     var pCols = new Godot.Collections.Array();
+                    // The disc names each triangle with its face side counter-clockwise; standing the world up turns
+                    // it round about X, which keeps that, and drawing a model mirrored (flipYaw180 negates X) turns it
+                    // over. A triangle the disc gives no face side is drawn both ways round, so it shows from both.
                     for (int t = 0; t < prop.TriangleCount; t++)
+                    for (int side = 0; side < (prop.OneSided[t] ? 1 : 2); side++)
                     {
-                        Wild3StageMesh.Corner c0 = prop.Corners[prop.Triangles[t * 3]];
-                        Wild3StageMesh.Corner c1 = prop.Corners[prop.Triangles[t * 3 + 1]];
-                        Wild3StageMesh.Corner c2 = prop.Corners[prop.Triangles[t * 3 + 2]];
-                        Vector3 v0 = new(c0.Place.X, -c0.Place.Y, c0.Place.Z);
-                        Vector3 v1 = new(c1.Place.X, -c1.Place.Y, c1.Place.Z);
-                        Vector3 v2 = new(c2.Place.X, -c2.Place.Y, c2.Place.Z);
-                        Vector3 pfn = (v1 - v0).Cross(v2 - v0);
-                        float pax = MathF.Abs(pfn.X), pay = MathF.Abs(pfn.Y), paz = MathF.Abs(pfn.Z);
-                        // Ensure horizontal roofs/floors always have upward (+Y) normals so sunlight illuminates them.
-                        bool flip = (pay >= pax && pay >= paz) ? (pfn.Y < 0f) : true;
+                        bool flip = flipYaw180 != (side == 1);
                         for (int c = 0; c < 3; c++)
                         {
                             int pci = flip && c > 0 ? (3 - c) : c;
                             Wild3StageMesh.Corner pt = prop.Corners[prop.Triangles[t * 3 + pci]];
                             float vx = flipYaw180 ? -pt.Place.X : pt.Place.X;
-                            float vz = flipYaw180 ? -pt.Place.Z : pt.Place.Z;
+                            float vz = flipYaw180 ? -(-pt.Place.Z) : (-pt.Place.Z);
                             pVerts.Add(new Godot.Collections.Array { vx + posX, -pt.Place.Y + posY, vz + posZ });
                             pUvs.Add(new Godot.Collections.Array { pt.Texture.X, pt.Texture.Y });
                             pCols.Add(new Godot.Collections.Array
                             {
-                                Math.Clamp(pt.Colour.X / 128f, 0.38f, 1.35f),
-                                Math.Clamp(pt.Colour.Y / 128f, 0.38f, 1.35f),
-                                Math.Clamp(pt.Colour.Z / 128f, 0.38f, 1.35f),
+                                Math.Clamp(pt.Colour.X / 128f, 0f, 2f),
+                                Math.Clamp(pt.Colour.Y / 128f, 0f, 2f),
+                                Math.Clamp(pt.Colour.Z / 128f, 0f, 2f),
                                 1f,
                             });
                         }
                     }
                     string texKey = $"stage_tex_{part.TextureIndex}";
                     if (!fieldTextures.ContainsKey(texKey)) texKey = groundTexKey;
-                    groups.Add(new Godot.Collections.Dictionary
+                    if (wallModel && !sectionGroups.ContainsKey(part.Section)) sectionGroups[part.Section] = new Godot.Collections.Array();
+                    (wallModel ? sectionGroups[part.Section] : groups).Add(new Godot.Collections.Dictionary
                     {
                         ["vertices"] = pVerts,
                         ["uv"] = pUvs,
                         ["colors"] = pCols,
                         ["texture"] = texKey,
+                        // an additive material lights what is behind it and hides nothing
+                        ["blend"] = part.IsAdditive ? "add" : "opaque",
                     });
+                }
+                if (wallModel)
+                {
+                    float wallY0 = float.MaxValue, wallY1 = float.MinValue;
+                    var spans = new Dictionary<int, (Vector3 Min, Vector3 Max)>();
+                    foreach (Wild3StageModelPart part in sm.Parts)
+                    {
+                        if (part.IsAdditive) continue;
+                        (Vector3 lo, Vector3 hi) = spans.TryGetValue(part.Section, out var held) ? held : (new Vector3(float.MaxValue, float.MaxValue, float.MaxValue), new Vector3(float.MinValue, float.MinValue, float.MinValue));
+                        foreach (Wild3StageMesh.Corner c in part.Mesh.Corners)
+                        {
+                            Vector3 at = new(c.Place.X, -c.Place.Y, -c.Place.Z);
+                            lo = lo.Min(at);
+                            hi = hi.Max(at);
+                        }
+                        spans[part.Section] = (lo, hi);
+                        wallY0 = MathF.Min(wallY0, lo.Y);
+                        wallY1 = MathF.Max(wallY1, hi.Y);
+                    }
+                    Vector3 roomMiddle = Vector3.Zero;
+                    foreach ((Vector3 lo, Vector3 hi) in spans.Values) roomMiddle += (lo + hi) * 0.5f;
+                    roomMiddle /= Math.Max(1, spans.Count);
+                    foreach ((int section, Godot.Collections.Array sectionGroup) in sectionGroups)
+                    {
+                        int sectionModel = models.Count;
+                        models.Add(new Godot.Collections.Dictionary { ["blocks"] = new Godot.Collections.Array { new Godot.Collections.Dictionary { ["groups"] = sectionGroup } } });
+                        int id = RoomWallObjectBase + section;
+                        objects.Add(new Godot.Collections.Dictionary { ["id"] = id, ["model"] = sectionModel, ["position"] = new Godot.Collections.Array { 0f, 0f, 0f } });
+                        // a section of light alone (Baskar's doorway) blocks no view
+                        if (!spans.TryGetValue(section, out var span)) continue;
+                        (Vector3 lo, Vector3 hi) = span;
+                        Vector3 middle = (lo + hi) * 0.5f;
+                        var outward = new Vector2(middle.X - roomMiddle.X, middle.Z - roomMiddle.Z);
+                        // a small fixture on a wall stays (room 8's candle stands are 26 across); a wall, a corner post or a
+                        // wide piece such as Boot Hill saloon's doorway (175 across, 140 of the walls' 262) is left out
+                        bool blocksView = hi.Y - lo.Y >= (wallY1 - wallY0) * 0.6f || MathF.Max(hi.X - lo.X, hi.Z - lo.Z) >= 100f;
+                        if (blocksView && outward.LengthSquared() > 1f)
+                            _roomWalls.Add((id, outward.Normalized()));
+                    }
+                    continue;
                 }
                 if (groups.Count == 0) continue;
                 int modelId = models.Count;
@@ -1053,8 +1530,8 @@ public partial class StageScene : Node3D
                     Wild3StageMesh.Corner c0 = mesh.Corners[mesh.Triangles[triangle * 3]];
                     Wild3StageMesh.Corner c1 = mesh.Corners[mesh.Triangles[triangle * 3 + 1]];
                     Wild3StageMesh.Corner c2 = mesh.Corners[mesh.Triangles[triangle * 3 + 2]];
-                    Vector3 e1 = new(c1.Place.X - c0.Place.X, c1.Place.Y - c0.Place.Y, c1.Place.Z - c0.Place.Z);
-                    Vector3 e2 = new(c2.Place.X - c0.Place.X, c2.Place.Y - c0.Place.Y, c2.Place.Z - c0.Place.Z);
+                    Vector3 e1 = new(c1.Place.X - c0.Place.X, c1.Place.Y - c0.Place.Y, (-c1.Place.Z) - (-c0.Place.Z));
+                    Vector3 e2 = new(c2.Place.X - c0.Place.X, c2.Place.Y - c0.Place.Y, (-c2.Place.Z) - (-c0.Place.Z));
                     Vector3 fn = e1.Cross(e2);
                     float ax = MathF.Abs(fn.X), ay = MathF.Abs(fn.Y), az = MathF.Abs(fn.Z);
                     bool flipWinding = (ay >= ax && ay >= az) && fn.Y < 0f;
@@ -1062,13 +1539,13 @@ public partial class StageScene : Node3D
                     {
                         int ci = flipWinding && corner > 0 ? (3 - corner) : corner;
                         Wild3StageMesh.Corner point = mesh.Corners[mesh.Triangles[triangle * 3 + ci]];
-                        vertices.Add(new Godot.Collections.Array { point.Place.X, point.Place.Y, point.Place.Z });
+                        vertices.Add(new Godot.Collections.Array { point.Place.X, point.Place.Y, (-point.Place.Z) });
                         if (meshHasUvs)
                             texture.Add(new Godot.Collections.Array { point.Texture.X, point.Texture.Y });
                         else
                         {
-                            float u = (ay >= ax && ay >= az) ? point.Place.X / 64f : (ax >= az ? point.Place.Z / 64f : point.Place.X / 64f);
-                            float v = (ay >= ax && ay >= az) ? point.Place.Z / 64f : -point.Place.Y / 64f;
+                            float u = (ay >= ax && ay >= az) ? point.Place.X / 64f : (ax >= az ? (-point.Place.Z) / 64f : point.Place.X / 64f);
+                            float v = (ay >= ax && ay >= az) ? (-point.Place.Z) / 64f : -point.Place.Y / 64f;
                             texture.Add(new Godot.Collections.Array { u, v });
                         }
                         colours.Add(new Godot.Collections.Array
@@ -1111,7 +1588,7 @@ public partial class StageScene : Node3D
                 {
                     ["id"] = 0,
                     ["sprite"] = true,
-                    ["position"] = new Godot.Collections.Array { stand.X, stand.Y, stand.Z },
+                    ["position"] = new Godot.Collections.Array { stand.X, stand.Y, -stand.Z },
                 });
         }
         var document = new Godot.Collections.Dictionary
@@ -1147,7 +1624,8 @@ public partial class StageScene : Node3D
         {
             // The camera looks across the field from where the player stands. The engine takes the azimuth in radians.
             bool isTownStage = StageName.StartsWith("t", StringComparison.OrdinalIgnoreCase);
-            if (_isDynamicVehicleStage)
+            if (ApplyFieldCamera()) { }
+            else if (_isDynamicVehicleStage)
                 _field.SetCameraGeometry(205f, 52f, MathF.PI + 0.62f, 11f);
             else if (_hasStaticRoomBounds)
                 _field.SetCameraGeometry(Math.Clamp((_roomMaxZ - _roomMinZ) * 0.45f, 126f, 148f), 58f, -0.28f, 32f);
@@ -1157,10 +1635,21 @@ public partial class StageScene : Node3D
                 _field.SetCameraGeometry(115f, 44f, 0.35f, 34f);
             if (_field.Camera is { } stageCam)
                 stageCam.Far = 25000f;
+            // the slice's own walking camera (block 1) stands until a script's hook 2021 changes it: d01's room 7 opens
+            // its field from 45 degrees up and 1024 away (512, 1024, 1024), as the longplay does at 577 s
+            if (_map is { } camMap && StageSlice >= 0 && StageSlice < camMap.Slices.Count && camMap.FieldCamera(camMap.Slices[StageSlice]) is { } ownCamera)
+            {
+                _fieldCameraPitch = ownCamera.Pitch * Ps2RotToRad;
+                _fieldCameraDistance = ownCamera.Distance;
+                _fieldCameraFocal = ownCamera.Focal;
+                _fieldCameraYaw = _fieldCameraDefaultYaw = 0f;
+                _fieldCameraTurnLeft = 0f;
+                ApplyFieldCamera();
+            }
             Vector3 standPos = GroundPlayerInStaticRoom(_field.Actors["0"].Position);
 
             Vector3 initialEye = standPos + _field.CameraOffset + new Vector3(0f, _hasStaticRoomBounds ? 28f : 0f, 0f);
-            if (_hasStaticRoomBounds && _roomMaxZ > _roomMinZ + 40f)
+            if (_hasStaticRoomBounds && _fieldCameraPitch is null && _roomMaxZ > _roomMinZ + 40f)
                 initialEye.Z = Math.Clamp(initialEye.Z, _roomMinZ + 12f, _roomMaxZ - 12f);
             Vector3 initialTarget = standPos + new Vector3(0f, (_isDynamicVehicleStage || _hasStaticRoomBounds) ? 56f : 0.5f, 0f);
             _field.SetCameraView(initialEye, initialTarget);
@@ -1171,10 +1660,9 @@ public partial class StageScene : Node3D
             if (_scriptCutsceneMode) _field.SetCameraScriptMode(true);
             else _field.FollowCamera("0");
             _field.PrepareDirectionalLight("stage");
-            _field.SetDirectionalLight("stage", new Color(1.0f, 0.94f, 0.84f), new Vector3(-0.4f, -1f, -0.6f));
+            _field.SetDirectionalLight("stage", new Color(1.0f, 0.94f, 0.84f), new Vector3(-0.4f, -1f, 0.6f));
             _field.SetAmbientLight(new Color(0.45f, 0.42f, 0.46f));
             ApplyStageVisuals();
-            if (!_scriptCutsceneMode) SpawnStageFieldProps3D(stageField?.Mesh);
         }
 
         // The stage's own colour table: the console's 256 colours, read off the disc.
@@ -1236,7 +1724,6 @@ public partial class StageScene : Node3D
         _stageSfxBank = _content.LoadStageSfxBank(Stage.Index);
         if (!preserveLiveEvent)
         {
-            _nextEventIndex = 1;
             var eventVm = new Wild3EventVm(_content.World, catalog: _content.Catalog);
             eventVm.OnStageHook = HandleStageHook;
             ScriptOpcodeScan eventScan = eventVm.ScanAll(interpreter.EventData);
@@ -1246,6 +1733,14 @@ public partial class StageScene : Node3D
                 + RunStageEvent(eventVm, eventImage, Stage.Name);
         }
         Vector3 preEventPosCheck = _field.Actors.TryGetValue("0", out Node3D? preP2) ? preP2.Position : Vector3.Zero;
+        // a stage entered straight into the room its scripts warp to starts where that warp stands the player: d01's
+        // (8, 735, -69, 175) is by room 8's east door, where the longplay's field opens (637.9 s)
+        // turned as its last number says (1024: she looks west along the wall, as at 637.9 s)
+        if (_firstOwnWarp is { } ownWarp && !ScriptCutsceneActive && _field.Actors.TryGetValue("0", out Node3D? ownWalker))
+        {
+            _field.SetActorPosition("0", Ps2ToGodotPos(ownWarp.X, ownWarp.Y, ownWarp.Z));
+            if (ownWarp.Rotation >= 0) ownWalker.Rotation = Ps2ToGodotRot(0, ownWarp.Rotation, 0);
+        }
         if (_hasStaticRoomBounds && !ScriptCutsceneActive && _field.Actors.TryGetValue("0", out Node3D? postP)
             && postP.Position.DistanceSquaredTo(preEventPosCheck) > 1f)
         {
@@ -1255,7 +1750,6 @@ public partial class StageScene : Node3D
             _field.SetCameraView(postEye, postTarget);
             if (_field.Camera is { } postCam && postEye.DistanceSquaredTo(postTarget) > 0.0001f)
                 postCam.LookAtFromPosition(postEye, postTarget, Vector3.Up);
-            SpawnStageFieldProps3D(stageField?.Mesh);
         }
     }
 
@@ -1271,27 +1765,8 @@ public partial class StageScene : Node3D
             && TrySampleRoomFloorY(standPos.X, standPos.Z - 8f, snappedY, out float fbY) && MathF.Abs(fbY - snappedY) <= 12f
             && TrySampleRoomFloorY(standPos.X, standPos.Z + 8f, snappedY, out float ffY) && MathF.Abs(ffY - snappedY) <= 12f
             && !(MathF.Abs(snappedY) < 1f && _roomFloorY > 50f);
-        bool camBlocked = false;
-        if (hasFloor)
-        {
-            float rx0 = standPos.X - 14f, rx1 = standPos.X + 14f;
-            float ry0 = snappedY + 14f, ry1 = snappedY + 64f;
-            float rz0 = standPos.Z + 10f, rz1 = standPos.Z + 86f;
-            float bx0 = standPos.X - 8f, bx1 = standPos.X + 8f;
-            float by0 = snappedY + 4f, by1 = snappedY + 32f;
-            float bz0 = standPos.Z - 6f, bz1 = standPos.Z + 10f;
-            for (int bi = 0; bi < _roomLosBlockers.Count; bi++)
-            {
-                var b = _roomLosBlockers[bi];
-                if ((b.X1 >= rx0 && b.X0 <= rx1 && b.Y1 >= ry0 && b.Y0 <= ry1 && b.Z1 >= rz0 && b.Z0 <= rz1)
-                    || (b.X1 >= bx0 && b.X0 <= bx1 && b.Y1 >= by0 && b.Y0 <= by1 && b.Z1 >= bz0 && b.Z0 <= bz1))
-                {
-                    camBlocked = true;
-                    break;
-                }
-            }
-        }
-        if (outOfRoom || !hasFloor || camBlocked)
+        // a wall between the camera and the player is left out of the picture (UpdateRoomWalls), so standing by one is fine
+        if (outOfRoom || !hasFloor)
         {
             standPos = new Vector3(_roomSpawnX, _roomFloorY, _roomSpawnZ);
             _field.SetActorPosition("0", standPos);
@@ -1363,6 +1838,11 @@ public partial class StageScene : Node3D
         if (skyEnv.Environment is { } stageEnv)
         {
             stageEnv.AmbientLightEnergy = isTown ? 1.35f : InOverworld ? 1.05f : 1.30f;
+            // a walled room clears to black around itself, as the longplay's rooms of Gob's Hideout do (580 s, 671 s);
+            // the sky still lights the room. A script's own sky picture takes the background over again.
+            stageEnv.BackgroundMode = _hasStaticRoomBounds && !InOverworld ? Godot.Environment.BGMode.Color : Godot.Environment.BGMode.Sky;
+            stageEnv.BackgroundColor = Colors.Black;
+            stageEnv.AmbientLightSource = Godot.Environment.AmbientSource.Sky;
             stageEnv.FogEnabled = _isDynamicVehicleStage && !_scriptCutsceneMode;
             if (_isDynamicVehicleStage)
             {
@@ -1384,7 +1864,7 @@ public partial class StageScene : Node3D
             };
             _field.AddChild(stageSun);
         }
-        stageSun.Visible = !InOverworld;
+        stageSun.Visible = false;
         stageSun.LightColor = (isTown || _isDynamicVehicleStage || _hasStaticRoomBounds) ? new Color(1.0f, 0.94f, 0.82f) : new Color(0.86f, 0.86f, 0.98f);
         stageSun.LightEnergy = (isTown || _isDynamicVehicleStage || _hasStaticRoomBounds) ? 1.38f : 1.15f;
 
@@ -1398,7 +1878,7 @@ public partial class StageScene : Node3D
             };
             _field.AddChild(stageFill);
         }
-        stageFill.Visible = !InOverworld;
+        stageFill.Visible = false;
         stageFill.LightColor = (isTown || _isDynamicVehicleStage || _hasStaticRoomBounds) ? new Color(0.96f, 0.88f, 0.76f) : new Color(0.76f, 0.80f, 0.92f);
         stageFill.LightEnergy = (_isDynamicVehicleStage || _hasStaticRoomBounds) ? 0.68f : isTown ? 0.55f : 0.45f;
 
@@ -1424,21 +1904,17 @@ public partial class StageScene : Node3D
                 Position = new Vector3(0f, 0.45f, 0f),
                 MaterialOverride = GetSoftShadowMaterial(),
             });
+            // the disc's own "!" (SYS block 2), standing over her head; its colour is the encounter's tier
             var excl = new Node3D { Name = "EncounterExclamation", Visible = false };
-            var exclMat = CreateEmissiveMaterial(new Color(1.0f, 0.96f, 0.72f), new Color(1.0f, 0.92f, 0.40f), 1.6f);
-            excl.AddChild(new MeshInstance3D
+            excl.AddChild(new Sprite3D
             {
-                Name = "Stem",
-                Mesh = new CapsuleMesh { Radius = 2.4f, Height = 16f },
-                Position = new Vector3(0f, 76f, 0f),
-                MaterialOverride = exclMat,
-            });
-            excl.AddChild(new MeshInstance3D
-            {
-                Name = "Dot",
-                Mesh = new SphereMesh { Radius = 2.6f },
-                Position = new Vector3(0f, 64f, 0f),
-                MaterialOverride = exclMat,
+                Name = "Mark",
+                Texture = _content.LoadSysMark(Wild3SysArchive.EncounterMark, Colors.White),
+                PixelSize = 1f,
+                Billboard = BaseMaterial3D.BillboardModeEnum.Enabled,
+                Shaded = false,
+                NoDepthTest = true,
+                Position = new Vector3(0f, 100f + Wild3SysArchive.EncounterMark.Height * 0.5f, 0f),
             });
             avatar.AddChild(excl);
             playerNode.AddChild(avatar);
@@ -1462,14 +1938,17 @@ public partial class StageScene : Node3D
                     foreach (StandardMaterial3D? target in new[] { ovMat, sfMat })
                     {
                         if (target is null) continue;
-                        target.ShadingMode = BaseMaterial3D.ShadingModeEnum.PerPixel;
-                        target.DiffuseMode = BaseMaterial3D.DiffuseModeEnum.Lambert;
+                        // the console lights its stages by the colours baked into each corner, not by lamps
+                        target.ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded;
                         target.VertexColorUseAsAlbedo = true;
-                        target.CullMode = BaseMaterial3D.CullModeEnum.Disabled;
+                        // the console multiplies texture by corner colour in the picture's own (display) scale
+                        target.VertexColorIsSrgb = true;
+                        // the console draws only the side each triangle faces: a room's near wall, seen from outside, is gone
+                        target.CullMode = BaseMaterial3D.CullModeEnum.Front;
                         target.Transparency = BaseMaterial3D.TransparencyEnum.AlphaScissor;
                         target.AlphaScissorThreshold = 0.25f;
                         target.TextureRepeat = true;
-                        target.AlbedoColor = new Color(1.08f, 1.08f, 1.08f);
+                        target.AlbedoColor = Colors.White;
                         target.Roughness = 0.85f;
                         target.TextureFilter = BaseMaterial3D.TextureFilterEnum.LinearWithMipmapsAnisotropic;
                     }
@@ -1488,73 +1967,83 @@ public partial class StageScene : Node3D
     {
         FontFile? font = _content.CreateGodotFont(Wild3FontFace.Compact16);
 
-        _dialogueTailOutline = new Polygon2D
-        {
-            Visible = false,
-            Color = new Color(0.14f, 0.10f, 0.08f, 0.96f),
-            ZIndex = 9,
-        };
-        AddChild(_dialogueTailOutline);
-        _dialogueTail = new Polygon2D
-        {
-            Visible = false,
-            Color = new Color(0.97f, 0.94f, 0.87f, 0.97f),
-            ZIndex = 11,
-        };
-        AddChild(_dialogueTail);
-
-        _dialoguePanel = new PanelContainer
+        // The retail dialogue window, measured off the retail longplay on the console's 640 by 448 screen: a dark tab
+        // with the speaker's name at (26, 268), a tan striped window from (26, 292) to (614, 430), the lines in the
+        // 24-pixel face with the speaker's portrait faded into the window's right. The whole layer is laid out in the
+        // console's pixels and scaled onto the 4:3 picture.
+        FontFile? lineFont = _content.CreateGodotFont(Wild3FontFace.Main24);
+        _dialoguePanel = new Control
         {
             Visible = false,
             ZIndex = 10,
-            Position = new Vector2(360f, 40f),
-            CustomMinimumSize = new Vector2(360f, 88f),
+            Size = new Vector2(640f, 448f),
             MouseFilter = Control.MouseFilterEnum.Ignore,
         };
-        _dialoguePanel.AddThemeStyleboxOverride("panel", new StyleBoxFlat
+        _dialogueWindow = new Control { Size = new Vector2(640f, 448f), MouseFilter = Control.MouseFilterEnum.Ignore };
+        _dialoguePanel.AddChild(_dialogueWindow);
+        var stripes = Image.CreateEmpty(1, 4, false, Image.Format.Rgba8);
+        for (int row = 0; row < 4; row++) stripes.SetPixel(0, row, row < 2 ? DialogueTan : DialogueStripe);
+        // the longplay rims the window in a light line outside its dark edge: light from x 24 to 26 and y 290 to 292,
+        // dark at x 27 and 28 and y 294 to 297, the stripes from (29, 299); 613 to 615 and 427 to 429 on the far sides
+        var rim = new Panel { Position = new Vector2(24f, 290f), Size = new Vector2(592f, 140f), MouseFilter = Control.MouseFilterEnum.Ignore };
+        rim.AddThemeStyleboxOverride("panel", new StyleBoxFlat
         {
-            BgColor = new Color(0.97f, 0.94f, 0.87f, 0.97f),
-            BorderColor = new Color(0.14f, 0.10f, 0.08f, 0.96f),
-            BorderWidthLeft = 3,
-            BorderWidthTop = 3,
-            BorderWidthRight = 3,
-            BorderWidthBottom = 3,
-            CornerRadiusTopLeft = 18,
-            CornerRadiusTopRight = 18,
-            CornerRadiusBottomLeft = 18,
-            CornerRadiusBottomRight = 18,
-            ContentMarginLeft = 18,
-            ContentMarginTop = 12,
-            ContentMarginRight = 18,
-            ContentMarginBottom = 10,
-            ShadowColor = new Color(0f, 0f, 0f, 0.42f),
-            ShadowSize = 6,
-            ShadowOffset = new Vector2(3f, 4f),
+            DrawCenter = false,
+            BorderColor = DialogueRim,
+            BorderWidthLeft = 3, BorderWidthTop = 3, BorderWidthRight = 3, BorderWidthBottom = 3,
         });
-        var dlgRow = new HBoxContainer { MouseFilter = Control.MouseFilterEnum.Ignore };
-        dlgRow.AddThemeConstantOverride("separation", 12);
+        _dialogueWindow.AddChild(rim);
+        var window = new Panel { Position = new Vector2(27f, 293f), Size = new Vector2(586f, 135f), MouseFilter = Control.MouseFilterEnum.Ignore };
+        window.AddThemeStyleboxOverride("panel", new StyleBoxFlat
+        {
+            BgColor = DialogueTan,
+        });
+        window.AddChild(new TextureRect
+        {
+            Texture = ImageTexture.CreateFromImage(stripes),
+            StretchMode = TextureRect.StretchModeEnum.Tile,
+            Position = new Vector2(3f, 7f),
+            Size = new Vector2(580f, 125f),
+            MouseFilter = Control.MouseFilterEnum.Ignore,
+        });
+        window.AddChild(new ColorRect { Color = DialogueEdge, Position = new Vector2(0f, 0f), Size = new Vector2(586f, 5f), MouseFilter = Control.MouseFilterEnum.Ignore });
+        // inside the tan column the left, right and bottom edges are dotted, dark and tan pixel by pixel (55:58, 9:41)
+        var dots = Image.CreateEmpty(2, 2, false, Image.Format.Rgba8);
+        dots.SetPixel(0, 0, DialogueInk); dots.SetPixel(1, 1, DialogueInk);
+        dots.SetPixel(1, 0, DialogueTan); dots.SetPixel(0, 1, DialogueTan);
+        var dotted = ImageTexture.CreateFromImage(dots);
+        foreach (Rect2 edge in new[] { new Rect2(1f, 5f, 1f, 128f), new Rect2(584f, 5f, 1f, 128f), new Rect2(1f, 133f, 584f, 1f) })
+            window.AddChild(new TextureRect
+            {
+                Texture = dotted, StretchMode = TextureRect.StretchModeEnum.Tile, TextureFilter = CanvasItem.TextureFilterEnum.Nearest,
+                Position = edge.Position, Size = edge.Size, MouseFilter = Control.MouseFilterEnum.Ignore,
+            });
+        _dialogueWindow.AddChild(window);
+        _speakerTab = new Polygon2D
+        {
+            Polygon = [new(26f, 293f), new(26f, 271f), new(30f, 268f), new(90f, 268f), new(106f, 284f), new(106f, 293f)],
+            Color = DialogueEdge,
+            Visible = false,
+        };
+        _dialogueWindow.AddChild(_speakerTab);
+        // the tab is rimmed as the window is, along its top (y 266), its left and its slant, and lined under the name
+        // (y 285)
+        _speakerTabRim = new Line2D { Width = 2f, DefaultColor = DialogueRim, Visible = false };
+        _dialogueWindow.AddChild(_speakerTabRim);
+        _speakerTabUnderline = new Line2D { Width = 2f, DefaultColor = DialogueRim, Visible = false };
+        _dialogueWindow.AddChild(_speakerTabUnderline);
 
+        // the speaker's bust, 192 by 128, sits in the window's lower right corner, faded into the tan
         _portraitFrame = new PanelContainer
         {
             Visible = false,
-            CustomMinimumSize = new Vector2(80f, 80f),
-            SizeFlagsVertical = Control.SizeFlags.ShrinkCenter,
+            Position = new Vector2(614f - 2f - Wild3EventImage.BustWidth, 430f - 2f - Wild3EventImage.BustHeight),
+            Size = new Vector2(Wild3EventImage.BustWidth, Wild3EventImage.BustHeight),
+            Modulate = new Color(1f, 1f, 1f, 0.4f),
             MouseFilter = Control.MouseFilterEnum.Ignore,
         };
-        _portraitFrame.AddThemeStyleboxOverride("panel", new StyleBoxFlat
-        {
-            BgColor = new Color(0.08f, 0.12f, 0.24f, 0.95f),
-            BorderColor = new Color(0.95f, 0.78f, 0.34f, 0.95f),
-            BorderWidthLeft = 2,
-            BorderWidthTop = 2,
-            BorderWidthRight = 2,
-            BorderWidthBottom = 2,
-            CornerRadiusTopLeft = 4,
-            CornerRadiusTopRight = 4,
-            CornerRadiusBottomLeft = 4,
-            CornerRadiusBottomRight = 4,
-        });
-        var portraitStack = new Control { CustomMinimumSize = new Vector2(72f, 72f), MouseFilter = Control.MouseFilterEnum.Ignore };
+        _portraitFrame.AddThemeStyleboxOverride("panel", new StyleBoxEmpty());
+        var portraitStack = new Control { MouseFilter = Control.MouseFilterEnum.Ignore };
         _portraitRect = new TextureRect
         {
             AnchorRight = 1f,
@@ -1564,71 +2053,35 @@ public partial class StageScene : Node3D
             MouseFilter = Control.MouseFilterEnum.Ignore,
         };
         portraitStack.AddChild(_portraitRect);
-        _portraitInitial = new Label
-        {
-            AnchorRight = 1f,
-            AnchorBottom = 1f,
-            HorizontalAlignment = HorizontalAlignment.Center,
-            VerticalAlignment = VerticalAlignment.Bottom,
-            Modulate = new Color(1f, 0.92f, 0.55f),
-            MouseFilter = Control.MouseFilterEnum.Ignore,
-        };
-        ApplyFont(_portraitInitial, font, 13);
-        _portraitInitial.AddThemeColorOverride("font_shadow_color", Colors.Black);
-        _portraitInitial.AddThemeConstantOverride("shadow_offset_x", 1);
-        _portraitInitial.AddThemeConstantOverride("shadow_offset_y", 1);
+        _portraitInitial = new Label { Visible = false, MouseFilter = Control.MouseFilterEnum.Ignore };
         portraitStack.AddChild(_portraitInitial);
         _portraitFrame.AddChild(portraitStack);
-        dlgRow.AddChild(_portraitFrame);
+        _dialogueWindow.AddChild(_portraitFrame);
 
-        var dlgBox = new VBoxContainer
-        {
-            SizeFlagsHorizontal = Control.SizeFlags.ExpandFill,
-            MouseFilter = Control.MouseFilterEnum.Ignore,
-        };
         _speakerLabel = new Label
         {
             Visible = false,
-            Modulate = new Color(0.68f, 0.22f, 0.10f),
+            Position = new Vector2(34f, 270f),
             MouseFilter = Control.MouseFilterEnum.Ignore,
         };
-        ApplyFont(_speakerLabel, font, 17);
-        dlgBox.AddChild(_speakerLabel);
-
-        _speakerDivider = new ColorRect
-        {
-            Visible = false,
-            Color = new Color(0.68f, 0.56f, 0.42f, 0.65f),
-            CustomMinimumSize = new Vector2(0f, 2f),
-            SizeFlagsHorizontal = Control.SizeFlags.ExpandFill,
-            MouseFilter = Control.MouseFilterEnum.Ignore,
-        };
-        dlgBox.AddChild(_speakerDivider);
+        // the name's letters stand further apart than the text's: "Gallows" spans 79 pixels in the longplay (55:58)
+        ApplyFont(_speakerLabel, font is null ? null : new FontVariation { BaseFont = font, SpacingGlyph = 2 }, 16);
+        // the name is lettered in the rim's own tan: the longplay's letters peak at (148, 130, 89) (55:58, 9:41)
+        _speakerLabel.AddThemeColorOverride("font_color", DialogueRim);
+        _dialogueWindow.AddChild(_speakerLabel);
 
         _dialogueLabel = new Label
         {
-            AutowrapMode = TextServer.AutowrapMode.WordSmart,
+            Position = DialogueTextAt,
+            Size = new Vector2(420f, 124f),
             VerticalAlignment = VerticalAlignment.Top,
             HorizontalAlignment = HorizontalAlignment.Left,
-            Modulate = new Color(0.11f, 0.09f, 0.07f),
-            SizeFlagsHorizontal = Control.SizeFlags.ExpandFill,
-            SizeFlagsVertical = Control.SizeFlags.ExpandFill,
             MouseFilter = Control.MouseFilterEnum.Ignore,
         };
-        ApplyFont(_dialogueLabel, font, 18);
-        dlgBox.AddChild(_dialogueLabel);
-
-        _dialoguePromptLabel = new Label
-        {
-            Text = "[Circle] Next >>",
-            HorizontalAlignment = HorizontalAlignment.Right,
-            Modulate = new Color(0.46f, 0.34f, 0.20f),
-            MouseFilter = Control.MouseFilterEnum.Ignore,
-        };
-        ApplyFont(_dialoguePromptLabel, font, 13);
-        dlgBox.AddChild(_dialoguePromptLabel);
-        dlgRow.AddChild(dlgBox);
-        _dialoguePanel.AddChild(dlgRow);
+        ApplyFont(_dialogueLabel, lineFont ?? font, 24);
+        _dialogueLabel.AddThemeConstantOverride("line_spacing", 3);
+        _dialogueLabel.AddThemeColorOverride("font_color", DialogueInk);
+        _dialoguePanel.AddChild(_dialogueLabel);
         AddChild(_dialoguePanel);
 
         var topHudBar = new ColorRect
@@ -1807,18 +2260,6 @@ public partial class StageScene : Node3D
         _shopPanel.AddChild(_shopLabel);
         AddChild(_shopPanel);
 
-        _encounterBanner = CreateWindowPanel(0.26f, 0.055f, 0.74f, 0.135f, ignoreMouse: true);
-        _encounterBannerLabel = new Label
-        {
-            HorizontalAlignment = HorizontalAlignment.Center,
-            VerticalAlignment = VerticalAlignment.Center,
-            Modulate = new Color(1f, 0.94f, 0.48f),
-            MouseFilter = Control.MouseFilterEnum.Ignore,
-        };
-        ApplyFont(_encounterBannerLabel, font, 22);
-        _encounterBanner.AddChild(_encounterBannerLabel);
-        AddChild(_encounterBanner);
-
         _worldMapPanel = CreateWindowPanel(0.08f, 0.10f, 0.92f, 0.84f);
         var wmVBox = new VBoxContainer { SizeFlagsHorizontal = Control.SizeFlags.ExpandFill, SizeFlagsVertical = Control.SizeFlags.ExpandFill };
         wmVBox.AddThemeConstantOverride("separation", 8);
@@ -1890,50 +2331,7 @@ public partial class StageScene : Node3D
         _chapterCard.AddChild(chapterBox);
         AddChild(_chapterCard);
 
-        _choiceFont = font;
-        _choicePanel = CreateWindowPanel(0.56f, 0.55f, 0.95f, 0.82f);
-        var choiceBox = new VBoxContainer
-        {
-            SizeFlagsHorizontal = Control.SizeFlags.ExpandFill,
-            SizeFlagsVertical = Control.SizeFlags.ExpandFill,
-        };
-        choiceBox.AddThemeConstantOverride("separation", 6);
 
-        _choiceQuestionLabel = new Label
-        {
-            AutowrapMode = TextServer.AutowrapMode.WordSmart,
-            Modulate = new Color(1.0f, 0.88f, 0.42f),
-        };
-        ApplyFont(_choiceQuestionLabel, font, 18);
-        choiceBox.AddChild(_choiceQuestionLabel);
-
-        _choiceDivider = new ColorRect
-        {
-            Color = new Color(0.95f, 0.78f, 0.34f, 0.75f),
-            CustomMinimumSize = new Vector2(0f, 2f),
-            SizeFlagsHorizontal = Control.SizeFlags.ExpandFill,
-        };
-        choiceBox.AddChild(_choiceDivider);
-
-        _choiceOptionsBox = new VBoxContainer
-        {
-            SizeFlagsHorizontal = Control.SizeFlags.ExpandFill,
-            SizeFlagsVertical = Control.SizeFlags.ExpandFill,
-        };
-        _choiceOptionsBox.AddThemeConstantOverride("separation", 4);
-        choiceBox.AddChild(_choiceOptionsBox);
-
-        var choiceHint = new Label
-        {
-            Text = "[U/D] Choose   [Circle] Confirm",
-            HorizontalAlignment = HorizontalAlignment.Right,
-            Modulate = new Color(0.82f, 0.90f, 1.0f),
-        };
-        ApplyFont(choiceHint, font, 13);
-        choiceBox.AddChild(choiceHint);
-
-        _choicePanel.AddChild(choiceBox);
-        AddChild(_choicePanel);
 
         _puzzlePanel = CreateWindowPanel(0.20f, 0.14f, 0.80f, 0.82f);
         _puzzleLabel = CreateOverlayLabel(font, 17);
@@ -2038,58 +2436,106 @@ public partial class StageScene : Node3D
         _chapterCardTimer = durationSeconds;
     }
 
-    /// <summary>Opens an interactive retail dialogue choice box (e.g. Yes / No or branch options).</summary>
-    public void OpenChoicePrompt(string question, params string[] options)
+    /// <summary>
+    /// Puts up the question the text asked once its last page is all shown: Yes and No for code 9; otherwise the answers
+    /// the page lists, one a line, the chosen one outlined.
+    /// </summary>
+    private void ShowChoiceMenu(bool yesNo)
     {
-        if (_choicePanel is null || options.Length == 0) return;
-        _choiceQuestion = question;
-        _choiceOptions = options;
-        _selectedChoice = 0;
-        LastConfirmedChoice = -1;
-        _choicePanel.Visible = true;
-        RefreshChoicePrompt();
+        if (_dialoguePanel is null) return;
+        if (!yesNo)
+        {
+            if (_answerOutline is null || !GodotObject.IsInstanceValid(_answerOutline))
+            {
+                _answerOutline = new Control { Name = "AnswerOutline", Size = AnswerOutline.Size, MouseFilter = Control.MouseFilterEnum.Ignore };
+                Color light = new(1f, 0.98f, 0.7f), dark = new(0.34f, 0.29f, 0.11f);
+                Vector2 size = AnswerOutline.Size;
+                _answerOutline.AddChild(new ColorRect { Color = light, Size = new Vector2(size.X, 2f), MouseFilter = Control.MouseFilterEnum.Ignore });
+                _answerOutline.AddChild(new ColorRect { Color = light, Size = new Vector2(2f, size.Y), MouseFilter = Control.MouseFilterEnum.Ignore });
+                _answerOutline.AddChild(new ColorRect { Color = dark, Position = new Vector2(0f, size.Y - 2f), Size = new Vector2(size.X, 2f), MouseFilter = Control.MouseFilterEnum.Ignore });
+                _answerOutline.AddChild(new ColorRect { Color = dark, Position = new Vector2(size.X - 2f, 0f), Size = new Vector2(2f, size.Y), MouseFilter = Control.MouseFilterEnum.Ignore });
+                _dialoguePanel.AddChild(_answerOutline);
+            }
+            _answerOutline.Visible = true;
+            if (_choicePanel is not null) _choicePanel.Visible = false;
+            RefreshChoiceMenu();
+            return;
+        }
+        if (_choicePanel is null)
+        {
+            _choicePanel = new Control { Name = "ChoiceMenu", Size = new Vector2(640f, 448f), MouseFilter = Control.MouseFilterEnum.Ignore };
+            var band = new Gradient();
+            Color olive = new(0.42f, 0.42f, 0.19f);
+            band.SetColor(0, new Color(olive, 0f));
+            band.SetColor(1, new Color(olive, 0f));
+            band.AddPoint(0.35f, new Color(olive, 0.5f));
+            band.AddPoint(0.7f, new Color(olive, 0.5f));
+            _choicePanel.AddChild(new TextureRect
+            {
+                Texture = new GradientTexture2D { Gradient = band, Width = 88, Height = 1 },
+                Position = ChoiceBand.Position,
+                Size = ChoiceBand.Size,
+                ExpandMode = TextureRect.ExpandModeEnum.IgnoreSize,
+                StretchMode = TextureRect.StretchModeEnum.Scale,
+                MouseFilter = Control.MouseFilterEnum.Ignore,
+            });
+            _choiceHighlight = new Control { Size = ChoiceBoxSize, MouseFilter = Control.MouseFilterEnum.Ignore };
+            Color light = new(0.45f, 0.45f, 0.42f), dark = new(0.08f, 0.08f, 0.06f);
+            _choiceHighlight.AddChild(new ColorRect { Color = new Color(0.25f, 0.25f, 0.18f, 0.6f), Size = ChoiceBoxSize, MouseFilter = Control.MouseFilterEnum.Ignore });
+            _choiceHighlight.AddChild(new ColorRect { Color = light, Size = new Vector2(ChoiceBoxSize.X, 1f), MouseFilter = Control.MouseFilterEnum.Ignore });
+            _choiceHighlight.AddChild(new ColorRect { Color = light, Size = new Vector2(1f, ChoiceBoxSize.Y), MouseFilter = Control.MouseFilterEnum.Ignore });
+            _choiceHighlight.AddChild(new ColorRect { Color = dark, Position = new Vector2(0f, ChoiceBoxSize.Y - 1f), Size = new Vector2(ChoiceBoxSize.X, 1f), MouseFilter = Control.MouseFilterEnum.Ignore });
+            _choiceHighlight.AddChild(new ColorRect { Color = dark, Position = new Vector2(ChoiceBoxSize.X - 1f, 0f), Size = new Vector2(1f, ChoiceBoxSize.Y), MouseFilter = Control.MouseFilterEnum.Ignore });
+            _choicePanel.AddChild(_choiceHighlight);
+            GameStrings? words = _content.Executable?.Words;
+            string[] answers = words is null ? [] : [words.Require("Yes"), words.Require("No")];
+            for (int i = 0; i < answers.Length; i++)
+            {
+                var word = new Label
+                {
+                    Text = answers[i],
+                    Position = ChoiceWordAt + new Vector2(0f, ChoiceLinePitch * i),
+                    MouseFilter = Control.MouseFilterEnum.Ignore,
+                };
+                ApplyFont(word, _choiceFont ??= _content.CreateGodotFont(Wild3FontFace.Compact16), 16);
+                word.AddThemeColorOverride("font_color", Colors.White);
+                word.AddThemeColorOverride("font_shadow_color", new Color(0f, 0f, 0f, 0.8f));
+                word.AddThemeConstantOverride("shadow_offset_x", 1);
+                word.AddThemeConstantOverride("shadow_offset_y", 1);
+                _choicePanel.AddChild(word);
+            }
+            _dialoguePanel.AddChild(_choicePanel);
+        }
+        _choicePanel.Visible = yesNo;
+        RefreshChoiceMenu();
     }
 
     public int SelectChoice(int delta)
     {
-        if (_choiceOptions.Length == 0) return 0;
-        _selectedChoice = ((_selectedChoice + delta) % _choiceOptions.Length + _choiceOptions.Length) % _choiceOptions.Length;
-        RefreshChoicePrompt();
+        if (_choiceAnswers == 0) return 0;
+        _selectedChoice = ((_selectedChoice + delta) % _choiceAnswers + _choiceAnswers) % _choiceAnswers;
+        RefreshChoiceMenu();
         return _selectedChoice;
     }
 
+    /// <summary>Gives the chosen answer to the waiting script, which reads it as its accumulator, and lets it go on.</summary>
     public int ConfirmChoice()
     {
-        if (!ChoicePromptOpen) return -1;
-        LastConfirmedChoice = _selectedChoice;
+        if (_choiceAnswers == 0) return -1;
+        int answer = _selectedChoice;
+        _choiceAnswers = 0;
         if (_choicePanel is not null) _choicePanel.Visible = false;
-        if (_eventMachine is { Variables.Count: > 0 }) _eventMachine.Variables[0] = LastConfirmedChoice;
-        return LastConfirmedChoice;
+        if (_answerOutline is not null) _answerOutline.Visible = false;
+        _eventVm?.AnswerChoice(answer);
+        AdvanceEvent();
+        return answer;
     }
 
-    private void RefreshChoicePrompt()
+    private void RefreshChoiceMenu()
     {
-        if (_choiceOptionsBox is null) return;
-        bool hasQ = _choiceQuestion.Length > 0;
-        if (_choiceQuestionLabel is not null)
-        {
-            _choiceQuestionLabel.Visible = hasQ;
-            _choiceQuestionLabel.Text = _choiceQuestion;
-        }
-        if (_choiceDivider is not null) _choiceDivider.Visible = hasQ;
-        foreach (Node child in _choiceOptionsBox.GetChildren())
-            child.QueueFree();
-        for (int i = 0; i < _choiceOptions.Length; i++)
-        {
-            bool selected = i == _selectedChoice;
-            var opt = new Label
-            {
-                Text = (selected ? ">> " : "   ") + _choiceOptions[i],
-                Modulate = selected ? new Color(1.0f, 0.92f, 0.45f) : new Color(0.90f, 0.92f, 0.98f),
-            };
-            ApplyFont(opt, _choiceFont, 17);
-            _choiceOptionsBox.AddChild(opt);
-        }
+        if (_choiceHighlight is not null) _choiceHighlight.Position = ChoiceBoxAt + new Vector2(0f, ChoiceLinePitch * _selectedChoice);
+        if (_answerOutline is not null && _dialogueLabel is not null)
+            _answerOutline.Position = AnswerOutline.Position + new Vector2(0f, (_dialogueLabel.GetLineHeight() + _dialogueLabel.GetThemeConstant("line_spacing")) * _selectedChoice);
     }
 
     private void RefreshEcnHud()
@@ -2099,68 +2545,64 @@ public partial class StageScene : Node3D
         int idx = _content.World.ActiveLeaderIndex;
         string leader = idx >= 0 && idx < _content.World.Party.Count ? _content.World.Party[idx].Name : "Virginia";
         string ride = _content.World.ActiveTransport != Wild3Transport.Foot ? $" ({_content.World.ActiveTransport})" : "";
-        int ecnFilled = Math.Clamp(_content.World.EncounterGauge, 0, 10);
-        string ecnBar = "[" + new string('*', ecnFilled) + new string('-', 10 - ecnFilled) + "]";
-        Wild3EncounterTier ecnTier = _content.World.EvaluateEncounterTier();
-        string baseHud = $"ECN {ecnBar} {ecnFilled}/10  Migrant Lv{_content.World.MigrantLevel}{ride}";
+        int ecnLimit = _content.World.EncounterGaugeLimit, ecnFilled = Math.Clamp(_content.World.EncounterGauge, 0, ecnLimit);
+        string ecnBar = "[" + new string('*', ecnFilled) + new string('-', ecnLimit - ecnFilled) + "]";
+        Wild3EncounterTier ecnTier = _content.World.EvaluateEncounterTier(EncounterFormationLevel);
+        string baseHud = $"ECN {ecnBar} {ecnFilled}/{ecnLimit}  Migrant Lv{_content.World.MigrantLevel}{ride}";
         string extra = _encounterWarningActive ? "" : _toolFeedback;
         _ecnLabel.Text = extra.Length > 0 ? $"{baseHud}\n{extra}" : baseHud;
-        if (_encounterBanner is not null && _encounterBannerLabel is not null)
-        {
-            _encounterBanner.Visible = _encounterWarningActive;
-            if (_encounterWarningActive)
-            {
-                if (_chapterCard is not null) _chapterCard.Visible = false;
-                Color tierColor = ecnTier switch
-                {
-                    Wild3EncounterTier.GreenFree => new Color(0.32f, 0.96f, 0.48f),
-                    Wild3EncounterTier.WhiteCancellable => new Color(1f, 0.94f, 0.48f),
-                    _ => new Color(1f, 0.36f, 0.28f),
-                };
-                _encounterBannerLabel.Text = ecnTier switch
-                {
-                    Wild3EncounterTier.GreenFree => $"[!] GREEN ENCOUNTER!   [Circle] FREE Cancel (Migrant Lv{_content.World.MigrantLevel})",
-                    Wild3EncounterTier.WhiteCancellable => $"[!] ENCOUNTER!   [Circle] Cancel (ECN {ecnFilled}/10)",
-                    _ => "[!] RED ENCOUNTER!   (ECN Empty - Engage!)",
-                };
-                _encounterBannerLabel.Modulate = tierColor;
-                StyleBoxFlat bannerStyle = CreateWindowStyle();
-                bannerStyle.BorderColor = tierColor;
-                _encounterBanner.AddThemeStyleboxOverride("panel", bannerStyle);
-            }
-        }
         if (_field.Actors.TryGetValue("0", out Node3D? pNode)
             && pNode.GetNodeOrNull<Node3D>("DrifterAvatar/EncounterExclamation") is { } exclNode)
         {
             exclNode.Visible = _encounterWarningActive;
-            if (_encounterWarningActive && exclNode.GetNodeOrNull<MeshInstance3D>("Stem")?.MaterialOverride is StandardMaterial3D em)
-            {
-                em.AlbedoColor = ecnTier == Wild3EncounterTier.GreenFree ? new Color(0.28f, 0.98f, 0.48f) : ecnTier == Wild3EncounterTier.WhiteCancellable ? new Color(1.0f, 0.96f, 0.72f) : new Color(1.0f, 0.24f, 0.20f);
-                em.Emission = ecnTier == Wild3EncounterTier.GreenFree ? new Color(0.22f, 0.95f, 0.42f) : ecnTier == Wild3EncounterTier.WhiteCancellable ? new Color(1.0f, 0.92f, 0.40f) : new Color(1.0f, 0.20f, 0.16f);
-            }
+            // the longplay's green (the Character Selection's mark) and white "!"; the red is not seen there yet
+            if (_encounterWarningActive && exclNode.GetNodeOrNull<Sprite3D>("Mark") is { } mark)
+                mark.Modulate = ecnTier == Wild3EncounterTier.GreenFree ? new Color(134 / 255f, 182 / 255f, 146 / 255f)
+                    : ecnTier == Wild3EncounterTier.WhiteCancellable ? new Color(1f, 1f, 232 / 255f) // the longplay's "!" peaks at (255, 255, 232) (881.5 s)
+                    : new Color(1.0f, 0.24f, 0.20f);
         }
     }
 
-    /// <summary>Cancels an encounter using <see cref="Wild3World.TryCancelEncounter"/> (FREE on Green, -1 ECN on White, fails on Red).</summary>
+    /// <summary>The formation the standing "!" will fight, drawn when it rises as retail draws it; -1 with none.</summary>
+    private int _encounterFormation = -1;
+
+    /// <summary>The level of the formation the "!" stands for, 0 with none.</summary>
+    public int EncounterFormationLevel => _content.Executable?.FormationLevel(_encounterFormation) ?? 0;
+
+    /// <summary>Cancels the standing "!": free when green, the shortfall off the gauge when white, not when red.</summary>
     public bool TryCancelEncounter()
     {
-        if (!_content.World.TryCancelEncounter()) return false;
+        if (!_encounterWarningActive || !_content.World.TryCancelEncounter(EncounterFormationLevel)) return false;
+        _encounterFormation = -1;
         _encounterWarningActive = false;
         _encounterWarningTimer = 0f;
-        _stepAccumulator = 0f;
         RefreshEcnHud();
         return true;
     }
 
-    /// <summary>Accumulates field movement distance; raises the retail [!] encounter warning once threshold is reached.</summary>
-    public bool RecordFieldStep(float distance, float threshold = 120f)
+    /// <summary>
+    /// Counts one frame of the player's own movement towards a random battle, as the executable does (0x1F7E40 to
+    /// 0x1F8030): a gauge fills by 10 a frame (the executable's amount for an actor whose movement state is 1, taken as
+    /// the field's run), and each time it passes the slice's threshold it starts again at 90, one more pass is counted,
+    /// and the [!] warning comes when a number drawn below the slice's odds falls under the count. The count starts
+    /// again after a battle. Outside a slice with a rate (the world map) a pass every 400 is taken with odds of 100.
+    /// </summary>
+    public bool RecordFieldStep(float distance)
     {
-        if (distance <= 0f) return _encounterWarningActive;
-        _stepAccumulator += distance;
+        if (distance <= 0f || _encounterWarningActive) return _encounterWarningActive;
+        // a slice of encounter area 0 or 1 (a town, the train, room 7) brings no random battle
+        Wild3MapSlice? slice = !InOverworld && _map is { } encMap && StageSlice >= 0 && StageSlice < encMap.Slices.Count ? encMap.Slices[StageSlice] : null;
+        if (slice is not null && _map!.EncounterArea(slice) is 0 or 1)
+            return _encounterWarningActive;
+        (int threshold, int odds) = slice is not null && _map!.EncounterRate(slice) is { Threshold: > 0, Odds: > 0 } rate ? rate : (400, 100);
         _content.World.TotalSteps += (long)Math.Max(1f, distance);
-        if (_stepAccumulator >= threshold)
+        _encounterGauge += EncounterGaugePerFrame;
+        if (_encounterGauge <= threshold) return _encounterWarningActive;
+        _encounterGauge = EncounterGaugeRestart;
+        _encounterPasses++;
+        if (_encounterRandom.Next(odds) < _encounterPasses)
         {
-            _stepAccumulator = 0f;
+            _encounterFormation = DrawEncounterFormation();
             _encounterWarningActive = true;
             _encounterWarningTimer = 2.5f;
             RefreshEcnHud();
@@ -2221,6 +2663,7 @@ public partial class StageScene : Node3D
             _field.SetCameraGeometry(390f, 38f, 0f, 52f);
         else if (mode == Wild3Transport.Sandcraft)
             _field.SetCameraGeometry(345f, 41f, 0f, 48f);
+        else if (!InOverworld && ApplyFieldCamera()) { }
         else if (!InOverworld && _isDynamicVehicleStage)
             _field.SetCameraGeometry(205f, 52f, MathF.PI + 0.62f, 11f);
         else if (!InOverworld && _hasStaticRoomBounds)
@@ -3455,7 +3898,7 @@ public partial class StageScene : Node3D
                 string lead = i == _content.World.ActiveLeaderIndex ? ">>" : "  ";
                 string gear = Wild3World.ResolveGear(m.EquippedGearId).Name;
                 string med = _content.Catalog?.GuardianSummary(m.EquippedMediumId) ?? "-";
-                string expTag = m.Level >= Wild3PartyMember.MaxLevel ? "MAX" : $"Next:{m.ExpToNextLevel}";
+                string expTag = m.Level >= Wild3PartyMember.MaxLevel ? "MAX" : $"Next:{m.ExpToNextLevel(_content.World.ExperienceTable)}";
                 string rowTag = m.BackRow ? " [BACK]" : "";
                 string stTag = m.Status != Wild3Status.None ? $" [{m.Status}]" : "";
                 lines.Add($"{lead}{m.Name,-8} Lv{m.Level,-2} HP {m.Hp,3}/{m.MaxHp,-3} VIT {m.Vit,3}% Luck:{m.Luck,-6} {expTag,-8} [{med}]{rowTag}{stTag}");
@@ -3553,18 +3996,19 @@ public partial class StageScene : Node3D
             lines.Add($"EX File Keys: {_content.World.ExFileKeys}   Unlocked ({_content.World.UnlockedExCount}/8): {_content.World.UnlockedExExtras}{(_content.World.StoryBeat == Wild3StoryBeat.GameCleared ? "   [NG+ READY]" : "")}");
             lines.Add($"Career: {_content.World.FormatCareerSummary()}");
             lines.Add("");
-            lines.Add("MEMORY CARD (PS2) - 3 SLOTS:");
-            for (int slot = 0; slot < RetailContent.SaveSlotCount; slot++)
+            lines.Add($"MEMORY CARD (PS2) - SLOT {_campSaveSlot / RetailContent.SaveFilesPerCard + 1}:");
+            int firstShown = Math.Clamp(_campSaveSlot - 2, 0, RetailContent.SaveSlotCount - 5);
+            for (int slot = firstShown; slot < firstShown + 5; slot++)
             {
                 string mark = slot == _campSaveSlot ? ">>" : "  ";
                 if (_content.ReadSaveSlotSummary(slot) is { } sum)
                 {
                     string chTag = sum.Chapter == 0 ? "Prol" : $"Ch.{sum.Chapter}";
-                    lines.Add($"{mark} Slot {slot + 1}: {sum.LeaderName,-8} Lv{sum.LeaderLevel,-2} {chTag} ({sum.CompletionPercent.ToString("0.0", CultureInfo.InvariantCulture)}%) EX:{sum.ExFileKeys} {(sum.GameCleared ? "[CLEAR*] " : "")}{sum.Gella}G {TimeSpan.FromSeconds(sum.PlayTimeSeconds).ToString(@"hh\:mm\:ss")}");
+                    lines.Add($"{mark} {slot / RetailContent.SaveFilesPerCard + 1}-{slot % RetailContent.SaveFilesPerCard + 1:D2}: {sum.LeaderName,-8} Lv{sum.LeaderLevel,-2} {chTag} ({sum.CompletionPercent.ToString("0.0", CultureInfo.InvariantCulture)}%) EX:{sum.ExFileKeys} {(sum.GameCleared ? "[CLEAR*] " : "")}{sum.Gella}G {TimeSpan.FromSeconds(sum.PlayTimeSeconds).ToString(@"hh\:mm\:ss")}");
                 }
                 else
                 {
-                    lines.Add($"{mark} Slot {slot + 1}: (Empty)");
+                    lines.Add($"{mark} {slot / RetailContent.SaveFilesPerCard + 1}-{slot % RetailContent.SaveFilesPerCard + 1:D2}: (Empty)");
                 }
             }
             lines.Add("");
@@ -3580,6 +4024,7 @@ public partial class StageScene : Node3D
     {
         _eventVm = vm;
         _eventImage = stage;
+        StandRoomObjects();
         if (stage.EventEntries.Count == 0) return "The stage holds no event scripts.";
         RunEvent(0);
         string warp = vm.PendingWarp is { } w ? $" Requested warp to stage {w.StageModule} slice {w.MapSlice}." : "";
@@ -3598,7 +4043,8 @@ public partial class StageScene : Node3D
     public void RunEvent(int eventIndex)
     {
         if (_eventVm is not { } vm || _eventImage is not { } stage) return;
-        _eventHost = new Wild3Host(_content.World, _field, null, null, ["0"], [], _content.Catalog, _content.LoadMonsterStats, id => _content.LoadBgmTrack(id));
+        _eventHost = new Wild3Host(_content.World, _field, null, null, ["0"], [], _content.Catalog, _content.LoadMonsterStats, id => _content.LoadBgmTrack(id),
+            formation => _content.Executable?.FormationMonsters(formation) ?? []);
         WireCutsceneHostEvents(_eventHost);
         _eventHost.ActorMoveRequested += (actorId, move) =>
         {
@@ -3647,7 +4093,20 @@ public partial class StageScene : Node3D
     public void AdvanceEvent()
     {
         if (_eventVm is not { } vm || _eventMachine is not { } machine) return;
-        if (machine.Status != ScriptStatus.Waiting) return;
+        // the button turns a message's page (0x12) before it lets the script go on: the longplay's book turns from
+        // "Just like birds of passage," to "It is a trackless path they wander." in the same window
+        if (_dialoguePanel is { Visible: true } && _dialoguePageIndex + 1 < _dialoguePages.Length)
+        {
+            _dialoguePageIndex++;
+            ShowCurrentDialoguePage();
+            return;
+        }
+        if (machine.Status != ScriptStatus.Waiting)
+        {
+            // a message the finished event left up closes on the button
+            if (_dialoguePanel is not null) _dialoguePanel.Visible = false;
+            return;
+        }
         _waitSeconds = 0f;
         vm.ClearWait();
         if (_dialoguePanel is not null) _dialoguePanel.Visible = false;
@@ -3661,12 +4120,6 @@ public partial class StageScene : Node3D
         {
             _stageFadeAlpha = Math.Max(0f, _stageFadeAlpha - (float)delta * 3.5f);
             _fadeRect.Color = new Color(0f, 0f, 0f, _stageFadeAlpha);
-        }
-        if (_saveGemCrystal is not null && GodotObject.IsInstanceValid(_saveGemCrystal))
-        {
-            _saveGemAnimTime += (float)delta;
-            _saveGemCrystal.RotationDegrees = new Vector3(0f, _saveGemAnimTime * 95f, 0f);
-            _saveGemCrystal.Position = new Vector3(0f, 15.5f + MathF.Sin(_saveGemAnimTime * 3.2f) * 1.4f, 0f);
         }
         if (_content.World.ActiveTransport != Wild3Transport.Foot
             && _field.Actors.TryGetValue("0", out Node3D? rideActor)
@@ -3727,7 +4180,11 @@ public partial class StageScene : Node3D
             }
         }
         UpdateCompassHud();
-        _content.World.PlayTimeSeconds += delta;
+        UpdateChoiceMark();
+        // the clock runs while the player has the field (and through its battles): the longplay's reads 0:00 as room 7's
+        // field opens after the whole opening (577 s), and the hideout's 42 s of talk at 12:04 to 12:46 add only 7
+        if (!ScriptCutsceneActive && _dialoguePanel is not { Visible: true })
+            _content.World.PlayTimeSeconds += delta;
         if (EndingMovie is { } endMovie)
         {
             if (endMovie.Finished)
@@ -3748,8 +4205,9 @@ public partial class StageScene : Node3D
                 && (_campPanel is null || !_campPanel.Visible)
                 && (_shopPanel is null || !_shopPanel.Visible)
                 && (_worldMapPanel is null || !_worldMapPanel.Visible)
-                && (_choicePanel is null || !_choicePanel.Visible);
+                && _choiceAnswers == 0;
             bool movedThisFrame = false;
+            if (canWalk && !InOverworld) TurnFieldCamera(delta);
             if (canWalk && (StageField is { HasExtent: true } || _hasStaticRoomBounds || _isDynamicVehicleStage || InOverworld))
             {
                 float mx = (Input.IsActionPressed("ps_right") ? 1f : 0f) - (Input.IsActionPressed("ps_left") ? 1f : 0f);
@@ -3798,7 +4256,7 @@ public partial class StageScene : Node3D
                         next.Z = Math.Clamp(next.Z, sf.Minimum.Z, sf.Maximum.Z);
                     }
                     playerNode.Position = next;
-                    playerNode.Rotation = new Vector3(0f, Mathf.Atan2(-dir.X, -dir.Z), 0f);
+                    playerNode.Rotation = new Vector3(0f, Mathf.Atan2(dir.X, dir.Z), 0f);
                     if (_content.World.ActiveTransport == Wild3Transport.Horse
                         && playerNode.GetNodeOrNull<MeshInstance3D>("FieldTransportMount3D/RiggedMountMesh") is { } horseMi)
                     {
@@ -3857,7 +4315,11 @@ public partial class StageScene : Node3D
                     idleAvatar.RotationDegrees = Vector3.Zero;
                 }
             }
-            if (!ScriptCutsceneActive && !InOverworld && _hasStaticRoomBounds)
+            if (BattleOverlayOpen)
+            {
+                // a battle in the room aims the field's camera itself
+            }
+            else if (!ScriptCutsceneActive && !InOverworld && _hasStaticRoomBounds && _fieldCameraPitch is null)
             {
                 Vector3 torso = playerNode.GlobalPosition + new Vector3(0f, 66f, 0f);
                 Vector3 camEye = playerNode.GlobalPosition + _field.CameraOffset + new Vector3(0f, 92f, 0f);
@@ -3867,29 +4329,41 @@ public partial class StageScene : Node3D
                 {
                     _field.SetCameraScriptMode(true);
                     _field.SetCameraView(camEye, torso);
+                    _field.Camera?.LookAtFromPosition(camEye, torso, Vector3.Up);
                 }
+            }
+            else if (!ScriptCutsceneActive && !InOverworld && _fieldCameraPitch is not null && _field.CameraOffset.LengthSquared() > 0.01f)
+            {
+                // the camera the script set (hook 2021) watches the player from its pitch, yaw and distance as they walk
+                Vector3 watched = playerNode.GlobalPosition + new Vector3(0f, (_isDynamicVehicleStage || _hasStaticRoomBounds) ? 56f : 0.5f, 0f);
+                _field.SetCameraScriptMode(true);
+                _field.SetCameraView(watched + _field.CameraOffset, watched);
+                _field.Camera?.LookAtFromPosition(watched + _field.CameraOffset, watched, Vector3.Up);
             }
             else if (InOverworld)
             {
                 _field.SetCameraScriptMode(false);
             }
             Vector3 pos = playerNode.Position;
+            if (!ScriptCutsceneActive && !InOverworld) StartTouchedEvent(pos, false);
             if (_lastPlayerPos is { } prev)
             {
                 float dist = prev.DistanceTo(pos);
-                if (dist > 0.01f && dist < 50f) RecordFieldStep(dist);
+                // only the player's own steps count towards an encounter, never the script moving them
+                if (dist > 0.01f && dist < 50f && !ScriptCutsceneActive) RecordFieldStep(dist);
             }
             _lastPlayerPos = pos;
         }
         TickScriptCutscene((float)delta);
-        if (_encounterWarningActive && _encounterWarningTimer > 0f)
+        UpdateRoomWalls();
+        if (_encounterWarningActive && _encounterWarningTimer > 0f && !ScriptCutsceneActive)
         {
             _encounterWarningTimer -= (float)delta;
             if (_encounterWarningTimer <= 0f)
             {
                 _encounterWarningActive = false;
                 RefreshEcnHud();
-                StartBattleOverlay(StageEncounterFormation());
+                if (StageEncounterFormation() is { Length: > 0 } encountered) StartBattleOverlay(RollEncounterInitiative(), encountered);
             }
         }
         if (_acceleratorTimer > 0f) _acceleratorTimer = Math.Max(0f, _acceleratorTimer - (float)delta);
@@ -3929,13 +4403,14 @@ public partial class StageScene : Node3D
                 int shown = (int)_dialogueRevealChars;
                 _dialogueLabel.VisibleCharacters = shown >= _dialogueLabel.Text.Length ? -1 : shown;
             }
-            UpdateSpeechBalloonPosition();
+            // the question's menu comes up once its text is all shown
+            if (_choiceAnswers > 0 && _dialoguePageIndex >= _dialoguePages.Length - 1 && _dialogueLabel is { VisibleCharacters: -1 }
+                && _choicePanel is not { Visible: true } && _answerOutline is not { Visible: true })
+                ShowChoiceMenu(_choiceAnswers == 2 && _eventHost?.ShownMessages is { Count: > 0 } shown2 && shown2[^1].Choice == 9);
+            LayoutDialogueWindow();
+            UpdatePageArrow(delta);
         }
-        else
-        {
-            if (_dialogueTail is not null) _dialogueTail.Visible = false;
-            if (_dialogueTailOutline is not null) _dialogueTailOutline.Visible = false;
-        }
+        else if (_pageArrow is not null) _pageArrow.Visible = false;
         if (_eventVm is not { } vm || _eventMachine is not { } machine) return;
         if (_scriptCutsceneMode && machine.Status == ScriptStatus.Finished)
         {
@@ -3978,12 +4453,11 @@ public partial class StageScene : Node3D
             GetViewport().SetInputAsHandled();
             return;
         }
-        if (_choicePanel is { Visible: true })
+        if (_choiceAnswers > 0 && (_choicePanel is { Visible: true } || _answerOutline is { Visible: true }))
         {
             if (@event.IsActionPressed("ps_up")) { SelectChoice(-1); GetViewport().SetInputAsHandled(); return; }
             if (@event.IsActionPressed("ps_down")) { SelectChoice(1); GetViewport().SetInputAsHandled(); return; }
-            if (@event.IsActionPressed("ps_circle") || @event.IsActionPressed("ps_start")) { ConfirmChoice(); GetViewport().SetInputAsHandled(); return; }
-            return;
+            if (@event.IsActionPressed("ps_circle")) { ConfirmChoice(); GetViewport().SetInputAsHandled(); return; }
         }
         if (_puzzlePanel is { Visible: true } && ActivePuzzle is { } puzzle)
         {
@@ -4220,6 +4694,7 @@ public partial class StageScene : Node3D
             }
             return;
         }
+        if (HandleNameEntryInput(@event)) return;
         if (PrologueSelectOpen)
         {
             if (@event.IsActionPressed("ps_left") || @event.IsActionPressed("ps_up"))
@@ -4250,9 +4725,19 @@ public partial class StageScene : Node3D
             }
             return;
         }
+        if (_dialoguePanel is { Visible: true } && @event.IsActionPressed("ps_circle"))
+        {
+            // a field event's message takes the button before anything else on the field does
+            if (_dialogueLabel is { VisibleCharacters: >= 0 } && _dialogueLabel.VisibleCharacters < _dialogueLabel.Text.Length)
+                _dialogueLabel.VisibleCharacters = -1;
+            else
+                AdvanceEvent();
+            GetViewport().SetInputAsHandled();
+            return;
+        }
         if (@event.IsActionPressed("ps_select"))
         {
-            StartBattleOverlay(StageEncounterFormation());
+            if (StageEncounterFormation() is { Length: > 0 } selected) StartBattleOverlay(RollEncounterInitiative(), selected);
             GetViewport().SetInputAsHandled();
             return;
         }
@@ -4303,12 +4788,7 @@ public partial class StageScene : Node3D
         }
         if (_encounterWarningActive && @event.IsActionPressed("ps_circle"))
         {
-            if (!TryCancelEncounter()) StartBattleOverlay(StageEncounterFormation());
-            GetViewport().SetInputAsHandled();
-            return;
-        }
-        if (!InOverworld && @event.IsActionPressed("ps_circle") && TryInteractStageProp().Length > 0)
-        {
+            if (!TryCancelEncounter() && StageEncounterFormation() is { Length: > 0 } met) StartBattleOverlay(RollEncounterInitiative(), met);
             GetViewport().SetInputAsHandled();
             return;
         }
@@ -4317,12 +4797,41 @@ public partial class StageScene : Node3D
             GetViewport().SetInputAsHandled();
             return;
         }
-        if (@event.IsActionPressed("ps_circle") && _eventImage is { EventEntries.Count: > 1 })
-        {
-            int idx = _nextEventIndex % _eventImage.EventEntries.Count;
-            _nextEventIndex = idx + 1;
-            RunEvent(idx);
+        if (@event.IsActionPressed("ps_circle") && _field.Actors.TryGetValue("0", out Node3D? walker)
+            && StartTouchedEvent(walker.Position, true))
             GetViewport().SetInputAsHandled();
+    }
+
+    /// <summary>
+    /// Puts a message the script shows into the window: its speaker, bust, pages and question. The scene's own script
+    /// steps hand it each new message; a check can hand it one read from the disc.
+    /// </summary>
+    public void PresentMessage(WildArmsMessage msg)
+    {
+        if (_speakerLabel is not null)
+        {
+            string spkTrim = msg.Speaker.Trim();
+            bool numericSpeaker = spkTrim.Length > 0;
+            foreach (char ch in spkTrim) if (!char.IsDigit(ch)) { numericSpeaker = false; break; }
+            string displaySpeaker = numericSpeaker ? "" : spkTrim;
+
+            _activeDialogueSpeaker = displaySpeaker;
+            _speakerLabel.Text = displaySpeaker;
+            _speakerLabel.Visible = displaySpeaker.Length > 0;
+            if (_speakerTab is not null) _speakerTab.Visible = _speakerLabel.Visible;
+        }
+        UpdateDialoguePortrait(msg.Portrait);
+        if (_dialogueLabel is not null && _dialoguePanel is not null)
+        {
+            _dialoguePages = SplitRetailEventPages(msg.Text);
+            _dialoguePageIndex = 0;
+            _dialoguePageHolds = msg.PageHolds is { } holds && holds.Count == _dialoguePages.Length ? [.. holds] : null;
+            _choiceAnswers = Wild3EventVm.ChoiceAnswers(msg.Choice);
+            _selectedChoice = 0;
+            if (_choicePanel is not null) _choicePanel.Visible = false;
+            if (_answerOutline is not null) _answerOutline.Visible = false;
+            _dialogueAutoAdvanceTimer = msg.AutoAdvanceFrames > 0 ? msg.AutoAdvanceFrames * Ps2FrameSeconds : 0f;
+            ShowCurrentDialoguePage();
         }
     }
 
@@ -4333,28 +4842,7 @@ public partial class StageScene : Node3D
         if (host.ShownMessages.Count > _shownMessageCount)
         {
             _shownMessageCount = host.ShownMessages.Count;
-            WildArmsMessage msg = host.ShownMessages[^1];
-            if (_speakerLabel is not null)
-            {
-                string spkTrim = msg.Speaker.Trim();
-                bool numericSpeaker = spkTrim.Length > 0;
-                foreach (char ch in spkTrim) if (!char.IsDigit(ch)) { numericSpeaker = false; break; }
-                string displaySpeaker = numericSpeaker ? "" : spkTrim;
-
-                _activeDialogueSpeaker = displaySpeaker;
-                _speakerLabel.Text = displaySpeaker;
-                _speakerLabel.Visible = displaySpeaker.Length > 0;
-            }
-            if (_speakerDivider is not null)
-                _speakerDivider.Visible = _speakerLabel is { Visible: true };
-            UpdateDialoguePortrait(msg.Portrait, msg.Speaker);
-            if (_dialogueLabel is not null && _dialoguePanel is not null)
-            {
-                _dialoguePages = SplitRetailEventPages(msg.Text);
-                _dialoguePageIndex = 0;
-                ShowCurrentDialoguePage();
-                _dialogueAutoAdvanceTimer = msg.AutoAdvanceFrames > 0 ? msg.AutoAdvanceFrames * Ps2FrameSeconds : 0f;
-            }
+            PresentMessage(host.ShownMessages[^1]);
         }
         while (_playedSoundCount < host.PlayedSounds.Count)
         {
@@ -4388,16 +4876,28 @@ public partial class StageScene : Node3D
         if (host.ActiveBattle is { } scriptBattle && scriptBattle.FormationId != _launchedBattleFormation)
         {
             _launchedBattleFormation = scriptBattle.FormationId;
-            StartBattleOverlay(scriptBattle.FormationId);
+            _launchedBattleArena = host.ActiveBattleArena;
+            var formationMonsters = new int[scriptBattle.Enemies.Count];
+            for (int index = 0; index < formationMonsters.Length; index++) formationMonsters[index] = scriptBattle.Enemies[index].MonsterId;
+            StartBattleOverlay(formationMonsters);
         }
         if (machine.Status == ScriptStatus.Waiting && !vm.WaitingForMessage)
             _waitSeconds = Math.Max(1, vm.WaitFrames) / 60f;
     }
 
+    /// <summary>The frames a room takes to come up out of black after a warp.</summary>
+    private const int RoomFadeInFrames = 8;
+
+    /// <summary>Counts the fades scripts have asked for, so a warp can tell whether the new room set its own.</summary>
+    private int _scriptFadeCount;
+
     /// <summary>Applies any pending stage/slice transition requested by event opcode <c>0x10</c>.</summary>
-    public bool ApplyPendingWarp()
+    public bool ApplyPendingWarp() => _eventVm?.PendingWarp is { } warp && TakeWarp(warp);
+
+    /// <summary>Takes a warp as opcode 0x10 gives it: the stage and slice, where the player stands and the room's heading.</summary>
+    public bool TakeWarp(Wild3EventWarp warp)
     {
-        if (_eventVm?.PendingWarp is not { } warp || _content.Interpreter is not { } interpreter) return false;
+        if (_content.Interpreter is not { } interpreter) return false;
         string targetStage = warp.StageModule >= 0 && warp.StageModule < interpreter.Stages.Count
             ? interpreter.Stages[warp.StageModule].Name
             : StageName;
@@ -4406,23 +4906,50 @@ public partial class StageScene : Node3D
         _content.World.StageModule = warp.StageModule >= 0 ? warp.StageModule : (Stage?.Index ?? -1);
         _content.World.MapSlice = targetSlice ?? StageSlice;
         _content.AutoSave();
-        bool sameStageScriptWarp = warp.StageModule < 0 && _eventVm is not null && _eventMachine is not null && _scriptCutsceneMode;
+        // the warp's last number faces the player and leaves the camera alone: Gob's Hideout's door into room 9 gives
+        // 2048 and the longplay looks north from behind Virginia there (671 s), as the script's yaw of 0 does
+        // a warp within the stage changes the room under the script and the script goes on: room 7's west door (entry 2)
+        // warps to room 8 and then plays the Gobs' ambush and starts the first battle, as the longplay does at 9:50
+        bool sameStageScriptWarp = warp.StageModule < 0 && _eventVm is not null && _eventMachine is not null;
+        int fadesBefore = _scriptFadeCount;
         Load(targetStage, targetSlice, preserveLiveEvent: sameStageScriptWarp);
+        // a script that goes on in the new room stands the room's own objects as a new stage's first script does
+        if (sameStageScriptWarp) StandRoomObjects();
+        // the player stands where the warp says, whether the script goes on in the new room or not: the prologue's
+        // last warp in d01 puts Virginia by room 8's east door (735, -69, 175), where the longplay's field opens
+        if (_field.Actors.ContainsKey("0") && (warp.X, warp.Y, warp.Z) != (-1, -1, -1))
+        {
+            // the warp's place is in the disc's own axes, which the field stands up as the script's placements do
+            Vector3 at = Ps2ToGodotPos(warp.X, warp.Y, warp.Z);
+            bool insideRoom = !_hasStaticRoomBounds
+                || (at.X >= _roomMinX + 8f && at.X <= _roomMaxX - 8f && at.Z >= _roomMinZ + 8f && at.Z <= _roomMaxZ - 8f);
+            bool insideVehicle = !_isDynamicVehicleStage
+                || (at.X >= _dynamicWalkMinX && at.X <= _dynamicWalkMaxX && MathF.Abs(at.Z) <= 124f);
+            if (insideRoom && insideVehicle)
+                _field.SetActorPosition("0", at);
+            // and turns her as its last number says: the door into room 9 gives 2048, and the longplay shows her from
+            // behind, looking north into the library (671 s)
+            if (warp.Rotation >= 0 && _field.Actors.TryGetValue("0", out Node3D? turned))
+                turned.Rotation = Ps2ToGodotRot(0, warp.Rotation, 0);
+        }
         if (sameStageScriptWarp && _eventVm is not null)
         {
             _eventVm.ClearPendingWarp();
             _eventVm.ClearWait();
             StepLiveEvent();
-            return true;
         }
-        if (_field.Actors.TryGetValue("0", out Node3D? playerActor))
+        // the room comes up out of black when its script, going on or newly started, asks for no fade: the longplay's
+        // door from the room with holes into the corridor (855.8 s) clears in five of its 30 pictures a second, about
+        // eight frames. Room 8's door into room 9 (entry 4) ends with its warp and leaves the room to this.
+        if (!(sameStageScriptWarp && _scriptCutsceneMode) && _scriptFadeCount == fadesBefore && _fadeRect is not null)
         {
-            bool insideRoom = !_hasStaticRoomBounds
-                || (warp.X >= _roomMinX + 8f && warp.X <= _roomMaxX - 8f && warp.Z >= _roomMinZ + 8f && warp.Z <= _roomMaxZ - 8f);
-            bool insideVehicle = !_isDynamicVehicleStage
-                || (warp.X >= _dynamicWalkMinX && warp.X <= _dynamicWalkMaxX && MathF.Abs(warp.Z) <= 124f);
-            if (insideRoom && insideVehicle)
-                _field.SetActorPosition("0", new Vector3(warp.X, warp.Y, warp.Z));
+            _stageFadeAlpha = 0f;
+            _fadeFromColor = new Color(0f, 0f, 0f, 1f);
+            _fadeToColor = new Color(0f, 0f, 0f, 0f);
+            _fadeElapsed = 0f;
+            _fadeDuration = RoomFadeInFrames * Ps2FrameSeconds;
+            _fadeActive = true;
+            _fadeRect.Color = _fadeFromColor;
         }
         return true;
     }
@@ -4437,35 +4964,46 @@ public partial class StageScene : Node3D
         _ => -1,
     };
 
+    /// <summary>
+    /// The monsters of a random battle here: the slice's encounter table names its formations and retail draws one of
+    /// them evenly (0x1F6ED0); the executable's formation table names the formation's monsters. Empty where the slice
+    /// names none.
+    /// </summary>
     public int[] StageEncounterFormation()
     {
-        int pIdx = ActivePrologueIndex();
-        if (pIdx >= 0 && (_content.World.CompletedPrologues & (1 << pIdx)) == 0)
-        {
-            // Retail D01 Gob's Hideout: early rooms spawn 2x Gob (98, 98); Hobgob (102) is the deeper boss chamber.
-            if (pIdx == 0 && StageSlice < 11)
-                return [98, 98];
-            return pIdx switch
-            {
-                0 => Wild3World.StoryBossFormation(Wild3StoryBeat.VirginiaPrologue),
-                1 => Wild3World.StoryBossFormation(Wild3StoryBeat.JetPrologue),
-                2 => Wild3World.StoryBossFormation(Wild3StoryBeat.ClivePrologue),
-                _ => Wild3World.StoryBossFormation(Wild3StoryBeat.GallowsPrologue),
-            };
-        }
-        if ((string.Equals(StageName, "d50.bin", StringComparison.OrdinalIgnoreCase)
-                || string.Equals(StageName, "d05.bin", StringComparison.OrdinalIgnoreCase))
-            && _content.World.CompletedPrologueCount >= 4
-            && _content.World.StoryBeat == Wild3StoryBeat.TrainHeistJanus)
-        {
-            return Wild3World.StoryBossFormation(Wild3StoryBeat.TrainHeistJanus);
-        }
-        return ((Stage?.Index ?? 0) % 3) switch
-        {
-            0 => new[] { 98, 98 },
-            1 => new[] { 120 },
-            _ => new[] { 98, 120 },
-        };
+        int formation = _encounterFormation >= 0 ? _encounterFormation : DrawEncounterFormation();
+        _encounterFormation = -1;
+        return formation >= 0 && _content.Executable is { } executable ? [.. executable.FormationMonsters(formation)] : [];
+    }
+
+    /// <summary>One of the slice's formations, drawn evenly; -1 where the slice names none.</summary>
+    private int DrawEncounterFormation()
+    {
+        if (_map is not { } map || StageSlice < 0 || StageSlice >= map.Slices.Count) return -1;
+        IReadOnlyList<int> formations = map.EncounterFormations(map.Slices[StageSlice]);
+        return formations.Count == 0 ? -1 : formations[_encounterRandom.Next(formations.Count)];
+    }
+
+    private readonly Random _encounterRandom = new();
+
+    /// <summary>
+    /// How a random battle here opens. The executable (0x1F7560) draws a number below the sum of the slice's four
+    /// opening weights and gives code 0 under the first, code 2 under the second (code 3 in a case it checks through
+    /// 0x18D1C0 and 0x1F7030, not yet named), code 1 under the third and code 2 past it. A code 2 becomes code 1 with
+    /// 25 chances in 100 for each count of item or skill 55, so code 1 is taken as the party striking first and code 2
+    /// as the enemy doing so. Gob's Hideout's rooms weigh 95, 0, 5, 0. Item 55's turn and code 3 are left out.
+    /// </summary>
+    public Wild3EncounterInitiative RollEncounterInitiative()
+    {
+        if (_map is not { } map || StageSlice < 0 || StageSlice >= map.Slices.Count) return Wild3EncounterInitiative.Normal;
+        if (map.EncounterOpenings(map.Slices[StageSlice]) is not { } weights) return Wild3EncounterInitiative.Normal;
+        int total = weights.Normal + weights.EnemyFirst + weights.PartyFirst + weights.EnemyLast;
+        if (total <= 0) return Wild3EncounterInitiative.Normal;
+        int roll = _encounterRandom.Next(total);
+        if (roll < weights.Normal) return Wild3EncounterInitiative.Normal;
+        if (roll < weights.Normal + weights.EnemyFirst) return Wild3EncounterInitiative.Ambush;
+        if (roll < weights.Normal + weights.EnemyFirst + weights.PartyFirst) return Wild3EncounterInitiative.Preemptive;
+        return Wild3EncounterInitiative.Ambush;
     }
 
     private ColorRect? _movieBackdrop;
@@ -4719,25 +5257,87 @@ public partial class StageScene : Node3D
     public Scenes.Battle.BattleScene StartBattleOverlay(int monsterId) => StartBattleOverlay([monsterId]);
 
     /// <summary>Opens the retail <see cref="Scenes.Battle.BattleScene"/> over this stage for a multi-enemy formation.</summary>
-    public Scenes.Battle.BattleScene StartBattleOverlay(params int[] monsterIds)
+    /// <summary>The arena the script's battle names, taken by the next battle the field opens; -1 for the room's own.</summary>
+    private int _launchedBattleArena = -1;
+
+    public Scenes.Battle.BattleScene StartBattleOverlay(params int[] monsterIds) => StartBattleOverlay(Wild3EncounterInitiative.Normal, monsterIds);
+
+    /// <summary>Opens the battle over the field against <paramref name="monsterIds"/>, opening as <paramref name="initiative"/> says.</summary>
+    public Scenes.Battle.BattleScene StartBattleOverlay(Wild3EncounterInitiative initiative, params int[] monsterIds)
     {
         if (_activeBattleOverlay is not null && GodotObject.IsInstanceValid(_activeBattleOverlay))
             return _activeBattleOverlay;
         _encounterWarningActive = false;
         _encounterWarningTimer = 0f;
+        // a battle starts the passes' count again (0x1381B8)
+        _encounterPasses = 0;
         RefreshEcnHud();
         if (_bgmPlayer is not null && _bgmPlayer.Playing)
             _bgmPlayer.StreamPaused = true;
         if (_compassPanel is not null) _compassPanel.Visible = false;
         if (_ecnLabel is not null) _ecnLabel.Visible = false;
+        // the field's last picture, which the battle opens by shattering
+        Image? fieldPicture = GetViewport().GetTexture()?.GetImage();
+        Vector2 shatterFocus = GetViewport().GetVisibleRect().Size * 0.5f;
+        if (_field.Camera is { } focusCamera && _field.Actors.TryGetValue("0", out Node3D? focusActor) && !focusCamera.IsPositionBehind(focusActor.GlobalPosition))
+            shatterFocus = focusCamera.UnprojectPosition(focusActor.GlobalPosition + new Vector3(0f, 40f, 0f));
         var battle = GD.Load<PackedScene>(Scenes.Battle.BattleScene.Scene).Instantiate<Scenes.Battle.BattleScene>();
         _activeBattleOverlay = battle;
         AddChild(battle);
-        battle.StartEncounter(monsterIds);
+        battle.StartEncounter(initiative, monsterIds);
+        // the stage's event image holds the Drifters' busts, four each in the Drifters' order; the first is the one
+        // the battle's status window shows
+        var busts = new List<Texture2D?>();
+        foreach (Wild3PartyMember member in _content.World.Party)
+        {
+            int drifter = member.Drifter;
+            for (int d = 0; drifter < 0 && d < 4; d++)
+                if (member.Name == (_content.World.DrifterName(d) ?? (_content.Catalog is { } names && d < names.PartyNames.Count ? names.PartyNames[d] : null)))
+                    drifter = d;
+            Texture2D? bust = null;
+            if (drifter >= 0 && _eventImage is { } image && !_bustTextures.TryGetValue((image, drifter * DrifterBusts), out bust))
+            {
+                bust = image.DecodeBust(drifter * DrifterBusts) is { } rgba
+                    ? ImageTexture.CreateFromImage(Image.CreateFromData(Wild3EventImage.BustWidth, Wild3EventImage.BustHeight, false, Image.Format.Rgba8, rgba))
+                    : null;
+                _bustTextures[(image, drifter * DrifterBusts)] = bust;
+            }
+            busts.Add(bust);
+        }
+        battle.SetStatusBusts(busts);
         battle.ConfigureArenaTheme(StageName, InOverworld);
+        // retail fights in the room the encounter came in: the battle stands where the player was, its camera on the
+        // room's side, and the field's own actors stand aside until it ends
+        var hiddenActors = new List<Node3D>();
+        // retail draws the battle on the battle map its arena number names: a script's own, or the room's (block 4's
+        // first setting, 6 across Gob's Hideout) for a random battle and a script's 9998
+        int arena = _launchedBattleArena;
+        _launchedBattleArena = -1;
+        if (arena is < 0 or 9998 && _map is { } arenaMap && StageSlice >= 0 && StageSlice < arenaMap.Slices.Count)
+            arena = arenaMap.EncounterArea(arenaMap.Slices[StageSlice]);
+        if (!InOverworld && arena >= 0 && _content.LoadBattleMap(arena) is { } battleMap)
+            battle.FightOnMap(battleMap);
+        else if (!InOverworld && _field.Camera is { } fieldCamera && _field.Actors.TryGetValue("0", out Node3D? standing))
+        {
+            // the fight stands where the player was, the camera towards the room's middle so that it stays inside
+            Vector3 roomCentre = _hasStaticRoomBounds ? new Vector3((_roomMinX + _roomMaxX) * 0.5f, standing.GlobalPosition.Y, (_roomMinZ + _roomMaxZ) * 0.5f) : standing.GlobalPosition + _field.CameraOffset;
+            Aabb? floor = _hasStaticRoomBounds ? new Aabb(new Vector3(_roomMinX, 0f, _roomMinZ), new Vector3(_roomMaxX - _roomMinX, 1f, _roomMaxZ - _roomMinZ)) : null;
+            battle.FightInRoom(fieldCamera, standing.GlobalPosition, roomCentre - standing.GlobalPosition, floor);
+            // the field's actors include the room's own models: only the player and the script's actors stand aside
+            standing.Visible = false;
+            hiddenActors.Add(standing);
+            foreach (Node3D actor in _scriptActors.Values)
+                if (actor.Visible) { actor.Visible = false; hiddenActors.Add(actor); }
+        }
+        if (fieldPicture is not null) battle.ShatterFrom(fieldPicture, shatterFocus);
+        // the battle is a screen of its own: a script that fades the field to black before it (Gob's Hideout's ambush)
+        // leaves the field's fade for its own fade back in once the battle is over
+        if (_fadeRect is not null) _fadeRect.Visible = false;
         battle.BattleFinished += outcome =>
         {
             if (_activeBattleOverlay == battle) _activeBattleOverlay = null;
+            if (_fadeRect is not null) _fadeRect.Visible = true;
+            foreach (Node3D actor in hiddenActors) if (GodotObject.IsInstanceValid(actor)) actor.Visible = true;
             _launchedBattleFormation = -1;
             _eventHost?.ClearActiveBattle();
             if (GodotObject.IsInstanceValid(battle)) battle.QueueFree();
@@ -4779,7 +5379,6 @@ public partial class StageScene : Node3D
                     // All 4 prologues complete: converge all 4 Drifters on the Runaway Express for the Janus/Dario/Romero finale!
                     if (_content.Catalog is { } cat) _content.World.ConvergeFullParty(cat);
                     Load("d50.bin", 910);
-                    ShowChapterTitleCard("RUNAWAY EXPRESS", "Fateful Encounter — Janus Cascade");
                     StartBattleOverlay(Wild3World.StoryBossFormation(Wild3StoryBeat.TrainHeistJanus));
                     return;
                 }
@@ -4788,7 +5387,6 @@ public partial class StageScene : Node3D
                 {
                     _content.World.AdvanceStoryBeat(Wild3StoryBeat.Chapter1Filgaia);
                     if (_bgmPlayer is not null) { _bgmPlayer.VolumeDb = _content.EffectiveBgmVolumeDb; _bgmPlayer.StreamPaused = false; }
-                    ShowChapterTitleCard("CHAPTER 1", "The World of Filgaia");
                     if (!InOverworld) ToggleWorldMap();
                     RefreshEcnHud();
                     return;
@@ -4839,47 +5437,36 @@ public partial class StageScene : Node3D
         if (_sfxPlayer is not null) { _sfxPlayer.Stop(); _sfxPlayer.Stream = null; }
     }
 
-    private void UpdateDialoguePortrait(int portraitId, string speaker)
+    /// <summary>Shows the bust a text names with <c>&lt;1D&gt;</c>, read out of the stage's own event image, or none.</summary>
+    private void UpdateDialoguePortrait(int bust)
     {
-        if (_portraitFrame is null || _portraitRect is null || _portraitInitial is null) return;
-        int drifterSlot = speaker switch
+        if (_portraitFrame is null || _portraitRect is null) return;
+        Texture2D? texture = null;
+        if (bust >= 0 && _eventImage is { } image && !_bustTextures.TryGetValue((image, bust), out texture))
         {
-            "Virginia" or "Young Girl" => 0,
-            "Jet" => 1,
-            "Clive" => 2,
-            "Gallows" => 3,
-            _ => (portraitId is >= 0 and <= 3 ? portraitId : -1),
-        };
-        bool show = drifterSlot >= 0;
-        _portraitFrame.Visible = show;
-        if (!show) return;
-        int slot = drifterSlot;
-        Texture2D? portrait = _content.LoadPortraitTile(slot);
-        if (portrait is not null)
-            _portraitRect.Texture = portrait;
-        string tag = speaker.Length > 0 ? speaker : $"#{portraitId}";
-        _portraitInitial.Text = tag.Length > 8 ? tag[..8] : tag;
-        _portraitInitial.Visible = portrait is null;
-        Color accent = speaker switch
-        {
-            "Virginia" or "Young Girl" => new Color(0.95f, 0.42f, 0.52f),
-            "Jet" => new Color(0.96f, 0.72f, 0.28f),
-            "Clive" => new Color(0.45f, 0.72f, 0.96f),
-            "Gallows" => new Color(0.38f, 0.88f, 0.62f),
-            _ => new Color(0.95f, 0.78f, 0.34f),
-        };
-        if (_portraitFrame.GetThemeStylebox("panel") is StyleBoxFlat sb)
-            sb.BorderColor = accent;
-        if (_speakerLabel is not null)
-            _speakerLabel.Modulate = accent;
-        if (_speakerDivider is not null)
-            _speakerDivider.Color = new Color(accent.R, accent.G, accent.B, 0.75f);
+            texture = image.DecodeBust(bust) is { } rgba
+                ? ImageTexture.CreateFromImage(Image.CreateFromData(Wild3EventImage.BustWidth, Wild3EventImage.BustHeight, false, Image.Format.Rgba8, rgba))
+                : null;
+            _bustTextures[(image, bust)] = texture;
+        }
+        _portraitRect.Texture = texture;
+        _portraitFrame.Visible = texture is not null;
+        DialogueBust = texture is null ? -1 : bust;
     }
+
+    private readonly Dictionary<(Wild3EventImage, int), Texture2D?> _bustTextures = [];
+
+    /// <summary>How many busts each Drifter has at the front of an event image's Drifter busts.</summary>
+    private const int DrifterBusts = 4;
+
+    /// <summary>The bust number the dialogue window shows, or -1 for none.</summary>
+    public int DialogueBust { get; private set; } = -1;
 
     private void UpdateCompassHud()
     {
         if (_compassPanel is null || _compassLabel is null) return;
         bool overlayActive = ScriptCutsceneActive
+            || _scriptHidesFieldDisplay
             || PrologueSelectOpen
             || (_dialoguePanel?.Visible ?? false)
             || (_campPanel?.Visible ?? false)
@@ -4888,6 +5475,7 @@ public partial class StageScene : Node3D
             || BattleOverlayOpen
             || EndingMoviePlaying;
         _compassPanel.Visible = !overlayActive;
+        UpdateFieldCounters(!overlayActive && !InOverworld && _field is not null && _field.Actors.ContainsKey("0"));
         if (overlayActive) return;
         int leaderIdx = ActiveDrifterIndex();
         if (_lastCompassLeader != leaderIdx && _compassPortraitFrame is not null)
@@ -4988,334 +5576,6 @@ public partial class StageScene : Node3D
         return hit ? bestY : fallbackY;
     }
 
-    private void SpawnStageFieldProps3D(Wild3StageMesh? ground = null)
-    {
-        if (_stagePropsRoot is not null && GodotObject.IsInstanceValid(_stagePropsRoot))
-            _stagePropsRoot.QueueFree();
-        _stagePropsRoot = null;
-        _stageChestNode = null;
-        _stageChestLid = null;
-        if (ScriptCutsceneActive || string.Equals(StageName, "d50.bin", StringComparison.OrdinalIgnoreCase)) return;
-        _saveGemNode = null;
-        _saveGemCrystal = null;
-        _stageChestId = -1;
-        if (InOverworld) return;
-
-        _stagePropsRoot = new Node3D { Name = "StageFieldProps", Visible = false };
-        Vector3 origin = _field.Actors.TryGetValue("0", out Node3D? pNode) ? pNode.Position : Vector3.Zero;
-        _stageChestId = Math.Abs((StageName.Length > 0 ? StageName : "stage").GetHashCode()) % 318;
-        bool opened = _content.World.IsChestOpened(_stageChestId);
-
-        var chestWood = CreateCelMaterial(new Color(0.36f, 0.21f, 0.11f), 0.52f);
-        var goldTrim = CreateCelMaterial(new Color(0.64f, 0.48f, 0.20f), 0.38f);
-
-        // 1. Interactive 3D Treasure Chest (grounded on a real floor tile in static rooms)
-        float chestX = origin.X + 26f, chestZ = origin.Z - 14f;
-        float chestY = SampleGroundSurfaceY(ground, chestX, chestZ, origin.Y);
-        bool PropFootprintClear(float px, float pz, float refY, float halfR, out float floorY)
-        {
-            floorY = refY;
-            if (!TrySampleRoomFloorY(px, pz, refY, out float cy) || MathF.Abs(cy - refY) > 12f) return false;
-            if (!TrySampleRoomFloorY(px - halfR, pz, cy, out float ly) || MathF.Abs(ly - cy) > 4f) return false;
-            if (!TrySampleRoomFloorY(px + halfR, pz, cy, out float ry) || MathF.Abs(ry - cy) > 4f) return false;
-            if (!TrySampleRoomFloorY(px, pz - halfR, cy, out float by) || MathF.Abs(by - cy) > 4f) return false;
-            if (!TrySampleRoomFloorY(px, pz + halfR, cy, out float fy2) || MathF.Abs(fy2 - cy) > 4f) return false;
-            for (int bi = 0; bi < _roomLosBlockers.Count; bi++)
-            {
-                var b = _roomLosBlockers[bi];
-                if (b.X1 >= px - halfR && b.X0 <= px + halfR && b.Y1 >= cy + 3f && b.Y0 <= cy + 24f && b.Z1 >= pz - halfR && b.Z0 <= pz + halfR)
-                    return false;
-            }
-            floorY = cy;
-            return true;
-        }
-        bool chestGrounded = !_hasStaticRoomBounds;
-        if (_hasStaticRoomBounds)
-        {
-            (float dx, float dz)[] chestOffsets = [(-26f, -8f), (26f, -8f), (-24f, 10f), (24f, 10f), (-36f, -6f), (36f, -6f), (-22f, 0f), (22f, 0f), (-18f, -6f), (-18f, 6f), (18f, -6f), (18f, 6f), (-14f, 0f), (14f, 0f), (0f, -18f), (0f, 18f)];
-            foreach ((float dx, float dz) in chestOffsets)
-            {
-                if (PropFootprintClear(origin.X + dx, origin.Z + dz, origin.Y, 6f, out float fy))
-                {
-                    chestX = origin.X + dx; chestZ = origin.Z + dz; chestY = fy;
-                    chestGrounded = true;
-                    break;
-                }
-            }
-            if (!chestGrounded)
-            {
-                foreach ((float dx, float dz) in chestOffsets)
-                {
-                    if (TrySampleRoomFloorY(origin.X + dx, origin.Z + dz, origin.Y, out float fy) && MathF.Abs(fy - origin.Y) <= 12f)
-                    {
-                        chestX = origin.X + dx; chestZ = origin.Z + dz; chestY = fy;
-                        chestGrounded = true;
-                        break;
-                    }
-                }
-            }
-            if (!chestGrounded)
-            {
-                chestX = origin.X - 14f; chestZ = origin.Z; chestY = origin.Y;
-            }
-        }
-        _retailChestBaseMesh ??= BuildRetailMapPropMesh(9, 9);
-        _retailChestLidMesh ??= BuildRetailMapPropMesh(9, 10);
-        _stageChestNode = new Node3D { Name = "StageTreasureChest", Position = new Vector3(chestX, chestY, chestZ), Scale = new Vector3(0.68f, 0.68f, 0.68f) };
-        _stageChestNode.AddChild(new MeshInstance3D
-        {
-            Name = "ChestGroundShadow",
-            Mesh = new QuadMesh { Size = new Vector2(18f, 18f), Orientation = PlaneMesh.OrientationEnum.Y },
-            Position = new Vector3(0f, 0.35f, 0f),
-            MaterialOverride = GetSoftShadowMaterial(),
-        });
-        _stageChestNode.AddChild(new MeshInstance3D
-        {
-            Name = "ChestHalo",
-            Visible = false,
-            Mesh = new TorusMesh { InnerRadius = 7.4f, OuterRadius = 8.4f },
-            Position = new Vector3(0f, 0.4f, 0f),
-            MaterialOverride = CreateEmissiveMaterial(new Color(1.0f, 0.86f, 0.30f, 0.80f), new Color(1.0f, 0.82f, 0.24f), 1.4f, alpha: true),
-        });
-        if (_retailChestBaseMesh is not null && _retailChestLidMesh is not null)
-        {
-            const float cScale = 0.28f;
-            _stageChestNode.AddChild(new MeshInstance3D
-            {
-                Name = "RetailChestBase",
-                Mesh = _retailChestBaseMesh,
-                Scale = new Vector3(cScale, cScale, cScale),
-                Position = new Vector3(0f, 32f * cScale, 18.5f * cScale),
-            });
-            _stageChestLid = new Node3D { Name = "ChestLid", Position = new Vector3(0f, 32f * cScale, 18.5f * cScale) };
-            _stageChestLid.AddChild(new MeshInstance3D
-            {
-                Name = "RetailChestLid",
-                Mesh = _retailChestLidMesh,
-                Scale = new Vector3(cScale, cScale, cScale),
-            });
-        }
-        else
-        {
-            _stageChestNode.AddChild(new MeshInstance3D
-            {
-                Mesh = new BoxMesh { Size = new Vector3(11f, 7f, 8f) },
-                Position = new Vector3(0f, 3.5f, 0f),
-                MaterialOverride = chestWood,
-            });
-            _stageChestLid = new Node3D { Name = "ChestLid", Position = new Vector3(0f, 7f, -4f) };
-            _stageChestLid.AddChild(new MeshInstance3D
-            {
-                Mesh = new BoxMesh { Size = new Vector3(11.2f, 2.8f, 8.2f) },
-                Position = new Vector3(0f, 1.4f, 4f),
-                MaterialOverride = goldTrim,
-            });
-        }
-        if (opened) _stageChestLid.RotationDegrees = new Vector3(-75f, 0f, 0f);
-        _stageChestNode.AddChild(_stageChestLid);
-        _stageChestNode.AddChild(new Label3D
-        {
-            Name = "ChestTag",
-            Text = "Chest",
-            Visible = false,
-            Position = new Vector3(0f, 15f, 0f),
-            Billboard = BaseMaterial3D.BillboardModeEnum.Enabled,
-            NoDepthTest = true,
-            PixelSize = 0.14f,
-            FontSize = 36,
-            Modulate = new Color(1.0f, 0.90f, 0.42f),
-            OutlineModulate = Colors.Black,
-            OutlineSize = 8,
-        });
-        _stagePropsRoot.AddChild(_stageChestNode);
-
-        // 2. Spinning Blue Crystal Save Gem (grounded on a real floor tile in static rooms)
-        float gemX = origin.X - 26f, gemZ = origin.Z - 14f;
-        float gemY = SampleGroundSurfaceY(ground, gemX, gemZ, origin.Y);
-        if (_hasStaticRoomBounds)
-        {
-            (float dx, float dz)[] gemOffsets = [(-44f, -12f), (-34f, 18f), (34f, -12f), (34f, 18f), (-48f, 6f), (48f, 6f), (-28f, -22f), (28f, -22f), (40f, 0f), (-40f, 0f)];
-            bool placedGem = false;
-            foreach ((float dx, float dz) in gemOffsets)
-            {
-                float gx = origin.X + dx, gz = origin.Z + dz;
-                float distSq = (gx - chestX) * (gx - chestX) + (gz - chestZ) * (gz - chestZ);
-                if (distSq < 22f * 22f) continue;
-                if (PropFootprintClear(gx, gz, origin.Y, 6f, out float fy))
-                {
-                    gemX = gx; gemZ = gz; gemY = fy;
-                    placedGem = true;
-                    break;
-                }
-            }
-            if (!placedGem)
-            {
-                foreach ((float dx, float dz) in gemOffsets)
-                {
-                    float gx = origin.X + dx, gz = origin.Z + dz;
-                    float distSq = (gx - chestX) * (gx - chestX) + (gz - chestZ) * (gz - chestZ);
-                    if (distSq < 22f * 22f) continue;
-                    if (TrySampleRoomFloorY(gx, gz, origin.Y, out float fy) && MathF.Abs(fy - origin.Y) <= 12f)
-                    {
-                        gemX = gx; gemZ = gz; gemY = fy;
-                        break;
-                    }
-                }
-            }
-        }
-        _saveGemNode = new Node3D { Name = "StageSaveGem", Position = new Vector3(gemX, gemY, gemZ), Scale = new Vector3(0.68f, 0.68f, 0.68f) };
-        var pedMat = new StandardMaterial3D
-        {
-            AlbedoColor = new Color(0.42f, 0.40f, 0.38f),
-            DiffuseMode = BaseMaterial3D.DiffuseModeEnum.Toon,
-            Roughness = 0.85f,
-        };
-        var pedTrimMat = new StandardMaterial3D
-        {
-            AlbedoColor = new Color(0.56f, 0.52f, 0.46f),
-            DiffuseMode = BaseMaterial3D.DiffuseModeEnum.Toon,
-            Roughness = 0.78f,
-        };
-        _saveGemNode.AddChild(new MeshInstance3D
-        {
-            Mesh = new CylinderMesh { TopRadius = 7.2f, BottomRadius = 8.0f, Height = 2.4f, RadialSegments = 12 },
-            Position = new Vector3(0f, 1.2f, 0f),
-            MaterialOverride = pedTrimMat,
-        });
-        _saveGemNode.AddChild(new MeshInstance3D
-        {
-            Mesh = new CylinderMesh { TopRadius = 5.2f, BottomRadius = 6.4f, Height = 5.4f, RadialSegments = 12 },
-            Position = new Vector3(0f, 5.1f, 0f),
-            MaterialOverride = pedMat,
-        });
-        _saveGemNode.AddChild(new MeshInstance3D
-        {
-            Mesh = new CylinderMesh { TopRadius = 5.8f, BottomRadius = 5.4f, Height = 1.2f, RadialSegments = 12 },
-            Position = new Vector3(0f, 8.2f, 0f),
-            MaterialOverride = pedTrimMat,
-        });
-        var gemMat = new StandardMaterial3D
-        {
-            AlbedoColor = new Color(0.28f, 0.78f, 1.0f),
-            EmissionEnabled = true,
-            Emission = new Color(0.22f, 0.68f, 1.0f),
-            EmissionEnergyMultiplier = 1.8f,
-            Roughness = 0.15f,
-        };
-        _saveGemNode.AddChild(new MeshInstance3D
-        {
-            Name = "SaveGemGroundShadow",
-            Mesh = new QuadMesh { Size = new Vector2(20f, 20f), Orientation = PlaneMesh.OrientationEnum.Y },
-            Position = new Vector3(0f, 0.35f, 0f),
-            MaterialOverride = GetSoftShadowMaterial(),
-        });
-        _saveGemNode.AddChild(new MeshInstance3D
-        {
-            Name = "SaveGemAuraRing",
-            Visible = false,
-            Mesh = new TorusMesh { InnerRadius = 8.2f, OuterRadius = 9.4f },
-            Position = new Vector3(0f, 0.4f, 0f),
-            MaterialOverride = CreateEmissiveMaterial(new Color(0.28f, 0.88f, 1.0f, 0.85f), new Color(0.24f, 0.82f, 1.0f), 1.7f, alpha: true),
-        });
-        _saveGemCrystal = new MeshInstance3D
-        {
-            Mesh = new CylinderMesh { TopRadius = 0.05f, BottomRadius = 4.2f, Height = 7.5f, RadialSegments = 6 },
-            Position = new Vector3(0f, 17.5f, 0f),
-            MaterialOverride = gemMat,
-        };
-        _saveGemCrystal.AddChild(new MeshInstance3D
-        {
-            Name = "LowerCrystal",
-            Mesh = new CylinderMesh { TopRadius = 4.2f, BottomRadius = 0.05f, Height = 7.5f, RadialSegments = 6 },
-            Position = new Vector3(0f, -7.5f, 0f),
-            MaterialOverride = gemMat,
-        });
-        _saveGemNode.AddChild(_saveGemCrystal);
-        _saveGemNode.AddChild(new Label3D
-        {
-            Name = "SaveGemTag",
-            Text = "Save Gem",
-            Visible = false,
-            Position = new Vector3(0f, 25f, 0f),
-            Billboard = BaseMaterial3D.BillboardModeEnum.Enabled,
-            NoDepthTest = true,
-            PixelSize = 0.14f,
-            FontSize = 36,
-            Modulate = new Color(0.58f, 0.92f, 1.0f),
-            OutlineModulate = Colors.Black,
-            OutlineSize = 8,
-        });
-        _stagePropsRoot.AddChild(_saveGemNode);
-
-        // 3. Real decoded PS2 3D field object mesh from STG/STGOBJ.BIN (entries 40 / 30 / 25) textured with sheet 0
-        int[] relicSlots = [40, 30, 25, 35];
-        int pickSlot = relicSlots[Math.Abs((StageName.Length > 0 ? StageName : "stage").GetHashCode()) % relicSlots.Length];
-        ArrayMesh? relicMesh = _content.LoadStageObjectMesh(pickSlot)
-            ?? _content.LoadStageObjectMesh(40)
-            ?? _content.LoadStageObjectMesh(30);
-        if (relicMesh is not null)
-        {
-            Aabb bounds = relicMesh.GetAabb();
-            float maxDim = Math.Max(1f, Math.Max(bounds.Size.X, Math.Max(bounds.Size.Y, bounds.Size.Z)));
-            float sc = 18f / maxDim;
-            var relicMat = new StandardMaterial3D
-            {
-                AlbedoColor = new Color(0.96f, 0.90f, 0.78f),
-                VertexColorUseAsAlbedo = true,
-                DiffuseMode = BaseMaterial3D.DiffuseModeEnum.Toon,
-                Roughness = 0.75f,
-                CullMode = BaseMaterial3D.CullModeEnum.Disabled,
-            };
-            var relicNode = new Node3D { Name = "StageRetailObject3D", Visible = false, Position = origin + new Vector3(0f, 0f, -26f) };
-            relicNode.AddChild(new MeshInstance3D
-            {
-                Mesh = relicMesh,
-                Scale = new Vector3(sc, sc, sc),
-                Position = new Vector3(-bounds.GetCenter().X * sc, -bounds.Position.Y * sc, -bounds.GetCenter().Z * sc),
-                MaterialOverride = relicMat,
-            });
-            _stagePropsRoot.AddChild(relicNode);
-        }
-
-        _field.AddChild(_stagePropsRoot);
-    }
-
-    /// <summary>Interacts with the nearest stage 3D Treasure Chest or Save Gem within <paramref name="maxDistance"/>.</summary>
-    public string TryInteractStageProp(float maxDistance = 42f)
-    {
-        if (InOverworld) return "";
-        Vector3 pPos = _field.Actors.TryGetValue("0", out Node3D? pNode) ? pNode.Position : Vector3.Zero;
-        if (_stageChestNode is not null && GodotObject.IsInstanceValid(_stageChestNode)
-            && _stageChestId >= 0 && !_content.World.IsChestOpened(_stageChestId)
-            && pPos.DistanceTo(_stageChestNode.Position) <= maxDistance)
-        {
-            if (_content.World.OpenChest(_stageChestId, 1, 1))
-            {
-                _content.World.Gella += 150;
-                if (_stageChestLid is not null && GodotObject.IsInstanceValid(_stageChestLid))
-                    _stageChestLid.RotationDegrees = new Vector3(-75f, 0f, 0f);
-                if (_stageChestNode.GetNodeOrNull<Label3D>("ChestTag") is { } chestTag)
-                    chestTag.Visible = false;
-                if (_stageChestNode.GetNodeOrNull<Node3D>("ChestHalo") is { } chestHalo)
-                    chestHalo.Visible = false;
-                _campStatus = $"Opened Chest! +Heal Berry & +150 Gella ({_content.World.OpenedChestCount}/318)";
-                RefreshEcnHud();
-                return _campStatus;
-            }
-        }
-        if (_saveGemNode is not null && GodotObject.IsInstanceValid(_saveGemNode)
-            && pPos.DistanceTo(_saveGemNode.Position) <= maxDistance)
-        {
-            _content.World.RestAtInn(0);
-            ReloadAllCampArms();
-            SaveFromCamp();
-            _campStatus = "Save Gem: Party HP/ARM restored & saved to Slot 0!";
-            RefreshEcnHud();
-            return _campStatus;
-        }
-        return "";
-    }
-
     /// <summary>Starts the retail D50 New Runaway Express opening cutscene ("The Sting") leading into the 4-Drifter Prologue Select.</summary>
     private static bool HasDialogueLetters(string text)
     {
@@ -5337,237 +5597,184 @@ public partial class StageScene : Node3D
     {
         string cleaned = CleanRetailEventText(raw);
         if (cleaned.Length == 0) return [];
-        string[] parts = cleaned.Split('@', StringSplitOptions.RemoveEmptyEntries);
+        // a form feed clears the window for the next page; each '@' opens a page under the corner quote, and stays at
+        // its head for the page to be drawn so
+        string[] parts = System.Text.RegularExpressions.Regex.Split(cleaned, "\f|(?=@)");
         var pages = new List<string>(parts.Length);
         foreach (string part in parts)
         {
             string trimmed = part.Trim();
-            if (trimmed.Length > 0) pages.Add(trimmed);
+            if (trimmed.Trim('@').Trim().Length > 0) pages.Add(trimmed);
         }
         return pages.Count > 0 ? pages.ToArray() : [cleaned];
     }
 
     private void ShowCurrentDialoguePage()
     {
+        // a text that turns its own pages holds each one for its own frames; a page with no hold waits for the button
+        if (_dialoguePageHolds is { } pageHolds && _dialoguePageIndex < pageHolds.Length)
+            _dialogueAutoAdvanceTimer = pageHolds[_dialoguePageIndex] * Ps2FrameSeconds;
         if (_dialogueLabel is null || _dialoguePanel is null) return;
         string page = _dialoguePageIndex >= 0 && _dialoguePageIndex < _dialoguePages.Length ? _dialoguePages[_dialoguePageIndex] : "";
-        string wrapped = _content.RetailFont is { } rf ? rf.WrapText(page, 370f, Wild3FontFace.Compact16) : page;
+        // The disc breaks its own lines; a speaker's lines open with a corner quote and the lines under it are set in by
+        // the quote's width, as the retail window sets them.
+        bool spoken = !_windowIsAnnouncement && _activeDialogueSpeaker.Length > 0;
+        // a page the disc opens with '@' is set under the corner quote, with a speaker or without: d01's book reads
+        // "「Just like birds of passage," in a window of no speaker (676 s); narration has no '@' and no quote
+        bool quoted = page.StartsWith('@');
+        if (quoted) page = page[1..].TrimStart();
+        string wrapped = _content.RetailFont is { } rf ? rf.WrapText(page, spoken ? 400f : 560f, Wild3FontFace.Main24) : page;
+        if (quoted && HasDialogueLetters(wrapped)) wrapped = "\u300C" + wrapped.Replace("\n", "\n  ");
+        // a notice's later lines hang under the text after its star: the library's notice sets them 17 pixels in
+        else if (wrapped.StartsWith('*')) wrapped = wrapped.Replace("\n", "\n" + Runtime.RetailContent.NoticeIndent);
         _dialogueLabel.Text = wrapped;
         _dialogueRevealChars = 0f;
         _dialogueLabel.VisibleCharacters = 0;
         bool show = HasDialogueLetters(wrapped);
         _dialoguePanel.Visible = show;
-        if (show) UpdateSpeechBalloonPosition();
+        if (show) LayoutDialogueWindow();
+    }
+
+    /// <summary>
+    /// Lays the dialogue layer over the 4:3 picture. A speaker's lines sit in the retail window; an announcement has no
+    /// window and no speaker, and its bare white lines sit at the picture's top left, as the retail opening shows them.
+    /// </summary>
+    private ColorRect? _captionTopBar;
+
+    /// <summary>The black bar over a narration band's scene, measured off the longplay: 41 of the 448 lines.</summary>
+    private const float CaptionTopBarHeight = 41f;
+
+    /// <summary>True while the black bar across the top of a narration band is drawn.</summary>
+    /// <summary>The mesh a script NPC is drawn with now, or null when the actor has none.</summary>
+    public Mesh? ScriptActorMesh(int actorId) =>
+        _scriptActors.TryGetValue(actorId, out Node3D? n) && GodotObject.IsInstanceValid(n) ? n.GetNodeOrNull<MeshInstance3D>("NpcMesh")?.Mesh : null;
+
+    /// <summary>A script actor's height scale, or 0 when the actor is not out.</summary>
+    public float ScriptActorScale(int actorId) =>
+        _scriptActors.TryGetValue(actorId, out Node3D? n) && GodotObject.IsInstanceValid(n) ? n.Scale.Y : 0f;
+
+    /// <summary>The texture a script NPC's first surface is drawn with now, its override included.</summary>
+    public Texture2D? ScriptActorTexture(int actorId) =>
+        _scriptActors.TryGetValue(actorId, out Node3D? n) && GodotObject.IsInstanceValid(n) && n.GetNodeOrNull<MeshInstance3D>("NpcMesh") is { Mesh: { } m } mi
+            ? ((mi.GetSurfaceOverrideMaterial(0) ?? m.SurfaceGetMaterial(0)) as StandardMaterial3D)?.AlbedoTexture
+            : null;
+
+    public bool CaptionTopBarVisible => _dialoguePanel is { Visible: true } && _captionTopBar is { Visible: true };
+
+    private void LayoutDialogueWindow()
+    {
+        if (_dialoguePanel is null || _dialogueLabel is null || !_dialoguePanel.Visible) return;
+        Vector2 vp = GetViewport()?.GetVisibleRect().Size ?? new Vector2(1280f, 720f);
+        // the console's 640 by 448 picture fills a 4:3 frame, so its pixels are wider than they are tall
+        float frameWidth = vp.Y * 4f / 3f;
+        _dialoguePanel.Scale = new Vector2(frameWidth / 640f, vp.Y / 448f);
+        _dialoguePanel.Position = new Vector2((vp.X - frameWidth) * 0.5f, 0f);
+        bool announcement = _windowIsAnnouncement || (_activeDialogueSpeaker.Length == 0 && !_windowFramed);
+        if (_speakerTab is not null && _speakerLabel is not null)
+        {
+            // the tab fits the speaker's name, with the slant of its right edge after it
+            float right = 34f + _speakerLabel.GetMinimumSize().X + 6f;
+            _speakerTab.Polygon = [new(26f, 293f), new(26f, 267f), new(right, 267f), new(right + 16f, 283f), new(right + 16f, 293f)];
+            if (_speakerTabRim is not null) { _speakerTabRim.Points = [new(25f, 291f), new(25f, 266f), new(right + 0.5f, 266f), new(right + 17f, 282.5f), new(right + 17f, 291f)]; _speakerTabRim.Visible = _speakerTab.Visible; }
+            if (_speakerTabUnderline is not null) { _speakerTabUnderline.Points = [new(26f, 285f), new(right + 16f, 285f)]; _speakerTabUnderline.Visible = _speakerTab.Visible; }
+        }
+        if (_dialogueWindow is not null) _dialogueWindow.Visible = !announcement;
+        _dialogueLabel.Position = announcement ? _announcementTextAt ?? AnnouncementTextAt : DialogueTextAt;
+        // a notice window's lines are 26 apart: the library's notice's three lines start at 49, 75 and 100
+        _dialogueLabel.AddThemeConstantOverride("line_spacing", announcement && _announcementTextAt is not null ? 2 : 3);
+        _dialogueLabel.Size = announcement ? new Vector2(600f, 200f) : new Vector2(420f, 124f);
+        _dialogueLabel.HorizontalAlignment = HorizontalAlignment.Left;
+        _dialogueLabel.VerticalAlignment = VerticalAlignment.Top;
+        Rect2? box = announcement ? _captionBox : null;
+        if (box is { } caption)
+        {
+            if (_captionFill is null)
+            {
+                _captionFill = new ColorRect { Name = "CaptionBox", Color = Colors.Black, MouseFilter = Control.MouseFilterEnum.Ignore };
+                _dialoguePanel.AddChild(_captionFill);
+                _dialoguePanel.MoveChild(_captionFill, 0);
+            }
+            _captionFill.Position = caption.Position;
+            _captionFill.Size = caption.Size;
+            // a band across the foot of the screen comes with a black bar across its top: in the longplay Boot Hill's
+            // narration shows the scene between line 41 and its band, and the bar goes with the band
+            bool band = caption.Position.X <= 0f && caption.Size.X >= 640f && caption.End.Y >= 440f;
+            if (_captionTopBar is null)
+            {
+                _captionTopBar = new ColorRect { Name = "CaptionTopBar", Color = Colors.Black, Size = new Vector2(640f, CaptionTopBarHeight), MouseFilter = Control.MouseFilterEnum.Ignore };
+                _dialoguePanel.AddChild(_captionTopBar);
+                _dialoguePanel.MoveChild(_captionTopBar, 0);
+            }
+            _captionTopBar.Visible = band;
+            // and the band's black runs on to the foot of the screen
+            if (band) _captionFill.Size = new Vector2(640f, 448f - caption.Position.Y);
+            _dialogueLabel.Position = caption.Position;
+            _dialogueLabel.Size = caption.Size;
+            _dialogueLabel.HorizontalAlignment = HorizontalAlignment.Center;
+            _dialogueLabel.VerticalAlignment = VerticalAlignment.Center;
+        }
+        if (_captionFill is not null) _captionFill.Visible = box is not null;
+        if (_captionTopBar is not null && box is null) _captionTopBar.Visible = false;
+        _dialogueLabel.AddThemeColorOverride("font_color", announcement ? Colors.White : DialogueInk);
+        if (announcement)
+        {
+            _dialogueLabel.AddThemeColorOverride("font_shadow_color", new Color(0f, 0f, 0f, 0.8f));
+            _dialogueLabel.AddThemeConstantOverride("shadow_offset_x", 1);
+            _dialogueLabel.AddThemeConstantOverride("shadow_offset_y", 1);
+        }
         else
         {
-            if (_dialogueTail is not null) _dialogueTail.Visible = false;
-            if (_dialogueTailOutline is not null) _dialogueTailOutline.Visible = false;
+            // the retail lines carry a soft dark shadow down and to the right
+            _dialogueLabel.AddThemeColorOverride("font_shadow_color", new Color(DialogueInk, 0.45f));
+            _dialogueLabel.AddThemeConstantOverride("shadow_offset_x", 1);
+            _dialogueLabel.AddThemeConstantOverride("shadow_offset_y", 1);
         }
     }
 
-    private void UpdateSpeechBalloonPosition()
-    {
-        if (_dialoguePanel is null || !_dialoguePanel.Visible) return;
-        if (_windowIsAnnouncement)
-        {
-            if (_dialogueTail is not null) _dialogueTail.Visible = false;
-            if (_dialogueTailOutline is not null) _dialogueTailOutline.Visible = false;
-            return;
-        }
-        Vector2 vp = GetViewport()?.GetVisibleRect().Size ?? new Vector2(1280f, 720f);
-        if (vp.X < 320f || vp.Y < 200f) vp = new Vector2(1280f, 720f);
-        Vector2 panelSize = _dialoguePanel.GetCombinedMinimumSize();
-        float bw = Math.Clamp(MathF.Max(panelSize.X, 360f), 340f, 450f);
-        float bh = Math.Clamp(MathF.Max(panelSize.Y, 88f), 88f, 190f);
-        _dialoguePanel.Size = new Vector2(bw, bh);
-
-        // Resolve the 3D world head anchor of the active speaker for Wild Arms 3 comic speech balloons.
-        Node3D? speakerNode = null;
-        float headOffsetY = 98f;
-        if (_activeDialogueSpeaker.Equals("Attendant", StringComparison.OrdinalIgnoreCase)
-            || _activeDialogueSpeaker.Equals("Tony", StringComparison.OrdinalIgnoreCase))
-        {
-            speakerNode = _field?.GetNodeOrNull<Node3D>("RetailTrainAttendant");
-            headOffsetY = 104f;
-        }
-        else if (_activeDialogueSpeaker.Equals("Young Girl", StringComparison.OrdinalIgnoreCase)
-            || _activeDialogueSpeaker.Equals("Virginia", StringComparison.OrdinalIgnoreCase))
-        {
-            if (_field is not null && _field.Actors.TryGetValue("0", out Node3D? p0))
-                speakerNode = p0;
-            headOffsetY = 96f;
-        }
-        else if (_activeDialogueSpeaker.Equals("Jet", StringComparison.OrdinalIgnoreCase))
-            speakerNode = _scriptActors.GetValueOrDefault(-101);
-        else if (_activeDialogueSpeaker.Equals("Clive", StringComparison.OrdinalIgnoreCase))
-            speakerNode = _scriptActors.GetValueOrDefault(-102);
-        else if (_activeDialogueSpeaker.Equals("Gallows", StringComparison.OrdinalIgnoreCase))
-            speakerNode = _scriptActors.GetValueOrDefault(-103);
-
-        Camera3D? cam = _field?.Camera;
-        if (speakerNode is not null && cam is not null)
-        {
-            Vector3 headWorld = speakerNode.GlobalPosition + new Vector3(0f, headOffsetY, 0f);
-            if (!cam.IsPositionBehind(headWorld))
-            {
-                Vector2 sp = cam.UnprojectPosition(headWorld);
-                float bx;
-                float by;
-                if (sp.Y < bh + 44f)
-                {
-                    // Foreground speaker's head is near the top of the frame: place balloon cleanly beside their head.
-                    bool placeLeft = sp.X > vp.X * 0.36f;
-                    bx = placeLeft
-                        ? Math.Clamp(sp.X - bw - 56f, 20f, vp.X - bw - 20f)
-                        : Math.Clamp(sp.X + 76f, 20f, vp.X - bw - 20f);
-                    by = 20f;
-                }
-                else
-                {
-                    bx = Math.Clamp(sp.X - bw * 0.5f, 24f, vp.X - bw - 24f);
-                    by = Math.Clamp(sp.Y - bh - 34f, 20f, vp.Y - bh - 92f);
-                }
-                _dialoguePanel.Position = new Vector2(bx, by);
-                if (_dialogueTail is not null && _dialogueTailOutline is not null)
-                {
-                    float tipX = Math.Clamp(sp.X, bx - 44f, bx + bw + 44f);
-                    float tipY = Math.Clamp(sp.Y - 2f, by + bh + 16f, by + bh + 44f);
-                    float baseY = by + bh - 2f;
-                    float leftX = Math.Clamp(tipX - 16f, bx + 22f, bx + bw - 48f);
-                    float rightX = leftX + 26f;
-                    _dialogueTailOutline.Polygon =
-                    [
-                        new Vector2(leftX - 3f, baseY),
-                        new Vector2(rightX + 3f, baseY),
-                        new Vector2(tipX, tipY + 4f),
-                    ];
-                    _dialogueTail.Polygon =
-                    [
-                        new Vector2(leftX, baseY - 2f),
-                        new Vector2(rightX, baseY - 2f),
-                        new Vector2(tipX, tipY),
-                    ];
-                    _dialogueTailOutline.Visible = true;
-                    _dialogueTail.Visible = true;
-                }
-                return;
-            }
-        }
-
-        // PA announcement / narration (no on-screen speaker): float top-left clear of seated Virginia with no tail.
-        _dialoguePanel.Position = new Vector2(44f, 20f);
-        if (_dialogueTail is not null) _dialogueTail.Visible = false;
-        if (_dialogueTailOutline is not null) _dialogueTailOutline.Visible = false;
-    }
-
+    /// <summary>
+    /// The retail Character Selection, laid out in the console's 640 by 448 pixels over the scene it opens in: the
+    /// "Character Selection" lettering at the top (picture 32 of slice 910: "Character" in rows 0 to 39, "Selection" in
+    /// rows 49 to 87, drawn side by side from (144, 10)), and one tan window at the foot naming the chosen Drifter and
+    /// their difficulty.
+    /// </summary>
     private void BuildPrologueSelectOverlay(FontFile? font)
     {
-        _prologuePanel = CreateWindowPanel(0.10f, 0.14f, 0.90f, 0.86f, visible: false, ignoreMouse: true);
-        var root = new VBoxContainer { MouseFilter = Control.MouseFilterEnum.Ignore };
-        root.AddThemeConstantOverride("separation", 14);
-
-        var title = new Label
+        _prologuePanel = new Control
         {
-            Text = "SELECT DRIFTER PROLOGUE",
-            HorizontalAlignment = HorizontalAlignment.Center,
-            Modulate = new Color(1.0f, 0.88f, 0.42f),
+            Name = "CharacterSelection",
+            Visible = false,
+            Size = new Vector2(640f, 448f),
+            ZIndex = 10,
             MouseFilter = Control.MouseFilterEnum.Ignore,
         };
-        ApplyFont(title, font, 24);
-        root.AddChild(title);
-
-        var cardRow = new HBoxContainer
-        {
-            Alignment = BoxContainer.AlignmentMode.Center,
-            MouseFilter = Control.MouseFilterEnum.Ignore,
-        };
-        cardRow.AddThemeConstantOverride("separation", 18);
-        for (int i = 0; i < 4; i++)
-        {
-            var card = new PanelContainer
-            {
-                CustomMinimumSize = new Vector2(150f, 168f),
-                MouseFilter = Control.MouseFilterEnum.Ignore,
-            };
-            card.AddThemeStyleboxOverride("panel", new StyleBoxFlat
-            {
-                BgColor = new Color(0.06f, 0.09f, 0.19f, 0.96f),
-                BorderColor = new Color(0.45f, 0.52f, 0.72f),
-                BorderWidthLeft = 2, BorderWidthRight = 2, BorderWidthTop = 2, BorderWidthBottom = 2,
-                ContentMarginLeft = 8, ContentMarginRight = 8, ContentMarginTop = 8, ContentMarginBottom = 8,
-            });
-            var col = new VBoxContainer
-            {
-                Alignment = BoxContainer.AlignmentMode.Center,
-                MouseFilter = Control.MouseFilterEnum.Ignore,
-            };
-            col.AddThemeConstantOverride("separation", 6);
-            var vpContainer = new SubViewportContainer
-            {
-                CustomMinimumSize = new Vector2(128f, 128f),
-                Stretch = true,
-                MouseFilter = Control.MouseFilterEnum.Ignore,
-            };
-            var vp = new SubViewport
-            {
-                Size = new Vector2I(160, 160),
-                OwnWorld3D = true,
-                TransparentBg = false,
-                RenderTargetUpdateMode = SubViewport.UpdateMode.WhenVisible,
-                Msaa3D = Viewport.Msaa.Msaa4X,
-            };
-            var env = new WorldEnvironment
-            {
-                Environment = new Godot.Environment
-                {
-                    BackgroundMode = Godot.Environment.BGMode.Color,
-                    BackgroundColor = new Color(0.06f, 0.09f, 0.20f),
-                    AmbientLightSource = Godot.Environment.AmbientSource.Color,
-                    AmbientLightColor = new Color(0.65f, 0.65f, 0.72f),
-                    AmbientLightEnergy = 0.9f,
-                },
-            };
-            vp.AddChild(env);
-            vp.AddChild(new DirectionalLight3D { RotationDegrees = new Vector3(-28f, 25f, 0f), LightEnergy = 1.15f, LightColor = new Color(1f, 0.96f, 0.90f) });
-            vp.AddChild(new DirectionalLight3D { RotationDegrees = new Vector3(-15f, -140f, 0f), LightEnergy = 0.55f, LightColor = new Color(0.75f, 0.85f, 1f) });
-            var cam = new Camera3D { Fov = 32f, Current = true };
-            vp.AddChild(cam);
-            var modelHolder = new Node3D { Name = "BustHolder" };
-            vp.AddChild(modelHolder);
-            vpContainer.AddChild(vp);
-
-            var lbl = new Label
-            {
-                Text = PrologueChoices[i].ShortName,
-                HorizontalAlignment = HorizontalAlignment.Center,
-                Modulate = Colors.White,
-                MouseFilter = Control.MouseFilterEnum.Ignore,
-            };
-            ApplyFont(lbl, font, 16);
-            col.AddChild(vpContainer);
-            col.AddChild(lbl);
-            card.AddChild(col);
-            cardRow.AddChild(card);
-            _prologueCards[i] = card;
-            _prologuePortraits[i] = new TextureRect { Visible = false };
-            _prologueNames[i] = lbl;
-        }
-        root.AddChild(cardRow);
-
-        _prologueLabel = new Label
-        {
-            HorizontalAlignment = HorizontalAlignment.Center,
-            SizeFlagsHorizontal = Control.SizeFlags.ExpandFill,
-            SizeFlagsVertical = Control.SizeFlags.ExpandFill,
-            AutowrapMode = TextServer.AutowrapMode.WordSmart,
-            Modulate = new Color(0.95f, 0.94f, 0.86f),
-            MouseFilter = Control.MouseFilterEnum.Ignore,
-        };
-        ApplyFont(_prologueLabel, font, 17);
-        root.AddChild(_prologueLabel);
-
-        _prologuePanel.AddChild(root);
+        // the longplay's window is Enter Name's, 592 by 58 from (24, 374), its line set in the 24-pixel face at full size
+        _prologuePanel.AddChild(TanWindow(new Rect2(24f, 374f, 592f, 58f)));
+        _prologueLabel = NameLabel("", new Vector2(24f, 384f), new Vector2(592f, 44f), 24);
+        _prologuePanel.AddChild(_prologueLabel);
         AddChild(_prologuePanel);
+    }
+
+    /// <summary>Puts the "Character Selection" lettering of the slice the selection opens in at the top.</summary>
+    private void ShowCharacterSelectionHeading()
+    {
+        if (_prologuePanel is null || _prologuePanel.HasNode("Heading")) return;
+        // D50's last slice, the cargo car the selection opens in, carries the lettering as its picture 32
+        if (_content.LoadSlicePictures(910) is not { Count: > 32 } pictures || !pictures[32].Sized) return;
+        var sheet = ImageTexture.CreateFromImage(Image.CreateFromData(pictures[32].Width, pictures[32].Height, false, Image.Format.Rgba8, pictures[32].Pixels));
+        var heading = new Control { Name = "Heading", MouseFilter = Control.MouseFilterEnum.Ignore };
+        heading.AddChild(new TextureRect
+        {
+            Texture = new AtlasTexture { Atlas = sheet, Region = new Rect2(0f, 0f, 175f, 40f) },
+            Position = new Vector2(144f, 10f),
+            MouseFilter = Control.MouseFilterEnum.Ignore,
+        });
+        heading.AddChild(new TextureRect
+        {
+            Texture = new AtlasTexture { Atlas = sheet, Region = new Rect2(0f, 49f, 163f, 39f) },
+            Position = new Vector2(333f, 10f),
+            MouseFilter = Control.MouseFilterEnum.Ignore,
+        });
+        _prologuePanel.AddChild(heading);
     }
 
     /// <summary>Opens the retail 4-Drifter Prologue Select overlay.</summary>
@@ -5577,7 +5784,10 @@ public partial class StageScene : Node3D
         _chapterCardTimer = 0f;
         if (_prologuePanel is null) return;
         SelectedPrologueIndex = Math.Clamp(_content.World.NextUncompletedPrologue(), 0, 3);
+        _prologueTaken = false;
+        ShowPrologueSelectParts(true);
         _prologuePanel.Visible = true;
+        ShowCharacterSelectionHeading();
         if (_ecnLabel is not null) _ecnLabel.Visible = false;
         RefreshPrologueSelect();
         UpdateCompassHud();
@@ -5586,85 +5796,37 @@ public partial class StageScene : Node3D
     public int SelectPrologueIndex(int delta)
     {
         SelectedPrologueIndex = ((SelectedPrologueIndex + delta) % 4 + 4) % 4;
+        if (_prologueSelectByScript) WriteScriptRegister(9, SelectedPrologueIndex);
         RefreshPrologueSelect();
         return SelectedPrologueIndex;
     }
 
     private void RefreshPrologueSelect()
     {
-        if (_prologueLabel is null) return;
-        for (int i = 0; i < 4; i++)
-        {
-            if (_prologueCards[i].FindChild("BustHolder", recursive: true, owned: false) is Node3D bustHolder && bustHolder.GetChildCount() == 0)
-            {
-                if (_content.LoadDrifterMesh(i) is { } dMesh)
-                {
-                    Aabb b = dMesh.GetAabb();
-                    Vector3 bc = b.GetCenter();
-                    float headMinY = b.Position.Y + b.Size.Y * 0.72f;
-                    double hx = 0, hz = 0;
-                    int hc = 0;
-                    for (int si = 0; si < dMesh.GetSurfaceCount(); si++)
-                    {
-                        Godot.Collections.Array arr = dMesh.SurfaceGetArrays(si);
-                        if (arr.Count > (int)Mesh.ArrayType.Vertex && arr[(int)Mesh.ArrayType.Vertex].AsVector3Array() is { } verts)
-                        {
-                            foreach (Vector3 v in verts)
-                            {
-                                if (v.Y >= headMinY) { hx += v.X; hz += v.Z; hc++; }
-                            }
-                        }
-                    }
-                    float cx = hc > 0 ? (float)(hx / hc) : bc.X;
-                    float cz = hc > 0 ? (float)(hz / hc) : bc.Z;
-                    float h = MathF.Max(1f, b.Size.Y);
-                    float s = 2.0f / h;
-                    // Face-forward yaw so each Drifter looks straight at the portrait camera.
-                    const float yawDeg = 180f;
-                    var pivot = new Node3D { RotationDegrees = new Vector3(0f, yawDeg, 0f) };
-                    pivot.AddChild(new MeshInstance3D
-                    {
-                        Mesh = dMesh,
-                        Scale = new Vector3(s, s, s),
-                        Position = new Vector3(-cx * s, -b.Position.Y * s, -cz * s),
-                    });
-                    bustHolder.AddChild(pivot);
-                    if (bustHolder.GetParent()?.GetNodeOrNull<Camera3D>("Camera3D") is { } bCam)
-                        bCam.LookAtFromPosition(new Vector3(0f, 1.56f, 1.85f), new Vector3(0f, 1.50f, 0f), Vector3.Up);
-                    else if (bustHolder.GetParent() is SubViewport svp)
-                    {
-                        foreach (Node ch in svp.GetChildren())
-                            if (ch is Camera3D pCam) { pCam.LookAtFromPosition(new Vector3(0f, 1.56f, 1.85f), new Vector3(0f, 1.50f, 0f), Vector3.Up); break; }
-                    }
-                }
-            }
-            bool selected = i == SelectedPrologueIndex;
-            bool cleared = (_content.World.CompletedPrologues & (1 << i)) != 0;
-            if (_prologueCards[i].GetThemeStylebox("panel") is StyleBoxFlat sb)
-            {
-                sb.BorderColor = selected ? new Color(1.0f, 0.86f, 0.32f) : new Color(0.38f, 0.44f, 0.62f);
-                sb.BgColor = selected ? new Color(0.11f, 0.16f, 0.30f, 0.98f) : new Color(0.05f, 0.08f, 0.16f, 0.94f);
-            }
-            _prologueNames[i].Text = $"{(selected ? "> " : "")}{PrologueChoices[i].ShortName}{(cleared ? " [CLEAR]" : "")}";
-            _prologueNames[i].Modulate = selected ? new Color(1.0f, 0.92f, 0.45f) : Colors.White;
-        }
-        var sel = PrologueChoices[SelectedPrologueIndex];
-        _prologueLabel.Text = string.Join("\n", new[]
-        {
-            $"Choose whose prologue begins on Filgaia ({_content.World.CompletedPrologueCount}/4 Complete)",
-            "",
-            $"{sel.Drifter}  —  {sel.Subtitle}",
-            $"Equipment: {sel.Gear}",
-            "",
-            "[Left/Right] Select Drifter    [Circle / Start] Begin Prologue",
-        });
+        if (_prologueLabel is null || _prologuePanel is null) return;
+        LayOverPicture(_prologuePanel);
+        int stars = PrologueDifficulty[SelectedPrologueIndex];
+        _prologueLabel.Text = $"{PrologueEpithets[SelectedPrologueIndex]}: Difficulty {new string('\u2605', stars)}{new string('\u2606', 3 - stars)}";
     }
 
     /// <summary>Starts the selected Drifter's solo prologue dungeon (D01 Virginia, D04 Jet, D02 Clive, D03 Gallows).</summary>
     public string ConfirmPrologueSelection()
     {
         int choice = Math.Clamp(SelectedPrologueIndex, 0, 3);
-        var sel = PrologueChoices[choice];
+        string stage = PrologueStages[choice];
+        if (_prologueSelectByScript && ScriptCutsceneActive)
+        {
+            // the script takes the choice from here
+            _prologueSelectByScript = false;
+            if (_content.Catalog is { } soloCatalog)
+                _content.World.SetPrologueSoloParty(soloCatalog, choice);
+            ShowPrologueSelectParts(false);
+            _prologueTaken = true;
+            WriteScriptRegister(9, choice);
+            WriteScriptRegister(8, 0);
+            return stage;
+        }
+        _prologueSelectByScript = false;
         if (_content.Catalog is { } catalog)
             _content.World.SetPrologueSoloParty(catalog, choice);
         _content.World.MapSlice = -1;
@@ -5672,7 +5834,7 @@ public partial class StageScene : Node3D
         {
             for (int i = 0; i < interp.Stages.Count; i++)
             {
-                if (string.Equals(interp.Stages[i].Name, sel.Stage, StringComparison.OrdinalIgnoreCase))
+                if (string.Equals(interp.Stages[i].Name, stage, StringComparison.OrdinalIgnoreCase))
                 {
                     _content.World.StageModule = i;
                     break;
@@ -5681,11 +5843,15 @@ public partial class StageScene : Node3D
         }
         if (_prologuePanel is not null) _prologuePanel.Visible = false;
         if (_ecnLabel is not null) _ecnLabel.Visible = false;
-        Load(sel.Stage, null);
+        if (_field is not null) _field.SetCameraScriptMode(false);
+        Load(stage, null);
         SyncFieldAvatarAppearance();
         UpdateCompassHud();
-        return sel.Stage;
+        return stage;
     }
+
+    // the stage's own warp into the room it opens in, when the room came from its scripts: the player stands where it says
+    private Wild3EventWarp? _firstOwnWarp;
 
     private int ResolveFirstOwnMapSlice(Wild3EventImage image, int stageIndex, int sliceCount)
     {
@@ -5714,7 +5880,11 @@ public partial class StageScene : Node3D
                             if (!sm.IsStaticRoom) continue;
                             int tris = 0;
                             foreach (Wild3StageModelPart p in sm.Parts) if (!p.IsAdditive) tris += p.Mesh.TriangleCount;
-                            if (tris >= 40) return w.MapSlice;
+                            if (tris >= 40)
+                            {
+                                _firstOwnWarp = w;
+                                return w.MapSlice;
+                            }
                         }
                     }
                     break;

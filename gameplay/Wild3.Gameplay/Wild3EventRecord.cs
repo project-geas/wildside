@@ -205,6 +205,14 @@ public sealed class Wild3EventRecord
                 case TextTag:
                     at++;
                     break;
+                case 0x13:                // <13>N: the question the text asks, drawn as a menu and not as text
+                    at += at + 1 < text.Length && text[at + 1] is >= (byte)'0' and <= (byte)'9' ? 2 : 1;
+                    break;
+                case (byte)'\\' when at + 1 < text.Length && text[at + 1] is (byte)'(' or (byte)')':
+                    // an escaped parenthesis is drawn as one; a bare one is the corner brackets of a title
+                    builder.Append(text[at + 1] == (byte)'(' ? '\uFF08' : '\uFF09');
+                    at += 2;
+                    break;
                 default:
                     builder.Append((char)c);
                     at++;
@@ -213,7 +221,8 @@ public sealed class Wild3EventRecord
         }
         string text2 = builder.ToString();
         // The disc marks the kind of a message with a byte of its own before the message begins.
-        if (text2.Length > 0 && (text2[0] == '@' || text2[0] == '*')) text2 = text2[1..];
+        // '@' opens a speaker's lines and is dropped; '*' opens a notice and the window draws it
+        if (text2.Length > 0 && text2[0] == '@') text2 = text2[1..];
         return text2;
     }
 }

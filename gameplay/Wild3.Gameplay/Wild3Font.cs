@@ -28,7 +28,9 @@ public enum Wild3FontFace
 /// Wild Arms 3's retail bitmap font read directly from the installed <c>SCUS_972.03</c> executable:
 /// <list type="bullet">
 /// <item>Character-to-slot table at <c>0x002B3490</c> (11 groups of <c>{u16 base, u16 firstSlot}</c>).</item>
-/// <item>Per-slot proportional metrics at <c>0x002B3876</c> (<c>{sbyte leftBearing, byte advance}</c>).</item>
+/// <item>Per-face, per-slot proportional metrics from <c>0x002B35D0</c>, one table of <c>0x2A6</c> bytes for each face
+/// style in turn (<c>{sbyte leftBearing, byte advance}</c>): the executable's layout reads
+/// <c>0x2B35D0 + style * 0x2A6 + slot * 2</c>.</item>
 /// <item>4-bit anti-aliased glyph bitmaps at <c>0x00477950</c> (24×24, 288 bytes/glyph) and <c>0x004BF170</c> (16×16, 128 bytes/glyph).</item>
 /// </list>
 /// </summary>
@@ -40,8 +42,11 @@ public sealed class Wild3Font
     /// <summary>Number of groups in the character-to-slot table.</summary>
     public const int GroupCount = 11;
 
-    /// <summary>Virtual address of the per-slot proportional metrics table (2 bytes per slot).</summary>
-    public const uint MetricsTableAddress = 0x002B3876;
+    /// <summary>Virtual address of the first face's per-slot proportional metrics table (2 bytes per slot).</summary>
+    public const uint MetricsTableAddress = 0x002B35D0;
+
+    /// <summary>How many bytes one face's metrics table takes; the faces' tables follow one another.</summary>
+    public const int MetricsTableStride = 0x2A6;
 
     /// <summary>Total number of glyph slots in the built-in font tables.</summary>
     public const int SlotCount = 340;
@@ -93,8 +98,12 @@ public sealed class Wild3Font
             '-' => 0x815B,
             '/' => 0x815E,
             '\'' => 0x8166,
-            '(' => 0x8169,
-            ')' => 0x816A,
+            // the routine draws a bare parenthesis as the white corner brackets that set off a title, 『 and 』, and only
+            // an escaped one (\( and \), which the text decoders turn into the full-width pair) as a parenthesis
+            '(' => 0x8177,
+            ')' => 0x8178,
+            '\uFF08' => 0x8169,
+            '\uFF09' => 0x816A,
             '<' => 0x8173,
             '>' => 0x8174,
             '@' => 0x8175,
@@ -145,14 +154,8 @@ public sealed class Wild3Font
     public float MeasureStringWidth(string text, Wild3FontFace face = Wild3FontFace.Main24)
     {
         if (string.IsNullOrEmpty(text)) return 0f;
-        float scale = GlyphSize(face) / 24f;
         float total = 0f;
-        foreach (char ch in text)
-        {
-            int slot = SlotOf(ch);
-            float adv = slot >= 0 ? Math.Max(4f, MetricsOf(slot).Advance * scale) : 8f * scale;
-            total += adv;
-        }
+        foreach (char ch in text) total += SlotOf(ch) >= 0 ? AdvanceOf(ch, face) : 7f;
         return total;
     }
 
@@ -183,10 +186,27 @@ public sealed class Wild3Font
         return string.Join("\n", lines);
     }
 
-        public Wild3GlyphMetrics MetricsOf(int slot)
+    /// <summary>
+    /// How far the executable's layout moves along after <paramref name="ch"/> in <paramref name="face"/>: the face's
+    /// metric advance less one, the space (0x8140) 8 less one. The fifth face (style 5) widens every glyph by 2 and its
+    /// space is 6; the compact face (style 4) gives the space 6 and every other glyph its advance less one.
+    /// </summary>
+    public int AdvanceOf(char ch, Wild3FontFace face = Wild3FontFace.Main24)
+    {
+        ushort code = AsciiToCode(ch);
+        bool space = code == 0x8140;
+        if (face == Wild3FontFace.Compact16) return space ? 6 : MetricsOf(SlotOfCode(code), face).Advance - 1;
+        int advance = MetricsOf(SlotOfCode(code), face).Advance;
+        if (face == Wild3FontFace.Alt16) advance += 2;
+        if (space) advance = face == Wild3FontFace.Alt16 ? 6 : 8;
+        return advance - 1;
+    }
+
+    /// <summary>The proportional metrics of <paramref name="slot"/> in <paramref name="face"/>'s own table.</summary>
+    public Wild3GlyphMetrics MetricsOf(int slot, Wild3FontFace face = Wild3FontFace.Main24)
     {
         if (slot < 0 || slot >= SlotCount) return new Wild3GlyphMetrics(0, 12);
-        int off = FileOffset(MetricsTableAddress) + slot * 2;
+        int off = FileOffset(MetricsTableAddress) + (int)face * MetricsTableStride + slot * 2;
         return new Wild3GlyphMetrics((sbyte)_elf[off], _elf[off + 1]);
     }
 
@@ -206,7 +226,7 @@ public sealed class Wild3Font
         {
             byte packed = _elf[off + (i >> 1)];
             int nib = (i & 1) == 0 ? (packed & 0x0F) : (packed >> 4);
-            byte alpha = (byte)(nib * 17);
+            byte alpha = (byte)Math.Min(255, nib * 34);
             int dst = i * 4;
             rgba[dst] = 255;
             rgba[dst + 1] = 255;

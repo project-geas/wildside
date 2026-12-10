@@ -239,7 +239,26 @@ public sealed record Wild3MapNumbers(IReadOnlyList<uint> Words)
 /// <summary>One decoded 8bpp PS2 stage texture sheet from <c>STG/STGMAP.BIN</c> sub-block 22+ paired with its CSM1-unswizzled palette from sub-block 21.</summary>
 public readonly record struct Wild3StageTexture(int Index, int Width, int Height, byte[] RgbaPixels);
 
+/// <summary>
+/// A slice's weights for how a random battle opens: as usual, the enemy first, the party first, the enemy again.
+/// </summary>
+public readonly record struct Wild3EncounterOpenings(int Normal, int EnemyFirst, int PartyFirst, int EnemyLast);
+
 public sealed record Wild3MapSlice(int Index, long Offset, long Length, IReadOnlyList<uint> Blocks);
+
+/// <summary>
+/// One of a room's event points: slice block 2 lists them as 32-byte records of the event entry, the place (in the
+/// disc's axes) and a heading; the object's box is block 3's 16-byte record of the same number, an offset from the
+/// place and its half sizes (the height runs up from the place, so it is negative).
+/// </summary>
+public readonly record struct Wild3EventPoint(int Entry, short X, short Y, short Z, short Heading,
+    short OffsetX, short OffsetY, short OffsetZ, short HalfX, short Height, short HalfZ);
+
+/// <summary>
+/// Where one actor's rigged model lies in a slice's block 16: its draw table, skeleton, packed mesh and first
+/// animation sections, and the slice texture its block-0 record names.
+/// </summary>
+public readonly record struct Wild3ActorModel(int DrawSection, int SkeletonSection, int MeshSection, int AnimationSection, int TextureIndex);
 
 /// <summary>
 /// The disc's map file, read the way the retail game reads it: as the image it loads at <see cref="Base"/>, cut into
@@ -326,6 +345,109 @@ public sealed class Wild3Map
     }
 
     /// <summary>The bytes of one block of a slice.</summary>
+    /// <summary>
+    /// The slice's own walking camera, block 1's halfwords 4 to 6: the pitch in 4096ths of a turn, the eye's distance
+    /// from what it follows and the picture's focal length in pixels, the numbers hook 2021 takes. 744 slices hold
+    /// (512, 1024, 1024), d01's rooms among them; Boot Hill's saloon holds (267, 760, 1024). Null when the block is
+    /// short or a number is not positive.
+    /// </summary>
+    public (int Pitch, int Distance, int Focal)? FieldCamera(Wild3MapSlice slice)
+    {
+        if (slice.Blocks.Count <= 1) return null;
+        byte[] head = Block(slice, 1);
+        if (head.Length < 14) return null;
+        int pitch = BinaryPrimitives.ReadInt16LittleEndian(head.AsSpan(8));
+        int distance = BinaryPrimitives.ReadInt16LittleEndian(head.AsSpan(10));
+        int focal = BinaryPrimitives.ReadInt16LittleEndian(head.AsSpan(12));
+        return pitch > 0 && distance > 0 && focal > 0 ? (pitch, distance, focal) : null;
+    }
+
+    /// <summary>
+    /// The formations a random battle in the slice draws from. Block 4 (the executable's resource 904) opens with
+    /// sixteen words, each the offset of an encounter group in the block; the executable's picker (0x1F6ED0) reads
+    /// group 0 through 0x1F6D90: eight halfwords, then five lists each ended by -1, the first naming formations. It
+    /// draws one of them evenly. Gob's Hideout's rooms name formations 175 to 180, one to three Gobs, as the longplay's
+    /// battles there show (14:42). Empty when the block is short or names none.
+    /// </summary>
+    public IReadOnlyList<int> EncounterFormations(Wild3MapSlice slice)
+    {
+        if (slice.Blocks.Count <= 4) return [];
+        byte[] block = Block(slice, 4);
+        if (block.Length < 4) return [];
+        uint group = BinaryPrimitives.ReadUInt32LittleEndian(block);
+        if (group > (uint)block.Length - 16) return [];
+        var formations = new List<int>();
+        for (int at = (int)group + 16; at + 2 <= block.Length; at += 2)
+        {
+            short formation = BinaryPrimitives.ReadInt16LittleEndian(block.AsSpan(at));
+            if (formation == -1) return formations;
+            formations.Add(formation);
+        }
+        return [];
+    }
+
+    /// <summary>
+    /// The slice's encounter rate: block 4's settings 1 and 2 (halfwords 33 and 34). The executable (0x1F7F68) fills a
+    /// gauge as the player moves and, each time it passes <c>Threshold</c>, sets it back to 90, counts one more pass
+    /// and brings a battle when a number drawn below <c>Odds</c> falls under the count. Gob's Hideout's rooms hold 400
+    /// or 500, and 100. Null when the block is short.
+    /// </summary>
+    public (int Threshold, int Odds)? EncounterRate(Wild3MapSlice slice)
+    {
+        if (slice.Blocks.Count <= 4) return null;
+        byte[] table = Block(slice, 4);
+        if (table.Length < 70) return null;
+        return (BinaryPrimitives.ReadInt16LittleEndian(table.AsSpan(66)), BinaryPrimitives.ReadInt16LittleEndian(table.AsSpan(68)));
+    }
+
+    /// <summary>
+    /// The four weights a random battle's opening is drawn by: group 0's first four halfwords (0x1F6D90 keeps their
+    /// running sums). Gob's Hideout's rooms hold 95, 0, 5 and 0. Null when the block is short.
+    /// </summary>
+    public Wild3EncounterOpenings? EncounterOpenings(Wild3MapSlice slice)
+    {
+        if (slice.Blocks.Count <= 4) return null;
+        byte[] block = Block(slice, 4);
+        if (block.Length < 4) return null;
+        uint group = BinaryPrimitives.ReadUInt32LittleEndian(block);
+        if (group > (uint)block.Length - 16) return null;
+        ReadOnlySpan<byte> head = block.AsSpan((int)group, 8);
+        return new Wild3EncounterOpenings(
+            BinaryPrimitives.ReadInt16LittleEndian(head), BinaryPrimitives.ReadInt16LittleEndian(head[2..]),
+            BinaryPrimitives.ReadInt16LittleEndian(head[4..]), BinaryPrimitives.ReadInt16LittleEndian(head[6..]));
+    }
+
+    /// <summary>
+    /// The encounter area the slice belongs to: block 4's halfword 32, the first halfword after the sixteen group
+    /// offsets. It matches the arena the slice's script battles name (Gob's Hideout's ambush is arena 6).
+    /// A dungeon's slices share one number (Gob's Hideout's rooms hold 6, Clive's 4, Gallows's 7). Towns, the train,
+    /// room 7 and the hideout's boss room hold 1, and the first slices 0: no random battle comes there, as none does in
+    /// the longplay's room 7 (578 to 590 s). -1 when the block is short.
+    /// </summary>
+    public int EncounterArea(Wild3MapSlice slice)
+    {
+        if (slice.Blocks.Count <= 4) return -1;
+        byte[] table = Block(slice, 4);
+        return table.Length < 66 ? -1 : BinaryPrimitives.ReadInt16LittleEndian(table.AsSpan(64));
+    }
+
+    /// <summary>The slice's event points (block 2), each with its box from block 3.</summary>
+    public IReadOnlyList<Wild3EventPoint> EventPoints(Wild3MapSlice slice)
+    {
+        if (slice.Blocks.Count <= 3) return [];
+        byte[] points = Block(slice, 2), boxes = Block(slice, 3);
+        var result = new List<Wild3EventPoint>();
+        for (int at = 0; at + 32 <= points.Length; at += 32)
+        {
+            short entry = BinaryPrimitives.ReadInt16LittleEndian(points.AsSpan(at));
+            if (entry <= 0) continue;
+            short Half(int field) => entry * 16 + 16 <= boxes.Length ? BinaryPrimitives.ReadInt16LittleEndian(boxes.AsSpan(entry * 16 + field * 2)) : (short)0;
+            short Point(int field) => BinaryPrimitives.ReadInt16LittleEndian(points.AsSpan(at + field * 2));
+            result.Add(new Wild3EventPoint(entry, Point(1), Point(2), Point(3), Point(5), Half(0), Half(1), Half(2), Half(3), Half(4), Half(5)));
+        }
+        return result;
+    }
+
     public byte[] Block(Wild3MapSlice slice, int index)
     {
         if (index < 0 || index >= slice.Blocks.Count)
@@ -339,6 +461,45 @@ public sealed class Wild3Map
         int read = reader.Read(bytes, 0, bytes.Length);
         if (read != bytes.Length) throw new EndOfStreamException($"Wild Arms 3's map slice {slice.Index} ends inside block {index}.");
         return bytes;
+    }
+
+    /// <summary>The models every slice's block 16 opens with, ahead of the models its actors name by slot.</summary>
+    public const int SharedPoolModels = 7;
+
+    /// <summary>
+    /// The rigged model an actor with model slot <paramref name="modelSlot"/> wears in <paramref name="slice"/>, or
+    /// null when the slot names no rigged model there.
+    /// <para>
+    /// Block 16's models are counted by their skeletons (sections that open <c>"216"</c>); each model's draw table
+    /// sits just before its skeleton, its mesh and first animation just after. A model's animations follow its mesh
+    /// two sections apart, each followed by a short section of its own: animation n is section
+    /// <c>AnimationSection + 2n</c>. Every slice opens with the same
+    /// <see cref="SharedPoolModels"/> empty models, so slot <c>s</c> is pool model <c>7 + s</c>, and block 0's
+    /// 0x30-byte record <c>2 + 7 + s</c> (from 0x40) names its texture. Boot Hill's slice 161 carries Tesla in slot
+    /// 18 and the Hobgobs from slot 19, each with a texture of its own.
+    /// </para>
+    /// </summary>
+    public Wild3ActorModel? ActorModel(Wild3MapSlice slice, int modelSlot)
+    {
+        if (modelSlot < 0 || slice.Blocks.Count <= 16) return null;
+        byte[] pool = Block(slice, 16);
+        if (pool.Length < 8) return null;
+        uint first = BinaryPrimitives.ReadUInt32LittleEndian(pool);
+        if (first < 8 || first % 4 != 0 || first >= (uint)pool.Length) return null;
+        int sections = (int)(first / 4);
+        int want = SharedPoolModels + modelSlot, model = 0;
+        for (int i = 1; i + 2 < sections; i++)
+        {
+            uint start = BinaryPrimitives.ReadUInt32LittleEndian(pool.AsSpan(i * 4));
+            if (start + 8 > (uint)pool.Length || pool[start] != (byte)'2' || pool[start + 1] != (byte)'1' || pool[start + 2] != (byte)'6')
+                continue;
+            if (model++ != want) continue;
+            byte[] textures = Block(slice, 0);
+            int record = 0x40 + (2 + want) * 0x30;
+            int texture = record < textures.Length ? textures[record] : -1;
+            return new Wild3ActorModel(i - 1, i, i + 1, i + 2, texture);
+        }
+        return null;
     }
 
     /// <summary>
@@ -892,6 +1053,12 @@ public sealed class Wild3Map
         {
             long tOff = OffsetOf(slice, slice.Blocks[22 + k]);
             long tLen = BlockLength(slice, 22 + k);
+            // the slice's last block runs on to the slice's end: Gob's Hideout's room 8 keeps the Gobs' 256 by 256
+            // picture (texture 12, palette 12 of 13) in a last block of 0x106A0 bytes, so it takes the largest size
+            // that fits
+            if (k == texCount - 1)
+                foreach (long size in new long[] { 0x40000, 0x20000, 0x10000, 0x8000, 0x4000, 0x2000, 0x1000, 0x800, 0x400, 0x200, 0x100 })
+                    if (tLen > size && tLen < size * 2) { tLen = size; break; }
             (int w, int h) = tLen switch
             {
                 0x40000 => (512, 512),
@@ -949,7 +1116,7 @@ public sealed class Wild3Map
     {
         var models = new List<Wild3StageModel>();
         // blk[0] holds the 0x30-byte-per-model global texture remap table starting at 0x40:
-        // slot 0 = static blk[8], slot 1 = static blk[13], slot 2+m = dynamic blk[16] model m.
+        // slot 0 = static blk[8], slot 1 = static blk[13], slot 2+m = blk[16]'s pool model m (counted by skeletons).
         byte[] texRemap = slice.Blocks.Count > 0 ? Block(slice, 0) : [];
 
         // Static room models: blk[6]+blk[8] (slot 0) and blk[11]+blk[13] (slot 1).
@@ -967,7 +1134,7 @@ public sealed class Wild3Map
             catch (InvalidDataException) { continue; }
             byte[] dRaw = Block(slice, drawBlk);
             Wild3StageModel model = ReadModelWithMaterials(dRaw, expanded, texRemap, slot, isStaticRoom: true);
-            if (model.Parts.Count > 0) models.Add(model);
+            if (model.Parts.Count > 0) models.Add(model with { RoomSlot = slot });
         }
 
         // Dynamic prop/object pool in blk[16]: 6-section stride (draw, skel, mesh, anm, pad, next).
@@ -1007,7 +1174,12 @@ public sealed class Wild3Map
                                 Buffer.BlockCopy(pool, (int)dStart, dBuf, 0, dBuf.Length);
                             }
                         }
-                        Wild3StageModel model = ReadModelWithMaterials(dBuf, new Wild3PackedBlock(mBuf).Expand(), texRemap, 2 + dynSlot, isStaticRoom: false);
+                        // the pool counts its models by their skeletons ("216"), the section before each mesh
+                        int poolModel = -1;
+                        for (int k = 1; k < s; k++)
+                            if (secs[k] + 3 <= (uint)pool.Length && pool[secs[k]] == (byte)'2' && pool[secs[k] + 1] == (byte)'1' && pool[secs[k] + 2] == (byte)'6')
+                                poolModel++;
+                        Wild3StageModel model = ReadModelWithMaterials(dBuf, new Wild3PackedBlock(mBuf).Expand(), texRemap, 2 + (poolModel >= 0 ? poolModel : dynSlot), isStaticRoom: false) with { PoolModel = poolModel };
                         dynSlot++;
                         if (model.Parts.Count > 0) models.Add(model);
                     }
@@ -1028,7 +1200,7 @@ public sealed class Wild3Map
         return localTexId;
     }
 
-    private static Wild3StageModel ReadModelWithMaterials(byte[] drawHeader, byte[] expandedMesh, byte[] texRemap, int modelSlot, bool isStaticRoom)
+    internal static Wild3StageModel ReadModelWithMaterials(byte[] drawHeader, byte[] expandedMesh, byte[] texRemap, int modelSlot, bool isStaticRoom)
     {
         var parts = new List<Wild3StageModelPart>();
         if (drawHeader.Length >= 0x40)
@@ -1043,22 +1215,35 @@ public sealed class Wild3Map
                     if (secOff == 0 || secOff == 0xFFFFFFFFu || secOff + 0x20 > (uint)drawHeader.Length) continue;
                     int matCount = (int)BinaryPrimitives.ReadUInt32LittleEndian(drawHeader.AsSpan((int)secOff + 0x0C, 4));
                     if (matCount <= 0 || matCount > 256 || (long)secOff + 0x20 + matCount * 16L > drawHeader.Length) continue;
+                    // The expanded mesh opens with one offset for each draw section: a material's bytes lie at its
+                    // section's offset plus its own. A slice of one section starts it at 0x10; Boot Hill's thirty
+                    // sections spread across the whole mesh.
+                    if (si * 4 + 4 > expandedMesh.Length) continue;
+                    long sectionStart = BinaryPrimitives.ReadUInt32LittleEndian(expandedMesh.AsSpan(si * 4, 4));
+                    if (sectionStart <= 0 || sectionStart >= expandedMesh.Length) continue;
                     for (int m = 0; m < matCount; m++)
                     {
                         int entryOff = (int)secOff + 0x20 + m * 16;
                         uint matFlags = BinaryPrimitives.ReadUInt32LittleEndian(drawHeader.AsSpan(entryOff, 4));
-                        bool isAdditive = matFlags == 0x0Au;
+                        // bit 1 adds the material to what is behind it: Baskar's doorway light (texture 26, a streaked
+                        // ramp from black to white under grey 32 corners) and a black square at the origin that adds nothing
+                        bool isAdditive = (matFlags & 0x02u) != 0;
                         int relOff = (int)BinaryPrimitives.ReadUInt32LittleEndian(drawHeader.AsSpan(entryOff + 4, 4));
                         int byteLen = (int)BinaryPrimitives.ReadUInt32LittleEndian(drawHeader.AsSpan(entryOff + 8, 4));
                         int localTex = (int)(BinaryPrimitives.ReadUInt32LittleEndian(drawHeader.AsSpan(entryOff + 12, 4)) & 0xFFu);
                         int globalTex = RemapTexture(texRemap, modelSlot, localTex);
-                        int start = 0x10 + relOff;
-                        if (relOff < 0 || byteLen <= 0 || start < 0 || start + byteLen > expandedMesh.Length) continue;
+                        long start = sectionStart + relOff;
+                        if (relOff < 0 || byteLen <= 0 || start + byteLen > expandedMesh.Length) continue;
                         byte[] sliceBytes = new byte[byteLen];
-                        Buffer.BlockCopy(expandedMesh, start, sliceBytes, 0, byteLen);
+                        Buffer.BlockCopy(expandedMesh, (int)start, sliceBytes, 0, byteLen);
                         Wild3StageMesh partMesh = Wild3StageMesh.Read(sliceBytes);
                         if (partMesh.TriangleCount > 0)
-                            parts.Add(new Wild3StageModelPart(partMesh, globalTex, isAdditive));
+                            parts.Add(new Wild3StageModelPart(partMesh, globalTex, isAdditive)
+                            {
+                                Section = si,
+                                SectionFlags = BinaryPrimitives.ReadInt32LittleEndian(drawHeader.AsSpan((int)secOff, 4)),
+                                MaterialFlags = matFlags,
+                            });
                     }
                 }
             }
@@ -1074,8 +1259,28 @@ public sealed class Wild3Map
 }
 
 /// <summary>One material sub-mesh of a stage model with its exact PS2 texture index in the slice.</summary>
-public sealed record Wild3StageModelPart(Wild3StageMesh Mesh, int TextureIndex, bool IsAdditive = false);
+public sealed record Wild3StageModelPart(Wild3StageMesh Mesh, int TextureIndex, bool IsAdditive = false)
+{
+    /// <summary>The draw section of the model the part is drawn in, or -1 for a model read whole.</summary>
+    public int Section { get; init; } = -1;
+
+    /// <summary>The first word of the section's 32-byte header.</summary>
+    public int SectionFlags { get; init; }
+
+    /// <summary>The first word of the material's 16-byte entry: bit 1 (0x02, 0x0A) draws it added to what is behind.</summary>
+    public uint MaterialFlags { get; init; }
+}
 
 /// <summary>One 3D stage model (static room geometry or dynamic prop pool entry) with per-material parts.</summary>
-public sealed record Wild3StageModel(bool IsStaticRoom, IReadOnlyList<Wild3StageModelPart> Parts);
+public sealed record Wild3StageModel(bool IsStaticRoom, IReadOnlyList<Wild3StageModelPart> Parts)
+{
+    /// <summary>The model's number in the slice's pool, counted by skeletons as actor slots count them, or -1 for a room.</summary>
+    public int PoolModel { get; init; } = -1;
+
+    /// <summary>
+    /// Which of the room's two models this is: 0 for the floor and what stands in the room (blocks 6 and 8), 1 for its
+    /// walls and corner posts, one draw section each (blocks 11 and 13), or -1 for a pool model.
+    /// </summary>
+    public int RoomSlot { get; init; } = -1;
+}
 

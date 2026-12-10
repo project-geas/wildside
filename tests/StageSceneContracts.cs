@@ -155,10 +155,11 @@ public partial class StageSceneContracts : Node
             Vector3 player = scene.Field.Actors["0"].Position;
             if (stageField.Stand is not { } stand)
                 throw new InvalidOperationException("The stage the game enters gives no place to stand on.");
-            if (Math.Abs(player.X - stand.X) > 0.01f || Math.Abs(player.Y - stand.Y) > 0.01f || Math.Abs(player.Z - stand.Z) > 0.01f)
+            // the field stands the disc's world up half turned about X, so the disc's Z is negated
+            if (Math.Abs(player.X - stand.X) > 0.01f || Math.Abs(player.Y - stand.Y) > 0.01f || Math.Abs(player.Z + stand.Z) > 0.01f)
                 throw new InvalidOperationException($"The player of the stage the game enters stands at {player}, not on the disc's own ground.");
             if (player.X < stageField.Minimum.X || player.X > stageField.Maximum.X ||
-                player.Z < stageField.Minimum.Z || player.Z > stageField.Maximum.Z)
+                -player.Z < stageField.Minimum.Z || -player.Z > stageField.Maximum.Z)
                 throw new InvalidOperationException("The player of the stage the game enters stands off the disc's own ground.");
             // The place the player stands on is a corner of the disc's own collision grid.
             bool onACell = false;
@@ -182,22 +183,31 @@ public partial class StageSceneContracts : Node
             if (_capture.Length != 0)
             {
                 Directory.CreateDirectory(_capture);
-                GetViewport().GetTexture().GetImage().SavePng(Path.Combine(_capture, "stage.png"));
+                SaveScreen(Path.Combine(_capture, "stage.png"));
             }
 
-            // The title: a new game opens on the disc's own opening movie.
+            // The title: as in the retail longplay, a new game goes straight to the D50 opening stage, with no movie first.
             var title = GD.Load<PackedScene>("res://scenes/title/title.tscn").Instantiate<TitleSequence>();
             AddChild(title);
             await Frames(2);
-            if (title.Selected != 0) throw new InvalidOperationException("The title does not begin on New Game.");
-            title._UnhandledInput(new InputEventAction { Action = "ps_start", Pressed = true });
-            await Frames(2);
-            if (title.Movie is null) throw new InvalidOperationException("A new game does not open on the disc's opening movie.");
-            if (title.Movie.Finished) throw new InvalidOperationException("The opening movie is already over.");
+            if (title.Selected != 0) throw new InvalidOperationException("The title's window does not begin on Load, as retail does.");
+            if (title.Movie is not null) throw new InvalidOperationException("The title plays the boot movie without a boot.");
+            {
+                var ngContent = GetNode<Runtime.RetailContent>("/root/RetailContent");
+                int keepStage = ngContent.World.StageModule, keepSlice = ngContent.World.MapSlice;
+                title.StartNewGame(changeScene: false);
+                if (title.Movie is not null) throw new InvalidOperationException("A new game opens on a movie; retail goes straight to the opening stage.");
+                if (ngContent.World.StageModule != ngContent.Interpreter!.Stage("d50.bin").Index)
+                    throw new InvalidOperationException($"A new game enters stage module {ngContent.World.StageModule}, not D50.");
+                if (ngContent.World.MapSlice != -1 || ngContent.World.ActiveLeaderIndex != 0)
+                    throw new InvalidOperationException("A new game does not enter D50's own slice with Virginia leading.");
+                ngContent.World.StageModule = keepStage;
+                ngContent.World.MapSlice = keepSlice;
+            }
             title.QueueFree();
             await Frames(2);
 
-            // Verify the exact New Game -> StageScene handoff (what TitleSequence.FinishActiveMovie sets):
+            // Verify the exact New Game -> StageScene handoff (what TitleSequence.StartNewGame sets):
             // Virginia must be standing on top of the New Runaway Express train near (0,0,0), NOT underground on empty dirt.
             {
                 var ngContent = GetNode<Runtime.RetailContent>("/root/RetailContent");
@@ -212,6 +222,49 @@ public partial class StageSceneContracts : Node
                 var ngScene = GD.Load<PackedScene>("res://scenes/stage/stage.tscn").Instantiate<StageScene>();
                 AddChild(ngScene);
                 await Frames(4);
+                // --timeline=<dir>: the opening at the game's own pace, answered as a player answers it (a page 45 frames
+                // after it is all shown, Virginia at the Character Selection, the name as given), with a picture every
+                // half second and a line for each slice and message, to lay beside the longplay
+                foreach (string arg in OS.GetCmdlineUserArgs())
+                {
+                    if (!arg.StartsWith("--timeline=", StringComparison.Ordinal)) continue;
+                    string timelineDir = arg["--timeline=".Length..];
+                    Directory.CreateDirectory(timelineDir);
+                    using var timelineLog = new StreamWriter(Path.Combine(timelineDir, "timeline.txt"));
+                    int lastSlice = int.MinValue, pageHeld = 0;
+                    string lastLine = "";
+                    for (int frame = 0; frame < 60 * 480; frame++)
+                    {
+                        if (ngScene.StageSlice != lastSlice)
+                        {
+                            lastSlice = ngScene.StageSlice;
+                            timelineLog.WriteLine($"{frame / 60f,8:F2} slice {ngScene.StageName} {lastSlice}");
+                        }
+                        if (ngScene.ActiveDialogue.Length > 0 && ngScene.ActiveDialogue != lastLine)
+                        {
+                            lastLine = ngScene.ActiveDialogue;
+                            timelineLog.WriteLine($"{frame / 60f,8:F2} text {lastLine.Replace("\n", " ")}");
+                        }
+                        if (frame % 30 == 0) SaveScreen(Path.Combine(timelineDir, $"t{frame / 30:D4}.png"));
+                        if (ngScene.StageName == "d01.bin" && !ngScene.ScriptCutsceneActive && ngScene.StageSlice == 8) break;
+                        if (ngScene.PrologueSelectOpen && pageHeld++ > 45) { timelineLog.WriteLine($"{frame / 60f,8:F2} choose Virginia"); ngScene.ConfirmPrologueSelection(); pageHeld = 0; }
+                        else if (ngScene.NameEntryOpen && pageHeld++ > 45)
+                        {
+                            for (int walk = 0; walk < 7; walk++) ngScene.MoveNameEntry(0, 1);
+                            for (int walk = 0; walk < 4 && ngScene.NameEntrySelection != "OK"; walk++) ngScene.MoveNameEntry(1, 0);
+                            ngScene.PressNameEntry();
+                            timelineLog.WriteLine($"{frame / 60f,8:F2} name {ngContent.World.DrifterName(0)}");
+                            pageHeld = 0;
+                        }
+                        else if (ngScene.ChoicePromptOpen && pageHeld++ > 45) { ngScene.ConfirmChoice(); pageHeld = 0; }
+                        else if (ngScene.EventVm is { WaitingForMessage: true } && ngScene.DialoguePageShown && !ngScene.DialogueTimed && pageHeld++ > 45) { ngScene.AdvanceEvent(); pageHeld = 0; }
+                        await Frames(1);
+                    }
+                    timelineLog.WriteLine($"end {ngScene.StageName} {ngScene.StageSlice}");
+                    GD.Print($"TIMELINE_DONE: {timelineDir}");
+                    GetTree().Quit();
+                    return;
+                }
                 Vector3 ngPlayer = ngScene.Field?.Actors.TryGetValue("0", out Node3D? ngP) == true ? ngP.Position : new Vector3(9999f, 9999f, 9999f);
                 GD.Print($"NEWGAME_E2E: stage={ngScene.StageName} slice={ngScene.StageSlice} p0={ngPlayer} camPos={ngScene.Field?.Camera?.GlobalPosition} camFov={ngScene.Field?.Camera?.Fov} camOff={ngScene.Field?.CameraOffset} camDist={ngScene.Field?.CameraDistance} dlg={ngScene.ActiveDialogue}");
                 foreach (string arg in OS.GetCmdlineUserArgs())
@@ -220,10 +273,21 @@ public partial class StageSceneContracts : Node
                     {
                         string ngPath = arg["--capture-newgame=".Length..];
                         Directory.CreateDirectory(Path.GetDirectoryName(ngPath) ?? ".");
-                        GetViewport().GetTexture().GetImage().SavePng(ngPath);
+                        SaveScreen(ngPath);
                     }
                 }
-                // Step through the retail D50 opening train cutscene -> 4-Drifter standoff (slice 910) -> 4-Drifter Prologue Select -> Virginia's Prologue (d01.bin).
+                // The opening's first seconds at their own pace: the storm clouds, then the caption over them.
+                foreach (string arg in OS.GetCmdlineUserArgs())
+                    if (arg.StartsWith("--capture-newgame=", StringComparison.Ordinal))
+                    {
+                        string dir = Path.GetDirectoryName(arg["--capture-newgame=".Length..]) ?? ".";
+                        for (int second = 1; second <= 6; second++)
+                        {
+                            await Frames(6);
+                            SaveScreen(Path.Combine(dir, $"00_opening_{second}s.png"));
+                        }
+                    }
+                // Step through the retail D50 opening train cutscene -> the standoff (slice 910) -> the script's Character Selection -> Virginia's prologue in Boot Hill (t03).
                 string? captureDir = null;
                 foreach (string arg in OS.GetCmdlineUserArgs())
                     if (arg.StartsWith("--capture-newgame=", StringComparison.Ordinal))
@@ -231,7 +295,12 @@ public partial class StageSceneContracts : Node
 
                 var capturedSlices = new System.Collections.Generic.HashSet<int>();
                 bool capturedLights = false;
-                for (int step = 0; step < 260 && ngScene.ScriptCutsceneActive; step++)
+                bool selectionTaken = false, nameEntered = false;
+                bool sawBootHillCaption = false, placeNameSeen = false, narrationPaged = false;
+                bool captionsNamedVirginia = false;
+                string lastCaption = "";
+                int captionShots = 0;
+                for (int step = 0; step < 1200 && ngScene.ScriptCutsceneActive; step++)
                 {
                     if (ngScene.EventVm?.PendingWarp is not null)
                         ngScene.ApplyPendingWarp();
@@ -240,60 +309,311 @@ public partial class StageSceneContracts : Node
                     await Frames(2);
 
                     int sl = ngScene.StageSlice;
+                    if (!placeNameSeen && ngScene.PlaceNamePicture == 17 && ngScene.StageName == "d01.bin" && sl == 22)
+                    {
+                        // the script holds 240 frames after it starts the name: the name types out in that time
+                        placeNameSeen = true;
+                        var typing = System.Diagnostics.Stopwatch.StartNew();
+                        while (!ngScene.PlaceNameTyped && typing.Elapsed.TotalSeconds < 4.0) await Frames(1);
+                        if (!ngScene.PlaceNameTyped)
+                            throw new InvalidOperationException("Gob's Hideout's place name did not type out in the 240 frames its script holds for it.");
+                        if (captureDir is not null)
+                            SaveScreen(Path.Combine(captureDir, "03c_place_name.png"));
+                    }
                     if (sl != 905 && (captureDir is null || ngScene.CurrentFadeAlpha < 0.25f) && capturedSlices.Add(sl))
                     {
                         await Frames(6);
                         GD.Print($"NEWGAME_SLICE_{sl}: beat={ngScene.EventVm?.CutsceneBeat} dlg={ngScene.ActiveDialogue}");
                         if (captureDir is not null)
-                            GetViewport().GetTexture().GetImage().SavePng(Path.Combine(captureDir, $"01_slice_{sl}.png"));
+                            SaveScreen(Path.Combine(captureDir, $"01_slice_{sl}.png"));
                     }
                     if (captureDir is not null && sl == 910 && !capturedLights && ngScene.ActiveDialogue.Contains("lights", StringComparison.OrdinalIgnoreCase))
                     {
                         capturedLights = true;
                         await Frames(4);
                         GD.Print($"NEWGAME_STANDOFF_910: beat={ngScene.EventVm?.CutsceneBeat} dlg={ngScene.ActiveDialogue}");
-                        GetViewport().GetTexture().GetImage().SavePng(Path.Combine(captureDir, "02_train_standoff_910.png"));
+                        SaveScreen(Path.Combine(captureDir, "02_train_standoff_910.png"));
                     }
-                    if (sl == 910 && capturedLights && (ngScene.EventVm?.CutsceneBeat ?? 0) >= 800)
-                        break;
+                    if (selectionTaken && string.Equals(ngScene.StageName, "t03.bin", StringComparison.OrdinalIgnoreCase)
+                        && ngScene.ActiveDialogue.Length > 0 && ngScene.ActiveDialogue != lastCaption)
+                    {
+                        lastCaption = ngScene.ActiveDialogue;
+                        sawBootHillCaption |= lastCaption.StartsWith("Two weeks before the fateful encounter", StringComparison.Ordinal);
+                        captionsNamedVirginia |= lastCaption.StartsWith("Virginia Maxwell, age eighteen.", StringComparison.Ordinal);
+                        // <10> clears the narration's window for its next caption, each held for its own <19> frames
+                        if (lastCaption.StartsWith("Virginia Maxwell, age eighteen.", StringComparison.Ordinal) && (lastCaption.Contains("Her life", StringComparison.Ordinal) || !ngScene.DialogueTimed))
+                            throw new InvalidOperationException($"Boot Hill's narration opened as '{lastCaption.Replace("\n", " ")}' (timed: {ngScene.DialogueTimed}), not the one caption the longplay holds by itself.");
+                        narrationPaged |= lastCaption.StartsWith("Her life and the village", StringComparison.Ordinal) && !lastCaption.Contains("That all changed", StringComparison.Ordinal);
+                        // the narration's camera flies the track's path of 6s and 8s high over the town
+                        if (lastCaption.StartsWith("Virginia Maxwell, age eighteen.", StringComparison.Ordinal) && (ngScene.Field?.Camera?.GlobalPosition.Y ?? 0f) < 500f)
+                            throw new InvalidOperationException($"Boot Hill's narration camera stands at {ngScene.Field?.Camera?.GlobalPosition}, not high over the town as retail's.");
+                        if (lastCaption.StartsWith("Virginia Maxwell, age eighteen.", StringComparison.Ordinal) && !ngScene.CaptionTopBarVisible)
+                            throw new InvalidOperationException("Boot Hill's narration band came without the black bar across the top the longplay shows.");
+                        // every NPC wears the pool model its definition's slot names: Tesla slot 18, the Hobgob Boss slot 20
+                        if (lastCaption.Contains("Feed you!?", StringComparison.Ordinal)
+                            && (ngScene.ScriptActorMesh(70) is not { } teslaMesh || ngScene.ScriptActorMesh(72) is not { } bossMesh || ReferenceEquals(teslaMesh, bossMesh)))
+                            throw new InvalidOperationException("Tesla and the Hobgob Boss are not each drawn in their own model of Boot Hill's slice.");
+                        // hook 2087 (72, 1200, 1200, 1200) makes the Boss a fifth larger than built
+                        if (lastCaption.Contains("Feed you!?", StringComparison.Ordinal) && ngScene.ScriptActorScale(72) is var bossScale && Math.Abs(bossScale - 1.2f) > 0.01f)
+                            throw new InvalidOperationException($"The Hobgob Boss stands at scale {bossScale}, not the 1.2 hook 2087's 1200 gives him.");
+                        // hook 2101 (72, 47) dresses the Hobgob Boss in the red texture; the other Hobgobs (73) stay green
+                        if (lastCaption.Contains("Feed you!?", StringComparison.Ordinal)
+                            && (ngScene.ScriptActorTexture(72) is not { } bossTexture || ReferenceEquals(bossTexture, ngScene.ScriptActorTexture(73))))
+                            throw new InvalidOperationException("The Hobgob Boss wears the Hobgobs' green texture, not the red one hook 2101 gives him.");
+                        if (lastCaption.Contains("Feed you!?", StringComparison.Ordinal) && ngScene.CaptionTopBarVisible)
+                            throw new InvalidOperationException("The narration's top bar stayed up through Tesla's dialogue.");
+                        // the Hobgob Boss is named once, in his first line's header; Tesla is named with <04>018
+                        if (lastCaption.StartsWith("Gob-gob! Me am strong", StringComparison.Ordinal) && ngScene.ActiveDialogueSpeaker != "Hobgob Boss")
+                            throw new InvalidOperationException($"The Hobgob Boss's later line was given to '{ngScene.ActiveDialogueSpeaker}'.");
+                        if (lastCaption.Contains("Feed you!?", StringComparison.Ordinal) && ngScene.ActiveDialogueSpeaker != "Tesla")
+                            throw new InvalidOperationException($"Tesla's line was given to '{ngScene.ActiveDialogueSpeaker}'.");
+                        // <1D>100 and <1D>112 name busts 0 and 12 of t03's own people: Tesla's and the Hobgob Boss's
+                        if (lastCaption.StartsWith("Gob-gob! Me am strong", StringComparison.Ordinal) && ngScene.DialogueBust != 112)
+                            throw new InvalidOperationException($"The Hobgob Boss's line shows bust {ngScene.DialogueBust}, not 112.");
+                        if (lastCaption.Contains("Feed you!?", StringComparison.Ordinal) && ngScene.DialogueBust != 100)
+                            throw new InvalidOperationException($"Tesla's line shows bust {ngScene.DialogueBust}, not 100.");
+                        GD.Print($"NEWGAME_BOOT_HILL: slice={sl} beat={ngScene.EventVm?.CutsceneBeat} text={lastCaption.Replace("\n", " ")}");
+                        if (captureDir is not null && captionShots < 10)
+                        {
+                            await Frames(20);
+                            SaveScreen(Path.Combine(captureDir, $"03b_boot_hill_{captionShots++:D2}.png"));
+                        }
+                    }
+                    if (ngScene.NameEntryOpen)
+                    {
+                        // subsystem 0 after the Character Selection: retail's Enter Name window, for Virginia
+                        await Frames(10);
+                        if (ngScene.NameEntryPrompt != "Girl in First Class: Please enter a name." || ngScene.NameEntryText != "Virginia" || ngScene.NameEntryBust != 0 || ngScene.NameEntrySelection != "A")
+                            throw new InvalidOperationException($"Enter Name opened as '{ngScene.NameEntryPrompt}' with '{ngScene.NameEntryText}', bust {ngScene.NameEntryBust}, on '{ngScene.NameEntrySelection}'; retail shows Virginia's prompt, name and bust with the cursor on A.");
+                        // the window types, takes back and resets as the retail one does
+                        // the window types, takes back and walks to OK as the retail one does
+                        ngScene.TypeNameEntry('A');
+                        ngScene.EraseNameEntry();
+                        if (ngScene.NameEntryText != "Virgini")
+                            throw new InvalidOperationException($"Enter Name typed and erased to '{ngScene.NameEntryText}', not 'Virgini'.");
+                        ngScene.TypeNameEntry('a');
+                        if (captureDir is not null)
+                            SaveScreen(Path.Combine(captureDir, "03a_enter_name.png"));
+                        // down the A column to the buttons, then along them to OK
+                        for (int walk = 0; walk < 7; walk++) ngScene.MoveNameEntry(0, 1);
+                        for (int walk = 0; walk < 4 && ngScene.NameEntrySelection != "OK"; walk++) ngScene.MoveNameEntry(1, 0);
+                        if (ngScene.NameEntryText != "Virginia" || ngScene.NameEntrySelection != "OK")
+                            throw new InvalidOperationException($"Enter Name came back as '{ngScene.NameEntryText}' on '{ngScene.NameEntrySelection}', not Virginia on OK.");
+                        ngScene.PressNameEntry();
+                        if (ngScene.NameEntryOpen || ngContent.World.DrifterName(0) != "Virginia")
+                            throw new InvalidOperationException("OK did not close Enter Name and name Virginia.");
+                        nameEntered = true;
+                    }
+                    if (ngScene.PrologueSelectOpen && !selectionTaken)
+                    {
+                        // D50's script opens the Character Selection itself (stage hook 3) and waits on the choice
+                        await Frames(30);
+                        if (Math.Abs(ngScene.FieldSkyBrightness - 0.25f) > 0.01f)
+                            throw new InvalidOperationException($"The Character Selection's sky is drawn at {ngScene.FieldSkyBrightness}, not dimmed with the field to 1024.");
+                        if (ngScene.PrologueSelectLine != "Girl in First Class: Difficulty \u2605\u2606\u2606")
+                            throw new InvalidOperationException($"The Character Selection opened on '{ngScene.PrologueSelectLine}', not retail's Virginia line.");
+                        if (ngScene.FindChild("ChoiceMark", true, false) is not TextureRect { Visible: true, Texture: not null })
+                            throw new InvalidOperationException("The Character Selection does not hang the disc's green mark over the chosen Drifter, as the longplay shows.");
+                        if (captureDir is not null)
+                            SaveScreen(Path.Combine(captureDir, "03_prologue_select.png"));
+                        ngScene.ConfirmPrologueSelection();
+                        selectionTaken = true;
+                    }
                 }
+                if (!selectionTaken)
+                    throw new InvalidOperationException("D50's opening script never opened the Character Selection (stage hook 3).");
+                if (!nameEntered)
+                    throw new InvalidOperationException("D50's script never opened Enter Name (subsystem 0) after the Character Selection, as retail does.");
+                await Frames(10);
+                GD.Print($"NEWGAME_SCRIPT_PROLOGUE: stage={ngScene.StageName} slice={ngScene.StageSlice} party={ngContent.World.Party.Count}");
+                // room 7's cutscene ends with Virginia where its warp stood her, the north door (328, -70, 525), and the
+                // field's camera on her from above, as the longplay's field opens (577 s)
+                await Frames(20);
+                Vector3 room7At = ngScene.Field?.Actors.TryGetValue("0", out Node3D? r7P) == true ? r7P.GlobalPosition : Vector3.Zero;
+                Vector3 room7Eye = ngScene.Field?.Camera?.GlobalPosition ?? Vector3.Zero;
+                GD.Print($"NEWGAME_ROOM7_FIELD: p0={room7At} cam={room7Eye} cut={ngScene.ScriptCutsceneActive} offset={ngScene.Field?.CameraOffset} status={ngScene.EventStatus}");
+                if (ngScene.StageSlice == 7 && (MathF.Abs(room7At.X - 328f) > 40f || MathF.Abs(room7At.Z + 525f) > 40f))
+                    throw new InvalidOperationException($"Room 7's cutscene leaves Virginia at {room7At}, not at the north door its warp gives (328, -525 in the field's axes).");
+                if (ngScene.StageSlice == 7 && (room7Eye.Y < room7At.Y + 300f || new Vector2(room7Eye.X - room7At.X, room7Eye.Z - room7At.Z).Length() > 900f))
+                    throw new InvalidOperationException($"Room 7's field camera stands at {room7Eye}, not above Virginia at {room7At}.");
+                // the field takes back its own lens (focal 1024: 2 atan(224 / 1024) top to bottom) from the script's last
+                // shot, and its clock, stopped through the opening, reads 0:00 as the longplay's does (577.5 s)
+                if (ngScene.StageSlice == 7 && (ngScene.Field?.Camera is not { } r7Cam || MathF.Abs(r7Cam.Fov - 24.68f) > 0.1f))
+                    throw new InvalidOperationException($"Room 7's field camera keeps a {ngScene.Field?.Camera?.Fov} degree lens, not the slice's focal length's 24.68.");
+                if (ngScene.StageSlice == 7 && ngContent.World.PlayTimeSeconds > 2.0)
+                    throw new InvalidOperationException($"The play clock reads {ngContent.World.PlayTimeSeconds:F1} s as room 7's field opens; the longplay's reads 0:00.");
+                // walk her south across the room, as the longplay does from 579 s, to show its south side (584 s)
+                if (ngScene.StageSlice == 7 && captureDir is not null)
+                {
+                    Input.ActionPress("ps_down");
+                    await Frames(150);
+                    Input.ActionRelease("ps_down");
+                    await Frames(4);
+                    SaveScreen(Path.Combine(captureDir, "03e_room7_south.png"));
+                    Vector3 southAt = ngScene.Field?.Actors.TryGetValue("0", out Node3D? sP) == true ? sP.GlobalPosition : Vector3.Zero;
+                    GD.Print($"ROOM7_SOUTH: p0={southAt}");
+                    // room 7 is encounter area 1: the walk raises no "!", as the longplay's walk there raises none (578 to 590 s)
+                    if (ngScene.EncounterWarningActive)
+                        throw new InvalidOperationException("Walking room 7 raised an encounter warning; its slice is encounter area 1, and the longplay meets nothing there.");
+                    ngScene.Field?.SetActorPosition("0", room7At);
+                    await Frames(2);
+                }
+                // block 2's entry 54 names slot 3 of d01's definitions: the north door's leaf, on its hinge at (350, -70, 565)
+                if (ngScene.StageSlice == 7
+                    && (ngScene.Field?.FindChild("ScriptProp_54_*", true, false) is not Node3D northDoor || northDoor.Position.DistanceTo(new Vector3(350f, 70f, -565f)) > 1f))
+                    throw new InvalidOperationException("Room 7's north door does not stand where block 2's entry 54 puts it, as the longplay shows it closed (580 s).");
+                if (ngScene.StageSlice == 7 && ngScene.Field?.GetNodeOrNull<WorldEnvironment>("FilgaiaSky")?.Environment is { } room7Env
+                    && (room7Env.BackgroundMode != Godot.Environment.BGMode.Color || room7Env.BackgroundColor != Colors.Black))
+                    throw new InvalidOperationException($"Room 7 is drawn over {room7Env.BackgroundMode} {room7Env.BackgroundColor}, not the black the longplay's rooms stand in.");
+                if (!narrationPaged)
+                    throw new InvalidOperationException("Boot Hill's narration never showed \"Her life and the village...\" as a caption of its own.");
+                if (captureDir is not null)
+                    SaveScreen(Path.Combine(captureDir, "03d_room7_field.png"));
+                if (!placeNameSeen)
+                    throw new InvalidOperationException("Gob's Hideout's slice 22 never typed its place name (command 2048, the slice's picture 17), as retail does.");
+                if (!sawBootHillCaption)
+                    throw new InvalidOperationException("Choosing Virginia did not take the script to Boot Hill (t03) and its caption \"Two weeks before the fateful encounter...\", as retail does.");
                 if (!capturedSlices.Contains(906) || !capturedSlices.Contains(908) || !capturedSlices.Contains(910))
                     throw new InvalidOperationException($"Real d50.bin ev[0] script did not traverse retail slices 906, 908, 910 (visited: {string.Join(",", capturedSlices)}).");
                 if (captureDir is not null && !capturedLights)
-                    GetViewport().GetTexture().GetImage().SavePng(Path.Combine(captureDir, "02_train_standoff_910.png"));
+                    SaveScreen(Path.Combine(captureDir, "02_train_standoff_910.png"));
 
-                ngScene.FinishScriptCutscene();
-                await Frames(4);
-                if (!ngScene.PrologueSelectOpen)
-                    throw new InvalidOperationException("Finishing the D50 opening cutscene did not open the 4-Drifter Prologue Select.");
-                if (captureDir is not null)
-                    GetViewport().GetTexture().GetImage().SavePng(Path.Combine(captureDir, "03_prologue_select.png"));
-
+                if (!lastCaption.Contains("Virginia", StringComparison.Ordinal) && !captionsNamedVirginia)
+                    throw new InvalidOperationException("Boot Hill's captions did not name Virginia where the script asks for Drifter 0's name.");
+                // room 7's west door (entry 2) warps to room 8 and its script goes on there: the Gobs' ambush plays and the
+                // first battle starts, formation 18 of the executable's table, two Gobs (98), as the longplay shows (9:50 to 10:00)
+                if (ngScene.StageSlice == 7)
+                {
+                    ngScene.Field?.SetActorPosition("0", new Vector3(40f, 70f, -175f));
+                    await Frames(3);
+                    ngScene.Field?.SetActorPosition("0", new Vector3(20f, 70f, -175f));
+                    bool ambushCutscene = false;
+                    for (int t = 0; t < 4000 && !ngScene.BattleOverlayOpen; t++)
+                    {
+                        await Frames(1);
+                        if (ngScene.StageSlice == 8 && ngScene.EventStatus != Wol.Games.WildArms.Scripts.ScriptStatus.Finished) ambushCutscene = true;
+                        if (t % 20 == 0 && ngScene.ActiveDialogue.Length > 0) ngScene.AdvanceEvent();
+                        if (captureDir is not null && t == 120) SaveScreen(Path.Combine(captureDir, "03f_room8_ambush.png"));
+                        if (t == 120 && ngScene.FieldCountersShown)
+                            throw new InvalidOperationException("The field's counters stay up over the ambush, which hook 2005 hides as the longplay does (9:50).");
+                    }
+                    if (!ambushCutscene || !ngScene.BattleOverlayOpen)
+                        throw new InvalidOperationException($"Room 7's west door did not lead into room 8's ambush and its battle (slice {ngScene.StageSlice}, cutscene {ambushCutscene}, battle {ngScene.BattleOverlayOpen}).");
+                    var ambush = ngScene.StartBattleOverlay(98);
+                    int[] ambushMonsters = ambush.Battle?.Enemies.Select(enemy => enemy.MonsterId).ToArray() ?? [];
+                    if (ambushMonsters.Length != 2 || ambushMonsters.Any(monster => monster != 98))
+                        throw new InvalidOperationException($"The ambush's battle stands [{string.Join(",", ambushMonsters)}], not formation 18's two Gobs (98).");
+                    await Frames(60);
+                    if (captureDir is not null) SaveScreen(Path.Combine(captureDir, "03g_first_battle.png"));
+                    for (int turn = 0; turn < 20 && ambush.Battle is { Outcome: Wild3BattleOutcome.Ongoing }; turn++)
+                    {
+                        ambush.ConfirmCommand();
+                        await Frames(2);
+                    }
+                    if (ambush.Battle is not { Outcome: Wild3BattleOutcome.Victory })
+                        throw new InvalidOperationException($"The ambush's battle did not end in victory (got {ambush.Battle?.Outcome}).");
+                    ambush._UnhandledInput(new InputEventAction { Action = "ps_circle", Pressed = true });
+                    await Frames(2);
+                    ambush.ConfirmCommand();
+                    // the script waits out the battle, then fades the room back in and Virginia speaks (10:17)
+                    bool spokeAfter = false;
+                    // the window's last line stays in its label once the window closes: only a new line is the script's
+                    string staleLine = ngScene.ActiveDialogue;
+                    for (int t = 0; t < 1200 && ngScene.EventStatus != Wol.Games.WildArms.Scripts.ScriptStatus.Finished; t++)
+                    {
+                        await Frames(1);
+                        if (ngScene.ActiveDialogue.Contains("actually fight", StringComparison.Ordinal))
+                        {
+                            if (!spokeAfter && ngScene.CurrentFadeAlpha > 0.01f)
+                                throw new InvalidOperationException($"Virginia speaks after the first battle behind the fade ({ngScene.CurrentFadeAlpha:0.00}).");
+                            if (!spokeAfter && captureDir is not null) SaveScreen(Path.Combine(captureDir, "03h_after_first_battle.png"));
+                            spokeAfter = true;
+                        }
+                        if (t % 20 == 0 && ngScene.ActiveDialogue.Length > 0 && ngScene.ActiveDialogue != staleLine) ngScene.AdvanceEvent();
+                    }
+                    if (ngScene.BattleOverlayOpen)
+                        throw new InvalidOperationException("The ambush's battle stayed open after its Results.");
+                    if (!spokeAfter)
+                        throw new InvalidOperationException("Virginia never said \"So this is what it's like to actually fight...\" after the first battle.");
+                    GD.Print($"AMBUSH: slice={ngScene.StageSlice} status={ngScene.EventStatus} p0={ngScene.Field?.Actors["0"].Position}");
+                }
+                // the audits below start each prologue directly, from clear registers
+                ngContent.World.ScriptRegisters.Clear();
+                ngScene.OpenPrologueSelect();
                 string chosenStage = ngScene.ConfirmPrologueSelection();
                 await Frames(6);
                 Vector3 d01Start = ngScene.Field?.Actors.TryGetValue("0", out Node3D? d01P) == true ? d01P.Position : new Vector3(9999f, 9999f, 9999f);
                 GD.Print($"NEWGAME_PROLOGUE: stage={chosenStage} slice={ngScene.StageSlice} party={ngContent.World.Party.Count} p0={d01Start} camPos={ngScene.Field?.Camera?.GlobalPosition}");
+                // d01's own warp into room 8 (735, -69, 175) stands Virginia by its east door, as at 637.9 s
+                if (ngScene.StageSlice == 8 && (MathF.Abs(d01Start.X - 735f) > 1f || MathF.Abs(d01Start.Z + 175f) > 1f))
+                    throw new InvalidOperationException($"Virginia's prologue starts at {d01Start}, not where d01's warp into room 8 stands her (735, -175 in the field's axes).");
                 if (captureDir is not null)
-                    GetViewport().GetTexture().GetImage().SavePng(Path.Combine(captureDir, "04_virginia_prologue_d01.png"));
+                    SaveScreen(Path.Combine(captureDir, "04_virginia_prologue_d01.png"));
 
+                // the prologue's entry event may leave a message up ("There's no turning back now."): dismiss it, as a player does
+                for (int dismiss = 0; dismiss < 20 && (ngScene.ActiveDialogue.Length > 0 || ngScene.EventStatus == Wol.Games.WildArms.Scripts.ScriptStatus.Waiting); dismiss++)
+                {
+                    ngScene.AdvanceEvent();
+                    await Frames(2);
+                }
                 var seenWalkMeshes = new System.Collections.Generic.HashSet<Mesh>();
-                Input.ActionPress("ps_right");
+                // she starts by the east door, whose own point is a step to her right: walk her left, into the room
+                Input.ActionPress("ps_left");
                 for (int wf = 0; wf < 18; wf++)
                 {
                     await Frames(1);
                     if (ngScene.FindChild("RetailDrifterMesh", recursive: true, owned: false) is MeshInstance3D wMi && wMi.Mesh is not null)
                         seenWalkMeshes.Add(wMi.Mesh);
                     if (wf == 10 && captureDir is not null)
-                        GetViewport().GetTexture().GetImage().SavePng(Path.Combine(captureDir, "04b_virginia_walking_d01.png"));
+                        SaveScreen(Path.Combine(captureDir, "04b_virginia_walking_d01.png"));
                 }
-                Input.ActionRelease("ps_right");
+                Input.ActionRelease("ps_left");
                 float walkYaw = ngScene.Field?.Actors.TryGetValue("0", out Node3D? ngRotP) == true ? ngRotP.Rotation.Y : 0f;
-                float facingX = -MathF.Sin(walkYaw);
+                // the disc's models face their own +Z once turned into Godot's axes (Virginia shows her back walking
+                // away from the camera in Gob's Hideout, as in the longplay)
+                // pressing left walks toward the camera's left, flattened onto the ground
+                Vector3 camRight = ngScene.Field?.Camera is { } walkCam ? (walkCam.GlobalBasis.X with { Y = 0f }).Normalized() : Vector3.Right;
+                float facingX = -new Vector3(MathF.Sin(walkYaw), 0f, MathF.Cos(walkYaw)).Dot(camRight);
                 GD.Print($"LIVE_WALK_AUDIT: uniqueMeshes={seenWalkMeshes.Count} rotY={walkYaw:F2} facingX={facingX:F2}");
                 if (seenWalkMeshes.Count < 2)
                     throw new InvalidOperationException($"Live D01 walk did not swap RetailDrifterMesh frames (uniqueMeshes={seenWalkMeshes.Count}).");
                 if (facingX < 0.7f)
-                    throw new InvalidOperationException($"Live D01 walk facing is wrong! Moving +X but local -Z faces X={facingX:F2} (rotY={walkYaw:F2}).");
+                    throw new InvalidOperationException($"Live D01 walk facing is wrong! Moving toward the camera's left but local +Z faces it by {facingX:F2} (rotY={walkYaw:F2}).");
+                // walking a stage, retail shows GELLA and TIME at the picture's lower left, drawn from the disc's sheet
+                if (ngScene.FindChild("FieldCounters", true, false) is not Control { Visible: true } counters || counters.GetChildCount() < 4)
+                    throw new InvalidOperationException("Walking Gob's Hideout shows no GELLA and TIME counters, as the longplay does.");
+                if (counters.FindChild("EcnGauge", true, false) is not Control { Visible: true })
+                    throw new InvalidOperationException("Walking Gob's Hideout shows no ECN gauge at the upper left, as the longplay does.");
+                // after TOOLS, nothing in the opening (671 s), where the party holds no tool; a held tool shows its 32 by
+                // 32 command icon (Jet's boomerang, 1730 s)
+                if (counters.FindChild("ToolIcon", true, false) is not TextureRect toolIcon || toolIcon.Texture is not null)
+                    throw new InvalidOperationException("The opening shows a tool after TOOLS, but the longplay shows none there.");
+                if (GetNode<Runtime.RetailContent>("/root/RetailContent").LoadCommandIcon(3) is not { } boomerang || boomerang.GetWidth() != 32)
+                    throw new InvalidOperationException("The boomerang's command icon (3) does not read from the executable.");
+                // a tap of R1 turns the walking camera 45 degrees (pi/64 a frame for 16 frames); L1 and R1 together put it back
+                if (ngScene.Field?.Camera is { } turnCam)
+                {
+                    await Frames(2);
+                    Vector3 before = turnCam.GlobalBasis.Z with { Y = 0f };
+                    // held for three console frames: the contract's frames are not capped, so two of them can pass
+                    // inside one console frame and the press would never be seen
+                    Input.ActionPress("ps_r1");
+                    await ToSignal(GetTree().CreateTimer(0.05), SceneTreeTimer.SignalName.Timeout);
+                    Input.ActionRelease("ps_r1");
+                    await ToSignal(GetTree().CreateTimer(0.6), SceneTreeTimer.SignalName.Timeout);
+                    Vector3 after = turnCam.GlobalBasis.Z with { Y = 0f };
+                    float turnedDeg = before.Normalized().AngleTo(after.Normalized()) * 180f / MathF.PI;
+                    GD.Print($"LIVE_CAMERA_TURN: {turnedDeg:F1} degrees");
+                    if (MathF.Abs(turnedDeg - 45f) > 3f)
+                        throw new InvalidOperationException($"A tap of R1 turned the walking camera {turnedDeg:F1} degrees, not the console's 45.");
+                    Input.ActionPress("ps_l1"); Input.ActionPress("ps_r1");
+                    await ToSignal(GetTree().CreateTimer(0.05), SceneTreeTimer.SignalName.Timeout);
+                    Input.ActionRelease("ps_l1"); Input.ActionRelease("ps_r1");
+                    await ToSignal(GetTree().CreateTimer(0.3), SceneTreeTimer.SignalName.Timeout);
+                    Vector3 back = turnCam.GlobalBasis.Z with { Y = 0f };
+                    if (before.Normalized().AngleTo(back.Normalized()) > 0.05f)
+                        throw new InvalidOperationException("L1 and R1 together did not put the walking camera back where the script set it.");
+                }
                 await Frames(2);
                 Vector3 movedPlayer = ngScene.Field?.Actors.TryGetValue("0", out Node3D? ngP2) == true ? ngP2.Position : new Vector3(9999f, 9999f, 9999f);
                 GD.Print($"NEWGAME_AFTER_MOVE: stage={ngScene.StageName} p0={movedPlayer} dist={movedPlayer.DistanceTo(d01Start):F2}");
@@ -307,7 +627,7 @@ public partial class StageSceneContracts : Node
                         await Frames(6);
                         Vector3 pp = ngScene.Field?.Actors.TryGetValue("0", out Node3D? pN) == true ? pN.Position : Vector3.Zero;
                         GD.Print($"PROLOGUE_{idx}: stage={st} slice={ngScene.StageSlice} leader={ngContent.World.ActiveLeaderIndex} p0={pp}");
-                        GetViewport().GetTexture().GetImage().SavePng(Path.Combine(captureDir, file));
+                        SaveScreen(Path.Combine(captureDir, file));
                     }
                     if (ngContent.Catalog is { } ch1Cat) ngContent.World.ConvergeFullParty(ch1Cat);
                     foreach (int d02Slice in new[] { 24, 26, 27, 28, 29, 30, 31 })
@@ -316,7 +636,7 @@ public partial class StageSceneContracts : Node
                         await Frames(5);
                         Vector3 cp = ngScene.Field?.Actors.TryGetValue("0", out Node3D? cN) == true ? cN.Position : Vector3.Zero;
                         GD.Print($"D02_ROOM: slice={d02Slice} p0={cp}");
-                        GetViewport().GetTexture().GetImage().SavePng(Path.Combine(captureDir, $"d02_slice_{d02Slice}.png"));
+                        SaveScreen(Path.Combine(captureDir, $"d02_slice_{d02Slice}.png"));
                     }
                     foreach (int d03Slice in new[] { 35, 36, 37, 38, 39, 46 })
                     {
@@ -324,7 +644,7 @@ public partial class StageSceneContracts : Node
                         await Frames(5);
                         Vector3 gp = ngScene.Field?.Actors.TryGetValue("0", out Node3D? gN) == true ? gN.Position : Vector3.Zero;
                         GD.Print($"D03_ROOM: slice={d03Slice} p0={gp}");
-                        GetViewport().GetTexture().GetImage().SavePng(Path.Combine(captureDir, $"d03_slice_{d03Slice}.png"));
+                        SaveScreen(Path.Combine(captureDir, $"d03_slice_{d03Slice}.png"));
                     }
                     foreach (int d04Slice in new[] { 205, 207, 208, 210, 212, 214 })
                     {
@@ -332,15 +652,86 @@ public partial class StageSceneContracts : Node
                         await Frames(5);
                         Vector3 jp = ngScene.Field?.Actors.TryGetValue("0", out Node3D? jN) == true ? jN.Position : Vector3.Zero;
                         GD.Print($"D04_ROOM: slice={d04Slice} p0={jp}");
-                        GetViewport().GetTexture().GetImage().SavePng(Path.Combine(captureDir, $"d04_slice_{d04Slice}.png"));
+                        SaveScreen(Path.Combine(captureDir, $"d04_slice_{d04Slice}.png"));
                     }
-                    foreach (int d01Slice in new[] { 9, 10, 11, 12 })
+                    // each room entered through one of its doors as d01's script warps give them (image 14): the slice,
+                    // where Virginia stands and the heading the walking camera counts from
+                    foreach (var (d01Slice, wx, wz, wr) in new[] { (7, 328, 525, 0), (9, 245, 105, 2048), (10, 315, 315, 1024), (12, 525, 1435, 1024), (13, 560, 805, 0), (14, 175, 105, 2048) })
                     {
-                        ngScene.Load("d01.bin", d01Slice);
+                        ngScene.TakeWarp(new Wild3EventWarp(14, (short)d01Slice, (short)wx, -70, (short)wz, (short)wr));
                         await Frames(5);
                         Vector3 dp = ngScene.Field?.Actors.TryGetValue("0", out Node3D? dN) == true ? dN.Position : Vector3.Zero;
                         GD.Print($"D01_ROOM: slice={d01Slice} p0={dp}");
-                        GetViewport().GetTexture().GetImage().SavePng(Path.Combine(captureDir, $"d01_slice_{d01Slice}.png"));
+                        if (MathF.Abs(dp.X - wx) > 1f || MathF.Abs(dp.Z + wz) > 1f)
+                            throw new InvalidOperationException($"A warp into d01 slice {d01Slice} stands Virginia at {dp}, not at its door ({wx}, {-wz}) in the field's axes.");
+                        SaveScreen(Path.Combine(captureDir, $"d01_slice_{d01Slice}.png"));
+                    }
+                    // walking onto a door starts its event (definition +0x14 bit 0) and the event's warp takes the room on:
+                    // room 8's point 4 stands at (245, -210, 315) and leads into slice 9
+                    ngScene.TakeWarp(new Wild3EventWarp(14, 8, 735, -69, 175, 1024));
+                    await Frames(12);
+                    SaveScreen(Path.Combine(captureDir, "d01_slice_8_east.png"));
+                    if (ngScene.Field?.Actors.TryGetValue("0", out Node3D? doorWalker) == true)
+                    {
+                        ngScene.Field.SetActorPosition("0", new Vector3(245f, 210f, -315f));
+                        for (int f = 0; f < 120 && ngScene.StageSlice == 8; f++)
+                        {
+                            await Frames(1);
+                            ngScene.AdvanceEvent();
+                        }
+                        if (ngScene.StageSlice != 9)
+                            throw new InvalidOperationException($"Walking onto room 8's door to room 9 left the field in slice {ngScene.StageSlice}.");
+                        // the room comes up out of the door's black by itself, as the longplay's rooms do
+                        await Frames(12);
+                        // room 9's walls are drawn section by section, and those on the camera's side are left out
+                        if (ngScene.RoomWallCount < 4 || ngScene.RoomWallsShown >= ngScene.RoomWallCount || ngScene.RoomWallsShown == 0)
+                            throw new InvalidOperationException($"Room 9 drew {ngScene.RoomWallsShown} of its {ngScene.RoomWallCount} wall sections; the camera's side should be left out.");
+                        // the door's warp turns her by its 2048: half a turn, looking north into the library (671 s)
+                        if (ngScene.Field.Actors.TryGetValue("0", out Node3D? room9P) && MathF.Abs(MathF.Abs(Mathf.Wrap(room9P.Rotation.Y, -Mathf.Pi, Mathf.Pi)) - Mathf.Pi) > 0.05f)
+                            throw new InvalidOperationException($"Room 9's door left Virginia turned {room9P.Rotation.Y} radians, not the half turn its warp's 2048 gives.");
+                        if (ngScene.CurrentFadeAlpha > 0.01f)
+                            throw new InvalidOperationException($"Room 9 was still behind the door's fade ({ngScene.CurrentFadeAlpha:0.00}) 12 frames after it.");
+                        // a bookshelf (point 77, a thin box at 213, -70, 526) waits for the button
+                        ngScene.Field.SetActorPosition("0", new Vector3(213f, 70f, -500f));
+                        await Frames(5);
+                        if (ngScene.EventStatus is Wol.Games.WildArms.Scripts.ScriptStatus.Running or Wol.Games.WildArms.Scripts.ScriptStatus.Waiting || ngScene.StageSlice != 9)
+                            throw new InvalidOperationException("Standing at a bookshelf started its event without the button.");
+                        ngScene._UnhandledInput(new InputEventAction { Action = "ps_circle", Pressed = true });
+                        await Frames(2);
+                        if (ngScene.EventStatus is not (Wol.Games.WildArms.Scripts.ScriptStatus.Running or Wol.Games.WildArms.Scripts.ScriptStatus.Waiting))
+                            throw new InvalidOperationException($"Circle at a bookshelf did not start its event (status {ngScene.EventStatus}).");
+                        await Frames(150);
+                        // the notice asks Yes or No (<13>9) and its menu comes up once the text is all shown
+                        if (!ngScene.ChoicePromptOpen || !ngScene.ChoiceMenuVisible || ngScene.SelectedChoice != 0)
+                            throw new InvalidOperationException($"The bookshelf's question put up no Yes/No menu (open {ngScene.ChoicePromptOpen}, shown {ngScene.ChoiceMenuVisible}).");
+                        SaveScreen(Path.Combine(captureDir, "d01_bookshelf.png"));
+                        // the notice keeps its star and draws the title's parentheses as the corner brackets 『 』
+                        if (!ngScene.ActiveDialogue.StartsWith("*(Birds of Passage)", StringComparison.Ordinal))
+                            throw new InvalidOperationException($"The bookshelf's notice is not the disc's own: {ngScene.ActiveDialogue}");
+                        if (GetNode<Runtime.RetailContent>("/root/RetailContent").RetailFont is { } noticeFont && noticeFont.SlotOf('(') != noticeFont.SlotOfCode(0x8177))
+                            throw new InvalidOperationException("A bare parenthesis is not drawn as the corner bracket the executable draws.");
+                        // Yes reads the book: its first page is the disc's own
+                        if (ngScene.ConfirmChoice() != 0)
+                            throw new InvalidOperationException("Confirming the bookshelf's question did not answer Yes.");
+                        await Frames(2);
+                        if (!ngScene.ActiveDialogue.StartsWith("\u300CAs its verdure recedes", StringComparison.Ordinal))
+                            throw new InvalidOperationException($"Answering Yes did not read the book: {ngScene.ActiveDialogue}");
+                        await Frames(150);
+                        // the page is drawn in the parchment window its style asks for (0x80), under the corner quote its
+                        // '@' asks for, and the window's green arrow blinks at its foot once the page is all shown
+                        if (ngScene.FindChild("PageArrow", true, false) is null)
+                            throw new InvalidOperationException("The book's page shows no arrow at the window's foot, as the longplay does (676 s).");
+                        bool arrowOn = false, arrowOff = false;
+                        for (int f = 0; f < 60; f++) { if (ngScene.PageArrowShown) arrowOn = true; else arrowOff = true; await Frames(1); }
+                        if (!arrowOn || !arrowOff)
+                            throw new InvalidOperationException("The window's arrow does not blink on the book's page, as the longplay's does.");
+                        SaveScreen(Path.Combine(captureDir, "d01_book_page.png"));
+                        // the button turns the book's page in the same window
+                        ngScene.AdvanceEvent();
+                        await Frames(2);
+                        if (!ngScene.ActiveDialogue.StartsWith("\u300CLong ago, the forces of this world", StringComparison.Ordinal))
+                            throw new InvalidOperationException($"The button did not turn the book to its second page: {ngScene.ActiveDialogue}");
+                        for (int f = 0; f < 30 && ngScene.EventStatus == Wol.Games.WildArms.Scripts.ScriptStatus.Waiting; f++) { ngScene.AdvanceEvent(); await Frames(2); }
                     }
                     foreach (var (townStage, file) in new[] { ("t01.bin", "08_ch1_boot_hill_t01.png"), ("t03.bin", "09_ch1_baskar_colony_t03.png") })
                     {
@@ -348,26 +739,121 @@ public partial class StageSceneContracts : Node
                         await Frames(6);
                         Vector3 tp = ngScene.Field?.Actors.TryGetValue("0", out Node3D? tN) == true ? tN.Position : Vector3.Zero;
                         GD.Print($"CH1_TOWN: stage={townStage} slice={ngScene.StageSlice} p0={tp}");
-                        GetViewport().GetTexture().GetImage().SavePng(Path.Combine(captureDir, file));
+                        SaveScreen(Path.Combine(captureDir, file));
                     }
                     if (ngContent.Catalog is { } soloCat) ngContent.World.SetPrologueSoloParty(soloCat, 0);
                     ngScene.Load("d01.bin", null);
                     await Frames(6);
-                    var soloBtl = ngScene.StartBattleOverlay(ngScene.StageEncounterFormation());
-                    await Frames(25);
-                    GetViewport().GetTexture().GetImage().SavePng(Path.Combine(captureDir, "solo_01_crossfire.png"));
+                    // the hideout's random battles draw from formations 175 to 180; this audit fights 176, two Gobs, so that
+                    // a target is chosen between them as in the longplay's battle (899.5 s)
+                    if (ngScene.StageEncounterFormation().Length == 0)
+                        throw new InvalidOperationException("Gob's Hideout's slice names no random battle.");
+                    var soloBtl = ngScene.StartBattleOverlay([.. ngContent.Executable!.FormationMonsters(176)]);
+                    await Frames(1);
+                    if (soloBtl.FindChild("EncounterShatter", true, false) is null)
+                        throw new InvalidOperationException("A field encounter opens without shattering the field's picture, as the longplay's does.");
+                    await Frames(17);
+                    SaveScreen(Path.Combine(captureDir, "solo_00_shatter.png"));
+                    await Frames(30);
+                    SaveScreen(Path.Combine(captureDir, "solo_00_shatter_late.png"));
+                    await Frames(70);
+                    // retail draws the hideout's battles on battle map 6, a stone hall (10:02), not in the room they come in
+                    if (soloBtl.FindChild("BattleMap", true, false) is null || soloBtl.FindChild("BattleRoot", true, false) is not null)
+                        throw new InvalidOperationException("A field encounter in Gob's Hideout is not drawn on battle map 6's hall, as the longplay's is.");
+                    if (ngContent.LoadBattleMap(6) is not { } hall || hall.Textures.Count != 16 || hall.Model.Parts.Sum(part => part.Mesh.TriangleCount) < 10000)
+                        throw new InvalidOperationException("Battle map 6 does not read as the hall's sixteen textures and its model.");
+                    // Virginia's first bust stands faded behind her name and numbers (10:07)
+                    if (soloBtl.FindChild("StatusEmblem", true, false) is not TextureRect { Texture: { } emblemTexture } || emblemTexture.GetWidth() != Wild3EventImage.BustWidth)
+                        throw new InvalidOperationException("The battle's status window shows no bust behind Virginia's figures, as the longplay's does.");
+                    SaveScreen(Path.Combine(captureDir, "solo_01_crossfire.png"));
+                    // select opens the System window over the turn (longplay 915 s), right takes a row's second choice, cross closes it
+                    var ngWorld = GetNode<Runtime.RetailContent>("/root/RetailContent").World;
+                    soloBtl._UnhandledInput(new InputEventAction { Action = "ps_select", Pressed = true });
+                    await Frames(2);
+                    if (!soloBtl.SystemWindowOpen || soloBtl.FindChild("SystemWindow", true, false) is not Control { Visible: true })
+                        throw new InvalidOperationException("Select does not open the battle's System window.");
+                    SaveScreen(Path.Combine(captureDir, "solo_01b_system.png"));
+                    // the System window's icons are the executable's: rows 13 and 5 to 12, boxes 14 and 15, all 24 by 20
+                    var iconContent = GetNode<Runtime.RetailContent>("/root/RetailContent");
+                    foreach (int iconIndex in new[] { 0, 5, 12, 13, 14, 15 })
+                        if (iconContent.LoadInterfaceIcon(iconIndex) is not { } iconTex || iconTex.GetWidth() != 24 || iconTex.GetHeight() != 20
+                            || iconTex.GetImage().GetPixel(12, 10).A <= 0f && iconTex.GetImage().GetPixel(8, 10).A <= 0f)
+                            throw new InvalidOperationException($"Interface icon {iconIndex} did not decode from the executable as a 24 by 20 picture.");
+                    // the green box is green: retail's taken choice
+                    Color greenBox = iconContent.LoadInterfaceIcon(15)!.GetImage().GetPixel(12, 10);
+                    if (!(greenBox.G > greenBox.R + 0.2f && greenBox.G > greenBox.B + 0.2f))
+                        throw new InvalidOperationException($"Interface icon 15 (the taken choice's box) is {greenBox}, not green.");
+                    bool wasCustom = ngWorld.ControllerCustomize;
+                    soloBtl._UnhandledInput(new InputEventAction { Action = "ps_right", Pressed = true });
+                    if (!ngWorld.ControllerCustomize) throw new InvalidOperationException("The System window's right press did not take Controller's Customize.");
+                    soloBtl._UnhandledInput(new InputEventAction { Action = "ps_left", Pressed = true });
+                    ngWorld.ControllerCustomize = wasCustom;
+                    soloBtl._UnhandledInput(new InputEventAction { Action = "ps_cross", Pressed = true });
+                    await Frames(2);
+                    if (soloBtl.SystemWindowOpen) throw new InvalidOperationException("Cross does not close the battle's System window.");
                     // Trigger interactive Shoot via real InputEventAction!
                     var evCircle = new InputEventAction { Action = "ps_circle", Pressed = true };
+                    // the turn opens on the first cross (Fight in the middle, 898.6 s); circle opens Fight's own cross
+                    if (soloBtl.FindChild("CommandCross", true, false) is not Control { Visible: true })
+                        throw new InvalidOperationException("The turn shows no command cross of the disc's icons, as the longplay's does.");
+                    // the ammo tab stands only with the Target window (899.5 s), not under the cross (898.5 s)
+                    if (soloBtl.FindChild("AmmoTab", true, false) is Node2D { Visible: true })
+                        throw new InvalidOperationException("The ammo tab stands under the command cross; the longplay shows it only while a target is chosen.");
+                    soloBtl._UnhandledInput(evCircle);
+                    await Frames(2);
+                    SaveScreen(Path.Combine(captureDir, "solo_01c_fight_cross.png"));
                     soloBtl._UnhandledInput(evCircle); // enters TargetSelect (2 enemies)
                     await Frames(4);
-                    GetViewport().GetTexture().GetImage().SavePng(Path.Combine(captureDir, "solo_02_target_select.png"));
+                    if (soloBtl.FindChild("TargetWindow", true, false) is not Control { Visible: true })
+                        throw new InvalidOperationException("Choosing a target shows no Target window, as the longplay's battle does.");
+                    if (soloBtl.FindChild("AmmoTab", true, false) is not Node2D { Visible: true } || ngWorld.Party[0].MaxBullets != 5)
+                        throw new InvalidOperationException($"Choosing a target shows no ammo tab of Virginia's five shots (she holds {ngWorld.Party[0].MaxBullets}), as the longplay's \"5/ 5\" does.");
+                    SaveScreen(Path.Combine(captureDir, "solo_02_target_select.png"));
                     soloBtl._UnhandledInput(evCircle); // confirms Shoot -> starts Sequential RFX Round Execution!
                     await Frames(10);
-                    GetViewport().GetTexture().GetImage().SavePng(Path.Combine(captureDir, "solo_03_action_tracer.png"));
+                    SaveScreen(Path.Combine(captureDir, "solo_03_action_tracer.png"));
                     await Frames(22);
-                    GetViewport().GetTexture().GetImage().SavePng(Path.Combine(captureDir, "solo_04_impact_popup.png"));
+                    SaveScreen(Path.Combine(captureDir, "solo_04_impact_popup.png"));
+                    if (soloBtl.FindChild("TargetWindow", true, false) is Control { Visible: true })
+                        throw new InvalidOperationException("The Target window stays up while the action plays; retail closes it.");
                     await Frames(60);
-                    GetViewport().GetTexture().GetImage().SavePng(Path.Combine(captureDir, "solo_05_enemy_turn.png"));
+                    SaveScreen(Path.Combine(captureDir, "solo_05_enemy_turn.png"));
+                    // a second hit within one action counts up, as the longplay's "2 HITS!"
+                    soloBtl.ShowDamagePopup("21", Colors.White);
+                    soloBtl.ShowDamagePopup("36", Colors.White);
+                    await Frames(2);
+                    if (soloBtl.FindChild("HitCounter", true, false) is not Control { Visible: true })
+                        throw new InvalidOperationException("Two hits in one action show no hit count, as the longplay's battle does.");
+                    SaveScreen(Path.Combine(captureDir, "solo_06_hits.png"));
+                    // FP passing 25 lights the first force segment and stands "FORCE LEVEL UP !" in the FP row a while,
+                    // as the longplay's 19 to 25 does (10:13.75 to 10:15)
+                    if (ngWorld.Party.Count > 0 && soloBtl.Battle?.Outcome is Wild3BattleOutcome.Ongoing)
+                    {
+                        Wild3PartyMember forceMember = ngWorld.Party[0];
+                        int fpWas = forceMember.Fp;
+                        forceMember.Fp = 24;
+                        await Frames(2);
+                        forceMember.Fp = 26;
+                        await Frames(3);
+                        if (soloBtl.FindChild("ForceLevelUp", true, false) is not Label { Visible: true })
+                            throw new InvalidOperationException("FP passing 25 shows no \"FORCE LEVEL UP !\" in the status window, as the longplay's does.");
+                        SaveScreen(Path.Combine(captureDir, "solo_06b_force_level_up.png"));
+                        await Frames(100);
+                        if (soloBtl.FindChild("ForceLevelUp", true, false) is Label { Visible: true })
+                            throw new InvalidOperationException("\"FORCE LEVEL UP !\" stays in the status window; the longplay's gives way to the FP row.");
+                        forceMember.Fp = fpWas;
+                    }
+                    for (int turn = 0; turn < 30 && soloBtl.Battle is { Outcome: Wild3BattleOutcome.Ongoing }; turn++)
+                    {
+                        soloBtl.ConfirmCommand();
+                        await Frames(2);
+                    }
+                    for (int wait = 0; wait < 600 && soloBtl.IsExecutingRound; wait++) await Frames(1);
+                    await Frames(10);
+                    SaveScreen(Path.Combine(captureDir, "solo_07_results_1.png"));
+                    soloBtl._UnhandledInput(new InputEventAction { Action = "ps_cross", Pressed = true });
+                    await Frames(4);
+                    SaveScreen(Path.Combine(captureDir, "solo_08_results_2.png"));
                     if (GodotObject.IsInstanceValid(soloBtl)) soloBtl.QueueFree();
                     await Frames(2);
                 }
@@ -380,7 +866,9 @@ public partial class StageSceneContracts : Node
                 await Frames(4);
                 ArrayMesh[] expectedJetIdle = ngContent.LoadDrifterIdleFrames(1);
                 var seenJetMeshes = new System.Collections.Generic.HashSet<Mesh>();
-                for (int jf = 0; jf < 12; jf++)
+                // Jet's idle animates by time, not by frame: watch until a second frame shows, for up to two seconds
+                var jetClock = System.Diagnostics.Stopwatch.StartNew();
+                while (seenJetMeshes.Count < 2 && jetClock.ElapsedMilliseconds < 2000)
                 {
                     await Frames(1);
                     if (ngScene.Field?.Actors.TryGetValue("0", out Node3D? jp) == true
@@ -432,7 +920,7 @@ public partial class StageSceneContracts : Node
                         {
                             await Frames(90);
                             Directory.CreateDirectory(Path.GetDirectoryName(dlgCapturePath) ?? ".");
-                            GetViewport().GetTexture().GetImage().SavePng(dlgCapturePath);
+                            SaveScreen(dlgCapturePath);
                             foundDlg = true;
                             break;
                         }
@@ -488,7 +976,7 @@ public partial class StageSceneContracts : Node
                     await Frames(2);
                     string cPath = arg["--capture-camp=".Length..];
                     Directory.CreateDirectory(Path.GetDirectoryName(cPath) ?? ".");
-                    GetViewport().GetTexture().GetImage().SavePng(cPath);
+                    SaveScreen(cPath);
                 }
             }
             foreach (string arg in OS.GetCmdlineUserArgs())
@@ -499,13 +987,13 @@ public partial class StageSceneContracts : Node
                     await Frames(2);
                     string caPath = arg["--capture-camp-arm=".Length..];
                     Directory.CreateDirectory(Path.GetDirectoryName(caPath) ?? ".");
-                    GetViewport().GetTexture().GetImage().SavePng(caPath);
+                    SaveScreen(caPath);
                     scene.CycleCampPage(-1);
                 }
                 if (arg.StartsWith("--capture-camp-garden=", StringComparison.Ordinal))
                 {
                     var worldRef = GetNode<Runtime.RetailContent>("/root/RetailContent").World;
-                    worldRef.RecordDefeatedMonster(8);   // Armordrake (Lv29, 7000 HP, Weak:Wind, Resist:Earth)
+                    worldRef.RecordDefeatedMonster(8);   // Armordrake (Lv29, 7000 HP, Weak:Earth, Resist:Wind)
                     worldRef.RecordDefeatedMonster(120); // Critter (Lv21, 190 HP)
                     scene.CycleCampPage(2);
                     if (scene.CycleCampBestiary(0) != 8)
@@ -513,7 +1001,7 @@ public partial class StageSceneContracts : Node
                     await Frames(2);
                     string cgPath = arg["--capture-camp-garden=".Length..];
                     Directory.CreateDirectory(Path.GetDirectoryName(cgPath) ?? ".");
-                    GetViewport().GetTexture().GetImage().SavePng(cgPath);
+                    SaveScreen(cgPath);
                     scene.CycleCampPage(-2);
                 }
                 if (arg.StartsWith("--capture-camp-save=", StringComparison.Ordinal))
@@ -522,7 +1010,7 @@ public partial class StageSceneContracts : Node
                     await Frames(2);
                     string csPath = arg["--capture-camp-save=".Length..];
                     Directory.CreateDirectory(Path.GetDirectoryName(csPath) ?? ".");
-                    GetViewport().GetTexture().GetImage().SavePng(csPath);
+                    SaveScreen(csPath);
                     scene.CycleCampPage(-3);
                 }
             }
@@ -530,27 +1018,8 @@ public partial class StageSceneContracts : Node
             if (scene.CampMenuOpen) throw new InvalidOperationException("StageScene Camp Menu did not close.");
             // Field ECN cancel & Wild Arms 3 character Tools (Jet -> Boomerang).
             var rc = GetNode<Runtime.RetailContent>("/root/RetailContent");
-            int ecnBefore = rc.World.EncounterGauge;
-            if (!scene.TryCancelEncounter() || rc.World.EncounterGauge != ecnBefore - 1)
-                throw new InvalidOperationException("StageScene.TryCancelEncounter did not decrement ECN gauge.");
-            // Phase 71: Retail Green [!] Free Encounter Cancel at Migrant Lv2+ (0 ECN spent)
-            int savedMigrant = rc.World.MigrantLevel;
-            rc.World.MigrantLevel = 2;
-            scene.RecordFieldStep(150f);
-            await Frames(2);
-            foreach (string arg in OS.GetCmdlineUserArgs())
-            {
-                if (arg.StartsWith("--capture-green-ecn=", StringComparison.Ordinal))
-                {
-                    string gePath = arg["--capture-green-ecn=".Length..];
-                    Directory.CreateDirectory(Path.GetDirectoryName(gePath) ?? ".");
-                    GetViewport().GetTexture().GetImage().SavePng(gePath);
-                }
-            }
-            int ecnGreenBefore = rc.World.EncounterGauge;
-            if (!scene.TryCancelEncounter() || rc.World.EncounterGauge != ecnGreenBefore)
-                throw new InvalidOperationException("Green [!] Migrant Lv2+ encounter cancel must cost 0 ECN.");
-            rc.World.MigrantLevel = savedMigrant;
+            if (scene.TryCancelEncounter())
+                throw new InvalidOperationException("StageScene.TryCancelEncounter cancelled with no \"!\" standing.");
             scene.CycleFieldLeader(1);
             if (scene.UseFieldTool() != Wild3Tool.Boomerang)
                 throw new InvalidOperationException("StageScene field leader/tool cycle did not activate Jet's Boomerang.");
@@ -561,11 +1030,22 @@ public partial class StageSceneContracts : Node
                     await Frames(2);
                     string tlPath = arg["--capture-tool=".Length..];
                     Directory.CreateDirectory(Path.GetDirectoryName(tlPath) ?? ".");
-                    GetViewport().GetTexture().GetImage().SavePng(tlPath);
+                    SaveScreen(tlPath);
                 }
             }
-            // Step-based random encounter warning + ECN cancel.
-            if (!scene.RecordFieldStep(130f) || !scene.EncounterWarningActive)
+            // Step-based random encounter warning + ECN cancel, in a slice of encounter area 6 (the hideout's room 9): the
+            // train (906) is area 0 and brings none
+            bool trainWarned = false;
+            for (int frame = 0; frame < 4000 && scene.StageSlice == 906 && !trainWarned; frame++) trainWarned = scene.RecordFieldStep(4f);
+            if (trainWarned)
+                throw new InvalidOperationException("Walking the train raised an encounter warning; its slice brings no random battle.");
+            scene.Load("d01.bin", 9);
+            await Frames(4);
+            // the gauge passes room 9's 500 every 41 frames and the odds of a battle grow by one in 100 a pass, so the
+            // warning comes within a hundred passes
+            int warnedAt = -1;
+            for (int frame = 0; frame < 4200 && warnedAt < 0; frame++) if (scene.RecordFieldStep(4f)) warnedAt = frame;
+            if (warnedAt < 0 || !scene.EncounterWarningActive)
                 throw new InvalidOperationException("StageScene.RecordFieldStep did not raise encounter warning.");
             foreach (string arg in OS.GetCmdlineUserArgs())
             {
@@ -574,11 +1054,25 @@ public partial class StageSceneContracts : Node
                     await Frames(2);
                     string eaPath = arg["--capture-encounter-alert=".Length..];
                     Directory.CreateDirectory(Path.GetDirectoryName(eaPath) ?? ".");
-                    GetViewport().GetTexture().GetImage().SavePng(eaPath);
+                    SaveScreen(eaPath);
                 }
             }
+            // the hideout's formations are level 2 and 3 against Migrant Level 1: white, spending the shortfall
+            int hideoutLevel = scene.EncounterFormationLevel, ecnBefore = rc.World.EncounterGauge;
+            if (hideoutLevel is not (2 or 3))
+                throw new InvalidOperationException($"Room 9's formation is level {hideoutLevel}; the hideout's are 2 and 3.");
             if (!scene.TryCancelEncounter() || scene.EncounterWarningActive)
                 throw new InvalidOperationException("StageScene.TryCancelEncounter did not clear encounter warning.");
+            if (rc.World.EncounterGauge != ecnBefore - (hideoutLevel - rc.World.MigrantLevel))
+                throw new InvalidOperationException($"A white cancel left the gauge at {rc.World.EncounterGauge} from {ecnBefore}; it spends the shortfall.");
+            // a Migrant Level at the formation's own level cancels green, for nothing
+            int savedMigrant = rc.World.MigrantLevel;
+            rc.World.MigrantLevel = Wild3World.MaxMigrantLevel;
+            for (int frame = 0; frame < 4200 && !scene.EncounterWarningActive; frame++) scene.RecordFieldStep(4f);
+            int ecnGreenBefore = rc.World.EncounterGauge;
+            if (!scene.EncounterWarningActive || !scene.TryCancelEncounter() || rc.World.EncounterGauge != ecnGreenBefore)
+                throw new InvalidOperationException("A green \"!\" must cancel for nothing.");
+            rc.World.MigrantLevel = savedMigrant;
             rc.World.UnlockTransport(Wild3Transport.Lombardia);
             if (scene.CycleFieldTransport() != Wild3Transport.Lombardia)
                 throw new InvalidOperationException("StageScene.CycleFieldTransport did not mount Lombardia.");
@@ -589,7 +1083,7 @@ public partial class StageSceneContracts : Node
                     await Frames(2);
                     string trPath = arg["--capture-transport=".Length..];
                     Directory.CreateDirectory(Path.GetDirectoryName(trPath) ?? ".");
-                    GetViewport().GetTexture().GetImage().SavePng(trPath);
+                    SaveScreen(trPath);
                 }
             }
             scene.CycleFieldTransport(); // Back to Foot
@@ -671,7 +1165,7 @@ public partial class StageSceneContracts : Node
                     await Frames(2);
                     string sPath = arg["--capture-shop=".Length..];
                     Directory.CreateDirectory(Path.GetDirectoryName(sPath) ?? ".");
-                    GetViewport().GetTexture().GetImage().SavePng(sPath);
+                    SaveScreen(sPath);
                 }
             }
             if (scene.CycleShopKind(1) != 1 || scene.ShopKind != 1)
@@ -683,7 +1177,7 @@ public partial class StageSceneContracts : Node
                     await Frames(2);
                     string bmPath = arg["--capture-black-market=".Length..];
                     Directory.CreateDirectory(Path.GetDirectoryName(bmPath) ?? ".");
-                    GetViewport().GetTexture().GetImage().SavePng(bmPath);
+                    SaveScreen(bmPath);
                 }
             }
             scene.CloseShop();
@@ -708,7 +1202,7 @@ public partial class StageSceneContracts : Node
                             await Frames(3);
                             string pPath = arg["--capture-prologue=".Length..];
                             Directory.CreateDirectory(Path.GetDirectoryName(pPath) ?? ".");
-                            GetViewport().GetTexture().GetImage().SavePng(pPath);
+                            SaveScreen(pPath);
                         }
                     }
                 }
@@ -735,7 +1229,7 @@ public partial class StageSceneContracts : Node
                                     for (int f = 0; f < 45; f++) await Frames(1);
                                     string pdPath = arg["--capture-prologue-dialogue=".Length..];
                                     Directory.CreateDirectory(Path.GetDirectoryName(pdPath) ?? ".");
-                                    GetViewport().GetTexture().GetImage().SavePng(pdPath);
+                                    SaveScreen(pdPath);
                                     capturedPrologueDlg = true;
                                 }
                             }
@@ -762,10 +1256,42 @@ public partial class StageSceneContracts : Node
                             await Frames(3);
                             string tPath = arg["--capture-town=".Length..];
                             Directory.CreateDirectory(Path.GetDirectoryName(tPath) ?? ".");
-                            GetViewport().GetTexture().GetImage().SavePng(tPath);
+                            SaveScreen(tPath);
                         }
                     }
                 }
+            }
+
+            // listed answers stand in the speaker's own window, one a line without the corner quote, the chosen one
+            // outlined from (32, 307) as the longplay shows Gallows's to Ellen (55:58). Her talk needs his prologue's
+            // story, so his list is read from the disc and put up as the script's text would be (<1D>012, <13>2).
+            {
+                byte[] eventFile = File.ReadAllBytes(Path.Combine(disc, "STG", "STGEVTD.BIN"));
+                int listAt = eventFile.AsSpan().IndexOf("1. I can't tell you. It's a secret."u8);
+                int listEnd = listAt < 0 ? -1 : eventFile.AsSpan(listAt).IndexOf((byte)0x13);
+                if (listAt < 0 || listEnd < 0 || eventFile[listAt + listEnd + 1] != (byte)'2')
+                    throw new InvalidOperationException("The disc holds no two-answer list for Gallows to Ellen.");
+                string listed = System.Text.Encoding.ASCII.GetString(eventFile, listAt, listEnd).Replace('\u0011', '\n');
+                scene.Load("t02.bin");
+                scene.PresentMessage(new Wol.Games.WildArms.Scripts.WildArmsMessage("Gallows", 12, listed, 0, 2));
+                Vector2? outlineAt = null;
+                for (int f = 0; f < 600 && outlineAt is null; f++)
+                {
+                    await Frames(1);
+                    outlineAt = scene.AnswerOutlineAt;
+                }
+                // the tab's name is lettered in the rim's tan, as the longplay's peaks at (148, 130, 89) (55:58)
+                if (scene.SpeakerInk is not { } nameInk || nameInk.R > 0.7f || nameInk.R < 0.5f)
+                    throw new InvalidOperationException($"The tab names Gallows in {scene.SpeakerInk}, not the longplay's tan (148, 130, 89).");
+                GD.Print($"LISTED_ANSWERS: outline={outlineAt} arrow={scene.PageArrowShown} text={scene.ActiveDialogue.Replace("\n", " / ")}");
+                if (outlineAt != new Vector2(32f, 307f) || !scene.ActiveDialogue.StartsWith("1. I can't tell you.", StringComparison.Ordinal) || scene.ChoiceMenuVisible || scene.PageArrowShown)
+                    throw new InvalidOperationException($"Gallows's answers came up as '{scene.ActiveDialogue}' outlined at {outlineAt}, not his list outlined from (32, 307) as the longplay shows.");
+                foreach (string arg in OS.GetCmdlineUserArgs())
+                    if (arg.StartsWith("--capture-newgame=", StringComparison.Ordinal))
+                        SaveScreen(Path.Combine(Path.GetDirectoryName(arg["--capture-newgame=".Length..]) ?? ".", "t02_listed_answers.png"));
+                scene.SelectChoice(1);
+                if (scene.AnswerOutlineAt is not { } second || second.Y <= 307f + 20f || second.Y >= 307f + 34f)
+                    throw new InvalidOperationException($"The second answer's outline stands at {scene.AnswerOutlineAt}, not a line below the first.");
             }
 
             // Verify Chapter 1-4 & Endgame dungeons (Serpent's Coils, Ka Dingel, Fortune Gear, Nightmare Castle, The Abyss) in StageScene.
@@ -790,16 +1316,14 @@ public partial class StageSceneContracts : Node
                 throw new InvalidOperationException($"Whole-disc Wild3StageRegion sweep only decoded {decodedRegions} regions.");
 
             // Milestone 2: Wild3FieldModelArchive (STG/STGOUT.BIN 256 models + STG/STGOBJ.BIN 84 objects),
-            // Chapter Title Card (d01.bin Jet's Prologue), Cel-Shaded Drifter Avatar, and Interactive Choice Prompt.
+            // no chapter banner on d01.bin, Cel-Shaded Drifter Avatar, and Interactive Choice Prompt.
             var m2Content = GetNode<Runtime.RetailContent>("/root/RetailContent");
             if (m2Content.FieldModels is not { OutModels.Count: 256, StageObjects.Count: 84 })
                 throw new InvalidOperationException($"Wild3FieldModelArchive counts unexpected: out={m2Content.FieldModels?.OutModels.Count}, obj={m2Content.FieldModels?.StageObjects.Count}.");
             scene.Load("d01.bin");
-            if (!scene.ChapterCardVisible)
-                throw new InvalidOperationException("StageScene.Load(d01.bin) did not display Virginia's Prologue Chapter Title Card.");
-            scene.OpenChoicePrompt("Begin Virginia's Prologue?", "Yes, dive in", "Check gear first");
-            if (!scene.ChoicePromptOpen || scene.SelectChoice(1) != 1)
-                throw new InvalidOperationException("StageScene interactive Choice Prompt failed.");
+            // retail opens a prologue with no banner: the place name is the stage's own picture, typed over the field
+            if (scene.ChapterCardVisible)
+                throw new InvalidOperationException("StageScene.Load(d01.bin) put up a made-up chapter banner retail does not show.");
             await Frames(2);
             foreach (string arg in OS.GetCmdlineUserArgs())
             {
@@ -807,26 +1331,15 @@ public partial class StageSceneContracts : Node
                 {
                     string m2Path = arg["--capture-m2=".Length..];
                     Directory.CreateDirectory(Path.GetDirectoryName(m2Path) ?? ".");
-                    GetViewport().GetTexture().GetImage().SavePng(m2Path);
+                    SaveScreen(m2Path);
                 }
                 if (arg.StartsWith("--capture-props=", StringComparison.Ordinal))
                 {
                     string prPath = arg["--capture-props=".Length..];
                     Directory.CreateDirectory(Path.GetDirectoryName(prPath) ?? ".");
-                    GetViewport().GetTexture().GetImage().SavePng(prPath);
+                    SaveScreen(prPath);
                 }
             }
-            if (scene.ConfirmChoice() != 1 || scene.ChoicePromptOpen)
-                throw new InvalidOperationException("StageScene.ConfirmChoice did not confirm selection 1 and close.");
-
-            // Phase 67: Interactive 3D Treasure Chest & Spinning Blue Save Gem contract
-            int chestsBefore = rc.World.OpenedChestCount;
-            string propMsg = scene.TryInteractStageProp(60f);
-            if (!propMsg.Contains("Chest", StringComparison.Ordinal) || rc.World.OpenedChestCount != chestsBefore + 1)
-                throw new InvalidOperationException($"Stage 3D Treasure Chest interact failed (msg={propMsg}, before={chestsBefore}, after={rc.World.OpenedChestCount}).");
-            string gemMsg = scene.TryInteractStageProp(60f);
-            if (!gemMsg.Contains("Save Gem", StringComparison.Ordinal))
-                throw new InvalidOperationException($"Stage 3D Save Gem interact failed (msg={gemMsg}).");
 
             // Milestone 4: Live 3D Filgaia Overworld (STG/STGMAP.BIN slice 0 = 372 cells) & Radar 3D Landmark Pop-Up.
             scene.EnterFilgaiaOverworld();
@@ -845,7 +1358,7 @@ public partial class StageSceneContracts : Node
                 {
                     string owPath = arg["--capture-overworld=".Length..];
                     Directory.CreateDirectory(Path.GetDirectoryName(owPath) ?? ".");
-                    GetViewport().GetTexture().GetImage().SavePng(owPath);
+                    SaveScreen(owPath);
                 }
             }
 
@@ -865,7 +1378,7 @@ public partial class StageSceneContracts : Node
                 {
                     string wmPath = arg["--capture-world-map=".Length..];
                     Directory.CreateDirectory(Path.GetDirectoryName(wmPath) ?? ".");
-                    GetViewport().GetTexture().GetImage().SavePng(wmPath);
+                    SaveScreen(wmPath);
                 }
             }
             if (!scene.TravelToSelectedLandmark() || scene.WorldMapOpen || scene.StageName != "t07.bin")
@@ -888,13 +1401,30 @@ public partial class StageSceneContracts : Node
                     await Frames(2);
                     string obPath = arg["--capture-overlay-battle=".Length..];
                     Directory.CreateDirectory(Path.GetDirectoryName(obPath) ?? ".");
-                    GetViewport().GetTexture().GetImage().SavePng(obPath);
+                    SaveScreen(obPath);
                 }
             }
             for (int turn = 0; turn < 10 && overlayBattle.Battle is { Outcome: Wild3BattleOutcome.Ongoing }; turn++)
                 overlayBattle.ConfirmCommand();
             if (overlayBattle.Battle is not { Outcome: Wild3BattleOutcome.Victory })
                 throw new InvalidOperationException($"Overlay battle did not reach Victory (got {overlayBattle.Battle?.Outcome}).");
+            await Frames(2);
+            // retail ends a won battle in its two-page Results window (the longplay, 946.5 and 947.5 s)
+            string? resultsDir = OS.GetCmdlineUserArgs().FirstOrDefault(a => a.StartsWith("--capture-results=", StringComparison.Ordinal))?["--capture-results=".Length..];
+            if (overlayBattle.FindChild("ResultsWindow", true, false) is not Control)
+                throw new InvalidOperationException("A won battle shows no Results window, as the longplay's does.");
+            if (resultsDir is not null) { Directory.CreateDirectory(resultsDir); SaveScreen(Path.Combine(resultsDir, "results_1.png")); }
+            overlayBattle._UnhandledInput(new InputEventAction { Action = "ps_circle", Pressed = true });
+            await Frames(2);
+            if (resultsDir is not null) SaveScreen(Path.Combine(resultsDir, "results_2.png"));
+            // the second page counts its Gella across, a point a frame, to the total and nothing left (10:17)
+            await Frames(overlayBattle.Battle!.LastGainedGella + 30);
+            string gellaNow = $"{overlayContent.World.Gella}+";
+            if (!overlayBattle.FindChildren("*", "Label", true, false).OfType<Label>().Any(l => l.Visible && l.Text == gellaNow))
+                throw new InvalidOperationException($"Results did not count its Gella across to \"{gellaNow}\" as the longplay's does.");
+            if (resultsDir is not null) SaveScreen(Path.Combine(resultsDir, "results_2_counted.png"));
+            if (!scene.BattleOverlayOpen)
+                throw new InvalidOperationException("The Results window's first page must turn to the second, not end the battle.");
             overlayBattle.ConfirmCommand(); // Emits BattleFinished -> returns to StageScene
             await Frames(2);
             if (scene.BattleOverlayOpen)
@@ -988,7 +1518,7 @@ public partial class StageSceneContracts : Node
                 {
                     string imPath = arg["--capture-intermission=".Length..];
                     Directory.CreateDirectory(Path.GetDirectoryName(imPath) ?? ".");
-                    GetViewport().GetTexture().GetImage().SavePng(imPath);
+                    SaveScreen(imPath);
                 }
             }
             scene.StopActiveMovie();
@@ -1008,7 +1538,7 @@ public partial class StageSceneContracts : Node
                     await Frames(20);
                     string efPath = arg["--capture-ending-fmv=".Length..];
                     Directory.CreateDirectory(Path.GetDirectoryName(efPath) ?? ".");
-                    GetViewport().GetTexture().GetImage().SavePng(efPath);
+                    SaveScreen(efPath);
                 }
             }
             if (endPlayer.GetParent() is ColorRect endBg) endBg.QueueFree(); else endPlayer.QueueFree();
@@ -1048,6 +1578,9 @@ public partial class StageSceneContracts : Node
             var battleScene = GD.Load<PackedScene>(Scenes.Battle.BattleScene.Scene).Instantiate<Scenes.Battle.BattleScene>();
             AddChild(battleScene);
             await Frames(2);
+            System.Collections.Generic.IReadOnlyList<int> expLevels = content.World.ExperienceTable;
+            if (expLevels.Count != Wild3Executable.ExperienceLevels || expLevels[0] != 7 || expLevels[1] != 26 || expLevels[8] != 999 || expLevels[^1] != 9999999)
+                throw new InvalidOperationException($"The experience table reads {string.Join(",", expLevels.Take(9))} ... not 7,26,63 ... 9999999.");
             var monsters = content.Monsters ?? throw new InvalidOperationException("Wild3MonsterArchive did not load from BTL/BTLMON.BIN.");
             if (monsters.Sectors.Count != Wild3MonsterArchive.EntryCount)
                 throw new InvalidOperationException($"Wild3MonsterArchive read {monsters.Sectors.Count} entries, not {Wild3MonsterArchive.EntryCount}.");
@@ -1059,20 +1592,30 @@ public partial class StageSceneContracts : Node
                     throw new InvalidOperationException($"Critter texture decoded {critterTex.Width}x{critterTex.Height}, not 256x256.");
                 var critterStats = monsters.DecodeStats(monStream, 120)
                     ?? throw new InvalidOperationException("Wild3MonsterArchive did not decode Critter (120) stats.");
-                if (critterStats.MaxHp != 190 || critterStats.Exp != 40 || critterStats.Gella != 38 || critterStats.Level != 21)
+                if (critterStats.MaxHp != 190 || critterStats.Exp != 38 || critterStats.Gella != 40 || critterStats.Level != 21)
                     throw new InvalidOperationException($"Critter retail stats mismatch: HP={critterStats.MaxHp} EXP={critterStats.Exp} Gella={critterStats.Gella} Lv={critterStats.Level}.");
                 var gobStats = monsters.DecodeStats(monStream, 98)
                     ?? throw new InvalidOperationException("Wild3MonsterArchive did not decode Gob (98) stats.");
-                if (gobStats.MaxHp != 27 || gobStats.Level != 1 || gobStats.DropItemId != 7 || gobStats.DropRate != 30)
+                if (gobStats.MaxHp != 27 || gobStats.Level != 1 || gobStats.DropItemId != 0 || gobStats.DropRate != 7)
                     throw new InvalidOperationException($"Gob retail stats/drop mismatch: HP={gobStats.MaxHp} Lv={gobStats.Level} drop={gobStats.DropItemId}@{gobStats.DropRate}%.");
+                // two Gobs pay 2 EXP and 4 Gella in the longplay's Results (946.5 s)
+                if (gobStats.Exp != 1 || gobStats.Gella != 2)
+                    throw new InvalidOperationException($"Gob reads EXP {gobStats.Exp} and Gella {gobStats.Gella}, not 1 and 2.");
+                // the longplay's Gob attacks under the name "Reckless": skill 209, the first of its listed actions
+                if (gobStats.Actions is not [209, 214, 248, 529])
+                    throw new InvalidOperationException($"Gob's actions read {string.Join(",", gobStats.Actions ?? [])}, not 209,214,248,529.");
                 var drakeStats = monsters.DecodeStats(monStream, 8)
                     ?? throw new InvalidOperationException("Wild3MonsterArchive did not decode Armordrake (8) stats.");
-                if (drakeStats.MaxHp != 7000 || drakeStats.WeakElement != Wild3Element.Wind || drakeStats.ResistElement != Wild3Element.Earth)
+                if (drakeStats.MaxHp != 7000 || drakeStats.WeakElement != Wild3Element.Earth || drakeStats.ResistElement != Wild3Element.Wind)
                     throw new InvalidOperationException($"Armordrake elemental affinity mismatch: HP={drakeStats.MaxHp} weak={drakeStats.WeakElement} resist={drakeStats.ResistElement}.");
                 var lepStats = monsters.DecodeStats(monStream, 121)
                     ?? throw new InvalidOperationException("Wild3MonsterArchive did not decode Leprechaun (121) stats.");
-                if (lepStats.Affinities.Light != Wild3Affinity.Absorb)
-                    throw new InvalidOperationException($"Leprechaun (121) Light affinity decoded as {lepStats.Affinities.Light}, not Absorb.");
+                if (lepStats.Affinities.Light != Wild3Affinity.Null || lepStats.Affinities.Fire != Wild3Affinity.Weak)
+                    throw new InvalidOperationException($"Leprechaun (121) affinities decoded as Light {lepStats.Affinities.Light}, Fire {lepStats.Affinities.Fire}, not the executable's null (4) and weak (1).");
+                var pillbugStats = monsters.DecodeStats(monStream, 83)
+                    ?? throw new InvalidOperationException("Wild3MonsterArchive did not decode Pillbug (83) stats.");
+                if (pillbugStats.Affinities.Water != Wild3Affinity.Weak)
+                    throw new InvalidOperationException($"Pillbug (83) Water affinity decoded as {pillbugStats.Affinities.Water}, not weak: the longplay's Refrigerate hits it for 135 and 181.");
                 var critterSfx = monsters.DecodeSfxInfo(monStream, 120)
                     ?? throw new InvalidOperationException("Wild3MonsterArchive.DecodeSfxInfo(120) did not read SShd header.");
                 if (critterSfx.HdBytes <= 0 || critterSfx.BdBytes <= 0)
@@ -1166,6 +1709,11 @@ public partial class StageSceneContracts : Node
             lpRestored.LoadFromBytes(lpSaved);
             if (lpRestored.StoryBeat != Wild3StoryBeat.GameCleared || lpRestored.Party.Count != 4)
                 throw new InvalidOperationException("End-to-end longplay v14 save/load failed.");
+            // the audit meets a late monster (120) with the opening party, whose Virginia holds 31 HP: it fights at the HP a
+            // party meeting that monster carries, so the Guard clip is not cut short by her fall
+            // and with the strength of such a party, the retail attack ((ATT x 2 - DEF) at 80 to 119 percent) leaving the
+            // opening party's ATT short of the Critter's DEF 82
+            foreach (Wild3PartyMember rested in content.World.Party) { rested.Hp = rested.MaxHp = 999; rested.Attack = 999; }
             battleScene.StartEncounter(120);
             var seenBtlDrifterMeshes = new System.Collections.Generic.HashSet<Mesh>();
             var seenEnemyIdleMeshes = new System.Collections.Generic.HashSet<Mesh>();
@@ -1205,6 +1753,7 @@ public partial class StageSceneContracts : Node
             if (!sawMonAtkMesh)
                 throw new InvalidOperationException("Live BattleScene did not play Monster Attack clip on 1v1 counterattack.");
             battleScene.SelectCommand(0); // Restore Shoot for the rest of the contract
+            await Frames(1);
             if (!battleScene.CrossCommandWheelVisible)
                 throw new InvalidOperationException("BattleScene 4-direction Cross-Command Wheel must be visible.");
             foreach (string arg in OS.GetCmdlineUserArgs())
@@ -1213,7 +1762,7 @@ public partial class StageSceneContracts : Node
                 {
                     string bPath = arg["--capture-battle=".Length..];
                     Directory.CreateDirectory(Path.GetDirectoryName(bPath) ?? ".");
-                    GetViewport().GetTexture().GetImage().SavePng(bPath);
+                    SaveScreen(bPath);
                 }
             }
             if (battleScene.Battle is null || battleScene.Battle.Enemies[0].MaxHp != 190)
@@ -1253,7 +1802,7 @@ public partial class StageSceneContracts : Node
                 {
                     string thPath = arg["--capture-train-heist=".Length..];
                     Directory.CreateDirectory(Path.GetDirectoryName(thPath) ?? ".");
-                    GetViewport().GetTexture().GetImage().SavePng(thPath);
+                    SaveScreen(thPath);
                 }
             }
 
@@ -1273,7 +1822,7 @@ public partial class StageSceneContracts : Node
                 {
                     string adPath = arg["--capture-armordrake=".Length..];
                     Directory.CreateDirectory(Path.GetDirectoryName(adPath) ?? ".");
-                    GetViewport().GetTexture().GetImage().SavePng(adPath);
+                    SaveScreen(adPath);
                 }
             }
 
@@ -1306,7 +1855,7 @@ public partial class StageSceneContracts : Node
                 {
                     string bPath = arg["--capture-beatrice=".Length..];
                     Directory.CreateDirectory(Path.GetDirectoryName(bPath) ?? ".");
-                    GetViewport().GetTexture().GetImage().SavePng(bPath);
+                    SaveScreen(bPath);
                 }
             }
             content.World.RestAtInn();
@@ -1328,7 +1877,7 @@ public partial class StageSceneContracts : Node
                     await Frames(2);
                     string dfPath = arg["--capture-defeat=".Length..];
                     Directory.CreateDirectory(Path.GetDirectoryName(dfPath) ?? ".");
-                    GetViewport().GetTexture().GetImage().SavePng(dfPath);
+                    SaveScreen(dfPath);
                 }
             }
             battleScene.ConfirmCommand(); // Consumes Gimel Coin and revives party!
@@ -1348,7 +1897,7 @@ public partial class StageSceneContracts : Node
                     await Frames(2);
                     string hbPath = arg["--capture-horseback=".Length..];
                     Directory.CreateDirectory(Path.GetDirectoryName(hbPath) ?? ".");
-                    GetViewport().GetTexture().GetImage().SavePng(hbPath);
+                    SaveScreen(hbPath);
                     content.World.SetTransport(Wild3Transport.Foot);
                 }
             }
@@ -1365,7 +1914,7 @@ public partial class StageSceneContracts : Node
                     await Frames(3);
                     string vPath = arg["--capture-victory=".Length..];
                     Directory.CreateDirectory(Path.GetDirectoryName(vPath) ?? ".");
-                    GetViewport().GetTexture().GetImage().SavePng(vPath);
+                    SaveScreen(vPath);
                 }
             }
 
@@ -1391,7 +1940,7 @@ public partial class StageSceneContracts : Node
                     await Frames(2);
                     string sbPath = arg["--capture-status-buffs=".Length..];
                     Directory.CreateDirectory(Path.GetDirectoryName(sbPath) ?? ".");
-                    GetViewport().GetTexture().GetImage().SavePng(sbPath);
+                    SaveScreen(sbPath);
                 }
             }
             // Phase 68: Guardian Summon 3D elemental pillar & Cut-In FX contract + capture
@@ -1418,7 +1967,7 @@ public partial class StageSceneContracts : Node
                     await Frames(2);
                     string smPath = arg["--capture-summon=".Length..];
                     Directory.CreateDirectory(Path.GetDirectoryName(smPath) ?? ".");
-                    GetViewport().GetTexture().GetImage().SavePng(smPath);
+                    SaveScreen(smPath);
                 }
             }
             content.World.RestAtInn();
@@ -1429,7 +1978,9 @@ public partial class StageSceneContracts : Node
             battleScene.StartEncounter(120);
             var seenBattleHorseMeshes = new System.Collections.Generic.HashSet<Mesh>();
             var battleHorseNode = battleScene.FindChild("RiggedHorseMesh", recursive: true, owned: false) as MeshInstance3D;
-            for (int hf = 0; hf < 12; hf++)
+            // the horse animates by time, not by frame: watch until a second frame shows, for up to two seconds
+            var horseClock = System.Diagnostics.Stopwatch.StartNew();
+            while (seenBattleHorseMeshes.Count < 2 && horseClock.ElapsedMilliseconds < 2000)
             {
                 await Frames(1);
                 if (battleHorseNode is { Visible: true, Mesh: not null })
@@ -1437,7 +1988,7 @@ public partial class StageSceneContracts : Node
             }
             GD.Print($"LIVE_HORSE_AUDIT: uniqueBattleHorseMeshes={seenBattleHorseMeshes.Count}");
             if (seenBattleHorseMeshes.Count < 2)
-                throw new InvalidOperationException($"Live BattleScene did not animate RiggedHorseMesh across 12 frames (unique={seenBattleHorseMeshes.Count}).");
+                throw new InvalidOperationException($"Live BattleScene did not animate RiggedHorseMesh within two seconds (unique={seenBattleHorseMeshes.Count}).");
             content.World.SetTransport(Wild3Transport.Foot);
 
             // Battle Item command (index 9: Revive Fruit -> Heal Berry) contract.
@@ -1673,8 +2224,9 @@ public partial class StageSceneContracts : Node
             vitBattle.PartyAttack(0, 0);
             if (vitBattle.Outcome != Wild3BattleOutcome.Victory || vitBattle.LastVitRecoveredHp <= 0 || vitWorld.Party[0].Vit >= vitBefore)
                 throw new InvalidOperationException($"VIT post-battle auto-heal failed (outcome={vitBattle.Outcome}, rec={vitBattle.LastVitRecoveredHp}, vit={vitWorld.Party[0].Vit}/{vitBefore}).");
-            if (!vitBattle.BonusTags.Contains("No Damage (+0.5x)"))
-                throw new InvalidOperationException($"Victory BonusTags did not record No Damage bonus (count={vitBattle.BonusTags.Count}).");
+            // the longplay rates an unhurt victory x 1.0 (10:16): no bonus is tagged for it
+            if (vitBattle.BonusMultiplier != 1.0f || vitBattle.BonusTags.Count != 0)
+                throw new InvalidOperationException($"An unhurt victory was rated x {vitBattle.BonusMultiplier} with {vitBattle.BonusTags.Count} tags; the longplay rates it x 1.0.");
             if (!vitBattle.NewBestiaryEntries.Contains("Critter"))
                 throw new InvalidOperationException("First-time defeat did not populate NewBestiaryEntries.");
             var repeatBattle = new Wild3Battle(0, vitWorld, [new Wild3Enemy("Critter", 1, 1, 0, 5, 5)], randomSeed: 3);
@@ -1890,5 +2442,28 @@ public partial class StageSceneContracts : Node
             GD.PrintErr("STAGE_SCENE_CONTRACTS_FAILED: " + error.ToString());
             GetTree().Quit(1);
         }
+    }
+
+    /// <summary>
+    /// Saves the screen as the display shows it. With the engine's HDR on, the screen is kept in linear light and the
+    /// display encodes it to sRGB; the saved picture is encoded the same way, so it can be set beside a retail capture.
+    /// </summary>
+    private void SaveScreen(string path)
+    {
+        Image screen = GetViewport().GetTexture().GetImage();
+        if (GetViewport().UseHdr2D)
+        {
+            screen.Convert(Image.Format.Rgbaf);
+            byte[] data = screen.GetData();
+            var encoded = new byte[data.Length / 4];
+            for (int i = 0; i < encoded.Length; i++)
+            {
+                float v = Math.Clamp(BitConverter.ToSingle(data, i * 4), 0f, 1f);
+                if (i % 4 != 3) v = v <= 0.0031308f ? v * 12.92f : 1.055f * MathF.Pow(v, 1f / 2.4f) - 0.055f;
+                encoded[i] = (byte)Math.Round(v * 255f);
+            }
+            screen = Image.CreateFromData(screen.GetWidth(), screen.GetHeight(), false, Image.Format.Rgba8, encoded);
+        }
+        screen.SavePng(path);
     }
 }

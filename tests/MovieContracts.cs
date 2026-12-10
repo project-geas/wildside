@@ -79,19 +79,12 @@ public partial class MovieContracts : Node
             if (sound.Pcm.Length != (int)(sound.Seconds * sound.SampleRate) * sound.Channels * 2)
                 throw new InvalidOperationException("The movie's sound does not hold the samples its own length names.");
 
-            // The title: the Opening movie item opens the player over the menu.
+            // The title: switching on plays the opening movie, as the retail boot does.
+            GetNode<Runtime.RetailContent>("/root/RetailContent").BootMoviePending = true;
             var screen = GD.Load<PackedScene>("res://scenes/title/title.tscn").Instantiate<TitleSequence>();
             AddChild(screen);
-            await Frames(2);
-            for (int move = 0; move < 2; move++)
-            {
-                screen._UnhandledInput(new InputEventAction { Action = "ps_down", Pressed = true });
-                await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
-            }
-            if (screen.Selected != 2) throw new InvalidOperationException("The selection does not reach the Opening movie item.");
-            screen._UnhandledInput(new InputEventAction { Action = "ps_start", Pressed = true });
             await Frames(3);
-            if (screen.Movie is null) throw new InvalidOperationException("The Opening movie item does not open the movie.");
+            if (screen.Movie is null) throw new InvalidOperationException("Switching on does not open the opening movie.");
             await Frames(10);
             if (screen.Movie!.PicturesShown < 1) throw new InvalidOperationException("The movie shows no picture.");
             if (screen.Movie.PictureSize != new Vector2I(640, 448)) throw new InvalidOperationException($"The movie's picture on screen is {screen.Movie.PictureSize}, not 640 by 448.");
@@ -118,7 +111,7 @@ public partial class MovieContracts : Node
             {
                 await ToSignal(RenderingServer.Singleton, RenderingServer.SignalName.FramePostDraw);
                 Directory.CreateDirectory(_capture);
-                GetViewport().GetTexture().GetImage().SavePng(Path.Combine(_capture, "movie.png"));
+                SaveScreen(Path.Combine(_capture, "movie.png"));
                 image.SavePng(Path.Combine(_capture, "movie_picture.png"));
             }
 
@@ -143,5 +136,28 @@ public partial class MovieContracts : Node
             GD.PrintErr("MOVIE_CONTRACTS_FAILED: " + error.ToString());
             GetTree().Quit(1);
         }
+    }
+
+    /// <summary>
+    /// Saves the screen as the display shows it. With the engine's HDR on, the screen is kept in linear light and the
+    /// display encodes it to sRGB; the saved picture is encoded the same way, so it can be set beside a retail capture.
+    /// </summary>
+    private void SaveScreen(string path)
+    {
+        Image screen = GetViewport().GetTexture().GetImage();
+        if (GetViewport().UseHdr2D)
+        {
+            screen.Convert(Image.Format.Rgbaf);
+            byte[] data = screen.GetData();
+            var encoded = new byte[data.Length / 4];
+            for (int i = 0; i < encoded.Length; i++)
+            {
+                float v = Math.Clamp(BitConverter.ToSingle(data, i * 4), 0f, 1f);
+                if (i % 4 != 3) v = v <= 0.0031308f ? v * 12.92f : 1.055f * MathF.Pow(v, 1f / 2.4f) - 0.055f;
+                encoded[i] = (byte)Math.Round(v * 255f);
+            }
+            screen = Image.CreateFromData(screen.GetWidth(), screen.GetHeight(), false, Image.Format.Rgba8, encoded);
+        }
+        screen.SavePng(path);
     }
 }

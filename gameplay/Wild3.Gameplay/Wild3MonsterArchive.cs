@@ -38,7 +38,7 @@ public enum Wild3MonsterAnimClip : int
     Special = 10,
 }
 
-/// <summary>Retail <c>BTL/BTLMON.BIN</c> sub-block 7 elemental affinity code (<c>+0x48..+0x56</c>).</summary>
+/// <summary>A monster's affinity for one element, decoded from the bits of <c>BTL/BTLMON.BIN</c> sub-block 7 (<c>+0x48..+0x56</c>).</summary>
 public enum Wild3Affinity : byte
 {
     Normal = 0,
@@ -90,15 +90,19 @@ public readonly record struct Wild3MonsterMesh(
     int MonsterId,
     Wild3MonsterVertex[] Vertices,
     int[] Indices,
-    int StripCount)
+    int StripCount,
+    Matrix4x4[]? Joints = null)
 {
+    // Joints: the posed joints in the console's own axes (row vectors), as the vertices were placed by them; a script
+    // hangs one actor on another's joint by its number.
     public int TriangleCount => Indices.Length / 3;
 }
 
 /// <summary>
 /// Decoded retail monster stats from sub-block 7 (8,896 bytes) of a <c>BTL/BTLMON.BIN</c> monster entry:
-/// <c>+0x00</c> HP, <c>+0x04</c> EXP, <c>+0x08</c> Gella, <c>+0x18..+0x24</c> ATP/DFP/MAG/MGR/AIM/EVA/RFX,
-/// and <c>+0x2C</c> Level.
+/// <c>+0x00</c> HP, <c>+0x04</c> Gella, <c>+0x08</c> EXP, <c>+0x18..+0x24</c> ATP/DFP/MAG/MGR/AIM/EVA/RFX,
+/// and <c>+0x2C</c> Level. The monster's actions follow as records 0x74 bytes apart from <c>+0x184</c>, each opening
+/// with its number in the executable's table of skill names (Gob's first is 209, "Reckless"); a zero ends them.
 /// </summary>
 public readonly record struct Wild3MonsterStats(
     int MonsterId,
@@ -119,7 +123,8 @@ public readonly record struct Wild3MonsterStats(
     int StealRate = 0,
     Wild3Element WeakElement = Wild3Element.None,
     Wild3Element ResistElement = Wild3Element.None,
-    Wild3ElementAffinities Affinities = default);
+    Wild3ElementAffinities Affinities = default,
+    int[]? Actions = null);
 
 /// <summary>
 /// Wild Arms 3's battle monster archive (<c>BTL/BTLMON.BIN</c>): 440 monster entries indexed by the sector table at
@@ -134,6 +139,8 @@ public sealed class Wild3MonsterArchive
     public const uint ArchiveBase = 0x01D00000;
     public const int EntryCount = 440;
     public const int SectorBytes = 2048;
+    /// <summary>Where a monster's first action record lies in its stats block, how far apart the records are, and how long the block is.</summary>
+    public const int ActionFirst = 0x184, ActionStride = 0x74, StatsBytes = 8896;
 
     private readonly uint[] _sectors = new uint[EntryCount];
     private readonly uint _totalSectors;
@@ -220,8 +227,9 @@ public sealed class Wild3MonsterArchive
 
         ReadOnlySpan<byte> s = data.AsSpan(p7, 0x58);
         int hp = (int)BinaryPrimitives.ReadUInt32LittleEndian(s.Slice(0x00, 4));
-        int exp = (int)BinaryPrimitives.ReadUInt32LittleEndian(s.Slice(0x04, 4));
-        int gella = (int)BinaryPrimitives.ReadUInt32LittleEndian(s.Slice(0x08, 4));
+        // Gella before EXP: the longplay's two Gobs (2 and 1 here) pay 4 Gella and 2 EXP
+        int gella = (int)BinaryPrimitives.ReadUInt32LittleEndian(s.Slice(0x04, 4));
+        int exp = (int)BinaryPrimitives.ReadUInt32LittleEndian(s.Slice(0x08, 4));
         int atp = BinaryPrimitives.ReadUInt16LittleEndian(s.Slice(0x18, 2));
         int dfp = BinaryPrimitives.ReadUInt16LittleEndian(s.Slice(0x1A, 2));
         int mag = BinaryPrimitives.ReadUInt16LittleEndian(s.Slice(0x1C, 2));
@@ -229,14 +237,35 @@ public sealed class Wild3MonsterArchive
         int aim = BinaryPrimitives.ReadUInt16LittleEndian(s.Slice(0x20, 2));
         int eva = BinaryPrimitives.ReadUInt16LittleEndian(s.Slice(0x22, 2));
         int rfx = BinaryPrimitives.ReadUInt16LittleEndian(s.Slice(0x24, 2));
-        int dropItem = BinaryPrimitives.ReadUInt16LittleEndian(s.Slice(0x0E, 2));
-        int stealItem = BinaryPrimitives.ReadUInt16LittleEndian(s.Slice(0x12, 2));
-        int dropRate = BinaryPrimitives.ReadUInt16LittleEndian(s.Slice(0x14, 2));
-        int stealRate = BinaryPrimitives.ReadUInt16LittleEndian(s.Slice(0x16, 2));
+        // items and their chances in percent: +0x0C with +0x0E, then +0x10 and +0x12 with +0x14 and +0x16. Gob holds
+        // Heal Berry at 7, Heal Berry at 30 and Potion Berry at 15; the longplay's Gobs leave a Heal Berry. The first
+        // pair is the drop: the executable's victory (0x1FF6C4) draws rand % 100 against +0x0E and, under it, adds the
+        // +0x0C item to the spoils, at most 24 (0x5BECEE). The second pair is taken as the steal.
+        int dropItem = BinaryPrimitives.ReadUInt16LittleEndian(s.Slice(0x0C, 2));
+        int dropRate = BinaryPrimitives.ReadUInt16LittleEndian(s.Slice(0x0E, 2));
+        int stealItem = BinaryPrimitives.ReadUInt16LittleEndian(s.Slice(0x10, 2));
+        int stealRate = BinaryPrimitives.ReadUInt16LittleEndian(s.Slice(0x14, 2));
+        if (dropItem == 0xFFFF) dropRate = 0;
+        if (stealItem == 0xFFFF) stealRate = 0;
         int level = BinaryPrimitives.ReadUInt16LittleEndian(s.Slice(0x2C, 2));
         if (hp <= 0) return null;
+        var actions = new List<int>();
+        for (int at = p7 + ActionFirst; at + 2 <= read && at + 2 <= p7 + StatsBytes; at += ActionStride)
+        {
+            int action = BinaryPrimitives.ReadUInt16LittleEndian(data.AsSpan(at, 2));
+            if (action == 0) break;
+            actions.Add(action);
+        }
 
-        static Wild3Affinity ToAffinity(ushort raw) => raw <= 4 ? (Wild3Affinity)raw : Wild3Affinity.Normal;
+        // each element's value is a set of bits, which the executable (0x201450) tests in this order: 32 and 16 (no
+        // damage, with an effect), 8 absorb, 4 null, 2 resist, 1 weak
+        static Wild3Affinity ToAffinity(ushort raw) =>
+            (raw & 0x30) != 0 ? Wild3Affinity.Null
+            : (raw & 8) != 0 ? Wild3Affinity.Absorb
+            : (raw & 4) != 0 ? Wild3Affinity.Null
+            : (raw & 2) != 0 ? Wild3Affinity.Resist
+            : (raw & 1) != 0 ? Wild3Affinity.Weak
+            : Wild3Affinity.Normal;
         var aff = new Wild3ElementAffinities(
             Fire: ToAffinity(BinaryPrimitives.ReadUInt16LittleEndian(s.Slice(0x48, 2))),
             Water: ToAffinity(BinaryPrimitives.ReadUInt16LittleEndian(s.Slice(0x4A, 2))),
@@ -260,7 +289,7 @@ public sealed class Wild3MonsterArchive
             monsterId, hp, exp, gella, Math.Max(1, level), atp, dfp, mag, mgr, aim, eva, rfx,
             dropRate > 0 ? dropItem : -1, dropRate,
             stealRate > 0 ? stealItem : -1, stealRate,
-            weak, resist, aff);
+            weak, resist, aff, actions.ToArray());
     }
 
     /// <summary>Reads the PS2 <c>SShd</c> sound bank sizes (HD/BD bytes) from sub-block 1 of <paramref name="monsterId"/>.</summary>
@@ -563,12 +592,12 @@ public sealed class Wild3MonsterArchive
                                 Matrix4x4 boneMat = worldBones[vBone];
                                 Vector3 tp = Vector3.Transform(new Vector3(x, y, z), boneMat);
                                 Vector3 tn = Vector3.TransformNormal(new Vector3(nx, ny, nz), boneMat);
-                                x = tp.X; y = -tp.Y; z = tp.Z;
-                                nx = tn.X; ny = -tn.Y; nz = tn.Z;
+                                x = tp.X; y = -tp.Y; z = -tp.Z;
+                                nx = tn.X; ny = -tn.Y; nz = -tn.Z;
                             }
                             else
                             {
-                                y = -y; ny = -ny;
+                                y = -y; ny = -ny; z = -z; nz = -nz;
                             }
                             vertices.Add(new Wild3MonsterVertex(x, y, z, nx, ny, nz, u, tv, vBone));
                         }
@@ -595,7 +624,7 @@ public sealed class Wild3MonsterArchive
                 pos += 4;
             }
         }
-        return new Wild3MonsterMesh(id, vertices.ToArray(), indices.ToArray(), strips);
+        return new Wild3MonsterMesh(id, vertices.ToArray(), indices.ToArray(), strips, worldBones);
     }
 
     public Wild3MonsterMesh? DecodeMesh(Stream btlMonStream, int monsterId)

@@ -66,7 +66,12 @@ public partial class Startup : Control
         if (_captureInstallerPath.Length > 0) _captureDelayFrames = 3;
     }
 
-    private void StartTitle() => _ = GetNode<SceneManager>("/root/SceneManager").ChangeScene(TitleScene);
+    private void StartTitle()
+    {
+        // Switching the console on plays the opening movie before the title, as the retail boot does.
+        _content.BootMoviePending = true;
+        _ = GetNode<SceneManager>("/root/SceneManager").ChangeScene(TitleScene);
+    }
 
     private void BuildInstaller()
     {
@@ -207,7 +212,7 @@ public partial class Startup : Control
             string outPath = _captureInstallerPath;
             _captureInstallerPath = "";
             Directory.CreateDirectory(Path.GetDirectoryName(outPath) ?? ".");
-            GetViewport().GetTexture().GetImage().SavePng(outPath);
+            SaveScreen(outPath);
             GD.Print("INSTALLER_CAPTURE_OK: " + outPath);
             GetTree().Quit(0);
             return;
@@ -247,5 +252,28 @@ public partial class Startup : Control
         {
             return error.Message;
         }
+    }
+
+    /// <summary>
+    /// Saves the screen as the display shows it. With the engine's HDR on, the screen is kept in linear light and the
+    /// display encodes it to sRGB; the saved picture is encoded the same way, so it can be set beside a retail capture.
+    /// </summary>
+    private void SaveScreen(string path)
+    {
+        Image screen = GetViewport().GetTexture().GetImage();
+        if (GetViewport().UseHdr2D)
+        {
+            screen.Convert(Image.Format.Rgbaf);
+            byte[] data = screen.GetData();
+            var encoded = new byte[data.Length / 4];
+            for (int i = 0; i < encoded.Length; i++)
+            {
+                float v = Math.Clamp(BitConverter.ToSingle(data, i * 4), 0f, 1f);
+                if (i % 4 != 3) v = v <= 0.0031308f ? v * 12.92f : 1.055f * MathF.Pow(v, 1f / 2.4f) - 0.055f;
+                encoded[i] = (byte)Math.Round(v * 255f);
+            }
+            screen = Image.CreateFromData(screen.GetWidth(), screen.GetHeight(), false, Image.Format.Rgba8, encoded);
+        }
+        screen.SavePng(path);
     }
 }

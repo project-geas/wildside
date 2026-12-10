@@ -51,6 +51,135 @@ public sealed class Wild3SysArchive
     }
 
     /// <summary>
+    /// The bold slab-serif face the Load window writes `SLOT 1` and the file numbers in: block 1 is a 512-wide 4-bit sheet,
+    /// and from its row 40 it holds 12 by 16 cells in the order of <see cref="BoldFaceCharacters"/>. A pixel's value is its
+    /// coverage, 13 being solid. The face has no space: a space advances one cell.
+    /// </summary>
+    public const int BoldFaceBlock = 1, BoldFaceSheetWidth = 512, BoldFaceTop = 40, BoldFaceCell = 12, BoldFaceHeight = 16, BoldFaceSolid = 13;
+    public const string BoldFaceCharacters = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789:/?!.-";
+
+    /// <summary>
+    /// Block 2 (a 512-wide 4-bit sheet) holds the field's marks at its left edge: the hand-drawn "!" shown over the
+    /// player when an enemy is near (17 by 47 from 3, 65) and the down-pointing triangle the Character Selection hangs
+    /// over the chosen Drifter (22 by 21 from 0, 120). A pixel's value is its coverage, 15 being solid.
+    /// </summary>
+    public const int MarkBlock = 2, MarkSheetWidth = 512, MarkSolid = 15;
+    public static readonly (int X, int Y, int Width, int Height) EncounterMark = (3, 65, 17, 47), ChoiceMark = (0, 120, 22, 21);
+
+    /// <summary>
+    /// The field's counters (block 1, a 512-wide 4-bit sheet): the words GELLA (56 by 18 from 456, 80) and TIME (46 by
+    /// 18 from 344, 80) and the large digits 0 to 9 (18 by 24 a cell from 0, 56), all in the grey ramp of palette
+    /// block 12's first half. The field draws the digits at 13 by 17.
+    /// </summary>
+    public const int CounterBlock = 1, CounterSheetWidth = 512, CounterWordClut = 12;
+    public static readonly (int X, int Y, int Width, int Height) GellaWord = (456, 80, 56, 18), TimeWord = (344, 80, 46, 18);
+    public const int CounterDigitX = 0, CounterDigitY = 56, CounterDigitCell = 18, CounterDigitHeight = 24;
+
+    /// <summary>
+    /// The damage digits 0 to 9 (block 1, 16 by 16 a cell from 240, 128): a light figure on a dark rim, index 15 being
+    /// the cell's ground. A hit's number is drawn in them on the struck enemy, as the longplay's "21" (902 s).
+    /// </summary>
+    public const int DamageDigitX = 240, DamageDigitY = 128, DamageDigitCell = 16, DamageDigitGround = 15;
+
+    /// <summary>
+    /// The damage digits' colours by index, as the longplay shows them: 1 to 3 the black rim, 4 to 10 rising to the
+    /// white figure of 11 and above, 0 and the ground clear. No palette block of the disc's colours gives a clear
+    /// ground with a black rim and a white figure, so the ramp is the indices' own order.
+    /// </summary>
+    public static Color32[] DamageDigitPalette()
+    {
+        var colours = new Color32[16];
+        for (int i = 1; i < DamageDigitGround; i++)
+        {
+            byte v = (byte)Math.Clamp((i - 3) * 32, 0, 255);
+            colours[i] = new Color32(v, v, v, 255);
+        }
+        return colours;
+    }
+
+    /// <summary>The words ECN (37 by 18 from 392, 80) and the slash (10 by 16 from 444, 40) of the ECN gauge, same sheet.</summary>
+    public static readonly (int X, int Y, int Width, int Height) EcnWord = (392, 80, 37, 18), Slash = (444, 40, 10, 16);
+
+    /// <summary>The word TOOLS: (62 by 18 from 280, 80), same sheet, shown before the field tool's icon.</summary>
+    public static readonly (int X, int Y, int Width, int Height) ToolsWord = (280, 80, 62, 18);
+
+    /// <summary>
+    /// One 16-colour palette out of block 0. The console keeps them as 256-colour tables whose rows of eight are
+    /// interleaved: a block of 32 entries holds rows 0, 2, 1, 3 in that order, so the first 16 colours are rows 0 and
+    /// 2 and the second 16 rows 1 and 3. Alpha is the console's (128 opaque), doubled.
+    /// </summary>
+    public Color32[] Clut16(int clutBlock, bool secondHalf)
+    {
+        var colours = new Color32[16];
+        for (int i = 0; i < 16; i++)
+        {
+            int row = (i < 8 ? 0 : 2) + (secondHalf ? 1 : 0);
+            int p = (clutBlock * 32 + row * 8 + (i & 7)) * 4;
+            if (p + 3 >= PaletteBytes.Length) continue;
+            colours[i] = new Color32(PaletteBytes[p], PaletteBytes[p + 1], PaletteBytes[p + 2], (byte)Math.Min(255, PaletteBytes[p + 3] * 2));
+        }
+        return colours;
+    }
+
+    /// <summary>A rectangle of a 4-bit sheet in a palette, as RGBA row by row.</summary>
+    public byte[] DecodeRectRgba(int blockIndex, int sheetWidth, (int X, int Y, int Width, int Height) rect, Color32[] palette)
+    {
+        var rgba = new byte[rect.Width * rect.Height * 4];
+        foreach (Wild3SysBlock block in ExpandedBlocks)
+        {
+            if (block.Index != blockIndex) continue;
+            for (int y = 0; y < rect.Height; y++)
+                for (int x = 0; x < rect.Width; x++)
+                {
+                    int i = (rect.Y + y) * sheetWidth + rect.X + x;
+                    if ((i >> 1) >= block.Expanded.Length) continue;
+                    Color32 c = palette[(i & 1) == 0 ? block.Expanded[i >> 1] & 0x0F : block.Expanded[i >> 1] >> 4];
+                    int o = (y * rect.Width + x) * 4;
+                    rgba[o] = c.R; rgba[o + 1] = c.G; rgba[o + 2] = c.B; rgba[o + 3] = c.A;
+                }
+        }
+        return rgba;
+    }
+
+    /// <summary>A rectangle of a 4-bit sheet as coverage, 0 to 255, row by row.</summary>
+    public byte[] Coverage(int blockIndex, int sheetWidth, (int X, int Y, int Width, int Height) rect, int solid)
+    {
+        var coverage = new byte[rect.Width * rect.Height];
+        foreach (Wild3SysBlock block in ExpandedBlocks)
+        {
+            if (block.Index != blockIndex) continue;
+            for (int y = 0; y < rect.Height; y++)
+                for (int x = 0; x < rect.Width; x++)
+                {
+                    int i = (rect.Y + y) * sheetWidth + rect.X + x;
+                    if ((i >> 1) >= block.Expanded.Length) continue;
+                    int value = (i & 1) == 0 ? block.Expanded[i >> 1] & 0x0F : block.Expanded[i >> 1] >> 4;
+                    coverage[y * rect.Width + x] = (byte)Math.Min(255, value * 255 / solid);
+                }
+        }
+        return coverage;
+    }
+
+    /// <summary>The bold face's row of cells as coverage, 0 to 255, <see cref="BoldFaceSheetWidth"/> by <see cref="BoldFaceHeight"/>.</summary>
+    public byte[] BoldFaceCoverage()
+    {
+        var coverage = new byte[BoldFaceSheetWidth * BoldFaceHeight];
+        Wild3SysBlock? found = null;
+        foreach (Wild3SysBlock b in ExpandedBlocks)
+            if (b.Index == BoldFaceBlock) { found = b; break; }
+        if (found is not { } block) return coverage;
+        for (int y = 0; y < BoldFaceHeight; y++)
+            for (int x = 0; x < BoldFaceSheetWidth; x++)
+            {
+                int i = (BoldFaceTop + y) * BoldFaceSheetWidth + x;
+                if ((i >> 1) >= block.Expanded.Length) continue;
+                int value = (i & 1) == 0 ? block.Expanded[i >> 1] & 0x0F : block.Expanded[i >> 1] >> 4;
+                coverage[y * BoldFaceSheetWidth + x] = (byte)Math.Min(255, value * 255 / BoldFaceSolid);
+            }
+        return coverage;
+    }
+
+    /// <summary>
     /// Decodes a 4-bit indexed sheet from <see cref="ExpandedBlocks"/> (e.g. block 2 = 512×280 UI/window frames)
     /// into RGBA8 pixels using 16-colour palette <paramref name="paletteIndex"/> from block 0.
     /// </summary>
@@ -84,6 +213,33 @@ public sealed class Wild3SysArchive
     /// Decodes an 8-bit indexed sheet from <see cref="ExpandedBlocks"/> (e.g. blocks 7–10 = 256×256 Drifter character
     /// sheets) into RGBA8 pixels using 256-colour CSM1-unswizzled palette <paramref name="palette256Index"/> from block 0.
     /// </summary>
+    /// <summary>The 256-colour palette of block 0 the interface's icons are drawn in (block 0's bytes from 0x4400).</summary>
+    public const int IconPalette = 17;
+
+    /// <summary>The 256-colour palette of block 0 the battle's command icons are drawn in (bytes from 0x4000).</summary>
+    public const int CommandIconPalette = 16;
+
+    /// <summary>Colours eight-bit palette indexes by 256-colour palette <paramref name="palette256Index"/> of block 0.</summary>
+    public byte[] ColourIndexes(ReadOnlySpan<byte> indexes, int palette256Index)
+    {
+        int palBase = palette256Index * 1024;
+        if (palBase < 0 || palBase + 1024 > PaletteBytes.Length) return [];
+        byte[] rgba = new byte[indexes.Length * 4];
+        for (int i = 0; i < indexes.Length; i++)
+        {
+            int ci = indexes[i];
+            int blk = ci & 0x18;
+            if (blk == 0x08) ci += 8;
+            else if (blk == 0x10) ci -= 8;
+            int p = palBase + ci * 4;
+            rgba[i * 4] = PaletteBytes[p];
+            rgba[i * 4 + 1] = PaletteBytes[p + 1];
+            rgba[i * 4 + 2] = PaletteBytes[p + 2];
+            rgba[i * 4 + 3] = (byte)Math.Min(255, PaletteBytes[p + 3] * 2);
+        }
+        return rgba;
+    }
+
     public byte[] Decode8BppSheetRgba(int blockIndex, int width, int palette256Index)
     {
         Wild3SysBlock? found = null;
@@ -127,3 +283,6 @@ public sealed class Wild3SysArchive
         return (PaletteBytes[off], PaletteBytes[off + 1], PaletteBytes[off + 2], (byte)Math.Min(255, PaletteBytes[off + 3] * 2));
     }
 }
+
+/// <summary>One colour of a console palette: red, green, blue and alpha, 0 to 255.</summary>
+public readonly record struct Color32(byte R, byte G, byte B, byte A);

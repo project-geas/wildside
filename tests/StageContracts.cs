@@ -132,7 +132,7 @@ public partial class StageContracts : Node
                 throw new InvalidOperationException($"The full inventory's own text is not the disc's: {eventImage.Records[0x8D].Text}");
             if (eventImage.Records[0x74].Text != "East Highlands Station\n Where the sun sets.")
                 throw new InvalidOperationException($"The station's own text is not the disc's: {eventImage.Records[0x74].Text}");
-            if (eventImage.Records[0x53].Text is not string tower || !tower.StartsWith("Telepath Tower #13 is at battle", StringComparison.Ordinal))
+            if (eventImage.Records[0x53].Text is not string tower || !tower.StartsWith("*Telepath Tower #13 is at battle", StringComparison.Ordinal))
                 throw new InvalidOperationException($"The tower's own text is not the disc's: {eventImage.Records[0x53].Text}");
 
             // The tables of things differ in shape: the world map's table holds the world's messages, and the table of
@@ -922,7 +922,8 @@ public partial class StageContracts : Node
             {
                 if (picture.Colours.Count != Wild3PictureSheet.ColourCount)
                     throw new InvalidOperationException("A picture's colour table does not hold the disc's 256 colours.");
-                if (picture.Pixels.Length != picture.Sheet.Length * 4)
+                // a sized picture keeps its own square; a short tail the disc writes after it is not drawn
+                if (picture.Pixels.Length != (picture.Sized ? picture.Width * picture.Height : picture.Sheet.Length) * 4)
                     throw new InvalidOperationException("A picture's pixels are not the disc's own colours.");
                 foreach (Wild3Colour colour in picture.Colours)
                     if (colour.Alpha > 0x80)
@@ -1385,6 +1386,15 @@ public partial class StageContracts : Node
             if (v15Loaded.GetActiveToolSlot(1) != 1 || v15Loaded.GetActiveToolSlot(3) != 2 || !v15Loaded.AlternateCostumesActive)
                 throw new InvalidOperationException($"SaveVersion 15 round-trip lost tool slots or EX Costumes: jet={v15Loaded.GetActiveToolSlot(1)}, gal={v15Loaded.GetActiveToolSlot(3)}, alt={v15Loaded.AlternateCostumesActive}.");
 
+            // Enter Name: a Drifter's given name renames the party member who bore it and survives a save (version 16)
+            var nameWorld = new Wild3World(256);
+            arcCatalog.EnsureDefaultParty(nameWorld);
+            nameWorld.NameDrifter(arcCatalog, 1, "Jett");
+            var nameLoaded = new Wild3World(256);
+            nameLoaded.LoadFromBytes(nameWorld.SaveToBytes());
+            if (nameWorld.Party[1].Name != "Jett" || nameLoaded.DrifterName(1) != "Jett" || nameLoaded.DrifterName(0) is not null || nameLoaded.Party[1].Name != "Jett")
+                throw new InvalidOperationException($"Enter Name's Jett did not rename the party or survive a save: {nameWorld.Party[1].Name}, {nameLoaded.DrifterName(1)}.");
+
             // Phase 301: Retail Teleport Orb fast-travel & Growth Egg (+3 PS Points) contracts.
             var orbWorld = new Wild3World(256);
             arcCatalog.EnsureDefaultParty(orbWorld);
@@ -1401,16 +1411,22 @@ public partial class StageContracts : Node
             // Phase 302: Wild3Host live BGM (Bank 1), BattleStarted, and SceneChangeRequested event wiring.
             var evtWorld = new Wild3World(256);
             arcCatalog.EnsureDefaultParty(evtWorld);
-            var evtHost = new Wild3Host(evtWorld, null, null, null, ["0"], [], arcCatalog);
+            // the executable's formation table: Gob's Hideout's ambush (18) is two Gobs, its boss (35) one Hobgob Boss
+            // (102), Clive's Den of Miasma (36) one Goldrake (63); a number past the table names nobody
+            if (!executable.FormationMonsters(18).SequenceEqual([98, 98]) || !executable.FormationMonsters(35).SequenceEqual([102])
+                || !executable.FormationMonsters(36).SequenceEqual([63]) || executable.FormationMonsters(Wild3Executable.FormationCount).Count != 0)
+                throw new InvalidOperationException($"The formation table reads 18 as [{string.Join(",", executable.FormationMonsters(18))}], 35 as [{string.Join(",", executable.FormationMonsters(35))}].");
+            var evtHost = new Wild3Host(evtWorld, null, null, null, ["0"], [], arcCatalog, formationMonsters: executable.FormationMonsters);
             int firedBgm = -1, firedFormation = -1;
             string firedScene = "";
             evtHost.BgmRequested += id => firedBgm = id;
             evtHost.BattleStarted += (f, _) => firedFormation = f;
             evtHost.SceneChangeRequested += scName => firedScene = scName;
             evtHost.PlaySound(new WildArmsSound(Bank: 1, Sound: 7, Volume: 127, Pan: 0));
-            evtHost.StartBattle(98);
+            evtHost.StartBattle(18, 6);
             evtHost.ChangeScene("s04.bin");
-            if (firedBgm != 7 || firedFormation != 98 || firedScene != "s04.bin" || evtHost.ActiveBattle is null)
+            if (firedBgm != 7 || firedFormation != 18 || firedScene != "s04.bin" || evtHost.ActiveBattle is not { Enemies.Count: 2 } evtBattle
+                || evtBattle.Enemies.Any(enemy => enemy.MonsterId != 98))
                 throw new InvalidOperationException($"Wild3Host live event dispatch failed: bgm={firedBgm}, formation={firedFormation}, scene={firedScene}.");
 
             // Phase 303: Verify BTLMON.BIN sub[4] exact texture dimensions (512x256 Armordrake, 512x512 Sandcraft/Lombardia) & full multi-submesh decode.

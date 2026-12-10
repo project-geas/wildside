@@ -44,6 +44,8 @@ public static class Wild3ItemIds
     public const int WeatherVane = 85;
     public const int SheriffStar = 91;
     public const int MigrantSeal = 95;
+    /// <summary>The item after the Migrant Seal, each held widening the encounter gauge by 10 (0x18CE70).</summary>
+    public const int EncounterGaugeWidener = 96;
     public const int DragonIdol = 134;
     public const int DragonFossil = 139;
     public const int ExFileKey = 97;
@@ -213,6 +215,10 @@ public enum Wild3Tool
 public sealed class Wild3PartyMember(string name, int level, int maxHp, int maxMp, int attack, int defense, int maxBullets = 6)
 {
     public string Name { get; set; } = name;
+
+    /// <summary>Which Drifter the member is (0 Virginia, 1 Jet, 2 Clive, 3 Gallows), or -1 when not one of them.</summary>
+    public int Drifter { get; init; } = -1;
+
     public int Level { get; set; } = level;
     public int Hp { get; set; } = maxHp;
     public int MaxHp { get; set; } = maxHp;
@@ -285,22 +291,63 @@ public sealed class Wild3PartyMember(string name, int level, int maxHp, int maxM
     /// <summary>Retail Wild Arms 3 maximum character level (Lv100 starts every battle with 100 FP).</summary>
     public const int MaxLevel = 100;
 
-    /// <summary>Remaining EXP required to reach the next level (0 at <see cref="MaxLevel"/>).</summary>
-    public int ExpToNextLevel => Level >= MaxLevel ? 0 : Math.Max(0, Level * 100 - Experience);
+    /// <summary>
+    /// The EXP still needed to reach the next level, against the disc's table of the total each level takes
+    /// (<see cref="Wild3World.ExperienceTable"/>); 0 at <see cref="MaxLevel"/> or when no table is held.
+    /// </summary>
+    public int ExpToNextLevel(IReadOnlyList<int> table) =>
+        Level >= MaxLevel || Level < 1 || Level - 1 >= table.Count ? 0 : Math.Max(0, table[Level - 1] - Experience);
 
     /// <summary>Applies one retail level-up (+25 MaxHp capped at 9999, full HP, +4 ATP, +3 DFP, +2 RFX, +1 PS Point) up to <see cref="MaxLevel"/>.</summary>
-    public bool ApplyLevelUp()
+    public bool ApplyLevelUp(IReadOnlyList<Wild3DrifterStats>? statsByLevel = null)
     {
         if (Level >= MaxLevel) return false;
         Level++;
-        MaxHp = Math.Min(9999, MaxHp + 25);
+        // a Drifter takes the disc's statistics for the new level (0x18E080); others keep the old steps
+        if (statsByLevel is not null && Level - 1 < statsByLevel.Count)
+            TakeStats(statsByLevel[Level - 1]);
+        else
+        {
+            MaxHp = Math.Min(9999, MaxHp + 25);
+            Attack += 4;
+            Defense += 3;
+            Rfx += 2;
+        }
         Hp = MaxHp;
         Mp = MaxMp;
-        Attack += 4;
-        Defense += 3;
-        Rfx += 2;
         PsPoints++;
         return true;
+    }
+
+    /// <summary>MAG, as the executable's statistics table gives it.</summary>
+    public int Magic { get; set; }
+
+    /// <summary>What a spell the member casts works from: MAG once the executable's table has given it, ATT before.</summary>
+    public int SpellPower => Magic > 0 ? Magic : Attack;
+
+    /// <summary>What the member meets a spell with: MGR once the executable's table has given it, DEF before.</summary>
+    public int SpellDefense => MagicDefense > 0 ? MagicDefense : Defense;
+
+    /// <summary>MGR, as the executable's statistics table gives it.</summary>
+    public int MagicDefense { get; set; }
+
+    /// <summary>The ARM's own power, added to the level's ATT (the member's 380).</summary>
+    public int ArmPower { get; set; }
+
+    /// <summary>The ARM's own aim, added to the level's AIM (the member's 382).</summary>
+    public int ArmAim { get; set; }
+
+    /// <summary>Takes a level's statistics from the executable's table, with the ARM's power and aim on ATT and AIM as the status window shows them (0x18DA00).</summary>
+    public void TakeStats(in Wild3DrifterStats stats)
+    {
+        MaxHp = stats.MaxHp;
+        Attack = stats.Attack + ArmPower;
+        Defense = stats.Defense;
+        Magic = stats.Magic;
+        MagicDefense = stats.MagicDefense;
+        Aim = stats.Aim + ArmAim;
+        Eva = stats.Evasion;
+        Rfx = stats.Reflex;
     }
 
     public int ArmPowerRating => Attack * 2 + MaxBullets * 10 + Aim + ArmUpgradeLevel * 15;
@@ -313,10 +360,52 @@ public sealed class Wild3PartyMember(string name, int level, int maxHp, int maxM
 public sealed class Wild3World(int valueCount)
 {
     private const uint SaveMagic = 0x33415753; // "SWA3"
-    private const int SaveVersion = 15;
+    private const int SaveVersion = 18;
 
     /// <summary>How many values the campaign state holds.</summary>
     public int ValueCount { get; } = valueCount;
+
+    /// <summary>The total EXP each level from 2 to 100 takes, as the executable keeps it; set when the disc is read.</summary>
+    public IReadOnlyList<int> ExperienceTable { get; set; } = [];
+
+    /// <summary>Each Drifter's statistics at each level from 1, from the executable (<c>0x4DBCC0</c>); empty when not read.</summary>
+    public IReadOnlyList<IReadOnlyList<Wild3DrifterStats>> DrifterStatsByLevel { get; set; } = [];
+
+    /// <summary>A Drifter's statistics row for every level, or null when the table is not read.</summary>
+    public IReadOnlyList<Wild3DrifterStats>? StatsFor(Wild3PartyMember member) =>
+        member.Drifter >= 0 && member.Drifter < DrifterStatsByLevel.Count ? DrifterStatsByLevel[member.Drifter] : null;
+
+    /// <summary>The level each Drifter begins at, from the executable (<c>0x4DB870</c>); empty when not read.</summary>
+    public IReadOnlyList<int> DrifterStartLevels { get; set; } = [];
+
+    /// <summary>Each Drifter's ARM load before any tune-up, from the executable (<c>0x4DD698</c>); empty when not read.</summary>
+    public IReadOnlyList<int> DrifterArmLoads { get; set; } = [];
+
+    /// <summary>Each Drifter's ARM power and aim before any tune-up, from the executable; empty when not read.</summary>
+    public IReadOnlyList<(int Power, int Aim)> DrifterArms { get; set; } = [];
+
+    /// <summary>
+    /// A Drifter as a new game makes them (0x12F6B0, 0x12F8E8): at their starting level, with that level's maximum HP
+    /// and the experience the level takes. Without the executable's tables, level 1 and the longplay's opening HP.
+    /// </summary>
+    public Wild3PartyMember NewDrifter(string name, int drifter)
+    {
+        int level = drifter < DrifterStartLevels.Count ? Math.Max(1, DrifterStartLevels[drifter]) : 1;
+        int load = drifter < DrifterArmLoads.Count ? DrifterArmLoads[drifter] : DrifterArmLoad[drifter % 4];
+        var made = new Wild3PartyMember(name, level, DrifterOpeningHp[drifter % 4], 30, 24 + drifter * 2, 14 + drifter, load)
+        {
+            Drifter = drifter,
+            ArmPower = drifter < DrifterArms.Count ? DrifterArms[drifter].Power : 0,
+            ArmAim = drifter < DrifterArms.Count ? DrifterArms[drifter].Aim : 0,
+            Experience = level >= 2 && level - 2 < ExperienceTable.Count ? ExperienceTable[level - 2] : 0,
+        };
+        if (StatsFor(made) is { } rows && level - 1 < rows.Count)
+        {
+            made.TakeStats(rows[level - 1]);
+            made.Hp = made.MaxHp;
+        }
+        return made;
+    }
 
     private readonly int[] _values = new int[valueCount];
     private readonly int[] _items = new int[Wild3Catalog.ItemCount];
@@ -325,6 +414,12 @@ public sealed class Wild3World(int valueCount)
     private readonly int[] _gardenGrowth = new int[4];
     private readonly byte[] _chests = new byte[48]; // 384 bits for Filgaia treasure chests
     private readonly List<Wild3PartyMember> _party = [];
+
+    /// <summary>
+    /// The event scripts' registers. There is one set for the whole game, as on the console: what one stage's script
+    /// leaves in them is what the next stage's reads, such as the scene D50 asks Boot Hill to play in register 100.
+    /// </summary>
+    public Wol.Games.WildArms.Scripts.ScriptVariables ScriptRegisters { get; } = new(512);
 
     /// <summary>The current Gella balance (0..9,999,999).</summary>
     public int Gella { get; set; }
@@ -342,6 +437,12 @@ public sealed class Wild3World(int valueCount)
 
     /// <summary>Wild Arms 3 Encounter Gauge (ECN, 0..10) spent to cancel random encounters on the field.</summary>
     public int EncounterGauge { get; set; } = 10;
+
+    /// <summary>
+    /// How full the encounter gauge can be: 10, and 10 more for each of up to four of item 96 held, as the executable
+    /// caps it at every change (0x18CE70).
+    /// </summary>
+    public int EncounterGaugeLimit => (Math.Min(GetItemCount(Wild3ItemIds.EncounterGaugeWidener), 4) + 1) * 10;
 
     /// <summary>Index (0..3) of the current lead character on the field, determining the active field Tool.</summary>
     public int ActiveLeaderIndex { get; set; }
@@ -539,15 +640,46 @@ public sealed class Wild3World(int valueCount)
         _ => [98],
     };
 
+    /// <summary>The four Drifters: 0 Virginia, 1 Jet, 2 Clive, 3 Gallows.</summary>
+    public const int DrifterCount = 4;
+
+    /// <summary>The most letters the Enter Name window takes for a Drifter's name.</summary>
+    public const int MaxDrifterNameLength = 8;
+
+    private readonly string?[] _drifterNames = new string?[DrifterCount];
+
+    /// <summary>The name the player gave Drifter <paramref name="drifter"/>, or null while they bear the retail name.</summary>
+    public string? DrifterName(int drifter) => drifter is >= 0 and < DrifterCount ? _drifterNames[drifter] : null;
+
+    /// <summary>
+    /// Names Drifter <paramref name="drifter"/>, as the Enter Name window does, and renames the party member who bore
+    /// the old name.
+    /// </summary>
+    public void NameDrifter(Wild3Catalog catalog, int drifter, string name)
+    {
+        if (drifter is < 0 or >= DrifterCount || name.Length is 0 or > MaxDrifterNameLength) return;
+        string old = _drifterNames[drifter] ?? (drifter < catalog.PartyNames.Count ? catalog.PartyNames[drifter] : "");
+        _drifterNames[drifter] = name;
+        foreach (Wild3PartyMember member in _party)
+            if (member.Name == old) member.Name = name;
+    }
+
     /// <summary>Configures a solo-drifter party for one of the 4 retail character prologues (0=Virginia, 1=Jet, 2=Clive, 3=Gallows).</summary>
+    // Each Drifter's opening maximum HP (used only when the executable's table is not read; NewDrifter reads it from
+    // 0x4DBCC0) and ARM load, in the party's order (Virginia, Jet, Clive, Gallows), as the longplay's first battles show
+    // them: Virginia 31 and "5/ 5" (899.5 s), Jet 71 and "3/ 4" (1865 s), Clive 153 and
+    // "1/ 2" (4959 s), Gallows 117 and "3/ 3" (3710 s).
+    private static readonly int[] DrifterOpeningHp = [31, 71, 153, 117];
+    private static readonly int[] DrifterArmLoad = [5, 4, 2, 3];
+
     public void SetPrologueSoloParty(Wild3Catalog catalog, int characterIndex)
     {
         if (catalog.PartyNames.Count == 0) return;
         int idx = Math.Clamp(characterIndex, 0, catalog.PartyNames.Count - 1);
-        ReadOnlySpan<int> armCaps = [6, 5, 2, 4];
-        int cap = idx < armCaps.Length ? armCaps[idx] : 6;
         _party.Clear();
-        _party.Add(new Wild3PartyMember(catalog.PartyNames[idx], 1, 180 + idx * 20, 30, 24 + idx * 2, 14 + idx, cap) { EquippedMediumId = -1 });
+        Wild3PartyMember solo = NewDrifter(_drifterNames[idx] ?? catalog.PartyNames[idx], idx);
+        solo.EquippedMediumId = -1;
+        _party.Add(solo);
         ActiveLeaderIndex = 0;
         StoryBeat = (Wild3StoryBeat)(1 + idx);
     }
@@ -555,7 +687,6 @@ public sealed class Wild3World(int valueCount)
     /// <summary>Converges all 4 drifters (Virginia, Jet, Clive, Gallows) into the full party aboard the Runaway Express.</summary>
     public void ConvergeFullParty(Wild3Catalog catalog)
     {
-        ReadOnlySpan<int> armCaps = [6, 5, 2, 4];
         var ordered = new List<Wild3PartyMember>(catalog.PartyNames.Count);
         for (int i = 0; i < catalog.PartyNames.Count; i++)
         {
@@ -569,7 +700,9 @@ public sealed class Wild3World(int valueCount)
             else
             {
                 int medId = FindMediumOwner(i).MemberIndex < 0 ? i : -1;
-                ordered.Add(new Wild3PartyMember(name, 1, 180 + i * 20, 30, 24 + i * 2, 14 + i, armCaps[i]) { EquippedMediumId = medId });
+                Wild3PartyMember joined = NewDrifter(name, i);
+                joined.EquippedMediumId = medId;
+                ordered.Add(joined);
             }
         }
         _party.Clear();
@@ -638,6 +771,7 @@ public sealed class Wild3World(int valueCount)
     public void StartNewGamePlus()
     {
         Array.Clear(_values);
+        ScriptRegisters.Clear();
         Array.Clear(_chests);
         StageModule = -1;
         MapSlice = -1;
@@ -931,7 +1065,7 @@ public sealed class Wild3World(int valueCount)
             m.Vit = 100;
             if (m.Luck < Wild3Luck.Normal) m.Luck = Wild3Luck.Normal;
         }
-        EncounterGauge = 10;
+        EncounterGauge = EncounterGaugeLimit;
     }
 
     /// <summary>Consumes 1 retail Migrant Seal (item 95) from inventory to raise <see cref="MigrantLevel"/> and refill ECN.</summary>
@@ -1005,30 +1139,31 @@ public sealed class Wild3World(int valueCount)
     public void AddMigrantSeal()
     {
         MigrantLevel = Math.Min(MaxMigrantLevel, MigrantLevel + 1);
-        EncounterGauge = 10;
+        EncounterGauge = EncounterGaugeLimit;
     }
 
     /// <summary>Recharges the Encounter Gauge (ECN) by <paramref name="amount"/>, clamped to 0..10.</summary>
     public void RechargeEncounterGauge(int amount) =>
-        EncounterGauge = Math.Clamp(EncounterGauge + amount, 0, 10);
+        EncounterGauge = Math.Clamp(EncounterGauge + amount, 0, EncounterGaugeLimit);
 
-    /// <summary>Current campaign encounter danger level (Prologue/Ch.1 = 2, Ch.2 = 3, Ch.3 = 4, Ch.4 = 5).</summary>
-    public int CurrentEncounterDangerLevel => Math.Max(2, CurrentChapter + 1);
-
-    /// <summary>Evaluates the retail 3-tier ECN encounter alert for <paramref name="dangerLevel"/> (defaults to <see cref="CurrentEncounterDangerLevel"/>).</summary>
-    public Wild3EncounterTier EvaluateEncounterTier(int? dangerLevel = null)
+    /// <summary>
+    /// The "!" a random battle of <paramref name="formationLevel"/> raises, as the executable judges it (0x1F8060): the
+    /// Migrant Level at or above the formation's level is green and free; short of it, a gauge that covers the
+    /// shortfall is white; otherwise red.
+    /// </summary>
+    public Wild3EncounterTier EvaluateEncounterTier(int formationLevel)
     {
-        int req = Math.Max(1, dangerLevel ?? CurrentEncounterDangerLevel);
-        if (MigrantLevel >= req) return Wild3EncounterTier.GreenFree;
-        return EncounterGauge > 0 ? Wild3EncounterTier.WhiteCancellable : Wild3EncounterTier.RedForced;
+        int margin = Math.Min(MigrantLevel, MaxMigrantLevel) - formationLevel;
+        if (margin >= 0) return Wild3EncounterTier.GreenFree;
+        return EncounterGauge + margin >= 0 ? Wild3EncounterTier.WhiteCancellable : Wild3EncounterTier.RedForced;
     }
 
-    /// <summary>Attempts to cancel an encounter: FREE (0 ECN) on Green, spends 1 ECN on White, fails on Red.</summary>
-    public bool TryCancelEncounter(int? dangerLevel = null)
+    /// <summary>Cancels a battle of <paramref name="formationLevel"/>: free on green, the shortfall off the gauge on white, not on red.</summary>
+    public bool TryCancelEncounter(int formationLevel)
     {
-        Wild3EncounterTier tier = EvaluateEncounterTier(dangerLevel);
+        Wild3EncounterTier tier = EvaluateEncounterTier(formationLevel);
         if (tier == Wild3EncounterTier.RedForced) return false;
-        if (tier == Wild3EncounterTier.WhiteCancellable) EncounterGauge--;
+        if (tier == Wild3EncounterTier.WhiteCancellable) EncounterGauge -= formationLevel - MigrantLevel;
         return true;
     }
 
@@ -1183,6 +1318,40 @@ public sealed class Wild3World(int valueCount)
     /// <summary>Battle message/animation speed setting (1=Slow, 2=Normal, 3=Fast).</summary>
     public int BattleSpeed { get; set; } = 2;
 
+    /// <summary>
+    /// The System window's choices other than Battle Speed, each false for its first (left) choice: Controller
+    /// Normal/Customize, Sound Stereo/Mono, Compass ON/OFF, Battle Command Neutral/Fixed, Cursor Return/Memory, Screen
+    /// Normal/Customize and Screen Saver ON/OFF.
+    /// </summary>
+    public bool ControllerCustomize { get; set; }
+    public bool SoundMono { get; set; }
+    public bool CompassOff { get; set; }
+    public bool BattleCommandFixed { get; set; }
+    public bool CursorMemory { get; set; }
+    public bool ScreenCustomize { get; set; }
+    public bool ScreenSaverOff { get; set; }
+
+    /// <summary>
+    /// The Drifters' tool slots, three each, as retail keeps them in each member's record (0x664A30 plus 0xB0 a member,
+    /// halfwords from +6): a slot holds the disc's tool number (the executable's names at 0x2D6478: Tindercrest,
+    /// Galecrest, Changecrest, Boomerang, Radar, Radical Sneakers, Bomb, Mighty Gloves, Grappling Hook, Freezer Doll,
+    /// Steady Doll, Kramer Dolls) or -1 while empty. A new game holds none: the longplay's opening shows TOOLS with
+    /// nothing after it (671 s) until a script hands the Tindercrest over.
+    /// </summary>
+    private readonly short[] _toolSlots = [-1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1];
+
+    /// <summary>The tool in <paramref name="member"/>'s <paramref name="slot"/>, or -1 when it is empty.</summary>
+    public int ToolInSlot(int member, int slot) => member is >= 0 and < 4 && slot is >= 0 and < 3 ? _toolSlots[member * 3 + slot] : -1;
+
+    /// <summary>
+    /// Hands tool <paramref name="number"/> over as retail's script does (the writer of expression tag 0x2A, 0x172310):
+    /// it goes into member number/3's slot number%3, so each tool has one place.
+    /// </summary>
+    public void GiveTool(int number)
+    {
+        if (number is >= 0 and < 12) _toolSlots[number] = (short)number;
+    }
+
     /// <summary>When true, party members automatically reload when attempting to shoot with 0 bullets.</summary>
     public bool AutoReload { get; set; }
 
@@ -1252,7 +1421,7 @@ public sealed class Wild3World(int valueCount)
     {
         if (!TryGetPartyMember(memberIndex, out Wild3PartyMember m)) return false;
         if (m.Hp <= 0 || m.Level >= Wild3PartyMember.MaxLevel || !TryConsumeItem(Wild3ItemIds.LvlApple)) return false;
-        m.ApplyLevelUp();
+        m.ApplyLevelUp(StatsFor(m));
         return true;
     }
 
@@ -1617,7 +1786,9 @@ public sealed class Wild3World(int valueCount)
     /// <summary>Clears every value and resets campaign state so a new game starts cleanly.</summary>
     public void Clear()
     {
+        Array.Clear(_drifterNames);
         Array.Clear(_values);
+        ScriptRegisters.Clear();
         Array.Clear(_items);
         Array.Clear(_bestiary);
         Array.Fill(_gardenItem, -1);
@@ -1642,6 +1813,8 @@ public sealed class Wild3World(int valueCount)
         SandcraftWeapon = Wild3SandcraftWeapon.Cannon;
         OpenedDoors = 0;
         BattleSpeed = 2;
+        ControllerCustomize = SoundMono = CompassOff = BattleCommandFixed = CursorMemory = ScreenCustomize = ScreenSaverOff = false;
+        Array.Fill(_toolSlots, (short)-1);
         AutoReload = false;
         StoryBeat = Wild3StoryBeat.RunawayExpressIntro;
         _party.Clear();
@@ -1752,6 +1925,10 @@ public sealed class Wild3World(int valueCount)
         writer.Write((int)StoryBeat);
         for (int i = 0; i < 4; i++) writer.Write(_activeToolSlots[i]);
         writer.Write(AlternateCostumesActive);
+        for (int i = 0; i < DrifterCount; i++) writer.Write(_drifterNames[i] ?? "");
+        writer.Write((byte)((ControllerCustomize ? 1 : 0) | (SoundMono ? 2 : 0) | (CompassOff ? 4 : 0) | (BattleCommandFixed ? 8 : 0)
+            | (CursorMemory ? 16 : 0) | (ScreenCustomize ? 32 : 0) | (ScreenSaverOff ? 64 : 0)));
+        foreach (short tool in _toolSlots) writer.Write(tool);
         writer.Flush();
         byte[] body = stream.ToArray();
         uint checksum = ComputeFnv1a(body);
@@ -1770,6 +1947,8 @@ public sealed class Wild3World(int valueCount)
         using var reader = new BinaryReader(stream, Encoding.UTF8);
         _ = reader.ReadUInt32();
         int version = reader.ReadInt32();
+        // a save is made at rest, between scenes: the registers start clear
+        ScriptRegisters.Clear();
         if (version is < 1 or > SaveVersion)
             throw new InvalidDataException($"Unsupported Wild Arms 3 save version {version}.");
         if (version >= 11)
@@ -1865,7 +2044,7 @@ public sealed class Wild3World(int valueCount)
         if (version >= 3)
         {
             MigrantLevel = Math.Clamp(reader.ReadInt32(), 1, MaxMigrantLevel);
-            EncounterGauge = Math.Clamp(reader.ReadInt32(), 0, 10);
+            EncounterGauge = Math.Clamp(reader.ReadInt32(), 0, 50);
         }
         if (version >= 4)
         {
@@ -1941,6 +2120,27 @@ public sealed class Wild3World(int valueCount)
             for (int i = 0; i < 4; i++) _activeToolSlots[i] = Math.Clamp(reader.ReadInt32(), 0, 2);
             AlternateCostumesActive = reader.ReadBoolean() && UnlockedExExtras.HasFlag(Wild3ExUnlock.Costumes);
         }
+        if (version >= 16)
+        {
+            for (int i = 0; i < DrifterCount; i++)
+            {
+                string name = reader.ReadString();
+                _drifterNames[i] = name.Length is > 0 and <= MaxDrifterNameLength ? name : null;
+            }
+        }
+        if (version >= 17)
+        {
+            byte system = reader.ReadByte();
+            ControllerCustomize = (system & 1) != 0; SoundMono = (system & 2) != 0; CompassOff = (system & 4) != 0;
+            BattleCommandFixed = (system & 8) != 0; CursorMemory = (system & 16) != 0; ScreenCustomize = (system & 32) != 0;
+            ScreenSaverOff = (system & 64) != 0;
+        }
+        if (version >= 18)
+            for (int i = 0; i < _toolSlots.Length; i++)
+            {
+                short tool = reader.ReadInt16();
+                _toolSlots[i] = tool == i ? tool : (short)-1;
+            }
     }
 
     private static uint ComputeFnv1a(ReadOnlySpan<byte> data)

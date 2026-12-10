@@ -2,6 +2,7 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.Linq;
 using Godot;
 using Wol.Games.Wild3;
 using Wol.Games.Wild3.Runtime;
@@ -20,6 +21,1108 @@ public partial class BattleScene : Control
     private RetailContent _content = null!;
     private PanelContainer? _enemyPanel;
     private PanelContainer? _partyPanel;
+
+    // The status window as the longplay's first battle shows it (Gob's Hideout, 903 s), in the console's 640 by 448
+    // picture: a tan striped window across the whole width from y 357 to the bottom, its 2-pixel edge and 4-pixel dark
+    // band along the top as the dialogue window has, and one column a party member holding the name, HP and FP.
+    private static readonly Color StatusTan = new(0.553f, 0.490f, 0.290f), StatusStripe = new(0.506f, 0.443f, 0.243f),
+        StatusEdge = new(0.23f, 0.15f, 0.06f), StatusInk = Color.Color8(42, 23, 0), StatusGreen = Color.Color8(3, 63, 0),
+        StatusBarGround = Color.Color8(46, 41, 40), StatusBarFill = Color.Color8(110, 122, 142), StatusForce = Color.Color8(96, 43, 14), StatusForceLit = Color.Color8(235, 102, 38);
+    private Control? _statusLayer;
+    private readonly List<(Label Name, Label HpNumbers, Label FpNumber, ColorRect FpFill)> _statusColumns = [];
+
+    private void BuildStatusWindow()
+    {
+        if (_content is null) return;
+        _statusLayer = new Control { Name = "StatusWindow", Size = new Vector2(640f, 448f), MouseFilter = MouseFilterEnum.Ignore, ZIndex = 4 };
+        AddChild(_statusLayer);
+        var stripes = Image.CreateEmpty(1, 4, false, Image.Format.Rgba8);
+        for (int row = 0; row < 4; row++) stripes.SetPixel(0, row, row < 2 ? StatusTan : StatusStripe);
+
+        // the action's name, as the longplay shows "Shoot": a window of the same make from (161, 8), 318 by 38, the
+        // name centred in it
+        _actionBanner = new Panel { Name = "ActionBanner", Position = new Vector2(161f, 8f), Size = new Vector2(318f, 38f), Visible = false, MouseFilter = MouseFilterEnum.Ignore };
+        _actionBanner.AddThemeStyleboxOverride("panel", new StyleBoxFlat
+        {
+            BgColor = StatusTan, BorderColor = StatusEdge,
+            BorderWidthLeft = 2, BorderWidthTop = 2, BorderWidthRight = 2, BorderWidthBottom = 2,
+        });
+        _actionBanner.AddChild(new TextureRect
+        {
+            Texture = ImageTexture.CreateFromImage(stripes), StretchMode = TextureRect.StretchModeEnum.Tile,
+            Position = new Vector2(3f, 9f), Size = new Vector2(312f, 26f), MouseFilter = MouseFilterEnum.Ignore,
+        });
+        _actionBanner.AddChild(new ColorRect { Color = StatusEdge, Position = new Vector2(2f, 2f), Size = new Vector2(314f, 4f), MouseFilter = MouseFilterEnum.Ignore });
+        // the name follows the blue diamond (icon 0), the two centred together: "Shoot" at 912 s has the diamond's cell
+        // at (284, 19) and the word from x 307
+        var bannerRow = new HBoxContainer { Name = "ActionBannerRow", Position = new Vector2(0f, 10f), Size = new Vector2(318f, 22f), Alignment = BoxContainer.AlignmentMode.Center, MouseFilter = MouseFilterEnum.Ignore };
+        bannerRow.AddThemeConstantOverride("separation", -1);
+        bannerRow.AddChild(new TextureRect
+        {
+            Name = "ActionBannerGem", Texture = _content.LoadInterfaceIcon(0), CustomMinimumSize = new Vector2(24f, 20f),
+            StretchMode = TextureRect.StretchModeEnum.KeepCentered, SizeFlagsVertical = Control.SizeFlags.ShrinkCenter, MouseFilter = MouseFilterEnum.Ignore,
+        });
+        _actionBannerLabel = new Label { MouseFilter = MouseFilterEnum.Ignore };
+        if (_content.CreateGodotFont(Wild3FontFace.Main24) is { } bannerFont) _actionBannerLabel.AddThemeFontOverride("font", bannerFont);
+        _actionBannerLabel.AddThemeFontSizeOverride("font_size", 20);
+        _actionBannerLabel.AddThemeColorOverride("font_color", StatusInk);
+        bannerRow.AddChild(_actionBannerLabel);
+        _actionBanner.AddChild(bannerRow);
+        _statusLayer.AddChild(_actionBanner);
+        BuildTargetWindow(stripes);
+        BuildSystemWindow(stripes);
+        BuildCommandCross();
+        BuildHitCounter();
+        _resultsStripes = stripes;
+        LayStatusOverPicture();
+    }
+
+    private Node3D? _battleRoot;
+
+    /// <summary>
+    /// The turn that faces a battle model the way its yaw says. The yaws here face a model's -Z towards what it looks
+    /// at, and the disc's models, stood up (x, -y, -z), look along +Z: unturned, the Gobs showed the party their packs and
+    /// Virginia faced the camera, where the longplay's battle (10:03) shows the Gobs' faces and Virginia's back.
+    /// </summary>
+    private const float ModelFront = MathF.PI;
+
+    /// <summary>
+    /// The size the battle draws the disc's models at: they are written in the field's units, as the battle maps are,
+    /// and the battle's own units are ten of those. Virginia's model is 99 high and a Gob's 84, and the longplay's
+    /// battle shows them that near in height (10:10).
+    /// </summary>
+    private const float DiscModelScale = 0.1f;
+
+    /// <summary>Aims the battle camera from <paramref name="eye"/> at <paramref name="look"/>, both in the battle's own space.</summary>
+    private void AimArenaCamera(Vector3 eye, Vector3 look)
+    {
+        if (_arenaCamera3D is null) return;
+        if (_battleRoot is { } root && root.IsInsideTree())
+        {
+            Vector3 at = root.ToGlobal(eye);
+            // the camera stays inside the room's walls, as the field's own does
+            if (_roomFloor is { } floor && floor.Size.X > 40f && floor.Size.Z > 40f)
+                at = new Vector3(Math.Clamp(at.X, floor.Position.X + 12f, floor.End.X - 12f), at.Y, Math.Clamp(at.Z, floor.Position.Z + 12f, floor.End.Z - 12f));
+            _arenaCamera3D.LookAtFromPosition(at, root.ToGlobal(look), root.GlobalBasis.Y.Normalized());
+        }
+        else
+            _arenaCamera3D.LookAtFromPosition(eye, look, Vector3.Up);
+        // in a room, the field's own camera draws the room and the battle alike, from where the battle's would
+        if (_roomCamera is { } room && GodotObject.IsInstanceValid(room))
+        {
+            room.GlobalTransform = _arenaCamera3D.GlobalTransform;
+            room.Fov = _arenaCamera3D.Fov;
+        }
+    }
+
+    private Camera3D? _roomCamera;
+    private Aabb? _roomFloor;
+
+    /// <summary>
+    /// Fights in the room the encounter came in, as retail does: the longplay's first battle is drawn in the hideout
+    /// room Virginia was walking (897 s), not on a stage of its own. The battle's own sky, floor and rock walls go, and
+    /// everything else stands in <paramref name="world"/> at <paramref name="origin"/>, its camera's side towards
+    /// <paramref name="towardCamera"/>, ten times the battle's own scale (a Drifter is 8 units tall in battle and 80
+    /// on the field).
+    /// </summary>
+    public void FightInRoom(Camera3D roomCamera, Vector3 origin, Vector3 towardCamera, Aabb? roomFloor = null)
+    {
+        _roomFloor = roomFloor;
+        if (_arenaSubViewport is null || _battleRoot is not null || roomCamera.GetWorld3D() is not { } world) return;
+        _roomCamera = roomCamera;
+        const float scale = 10f;
+        var root = new Node3D { Name = "BattleRoot" };
+        foreach (Node child in _arenaSubViewport.GetChildren())
+        {
+            if (child is WorldEnvironment || child.Name == "ArenaFloor" || child == _dungeonArenaWalls) { child.QueueFree(); continue; }
+            _arenaSubViewport.RemoveChild(child);
+            root.AddChild(child);
+        }
+        _dungeonArenaWalls = new Node3D { Name = "DungeonArenaWalls", Visible = false };
+        _arenaSubViewport.OwnWorld3D = false;
+        _arenaSubViewport.World3D = world;
+        _arenaSubViewport.AddChild(root);
+        Vector3 back = towardCamera with { Y = 0f };
+        if (back.LengthSquared() < 1e-4f) back = Vector3.Back;
+        back = back.Normalized();
+        Basis turn = new(Vector3.Up.Cross(back).Normalized(), Vector3.Up, back);
+        root.Transform = new Transform3D(turn.Scaled(new Vector3(scale, scale, scale)), origin);
+        _battleRoot = root;
+        // the room is the field's to draw (its faces are sorted and culled for the field's own camera), so the battle's
+        // picture is the field's, and its own viewport shows nothing
+        if (_arenaViewport3D is not null) _arenaViewport3D.Visible = false;
+        AimArenaCamera(new Vector3(0f, 16.5f, 41f), new Vector3(0f, -1.0f, -2f));
+    }
+
+    /// <summary>
+    /// The disc's draw of a battle map's texture: the texture times the corner's colour, which 128 leaves as it is, and
+    /// nothing lit; a material that adds to what is behind it adds.
+    /// </summary>
+    private const string BattleMapShader = """
+        shader_type spatial;
+        render_mode unshaded, cull_disabled, depth_draw_opaque;
+        uniform sampler2D picture : filter_linear, repeat_enable;
+        void fragment() {
+            // the console works on the stored values: the texture's own, times the corner's, then shown as they are
+            vec4 texel = texture(picture, UV);
+            if (texel.a < 0.02) discard;
+            vec3 shown = clamp(texel.rgb * COLOR.rgb * 2.0, 0.0, 1.0);
+            ALBEDO = mix(shown / 12.92, pow((shown + 0.055) / 1.055, vec3(2.4)), step(0.04045, shown));
+        }
+        """;
+
+    /// <summary>
+    /// Draws the battle on battle map <paramref name="map"/> from <c>BTL/BTLDMED.BIN</c>, the place retail draws it:
+    /// Gob's Hideout's battles stand in map 6's stone hall (the longplay's first battle, 10:02), not in the room the
+    /// encounter came in. The map is written in the field's units, ten times the battle's own, standing up as the
+    /// field stands its rooms up (x, -y, -z), its middle the battle's middle; the stand-in floor, rocks and sky go.
+    /// </summary>
+    public void FightOnMap(Wild3BattleMap map)
+    {
+        if (_arenaSubViewport is null || _battleRoot is not null) return;
+        foreach (Node child in _arenaSubViewport.GetChildren())
+            if (child is WorldEnvironment || child.Name == "ArenaFloor" || child == _dungeonArenaWalls) child.QueueFree();
+        _dungeonArenaWalls = new Node3D { Name = "DungeonArenaWalls", Visible = false };
+        _arenaSubViewport.AddChild(new WorldEnvironment
+        {
+            Environment = new Godot.Environment
+            {
+                BackgroundMode = Godot.Environment.BGMode.Color,
+                BackgroundColor = Colors.Black,
+                AmbientLightSource = Godot.Environment.AmbientSource.Color,
+                AmbientLightColor = new Color(0.55f, 0.55f, 0.55f),
+            },
+        });
+        var shader = new Shader { Code = BattleMapShader };
+        var pictures = new ImageTexture?[map.Textures.Count];
+        foreach (Wild3StageTexture texture in map.Textures)
+            pictures[texture.Index] = ImageTexture.CreateFromImage(Image.CreateFromData(texture.Width, texture.Height, false, Image.Format.Rgba8, texture.RgbaPixels));
+        const float scale = 0.1f;
+        var root = new Node3D { Name = "BattleMap" };
+        foreach (Wild3StageModelPart part in map.Model.Parts)
+        {
+            Wild3StageMesh mesh = part.Mesh;
+            var tool = new SurfaceTool();
+            tool.Begin(Mesh.PrimitiveType.Triangles);
+            for (int t = 0; t < mesh.TriangleCount; t++)
+                for (int c = 0; c < 3; c++)
+                {
+                    Wild3StageMesh.Corner corner = mesh.Corners[mesh.Triangles[t * 3 + c]];
+                    tool.SetColor(new Color(Math.Clamp(corner.Colour.X / 255f, 0f, 1f), Math.Clamp(corner.Colour.Y / 255f, 0f, 1f), Math.Clamp(corner.Colour.Z / 255f, 0f, 1f)));
+                    tool.SetUV(new Vector2(corner.Texture.X, corner.Texture.Y));
+                    tool.AddVertex(new Vector3(corner.Place.X, -corner.Place.Y, -corner.Place.Z) * scale);
+                }
+            var material = new ShaderMaterial { Shader = shader };
+            if (part.TextureIndex >= 0 && part.TextureIndex < pictures.Length) material.SetShaderParameter("picture", pictures[part.TextureIndex]);
+            if (part.IsAdditive) material.RenderPriority = 1;
+            root.AddChild(new MeshInstance3D { Mesh = tool.Commit(), MaterialOverride = material });
+        }
+        _arenaSubViewport.AddChild(root);
+        AimArenaCamera(new Vector3(0f, 16.5f, 41f), new Vector3(0f, -1.0f, -2f));
+    }
+
+    private Control? _targetWindow;
+    private readonly List<Label> _targetRows = [];
+    private Panel? _targetChoice;
+    private Label? _ammoLabel;
+    private Polygon2D? _ammoTab;
+    private ColorRect? _ammoTabRule;
+    private static readonly Color StatusLight = Color.Color8(230, 214, 178), StatusChoiceRim = Color.Color8(233, 213, 156), StatusChoice = Color.Color8(176, 156, 97);
+
+    /// <summary>
+    /// The Target window and the ammo tab, as the longplay's first battle shows them (899.8 s), in picture pixels. The
+    /// Target window stands at the right from x 465 to 631: a dark tab named "Target" from y 300, its right edge
+    /// slanting down to 562 at y 326, a tan body from 327 to 388 with the enemies a row each, 18 apart from y 338, the
+    /// chosen one in a lighter box, and a dark shadow under it. The ammo tab rides the status window's top left, x 0
+    /// to 144 from y 333, the ARM's loaded and full counts in light bold digits.
+    /// </summary>
+    private void BuildTargetWindow(Image stripes)
+    {
+        if (_statusLayer is null || _content is null) return;
+        FontFile? face = _content.CreateGodotFont(Wild3FontFace.Main24);
+        Label Text(Control parent, string text, Color colour, Vector2 at, float width)
+        {
+            var label = new Label { Text = text, Position = at, Size = new Vector2(width, 22f), MouseFilter = MouseFilterEnum.Ignore };
+            if (face is not null) label.AddThemeFontOverride("font", face);
+            label.AddThemeFontSizeOverride("font_size", 20);
+            label.AddThemeColorOverride("font_color", colour);
+            parent.AddChild(label);
+            return label;
+        }
+        _targetWindow = new Control { Name = "TargetWindow", Size = new Vector2(640f, 448f), Visible = false, MouseFilter = MouseFilterEnum.Ignore, ZIndex = 1 };
+        _targetWindow.AddChild(new ColorRect { Color = StatusEdge, Position = new Vector2(471f, 388f), Size = new Vector2(166f, 13f), MouseFilter = MouseFilterEnum.Ignore });
+        var body = new Panel { Position = new Vector2(465f, 326f), Size = new Vector2(166f, 63f), MouseFilter = MouseFilterEnum.Ignore };
+        body.AddThemeStyleboxOverride("panel", new StyleBoxFlat
+        {
+            BgColor = StatusTan, BorderColor = StatusEdge,
+            BorderWidthLeft = 2, BorderWidthTop = 2, BorderWidthRight = 2, BorderWidthBottom = 2,
+        });
+        body.AddChild(new TextureRect
+        {
+            Texture = ImageTexture.CreateFromImage(stripes), StretchMode = TextureRect.StretchModeEnum.Tile,
+            Position = new Vector2(3f, 3f), Size = new Vector2(160f, 57f), MouseFilter = MouseFilterEnum.Ignore,
+        });
+        _targetWindow.AddChild(body);
+        _targetWindow.AddChild(new Polygon2D
+        {
+            Polygon = [new(465f, 327f), new(465f, 302f), new(468f, 300f), new(541f, 300f), new(563f, 327f)],
+            Color = StatusEdge,
+        });
+        _targetWindow.AddChild(new ColorRect { Color = StatusLight, Position = new Vector2(468f, 323f), Size = new Vector2(88f, 2f), MouseFilter = MouseFilterEnum.Ignore });
+        Text(_targetWindow, "Target", StatusLight, new Vector2(470f, 301f), 80f);
+        _targetChoice = new Panel { Position = new Vector2(480f, 337f), Size = new Vector2(146f, 21f), MouseFilter = MouseFilterEnum.Ignore };
+        _targetChoice.AddThemeStyleboxOverride("panel", new StyleBoxFlat
+        {
+            BgColor = StatusChoice, BorderColor = StatusChoiceRim,
+            BorderWidthLeft = 1, BorderWidthTop = 2, BorderWidthRight = 1, BorderWidthBottom = 1,
+        });
+        _targetWindow.AddChild(_targetChoice);
+        for (int row = 0; row < 3; row++) _targetRows.Add(Text(_targetWindow, "", StatusInk, new Vector2(482f, 337f + row * 18f), 140f));
+        _statusLayer.AddChild(_targetWindow);
+
+        // the tab stands only while a target is chosen: the longplay shows "5/ 5" with the Target window (899.5 s) and
+        // no tab under the command cross (898.5 s) or the actions
+        var tab = _ammoTab = new Polygon2D
+        {
+            Name = "AmmoTab",
+            Polygon = [new(0f, 358f), new(0f, 335f), new(3f, 333f), new(119f, 333f), new(144f, 358f)],
+            Color = StatusEdge,
+        };
+        _statusLayer.AddChild(tab);
+        _statusLayer.AddChild(_ammoTabRule = new ColorRect { Name = "AmmoTabRule", Color = StatusLight, Position = new Vector2(7f, 354f), Size = new Vector2(128f, 2f), MouseFilter = MouseFilterEnum.Ignore });
+        _ammoLabel = new Label { Position = new Vector2(40f, 338f), Size = new Vector2(82f, 18f), HorizontalAlignment = HorizontalAlignment.Right, MouseFilter = MouseFilterEnum.Ignore };
+        if (_content.CreateBoldFont() is { } bold) _ammoLabel.AddThemeFontOverride("font", bold);
+        _ammoLabel.AddThemeFontSizeOverride("font_size", 16);
+        _ammoLabel.AddThemeColorOverride("font_color", StatusLight);
+        _statusLayer.AddChild(_ammoLabel);
+    }
+
+    /// <summary>Which cross is up: 0 the first (Fight, Escape, System), 1 Fight's own (Shoot, Item, Force, Defend).</summary>
+    private int _crossLevel;
+
+    /// <summary>The cell the cursor is on: 0 the middle, 1 up, 2 right, 3 down, 4 left.</summary>
+    private int _crossCell;
+
+    private Control? _commandCross;
+    private readonly TextureRect[] _commandCells = new TextureRect[5];
+
+    /// <summary>The cells' corners as the longplay draws them (899 s): the middle at (304, 166), the others 32 away.</summary>
+    private static readonly Vector2[] CommandCellAt = [new(304f, 166f), new(304f, 134f), new(336f, 166f), new(304f, 198f), new(272f, 166f)];
+
+    /// <summary>
+    /// Each cross's icons by cell (middle, up, right, down, left). The first cross has the burst (Fight) in the middle,
+    /// the horn (Escape) to the left and the controller (System) to the right, its upper and lower cells dimmed; Fight's
+    /// has the gun (Shoot) in the middle, the bag (Item) above, the figure (Force) to the left, the star dimmed to the
+    /// right and the shield (Defend) below, as at 899.6 s.
+    /// </summary>
+    private static readonly int[][] CommandCrossIcons = [[14, 12, 15, 16, 13], [19, 17, 18, 21, 20]];
+
+    private static bool CommandCellOffered(int level, int cell) => level == 0 ? cell is 0 or 2 or 4 : cell != 2;
+
+    private void BuildCommandCross()
+    {
+        if (_statusLayer is null || _content is null) return;
+        _commandCross = new Control { Name = "CommandCross", Size = new Vector2(640f, 448f), Visible = false, MouseFilter = MouseFilterEnum.Ignore };
+        // the middle cell last, so that it stands over its neighbours when it is drawn large
+        foreach (int cell in new[] { 1, 2, 3, 4, 0 })
+        {
+            _commandCells[cell] = new TextureRect
+            {
+                Name = $"CommandCell{cell}", Position = CommandCellAt[cell], Size = new Vector2(32f, 32f),
+                PivotOffset = new Vector2(16f, 16f), MouseFilter = MouseFilterEnum.Ignore,
+            };
+            _commandCross.AddChild(_commandCells[cell]);
+        }
+        _statusLayer.AddChild(_commandCross);
+    }
+
+    /// <summary>The cross's icons for its level, the offered cells bright and the rest dimmed, the cursor's cell larger.</summary>
+    private void RefreshCommandCross(float time)
+    {
+        if (_commandCross is null || _content is null || Battle is null) return;
+        bool shown = !IsExecutingRound && Battle.Outcome == Wild3BattleOutcome.Ongoing && _uiMode == BattleUiMode.CrossWheel && !SystemWindowOpen;
+        _commandCross.Visible = shown;
+        if (!shown) return;
+        for (int cell = 0; cell < 5; cell++)
+        {
+            TextureRect icon = _commandCells[cell];
+            icon.Texture = _content.LoadCommandIcon(CommandCrossIcons[_crossLevel][cell]);
+            icon.Modulate = CommandCellOffered(_crossLevel, cell) ? Colors.White : new Color(0.3f, 0.3f, 0.3f);
+            // the cursor's cell swells and breathes, about a quarter larger (898.8 s)
+            float swell = cell == _crossCell ? 1.2f + 0.05f * MathF.Sin(time * 6f) : 1f;
+            icon.Scale = new Vector2(swell, swell);
+            icon.ZIndex = cell == _crossCell ? 1 : 0;
+        }
+    }
+
+    /// <summary>
+    /// The cross's input. A direction puts the cursor on that cell, or back on the middle from the opposite one; circle
+    /// takes the cell: on the first cross Fight opens Fight's cross, Escape flees and the controller opens the System
+    /// window; on Fight's cross the cell becomes the command the battle already knows (Shoot or Reload, Item, Force,
+    /// Defend). Cross on Fight's cross with nothing queued goes back to the first.
+    /// </summary>
+    private bool CommandCrossInput(InputEvent @event)
+    {
+        int Toward(int cell) => _crossCell == 0 ? cell : (_crossCell == (cell + 1) % 4 + 1 ? 0 : cell);
+        int move = @event.IsActionPressed("ps_up") ? 1 : @event.IsActionPressed("ps_right") ? 2 : @event.IsActionPressed("ps_down") ? 3 : @event.IsActionPressed("ps_left") ? 4 : 0;
+        if (move != 0)
+        {
+            int next = Toward(move);
+            if (CommandCellOffered(_crossLevel, next)) _crossCell = next;
+            if (_crossLevel == 1) _crossDir = _crossCell switch { 1 => 3, 4 => 1, 3 => 2, _ => 0 };
+            RefreshInteractiveUi();
+            return true;
+        }
+        if (@event.IsActionPressed("ps_cross") && _crossLevel == 1 && _queuedCommands.Count == 0)
+        {
+            _crossLevel = 0; _crossCell = 0; _crossDir = 0;
+            RefreshInteractiveUi();
+            return true;
+        }
+        if (_crossLevel == 0 && (@event.IsActionPressed("ps_circle") || @event.IsActionPressed("ps_start")))
+        {
+            switch (_crossCell)
+            {
+                case 0: _crossLevel = 1; _crossCell = 0; _crossDir = 0; RefreshInteractiveUi(); break;
+                case 2: ToggleSystemWindow(); break;
+                case 4: QueueInteractiveCommand(Wild3BattleCommandKind.Escape, 0, 0); break;
+            }
+            return true;
+        }
+        // Fight's cross takes the battle's own command for its cell (set above as the cursor moved)
+        return false;
+    }
+
+    private Control? _systemWindow;
+    private Panel? _systemChoice;
+    private readonly List<(TextureRect Left, TextureRect Right)> _systemMarks = [];
+    private int _systemRow = 1;
+
+    /// <summary>Whether the System window is open over the battle.</summary>
+    public bool SystemWindowOpen => _systemWindow?.Visible == true;
+
+    /// <summary>The System window's rows: its label and its two choices (Load, the first, is not offered in battle).</summary>
+    private static readonly (string Label, string Left, string Right)[] SystemRows =
+    [
+        ("Load", "", ""), ("Controller", "Normal", "Customize"), ("Sound", "Stereo", "Mono"), ("Compass", "ON", "OFF"),
+        ("Battle Speed", "Normal", "Turbo"), ("Battle Command", "Neutral", "Fixed"), ("Cursor", "Return", "Memory"),
+        ("Screen", "Normal", "Customize"), ("Screen Saver", "ON", "OFF"),
+    ];
+
+    /// <summary>
+    /// The System window as the longplay opens it on Virginia's turn (915 to 939 s): a tan window from (81, 48) to
+    /// (557, 300) under a "System" tab at its top right, nine rows 25 apart from y 70, the label at x 117, the two choices'
+    /// boxes at x 287 and 430 with their words beside them; the chosen box is green, the other grey, and the row the
+    /// cursor is on is ringed. Load is greyed in battle. The rows' and the tab's icons are not yet found on the disc.
+    /// </summary>
+    private void BuildSystemWindow(Image stripes)
+    {
+        if (_statusLayer is null || _content is null) return;
+        FontFile? face = _content.CreateGodotFont(Wild3FontFace.Main24);
+        void Text(string text, Color colour, Vector2 at, float width)
+        {
+            var label = new Label { Text = text, Position = at, Size = new Vector2(width, 22f), MouseFilter = MouseFilterEnum.Ignore };
+            if (face is not null) label.AddThemeFontOverride("font", face);
+            // a little smaller than the Target window's words: "Battle Command" spans 134 pixels
+            label.AddThemeFontSizeOverride("font_size", 18);
+            label.AddThemeColorOverride("font_color", colour);
+            _systemWindow!.AddChild(label);
+        }
+        _systemWindow = new Control { Name = "SystemWindow", Size = new Vector2(640f, 448f), Visible = false, MouseFilter = MouseFilterEnum.Ignore, ZIndex = 2 };
+        var body = new Panel { Position = new Vector2(81f, 48f), Size = new Vector2(476f, 252f), MouseFilter = MouseFilterEnum.Ignore };
+        body.AddThemeStyleboxOverride("panel", new StyleBoxFlat
+        {
+            BgColor = StatusTan, BorderColor = StatusEdge,
+            BorderWidthLeft = 2, BorderWidthTop = 2, BorderWidthRight = 2, BorderWidthBottom = 2,
+        });
+        body.AddChild(new TextureRect
+        {
+            Texture = ImageTexture.CreateFromImage(stripes), StretchMode = TextureRect.StretchModeEnum.Tile,
+            Position = new Vector2(3f, 3f), Size = new Vector2(470f, 246f), MouseFilter = MouseFilterEnum.Ignore,
+        });
+        _systemWindow.AddChild(body);
+        _systemWindow.AddChild(new Polygon2D
+        {
+            Polygon = [new(425f, 49f), new(425f, 24f), new(428f, 22f), new(530f, 22f), new(552f, 49f)],
+            Color = StatusEdge,
+        });
+        _systemWindow.AddChild(new ColorRect { Color = StatusLight, Position = new Vector2(428f, 45f), Size = new Vector2(112f, 2f), MouseFilter = MouseFilterEnum.Ignore });
+        Text("System", StatusLight, new Vector2(460f, 23f), 80f);
+        TextureRect Icon(int index, Vector2 at)
+        {
+            var icon = new TextureRect { Texture = _content.LoadInterfaceIcon(index), Position = at, Size = new Vector2(24f, 20f), MouseFilter = MouseFilterEnum.Ignore };
+            _systemWindow!.AddChild(icon);
+            return icon;
+        }
+        // the tab carries the controller's icon, the rows their own (Load 13, then 5 to 12), at the spots the longplay shows
+        Icon(5, new Vector2(430f, 27f));
+        _systemChoice = new Panel { Position = new Vector2(92f, 69f), Size = new Vector2(458f, 22f), MouseFilter = MouseFilterEnum.Ignore };
+        _systemChoice.AddThemeStyleboxOverride("panel", new StyleBoxFlat
+        {
+            BgColor = new Color(StatusChoice, 0.35f), BorderColor = StatusChoiceRim,
+            BorderWidthLeft = 1, BorderWidthTop = 1, BorderWidthRight = 1, BorderWidthBottom = 1,
+        });
+        _systemWindow.AddChild(_systemChoice);
+        for (int row = 0; row < SystemRows.Length; row++)
+        {
+            float y = 61f + row * 25f;
+            bool offered = row > 0;
+            TextureRect rowIcon = Icon(row == 0 ? 13 : 4 + row, new Vector2(96f, 60f + row * 25f));
+            if (!offered) rowIcon.Modulate = new Color(1f, 1f, 1f, 0.45f);
+            Text(SystemRows[row].Label, offered ? StatusInk : new Color(StatusInk, 0.35f), new Vector2(117f, y), 168f);
+            if (!offered) { _systemMarks.Add((null!, null!)); continue; }
+            // each choice's box is an icon of its own: 15 green when taken, 14 grey when not
+            _systemMarks.Add((Icon(14, new Vector2(284f, 60f + row * 25f)), Icon(14, new Vector2(428f, 60f + row * 25f))));
+            Text(SystemRows[row].Left, StatusInk, new Vector2(304f, y), 120f);
+            Text(SystemRows[row].Right, StatusInk, new Vector2(448f, y), 100f);
+        }
+        _statusLayer.AddChild(_systemWindow);
+        RefreshSystemWindow();
+    }
+
+    /// <summary>Whether a System row's right-hand choice is the one taken.</summary>
+    private bool SystemRight(int row)
+    {
+        Wild3World w = _content.World;
+        return row switch
+        {
+            1 => w.ControllerCustomize, 2 => w.SoundMono, 3 => w.CompassOff, 4 => w.BattleSpeed >= 3,
+            5 => w.BattleCommandFixed, 6 => w.CursorMemory, 7 => w.ScreenCustomize, 8 => w.ScreenSaverOff, _ => false,
+        };
+    }
+
+    /// <summary>Takes a System row's left or right choice.</summary>
+    private void SetSystemRight(int row, bool right)
+    {
+        Wild3World w = _content.World;
+        switch (row)
+        {
+            case 1: w.ControllerCustomize = right; break;
+            case 2: w.SoundMono = right; break;
+            case 3: w.CompassOff = right; break;
+            case 4: w.BattleSpeed = right ? 3 : 2; break;
+            case 5: w.BattleCommandFixed = right; break;
+            case 6: w.CursorMemory = right; break;
+            case 7: w.ScreenCustomize = right; break;
+            case 8: w.ScreenSaverOff = right; break;
+        }
+    }
+
+    private void RefreshSystemWindow()
+    {
+        if (_systemWindow is null) return;
+        Texture2D? chosen = _content.LoadInterfaceIcon(15), other = _content.LoadInterfaceIcon(14);
+        for (int row = 1; row < _systemMarks.Count; row++)
+        {
+            bool right = SystemRight(row);
+            _systemMarks[row].Left.Texture = right ? other : chosen;
+            _systemMarks[row].Right.Texture = right ? chosen : other;
+        }
+        if (_systemChoice is not null) _systemChoice.Position = new Vector2(92f, 59f + _systemRow * 25f);
+    }
+
+    /// <summary>Opens or closes the System window.</summary>
+    public void ToggleSystemWindow()
+    {
+        if (_systemWindow is null) return;
+        _systemWindow.Visible = !_systemWindow.Visible;
+        if (_systemWindow.Visible) { _systemRow = 1; RefreshSystemWindow(); }
+        RefreshInteractiveUi();
+    }
+
+    /// <summary>The System window's input: up and down move the cursor over the offered rows, left and right or circle take a choice, cross or select close it.</summary>
+    private bool SystemWindowInput(InputEvent @event)
+    {
+        if (!SystemWindowOpen) return false;
+        if (@event.IsActionPressed("ps_up")) _systemRow = _systemRow <= 1 ? SystemRows.Length - 1 : _systemRow - 1;
+        else if (@event.IsActionPressed("ps_down")) _systemRow = _systemRow >= SystemRows.Length - 1 ? 1 : _systemRow + 1;
+        else if (@event.IsActionPressed("ps_left")) SetSystemRight(_systemRow, false);
+        else if (@event.IsActionPressed("ps_right")) SetSystemRight(_systemRow, true);
+        else if (@event.IsActionPressed("ps_circle")) SetSystemRight(_systemRow, !SystemRight(_systemRow));
+        else if (@event.IsActionPressed("ps_cross") || @event.IsActionPressed("ps_select")) { ToggleSystemWindow(); return true; }
+        else return true;
+        RefreshSystemWindow();
+        return true;
+    }
+
+    private void RefreshTargetWindow()
+    {
+        if (_targetWindow is null || Battle is null || _content is null) return;
+        bool choosing = !IsExecutingRound && Battle.Outcome == Wild3BattleOutcome.Ongoing && _uiMode == BattleUiMode.TargetSelect;
+        _targetWindow.Visible = choosing;
+        if (_ammoTab is not null) _ammoTab.Visible = choosing;
+        if (_ammoTabRule is not null) _ammoTabRule.Visible = choosing;
+        if (_ammoLabel is not null) _ammoLabel.Visible = choosing;
+        if (_activeMember >= 0 && _activeMember < _content.World.Party.Count && _ammoLabel is not null)
+        {
+            float shift = 640f / Math.Max(1, _content.World.Party.Count) * _activeMember;
+            if (_ammoTab is not null) _ammoTab.Position = new Vector2(shift, 0f);
+            if (_ammoTabRule is not null) _ammoTabRule.Position = new Vector2(7f + shift, 354f);
+            _ammoLabel.Position = new Vector2(40f + shift, 338f);
+            Wild3PartyMember m = _content.World.Party[_activeMember];
+            _ammoLabel.Text = $"{m.Bullets}/ {m.MaxBullets}";
+        }
+        if (!choosing) return;
+        int shown = 0, chosenRow = 0;
+        for (int i = 0; i < Battle.Enemies.Count && shown < _targetRows.Count; i++)
+        {
+            if (!Battle.Enemies[i].Alive) continue;
+            if (i == _selectedEnemy) chosenRow = shown;
+            _targetRows[shown++].Text = Battle.Enemies[i].Name;
+        }
+        for (int r = shown; r < _targetRows.Count; r++) _targetRows[r].Text = "";
+        if (_targetChoice is not null) _targetChoice.Position = new Vector2(480f, 337f + chosenRow * 18f);
+    }
+
+    /// <summary>
+    /// The encounter's opening, as the longplay's first battle shows it (896.5 to 898.3 s): the field's last picture
+    /// breaks into small triangular shards that come away from the outside in, the player's surroundings last, and
+    /// tumble down over the battle for about 1.7 s.
+    /// </summary>
+    private sealed partial class EncounterShatter : Control
+    {
+        private const float CellPixels = 26f, Release = 0.75f, Fall = 0.95f;
+        private readonly Texture2D _picture;
+        private readonly Vector2[] _corners;
+        private readonly Vector2[] _uv;
+        private readonly float[] _delay, _spin, _spinRate;
+        private readonly Vector2[] _drift;
+        private float _time;
+
+        public EncounterShatter(Image picture, Vector2 focus)
+        {
+            Name = "EncounterShatter";
+            MouseFilter = MouseFilterEnum.Ignore;
+            _picture = ImageTexture.CreateFromImage(picture);
+            Vector2 size = new(picture.GetWidth(), picture.GetHeight());
+            Size = size;
+            int columns = Math.Max(1, (int)(size.X / CellPixels)), rows = Math.Max(1, (int)(size.Y / CellPixels));
+            var random = new Random(0x5A11);
+            var grid = new Vector2[(columns + 1) * (rows + 1)];
+            for (int y = 0; y <= rows; y++)
+                for (int x = 0; x <= columns; x++)
+                {
+                    float jx = x == 0 || x == columns ? 0f : (float)(random.NextDouble() - 0.5) * CellPixels * 0.7f;
+                    float jy = y == 0 || y == rows ? 0f : (float)(random.NextDouble() - 0.5) * CellPixels * 0.7f;
+                    grid[y * (columns + 1) + x] = new Vector2(x * size.X / columns + jx, y * size.Y / rows + jy);
+                }
+            int count = columns * rows * 2;
+            _corners = new Vector2[count * 3];
+            _uv = new Vector2[count * 3];
+            _delay = new float[count];
+            _spin = new float[count];
+            _spinRate = new float[count];
+            _drift = new Vector2[count];
+            float reach = Math.Max(Math.Max(focus.Length(), (size - focus).Length()), Math.Max(new Vector2(size.X - focus.X, focus.Y).Length(), new Vector2(focus.X, size.Y - focus.Y).Length()));
+            int t = 0;
+            for (int y = 0; y < rows; y++)
+                for (int x = 0; x < columns; x++)
+                {
+                    Vector2 a = grid[y * (columns + 1) + x], b = grid[y * (columns + 1) + x + 1];
+                    Vector2 c = grid[(y + 1) * (columns + 1) + x], d = grid[(y + 1) * (columns + 1) + x + 1];
+                    bool flip = random.Next(2) == 0;
+                    Vector2[][] halves = flip ? [[a, b, d], [a, d, c]] : [[a, b, c], [b, d, c]];
+                    foreach (Vector2[] tri in halves)
+                    {
+                        for (int k = 0; k < 3; k++) { _corners[t * 3 + k] = tri[k]; _uv[t * 3 + k] = tri[k] / size; }
+                        Vector2 centre = (tri[0] + tri[1] + tri[2]) / 3f;
+                        float outside = Math.Clamp((centre - focus).Length() / reach, 0f, 1f);
+                        _delay[t] = (1f - outside) * Release + (float)random.NextDouble() * 0.12f;
+                        _spin[t] = (float)random.NextDouble() * MathF.Tau;
+                        _spinRate[t] = 6f + (float)random.NextDouble() * 10f;
+                        Vector2 away = (centre - focus).Normalized();
+                        _drift[t] = away * (60f + (float)random.NextDouble() * 140f) + new Vector2((float)(random.NextDouble() - 0.5) * 80f, -(float)random.NextDouble() * 60f);
+                        t++;
+                    }
+                }
+        }
+
+        public override void _Process(double delta)
+        {
+            _time += (float)delta;
+            if (_time > Release + 0.12f + Fall) { QueueFree(); return; }
+            QueueRedraw();
+        }
+
+        public override void _Draw()
+        {
+            var points = new Vector2[3];
+            var uvs = new Vector2[3];
+            var colours = new Color[3];
+            for (int i = 0; i < _delay.Length; i++)
+            {
+                float age = _time - _delay[i];
+                if (age > Fall) continue;
+                Vector2 centre = (_corners[i * 3] + _corners[i * 3 + 1] + _corners[i * 3 + 2]) / 3f;
+                float tumble = 1f, shade = 1f;
+                Vector2 at = centre;
+                if (age > 0f)
+                {
+                    at = centre + _drift[i] * age + new Vector2(0f, 900f * age * age);
+                    float turn = _spin[i] + _spinRate[i] * age;
+                    tumble = MathF.Cos(turn);
+                    // a shard turned edge-on to the light goes dark, as retail's do
+                    shade = 0.25f + 0.75f * MathF.Abs(tumble);
+                }
+                float scale = age > 0f ? 1f - 0.35f * age / Fall : 1f;
+                for (int k = 0; k < 3; k++)
+                {
+                    Vector2 r = (_corners[i * 3 + k] - centre) * scale;
+                    points[k] = at + new Vector2(r.X * tumble, r.Y);
+                    uvs[k] = _uv[i * 3 + k];
+                    colours[k] = new Color(shade, shade, shade);
+                }
+                DrawPolygon(points, colours, uvs, _picture);
+            }
+        }
+    }
+
+    /// <summary>Opens the battle by breaking <paramref name="picture"/>, the field's last frame, into shards around <paramref name="focus"/>.</summary>
+    public void ShatterFrom(Image picture, Vector2 focus)
+    {
+        if (picture.IsEmpty()) return;
+        var layer = new CanvasLayer { Name = "EncounterShatterLayer", Layer = 60 };
+        layer.AddChild(new EncounterShatter(picture, focus));
+        AddChild(layer);
+        GetTree().CreateTimer(Release() + 0.2f).Timeout += () => { if (GodotObject.IsInstanceValid(layer)) layer.QueueFree(); };
+        static float Release() => 0.75f + 0.12f + 0.95f;
+    }
+
+    private Image? _resultsStripes;
+    private Control? _resultsWindow;
+    private int _resultsPage;
+
+    /// <summary>
+    /// The Results window a won battle ends in, as the longplay's first battle shows it, in picture pixels over a black
+    /// picture. Page one (946.5 s): a dark tab named Results at the top left (65 to 167 from y 16); the EXP and Gella
+    /// won (65 to 277, y 44 to 108); the EXP BONUS RATE of each Drifter (y 113 to 241); the Items won (283 to 515, y 44
+    /// to 241); and a bar (y 247 to 285) with the button and NEXT PAGE. Page two (947.5 s): a panel for each of four
+    /// Drifters (65 to 318 and 322 to 575, y 44 to 213 and 217 to 387) with LV and name, HP, VIT and its gauge, EXP won
+    /// and held, NXT and the condition, and a bar (y 390 to 431) with the Gella won and held, the button and EXIT.
+    /// </summary>
+    /// <summary>Where the items' icons begin among the interface's icons: item n is icon 64 + n (the draw at 0x126840).</summary>
+    private const int ItemIconBase = 64;
+
+    private void ShowResultsPage(int page)
+    {
+        if (_statusLayer is null || _content is null || Battle is not { } battle) return;
+        _resultsWindow?.QueueFree();
+        _resultsPage = page;
+        var root = new Control { Name = "ResultsWindow", Size = new Vector2(640f, 448f), MouseFilter = MouseFilterEnum.Ignore, ZIndex = 8 };
+        root.AddChild(new ColorRect { Color = Colors.Black, Position = new Vector2(-400f, -200f), Size = new Vector2(1440f, 848f), MouseFilter = MouseFilterEnum.Ignore });
+        FontFile? face = _content.CreateGodotFont(Wild3FontFace.Main24);
+        FontFile? bold = _content.CreateBoldFont();
+        void Box(float x0, float y0, float x1, float y1)
+        {
+            var panel = new Panel { Position = new Vector2(x0, y0), Size = new Vector2(x1 - x0, y1 - y0), MouseFilter = MouseFilterEnum.Ignore };
+            panel.AddThemeStyleboxOverride("panel", new StyleBoxFlat
+            {
+                BgColor = StatusTan, BorderColor = StatusEdge,
+                BorderWidthLeft = 2, BorderWidthTop = 2, BorderWidthRight = 2, BorderWidthBottom = 2,
+            });
+            if (_resultsStripes is not null)
+                panel.AddChild(new TextureRect
+                {
+                    Texture = ImageTexture.CreateFromImage(_resultsStripes), StretchMode = TextureRect.StretchModeEnum.Tile,
+                    Position = new Vector2(2f, 2f), Size = new Vector2(x1 - x0 - 4f, y1 - y0 - 4f), MouseFilter = MouseFilterEnum.Ignore,
+                });
+            panel.AddChild(new ColorRect { Color = StatusEdge, Position = new Vector2(2f, 2f), Size = new Vector2(x1 - x0 - 4f, 4f), MouseFilter = MouseFilterEnum.Ignore });
+            root.AddChild(panel);
+        }
+        Label Text(string text, float x, float y, float width, Color colour, bool heavy, int size = 16, HorizontalAlignment align = HorizontalAlignment.Left)
+        {
+            var label = new Label { Text = text, Position = new Vector2(x, y - size * 0.6f), Size = new Vector2(width, size * 1.2f), HorizontalAlignment = align, MouseFilter = MouseFilterEnum.Ignore };
+            if ((heavy ? bold : face) is { } f) label.AddThemeFontOverride("font", f);
+            label.AddThemeFontSizeOverride("font_size", size);
+            label.AddThemeColorOverride("font_color", colour);
+            root.AddChild(label);
+            return label;
+        }
+        Color green = Color.Color8(3, 63, 0);
+        root.AddChild(new Polygon2D { Polygon = [new(65f, 44f), new(65f, 18f), new(68f, 16f), new(148f, 16f), new(168f, 44f)], Color = StatusEdge });
+        root.AddChild(new ColorRect { Color = StatusLight, Position = new Vector2(68f, 41f), Size = new Vector2(92f, 2f), MouseFilter = MouseFilterEnum.Ignore });
+        Text("Results", 73f, 31f, 90f, StatusLight, false, 18);
+        if (page == 1)
+        {
+            Box(65f, 44f, 277f, 108f);
+            Box(65f, 113f, 277f, 241f);
+            Box(283f, 44f, 515f, 241f);
+            Box(65f, 247f, 515f, 285f);
+            Text("EXP", 80f, 65f, 80f, green, false, 18);
+            Text("Gella", 80f, 87f, 80f, green, false, 18);
+            Text(battle.LastGainedExp.ToString(CultureInfo.InvariantCulture), 180f, 65f, 85f, StatusInk, true, 15, HorizontalAlignment.Right);
+            Text(battle.LastGainedGella.ToString(CultureInfo.InvariantCulture), 180f, 87f, 85f, StatusInk, true, 15, HorizontalAlignment.Right);
+            Text("EXP BONUS RATE", 80f, 136f, 190f, green, true, 15);
+            string rate = "x " + battle.BonusMultiplier.ToString("0.0", CultureInfo.InvariantCulture);
+            for (int i = 0; i < _content.World.Party.Count && i < 4; i++)
+            {
+                Text(_content.World.Party[i].Name, 80f, 158f + i * 21f, 120f, StatusInk, false, 17);
+                Text(rate, 180f, 158f + i * 21f, 85f, StatusInk, true, 15, HorizontalAlignment.Right);
+            }
+            Text("Items", 296f, 67f, 100f, green, false, 17);
+            int row = 0;
+            if (_content.Catalog is { } catalog)
+                foreach (IGrouping<int, int> drop in battle.DroppedItems.GroupBy(id => id))
+                {
+                    string name = drop.Key >= 0 && drop.Key < catalog.ItemNames.Count ? catalog.ItemNames[drop.Key] : "";
+                    // each item's own icon (64 + the item's number), as the longplay's Heal Berry at (296, 88)
+                    root.AddChild(new TextureRect { Texture = _content.LoadInterfaceIcon(ItemIconBase + drop.Key), Position = new Vector2(296f, 88f + row * 21f), Size = new Vector2(24f, 20f), MouseFilter = MouseFilterEnum.Ignore });
+                    Text(name, 316f, 98f + row * 21f, 150f, StatusInk, false, 17);
+                    Text(drop.Count().ToString(CultureInfo.InvariantCulture), 440f, 98f + row * 21f, 45f, StatusInk, true, 15, HorizontalAlignment.Right);
+                    if (++row >= 6) break;
+                }
+            // no item: the longplay's list reads "Nothing" (1402 s), in the item names' column
+            if (row == 0) Text("Nothing", 296f, 98f, 150f, StatusInk, false, 17);
+            Text("⊗", 366f, 266f, 22f, Color.Color8(60, 60, 70), false, 20);
+            Text("NEXT PAGE", 400f, 266f, 110f, green, true, 15);
+        }
+        else
+        {
+            float[] xs = [65f, 322f];
+            float[] ys = [44f, 217f];
+            for (int i = 0; i < 4; i++)
+            {
+                float x0 = xs[i % 2], y0 = ys[i / 2];
+                Box(x0, y0, x0 + 253f, y0 + (i < 2 ? 169f : 170f));
+                if (i >= _content.World.Party.Count) continue;
+                Wild3PartyMember m = _content.World.Party[i];
+                // the member's bust, faded behind the figures as on the status window (10:17)
+                if (i < _statusBusts.Count && _statusBusts[i] is { } bust)
+                {
+                    var bustClip = new Control { Name = "ResultsBust", Position = new Vector2(x0 + 4f, y0 + 3f), Size = new Vector2(245f, i < 2 ? 163f : 164f), ClipContents = true, MouseFilter = MouseFilterEnum.Ignore };
+                    bustClip.AddChild(new TextureRect
+                    {
+                        Texture = bust,
+                        Position = new Vector2(28f, 0f),
+                        Size = new Vector2(Wild3EventImage.BustWidth, Wild3EventImage.BustHeight),
+                        ExpandMode = TextureRect.ExpandModeEnum.IgnoreSize,
+                        Modulate = new Color(1f, 1f, 1f, 0.4f),
+                        MouseFilter = MouseFilterEnum.Ignore,
+                    });
+                    root.AddChild(bustClip);
+                }
+                float x = x0 + 15f;
+                Text("LV", x, y0 + 22f, 60f, green, true, 15);
+                Text(m.Level.ToString(CultureInfo.InvariantCulture), x + 45f, y0 + 22f, 60f, StatusInk, true, 15, HorizontalAlignment.Right);
+                Text(m.Name, x + 114f, y0 + 22f, 120f, StatusInk, false, 17);
+                Text("HP", x, y0 + 43f, 60f, green, true, 15);
+                Text("VIT", x, y0 + 64f, 60f, green, true, 15);
+                root.AddChild(new ColorRect { Color = Color.Color8(40, 34, 30), Position = new Vector2(x0 + 155f, y0 + 57f), Size = new Vector2(82f, 12f), MouseFilter = MouseFilterEnum.Ignore });
+                // HP climbs and VIT drains as VIT pays for the missing HP, as the longplay's page two shows
+                (int hpFrom, int vitFrom) = i < battle.HpVitBeforeRecovery.Count ? battle.HpVitBeforeRecovery[i] : (m.Hp, m.Vit);
+                int hpCount = root.GetChildCount();
+                Text("", x + 45f, y0 + 43f, 99f, StatusInk, true, 15, HorizontalAlignment.Right);
+                var hpLabel = (Label)root.GetChild(hpCount);
+                Text("", x + 45f, y0 + 64f, 89f, StatusInk, true, 15, HorizontalAlignment.Right);
+                var vitLabel = (Label)root.GetChild(hpCount + 1);
+                // the gauge darkens to the left, from (236, 135, 56) at its full end to (155, 50, 0) at its start (10:17),
+                // and a shorter gauge cuts the ramp rather than squeezing it
+                var vitBar = new Control { Position = new Vector2(x0 + 156f, y0 + 58f), ClipContents = true, MouseFilter = MouseFilterEnum.Ignore };
+                vitBar.AddChild(new TextureRect
+                {
+                    Texture = new GradientTexture2D { Width = 80, Height = 1, Gradient = new Gradient { Colors = [Color.Color8(155, 50, 0), Color.Color8(236, 135, 56)], Offsets = [0f, 1f] } },
+                    Size = new Vector2(80f, 10f),
+                    ExpandMode = TextureRect.ExpandModeEnum.IgnoreSize,
+                    MouseFilter = MouseFilterEnum.Ignore,
+                });
+                root.AddChild(vitBar);
+                int hpTo = m.Hp, vitTo = m.Vit, maxHp = m.MaxHp;
+                void Show(float t)
+                {
+                    int hp = (int)MathF.Round(Mathf.Lerp(hpFrom, hpTo, t)), vit = (int)MathF.Round(Mathf.Lerp(vitFrom, vitTo, t));
+                    hpLabel.Text = $"{hp,3}/ {maxHp,3}";
+                    vitLabel.Text = $"{vit,3}/100";
+                    vitBar.Size = new Vector2(80f * Math.Clamp(vit, 0, 100) / 100f, 10f);
+                }
+                Show(0f);
+                root.CreateTween().TweenMethod(Callable.From<float>(Show), 0f, 1f, Math.Max(0.1f, Math.Abs(hpTo - hpFrom) * 0.25f)).SetDelay(0.3f);
+                Text("EXP", x, y0 + 105f, 60f, green, true, 15);
+                // the total, then what the battle still has to give, counted across a point a frame: Virginia's first
+                // reads "0+ 2" as the page opens and "2+ 0" a frame on, her NXT falling 7 to 5 (10:17)
+                int expGain = battle.LastGainedExp, expTotal = m.Experience, nxtNow = m.ExpToNextLevel(_content.World.ExperienceTable);
+                Label expSoFar = Text("", x + 60f, y0 + 105f, 80f, StatusInk, true, 15, HorizontalAlignment.Right);
+                Label expLeft = Text("", x + 140f, y0 + 105f, 83f, StatusInk, true, 15, HorizontalAlignment.Right);
+                Text("NXT", x, y0 + 126f, 60f, green, true, 15);
+                Label nxt = Text("", x + 60f, y0 + 126f, 70f, StatusInk, true, 15, HorizontalAlignment.Right);
+                void CountExp(int given)
+                {
+                    expSoFar.Text = $"{Math.Max(0, expTotal - expGain + given)}+";
+                    expLeft.Text = (expGain - given).ToString(CultureInfo.InvariantCulture);
+                    // NXT from the running total, so a count that crosses a level shows the next one's distance
+                    int soFar = Math.Max(0, expTotal - expGain + given), toNext = nxtNow + expGain - given;
+                    if (nxtNow > 0 || given < expGain)
+                        foreach (int need in _content.World.ExperienceTable)
+                            if (need > soFar) { toNext = need - soFar; break; }
+                    nxt.Text = (given == expGain ? nxtNow : toNext).ToString(CultureInfo.InvariantCulture);
+                }
+                CountExp(0);
+                if (expGain > 0) root.CreateTween().TweenMethod(Callable.From<int>(CountExp), 0, expGain, expGain / ResultsCountPerSecond).SetDelay(1f / 60f);
+                if (m.Hp > 0) Text("CONDITION GREEN!", x, y0 + 147f, 230f, green, true, 15);
+            }
+            Box(65f, 390f, 575f, 431f);
+            Text("Gella", 80f, 411f, 80f, green, false, 18);
+            // counted as EXP is: "0+ 4", "2+ 2", "4+ 0" a frame apart (10:17)
+            int gellaGain = battle.LastGainedGella, gellaTotal = _content.World.Gella;
+            Label gellaSoFar = Text("", 160f, 411f, 80f, StatusInk, true, 15, HorizontalAlignment.Right);
+            Label gellaLeft = Text("", 243f, 411f, 80f, StatusInk, true, 15, HorizontalAlignment.Right);
+            void CountGella(int given)
+            {
+                gellaSoFar.Text = $"{Math.Max(0, gellaTotal - gellaGain + given)}+";
+                gellaLeft.Text = (gellaGain - given).ToString(CultureInfo.InvariantCulture);
+            }
+            CountGella(0);
+            if (gellaGain > 0) root.CreateTween().TweenMethod(Callable.From<int>(CountGella), 0, gellaGain, gellaGain / ResultsCountPerSecond).SetDelay(1f / 60f);
+            Text("⊗", 477f, 411f, 22f, Color.Color8(60, 60, 70), false, 20);
+            Text("EXIT", 512f, 411f, 60f, green, true, 15);
+        }
+        _statusLayer.AddChild(_resultsWindow = root);
+    }
+
+    private Control? _hitCounter;
+    private readonly List<TextureRect> _hitDigits = [];
+    private Texture2D? _hitDigitSheet;
+    private int _hitsThisAction;
+
+    /// <summary>
+    /// The hit count at the top right, as the longplay shows "2 HITS!" (902 s): the sheet's large digits stretched to
+    /// 18 by 40 with the last cell from x 551 at y 8.5, and HITS! in the bold face, a letter every 12 pixels from 576
+    /// at y 32, white on a dark rim.
+    /// </summary>
+    private void BuildHitCounter()
+    {
+        if (_statusLayer is null || _content is null) return;
+        _hitCounter = new Control { Name = "HitCounter", Size = new Vector2(640f, 448f), Visible = false, MouseFilter = MouseFilterEnum.Ignore };
+        _hitDigitSheet = _content.LoadSysPicture(Wild3SysArchive.CounterBlock, Wild3SysArchive.CounterSheetWidth,
+            (Wild3SysArchive.CounterDigitX, Wild3SysArchive.CounterDigitY, Wild3SysArchive.CounterDigitCell * 10, Wild3SysArchive.CounterDigitHeight),
+            Wild3SysArchive.CounterWordClut, false);
+        var hits = new Label { Text = "HITS!", Position = new Vector2(576f, 31f), Size = new Vector2(64f, 18f), MouseFilter = MouseFilterEnum.Ignore };
+        if (_content.CreateBoldFont() is { } bold) hits.AddThemeFontOverride("font", bold);
+        hits.AddThemeFontSizeOverride("font_size", 16);
+        hits.AddThemeColorOverride("font_color", Colors.White);
+        hits.AddThemeColorOverride("font_outline_color", Color.Color8(20, 20, 20));
+        hits.AddThemeConstantOverride("outline_size", 3);
+        _hitCounter.AddChild(hits);
+        _statusLayer.AddChild(_hitCounter);
+    }
+
+    /// <summary>Counts one more hit of the action under way; from the second, the count shows.</summary>
+    private void CountHit()
+    {
+        _hitsThisAction++;
+        if (_hitCounter is null || _hitsThisAction < 2) return;
+        string count = Math.Min(_hitsThisAction, 99).ToString(CultureInfo.InvariantCulture);
+        for (int i = 0; i < count.Length; i++)
+        {
+            if (i >= _hitDigits.Count)
+            {
+                var cell = new TextureRect { ExpandMode = TextureRect.ExpandModeEnum.IgnoreSize, StretchMode = TextureRect.StretchModeEnum.Scale, MouseFilter = MouseFilterEnum.Ignore };
+                _hitCounter.AddChild(cell);
+                _hitDigits.Add(cell);
+            }
+            TextureRect digit = _hitDigits[i];
+            digit.Texture = new AtlasTexture { Atlas = _hitDigitSheet, Region = new Rect2((count[i] - '0') * Wild3SysArchive.CounterDigitCell, 0, Wild3SysArchive.CounterDigitCell, Wild3SysArchive.CounterDigitHeight) };
+            digit.Position = new Vector2(551f - 18f * (count.Length - 1 - i), 8.5f);
+            digit.Size = new Vector2(18f, 40f);
+            digit.Visible = true;
+        }
+        for (int i = count.Length; i < _hitDigits.Count; i++) _hitDigits[i].Visible = false;
+        _hitCounter.Visible = true;
+    }
+
+    private Panel? _actionBanner;
+    private Label? _actionBannerLabel;
+    private float _actionBannerTimer;
+
+    /// <summary>Names the action being taken in the banner, for as long as the action plays.</summary>
+    private void ShowActionName(string name)
+    {
+        if (_actionBanner is null || _actionBannerLabel is null) return;
+        if (!_actionBanner.Visible || _actionBannerLabel.Text != name)
+        {
+            // a new action: its hits are counted afresh
+            _hitsThisAction = 0;
+            if (_hitCounter is not null) _hitCounter.Visible = false;
+        }
+        _actionBannerLabel.Text = name;
+        _actionBanner.Visible = true;
+        _actionBannerTimer = 1.25f;
+    }
+
+    private void LayStatusOverPicture()
+    {
+        if (_statusLayer is null) return;
+        Vector2 vp = GetViewport()?.GetVisibleRect().Size ?? new Vector2(1280f, 720f);
+        float frameWidth = vp.Y * 4f / 3f;
+        _statusLayer.Scale = new Vector2(frameWidth / 640f, vp.Y / 448f);
+        _statusLayer.Position = new Vector2((vp.X - frameWidth) * 0.5f, 0f);
+    }
+
+    /// <summary>
+    /// One column a member, the window's width shared between them; in each the name is centred on the column at
+    /// y 373, the green HP and FP from 254 at y 393 and 413 (as the longplay's single column places them), the numbers
+    /// in the bold face ending at 384, and FP's gauge from 323 to 384: a blue bar the share of 100 FP over four dark red
+    /// force segments.
+    /// </summary>
+    private readonly List<TextureRect> _statusEmblems = [];
+
+    /// <summary>How long "FORCE LEVEL UP !" stands in the FP row: the longplay shows it from 10:13.75 to 10:15.</summary>
+    private const float ForceLevelUpSeconds = 1.3f;
+
+    /// <summary>How fast Results counts EXP and Gella across: a point a frame, the longplay's 4 Gella taking four (10:17).</summary>
+    private const float ResultsCountPerSecond = 60f;
+
+    private sealed class StatusForceRow(Control row, ColorRect[] segments, Label message, int level)
+    {
+        public Control Row { get; } = row;
+        public ColorRect[] Segments { get; } = segments;
+        public Label Message { get; } = message;
+        public int Level { get; set; } = level;
+        public float ShowFor { get; set; }
+    }
+
+    private readonly List<StatusForceRow> _statusForce = [];
+    private IReadOnlyList<Texture2D?> _statusBusts = [];
+
+    /// <summary>
+    /// The busts the status window fades behind each member's name and numbers, in the party's order: the longplay
+    /// shows Virginia's first bust there (10:07), the one the Results window shows behind her figures (10:17).
+    /// </summary>
+    public void SetStatusBusts(IReadOnlyList<Texture2D?> busts)
+    {
+        _statusBusts = busts;
+        RefreshStatusWindow();
+    }
+
+    /// <summary>True while the acting member's command is being chosen: on the cross, in a menu or picking a target.</summary>
+    private bool CommandChoiceShown => Battle is { Outcome: Wild3BattleOutcome.Ongoing } && !IsExecutingRound;
+
+    private void RefreshStatusWindow()
+    {
+        if (_statusLayer is null || _content is null) return;
+        IList<Wild3PartyMember> party = _content.World.Party;
+        if (_statusColumns.Count != party.Count)
+        {
+            foreach (Node child in _statusLayer.GetChildren()) if (child.Name.ToString().StartsWith("Column", StringComparison.Ordinal)) child.QueueFree();
+            _statusColumns.Clear();
+            _statusEmblems.Clear();
+            _statusForce.Clear();
+            FontFile? nameFont = _content.CreateGodotFont(Wild3FontFace.Compact16);
+            FontFile? boldFont = _content.CreateBoldFont();
+            float width = 640f / Math.Max(1, party.Count);
+            for (int i = 0; i < party.Count; i++)
+            {
+                var column = new Control { Name = $"Column{i}", Position = new Vector2(width * i + width * 0.5f - 320f, 0f), Size = new Vector2(640f, 448f), MouseFilter = MouseFilterEnum.Ignore };
+                Label Text(Font? font, int size, Color colour, Vector2 at, float w, HorizontalAlignment align)
+                {
+                    var label = new Label { Position = at, Size = new Vector2(w, 18f), HorizontalAlignment = align, MouseFilter = MouseFilterEnum.Ignore };
+                    if (font is not null) label.AddThemeFontOverride("font", font);
+                    label.AddThemeFontSizeOverride("font_size", size);
+                    label.AddThemeColorOverride("font_color", colour);
+                    column.AddChild(label);
+                    return label;
+                }
+                // each member has a window of its own, 4 short of the column with a gap of 4 between (the longplay: Virginia's
+                // from x 2 to 158, Clive's from 162 to 318)
+                var box = new Panel { Name = "Box", Position = new Vector2(322f - width * 0.5f, 357f), Size = new Vector2(width - 4f, 92f), MouseFilter = MouseFilterEnum.Ignore };
+                box.AddThemeStyleboxOverride("panel", new StyleBoxFlat
+                {
+                    BgColor = StatusTan, BorderColor = StatusEdge,
+                    BorderWidthLeft = 2, BorderWidthTop = 2, BorderWidthRight = 2, BorderWidthBottom = 2,
+                });
+                if (_resultsStripes is not null)
+                    box.AddChild(new TextureRect
+                    {
+                        Texture = ImageTexture.CreateFromImage(_resultsStripes), StretchMode = TextureRect.StretchModeEnum.Tile,
+                        Position = new Vector2(3f, 7f), Size = new Vector2(width - 10f, 82f), MouseFilter = MouseFilterEnum.Ignore,
+                    });
+                box.AddChild(new ColorRect { Color = StatusEdge, Position = new Vector2(2f, 2f), Size = new Vector2(width - 8f, 4f), MouseFilter = MouseFilterEnum.Ignore });
+                column.AddChild(box);
+                // the member's bust, faded into the tan behind the name and numbers and cut by the window's frame
+                var emblemClip = new Control { Position = new Vector2(224f, 364f), Size = new Vector2(Wild3EventImage.BustWidth, 82f), ClipContents = true, MouseFilter = MouseFilterEnum.Ignore };
+                var emblem = new TextureRect
+                {
+                    Name = "StatusEmblem",
+                    Position = new Vector2(0f, -1f),
+                    Size = new Vector2(Wild3EventImage.BustWidth, Wild3EventImage.BustHeight),
+                    ExpandMode = TextureRect.ExpandModeEnum.IgnoreSize,
+                    Modulate = new Color(1f, 1f, 1f, 0.4f),
+                    MouseFilter = MouseFilterEnum.Ignore,
+                };
+                emblemClip.AddChild(emblem);
+                column.AddChild(emblemClip);
+                _statusEmblems.Add(emblem);
+                Label name = Text(nameFont, 16, StatusInk, new Vector2(220f, 371f), 200f, HorizontalAlignment.Center);
+                Text(boldFont, 16, StatusGreen, new Vector2(254f, 393f), 30f, HorizontalAlignment.Left).Text = "HP";
+                Label hp = Text(boldFont, 16, StatusInk, new Vector2(284f, 393f), 100f, HorizontalAlignment.Right);
+                // the FP row: its label, figure, gauge and force segments, which "FORCE LEVEL UP !" stands in for a while
+                var fpRow = new Control { Name = "FpRow", Size = new Vector2(640f, 448f), MouseFilter = MouseFilterEnum.Ignore };
+                column.AddChild(fpRow);
+                Label RowText(Font? font, Color colour, Vector2 at, float w, HorizontalAlignment align)
+                {
+                    Label label = Text(font, 16, colour, at, w, align);
+                    column.RemoveChild(label);
+                    fpRow.AddChild(label);
+                    return label;
+                }
+                RowText(boldFont, StatusGreen, new Vector2(254f, 413f), 30f, HorizontalAlignment.Left).Text = "FP";
+                Label fp = RowText(boldFont, StatusInk, new Vector2(270f, 413f), 50f, HorizontalAlignment.Right);
+                fpRow.AddChild(new ColorRect { Color = StatusEdge, Position = new Vector2(322f, 414f), Size = new Vector2(63f, 18f), MouseFilter = MouseFilterEnum.Ignore });
+                fpRow.AddChild(new ColorRect { Color = StatusBarGround, Position = new Vector2(323f, 415f), Size = new Vector2(61f, 8f), MouseFilter = MouseFilterEnum.Ignore });
+                var fill = new ColorRect { Color = StatusBarFill, Position = new Vector2(323f, 415f), Size = new Vector2(0f, 8f), MouseFilter = MouseFilterEnum.Ignore };
+                fpRow.AddChild(fill);
+                var segments = new ColorRect[4];
+                for (int seg = 0; seg < 4; seg++)
+                    fpRow.AddChild(segments[seg] = new ColorRect { Color = StatusForce, Position = new Vector2(323f + seg * 15.5f, 425f), Size = new Vector2(14f, 6f), MouseFilter = MouseFilterEnum.Ignore });
+                Label forceUp = Text(boldFont, 16, StatusGreen, new Vector2(254f, 413f), 131f, HorizontalAlignment.Center);
+                forceUp.Name = "ForceLevelUp";
+                forceUp.Text = "FORCE LEVEL UP !";
+                forceUp.Visible = false;
+                // retail narrows the words to the row's span, from the label's x 254 to the gauge's end at 385
+                if (boldFont is not null)
+                {
+                    float wide = boldFont.GetStringSize(forceUp.Text, HorizontalAlignment.Left, -1, 16).X;
+                    if (wide > 131f)
+                    {
+                        forceUp.HorizontalAlignment = HorizontalAlignment.Left;
+                        forceUp.Size = new Vector2(wide, 18f);
+                        forceUp.Scale = new Vector2(131f / wide, 1f);
+                    }
+                }
+                column.AddChild(new ColorRect
+                {
+                    Name = "Shade", Color = new Color(0f, 0f, 0f, 0.9f), Visible = false, MouseFilter = MouseFilterEnum.Ignore,
+                    Position = new Vector2(322f - width * 0.5f, 357f), Size = new Vector2(width - 4f, 92f),
+                });
+                _statusForce.Add(new StatusForceRow(fpRow, segments, forceUp, party[i].ForceLevel));
+                _statusLayer.AddChild(column);
+                _statusColumns.Add((name, hp, fp, fill));
+            }
+        }
+        // while a command is chosen the other members' boxes darken to about a third, the acting member's staying lit
+        // (the longplay at 7:05:41, (56, 54, 22) behind against (169, 150, 90) lit); the shade blends in linear light, where 0.9 black leaves about a third of the shown level, and the ammunition tab stands over
+        // the acting member's box ("3/" over Jet at 7:05:44)
+        bool choosing = CommandChoiceShown;
+        float spread = 640f / Math.Max(1, party.Count);
+        for (int i = 0; i < party.Count; i++)
+        {
+            if (_statusLayer.GetNodeOrNull<Control>($"Column{i}")?.GetNodeOrNull<ColorRect>("Shade") is { } shade)
+                shade.Visible = choosing && i != _activeMember;
+            Wild3PartyMember m = party[i];
+            var (name, hp, fp, fill) = _statusColumns[i];
+            name.Text = m.Name;
+            _statusEmblems[i].Texture = i < _statusBusts.Count ? _statusBusts[i] : null;
+            hp.Text = $"{m.Hp,3}/ {m.MaxHp,3}";
+            fp.Text = m.Fp.ToString(CultureInfo.InvariantCulture);
+            fill.Size = new Vector2(61f * Math.Clamp(m.Fp, 0, 100) / 100f, 8f);
+            // a lit segment for each 25 FP; a level gained shows "FORCE LEVEL UP !" in the row a while (10:13.75 to 10:15)
+            StatusForceRow force = _statusForce[i];
+            for (int seg = 0; seg < force.Segments.Length; seg++) force.Segments[seg].Color = m.ForceLevel > seg ? StatusForceLit : StatusForce;
+            if (m.ForceLevel > force.Level) force.ShowFor = ForceLevelUpSeconds;
+            force.Level = m.ForceLevel;
+            force.Row.Visible = force.ShowFor <= 0f;
+            force.Message.Visible = force.ShowFor > 0f;
+        }
+    }
     private PanelContainer? _logPanel;
     private Label _enemyLabel = null!;
     private TextureRect _enemySprite = null!;
@@ -71,6 +1174,31 @@ public partial class BattleScene : Control
     private MeshInstance3D _activeDrifterRing3D = null!;
     private MeshInstance3D _activeDrifterChevron3D = null!;
     private Label _damagePopupLabel = null!;
+    private HBoxContainer? _damageDigits;
+    private Texture2D? _damageDigitSheet;
+
+    /// <summary>
+    /// Writes a hit's number in the sheet's damage digits, as retail draws "21" on the struck enemy (902 s): a cell
+    /// 16 by 16 drawn 36 by 50 on the 1280 by 720 picture. Words such as MISS! keep the label's own face.
+    /// </summary>
+    private void SetDamageDigits(string text)
+    {
+        if (_damageDigits is null) return;
+        string number = text.TrimStart('-', '+');
+        bool digits = _damageDigitSheet is not null && number.Length is > 0 and <= 6 && number.All(char.IsAsciiDigit);
+        _damageDigits.Visible = digits;
+        _damagePopupLabel.SelfModulate = digits ? Colors.Transparent : Colors.White;
+        if (!digits) return;
+        while (_damageDigits.GetChildCount() < number.Length)
+            _damageDigits.AddChild(new TextureRect { ExpandMode = TextureRect.ExpandModeEnum.IgnoreSize, StretchMode = TextureRect.StretchModeEnum.Scale, CustomMinimumSize = new Vector2(36f, 50f), SizeFlagsVertical = Control.SizeFlags.ShrinkCenter, MouseFilter = MouseFilterEnum.Ignore });
+        for (int i = 0; i < _damageDigits.GetChildCount(); i++)
+        {
+            var cell = (TextureRect)_damageDigits.GetChild(i);
+            cell.Visible = i < number.Length;
+            if (i < number.Length)
+                cell.Texture = new AtlasTexture { Atlas = _damageDigitSheet, Region = new Rect2((number[i] - '0') * Wild3SysArchive.DamageDigitCell, 0, Wild3SysArchive.DamageDigitCell, Wild3SysArchive.DamageDigitCell) };
+        }
+    }
     private PanelContainer? _skillBannerPanel;
     private Label? _skillBannerLabel;
     private PanelContainer _outcomeBanner = null!;
@@ -80,6 +1208,12 @@ public partial class BattleScene : Control
     private Label? _outcomeFooterLabel;
     private float _damagePopupTimer;
     private float _reticleBobTime;
+
+    /// <summary>How far the executable's battle camera has turned about the battle's middle.</summary>
+    private float _battleCameraTurn;
+
+    /// <summary>The executable's battle camera this battle uses, as its formation names it; entry 0 by default.</summary>
+    public int BattleCamera { get; set; }
     private MeshInstance3D _impactBurst3D = null!;
     private float _impactBurstTimer;
     private Node3D? _summonPillar3D;
@@ -166,7 +1300,7 @@ public partial class BattleScene : Control
     private Label? _crossRight;
     private Label? _crossDown;
     private Label? _crossLeft;
-    public bool CrossCommandWheelVisible => _crossWheelPanel?.Visible ?? false;
+    public bool CrossCommandWheelVisible => _commandCross?.Visible ?? false;
     private int _selectedCommand;
     private int _selectedArcanaIndex;
     private int _selectedForceArtIndex;
@@ -264,6 +1398,7 @@ public partial class BattleScene : Control
             floorMat.AlbedoTexture = groundTex;
         var floor = new MeshInstance3D
         {
+            Name = "ArenaFloor",
             Mesh = new CylinderMesh { TopRadius = 160f, BottomRadius = 160f, Height = 2f },
             Position = new Vector3(0f, -1f, 0f),
             MaterialOverride = floorMat,
@@ -308,7 +1443,7 @@ public partial class BattleScene : Control
 
         _arenaCamera3D = new Camera3D { Fov = 42f };
         _arenaSubViewport.AddChild(_arenaCamera3D);
-        _arenaCamera3D.LookAtFromPosition(new Vector3(0f, 16.5f, 41f), new Vector3(0f, -1.0f, -2f), Vector3.Up);
+        AimArenaCamera(new Vector3(0f, 16.5f, 41f), new Vector3(0f, -1.0f, -2f));
 
         _enemyRoot3D = new Node3D { Name = "Enemies3D" };
         _arenaSubViewport.AddChild(_enemyRoot3D);
@@ -482,6 +1617,7 @@ public partial class BattleScene : Control
         logPanel.AddChild(_logLabel);
         AddChild(logPanel);
 
+        BuildStatusWindow();
         PanelContainer partyPanel = _partyPanel = CreateAnchoredPanel(0.015f, 0.72f, 0.475f, 0.985f);
         var partyBox = new VBoxContainer { MouseFilter = MouseFilterEnum.Ignore };
         var partyTopRow = new HBoxContainer { MouseFilter = MouseFilterEnum.Ignore };
@@ -583,6 +1719,8 @@ public partial class BattleScene : Control
         partyBox.AddChild(barRow);
         partyPanel.AddChild(partyBox);
         AddChild(partyPanel);
+        // retail has no such panel: the status window stands in its place
+        partyPanel.Visible = false;
 
         _crossWheelPanel = CreateAnchoredPanel(0.485f, 0.72f, 0.680f, 0.985f);
         var crossLayer = new Control { SizeFlagsHorizontal = SizeFlags.ExpandFill, SizeFlagsVertical = SizeFlags.ExpandFill, MouseFilter = MouseFilterEnum.Ignore };
@@ -725,6 +1863,9 @@ public partial class BattleScene : Control
         _skillBannerLabel.Modulate = new Color(1f, 0.92f, 0.52f);
         _skillBannerPanel.AddChild(_skillBannerLabel);
         AddChild(_skillBannerPanel);
+        // retail has no such banner; the action's name has its own window (ShowActionName)
+        _skillBannerPanel.Hide();
+        _skillBannerPanel.VisibilityChanged += () => { if (_skillBannerPanel.Visible) _skillBannerPanel.Hide(); };
 
         _damagePopupLabel = new Label
         {
@@ -745,6 +1886,13 @@ public partial class BattleScene : Control
         _damagePopupLabel.AddThemeConstantOverride("shadow_offset_x", 2);
         _damagePopupLabel.AddThemeConstantOverride("shadow_offset_y", 2);
         AddChild(_damagePopupLabel);
+        _damageDigits = new HBoxContainer { Name = "DamageDigits", Alignment = BoxContainer.AlignmentMode.Center, MouseFilter = MouseFilterEnum.Ignore, Visible = false };
+        _damageDigits.AddThemeConstantOverride("separation", 0);
+        _damageDigits.SetAnchorsPreset(LayoutPreset.FullRect);
+        _damagePopupLabel.AddChild(_damageDigits);
+        _damageDigitSheet = _content?.LoadSysPicture(Wild3SysArchive.CounterBlock, Wild3SysArchive.CounterSheetWidth,
+            (Wild3SysArchive.DamageDigitX, Wild3SysArchive.DamageDigitY, Wild3SysArchive.DamageDigitCell * 10, Wild3SysArchive.DamageDigitCell),
+            Wild3SysArchive.DamageDigitPalette());
 
         _outcomeBanner = CreateAnchoredPanel(0.18f, 0.25f, 0.82f, 0.56f);
         _outcomeBanner.Visible = false;
@@ -809,7 +1957,8 @@ public partial class BattleScene : Control
             {
                 Aabb bounds = drifterMesh.GetAabb();
                 float h = Math.Max(0.1f, bounds.Size.Y);
-                float sc = targetHeight / h;
+                // the disc's models share the field's units, a tenth of which is the battle's: Virginia stands 99
+                float sc = DiscModelScale;
                 double sumX = 0, sumZ = 0;
                 int vCount = 0;
                 for (int s = 0; s < drifterMesh.GetSurfaceCount(); s++)
@@ -857,7 +2006,10 @@ public partial class BattleScene : Control
 
     public void StartEncounter(int monsterId) => StartEncounter([monsterId]);
 
-    public void StartEncounter(params int[] monsterIds)
+    public void StartEncounter(params int[] monsterIds) => StartEncounter(Wild3EncounterInitiative.Normal, monsterIds);
+
+    /// <summary>Starts a battle against <paramref name="monsterIds"/> with the opening the encounter rolled.</summary>
+    public void StartEncounter(Wild3EncounterInitiative initiative, params int[] monsterIds)
     {
         if (_content.Catalog is not { } catalog || monsterIds.Length == 0) return;
         catalog.EnsureDefaultParty(_content.World);
@@ -869,7 +2021,7 @@ public partial class BattleScene : Control
         }
         foreach (Wild3PartyMember pm in _content.World.Party)
             if (pm.Hp > 0) pm.Bullets = pm.MaxBullets;
-        Battle = new Wild3Battle(monsterIds[0], _content.World, enemies);
+        Battle = new Wild3Battle(monsterIds[0], _content.World, enemies, initiative: initiative);
         _activeMember = 0;
         _selectedCommand = 0;
         _selectedEnemy = 0;
@@ -918,7 +2070,7 @@ public partial class BattleScene : Control
         _bulletTracerTimer = 0f;
         if (_bulletTracer3D is not null) _bulletTracer3D.Visible = false;
         _uiMode = BattleUiMode.CrossWheel;
-        _crossDir = 0;
+        _crossDir = 0; _crossLevel = 0; _crossCell = 0;
         _subMenuItems.Clear();
         _subMenuIndex = 0;
         int initPCount = _content.World.Party.Count;
@@ -951,12 +2103,13 @@ public partial class BattleScene : Control
                 Aabb bounds = mesh3D.GetAabb();
                 float maxDim = Math.Max(0.1f, Math.Max(bounds.Size.X, Math.Max(bounds.Size.Y, bounds.Size.Z)));
                 float refDim = Math.Max(bounds.Size.Y, maxDim * 0.70f);
-                float scale = (Battle.IsBossBattle ? 17.5f : 12.5f) / refDim;
+                // at the disc's own size, as the Drifters are: a Gob (84 high) stands a little under Virginia (99)
+                float scale = DiscModelScale;
                 mi.Scale = new Vector3(scale, scale, scale);
                 Vector3 center = bounds.Position + bounds.Size * 0.5f;
                 float floorOffset = -bounds.Position.Y * scale;
                 float zArc = monsterIds.Length >= 3 && i == monsterIds.Length / 2 ? -3.0f : 0f;
-                mi.RotationDegrees = new Vector3(0f, 180f, 0f);
+                mi.Rotation = new Vector3(0f, MathF.PI + ModelFront, 0f);
                 Vector3 baseEPos = new(startX + i * spacing, 0f, -10f + zArc);
                 _cfEnemyPos.Add(baseEPos);
                 _cfEnemyGoal.Add(new Vector3(Math.Clamp(baseEPos.X + (_cfRng.NextSingle() - 0.5f) * 12f, -15f, 15f), 0f, -14f + _cfRng.NextSingle() * 8f));
@@ -1525,9 +2678,24 @@ public partial class BattleScene : Control
         }
         if (Battle is null) return;
         if (IsExecutingRound) return;
+        if (SystemWindowInput(@event)) { GetViewport().SetInputAsHandled(); return; }
+        if (Battle.Outcome == Wild3BattleOutcome.Ongoing && @event.IsActionPressed("ps_select"))
+        {
+            ToggleSystemWindow();
+            GetViewport().SetInputAsHandled();
+            return;
+        }
         if (Battle.Outcome != Wild3BattleOutcome.Ongoing)
         {
-            if (@event.IsActionPressed("ps_circle") || @event.IsActionPressed("ps_start"))
+            if (Battle.Outcome == Wild3BattleOutcome.Victory && _resultsPage == 1
+                && (@event.IsActionPressed("ps_circle") || @event.IsActionPressed("ps_cross") || @event.IsActionPressed("ps_start")))
+            {
+                ShowResultsPage(2);
+                GetViewport().SetInputAsHandled();
+                return;
+            }
+            if (@event.IsActionPressed("ps_circle") || @event.IsActionPressed("ps_start")
+                || (Battle.Outcome == Wild3BattleOutcome.Victory && @event.IsActionPressed("ps_cross")))
             {
                 ConfirmCommand();
                 GetViewport().SetInputAsHandled();
@@ -1612,6 +2780,7 @@ public partial class BattleScene : Control
             return;
         }
 
+        if (CommandCrossInput(@event)) { GetViewport().SetInputAsHandled(); return; }
         // Retail WA3 4-Way Cross Command Diamond input!
         if (@event.IsActionPressed("ps_up")) { _crossDir = 0; _selectedCommand = 0; RefreshInteractiveUi(); GetViewport().SetInputAsHandled(); }
         else if (@event.IsActionPressed("ps_right")) { _crossDir = 1; _selectedCommand = 2; RefreshInteractiveUi(); GetViewport().SetInputAsHandled(); }
@@ -1735,7 +2904,7 @@ public partial class BattleScene : Control
         if (nextUnqueued >= 0 && _queuedCommands.Count < livingCount)
         {
             _activeMember = nextUnqueued;
-            _crossDir = 0;
+            _crossDir = 0; _crossLevel = 0; _crossCell = 0;
             _logLabel.Text = $"{_content.World.Party[_activeMember].Name}'s turn — choose a Cross Command.";
             RefreshView();
             RefreshInteractiveUi();
@@ -1826,7 +2995,7 @@ public partial class BattleScene : Control
             for (int pi = 0; pi < _content.World.Party.Count; pi++)
                 if (_content.World.Party[pi].Hp > 0) { _activeMember = pi; break; }
             _uiMode = BattleUiMode.CrossWheel;
-            _crossDir = 0;
+            _crossDir = 0; _crossLevel = 0; _crossCell = 0;
             if (_crossWheelPanel is not null) _crossWheelPanel.Visible = true;
             if (_cmdPanel is not null) _cmdPanel.Visible = true;
             _logLabel.Text = $"{_content.World.Party[_activeMember].Name}'s turn — choose a Cross Command.";
@@ -2101,6 +3270,8 @@ public partial class BattleScene : Control
             Wild3PartyMember victim = _content.World.Party[step.TargetIndex];
             int vMeshIdx = DrifterMeshIndex(victim.Name);
             Vector3 vPos = vMeshIdx >= 0 && vMeshIdx < 4 ? _cfPartyPos[vMeshIdx] : new Vector3(0f, 0f, 8f);
+            // retail names an enemy's attack in the action window by the first action the monster's data lists
+            if (en.Actions.Count > 0) ShowActionName(en.Actions[0]);
             int dmg = battle.EnemyTakeTurn(step.ActorIndex, step.TargetIndex);
             if (battle.LastAttackEvaded)
             {
@@ -2167,6 +3338,7 @@ public partial class BattleScene : Control
         _damagePopupLabel.Text = text;
         _damagePopupLabel.Modulate = color;
         _damagePopupLabel.Visible = true;
+        SetDamageDigits(text);
         _damagePopupTimer = 0.85f;
         if (_arenaCamera3D is not null && !_arenaCamera3D.IsPositionBehind(worldPos + new Vector3(0f, 7.5f, 0f)))
         {
@@ -2193,6 +3365,7 @@ public partial class BattleScene : Control
         if (_crossLeft is not null) { _crossLeft.Text = "◀Item"; _crossLeft.Modulate = _crossDir == 3 ? hi : dim; }
         if (_cmdPanel is not null) _cmdPanel.Visible = !IsExecutingRound && Battle.Outcome == Wild3BattleOutcome.Ongoing && _uiMode != BattleUiMode.CrossWheel;
         if (_targetReticle3D is not null) _targetReticle3D.Visible = !IsExecutingRound && Battle.Outcome == Wild3BattleOutcome.Ongoing && _uiMode == BattleUiMode.TargetSelect;
+        RefreshTargetWindow();
         if (_enemyPanel is not null && Battle.Enemies.Count > 0)
         {
             Wild3Enemy curE = Battle.Enemies[Math.Clamp(_selectedEnemy, 0, Battle.Enemies.Count - 1)];
@@ -2750,7 +3923,8 @@ public partial class BattleScene : Control
             int ePctInt = enemy.Alive ? (int)MathF.Ceiling(100f * enemy.Hp / Math.Max(1, enemy.MaxHp)) : 0;
             if (i < _enemyLabels3D.Count)
             {
-                _enemyLabels3D[i].Visible = enemy.Alive && _summonTimer <= 0f;
+                // retail names no enemy over its head; names show only in the Target window
+                _enemyLabels3D[i].Visible = false;
                 string wk = enemy.Analyzed && enemy.WeakElement != Wild3Element.None ? $" [W:{enemy.WeakElement}]" : "";
                 _enemyLabels3D[i].Text = (enemy.Hp < enemy.MaxHp ? $"{enemy.Name} ({ePctInt}%)" : enemy.Name) + wk;
                 Color baseCol = ePctInt <= 25 ? new Color(1.0f, 0.42f, 0.36f)
@@ -2797,6 +3971,7 @@ public partial class BattleScene : Control
             pLines.Add($"{marker}{m.Name,-8} HP {m.Hp,3}/{m.MaxHp,-3} FP {m.Fp,3}(L{m.ForceLevel}) VIT {m.Vit,3}% BLT {m.Bullets}/{m.MaxBullets}{FormatStatusBadges(m)}{battle.FormatMemberBuffTags(i)}");
         }
         _partyLabel.Text = string.Join("\n", pLines);
+        RefreshStatusWindow();
         if (_content is not null && _activeMember >= 0 && _activeMember < _content.World.Party.Count)
         {
             Wild3PartyMember active = _content.World.Party[_activeMember];
@@ -2962,7 +4137,9 @@ public partial class BattleScene : Control
             }
             if (battle.Outcome == Wild3BattleOutcome.Victory)
             {
-                _outcomeBanner.Visible = true;
+                // retail ends a won battle in its Results window, not a banner
+                _outcomeBanner.Visible = false;
+                if (_resultsPage == 0) ShowResultsPage(1);
                 ApplyOutcomeAccent(new Color(1.0f, 0.88f, 0.38f));
                 if (_outcomeHeading is not null) _outcomeHeading.Text = $"VICTORY!   [Grade {battle.BattleGrade}]";
                 _outcomeBannerLabel.Modulate = new Color(0.95f, 0.96f, 1.0f);
@@ -2991,7 +4168,7 @@ public partial class BattleScene : Control
                 var expParts = new List<string>();
                 if (_content is not null)
                 foreach (Wild3PartyMember pm in _content.World.Party)
-                    expParts.Add($"{pm.Name} Lv{pm.Level} ({(pm.ExpToNextLevel > 0 ? $"Next:{pm.ExpToNextLevel}" : "MAX")})");
+                    expParts.Add($"{pm.Name} Lv{pm.Level} ({(pm.ExpToNextLevel(_content.World.ExperienceTable) is > 0 and int next ? $"Next:{next}" : "MAX")})");
                 vLines.Add(string.Join("  ", expParts));
                 _outcomeBannerLabel.Text = string.Join("\n", vLines);
                 if (_outcomeFooterLabel is not null) _outcomeFooterLabel.Text = "[Circle] Continue";
@@ -3035,7 +4212,7 @@ public partial class BattleScene : Control
         Color cmdTint = battle.Outcome == Wild3BattleOutcome.Ongoing ? Colors.White : new Color(1f, 1f, 1f, 0.42f);
         bool ongoing = battle.Outcome == Wild3BattleOutcome.Ongoing;
         bool showSubMenu = ongoing && !IsExecutingRound && _uiMode != BattleUiMode.CrossWheel;
-        if (_crossWheelPanel is not null) { _crossWheelPanel.Visible = ongoing && !IsExecutingRound; _crossWheelPanel.Modulate = Colors.White; }
+        if (_crossWheelPanel is not null) { _crossWheelPanel.Visible = ongoing && !IsExecutingRound && !SystemWindowOpen; _crossWheelPanel.Modulate = Colors.White; }
         if (_cmdPanel is not null) { _cmdPanel.Visible = showSubMenu; _cmdPanel.Modulate = Colors.White; }
         if (_enemyPanel is not null && battle.Enemies.Count > 0)
         {
@@ -3148,16 +4325,10 @@ public partial class BattleScene : Control
         _damagePopupLabel.Text = text;
         _damagePopupLabel.Modulate = color;
         _damagePopupLabel.Visible = true;
+        SetDamageDigits(text);
         _damagePopupTimer = 1.25f;
-        if (_skillBannerPanel is not null && _skillBannerLabel is not null)
-        {
-            string actor = _content is not null && _activeMember >= 0 && _activeMember < _content.World.Party.Count
-                ? $"{_content.World.Party[_activeMember].Name} - {_content.World.Party[_activeMember].ArmName}"
-                : "Battle Action";
-            _skillBannerLabel.Text = $"« {actor}: {text} »";
-            _skillBannerLabel.Modulate = color;
-            _skillBannerPanel.Visible = true;
-        }
+        if (_selectedCommand >= 0 && _selectedCommand < CommandNames.Length) ShowActionName(CommandNames[_selectedCommand]);
+        if (int.TryParse(text, NumberStyles.Integer, CultureInfo.InvariantCulture, out _)) CountHit();
         bool skipActionClip = text is "MISS!" or "ASLEEP!" or "PARALYZED!" or "CONFUSED!" or "GIMEL COIN RETRY!";
         if (!skipActionClip && _content is not null && _activeMember >= 0 && _activeMember < _content.World.Party.Count)
         {
@@ -3441,6 +4612,14 @@ public partial class BattleScene : Control
 
     public override void _Process(double delta)
     {
+        foreach (StatusForceRow force in _statusForce)
+        {
+            if (force.ShowFor <= 0f) continue;
+            force.ShowFor -= (float)delta;
+            if (force.ShowFor > 0f) continue;
+            force.Row.Visible = true;
+            force.Message.Visible = false;
+        }
         Vector2 vpNow = GetViewport().GetVisibleRect().Size;
         if (vpNow.X >= 320f && vpNow.Y >= 240f && (MathF.Abs(Size.X - vpNow.X) > 1f || MathF.Abs(Size.Y - vpNow.Y) > 1f))
             Size = vpNow;
@@ -3495,7 +4674,7 @@ public partial class BattleScene : Control
             if (_content.World.Party[i].Hp <= 0)
             {
                 _partyDrifters3D[meshIdx].Position = new Vector3(baseX, 0f, 8.5f);
-                _partyDrifters3D[meshIdx].RotationDegrees = Vector3.Zero;
+                _partyDrifters3D[meshIdx].Rotation = new Vector3(0f, ModelFront, 0f);
                 if (!_drifterWasKo[meshIdx])
                 {
                     _drifterWasKo[meshIdx] = true;
@@ -3519,7 +4698,7 @@ public partial class BattleScene : Control
             if (Battle?.Outcome == Wild3BattleOutcome.Victory)
             {
                 _partyDrifters3D[meshIdx].Position = new Vector3(baseX, 0f, 5.5f);
-                _partyDrifters3D[meshIdx].RotationDegrees = new Vector3(0f, 180f, 0f);
+                _partyDrifters3D[meshIdx].Rotation = new Vector3(0f, MathF.PI + ModelFront, 0f);
                 ArrayMesh[] vicFrames = _content.LoadDrifterBattleClipFrames(meshIdx, Wild3DrifterBattleClip.Victory);
                 if (vicFrames.Length > 0 && dMi is not null)
                 {
@@ -3565,14 +4744,14 @@ public partial class BattleScene : Control
                     }
                 }
                 _partyDrifters3D[meshIdx].Position = _cfPartyPos[meshIdx];
-                _partyDrifters3D[meshIdx].Rotation = new Vector3(0f, _cfPartyYaw[meshIdx], 0f);
+                _partyDrifters3D[meshIdx].Rotation = new Vector3(0f, _cfPartyYaw[meshIdx] + ModelFront, 0f);
             }
             else
             {
                 float swayX = MathF.Sin(_reticleBobTime * 1.6f + i * 1.3f) * 0.45f;
                 float swayZ = MathF.Cos(_reticleBobTime * 1.2f + i * 0.9f) * 0.35f;
                 float stepForward = i == _activeMember ? -2.2f : 0f;
-                _partyDrifters3D[meshIdx].RotationDegrees = Vector3.Zero;
+                _partyDrifters3D[meshIdx].Rotation = new Vector3(0f, ModelFront, 0f);
                 _partyDrifters3D[meshIdx].Position = new Vector3(baseX + swayX, 0f, 6.5f + swayZ + stepForward);
             }
 
@@ -3704,11 +4883,11 @@ public partial class BattleScene : Control
                 if (_impactBurstTimer > 0f && ei == _selectedEnemy)
                 {
                     float recoil = Math.Clamp(_impactBurstTimer / 0.45f, 0f, 1f);
-                    _enemyMeshes3D[ei].Rotation = new Vector3(-0.24f * recoil, _cfEnemyYaw[ei], MathF.Sin(_reticleBobTime * 55f) * 0.16f * recoil);
+                    _enemyMeshes3D[ei].Rotation = new Vector3(-0.24f * recoil, _cfEnemyYaw[ei] + ModelFront, MathF.Sin(_reticleBobTime * 55f) * 0.16f * recoil);
                 }
                 else
                 {
-                    _enemyMeshes3D[ei].Rotation = new Vector3(0f, _cfEnemyYaw[ei], 0f);
+                    _enemyMeshes3D[ei].Rotation = new Vector3(0f, _cfEnemyYaw[ei] + ModelFront, 0f);
                 }
             }
         }
@@ -3791,6 +4970,21 @@ public partial class BattleScene : Control
             _bulletTracer3D.Scale = new Vector3(thick, thick, len);
             if (_bulletTracerTimer <= 0f) _bulletTracer3D.Visible = false;
         }
+        RefreshTargetWindow();
+        // the System window stands alone over the turn: the cross goes while it is up (the ammo tab only stands with the
+        // Target window)
+        // the cross is the disc's icons now; the old worded cross stays hidden
+        if (_crossWheelPanel is not null) _crossWheelPanel.Visible = false;
+        RefreshCommandCross((float)Time.GetTicksMsec() / 1000f);
+        if (_actionBannerTimer > 0f)
+        {
+            _actionBannerTimer -= dt;
+            if (_actionBannerTimer <= 0f && _actionBanner is not null)
+            {
+                _actionBanner.Visible = false;
+                if (_hitCounter is not null) _hitCounter.Visible = false;
+            }
+        }
         if (_damagePopupTimer > 0f)
         {
             _damagePopupTimer -= dt;
@@ -3847,9 +5041,37 @@ public partial class BattleScene : Control
             float orbitAng = _reticleBobTime * 0.24f;
             Vector3 defaultEye = new(MathF.Sin(orbitAng) * 14f, 13.8f + MathF.Cos(orbitAng * 0.7f) * 1.4f, 32f + MathF.Cos(orbitAng) * 4f);
             Vector3 defaultLook = new(0f, 3.2f, -1.5f);
+            // the executable's camera: the formation's entry of the table at 0x468350, its eye turned about the battle's
+            // middle by 0.005 a frame at the same height and distance (0x1E7284), stood up as the battle map is (x, -y, -z)
+            if (_content.Executable is { BattleCameras.Count: > 0 } exe)
+            {
+                var cam = exe.BattleCameras[Math.Clamp(BattleCamera, 0, exe.BattleCameras.Count - 1)];
+                _battleCameraTurn += 0.005f * 60f * dt;
+                float radius = MathF.Sqrt(cam.EyeX * cam.EyeX + cam.EyeZ * cam.EyeZ);
+                float turn = MathF.Atan2(cam.EyeZ, cam.EyeX) + _battleCameraTurn;
+                defaultEye = new Vector3(radius * MathF.Cos(turn), -cam.EyeY, -radius * MathF.Sin(turn)) * DiscModelScale;
+                defaultLook = new Vector3(cam.AtX, -cam.AtY, -cam.AtZ) * DiscModelScale;
+            }
             float targetFov = 42f;
             Vector3 desiredEye = defaultEye;
             Vector3 desiredLook = defaultLook;
+            // while a command is chosen the camera stands behind the chooser's right shoulder, looking past them into the
+            // field (the longplay at 14:59: Virginia, 99 high, fills 53 % of the height at 30 % across, the horizon
+            // crossing her at 72); measured from the picture, not yet read from the executable
+            if (_actionCamTimer <= 0f && CommandChoiceShown && _activeMember >= 0 && _activeMember < _content.World.Party.Count)
+            {
+                Vector3 chooser = _cfPartyPos[Math.Clamp(DrifterMeshIndex(_content.World.Party[_activeMember].Name), 0, 3)];
+                Vector3 field = Vector3.Zero;
+                int living = 0;
+                for (int ei = 0; ei < _cfEnemyPos.Count && ei < (Battle?.Enemies.Count ?? 0); ei++)
+                    if (Battle!.Enemies[ei].Alive) { field += _cfEnemyPos[ei]; living++; }
+                field = living > 0 ? field / living : chooser + new Vector3(0f, 0f, -10f);
+                Vector3 ahead = new Vector3(field.X - chooser.X, 0f, field.Z - chooser.Z);
+                ahead = ahead.LengthSquared() > 0.01f ? ahead.Normalized() : new Vector3(0f, 0f, -1f);
+                Vector3 right = ahead.Cross(Vector3.Up).Normalized();
+                desiredEye = chooser - ahead * 24f + right * 4.9f + Vector3.Up * 7.2f;
+                desiredLook = desiredEye + ahead * 10f - Vector3.Up * 0.77f;
+            }
             if (_actionCamTimer > 0f)
             {
                 _actionCamTimer = Math.Max(0f, _actionCamTimer - dt);
@@ -3862,7 +5084,7 @@ public partial class BattleScene : Control
             _camCurLook = _camCurLook.Lerp(desiredLook, camLerp);
             _arenaCamera3D.Fov = Mathf.Lerp(_arenaCamera3D.Fov, targetFov, Math.Clamp(dt * 4f, 0f, 1f));
             if (_camCurEye.DistanceSquaredTo(_camCurLook) > 0.01f)
-                _arenaCamera3D.LookAtFromPosition(_camCurEye, _camCurLook, Vector3.Up);
+                AimArenaCamera(_camCurEye, _camCurLook);
         }
     }
 

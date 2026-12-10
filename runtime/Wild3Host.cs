@@ -37,8 +37,9 @@ public sealed class Wild3Host : IWildArmsHost
     /// <param name="scenes">The engine's scene owner.</param>
     /// <param name="actors">The engine's actor id for each of the script's actor numbers.</param>
     /// <param name="sounds">The sound each of the game's sound numbers plays.</param>
-    public Wild3Host(Wild3World world, FieldScene? field, AudioDirector? audio, SceneManager? scenes, string[] actors, AudioStream[] sounds, Wild3Catalog? catalog = null, Func<int, Wild3MonsterStats?>? monsterStatsLoader = null, Func<int, AudioStream?>? bgmLoader = null)
+    public Wild3Host(Wild3World world, FieldScene? field, AudioDirector? audio, SceneManager? scenes, string[] actors, AudioStream[] sounds, Wild3Catalog? catalog = null, Func<int, Wild3MonsterStats?>? monsterStatsLoader = null, Func<int, AudioStream?>? bgmLoader = null, Func<int, IReadOnlyList<int>>? formationMonsters = null)
     {
+        _formationMonsters = formationMonsters;
         _world = world;
         _field = field;
         _audio = audio;
@@ -98,6 +99,7 @@ public sealed class Wild3Host : IWildArmsHost
     public event Action<int, int, int, int, int>? ActorSlideRequested;
     public event Action<int, int>? ActorAlphaRequested;
     public event Action<int, int, int, int>? ActorTintRequested;
+    public event Action<int, int>? ActorTextureRequested;
     public event Action<bool>? PlayerControlLockRequested;
     public event Action<int, int, int, int, int, int, int>? StageHookInvoked;
     public event Action<int, int, int, int>? ScrollingPropRequested;
@@ -217,6 +219,9 @@ public sealed class Wild3Host : IWildArmsHost
 
     public void SetActorAlpha(int actor, int alpha) => ActorAlphaRequested?.Invoke(actor, alpha);
     public void SetActorTint(int actor, int r, int g, int b) => ActorTintRequested?.Invoke(actor, r, g, b);
+    public void SetActorTexture(int actor, int texture) => ActorTextureRequested?.Invoke(actor, texture);
+    public event Action<int, int, int>? FieldBrightnessRequested;
+    public void SetFieldBrightness(int r, int g, int b) => FieldBrightnessRequested?.Invoke(r, g, b);
 
     public void SetPlayerControlLocked(bool locked) => PlayerControlLockRequested?.Invoke(locked);
 
@@ -264,13 +269,29 @@ public sealed class Wild3Host : IWildArmsHost
     /// <summary>Clears <see cref="ActiveBattle"/> once the battle overlay has finished.</summary>
     public void ClearActiveBattle() => ActiveBattle = null;
 
-    public void StartBattle(int formation)
+    /// <summary>The battle map the script's battle is drawn on, as the script names it (9998: the room's own).</summary>
+    public int ActiveBattleArena { get; private set; } = -1;
+
+    /// <summary>
+    /// Starts the battle the executable's formation table names: one enemy for each monster the record counts. A
+    /// formation that names no monster starts nothing.
+    /// </summary>
+    public void StartBattle(int formation, int arena)
     {
-        Wild3MonsterStats? stats = _monsterStatsLoader?.Invoke(formation);
-        Wild3Enemy enemy = _catalog is not null ? _catalog.CreateEnemy(formation, stats) : new Wild3Enemy($"Formation {formation}", 60, 14, 6, 40, 35, monsterId: formation);
-        ActiveBattle = new Wild3Battle(formation, _world, [enemy]);
+        ActiveBattleArena = arena;
+        IReadOnlyList<int> monsters = _formationMonsters?.Invoke(formation) ?? [];
+        if (monsters.Count == 0) return;
+        var enemies = new List<Wild3Enemy>(monsters.Count);
+        foreach (int monster in monsters)
+        {
+            Wild3MonsterStats? stats = _monsterStatsLoader?.Invoke(monster);
+            enemies.Add(_catalog is not null ? _catalog.CreateEnemy(monster, stats) : new Wild3Enemy($"Monster {monster}", 60, 14, 6, 40, 35, monsterId: monster));
+        }
+        ActiveBattle = new Wild3Battle(formation, _world, enemies);
         BattleStarted?.Invoke(formation, ActiveBattle);
     }
+
+    private readonly Func<int, IReadOnlyList<int>>? _formationMonsters;
 
     public void ChangeScene(string scene)
     {

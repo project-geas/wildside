@@ -4,6 +4,8 @@ using System.Buffers.Binary;
 using System.Collections.Generic;
 using System.Text;
 
+using System.Linq;
+
 namespace Wol.Games.Wild3;
 
 /// <summary>
@@ -53,7 +55,14 @@ public sealed class Wild3Catalog
     public const uint PartyNameTableAddress = 0x002D43F8;
     public const int PartyNameStride = 17;
     public const int PartyCount = 4;
-    public const int SpeakerCount = 64;
+    /// <summary>
+    /// The names the texts call people by: the four Drifters twice (0 to 7), then the people of Filgaia from 8 ("Tesla"
+    /// is 26, "Uncle Gob" 111). A text names one with <c>&lt;04&gt;N</c>, which is entry 8 + N.
+    /// </summary>
+    public const int SpeakerCount = 112;
+
+    /// <summary>Where the people of Filgaia start among the names, after the Drifters' two sets.</summary>
+    public const int PeopleNameBase = 8;
 
     public const uint MonsterNameTableAddress = 0x002D8794;
     public const int MonsterCount = 442;
@@ -219,7 +228,10 @@ public sealed class Wild3Catalog
         int id = Math.Clamp(monsterId, 0, MonsterNames.Count - 1);
         string name = MonsterNames[id].Length > 0 ? MonsterNames[id] : $"Monster {id}";
         if (stats is { } s)
-            return new Wild3Enemy(name, s.MaxHp, Math.Max(1, s.Atp), Math.Max(0, s.Dfp), s.Gella, s.Exp, s.Level, s.Mag, s.Mgr, s.Rfx, s.Aim, s.Eva, s.DropItemId, s.DropRate, s.StealItemId, s.StealRate, s.WeakElement, s.ResistElement, s.Affinities, monsterId: id);
+            return new Wild3Enemy(name, s.MaxHp, Math.Max(1, s.Atp), Math.Max(0, s.Dfp), s.Gella, s.Exp, s.Level, s.Mag, s.Mgr, s.Rfx, s.Aim, s.Eva, s.DropItemId, s.DropRate, s.StealItemId, s.StealRate, s.WeakElement, s.ResistElement, s.Affinities, monsterId: id)
+            {
+                Actions = (s.Actions ?? []).Where(a => a < SkillNames.Count && SkillNames[a].Length > 0).Select(a => SkillNames[a]).ToArray(),
+            };
         int tier = 1 + (id / 32);
         return new Wild3Enemy(name, maxHp: 45 + tier * 20, attack: 10 + tier * 3, defense: 4 + tier * 2, gellaReward: 25 + tier * 15, expReward: 20 + tier * 12, monsterId: id);
     }
@@ -228,11 +240,11 @@ public sealed class Wild3Catalog
     public void EnsureDefaultParty(Wild3World world)
     {
         if (world.Party.Count > 0) return;
-        ReadOnlySpan<int> armCapacities = [6, 5, 2, 4];
         for (int i = 0; i < PartyNames.Count; i++)
         {
-            int maxBullets = i < armCapacities.Length ? armCapacities[i] : 6;
-            world.Party.Add(new Wild3PartyMember(PartyNames[i], level: 1, maxHp: 180 + i * 20, maxMp: 30, attack: 24 + i * 2, defense: 14 + i, maxBullets: maxBullets) { EquippedMediumId = i });
+            Wild3PartyMember drifter = world.NewDrifter(PartyNames[i], i);
+            drifter.EquippedMediumId = i;
+            world.Party.Add(drifter);
         }
     }
 

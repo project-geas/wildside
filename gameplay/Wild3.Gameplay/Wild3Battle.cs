@@ -96,6 +96,8 @@ public sealed class Wild3Enemy(
 {
     public int MonsterId { get; } = monsterId;
     public string Name { get; } = name;
+    /// <summary>The names of the monster's actions as the disc lists them; its plain attack is shown by the first.</summary>
+    public IReadOnlyList<string> Actions { get; init; } = [];
     public int Hp { get; set; } = maxHp;
     public int MaxHp { get; } = maxHp;
     public int Attack { get; } = attack;
@@ -180,13 +182,14 @@ public sealed class Wild3Battle
     private readonly HashSet<int> _reflecting = [];
     private readonly HashSet<int> _fledEnemies = [];
     private readonly List<int> _droppedItems = [];
+
+    /// <summary>The most items one victory leaves: the executable counts its spoils at 0x5BECEE and stops at 24.</summary>
+    public const int SpoilsLimit = 24;
     private readonly List<string> _leveledUpMembers = [];
     private readonly List<Wild3Enemy> _enemies;
     private readonly List<string> _log = [];
     private readonly int[] _coveredBy = [-1, -1, -1, -1];
     private readonly Random _random;
-    private bool _partyTookDamage;
-    private bool _usedForce;
 
     public int FormationId { get; }
     public Wild3World World { get; }
@@ -241,6 +244,10 @@ public sealed class Wild3Battle
     /// <summary>Total EXP awarded upon <see cref="Wild3BattleOutcome.Victory"/>.</summary>
     public int LastGainedExp { get; private set; }
     public int LastVitRecoveredHp { get; private set; }
+
+    /// <summary>Each party member's HP and VIT as the battle was won, before VIT paid for the missing HP, by party place.</summary>
+    public IReadOnlyList<(int Hp, int Vit)> HpVitBeforeRecovery => _hpVitBeforeRecovery;
+    private readonly List<(int Hp, int Vit)> _hpVitBeforeRecovery = [];
 
     /// <summary>Total Gella awarded upon <see cref="Wild3BattleOutcome.Victory"/>.</summary>
     public int LastGainedGella { get; private set; }
@@ -600,15 +607,16 @@ public sealed class Wild3Battle
         LastElementalAffinity = aff;
         switch (aff)
         {
+            // the executable's affinity step (0x2134E4): weak triples, resist divides by 3, null zeroes, absorb heals
             case Wild3Affinity.Weak:
             {
-                int dmg = Math.Max(1, baseDamage * 2);
+                int dmg = Math.Max(1, baseDamage * 3);
                 target.Hp = Math.Max(0, target.Hp - dmg);
                 return dmg;
             }
             case Wild3Affinity.Resist:
             {
-                int dmg = Math.Max(1, baseDamage / 2);
+                int dmg = Math.Max(1, baseDamage / 3);
                 target.Hp = Math.Max(0, target.Hp - dmg);
                 return dmg;
             }
@@ -628,6 +636,9 @@ public sealed class Wild3Battle
             }
         }
     }
+
+    /// <summary>The power of an ordinary attack, from its action record (records 1 and 2 of 0x468950, power at +6).</summary>
+    public const int AttackPower = 2;
 
     /// <summary>Fires party member <paramref name="memberIndex"/>'s ARM at <paramref name="enemyIndex"/>, consuming 1 bullet and granting +15 FP.</summary>
     private bool TryResolvePartyMember(int memberIndex, out Wild3PartyMember actor, int fpCost = 0)
@@ -700,7 +711,9 @@ public sealed class Wild3Battle
                     break;
             }
         }
-        int baseDmg = Math.Max(1, effAtk * 2 * 100 / (100 + Math.Max(0, effDef)));
+        // the executable's attack (0x21259C): (ATT x power - DEF), then 80 to 119 percent; the attack records (1 and 2 of
+        // 0x468950) carry power 2
+        int baseDmg = Math.Max(0, effAtk * AttackPower - effDef) * (80 + _random.Next(40)) / 100;
         if (actor.AttackerRank > 0) baseDmg = baseDmg * (100 + actor.AttackerRank * 10) / 100;
         if (_inspired.Contains(memberIndex)) baseDmg = baseDmg * 3 / 2;
         if (_hyper.Remove(memberIndex)) baseDmg *= 2;
@@ -730,10 +743,9 @@ public sealed class Wild3Battle
         int shots = actor.Bullets;
         actor.Bullets = 0;
         actor.Fp -= fpCost;
-        _usedForce = true;
         int effAtk = actor.Attack + Wild3World.TotalMediumBonus(actor).Atp + (IsSandcraftBattle ? World.SandcraftCannonLevel * 12 : 0) + (IsLombardiaBattle ? 10 + World.LombardiaLevel * 10 : 0);
         int effDef = target.DefenseHalved ? target.Defense / 2 : target.Defense;
-        int perShot = Math.Max(1, effAtk * 2 * 100 / (100 + Math.Max(0, effDef)));
+        int perShot = Math.Max(0, effAtk * AttackPower - effDef) * (80 + _random.Next(40)) / 100;
         if (actor.AttackerRank > 0) perShot = perShot * (100 + actor.AttackerRank * 10) / 100;
         if (_inspired.Contains(memberIndex)) perShot = perShot * 3 / 2;
         if (_hyper.Remove(memberIndex)) perShot *= 2;
@@ -784,7 +796,7 @@ public sealed class Wild3Battle
             bool anyFallen = false;
             foreach (Wild3PartyMember m in World.Party) if (m.Hp <= 0) { anyFallen = true; break; }
             if (!anyFallen) return 0;
-            actor.Fp -= fpCost; _usedForce = true;
+            actor.Fp -= fpCost;
             World.SetItemCount(itemId, qty - 1);
             int revivedHp = 0;
             foreach (Wild3PartyMember m in World.Party)
@@ -802,7 +814,7 @@ public sealed class Wild3Battle
             int cured = 0;
             foreach (Wild3PartyMember m in World.Party) if (m.Hp > 0 && (m.Status & cureMask) != Wild3Status.None) cured++;
             if (cured == 0) return 0;
-            actor.Fp -= fpCost; _usedForce = true;
+            actor.Fp -= fpCost;
             World.SetItemCount(itemId, qty - 1);
             foreach (Wild3PartyMember m in World.Party) if (m.Hp > 0) m.Status &= ~cureMask;
             Turn++; return cured;
@@ -818,7 +830,6 @@ public sealed class Wild3Battle
         }
         if (!anyTarget) return 0;
         actor.Fp -= fpCost;
-        _usedForce = true;
         World.SetItemCount(itemId, qty - 1);
         int totalHealed = 0;
         foreach (Wild3PartyMember member in World.Party)
@@ -869,22 +880,26 @@ public sealed class Wild3Battle
         return bestSlot;
     }
 
+    /// <summary>The power of a Guardian's summon, from its action record (records 10 to 21 of 0x468950, power at +6).</summary>
+    public const int SummonPower = 8;
+
     public int PartySummonGuardian(int memberIndex, int mediumSlot = 0)
     {
         if (!TryResolvePartyMember(memberIndex, out Wild3PartyMember actor, 100)) return 0;
         int medId = actor.GetMediumSlot(mediumSlot);
         if (medId < 0) return 0;
         actor.Fp = 0;
-        _usedForce = true;
         LastElementalAffinity = Wild3Affinity.Normal;
         Wild3Element elem = Wild3Catalog.GuardianElement(medId);
         int totalDamage = 0;
         foreach (Wild3Enemy enemy in Enemies)
         {
             if (!enemy.Alive) continue;
-            int effMag = actor.Attack + Wild3World.TotalMediumBonus(actor).Mag;
+            int effMag = actor.SpellPower + Wild3World.TotalMediumBonus(actor).Mag;
             int effMdf = enemy.MagicDefenseHalved ? enemy.MagicDefense / 2 : enemy.MagicDefense;
-            int baseDmg = Math.Max(1, effMag * 6 * 100 / (100 + Math.Max(0, effMdf)));
+            // the executable's summon (kind 3, 0x212FE4): (MAG x power - MGR), times the caster's 9942 in hundredths
+            // (taken as the FP spent, all 100 here), then 80 to 119 percent; the Guardians' records carry power 8
+            int baseDmg = Math.Max(0, (effMag * SummonPower - effMdf) * 100 / 100) * (80 + _random.Next(40)) / 100;
             if (actor.SorceryRank > 0) baseDmg = baseDmg * (100 + actor.SorceryRank * 15) / 100;
             totalDamage += ApplyElementalHit(baseDmg, elem, enemy);
         }
@@ -904,7 +919,6 @@ public sealed class Wild3Battle
     {
         if (!IsLombardiaBattle || !TryResolvePartyMember(memberIndex, out Wild3PartyMember actor, fpCost)) return 0;
         actor.Fp -= fpCost;
-        _usedForce = true;
         Wild3MediumBonus med = Wild3World.TotalMediumBonus(actor);
         int power = actor.Attack + actor.Level * 2 + med.Atp + med.Mag + 25 + World.LombardiaLevel * 20;
         int total = 0;
@@ -912,7 +926,7 @@ public sealed class Wild3Battle
         {
             if (!enemy.Alive) continue;
             int effDef = (enemy.DefenseHalved ? enemy.Defense / 2 : enemy.Defense) / 2;
-            int dmg = Math.Max(1, power * 2 * 100 / (100 + Math.Max(0, effDef)));
+            int dmg = Math.Max(0, power * AttackPower - effDef) * (80 + _random.Next(40)) / 100;
             enemy.Hp = Math.Max(0, enemy.Hp - dmg);
             total += dmg;
         }
@@ -982,11 +996,11 @@ public sealed class Wild3Battle
         int effDef = target.Defense + Wild3World.ResolveGear(target.EquippedGearId).BonusDefense + targetMed.Dfp + (IsSandcraftBattle ? World.SandcraftHullLevel * 10 : 0) + (IsLombardiaBattle ? 12 + World.LombardiaLevel * 10 : 0);
         int atk = actor.Enraged ? actor.Attack * 5 / 4 : actor.Attack;
         if (actor.Charged) { atk *= 2; actor.Charged = false; }
-        int damage = Math.Max(1, atk * 2 * 100 / (100 + Math.Max(0, effDef)));
+        // the enemies' attack records (200 on, kind 0) carry power 2 as the party's do: (ATT x 2 - DEF) at 80 to 119 percent
+        int damage = Math.Max(0, atk * AttackPower - effDef) * (80 + _random.Next(40)) / 100;
         if (target.DefenderRank > 0) damage = Math.Max(1, damage * Math.Max(20, 100 - target.DefenderRank * 10) / 100);
         if (target.BackRow) damage = Math.Max(1, damage * 3 / 4);
         if (target.Status.HasFlag(Wild3Status.Glass)) damage *= 2;
-        _partyTookDamage = true;
         if (PartyProtected) damage = Math.Max(1, damage / 2);
         if (_fullGuarding.Remove(memberIndex)) damage = Math.Max(1, damage / 4);
         else if (_guarding.Remove(memberIndex)) damage = Math.Max(1, damage / 2);
@@ -1041,14 +1055,13 @@ public sealed class Wild3Battle
             Turn++; EvaluateOutcome(); return 0;
         }
         int power = Math.Max(actor.Magic, actor.Attack);
-        int effMgr = target.Defense + Wild3World.ResolveGear(target.EquippedGearId).BonusDefense + Wild3World.TotalMediumBonus(target).Mgr * 2 + (IsSandcraftBattle ? World.SandcraftHullLevel * 10 : 0) + (IsLombardiaBattle ? 12 + World.LombardiaLevel * 10 : 0);
+        int effMgr = target.SpellDefense + Wild3World.ResolveGear(target.EquippedGearId).BonusDefense + Wild3World.TotalMediumBonus(target).Mgr * 2 + (IsSandcraftBattle ? World.SandcraftHullLevel * 10 : 0) + (IsLombardiaBattle ? 12 + World.LombardiaLevel * 10 : 0);
         if (actor.Enraged) power = power * 5 / 4;
         if (actor.Charged) { power = power * 3 / 2; actor.Charged = false; }
         int damage = Math.Max(1, power * 2 * 100 / (100 + Math.Max(0, effMgr / 2)));
         if (target.ResisterRank > 0) damage = Math.Max(1, damage * Math.Max(20, 100 - target.ResisterRank * 15) / 100);
         if (target.Status.HasFlag(Wild3Status.Glass)) damage *= 2;
         if (PartyShielded) damage = Math.Max(1, damage / 2);
-        _partyTookDamage = true;
         if (_fullGuarding.Remove(memberIndex)) damage = Math.Max(1, damage / 4);
         else if (_guarding.Remove(memberIndex)) damage = Math.Max(1, damage / 2);
         target.Hp = Math.Max(0, target.Hp - damage);
@@ -1124,9 +1137,15 @@ public sealed class Wild3Battle
         int before = member.Hp;
         member.Hp = Math.Max(1, member.Hp - tick);
         int actual = before - member.Hp;
-        if (actual > 0) { TotalDamageTaken += actual; _partyTookDamage = true; }
+        if (actual > 0) { TotalDamageTaken += actual; }
         return actual;
     }
+
+    /// <summary>
+    /// The power of the first damaging Arcana, from the executable's ability records (0x468950, 60 bytes each, power
+    /// at +6): Petrify, Pressure and Refrigerate all carry 2.
+    /// </summary>
+    public const int ArcanaPower = 2;
 
     /// <summary>Casts an elemental Force/Arcana skill spending <paramref name="fpCost"/> FP against <paramref name="enemyIndex"/>.</summary>
     public int PartyArcana(int memberIndex, int enemyIndex, int fpCost = 25, Wild3Element element = Wild3Element.None)
@@ -1137,9 +1156,9 @@ public sealed class Wild3Battle
         int bestSlot = element == Wild3Element.None ? SelectBestMediumSlot(memberIndex, enemyIndex) : -1;
         Wild3Element elem = element != Wild3Element.None ? element : (bestSlot >= 0 ? Wild3Catalog.GuardianElement(actor.GetMediumSlot(bestSlot)) : Wild3Element.None);
         int effMDef = target.MagicDefenseHalved ? target.MagicDefense / 2 : target.MagicDefense;
-        int effMag = actor.Attack + Wild3World.TotalMediumBonus(actor).Mag;
-        int baseDmg = Math.Max(1, effMag * 4 * 100 / (100 + Math.Max(0, effMDef)));
-        _usedForce = true;
+        int effMag = actor.SpellPower + Wild3World.TotalMediumBonus(actor).Mag;
+        // the executable's spell damage (0x212B48): (MAG x power - MGR) x 3/4, at least 0, then 80 to 119 percent
+        int baseDmg = Math.Max(0, (effMag * ArcanaPower - effMDef) * 3 / 4) * (80 + _random.Next(40)) / 100;
         if (actor.SorceryRank > 0) baseDmg = baseDmg * (100 + actor.SorceryRank * 15) / 100;
         int damage = ApplyElementalHit(baseDmg, elem, target);
         TotalDamageDealt += damage;
@@ -1225,10 +1244,9 @@ public sealed class Wild3Battle
         if (!TryResolvePartyAndEnemy(memberIndex, enemyIndex, out Wild3PartyMember actor, out Wild3Enemy target, fpCost) || actor.Bullets <= 0) return 0;
         actor.Bullets--;
         actor.Fp -= fpCost;
-        _usedForce = true;
         int effAtk = actor.Attack + Wild3World.TotalMediumBonus(actor).Atp + (IsSandcraftBattle ? World.SandcraftCannonLevel * 12 : 0) + (IsLombardiaBattle ? 10 + World.LombardiaLevel * 10 : 0);
         int effDef = target.DefenseHalved ? target.Defense / 2 : target.Defense;
-        int baseDmg = Math.Max(1, effAtk * 2 * 100 / (100 + Math.Max(0, effDef)));
+        int baseDmg = Math.Max(0, effAtk * AttackPower - effDef) * (80 + _random.Next(40)) / 100;
         if (actor.AttackerRank > 0) baseDmg = baseDmg * (100 + actor.AttackerRank * 10) / 100;
         if (_inspired.Contains(memberIndex)) baseDmg = baseDmg * 3 / 2;
         if (_hyper.Remove(memberIndex)) baseDmg *= 2;
@@ -1249,7 +1267,6 @@ public sealed class Wild3Battle
     {
         if (!TryResolvePartyMember(memberIndex, out Wild3PartyMember actor, fpCost)) return 0;
         actor.Fp -= fpCost;
-        _usedForce = true;
         LastElementalAffinity = Wild3Affinity.Normal;
         int firstAlive = -1;
         for (int i = 0; i < Enemies.Count; i++) if (Enemies[i].Alive) { firstAlive = i; break; }
@@ -1259,9 +1276,11 @@ public sealed class Wild3Battle
         foreach (Wild3Enemy enemy in Enemies)
         {
             if (!enemy.Alive) continue;
-            int effMag = actor.Attack + Wild3World.TotalMediumBonus(actor).Mag;
+            int effMag = actor.SpellPower + Wild3World.TotalMediumBonus(actor).Mag;
             int effMDef = enemy.MagicDefenseHalved ? enemy.MagicDefense / 2 : enemy.MagicDefense;
-            int baseDmg = Math.Max(1, effMag * 3 * 100 / (100 + Math.Max(0, effMDef)));
+            // the executable's spell damage runs once a target and holds no count of targets (0x212B48), so each enemy
+            // takes what the spell alone would deal it
+            int baseDmg = Math.Max(0, (effMag * ArcanaPower - effMDef) * 3 / 4) * (80 + _random.Next(40)) / 100;
             if (actor.SorceryRank > 0) baseDmg = baseDmg * (100 + actor.SorceryRank * 15) / 100;
             totalDamage += ApplyElementalHit(baseDmg, elem, enemy);
         }
@@ -1321,8 +1340,6 @@ public sealed class Wild3Battle
         Turn = 0;
         TotalDamageDealt = 0;
         TotalDamageTaken = 0;
-        _partyTookDamage = false;
-        _usedForce = false;
         LastAttackCritical = false;
         LastAttackEvaded = false;
         LastCounterDamage = 0;
@@ -1348,7 +1365,6 @@ public sealed class Wild3Battle
     {
         if (!TryResolvePartyAndEnemy(memberIndex, enemyIndex, out Wild3PartyMember actor, out Wild3Enemy target, 100) || actor.Bullets != 0) return 0;
         actor.Fp = 0;
-        _usedForce = true;
         int effAtk = actor.Attack + Wild3World.TotalMediumBonus(actor).Atp;
         int perHit = Math.Max(1, effAtk * 2);
         perHit = ApplyArmDamageModifiers(memberIndex, actor, perHit, _hyper.Remove(memberIndex));
@@ -1365,12 +1381,11 @@ public sealed class Wild3Battle
     {
         if (!TryResolvePartyAndEnemy(memberIndex, enemyIndex, out Wild3PartyMember actor, out Wild3Enemy target, fpCost) || actor.Bullets <= 0) return 0;
         actor.Fp -= fpCost;
-        _usedForce = true;
         int shots = Math.Min(2, actor.Bullets);
         actor.Bullets -= shots;
         int effAtk = actor.Attack + Wild3World.TotalMediumBonus(actor).Atp + (IsSandcraftBattle ? World.SandcraftCannonLevel * 12 : 0) + (IsLombardiaBattle ? 10 + World.LombardiaLevel * 10 : 0);
         int effDef = target.DefenseHalved ? target.Defense / 2 : target.Defense;
-        int perShot = Math.Max(1, effAtk * 2 * 100 / (100 + Math.Max(0, effDef)));
+        int perShot = Math.Max(0, effAtk * AttackPower - effDef) * (80 + _random.Next(40)) / 100;
         if (actor.AttackerRank > 0) perShot = perShot * (100 + actor.AttackerRank * 10) / 100;
         if (_inspired.Contains(memberIndex)) perShot = perShot * 3 / 2;
         if (_hyper.Remove(memberIndex)) perShot *= 2;
@@ -1388,7 +1403,6 @@ public sealed class Wild3Battle
         if (!TryResolvePartyPair(memberIndex, targetMember, out Wild3PartyMember actor, out Wild3PartyMember target, fpCost)) return 0;
         if (target.Hp >= target.MaxHp || target.Status.HasFlag(Wild3Status.Disease)) return 0;
         actor.Fp -= fpCost;
-        _usedForce = true;
         int heal = 80 + actor.Level * 20 + Wild3World.TotalMediumBonus(actor).Mag * 8;
         if (actor.SorceryRank > 0) heal = heal * (100 + actor.SorceryRank * 15) / 100;
         int before = target.Hp;
@@ -1402,7 +1416,6 @@ public sealed class Wild3Battle
     {
         if (PartyProtected || !TryResolvePartyMember(memberIndex, out Wild3PartyMember actor, fpCost)) return false;
         actor.Fp -= fpCost;
-        _usedForce = true;
         PartyProtected = true;
         Turn++;
         return true;
@@ -1413,7 +1426,6 @@ public sealed class Wild3Battle
     {
         if (!TryResolvePartyAndEnemy(memberIndex, enemyIndex, out Wild3PartyMember actor, out Wild3Enemy target, fpCost) || target.DefenseHalved) return false;
         actor.Fp -= fpCost;
-        _usedForce = true;
         target.DefenseHalved = true;
         Turn++;
         return true;
@@ -1424,7 +1436,6 @@ public sealed class Wild3Battle
     {
         if (_hasted.Contains(targetMember) || !TryResolvePartyPair(memberIndex, targetMember, out Wild3PartyMember actor, out _, fpCost)) return false;
         actor.Fp -= fpCost;
-        _usedForce = true;
         _hasted.Add(targetMember);
         Turn++;
         return true;
@@ -1476,7 +1487,7 @@ public sealed class Wild3Battle
             Wild3PartyMember target = World.Party[i];
             if (target.Hp <= 0) continue;
             int effDef = target.Defense + Wild3World.ResolveGear(target.EquippedGearId).BonusDefense + Wild3World.TotalMediumBonus(target).Dfp + (IsSandcraftBattle ? World.SandcraftHullLevel * 10 : 0) + (IsLombardiaBattle ? 12 + World.LombardiaLevel * 10 : 0);
-            int dmg = Math.Max(1, atk * 150 / (100 + Math.Max(0, effDef)));
+            int dmg = Math.Max(0, atk * AttackPower - effDef) * 3 / 4 * (80 + _random.Next(40)) / 100;
             if (target.DefenderRank > 0) dmg = Math.Max(1, dmg * Math.Max(20, 100 - target.DefenderRank * 10) / 100);
             if (target.BackRow) dmg = Math.Max(1, dmg * 3 / 4);
             if (target.Status.HasFlag(Wild3Status.Glass)) dmg *= 2;
@@ -1489,7 +1500,6 @@ public sealed class Wild3Battle
             else { target.Status &= ~Wild3Status.Sleep; GainForcePoints(target, 10); }
             totalDamage += dmg;
         }
-        _partyTookDamage = true;
         Turn++;
         EvaluateOutcome();
         return totalDamage;
@@ -1510,7 +1520,6 @@ public sealed class Wild3Battle
     {
         if (_accelerated.Contains(memberIndex) || !TryResolvePartyMember(memberIndex, out Wild3PartyMember actor, fpCost)) return false;
         actor.Fp -= fpCost;
-        _usedForce = true;
         _accelerated.Add(memberIndex);
         Turn++;
         return true;
@@ -1521,13 +1530,12 @@ public sealed class Wild3Battle
     {
         if (!TryResolvePartyAndEnemy(memberIndex, enemyIndex, out Wild3PartyMember actor, out Wild3Enemy target, fpCost)) return 0;
         actor.Fp -= fpCost;
-        _usedForce = true;
         int effAtk = (actor.Attack + Wild3World.TotalMediumBonus(actor).Atp) * (100 + actor.AttackerRank * 10) / 100;
         if (_inspired.Contains(memberIndex)) effAtk = effAtk * 3 / 2;
         if (_hyper.Remove(memberIndex)) effAtk *= 2;
         int effDef = target.DefenseHalved ? target.Defense / 2 : target.Defense;
         int missingHpBonus = Math.Max(0, actor.MaxHp - actor.Hp);
-        int damage = Math.Max(1, effAtk * 2 * 100 / (100 + Math.Max(0, effDef)) + missingHpBonus);
+        int damage = Math.Max(0, effAtk * AttackPower - effDef) * (80 + _random.Next(40)) / 100 + missingHpBonus;
         target.Hp = Math.Max(0, target.Hp - damage);
         TotalDamageDealt += damage;
         Turn++;
@@ -1546,33 +1554,33 @@ public sealed class Wild3Battle
     public bool PartyShieldArcana(int memberIndex, int fpCost = 20)
     {
         if (PartyShielded || !TryResolvePartyMember(memberIndex, out Wild3PartyMember a, fpCost)) return false;
-        a.Fp -= fpCost; _usedForce = true; PartyShielded = true; Turn++; return true;
+        a.Fp -= fpCost; PartyShielded = true; Turn++; return true;
     }
 
     public bool PartyFeebleMindArcana(int memberIndex, int enemyIndex, int fpCost = 20)
     {
         if (!TryResolvePartyAndEnemy(memberIndex, enemyIndex, out Wild3PartyMember a, out Wild3Enemy e, fpCost) || e.MagicDefenseHalved) return false;
-        a.Fp -= fpCost; _usedForce = true; e.MagicDefenseHalved = true; Turn++; return true;
+        a.Fp -= fpCost; e.MagicDefenseHalved = true; Turn++; return true;
     }
 
     public bool PartySlowArcana(int memberIndex, int enemyIndex, int fpCost = 20)
     {
         if (!TryResolvePartyAndEnemy(memberIndex, enemyIndex, out Wild3PartyMember a, out Wild3Enemy e, fpCost) || e.SpeedHalved) return false;
-        a.Fp -= fpCost; _usedForce = true; e.SpeedHalved = true; Turn++; return true;
+        a.Fp -= fpCost; e.SpeedHalved = true; Turn++; return true;
     }
 
     /// <summary>Casts Reflect Arcana (25 FP) on <paramref name="targetMember"/>, bouncing the next enemy magic attack back.</summary>
     public bool PartyReflectArcana(int memberIndex, int targetMember, int fpCost = 25)
     {
         if (_reflecting.Contains(targetMember) || !TryResolvePartyPair(memberIndex, targetMember, out Wild3PartyMember a, out _, fpCost)) return false;
-        a.Fp -= fpCost; _usedForce = true; _reflecting.Add(targetMember); Turn++; return true;
+        a.Fp -= fpCost; _reflecting.Add(targetMember); Turn++; return true;
     }
 
     /// <summary>Casts Inspire Arcana (20 FP) on <paramref name="targetMember"/>, boosting ARM attack damage by +50%.</summary>
     public bool PartyInspireArcana(int memberIndex, int targetMember, int fpCost = 20)
     {
         if (_inspired.Contains(targetMember) || !TryResolvePartyPair(memberIndex, targetMember, out Wild3PartyMember a, out _, fpCost)) return false;
-        a.Fp -= fpCost; _usedForce = true; _inspired.Add(targetMember); Turn++; return true;
+        a.Fp -= fpCost; _inspired.Add(targetMember); Turn++; return true;
     }
 
     /// <summary>Casts Decelerate Arcana (30 FP), halving the RFX of all living enemies.</summary>
@@ -1582,7 +1590,7 @@ public sealed class Wild3Battle
         bool anyUnSlowed = false;
         foreach (Wild3Enemy e in _enemies) if (e.Alive && !e.SpeedHalved) { anyUnSlowed = true; break; }
         if (!anyUnSlowed) return false;
-        a.Fp -= fpCost; _usedForce = true;
+        a.Fp -= fpCost;
         foreach (Wild3Enemy e in _enemies) if (e.Alive) e.SpeedHalved = true;
         Turn++; return true;
     }
@@ -1590,13 +1598,13 @@ public sealed class Wild3Battle
     public bool PartyDispelArcana(int memberIndex, int enemyIndex, int fpCost = 15)
     {
         if (!TryResolvePartyAndEnemy(memberIndex, enemyIndex, out Wild3PartyMember a, out Wild3Enemy e, fpCost)) return false;
-        a.Fp -= fpCost; _usedForce = true; e.Charged = false; e.Countering = false; Turn++; return true;
+        a.Fp -= fpCost; e.Charged = false; e.Countering = false; Turn++; return true;
     }
 
     public bool PartyRemedyArcana(int memberIndex, int targetMember, int fpCost = 20)
     {
         if (!TryResolvePartyPair(memberIndex, targetMember, out Wild3PartyMember a, out Wild3PartyMember t, fpCost) || t.Status == Wild3Status.None) return false;
-        a.Fp -= fpCost; _usedForce = true; t.Status = Wild3Status.None; Turn++; return true;
+        a.Fp -= fpCost; t.Status = Wild3Status.None; Turn++; return true;
     }
 
     public bool PartyReviveArcana(int memberIndex, int targetMember, int fpCost = 30)
@@ -1604,7 +1612,7 @@ public sealed class Wild3Battle
         if (!TryResolvePartyMember(memberIndex, out Wild3PartyMember a, fpCost) || targetMember < 0 || targetMember >= World.Party.Count) return false;
         Wild3PartyMember t = World.Party[targetMember];
         if (t.Hp > 0) return false;
-        a.Fp -= fpCost; _usedForce = true; t.Hp = Math.Max(1, t.MaxHp / 2); t.Status = Wild3Status.None; Turn++; return true;
+        a.Fp -= fpCost; t.Hp = Math.Max(1, t.MaxHp / 2); t.Status = Wild3Status.None; Turn++; return true;
     }
 
 
@@ -1765,7 +1773,7 @@ public sealed class Wild3Battle
     public bool PartyHyper(int memberIndex, int fpCost = 50)
     {
         if (_hyper.Contains(memberIndex) || !TryResolvePartyMember(memberIndex, out Wild3PartyMember a, fpCost)) return false;
-        a.Fp -= fpCost; _usedForce = true; _hyper.Add(memberIndex); Turn++; return true;
+        a.Fp -= fpCost; _hyper.Add(memberIndex); Turn++; return true;
     }
 
     public int PartyDivide(int memberIndex, int fpCost = 25)
@@ -1773,7 +1781,7 @@ public sealed class Wild3Battle
         if (!TryResolvePartyMember(memberIndex, out Wild3PartyMember a, fpCost)) return 0;
         int alive = 0; foreach (Wild3Enemy e in Enemies) if (e.Alive) alive++;
         if (alive == 0) return 0;
-        a.Fp -= fpCost; _usedForce = true;
+        a.Fp -= fpCost;
         int total = 0;
         int effAtk = (a.Attack + Wild3World.TotalMediumBonus(a).Atp) * (100 + a.AttackerRank * 10) / 100;
         if (_inspired.Contains(memberIndex)) effAtk = effAtk * 3 / 2;
@@ -1787,7 +1795,7 @@ public sealed class Wild3Battle
     {
         if (!TryResolvePartyAndEnemy(memberIndex, enemyIndex, out Wild3PartyMember a, out _, fpCost) || a.Bullets <= 0) return 0;
         int startTurn = Turn;
-        a.Fp -= fpCost; _usedForce = true;
+        a.Fp -= fpCost;
         int d1 = PartyAttack(memberIndex, enemyIndex);
         int d2 = Enemies[enemyIndex].Alive ? PartyArcana(memberIndex, enemyIndex, 0) : 0;
         Turn = startTurn + 1;
@@ -1817,7 +1825,7 @@ public sealed class Wild3Battle
     public int PartyGravity(int memberIndex, int enemyIndex, int fpCost = 30)
     {
         if (IsBossBattle || !TryResolvePartyAndEnemy(memberIndex, enemyIndex, out Wild3PartyMember a, out Wild3Enemy e, fpCost)) return 0;
-        a.Fp -= fpCost; _usedForce = true;
+        a.Fp -= fpCost;
         int dmg = Math.Max(1, e.Hp / 4);
         e.Hp = Math.Max(0, e.Hp - dmg);
         TotalDamageDealt += dmg; Turn++; EvaluateOutcome(); return dmg;
@@ -1841,10 +1849,10 @@ public sealed class Wild3Battle
     public int PartyPierceShot(int memberIndex, int enemyIndex, int fpCost = 15)
     {
         if (!TryResolvePartyAndEnemy(memberIndex, enemyIndex, out Wild3PartyMember a, out Wild3Enemy t, fpCost) || a.Bullets <= 0) return 0;
-        a.Bullets--; a.Fp -= fpCost; _usedForce = true;
+        a.Bullets--; a.Fp -= fpCost;
         int effAtk = a.Attack + Wild3World.TotalMediumBonus(a).Atp;
         int effDef = (t.DefenseHalved ? t.Defense / 2 : t.Defense) / 2;
-        int dmg = Math.Max(1, effAtk * 2 * 100 / (100 + Math.Max(0, effDef)));
+        int dmg = Math.Max(0, effAtk * AttackPower - effDef) * (80 + _random.Next(40)) / 100;
         dmg = ApplyArmDamageModifiers(memberIndex, a, dmg, _hyper.Remove(memberIndex));
         t.Hp = Math.Max(0, t.Hp - dmg);
         TotalDamageDealt += dmg; Turn++; EvaluateOutcome(); return dmg;
@@ -1853,7 +1861,7 @@ public sealed class Wild3Battle
     public int PartyScatterShot(int memberIndex, int fpCost = 20)
     {
         if (!TryResolvePartyMember(memberIndex, out Wild3PartyMember a, fpCost) || a.Bullets < 2) return 0;
-        a.Bullets -= 2; a.Fp -= fpCost; _usedForce = true;
+        a.Bullets -= 2; a.Fp -= fpCost;
         int effAtk = a.Attack + Wild3World.TotalMediumBonus(a).Atp;
         bool isHyper = _hyper.Remove(memberIndex);
         int total = 0;
@@ -1861,7 +1869,7 @@ public sealed class Wild3Battle
         {
             if (!e.Alive) continue;
             int effDef = e.DefenseHalved ? e.Defense / 2 : e.Defense;
-            int dmg = Math.Max(1, effAtk * 150 / (100 + Math.Max(0, effDef)));
+            int dmg = Math.Max(0, effAtk * AttackPower - effDef) * 3 / 4 * (80 + _random.Next(40)) / 100;
             dmg = ApplyArmDamageModifiers(memberIndex, a, dmg, isHyper);
             e.Hp = Math.Max(0, e.Hp - dmg);
             total += dmg;
@@ -1917,7 +1925,7 @@ public sealed class Wild3Battle
         Wild3PartyMember a = World.Party[memberA], b = World.Party[memberB];
         Wild3Enemy t = Enemies[enemyIndex];
         if (a.Hp <= 0 || b.Hp <= 0 || !t.Alive || a.Fp < 25 || b.Fp < 25 || a.Bullets <= 0 || b.Bullets <= 0) return 0;
-        a.Fp -= 25; b.Fp -= 25; a.Bullets--; b.Bullets--; _usedForce = true;
+        a.Fp -= 25; b.Fp -= 25; a.Bullets--; b.Bullets--;
         int atkA = (a.Attack + Wild3World.TotalMediumBonus(a).Atp) * (100 + a.AttackerRank * 10) / 100;
         if (_inspired.Contains(memberA)) atkA = atkA * 3 / 2;
         if (_hyper.Remove(memberA)) atkA *= 2;
@@ -1925,7 +1933,7 @@ public sealed class Wild3Battle
         if (_inspired.Contains(memberB)) atkB = atkB * 3 / 2;
         if (_hyper.Remove(memberB)) atkB *= 2;
         int effDef = t.DefenseHalved ? t.Defense / 2 : t.Defense;
-        int dmg = Math.Max(1, (atkA + atkB) * 3 * 100 / (100 + Math.Max(0, effDef)));
+        int dmg = Math.Max(0, (atkA + atkB) * AttackPower - effDef) * 3 / 2 * (80 + _random.Next(40)) / 100;
         if (IsSandcraftBattle) dmg = dmg * (100 + World.SandcraftCannonLevel * 12) / 100;
         t.Hp = Math.Max(0, t.Hp - dmg);
         TotalDamageDealt += dmg;
@@ -2064,33 +2072,27 @@ public sealed class Wild3Battle
             Outcome = Wild3BattleOutcome.Victory;
             int totalGella = 0;
             int totalExp = 0;
-            int dropLuckBonus = 0;
-            foreach (Wild3PartyMember m in World.Party)
-            {
-                if (m.Hp <= 0) continue;
-                int b = m.Luck switch { Wild3Luck.Best => 20, Wild3Luck.Good => 10, Wild3Luck.Bad => -5, Wild3Luck.Worst => -10, _ => 0 };
-                if (b > dropLuckBonus) dropLuckBonus = b;
-            }
             for (int ei = 0; ei < Enemies.Count; ei++)
             {
                 if (_fledEnemies.Contains(ei)) continue;
                 Wild3Enemy enemy = Enemies[ei];
                 totalGella += enemy.GellaReward;
                 totalExp += enemy.ExpReward;
-                int effDropRate = enemy.DropRate > 0 ? Math.Clamp(enemy.DropRate + dropLuckBonus, 1, 100) : 0;
-                if (enemy.DropItemId >= 0 && effDropRate > 0 && _random.Next(100) < effDropRate)
+                // the executable's victory (0x1FF6C4): a number below 100 under the enemy's own rate leaves its item, and
+                // the spoils hold at most 24
+                if (enemy.DropItemId >= 0 && enemy.DropRate > 0 && _droppedItems.Count < SpoilsLimit && _random.Next(100) < enemy.DropRate)
                 {
                     World.SetItemCount(enemy.DropItemId, World.GetItemCount(enemy.DropItemId) + 1);
                     _droppedItems.Add(enemy.DropItemId);
                 }
             }
             _bonusTags.Clear();
-            if (!_partyTookDamage) _bonusTags.Add("No Damage (+0.5x)");
-            if (_usedForce) _bonusTags.Add("Force Mastery (+0.5x)");
             if (LuckyCardActive) _bonusTags.Add("Lucky Card (2x EXP)");
             if (GellaCardActive) _bonusTags.Add("Gella Card (2x Gella)");
             if (World.GetItemCount(Wild3ItemIds.GrowthEgg) > 0) _bonusTags.Add("Growth Egg (2x EXP)");
-            BonusMultiplier = 1.0f + (_partyTookDamage ? 0f : 0.5f) + (_usedForce ? 0.5f : 0f);
+            // the longplay's rate stays x 1.0 whether or not the party was hit or used a Force (Virginia unhurt with a Force
+            // level at 10:16, Gallows at 1:04:20)
+            BonusMultiplier = 1.0f;
             int gellaBoostPct = 100, expBoostPct = 100;
             bool anyKo = false;
             foreach (Wild3PartyMember m in World.Party)
@@ -2119,17 +2121,18 @@ public sealed class Wild3Battle
             }
             World.AdvanceGardenGrowth();
             World.RechargeEncounterGauge(1);
+            _hpVitBeforeRecovery.Clear();
+            foreach (Wild3PartyMember member in World.Party) _hpVitBeforeRecovery.Add((member.Hp, member.Vit));
             foreach (Wild3PartyMember member in World.Party)
             {
                 if (member.Hp <= 0) continue;
                 int beforeLevel = member.Level;
-                if (!member.Status.HasFlag(Wild3Status.Amnesia)) member.Experience += totalExp;
-                while (member.Level < Wild3PartyMember.MaxLevel && member.Experience >= member.Level * 100)
-                {
-                    member.Experience -= member.Level * 100;
-                    member.ApplyLevelUp();
-                }
-                if (member.Level >= Wild3PartyMember.MaxLevel) member.Experience = 0;
+                // EXP is the running total; the disc's table gives the total each level takes, its last entry the most kept
+                IReadOnlyList<int> levels = World.ExperienceTable;
+                if (!member.Status.HasFlag(Wild3Status.Amnesia))
+                    member.Experience = (int)Math.Min(levels.Count > 0 ? levels[^1] : int.MaxValue, (long)member.Experience + totalExp);
+                while (member.Level < Wild3PartyMember.MaxLevel && member.Level - 1 < levels.Count && member.Experience >= levels[member.Level - 1])
+                    member.ApplyLevelUp(World.StatsFor(member));
                 if (member.Level > beforeLevel) _leveledUpMembers.Add(member.Name);
                 // Retail VIT (Vitality) post-battle auto-recovery: drains VIT to restore missing HP (blocked by Disease).
                 if (member.Hp < member.MaxHp && member.Vit > 0 && !member.Status.HasFlag(Wild3Status.Disease))

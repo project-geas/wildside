@@ -15,6 +15,13 @@ namespace Wol.Games.Wild3;
 /// (<see cref="Words"/>) and the definition of the startup logo (<see cref="BootLogo"/>).
 /// </para>
 /// </summary>
+/// <summary>
+/// A Drifter's statistics at one level, in the executable's order (0x4DBCC0): maximum HP, then the seven a new game
+/// (0x12F8E8) stores at 406, 396, 398, 400, 408, 402 and 404, which the status window (0x187840 with 0x18D540) shows as
+/// ATT (406, with the ARM's power), DEF, MAG, MGR, AIM (408, with the ARM's aim), EVA and RFX.
+/// </summary>
+public readonly record struct Wild3DrifterStats(int MaxHp, int Attack, int Defense, int Magic, int MagicDefense, int Aim, int Evasion, int Reflex);
+
 public sealed class Wild3Executable
 {
     /// <summary>The file the executable is read from, relative to the installation root.</summary>
@@ -115,6 +122,161 @@ public sealed class Wild3Executable
     public IReadOnlyList<uint> MapSlices { get; }
 
     /// <summary>
+    /// The interface's icons: 24 by 20 pixels each, eight bits a pixel, kept one after another from 0x30B690 (the draw
+    /// at 0x1268xx passes 24, 20 and 0x30B690 + 480 times the icon to the upload at 0x11ddd0, which sends them as
+    /// PSMT8). They are coloured by SYS.BIN's palette <see cref="Wild3SysArchive.IconPalette"/>. The first row holds
+    /// the action window's blue diamond (0), the System window's row icons (Controller 5, Sound 6, Compass 7, Battle
+    /// Speed 8, Battle Command 9, Cursor 10, Screen 11, Screen Saver 12, Load 13) and its grey and green choice boxes
+    /// (14, 15); the item icons follow.
+    /// </summary>
+    public const uint IconSheetAddress = 0x0030B690;
+    public const int IconWidth = 24, IconHeight = 20, IconCount = 245;
+
+    private readonly byte[] _icons;
+
+    /// <summary>
+    /// The battle's command icons: 32 by 32, eight bits a pixel, from 0x301690, 1024 bytes each (the draw at 0x12257c
+    /// adds the icon times 0x400), forty of them up to the small icons; coloured by SYS.BIN's palette
+    /// <see cref="Wild3SysArchive.CommandIconPalette"/>. The longplay's first cross (899 s) shows 14 (the burst, Fight)
+    /// in the middle with 12, 13 (the horn), 15 (the controller) and 16 around it; Fight's own cross has 19 (the gun) in
+    /// the middle with 17, 18, 20 and 21.
+    /// </summary>
+    public const uint CommandIconAddress = 0x00301690;
+    public const int CommandIconSize = 32, CommandIconCount = 40;
+
+    private readonly byte[] _commandIcons;
+
+    /// <summary>One command icon's palette indexes, row by row, or none when there is no such icon.</summary>
+    public byte[] CommandIcon(int index)
+    {
+        int size = CommandIconSize * CommandIconSize;
+        if (index < 0 || index >= CommandIconCount) return [];
+        return _commandIcons.AsSpan(index * size, size).ToArray();
+    }
+
+    /// <summary>One interface icon's palette indexes, row by row, or none when there is no such icon.</summary>
+    public byte[] Icon(int index)
+    {
+        int size = IconWidth * IconHeight;
+        if (index < 0 || index >= IconCount || (index + 1) * size > _icons.Length) return [];
+        return _icons.AsSpan(index * size, size).ToArray();
+    }
+
+    /// <summary>
+    /// Where the table of battle formations is kept: 4096 records of 26 bytes, the number a script's battle opcode
+    /// (0x1C) names being the record's place. The executable's battle setup (0x1E0150) reads a record's six halfwords
+    /// from its third byte on: the low ten bits name a monster and stop the list at 0, and bits 2 to 4 of the
+    /// halfword's high byte count how many of that monster stand in the battle.
+    /// </summary>
+    /// <summary>
+    /// The battle maps' sector table: the first sector of each of the 77 battle maps in <c>BTL/BTLDMED.BIN</c>, then the
+    /// sector the last one ends at. The executable (0x167E10) loads a battle's map by its arena number through it.
+    /// </summary>
+    public const uint BattleMapTableAddress = 0x002E98F0;
+    public const int BattleMapCount = 77;
+
+    private readonly int[] _battleMapSectors;
+
+    /// <summary>The sectors battle map <paramref name="map"/> takes in <c>BTL/BTLDMED.BIN</c>, or null past the table.</summary>
+    public (int First, int End)? BattleMapSectors(int map) =>
+        map >= 0 && map < BattleMapCount && _battleMapSectors[map + 1] > _battleMapSectors[map]
+            ? (_battleMapSectors[map], _battleMapSectors[map + 1]) : null;
+
+    public const uint FormationTableAddress = 0x0044E350;
+    public const int FormationBytes = 26, FormationCount = 4096, FormationKinds = 6;
+
+    private readonly byte[] _formations;
+
+    /// <summary>
+    /// A formation's level, its first byte below the top bit: the hideout's random formations are 2 and 3. The
+    /// executable (0x18CF60) sets it against the Migrant Seals held, plus one and at most 20, to colour the "!".
+    /// </summary>
+    public int FormationLevel(int formation) =>
+        formation >= 0 && formation < FormationCount ? _formations[formation * FormationBytes] & 0x7F : 0;
+
+    /// <summary>
+    /// The monsters a battle formation puts on the field, one entry per monster: Gob's Hideout's ambush (18) is two
+    /// Gobs (98), as the longplay shows at 9:58, and the hideout's boss (35) one Hobgob Boss (102). A number past the
+    /// table names no monster.
+    /// </summary>
+    public IReadOnlyList<int> FormationMonsters(int formation)
+    {
+        if (formation < 0 || formation >= FormationCount) return [];
+        ReadOnlySpan<byte> record = _formations.AsSpan(formation * FormationBytes, FormationBytes);
+        var monsters = new List<int>();
+        for (int kind = 0; kind < FormationKinds; kind++)
+        {
+            int slot = BinaryPrimitives.ReadUInt16LittleEndian(record[(2 + kind * 2)..]);
+            int monster = slot & 0x3FF;
+            if (monster == 0) break;
+            int count = (record[3 + kind * 2] >> 2) & 7;
+            for (int copy = 0; copy < count; copy++) monsters.Add(monster);
+        }
+        return monsters;
+    }
+
+    /// <summary>
+    /// Where each Drifter's level-by-level statistics are kept: 1600 bytes a Drifter (Virginia, Jet, Clive, Gallows),
+    /// 16 a level for 100 levels, opening with the level's maximum HP. A new game (0x12F8E8) reads its maximum HP from
+    /// here at the Drifter's starting level; the longplay's 31, 71, 153 and 117 are Virginia's at 1, Jet's at 3,
+    /// Clive's at 5 and Gallows' at 3.
+    /// </summary>
+    public const uint DrifterStatsAddress = 0x004DBCC0;
+    public const int DrifterCount = 4, DrifterStatLevels = 100, DrifterStatBytes = 16;
+
+    /// <summary>Where each Drifter's starting level is kept, a byte each (0x12F6B0).</summary>
+    public const uint DrifterStartLevelAddress = 0x004DB870;
+
+    /// <summary>
+    /// Where each Drifter's ARM's load is kept: from 0x4DD698, 320 bytes a Drifter, one 20-byte entry for each tune-up
+    /// level, opening with its load (the tune-up screen reads it at 0x2934E4). The first entries are the longplay's
+    /// opening 5, 4, 2 and 3.
+    /// </summary>
+    public const uint DrifterArmLoadAddress = 0x004DD698;
+
+    /// <summary>
+    /// The battle's cameras (0x468350): 128 eyes of three halfwords, then 128 targets 768 bytes on, in the battle's
+    /// own space. A battle (0x16D598) points at this table and reads the entry its formation's byte 1 names, halved
+    /// (0x1E71F8); 4,062 of the 4,096 formations name entry 0.
+    /// </summary>
+    public const uint BattleCameraAddress = 0x00468350;
+    public const int BattleCameraCount = 128;
+
+    /// <summary>Each battle camera's eye and target, in the battle's own space (y down).</summary>
+    public IReadOnlyList<(int EyeX, int EyeY, int EyeZ, int AtX, int AtY, int AtZ)> BattleCameras { get; }
+
+    /// <summary>The battle camera a formation names: its byte 1, halved.</summary>
+    public int FormationCamera(int formation) =>
+        formation >= 0 && formation < FormationCount ? _formations[formation * FormationBytes + 1] >> 1 : 0;
+    public const int DrifterArmBytes = 320;
+
+    /// <summary>Each Drifter's ARM load before any tune-up.</summary>
+    public IReadOnlyList<int> DrifterArmLoads { get; }
+
+    /// <summary>
+    /// Each Drifter's ARM power and aim before any tune-up, 8 and 4 bytes ahead of the load (0x4DD690, 0x4DD694); a new
+    /// game (0x12FA24) sets them at the member's 380 and 382, which the status window adds to ATT and AIM.
+    /// </summary>
+    public IReadOnlyList<(int Power, int Aim)> DrifterArms { get; }
+
+    /// <summary>Each Drifter's statistics at each level from 1 to 100.</summary>
+    public IReadOnlyList<IReadOnlyList<Wild3DrifterStats>> DrifterStatsByLevel { get; }
+
+    /// <summary>The level each Drifter begins the game at: 1, 3, 5 and 3.</summary>
+    public IReadOnlyList<int> DrifterStartLevels { get; }
+
+    /// <summary>Where the table of experience is kept, and how many levels it reaches.</summary>
+    public const uint ExperienceTableAddress = 0x004DBB34;
+    public const int ExperienceLevels = 99;
+
+    /// <summary>
+    /// The experience a party member must have gathered in all to reach each level from 2 to 100: entry n is the total
+    /// for level n + 2. It opens 7, 26, 63 (level + 1, cubed, less one) and ends at 9,999,999; the longplay's Virginia
+    /// shows NXT 3 after 4 EXP at level 1.
+    /// </summary>
+    public IReadOnlyList<int> ExperienceTable { get; }
+
+    /// <summary>
     /// Where each stage's own region begins in the stage region file, in the order the executable's table names them.
     /// The table is indexed by the stage's kind, and each word is a sector number.
     /// </summary>
@@ -158,6 +320,73 @@ public sealed class Wild3Executable
         Words = new GameStrings(ReadWords(bytes));
         BootLogo = BootLogo.Read(bytes);
         MapSlices = ReadMapSlices(bytes);
+        int experience = OffsetOf(ExperienceTableAddress);
+        if (experience < 0 || experience + ExperienceLevels * 4 > bytes.Length)
+            throw new InvalidDataException("The executable is too small to hold the table of experience.");
+        var levels = new int[ExperienceLevels];
+        for (int index = 0; index < ExperienceLevels; index++)
+            levels[index] = BinaryPrimitives.ReadInt32LittleEndian(bytes.AsSpan(experience + index * 4, 4));
+        ExperienceTable = levels;
+        int stats = OffsetOf(DrifterStatsAddress), starts = OffsetOf(DrifterStartLevelAddress);
+        if (stats < 0 || stats + DrifterCount * DrifterStatLevels * DrifterStatBytes > bytes.Length || starts < 0 || starts + DrifterCount > bytes.Length)
+            throw new InvalidDataException("The executable is too small to hold the Drifters' statistics.");
+        var statsByLevel = new IReadOnlyList<Wild3DrifterStats>[DrifterCount];
+        var startLevels = new int[DrifterCount];
+        for (int drifter = 0; drifter < DrifterCount; drifter++)
+        {
+            var rows = new Wild3DrifterStats[DrifterStatLevels];
+            for (int level = 0; level < DrifterStatLevels; level++)
+            {
+                int row = stats + (drifter * DrifterStatLevels + level) * DrifterStatBytes;
+                var at = new short[8];
+                for (int column = 0; column < at.Length; column++)
+                    at[column] = BinaryPrimitives.ReadInt16LittleEndian(bytes.AsSpan(row + column * 2, 2));
+                rows[level] = new Wild3DrifterStats(at[0], at[1], at[2], at[3], at[4], at[5], at[6], at[7]);
+            }
+            statsByLevel[drifter] = rows;
+            startLevels[drifter] = bytes[starts + drifter];
+        }
+        DrifterStatsByLevel = statsByLevel;
+        DrifterStartLevels = startLevels;
+        int arms = OffsetOf(DrifterArmLoadAddress);
+        if (arms < 0 || arms + DrifterCount * DrifterArmBytes > bytes.Length)
+            throw new InvalidDataException("The executable is too small to hold the Drifters' ARMs.");
+        var loads = new int[DrifterCount];
+        for (int drifter = 0; drifter < DrifterCount; drifter++)
+            loads[drifter] = BinaryPrimitives.ReadInt16LittleEndian(bytes.AsSpan(arms + drifter * DrifterArmBytes, 2));
+        DrifterArmLoads = loads;
+        var armStats = new (int, int)[DrifterCount];
+        for (int drifter = 0; drifter < DrifterCount; drifter++)
+            armStats[drifter] = (
+                BinaryPrimitives.ReadInt16LittleEndian(bytes.AsSpan(arms - 8 + drifter * DrifterArmBytes, 2)),
+                BinaryPrimitives.ReadInt16LittleEndian(bytes.AsSpan(arms - 4 + drifter * DrifterArmBytes, 2)));
+        DrifterArms = armStats;
+        int cameras = OffsetOf(BattleCameraAddress);
+        var cameraList = new (int, int, int, int, int, int)[BattleCameraCount];
+        for (int k = 0; k < BattleCameraCount; k++)
+        {
+            short At(int offset) => BinaryPrimitives.ReadInt16LittleEndian(bytes.AsSpan(cameras + offset, 2));
+            cameraList[k] = (At(k * 6), At(k * 6 + 2), At(k * 6 + 4), At(768 + k * 6), At(770 + k * 6), At(772 + k * 6));
+        }
+        BattleCameras = cameraList;
+        int icons = OffsetOf(IconSheetAddress);
+        if (icons < 0 || icons + IconCount * IconWidth * IconHeight > bytes.Length)
+            throw new InvalidDataException("The executable is too small to hold the interface's icons.");
+        _icons = bytes.AsSpan(icons, IconCount * IconWidth * IconHeight).ToArray();
+        int commandIcons = OffsetOf(CommandIconAddress);
+        if (commandIcons < 0 || commandIcons + CommandIconCount * CommandIconSize * CommandIconSize > bytes.Length)
+            throw new InvalidDataException("The executable is too small to hold the battle's command icons.");
+        _commandIcons = bytes.AsSpan(commandIcons, CommandIconCount * CommandIconSize * CommandIconSize).ToArray();
+        int battleMaps = OffsetOf(BattleMapTableAddress);
+        if (battleMaps < 0 || battleMaps + (BattleMapCount + 1) * 4 > bytes.Length)
+            throw new InvalidDataException("The executable holds no battle map table.");
+        _battleMapSectors = new int[BattleMapCount + 1];
+        for (int map = 0; map <= BattleMapCount; map++)
+            _battleMapSectors[map] = BinaryPrimitives.ReadInt32LittleEndian(bytes.AsSpan(battleMaps + map * 4));
+        int formations = OffsetOf(FormationTableAddress);
+        if (formations < 0 || formations + FormationCount * FormationBytes > bytes.Length)
+            throw new InvalidDataException("The executable is too small to hold the table of battle formations.");
+        _formations = bytes.AsSpan(formations, FormationCount * FormationBytes).ToArray();
         StageRegions = ReadStageRegions(bytes);
         StageImages = ReadStageImages(bytes);
         StageChanges = Wild3StageSlots.ReadChanges(

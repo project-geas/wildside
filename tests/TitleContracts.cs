@@ -53,29 +53,53 @@ public partial class TitleContracts : Node
 
             // The table of the game's own words, and the menu taken from it.
             if (executable.Words.Count != Wild3Executable.WordCount) throw new InvalidOperationException("The table of words is not the size the retail disc has.");
-            foreach (string word in new[] { "New Game", "Save Data Management", "Opening movie", "Setting" })
+            foreach (string word in new[] { "Load", "New Game", "Setting", "No Wild Arms 3 save data detected." })
                 if (executable.Words.IndexOf(word) < 0) throw new InvalidOperationException($"The executable does not hold the wording \"{word}\".");
             var title = Wild3Title.Read(executable);
-            if (title.Items.Count != 4) throw new InvalidOperationException($"The title menu holds {title.Items.Count} items, not 4.");
-            if (title.Items[0].Label != "New Game") throw new InvalidOperationException("The title menu does not begin with New Game.");
+            if (title.Items.Count != 3) throw new InvalidOperationException($"The Load window holds {title.Items.Count} choices, not 3.");
+            if (title.Items[0].Label != "Load" || title.Items[1].Label != "New Game")
+                throw new InvalidOperationException("The Load window does not begin with Load and New Game, as retail does.");
 
             // The screen itself: the menu shows the disc's words, the selection moves, and Setting opens the window.
             var screen = GD.Load<PackedScene>("res://scenes/title/title.tscn").Instantiate<TitleSequence>();
             AddChild(screen);
             await Frames(2);
             var labels = new List<string>(screen.Labels);
-            if (labels.Count != 4) throw new InvalidOperationException($"The screen shows {labels.Count} items, not 4.");
-            if (labels[0] != "New Game" || labels[3] != "Setting") throw new InvalidOperationException("The screen does not show the disc's wording.");
+            if (labels.Count != 3) throw new InvalidOperationException($"The screen shows {labels.Count} choices, not 3.");
+            if (labels[0] != "Load" || labels[2] != "Setting") throw new InvalidOperationException("The screen does not show the disc's wording.");
             if (screen.Selected != 0) throw new InvalidOperationException("The selection does not begin on the first item.");
+            // As on the console, the title shows only its logo until Start; up and down do nothing yet.
+            if (!screen.AwaitingStart) throw new InvalidOperationException("The title does not wait for Start.");
+            if (screen.ShowingBootCards) throw new InvalidOperationException("The title shows the boot's cards without a boot.");
+            // the logo settles, and "PUSH START button" blinks 30 frames on and 30 off
+            await Frames(TitleSequence.IntroFrames + 2);
+            bool litFirst = screen.PushStartLit;
+            await Frames(TitleSequence.BlinkFrames);
+            if (screen.PushStartLit == litFirst) throw new InvalidOperationException("PUSH START button does not blink.");
+            await Frames(TitleSequence.BlinkFrames);
+            if (screen.PushStartLit != litFirst) throw new InvalidOperationException("PUSH START button does not blink every 30 frames.");
             if (_capture.Length != 0)
             {
                 await ToSignal(RenderingServer.Singleton, RenderingServer.SignalName.FramePostDraw);
                 Directory.CreateDirectory(_capture);
-                GetViewport().GetTexture().GetImage().SavePng(Path.Combine(_capture, "title.png"));
+                SaveScreen(Path.Combine(_capture, "title.png"));
+            }
+            screen._UnhandledInput(new InputEventAction { Action = "ps_down", Pressed = true });
+            await Frames(2);
+            if (screen.Selected != 0 || !screen.AwaitingStart) throw new InvalidOperationException("Down moves the menu before Start.");
+            screen._UnhandledInput(new InputEventAction { Action = "ps_start", Pressed = true });
+            await Frames(2);
+            if (screen.AwaitingStart || !screen.LeavingLogo) throw new InvalidOperationException("Start does not begin the logo's fade.");
+            await Frames(TitleSequence.LogoFadeFrames + TitleSequence.MenuDelayFrames + 2);
+            if (screen.LeavingLogo) throw new InvalidOperationException("The menu window does not follow the logo's fade.");
+            if (_capture.Length != 0)
+            {
+                await ToSignal(RenderingServer.Singleton, RenderingServer.SignalName.FramePostDraw);
+                SaveScreen(Path.Combine(_capture, "title_menu.png"));
                 screen.OpenSaveManager();
                 await Frames(2);
                 if (!screen.SaveManagerOpen) throw new InvalidOperationException("TitleSequence.OpenSaveManager did not open Save Data Management overlay.");
-                GetViewport().GetTexture().GetImage().SavePng(Path.Combine(_capture, "save_manager.png"));
+                SaveScreen(Path.Combine(_capture, "save_manager.png"));
                 screen.CloseSaveManager();
                 await Frames(2);
                 screen._UnhandledInput(new InputEventAction { Action = "ps_select", Pressed = true });
@@ -84,33 +108,58 @@ public partial class TitleContracts : Node
                 screen._UnhandledInput(new InputEventAction { Action = "ps_right", Pressed = true });
                 screen._UnhandledInput(new InputEventAction { Action = "ps_circle", Pressed = true });
                 await Frames(2);
-                GetViewport().GetTexture().GetImage().SavePng(Path.Combine(_capture, "sound_test.png"));
+                SaveScreen(Path.Combine(_capture, "sound_test.png"));
                 screen._UnhandledInput(new InputEventAction { Action = "ps_cross", Pressed = true });
                 await Frames(2);
                 if (screen.SoundTestOpen) throw new InvalidOperationException("ps_cross did not close EX File Sound Test.");
             }
-            screen._UnhandledInput(new InputEventAction { Action = "ps_down", Pressed = true });
-            await Frames(2);
-            if (screen.Selected != 1) throw new InvalidOperationException("Down does not move the selection.");
-            screen._UnhandledInput(new InputEventAction { Action = "ps_circle", Pressed = true });
-            await Frames(2);
-            if (!screen.SaveManagerOpen) throw new InvalidOperationException("Confirming Save Data Management did not open SaveManager.");
+            // The Load window, as the longplay shows it: it opens on SLOT 1's file 01; the arrows walk the two cards'
+            // 15 files each, Triangle opens copy and delete, Up from SLOT 1 goes to the choices and hides the files,
+            // and New Game asks "Start a new game?" with the cursor on NO.
+            if (!screen.ChoosingFile || screen.SelectedSaveSlot != 0 || screen.Selected != 0)
+                throw new InvalidOperationException("The Load window does not open on SLOT 1's file 01.");
+            screen._UnhandledInput(new InputEventAction { Action = "ps_right", Pressed = true });
+            await Frames(1);
             screen._UnhandledInput(new InputEventAction { Action = "ps_down", Pressed = true });
             await Frames(1);
-            if (screen.SelectedSaveSlot != 1) throw new InvalidOperationException("Down inside SaveManager did not advance SelectedSaveSlot to 1.");
+            if (screen.SelectedSaveSlot != Runtime.RetailContent.SaveFilesPerCard + 1)
+                throw new InvalidOperationException($"Right then Down lands on file {screen.SelectedSaveSlot}, not SLOT 2's file 02.");
+            if (_capture.Length != 0)
+            {
+                await ToSignal(RenderingServer.Singleton, RenderingServer.SignalName.FramePostDraw);
+                SaveScreen(Path.Combine(_capture, "load_files.png"));
+            }
+            screen._UnhandledInput(new InputEventAction { Action = "ps_triangle", Pressed = true });
+            await Frames(2);
+            if (!screen.SaveManagerOpen) throw new InvalidOperationException("Triangle on a file does not open copy and delete.");
             screen._UnhandledInput(new InputEventAction { Action = "ps_cross", Pressed = true });
             await Frames(1);
             if (screen.SaveManagerOpen) throw new InvalidOperationException("Cross did not close SaveManager.");
-            screen.CycleSaveSlot(-1);
-            screen._UnhandledInput(new InputEventAction { Action = "ps_up", Pressed = true });
-            await Frames(2);
-            if (screen.Selected != 0) throw new InvalidOperationException("Up does not move the selection back.");
-            for (int move = 0; move < 3; move++)
+            for (int move = 0; move < 2; move++)
             {
-                screen._UnhandledInput(new InputEventAction { Action = "ps_down", Pressed = true });
-                await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+                screen._UnhandledInput(new InputEventAction { Action = "ps_up", Pressed = true });
+                await Frames(1);
             }
-            if (screen.Selected != 3) throw new InvalidOperationException("The selection does not reach the Settings item.");
+            if (screen.ChoosingFile) throw new InvalidOperationException("Up from SLOT 1 does not go back to the choices.");
+            screen._UnhandledInput(new InputEventAction { Action = "ps_right", Pressed = true });
+            await Frames(1);
+            screen._UnhandledInput(new InputEventAction { Action = "ps_circle", Pressed = true });
+            await Frames(2);
+            if (!screen.AskingNewGame || screen.AnswerYes) throw new InvalidOperationException("New Game does not ask first, with the cursor on NO.");
+            screen._UnhandledInput(new InputEventAction { Action = "ps_up", Pressed = true });
+            await Frames(1);
+            if (!screen.AnswerYes) throw new InvalidOperationException("Up does not move the answer to YES.");
+            if (_capture.Length != 0)
+            {
+                await ToSignal(RenderingServer.Singleton, RenderingServer.SignalName.FramePostDraw);
+                SaveScreen(Path.Combine(_capture, "new_game_question.png"));
+            }
+            screen._UnhandledInput(new InputEventAction { Action = "ps_cross", Pressed = true });
+            await Frames(1);
+            if (screen.AskingNewGame) throw new InvalidOperationException("Cross does not close the question.");
+            screen._UnhandledInput(new InputEventAction { Action = "ps_right", Pressed = true });
+            await Frames(1);
+            if (screen.Selected != 2) throw new InvalidOperationException("The selection does not reach the Setting tab.");
             screen._UnhandledInput(new InputEventAction { Action = "ps_start", Pressed = true });
             await Frames(2);
             if (!screen.Settings.Visible) throw new InvalidOperationException("The Settings item does not open the settings window.");
@@ -118,7 +167,7 @@ public partial class TitleContracts : Node
             if (_capture.Length != 0)
             {
                 await ToSignal(RenderingServer.Singleton, RenderingServer.SignalName.FramePostDraw);
-                GetViewport().GetTexture().GetImage().SavePng(Path.Combine(_capture, "settings.png"));
+                SaveScreen(Path.Combine(_capture, "settings.png"));
             }
             foreach (string arg in OS.GetCmdlineUserArgs())
             {
@@ -128,7 +177,7 @@ public partial class TitleContracts : Node
                     screen.Settings.SelectTab(2);
                     await Frames(2);
                     Directory.CreateDirectory(Path.GetDirectoryName(saPath) ?? ".");
-                    GetViewport().GetTexture().GetImage().SavePng(saPath);
+                    SaveScreen(saPath);
                     screen.Settings.SelectTab(0);
                 }
             }
@@ -136,13 +185,36 @@ public partial class TitleContracts : Node
             // Retail font (24x24 & 16x16 glyphs + proportional kerning metrics) and BGM archive (126 tracks).
             var content = GetNode<Runtime.RetailContent>("/root/RetailContent");
             var retailFont = content.RetailFont ?? throw new InvalidOperationException("RetailFont did not load from SCUS_972.03.");
+            {
+                // the Load window's bold face: block 1 of SYS/SYS.BIN, a 512-wide sheet whose 12 by 16 cells hold A-Z and 0-9
+                var sys = content.SysArchive ?? throw new InvalidOperationException("SYS/SYS.BIN did not load.");
+                byte[] bold = sys.BoldFaceCoverage();
+                int Ink(char ch)
+                {
+                    int cell = Wild3SysArchive.BoldFaceCharacters.IndexOf(ch) * Wild3SysArchive.BoldFaceCell, sum = 0;
+                    for (int y = 0; y < Wild3SysArchive.BoldFaceHeight; y++)
+                        for (int x = 0; x < Wild3SysArchive.BoldFaceCell; x++)
+                            if (bold[y * Wild3SysArchive.BoldFaceSheetWidth + cell + x] > 128) sum++;
+                    return sum;
+                }
+                foreach (char ch in "SLOT0123456789/")
+                    if (Ink(ch) < 10) throw new InvalidOperationException($"The bold face's '{ch}' cell holds no glyph.");
+            }
             int slotA = retailFont.SlotOf('A');
             int slotI = retailFont.SlotOf('I');
             int slotW = retailFont.SlotOf('W');
             if (slotA != 118 || slotI != 126 || slotW != 140)
                 throw new InvalidOperationException($"Unexpected retail font slots: A={slotA}, I={slotI}, W={slotW}.");
-            if (retailFont.MetricsOf(slotA).Advance != 18 || retailFont.MetricsOf(slotI).Advance != 6 || retailFont.MetricsOf(slotW).Advance != 20)
-                throw new InvalidOperationException("Retail font kerning metrics do not match SCUS_972.03.");
+            // each face has its own table from 0x2B35D0 (0x2A6 bytes apiece): the main face's A, I and W advance 19, 5
+            // and 23; the next face's 18, 6 and 20
+            if (retailFont.MetricsOf(slotA).Advance != 19 || retailFont.MetricsOf(slotI).Advance != 5 || retailFont.MetricsOf(slotW).Advance != 23)
+                throw new InvalidOperationException("Retail font kerning metrics do not match SCUS_972.03's main face.");
+            if (retailFont.MetricsOf(slotA, Wild3FontFace.Alt24).Advance != 18 || retailFont.MetricsOf(slotI, Wild3FontFace.Alt24).Advance != 6 || retailFont.MetricsOf(slotW, Wild3FontFace.Alt24).Advance != 20)
+                throw new InvalidOperationException("Retail font kerning metrics do not match SCUS_972.03's second face.");
+            // the layout advances each glyph by its metric less one and the space by 7, which sets the longplay's
+            // "I'm all right." 123 pixels wide
+            if (retailFont.MeasureStringWidth("I'm all right.") != 117f)
+                throw new InvalidOperationException($"\"I'm all right.\" advances {retailFont.MeasureStringWidth("I'm all right.")}, not retail's 117.");
             byte[] glyphA = retailFont.DecodeGlyphRgba(Wild3FontFace.Main24, slotA);
             int litA = 0;
             for (int i = 3; i < glyphA.Length; i += 4) if (glyphA[i] > 0) litA++;
@@ -204,7 +276,7 @@ public partial class TitleContracts : Node
                 {
                     string psPath = arg["--capture-prologue-select=".Length..];
                     Directory.CreateDirectory(Path.GetDirectoryName(psPath) ?? ".");
-                    GetViewport().GetTexture().GetImage().SavePng(psPath);
+                    SaveScreen(psPath);
                 }
             }
             string chosenStage = screen.ConfirmPrologueSelection(changeScene: false);
@@ -225,7 +297,7 @@ public partial class TitleContracts : Node
                 {
                     string thPath = arg["--capture-theater=".Length..];
                     Directory.CreateDirectory(Path.GetDirectoryName(thPath) ?? ".");
-                    GetViewport().GetTexture().GetImage().SavePng(thPath);
+                    SaveScreen(thPath);
                 }
             }
             screen.CloseSoundTest();
@@ -239,7 +311,7 @@ public partial class TitleContracts : Node
                     screen.OpenSaveManager();
                     await Frames(2);
                     Directory.CreateDirectory(Path.GetDirectoryName(smPath) ?? ".");
-                    GetViewport().GetTexture().GetImage().SavePng(smPath);
+                    SaveScreen(smPath);
                     screen.CloseSaveManager();
                 }
             }
@@ -271,6 +343,40 @@ public partial class TitleContracts : Node
             screen.QueueFree();
             await Frames(2);
 
+            // The boot, as the retail longplay shows it: the opening movie, then the Presents card, then the title.
+            {
+                var bootContent = GetNode<Runtime.RetailContent>("/root/RetailContent");
+                bootContent.BootMoviePending = true;
+                var boot = GD.Load<PackedScene>("res://scenes/title/title.tscn").Instantiate<TitleSequence>();
+                AddChild(boot);
+                await Frames(2);
+                if (bootContent.BootMoviePending) throw new InvalidOperationException("The title does not take the boot's movie.");
+                if (boot.Movie is null) throw new InvalidOperationException("Switching on does not play the opening movie.");
+                boot._UnhandledInput(new InputEventAction { Action = "ps_start", Pressed = true });
+                await Frames(2);
+                if (!boot.ShowingBootCards) throw new InvalidOperationException("The boot's cards do not follow the opening movie.");
+                if (!boot.AwaitingStart || boot.PushStartLit) throw new InvalidOperationException("The title shows during the boot's cards.");
+                await Frames(TitleSequence.BootBlackFrames + TitleSequence.CardFadeFrames + 10);
+                if (_capture.Length != 0)
+                {
+                    await ToSignal(RenderingServer.Singleton, RenderingServer.SignalName.FramePostDraw);
+                    SaveScreen(Path.Combine(_capture, "boot_presents.png"));
+                }
+                if (boot.ShowingMediaVision) throw new InvalidOperationException("The MEDIA.VISION card shows over the Presents card.");
+                await Frames(TitleSequence.CardHoldFrames + TitleSequence.CardFadeFrames + TitleSequence.MediaVisionGrowFrames + TitleSequence.MediaVisionArcFrames + 10);
+                if (!boot.ShowingMediaVision) throw new InvalidOperationException("The MEDIA.VISION card (the attract stage's Picture 4) does not follow the Presents card.");
+                if (_capture.Length != 0)
+                {
+                    await ToSignal(RenderingServer.Singleton, RenderingServer.SignalName.FramePostDraw);
+                    SaveScreen(Path.Combine(_capture, "boot_mediavision.png"));
+                }
+                boot._UnhandledInput(new InputEventAction { Action = "ps_start", Pressed = true });
+                await Frames(TitleSequence.IntroFrames + 4);
+                if (boot.ShowingBootCards || !boot.AwaitingStart) throw new InvalidOperationException("Start does not skip the boot's cards to the title.");
+                boot.QueueFree();
+                await Frames(2);
+            }
+
             GD.Print("TITLE_CONTRACTS_OK: the startup logo, the menu's wording and the settings window read from the installed disc");
             GetTree().Quit(0);
         }
@@ -279,5 +385,28 @@ public partial class TitleContracts : Node
             GD.PrintErr("TITLE_CONTRACTS_FAILED: " + error.ToString());
             GetTree().Quit(1);
         }
+    }
+
+    /// <summary>
+    /// Saves the screen as the display shows it. With the engine's HDR on, the screen is kept in linear light and the
+    /// display encodes it to sRGB; the saved picture is encoded the same way, so it can be set beside a retail capture.
+    /// </summary>
+    private void SaveScreen(string path)
+    {
+        Image screen = GetViewport().GetTexture().GetImage();
+        if (GetViewport().UseHdr2D)
+        {
+            screen.Convert(Image.Format.Rgbaf);
+            byte[] data = screen.GetData();
+            var encoded = new byte[data.Length / 4];
+            for (int i = 0; i < encoded.Length; i++)
+            {
+                float v = Math.Clamp(BitConverter.ToSingle(data, i * 4), 0f, 1f);
+                if (i % 4 != 3) v = v <= 0.0031308f ? v * 12.92f : 1.055f * MathF.Pow(v, 1f / 2.4f) - 0.055f;
+                encoded[i] = (byte)Math.Round(v * 255f);
+            }
+            screen = Image.CreateFromData(screen.GetWidth(), screen.GetHeight(), false, Image.Format.Rgba8, encoded);
+        }
+        screen.SavePng(path);
     }
 }

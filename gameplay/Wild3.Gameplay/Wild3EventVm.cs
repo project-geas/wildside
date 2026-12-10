@@ -70,7 +70,6 @@ public sealed class Wild3EventVm
     private readonly List<int> _trace = [];
     private readonly int[] _localItems = new int[Wild3Catalog.ItemCount];
     private readonly int[] _stats26 = new int[256];
-    private readonly int[] _stats2A = new int[256];
     private readonly Random _random;
     private readonly Wild3World? _world;
     private readonly Wild3Catalog? _catalog;
@@ -80,6 +79,9 @@ public sealed class Wild3EventVm
     private int _accumulator;
     private int _localGella;
     private short _speakerId = -1;
+
+    /// <summary>The names the scene's speakers were last given, by the window's speaker number.</summary>
+    private readonly Dictionary<int, string> _speakerNames = [];
     private byte _windowMode;
 
     /// <summary>The single opcode table for all Wild Arms 3 event scripts.</summary>
@@ -210,7 +212,10 @@ public sealed class Wild3EventVm
     /// <summary>Creates a <see cref="ScriptMachine"/> bound to this VM's opcode table and pre-fetch loop-wrap hook.</summary>
     public ScriptMachine Create(IWildArmsHost host, int variableCount = 512, int instructionBudget = 4096)
     {
-        var machine = new ScriptMachine(host, new ScriptVariables(variableCount), Opcodes, instructionBudget);
+        ScriptVariables registers = _world is { ScriptRegisters: { } shared } && shared.Count == variableCount
+            ? shared
+            : new ScriptVariables(variableCount);
+        var machine = new ScriptMachine(host, registers, Opcodes, instructionBudget);
         machine.BeforeFetch = WrapLoopBeforeFetch;
         return machine;
     }
@@ -505,6 +510,18 @@ public sealed class Wild3EventVm
         };
     }
 
+    /// <summary>The text code that asks a question (<c>&lt;13&gt;N</c>).</summary>
+    public const byte ChoiceTag = 0x13;
+
+    /// <summary>The answers a question code offers: N listed answers, or Yes and No for code 9.</summary>
+    public static int ChoiceAnswers(int choice) => choice == 9 ? 2 : choice;
+
+    /// <summary>
+    /// Gives the answer to the question the waiting text asked: the script reads it as the accumulator, the first
+    /// answer as 0 (the library's bookshelf reads its book when <c>accumulator == 0</c>, the Yes).
+    /// </summary>
+    public void AnswerChoice(int answer) => _accumulator = answer;
+
     // ---- Expression evaluation (matching SCUS_972.03 0x171C10 / 0x171C40) ----
 
     private int EvalExpr(ScriptContext context)
@@ -563,7 +580,8 @@ public sealed class Wild3EventVm
                 int key = EvalExpr(context);
                 return key >= 0 && key < _stats26.Length ? _stats26[key] : 0;
             }
-            case 0x2A: return _world is not null ? _world.ActiveLeaderIndex : _stats2A[0];
+            // retail's reader for 0x2A (0x172300) returns 0 and reads nothing more
+            case 0x2A: return 0;
             default:
                 throw new ScriptFaultException(Name, context.Program.Name, tag, $"expr 0x{tag:X2}",
                     context.Reader.Address, context.Reader.Offset, []);
@@ -623,10 +641,9 @@ public sealed class Wild3EventVm
             }
             case 0x2A:
             {
-                int key = EvalExpr(context);
-                if (key == 0 && _world is not null && value >= 0 && value < _world.Party.Count)
-                    _world.ActiveLeaderIndex = value;
-                if (key >= 0 && key < _stats2A.Length) _stats2A[key] = value;
+                // retail's writer (0x172310) reads one operand it does not use, then hands tool `value` over
+                EvalExpr(context);
+                _world?.GiveTool(value);
                 break;
             }
             default:
@@ -734,13 +751,23 @@ public sealed class Wild3EventVm
     {
         ReadOnlySpan<byte> raw = context.Reader.ReadBytes(context.Reader.Remaining);
         int textLength = raw.Length > 0 ? raw.Length - 1 : 0;
-        string decoded = DecodeEventText(context, raw[..textLength], out string? inlineSpeaker, out int autoAdvanceFrames);
-        WaitingForMessage = true;
+        string decoded = DecodeEventText(context, raw[..textLength], out string? inlineSpeaker, out int autoAdvanceFrames, out int bust, out int choice, out List<int>? pageHolds);
+        bool goesOn = raw[..textLength].IndexOf((byte)0x15) >= 0 && autoAdvanceFrames == 120;
+        WaitingForMessage = !goesOn;
+        // a speaker named once in a scene keeps the name: the Hobgob Boss's later lines carry no header of their own
+        if (!string.IsNullOrEmpty(inlineSpeaker) && _speakerId >= 0) _speakerNames[_speakerId] = inlineSpeaker;
         string speaker = !string.IsNullOrEmpty(inlineSpeaker)
             ? inlineSpeaker
-            : (_catalog?.ResolveSpeakerName(_speakerId) ?? "");
-        context.Host.ShowMessage(new WildArmsMessage(speaker, _speakerId, decoded, allowAutoAdvance ? autoAdvanceFrames : 0));
-        context.Wait();
+            : _speakerId >= 0 && _speakerNames.TryGetValue(_speakerId, out string? named)
+                ? named
+                // the window's speaker number names a Drifter by itself (0 to 7); anyone else is named in the text
+                : _speakerId < Wild3Catalog.PeopleNameBase
+                    ? _world?.DrifterName(_speakerId % Wild3World.DrifterCount) ?? _catalog?.ResolveSpeakerName(_speakerId) ?? ""
+                    : "";
+        bool timed = allowAutoAdvance && !goesOn;
+        context.Host.ShowMessage(new WildArmsMessage(speaker, bust, decoded, timed ? autoAdvanceFrames : 0, choice, timed ? pageHolds : null));
+        // a text that ends in 0x15 leaves its window up and lets the script go on, as D50's Character Selection does
+        if (!goesOn) context.Wait();
     }
 
     private void OpAssign(ScriptContext context)
@@ -825,6 +852,7 @@ public sealed class Wild3EventVm
         int v5 = context.Variables.Count > 5 ? context.Variables[5] : 0;
         int v6 = context.Variables.Count > 6 ? context.Variables[6] : 0;
         context.Host.InvokeStageHook(hook, v1, v2, v3, v4, v5, v6);
+        // Hook 2005 is not a letterbox: the retail longplay shows no bars through the D50 opening, which calls it.
         switch (hook)
         {
             case 2002:
@@ -833,21 +861,26 @@ public sealed class Wild3EventVm
             case 2006:
                 context.Host.SetCameraPoint(v1 == 1, v2, v3, v4, v5);
                 break;
-            case 2005:
-                if (context.Variables.Count > 1)
-                    context.Host.SetLetterbox(context.Variables[1] != 0);
-                break;
-
             case 2020:
                 context.Host.SetActorAlpha(v1, v2);
                 break;
+            // 2029 is the field's own brightness, 2030 a party Drifter's by place in the party (the actor the script
+            // names -100 - place), 2031 and 2033 a stage actor's; 4096 is as built. D50's Character Selection sets the
+            // field to 1024 and lights the chosen Drifter at 4096 against the others at 1024.
             case 2029:
-                context.Host.SetActorTint(0, v1, v2, v3);
+                context.Host.SetFieldBrightness(v1, v2, v3);
                 break;
             case 2030:
+                context.Host.SetActorTint(-100 - v1, v2, v3, v4);
+                break;
             case 2031:
             case 2033:
                 context.Host.SetActorTint(v1, v2, v3, v4);
+                break;
+            // 2101 dresses an actor in another texture of the slice: Boot Hill's Hobgob Boss (72) shares the
+            // Hobgobs' model (slot 20) and wears the red texture 47 through (72, 47, 1). The third value is unread.
+            case 2101:
+                context.Host.SetActorTexture(v1, v2);
                 break;
             case 2087:
                 context.Host.ScaleActor(v1, v2, v3, v4);
@@ -953,6 +986,12 @@ public sealed class Wild3EventVm
         context.Host.PlaceActor(new WildArmsActorPlacement(actorId, x, y, z, rotX, rotY, rotZ, flags));
     }
 
+    /// <summary>
+    /// Starts a battle: a formation, an arena and a mode byte. The executable's handler (0x176940) hands all three
+    /// to its battle setup whatever the mode; mode 255 only skips its call of hook 2043 first, and it returns -1, which
+    /// stops the script for the frame. Gob's Hideout's
+    /// ambush is formation 18 in arena 6 with mode 0, and every dungeon names one battle with mode 0.
+    /// </summary>
     private void OpEffectBattle(ScriptContext context)
     {
         short id = context.Reader.ReadInt16();
@@ -962,8 +1001,13 @@ public sealed class Wild3EventVm
         var eff = new WildArmsScriptEffect(id, param, mode);
         LastScriptEffect = eff;
         context.Host.TriggerEffect(eff);
-        if (mode == 1 && id >= 0)
-            context.Host.StartBattle(id);
+        if (id >= 0)
+            context.Host.StartBattle(id, param);
+        // the handler returns -1 and the script yields there: the ambush's after-battle code (0x7A850F) fades the room
+        // back in and Virginia speaks only once the battle is over, as in the longplay (10:17)
+        WaitMode = 0;
+        WaitFrames = 1;
+        context.Wait();
     }
 
     private void OpPushArg(ScriptContext context)
@@ -1171,14 +1215,20 @@ public sealed class Wild3EventVm
         int subsysId = context.Variables.Count > 0 ? context.Variables[0] : _accumulator;
         LastSubsystem = subsysId;
         context.Host.InvokeSubsystem(subsysId);
+        // the retail handler gives the subsystem the frame and yields; the host holds the script while it is open
+        context.Wait();
     }
+
+    /// <summary>The arena number that names the battle map of the room a battle comes in.</summary>
+    public const int RoomBattleMap = 9998;
 
     private void OpBattleFormation(ScriptContext context)
     {
         short formationId = context.Reader.ReadInt16();
         LastEffectOrBattle = formationId;
+        // it names no arena: the battle is drawn on the room's own map, as opcode 0x1C's 9998 asks
         if (formationId >= 0)
-            context.Host.StartBattle(formationId);
+            context.Host.StartBattle(formationId, RoomBattleMap);
     }
 
     private void OpPartyRoster(ScriptContext context)
@@ -1193,12 +1243,27 @@ public sealed class Wild3EventVm
         context.Host.SetPartyRoster(roster);
     }
 
-    private string DecodeEventText(ScriptContext context, ReadOnlySpan<byte> text, out string? inlineSpeaker, out int autoAdvanceFrames)
+    /// <summary>Reads the digits of a <c>&lt;04&gt;</c> name and gives the name: person N is entry 8 + N.</summary>
+    private string PersonName(ReadOnlySpan<byte> text, ref int at)
+    {
+        int number = 0;
+        while (at < text.Length && text[at] >= (byte)'0' && text[at] <= (byte)'9')
+        {
+            number = number * 10 + (text[at] - (byte)'0');
+            at++;
+        }
+        return _catalog?.ResolveSpeakerName(Wild3Catalog.PeopleNameBase + number) ?? "";
+    }
+
+    private string DecodeEventText(ScriptContext context, ReadOnlySpan<byte> text, out string? inlineSpeaker, out int autoAdvanceFrames, out int bust, out int choice, out List<int>? pageHolds)
     {
         inlineSpeaker = null;
         autoAdvanceFrames = 0;
+        bust = -1;
+        choice = 0;
+        pageHolds = null;
         var builder = new StringBuilder(text.Length);
-        int at = 0;
+        int at = 0, pageStart = 0, pageHold = 0;
         while (at < text.Length)
         {
             byte c = text[at];
@@ -1246,9 +1311,44 @@ public sealed class Wild3EventVm
                         at++;
                     }
                     break;
+                case 0x01: // 0x01 + digit: a line the stage module's own code writes into the window
+                    at += at + 1 < text.Length ? 2 : 1;
+                    break;
+                case Wild3EventRecord.WindowTag: // 0x03 + digit: the name of that Drifter (0 Virginia, 1 Jet, 2 Clive, 3 Gallows)
+                    if (at + 1 < text.Length && text[at + 1] >= (byte)'0' && text[at + 1] <= (byte)'9')
+                    {
+                        int drifter = text[at + 1] - (byte)'0';
+                        if (_world?.DrifterName(drifter) is { } given) builder.Append(given);
+                        else if (_catalog is { } names && drifter < names.PartyNames.Count) builder.Append(names.PartyNames[drifter]);
+                        at += 2;
+                    }
+                    else
+                    {
+                        at++;
+                    }
+                    break;
                 case 0x05:
-                case 0x10:
                     at++;
+                    break;
+                case 0x10:
+                    // the window clears and the next page follows once this one's holds have run: Baskar's narration
+                    // ("Virginia Maxwell, age eighteen." <10> "Her life and the village…") turns its pages so. Before
+                    // an '@' the quote opens the page itself, past any tag with digits between them (room 7's
+                    // "@Yikes...<12><10><1F>00001@Rusty hinges").
+                    at++;
+                    int next = at;
+                    while (next < text.Length && text[next] is 0x19 or 0x1D or 0x1F or 0x09)
+                    {
+                        next++;
+                        while (next < text.Length && text[next] >= (byte)'0' && text[next] <= (byte)'9') next++;
+                    }
+                    if (next < text.Length && text[next] != (byte)'@' && !string.IsNullOrWhiteSpace(builder.ToString(pageStart, builder.Length - pageStart)))
+                    {
+                        builder.Append('\f');
+                        pageStart = builder.Length;
+                        (pageHolds ??= []).Add(pageHold);
+                        pageHold = 0;
+                    }
                     break;
                 case 0x1C: // Inline speaker name header override (e.g. <1C>Robber<11>)
                     at++;
@@ -1265,7 +1365,12 @@ public sealed class Wild3EventVm
                                 spk.Append(DecodeShiftJis((ushort)((sc << 8) | text[at + 1])));
                                 at += 2;
                             }
-                            else if (sc == 0x04 || sc == 0x19 || sc == 0x1D || sc == 0x1F)
+                            else if (sc == 0x04)
+                            {
+                                at++;
+                                spk.Append(PersonName(text, ref at));
+                            }
+                            else if (sc == 0x19 || sc == 0x1D || sc == 0x1F)
                             {
                                 at++;
                                 while (at < text.Length && text[at] >= (byte)'0' && text[at] <= (byte)'9') at++;
@@ -1284,8 +1389,18 @@ public sealed class Wild3EventVm
                         if (hasLetter) inlineSpeaker = trimmedSpk;
                     }
                     break;
-                case 0x04: // Inline speaker/actor macro (<04>NNN)
-                case 0x1D: // Inline window/speed tag (<1D>NNN, e.g. <1D>100)
+                case 0x04: // <04>NNN: the name of person NNN of Filgaia
+                    at++;
+                    builder.Append(PersonName(text, ref at));
+                    break;
+                case 0x1D: // <1D>NNN: the bust drawn in the window, a Drifter's below 100 and the stage's own person's from 100
+                {
+                    at++;
+                    int number = 0, digits = 0;
+                    while (at < text.Length && text[at] >= (byte)'0' && text[at] <= (byte)'9') { number = number * 10 + (text[at] - (byte)'0'); at++; digits++; }
+                    if (digits > 0) bust = number;
+                    break;
+                }
                 case 0x1F: // Inline voice/portrait ID (<1F>NNNNN, e.g. <1F>00305)
                     at++;
                     while (at < text.Length && text[at] >= (byte)'0' && text[at] <= (byte)'9') at++;
@@ -1301,8 +1416,13 @@ public sealed class Wild3EventVm
                         at++;
                     }
                     autoAdvanceFrames += num;
+                    pageHold += num;
                     break;
                 }
+                case ChoiceTag: // <13>N: the text asks a question; N answers are listed in it, and 9 asks Yes or No
+                    at++;
+                    if (at < text.Length && text[at] >= (byte)'0' && text[at] <= (byte)'9') choice = text[at++] - (byte)'0';
+                    break;
                 case 0x15: // Inline auto-close/continue marker
                     at++;
                     if (autoAdvanceFrames == 0) autoAdvanceFrames = 120;
@@ -1314,6 +1434,12 @@ public sealed class Wild3EventVm
                         builder.Append(DecodeShiftJis(sjis));
                         at += 2;
                     }
+                    else if (c == (byte)'\\' && at + 1 < text.Length && text[at + 1] is (byte)'(' or (byte)')')
+                    {
+                        // an escaped parenthesis is drawn as one; a bare one is the corner brackets of a title
+                        builder.Append(text[at + 1] == (byte)'(' ? '\uFF08' : '\uFF09');
+                        at += 2;
+                    }
                     else
                     {
                         if (c >= 0x20) builder.Append((char)c);
@@ -1322,9 +1448,10 @@ public sealed class Wild3EventVm
                     break;
             }
         }
-        string result = builder.ToString();
-        if (result.Length > 0 && (result[0] == '@' || result[0] == '*')) result = result[1..];
-        return result;
+        pageHolds?.Add(pageHold);
+        // '@' opens a page drawn under the opening corner quote, with a speaker or without (the book's pages in d01),
+        // and stays for the field to draw; '*' opens a notice and is drawn as it is
+        return builder.ToString();
     }
 
     private static string DecodeShiftJis(ushort sjis)

@@ -38,18 +38,30 @@ namespace Wol.Games.Wild3;
 /// disc holds 133 of them over its seventy-eight images, and every one of them gives the same two numbers, 128 and 258.
 /// </para>
 /// </summary>
-/// <summary>One 32-byte actor or prop definition from a stage event image's <c>Header[1]</c> table.</summary>
+/// <summary>
+/// One 32-byte actor or prop definition from a stage event image's <c>Header[1]</c> table. Definition n names event
+/// entry n at +0xC; the field reads two words of flags beside it when the player meets the object (0x177da0):
+/// <see cref="ContactFlags"/> (+0x12) and <see cref="EventFlags"/> (+0x14).
+/// </summary>
 public readonly record struct Wild3StageActorDef(
     int ActorId,
     short ModelSlot,
     short Flags,
-    short SubFlags)
+    short SubFlags,
+    short ContactFlags = 0,
+    short EventFlags = 0)
 {
+    /// <summary>The object's event starts as soon as the player touches it (+0x14 bit 0), as a door's does.</summary>
+    public bool StartsOnContact => (EventFlags & 1) != 0;
+
     /// <summary>True when this entry represents a rigged NPC character (<c>0xC000</c>).</summary>
     public bool IsCharacter => Flags == -16384;
 
-    /// <summary>True when this entry represents a dynamic stage-model prop (<c>0x8000</c>).</summary>
-    public bool IsStageModel => Flags == -32768;
+    /// <summary>
+    /// True when this entry is one of the slice's pool models (bit 15 without bit 14): room 7's doors, plank and candle
+    /// stand, among them entry 51's 0xA012 beside entry 57's 0x8000 at the same place.
+    /// </summary>
+    public bool IsStageModel => (Flags & 0xC000) == 0x8000;
 }
 
 public sealed class Wild3EventImage
@@ -212,6 +224,59 @@ public sealed class Wild3EventImage
 
     /// <summary>The stage's own records: its messages and the data they hold.</summary>
     public IReadOnlyList<Wild3EventRecord> Records { get; }
+
+    /// <summary>A bust's width in pixels: every bust is 192 by 128 pixels of one byte each.</summary>
+    public const int BustWidth = 192;
+
+    /// <summary>A bust's height in pixels.</summary>
+    public const int BustHeight = 128;
+
+    /// <summary>The first bust number of the stage's own people; a number below it names a Drifter's bust.</summary>
+    public const int PeopleBustBase = 100;
+
+    /// <summary>How many of the Drifters' busts the image holds: from its table's first address to its second.</summary>
+    public int DrifterBustCount => BustCount(Tables[0], Tables[1]);
+
+    /// <summary>How many busts of the stage's own people the image holds: from its table's second address to the
+    /// address its header's eighth word names.</summary>
+    public int PeopleBustCount => BustCount(Tables[1], Header[7]);
+
+    /// <summary>
+    /// Decodes bust <paramref name="number"/> as a text's <c>&lt;1D&gt;</c> names it into 192 by 128 RGBA pixels, or
+    /// null when the image holds no such bust. A block of busts opens with its own 256 colours in the console's order
+    /// and the busts follow it one after another, each a row-major picture of colour numbers; colour 0 is clear.
+    /// </summary>
+    public byte[]? DecodeBust(int number)
+    {
+        bool people = number >= PeopleBustBase;
+        int index = people ? number - PeopleBustBase : number;
+        uint block = people ? Tables[1] : Tables[0];
+        if (index < 0 || index >= (people ? PeopleBustCount : DrifterBustCount)) return null;
+        ReadOnlySpan<byte> bytes = _file.Span;
+        int colours = Offset + OffsetInImage(block);
+        int pixels = colours + PaletteCount * 4 + index * BustWidth * BustHeight;
+        byte[] rgba = new byte[BustWidth * BustHeight * 4];
+        for (int i = 0; i < BustWidth * BustHeight; i++)
+        {
+            int c = bytes[pixels + i];
+            // the console keeps a colour table's eight-colour runs 8 to 15 and 16 to 23 of every 32 swapped
+            int stored = (c & 0x18) == 0x08 ? c + 8 : (c & 0x18) == 0x10 ? c - 8 : c;
+            int at = colours + stored * 4;
+            rgba[i * 4] = bytes[at];
+            rgba[i * 4 + 1] = bytes[at + 1];
+            rgba[i * 4 + 2] = bytes[at + 2];
+            rgba[i * 4 + 3] = (byte)Math.Min(255, bytes[at + 3] * 2);
+        }
+        return rgba;
+    }
+
+    private int BustCount(uint from, uint to)
+    {
+        long length = (long)to - from - PaletteCount * 4;
+        const int bust = BustWidth * BustHeight;
+        if (from < AddressBase || length < bust || length % bust != 0) return 0;
+        return OffsetInImage(to) <= Span ? (int)(length / bust) : 0;
+    }
 
     /// <summary>The raw bytes of this stage's event image, loaded at <see cref="AddressBase"/>.</summary>
     public ReadOnlyMemory<byte> EventBytes => _file.Slice(Offset, Span);
@@ -776,7 +841,9 @@ public sealed class Wild3EventImage
             short modelSlot = BinaryPrimitives.ReadInt16LittleEndian(file.Slice(at + 4, 2));
             short flags = BinaryPrimitives.ReadInt16LittleEndian(file.Slice(at + 22, 2));
             short subFlags = BinaryPrimitives.ReadInt16LittleEndian(file.Slice(at + 26, 2));
-            defs.Add(new Wild3StageActorDef(i, modelSlot, flags, subFlags));
+            short contactFlags = BinaryPrimitives.ReadInt16LittleEndian(file.Slice(at + 18, 2));
+            short eventFlags = BinaryPrimitives.ReadInt16LittleEndian(file.Slice(at + 20, 2));
+            defs.Add(new Wild3StageActorDef(i, modelSlot, flags, subFlags, contactFlags, eventFlags));
         }
         return defs;
     }

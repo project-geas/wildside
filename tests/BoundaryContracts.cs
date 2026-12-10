@@ -182,8 +182,9 @@ public partial class BoundaryContracts : Node
             battle.PartyAttack(0, 0);
             if (battle.Outcome != Wild3BattleOutcome.Victory)
                 throw new InvalidOperationException($"Expected battle victory after 51 damage to 50 HP enemy; got {battle.Outcome}.");
-            if (worldB.Gella != 12495)
-                throw new InvalidOperationException($"Expected Gella 12495 (1.5x zero-damage bonus) after victory; got {worldB.Gella}.");
+            // the longplay's bonus rate stays x 1.0 for an unhurt party (10:16)
+            if (worldB.Gella != 12445)
+                throw new InvalidOperationException($"Expected Gella 12445 (the enemy's 100 at the longplay's x 1.0 rate) after victory; got {worldB.Gella}.");
 
             // Guard and Item healing in Wild3Battle.
             worldB.SetItemCount(0, 2);
@@ -209,17 +210,20 @@ public partial class BoundaryContracts : Node
             // Wild3EventVm bound to Wild3World mutates Gella (0x21) and Items (0x22) directly in place.
             var unifiedVm = new Wild3EventVm(worldB);
             var unifiedMachine = unifiedVm.Create(eventHost, 16, 64);
-            // ASSIGN Gella = 500; ASSIGN Item[0] = 9; RET
+            // ASSIGN Gella = 500; ASSIGN Item[0] = 9; ASSIGN tool[0] = 3 (retail's 0x2A writer hands the boomerang over); RET
             byte[] unifiedCode =
             [
                 0x08, 0x10, 0xF4, 0x01, 0x21,
                 0x08, 0x10, 0x09, 0x00, 0x22, 0x10, 0x00, 0x00,
+                0x08, 0x10, 0x03, 0x00, 0x2A, 0x10, 0x00, 0x00,
                 0x00,
             ];
             unifiedMachine.Start(new ScriptProgram(Wild3EventVm.Name, "unified", Wild3EventImage.AddressBase, unifiedCode, [0], 0), 0);
             unifiedMachine.Run();
             if (worldB.Gella != 500 || worldB.GetItemCount(0) != 9)
                 throw new InvalidOperationException($"Wild3EventVm did not mutate Wild3World directly: Gella={worldB.Gella}, Item[0]={worldB.GetItemCount(0)}.");
+            if (worldB.ToolInSlot(1, 0) != 3 || worldB.ToolInSlot(0, 0) != -1)
+                throw new InvalidOperationException("Assigning tool 3 through tag 0x2A must put the boomerang in Jet's first slot and leave the rest empty.");
 
             // Shift-JIS 2-byte event text decoding: 0x8163 ("...") and 0x8260 ("A") and 0x8149 ("!").
             var sjisHost = new RecordingHost();
@@ -270,7 +274,7 @@ public partial class BoundaryContracts : Node
             worldB.EquipMedium(0, 1); // Moor Gault (Fire)
             worldB.Party[0].Status = Wild3Status.Poison;
             byte[] savedV5 = worldB.SaveToBytes();
-            var worldC = new Wild3World(64);
+            var worldC = new Wild3World(64) { ExperienceTable = [100, 300, 600, 1000, 1500, 2100] };
             worldC.LoadFromBytes(savedV5);
             if (worldC.Party[0].EquippedMediumId != 1 || worldC.Party[0].Status != Wild3Status.Poison || Math.Abs(worldC.PlayTimeSeconds - 123.5) > 0.01)
                 throw new InvalidOperationException("Wild3World v5 save/load did not preserve Guardian Medium, Status, and PlayTime.");
@@ -296,8 +300,9 @@ public partial class BoundaryContracts : Node
             int magHit = elemBattle.EnemyMagicAttack(0, 0);
             if (magHit <= 0) throw new InvalidOperationException("EnemyMagicAttack did not deal magic damage.");
             worldC.Party[0].Fp = 100;
+            worldC.Party[0].Experience = worldC.ExperienceTable[Math.Clamp(worldC.Party[0].Level - 1, 0, worldC.ExperienceTable.Count - 1)] - 1;
             int sumDmg = elemBattle.PartySummonGuardian(0);
-            if (sumDmg <= 0 || elemBattle.Outcome != Wild3BattleOutcome.Victory || elemBattle.LastGainedExp != 525 || elemBattle.LeveledUpMembers.Count == 0)
+            if (sumDmg <= 0 || elemBattle.Outcome != Wild3BattleOutcome.Victory || elemBattle.LastGainedExp != 350 || elemBattle.LeveledUpMembers.Count == 0)
                 throw new InvalidOperationException($"Guardian Summon / Victory summary failed: sumDmg={sumDmg}, outcome={elemBattle.Outcome}, exp={elemBattle.LastGainedExp}.");
 
             // Round 4: Personal Skills (PS Points), Wild3Shop Buy/Sell, Lock On, Extension, Analyze, Gimel Coin Retry, Migrant Seal, Radar Discovery (save v6).
@@ -335,8 +340,8 @@ public partial class BoundaryContracts : Node
                 20,
                 worldD,
                 [
-                    new Wild3Enemy("Boss", 500, 999, 10, 100, 100, level: 10, weakElement: Wild3Element.Fire),
-                    new Wild3Enemy("Add", 300, 10, 10, 50, 50, level: 8, weakElement: Wild3Element.Fire),
+                    new Wild3Enemy("Boss", 5000, 999, 10, 100, 100, level: 10, weakElement: Wild3Element.Fire),
+                    new Wild3Enemy("Add", 3000, 10, 10, 50, 50, level: 8, weakElement: Wild3Element.Fire),
                 ],
                 randomSeed: 3);
             if (forceBattle.AnalyzeEnemy(0) is not { Name: "Boss", WeakElement: Wild3Element.Fire })
@@ -374,6 +379,9 @@ public partial class BoundaryContracts : Node
             if (worldE.Party[0].EquippedGearId != Wild3ItemIds.SheriffStar || worldE.ActiveTransport != Wild3Transport.Horse || !worldE.HasDefeatedMonster(10))
                 throw new InvalidOperationException("Wild3World v7 save/load did not preserve Gear, Transport, and Bestiary.");
 
+            // Armordrake's DEF 187 asks the strength of the party that meets it: the retail attack is ATT x 2 - DEF
+            int openingAttack = worldE.Party[0].Attack;
+            worldE.Party[0].Attack = 200;
             var bossBattle = new Wild3Battle(8, worldE, [new Wild3Enemy("Armordrake", 7000, 149, 187, 0, 0, level: 29, reflex: 84)], randomSeed: 5);
             if (!bossBattle.IsBossBattle || bossBattle.Escape())
                 throw new InvalidOperationException("Boss battle (Armordrake) allowed Escape.");
@@ -398,6 +406,7 @@ public partial class BoundaryContracts : Node
             int repDmg = bossBattle.PartyReplay(0, 0, 50);
             if (repDmg <= 0 || worldE.Party[0].Bullets != 0)
                 throw new InvalidOperationException($"PartyReplay failed: dmg={repDmg}, bullets={worldE.Party[0].Bullets}.");
+            worldE.Party[0].Attack = openingAttack;
             worldE.Party[0].Fp = 100;
             int finestDmg = bossBattle.PartyFinestArts(0, 0);
             if (finestDmg <= 0 || worldE.Party[0].Fp != 0)
@@ -627,7 +636,7 @@ public partial class BoundaryContracts : Node
                 throw new InvalidOperationException("PartyCrossfire or Battle Log failed.");
             if (!tacBattle.PartyCover(1, 0) || !tacBattle.EnemyShiftWeakness(0, Wild3Element.Water))
                 throw new InvalidOperationException("PartyCover or EnemyShiftWeakness failed.");
-            if (!tacBattle.EnemyCallReinforcement(new Wild3Enemy("Imp", 50, 8, 4, 10, 10)) || tacBattle.Enemies.Count != 2)
+            if (!tacBattle.EnemyCallReinforcement(new Wild3Enemy("Imp", 50, 40, 4, 10, 10)) || tacBattle.Enemies.Count != 2)
                 throw new InvalidOperationException("EnemyCallReinforcement failed.");
             if (tacBattle.EnemySelfDestruct(1) <= 0 || tacBattle.Enemies[1].Alive)
                 throw new InvalidOperationException("EnemySelfDestruct failed.");
@@ -813,7 +822,7 @@ public partial class BoundaryContracts : Node
             // Phase 159: Sea of Sand Sandcraft combat parity (Cannon/Torpedo/Beam loadouts & Cannon/Hull upgrades).
             {
                 var wFoot = new Wild3World(64) { Gella = 5000 };
-                wFoot.Party.Add(new Wild3PartyMember("Virginia", 10, 500, 30, 30, 20, maxBullets: 6));
+                wFoot.Party.Add(new Wild3PartyMember("Virginia", 10, 500, 30, 150, 20, maxBullets: 6));
                 var bFoot = new Wild3Battle(0, wFoot, [new Wild3Enemy("SandWorm", 5000, 60, 200, 0, 0, magicDefense: 20)], randomSeed: 11);
                 if (bFoot.IsSandcraftBattle) throw new InvalidOperationException("Foot battle flagged IsSandcraftBattle.");
                 int footDmg = bFoot.PartyAttack(0, 0);
@@ -826,12 +835,22 @@ public partial class BoundaryContracts : Node
                 wSand.UpgradeSandcraft(cannon: true);  // Cannon Lv2
                 wSand.UpgradeSandcraft(cannon: false);
                 wSand.UpgradeSandcraft(cannon: false); // Hull Lv2
-                wSand.Party.Add(new Wild3PartyMember("Virginia", 10, 500, 30, 30, 20, maxBullets: 6));
+                wSand.Party.Add(new Wild3PartyMember("Virginia", 10, 500, 30, 150, 20, maxBullets: 6));
                 var bSand = new Wild3Battle(0, wSand, [new Wild3Enemy("SandWorm", 5000, 60, 200, 0, 0, magicDefense: 20)], randomSeed: 11);
                 if (!bSand.IsSandcraftBattle) throw new InvalidOperationException("Sandcraft battle did not set IsSandcraftBattle.");
-                int cannonDmg = bSand.PartyAttack(0, 0);
-                wSand.SandcraftWeapon = Wild3SandcraftWeapon.Torpedo;
-                int torpedoDmg = bSand.PartyAttack(0, 0);
+                // the retail attack rolls 80 to 119 percent and may land a critical: the weapons are weighed over twenty fights
+                int cannonDmg = 0, torpedoDmg = 0;
+                for (int seed = 1; seed <= 20; seed++)
+                {
+                    wSand.Party[0].Bullets = wSand.Party[0].MaxBullets;
+                    wSand.SandcraftWeapon = Wild3SandcraftWeapon.Cannon;
+                    cannonDmg += new Wild3Battle(0, wSand, [new Wild3Enemy("SandWorm", 5000, 60, 200, 0, 0, magicDefense: 20)], randomSeed: seed).PartyAttack(0, 0);
+                    wSand.Party[0].Bullets = wSand.Party[0].MaxBullets;
+                    wSand.SandcraftWeapon = Wild3SandcraftWeapon.Torpedo;
+                    torpedoDmg += new Wild3Battle(0, wSand, [new Wild3Enemy("SandWorm", 5000, 60, 200, 0, 0, magicDefense: 20)], randomSeed: seed).PartyAttack(0, 0);
+                }
+                cannonDmg /= 20;
+                torpedoDmg /= 20;
                 int sandTaken = bSand.EnemyAttack(0, 0);
                 if (cannonDmg <= footDmg)
                     throw new InvalidOperationException($"Sandcraft Cannon Lv2 did not beat Foot damage: foot={footDmg}, cannon={cannonDmg}.");
@@ -892,23 +911,34 @@ public partial class BoundaryContracts : Node
                     throw new InvalidOperationException($"MonsterEncyclopedia auto-analyze mismatch: known={eKnown.Analyzed}, unknown={eUnknown.Analyzed}.");
             }
 
-            // Phase 163: Retail 3-tier ECN encounter evaluation & Migrant Seal danger scaling in Wild3World.
+            // the "!" as the executable judges it (0x1F8060): the Migrant Level against the formation's level, the gauge
+            // covering a shortfall, which a cancel spends
             {
-                var wEcn = new Wild3World(64) { MigrantLevel = 1, EncounterGauge = 1, CurrentChapter = 2 };
-                if (wEcn.CurrentEncounterDangerLevel != 3 || wEcn.EvaluateEncounterTier() != Wild3EncounterTier.WhiteCancellable)
-                    throw new InvalidOperationException("Ch.2 Migrant Lv1 with 1 ECN should be WhiteCancellable (danger=3).");
-                if (!wEcn.TryCancelEncounter() || wEcn.EncounterGauge != 0)
-                    throw new InvalidOperationException("WhiteCancellable cancel did not decrement ECN to 0.");
-                if (wEcn.EvaluateEncounterTier() != Wild3EncounterTier.RedForced || wEcn.TryCancelEncounter())
-                    throw new InvalidOperationException("0 ECN below danger level should be RedForced and uncancellable.");
+                var wEcn = new Wild3World(64) { MigrantLevel = 1, EncounterGauge = 3 };
+                if (wEcn.EvaluateEncounterTier(3) != Wild3EncounterTier.WhiteCancellable)
+                    throw new InvalidOperationException("Migrant Lv1 with 3 in the gauge should cancel a level 3 battle white.");
+                if (!wEcn.TryCancelEncounter(3) || wEcn.EncounterGauge != 1)
+                    throw new InvalidOperationException("A white cancel should spend the two levels the party falls short by.");
+                if (wEcn.EvaluateEncounterTier(3) != Wild3EncounterTier.RedForced || wEcn.TryCancelEncounter(3))
+                    throw new InvalidOperationException("A gauge of 1 short by 2 should be red and not cancel.");
+                if (wEcn.EvaluateEncounterTier(2) != Wild3EncounterTier.WhiteCancellable)
+                    throw new InvalidOperationException("A gauge of 1 short by 1 should be white.");
                 wEcn.SetItemCount(Wild3ItemIds.MigrantSeal, 2);
-                wEcn.UseMigrantSealItem(); // Lv2
-                wEcn.UseMigrantSealItem(); // Lv3 == dangerLevel 3 -> GreenFree!
-                if (wEcn.EvaluateEncounterTier() != Wild3EncounterTier.GreenFree)
-                    throw new InvalidOperationException("Migrant Lv3 in Ch.2 (danger=3) should be GreenFree.");
+                wEcn.UseMigrantSealItem();
+                wEcn.UseMigrantSealItem();
                 int gaugeBefore = wEcn.EncounterGauge;
-                if (!wEcn.TryCancelEncounter() || wEcn.EncounterGauge != gaugeBefore)
-                    throw new InvalidOperationException("GreenFree cancel should succeed with 0 ECN cost.");
+                if (wEcn.EvaluateEncounterTier(3) != Wild3EncounterTier.GreenFree || !wEcn.TryCancelEncounter(3) || wEcn.EncounterGauge != gaugeBefore)
+                    throw new InvalidOperationException("Migrant Lv3 against a level 3 battle should be green and free.");
+                // the gauge holds 10, and 10 more for each of up to four of item 96 (0x18CE70)
+                if (wEcn.EncounterGaugeLimit != 10)
+                    throw new InvalidOperationException("The encounter gauge should hold 10 with no item 96.");
+                wEcn.SetItemCount(Wild3ItemIds.EncounterGaugeWidener, 2);
+                wEcn.RechargeEncounterGauge(100);
+                if (wEcn.EncounterGaugeLimit != 30 || wEcn.EncounterGauge != 30)
+                    throw new InvalidOperationException($"Two of item 96 should let the gauge hold 30, not {wEcn.EncounterGauge}.");
+                wEcn.SetItemCount(Wild3ItemIds.EncounterGaugeWidener, 9);
+                if (wEcn.EncounterGaugeLimit != 50)
+                    throw new InvalidOperationException("The encounter gauge stops at 50.");
             }
 
             // Phase 164: Retail Glass (2x magic damage) & Disease (blocks VIT auto-heal & camp berries, cured by Nectar) contract.
@@ -1018,8 +1048,8 @@ public partial class BoundaryContracts : Node
                     throw new InvalidOperationException("PartyRemedyArcana did not cure Disease.");
                 eS2.Hp = 1;
                 bS2.PartyAttack(0, 0);
-                if (!bS2.BonusTags.Contains("Force Mastery (+0.5x)"))
-                    throw new InvalidOperationException("Support Arcana did not award Force Mastery (+0.5x) bonus tag.");
+                if (bS2.BonusTags.Contains("Force Mastery (+0.5x)"))
+                    throw new InvalidOperationException("Support Arcana tagged a Force bonus; the longplay's rate stays x 1.0 after a Force.");
             }
 
             // Phase 168: CounterRank scaling, Medium ATP, TotalDamageDealt, LastCounterDamage & Paralysis block contract.
@@ -1140,6 +1170,24 @@ public partial class BoundaryContracts : Node
                     throw new InvalidOperationException("PartyCureBestStatusItem did not use Magicleanser for Glass.");
             }
 
+            // The executable's spell damage: (MAG x 2 - MGR) x 3/4 at 80 to 119 percent, tripled on a weakness. Gallows
+            // (MAG 36 here) casting Refrigerate on the water-weak Pillbug (MGR 2) gives 52 before the spread, so 123 to
+            // 183, which holds the longplay's 135 and 181.
+            {
+                var wSp = new Wild3World(64);
+                wSp.Party.Add(new Wild3PartyMember("Gallows", 4, 157, 30, 24, 26) { Magic = 36, MagicDefense = 32 });
+                for (int seed = 0; seed < 40; seed++)
+                {
+                    var bug = new Wild3Enemy("Pillbug", 54000, 15, 64, 0, 0, magicDefense: 2,
+                        affinities: new Wild3ElementAffinities(Water: Wild3Affinity.Weak));
+                    var bSp = new Wild3Battle(0, wSp, [bug], randomSeed: seed);
+                    wSp.Party[0].Fp = 100;
+                    int hit = bSp.PartyArcana(0, 0, 10, Wild3Element.Water);
+                    if (hit < 3 * (52 * 80 / 100) || hit > 3 * (52 * 119 / 100) || hit % 3 != 0)
+                        throw new InvalidOperationException($"Refrigerate on a water-weak MGR 2 foe at MAG 36 hit for {hit}, outside the executable's 123 to 183.");
+                }
+            }
+
             // Phase 176: Wild3Battle.LastElementalAffinity (Weak, Resist, Null, Absorb) contract.
             {
                 var wEl = new Wild3World(64);
@@ -1252,40 +1300,50 @@ public partial class BoundaryContracts : Node
                 if (wMax.Party[0].Fp != 100)
                     throw new InvalidOperationException($"Lv100 drifter did not start battle at 100 FP (got {wMax.Party[0].Fp}).");
                 bMax.PartyAttack(0, 0);
-                if (bMax.Outcome != Wild3BattleOutcome.Victory || wMax.Party[0].Level != 100 || wMax.Party[0].Experience != 0)
+                if (bMax.Outcome != Wild3BattleOutcome.Victory || wMax.Party[0].Level != 100)
                     throw new InvalidOperationException($"Lv100 battle victory exceeded cap: lv={wMax.Party[0].Level}, exp={wMax.Party[0].Experience}.");
             }
 
-            // Phase 184: Wild3PartyMember.ExpToNextLevel progression & Lv100 zero-remaining contract.
+            // EXP is a running total measured against a cumulative table (the disc's opens 7, 26, 63).
             {
+                int[] levels = [7, 26, 63];
                 var mExp = new Wild3PartyMember("Jet", 1, 200, 30, 26, 15, maxBullets: 5);
-                if (mExp.ExpToNextLevel != 100)
-                    throw new InvalidOperationException($"Expected 100 EXP to Lv2, got {mExp.ExpToNextLevel}.");
-                mExp.Experience = 40;
-                if (mExp.ExpToNextLevel != 60)
-                    throw new InvalidOperationException($"Expected 60 EXP remaining at 40/100, got {mExp.ExpToNextLevel}.");
-                mExp.Experience = 0;
-                mExp.ApplyLevelUp(); // Lv2
-                if (mExp.ExpToNextLevel != 200)
-                    throw new InvalidOperationException($"Expected 200 EXP to Lv3, got {mExp.ExpToNextLevel}.");
+                mExp.Experience = 4;
+                if (mExp.ExpToNextLevel(levels) != 3)
+                    throw new InvalidOperationException($"Expected NXT 3 at 4 EXP on level 1 as the longplay shows, got {mExp.ExpToNextLevel(levels)}.");
+                var wLv = new Wild3World(64) { ExperienceTable = levels };
+                wLv.Party.Add(mExp);
+                var bLv = new Wild3Battle(0, wLv, [new Wild3Enemy("Gob", 1, 1, 0, 0, 30)], randomSeed: 5);
+                bLv.PartyAttack(0, 0);
+                if (bLv.Outcome != Wild3BattleOutcome.Victory || mExp.Experience < 34 || mExp.Level != 3 || mExp.ExpToNextLevel(levels) != 63 - mExp.Experience)
+                    throw new InvalidOperationException($"34 EXP or more in all did not make level 3 counting to 63: lv={mExp.Level} exp={mExp.Experience}.");
                 mExp.Level = Wild3PartyMember.MaxLevel;
-                if (mExp.ExpToNextLevel != 0)
-                    throw new InvalidOperationException($"Expected 0 EXP remaining at Lv100, got {mExp.ExpToNextLevel}.");
+                if (mExp.ExpToNextLevel(levels) != 0)
+                    throw new InvalidOperationException("Expected 0 EXP remaining at Lv100.");
             }
 
-            // Phase 185: Retail party Luck item-drop bonus (+20% on Best Luck -> 80% base becomes guaranteed 100% drop).
+            // the drop: the executable's victory (0x1FF6C4) draws below 100 against the enemy's own rate, luck aside,
+            // and the spoils stop at 24
             {
                 var wLk = new Wild3World(64);
                 wLk.Party.Add(new Wild3PartyMember("Virginia", 5, 300, 30, 30, 15, maxBullets: 6) { Luck = Wild3Luck.Best });
                 for (int trial = 0; trial < 10; trial++)
                 {
                     wLk.Party[0].Bullets = 6;
-                    var eLk = new Wild3Enemy("Goblin", 1, 5, 0, 10, 10, dropItemId: Wild3ItemIds.HealBerry, dropRate: 80);
-                    var bLk = new Wild3Battle(0, wLk, [eLk], randomSeed: 100 + trial);
+                    var always = new Wild3Enemy("Goblin", 1, 5, 0, 10, 10, dropItemId: Wild3ItemIds.HealBerry, dropRate: 100);
+                    var bLk = new Wild3Battle(0, wLk, [always], randomSeed: 100 + trial);
                     bLk.PartyAttack(0, 0);
                     if (bLk.Outcome != Wild3BattleOutcome.Victory || bLk.DroppedItems.Count != 1 || bLk.DroppedItems[0] != Wild3ItemIds.HealBerry)
-                        throw new InvalidOperationException($"Best Luck (+20%) did not guarantee 80% base drop on trial {trial}.");
+                        throw new InvalidOperationException($"A rate of 100 did not leave its item on trial {trial}.");
+                    wLk.Party[0].Bullets = 6;
+                    var never = new Wild3Enemy("Goblin", 1, 5, 0, 10, 10, dropItemId: Wild3ItemIds.HealBerry, dropRate: 0);
+                    var bNo = new Wild3Battle(0, wLk, [never], randomSeed: 200 + trial);
+                    bNo.PartyAttack(0, 0);
+                    if (bNo.DroppedItems.Count != 0)
+                        throw new InvalidOperationException($"Best Luck made a rate of 0 leave an item on trial {trial}; retail draws against the rate alone.");
                 }
+                if (Wild3Battle.SpoilsLimit != 24)
+                    throw new InvalidOperationException("A victory's spoils stop at 24 in the executable (0x5BECEE).");
             }
 
             // Phase 186: Retail 20/20 Millennium Puzzles EX File Key milestone & unified quest counter properties.
@@ -1451,18 +1509,21 @@ public partial class BoundaryContracts : Node
                 wF.Party[0].Hp = 400; // 100 missing HP
                 int effAtk0 = (30 + medAtp) * 130 / 100;
                 int effAtk1 = 30 * 130 / 100;
-                int expectedValiant = effAtk0 * 2 * 100 / 150 + 100;
+                // the retail attack (ATT x 2 - DEF 50) at 80 to 119 percent, and the 100 missing HP on top
+                int valiantLow = Math.Max(0, effAtk0 * 2 - 50) * 80 / 100 + 100;
+                int valiantHigh = Math.Max(0, effAtk0 * 2 - 50) * 119 / 100 + 100;
                 int valiantDmg = bF.PartyValiant(0, 0, 50);
-                if (medAtp <= 0 || valiantDmg != expectedValiant || bF.TotalDamageDealt != expectedValiant)
-                    throw new InvalidOperationException($"PartyValiant parity mismatch: dmg={valiantDmg}, expected={expectedValiant}, tracked={bF.TotalDamageDealt}.");
+                if (medAtp <= 0 || valiantDmg < valiantLow || valiantDmg > valiantHigh || bF.TotalDamageDealt != valiantDmg)
+                    throw new InvalidOperationException($"PartyValiant parity mismatch: dmg={valiantDmg}, expected {valiantLow} to {valiantHigh}, tracked={bF.TotalDamageDealt}.");
                 wF.Party[0].Fp = 100; wF.Party[1].Fp = 100;
                 int divideDmg = bF.PartyDivide(0, 25);
                 if (divideDmg != effAtk0 * 3)
                     throw new InvalidOperationException($"PartyDivide parity mismatch: dmg={divideDmg}, expected={effAtk0 * 3}.");
                 int crossDmg = bF.PartyCrossfire(0, 1, 0);
-                int expectedCross = (effAtk0 + effAtk1) * 3 * 100 / 150;
-                if (crossDmg != expectedCross)
-                    throw new InvalidOperationException($"PartyCrossfire parity mismatch: dmg={crossDmg}, expected={expectedCross}.");
+                // half again on the pair's retail attack, ((ATT + ATT) x 2 - DEF 50) at 80 to 119 percent
+                int crossBase = Math.Max(0, (effAtk0 + effAtk1) * 2 - 50) * 3 / 2;
+                if (crossDmg < crossBase * 80 / 100 || crossDmg > crossBase * 119 / 100)
+                    throw new InvalidOperationException($"PartyCrossfire parity mismatch: dmg={crossDmg}, expected {crossBase * 80 / 100} to {crossBase * 119 / 100}.");
             }
             // Phase 198: Sandcraft weapon loadout cycling and active transport upgrade summary.
             {
@@ -1647,8 +1708,8 @@ public partial class BoundaryContracts : Node
                 if (bR.Turn != 0 || bR.TotalDamageTaken != 0 || bR.PartyProtected || eR.DefenseHalved || eR.SpeedHalved || eR.Charged)
                     throw new InvalidOperationException("RetryWithGimelCoin did not fully reset per-battle state.");
                 bR.PartyAttack(0, 0); // Clean 1-shot Victory on retry
-                if (bR.Outcome != Wild3BattleOutcome.Victory || bR.BonusMultiplier < 1.5f)
-                    throw new InvalidOperationException($"Clean Gimel Coin retry should earn No Damage bonus: mult={bR.BonusMultiplier}.");
+                if (bR.Outcome != Wild3BattleOutcome.Victory || bR.BonusMultiplier != 1.0f)
+                    throw new InvalidOperationException($"A clean Gimel Coin retry should win at the longplay's x 1.0 rate: mult={bR.BonusMultiplier}.");
             }
             // Phase 214: Wild3Battle.PartyUseItem guards KO, Disease, and full-HP targets before consuming berries.
             {
@@ -1751,7 +1812,7 @@ public partial class BoundaryContracts : Node
                 if (!bRef.PartyReflectArcana(0, 0, 25))
                     throw new InvalidOperationException("PartyReflectArcana failed.");
                 int dmgToParty = bRef.EnemyMagicAttack(0, 0);
-                if (dmgToParty != 0 || bRef.LastReflectedDamage != 45 || bRef.TotalDamageDealt != 45 || bRef.Outcome != Wild3BattleOutcome.Victory || bRef.BonusMultiplier < 2.0f)
+                if (dmgToParty != 0 || bRef.LastReflectedDamage != 45 || bRef.TotalDamageDealt != 45 || bRef.Outcome != Wild3BattleOutcome.Victory || bRef.BonusMultiplier != 1.0f)
                     throw new InvalidOperationException($"Reflect parity mismatch: dmg={dmgToParty}, ref={bRef.LastReflectedDamage}, dealt={bRef.TotalDamageDealt}, mult={bRef.BonusMultiplier}.");
             }
             // Phase 222: Single authoritative ResolveStatusCureMask (Pinwheel=Confusion, PeppyAcorn=Sleep) and healthy-target guards.
@@ -1814,7 +1875,8 @@ public partial class BoundaryContracts : Node
                 if (!bHy.FormatMemberBuffTags(0).Contains("[HYPER]"))
                     throw new InvalidOperationException("FormatMemberBuffTags missing [HYPER].");
                 int hyperPierce = bHy.PartyPierceShot(0, 0, 15);
-                if (hyperPierce != basePierce * 2)
+                // each shot rolls the retail 80 to 119 percent afresh, so the doubled shot lies within that roll of twice the first
+                if (hyperPierce < basePierce * 2 * 80 / 119 || hyperPierce > basePierce * 2 * 119 / 80)
                     throw new InvalidOperationException($"PartyPierceShot Hyper mismatch: base={basePierce}, hyper={hyperPierce}.");
                 if (bHy.FormatMemberBuffTags(0).Contains("[HYPER]"))
                     throw new InvalidOperationException("PartyPierceShot did not consume Hyper.");
@@ -1823,14 +1885,14 @@ public partial class BoundaryContracts : Node
                 wHy.Party[0].Fp = 100;
                 bHy.PartyHyper(0, 50);
                 int hyperScatter = bHy.PartyScatterShot(0, 20);
-                if (hyperScatter != baseScatter * 2)
+                if (hyperScatter < baseScatter * 2 * 80 / 119 || hyperScatter > baseScatter * 2 * 119 / 80)
                     throw new InvalidOperationException($"PartyScatterShot Hyper mismatch: base={baseScatter}, hyper={hyperScatter}.");
                 wHy.Party[0].Bullets = 6; wHy.Party[0].Fp = 100;
                 int baseRep = bHy.PartyReplay(0, 0, 50);
                 wHy.Party[0].Fp = 100;
                 bHy.PartyHyper(0, 50);
                 int hyperRep = bHy.PartyReplay(0, 0, 50);
-                if (hyperRep != baseRep * 2)
+                if (hyperRep < baseRep * 2 * 80 / 119 || hyperRep > baseRep * 2 * 119 / 80)
                     throw new InvalidOperationException($"PartyReplay Hyper mismatch: base={baseRep}, hyper={hyperRep}.");
                 wHy.Party[0].Bullets = 6; wHy.Party[1].Bullets = 6; wHy.Party[0].Fp = 100; wHy.Party[1].Fp = 100;
                 int baseCf = bHy.PartyCrossfire(0, 1, 0);
@@ -2494,6 +2556,16 @@ public partial class BoundaryContracts : Node
                 ];
                 mAll.Start(new ScriptProgram(Wild3EventVm.Name, "all36", 0, fullOps, [0], 0), 0);
                 mAll.Run();
+                // 0x1C starts its battle and yields, as the retail handler (0x176940) returns -1
+                if (mAll.Status != ScriptStatus.Waiting || vmAll.LastScriptEffect is not { Id: 42 } || vmAll.ActiveScreenOverlay is not null)
+                    throw new InvalidOperationException("Opcode 0x1C effect_battle did not yield after starting its battle.");
+                vmAll.ClearWait();
+                mAll.Run();
+                // 0x21 gives the frame to its subsystem and yields, as the retail handler does
+                if (mAll.Status != ScriptStatus.Waiting || vmAll.LastEffectOrBattle == 389)
+                    throw new InvalidOperationException("Opcode 0x21 subsys did not yield to its subsystem.");
+                vmAll.ClearWait();
+                mAll.Run();
                 if (vmAll.LastActorAnimation is not { Actor: 0, AnimationId: 16385 })
                     throw new InvalidOperationException("Opcode 0x15 act_anim did not decode properly.");
                 if (vmAll.LastSceneTint is not { ToR: 4096, FromR: 3198 })
@@ -2534,7 +2606,7 @@ public partial class BoundaryContracts : Node
         public void MoveActor(int actor, in WildArmsMove move) { }
         public void FaceActor(int actor, int direction) { }
         public void SetCamera(in WildArmsCamera camera) { }
-        public void StartBattle(int formation) { }
+        public void StartBattle(int formation, int arena) { }
         public void ChangeScene(string scene) { }
         public void NameThing(WildArmsThing? thing, WildArmsThing? first, WildArmsThing? second) { }
     }

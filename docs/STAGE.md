@@ -619,7 +619,7 @@ where any of them stands.
 
 ## What the game does with it
 
-`New Game` on the title opens on the disc's own opening movie, and the game proper waits behind it. The stage scene
+`New Game` on the title goes straight to the game proper (the opening movie plays at boot, before the title). The stage scene
 (`scenes/stage/`) opens the stage a new game begins in — the stage module the retail's own code names, read out of the
 installed executable — and shows it: the stage's module out of the installed event programs, the stage's title and its
 tag as the disc spells them, the engine's field handed the stage's document — the stage's own ground, its walk surface
@@ -884,3 +884,1195 @@ The stage scene says what it cannot show rather than showing a world the disc di
 - **Monsters (`BTL/BTLMON.BIN`)**: Decodes 440 monster entries from `0x002E8EF8`: sub-block 1 (`SShd` HD/BD sound sizes), sub-block 5–6 (256-colour palette + LZSS 8bpp texture), and sub-block 7 (HP, EXP, Gella, Drop/Steal item IDs & rates, ATP/DFP/MAG/MGR/AIM/EVA/RFX, Level, and the 8-slot `u16` elemental affinity table supporting `Normal`, `Resist`, `Weak`, `Null`, and `Absorb`).
 - **Combat (`Wild3Battle` & `BattleScene`)**: ARM bullet capacities & 4-stat ARM Meister tuning (`SHT/HIT/BLT/WGT`), Force Points (`FP` & Force Levels 1–4), Force Abilities (`Gatling`, `Mystic`, `Lock On`, `Extension`, `Summon Guardian`, `Finest Arts`, `Replay`, `Accelerator`, `Valiant`, `Hyper`, `Divide`, `Double Command`, `Crossfire`), full Elemental/Support/Debuff Arcana (`Fire/Water/Wind/Earth/Light/Dark`, `Heal`, `Protect`, `Shield`, `Fragile`, `Feeble Mind`, `Quick`, `Slow`, `Decelerate`, `Reflect`, `Inspire`, `Dispel`, `Remedy`, `Revive`), 3-Medium stat stacking, 13-skill Personal Skill tree, Gears, Status ailments & retail cure items, VIT post-battle auto-recovery, Luck, Gimel Coin retry, Lucky/Gella Cards, Growth Egg, and Boss no-escape enforcement.
 - **Stage & Camp (`StageScene` & `Wild3World`)**: 4-page tabbed Camp Menu (`Status`, `ARM & Mediums`, `Garden & Quests`, `System & Save`), live Filgaia Shop overlay (`Wild3Shop`), Secret Garden cultivation, Filgaia Radar discovery & Fast Travel, Horse/Sandcraft/Lombardia transports, 440-monster Bestiary, 384-chest tracking, Duplicator doors, EX File Keys & unlockables, and version 13 binary saves with FNV-1a integrity checksum.
+
+## The dialogue window
+
+As the retail longplay shows it, every spoken line is set in one window at the foot of the picture, laid out in the
+console's 640 by 448 pixels over the 4:3 frame: a dark tab with the speaker's name at (26, 268), a tan striped window
+from (26, 292) to (614, 430), the lines in the executable's 24-pixel face opening with the corner quote 「 (the lines
+under it set in by the quote's width), and the speaker's portrait faded into the window's right. An announcement has no
+window: its white lines sit at the picture's top left. The disc breaks its own lines.
+
+Stage hook 2005 is not a letterbox: the longplay shows no bars through the D50 opening, which calls it.
+
+## The D50 opening's storm and caption
+
+Slice 905 carries the opening's own pictures: the night storm sky (33), the captions (35 to 39, each 512 by 128 stored
+as 256 by 256 with its rows side by side), the `WILD ARMS 3` lettering (40), cloud pictures (41, 44 to 46), rain
+streaks (42) and a rock (43). The script calls stage hook 4 with 1 to start the storm, and hook 39 with a picture,
+width and height to show a caption: `39 35 0 0 512 128` is "It was a dark and stormy night...", which the longplay
+shows centred at (64, 160) on the 640 by 448 screen. The storm is drawn from cloud pictures 44 to 46, drifting over
+black in the longplay's olive and grey; the clouds' exact motion is the stage module's own and is approximated.
+
+## Sky, light and the script's fades
+
+- Stage hook 2104 names one of the slice's pictures as the sky: D50's slices name their copies of the storm sky (905
+  picture 33, 906 picture 25, 907 picture 27). It is drawn behind the whole field, and the field is then lit by a dim
+  blue ambient; a slice that names no sky keeps the field's own.
+- Stage models, room and prop alike, are lit by the colours baked into their corners, as the console lights them: they
+  are unshaded, not lit by lamps.
+- A fade in blend mode 1 adds its value to the picture (the storm's lightning: 63 or 127 down to 0); it is drawn with an
+  additive blend on its own rectangle and runs beside a darkening fade (blend mode 2), as slice 910 starts both at once.
+
+## Character Selection
+
+The selection is D50's own: at beat 1210 of slice 910 the script sets register 8 to 1, calls stage hook 3 (the stage
+module's selection), opens a window at (24, 368), 592 by 56, whose text `<01>0<15>` is a line the module writes, sets the
+field's brightness to 1024 (hook 2029) and loops a frame at a time while register 8 is 1, lighting the Drifter in
+register 9 at 4096 and the other three at 1024 (hook 2030, by place in the party). The adapter answers as the module
+does: hook 3 opens the selection, left and right write the cursor to register 9 and Circle writes 0 to register 8. The
+script then closes the window, fades to black and warps to the chosen Drifter's prologue: Virginia's opens in Boot Hill
+(t03, slice 161), as the retail longplay shows.
+
+What the module draws: the lettering "Character Selection" (picture 32 of slice 910, its two words side by side from
+(144, 10)) and in the window the Drifter's epithet from the executable and their difficulty as read off the longplay:
+"Girl in First Class: Difficulty ★☆☆", "Boy Who Broke In: Difficulty ★★☆", "A Drifter Guardsman: Difficulty ★★★" and
+"A Suspicious Intruder: Difficulty ★★☆".
+
+A text that ends in 0x15 leaves its window up and lets the script go on; 0x01 and a digit is a line the stage module
+writes into the window.
+
+## One set of registers
+
+The event scripts share one set of 512 registers for the whole game (`Wild3World.ScriptRegisters`), as on the console:
+what one stage's script leaves in them is what the next stage's reads. D50 puts the scene Boot Hill is to play in
+register 100 before it warps, and t03's entry event reads it to play Virginia's prologue ("Two weeks before the fateful
+encounter...", then the Gobs in the village, then "Where's Virginia?") before the script takes her to Gob's Hideout
+(D01). New Game, New Game+ and loading a save clear them.
+
+In a text, 0x03 and a digit is that Drifter's name (0 Virginia, 1 Jet, 2 Clive, 3 Gallows).
+
+Only the player's own steps count towards an encounter: the script moving a Drifter does not, and no encounter starts
+while a script scene runs.
+
+## Static models in sections
+
+A slice's static model (blocks 6 and 8, and 11 and 13) is drawn in sections. The expanded mesh opens with one offset
+for each draw section, and a material's bytes lie at its section's offset plus the material's own offset. A slice of
+one section, such as D50's cars, starts it at 0x10; Boot Hill's thirty sections spread across the whole mesh, and read
+from the wrong place their house fronts lay on the ground. The map contract checks that Boot Hill's house-front sheet
+(texture 16) stands at least 300 high.
+
+## Speakers and captions
+
+The executable's name table holds 112 names of 17 bytes: the four Drifters twice (0 to 7), then the people of Filgaia
+from 8 ("Tesla" is 26, "Uncle Gob" 111). A text names one with `<04>N`, which is entry 8 + N: Tesla's lines open with
+the header `<1C><04>018<11>`. A window's speaker number names a Drifter by itself (0 to 7); anyone else is named in the
+text, and a speaker named once in a scene keeps the name: the Hobgob Boss's first line carries `<1C>Hobgob Boss<11>`
+and his later lines no header.
+
+A mode-3 window of style 3 is a black box with its lines centred in it: Boot Hill's "Two weeks before the fateful
+encounter..." in (100, 200, 440 by 60) and its narration in the band (0, 352, 640 by 88). D50's announcement (style 34)
+keeps its bare lines at the top left.
+
+## Busts
+
+A text names the bust its window shows with `<1D>N`. Each stage's event image holds two blocks of busts, and each
+block opens with its own 256 colours in the console's order (runs 8 to 15 and 16 to 23 of every 32 swapped). The
+busts follow one after another: 192 by 128 pixels, one colour number each, row by row, with colour 0 clear.
+
+- Below 100, N is a Drifter's bust. That block runs from the image table's first address (0x700040) to its second;
+  t03 holds 24, and a stage holds between 16 and 28.
+- From 100, N − 100 is one of the stage's own people. That block runs from the table's second address to the address
+  the header's eighth word names (where the sound headers begin). t03's fourteen include Tesla (`<1D>100`), Shalte
+  (101) and the Hobgob Boss (112).
+
+A text without `<1D>` shows no bust. The window draws the bust at its own size in its lower right corner, faded into
+the tan, as the longplay shows.
+
+## Enter Name
+
+Opcode 0x21 reads no operands. The retail handler picks one of eleven subsystems from the script's own state, gives it
+the frame and yields, and the script waits until the subsystem is done. D50 calls subsystem 0 once the Character
+Selection is taken, with the chosen Drifter in its variable 2 and 4 times the Drifter in its variable 3. D50 holds six
+busts of each Drifter, so variable 3 names the first: Virginia 0, Jet 4, Clive 8, Gallows 12. Subsystem 0 is the
+Enter Name window, which the longplay shows at exactly that point.
+
+The window's words are the executable's ("Enter Name", "Reset", "OK", ": Please enter a name.", after the Drifter's
+epithet). It is laid out from the longplay on the 640 by 448 screen:
+
+- the tab at (34, 10)
+- the prompt window at (34, 34, 572 by 46)
+- the name, in a box at (221, 98, 200 by 32), with its cursor on the last letter
+- four groups of letters on a grid with 20-pixel columns and 21-pixel rows (from x 92, 216, 340 and 458, and y 164),
+  with the Drifter's bust faded into the lower right corner
+- the ←, →, Reset and OK buttons along y 392
+
+The cursor opens on A. Circle writes a letter at the name's cursor or presses a button, Cross takes a letter back,
+and Start goes to OK. A name holds up to 8 letters. The "Character Selection" heading stays up behind the window.
+
+The name the player gives is kept with the campaign (save version 16). Each `<03>N` and each Drifter speaker then
+reads it, and the party member who bore the old name takes the new one.
+
+A full-width style-3 band at the foot of the screen, such as Boot Hill's narration at (0, 352, 640 by 88), runs its
+black on to the screen's last line. It also comes with a black bar across the top of the screen: in the longplay, the
+scene shows only between line 41 and the band while the narration is up, and comes back whole for the dialogue
+after it.
+
+## Camera paths
+
+A camera track (hook 2082) also holds paths, besides its sets (1 eye, 2 target), its roll (3) and its field of view
+(4). Key 4's value is the picture's horizontal angle in hundredths of a degree. The camera takes the matching
+vertical angle of a 4:3 picture: 5443 is 54.4° across and 42.1° up. Read as a vertical angle, it framed Boot Hill's
+close-ups a third wider than the longplay.
+
+The paths:
+
+- **Keys 6 and 8** are the points of an eye path and a target path. Each point's beat is its time along the path, in
+  frames from the path's first point. Boot Hill's narration flies one: six points 50 frames apart, from
+  (1569, −878, 1905) over the crowd. The camera passes through the points on a smooth (Catmull-Rom) curve.
+- **Keys 7 and 9** ease the eye or target to a point over the key's frames.
+
+A path runs until a set or an eased move of the same end takes over. Until keys 6 to 9 were read, Boot Hill's camera
+stayed low by the houses through the whole narration.
+
+## Actor models
+
+A character actor's definition names a model slot (the int16 at +28). The slot picks a rigged model from the
+current slice's block 16, a pool of sections:
+
+- The pool's models are counted by their skeletons, the sections that open `"216"`. A model's draw table sits just
+  before its skeleton, and its packed mesh and first animation just after.
+- Every slice opens with the same seven empty models, so slot `s` is pool model `7 + s`. Stage props count the same
+  way (`StageModels` index `9 + s`, after the two static rooms).
+- Block 0's 0x30-byte records from 0x40 name each model's texture: record `2 + m` belongs to pool model `m`.
+
+Boot Hill's slice 161 holds eight people at slots 18 to 25, each with its own texture (39 to 46): Tesla at slot 18,
+the Hobgobs from slot 19, and the townspeople. A slot whose model is rigid and empty carries its geometry as a stage
+prop instead. Until slots were read, every NPC wore one fixed model (slice 910's slot 0), so Boot Hill's
+crowd never appeared.
+
+Two stage hooks change an actor's look:
+
+- **Hook 2101 (actor, texture, n)** dresses the actor in another texture of the slice. Boot Hill's Hobgob Boss (72)
+  shares the Hobgobs' model (slot 20) and is called with (72, 47, 1). Texture 47 is the red Hobgob, a sheet no
+  block-0 record names. The third value is not yet understood.
+- **Hook 2087 (actor, x, y, z)** scales the actor in thousandths. The Boss is set to 1200; Virginia is set to 950 in
+  the train scenes.
+
+Stage hook 2029 sets the field's brightness, and the sky is part of the field: the slice's sky picture (or the
+default sky) dims with the room. At the Character Selection's 1024, the longplay's sky is as black as the room around
+it. Retail stores each value as value ÷ 4096 (the hook divides by 4096.0), so 2048 is half brightness and 4096 as
+built.
+
+The Character Selection's line sits in the Enter Name window (592 by 58 from (24, 374)), set in the 24-pixel face at
+full size like the dialogue.
+
+Every face has its own metrics table: the executable's layout reads `0x2B35D0 + style × 0x2A6 + slot × 2`, with the
+face's style in a global. The main 24-pixel face's table starts at 0x2B35D0, and the 0x2B3876 we used to read is the
+second face's. The layout (0x11CE50) moves on by the glyph's metric advance less one, and by 8 less one for the space
+(0x8140). The fifth face adds 2 to every glyph and gives the space 6; the compact face gives the space 6. Set that
+way, "I'm all right." advances 117 pixels and inks 122, against the longplay's 123. The Character Selection's line inks
+347 against 349. The longplay's letters are still darker and heavier than ours.
+
+The windows' colours are measured off the longplay, where the dialogue window and the Character Selection's agree:
+the tan stripes are (141, 125, 74) and (129, 113, 62), opaque, and the ink is (46, 27, 0).
+
+### Light and colour, as the longplay shows them
+
+- The console multiplies a texture by its corners' colours in the picture's own (display) scale, so the stage's
+  vertex colours are sRGB to the engine (`VertexColorIsSrgb`). Read as linear light they washed dark rooms out and
+  greyed the ground; read this way the Boot Hill ground has the longplay's darker green.
+- Characters are lit smoothly (Lambert) by the stage's one directional light from in front and above, and the ambient,
+  without the extra sun and fill lamps this game used to add: Jet's hat measures (209, 149, 60) against the longplay's
+  (199, 156, 49).
+- The console draws both sides of a model alike and lights it by its corners' normals. Godot reverses the normals of a
+  triangle seen from behind, so each character triangle is wound counter-clockwise about its own corners' normals.
+
+### The world's handedness
+
+The console's world has Y down. Negating Y alone stood it up as a mirror image: every scene read right to left
+against the longplay (Boot Hill's Jet stood on the right). The field now turns the disc's world half round about X,
+negating Y and Z, which keeps its handedness: positions, model corners and normals, the ground and its walk surface
+(whose triangles are named the other way round so they stay face up), the camera's eye, target and roll, and every
+turn about Y or Z (negated). Boot Hill's Jet, Tesla and Virginia now stand left to right as the longplay shows them.
+
+### The walking camera
+
+Script command 2021 sets the camera that follows the player: pitch, yaw and roll in 4096ths of a turn, the eye's
+distance from the player and the picture's focal length in pixels (-1 leaves a value as it is). Every Gob's Hideout room
+sends 45 degrees, yaw 0, distance 1024 and focal 1024. The console projects with that focal length on a 224-line field
+scaled by 0.47 down the picture, which is a 26.4-degree vertical view of the 4:3 picture; Virginia (99 units tall) then
+fills a fifth of the picture's height, as she does in the longplay. The field takes this block in place of the made-up
+room camera whenever a script has set it, and the camera follows the player with it each frame while they can walk.
+
+The yaw is counted from the room's heading, which the warp that enters the room gives as its last number (in 4096ths of
+a turn; -1 keeps the heading). Gob's Hideout's slice 8 is entered with 1024, so its camera looks down the long room from
+behind the doorway Virginia comes in by, with the room's 45-degree wall behind the camera; with no heading the near wall
+stands between the camera and her. A room entered by different doors is entered with different headings (slice 10 has
+-1024, 2048 and 1024).
+
+L1 and R1 turn the walking camera as the console does (0x13CA98 onward): a press queues 512 when nothing is queued, and
+each frame the camera turns pi/64 and the queue runs 32 toward empty, so a tap turns it 45 degrees over 16 frames and a
+held button keeps it turning. Both together set it back (the console sets the yaw from a heading at 0x663F8A, which the
+compass also adds to the camera's yaw).
+
+### Faces and the room's shell
+
+A room model's strips carry a +1/-1 number in their header record that says which side of the strip is its face; every
+second triangle of a strip is turned over from the one before. The decoder names each strip triangle so all of a strip
+agrees, and marks it one-sided; a run of single triangles names no face and is drawn from both sides. The field keeps
+the disc's own order (standing the world up is a half turn about X, which keeps it) and draws only that side. Corner
+colours are used as the disc writes them, with no floor: the building's outer shell is coloured black, so seen from the
+walking camera's eye outside the room it stands dark around the lit room, as in the longplay.
+
+### The place name
+
+Retail opens a prologue with no banner. After Boot Hill the script loads Gob's Hideout's slice 22 (the house outside,
+Gobs carrying crates in, Virginia walking up) and types the place name over it in white, a letter at a time, before the
+door scene (slice 7, "Yikes..."). The name is the slice's own picture 17: a 512 by 128 picture the disc stores as 256 by
+256 (the right half below the left), "Gob's Hideout" in the console's typewriter face. The made-up banners ("VIRGINIA'S PROLOGUE / Gob's Hideout" and the others) are gone. Command 2048 types it: its
+first value is the slice's picture (17 in Gob's Hideout and Jet's ruins, 5 in Clive's den), and the console sets up 32
+columns of 16 pixels. Measured off the longplay in console frames: the first column starts 22 frames after the command,
+each next one 2.5 frames later, and a column comes up over 20 frames; 202 frames after a column started it goes again,
+over 18 frames, so the name wipes off from the left just before the script's fade (the script waits 240 frames after
+the command, then fades). The name is 512 wide and stands centred across, its top 110 lines down the 448-line picture.
+The New Game contract skips the script's waits; run at the console's pace, slice 22 plays as the longplay does (the
+Gobs carry the crates in, the camera pulls back, Virginia walks up, the name types and wipes, the scene fades).
+A slice without that picture (Gob's Hideout's rooms call 2048 with 26 and hold fewer pictures) shows nothing.
+### Pictures with a tail
+
+Some slice pictures are a power-of-two square with a short run of bytes after it: Gob's Hideout's sky (slice 22,
+picture 20, asked for by command 2104) is 256 by 256 followed by 1,696 bytes. A sheet whose length passes a square by
+less than a sixteenth of it is read as that square, so the hideout stands under its own cloudy green sky, as in the
+longplay. Sheets that make no square and carry more than that (256 by 128 pictures, the Media Vision card) are left
+unsized; their real shape is in a texture table the slice loader builds that is not read yet.
+
+### Facing and carrying
+
+The disc's character models face their own +Z once their corners are turned into Godot's axes (x, -y, -z): an actor
+walking, the player walking, and an actor told to look at another are turned so their +Z points the way they go. In
+Gob's Hideout's slice 22, run at the console's pace, Virginia shows her back walking up to the house and the Gobs show
+their sacks going in, as in the longplay.
+
+Command 2077 hangs one actor on another: its values are the child, the parent and a slot. The console keeps the slot
+as the parent model's joint number when it is 0 or more (a negative slot names one of the model's own attach points),
+and the child is drawn by that joint as the parent is posed. The posed character frames keep their joints, and the
+child takes the joint's place and turn each frame: Gob's Hideout's Gobs carry the chest and the crystal (actors 402 and
+403 on joint 61) instead of leaving them on the ground. The Gobs still play their walk where retail plays a carrying
+pose, so what they carry sits lower than in the longplay.
+
+### Pool models and clips
+
+A slice's pool (block 16) numbers its models by their skeletons, the same count `ActorModel` uses: a script actor's
+slot s is pool model `SharedPoolModels + s`, whether the model is rigged or rigid, and block 0's texture record for it
+is `2 +` that number. Some pool models carry no rigid mesh (Gob's Hideout's Gob, pool model 8), so a model's place in
+the list of drawable models is not its number: the earlier `9 + slot` rule picked the crystal for slice 22's actor 403
+and a train part for the boxcar in slice 910. Now both Gobs carry crates and the standoff stands in the dark boxcar, as
+in the longplay.
+
+After a model's mesh its animations follow two sections apart, each with a short section after it, so clip n is
+`AnimationSection + 2n`. A path's "play animation" step picks the actor's clip: the second Gob plays clip 1 and holds
+its crate up on its back.
+
+### Fades that take colour off
+
+A fade in blend mode 1 subtracts its colour from the picture. Slice 910 opens the boxcar with a mode-1 fade from 255
+to 0 beside a mode-2 fade in from black; drawn as added light it left a grey haze over the car and the dialogue, where
+the longplay shows the car coming up out of the dark with no flash.
+
+### Moving an actor to a place
+
+Command 2070 moves actor a1 to (a2, a3, a4) in a straight line over a5 frames (at once when a5 is 0). With any of flags
+0x7000 in a6 the place is counted from the actor's own, and -1 keeps an axis where it is; flags 0x400 and 0xC0 select
+other ways of moving that are not read yet. Slice 910 slides the crate's board (actor 146) 70 along x over 120 frames.
+
+Still to read in slice 910: the light motes that fill the boxcar before "Wow... What are all these lights?" (not
+commands 2070 or 2133, nor `subsys`), command 2133 (an actor drifting about a point, with random headings from an
+eight-way table), and the lighting commands 2027-2033 and 2145.
+
+### The lighting commands (read, not drawn yet)
+
+Commands 2027 and 2028 are tweens: the first three values are where they start (-1 for "where it is now"), the next
+three where they end, and the seventh how many frames they take (at least one).
+
+- 2027 moves the float vector at 0x668FE0; a model's lighting setup (around 0x144650) takes it as the light's
+  direction. Slice 910 turns it from (-100, 0, 50) to (-20, 0, 100) to (0, 0, 100).
+- 2028 moves the three integers at 0x6690D0; the frame's drawing (around 0x140FC0) reads them and, when any is not
+  zero, draws a whole-screen colour with them, so it is a screen tint rather than a light. Slice 910 uses 16,16,64 and
+  5,5,32, then 0,0,0 to 32,32,64 and back.
+- 2030 and 2031 write a character's light colour, each channel in 4096ths, into its 880-byte record (2030 names party
+  member 0-3, 2031 a script actor; -1 keeps a channel). 2048 is the plain colour, so the actor is drawn with its colour
+  scaled by value / 2048: the boxcar's star props sit at 512 and 1024, and Virginia's light pulses 1024, 1536, 2048 as
+  the motes pass. 2032 and 2033 write a second colour beside it in the same two ways, and 2029 sets the default; how
+  the console mixes the two is not read yet, so only the first is drawn. 2145 hands its values to another system.
+
+2029's level scales every character's own light too, 2048 being plain (the field's models take it as before). The
+Character Selection sets the level to 1024, the chosen Drifter to 4096 and the others to 1024: the chosen one is drawn
+as built and the rest at a quarter, so only she or he stands out of the dark, as in the longplay. A character whose
+frames swap (a script NPC's clip) gets its light put back on each new frame.
+
+The field's own sun and ambient light (`ApplyStageVisuals`) are not from the disc and should give way to these.
+
+### The field's marks
+
+SYS block 2, a 512-wide 4-bit sheet whose values are coverage (15 solid), holds the field's marks at its left edge: the
+hand-drawn "!" shown over the player when an enemy is near (17 by 47 from 3, 65) and a down-pointing triangle (22 by 21
+from 0, 120). The Character Selection hangs the triangle over the chosen Drifter's head at half its width, 11 by 21 of
+the 640 by 448 picture whatever the distance, in the longplay's green (134, 182, 146). The "!" stands over the player in
+the encounter's colour: the green the same, the white the longplay's (150, 150, 121) under Gob's Hideout's tutorial; the
+red has not been seen in the longplay yet and keeps the earlier colour. Which of block 0's palettes the console draws
+them with is not read yet, so the colours are the longplay's.
+
+### The field's counters
+
+Walking a stage, retail shows GELLA and TIME at the lower left of the picture and hides them under messages, menus and
+scenes. Both are the disc's own: SYS block 1 holds the words GELLA (56 by 18 from 456, 80) and TIME (46 by 18 from 344,
+80) and large digits 0 to 9 (18 by 24 cells from 0, 56). They are drawn in the grey ramp of palette block 12: block 0's
+palettes are 256-colour tables whose rows of eight are stored 0, 2, 1, 3, so a block of 32 entries gives two 16-colour
+palettes (rows 0 and 2, and rows 1 and 3). The longplay at Gob's Hideout places GELLA at (10, 398) of the 640 by 448
+picture with the amount ending at 162, and TIME at (10, 419) with hours, minutes and seconds from 63; the digits are
+drawn 13 by 17, 13 apart. TOOLS: (62 by 18 from 280, 80) sits at (533, 15); the tool icon after it is not
+yet found on the disc. The made-up encounter banner is gone: retail shows only the "!" over the player.
+
+The ECN gauge at the upper left is not a picture on the disc: retail draws it, so it is drawn here as the longplay
+shows it at Gob's Hideout. A blue C band (outer edge a circle at (60.2, 61.1) radius 56, inner edge one at (55.2, 62.8)
+radius 31.4) runs from 268 degrees round the left to 36 degrees, measured about the level disc at (59.8, 61.1). Inside it
+a cyan-rimmed track between circles at (58.1, 65.7) radius 40.5 and (59.1, 59.2) radius 52.1 runs from 257 to 45 degrees
+and fills from the bottom by ECN out of 10, red (200, 32, 10) shading to orange (192, 110, 0). The orange disc, radius
+23, carries the Migrant level in the sheet's large digits at their own 18 by 24; below, a blue box holds the sheet's
+ECN word at half size and the count, a slash and 10 in the counters' 13 by 17 digits.
+
+### The battle's status window
+
+The longplay's first battle (Gob's Hideout, 903 s) shows a tan striped window across the whole picture from y 357 to
+the bottom, edged and banded along the top as the dialogue window is. Each party member has a column: the name centred
+at y 373 in the 16-pixel face, HP and FP in green (3, 63, 0) from x 254 at y 393 and 413 in the bold face, the numbers
+in dark ink (42, 23, 0) ending at 384, and FP's gauge from 323 to 384, a blue bar for the share of 100 FP over four dark
+red force segments. The battle draws it in place of its earlier, made-up party panel.
+The action's name has its own window of the same make at the top, from (161, 8), 318 by 38, the name centred in it
+("Shoot" at 900 s). The earlier made-up banner, which named the member, the ARM and the result, no longer shows.
+
+A field encounter is fought in the room it came in, as the longplay's first battle is (the hideout room at 897 s, not
+a stage of its own). The battle's own sky, floor and rock walls go; its party, enemies and effects stand in the field's
+world where the player was, at ten times the battle's scale (a Drifter is 8 units tall in battle, 80 on the field),
+turned so that its camera looks from the room's middle. The room's faces are sorted and culled for the field's own
+camera, so that camera draws the battle, set each time the battle aims its own, and kept inside the room's walls; the
+player and the script's actors stand aside until the battle ends. Retail's own battle cameras (STG/BTLKAR.BIN) and its
+formation spacing are not yet used, so enemies can stand in a narrow room's walls.
+Choosing a target opens the Target window at the right (899.8 s): from x 465 to 631, a dark tab named "Target" from
+y 300 whose right edge slants down to 562 at y 326, a tan body from 327 to 388 listing the living enemies 18 apart
+from y 338, the chosen one in a lighter box, and a dark shadow under it. The ammo tab rides the status window's top
+left, x 0 to 144 from y 333, with the ARM's loaded and full counts ("5/ 5") in light bold digits. It stands only with the Target window: the longplay shows no tab under the command cross
+(898.5 s) or through the actions. Virginia's ARM holds five shots.
+From an action's second hit the count shows at the top right (902 s): the sheet's large digits stretched to 18 by 40,
+the last from x 551 at y 8.5, and HITS! in the bold face, a letter every 12 pixels from 576 at y 32, white on a dark
+rim. It closes with the action's name.
+
+An encounter opens by shattering the field's last picture (896 to 898 s): it breaks into small triangular shards
+that come away from the outside in, the player's surroundings last (over 0.75 s), and tumble down over the battle,
+darkening as they turn edge-on, until about 1.8 s after the encounter began.
+
+The battle's command cross (899 s) is five boxes in a plus above the chosen Drifter, gold-rimmed, each with a picture:
+an explosion (the middle), a megaphone, a pad, a card and a ring of arrows. These pictures were not found on the disc:
+not in `SYS/SYS.BIN` (blocks 1 and 2 are the 4-bit UI sheets, 3 to 6 rain, 7 to 11 the Drifters' and ARMs' 8-bit
+textures), `SYS/J00.BIN`, the battle overlays and battle-field programs (`BTLOVR.BIN`, `BTLDMEP.BIN`, code and small
+data only), the battle stages (`BTLDMED.BIN`, `BTLODT.BIN`: 8-bit textures behind a 16-byte header of width, height
+and depth and a 256-colour palette), the mounts (`BTLANM.BIN`), or the executable, which holds no palette.
+
+A hit's number is drawn on the struck enemy in the damage digits (block 1, 16 by 16 a cell from 240, 128), a white
+figure on a black rim, as the longplay's "21" (902 s). No palette block gives these cells a clear ground with a black
+rim and a white figure, so they are drawn in the indices' own order: 1 to 3 black, rising to white from 11, 15 clear.
+
+A won battle ends in the Results window over a black picture, in two pages (946.5 and 947.5 s), each turned by the
+button. Page one: a dark tab named Results (x 65 to 167 from y 16), the EXP and Gella won (65 to 277, y 44 to 108),
+each Drifter's EXP BONUS RATE (y 113 to 241), the Items won with their counts (283 to 515, y 44 to 241), and a bar
+(y 247 to 285) with the button and NEXT PAGE. Page two: a panel for each of four Drifters (65 to 318 and 322 to 575,
+y 44 to 213 and 217 to 387) with LV and the name, HP, VIT and its orange gauge, the EXP won and held, NXT and
+CONDITION GREEN!, and a bar (y 390 to 431) with the Gella won and held, the button and EXIT. Retail also lays each
+Drifter's faded portrait behind their panel, and draws the items' icons and the button as pictures; those are not yet drawn. On page two HP climbs and VIT
+drains together, about four HP a second, as VIT pays for the HP the battle took (947 to 948 s: 23/31 at VIT 92 to
+31/31 at VIT 65).
+
+## Encounters
+
+What starts a field encounter is not yet read from the executable; ours comes after 120 units of the player's own
+walking. Two leads, neither of them the countdown. The hooks' handlers (the table at file offset 0x1ee090, eight bytes
+an entry from hook 2029) take their arguments from the script's registers V1 to V4 at 0x66B274 to 0x66B280: 2029 and
+2032 divide V1 to V3 by 4096. Hook 2043 only copies the halfword at 0x664896 into V1, so it reads a value for the
+script and arms nothing. The field's per-frame routine at 0x145990 counts the word at 0x66B274 (V1) down while bit 31 of
+$gp-0x7424 is set, and at zero, with the halfword at 0x5b9e60 equal to 1 and bit 23 clear, calls 0x1a0fe0 and sets
+bit 23; which script waits on that count is not yet known.
+
+## Hook 2048: a texture upload
+
+Each of Gob's Hideout's rooms calls hook 2048 with 26 on entering. Its handler (0x1a8c50) makes a running object
+holding V1; the object's per-frame half (0x1a8d70) builds a GS packet that sets BITBLTBUF, TRXPOS, TRXREG and TRXDIR
+(0x50-0x53) and sends image data: a transfer into video memory, that is, a texture replaced every frame (an animated
+texture), with the destination read from a table in memory by V1. The data's address comes through the lookup at
+0x1651f0: numbers from 900 index the table at 0xa00000 (the loaded map slice), lower ones the table at 0x1d00000.
+It draws nothing over the screen, so it is not why the rooms are darker in the longplay than ours.
+
+## Enemy action names
+
+A monster's stats block (sub-block 7 of its BTLMON.BIN entry) lists its actions after the stats, as records 0x74 bytes
+apart from +0x184; each opens with the action's number in the executable's skill-name table, and a zero ends them.
+Gob (98) lists 209 "Reckless", 214 "No, you go!", 248 "Gob Army" and 529 "Reckless"; Hobgob (102) lists "Battle Axe",
+"Tackle", "Grin and Bear It" and "Regaining balance." When an enemy attacks, the action window shows the first action
+the monster lists, which is the "Reckless" the longplay shows for Gob's attack. Which action retail picks on a turn,
+and the meaning of the rest of each record, is not yet read.
+
+## Experience
+
+The executable keeps the total experience each level from 2 to 100 takes, as 99 words at 0x4dbb34: 7, 26, 63, 124,
+215, 342, 511, 728, 999 (level + 1, cubed, less one, up to level 10), then faster, ending at 9,999,999. A member's
+EXP is the running total, not the amount since the last level: the longplay's Results show Virginia at level 1 with
+EXP 4 and NXT 3 after the two Gobs' 2 EXP (1 each) on top of an earlier 2. Battle adds the reward to the total, caps it at the table's last entry
+and raises the level while the total reaches the next entry; NXT is the next entry less the total.
+
+## Battle rewards
+
+The longplay's first fight is two Gobs (Target window at 899.8 s), and its Results (946.5 s) show EXP 2 and Gella 4.
+A Gob's stats block holds 2 at +0x04 and 1 at +0x08, so +0x04 is the Gella a monster pays and +0x08 its EXP (the
+other way round from what we first read). The reward is the plain sum over the enemies.
+
+## Gob's Hideout's colour (open)
+
+Room 9 in the longplay (671 s) is dark and warm: the middle of the picture averages 14, 12, 3 against our 40, 32, 21,
+and the walls above the bookcases are black. What has been ruled out:
+
+- no lighting hook runs in the hideout's rooms: slices 9 to 12 call 2021, 2043 and 2048 (the place name) and none of
+  2029 to 2032;
+- the corner colours are neutral and dim (room 9's two room models average 26, 29, 28 and 24, 27, 26 of 128), and
+  every corner's alpha is 128, so nothing is blended away;
+- the wall shell (the second room model, blk[11]+blk[13]) decodes as plaster over wood panelling, and drawn with its
+  corner colours its walls come out about 17, 21, 19, already near black; hiding it leaves a picture close to the
+  longplay's;
+- the actor definitions (32 bytes each) carry a model slot and flags, no colour; the slice's number block holds only
+  the room's bounds;
+- there is no exposure or colour adjustment on our side.
+
+Where retail's warm cast (red and green kept, blue nearly gone) comes from is not yet found.
+
+## The battle's System window
+
+The longplay opens a System window on Virginia's turn (915 to 939 s) with the command cross and the ammo tab gone: a
+tan window from (81, 48) to (557, 300) under a "System" tab at its top right, nine rows 25 apart from y 70 (Load,
+greyed in battle; Controller Normal/Customize; Sound Stereo/Mono; Compass ON/OFF; Battle Speed Normal/Turbo; Battle
+Command Neutral/Fixed; Cursor Return/Memory; Screen Normal/Customize; Screen Saver ON/OFF). Each choice has a box, green
+when taken and grey when not, the left ones at x 287 and the right at x 430; the cursor's row is ringed. Ours opens
+on Select during a turn, moves with up and down, takes a choice with left, right or circle, and closes on cross or
+Select; the choices are kept in the campaign state and the save (version 17). Battle Speed's Normal and Turbo are our
+speeds 2 and 3. The rows' and tab's icons are not yet found on the disc, and the longplay does not show which button
+opens the window.
+
+## Where the interface icons are
+
+The icons no picture file holds (the System window's row icons, the diamond, ring and triangle marks, framed square
+icons that look like the item and command icons) are in the executable itself, between file offsets 0x1d0000 and
+0x210000, beside the ECN gauge's art. Read as plain rows they come out only partly: as 8-bit rows 24 bytes wide, the run
+from 0x20d000 shows the diamond, ring, shield, triangles, the compass, the cross of Battle Command and the "Z" of the
+Screen Saver, each cut and repeated, and no plain width (16 to 48, 4 or 8 bits) gives them whole. The area is most
+likely sent to video memory as one block in one pixel format and drawn from in another, so the icons are reached
+through the console's video-memory layout, which is not yet modelled. SYS.BIN's blocks 1 and 2 hold the HUD words,
+digits and frame pieces but no icons; its blocks 7 to 11 are character and weapon textures. BTLOVR.BIN holds 192 small
+code overlays named batlo###.bin (loaded at 0x1980000), and BTLDMEP.BIN 77 named batld*.bin; they are likely the
+monsters' battle routines, which would decide the action an enemy takes.
+
+## The interface's icons
+
+The icons are 24 by 20 pixels, eight bits a pixel, kept one after another in the executable from 0x30B690 (file
+offset 0x20D790), 480 bytes each; the draw at 0x126840 passes 24, 20 and 0x30B690 + 480 times the icon to the upload
+at 0x11ddd0, which sends them to video memory as PSMT8 with the palette at 0x2318, filled from SYS.BIN block 0's bytes
+0x4400 on (256-colour palette 17, CSM1 order). Against the longplay's System window that palette fits far better than
+any other (mean difference 59 against 120 for the next). The sheet runs to about 245 icons:
+
+- 0 the blue diamond before an action's name (the "Shoot" banner at 912 s has it at (284, 19) with the word from 307);
+- 5 to 13 the System window's rows (Controller, Sound, Compass, Battle Speed, Battle Command, Cursor, Screen, Screen
+  Saver, Load), drawn at (96, 60 + 25 row), the controller's also on the tab at (430, 27);
+- 14 and 15 the System window's grey and green choice boxes, at x 284 and 428;
+- 64 + n item n's icon (the draw computes 0x40 + the item; 0x100, no item, is icon 63): Heal Berry (0) at (296, 88) on
+  the Results page; the Results list reads "Nothing" when no item drops.
+
+## Monster drops
+
+A monster's stats block holds items with their chances in percent: +0x0C with +0x0E, and +0x10 and +0x12 with +0x14
+and +0x16. The first is the drop and the second the steal; 0xFFFF is no item. Gob holds Heal Berry at 7, Heal Berry at
+30 and Potion Berry at 15, and the longplay's Gobs leave a Heal Berry. (We had read the 7, a chance, as the item, which
+made Gob drop a Pinwheel.) Which pair retail uses for dropping and which for stealing is not yet read.
+
+## The command cross
+
+The battle's command icons are 32 by 32, eight bits a pixel, from 0x301690 in the executable, 1024 bytes each (the
+draw at 0x12257c adds the icon times 0x400), forty of them, in SYS.BIN block 0's palette 16 (bytes from 0x4000; it fits
+the longplay's cross at 59 against 108 for the next). The longplay's turn opens on a first cross (898.6 s): the burst
+(14, Fight) in the middle at (304, 166), the horn (13) to the left, the controller (15) to the right, and 12 above and
+16 below dimmed to about 0.3. The cursor's cell swells about a quarter larger. Taking Fight opens Fight's own cross
+(899.6 s): the gun (19) in the middle, the bag (17) above, the green figure (20) to the left, the star (18) dimmed to
+the right and the shield (21) below. Ours reads them as Fight, Escape and the System window on the first cross, and
+Shoot (or Reload), Item, Force and Defend on Fight's; what the dimmed cells offer when they are lit is not yet known.
+
+## The tool after TOOLS
+
+The executable names the twelve tools in a table at 0x2D6478: Tindercrest, Galecrest, Changecrest, Boomerang, Radar,
+Radical Sneakers, Bomb, Mighty Gloves, Grappling Hook, Freezer Doll, Steady Doll, Kramer Dolls (a message escape of
+type 7 reads it through 0x66B270). The first twelve command icons are the same tools in the same order, so a tool's
+icon is its number.
+
+The field's drawer is at 0x262780: TOOLS at x 532 (0x214), then the icon at (600, 8) (0x258), 32 by 32. It takes the
+lead (the word at 0x6648B0) and their record at 0x664A30 plus 0xB0 a member: three tool slots as halfwords from +6 and
+the active slot at +0xC. An empty slot is negative and draws nothing, and the opening shows TOOLS with nothing after it
+(671 s). A script hands a tool over through expression tag 0x2A. The evaluator's readers are at 0x2B4EE0 and its writers
+at 0x2B4F90, one per tag. 0x2A's reader (0x172300) returns 0. Its writer (0x172310) reads one operand it does not use and
+stores the assigned tool number n in member n/3's slot n%3, so 0–2 are Virginia's, 3–5 Jet's, 6–8 Clive's and 9–11
+Gallows'. The longplay's Tindercrest appears after TOOLS in the mansion's first rooms (about 700 s), with the hint that
+it lights candles. The world keeps the twelve slots, saved since save version 18.
+
+The Results window's button is a round dark button with a light ⊗ (946.6 s). It matches none of the small or large
+icons and none of the font's glyphs; its picture is still to be found.
+
+## Gob's Hideout's doors
+
+The hideout's room changes are script warps (opcode 0x10, image 14), each giving the slice, where Virginia stands and
+the room's heading: slice 9 from (245, -70, 105) at 2048; slice 10 from (315, -70, 315) at 1024, (105, -140, 805) at
+-1024 and (210, -70, 105) at 2048; slice 12 from (525, -70, 1435), (245, -70, 210) and (105, -69, 525); slice 13 from
+(875, -70, 490), (560, -70, 805) and (560, -70, 105); slice 14 from (175, -70, 105). The place is in the disc's axes and
+the field stands it up as the script's placements do (x, -y, -z); before, a warp put the player at the raw numbers,
+outside the room. The warp's last number turns her as well: 2048 at the door into room 9 is half a turn, and the
+longplay shows her from behind, looking north into the library (671 s). The longplay's order after room 9 (the library, where the Tindercrest is handed over about 710 s) is
+a dark room with two torches (760 s), the room with holes in its floor (810 to 830 s), the corridor of slice 12 (852 s)
+and the railed room of slice 13 (858 s).
+
+The rooms' surfaces lose nearly all their blue in the longplay while Virginia keeps hers: room 9's carpet averages 37,
+23, 1 against our 46, 27, 14, the table 74, 48, 3 against our 83, 62, 40, and her dress 73, 39, 84 against 93, 53, 77.
+Every material of the hideout's rooms has flag 0. Its texture word carries more than the texture number we read (its
+low byte): bits 29 and 30 hold 0, 1 or 2, and bit 20 is set. They do not choose a palette: every slice has exactly as many
+palettes as textures (room 9's neighbours: slice 10 has 21 of each, 12 has 13, 13 has 21, 14 has 22), so the pairing
+of texture k with palette k stands. The warm cast is still to be found; the leads left are the d01 module's own code,
+which runs every frame, and the console's lighting setup around 0x144650, should it colour the rooms' corners.
+
+## What starts a room's events
+
+Each room lists its event points in slice block 2: 32-byte records of (event entry, x, y, z, 0, heading, ...) after an
+empty first record. The point's box is block 3's 16-byte record of the same number: an offset from the place, then the
+half sizes in x and z and the height (negative, upward). Gob's Hideout's doors are 70 by 70 by 70; room 9's bookshelves
+are 104 by 10. The image's 32-byte definitions (Header[1]) are numbered the same way, and definition n names entry n at
++0xc.
+
+The executable starts an entry through 0x1774a0(entry, kind); the table of entries is the word at 0x664070. The field's
+contact test (0x1f0a00) treats the player as a box 30 to each side and 100 tall about where they stand. It overlaps
+that box with each object's box and keeps the nearest, as a one-based number at 0x668dd0. The point checker (0x177da0)
+then decides by the definition:
+
+- +0x14 bit 0 starts the entry on contact, and not again while the player stays on the same entry. The doors (+0x14 =
+  1) are these.
+- Otherwise the entry starts on the button (bit 0x800000 of the pad word at $gp-0x7480). A point whose +0x12 has bit
+  0 or 0x2000 starts at once, and the rest must pass a facing test (0x177bc0) first. That test is not read yet, so ours
+  starts any such point on the button.
+
+A door's script calls 0x79F3C8 (a fade), sets game value 0x1000 + n to 1 and warps. Ours now does the same: walking onto
+room 8's door 4 takes the field to room 9, and circle at a bookshelf starts its event. Circle no longer cycles through
+the stage's events.
+
+
+## After a door, and a notice's text
+
+A door's script fades to black (blend mode 2, step 16) and warps. The longplay's door from the room with holes into
+the corridor (855.8 s) holds black while the room loads, then clears in about five of the video's 30 pictures a second.
+So a warp now brings the room up out of black over 8 frames, unless the new room's own script starts a fade first.
+
+The executable's text routine (0x11b190) turns ASCII into the font's Shift-JIS codes. Its table differs from a plain
+reading in one place: a bare `(` and `)` become 0x8177 and 0x8178, the white corner brackets `『』` that set off a
+title. Only an escaped `\(` or `\)` gives a parenthesis (0x8169, 0x816a); the disc's text holds 833 and 980 of those.
+A notice's leading `*` is drawn (0x8196), as the longplay shows `*『To Those Who Come and Go』 catches your eye.`;
+only a speaker's `@` is taken off, because the field draws that corner quote itself.
+
+A notice window (mode 3, wide) sets its lines 12 and 14 in from its corner. The library's notice opens at (24, 32), and
+the longplay's first letter's ink starts at (38, 46) in the picture; ours now matches it. The band behind the notice is
+the room's own light, darker by 10% at most, so nothing is drawn behind the lines.
+
+A notice's later lines hang 19 pixels in from its first, and its lines are 26 apart. The longplay sets the library's three
+lines at 49, 75 and 100, with the second and third starting at 56 against the star's 38.
+
+## Questions
+
+A text asks a question with the code `<13>N`. N answers are listed in the text itself (`1. Sleep.` and `2. Stay
+awake.`, then `<13>2`), and `<13>9` asks Yes or No; the disc's text holds it 216 times. The script reads the answer
+from its accumulator, the first answer as 0. The library's bookshelf closes the window and goes on with
+`jz accumulator == 0` to its book, so Yes reads it. The words are the executable's own (words 89 and 90 of the table at
+0x2e408c).
+
+The longplay's Yes/No (674 s) comes up once the text is all shown. It is an olive band from (44, 190) to (132, 258),
+brightest under the words at (53, 53, 24) over the black room and fading out to both sides. The words are in the
+16-pixel face: Yes's ink runs from (75, 205) to (103, 217), and No's starts 21 below. The chosen word sits in a
+bevelled box from (70, 202), 36 by 20, light on the top and left and dark on the bottom and right. Ours now lays it
+out the same way, and the invented choice window it replaces is gone.
+
+Still open: how a listed question (`<13>2` and the like) marks its answer on screen, and the book's lines in the
+parchment window (style 66 at 24, 368).
+
+## The walking camera and the walls in front of it
+
+Retail's camera in room 9 doesn't turn. It looks north from behind Virginia all the way from the door (671 s) to the
+bookshelves (673 s) and follows her. A warp's last number faces the player (2048 has Virginia facing north into room 9);
+it doesn't turn the camera, which keeps the room's hook (d01 hook 2021: pitch 512, yaw 0, distance 1024, focal 1024).
+
+A room's static models come in two slots. Slot 0 (blocks 10/12) is the floor and the furniture. Slot 1 (blocks 11/13)
+is the room's walls, its corner posts and a few fixtures, one draw section each. In room 9, sections 0, 5, 3 and 7 are
+the south, north, west and east walls, and 1, 2, 4 and 6 are the corners. In room 8, 5, 4, 6 and 7 are the walls, 0 to
+3 the corners, and 8 to 11 the candle stands. Retail doesn't draw the slot-1 pieces on the camera's side of the room: in
+room 8 (637.9 s) the floor is seen right up to the south edge, where a full-height wall stands between the camera and
+Virginia, and in room 9 (671.3 s) the south wall is gone.
+
+The field draws each slot-1 section as its own piece and, every frame, leaves out a piece whose outward direction from
+the middle of the room (in x and z) points toward the camera by more than 0.38 of its length. A piece is subject to this
+when it stands at least 0.6 of the walls' height or is 100 or more across. A small fixture stays, such as a candle stand
+26 across. Boot Hill saloon's front doorway (section 10, 175 across, 140 of the walls' 262) is wide, so it goes with the
+south wall.
+
+Since a wall between the camera and the player is no longer drawn, a place by such a wall is a good place to stand. The
+field used to move the player away from one to the room's guessed spawn. It no longer does, and a warp's place now
+applies even when the script goes on running in the new room.
+
+A stage entered straight into the room its scripts warp to (the prologue's start from the Character Selection) starts
+where that warp stands the player, turned as its last number says. d01's warp (8, 735, -69, 175, 1024) puts Virginia by
+room 8's east door, looking west, as the longplay's first field picture shows (637.9 s). That door's own point (3, at
+805, -70, 170) is a step to her right.
+
+## A window's frame, the corner quote and the arrow
+
+A mode-3 window (opcode 0x03) gives a style, a place and a size. The style's low two bits are its frame:
+- 0 is the parchment window. d01's book pages open style 0x80 at (24, 288), 592 by 136 (the subroutine at 0x79D298), and
+  the longplay draws them in the parchment window with no speaker tab (676 s).
+- 2 is bare lines. The book's prompt opens style 0x12 at (24, 32) (0x79D289), and the opening's announcement opens 0x22.
+- 3 is the black caption box ("Two weeks before the fateful encounter...").
+
+Across the disc's scripts style 0x02 is the most common (1,737 opens, at 24, 288), then 0x01, 0x22, 0x03, 0x12 and 0x80.
+
+A page that opens with `@` is set under the opening corner quote 「 (the font's `@`, code 0x8175), with its later lines
+set in. That holds with a speaker (`<1C>Hobgob Boss<11>@Gob-gob!`) or without one (the book's `@Just like birds of
+passage,`). Narration ("Her life and the village...") has no `@` and no quote. The interpreter keeps the `@` for the
+field to draw. Each `@` starts a page. The button turns to the next page in the same window before the script goes on:
+the longplay's book turns from "Just like birds of passage," to "It is a trackless path they wander.".
+
+Once a page is all shown and waits for the button, the window's foot carries a green down-pointing arrow. It is block 2's
+mark at (0, 120), the one the Character Selection hangs over the chosen Drifter, drawn 22 by 16 from (309, 420) in
+(94, 136, 41) (the video's 82, 119, 36 over its 0.87 level). It blinks: the longplay shows it for about 10 of every 25
+pictures, 20 of every 50 frames.
+
+d01's room 9 has two books. "(Birds of Passage)" reads "As its verdure recedes...", and "(To Those Who Come and Go)"
+reads "Just like birds of passage..." (the one the longplay's player opened).
+
+## The rooms' colour (open)
+
+Retail's d01 rooms are warm: dark away from the candles and yellow near them, with almost no blue (room 8 at 637.9 s,
+room 9 at 671 s). Ours show the rooms' baked corner colours over their textures, and those are dark and bluish: room 8's
+walls average (12, 17, 21) to (23, 25, 24) of 128, and its stone textures are neutral grey (palettes 0, 1, 5 and 6).
+Against the longplay, ours needs about (1, 1, 0.45) in room 8 and (0.9, 0.95, 0.2) in room 9 to match.
+
+The video's own colour is sound. The HUD's blue box and white words come out at the video's 0.87 level with their hue
+kept, and outdoors (Gob's Hideout from outside, 550 s) retail and ours have the same balance. The cast is the rooms'
+own:
+- d01's scripts set no scene tint (opcode 0x16 runs only in d50).
+- No room 8 material is additive, so nothing is drawn as a pool of light.
+- Reading the corner colours as blue, green, red turns the candle light blue, so they are red, green, blue.
+
+Block 1 of each slice holds two colour triples after the camera's numbers:
+- towns and the world map: 4096 (as built)
+- d01's rooms: (80, 90, 90), and (100, 100, 100) in room 7
+- d02: (70, 100, 110)
+- d04: (100, 90, 70)
+
+The code at 0x1C4AAC reads a record laid out like it (+0x0E to +0x12 as a vector, +0x14 to +0x18 scaled by a constant
+over 2048), but that record belongs to an actor. The corners go to the vector unit as four floats each (colour, place,
+texture), so the room's light is most likely applied there. Reading that program is the next step. Retail's casts differ
+by place: Jet's dungeon is green-yellow and the shrine at 61 to 73 minutes is deep blue.
+
+## A slice's own walking camera, and the end of a script's shot
+
+Block 1 of every slice holds, in halfwords 4 to 6, the walking camera the field keeps until a script's hook 2021 changes
+it: the pitch in 4096ths of a turn, the eye's distance from what it follows and the focal length in pixels. 744 slices
+hold (512, 1024, 1024), 45 degrees up and 1024 away, d01's rooms among them; 100 hold (250, 1320, 1024); Boot Hill's
+saloon and Baskar's houses hold (267, 760, 1024). `Wild3Map.FieldCamera` reads it, and the stage seeds its camera from
+it on every load, yaw back to the default. Before this, one room's camera carried into the next one.
+
+A script's camera track (hook 2082's keyframes) lets go when its cutscene finishes. Room 7's last shot, the door and
+"It's time to fly.", used to stay on screen because the track kept writing it every frame. Now the field's camera takes
+over above Virginia at the north door, as the longplay cuts at 577 s.
+
+## Materials that add
+
+Bit 1 of a material's flags word (the first word of its 16-byte entry) adds the material to what lies behind it. 0x02
+and 0x0A both carry it. Baskar's house in slice 162 has two such materials:
+
+- the light through its west door: slot 1 section 7, texture 26, a streaked ramp from black to white under grey 32
+  corners;
+- a black 70-square at the origin, which adds nothing.
+
+These parts are drawn with the add blend and no depth write. Before, a material with flag 0x02 was drawn opaque and
+stood as a dark box in front of the room; parts with 0x0A were left out altogether. Added light never counts as a wall
+the camera hides, and does not count toward a room's bounds.
+
+## Captions that turn their own pages
+
+In a text, `<10>` clears the window for the next page once the current page's `<19>NN` holds have run, and `<17>`
+starts a centred line. Baskar's narration reads:
+
+```
+<03>0 Maxwell, age eighteen.<11><19>60…<10><17>Her life and the village…<11><17>always been graced with peace and tranquility.<19>60×5<10><17>That all changed…
+```
+
+The decoder writes a form feed for each such `<10>` and hands the stage the frames of each page's holds
+(`WildArmsMessage.PageHolds`). The stage holds each page for its own time, 260 frames for the first and 300 for each one
+after, and a page without holds waits for the button. Before `@` (with only digit tags between them, as in room 7's
+`@Yikes...<12><10><1F>00001@Rusty hinges`), the quote opens the page itself and `<10>` adds nothing.
+
+Measured from the New Game confirm (2:50 in the longplay), the New Game timeline (`--timeline=<dir>`) now keeps to
+retail within 2 to 4 seconds up to the Character Selection (retail +239 s, ours 237.5 s). Gob's Hideout's exterior
+keeps the same beats (hideout, Virginia, the place name, black, room 7) over 19 s against retail's 22. The timeline
+leaves timed pages to their own clock, since the player in the longplay does too.
+
+## A room's own objects
+
+Each point of block 2 names a definition in the stage image's actor table. Where that definition is a pool model (bit 15
+of its flags without bit 14), the room stands the slice's pool model `SharedPoolModels + slot` at the point, turned by
+its heading in 4096ths of a turn, before any of its scripts run. This happens on a stage's first script and on a script
+warp within the stage. Room 7's points:
+
+| Entry | Slot | Point | Object |
+|---|---|---|---|
+| 53 | 0 | (55, -87, 140), heading 1024 | west door |
+| 51 and 57 | 1 | (442, -82, 90) | candle stand |
+| 52 | 2 | (430, -70, 90) | plank |
+| 54 | 3 | (350, -70, 565) | north door's leaf, on its hinge |
+| 424 | 4 | (315, -70, 595), heading 2048 | doorway behind it |
+
+The north door now stands closed in dark green, as the longplay shows it.
+
+Both items once open here came from the lens a script's shot left on the camera (see "The field's lens after a
+script's shot"):
+
+- the walking camera now frames the room as the longplay does;
+- walked south (the contract's 03e_room7_south.png), Virginia shows the southern corner posts, the bench, the barrel
+  and the box, as at 584 s. They had stood outside the too-wide picture's reach, not been missing.
+
+## Around a room
+
+A walled room (one with a static room's bounds) clears to black around itself, as the longplay's rooms of Gob's Hideout
+do (580 s, 671 s). Before, the procedural sky showed through as brown (19, 13, 15). The sky still gives the room its
+ambient light, and a script's own sky picture still replaces the background.
+
+## Questions with listed answers
+
+A text ending in `<13>N` with N from 2 to 8 lists its answers itself, one to a line, on the message's last page, in the
+speaker's own window and without the corner quote. Gallows's "1. I can't tell you. It's a secret." and "2. I wanna run
+away and be free." to Ellen are an example. The longplay outlines the chosen answer from (32, 307) to (609, 335), light
+along the top and left and dark along the right and bottom, with nothing drawn inside (55:58). Each answer below steps
+the outline down one text line. The menu, and the buttons that move it, wait for the last page; on earlier pages the
+button turns the page and the arrow blinks. Yes and No (code 9) keep their own olive menu.
+
+Ellen's talk needs Gallows's prologue story, which the contract suite does not build, so the contract puts his list,
+read from the disc, through `PresentMessage`, the path every script message takes.
+
+## The window's rim and its lines
+
+The longplay rims the dialogue window in a light line outside its dark edge:
+
+- light from x 24 to 26 and from y 290 to 292, and on the far sides 613 to 615 and 427 to 429;
+- dark at x 27 and 28 and from y 294 to 297;
+- the stripes start at (29, 299).
+
+The speaker's tab is rimmed the same way along its top (y 266), its left side and its slant, and has a light line under
+the name at y 285. The lines are 27 pixels apart, with capitals from 317 to 329 on the first line and 344 to 356 on the
+second. Ours had been 28 apart and 6 pixels higher, and now match the longplay row for row.
+
+The tab's name is lettered in the rim's tan: the longplay's letters peak at (148, 130, 89), against our earlier
+(231, 216, 180). Its letters also stand 2 pixels further apart than the text's, so "Gallows" spans the longplay's
+width.
+
+Inside a tan column, the window's left, right and bottom edges are a dotted line, dark and tan pixel by pixel. The top
+keeps its solid dark band, as the longplay draws it (55:58).
+
+## The Drifters' opening strength and the Results rate
+
+The longplay's first battles show each Drifter's opening maximum HP and ARM load:
+
+- Virginia: 31 and "5/ 5" (899.5 s);
+- Jet: 71 and "3/ 4" (1865 s);
+- Clive: 153 and "1/ 2" (4959 s);
+- Gallows: 117 and "3/ 3" (3710 s).
+
+A search of the executable and the battle archives found no table holding these together, so they come from the
+longplay until the disc's own source is found.
+
+The Results window rates experience x 1.0 after a battle where Virginia was never hit and reached a Force level (10:16),
+and after Gallows's first (1:04:20). There is no bonus for an unhurt party or for a Force, and the hideout's first
+battle now pays the longplay's EXP 2 and Gella 4.
+
+Still open: the Gob's Heal Berry. The disc gives item 0 with a rate byte of 7, which we roll as 7 in 100; the longplay's
+first battle dropped one, which one sample cannot confirm or refute.
+
+## Battle camera shots (STG/BTLKAR.BIN), what is known
+
+An odd slot of BTLKAR.BIN (432 bytes in the first sets) holds:
+
+- a summary of seven floats and the count 12;
+- four words (1.0, 0, 0, 0);
+- twelve records of seven floats and a zero word, 32 bytes each, from byte 48.
+
+It is not the 48-byte Eye, Target, FOV and Roll record `DecodeCameraShots` assumes. In the first set's records:
+
+- the first column runs from -11 to -36, the second from 12 to 36 and the third from -40 to -108;
+- the last two run from 38 to 55, the seventh always at least the sixth;
+- the summary is each column's extreme.
+
+The battle still uses its own orbit rather than these shots, and the longplay's high, wide opening view (10:02) is not
+yet matched.
+
+The status window's faded figure behind each Drifter's numbers (10:04, 1:01:52) is not the dialogue bust, nor in
+SYS.BIN's picture blocks 1 to 11. It is still to be found, in BTL/BTLOVR.BIN or the executable.
+
+## The field's lens after a script's shot, and the play clock
+
+A script's FOV key belongs to its shot. Room 7's last key (45 degrees across, 34.5 top to bottom) had stayed on the
+camera after the cutscene, so the field was drawn 1.4 times too wide. When a cutscene ends, the field now takes back the
+slice's own focal length. That focal length is in picture pixels, so the 448-line picture spans 2 atan(224 / focal)
+from top to bottom: 24.7 degrees at 1024. Room 7's field now frames the room as the longplay does at 577.5 s, and room
+8's floor tiles are the longplay's size (638.5 s).
+
+The play clock runs only while the player has the field, battles included:
+
+- it reads 0:00 as room 7's field opens after the whole opening (577 s);
+- 7 s of walking from 13:00 to 13:07 add 7 s;
+- the 42 s from 12:04 to 12:46, mostly talk, add only 7 s.
+
+It stops during cutscenes and while a dialogue window is open.
+
+## Room light, what is known
+
+The longplay's rooms carry a strong warm cast that ours lack. The video itself is neutral (the HUD's white lettering
+reads 255, 255, 255 in both):
+
+- room 7's floor is (97, 78, 7) in the longplay and (112, 92, 42) in ours, and its plaster (94, 89, 42) against
+  (112, 107, 90);
+- room 8 is dark away from its candles.
+
+Room corners average 0.3 to 0.44 of the plain colour, slightly warm, and are multiplied as the console does. No stage
+hook room 7 or room 8 calls sets a light: hooks 2005, 2021, 2024, 2043, 2048, 2082 and 2112. Block 1's halfwords 9 to
+14 hold two colour triplets in hundredths: 100 in room 7, a cool (80, 90, 90) in rooms 8, 9 and 22, and 4096 in t03.
+They do not explain the cast.
+
+Neither a single fog blend nor a single multiply fits the samples. Together with the pool of light that follows
+Virginia, this points to lights the console adds to the corners while the game runs, from light sources still to be
+found in the slice.
+
+## Where random battles come
+
+Block 4 of a slice holds:
+
+- sixteen numbers, apparently its formations: 118 throughout Gob's Hideout, 106 in t03, 126 and 112 in other dungeons;
+- at halfword 32, the slice's encounter area;
+- at halfwords 33 and 34, two more numbers: 500 and 100 in most slices, 400 and 100 in room 8.
+
+A dungeon's slices share one area: the hideout's rooms 6, d02's 4, d03's 7. The 309 slices of area 1 bring no random
+battle: towns, the train, room 7 and the hideout's boss room. Neither do area 0's first slices. The longplay's walk
+through room 7 meets nothing (578 to 590 s), and its first fight is room 8's scripted ambush (9:53). Ours had raised
+the "!" in every room after 120 units of walking, and now raises it only in an area above 1.
+
+Still open: reading the formations (118) as the battle's monsters, and the step count before a battle (500 may be
+it). The formation is still chosen by the old guess.
+
+The white "!" (a cancellable encounter) is drawn at the longplay's (255, 255, 232) (881.5 s). The grey (150, 150,
+121) it had been tinted was darker than anything the longplay shows.
+
+## Room 8's Gob ambush and the first battle
+
+The longplay leaves room 7 by its west door (entry 2, at 20, -87, 175; 9:48). The Gobs ambush Virginia on room 8's
+stairs (9:50 to 9:58), the first battle follows (10:00 to 10:16), and she says "So this is what it's like to actually
+fight..." by room 8's east door afterwards (10:17).
+
+All of it is entry 2's own script. It fades out, sets flag 0x1001 and warps to slice 8 at (735, -69, 175). Then it goes
+on in the new room: it calls the slice's arrival routine (0x7A2FEE) and, while flag 233 is clear, it plays the ambush
+(0x7A83FA). It sets flag 233, starts formation 18 in arena 6 with mode 0, and runs the after-battle code (0x7A850F).
+That code fades the room in from white (subtracting, eight steps) and Virginia speaks. Three things kept this from
+running, and each now follows retail:
+
+- A warp within the stage changes the room under the running script and the script goes on. It used to go on only in
+  the opening's cutscene stages, and a door's script ended at its warp. The room still comes up out of black by itself
+  when the script, going on or not, asks for no fade: room 8's door into room 9 (entry 4) ends with its warp.
+- Opcode 0x1C is the scripts' battle. The executable's handler (0x176940) reads a formation, an arena and a mode byte
+  and hands all three to its battle setup (0x1E01F0) whatever the mode; mode 255 only skips hook 2043 first. A
+  formation of 9998 draws the area's random battle (0x1F6ED0) and an arena of 9998 takes the room's own. The handler
+  returns -1 and the script yields there; the field's script stands still while the battle is fought.
+- The battle setup's 0x1E0150 reads the formation table at 0x44E350: 4096 records of 26 bytes. From the third byte, six
+  halfwords each name a monster in their low ten bits (0 ends the list) and count it in bits 2 to 4 of their high byte.
+  Formation 18 is two Gobs (98), 35 one Hobgob Boss (102), 36 one Goldrake (63).
+
+Room 7's south-east corner (entry 51) is a button event: it opens the north door's close-up (9:46) and sets flag 200.
+Opcode 0x22 is used only three times on the disc (d13 and d28).
+
+## Random battles' formations
+
+A slice's block 4 is the executable's resource 904. `$gp` is 0x4E7070 (the program's entry sets it), and the word at
+gp-32228 is 0x00A00000: the address STGMAP.BIN's stage block loads at, whose header names resources 900 to 911. The
+block opens with sixteen words, each the offset of an encounter group in the block (only those inside it are groups).
+Then come eight halfwords, the first of them the slice's arena: Gob's Hideout's rooms hold 6, as does the ambush's
+battle; room 7 holds 1. Group 0 follows at byte 80. The random battle's picker (0x1F6ED0) builds group 0 through
+0x1F6D90: four halfwords summed in turn, four more kept, then five lists each ended by -1. It draws one of the first
+list's formations evenly (a random number modulo the list's length). Gob's Hideout's rooms all name formations 175 to
+180, which are one, two, two, two, three and three Gobs. What group 0's 95 and 5 and the other four lists decide is
+not yet read.
+
+Still open: the ambush's Gobs stand untextured in the cutscene; and the battle stands where Virginia stood, by the
+stairs, where the longplay's first battle stands on arena 6's open floor.
+
+## Hook 2005: the field's display
+
+Routine 0x79F4DA stores its argument and calls hook 2005. Gob's Hideout's ambush calls it with 1 as it begins and
+with 0 before its battle. The longplay shows no Gella, time or ECN counters over the ambush (9:50 to 9:58), but keeps
+them over the north door's close-up (entry 51, 9:46), which never calls the hook. The field's counters and compass
+now hide while the last call said 1. A newly loaded stage starts with them on; a script that goes on in a new room
+keeps its setting.
+
+## How a random battle opens
+
+Group 0 of a slice's block 4 starts with four weights; the list builder (0x1F6D90) keeps their running sums at
+0x5766A0 to 0x5766A6. The encounter code (0x1F7560) draws a number below the total. It gives code 0 under the first
+weight, code 2 under the second, code 1 under the third and code 2 past it. (Under the second it gives code 3 instead
+when a check through 0x18D1C0 and 0x1F7030 passes; that check is not yet named.) A code 2 becomes code 1 with 25 chances in 100 for each count of item or skill 55.
+Because of that, code 1 is read as the party striking first and code 2 as the enemy doing so. Gob's Hideout's rooms
+weigh 95, 0, 5, 0. The field now rolls this for every random battle. Item 55 and code 3 are still left out.
+
+## A battle's arena number: the battle map
+
+Opcode 0x1C passes its arena number (6 for the ambush) to 0x1E01F0, which keeps it at 0x576E56; 9998 names the
+room's own, block 4's first setting (6 across Gob's Hideout). The number picks a battle map:
+
+- The executable's sector table at 0x2E98F0 gives the 77 maps' stretches of `BTL/BTLDMED.BIN` (map 6 is sectors 1055
+  to 1276), read by 0x167E10.
+- Each map has a program in `BTL/BTLDMEP.BIN`, one module of base 0x19C0000 every 64 KB, named for its kind
+  ("batld04.bin" for maps 2, 6 and 7, "batldtes.bin" for 0, 5 and 8). The routine table at 0x2B2B50 holds each
+  map's two entry points: maps 2, 6 and 7 share 0x19C0310 and 0x19C0810, and the "batldtes" maps use the
+  executable's own 0x1713D0 and 0x171950.
+- A map opens with block addresses based at 0x1D00000. From the second block come its textures, three blocks
+  each: a 16-byte header (width and height at halfwords 2 and 6), a 1,024-byte palette and the packed picture. A
+  skeleton ("216") and an animation ("ANM") follow, then the model as a draw header and a packed mesh in the
+  stage's own format.
+
+Map 6 is a stone hall 1,960 across, with a staircase, pillars, barrels and torches, as the longplay's first battle
+shows it (10:02). Battles are now drawn on it, at one tenth of the field's scale, with the corner colours applied
+as the console does. 76 of the 77 maps read; map 11 ("batldrnv") holds no model this reader recognises.
+
+The battle's models look along +Z, so their turns now add half a turn: the Gobs face Virginia and she shows the
+camera her back, as at 10:03.
+
+Still open: retail's hall is darker and olive where ours is blue-grey, which is probably the map program's lighting.
+The camera's path is not yet read either.
+
+The 132-slot camera tables at the front of `STG/BTLKAR.BIN` are a separate thing; its later stretches hold battle
+animations (packed "213" blocks of "ANM").
+
+## The battle status window's bust
+
+Each stage's event image holds the Drifters' busts four to a Drifter, in the Drifters' order (d01 holds 24: Virginia,
+Jet, Clive and Gallows four each, then more of Virginia). The longplay's battle status window shows the member's
+first bust faded behind the name and numbers (10:07), cut by the window's frame, as the Results window shows it
+behind her figures (10:17). The status window now draws bust Drifter × 4 there, at the dialogue window's 40%.
+
+## The rooms' colour, measured against the longplay
+
+The longplay's interface colours match ours within a few levels (the Results window's tan reads (141, 123, 73)
+there and (141, 124, 73) here), so the footage carries no tint of its own. Its stage geometry is darker and warmer
+than ours:
+
+- **Room 7's wall:** (88, 84, 49) at 9:46 against our (120, 115, 97). Red and green fall to about 0.73 and blue to
+  0.5. Its darkest wall reads (37, 33, 0).
+- **Battle map 6's floor:** about (70, 68, 45) against our (115, 125, 130).
+
+A room's block 1 holds a colour twice on the console's 0 to 128 scale: (100, 100, 100) in room 7 and (80, 90, 90)
+in room 8. Its halfwords 4 to 7 read 512, 1024, 1024 and -80. 100/128 accounts for room 7's red and green but not
+its blue. A blend towards a dark olive of about (40, 35, 0), such as the console's fog, fits all three channels.
+Where that colour is kept is not yet found, so nothing applies it yet. Battle maps hold no block 1. Map 6's block 53
+is its parts' bounding boxes, and its program (`batld04`) is still to be read for lights.
+
+The console's fog colour (GS register FOGCOL) is built at 0x13F640 from words at 0x4E7AE0, 0x4E7AE4 and 0x4E7AE8,
+used when 0x4E7AD0 is set. Two routines set them:
+
+- 0x163FF0 restores them from the kept state at 0x663F80 to 0x663F86: red, green, blue and an on/off density.
+- 0x171374 sets them from a switch of presets (0x171200 onward), each a bright haze with a density near 40 to 64,
+  such as (172, 222, 254) or (252, 212, 126).
+
+None of the presets is a dark olive, so the fog explains the overworld's distance haze, not the hideout's warm, dark
+cast.
+
+## The random battles' rate
+
+Block 4's settings are copied to 0x576690 (0x1F6F70): setting 0 is the battle map, 1 a threshold (400 or 500 in
+Gob's Hideout) and 2 the odds (100). Each frame the player moves, the executable adds to a gauge at 0x576E80. It adds
+20, 10 or 4 by a byte of the actor's movement state (offset 328: 4, 1, 2), and 10 or 5 in other cases.
+Once the gauge passes the threshold (0x576E84, set from setting 1), it goes back to 90 and a count at 0x576E86 rises
+by one; a number drawn below the odds (0x576E88) that falls under the count brings the battle. A battle sets the
+count back to 0 (0x1381B8). The field now does this, at 10 a frame. The byte at 328 is the player's motion: 0x12CDA0
+sets it from its second argument, blending over the third (5). Motion 1 is set at 0x137BFC. Motion 2 is set at
+0x1396C4, after a speed is worked out at 0x18FD50, so it reads as the walk to motion 1's run; motion 4 (20 a frame)
+would be faster still. Our field has one pace, the run, and fills the gauge at the run's 10. On a closer reading the constant callers (motion 1 at
+0x137BFC, 0x139798; 2 at 0x1396C4; 3, 5, 6, 10, 19 to 22, 39 to 44 elsewhere) are other actors and scripted
+sequences: 0x137BFC follows another actor and 0x1396C4 to 0x139798 step a 60-frame sequence. The player's own motion
+is chosen by 0x138D20. On its ordinary path (none of the special states at 0x664500 onward set) it compares a speed
+with 125.0 (0x13927C): at 125 or more the player takes motion 1, below it the 2 still held from 0x138D88. The run so
+adds 10 a frame and the walk 4; motions 3 and 4 (4 at a speed of 9 or more, 20 a frame) belong to the state flagged at
+0x664534. The field's one pace is the run, and fills the gauge at 10, as retail's run does. Lists 1 to 4 of group 0 are empty throughout the hideout.
+
+## The rest of a formation record
+
+A formation's 26 bytes hold more than its six monster slots (bytes 2 to 13):
+
+- **Byte 0:** 1 for the ambush's formation 18, 2 or 3 for the hideout's 175 to 180, and 0x81 for the scripted 35 and
+  36.
+- **Byte 1:** 0, 1 or 9.
+- **Bytes 14 to 25:** six more halfwords, 0x0400 or 0x2400, one beside each slot.
+
+Byte 0 reads as a placement pattern with 0x80 a flag, but the table it would index has not been found. The battle
+still stands its party and enemies at placeholder positions.
+
+Byte 1 picks the battle's camera. 0x1F2500 halves it and indexes a table, through the pointer at 0x5B99F4, of 128
+halfword triples, with a second set of 128 at +768. It turns both into floats, the first set as the eye and the second
+as the point looked at. 0x16D5BC writes entry 10 for one scripted case: (-165, -40, -710) looking at (-5, -150, 125).
+No instruction stores the pointer directly, so it is presumably filled by a loop over a loaded file's blocks; which file
+holds the table has not been found. Battle map 6's blocks 53 and 54 are bounding volumes, not cameras. Its last block,
+55, is 1536 bytes, the table's size, but it does not read as triples. The only code that builds an address near the pointer, in BTLDMEP's
+"batld40", treats 0x5B99E8 as an array of 32-byte GS texture descriptors, which puts 0x5B99F4 inside the first one;
+how the camera code's reading of it as a pointer fits is not known.
+
+## The drop roll
+
+At victory, 0x1FF6C4 draws a number below 100 for each enemy and compares it with the halfword at +0x0E of the enemy's
+stats. When the number is lower, the item at +0x0C joins the spoils list, which holds at most 24 entries (its count is
+at 0x5BECEE). A Gob leaves its Heal Berry 7 times in 100. Another path (0x1FF540) draws against the rate plus +48 plus
+one instead, when the record at 0x5BECE0 holds 16 at +2.
+
+## The "!" and the formation's level
+
+A formation's first byte, below its top bit, is its level: 2 or 3 for the hideout's random formations, 1 for the
+ambush. When a random battle comes, the executable draws its formation at once and judges the "!" by it (0x18CF60,
+0x1F8060):
+
+- The party's level is the Migrant Seals held (item 95, counted by 0x18CD90) plus one, at most 20.
+- At or above the formation's level, the "!" is green and cancels for nothing.
+- Short of it, the "!" is white when the encounter gauge (0x664EF0) covers the shortfall, which a cancel spends.
+- Otherwise it is red.
+
+The field draws the formation when the "!" rises and fights that one. Every change to the gauge is capped by 0x18CE70:
+10, and 10 more for each of item 96 held, up to four, so at most 50. A gain (0x18E4B0) adds a percentage of that cap.
+
+## Battle map 11
+
+Battle map 11 ("batldrnv") holds no model: only 256 by 256 grey textures and small tables, so its program presumably
+draws it whole. No slice of the disc names it as its encounter area (areas run 0 to 68, with 11 absent), so no random
+battle stands on it; a battle that names it falls back to the field room. Whether a script's battle (opcode 0x1C)
+names it has not been checked.
+
+The cast does not come from the scripts either. Across the disc's reachable scripts, opcode 0x16 (scene tint) appears
+6 times and 0x1F never; d01's 0x0F calls are fades between the picture and black or white. A blend done over the 3D
+picture before the windows are drawn would fit (the windows' tan matches the longplay's), but nothing found so far
+draws one.
+
+## The Drifters' starting levels and HP
+
+A new game sets each Drifter up at 0x12F6B0 and 0x12F8E8:
+
+- **Level:** a byte each at 0x4DB870: Virginia 1, Jet 3, Clive 5, Gallows 3.
+- **EXP:** the total that level takes, from the table of experience.
+- **VIT:** 100.
+- **Statistics:** 0x4DBCC0 holds 1600 bytes a Drifter, 16 for each of 100 levels. The level's first halfword is its
+  maximum HP: Virginia 31 at level 1, Jet 71 at 3, Clive 153 at 5 and Gallows 117 at 3, the longplay's own figures.
+  The other seven halfwords go to the member's 406, 396, 398, 400, 408, 402 and 404; which statistic each is has not
+  been named in code yet at this point; see below.
+
+The status window names them (0x187800 draws the labels at 0x4DAE40, 0x187840 the values): it fills a buffer through
+0x18D540 with the member's 396, 398, 400, 402, 404, 406 and 408 at 0, 2, 4, 6, 8, 10 and 12, then ATT as 10 plus the
+ARM's power (member 380) and AIM as 12 plus the ARM's aim (382), and shows ATT, DEF, MAG, MGR, RFX, AIM and EVA from
+slots 16, 0, 2, 4, 8, 18 and 6. The table's seven after HP are so ATT, DEF, MAG, MGR, AIM, EVA and RFX: Virginia's
+12, 12, 18, 16, 18, 27 and 29 at level 1. A new game (0x12FA24) sets the ARM's power, aim and load from 0x4DD690,
+0x4DD694 and 0x4DD698, 320 bytes a Drifter: Virginia's 8, 16 and 5. The field now takes all of these, so Virginia
+opens on ATT 20 and AIM 34, and her Shoot hits a Gob for 34 against the longplay's 33.
+
+The ARMs' tune-up table is at 0x4DD698, 320 bytes a Drifter: a 20-byte entry for each tune-up level, opening with its
+load, as the tune-up screen reads it (0x2934E4): Virginia's open 5, 6, 7. The first entries
+are the longplay's opening loads, 5, 4, 2 and 3, and a new game takes them from there.
+
+## The global pointer and the camera pointer
+
+The executable sets $gp to 0x4E7070 at its entry (0x10005C), so the battle overlay's $gp-relative stores near -26124
+(BTLOVR module 142, 0x1986E94 onward) write 0x4E0A58 to 0x4E0A64, not the camera table's pointer at 0x5B99F4. No
+instruction on the disc stores to 0x5B99F4 by its address, so it is presumably filled by a block copy; the battle
+camera's table is still not found.
+
+## Spell damage in the longplay
+
+Part 1's banners (one frame a second, the banner's brown edge and tan face) give 765 command runs. Blue gems are
+plain and enemy actions, red gems Medium and Drifter skills, purple gems Arcana. The first damaging spell is Gallows'
+Refrigerate at 4062 s and 4075 s: Gallows at 136/157 HP is level 4 in the executable's table (MAG 33), and his two
+casts hit the Pillbug (monster 83, MGR 2), which uses "Prickly", for 181 and 135.
+
+## Battle damage in the executable
+
+The battle's actors are 10,848 bytes each from 0x576E90. At the start of a battle 0x2079E0 fills a Drifter's from the
+status window's combiner (0x18D540): ATT at 9944, DEF 9946, MAG 9948, MGR 9950, AIM's base 9952, EVA 9954, RFX 9956,
+ATT's base 9958 and AIM 9960. Actions are 60-byte records from 0x468950 (pointer at 0x5B99F0, set by 0x16CC30): the
+element bits at +0, FP at +2 and +4, power at +6, flags at +8 and +9, kind at +12 (1 is a spell) and a special formula
+type at +40. The damage routine (0x20D3F0) reads the kind into one register and the power, plus the levels of skills 45
+and 46, into another, and then:
+
+- a spell (0x212B48): (MAG x power x m / 16 - MGR x g) x 3/4, at least 0, times (80 + rand % 40) / 100;
+- an attack (0x21259C): (ATT x power x m / 16 - DEF x g x f) times (80 + rand % 40) / 100.
+
+m is 16, or 12 when the target's byte 9969 (attacks) or 9971 (spells) is set, and 4 less again under the state at
+10136. g is 1 on the ordinary path (0x2101B4) and 0 when skill 28 applies (0x210580). f is 0 when the action's +62 is
+set. Petrify, Pressure and Refrigerate (records 25, 29 and 30) carry power 2.
+
+Then 0x201450 matches the action's element bits against the target's eight halfwords at 10032, one an element and
+each a set of bits, tested in this order: 32 and 16 (codes 6 and 5, no damage, with an effect), 8 absorb (4), 4 null
+(3), 2 resist (2), 1 weak (1). Through the table at 0x4DB560 a weakness multiplies by 3 plus a quarter of skill 40's
+level, resistance divides by 3, null gives 0 and absorption negates. A monster's halfwords are its BTLMON sub-block 7
+values from +0x48, so the Pillbug's water value 1 is a weakness, Armordrake's earth 1 and wind 2 are weakness and
+resistance, and the Leprechaun's light 4 is null.
+
+Gallows' Refrigerate on the Pillbug is so 3 x (MAG x 2 - 2) x 3/4 at 80 to 119 percent: 123 to 183 at MAG 36, which
+holds the longplay's 135 and 181 (MAG 33 alone tops out at 171, so his Medium adds a few points). The field's single-
+target Arcana now uses this formula at power 2 and the executable's affinity bits and factors; summons and Extension
+keep their own figures until their records are read.
+
+## The battle camera
+
+The battle's camera table is in the executable at 0x468350, the 1,536 bytes before the action records: 128 eyes of
+three halfwords, then the 128 targets at +768, in the battle's own space (y down). Eighteen entries are filled. A
+battle points work + 0x42B64 (0x5B99F4) at it (0x16D598, which also moves entry 10), so no instruction names
+0x5B99F4. The camera reads the entry its formation's byte 1 names, halved (0x1E71F8); 4,062 of the 4,096 formations,
+Gob's Hideout's ambush (18) among them, name entry 0: the eye at (-225, -170, -534) and the target at the battle's
+middle. While a command is chosen (0x1E7284) the eye turns about the middle by 0.005 a frame, keeping its height and
+its distance across the floor. The field stands the entry up as it stands the battle map up, (x, -y, -z) at a tenth,
+and turns it the same way; the longplay's first battle shows the camera moving while Virginia's command is chosen
+(603 s to 604 s). Where the battle stands its actors is not found yet.
+
+## Where a room's colours come from
+
+Entering a slice copies block 1's first 64 bytes to 0x663F50 (0x161FE0, resource 901). Its halfwords 24 to 27 land at
+0x663F80 to 0x663F86, the fog state 0x163FF0 hands to the console: zero, so off, in every room of Gob's Hideout. Its
+halfwords 9 to 14 (0x663F62 on) are read by 0x164DF8, 0x196D94 and 0x1C4524 as two light colours in hundredths
+(4096 standing for 100) for the characters: plain in room 7 and a cool (0.8, 0.9, 0.9) in rooms 8 to 11. Neither
+gives the longplay's warm, nearly blueless cast of the hideout and of battle map 6, whose status window still matches
+the disc's colours to within a few levels (129, 112, 61 against 133, 118, 67), so the cast is the game's drawing, not
+the recording's. Its source is still to be found.
+
+## Kinds of damage
+
+The action record's kind (+12) picks the damage (0x2129D0 onward), each at (80 + rand % 40) / 100 with m as above:
+
+- kind 1, a spell: (MAG x power x m / 16 - MGR x g) x 3/4;
+- kind 2: MAG x power x m / 16 - MGR;
+- kind 3, a Guardian's summon (records 10 to 21, power 8, FP 1 to 100): (MAG x power x m / 16 - MGR) times the
+  caster's halfword 9942 in hundredths. Nothing writes 9942 by name; it is taken as the FP spent, which the field's
+  summon always spends whole, so the field's summon deals MAG x 8 - MGR at the spread.
+
+## The ordinary attack
+
+The attack records (1 and 2 of 0x468950) carry power 2 and kind 0, so an ordinary attack deals (ATT x 2 - DEF) at
+80 to 119 percent (0x21259C). The longplay's first Shoot, Virginia's 33 on a Gob (DEF 15), lies in that spread for her
+opening ATT with ARM. The Force abilities' records (94 to 117) carry power 0 and take their own formulas, still to be read.
+
+## An enemy's attack in the longplay
+
+At 1:07:20 to 1:08:00 Pillbugs (ATT 15) strike Gallows (157 HP, level 4, DEF 26 bare) for 2, 3 and 2 (143, 141, 138,
+136). The executable's attack, (ATT x 2 - DEF) at 80 to 119 percent, gives 3 or 4 on his bare DEF and 2 or 3 with one
+point more from what he wears: the figures fit the formula, his equipment unseen.

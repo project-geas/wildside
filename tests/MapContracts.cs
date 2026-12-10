@@ -28,6 +28,47 @@ public partial class MapContracts : Node
             var executable = new Wild3Executable(executableBytes);
             var map = new Wild3Map(Path.Combine(root, "disc", Wild3Map.File), executable);
 
+            // a new game's Drifters start at their own levels with that level's maximum HP from the executable's table:
+            // the longplay's Virginia 31, Jet 71, Clive 153 and Gallows 117
+            if (!executable.DrifterArmLoads.SequenceEqual([5, 4, 2, 3]))
+                throw new InvalidOperationException($"The Drifters' ARMs load [{string.Join(",", executable.DrifterArmLoads)}], not the longplay's 5, 4, 2 and 3.");
+            if (!executable.DrifterStartLevels.SequenceEqual([1, 3, 5, 3]))
+                throw new InvalidOperationException($"The Drifters start at levels [{string.Join(",", executable.DrifterStartLevels)}], not 1, 3, 5 and 3.");
+            {
+                var startWorld = new Wild3World(64) { ExperienceTable = executable.ExperienceTable, DrifterStatsByLevel = executable.DrifterStatsByLevel, DrifterArms = executable.DrifterArms, DrifterStartLevels = executable.DrifterStartLevels };
+                int[] opening = [31, 71, 153, 117];
+                for (int drifter = 0; drifter < 4; drifter++)
+                    if (startWorld.NewDrifter("d", drifter) is var made && (made.MaxHp != opening[drifter] || made.Level != executable.DrifterStartLevels[drifter]))
+                        throw new InvalidOperationException($"Drifter {drifter} starts at level {made.Level} with {made.MaxHp} HP, not the longplay's {opening[drifter]}.");
+                Wild3PartyMember virginia = startWorld.NewDrifter("Virginia", 0);
+                if (virginia.Attack != 20 || virginia.Defense != 12 || virginia.Magic != 18 || virginia.MagicDefense != 16 || virginia.Aim != 34 || virginia.Eva != 27 || virginia.Rfx != 29)
+                    throw new InvalidOperationException($"Virginia's level 1 statistics are ATT {virginia.Attack} DEF {virginia.Defense} MAG {virginia.Magic} MGR {virginia.MagicDefense} AIM {virginia.Aim} EVA {virginia.Eva} RFX {virginia.Rfx}, not the executable's 12 + 8, 12, 18, 16, 18 + 16, 27 and 29.");
+                virginia.ApplyLevelUp(startWorld.StatsFor(virginia));
+                if (virginia.MaxHp != 42 || virginia.Attack != 14 + 8 || virginia.Rfx != 35)
+                    throw new InvalidOperationException("Virginia's level 2 statistics should be the executable's (42 HP, ATT 14 + 8, RFX 35).");
+                if (executable.BattleCameras[0] != (-225, -170, -534, 0, 0, 0) || executable.FormationCamera(18) != 0)
+                    throw new InvalidOperationException($"The executable's battle camera 0 reads {executable.BattleCameras[0]}, and formation 18 names {executable.FormationCamera(18)}, not (-225, -170, -534) at the middle and 0.");
+            }
+
+            // Gob's Hideout's room 8 draws its random battles from formations 175 to 180 (block 4's group 0), one to three
+            // Gobs (98) each, as the longplay's battles there show
+            if (map.Slices.Count > 8 && map.EncounterFormations(map.Slices[8]) is var hideout
+                && (!hideout.SequenceEqual([175, 176, 177, 178, 179, 180])
+                    || hideout.Any(formation => executable.FormationMonsters(formation) is not { Count: >= 1 and <= 3 } gobs || gobs.Any(monster => monster != 98))))
+                throw new InvalidOperationException($"Room 8's encounter table names [{string.Join(",", hideout)}], not formations 175 to 180 of Gobs.");
+
+            // and opens them by the weights 95, 0, 5, 0 that lead the same group
+            if (map.Slices.Count > 8 && map.EncounterOpenings(map.Slices[8]) is var openings && openings != new Wild3EncounterOpenings(95, 0, 5, 0))
+                throw new InvalidOperationException($"Room 8's opening weights read {openings}, not 95, 0, 5, 0.");
+
+            // and fills its encounter gauge to 400 with odds of 100 (block 4's settings 1 and 2)
+            if (map.Slices.Count > 8 && map.EncounterRate(map.Slices[8]) is var rate && rate != (400, 100))
+                throw new InvalidOperationException($"Room 8's encounter rate reads {rate}, not a gauge of 400 with odds of 100.");
+
+            // room 8's last texture block runs on to the slice's end; it still holds the Gobs' 256 by 256 picture (texture 12)
+            if (map.Slices.Count > 8 && !map.DecodeStageTexturesByIndex(8).Any(texture => texture.Index == 12 && texture.Width == 256 && texture.Height == 256))
+                throw new InvalidOperationException("Room 8 decodes no 256 by 256 texture 12, the Gobs' picture.");
+
             // The executable's own table of the map's slices: nine hundred and sixty-two sector numbers that rise.
             if (executable.MapSlices.Count != Wild3Executable.MapSliceCount)
                 throw new InvalidOperationException($"The executable names {executable.MapSlices.Count} map slices, not {Wild3Executable.MapSliceCount}.");
@@ -208,6 +249,16 @@ public partial class MapContracts : Node
                 }
             if (withMesh < 100)
                 throw new InvalidOperationException($"The map's slices hold {withMesh} meshes, not the disc's many.");
+
+            // Boot Hill (slice 161) draws its static models in thirty sections: each material is read from its own
+            // section's offset, so the house-front sheet (texture 16) dresses walls, not the ground.
+            float tallestHouseFront = 0f;
+            foreach (Wild3StageModel model in map.StageModels(map.Slices[161]))
+                foreach (Wild3StageModelPart part in model.Parts)
+                    if (part.TextureIndex == 16)
+                        tallestHouseFront = Math.Max(tallestHouseFront, part.Mesh.Maximum.Y - part.Mesh.Minimum.Y);
+            if (tallestHouseFront < 300f)
+                throw new InvalidOperationException($"Boot Hill's house fronts stand {tallestHouseFront} high; a section's materials were read from the wrong place.");
 
             GD.Print($"MAP_CONTRACTS_OK: {map.Slices.Count} map slices, the world map's {cells.Count} cells, {descriptors.Count} stage descriptors, {objects.Count} objects, {withCells} slices with cells and {withMesh} meshes read from the installed disc");
             GetTree().Quit(0);

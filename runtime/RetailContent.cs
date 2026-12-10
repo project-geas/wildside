@@ -156,6 +156,11 @@ public partial class RetailContent : Node
             StageTitles = Wild3StageTitle.Read(executable);
             RetailFont = new Wild3Font(executable);
             Catalog = new Wild3Catalog(executable);
+            World.ExperienceTable = Executable.ExperienceTable;
+            World.DrifterStatsByLevel = Executable.DrifterStatsByLevel;
+            World.DrifterStartLevels = Executable.DrifterStartLevels;
+            World.DrifterArmLoads = Executable.DrifterArmLoads;
+            World.DrifterArms = Executable.DrifterArms;
             Catalog.EnsureDefaultParty(World);
             string sysFile = installation.InstalledFile(Wild3SfxBank.File);
             if (File.Exists(sysFile)) SfxBank = new Wild3SfxBank(File.ReadAllBytes(sysFile));
@@ -211,6 +216,12 @@ public partial class RetailContent : Node
     }
 
     /// <summary>Builds a Godot <see cref="FontFile"/> from the retail executable's 4-bit glyph atlas and kerning table.</summary>
+    /// <summary>The character the field sets a notice's later lines in with: no ink, the star's advance.</summary>
+    public const char NoticeIndent = '\u2002';
+
+    /// <summary>How far a notice's later lines are set in, in the 24-pixel face, measured off the longplay.</summary>
+    public const float NoticeIndentWidth = 19f;
+
     public FontFile? CreateGodotFont(Wild3FontFace face = Wild3FontFace.Main24)
     {
         if (RetailFont is not { } rf) return null;
@@ -226,16 +237,31 @@ public partial class RetailContent : Node
         font.SetTextureImage(0, sizeKey, 0, image);
         font.SetCacheAscent(0, size, size * 0.85f);
         font.SetCacheDescent(0, size, size * 0.15f);
-        float scale = size / 24f;
-        for (int ch = 0x20; ch <= 0x7E; ch++)
+        // the printable ASCII, and the corner quotes 「 」 that open and close a speaker's lines (Shift-JIS 0x8175, 0x8176)
+        var characters = new List<(int Char, int Slot)>();
+        for (int ascii = 0x20; ascii <= 0x7E; ascii++) characters.Add((ascii, rf.SlotOf((char)ascii)));
+        characters.Add(('\u300C', rf.SlotOfCode(0x8175)));
+        characters.Add(('\u300D', rf.SlotOfCode(0x8176)));
+        // the parenthesis an escaped \( or \) draws (0x8169, 0x816A); a bare one draws a title's corner brackets
+        characters.Add(('\uFF08', rf.SlotOfCode(0x8169)));
+        characters.Add(('\uFF09', rf.SlotOfCode(0x816A)));
+        // a notice's lines after its first hang under the text after its star: an empty glyph
+        characters.Add((NoticeIndent, rf.SlotOfCode(0x8196)));
+        // the stars of the Character Selection's difficulty, filled and open (Shift-JIS 0x819A, 0x8199)
+        characters.Add(('\u2605', rf.SlotOfCode(0x819A)));
+        characters.Add(('\u2606', rf.SlotOfCode(0x8199)));
+        foreach ((int ch, int slot) in characters)
         {
-            int slot = rf.SlotOf((char)ch);
             if (slot < 0 || slot >= 170) continue;
-            Wild3GlyphMetrics m = rf.MetricsOf(slot);
-            if (ch == 0x20)
+            Wild3GlyphMetrics m = rf.MetricsOf(slot, face);
+            // the executable's own layout: each glyph advances by its face's metric less one, the space by 7
+            float advance = ch < 0x80 ? rf.AdvanceOf((char)ch, face) : m.Advance - 1;
+            // the longplay's library notice sets its later lines 18 pixels right of its star's ink (38 to 56)
+            if (ch == NoticeIndent) advance = NoticeIndentWidth * size / 24f;
+            if (ch == 0x20 || ch == NoticeIndent)
             {
                 font.SetGlyphSize(0, sizeKey, ch, Vector2.Zero);
-                font.SetGlyphAdvance(0, size, ch, new Vector2(Math.Max(4f, m.Advance * scale), 0));
+                font.SetGlyphAdvance(0, size, ch, new Vector2(advance, 0));
                 continue;
             }
             int gx = (slot % cols) * size;
@@ -243,27 +269,64 @@ public partial class RetailContent : Node
             font.SetGlyphTextureIdx(0, sizeKey, ch, 0);
             font.SetGlyphUVRect(0, sizeKey, ch, new Rect2(gx, gy, size, size));
             font.SetGlyphSize(0, sizeKey, ch, new Vector2(size, size));
-            font.SetGlyphOffset(0, sizeKey, ch, new Vector2(m.LeftBearing * scale, -size * 0.85f));
-            font.SetGlyphAdvance(0, size, ch, new Vector2(Math.Max(4f, m.Advance * scale), 0));
+            font.SetGlyphOffset(0, sizeKey, ch, new Vector2(m.LeftBearing, -size * 0.85f));
+            font.SetGlyphAdvance(0, size, ch, new Vector2(advance, 0));
+        }
+        return font;
+    }
+
+    /// <summary>The Load window's bold slab-serif face out of <c>SYS/SYS.BIN</c>: 12-pixel cells, 16 rows tall.</summary>
+    public FontFile? CreateBoldFont()
+    {
+        if (SysArchive is not { } sys) return null;
+        const int size = Wild3SysArchive.BoldFaceHeight, cell = Wild3SysArchive.BoldFaceCell;
+        byte[] coverage = sys.BoldFaceCoverage();
+        var pixels = new byte[coverage.Length * 4];
+        for (int i = 0; i < coverage.Length; i++)
+        {
+            pixels[i * 4] = pixels[i * 4 + 1] = pixels[i * 4 + 2] = 255;
+            pixels[i * 4 + 3] = coverage[i];
+        }
+        var font = new FontFile { FixedSize = size, FixedSizeScaleMode = TextServer.FixedSizeScaleMode.Enabled };
+        var sizeKey = new Vector2I(size, 0);
+        font.SetGlyphAdvance(0, size, ' ', new Vector2(cell, 0));
+        font.SetGlyphSize(0, sizeKey, ' ', Vector2.Zero);
+        font.SetTextureImage(0, sizeKey, 0, Image.CreateFromData(Wild3SysArchive.BoldFaceSheetWidth, size, false, Image.Format.Rgba8, pixels));
+        font.SetCacheAscent(0, size, size * 0.85f);
+        font.SetCacheDescent(0, size, size * 0.15f);
+        for (int index = 0; index < Wild3SysArchive.BoldFaceCharacters.Length; index++)
+        {
+            char ch = Wild3SysArchive.BoldFaceCharacters[index];
+            font.SetGlyphAdvance(0, size, ch, new Vector2(cell, 0));
+            font.SetGlyphTextureIdx(0, sizeKey, ch, 0);
+            font.SetGlyphUVRect(0, sizeKey, ch, new Rect2(index * cell, 0, cell, size));
+            font.SetGlyphSize(0, sizeKey, ch, new Vector2(cell, size));
+            font.SetGlyphOffset(0, sizeKey, ch, new Vector2(0, -size * 0.85f));
         }
         return font;
     }
 
     /// <summary>Reads the attract stage's pictures (slice 904: key art, Wild Arms 3 logo, Sony legal / PUSH START).</summary>
-    public IReadOnlyList<Wild3PictureSheet>? LoadAttractPictures()
+    public IReadOnlyList<Wild3PictureSheet>? LoadAttractPictures() => LoadSlicePictures(904);
+
+    /// <summary>Reads the pictures a map slice carries, such as the D50 opening's clouds and captions in slice 905.</summary>
+    public IReadOnlyList<Wild3PictureSheet>? LoadSlicePictures(int slice)
     {
         if (Executable is not { } exe || !File.Exists(MapPath)) return null;
         var map = new Wild3Map(MapPath, exe);
-        return map.Pictures(map.Slices[904]);
+        return slice >= 0 && slice < map.Slices.Count ? map.Pictures(map.Slices[slice]) : null;
     }
 
-    /// <summary>Number of campaign Memory Card save slots (0..2).</summary>
-    public const int SaveSlotCount = 3;
+    /// <summary>The retail Load window's two Memory Cards, SLOT 1 and SLOT 2, of 15 files each.</summary>
+    public const int SaveCardCount = 2, SaveFilesPerCard = 15;
+
+    /// <summary>Number of campaign save files: card <c>n</c>'s file <c>f</c> is <c>n * 15 + f</c>.</summary>
+    public const int SaveSlotCount = SaveCardCount * SaveFilesPerCard;
 
     /// <summary>Path of the player's primary (slot 0) campaign save file.</summary>
     public string SavePath => SavePathForSlot(0);
 
-    /// <summary>Returns the file path for save slot <paramref name="slot"/> (0..2).</summary>
+    /// <summary>Returns the file path for save file <paramref name="slot"/> (0..29).</summary>
     public string SavePathForSlot(int slot)
     {
         int clamped = Math.Clamp(slot, 0, SaveSlotCount - 1);
@@ -312,13 +375,19 @@ public partial class RetailContent : Node
     /// <summary>Master audio mute flag respected by title, stage, and battle audio players.</summary>
     public bool AudioMuted { get; set; }
 
+    /// <summary>
+    /// Set when the console has just been switched on: the retail boot plays the opening movie before the title logo.
+    /// The title clears it when it starts the movie, so a return to the title does not play it again.
+    /// </summary>
+    public bool BootMoviePending { get; set; }
+
     /// <summary>Effective BGM volume in decibels (muted to -80 dB when <see cref="AudioMuted"/> is true).</summary>
     public float EffectiveBgmVolumeDb => AudioMuted ? -80f : BgmVolumeDb;
 
     /// <summary>Effective SFX volume in decibels (muted to -80 dB when <see cref="AudioMuted"/> is true).</summary>
     public float EffectiveSfxVolumeDb => AudioMuted ? -80f : SfxVolumeDb;
 
-    /// <summary>Number of Memory Card save slots (0..2) currently occupied.</summary>
+    /// <summary>Number of save files (0..29) currently occupied.</summary>
     public int OccupiedSaveSlotCount
     {
         get
@@ -387,6 +456,64 @@ public partial class RetailContent : Node
 
     private static ImageTexture CreateRgbaTexture(int width, int height, byte[] rgba) =>
         ImageTexture.CreateFromImage(Image.CreateFromData(width, height, false, Image.Format.Rgba8, rgba));
+
+    /// <summary>A rectangle of a <c>SYS/SYS.BIN</c> sheet drawn in one of its 16-colour palettes.</summary>
+    public ImageTexture? LoadSysPicture(int blockIndex, int sheetWidth, (int X, int Y, int Width, int Height) rect, int clutBlock, bool secondHalf)
+    {
+        if (SysArchive is not { } sys) return null;
+        return LoadSysPicture(blockIndex, sheetWidth, rect, sys.Clut16(clutBlock, secondHalf));
+    }
+
+    private readonly Dictionary<int, ImageTexture> _icons = [];
+
+    /// <summary>One of the interface's 24 by 20 icons, from the executable, in SYS.BIN's icon palette.</summary>
+    public ImageTexture? LoadInterfaceIcon(int index)
+    {
+        if (_icons.TryGetValue(index, out ImageTexture? held)) return held;
+        if (SysArchive is not { } sys || Executable is not { } exe) return null;
+        byte[] indexes = exe.Icon(index);
+        if (indexes.Length == 0) return null;
+        byte[] rgba = sys.ColourIndexes(indexes, Wild3SysArchive.IconPalette);
+        if (rgba.Length == 0) return null;
+        return _icons[index] = CreateRgbaTexture(Wild3Executable.IconWidth, Wild3Executable.IconHeight, rgba);
+    }
+
+    private readonly Dictionary<int, ImageTexture> _commandIcons = [];
+
+    /// <summary>One of the battle's 32 by 32 command icons, from the executable, in SYS.BIN's command palette.</summary>
+    public ImageTexture? LoadCommandIcon(int index)
+    {
+        if (_commandIcons.TryGetValue(index, out ImageTexture? held)) return held;
+        if (SysArchive is not { } sys || Executable is not { } exe) return null;
+        byte[] indexes = exe.CommandIcon(index);
+        if (indexes.Length == 0) return null;
+        byte[] rgba = sys.ColourIndexes(indexes, Wild3SysArchive.CommandIconPalette);
+        if (rgba.Length == 0) return null;
+        return _commandIcons[index] = CreateRgbaTexture(Wild3Executable.CommandIconSize, Wild3Executable.CommandIconSize, rgba);
+    }
+
+    /// <summary>A rectangle of one of <c>SYS/SYS.BIN</c>'s 4-bit sheets in <paramref name="palette"/>.</summary>
+    public ImageTexture? LoadSysPicture(int blockIndex, int sheetWidth, (int X, int Y, int Width, int Height) rect, Color32[] palette)
+    {
+        if (SysArchive is not { } sys) return null;
+        return CreateRgbaTexture(rect.Width, rect.Height, sys.DecodeRectRgba(blockIndex, sheetWidth, rect, palette));
+    }
+
+    /// <summary>One of the field's marks from <c>SYS/SYS.BIN</c>, drawn in <paramref name="colour"/> by its coverage.</summary>
+    public ImageTexture? LoadSysMark((int X, int Y, int Width, int Height) rect, Color colour)
+    {
+        if (SysArchive is not { } sys) return null;
+        byte[] coverage = sys.Coverage(Wild3SysArchive.MarkBlock, Wild3SysArchive.MarkSheetWidth, rect, Wild3SysArchive.MarkSolid);
+        var rgba = new byte[coverage.Length * 4];
+        for (int i = 0; i < coverage.Length; i++)
+        {
+            rgba[i * 4] = (byte)(colour.R * 255f);
+            rgba[i * 4 + 1] = (byte)(colour.G * 255f);
+            rgba[i * 4 + 2] = (byte)(colour.B * 255f);
+            rgba[i * 4 + 3] = coverage[i];
+        }
+        return CreateRgbaTexture(rect.Width, rect.Height, rgba);
+    }
 
     /// <summary>Decodes one 4bpp UI sheet (e.g. block 2, 512x280 window frames) from <c>SYS/SYS.BIN</c>.</summary>
     public ImageTexture? LoadSysUiSheet(int blockIndex = 2, int width = 512, int paletteIndex = 0)
@@ -504,6 +631,27 @@ public partial class RetailContent : Node
     public ImageTexture? LoadBattleEffectTexture(int textureIndex = 0) =>
         LoadBattleEffectArchiveTexture(BattleEffects, Wild3BattleEffectArchive.BattleEffectFile, textureIndex);
 
+    private readonly Dictionary<int, Wild3BattleMap?> _battleMaps = [];
+
+    /// <summary>
+    /// Reads battle map <paramref name="map"/> from <c>BTL/BTLDMED.BIN</c>, through the executable's sector table; null
+    /// when the table names no such map or the map holds no model.
+    /// </summary>
+    public Wild3BattleMap? LoadBattleMap(int map)
+    {
+        if (_battleMaps.TryGetValue(map, out Wild3BattleMap? cached)) return cached;
+        Wild3BattleMap? read = null;
+        string path = Path.Combine(GlobalRoot, RetailInstallation.DiscFolder, Wild3BattleMap.File);
+        if (Executable?.BattleMapSectors(map) is { } sectors && File.Exists(path))
+        {
+            using FileStream stream = File.OpenRead(path);
+            try { read = Wild3BattleMap.Read(stream, sectors); }
+            catch (InvalidDataException) { read = null; }
+        }
+        _battleMaps[map] = read;
+        return read;
+    }
+
     /// <summary>Decodes one 256x256 8bpp texture sheet (0..3) from <c>BTL/BTLODT.BIN</c>.</summary>
     public ImageTexture? LoadBattleObjectTexture(int sheetIndex)
     {
@@ -594,6 +742,7 @@ public partial class RetailContent : Node
     private ArrayMesh? _virginiaSeatedMesh;
     private readonly Dictionary<(int, int, int, int, int, int), ArrayMesh> _sliceNpcMeshes = new();
     private readonly Dictionary<(int, int, int, int, int, int), ArrayMesh[]> _sliceNpcFrames = new();
+    private readonly Dictionary<(int Slice, int Texture), ImageTexture?> _sliceTextures = new();
     private readonly ArrayMesh[]?[] _drifterWalkFrames = new ArrayMesh[]?[4];
     private readonly ArrayMesh[]?[] _drifterIdleFrames = new ArrayMesh[]?[4];
     private readonly ArrayMesh[]?[] _drifterRunFrames = new ArrayMesh[]?[4];
@@ -650,7 +799,17 @@ public partial class RetailContent : Node
         arrays[(int)Mesh.ArrayType.Vertex] = positions;
         arrays[(int)Mesh.ArrayType.Normal] = normals;
         arrays[(int)Mesh.ArrayType.TexUV] = uvs;
-        arrays[(int)Mesh.ArrayType.Index] = m.Indices;
+        // The console lights a model by its corners' normals and draws both sides alike, so a triangle's winding never
+        // darkens it. Godot lights a triangle seen from behind with its normals reversed and takes counter-clockwise triangles as
+        // their front: every triangle is wound counter-clockwise about its corners' normals, so each is lit by the disc's normals.
+        int[] indices = (int[])m.Indices.Clone();
+        for (int t = 0; t + 2 < indices.Length; t += 3)
+        {
+            Vector3 a = positions[indices[t]], b = positions[indices[t + 1]], c = positions[indices[t + 2]];
+            Vector3 corners = normals[indices[t]] + normals[indices[t + 1]] + normals[indices[t + 2]];
+            if ((b - a).Cross(c - a).Dot(corners) < 0f) (indices[t + 1], indices[t + 2]) = (indices[t + 2], indices[t + 1]);
+        }
+        arrays[(int)Mesh.ArrayType.Index] = indices;
         var am = new ArrayMesh();
         am.AddSurfaceFromArrays(Mesh.PrimitiveType.Triangles, arrays);
         if (mat is not null) am.SurfaceSetMaterial(0, mat);
@@ -682,7 +841,7 @@ public partial class RetailContent : Node
         var mat = new StandardMaterial3D
         {
             AlbedoTexture = LoadDrifterTexture(drifterIndex),
-            DiffuseMode = BaseMaterial3D.DiffuseModeEnum.Toon,
+            DiffuseMode = BaseMaterial3D.DiffuseModeEnum.Lambert,
             SpecularMode = BaseMaterial3D.SpecularModeEnum.Disabled,
             CullMode = BaseMaterial3D.CullModeEnum.Disabled,
             Transparency = BaseMaterial3D.TransparencyEnum.Disabled,
@@ -727,20 +886,11 @@ public partial class RetailContent : Node
         using FileStream fs = File.OpenRead(mapPath);
         if (Wild3MonsterArchive.DecodeSliceCharacterModel(fs, map.Slices[sliceIndex].Offset, drawSlot, skelSlot, meshSlot, anmSlot, sampleFrame) is not { Vertices.Length: > 0, Indices.Length: > 0 } m)
             return null;
-        ImageTexture? tex = null;
-        foreach (Wild3StageTexture st in map.DecodeStageTexturesByIndex(sliceIndex))
-        {
-            if (st.Index == textureIndex)
-            {
-                var img = Image.CreateFromData(st.Width, st.Height, false, Image.Format.Rgba8, st.RgbaPixels);
-                tex = ImageTexture.CreateFromImage(img);
-                break;
-            }
-        }
+        ImageTexture? tex = LoadSliceTexture(map, sliceIndex, textureIndex);
         var mat = new StandardMaterial3D
         {
             AlbedoTexture = tex,
-            DiffuseMode = BaseMaterial3D.DiffuseModeEnum.Toon,
+            DiffuseMode = BaseMaterial3D.DiffuseModeEnum.Lambert,
             SpecularMode = BaseMaterial3D.SpecularModeEnum.Disabled,
             CullMode = BaseMaterial3D.CullModeEnum.Disabled,
             Transparency = BaseMaterial3D.TransparencyEnum.Disabled,
@@ -752,7 +902,47 @@ public partial class RetailContent : Node
         return am;
     }
 
+    /// <summary>Decodes and caches texture <paramref name="textureIndex"/> of a slice's texture sheets.</summary>
+    public ImageTexture? LoadSliceTexture(Wild3Map map, int sliceIndex, int textureIndex)
+    {
+        if (_sliceTextures.TryGetValue((sliceIndex, textureIndex), out ImageTexture? cached)) return cached;
+        if (sliceIndex < 0 || sliceIndex >= map.Slices.Count) return null;
+        ImageTexture? tex = null;
+        foreach (Wild3StageTexture st in map.DecodeStageTexturesByIndex(sliceIndex))
+        {
+            if (st.Index != textureIndex) continue;
+            tex = ImageTexture.CreateFromImage(Image.CreateFromData(st.Width, st.Height, false, Image.Format.Rgba8, st.RgbaPixels));
+            break;
+        }
+        _sliceTextures[(sliceIndex, textureIndex)] = tex;
+        return tex;
+    }
+
     /// <summary>Decodes an 8-frame retail animation cycle for a rigged stage NPC in <c>STG/STGMAP.BIN</c> <c>sub[16]</c>.</summary>
+    private readonly Dictionary<Mesh, Transform3D[]> _meshJoints = new(ReferenceEqualityComparer.Instance);
+
+    /// <summary>The joints a posed frame was drawn by, in the frame's own space, or null when it keeps none.</summary>
+    public Transform3D[]? JointsOf(Mesh frame) => _meshJoints.TryGetValue(frame, out Transform3D[]? joints) ? joints : null;
+
+    /// <summary>
+    /// The console's joints in Godot's axes: the vertices are turned over Y and Z (x, -y, -z), so a joint's turn and
+    /// place are turned over the same two axes.
+    /// </summary>
+    private static Transform3D[] GodotJoints(System.Numerics.Matrix4x4[] joints)
+    {
+        var result = new Transform3D[joints.Length];
+        for (int i = 0; i < joints.Length; i++)
+        {
+            System.Numerics.Matrix4x4 m = joints[i];
+            // a row-vector matrix sends the console's x axis to its first row; flipping y and z on both sides
+            var x = new Vector3(m.M11, -m.M12, -m.M13);
+            var y = -new Vector3(m.M21, -m.M22, -m.M23);
+            var z = -new Vector3(m.M31, -m.M32, -m.M33);
+            result[i] = new Transform3D(new Basis(x, y, z), new Vector3(m.M41, -m.M42, -m.M43));
+        }
+        return result;
+    }
+
     public ArrayMesh[] LoadSliceNpcFrames(Wild3Map map, int sliceIndex, int drawSlot, int skelSlot, int meshSlot, int anmSlot, int textureIndex)
     {
         var key = (sliceIndex, drawSlot, skelSlot, meshSlot, anmSlot, textureIndex);
@@ -770,7 +960,11 @@ public partial class RetailContent : Node
         {
             float sf = f * 6f;
             if (Wild3MonsterArchive.DecodeSliceCharacterModel(fs, sliceOff, drawSlot, skelSlot, meshSlot, anmSlot, sf) is { Vertices.Length: > 0, Indices.Length: > 0 } m)
-                frames.Add(BuildDrifterArrayMesh(m, sharedMat));
+            {
+                ArrayMesh frame = BuildDrifterArrayMesh(m, sharedMat);
+                if (m.Joints is { } joints) _meshJoints[frame] = GodotJoints(joints);
+                frames.Add(frame);
+            }
         }
         ArrayMesh[] result = frames.Count > 0 ? frames.ToArray() : [baseMesh];
         _sliceNpcFrames[key] = result;

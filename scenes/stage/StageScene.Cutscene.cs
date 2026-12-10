@@ -59,10 +59,31 @@ public partial class StageScene
         public float RollCurrent;
         public float RumbleAmp;
 
+        // a path of keys 6 (eye) and 8 (target): each key's beat is its time along the path, in frames
+        public List<(float Frame, Vector3 At)> EyePath = [], TargetPath = [];
+        public float EyePathClock, TargetPathClock;
+        public readonly HashSet<int> PathKeysTaken = [];
+
         public bool IsInterpolating =>
             (EyeDuration > 0f && EyeElapsed < EyeDuration)
             || (TargetDuration > 0f && TargetElapsed < TargetDuration)
-            || (FovDuration > 0f && FovElapsed < FovDuration);
+            || (FovDuration > 0f && FovElapsed < FovDuration)
+            || EyePath.Count > 0 || TargetPath.Count > 0;
+
+        /// <summary>Where a path stands <paramref name="clock"/> frames in, through its points on a Catmull-Rom curve.</summary>
+        public static Vector3 OnPath(List<(float Frame, Vector3 At)> path, float clock)
+        {
+            if (clock <= path[0].Frame) return path[0].At;
+            for (int i = 0; i + 1 < path.Count; i++)
+            {
+                if (clock > path[i + 1].Frame) continue;
+                float span = path[i + 1].Frame - path[i].Frame;
+                float t = span > 0f ? (clock - path[i].Frame) / span : 1f;
+                Vector3 before = path[Math.Max(0, i - 1)].At, after = path[Math.Min(path.Count - 1, i + 2)].At;
+                return path[i].At.CubicInterpolate(path[i + 1].At, before, after, t);
+            }
+            return path[^1].At;
+        }
     }
 
     private sealed class ScrollingPropState
@@ -76,32 +97,104 @@ public partial class StageScene
     }
 
     private readonly Dictionary<int, Node3D> _scriptActors = new();
+    // each script NPC's animation frames, decoded from the model its definition's slot names
+    private readonly Dictionary<Node3D, ArrayMesh[]> _scriptNpcFrames = new();
     private readonly Dictionary<int, ActiveActorTrack> _actorTracks = new();
     private readonly List<ScrollingPropState> _scrollingProps = [];
     private readonly List<(int Child, int Parent, int Slot)> _attachedActors = [];
+    private readonly Dictionary<Node3D, Wild3ActorModel> _scriptNpcModels = [];
+    private readonly Dictionary<int, Color> _actorLight = [];
+
+    /// <summary>The level every character's own light is multiplied by (stage hook 2029, 2048 the plain level).</summary>
+    private Color _actorLevel = Colors.White;
+
+    /// <summary>Draws every character again with its own light times the level.</summary>
+    private void RelightActors()
+    {
+        var done = new HashSet<Node3D>();
+        foreach (KeyValuePair<int, Node3D> kv in _scriptActors)
+        {
+            if (!GodotObject.IsInstanceValid(kv.Value) || !done.Add(kv.Value)) continue;
+            Color own = _actorLight.TryGetValue(kv.Key, out Color held) ? held
+                : kv.Key == -100 && _actorLight.TryGetValue(0, out Color first) ? first : Colors.White;
+            LightActor(kv.Value, own * _actorLevel);
+        }
+    }
+
+    private readonly Dictionary<(Material, Color), BaseMaterial3D> _litMaterials = [];
+
+    /// <summary>Draws every mesh of an actor with its colour scaled by the actor's light.</summary>
+    private void LightActor(Node3D actor, Color light)
+    {
+        foreach (Node child in actor.FindChildren("*", "MeshInstance3D", true, false))
+        {
+            if (child is not MeshInstance3D mi || mi.Mesh is null) continue;
+            if (mi.Mesh.GetSurfaceCount() == 1 && mi.Mesh.SurfaceGetMaterial(0) is BaseMaterial3D one)
+            {
+                // a character swaps its posed frame every few frames: its one material is held across the swap
+                mi.MaterialOverride = Lit(one);
+                continue;
+            }
+            for (int surface = 0; surface < mi.Mesh.GetSurfaceCount(); surface++)
+                if (mi.Mesh.SurfaceGetMaterial(surface) is BaseMaterial3D own)
+                    mi.SetSurfaceOverrideMaterial(surface, Lit(own));
+        }
+
+        BaseMaterial3D Lit(BaseMaterial3D own)
+        {
+            if (_litMaterials.TryGetValue((own, light), out BaseMaterial3D? kept)) return kept;
+            var lit = (BaseMaterial3D)own.Duplicate();
+            lit.AlbedoColor = new Color(own.AlbedoColor.R * light.R, own.AlbedoColor.G * light.G, own.AlbedoColor.B * light.B, own.AlbedoColor.A);
+            _litMaterials[(own, light)] = lit;
+            return lit;
+        }
+    }
     private readonly ActiveCameraTrack _cameraTrack = new();
     private IReadOnlyList<WildArmsCameraKeyframe>? _savedBeatKeyframes;
     private int _savedBeatNextIndex;
-    private CenterContainer? _openingTitleOverlay;
+    private Control? _openingTitleOverlay;
     private float _openingTitleElapsed;
     private float _openingTitleDuration;
-    private Control? _starfieldOverlay;
-    private bool _starfieldActive;
-    private bool _shootingStarActive;
+    private Control? _cloudOverlay;
+    private bool _cloudsActive;
+    private IReadOnlyList<Wild3PictureSheet>? _slicePictures;
+    private int _slicePicturesOf = -1;
     private OmniLight3D? _arkGlowLight;
-    private readonly List<(ColorRect Rect, float BaseAlpha, float Phase, float Speed)> _starDots = [];
-    private readonly List<(TextureRect Rect, float BaseX, float Speed)> _skyClouds = [];
-    private ColorRect? _shootingStarRect;
+    private readonly List<(TextureRect Rect, float Speed)> _cloudLayers = [];
+    private CanvasLayer? _skyBackdrop;
+
+    /// <summary>The storm's three bands, lit as the retail longplay shows them: olive, blue grey and dark olive.</summary>
+    private static readonly Color[] CloudTints =
+    [
+        new(0.40f, 0.38f, 0.17f, 1f), new(0.24f, 0.26f, 0.28f, 1f), new(0.26f, 0.26f, 0.12f, 1f),
+    ];
 
     private int _cutsceneBeat;
     private float _cutsceneClock;
     private bool _scriptCutsceneMode;
     private float _dialogueAutoAdvanceTimer;
+    private int[]? _dialoguePageHolds;
     private bool _windowIsAnnouncement;
+    // the open window is the parchment window by its own style, so its lines are drawn in it even with no speaker
+    private bool _windowFramed;
+
+    /// <summary>Where a notice window's lines start: 12 and 14 in from its corner, or null with no notice window.</summary>
+    private Vector2? _announcementTextAt;
+    private Rect2? _captionBox;
+    private ColorRect? _captionFill;
 
 
     // Screen fade interpolation state driven by 0x0F FADE.
     private bool _fadeActive;
+
+    /// <summary>
+    /// The script's additive fades (blend mode 1, such as the storm's lightning) add their value to the picture, as the
+    /// console does; they are drawn on their own rectangle with an additive blend, apart from the darkening fades.
+    /// </summary>
+    private ColorRect? _flashRect;
+    private Color _flashFrom, _flashTo;
+    private float _flashElapsed, _flashDuration;
+    private bool _flashActive;
     private Color _fadeFromColor = Colors.Transparent;
     private Color _fadeToColor = Colors.Transparent;
     private float _fadeElapsed;
@@ -178,6 +271,14 @@ public partial class StageScene
                 kv.Value.QueueFree();
         }
         _scriptActors.Clear();
+        _scriptNpcFrames.Clear();
+        _scriptNpcModels.Clear();
+        _actorLight.Clear();
+        _actorLevel = Colors.White;
+        _litMaterials.Clear();
+        if (_field?.Actors.TryGetValue("0", out Node3D? playerLit) == true)
+            foreach (Node child in playerLit.FindChildren("*", "MeshInstance3D", true, false))
+                if (child is MeshInstance3D mi) mi.MaterialOverride = null;
         _actorTracks.Clear();
         _scrollingProps.Clear();
         _attachedActors.Clear();
@@ -198,10 +299,15 @@ public partial class StageScene
         _openingTitleDuration = 0f;
         _openingTitleElapsed = 0f;
         if (_openingTitleOverlay is not null) _openingTitleOverlay.Visible = false;
-        _starfieldActive = false;
-        _shootingStarActive = false;
+        _placeName?.QueueFree();
+        _placeName = null;
+        _cloudsActive = false;
+        SetSkyBackdrop(-1);
+        FieldSkyBrightness = 1f;
+        if (_skyBackdrop?.GetChildOrNull<TextureRect>(0) is { } skyPicture) skyPicture.SelfModulate = Colors.White;
+        if (_field?.GetNodeOrNull<WorldEnvironment>("FilgaiaSky")?.Environment is { } skyEnv) skyEnv.BackgroundEnergyMultiplier = 1f;
         if (_arkGlowLight is not null && GodotObject.IsInstanceValid(_arkGlowLight)) { _arkGlowLight.QueueFree(); _arkGlowLight = null; }
-        if (_starfieldOverlay is not null) _starfieldOverlay.Visible = false;
+        if (_cloudOverlay is not null) _cloudOverlay.Visible = false;
 
     }
 
@@ -218,6 +324,8 @@ public partial class StageScene
         host.ActorSlideRequested += HandleScriptActorSlide;
         host.ActorAlphaRequested += HandleScriptActorAlpha;
         host.ActorTintRequested += HandleScriptActorTint;
+        host.ActorTextureRequested += HandleScriptActorTexture;
+        host.FieldBrightnessRequested += HandleScriptFieldBrightness;
         host.PlayerControlLockRequested += HandleScriptControlLock;
         host.StageHookInvoked += HandleScriptStageHook;
         host.ScrollingPropRequested += HandleScriptScrollingProp;
@@ -238,13 +346,19 @@ public partial class StageScene
             if (_dialoguePanel is not null) _dialoguePanel.Visible = false;
             _dialogueAutoAdvanceTimer = 0f;
             _windowIsAnnouncement = false;
+            _windowFramed = false;
+            _announcementTextAt = null;
         };
     }
 
-    private static Vector3 Ps2ToGodotPos(int x, int y, int z) => new(x, -y, z);
+    /// <summary>
+    /// The console's world has Y down; turning it half round about X (Y and Z both negated) stands it up without
+    /// mirroring it, so the field reads left to right as the longplay shows it.
+    /// </summary>
+    private static Vector3 Ps2ToGodotPos(int x, int y, int z) => new(x, -y, -z);
 
     private static Vector3 Ps2ToGodotRot(int rx, int ry, int rz) =>
-        new(rx * Ps2RotToRad, ry * Ps2RotToRad, rz * Ps2RotToRad);
+        new(rx * Ps2RotToRad, -ry * Ps2RotToRad, -rz * Ps2RotToRad);
 
     private Node3D? ResolveOrSpawnScriptActor(int actorId)
     {
@@ -276,7 +390,8 @@ public partial class StageScene
             Wild3StageActorDef def = _eventImage.ActorDefinitions[actorId];
             if (def.IsCharacter)
             {
-                Node3D? npc = SpawnScriptNpc(actorId);
+                // a slot whose pool model is rigid (an empty skeleton) carries its geometry as a stage prop
+                Node3D? npc = SpawnScriptNpc(actorId, def.ModelSlot) ?? SpawnScriptStageProp(actorId, def.ModelSlot);
                 if (npc is not null)
                 {
                     _scriptActors[actorId] = npc;
@@ -321,14 +436,14 @@ public partial class StageScene
         return root;
     }
 
-    private Node3D? SpawnScriptNpc(int actorId)
+    private Node3D? SpawnScriptNpc(int actorId, short modelSlot)
     {
-        if (_map is null || _field is null) return null;
-        ArrayMesh[] frames = _content.LoadSliceNpcFrames(_map, StageSlice, 42, 43, 44, 45, 19);
-        if (frames.Length == 0)
-            frames = _content.LoadSliceNpcFrames(_map, 910, 42, 43, 44, 45, 19);
+        if (_map is null || _field is null || StageSlice < 0 || StageSlice >= _map.Slices.Count) return null;
+        if (_map.ActorModel(_map.Slices[StageSlice], modelSlot) is not { } model) return null;
+        ArrayMesh[] frames = _content.LoadSliceNpcFrames(_map, StageSlice, model.DrawSection, model.SkeletonSection, model.MeshSection, model.AnimationSection, model.TextureIndex);
         if (frames.Length == 0) return null;
         Aabb nb = frames[0].GetAabb();
+        if (nb.Size.Y < 1f) return null;
         Vector3 nc = nb.GetCenter();
         var root = new Node3D { Name = $"ScriptNpc_{actorId}", Visible = true };
         root.AddChild(new MeshInstance3D
@@ -338,25 +453,40 @@ public partial class StageScene
             Position = new Vector3(-nc.X, -nb.Position.Y, -nc.Z),
         });
         _field.AddChild(root);
+        _scriptNpcFrames[root] = frames;
+        _scriptNpcModels[root] = model;
         return root;
+    }
+
+    /// <summary>
+    /// Stands the room's own objects before its scripts run: each point of block 2 whose definition is a pool model puts
+    /// that model there, turned by the point's heading. Room 7's north door leaf (entry 54, slot 3) hangs on its hinge at
+    /// (350, -70, 565), the dark doorway behind it (entry 424) and the west door (entry 53, turned 1024) stand so, as the
+    /// longplay shows them at 577 s. A script that names the entry later moves the same object.
+    /// </summary>
+    private void StandRoomObjects()
+    {
+        if (_eventImage is not { } image) return;
+        foreach (Wild3EventPoint point in _eventPoints)
+        {
+            if (point.Entry < 0 || point.Entry >= image.ActorDefinitions.Count) continue;
+            Wild3StageActorDef def = image.ActorDefinitions[point.Entry];
+            if (!def.IsStageModel || def.ModelSlot < 0) continue;
+            var spawned = ResolveOrSpawnScriptActor(point.Entry);
+            if (spawned is not { } node) continue;
+            node.Position = Ps2ToGodotPos(point.X, point.Y, point.Z);
+            node.Rotation = Ps2ToGodotRot(0, point.Heading, 0);
+        }
     }
 
     private Node3D? SpawnScriptStageProp(int actorId, short modelSlot)
     {
         if (_map is null || _field is null || StageSlice < 0 || StageSlice >= _map.Slices.Count || modelSlot < 0) return null;
         IReadOnlyList<Wild3StageModel> sms = _map.StageModels(_map.Slices[StageSlice]);
-        int modelIndex = 9 + modelSlot;
-        if (modelIndex < 0 || modelIndex >= sms.Count)
-        {
-            modelIndex = -1;
-            int dynIdx = 0;
-            for (int i = 0; i < sms.Count; i++)
-            {
-                if (sms[i].IsStaticRoom) continue;
-                if (dynIdx == modelSlot) { modelIndex = i; break; }
-                dynIdx++;
-            }
-        }
+        // an actor's slot names the slice's pool model past the models every slice shares, as for characters
+        int modelIndex = -1;
+        for (int i = 0; i < sms.Count; i++)
+            if (sms[i].PoolModel == Wild3Map.SharedPoolModels + modelSlot) { modelIndex = i; break; }
         if (modelIndex < 0) return null;
         ArrayMesh? mesh = BuildRetailMapPropMesh(StageSlice, modelIndex);
         if (mesh is null) return null;
@@ -384,7 +514,10 @@ public partial class StageScene
         Node3D? node = ResolveOrSpawnScriptActor(placement.Actor);
         if (node is null) return;
         node.Visible = true;
-        node.Position = Ps2ToGodotPos(placement.X, placement.Y, placement.Z);
+        // (-1, -1, -1) is no place: the actor stays where it stands. Room 7's script shows actor 0 that way after the
+        // warp has stood her at the north door (328, -70, 525), where the longplay's field opens on her (577 s)
+        if ((placement.X, placement.Y, placement.Z) != (-1, -1, -1))
+            node.Position = Ps2ToGodotPos(placement.X, placement.Y, placement.Z);
         node.Rotation = Ps2ToGodotRot(placement.RotX, placement.RotY, placement.RotZ);
     }
 
@@ -407,7 +540,7 @@ public partial class StageScene
         if (!ScriptCutsceneActive) return;
         Node3D? node = ResolveOrSpawnScriptActor(actorId);
         if (node is null) return;
-        node.Rotation = new Vector3(node.Rotation.X, direction * Ps2RotToRad, node.Rotation.Z);
+        node.Rotation = new Vector3(node.Rotation.X, -direction * Ps2RotToRad, node.Rotation.Z);
     }
 
     private void HandleScriptActorLook(int actorId, int targetActorId)
@@ -418,7 +551,7 @@ public partial class StageScene
         Vector3 dir = b.GlobalPosition - a.GlobalPosition;
         dir.Y = 0f;
         if (dir.LengthSquared() > 1e-4f)
-            a.Rotation = new Vector3(a.Rotation.X, Mathf.Atan2(-dir.X, -dir.Z), a.Rotation.Z);
+            a.Rotation = new Vector3(a.Rotation.X, Mathf.Atan2(dir.X, dir.Z), a.Rotation.Z);
     }
 
     private void HandleScriptActorAttach(int childActor, int parentActor, int slot)
@@ -476,6 +609,9 @@ public partial class StageScene
         _cameraTrack.FovDuration = 0f;
         _cameraTrack.RollCurrent = 0f;
         _cameraTrack.RumbleAmp = 0f;
+        _cameraTrack.EyePath = [];
+        _cameraTrack.TargetPath = [];
+        _cameraTrack.PathKeysTaken.Clear();
         ConsumeCameraKeyframesForBeat(_cameraTrack.AutoAdvance ? 0 : _cutsceneBeat);
         ApplyCutsceneCamera(0f);
     }
@@ -528,16 +664,42 @@ public partial class StageScene
 
     private void HandleScriptFade(WildArmsFade fade)
     {
+        _scriptFadeCount++;
         if (_fadeRect is null) return;
         float fromAvg = (fade.FromR + fade.FromG + fade.FromB) / (3f * 255f);
         float toAvg = (fade.ToR + fade.ToG + fade.ToB) / (3f * 255f);
+        // blend mode 1 takes its colour off the screen: slice 910 opens the boxcar with a fade from 255 to 0 in this
+        // mode beside a fade in from black, and the longplay shows the car coming up out of the dark, never a flash
         bool isAdditive = fade.BlendMode == 1;
-        Color baseColor = isAdditive ? new Color(1f, 1f, 1f, 1f) : new Color(0f, 0f, 0f, 1f);
-        _fadeFromColor = new Color(baseColor.R, baseColor.G, baseColor.B, Math.Clamp(fromAvg, 0f, 1f));
-        _fadeToColor = new Color(baseColor.R, baseColor.G, baseColor.B, Math.Clamp(toAvg, 0f, 1f));
         int delta = Math.Max(Math.Abs(fade.ToR - fade.FromR), Math.Max(Math.Abs(fade.ToG - fade.FromG), Math.Abs(fade.ToB - fade.FromB)));
         int step = fade.Frames;
         int frameCount = (delta == 0 || step == 0 || step >= 255) ? 0 : Math.Max(1, (delta + step - 1) / step);
+        if (isAdditive)
+        {
+            if (_flashRect is null)
+            {
+                _flashRect = new ColorRect
+                {
+                    Name = "ScriptFlash",
+                    AnchorRight = 1,
+                    AnchorBottom = 1,
+                    Color = Colors.Black,
+                    Material = new CanvasItemMaterial { BlendMode = CanvasItemMaterial.BlendModeEnum.Sub },
+                    MouseFilter = Control.MouseFilterEnum.Ignore,
+                };
+                _fadeRect.AddSibling(_flashRect);
+            }
+            // the subtracting fade runs beside the darkening one, as the console runs both at once
+            _flashFrom = new Color(fade.FromR / 255f, fade.FromG / 255f, fade.FromB / 255f, 1f);
+            _flashTo = new Color(fade.ToR / 255f, fade.ToG / 255f, fade.ToB / 255f, 1f);
+            _flashElapsed = 0f;
+            _flashDuration = frameCount * Ps2FrameSeconds;
+            _flashActive = _flashDuration > 0f;
+            _flashRect.Color = _flashActive ? _flashFrom : _flashTo;
+            return;
+        }
+        _fadeFromColor = new Color(0f, 0f, 0f, Math.Clamp(fromAvg, 0f, 1f));
+        _fadeToColor = new Color(0f, 0f, 0f, Math.Clamp(toAvg, 0f, 1f));
         _fadeElapsed = 0f;
         _fadeDuration = frameCount * Ps2FrameSeconds;
         _fadeActive = _fadeDuration > 0f;
@@ -576,11 +738,64 @@ public partial class StageScene
             WildArmsCameraKeyframe kf = _cameraTrack.Keyframes[_cameraTrack.NextIndex];
             if (kf.Beat > beat) break;
             _cameraTrack.NextIndex++;
+            if (_cameraTrack.PathKeysTaken.Contains(_cameraTrack.NextIndex - 1)) continue;
             float dur = kf.Duration > 0 ? kf.Duration * Ps2FrameSeconds : 0f;
             switch (kf.Type)
             {
+                case 6: // the eye's path: this key and the 6s after it, up to the next eye key of another kind
+                case 8: // the target's path, of 8s
+                {
+                    var path = new List<(float Frame, Vector3 At)>();
+                    for (int k = _cameraTrack.NextIndex - 1; k < _cameraTrack.Keyframes.Count; k++)
+                    {
+                        WildArmsCameraKeyframe point = _cameraTrack.Keyframes[k];
+                        if (point.Type == kf.Type)
+                        {
+                            path.Add((point.Beat - kf.Beat, Ps2ToGodotPos(point.X, point.Y, point.Z)));
+                            _cameraTrack.PathKeysTaken.Add(k);
+                        }
+                        // an eye path ends at the next eye set (1) or eased move (7); a target path at 2 or 9
+                        else if (kf.Type == 6 ? point.Type is 1 or 7 : point.Type is 2 or 9) break;
+                    }
+                    if (kf.Type == 6)
+                    {
+                        _cameraTrack.EyePath = path;
+                        _cameraTrack.EyePathClock = 0f;
+                        _cameraTrack.EyeCurrent = path[0].At;
+                        _cameraTrack.EyeDuration = 0f;
+                        _cameraTrack.HasEye = true;
+                    }
+                    else
+                    {
+                        _cameraTrack.TargetPath = path;
+                        _cameraTrack.TargetPathClock = 0f;
+                        _cameraTrack.TargetCurrent = path[0].At;
+                        _cameraTrack.TargetDuration = 0f;
+                        _cameraTrack.HasTarget = true;
+                    }
+                    break;
+                }
+                case 7: // the eye eases to a point over the key's frames
+                    _cameraTrack.EyePath = [];
+                    _cameraTrack.EyeStart = _cameraTrack.EyeCurrent;
+                    _cameraTrack.EyeEnd = Ps2ToGodotPos(kf.X, kf.Y, kf.Z);
+                    _cameraTrack.EyeElapsed = 0f;
+                    _cameraTrack.EyeDuration = _cameraTrack.HasEye ? dur : 0f;
+                    if (!_cameraTrack.HasEye) _cameraTrack.EyeCurrent = _cameraTrack.EyeEnd;
+                    _cameraTrack.HasEye = true;
+                    break;
+                case 9: // the target eases to a point
+                    _cameraTrack.TargetPath = [];
+                    _cameraTrack.TargetStart = _cameraTrack.TargetCurrent;
+                    _cameraTrack.TargetEnd = Ps2ToGodotPos(kf.X, kf.Y, kf.Z);
+                    _cameraTrack.TargetElapsed = 0f;
+                    _cameraTrack.TargetDuration = _cameraTrack.HasTarget ? dur : 0f;
+                    if (!_cameraTrack.HasTarget) _cameraTrack.TargetCurrent = _cameraTrack.TargetEnd;
+                    _cameraTrack.HasTarget = true;
+                    break;
                 case 1: // Eye position
                 {
+                    _cameraTrack.EyePath = [];
                     Vector3 pos = Ps2ToGodotPos(kf.X, kf.Y, kf.Z);
                     if (!_cameraTrack.HasEye || dur <= 0f)
                     {
@@ -602,6 +817,7 @@ public partial class StageScene
                 }
                 case 2: // Look-at target
                 {
+                    _cameraTrack.TargetPath = [];
                     Vector3 pos = Ps2ToGodotPos(kf.X, kf.Y, kf.Z);
                     if (!_cameraTrack.HasTarget || dur <= 0f)
                     {
@@ -622,11 +838,14 @@ public partial class StageScene
                     break;
                 }
                 case 3: // Roll / tilt
-                    _cameraTrack.RollCurrent = kf.Z * Ps2RotToRad;
+                    _cameraTrack.RollCurrent = -kf.Z * Ps2RotToRad;
                     break;
                 case 4: // FOV
                 {
-                    float fov = Math.Clamp(kf.X / 100f, 20f, 88f);
+                    // the key holds the picture's horizontal angle in hundredths of a degree; the camera takes the
+                    // vertical angle of the 4:3 picture, which frames Boot Hill's close-ups as tight as retail's
+                    float across = Math.Clamp(kf.X / 100f, 20f, 88f) * Mathf.Pi / 180f;
+                    float fov = 2f * Mathf.Atan(Mathf.Tan(across / 2f) * 3f / 4f) * 180f / Mathf.Pi;
                     if (dur <= 0f)
                     {
                         _cameraTrack.FovStart = fov;
@@ -658,6 +877,16 @@ public partial class StageScene
         {
             _cameraTrack.AutoFrame += dt * 60f;
             ConsumeCameraKeyframesForBeat((int)_cameraTrack.AutoFrame);
+        }
+        if (_cameraTrack.EyePath.Count > 0)
+        {
+            _cameraTrack.EyePathClock += dt * 60f;
+            _cameraTrack.EyeCurrent = ActiveCameraTrack.OnPath(_cameraTrack.EyePath, _cameraTrack.EyePathClock);
+        }
+        if (_cameraTrack.TargetPath.Count > 0)
+        {
+            _cameraTrack.TargetPathClock += dt * 60f;
+            _cameraTrack.TargetCurrent = ActiveCameraTrack.OnPath(_cameraTrack.TargetPath, _cameraTrack.TargetPathClock);
         }
         if (_cameraTrack.EyeDuration > 0f && _cameraTrack.EyeElapsed < _cameraTrack.EyeDuration)
         {
@@ -727,7 +956,7 @@ public partial class StageScene
                 Vector3 d = track.MoveEnd - track.MoveStart;
                 d.Y = 0f;
                 if (d.LengthSquared() > 1e-3f)
-                    node.Rotation = new Vector3(node.Rotation.X, Mathf.Atan2(-d.X, -d.Z), node.Rotation.Z);
+                    node.Rotation = new Vector3(node.Rotation.X, Mathf.Atan2(d.X, d.Z), node.Rotation.Z);
             }
             UpdateScriptActorMeshAnimation(track.ActorId, node, walking: true);
             if (track.MoveElapsed >= track.MoveDuration)
@@ -849,7 +1078,7 @@ public partial class StageScene
                     switch (step.A)
                     {
                         case -13:
-                            node.Rotation = new Vector3(node.Rotation.X, step.B * Ps2RotToRad, node.Rotation.Z);
+                            node.Rotation = new Vector3(node.Rotation.X, -step.B * Ps2RotToRad, node.Rotation.Z);
                             break;
                         case -20:
                             node.Visible = step.B == 0;
@@ -897,15 +1126,24 @@ public partial class StageScene
                 if (!ReferenceEquals(mi.Mesh, frames[idx])) mi.Mesh = frames[idx];
             }
         }
-        else if (node.GetNodeOrNull<MeshInstance3D>("NpcMesh") is { } npcMi && _map is not null)
+        else if (node.GetNodeOrNull<MeshInstance3D>("NpcMesh") is { } npcMi && _scriptNpcFrames.TryGetValue(node, out ArrayMesh[]? frames))
         {
-            ArrayMesh[] frames = _content.LoadSliceNpcFrames(_map, StageSlice, 42, 43, 44, 45, 19);
-            if (frames.Length == 0)
-                frames = _content.LoadSliceNpcFrames(_map, 910, 42, 43, 44, 45, 19);
+            // the script's "play animation" picks the model's clip: animation n is the model's section 2n past its first
+            int clip = _actorTracks.TryGetValue(actorId, out ActiveActorTrack? clipTrack) ? clipTrack.CurrentAnim : 0;
+            if (clip > 0 && _map is not null && _scriptNpcModels.TryGetValue(node, out Wild3ActorModel model)
+                && _content.LoadSliceNpcFrames(_map, StageSlice, model.DrawSection, model.SkeletonSection, model.MeshSection,
+                    model.AnimationSection + 2 * clip, model.TextureIndex) is { Length: > 0 } clipFrames)
+                frames = clipFrames;
             if (frames.Length > 1)
             {
                 int idx = (int)(_cutsceneClock * (walking ? 10f : 5f)) % frames.Length;
-                if (!ReferenceEquals(npcMi.Mesh, frames[idx])) npcMi.Mesh = frames[idx];
+                if (!ReferenceEquals(npcMi.Mesh, frames[idx]))
+                {
+                    npcMi.Mesh = frames[idx];
+                    // a new frame drops the surfaces' own materials: the actor's light goes back on
+                    Color own = _actorLight.TryGetValue(actorId, out Color held) ? held : Colors.White;
+                    if (own * _actorLevel != Colors.White) LightActor(node, own * _actorLevel);
+                }
             }
         }
     }
@@ -925,6 +1163,12 @@ public partial class StageScene
         _cutsceneClock += dt;
 
         // Tick screen fade (0x0F).
+        if (_flashActive && _flashRect is not null)
+        {
+            _flashElapsed = MathF.Min(_flashDuration, _flashElapsed + dt);
+            _flashRect.Color = _flashFrom.Lerp(_flashTo, _flashDuration > 0f ? _flashElapsed / _flashDuration : 1f);
+            if (_flashElapsed >= _flashDuration) _flashActive = false;
+        }
         if (_fadeActive && _fadeRect is not null)
         {
             _fadeElapsed = MathF.Min(_fadeDuration, _fadeElapsed + dt);
@@ -944,7 +1188,17 @@ public partial class StageScene
             if (_scriptActors.TryGetValue(childId, out Node3D? child) && GodotObject.IsInstanceValid(child)
                 && _scriptActors.TryGetValue(parentId, out Node3D? parent) && GodotObject.IsInstanceValid(parent))
             {
-                if (slot >= 0 && slot <= 13)
+                // command 2077 keeps the slot as the parent's joint number (a negative slot names one of the model's
+                // own attach points instead): the child's model hangs from that joint as the parent is posed this frame
+                if (parent.GetNodeOrNull<MeshInstance3D>("NpcMesh") is { Mesh: { } posed } parentMesh
+                    && _content.JointsOf(posed) is { } joints && slot >= 0 && slot < joints.Length)
+                {
+                    Vector3 childOffset = child.GetChildCount() > 0 && child.GetChild(0) is Node3D childMesh ? childMesh.Position : Vector3.Zero;
+                    child.Visible = parent.Visible;
+                    child.GlobalTransform = parent.GlobalTransform * new Transform3D(Basis.Identity, parentMesh.Position)
+                        * joints[slot] * new Transform3D(Basis.Identity, -childOffset);
+                }
+                else if (slot >= 0 && slot <= 13)
                 {
                     Vector3 localOffset = slot switch
                     {
@@ -992,42 +1246,31 @@ public partial class StageScene
             }
         }
 
-        // Tick twinkling starfield, drifting twilight clouds, and shooting star (hook 4 / hook 5).
-        if (_starfieldActive && _starfieldOverlay is { Visible: true })
+        // Drift the opening's storm clouds (hook 4), each layer at its own pace, wrapping round.
+        if (_cloudsActive && _cloudOverlay is { Visible: true })
         {
-            for (int si = 0; si < _starDots.Count; si++)
+            LayOverPicture(_cloudOverlay);
+            foreach ((TextureRect layer, float speed) in _cloudLayers)
             {
-                var st = _starDots[si];
-                float twinkle = 0.55f + 0.45f * MathF.Sin(_cutsceneClock * st.Speed + st.Phase);
-                st.Rect.Color = new Color(0.96f, 0.95f, 1.0f, st.BaseAlpha * twinkle);
-            }
-            for (int ci = 0; ci < _skyClouds.Count; ci++)
-            {
-                var cl = _skyClouds[ci];
-                float x = (cl.BaseX + _cutsceneClock * cl.Speed) % 1.4f - 0.2f;
-                cl.Rect.AnchorLeft = x;
-                cl.Rect.AnchorRight = x + 0.36f;
-            }
-            if (_shootingStarRect is not null)
-            {
-                float cycle = _cutsceneClock % 4.5f;
-                bool showStreak = _shootingStarActive && cycle < 0.75f;
-                _shootingStarRect.Visible = showStreak;
-                if (showStreak)
-                {
-                    float u = cycle / 0.75f;
-                    float sx = 0.18f + u * 0.58f;
-                    float sy = 0.12f + u * 0.24f;
-                    _shootingStarRect.AnchorLeft = sx;
-                    _shootingStarRect.AnchorRight = sx;
-                    _shootingStarRect.AnchorTop = sy;
-                    _shootingStarRect.AnchorBottom = sy;
-                    float a = MathF.Sin(u * MathF.PI) * 0.92f;
-                    _shootingStarRect.Color = new Color(1.0f, 0.96f, 0.84f, a);
-                }
+                float x = layer.Position.X - speed * dt;
+                if (x < -640f) x += 1280f;
+                layer.Position = new Vector2(x, layer.Position.Y);
             }
         }
 
+        if (_openingTitleOverlay is { Visible: true }) LayOverPicture(_openingTitleOverlay);
+        if (_placeName is not null)
+        {
+            LayOverPicture(_placeName);
+            _placeNameFrames += dt / Ps2FrameSeconds;
+            for (int column = 0; column < _placeName.GetChildCount(); column++)
+                if (_placeName.GetChild(column) is TextureRect cell)
+                {
+                    float age = _placeNameFrames - PlaceNameDelayFrames - PlaceNameColumnFrames * column;
+                    float alpha = Math.Min(Math.Clamp(age / PlaceNameFadeFrames, 0f, 1f), Math.Clamp(1f - (age - PlaceNameHoldFrames) / PlaceNameWipeFrames, 0f, 1f));
+                    cell.Modulate = new Color(1f, 1f, 1f, alpha);
+                }
+        }
         // Tick centered opening title overlay (hook 39: 2s fade-in, 5s hold, 2s fade-out).
         if (_openingTitleDuration > 0f && _openingTitleOverlay is not null)
         {
@@ -1063,9 +1306,12 @@ public partial class StageScene
 
     private bool IsScriptWaitSatisfied(Wild3EventVm vm)
     {
+        if (NameEntryOpen) return false;
+        // the field's script stands still while a battle it started is fought
+        if (BattleOverlayOpen) return false;
         return vm.WaitMode switch
         {
-            -1 => !_fadeActive,
+            -1 => !_fadeActive && !_flashActive,
             -2 or -6 => !IsActorTrackBusy(vm.WaitArg),
             -3 => _cameraTrack.EyeDuration <= 0f || _cameraTrack.EyeElapsed >= _cameraTrack.EyeDuration,
             -4 => _cameraTrack.TargetDuration <= 0f || _cameraTrack.TargetElapsed >= _cameraTrack.TargetDuration,
@@ -1083,13 +1329,30 @@ public partial class StageScene
         if (_screenOverlayRect is not null) _screenOverlayRect.Visible = false;
         _fadeActive = false;
         if (_fadeRect is not null) _fadeRect.Color = new Color(0f, 0f, 0f, 0f);
+        if (_flashRect is not null) _flashRect.Color = Colors.Black;
+        _flashActive = false;
         if (_dialoguePanel is not null) _dialoguePanel.Visible = false;
-        if (_field is not null) _field.SetCameraScriptMode(false);
         if (_content.World.ValueCount > 500) _content.World[500] = 1;
         if (_content.World.CompletedPrologues == 0
             && string.Equals(StageName, "d50.bin", StringComparison.OrdinalIgnoreCase))
         {
+            // the Character Selection is drawn over the standoff the opening ends on: the script's camera stays
             OpenPrologueSelect();
+            return;
+        }
+        // the script's camera lets go: room 7's last shot (the door, "It's time to fly.") gives way to the field's camera
+        // over Virginia, as the longplay cuts at 577 s
+        _cameraTrack.Active = false;
+        _cameraTrack.HasEye = false;
+        _cameraTrack.HasTarget = false;
+        if (_field is not null)
+        {
+            // the field's own camera takes the player up again where the script left them
+            _field.SetCameraScriptMode(false);
+            _field.FollowCamera("0");
+            // and with its own lens: the script's last FOV key (room 7's 45 degrees across) is the shot's, not the
+            // field's, and the longplay's room 7 field is framed at the slice's focal length (579 s)
+            ApplyFieldCamera();
         }
     }
 
@@ -1129,37 +1392,33 @@ public partial class StageScene
 
     private void HandleScriptWindowOpen(WildArmsWindow window)
     {
-        _windowIsAnnouncement = window.Mode == 3 && window.Width >= 200 && window.Height >= 48;
-        if (_dialoguePanel is null) return;
-        if (_windowIsAnnouncement)
-        {
-            Vector2 vp = GetViewport()?.GetVisibleRect().Size ?? new Vector2(1280f, 720f);
-            float sx = vp.X / 640f;
-            float sy = vp.Y / 224f;
-            _dialoguePanel.Position = new Vector2(Math.Clamp(window.X * sx, 24f, vp.X - 360f), Math.Clamp(window.Y * sy, 24f, vp.Y - 180f));
-        }
+        // a window's frame is its style's low two bits: 0 the parchment window (d01's book pages, style 0x80 at 24, 288),
+        // 2 bare lines (the library's notice, 0x12 at 24, 32) and 3 the black caption box
+        _windowIsAnnouncement = window.Mode == 3 && (window.Style & 3) >= 2 && window.Width >= 200 && window.Height >= 48;
+        _windowFramed = window.Mode == 3 && (window.Style & 3) == 0 && window.Width >= 200 && window.Height >= 48;
+        // the longplay's library notice opens its window at (24, 32) and its first letter's ink starts at (38, 46)
+        _announcementTextAt = _windowIsAnnouncement ? new Vector2(window.X + 12f, window.Y + 14f) : null;
+        // style 3 is a black box with its lines centred in it: "Two weeks before the fateful encounter..." in
+        // (100, 200, 440 by 60) and the narration's band (0, 352, 640 by 88) in Boot Hill
+        _captionBox = _windowIsAnnouncement && (window.Style & 3) == 3
+            ? new Rect2(window.X, window.Y, window.Width, window.Height)
+            : null;
     }
 
     private void HandleScriptEffect(WildArmsScriptEffect effect)
     {
-        if (effect.Mode == 0 && effect.Id > 0 && _fadeRect is not null && !_fadeActive)
-        {
-            // Brief subtle screen pulse for scripted non-battle visual cues.
-            _fadeFromColor = new Color(1f, 0.96f, 0.85f, 0.25f);
-            _fadeToColor = new Color(1f, 0.96f, 0.85f, 0f);
-            _fadeElapsed = 0f;
-            _fadeDuration = 0.18f;
-            _fadeActive = true;
-        }
+        // The effect's picture is the stage module's own and is not drawn yet; the screen is left as it is rather than
+        // flashed with a pulse the console does not show.
     }
 
     private void HandleScriptActorScale(int actorId, int sx, int sy, int sz)
     {
         Node3D? node = ResolveOrSpawnScriptActor(actorId);
         if (node is null) return;
-        float fx = sx > 0 ? Math.Clamp(sx / 4096f, 0.1f, 4f) : 1f;
-        float fy = sy > 0 ? Math.Clamp(sy / 4096f, 0.1f, 4f) : 1f;
-        float fz = sz > 0 ? Math.Clamp(sz / 4096f, 0.1f, 4f) : 1f;
+        // hook 2087 scales in thousandths: Virginia's train scene sets her to 950, Boot Hill's Hobgob Boss to 1200
+        float fx = sx > 0 ? Math.Clamp(sx / 1000f, 0.1f, 4f) : 1f;
+        float fy = sy > 0 ? Math.Clamp(sy / 1000f, 0.1f, 4f) : 1f;
+        float fz = sz > 0 ? Math.Clamp(sz / 1000f, 0.1f, 4f) : 1f;
         node.Scale = new Vector3(fx, fy, fz);
     }
 
@@ -1173,7 +1432,7 @@ public partial class StageScene
             _actorTracks[actorId] = t;
         }
         t.RotStart = node.Rotation;
-        t.RotEnd = node.Rotation + new Vector3(0f, rotDelta * Ps2RotToRad, 0f);
+        t.RotEnd = node.Rotation + new Vector3(0f, -rotDelta * Ps2RotToRad, 0f);
         t.RotElapsed = 0f;
         t.RotDuration = Math.Max(Ps2FrameSeconds, Math.Abs(frames) * Ps2FrameSeconds);
         t.Rotating = true;
@@ -1203,11 +1462,74 @@ public partial class StageScene
         Node3D? node = ResolveOrSpawnScriptActor(actorId);
         if (node is null) return;
         Color tint = new(
-            Math.Clamp(r / 4096f, 0.20f, 1.6f),
-            Math.Clamp(g / 4096f, 0.20f, 1.6f),
-            Math.Clamp(b / 4096f, 0.20f, 1.6f),
+            Math.Clamp(r / 4096f, 0f, 2f),
+            Math.Clamp(g / 4096f, 0f, 2f),
+            Math.Clamp(b / 4096f, 0f, 2f),
             1f);
         ApplyActorTintRecursive(node, tint);
+    }
+
+    /// <summary>Dresses a script NPC in another texture of the current slice, keeping its model and animation.</summary>
+    private void HandleScriptActorTexture(int actorId, int texture)
+    {
+        if (_map is null || StageSlice < 0 || StageSlice >= _map.Slices.Count) return;
+        if (ResolveOrSpawnScriptActor(actorId)?.GetNodeOrNull<MeshInstance3D>("NpcMesh") is not { Mesh: { } mesh } mi) return;
+        if (_content.LoadSliceTexture(_map, StageSlice, texture) is not { } tex) return;
+        for (int s = 0; s < mesh.GetSurfaceCount(); s++)
+        {
+            if ((mi.GetSurfaceOverrideMaterial(s) ?? mesh.SurfaceGetMaterial(s)) is not StandardMaterial3D std) continue;
+            if (mi.GetSurfaceOverrideMaterial(s) is null)
+            {
+                std = (StandardMaterial3D)std.Duplicate();
+                mi.SetSurfaceOverrideMaterial(s, std);
+            }
+            std.AlbedoTexture = tex;
+        }
+    }
+
+    /// <summary>Brightens or darkens the field's own models, leaving its actors as they are.</summary>
+    /// <summary>How bright the field's sky is drawn, 1 as built; stage hook 2029 sets it with the field.</summary>
+    public float FieldSkyBrightness { get; private set; } = 1f;
+
+    private void HandleScriptFieldBrightness(int r, int g, int b)
+    {
+        if (_field is null) return;
+        // the characters keep their own light: the player, the Drifters and every script actor the stage defines as a
+        // character; the stage's models and props are the field
+        var actors = new HashSet<Node>();
+        if (_field.Actors.TryGetValue("0", out Node3D? player)) actors.Add(player);
+        foreach (KeyValuePair<int, Node3D> kv in _scriptActors)
+        {
+            bool character = kv.Key < 0
+                || (_eventImage is not null && kv.Key < _eventImage.ActorDefinitions.Count && _eventImage.ActorDefinitions[kv.Key].IsCharacter);
+            if (character) actors.Add(kv.Value);
+        }
+        var tint = new Color(Math.Clamp(r / 4096f, 0f, 2f), Math.Clamp(g / 4096f, 0f, 2f), Math.Clamp(b / 4096f, 0f, 2f));
+        // the sky is the field's too: at the Character Selection's 1024 the longplay's sky is as dark as the room
+        if (_skyBackdrop?.GetChildOrNull<TextureRect>(0) is { } skyPicture) skyPicture.SelfModulate = tint;
+        if (_field.GetNodeOrNull<WorldEnvironment>("FilgaiaSky")?.Environment is { } skyEnv)
+            skyEnv.BackgroundEnergyMultiplier = (tint.R + tint.G + tint.B) / 3f;
+        FieldSkyBrightness = (tint.R + tint.G + tint.B) / 3f;
+        // the characters' own lights are scaled by the same level, 2048 being plain: at the Character Selection's 1024
+        // the chosen Drifter (4096) is drawn as built and the rest (1024) at a quarter, as in the longplay
+        _actorLevel = new Color(Math.Clamp(r / 2048f, 0f, 4f), Math.Clamp(g / 2048f, 0f, 4f), Math.Clamp(b / 2048f, 0f, 4f));
+        RelightActors();
+        var stack = new Stack<Node>();
+        stack.Push(_field);
+        while (stack.Count > 0)
+        {
+            Node node = stack.Pop();
+            if (actors.Contains(node)) continue;
+            if (node is MeshInstance3D { Mesh: not null } mi)
+            {
+                for (int s = 0; s < mi.Mesh.GetSurfaceCount(); s++)
+                {
+                    if ((mi.GetSurfaceOverrideMaterial(s) ?? mi.MaterialOverride ?? mi.Mesh.SurfaceGetMaterial(s)) is StandardMaterial3D std)
+                        std.AlbedoColor = new Color(tint.R, tint.G, tint.B, std.AlbedoColor.A);
+                }
+            }
+            foreach (Node child in node.GetChildren()) stack.Push(child);
+        }
     }
 
     private static void ApplyActorTintRecursive(Node node, Color tint)
@@ -1248,25 +1570,31 @@ public partial class StageScene
         }
     }
 
+    /// <summary>
+    /// True while the scripts have turned the field's display off with hook 2005: Gob's Hideout's ambush (0x7A83FA)
+    /// calls it with 1 as it begins and 0 as it ends (through 0x79F4DA), and the longplay shows no counters over it
+    /// (9:50 to 9:58), where the north door's close-up, which never calls it, keeps them (9:46).
+    /// </summary>
+    private bool _scriptHidesFieldDisplay;
+
     private void HandleScriptStageHook(int hook, int a1, int a2, int a3, int a4, int a5, int a6)
     {
+        if (hook == 2005) _scriptHidesFieldDisplay = a1 != 0;
         if (hook == 4)
         {
-            _starfieldActive = !_starfieldActive;
-            EnsureStarfieldOverlay();
-            if (_starfieldOverlay is not null) _starfieldOverlay.Visible = _starfieldActive;
-            if (_starfieldActive) ApplyOpeningSkyPalette(true);
+            // the opening's storm clouds over black, out of the slice's own cloud pictures
+            _cloudsActive = a1 != 0;
+            EnsureCloudOverlay();
+            if (_cloudOverlay is not null) _cloudOverlay.Visible = _cloudsActive;
+            if (_cloudsActive) ApplyOpeningSkyPalette(true);
         }
-        else if (hook == 5)
+        else if (hook == 3)
         {
-            _shootingStarActive = !_shootingStarActive;
-        }
-        else if (hook == 3 && _field?.GetNodeOrNull<WorldEnvironment>("FilgaiaSky") is { Environment: { } env3 })
-        {
-            float r = Math.Clamp(a1 / 4096f, 0.25f, 1.5f);
-            float g = Math.Clamp(a2 / 4096f, 0.25f, 1.5f);
-            float b = Math.Clamp(a3 / 4096f, 0.25f, 1.5f);
-            env3.AmbientLightColor = new Color(r, g, b);
+            // D50's own Character Selection: the module reads the pad, keeps the chosen Drifter in register 9 and clears
+            // register 8 when one is taken; the script lights the choice and goes on to their prologue
+            OpenPrologueSelect();
+            _prologueSelectByScript = true;
+            WriteScriptRegister(9, SelectedPrologueIndex);
         }
         else if (hook == 7 && _field is not null)
         {
@@ -1289,102 +1617,227 @@ public partial class StageScene
             float intensity = Math.Clamp(a2 / 1024f, 0.5f, 3.0f);
             _arkGlowLight.LightEnergy = 3.5f * intensity;
         }
-        else if (hook == 39 && a1 == 35)
+        else if (hook == 2021)
         {
-            ShowCenteredOpeningTitle("WILD ARMS 3", "Prologue  —  New Runaway Express", 9f);
+            // The field camera's block: pitch, yaw and roll in 4096ths of a turn, the eye's distance from what it follows,
+            // and the picture's focal length in pixels. -1 leaves a value as it is; a last argument of 0 sets it at once.
+            if (a1 is not (-1 or -2)) _fieldCameraPitch = a1 * Ps2RotToRad;
+            if (a2 is not (-1 or -2)) _fieldCameraYaw = _fieldCameraDefaultYaw = -a2 * Ps2RotToRad;
+            _fieldCameraTurnLeft = 0f;
+            if (a4 is not (-1 or -2)) _fieldCameraDistance = a4;
+            if (a5 is not (-1 or -2)) _fieldCameraFocal = a5;
+            if (a6 == 0) ApplyFieldCamera();
+        }
+        else if (hook == 2070 && (a6 & 0x7C0) == 0)
+        {
+            // move actor a1 to (a2, a3, a4) over a5 frames in a straight line; with any of flags 0x7000 the place is
+            // taken from the actor's own, and -1 keeps an axis where it is (slice 910 slides the crate's board open)
+            if (ResolveOrSpawnScriptActor(a1) is { } mover)
+            {
+                bool relative = (a6 & 0x7000) != 0;
+                Vector3 now = new(mover.Position.X, -mover.Position.Y, -mover.Position.Z);
+                float Axis(int value, float current) => value == -1 ? current : relative ? current + value : value;
+                Vector3 to = new(Axis(a2, now.X), Axis(a3, now.Y), Axis(a4, now.Z));
+                Vector3 delta = to - now;
+                if (a5 > 0) HandleScriptActorSlide(a1, (int)delta.X, (int)delta.Y, (int)delta.Z, a5);
+                else mover.Position = Ps2ToGodotPos((int)to.X, (int)to.Y, (int)to.Z);
+            }
+        }
+        else if (hook is 2030 or 2031)
+        {
+            // a character's light colour, per channel in 4096ths with 2048 the plain colour (-1 keeps a channel):
+            // 2030 names a party member (0-3), 2031 a script actor
+            int actor = hook == 2030 ? (a1 == 0 ? 0 : -100 - a1) : a1;
+            Color now = _actorLight.TryGetValue(actor, out Color held) ? held : Colors.White;
+            var light = new Color(a2 == -1 ? now.R : a2 / 2048f, a3 == -1 ? now.G : a3 / 2048f, a4 == -1 ? now.B : a4 / 2048f);
+            _actorLight[actor] = light;
+            if (ResolveOrSpawnScriptActor(actor) is { } lit) LightActor(lit, light * _actorLevel);
+        }
+        else if (hook == 2048)
+        {
+            // the place name, typed: the slice's picture a1, when the slice carries one
+            TypePlaceName(a1);
+        }
+        else if (hook == 2104 && a1 >= 0)
+        {
+            // the slice's sky picture behind the field: 905 names its storm sky (picture 33), 906 its own copy (25)
+            SetSkyBackdrop(a1);
+        }
+        else if (hook == 39)
+        {
+            // one of the slice's pictures, a4 by a5, centred on the picture: the opening's caption is picture 35, 512 by 128
+            ShowSlicePicture(a1, a4, a5, 9f);
         }
     }
 
-    private void EnsureStarfieldOverlay()
+    private float? _fieldCameraPitch, _fieldCameraYaw, _fieldCameraDistance, _fieldCameraFocal;
+    private float _fieldCameraDefaultYaw, _fieldCameraTurnLeft, _fieldCameraFrames, _fieldCameraHeading;
+
+    /// <summary>
+    /// The player turns the walking camera as the console does: a shoulder button queues 512 when nothing is queued
+    /// (L1 one way, R1 the other), and each frame the camera turns pi/64 and the queue runs 32 toward empty, so a press
+    /// turns it 45 degrees over 16 frames and holding keeps it turning. Both together put it back where the script set it.
+    /// </summary>
+    private void TurnFieldCamera(double delta)
     {
-        if (_starfieldOverlay is not null) return;
-        _starfieldOverlay = new Control
+        if (_fieldCameraPitch is null) return;
+        bool left = Input.IsActionPressed("ps_l1"), right = Input.IsActionPressed("ps_r1");
+        _fieldCameraFrames += (float)delta / Ps2FrameSeconds;
+        bool turned = false;
+        while (_fieldCameraFrames >= 1f)
         {
-            Name = "CutsceneStarfieldOverlay",
-            AnchorLeft = 0f,
-            AnchorTop = 0f,
-            AnchorRight = 1f,
-            AnchorBottom = 0.72f,
-            MouseFilter = Control.MouseFilterEnum.Ignore,
-            Visible = false,
-        };
-        _starDots.Clear();
-        _skyClouds.Clear();
-        uint seed = 0x57413353u;
-        for (int i = 0; i < 120; i++)
-        {
-            seed = seed * 1664525u + 1013904223u;
-            float rx = ((seed >> 8) & 0xFFFF) / 65535f;
-            seed = seed * 1664525u + 1013904223u;
-            float ry = ((seed >> 8) & 0xFFFF) / 65535f;
-            seed = seed * 1664525u + 1013904223u;
-            float sz = 1.6f + (((seed >> 8) & 0xFF) / 255f) * 2.4f;
-            float baseA = (0.30f + (((seed >> 16) & 0xFF) / 255f) * 0.65f) * (1.0f - ry * 0.55f);
-            float phase = (((seed >> 24) & 0xFF) / 255f) * MathF.Tau;
-            float speed = 1.4f + (i % 5) * 0.55f;
-            var dot = new ColorRect
+            _fieldCameraFrames -= 1f;
+            if (left && right)
             {
-                AnchorLeft = rx,
-                AnchorRight = rx,
-                AnchorTop = ry,
-                AnchorBottom = ry,
-                OffsetRight = sz,
-                OffsetBottom = sz,
-                Color = new Color(0.96f, 0.95f, 1.0f, baseA),
-                MouseFilter = Control.MouseFilterEnum.Ignore,
-            };
-            _starfieldOverlay.AddChild(dot);
-            _starDots.Add((dot, baseA, phase, speed));
+                _fieldCameraYaw = _fieldCameraDefaultYaw;
+                _fieldCameraTurnLeft = 0f;
+                turned = true;
+                continue;
+            }
+            if (_fieldCameraTurnLeft == 0f && (left || right)) _fieldCameraTurnLeft = left ? -512f : 512f;
+            if (_fieldCameraTurnLeft == 0f) continue;
+            float step = MathF.PI / 64f * MathF.Sign(_fieldCameraTurnLeft);
+            _fieldCameraYaw = (_fieldCameraYaw ?? 0f) - step;
+            _fieldCameraTurnLeft -= 32f * MathF.Sign(_fieldCameraTurnLeft);
+            turned = true;
         }
-        // Soft feathered radial-gradient cloud wisps (never sharp-edged rectangles).
-        var wispGrad = new Gradient();
-        wispGrad.SetOffset(0, 0f);
-        wispGrad.SetColor(0, new Color(0.62f, 0.36f, 0.34f, 0.22f));
-        wispGrad.AddPoint(0.45f, new Color(0.42f, 0.24f, 0.28f, 0.10f));
-        wispGrad.SetOffset(wispGrad.GetPointCount() - 1, 1f);
-        wispGrad.SetColor(wispGrad.GetPointCount() - 1, new Color(0.20f, 0.12f, 0.20f, 0f));
-        var wispTex = new GradientTexture2D
+        if (turned) ApplyFieldCamera();
+    }
+
+    /// <summary>
+    /// Points the camera that follows the player as the stage's script set it with hook 2021: true when the script has
+    /// given the whole block. The focal length is in pixels of the 448-line picture, so its vertical angle is twice the
+    /// angle whose tangent is 224 over it.
+    /// </summary>
+    private bool ApplyFieldCamera()
+    {
+        if (_field is null || _fieldCameraPitch is not { } pitch || _fieldCameraDistance is not { } distance || _fieldCameraFocal is not { } focal || focal <= 0f)
+            return false;
+        // the focal length is in picture pixels: the 448-line picture spans 2 atan(224 / focal) top to bottom
+        float fov = 2f * MathF.Atan(224f / focal) * 180f / MathF.PI;
+        _field.SetCameraGeometry(distance, fov, (_fieldCameraYaw ?? 0f) + _fieldCameraHeading, pitch * 180f / MathF.PI);
+        if (_field.Camera is { } cam) cam.Fov = fov;
+        return true;
+    }
+
+    /// <summary>The current slice's pictures, read once a slice.</summary>
+    private IReadOnlyList<Wild3PictureSheet>? SlicePictures()
+    {
+        if (_slicePicturesOf != StageSlice)
         {
-            Gradient = wispGrad,
-            Fill = GradientTexture2D.FillEnum.Radial,
-            FillFrom = new Vector2(0.5f, 0.5f),
-            FillTo = new Vector2(0.5f, 0f),
-            Width = 256,
-            Height = 96,
-        };
-        for (int ci = 0; ci < 5; ci++)
+            _slicePicturesOf = StageSlice;
+            _slicePictures = _content.LoadSlicePictures(StageSlice);
+        }
+        return _slicePictures;
+    }
+
+    /// <summary>
+    /// One of the slice's pictures as a texture. A picture the script draws wider than it is stored, such as the 512 by
+    /// 128 captions stored as 256 by 256, holds its rows side by side, so its pixels are read again at the drawn size.
+    /// </summary>
+    private ImageTexture? SlicePictureTexture(int index, int width, int height)
+    {
+        if (SlicePictures() is not { } pictures || index < 0 || index >= pictures.Count || !pictures[index].Sized) return null;
+        Wild3PictureSheet sheet = pictures[index];
+        bool redrawn = width > 0 && height > 0 && width * height == sheet.Width * sheet.Height;
+        return ImageTexture.CreateFromImage(Image.CreateFromData(
+            redrawn ? width : sheet.Width, redrawn ? height : sheet.Height, false, Image.Format.Rgba8, sheet.Pixels));
+    }
+
+    /// <summary>
+    /// Draws one of the slice's pictures as the sky, behind the whole field, as the stage module draws it; -1 returns
+    /// the field to its own sky. The night it brings lights the field with a dim blue ambient.
+    /// </summary>
+    private void SetSkyBackdrop(int picture)
+    {
+        WorldEnvironment? sky = _field?.GetNodeOrNull<WorldEnvironment>("FilgaiaSky");
+        ImageTexture? texture = picture >= 0 ? SlicePictureTexture(picture, 0, 0) : null;
+        if (texture is null)
         {
-            float baseX = ci * 0.27f;
-            float topY = 0.54f + (ci % 3) * 0.14f;
-            var cloud = new TextureRect
+            if (_skyBackdrop is not null) _skyBackdrop.Visible = false;
+            if (sky?.Environment is { BackgroundMode: Godot.Environment.BGMode.Canvas } back)
             {
-                Texture = wispTex,
+                back.BackgroundMode = Godot.Environment.BGMode.Sky;
+                back.AmbientLightSource = Godot.Environment.AmbientSource.Sky;
+            }
+            return;
+        }
+        if (_skyBackdrop is null)
+        {
+            _skyBackdrop = new CanvasLayer { Name = "SkyBackdropLayer", Layer = -1 };
+            _skyBackdrop.AddChild(new TextureRect
+            {
                 ExpandMode = TextureRect.ExpandModeEnum.IgnoreSize,
-                StretchMode = TextureRect.StretchModeEnum.Scale,
-                AnchorLeft = baseX,
-                AnchorRight = baseX + 0.42f,
-                AnchorTop = topY,
-                AnchorBottom = topY + 0.22f,
+                StretchMode = TextureRect.StretchModeEnum.KeepAspectCovered,
+                AnchorRight = 1f,
+                AnchorBottom = 1f,
                 MouseFilter = Control.MouseFilterEnum.Ignore,
-            };
-            _starfieldOverlay.AddChild(cloud);
-            _skyClouds.Add((cloud, baseX, 0.012f + ci * 0.003f));
+            });
+            AddChild(_skyBackdrop);
         }
-        // Shooting star streak (active while hook 5 is enabled).
-        _shootingStarRect = new ColorRect
+        ((TextureRect)_skyBackdrop.GetChild(0)).Texture = texture;
+        _skyBackdrop.Visible = true;
+        if (sky?.Environment is { } env)
         {
-            OffsetRight = 64f,
-            OffsetBottom = 2.5f,
-            RotationDegrees = 22f,
-            Color = new Color(1.0f, 0.96f, 0.84f, 0f),
-            Visible = false,
+            env.BackgroundMode = Godot.Environment.BGMode.Canvas;
+            env.BackgroundCanvasMaxLayer = -1;
+            env.AmbientLightSource = Godot.Environment.AmbientSource.Color;
+            env.AmbientLightColor = new Color(0.42f, 0.46f, 0.62f);
+        }
+    }
+
+    /// <summary>Lays a layer of the console's 640 by 448 pixels over the 4:3 picture.</summary>
+    private void LayOverPicture(Control layer)
+    {
+        Vector2 vp = GetViewport()?.GetVisibleRect().Size ?? new Vector2(1280f, 720f);
+        float frameWidth = vp.Y * 4f / 3f;
+        layer.Scale = new Vector2(frameWidth / 640f, vp.Y / 448f);
+        layer.Position = new Vector2((vp.X - frameWidth) * 0.5f, 0f);
+    }
+
+    /// <summary>
+    /// The D50 opening's storm: black, with the slice's three cloud bands (pictures 44 to 46) drifting over it, lit
+    /// in the olive grey of the retail longplay.
+    /// </summary>
+    private void EnsureCloudOverlay()
+    {
+        if (_cloudOverlay is not null) return;
+        _cloudOverlay = new Control
+        {
+            Name = "OpeningCloudOverlay",
+            Size = new Vector2(640f, 448f),
+            ClipContents = true,
             MouseFilter = Control.MouseFilterEnum.Ignore,
+            Visible = false,
         };
-        _starfieldOverlay.AddChild(_shootingStarRect);
-        AddChild(_starfieldOverlay);
+        _cloudOverlay.AddChild(new ColorRect { Color = Colors.Black, Size = new Vector2(640f, 448f), MouseFilter = Control.MouseFilterEnum.Ignore });
+        _cloudLayers.Clear();
+        var add = new CanvasItemMaterial { BlendMode = CanvasItemMaterial.BlendModeEnum.Add };
+        for (int band = 0; band < 3; band++)
+        {
+            if (SlicePictureTexture(44 + band, 0, 0) is not { } clouds) continue;
+            // each band is spread over the whole picture, twice side by side so that it can drift and wrap
+            for (int copy = 0; copy < 2; copy++)
+            {
+                var layer = new TextureRect
+                {
+                    Texture = clouds,
+                    ExpandMode = TextureRect.ExpandModeEnum.IgnoreSize,
+                    StretchMode = TextureRect.StretchModeEnum.Scale,
+                    FlipV = band == 1,
+                    Position = new Vector2(copy * 640f - band * 210f, -90f + (band - 1) * 40f),
+                    Size = new Vector2(640f, 628f),
+                    Material = add,
+                    Modulate = CloudTints[band],
+                    MouseFilter = Control.MouseFilterEnum.Ignore,
+                };
+                _cloudOverlay.AddChild(layer);
+                _cloudLayers.Add((layer, 8f + band * 5f));
+            }
+        }
+        AddChild(_cloudOverlay);
+        if (_openingTitleOverlay is not null) MoveChild(_openingTitleOverlay, GetChildCount() - 1);
         if (_fadeRect is not null) MoveChild(_fadeRect, GetChildCount() - 1);
-        if (_openingTitleOverlay is not null)
-            MoveChild(_openingTitleOverlay, GetChildCount() - 1);
     }
 
     private void ApplyOpeningSkyPalette(bool nightSkyActive)
@@ -1411,59 +1864,103 @@ public partial class StageScene
         }
     }
 
-    private void ShowCenteredOpeningTitle(string mainTitle, string subtitle, float durationSeconds)
+    /// <summary>Shows one of the slice's pictures centred on the picture, fading in over 2 s and out over the last 2.</summary>
+    /// <summary>The place name's columns: the console types the name a column of 16 pixels at a time, 32 to a name.</summary>
+    private const int PlaceNameColumns = 32, PlaceNameColumnWidth = 16;
+
+    /// <summary>
+    /// The name's timing in console frames, measured off the longplay: the first column starts 22 frames after the
+    /// command, each next one 2.5 frames later, and a column comes up over 20 frames; 202 frames after a column
+    /// started it goes again, over 18 frames, so the name wipes off from the left just before the scene fades out.
+    /// </summary>
+    private const float PlaceNameDelayFrames = 22f, PlaceNameColumnFrames = 2.5f, PlaceNameFadeFrames = 20f,
+        PlaceNameHoldFrames = 202f, PlaceNameWipeFrames = 18f;
+
+    /// <summary>Where the name stands in the 640 by 448 picture: centred across, its top 110 lines down, as the longplay shows it.</summary>
+    private static readonly Vector2 PlaceNamePlace = new((640 - PlaceNameColumns * PlaceNameColumnWidth) / 2, 110);
+
+    private Control? _placeName;
+    private float _placeNameFrames;
+
+    /// <summary>The slice picture the place name was last typed from, or -1.</summary>
+    public int PlaceNamePicture { get; private set; } = -1;
+
+    /// <summary>Whether the place name is up and typed in full.</summary>
+    public bool PlaceNameTyped => _placeName is not null
+        && _placeNameFrames >= PlaceNameDelayFrames + (PlaceNameColumns - 1) * PlaceNameColumnFrames + PlaceNameFadeFrames
+        && _placeNameFrames < PlaceNameDelayFrames + PlaceNameHoldFrames;
+
+    /// <summary>
+    /// Command 2048: types the place name, the slice's picture <paramref name="picture"/>, over the field, a column at a
+    /// time; it wipes off the same way a few seconds later. The name is 512 pixels wide (32 columns of 16), and the disc keeps a
+    /// picture that wide in blocks as wide as the stored sheet, laid one under the next.
+    /// </summary>
+    private void TypePlaceName(int picture)
     {
-        if (_openingTitleOverlay is null)
+        if (SlicePictures() is not { } pictures || picture < 0 || picture >= pictures.Count || !pictures[picture].Sized) return;
+        Wild3PictureSheet sheet = pictures[picture];
+        int width = PlaceNameColumns * PlaceNameColumnWidth;
+        if (width % sheet.Width != 0 || sheet.Height % (width / sheet.Width) != 0) return;
+        int blocks = width / sheet.Width, height = sheet.Height / blocks;
+        var stored = Image.CreateFromData(sheet.Width, sheet.Height, false, Image.Format.Rgba8, sheet.Pixels);
+        var name = Image.CreateEmpty(width, height, false, Image.Format.Rgba8);
+        for (int block = 0; block < blocks; block++)
+            name.BlitRect(stored, new Rect2I(0, block * height, sheet.Width, height), new Vector2I(block * sheet.Width, 0));
+        var texture = ImageTexture.CreateFromImage(name);
+        _placeName?.QueueFree();
+        _placeName = new Control { Name = "PlaceName", Size = new Vector2(640f, 448f), MouseFilter = Control.MouseFilterEnum.Ignore };
+        for (int column = 0; column < PlaceNameColumns; column++)
         {
-            _openingTitleOverlay = new CenterContainer
+            _placeName.AddChild(new TextureRect
             {
-                Name = "OpeningTitleOverlay",
-                AnchorLeft = 0f,
-                AnchorTop = 0f,
-                AnchorRight = 1f,
-                AnchorBottom = 1f,
+                Texture = new AtlasTexture { Atlas = texture, Region = new Rect2(column * PlaceNameColumnWidth, 0, PlaceNameColumnWidth, height) },
+                Position = PlaceNamePlace + new Vector2(column * PlaceNameColumnWidth, 0f),
+                Size = new Vector2(PlaceNameColumnWidth, height),
+                Modulate = new Color(1f, 1f, 1f, 0f),
                 MouseFilter = Control.MouseFilterEnum.Ignore,
-                Visible = false,
-            };
-            var box = new VBoxContainer { Alignment = BoxContainer.AlignmentMode.Center };
-            box.AddThemeConstantOverride("separation", 14);
-            var titleLbl = new Label
-            {
-                Text = mainTitle,
-                HorizontalAlignment = HorizontalAlignment.Center,
-            };
-            titleLbl.AddThemeFontSizeOverride("font_size", 56);
-            titleLbl.AddThemeColorOverride("font_color", new Color(0.98f, 0.94f, 0.84f));
-            titleLbl.AddThemeColorOverride("font_outline_color", new Color(0.08f, 0.05f, 0.03f, 0.9f));
-            titleLbl.AddThemeConstantOverride("outline_size", 6);
-            var subLbl = new Label
-            {
-                Text = subtitle,
-                HorizontalAlignment = HorizontalAlignment.Center,
-            };
-            subLbl.AddThemeFontSizeOverride("font_size", 24);
-            subLbl.AddThemeColorOverride("font_color", new Color(0.95f, 0.78f, 0.45f));
-            subLbl.AddThemeColorOverride("font_outline_color", new Color(0.08f, 0.05f, 0.03f, 0.85f));
-            subLbl.AddThemeConstantOverride("outline_size", 4);
-            box.AddChild(titleLbl);
-            box.AddChild(subLbl);
-            _openingTitleOverlay.AddChild(box);
-            AddChild(_openingTitleOverlay);
-            if (_fadeRect is not null) MoveChild(_fadeRect, GetChildCount() - 1);
+            });
         }
+        AddChild(_placeName);
+        if (_fadeRect is not null) MoveChild(_fadeRect, GetChildCount() - 1);
+        LayOverPicture(_placeName);
+        _placeNameFrames = 0f;
+        PlaceNamePicture = picture;
+    }
+
+    private void ShowSlicePicture(int index, int width, int height, float durationSeconds)
+    {
+        if (SlicePictureTexture(index, width, height) is not { } texture) return;
+        _openingTitleOverlay?.QueueFree();
+        _openingTitleOverlay = new Control
+        {
+            Name = "SlicePictureOverlay",
+            Size = new Vector2(640f, 448f),
+            MouseFilter = Control.MouseFilterEnum.Ignore,
+        };
+        Vector2 size = texture.GetSize();
+        _openingTitleOverlay.AddChild(new TextureRect
+        {
+            Texture = texture,
+            Position = (new Vector2(640f, 448f) - size) * 0.5f,
+            Size = size,
+            MouseFilter = Control.MouseFilterEnum.Ignore,
+        });
+        AddChild(_openingTitleOverlay);
+        if (_fadeRect is not null) MoveChild(_fadeRect, GetChildCount() - 1);
+        LayOverPicture(_openingTitleOverlay);
         _openingTitleElapsed = 0f;
         _openingTitleDuration = durationSeconds;
-        if (_openingTitleOverlay is not null)
-        {
-            _openingTitleOverlay.Modulate = new Color(1f, 1f, 1f, 0f);
-            _openingTitleOverlay.Visible = true;
-        }
+        _openingTitleOverlay.Modulate = new Color(1f, 1f, 1f, 0f);
     }
 
     private void HandleScriptSubsystem(int subsystemId)
     {
         switch (subsystemId)
         {
+            case 0:
+                // Enter Name: the script names the Drifter in its variable 2 and the bust in its variable 3
+                OpenNameEntry(ReadScriptRegister(2), ReadScriptRegister(3));
+                break;
             case 1:
                 if (!CampMenuOpen) ToggleCampMenu();
                 break;

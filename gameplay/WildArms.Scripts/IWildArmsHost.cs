@@ -79,6 +79,12 @@ public interface IWildArmsHost
     /// <summary>Sets an actor's RGB lighting/tint in 12-bit fixed point (4096 = 1.0).</summary>
     void SetActorTint(int actor, int r, int g, int b) { }
 
+    /// <summary>Dresses an actor's model in texture <paramref name="texture"/> of the scene it stands in.</summary>
+    void SetActorTexture(int actor, int texture) { }
+
+    /// <summary>Sets the brightness of the field's own models, not its actors, in 12-bit fixed point (4096 = 1.0).</summary>
+    void SetFieldBrightness(int r, int g, int b) { }
+
     /// <summary>Locks or unlocks player field movement control.</summary>
     void SetPlayerControlLocked(bool locked) { }
 
@@ -121,8 +127,11 @@ public interface IWildArmsHost
     /// <summary>Configures the active party roster slots (<c>0x23</c>).</summary>
     void SetPartyRoster(in WildArmsPartyRoster roster) { }
 
-    /// <summary>Starts the battle with the formation the script names.</summary>
-    void StartBattle(int formation);
+    /// <summary>
+    /// Starts the battle with the formation the script names, drawn on battle map <paramref name="arena"/>; 9998 names
+    /// the map of the room the battle comes in.
+    /// </summary>
+    void StartBattle(int formation, int arena);
 
     /// <summary>Leaves the running scene for another one, named by the script.</summary>
     void ChangeScene(string scene);
