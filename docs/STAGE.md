@@ -1305,3 +1305,8 @@ disc is not yet found, and we draw no such picture.
 The lookup at 0x1651f0 takes a picture number from 900 (0x384) up through the table whose address the field keeps at
 $gp-0x7de4, entry number less 900: picture 948 is that table's entry 48. The table is filled when a file is loaded;
 which file is not yet read.
+The table pointers the lookup reads are static data: $gp is 0x4e7070, and the words at 0x4df284, 0x4df288 and
+0x4df28c hold 0x1d00000, 0x700000 and 0xa00000. Pictures from 900 are therefore entries of the table at 0xa00000,
+where the map slices are loaded (STGMAP.BIN's slices are addressed from 0x00A00000). But slice 9's table ends after
+42 blocks, so its entry 48 is empty: either the table at 0xa00000 holds something else while the field runs, or the
+number hook 2048 draws is not 948. This is not yet settled.
