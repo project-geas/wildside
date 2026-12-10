@@ -607,6 +607,9 @@ public partial class StageSceneContracts : Node
                         // room 9's walls are drawn section by section, and those on the camera's side are left out
                         if (ngScene.RoomWallCount < 4 || ngScene.RoomWallsShown >= ngScene.RoomWallCount || ngScene.RoomWallsShown == 0)
                             throw new InvalidOperationException($"Room 9 drew {ngScene.RoomWallsShown} of its {ngScene.RoomWallCount} wall sections; the camera's side should be left out.");
+                        // the door's warp turns her by its 2048: half a turn, looking north into the library (671 s)
+                        if (ngScene.Field.Actors.TryGetValue("0", out Node3D? room9P) && MathF.Abs(MathF.Abs(Mathf.Wrap(room9P.Rotation.Y, -Mathf.Pi, Mathf.Pi)) - Mathf.Pi) > 0.05f)
+                            throw new InvalidOperationException($"Room 9's door left Virginia turned {room9P.Rotation.Y} radians, not the half turn its warp's 2048 gives.");
                         if (ngScene.CurrentFadeAlpha > 0.01f)
                             throw new InvalidOperationException($"Room 9 was still behind the door's fade ({ngScene.CurrentFadeAlpha:0.00}) 12 frames after it.");
                         // a bookshelf (point 77, a thin box at 213, -70, 526) waits for the button

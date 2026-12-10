@@ -1427,7 +1427,8 @@ the room's heading: slice 9 from (245, -70, 105) at 2048; slice 10 from (315, -7
 -1024 and (210, -70, 105) at 2048; slice 12 from (525, -70, 1435), (245, -70, 210) and (105, -69, 525); slice 13 from
 (875, -70, 490), (560, -70, 805) and (560, -70, 105); slice 14 from (175, -70, 105). The place is in the disc's axes and
 the field stands it up as the script's placements do (x, -y, -z); before, a warp put the player at the raw numbers,
-outside the room. The longplay's order after room 9 (the library, where the Tindercrest is handed over about 710 s) is
+outside the room. The warp's last number turns her as well: 2048 at the door into room 9 is half a turn, and the
+longplay shows her from behind, looking north into the library (671 s). The longplay's order after room 9 (the library, where the Tindercrest is handed over about 710 s) is
 a dark room with two torches (760 s), the room with holes in its floor (810 to 830 s), the corridor of slice 12 (852 s)
 and the railed room of slice 13 (858 s).
 

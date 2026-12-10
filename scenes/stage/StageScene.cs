@@ -4828,6 +4828,10 @@ public partial class StageScene : Node3D
                 || (at.X >= _dynamicWalkMinX && at.X <= _dynamicWalkMaxX && MathF.Abs(at.Z) <= 124f);
             if (insideRoom && insideVehicle)
                 _field.SetActorPosition("0", at);
+            // and turns her as its last number says: the door into room 9 gives 2048, and the longplay shows her from
+            // behind, looking north into the library (671 s)
+            if (warp.Rotation >= 0 && _field.Actors.TryGetValue("0", out Node3D? turned))
+                turned.Rotation = Ps2ToGodotRot(0, warp.Rotation, 0);
         }
         if (sameStageScriptWarp && _eventVm is not null)
         {
