@@ -15,6 +15,13 @@ namespace Wol.Games.Wild3;
 /// (<see cref="Words"/>) and the definition of the startup logo (<see cref="BootLogo"/>).
 /// </para>
 /// </summary>
+/// <summary>
+/// A Drifter's statistics at one level, in the executable's order (0x4DBCC0): maximum HP, then the seven a new game
+/// (0x12F8E8) stores at 406, 396, 398, 400, 408, 402 and 404, which the status window (0x187840 with 0x18D540) shows as
+/// ATT (406, with the ARM's power), DEF, MAG, MGR, AIM (408, with the ARM's aim), EVA and RFX.
+/// </summary>
+public readonly record struct Wild3DrifterStats(int MaxHp, int Attack, int Defense, int Magic, int MagicDefense, int Aim, int Evasion, int Reflex);
+
 public sealed class Wild3Executable
 {
     /// <summary>The file the executable is read from, relative to the installation root.</summary>
@@ -231,8 +238,14 @@ public sealed class Wild3Executable
     /// <summary>Each Drifter's ARM load before any tune-up.</summary>
     public IReadOnlyList<int> DrifterArmLoads { get; }
 
-    /// <summary>Each Drifter's maximum HP at each level from 1 to 100.</summary>
-    public IReadOnlyList<IReadOnlyList<int>> DrifterHpByLevel { get; }
+    /// <summary>
+    /// Each Drifter's ARM power and aim before any tune-up, 8 and 4 bytes ahead of the load (0x4DD690, 0x4DD694); a new
+    /// game (0x12FA24) sets them at the member's 380 and 382, which the status window adds to ATT and AIM.
+    /// </summary>
+    public IReadOnlyList<(int Power, int Aim)> DrifterArms { get; }
+
+    /// <summary>Each Drifter's statistics at each level from 1 to 100.</summary>
+    public IReadOnlyList<IReadOnlyList<Wild3DrifterStats>> DrifterStatsByLevel { get; }
 
     /// <summary>The level each Drifter begins the game at: 1, 3, 5 and 3.</summary>
     public IReadOnlyList<int> DrifterStartLevels { get; }
@@ -302,17 +315,23 @@ public sealed class Wild3Executable
         int stats = OffsetOf(DrifterStatsAddress), starts = OffsetOf(DrifterStartLevelAddress);
         if (stats < 0 || stats + DrifterCount * DrifterStatLevels * DrifterStatBytes > bytes.Length || starts < 0 || starts + DrifterCount > bytes.Length)
             throw new InvalidDataException("The executable is too small to hold the Drifters' statistics.");
-        var hpByLevel = new IReadOnlyList<int>[DrifterCount];
+        var statsByLevel = new IReadOnlyList<Wild3DrifterStats>[DrifterCount];
         var startLevels = new int[DrifterCount];
         for (int drifter = 0; drifter < DrifterCount; drifter++)
         {
-            var hp = new int[DrifterStatLevels];
+            var rows = new Wild3DrifterStats[DrifterStatLevels];
             for (int level = 0; level < DrifterStatLevels; level++)
-                hp[level] = BinaryPrimitives.ReadInt16LittleEndian(bytes.AsSpan(stats + (drifter * DrifterStatLevels + level) * DrifterStatBytes, 2));
-            hpByLevel[drifter] = hp;
+            {
+                int row = stats + (drifter * DrifterStatLevels + level) * DrifterStatBytes;
+                var at = new short[8];
+                for (int column = 0; column < at.Length; column++)
+                    at[column] = BinaryPrimitives.ReadInt16LittleEndian(bytes.AsSpan(row + column * 2, 2));
+                rows[level] = new Wild3DrifterStats(at[0], at[1], at[2], at[3], at[4], at[5], at[6], at[7]);
+            }
+            statsByLevel[drifter] = rows;
             startLevels[drifter] = bytes[starts + drifter];
         }
-        DrifterHpByLevel = hpByLevel;
+        DrifterStatsByLevel = statsByLevel;
         DrifterStartLevels = startLevels;
         int arms = OffsetOf(DrifterArmLoadAddress);
         if (arms < 0 || arms + DrifterCount * DrifterArmBytes > bytes.Length)
@@ -321,6 +340,12 @@ public sealed class Wild3Executable
         for (int drifter = 0; drifter < DrifterCount; drifter++)
             loads[drifter] = BinaryPrimitives.ReadInt16LittleEndian(bytes.AsSpan(arms + drifter * DrifterArmBytes, 2));
         DrifterArmLoads = loads;
+        var armStats = new (int, int)[DrifterCount];
+        for (int drifter = 0; drifter < DrifterCount; drifter++)
+            armStats[drifter] = (
+                BinaryPrimitives.ReadInt16LittleEndian(bytes.AsSpan(arms - 8 + drifter * DrifterArmBytes, 2)),
+                BinaryPrimitives.ReadInt16LittleEndian(bytes.AsSpan(arms - 4 + drifter * DrifterArmBytes, 2)));
+        DrifterArms = armStats;
         int icons = OffsetOf(IconSheetAddress);
         if (icons < 0 || icons + IconCount * IconWidth * IconHeight > bytes.Length)
             throw new InvalidDataException("The executable is too small to hold the interface's icons.");

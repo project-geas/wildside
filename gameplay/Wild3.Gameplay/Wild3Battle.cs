@@ -2111,7 +2111,7 @@ public sealed class Wild3Battle
                 if (!member.Status.HasFlag(Wild3Status.Amnesia))
                     member.Experience = (int)Math.Min(levels.Count > 0 ? levels[^1] : int.MaxValue, (long)member.Experience + totalExp);
                 while (member.Level < Wild3PartyMember.MaxLevel && member.Level - 1 < levels.Count && member.Experience >= levels[member.Level - 1])
-                    member.ApplyLevelUp(member.Drifter >= 0 && member.Drifter < World.DrifterHpByLevel.Count ? World.DrifterHpByLevel[member.Drifter] : null);
+                    member.ApplyLevelUp(World.StatsFor(member));
                 if (member.Level > beforeLevel) _leveledUpMembers.Add(member.Name);
                 // Retail VIT (Vitality) post-battle auto-recovery: drains VIT to restore missing HP (blocked by Disease).
                 if (member.Hp < member.MaxHp && member.Vit > 0 && !member.Status.HasFlag(Wild3Status.Disease))

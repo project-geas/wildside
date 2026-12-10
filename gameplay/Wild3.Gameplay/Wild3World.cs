@@ -299,19 +299,49 @@ public sealed class Wild3PartyMember(string name, int level, int maxHp, int maxM
         Level >= MaxLevel || Level < 1 || Level - 1 >= table.Count ? 0 : Math.Max(0, table[Level - 1] - Experience);
 
     /// <summary>Applies one retail level-up (+25 MaxHp capped at 9999, full HP, +4 ATP, +3 DFP, +2 RFX, +1 PS Point) up to <see cref="MaxLevel"/>.</summary>
-    public bool ApplyLevelUp(IReadOnlyList<int>? hpByLevel = null)
+    public bool ApplyLevelUp(IReadOnlyList<Wild3DrifterStats>? statsByLevel = null)
     {
         if (Level >= MaxLevel) return false;
         Level++;
-        // a Drifter's maximum HP is the disc's for the new level; others keep the old +25
-        MaxHp = hpByLevel is not null && Level - 1 < hpByLevel.Count ? hpByLevel[Level - 1] : Math.Min(9999, MaxHp + 25);
+        // a Drifter takes the disc's statistics for the new level (0x18E080); others keep the old steps
+        if (statsByLevel is not null && Level - 1 < statsByLevel.Count)
+            TakeStats(statsByLevel[Level - 1]);
+        else
+        {
+            MaxHp = Math.Min(9999, MaxHp + 25);
+            Attack += 4;
+            Defense += 3;
+            Rfx += 2;
+        }
         Hp = MaxHp;
         Mp = MaxMp;
-        Attack += 4;
-        Defense += 3;
-        Rfx += 2;
         PsPoints++;
         return true;
+    }
+
+    /// <summary>MAG, as the executable's statistics table gives it.</summary>
+    public int Magic { get; set; }
+
+    /// <summary>MGR, as the executable's statistics table gives it.</summary>
+    public int MagicDefense { get; set; }
+
+    /// <summary>The ARM's own power, added to the level's ATT (the member's 380).</summary>
+    public int ArmPower { get; set; }
+
+    /// <summary>The ARM's own aim, added to the level's AIM (the member's 382).</summary>
+    public int ArmAim { get; set; }
+
+    /// <summary>Takes a level's statistics from the executable's table, with the ARM's power and aim on ATT and AIM as the status window shows them (0x18DA00).</summary>
+    public void TakeStats(in Wild3DrifterStats stats)
+    {
+        MaxHp = stats.MaxHp;
+        Attack = stats.Attack + ArmPower;
+        Defense = stats.Defense;
+        Magic = stats.Magic;
+        MagicDefense = stats.MagicDefense;
+        Aim = stats.Aim + ArmAim;
+        Eva = stats.Evasion;
+        Rfx = stats.Reflex;
     }
 
     public int ArmPowerRating => Attack * 2 + MaxBullets * 10 + Aim + ArmUpgradeLevel * 15;
@@ -332,14 +362,21 @@ public sealed class Wild3World(int valueCount)
     /// <summary>The total EXP each level from 2 to 100 takes, as the executable keeps it; set when the disc is read.</summary>
     public IReadOnlyList<int> ExperienceTable { get; set; } = [];
 
-    /// <summary>Each Drifter's maximum HP at each level from 1, from the executable (<c>0x4DBCC0</c>); empty when not read.</summary>
-    public IReadOnlyList<IReadOnlyList<int>> DrifterHpByLevel { get; set; } = [];
+    /// <summary>Each Drifter's statistics at each level from 1, from the executable (<c>0x4DBCC0</c>); empty when not read.</summary>
+    public IReadOnlyList<IReadOnlyList<Wild3DrifterStats>> DrifterStatsByLevel { get; set; } = [];
+
+    /// <summary>A Drifter's statistics row for every level, or null when the table is not read.</summary>
+    public IReadOnlyList<Wild3DrifterStats>? StatsFor(Wild3PartyMember member) =>
+        member.Drifter >= 0 && member.Drifter < DrifterStatsByLevel.Count ? DrifterStatsByLevel[member.Drifter] : null;
 
     /// <summary>The level each Drifter begins at, from the executable (<c>0x4DB870</c>); empty when not read.</summary>
     public IReadOnlyList<int> DrifterStartLevels { get; set; } = [];
 
     /// <summary>Each Drifter's ARM load before any tune-up, from the executable (<c>0x4DD698</c>); empty when not read.</summary>
     public IReadOnlyList<int> DrifterArmLoads { get; set; } = [];
+
+    /// <summary>Each Drifter's ARM power and aim before any tune-up, from the executable; empty when not read.</summary>
+    public IReadOnlyList<(int Power, int Aim)> DrifterArms { get; set; } = [];
 
     /// <summary>
     /// A Drifter as a new game makes them (0x12F6B0, 0x12F8E8): at their starting level, with that level's maximum HP
@@ -348,14 +385,20 @@ public sealed class Wild3World(int valueCount)
     public Wild3PartyMember NewDrifter(string name, int drifter)
     {
         int level = drifter < DrifterStartLevels.Count ? Math.Max(1, DrifterStartLevels[drifter]) : 1;
-        int maxHp = drifter < DrifterHpByLevel.Count && level - 1 < DrifterHpByLevel[drifter].Count
-            ? DrifterHpByLevel[drifter][level - 1] : DrifterOpeningHp[drifter % 4];
         int load = drifter < DrifterArmLoads.Count ? DrifterArmLoads[drifter] : DrifterArmLoad[drifter % 4];
-        return new Wild3PartyMember(name, level, maxHp, 30, 24 + drifter * 2, 14 + drifter, load)
+        var made = new Wild3PartyMember(name, level, DrifterOpeningHp[drifter % 4], 30, 24 + drifter * 2, 14 + drifter, load)
         {
             Drifter = drifter,
+            ArmPower = drifter < DrifterArms.Count ? DrifterArms[drifter].Power : 0,
+            ArmAim = drifter < DrifterArms.Count ? DrifterArms[drifter].Aim : 0,
             Experience = level >= 2 && level - 2 < ExperienceTable.Count ? ExperienceTable[level - 2] : 0,
         };
+        if (StatsFor(made) is { } rows && level - 1 < rows.Count)
+        {
+            made.TakeStats(rows[level - 1]);
+            made.Hp = made.MaxHp;
+        }
+        return made;
     }
 
     private readonly int[] _values = new int[valueCount];
@@ -1372,7 +1415,7 @@ public sealed class Wild3World(int valueCount)
     {
         if (!TryGetPartyMember(memberIndex, out Wild3PartyMember m)) return false;
         if (m.Hp <= 0 || m.Level >= Wild3PartyMember.MaxLevel || !TryConsumeItem(Wild3ItemIds.LvlApple)) return false;
-        m.ApplyLevelUp(m.Drifter >= 0 && m.Drifter < DrifterHpByLevel.Count ? DrifterHpByLevel[m.Drifter] : null);
+        m.ApplyLevelUp(StatsFor(m));
         return true;
     }
 

@@ -1975,13 +1975,15 @@ A new game sets each Drifter up at 0x12F6B0 and 0x12F8E8:
 - **Statistics:** 0x4DBCC0 holds 1600 bytes a Drifter, 16 for each of 100 levels. The level's first halfword is its
   maximum HP: Virginia 31 at level 1, Jet 71 at 3, Clive 153 at 5 and Gallows 117 at 3, the longplay's own figures.
   The other seven halfwords go to the member's 406, 396, 398, 400, 408, 402 and 404; which statistic each is has not
-  been read, so the field takes only HP from the table, on a new game and at each level gained.
+  been named in code yet at this point; see below.
 
-The executable names its statistics in two lists: ATT, DEF, MAG, MGR, RFX, AIM, EVA and SHT at 0x4DAE40, 8 bytes
-each, and ATT, DEF, MAG, MGR, EVA, RFX, HIT and LCK at 0x2DE8F0. 0x18D640 adds an item's seven signed bonus bytes
-(0x4DD5C0, 8 bytes an item) onto the member's statistics in the order 406, 396, 398, 400, 404, 408, 402. No code read
-so far ties a label to an offset, so the seven are still unnamed. Virginia's at level 1 are 12, 12, 18, 16, 18, 27
-and 29 in the table's order.
+The status window names them (0x187800 draws the labels at 0x4DAE40, 0x187840 the values): it fills a buffer through
+0x18D540 with the member's 396, 398, 400, 402, 404, 406 and 408 at 0, 2, 4, 6, 8, 10 and 12, then ATT as 10 plus the
+ARM's power (member 380) and AIM as 12 plus the ARM's aim (382), and shows ATT, DEF, MAG, MGR, RFX, AIM and EVA from
+slots 16, 0, 2, 4, 8, 18 and 6. The table's seven after HP are so ATT, DEF, MAG, MGR, AIM, EVA and RFX: Virginia's
+12, 12, 18, 16, 18, 27 and 29 at level 1. A new game (0x12FA24) sets the ARM's power, aim and load from 0x4DD690,
+0x4DD694 and 0x4DD698, 320 bytes a Drifter: Virginia's 8, 16 and 5. The field now takes all of these, so Virginia
+opens on ATT 20 and AIM 34, and her Shoot hits a Gob for 34 against the longplay's 33.
 
 The ARMs' tune-up table is at 0x4DD698, 320 bytes a Drifter: a 20-byte entry for each tune-up level, opening with its
 load, as the tune-up screen reads it (0x2934E4): Virginia's open 5, 6, 7. The first entries
