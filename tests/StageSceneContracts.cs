@@ -1248,6 +1248,9 @@ public partial class StageSceneContracts : Node
             var battleScene = GD.Load<PackedScene>(Scenes.Battle.BattleScene.Scene).Instantiate<Scenes.Battle.BattleScene>();
             AddChild(battleScene);
             await Frames(2);
+            System.Collections.Generic.IReadOnlyList<int> expLevels = content.World.ExperienceTable;
+            if (expLevels.Count != Wild3Executable.ExperienceLevels || expLevels[0] != 7 || expLevels[1] != 26 || expLevels[8] != 999 || expLevels[^1] != 9999999)
+                throw new InvalidOperationException($"The experience table reads {string.Join(",", expLevels.Take(9))} ... not 7,26,63 ... 9999999.");
             var monsters = content.Monsters ?? throw new InvalidOperationException("Wild3MonsterArchive did not load from BTL/BTLMON.BIN.");
             if (monsters.Sectors.Count != Wild3MonsterArchive.EntryCount)
                 throw new InvalidOperationException($"Wild3MonsterArchive read {monsters.Sectors.Count} entries, not {Wild3MonsterArchive.EntryCount}.");

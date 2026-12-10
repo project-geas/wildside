@@ -2131,13 +2131,12 @@ public sealed class Wild3Battle
             {
                 if (member.Hp <= 0) continue;
                 int beforeLevel = member.Level;
-                if (!member.Status.HasFlag(Wild3Status.Amnesia)) member.Experience += totalExp;
-                while (member.Level < Wild3PartyMember.MaxLevel && member.Experience >= member.Level * 100)
-                {
-                    member.Experience -= member.Level * 100;
+                // EXP is the running total; the disc's table gives the total each level takes, its last entry the most kept
+                IReadOnlyList<int> levels = World.ExperienceTable;
+                if (!member.Status.HasFlag(Wild3Status.Amnesia))
+                    member.Experience = (int)Math.Min(levels.Count > 0 ? levels[^1] : int.MaxValue, (long)member.Experience + totalExp);
+                while (member.Level < Wild3PartyMember.MaxLevel && member.Level - 1 < levels.Count && member.Experience >= levels[member.Level - 1])
                     member.ApplyLevelUp();
-                }
-                if (member.Level >= Wild3PartyMember.MaxLevel) member.Experience = 0;
                 if (member.Level > beforeLevel) _leveledUpMembers.Add(member.Name);
                 // Retail VIT (Vitality) post-battle auto-recovery: drains VIT to restore missing HP (blocked by Disease).
                 if (member.Hp < member.MaxHp && member.Vit > 0 && !member.Status.HasFlag(Wild3Status.Disease))

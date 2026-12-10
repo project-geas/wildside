@@ -114,6 +114,17 @@ public sealed class Wild3Executable
     /// </summary>
     public IReadOnlyList<uint> MapSlices { get; }
 
+    /// <summary>Where the table of experience is kept, and how many levels it reaches.</summary>
+    public const uint ExperienceTableAddress = 0x004DBB34;
+    public const int ExperienceLevels = 99;
+
+    /// <summary>
+    /// The experience a party member must have gathered in all to reach each level from 2 to 100: entry n is the total
+    /// for level n + 2. It opens 7, 26, 63 (level + 1, cubed, less one) and ends at 9,999,999; the longplay's Virginia
+    /// shows NXT 3 after 4 EXP at level 1.
+    /// </summary>
+    public IReadOnlyList<int> ExperienceTable { get; }
+
     /// <summary>
     /// Where each stage's own region begins in the stage region file, in the order the executable's table names them.
     /// The table is indexed by the stage's kind, and each word is a sector number.
@@ -158,6 +169,13 @@ public sealed class Wild3Executable
         Words = new GameStrings(ReadWords(bytes));
         BootLogo = BootLogo.Read(bytes);
         MapSlices = ReadMapSlices(bytes);
+        int experience = OffsetOf(ExperienceTableAddress);
+        if (experience < 0 || experience + ExperienceLevels * 4 > bytes.Length)
+            throw new InvalidDataException("The executable is too small to hold the table of experience.");
+        var levels = new int[ExperienceLevels];
+        for (int index = 0; index < ExperienceLevels; index++)
+            levels[index] = BinaryPrimitives.ReadInt32LittleEndian(bytes.AsSpan(experience + index * 4, 4));
+        ExperienceTable = levels;
         StageRegions = ReadStageRegions(bytes);
         StageImages = ReadStageImages(bytes);
         StageChanges = Wild3StageSlots.ReadChanges(

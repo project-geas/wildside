@@ -3611,7 +3611,7 @@ public partial class StageScene : Node3D
                 string lead = i == _content.World.ActiveLeaderIndex ? ">>" : "  ";
                 string gear = Wild3World.ResolveGear(m.EquippedGearId).Name;
                 string med = _content.Catalog?.GuardianSummary(m.EquippedMediumId) ?? "-";
-                string expTag = m.Level >= Wild3PartyMember.MaxLevel ? "MAX" : $"Next:{m.ExpToNextLevel}";
+                string expTag = m.Level >= Wild3PartyMember.MaxLevel ? "MAX" : $"Next:{m.ExpToNextLevel(_content.World.ExperienceTable)}";
                 string rowTag = m.BackRow ? " [BACK]" : "";
                 string stTag = m.Status != Wild3Status.None ? $" [{m.Status}]" : "";
                 lines.Add($"{lead}{m.Name,-8} Lv{m.Level,-2} HP {m.Hp,3}/{m.MaxHp,-3} VIT {m.Vit,3}% Luck:{m.Luck,-6} {expTag,-8} [{med}]{rowTag}{stTag}");

@@ -469,7 +469,7 @@ public partial class BattleScene : Control
                 Text($"{battle.LastGainedExp}+", x + 60f, y0 + 105f, 80f, StatusInk, true, 15, HorizontalAlignment.Right);
                 Text(m.Experience.ToString(CultureInfo.InvariantCulture), x + 140f, y0 + 105f, 83f, StatusInk, true, 15, HorizontalAlignment.Right);
                 Text("NXT", x, y0 + 126f, 60f, green, true, 15);
-                Text(m.ExpToNextLevel.ToString(CultureInfo.InvariantCulture), x + 60f, y0 + 126f, 70f, StatusInk, true, 15, HorizontalAlignment.Right);
+                Text(m.ExpToNextLevel(_content.World.ExperienceTable).ToString(CultureInfo.InvariantCulture), x + 60f, y0 + 126f, 70f, StatusInk, true, 15, HorizontalAlignment.Right);
                 if (m.Hp > 0) Text("CONDITION GREEN!", x, y0 + 147f, 230f, green, true, 15);
             }
             Box(65f, 390f, 575f, 431f);
@@ -3641,7 +3641,7 @@ public partial class BattleScene : Control
                 var expParts = new List<string>();
                 if (_content is not null)
                 foreach (Wild3PartyMember pm in _content.World.Party)
-                    expParts.Add($"{pm.Name} Lv{pm.Level} ({(pm.ExpToNextLevel > 0 ? $"Next:{pm.ExpToNextLevel}" : "MAX")})");
+                    expParts.Add($"{pm.Name} Lv{pm.Level} ({(pm.ExpToNextLevel(_content.World.ExperienceTable) is > 0 and int next ? $"Next:{next}" : "MAX")})");
                 vLines.Add(string.Join("  ", expParts));
                 _outcomeBannerLabel.Text = string.Join("\n", vLines);
                 if (_outcomeFooterLabel is not null) _outcomeFooterLabel.Text = "[Circle] Continue";

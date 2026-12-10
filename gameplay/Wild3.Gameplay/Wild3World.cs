@@ -285,8 +285,12 @@ public sealed class Wild3PartyMember(string name, int level, int maxHp, int maxM
     /// <summary>Retail Wild Arms 3 maximum character level (Lv100 starts every battle with 100 FP).</summary>
     public const int MaxLevel = 100;
 
-    /// <summary>Remaining EXP required to reach the next level (0 at <see cref="MaxLevel"/>).</summary>
-    public int ExpToNextLevel => Level >= MaxLevel ? 0 : Math.Max(0, Level * 100 - Experience);
+    /// <summary>
+    /// The EXP still needed to reach the next level, against the disc's table of the total each level takes
+    /// (<see cref="Wild3World.ExperienceTable"/>); 0 at <see cref="MaxLevel"/> or when no table is held.
+    /// </summary>
+    public int ExpToNextLevel(IReadOnlyList<int> table) =>
+        Level >= MaxLevel || Level < 1 || Level - 1 >= table.Count ? 0 : Math.Max(0, table[Level - 1] - Experience);
 
     /// <summary>Applies one retail level-up (+25 MaxHp capped at 9999, full HP, +4 ATP, +3 DFP, +2 RFX, +1 PS Point) up to <see cref="MaxLevel"/>.</summary>
     public bool ApplyLevelUp()
@@ -317,6 +321,9 @@ public sealed class Wild3World(int valueCount)
 
     /// <summary>How many values the campaign state holds.</summary>
     public int ValueCount { get; } = valueCount;
+
+    /// <summary>The total EXP each level from 2 to 100 takes, as the executable keeps it; set when the disc is read.</summary>
+    public IReadOnlyList<int> ExperienceTable { get; set; } = [];
 
     private readonly int[] _values = new int[valueCount];
     private readonly int[] _items = new int[Wild3Catalog.ItemCount];

@@ -1319,3 +1319,11 @@ Gob (98) lists 209 "Reckless", 214 "No, you go!", 248 "Gob Army" and 529 "Reckle
 "Tackle", "Grin and Bear It" and "Regaining balance." When an enemy attacks, the action window shows the first action
 the monster lists, which is the "Reckless" the longplay shows for Gob's attack. Which action retail picks on a turn,
 and the meaning of the rest of each record, is not yet read.
+
+## Experience
+
+The executable keeps the total experience each level from 2 to 100 takes, as 99 words at 0x4dbb34: 7, 26, 63, 124,
+215, 342, 511, 728, 999 (level + 1, cubed, less one, up to level 10), then faster, ending at 9,999,999. A member's
+EXP is the running total, not the amount since the last level: the longplay's Results show Virginia at level 1 with
+EXP 4 and NXT 3 after two Gobs (2 EXP each). Battle adds the reward to the total, caps it at the table's last entry
+and raises the level while the total reaches the next entry; NXT is the next entry less the total.

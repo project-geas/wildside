@@ -156,6 +156,7 @@ public partial class RetailContent : Node
             StageTitles = Wild3StageTitle.Read(executable);
             RetailFont = new Wild3Font(executable);
             Catalog = new Wild3Catalog(executable);
+            World.ExperienceTable = Executable.ExperienceTable;
             Catalog.EnsureDefaultParty(World);
             string sysFile = installation.InstalledFile(Wild3SfxBank.File);
             if (File.Exists(sysFile)) SfxBank = new Wild3SfxBank(File.ReadAllBytes(sysFile));

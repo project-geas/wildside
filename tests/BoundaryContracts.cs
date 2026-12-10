@@ -270,7 +270,7 @@ public partial class BoundaryContracts : Node
             worldB.EquipMedium(0, 1); // Moor Gault (Fire)
             worldB.Party[0].Status = Wild3Status.Poison;
             byte[] savedV5 = worldB.SaveToBytes();
-            var worldC = new Wild3World(64);
+            var worldC = new Wild3World(64) { ExperienceTable = [100, 300, 600, 1000, 1500, 2100] };
             worldC.LoadFromBytes(savedV5);
             if (worldC.Party[0].EquippedMediumId != 1 || worldC.Party[0].Status != Wild3Status.Poison || Math.Abs(worldC.PlayTimeSeconds - 123.5) > 0.01)
                 throw new InvalidOperationException("Wild3World v5 save/load did not preserve Guardian Medium, Status, and PlayTime.");
@@ -1252,25 +1252,26 @@ public partial class BoundaryContracts : Node
                 if (wMax.Party[0].Fp != 100)
                     throw new InvalidOperationException($"Lv100 drifter did not start battle at 100 FP (got {wMax.Party[0].Fp}).");
                 bMax.PartyAttack(0, 0);
-                if (bMax.Outcome != Wild3BattleOutcome.Victory || wMax.Party[0].Level != 100 || wMax.Party[0].Experience != 0)
+                if (bMax.Outcome != Wild3BattleOutcome.Victory || wMax.Party[0].Level != 100)
                     throw new InvalidOperationException($"Lv100 battle victory exceeded cap: lv={wMax.Party[0].Level}, exp={wMax.Party[0].Experience}.");
             }
 
-            // Phase 184: Wild3PartyMember.ExpToNextLevel progression & Lv100 zero-remaining contract.
+            // EXP is a running total measured against a cumulative table (the disc's opens 7, 26, 63).
             {
+                int[] levels = [7, 26, 63];
                 var mExp = new Wild3PartyMember("Jet", 1, 200, 30, 26, 15, maxBullets: 5);
-                if (mExp.ExpToNextLevel != 100)
-                    throw new InvalidOperationException($"Expected 100 EXP to Lv2, got {mExp.ExpToNextLevel}.");
-                mExp.Experience = 40;
-                if (mExp.ExpToNextLevel != 60)
-                    throw new InvalidOperationException($"Expected 60 EXP remaining at 40/100, got {mExp.ExpToNextLevel}.");
-                mExp.Experience = 0;
-                mExp.ApplyLevelUp(); // Lv2
-                if (mExp.ExpToNextLevel != 200)
-                    throw new InvalidOperationException($"Expected 200 EXP to Lv3, got {mExp.ExpToNextLevel}.");
+                mExp.Experience = 4;
+                if (mExp.ExpToNextLevel(levels) != 3)
+                    throw new InvalidOperationException($"Expected NXT 3 at 4 EXP on level 1 as the longplay shows, got {mExp.ExpToNextLevel(levels)}.");
+                var wLv = new Wild3World(64) { ExperienceTable = levels };
+                wLv.Party.Add(mExp);
+                var bLv = new Wild3Battle(0, wLv, [new Wild3Enemy("Gob", 1, 1, 0, 0, 30)], randomSeed: 5);
+                bLv.PartyAttack(0, 0);
+                if (bLv.Outcome != Wild3BattleOutcome.Victory || mExp.Experience < 34 || mExp.Level != 3 || mExp.ExpToNextLevel(levels) != 63 - mExp.Experience)
+                    throw new InvalidOperationException($"34 EXP or more in all did not make level 3 counting to 63: lv={mExp.Level} exp={mExp.Experience}.");
                 mExp.Level = Wild3PartyMember.MaxLevel;
-                if (mExp.ExpToNextLevel != 0)
-                    throw new InvalidOperationException($"Expected 0 EXP remaining at Lv100, got {mExp.ExpToNextLevel}.");
+                if (mExp.ExpToNextLevel(levels) != 0)
+                    throw new InvalidOperationException("Expected 0 EXP remaining at Lv100.");
             }
 
             // Phase 185: Retail party Luck item-drop bonus (+20% on Best Luck -> 80% base becomes guaranteed 100% drop).
