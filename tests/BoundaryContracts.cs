@@ -2815,6 +2815,26 @@ public partial class BoundaryContracts : Node
                 if (dmgBuff <= dmgPlain)
                     throw new InvalidOperationException($"Wild3Battle must apply retail Medium percentage bonuses (0x004DD5C0): plain={dmgPlain}, buff={dmgBuff}.");
             }
+            // Wave 7: Retail MigrantLevel (0x18CEC0), ECN cancel clamping (0x1F8060), and PersonalSkill PsCost/MaxRank (0x004DDBF0).
+            {
+                var wMig = new Wild3World(16) { MigrantLevel = 25, EncounterGauge = 10 };
+                wMig.SetItemCount(Wild3ItemIds.MigrantSeal, 25);
+                if (wMig.RetailMigrantLevel != 20)
+                    throw new InvalidOperationException($"RetailMigrantLevel (0x18CEC0) must cap at 20, got {wMig.RetailMigrantLevel}.");
+                // Formation Lv 22 vs clamped Migrant Lv 20 -> White tier, costs 2 ECN (10 -> 8).
+                if (wMig.EvaluateEncounterTier(22) != Wild3EncounterTier.WhiteCancellable || !wMig.TryCancelEncounter(22) || wMig.EncounterGauge != 8)
+                    throw new InvalidOperationException($"TryCancelEncounter (0x1F8060) must clamp MigrantLevel to 20: ecn={wMig.EncounterGauge}.");
+                var psTbl = new Wild3PersonalSkillRecord[60];
+                psTbl[53] = new Wild3PersonalSkillRecord(3, 1, 85, 2); // Initiative: cost 3, maxRank 1
+                wMig.Party.Add(new Wild3PartyMember("Virginia", 10, 300, 30, 20, 20) { PsPoints = 2 });
+                if (wMig.LearnPersonalSkill(0, Wild3PersonalSkill.Initiative, psTbl))
+                    throw new InvalidOperationException("LearnPersonalSkill (0x004DDBF0) must reject Initiative when PsPoints < 3.");
+                wMig.Party[0].PsPoints = 6;
+                if (!wMig.LearnPersonalSkill(0, Wild3PersonalSkill.Initiative, psTbl) || wMig.Party[0].PsPoints != 3 || wMig.Party[0].InitiativeRank != 1)
+                    throw new InvalidOperationException("LearnPersonalSkill (0x004DDBF0) must deduct 3 PS Points for Initiative.");
+                if (wMig.LearnPersonalSkill(0, Wild3PersonalSkill.Initiative, psTbl))
+                    throw new InvalidOperationException("LearnPersonalSkill (0x004DDBF0) must enforce MaxRank=1 for Initiative.");
+            }
             GD.Print("BOUNDARY_CONTRACTS_OK: the script libraries name no engine type; the interpreter runs, budgets, calls and faults with the script address; the scanner lists the opcodes a program uses");
             GetTree().Quit(0);
         }
