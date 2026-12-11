@@ -470,7 +470,7 @@ public sealed class Wild3Battle
                     case Wild3BattleCommandKind.HealArcana:
                     {
                         int ally = cmd.TargetIndex >= 0 && cmd.TargetIndex < World.Party.Count ? cmd.TargetIndex : turnActor.Index;
-                        int healed = PartyHealArcana(turnActor.Index, ally, cmd.Param > 0 ? cmd.Param : 15);
+                        int healed = PartyHealArcana(turnActor.Index, ally, cmd.Param > 0 ? cmd.Param : (GetActionRecord(31)?.FpMin ?? 12));
                         if (healed > 0) roundLog.Add($"{actor.Name} cast {skillLabel("Heal")} on {World.Party[ally].Name} (+{healed} HP).");
                         break;
                     }
@@ -1598,13 +1598,19 @@ public sealed class Wild3Battle
         return totalDamage;
     }
 
-    /// <summary>Casts Heal Arcana (15 FP) to restore HP to living party member <paramref name="targetMember"/>.</summary>
-    public int PartyHealArcana(int memberIndex, int targetMember, int fpCost = 15)
+    /// <summary>
+    /// Casts Heal Arcana (retail action <c>#31</c>, 12 FP in <c>0x00468950</c>) to restore HP to living party member
+    /// <paramref name="targetMember"/>. Retail <c>0x212028..0x2120cc</c> computes
+    /// <c>((MAG * 3) / 2) * (80 + rand() % 40) / 100</c>.
+    /// </summary>
+    public int PartyHealArcana(int memberIndex, int targetMember, int fpCost = 12)
     {
         if (!TryResolvePartyPair(memberIndex, targetMember, out Wild3PartyMember actor, out Wild3PartyMember target, fpCost)) return 0;
         if (target.Hp >= target.MaxHp || target.Status.HasFlag(Wild3Status.Disease)) return 0;
         actor.Fp -= fpCost;
-        int heal = 80 + actor.Level * 20 + MediumBonus(actor).Mag * 8;
+        int mag = Math.Max(1, actor.Magic + MediumBonus(actor).Mag);
+        int roll = 80 + _random.Next(40);
+        int heal = Math.Max(1, ((mag * 3) / 2) * roll / 100);
         if (actor.SorceryRank > 0) heal = heal * (100 + actor.SorceryRank * 15) / 100;
         int before = target.Hp;
         target.Hp = Math.Min(target.MaxHp, target.Hp + heal);

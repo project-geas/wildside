@@ -1604,6 +1604,10 @@ public partial class StageSceneContracts : Node
                 || exe.PersonalSkills[53] != new Wild3PersonalSkillRecord(3, 1, 85, 2)
                 || exe.PersonalSkills[59] != new Wild3PersonalSkillRecord(100, 1, 91, 0))
                 throw new InvalidOperationException("Wild3Executable.PersonalSkills did not match 0x004DDBF0.");
+            if (exe.MediumArcanaFpTable.Count != 12 || exe.MediumArcanaFpTable[0][0] != (12, 12)
+                || exe.MediumArcanaFpTable[1][3] != (5, 5) || exe.MediumArcanaFpTable[7][1] != (100, 100)
+                || exe.MediumArcanaFpTable[11][3] != (48, 48))
+                throw new InvalidOperationException("Wild3Executable.MediumArcanaFpTable did not match 0x004DDB90.");
             if (catalog.ItemNames.Count != 256 || catalog.ItemNames[0] != "Heal Berry")
                 throw new InvalidOperationException("Wild3Catalog did not read the 256 retail item names.");
             if (catalog.PersonalSkillNames.Count != 58 || catalog.PersonalSkillNames[21] != "Counterattack"

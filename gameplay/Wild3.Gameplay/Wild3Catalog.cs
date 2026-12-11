@@ -315,6 +315,33 @@ public sealed class Wild3Catalog
         _ => -1,
     };
 
+    /// <summary>
+    /// Maps a <see cref="GuardianNames"/> Medium index (<c>0..11</c>) to its 4 retail Arcana action record IDs in
+    /// <c>SCUS_972.03</c> (<c>0x00468950</c>, records <c>#25..#72</c>, matching <c>0x004DDB90</c>).
+    /// </summary>
+    public static IReadOnlyList<int> ResolveRetailMediumArcanaActionIds(int mediumId)
+    {
+        int tableIndex = mediumId switch
+        {
+            8 => 0,  // Gorg / Grudiev (#25..#28: Petrify, Shield, Protect, Decelerate)
+            0 => 1,  // Schturdark (#29..#32: Pressure, Refrigerate, Heal, Analyze)
+            1 => 2,  // Moor Gault (#33..#36: Cremate, Devastate, Fragile, Revive)
+            2 => 3,  // Fengalon (#37..#40: Vortex, Inspire, Turbulence, Quicken)
+            7 => 4,  // Lolithia (#41..#44: Feeble Mind, Sleep, Eraser, Grav)
+            10 => 5, // Bamulvris / Flash (#45..#48: Spectre, Clearance, Reflect, Valiant)
+            11 => 6, // Disaster Luck / Chapapanga (#49..#52: Hox Pox, Pickpocket, Randomizer, Familiar)
+            9 => 7,  // Nidhogg / Dan Dairam (#53..#56: Vanish, Replay, Escape, Reset)
+            5 => 8,  // Zephyr (#57..#60: Weaken, Copy Ability, Status Lock, Requiem)
+            4 => 9,  // Justine (#61..#64: Magnarize, Synchronizer, Distortion, Hyper)
+            3 => 10, // Raftina (#65..#68: Arc Impulse, Attachment, Permanence, Exploder)
+            6 => 11, // Luceid (#69..#72: Dark Matter, Lifedrain, Dark Luceid, Curse)
+            _ => -1,
+        };
+        if (tableIndex < 0) return [];
+        int first = 25 + tableIndex * 4;
+        return [first, first + 1, first + 2, first + 3];
+    }
+
 
     /// <summary>Returns the retail Arcana spell list unlocked by Guardian Medium <paramref name="mediumId"/> (0..11).</summary>
     public static IReadOnlyList<Wild3ArcanaSpell> ResolveMediumArcana(int mediumId) => mediumId switch

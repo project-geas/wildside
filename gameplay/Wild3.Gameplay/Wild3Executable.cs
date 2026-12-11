@@ -361,6 +361,15 @@ public sealed class Wild3Executable
     public const uint PersonalSkillTableAddress = 0x004DDBF0;
     public const int PersonalSkillCount = 60;
     public const int PersonalSkillBytes = 4;
+    public const uint MediumArcanaFpTableAddress = 0x004DDB90;
+    public const int MediumArcanaMediumCount = 12;
+    public const int MediumArcanaSlots = 4;
+
+    /// <summary>
+    /// All 12 Guardian Mediums' 4-Arcana FP cost pairs from <c>0x004DDB90</c> (12 Mediums x 4 slots x 2 bytes,
+    /// ordered Grudiev..Luceid, matching action records <c>#25..#72</c>).
+    /// </summary>
+    public IReadOnlyList<IReadOnlyList<(byte FpMin, byte FpMax)>> MediumArcanaFpTable { get; }
 
     /// <summary>
     /// All 256 retail 16-byte item records from <c>0x002E7A88</c> (<c>0x2986FC</c>).
@@ -608,6 +617,21 @@ public sealed class Wild3Executable
             psRecs[ps] = new Wild3PersonalSkillRecord(pr[0], pr[1], pr[2], pr[3]);
         }
         PersonalSkills = psRecs;
+        int medFpTable = OffsetOf(MediumArcanaFpTableAddress);
+        if (medFpTable < 0 || medFpTable + MediumArcanaMediumCount * MediumArcanaSlots * 2 > bytes.Length)
+            throw new InvalidDataException("The executable is too small to hold the Guardian Medium Arcana FP table.");
+        var medFpRows = new IReadOnlyList<(byte FpMin, byte FpMax)>[MediumArcanaMediumCount];
+        for (int m = 0; m < MediumArcanaMediumCount; m++)
+        {
+            var slots = new (byte FpMin, byte FpMax)[MediumArcanaSlots];
+            for (int s = 0; s < MediumArcanaSlots; s++)
+            {
+                int off = medFpTable + (m * MediumArcanaSlots + s) * 2;
+                slots[s] = (bytes[off], bytes[off + 1]);
+            }
+            medFpRows[m] = slots;
+        }
+        MediumArcanaFpTable = medFpRows;
         int icons = OffsetOf(IconSheetAddress);
         if (icons < 0 || icons + IconCount * IconWidth * IconHeight > bytes.Length)
             throw new InvalidDataException("The executable is too small to hold the interface's icons.");
