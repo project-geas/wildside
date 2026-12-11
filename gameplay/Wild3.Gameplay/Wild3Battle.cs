@@ -189,6 +189,35 @@ public sealed class Wild3Battle
     private readonly HashSet<int> _reflecting = [];
     private readonly HashSet<int> _fledEnemies = [];
     private readonly HashSet<int> _luckyShotKills = [];
+    private readonly Dictionary<int, ushort> _elementalKillBits = [];
+
+    /// <summary>
+    /// Retail elemental killing-blow Gem item ID (<c>SCUS_972.03</c> <c>0x1FFA00..0x1FFD80</c>): maps the 8 element
+    /// bits of <see cref="Wild3ActionRecord.ElementBits"/> to items <c>98..105</c> (<c>0x62..0x69</c>), or -1 if none.
+    /// </summary>
+    public static int ElementalGemItemId(ushort elementBits)
+    {
+        if ((elementBits & 0x01) != 0) return 100; // Fire Gem (0x64)
+        if ((elementBits & 0x02) != 0) return 103; // Ice Gem (0x67)
+        if ((elementBits & 0x04) != 0) return 98;  // Earth Gem (0x62)
+        if ((elementBits & 0x08) != 0) return 101; // Wind Gem (0x65)
+        if ((elementBits & 0x10) != 0) return 99;  // Water Gem (0x63)
+        if ((elementBits & 0x20) != 0) return 102; // Thunder Gem (0x66)
+        if ((elementBits & 0x40) != 0) return 104; // Light Gem (0x68)
+        if ((elementBits & 0x80) != 0) return 105; // Dark Gem (0x69)
+        return -1;
+    }
+
+    private static ushort ElementBitsOf(Wild3Element element) => element switch
+    {
+        Wild3Element.Fire => 0x01,
+        Wild3Element.Earth => 0x04,
+        Wild3Element.Wind => 0x08,
+        Wild3Element.Water => 0x10,
+        Wild3Element.Light => 0x40,
+        Wild3Element.Dark => 0x80,
+        _ => 0,
+    };
     private readonly List<int> _droppedItems = [];
 
     /// <summary>The most items one victory leaves: the executable counts its spoils at 0x5BECEE and stops at 24.</summary>
@@ -997,6 +1026,15 @@ public sealed class Wild3Battle
             totalDamage += ApplyElementalHit(baseDmg, elem, enemy);
             // the executable's victory (0x1FF74C): killing blow with action #16 (Lucky Shot) guarantees the item drop
             if (!enemy.Alive && summonActionId == 16) _luckyShotKills.Add(ei);
+            // the executable's elemental gem drop (0x1FF998..0x1FFD80): elemental killing blow drops matching Gem (98..105)
+            if (!enemy.Alive)
+            {
+                // In 0x00468950 only summons #10,#11,#12,#13,#15,#21 carry ElementBits; #14,#16..#20 are non-elemental (0).
+                ushort killBits = GetActionRecord(summonActionId) is { } sr
+                    ? sr.ElementBits
+                    : (summonActionId is 10 or 11 or 12 or 13 or 15 or 21 ? ElementBitsOf(elem) : (ushort)0);
+                if (killBits != 0) _elementalKillBits[ei] = killBits;
+            }
         }
         TotalDamageDealt += totalDamage;
         Turn++;
@@ -1312,6 +1350,11 @@ public sealed class Wild3Battle
         int baseDmg = Math.Max(0, (effMag * arcanaPower - effMDef) * 3 / 4) * (80 + _random.Next(40)) / 100;
         if (actor.SorceryRank > 0) baseDmg = baseDmg * (100 + actor.SorceryRank * 15) / 100;
         int damage = ApplyElementalHit(baseDmg, elem, target);
+        if (!target.Alive)
+        {
+            ushort killBits = ElementBitsOf(elem);
+            if (killBits != 0) _elementalKillBits[enemyIndex] = killBits;
+        }
         TotalDamageDealt += damage;
         Turn++;
         EvaluateOutcome();
@@ -2263,6 +2306,16 @@ public sealed class Wild3Battle
                 {
                     World.SetItemCount(enemy.DropItemId, World.GetItemCount(enemy.DropItemId) + 1);
                     _droppedItems.Add(enemy.DropItemId);
+                }
+                // the executable's elemental gem drop (0x1FF998..0x1FFD80): elemental killing blow drops matching Gem
+                if (_droppedItems.Count < SpoilsLimit && _elementalKillBits.TryGetValue(ei, out ushort killBits))
+                {
+                    int gemId = ElementalGemItemId(killBits);
+                    if (gemId >= 0)
+                    {
+                        World.SetItemCount(gemId, World.GetItemCount(gemId) + 1);
+                        _droppedItems.Add(gemId);
+                    }
                 }
             }
             _bonusTags.Clear();

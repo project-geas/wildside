@@ -84,6 +84,9 @@ public sealed class Wild3Catalog
     public const int ArcanaNameStride = 19;
     public const int ArcanaNameCount = 48;
 
+    public const uint PersonalSkillNameTableAddress = 0x002E4F9C;
+    public const int PersonalSkillNameCount = 58;
+
     /// <summary>The 4 playable party member names from <c>0x002D43F8</c>.</summary>
     public IReadOnlyList<string> PartyNames { get; }
 
@@ -111,6 +114,9 @@ public sealed class Wild3Catalog
     /// <summary>The 48 retail Arcana names from <c>0x002D5320</c> (19-byte stride: Petrify, Shield, Protect, ...).</summary>
     public IReadOnlyList<string> ArcanaNames { get; }
 
+    /// <summary>All 58 retail Personal Skill names from <c>0x002E4F9C</c> (Status Ward .. Gun Hero).</summary>
+    public IReadOnlyList<string> PersonalSkillNames { get; }
+
     public Wild3Catalog(byte[] executable)
     {
         PartyNames = ReadFixedStrideStrings(executable, PartyNameTableAddress, PartyCount, PartyNameStride);
@@ -122,6 +128,7 @@ public sealed class Wild3Catalog
         GuardianNames = ReadContiguousNullTerminated(executable, GuardianNameAddress, GuardianCount);
         MediumNames = ReadContiguousNullTerminated(executable, MediumNameAddress, MediumNameCount);
         ArcanaNames = ReadFixedStrideStrings(executable, ArcanaNameTableAddress, ArcanaNameCount, ArcanaNameStride);
+        PersonalSkillNames = ReadPointerStringTable(executable, PersonalSkillNameTableAddress, PersonalSkillNameCount);
     }
 
     /// <summary>Finds the first retail item ID matching <paramref name="name"/> (case-insensitive), or -1.</summary>

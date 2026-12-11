@@ -2835,6 +2835,22 @@ public partial class BoundaryContracts : Node
                 if (wMig.LearnPersonalSkill(0, Wild3PersonalSkill.Initiative, psTbl))
                     throw new InvalidOperationException("LearnPersonalSkill (0x004DDBF0) must enforce MaxRank=1 for Initiative.");
             }
+            // Wave 8: Retail elemental killing-blow Gem drops (0x1FF998..0x1FFD80, items 98..105).
+            {
+                if (Wild3Battle.ElementalGemItemId(0x01) != 100 || Wild3Battle.ElementalGemItemId(0x02) != 103
+                    || Wild3Battle.ElementalGemItemId(0x04) != 98 || Wild3Battle.ElementalGemItemId(0x08) != 101
+                    || Wild3Battle.ElementalGemItemId(0x10) != 99 || Wild3Battle.ElementalGemItemId(0x20) != 102
+                    || Wild3Battle.ElementalGemItemId(0x40) != 104 || Wild3Battle.ElementalGemItemId(0x80) != 105)
+                    throw new InvalidOperationException("ElementalGemItemId (0x1FFA00..0x1FFD80) bitmask mapping mismatch.");
+                var wGem = new Wild3World(16);
+                wGem.Party.Add(new Wild3PartyMember("Virginia", 20, 400, 40, 20, 20) { Magic = 60, Fp = 50 });
+                var eFire = new Wild3Enemy("Gob", 10, 10, 5, 10, 10);
+                var bGem = new Wild3Battle(0, wGem, [eFire], randomSeed: 3);
+                wGem.Party[0].Fp = 50;
+                bGem.PartyArcana(0, 0, 10, Wild3Element.Fire);
+                if (bGem.Outcome != Wild3BattleOutcome.Victory || bGem.DroppedItems.Count != 1 || bGem.DroppedItems[0] != 100 || wGem.GetItemCount(100) != 1)
+                    throw new InvalidOperationException($"Fire Arcana kill must drop Fire Gem (100): outcome={bGem.Outcome}, drops={bGem.DroppedItems.Count}.");
+            }
             GD.Print("BOUNDARY_CONTRACTS_OK: the script libraries name no engine type; the interpreter runs, budgets, calls and faults with the script address; the scanner lists the opcodes a program uses");
             GetTree().Quit(0);
         }

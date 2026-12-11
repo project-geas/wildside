@@ -2221,6 +2221,9 @@ from `batld04`; its source in the common VU1/GS path remains open.
   `MigrantLevel = min(20, GetItemCount(0x5F) + 1)`; `0x18CF60` computes `diff = MigrantLevel - FormationLevel`;
   `0x1F8060` sets Green `!` (`0x40000000`, free cancel) when `diff >= 0`, White `!` (`0x20000000`, cancel cost
   `-diff`) when `ECN + diff >= 0`, and Red `!` (`0x10000000`, forced battle) when `ECN + diff < 0`.
-- **Elemental Killing-Blow Gem Drop (`0x1FF998`–`0x1FFA00`)**: when a defeated enemy's killing blow has non-zero
-  `ElementBits` (`Actions[actionId].ElementBits != 0`) and spoils `< 24`, the victory routine branches into elemental
-  gem drop handling.
+- **Elemental Killing-Blow Gem Drop (`0x1FF998`–`0x1FFD80`)**: when a defeated enemy's killing blow has non-zero
+  `ElementBits` (`Actions[actionId].ElementBits != 0`) and spoils `< 24`, the victory routine awards the matching
+  elemental Gem into spoils: `0x01` Fire -> `100` (`0x64`), `0x02` Ice -> `103` (`0x67`), `0x04` Earth -> `98`
+  (`0x62`), `0x08` Wind -> `101` (`0x65`), `0x10` Water -> `99` (`0x63`), `0x20` Thunder -> `102` (`0x66`), `0x40`
+  Light -> `104` (`0x68`), `0x80` Dark -> `105` (`0x69`). `Wild3Battle.ElementalGemItemId` and `EvaluateOutcome`
+  implement this directly, and `Wild3Catalog.PersonalSkillNames` reads all 58 retail names from `0x002E4F9C`.
