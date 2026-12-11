@@ -1584,6 +1584,12 @@ public partial class StageSceneContracts : Node
                 throw new InvalidOperationException("Wild3Executable.BattlePlacementAngles did not read 0x002B4EA0.");
             if (!exe.FormationIsBoss(35) || !exe.FormationEscapeBlocked(35) || !exe.FormationIsBoss(36) || !exe.FormationEscapeBlocked(36) || exe.FormationIsBoss(18) || exe.FormationEscapeBlocked(18))
                 throw new InvalidOperationException("Wild3Executable formation boss / no-escape flags (byte 0 bit 7, byte 1 bit 0) mismatch.");
+            if (exe.ArmTuneUpTable.Count != 4 || exe.ArmTuneUpTable[0].Count != 16
+                || exe.ArmTuneUpTable[0][0] != new Wild3ArmTuneUpEntry(8, 0, 16, 0, 5, 0, 0, 0, 2, 0)
+                || exe.ArmTuneUpTable[0][1] != new Wild3ArmTuneUpEntry(15, 150, 32, 60, 6, 90, 1, 15, 3, 30)
+                || exe.ArmTuneUpTable[0][15].Shot != 120 || exe.ArmTuneUpTable[0][15].ShotCost != 33750
+                || exe.ArmTuneUpTable[1][0].Bullets != 4 || exe.ArmTuneUpTable[2][0].Bullets != 2 || exe.ArmTuneUpTable[3][0].Bullets != 3)
+                throw new InvalidOperationException("Wild3Executable.ArmTuneUpTable did not match 0x004DD690.");
             if (catalog.ItemNames.Count != 256 || catalog.ItemNames[0] != "Heal Berry")
                 throw new InvalidOperationException("Wild3Catalog did not read the 256 retail item names.");
 

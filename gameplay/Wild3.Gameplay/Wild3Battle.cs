@@ -790,7 +790,7 @@ public sealed class Wild3Battle
         // the executable's critical hit (0x215028..0x215070, 0x2138E8..0x213A68): rand() % 48 < (luck - 2) * 2 + 5
         // (1/48 Worst, 3/48 Bad, 5/48 Normal, 7/48 Good, 9/48 Best), dealing 2.0x damage (+0.25x per skill 0x16 rank)
         int luckTier = actor.Luck switch { Wild3Luck.Worst => 0, Wild3Luck.Bad => 1, Wild3Luck.Good => 3, Wild3Luck.Best => 4, _ => 2 };
-        int critThreshold = (luckTier - 2) * 2 + 5 + (sandcraftCritBonus > 0 ? 10 : 0);
+        int critThreshold = (luckTier - 2) * 2 + 5 + actor.CritLevel + (sandcraftCritBonus > 0 ? 10 : 0);
         int damage = baseDmg;
         if (_random.Next(48) < critThreshold)
         {

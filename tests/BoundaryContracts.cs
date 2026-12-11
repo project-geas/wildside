@@ -2744,6 +2744,23 @@ public partial class BoundaryContracts : Node
                 if (seenIds.Count < 3 || !sawZeroPower || !sawDamaging)
                     throw new InvalidOperationException($"Monster AI (0x21B950) must sample across Gob's action slots: seen={seenIds.Count}, zero={sawZeroPower}, dmg={sawDamaging}.");
             }
+            // Wave 4 Step 2: Retail ARM tune-up table (0x004DD690) progression and CRT crit-threshold boost.
+            {
+                var virgTbl = new Wild3ArmTuneUpEntry[16];
+                virgTbl[0] = new Wild3ArmTuneUpEntry(8, 0, 16, 0, 5, 0, 0, 0, 2, 0);
+                virgTbl[1] = new Wild3ArmTuneUpEntry(15, 150, 32, 60, 6, 90, 1, 15, 3, 30);
+                var armTables = new System.Collections.Generic.IReadOnlyList<Wild3ArmTuneUpEntry>[] { virgTbl };
+                var wArm = new Wild3World(16) { Gella = 1000 };
+                wArm.Party.Add(new Wild3PartyMember("Virginia", 1, 31, 20, 10, 15, maxBullets: 5) { Attack = 20, Aim = 34 });
+                int shotCost = wArm.UpgradeArmStat(0, Wild3ArmStat.Shot, armTables);
+                int hitCost = wArm.UpgradeArmStat(0, Wild3ArmStat.Hit, armTables);
+                int bltCost = wArm.UpgradeArmStat(0, Wild3ArmStat.Bullets, armTables);
+                int crtCost = wArm.UpgradeArmStat(0, Wild3ArmStat.Critical, armTables);
+                int wgtCost = wArm.UpgradeArmStat(0, Wild3ArmStat.Weight, armTables);
+                if (shotCost != 150 || hitCost != 60 || bltCost != 90 || crtCost != 15 || wgtCost != 30
+                    || wArm.Party[0].Attack != 27 || wArm.Party[0].Aim != 50 || wArm.Party[0].MaxBullets != 6 || wArm.Party[0].CritLevel != 1)
+                    throw new InvalidOperationException($"Retail ARM tune-up (0x004DD690) mismatch: costs=({shotCost},{hitCost},{bltCost},{crtCost},{wgtCost}), att={wArm.Party[0].Attack}, aim={wArm.Party[0].Aim}, blt={wArm.Party[0].MaxBullets}, crt={wArm.Party[0].CritLevel}.");
+            }
             GD.Print("BOUNDARY_CONTRACTS_OK: the script libraries name no engine type; the interpreter runs, budgets, calls and faults with the script address; the scanner lists the opcodes a program uses");
             GetTree().Quit(0);
         }

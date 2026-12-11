@@ -59,6 +59,7 @@ public enum Wild3ArmStat
     Hit = 1,
     Bullets = 2,
     Weight = 3,
+    Critical = 4,
 }
 
 /// <summary>Filgaia traversal transport modes in Wild Arms 3.</summary>
@@ -257,6 +258,7 @@ public sealed class Wild3PartyMember(string name, int level, int maxHp, int maxM
     public int HitLevel { get; set; }
     public int BulletLevel { get; set; }
     public int WeightLevel { get; set; }
+    public int CritLevel { get; set; }
     public int AttackerRank { get; set; }
     public int DefenderRank { get; set; }
     public int SorceryRank { get; set; }
@@ -528,12 +530,53 @@ public sealed class Wild3World(int valueCount)
         return true;
     }
 
-    /// <summary>Tunes one of the four retail ARM parameters (SHT, HIT, BLT, WGT) for <paramref name="memberIndex"/>.</summary>
-    public int UpgradeArmStat(int memberIndex, Wild3ArmStat stat)
+    /// <summary>
+    /// Tunes one of the five retail ARM parameters (SHT, HIT, BLT, WGT, CRT) for <paramref name="memberIndex"/>.
+    /// When <paramref name="armTuneUpTable"/> (<c>SCUS_972.03</c> <c>0x004DD690</c>) is supplied, uses the exact
+    /// retail Gella cost and stat delta for that Drifter and level; otherwise uses the standalone fallback curve.
+    /// </summary>
+    public int UpgradeArmStat(int memberIndex, Wild3ArmStat stat, IReadOnlyList<IReadOnlyList<Wild3ArmTuneUpEntry>>? armTuneUpTable = null)
     {
         if (!TryGetPartyMember(memberIndex, out Wild3PartyMember m)) return 0;
-        if (stat is not (Wild3ArmStat.Shot or Wild3ArmStat.Hit or Wild3ArmStat.Bullets or Wild3ArmStat.Weight)) return 0;
+        if (stat is not (Wild3ArmStat.Shot or Wild3ArmStat.Hit or Wild3ArmStat.Bullets or Wild3ArmStat.Weight or Wild3ArmStat.Critical)) return 0;
         if (m.ArmUpgradeLevel >= 15) return 0;
+        if (armTuneUpTable is not null && memberIndex < armTuneUpTable.Count && armTuneUpTable[memberIndex].Count >= 16)
+        {
+            IReadOnlyList<Wild3ArmTuneUpEntry> tbl = armTuneUpTable[memberIndex];
+            int curLv = stat switch
+            {
+                Wild3ArmStat.Shot => m.ShotLevel,
+                Wild3ArmStat.Hit => m.HitLevel,
+                Wild3ArmStat.Bullets => m.BulletLevel,
+                Wild3ArmStat.Weight => m.WeightLevel,
+                Wild3ArmStat.Critical => m.CritLevel,
+                _ => 15,
+            };
+            if (curLv >= 15) return 0;
+            Wild3ArmTuneUpEntry prev = tbl[curLv];
+            Wild3ArmTuneUpEntry next = tbl[curLv + 1];
+            int retailCost = stat switch
+            {
+                Wild3ArmStat.Shot => next.ShotCost,
+                Wild3ArmStat.Hit => next.HitCost,
+                Wild3ArmStat.Bullets => next.BulletsCost,
+                Wild3ArmStat.Weight => next.WeightCost,
+                Wild3ArmStat.Critical => next.CriticalCost,
+                _ => 0,
+            };
+            if (retailCost <= 0 || Gella < retailCost) return 0;
+            Gella -= retailCost;
+            m.ArmUpgradeLevel++;
+            switch (stat)
+            {
+                case Wild3ArmStat.Shot: m.ShotLevel++; m.Attack += next.Shot - prev.Shot; break;
+                case Wild3ArmStat.Hit: m.HitLevel++; m.Aim += next.Hit - prev.Hit; break;
+                case Wild3ArmStat.Bullets: m.BulletLevel++; m.MaxBullets += next.Bullets - prev.Bullets; m.Bullets = m.MaxBullets; break;
+                case Wild3ArmStat.Weight: m.WeightLevel++; m.Rfx += next.Weight - prev.Weight; break;
+                case Wild3ArmStat.Critical: m.CritLevel++; break;
+            }
+            return retailCost;
+        }
         int cost = 100 * (m.ArmUpgradeLevel + 1);
         if (Gella < cost) return 0;
         Gella -= cost;
@@ -544,6 +587,7 @@ public sealed class Wild3World(int valueCount)
             case Wild3ArmStat.Hit: m.HitLevel++; m.Aim = Math.Min(100, m.Aim + 5); break;
             case Wild3ArmStat.Bullets: m.BulletLevel++; m.MaxBullets++; m.Bullets = m.MaxBullets; break;
             case Wild3ArmStat.Weight: m.WeightLevel++; m.Rfx += 5; break;
+            case Wild3ArmStat.Critical: m.CritLevel++; break;
         }
         return cost;
     }

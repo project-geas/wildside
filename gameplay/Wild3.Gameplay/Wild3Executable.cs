@@ -37,6 +37,22 @@ public readonly record struct Wild3ActionRecord(
     ushort NameId,
     ushort SpecialFormula);
 
+/// <summary>
+/// One 20-byte ARM tune-up level entry from the executable's table at <c>0x004DD690</c> (4 Drifters x 16 levels,
+/// read by <c>0x2934E4</c>): SHT/HIT/BLT/CRT/WGT stat value and Gella upgrade cost at each level 0..15.
+/// </summary>
+public readonly record struct Wild3ArmTuneUpEntry(
+    ushort Shot,
+    ushort ShotCost,
+    ushort Hit,
+    ushort HitCost,
+    ushort Bullets,
+    ushort BulletsCost,
+    ushort Critical,
+    ushort CriticalCost,
+    ushort Weight,
+    ushort WeightCost);
+
 public sealed class Wild3Executable
 {
     /// <summary>The file the executable is read from, relative to the installation root.</summary>
@@ -295,6 +311,15 @@ public sealed class Wild3Executable
     public bool FormationIsBoss(int formation) =>
         formation >= 0 && formation < FormationCount && (_formations[formation * FormationBytes] & 0x80) != 0;
     public const int DrifterArmBytes = 320;
+    public const uint ArmTuneUpTableAddress = 0x004DD690;
+    public const int ArmTuneUpLevels = 16;
+    public const int ArmTuneUpEntryBytes = 20;
+
+    /// <summary>
+    /// All 4 Drifters' 16-level ARM tune-up tables from <c>0x004DD690</c> (<c>0x2934E4</c>): level 0 holds each
+    /// Drifter's base ARM stats at 0 Gella; levels 1..15 hold tuned SHT, HIT, BLT, CRT, and WGT stats and costs.
+    /// </summary>
+    public IReadOnlyList<IReadOnlyList<Wild3ArmTuneUpEntry>> ArmTuneUpTable { get; }
 
     /// <summary>Each Drifter's ARM load before any tune-up.</summary>
     public IReadOnlyList<int> DrifterArmLoads { get; }
@@ -446,6 +471,31 @@ public sealed class Wild3Executable
             angleRows[r] = cols;
         }
         BattlePlacementAngles = angleRows;
+        int armTable = OffsetOf(ArmTuneUpTableAddress);
+        if (armTable < 0 || armTable + 4 * DrifterArmBytes > bytes.Length)
+            throw new InvalidDataException("The executable is too small to hold the ARM tune-up table.");
+        var armTables = new IReadOnlyList<Wild3ArmTuneUpEntry>[4];
+        for (int d = 0; d < 4; d++)
+        {
+            var armLevels = new Wild3ArmTuneUpEntry[ArmTuneUpLevels];
+            for (int lv = 0; lv < ArmTuneUpLevels; lv++)
+            {
+                ReadOnlySpan<byte> e = bytes.AsSpan(armTable + d * DrifterArmBytes + lv * ArmTuneUpEntryBytes, ArmTuneUpEntryBytes);
+                armLevels[lv] = new Wild3ArmTuneUpEntry(
+                    BinaryPrimitives.ReadUInt16LittleEndian(e[0..]),
+                    BinaryPrimitives.ReadUInt16LittleEndian(e[2..]),
+                    BinaryPrimitives.ReadUInt16LittleEndian(e[4..]),
+                    BinaryPrimitives.ReadUInt16LittleEndian(e[6..]),
+                    BinaryPrimitives.ReadUInt16LittleEndian(e[8..]),
+                    BinaryPrimitives.ReadUInt16LittleEndian(e[10..]),
+                    BinaryPrimitives.ReadUInt16LittleEndian(e[12..]),
+                    BinaryPrimitives.ReadUInt16LittleEndian(e[14..]),
+                    BinaryPrimitives.ReadUInt16LittleEndian(e[16..]),
+                    BinaryPrimitives.ReadUInt16LittleEndian(e[18..]));
+            }
+            armTables[d] = armLevels;
+        }
+        ArmTuneUpTable = armTables;
         int icons = OffsetOf(IconSheetAddress);
         if (icons < 0 || icons + IconCount * IconWidth * IconHeight > bytes.Length)
             throw new InvalidDataException("The executable is too small to hold the interface's icons.");
