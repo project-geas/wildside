@@ -2212,11 +2212,14 @@ from `batld04`; its source in the common VU1/GS path remains open.
   populate `0x6690D0..0x6690D8`, which `0x140FC0` draws as a whole-screen tint whenever any channel is non-zero.
   `Wild3Map.ScreenTint` exposes these three channels (0 of 962 static retail slices set a non-zero tint; command 2028
   drives cutscene tints dynamically).
-- **Personal Skills Table (`0x004DDBF0`, `0x18ED30`–`0x18EDD4`, names at `0x002E4F9C`)**: 60 × 4-byte records
-  `(PsCost, MaxRank, GearItemId, Category)` (e.g., `#21 Counterattack` `4/4`, `#23 Defender` `2/2`, `#36 FP Plus`
-  `5/1`, `#44 ATT Plus` `4/4`, `#46 Green Thumb` `10/4`, `#47 EXP Boost` `10/4`, `#48 Gella Boost` `5/4`, `#53
-  Initiative` `3/1`, `#54 Status Guard` `3/4`). `Wild3Executable.PersonalSkills` reads all 60 records and
-  `Wild3World.LearnPersonalSkill` / `StageScene` enforce retail `PsCost` and `MaxRank`.
+- **Personal Skills Table (`0x004DDBF0`, `0x18ED30`–`0x18EDD4`, 60 names at `0x002E4F94`)**: 60 × 4-byte records
+  `(PsCost, MaxRank, GearItemId, Category)` aligned 1-to-1 with all 60 names at `0x002E4F94` (`#0..#1` are `60 Status Ward`
+  and `50 Status Ward`, `#23 Counterattack` `2/2`, `#25 Defender` `2/2`, `#35 SOS FP Boost` `+25*rank` at `0x219110`,
+  `#38 FP Plus` `2/4` adding `+rank` in `AddFP` `0x1FDB58`–`0x1FDBC4`, `#40 Weakness` `2/4` multiplying by
+  `3.0f + 0.25f * rank` at `0x2134EC`, `#46 ATT Plus` `10/4`, `#48 Green Thumb` `5/4`, `#49 EXP Boost` `2/4`,
+  `#50 Gella Boost` `3/1`, `#53 Eagle Eye` `3/1` at `0x1F707C`, `#55 Initiative` `3/1`, `#56 Status Guard` `1/1`,
+  `#59 Gun Hero` `100/1`). `Wild3Executable.PersonalSkills`, `Wild3Catalog.PersonalSkillNames`, and
+  `Wild3World.PersonalSkillRecordIndex` / `LearnPersonalSkill` implement this directly.
 - **Migrant System & ECN Exclamation Mark (`0x18CEC0`, `0x18CF60`, `0x1F8060`–`0x1F80FC`)**: `0x18CEC0` computes
   `MigrantLevel = min(20, GetItemCount(0x5F) + 1)`; `0x18CF60` computes `diff = MigrantLevel - FormationLevel`;
   `0x1F8060` sets Green `!` (`0x40000000`, free cancel) when `diff >= 0`, White `!` (`0x20000000`, cancel cost

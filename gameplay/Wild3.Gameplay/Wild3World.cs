@@ -1262,18 +1262,18 @@ public sealed class Wild3World(int valueCount)
     }
 
     /// <summary>Spends 1 PS Point on <paramref name="memberIndex"/> to rank up <paramref name="skill"/>.</summary>
-    /// <summary>Maps a <see cref="Wild3PersonalSkill"/> to its verified index in <c>SCUS_972.03</c> (<c>0x004DDBF0</c>), or -1 if unmapped.</summary>
+    /// <summary>Maps a <see cref="Wild3PersonalSkill"/> to its verified index in <c>SCUS_972.03</c> (<c>0x004DDBF0</c> / <c>0x002E4F94</c>, 0..59), or -1 if unmapped.</summary>
     public static int PersonalSkillRecordIndex(Wild3PersonalSkill skill) => skill switch
     {
-        Wild3PersonalSkill.Counter => 21,
-        Wild3PersonalSkill.Defender => 23,
-        Wild3PersonalSkill.FpAdvance => 36,
-        Wild3PersonalSkill.Attacker => 44,
-        Wild3PersonalSkill.GreenThumb => 46,
-        Wild3PersonalSkill.ExpBoost => 47,
-        Wild3PersonalSkill.GellaBoost => 48,
-        Wild3PersonalSkill.Initiative => 53,
-        Wild3PersonalSkill.StatusLock => 54,
+        Wild3PersonalSkill.Counter => 23,     // Counterattack (0x17, 0x2144CC)
+        Wild3PersonalSkill.Defender => 25,    // Defender (0x19)
+        Wild3PersonalSkill.FpAdvance => 38,   // FP Plus (0x26, 0x1FDB68)
+        Wild3PersonalSkill.Attacker => 46,    // ATT Plus (0x2E, 0x20D718)
+        Wild3PersonalSkill.GreenThumb => 48,  // Green Thumb (0x30)
+        Wild3PersonalSkill.ExpBoost => 49,    // EXP Boost (0x31)
+        Wild3PersonalSkill.GellaBoost => 50,  // Gella Boost (0x32)
+        Wild3PersonalSkill.Initiative => 55,  // Initiative (0x37)
+        Wild3PersonalSkill.StatusLock => 56,  // Status Guard (0x38)
         _ => -1,
     };
 

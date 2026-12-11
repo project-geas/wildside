@@ -2825,7 +2825,7 @@ public partial class BoundaryContracts : Node
                 if (wMig.EvaluateEncounterTier(22) != Wild3EncounterTier.WhiteCancellable || !wMig.TryCancelEncounter(22) || wMig.EncounterGauge != 8)
                     throw new InvalidOperationException($"TryCancelEncounter (0x1F8060) must clamp MigrantLevel to 20: ecn={wMig.EncounterGauge}.");
                 var psTbl = new Wild3PersonalSkillRecord[60];
-                psTbl[53] = new Wild3PersonalSkillRecord(3, 1, 85, 2); // Initiative: cost 3, maxRank 1
+                psTbl[55] = new Wild3PersonalSkillRecord(3, 1, 87, 1); // Initiative (#55 in 0x004DDBF0): cost 3, maxRank 1
                 wMig.Party.Add(new Wild3PartyMember("Virginia", 10, 300, 30, 20, 20) { PsPoints = 2 });
                 if (wMig.LearnPersonalSkill(0, Wild3PersonalSkill.Initiative, psTbl))
                     throw new InvalidOperationException("LearnPersonalSkill (0x004DDBF0) must reject Initiative when PsPoints < 3.");
@@ -2871,6 +2871,29 @@ public partial class BoundaryContracts : Node
                 // Retail #31 Heal (0x212028): 12 FP, ((100 * 3) / 2) * [80..119] / 100 => 120..178.
                 if (wH.Party[0].Fp != 38 || healed < 120 || healed > 178)
                     throw new InvalidOperationException($"Retail Heal (#31, 0x212028) mismatch: fp={wH.Party[0].Fp}, healed={healed}.");
+            }
+            // Wave 10: Retail 60-entry PS alignment (0x002E4F94 + 0x004DDBF0), FP Plus (#38, 0x1FDB58), and Weakness (#40, 0x2134EC).
+            {
+                if (Wild3World.PersonalSkillRecordIndex(Wild3PersonalSkill.Counter) != 23
+                    || Wild3World.PersonalSkillRecordIndex(Wild3PersonalSkill.Defender) != 25
+                    || Wild3World.PersonalSkillRecordIndex(Wild3PersonalSkill.FpAdvance) != 38
+                    || Wild3World.PersonalSkillRecordIndex(Wild3PersonalSkill.Initiative) != 55)
+                    throw new InvalidOperationException("PersonalSkillRecordIndex did not match 60-entry 0x004DDBF0 alignment.");
+                if (Wild3Battle.RetailWeaknessDamage(100, 0) != 300 || Wild3Battle.RetailWeaknessDamage(100, 2) != 350
+                    || Wild3Battle.RetailWeaknessDamage(100, 4) != 400)
+                    throw new InvalidOperationException("RetailWeaknessDamage (0x2134EC) must compute 3.0f + 0.25f * rank.");
+                var wFp0 = new Wild3World(16);
+                wFp0.Party.Add(new Wild3PartyMember("Virginia", 10, 400, 40, 20, 20) { FpAdvanceRank = 0 });
+                var bFp0 = new Wild3Battle(0, wFp0, [new Wild3Enemy("Gob", 500, 10, 5, 10, 10)], randomSeed: 9);
+                wFp0.Party[0].Fp = 10;
+                bFp0.PartyFocus(0);
+                var wFp4 = new Wild3World(16);
+                wFp4.Party.Add(new Wild3PartyMember("Virginia", 10, 400, 40, 20, 20) { FpAdvanceRank = 4 });
+                var bFp4 = new Wild3Battle(0, wFp4, [new Wild3Enemy("Gob", 500, 10, 5, 10, 10)], randomSeed: 9);
+                wFp4.Party[0].Fp = 10;
+                bFp4.PartyFocus(0);
+                if (wFp4.Party[0].Fp != wFp0.Party[0].Fp + 4)
+                    throw new InvalidOperationException($"FP Plus (#38, 0x1FDB58) must add +rank to FP gains: base={wFp0.Party[0].Fp}, fpPlus4={wFp4.Party[0].Fp}.");
             }
             GD.Print("BOUNDARY_CONTRACTS_OK: the script libraries name no engine type; the interpreter runs, budgets, calls and faults with the script address; the scanner lists the opcodes a program uses");
             GetTree().Quit(0);
