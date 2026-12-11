@@ -446,12 +446,14 @@ public partial class StageScene
         if (nb.Size.Y < 1f) return null;
         Vector3 nc = nb.GetCenter();
         var root = new Node3D { Name = $"ScriptNpc_{actorId}", Visible = true };
-        root.AddChild(new MeshInstance3D
+        var npcMesh = new MeshInstance3D
         {
             Name = "NpcMesh",
             Mesh = frames[0],
             Position = new Vector3(-nc.X, -nb.Position.Y, -nc.Z),
-        });
+        };
+        ApplySliceCharacterLightTint(npcMesh, isObject: true);
+        root.AddChild(npcMesh);
         _field.AddChild(root);
         _scriptNpcFrames[root] = frames;
         _scriptNpcModels[root] = model;

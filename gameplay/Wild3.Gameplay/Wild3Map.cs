@@ -414,18 +414,27 @@ public sealed class Wild3Map
     /// channel by <c>100.0f</c> before writing it to the four Drifter actors. Returns <c>(1, 1, 1)</c> when block 1
     /// is short.
     /// </summary>
-    public (float R, float G, float B) CharacterLightTint(Wild3MapSlice slice)
+    public (float R, float G, float B) CharacterLightTint(Wild3MapSlice slice) => ReadSliceLightTint(slice, 18);
+
+    /// <summary>
+    /// The slice's NPC/object light tint, block 1's halfwords 12 to 14 (<c>0x663F68..0x663F6C</c>): the executable
+    /// (<c>0x1C45B8..0x1C4674</c>) applies the same <c>4096 -&gt; 100</c>, <c>/ 100.0f</c> rule to non-Drifter actors.
+    /// Returns <c>(1, 1, 1)</c> when block 1 is short.
+    /// </summary>
+    public (float R, float G, float B) ObjectLightTint(Wild3MapSlice slice) => ReadSliceLightTint(slice, 24);
+
+    private (float R, float G, float B) ReadSliceLightTint(Wild3MapSlice slice, int byteOffset)
     {
         if (slice.Blocks.Count <= 1) return (1f, 1f, 1f);
         byte[] head = Block(slice, 1);
-        if (head.Length < 24) return (1f, 1f, 1f);
+        if (head.Length < byteOffset + 6) return (1f, 1f, 1f);
         static float Channel(ReadOnlySpan<byte> span)
         {
             short raw = BinaryPrimitives.ReadInt16LittleEndian(span);
             if (raw == 4096) raw = 100;
             return Math.Clamp(raw / 100f, 0f, 2f);
         }
-        return (Channel(head.AsSpan(18)), Channel(head.AsSpan(20)), Channel(head.AsSpan(22)));
+        return (Channel(head.AsSpan(byteOffset)), Channel(head.AsSpan(byteOffset + 2)), Channel(head.AsSpan(byteOffset + 4)));
     }
 
     private const int EncounterHeaderBytes = 80;

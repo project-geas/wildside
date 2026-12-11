@@ -2664,14 +2664,15 @@ public partial class StageScene : Node3D
     }
 
     /// <summary>
-    /// Applies the active slice's retail block 1 character light tint (<c>SCUS_972.03</c> <c>0x164DF8..0x164EC8</c>)
-    /// to <paramref name="mi"/> via surface overrides so cached drifter meshes are never mutated in place.
+    /// Applies the active slice's retail block 1 light tint (<c>SCUS_972.03</c> <c>0x164DF8</c> for Drifters,
+    /// <c>0x1C45B8</c> for NPCs/objects) to <paramref name="mi"/> via surface overrides so cached meshes are never
+    /// mutated in place.
     /// </summary>
-    private void ApplySliceCharacterLightTint(MeshInstance3D mi)
+    private void ApplySliceCharacterLightTint(MeshInstance3D mi, bool isObject = false)
     {
         if (mi.Mesh is not { } mesh) return;
         (float r, float g, float b) = !InOverworld && _map is { } m && StageSlice >= 0 && StageSlice < m.Slices.Count
-            ? m.CharacterLightTint(m.Slices[StageSlice])
+            ? (isObject ? m.ObjectLightTint(m.Slices[StageSlice]) : m.CharacterLightTint(m.Slices[StageSlice]))
             : (1f, 1f, 1f);
         bool neutral = MathF.Abs(r - 1f) < 0.001f && MathF.Abs(g - 1f) < 0.001f && MathF.Abs(b - 1f) < 0.001f;
         int surfCount = mesh.GetSurfaceCount();

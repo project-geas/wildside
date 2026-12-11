@@ -2744,6 +2744,35 @@ public partial class BoundaryContracts : Node
                 if (seenIds.Count < 3 || !sawZeroPower || !sawDamaging)
                     throw new InvalidOperationException($"Monster AI (0x21B950) must sample across Gob's action slots: seen={seenIds.Count}, zero={sawZeroPower}, dmg={sawDamaging}.");
             }
+            // Wave 4 Step 2: Retail ARM tune-up table (0x004DD690) progression and CRT crit-threshold boost.
+            {
+                var virgTbl = new Wild3ArmTuneUpEntry[16];
+                virgTbl[0] = new Wild3ArmTuneUpEntry(8, 0, 16, 0, 5, 0, 0, 0, 2, 0);
+                virgTbl[1] = new Wild3ArmTuneUpEntry(15, 150, 32, 60, 6, 90, 1, 15, 3, 30);
+                var armTables = new System.Collections.Generic.IReadOnlyList<Wild3ArmTuneUpEntry>[] { virgTbl };
+                var wArm = new Wild3World(16) { Gella = 1000 };
+                wArm.Party.Add(new Wild3PartyMember("Virginia", 1, 31, 20, 10, 15, maxBullets: 5) { Attack = 20, Aim = 34 });
+                int shotCost = wArm.UpgradeArmStat(0, Wild3ArmStat.Shot, armTables);
+                int hitCost = wArm.UpgradeArmStat(0, Wild3ArmStat.Hit, armTables);
+                int bltCost = wArm.UpgradeArmStat(0, Wild3ArmStat.Bullets, armTables);
+                int crtCost = wArm.UpgradeArmStat(0, Wild3ArmStat.Critical, armTables);
+                int wgtCost = wArm.UpgradeArmStat(0, Wild3ArmStat.Weight, armTables);
+                if (shotCost != 150 || hitCost != 60 || bltCost != 90 || crtCost != 15 || wgtCost != 30
+                    || wArm.Party[0].Attack != 27 || wArm.Party[0].Aim != 50 || wArm.Party[0].MaxBullets != 6 || wArm.Party[0].CritLevel != 1)
+                    throw new InvalidOperationException($"Retail ARM tune-up (0x004DD690) mismatch: costs=({shotCost},{hitCost},{bltCost},{crtCost},{wgtCost}), att={wArm.Party[0].Attack}, aim={wArm.Party[0].Aim}, blt={wArm.Party[0].MaxBullets}, crt={wArm.Party[0].CritLevel}.");
+            }
+            // Wave 4 Step 3: Retail Lucky Shot (#16) guaranteed drop rule (0x1FF74C) even at 0% normal DropRate.
+            {
+                var wLs = new Wild3World(16);
+                wLs.Party.Add(new Wild3PartyMember("Virginia", 20, 400, 40, 20, 20) { Magic = 60, Fp = 100 });
+                wLs.EquipMediumSlot(0, 0, 11); // Disaster Luck / Chapapanga -> action #16 Lucky Shot
+                var eRare = new Wild3Enemy("RareGob", 10, 10, 5, 10, 10, dropItemId: Wild3ItemIds.PotionBerry, dropRate: 0);
+                var bLs = new Wild3Battle(0, wLs, [eRare], randomSeed: 9);
+                wLs.Party[0].Fp = 100;
+                bLs.PartySummonGuardian(0, 0);
+                if (bLs.Outcome != Wild3BattleOutcome.Victory || bLs.DroppedItems.Count != 1 || bLs.DroppedItems[0] != Wild3ItemIds.PotionBerry)
+                    throw new InvalidOperationException($"Lucky Shot (#16, 0x1FF74C) must guarantee enemy drop: outcome={bLs.Outcome}, drops={bLs.DroppedItems.Count}.");
+            }
             GD.Print("BOUNDARY_CONTRACTS_OK: the script libraries name no engine type; the interpreter runs, budgets, calls and faults with the script address; the scanner lists the opcodes a program uses");
             GetTree().Quit(0);
         }

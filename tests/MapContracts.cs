@@ -265,8 +265,8 @@ public partial class MapContracts : Node
             if (tallestHouseFront < 300f)
                 throw new InvalidOperationException($"Boot Hill's house fronts stand {tallestHouseFront} high; a section's materials were read from the wrong place.");
 
-            // Slice block 1 halfwords 9..11 carry the retail character light tint (SCUS_972.03 0x164DF8: 4096 -> 100, / 100f).
-            int tintedSlices = 0;
+            // Slice block 1 halfwords 9..11 (0x164DF8 Drifters) and 12..14 (0x1C45B8 NPCs/objects) carry light tints.
+            int tintedSlices = 0, objectTintedSlices = 0;
             for (int index = 0; index < map.Slices.Count; index++)
             {
                 (float tr, float tg, float tb) = map.CharacterLightTint(map.Slices[index]);
@@ -274,11 +274,16 @@ public partial class MapContracts : Node
                     throw new InvalidOperationException($"Slice {index} character light tint out of range: ({tr}, {tg}, {tb}).");
                 if (MathF.Abs(tr - 1f) > 0.001f || MathF.Abs(tg - 1f) > 0.001f || MathF.Abs(tb - 1f) > 0.001f)
                     tintedSlices++;
+                (float or_, float og, float ob) = map.ObjectLightTint(map.Slices[index]);
+                if (or_ < 0f || or_ > 2f || og < 0f || og > 2f || ob < 0f || ob > 2f)
+                    throw new InvalidOperationException($"Slice {index} object light tint out of range: ({or_}, {og}, {ob}).");
+                if (MathF.Abs(or_ - 1f) > 0.001f || MathF.Abs(og - 1f) > 0.001f || MathF.Abs(ob - 1f) > 0.001f)
+                    objectTintedSlices++;
             }
-            if (tintedSlices == 0)
-                throw new InvalidOperationException("Expected at least one retail map slice with a non-neutral character light tint (block 1 halfwords 9..11).");
+            if (tintedSlices == 0 || objectTintedSlices == 0)
+                throw new InvalidOperationException($"Expected non-neutral retail block 1 light tints: char={tintedSlices}, obj={objectTintedSlices}.");
 
-            GD.Print($"MAP_CONTRACTS_OK: {map.Slices.Count} map slices ({tintedSlices} tinted), the world map's {cells.Count} cells, {descriptors.Count} stage descriptors, {objects.Count} objects, {withCells} slices with cells and {withMesh} meshes read from the installed disc");
+            GD.Print($"MAP_CONTRACTS_OK: {map.Slices.Count} map slices ({tintedSlices} char-tinted, {objectTintedSlices} obj-tinted), the world map's {cells.Count} cells, {descriptors.Count} stage descriptors, {objects.Count} objects, {withCells} slices with cells and {withMesh} meshes read from the installed disc");
             GetTree().Quit(0);
         }
         catch (Exception error)

@@ -188,6 +188,7 @@ public sealed class Wild3Battle
     private readonly HashSet<int> _inspired = [];
     private readonly HashSet<int> _reflecting = [];
     private readonly HashSet<int> _fledEnemies = [];
+    private readonly HashSet<int> _luckyShotKills = [];
     private readonly List<int> _droppedItems = [];
 
     /// <summary>The most items one victory leaves: the executable counts its spoils at 0x5BECEE and stops at 24.</summary>
@@ -790,7 +791,7 @@ public sealed class Wild3Battle
         // the executable's critical hit (0x215028..0x215070, 0x2138E8..0x213A68): rand() % 48 < (luck - 2) * 2 + 5
         // (1/48 Worst, 3/48 Bad, 5/48 Normal, 7/48 Good, 9/48 Best), dealing 2.0x damage (+0.25x per skill 0x16 rank)
         int luckTier = actor.Luck switch { Wild3Luck.Worst => 0, Wild3Luck.Bad => 1, Wild3Luck.Good => 3, Wild3Luck.Best => 4, _ => 2 };
-        int critThreshold = (luckTier - 2) * 2 + 5 + (sandcraftCritBonus > 0 ? 10 : 0);
+        int critThreshold = (luckTier - 2) * 2 + 5 + actor.CritLevel + (sandcraftCritBonus > 0 ? 10 : 0);
         int damage = baseDmg;
         if (_random.Next(48) < critThreshold)
         {
@@ -817,11 +818,18 @@ public sealed class Wild3Battle
         actor.Fp -= fpCost;
         int effAtk = actor.Attack + Wild3World.TotalMediumBonus(actor).Atp + (IsSandcraftBattle ? World.SandcraftCannonLevel * 12 : 0) + (IsLombardiaBattle ? 10 + World.LombardiaLevel * 10 : 0);
         int effDef = target.DefenseHalved ? target.Defense / 2 : target.Defense;
-        int perShot = Math.Max(0, effAtk * AttackPower - effDef) * (80 + _random.Next(40)) / 100;
-        if (actor.AttackerRank > 0) perShot = perShot * (100 + actor.AttackerRank * 10) / 100;
-        if (_inspired.Contains(memberIndex)) perShot = perShot * 3 / 2;
-        if (_hyper.Remove(memberIndex)) perShot *= 2;
-        int totalDamage = perShot * shots;
+        bool hyper = _hyper.Remove(memberIndex);
+        bool inspired = _inspired.Contains(memberIndex);
+        // the executable's multi-shot loop (0x209190..0x2092B0): rolls 80..119% variance independently per bullet
+        int totalDamage = 0;
+        for (int s = 0; s < shots; s++)
+        {
+            int shotDmg = Math.Max(0, effAtk * AttackPower - effDef) * (80 + _random.Next(40)) / 100;
+            if (actor.AttackerRank > 0) shotDmg = shotDmg * (100 + actor.AttackerRank * 10) / 100;
+            if (inspired) shotDmg = shotDmg * 3 / 2;
+            if (hyper) shotDmg *= 2;
+            totalDamage += shotDmg;
+        }
         target.Hp = Math.Max(0, target.Hp - totalDamage);
         TotalDamageDealt += totalDamage;
         Turn++;
@@ -969,8 +977,9 @@ public sealed class Wild3Battle
         int summonActionId = Wild3Catalog.GuardianSummonActionId(medId);
         int summonPower = GetActionRecord(summonActionId) is { Power: > 0 } rec ? rec.Power : SummonPower;
         int totalDamage = 0;
-        foreach (Wild3Enemy enemy in Enemies)
+        for (int ei = 0; ei < Enemies.Count; ei++)
         {
+            Wild3Enemy enemy = Enemies[ei];
             if (!enemy.Alive) continue;
             int effMag = actor.SpellPower + Wild3World.TotalMediumBonus(actor).Mag;
             int effMdf = enemy.MagicDefenseHalved ? enemy.MagicDefense / 2 : enemy.MagicDefense;
@@ -979,6 +988,8 @@ public sealed class Wild3Battle
             int baseDmg = Math.Max(0, (effMag * summonPower - effMdf) * spent / 100) * (80 + _random.Next(40)) / 100;
             if (actor.SorceryRank > 0) baseDmg = baseDmg * (100 + actor.SorceryRank * 15) / 100;
             totalDamage += ApplyElementalHit(baseDmg, elem, enemy);
+            // the executable's victory (0x1FF74C): killing blow with action #16 (Lucky Shot) guarantees the item drop
+            if (!enemy.Alive && summonActionId == 16) _luckyShotKills.Add(ei);
         }
         TotalDamageDealt += totalDamage;
         Turn++;
@@ -1518,11 +1529,18 @@ public sealed class Wild3Battle
         actor.Bullets -= shots;
         int effAtk = actor.Attack + Wild3World.TotalMediumBonus(actor).Atp + (IsSandcraftBattle ? World.SandcraftCannonLevel * 12 : 0) + (IsLombardiaBattle ? 10 + World.LombardiaLevel * 10 : 0);
         int effDef = target.DefenseHalved ? target.Defense / 2 : target.Defense;
-        int perShot = Math.Max(0, effAtk * AttackPower - effDef) * (80 + _random.Next(40)) / 100;
-        if (actor.AttackerRank > 0) perShot = perShot * (100 + actor.AttackerRank * 10) / 100;
-        if (_inspired.Contains(memberIndex)) perShot = perShot * 3 / 2;
-        if (_hyper.Remove(memberIndex)) perShot *= 2;
-        int totalDamage = perShot * shots;
+        bool hyper = _hyper.Remove(memberIndex);
+        bool inspired = _inspired.Contains(memberIndex);
+        // the executable's multi-shot loop (0x209190..0x2092B0): rolls 80..119% variance independently per bullet
+        int totalDamage = 0;
+        for (int s = 0; s < shots; s++)
+        {
+            int shotDmg = Math.Max(0, effAtk * AttackPower - effDef) * (80 + _random.Next(40)) / 100;
+            if (actor.AttackerRank > 0) shotDmg = shotDmg * (100 + actor.AttackerRank * 10) / 100;
+            if (inspired) shotDmg = shotDmg * 3 / 2;
+            if (hyper) shotDmg *= 2;
+            totalDamage += shotDmg;
+        }
         target.Hp = Math.Max(0, target.Hp - totalDamage);
         TotalDamageDealt += totalDamage;
         Turn++;
@@ -2231,9 +2249,10 @@ public sealed class Wild3Battle
                 Wild3Enemy enemy = Enemies[ei];
                 totalGella += enemy.GellaReward;
                 totalExp += enemy.ExpReward;
-                // the executable's victory (0x1FF6C4): a number below 100 under the enemy's own rate leaves its item, and
-                // the spoils hold at most 24
-                if (enemy.DropItemId >= 0 && enemy.DropRate > 0 && _droppedItems.Count < SpoilsLimit && _random.Next(100) < enemy.DropRate)
+                // the executable's victory (0x1FF6C4..0x1FF758): a number below 100 under the enemy's own rate leaves its
+                // item, or a killing blow with action #16 (Lucky Shot, 0x1FF74C) guarantees the drop; spoils cap at 24
+                if (enemy.DropItemId >= 0 && _droppedItems.Count < SpoilsLimit
+                    && (_luckyShotKills.Contains(ei) || (enemy.DropRate > 0 && _random.Next(100) < enemy.DropRate)))
                 {
                     World.SetItemCount(enemy.DropItemId, World.GetItemCount(enemy.DropItemId) + 1);
                     _droppedItems.Add(enemy.DropItemId);
