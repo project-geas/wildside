@@ -2895,6 +2895,26 @@ public partial class BoundaryContracts : Node
                 if (wFp4.Party[0].Fp != wFp0.Party[0].Fp + 4)
                     throw new InvalidOperationException($"FP Plus (#38, 0x1FDB58) must add +rank to FP gains: base={wFp0.Party[0].Fp}, fpPlus4={wFp4.Party[0].Fp}.");
             }
+            // Wave 11: Retail ATT Plus (#46, 0x20D708), Critical Hit (#22, 0x216270), and Counterattack (#23, 0x214478).
+            {
+                if (Wild3Battle.RetailCriticalDamage(100, 0) != 200 || Wild3Battle.RetailCriticalDamage(100, 2) != 250
+                    || Wild3Battle.RetailCriticalDamage(100, 4) != 300)
+                    throw new InvalidOperationException("RetailCriticalDamage (0x216270) must compute 2.0f + 0.25f * rank.");
+                if (Wild3Battle.RetailCounterattackThreshold(0, 2) != 0 || Wild3Battle.RetailCounterattackThreshold(1, 2) != 3
+                    || Wild3Battle.RetailCounterattackThreshold(2, 2) != 6 || Wild3Battle.RetailCounterattackThreshold(2, 4) != 8)
+                    throw new InvalidOperationException("RetailCounterattackThreshold (0x214478) must compute (luck - 2) + rank * 3.");
+                var wA0 = new Wild3World(16);
+                wA0.Party.Add(new Wild3PartyMember("Virginia", 10, 400, 100, 20, 20) { Attack = 100, AttackerRank = 0 });
+                var bA0 = new Wild3Battle(0, wA0, [new Wild3Enemy("Dummy", 5000, 10, 0, 10, 10)], randomSeed: 11);
+                int dmgA0 = bA0.PartyAttack(0, 0);
+                var wA2 = new Wild3World(16);
+                wA2.Party.Add(new Wild3PartyMember("Virginia", 10, 400, 100, 20, 20) { Attack = 100, AttackerRank = 2 });
+                var bA2 = new Wild3Battle(0, wA2, [new Wild3Enemy("Dummy", 5000, 10, 0, 10, 10)], randomSeed: 11);
+                int dmgA2 = bA2.PartyAttack(0, 0);
+                // With DEF=0, Power=2 vs Power=2+2=4 doubles damage exactly.
+                if (dmgA2 != dmgA0 * 2)
+                    throw new InvalidOperationException($"ATT Plus (#46, 0x20D708) must add +rank to Power: r0={dmgA0}, r2={dmgA2}.");
+            }
             GD.Print("BOUNDARY_CONTRACTS_OK: the script libraries name no engine type; the interpreter runs, budgets, calls and faults with the script address; the scanner lists the opcodes a program uses");
             GetTree().Quit(0);
         }

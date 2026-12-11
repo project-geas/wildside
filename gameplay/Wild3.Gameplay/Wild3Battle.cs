@@ -713,6 +713,20 @@ public sealed class Wild3Battle
     }
 
     /// <summary>
+    /// Retail critical hit multiplier (<c>SCUS_972.03</c> <c>0x216270..0x2162D4</c>):
+    /// <c>(int)(baseDamage * (2.0f + 0.25f * criticalHitRank))</c> using Personal Skill <c>#22</c> (<c>0x16 Critical Hit</c>).
+    /// </summary>
+    public static int RetailCriticalDamage(int baseDamage, int criticalHitRank = 0) =>
+        Math.Max(1, (int)(baseDamage * (2.0f + 0.25f * Math.Max(0, criticalHitRank))));
+
+    /// <summary>
+    /// Retail Counterattack trigger threshold out of 32 (<c>SCUS_972.03</c> <c>0x214478..0x214510</c>):
+    /// <c>rand() % 32 &lt; (luckTier - 2) + counterRank * 3</c> using Personal Skill <c>#23</c> (<c>0x17 Counterattack</c>).
+    /// </summary>
+    public static int RetailCounterattackThreshold(int counterRank, int luckTier = 2) =>
+        (luckTier - 2) + Math.Max(0, counterRank) * 3;
+
+    /// <summary>
     /// Retail elemental weakness multiplier (<c>SCUS_972.03</c> <c>0x2134EC..0x213554</c>):
     /// <c>(int)(baseDamage * (3.0f + 0.25f * weaknessRank))</c> using Personal Skill <c>#40</c> (<c>0x28 Weakness</c>).
     /// </summary>
@@ -830,9 +844,9 @@ public sealed class Wild3Battle
             }
         }
         // the executable's attack (0x21259C): (ATT x power - DEF), then 80 to 119 percent; the attack records (1 and 2 of
-        // 0x468950) carry power 2
-        int baseDmg = Math.Max(0, effAtk * AttackPower - effDef) * (80 + _random.Next(40)) / 100;
-        if (actor.AttackerRank > 0) baseDmg = baseDmg * (100 + actor.AttackerRank * 10) / 100;
+        // 0x468950) carry power 2, and #46 ATT Plus (0x20D708..0x20D7E0) adds +rank directly to power
+        int atkPower = AttackPower + Math.Max(0, actor.AttackerRank);
+        int baseDmg = Math.Max(0, effAtk * atkPower - effDef) * (80 + _random.Next(40)) / 100;
         if (_inspired.Contains(memberIndex)) baseDmg = baseDmg * 3 / 2;
         if (_hyper.Remove(memberIndex)) baseDmg *= 2;
         // the executable's critical hit (0x215028..0x215070, 0x2138E8..0x213A68): rand() % 48 < (luck - 2) * 2 + 5
@@ -842,7 +856,7 @@ public sealed class Wild3Battle
         int damage = baseDmg;
         if (_random.Next(48) < critThreshold)
         {
-            damage = baseDmg * 2;
+            damage = RetailCriticalDamage(baseDmg);
             LastAttackCritical = true;
         }
         target.Hp = Math.Max(0, target.Hp - damage);
@@ -869,10 +883,10 @@ public sealed class Wild3Battle
         bool inspired = _inspired.Contains(memberIndex);
         // the executable's multi-shot loop (0x209190..0x2092B0): rolls 80..119% variance independently per bullet
         int totalDamage = 0;
+        int shotPower = AttackPower + Math.Max(0, actor.AttackerRank);
         for (int s = 0; s < shots; s++)
         {
-            int shotDmg = Math.Max(0, effAtk * AttackPower - effDef) * (80 + _random.Next(40)) / 100;
-            if (actor.AttackerRank > 0) shotDmg = shotDmg * (100 + actor.AttackerRank * 10) / 100;
+            int shotDmg = Math.Max(0, effAtk * shotPower - effDef) * (80 + _random.Next(40)) / 100;
             if (inspired) shotDmg = shotDmg * 3 / 2;
             if (hyper) shotDmg *= 2;
             totalDamage += shotDmg;
@@ -1174,13 +1188,15 @@ public sealed class Wild3Battle
         if (target.Hp > 0)
         {
             GainForcePoints(target, 10);
-            if (target.CounterRank > 0 && target.Bullets > 0 && actor.Alive && !target.Status.HasFlag(Wild3Status.Paralysis))
+            int targetLuckTier = target.Luck switch { Wild3Luck.Worst => 0, Wild3Luck.Bad => 1, Wild3Luck.Good => 3, Wild3Luck.Best => 4, _ => 2 };
+            bool counterAllowed = Actions.Count == 0 || _random.Next(32) < RetailCounterattackThreshold(target.CounterRank, targetLuckTier);
+            if (target.CounterRank > 0 && counterAllowed && target.Bullets > 0 && actor.Alive && !target.Status.HasFlag(Wild3Status.Paralysis))
             {
                 target.Bullets--;
                 int ctrAtk = target.Attack + targetMed.Atp + (IsSandcraftBattle ? World.SandcraftCannonLevel * 12 : 0) + (IsLombardiaBattle ? 10 + World.LombardiaLevel * 10 : 0);
                 int ctrDef = actor.DefenseHalved ? actor.Defense / 2 : actor.Defense;
-                int counterDmg = Math.Max(0, ctrAtk * AttackPower - ctrDef) * (80 + _random.Next(40)) / 100;
-                if (target.AttackerRank > 0) counterDmg = counterDmg * (100 + target.AttackerRank * 10) / 100;
+                int ctrPower = AttackPower + Math.Max(0, target.AttackerRank);
+                int counterDmg = Math.Max(0, ctrAtk * ctrPower - ctrDef) * (80 + _random.Next(40)) / 100;
                 if (_inspired.Contains(memberIndex)) counterDmg = counterDmg * 3 / 2;
                 if (target.CounterRank > 1) counterDmg = counterDmg * (100 + (target.CounterRank - 1) * 20) / 100;
                 actor.Hp = Math.Max(0, actor.Hp - counterDmg);
@@ -1451,8 +1467,8 @@ public sealed class Wild3Battle
         actor.Fp -= fpCost;
         int effAtk = actor.Attack + MediumBonus(actor).Atp + (IsSandcraftBattle ? World.SandcraftCannonLevel * 12 : 0) + (IsLombardiaBattle ? 10 + World.LombardiaLevel * 10 : 0);
         int effDef = target.DefenseHalved ? target.Defense / 2 : target.Defense;
-        int baseDmg = Math.Max(0, effAtk * AttackPower - effDef) * (80 + _random.Next(40)) / 100;
-        if (actor.AttackerRank > 0) baseDmg = baseDmg * (100 + actor.AttackerRank * 10) / 100;
+        int lockPower = AttackPower + Math.Max(0, actor.AttackerRank);
+        int baseDmg = Math.Max(0, effAtk * lockPower - effDef) * (80 + _random.Next(40)) / 100;
         if (_inspired.Contains(memberIndex)) baseDmg = baseDmg * 3 / 2;
         if (_hyper.Remove(memberIndex)) baseDmg *= 2;
         int damage = Math.Max(baseDmg + 1, baseDmg * 3 / 2);
@@ -1594,10 +1610,10 @@ public sealed class Wild3Battle
         bool inspired = _inspired.Contains(memberIndex);
         // the executable's multi-shot loop (0x209190..0x2092B0): rolls 80..119% variance independently per bullet
         int totalDamage = 0;
+        int shotPower = AttackPower + Math.Max(0, actor.AttackerRank);
         for (int s = 0; s < shots; s++)
         {
-            int shotDmg = Math.Max(0, effAtk * AttackPower - effDef) * (80 + _random.Next(40)) / 100;
-            if (actor.AttackerRank > 0) shotDmg = shotDmg * (100 + actor.AttackerRank * 10) / 100;
+            int shotDmg = Math.Max(0, effAtk * shotPower - effDef) * (80 + _random.Next(40)) / 100;
             if (inspired) shotDmg = shotDmg * 3 / 2;
             if (hyper) shotDmg *= 2;
             totalDamage += shotDmg;
