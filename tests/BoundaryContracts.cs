@@ -2673,6 +2673,42 @@ public partial class BoundaryContracts : Node
                 if (bEscBoss.PartyEscape(0))
                     throw new InvalidOperationException("PartyEscape (0x208C20) must fail on boss/no-escape formations even at 100 FP.");
             }
+            // Wave 3 Step 2: Wild3Battle consumes Wild3Executable.Actions (0x00468950) for Arcana FP/Power and Summon Power.
+            {
+                var synthActions = new Wild3ActionRecord[128];
+                synthActions[11] = new Wild3ActionRecord(0x10, 1, 100, 8, 0, 0, 0, 0, 0);   // Assault Tide (pwr 8)
+                synthActions[20] = new Wild3ActionRecord(0x00, 1, 100, 16, 0, 0, 0, 0, 0);  // Phantasmic Heart (pwr 16)
+                synthActions[27] = new Wild3ActionRecord(0x00, 8, 0, 0, 0, 0, 7, 0, 0);     // Protect (fp 8)
+                synthActions[30] = new Wild3ActionRecord(0x02, 10, 0, 2, 0, 0, 1, 0, 0);    // Refrigerate (fp 10, pwr 2)
+                var wAct = new Wild3World(16);
+                wAct.Party.Add(new Wild3PartyMember("Virginia", 10, 300, 30, 20, 20) { Magic = 40, Fp = 10 });
+                wAct.EquipMediumSlot(0, 0, 0); // Schturdark (med 0 -> #11 Assault Tide)
+                var bAct = new Wild3Battle(0, wAct, [new Wild3Enemy("Dummy", 2000, 10, 10, 10, 10)], randomSeed: 5, actions: synthActions);
+                wAct.Party[0].Fp = 10;
+                // Refrigerate fallback FP is 15, but retail action #30 has FpMin=10 -> succeeds at 10 FP!
+                Wild3ArcanaOutcome refRes = bAct.ExecuteArcanaSpell(0, new Wild3ArcanaSpell(Wild3ArcanaKind.Refrigerate, "Refrigerate", 15, Wild3Element.Water, false), 0);
+                if (!refRes.Succeeded || wAct.Party[0].Fp != 0)
+                    throw new InvalidOperationException($"ExecuteArcanaSpell must use retail action #30 FpMin=10: ok={refRes.Succeeded}, fp={wAct.Party[0].Fp}.");
+                wAct.Party[0].Fp = 8;
+                Wild3ArcanaOutcome protRes = bAct.ExecuteArcanaSpell(0, new Wild3ArcanaSpell(Wild3ArcanaKind.Protect, "Protect", 20, Wild3Element.Earth, true), 0);
+                if (!protRes.Succeeded || wAct.Party[0].Fp != 0 || !bAct.PartyProtected)
+                    throw new InvalidOperationException($"ExecuteArcanaSpell must use retail action #27 FpMin=8: ok={protRes.Succeeded}, fp={wAct.Party[0].Fp}.");
+                // Summon power comparison: #20 Phantasmic Heart (pwr 16) vs #11 Assault Tide (pwr 8) with same seed & FP.
+                var wS1 = new Wild3World(16);
+                wS1.Party.Add(new Wild3PartyMember("Virginia", 10, 300, 30, 20, 20) { Magic = 40 });
+                wS1.EquipMediumSlot(0, 0, 0); // Schturdark -> #11 (pwr 8)
+                var bS1 = new Wild3Battle(0, wS1, [new Wild3Enemy("Dummy", 5000, 10, 10, 10, 10, magicDefense: 10)], randomSeed: 12, actions: synthActions);
+                wS1.Party[0].Fp = 100;
+                int dmg8 = bS1.PartySummonGuardian(0, 0);
+                var wS2 = new Wild3World(16);
+                wS2.Party.Add(new Wild3PartyMember("Virginia", 10, 300, 30, 20, 20) { Magic = 40 });
+                wS2.EquipMediumSlot(0, 0, 3); // Raftina -> #20 (pwr 16)
+                var bS2 = new Wild3Battle(0, wS2, [new Wild3Enemy("Dummy", 5000, 10, 10, 10, 10, magicDefense: 10)], randomSeed: 12, actions: synthActions);
+                wS2.Party[0].Fp = 100;
+                int dmg16 = bS2.PartySummonGuardian(0, 0);
+                if (dmg16 <= dmg8)
+                    throw new InvalidOperationException($"Summon must read retail Power from Actions: pwr16={dmg16} should exceed pwr8={dmg8}.");
+            }
             GD.Print("BOUNDARY_CONTRACTS_OK: the script libraries name no engine type; the interpreter runs, budgets, calls and faults with the script address; the scanner lists the opcodes a program uses");
             GetTree().Quit(0);
         }

@@ -2092,7 +2092,7 @@ public partial class BattleScene : Control
         bool? formationBoss = formationId is { } fid && _content.Executable is { } fExe
             ? fExe.FormationIsBoss(fid) || fExe.FormationEscapeBlocked(fid)
             : null;
-        Battle = new Wild3Battle(formationId ?? monsterIds[0], _content.World, enemies, isBossBattle: formationBoss, initiative: initiative);
+        Battle = new Wild3Battle(formationId ?? monsterIds[0], _content.World, enemies, isBossBattle: formationBoss, initiative: initiative, actions: _content.Executable?.Actions);
         BattleCamera = formationId is { } idForCamera ? _content.Executable?.FormationCamera(idForCamera) ?? 0 : 0;
         _battleCameraTurn = 0f;
         _activeMember = 0;
