@@ -2095,3 +2095,89 @@ longplay's first battle (10:04) stands Virginia so on the hall's side away from 
 far ahead at the stairs' foot; this port stands the enemies mirrored, 350 the other side of the middle. The first
 Drifter stands at the right as the party faces the enemies: behind Gallows (part 2, 23:27) Jet, Clive and Virginia
 stand off to his right in that order.
+
+## The action table (0x468950), kind 4, and the m multiplier
+
+The action table at 0x00468950 holds 1,024 60-byte records (61,440 bytes, running right up to the bitmap font at
+0x00477950), indexed 1-to-1 with the 1,024 skill names at 0x002D9E10:
+
+- 1 and 2: `Attack (Auto)` and `Melee Attack (Auto)` (power 2, kind 0).
+- 10 to 21: the twelve Guardian summons (kind 3, FP 1 to 100): elemental Guardians at power 8, `Lucky Shot` (#16) at
+  power 1, `Merciless Queen` (#14, spec 7) and `Justine Attack` (#19) at power 0, and `Phantasmic Heart` (#20) at
+  power 16.
+- 25 to 72: the 48 Arcana spells (kind 1), with their own FP costs and powers (2 for elemental spells, 4 for `Devastate`
+  #34, 1 for `Heal` #31 and `Revive` #36).
+- 94 to 105: Sandcraft actions (`Move`, `Flash Bomb`, `Harpoon`, `Main Gun`, `Repair Craft`, etc.).
+- 110 to 117: Lombardia's actions (`Draconic Attack` power 2, `Missile Might` power 3, `Draconic Gun Blaster` FP 1 to
+  100, power 8, kind 2).
+
+In `0x20D3F0`, the multiplier `m` starts at 16 (`0x212448` / `0x21247C`), drops to 12 when target byte 9969 (Protect,
+`0x21242C`) or 9971 (Shield, `0x212458`) is set, and drops by 4 again when state 10136 (Guard, `0x21256C` / `0x212A48`)
+is set, before subtracting DEF or MGR. Kind 4 (`0x2130D8`) computes `(((MAG * power * 3 / 4) - MGR) * 3 / 4)` at 80 to
+119 percent. `Wild3Executable.Actions` now reads all 1,024 records, and `Wild3Battle` applies the retail `m` multiplier
+and retail attack/spell formulas to `EnemyAttack`, `EnemyMagicAttack`, `EnemyAttackAll` and `Counter`.
+
+## Enemy placement (0x1700F0, 0x2B4EA0) and encounter initiative (0x1F7560)
+
+Before `0x1707E0` places the party on radius 350, it calls `0x1700F0` to place 1 to 4 enemy slots on a circle of radius
+270 (`0x43870000`) at angles read from the 4x4 float table at `0x002B4EA0`: `[0]`, `[-0.3, 0.3]`, `[-0.6, 0, 0.6]`, and
+`[-0.6, -0.2, 0.2, 0.6]` radians (`x = 270 * sin(a)`, `z = -270 * cos(a)`). `Wild3Executable.BattlePlacementAngles` now
+reads `0x002B4EA0` and `BattleScene` places enemies on that circle.
+
+In `0x1F7560`:
+
+- `0x18D1C0` counts active party members (`0x6648A0[0..3] != -1`). Under weight 1, a 4-member party calls `0x1F7030`,
+  which collects every member lacking Personal Skill 53 (`0x35`, `Initiative`, checked via `0x18ED30`); if at least one
+  lacks it, the battle opens in code 3 (`Surrounded`, storing the chosen slot at `0x576E52`); if all four hold it, code
+  0 (`Normal`).
+- Any code 2 (`Ambush`) counts living party members holding Personal Skill 53 (`0x18EE10(0x35)`) and clears code 2 to
+  code 0 (`Normal`, `0x1F764C`) when `rand() % 100 <= 25 * count`.
+
+`Wild3Battle.RollEncounterInitiative` now implements all four codes and Personal Skill 53.
+
+## The field facing test (0x177BC0 -> 0x177760)
+
+For button-triggered event points whose definition `+0x12` (`ContactFlags`) has neither bit 0 nor bit `0x2000`,
+`0x177DA0` calls `0x177BC0`: it casts a 1,000-unit forward ray (`0xC47A0000` = `-1000.0` in local `-Z`) rotated by the
+player's yaw (`+0x1B4`) from the player's position (`+0x1C0`), and `0x177760` tests that 2D XZ segment against the four
+edges of the point's block-3 box (`0x22F1C0`). `Wild3EventPoint.IsFacedBy` and `StageScene.StartTouchedEvent` now apply
+this check.
+
+## Battle map 6's program (batld04)
+
+`BTL/BTLDMEP.BIN` module 6 (`batld04`, loaded at `0x19C0000`) calls only five routines in `SCUS_972.03`: the sprite
+emitters `0x17B9F0`, `0x17BA30` and `0x17BA70`, and the battle-map fog switch `0x170E70` (jump table at `0x4D9F70`,
+72 maps), where map 6 jumps straight to `0x171374` (`D = -1`, fog off). So map 6's warm, low-blue cast does not come
+from `batld04`; its source in the common VU1/GS path remains open.
+
+## Retail Hit/Evade (0x214DF8), Critical Hit (0x215028, 0x2138E8), and Formation Escape Flags (0x209814)
+
+- **Hit / Evade (`0x214DF8`–`0x214EC0`)**: rolls `r = rand() % 1000` (`0x3E8`) against `900 + attacker.AIM - target.EVA`
+  (`0x384` + `+0x26E0` - `+0x26E2`); `r < threshold` hits and otherwise misses/evades.
+- **Critical Hit (`0x215028`–`0x215070`, `0x2138E8`–`0x213A68`)**: rolls `r = rand() % 48` (`0x30`) against
+  `(luck - 2) * 2 + 5` (1/48 Worst, 3/48 Bad, 5/48 Normal, 7/48 Good, 9/48 Best) plus `0x18DFE0(1)`. On a critical hit
+  (`+0x28E0`), damage is multiplied by `2.0 + 0.25 * skill(0x16)` (`0x40000000` + `0x3E800000`).
+- **Formation Boss & No-Escape Flags (`0x209814`)**: bit 0 of a formation's byte 1 blocks escape (`35`, `36`, `37` set;
+  `18`, `175`–`180` clear), and bit 7 of byte 0 (`0x80`) marks boss/scripted formations. `Wild3Executable` exposes both
+  and `BattleScene` passes them into `Wild3Battle`.
+
+## Retail Pickpocket (0x208DF0), Escape (0x208C20), Monster AI (0x21B950), and Slice Character Light Tint (0x164DF8)
+
+- **Pickpocket (`0x208DF0`–`0x209180`)**: reads `BTLMON.BIN` sub-block 7's two steal slots (`+0x10`/`+0x14` and
+  `+0x12`/`+0x16`), rolls `r = rand() % 100`, checks `r < rate1` for slot 1 and `r < rate1 + rate2` for slot 2, refuses
+  when inventory count is already 99 (`0x63`), and marks actor flag `0x10` (already stolen) so each enemy yields at most
+  one steal. `Wild3MonsterArchive` now parses both slots and `Wild3Battle.PartySteal` follows `0x208DF0` directly.
+- **Escape (`0x208C20`–`0x208D10`)**: rolls `rand() % 100 < actor.FP` (`+0x26D4`), forced to `0` when the formation's
+  escape-blocked bit (`0x44E350` byte 1 bit 0) is set. `Wild3Battle.PartyEscape` implements this directly.
+- **Action Table Wiring (`0x00468950`) & Monster AI (`0x21B950`–`0x21BA50`)**: `Wild3Battle` now accepts
+  `Wild3Executable.Actions` and reads retail `FpMin`/`Power` for Arcana spells (`#26`–`#69`) and Guardian Summons
+  (`#10`–`#21`). For enemy turns, `0x21B950` counts up to 16 non-zero entries in `BTLMON` sub-block 7 (`+0x184`, stride
+  `0x74`), picks `slot = rand() % count`, and executes `Actions[actionId]` (`Power == 0` is a non-damaging turn such as
+  Gob's `#214 "No, you go!"`; `Kind == 1` is magic; `Kind == 0` is physical). `Wild3Battle.EnemyTakeTurn` and
+  `BattleScene`'s action banner now follow this path.
+- **Slice Block 1 Character Light Tint (`0x164DF8`–`0x164EC8`, `0x1C4520`–`0x1C46A0`)**: block 1 halfwords 9–11
+  (`0x663F62..0x663F66`) carry the Drifter RGB tint and halfwords 12–14 (`0x663F68..0x663F6C`) carry the NPC/object RGB
+  tint; `4096` (`0x1000`) maps to `100` and each channel is divided by `100.0f` (`0x42C80000`). 814 of 962 retail slices
+  carry a non-neutral character tint. `Wild3Map.CharacterLightTint` reads halfwords 9–11 and `StageScene` applies them
+  to the field Drifter avatar via surface overrides. Room and battle-arena geometry receive no global warm-cast
+  modulation from block 1 or `batld04` — they are lit solely by their baked PS2 GS vertex colors (`VertexColorIsSrgb`).

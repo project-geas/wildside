@@ -22,6 +22,21 @@ namespace Wol.Games.Wild3;
 /// </summary>
 public readonly record struct Wild3DrifterStats(int MaxHp, int Attack, int Defense, int Magic, int MagicDefense, int Aim, int Evasion, int Reflex);
 
+/// <summary>
+/// One 60-byte battle action record from the executable's table at <c>0x00468950</c> (1,024 entries, ending at the
+/// bitmap font at <c>0x00477950</c>; pointer at <c>0x5B99F0</c>, set by <c>0x16CC30</c>).
+/// </summary>
+public readonly record struct Wild3ActionRecord(
+    ushort ElementBits,
+    ushort FpMin,
+    ushort FpMax,
+    ushort Power,
+    byte Flags0,
+    byte Flags1,
+    ushort Kind,
+    ushort NameId,
+    ushort SpecialFormula);
+
 public sealed class Wild3Executable
 {
     /// <summary>The file the executable is read from, relative to the installation root.</summary>
@@ -234,13 +249,36 @@ public sealed class Wild3Executable
     /// </summary>
     public const uint DrifterArmLoadAddress = 0x004DD698;
 
-    /// <summary>
-    /// The battle's cameras (0x468350): 128 eyes of three halfwords, then 128 targets 768 bytes on, in the battle's
+    /// <summary>The battle's cameras (0x468350): 128 eyes of three halfwords, then 128 targets 768 bytes on, in the battle's
     /// own space. A battle (0x16D598) points at this table and reads the entry its formation's byte 1 names, halved
     /// (0x1E71F8); 4,062 of the 4,096 formations name entry 0.
     /// </summary>
     public const uint BattleCameraAddress = 0x00468350;
     public const int BattleCameraCount = 128;
+
+    /// <summary>The executable's battle action table (0x00468950): 1,024 records of 60 bytes each (61,440 bytes, running right up
+    /// to the bitmap font at 0x00477950). Records 1–2 are ordinary attacks (power 2, kind 0), 10–21 are the 12 Guardian
+    /// Summons (kind 3, FP 1–100), 25–72 are the 48 Arcana spells (kind 1), 94–105 are Sandcraft commands, and 110–117
+    /// are Lombardia's actions.
+    /// </summary>
+    public const uint ActionTableAddress = 0x00468950;
+    public const int ActionCount = 1024, ActionBytes = 60;
+
+    /// <summary>
+    /// The battle placement angle table at <c>0x002B4EA0</c> (0x1700F0): four rows of four floats (radians) for 1 to 4
+    /// slots on the circle of radius 270 (<c>0x43870000</c>): [0], [-0.3, 0.3], [-0.6, 0, 0.6], [-0.6, -0.2, 0.2, 0.6].
+    /// </summary>
+    public const uint BattleAngleTableAddress = 0x002B4EA0;
+    public const int BattleAngleRows = 4, BattleAngleCols = 4;
+
+    /// <summary>The 4x4 float angle table (radians) read from <see cref="BattleAngleTableAddress"/>.</summary>
+    public IReadOnlyList<IReadOnlyList<float>> BattlePlacementAngles { get; }
+
+    /// <summary>All 1,024 retail battle action records read from <see cref="ActionTableAddress"/>.</summary>
+    public IReadOnlyList<Wild3ActionRecord> Actions { get; }
+
+    /// <summary>Returns action record <paramref name="id"/> (0..1023), or null when out of range.</summary>
+    public Wild3ActionRecord? Action(int id) => id >= 0 && id < Actions.Count ? Actions[id] : null;
 
     /// <summary>Each battle camera's eye and target, in the battle's own space (y down).</summary>
     public IReadOnlyList<(int EyeX, int EyeY, int EyeZ, int AtX, int AtY, int AtZ)> BattleCameras { get; }
@@ -248,6 +286,14 @@ public sealed class Wild3Executable
     /// <summary>The battle camera a formation names: its byte 1, halved.</summary>
     public int FormationCamera(int formation) =>
         formation >= 0 && formation < FormationCount ? _formations[formation * FormationBytes + 1] >> 1 : 0;
+
+    /// <summary>Whether the formation's byte 1 bit 0 blocks escape (0x209814): true for bosses such as 35, 36, 37.</summary>
+    public bool FormationEscapeBlocked(int formation) =>
+        formation >= 0 && formation < FormationCount && (_formations[formation * FormationBytes + 1] & 1) != 0;
+
+    /// <summary>Whether the formation's byte 0 top bit (0x80) marks a boss/scripted formation (e.g. 35, 36, 37).</summary>
+    public bool FormationIsBoss(int formation) =>
+        formation >= 0 && formation < FormationCount && (_formations[formation * FormationBytes] & 0x80) != 0;
     public const int DrifterArmBytes = 320;
 
     /// <summary>Each Drifter's ARM load before any tune-up.</summary>
@@ -369,6 +415,37 @@ public sealed class Wild3Executable
             cameraList[k] = (At(k * 6), At(k * 6 + 2), At(k * 6 + 4), At(768 + k * 6), At(770 + k * 6), At(772 + k * 6));
         }
         BattleCameras = cameraList;
+        int actions = OffsetOf(ActionTableAddress);
+        if (actions < 0 || actions + ActionCount * ActionBytes > bytes.Length)
+            throw new InvalidDataException("The executable is too small to hold the battle action table.");
+        var actionList = new Wild3ActionRecord[ActionCount];
+        for (int a = 0; a < ActionCount; a++)
+        {
+            ReadOnlySpan<byte> rec = bytes.AsSpan(actions + a * ActionBytes, ActionBytes);
+            actionList[a] = new Wild3ActionRecord(
+                BinaryPrimitives.ReadUInt16LittleEndian(rec[0..]),
+                BinaryPrimitives.ReadUInt16LittleEndian(rec[2..]),
+                BinaryPrimitives.ReadUInt16LittleEndian(rec[4..]),
+                BinaryPrimitives.ReadUInt16LittleEndian(rec[6..]),
+                rec[8],
+                rec[9],
+                BinaryPrimitives.ReadUInt16LittleEndian(rec[12..]),
+                BinaryPrimitives.ReadUInt16LittleEndian(rec[28..]),
+                BinaryPrimitives.ReadUInt16LittleEndian(rec[40..]));
+        }
+        Actions = actionList;
+        int angleTable = OffsetOf(BattleAngleTableAddress);
+        if (angleTable < 0 || angleTable + BattleAngleRows * BattleAngleCols * 4 > bytes.Length)
+            throw new InvalidDataException("The executable is too small to hold the battle placement angle table.");
+        var angleRows = new IReadOnlyList<float>[BattleAngleRows];
+        for (int r = 0; r < BattleAngleRows; r++)
+        {
+            var cols = new float[BattleAngleCols];
+            for (int c = 0; c < BattleAngleCols; c++)
+                cols[c] = BinaryPrimitives.ReadSingleLittleEndian(bytes.AsSpan(angleTable + (r * BattleAngleCols + c) * 4, 4));
+            angleRows[r] = cols;
+        }
+        BattlePlacementAngles = angleRows;
         int icons = OffsetOf(IconSheetAddress);
         if (icons < 0 || icons + IconCount * IconWidth * IconHeight > bytes.Length)
             throw new InvalidDataException("The executable is too small to hold the interface's icons.");

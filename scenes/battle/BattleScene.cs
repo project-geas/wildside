@@ -102,7 +102,30 @@ public partial class BattleScene : Control
     /// The first Drifter stands at the right as the party faces the enemies and the last at the left: the longplay's
     /// command turn behind Gallows (part 2, 23:27) sees Jet, Clive and Virginia stand off to his right in that order.
     /// </summary>
-    private const float PartyRing = 35f, EnemyLine = -35f;
+    private const float PartyRing = 35f, EnemyLine = -27f;
+
+    /// <summary>
+    /// Where each enemy starts, from <c>0x1700F0</c> and the angle table at <c>0x002B4EA0</c>: on a circle of radius
+    /// 270 (27 in battle units) at angles [0], [-0.3, 0.3], [-0.6, 0, 0.6], [-0.6, -0.2, 0.2, 0.6] for 1 to 4 enemies.
+    /// </summary>
+    private Vector3 EnemyStartPlace(int index, int count)
+    {
+        const float radius = 27f;
+        float angle;
+        if (count >= 1 && count <= Wild3Executable.BattleAngleRows && _content?.Executable?.BattlePlacementAngles is { } table)
+        {
+            angle = table[count - 1][Math.Clamp(index, 0, Wild3Executable.BattleAngleCols - 1)];
+        }
+        else if (count <= 1)
+        {
+            angle = 0f;
+        }
+        else
+        {
+            angle = -0.6f + 1.2f * index / (count - 1);
+        }
+        return new Vector3(radius * MathF.Sin(angle), 0f, -radius * MathF.Cos(angle));
+    }
 
     private static Vector3 PartyStartPlace(int index, int count)
     {
@@ -2066,7 +2089,10 @@ public partial class BattleScene : Control
         }
         foreach (Wild3PartyMember pm in _content.World.Party)
             if (pm.Hp > 0) pm.Bullets = pm.MaxBullets;
-        Battle = new Wild3Battle(formationId ?? monsterIds[0], _content.World, enemies, initiative: initiative);
+        bool? formationBoss = formationId is { } fid && _content.Executable is { } fExe
+            ? fExe.FormationIsBoss(fid) || fExe.FormationEscapeBlocked(fid)
+            : null;
+        Battle = new Wild3Battle(formationId ?? monsterIds[0], _content.World, enemies, isBossBattle: formationBoss, initiative: initiative, actions: _content.Executable?.Actions);
         BattleCamera = formationId is { } idForCamera ? _content.Executable?.FormationCamera(idForCamera) ?? 0 : 0;
         _battleCameraTurn = 0f;
         _activeMember = 0;
@@ -2128,13 +2154,11 @@ public partial class BattleScene : Control
             _cfPartyPos[meshIndex] = start;
             _cfPartyGoal[meshIndex] = start + new Vector3((_cfRng.NextSingle() - 0.5f) * 10f, 0f, (_cfRng.NextSingle() - 0.5f) * 9f);
             _cfPartyWait[meshIndex] = 0.25f + pi * 0.35f;
-            _cfPartyYaw[meshIndex] = 0f;
+            _cfPartyYaw[meshIndex] = initiative == Wild3EncounterInitiative.Ambush ? MathF.PI : 0f;
         }
         foreach (Label3D oldL in _enemyLabels3D) oldL.QueueFree();
         _enemyLabels3D.Clear();
         bool any3D = false;
-        float spacing = monsterIds.Length > 1 ? 15f : 0f;
-        float startX = -0.5f * (monsterIds.Length - 1) * spacing;
         for (int i = 0; i < monsterIds.Length; i++)
         {
             var mi = new MeshInstance3D();
@@ -2144,24 +2168,24 @@ public partial class BattleScene : Control
             _enemyAnimClip.Add(Wild3MonsterAnimClip.Idle);
             _enemyAnimTimer.Add(0f);
             ArrayMesh? mesh3D = monFrames.Length > 0 ? monFrames[0] : _content.LoadMonsterMesh(monsterIds[i]);
+            Vector3 baseEPos = EnemyStartPlace(i, monsterIds.Length);
+            bool behindParty = initiative == Wild3EncounterInitiative.Surrounded && (i & 1) == 1;
+            if (behindParty) baseEPos = new Vector3(baseEPos.X, 0f, PartyRing + 27f);
+            float enemyYaw = behindParty ? 0f : MathF.PI;
             if (mesh3D is not null)
             {
                 mi.Mesh = mesh3D;
                 Aabb bounds = mesh3D.GetAabb();
-                float maxDim = Math.Max(0.1f, Math.Max(bounds.Size.X, Math.Max(bounds.Size.Y, bounds.Size.Z)));
-                float refDim = Math.Max(bounds.Size.Y, maxDim * 0.70f);
                 // at the disc's own size, as the Drifters are: a Gob (84 high) stands a little under Virginia (99)
                 float scale = DiscModelScale;
                 mi.Scale = new Vector3(scale, scale, scale);
                 Vector3 center = bounds.Position + bounds.Size * 0.5f;
                 float floorOffset = -bounds.Position.Y * scale;
-                float zArc = monsterIds.Length >= 3 && i == monsterIds.Length / 2 ? -3.0f : 0f;
-                mi.Rotation = new Vector3(0f, MathF.PI + ModelFront, 0f);
-                Vector3 baseEPos = new(startX + i * spacing, 0f, EnemyLine + zArc);
+                mi.Rotation = new Vector3(0f, enemyYaw + ModelFront, 0f);
                 _cfEnemyPos.Add(baseEPos);
-                _cfEnemyGoal.Add(new Vector3(Math.Clamp(baseEPos.X + (_cfRng.NextSingle() - 0.5f) * 12f, -15f, 15f), 0f, EnemyLine - 4f + _cfRng.NextSingle() * 8f));
+                _cfEnemyGoal.Add(new Vector3(Math.Clamp(baseEPos.X + (_cfRng.NextSingle() - 0.5f) * 12f, -15f, 15f), 0f, baseEPos.Z - 4f + _cfRng.NextSingle() * 8f));
                 _cfEnemyWait.Add(0.4f + i * 0.45f);
-                _cfEnemyYaw.Add(MathF.PI);
+                _cfEnemyYaw.Add(enemyYaw);
                 _cfEnemyFloorOffset.Add(floorOffset);
                 _cfEnemyCenterOffset.Add(new Vector3(center.X * scale, 0f, center.Z * scale));
                 mi.Position = new Vector3(baseEPos.X + center.X * scale, floorOffset, baseEPos.Z + center.Z * scale);
@@ -2169,7 +2193,6 @@ public partial class BattleScene : Control
             }
             else
             {
-                Vector3 baseEPos = new(startX + i * spacing, 0f, EnemyLine);
                 _cfEnemyPos.Add(baseEPos);
                 _cfEnemyGoal.Add(baseEPos);
                 _cfEnemyWait.Add(1f);
@@ -2179,11 +2202,10 @@ public partial class BattleScene : Control
             }
             _enemyRoot3D.AddChild(mi);
             _enemyMeshes3D.Add(mi);
-            float lblZArc = monsterIds.Length >= 3 && i == monsterIds.Length / 2 ? -2.2f : 0f;
             var eLbl = new Label3D
             {
                 Text = enemies[i].Name,
-                Position = new Vector3(startX + i * spacing, 1.4f, -4.5f + lblZArc),
+                Position = new Vector3(baseEPos.X, 1.4f, baseEPos.Z),
                 Billboard = BaseMaterial3D.BillboardModeEnum.Enabled,
                 NoDepthTest = true,
                 PixelSize = 0.036f,
@@ -3303,7 +3325,7 @@ public partial class BattleScene : Control
                 case Wild3BattleCommandKind.Escape:
                 {
                     Vector3 escapePosition = _partyDrifters3D[DrifterMeshIndex(actor.Name)].Position;
-                    if (battle.Escape())
+                    if (battle.PartyEscape(step.ActorIndex))
                     {
                         ShowProjectedPopup("ESCAPED!", new Color(0.55f, 0.90f, 1f), escapePosition);
                         PlayBattleSfx(0);
@@ -3311,9 +3333,9 @@ public partial class BattleScene : Control
                     }
                     else
                     {
-                        ShowProjectedPopup("CAN'T ESCAPE!", new Color(1f, 0.45f, 0.35f), escapePosition);
+                        ShowProjectedPopup("FAILED!", new Color(1f, 0.45f, 0.35f), escapePosition);
                         PlayBattleSfx(0);
-                        _logLabel.Text = "Can't escape from this battle!";
+                        _logLabel.Text = battle.IsBossBattle ? "Can't escape from this battle!" : $"{actor.Name} couldn't escape!";
                     }
                     break;
                 }
@@ -3325,9 +3347,11 @@ public partial class BattleScene : Control
             Wild3PartyMember victim = _content.World.Party[step.TargetIndex];
             int vMeshIdx = DrifterMeshIndex(victim.Name);
             Vector3 vPos = vMeshIdx >= 0 && vMeshIdx < 4 ? _cfPartyPos[vMeshIdx] : new Vector3(0f, 0f, 8f);
-            // retail names an enemy's attack in the action window by the first action the monster's data lists
-            if (en.Actions.Count > 0) ShowActionName(en.Actions[0]);
             int dmg = battle.EnemyTakeTurn(step.ActorIndex, step.TargetIndex);
+            string actionBanner = !string.IsNullOrEmpty(battle.LastEnemyActionName)
+                ? battle.LastEnemyActionName
+                : (en.Actions.Count > 0 ? en.Actions[0] : "");
+            if (actionBanner.Length > 0) ShowActionName(actionBanner);
             if (battle.LastAttackEvaded)
             {
                 ShowProjectedPopup("MISS!", new Color(0.55f, 0.90f, 1.0f), vPos);

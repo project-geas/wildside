@@ -805,7 +805,7 @@ public partial class BoundaryContracts : Node
                 var eEva = new Wild3Enemy("Brawler", 2000, 30, 10, 0, 0, aim: 50);
                 var bEva = new Wild3Battle(0, wEva, [eEva], randomSeed: 42);
                 int evades = 0, hits = 0;
-                for (int t = 0; t < 40; t++)
+                for (int t = 0; t < 120; t++)
                 {
                     int dmg = bEva.EnemyAttack(0, 0);
                     if (bEva.LastAttackEvaded)
@@ -939,6 +939,35 @@ public partial class BoundaryContracts : Node
                 wEcn.SetItemCount(Wild3ItemIds.EncounterGaugeWidener, 9);
                 if (wEcn.EncounterGaugeLimit != 50)
                     throw new InvalidOperationException("The encounter gauge stops at 50.");
+
+                // Retail encounter initiative (0x1F7560, 0x18D1C0, 0x1F7030, 0x18EE10(0x35)):
+                var wInit = new Wild3World(64);
+                wInit.Party.Add(new Wild3PartyMember("Virginia", 1, 31, 12, 12, 18));
+                wInit.Party.Add(new Wild3PartyMember("Jet", 3, 71, 20, 18, 14));
+                wInit.Party.Add(new Wild3PartyMember("Clive", 5, 153, 30, 26, 20));
+                if (Wild3Battle.RollEncounterInitiative(0, 100, 0, 0, wInit.Party, new Random(1)) != Wild3EncounterInitiative.Ambush)
+                    throw new InvalidOperationException("A 3-member party under enemyFirst weight should open in Ambush (code 2).");
+                wInit.Party.Add(new Wild3PartyMember("Gallows", 3, 117, 18, 20, 28));
+                if (Wild3Battle.RollEncounterInitiative(0, 100, 0, 0, wInit.Party, new Random(1)) != Wild3EncounterInitiative.Surrounded)
+                    throw new InvalidOperationException("A 4-member party lacking Initiative under enemyFirst weight should open in Surrounded (code 3).");
+                foreach (var pm in wInit.Party) pm.InitiativeRank = 1;
+                if (Wild3Battle.RollEncounterInitiative(0, 100, 0, 0, wInit.Party, new Random(1)) != Wild3EncounterInitiative.Normal)
+                    throw new InvalidOperationException("A 4-member party all holding Personal Skill 53 (Initiative) should clear code 3 to Normal (code 0).");
+                if (Wild3Battle.RollEncounterInitiative(0, 0, 0, 100, wInit.Party, new Random(1)) != Wild3EncounterInitiative.Normal)
+                    throw new InvalidOperationException("4x Personal Skill 53 (100% check) should clear Ambush (code 2) to Normal (code 0).");
+
+                // Retail field facing test (0x177BC0 -> 0x177760) & +0x12 ContactFlags gating (0x177DA0):
+                var shelf = new Wild3EventPoint(51, 200, -70, 300, 0, 0, 0, 0, 50, -70, 20);
+                if (!shelf.IsFacedBy(200f, 250f, 0f, 1f))
+                    throw new InvalidOperationException("Facing north toward a north bookshelf should pass 0x177BC0.");
+                if (shelf.IsFacedBy(200f, 250f, 0f, -1f))
+                    throw new InvalidOperationException("Facing away from a bookshelf should fail 0x177BC0.");
+                if (!shelf.IsFacedBy(200f, 300f, 0f, -1f))
+                    throw new InvalidOperationException("Standing inside a point's box should pass 0x177BC0.");
+                if (!new Wild3StageActorDef(1, 0, 0, 0, ContactFlags: 0, EventFlags: 0).RequiresFacing
+                    || new Wild3StageActorDef(1, 0, 0, 0, ContactFlags: 0x0001, EventFlags: 0).RequiresFacing
+                    || new Wild3StageActorDef(1, 0, 0, 0, ContactFlags: 0x2000, EventFlags: 0).RequiresFacing)
+                    throw new InvalidOperationException("Wild3StageActorDef.RequiresFacing did not match 0x177DA0 (+0x12 bits 0 and 0x2000).");
             }
 
             // Phase 164: Retail Glass (2x magic damage) & Disease (blocks VIT auto-heal & camp berries, cured by Nectar) contract.
@@ -949,7 +978,7 @@ public partial class BoundaryContracts : Node
                 var bSt = new Wild3Battle(0, wSt, [eSt], randomSeed: 9);
                 int normalMagic = bSt.EnemyMagicAttack(0, 0);
                 wSt.Party[0].Status = Wild3Status.Glass;
-                int glassMagic = bSt.EnemyMagicAttack(0, 0);
+                int glassMagic = new Wild3Battle(0, wSt, [eSt], randomSeed: 9).EnemyMagicAttack(0, 0);
                 if (glassMagic != normalMagic * 2)
                     throw new InvalidOperationException($"Glass did not double EnemyMagicAttack: normal={normalMagic}, glass={glassMagic}.");
 
@@ -1235,16 +1264,16 @@ public partial class BoundaryContracts : Node
                 wSm.Party.Add(new Wild3PartyMember("Virginia", 5, 400, 30, 30, 20, maxBullets: 6) { Luck = Wild3Luck.Best });
                 wSm.EquipMediumSlot(0, 0, 1); // Moor Gault (Fire)
                 wSm.EquipMediumSlot(0, 1, 5); // Zephyr (+10 AIM)
-                var eNull = new Wild3Enemy("FireNull", 1000, 10, 10, 10, 10, stealItemId: Wild3ItemIds.HealBerry, stealRate: 80,
+                var eNull = new Wild3Enemy("FireNull", 1000, 10, 10, 10, 10, stealItemId: Wild3ItemIds.HealBerry, stealRate: 100,
                     affinities: new Wild3ElementAffinities(Wild3Affinity.Null, Wild3Affinity.Normal, Wild3Affinity.Normal, Wild3Affinity.Normal, Wild3Affinity.Normal, Wild3Affinity.Normal));
                 var bSm = new Wild3Battle(0, wSm, [eNull], randomSeed: 31);
                 wSm.Party[0].Fp = 100;
                 int sDmg = bSm.PartySummonGuardian(0);
                 if (sDmg != 0 || bSm.LastElementalAffinity != Wild3Affinity.Null || wSm.Party[0].Fp != 0)
                     throw new InvalidOperationException($"Guardian Summon Null affinity mismatch: dmg={sDmg}, aff={bSm.LastElementalAffinity}, fp={wSm.Party[0].Fp}.");
-                // 80 base + 20 Best Luck + 5 Zephyr Aim/2 = 100% steal rate -> guaranteed first steal, -1 on second attempt.
+                // Retail 0x208DF0: 100% steal rate -> guaranteed first steal, -1 on second attempt once Stolen (0x10) is set.
                 if (bSm.PartySteal(0, 0) != Wild3ItemIds.HealBerry || !eNull.Stolen || bSm.PartySteal(0, 0) != -1)
-                    throw new InvalidOperationException("Luck/Aim-boosted PartySteal or Stolen idempotency failed.");
+                    throw new InvalidOperationException("Retail PartySteal or Stolen idempotency failed.");
             }
 
             // Phase 178: Retail non-lethal Poison actual-damage tracking & TotalDamageTaken contract.
@@ -2603,6 +2632,117 @@ public partial class BoundaryContracts : Node
                     throw new InvalidOperationException("Opcode 0x23 party_roster did not decode properly.");
                 if (mAll.Status != ScriptStatus.Waiting || vmAll.WaitMode != -5)
                     throw new InvalidOperationException("Opcode 0x05 win_close_wait did not yield with WaitMode=-5.");
+            }
+            // Wave 3 Step 1: Retail Pickpocket (0x208DF0 two-slot steal + 99 cap) and Escape (0x208C20 FP% roll).
+            {
+                var wSt = new Wild3World(16);
+                wSt.Party.Add(new Wild3PartyMember("Virginia", 5, 200, 30, 20, 15) { Fp = 0 });
+                // Two-slot steal: slot 1 (HealBerry, 30%), slot 2 (PotionBerry, 70%) -> guaranteed steal of one or the other.
+                bool sawSlot1 = false, sawSlot2 = false;
+                for (int seed = 0; seed < 40; seed++)
+                {
+                    var gob = new Wild3Enemy("Gob", 100, 15, 5, 10, 10,
+                        stealItemId: Wild3ItemIds.HealBerry, stealRate: 30,
+                        stealItem2Id: Wild3ItemIds.PotionBerry, stealRate2: 70);
+                    var bSt = new Wild3Battle(0, wSt, [gob], randomSeed: seed);
+                    int got = bSt.PartySteal(0, 0);
+                    if (got == Wild3ItemIds.HealBerry) sawSlot1 = true;
+                    else if (got == Wild3ItemIds.PotionBerry) sawSlot2 = true;
+                    if (!gob.Stolen || bSt.PartySteal(0, 0) != -1)
+                        throw new InvalidOperationException("Pickpocket (0x208DF0) must set Stolen flag and disallow second steal.");
+                }
+                if (!sawSlot1 || !sawSlot2)
+                    throw new InvalidOperationException($"Pickpocket (0x208DF0) must roll both steal slots: sawSlot1={sawSlot1}, sawSlot2={sawSlot2}.");
+
+                // 99-item cap check (0x208F50: count == 0x63 -> fail without setting Stolen).
+                wSt.SetItemCount(Wild3ItemIds.HealBerry, 99);
+                var capGob = new Wild3Enemy("Gob", 100, 15, 5, 10, 10, stealItemId: Wild3ItemIds.HealBerry, stealRate: 100);
+                var bCap = new Wild3Battle(0, wSt, [capGob], randomSeed: 1);
+                if (bCap.PartySteal(0, 0) != -1 || capGob.Stolen)
+                    throw new InvalidOperationException("Pickpocket (0x208DF0) must refuse steal when item count is already 99.");
+
+                // Retail Escape (0x208C20): rand() % 100 < actor.Fp, blocked on boss formations.
+                wSt.Party[0].Fp = 0;
+                var bEsc0 = new Wild3Battle(0, wSt, [new Wild3Enemy("Gob", 100, 15, 5, 10, 10)], randomSeed: 7);
+                if (bEsc0.PartyEscape(0))
+                    throw new InvalidOperationException("PartyEscape (0x208C20) must fail at 0 FP.");
+                wSt.Party[0].Fp = 100;
+                if (!bEsc0.PartyEscape(0) || bEsc0.Outcome != Wild3BattleOutcome.Escaped)
+                    throw new InvalidOperationException("PartyEscape (0x208C20) must succeed at 100 FP on non-boss formation.");
+                var bEscBoss = new Wild3Battle(0, wSt, [new Wild3Enemy("Boss", 100, 15, 5, 10, 10)], randomSeed: 7, isBossBattle: true);
+                if (bEscBoss.PartyEscape(0))
+                    throw new InvalidOperationException("PartyEscape (0x208C20) must fail on boss/no-escape formations even at 100 FP.");
+            }
+            // Wave 3 Step 2: Wild3Battle consumes Wild3Executable.Actions (0x00468950) for Arcana FP/Power and Summon Power.
+            {
+                var synthActions = new Wild3ActionRecord[128];
+                synthActions[11] = new Wild3ActionRecord(0x10, 1, 100, 8, 0, 0, 0, 0, 0);   // Assault Tide (pwr 8)
+                synthActions[20] = new Wild3ActionRecord(0x00, 1, 100, 16, 0, 0, 0, 0, 0);  // Phantasmic Heart (pwr 16)
+                synthActions[27] = new Wild3ActionRecord(0x00, 8, 0, 0, 0, 0, 7, 0, 0);     // Protect (fp 8)
+                synthActions[30] = new Wild3ActionRecord(0x02, 10, 0, 2, 0, 0, 1, 0, 0);    // Refrigerate (fp 10, pwr 2)
+                var wAct = new Wild3World(16);
+                wAct.Party.Add(new Wild3PartyMember("Virginia", 10, 300, 30, 20, 20) { Magic = 40, Fp = 10 });
+                wAct.EquipMediumSlot(0, 0, 0); // Schturdark (med 0 -> #11 Assault Tide)
+                var bAct = new Wild3Battle(0, wAct, [new Wild3Enemy("Dummy", 2000, 10, 10, 10, 10)], randomSeed: 5, actions: synthActions);
+                wAct.Party[0].Fp = 10;
+                // Refrigerate fallback FP is 15, but retail action #30 has FpMin=10 -> succeeds at 10 FP!
+                Wild3ArcanaOutcome refRes = bAct.ExecuteArcanaSpell(0, new Wild3ArcanaSpell(Wild3ArcanaKind.Refrigerate, "Refrigerate", 15, Wild3Element.Water, false), 0);
+                if (!refRes.Succeeded || wAct.Party[0].Fp != 0)
+                    throw new InvalidOperationException($"ExecuteArcanaSpell must use retail action #30 FpMin=10: ok={refRes.Succeeded}, fp={wAct.Party[0].Fp}.");
+                wAct.Party[0].Fp = 8;
+                Wild3ArcanaOutcome protRes = bAct.ExecuteArcanaSpell(0, new Wild3ArcanaSpell(Wild3ArcanaKind.Protect, "Protect", 20, Wild3Element.Earth, true), 0);
+                if (!protRes.Succeeded || wAct.Party[0].Fp != 0 || !bAct.PartyProtected)
+                    throw new InvalidOperationException($"ExecuteArcanaSpell must use retail action #27 FpMin=8: ok={protRes.Succeeded}, fp={wAct.Party[0].Fp}.");
+                // Summon power comparison: #20 Phantasmic Heart (pwr 16) vs #11 Assault Tide (pwr 8) with same seed & FP.
+                var wS1 = new Wild3World(16);
+                wS1.Party.Add(new Wild3PartyMember("Virginia", 10, 300, 30, 20, 20) { Magic = 40 });
+                wS1.EquipMediumSlot(0, 0, 0); // Schturdark -> #11 (pwr 8)
+                var bS1 = new Wild3Battle(0, wS1, [new Wild3Enemy("Dummy", 5000, 10, 10, 10, 10, magicDefense: 10)], randomSeed: 12, actions: synthActions);
+                wS1.Party[0].Fp = 100;
+                int dmg8 = bS1.PartySummonGuardian(0, 0);
+                var wS2 = new Wild3World(16);
+                wS2.Party.Add(new Wild3PartyMember("Virginia", 10, 300, 30, 20, 20) { Magic = 40 });
+                wS2.EquipMediumSlot(0, 0, 3); // Raftina -> #20 (pwr 16)
+                var bS2 = new Wild3Battle(0, wS2, [new Wild3Enemy("Dummy", 5000, 10, 10, 10, 10, magicDefense: 10)], randomSeed: 12, actions: synthActions);
+                wS2.Party[0].Fp = 100;
+                int dmg16 = bS2.PartySummonGuardian(0, 0);
+                if (dmg16 <= dmg8)
+                    throw new InvalidOperationException($"Summon must read retail Power from Actions: pwr16={dmg16} should exceed pwr8={dmg8}.");
+            }
+            // Wave 3 Step 3: Retail monster AI action selection (0x21B950 + BTLMON sub-block 7 actions).
+            {
+                var gobActions = new Wild3ActionRecord[540];
+                gobActions[209] = new Wild3ActionRecord(0, 0, 0, 2, 0, 0, 0, 0, 0); // Reckless (pwr 2, physical)
+                gobActions[214] = new Wild3ActionRecord(0, 0, 0, 0, 0, 0, 2, 0, 0); // No, you go! (pwr 0)
+                gobActions[248] = new Wild3ActionRecord(0, 0, 0, 3, 0, 0, 0, 0, 0); // Gob Army (pwr 3, physical)
+                gobActions[529] = new Wild3ActionRecord(0, 0, 0, 3, 0, 0, 0, 0, 0); // Reckless (pwr 3, physical)
+                var wAi = new Wild3World(16);
+                wAi.Party.Add(new Wild3PartyMember("Virginia", 5, 5000, 30, 10, 15));
+                var gob = new Wild3Enemy("Gob", 200, 25, 5, 10, 10, aim: 200, eva: 0)
+                {
+                    Actions = ["Reckless", "No, you go!", "Gob Army", "Reckless"],
+                    ActionIds = [209, 214, 248, 529],
+                };
+                var bAi = new Wild3Battle(0, wAi, [gob], randomSeed: 3, actions: gobActions);
+                var seenIds = new System.Collections.Generic.HashSet<int>();
+                bool sawZeroPower = false, sawDamaging = false;
+                for (int t = 0; t < 40; t++)
+                {
+                    int dmg = bAi.EnemyTakeTurn(0, 0);
+                    seenIds.Add(bAi.LastEnemyActionId);
+                    if (bAi.LastEnemyActionId == 214)
+                    {
+                        if (dmg != 0 || bAi.LastEnemyActionName != "No, you go!")
+                            throw new InvalidOperationException($"Gob #214 'No, you go!' must deal 0 dmg and record name, got dmg={dmg}, name='{bAi.LastEnemyActionName}'.");
+                        sawZeroPower = true;
+                    }
+                    else if (dmg > 0)
+                    {
+                        sawDamaging = true;
+                    }
+                }
+                if (seenIds.Count < 3 || !sawZeroPower || !sawDamaging)
+                    throw new InvalidOperationException($"Monster AI (0x21B950) must sample across Gob's action slots: seen={seenIds.Count}, zero={sawZeroPower}, dmg={sawDamaging}.");
             }
             GD.Print("BOUNDARY_CONTRACTS_OK: the script libraries name no engine type; the interpreter runs, budgets, calls and faults with the script address; the scanner lists the opcodes a program uses");
             GetTree().Quit(0);

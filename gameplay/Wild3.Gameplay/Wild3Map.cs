@@ -252,7 +252,53 @@ public sealed record Wild3MapSlice(int Index, long Offset, long Length, IReadOnl
 /// place and its half sizes (the height runs up from the place, so it is negative).
 /// </summary>
 public readonly record struct Wild3EventPoint(int Entry, short X, short Y, short Z, short Heading,
-    short OffsetX, short OffsetY, short OffsetZ, short HalfX, short Height, short HalfZ);
+    short OffsetX, short OffsetY, short OffsetZ, short HalfX, short Height, short HalfZ)
+{
+    /// <summary>The forward ray length 0x177BC0 casts (-1000.0, 0xC47A0000 in PS2 local -Z).</summary>
+    public const float FacingRayLength = 1000f;
+
+    /// <summary>
+    /// Retail's 2D forward-ray vs. box test (0x177BC0 -> 0x177760): true when a player at
+    /// (<paramref name="playerX"/>, <paramref name="playerZ"/>) facing (<paramref name="forwardX"/>,
+    /// <paramref name="forwardZ"/>) in the disc's XZ plane faces this point's block-3 box.
+    /// </summary>
+    public bool IsFacedBy(float playerX, float playerZ, float forwardX, float forwardZ)
+    {
+        float cx = X + OffsetX, cz = Z + OffsetZ;
+        float hx = MathF.Abs(HalfX), hz = MathF.Abs(HalfZ);
+        if (hx <= 0f || hz <= 0f) return true;
+        float minX = cx - hx, maxX = cx + hx, minZ = cz - hz, maxZ = cz + hz;
+        if (playerX >= minX && playerX <= maxX && playerZ >= minZ && playerZ <= maxZ) return true;
+
+        float dx = forwardX * FacingRayLength, dz = forwardZ * FacingRayLength;
+        float tMin = 0f, tMax = 1f;
+        if (MathF.Abs(dx) < 1e-6f)
+        {
+            if (playerX < minX || playerX > maxX) return false;
+        }
+        else
+        {
+            float t1 = (minX - playerX) / dx, t2 = (maxX - playerX) / dx;
+            if (t1 > t2) (t1, t2) = (t2, t1);
+            tMin = MathF.Max(tMin, t1);
+            tMax = MathF.Min(tMax, t2);
+            if (tMin > tMax) return false;
+        }
+        if (MathF.Abs(dz) < 1e-6f)
+        {
+            if (playerZ < minZ || playerZ > maxZ) return false;
+        }
+        else
+        {
+            float t1 = (minZ - playerZ) / dz, t2 = (maxZ - playerZ) / dz;
+            if (t1 > t2) (t1, t2) = (t2, t1);
+            tMin = MathF.Max(tMin, t1);
+            tMax = MathF.Min(tMax, t2);
+            if (tMin > tMax) return false;
+        }
+        return tMin <= tMax && tMax >= 0f && tMin <= 1f;
+    }
+}
 
 /// <summary>
 /// Where one actor's rigged model lies in a slice's block 16: its draw table, skeleton, packed mesh and first
@@ -360,6 +406,26 @@ public sealed class Wild3Map
         int distance = BinaryPrimitives.ReadInt16LittleEndian(head.AsSpan(10));
         int focal = BinaryPrimitives.ReadInt16LittleEndian(head.AsSpan(12));
         return pitch > 0 && distance > 0 && focal > 0 ? (pitch, distance, focal) : null;
+    }
+
+    /// <summary>
+    /// The slice's character light tint, block 1's halfwords 9 to 11 (<c>0x663F62..0x663F66</c>): the executable
+    /// (<c>0x164DF8..0x164EC8</c>) maps the sentinel <c>4096</c> (<c>0x1000</c>) to <c>100</c> and divides each
+    /// channel by <c>100.0f</c> before writing it to the four Drifter actors. Returns <c>(1, 1, 1)</c> when block 1
+    /// is short.
+    /// </summary>
+    public (float R, float G, float B) CharacterLightTint(Wild3MapSlice slice)
+    {
+        if (slice.Blocks.Count <= 1) return (1f, 1f, 1f);
+        byte[] head = Block(slice, 1);
+        if (head.Length < 24) return (1f, 1f, 1f);
+        static float Channel(ReadOnlySpan<byte> span)
+        {
+            short raw = BinaryPrimitives.ReadInt16LittleEndian(span);
+            if (raw == 4096) raw = 100;
+            return Math.Clamp(raw / 100f, 0f, 2f);
+        }
+        return (Channel(head.AsSpan(18)), Channel(head.AsSpan(20)), Channel(head.AsSpan(22)));
     }
 
     private const int EncounterHeaderBytes = 80;

@@ -1572,6 +1572,18 @@ public partial class StageSceneContracts : Node
                 throw new InvalidOperationException("Wild3Catalog did not read the 442 retail monster names.");
             if (catalog.SkillNames.Count != 1024 || catalog.SkillNames[1] != "Attack (Auto)")
                 throw new InvalidOperationException("Wild3Catalog did not read the 1,024 retail skill names.");
+            if (content.Executable is not { } exe || exe.Actions.Count != Wild3Executable.ActionCount
+                || exe.Actions[1] is not { Power: 2, Kind: 0 }
+                || exe.Actions[10] is not { ElementBits: 0x04, FpMin: 1, FpMax: 100, Power: 8, Kind: 3 }
+                || exe.Actions[20] is not { FpMin: 1, FpMax: 100, Power: 16, Kind: 3 }
+                || exe.Actions[30] is not { ElementBits: 0x02, FpMin: 10, FpMax: 10, Power: 2, Kind: 1 }
+                || exe.Actions[34] is not { FpMin: 20, FpMax: 20, Power: 4, Kind: 1 }
+                || exe.Actions[117] is not { FpMin: 1, FpMax: 100, Power: 8, Kind: 2 })
+                throw new InvalidOperationException("Wild3Executable.Actions did not read the 1,024 retail battle action records from 0x00468950.");
+            if (exe.BattlePlacementAngles.Count != 4 || MathF.Abs(exe.BattlePlacementAngles[1][0] + 0.3f) > 0.001f || MathF.Abs(exe.BattlePlacementAngles[3][3] - 0.6f) > 0.001f)
+                throw new InvalidOperationException("Wild3Executable.BattlePlacementAngles did not read 0x002B4EA0.");
+            if (!exe.FormationIsBoss(35) || !exe.FormationEscapeBlocked(35) || !exe.FormationIsBoss(36) || !exe.FormationEscapeBlocked(36) || exe.FormationIsBoss(18) || exe.FormationEscapeBlocked(18))
+                throw new InvalidOperationException("Wild3Executable formation boss / no-escape flags (byte 0 bit 7, byte 1 bit 0) mismatch.");
             if (catalog.ItemNames.Count != 256 || catalog.ItemNames[0] != "Heal Berry")
                 throw new InvalidOperationException("Wild3Catalog did not read the 256 retail item names.");
 

@@ -309,8 +309,16 @@ public partial class StageScene : Node3D
         // the room's first frame only notes what the player stands on, so arriving on a door does not take it again
         if (previous < 0) return false;
         if (touched is not { } point || point.Entry >= image.EventEntries.Count) return false;
-        bool onContact = point.Entry < image.ActorDefinitions.Count && image.ActorDefinitions[point.Entry].StartsOnContact;
+        bool hasDef = point.Entry < image.ActorDefinitions.Count;
+        bool onContact = hasDef && image.ActorDefinitions[point.Entry].StartsOnContact;
         if (onContact ? previous == point.Entry : !buttonPressed) return false;
+        if (!onContact && hasDef && image.ActorDefinitions[point.Entry].RequiresFacing
+            && _field?.Actors.TryGetValue("0", out Node3D? player) == true)
+        {
+            float yaw = player.Rotation.Y;
+            if (!point.IsFacedBy(field.X, -field.Z, MathF.Sin(yaw), -MathF.Cos(yaw)))
+                return false;
+        }
         RunEvent(point.Entry);
         return true;
     }
@@ -2650,8 +2658,37 @@ public partial class StageScene : Node3D
             Vector3 center = bounds.Position + bounds.Size * 0.5f;
             mi.Scale = new Vector3(sc, sc, sc);
             mi.Position = new Vector3(-center.X * sc, -bounds.Position.Y * sc, -center.Z * sc);
+            ApplySliceCharacterLightTint(mi);
         }
         SyncFieldTransportVisual();
+    }
+
+    /// <summary>
+    /// Applies the active slice's retail block 1 character light tint (<c>SCUS_972.03</c> <c>0x164DF8..0x164EC8</c>)
+    /// to <paramref name="mi"/> via surface overrides so cached drifter meshes are never mutated in place.
+    /// </summary>
+    private void ApplySliceCharacterLightTint(MeshInstance3D mi)
+    {
+        if (mi.Mesh is not { } mesh) return;
+        (float r, float g, float b) = !InOverworld && _map is { } m && StageSlice >= 0 && StageSlice < m.Slices.Count
+            ? m.CharacterLightTint(m.Slices[StageSlice])
+            : (1f, 1f, 1f);
+        bool neutral = MathF.Abs(r - 1f) < 0.001f && MathF.Abs(g - 1f) < 0.001f && MathF.Abs(b - 1f) < 0.001f;
+        int surfCount = mesh.GetSurfaceCount();
+        for (int s = 0; s < surfCount; s++)
+        {
+            if (neutral)
+            {
+                mi.SetSurfaceOverrideMaterial(s, null);
+                continue;
+            }
+            if (mesh.SurfaceGetMaterial(s) is StandardMaterial3D src
+                && src.Duplicate() is StandardMaterial3D tinted)
+            {
+                tinted.AlbedoColor = new Color(src.AlbedoColor.R * r, src.AlbedoColor.G * g, src.AlbedoColor.B * b, src.AlbedoColor.A);
+                mi.SetSurfaceOverrideMaterial(s, tinted);
+            }
+        }
     }
 
     private void SyncFieldTransportVisual()
@@ -4995,23 +5032,16 @@ public partial class StageScene : Node3D
     private readonly Random _encounterRandom = new();
 
     /// <summary>
-    /// How a random battle here opens. The executable (0x1F7560) draws a number below the sum of the slice's four
-    /// opening weights and gives code 0 under the first, code 2 under the second (code 3 in a case it checks through
-    /// 0x18D1C0 and 0x1F7030, not yet named), code 1 under the third and code 2 past it. A code 2 becomes code 1 with
-    /// 25 chances in 100 for each count of item or skill 55, so code 1 is taken as the party striking first and code 2
-    /// as the enemy doing so. Gob's Hideout's rooms weigh 95, 0, 5, 0. Item 55's turn and code 3 are left out.
+    /// How a random battle here opens, from the executable's <c>0x1F7560</c> (<c>0x18D1C0</c>, <c>0x1F7030</c>,
+    /// <c>0x18EE10(0x35)</c>).
     /// </summary>
     public Wild3EncounterInitiative RollEncounterInitiative()
     {
         if (_map is not { } map || StageSlice < 0 || StageSlice >= map.Slices.Count) return Wild3EncounterInitiative.Normal;
         if (map.EncounterOpenings(map.Slices[StageSlice]) is not { } weights) return Wild3EncounterInitiative.Normal;
-        int total = weights.Normal + weights.EnemyFirst + weights.PartyFirst + weights.EnemyLast;
-        if (total <= 0) return Wild3EncounterInitiative.Normal;
-        int roll = _encounterRandom.Next(total);
-        if (roll < weights.Normal) return Wild3EncounterInitiative.Normal;
-        if (roll < weights.Normal + weights.EnemyFirst) return Wild3EncounterInitiative.Ambush;
-        if (roll < weights.Normal + weights.EnemyFirst + weights.PartyFirst) return Wild3EncounterInitiative.Preemptive;
-        return Wild3EncounterInitiative.Ambush;
+        return Wild3Battle.RollEncounterInitiative(
+            weights.Normal, weights.EnemyFirst, weights.PartyFirst, weights.EnemyLast,
+            _content.World.Party, _encounterRandom);
     }
 
     private ColorRect? _movieBackdrop;
@@ -5518,7 +5548,7 @@ public partial class StageScene : Node3D
             }
         }
 
-        float yaw = _field.Camera is { } cam ? cam.GlobalRotation.Y : 0f;
+        float yaw = _field?.Camera is { } cam ? cam.GlobalRotation.Y : 0f;
         float deg = (yaw * (180f / MathF.PI) % 360f + 360f) % 360f;
         string heading = CompassDirs[(int)MathF.Floor((deg + 22.5f) / 45f) % 8];
 
@@ -5529,7 +5559,7 @@ public partial class StageScene : Node3D
             int found = 0;
             string nearest = "Press [L2] Radar to reveal";
             float bestDist = float.MaxValue;
-            Vector3 pPos = _field.Actors.TryGetValue("0", out Node3D? p) ? p.Position : Vector3.Zero;
+            Vector3 pPos = _field is not null && _field.Actors.TryGetValue("0", out Node3D? p) ? p.Position : Vector3.Zero;
             for (int li = 0; li < FilgaiaLandmarks.Length; li++)
             {
                 if (!_content.World.IsLocationDiscovered(li)) continue;

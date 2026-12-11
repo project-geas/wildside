@@ -228,9 +228,10 @@ public sealed class Wild3Catalog
         int id = Math.Clamp(monsterId, 0, MonsterNames.Count - 1);
         string name = MonsterNames[id].Length > 0 ? MonsterNames[id] : $"Monster {id}";
         if (stats is { } s)
-            return new Wild3Enemy(name, s.MaxHp, Math.Max(1, s.Atp), Math.Max(0, s.Dfp), s.Gella, s.Exp, s.Level, s.Mag, s.Mgr, s.Rfx, s.Aim, s.Eva, s.DropItemId, s.DropRate, s.StealItemId, s.StealRate, s.WeakElement, s.ResistElement, s.Affinities, monsterId: id)
+            return new Wild3Enemy(name, s.MaxHp, Math.Max(1, s.Atp), Math.Max(0, s.Dfp), s.Gella, s.Exp, s.Level, s.Mag, s.Mgr, s.Rfx, s.Aim, s.Eva, s.DropItemId, s.DropRate, s.StealItemId, s.StealRate, s.WeakElement, s.ResistElement, s.Affinities, monsterId: id, stealItem2Id: s.StealItem2Id, stealRate2: s.StealRate2)
             {
                 Actions = (s.Actions ?? []).Where(a => a < SkillNames.Count && SkillNames[a].Length > 0).Select(a => SkillNames[a]).ToArray(),
+                ActionIds = s.Actions ?? [],
             };
         int tier = 1 + (id / 32);
         return new Wild3Enemy(name, maxHp: 45 + tier * 20, attack: 10 + tier * 3, defense: 4 + tier * 2, gellaReward: 25 + tier * 15, expReward: 20 + tier * 12, monsterId: id);
@@ -258,6 +259,53 @@ public sealed class Wild3Catalog
         4 or 8 => Wild3Element.Earth,
         6 or 9 => Wild3Element.Dark,
         _ => Wild3Element.None,
+    };
+
+    /// <summary>
+    /// Maps a <see cref="Wild3ArcanaKind"/> to its retail action record index in <c>SCUS_972.03</c> (<c>0x00468950</c>).
+    /// </summary>
+    public static int ArcanaActionId(Wild3ArcanaKind kind) => kind switch
+    {
+        Wild3ArcanaKind.Shield => 26,
+        Wild3ArcanaKind.Protect => 27,
+        Wild3ArcanaKind.Slow or Wild3ArcanaKind.Decelerate => 28,
+        Wild3ArcanaKind.Pressure => 29,
+        Wild3ArcanaKind.Refrigerate => 30,
+        Wild3ArcanaKind.Heal => 31,
+        Wild3ArcanaKind.Cremate => 33,
+        Wild3ArcanaKind.Fragile => 35,
+        Wild3ArcanaKind.Revive => 36,
+        Wild3ArcanaKind.Vortex => 37,
+        Wild3ArcanaKind.Quicken => 40,
+        Wild3ArcanaKind.FeebleMind => 41,
+        Wild3ArcanaKind.Eraser => 43,
+        Wild3ArcanaKind.Spectre => 45,
+        Wild3ArcanaKind.Clearance => 46,
+        Wild3ArcanaKind.Reflect => 47,
+        Wild3ArcanaKind.Valiant => 48,
+        Wild3ArcanaKind.DarkMatter => 69,
+        _ => -1,
+    };
+
+    /// <summary>
+    /// Maps a Guardian Medium index (<c>0x002D9D50</c>) to its retail summon action record index (<c>#10..#21</c>) in
+    /// <c>SCUS_972.03</c> (<c>0x00468950</c>).
+    /// </summary>
+    public static int GuardianSummonActionId(int mediumId) => mediumId switch
+    {
+        0 => 11, // Schturdark -> Assault Tide (Water, pwr 8)
+        1 => 12, // Moor Gault -> Vapor Blast (Fire, pwr 8)
+        2 => 13, // Fengalon -> Hi-Speed Ripper (Wind, pwr 8)
+        3 => 20, // Raftina -> Phantasmic Heart (pwr 16)
+        4 => 19, // Justine -> Justine Attack
+        5 => 18, // Zephyr -> Sacred Blood (pwr 8)
+        6 => 21, // Luceid -> Dark Destruction (Dark, pwr 8)
+        7 => 14, // Lolithia -> Merciless Queen
+        8 => 10, // Gorg / Grudiev -> Planet Breaker (Earth, pwr 8)
+        9 => 17, // Nidhogg / Dan Dairam -> System Chronos (pwr 8)
+        10 => 15, // Bamulvris / Flash -> Augoeides (Light, pwr 8)
+        11 => 16, // Disaster Luck / Chapapanga -> Lucky Shot (pwr 1)
+        _ => -1,
     };
 
 
