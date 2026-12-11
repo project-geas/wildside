@@ -2974,7 +2974,7 @@ public partial class StageScene : Node3D
     public bool LearnCampPersonalSkill(Wild3PersonalSkill skill)
     {
         int idx = Math.Clamp(_content.World.ActiveLeaderIndex, 0, Math.Max(0, _content.World.Party.Count - 1));
-        bool ok = _content.World.LearnPersonalSkill(idx, skill);
+        bool ok = _content.World.LearnPersonalSkill(idx, skill, _content.Executable?.PersonalSkills);
         _campStatus = ok ? $"Learned Personal Skill: {skill}!" : "No PS Points available.";
         RefreshCampMenu();
         return ok;

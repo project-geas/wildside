@@ -437,6 +437,12 @@ public sealed class Wild3World(int valueCount)
 
     public int MigrantLevel { get; set; } = 1;
 
+    /// <summary>
+    /// Retail Migrant Level derived from Migrant Seals held (<c>SCUS_972.03</c> <c>0x18CEC0</c>):
+    /// <c>min(20, GetItemCount(95) + 1)</c>.
+    /// </summary>
+    public int RetailMigrantLevel => Math.Min(MaxMigrantLevel, GetItemCount(Wild3ItemIds.MigrantSeal) + 1);
+
     /// <summary>Wild Arms 3 Encounter Gauge (ECN, 0..10) spent to cancel random encounters on the field.</summary>
     public int EncounterGauge { get; set; } = 10;
 
@@ -1202,12 +1208,13 @@ public sealed class Wild3World(int valueCount)
         return EncounterGauge + margin >= 0 ? Wild3EncounterTier.WhiteCancellable : Wild3EncounterTier.RedForced;
     }
 
-    /// <summary>Cancels a battle of <paramref name="formationLevel"/>: free on green, the shortfall off the gauge on white, not on red.</summary>
+    /// <summary>Cancels a battle of <paramref name="formationLevel"/>: free on green, the shortfall off the gauge on white, not on red (<c>0x1F8060</c>).</summary>
     public bool TryCancelEncounter(int formationLevel)
     {
         Wild3EncounterTier tier = EvaluateEncounterTier(formationLevel);
         if (tier == Wild3EncounterTier.RedForced) return false;
-        if (tier == Wild3EncounterTier.WhiteCancellable) EncounterGauge -= formationLevel - MigrantLevel;
+        if (tier == Wild3EncounterTier.WhiteCancellable)
+            EncounterGauge -= formationLevel - Math.Min(MigrantLevel, MaxMigrantLevel);
         return true;
     }
 
@@ -1255,10 +1262,38 @@ public sealed class Wild3World(int valueCount)
     }
 
     /// <summary>Spends 1 PS Point on <paramref name="memberIndex"/> to rank up <paramref name="skill"/>.</summary>
-    public bool LearnPersonalSkill(int memberIndex, Wild3PersonalSkill skill)
+    /// <summary>Maps a <see cref="Wild3PersonalSkill"/> to its verified index in <c>SCUS_972.03</c> (<c>0x004DDBF0</c>), or -1 if unmapped.</summary>
+    public static int PersonalSkillRecordIndex(Wild3PersonalSkill skill) => skill switch
+    {
+        Wild3PersonalSkill.Counter => 21,
+        Wild3PersonalSkill.Defender => 23,
+        Wild3PersonalSkill.FpAdvance => 36,
+        Wild3PersonalSkill.Attacker => 44,
+        Wild3PersonalSkill.GreenThumb => 46,
+        Wild3PersonalSkill.ExpBoost => 47,
+        Wild3PersonalSkill.GellaBoost => 48,
+        Wild3PersonalSkill.Initiative => 53,
+        Wild3PersonalSkill.StatusLock => 54,
+        _ => -1,
+    };
+
+    /// <summary>
+    /// Learns one rank of <paramref name="skill"/> on <paramref name="memberIndex"/>. When
+    /// <paramref name="personalSkills"/> (<c>SCUS_972.03</c> <c>0x004DDBF0</c>) is supplied, enforces the retail
+    /// <c>PsCost</c> and <c>MaxRank</c> for mapped skills; otherwise spends 1 PS Point.
+    /// </summary>
+    public bool LearnPersonalSkill(int memberIndex, Wild3PersonalSkill skill, IReadOnlyList<Wild3PersonalSkillRecord>? personalSkills = null)
     {
         if (!TryGetPartyMember(memberIndex, out Wild3PartyMember m)) return false;
-        if (m.PsPoints <= 0) return false;
+        int psCost = 1;
+        int psIdx = PersonalSkillRecordIndex(skill);
+        if (personalSkills is not null && psIdx >= 0 && psIdx < personalSkills.Count)
+        {
+            Wild3PersonalSkillRecord rec = personalSkills[psIdx];
+            if (rec.MaxRank > 0 && GetPersonalSkillRank(memberIndex, skill) >= rec.MaxRank) return false;
+            psCost = Math.Max(1, (int)rec.PsCost);
+        }
+        if (m.PsPoints < psCost) return false;
         switch (skill)
         {
             case Wild3PersonalSkill.HpUp:
@@ -1280,7 +1315,7 @@ public sealed class Wild3World(int valueCount)
             case Wild3PersonalSkill.ClearMind: m.ClearMindRank++; break;
             default: return false;
         }
-        m.PsPoints--;
+        m.PsPoints -= psCost;
         return true;
     }
 

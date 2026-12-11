@@ -2212,7 +2212,15 @@ from `batld04`; its source in the common VU1/GS path remains open.
   populate `0x6690D0..0x6690D8`, which `0x140FC0` draws as a whole-screen tint whenever any channel is non-zero.
   `Wild3Map.ScreenTint` exposes these three channels (0 of 962 static retail slices set a non-zero tint; command 2028
   drives cutscene tints dynamically).
-- **Personal Skills Table (`0x004DDBF0`, `0x18ED30`–`0x18EDD4`)**: 60 × 4-byte records `(PsCost, MaxRank, GearItemId,
-  Category)` (e.g., skill 53 `0x35` Initiative: `cost=3, maxRank=1, gear=85`; skill 59: `cost=100, maxRank=1, gear=91`).
-  `Wild3Executable.PersonalSkills` reads all 60 records; `Wild3Battle` and `StageScene` now wire `MediumStatBonuses`
-  (`0x004DD5C0`) and `ItemRecords` (`0x002E7A88`) end-to-end into live battles and town shops.
+- **Personal Skills Table (`0x004DDBF0`, `0x18ED30`–`0x18EDD4`, names at `0x002E4F9C`)**: 60 × 4-byte records
+  `(PsCost, MaxRank, GearItemId, Category)` (e.g., `#21 Counterattack` `4/4`, `#23 Defender` `2/2`, `#36 FP Plus`
+  `5/1`, `#44 ATT Plus` `4/4`, `#46 Green Thumb` `10/4`, `#47 EXP Boost` `10/4`, `#48 Gella Boost` `5/4`, `#53
+  Initiative` `3/1`, `#54 Status Guard` `3/4`). `Wild3Executable.PersonalSkills` reads all 60 records and
+  `Wild3World.LearnPersonalSkill` / `StageScene` enforce retail `PsCost` and `MaxRank`.
+- **Migrant System & ECN Exclamation Mark (`0x18CEC0`, `0x18CF60`, `0x1F8060`–`0x1F80FC`)**: `0x18CEC0` computes
+  `MigrantLevel = min(20, GetItemCount(0x5F) + 1)`; `0x18CF60` computes `diff = MigrantLevel - FormationLevel`;
+  `0x1F8060` sets Green `!` (`0x40000000`, free cancel) when `diff >= 0`, White `!` (`0x20000000`, cancel cost
+  `-diff`) when `ECN + diff >= 0`, and Red `!` (`0x10000000`, forced battle) when `ECN + diff < 0`.
+- **Elemental Killing-Blow Gem Drop (`0x1FF998`–`0x1FFA00`)**: when a defeated enemy's killing blow has non-zero
+  `ElementBits` (`Actions[actionId].ElementBits != 0`) and spoils `< 24`, the victory routine branches into elemental
+  gem drop handling.
