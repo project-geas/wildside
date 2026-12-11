@@ -3325,7 +3325,7 @@ public partial class BattleScene : Control
                 case Wild3BattleCommandKind.Escape:
                 {
                     Vector3 escapePosition = _partyDrifters3D[DrifterMeshIndex(actor.Name)].Position;
-                    if (battle.Escape())
+                    if (battle.PartyEscape(step.ActorIndex))
                     {
                         ShowProjectedPopup("ESCAPED!", new Color(0.55f, 0.90f, 1f), escapePosition);
                         PlayBattleSfx(0);
@@ -3333,9 +3333,9 @@ public partial class BattleScene : Control
                     }
                     else
                     {
-                        ShowProjectedPopup("CAN'T ESCAPE!", new Color(1f, 0.45f, 0.35f), escapePosition);
+                        ShowProjectedPopup("FAILED!", new Color(1f, 0.45f, 0.35f), escapePosition);
                         PlayBattleSfx(0);
-                        _logLabel.Text = "Can't escape from this battle!";
+                        _logLabel.Text = battle.IsBossBattle ? "Can't escape from this battle!" : $"{actor.Name} couldn't escape!";
                     }
                     break;
                 }

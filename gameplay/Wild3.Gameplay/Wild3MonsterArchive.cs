@@ -124,7 +124,9 @@ public readonly record struct Wild3MonsterStats(
     Wild3Element WeakElement = Wild3Element.None,
     Wild3Element ResistElement = Wild3Element.None,
     Wild3ElementAffinities Affinities = default,
-    int[]? Actions = null);
+    int[]? Actions = null,
+    int StealItem2Id = -1,
+    int StealRate2 = 0);
 
 /// <summary>
 /// Wild Arms 3's battle monster archive (<c>BTL/BTLMON.BIN</c>): 440 monster entries indexed by the sector table at
@@ -244,9 +246,12 @@ public sealed class Wild3MonsterArchive
         int dropItem = BinaryPrimitives.ReadUInt16LittleEndian(s.Slice(0x0C, 2));
         int dropRate = BinaryPrimitives.ReadUInt16LittleEndian(s.Slice(0x0E, 2));
         int stealItem = BinaryPrimitives.ReadUInt16LittleEndian(s.Slice(0x10, 2));
+        int stealItem2 = BinaryPrimitives.ReadUInt16LittleEndian(s.Slice(0x12, 2));
         int stealRate = BinaryPrimitives.ReadUInt16LittleEndian(s.Slice(0x14, 2));
+        int stealRate2 = BinaryPrimitives.ReadUInt16LittleEndian(s.Slice(0x16, 2));
         if (dropItem == 0xFFFF) dropRate = 0;
         if (stealItem == 0xFFFF) stealRate = 0;
+        if (stealItem2 == 0xFFFF) stealRate2 = 0;
         int level = BinaryPrimitives.ReadUInt16LittleEndian(s.Slice(0x2C, 2));
         if (hp <= 0) return null;
         var actions = new List<int>();
@@ -289,7 +294,8 @@ public sealed class Wild3MonsterArchive
             monsterId, hp, exp, gella, Math.Max(1, level), atp, dfp, mag, mgr, aim, eva, rfx,
             dropRate > 0 ? dropItem : -1, dropRate,
             stealRate > 0 ? stealItem : -1, stealRate,
-            weak, resist, aff, actions.ToArray());
+            weak, resist, aff, actions.ToArray(),
+            stealRate2 > 0 ? stealItem2 : -1, stealRate2);
     }
 
     /// <summary>Reads the PS2 <c>SShd</c> sound bank sizes (HD/BD bytes) from sub-block 1 of <paramref name="monsterId"/>.</summary>

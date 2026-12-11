@@ -1264,16 +1264,16 @@ public partial class BoundaryContracts : Node
                 wSm.Party.Add(new Wild3PartyMember("Virginia", 5, 400, 30, 30, 20, maxBullets: 6) { Luck = Wild3Luck.Best });
                 wSm.EquipMediumSlot(0, 0, 1); // Moor Gault (Fire)
                 wSm.EquipMediumSlot(0, 1, 5); // Zephyr (+10 AIM)
-                var eNull = new Wild3Enemy("FireNull", 1000, 10, 10, 10, 10, stealItemId: Wild3ItemIds.HealBerry, stealRate: 80,
+                var eNull = new Wild3Enemy("FireNull", 1000, 10, 10, 10, 10, stealItemId: Wild3ItemIds.HealBerry, stealRate: 100,
                     affinities: new Wild3ElementAffinities(Wild3Affinity.Null, Wild3Affinity.Normal, Wild3Affinity.Normal, Wild3Affinity.Normal, Wild3Affinity.Normal, Wild3Affinity.Normal));
                 var bSm = new Wild3Battle(0, wSm, [eNull], randomSeed: 31);
                 wSm.Party[0].Fp = 100;
                 int sDmg = bSm.PartySummonGuardian(0);
                 if (sDmg != 0 || bSm.LastElementalAffinity != Wild3Affinity.Null || wSm.Party[0].Fp != 0)
                     throw new InvalidOperationException($"Guardian Summon Null affinity mismatch: dmg={sDmg}, aff={bSm.LastElementalAffinity}, fp={wSm.Party[0].Fp}.");
-                // 80 base + 20 Best Luck + 5 Zephyr Aim/2 = 100% steal rate -> guaranteed first steal, -1 on second attempt.
+                // Retail 0x208DF0: 100% steal rate -> guaranteed first steal, -1 on second attempt once Stolen (0x10) is set.
                 if (bSm.PartySteal(0, 0) != Wild3ItemIds.HealBerry || !eNull.Stolen || bSm.PartySteal(0, 0) != -1)
-                    throw new InvalidOperationException("Luck/Aim-boosted PartySteal or Stolen idempotency failed.");
+                    throw new InvalidOperationException("Retail PartySteal or Stolen idempotency failed.");
             }
 
             // Phase 178: Retail non-lethal Poison actual-damage tracking & TotalDamageTaken contract.
@@ -2632,6 +2632,46 @@ public partial class BoundaryContracts : Node
                     throw new InvalidOperationException("Opcode 0x23 party_roster did not decode properly.");
                 if (mAll.Status != ScriptStatus.Waiting || vmAll.WaitMode != -5)
                     throw new InvalidOperationException("Opcode 0x05 win_close_wait did not yield with WaitMode=-5.");
+            }
+            // Wave 3 Step 1: Retail Pickpocket (0x208DF0 two-slot steal + 99 cap) and Escape (0x208C20 FP% roll).
+            {
+                var wSt = new Wild3World(16);
+                wSt.Party.Add(new Wild3PartyMember("Virginia", 5, 200, 30, 20, 15) { Fp = 0 });
+                // Two-slot steal: slot 1 (HealBerry, 30%), slot 2 (PotionBerry, 70%) -> guaranteed steal of one or the other.
+                bool sawSlot1 = false, sawSlot2 = false;
+                for (int seed = 0; seed < 40; seed++)
+                {
+                    var gob = new Wild3Enemy("Gob", 100, 15, 5, 10, 10,
+                        stealItemId: Wild3ItemIds.HealBerry, stealRate: 30,
+                        stealItem2Id: Wild3ItemIds.PotionBerry, stealRate2: 70);
+                    var bSt = new Wild3Battle(0, wSt, [gob], randomSeed: seed);
+                    int got = bSt.PartySteal(0, 0);
+                    if (got == Wild3ItemIds.HealBerry) sawSlot1 = true;
+                    else if (got == Wild3ItemIds.PotionBerry) sawSlot2 = true;
+                    if (!gob.Stolen || bSt.PartySteal(0, 0) != -1)
+                        throw new InvalidOperationException("Pickpocket (0x208DF0) must set Stolen flag and disallow second steal.");
+                }
+                if (!sawSlot1 || !sawSlot2)
+                    throw new InvalidOperationException($"Pickpocket (0x208DF0) must roll both steal slots: sawSlot1={sawSlot1}, sawSlot2={sawSlot2}.");
+
+                // 99-item cap check (0x208F50: count == 0x63 -> fail without setting Stolen).
+                wSt.SetItemCount(Wild3ItemIds.HealBerry, 99);
+                var capGob = new Wild3Enemy("Gob", 100, 15, 5, 10, 10, stealItemId: Wild3ItemIds.HealBerry, stealRate: 100);
+                var bCap = new Wild3Battle(0, wSt, [capGob], randomSeed: 1);
+                if (bCap.PartySteal(0, 0) != -1 || capGob.Stolen)
+                    throw new InvalidOperationException("Pickpocket (0x208DF0) must refuse steal when item count is already 99.");
+
+                // Retail Escape (0x208C20): rand() % 100 < actor.Fp, blocked on boss formations.
+                wSt.Party[0].Fp = 0;
+                var bEsc0 = new Wild3Battle(0, wSt, [new Wild3Enemy("Gob", 100, 15, 5, 10, 10)], randomSeed: 7);
+                if (bEsc0.PartyEscape(0))
+                    throw new InvalidOperationException("PartyEscape (0x208C20) must fail at 0 FP.");
+                wSt.Party[0].Fp = 100;
+                if (!bEsc0.PartyEscape(0) || bEsc0.Outcome != Wild3BattleOutcome.Escaped)
+                    throw new InvalidOperationException("PartyEscape (0x208C20) must succeed at 100 FP on non-boss formation.");
+                var bEscBoss = new Wild3Battle(0, wSt, [new Wild3Enemy("Boss", 100, 15, 5, 10, 10)], randomSeed: 7, isBossBattle: true);
+                if (bEscBoss.PartyEscape(0))
+                    throw new InvalidOperationException("PartyEscape (0x208C20) must fail on boss/no-escape formations even at 100 FP.");
             }
             GD.Print("BOUNDARY_CONTRACTS_OK: the script libraries name no engine type; the interpreter runs, budgets, calls and faults with the script address; the scanner lists the opcodes a program uses");
             GetTree().Quit(0);

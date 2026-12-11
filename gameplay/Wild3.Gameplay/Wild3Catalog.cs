@@ -228,9 +228,10 @@ public sealed class Wild3Catalog
         int id = Math.Clamp(monsterId, 0, MonsterNames.Count - 1);
         string name = MonsterNames[id].Length > 0 ? MonsterNames[id] : $"Monster {id}";
         if (stats is { } s)
-            return new Wild3Enemy(name, s.MaxHp, Math.Max(1, s.Atp), Math.Max(0, s.Dfp), s.Gella, s.Exp, s.Level, s.Mag, s.Mgr, s.Rfx, s.Aim, s.Eva, s.DropItemId, s.DropRate, s.StealItemId, s.StealRate, s.WeakElement, s.ResistElement, s.Affinities, monsterId: id)
+            return new Wild3Enemy(name, s.MaxHp, Math.Max(1, s.Atp), Math.Max(0, s.Dfp), s.Gella, s.Exp, s.Level, s.Mag, s.Mgr, s.Rfx, s.Aim, s.Eva, s.DropItemId, s.DropRate, s.StealItemId, s.StealRate, s.WeakElement, s.ResistElement, s.Affinities, monsterId: id, stealItem2Id: s.StealItem2Id, stealRate2: s.StealRate2)
             {
                 Actions = (s.Actions ?? []).Where(a => a < SkillNames.Count && SkillNames[a].Length > 0).Select(a => SkillNames[a]).ToArray(),
+                ActionIds = s.Actions ?? [],
             };
         int tier = 1 + (id / 32);
         return new Wild3Enemy(name, maxHp: 45 + tier * 20, attack: 10 + tier * 3, defense: 4 + tier * 2, gellaReward: 25 + tier * 15, expReward: 20 + tier * 12, monsterId: id);

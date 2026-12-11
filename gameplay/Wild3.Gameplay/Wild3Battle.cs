@@ -93,12 +93,16 @@ public sealed class Wild3Enemy(
     Wild3Element weakElement = Wild3Element.None,
     Wild3Element resistElement = Wild3Element.None,
     Wild3ElementAffinities affinities = default,
-    int monsterId = -1)
+    int monsterId = -1,
+    int stealItem2Id = -1,
+    int stealRate2 = 0)
 {
     public int MonsterId { get; } = monsterId;
     public string Name { get; } = name;
     /// <summary>The names of the monster's actions as the disc lists them; its plain attack is shown by the first.</summary>
     public IReadOnlyList<string> Actions { get; init; } = [];
+    /// <summary>Retail action IDs from <c>BTLMON.BIN</c> sub-block 7 (+0x184, stride 0x74), indexing <see cref="Wild3Executable.Actions"/>.</summary>
+    public IReadOnlyList<int> ActionIds { get; init; } = [];
     public int Hp { get; set; } = maxHp;
     public int MaxHp { get; } = maxHp;
     public int Attack { get; } = attack;
@@ -115,6 +119,8 @@ public sealed class Wild3Enemy(
     public int DropRate { get; } = dropRate;
     public int StealItemId { get; } = stealItemId;
     public int StealRate { get; } = stealRate;
+    public int StealItem2Id { get; } = stealItem2Id;
+    public int StealRate2 { get; } = stealRate2;
     public Wild3Element WeakElement { get; set; } = weakElement;
     public Wild3Element ResistElement { get; } = resistElement;
     public Wild3ElementAffinities Affinities { get; } = affinities;
@@ -439,7 +445,8 @@ public sealed class Wild3Battle
                         break;
                     }
                     case Wild3BattleCommandKind.Escape:
-                        if (Escape()) roundLog.Add($"{actor.Name} led the party to escape!");
+                        if (PartyEscape(turnActor.Index)) roundLog.Add($"{actor.Name} led the party to escape!");
+                        else roundLog.Add($"{actor.Name} couldn't escape!");
                         break;
                     case Wild3BattleCommandKind.MediumArcana:
                     {
@@ -993,19 +1000,33 @@ public sealed class Wild3Battle
         return total;
     }
 
+    /// <summary>
+    /// Retail Pickpocket (<c>SCUS_972.03</c> <c>0x208DF0</c>): rolls <c>rand() % 100</c> against the enemy's two
+    /// <c>BTLMON.BIN</c> sub-block 7 steal slots (<c>+0x10/+0x14</c> and <c>+0x12/+0x16</c>), caps inventory at 99
+    /// (<c>0x63</c>), and sets the stolen flag (<c>0x10</c>) on success.
+    /// </summary>
     public int PartySteal(int memberIndex, int enemyIndex)
     {
         if (!TryResolvePartyAndEnemy(memberIndex, enemyIndex, out Wild3PartyMember actor, out Wild3Enemy target)) return -1;
         GainForcePoints(actor, 10);
         Turn++;
-        if (target.Stolen || target.StealItemId < 0 || target.StealRate <= 0) return -1;
-        int luckBonus = actor.Luck switch { Wild3Luck.Best => 20, Wild3Luck.Good => 10, Wild3Luck.Bad => -5, Wild3Luck.Worst => -10, _ => 0 };
-        int effRate = Math.Clamp(target.StealRate + luckBonus + Wild3World.TotalMediumBonus(actor).Aim / 2, 1, 100);
-        if (_random.Next(100) < effRate)
+        if (target.Stolen || (target.StealRate <= 0 && target.StealRate2 <= 0)) return -1;
+        int roll = _random.Next(100);
+        if (target.StealItemId >= 0 && target.StealRate > 0 && roll < target.StealRate)
         {
+            int count = World.GetItemCount(target.StealItemId);
+            if (count >= 99) return -1;
             target.Stolen = true;
-            World.SetItemCount(target.StealItemId, World.GetItemCount(target.StealItemId) + 1);
+            World.SetItemCount(target.StealItemId, count + 1);
             return target.StealItemId;
+        }
+        if (target.StealItem2Id >= 0 && target.StealRate2 > 0 && roll < target.StealRate + target.StealRate2)
+        {
+            int count = World.GetItemCount(target.StealItem2Id);
+            if (count >= 99) return -1;
+            target.Stolen = true;
+            World.SetItemCount(target.StealItem2Id, count + 1);
+            return target.StealItem2Id;
         }
         return -1;
     }
@@ -2108,6 +2129,21 @@ public sealed class Wild3Battle
     public int LivingEnemyCount { get { int n = 0; foreach (Wild3Enemy e in Enemies) if (e.Alive) n++; return n; } }
     /// <summary>True when fleeing is currently permitted (ongoing non-boss battle).</summary>
     public bool CanEscape => Outcome == Wild3BattleOutcome.Ongoing && !IsBossBattle;
+
+    /// <summary>
+    /// Retail Escape check (<c>SCUS_972.03</c> <c>0x208C20</c>): succeeds when <c>rand() % 100 &lt; actor.Fp</c>
+    /// and the formation does not block escape (<see cref="IsBossBattle"/>).
+    /// </summary>
+    public bool PartyEscape(int memberIndex)
+    {
+        if (Outcome != Wild3BattleOutcome.Ongoing || IsBossBattle) return false;
+        if (!TryResolvePartyMember(memberIndex, out Wild3PartyMember actor)) return false;
+        if (_random.Next(100) >= actor.Fp) return false;
+        Outcome = Wild3BattleOutcome.Escaped;
+        World.TotalEscapes++;
+        ClearBattleOnlyStatuses();
+        return true;
+    }
 
     /// <summary>Attempts to flee from battle. Always returns false during boss battles (<see cref="IsBossBattle"/>).</summary>
     public bool Escape()
