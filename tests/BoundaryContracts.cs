@@ -2709,6 +2709,41 @@ public partial class BoundaryContracts : Node
                 if (dmg16 <= dmg8)
                     throw new InvalidOperationException($"Summon must read retail Power from Actions: pwr16={dmg16} should exceed pwr8={dmg8}.");
             }
+            // Wave 3 Step 3: Retail monster AI action selection (0x21B950 + BTLMON sub-block 7 actions).
+            {
+                var gobActions = new Wild3ActionRecord[540];
+                gobActions[209] = new Wild3ActionRecord(0, 0, 0, 2, 0, 0, 0, 0, 0); // Reckless (pwr 2, physical)
+                gobActions[214] = new Wild3ActionRecord(0, 0, 0, 0, 0, 0, 2, 0, 0); // No, you go! (pwr 0)
+                gobActions[248] = new Wild3ActionRecord(0, 0, 0, 3, 0, 0, 0, 0, 0); // Gob Army (pwr 3, physical)
+                gobActions[529] = new Wild3ActionRecord(0, 0, 0, 3, 0, 0, 0, 0, 0); // Reckless (pwr 3, physical)
+                var wAi = new Wild3World(16);
+                wAi.Party.Add(new Wild3PartyMember("Virginia", 5, 5000, 30, 10, 15));
+                var gob = new Wild3Enemy("Gob", 200, 25, 5, 10, 10, aim: 200, eva: 0)
+                {
+                    Actions = ["Reckless", "No, you go!", "Gob Army", "Reckless"],
+                    ActionIds = [209, 214, 248, 529],
+                };
+                var bAi = new Wild3Battle(0, wAi, [gob], randomSeed: 3, actions: gobActions);
+                var seenIds = new System.Collections.Generic.HashSet<int>();
+                bool sawZeroPower = false, sawDamaging = false;
+                for (int t = 0; t < 40; t++)
+                {
+                    int dmg = bAi.EnemyTakeTurn(0, 0);
+                    seenIds.Add(bAi.LastEnemyActionId);
+                    if (bAi.LastEnemyActionId == 214)
+                    {
+                        if (dmg != 0 || bAi.LastEnemyActionName != "No, you go!")
+                            throw new InvalidOperationException($"Gob #214 'No, you go!' must deal 0 dmg and record name, got dmg={dmg}, name='{bAi.LastEnemyActionName}'.");
+                        sawZeroPower = true;
+                    }
+                    else if (dmg > 0)
+                    {
+                        sawDamaging = true;
+                    }
+                }
+                if (seenIds.Count < 3 || !sawZeroPower || !sawDamaging)
+                    throw new InvalidOperationException($"Monster AI (0x21B950) must sample across Gob's action slots: seen={seenIds.Count}, zero={sawZeroPower}, dmg={sawDamaging}.");
+            }
             GD.Print("BOUNDARY_CONTRACTS_OK: the script libraries name no engine type; the interpreter runs, budgets, calls and faults with the script address; the scanner lists the opcodes a program uses");
             GetTree().Quit(0);
         }

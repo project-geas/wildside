@@ -3347,9 +3347,11 @@ public partial class BattleScene : Control
             Wild3PartyMember victim = _content.World.Party[step.TargetIndex];
             int vMeshIdx = DrifterMeshIndex(victim.Name);
             Vector3 vPos = vMeshIdx >= 0 && vMeshIdx < 4 ? _cfPartyPos[vMeshIdx] : new Vector3(0f, 0f, 8f);
-            // retail names an enemy's attack in the action window by the first action the monster's data lists
-            if (en.Actions.Count > 0) ShowActionName(en.Actions[0]);
             int dmg = battle.EnemyTakeTurn(step.ActorIndex, step.TargetIndex);
+            string actionBanner = !string.IsNullOrEmpty(battle.LastEnemyActionName)
+                ? battle.LastEnemyActionName
+                : (en.Actions.Count > 0 ? en.Actions[0] : "");
+            if (actionBanner.Length > 0) ShowActionName(actionBanner);
             if (battle.LastAttackEvaded)
             {
                 ShowProjectedPopup("MISS!", new Color(0.55f, 0.90f, 1.0f), vPos);

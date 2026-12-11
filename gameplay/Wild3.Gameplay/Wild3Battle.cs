@@ -270,6 +270,10 @@ public sealed class Wild3Battle
     /// <summary>Damage bounced back to the caster by Reflect Arcana on the most recent <see cref="EnemyMagicAttack"/> (0 if none).</summary>
     public int LastReflectedDamage { get; private set; }
     public Wild3Affinity LastElementalAffinity { get; private set; } = Wild3Affinity.Normal;
+    /// <summary>Retail action ID selected by the most recent <see cref="EnemyTakeTurn"/> (-1 if none).</summary>
+    public int LastEnemyActionId { get; private set; } = -1;
+    /// <summary>Retail skill name selected by the most recent <see cref="EnemyTakeTurn"/> (empty if none).</summary>
+    public string LastEnemyActionName { get; private set; } = "";
 
     /// <summary>Retail battle action records read from <c>SCUS_972.03</c> (<c>0x00468950</c>), when supplied.</summary>
     public IReadOnlyList<Wild3ActionRecord> Actions { get; }
@@ -1052,7 +1056,7 @@ public sealed class Wild3Battle
     }
 
     /// <summary>Executes one enemy's physical attack against <paramref name="memberIndex"/>, granting the target +10 FP on hit.</summary>
-    public int EnemyAttack(int enemyIndex, int memberIndex)
+    public int EnemyAttack(int enemyIndex, int memberIndex, int? actionPower = null)
     {
         if (Outcome != Wild3BattleOutcome.Ongoing) return 0;
         if (enemyIndex < 0 || enemyIndex >= Enemies.Count) return 0;
@@ -1090,7 +1094,8 @@ public sealed class Wild3Battle
         bool fullGuard = _fullGuarding.Remove(memberIndex);
         bool guarding = !fullGuard && _guarding.Remove(memberIndex);
         int mPhys = (PartyProtected ? 12 : 16) - (guarding || fullGuard ? 4 : 0);
-        int damage = Math.Max(0, atk * AttackPower * mPhys / 16 - effDef) * (80 + _random.Next(40)) / 100;
+        int atkPower = actionPower is > 0 ? actionPower.Value : AttackPower;
+        int damage = Math.Max(0, atk * atkPower * mPhys / 16 - effDef) * (80 + _random.Next(40)) / 100;
         if (target.DefenderRank > 0) damage = Math.Max(0, damage * Math.Max(20, 100 - target.DefenderRank * 10) / 100);
         if (target.BackRow) damage = Math.Max(0, damage * 3 / 4);
         if (target.Status.HasFlag(Wild3Status.Glass)) damage *= 2;
@@ -1123,7 +1128,7 @@ public sealed class Wild3Battle
     }
 
     /// <summary>Executes one enemy's magic attack using its retail <c>MAG</c> stat against <paramref name="memberIndex"/>.</summary>
-    public int EnemyMagicAttack(int enemyIndex, int memberIndex)
+    public int EnemyMagicAttack(int enemyIndex, int memberIndex, int? actionPower = null)
     {
         if (Outcome != Wild3BattleOutcome.Ongoing) return 0;
         if (enemyIndex < 0 || enemyIndex >= Enemies.Count) return 0;
@@ -1154,7 +1159,8 @@ public sealed class Wild3Battle
         bool fullGuard = _fullGuarding.Remove(memberIndex);
         bool guarding = !fullGuard && _guarding.Remove(memberIndex);
         int mMag = (PartyShielded ? 12 : 16) - (guarding || fullGuard ? 4 : 0);
-        int damage = Math.Max(0, (power * ArcanaPower * mMag / 16 - effMgr) * 3 / 4) * (80 + _random.Next(40)) / 100;
+        int magPower = actionPower is > 0 ? actionPower.Value : ArcanaPower;
+        int damage = Math.Max(0, (power * magPower * mMag / 16 - effMgr) * 3 / 4) * (80 + _random.Next(40)) / 100;
         if (target.ResisterRank > 0) damage = Math.Max(0, damage * Math.Max(20, 100 - target.ResisterRank * 15) / 100);
         if (target.Status.HasFlag(Wild3Status.Glass)) damage *= 2;
         if (fullGuard) damage = damage / 2;
@@ -1167,12 +1173,44 @@ public sealed class Wild3Battle
         return damage;
     }
 
-    /// <summary>Enemy AI turn: chooses between enraged boss telegraphed Charge/AoE, magic, and physical attacks from live state.</summary>
+    /// <summary>
+    /// Enemy AI turn: when retail <see cref="Wild3Enemy.ActionIds"/> and <see cref="Actions"/> are loaded, picks an
+    /// action slot uniformly (<c>SCUS_972.03</c> <c>0x21B950</c>: <c>rand() % actionCount</c>) and executes it using
+    /// its retail <see cref="Wild3ActionRecord"/> (<c>Power</c>, <c>Kind</c>). Falls back to stat-driven AI when no
+    /// retail action table is attached.
+    /// </summary>
     public int EnemyTakeTurn(int enemyIndex, int memberIndex)
     {
         if (enemyIndex < 0 || enemyIndex >= Enemies.Count) return 0;
         Wild3Enemy actor = Enemies[enemyIndex];
         if (!actor.Alive || Outcome != Wild3BattleOutcome.Ongoing) return 0;
+        LastEnemyActionId = -1;
+        LastEnemyActionName = actor.Actions.Count > 0 ? actor.Actions[0] : "";
+        if (actor.ActionIds.Count > 0 && Actions.Count > 0)
+        {
+            int count = Math.Min(actor.ActionIds.Count, 16);
+            int slot = _random.Next(count);
+            int actionId = actor.ActionIds[slot];
+            LastEnemyActionId = actionId;
+            if (slot < actor.Actions.Count) LastEnemyActionName = actor.Actions[slot];
+            if (GetActionRecord(actionId) is { } rec)
+            {
+                if (rec.Power == 0)
+                {
+                    LastAttackEvaded = false;
+                    LastCounterDamage = 0;
+                    LastReflectedDamage = 0;
+                    if (!string.IsNullOrEmpty(LastEnemyActionName))
+                        _log.Add($"{actor.Name}: {LastEnemyActionName}");
+                    Turn++;
+                    EvaluateOutcome();
+                    return 0;
+                }
+                return rec.Kind == 1
+                    ? EnemyMagicAttack(enemyIndex, memberIndex, rec.Power)
+                    : EnemyAttack(enemyIndex, memberIndex, rec.Power);
+            }
+        }
         if (IsBossBattle && actor.Enraged)
         {
             if (actor.Charged)
