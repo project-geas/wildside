@@ -700,24 +700,35 @@ public sealed class Wild3Battle
         return code;
     }
 
-    /// <summary>Grants Force Points to <paramref name="member"/>, halving gains while afflicted with retail <see cref="Wild3Status.Misery"/>.</summary>
+    /// <summary>
+    /// Grants Force Points to <paramref name="member"/>: adds <c>+FpAdvanceRank</c> (<c>#38 FP Plus</c>,
+    /// <c>SCUS_972.03</c> <c>0x1FDB58..0x1FDBC4</c>), then halves gains while afflicted with <see cref="Wild3Status.Misery"/>.
+    /// </summary>
     private static void GainForcePoints(Wild3PartyMember member, int baseGain)
     {
         if (baseGain <= 0) return;
-        int gain = member.Status.HasFlag(Wild3Status.Misery) ? Math.Max(1, baseGain / 2) : baseGain;
+        int adjusted = baseGain + Math.Max(0, member.FpAdvanceRank);
+        int gain = member.Status.HasFlag(Wild3Status.Misery) ? Math.Max(1, adjusted / 2) : adjusted;
         member.Fp = Math.Min(100, member.Fp + gain);
     }
 
-    private int ApplyElementalHit(int baseDamage, Wild3Element element, Wild3Enemy target)
+    /// <summary>
+    /// Retail elemental weakness multiplier (<c>SCUS_972.03</c> <c>0x2134EC..0x213554</c>):
+    /// <c>(int)(baseDamage * (3.0f + 0.25f * weaknessRank))</c> using Personal Skill <c>#40</c> (<c>0x28 Weakness</c>).
+    /// </summary>
+    public static int RetailWeaknessDamage(int baseDamage, int weaknessRank = 0) =>
+        Math.Max(1, (int)(baseDamage * (3.0f + 0.25f * Math.Max(0, weaknessRank))));
+
+    private int ApplyElementalHit(int baseDamage, Wild3Element element, Wild3Enemy target, int weaknessRank = 0)
     {
         Wild3Affinity aff = target.AffinityOf(element);
         LastElementalAffinity = aff;
         switch (aff)
         {
-            // the executable's affinity step (0x2134E4): weak triples, resist divides by 3, null zeroes, absorb heals
+            // the executable's affinity step (0x2134E4): weak multiplies by 3.0 + 0.25*PS#40, resist divides by 3, null zeroes, absorb heals
             case Wild3Affinity.Weak:
             {
-                int dmg = Math.Max(1, baseDamage * 3);
+                int dmg = RetailWeaknessDamage(baseDamage, weaknessRank);
                 target.Hp = Math.Max(0, target.Hp - dmg);
                 return dmg;
             }

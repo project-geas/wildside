@@ -1610,11 +1610,11 @@ public partial class StageSceneContracts : Node
                 throw new InvalidOperationException("Wild3Executable.MediumArcanaFpTable did not match 0x004DDB90.");
             if (catalog.ItemNames.Count != 256 || catalog.ItemNames[0] != "Heal Berry")
                 throw new InvalidOperationException("Wild3Catalog did not read the 256 retail item names.");
-            if (catalog.PersonalSkillNames.Count != 58 || catalog.PersonalSkillNames[21] != "Counterattack"
-                || catalog.PersonalSkillNames[23] != "Defender" || catalog.PersonalSkillNames[47] != "EXP Boost"
-                || catalog.PersonalSkillNames[48] != "Gella Boost" || catalog.PersonalSkillNames[53] != "Initiative"
-                || catalog.PersonalSkillNames[57] != "Gun Hero")
-                throw new InvalidOperationException("Wild3Catalog.PersonalSkillNames did not match 0x002E4F9C.");
+            if (catalog.PersonalSkillNames.Count != 60 || catalog.PersonalSkillNames[23] != "Counterattack"
+                || catalog.PersonalSkillNames[25] != "Defender" || catalog.PersonalSkillNames[38] != "FP Plus"
+                || catalog.PersonalSkillNames[40] != "Weakness" || catalog.PersonalSkillNames[53] != "Eagle Eye"
+                || catalog.PersonalSkillNames[55] != "Initiative" || catalog.PersonalSkillNames[59] != "Gun Hero")
+                throw new InvalidOperationException("Wild3Catalog.PersonalSkillNames did not match 0x002E4F94 (60 entries aligned with 0x004DDBF0).");
 
             var battleScene = GD.Load<PackedScene>(Scenes.Battle.BattleScene.Scene).Instantiate<Scenes.Battle.BattleScene>();
             AddChild(battleScene);

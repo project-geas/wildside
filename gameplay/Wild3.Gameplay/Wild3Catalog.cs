@@ -84,8 +84,8 @@ public sealed class Wild3Catalog
     public const int ArcanaNameStride = 19;
     public const int ArcanaNameCount = 48;
 
-    public const uint PersonalSkillNameTableAddress = 0x002E4F9C;
-    public const int PersonalSkillNameCount = 58;
+    public const uint PersonalSkillNameTableAddress = 0x002E4F94;
+    public const int PersonalSkillNameCount = 60;
 
     /// <summary>The 4 playable party member names from <c>0x002D43F8</c>.</summary>
     public IReadOnlyList<string> PartyNames { get; }
@@ -114,7 +114,7 @@ public sealed class Wild3Catalog
     /// <summary>The 48 retail Arcana names from <c>0x002D5320</c> (19-byte stride: Petrify, Shield, Protect, ...).</summary>
     public IReadOnlyList<string> ArcanaNames { get; }
 
-    /// <summary>All 58 retail Personal Skill names from <c>0x002E4F9C</c> (Status Ward .. Gun Hero).</summary>
+    /// <summary>All 60 retail Personal Skill names from <c>0x002E4F94</c> (60 Status Ward .. Gun Hero), aligned 1-to-1 with <c>0x004DDBF0</c>.</summary>
     public IReadOnlyList<string> PersonalSkillNames { get; }
 
     public Wild3Catalog(byte[] executable)
