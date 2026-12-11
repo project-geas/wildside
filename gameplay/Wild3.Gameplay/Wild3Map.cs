@@ -408,6 +408,26 @@ public sealed class Wild3Map
         return pitch > 0 && distance > 0 && focal > 0 ? (pitch, distance, focal) : null;
     }
 
+    /// <summary>
+    /// The slice's character light tint, block 1's halfwords 9 to 11 (<c>0x663F62..0x663F66</c>): the executable
+    /// (<c>0x164DF8..0x164EC8</c>) maps the sentinel <c>4096</c> (<c>0x1000</c>) to <c>100</c> and divides each
+    /// channel by <c>100.0f</c> before writing it to the four Drifter actors. Returns <c>(1, 1, 1)</c> when block 1
+    /// is short.
+    /// </summary>
+    public (float R, float G, float B) CharacterLightTint(Wild3MapSlice slice)
+    {
+        if (slice.Blocks.Count <= 1) return (1f, 1f, 1f);
+        byte[] head = Block(slice, 1);
+        if (head.Length < 24) return (1f, 1f, 1f);
+        static float Channel(ReadOnlySpan<byte> span)
+        {
+            short raw = BinaryPrimitives.ReadInt16LittleEndian(span);
+            if (raw == 4096) raw = 100;
+            return Math.Clamp(raw / 100f, 0f, 2f);
+        }
+        return (Channel(head.AsSpan(18)), Channel(head.AsSpan(20)), Channel(head.AsSpan(22)));
+    }
+
     private const int EncounterHeaderBytes = 80;
     private const int EncounterGroupHeaderBytes = 16;
 

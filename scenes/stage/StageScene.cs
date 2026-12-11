@@ -2658,8 +2658,37 @@ public partial class StageScene : Node3D
             Vector3 center = bounds.Position + bounds.Size * 0.5f;
             mi.Scale = new Vector3(sc, sc, sc);
             mi.Position = new Vector3(-center.X * sc, -bounds.Position.Y * sc, -center.Z * sc);
+            ApplySliceCharacterLightTint(mi);
         }
         SyncFieldTransportVisual();
+    }
+
+    /// <summary>
+    /// Applies the active slice's retail block 1 character light tint (<c>SCUS_972.03</c> <c>0x164DF8..0x164EC8</c>)
+    /// to <paramref name="mi"/> via surface overrides so cached drifter meshes are never mutated in place.
+    /// </summary>
+    private void ApplySliceCharacterLightTint(MeshInstance3D mi)
+    {
+        if (mi.Mesh is not { } mesh) return;
+        (float r, float g, float b) = !InOverworld && _map is { } m && StageSlice >= 0 && StageSlice < m.Slices.Count
+            ? m.CharacterLightTint(m.Slices[StageSlice])
+            : (1f, 1f, 1f);
+        bool neutral = MathF.Abs(r - 1f) < 0.001f && MathF.Abs(g - 1f) < 0.001f && MathF.Abs(b - 1f) < 0.001f;
+        int surfCount = mesh.GetSurfaceCount();
+        for (int s = 0; s < surfCount; s++)
+        {
+            if (neutral)
+            {
+                mi.SetSurfaceOverrideMaterial(s, null);
+                continue;
+            }
+            if (mesh.SurfaceGetMaterial(s) is StandardMaterial3D src
+                && src.Duplicate() is StandardMaterial3D tinted)
+            {
+                tinted.AlbedoColor = new Color(src.AlbedoColor.R * r, src.AlbedoColor.G * g, src.AlbedoColor.B * b, src.AlbedoColor.A);
+                mi.SetSurfaceOverrideMaterial(s, tinted);
+            }
+        }
     }
 
     private void SyncFieldTransportVisual()
