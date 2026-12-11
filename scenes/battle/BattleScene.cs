@@ -729,6 +729,7 @@ public partial class BattleScene : Control
                     // a shard turned edge-on to the light goes dark, as retail's do
                     shade = 0.25f + 0.75f * MathF.Abs(tumble);
                 }
+                if (MathF.Abs(tumble) < 0.01f) continue;
                 float scale = age > 0f ? 1f - 0.35f * age / Fall : 1f;
                 for (int k = 0; k < 3; k++)
                 {
@@ -2092,7 +2093,7 @@ public partial class BattleScene : Control
         bool? formationBoss = formationId is { } fid && _content.Executable is { } fExe
             ? fExe.FormationIsBoss(fid) || fExe.FormationEscapeBlocked(fid)
             : null;
-        Battle = new Wild3Battle(formationId ?? monsterIds[0], _content.World, enemies, isBossBattle: formationBoss, initiative: initiative, actions: _content.Executable?.Actions);
+        Battle = new Wild3Battle(formationId ?? monsterIds[0], _content.World, enemies, isBossBattle: formationBoss, initiative: initiative, actions: _content.Executable?.Actions, mediumStatBonuses: _content.Executable?.MediumStatBonuses);
         BattleCamera = formationId is { } idForCamera ? _content.Executable?.FormationCamera(idForCamera) ?? 0 : 0;
         _battleCameraTurn = 0f;
         _activeMember = 0;
@@ -2993,7 +2994,7 @@ public partial class BattleScene : Control
             if (q.MemberIndex < 0 || q.MemberIndex >= _content.World.Party.Count) continue;
             Wild3PartyMember pm = _content.World.Party[q.MemberIndex];
             if (pm.Hp <= 0) continue;
-            int rfx = pm.Rfx + Wild3World.ResolveGear(pm.EquippedGearId).BonusRfx + Wild3World.TotalMediumBonus(pm).Rfx + _cfRng.Next(-3, 4);
+            int rfx = pm.Rfx + Wild3World.ResolveGear(pm.EquippedGearId).BonusRfx + Wild3World.TotalMediumBonus(pm, _content.Executable?.MediumStatBonuses).Rfx + _cfRng.Next(-3, 4);
             steps.Add(new BattleExecStep(true, q.MemberIndex, q.Kind, q.TargetIndex, q.Param, rfx));
         }
         for (int ei = 0; ei < battle.Enemies.Count; ei++)

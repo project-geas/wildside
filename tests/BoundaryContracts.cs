@@ -2799,6 +2799,22 @@ public partial class BoundaryContracts : Node
                     || shopDisc.Stock[0].BuyPrice != 10 || shopDisc.Stock[1].BuyPrice != 600)
                     throw new InvalidOperationException("Retail shop pricing (0x002E7A88 / 0x18CF00) mismatch.");
             }
+            // Wave 6: Wild3Battle consumes MediumStatBonuses (0x004DD5C0) for percentage ATT scaling in live combat.
+            {
+                var medTbl = new Wild3MediumStatPercent[12];
+                medTbl[2] = new Wild3MediumStatPercent(30, 0, 0, 0, 0, 0, 0, 0); // Moor Gault (+30% ATT)
+                var wB1 = new Wild3World(16);
+                wB1.Party.Add(new Wild3PartyMember("Virginia", 20, 400, 100, 50, 40) { Attack = 100 });
+                var bPlain = new Wild3Battle(0, wB1, [new Wild3Enemy("Dummy", 5000, 10, 20, 10, 10)], randomSeed: 4, mediumStatBonuses: medTbl);
+                int dmgPlain = bPlain.PartyAttack(0, 0);
+                var wB2 = new Wild3World(16);
+                wB2.Party.Add(new Wild3PartyMember("Virginia", 20, 400, 100, 50, 40) { Attack = 100 });
+                wB2.EquipMediumSlot(0, 0, 1); // Moor Gault (+30% ATT -> +30 ATT)
+                var bBuff = new Wild3Battle(0, wB2, [new Wild3Enemy("Dummy", 5000, 10, 20, 10, 10)], randomSeed: 4, mediumStatBonuses: medTbl);
+                int dmgBuff = bBuff.PartyAttack(0, 0);
+                if (dmgBuff <= dmgPlain)
+                    throw new InvalidOperationException($"Wild3Battle must apply retail Medium percentage bonuses (0x004DD5C0): plain={dmgPlain}, buff={dmgBuff}.");
+            }
             GD.Print("BOUNDARY_CONTRACTS_OK: the script libraries name no engine type; the interpreter runs, budgets, calls and faults with the script address; the scanner lists the opcodes a program uses");
             GetTree().Quit(0);
         }

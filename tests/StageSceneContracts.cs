@@ -1449,7 +1449,8 @@ public partial class StageSceneContracts : Node
             overlayContent.World.SetItemCount(Wild3ItemIds.HealBerry, 0);
             if (scene.CampMenuOpen)
                 throw new InvalidOperationException("OpenShop must close any open Camp overlay so overlays never stack.");
-            if (scene.BuySelectedShopBulk(5) != 5 || scene.SellSelectedShopBulk(5) != 125 || overlayContent.World.GetItemCount(Wild3ItemIds.HealBerry) != 0)
+            // Retail 0x002E7A88 Heal Berry price is 20G -> SellPrice is 10G -> x5 sell yields 50G.
+            if (scene.BuySelectedShopBulk(5) != 5 || scene.SellSelectedShopBulk(5) != 50 || overlayContent.World.GetItemCount(Wild3ItemIds.HealBerry) != 0)
                 throw new InvalidOperationException("StageScene Shop bulk buy/sell x5 round-trip failed.");
             overlayContent.World.SetItemCount(Wild3ItemIds.HealBerry, 99);
             int gellaAtCap = overlayContent.World.Gella;
@@ -1599,6 +1600,10 @@ public partial class StageSceneContracts : Node
             if (exe.ItemRecords.Count != 256 || exe.ItemRecords[0].Price != 20 || exe.ItemRecords[1].Price != 40
                 || exe.ItemRecords[2].Price != 1200 || exe.ItemRecords[3].Price != 30)
                 throw new InvalidOperationException("Wild3Executable.ItemRecords did not match 0x002E7A88.");
+            if (exe.PersonalSkills.Count != 60 || exe.PersonalSkills[0] != new Wild3PersonalSkillRecord(1, 4, 37, 4)
+                || exe.PersonalSkills[53] != new Wild3PersonalSkillRecord(3, 1, 85, 2)
+                || exe.PersonalSkills[59] != new Wild3PersonalSkillRecord(100, 1, 91, 0))
+                throw new InvalidOperationException("Wild3Executable.PersonalSkills did not match 0x004DDBF0.");
             if (catalog.ItemNames.Count != 256 || catalog.ItemNames[0] != "Heal Berry")
                 throw new InvalidOperationException("Wild3Catalog did not read the 256 retail item names.");
 
@@ -2398,6 +2403,7 @@ public partial class StageSceneContracts : Node
             if (battleScene.ExecuteSelectedForceArt() <= 0)
                 throw new InvalidOperationException("BattleScene ExecuteSelectedForceArt (Valiant) failed.");
             battleScene.CycleForceArt(1); // Double Command
+            battleScene.StartEncounter(8);
             foreach (var pm in content.World.Party) { pm.Hp = pm.MaxHp; pm.Fp = 100; pm.Bullets = pm.MaxBullets; }
             if (battleScene.ExecuteSelectedForceArt() <= 0)
                 throw new InvalidOperationException("BattleScene ExecuteSelectedForceArt (Double Command) failed.");

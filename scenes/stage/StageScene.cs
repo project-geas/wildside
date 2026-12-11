@@ -3038,7 +3038,9 @@ public partial class StageScene : Node3D
     {
         if (_shopPanel is null) return;
         _shopKind = 0;
-        _activeShop = shop ?? Wild3Shop.CreateDefaultTownShop();
+        IReadOnlyList<Wild3ItemRecord>? retailItems = _content.Executable?.ItemRecords;
+        bool hasDiscount = _content.World.GetItemCount(0x9A) > 0;
+        _activeShop = shop ?? Wild3Shop.CreateDefaultTownShop(retailItems, hasDiscount);
         _selectedShopIndex = 0;
         _shopStatus = "";
         if (_campPanel is { Visible: true })
@@ -3059,10 +3061,10 @@ public partial class StageScene : Node3D
         _shopKind = ((_shopKind + delta) % 4 + 4) % 4;
         _activeShop = _shopKind switch
         {
-            1 => Wild3Shop.CreateBlackMarketShop(),
-            2 => Wild3Shop.CreateGearShop(),
-            3 => Wild3Shop.CreateStatusRemedyShop(),
-            _ => Wild3Shop.CreateDefaultTownShop(),
+            1 => Wild3Shop.CreateBlackMarketShop(_content.Executable?.ItemRecords, _content.World.GetItemCount(0x9A) > 0),
+            2 => Wild3Shop.CreateGearShop(_content.Executable?.ItemRecords, _content.World.GetItemCount(0x9A) > 0),
+            3 => Wild3Shop.CreateStatusRemedyShop(_content.Executable?.ItemRecords, _content.World.GetItemCount(0x9A) > 0),
+            _ => Wild3Shop.CreateDefaultTownShop(_content.Executable?.ItemRecords, _content.World.GetItemCount(0x9A) > 0),
         };
         _selectedShopIndex = 0;
         _shopStatus = "";

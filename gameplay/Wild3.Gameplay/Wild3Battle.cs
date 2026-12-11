@@ -279,16 +279,23 @@ public sealed class Wild3Battle
     /// <summary>Retail battle action records read from <c>SCUS_972.03</c> (<c>0x00468950</c>), when supplied.</summary>
     public IReadOnlyList<Wild3ActionRecord> Actions { get; }
 
+    /// <summary>Retail Guardian Medium percentage stat table from <c>SCUS_972.03</c> (<c>0x004DD5C0</c>), when supplied.</summary>
+    public IReadOnlyList<Wild3MediumStatPercent> MediumStatBonuses { get; }
+
+    private Wild3MediumBonus MediumBonus(Wild3PartyMember member) =>
+        Wild3World.TotalMediumBonus(member, MediumStatBonuses.Count >= 12 ? MediumStatBonuses : null);
+
     /// <summary>Returns the retail action record for <paramref name="actionId"/>, or <c>null</c> when unavailable.</summary>
     public Wild3ActionRecord? GetActionRecord(int actionId) =>
         actionId >= 0 && actionId < Actions.Count ? Actions[actionId] : null;
 
-    public Wild3Battle(int formationId, Wild3World world, IReadOnlyList<Wild3Enemy> enemies, int randomSeed = 0, bool? isBossBattle = null, Wild3EncounterInitiative initiative = Wild3EncounterInitiative.Normal, IReadOnlyList<Wild3ActionRecord>? actions = null)
+    public Wild3Battle(int formationId, Wild3World world, IReadOnlyList<Wild3Enemy> enemies, int randomSeed = 0, bool? isBossBattle = null, Wild3EncounterInitiative initiative = Wild3EncounterInitiative.Normal, IReadOnlyList<Wild3ActionRecord>? actions = null, IReadOnlyList<Wild3MediumStatPercent>? mediumStatBonuses = null)
     {
         FormationId = formationId;
         World = world;
         _enemies = [.. enemies];
         Actions = actions ?? [];
+        MediumStatBonuses = mediumStatBonuses ?? [];
         IsHorsebackBattle = world.ActiveTransport == Wild3Transport.Horse;
         IsSandcraftBattle = world.ActiveTransport == Wild3Transport.Sandcraft;
         IsLombardiaBattle = world.ActiveTransport == Wild3Transport.Lombardia;
@@ -591,7 +598,7 @@ public sealed class Wild3Battle
             Wild3PartyMember m = World.Party[i];
             if (m.Hp > 0)
             {
-                int baseRfx = m.Rfx + Wild3World.ResolveGear(m.EquippedGearId).BonusRfx + Wild3World.TotalMediumBonus(m).Rfx + (IsHorsebackBattle ? 15 + World.HorseStaminaLevel * 5 : 0) + (IsLombardiaBattle ? 20 + World.LombardiaLevel * 6 : 0);
+                int baseRfx = m.Rfx + Wild3World.ResolveGear(m.EquippedGearId).BonusRfx + MediumBonus(m).Rfx + (IsHorsebackBattle ? 15 + World.HorseStaminaLevel * 5 : 0) + (IsLombardiaBattle ? 20 + World.LombardiaLevel * 6 : 0);
                 if (_hasted.Contains(i)) baseRfx = baseRfx * 3 / 2;
                 int rfx = _accelerated.Contains(i) ? 999 : baseRfx;
                 order.Add(new Wild3TurnActor(true, i, m.Name, rfx));
@@ -760,7 +767,7 @@ public sealed class Wild3Battle
         if (actor.Status.HasFlag(Wild3Status.Confusion) && _random.Next(100) < 50) { Turn++; return 0; }
         actor.Bullets--;
         int effDef = target.DefenseHalved ? target.Defense / 2 : target.Defense;
-        Wild3MediumBonus med = Wild3World.TotalMediumBonus(actor);
+        Wild3MediumBonus med = MediumBonus(actor);
         int effAtk = actor.Attack + med.Atp;
         int sandcraftCritBonus = 0;
         if (IsLombardiaBattle) effAtk += 10 + World.LombardiaLevel * 10;
@@ -816,7 +823,7 @@ public sealed class Wild3Battle
         int shots = actor.Bullets;
         actor.Bullets = 0;
         actor.Fp -= fpCost;
-        int effAtk = actor.Attack + Wild3World.TotalMediumBonus(actor).Atp + (IsSandcraftBattle ? World.SandcraftCannonLevel * 12 : 0) + (IsLombardiaBattle ? 10 + World.LombardiaLevel * 10 : 0);
+        int effAtk = actor.Attack + MediumBonus(actor).Atp + (IsSandcraftBattle ? World.SandcraftCannonLevel * 12 : 0) + (IsLombardiaBattle ? 10 + World.LombardiaLevel * 10 : 0);
         int effDef = target.DefenseHalved ? target.Defense / 2 : target.Defense;
         bool hyper = _hyper.Remove(memberIndex);
         bool inspired = _inspired.Contains(memberIndex);
@@ -981,7 +988,7 @@ public sealed class Wild3Battle
         {
             Wild3Enemy enemy = Enemies[ei];
             if (!enemy.Alive) continue;
-            int effMag = actor.SpellPower + Wild3World.TotalMediumBonus(actor).Mag;
+            int effMag = actor.SpellPower + MediumBonus(actor).Mag;
             int effMdf = enemy.MagicDefenseHalved ? enemy.MagicDefense / 2 : enemy.MagicDefense;
             // the executable's summon (kind 3, 0x212FE4): (MAG x power - MGR), times the caster's 9942 in hundredths, the
             // FP spent, then 80 to 119 percent; read power from the action record at 0x468950 when loaded.
@@ -1007,7 +1014,7 @@ public sealed class Wild3Battle
     {
         if (!IsLombardiaBattle || !TryResolvePartyMember(memberIndex, out Wild3PartyMember actor, fpCost)) return 0;
         actor.Fp -= fpCost;
-        Wild3MediumBonus med = Wild3World.TotalMediumBonus(actor);
+        Wild3MediumBonus med = MediumBonus(actor);
         int power = actor.Attack + actor.Level * 2 + med.Atp + med.Mag + 25 + World.LombardiaLevel * 20;
         int total = 0;
         foreach (Wild3Enemy enemy in _enemies)
@@ -1080,7 +1087,7 @@ public sealed class Wild3Battle
         LastAttackEvaded = false;
         LastCounterDamage = 0;
         LastReflectedDamage = 0;
-        Wild3MediumBonus targetMed = Wild3World.TotalMediumBonus(target);
+        Wild3MediumBonus targetMed = MediumBonus(target);
         int horseEva = (IsHorsebackBattle ? World.HorseStaminaLevel * 4 : 0) + (IsLombardiaBattle ? 10 + World.LombardiaLevel * 5 : 0);
         if (!target.Status.HasFlag(Wild3Status.Sleep) && !target.Status.HasFlag(Wild3Status.Paralysis))
         {
@@ -1162,7 +1169,7 @@ public sealed class Wild3Battle
             Turn++; EvaluateOutcome(); return 0;
         }
         int power = Math.Max(actor.Magic, actor.Attack);
-        int effMgr = target.SpellDefense + Wild3World.ResolveGear(target.EquippedGearId).BonusDefense + Wild3World.TotalMediumBonus(target).Mgr + (IsSandcraftBattle ? World.SandcraftHullLevel * 10 : 0) + (IsLombardiaBattle ? 12 + World.LombardiaLevel * 10 : 0);
+        int effMgr = target.SpellDefense + Wild3World.ResolveGear(target.EquippedGearId).BonusDefense + MediumBonus(target).Mgr + (IsSandcraftBattle ? World.SandcraftHullLevel * 10 : 0) + (IsLombardiaBattle ? 12 + World.LombardiaLevel * 10 : 0);
         if (actor.Enraged) power = power * 5 / 4;
         if (actor.Charged) { power = power * 3 / 2; actor.Charged = false; }
         // the executable's spell (0x212458, 0x212A48, 0x212B48): (MAG x power x m / 16 - MGR) x 3/4 at 80 to 119 percent,
@@ -1299,7 +1306,7 @@ public sealed class Wild3Battle
         int bestSlot = element == Wild3Element.None ? SelectBestMediumSlot(memberIndex, enemyIndex) : -1;
         Wild3Element elem = element != Wild3Element.None ? element : (bestSlot >= 0 ? Wild3Catalog.GuardianElement(actor.GetMediumSlot(bestSlot)) : Wild3Element.None);
         int effMDef = target.MagicDefenseHalved ? target.MagicDefense / 2 : target.MagicDefense;
-        int effMag = actor.SpellPower + Wild3World.TotalMediumBonus(actor).Mag;
+        int effMag = actor.SpellPower + MediumBonus(actor).Mag;
         int arcanaPower = power is > 0 ? power.Value : ArcanaPower;
         // the executable's spell damage (0x212B48): (MAG x power - MGR) x 3/4, at least 0, then 80 to 119 percent
         int baseDmg = Math.Max(0, (effMag * arcanaPower - effMDef) * 3 / 4) * (80 + _random.Next(40)) / 100;
@@ -1388,7 +1395,7 @@ public sealed class Wild3Battle
         if (!TryResolvePartyAndEnemy(memberIndex, enemyIndex, out Wild3PartyMember actor, out Wild3Enemy target, fpCost) || actor.Bullets <= 0) return 0;
         actor.Bullets--;
         actor.Fp -= fpCost;
-        int effAtk = actor.Attack + Wild3World.TotalMediumBonus(actor).Atp + (IsSandcraftBattle ? World.SandcraftCannonLevel * 12 : 0) + (IsLombardiaBattle ? 10 + World.LombardiaLevel * 10 : 0);
+        int effAtk = actor.Attack + MediumBonus(actor).Atp + (IsSandcraftBattle ? World.SandcraftCannonLevel * 12 : 0) + (IsLombardiaBattle ? 10 + World.LombardiaLevel * 10 : 0);
         int effDef = target.DefenseHalved ? target.Defense / 2 : target.Defense;
         int baseDmg = Math.Max(0, effAtk * AttackPower - effDef) * (80 + _random.Next(40)) / 100;
         if (actor.AttackerRank > 0) baseDmg = baseDmg * (100 + actor.AttackerRank * 10) / 100;
@@ -1420,7 +1427,7 @@ public sealed class Wild3Battle
         foreach (Wild3Enemy enemy in Enemies)
         {
             if (!enemy.Alive) continue;
-            int effMag = actor.SpellPower + Wild3World.TotalMediumBonus(actor).Mag;
+            int effMag = actor.SpellPower + MediumBonus(actor).Mag;
             int effMDef = enemy.MagicDefenseHalved ? enemy.MagicDefense / 2 : enemy.MagicDefense;
             // the executable's spell damage runs once a target and holds no count of targets (0x212B48), so each enemy
             // takes what the spell alone would deal it
@@ -1509,7 +1516,7 @@ public sealed class Wild3Battle
     {
         if (!TryResolvePartyAndEnemy(memberIndex, enemyIndex, out Wild3PartyMember actor, out Wild3Enemy target, 100) || actor.Bullets != 0) return 0;
         actor.Fp = 0;
-        int effAtk = actor.Attack + Wild3World.TotalMediumBonus(actor).Atp;
+        int effAtk = actor.Attack + MediumBonus(actor).Atp;
         int perHit = Math.Max(1, effAtk * 2);
         perHit = ApplyArmDamageModifiers(memberIndex, actor, perHit, _hyper.Remove(memberIndex));
         int totalDamage = perHit * 5;
@@ -1527,7 +1534,7 @@ public sealed class Wild3Battle
         actor.Fp -= fpCost;
         int shots = Math.Min(2, actor.Bullets);
         actor.Bullets -= shots;
-        int effAtk = actor.Attack + Wild3World.TotalMediumBonus(actor).Atp + (IsSandcraftBattle ? World.SandcraftCannonLevel * 12 : 0) + (IsLombardiaBattle ? 10 + World.LombardiaLevel * 10 : 0);
+        int effAtk = actor.Attack + MediumBonus(actor).Atp + (IsSandcraftBattle ? World.SandcraftCannonLevel * 12 : 0) + (IsLombardiaBattle ? 10 + World.LombardiaLevel * 10 : 0);
         int effDef = target.DefenseHalved ? target.Defense / 2 : target.Defense;
         bool hyper = _hyper.Remove(memberIndex);
         bool inspired = _inspired.Contains(memberIndex);
@@ -1554,7 +1561,7 @@ public sealed class Wild3Battle
         if (!TryResolvePartyPair(memberIndex, targetMember, out Wild3PartyMember actor, out Wild3PartyMember target, fpCost)) return 0;
         if (target.Hp >= target.MaxHp || target.Status.HasFlag(Wild3Status.Disease)) return 0;
         actor.Fp -= fpCost;
-        int heal = 80 + actor.Level * 20 + Wild3World.TotalMediumBonus(actor).Mag * 8;
+        int heal = 80 + actor.Level * 20 + MediumBonus(actor).Mag * 8;
         if (actor.SorceryRank > 0) heal = heal * (100 + actor.SorceryRank * 15) / 100;
         int before = target.Hp;
         target.Hp = Math.Min(target.MaxHp, target.Hp + heal);
@@ -1637,7 +1644,7 @@ public sealed class Wild3Battle
         {
             Wild3PartyMember target = World.Party[i];
             if (target.Hp <= 0) continue;
-            int effDef = target.Defense + Wild3World.ResolveGear(target.EquippedGearId).BonusDefense + Wild3World.TotalMediumBonus(target).Dfp + (IsSandcraftBattle ? World.SandcraftHullLevel * 10 : 0) + (IsLombardiaBattle ? 12 + World.LombardiaLevel * 10 : 0);
+            int effDef = target.Defense + Wild3World.ResolveGear(target.EquippedGearId).BonusDefense + MediumBonus(target).Dfp + (IsSandcraftBattle ? World.SandcraftHullLevel * 10 : 0) + (IsLombardiaBattle ? 12 + World.LombardiaLevel * 10 : 0);
             bool fullGuard = _fullGuarding.Remove(i);
             bool guarding = !fullGuard && _guarding.Remove(i);
             int mPhys = (PartyProtected ? 12 : 16) - (guarding || fullGuard ? 4 : 0);
@@ -1682,7 +1689,7 @@ public sealed class Wild3Battle
     {
         if (!TryResolvePartyAndEnemy(memberIndex, enemyIndex, out Wild3PartyMember actor, out Wild3Enemy target, fpCost)) return 0;
         actor.Fp -= fpCost;
-        int effAtk = (actor.Attack + Wild3World.TotalMediumBonus(actor).Atp) * (100 + actor.AttackerRank * 10) / 100;
+        int effAtk = (actor.Attack + MediumBonus(actor).Atp) * (100 + actor.AttackerRank * 10) / 100;
         if (_inspired.Contains(memberIndex)) effAtk = effAtk * 3 / 2;
         if (_hyper.Remove(memberIndex)) effAtk *= 2;
         int effDef = target.DefenseHalved ? target.Defense / 2 : target.Defense;
@@ -1939,7 +1946,7 @@ public sealed class Wild3Battle
         if (alive == 0) return 0;
         a.Fp -= fpCost;
         int total = 0;
-        int effAtk = (a.Attack + Wild3World.TotalMediumBonus(a).Atp) * (100 + a.AttackerRank * 10) / 100;
+        int effAtk = (a.Attack + MediumBonus(a).Atp) * (100 + a.AttackerRank * 10) / 100;
         if (_inspired.Contains(memberIndex)) effAtk = effAtk * 3 / 2;
         if (_hyper.Remove(memberIndex)) effAtk *= 2;
         int share = Math.Max(1, effAtk * 3 / alive);
@@ -2006,7 +2013,7 @@ public sealed class Wild3Battle
     {
         if (!TryResolvePartyAndEnemy(memberIndex, enemyIndex, out Wild3PartyMember a, out Wild3Enemy t, fpCost) || a.Bullets <= 0) return 0;
         a.Bullets--; a.Fp -= fpCost;
-        int effAtk = a.Attack + Wild3World.TotalMediumBonus(a).Atp;
+        int effAtk = a.Attack + MediumBonus(a).Atp;
         int effDef = (t.DefenseHalved ? t.Defense / 2 : t.Defense) / 2;
         int dmg = Math.Max(0, effAtk * AttackPower - effDef) * (80 + _random.Next(40)) / 100;
         dmg = ApplyArmDamageModifiers(memberIndex, a, dmg, _hyper.Remove(memberIndex));
@@ -2018,7 +2025,7 @@ public sealed class Wild3Battle
     {
         if (!TryResolvePartyMember(memberIndex, out Wild3PartyMember a, fpCost) || a.Bullets < 2) return 0;
         a.Bullets -= 2; a.Fp -= fpCost;
-        int effAtk = a.Attack + Wild3World.TotalMediumBonus(a).Atp;
+        int effAtk = a.Attack + MediumBonus(a).Atp;
         bool isHyper = _hyper.Remove(memberIndex);
         int total = 0;
         foreach (Wild3Enemy e in Enemies)
@@ -2082,10 +2089,10 @@ public sealed class Wild3Battle
         Wild3Enemy t = Enemies[enemyIndex];
         if (a.Hp <= 0 || b.Hp <= 0 || !t.Alive || a.Fp < 25 || b.Fp < 25 || a.Bullets <= 0 || b.Bullets <= 0) return 0;
         a.Fp -= 25; b.Fp -= 25; a.Bullets--; b.Bullets--;
-        int atkA = (a.Attack + Wild3World.TotalMediumBonus(a).Atp) * (100 + a.AttackerRank * 10) / 100;
+        int atkA = (a.Attack + MediumBonus(a).Atp) * (100 + a.AttackerRank * 10) / 100;
         if (_inspired.Contains(memberA)) atkA = atkA * 3 / 2;
         if (_hyper.Remove(memberA)) atkA *= 2;
-        int atkB = (b.Attack + Wild3World.TotalMediumBonus(b).Atp) * (100 + b.AttackerRank * 10) / 100;
+        int atkB = (b.Attack + MediumBonus(b).Atp) * (100 + b.AttackerRank * 10) / 100;
         if (_inspired.Contains(memberB)) atkB = atkB * 3 / 2;
         if (_hyper.Remove(memberB)) atkB *= 2;
         int effDef = t.DefenseHalved ? t.Defense / 2 : t.Defense;
