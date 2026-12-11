@@ -188,6 +188,7 @@ public sealed class Wild3Battle
     private readonly HashSet<int> _inspired = [];
     private readonly HashSet<int> _reflecting = [];
     private readonly HashSet<int> _fledEnemies = [];
+    private readonly HashSet<int> _luckyShotKills = [];
     private readonly List<int> _droppedItems = [];
 
     /// <summary>The most items one victory leaves: the executable counts its spoils at 0x5BECEE and stops at 24.</summary>
@@ -969,8 +970,9 @@ public sealed class Wild3Battle
         int summonActionId = Wild3Catalog.GuardianSummonActionId(medId);
         int summonPower = GetActionRecord(summonActionId) is { Power: > 0 } rec ? rec.Power : SummonPower;
         int totalDamage = 0;
-        foreach (Wild3Enemy enemy in Enemies)
+        for (int ei = 0; ei < Enemies.Count; ei++)
         {
+            Wild3Enemy enemy = Enemies[ei];
             if (!enemy.Alive) continue;
             int effMag = actor.SpellPower + Wild3World.TotalMediumBonus(actor).Mag;
             int effMdf = enemy.MagicDefenseHalved ? enemy.MagicDefense / 2 : enemy.MagicDefense;
@@ -979,6 +981,8 @@ public sealed class Wild3Battle
             int baseDmg = Math.Max(0, (effMag * summonPower - effMdf) * spent / 100) * (80 + _random.Next(40)) / 100;
             if (actor.SorceryRank > 0) baseDmg = baseDmg * (100 + actor.SorceryRank * 15) / 100;
             totalDamage += ApplyElementalHit(baseDmg, elem, enemy);
+            // the executable's victory (0x1FF74C): killing blow with action #16 (Lucky Shot) guarantees the item drop
+            if (!enemy.Alive && summonActionId == 16) _luckyShotKills.Add(ei);
         }
         TotalDamageDealt += totalDamage;
         Turn++;
@@ -2231,9 +2235,10 @@ public sealed class Wild3Battle
                 Wild3Enemy enemy = Enemies[ei];
                 totalGella += enemy.GellaReward;
                 totalExp += enemy.ExpReward;
-                // the executable's victory (0x1FF6C4): a number below 100 under the enemy's own rate leaves its item, and
-                // the spoils hold at most 24
-                if (enemy.DropItemId >= 0 && enemy.DropRate > 0 && _droppedItems.Count < SpoilsLimit && _random.Next(100) < enemy.DropRate)
+                // the executable's victory (0x1FF6C4..0x1FF758): a number below 100 under the enemy's own rate leaves its
+                // item, or a killing blow with action #16 (Lucky Shot, 0x1FF74C) guarantees the drop; spoils cap at 24
+                if (enemy.DropItemId >= 0 && _droppedItems.Count < SpoilsLimit
+                    && (_luckyShotKills.Contains(ei) || (enemy.DropRate > 0 && _random.Next(100) < enemy.DropRate)))
                 {
                     World.SetItemCount(enemy.DropItemId, World.GetItemCount(enemy.DropItemId) + 1);
                     _droppedItems.Add(enemy.DropItemId);
