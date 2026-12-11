@@ -2160,3 +2160,24 @@ from `batld04`; its source in the common VU1/GS path remains open.
 - **Formation Boss & No-Escape Flags (`0x209814`)**: bit 0 of a formation's byte 1 blocks escape (`35`, `36`, `37` set;
   `18`, `175`–`180` clear), and bit 7 of byte 0 (`0x80`) marks boss/scripted formations. `Wild3Executable` exposes both
   and `BattleScene` passes them into `Wild3Battle`.
+
+## Retail Pickpocket (0x208DF0), Escape (0x208C20), Monster AI (0x21B950), and Slice Character Light Tint (0x164DF8)
+
+- **Pickpocket (`0x208DF0`–`0x209180`)**: reads `BTLMON.BIN` sub-block 7's two steal slots (`+0x10`/`+0x14` and
+  `+0x12`/`+0x16`), rolls `r = rand() % 100`, checks `r < rate1` for slot 1 and `r < rate1 + rate2` for slot 2, refuses
+  when inventory count is already 99 (`0x63`), and marks actor flag `0x10` (already stolen) so each enemy yields at most
+  one steal. `Wild3MonsterArchive` now parses both slots and `Wild3Battle.PartySteal` follows `0x208DF0` directly.
+- **Escape (`0x208C20`–`0x208D10`)**: rolls `rand() % 100 < actor.FP` (`+0x26D4`), forced to `0` when the formation's
+  escape-blocked bit (`0x44E350` byte 1 bit 0) is set. `Wild3Battle.PartyEscape` implements this directly.
+- **Action Table Wiring (`0x00468950`) & Monster AI (`0x21B950`–`0x21BA50`)**: `Wild3Battle` now accepts
+  `Wild3Executable.Actions` and reads retail `FpMin`/`Power` for Arcana spells (`#26`–`#69`) and Guardian Summons
+  (`#10`–`#21`). For enemy turns, `0x21B950` counts up to 16 non-zero entries in `BTLMON` sub-block 7 (`+0x184`, stride
+  `0x74`), picks `slot = rand() % count`, and executes `Actions[actionId]` (`Power == 0` is a non-damaging turn such as
+  Gob's `#214 "No, you go!"`; `Kind == 1` is magic; `Kind == 0` is physical). `Wild3Battle.EnemyTakeTurn` and
+  `BattleScene`'s action banner now follow this path.
+- **Slice Block 1 Character Light Tint (`0x164DF8`–`0x164EC8`, `0x1C4520`–`0x1C46A0`)**: block 1 halfwords 9–11
+  (`0x663F62..0x663F66`) carry the Drifter RGB tint and halfwords 12–14 (`0x663F68..0x663F6C`) carry the NPC/object RGB
+  tint; `4096` (`0x1000`) maps to `100` and each channel is divided by `100.0f` (`0x42C80000`). 814 of 962 retail slices
+  carry a non-neutral character tint. `Wild3Map.CharacterLightTint` reads halfwords 9–11 and `StageScene` applies them
+  to the field Drifter avatar via surface overrides. Room and battle-arena geometry receive no global warm-cast
+  modulation from block 1 or `batld04` — they are lit solely by their baked PS2 GS vertex colors (`VertexColorIsSrgb`).
