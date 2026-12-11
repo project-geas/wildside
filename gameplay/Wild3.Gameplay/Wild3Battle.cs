@@ -1029,7 +1029,10 @@ public sealed class Wild3Battle
             // the executable's elemental gem drop (0x1FF998..0x1FFD80): elemental killing blow drops matching Gem (98..105)
             if (!enemy.Alive)
             {
-                ushort killBits = GetActionRecord(summonActionId) is { ElementBits: > 0 } sr ? sr.ElementBits : ElementBitsOf(elem);
+                // In 0x00468950 only summons #10,#11,#12,#13,#15,#21 carry ElementBits; #14,#16..#20 are non-elemental (0).
+                ushort killBits = GetActionRecord(summonActionId) is { } sr
+                    ? sr.ElementBits
+                    : (summonActionId is 10 or 11 or 12 or 13 or 15 or 21 ? ElementBitsOf(elem) : (ushort)0);
                 if (killBits != 0) _elementalKillBits[ei] = killBits;
             }
         }
