@@ -1606,6 +1606,11 @@ public partial class StageSceneContracts : Node
                 throw new InvalidOperationException("Wild3Executable.PersonalSkills did not match 0x004DDBF0.");
             if (catalog.ItemNames.Count != 256 || catalog.ItemNames[0] != "Heal Berry")
                 throw new InvalidOperationException("Wild3Catalog did not read the 256 retail item names.");
+            if (catalog.PersonalSkillNames.Count != 58 || catalog.PersonalSkillNames[21] != "Counterattack"
+                || catalog.PersonalSkillNames[23] != "Defender" || catalog.PersonalSkillNames[47] != "EXP Boost"
+                || catalog.PersonalSkillNames[48] != "Gella Boost" || catalog.PersonalSkillNames[53] != "Initiative"
+                || catalog.PersonalSkillNames[57] != "Gun Hero")
+                throw new InvalidOperationException("Wild3Catalog.PersonalSkillNames did not match 0x002E4F9C.");
 
             var battleScene = GD.Load<PackedScene>(Scenes.Battle.BattleScene.Scene).Instantiate<Scenes.Battle.BattleScene>();
             AddChild(battleScene);
