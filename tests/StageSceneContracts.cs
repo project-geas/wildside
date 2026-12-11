@@ -1449,7 +1449,8 @@ public partial class StageSceneContracts : Node
             overlayContent.World.SetItemCount(Wild3ItemIds.HealBerry, 0);
             if (scene.CampMenuOpen)
                 throw new InvalidOperationException("OpenShop must close any open Camp overlay so overlays never stack.");
-            if (scene.BuySelectedShopBulk(5) != 5 || scene.SellSelectedShopBulk(5) != 125 || overlayContent.World.GetItemCount(Wild3ItemIds.HealBerry) != 0)
+            // Retail 0x002E7A88 Heal Berry price is 20G -> SellPrice is 10G -> x5 sell yields 50G.
+            if (scene.BuySelectedShopBulk(5) != 5 || scene.SellSelectedShopBulk(5) != 50 || overlayContent.World.GetItemCount(Wild3ItemIds.HealBerry) != 0)
                 throw new InvalidOperationException("StageScene Shop bulk buy/sell x5 round-trip failed.");
             overlayContent.World.SetItemCount(Wild3ItemIds.HealBerry, 99);
             int gellaAtCap = overlayContent.World.Gella;
@@ -2402,6 +2403,7 @@ public partial class StageSceneContracts : Node
             if (battleScene.ExecuteSelectedForceArt() <= 0)
                 throw new InvalidOperationException("BattleScene ExecuteSelectedForceArt (Valiant) failed.");
             battleScene.CycleForceArt(1); // Double Command
+            battleScene.StartEncounter(8);
             foreach (var pm in content.World.Party) { pm.Hp = pm.MaxHp; pm.Fp = 100; pm.Bullets = pm.MaxBullets; }
             if (battleScene.ExecuteSelectedForceArt() <= 0)
                 throw new InvalidOperationException("BattleScene ExecuteSelectedForceArt (Double Command) failed.");
