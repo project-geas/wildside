@@ -2239,3 +2239,10 @@ from `batld04`; its source in the common VU1/GS path remains open.
   override at `0x212028..0x2120CC` that computes `((MAG * 3) / 2) * (80 + rand() % 40) / 100`; `Wild3Battle.PartyHealArcana`
   implements this directly. At `0x2134EC..0x2136C8`, elemental Weakness multiplies damage by `3.0f + 0.25f * psRank(40)`
   (`Weakness` PS), Resist divides by 3, Null zeroes, and Absorb negates into healing.
+- **Retail Personal Skill Combat Formulas (`ATT Plus`, `Critical Hit`, `Counterattack`)**:
+  - **`#46 ATT Plus` (`0x20D708`–`0x20D7E0`)**: `0x20D7D4: addu $3, $23, $4` adds `+rank` directly to physical action
+    `Power` (`AttackPower + AttackerRank` for ARM attacks).
+  - **`#22 Critical Hit` (`0x216270`–`0x2162D4`)**: multiplies critical damage by `2.0f + 0.25f * psRank(22)`
+    (`Wild3Battle.RetailCriticalDamage`).
+  - **`#23 Counterattack` (`0x214478`–`0x214510`)**: triggers when `rand() % 32 < (luckTier - 2) + counterRank * 3`
+    (`Wild3Battle.RetailCounterattackThreshold`).
