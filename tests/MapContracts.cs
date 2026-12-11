@@ -266,7 +266,7 @@ public partial class MapContracts : Node
                 throw new InvalidOperationException($"Boot Hill's house fronts stand {tallestHouseFront} high; a section's materials were read from the wrong place.");
 
             // Slice block 1 halfwords 9..11 (0x164DF8 Drifters) and 12..14 (0x1C45B8 NPCs/objects) carry light tints.
-            int tintedSlices = 0, objectTintedSlices = 0;
+            int tintedSlices = 0, objectTintedSlices = 0, screenTintedSlices = 0;
             for (int index = 0; index < map.Slices.Count; index++)
             {
                 (float tr, float tg, float tb) = map.CharacterLightTint(map.Slices[index]);
@@ -279,11 +279,13 @@ public partial class MapContracts : Node
                     throw new InvalidOperationException($"Slice {index} object light tint out of range: ({or_}, {og}, {ob}).");
                 if (MathF.Abs(or_ - 1f) > 0.001f || MathF.Abs(og - 1f) > 0.001f || MathF.Abs(ob - 1f) > 0.001f)
                     objectTintedSlices++;
+                (int sr, int sg, int sb) = map.ScreenTint(map.Slices[index]);
+                if (sr != 0 || sg != 0 || sb != 0) screenTintedSlices++;
             }
             if (tintedSlices == 0 || objectTintedSlices == 0)
                 throw new InvalidOperationException($"Expected non-neutral retail block 1 light tints: char={tintedSlices}, obj={objectTintedSlices}.");
 
-            GD.Print($"MAP_CONTRACTS_OK: {map.Slices.Count} map slices ({tintedSlices} char-tinted, {objectTintedSlices} obj-tinted), the world map's {cells.Count} cells, {descriptors.Count} stage descriptors, {objects.Count} objects, {withCells} slices with cells and {withMesh} meshes read from the installed disc");
+            GD.Print($"MAP_CONTRACTS_OK: {map.Slices.Count} map slices ({tintedSlices} char-tinted, {objectTintedSlices} obj-tinted, {screenTintedSlices} screen-tinted), the world map's {cells.Count} cells, {descriptors.Count} stage descriptors, {objects.Count} objects, {withCells} slices with cells and {withMesh} meshes read from the installed disc");
             GetTree().Quit(0);
         }
         catch (Exception error)

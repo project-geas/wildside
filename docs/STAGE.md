@@ -2196,3 +2196,18 @@ from `batld04`; its source in the common VU1/GS path remains open.
   is guaranteed. `Wild3Battle.PartySummonGuardian` and `EvaluateOutcome` implement this directly.
 - **Multi-Shot Variance (`0x209190`–`0x2092B0`)**: multi-shot ARM volleys (`PartyGatling`, `PartyFullClip`) roll the
   `80..119%` spread (`80 + rand() % 40`) independently for each bullet.
+
+## Retail Medium Percentage Table (0x004DD5C0), Item Table (0x002E7A88), and Slice Screen Tint (0x16499C / 0x140FC0)
+
+- **Guardian Medium Percentage Stat Table (`0x004DD5C0`, `0x18D540`)**: 26 × 8 signed bytes (`0..11` base Mediums,
+  `13..24` upgraded tier via `+13` at `0x18D634`) specifying percentage bonuses added to `100` across the 3 equipped
+  Mediums in column order `(ATT, DEF, MAG, MGR, RFX, AIM, EVA, Extra)` (e.g., Grudiev `+30% DEF`, Schturdark
+  `+30% MAG`, Moor Gault `+30% ATT`, Fengalon `+30% RFX`, Luceid `+50% MAG / +50% MGR`). `Wild3Executable.MediumStatBonuses`
+  and `Wild3World.TotalMediumBonus(member, table)` implement this directly.
+- **Retail Item Table (`0x002E7A88`, `0x2986FC`, `0x18CF00`)**: 256 × 16-byte item records where `+0x04` is the signed
+  32-bit Gella price (`Heal Berry = 20`, `Potion Berry = 40`, `Mega Berry = 1200`, `Revive Fruit = 30`). `0x18CF00`
+  caps buy prices at `9,999,999` and halves them when item `0x9A` is held. `Wild3Executable.ItemRecords` and
+  `Wild3Shop.FromRetailItemIds` expose this directly.
+- **Slice Block 1 Screen Tint (`0x16499C`–`0x164A30` -> `0x140FC0`)**: block 1 halfwords 19–21 (`0x663F76..0x663F7A`)
+  populate `0x6690D0..0x6690D8`, which `0x140FC0` draws as a whole-screen tint whenever any channel is non-zero.
+  `Wild3Map.ScreenTint` exposes these three channels.

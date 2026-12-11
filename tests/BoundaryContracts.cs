@@ -2773,6 +2773,32 @@ public partial class BoundaryContracts : Node
                 if (bLs.Outcome != Wild3BattleOutcome.Victory || bLs.DroppedItems.Count != 1 || bLs.DroppedItems[0] != Wild3ItemIds.PotionBerry)
                     throw new InvalidOperationException($"Lucky Shot (#16, 0x1FF74C) must guarantee enemy drop: outcome={bLs.Outcome}, drops={bLs.DroppedItems.Count}.");
             }
+            // Wave 5 Step 1: Retail Guardian Medium percentage stat bonuses (0x004DD5C0 / 0x18D540).
+            {
+                var medTbl = new Wild3MediumStatPercent[12];
+                medTbl[1] = new Wild3MediumStatPercent(0, 0, 30, 0, 0, 0, 0, 10);  // Schturdark (+30% MAG)
+                medTbl[2] = new Wild3MediumStatPercent(30, 0, 0, 0, 0, 0, 0, 0);   // Moor Gault (+30% ATT)
+                medTbl[11] = new Wild3MediumStatPercent(0, 0, 50, 50, 0, 0, 0, 0); // Luceid (+50% MAG, +50% MGR)
+                var wMed = new Wild3World(16);
+                wMed.Party.Add(new Wild3PartyMember("Virginia", 20, 400, 100, 50, 40) { Attack = 100, Magic = 80, MagicDefense = 60 });
+                wMed.EquipMediumSlot(0, 0, 0); // Schturdark (+30% MAG)
+                wMed.EquipMediumSlot(0, 1, 1); // Moor Gault (+30% ATT)
+                wMed.EquipMediumSlot(0, 2, 6); // Luceid (+50% MAG, +50% MGR)
+                Wild3MediumBonus pct = Wild3World.TotalMediumBonus(wMed.Party[0], medTbl);
+                if (pct.Atp != 30 || pct.Mag != 64 || pct.Mgr != 30)
+                    throw new InvalidOperationException($"Retail Medium percentage bonus (0x004DD5C0) mismatch: atp={pct.Atp}, mag={pct.Mag}, mgr={pct.Mgr}.");
+            }
+            // Wave 5 Step 4: Retail item table (0x002E7A88) & Discount Card (0x18CF00) shop pricing.
+            {
+                var items = new Wild3ItemRecord[4];
+                items[0] = new Wild3ItemRecord(0x14, 0x9B, 0x004C, 20, 0, 0);   // Heal Berry 20G
+                items[2] = new Wild3ItemRecord(0x14, 0x9B, 0x004E, 1200, 0, 0); // Mega Berry 1200G
+                Wild3Shop shopFull = Wild3Shop.FromRetailItemIds([0, 2], items, hasDiscountItem: false);
+                Wild3Shop shopDisc = Wild3Shop.FromRetailItemIds([0, 2], items, hasDiscountItem: true);
+                if (shopFull.Stock[0].BuyPrice != 20 || shopFull.Stock[1].BuyPrice != 1200
+                    || shopDisc.Stock[0].BuyPrice != 10 || shopDisc.Stock[1].BuyPrice != 600)
+                    throw new InvalidOperationException("Retail shop pricing (0x002E7A88 / 0x18CF00) mismatch.");
+            }
             GD.Print("BOUNDARY_CONTRACTS_OK: the script libraries name no engine type; the interpreter runs, budgets, calls and faults with the script address; the scanner lists the opcodes a program uses");
             GetTree().Quit(0);
         }
