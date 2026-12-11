@@ -68,6 +68,19 @@ public readonly record struct Wild3MediumStatPercent(
     sbyte EvaPct,
     sbyte ExtraPct);
 
+/// <summary>
+/// One 16-byte item record from the executable's table at <c>0x002E7A88</c> (256 entries, read by shop setup
+/// <c>0x2986FC..0x298734</c>): <c>+0x04</c> is the signed 32-bit Gella price (adjusted by <c>0x18CF00</c>, which
+/// caps at 9,999,999 and halves when item <c>0x9A</c> is held).
+/// </summary>
+public readonly record struct Wild3ItemRecord(
+    byte Flags0,
+    byte Flags1,
+    ushort EffectId,
+    int Price,
+    uint Raw2,
+    uint Raw3);
+
 public sealed class Wild3Executable
 {
     /// <summary>The file the executable is read from, relative to the installation root.</summary>
@@ -332,6 +345,24 @@ public sealed class Wild3Executable
     public const uint MediumStatTableAddress = 0x004DD5C0;
     public const int MediumStatCount = 26;
     public const int MediumStatEntryBytes = 8;
+    public const uint ItemTableAddress = 0x002E7A88;
+    public const int ItemRecordCount = 256;
+    public const int ItemRecordBytes = 16;
+
+    /// <summary>
+    /// All 256 retail 16-byte item records from <c>0x002E7A88</c> (<c>0x2986FC</c>).
+    /// </summary>
+    public IReadOnlyList<Wild3ItemRecord> ItemRecords { get; }
+
+    /// <summary>
+    /// Retail shop buy price (<c>0x298728</c> + <c>0x18CF00</c>): takes <c>|Price|</c>, caps at 9,999,999, and halves
+    /// when item <c>0x9A</c> is held.
+    /// </summary>
+    public static int EffectiveBuyPrice(int rawPrice, bool hasDiscountItem = false)
+    {
+        int p = Math.Min(9_999_999, Math.Abs(rawPrice));
+        return hasDiscountItem ? p / 2 : p;
+    }
 
     /// <summary>
     /// All 4 Drifters' 16-level ARM tune-up tables from <c>0x004DD690</c> (<c>0x2934E4</c>): level 0 holds each
@@ -533,6 +564,21 @@ public sealed class Wild3Executable
                 (sbyte)ms[4], (sbyte)ms[5], (sbyte)ms[6], (sbyte)ms[7]);
         }
         MediumStatBonuses = medStats;
+        int itemTable = OffsetOf(ItemTableAddress);
+        if (itemTable < 0 || itemTable + ItemRecordCount * ItemRecordBytes > bytes.Length)
+            throw new InvalidDataException("The executable is too small to hold the retail item table.");
+        var itemRecs = new Wild3ItemRecord[ItemRecordCount];
+        for (int it = 0; it < ItemRecordCount; it++)
+        {
+            ReadOnlySpan<byte> ir = bytes.AsSpan(itemTable + it * ItemRecordBytes, ItemRecordBytes);
+            itemRecs[it] = new Wild3ItemRecord(
+                ir[0], ir[1],
+                BinaryPrimitives.ReadUInt16LittleEndian(ir[2..]),
+                BinaryPrimitives.ReadInt32LittleEndian(ir[4..]),
+                BinaryPrimitives.ReadUInt32LittleEndian(ir[8..]),
+                BinaryPrimitives.ReadUInt32LittleEndian(ir[12..]));
+        }
+        ItemRecords = itemRecs;
         int icons = OffsetOf(IconSheetAddress);
         if (icons < 0 || icons + IconCount * IconWidth * IconHeight > bytes.Length)
             throw new InvalidDataException("The executable is too small to hold the interface's icons.");

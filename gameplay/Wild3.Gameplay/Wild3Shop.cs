@@ -34,6 +34,21 @@ public sealed class Wild3Shop(IReadOnlyList<Wild3ShopEntry> stock)
         return list;
     }
 
+    /// <summary>
+    /// Builds a shop stock priced directly from retail <see cref="Wild3Executable.ItemRecords"/> (<c>0x002E7A88</c>)
+    /// using <see cref="Wild3Executable.EffectiveBuyPrice"/> (<c>0x18CF00</c>).
+    /// </summary>
+    public static Wild3Shop FromRetailItemIds(IReadOnlyList<int> itemIds, IReadOnlyList<Wild3ItemRecord> items, bool hasDiscountItem = false)
+    {
+        var entries = new List<Wild3ShopEntry>(itemIds.Count);
+        foreach (int id in itemIds)
+        {
+            if (id < 0 || id >= items.Count) continue;
+            entries.Add(new Wild3ShopEntry(id, Wild3Executable.EffectiveBuyPrice(items[id].Price, hasDiscountItem)));
+        }
+        return new Wild3Shop(entries);
+    }
+
     /// <summary>Standard Filgaia frontier town item shop stock (Heal Berry, Potion Berry, Revive Fruit, Antidote, Gimel Coin).</summary>
     public static Wild3Shop CreateDefaultTownShop() => new([
         new Wild3ShopEntry(Wild3ItemIds.HealBerry, 50),

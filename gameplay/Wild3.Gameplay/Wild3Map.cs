@@ -423,6 +423,22 @@ public sealed class Wild3Map
     /// </summary>
     public (float R, float G, float B) ObjectLightTint(Wild3MapSlice slice) => ReadSliceLightTint(slice, 24);
 
+    /// <summary>
+    /// The slice's whole-screen tint RGB, block 1's halfwords 19 to 21 (<c>0x663F76..0x663F7A</c>): the executable
+    /// (<c>0x16499C..0x164A30</c>) writes them to <c>0x6690D0..0x6690D8</c>, which <c>0x140FC0</c> draws as a screen
+    /// tint whenever any channel is non-zero. Returns <c>(0, 0, 0)</c> when block 1 is short.
+    /// </summary>
+    public (int R, int G, int B) ScreenTint(Wild3MapSlice slice)
+    {
+        if (slice.Blocks.Count <= 1) return (0, 0, 0);
+        byte[] head = Block(slice, 1);
+        if (head.Length < 44) return (0, 0, 0);
+        return (
+            BinaryPrimitives.ReadInt16LittleEndian(head.AsSpan(38)),
+            BinaryPrimitives.ReadInt16LittleEndian(head.AsSpan(40)),
+            BinaryPrimitives.ReadInt16LittleEndian(head.AsSpan(42)));
+    }
+
     private (float R, float G, float B) ReadSliceLightTint(Wild3MapSlice slice, int byteOffset)
     {
         if (slice.Blocks.Count <= 1) return (1f, 1f, 1f);

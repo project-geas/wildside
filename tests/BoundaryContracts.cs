@@ -2788,6 +2788,17 @@ public partial class BoundaryContracts : Node
                 if (pct.Atp != 30 || pct.Mag != 64 || pct.Mgr != 30)
                     throw new InvalidOperationException($"Retail Medium percentage bonus (0x004DD5C0) mismatch: atp={pct.Atp}, mag={pct.Mag}, mgr={pct.Mgr}.");
             }
+            // Wave 5 Step 4: Retail item table (0x002E7A88) & Discount Card (0x18CF00) shop pricing.
+            {
+                var items = new Wild3ItemRecord[4];
+                items[0] = new Wild3ItemRecord(0x14, 0x9B, 0x004C, 20, 0, 0);   // Heal Berry 20G
+                items[2] = new Wild3ItemRecord(0x14, 0x9B, 0x004E, 1200, 0, 0); // Mega Berry 1200G
+                Wild3Shop shopFull = Wild3Shop.FromRetailItemIds([0, 2], items, hasDiscountItem: false);
+                Wild3Shop shopDisc = Wild3Shop.FromRetailItemIds([0, 2], items, hasDiscountItem: true);
+                if (shopFull.Stock[0].BuyPrice != 20 || shopFull.Stock[1].BuyPrice != 1200
+                    || shopDisc.Stock[0].BuyPrice != 10 || shopDisc.Stock[1].BuyPrice != 600)
+                    throw new InvalidOperationException("Retail shop pricing (0x002E7A88 / 0x18CF00) mismatch.");
+            }
             GD.Print("BOUNDARY_CONTRACTS_OK: the script libraries name no engine type; the interpreter runs, budgets, calls and faults with the script address; the scanner lists the opcodes a program uses");
             GetTree().Quit(0);
         }
