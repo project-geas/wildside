@@ -2227,3 +2227,12 @@ from `batld04`; its source in the common VU1/GS path remains open.
   (`0x62`), `0x08` Wind -> `101` (`0x65`), `0x10` Water -> `99` (`0x63`), `0x20` Thunder -> `102` (`0x66`), `0x40`
   Light -> `104` (`0x68`), `0x80` Dark -> `105` (`0x69`). `Wild3Battle.ElementalGemItemId` and `EvaluateOutcome`
   implement this directly, and `Wild3Catalog.PersonalSkillNames` reads all 58 retail names from `0x002E4F9C`.
+- **Guardian Medium 4-Arcana FP Table (`0x004DDB90`) & 48-Arcana Roster (`#25`–`#72`)**: 12 × 8 bytes holding 4
+  `(FpMin, FpMax)` pairs per Medium in table order (`Grudiev`, `Schturdark`, `Moor Gault`, `Fengalon`, `Lolithia`,
+  `Flash`, `Chapapanga`, `Dan Dairam`, `Zephyr`, `Justine`, `Raftina`, `Luceid`), 1-to-1 with `0x00468950` records
+  `#25`–`#72`. `Wild3Executable.MediumArcanaFpTable` and `Wild3Catalog.ResolveRetailMediumArcanaActionIds` expose both.
+- **Heal Arcana Formula (`0x211F98`–`0x2120CC`) & Elemental Affinity Multiplier (`0x2134EC`–`0x2136C8`)**: any action
+  with `Flags0 & 0x02` heals `(MAG * Power) * (80 + rand() % 40) / 100`, with a dedicated `#31` (`Heal`, `0x1F`, 12 FP)
+  override at `0x212028..0x2120CC` that computes `((MAG * 3) / 2) * (80 + rand() % 40) / 100`; `Wild3Battle.PartyHealArcana`
+  implements this directly. At `0x2134EC..0x2136C8`, elemental Weakness multiplies damage by `3.0f + 0.25f * psRank(40)`
+  (`Weakness` PS), Resist divides by 3, Null zeroes, and Absorb negates into healing.

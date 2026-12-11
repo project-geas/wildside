@@ -2851,6 +2851,27 @@ public partial class BoundaryContracts : Node
                 if (bGem.Outcome != Wild3BattleOutcome.Victory || bGem.DroppedItems.Count != 1 || bGem.DroppedItems[0] != 100 || wGem.GetItemCount(100) != 1)
                     throw new InvalidOperationException($"Fire Arcana kill must drop Fire Gem (100): outcome={bGem.Outcome}, drops={bGem.DroppedItems.Count}.");
             }
+            // Wave 9: Retail 12-Medium 4-Arcana action ID mapping (#25..#72, matching 0x004DDB90) & Heal (#31, 0x212028) formula.
+            {
+                var sch = Wild3Catalog.ResolveRetailMediumArcanaActionIds(0);
+                var moor = Wild3Catalog.ResolveRetailMediumArcanaActionIds(1);
+                var time = Wild3Catalog.ResolveRetailMediumArcanaActionIds(9);
+                var luc = Wild3Catalog.ResolveRetailMediumArcanaActionIds(6);
+                if (sch.Count != 4 || sch[0] != 29 || sch[3] != 32
+                    || moor[0] != 33 || moor[3] != 36
+                    || time[0] != 53 || time[3] != 56
+                    || luc[0] != 69 || luc[3] != 72)
+                    throw new InvalidOperationException("ResolveRetailMediumArcanaActionIds did not match #25..#72.");
+
+                var wH = new Wild3World(16);
+                wH.Party.Add(new Wild3PartyMember("Virginia", 10, 1000, 40, 20, 20) { Hp = 100, Magic = 100 });
+                var bH = new Wild3Battle(0, wH, [new Wild3Enemy("Gob", 200, 10, 10, 10, 10)], randomSeed: 5);
+                wH.Party[0].Fp = 50;
+                int healed = bH.PartyHealArcana(0, 0);
+                // Retail #31 Heal (0x212028): 12 FP, ((100 * 3) / 2) * [80..119] / 100 => 120..178.
+                if (wH.Party[0].Fp != 38 || healed < 120 || healed > 178)
+                    throw new InvalidOperationException($"Retail Heal (#31, 0x212028) mismatch: fp={wH.Party[0].Fp}, healed={healed}.");
+            }
             GD.Print("BOUNDARY_CONTRACTS_OK: the script libraries name no engine type; the interpreter runs, budgets, calls and faults with the script address; the scanner lists the opcodes a program uses");
             GetTree().Quit(0);
         }
