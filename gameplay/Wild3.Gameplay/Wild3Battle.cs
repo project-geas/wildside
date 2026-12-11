@@ -818,11 +818,18 @@ public sealed class Wild3Battle
         actor.Fp -= fpCost;
         int effAtk = actor.Attack + Wild3World.TotalMediumBonus(actor).Atp + (IsSandcraftBattle ? World.SandcraftCannonLevel * 12 : 0) + (IsLombardiaBattle ? 10 + World.LombardiaLevel * 10 : 0);
         int effDef = target.DefenseHalved ? target.Defense / 2 : target.Defense;
-        int perShot = Math.Max(0, effAtk * AttackPower - effDef) * (80 + _random.Next(40)) / 100;
-        if (actor.AttackerRank > 0) perShot = perShot * (100 + actor.AttackerRank * 10) / 100;
-        if (_inspired.Contains(memberIndex)) perShot = perShot * 3 / 2;
-        if (_hyper.Remove(memberIndex)) perShot *= 2;
-        int totalDamage = perShot * shots;
+        bool hyper = _hyper.Remove(memberIndex);
+        bool inspired = _inspired.Contains(memberIndex);
+        // the executable's multi-shot loop (0x209190..0x2092B0): rolls 80..119% variance independently per bullet
+        int totalDamage = 0;
+        for (int s = 0; s < shots; s++)
+        {
+            int shotDmg = Math.Max(0, effAtk * AttackPower - effDef) * (80 + _random.Next(40)) / 100;
+            if (actor.AttackerRank > 0) shotDmg = shotDmg * (100 + actor.AttackerRank * 10) / 100;
+            if (inspired) shotDmg = shotDmg * 3 / 2;
+            if (hyper) shotDmg *= 2;
+            totalDamage += shotDmg;
+        }
         target.Hp = Math.Max(0, target.Hp - totalDamage);
         TotalDamageDealt += totalDamage;
         Turn++;
@@ -1522,11 +1529,18 @@ public sealed class Wild3Battle
         actor.Bullets -= shots;
         int effAtk = actor.Attack + Wild3World.TotalMediumBonus(actor).Atp + (IsSandcraftBattle ? World.SandcraftCannonLevel * 12 : 0) + (IsLombardiaBattle ? 10 + World.LombardiaLevel * 10 : 0);
         int effDef = target.DefenseHalved ? target.Defense / 2 : target.Defense;
-        int perShot = Math.Max(0, effAtk * AttackPower - effDef) * (80 + _random.Next(40)) / 100;
-        if (actor.AttackerRank > 0) perShot = perShot * (100 + actor.AttackerRank * 10) / 100;
-        if (_inspired.Contains(memberIndex)) perShot = perShot * 3 / 2;
-        if (_hyper.Remove(memberIndex)) perShot *= 2;
-        int totalDamage = perShot * shots;
+        bool hyper = _hyper.Remove(memberIndex);
+        bool inspired = _inspired.Contains(memberIndex);
+        // the executable's multi-shot loop (0x209190..0x2092B0): rolls 80..119% variance independently per bullet
+        int totalDamage = 0;
+        for (int s = 0; s < shots; s++)
+        {
+            int shotDmg = Math.Max(0, effAtk * AttackPower - effDef) * (80 + _random.Next(40)) / 100;
+            if (actor.AttackerRank > 0) shotDmg = shotDmg * (100 + actor.AttackerRank * 10) / 100;
+            if (inspired) shotDmg = shotDmg * 3 / 2;
+            if (hyper) shotDmg *= 2;
+            totalDamage += shotDmg;
+        }
         target.Hp = Math.Max(0, target.Hp - totalDamage);
         TotalDamageDealt += totalDamage;
         Turn++;
