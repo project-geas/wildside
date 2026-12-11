@@ -2178,6 +2178,21 @@ from `batld04`; its source in the common VU1/GS path remains open.
 - **Slice Block 1 Character Light Tint (`0x164DF8`–`0x164EC8`, `0x1C4520`–`0x1C46A0`)**: block 1 halfwords 9–11
   (`0x663F62..0x663F66`) carry the Drifter RGB tint and halfwords 12–14 (`0x663F68..0x663F6C`) carry the NPC/object RGB
   tint; `4096` (`0x1000`) maps to `100` and each channel is divided by `100.0f` (`0x42C80000`). 814 of 962 retail slices
-  carry a non-neutral character tint. `Wild3Map.CharacterLightTint` reads halfwords 9–11 and `StageScene` applies them
-  to the field Drifter avatar via surface overrides. Room and battle-arena geometry receive no global warm-cast
-  modulation from block 1 or `batld04` — they are lit solely by their baked PS2 GS vertex colors (`VertexColorIsSrgb`).
+  carry a non-neutral character tint. `Wild3Map.CharacterLightTint` and `Wild3Map.ObjectLightTint` read both triplets
+  and `StageScene` applies them to the field Drifter avatar and script NPC/object meshes via surface overrides. Room and
+  battle-arena geometry receive no global warm-cast modulation from block 1 or `batld04` — they are lit solely by their
+  baked PS2 GS vertex colors (`VertexColorIsSrgb`).
+
+## Retail ARM Tune-Up Table (0x004DD690), Lucky Shot Drop (0x1FF74C), and Per-Shot Gatling Loop (0x209190)
+
+- **ARM Tune-Up Table (`0x004DD690`, `0x2934E4`)**: 4 Drifters × 16 levels (0–15) × 20 bytes (`320` bytes/Drifter).
+  Each level entry holds 10 little-endian `uint16` values: `(SHT, SHT_Cost, HIT, HIT_Cost, BLT, BLT_Cost, CRT, CRT_Cost,
+  WGT, WGT_Cost)`. Level 0 carries 0 Gella cost and each Drifter's opening ARM stats (Virginia `8, 16, 5, 0, 2`; Jet
+  `15, 13, 4, 0, 3`; Clive `19, 18, 2, 0, 4`; Gallows `16, 5, 3, 0, 1`); levels 1–15 scale costs quadratically
+  (`150/60/90/15/30 × lv²` up to `33,750 / 13,500 / 20,250 / 3,375 / 6,750` Gella at Lv 15). `Wild3Executable.ArmTuneUpTable`
+  reads all 4 × 16 entries and `Wild3World.UpgradeArmStat` / `Wild3Battle.PartyAttack` consume them.
+- **Victory Spoils & `Lucky Shot` (`0x1FF6C4`–`0x1FF758`)**: normal drops roll `rand() % 100 < dropRate` (`+0x0E`),
+  capped at 24 spoils (`0x5BECEE`); if the killing blow was action `#16` (`Lucky Shot`, `0x10` at `0x1FF74C`), the drop
+  is guaranteed. `Wild3Battle.PartySummonGuardian` and `EvaluateOutcome` implement this directly.
+- **Multi-Shot Variance (`0x209190`–`0x2092B0`)**: multi-shot ARM volleys (`PartyGatling`, `PartyFullClip`) roll the
+  `80..119%` spread (`80 + rand() % 40`) independently for each bullet.
