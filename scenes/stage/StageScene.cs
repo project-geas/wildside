@@ -5217,7 +5217,7 @@ public partial class StageScene : Node3D
     /// <summary>ARM Meister workshop: upgrades <paramref name="stat"/> on the active party leader's ARM.</summary>
     public int UpgradeActiveDrifterArm(Wild3ArmStat stat)
     {
-        int spent = _content.World.UpgradeArmStat(_content.World.ActiveLeaderIndex, stat);
+        int spent = _content.World.UpgradeArmStat(_content.World.ActiveLeaderIndex, stat, _content.Executable?.ArmTuneUpTable);
         if (spent > 0) { PlaySfxClip(_content.LoadSfxClip(7)); RefreshCampMenu(); }
         return spent;
     }

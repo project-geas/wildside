@@ -1590,6 +1590,12 @@ public partial class StageSceneContracts : Node
                 || exe.ArmTuneUpTable[0][15].Shot != 120 || exe.ArmTuneUpTable[0][15].ShotCost != 33750
                 || exe.ArmTuneUpTable[1][0].Bullets != 4 || exe.ArmTuneUpTable[2][0].Bullets != 2 || exe.ArmTuneUpTable[3][0].Bullets != 3)
                 throw new InvalidOperationException("Wild3Executable.ArmTuneUpTable did not match 0x004DD690.");
+            if (exe.MediumStatBonuses.Count != 26
+                || exe.MediumStatBonuses[0] != new Wild3MediumStatPercent(0, 30, 0, 0, 0, 0, 0, 30)
+                || exe.MediumStatBonuses[1] != new Wild3MediumStatPercent(0, 0, 30, 0, 0, 0, 0, 10)
+                || exe.MediumStatBonuses[2] != new Wild3MediumStatPercent(30, 0, 0, 0, 0, 0, 0, 0)
+                || exe.MediumStatBonuses[11] != new Wild3MediumStatPercent(0, 0, 50, 50, 0, 0, 0, 0))
+                throw new InvalidOperationException("Wild3Executable.MediumStatBonuses did not match 0x004DD5C0.");
             if (catalog.ItemNames.Count != 256 || catalog.ItemNames[0] != "Heal Berry")
                 throw new InvalidOperationException("Wild3Catalog did not read the 256 retail item names.");
 

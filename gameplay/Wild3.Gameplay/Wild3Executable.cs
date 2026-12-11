@@ -53,6 +53,21 @@ public readonly record struct Wild3ArmTuneUpEntry(
     ushort Weight,
     ushort WeightCost);
 
+/// <summary>
+/// One 8-byte Guardian Medium percentage stat modifier entry from <c>0x004DD5C0</c> (read by <c>0x18D540</c>):
+/// signed percentages added to <c>100</c> across the 3 equipped Mediums for ATT, DEF, MAG, MGR, RFX, AIM, EVA,
+/// and byte 7 (reserve/VIT). Entries 0..11 are the 12 Mediums; entries 13..24 are the upgraded tier (<c>0x18D634</c>).
+/// </summary>
+public readonly record struct Wild3MediumStatPercent(
+    sbyte AtpPct,
+    sbyte DfpPct,
+    sbyte MagPct,
+    sbyte MgrPct,
+    sbyte RfxPct,
+    sbyte AimPct,
+    sbyte EvaPct,
+    sbyte ExtraPct);
+
 public sealed class Wild3Executable
 {
     /// <summary>The file the executable is read from, relative to the installation root.</summary>
@@ -314,12 +329,22 @@ public sealed class Wild3Executable
     public const uint ArmTuneUpTableAddress = 0x004DD690;
     public const int ArmTuneUpLevels = 16;
     public const int ArmTuneUpEntryBytes = 20;
+    public const uint MediumStatTableAddress = 0x004DD5C0;
+    public const int MediumStatCount = 26;
+    public const int MediumStatEntryBytes = 8;
 
     /// <summary>
     /// All 4 Drifters' 16-level ARM tune-up tables from <c>0x004DD690</c> (<c>0x2934E4</c>): level 0 holds each
     /// Drifter's base ARM stats at 0 Gella; levels 1..15 hold tuned SHT, HIT, BLT, CRT, and WGT stats and costs.
     /// </summary>
     public IReadOnlyList<IReadOnlyList<Wild3ArmTuneUpEntry>> ArmTuneUpTable { get; }
+
+    /// <summary>
+    /// Guardian Medium percentage stat bonuses from <c>0x004DD5C0</c> (<c>0x18D540</c>): entries 0..11 are the 12
+    /// Mediums (Grudiev, Schturdark, Moor Gault, Fengalon, Lolithia, Flash, Chapapanga, Dan Dairam, Zephyr, Justine,
+    /// Raftina, Luceid), and entries 13..24 are the upgraded tier (<c>+13</c> at <c>0x18D634</c>).
+    /// </summary>
+    public IReadOnlyList<Wild3MediumStatPercent> MediumStatBonuses { get; }
 
     /// <summary>Each Drifter's ARM load before any tune-up.</summary>
     public IReadOnlyList<int> DrifterArmLoads { get; }
@@ -496,6 +521,18 @@ public sealed class Wild3Executable
             armTables[d] = armLevels;
         }
         ArmTuneUpTable = armTables;
+        int medStatTable = OffsetOf(MediumStatTableAddress);
+        if (medStatTable < 0 || medStatTable + MediumStatCount * MediumStatEntryBytes > bytes.Length)
+            throw new InvalidDataException("The executable is too small to hold the Guardian Medium stat table.");
+        var medStats = new Wild3MediumStatPercent[MediumStatCount];
+        for (int m = 0; m < MediumStatCount; m++)
+        {
+            ReadOnlySpan<byte> ms = bytes.AsSpan(medStatTable + m * MediumStatEntryBytes, MediumStatEntryBytes);
+            medStats[m] = new Wild3MediumStatPercent(
+                (sbyte)ms[0], (sbyte)ms[1], (sbyte)ms[2], (sbyte)ms[3],
+                (sbyte)ms[4], (sbyte)ms[5], (sbyte)ms[6], (sbyte)ms[7]);
+        }
+        MediumStatBonuses = medStats;
         int icons = OffsetOf(IconSheetAddress);
         if (icons < 0 || icons + IconCount * IconWidth * IconHeight > bytes.Length)
             throw new InvalidDataException("The executable is too small to hold the interface's icons.");

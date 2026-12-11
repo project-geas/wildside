@@ -1350,6 +1350,54 @@ public sealed class Wild3World(int valueCount)
             b0.Eva + b1.Eva + b2.Eva);
     }
 
+    /// <summary>
+    /// Retail Guardian Medium percentage stat bonus (<c>SCUS_972.03</c> <c>0x18D540</c>, table at <c>0x004DD5C0</c>):
+    /// sums each equipped Medium's percentage modifier across the 3 slots and applies <c>stat * pct / 100</c>.
+    /// Falls back to <see cref="TotalMediumBonus(Wild3PartyMember)"/> when <paramref name="statTable"/> is null/empty.
+    /// </summary>
+    public static Wild3MediumBonus TotalMediumBonus(Wild3PartyMember member, IReadOnlyList<Wild3MediumStatPercent>? statTable)
+    {
+        if (statTable is null || statTable.Count < 12) return TotalMediumBonus(member);
+        // Map GuardianNames (0x002D9D50) order to 0x004DD5C0 order (Grudiev, Schturdark, Moor Gault, Fengalon,
+        // Lolithia, Flash, Chapapanga, Dan Dairam, Zephyr, Justine, Raftina, Luceid).
+        static int ToTableIndex(int medId) => medId switch
+        {
+            0 => 1,  // Schturdark
+            1 => 2,  // Moor Gault
+            2 => 3,  // Fengalon
+            3 => 10, // Raftina
+            4 => 9,  // Justine
+            5 => 8,  // Zephyr
+            6 => 11, // Luceid
+            7 => 4,  // Lolithia
+            8 => 0,  // Gorg / Grudiev
+            9 => 7,  // Nidhogg / Dan Dairam
+            10 => 5, // Bamulvris / Flash
+            11 => 6, // Disaster Luck / Chapapanga
+            _ => -1,
+        };
+        int atpPct = 0, dfpPct = 0, magPct = 0, mgrPct = 0, rfxPct = 0, aimPct = 0, evaPct = 0;
+        int m0 = member.EquippedMediumId;
+        int m1 = member.MediumSlot1 == m0 ? -1 : member.MediumSlot1;
+        int m2 = (member.MediumSlot2 == m0 || member.MediumSlot2 == m1) ? -1 : member.MediumSlot2;
+        foreach (int med in (ReadOnlySpan<int>)[m0, m1, m2])
+        {
+            int idx = ToTableIndex(med);
+            if (idx < 0 || idx >= statTable.Count) continue;
+            Wild3MediumStatPercent p = statTable[idx];
+            atpPct += p.AtpPct; dfpPct += p.DfpPct; magPct += p.MagPct; mgrPct += p.MgrPct;
+            rfxPct += p.RfxPct; aimPct += p.AimPct; evaPct += p.EvaPct;
+        }
+        return new Wild3MediumBonus(
+            member.Attack * atpPct / 100,
+            member.Defense * dfpPct / 100,
+            member.Magic * magPct / 100,
+            member.SpellDefense * mgrPct / 100,
+            member.Rfx * rfxPct / 100,
+            member.Aim * aimPct / 100,
+            member.Eva * evaPct / 100);
+    }
+
     /// <summary>Bitmask of unlocked retail EX File extras.</summary>
     public Wild3ExUnlock UnlockedExExtras { get; private set; }
 
