@@ -2210,4 +2210,9 @@ from `batld04`; its source in the common VU1/GS path remains open.
   `Wild3Shop.FromRetailItemIds` expose this directly.
 - **Slice Block 1 Screen Tint (`0x16499C`–`0x164A30` -> `0x140FC0`)**: block 1 halfwords 19–21 (`0x663F76..0x663F7A`)
   populate `0x6690D0..0x6690D8`, which `0x140FC0` draws as a whole-screen tint whenever any channel is non-zero.
-  `Wild3Map.ScreenTint` exposes these three channels.
+  `Wild3Map.ScreenTint` exposes these three channels (0 of 962 static retail slices set a non-zero tint; command 2028
+  drives cutscene tints dynamically).
+- **Personal Skills Table (`0x004DDBF0`, `0x18ED30`–`0x18EDD4`)**: 60 × 4-byte records `(PsCost, MaxRank, GearItemId,
+  Category)` (e.g., skill 53 `0x35` Initiative: `cost=3, maxRank=1, gear=85`; skill 59: `cost=100, maxRank=1, gear=91`).
+  `Wild3Executable.PersonalSkills` reads all 60 records; `Wild3Battle` and `StageScene` now wire `MediumStatBonuses`
+  (`0x004DD5C0`) and `ItemRecords` (`0x002E7A88`) end-to-end into live battles and town shops.

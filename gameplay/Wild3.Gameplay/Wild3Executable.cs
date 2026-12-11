@@ -81,6 +81,16 @@ public readonly record struct Wild3ItemRecord(
     uint Raw2,
     uint Raw3);
 
+/// <summary>
+/// One 4-byte Personal Skill record from <c>0x004DDBF0</c> (60 entries, read by <c>0x18ED30..0x18EDD4</c>):
+/// PS point cost, maximum rank (<c>+1</c>), associated Gear item ID (<c>+2</c>), and category (<c>+3</c>).
+/// </summary>
+public readonly record struct Wild3PersonalSkillRecord(
+    byte PsCost,
+    byte MaxRank,
+    byte GearItemId,
+    byte Category);
+
 public sealed class Wild3Executable
 {
     /// <summary>The file the executable is read from, relative to the installation root.</summary>
@@ -348,11 +358,20 @@ public sealed class Wild3Executable
     public const uint ItemTableAddress = 0x002E7A88;
     public const int ItemRecordCount = 256;
     public const int ItemRecordBytes = 16;
+    public const uint PersonalSkillTableAddress = 0x004DDBF0;
+    public const int PersonalSkillCount = 60;
+    public const int PersonalSkillBytes = 4;
 
     /// <summary>
     /// All 256 retail 16-byte item records from <c>0x002E7A88</c> (<c>0x2986FC</c>).
     /// </summary>
     public IReadOnlyList<Wild3ItemRecord> ItemRecords { get; }
+
+    /// <summary>
+    /// All 60 retail 4-byte Personal Skill records from <c>0x004DDBF0</c> (<c>0x18ED30</c>), including skill 53
+    /// (<c>0x35</c>, Initiative: cost 3, maxRank 1, gear 85).
+    /// </summary>
+    public IReadOnlyList<Wild3PersonalSkillRecord> PersonalSkills { get; }
 
     /// <summary>
     /// Retail shop buy price (<c>0x298728</c> + <c>0x18CF00</c>): takes <c>|Price|</c>, caps at 9,999,999, and halves
@@ -579,6 +598,16 @@ public sealed class Wild3Executable
                 BinaryPrimitives.ReadUInt32LittleEndian(ir[12..]));
         }
         ItemRecords = itemRecs;
+        int psTable = OffsetOf(PersonalSkillTableAddress);
+        if (psTable < 0 || psTable + PersonalSkillCount * PersonalSkillBytes > bytes.Length)
+            throw new InvalidDataException("The executable is too small to hold the Personal Skills table.");
+        var psRecs = new Wild3PersonalSkillRecord[PersonalSkillCount];
+        for (int ps = 0; ps < PersonalSkillCount; ps++)
+        {
+            ReadOnlySpan<byte> pr = bytes.AsSpan(psTable + ps * PersonalSkillBytes, PersonalSkillBytes);
+            psRecs[ps] = new Wild3PersonalSkillRecord(pr[0], pr[1], pr[2], pr[3]);
+        }
+        PersonalSkills = psRecs;
         int icons = OffsetOf(IconSheetAddress);
         if (icons < 0 || icons + IconCount * IconWidth * IconHeight > bytes.Length)
             throw new InvalidDataException("The executable is too small to hold the interface's icons.");

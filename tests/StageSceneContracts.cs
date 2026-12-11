@@ -1599,6 +1599,10 @@ public partial class StageSceneContracts : Node
             if (exe.ItemRecords.Count != 256 || exe.ItemRecords[0].Price != 20 || exe.ItemRecords[1].Price != 40
                 || exe.ItemRecords[2].Price != 1200 || exe.ItemRecords[3].Price != 30)
                 throw new InvalidOperationException("Wild3Executable.ItemRecords did not match 0x002E7A88.");
+            if (exe.PersonalSkills.Count != 60 || exe.PersonalSkills[0] != new Wild3PersonalSkillRecord(1, 4, 37, 4)
+                || exe.PersonalSkills[53] != new Wild3PersonalSkillRecord(3, 1, 85, 2)
+                || exe.PersonalSkills[59] != new Wild3PersonalSkillRecord(100, 1, 91, 0))
+                throw new InvalidOperationException("Wild3Executable.PersonalSkills did not match 0x004DDBF0.");
             if (catalog.ItemNames.Count != 256 || catalog.ItemNames[0] != "Heal Berry")
                 throw new InvalidOperationException("Wild3Catalog did not read the 256 retail item names.");
 

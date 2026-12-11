@@ -50,45 +50,57 @@ public sealed class Wild3Shop(IReadOnlyList<Wild3ShopEntry> stock)
     }
 
     /// <summary>Standard Filgaia frontier town item shop stock (Heal Berry, Potion Berry, Revive Fruit, Antidote, Gimel Coin).</summary>
-    public static Wild3Shop CreateDefaultTownShop() => new([
-        new Wild3ShopEntry(Wild3ItemIds.HealBerry, 50),
-        new Wild3ShopEntry(Wild3ItemIds.PotionBerry, 200),
-        new Wild3ShopEntry(Wild3ItemIds.ReviveFruit, 150),
-        new Wild3ShopEntry(Wild3ItemIds.Antidote, 40),
-        new Wild3ShopEntry(Wild3ItemIds.GimelCoin, 500),
-    ]);
+    public static Wild3Shop CreateDefaultTownShop(IReadOnlyList<Wild3ItemRecord>? items = null, bool hasDiscountItem = false) =>
+        items is { Count: > 0 }
+            ? FromRetailItemIds([Wild3ItemIds.HealBerry, Wild3ItemIds.PotionBerry, Wild3ItemIds.ReviveFruit, Wild3ItemIds.Antidote, Wild3ItemIds.GimelCoin], items, hasDiscountItem)
+            : new([
+                new Wild3ShopEntry(Wild3ItemIds.HealBerry, 50),
+                new Wild3ShopEntry(Wild3ItemIds.PotionBerry, 200),
+                new Wild3ShopEntry(Wild3ItemIds.ReviveFruit, 150),
+                new Wild3ShopEntry(Wild3ItemIds.Antidote, 40),
+                new Wild3ShopEntry(Wild3ItemIds.GimelCoin, 500),
+            ]);
 
     /// <summary>Filgaia Black Market stock (Full Carrot, Lucky Card, Gella Card, Nectar, Ambrosia).</summary>
-    public static Wild3Shop CreateBlackMarketShop() => new([
-        new Wild3ShopEntry(Wild3ItemIds.FullCarrot, 800),
-        new Wild3ShopEntry(Wild3ItemIds.LuckyCard, 1200),
-        new Wild3ShopEntry(Wild3ItemIds.GellaCard, 1200),
-        new Wild3ShopEntry(Wild3ItemIds.Nectar, 600),
-        new Wild3ShopEntry(Wild3ItemIds.Ambrosia, 2500),
-    ]);
+    public static Wild3Shop CreateBlackMarketShop(IReadOnlyList<Wild3ItemRecord>? items = null, bool hasDiscountItem = false) =>
+        items is { Count: > 0 }
+            ? FromRetailItemIds([Wild3ItemIds.FullCarrot, Wild3ItemIds.LuckyCard, Wild3ItemIds.GellaCard, Wild3ItemIds.Nectar, Wild3ItemIds.Ambrosia], items, hasDiscountItem)
+            : new([
+                new Wild3ShopEntry(Wild3ItemIds.FullCarrot, 800),
+                new Wild3ShopEntry(Wild3ItemIds.LuckyCard, 1200),
+                new Wild3ShopEntry(Wild3ItemIds.GellaCard, 1200),
+                new Wild3ShopEntry(Wild3ItemIds.Nectar, 600),
+                new Wild3ShopEntry(Wild3ItemIds.Ambrosia, 2500),
+            ]);
 
     /// <summary>Filgaia Gear &amp; Accessory shop stock (Moonstone, Weather Vane, Goddess Idol, Sheriff Star).</summary>
-    public static Wild3Shop CreateGearShop() => new([
-        new Wild3ShopEntry(Wild3ItemIds.Moonstone, 900),
-        new Wild3ShopEntry(Wild3ItemIds.WeatherVane, 1100),
-        new Wild3ShopEntry(Wild3ItemIds.GoddessIdol, 2200),
-        new Wild3ShopEntry(Wild3ItemIds.SheriffStar, 5000),
-    ]);
+    public static Wild3Shop CreateGearShop(IReadOnlyList<Wild3ItemRecord>? items = null, bool hasDiscountItem = false) =>
+        items is { Count: > 0 }
+            ? FromRetailItemIds([Wild3ItemIds.Moonstone, Wild3ItemIds.WeatherVane, Wild3ItemIds.GoddessIdol, Wild3ItemIds.SheriffStar], items, hasDiscountItem)
+            : new([
+                new Wild3ShopEntry(Wild3ItemIds.Moonstone, 900),
+                new Wild3ShopEntry(Wild3ItemIds.WeatherVane, 1100),
+                new Wild3ShopEntry(Wild3ItemIds.GoddessIdol, 2200),
+                new Wild3ShopEntry(Wild3ItemIds.SheriffStar, 5000),
+            ]);
 
     /// <summary>Filgaia Remedy &amp; Explorer shop stock (all status cures, Seed Powder, Exodus Orb, Teleport Orb).</summary>
-    public static Wild3Shop CreateStatusRemedyShop() => new([
-        new Wild3ShopEntry(Wild3ItemIds.Antidote, 40),
-        new Wild3ShopEntry(Wild3ItemIds.Medicine, 40),
-        new Wild3ShopEntry(Wild3ItemIds.PixieDust, 40),
-        new Wild3ShopEntry(Wild3ItemIds.Pinwheel, 40),
-        new Wild3ShopEntry(Wild3ItemIds.ToyHammer, 40),
-        new Wild3ShopEntry(Wild3ItemIds.PeppyAcorn, 40),
-        new Wild3ShopEntry(Wild3ItemIds.BreathMint, 40),
-        new Wild3ShopEntry(Wild3ItemIds.Magicleanser, 120),
-        new Wild3ShopEntry(Wild3ItemIds.SeedPowder, 100),
-        new Wild3ShopEntry(Wild3ItemIds.ExodusOrb, 150),
-        new Wild3ShopEntry(Wild3ItemIds.TeleportOrb, 150),
-    ]);
+    public static Wild3Shop CreateStatusRemedyShop(IReadOnlyList<Wild3ItemRecord>? items = null, bool hasDiscountItem = false) =>
+        items is { Count: > 0 }
+            ? FromRetailItemIds([Wild3ItemIds.Antidote, Wild3ItemIds.Medicine, Wild3ItemIds.PixieDust, Wild3ItemIds.Pinwheel, Wild3ItemIds.ToyHammer, Wild3ItemIds.PeppyAcorn, Wild3ItemIds.BreathMint, Wild3ItemIds.Magicleanser, Wild3ItemIds.SeedPowder, Wild3ItemIds.ExodusOrb, Wild3ItemIds.TeleportOrb], items, hasDiscountItem)
+            : new([
+                new Wild3ShopEntry(Wild3ItemIds.Antidote, 40),
+                new Wild3ShopEntry(Wild3ItemIds.Medicine, 40),
+                new Wild3ShopEntry(Wild3ItemIds.PixieDust, 40),
+                new Wild3ShopEntry(Wild3ItemIds.Pinwheel, 40),
+                new Wild3ShopEntry(Wild3ItemIds.ToyHammer, 40),
+                new Wild3ShopEntry(Wild3ItemIds.PeppyAcorn, 40),
+                new Wild3ShopEntry(Wild3ItemIds.BreathMint, 40),
+                new Wild3ShopEntry(Wild3ItemIds.Magicleanser, 120),
+                new Wild3ShopEntry(Wild3ItemIds.SeedPowder, 100),
+                new Wild3ShopEntry(Wild3ItemIds.ExodusOrb, 150),
+                new Wild3ShopEntry(Wild3ItemIds.TeleportOrb, 150),
+            ]);
 
     /// <summary>Buys <paramref name="quantity"/> units of <paramref name="stockIndex"/> into <paramref name="world"/>.</summary>
     public bool Buy(Wild3World world, int stockIndex, int quantity = 1)
