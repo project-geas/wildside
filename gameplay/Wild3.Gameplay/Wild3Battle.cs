@@ -95,7 +95,9 @@ public sealed class Wild3Enemy(
     Wild3ElementAffinities affinities = default,
     int monsterId = -1,
     int stealItem2Id = -1,
-    int stealRate2 = 0)
+    int stealRate2 = 0,
+    int rareDropItemId = -1,
+    int rareDropRate = 0)
 {
     public int MonsterId { get; } = monsterId;
     public string Name { get; } = name;
@@ -121,6 +123,10 @@ public sealed class Wild3Enemy(
     public int StealRate { get; } = stealRate;
     public int StealItem2Id { get; } = stealItem2Id;
     public int StealRate2 { get; } = stealRate2;
+    /// <summary>Retail rare drop item ID from <c>BTLMON.BIN</c> sub-block 7 (<c>+0x2E</c>, <c>SCUS_972.03</c> <c>0x1FF500</c>).</summary>
+    public int RareDropItemId { get; } = rareDropItemId;
+    /// <summary>Retail rare drop percentage from <c>BTLMON.BIN</c> sub-block 7 (<c>+0x30</c>, <c>SCUS_972.03</c> <c>0x1FF434</c>).</summary>
+    public int RareDropRate { get; } = rareDropRate;
     public Wild3Element WeakElement { get; set; } = weakElement;
     public Wild3Element ResistElement { get; } = resistElement;
     public Wild3ElementAffinities Affinities { get; } = affinities;
@@ -875,6 +881,13 @@ public sealed class Wild3Battle
     public static int RetailCancelFpCost(int powerCancelRank) => powerCancelRank > 0 ? 0 : 25;
 
     /// <summary>
+    /// Retail FP gained from taking damage (<c>SCUS_972.03</c> <c>0x00214B8C..0x00214CD8</c>):
+    /// <c>clamp((damage * 10) / maxHp, 1, 9)</c> (0 when no damage was taken), passed into <c>AddFP</c> (<c>0x1FD920</c>).
+    /// </summary>
+    public static int RetailDamageTakenFpGain(int damage, int maxHp) =>
+        damage <= 0 ? 0 : Math.Clamp(damage * 10 / Math.Max(1, maxHp), 1, 9);
+
+    /// <summary>
     /// Retail Status Ward susceptibility percentage (<c>SCUS_972.03</c> <c>0x00206350..0x00206A64</c>):
     /// starts at 100 and subtracts 25 per rank of matching group ward (<c>#10 Inoculation</c> for Poison/Disease/
     /// Paralysis/Fallen; <c>#11 Focus</c> for Confusion/Sleep/Amnesia/Misery/Glass) plus <c>#12 Total Ward</c>.
@@ -1487,6 +1500,8 @@ public sealed class Wild3Battle
             if (_random.Next(1000) >= hitThreshold)
             {
                 LastAttackEvaded = true;
+                // SCUS_972.03 0x00214A8C..0x00214AB0: evading an attack grants +12 FP via AddFP
+                GainForcePoints(target, 12);
                 _log.Add($"{target.Name} evaded {actor.Name}'s attack!");
                 Turn++;
                 EvaluateOutcome();
@@ -1497,6 +1512,8 @@ public sealed class Wild3Battle
         if (target.AttBlockerRank > 0 && _random.Next(32) < RetailLuck32Threshold(target.AttBlockerRank, LuckTierOf(target)))
         {
             LastAttackBlocked = true;
+            // SCUS_972.03 0x00214A44..0x00214A64: blocking/nullifying an attack grants +1 FP via AddFP
+            GainForcePoints(target, 1);
             _log.Add($"{target.Name} blocked {actor.Name}'s attack with ATT Blocker!");
             Turn++;
             EvaluateOutcome();
@@ -1526,7 +1543,7 @@ public sealed class Wild3Battle
         else target.Status &= ~Wild3Status.Sleep;
         if (target.Hp > 0)
         {
-            GainForcePoints(target, 10);
+            GainForcePoints(target, RetailDamageTakenFpGain(damage, target.MaxHp));
             CheckSosEntryTriggers(memberIndex, target, wasInSos);
             int targetLuckTier = LuckTierOf(target);
             bool counterAllowed = Actions.Count == 0 || _random.Next(32) < RetailCounterattackThreshold(target.CounterRank, targetLuckTier);
@@ -1569,6 +1586,7 @@ public sealed class Wild3Battle
         if (RetailArcanaBlockerTriggers(target.Fp, target.ArcanaBlockerRank))
         {
             LastAttackBlocked = true;
+            GainForcePoints(target, 1);
             _log.Add($"{target.Name} blocked {actor.Name}'s magic with Arcana Blocker!");
             Turn++;
             EvaluateOutcome();
@@ -1611,7 +1629,7 @@ public sealed class Wild3Battle
         }
         if (target.Hp > 0)
         {
-            GainForcePoints(target, 12);
+            GainForcePoints(target, RetailDamageTakenFpGain(damage, target.MaxHp));
             CheckSosEntryTriggers(memberIndex, target, wasInSos);
         }
         Turn++;
@@ -2139,7 +2157,7 @@ public sealed class Wild3Battle
             else
             {
                 target.Status &= ~Wild3Status.Sleep;
-                GainForcePoints(target, 10);
+                GainForcePoints(target, RetailDamageTakenFpGain(dmg, target.MaxHp));
                 CheckSosEntryTriggers(i, target, wasInSos);
             }
             totalDamage += dmg;
@@ -2149,12 +2167,16 @@ public sealed class Wild3Battle
         return totalDamage;
     }
 
-    /// <summary>Uses a Full Carrot (item 18 -> 100 FP) or Mini Carrot (item 17 -> +50 FP) on <paramref name="memberIndex"/>.</summary>
+    /// <summary>
+    /// Uses a Full Carrot (item 18 -> +100 FP, <c>0x20EE20</c>) or Mini Carrot (item 17 -> +25 FP, <c>0x20EDF4</c>)
+    /// on <paramref name="memberIndex"/>, routed through <c>AddFP</c> (<c>0x1FD920</c>) so <c>#38 FP Plus</c>,
+    /// <c>#42 Restoration</c>, and <c>#41 Regeneration</c> apply identically to retail.
+    /// </summary>
     public bool PartyUseCarrot(int memberIndex, int itemId = Wild3ItemIds.FullCarrot)
     {
         if ((itemId != Wild3ItemIds.FullCarrot && itemId != Wild3ItemIds.MiniCarrot) || !TryResolvePartyMember(memberIndex, out Wild3PartyMember actor) || actor.Fp >= 100) return false;
         if (!World.TryConsumeItem(itemId)) return false;
-        actor.Fp = itemId == Wild3ItemIds.FullCarrot ? 100 : Math.Min(100, actor.Fp + 50);
+        GainForcePoints(actor, itemId == Wild3ItemIds.FullCarrot ? 100 : 25);
         Turn++;
         return true;
     }
@@ -2752,10 +2774,26 @@ public sealed class Wild3Battle
                 Wild3Enemy enemy = Enemies[ei];
                 totalGella += enemy.GellaReward;
                 totalExp += enemy.ExpReward;
-                // the executable's victory (0x1FF6C4..0x1FF758): a number below 100 under the enemy's own rate leaves its
-                // item, or a killing blow with action #16 (Lucky Shot, 0x1FF74C) guarantees the drop; spoils cap at 24
-                if (enemy.DropItemId >= 0 && _droppedItems.Count < SpoilsLimit
-                    && (_luckyShotKills.Contains(ei) || (enemy.DropRate > 0 && _random.Next(100) < enemy.DropRate)))
+                // SCUS_972.03 0x001FF3E0..0x001FF834: two-stage drop roll (spoils cap at 24).
+                // Stage 1 (+0x2E/+0x30 rare drop): rolls rand() % 100 < RareDropRate (or Lucky Shot #16). Under Lucky
+                // Shot, when both slots have rates, rand() % (DropRate + RareDropRate + 1) < DropRate selects DropItemId
+                // instead of RareDropItemId (0x1FF5E0..0x1FF6A0). Stage 2 (+0x0C/+0x0E normal drop) runs only if Stage 1
+                // did not award an item.
+                bool luckyKill = _luckyShotKills.Contains(ei);
+                bool droppedRareStage = false;
+                if (enemy.RareDropItemId >= 0 && enemy.RareDropRate > 0 && _droppedItems.Count < SpoilsLimit
+                    && (luckyKill || _random.Next(100) < enemy.RareDropRate))
+                {
+                    int awarded = enemy.RareDropItemId;
+                    if (luckyKill && enemy.DropItemId >= 0 && enemy.DropRate > 0
+                        && _random.Next(enemy.DropRate + enemy.RareDropRate + 1) < enemy.DropRate)
+                        awarded = enemy.DropItemId;
+                    World.SetItemCount(awarded, World.GetItemCount(awarded) + 1);
+                    _droppedItems.Add(awarded);
+                    droppedRareStage = true;
+                }
+                if (!droppedRareStage && enemy.DropItemId >= 0 && _droppedItems.Count < SpoilsLimit
+                    && (luckyKill || (enemy.DropRate > 0 && _random.Next(100) < enemy.DropRate)))
                 {
                     World.SetItemCount(enemy.DropItemId, World.GetItemCount(enemy.DropItemId) + 1);
                     _droppedItems.Add(enemy.DropItemId);

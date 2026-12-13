@@ -2934,13 +2934,13 @@ public partial class BattleScene : Control
         _subMenuItems.Clear();
         (int Id, string Name, string Hint)[] battleItems =
         [
-            (Wild3ItemIds.HealBerry, "Heal Berry", "Restores 100 HP"),
-            (Wild3ItemIds.PotionBerry, "Potion Berry", "Restores 500 HP"),
-            (Wild3ItemIds.MegaBerry, "Mega Berry", "Restores 1000 HP"),
+            (Wild3ItemIds.HealBerry, "Heal Berry", "Restores 300 HP"),
+            (Wild3ItemIds.PotionBerry, "Potion Berry", "Restores 1000 HP"),
+            (Wild3ItemIds.MegaBerry, "Mega Berry", "Restores 3000 HP"),
             (Wild3ItemIds.ReviveFruit, "Revive Fruit", "Revives a fallen ally"),
             (Wild3ItemIds.Antidote, "Antidote", "Cures Poison"),
             (Wild3ItemIds.FullCarrot, "Full Carrot", "Fills FP to 100"),
-            (Wild3ItemIds.MiniCarrot, "Mini Carrot", "Restores 50 FP"),
+            (Wild3ItemIds.MiniCarrot, "Mini Carrot", "Restores 25 FP"),
         ];
         foreach (var (id, name, hint) in battleItems)
         {

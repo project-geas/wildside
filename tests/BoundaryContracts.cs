@@ -1526,9 +1526,10 @@ public partial class BoundaryContracts : Node
                 bMis.PartyFocus(0); // +35 -> +17 under Misery -> 27
                 if (wMis.Party[0].Fp != 27)
                     throw new InvalidOperationException($"Misery did not halve PartyFocus FP gain (got {wMis.Party[0].Fp}).");
-                bMis.EnemyAttack(0, 0); // +10 -> +5 under Misery -> 32
-                if (wMis.Party[0].Fp != 32)
-                    throw new InvalidOperationException($"Misery did not halve EnemyAttack on-hit FP gain (got {wMis.Party[0].Fp}).");
+                int misHit = bMis.EnemyAttack(0, 0);
+                int expectedMisFp = 27 + Math.Max(1, Wild3Battle.RetailDamageTakenFpGain(misHit, 500) / 2);
+                if (wMis.Party[0].Fp != expectedMisFp)
+                    throw new InvalidOperationException($"Misery did not halve retail EnemyAttack on-hit FP gain (expected {expectedMisFp}, got {wMis.Party[0].Fp}).");
             }
 
             // Phase 196: EnemyAttackAll defensive parity (Medium DFP, BackRow, FullGuard, Glass, Fallen, TotalDamageTaken).
@@ -3099,9 +3100,10 @@ public partial class BoundaryContracts : Node
                 wSos.Party.Add(new Wild3PartyMember("Jet", 10, 400, 40, 20, 20) { Hp = 200, Rfx = 30, SosFpBoostRank = 2, SosGuardRank = 1, SosRfxBoostRank = 2 });
                 var bSos = new Wild3Battle(0, wSos, [new Wild3Enemy("Gob", 500, 80, 10, 10, 10, aim: 200)], randomSeed: 3);
                 wSos.Party[0].Fp = 10;
-                int hitDmg = bSos.EnemyAttack(0, 0); // drops 200 -> <=100 (SOS): +10 hit FP + 50 SOS FP Boost = 70 FP
-                if (!wSos.Party[0].IsInSos || wSos.Party[0].Fp != 70)
-                    throw new InvalidOperationException($"SOS FP Boost (#35, 0x219110) mismatch: dmg={hitDmg}, hp={wSos.Party[0].Hp}, fp={wSos.Party[0].Fp}.");
+                int hitDmg = bSos.EnemyAttack(0, 0); // drops 200 -> <=100 (SOS): +retail hit FP + 50 SOS FP Boost
+                int expectedSosFp = 10 + Wild3Battle.RetailDamageTakenFpGain(hitDmg, 400) + 50;
+                if (!wSos.Party[0].IsInSos || wSos.Party[0].Fp != expectedSosFp)
+                    throw new InvalidOperationException($"SOS FP Boost (#35, 0x219110) mismatch: dmg={hitDmg}, hp={wSos.Party[0].Hp}, fp={wSos.Party[0].Fp}, expected={expectedSosFp}.");
                 var orderSos = bSos.GetTurnOrder();
                 if (orderSos[0].Reflex != 60)
                     throw new InvalidOperationException($"SOS RFX Boost (#34, 0x208188) rank 2 must double RFX 30->60, got {orderSos[0].Reflex}.");
@@ -3244,6 +3246,38 @@ public partial class BoundaryContracts : Node
                     || pm22.EcnGaugeChargeRank != 1 || pm22.MtcRecoveryRank != 3 || pm22.DisarmRank != 4 || pm22.GunHeroRank != 1
                     || pm22.MtcStepAccumulator != 12345)
                     throw new InvalidOperationException("SaveVersion 22 round-trip lost Wave 15 Personal Skill fields.");
+            }
+            // Wave 16: Retail two-stage Rare Drop (+0x2E/+0x30) + Normal Drop (+0x0C/+0x0E) & Lucky Shot weighted roll (0x1FF3E0..0x1FF834).
+            {
+                // 100% Rare Drop takes priority over Normal Drop and skips Stage 2 (at most 1 drop per defeated monster).
+                var wRd = new Wild3World(16);
+                wRd.Party.Add(new Wild3PartyMember("Virginia", 10, 400, 40, 200, 20));
+                var eRare = new Wild3Enemy("RareTester", 1, 1, 0, 10, 10, dropItemId: 0, dropRate: 100, rareDropItemId: 53, rareDropRate: 100);
+                var bRd = new Wild3Battle(0, wRd, [eRare], randomSeed: 3);
+                bRd.PartyAttack(0, 0);
+                if (bRd.DroppedItems.Count != 1 || bRd.DroppedItems[0] != 53 || wRd.GetItemCount(53) != 1 || wRd.GetItemCount(0) != 0)
+                    throw new InvalidOperationException($"Rare Drop Stage 1 (+0x2E/+0x30, 0x1FF430) mismatch: count={bRd.DroppedItems.Count}, item={(bRd.DroppedItems.Count > 0 ? bRd.DroppedItems[0] : -1)}.");
+                // When RareDropRate is 0, Stage 2 awards Normal Drop (+0x0C/+0x0E).
+                var wNd = new Wild3World(16);
+                wNd.Party.Add(new Wild3PartyMember("Virginia", 10, 400, 40, 200, 20));
+                var eNorm = new Wild3Enemy("NormTester", 1, 1, 0, 10, 10, dropItemId: 6, dropRate: 100, rareDropItemId: 53, rareDropRate: 0);
+                var bNd = new Wild3Battle(0, wNd, [eNorm], randomSeed: 3);
+                bNd.PartyAttack(0, 0);
+                if (bNd.DroppedItems.Count != 1 || bNd.DroppedItems[0] != 6)
+                    throw new InvalidOperationException("Normal Drop Stage 2 (+0x0C/+0x0E) failed when RareDropRate=0.");
+                // Retail FP gain on damage (clamp(dmg*10/maxHp, 1, 9), 0x214B9C..0x214CD0) & Mini Carrot (+25 FP, 0x20EDF4).
+                if (Wild3Battle.RetailDamageTakenFpGain(0, 500) != 0
+                    || Wild3Battle.RetailDamageTakenFpGain(1, 500) != 1
+                    || Wild3Battle.RetailDamageTakenFpGain(250, 500) != 5
+                    || Wild3Battle.RetailDamageTakenFpGain(499, 500) != 9)
+                    throw new InvalidOperationException("RetailDamageTakenFpGain (0x214B9C) mismatch.");
+                var wMc = new Wild3World(16);
+                wMc.Party.Add(new Wild3PartyMember("Virginia", 10, 400, 40, 20, 20) { FpAdvanceRank = 2 });
+                wMc.SetItemCount(Wild3ItemIds.MiniCarrot, 1);
+                var bMc = new Wild3Battle(0, wMc, [new Wild3Enemy("Dummy", 200, 10, 0, 10, 10)], randomSeed: 1);
+                wMc.Party[0].Fp = 10;
+                if (!bMc.PartyUseCarrot(0, Wild3ItemIds.MiniCarrot) || wMc.Party[0].Fp != 37)
+                    throw new InvalidOperationException($"Mini Carrot (+25 FP + #38 FP Plus rank 2 = +27, 0x20EDF4) expected 37 FP, got {wMc.Party[0].Fp}.");
             }
             GD.Print("BOUNDARY_CONTRACTS_OK: the script libraries name no engine type; the interpreter runs, budgets, calls and faults with the script address; the scanner lists the opcodes a program uses");
             GetTree().Quit(0);

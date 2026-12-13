@@ -2314,3 +2314,19 @@ from `batld04`; its source in the common VU1/GS path remains open.
     (`Wild3World.RetailDisarmThreshold`, `TryDisarmChestTrap`).
   - **`#59 Gun Hero` (`0x18ED98`–`0x18EDD4`, `0x18EC90`)**: Sheriff Star maximizes learned Personal Skills to their
     retail `MaxRank` from `0x004DDBF0` (`Wild3World.GetEffectivePersonalSkillRank`).
+- **Retail Two-Stage Monster Rare Drops (`+0x2E`/`+0x30`), Lucky Shot Weighted Roll, & Live Field MTC Steps (Wave 16)**:
+  - **`BTLMON.BIN` sub-block 7 item slots (`0x1FF3E0`–`0x1FF834`, `0x208DF0`)**: `+0x0C/+0x0E` is the Normal Drop
+    item/rate, `+0x10/+0x12/+0x14/+0x16` are the two Pickpocket Steal slots, and `+0x2E/+0x30` is the Rare Drop
+    item/rate. On victory, Stage 1 rolls `rand() % 100 < RareDropRate` (or guaranteed under Lucky Shot `#16`, which
+    then resolves `rand() % (DropRate + RareDropRate + 1) < DropRate` to pick between Normal and Rare at
+    `0x1FF5E0..0x1FF6A0`); Stage 2 rolls Normal Drop only when Stage 1 did not drop.
+  - **`0x18D1C0` & `0x1F7030` Surrounded Initiative Guard (`0x1F7280`–`0x1F72A8`)**: `0x18D1C0` counts active party
+    members (Surrounded requires all 4 Drifters; smaller parties downgrade to Ambush), and `0x1F7030` checks whether
+    any active Drifter lacks `#53 Eagle Eye` (cancelling Surrounded to Normal when all 4 hold it).
+  - **Live Field `#47 MTC Recovery` (`0x1F7E94`–`0x1F7F50`)**: `StageScene.RecordFieldStep` now advances
+    `Wild3World.AdvanceMtcRecoverySteps(EncounterGaugePerFrame)` alongside the encounter step gauge.
+  - **Retail Battle FP Gains (`0x214A44`–`0x214CD8`) & Carrots (`0x20EDF4`–`0x20EE48`)**: taking damage grants
+    `clamp((damage * 10) / maxHp, 1, 9)` FP (`Wild3Battle.RetailDamageTakenFpGain`), Evade grants `+12` FP
+    (`0x214AA0`), Block/Null grants `+1` FP (`0x214A54`), Mini Carrot grants `+25` FP (`0x20EDFC`), and Full Carrot
+    grants `+100` FP (`0x20EE28`), all routed through `AddFP` (`0x1FD920`); `BattleScene.cs` item menu hints updated
+    to retail `300 / 1000 / 3000 HP` and `25 FP`.
