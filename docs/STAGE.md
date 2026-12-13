@@ -2351,3 +2351,27 @@ from `batld04`; its source in the common VU1/GS path remains open.
     enforce `Price > 0`, reject `Warp Star` (`#106`) and `Dragon Fossil` (`#139`), and pay `ItemRecords[id].Price / 2`
     (unaffected by the 50% buy discount). `Wild3World.RespecPersonalSkills` now refunds and clears all Wave 15
     Personal Skills as well.
+- **Retail Special Guardian Summons, Elemental Gems, & Arcana FP Costs (Wave 19)**:
+  - **Zephyr's `Sacred Blood` (`Action #18`, Case 8 `0x210A94..0x210C9C`)**: heals living party members for
+    `(MaxHP * spentFp) / 100 + 1`, revives KO'd allies to full HP at `100` FP and to
+    `(MAG * power) * (80..119) / 100 + 1` at `75..99` FP, and leaves KO'd allies fallen below `75` FP
+    (`Wild3Battle.RetailSacredBloodHeal`, `LastSummonHealedParty`).
+  - **Lolithia's `Merciless Queen` (`Action #14`, Case 7 `0x210980..0x210A58`)**: deals
+    `min((enemyMaxHp * spentFp) / 100, MAG * 50)` to non-boss enemies (`Wild3Battle.RetailMercilessQueenDamage`).
+  - **Elemental Gems (`Actions #168..#175`, Case 16 `0x2113E0`) & `Magnarize` (`Action #61`, Case 5 `0x210824`)**:
+    `PartyUseElementalGem` / `RetailElementalGemDamage` compute `max(0, MAG * 2 - MGR)` with elemental affinity,
+    and `RetailMagnarizePower` computes `Level / 25 + 2`.
+  - **Retail Arcana FP Costs (`0x00468950`)**: `Wild3Catalog.ResolveMediumArcana` and `Wild3Battle`'s default Arcana
+    FP parameters now match `SCUS_972.03` (`10 / 12 / 8 / 6 / 16 / 24 / 32 / 36 / 48` FP).
+- **Retail Battle Stat Recalculation (`0x207B44..0x208148`) & Additive Damage Bonuses (`0x20D2C8..0x20D3B8`) (Wave 20)**:
+  - **Horseback Battle `+25%` DEF & RFX (`0x207B44..0x207BD4`)**: `Wild3Battle.RetailHorsebackStat` applies
+    `1.25f` (`0x3FA00000`) to party DEF and RFX during horseback encounters.
+  - **`Turbulence` (`Action #39`, 12 FP, `0x207CF4..0x207D54`) & `LUCK Up/Down` (`0x207DC4` / `0x2080F4`)**:
+    `PartyTurbulenceArcana` doubles target `EVA` (`200 / 100`), and `RetailEffectiveLuckTier` accepts `+1 / -1`
+    Luck buff/debuff deltas clamped to `0..4`.
+  - **`Valiant` Buff (`Action #48`, 24 FP, `0x20D38C..0x20D3AC`) & `#37 SOS Power Boost` Across Magic/Summons
+    (`0x20D320..0x20D378`)**: `PartyValiantBuffArcana` adds flat `(MaxHP - HP)` damage to physical attacks
+    (cleared on KO per `0x20EC28`), and `#37 SOS Power Boost` now boosts magic Arcana, Extension, Gatling, and
+    Guardian Summons in addition to ARM shots (`Wild3Battle.RetailAdditiveDamageBonus`). Elemental Gem item IDs
+    (`98..105`) verified directly against `SCUS_972.03` (`98=Earth, 99=Water, 100=Fire, 101=Wind, 102=Thunder,
+    103=Ice, 104=Light, 105=Dark`).
