@@ -1562,21 +1562,21 @@ public partial class BoundaryContracts : Node
                 if (!bF.PartyTransferFp(0, 1, 20) || wF.Party[0].Fp != 80 || wF.Party[1].Fp != 30)
                     throw new InvalidOperationException($"PartyTransferFp Misery parity mismatch: src={wF.Party[0].Fp}, dst={wF.Party[1].Fp}.");
                 wF.Party[0].Hp = 400; // 100 missing HP
-                int effAtk0 = (30 + medAtp) * 130 / 100;
-                int effAtk1 = 30 * 130 / 100;
-                // the retail attack (ATT x 2 - DEF 50) at 80 to 119 percent, and the 100 missing HP on top
-                int valiantLow = Math.Max(0, effAtk0 * 2 - 50) * 80 / 100 + 100;
-                int valiantHigh = Math.Max(0, effAtk0 * 2 - 50) * 119 / 100 + 100;
+                int effAtk0 = 30 + medAtp;
+                int effAtk1 = 30;
+                // retail #46 ATT Plus (0x20D708): adds +rank (3) to Power (2+3=5), plus 100 missing HP
+                int valiantLow = Math.Max(0, effAtk0 * 5 - 50) * 80 / 100 + 100;
+                int valiantHigh = Math.Max(0, effAtk0 * 5 - 50) * 119 / 100 + 100;
                 int valiantDmg = bF.PartyValiant(0, 0, 50);
                 if (medAtp <= 0 || valiantDmg < valiantLow || valiantDmg > valiantHigh || bF.TotalDamageDealt != valiantDmg)
                     throw new InvalidOperationException($"PartyValiant parity mismatch: dmg={valiantDmg}, expected {valiantLow} to {valiantHigh}, tracked={bF.TotalDamageDealt}.");
                 wF.Party[0].Fp = 100; wF.Party[1].Fp = 100;
                 int divideDmg = bF.PartyDivide(0, 25);
-                if (divideDmg != effAtk0 * 3)
-                    throw new InvalidOperationException($"PartyDivide parity mismatch: dmg={divideDmg}, expected={effAtk0 * 3}.");
+                if (divideDmg != effAtk0 * 6)
+                    throw new InvalidOperationException($"PartyDivide parity mismatch: dmg={divideDmg}, expected={effAtk0 * 6}.");
                 int crossDmg = bF.PartyCrossfire(0, 1, 0);
-                // half again on the pair's retail attack, ((ATT + ATT) x 2 - DEF 50) at 80 to 119 percent
-                int crossBase = Math.Max(0, (effAtk0 + effAtk1) * 2 - 50) * 3 / 2;
+                // half again on the pair's retail attack with #46 ATT Plus (Power = 2+3=5)
+                int crossBase = Math.Max(0, (effAtk0 + effAtk1) * 5 - 50) * 3 / 2;
                 if (crossDmg < crossBase * 80 / 100 || crossDmg > crossBase * 119 / 100)
                     throw new InvalidOperationException($"PartyCrossfire parity mismatch: dmg={crossDmg}, expected {crossBase * 80 / 100} to {crossBase * 119 / 100}.");
             }
@@ -2974,6 +2974,103 @@ public partial class BoundaryContracts : Node
                 wGbLoaded.LoadFromBytes(wGb.SaveToBytes());
                 if (wGbLoaded.Party[0].EagleEyeRank != 1 || wGbLoaded.Party[0].LifebringerRank != 3)
                     throw new InvalidOperationException("SaveVersion 19 round-trip lost EagleEyeRank/LifebringerRank.");
+            }
+            // Wave 13: Retail FP Save (#39), Necronomicon (#45), ATT Blocker (#24), Defender (#25),
+            // Arcana Blocker (#44), Status Guard (#56), Regeneration (#41), Restoration (#42), Resurrection (#29),
+            // and complete ATT Plus (#46) Power addition parity across all ARM skills.
+            {
+                if (Wild3Battle.RetailFpSaveCost(20, 0) != 20
+                    || Wild3Battle.RetailFpSaveCost(20, 2) != 15
+                    || Wild3Battle.RetailFpSaveCost(20, 4) != 10
+                    || Wild3Battle.RetailFpSaveCost(12, 4) != 6)
+                    throw new InvalidOperationException("RetailFpSaveCost (#39, 0x24BCC0) must compute base * (8 - rank) / 8.");
+                if (Wild3Battle.RetailArcanaBlockerTriggers(100, 0)
+                    || Wild3Battle.RetailArcanaBlockerTriggers(99, 1) || !Wild3Battle.RetailArcanaBlockerTriggers(100, 1)
+                    || Wild3Battle.RetailArcanaBlockerTriggers(74, 2) || !Wild3Battle.RetailArcanaBlockerTriggers(75, 2)
+                    || Wild3Battle.RetailArcanaBlockerTriggers(49, 3) || !Wild3Battle.RetailArcanaBlockerTriggers(50, 3)
+                    || Wild3Battle.RetailArcanaBlockerTriggers(24, 4) || !Wild3Battle.RetailArcanaBlockerTriggers(25, 4))
+                    throw new InvalidOperationException("RetailArcanaBlockerTriggers (#44, 0x203C98) threshold mismatch.");
+                if (Wild3Battle.RetailRegenerationHeal(1000, 1) != 100 || Wild3Battle.RetailRegenerationHeal(1000, 2) != 200)
+                    throw new InvalidOperationException("RetailRegenerationHeal (#41, 0x1FE000) must heal maxHp * rank / 10.");
+                if (Wild3Battle.RetailResurrectionThreshold(4, 2) != 6 || Wild3Battle.RetailResurrectionHp(500, 40) != 200 || Wild3Battle.RetailResurrectionHp(500, 0) != 0)
+                    throw new InvalidOperationException("Resurrection (#29, 0x1FEEE0..0x1FF130) threshold/HP mismatch.");
+                // Live FP Save + Necronomicon (#45) test:
+                var wN0 = new Wild3World(16);
+                wN0.Party.Add(new Wild3PartyMember("Gallows", 10, 400, 100, 20, 20) { Magic = 100, FpSaveRank = 4, NecronomiconRank = 0 });
+                var bN0 = new Wild3Battle(0, wN0, [new Wild3Enemy("Dummy", 5000, 10, 0, 10, 10)], randomSeed: 19);
+                wN0.Party[0].Fp = 50;
+                int n0 = bN0.PartyArcana(0, 0, 20, Wild3Element.None);
+                if (wN0.Party[0].Fp != 40)
+                    throw new InvalidOperationException($"FP Save rank 4 must halve 20 FP to 10 FP (50->40), got {wN0.Party[0].Fp}.");
+                var wN2 = new Wild3World(16);
+                wN2.Party.Add(new Wild3PartyMember("Gallows", 10, 400, 100, 20, 20) { Magic = 100, NecronomiconRank = 2 });
+                var bN2 = new Wild3Battle(0, wN2, [new Wild3Enemy("Dummy", 5000, 10, 0, 10, 10)], randomSeed: 19);
+                wN2.Party[0].Fp = 50;
+                int n2 = bN2.PartyArcana(0, 0, 20, Wild3Element.None);
+                // With MGR=0, Power 2 vs Power 2+2=4 doubles spell damage exactly.
+                if (n2 != n0 * 2)
+                    throw new InvalidOperationException($"Necronomicon (#45, 0x20CE30) must add +rank to magic Power: r0={n0}, r2={n2}.");
+                // Live Arcana Blocker (#44) blocks enemy magic at FP >= 25 (rank 4).
+                var wBlk = new Wild3World(16);
+                wBlk.Party.Add(new Wild3PartyMember("Virginia", 10, 500, 40, 20, 20) { ArcanaBlockerRank = 4 });
+                var bBlk = new Wild3Battle(0, wBlk, [new Wild3Enemy("Mage", 500, 50, 10, 10, 10, magic: 80)], randomSeed: 5);
+                wBlk.Party[0].Fp = 25;
+                int blkDmg = bBlk.EnemyMagicAttack(0, 0);
+                if (blkDmg != 0 || !bBlk.LastAttackBlocked)
+                    throw new InvalidOperationException($"Arcana Blocker rank 4 at 25 FP must nullify magic: dmg={blkDmg}, blocked={bBlk.LastAttackBlocked}.");
+                // Live Status Guard (#56, 0x20B7A4) grants 100% immunity while Guarding, not when unguarded.
+                var wSg = new Wild3World(16);
+                wSg.Party.Add(new Wild3PartyMember("Virginia", 10, 500, 40, 20, 20) { StatusLockRank = 1 });
+                var bSg = new Wild3Battle(0, wSg, [new Wild3Enemy("Bug", 500, 10, 10, 10, 10)], randomSeed: 5);
+                bSg.PartyGuard(0);
+                if (bSg.EnemyInflictStatus(0, 0, Wild3Status.Poison))
+                    throw new InvalidOperationException("Status Guard (#56, 0x20B7A4) must block status while Guarding.");
+                // Live 100-FP Restoration (#42) + Regeneration (#41) on crossing to 100 FP (clears Disease first, then heals 20%).
+                var wReg = new Wild3World(16);
+                wReg.Party.Add(new Wild3PartyMember("Clive", 10, 500, 40, 20, 20) { Hp = 200, RestorationRank = 1, RegenerationRank = 2, Status = Wild3Status.Disease | Wild3Status.Poison });
+                var bReg = new Wild3Battle(0, wReg, [new Wild3Enemy("Gob", 500, 10, 10, 10, 10)], randomSeed: 5);
+                wReg.Party[0].Fp = 90;
+                bReg.PartyGuard(0); // +20 FP -> crosses 90 -> 100
+                if (wReg.Party[0].Status != Wild3Status.None || wReg.Party[0].Hp != 300)
+                    throw new InvalidOperationException($"100-FP Restoration+Regeneration (0x1FDDB4/0x1FE000) expected status=None hp=300, got status={wReg.Party[0].Status} hp={wReg.Party[0].Hp}.");
+                // Live Defender (#25, 0x14CFC0) and ATT Blocker (#24, 0x204A1C) and Resurrection (#29, 0x1FEEE0) trigger across seeds.
+                bool sawDefender = false, sawAttBlock = false, sawResurrect = false;
+                for (int seed = 1; seed <= 80 && (!sawDefender || !sawAttBlock || !sawResurrect); seed++)
+                {
+                    var wDef = new Wild3World(16);
+                    wDef.Party.Add(new Wild3PartyMember("Virginia", 10, 500, 40, 20, 20) { Hp = 500 });
+                    wDef.Party.Add(new Wild3PartyMember("Clive", 10, 500, 40, 20, 20) { Hp = 500, DefenderRank = 2, Luck = Wild3Luck.Best });
+                    var bDef = new Wild3Battle(0, wDef, [new Wild3Enemy("Gob", 500, 50, 10, 10, 10, aim: 200)], randomSeed: seed);
+                    bDef.EnemyAttack(0, 0);
+                    if (bDef.LastDefenderCoverIndex == 1) sawDefender = true;
+
+                    var wAb = new Wild3World(16);
+                    wAb.Party.Add(new Wild3PartyMember("Virginia", 10, 500, 40, 20, 20) { AttBlockerRank = 2, Luck = Wild3Luck.Best });
+                    var bAb = new Wild3Battle(0, wAb, [new Wild3Enemy("Gob", 500, 50, 10, 10, 10, aim: 200)], randomSeed: seed);
+                    if (bAb.EnemyAttack(0, 0) == 0 && bAb.LastAttackBlocked) sawAttBlock = true;
+
+                    var wRs = new Wild3World(16);
+                    wRs.Party.Add(new Wild3PartyMember("Virginia", 10, 500, 40, 20, 20) { Hp = 1, ResurrectionRank = 4, Luck = Wild3Luck.Best });
+                    var bRs = new Wild3Battle(0, wRs, [new Wild3Enemy("Boss", 500, 200, 10, 10, 10, aim: 200)], randomSeed: seed);
+                    wRs.Party[0].Fp = 60;
+                    bRs.EnemyAttack(0, 0);
+                    if (bRs.LastAttackResurrected && wRs.Party[0].Hp == 300) sawResurrect = true;
+                }
+                if (!sawDefender || !sawAttBlock || !sawResurrect)
+                    throw new InvalidOperationException($"Wave 13 live triggers failed: defender={sawDefender}, attBlock={sawAttBlock}, resurrect={sawResurrect}.");
+                // SaveVersion 20 round-trip preserves all 7 Wave 13 PS ranks.
+                var wS20 = new Wild3World(16);
+                wS20.Party.Add(new Wild3PartyMember("Virginia", 10, 500, 40, 20, 20)
+                {
+                    AttBlockerRank = 2, ResurrectionRank = 4, FpSaveRank = 3, RegenerationRank = 2,
+                    RestorationRank = 1, ArcanaBlockerRank = 4, NecronomiconRank = 2
+                });
+                var wS20L = new Wild3World(16);
+                wS20L.LoadFromBytes(wS20.SaveToBytes());
+                var pm20 = wS20L.Party[0];
+                if (pm20.AttBlockerRank != 2 || pm20.ResurrectionRank != 4 || pm20.FpSaveRank != 3 || pm20.RegenerationRank != 2
+                    || pm20.RestorationRank != 1 || pm20.ArcanaBlockerRank != 4 || pm20.NecronomiconRank != 2)
+                    throw new InvalidOperationException("SaveVersion 20 round-trip lost Wave 13 Personal Skill ranks.");
             }
             GD.Print("BOUNDARY_CONTRACTS_OK: the script libraries name no engine type; the interpreter runs, budgets, calls and faults with the script address; the scanner lists the opcodes a program uses");
             GetTree().Quit(0);

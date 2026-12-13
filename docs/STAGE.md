@@ -2259,3 +2259,19 @@ from `batld04`; its source in the common VU1/GS path remains open.
     prevents Surrounded (all 4 Drifters holding it) and cancels Ambush (`rand() % 100 <= 25 * count`).
   - **`#58 Lifebringer` & Post-Battle VIT Recovery (`0x234A70`–`0x234BC0`)**: computes `pctNeeded = (missing * 100 +
     99) / maxHp` and `vitCost = max(1, pctNeeded / (psRank(member, 58) + 1))` (`Wild3Battle.RetailVitRecovery`).
+- **Retail Defensive, Magic, Status Guard, and 100-FP/KO Personal Skills (Wave 13)**:
+  - **`#39 FP Save` (`0x24BCC0`–`0x24BCE4`)**: reduces Arcana FP cost to `baseFpCost * (8 - rank) / 8` (-12.5% per
+    rank, -50% at rank 4; `Wild3Battle.RetailFpSaveCost`).
+  - **`#45 Necronomicon` (`0x20CE30`, `0x20D868`)**: adds `+rank` directly to magic Action `Power` (exact twin of
+    `#46 ATT Plus`, which is also unified across `PartyFinestArts`, `PartyValiant`, `PartyDivide`, `PartyPierceShot`,
+    `PartyScatterShot`, and `PartyCrossfire`).
+  - **`#24 ATT Blocker` (`0x204A1C`–`0x204AC4`) & `#25 Defender` (`0x14CFC0`–`0x14D078`)**: both share the retail
+    32-sided roll `rand() % 32 < (luckTier - 2) + rank * 3` (`Wild3Battle.RetailLuck32Threshold`); `#24` nullifies
+    physical attacks and `#25` causes a living ally to intercept incoming single-target physical hits.
+  - **`#44 Arcana Blocker` (`0x203C98`–`0x203D5C`)**: nullifies incoming enemy Arcana when FP is at least `100`
+    (rank 1), `75` (rank 2), `50` (rank 3), or `25` (rank 4) (`Wild3Battle.RetailArcanaBlockerTriggers`).
+  - **`#56 Status Guard` (`0x20B7A4`–`0x20BA38`)**: grants 100% status immunity whenever Guarding (`+0x2798`).
+  - **`#42 Restoration` (`0x1FDDB4`) & `#41 Regeneration` (`0x1FDEAC`–`0x1FE078`)**: on crossing into 100 FP, `#42`
+    clears all status ailments first and `#41` heals `maxHp * rank / 10` (10% / 20% MaxHP).
+  - **`#29 Resurrection` (`0x1FEEE0`–`0x1FF138`)**: on KO with `FP > 0`, triggers when `rand() % 32 < luckTier + rank`
+    and revives with `max(1, maxHp * currentFp / 100)` HP.
