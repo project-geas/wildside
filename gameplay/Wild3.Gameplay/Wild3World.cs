@@ -146,6 +146,14 @@ public enum Wild3PersonalSkill
     Restoration = 19,
     ArcanaBlocker = 20,
     Necronomicon = 21,
+    SosGuard = 22,
+    SosCritical = 23,
+    SosRfxBoost = 24,
+    SosFpBoost = 25,
+    SosPowerBoost = 26,
+    ForceCharge = 27,
+    LifeCharge = 28,
+    LuckBoost = 29,
 }
 
 /// <summary>Wild Arms 3 elemental affinities for Arcana spells, Guardian Mediums, and monster weaknesses.</summary>
@@ -287,6 +295,17 @@ public sealed class Wild3PartyMember(string name, int level, int maxHp, int maxM
     public int RestorationRank { get; set; }
     public int ArcanaBlockerRank { get; set; }
     public int NecronomiconRank { get; set; }
+    public int SosGuardRank { get; set; }
+    public int SosCriticalRank { get; set; }
+    public int SosRfxBoostRank { get; set; }
+    public int SosFpBoostRank { get; set; }
+    public int SosPowerBoostRank { get; set; }
+    public int ForceChargeRank { get; set; }
+    public int LifeChargeRank { get; set; }
+    public int LuckBoostRank { get; set; }
+
+    /// <summary>True when this Drifter is alive and in retail SOS (yellow HP, <= 25% MaxHp).</summary>
+    public bool IsInSos => Hp > 0 && MaxHp > 0 && Hp * 4 <= MaxHp;
 
     /// <summary>Formats all learned Personal Skill ranks as a concise summary (or "None" if unspent).</summary>
     public string FormatLearnedPersonalSkills()
@@ -314,6 +333,14 @@ public sealed class Wild3PartyMember(string name, int level, int maxHp, int maxM
         if (RestorationRank > 0) tags.Add($"REST+{RestorationRank}");
         if (ArcanaBlockerRank > 0) tags.Add($"ABLK+{ArcanaBlockerRank}");
         if (NecronomiconRank > 0) tags.Add($"NEC+{NecronomiconRank}");
+        if (SosGuardRank > 0) tags.Add($"SG+{SosGuardRank}");
+        if (SosCriticalRank > 0) tags.Add($"SCRT+{SosCriticalRank}");
+        if (SosRfxBoostRank > 0) tags.Add($"SRFX+{SosRfxBoostRank}");
+        if (SosFpBoostRank > 0) tags.Add($"SFP+{SosFpBoostRank}");
+        if (SosPowerBoostRank > 0) tags.Add($"SPWR+{SosPowerBoostRank}");
+        if (ForceChargeRank > 0) tags.Add($"FCHG+{ForceChargeRank}");
+        if (LifeChargeRank > 0) tags.Add($"LCHG+{LifeChargeRank}");
+        if (LuckBoostRank > 0) tags.Add($"LCK+{LuckBoostRank}");
         return tags.Count > 0 ? string.Join(" ", tags) : "None";
     }
     public bool NeedsReload => Bullets <= 0;
@@ -389,7 +416,7 @@ public sealed class Wild3PartyMember(string name, int level, int maxHp, int maxM
 public sealed class Wild3World(int valueCount)
 {
     private const uint SaveMagic = 0x33415753; // "SWA3"
-    private const int SaveVersion = 20;
+    private const int SaveVersion = 21;
 
     /// <summary>How many values the campaign state holds.</summary>
     public int ValueCount { get; } = valueCount;
@@ -1273,6 +1300,14 @@ public sealed class Wild3World(int valueCount)
             Wild3PersonalSkill.Restoration => m.RestorationRank,
             Wild3PersonalSkill.ArcanaBlocker => m.ArcanaBlockerRank,
             Wild3PersonalSkill.Necronomicon => m.NecronomiconRank,
+            Wild3PersonalSkill.SosGuard => m.SosGuardRank,
+            Wild3PersonalSkill.SosCritical => m.SosCriticalRank,
+            Wild3PersonalSkill.SosRfxBoost => m.SosRfxBoostRank,
+            Wild3PersonalSkill.SosFpBoost => m.SosFpBoostRank,
+            Wild3PersonalSkill.SosPowerBoost => m.SosPowerBoostRank,
+            Wild3PersonalSkill.ForceCharge => m.ForceChargeRank,
+            Wild3PersonalSkill.LifeCharge => m.LifeChargeRank,
+            Wild3PersonalSkill.LuckBoost => m.LuckBoostRank,
             _ => 0,
         };
     }
@@ -1305,6 +1340,11 @@ public sealed class Wild3World(int valueCount)
         Wild3PersonalSkill.AttBlocker => 24,    // ATT Blocker (0x18, 0x204A1C)
         Wild3PersonalSkill.Defender => 25,      // Defender (0x19, 0x14D010)
         Wild3PersonalSkill.Resurrection => 29,  // Resurrection (0x1D, 0x1FEEEC)
+        Wild3PersonalSkill.SosGuard => 31,      // SOS Guard (0x1F, 0x219204)
+        Wild3PersonalSkill.SosCritical => 32,   // SOS Critical (0x20, 0x213958)
+        Wild3PersonalSkill.SosRfxBoost => 34,   // SOS RFX Boost (0x22, 0x208188)
+        Wild3PersonalSkill.SosFpBoost => 35,    // SOS FP Boost (0x23, 0x219110)
+        Wild3PersonalSkill.SosPowerBoost => 37, // SOS Power Boost (0x25, 0x20D350)
         Wild3PersonalSkill.FpAdvance => 38,     // FP Plus (0x26, 0x1FDB68)
         Wild3PersonalSkill.FpSave => 39,        // FP Save (0x27, 0x24BCC0)
         Wild3PersonalSkill.Regeneration => 41,  // Regeneration (0x29, 0x1FDEAC)
@@ -1315,7 +1355,10 @@ public sealed class Wild3World(int valueCount)
         Wild3PersonalSkill.GreenThumb => 48,    // Green Thumb (0x30, 0x210CD8)
         Wild3PersonalSkill.ExpBoost => 49,      // EXP Boost (0x31, 0x233EDC)
         Wild3PersonalSkill.GellaBoost => 50,    // Gella Boost (0x32, 0x233E9C)
+        Wild3PersonalSkill.ForceCharge => 51,   // Force Charge (0x33, 0x151764)
+        Wild3PersonalSkill.LifeCharge => 52,    // Life Charge (0x34, 0x1517A0)
         Wild3PersonalSkill.EagleEye => 53,      // Eagle Eye (0x35, 0x1F707C / 0x1F72E4)
+        Wild3PersonalSkill.LuckBoost => 54,     // Luck Boost (0x36, 0x18DF30)
         Wild3PersonalSkill.Initiative => 55,    // Initiative (0x37, 0x1F7244)
         Wild3PersonalSkill.StatusLock => 56,    // Status Guard (0x38, 0x20B7C8)
         Wild3PersonalSkill.Lifebringer => 58,   // Lifebringer (0x3A, 0x234ADC)
@@ -1367,6 +1410,14 @@ public sealed class Wild3World(int valueCount)
             case Wild3PersonalSkill.Restoration: m.RestorationRank++; break;
             case Wild3PersonalSkill.ArcanaBlocker: m.ArcanaBlockerRank++; break;
             case Wild3PersonalSkill.Necronomicon: m.NecronomiconRank++; break;
+            case Wild3PersonalSkill.SosGuard: m.SosGuardRank++; break;
+            case Wild3PersonalSkill.SosCritical: m.SosCriticalRank++; break;
+            case Wild3PersonalSkill.SosRfxBoost: m.SosRfxBoostRank++; break;
+            case Wild3PersonalSkill.SosFpBoost: m.SosFpBoostRank++; break;
+            case Wild3PersonalSkill.SosPowerBoost: m.SosPowerBoostRank++; break;
+            case Wild3PersonalSkill.ForceCharge: m.ForceChargeRank++; break;
+            case Wild3PersonalSkill.LifeCharge: m.LifeChargeRank++; break;
+            case Wild3PersonalSkill.LuckBoost: m.LuckBoostRank++; break;
             default: return false;
         }
         m.PsPoints -= psCost;
@@ -1680,7 +1731,9 @@ public sealed class Wild3World(int valueCount)
         int refunded = m.HpUpRank + m.FpAdvanceRank + m.CounterRank + m.AttackerRank + m.DefenderRank + m.SorceryRank
             + m.ResisterRank + m.InitiativeRank + m.StatusLockRank + m.GreenThumbRank + m.GellaBoostRank + m.ExpBoostRank + m.ClearMindRank
             + m.EagleEyeRank + m.LifebringerRank + m.AttBlockerRank + m.ResurrectionRank
-            + m.FpSaveRank + m.RegenerationRank + m.RestorationRank + m.ArcanaBlockerRank + m.NecronomiconRank;
+            + m.FpSaveRank + m.RegenerationRank + m.RestorationRank + m.ArcanaBlockerRank + m.NecronomiconRank
+            + m.SosGuardRank + m.SosCriticalRank + m.SosRfxBoostRank + m.SosFpBoostRank + m.SosPowerBoostRank
+            + m.ForceChargeRank + m.LifeChargeRank + m.LuckBoostRank;
         if (refunded <= 0) return 0;
         m.MaxHp = Math.Max(50, m.MaxHp - m.HpUpRank * 15);
         m.Hp = Math.Min(m.Hp, m.MaxHp);
@@ -1689,6 +1742,8 @@ public sealed class Wild3World(int valueCount)
         m.ResisterRank = m.InitiativeRank = m.StatusLockRank = m.GreenThumbRank = m.GellaBoostRank = m.ExpBoostRank = m.ClearMindRank = 0;
         m.EagleEyeRank = m.LifebringerRank = m.AttBlockerRank = m.ResurrectionRank = 0;
         m.FpSaveRank = m.RegenerationRank = m.RestorationRank = m.ArcanaBlockerRank = m.NecronomiconRank = 0;
+        m.SosGuardRank = m.SosCriticalRank = m.SosRfxBoostRank = m.SosFpBoostRank = m.SosPowerBoostRank = 0;
+        m.ForceChargeRank = m.LifeChargeRank = m.LuckBoostRank = 0;
         m.PsPoints += refunded;
         return refunded;
     }
@@ -2081,6 +2136,14 @@ public sealed class Wild3World(int valueCount)
             writer.Write(member.RestorationRank);
             writer.Write(member.ArcanaBlockerRank);
             writer.Write(member.NecronomiconRank);
+            writer.Write(member.SosGuardRank);
+            writer.Write(member.SosCriticalRank);
+            writer.Write(member.SosRfxBoostRank);
+            writer.Write(member.SosFpBoostRank);
+            writer.Write(member.SosPowerBoostRank);
+            writer.Write(member.ForceChargeRank);
+            writer.Write(member.LifeChargeRank);
+            writer.Write(member.LuckBoostRank);
         }
         writer.Write(_items.Length);
         for (int i = 0; i < _items.Length; i++) writer.Write(_items[i]);
@@ -2231,6 +2294,14 @@ public sealed class Wild3World(int valueCount)
                 RestorationRank = version >= 20 ? reader.ReadInt32() : 0,
                 ArcanaBlockerRank = version >= 20 ? reader.ReadInt32() : 0,
                 NecronomiconRank = version >= 20 ? reader.ReadInt32() : 0,
+                SosGuardRank = version >= 21 ? reader.ReadInt32() : 0,
+                SosCriticalRank = version >= 21 ? reader.ReadInt32() : 0,
+                SosRfxBoostRank = version >= 21 ? reader.ReadInt32() : 0,
+                SosFpBoostRank = version >= 21 ? reader.ReadInt32() : 0,
+                SosPowerBoostRank = version >= 21 ? reader.ReadInt32() : 0,
+                ForceChargeRank = version >= 21 ? reader.ReadInt32() : 0,
+                LifeChargeRank = version >= 21 ? reader.ReadInt32() : 0,
+                LuckBoostRank = version >= 21 ? reader.ReadInt32() : 0,
             });
         }
         if (version >= 2)

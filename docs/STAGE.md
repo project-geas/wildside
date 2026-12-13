@@ -2275,3 +2275,16 @@ from `batld04`; its source in the common VU1/GS path remains open.
     clears all status ailments first and `#41` heals `maxHp * rank / 10` (10% / 20% MaxHP).
   - **`#29 Resurrection` (`0x1FEEE0`–`0x1FF138`)**: on KO with `FP > 0`, triggers when `rand() % 32 < luckTier + rank`
     and revives with `max(1, maxHp * currentFp / 100)` HP.
+- **Retail SOS, Guard Charge, and Luck Boost Personal Skills (Wave 14)**:
+  - **`#54 Luck Boost` (`0x18DF20`–`0x18DF7C`, `0x208210`–`0x208280`)**: adds `+rank` to base Luck tier (`0..4`),
+    clamped at `4` (`Best`; `Wild3Battle.RetailEffectiveLuckTier`), feeding Critical Hit, Counterattack, ATT Blocker,
+    Defender, and Resurrection rolls.
+  - **`#34 SOS RFX Boost` (`0x208188`–`0x2081F8`)**: scales RFX by `(rank + 2) / 2` (`1.5x` / `2.0x`) while in SOS
+    (`HP <= MaxHP / 4`; `Wild3Battle.RetailSosRfx`).
+  - **`#37 SOS Power Boost` (`0x20D350`–`0x20D374`)**: adds `(ATT * rank) / 4` (`+25%` per rank) while in SOS
+    (`Wild3Battle.RetailSosPowerBonus`).
+  - **`#32 SOS Critical` (`0x213958`–`0x2139DC`)**: adds `+0.25f * rank` to the critical damage multiplier while in SOS.
+  - **`#35 SOS FP Boost` (`0x2190F0`–`0x21912C`) & `#31 SOS Guard` (`0x219204`–`0x21925C`)**: entering SOS grants
+    `+25 * rank` FP and activates Guard automatically.
+  - **`#51 Force Charge` (`0x151764`–`0x151790`) & `#52 Life Charge` (`0x1517A0`–`0x151820`)**: Guarding grants `+25`
+    bonus FP and heals `(MaxHP * 5 * rank) / 100` (`5%..20%` MaxHP, blocked by Disease).
