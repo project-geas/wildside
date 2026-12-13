@@ -472,6 +472,9 @@ public sealed class Wild3World(int valueCount)
     private const uint SaveMagic = 0x33415753; // "SWA3"
     private const int SaveVersion = 22;
 
+    /// <summary>Retail event-flag bit capacity in <c>SCUS_972.03</c> (<c>0x171970</c>/<c>0x171A60</c>: 8,192 flags, 4096..5447 story progress).</summary>
+    public const int RetailFlagCount = 8192;
+
     /// <summary>How many values the campaign state holds.</summary>
     public int ValueCount { get; } = valueCount;
 
@@ -562,6 +565,34 @@ public sealed class Wild3World(int valueCount)
 
     /// <summary>Index (0..3) of the current lead character on the field, determining the active field Tool.</summary>
     public int ActiveLeaderIndex { get; set; }
+
+    /// <summary>
+    /// Retail active field leader Drifter ID (<c>0x006648B0</c>, returned by event expression tag <c>0x22(0)</c> at
+    /// <c>0x172024</c>): 0=Virginia, 1=Jet, 2=Clive, 3=Gallows.
+    /// </summary>
+    public int ActiveLeaderDrifterId
+    {
+        get
+        {
+            if (_party.Count == 0) return 0;
+            int idx = Math.Clamp(ActiveLeaderIndex, 0, _party.Count - 1);
+            int drifter = _party[idx].Drifter;
+            return drifter >= 0 ? drifter : idx;
+        }
+    }
+
+    /// <summary>
+    /// Retail Inn stay cost (<c>SCUS_972.03 0x172038..0x1720A8</c>, returned by event expression tag <c>0x22(1)</c>):
+    /// sums <c>EffectiveBuyPrice(member.Level * 5, hasDiscountItem: item 154 held)</c> across active party members.
+    /// </summary>
+    public int RetailInnCost()
+    {
+        bool hasDiscount = GetItemCount(154) > 0;
+        int total = 0;
+        for (int i = 0; i < _party.Count; i++)
+            total += Wild3Executable.EffectiveBuyPrice(Math.Max(0, _party[i].Level) * 5, hasDiscount);
+        return total;
+    }
 
     /// <summary>Total campaign play time in seconds, persisted in saves and shown in the Camp Menu.</summary>
     public double PlayTimeSeconds { get; set; }
@@ -2455,7 +2486,7 @@ public sealed class Wild3World(int valueCount)
         StageModule = reader.ReadInt32();
         MapSlice = reader.ReadInt32();
         int count = reader.ReadInt32();
-        if (count < 0 || count > 4096) throw new InvalidDataException($"Invalid save value count {count}.");
+        if (count < 0 || count > RetailFlagCount) throw new InvalidDataException($"Invalid save value count {count}.");
         int copy = Math.Min(count, _values.Length);
         for (int i = 0; i < count; i++)
         {

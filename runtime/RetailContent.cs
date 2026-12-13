@@ -33,7 +33,7 @@ public partial class RetailContent : Node
     public Wild3Interpreter? Interpreter { get; private set; }
 
     /// <summary>The campaign state the scripts read and write.</summary>
-    public Wild3World World { get; private set; } = new(4096);
+    public Wild3World World { get; private set; } = new(Wild3World.RetailFlagCount);
 
     /// <summary>The retail executable, once the installation is loaded.</summary>
     public Wild3Executable? Executable { get; private set; }

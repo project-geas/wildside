@@ -2908,11 +2908,12 @@ public partial class StageScene : Node3D
         RefreshCampMenu();
     }
 
-    /// <summary>Rests at an Inn (50 Gella) from the Camp Menu, restoring full HP, VIT, ARMs, and ECN.</summary>
+    /// <summary>Rests at an Inn from the Camp Menu using retail Inn cost (<c>0x172038</c>: sum of Level*5, halved with item 154).</summary>
     public bool RestAtCampInn()
     {
-        bool ok = _content.World.RestAtInn(50);
-        _campStatus = ok ? "Rested at Inn! HP, VIT, ARMs, and ECN restored." : "Not enough Gella (need 50G).";
+        int cost = _content.World.RetailInnCost();
+        bool ok = _content.World.RestAtInn(cost);
+        _campStatus = ok ? $"Rested at Inn ({cost}G)! HP, VIT, ARMs, and ECN restored." : $"Not enough Gella (need {cost}G).";
         RefreshCampMenu();
         return ok;
     }

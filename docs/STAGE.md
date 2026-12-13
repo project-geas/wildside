@@ -2375,3 +2375,17 @@ from `batld04`; its source in the common VU1/GS path remains open.
     Guardian Summons in addition to ARM shots (`Wild3Battle.RetailAdditiveDamageBonus`). Elemental Gem item IDs
     (`98..105`) verified directly against `SCUS_972.03` (`98=Earth, 99=Water, 100=Fire, 101=Wind, 102=Thunder,
     103=Ice, 104=Light, 105=Dark`).
+- **Retail Event VM Expression Semantics (`0x171DE0..0x172380`, `0x173D50`) & 8,192-Flag Campaign State (Wave 21)**:
+  - **Tag `0x22` (`0x172010` read / `0x1720C0` write)**: `0x22(0)` returns `ActiveLeaderDrifterId` (`0x006648B0`,
+    `0=Virginia, 1=Jet, 2=Clive, 3=Gallows`) across all 173 leader checks on the disc, `0x22(1)` returns the retail
+    Inn cost (`sum(Level * 5)` routed through `EffectiveBuyPrice` with item `#154` 50% discount) across all 9 Inn
+    scripts and `StageScene.RestAtCampInn()`, and writes are no-ops returning `0`.
+  - **Tag `0x26` (`0x172280` read / `0x1722B0` write -> `0x1720E0`)**: `0x26(itemId)` returns `1` if held else `0`,
+    `0x26(-1) = itemId` adds `+1` item up to 99 (`0` on success, `-1` when full), and `0x26(-2) = itemId` removes
+    `1` item (`0` or `-1`), restoring all 240 item checks/grants/removals across `STG/STGEVTD.BIN`.
+  - **`OpAssign` Accumulator Return (`0x173D50..0x173D60`) & `0x21` Gella Cap (`0x171FD0`)**: `OpAssign` now stores
+    the writer's return value into `_accumulator` (`0`/`-1` for `0x26`, `1`/`0` for `0x21` Gella > 9,999,999).
+  - **Tag `0x14` Actor Flags (`-1`/`-2` via `Header[1] +0x00/+0x02`) & 8,192-Flag Capacity (`0x171970`/`0x171A60`)**:
+    `Wild3StageActorDef` reads `Flag0`/`Flag1`, `Wild3EventVm` resolves `0x14(-1)`/`0x14(-2)` across all 557 local
+    actor flag accesses with 1-bit boolean semantics, and `RetailContent.World` / `Wild3World` support all `8,192`
+    retail flags (including story progress flags `4096..5447`).
