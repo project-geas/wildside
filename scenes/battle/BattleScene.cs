@@ -3317,7 +3317,7 @@ public partial class BattleScene : Control
                             if (pm.Hp > 0 && (float)pm.Hp / pm.MaxHp < lowRatio) { lowRatio = (float)pm.Hp / pm.MaxHp; healTarget = pi; }
                         }
                     }
-                    int amt = battle.PartyUseItem(step.Param, healTarget);
+                    int amt = battle.PartyUseItem(step.Param, healTarget, step.ActorIndex);
                     ShowProjectedPopup(amt > 0 ? $"+{amt}" : "USED!", new Color(0.35f, 0.96f, 0.55f), _cfPartyPos[Math.Clamp(DrifterMeshIndex(_content.World.Party[healTarget].Name), 0, 3)]);
                     PlayBattleSfx(1);
                     _logLabel.Text = $"{actor.Name} used item on {_content.World.Party[healTarget].Name}!";
@@ -3831,7 +3831,7 @@ public partial class BattleScene : Control
             foreach (int berry in berries)
             {
                 if (_content.World.GetItemCount(berry) <= 0) continue;
-                int healed = battle.PartyUseItem(berry, target);
+                int healed = battle.PartyUseItem(berry, target, _activeMember);
                 if (healed > 0)
                 {
                     ShowDamagePopup($"+{healed} HP", new Color(0.32f, 0.95f, 0.45f));

@@ -2246,3 +2246,16 @@ from `batld04`; its source in the common VU1/GS path remains open.
     (`Wild3Battle.RetailCriticalDamage`).
   - **`#23 Counterattack` (`0x214478`–`0x214510`)**: triggers when `rand() % 32 < (luckTier - 2) + counterRank * 3`
     (`Wild3Battle.RetailCounterattackThreshold`).
+- **Retail Berry Healing, Results Boosts, Encounter Initiative, and VIT Recovery (Wave 12)**:
+  - **`#48 Green Thumb` & Berries (`0x210CBC`–`0x210F40`)**: Heal Berry (`-300`), Potion Berry (`-1000`), and Mega
+    Berry (`-3000`) each add `(baseHeal * psRank(actor, 48)) / 4` (`+25%` per rank, up to `2x` at rank 4).
+    `Wild3Battle.RetailBerryHeal` is wired into `PartyUseItem`, `PartyMystic`, and `Wild3World.HealMemberWithItem`.
+  - **`#49 EXP Boost` (`0x233EDC`–`0x234014`) & `#50 Gella Boost` (`0x233E80`–`0x233ED8`)**: `#50 Gella Boost` rolls
+    `rand() % 100 <= 25 * count` (`0x18EE10(50)`) and adds `+baseGella` (additive with Gella Card). `#49 EXP Boost`
+    sets each Drifter's individual EXP multiplier in tenths to `min(99, bonusTenths + 10 + psRank(i, 49))` (`+0.1x`
+    per rank, capped at `9.9x`).
+  - **`#55 Initiative` (`0x1F7228`–`0x1F726C`) vs `#53 Eagle Eye` (`0x1F7030`, `0x1F72E4`, `0x1F7628`)**: `#55
+    Initiative` upgrades Normal encounters to Preemptive (`rand() % 100 <= 25 * count`), while `#53 Eagle Eye`
+    prevents Surrounded (all 4 Drifters holding it) and cancels Ambush (`rand() % 100 <= 25 * count`).
+  - **`#58 Lifebringer` & Post-Battle VIT Recovery (`0x234A70`–`0x234BC0`)**: computes `pctNeeded = (missing * 100 +
+    99) / maxHp` and `vitCost = max(1, pctNeeded / (psRank(member, 58) + 1))` (`Wild3Battle.RetailVitRecovery`).
