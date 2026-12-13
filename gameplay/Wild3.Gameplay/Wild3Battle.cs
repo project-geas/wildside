@@ -278,8 +278,11 @@ public sealed class Wild3Battle
     /// <summary>Retail item IDs dropped by defeated enemies upon <see cref="Wild3BattleOutcome.Victory"/>.</summary>
     public IReadOnlyList<int> DroppedItems => _droppedItems;
 
-    /// <summary>Total EXP awarded upon <see cref="Wild3BattleOutcome.Victory"/>.</summary>
+    /// <summary>Total base EXP awarded upon <see cref="Wild3BattleOutcome.Victory"/>.</summary>
     public int LastGainedExp { get; private set; }
+    private readonly List<int> _lastGainedExpPerMember = [];
+    /// <summary>Per-Drifter EXP awarded on the most recent battle victory (reflecting each Drifter's <c>#49 EXP Boost</c>, <c>0x233EDC..0x234014</c>).</summary>
+    public IReadOnlyList<int> LastGainedExpPerMember => _lastGainedExpPerMember;
     public int LastVitRecoveredHp { get; private set; }
 
     /// <summary>Each party member's HP and VIT as the battle was won, before VIT paid for the missing HP, by party place.</summary>
@@ -563,7 +566,7 @@ public sealed class Wild3Battle
                             itemId = Wild3ItemIds.ReviveFruit;
                             ally = fallen;
                         }
-                        int healed = PartyUseItem(itemId, ally);
+                        int healed = PartyUseItem(itemId, ally, turnActor.Index);
                         if (healed > 0)
                         {
                             string iName = catalog is not null && itemId >= 0 && itemId < catalog.ItemNames.Count ? catalog.ItemNames[itemId] : $"Item #{itemId}";
@@ -651,11 +654,13 @@ public sealed class Wild3Battle
     }
 
     /// <summary>
-    /// Rolls retail battle opening initiative from <c>0x1F7560</c> (<c>0x18D1C0</c>, <c>0x1F7030</c>, <c>0x18EE10(0x35)</c>).
-    /// Under the second weight, a full 4-Drifter party enters <see cref="Wild3EncounterInitiative.Surrounded"/> (code 3)
-    /// when at least one member lacks Personal Skill 53 (<see cref="Wild3PersonalSkill.Initiative"/>), or <see cref="Wild3EncounterInitiative.Normal"/>
-    /// when all four hold it. Any <see cref="Wild3EncounterInitiative.Ambush"/> (code 2) becomes <see cref="Wild3EncounterInitiative.Normal"/>
-    /// when <c>rng.Next(100) &lt;= 25 * initiativeCount</c>.
+    /// Rolls retail battle opening initiative from <c>SCUS_972.03</c> <c>0x1F7210..0x1F730C</c> &amp; <c>0x1F7560</c>:
+    /// under the normal weight (<c>0x1F7228..0x1F726C</c>), living party holders of Personal Skill <c>#55 Initiative</c>
+    /// (<c>0x18EE10(55)</c>) upgrade <see cref="Wild3EncounterInitiative.Normal"/> to <see cref="Wild3EncounterInitiative.Preemptive"/>
+    /// when <c>rng.Next(100) &lt;= 25 * count</c>. Under the second weight (<c>0x1F7270..0x1F72A8</c>), a 4-Drifter party
+    /// enters <see cref="Wild3EncounterInitiative.Surrounded"/> unless all four hold Personal Skill <c>#53 Eagle Eye</c>
+    /// (<c>0x1F7030</c> -> <c>0x18ED30(m, 53)</c>). Any <see cref="Wild3EncounterInitiative.Ambush"/> clears to
+    /// <see cref="Wild3EncounterInitiative.Normal"/> when <c>rng.Next(100) &lt;= 25 * eagleEyeCount</c> (<c>0x18EE10(53)</c>).
     /// </summary>
     public static Wild3EncounterInitiative RollEncounterInitiative(
         int normalWeight,
@@ -668,17 +673,25 @@ public sealed class Wild3Battle
         int total = normalWeight + enemyFirstWeight + partyFirstWeight + enemyLastWeight;
         if (total <= 0) return Wild3EncounterInitiative.Normal;
         int roll = rng.Next(total);
-        if (roll < normalWeight) return Wild3EncounterInitiative.Normal;
+        if (roll < normalWeight)
+        {
+            int initCount = 0;
+            for (int i = 0; i < Math.Min(4, party.Count); i++)
+                if (party[i].Hp > 0 && party[i].InitiativeRank > 0) initCount += party[i].InitiativeRank;
+            if (initCount > 0 && rng.Next(100) <= 25 * initCount)
+                return Wild3EncounterInitiative.Preemptive;
+            return Wild3EncounterInitiative.Normal;
+        }
 
         Wild3EncounterInitiative code;
         if (roll < normalWeight + enemyFirstWeight)
         {
             if (party.Count >= 4)
             {
-                bool anyWithoutInitiative = false;
+                bool anyWithoutEagleEye = false;
                 for (int i = 0; i < Math.Min(4, party.Count); i++)
-                    if (party[i].InitiativeRank <= 0) { anyWithoutInitiative = true; break; }
-                return anyWithoutInitiative ? Wild3EncounterInitiative.Surrounded : Wild3EncounterInitiative.Normal;
+                    if (party[i].EagleEyeRank <= 0) { anyWithoutEagleEye = true; break; }
+                return anyWithoutEagleEye ? Wild3EncounterInitiative.Surrounded : Wild3EncounterInitiative.Normal;
             }
             code = Wild3EncounterInitiative.Ambush;
         }
@@ -691,13 +704,63 @@ public sealed class Wild3Battle
             code = Wild3EncounterInitiative.Ambush;
         }
 
-        // 0x1F760C..0x1F764C: count active party members with Personal Skill 53 (0x35); if rand % 100 <= 25 * count, clear ambush to code 0
-        int initiativeCount = 0;
+        // 0x1F72C8..0x1F7308 / 0x1F760C..0x1F764C: count active party holders of Personal Skill #53 Eagle Eye (0x35)
+        int eagleEyeCount = 0;
         for (int i = 0; i < Math.Min(4, party.Count); i++)
-            if (party[i].Hp > 0 && party[i].InitiativeRank > 0) initiativeCount++;
-        if (initiativeCount > 0 && rng.Next(100) <= 25 * initiativeCount)
+            if (party[i].Hp > 0 && party[i].EagleEyeRank > 0) eagleEyeCount += party[i].EagleEyeRank;
+        if (eagleEyeCount > 0 && rng.Next(100) <= 25 * eagleEyeCount)
             return Wild3EncounterInitiative.Normal;
         return code;
+    }
+
+    /// <summary>
+    /// Retail healing berry &amp; <c>#48 Green Thumb</c> formula (<c>SCUS_972.03</c> <c>0x00210CBC..0x00210F40</c>):
+    /// Heal Berry = 300, Potion Berry = 1000, Mega Berry = 3000 (plus <c>(base * greenThumbRank) / 4</c>, i.e. +25% per rank);
+    /// Nectar = 9999.
+    /// </summary>
+    public static int RetailBerryHeal(int itemId, int greenThumbRank = 0)
+    {
+        int baseHeal = itemId switch
+        {
+            Wild3ItemIds.HealBerry => 300,
+            Wild3ItemIds.PotionBerry => 1000,
+            Wild3ItemIds.MegaBerry => 3000,
+            Wild3ItemIds.Nectar => 9999,
+            _ => 0,
+        };
+        if (baseHeal <= 0 || itemId == Wild3ItemIds.Nectar) return baseHeal;
+        int rank = Math.Max(0, greenThumbRank);
+        return baseHeal + (baseHeal * rank) / 4;
+    }
+
+    /// <summary>
+    /// Retail per-Drifter EXP multiplier in tenths (<c>SCUS_972.03</c> <c>0x00233EDC..0x00234014</c>):
+    /// <c>min(99, bonusTenths + 10 + expBoostRank)</c> (10 = 1.0x base, +1 tenth / +0.1x per <c>#49 EXP Boost</c> rank, capped at 9.9x).
+    /// </summary>
+    public static int RetailExpMultiplierTenths(int bonusTenths, int expBoostRank = 0) =>
+        Math.Clamp(bonusTenths + 10 + Math.Max(0, expBoostRank), 10, 99);
+
+    /// <summary>
+    /// Retail <c>#50 Gella Boost</c> trigger (<c>SCUS_972.03</c> <c>0x00233E80..0x00233ED8</c>):
+    /// sums living party <c>#50 Gella Boost</c> ranks (<c>0x18EE10(50)</c>) and adds <c>+baseGella</c> when <c>rand % 100 &lt;= 25 * count</c>.
+    /// </summary>
+    public static bool RollGellaBoost(int partyGellaBoostRankSum, Random rng) =>
+        partyGellaBoostRankSum > 0 && rng.Next(100) <= 25 * partyGellaBoostRankSum;
+
+    /// <summary>
+    /// Retail post-battle VIT auto-recovery &amp; <c>#58 Lifebringer</c> formula (<c>SCUS_972.03</c> <c>0x00234A70..0x00234BC0</c>):
+    /// <c>pctNeeded = (missing * 100 + 99) / maxHp</c>; <c>vitCost = max(1, pctNeeded / (lifebringerRank + 1))</c>, clamped to available VIT.
+    /// </summary>
+    public static (int VitSpent, int RecoveredHp) RetailVitRecovery(int currentHp, int maxHp, int currentVit, int lifebringerRank = 0)
+    {
+        if (currentHp <= 0 || currentHp >= maxHp || currentVit <= 0 || maxHp <= 0) return (0, 0);
+        int missing = maxHp - currentHp;
+        int pctNeeded = (missing * 100 + 99) / maxHp;
+        int div = Math.Max(1, lifebringerRank + 1);
+        int vitCost = Math.Max(1, pctNeeded / div);
+        int vitSpent = Math.Min(currentVit, vitCost);
+        int recovered = vitSpent == vitCost ? missing : Math.Min(missing, Math.Max(1, maxHp * vitSpent * div / 100));
+        return (vitSpent, recovered);
     }
 
     /// <summary>
@@ -960,7 +1023,7 @@ public sealed class Wild3Battle
             foreach (Wild3PartyMember m in World.Party) if (m.Hp > 0) m.Status &= ~cureMask;
             Turn++; return cured;
         }
-        int heal = itemId switch { 0 => 300, 1 => 1000, 2 => 3000, 13 => 9999, _ => 0 };
+        int heal = RetailBerryHeal(itemId, actor.GreenThumbRank);
         if (heal <= 0) return 0;
         bool anyTarget = false;
         foreach (Wild3PartyMember m in World.Party)
@@ -1407,8 +1470,8 @@ public sealed class Wild3Battle
         return true;
     }
 
-    /// <summary>Uses a healing item (0=Heal Berry, 1=Potion Berry, 2=Mega Berry, 13=Nectar full+cure, 15=Ambrosia party full+cure).</summary>
-    public int PartyUseItem(int itemId, int targetMember)
+    /// <summary>Uses a healing item (0=Heal Berry, 1=Potion Berry, 2=Mega Berry, 13=Nectar full+cure, 15=Ambrosia party full+cure), scaling berries with <paramref name="userMember"/>'s <c>#48 Green Thumb</c> (<c>0x210CBC..0x210F40</c>).</summary>
+    public int PartyUseItem(int itemId, int targetMember, int userMember = -1)
     {
         if (Outcome != Wild3BattleOutcome.Ongoing) return 0;
         if (targetMember < 0 || targetMember >= World.Party.Count) return 0;
@@ -1442,7 +1505,8 @@ public sealed class Wild3Battle
             Turn++;
             return fallen.Hp;
         }
-        int heal = itemId switch { 0 => 300, 1 => 1000, 2 => 3000, Wild3ItemIds.Nectar => 9999, _ => 0 };
+        int userIdx = userMember >= 0 && userMember < World.Party.Count ? userMember : targetMember;
+        int heal = RetailBerryHeal(itemId, World.Party[userIdx].GreenThumbRank);
         if (heal <= 0) return 0;
         Wild3PartyMember target = World.Party[targetMember];
         if (target.Hp <= 0) return 0;
@@ -2358,24 +2422,31 @@ public sealed class Wild3Battle
             // the longplay's rate stays x 1.0 whether or not the party was hit or used a Force (Virginia unhurt with a Force
             // level at 10:16, Gallows at 1:04:20)
             BonusMultiplier = 1.0f;
-            int gellaBoostPct = 100, expBoostPct = 100;
+            int bonusTenths = Math.Max(0, (int)Math.Round((BonusMultiplier - 1.0f) * 10.0f));
+            int gellaBoostHolders = 0, maxExpBoostRank = 0;
             bool anyKo = false;
             foreach (Wild3PartyMember m in World.Party)
             {
                 if (m.Hp <= 0) { anyKo = true; continue; }
-                gellaBoostPct += m.GellaBoostRank * 15;
-                expBoostPct += m.ExpBoostRank * 15;
+                gellaBoostHolders += Math.Max(0, m.GellaBoostRank);
+                if (m.ExpBoostRank > maxExpBoostRank) maxExpBoostRank = m.ExpBoostRank;
             }
-            if (gellaBoostPct > 100) _bonusTags.Add($"Gella Boost (+{gellaBoostPct - 100}%)");
-            if (expBoostPct > 100) _bonusTags.Add($"EXP Boost (+{expBoostPct - 100}%)");
-            totalGella = (int)Math.Round(totalGella * BonusMultiplier) * (GellaCardActive ? 2 : 1) * gellaBoostPct / 100;
-            totalExp = (int)Math.Round(totalExp * BonusMultiplier) * (LuckyCardActive ? 2 : 1) * (World.GetItemCount(Wild3ItemIds.GrowthEgg) > 0 ? 2 : 1) * expBoostPct / 100;
-            LastGainedGella = totalGella;
-            LastGainedExp = totalExp;
+            // SCUS_972.03 0x00233E80..0x00233ED8: #50 Gella Boost adds +baseGella when rand % 100 <= 25 * 0x18EE10(50)
+            int baseGella = (int)Math.Round(totalGella * BonusMultiplier);
+            int finalGella = baseGella + (GellaCardActive ? baseGella : 0);
+            if (RollGellaBoost(gellaBoostHolders, _random))
+            {
+                finalGella += baseGella;
+                _bonusTags.Add("Gella Boost (2x Gella)");
+            }
+            if (maxExpBoostRank > 0) _bonusTags.Add($"EXP Boost (+{maxExpBoostRank * 10}%)");
+            int baseExp = totalExp * (LuckyCardActive ? 2 : 1) * (World.GetItemCount(Wild3ItemIds.GrowthEgg) > 0 ? 2 : 1);
+            LastGainedGella = finalGella;
+            LastGainedExp = baseExp * RetailExpMultiplierTenths(bonusTenths, 0) / 10;
             BattleGrade = !anyKo && BonusMultiplier >= 1.5f ? 'S' : (!anyKo ? 'A' : (BonusMultiplier >= 1.25f ? 'B' : 'C'));
             World.TotalBattlesWon++;
-            World.TotalGellaEarned += totalGella;
-            World.Gella = (int)Math.Min(Wild3EventVm.MaxGella, (long)World.Gella + totalGella);
+            World.TotalGellaEarned += finalGella;
+            World.Gella = (int)Math.Min(Wild3EventVm.MaxGella, (long)World.Gella + finalGella);
             _newBestiaryEntries.Clear();
             for (int ei = 0; ei < Enemies.Count; ei++)
             {
@@ -2387,26 +2458,28 @@ public sealed class Wild3Battle
             World.AdvanceGardenGrowth();
             World.RechargeEncounterGauge(1);
             _hpVitBeforeRecovery.Clear();
+            _lastGainedExpPerMember.Clear();
             foreach (Wild3PartyMember member in World.Party) _hpVitBeforeRecovery.Add((member.Hp, member.Vit));
             foreach (Wild3PartyMember member in World.Party)
             {
-                if (member.Hp <= 0) continue;
+                if (member.Hp <= 0) { _lastGainedExpPerMember.Add(0); continue; }
                 int beforeLevel = member.Level;
+                // SCUS_972.03 0x00233EDC..0x00234014: per-Drifter EXP multiplier min(99, bonus + 10 + psRank(i, 49))
+                int multTenths = RetailExpMultiplierTenths(bonusTenths, member.ExpBoostRank);
+                int memberExp = member.Status.HasFlag(Wild3Status.Amnesia) ? 0 : baseExp * multTenths / 10;
+                _lastGainedExpPerMember.Add(memberExp);
                 // EXP is the running total; the disc's table gives the total each level takes, its last entry the most kept
                 IReadOnlyList<int> levels = World.ExperienceTable;
-                if (!member.Status.HasFlag(Wild3Status.Amnesia))
-                    member.Experience = (int)Math.Min(levels.Count > 0 ? levels[^1] : int.MaxValue, (long)member.Experience + totalExp);
+                if (memberExp > 0)
+                    member.Experience = (int)Math.Min(levels.Count > 0 ? levels[^1] : int.MaxValue, (long)member.Experience + memberExp);
                 while (member.Level < Wild3PartyMember.MaxLevel && member.Level - 1 < levels.Count && member.Experience >= levels[member.Level - 1])
                     member.ApplyLevelUp(World.StatsFor(member));
                 if (member.Level > beforeLevel) _leveledUpMembers.Add(member.Name);
-                // Retail VIT (Vitality) post-battle auto-recovery: drains VIT to restore missing HP (blocked by Disease).
+                // Retail VIT auto-recovery + #58 Lifebringer (SCUS_972.03 0x00234A70..0x00234BC0; blocked by Disease).
                 if (member.Hp < member.MaxHp && member.Vit > 0 && !member.Status.HasFlag(Wild3Status.Disease))
                 {
-                    int missing = member.MaxHp - member.Hp;
-                    int pctNeeded = Math.Clamp((missing * 100 + member.MaxHp - 1) / member.MaxHp, 1, 100);
-                    int vitSpent = Math.Min(member.Vit, pctNeeded);
+                    (int vitSpent, int recovered) = RetailVitRecovery(member.Hp, member.MaxHp, member.Vit, member.LifebringerRank);
                     member.Vit -= vitSpent;
-                    int recovered = vitSpent == pctNeeded ? missing : Math.Max(1, member.MaxHp * vitSpent / 100);
                     member.Hp = Math.Min(member.MaxHp, member.Hp + recovered);
                     LastVitRecoveredHp += recovered;
                 }

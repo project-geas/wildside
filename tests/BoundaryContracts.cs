@@ -940,7 +940,7 @@ public partial class BoundaryContracts : Node
                 if (wEcn.EncounterGaugeLimit != 50)
                     throw new InvalidOperationException("The encounter gauge stops at 50.");
 
-                // Retail encounter initiative (0x1F7560, 0x18D1C0, 0x1F7030, 0x18EE10(0x35)):
+                // Retail encounter initiative (0x1F7210..0x1F730C, 0x1F7560, #53 Eagle Eye vs #55 Initiative):
                 var wInit = new Wild3World(64);
                 wInit.Party.Add(new Wild3PartyMember("Virginia", 1, 31, 12, 12, 18));
                 wInit.Party.Add(new Wild3PartyMember("Jet", 3, 71, 20, 18, 14));
@@ -949,12 +949,17 @@ public partial class BoundaryContracts : Node
                     throw new InvalidOperationException("A 3-member party under enemyFirst weight should open in Ambush (code 2).");
                 wInit.Party.Add(new Wild3PartyMember("Gallows", 3, 117, 18, 20, 28));
                 if (Wild3Battle.RollEncounterInitiative(0, 100, 0, 0, wInit.Party, new Random(1)) != Wild3EncounterInitiative.Surrounded)
-                    throw new InvalidOperationException("A 4-member party lacking Initiative under enemyFirst weight should open in Surrounded (code 3).");
-                foreach (var pm in wInit.Party) pm.InitiativeRank = 1;
+                    throw new InvalidOperationException("A 4-member party lacking Eagle Eye under enemyFirst weight should open in Surrounded (code 3).");
+                foreach (var pm in wInit.Party) pm.EagleEyeRank = 1;
                 if (Wild3Battle.RollEncounterInitiative(0, 100, 0, 0, wInit.Party, new Random(1)) != Wild3EncounterInitiative.Normal)
-                    throw new InvalidOperationException("A 4-member party all holding Personal Skill 53 (Initiative) should clear code 3 to Normal (code 0).");
+                    throw new InvalidOperationException("A 4-member party all holding Personal Skill #53 (Eagle Eye) should clear code 3 to Normal (code 0).");
                 if (Wild3Battle.RollEncounterInitiative(0, 0, 0, 100, wInit.Party, new Random(1)) != Wild3EncounterInitiative.Normal)
-                    throw new InvalidOperationException("4x Personal Skill 53 (100% check) should clear Ambush (code 2) to Normal (code 0).");
+                    throw new InvalidOperationException("4x Personal Skill #53 (Eagle Eye, 100% check) should clear Ambush (code 2) to Normal (code 0).");
+                if (Wild3Battle.RollEncounterInitiative(100, 0, 0, 0, wInit.Party, new Random(1)) != Wild3EncounterInitiative.Normal)
+                    throw new InvalidOperationException("Normal weight without #55 Initiative must stay Normal.");
+                foreach (var pm in wInit.Party) pm.InitiativeRank = 1;
+                if (Wild3Battle.RollEncounterInitiative(100, 0, 0, 0, wInit.Party, new Random(1)) != Wild3EncounterInitiative.Preemptive)
+                    throw new InvalidOperationException("4x Personal Skill #55 (Initiative, 0x1F7244, 100% check) must upgrade Normal to Preemptive.");
 
                 // Retail field facing test (0x177BC0 -> 0x177760) & +0x12 ContactFlags gating (0x177DA0):
                 var shelf = new Wild3EventPoint(51, 200, -70, 300, 0, 0, 0, 0, 50, -70, 20);
@@ -1714,10 +1719,10 @@ public partial class BoundaryContracts : Node
                 if (wM.MigrantLevel != Wild3World.MaxMigrantLevel)
                     throw new InvalidOperationException($"AddMigrantSeal exceeded cap: lv={wM.MigrantLevel}.");
             }
-            // Phase 211: Post-battle Gella/EXP Boost tags, battle-only status clearing, and MaxGella safety.
+            // Phase 211 / Wave 12: Post-battle retail Gella Boost (#50, 0x233E80) & EXP Boost (#49, 0x233EDC), status clearing, MaxGella safety.
             {
                 var wV = new Wild3World(32) { Gella = Wild3EventVm.MaxGella - 5 };
-                wV.Party.Add(new Wild3PartyMember("Virginia", 10, 300, 0, 80, 20) { GellaBoostRank = 2, ExpBoostRank = 1 });
+                wV.Party.Add(new Wild3PartyMember("Virginia", 10, 300, 0, 80, 20) { GellaBoostRank = 4, ExpBoostRank = 1 });
                 wV.Party.Add(new Wild3PartyMember("Jet", 10, 300, 0, 60, 20) { Status = Wild3Status.Sleep | Wild3Status.Confusion | Wild3Status.Poison });
                 var bV = new Wild3Battle(0, wV, [new Wild3Enemy("Slime", 10, 5, 0, 100, 100)], randomSeed: 97);
                 bV.PartyAttack(0, 0);
@@ -1726,9 +1731,12 @@ public partial class BoundaryContracts : Node
                 if (wV.Party[1].Status != Wild3Status.Poison)
                     throw new InvalidOperationException($"Post-battle status cleanup mismatch: expected Poison only, got {wV.Party[1].Status}.");
                 bool hasGellaTag = false, hasExpTag = false;
-                foreach (string t in bV.BonusTags) { if (t.Contains("Gella Boost (+30%)")) hasGellaTag = true; if (t.Contains("EXP Boost (+15%)")) hasExpTag = true; }
+                foreach (string t in bV.BonusTags) { if (t.Contains("Gella Boost (2x Gella)")) hasGellaTag = true; if (t.Contains("EXP Boost (+10%)")) hasExpTag = true; }
                 if (!hasGellaTag || !hasExpTag)
-                    throw new InvalidOperationException($"Missing Gella/EXP Boost BonusTags: {string.Join(", ", bV.BonusTags)}");
+                    throw new InvalidOperationException($"Missing retail Gella/EXP Boost BonusTags: {string.Join(", ", bV.BonusTags)}");
+                // Per-Drifter EXP Boost: Virginia (+10% -> 110), Jet (+0% -> 100).
+                if (bV.LastGainedExpPerMember.Count != 2 || bV.LastGainedExpPerMember[0] != 110 || bV.LastGainedExpPerMember[1] != 100)
+                    throw new InvalidOperationException($"Per-Drifter EXP Boost (#49, 0x233EDC) mismatch: [{string.Join(",", bV.LastGainedExpPerMember)}].");
             }
             // Phase 212: Escape and PartyEscapeWithTeleportOrb clear battle-only statuses while preserving persistent ailments.
             {
@@ -2914,6 +2922,58 @@ public partial class BoundaryContracts : Node
                 // With DEF=0, Power=2 vs Power=2+2=4 doubles damage exactly.
                 if (dmgA2 != dmgA0 * 2)
                     throw new InvalidOperationException($"ATT Plus (#46, 0x20D708) must add +rank to Power: r0={dmgA0}, r2={dmgA2}.");
+            }
+            // Wave 12: Retail Green Thumb (#48, 0x210CBC..0x210F40), EXP Boost (#49, 0x233EDC), Gella Boost (#50, 0x233E80),
+            // Eagle Eye (#53) vs Initiative (#55, 0x1F7244), and Lifebringer (#58, 0x234A70..0x234BC0).
+            {
+                if (Wild3Battle.RetailBerryHeal(Wild3ItemIds.HealBerry, 0) != 300
+                    || Wild3Battle.RetailBerryHeal(Wild3ItemIds.HealBerry, 2) != 450
+                    || Wild3Battle.RetailBerryHeal(Wild3ItemIds.HealBerry, 4) != 600
+                    || Wild3Battle.RetailBerryHeal(Wild3ItemIds.PotionBerry, 4) != 2000
+                    || Wild3Battle.RetailBerryHeal(Wild3ItemIds.MegaBerry, 4) != 6000)
+                    throw new InvalidOperationException("RetailBerryHeal (#48 Green Thumb, 0x210CBC) must add (base * rank) / 4.");
+                var wGr = new Wild3World(16);
+                wGr.Party.Add(new Wild3PartyMember("Virginia", 10, 1000, 40, 20, 20) { Hp = 100, GreenThumbRank = 4 });
+                wGr.Party.Add(new Wild3PartyMember("Jet", 10, 1000, 40, 20, 20) { Hp = 100, GreenThumbRank = 0 });
+                wGr.SetItemCount(Wild3ItemIds.HealBerry, 3);
+                var bGr = new Wild3Battle(0, wGr, [new Wild3Enemy("Gob", 200, 10, 10, 10, 10)], randomSeed: 7);
+                int hUser = bGr.PartyUseItem(Wild3ItemIds.HealBerry, 1, userMember: 0);
+                if (hUser != 600)
+                    throw new InvalidOperationException($"PartyUseItem with rank-4 Green Thumb user must heal 600, got {hUser}.");
+                wGr.Party[0].Fp = 50;
+                wGr.Party[0].Hp = 100;
+                wGr.Party[1].Hp = 100;
+                int hMystic = bGr.PartyMystic(0, Wild3ItemIds.HealBerry);
+                if (hMystic != 1200)
+                    throw new InvalidOperationException($"PartyMystic with rank-4 Green Thumb must heal 600 per Drifter (1200), got {hMystic}.");
+                if (Wild3Battle.RetailExpMultiplierTenths(0, 0) != 10
+                    || Wild3Battle.RetailExpMultiplierTenths(0, 4) != 14
+                    || Wild3Battle.RetailExpMultiplierTenths(90, 4) != 99)
+                    throw new InvalidOperationException("RetailExpMultiplierTenths (#49, 0x233EDC) must add +1 tenth/rank capped at 99.");
+                // Gella Card (+base) and Gella Boost (+base) are additive (3x base = 300 on 100G enemy).
+                var wGb = new Wild3World(16);
+                wGb.Party.Add(new Wild3PartyMember("Virginia", 10, 300, 40, 80, 20) { GellaBoostRank = 4 });
+                wGb.SetItemCount(Wild3ItemIds.GellaCard, 1);
+                var bGb = new Wild3Battle(0, wGb, [new Wild3Enemy("Gob", 10, 5, 0, 100, 50)], randomSeed: 9);
+                bGb.PartyUseGellaCard(0);
+                bGb.PartyAttack(0, 0);
+                if (bGb.LastGainedGella != 300)
+                    throw new InvalidOperationException($"Gella Card + 100% Gella Boost (#50, 0x233EC0) must add +baseGella twice (300), got {bGb.LastGainedGella}.");
+                // Lifebringer (#58, 0x234A70..0x234BC0): 500 missing / 1000 max -> pctNeeded=50; rank 0 -> 50 VIT, rank 4 -> 10 VIT.
+                var (vit0, rec0) = Wild3Battle.RetailVitRecovery(500, 1000, 100, lifebringerRank: 0);
+                var (vit4, rec4) = Wild3Battle.RetailVitRecovery(500, 1000, 100, lifebringerRank: 4);
+                if (vit0 != 50 || rec0 != 500 || vit4 != 10 || rec4 != 500)
+                    throw new InvalidOperationException($"RetailVitRecovery (#58 Lifebringer, 0x234A70) mismatch: r0=({vit0},{rec0}), r4=({vit4},{rec4}).");
+                if (Wild3World.PersonalSkillRecordIndex(Wild3PersonalSkill.EagleEye) != 53
+                    || Wild3World.PersonalSkillRecordIndex(Wild3PersonalSkill.Lifebringer) != 58)
+                    throw new InvalidOperationException("PersonalSkillRecordIndex must map EagleEye->53 and Lifebringer->58.");
+                // SaveVersion 19 round-trip preserves EagleEyeRank and LifebringerRank.
+                wGb.Party[0].EagleEyeRank = 1;
+                wGb.Party[0].LifebringerRank = 3;
+                var wGbLoaded = new Wild3World(16);
+                wGbLoaded.LoadFromBytes(wGb.SaveToBytes());
+                if (wGbLoaded.Party[0].EagleEyeRank != 1 || wGbLoaded.Party[0].LifebringerRank != 3)
+                    throw new InvalidOperationException("SaveVersion 19 round-trip lost EagleEyeRank/LifebringerRank.");
             }
             GD.Print("BOUNDARY_CONTRACTS_OK: the script libraries name no engine type; the interpreter runs, budgets, calls and faults with the script address; the scanner lists the opcodes a program uses");
             GetTree().Quit(0);

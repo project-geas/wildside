@@ -137,6 +137,8 @@ public enum Wild3PersonalSkill
     GellaBoost = 10,
     ExpBoost = 11,
     ClearMind = 12,
+    EagleEye = 13,
+    Lifebringer = 14,
 }
 
 /// <summary>Wild Arms 3 elemental affinities for Arcana spells, Guardian Mediums, and monster weaknesses.</summary>
@@ -269,6 +271,8 @@ public sealed class Wild3PartyMember(string name, int level, int maxHp, int maxM
     public int GellaBoostRank { get; set; }
     public int ExpBoostRank { get; set; }
     public int ClearMindRank { get; set; }
+    public int EagleEyeRank { get; set; }
+    public int LifebringerRank { get; set; }
 
     /// <summary>Formats all learned Personal Skill ranks as a concise summary (or "None" if unspent).</summary>
     public string FormatLearnedPersonalSkills()
@@ -287,6 +291,8 @@ public sealed class Wild3PartyMember(string name, int level, int maxHp, int maxM
         if (GellaBoostRank > 0) tags.Add($"G+{GellaBoostRank}");
         if (ExpBoostRank > 0) tags.Add($"EXP+{ExpBoostRank}");
         if (ClearMindRank > 0) tags.Add($"VIT+{ClearMindRank}");
+        if (EagleEyeRank > 0) tags.Add($"EYE+{EagleEyeRank}");
+        if (LifebringerRank > 0) tags.Add($"LIFE+{LifebringerRank}");
         return tags.Count > 0 ? string.Join(" ", tags) : "None";
     }
     public bool NeedsReload => Bullets <= 0;
@@ -362,7 +368,7 @@ public sealed class Wild3PartyMember(string name, int level, int maxHp, int maxM
 public sealed class Wild3World(int valueCount)
 {
     private const uint SaveMagic = 0x33415753; // "SWA3"
-    private const int SaveVersion = 18;
+    private const int SaveVersion = 19;
 
     /// <summary>How many values the campaign state holds.</summary>
     public int ValueCount { get; } = valueCount;
@@ -1237,6 +1243,8 @@ public sealed class Wild3World(int valueCount)
             Wild3PersonalSkill.GellaBoost => m.GellaBoostRank,
             Wild3PersonalSkill.ExpBoost => m.ExpBoostRank,
             Wild3PersonalSkill.ClearMind => m.ClearMindRank,
+            Wild3PersonalSkill.EagleEye => m.EagleEyeRank,
+            Wild3PersonalSkill.Lifebringer => m.LifebringerRank,
             _ => 0,
         };
     }
@@ -1272,8 +1280,10 @@ public sealed class Wild3World(int valueCount)
         Wild3PersonalSkill.GreenThumb => 48,  // Green Thumb (0x30)
         Wild3PersonalSkill.ExpBoost => 49,    // EXP Boost (0x31)
         Wild3PersonalSkill.GellaBoost => 50,  // Gella Boost (0x32)
-        Wild3PersonalSkill.Initiative => 55,  // Initiative (0x37)
+        Wild3PersonalSkill.EagleEye => 53,    // Eagle Eye (0x35, 0x1F707C / 0x1F72E4)
+        Wild3PersonalSkill.Initiative => 55,  // Initiative (0x37, 0x1F7244)
         Wild3PersonalSkill.StatusLock => 56,  // Status Guard (0x38)
+        Wild3PersonalSkill.Lifebringer => 58, // Lifebringer (0x3A, 0x234ADC)
         _ => -1,
     };
 
@@ -1313,6 +1323,8 @@ public sealed class Wild3World(int valueCount)
             case Wild3PersonalSkill.GellaBoost: m.GellaBoostRank++; break;
             case Wild3PersonalSkill.ExpBoost: m.ExpBoostRank++; break;
             case Wild3PersonalSkill.ClearMind: m.ClearMindRank++; break;
+            case Wild3PersonalSkill.EagleEye: m.EagleEyeRank++; break;
+            case Wild3PersonalSkill.Lifebringer: m.LifebringerRank++; break;
             default: return false;
         }
         m.PsPoints -= psCost;
@@ -1624,13 +1636,15 @@ public sealed class Wild3World(int valueCount)
     {
         if (!TryGetPartyMember(memberIndex, out Wild3PartyMember m)) return 0;
         int refunded = m.HpUpRank + m.FpAdvanceRank + m.CounterRank + m.AttackerRank + m.DefenderRank + m.SorceryRank
-            + m.ResisterRank + m.InitiativeRank + m.StatusLockRank + m.GreenThumbRank + m.GellaBoostRank + m.ExpBoostRank + m.ClearMindRank;
+            + m.ResisterRank + m.InitiativeRank + m.StatusLockRank + m.GreenThumbRank + m.GellaBoostRank + m.ExpBoostRank + m.ClearMindRank
+            + m.EagleEyeRank + m.LifebringerRank;
         if (refunded <= 0) return 0;
         m.MaxHp = Math.Max(50, m.MaxHp - m.HpUpRank * 15);
         m.Hp = Math.Min(m.Hp, m.MaxHp);
         m.Rfx = Math.Max(10, m.Rfx - m.InitiativeRank * 10);
         m.HpUpRank = m.FpAdvanceRank = m.CounterRank = m.AttackerRank = m.DefenderRank = m.SorceryRank = 0;
         m.ResisterRank = m.InitiativeRank = m.StatusLockRank = m.GreenThumbRank = m.GellaBoostRank = m.ExpBoostRank = m.ClearMindRank = 0;
+        m.EagleEyeRank = m.LifebringerRank = 0;
         m.PsPoints += refunded;
         return refunded;
     }
@@ -1745,9 +1759,9 @@ public sealed class Wild3World(int valueCount)
         if (!TryGetPartyMember(memberIndex, out _)) return 0;
         int qty = GetItemCount(itemId);
         if (qty <= 0) return 0;
-        int heal = itemId switch { Wild3ItemIds.HealBerry => 300, Wild3ItemIds.PotionBerry => 1000, Wild3ItemIds.MegaBerry => 3000, Wild3ItemIds.Nectar => 9999, _ => 0 };
-        if (heal <= 0) return 0;
         Wild3PartyMember target = _party[memberIndex];
+        int heal = Wild3Battle.RetailBerryHeal(itemId, target.GreenThumbRank);
+        if (heal <= 0) return 0;
         if (target.Hp <= 0 || target.Hp >= target.MaxHp) return 0;
         if (target.Status.HasFlag(Wild3Status.Disease) && itemId != Wild3ItemIds.Nectar) return 0;
         SetItemCount(itemId, qty - 1);
@@ -2014,6 +2028,8 @@ public sealed class Wild3World(int valueCount)
             writer.Write(member.MediumSlot1);
             writer.Write(member.MediumSlot2);
             writer.Write(member.BackRow);
+            writer.Write(member.EagleEyeRank);
+            writer.Write(member.LifebringerRank);
         }
         writer.Write(_items.Length);
         for (int i = 0; i < _items.Length; i++) writer.Write(_items[i]);
@@ -2155,6 +2171,8 @@ public sealed class Wild3World(int valueCount)
                 MediumSlot1 = version >= 12 ? reader.ReadInt32() : -1,
                 MediumSlot2 = version >= 12 ? reader.ReadInt32() : -1,
                 BackRow = version >= 12 && reader.ReadBoolean(),
+                EagleEyeRank = version >= 19 ? reader.ReadInt32() : 0,
+                LifebringerRank = version >= 19 ? reader.ReadInt32() : 0,
             });
         }
         if (version >= 2)
