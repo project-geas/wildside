@@ -2280,7 +2280,7 @@ from `batld04`; its source in the common VU1/GS path remains open.
     clamped at `4` (`Best`; `Wild3Battle.RetailEffectiveLuckTier`), feeding Critical Hit, Counterattack, ATT Blocker,
     Defender, and Resurrection rolls.
   - **`#34 SOS RFX Boost` (`0x208188`–`0x2081F8`)**: scales RFX by `(rank + 2) / 2` (`1.5x` / `2.0x`) while in SOS
-    (`HP <= MaxHP / 4`; `Wild3Battle.RetailSosRfx`).
+    (`HP < (MaxHP * 20) / 100` at `0x2187D4`/`0x21909C`; `Wild3Battle.RetailSosRfx`).
   - **`#37 SOS Power Boost` (`0x20D350`–`0x20D374`)**: adds `(ATT * rank) / 4` (`+25%` per rank) while in SOS
     (`Wild3Battle.RetailSosPowerBonus`).
   - **`#32 SOS Critical` (`0x213958`–`0x2139DC`)**: adds `+0.25f * rank` to the critical damage multiplier while in SOS.
@@ -2330,3 +2330,11 @@ from `batld04`; its source in the common VU1/GS path remains open.
     (`0x214AA0`), Block/Null grants `+1` FP (`0x214A54`), Mini Carrot grants `+25` FP (`0x20EDFC`), and Full Carrot
     grants `+100` FP (`0x20EE28`), all routed through `AddFP` (`0x1FD920`); `BattleScene.cs` item menu hints updated
     to retail `300 / 1000 / 3000 HP` and `25 FP`.
+- **Retail SOS `< 20%` Threshold, Poison/Disease Tick Synergy, & Trapped Chest Damage (Wave 17)**:
+  - **SOS Threshold (`0x2187D4`, `0x21909C`–`0x2190E4`)**: retail SOS is strictly `HP < (MaxHP * 20) / 100` (`< 20%`
+    MaxHP; UI warning is `< 30%` at `0x24C1D0`). `#35 SOS FP Boost`, `#36 SOS Invisible`, and `#33 SOS Support` fire
+    on the transition into SOS, while `#31 SOS Guard` also re-triggers on subsequent hits while already in SOS.
+  - **Poison & Disease Tick Synergy (`0x2055E0`–`0x2056D0`)**: `Wild3Battle.RetailPoisonTickDamage` computes
+    `MaxHP / 20 + 1` normally, `MaxHP / 10 + 1` under dark miasma, and `MaxHP / 5 + 1` when combined with Disease.
+  - **Trapped Chest Damage (`0x231AD8`, `0x231C20`)**: `Wild3World.RetailChestTrapDamage` deals `(HP - 1) / 2`
+    (non-lethal half of HP above 1).
