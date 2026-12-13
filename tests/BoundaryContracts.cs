@@ -3130,6 +3130,121 @@ public partial class BoundaryContracts : Node
                     || pm21.SosPowerBoostRank != 4 || pm21.ForceChargeRank != 1 || pm21.LifeChargeRank != 3 || pm21.LuckBoostRank != 2)
                     throw new InvalidOperationException("SaveVersion 21 round-trip lost Wave 14 Personal Skill ranks.");
             }
+            // Wave 15: Status/Elemental Wards (#10/#11/#12/#21), Critical/Weakness (#22/#40), Finest Arts (#26),
+            // Auto-Reload (#27), DEF Null (#28), Power Cancel (#30), SOS Support/Invisible (#33/#36), ECN Charge (#43),
+            // MTC Recovery (#47), Disarm (#57), and Gun Hero (#59).
+            {
+                var mW = new Wild3PartyMember("Virginia", 10, 500, 40, 20, 20) { InoculationRank = 2, FocusRank = 1, TotalWardRank = 2 };
+                if (Wild3Battle.RetailStatusSusceptibility(mW, Wild3Status.Poison) != 0
+                    || Wild3Battle.RetailStatusSusceptibility(mW, Wild3Status.Confusion) != 25)
+                    throw new InvalidOperationException("Status Ward (#10/#11/#12, 0x206350) susceptibility mismatch.");
+                var wImm = new Wild3World(16);
+                wImm.Party.Add(new Wild3PartyMember("Virginia", 10, 500, 40, 20, 20) { TotalWardRank = 4 });
+                var bImm = new Wild3Battle(0, wImm, [new Wild3Enemy("Slime", 100, 10, 0, 10, 10)], randomSeed: 3);
+                if (bImm.EnemyInflictStatus(0, 0, Wild3Status.Poison) || bImm.EnemyInflictStatus(0, 0, Wild3Status.Confusion))
+                    throw new InvalidOperationException("Total Ward rank 4 (#12) must grant 100% status immunity.");
+                if (Wild3Battle.RetailElementalWardDamage(400, 0, 1) != 300
+                    || Wild3Battle.RetailElementalWardDamage(400, 2, 1) != 100
+                    || Wild3Battle.RetailElementalWardDamage(400, 0, 4) != 0)
+                    throw new InvalidOperationException("Elemental Ward (#21, 0x2118CC) damage mitigation mismatch.");
+                var wEw = new Wild3World(16);
+                wEw.Party.Add(new Wild3PartyMember("Gallows", 10, 500, 40, 20, 10) { ElementalWardRank = 4 });
+                var bEw = new Wild3Battle(0, wEw, [new Wild3Enemy("Mage", 100, 60, 0, 10, 10)], randomSeed: 5);
+                if (bEw.EnemyMagicAttack(0, 0) != 0)
+                    throw new InvalidOperationException("Elemental Ward rank 4 (#21) must nullify enemy magic damage.");
+                if (Wild3Battle.RetailFinestArtsBaseDamage(50, 2, 4) != 4000)
+                    throw new InvalidOperationException("Finest Arts (#26, 0x2127B0) base damage formula mismatch.");
+                var wFa = new Wild3World(16);
+                wFa.Party.Add(new Wild3PartyMember("Jet", 10, 500, 40, 50, 20) { Bullets = 0, FinestArtsRank = 4 });
+                var bFa = new Wild3Battle(0, wFa, [new Wild3Enemy("Boss", 9999, 10, 999, 10, 10)], randomSeed: 7);
+                wFa.Party[0].Fp = 100;
+                int faDmg = bFa.PartyFinestArts(0, 0);
+                if (faDmg < 3200 || faDmg > 4799)
+                    throw new InvalidOperationException($"Finest Arts rank 4 (#26) out of retail 80..119% band of 4000: got {faDmg}.");
+                if (Wild3Battle.RetailDefNullThreshold(0, 4) != 0 || Wild3Battle.RetailDefNullThreshold(4, 4) != 9)
+                    throw new InvalidOperationException("DEF Null (#28, 0x210500) threshold mismatch.");
+                bool sawDefNull = false, sawAutoReload = false;
+                for (int seed = 0; seed < 40 && (!sawDefNull || !sawAutoReload); seed++)
+                {
+                    var wDr = new Wild3World(16);
+                    wDr.Party.Add(new Wild3PartyMember("Clive", 10, 500, 40, 30, 20, maxBullets: 2)
+                        { Bullets = 1, Luck = Wild3Luck.Best, DefNullRank = 4, AutoReloadRank = 2 });
+                    var bDr = new Wild3Battle(0, wDr, [new Wild3Enemy("Shell", 5000, 10, 999, 10, 10)], randomSeed: seed);
+                    int hit = bDr.PartyAttack(0, 0);
+                    if (bDr.LastAttackDefNull && hit > 0) sawDefNull = true;
+                    if (bDr.LastAutoReloadTriggered && wDr.Party[0].Bullets == 2) sawAutoReload = true;
+                }
+                if (!sawDefNull) throw new InvalidOperationException("DEF Null (#28) did not trigger against 999-DEF enemy.");
+                if (!sawAutoReload) throw new InvalidOperationException("Auto-Reload (#27, 0x214974) did not refill ARM on empty magazine.");
+                if (Wild3Battle.RetailCancelFpCost(0) != 25 || Wild3Battle.RetailCancelFpCost(1) != 0)
+                    throw new InvalidOperationException("Power Cancel (#30) FP cost mismatch.");
+                var wPc = new Wild3World(16);
+                wPc.Party.Add(new Wild3PartyMember("Virginia", 10, 400, 40, 20, 20) { PowerCancelRank = 1 });
+                wPc.Party.Add(new Wild3PartyMember("Jet", 10, 400, 40, 20, 20) { PowerCancelRank = 0 });
+                var bPc = new Wild3Battle(0, wPc, [new Wild3Enemy("Dummy", 200, 10, 0, 10, 10)], randomSeed: 1);
+                wPc.Party[0].Fp = 0;
+                wPc.Party[1].Fp = 10;
+                if (!bPc.PartyCancelCommand(0) || bPc.PartyCancelCommand(1))
+                    throw new InvalidOperationException("Power Cancel (#30, 0x156A10) gate mismatch.");
+                var wSi = new Wild3World(16);
+                wSi.Party.Add(new Wild3PartyMember("Virginia", 10, 400, 40, 20, 0) { Hp = 120, SosSupportRank = 1, SosInvisibleRank = 1 });
+                wSi.Party.Add(new Wild3PartyMember("Clive", 10, 400, 40, 20, 0) { Hp = 400 });
+                var bSi = new Wild3Battle(0, wSi, [new Wild3Enemy("Hit", 500, 30, 0, 10, 10)], randomSeed: 2);
+                bSi.EnemyAttack(0, 0);
+                if (!bSi.IsInvisible(0) || !bSi.LastSosSupportTriggered || !bSi.PartyProtected || !bSi.PartyShielded)
+                    throw new InvalidOperationException("SOS Support (#33) / SOS Invisible (#36) did not activate on entering SOS.");
+                int cliveHpBefore = wSi.Party[1].Hp;
+                int virgHpBefore = wSi.Party[0].Hp;
+                bSi.EnemyAttack(0, 0);
+                if (wSi.Party[0].Hp != virgHpBefore || wSi.Party[1].Hp >= cliveHpBefore)
+                    throw new InvalidOperationException("SOS Invisible (#36) did not redirect single-target enemy attack to visible ally.");
+                var wEc = new Wild3World(16) { EncounterGauge = 2 };
+                wEc.Party.Add(new Wild3PartyMember("Virginia", 10, 400, 40, 100, 20) { EcnGaugeChargeRank = 1 });
+                wEc.Party.Add(new Wild3PartyMember("Jet", 10, 400, 40, 100, 20) { EcnGaugeChargeRank = 1 });
+                if (wEc.RetailPostBattleEcnRecharge() != 3)
+                    throw new InvalidOperationException("ECN Gauge Charge (#43) recharge count mismatch.");
+                var bEc = new Wild3Battle(0, wEc, [new Wild3Enemy("Tiny", 1, 1, 0, 1, 1)], randomSeed: 1);
+                bEc.PartyAttack(0, 0);
+                if (wEc.EncounterGauge != 5)
+                    throw new InvalidOperationException($"ECN Gauge Charge (#43, 0x117084) post-battle ECN expected 5, got {wEc.EncounterGauge}.");
+                if (Wild3World.RetailMtcRecoveryThreshold(1) != 40000 || Wild3World.RetailMtcRecoveryThreshold(2) != 35000
+                    || Wild3World.RetailMtcRecoveryThreshold(3) != 30000 || Wild3World.RetailMtcRecoveryThreshold(4) != 25000)
+                    throw new InvalidOperationException("MTC Recovery (#47) retail step thresholds mismatch.");
+                var wMtc = new Wild3World(16);
+                wMtc.Party.Add(new Wild3PartyMember("Clive", 10, 400, 40, 20, 20, maxBullets: 4) { Bullets = 1, MtcRecoveryRank = 4 });
+                if (wMtc.AdvanceMtcRecoverySteps(24999) != 0 || wMtc.Party[0].Bullets != 1)
+                    throw new InvalidOperationException("MTC Recovery (#47) triggered prematurely below 25000 steps.");
+                if (wMtc.AdvanceMtcRecoverySteps(1) != 1 || wMtc.Party[0].Bullets != 2 || wMtc.Party[0].MtcStepAccumulator != 0)
+                    throw new InvalidOperationException("MTC Recovery (#47) did not restore +1 bullet at 25000 steps.");
+                var wDis = new Wild3World(16);
+                wDis.Party.Add(new Wild3PartyMember("Jet", 10, 400, 40, 20, 20) { Luck = Wild3Luck.Best, DisarmRank = 3 });
+                var disRng = new Random(42);
+                for (int k = 0; k < 32; k++)
+                    if (!wDis.TryDisarmChestTrap(0, disRng))
+                        throw new InvalidOperationException("Disarm (#57, 0x232874) must be 100% when luckTier + rank >= 7.");
+                var wGh = new Wild3World(16);
+                wGh.Party.Add(new Wild3PartyMember("Virginia", 10, 500, 40, 20, 20)
+                {
+                    InoculationRank = 1, FocusRank = 2, TotalWardRank = 3, ElementalWardRank = 4,
+                    CriticalHitRank = 1, FinestArtsRank = 2, AutoReloadRank = 1, DefNullRank = 3,
+                    PowerCancelRank = 1, SosSupportRank = 1, SosInvisibleRank = 1, WeaknessRank = 2,
+                    EcnGaugeChargeRank = 1, MtcRecoveryRank = 3, DisarmRank = 4, GunHeroRank = 1,
+                    MtcStepAccumulator = 12345
+                });
+                var ghRecs = new Wild3PersonalSkillRecord[60];
+                ghRecs[40] = new Wild3PersonalSkillRecord(2, 4, 75, 0);
+                if (wGh.GetEffectivePersonalSkillRank(0, Wild3PersonalSkill.Weakness, ghRecs) != 4)
+                    throw new InvalidOperationException("Gun Hero (#59, 0x18ED98) did not maximize learned Weakness PS to retail MaxRank 4.");
+                var wGhL = new Wild3World(16);
+                wGhL.LoadFromBytes(wGh.SaveToBytes());
+                var pm22 = wGhL.Party[0];
+                if (pm22.InoculationRank != 1 || pm22.FocusRank != 2 || pm22.TotalWardRank != 3 || pm22.ElementalWardRank != 4
+                    || pm22.CriticalHitRank != 1 || pm22.FinestArtsRank != 2 || pm22.AutoReloadRank != 1 || pm22.DefNullRank != 3
+                    || pm22.PowerCancelRank != 1 || pm22.SosSupportRank != 1 || pm22.SosInvisibleRank != 1 || pm22.WeaknessRank != 2
+                    || pm22.EcnGaugeChargeRank != 1 || pm22.MtcRecoveryRank != 3 || pm22.DisarmRank != 4 || pm22.GunHeroRank != 1
+                    || pm22.MtcStepAccumulator != 12345)
+                    throw new InvalidOperationException("SaveVersion 22 round-trip lost Wave 15 Personal Skill fields.");
+            }
             GD.Print("BOUNDARY_CONTRACTS_OK: the script libraries name no engine type; the interpreter runs, budgets, calls and faults with the script address; the scanner lists the opcodes a program uses");
             GetTree().Quit(0);
         }

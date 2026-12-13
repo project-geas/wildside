@@ -2288,3 +2288,29 @@ from `batld04`; its source in the common VU1/GS path remains open.
     `+25 * rank` FP and activates Guard automatically.
   - **`#51 Force Charge` (`0x151764`–`0x151790`) & `#52 Life Charge` (`0x1517A0`–`0x151820`)**: Guarding grants `+25`
     bonus FP and heals `(MaxHP * 5 * rank) / 100` (`5%..20%` MaxHP, blocked by Disease).
+- **Retail Status/Elemental Wards, ARM/Force/SOS & World Personal Skills (Wave 15)**:
+  - **`#10 Inoculation`, `#11 Focus`, `#12 Total Ward` (`0x206350`–`0x206A64`)**: status susceptibility is
+    `max(0, 100 - 25 * (groupWardRank + totalWardRank))` (`#10` for physical ailments Poison/Disease/Paralysis/Fallen,
+    `#11` for mental ailments Confusion/Sleep/Amnesia/Misery/Glass, `#12` for all; `Wild3Battle.RetailStatusSusceptibility`).
+  - **`#21 Elemental Ward` (`0x2038C0`–`0x203B60`, `0x2118CC`–`0x211974`)**: reduces elemental magic damage by
+    `(damage * totalWardRank) / 4` (`25%` per rank, `0` damage at rank `4+`; `Wild3Battle.RetailElementalWardDamage`).
+  - **`#22 Critical Hit` (`0x216270`) & `#40 Weakness` (`0x2134EC`)**: wired directly from `Wild3PartyMember` into
+    `PartyAttack` (`2.0f + 0.25f * (critRank + sosCritRank)`) and all `ApplyElementalHit` callers (`3.0f + 0.25f * weakRank`).
+  - **`#26 Finest Arts` (`0x15AA10`, `0x2127B0`–`0x2128B4`)**: DEF-ignoring `(effAtk * power * rank * 10) * (80..119) / 100`
+    (`Wild3Battle.RetailFinestArtsBaseDamage`).
+  - **`#27 Auto-Reload` (`0x214650`–`0x214A18`)**: on emptying bullets, refills ARM when
+    `rand() % 32 < (luckTier - 2) + rank * 3`.
+  - **`#28 DEF Null` (`0x2101F0`–`0x210584`)**: zeroes target DEF on ARM hits when `rand() % 32 < luckTier + rank + 1`
+    (`Wild3Battle.RetailDefNullThreshold`).
+  - **`#30 Power Cancel` (`0x15584C`, `0x156A10`–`0x156AE4`)**: cancels queued Force commands at `0` FP instead of `25` FP
+    (`Wild3Battle.RetailCancelFpCost`, `PartyCancelCommand`).
+  - **`#33 SOS Support` (`0x219164`) & `#36 SOS Invisible` (`0x219134`)**: entering SOS activates defensive support barriers
+    and hides the Drifter from single-target enemy attacks while another visible ally stands.
+  - **`#43 ECN Gauge Charge` (`0x117068`–`0x1170D8`)**: post-battle ECN recharge is `1 + CountPartyPs(43)`
+    (`Wild3World.RetailPostBattleEcnRecharge`).
+  - **`#47 MTC Recovery` (`0x18EF20`–`0x18F144`)**: restores `+1` bullet every `40000 / 35000 / 30000 / 25000` field steps
+    for ranks `1..4` (`Wild3World.RetailMtcRecoveryThreshold`, `AdvanceMtcRecoverySteps`).
+  - **`#57 Disarm` (`0x232854`–`0x232904`)**: disarms trapped chests when `rand() % 8 <= luckTier + rank`
+    (`Wild3World.RetailDisarmThreshold`, `TryDisarmChestTrap`).
+  - **`#59 Gun Hero` (`0x18ED98`–`0x18EDD4`, `0x18EC90`)**: Sheriff Star maximizes learned Personal Skills to their
+    retail `MaxRank` from `0x004DDBF0` (`Wild3World.GetEffectivePersonalSkillRank`).
