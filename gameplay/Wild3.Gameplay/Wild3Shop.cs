@@ -128,15 +128,45 @@ public sealed class Wild3Shop(IReadOnlyList<Wild3ShopEntry> stock)
         return Math.Min(room, world.Gella / entry.BuyPrice);
     }
 
-    /// <summary>Sells <paramref name="quantity"/> units of <paramref name="itemId"/> from <paramref name="world"/> at half price.</summary>
-    public int Sell(Wild3World world, int itemId, int quantity = 1)
+    /// <summary>
+    /// Retail item sellability check (<c>SCUS_972.03</c> <c>0x00298BA0..0x00298C04</c>):
+    /// rejects items with <c>Price &lt;= 0</c>, <c>Warp Star</c> (#106), and <c>Dragon Fossil</c> (#139).
+    /// </summary>
+    public static bool IsRetailSellable(int itemId, IReadOnlyList<Wild3ItemRecord> items)
+    {
+        if (itemId < 0 || itemId >= items.Count) return false;
+        if (itemId == Wild3ItemIds.WarpStar || itemId == Wild3ItemIds.DragonFossil) return false;
+        return items[itemId].Price > 0;
+    }
+
+    /// <summary>
+    /// Retail item sell price (<c>SCUS_972.03</c> <c>0x00298C18..0x00298C38</c>):
+    /// <c>Price / 2</c> from <c>0x002E7A88</c> (unaffected by the 50% buy discount), or <c>0</c> if unsellable.
+    /// </summary>
+    public static int RetailSellPrice(int itemId, IReadOnlyList<Wild3ItemRecord> items) =>
+        IsRetailSellable(itemId, items) ? items[itemId].Price / 2 : 0;
+
+    /// <summary>
+    /// Sells <paramref name="quantity"/> units of <paramref name="itemId"/> from <paramref name="world"/> at retail half price.
+    /// When <paramref name="items"/> (<c>SCUS_972.03</c> <c>0x002E7A88</c>) is supplied, enforces retail sellability and exact <c>Price / 2</c>.
+    /// </summary>
+    public int Sell(Wild3World world, int itemId, int quantity = 1, IReadOnlyList<Wild3ItemRecord>? items = null)
     {
         if (quantity <= 0) return 0;
         int current = world.GetItemCount(itemId);
         if (current < quantity) return 0;
-        int unitPrice = 25;
-        foreach (Wild3ShopEntry entry in Stock)
-            if (entry.ItemId == itemId) { unitPrice = entry.SellPrice; break; }
+        int unitPrice;
+        if (items is { Count: > 0 })
+        {
+            if (!IsRetailSellable(itemId, items)) return 0;
+            unitPrice = RetailSellPrice(itemId, items);
+        }
+        else
+        {
+            unitPrice = 25;
+            foreach (Wild3ShopEntry entry in Stock)
+                if (entry.ItemId == itemId) { unitPrice = entry.SellPrice; break; }
+        }
         long earned = (long)unitPrice * quantity;
         int remaining = current - quantity;
         world.SetItemCount(itemId, remaining);

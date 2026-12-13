@@ -1173,11 +1173,12 @@ public partial class BoundaryContracts : Node
                 wH.Party.Add(new Wild3PartyMember("Virginia", 5, 400, 30, 25, 15, maxBullets: 6) { Hp = 0, Status = Wild3Status.Fallen });
                 wH.SetItemCount(Wild3ItemIds.ReviveFruit, 1);
                 var (revItem, revHp) = wH.HealBestOutOfBattle(0);
-                if (revItem != Wild3ItemIds.ReviveFruit || revHp != 200 || wH.Party[0].Status != Wild3Status.None)
+                // SCUS_972.03 Action #153 Case 13 (0x210F78): Revive Fruit revives to 25% MaxHP (400 / 4 = 100)
+                if (revItem != Wild3ItemIds.ReviveFruit || revHp != 100 || wH.Party[0].Status != Wild3Status.None)
                     throw new InvalidOperationException($"HealBestOutOfBattle KO revive failed: item={revItem}, hp={revHp}.");
                 wH.SetItemCount(Wild3ItemIds.PotionBerry, 1);
                 var (potItem, potHp) = wH.HealBestOutOfBattle(0);
-                if (potItem != Wild3ItemIds.PotionBerry || potHp != 200 || wH.Party[0].Hp != 400)
+                if (potItem != Wild3ItemIds.PotionBerry || potHp != 300 || wH.Party[0].Hp != 400)
                     throw new InvalidOperationException($"HealBestOutOfBattle PotionBerry fallback failed: item={potItem}, hp={potHp}.");
                 wH.Party[0].Hp = 100;
                 wH.Party[0].Status = Wild3Status.Disease;
@@ -1565,9 +1566,9 @@ public partial class BoundaryContracts : Node
                 wF.Party[0].Hp = 400; // 100 missing HP
                 int effAtk0 = 30 + medAtp;
                 int effAtk1 = 30;
-                // retail #46 ATT Plus (0x20D708): adds +rank (3) to Power (2+3=5), plus 100 missing HP
-                int valiantLow = Math.Max(0, effAtk0 * 5 - 50) * 80 / 100 + 100;
-                int valiantHigh = Math.Max(0, effAtk0 * 5 - 50) * 119 / 100 + 100;
+                // retail #46 ATT Plus (0x20D708) + Case 25 (0x2119F8): (effAtk * 5 - 50 + 100 missing HP) * (80..119) / 100
+                int valiantLow = Math.Max(0, effAtk0 * 5 - 50 + 100) * 80 / 100;
+                int valiantHigh = Math.Max(0, effAtk0 * 5 - 50 + 100) * 119 / 100;
                 int valiantDmg = bF.PartyValiant(0, 0, 50);
                 if (medAtp <= 0 || valiantDmg < valiantLow || valiantDmg > valiantHigh || bF.TotalDamageDealt != valiantDmg)
                     throw new InvalidOperationException($"PartyValiant parity mismatch: dmg={valiantDmg}, expected {valiantLow} to {valiantHigh}, tracked={bF.TotalDamageDealt}.");
@@ -1801,11 +1802,13 @@ public partial class BoundaryContracts : Node
                 wMy.Party[0].Fp = 50;
                 if (bMy.PartyMystic(0, Wild3ItemIds.HealBerry, 25) != 0 || wMy.Party[0].Fp != 50 || wMy.GetItemCount(Wild3ItemIds.HealBerry) != 1)
                     throw new InvalidOperationException("PartyMystic must not waste FP or berry when living allies are full HP.");
-                if (bMy.PartyUseItem(Wild3ItemIds.Ambrosia, 0) != 0 || wMy.GetItemCount(Wild3ItemIds.Ambrosia) != 1)
-                    throw new InvalidOperationException("Ambrosia must not be wasted when all living allies are full HP and healthy.");
+                // SCUS_972.03 Action #153 Case 13 (0x210F78): Mystic + ReviveFruit revives to 25% MaxHP (200/4=50, 300/4=75 -> total 125)
                 int rev = bMy.PartyMystic(0, Wild3ItemIds.ReviveFruit, 25);
-                if (rev != 250 || wMy.Party[1].Hp != 100 || wMy.Party[2].Hp != 150 || wMy.GetItemCount(Wild3ItemIds.ReviveFruit) != 0)
+                if (rev != 125 || wMy.Party[1].Hp != 50 || wMy.Party[2].Hp != 75 || wMy.GetItemCount(Wild3ItemIds.ReviveFruit) != 0)
                     throw new InvalidOperationException($"Mystic+ReviveFruit failed: rev={rev}, hp1={wMy.Party[1].Hp}, hp2={wMy.Party[2].Hp}.");
+                wMy.Party[1].Hp = 200; wMy.Party[2].Hp = 300;
+                if (bMy.PartyUseItem(Wild3ItemIds.Ambrosia, 0) != 0 || wMy.GetItemCount(Wild3ItemIds.Ambrosia) != 1)
+                    throw new InvalidOperationException("Ambrosia must not be wasted when all party members are alive, full HP, and healthy.");
             }
             // Phase 216: Mystic + Status Remedy party-wide cure (Antidote & Medicine).
             {
@@ -3300,6 +3303,55 @@ public partial class BoundaryContracts : Node
                 wTrap.Party.Add(new Wild3PartyMember("Jet", 10, 400, 40, 20, 20) { Hp = 101 });
                 if (wTrap.ApplyChestTrapDamage(0) != 50 || wTrap.Party[0].Hp != 51)
                     throw new InvalidOperationException("RetailChestTrapDamage (0x231AD8) must deal (hp - 1) / 2.");
+            }
+            // Wave 18: retail Revive Fruit (25% MaxHP, 0x210F78), Revive Arcana (1 HP / 8 FP, 0x210628), Ambrosia KO revive (0x21128C), Grav (0x210780), Shop sellability/price (0x298BA0), and full RespecPersonalSkills.
+            {
+                if (Wild3Battle.RetailReviveFruitHp(400) != 100 || Wild3Battle.RetailReviveFruitHp(3) != 1)
+                    throw new InvalidOperationException("RetailReviveFruitHp mismatch.");
+                if (Wild3Battle.RetailGravDamage(1000, 100) != 500 || Wild3Battle.RetailGravDamage(1000, 10) != 200)
+                    throw new InvalidOperationException("RetailGravDamage mismatch.");
+                var w18 = new Wild3World(32);
+                w18.Party.Add(new Wild3PartyMember("Virginia", 10, 400, 0, 30, 15) { Magic = 15, Fp = 50 });
+                w18.Party.Add(new Wild3PartyMember("Jet", 10, 400, 0, 30, 15) { Hp = 0, Status = Wild3Status.Fallen });
+                var b18 = new Wild3Battle(0, w18, [new Wild3Enemy("Golem", 1000, 20, 10, 50, 50)], randomSeed: 18);
+                w18.Party[0].Fp = 50;
+                if (!b18.PartyReviveArcana(0, 1) || w18.Party[1].Hp != 1 || w18.Party[0].Fp != 42)
+                    throw new InvalidOperationException($"Revive Arcana retail parity mismatch: hp={w18.Party[1].Hp}, fp={w18.Party[0].Fp}.");
+                w18.Party[1].Hp = 0; w18.Party[1].Status = Wild3Status.Fallen;
+                w18.SetItemCount(Wild3ItemIds.Ambrosia, 1);
+                int amb = b18.PartyUseItem(Wild3ItemIds.Ambrosia, 0);
+                if (amb != 400 || w18.Party[1].Hp != 400 || w18.Party[1].Status != Wild3Status.None)
+                    throw new InvalidOperationException($"Ambrosia KO revive parity mismatch: healed={amb}, hp1={w18.Party[1].Hp}.");
+                int grav = b18.PartyGravity(0, 0); // min(1000/2=500, 15*20=300) = 300, costs 16 FP
+                if (grav != 300 || w18.Party[0].Fp != 26)
+                    throw new InvalidOperationException($"Grav Arcana retail parity mismatch: dmg={grav}, fp={w18.Party[0].Fp}.");
+                var mockItems = new Wild3ItemRecord[256];
+                mockItems[Wild3ItemIds.MegaBerry] = new Wild3ItemRecord(0, 0, 0, 1200, 0, 0);
+                mockItems[Wild3ItemIds.WarpStar] = new Wild3ItemRecord(0, 0, 0, 100, 0, 0);
+                mockItems[Wild3ItemIds.DragonFossil] = new Wild3ItemRecord(0, 0, 0, 100, 0, 0);
+                mockItems[Wild3ItemIds.Duplicator] = new Wild3ItemRecord(0, 0, 0, 0, 0, 0);
+                if (Wild3Shop.RetailSellPrice(Wild3ItemIds.MegaBerry, mockItems) != 600 ||
+                    Wild3Shop.IsRetailSellable(Wild3ItemIds.WarpStar, mockItems) ||
+                    Wild3Shop.IsRetailSellable(Wild3ItemIds.DragonFossil, mockItems) ||
+                    Wild3Shop.IsRetailSellable(Wild3ItemIds.Duplicator, mockItems))
+                    throw new InvalidOperationException("Wild3Shop retail sellability/price mismatch.");
+                w18.SetItemCount(Wild3ItemIds.MegaBerry, 2);
+                w18.SetItemCount(Wild3ItemIds.WarpStar, 1);
+                var sh18 = Wild3Shop.CreateDefaultTownShop();
+                if (sh18.Sell(w18, Wild3ItemIds.WarpStar, 1, mockItems) != 0 || w18.GetItemCount(Wild3ItemIds.WarpStar) != 1)
+                    throw new InvalidOperationException("Wild3Shop.Sell must reject unsellable Warp Star.");
+                if (sh18.Sell(w18, Wild3ItemIds.MegaBerry, 2, mockItems) != 1200)
+                    throw new InvalidOperationException("Wild3Shop.Sell did not use retail ItemRecords Price/2.");
+                w18.Party[0].PsPoints = 0;
+                w18.Party[0].InoculationRank = 2;
+                w18.Party[0].ElementalWardRank = 3;
+                w18.Party[0].FinestArtsRank = 1;
+                w18.Party[0].MtcRecoveryRank = 4;
+                w18.Party[0].MtcStepAccumulator = 12345;
+                w18.Party[0].GunHeroRank = 1;
+                int respec = w18.RespecPersonalSkills(0);
+                if (respec != 11 || w18.Party[0].PsPoints != 11 || w18.Party[0].MtcRecoveryRank != 0 || w18.Party[0].MtcStepAccumulator != 0 || w18.Party[0].GunHeroRank != 0)
+                    throw new InvalidOperationException($"RespecPersonalSkills Wave 15 refund mismatch: respec={respec}, ps={w18.Party[0].PsPoints}.");
             }
             GD.Print("BOUNDARY_CONTRACTS_OK: the script libraries name no engine type; the interpreter runs, budgets, calls and faults with the script address; the scanner lists the opcodes a program uses");
             GetTree().Quit(0);

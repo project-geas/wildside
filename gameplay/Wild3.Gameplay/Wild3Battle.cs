@@ -736,6 +736,19 @@ public sealed class Wild3Battle
     }
 
     /// <summary>
+    /// Retail <c>Revive Fruit</c> revival HP (<c>SCUS_972.03</c> Action #153, Case 13 <c>0x00210F78..0x00210FA8</c>):
+    /// <c>max(1, MaxHp / 4)</c> (25% MaxHP).
+    /// </summary>
+    public static int RetailReviveFruitHp(int maxHp) => Math.Max(1, maxHp / 4);
+
+    /// <summary>
+    /// Retail <c>Grav</c> Arcana damage (<c>SCUS_972.03</c> Action #44, Case 3 <c>0x00210780..0x00210800</c>):
+    /// <c>min(targetHp / 2, casterMag * 20)</c>.
+    /// </summary>
+    public static int RetailGravDamage(int targetHp, int casterMag) =>
+        Math.Min(Math.Max(0, targetHp) / 2, Math.Max(0, casterMag) * 20);
+
+    /// <summary>
     /// Retail healing berry &amp; <c>#48 Green Thumb</c> formula (<c>SCUS_972.03</c> <c>0x00210CBC..0x00210F40</c>):
     /// Heal Berry = 300, Potion Berry = 1000, Mega Berry = 3000 (plus <c>(base * greenThumbRank) / 4</c>, i.e. +25% per rank);
     /// Nectar = 9999.
@@ -1272,7 +1285,7 @@ public sealed class Wild3Battle
             foreach (Wild3PartyMember m in World.Party)
             {
                 if (m.Hp > 0) continue;
-                m.Hp = Math.Max(1, m.MaxHp / 2);
+                m.Hp = RetailReviveFruitHp(m.MaxHp);
                 m.Status = Wild3Status.None;
                 revivedHp += m.Hp;
             }
@@ -1822,15 +1835,15 @@ public sealed class Wild3Battle
         if (qty <= 0) return 0;
         if (itemId == Wild3ItemIds.Ambrosia)
         {
+            // SCUS_972.03 Action #165, Case 15 (0x0021128C..0x002113DC): -9999 full HP restore + revives KO'd allies (0x201320) + cures all statuses
             bool anyNeed = false;
-            foreach (Wild3PartyMember m in World.Party) if (m.Hp > 0 && (m.Hp < m.MaxHp || m.Status != Wild3Status.None)) { anyNeed = true; break; }
+            foreach (Wild3PartyMember m in World.Party) if (m.Hp <= 0 || m.Hp < m.MaxHp || m.Status != Wild3Status.None) { anyNeed = true; break; }
             if (!anyNeed) return 0;
             World.SetItemCount(itemId, qty - 1);
             int totalHealed = 0;
             foreach (Wild3PartyMember m in World.Party)
             {
-                if (m.Hp <= 0) continue;
-                int b = m.Hp;
+                int b = Math.Max(0, m.Hp);
                 m.Hp = m.MaxHp;
                 m.Status = Wild3Status.None;
                 totalHealed += m.Hp - b;
@@ -1840,10 +1853,11 @@ public sealed class Wild3Battle
         }
         if (itemId == Wild3ItemIds.ReviveFruit)
         {
+            // SCUS_972.03 Action #153, Case 13 (0x00210F78..0x00210FA8): revives KO'd ally to 25% MaxHP
             Wild3PartyMember fallen = World.Party[targetMember];
             if (fallen.Hp > 0) return 0;
             World.SetItemCount(itemId, qty - 1);
-            fallen.Hp = Math.Max(1, fallen.MaxHp / 2);
+            fallen.Hp = RetailReviveFruitHp(fallen.MaxHp);
             fallen.Status = Wild3Status.None;
             Turn++;
             return fallen.Hp;
@@ -2219,7 +2233,8 @@ public sealed class Wild3Battle
         int effDef = target.DefenseHalved ? target.Defense / 2 : target.Defense;
         int missingHpBonus = Math.Max(0, actor.MaxHp - actor.Hp);
         int valPower = AttackPower + Math.Max(0, actor.AttackerRank);
-        int damage = Math.Max(0, effAtk * valPower - effDef) * (80 + _random.Next(40)) / 100 + missingHpBonus;
+        // SCUS_972.03 Case 25 (0x002119F8..0x00211A98): adds missing HP before the 80..119% variance roll
+        int damage = Math.Max(0, effAtk * valPower - effDef + missingHpBonus) * (80 + _random.Next(40)) / 100;
         target.Hp = Math.Max(0, target.Hp - damage);
         TotalDamageDealt += damage;
         Turn++;
@@ -2299,13 +2314,17 @@ public sealed class Wild3Battle
         a.Fp -= effCost; t.Status = Wild3Status.None; Turn++; return true;
     }
 
-    public bool PartyReviveArcana(int memberIndex, int targetMember, int fpCost = 30)
+    /// <summary>
+    /// Casts retail <c>Revive</c> Arcana (<c>SCUS_972.03</c> Action #36, 8 FP, Case 2 <c>0x00210628..0x00210748</c>):
+    /// revives a KO'd ally with <c>1</c> HP (<c>-1</c> at <c>0x210714</c>) and clears status ailments.
+    /// </summary>
+    public bool PartyReviveArcana(int memberIndex, int targetMember, int fpCost = 8)
     {
         int effCost = ResolveArcanaCost(memberIndex, fpCost);
         if (!TryResolvePartyMember(memberIndex, out Wild3PartyMember a, effCost) || targetMember < 0 || targetMember >= World.Party.Count) return false;
         Wild3PartyMember t = World.Party[targetMember];
         if (t.Hp > 0) return false;
-        a.Fp -= effCost; t.Hp = Math.Max(1, t.MaxHp / 2); t.Status = Wild3Status.None; Turn++; return true;
+        a.Fp -= effCost; t.Hp = 1; t.Status = Wild3Status.None; Turn++; return true;
     }
 
 
@@ -2519,11 +2538,17 @@ public sealed class Wild3Battle
         return dmg;
     }
 
-    public int PartyGravity(int memberIndex, int enemyIndex, int fpCost = 30)
+    /// <summary>
+    /// Casts retail <c>Grav</c> Arcana (<c>SCUS_972.03</c> Action #44, 16 FP, Case 3 <c>0x00210780..0x00210800</c>):
+    /// deals <c>min(target.Hp / 2, caster.MAG * 20)</c> (blocked against bosses).
+    /// </summary>
+    public int PartyGravity(int memberIndex, int enemyIndex, int fpCost = 16)
     {
-        if (IsBossBattle || !TryResolvePartyAndEnemy(memberIndex, enemyIndex, out Wild3PartyMember a, out Wild3Enemy e, fpCost)) return 0;
-        a.Fp -= fpCost;
-        int dmg = Math.Max(1, e.Hp / 4);
+        int effCost = ResolveArcanaCost(memberIndex, fpCost);
+        if (IsBossBattle || !TryResolvePartyAndEnemy(memberIndex, enemyIndex, out Wild3PartyMember a, out Wild3Enemy e, effCost)) return 0;
+        a.Fp -= effCost;
+        int effMag = a.SpellPower + MediumBonus(a).Mag;
+        int dmg = RetailGravDamage(e.Hp, effMag);
         e.Hp = Math.Max(0, e.Hp - dmg);
         TotalDamageDealt += dmg; Turn++; EvaluateOutcome(); return dmg;
     }

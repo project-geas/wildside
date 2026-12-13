@@ -3121,7 +3121,7 @@ public partial class StageScene : Node3D
     {
         if (_activeShop is not { } shop || _selectedShopIndex < 0 || _selectedShopIndex >= shop.Stock.Count) return 0;
         int itemId = shop.Stock[_selectedShopIndex].ItemId;
-        int earned = shop.Sell(_content.World, itemId, 1);
+        int earned = shop.Sell(_content.World, itemId, 1, _content.Executable?.ItemRecords);
         _shopStatus = earned > 0 ? $"Sold for +{earned} Gella!" : "You do not hold any of that item to sell.";
         RefreshShopOverlay();
         return earned;
@@ -3133,7 +3133,7 @@ public partial class StageScene : Node3D
         if (_activeShop is not { } shop || maxCount <= 0 || _selectedShopIndex < 0 || _selectedShopIndex >= shop.Stock.Count) return 0;
         int itemId = shop.Stock[_selectedShopIndex].ItemId;
         int qty = Math.Min(maxCount, _content.World.GetItemCount(itemId));
-        int earned = qty > 0 ? shop.Sell(_content.World, itemId, qty) : 0;
+        int earned = qty > 0 ? shop.Sell(_content.World, itemId, qty, _content.Executable?.ItemRecords) : 0;
         _shopStatus = earned > 0 ? $"Sold x{qty} for +{earned} Gella!" : "You do not hold any of that item to sell.";
         RefreshShopOverlay();
         return earned;
