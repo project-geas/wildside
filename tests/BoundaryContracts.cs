@@ -207,20 +207,21 @@ public partial class BoundaryContracts : Node
             if (healedHp <= 0 || worldB.GetItemCount(0) != 1)
                 throw new InvalidOperationException("Heal Berry did not heal and decrement item count.");
 
-            // Wild3EventVm bound to Wild3World mutates Gella (0x21) and Items (0x22) directly in place.
+            // Wild3EventVm bound to Wild3World mutates Gella (0x21), Items (0x26), and Tools (0x2A) per SCUS_972.03 (0x171FD0, 0x1722B0, 0x172310).
             var unifiedVm = new Wild3EventVm(worldB);
             var unifiedMachine = unifiedVm.Create(eventHost, 16, 64);
-            // ASSIGN Gella = 500; ASSIGN Item[0] = 9; ASSIGN tool[0] = 3 (retail's 0x2A writer hands the boomerang over); RET
+            int item0Before = worldB.GetItemCount(0);
+            // ASSIGN Gella = 500; ASSIGN 0x26(-1) = 0 (+1 Heal Berry); ASSIGN tool[0] = 3 (retail's 0x2A writer hands the boomerang over); RET
             byte[] unifiedCode =
             [
                 0x08, 0x10, 0xF4, 0x01, 0x21,
-                0x08, 0x10, 0x09, 0x00, 0x22, 0x10, 0x00, 0x00,
+                0x08, 0x10, 0x00, 0x00, 0x26, 0x10, 0xFF, 0xFF,
                 0x08, 0x10, 0x03, 0x00, 0x2A, 0x10, 0x00, 0x00,
                 0x00,
             ];
             unifiedMachine.Start(new ScriptProgram(Wild3EventVm.Name, "unified", Wild3EventImage.AddressBase, unifiedCode, [0], 0), 0);
             unifiedMachine.Run();
-            if (worldB.Gella != 500 || worldB.GetItemCount(0) != 9)
+            if (worldB.Gella != 500 || worldB.GetItemCount(0) != item0Before + 1)
                 throw new InvalidOperationException($"Wild3EventVm did not mutate Wild3World directly: Gella={worldB.Gella}, Item[0]={worldB.GetItemCount(0)}.");
             if (worldB.ToolInSlot(1, 0) != 3 || worldB.ToolInSlot(0, 0) != -1)
                 throw new InvalidOperationException("Assigning tool 3 through tag 0x2A must put the boomerang in Jet's first slot and leave the rest empty.");
@@ -3455,6 +3456,70 @@ public partial class BoundaryContracts : Node
                 if (hbRfx != Wild3Battle.RetailHorsebackStat(45 + 15))
                     throw new InvalidOperationException($"Horseback 1.25x RFX (0x207B98) expected {Wild3Battle.RetailHorsebackStat(60)}, got {hbRfx}.");
             }
+            // Wave 21: Retail Event VM 0x22 (leader/Inn cost), 0x26 (item held/give/take + ACC return), 0x21 clamp ACC, 0x14 (-1/-2 actor flags & 8192 flags).
+            {
+                var wEv = new Wild3World(Wild3World.RetailFlagCount);
+                wEv.Party.Add(new Wild3PartyMember("Jet", 4, 100, 0, 20, 10) { Drifter = 1 });
+                wEv.Party.Add(new Wild3PartyMember("Clive", 6, 150, 0, 25, 15) { Drifter = 2 });
+                wEv.ActiveLeaderIndex = 0; // Jet (Drifter=1)
+                if (wEv.ActiveLeaderDrifterId != 1)
+                    throw new InvalidOperationException($"ActiveLeaderDrifterId expected 1 (Jet), got {wEv.ActiveLeaderDrifterId}.");
+                if (wEv.RetailInnCost() != 50) // (4*5) + (6*5) = 50
+                    throw new InvalidOperationException($"RetailInnCost expected 50, got {wEv.RetailInnCost()}.");
+                wEv.SetItemCount(154, 1); // 0x9A 50% discount item (0x18CF00)
+                if (wEv.RetailInnCost() != 25) // (20/2) + (30/2) = 25
+                    throw new InvalidOperationException($"Discounted RetailInnCost expected 25, got {wEv.RetailInnCost()}.");
+
+                var vm21 = new Wild3EventVm(wEv);
+                var flagHost = new FlagMapHost();
+                var m21 = vm21.Create(flagHost, 32, 256);
+                vm21.SetCurrentEventFlags(4183, 1077);
+                // V[0]=0x22(0); V[1]=0x22(1); 0x26(-1)=32 (+1 item 32); V[2]=ACC; V[3]=0x26(32); 0x26(-2)=32 (-1 item 32); V[4]=ACC; V[5]=0x26(32);
+                // 0x14(-1)=1; 0x14(-2)=1; V[6]=0x14(-1); V[7]=0x14(-2); 0x21=10000000; V[8]=ACC; RET
+                byte[] code21 =
+                [
+                    0x08, 0x22, 0x10, 0x00, 0x00, 0x13, 0x10, 0x00, 0x00,
+                    0x08, 0x22, 0x10, 0x01, 0x00, 0x13, 0x10, 0x01, 0x00,
+                    0x08, 0x10, 0x20, 0x00, 0x26, 0x10, 0xFF, 0xFF,
+                    0x08, 0x11, 0x13, 0x10, 0x02, 0x00,
+                    0x08, 0x26, 0x10, 0x20, 0x00, 0x13, 0x10, 0x03, 0x00,
+                    0x08, 0x10, 0x20, 0x00, 0x26, 0x10, 0xFE, 0xFF,
+                    0x08, 0x11, 0x13, 0x10, 0x04, 0x00,
+                    0x08, 0x26, 0x10, 0x20, 0x00, 0x13, 0x10, 0x05, 0x00,
+                    0x08, 0x10, 0x01, 0x00, 0x14, 0x10, 0xFF, 0xFF,
+                    0x08, 0x10, 0x01, 0x00, 0x14, 0x10, 0xFE, 0xFF,
+                    0x08, 0x14, 0x10, 0xFF, 0xFF, 0x13, 0x10, 0x06, 0x00,
+                    0x08, 0x14, 0x10, 0xFE, 0xFF, 0x13, 0x10, 0x07, 0x00,
+                    0x08, 0x15, 0x80, 0x96, 0x98, 0x21,
+                    0x08, 0x11, 0x13, 0x10, 0x08, 0x00,
+                    0x00,
+                ];
+                m21.Start(new ScriptProgram(Wild3EventVm.Name, "wave21", Wild3EventImage.AddressBase, code21, [0], 0), 0);
+                m21.Run();
+                if (m21.Variables[0] != 1 || m21.Variables[1] != 25)
+                    throw new InvalidOperationException($"EventVM 0x22(0/1) expected (1, 25), got ({m21.Variables[0]}, {m21.Variables[1]}).");
+                if (m21.Variables[2] != 0 || m21.Variables[3] != 1 || m21.Variables[4] != 0 || m21.Variables[5] != 0 || wEv.GetItemCount(32) != 0)
+                    throw new InvalidOperationException($"EventVM 0x26 give/check/take mismatch: V2={m21.Variables[2]} V3={m21.Variables[3]} V4={m21.Variables[4]} V5={m21.Variables[5]} cnt={wEv.GetItemCount(32)}.");
+                if (m21.Variables[6] != 1 || m21.Variables[7] != 1 || flagHost.GetGameValue(4183) != 1 || flagHost.GetGameValue(1077) != 1)
+                    throw new InvalidOperationException($"EventVM 0x14(-1/-2) actor flag resolution failed: f4183={flagHost.GetGameValue(4183)}, f1077={flagHost.GetGameValue(1077)}.");
+                if (wEv.Gella != Wild3EventVm.MaxGella || m21.Variables[8] != 1)
+                    throw new InvalidOperationException($"EventVM 0x21 Gella cap ACC expected (9999999, 1), got ({wEv.Gella}, {m21.Variables[8]}).");
+
+                // 0x26(-1) at 99 cap returns -1 in ACC (0x172144..0x1721A8)
+                wEv.SetItemCount(32, 99);
+                byte[] codeCap = [0x08, 0x10, 0x20, 0x00, 0x26, 0x10, 0xFF, 0xFF, 0x00];
+                m21.Start(new ScriptProgram(Wild3EventVm.Name, "wave21_cap", Wild3EventImage.AddressBase, codeCap, [0], 0), 0);
+                m21.Run();
+                if (vm21.Accumulator != -1 || wEv.GetItemCount(32) != 99)
+                    throw new InvalidOperationException($"EventVM 0x26(-1) at 99-cap expected ACC=-1, got {vm21.Accumulator}.");
+
+                // Save/load round-trip with 8192 retail flags including story flag 4183
+                wEv[4183] = 1;
+                var wEvLoaded = new Wild3World(Wild3World.RetailFlagCount);
+                wEvLoaded.LoadFromBytes(wEv.SaveToBytes());
+                if (wEvLoaded[4183] != 1)
+                    throw new InvalidOperationException("8192-flag save round-trip did not preserve story flag 4183.");
+            }
             GD.Print("BOUNDARY_CONTRACTS_OK: the script libraries name no engine type; the interpreter runs, budgets, calls and faults with the script address; the scanner lists the opcodes a program uses");
             GetTree().Quit(0);
         }
@@ -3463,6 +3528,23 @@ public partial class BoundaryContracts : Node
             GD.PrintErr("BOUNDARY_CONTRACTS_FAILED: " + error.ToString());
             GetTree().Quit(1);
         }
+    }
+
+    private sealed class FlagMapHost : IWildArmsHost
+    {
+        private readonly System.Collections.Generic.Dictionary<int, int> _flags = [];
+        public int GetGameValue(int id) => _flags.TryGetValue(id, out int v) ? v : 0;
+        public void SetGameValue(int id, int value) => _flags[id] = value;
+        public void ShowMessage(in WildArmsMessage message) { }
+        public void WaitForMessage() { }
+        public void PlaySound(in WildArmsSound sound) { }
+        public void StopSound(in WildArmsSound sound) { }
+        public void MoveActor(int actor, in WildArmsMove move) { }
+        public void FaceActor(int actor, int direction) { }
+        public void SetCamera(in WildArmsCamera camera) { }
+        public void StartBattle(int formation, int arena) { }
+        public void ChangeScene(string scene) { }
+        public void NameThing(WildArmsThing? thing, WildArmsThing? first, WildArmsThing? second) { }
     }
 
     /// <summary>A host that records what the program asked for and answers nothing.</summary>

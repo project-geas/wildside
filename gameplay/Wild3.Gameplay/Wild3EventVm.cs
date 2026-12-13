@@ -69,7 +69,8 @@ public sealed class Wild3EventVm
     private readonly int[] _actorFacings = new int[64];
     private readonly List<int> _trace = [];
     private readonly int[] _localItems = new int[Wild3Catalog.ItemCount];
-    private readonly int[] _stats26 = new int[256];
+    private short _currentEventFlag0 = -1;
+    private short _currentEventFlag1 = -1;
     private readonly Random _random;
     private readonly Wild3World? _world;
     private readonly Wild3Catalog? _catalog;
@@ -220,11 +221,24 @@ public sealed class Wild3EventVm
         return machine;
     }
 
+    /// <summary>Binds the active actor/trigger record's local flag slots (<c>Header[1] +0x00/+0x02</c>) for <c>0x14(-1)</c>/<c>0x14(-2)</c>.</summary>
+    public void SetCurrentEventFlags(short flag0, short flag1)
+    {
+        _currentEventFlag0 = flag0;
+        _currentEventFlag1 = flag1;
+    }
+
     /// <summary>Resets transient execution stacks and starts <paramref name="eventIndex"/> in <paramref name="image"/>.</summary>
     public void Start(ScriptMachine machine, Wild3EventImage image, int eventIndex, string name)
     {
         ResetExecutionState();
         _currentImage = image;
+        if (eventIndex >= 0 && eventIndex < image.ActorDefinitions.Count)
+        {
+            Wild3StageActorDef def = image.ActorDefinitions[eventIndex];
+            _currentEventFlag0 = def.Flag0;
+            _currentEventFlag1 = def.Flag1;
+        }
         machine.BeforeFetch = WrapLoopBeforeFetch;
         ScriptProgram program = image.ToEventProgram(name);
         if (eventIndex < 0 || eventIndex >= program.Entries.Count)
@@ -265,6 +279,8 @@ public sealed class Wild3EventVm
         WaitArg = 0;
         CutsceneBeat = 0;
         WaitingForMessage = false;
+        _currentEventFlag0 = -1;
+        _currentEventFlag1 = -1;
         _accumulator = 0;
     }
 
@@ -559,8 +575,9 @@ public sealed class Wild3EventVm
             }
             case 0x14:
             {
-                int flag = EvalExpr(context);
-                return flag < 0 ? 0 : context.Host.GetGameValue(flag);
+                int flag = ResolveFlagIndex(EvalExpr(context));
+                if (flag < 0 || flag >= Wild3World.RetailFlagCount) return 0;
+                return context.Host.GetGameValue(flag) != 0 ? 1 : 0;
             }
             case 0x15: return (int)context.Reader.ReadUInt24();
             case 0x16:
@@ -569,16 +586,22 @@ public sealed class Wild3EventVm
                 return slot >= 0 && slot < _args.Count ? _args[slot] : 0;
             }
             case 0x21: return Gella;
+            // retail 0x172010: arg 0 returns active leader Drifter ID (0x6648B0), arg 1 returns Inn stay cost (sum(Lv*5) with 0x18CF00 discount)
             case 0x22:
             {
-                int item = EvalExpr(context);
-                if (_world is not null) return _world.GetItemCount(item);
-                return item >= 0 && item < _localItems.Length ? _localItems[item] : 0;
+                int query = EvalExpr(context);
+                return query switch
+                {
+                    0 => _world?.ActiveLeaderDrifterId ?? 0,
+                    1 => _world?.RetailInnCost() ?? 0,
+                    _ => 0,
+                };
             }
+            // retail 0x172280 -> 0x1720E0(itemId, 0): returns 1 if party holds at least 1 of itemId, else 0
             case 0x26:
             {
-                int key = EvalExpr(context);
-                return key >= 0 && key < _stats26.Length ? _stats26[key] : 0;
+                int item = EvalExpr(context);
+                return RetailInventoryOp(item, 0);
             }
             // retail's reader for 0x2A (0x172300) returns 0 and reads nothing more
             case 0x2A: return 0;
@@ -588,14 +611,14 @@ public sealed class Wild3EventVm
         }
     }
 
-    private void AssignExpr(ScriptContext context, int value)
+    private int AssignExpr(ScriptContext context, int value)
     {
         byte tag = context.Reader.ReadByte();
         switch (tag)
         {
             case 0x11:
                 _accumulator = value;
-                break;
+                return value;
             case 0x13:
             {
                 int index = NormalizeVariableIndex(EvalExpr(context), context.Variables.Count);
@@ -608,48 +631,75 @@ public sealed class Wild3EventVm
                         context.Host.SetCutsceneBeat(value);
                     }
                 }
-                break;
+                return value;
             }
             case 0x14:
             {
-                int flag = EvalExpr(context);
-                if (flag >= 0) context.Host.SetGameValue(flag, value);
-                break;
+                int flag = ResolveFlagIndex(EvalExpr(context));
+                if (flag >= 0 && flag < Wild3World.RetailFlagCount)
+                    context.Host.SetGameValue(flag, value != 0 ? 1 : 0);
+                return value;
             }
             case 0x16:
             {
                 int slot = CurrentArgBase() + context.Reader.ReadByte();
                 while (_args.Count <= slot) _args.Add(0);
                 _args[slot] = value;
-                break;
+                return value;
             }
             case 0x21:
+                // retail 0x171FD0..0x172000: clamps Gella at 9,999,999 and returns 1 when clamped, else 0
                 Gella = value;
-                break;
+                return value > MaxGella ? 1 : 0;
             case 0x22:
-            {
-                int item = EvalExpr(context);
-                if (_world is not null) _world.SetItemCount(item, value);
-                else if (item >= 0 && item < _localItems.Length) _localItems[item] = Math.Clamp(value, 0, 99);
-                break;
-            }
+                // retail 0x1720C0: evaluates operand and returns 0 (no-op write)
+                EvalExpr(context);
+                return 0;
             case 0x26:
             {
-                int key = EvalExpr(context);
-                if (key >= 0 && key < _stats26.Length) _stats26[key] = value;
-                break;
+                // retail 0x1722B0 -> 0x1720E0(itemId=value, op=arg==-1 ? +1 : arg):
+                // arg==-1 (or >0) adds +1 item (0 on success, -1 if at 99 cap); arg<0 (e.g. -2) removes 1 item (0 or -1)
+                int op = EvalExpr(context);
+                return RetailInventoryOp(value, op == -1 ? 1 : op);
             }
             case 0x2A:
             {
-                // retail's writer (0x172310) reads one operand it does not use, then hands tool `value` over
+                // retail's writer (0x172310) reads one operand it does not use, hands tool `value` over, and returns 0
                 EvalExpr(context);
                 _world?.GiveTool(value);
-                break;
+                return 0;
             }
             default:
                 throw new ScriptFaultException(Name, context.Program.Name, tag, $"lvalue 0x{tag:X2}",
                     context.Reader.Address, context.Reader.Offset, []);
         }
+    }
+
+    private int ResolveFlagIndex(int flag) => flag switch
+    {
+        -1 => _currentEventFlag0,
+        -2 => _currentEventFlag1,
+        _ => flag,
+    };
+
+    private int RetailInventoryOp(int itemId, int op)
+    {
+        if (itemId < 0 || itemId >= Wild3Catalog.ItemCount) return op == 0 ? 0 : -1;
+        int current = _world is not null ? _world.GetItemCount(itemId) : _localItems[itemId];
+        if (op == 0) return current > 0 ? 1 : 0;
+        if (op > 0)
+        {
+            if (current >= 99) return -1;
+            int next = current + 1;
+            if (_world is not null) _world.SetItemCount(itemId, next);
+            else _localItems[itemId] = next;
+            return 0;
+        }
+        if (current <= 0) return -1;
+        int dec = current - 1;
+        if (_world is not null) _world.SetItemCount(itemId, dec);
+        else _localItems[itemId] = dec;
+        return 0;
     }
 
     private int CurrentArgBase() => _argFrames.Count > 0 ? _argFrames[^1] : 0;
@@ -773,8 +823,7 @@ public sealed class Wild3EventVm
     private void OpAssign(ScriptContext context)
     {
         int value = EvalExpr(context);
-        AssignExpr(context, value);
-        _accumulator = value;
+        _accumulator = AssignExpr(context, value);
     }
 
     private void OpJump(ScriptContext context)
