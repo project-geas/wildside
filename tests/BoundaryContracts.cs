@@ -3386,12 +3386,12 @@ public partial class BoundaryContracts : Node
                 int mq = b19.PartySummonGuardian(0, 1); // Lolithia: min(2000*50/100=1000, effMag*50) = 1000
                 if (b19.LastSummonHealedParty || mq != 1000 || e19.Hp != 1000)
                     throw new InvalidOperationException($"Merciless Queen 50 FP mismatch: dmg={mq}, enemyHp={e19.Hp}.");
-                // Elemental Gem (Fire Gem #101 against Fire-weak target: (effMag*2 - 20) * 3)
-                w19.SetItemCount(101, 1);
+                // Elemental Gem (Fire Gem #100 against Fire-weak target: (effMag*2 - 20) * 3)
+                w19.SetItemCount(100, 1);
                 int effMag19 = 30 + Wild3World.TotalMediumBonus(w19.Party[0]).Mag;
-                int gemDmg = b19.PartyUseElementalGem(0, 101, 0);
+                int gemDmg = b19.PartyUseElementalGem(0, 100, 0);
                 int expectedGem = Math.Max(0, effMag19 * 2 - 20) * 3;
-                if (gemDmg != expectedGem || w19.GetItemCount(101) != 0)
+                if (gemDmg != expectedGem || w19.GetItemCount(100) != 0)
                     throw new InvalidOperationException($"Elemental Gem (0x2113E0) mismatch: got={gemDmg}, expected={expectedGem}.");
                 // Retail 0x00468950 Arcana FP costs in ResolveMediumArcana
                 if (Wild3Catalog.ResolveMediumArcana(0)[0].FpCost != 10 ||
@@ -3400,6 +3400,60 @@ public partial class BoundaryContracts : Node
                     Wild3Catalog.ResolveMediumArcana(1)[3].FpCost != 8 ||
                     Wild3Catalog.ResolveMediumArcana(3)[2].FpCost != 36)
                     throw new InvalidOperationException("ResolveMediumArcana retail 0x00468950 FP costs mismatch.");
+            }
+            // Wave 20: retail Horseback 1.25x DEF/RFX (0x207B44), Turbulence 2x EVA (0x207CF4), Valiant buff +missingHP (0x20D38C), #37 SOS Power Boost on magic/summon (0x20D320), and LUCK Up/Down (0x207DC4/0x2080F4).
+            {
+                if (Wild3Battle.RetailHorsebackStat(100) != 125 || Wild3Battle.RetailHorsebackStat(41) != 51)
+                    throw new InvalidOperationException("RetailHorsebackStat (0x207B44) mismatch.");
+                if (Wild3Battle.RetailEffectiveLuckTier(Wild3Luck.Normal, 0, +1) != 3 ||
+                    Wild3Battle.RetailEffectiveLuckTier(Wild3Luck.Normal, 0, -1) != 1 ||
+                    Wild3Battle.RetailEffectiveLuckTier(Wild3Luck.Worst, 0, -1) != 0 ||
+                    Wild3Battle.RetailEffectiveLuckTier(Wild3Luck.Best, 0, +1) != 4)
+                    throw new InvalidOperationException("RetailEffectiveLuckTier buff delta (0x207DC4/0x2080F4) mismatch.");
+                if (Wild3Battle.RetailAdditiveDamageBonus(100, isHyper: true, sosPowerRank: 2, isInSos: true, valiantMissingHp: 350) != 600)
+                    throw new InvalidOperationException("RetailAdditiveDamageBonus (0x20D2C8..0x20D3B8) mismatch.");
+                var wVal0 = new Wild3World(16);
+                wVal0.Party.Add(new Wild3PartyMember("Clive", 10, 500, 0, 40, 20) { Hp = 200 });
+                var bVal0 = new Wild3Battle(0, wVal0, [new Wild3Enemy("Dummy", 5000, 10, 10, 10, 10)], randomSeed: 20);
+                int dNoVal = bVal0.PartyAttack(0, 0);
+                var wVal1 = new Wild3World(16);
+                wVal1.Party.Add(new Wild3PartyMember("Clive", 10, 500, 0, 40, 20) { Hp = 200 });
+                var bVal1 = new Wild3Battle(0, wVal1, [new Wild3Enemy("Dummy", 5000, 10, 10, 10, 10)], randomSeed: 20);
+                wVal1.Party[0].Fp = 30;
+                if (!bVal1.PartyValiantBuffArcana(0, 0) || wVal1.Party[0].Fp != 6)
+                    throw new InvalidOperationException("PartyValiantBuffArcana (#48, 24 FP) failed.");
+                int dWithVal = bVal1.PartyAttack(0, 0);
+                if (dWithVal != dNoVal + 300)
+                    throw new InvalidOperationException($"Valiant buff (0x20D38C) must add +300 missing HP: base={dNoVal}, valiant={dWithVal}.");
+                var wSm0 = new Wild3World(16);
+                wSm0.Party.Add(new Wild3PartyMember("Gallows", 10, 400, 0, 20, 20) { Hp = 50, Magic = 60, SosPowerBoostRank = 0 });
+                var bSm0 = new Wild3Battle(0, wSm0, [new Wild3Enemy("Dummy", 5000, 10, 10, 10, 10, magicDefense: 10)], randomSeed: 21);
+                wSm0.Party[0].Fp = 30;
+                int mNoSos = bSm0.PartyArcana(0, 0, 10);
+                var wSm4 = new Wild3World(16);
+                wSm4.Party.Add(new Wild3PartyMember("Gallows", 10, 400, 0, 20, 20) { Hp = 50, Magic = 60, SosPowerBoostRank = 4 });
+                var bSm4 = new Wild3Battle(0, wSm4, [new Wild3Enemy("Dummy", 5000, 10, 10, 10, 10, magicDefense: 10)], randomSeed: 21);
+                wSm4.Party[0].Fp = 30;
+                int mWithSos = bSm4.PartyArcana(0, 0, 10);
+                if (mWithSos != mNoSos * 2)
+                    throw new InvalidOperationException($"#37 SOS Power Boost rank 4 on magic (0x20D320) expected {mNoSos * 2}, got {mWithSos}.");
+                var wTurb = new Wild3World(16);
+                wTurb.Party.Add(new Wild3PartyMember("Jet", 10, 400, 0, 20, 20) { Eva = 500 });
+                var bTurb = new Wild3Battle(0, wTurb, [new Wild3Enemy("Gob", 100, 30, 10, 10, 10, aim: 0)], randomSeed: 22);
+                wTurb.Party[0].Fp = 20;
+                if (!bTurb.PartyTurbulenceArcana(0, 0) || wTurb.Party[0].Fp != 8)
+                    throw new InvalidOperationException("PartyTurbulenceArcana (#39, 12 FP) failed.");
+                int tDmg = bTurb.EnemyAttack(0, 0);
+                if (tDmg != 0 || !bTurb.LastAttackEvaded)
+                    throw new InvalidOperationException($"Turbulence 2x EVA (0x207CF4) must evade hit: dmg={tDmg}, evaded={bTurb.LastAttackEvaded}.");
+                var wHb = new Wild3World(16);
+                wHb.UnlockTransport(Wild3Transport.Horse);
+                wHb.SetTransport(Wild3Transport.Horse);
+                wHb.Party.Add(new Wild3PartyMember("Virginia", 10, 400, 0, 20, 20) { Rfx = 45 });
+                var bHb = new Wild3Battle(0, wHb, [new Wild3Enemy("Bandit", 100, 10, 10, 10, 10, reflex: 10)]);
+                int hbRfx = bHb.GetTurnOrder()[0].Reflex;
+                if (hbRfx != Wild3Battle.RetailHorsebackStat(45 + 15))
+                    throw new InvalidOperationException($"Horseback 1.25x RFX (0x207B98) expected {Wild3Battle.RetailHorsebackStat(60)}, got {hbRfx}.");
             }
             GD.Print("BOUNDARY_CONTRACTS_OK: the script libraries name no engine type; the interpreter runs, budgets, calls and faults with the script address; the scanner lists the opcodes a program uses");
             GetTree().Quit(0);

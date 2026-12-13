@@ -2363,3 +2363,15 @@ from `batld04`; its source in the common VU1/GS path remains open.
     and `RetailMagnarizePower` computes `Level / 25 + 2`.
   - **Retail Arcana FP Costs (`0x00468950`)**: `Wild3Catalog.ResolveMediumArcana` and `Wild3Battle`'s default Arcana
     FP parameters now match `SCUS_972.03` (`10 / 12 / 8 / 6 / 16 / 24 / 32 / 36 / 48` FP).
+- **Retail Battle Stat Recalculation (`0x207B44..0x208148`) & Additive Damage Bonuses (`0x20D2C8..0x20D3B8`) (Wave 20)**:
+  - **Horseback Battle `+25%` DEF & RFX (`0x207B44..0x207BD4`)**: `Wild3Battle.RetailHorsebackStat` applies
+    `1.25f` (`0x3FA00000`) to party DEF and RFX during horseback encounters.
+  - **`Turbulence` (`Action #39`, 12 FP, `0x207CF4..0x207D54`) & `LUCK Up/Down` (`0x207DC4` / `0x2080F4`)**:
+    `PartyTurbulenceArcana` doubles target `EVA` (`200 / 100`), and `RetailEffectiveLuckTier` accepts `+1 / -1`
+    Luck buff/debuff deltas clamped to `0..4`.
+  - **`Valiant` Buff (`Action #48`, 24 FP, `0x20D38C..0x20D3AC`) & `#37 SOS Power Boost` Across Magic/Summons
+    (`0x20D320..0x20D378`)**: `PartyValiantBuffArcana` adds flat `(MaxHP - HP)` damage to physical attacks
+    (cleared on KO per `0x20EC28`), and `#37 SOS Power Boost` now boosts magic Arcana, Extension, Gatling, and
+    Guardian Summons in addition to ARM shots (`Wild3Battle.RetailAdditiveDamageBonus`). Elemental Gem item IDs
+    (`98..105`) verified directly against `SCUS_972.03` (`98=Earth, 99=Water, 100=Fire, 101=Wind, 102=Thunder,
+    103=Ice, 104=Light, 105=Dark`).

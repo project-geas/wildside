@@ -194,6 +194,8 @@ public sealed class Wild3Battle
     private readonly HashSet<int> _inspired = [];
     private readonly HashSet<int> _reflecting = [];
     private readonly HashSet<int> _invisible = [];
+    private readonly HashSet<int> _turbulence = [];
+    private readonly HashSet<int> _valiantBuff = [];
     private readonly HashSet<int> _fledEnemies = [];
     private readonly HashSet<int> _luckyShotKills = [];
     private readonly Dictionary<int, ushort> _elementalKillBits = [];
@@ -654,6 +656,8 @@ public sealed class Wild3Battle
             if (m.Hp > 0)
             {
                 int baseRfx = m.Rfx + Wild3World.ResolveGear(m.EquippedGearId).BonusRfx + MediumBonus(m).Rfx + (IsHorsebackBattle ? 15 + World.HorseStaminaLevel * 5 : 0) + (IsLombardiaBattle ? 20 + World.LombardiaLevel * 6 : 0);
+                // SCUS_972.03 0x00207B44..0x00207BD4: Horseback battle multiplies DEF and RFX by 1.25f
+                if (IsHorsebackBattle) baseRfx = RetailHorsebackStat(baseRfx);
                 if (m.IsInSos && m.SosRfxBoostRank > 0) baseRfx = RetailSosRfx(baseRfx, m.SosRfxBoostRank);
                 if (_hasted.Contains(i)) baseRfx = baseRfx * 3 / 2;
                 int rfx = _accelerated.Contains(i) ? 999 : baseRfx;
@@ -858,13 +862,34 @@ public sealed class Wild3Battle
     }
 
     /// <summary>
-    /// Retail effective Luck tier (<c>SCUS_972.03</c> <c>0x0018DF20..0x0018DF7C</c> &amp; <c>0x00208210..0x00208280</c>):
-    /// adds <c>#54 Luck Boost</c> rank to base Luck tier (0..4) and caps at 4 (<see cref="Wild3Luck.Best"/>).
+    /// Retail effective Luck tier (<c>SCUS_972.03</c> <c>0x0018DF20..0x0018DF7C</c>, <c>0x00207DC4</c>, <c>0x002080F4</c>, <c>0x00208210..0x00208280</c>):
+    /// combines base Luck tier (0..4) with <c>#54 Luck Boost</c> rank and <c>LUCK Up (+1) / Down (-1)</c> buff delta, clamped to <c>0..4</c>.
     /// </summary>
-    public static int RetailEffectiveLuckTier(Wild3Luck baseLuck, int luckBoostRank = 0)
+    public static int RetailEffectiveLuckTier(Wild3Luck baseLuck, int luckBoostRank = 0, int luckBuffDelta = 0)
     {
         int tier = baseLuck switch { Wild3Luck.Worst => 0, Wild3Luck.Bad => 1, Wild3Luck.Good => 3, Wild3Luck.Best => 4, _ => 2 };
-        return Math.Min(4, tier + Math.Max(0, luckBoostRank));
+        return Math.Clamp(tier + Math.Max(0, luckBoostRank) + luckBuffDelta, 0, 4);
+    }
+
+    /// <summary>
+    /// Retail Horseback battle DEF / RFX multiplier (<c>SCUS_972.03</c> <c>0x00207B44..0x00207BD4</c>):
+    /// multiplies DEF and RFX by <c>1.25f</c> (<c>0x3FA00000</c>).
+    /// </summary>
+    public static int RetailHorsebackStat(int stat) => stat <= 0 ? 0 : (int)(stat * 1.25f);
+
+    /// <summary>
+    /// Retail additive battle damage bonus accumulator (<c>SCUS_972.03</c> <c>0x0020D2C8..0x0020D3B8</c>):
+    /// sums <c>Hyper</c> (<c>+baseDamage</c>), <c>#37 SOS Power Boost</c> (<c>(baseDamage * rank) / 4</c> while in SOS),
+    /// and <c>Valiant</c> buff (<c>+(MaxHP - HP)</c> on physical hits) onto <paramref name="baseDamage"/>.
+    /// </summary>
+    public static int RetailAdditiveDamageBonus(int baseDamage, bool isHyper = false, int sosPowerRank = 0, bool isInSos = false, int valiantMissingHp = 0)
+    {
+        if (baseDamage <= 0 && valiantMissingHp <= 0) return 0;
+        int bonus = 0;
+        if (isHyper && baseDamage > 0) bonus += baseDamage;
+        if (isInSos && sosPowerRank > 0 && baseDamage > 0) bonus += RetailSosPowerBonus(baseDamage, sosPowerRank);
+        if (valiantMissingHp > 0) bonus += valiantMissingHp;
+        return Math.Max(0, baseDamage) + bonus;
     }
 
     private static int LuckTierOf(Wild3PartyMember member) =>
@@ -1224,6 +1249,7 @@ public sealed class Wild3Battle
         int baseDmg = Math.Max(0, effAtk * atkPower - effDef) * (80 + _random.Next(40)) / 100;
         if (_inspired.Contains(memberIndex)) baseDmg = baseDmg * 3 / 2;
         if (_hyper.Remove(memberIndex)) baseDmg *= 2;
+        if (_valiantBuff.Contains(memberIndex)) baseDmg += Math.Max(0, actor.MaxHp - actor.Hp);
         // the executable's critical hit (0x215028..0x215070, 0x2138E8..0x213A68): rand() % 48 < (luck - 2) * 2 + 5
         // (1/48 Worst, 3/48 Bad, 5/48 Normal, 7/48 Good, 9/48 Best), dealing 2.0x damage (+0.25x per #22 / #32 SOS Critical)
         int luckTier = LuckTierOf(actor);
@@ -1261,6 +1287,9 @@ public sealed class Wild3Battle
         if (TryRollDefNull(actor)) effDef = 0;
         bool hyper = _hyper.Remove(memberIndex);
         bool inspired = _inspired.Contains(memberIndex);
+        bool valiant = _valiantBuff.Contains(memberIndex);
+        int sosRank = actor.IsInSos ? actor.SosPowerBoostRank : 0;
+        int valiantBonus = valiant ? Math.Max(0, actor.MaxHp - actor.Hp) : 0;
         // the executable's multi-shot loop (0x209190..0x2092B0): rolls 80..119% variance independently per bullet
         int totalDamage = 0;
         int shotPower = AttackPower + Math.Max(0, actor.AttackerRank);
@@ -1268,7 +1297,7 @@ public sealed class Wild3Battle
         {
             int shotDmg = Math.Max(0, effAtk * shotPower - effDef) * (80 + _random.Next(40)) / 100;
             if (inspired) shotDmg = shotDmg * 3 / 2;
-            if (hyper) shotDmg *= 2;
+            shotDmg = RetailAdditiveDamageBonus(shotDmg, hyper, sosRank, actor.IsInSos, valiantBonus);
             totalDamage += shotDmg;
         }
         target.Hp = Math.Max(0, target.Hp - totalDamage);
@@ -1461,6 +1490,7 @@ public sealed class Wild3Battle
             // the executable's summon (kind 3, 0x212FE4): (MAG x power - MGR), times the caster's 9942 in hundredths, the
             // FP spent, then 80 to 119 percent; read power from the action record at 0x468950 when loaded.
             int baseDmg = Math.Max(0, (effMag * summonPower - effMdf) * spent / 100) * (80 + _random.Next(40)) / 100;
+            if (actor.IsInSos && actor.SosPowerBoostRank > 0) baseDmg += RetailSosPowerBonus(baseDmg, actor.SosPowerBoostRank);
             if (actor.SorceryRank > 0) baseDmg = baseDmg * (100 + actor.SorceryRank * 15) / 100;
             totalDamage += ApplyElementalHit(baseDmg, elem, enemy, actor.WeaknessRank);
             // the executable's victory (0x1FF74C): killing blow with action #16 (Lucky Shot) guarantees the item drop
@@ -1598,6 +1628,8 @@ public sealed class Wild3Battle
             // the executable's hit/evade test (0x214DF8..0x214EC0): rand() % 1000 < 900 + attacker.AIM - target.EVA hits;
             // otherwise the attack misses/is evaded
             int totalEva = target.Eva + targetMed.Eva + horseEva;
+            // SCUS_972.03 0x00207CF4..0x00207D54: Turbulence (9972) multiplies EVA by 200 / 100 (2.0x)
+            if (_turbulence.Contains(memberIndex)) totalEva *= 2;
             int hitThreshold = 900 + actor.Aim - totalEva;
             if (_random.Next(1000) >= hitThreshold)
             {
@@ -1622,6 +1654,8 @@ public sealed class Wild3Battle
             return 0;
         }
         int effDef = target.Defense + Wild3World.ResolveGear(target.EquippedGearId).BonusDefense + targetMed.Dfp + (IsSandcraftBattle ? World.SandcraftHullLevel * 10 : 0) + (IsLombardiaBattle ? 12 + World.LombardiaLevel * 10 : 0);
+        // SCUS_972.03 0x00207B44..0x00207B94: Horseback battle multiplies DEF by 1.25f
+        if (IsHorsebackBattle) effDef = RetailHorsebackStat(effDef);
         int atk = actor.Enraged ? actor.Attack * 5 / 4 : actor.Attack;
         if (actor.Charged) { atk *= 2; actor.Charged = false; }
         // the executable's attack (0x21242C, 0x21256C, 0x21259C): (ATT x power x m / 16 - DEF) at 80 to 119 percent,
@@ -1640,6 +1674,7 @@ public sealed class Wild3Battle
         if (target.Hp <= 0)
         {
             target.Status |= Wild3Status.Fallen;
+            _valiantBuff.Remove(memberIndex);
             TryResurrectOnKo(target);
         }
         else target.Status &= ~Wild3Status.Sleep;
@@ -1727,6 +1762,7 @@ public sealed class Wild3Battle
         if (target.Hp <= 0)
         {
             target.Status |= Wild3Status.Fallen;
+            _valiantBuff.Remove(memberIndex);
             TryResurrectOnKo(target);
         }
         if (target.Hp > 0)
@@ -1860,6 +1896,7 @@ public sealed class Wild3Battle
         int arcanaPower = (power is > 0 ? power.Value : ArcanaPower) + Math.Max(0, actor.NecronomiconRank);
         // the executable's spell damage (0x212B48): (MAG x power - MGR) x 3/4, at least 0, then 80 to 119 percent
         int baseDmg = Math.Max(0, (effMag * arcanaPower - effMDef) * 3 / 4) * (80 + _random.Next(40)) / 100;
+        if (actor.IsInSos && actor.SosPowerBoostRank > 0) baseDmg += RetailSosPowerBonus(baseDmg, actor.SosPowerBoostRank);
         if (actor.SorceryRank > 0) baseDmg = baseDmg * (100 + actor.SorceryRank * 15) / 100;
         int damage = ApplyElementalHit(baseDmg, elem, target, actor.WeaknessRank);
         if (!target.Alive)
@@ -1997,6 +2034,7 @@ public sealed class Wild3Battle
             // the executable's spell damage runs once a target and holds no count of targets (0x212B48), so each enemy
             // takes what the spell alone would deal it
             int baseDmg = Math.Max(0, (effMag * extPower - effMDef) * 3 / 4) * (80 + _random.Next(40)) / 100;
+            if (actor.IsInSos && actor.SosPowerBoostRank > 0) baseDmg += RetailSosPowerBonus(baseDmg, actor.SosPowerBoostRank);
             if (actor.SorceryRank > 0) baseDmg = baseDmg * (100 + actor.SorceryRank * 15) / 100;
             totalDamage += ApplyElementalHit(baseDmg, elem, enemy, actor.WeaknessRank);
         }
@@ -2119,6 +2157,9 @@ public sealed class Wild3Battle
         if (TryRollDefNull(actor)) effDef = 0;
         bool hyper = _hyper.Remove(memberIndex);
         bool inspired = _inspired.Contains(memberIndex);
+        bool valiant = _valiantBuff.Contains(memberIndex);
+        int sosRank = actor.IsInSos ? actor.SosPowerBoostRank : 0;
+        int valiantBonus = valiant ? Math.Max(0, actor.MaxHp - actor.Hp) : 0;
         // the executable's multi-shot loop (0x209190..0x2092B0): rolls 80..119% variance independently per bullet
         int totalDamage = 0;
         int shotPower = AttackPower + Math.Max(0, actor.AttackerRank);
@@ -2126,7 +2167,7 @@ public sealed class Wild3Battle
         {
             int shotDmg = Math.Max(0, effAtk * shotPower - effDef) * (80 + _random.Next(40)) / 100;
             if (inspired) shotDmg = shotDmg * 3 / 2;
-            if (hyper) shotDmg *= 2;
+            shotDmg = RetailAdditiveDamageBonus(shotDmg, hyper, sosRank, actor.IsInSos, valiantBonus);
             totalDamage += shotDmg;
         }
         target.Hp = Math.Max(0, target.Hp - totalDamage);
@@ -2168,11 +2209,11 @@ public sealed class Wild3Battle
         Wild3Element elem = itemId switch
         {
             98 => Wild3Element.Earth,
-            99 or 100 => Wild3Element.Water,
-            101 => Wild3Element.Fire,
-            102 or 103 => Wild3Element.Wind,
-            104 => Wild3Element.Light,
-            105 => Wild3Element.Dark,
+            99 or 103 => Wild3Element.Water, // Water Gem (99), Ice Gem (103)
+            100 => Wild3Element.Fire,        // Fire Gem (100)
+            101 or 102 => Wild3Element.Wind, // Wind Gem (101), Thunder Gem (102)
+            104 => Wild3Element.Light,       // Light Gem (104)
+            105 => Wild3Element.Dark,        // Dark Gem (105)
             _ => Wild3Element.None,
         };
         if (elem == Wild3Element.None) return 0;
@@ -2387,6 +2428,28 @@ public sealed class Wild3Battle
         int effCost = ResolveArcanaCost(memberIndex, fpCost);
         if (_inspired.Contains(targetMember) || !TryResolvePartyPair(memberIndex, targetMember, out Wild3PartyMember a, out _, effCost)) return false;
         a.Fp -= effCost; _inspired.Add(targetMember); Turn++; return true;
+    }
+
+    /// <summary>
+    /// Casts retail <c>Valiant</c> Arcana buff (<c>SCUS_972.03</c> Action #48, 24 FP, <c>0x0020D38C..0x0020D3AC</c>):
+    /// adds flat <c>(MaxHP - HP)</c> damage to <paramref name="targetMember"/>'s physical attacks until KO or dispel.
+    /// </summary>
+    public bool PartyValiantBuffArcana(int memberIndex, int targetMember, int fpCost = 24)
+    {
+        int effCost = ResolveArcanaCost(memberIndex, fpCost);
+        if (_valiantBuff.Contains(targetMember) || !TryResolvePartyPair(memberIndex, targetMember, out Wild3PartyMember a, out _, effCost)) return false;
+        a.Fp -= effCost; _valiantBuff.Add(targetMember); Turn++; return true;
+    }
+
+    /// <summary>
+    /// Casts retail <c>Turbulence</c> Arcana (<c>SCUS_972.03</c> Action #39, 12 FP, <c>0x00207CF4..0x00207D54</c>):
+    /// doubles <paramref name="targetMember"/>'s <c>EVA</c> (<c>* 200 / 100</c>).
+    /// </summary>
+    public bool PartyTurbulenceArcana(int memberIndex, int targetMember, int fpCost = 12)
+    {
+        int effCost = ResolveArcanaCost(memberIndex, fpCost);
+        if (_turbulence.Contains(targetMember) || !TryResolvePartyPair(memberIndex, targetMember, out Wild3PartyMember a, out _, effCost)) return false;
+        a.Fp -= effCost; _turbulence.Add(targetMember); Turn++; return true;
     }
 
     /// <summary>Casts Decelerate Arcana (retail Action #28, 8 FP), halving the RFX of all living enemies.</summary>
