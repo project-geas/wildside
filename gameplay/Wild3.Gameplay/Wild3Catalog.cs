@@ -235,7 +235,7 @@ public sealed class Wild3Catalog
         int id = Math.Clamp(monsterId, 0, MonsterNames.Count - 1);
         string name = MonsterNames[id].Length > 0 ? MonsterNames[id] : $"Monster {id}";
         if (stats is { } s)
-            return new Wild3Enemy(name, s.MaxHp, Math.Max(1, s.Atp), Math.Max(0, s.Dfp), s.Gella, s.Exp, s.Level, s.Mag, s.Mgr, s.Rfx, s.Aim, s.Eva, s.DropItemId, s.DropRate, s.StealItemId, s.StealRate, s.WeakElement, s.ResistElement, s.Affinities, monsterId: id, stealItem2Id: s.StealItem2Id, stealRate2: s.StealRate2)
+            return new Wild3Enemy(name, s.MaxHp, Math.Max(1, s.Atp), Math.Max(0, s.Dfp), s.Gella, s.Exp, s.Level, s.Mag, s.Mgr, s.Rfx, s.Aim, s.Eva, s.DropItemId, s.DropRate, s.StealItemId, s.StealRate, s.WeakElement, s.ResistElement, s.Affinities, monsterId: id, stealItem2Id: s.StealItem2Id, stealRate2: s.StealRate2, rareDropItemId: s.RareDropItemId, rareDropRate: s.RareDropRate)
             {
                 Actions = (s.Actions ?? []).Where(a => a < SkillNames.Count && SkillNames[a].Length > 0).Select(a => SkillNames[a]).ToArray(),
                 ActionIds = s.Actions ?? [],
