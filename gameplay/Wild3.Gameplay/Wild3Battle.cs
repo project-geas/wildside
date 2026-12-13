@@ -315,6 +315,8 @@ public sealed class Wild3Battle
     public bool LastAttackDefNull { get; private set; }
     /// <summary>True when the most recent empty-magazine shot triggered <c>#27 Auto-Reload</c> (<c>0x214650..0x214A18</c>).</summary>
     public bool LastAutoReloadTriggered { get; private set; }
+    /// <summary>True when the most recent <see cref="PartySummonGuardian"/> cast a party-healing summon (Zephyr's Sacred Blood, Action #18).</summary>
+    public bool LastSummonHealedParty { get; private set; }
     /// <summary>True when entering SOS activated <c>#33 SOS Support</c> (<c>0x219164..0x2191E0</c>).</summary>
     public bool LastSosSupportTriggered { get; private set; }
     /// <summary>True while party member <paramref name="memberIndex"/> is hidden by <c>#36 SOS Invisible</c> (<c>0x219134..0x219160</c>).</summary>
@@ -747,6 +749,43 @@ public sealed class Wild3Battle
     /// </summary>
     public static int RetailGravDamage(int targetHp, int casterMag) =>
         Math.Min(Math.Max(0, targetHp) / 2, Math.Max(0, casterMag) * 20);
+
+    /// <summary>
+    /// Retail <c>Merciless Queen</c> summon damage (Lolithia, <c>SCUS_972.03</c> Action #14, Case 7 <c>0x00210980..0x00210A58</c>):
+    /// <c>min((enemyMaxHp * spentFp) / 100, casterMag * 50)</c>.
+    /// </summary>
+    public static int RetailMercilessQueenDamage(int enemyMaxHp, int spentFp, int casterMag) =>
+        Math.Min((Math.Max(0, enemyMaxHp) * Math.Clamp(spentFp, 1, 100)) / 100, Math.Max(0, casterMag) * 50);
+
+    /// <summary>
+    /// Retail <c>Sacred Blood</c> summon healing/revival (Zephyr, <c>SCUS_972.03</c> Action #18, Case 8 <c>0x00210A94..0x00210C9C</c>):
+    /// living allies heal <c>(maxHp * spentFp) / 100 + 1</c>; fallen allies revive to full HP at <c>100</c> FP,
+    /// to <c>(casterMag * power) * roll80To119 / 100 + 1</c> at <c>75..99</c> FP, and stay fallen below <c>75</c> FP.
+    /// </summary>
+    public static int RetailSacredBloodHeal(int maxHp, int spentFp, bool wasFallen, int casterMag, int power = 8, int roll80To119 = 100)
+    {
+        int fp = Math.Clamp(spentFp, 1, 100);
+        if (wasFallen)
+        {
+            if (fp < 75) return 0;
+            if (fp < 100) return Math.Max(1, (Math.Max(0, casterMag) * Math.Max(1, power)) * Math.Clamp(roll80To119, 80, 119) / 100 + 1);
+            return Math.Max(1, (Math.Max(1, maxHp) * fp) / 100 + 1);
+        }
+        return Math.Max(1, (Math.Max(1, maxHp) * fp) / 100 + 1);
+    }
+
+    /// <summary>
+    /// Retail Elemental Gem damage (<c>SCUS_972.03</c> Actions #168..#175, Case 16 <c>0x002113E0..0x00211428</c>):
+    /// <c>max(0, casterMag * 2 - targetMgr)</c>.
+    /// </summary>
+    public static int RetailElementalGemDamage(int casterMag, int targetMgr) =>
+        Math.Max(0, Math.Max(0, casterMag) * 2 - Math.Max(0, targetMgr));
+
+    /// <summary>
+    /// Retail <c>Magnarize</c> Arcana power (<c>SCUS_972.03</c> Action #61, Case 5 <c>0x00210824..0x0021087C</c>):
+    /// <c>casterLevel / 25 + 2</c>.
+    /// </summary>
+    public static int RetailMagnarizePower(int casterLevel) => Math.Max(0, casterLevel) / 25 + 2;
 
     /// <summary>
     /// Retail healing berry &amp; <c>#48 Green Thumb</c> formula (<c>SCUS_972.03</c> <c>0x00210CBC..0x00210F40</c>):
@@ -1370,6 +1409,7 @@ public sealed class Wild3Battle
     {
         // a summon spends all FP (the longplay's Force menu reads "FP Cost ALL" at 43 FP, and
         // Gallows's summon at 5:50:16 takes him from 77 to 0); the records allow 1 to 100
+        LastSummonHealedParty = false;
         if (!TryResolvePartyMember(memberIndex, out Wild3PartyMember actor, 1)) return 0;
         int medId = actor.GetMediumSlot(mediumSlot);
         if (medId < 0) return 0;
@@ -1379,12 +1419,44 @@ public sealed class Wild3Battle
         Wild3Element elem = Wild3Catalog.GuardianElement(medId);
         int summonActionId = Wild3Catalog.GuardianSummonActionId(medId);
         int summonPower = GetActionRecord(summonActionId) is { Power: > 0 } rec ? rec.Power : SummonPower;
+        int effMag = actor.SpellPower + MediumBonus(actor).Mag;
+        // SCUS_972.03 Action #18 Sacred Blood (Zephyr, Case 8 0x210A94..0x210C9C): heals party & revives KO'd allies at >= 75 FP
+        if (summonActionId == 18)
+        {
+            LastSummonHealedParty = true;
+            int totalHealed = 0;
+            foreach (Wild3PartyMember m in World.Party)
+            {
+                bool fallen = m.Hp <= 0;
+                if (!fallen && m.Status.HasFlag(Wild3Status.Disease)) continue;
+                int roll = 80 + _random.Next(40);
+                int heal = RetailSacredBloodHeal(m.MaxHp, spent, fallen, effMag, summonPower, roll);
+                if (heal <= 0) continue;
+                int before = Math.Max(0, m.Hp);
+                m.Hp = Math.Min(m.MaxHp, before + heal);
+                if (fallen) m.Status = Wild3Status.None;
+                totalHealed += m.Hp - before;
+            }
+            Turn++;
+            EvaluateOutcome();
+            return totalHealed;
+        }
         int totalDamage = 0;
         for (int ei = 0; ei < Enemies.Count; ei++)
         {
             Wild3Enemy enemy = Enemies[ei];
             if (!enemy.Alive) continue;
-            int effMag = actor.SpellPower + MediumBonus(actor).Mag;
+            // SCUS_972.03 Action #14 Merciless Queen (Lolithia, Case 7 0x210980..0x210A58): min(MaxHP * FP / 100, MAG * 50)
+            if (summonActionId == 14)
+            {
+                if (!IsBossBattle)
+                {
+                    int mqDmg = RetailMercilessQueenDamage(enemy.MaxHp, spent, effMag);
+                    enemy.Hp = Math.Max(0, enemy.Hp - mqDmg);
+                    totalDamage += mqDmg;
+                }
+                continue;
+            }
             int effMdf = enemy.MagicDefenseHalved ? enemy.MagicDefense / 2 : enemy.MagicDefense;
             // the executable's summon (kind 3, 0x212FE4): (MAG x power - MGR), times the caster's 9942 in hundredths, the
             // FP spent, then 80 to 119 percent; read power from the action record at 0x468950 when loaded.
@@ -2086,8 +2158,38 @@ public sealed class Wild3Battle
         return target.Hp - before;
     }
 
-    /// <summary>Casts Protect Arcana (20 FP), halving physical damage taken by the entire party.</summary>
-    public bool PartyProtectArcana(int memberIndex, int fpCost = 20)
+    /// <summary>
+    /// Uses a retail Elemental Gem (items 98..105: Earth/Water/Ice/Fire/Wind/Thunder/Light/Dark Gem,
+    /// <c>SCUS_972.03</c> Actions #168..#175, Case 16 <c>0x002113E0..0x00211428</c>):
+    /// deals <c>max(0, caster.MAG * 2 - target.MGR)</c> scaled by elemental affinity.
+    /// </summary>
+    public int PartyUseElementalGem(int memberIndex, int itemId, int enemyIndex)
+    {
+        Wild3Element elem = itemId switch
+        {
+            98 => Wild3Element.Earth,
+            99 or 100 => Wild3Element.Water,
+            101 => Wild3Element.Fire,
+            102 or 103 => Wild3Element.Wind,
+            104 => Wild3Element.Light,
+            105 => Wild3Element.Dark,
+            _ => Wild3Element.None,
+        };
+        if (elem == Wild3Element.None) return 0;
+        if (!TryResolvePartyAndEnemy(memberIndex, enemyIndex, out Wild3PartyMember actor, out Wild3Enemy target)) return 0;
+        if (!World.TryConsumeItem(itemId)) return 0;
+        int effMag = actor.SpellPower + MediumBonus(actor).Mag;
+        int effMdf = target.MagicDefenseHalved ? target.MagicDefense / 2 : target.MagicDefense;
+        int baseDmg = RetailElementalGemDamage(effMag, effMdf);
+        int damage = ApplyElementalHit(baseDmg, elem, target, actor.WeaknessRank);
+        TotalDamageDealt += damage;
+        Turn++;
+        EvaluateOutcome();
+        return damage;
+    }
+
+    /// <summary>Casts Protect Arcana (retail Action #27, 8 FP), reducing physical damage taken by the party.</summary>
+    public bool PartyProtectArcana(int memberIndex, int fpCost = 8)
     {
         int effCost = ResolveArcanaCost(memberIndex, fpCost);
         if (PartyProtected || !TryResolvePartyMember(memberIndex, out Wild3PartyMember actor, effCost)) return false;
@@ -2097,8 +2199,8 @@ public sealed class Wild3Battle
         return true;
     }
 
-    /// <summary>Casts Fragile Arcana (20 FP), halving <paramref name="enemyIndex"/>'s physical Defense for the battle.</summary>
-    public bool PartyFragileArcana(int memberIndex, int enemyIndex, int fpCost = 20)
+    /// <summary>Casts Fragile Arcana (retail Action #35, 6 FP), halving <paramref name="enemyIndex"/>'s physical Defense for the battle.</summary>
+    public bool PartyFragileArcana(int memberIndex, int enemyIndex, int fpCost = 6)
     {
         int effCost = ResolveArcanaCost(memberIndex, fpCost);
         if (!TryResolvePartyAndEnemy(memberIndex, enemyIndex, out Wild3PartyMember actor, out Wild3Enemy target, effCost) || target.DefenseHalved) return false;
@@ -2108,8 +2210,8 @@ public sealed class Wild3Battle
         return true;
     }
 
-    /// <summary>Casts Quick Arcana (20 FP), boosting <paramref name="targetMember"/>'s RFX by 1.5x in <see cref="GetTurnOrder"/>.</summary>
-    public bool PartyQuickArcana(int memberIndex, int targetMember, int fpCost = 20)
+    /// <summary>Casts Quicken Arcana (retail Action #40, 8 FP), boosting <paramref name="targetMember"/>'s RFX in <see cref="GetTurnOrder"/>.</summary>
+    public bool PartyQuickArcana(int memberIndex, int targetMember, int fpCost = 8)
     {
         int effCost = ResolveArcanaCost(memberIndex, fpCost);
         if (_hasted.Contains(targetMember) || !TryResolvePartyPair(memberIndex, targetMember, out Wild3PartyMember actor, out _, effCost)) return false;
@@ -2242,53 +2344,53 @@ public sealed class Wild3Battle
         return damage;
     }
 
-    // ---- Elemental, Support & Debuff Arcana Suite ----
-    public int PartyFireArcana(int m, int e) => PartyArcana(m, e, 15, Wild3Element.Fire);
-    public int PartyWaterArcana(int m, int e) => PartyArcana(m, e, 15, Wild3Element.Water);
-    public int PartyWindArcana(int m, int e) => PartyArcana(m, e, 15, Wild3Element.Wind);
-    public int PartyEarthArcana(int m, int e) => PartyArcana(m, e, 15, Wild3Element.Earth);
-    public int PartyLightArcana(int m, int e) => PartyArcana(m, e, 20, Wild3Element.Light);
-    public int PartyDarkArcana(int m, int e) => PartyArcana(m, e, 20, Wild3Element.Dark);
+    // ---- Elemental, Support & Debuff Arcana Suite (retail SCUS_972.03 0x00468950 FpMin) ----
+    public int PartyFireArcana(int m, int e) => PartyArcana(m, e, 10, Wild3Element.Fire);
+    public int PartyWaterArcana(int m, int e) => PartyArcana(m, e, 10, Wild3Element.Water);
+    public int PartyWindArcana(int m, int e) => PartyArcana(m, e, 10, Wild3Element.Wind);
+    public int PartyEarthArcana(int m, int e) => PartyArcana(m, e, 10, Wild3Element.Earth);
+    public int PartyLightArcana(int m, int e) => PartyArcana(m, e, 10, Wild3Element.Light);
+    public int PartyDarkArcana(int m, int e) => PartyArcana(m, e, 10, Wild3Element.Dark);
 
-    public bool PartyShieldArcana(int memberIndex, int fpCost = 20)
+    public bool PartyShieldArcana(int memberIndex, int fpCost = 8)
     {
         int effCost = ResolveArcanaCost(memberIndex, fpCost);
         if (PartyShielded || !TryResolvePartyMember(memberIndex, out Wild3PartyMember a, effCost)) return false;
         a.Fp -= effCost; PartyShielded = true; Turn++; return true;
     }
 
-    public bool PartyFeebleMindArcana(int memberIndex, int enemyIndex, int fpCost = 20)
+    public bool PartyFeebleMindArcana(int memberIndex, int enemyIndex, int fpCost = 16)
     {
         int effCost = ResolveArcanaCost(memberIndex, fpCost);
         if (!TryResolvePartyAndEnemy(memberIndex, enemyIndex, out Wild3PartyMember a, out Wild3Enemy e, effCost) || e.MagicDefenseHalved) return false;
         a.Fp -= effCost; e.MagicDefenseHalved = true; Turn++; return true;
     }
 
-    public bool PartySlowArcana(int memberIndex, int enemyIndex, int fpCost = 20)
+    public bool PartySlowArcana(int memberIndex, int enemyIndex, int fpCost = 8)
     {
         int effCost = ResolveArcanaCost(memberIndex, fpCost);
         if (!TryResolvePartyAndEnemy(memberIndex, enemyIndex, out Wild3PartyMember a, out Wild3Enemy e, effCost) || e.SpeedHalved) return false;
         a.Fp -= effCost; e.SpeedHalved = true; Turn++; return true;
     }
 
-    /// <summary>Casts Reflect Arcana (25 FP) on <paramref name="targetMember"/>, bouncing the next enemy magic attack back.</summary>
-    public bool PartyReflectArcana(int memberIndex, int targetMember, int fpCost = 25)
+    /// <summary>Casts Reflect Arcana (retail Action #47, 36 FP) on <paramref name="targetMember"/>, bouncing the next enemy magic attack back.</summary>
+    public bool PartyReflectArcana(int memberIndex, int targetMember, int fpCost = 36)
     {
         int effCost = ResolveArcanaCost(memberIndex, fpCost);
         if (_reflecting.Contains(targetMember) || !TryResolvePartyPair(memberIndex, targetMember, out Wild3PartyMember a, out _, effCost)) return false;
         a.Fp -= effCost; _reflecting.Add(targetMember); Turn++; return true;
     }
 
-    /// <summary>Casts Inspire Arcana (20 FP) on <paramref name="targetMember"/>, boosting ARM attack damage by +50%.</summary>
-    public bool PartyInspireArcana(int memberIndex, int targetMember, int fpCost = 20)
+    /// <summary>Casts Valiant/Inspire Arcana (retail Action #48, 24 FP) on <paramref name="targetMember"/>, boosting ARM attack damage.</summary>
+    public bool PartyInspireArcana(int memberIndex, int targetMember, int fpCost = 24)
     {
         int effCost = ResolveArcanaCost(memberIndex, fpCost);
         if (_inspired.Contains(targetMember) || !TryResolvePartyPair(memberIndex, targetMember, out Wild3PartyMember a, out _, effCost)) return false;
         a.Fp -= effCost; _inspired.Add(targetMember); Turn++; return true;
     }
 
-    /// <summary>Casts Decelerate Arcana (30 FP), halving the RFX of all living enemies.</summary>
-    public bool PartyDecelerateArcana(int memberIndex, int fpCost = 30)
+    /// <summary>Casts Decelerate Arcana (retail Action #28, 8 FP), halving the RFX of all living enemies.</summary>
+    public bool PartyDecelerateArcana(int memberIndex, int fpCost = 8)
     {
         int effCost = ResolveArcanaCost(memberIndex, fpCost);
         if (!TryResolvePartyMember(memberIndex, out Wild3PartyMember a, effCost)) return false;
@@ -2300,14 +2402,14 @@ public sealed class Wild3Battle
         Turn++; return true;
     }
 
-    public bool PartyDispelArcana(int memberIndex, int enemyIndex, int fpCost = 15)
+    public bool PartyDispelArcana(int memberIndex, int enemyIndex, int fpCost = 24)
     {
         int effCost = ResolveArcanaCost(memberIndex, fpCost);
         if (!TryResolvePartyAndEnemy(memberIndex, enemyIndex, out Wild3PartyMember a, out Wild3Enemy e, effCost)) return false;
         a.Fp -= effCost; e.Charged = false; e.Countering = false; Turn++; return true;
     }
 
-    public bool PartyRemedyArcana(int memberIndex, int targetMember, int fpCost = 20)
+    public bool PartyRemedyArcana(int memberIndex, int targetMember, int fpCost = 32)
     {
         int effCost = ResolveArcanaCost(memberIndex, fpCost);
         if (!TryResolvePartyPair(memberIndex, targetMember, out Wild3PartyMember a, out Wild3PartyMember t, effCost) || t.Status == Wild3Status.None) return false;
@@ -2486,7 +2588,7 @@ public sealed class Wild3Battle
     }
 
     // ---- Advanced Force, ARM Shot & Support Actions ----
-    public bool PartyHyper(int memberIndex, int fpCost = 50)
+    public bool PartyHyper(int memberIndex, int fpCost = 48)
     {
         if (_hyper.Contains(memberIndex) || !TryResolvePartyMember(memberIndex, out Wild3PartyMember a, fpCost)) return false;
         a.Fp -= fpCost; _hyper.Add(memberIndex); Turn++; return true;
@@ -2526,7 +2628,7 @@ public sealed class Wild3Battle
         Turn++; return true;
     }
 
-    public int PartyLifeDrain(int memberIndex, int enemyIndex, int fpCost = 25)
+    public int PartyLifeDrain(int memberIndex, int enemyIndex, int fpCost = 16)
     {
         int dmg = PartyArcana(memberIndex, enemyIndex, fpCost, Wild3Element.Dark);
         if (dmg > 0 && memberIndex >= 0 && memberIndex < World.Party.Count)

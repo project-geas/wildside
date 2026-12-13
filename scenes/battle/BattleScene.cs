@@ -2486,6 +2486,14 @@ public partial class BattleScene : Control
                     ? cat.GuardianNames[medId] : "Guardian";
                 if (battle.Turn == turn)
                     _logLabel.Text = $"{actor.Name} needs at least 1 FP and an equipped Guardian Medium!";
+                else if (battle.LastSummonHealedParty)
+                {
+                    ShowDamagePopup($"+{sumDmg} HP ({gName.ToUpperInvariant()})", new Color(0.32f, 0.95f, 0.45f));
+                    TriggerGuardianSummonFx(gName, medId, 0);
+                    PlayBattleSfx(1);
+                    CounterAttack($"{actor.Name} summons {gName} (+{sumDmg} total party HP)!");
+                    AdvanceMember();
+                }
                 else if (sumDmg <= 0 && battle.LastElementalAffinity is Wild3Affinity.Null or Wild3Affinity.Absorb)
                 {
                     string affTxt = battle.LastElementalAffinity == Wild3Affinity.Absorb ? "ABSORBED!" : "IMMUNE!";

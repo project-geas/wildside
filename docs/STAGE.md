@@ -2351,3 +2351,15 @@ from `batld04`; its source in the common VU1/GS path remains open.
     enforce `Price > 0`, reject `Warp Star` (`#106`) and `Dragon Fossil` (`#139`), and pay `ItemRecords[id].Price / 2`
     (unaffected by the 50% buy discount). `Wild3World.RespecPersonalSkills` now refunds and clears all Wave 15
     Personal Skills as well.
+- **Retail Special Guardian Summons, Elemental Gems, & Arcana FP Costs (Wave 19)**:
+  - **Zephyr's `Sacred Blood` (`Action #18`, Case 8 `0x210A94..0x210C9C`)**: heals living party members for
+    `(MaxHP * spentFp) / 100 + 1`, revives KO'd allies to full HP at `100` FP and to
+    `(MAG * power) * (80..119) / 100 + 1` at `75..99` FP, and leaves KO'd allies fallen below `75` FP
+    (`Wild3Battle.RetailSacredBloodHeal`, `LastSummonHealedParty`).
+  - **Lolithia's `Merciless Queen` (`Action #14`, Case 7 `0x210980..0x210A58`)**: deals
+    `min((enemyMaxHp * spentFp) / 100, MAG * 50)` to non-boss enemies (`Wild3Battle.RetailMercilessQueenDamage`).
+  - **Elemental Gems (`Actions #168..#175`, Case 16 `0x2113E0`) & `Magnarize` (`Action #61`, Case 5 `0x210824`)**:
+    `PartyUseElementalGem` / `RetailElementalGemDamage` compute `max(0, MAG * 2 - MGR)` with elemental affinity,
+    and `RetailMagnarizePower` computes `Level / 25 + 2`.
+  - **Retail Arcana FP Costs (`0x00468950`)**: `Wild3Catalog.ResolveMediumArcana` and `Wild3Battle`'s default Arcana
+    FP parameters now match `SCUS_972.03` (`10 / 12 / 8 / 6 / 16 / 24 / 32 / 36 / 48` FP).

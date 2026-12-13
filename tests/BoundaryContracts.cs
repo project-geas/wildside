@@ -3353,6 +3353,54 @@ public partial class BoundaryContracts : Node
                 if (respec != 11 || w18.Party[0].PsPoints != 11 || w18.Party[0].MtcRecoveryRank != 0 || w18.Party[0].MtcStepAccumulator != 0 || w18.Party[0].GunHeroRank != 0)
                     throw new InvalidOperationException($"RespecPersonalSkills Wave 15 refund mismatch: respec={respec}, ps={w18.Party[0].PsPoints}.");
             }
+            // Wave 19: retail Sacred Blood (#18, 0x210A94), Merciless Queen (#14, 0x210980), Elemental Gem (0x2113E0), Magnarize (0x210824), and 0x00468950 Arcana FP costs.
+            {
+                if (Wild3Battle.RetailMagnarizePower(1) != 2 || Wild3Battle.RetailMagnarizePower(50) != 4 || Wild3Battle.RetailMagnarizePower(99) != 5)
+                    throw new InvalidOperationException("RetailMagnarizePower (0x210824) mismatch.");
+                if (Wild3Battle.RetailElementalGemDamage(40, 25) != 55 || Wild3Battle.RetailElementalGemDamage(10, 50) != 0)
+                    throw new InvalidOperationException("RetailElementalGemDamage (0x2113E0) mismatch.");
+                if (Wild3Battle.RetailMercilessQueenDamage(1000, 60, 50) != 600 || Wild3Battle.RetailMercilessQueenDamage(10000, 100, 50) != 2500)
+                    throw new InvalidOperationException("RetailMercilessQueenDamage (0x210980) mismatch.");
+                if (Wild3Battle.RetailSacredBloodHeal(400, 50, false, 30) != 201 ||
+                    Wild3Battle.RetailSacredBloodHeal(400, 50, true, 30) != 0 ||
+                    Wild3Battle.RetailSacredBloodHeal(400, 80, true, 30, 8, 100) != 241 ||
+                    Wild3Battle.RetailSacredBloodHeal(400, 100, true, 30) != 401)
+                    throw new InvalidOperationException("RetailSacredBloodHeal (0x210A94) mismatch.");
+                // Live Sacred Blood (#18, Zephyr = medium 5) & Merciless Queen (#14, Lolithia = medium 7)
+                var w19 = new Wild3World(32);
+                w19.Party.Add(new Wild3PartyMember("Virginia", 20, 400, 0, 30, 15) { Magic = 30, Hp = 100 });
+                w19.Party.Add(new Wild3PartyMember("Jet", 20, 400, 0, 30, 15) { Hp = 0, Status = Wild3Status.Fallen });
+                w19.EquipMediumSlot(0, 0, 5); // Zephyr -> #18 Sacred Blood
+                w19.EquipMediumSlot(0, 1, 7); // Lolithia -> #14 Merciless Queen
+                var e19 = new Wild3Enemy("Golem", 2000, 10, 10, 10, 10, magicDefense: 20, weakElement: Wild3Element.Fire);
+                var b19 = new Wild3Battle(0, w19, [e19], randomSeed: 19);
+                w19.Party[0].Fp = 50;
+                int sb50 = b19.PartySummonGuardian(0, 0); // living heals 201 (100->301), fallen stays KO (<75 FP)
+                if (!b19.LastSummonHealedParty || sb50 != 201 || w19.Party[0].Hp != 301 || w19.Party[1].Hp != 0 || e19.Hp != 2000)
+                    throw new InvalidOperationException($"Sacred Blood 50 FP mismatch: healed={sb50}, hp0={w19.Party[0].Hp}, hp1={w19.Party[1].Hp}.");
+                w19.Party[0].Fp = 100;
+                int sb100 = b19.PartySummonGuardian(0, 0); // revives Jet to full 400 + tops Virginia 301->400 = 499
+                if (!b19.LastSummonHealedParty || sb100 != 499 || w19.Party[0].Hp != 400 || w19.Party[1].Hp != 400 || w19.Party[1].Status != Wild3Status.None)
+                    throw new InvalidOperationException($"Sacred Blood 100 FP revive mismatch: healed={sb100}, hp1={w19.Party[1].Hp}.");
+                w19.Party[0].Fp = 50;
+                int mq = b19.PartySummonGuardian(0, 1); // Lolithia: min(2000*50/100=1000, effMag*50) = 1000
+                if (b19.LastSummonHealedParty || mq != 1000 || e19.Hp != 1000)
+                    throw new InvalidOperationException($"Merciless Queen 50 FP mismatch: dmg={mq}, enemyHp={e19.Hp}.");
+                // Elemental Gem (Fire Gem #101 against Fire-weak target: (effMag*2 - 20) * 3)
+                w19.SetItemCount(101, 1);
+                int effMag19 = 30 + Wild3World.TotalMediumBonus(w19.Party[0]).Mag;
+                int gemDmg = b19.PartyUseElementalGem(0, 101, 0);
+                int expectedGem = Math.Max(0, effMag19 * 2 - 20) * 3;
+                if (gemDmg != expectedGem || w19.GetItemCount(101) != 0)
+                    throw new InvalidOperationException($"Elemental Gem (0x2113E0) mismatch: got={gemDmg}, expected={expectedGem}.");
+                // Retail 0x00468950 Arcana FP costs in ResolveMediumArcana
+                if (Wild3Catalog.ResolveMediumArcana(0)[0].FpCost != 10 ||
+                    Wild3Catalog.ResolveMediumArcana(0)[1].FpCost != 12 ||
+                    Wild3Catalog.ResolveMediumArcana(1)[1].FpCost != 6 ||
+                    Wild3Catalog.ResolveMediumArcana(1)[3].FpCost != 8 ||
+                    Wild3Catalog.ResolveMediumArcana(3)[2].FpCost != 36)
+                    throw new InvalidOperationException("ResolveMediumArcana retail 0x00468950 FP costs mismatch.");
+            }
             GD.Print("BOUNDARY_CONTRACTS_OK: the script libraries name no engine type; the interpreter runs, budgets, calls and faults with the script address; the scanner lists the opcodes a program uses");
             GetTree().Quit(0);
         }
