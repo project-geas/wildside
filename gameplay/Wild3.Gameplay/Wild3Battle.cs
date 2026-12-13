@@ -841,23 +841,40 @@ public sealed class Wild3Battle
 
     private void CheckSosEntryTriggers(int memberIndex, Wild3PartyMember target, bool wasInSos)
     {
-        if (wasInSos || !target.IsInSos) return;
-        // SCUS_972.03 0x002190F0..0x0021912C: #35 SOS FP Boost grants +25 * rank FP on entering SOS
-        if (target.SosFpBoostRank > 0)
-            GainForcePoints(target, 25 * target.SosFpBoostRank);
-        // SCUS_972.03 0x00219134..0x00219160: #36 SOS Invisible sets untargetable/invisible state on entering SOS
-        if (target.SosInvisibleRank > 0)
-            _invisible.Add(memberIndex);
-        // SCUS_972.03 0x00219164..0x002191E0: #33 SOS Support activates defensive support barrier on entering SOS
-        if (target.SosSupportRank > 0)
+        if (!target.IsInSos) return;
+        // SCUS_972.03 0x002190D4..0x002190E4: if already in SOS, skip entry-only #35/#36/#33 and jump to #31 SOS Guard
+        if (!wasInSos)
         {
-            PartyProtected = true;
-            PartyShielded = true;
-            LastSosSupportTriggered = true;
+            // SCUS_972.03 0x002190F0..0x0021912C: #35 SOS FP Boost grants +25 * rank FP on entering SOS
+            if (target.SosFpBoostRank > 0)
+                GainForcePoints(target, 25 * target.SosFpBoostRank);
+            // SCUS_972.03 0x00219134..0x00219160: #36 SOS Invisible sets untargetable/invisible state on entering SOS
+            if (target.SosInvisibleRank > 0)
+                _invisible.Add(memberIndex);
+            // SCUS_972.03 0x00219164..0x002191E0: #33 SOS Support activates defensive support barrier on entering SOS
+            if (target.SosSupportRank > 0)
+            {
+                PartyProtected = true;
+                PartyShielded = true;
+                LastSosSupportTriggered = true;
+            }
         }
-        // SCUS_972.03 0x00219204..0x0021925C: #31 SOS Guard activates Guard on entering SOS
+        // SCUS_972.03 0x00219204..0x0021925C: #31 SOS Guard activates Guard on entering and on hits while in SOS
         if (target.SosGuardRank > 0)
             _guarding.Add(memberIndex);
+    }
+
+    /// <summary>
+    /// Retail end-of-turn Poison damage (<c>SCUS_972.03</c> <c>0x002055E0..0x002056D0</c>):
+    /// <c>maxHp / 20 + 1</c> normally, <c>maxHp / 10 + 1</c> under dark field miasma, and <c>maxHp / 5 + 1</c>
+    /// when afflicted with Disease (<c>lb 34(s0)</c>).
+    /// </summary>
+    public static int RetailPoisonTickDamage(int maxHp, bool hasDisease = false, bool darkMiasma = false)
+    {
+        int mh = Math.Max(1, maxHp);
+        if (hasDisease) return mh / 5 + 1;
+        if (darkMiasma) return mh / 10 + 1;
+        return mh / 20 + 1;
     }
 
     /// <summary>
@@ -1729,7 +1746,7 @@ public sealed class Wild3Battle
     {
         if (!TryResolvePartyMember(memberIndex, out Wild3PartyMember member)) return 0;
         if (!member.Status.HasFlag(Wild3Status.Poison) || Wild3World.ResolveGear(member.EquippedGearId).Immunity.HasFlag(Wild3Status.Poison)) return 0;
-        int tick = Math.Max(1, member.MaxHp / 10);
+        int tick = RetailPoisonTickDamage(member.MaxHp, member.Status.HasFlag(Wild3Status.Disease));
         int before = member.Hp;
         member.Hp = Math.Max(1, member.Hp - tick);
         int actual = before - member.Hp;

@@ -3279,6 +3279,28 @@ public partial class BoundaryContracts : Node
                 if (!bMc.PartyUseCarrot(0, Wild3ItemIds.MiniCarrot) || wMc.Party[0].Fp != 37)
                     throw new InvalidOperationException($"Mini Carrot (+25 FP + #38 FP Plus rank 2 = +27, 0x20EDF4) expected 37 FP, got {wMc.Party[0].Fp}.");
             }
+            // Wave 17: Retail SOS < 20% threshold (0x2187D4/0x21909C), #31 SOS Guard re-trigger, Poison/Disease tick (0x2055E0..0x2056D0), and Chest Trap damage (0x231AD8).
+            {
+                var mSosEdge = new Wild3PartyMember("Virginia", 10, 400, 40, 20, 20) { Hp = 80 };
+                if (mSosEdge.IsInSos)
+                    throw new InvalidOperationException("SOS threshold (0x21909C) is strictly < 20% MaxHP (80/400 must not be SOS).");
+                mSosEdge.Hp = 79;
+                if (!mSosEdge.IsInSos)
+                    throw new InvalidOperationException("SOS threshold (0x21909C) must be active at 79/400 (< 20% MaxHP).");
+                if (Wild3Battle.RetailPoisonTickDamage(400, hasDisease: false) != 21
+                    || Wild3Battle.RetailPoisonTickDamage(400, hasDisease: false, darkMiasma: true) != 41
+                    || Wild3Battle.RetailPoisonTickDamage(400, hasDisease: true) != 81)
+                    throw new InvalidOperationException("RetailPoisonTickDamage (0x2055E0..0x2056D0) mismatch.");
+                var wPd = new Wild3World(16);
+                wPd.Party.Add(new Wild3PartyMember("Clive", 10, 400, 40, 20, 20) { Hp = 300, Status = Wild3Status.Poison | Wild3Status.Disease });
+                var bPd = new Wild3Battle(0, wPd, [new Wild3Enemy("Viper", 500, 10, 0, 10, 10)], randomSeed: 1);
+                if (bPd.ApplyEndOfTurnStatus(0) != 81 || wPd.Party[0].Hp != 219)
+                    throw new InvalidOperationException("Poison + Disease synergy (0x205690) must tick MaxHP/5 + 1 = 81.");
+                var wTrap = new Wild3World(16);
+                wTrap.Party.Add(new Wild3PartyMember("Jet", 10, 400, 40, 20, 20) { Hp = 101 });
+                if (wTrap.ApplyChestTrapDamage(0) != 50 || wTrap.Party[0].Hp != 51)
+                    throw new InvalidOperationException("RetailChestTrapDamage (0x231AD8) must deal (hp - 1) / 2.");
+            }
             GD.Print("BOUNDARY_CONTRACTS_OK: the script libraries name no engine type; the interpreter runs, budgets, calls and faults with the script address; the scanner lists the opcodes a program uses");
             GetTree().Quit(0);
         }

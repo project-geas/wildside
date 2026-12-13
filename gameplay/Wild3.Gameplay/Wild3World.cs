@@ -338,8 +338,11 @@ public sealed class Wild3PartyMember(string name, int level, int maxHp, int maxM
     /// <summary>Retail <c>#47 MTC Recovery</c> field step accumulator (<c>SCUS_972.03</c> <c>0x18EF20..0x18F144</c>).</summary>
     public int MtcStepAccumulator { get; set; }
 
-    /// <summary>True when this Drifter is alive and in retail SOS (yellow HP, <= 25% MaxHp).</summary>
-    public bool IsInSos => Hp > 0 && MaxHp > 0 && Hp * 4 <= MaxHp;
+    /// <summary>
+    /// True when this Drifter is alive and in retail SOS (<c>SCUS_972.03</c> <c>0x002187D4</c>, <c>0x0021909C</c>):
+    /// strictly below 20% MaxHP (<c>Hp &lt; (MaxHp * 20) / 100</c>).
+    /// </summary>
+    public bool IsInSos => Hp > 0 && MaxHp > 0 && Hp < (MaxHp * 20) / 100;
 
     /// <summary>Formats all learned Personal Skill ranks as a concise summary (or "None" if unspent).</summary>
     public string FormatLearnedPersonalSkills()
@@ -1373,6 +1376,21 @@ public sealed class Wild3World(int valueCount)
         int luckTier = Math.Clamp((int)m.Luck + Math.Max(0, m.LuckBoostRank), 0, 4);
         int roll = (rng ?? Random.Shared).Next(8);
         return roll <= RetailDisarmThreshold(m.DisarmRank, luckTier);
+    }
+
+    /// <summary>
+    /// Retail trapped-chest damage (<c>SCUS_972.03</c> <c>0x00231AD8</c>, <c>0x00231C20</c>):
+    /// <c>(hp - 1) / 2</c> (halves HP above 1, always non-lethal).
+    /// </summary>
+    public static int RetailChestTrapDamage(int currentHp) => currentHp <= 1 ? 0 : (currentHp - 1) / 2;
+
+    /// <summary>Applies retail trapped-chest damage (<c>0x231AD8</c>) to <paramref name="memberIndex"/>, returning HP lost.</summary>
+    public int ApplyChestTrapDamage(int memberIndex)
+    {
+        if (!TryGetPartyMember(memberIndex, out Wild3PartyMember m) || m.Hp <= 1) return 0;
+        int dmg = RetailChestTrapDamage(m.Hp);
+        m.Hp = Math.Max(1, m.Hp - dmg);
+        return dmg;
     }
 
     /// <summary>
