@@ -3072,6 +3072,64 @@ public partial class BoundaryContracts : Node
                     || pm20.RestorationRank != 1 || pm20.ArcanaBlockerRank != 4 || pm20.NecronomiconRank != 2)
                     throw new InvalidOperationException("SaveVersion 20 round-trip lost Wave 13 Personal Skill ranks.");
             }
+            // Wave 14: Retail SOS skills (#31/#32/#34/#35/#37), Guard Charge (#51/#52), and Luck Boost (#54).
+            {
+                if (Wild3Battle.RetailEffectiveLuckTier(Wild3Luck.Worst, 0) != 0
+                    || Wild3Battle.RetailEffectiveLuckTier(Wild3Luck.Normal, 2) != 4
+                    || Wild3Battle.RetailEffectiveLuckTier(Wild3Luck.Good, 4) != 4)
+                    throw new InvalidOperationException("RetailEffectiveLuckTier (#54, 0x18DF20) must clamp baseLuck + rank to 4.");
+                if (Wild3Battle.RetailSosRfx(40, 1) != 60 || Wild3Battle.RetailSosRfx(40, 2) != 80)
+                    throw new InvalidOperationException("RetailSosRfx (#34, 0x208188) must compute baseRfx * (rank + 2) / 2.");
+                if (Wild3Battle.RetailSosPowerBonus(100, 1) != 25 || Wild3Battle.RetailSosPowerBonus(100, 4) != 100)
+                    throw new InvalidOperationException("RetailSosPowerBonus (#37, 0x20D350) must compute (att * rank) / 4.");
+                if (Wild3Battle.RetailLifeChargeHeal(1000, 1) != 50 || Wild3Battle.RetailLifeChargeHeal(1000, 4) != 200)
+                    throw new InvalidOperationException("RetailLifeChargeHeal (#52, 0x1517A0) must compute (maxHp * 5 * rank) / 100.");
+                if (Wild3Battle.RetailCriticalDamage(100, 0, 4) != 300 || Wild3Battle.RetailCriticalDamage(100, 2, 2) != 300)
+                    throw new InvalidOperationException("RetailCriticalDamage (#32 SOS Critical, 0x213958) must add +0.25f * sosRank.");
+                // Live Guard #51 Force Charge (+25 FP) + #52 Life Charge (+20% MaxHP at rank 4).
+                var wChg = new Wild3World(16);
+                wChg.Party.Add(new Wild3PartyMember("Virginia", 10, 500, 40, 20, 20) { Hp = 200, ForceChargeRank = 1, LifeChargeRank = 4 });
+                var bChg = new Wild3Battle(0, wChg, [new Wild3Enemy("Gob", 500, 10, 10, 10, 10)], randomSeed: 3);
+                wChg.Party[0].Fp = 10;
+                bChg.PartyGuard(0); // +20 base + 25 Force Charge = 55 FP; +100 HP Life Charge -> 300 HP
+                if (wChg.Party[0].Fp != 55 || wChg.Party[0].Hp != 300)
+                    throw new InvalidOperationException($"Force/Life Charge (0x151764/0x1517A0) expected fp=55 hp=300, got fp={wChg.Party[0].Fp} hp={wChg.Party[0].Hp}.");
+                // Live SOS entry triggers: #35 SOS FP Boost (+50 FP at rank 2) + #31 SOS Guard + #34 SOS RFX Boost (2x RFX).
+                var wSos = new Wild3World(16);
+                wSos.Party.Add(new Wild3PartyMember("Jet", 10, 400, 40, 20, 20) { Hp = 200, Rfx = 30, SosFpBoostRank = 2, SosGuardRank = 1, SosRfxBoostRank = 2 });
+                var bSos = new Wild3Battle(0, wSos, [new Wild3Enemy("Gob", 500, 80, 10, 10, 10, aim: 200)], randomSeed: 3);
+                wSos.Party[0].Fp = 10;
+                int hitDmg = bSos.EnemyAttack(0, 0); // drops 200 -> <=100 (SOS): +10 hit FP + 50 SOS FP Boost = 70 FP
+                if (!wSos.Party[0].IsInSos || wSos.Party[0].Fp != 70)
+                    throw new InvalidOperationException($"SOS FP Boost (#35, 0x219110) mismatch: dmg={hitDmg}, hp={wSos.Party[0].Hp}, fp={wSos.Party[0].Fp}.");
+                var orderSos = bSos.GetTurnOrder();
+                if (orderSos[0].Reflex != 60)
+                    throw new InvalidOperationException($"SOS RFX Boost (#34, 0x208188) rank 2 must double RFX 30->60, got {orderSos[0].Reflex}.");
+                // Live SOS Power Boost (#37): rank 4 doubles ATT (and thus damage with DEF=0).
+                var wSp0 = new Wild3World(16);
+                wSp0.Party.Add(new Wild3PartyMember("Clive", 10, 400, 40, 20, 20) { Hp = 50, Attack = 100, SosPowerBoostRank = 0 });
+                var bSp0 = new Wild3Battle(0, wSp0, [new Wild3Enemy("Dummy", 5000, 10, 0, 10, 10)], randomSeed: 11);
+                int sp0 = bSp0.PartyAttack(0, 0);
+                var wSp4 = new Wild3World(16);
+                wSp4.Party.Add(new Wild3PartyMember("Clive", 10, 400, 40, 20, 20) { Hp = 50, Attack = 100, SosPowerBoostRank = 4 });
+                var bSp4 = new Wild3Battle(0, wSp4, [new Wild3Enemy("Dummy", 5000, 10, 0, 10, 10)], randomSeed: 11);
+                int sp4 = bSp4.PartyAttack(0, 0);
+                if (sp4 != sp0 * 2)
+                    throw new InvalidOperationException($"SOS Power Boost (#37, 0x20D350) rank 4 must double ATT in SOS: r0={sp0}, r4={sp4}.");
+                // SaveVersion 21 round-trip preserves all 8 Wave 14 PS ranks.
+                var wS21 = new Wild3World(16);
+                wS21.Party.Add(new Wild3PartyMember("Virginia", 10, 500, 40, 20, 20)
+                {
+                    SosGuardRank = 1, SosCriticalRank = 3, SosRfxBoostRank = 2, SosFpBoostRank = 4,
+                    SosPowerBoostRank = 4, ForceChargeRank = 1, LifeChargeRank = 3, LuckBoostRank = 2
+                });
+                var wS21L = new Wild3World(16);
+                wS21L.LoadFromBytes(wS21.SaveToBytes());
+                var pm21 = wS21L.Party[0];
+                if (pm21.SosGuardRank != 1 || pm21.SosCriticalRank != 3 || pm21.SosRfxBoostRank != 2 || pm21.SosFpBoostRank != 4
+                    || pm21.SosPowerBoostRank != 4 || pm21.ForceChargeRank != 1 || pm21.LifeChargeRank != 3 || pm21.LuckBoostRank != 2)
+                    throw new InvalidOperationException("SaveVersion 21 round-trip lost Wave 14 Personal Skill ranks.");
+            }
             GD.Print("BOUNDARY_CONTRACTS_OK: the script libraries name no engine type; the interpreter runs, budgets, calls and faults with the script address; the scanner lists the opcodes a program uses");
             GetTree().Quit(0);
         }

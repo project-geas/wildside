@@ -637,6 +637,7 @@ public sealed class Wild3Battle
             if (m.Hp > 0)
             {
                 int baseRfx = m.Rfx + Wild3World.ResolveGear(m.EquippedGearId).BonusRfx + MediumBonus(m).Rfx + (IsHorsebackBattle ? 15 + World.HorseStaminaLevel * 5 : 0) + (IsLombardiaBattle ? 20 + World.LombardiaLevel * 6 : 0);
+                if (m.IsInSos && m.SosRfxBoostRank > 0) baseRfx = RetailSosRfx(baseRfx, m.SosRfxBoostRank);
                 if (_hasted.Contains(i)) baseRfx = baseRfx * 3 / 2;
                 int rfx = _accelerated.Contains(i) ? 999 : baseRfx;
                 order.Add(new Wild3TurnActor(true, i, m.Name, rfx));
@@ -789,15 +790,58 @@ public sealed class Wild3Battle
         }
     }
 
+    /// <summary>
+    /// Retail effective Luck tier (<c>SCUS_972.03</c> <c>0x0018DF20..0x0018DF7C</c> &amp; <c>0x00208210..0x00208280</c>):
+    /// adds <c>#54 Luck Boost</c> rank to base Luck tier (0..4) and caps at 4 (<see cref="Wild3Luck.Best"/>).
+    /// </summary>
+    public static int RetailEffectiveLuckTier(Wild3Luck baseLuck, int luckBoostRank = 0)
+    {
+        int tier = baseLuck switch { Wild3Luck.Worst => 0, Wild3Luck.Bad => 1, Wild3Luck.Good => 3, Wild3Luck.Best => 4, _ => 2 };
+        return Math.Min(4, tier + Math.Max(0, luckBoostRank));
+    }
+
     private static int LuckTierOf(Wild3PartyMember member) =>
-        member.Luck switch { Wild3Luck.Worst => 0, Wild3Luck.Bad => 1, Wild3Luck.Good => 3, Wild3Luck.Best => 4, _ => 2 };
+        RetailEffectiveLuckTier(member.Luck, member.LuckBoostRank);
 
     /// <summary>
-    /// Retail critical hit multiplier (<c>SCUS_972.03</c> <c>0x216270..0x2162D4</c>):
-    /// <c>(int)(baseDamage * (2.0f + 0.25f * criticalHitRank))</c> using Personal Skill <c>#22</c> (<c>0x16 Critical Hit</c>).
+    /// Retail <c>#34 SOS RFX Boost</c> (<c>SCUS_972.03</c> <c>0x00208188..0x002081F8</c>):
+    /// <c>baseRfx * (sosRfxRank + 2) / 2</c> (1.5x at rank 1, 2.0x at rank 2) while in SOS.
     /// </summary>
-    public static int RetailCriticalDamage(int baseDamage, int criticalHitRank = 0) =>
-        Math.Max(1, (int)(baseDamage * (2.0f + 0.25f * Math.Max(0, criticalHitRank))));
+    public static int RetailSosRfx(int baseRfx, int sosRfxRank) =>
+        sosRfxRank <= 0 ? baseRfx : baseRfx * (sosRfxRank + 2) / 2;
+
+    /// <summary>
+    /// Retail <c>#37 SOS Power Boost</c> (<c>SCUS_972.03</c> <c>0x0020D350..0x0020D374</c>):
+    /// adds <c>(baseAttack * sosPowerRank) / 4</c> (+25% ATT per rank, up to +100% at rank 4) while in SOS.
+    /// </summary>
+    public static int RetailSosPowerBonus(int baseAttack, int sosPowerRank) =>
+        sosPowerRank <= 0 || baseAttack <= 0 ? 0 : (baseAttack * sosPowerRank) / 4;
+
+    /// <summary>
+    /// Retail <c>#52 Life Charge</c> Guard heal (<c>SCUS_972.03</c> <c>0x001517A0..0x00151820</c>):
+    /// heals <c>(maxHp * 5 * lifeChargeRank) / 100</c> (5%/10%/15%/20% MaxHP) when Guarding.
+    /// </summary>
+    public static int RetailLifeChargeHeal(int maxHp, int lifeChargeRank) =>
+        maxHp <= 0 || lifeChargeRank <= 0 ? 0 : (maxHp * 5 * Math.Max(0, lifeChargeRank)) / 100;
+
+    private void CheckSosEntryTriggers(int memberIndex, Wild3PartyMember target, bool wasInSos)
+    {
+        if (wasInSos || !target.IsInSos) return;
+        // SCUS_972.03 0x002190F0..0x0021912C: #35 SOS FP Boost grants +25 * rank FP on entering SOS
+        if (target.SosFpBoostRank > 0)
+            GainForcePoints(target, 25 * target.SosFpBoostRank);
+        // SCUS_972.03 0x00219204..0x0021925C: #31 SOS Guard activates Guard on entering SOS
+        if (target.SosGuardRank > 0)
+            _guarding.Add(memberIndex);
+    }
+
+    /// <summary>
+    /// Retail critical hit multiplier (<c>SCUS_972.03</c> <c>0x216270..0x2162D4</c> &amp; <c>0x213958..0x2139DC</c>):
+    /// <c>(int)(baseDamage * (2.0f + 0.25f * (criticalHitRank + sosCriticalRank)))</c> using <c>#22 Critical Hit</c>
+    /// and <c>#32 SOS Critical</c> (when in SOS).
+    /// </summary>
+    public static int RetailCriticalDamage(int baseDamage, int criticalHitRank = 0, int sosCriticalRank = 0) =>
+        Math.Max(1, (int)(baseDamage * (2.0f + 0.25f * (Math.Max(0, criticalHitRank) + Math.Max(0, sosCriticalRank)))));
 
     /// <summary>
     /// Shared retail 32-sided luck/skill threshold (<c>SCUS_972.03</c> <c>0x214478</c> <c>#23 Counterattack</c>,
@@ -988,6 +1032,9 @@ public sealed class Wild3Battle
                     break;
             }
         }
+        // SCUS_972.03 0x0020D350..0x0020D374: #37 SOS Power Boost adds (effAtk * rank) / 4 while in SOS
+        if (actor.IsInSos && actor.SosPowerBoostRank > 0)
+            effAtk += RetailSosPowerBonus(effAtk, actor.SosPowerBoostRank);
         // the executable's attack (0x21259C): (ATT x power - DEF), then 80 to 119 percent; the attack records (1 and 2 of
         // 0x468950) carry power 2, and #46 ATT Plus (0x20D708..0x20D7E0) adds +rank directly to power
         int atkPower = AttackPower + Math.Max(0, actor.AttackerRank);
@@ -995,13 +1042,13 @@ public sealed class Wild3Battle
         if (_inspired.Contains(memberIndex)) baseDmg = baseDmg * 3 / 2;
         if (_hyper.Remove(memberIndex)) baseDmg *= 2;
         // the executable's critical hit (0x215028..0x215070, 0x2138E8..0x213A68): rand() % 48 < (luck - 2) * 2 + 5
-        // (1/48 Worst, 3/48 Bad, 5/48 Normal, 7/48 Good, 9/48 Best), dealing 2.0x damage (+0.25x per skill 0x16 rank)
-        int luckTier = actor.Luck switch { Wild3Luck.Worst => 0, Wild3Luck.Bad => 1, Wild3Luck.Good => 3, Wild3Luck.Best => 4, _ => 2 };
+        // (1/48 Worst, 3/48 Bad, 5/48 Normal, 7/48 Good, 9/48 Best), dealing 2.0x damage (+0.25x per #22 / #32 SOS Critical)
+        int luckTier = LuckTierOf(actor);
         int critThreshold = (luckTier - 2) * 2 + 5 + actor.CritLevel + (sandcraftCritBonus > 0 ? 10 : 0);
         int damage = baseDmg;
         if (_random.Next(48) < critThreshold)
         {
-            damage = RetailCriticalDamage(baseDmg);
+            damage = RetailCriticalDamage(baseDmg, 0, actor.IsInSos ? actor.SosCriticalRank : 0);
             LastAttackCritical = true;
         }
         target.Hp = Math.Max(0, target.Hp - damage);
@@ -1355,6 +1402,7 @@ public sealed class Wild3Battle
         if (target.BackRow) damage = Math.Max(0, damage * 3 / 4);
         if (target.Status.HasFlag(Wild3Status.Glass)) damage *= 2;
         if (fullGuard) damage = damage / 2;
+        bool wasInSos = target.IsInSos;
         target.Hp = Math.Max(0, target.Hp - damage);
         TotalDamageTaken += damage;
         if (target.Hp <= 0)
@@ -1366,7 +1414,8 @@ public sealed class Wild3Battle
         if (target.Hp > 0)
         {
             GainForcePoints(target, 10);
-            int targetLuckTier = target.Luck switch { Wild3Luck.Worst => 0, Wild3Luck.Bad => 1, Wild3Luck.Good => 3, Wild3Luck.Best => 4, _ => 2 };
+            CheckSosEntryTriggers(memberIndex, target, wasInSos);
+            int targetLuckTier = LuckTierOf(target);
             bool counterAllowed = Actions.Count == 0 || _random.Next(32) < RetailCounterattackThreshold(target.CounterRank, targetLuckTier);
             if (target.CounterRank > 0 && counterAllowed && target.Bullets > 0 && actor.Alive && !target.Status.HasFlag(Wild3Status.Paralysis))
             {
@@ -1436,6 +1485,7 @@ public sealed class Wild3Battle
         if (target.ResisterRank > 0) damage = Math.Max(0, damage * Math.Max(20, 100 - target.ResisterRank * 15) / 100);
         if (target.Status.HasFlag(Wild3Status.Glass)) damage *= 2;
         if (fullGuard) damage = damage / 2;
+        bool wasInSos = target.IsInSos;
         target.Hp = Math.Max(0, target.Hp - damage);
         TotalDamageTaken += damage;
         if (target.Hp <= 0)
@@ -1443,7 +1493,11 @@ public sealed class Wild3Battle
             target.Status |= Wild3Status.Fallen;
             TryResurrectOnKo(target);
         }
-        if (target.Hp > 0) GainForcePoints(target, 12);
+        if (target.Hp > 0)
+        {
+            GainForcePoints(target, 12);
+            CheckSosEntryTriggers(memberIndex, target, wasInSos);
+        }
         Turn++;
         EvaluateOutcome();
         return damage;
@@ -1590,6 +1644,12 @@ public sealed class Wild3Battle
         _guarding.Add(memberIndex);
         actor.Bullets = actor.MaxBullets;
         GainForcePoints(actor, 20);
+        // SCUS_972.03 0x00151764..0x00151790: #51 Force Charge adds +25 FP on Defend
+        if (actor.ForceChargeRank > 0)
+            GainForcePoints(actor, 25);
+        // SCUS_972.03 0x001517A0..0x00151820: #52 Life Charge heals (maxHp * 5 * rank) / 100 on Defend
+        if (actor.LifeChargeRank > 0 && !actor.Status.HasFlag(Wild3Status.Disease))
+            actor.Hp = Math.Min(actor.MaxHp, actor.Hp + RetailLifeChargeHeal(actor.MaxHp, actor.LifeChargeRank));
         Turn++;
     }
 
@@ -1930,6 +1990,7 @@ public sealed class Wild3Battle
             if (target.BackRow) dmg = Math.Max(0, dmg * 3 / 4);
             if (target.Status.HasFlag(Wild3Status.Glass)) dmg *= 2;
             if (fullGuard) dmg = dmg / 2;
+            bool wasInSos = target.IsInSos;
             target.Hp = Math.Max(0, target.Hp - dmg);
             TotalDamageTaken += dmg;
             if (target.Hp <= 0)
@@ -1937,7 +1998,12 @@ public sealed class Wild3Battle
                 target.Status |= Wild3Status.Fallen;
                 TryResurrectOnKo(target);
             }
-            else { target.Status &= ~Wild3Status.Sleep; GainForcePoints(target, 10); }
+            else
+            {
+                target.Status &= ~Wild3Status.Sleep;
+                GainForcePoints(target, 10);
+                CheckSosEntryTriggers(i, target, wasInSos);
+            }
             totalDamage += dmg;
         }
         Turn++;
