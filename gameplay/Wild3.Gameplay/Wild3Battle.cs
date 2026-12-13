@@ -187,6 +187,7 @@ public sealed class Wild3Battle
     private readonly HashSet<int> _fullGuarding = [];
     private readonly HashSet<int> _inspired = [];
     private readonly HashSet<int> _reflecting = [];
+    private readonly HashSet<int> _invisible = [];
     private readonly HashSet<int> _fledEnemies = [];
     private readonly HashSet<int> _luckyShotKills = [];
     private readonly Dictionary<int, ushort> _elementalKillBits = [];
@@ -304,6 +305,14 @@ public sealed class Wild3Battle
     public bool LastAttackResurrected { get; private set; }
     /// <summary>Party index of the ally who intercepted via <c>#25 Defender</c> (<c>0x14CFC0..0x14D078</c>) on the most recent hit, or -1.</summary>
     public int LastDefenderCoverIndex { get; private set; } = -1;
+    /// <summary>True when the most recent ARM shot triggered <c>#28 DEF Null</c> (<c>0x2101F0..0x210580</c>).</summary>
+    public bool LastAttackDefNull { get; private set; }
+    /// <summary>True when the most recent empty-magazine shot triggered <c>#27 Auto-Reload</c> (<c>0x214650..0x214A18</c>).</summary>
+    public bool LastAutoReloadTriggered { get; private set; }
+    /// <summary>True when entering SOS activated <c>#33 SOS Support</c> (<c>0x219164..0x2191E0</c>).</summary>
+    public bool LastSosSupportTriggered { get; private set; }
+    /// <summary>True while party member <paramref name="memberIndex"/> is hidden by <c>#36 SOS Invisible</c> (<c>0x219134..0x219160</c>).</summary>
+    public bool IsInvisible(int memberIndex) => _invisible.Contains(memberIndex);
     public int LastCounterDamage { get; private set; }
 
     /// <summary>Damage bounced back to the caster by Reflect Arcana on the most recent <see cref="EnemyMagicAttack"/> (0 if none).</summary>
@@ -830,9 +839,96 @@ public sealed class Wild3Battle
         // SCUS_972.03 0x002190F0..0x0021912C: #35 SOS FP Boost grants +25 * rank FP on entering SOS
         if (target.SosFpBoostRank > 0)
             GainForcePoints(target, 25 * target.SosFpBoostRank);
+        // SCUS_972.03 0x00219134..0x00219160: #36 SOS Invisible sets untargetable/invisible state on entering SOS
+        if (target.SosInvisibleRank > 0)
+            _invisible.Add(memberIndex);
+        // SCUS_972.03 0x00219164..0x002191E0: #33 SOS Support activates defensive support barrier on entering SOS
+        if (target.SosSupportRank > 0)
+        {
+            PartyProtected = true;
+            PartyShielded = true;
+            LastSosSupportTriggered = true;
+        }
         // SCUS_972.03 0x00219204..0x0021925C: #31 SOS Guard activates Guard on entering SOS
         if (target.SosGuardRank > 0)
             _guarding.Add(memberIndex);
+    }
+
+    /// <summary>
+    /// Retail <c>#28 DEF Null</c> trigger threshold out of 32 (<c>SCUS_972.03</c> <c>0x00210500..0x00210584</c>):
+    /// zeroes target DEF when <c>rand() % 32 &lt; luckTier + defNullRank + 1</c>.
+    /// </summary>
+    public static int RetailDefNullThreshold(int defNullRank, int luckTier = 2) =>
+        defNullRank <= 0 ? 0 : Math.Clamp(luckTier, 0, 4) + defNullRank + 1;
+
+    /// <summary>
+    /// Retail <c>#26 Finest Arts</c> base damage (<c>SCUS_972.03</c> <c>0x002127B0..0x002128B4</c>):
+    /// <c>effAtk * power * (clamp(finestArtsRank, 1, 4) * 10)</c>, ignoring DEF, before 80..119% variance.
+    /// </summary>
+    public static int RetailFinestArtsBaseDamage(int effAtk, int power, int finestArtsRank) =>
+        Math.Max(1, effAtk * Math.Max(1, power) * Math.Clamp(finestArtsRank, 1, 4) * 10);
+
+    /// <summary>
+    /// Retail <c>#30 Power Cancel</c> command-cancel FP cost (<c>SCUS_972.03</c> <c>0x0015584C..0x0015595C</c>,
+    /// <c>0x00156A10..0x00156AE4</c>): 0 FP when learned, 25 FP otherwise.
+    /// </summary>
+    public static int RetailCancelFpCost(int powerCancelRank) => powerCancelRank > 0 ? 0 : 25;
+
+    /// <summary>
+    /// Retail Status Ward susceptibility percentage (<c>SCUS_972.03</c> <c>0x00206350..0x00206A64</c>):
+    /// starts at 100 and subtracts 25 per rank of matching group ward (<c>#10 Inoculation</c> for Poison/Disease/
+    /// Paralysis/Fallen; <c>#11 Focus</c> for Confusion/Sleep/Amnesia/Misery/Glass) plus <c>#12 Total Ward</c>.
+    /// </summary>
+    public static int RetailStatusSusceptibility(Wild3PartyMember target, Wild3Status status)
+    {
+        bool physical = status is Wild3Status.Poison or Wild3Status.Disease or Wild3Status.Paralysis or Wild3Status.Fallen;
+        int groupRank = physical ? Math.Max(0, target.InoculationRank) : Math.Max(0, target.FocusRank);
+        int totalRank = groupRank + Math.Max(0, target.TotalWardRank);
+        return Math.Max(0, 100 - 25 * totalRank);
+    }
+
+    /// <summary>
+    /// Retail Elemental Ward damage mitigation (<c>SCUS_972.03</c> <c>0x002038C0..0x00203B60</c>,
+    /// <c>0x002118CC..0x00211974</c>): reduces damage by <c>(damage * totalWardRank) / 4</c> (25% per rank, 0 at 4+).
+    /// </summary>
+    public static int RetailElementalWardDamage(int baseDamage, int specificWardRank, int elementalWardRank)
+    {
+        if (baseDamage <= 0) return 0;
+        int totalRank = Math.Max(0, specificWardRank) + Math.Max(0, elementalWardRank);
+        if (totalRank <= 0) return baseDamage;
+        return Math.Max(0, baseDamage - (baseDamage * totalRank) / 4);
+    }
+
+    private bool TryAutoReload(Wild3PartyMember actor)
+    {
+        if (actor.Bullets > 0 || actor.AutoReloadRank <= 0) return false;
+        if (_random.Next(32) >= RetailLuck32Threshold(actor.AutoReloadRank, LuckTierOf(actor))) return false;
+        actor.Bullets = actor.MaxBullets;
+        LastAutoReloadTriggered = true;
+        _log.Add($"{actor.Name}'s Auto-Reload refilled their ARM!");
+        return true;
+    }
+
+    private bool TryRollDefNull(Wild3PartyMember actor)
+    {
+        if (actor.DefNullRank <= 0) return false;
+        if (_random.Next(32) >= RetailDefNullThreshold(actor.DefNullRank, LuckTierOf(actor))) return false;
+        LastAttackDefNull = true;
+        return true;
+    }
+
+    /// <summary>
+    /// Cancels a queued Force/turn command (<c>SCUS_972.03</c> <c>0x0015584C..0x00156AE4</c>): spends 25 FP unless
+    /// <c>#30 Power Cancel</c> is learned (0 FP cost, usable even below 25 FP).
+    /// </summary>
+    public bool PartyCancelCommand(int memberIndex)
+    {
+        if (Outcome != Wild3BattleOutcome.Ongoing || memberIndex < 0 || memberIndex >= World.Party.Count) return false;
+        Wild3PartyMember actor = World.Party[memberIndex];
+        int cost = RetailCancelFpCost(actor.PowerCancelRank);
+        if (actor.Hp <= 0 || actor.Fp < cost) return false;
+        actor.Fp -= cost;
+        return true;
     }
 
     /// <summary>
@@ -999,7 +1095,10 @@ public sealed class Wild3Battle
     public int PartyAttack(int memberIndex, int enemyIndex)
     {
         LastAttackCritical = false;
+        LastAttackDefNull = false;
+        LastAutoReloadTriggered = false;
         if (!TryResolvePartyAndEnemy(memberIndex, enemyIndex, out Wild3PartyMember actor, out Wild3Enemy target)) return 0;
+        _invisible.Remove(memberIndex);
         if (actor.Bullets <= 0)
         {
             if (World.AutoReload) { PartyReload(memberIndex); return 0; }
@@ -1035,6 +1134,8 @@ public sealed class Wild3Battle
         // SCUS_972.03 0x0020D350..0x0020D374: #37 SOS Power Boost adds (effAtk * rank) / 4 while in SOS
         if (actor.IsInSos && actor.SosPowerBoostRank > 0)
             effAtk += RetailSosPowerBonus(effAtk, actor.SosPowerBoostRank);
+        // SCUS_972.03 0x002101F0..0x00210584: #28 DEF Null zeroes target DEF when rand() % 32 < luckTier + rank + 1
+        if (TryRollDefNull(actor)) effDef = 0;
         // the executable's attack (0x21259C): (ATT x power - DEF), then 80 to 119 percent; the attack records (1 and 2 of
         // 0x468950) carry power 2, and #46 ATT Plus (0x20D708..0x20D7E0) adds +rank directly to power
         int atkPower = AttackPower + Math.Max(0, actor.AttackerRank);
@@ -1048,13 +1149,14 @@ public sealed class Wild3Battle
         int damage = baseDmg;
         if (_random.Next(48) < critThreshold)
         {
-            damage = RetailCriticalDamage(baseDmg, 0, actor.IsInSos ? actor.SosCriticalRank : 0);
+            damage = RetailCriticalDamage(baseDmg, actor.CriticalHitRank, actor.IsInSos ? actor.SosCriticalRank : 0);
             LastAttackCritical = true;
         }
         target.Hp = Math.Max(0, target.Hp - damage);
         TotalDamageDealt += damage;
         _log.Add($"{actor.Name} shoots {target.Name} for {damage}");
         GainForcePoints(actor, 15);
+        TryAutoReload(actor);
         int turnBefore = Turn;
         if (target.Countering && target.Alive) EnemyAttack(enemyIndex, memberIndex);
         Turn = turnBefore + 1;
@@ -1066,11 +1168,15 @@ public sealed class Wild3Battle
     public int PartyGatling(int memberIndex, int enemyIndex, int fpCost = 25)
     {
         if (!TryResolvePartyAndEnemy(memberIndex, enemyIndex, out Wild3PartyMember actor, out Wild3Enemy target, fpCost) || actor.Bullets <= 0) return 0;
+        _invisible.Remove(memberIndex);
+        LastAttackDefNull = false;
+        LastAutoReloadTriggered = false;
         int shots = actor.Bullets;
         actor.Bullets = 0;
         actor.Fp -= fpCost;
         int effAtk = actor.Attack + MediumBonus(actor).Atp + (IsSandcraftBattle ? World.SandcraftCannonLevel * 12 : 0) + (IsLombardiaBattle ? 10 + World.LombardiaLevel * 10 : 0);
         int effDef = target.DefenseHalved ? target.Defense / 2 : target.Defense;
+        if (TryRollDefNull(actor)) effDef = 0;
         bool hyper = _hyper.Remove(memberIndex);
         bool inspired = _inspired.Contains(memberIndex);
         // the executable's multi-shot loop (0x209190..0x2092B0): rolls 80..119% variance independently per bullet
@@ -1085,6 +1191,7 @@ public sealed class Wild3Battle
         }
         target.Hp = Math.Max(0, target.Hp - totalDamage);
         TotalDamageDealt += totalDamage;
+        TryAutoReload(actor);
         Turn++;
         EvaluateOutcome();
         return totalDamage;
@@ -1240,7 +1347,7 @@ public sealed class Wild3Battle
             // FP spent, then 80 to 119 percent; read power from the action record at 0x468950 when loaded.
             int baseDmg = Math.Max(0, (effMag * summonPower - effMdf) * spent / 100) * (80 + _random.Next(40)) / 100;
             if (actor.SorceryRank > 0) baseDmg = baseDmg * (100 + actor.SorceryRank * 15) / 100;
-            totalDamage += ApplyElementalHit(baseDmg, elem, enemy);
+            totalDamage += ApplyElementalHit(baseDmg, elem, enemy, actor.WeaknessRank);
             // the executable's victory (0x1FF74C): killing blow with action #16 (Lucky Shot) guarantees the item drop
             if (!enemy.Alive && summonActionId == 16) _luckyShotKills.Add(ei);
             // the executable's elemental gem drop (0x1FF998..0x1FFD80): elemental killing blow drops matching Gem (98..105)
@@ -1341,6 +1448,12 @@ public sealed class Wild3Battle
         LastDefenderCoverIndex = -1;
         LastCounterDamage = 0;
         LastReflectedDamage = 0;
+        // SCUS_972.03 0x00219134..0x00219160: #36 SOS Invisible redirects single-target hits to a visible living ally when one exists
+        if (_invisible.Contains(memberIndex))
+        {
+            for (int vi = 0; vi < World.Party.Count; vi++)
+                if (vi != memberIndex && World.Party[vi].Hp > 0 && !_invisible.Contains(vi)) { memberIndex = vi; break; }
+        }
         bool manuallyCovered = memberIndex < _coveredBy.Length && _coveredBy[memberIndex] >= 0 && _coveredBy[memberIndex] < World.Party.Count && World.Party[_coveredBy[memberIndex]].Hp > 0;
         if (manuallyCovered)
             memberIndex = _coveredBy[memberIndex];
@@ -1430,6 +1543,7 @@ public sealed class Wild3Battle
                 LastCounterDamage = counterDmg;
                 TotalDamageDealt += counterDmg;
                 _log.Add($"{target.Name} counter-fires at {actor.Name} for {counterDmg}!");
+                TryAutoReload(target);
             }
         }
         Turn++;
@@ -1482,6 +1596,8 @@ public sealed class Wild3Battle
         int mMag = (PartyShielded ? 12 : 16) - (guarding || fullGuard ? 4 : 0);
         int magPower = actionPower is > 0 ? actionPower.Value : ArcanaPower;
         int damage = Math.Max(0, (power * magPower * mMag / 16 - effMgr) * 3 / 4) * (80 + _random.Next(40)) / 100;
+        // SCUS_972.03 0x002038C0..0x00203B60 & 0x002118CC..0x00211974: #21 Elemental Ward reduces magic damage by 25% per rank (0 at 4+)
+        if (target.ElementalWardRank > 0) damage = RetailElementalWardDamage(damage, 0, target.ElementalWardRank);
         if (target.ResisterRank > 0) damage = Math.Max(0, damage * Math.Max(20, 100 - target.ResisterRank * 15) / 100);
         if (target.Status.HasFlag(Wild3Status.Glass)) damage *= 2;
         if (fullGuard) damage = damage / 2;
@@ -1625,7 +1741,7 @@ public sealed class Wild3Battle
         // the executable's spell damage (0x212B48): (MAG x power - MGR) x 3/4, at least 0, then 80 to 119 percent
         int baseDmg = Math.Max(0, (effMag * arcanaPower - effMDef) * 3 / 4) * (80 + _random.Next(40)) / 100;
         if (actor.SorceryRank > 0) baseDmg = baseDmg * (100 + actor.SorceryRank * 15) / 100;
-        int damage = ApplyElementalHit(baseDmg, elem, target);
+        int damage = ApplyElementalHit(baseDmg, elem, target, actor.WeaknessRank);
         if (!target.Alive)
         {
             ushort killBits = ElementBitsOf(elem);
@@ -1761,7 +1877,7 @@ public sealed class Wild3Battle
             // takes what the spell alone would deal it
             int baseDmg = Math.Max(0, (effMag * extPower - effMDef) * 3 / 4) * (80 + _random.Next(40)) / 100;
             if (actor.SorceryRank > 0) baseDmg = baseDmg * (100 + actor.SorceryRank * 15) / 100;
-            totalDamage += ApplyElementalHit(baseDmg, elem, enemy);
+            totalDamage += ApplyElementalHit(baseDmg, elem, enemy, actor.WeaknessRank);
         }
         TotalDamageDealt += totalDamage;
         Turn++;
@@ -1812,6 +1928,7 @@ public sealed class Wild3Battle
         _fullGuarding.Clear();
         _inspired.Clear();
         _reflecting.Clear();
+        _invisible.Clear();
         _fledEnemies.Clear();
         Array.Fill(_coveredBy, -1);
         PartyProtected = false;
@@ -1842,11 +1959,23 @@ public sealed class Wild3Battle
     public int PartyFinestArts(int memberIndex, int enemyIndex)
     {
         if (!TryResolvePartyAndEnemy(memberIndex, enemyIndex, out Wild3PartyMember actor, out Wild3Enemy target, 100) || actor.Bullets != 0) return 0;
+        _invisible.Remove(memberIndex);
         actor.Fp = 0;
         int effAtk = actor.Attack + MediumBonus(actor).Atp;
-        int perHit = Math.Max(1, effAtk * (AttackPower + Math.Max(0, actor.AttackerRank)));
-        perHit = ApplyArmDamageModifiers(memberIndex, actor, perHit, _hyper.Remove(memberIndex));
-        int totalDamage = perHit * 5;
+        int atkPower = AttackPower + Math.Max(0, actor.AttackerRank);
+        bool isHyper = _hyper.Remove(memberIndex);
+        int totalDamage;
+        if (actor.FinestArtsRank > 0)
+        {
+            // SCUS_972.03 0x002127B0..0x002128B4: #26 Finest Arts deals (effAtk * power * rank * 10) * (80..119) / 100
+            int baseDmg = RetailFinestArtsBaseDamage(effAtk, atkPower, actor.FinestArtsRank) * (80 + _random.Next(40)) / 100;
+            totalDamage = ApplyArmDamageModifiers(memberIndex, actor, Math.Max(1, baseDmg), isHyper);
+        }
+        else
+        {
+            int perHit = ApplyArmDamageModifiers(memberIndex, actor, Math.Max(1, effAtk * atkPower), isHyper);
+            totalDamage = perHit * 5;
+        }
         target.Hp = Math.Max(0, target.Hp - totalDamage);
         TotalDamageDealt += totalDamage;
         Turn++;
@@ -1858,11 +1987,15 @@ public sealed class Wild3Battle
     public int PartyReplay(int memberIndex, int enemyIndex, int fpCost = 50)
     {
         if (!TryResolvePartyAndEnemy(memberIndex, enemyIndex, out Wild3PartyMember actor, out Wild3Enemy target, fpCost) || actor.Bullets <= 0) return 0;
+        _invisible.Remove(memberIndex);
+        LastAttackDefNull = false;
+        LastAutoReloadTriggered = false;
         actor.Fp -= fpCost;
         int shots = Math.Min(2, actor.Bullets);
         actor.Bullets -= shots;
         int effAtk = actor.Attack + MediumBonus(actor).Atp + (IsSandcraftBattle ? World.SandcraftCannonLevel * 12 : 0) + (IsLombardiaBattle ? 10 + World.LombardiaLevel * 10 : 0);
         int effDef = target.DefenseHalved ? target.Defense / 2 : target.Defense;
+        if (TryRollDefNull(actor)) effDef = 0;
         bool hyper = _hyper.Remove(memberIndex);
         bool inspired = _inspired.Contains(memberIndex);
         // the executable's multi-shot loop (0x209190..0x2092B0): rolls 80..119% variance independently per bullet
@@ -1877,6 +2010,7 @@ public sealed class Wild3Battle
         }
         target.Hp = Math.Max(0, target.Hp - totalDamage);
         TotalDamageDealt += totalDamage;
+        TryAutoReload(actor);
         Turn++;
         EvaluateOutcome();
         return totalDamage;
@@ -1948,6 +2082,10 @@ public sealed class Wild3Battle
         if (Wild3World.ResolveGear(target.EquippedGearId).Immunity.HasFlag(status) || _fullGuarding.Contains(memberIndex)) return false;
         // SCUS_972.03 0x0020B7A4..0x0020BA38: #56 Status Guard grants 100% status immunity while Guarding (+0x2798)
         if (target.StatusLockRank > 0 && _guarding.Contains(memberIndex)) return false;
+        // SCUS_972.03 0x00206350..0x00206A64: #10 Inoculation / #11 Focus / #12 Total Ward reduce susceptibility by 25%/rank
+        int susceptibility = RetailStatusSusceptibility(target, status);
+        if (susceptibility <= 0) return false;
+        if (susceptibility < 100 && _random.Next(100) >= susceptibility) return false;
         target.Status |= status;
         Turn++;
         return true;
@@ -2674,7 +2812,7 @@ public sealed class Wild3Battle
                     _newBestiaryEntries.Add(e.Name);
             }
             World.AdvanceGardenGrowth();
-            World.RechargeEncounterGauge(1);
+            World.RechargeEncounterGauge(World.RetailPostBattleEcnRecharge());
             _hpVitBeforeRecovery.Clear();
             _lastGainedExpPerMember.Clear();
             foreach (Wild3PartyMember member in World.Party) _hpVitBeforeRecovery.Add((member.Hp, member.Vit));

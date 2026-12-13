@@ -154,6 +154,22 @@ public enum Wild3PersonalSkill
     ForceCharge = 27,
     LifeCharge = 28,
     LuckBoost = 29,
+    Inoculation = 30,
+    Focus = 31,
+    TotalWard = 32,
+    ElementalWard = 33,
+    CriticalHit = 34,
+    FinestArts = 35,
+    AutoReload = 36,
+    DefNull = 37,
+    PowerCancel = 38,
+    SosSupport = 39,
+    SosInvisible = 40,
+    Weakness = 41,
+    EcnGaugeCharge = 42,
+    MtcRecovery = 43,
+    Disarm = 44,
+    GunHero = 45,
 }
 
 /// <summary>Wild Arms 3 elemental affinities for Arcana spells, Guardian Mediums, and monster weaknesses.</summary>
@@ -303,6 +319,24 @@ public sealed class Wild3PartyMember(string name, int level, int maxHp, int maxM
     public int ForceChargeRank { get; set; }
     public int LifeChargeRank { get; set; }
     public int LuckBoostRank { get; set; }
+    public int InoculationRank { get; set; }
+    public int FocusRank { get; set; }
+    public int TotalWardRank { get; set; }
+    public int ElementalWardRank { get; set; }
+    public int CriticalHitRank { get; set; }
+    public int FinestArtsRank { get; set; }
+    public int AutoReloadRank { get; set; }
+    public int DefNullRank { get; set; }
+    public int PowerCancelRank { get; set; }
+    public int SosSupportRank { get; set; }
+    public int SosInvisibleRank { get; set; }
+    public int WeaknessRank { get; set; }
+    public int EcnGaugeChargeRank { get; set; }
+    public int MtcRecoveryRank { get; set; }
+    public int DisarmRank { get; set; }
+    public int GunHeroRank { get; set; }
+    /// <summary>Retail <c>#47 MTC Recovery</c> field step accumulator (<c>SCUS_972.03</c> <c>0x18EF20..0x18F144</c>).</summary>
+    public int MtcStepAccumulator { get; set; }
 
     /// <summary>True when this Drifter is alive and in retail SOS (yellow HP, <= 25% MaxHp).</summary>
     public bool IsInSos => Hp > 0 && MaxHp > 0 && Hp * 4 <= MaxHp;
@@ -341,6 +375,22 @@ public sealed class Wild3PartyMember(string name, int level, int maxHp, int maxM
         if (ForceChargeRank > 0) tags.Add($"FCHG+{ForceChargeRank}");
         if (LifeChargeRank > 0) tags.Add($"LCHG+{LifeChargeRank}");
         if (LuckBoostRank > 0) tags.Add($"LCK+{LuckBoostRank}");
+        if (InoculationRank > 0) tags.Add($"INOC+{InoculationRank}");
+        if (FocusRank > 0) tags.Add($"FOC+{FocusRank}");
+        if (TotalWardRank > 0) tags.Add($"TWRD+{TotalWardRank}");
+        if (ElementalWardRank > 0) tags.Add($"EWRD+{ElementalWardRank}");
+        if (CriticalHitRank > 0) tags.Add($"CRIT+{CriticalHitRank}");
+        if (FinestArtsRank > 0) tags.Add($"FA+{FinestArtsRank}");
+        if (AutoReloadRank > 0) tags.Add($"ARLD+{AutoReloadRank}");
+        if (DefNullRank > 0) tags.Add($"DNULL+{DefNullRank}");
+        if (PowerCancelRank > 0) tags.Add($"PCNC+{PowerCancelRank}");
+        if (SosSupportRank > 0) tags.Add($"SSUP+{SosSupportRank}");
+        if (SosInvisibleRank > 0) tags.Add($"SINV+{SosInvisibleRank}");
+        if (WeaknessRank > 0) tags.Add($"WEAK+{WeaknessRank}");
+        if (EcnGaugeChargeRank > 0) tags.Add($"ECN+{EcnGaugeChargeRank}");
+        if (MtcRecoveryRank > 0) tags.Add($"MTC+{MtcRecoveryRank}");
+        if (DisarmRank > 0) tags.Add($"DSRM+{DisarmRank}");
+        if (GunHeroRank > 0) tags.Add($"HERO+{GunHeroRank}");
         return tags.Count > 0 ? string.Join(" ", tags) : "None";
     }
     public bool NeedsReload => Bullets <= 0;
@@ -416,7 +466,7 @@ public sealed class Wild3PartyMember(string name, int level, int maxHp, int maxM
 public sealed class Wild3World(int valueCount)
 {
     private const uint SaveMagic = 0x33415753; // "SWA3"
-    private const int SaveVersion = 21;
+    private const int SaveVersion = 22;
 
     /// <summary>How many values the campaign state holds.</summary>
     public int ValueCount { get; } = valueCount;
@@ -1246,9 +1296,84 @@ public sealed class Wild3World(int valueCount)
         EncounterGauge = EncounterGaugeLimit;
     }
 
-    /// <summary>Recharges the Encounter Gauge (ECN) by <paramref name="amount"/>, clamped to 0..10.</summary>
+    /// <summary>Recharges the Encounter Gauge (ECN) by <paramref name="amount"/>, clamped to 0..EncounterGaugeLimit.</summary>
     public void RechargeEncounterGauge(int amount) =>
         EncounterGauge = Math.Clamp(EncounterGauge + amount, 0, EncounterGaugeLimit);
+
+    /// <summary>
+    /// Retail post-battle ECN recharge (<c>SCUS_972.03</c> <c>0x00117068..0x001170D8</c>):
+    /// <c>1 + CountPartyPersonalSkill(#43 ECN Gauge Charge)</c>.
+    /// </summary>
+    public int RetailPostBattleEcnRecharge()
+    {
+        int holders = 0;
+        foreach (Wild3PartyMember m in _party)
+            if (m.EcnGaugeChargeRank > 0) holders++;
+        return 1 + holders;
+    }
+
+    /// <summary>
+    /// Retail <c>#47 MTC Recovery</c> step threshold per bullet restored (<c>SCUS_972.03</c> <c>0x0018EF20..0x0018F144</c>):
+    /// Rank 1 = 40,000, Rank 2 = 35,000, Rank 3 = 30,000, Rank 4 = 25,000; 0 when unlearned.
+    /// </summary>
+    public static int RetailMtcRecoveryThreshold(int mtcRecoveryRank) => mtcRecoveryRank switch
+    {
+        1 => 40000,
+        2 => 35000,
+        3 => 30000,
+        >= 4 => 25000,
+        _ => 0,
+    };
+
+    /// <summary>
+    /// Advances each party member's <c>#47 MTC Recovery</c> step accumulator by <paramref name="stepDelta"/>
+    /// (<c>SCUS_972.03</c> <c>0x0018EF20..0x0018F144</c>), restoring +1 bullet (up to <c>MaxBullets</c>) and resetting
+    /// the accumulator whenever a member reaches their rank threshold. Returns the total bullets restored.
+    /// </summary>
+    public int AdvanceMtcRecoverySteps(int stepDelta)
+    {
+        if (stepDelta <= 0) return 0;
+        int restored = 0;
+        foreach (Wild3PartyMember m in _party)
+        {
+            int threshold = RetailMtcRecoveryThreshold(m.MtcRecoveryRank);
+            if (threshold <= 0)
+            {
+                m.MtcStepAccumulator = 0;
+                continue;
+            }
+            m.MtcStepAccumulator += stepDelta;
+            if (m.MtcStepAccumulator >= threshold)
+            {
+                m.MtcStepAccumulator = 0;
+                if (m.Bullets < m.MaxBullets)
+                {
+                    m.Bullets++;
+                    restored++;
+                }
+            }
+        }
+        return restored;
+    }
+
+    /// <summary>
+    /// Retail <c>#57 Disarm</c> trap disarm threshold (<c>SCUS_972.03</c> <c>0x00232854..0x00232904</c>):
+    /// disarms when <c>rand() % 8 &lt;= luckTier + disarmRank</c> (100% at <c>luckTier + disarmRank &gt;= 7</c>).
+    /// </summary>
+    public static int RetailDisarmThreshold(int disarmRank, int luckTier = 2) =>
+        Math.Clamp(luckTier, 0, 4) + Math.Clamp(disarmRank, 0, 4);
+
+    /// <summary>
+    /// Attempts to disarm a trapped treasure chest using <paramref name="memberIndex"/>'s Luck + <c>#54 Luck Boost</c>
+    /// and <c>#57 Disarm</c> rank (<c>SCUS_972.03</c> <c>0x00232854..0x00232904</c>).
+    /// </summary>
+    public bool TryDisarmChestTrap(int memberIndex, Random? rng = null)
+    {
+        if (!TryGetPartyMember(memberIndex, out Wild3PartyMember m)) return false;
+        int luckTier = Math.Clamp((int)m.Luck + Math.Max(0, m.LuckBoostRank), 0, 4);
+        int roll = (rng ?? Random.Shared).Next(8);
+        return roll <= RetailDisarmThreshold(m.DisarmRank, luckTier);
+    }
 
     /// <summary>
     /// The "!" a random battle of <paramref name="formationLevel"/> raises, as the executable judges it (0x1F8060): the
@@ -1308,8 +1433,40 @@ public sealed class Wild3World(int valueCount)
             Wild3PersonalSkill.ForceCharge => m.ForceChargeRank,
             Wild3PersonalSkill.LifeCharge => m.LifeChargeRank,
             Wild3PersonalSkill.LuckBoost => m.LuckBoostRank,
+            Wild3PersonalSkill.Inoculation => m.InoculationRank,
+            Wild3PersonalSkill.Focus => m.FocusRank,
+            Wild3PersonalSkill.TotalWard => m.TotalWardRank,
+            Wild3PersonalSkill.ElementalWard => m.ElementalWardRank,
+            Wild3PersonalSkill.CriticalHit => m.CriticalHitRank,
+            Wild3PersonalSkill.FinestArts => m.FinestArtsRank,
+            Wild3PersonalSkill.AutoReload => m.AutoReloadRank,
+            Wild3PersonalSkill.DefNull => m.DefNullRank,
+            Wild3PersonalSkill.PowerCancel => m.PowerCancelRank,
+            Wild3PersonalSkill.SosSupport => m.SosSupportRank,
+            Wild3PersonalSkill.SosInvisible => m.SosInvisibleRank,
+            Wild3PersonalSkill.Weakness => m.WeaknessRank,
+            Wild3PersonalSkill.EcnGaugeCharge => m.EcnGaugeChargeRank,
+            Wild3PersonalSkill.MtcRecovery => m.MtcRecoveryRank,
+            Wild3PersonalSkill.Disarm => m.DisarmRank,
+            Wild3PersonalSkill.GunHero => m.GunHeroRank,
             _ => 0,
         };
+    }
+
+    /// <summary>
+    /// Retail effective Personal Skill rank (<c>SCUS_972.03</c> <c>0x0018ED30..0x0018EDD4</c>, <c>0x0018EC90</c>):
+    /// when a Drifter holds <c>#59 Gun Hero</c> (Sheriff Star), any learned/slotted Personal Skill is boosted to its
+    /// retail <c>MaxRank</c> from <c>0x004DDBF0</c>.
+    /// </summary>
+    public int GetEffectivePersonalSkillRank(int memberIndex, Wild3PersonalSkill skill, IReadOnlyList<Wild3PersonalSkillRecord>? personalSkills = null)
+    {
+        if (!TryGetPartyMember(memberIndex, out Wild3PartyMember m)) return 0;
+        int rank = GetPersonalSkillRank(memberIndex, skill);
+        if (m.GunHeroRank <= 0 || rank <= 0 || skill == Wild3PersonalSkill.GunHero) return rank;
+        int psIdx = PersonalSkillRecordIndex(skill);
+        if (personalSkills is not null && psIdx >= 0 && psIdx < personalSkills.Count)
+            return Math.Max(rank, personalSkills[psIdx].MaxRank);
+        return rank;
     }
 
     /// <summary>Spends 1 PS Point on <paramref name="memberIndex"/> to rank up the lowest-ranked Personal Skill across all 13 retail skills.</summary>
@@ -1336,32 +1493,48 @@ public sealed class Wild3World(int valueCount)
     /// <summary>Maps a <see cref="Wild3PersonalSkill"/> to its verified index in <c>SCUS_972.03</c> (<c>0x004DDBF0</c> / <c>0x002E4F94</c>, 0..59), or -1 if unmapped.</summary>
     public static int PersonalSkillRecordIndex(Wild3PersonalSkill skill) => skill switch
     {
-        Wild3PersonalSkill.Counter => 23,       // Counterattack (0x17, 0x2144CC)
-        Wild3PersonalSkill.AttBlocker => 24,    // ATT Blocker (0x18, 0x204A1C)
-        Wild3PersonalSkill.Defender => 25,      // Defender (0x19, 0x14D010)
-        Wild3PersonalSkill.Resurrection => 29,  // Resurrection (0x1D, 0x1FEEEC)
-        Wild3PersonalSkill.SosGuard => 31,      // SOS Guard (0x1F, 0x219204)
-        Wild3PersonalSkill.SosCritical => 32,   // SOS Critical (0x20, 0x213958)
-        Wild3PersonalSkill.SosRfxBoost => 34,   // SOS RFX Boost (0x22, 0x208188)
-        Wild3PersonalSkill.SosFpBoost => 35,    // SOS FP Boost (0x23, 0x219110)
-        Wild3PersonalSkill.SosPowerBoost => 37, // SOS Power Boost (0x25, 0x20D350)
-        Wild3PersonalSkill.FpAdvance => 38,     // FP Plus (0x26, 0x1FDB68)
-        Wild3PersonalSkill.FpSave => 39,        // FP Save (0x27, 0x24BCC0)
-        Wild3PersonalSkill.Regeneration => 41,  // Regeneration (0x29, 0x1FDEAC)
-        Wild3PersonalSkill.Restoration => 42,   // Restoration (0x2A, 0x1FDDB4)
-        Wild3PersonalSkill.ArcanaBlocker => 44, // Arcana Blocker (0x2C, 0x203C98)
-        Wild3PersonalSkill.Necronomicon => 45,  // Necronomicon (0x2D, 0x20CE30)
-        Wild3PersonalSkill.Attacker => 46,      // ATT Plus (0x2E, 0x20D718)
-        Wild3PersonalSkill.GreenThumb => 48,    // Green Thumb (0x30, 0x210CD8)
-        Wild3PersonalSkill.ExpBoost => 49,      // EXP Boost (0x31, 0x233EDC)
-        Wild3PersonalSkill.GellaBoost => 50,    // Gella Boost (0x32, 0x233E9C)
-        Wild3PersonalSkill.ForceCharge => 51,   // Force Charge (0x33, 0x151764)
-        Wild3PersonalSkill.LifeCharge => 52,    // Life Charge (0x34, 0x1517A0)
-        Wild3PersonalSkill.EagleEye => 53,      // Eagle Eye (0x35, 0x1F707C / 0x1F72E4)
-        Wild3PersonalSkill.LuckBoost => 54,     // Luck Boost (0x36, 0x18DF30)
-        Wild3PersonalSkill.Initiative => 55,    // Initiative (0x37, 0x1F7244)
-        Wild3PersonalSkill.StatusLock => 56,    // Status Guard (0x38, 0x20B7C8)
-        Wild3PersonalSkill.Lifebringer => 58,   // Lifebringer (0x3A, 0x234ADC)
+        Wild3PersonalSkill.Inoculation => 10,    // Inoculation (0x0A, 0x2065BC)
+        Wild3PersonalSkill.Focus => 11,          // Focus (0x0B, 0x2066AC)
+        Wild3PersonalSkill.TotalWard => 12,      // Total Ward (0x0C, 0x20681C)
+        Wild3PersonalSkill.ElementalWard => 21,  // Elemental Ward (0x15, 0x2038DC / 0x2118DC)
+        Wild3PersonalSkill.CriticalHit => 22,    // Critical Hit (0x16, 0x216280)
+        Wild3PersonalSkill.Counter => 23,        // Counterattack (0x17, 0x2144CC)
+        Wild3PersonalSkill.AttBlocker => 24,     // ATT Blocker (0x18, 0x204A1C)
+        Wild3PersonalSkill.Defender => 25,       // Defender (0x19, 0x14D010)
+        Wild3PersonalSkill.FinestArts => 26,     // Finest Arts (0x1A, 0x15AA38 / 0x212820)
+        Wild3PersonalSkill.AutoReload => 27,     // Auto-Reload (0x1B, 0x214670 / 0x214974)
+        Wild3PersonalSkill.DefNull => 28,        // DEF Null (0x1C, 0x2101F0 / 0x210528)
+        Wild3PersonalSkill.Resurrection => 29,   // Resurrection (0x1D, 0x1FEEEC)
+        Wild3PersonalSkill.PowerCancel => 30,    // Power Cancel (0x1E, 0x15585C / 0x156A30)
+        Wild3PersonalSkill.SosGuard => 31,       // SOS Guard (0x1F, 0x219204)
+        Wild3PersonalSkill.SosCritical => 32,    // SOS Critical (0x20, 0x213958)
+        Wild3PersonalSkill.SosSupport => 33,     // SOS Support (0x21, 0x219164)
+        Wild3PersonalSkill.SosRfxBoost => 34,    // SOS RFX Boost (0x22, 0x208188)
+        Wild3PersonalSkill.SosFpBoost => 35,     // SOS FP Boost (0x23, 0x219110)
+        Wild3PersonalSkill.SosInvisible => 36,   // SOS Invisible (0x24, 0x219134)
+        Wild3PersonalSkill.SosPowerBoost => 37,  // SOS Power Boost (0x25, 0x20D350)
+        Wild3PersonalSkill.FpAdvance => 38,      // FP Plus (0x26, 0x1FDB68)
+        Wild3PersonalSkill.FpSave => 39,         // FP Save (0x27, 0x24BCC0)
+        Wild3PersonalSkill.Weakness => 40,       // Weakness (0x28, 0x213500)
+        Wild3PersonalSkill.Regeneration => 41,   // Regeneration (0x29, 0x1FDEAC)
+        Wild3PersonalSkill.Restoration => 42,    // Restoration (0x2A, 0x1FDDB4)
+        Wild3PersonalSkill.EcnGaugeCharge => 43, // ECN Gauge Charge (0x2B, 0x117084)
+        Wild3PersonalSkill.ArcanaBlocker => 44,  // Arcana Blocker (0x2C, 0x203C98)
+        Wild3PersonalSkill.Necronomicon => 45,   // Necronomicon (0x2D, 0x20CE30)
+        Wild3PersonalSkill.Attacker => 46,       // ATT Plus (0x2E, 0x20D718)
+        Wild3PersonalSkill.MtcRecovery => 47,    // MTC Recovery (0x2F, 0x18EF8C)
+        Wild3PersonalSkill.GreenThumb => 48,     // Green Thumb (0x30, 0x210CD8)
+        Wild3PersonalSkill.ExpBoost => 49,       // EXP Boost (0x31, 0x233EDC)
+        Wild3PersonalSkill.GellaBoost => 50,     // Gella Boost (0x32, 0x233E9C)
+        Wild3PersonalSkill.ForceCharge => 51,    // Force Charge (0x33, 0x151764)
+        Wild3PersonalSkill.LifeCharge => 52,     // Life Charge (0x34, 0x1517A0)
+        Wild3PersonalSkill.EagleEye => 53,       // Eagle Eye (0x35, 0x1F707C / 0x1F72E4)
+        Wild3PersonalSkill.LuckBoost => 54,      // Luck Boost (0x36, 0x18DF30)
+        Wild3PersonalSkill.Initiative => 55,     // Initiative (0x37, 0x1F7244)
+        Wild3PersonalSkill.StatusLock => 56,     // Status Guard (0x38, 0x20B7C8)
+        Wild3PersonalSkill.Disarm => 57,         // Disarm (0x39, 0x232874)
+        Wild3PersonalSkill.Lifebringer => 58,    // Lifebringer (0x3A, 0x234ADC)
+        Wild3PersonalSkill.GunHero => 59,        // Gun Hero (0x3B, 0x18ED98)
         _ => -1,
     };
 
@@ -1418,6 +1591,22 @@ public sealed class Wild3World(int valueCount)
             case Wild3PersonalSkill.ForceCharge: m.ForceChargeRank++; break;
             case Wild3PersonalSkill.LifeCharge: m.LifeChargeRank++; break;
             case Wild3PersonalSkill.LuckBoost: m.LuckBoostRank++; break;
+            case Wild3PersonalSkill.Inoculation: m.InoculationRank++; break;
+            case Wild3PersonalSkill.Focus: m.FocusRank++; break;
+            case Wild3PersonalSkill.TotalWard: m.TotalWardRank++; break;
+            case Wild3PersonalSkill.ElementalWard: m.ElementalWardRank++; break;
+            case Wild3PersonalSkill.CriticalHit: m.CriticalHitRank++; break;
+            case Wild3PersonalSkill.FinestArts: m.FinestArtsRank++; break;
+            case Wild3PersonalSkill.AutoReload: m.AutoReloadRank++; break;
+            case Wild3PersonalSkill.DefNull: m.DefNullRank++; break;
+            case Wild3PersonalSkill.PowerCancel: m.PowerCancelRank++; break;
+            case Wild3PersonalSkill.SosSupport: m.SosSupportRank++; break;
+            case Wild3PersonalSkill.SosInvisible: m.SosInvisibleRank++; break;
+            case Wild3PersonalSkill.Weakness: m.WeaknessRank++; break;
+            case Wild3PersonalSkill.EcnGaugeCharge: m.EcnGaugeChargeRank++; break;
+            case Wild3PersonalSkill.MtcRecovery: m.MtcRecoveryRank++; break;
+            case Wild3PersonalSkill.Disarm: m.DisarmRank++; break;
+            case Wild3PersonalSkill.GunHero: m.GunHeroRank++; break;
             default: return false;
         }
         m.PsPoints -= psCost;
@@ -2144,6 +2333,23 @@ public sealed class Wild3World(int valueCount)
             writer.Write(member.ForceChargeRank);
             writer.Write(member.LifeChargeRank);
             writer.Write(member.LuckBoostRank);
+            writer.Write(member.InoculationRank);
+            writer.Write(member.FocusRank);
+            writer.Write(member.TotalWardRank);
+            writer.Write(member.ElementalWardRank);
+            writer.Write(member.CriticalHitRank);
+            writer.Write(member.FinestArtsRank);
+            writer.Write(member.AutoReloadRank);
+            writer.Write(member.DefNullRank);
+            writer.Write(member.PowerCancelRank);
+            writer.Write(member.SosSupportRank);
+            writer.Write(member.SosInvisibleRank);
+            writer.Write(member.WeaknessRank);
+            writer.Write(member.EcnGaugeChargeRank);
+            writer.Write(member.MtcRecoveryRank);
+            writer.Write(member.DisarmRank);
+            writer.Write(member.GunHeroRank);
+            writer.Write(member.MtcStepAccumulator);
         }
         writer.Write(_items.Length);
         for (int i = 0; i < _items.Length; i++) writer.Write(_items[i]);
@@ -2302,6 +2508,23 @@ public sealed class Wild3World(int valueCount)
                 ForceChargeRank = version >= 21 ? reader.ReadInt32() : 0,
                 LifeChargeRank = version >= 21 ? reader.ReadInt32() : 0,
                 LuckBoostRank = version >= 21 ? reader.ReadInt32() : 0,
+                InoculationRank = version >= 22 ? reader.ReadInt32() : 0,
+                FocusRank = version >= 22 ? reader.ReadInt32() : 0,
+                TotalWardRank = version >= 22 ? reader.ReadInt32() : 0,
+                ElementalWardRank = version >= 22 ? reader.ReadInt32() : 0,
+                CriticalHitRank = version >= 22 ? reader.ReadInt32() : 0,
+                FinestArtsRank = version >= 22 ? reader.ReadInt32() : 0,
+                AutoReloadRank = version >= 22 ? reader.ReadInt32() : 0,
+                DefNullRank = version >= 22 ? reader.ReadInt32() : 0,
+                PowerCancelRank = version >= 22 ? reader.ReadInt32() : 0,
+                SosSupportRank = version >= 22 ? reader.ReadInt32() : 0,
+                SosInvisibleRank = version >= 22 ? reader.ReadInt32() : 0,
+                WeaknessRank = version >= 22 ? reader.ReadInt32() : 0,
+                EcnGaugeChargeRank = version >= 22 ? reader.ReadInt32() : 0,
+                MtcRecoveryRank = version >= 22 ? reader.ReadInt32() : 0,
+                DisarmRank = version >= 22 ? reader.ReadInt32() : 0,
+                GunHeroRank = version >= 22 ? reader.ReadInt32() : 0,
+                MtcStepAccumulator = version >= 22 ? reader.ReadInt32() : 0,
             });
         }
         if (version >= 2)
