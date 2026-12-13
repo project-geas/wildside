@@ -3760,7 +3760,7 @@ public partial class BattleScene : Control
         if (Battle is not { Outcome: Wild3BattleOutcome.Ongoing } battle) return 0;
         for (int i = 0; i < _content.World.Party.Count; i++)
         {
-            if (_content.World.Party[i].Hp <= 0 && battle.PartyReviveArcana(_activeMember, i, 30))
+            if (_content.World.Party[i].Hp <= 0 && battle.PartyReviveArcana(_activeMember, i, 8))
             {
                 int rev = _content.World.Party[i].Hp;
                 ShowDamagePopup($"REVIVE +{rev}!", new Color(1f, 0.90f, 0.32f), Wild3DrifterBattleClip.Arcana);
@@ -3776,7 +3776,7 @@ public partial class BattleScene : Control
             Wild3PartyMember m = _content.World.Party[i];
             if (m.Hp > 0 && m.MaxHp - m.Hp > mostMissing) { mostMissing = m.MaxHp - m.Hp; target = i; }
         }
-        int healed = battle.PartyHealArcana(_activeMember, target, 15);
+        int healed = battle.PartyHealArcana(_activeMember, target, 12);
         if (healed > 0) { ShowDamagePopup($"+{healed} HP", new Color(0.32f, 0.95f, 0.45f), Wild3DrifterBattleClip.Arcana); PlayBattleSfx(1); CounterAttack($"{_content.World.Party[_activeMember].Name} casts Heal Arcana (+{healed} HP)!"); AdvanceMember(); RefreshView(); }
         else _logLabel.Text = $"{_content.World.Party[_activeMember].Name} needs 15 FP for Heal Arcana!";
         return healed;

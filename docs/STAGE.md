@@ -2338,3 +2338,16 @@ from `batld04`; its source in the common VU1/GS path remains open.
     `MaxHP / 20 + 1` normally, `MaxHP / 10 + 1` under dark miasma, and `MaxHP / 5 + 1` when combined with Disease.
   - **Trapped Chest Damage (`0x231AD8`, `0x231C20`)**: `Wild3World.RetailChestTrapDamage` deals `(HP - 1) / 2`
     (non-lethal half of HP above 1).
+- **Retail Action Formula Table (`0x004DB580`), Revive/Ambrosia/Grav/Valiant, & Shop Sell Rules (Wave 18)**:
+  - **Revive Fruit (`Action #153`, Case 13 `0x210F78`) & Revive Arcana (`Action #36`, Case 2 `0x210628`)**: Revive
+    Fruit revives KO'd allies to `max(1, MaxHP / 4)` (`25%` MaxHP, `Wild3Battle.RetailReviveFruitHp`), while Revive
+    Arcana (`8` FP) revives to `1` HP (`-1` at `0x210714`).
+  - **Ambrosia (`Action #165`, Case 15 `0x21128C..0x2113DC`)**: restores `-9999` full HP, clears all status ailments,
+    and revives KO'd allies (`0x201320`).
+  - **Grav (`Action #44`, Case 3 `0x210780`) & Valiant Missing-HP Variance (Case 25 `0x2119F8`)**: Grav (`16` FP)
+    deals `min(targetHp / 2, casterMag * 20)` (`Wild3Battle.RetailGravDamage`), and Valiant folds missing HP inside
+    the `80..119%` variance roll.
+  - **Shop Sellability & Sell Price (`0x298BA0..0x298C50`)**: `Wild3Shop.IsRetailSellable` and `RetailSellPrice`
+    enforce `Price > 0`, reject `Warp Star` (`#106`) and `Dragon Fossil` (`#139`), and pay `ItemRecords[id].Price / 2`
+    (unaffected by the 50% buy discount). `Wild3World.RespecPersonalSkills` now refunds and clears all Wave 15
+    Personal Skills as well.

@@ -46,6 +46,7 @@ public static class Wild3ItemIds
     public const int MigrantSeal = 95;
     /// <summary>The item after the Migrant Seal, each held widening the encounter gauge by 10 (0x18CE70).</summary>
     public const int EncounterGaugeWidener = 96;
+    public const int WarpStar = 106;
     public const int DragonIdol = 134;
     public const int DragonFossil = 139;
     public const int ExFileKey = 97;
@@ -1940,7 +1941,11 @@ public sealed class Wild3World(int valueCount)
             + m.EagleEyeRank + m.LifebringerRank + m.AttBlockerRank + m.ResurrectionRank
             + m.FpSaveRank + m.RegenerationRank + m.RestorationRank + m.ArcanaBlockerRank + m.NecronomiconRank
             + m.SosGuardRank + m.SosCriticalRank + m.SosRfxBoostRank + m.SosFpBoostRank + m.SosPowerBoostRank
-            + m.ForceChargeRank + m.LifeChargeRank + m.LuckBoostRank;
+            + m.ForceChargeRank + m.LifeChargeRank + m.LuckBoostRank
+            + m.InoculationRank + m.FocusRank + m.TotalWardRank + m.ElementalWardRank
+            + m.CriticalHitRank + m.FinestArtsRank + m.AutoReloadRank + m.DefNullRank + m.PowerCancelRank
+            + m.SosSupportRank + m.SosInvisibleRank + m.WeaknessRank
+            + m.EcnGaugeChargeRank + m.MtcRecoveryRank + m.DisarmRank + m.GunHeroRank;
         if (refunded <= 0) return 0;
         m.MaxHp = Math.Max(50, m.MaxHp - m.HpUpRank * 15);
         m.Hp = Math.Min(m.Hp, m.MaxHp);
@@ -1951,6 +1956,11 @@ public sealed class Wild3World(int valueCount)
         m.FpSaveRank = m.RegenerationRank = m.RestorationRank = m.ArcanaBlockerRank = m.NecronomiconRank = 0;
         m.SosGuardRank = m.SosCriticalRank = m.SosRfxBoostRank = m.SosFpBoostRank = m.SosPowerBoostRank = 0;
         m.ForceChargeRank = m.LifeChargeRank = m.LuckBoostRank = 0;
+        m.InoculationRank = m.FocusRank = m.TotalWardRank = m.ElementalWardRank = 0;
+        m.CriticalHitRank = m.FinestArtsRank = m.AutoReloadRank = m.DefNullRank = m.PowerCancelRank = 0;
+        m.SosSupportRank = m.SosInvisibleRank = m.WeaknessRank = 0;
+        m.EcnGaugeChargeRank = m.MtcRecoveryRank = m.DisarmRank = m.GunHeroRank = 0;
+        m.MtcStepAccumulator = 0;
         m.PsPoints += refunded;
         return refunded;
     }
@@ -1969,12 +1979,12 @@ public sealed class Wild3World(int valueCount)
         }
     }
 
-    /// <summary>Revives a KO'd party member (<c>Hp == 0</c>) to 50% MaxHp using a Revive Fruit (item 3).</summary>
+    /// <summary>Revives a KO'd party member (<c>Hp == 0</c>) to retail 25% MaxHp (<c>SCUS_972.03</c> <c>0x210F78</c>) using a Revive Fruit (item 3).</summary>
     public bool ReviveMember(int memberIndex, int itemId = Wild3ItemIds.ReviveFruit)
     {
         if (itemId != Wild3ItemIds.ReviveFruit || !TryGetPartyMember(memberIndex, out Wild3PartyMember m)) return false;
         if (m.Hp > 0 || !TryConsumeItem(itemId)) return false;
-        m.Hp = Math.Max(1, m.MaxHp / 2);
+        m.Hp = Wild3Battle.RetailReviveFruitHp(m.MaxHp);
         m.Status = Wild3Status.None;
         return true;
     }
