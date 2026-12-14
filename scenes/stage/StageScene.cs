@@ -4139,7 +4139,7 @@ public partial class StageScene : Node3D
     {
         if (_eventVm is not { } vm || _eventImage is not { } stage) return;
         _eventHost = new Wild3Host(_content.World, _field, null, null, ["0"], [], _content.Catalog, _content.LoadMonsterStats, id => _content.LoadBgmTrack(id),
-            formation => _content.Executable?.FormationMonsters(formation) ?? []);
+            formation => _content.Executable?.FormationMonsters(formation) ?? [], _content.Executable, _content.LoadMonsterForms);
         WireCutsceneHostEvents(_eventHost);
         _eventHost.ActorMoveRequested += (actorId, move) =>
         {
@@ -5408,7 +5408,7 @@ public partial class StageScene : Node3D
         var hiddenActors = new List<Node3D>();
         // retail draws the battle on the battle map its arena number names: a script's own, or the room's (block 4's
         // first setting, 6 across Gob's Hideout) for a random battle and a script's 9998
-        if (arena is < 0 or 9998 && _map is { } arenaMap && StageSlice >= 0 && StageSlice < arenaMap.Slices.Count)
+        if (arena is < 0 or Wild3EventVm.RoomBattleMap or Wild3EventVm.RandomBattleMap && _map is { } arenaMap && StageSlice >= 0 && StageSlice < arenaMap.Slices.Count)
             arena = arenaMap.EncounterArea(arenaMap.Slices[StageSlice]);
         if (!InOverworld && arena >= 0 && _content.LoadBattleMap(arena) is { } battleMap)
             battle.FightOnMap(battleMap);
@@ -5438,6 +5438,22 @@ public partial class StageScene : Node3D
             if (GodotObject.IsInstanceValid(battle)) battle.QueueFree();
             if (_ecnLabel is not null) _ecnLabel.Visible = false;
             UpdateCompassHud();
+            // SCUS_972.03 0x233520..0x233558, 0x232E10..0x232EA4, 0x233CD4, 0x244320:
+            // Record Flag[2045]=1, V[108]=99(Victory)|1(Escape/Defeat), V[101]=turns, V[40]++, V[109]=0.
+            int turnsElapsed = battle.Battle?.Turn ?? 0;
+            _content.World.ApplyRetailBattleOutcome(outcome, turnsElapsed);
+            WriteScriptRegister(Wild3World.BattleResultRegister, outcome == Wild3BattleOutcome.Victory ? 99 : 1);
+            WriteScriptRegister(Wild3World.BattleResetRegister, 0);
+            WriteScriptRegister(Wild3World.BattleTurnsRegister, turnsElapsed);
+            WriteScriptRegister(Wild3World.BattleCountRegister, _content.World.ScriptRegisters[Wild3World.BattleCountRegister]);
+            if (_content.World.IsGunnerArenaActive)
+            {
+                _content.World.RestorePartyForGunnerArenaExit();
+                if (_bgmPlayer is not null) { _bgmPlayer.VolumeDb = _content.EffectiveBgmVolumeDb; _bgmPlayer.StreamPaused = false; }
+                if (_sfxPlayer is not null) _sfxPlayer.VolumeDb = _content.EffectiveSfxVolumeDb;
+                RefreshEcnHud();
+                return;
+            }
             if (outcome == Wild3BattleOutcome.Defeat)
             {
                 ReturnToTitle();

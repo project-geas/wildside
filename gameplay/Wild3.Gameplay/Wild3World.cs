@@ -1556,6 +1556,52 @@ public sealed class Wild3World(int valueCount)
     public const int GunnerJourneymanUnlockFlag = 608;
     public const int GunnerMasterUnlockFlag = 606;
 
+    /// <summary>Retail battle lifecycle flags &amp; Event VM result registers (<c>SCUS_972.03 0x1769A4, 0x232E10..0x233CD4, 0x244320</c>).</summary>
+    public const int BattleStartedFlag = 2043;
+    public const int BattleEndedFlag = 2045;
+    public const int GunnerArenaActiveFlag = 645;
+    public const int BattleCountRegister = 40;
+    public const int BattleTurnsRegister = 101;
+    public const int BattleResultRegister = 108;
+    public const int BattleResetRegister = 109;
+
+    /// <summary>True while a Gunner's Heaven Arena match is active (<c>Flag[645] != 0</c>, <c>SCUS_972.03 0x00232E14</c>).</summary>
+    public bool IsGunnerArenaActive =>
+        GunnerArenaActiveFlag < _values.Length && _values[GunnerArenaActiveFlag] != 0;
+
+    /// <summary>
+    /// Writes the retail battle-end contract to game flags and script registers (<c>SCUS_972.03 0x233520..0x233558</c>,
+    /// <c>0x232E24</c>, <c>0x232E84</c>, <c>0x233CD4</c>, <c>0x244320</c>): <c>Flag[2045]=1</c>,
+    /// <c>V[108]=99</c> on Victory else <c>1</c>, <c>V[101]=turnsElapsed</c>, <c>V[40]++</c>, <c>V[109]=0</c>.
+    /// </summary>
+    public void ApplyRetailBattleOutcome(Wild3BattleOutcome outcome, int turnsElapsed)
+    {
+        if (BattleEndedFlag < _values.Length) _values[BattleEndedFlag] = 1;
+        if (BattleResultRegister < ScriptRegisters.Count)
+            ScriptRegisters[BattleResultRegister] = outcome == Wild3BattleOutcome.Victory ? 99 : 1;
+        if (BattleResetRegister < ScriptRegisters.Count)
+            ScriptRegisters[BattleResetRegister] = 0;
+        if (BattleTurnsRegister < ScriptRegisters.Count)
+            ScriptRegisters[BattleTurnsRegister] = Math.Max(0, turnsElapsed);
+        if (BattleCountRegister < ScriptRegisters.Count)
+            ScriptRegisters[BattleCountRegister]++;
+    }
+
+    /// <summary>
+    /// Restores party HP/status/bullets when returning from a Gunner's Heaven Arena fight (<c>Flag[645] != 0</c>,
+    /// <c>SCUS_972.03 0x00232E14..0x00232E6C</c>), preventing arena defeat from triggering a Game Over.
+    /// </summary>
+    public void RestorePartyForGunnerArenaExit()
+    {
+        foreach (Wild3PartyMember m in _party)
+        {
+            m.Hp = m.MaxHp;
+            m.Mp = m.MaxMp;
+            m.Bullets = m.MaxBullets;
+            m.Status = Wild3Status.None;
+        }
+    }
+
     /// <summary>True when Guardian Medium <paramref name="mediumIndex"/> (0..7) has been awakened to Gold via flag <c>1976 + mediumIndex</c>.</summary>
     public bool IsMediumGolden(int mediumIndex) =>
         mediumIndex >= 0 && mediumIndex < GoldenMediumCount

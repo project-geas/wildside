@@ -4402,6 +4402,47 @@ public partial class BoundaryContracts : Node
                     || hkMachine.Variables[5] != (int)hkWorld.ActiveTool || hkVm.LastRequestedMovieId != 93)
                     throw new InvalidOperationException($"Global hooks 2081/2093/2094/2103 mismatch: V2={hkMachine.Variables[2]}, V3={hkMachine.Variables[3]}, V4={hkMachine.Variables[4]}, V5={hkMachine.Variables[5]}, movie={hkVm.LastRequestedMovieId}.");
             }
+            {
+                // Retail Battle-to-Script Result Contract (SCUS_972.03 0x1769A4, 0x233520, 0x232E14, 0x244320).
+                var boWorld = new Wild3World(2500);
+                boWorld.Party.Add(new Wild3PartyMember("Virginia", 100, 20, 10, 10, 10, 10));
+                boWorld.ApplyRetailBattleOutcome(Wild3BattleOutcome.Victory, turnsElapsed: 7);
+                if (boWorld[Wild3World.BattleEndedFlag] != 1
+                    || boWorld.ScriptRegisters[Wild3World.BattleResultRegister] != 99
+                    || boWorld.ScriptRegisters[Wild3World.BattleTurnsRegister] != 7
+                    || boWorld.ScriptRegisters[Wild3World.BattleCountRegister] != 1
+                    || boWorld.ScriptRegisters[Wild3World.BattleResetRegister] != 0)
+                    throw new InvalidOperationException("ApplyRetailBattleOutcome(Victory) did not match SCUS_972.03 0x233520.");
+                boWorld.ApplyRetailBattleOutcome(Wild3BattleOutcome.Defeat, turnsElapsed: 25);
+                if (boWorld.ScriptRegisters[Wild3World.BattleResultRegister] != 1
+                    || boWorld.ScriptRegisters[Wild3World.BattleCountRegister] != 2)
+                    throw new InvalidOperationException("ApplyRetailBattleOutcome(Defeat) did not write V[108]=1.");
+                boWorld[Wild3World.GunnerArenaActiveFlag] = 1;
+                boWorld.Party[0].Hp = 0;
+                boWorld.Party[0].Status = Wild3Status.Poison;
+                if (!boWorld.IsGunnerArenaActive)
+                    throw new InvalidOperationException("IsGunnerArenaActive did not read Flag[645].");
+                boWorld.RestorePartyForGunnerArenaExit();
+                if (boWorld.Party[0].Hp != boWorld.Party[0].MaxHp || boWorld.Party[0].Status != Wild3Status.None)
+                    throw new InvalidOperationException("RestorePartyForGunnerArenaExit did not restore party HP/status.");
+
+                // OpEffectBattle (0x1C) sets Flag[2043] when mode != 255, skips Flag[2043] when mode == 255.
+                var bVm = new Wild3EventVm(boWorld);
+                var bHost = new FlagMapHost();
+                var bMachine = bVm.Create(bHost);
+                var bProg = new ScriptProgram(Wild3EventVm.Name, "op1c_flag2043", 0x00700000, new byte[] { 0x1C, 0x12, 0x00, 0x06, 0x00, 0x00, 0x00 }, [0], 0);
+                bMachine.Start(bProg, 0);
+                bMachine.Run();
+                if (bHost.GetGameValue(Wild3World.BattleStartedFlag) != 1)
+                    throw new InvalidOperationException("OpEffectBattle (mode=0) did not set Flag[2043]=1.");
+                var bHost255 = new FlagMapHost();
+                var bMachine255 = bVm.Create(bHost255);
+                var bProg255 = new ScriptProgram(Wild3EventVm.Name, "op1c_mode255", 0x00700000, new byte[] { 0x1C, 0x12, 0x00, 0x06, 0x00, 0xFF, 0x00 }, [0], 0);
+                bMachine255.Start(bProg255, 0);
+                bMachine255.Run();
+                if (bHost255.GetGameValue(Wild3World.BattleStartedFlag) != 0)
+                    throw new InvalidOperationException("OpEffectBattle (mode=255) must skip setting Flag[2043].");
+            }
             GD.Print("BOUNDARY_CONTRACTS_OK: the script libraries name no engine type; the interpreter runs, budgets, calls and faults with the script address; the scanner lists the opcodes a program uses");
             GetTree().Quit(0);
         }

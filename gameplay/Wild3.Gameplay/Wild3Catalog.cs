@@ -260,7 +260,7 @@ public sealed class Wild3Catalog
     }
 
     /// <summary>Creates an enemy combatant for <paramref name="monsterId"/> using retail <c>BTLMON.BIN</c> stats when provided.</summary>
-    public Wild3Enemy CreateEnemy(int monsterId, Wild3MonsterStats? stats = null)
+    public Wild3Enemy CreateEnemy(int monsterId, Wild3MonsterStats? stats = null, IReadOnlyList<Wild3MonsterStats>? forms = null)
     {
         int id = Math.Clamp(monsterId, 0, MonsterNames.Count - 1);
         string name = MonsterNames[id].Length > 0 ? MonsterNames[id] : $"Monster {id}";
@@ -270,6 +270,7 @@ public sealed class Wild3Catalog
                 Actions = (s.Actions ?? []).Where(a => a < SkillNames.Count && SkillNames[a].Length > 0).Select(a => SkillNames[a]).ToArray(),
                 ActionIds = s.Actions ?? [],
                 AiRules = s.AiRules ?? [],
+                Forms = forms is { Count: > 0 } ? forms : [s],
                 UndeadRate = s.UndeadRate,
                 EraserRate = s.EraserRate,
                 GravRate = s.GravRate,
