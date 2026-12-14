@@ -4399,7 +4399,7 @@ public partial class BoundaryContracts : Node
                 hkMachine.Start(prog, 0);
                 hkMachine.Run();
                 if (hkMachine.Variables[2] != 19 || hkMachine.Variables[3] != 1 || hkMachine.Variables[4] != 0
-                    || hkMachine.Variables[5] != (int)hkWorld.ActiveTool || hkVm.LastRequestedMovieId != 93)
+                    || hkMachine.Variables[5] != hkWorld.ActiveDrifterRetailToolId || hkVm.LastRequestedMovieId != 93)
                     throw new InvalidOperationException($"Global hooks 2081/2093/2094/2103 mismatch: V2={hkMachine.Variables[2]}, V3={hkMachine.Variables[3]}, V4={hkMachine.Variables[4]}, V5={hkMachine.Variables[5]}, movie={hkVm.LastRequestedMovieId}.");
             }
             {
@@ -4442,6 +4442,27 @@ public partial class BoundaryContracts : Node
                 bMachine255.Run();
                 if (bHost255.GetGameValue(Wild3World.BattleStartedFlag) != 0)
                     throw new InvalidOperationException("OpEffectBattle (mode=255) must skip setting Flag[2043].");
+            }
+            {
+                // Retail Field Tool ID mapping (0x002D6478) & World Map Directory flag queries (0x002F0860).
+                if (Wild3World.ToRetailToolId(Wild3Tool.Tindercrest) != 0
+                    || Wild3World.ToRetailToolId(Wild3Tool.GaleCrest) != 1
+                    || Wild3World.ToRetailToolId(Wild3Tool.Boomerang) != 3
+                    || Wild3World.ToRetailToolId(Wild3Tool.Radar) != 4
+                    || Wild3World.ToRetailToolId(Wild3Tool.Accelerator) != 5
+                    || Wild3World.ToRetailToolId(Wild3Tool.Lighter) != 8
+                    || Wild3World.ToRetailToolId(Wild3Tool.KramerDolls) != 11
+                    || Wild3World.ResolveRetailToolName(Wild3Tool.Lighter) != "Grappling Hook"
+                    || Wild3World.ResolveRetailToolName(Wild3Tool.Accelerator) != "Radical Sneakers")
+                    throw new InvalidOperationException("Retail Field Tool mapping (0x002D6478) mismatch.");
+                var wmWorld = new Wild3World(4096);
+                var gobEntry = new Wild3WorldMapEntry(Wild3WorldMapCategory.DungeonOrRuin, 3613, 239, 19, 14, "Gob's Hideout");
+                if (wmWorld.IsWorldMapEntryDiscovered(gobEntry))
+                    throw new InvalidOperationException("WorldMapEntry should start undiscovered.");
+                wmWorld.DiscoverWorldMapEntry(gobEntry);
+                wmWorld[239] = 1;
+                if (!wmWorld.IsWorldMapEntryDiscovered(gobEntry) || !wmWorld.IsWorldMapEntryCleared(gobEntry))
+                    throw new InvalidOperationException("WorldMapEntry discovery/cleared retail flags (3613/239) mismatch.");
             }
             GD.Print("BOUNDARY_CONTRACTS_OK: the script libraries name no engine type; the interpreter runs, budgets, calls and faults with the script address; the scanner lists the opcodes a program uses");
             GetTree().Quit(0);

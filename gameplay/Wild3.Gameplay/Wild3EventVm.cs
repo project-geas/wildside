@@ -986,9 +986,9 @@ public sealed class Wild3EventVm
                 }
                 break;
             case 2081:
-                // SCUS_972.03 0x001af7e0: reads active player field tool byte (*(u8*)(player + 328)) into V[0].
+                // SCUS_972.03 0x001af7e0: reads active player retail tool index (0..11, 0x002D6478) into V[0].
                 if (context.Variables.Count > 0 && _world is not null)
-                    context.Variables[0] = (int)_world.ActiveTool;
+                    context.Variables[0] = _world.ActiveDrifterRetailToolId;
                 break;
             case 2093:
                 // SCUS_972.03 0x001b1370: reads actor V[1]'s active animation/state halfword (+196) into V[0].

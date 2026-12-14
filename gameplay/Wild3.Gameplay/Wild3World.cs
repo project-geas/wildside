@@ -3021,7 +3021,71 @@ public sealed class Wild3World(int valueCount)
     }
 
     /// <summary>Returns the currently equipped field Tool for <see cref="ActiveLeaderIndex"/>.</summary>
-    public Wild3Tool ActiveTool => ResolveMemberTools(ActiveLeaderIndex)[GetActiveToolSlot(ActiveLeaderIndex)];
+    public Wild3Tool ActiveTool
+    {
+        get
+        {
+            int drifter = ActiveLeaderDrifterId;
+            int slot = drifter >= 0 && drifter < 4 ? drifter : Math.Clamp(ActiveLeaderIndex, 0, 3);
+            return ResolveMemberTools(slot)[GetActiveToolSlot(slot)];
+        }
+    }
+
+    /// <summary>
+    /// Converts <paramref name="tool"/> to its exact <c>SCUS_972.03 0x002D6478</c> retail tool index (<c>0..11</c>):
+    /// Virginia 0=Tindercrest, 1=Galecrest, 2=Changecrest; Jet 3=Boomerang, 4=Radar, 5=Radical Sneakers;
+    /// Clive 6=Bomb, 7=Mighty Gloves, 8=Grappling Hook; Gallows 9=Freezer Doll, 10=Steady Doll, 11=Kramer Dolls.
+    /// </summary>
+    public static int ToRetailToolId(Wild3Tool tool) => tool switch
+    {
+        Wild3Tool.Tindercrest => 0,
+        Wild3Tool.GaleCrest => 1,
+        Wild3Tool.ChangeCrest => 2,
+        Wild3Tool.Boomerang => 3,
+        Wild3Tool.Radar or Wild3Tool.Detector => 4,
+        Wild3Tool.Accelerator => 5,
+        Wild3Tool.Bombs => 6,
+        Wild3Tool.MightyGloves => 7,
+        Wild3Tool.Lighter => 8,
+        Wild3Tool.Freezer => 9,
+        Wild3Tool.SteadyDoll => 10,
+        Wild3Tool.KramerDolls => 11,
+        _ => 0,
+    };
+
+    /// <summary>Retail <c>SCUS_972.03 0x002D6478</c> tool index (<c>0..11</c>) of the active leader's equipped tool (queried by Hook 2081).</summary>
+    public int ActiveDrifterRetailToolId => ToRetailToolId(ActiveTool);
+
+    /// <summary>Resolves the retail display name for <paramref name="tool"/> from <c>SCUS_972.03 0x002D6478</c>.</summary>
+    public static string ResolveRetailToolName(Wild3Tool tool, Wild3Executable? executable = null)
+    {
+        int id = ToRetailToolId(tool);
+        if (executable is not null && id >= 0 && id < executable.FieldToolNames.Count && executable.FieldToolNames[id].Length > 0)
+            return executable.FieldToolNames[id];
+        return id switch
+        {
+            0 => "Tindercrest", 1 => "Galecrest", 2 => "Changecrest",
+            3 => "Boomerang", 4 => "Radar", 5 => "Radical Sneakers",
+            6 => "Bomb", 7 => "Mighty Gloves", 8 => "Grappling Hook",
+            9 => "Freezer Doll", 10 => "Steady Doll", 11 => "Kramer Dolls",
+            _ => tool.ToString(),
+        };
+    }
+
+    /// <summary>True when retail World Map entry <paramref name="entry"/> (<c>0x002F0860</c>) has its discovery flag set.</summary>
+    public bool IsWorldMapEntryDiscovered(Wild3WorldMapEntry entry) =>
+        entry.DiscoveryFlag >= 0 && entry.DiscoveryFlag < _values.Length && _values[entry.DiscoveryFlag] != 0;
+
+    /// <summary>True when retail World Map entry <paramref name="entry"/> (<c>0x002F0860</c>) has its cleared/visited flag set.</summary>
+    public bool IsWorldMapEntryCleared(Wild3WorldMapEntry entry) =>
+        entry.ClearedFlag >= 0 && entry.ClearedFlag < _values.Length && _values[entry.ClearedFlag] != 0;
+
+    /// <summary>Marks retail World Map entry <paramref name="entry"/> (<c>0x002F0860</c>) discovered by setting its retail discovery flag.</summary>
+    public void DiscoverWorldMapEntry(Wild3WorldMapEntry entry)
+    {
+        if (entry.DiscoveryFlag >= 0 && entry.DiscoveryFlag < _values.Length)
+            _values[entry.DiscoveryFlag] = 1;
+    }
 
     /// <summary>True when EX File alternate Drifter outfits are enabled (requires <see cref="Wild3ExUnlock.Costumes"/>).</summary>
     public bool AlternateCostumesActive { get; private set; }

@@ -3417,6 +3417,16 @@ public partial class StageScene : Node3D
             string tag = found ? $"[{FilgaiaLandmarkStages[i]}]  {FilgaiaLandmarkCoords[i]}  {(here ? "[HERE]" : "[READY]")}" : "[HIDDEN - Radar L2]";
             lines.Add($"{cursor} {i + 1}. {title,-23} {tag}");
         }
+        if (_content.Executable is { WorldMapDirectory.Count: > 0 } wmExe)
+        {
+            int wmFound = 0, wmCleared = 0;
+            foreach (Wild3WorldMapEntry entry in wmExe.WorldMapDirectory)
+            {
+                if (_content.World.IsWorldMapEntryDiscovered(entry)) wmFound++;
+                if (_content.World.IsWorldMapEntryCleared(entry)) wmCleared++;
+            }
+            lines.Add($"Filgaia Directory (0x2F0860): {wmFound}/{wmExe.WorldMapDirectory.Count} Discovered   {wmCleared}/{wmExe.WorldMapDirectory.Count} Cleared");
+        }
         lines.Add("----------------------------------------------------------------");
         if (_worldMapSelection >= 0 && _worldMapSelection < FilgaiaLandmarks.Length)
         {
