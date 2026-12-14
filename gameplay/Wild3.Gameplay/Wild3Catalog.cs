@@ -269,6 +269,7 @@ public sealed class Wild3Catalog
             {
                 Actions = (s.Actions ?? []).Where(a => a < SkillNames.Count && SkillNames[a].Length > 0).Select(a => SkillNames[a]).ToArray(),
                 ActionIds = s.Actions ?? [],
+                AiRules = s.AiRules ?? [],
                 UndeadRate = s.UndeadRate,
                 EraserRate = s.EraserRate,
                 GravRate = s.GravRate,
