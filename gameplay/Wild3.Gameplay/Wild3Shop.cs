@@ -49,6 +49,113 @@ public sealed class Wild3Shop(IReadOnlyList<Wild3ShopEntry> stock)
         return new Wild3Shop(entries);
     }
 
+    /// <summary>Retail World Screen item ID (<c>0x1F</c>): hidden from the town shop once owned (<c>SCUS_972.03 0x2986B0</c>).</summary>
+    public const int WorldScreenItemId = 0x1F;
+
+    /// <summary>Retail game flag (<c>0x79A</c>) hiding EX File Key (<c>#97</c>) in the Black Market once acquired (<c>0x298A08</c>).</summary>
+    public const int ExFileKeyPurchasedFlag = 0x79A;
+
+    /// <summary>Retail base game-flag offset (<c>itemId + 0xF3B</c>) unlocking discovered Ward Gears in the Black Market (<c>0x298998</c>).</summary>
+    public const int BlackMarketGearFlagOffset = 0xF3B;
+
+    /// <summary>
+    /// Retail Black Market buy price (<c>SCUS_972.03 0x298A80..0x298AA0</c> + <c>0x18CF00</c>):
+    /// multiplies <c>|Price|</c> by 50, caps at 9,999,999, and halves when item <c>0x9A</c> is held.
+    /// </summary>
+    public static int RetailBlackMarketPrice(int rawPrice, bool hasDiscountItem = false)
+    {
+        long scaled = Math.Abs((long)rawPrice) * 50L;
+        int capped = (int)Math.Min(9_999_999L, scaled);
+        return Wild3Executable.EffectiveBuyPrice(capped, hasDiscountItem);
+    }
+
+    /// <summary>
+    /// Retail Black Market unlock check (<c>SCUS_972.03 0x298800..0x2989CC</c> and <c>0x298A00..0x298A14</c>).
+    /// </summary>
+    public static bool IsRetailBlackMarketItemUnlocked(
+        int itemId,
+        Wild3World world,
+        Func<int, bool>? hasGameFlag = null,
+        int healBerryGardenCount = 0,
+        int potionBerryGardenCount = 0,
+        int reviveFruitGardenCount = 0)
+    {
+        bool HasFlag(int flag) => hasGameFlag is not null
+            ? hasGameFlag(flag)
+            : (flag >= 0 && flag < world.ValueCount && world[flag] != 0);
+
+        switch (itemId)
+        {
+            case Wild3ItemIds.DragonFossil: // 0x8B (139)
+            case Wild3ItemIds.WarpStar:     // 0x6A (106)
+                return true;
+            case Wild3ItemIds.ExFileKey:    // 0x61 (97): hidden once flag 0x79A is set
+                return !HasFlag(ExFileKeyPurchasedFlag);
+            case Wild3ItemIds.HealBerry:    // 0x00: Secret Garden Heal Berry crop == 100
+                return healBerryGardenCount >= 100;
+            case Wild3ItemIds.PotionBerry:  // 0x01: Secret Garden Potion Berry crop == 100
+                return potionBerryGardenCount >= 100;
+            case Wild3ItemIds.ReviveFruit:  // 0x03: Secret Garden Revive Fruit crop == 100
+                return reviveFruitGardenCount >= 100;
+            case Wild3ItemIds.GimelCoin:    // 0x18 (24): unlocked while holding Relic Coin (#25 / 0x19)
+                return world.GetItemCount(Wild3ItemIds.RelicCoin) > 0;
+            case Wild3ItemIds.GrowthEgg:    // 0x22 (34): unlocked when sum of party levels >= 50 (0x32)
+            {
+                int levelSum = 0;
+                for (int i = 0; i < Math.Min(4, world.Party.Count); i++)
+                    levelSum += world.Party[i].Level;
+                return levelSum >= 50;
+            }
+            case >= 0x25 and <= 0x2C:       // Status Ward Gears (#37..#44)
+            case 0x2E:                      // Holy Grail (#46)
+            case >= 0x30 and <= 0x37:       // Elemental Ward Rings (#48..#55)
+                return HasFlag(itemId + BlackMarketGearFlagOffset) || world.GetItemCount(itemId) > 0;
+            default:
+                return false;
+        }
+    }
+
+    /// <summary>
+    /// Builds the exact retail Town Item Shop (<c>SCUS_972.03 0x002F1FF0</c>, <c>0x298690</c>), pricing items from
+    /// <see cref="Wild3Executable.ItemRecords"/> and omitting <c>World Screen</c> (<c>#31</c>) once owned.
+    /// </summary>
+    public static Wild3Shop CreateRetailItemShop(Wild3Executable executable, Wild3World world)
+    {
+        bool hasDiscount = world.GetItemCount(0x9A) > 0;
+        var entries = new List<Wild3ShopEntry>(executable.RetailItemShopIds.Count);
+        foreach (int id in executable.RetailItemShopIds)
+        {
+            if (id < 0 || id >= executable.ItemRecords.Count) continue;
+            if (id == WorldScreenItemId && world.GetItemCount(id) > 0) continue;
+            entries.Add(new Wild3ShopEntry(id, Wild3Executable.EffectiveBuyPrice(executable.ItemRecords[id].Price, hasDiscount)));
+        }
+        return new Wild3Shop(entries);
+    }
+
+    /// <summary>
+    /// Builds the exact retail Black Market (<c>SCUS_972.03 0x002F2010</c>, <c>0x2989D0</c>), applying the 50x price
+    /// markup (<c>0x298A80..0x298AA0</c>) and retail unlock filter (<c>0x298800</c>).
+    /// </summary>
+    public static Wild3Shop CreateRetailBlackMarket(
+        Wild3Executable executable,
+        Wild3World world,
+        Func<int, bool>? hasGameFlag = null,
+        int healBerryGardenCount = 0,
+        int potionBerryGardenCount = 0,
+        int reviveFruitGardenCount = 0)
+    {
+        bool hasDiscount = world.GetItemCount(0x9A) > 0;
+        var entries = new List<Wild3ShopEntry>(executable.RetailBlackMarketIds.Count);
+        foreach (int id in executable.RetailBlackMarketIds)
+        {
+            if (id < 0 || id >= executable.ItemRecords.Count) continue;
+            if (!IsRetailBlackMarketItemUnlocked(id, world, hasGameFlag, healBerryGardenCount, potionBerryGardenCount, reviveFruitGardenCount))
+                continue;
+            entries.Add(new Wild3ShopEntry(id, RetailBlackMarketPrice(executable.ItemRecords[id].Price, hasDiscount)));
+        }
+        return new Wild3Shop(entries);
+    }
+
     /// <summary>Standard Filgaia frontier town item shop stock (Heal Berry, Potion Berry, Revive Fruit, Antidote, Gimel Coin).</summary>
     public static Wild3Shop CreateDefaultTownShop(IReadOnlyList<Wild3ItemRecord>? items = null, bool hasDiscountItem = false) =>
         items is { Count: > 0 }
@@ -114,6 +221,12 @@ public sealed class Wild3Shop(IReadOnlyList<Wild3ShopEntry> stock)
         if (world.Gella < totalCost) return false;
         world.Gella -= (int)totalCost;
         world.SetItemCount(entry.ItemId, current + quantity);
+        if (entry.ItemId == Wild3ItemIds.ExFileKey)
+        {
+            world.AwardExFileKey(quantity);
+            if (ExFileKeyPurchasedFlag < world.ValueCount)
+                world[ExFileKeyPurchasedFlag] = 1;
+        }
         return true;
     }
 

@@ -452,6 +452,18 @@ public sealed class Wild3Executable
     public IReadOnlyList<int> DrifterStartLevels { get; }
 
     /// <summary>Where the table of experience is kept, and how many levels it reaches.</summary>
+    /// <summary>Retail Town Item Shop stock table (<c>-1</c>-terminated <c>int16</c> item IDs, read by <c>0x2987D0</c>).</summary>
+    public const uint RetailItemShopTableAddress = 0x002F1FF0;
+
+    /// <summary>Retail Black Market stock table (<c>-1</c>-terminated <c>int16</c> item IDs, read by <c>0x298B38</c>).</summary>
+    public const uint RetailBlackMarketTableAddress = 0x002F2010;
+
+    /// <summary>Retail Town Item Shop item IDs decoded directly from <c>SCUS_972.03 0x002F1FF0</c> (11 entries).</summary>
+    public IReadOnlyList<int> RetailItemShopIds { get; }
+
+    /// <summary>Retail Black Market item IDs decoded directly from <c>SCUS_972.03 0x002F2010</c> (25 entries).</summary>
+    public IReadOnlyList<int> RetailBlackMarketIds { get; }
+
     public const uint ExperienceTableAddress = 0x004DBB34;
     public const int ExperienceLevels = 99;
 
@@ -683,6 +695,8 @@ public sealed class Wild3Executable
         _formations = bytes.AsSpan(formations, FormationCount * FormationBytes).ToArray();
         StageRegions = ReadStageRegions(bytes);
         StageImages = ReadStageImages(bytes);
+        RetailItemShopIds = ReadTerminatedItemIds(bytes, RetailItemShopTableAddress);
+        RetailBlackMarketIds = ReadTerminatedItemIds(bytes, RetailBlackMarketTableAddress);
         StageChanges = Wild3StageSlots.ReadChanges(
             bytes.AsSpan(SegmentOffset, SegmentSize),
             LoadAddress,
@@ -805,5 +819,21 @@ public sealed class Wild3Executable
             images[index] = sector * SectorBytes;
         }
         return images;
+    }
+
+    /// <summary>Reads a <c>-1</c>-terminated sequence of signed 16-bit retail item IDs from the executable.</summary>
+    private static int[] ReadTerminatedItemIds(byte[] bytes, uint virtualAddress)
+    {
+        int offset = OffsetOf(virtualAddress);
+        if (offset < 0 || offset + 2 > bytes.Length)
+            throw new InvalidDataException($"The executable is too small to hold the shop table at 0x{virtualAddress:X8}.");
+        var ids = new List<int>(32);
+        for (int pos = offset; pos + 2 <= bytes.Length; pos += 2)
+        {
+            short id = BinaryPrimitives.ReadInt16LittleEndian(bytes.AsSpan(pos, 2));
+            if (id < 0) break;
+            ids.Add(id);
+        }
+        return ids.ToArray();
     }
 }
