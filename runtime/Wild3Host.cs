@@ -30,6 +30,7 @@ public sealed class Wild3Host : IWildArmsHost
     private readonly Wild3Catalog? _catalog;
     private readonly Func<int, Wild3MonsterStats?>? _monsterStatsLoader;
     private readonly Func<int, AudioStream?>? _bgmLoader;
+    private readonly Wild3Executable? _executable;
 
     /// <param name="world">The campaign state the script's values live in.</param>
     /// <param name="field">The field scene the script moves actors in, when one is running.</param>
@@ -37,7 +38,7 @@ public sealed class Wild3Host : IWildArmsHost
     /// <param name="scenes">The engine's scene owner.</param>
     /// <param name="actors">The engine's actor id for each of the script's actor numbers.</param>
     /// <param name="sounds">The sound each of the game's sound numbers plays.</param>
-    public Wild3Host(Wild3World world, FieldScene? field, AudioDirector? audio, SceneManager? scenes, string[] actors, AudioStream[] sounds, Wild3Catalog? catalog = null, Func<int, Wild3MonsterStats?>? monsterStatsLoader = null, Func<int, AudioStream?>? bgmLoader = null, Func<int, IReadOnlyList<int>>? formationMonsters = null)
+    public Wild3Host(Wild3World world, FieldScene? field, AudioDirector? audio, SceneManager? scenes, string[] actors, AudioStream[] sounds, Wild3Catalog? catalog = null, Func<int, Wild3MonsterStats?>? monsterStatsLoader = null, Func<int, AudioStream?>? bgmLoader = null, Func<int, IReadOnlyList<int>>? formationMonsters = null, Wild3Executable? executable = null)
     {
         _formationMonsters = formationMonsters;
         _world = world;
@@ -49,6 +50,7 @@ public sealed class Wild3Host : IWildArmsHost
         _catalog = catalog;
         _monsterStatsLoader = monsterStatsLoader;
         _bgmLoader = bgmLoader;
+        _executable = executable;
     }
 
     /// <summary>How many things the script has named.</summary>
@@ -287,7 +289,10 @@ public sealed class Wild3Host : IWildArmsHost
             Wild3MonsterStats? stats = _monsterStatsLoader?.Invoke(monster);
             enemies.Add(_catalog is not null ? _catalog.CreateEnemy(monster, stats) : new Wild3Enemy($"Monster {monster}", 60, 14, 6, 40, 35, monsterId: monster));
         }
-        ActiveBattle = new Wild3Battle(formation, _world, enemies);
+        bool? formationBoss = _executable is { } exe
+            ? exe.FormationIsBoss(formation) || exe.FormationEscapeBlocked(formation)
+            : null;
+        ActiveBattle = new Wild3Battle(formation, _world, enemies, isBossBattle: formationBoss, actions: _executable?.Actions, mediumStatBonuses: _executable?.MediumStatBonuses);
         BattleStarted?.Invoke(formation, ActiveBattle);
     }
 
