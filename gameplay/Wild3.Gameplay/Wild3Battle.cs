@@ -311,6 +311,30 @@ public sealed class Wild3Battle
     public IReadOnlyList<string> Log => _log;
     public bool IsHorsebackBattle { get; }
     public bool IsSandcraftBattle { get; }
+
+    /// <summary>Retail Sandcraft ATT/SHT bonus (<c>SCUS_972.03 0x0018DB30</c>) for Drifter slot <paramref name="memberIndex"/>.</summary>
+    private int SandcraftAttackBonus(int memberIndex)
+    {
+        if (!IsSandcraftBattle) return 0;
+        int legacy = World.SandcraftCannonLevel * 12;
+        return World.HasRetailSandcraftParts ? World.ComputeSandcraftBattleBonus(memberIndex).Sht + legacy : legacy;
+    }
+
+    /// <summary>Retail Sandcraft DEF bonus (<c>SCUS_972.03 0x0018DBE8</c>) for Drifter slot <paramref name="memberIndex"/>.</summary>
+    private int SandcraftDefenseBonus(int memberIndex)
+    {
+        if (!IsSandcraftBattle) return 0;
+        int legacy = World.SandcraftHullLevel * 10;
+        return World.HasRetailSandcraftParts ? World.ComputeSandcraftBattleBonus(memberIndex).Def + legacy : legacy;
+    }
+
+    /// <summary>Retail Sandcraft MGR bonus (<c>SCUS_972.03 0x0018DBE8</c>) for Drifter slot <paramref name="memberIndex"/>.</summary>
+    private int SandcraftMgrBonus(int memberIndex)
+    {
+        if (!IsSandcraftBattle) return 0;
+        int legacy = World.SandcraftHullLevel * 10;
+        return World.HasRetailSandcraftParts ? World.ComputeSandcraftBattleBonus(memberIndex).Mgr + legacy : legacy;
+    }
     public bool IsLombardiaBattle { get; }
     public int Turn { get; private set; }
     public Wild3BattleOutcome Outcome { get; private set; } = Wild3BattleOutcome.Ongoing;
@@ -1701,7 +1725,7 @@ public sealed class Wild3Battle
         if (IsLombardiaBattle) effAtk += 10 + World.LombardiaLevel * 10;
         if (IsSandcraftBattle)
         {
-            effAtk += World.SandcraftCannonLevel * 12;
+            effAtk += SandcraftAttackBonus(memberIndex);
             switch (World.SandcraftWeapon)
             {
                 case Wild3SandcraftWeapon.Torpedo:
@@ -1782,7 +1806,7 @@ public sealed class Wild3Battle
         int shots = actor.Bullets;
         actor.Bullets = 0;
         actor.Fp -= fpCost;
-        int effAtk = actor.Attack + MediumBonus(actor).Atp + (IsSandcraftBattle ? World.SandcraftCannonLevel * 12 : 0) + (IsLombardiaBattle ? 10 + World.LombardiaLevel * 10 : 0);
+        int effAtk = actor.Attack + MediumBonus(actor).Atp + SandcraftAttackBonus(memberIndex) + (IsLombardiaBattle ? 10 + World.LombardiaLevel * 10 : 0);
         int effDef = target.DefenseHalved ? target.Defense / 2 : target.Defense;
         if (TryRollDefNull(actor)) effDef = 0;
         bool hyper = _hyper.Remove(memberIndex);
@@ -1839,7 +1863,7 @@ public sealed class Wild3Battle
         LastAutoReloadTriggered = false;
         actor.Bullets -= shots;
         actor.Fp -= shots * fpPerBullet;
-        int effAtk = actor.Attack + MediumBonus(actor).Atp + (IsSandcraftBattle ? World.SandcraftCannonLevel * 12 : 0) + (IsLombardiaBattle ? 10 + World.LombardiaLevel * 10 : 0);
+        int effAtk = actor.Attack + MediumBonus(actor).Atp + SandcraftAttackBonus(memberIndex) + (IsLombardiaBattle ? 10 + World.LombardiaLevel * 10 : 0);
         int effDef = target.DefenseHalved ? target.Defense / 2 : target.Defense;
         if (TryRollDefNull(actor)) effDef = 0;
         bool hyper = _hyper.Remove(memberIndex);
@@ -2240,7 +2264,7 @@ public sealed class Wild3Battle
             EvaluateOutcome();
             return 0;
         }
-        int effDef = target.Defense + Wild3World.ResolveGear(target.EquippedGearId).BonusDefense + targetMed.Dfp + (IsSandcraftBattle ? World.SandcraftHullLevel * 10 : 0) + (IsLombardiaBattle ? 12 + World.LombardiaLevel * 10 : 0);
+        int effDef = target.Defense + Wild3World.ResolveGear(target.EquippedGearId).BonusDefense + targetMed.Dfp + SandcraftDefenseBonus(memberIndex) + (IsLombardiaBattle ? 12 + World.LombardiaLevel * 10 : 0);
         // SCUS_972.03 0x00207B44..0x00207B94: Horseback battle multiplies DEF by 1.25f
         if (IsHorsebackBattle) effDef = RetailHorsebackStat(effDef);
         int atk = actor.AttackHalved ? actor.Attack / 2 : actor.Attack;
@@ -2295,7 +2319,7 @@ public sealed class Wild3Battle
             if (target.CounterRank > 0 && counterAllowed && target.Bullets > 0 && actor.Alive && !counterIncapacitated)
             {
                 target.Bullets--;
-                int ctrAtk = target.Attack + targetMed.Atp + (IsSandcraftBattle ? World.SandcraftCannonLevel * 12 : 0) + (IsLombardiaBattle ? 10 + World.LombardiaLevel * 10 : 0);
+                int ctrAtk = target.Attack + targetMed.Atp + SandcraftAttackBonus(memberIndex) + (IsLombardiaBattle ? 10 + World.LombardiaLevel * 10 : 0);
                 int ctrDef = actor.DefenseHalved ? actor.Defense / 2 : actor.Defense;
                 int ctrPower = AttackPower + Math.Max(0, target.AttackerRank);
                 int counterDmg = Math.Max(0, ctrAtk * ctrPower - ctrDef) * (80 + _random.Next(40)) / 100;
@@ -2351,7 +2375,7 @@ public sealed class Wild3Battle
         int rawMag = actor.MagicHalved ? actor.Magic / 2 : actor.Magic;
         int rawAtk = actor.AttackHalved ? actor.Attack / 2 : actor.Attack;
         int power = Math.Max(rawMag, rawAtk);
-        int effMgr = target.SpellDefense + Wild3World.ResolveGear(target.EquippedGearId).BonusDefense + MediumBonus(target).Mgr + (IsSandcraftBattle ? World.SandcraftHullLevel * 10 : 0) + (IsLombardiaBattle ? 12 + World.LombardiaLevel * 10 : 0);
+        int effMgr = target.SpellDefense + Wild3World.ResolveGear(target.EquippedGearId).BonusDefense + MediumBonus(target).Mgr + SandcraftMgrBonus(memberIndex) + (IsLombardiaBattle ? 12 + World.LombardiaLevel * 10 : 0);
         if (actor.Enraged) power = power * 5 / 4;
         if (actor.Charged) { power = power * 3 / 2; actor.Charged = false; }
         // the executable's spell (0x212458, 0x212A48, 0x212B48): (MAG x power x m / 16 - MGR) x 3/4 at 80 to 119 percent,
@@ -2759,7 +2783,7 @@ public sealed class Wild3Battle
         if (!TryResolvePartyAndEnemy(memberIndex, enemyIndex, out Wild3PartyMember actor, out Wild3Enemy target, fpCost) || actor.Bullets <= 0) return 0;
         actor.Bullets--;
         actor.Fp -= fpCost;
-        int effAtk = actor.Attack + MediumBonus(actor).Atp + (IsSandcraftBattle ? World.SandcraftCannonLevel * 12 : 0) + (IsLombardiaBattle ? 10 + World.LombardiaLevel * 10 : 0);
+        int effAtk = actor.Attack + MediumBonus(actor).Atp + SandcraftAttackBonus(memberIndex) + (IsLombardiaBattle ? 10 + World.LombardiaLevel * 10 : 0);
         int effDef = target.DefenseHalved ? target.Defense / 2 : target.Defense;
         int lockPower = AttackPower + Math.Max(0, actor.AttackerRank);
         int baseDmg = Math.Max(0, effAtk * lockPower - effDef) * (80 + _random.Next(40)) / 100;
@@ -2928,7 +2952,7 @@ public sealed class Wild3Battle
         actor.Fp -= fpCost;
         int shots = Math.Min(2, actor.Bullets);
         actor.Bullets -= shots;
-        int effAtk = actor.Attack + MediumBonus(actor).Atp + (IsSandcraftBattle ? World.SandcraftCannonLevel * 12 : 0) + (IsLombardiaBattle ? 10 + World.LombardiaLevel * 10 : 0);
+        int effAtk = actor.Attack + MediumBonus(actor).Atp + SandcraftAttackBonus(memberIndex) + (IsLombardiaBattle ? 10 + World.LombardiaLevel * 10 : 0);
         int effDef = target.DefenseHalved ? target.Defense / 2 : target.Defense;
         if (TryRollDefNull(actor)) effDef = 0;
         bool hyper = _hyper.Remove(memberIndex);
@@ -3107,7 +3131,7 @@ public sealed class Wild3Battle
         {
             Wild3PartyMember target = World.Party[i];
             if (target.Hp <= 0) continue;
-            int effDef = target.Defense + Wild3World.ResolveGear(target.EquippedGearId).BonusDefense + MediumBonus(target).Dfp + (IsSandcraftBattle ? World.SandcraftHullLevel * 10 : 0) + (IsLombardiaBattle ? 12 + World.LombardiaLevel * 10 : 0);
+            int effDef = target.Defense + Wild3World.ResolveGear(target.EquippedGearId).BonusDefense + MediumBonus(target).Dfp + SandcraftDefenseBonus(i) + (IsLombardiaBattle ? 12 + World.LombardiaLevel * 10 : 0);
             if (IsHorsebackBattle) effDef = RetailHorsebackStat(effDef);
             bool fullGuard = _fullGuarding.Remove(i);
             bool guarding = !fullGuard && _guarding.Remove(i);
