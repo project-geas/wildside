@@ -171,6 +171,24 @@ public enum Wild3PersonalSkill
     MtcRecovery = 43,
     Disarm = 44,
     GunHero = 45,
+    DiseaseWard = 46,
+    PoisonWard = 47,
+    FallenWard = 48,
+    BronzeWard = 49,
+    MiseryWard = 50,
+    AmnesiaWard = 51,
+    ConfusionWard = 52,
+    ParalysisWard = 53,
+    GlassWard = 54,
+    SleepWard = 55,
+    FireWard = 56,
+    IceWard = 57,
+    WindWard = 58,
+    EarthWard = 59,
+    ThunderWard = 60,
+    WaterWard = 61,
+    LightWard = 62,
+    DarkWard = 63,
 }
 
 /// <summary>Wild Arms 3 elemental affinities for Arcana spells, Guardian Mediums, and monster weaknesses.</summary>
@@ -183,6 +201,8 @@ public enum Wild3Element
     Earth = 4,
     Light = 5,
     Dark = 6,
+    Ice = 7,
+    Thunder = 8,
 }
 
 /// <summary>End-to-end Wild Arms 3 retail story progression beats from Runaway Express through Final Boss Beatrice.</summary>
@@ -337,6 +357,25 @@ public sealed class Wild3PartyMember(string name, int level, int maxHp, int maxM
     public int MtcRecoveryRank { get; set; }
     public int DisarmRank { get; set; }
     public int GunHeroRank { get; set; }
+    // Retail SCUS_972.03 individual status wards (#0..#9, 0x00206350..0x002065B0) & elemental wards (#13..#20, 0x00202A40..0x00202F60)
+    public int DiseaseWardRank { get; set; }
+    public int PoisonWardRank { get; set; }
+    public int FallenWardRank { get; set; }
+    public int BronzeWardRank { get; set; }
+    public int MiseryWardRank { get; set; }
+    public int AmnesiaWardRank { get; set; }
+    public int ConfusionWardRank { get; set; }
+    public int ParalysisWardRank { get; set; }
+    public int GlassWardRank { get; set; }
+    public int SleepWardRank { get; set; }
+    public int FireWardRank { get; set; }
+    public int IceWardRank { get; set; }
+    public int WindWardRank { get; set; }
+    public int EarthWardRank { get; set; }
+    public int ThunderWardRank { get; set; }
+    public int WaterWardRank { get; set; }
+    public int LightWardRank { get; set; }
+    public int DarkWardRank { get; set; }
     /// <summary>Retail <c>#47 MTC Recovery</c> field step accumulator (<c>SCUS_972.03</c> <c>0x18EF20..0x18F144</c>).</summary>
     public int MtcStepAccumulator { get; set; }
 
@@ -471,7 +510,7 @@ public sealed class Wild3PartyMember(string name, int level, int maxHp, int maxM
 public sealed class Wild3World(int valueCount)
 {
     private const uint SaveMagic = 0x33415753; // "SWA3"
-    private const int SaveVersion = 23;
+    private const int SaveVersion = 24;
 
     /// <summary>Retail event-flag bit capacity in <c>SCUS_972.03</c> (<c>0x171970</c>/<c>0x171A60</c>: 8,192 flags, 4096..5447 story progress).</summary>
     public const int RetailFlagCount = 8192;
@@ -1584,6 +1623,24 @@ public sealed class Wild3World(int valueCount)
             Wild3PersonalSkill.MtcRecovery => m.MtcRecoveryRank,
             Wild3PersonalSkill.Disarm => m.DisarmRank,
             Wild3PersonalSkill.GunHero => m.GunHeroRank,
+            Wild3PersonalSkill.DiseaseWard => m.DiseaseWardRank,
+            Wild3PersonalSkill.PoisonWard => m.PoisonWardRank,
+            Wild3PersonalSkill.FallenWard => m.FallenWardRank,
+            Wild3PersonalSkill.BronzeWard => m.BronzeWardRank,
+            Wild3PersonalSkill.MiseryWard => m.MiseryWardRank,
+            Wild3PersonalSkill.AmnesiaWard => m.AmnesiaWardRank,
+            Wild3PersonalSkill.ConfusionWard => m.ConfusionWardRank,
+            Wild3PersonalSkill.ParalysisWard => m.ParalysisWardRank,
+            Wild3PersonalSkill.GlassWard => m.GlassWardRank,
+            Wild3PersonalSkill.SleepWard => m.SleepWardRank,
+            Wild3PersonalSkill.FireWard => m.FireWardRank,
+            Wild3PersonalSkill.IceWard => m.IceWardRank,
+            Wild3PersonalSkill.WindWard => m.WindWardRank,
+            Wild3PersonalSkill.EarthWard => m.EarthWardRank,
+            Wild3PersonalSkill.ThunderWard => m.ThunderWardRank,
+            Wild3PersonalSkill.WaterWard => m.WaterWardRank,
+            Wild3PersonalSkill.LightWard => m.LightWardRank,
+            Wild3PersonalSkill.DarkWard => m.DarkWardRank,
             _ => 0,
         };
     }
@@ -1628,9 +1685,27 @@ public sealed class Wild3World(int valueCount)
     /// <summary>Maps a <see cref="Wild3PersonalSkill"/> to its verified index in <c>SCUS_972.03</c> (<c>0x004DDBF0</c> / <c>0x002E4F94</c>, 0..59), or -1 if unmapped.</summary>
     public static int PersonalSkillRecordIndex(Wild3PersonalSkill skill) => skill switch
     {
+        Wild3PersonalSkill.DiseaseWard => 0,     // Disease Status Ward (0x00, 0x20639C)
+        Wild3PersonalSkill.PoisonWard => 1,      // Poison Status Ward (0x01, 0x206360)
+        Wild3PersonalSkill.FallenWard => 2,      // Fallen Status Ward (0x02, 0x206414)
+        Wild3PersonalSkill.BronzeWard => 3,      // Bronze Status Ward (0x03, 0x206450)
+        Wild3PersonalSkill.MiseryWard => 4,      // Misery Status Ward (0x04, 0x206540)
+        Wild3PersonalSkill.AmnesiaWard => 5,     // Amnesia Status Ward (0x05, 0x20657C)
+        Wild3PersonalSkill.ConfusionWard => 6,   // Confusion Status Ward (0x06, 0x2063D8)
+        Wild3PersonalSkill.ParalysisWard => 7,   // Paralysis Status Ward (0x07, 0x20648C)
+        Wild3PersonalSkill.GlassWard => 8,       // Glass Status Ward (0x08, 0x2064C8)
+        Wild3PersonalSkill.SleepWard => 9,       // Sleep Status Ward (0x09, 0x206504)
         Wild3PersonalSkill.Inoculation => 10,    // Inoculation (0x0A, 0x2065BC)
         Wild3PersonalSkill.Focus => 11,          // Focus (0x0B, 0x2066AC)
         Wild3PersonalSkill.TotalWard => 12,      // Total Ward (0x0C, 0x20681C)
+        Wild3PersonalSkill.FireWard => 13,       // Fire Ward (0x0D, 0x202C44)
+        Wild3PersonalSkill.IceWard => 14,        // Ice Ward (0x0E, 0x202D94)
+        Wild3PersonalSkill.WindWard => 15,       // Wind Ward (0x0F, 0x202BA0)
+        Wild3PersonalSkill.EarthWard => 16,      // Earth Ward (0x10, 0x202A50)
+        Wild3PersonalSkill.ThunderWard => 17,    // Thunder Ward (0x11, 0x202CEC)
+        Wild3PersonalSkill.WaterWard => 18,      // Water Ward (0x12, 0x202AF8)
+        Wild3PersonalSkill.LightWard => 19,      // Light Ward (0x13, 0x202EEC)
+        Wild3PersonalSkill.DarkWard => 20,       // Dark Ward (0x14, 0x202E3C)
         Wild3PersonalSkill.ElementalWard => 21,  // Elemental Ward (0x15, 0x2038DC / 0x2118DC)
         Wild3PersonalSkill.CriticalHit => 22,    // Critical Hit (0x16, 0x216280)
         Wild3PersonalSkill.Counter => 23,        // Counterattack (0x17, 0x2144CC)
@@ -1742,6 +1817,24 @@ public sealed class Wild3World(int valueCount)
             case Wild3PersonalSkill.MtcRecovery: m.MtcRecoveryRank++; break;
             case Wild3PersonalSkill.Disarm: m.DisarmRank++; break;
             case Wild3PersonalSkill.GunHero: m.GunHeroRank++; break;
+            case Wild3PersonalSkill.DiseaseWard: m.DiseaseWardRank++; break;
+            case Wild3PersonalSkill.PoisonWard: m.PoisonWardRank++; break;
+            case Wild3PersonalSkill.FallenWard: m.FallenWardRank++; break;
+            case Wild3PersonalSkill.BronzeWard: m.BronzeWardRank++; break;
+            case Wild3PersonalSkill.MiseryWard: m.MiseryWardRank++; break;
+            case Wild3PersonalSkill.AmnesiaWard: m.AmnesiaWardRank++; break;
+            case Wild3PersonalSkill.ConfusionWard: m.ConfusionWardRank++; break;
+            case Wild3PersonalSkill.ParalysisWard: m.ParalysisWardRank++; break;
+            case Wild3PersonalSkill.GlassWard: m.GlassWardRank++; break;
+            case Wild3PersonalSkill.SleepWard: m.SleepWardRank++; break;
+            case Wild3PersonalSkill.FireWard: m.FireWardRank++; break;
+            case Wild3PersonalSkill.IceWard: m.IceWardRank++; break;
+            case Wild3PersonalSkill.WindWard: m.WindWardRank++; break;
+            case Wild3PersonalSkill.EarthWard: m.EarthWardRank++; break;
+            case Wild3PersonalSkill.ThunderWard: m.ThunderWardRank++; break;
+            case Wild3PersonalSkill.WaterWard: m.WaterWardRank++; break;
+            case Wild3PersonalSkill.LightWard: m.LightWardRank++; break;
+            case Wild3PersonalSkill.DarkWard: m.DarkWardRank++; break;
             default: return false;
         }
         m.PsPoints -= psCost;
@@ -2061,7 +2154,11 @@ public sealed class Wild3World(int valueCount)
             + m.InoculationRank + m.FocusRank + m.TotalWardRank + m.ElementalWardRank
             + m.CriticalHitRank + m.FinestArtsRank + m.AutoReloadRank + m.DefNullRank + m.PowerCancelRank
             + m.SosSupportRank + m.SosInvisibleRank + m.WeaknessRank
-            + m.EcnGaugeChargeRank + m.MtcRecoveryRank + m.DisarmRank + m.GunHeroRank;
+            + m.EcnGaugeChargeRank + m.MtcRecoveryRank + m.DisarmRank + m.GunHeroRank
+            + m.DiseaseWardRank + m.PoisonWardRank + m.FallenWardRank + m.BronzeWardRank + m.MiseryWardRank
+            + m.AmnesiaWardRank + m.ConfusionWardRank + m.ParalysisWardRank + m.GlassWardRank + m.SleepWardRank
+            + m.FireWardRank + m.IceWardRank + m.WindWardRank + m.EarthWardRank
+            + m.ThunderWardRank + m.WaterWardRank + m.LightWardRank + m.DarkWardRank;
         if (refunded <= 0) return 0;
         m.MaxHp = Math.Max(50, m.MaxHp - m.HpUpRank * 15);
         m.Hp = Math.Min(m.Hp, m.MaxHp);
@@ -2076,6 +2173,10 @@ public sealed class Wild3World(int valueCount)
         m.CriticalHitRank = m.FinestArtsRank = m.AutoReloadRank = m.DefNullRank = m.PowerCancelRank = 0;
         m.SosSupportRank = m.SosInvisibleRank = m.WeaknessRank = 0;
         m.EcnGaugeChargeRank = m.MtcRecoveryRank = m.DisarmRank = m.GunHeroRank = 0;
+        m.DiseaseWardRank = m.PoisonWardRank = m.FallenWardRank = m.BronzeWardRank = m.MiseryWardRank = 0;
+        m.AmnesiaWardRank = m.ConfusionWardRank = m.ParalysisWardRank = m.GlassWardRank = m.SleepWardRank = 0;
+        m.FireWardRank = m.IceWardRank = m.WindWardRank = m.EarthWardRank = 0;
+        m.ThunderWardRank = m.WaterWardRank = m.LightWardRank = m.DarkWardRank = 0;
         m.MtcStepAccumulator = 0;
         m.PsPoints += refunded;
         return refunded;
@@ -2505,6 +2606,24 @@ public sealed class Wild3World(int valueCount)
             writer.Write(member.CritLevel);
             writer.Write(member.ArmPower);
             writer.Write(member.ArmAim);
+            writer.Write(member.DiseaseWardRank);
+            writer.Write(member.PoisonWardRank);
+            writer.Write(member.FallenWardRank);
+            writer.Write(member.BronzeWardRank);
+            writer.Write(member.MiseryWardRank);
+            writer.Write(member.AmnesiaWardRank);
+            writer.Write(member.ConfusionWardRank);
+            writer.Write(member.ParalysisWardRank);
+            writer.Write(member.GlassWardRank);
+            writer.Write(member.SleepWardRank);
+            writer.Write(member.FireWardRank);
+            writer.Write(member.IceWardRank);
+            writer.Write(member.WindWardRank);
+            writer.Write(member.EarthWardRank);
+            writer.Write(member.ThunderWardRank);
+            writer.Write(member.WaterWardRank);
+            writer.Write(member.LightWardRank);
+            writer.Write(member.DarkWardRank);
         }
         writer.Write(_items.Length);
         for (int i = 0; i < _items.Length; i++) writer.Write(_items[i]);
@@ -2683,6 +2802,24 @@ public sealed class Wild3World(int valueCount)
                 CritLevel = version >= 23 ? reader.ReadInt32() : 0,
                 ArmPower = version >= 23 ? reader.ReadInt32() : 0,
                 ArmAim = version >= 23 ? reader.ReadInt32() : 0,
+                DiseaseWardRank = version >= 24 ? reader.ReadInt32() : 0,
+                PoisonWardRank = version >= 24 ? reader.ReadInt32() : 0,
+                FallenWardRank = version >= 24 ? reader.ReadInt32() : 0,
+                BronzeWardRank = version >= 24 ? reader.ReadInt32() : 0,
+                MiseryWardRank = version >= 24 ? reader.ReadInt32() : 0,
+                AmnesiaWardRank = version >= 24 ? reader.ReadInt32() : 0,
+                ConfusionWardRank = version >= 24 ? reader.ReadInt32() : 0,
+                ParalysisWardRank = version >= 24 ? reader.ReadInt32() : 0,
+                GlassWardRank = version >= 24 ? reader.ReadInt32() : 0,
+                SleepWardRank = version >= 24 ? reader.ReadInt32() : 0,
+                FireWardRank = version >= 24 ? reader.ReadInt32() : 0,
+                IceWardRank = version >= 24 ? reader.ReadInt32() : 0,
+                WindWardRank = version >= 24 ? reader.ReadInt32() : 0,
+                EarthWardRank = version >= 24 ? reader.ReadInt32() : 0,
+                ThunderWardRank = version >= 24 ? reader.ReadInt32() : 0,
+                WaterWardRank = version >= 24 ? reader.ReadInt32() : 0,
+                LightWardRank = version >= 24 ? reader.ReadInt32() : 0,
+                DarkWardRank = version >= 24 ? reader.ReadInt32() : 0,
             });
         }
         if (version >= 2)

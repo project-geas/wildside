@@ -162,7 +162,7 @@ public sealed class Wild3Enemy(
         var res = new List<string>();
         var nul = new List<string>();
         var abs = new List<string>();
-        ReadOnlySpan<Wild3Element> elems = [Wild3Element.Fire, Wild3Element.Water, Wild3Element.Wind, Wild3Element.Earth, Wild3Element.Light, Wild3Element.Dark];
+        ReadOnlySpan<Wild3Element> elems = [Wild3Element.Fire, Wild3Element.Ice, Wild3Element.Earth, Wild3Element.Wind, Wild3Element.Water, Wild3Element.Thunder, Wild3Element.Light, Wild3Element.Dark];
         foreach (Wild3Element e in elems)
         {
             switch (AffinityOf(e))
@@ -286,9 +286,11 @@ public sealed class Wild3Battle
     private static ushort ElementBitsOf(Wild3Element element) => element switch
     {
         Wild3Element.Fire => 0x01,
+        Wild3Element.Ice => 0x02,
         Wild3Element.Earth => 0x04,
         Wild3Element.Wind => 0x08,
         Wild3Element.Water => 0x10,
+        Wild3Element.Thunder => 0x20,
         Wild3Element.Light => 0x40,
         Wild3Element.Dark => 0x80,
         _ => 0,
@@ -1053,7 +1055,7 @@ public sealed class Wild3Battle
     public static int RetailDarkLuceidScore(Wild3Enemy target)
     {
         int score = 0;
-        ReadOnlySpan<Wild3Element> elems = [Wild3Element.Fire, Wild3Element.Water, Wild3Element.Wind, Wild3Element.Earth, Wild3Element.Light, Wild3Element.Dark];
+        ReadOnlySpan<Wild3Element> elems = [Wild3Element.Fire, Wild3Element.Ice, Wild3Element.Earth, Wild3Element.Wind, Wild3Element.Water, Wild3Element.Thunder, Wild3Element.Light, Wild3Element.Dark];
         foreach (Wild3Element e in elems)
         {
             score += target.AffinityOf(e) switch
@@ -1102,7 +1104,7 @@ public sealed class Wild3Battle
     {
         if (isBoss) return 0;
         int chance = Math.Clamp(casterFp, 0, 100);
-        ReadOnlySpan<Wild3Element> elems = [Wild3Element.Fire, Wild3Element.Water, Wild3Element.Wind, Wild3Element.Earth, Wild3Element.Light, Wild3Element.Dark];
+        ReadOnlySpan<Wild3Element> elems = [Wild3Element.Fire, Wild3Element.Ice, Wild3Element.Earth, Wild3Element.Wind, Wild3Element.Water, Wild3Element.Thunder, Wild3Element.Light, Wild3Element.Dark];
         foreach (Wild3Element e in elems)
         {
             switch (target.AffinityOf(e))
@@ -1115,6 +1117,36 @@ public sealed class Wild3Battle
         }
         return Math.Clamp(chance, 0, 100);
     }
+
+    /// <summary>
+    /// Retail party-target <c>Fallen</c> instant-death probability (<c>SCUS_972.03</c> <c>0x002099BC..0x00209C08</c>):
+    /// starts from <c>attackerFp</c>, subtracts <c>32 * ElementalWardRank</c> and <c>4 * sum(8 elemental Ward ranks)</c>,
+    /// gated by <see cref="RetailStatusSusceptibility"/> for <see cref="Wild3Status.Fallen"/>.
+    /// </summary>
+    public static int RetailPartyFallenChance(int attackerFp, Wild3PartyMember target)
+    {
+        if (RetailStatusSusceptibility(target, Wild3Status.Fallen) <= 0) return 0;
+        int specificSum = Math.Max(0, target.FireWardRank) + Math.Max(0, target.IceWardRank)
+            + Math.Max(0, target.WindWardRank) + Math.Max(0, target.EarthWardRank)
+            + Math.Max(0, target.ThunderWardRank) + Math.Max(0, target.WaterWardRank)
+            + Math.Max(0, target.LightWardRank) + Math.Max(0, target.DarkWardRank);
+        int chance = Math.Clamp(attackerFp, 0, 100) - 32 * Math.Max(0, target.ElementalWardRank) - 4 * specificSum;
+        return Math.Clamp(chance, 0, 100);
+    }
+
+    /// <summary>Returns the Drifter's learned rank for the retail specific Elemental Ward (<c>#13..#20</c>) matching <paramref name="element"/>.</summary>
+    public static int SpecificElementWardRank(Wild3PartyMember target, Wild3Element element) => element switch
+    {
+        Wild3Element.Fire => Math.Max(0, target.FireWardRank),
+        Wild3Element.Ice => Math.Max(0, target.IceWardRank),
+        Wild3Element.Wind => Math.Max(0, target.WindWardRank),
+        Wild3Element.Earth => Math.Max(0, target.EarthWardRank),
+        Wild3Element.Thunder => Math.Max(0, target.ThunderWardRank),
+        Wild3Element.Water => Math.Max(0, target.WaterWardRank),
+        Wild3Element.Light => Math.Max(0, target.LightWardRank),
+        Wild3Element.Dark => Math.Max(0, target.DarkWardRank),
+        _ => 0,
+    };
 
     private int AbsorbWithBarrier(int memberIndex, int damage)
     {
@@ -1335,14 +1367,29 @@ public sealed class Wild3Battle
 
     /// <summary>
     /// Retail Status Ward susceptibility percentage (<c>SCUS_972.03</c> <c>0x00206350..0x00206A64</c>):
-    /// starts at 100 and subtracts 25 per rank of matching group ward (<c>#10 Inoculation</c> for Poison/Disease/
-    /// Paralysis/Fallen; <c>#11 Focus</c> for Confusion/Sleep/Amnesia/Misery/Glass) plus <c>#12 Total Ward</c>.
+    /// starts at 100 and subtracts 25 per rank of individual status ward (<c>#0..#9</c>), matching group ward
+    /// (<c>#10 Inoculation</c> for Poison/Disease/Misery/Amnesia; <c>#11 Focus</c> for Confusion/Fallen/Bronze/
+    /// Paralysis/Glass/Sleep), and <c>#12 Total Ward</c>.
     /// </summary>
     public static int RetailStatusSusceptibility(Wild3PartyMember target, Wild3Status status)
     {
-        bool physical = status is Wild3Status.Poison or Wild3Status.Disease or Wild3Status.Paralysis or Wild3Status.Fallen;
-        int groupRank = physical ? Math.Max(0, target.InoculationRank) : Math.Max(0, target.FocusRank);
-        int totalRank = groupRank + Math.Max(0, target.TotalWardRank);
+        int specificRank = status switch
+        {
+            Wild3Status.Disease => Math.Max(0, target.DiseaseWardRank),
+            Wild3Status.Poison => Math.Max(0, target.PoisonWardRank),
+            Wild3Status.Fallen => Math.Max(0, target.FallenWardRank),
+            Wild3Status.Bronze => Math.Max(0, target.BronzeWardRank),
+            Wild3Status.Misery => Math.Max(0, target.MiseryWardRank),
+            Wild3Status.Amnesia => Math.Max(0, target.AmnesiaWardRank),
+            Wild3Status.Confusion => Math.Max(0, target.ConfusionWardRank),
+            Wild3Status.Paralysis => Math.Max(0, target.ParalysisWardRank),
+            Wild3Status.Glass => Math.Max(0, target.GlassWardRank),
+            Wild3Status.Sleep => Math.Max(0, target.SleepWardRank),
+            _ => 0,
+        };
+        bool inoculation = status is Wild3Status.Poison or Wild3Status.Disease or Wild3Status.Misery or Wild3Status.Amnesia;
+        int groupRank = inoculation ? Math.Max(0, target.InoculationRank) : Math.Max(0, target.FocusRank);
+        int totalRank = specificRank + groupRank + Math.Max(0, target.TotalWardRank);
         return Math.Max(0, 100 - 25 * totalRank);
     }
 
@@ -1923,14 +1970,19 @@ public sealed class Wild3Battle
         int summonActionId = Wild3Catalog.GuardianSummonActionId(medId);
         int summonPower = GetActionRecord(summonActionId) is { Power: > 0 } rec ? rec.Power : SummonPower;
         int effMag = actor.SpellPower + MediumBonus(actor).Mag;
-        // SCUS_972.03 Action #18 Sacred Blood (Zephyr, Case 8 0x210A94..0x210C9C): heals party & revives KO'd allies at >= 75 FP
+        // SCUS_972.03 Action #18 Sacred Blood (Zephyr, 0x20A330 / 0x20F960 / 0x210A94):
+        // FP >= 25 cures Poison/Disease/Amnesia/Misery; FP >= 50 cures all 9 ailments; FP >= 75 also revives KO'd allies.
         if (summonActionId == 18)
         {
             LastSummonHealedParty = true;
+            Wild3Status cureMask = Wild3Status.None;
+            if (spent >= 25) cureMask |= Wild3Status.Poison | Wild3Status.Disease | Wild3Status.Amnesia | Wild3Status.Misery;
+            if (spent >= 50) cureMask |= Wild3Status.Sleep | Wild3Status.Paralysis | Wild3Status.Confusion | Wild3Status.Glass | Wild3Status.Bronze;
             int totalHealed = 0;
             foreach (Wild3PartyMember m in World.Party)
             {
                 bool fallen = m.Hp <= 0;
+                if (!fallen && cureMask != Wild3Status.None) m.Status &= ~cureMask;
                 if (!fallen && m.Status.HasFlag(Wild3Status.Disease)) continue;
                 int roll = 80 + _random.Next(40);
                 int heal = RetailSacredBloodHeal(m.MaxHp, spent, fallen, effMag, summonPower, roll);
@@ -2097,7 +2149,8 @@ public sealed class Wild3Battle
         if (!actor.Alive || target.Hp <= 0) return 0;
         Wild3MediumBonus targetMed = MediumBonus(target);
         int horseEva = (IsHorsebackBattle ? World.HorseStaminaLevel * 4 : 0) + (IsLombardiaBattle ? 10 + World.LombardiaLevel * 5 : 0);
-        if (!target.Status.HasFlag(Wild3Status.Sleep) && !target.Status.HasFlag(Wild3Status.Paralysis))
+        // SCUS_972.03 0x002041BC..0x0020420C: Sleep (10006), Paralysis (10003), Glass (10005), and Bronze (10009==5) cannot evade.
+        if ((target.Status & (Wild3Status.Sleep | Wild3Status.Paralysis | Wild3Status.Glass | Wild3Status.Bronze)) == Wild3Status.None)
         {
             int totalEva = target.Eva + targetMed.Eva + horseEva;
             // SCUS_972.03 0x00207CF4..0x00207D54: Turbulence (9972) multiplies EVA by 200 / 100 (2.0x)
@@ -2158,6 +2211,13 @@ public sealed class Wild3Battle
         damage = AbsorbWithBarrier(memberIndex, damage);
         bool wasInSos = target.IsInSos;
         target.Hp = Math.Max(0, target.Hp - damage);
+        // SCUS_972.03 0x0021400C..0x0021414C: Glass shatter triggers instant KO at 3/32 chance when taking damage > 0 (gated by Fallen susceptibility).
+        if (target.Hp > 0 && damage > 0 && target.Status.HasFlag(Wild3Status.Glass)
+            && RetailStatusSusceptibility(target, Wild3Status.Fallen) > 0
+            && _random.Next(32) < 3)
+        {
+            target.Hp = 0;
+        }
         TotalDamageTaken += damage;
         if (target.Hp <= 0)
         {
@@ -2178,8 +2238,11 @@ public sealed class Wild3Battle
             GainForcePoints(target, RetailDamageTakenFpGain(damage, target.MaxHp));
             CheckSosEntryTriggers(memberIndex, target, wasInSos);
             int targetLuckTier = LuckTierOf(target);
+            // SCUS_972.03 0x0021431C..0x00214474: #23 Counter is blocked by Paralysis/Glass/Sleep/Confusion/Bronze and Sandcraft battles.
+            bool counterIncapacitated = IsSandcraftBattle
+                || (target.Status & (Wild3Status.Paralysis | Wild3Status.Glass | Wild3Status.Sleep | Wild3Status.Confusion | Wild3Status.Bronze)) != Wild3Status.None;
             bool counterAllowed = Actions.Count == 0 || _random.Next(32) < RetailCounterattackThreshold(target.CounterRank, targetLuckTier);
-            if (target.CounterRank > 0 && counterAllowed && target.Bullets > 0 && actor.Alive && !target.Status.HasFlag(Wild3Status.Paralysis))
+            if (target.CounterRank > 0 && counterAllowed && target.Bullets > 0 && actor.Alive && !counterIncapacitated)
             {
                 target.Bullets--;
                 int ctrAtk = target.Attack + targetMed.Atp + (IsSandcraftBattle ? World.SandcraftCannonLevel * 12 : 0) + (IsLombardiaBattle ? 10 + World.LombardiaLevel * 10 : 0);
@@ -2201,7 +2264,7 @@ public sealed class Wild3Battle
     }
 
     /// <summary>Executes one enemy's magic attack using its retail <c>MAG</c> stat against <paramref name="memberIndex"/>.</summary>
-    public int EnemyMagicAttack(int enemyIndex, int memberIndex, int? actionPower = null)
+    public int EnemyMagicAttack(int enemyIndex, int memberIndex, int? actionPower = null, Wild3Element element = Wild3Element.None)
     {
         if (Outcome != Wild3BattleOutcome.Ongoing) return 0;
         if (enemyIndex < 0 || enemyIndex >= Enemies.Count) return 0;
@@ -2250,12 +2313,13 @@ public sealed class Wild3Battle
         int damage = Math.Max(0, (power * magPower * mMag / 16 - effMgr) * 3 / 4) * (80 + _random.Next(40)) / 100;
         // SCUS_972.03 0x0021327C..0x002132B8: incoming damage reduced by 100 / (100 + target.FP)
         damage = RetailFpDamageReduction(damage, target.Fp);
-        // SCUS_972.03 0x002038C0..0x00203B60 & 0x002118CC..0x00211974: #21 Elemental Ward reduces magic damage by 25% per rank (0 at 4+)
-        if (target.ElementalWardRank > 0)
+        // SCUS_972.03 0x00202A00..0x00203B60 & 0x002118CC..0x00211974: specific Elemental Ward (#13..#20) + #21 Elemental Ward (-25% per rank, 0 at 4+)
+        int specificWard = SpecificElementWardRank(target, element);
+        if (specificWard > 0 || target.ElementalWardRank > 0)
         {
             int beforeWard = damage;
-            damage = RetailElementalWardDamage(damage, 0, target.ElementalWardRank);
-            if (beforeWard > 0 && damage == 0 && target.ElementalWardRank >= 4)
+            damage = RetailElementalWardDamage(damage, specificWard, target.ElementalWardRank);
+            if (beforeWard > 0 && damage == 0 && specificWard + target.ElementalWardRank >= 4)
                 RecordElementalNullCounter(memberIndex);
         }
         if (target.ResisterRank > 0) damage = Math.Max(0, damage * Math.Max(20, 100 - target.ResisterRank * 15) / 100);
@@ -2264,6 +2328,13 @@ public sealed class Wild3Battle
         damage = AbsorbWithBarrier(memberIndex, damage);
         bool wasInSos = target.IsInSos;
         target.Hp = Math.Max(0, target.Hp - damage);
+        // SCUS_972.03 0x0021400C..0x0021414C: Glass shatter triggers instant KO at 3/32 chance when taking damage > 0 (gated by Fallen susceptibility).
+        if (target.Hp > 0 && damage > 0 && target.Status.HasFlag(Wild3Status.Glass)
+            && RetailStatusSusceptibility(target, Wild3Status.Fallen) > 0
+            && _random.Next(32) < 3)
+        {
+            target.Hp = 0;
+        }
         TotalDamageTaken += damage;
         if (target.Hp <= 0)
         {
@@ -2335,7 +2406,7 @@ public sealed class Wild3Battle
             }
             if (Turn > 0 && Turn % 5 == 0 && actor.Hp * 2 < actor.MaxHp)
             {
-                Wild3Element nextWeak = (Wild3Element)((((int)actor.WeakElement) % 6) + 1);
+                Wild3Element nextWeak = (Wild3Element)((((int)actor.WeakElement) % 8) + 1);
                 if (EnemyShiftWeakness(enemyIndex, nextWeak))
                     return 0;
             }
@@ -2749,12 +2820,14 @@ public sealed class Wild3Battle
     {
         Wild3Element elem = itemId switch
         {
-            98 => Wild3Element.Earth,
-            99 or 103 => Wild3Element.Water, // Water Gem (99), Ice Gem (103)
-            100 => Wild3Element.Fire,        // Fire Gem (100)
-            101 or 102 => Wild3Element.Wind, // Wind Gem (101), Thunder Gem (102)
-            104 => Wild3Element.Light,       // Light Gem (104)
-            105 => Wild3Element.Dark,        // Dark Gem (105)
+            98 => Wild3Element.Earth,    // Earth Gem (98)
+            99 => Wild3Element.Water,    // Water Gem (99)
+            100 => Wild3Element.Fire,    // Fire Gem (100)
+            101 => Wild3Element.Wind,    // Wind Gem (101)
+            102 => Wild3Element.Thunder, // Thunder Gem (102)
+            103 => Wild3Element.Ice,     // Ice Gem (103)
+            104 => Wild3Element.Light,   // Light Gem (104)
+            105 => Wild3Element.Dark,    // Dark Gem (105)
             _ => Wild3Element.None,
         };
         if (elem == Wild3Element.None) return 0;
@@ -2944,6 +3017,8 @@ public sealed class Wild3Battle
     public int PartyEarthArcana(int m, int e) => PartyArcana(m, e, 10, Wild3Element.Earth);
     public int PartyLightArcana(int m, int e) => PartyArcana(m, e, 10, Wild3Element.Light);
     public int PartyDarkArcana(int m, int e) => PartyArcana(m, e, 10, Wild3Element.Dark);
+    public int PartyIceArcana(int m, int e) => PartyArcana(m, e, 10, Wild3Element.Ice);
+    public int PartyThunderArcana(int m, int e) => PartyArcana(m, e, 10, Wild3Element.Thunder);
 
     public bool PartyShieldArcana(int memberIndex, int fpCost = 8)
     {
@@ -3466,6 +3541,8 @@ public sealed class Wild3Battle
             case Wild3ArcanaKind.Refrigerate:
             case Wild3ArcanaKind.Vortex:
             case Wild3ArcanaKind.Pressure:
+            case Wild3ArcanaKind.Petrify:
+            case Wild3ArcanaKind.Inspire:
             case Wild3ArcanaKind.Spectre:
             case Wild3ArcanaKind.DarkMatter:
             {
@@ -3530,8 +3607,8 @@ public sealed class Wild3Battle
             case Wild3ArcanaKind.Valiant:
             {
                 int target = allyIndex >= 0 && allyIndex < World.Party.Count ? allyIndex : memberIndex;
-                return PartyInspireArcana(memberIndex, target, fpCost)
-                    ? new Wild3ArcanaOutcome(true, 0, true, $"{actor.Name} casts {spell.Name} on {World.Party[target].Name} (ATP Up)!")
+                return PartyValiantBuffArcana(memberIndex, target, fpCost)
+                    ? new Wild3ArcanaOutcome(true, 0, true, $"{actor.Name} casts {spell.Name} on {World.Party[target].Name} (Valiant)!")
                     : new Wild3ArcanaOutcome(false, 0, true, $"{spell.Name} unavailable (active or needs {fpCost} FP)!");
             }
             case Wild3ArcanaKind.Fragile:
@@ -3888,7 +3965,7 @@ public sealed class Wild3Battle
     /// <summary>Shifts <paramref name="enemyIndex"/>'s elemental weakness mid-battle (e.g. barrier-shift boss).</summary>
     public bool EnemyShiftWeakness(int enemyIndex, Wild3Element newWeakness)
     {
-        if (newWeakness < Wild3Element.None || newWeakness > Wild3Element.Dark) return false;
+        if (newWeakness < Wild3Element.None || newWeakness > Wild3Element.Thunder) return false;
         if (!TryResolveEnemy(enemyIndex, out Wild3Enemy e) || e.WeakElement == newWeakness) return false;
         e.WeakElement = newWeakness;
         _log.Add($"{e.Name} shifted weakness to {newWeakness}!");

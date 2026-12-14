@@ -2461,3 +2461,20 @@ from `batld04`; its source in the common VU1/GS path remains open.
     fixed `Wild3World.ResolveStatusCureMask`, `CureBestStatusOutOfBattle`, `SelectBestMysticItem`, and
     `PartyCureBestStatusItem` so `PeppyAcorn` cures `Misery`, `BreathMint` cures `Sleep`, `SeedPowder` cures `Glass`,
     `Magicleanser` cures `Bronze`, and `HolyRoot` cures all non-Fallen ailments.
+- **Retail 8-Element `BTLMON.BIN` / Arcana / Gem / Ward Parity, `Sacred Blood` Cure Tiers, & Hit/Counter Preconditions (Wave 28)**:
+  - **Exact 8-Element System (`0x00201450`, `0x00202A10..0x00202F60`)**: added `Wild3Element.Ice` (`0x02`) and
+    `Wild3Element.Thunder` (`0x20`), extended `Wild3ElementAffinities`, and corrected `Wild3MonsterArchive.DecodeStats`
+    to read all eight `BTLMON.BIN` `+0x48..+0x56` halfwords in exact retail order (`+0x48 Fire`, `+0x4A Ice`,
+    `+0x4C Earth`, `+0x4E Wind`, `+0x50 Water`, `+0x52 Thunder`, `+0x54 Light`, `+0x56 Dark` — fixing Armordrake
+    Wind-weak/Earth-resist, Pillbug Ice-weak, and Leprechaun Thunder-null). Corrected `Refrigerate` (`Ice`),
+    `Pressure` (`Water`), `Petrify` (`Earth`), `Inspire` (`Thunder`), `IceGem`/`ThunderGem`, and `Lolithia` (`Ice`).
+  - **All 18 Individual Ward Personal Skills (`#0..#9` Status Wards, `#13..#20` Elemental Wards, `0x004DDBF0`)**: added
+    to `Wild3PersonalSkill`, `Wild3PartyMember`, `RespecPersonalSkills`, and `SaveVersion = 24`; fixed
+    `RetailStatusSusceptibility` to exact retail `#10 Inoculation` (`Poison/Disease/Misery/Amnesia`) vs `#11 Focus`
+    (`Confusion/Fallen/Bronze/Paralysis/Glass/Sleep`) + individual ward + `#12 Total Ward`; wired `#13..#20` into
+    `EnemyMagicAttack` and `RetailPartyFallenChance` (`0x002099BC`).
+  - **`Sacred Blood` FP Cure Tiers (`0x0020A330`, `0x0020F960`), Hit/Evade Bypass (`0x002041BC`), Glass Shatter (`0x00214068`),
+    `#23 Counter` Preconditions (`0x0021431C`), & `BattleScene` Turn Order**: `Sacred Blood` cures primary ailments at
+    `FP >= 25` and all 9 ailments at `FP >= 50`; `Glass`/`Bronze` bypass evasion; `Glass` shatters on hit at `3/32`;
+    `#23 Counter` is blocked by `Paralysis/Glass/Sleep/Confusion/Bronze` or Sandcraft; `BattleScene.StartAnimatedRoundExecution`
+    now orders round steps directly from `Wild3Battle.GetTurnOrder()`.
