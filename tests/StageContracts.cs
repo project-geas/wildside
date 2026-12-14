@@ -1293,25 +1293,45 @@ public partial class StageContracts : Node
             arcWorld.Party[0].SetMediumSlot(1, 1); // Moor Gault
             arcWorld.Party[0].SetMediumSlot(2, 4); // Justine
             IReadOnlyList<Wild3ArcanaSpell> virSpells = Wild3Catalog.ResolveMemberArcana(arcWorld.Party[0]);
-            if (virSpells.Count != 11) // 4 + 4 + 4 minus shared Valiant = 11 unique spells
-                throw new InvalidOperationException($"Expected 11 unique Arcana spells across 3 Mediums, got {virSpells.Count}.");
+            if (virSpells.Count != 12) // 4 + 4 + 4 completely unique retail Arcana across 3 Mediums
+                throw new InvalidOperationException($"Expected 12 unique retail Arcana spells across 3 Mediums, got {virSpells.Count}.");
             var arcEnemy = new Wild3Enemy("Arcana Target", 400, 12, 8, 50, 30, weakElement: Wild3Element.Fire);
             var arcBattle = new Wild3Battle(0, arcWorld, [arcEnemy]);
             arcWorld.Party[0].Fp = 100;
-            Wild3ArcanaOutcome fireRes = arcBattle.ExecuteArcanaSpell(0, Wild3Catalog.ResolveMediumArcana(1)[0], 0);
+            Wild3ArcanaOutcome fireRes = arcBattle.ExecuteArcanaSpell(0, Wild3Catalog.ResolveMediumArcana(1)[0], 0); // Moor Gault: Cremate
             if (!fireRes.Succeeded || fireRes.Magnitude <= 0 || arcBattle.LastElementalAffinity != Wild3Affinity.Weak)
                 throw new InvalidOperationException($"ExecuteArcanaSpell Cremate failed: {fireRes.Summary}");
-            Wild3ArcanaOutcome protRes = arcBattle.ExecuteArcanaSpell(0, Wild3Catalog.ResolveMediumArcana(4)[1], 0);
+            Wild3ArcanaOutcome protRes = arcBattle.ExecuteArcanaSpell(0, Wild3Catalog.ResolveMediumArcana(8)[2], 0); // Gorg/Grudiev: Protect
             if (!protRes.Succeeded || !arcBattle.PartyProtected)
                 throw new InvalidOperationException($"ExecuteArcanaSpell Protect failed: {protRes.Summary}");
-            Wild3ArcanaOutcome fragRes = arcBattle.ExecuteArcanaSpell(0, Wild3Catalog.ResolveMediumArcana(1)[1], 0);
+            Wild3ArcanaOutcome fragRes = arcBattle.ExecuteArcanaSpell(0, Wild3Catalog.ResolveMediumArcana(1)[2], 0); // Moor Gault: Fragile
             if (!fragRes.Succeeded || !arcEnemy.DefenseHalved)
                 throw new InvalidOperationException($"ExecuteArcanaSpell Fragile failed: {fragRes.Summary}");
+
+            // Verify SCUS_972.03 60-byte ActionTable fields (+0x0A SubKind, +0x14 StatusBits, +0x1E TargetScope) & all 48 Medium Arcana FP costs.
+            if (!executable.Actions[228].IsMagicAttack || executable.Actions[228].TargetsAll || executable.Actions[228].ElementBits != 0x01)
+                throw new InvalidOperationException("SCUS_972.03 Action #228 must decode as single-target Fire magic (SubKind=1, Scope=1).");
+            if (!executable.Actions[229].IsMagicAttack || !executable.Actions[229].TargetsAll || executable.Actions[229].ElementBits != 0x01)
+                throw new InvalidOperationException("SCUS_972.03 Action #229 must decode as AoE Fire magic (SubKind=1, Scope=5).");
+            if (executable.Actions[213].InflictStatusMask != Wild3Status.Poison || !executable.Actions[213].TargetsAll)
+                throw new InvalidOperationException($"SCUS_972.03 Action #213 expected AoE Poison, got mask={executable.Actions[213].InflictStatusMask}, all={executable.Actions[213].TargetsAll}.");
+            for (int med = 0; med < Wild3Catalog.GuardianCount; med++)
+            {
+                var mSp = Wild3Catalog.ResolveMediumArcana(med);
+                var mIds = Wild3Catalog.ResolveRetailMediumArcanaActionIds(med);
+                for (int s = 0; s < 4; s++)
+                {
+                    var rec = executable.Actions[mIds[s]];
+                    int expectedFp = rec.FpMin > 0 ? rec.FpMin : rec.FpMax;
+                    if (mSp[s].FpCost != expectedFp)
+                        throw new InvalidOperationException($"Medium #{med} Arcana {mSp[s].Name} (#{mIds[s]}) FP mismatch: catalog={mSp[s].FpCost}, exe={expectedFp}.");
+                }
+            }
 
             // Phase 294: ExecuteQueuedRound full 10-command parity (MediumArcana, Mystic, Steal, Item).
             var rqWorld = new Wild3World(256);
             arcCatalog.EnsureDefaultParty(rqWorld);
-            rqWorld.Party[0].SetMediumSlot(0, 1); // Moor Gault (0=Cremate, 1=Fragile)
+            rqWorld.Party[0].SetMediumSlot(0, 1); // Moor Gault (0=Cremate, 1=Devastate, 2=Fragile, 3=Revive)
             rqWorld.Party[0].Hp = rqWorld.Party[0].MaxHp / 2;
             rqWorld.Party[1].Hp = rqWorld.Party[1].MaxHp / 2;
             rqWorld.SetItemCount(Wild3ItemIds.HealBerry, 4);
@@ -1320,7 +1340,7 @@ public partial class StageContracts : Node
             for (int i = 0; i < 4; i++) rqWorld.Party[i].Fp = 60;
             IReadOnlyList<string> rqLog = rqBattle.ExecuteQueuedRound(
             [
-                new Wild3QueuedCommand(0, Wild3BattleCommandKind.MediumArcana, 0, 1), // Fragile
+                new Wild3QueuedCommand(0, Wild3BattleCommandKind.MediumArcana, 0, 2), // Fragile (Moor Gault slot 2)
                 new Wild3QueuedCommand(1, Wild3BattleCommandKind.Steal, 0),
                 new Wild3QueuedCommand(2, Wild3BattleCommandKind.Mystic, 0),
                 new Wild3QueuedCommand(3, Wild3BattleCommandKind.Item, 0),
