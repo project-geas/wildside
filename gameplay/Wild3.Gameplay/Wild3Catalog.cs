@@ -248,6 +248,22 @@ public sealed class Wild3Catalog
                 ExploderRate = s.ExploderRate,
                 PickpocketRate = s.PickpocketRate,
                 FallenRate = s.FallenRate,
+                AttDownRate = s.AttDownRate,
+                DefDownRate = s.DefDownRate,
+                MagDownRate = s.MagDownRate,
+                MgrDownRate = s.MgrDownRate,
+                AimDownRate = s.AimDownRate,
+                EvaDownRate = s.EvaDownRate,
+                RfxDownRate = s.RfxDownRate,
+                DiseaseRate = s.DiseaseRate,
+                PoisonRate = s.PoisonRate,
+                SleepRate = s.SleepRate,
+                ParalysisRate = s.ParalysisRate,
+                ConfusionRate = s.ConfusionRate,
+                GlassRate = s.GlassRate,
+                BronzeRate = s.BronzeRate,
+                AmnesiaRate = s.AmnesiaRate,
+                MiseryRate = s.MiseryRate,
             };
         int tier = 1 + (id / 32);
         return new Wild3Enemy(name, maxHp: 45 + tier * 20, attack: 10 + tier * 3, defense: 4 + tier * 2, gellaReward: 25 + tier * 15, expReward: 20 + tier * 12, monsterId: id);

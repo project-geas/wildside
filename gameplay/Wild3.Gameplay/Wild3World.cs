@@ -226,6 +226,7 @@ public enum Wild3Status
     Misery = 1 << 6,
     Glass = 1 << 7,
     Fallen = 1 << 8,
+    Bronze = 1 << 9,
 }
 
 /// <summary>Wild Arms 3's signature field exploration tools carried by the four drifters (plus Radar).</summary>
@@ -640,7 +641,7 @@ public sealed class Wild3World(int valueCount)
         Wild3ItemIds.Moonstone => new Wild3Gear(gearItemId, "Moonstone", 6, 4, Wild3Status.Poison),
         Wild3ItemIds.WeatherVane => new Wild3Gear(gearItemId, "Weather Vane", 4, 12, Wild3Status.None),
         Wild3ItemIds.GoddessIdol => new Wild3Gear(gearItemId, "Goddess Idol", 10, 6, Wild3Status.Poison | Wild3Status.Paralysis),
-        Wild3ItemIds.SheriffStar => new Wild3Gear(gearItemId, "Sheriff Star", 20, 20, Wild3Status.Poison | Wild3Status.Paralysis | Wild3Status.Sleep | Wild3Status.Confusion | Wild3Status.Disease | Wild3Status.Amnesia | Wild3Status.Misery | Wild3Status.Glass),
+        Wild3ItemIds.SheriffStar => new Wild3Gear(gearItemId, "Sheriff Star", 20, 20, Wild3Status.Poison | Wild3Status.Paralysis | Wild3Status.Sleep | Wild3Status.Confusion | Wild3Status.Disease | Wild3Status.Amnesia | Wild3Status.Misery | Wild3Status.Glass | Wild3Status.Bronze),
         _ => new Wild3Gear(-1, "None", 0, 0, Wild3Status.None),
     };
 
@@ -2274,6 +2275,11 @@ public sealed class Wild3World(int valueCount)
     }
 
     /// <summary>Maps a retail status-cure item ID to the status flags it cures (single authoritative table for field &amp; battle).</summary>
+    /// <summary>
+    /// Retail status-remedy cure mask (<c>SCUS_972.03 0x1E20E3..0x1E2350</c>, <c>0x00468950 #155..#165</c>):
+    /// Antidote=Poison, Medicine=Disease, PixieDust=Paralysis, Pinwheel=Confusion, ToyHammer=Amnesia,
+    /// PeppyAcorn=Misery, BreathMint=Sleep, SeedPowder=Glass, Magicleanser=Bronze, HolyRoot=all except Fallen.
+    /// </summary>
     public static Wild3Status ResolveStatusCureMask(int itemId) => itemId switch
     {
         Wild3ItemIds.Antidote => Wild3Status.Poison,
@@ -2281,9 +2287,12 @@ public sealed class Wild3World(int valueCount)
         Wild3ItemIds.PixieDust => Wild3Status.Paralysis,
         Wild3ItemIds.Pinwheel => Wild3Status.Confusion,
         Wild3ItemIds.ToyHammer => Wild3Status.Amnesia,
-        Wild3ItemIds.PeppyAcorn => Wild3Status.Sleep,
-        Wild3ItemIds.BreathMint => Wild3Status.Misery,
-        Wild3ItemIds.Magicleanser or Wild3ItemIds.HolyRoot => ~Wild3Status.Fallen,
+        Wild3ItemIds.PeppyAcorn => Wild3Status.Misery,
+        Wild3ItemIds.BreathMint => Wild3Status.Sleep,
+        Wild3ItemIds.SeedPowder => Wild3Status.Glass,
+        Wild3ItemIds.Magicleanser => Wild3Status.Bronze,
+        Wild3ItemIds.HolyRoot => ~Wild3Status.Fallen,
+        Wild3ItemIds.Ambrosia => ~Wild3Status.None,
         _ => Wild3Status.None,
     };
 
@@ -2294,8 +2303,8 @@ public sealed class Wild3World(int valueCount)
         if (m.Hp <= 0 || m.Status == Wild3Status.None) return -1;
         ReadOnlySpan<int> remedies = [
             Wild3ItemIds.Medicine, Wild3ItemIds.PixieDust, Wild3ItemIds.Pinwheel, Wild3ItemIds.Antidote,
-            Wild3ItemIds.PeppyAcorn, Wild3ItemIds.ToyHammer, Wild3ItemIds.BreathMint,
-            Wild3ItemIds.Magicleanser, Wild3ItemIds.HolyRoot, Wild3ItemIds.Nectar,
+            Wild3ItemIds.BreathMint, Wild3ItemIds.ToyHammer, Wild3ItemIds.PeppyAcorn,
+            Wild3ItemIds.SeedPowder, Wild3ItemIds.Magicleanser, Wild3ItemIds.HolyRoot, Wild3ItemIds.Nectar,
         ];
         foreach (int itemId in remedies)
         {
