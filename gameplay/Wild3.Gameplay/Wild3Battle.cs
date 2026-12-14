@@ -187,6 +187,10 @@ public sealed class Wild3Enemy(
     public bool Countering { get; set; }
     /// <summary>True while afflicted by <c>Curse</c> Arcana (Action #72, <c>0x2082E4..0x208638</c>), doubling vulnerability percentages (capped at 100%).</summary>
     public bool Cursed { get; set; }
+    /// <summary>True while afflicted by <c>Sleep</c> Arcana (Action #42, 32 FP, <c>0x2041C8</c>): guarantees all ARM pellets hit and wakes on physical hit.</summary>
+    public bool Asleep { get; set; }
+    /// <summary>Sleep vulnerability percentage (0..100, doubled by Curse).</summary>
+    public int SleepRate { get; init; } = 100;
     /// <summary>Retail Undead / Requiem vulnerability from <c>BTLMON.BIN</c> sub-block 7 <c>+0x66</c> (<c>0x20B900</c>: 0 or 100).</summary>
     public int UndeadRate { get; init; }
     /// <summary>Retail Eraser vulnerability from <c>BTLMON.BIN</c> sub-block 7 <c>+0x6A</c> (<c>0x20DA88</c>).</summary>
@@ -235,6 +239,10 @@ public sealed class Wild3Battle
     private readonly Dictionary<int, Wild3Element> _attachedElement = [];
     private readonly Dictionary<int, int> _barrierHp = [];
     private readonly HashSet<int> _statusLockBuff = [];
+    private readonly HashSet<int> _permanence = [];
+    private readonly Dictionary<int, int> _luckDelta = [];
+    private readonly Dictionary<int, int> _elementNullBoostTurns = [];
+    private readonly Dictionary<int, int> _elementAbsorbBoostTurns = [];
     private readonly Dictionary<int, int> _synchronizedEnemyToAlly = [];
     private readonly HashSet<int> _fledEnemies = [];
     private readonly HashSet<int> _luckyShotKills = [];
@@ -349,6 +357,8 @@ public sealed class Wild3Battle
     public bool LastAttackEvaded { get; private set; }
     /// <summary>Sub-hit pellet count that connected on the most recent party ARM attack (<c>SCUS_972.03 0x00204588..0x0020460C</c>).</summary>
     public int LastAttackHitsLanded { get; private set; }
+    /// <summary>Hit count rolled on the most recent <c>Familiar</c> Arcana cast (<c>SCUS_972.03 0x00208AF0..0x00208BB0</c>).</summary>
+    public int LastFamiliarHits { get; private set; }
     /// <summary>True when the most recent enemy attack was nullified by <c>#24 ATT Blocker</c> or <c>#44 Arcana Blocker</c>.</summary>
     public bool LastAttackBlocked { get; private set; }
     /// <summary>True when the most recent KO triggered <c>#29 Resurrection</c> (<c>0x1FEEE0..0x1FF138</c>).</summary>
@@ -1123,8 +1133,101 @@ public sealed class Wild3Battle
         return Math.Max(0, baseDamage) + bonus;
     }
 
-    private static int LuckTierOf(Wild3PartyMember member) =>
-        RetailEffectiveLuckTier(member.Luck, member.LuckBoostRank);
+    /// <summary>
+    /// Retail buff turn duration (<c>SCUS_972.03 0x00206A80..0x00206B7C</c>): 3..6 turns, longer at higher Luck tiers
+    /// (<c>delta = luckTier - 2</c>; 3 if <c>rand%10 &lt; 2-delta</c>, 4 if <c>&lt; 4-delta</c>, 5 if <c>&lt; 6-delta</c>, else 6).
+    /// </summary>
+    public static int RetailBuffDuration(int luckTier, Random rng)
+    {
+        int d = Math.Clamp(luckTier, 0, 4) - 2;
+        if (rng.Next(10) < 2 - d) return 3;
+        if (rng.Next(10) < 4 - d) return 4;
+        if (rng.Next(10) < 6 - d) return 5;
+        return 6;
+    }
+
+    /// <summary>
+    /// Retail debuff/status turn duration (<c>SCUS_972.03 0x00206B90..0x00206C74</c>): 3..6 turns, shorter at higher Luck tiers
+    /// (3 if <c>rand%10 &lt; luckTier</c>, 4 if <c>&lt; luckTier+2</c>, 5 if <c>&lt; luckTier+4</c>, else 6).
+    /// </summary>
+    public static int RetailDebuffDuration(int luckTier, Random rng)
+    {
+        int t = Math.Clamp(luckTier, 0, 4);
+        if (rng.Next(10) < t) return 3;
+        if (rng.Next(10) < t + 2) return 4;
+        if (rng.Next(10) < t + 4) return 5;
+        return 6;
+    }
+
+    /// <summary>
+    /// Retail <c>Familiar</c> Arcana hit count roller (<c>SCUS_972.03 0x00208AF0..0x00208BB0</c>):
+    /// <c>cap = 60 + luckTier * 10</c> (60..100); repeatedly succeeds while <c>rand() % cap &lt; cap - hits</c>.
+    /// </summary>
+    public static int RetailFamiliarHitCount(int luckTier, Random rng)
+    {
+        int cap = 60 + Math.Clamp(luckTier, 0, 4) * 10;
+        int hits = 0;
+        while (hits < cap && rng.Next(cap) < cap - hits) hits++;
+        return hits;
+    }
+
+    /// <summary>True when <c>Permanence</c> (<c>Action #67</c>, <c>0x205718</c>) prevents buff decay on <paramref name="memberIndex"/>.</summary>
+    public bool IsPermanentBuffed(int memberIndex) => _permanence.Contains(memberIndex);
+
+    /// <summary>Remaining turns of retail elemental-Null physical counter-buff (<c>+50%</c>, <c>9980</c> at <c>0x213688/0x213BE8</c>).</summary>
+    public int GetElementNullBoostTurns(int memberIndex) =>
+        _elementNullBoostTurns.TryGetValue(memberIndex, out int t) ? t : 0;
+
+    /// <summary>Remaining turns of retail elemental-Absorb physical counter-buff (<c>+100%</c>, <c>9981</c> at <c>0x2136B8/0x213C1C</c>).</summary>
+    public int GetElementAbsorbBoostTurns(int memberIndex) =>
+        _elementAbsorbBoostTurns.TryGetValue(memberIndex, out int t) ? t : 0;
+
+    /// <summary>Records retail elemental-Null counter-buff (<c>9980</c>, <c>+50%</c> physical damage for 3..6 turns, <c>0x213670</c>).</summary>
+    public void RecordElementalNullCounter(int memberIndex)
+    {
+        if (memberIndex < 0 || memberIndex >= World.Party.Count) return;
+        _elementNullBoostTurns[memberIndex] = RetailBuffDuration(LuckTierOf(memberIndex, World.Party[memberIndex]), _random);
+    }
+
+    /// <summary>Records retail elemental-Absorb counter-buff (<c>9981</c>, <c>+100%</c> physical damage for 3..6 turns, <c>0x2136A0</c>).</summary>
+    public void RecordElementalAbsorbCounter(int memberIndex)
+    {
+        if (memberIndex < 0 || memberIndex >= World.Party.Count) return;
+        _elementAbsorbBoostTurns[memberIndex] = RetailBuffDuration(LuckTierOf(memberIndex, World.Party[memberIndex]), _random);
+    }
+
+    /// <summary>
+    /// Advances one turn of timed buff counters on <paramref name="memberIndex"/> (<c>SCUS_972.03 0x00205718..0x00205890</c>):
+    /// skipped entirely while <c>Permanence</c> (<c>Action #67</c>) is active on the member.
+    /// </summary>
+    public void TickBuffDurations(int memberIndex)
+    {
+        if (_permanence.Contains(memberIndex)) return;
+        if (_elementNullBoostTurns.TryGetValue(memberIndex, out int nt))
+        {
+            if (nt <= 1) _elementNullBoostTurns.Remove(memberIndex);
+            else _elementNullBoostTurns[memberIndex] = nt - 1;
+        }
+        if (_elementAbsorbBoostTurns.TryGetValue(memberIndex, out int at))
+        {
+            if (at <= 1) _elementAbsorbBoostTurns.Remove(memberIndex);
+            else _elementAbsorbBoostTurns[memberIndex] = at - 1;
+        }
+    }
+
+    private int LuckTierOf(Wild3PartyMember member)
+    {
+        int idx = -1;
+        for (int i = 0; i < World.Party.Count; i++)
+            if (ReferenceEquals(World.Party[i], member)) { idx = i; break; }
+        return LuckTierOf(idx, member);
+    }
+
+    private int LuckTierOf(int memberIndex, Wild3PartyMember member)
+    {
+        int delta = memberIndex >= 0 && _luckDelta.TryGetValue(memberIndex, out int d) ? d : 0;
+        return RetailEffectiveLuckTier(member.Luck, member.LuckBoostRank, delta);
+    }
 
     /// <summary>
     /// Retail <c>#34 SOS RFX Boost</c> (<c>SCUS_972.03</c> <c>0x00208188..0x002081F8</c>):
@@ -1454,7 +1557,7 @@ public sealed class Wild3Battle
         int drifter = ResolveDrifterIndex(actor, memberIndex);
         int pellets = RetailPelletCount(drifter);
         int hitsLanded;
-        if (IsSandcraftBattle || IsLombardiaBattle)
+        if (IsSandcraftBattle || IsLombardiaBattle || target.Asleep)
         {
             hitsLanded = pellets;
         }
@@ -1517,6 +1620,11 @@ public sealed class Wild3Battle
         if (hitsLanded < pellets) baseDmg = RetailScalePelletDamage(drifter, baseDmg, hitsLanded);
         if (_inspired.Contains(memberIndex)) baseDmg = baseDmg * 3 / 2;
         if (_hyper.Remove(memberIndex)) baseDmg *= 2;
+        // SCUS_972.03 0x00213BE8..0x00213C2C: elemental Null (9980) adds +50%, elemental Absorb (9981) adds +100% physical damage
+        int elemCounterBonus = 0;
+        if (GetElementNullBoostTurns(memberIndex) > 0 && baseDmg > 0) elemCounterBonus += baseDmg / 2;
+        if (GetElementAbsorbBoostTurns(memberIndex) > 0 && baseDmg > 0) elemCounterBonus += baseDmg;
+        baseDmg += elemCounterBonus;
         if (_valiantBuff.Contains(memberIndex)) baseDmg += Math.Max(0, actor.MaxHp - actor.Hp);
         // the executable's critical hit (0x215028..0x215070, 0x2138E8..0x213A68): rand() % 48 < (luck - 2) * 2 + 5
         // (1/48 Worst, 3/48 Bad, 5/48 Normal, 7/48 Good, 9/48 Best), dealing 2.0x damage (+0.25x per #22 / #32 SOS Critical)
@@ -1542,6 +1650,7 @@ public sealed class Wild3Battle
         {
             target.Hp = Math.Max(0, target.Hp - damage);
         }
+        target.Asleep = false;
         TotalDamageDealt += damage;
         _log.Add($"{actor.Name} shoots {target.Name} for {damage}");
         GainForcePoints(actor, 15);
@@ -2038,6 +2147,10 @@ public sealed class Wild3Battle
             _attachedElement.Remove(memberIndex);
             _barrierHp.Remove(memberIndex);
             _statusLockBuff.Remove(memberIndex);
+            _permanence.Remove(memberIndex);
+            _luckDelta.Remove(memberIndex);
+            _elementNullBoostTurns.Remove(memberIndex);
+            _elementAbsorbBoostTurns.Remove(memberIndex);
             TryResurrectOnKo(target);
         }
         else target.Status &= ~Wild3Status.Sleep;
@@ -2117,7 +2230,13 @@ public sealed class Wild3Battle
         // SCUS_972.03 0x0021327C..0x002132B8: incoming damage reduced by 100 / (100 + target.FP)
         damage = RetailFpDamageReduction(damage, target.Fp);
         // SCUS_972.03 0x002038C0..0x00203B60 & 0x002118CC..0x00211974: #21 Elemental Ward reduces magic damage by 25% per rank (0 at 4+)
-        if (target.ElementalWardRank > 0) damage = RetailElementalWardDamage(damage, 0, target.ElementalWardRank);
+        if (target.ElementalWardRank > 0)
+        {
+            int beforeWard = damage;
+            damage = RetailElementalWardDamage(damage, 0, target.ElementalWardRank);
+            if (beforeWard > 0 && damage == 0 && target.ElementalWardRank >= 4)
+                RecordElementalNullCounter(memberIndex);
+        }
         if (target.ResisterRank > 0) damage = Math.Max(0, damage * Math.Max(20, 100 - target.ResisterRank * 15) / 100);
         if (target.Status.HasFlag(Wild3Status.Glass)) damage *= 2;
         if (fullGuard) damage = damage / 2;
@@ -2132,6 +2251,10 @@ public sealed class Wild3Battle
             _attachedElement.Remove(memberIndex);
             _barrierHp.Remove(memberIndex);
             _statusLockBuff.Remove(memberIndex);
+            _permanence.Remove(memberIndex);
+            _luckDelta.Remove(memberIndex);
+            _elementNullBoostTurns.Remove(memberIndex);
+            _elementAbsorbBoostTurns.Remove(memberIndex);
             TryResurrectOnKo(target);
         }
         if (target.Hp > 0)
@@ -2844,7 +2967,113 @@ public sealed class Wild3Battle
     {
         int effCost = ResolveArcanaCost(memberIndex, fpCost);
         if (_valiantBuff.Contains(targetMember) || !TryResolvePartyPair(memberIndex, targetMember, out Wild3PartyMember a, out _, effCost)) return false;
-        a.Fp -= effCost; _valiantBuff.Add(targetMember); Turn++; return true;
+        a.Fp -= effCost;
+        // SCUS_972.03 0x0020AA50: casting Valiant clears Hyper (9968) on the target
+        _hyper.Remove(targetMember);
+        _valiantBuff.Add(targetMember);
+        Turn++;
+        return true;
+    }
+
+    /// <summary>
+    /// Casts retail <c>Permanence</c> Arcana (<c>SCUS_972.03</c> Action #67, 48 FP, <c>0x0020AA54</c>, <c>0x00205718</c>):
+    /// prevents active buffs on <paramref name="targetMember"/> from ticking down at end of turn until KO or Eraser.
+    /// </summary>
+    public bool PartyPermanenceArcana(int memberIndex, int targetMember, int fpCost = 48)
+    {
+        int effCost = ResolveArcanaCost(memberIndex, fpCost);
+        if (_permanence.Contains(targetMember) || !TryResolvePartyPair(memberIndex, targetMember, out Wild3PartyMember a, out _, effCost)) return false;
+        a.Fp -= effCost;
+        _permanence.Add(targetMember);
+        Turn++;
+        return true;
+    }
+
+    /// <summary>
+    /// Casts retail <c>Lucky</c> / <c>Hox Pox</c> Arcana (<c>SCUS_972.03</c> Action #49, 18 FP, <c>0x00207DC4</c>, <c>0x0020A804</c>):
+    /// raises <paramref name="targetMember"/>'s Luck tier by +1 (clamped 0..4) and clears any Luck Down debuff.
+    /// </summary>
+    public bool PartyLuckUpArcana(int memberIndex, int targetMember, int fpCost = 18)
+    {
+        int effCost = ResolveArcanaCost(memberIndex, fpCost);
+        if ((_luckDelta.TryGetValue(targetMember, out int cur) && cur > 0) || !TryResolvePartyPair(memberIndex, targetMember, out Wild3PartyMember a, out _, effCost)) return false;
+        a.Fp -= effCost;
+        _luckDelta[targetMember] = 1;
+        Turn++;
+        return true;
+    }
+
+    /// <summary>
+    /// Casts retail <c>Sleep</c> Arcana (<c>SCUS_972.03</c> Action #42, 32 FP): puts <paramref name="enemyIndex"/> to
+    /// sleep when <c>rand() % 100 &lt; EffectiveVulnerability(SleepRate)</c>.
+    /// </summary>
+    public bool PartySleepArcana(int memberIndex, int enemyIndex, int fpCost = 32)
+    {
+        int effCost = ResolveArcanaCost(memberIndex, fpCost);
+        if (!TryResolvePartyAndEnemy(memberIndex, enemyIndex, out Wild3PartyMember a, out Wild3Enemy e, effCost) || e.Asleep) return false;
+        a.Fp -= effCost;
+        int rate = e.EffectiveVulnerability(e.SleepRate);
+        if (rate <= 0 || _random.Next(100) >= rate)
+        {
+            Turn++;
+            return false;
+        }
+        e.Asleep = true;
+        Turn++;
+        return true;
+    }
+
+    /// <summary>
+    /// Casts retail <c>Devastate</c> Arcana (<c>SCUS_972.03</c> Action #34, 20 FP, Power 4, non-elemental magic):
+    /// deals <c>max(0, (MAG * (4 + NecronomiconRank) - MGR) * 3 / 4) * (80..119) / 100</c> with <c>#28 DEF Null</c> and <c>#37 SOS Power Boost</c>.
+    /// </summary>
+    public int PartyDevastateArcana(int memberIndex, int enemyIndex, int fpCost = 20)
+    {
+        int effCost = ResolveArcanaCost(memberIndex, fpCost);
+        if (!TryResolvePartyAndEnemy(memberIndex, enemyIndex, out Wild3PartyMember actor, out Wild3Enemy target, effCost)) return 0;
+        actor.Fp -= effCost;
+        LastAttackDefNull = false;
+        int effMag = actor.SpellPower + MediumBonus(actor).Mag;
+        int effMDef = target.MagicDefenseHalved ? target.MagicDefense / 2 : target.MagicDefense;
+        if (TryRollDefNull(actor)) effMDef = 0;
+        int power = 4 + Math.Max(0, actor.NecronomiconRank);
+        int damage = Math.Max(0, (effMag * power - effMDef) * 3 / 4) * (80 + _random.Next(40)) / 100;
+        if (actor.IsInSos && actor.SosPowerBoostRank > 0) damage += RetailSosPowerBonus(damage, actor.SosPowerBoostRank);
+        if (actor.SorceryRank > 0) damage = damage * (100 + actor.SorceryRank * 15) / 100;
+        target.Hp = Math.Max(0, target.Hp - damage);
+        TotalDamageDealt += damage;
+        Turn++;
+        EvaluateOutcome();
+        return damage;
+    }
+
+    /// <summary>
+    /// Casts retail <c>Familiar</c> Arcana (<c>SCUS_972.03</c> Action #52, 64 FP, Case 4 <c>0x00208AF0</c> / <c>0x00209190</c>):
+    /// rolls <see cref="RetailFamiliarHitCount"/> hits based on Luck (<c>cap = 60 + luckTier * 10</c>), each dealing
+    /// <c>max(0, (MAG * 2 - MGR) / 8) * (80..119) / 100</c>.
+    /// </summary>
+    public int PartyFamiliarArcana(int memberIndex, int enemyIndex, int fpCost = 64)
+    {
+        int effCost = ResolveArcanaCost(memberIndex, fpCost);
+        if (!TryResolvePartyAndEnemy(memberIndex, enemyIndex, out Wild3PartyMember actor, out Wild3Enemy target, effCost)) return 0;
+        actor.Fp -= effCost;
+        LastAttackDefNull = false;
+        int effMag = actor.SpellPower + MediumBonus(actor).Mag;
+        int effMDef = target.MagicDefenseHalved ? target.MagicDefense / 2 : target.MagicDefense;
+        if (TryRollDefNull(actor)) effMDef = 0;
+        int hits = RetailFamiliarHitCount(LuckTierOf(memberIndex, actor), _random);
+        LastFamiliarHits = hits;
+        int perHitBase = Math.Max(0, (effMag * 2 - effMDef) / 8);
+        int totalDamage = 0;
+        for (int h = 0; h < hits; h++)
+            totalDamage += perHitBase * (80 + _random.Next(40)) / 100;
+        if (actor.IsInSos && actor.SosPowerBoostRank > 0) totalDamage += RetailSosPowerBonus(totalDamage, actor.SosPowerBoostRank);
+        if (actor.SorceryRank > 0) totalDamage = totalDamage * (100 + actor.SorceryRank * 15) / 100;
+        target.Hp = Math.Max(0, target.Hp - totalDamage);
+        TotalDamageDealt += totalDamage;
+        Turn++;
+        EvaluateOutcome();
+        return totalDamage;
     }
 
     /// <summary>
@@ -3126,6 +3355,10 @@ public sealed class Wild3Battle
         _attachedElement.Remove(targetMember);
         _statusLockBuff.Remove(targetMember);
         _barrierHp.Remove(targetMember);
+        _permanence.Remove(targetMember);
+        _luckDelta.Remove(targetMember);
+        _elementNullBoostTurns.Remove(targetMember);
+        _elementAbsorbBoostTurns.Remove(targetMember);
         Turn++;
         return true;
     }
