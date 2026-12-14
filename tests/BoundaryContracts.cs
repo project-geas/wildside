@@ -4337,6 +4337,32 @@ public partial class BoundaryContracts : Node
                 if (!aiEnemy.TransformToForm(1, refillHp: true) || aiEnemy.CurrentFormIndex != 1 || aiEnemy.MaxHp != 800 || aiEnemy.Hp != 800 || aiEnemy.Attack != 40 || aiEnemy.ActionIds.Count != 1)
                     throw new InvalidOperationException($"Multi-form TransformToForm(1) failed: form={aiEnemy.CurrentFormIndex}, hp={aiEnemy.Hp}/{aiEnemy.MaxHp}, atk={aiEnemy.Attack}.");
             }
+            {
+                // Retail Gunner's Heaven Arena leagues (SCUS_972.03 0x0029DC80..0x0029DDB8) & Guardian Lord Medium Vitalize (0x0029D7F4).
+                var subWorld = new Wild3World(2048);
+                subWorld.Gella = 6000;
+                var leagues0 = subWorld.GetGunnerLeagues();
+                if (leagues0.Count != 3 || !leagues0[0].Unlocked || leagues0[0].Fee != 2000 || !leagues0[0].CanAfford
+                    || leagues0[1].Unlocked || leagues0[1].Fee != 5000 || leagues0[2].Unlocked || leagues0[2].Fee != 10000)
+                    throw new InvalidOperationException("Initial Gunner's Heaven league table did not match SCUS_972.03 0x29DC80.");
+                subWorld[Wild3World.GunnerJourneymanUnlockFlag] = 1;
+                subWorld[Wild3World.GunnerMasterUnlockFlag] = 1;
+                subWorld.SetItemCount(154, 1); // 0x9A Discount item halves fees via 0x18CF00
+                var leagues1 = subWorld.GetGunnerLeagues();
+                if (!leagues1[1].Unlocked || leagues1[1].Fee != 2500 || !leagues1[1].CanAfford
+                    || !leagues1[2].Unlocked || leagues1[2].Fee != 5000 || !leagues1[2].CanAfford)
+                    throw new InvalidOperationException("Discounted/unlocked Gunner's Heaven league table mismatch.");
+
+                // Guardian Lord Medium Vitalize: pair of distinct non-Golden Mediums sets flags 1976 + idx.
+                if (subWorld.TryVitalizeMediumPair(0, 0) || subWorld.GoldenMediumTotalCount != 0)
+                    throw new InvalidOperationException("TryVitalizeMediumPair must reject identical medium indices.");
+                if (!subWorld.TryVitalizeMediumPair(0, 3) || !subWorld.IsMediumGolden(0) || !subWorld.IsMediumGolden(3)
+                    || subWorld[Wild3World.GoldenMediumFlagBase + 0] != 1 || subWorld[Wild3World.GoldenMediumFlagBase + 3] != 1
+                    || subWorld.GoldenMediumTotalCount != 2)
+                    throw new InvalidOperationException("TryVitalizeMediumPair(0, 3) did not set retail Golden Medium flags 1976 & 1979.");
+                if (subWorld.TryVitalizeMediumPair(0, 4))
+                    throw new InvalidOperationException("TryVitalizeMediumPair must reject already-Golden mediums.");
+            }
             GD.Print("BOUNDARY_CONTRACTS_OK: the script libraries name no engine type; the interpreter runs, budgets, calls and faults with the script address; the scanner lists the opcodes a program uses");
             GetTree().Quit(0);
         }

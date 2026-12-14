@@ -1309,7 +1309,7 @@ public partial class StageScene
     private bool IsScriptWaitSatisfied(Wild3EventVm vm)
     {
         // The field's script stands still while any scripted overlay (Name Entry, Battle, Shop, Camp, Map, Puzzle) is open.
-        if (NameEntryOpen || BattleOverlayOpen || ShopOpen || CampMenuOpen || WorldMapOpen || PuzzleOverlayOpen)
+        if (NameEntryOpen || BattleOverlayOpen || ShopOpen || CampMenuOpen || WorldMapOpen || PuzzleOverlayOpen || SubsystemOverlayOpen)
             return false;
         return vm.WaitMode switch
         {
@@ -1984,8 +1984,8 @@ public partial class StageScene
                 OpenNameEntry(ReadScriptRegister(2), ReadScriptRegister(3));
                 break;
             case 1:
-                // Secret Garden (0x272160): Camp Page 2 (Garden & Quests).
-                OpenCampMenuOnPage(2);
+                // Secret Garden (0x272160): dedicated 8-bed/8-crop overlay; writes V[1]=99 on close (Stage 12 0x8F9E0).
+                OpenRetailSubsystem(1, fromScript: true);
                 break;
             case 2:
                 // Save / Load Memory Card (0x28DF68): Camp Page 3 (System & Save).
@@ -1996,32 +1996,32 @@ public partial class StageScene
                 OpenShopKind(ReadScriptRegister(2) == 1 ? 1 : 0);
                 break;
             case 4:
-                // Rolling Stone Music Box / Sound Test (0x27761C): Camp Page 3 (System & Audio).
-                OpenCampMenuOnPage(3);
+                // Rolling Stone Music Box / Sound Test (0x27761C): dedicated retail BGM jukebox overlay.
+                OpenRetailSubsystem(4, fromScript: true);
                 break;
             case 5:
                 // ARM Meister Tune-Up (0x292538): Camp Page 1 (ARM & Mediums).
                 OpenCampMenuOnPage(1);
                 break;
             case 6:
-                // Sandcraft Parts & Upgrades (0x295330): Camp Page 2 (Transport & Quests).
-                OpenCampMenuOnPage(2);
+                // Sandcraft Parts & Upgrades (0x295330): dedicated 40-part Research (V[1]==0) / Equip (V[1]==1) overlay.
+                OpenRetailSubsystem(6, fromScript: true);
                 break;
             case 7:
-                // Guardian Lord Medium Vitalize (0x29D91C): Camp Page 1 (ARM & Mediums).
-                OpenCampMenuOnPage(1);
+                // Guardian Lord Medium Vitalize (0x29D91C): dedicated pair-selector setting Flags 1976..1983 & V[1]=99 on close.
+                OpenRetailSubsystem(7, fromScript: true);
                 break;
             case 8:
-                // Gunner's Heaven Arena Division (0x29DFCC): Camp Page 2 (Bounty & Quests).
-                OpenCampMenuOnPage(2);
+                // Gunner's Heaven Arena Division (0x29DC80..0x29DFCC): dedicated 3-league selector writing V[9]=league|99, V[8]=fee.
+                OpenRetailSubsystem(8, fromScript: true);
                 break;
             case 9:
-                // Train / Station Ticket Travel (0x29EA0C): Filgaia World Map travel selector.
-                if (!WorldMapOpen) ToggleWorldMap();
+                // Train / Station Ticket Travel (0x29E640..0x29EA0C): dedicated 6-station selector writing V[2], V[3], V[9]=99|98.
+                OpenRetailSubsystem(9, fromScript: true);
                 break;
             case 10:
-                // EX File / Clear Game Save & EX New Game (0x2A7504): Camp Page 3 (EX File & Save).
-                OpenCampMenuOnPage(3);
+                // EX File / Clear Game Save & EX New Game (0x2A7504): dedicated retail EX File overlay.
+                OpenRetailSubsystem(10, fromScript: true);
                 break;
         }
     }

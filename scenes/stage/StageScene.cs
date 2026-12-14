@@ -402,10 +402,16 @@ public partial class StageScene : Node3D
     {
         if (_eventMachine is { } machine && index >= 0 && index < machine.Variables.Count)
             machine.Variables[index] = value;
+        else if (index >= 0 && index < _content.World.ScriptRegisters.Count)
+            _content.World.ScriptRegisters[index] = value;
     }
 
     private int ReadScriptRegister(int index) =>
-        _eventMachine is { } machine && index >= 0 && index < machine.Variables.Count ? machine.Variables[index] : 0;
+        _eventMachine is { } machine && index >= 0 && index < machine.Variables.Count
+            ? machine.Variables[index]
+            : index >= 0 && index < _content.World.ScriptRegisters.Count
+                ? _content.World.ScriptRegisters[index]
+                : 0;
 
     /// <summary>
     /// Each Drifter's difficulty on the retail Character Selection, read off the retail longplay: Virginia one star,
@@ -2282,6 +2288,11 @@ public partial class StageScene : Node3D
         _shopPanel.AddChild(_shopLabel);
         AddChild(_shopPanel);
 
+        _subsystemPanel = CreateWindowPanel(0.08f, 0.08f, 0.92f, 0.88f);
+        _subsystemLabel = CreateOverlayLabel(font, 16);
+        _subsystemPanel.AddChild(_subsystemLabel);
+        AddChild(_subsystemPanel);
+
         _worldMapPanel = CreateWindowPanel(0.08f, 0.10f, 0.92f, 0.84f);
         var wmVBox = new VBoxContainer { SizeFlagsHorizontal = Control.SizeFlags.ExpandFill, SizeFlagsVertical = Control.SizeFlags.ExpandFill };
         wmVBox.AddThemeConstantOverride("separation", 8);
@@ -2917,6 +2928,7 @@ public partial class StageScene : Node3D
         if (!_campPanel.Visible) { _campStatus = ""; return; }
         if (_worldMapPanel is not null) _worldMapPanel.Visible = false;
         if (ShopOpen) CloseShop();
+        if (SubsystemOverlayOpen) CloseRetailSubsystem(cancelled: true);
         if (_chapterCard is not null) _chapterCard.Visible = false;
         _chapterCardTimer = 0f;
         RefreshCampMenu();
@@ -3096,6 +3108,7 @@ public partial class StageScene : Node3D
             if (_bgmPlayer is not null) _bgmPlayer.VolumeDb = _content.EffectiveBgmVolumeDb;
         }
         if (_worldMapPanel is not null) _worldMapPanel.Visible = false;
+        if (SubsystemOverlayOpen) CloseRetailSubsystem(cancelled: true);
         if (_chapterCard is not null) _chapterCard.Visible = false;
         _chapterCardTimer = 0f;
         _shopPanel.Visible = true;
@@ -3347,6 +3360,7 @@ public partial class StageScene : Node3D
                 if (_bgmPlayer is not null) _bgmPlayer.VolumeDb = _content.EffectiveBgmVolumeDb;
             }
             if (ShopOpen) CloseShop();
+            if (SubsystemOverlayOpen) CloseRetailSubsystem(cancelled: true);
             _campStatus = "";
             if (_chapterCard is not null) _chapterCard.Visible = false;
             _chapterCardTimer = 0f;
@@ -4569,7 +4583,8 @@ public partial class StageScene : Node3D
             }
             return;
         }
-        if (@event is InputEventKey { Pressed: true, Keycode: Key.P } && !CampMenuOpen && !WorldMapOpen && !ShopOpen)
+        if (HandleSubsystemInput(@event)) return;
+        if (@event is InputEventKey { Pressed: true, Keycode: Key.P } && !CampMenuOpen && !WorldMapOpen && !ShopOpen && !SubsystemOverlayOpen)
         {
             OpenMillenniumPuzzleOverlay(ActivePuzzle?.PuzzleIndex ?? 0);
             GetViewport().SetInputAsHandled();
