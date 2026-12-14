@@ -1448,6 +1448,17 @@ public partial class StageContracts : Node
                 if (monArch.DecodeMesh(ms, 5) is not { Vertices.Length: > 4000 }
                     || monArch.DecodeMesh(ms, 6) is not { Vertices.Length: > 4000 })
                     throw new InvalidOperationException("BTLMON #5/#6 expected full multi-submesh geometry (>4000 verts).");
+                // Wave 24: BTLMON.BIN sub-block 7 +0x66..+0x86 retail vulnerability table (SCUS_972.03 0x2082E4, 0x20B900)
+                Wild3MonsterStats? gobVuln = monArch.DecodeStats(ms, 98);
+                Wild3MonsterStats? bossVuln = monArch.DecodeStats(ms, 102);
+                Wild3MonsterStats? boneVuln = monArch.DecodeStats(ms, 14);
+                Wild3MonsterStats? skelVuln = monArch.DecodeStats(ms, 174);
+                if (gobVuln is not { UndeadRate: 0, GravRate: 100, WeakenRate: 100, EraserRate: 100 })
+                    throw new InvalidOperationException($"Gob (#98) vulnerability table mismatch: {gobVuln}.");
+                if (bossVuln is not { UndeadRate: 0, GravRate: 25, WeakenRate: 25, EraserRate: 100 })
+                    throw new InvalidOperationException($"Hobgob Boss (#102) vulnerability table mismatch: {bossVuln}.");
+                if (boneVuln is not { UndeadRate: 100 } || skelVuln is not { UndeadRate: 100 })
+                    throw new InvalidOperationException("Undead (+0x66) expected 100 for Bonedrake (#14) and Gasher Skeleton (#174).");
             }
 
             // Phase 304: SYS/SYS.BIN 8bpp CSM1-unswizzled Drifter textures & portraits (blocks 7-10, palettes 6-9).

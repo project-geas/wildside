@@ -3637,6 +3637,43 @@ public partial class BoundaryContracts : Node
                 if (bBoss.DroppedItems.Count != 1 || bBoss.DroppedItems[0] != 0)
                     throw new InvalidOperationException($"Boss drop (0x1FF3DC) expected normal drop [0] (skipping rare stage [7]), got [{string.Join(",", bBoss.DroppedItems)}].");
             }
+            // Wave 24: Retail BTLMON.BIN +0x66..+0x86 vulnerabilities, Curse (#72, 0x2082E4), Requiem (#60, 0x20B890), & Synchronizer (#62, 0x20E2B0).
+            {
+                var w24 = new Wild3World(64);
+                w24.Party.Add(new Wild3PartyMember("Virginia", 20, 400, 0, 40, 10) { Magic = 50, Fp = 100 });
+                var living = new Wild3Enemy("Gob", 500, 20, 10, 10, 10) { UndeadRate = 0, GravRate = 0, WeakenRate = 0, EraserRate = 0, SynchronizerRate = 25 };
+                var undead = new Wild3Enemy("Bonedrake", 500, 20, 10, 10, 10) { UndeadRate = 100, SynchronizerRate = 100 };
+                var b24 = new Wild3Battle(0, w24, [living, undead], randomSeed: 5);
+
+                // Requiem (#60, 24 FP): fails on living (UndeadRate=0), instant-defeats undead (UndeadRate=100)
+                w24.Party[0].Fp = 100;
+                if (b24.PartyRequiemArcana(0, 0) || !living.Alive || w24.Party[0].Fp != 76)
+                    throw new InvalidOperationException("Requiem must fail on non-undead (UndeadRate=0) while spending 24 FP.");
+                if (!b24.PartyRequiemArcana(0, 1) || undead.Alive)
+                    throw new InvalidOperationException("Requiem must defeat undead enemy (UndeadRate=100).");
+
+                // 0% Grav/Weaken/Eraser immunity gates
+                w24.Party[0].Fp = 100;
+                if (b24.PartyGravity(0, 0) != 0 || b24.PartyWeakenArcana(0, 0, Wild3Element.Fire) || b24.PartyDispelArcana(0, 0))
+                    throw new InvalidOperationException("0% Grav/Weaken/Eraser vulnerability rates must resist those Arcana.");
+
+                // Curse (#72, 48 FP): doubles vulnerability rate (25 -> 50, 75 -> 100 cap)
+                w24.Party[0].Fp = 100;
+                if (!b24.PartyCurseArcana(0, 0) || !living.Cursed || w24.Party[0].Fp != 52)
+                    throw new InvalidOperationException("PartyCurseArcana (Action #72, 48 FP) failed.");
+                if (living.EffectiveVulnerability(25) != 50 || living.EffectiveVulnerability(75) != 100)
+                    throw new InvalidOperationException("Curse EffectiveVulnerability must double capped at 100 (0x208328).");
+
+                // Synchronizer (#62, 48 FP): binds enemy to caster, rejects double-bind
+                var syncEnemy = new Wild3Enemy("Slime", 500, 10, 10, 10, 10) { SynchronizerRate = 100 };
+                var bSync = new Wild3Battle(0, w24, [syncEnemy], randomSeed: 1);
+                w24.Party[0].Fp = 100;
+                if (!bSync.PartySynchronizerArcana(0, 0) || bSync.GetSynchronizedAlly(0) != 0 || w24.Party[0].Fp != 52)
+                    throw new InvalidOperationException("PartySynchronizerArcana (Action #62, 48 FP) failed.");
+                w24.Party[0].Fp = 100;
+                if (bSync.PartySynchronizerArcana(0, 0))
+                    throw new InvalidOperationException("Synchronizer must reject already-bound target (0x20E2DC).");
+            }
             GD.Print("BOUNDARY_CONTRACTS_OK: the script libraries name no engine type; the interpreter runs, budgets, calls and faults with the script address; the scanner lists the opcodes a program uses");
             GetTree().Quit(0);
         }

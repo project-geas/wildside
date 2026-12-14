@@ -239,6 +239,15 @@ public sealed class Wild3Catalog
             {
                 Actions = (s.Actions ?? []).Where(a => a < SkillNames.Count && SkillNames[a].Length > 0).Select(a => SkillNames[a]).ToArray(),
                 ActionIds = s.Actions ?? [],
+                UndeadRate = s.UndeadRate,
+                EraserRate = s.EraserRate,
+                GravRate = s.GravRate,
+                WeakenRate = s.WeakenRate,
+                CopyAbilityRate = s.CopyAbilityRate,
+                SynchronizerRate = s.SynchronizerRate,
+                ExploderRate = s.ExploderRate,
+                PickpocketRate = s.PickpocketRate,
+                FallenRate = s.FallenRate,
             };
         int tier = 1 + (id / 32);
         return new Wild3Enemy(name, maxHp: 45 + tier * 20, attack: 10 + tier * 3, defense: 4 + tier * 2, gellaReward: 25 + tier * 15, expReward: 20 + tier * 12, monsterId: id);

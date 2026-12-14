@@ -2411,3 +2411,13 @@ from `batld04`; its source in the common VU1/GS path remains open.
   - **`FormationTable` Chest Traps & Boss Drop Stage-1 Skip (`0x2328CC`, `0x2334A4`, `0x1FF3DC`)**: `Wild3Executable`
     exposes `FormationChestTrapMask` (`(b[3]>>5) | ((b[5]>>5)<<3)`) and `FormationChestTrapRate` (`(b[7]>>5)*25`), and
     `Wild3Battle.EvaluateOutcome` skips Stage 1 rare drops on boss formations (`0x1FF3DC`).
+- **Retail `BTLMON.BIN` Vulnerability Table (`+0x66..+0x86`), `Curse`, `Requiem`, & `Synchronizer` (Wave 24)**:
+  - **`BTLMON.BIN` Sub-Block 7 (`+0x66..+0x86`, `SCUS_972.03 0x2082E4..0x208638`)**: `Wild3MonsterArchive.DecodeStats`
+    now decodes `UndeadRate` (`+0x66`, Requiem `0x20B900`, 100% on all 29 Undead monsters such as Bonedrake #14 and
+    Gasher Skeleton #174), `EraserRate` (`+0x6A`), `GravRate` (`+0x6C`), `WeakenRate` (`+0x6E`), `CopyAbilityRate`
+    (`+0x70`), `SynchronizerRate` (`+0x72`), `ExploderRate` (`+0x74`), `PickpocketRate` (`+0x76`), and `FallenRate`
+    (`+0x86`), propagated through `Wild3Catalog.CreateEnemy` into `Wild3Enemy`.
+  - **`Curse` (`Action #72`, `0x2082E4`), `Requiem` (`Action #60`, `0x20B890`), & `Synchronizer` (`Action #62`, `0x20E2B0`)**:
+    added `PartyCurseArcana` (doubles target vulnerability percentages capped at `100%`), `PartyRequiemArcana` (instant
+    defeat on Undead via `UndeadRate`), `PartySynchronizerArcana` (binds enemy to caster via `SynchronizerRate`), and
+    wired `EffectiveVulnerability` into `PartyGravity`, `PartyWeakenArcana`, `PartyDispelArcana`, and `PartyExploder`.
