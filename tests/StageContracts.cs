@@ -1636,6 +1636,60 @@ public partial class StageContracts : Node
                     throw new InvalidOperationException($"Disc <1E>0170/<0A>2 substitution mismatch: text='{hostTxt.ShownMessages[1].Text}', sounds={hostTxt.PlayedSounds.Count}.");
             }
 
+            // Retail Secret Garden 3x4 growth thresholds (0x002F0EF0), 8 crops/8 plots (0x0012F3B4..0x0012F578), and Location Resolver (0x0028ACB0)
+            if (executable.SecretGardenThresholds.Count != 3
+                || executable.SecretGardenThresholds[0][0] != 6 || executable.SecretGardenThresholds[0][3] != 25
+                || executable.SecretGardenThresholds[1][0] != 12 || executable.SecretGardenThresholds[1][3] != 50
+                || executable.SecretGardenThresholds[2][0] != 25 || executable.SecretGardenThresholds[2][3] != 100)
+                throw new InvalidOperationException("Retail Secret Garden growth threshold table (0x002F0EF0) mismatch.");
+            {
+                var catSg = new Wild3Catalog(program);
+                var wSg = new Wild3World(Wild3World.RetailFlagCount);
+                if (catSg.ItemNames[wSg.GetRetailGardenCrop(0).ItemId] != "Heal Berry"
+                    || catSg.ItemNames[wSg.GetRetailGardenCrop(4).ItemId] != "Holy Root"
+                    || catSg.ItemNames[wSg.GetRetailGardenCrop(5).ItemId] != "Tiny Flower"
+                    || catSg.ItemNames[wSg.GetRetailGardenCrop(7).ItemId] != "Full Carrot")
+                    throw new InvalidOperationException("Retail Secret Garden crop item IDs mismatch against disc catalog.");
+                wSg.SetItemCount(0, 2); // 2 Heal Berries
+                if (!wSg.SowRetailGardenCrop(0, 0) || wSg.GetItemCount(0) != 1 || !wSg.GetRetailGardenCrop(0).Unlocked)
+                    throw new InvalidOperationException("First retail Secret Garden Sow should consume 1 Heal Berry and unlock crop 0.");
+                if (!wSg.SowRetailGardenCrop(1, 0) || wSg.GetItemCount(0) != 1)
+                    throw new InvalidOperationException("Second Sow of already-unlocked crop 0 should be free.");
+                if (!wSg.BreedRetailGardenCrop(0) || wSg.GetItemCount(0) != 0 || wSg.GetRetailGardenCrop(0).HarvestChancePct != 71)
+                    throw new InvalidOperationException("Retail Secret Garden Breeding should consume 1 item and add +1% (70 -> 71).");
+                wSg.AdvanceRetailGarden(13, new Random(1));
+                if (wSg.GetRetailGardenPlotStage(0, executable) != 2)
+                    throw new InvalidOperationException($"At progress 13 on tier 0 ([6,12,17,25]), stage expected 2, got {wSg.GetRetailGardenPlotStage(0, executable)}.");
+                // Advance past maturity (25) with deterministic 100% crop chance after breeding
+                wSg.SetItemCount(0, 30);
+                for (int b = 0; b < 29; b++) wSg.BreedRetailGardenCrop(0); // 71 + 29 = 100%
+                int stocked = wSg.AdvanceRetailGarden(12, new Random(1));
+                if (stocked != 2 || wSg.TotalRetailGardenHarvestStock != 2 || wSg.GetRetailGardenPlot(0).Progress != 0)
+                    throw new InvalidOperationException($"Mature Secret Garden plots expected 2 stocked and progress reset, got stocked={stocked}, total={wSg.TotalRetailGardenHarvestStock}.");
+                // Verify 99-cap clamp in HarvestRetailGarden
+                wSg.SetItemCount(0, 98);
+                int harvested = wSg.HarvestRetailGarden();
+                if (harvested != 1 || wSg.GetItemCount(0) != 99 || wSg.GetRetailGardenCrop(0).HarvestStock != 1)
+                    throw new InvalidOperationException($"HarvestRetailGarden 99-cap clamp failed: harvested={harvested}, held={wSg.GetItemCount(0)}, left={wSg.GetRetailGardenCrop(0).HarvestStock}.");
+                // Verify ResolveRetailLocationId (0x0028ACB0)
+                if (wSg.ResolveRetailLocationId(72) != 62 || wSg.ResolveRetailLocationId(11) != 11)
+                    throw new InvalidOperationException("ResolveRetailLocationId EX File / default Station mismatch.");
+                wSg[723] = 1; // East Highlands flag
+                if (wSg.ResolveRetailLocationId(11) != 55)
+                    throw new InvalidOperationException($"ResolveRetailLocationId East Highlands expected 55, got {wSg.ResolveRetailLocationId(11)}.");
+                wSg[108] = 1; // End of Ch 1 (2808 unset)
+                if (wSg.ResolveRetailLocationId(1) != 63)
+                    throw new InvalidOperationException($"ResolveRetailLocationId End of Chapter 1 expected 63, got {wSg.ResolveRetailLocationId(1)}.");
+                wSg[2808] = 1;
+                if (wSg.ResolveRetailLocationId(1) != 1)
+                    throw new InvalidOperationException("ResolveRetailLocationId should return stage 1 once flag 2808 is set.");
+                // Verify SaveVersion 25 round-trip
+                var wSgLoad = new Wild3World(Wild3World.RetailFlagCount);
+                wSgLoad.LoadFromBytes(wSg.SaveToBytes());
+                if (!wSgLoad.GetRetailGardenCrop(0).Unlocked || wSgLoad.GetRetailGardenCrop(0).HarvestChancePct != 100 || wSgLoad.GetRetailGardenCrop(0).HarvestStock != 1 || wSgLoad.GetRetailGardenPlot(0).CropIndex != 0)
+                    throw new InvalidOperationException("SaveVersion 25 round-trip lost retail Secret Garden state.");
+            }
+
             // Phase 304: SYS/SYS.BIN 8bpp CSM1-unswizzled Drifter textures & portraits (blocks 7-10, palettes 6-9).
             string sysPath = Path.Combine(root, "disc", Wild3SysArchive.File);
             if (File.Exists(sysPath))
