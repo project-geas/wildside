@@ -128,7 +128,16 @@ public readonly record struct Wild3MonsterStats(
     int StealItem2Id = -1,
     int StealRate2 = 0,
     int RareDropItemId = -1,
-    int RareDropRate = 0);
+    int RareDropRate = 0,
+    int UndeadRate = 0,
+    int EraserRate = 100,
+    int GravRate = 100,
+    int WeakenRate = 100,
+    int CopyAbilityRate = 100,
+    int SynchronizerRate = 100,
+    int ExploderRate = 100,
+    int PickpocketRate = 100,
+    int FallenRate = 100);
 
 /// <summary>
 /// Wild Arms 3's battle monster archive (<c>BTL/BTLMON.BIN</c>): 440 monster entries indexed by the sector table at
@@ -229,7 +238,7 @@ public sealed class Wild3MonsterArchive
         int p7 = (int)(BinaryPrimitives.ReadUInt32LittleEndian(data.AsSpan(7 * 4, 4)) - ArchiveBase);
         if (p7 < 0 || p7 + 0x58 > read) return null;
 
-        ReadOnlySpan<byte> s = data.AsSpan(p7, 0x58);
+        ReadOnlySpan<byte> s = data.AsSpan(p7, Math.Min(StatsBytes, read - p7));
         int hp = (int)BinaryPrimitives.ReadUInt32LittleEndian(s.Slice(0x00, 4));
         // Gella before EXP: the longplay's two Gobs (2 and 1 here) pay 4 Gella and 2 EXP
         int gella = (int)BinaryPrimitives.ReadUInt32LittleEndian(s.Slice(0x04, 4));
@@ -296,13 +305,25 @@ public sealed class Wild3MonsterArchive
             else if (a is Wild3Affinity.Resist or Wild3Affinity.Null or Wild3Affinity.Absorb && resist == Wild3Element.None) resist = elem;
         }
 
+        // SCUS_972.03 0x002082E4..0x00208638 & 0x0020B900: BTLMON.BIN sub-block 7 +0x66..+0x86 vulnerability table (0..100%)
+        int undeadRate = s.Length >= 0x88 ? BinaryPrimitives.ReadUInt16LittleEndian(s.Slice(0x66, 2)) : 0;
+        int eraserRate = s.Length >= 0x88 ? BinaryPrimitives.ReadUInt16LittleEndian(s.Slice(0x6A, 2)) : 100;
+        int gravRate = s.Length >= 0x88 ? BinaryPrimitives.ReadUInt16LittleEndian(s.Slice(0x6C, 2)) : 100;
+        int weakenRate = s.Length >= 0x88 ? BinaryPrimitives.ReadUInt16LittleEndian(s.Slice(0x6E, 2)) : 100;
+        int copyAbilityRate = s.Length >= 0x88 ? BinaryPrimitives.ReadUInt16LittleEndian(s.Slice(0x70, 2)) : 100;
+        int syncRate = s.Length >= 0x88 ? BinaryPrimitives.ReadUInt16LittleEndian(s.Slice(0x72, 2)) : 100;
+        int exploderRate = s.Length >= 0x88 ? BinaryPrimitives.ReadUInt16LittleEndian(s.Slice(0x74, 2)) : 100;
+        int pickpocketRate = s.Length >= 0x88 ? BinaryPrimitives.ReadUInt16LittleEndian(s.Slice(0x76, 2)) : 100;
+        int fallenRate = s.Length >= 0x88 ? BinaryPrimitives.ReadUInt16LittleEndian(s.Slice(0x86, 2)) : 100;
+
         return new Wild3MonsterStats(
             monsterId, hp, exp, gella, Math.Max(1, level), atp, dfp, mag, mgr, aim, eva, rfx,
             dropRate > 0 ? dropItem : -1, dropRate,
             stealRate > 0 ? stealItem : -1, stealRate,
             weak, resist, aff, actions.ToArray(),
             stealRate2 > 0 ? stealItem2 : -1, stealRate2,
-            rareDropRate > 0 ? rareDropItem : -1, rareDropRate);
+            rareDropRate > 0 ? rareDropItem : -1, rareDropRate,
+            undeadRate, eraserRate, gravRate, weakenRate, copyAbilityRate, syncRate, exploderRate, pickpocketRate, fallenRate);
     }
 
     /// <summary>Reads the PS2 <c>SShd</c> sound bank sizes (HD/BD bytes) from sub-block 1 of <paramref name="monsterId"/>.</summary>

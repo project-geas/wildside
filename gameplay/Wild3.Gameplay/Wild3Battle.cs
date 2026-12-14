@@ -185,6 +185,29 @@ public sealed class Wild3Enemy(
     public bool SpeedHalved { get; set; }
     public bool Charged { get; set; }
     public bool Countering { get; set; }
+    /// <summary>True while afflicted by <c>Curse</c> Arcana (Action #72, <c>0x2082E4..0x208638</c>), doubling vulnerability percentages (capped at 100%).</summary>
+    public bool Cursed { get; set; }
+    /// <summary>Retail Undead / Requiem vulnerability from <c>BTLMON.BIN</c> sub-block 7 <c>+0x66</c> (<c>0x20B900</c>: 0 or 100).</summary>
+    public int UndeadRate { get; init; }
+    /// <summary>Retail Eraser vulnerability from <c>BTLMON.BIN</c> sub-block 7 <c>+0x6A</c> (<c>0x20DA88</c>).</summary>
+    public int EraserRate { get; init; } = 100;
+    /// <summary>Retail Grav vulnerability from <c>BTLMON.BIN</c> sub-block 7 <c>+0x6C</c> (<c>0x208DB0</c>).</summary>
+    public int GravRate { get; init; } = 100;
+    /// <summary>Retail Weaken vulnerability from <c>BTLMON.BIN</c> sub-block 7 <c>+0x6E</c> (<c>0x20DC84</c>).</summary>
+    public int WeakenRate { get; init; } = 100;
+    /// <summary>Retail Copy Ability vulnerability from <c>BTLMON.BIN</c> sub-block 7 <c>+0x70</c> (<c>0x20DD28</c>).</summary>
+    public int CopyAbilityRate { get; init; } = 100;
+    /// <summary>Retail Synchronizer vulnerability from <c>BTLMON.BIN</c> sub-block 7 <c>+0x72</c> (<c>0x20E2B4</c>).</summary>
+    public int SynchronizerRate { get; init; } = 100;
+    /// <summary>Retail Exploder vulnerability from <c>BTLMON.BIN</c> sub-block 7 <c>+0x74</c> (<c>0x20E3C0</c>).</summary>
+    public int ExploderRate { get; init; } = 100;
+    /// <summary>Retail Pickpocket vulnerability from <c>BTLMON.BIN</c> sub-block 7 <c>+0x76</c> (<c>0x20E4AC</c>).</summary>
+    public int PickpocketRate { get; init; } = 100;
+    /// <summary>Retail Instant Death / Fallen vulnerability from <c>BTLMON.BIN</c> sub-block 7 <c>+0x86</c> (<c>0x2099DC</c>).</summary>
+    public int FallenRate { get; init; } = 100;
+    /// <summary>Applies retail <c>Curse</c> (<c>0x2082E4..0x208364</c>): doubles <paramref name="baseRate"/> capped at 100%.</summary>
+    public int EffectiveVulnerability(int baseRate) =>
+        Math.Clamp(Cursed ? baseRate * 2 : baseRate, 0, 100);
     public bool Enraged => Alive && MaxHp >= 1000 && Hp <= MaxHp / 4;
     public bool Alive => Hp > 0;
 }
@@ -212,6 +235,7 @@ public sealed class Wild3Battle
     private readonly Dictionary<int, Wild3Element> _attachedElement = [];
     private readonly Dictionary<int, int> _barrierHp = [];
     private readonly HashSet<int> _statusLockBuff = [];
+    private readonly Dictionary<int, int> _synchronizedEnemyToAlly = [];
     private readonly HashSet<int> _fledEnemies = [];
     private readonly HashSet<int> _luckyShotKills = [];
     private readonly Dictionary<int, ushort> _elementalKillBits = [];
@@ -954,6 +978,10 @@ public sealed class Wild3Battle
 
     /// <summary>True when <c>Status Lock</c> Arcana (<c>Action #59</c>, <c>0x20A880</c>) shields <paramref name="memberIndex"/> from non-KO status ailments.</summary>
     public bool HasStatusLockBuff(int memberIndex) => _statusLockBuff.Contains(memberIndex);
+
+    /// <summary>Returns the party member index bound to <paramref name="enemyIndex"/> by <c>Synchronizer</c> (Action #62, <c>0x20E308</c>), or -1.</summary>
+    public int GetSynchronizedAlly(int enemyIndex) =>
+        _synchronizedEnemyToAlly.TryGetValue(enemyIndex, out int ally) ? ally : -1;
 
     /// <summary>
     /// Retail <c>Vanish</c> instant-banish chance (<c>SCUS_972.03</c> Action #53, 48 FP, <c>0x002097A0..0x00209C18</c>):
@@ -2721,6 +2749,12 @@ public sealed class Wild3Battle
         int effCost = ResolveArcanaCost(memberIndex, fpCost);
         if (!TryResolvePartyAndEnemy(memberIndex, enemyIndex, out Wild3PartyMember actor, out Wild3Enemy target, effCost)) return 0;
         actor.Fp -= effCost;
+        int effRate = target.EffectiveVulnerability(target.ExploderRate);
+        if (effRate <= 0 || (effRate < 100 && _random.Next(100) >= effRate))
+        {
+            Turn++;
+            return 0;
+        }
         int damage = Math.Max(0, actor.Hp);
         actor.Hp = 0;
         actor.Status |= Wild3Status.Fallen;
@@ -2788,6 +2822,12 @@ public sealed class Wild3Battle
         int effCost = ResolveArcanaCost(memberIndex, fpCost);
         if (!TryResolvePartyAndEnemy(memberIndex, enemyIndex, out Wild3PartyMember a, out Wild3Enemy e, effCost)) return false;
         a.Fp -= effCost;
+        int effRate = e.EffectiveVulnerability(e.WeakenRate);
+        if (effRate <= 0 || (effRate < 100 && _random.Next(100) >= effRate))
+        {
+            Turn++;
+            return false;
+        }
         e.SetElementAffinity(element, Wild3Affinity.Weak);
         Turn++;
         return true;
@@ -2816,12 +2856,73 @@ public sealed class Wild3Battle
         int effCost = ResolveArcanaCost(memberIndex, fpCost);
         if (!TryResolvePartyAndEnemy(memberIndex, enemyIndex, out Wild3PartyMember a, out Wild3Enemy e, effCost)) return false;
         a.Fp -= effCost;
+        int effRate = e.EffectiveVulnerability(e.EraserRate);
+        if (effRate <= 0 || (effRate < 100 && _random.Next(100) >= effRate))
+        {
+            Turn++;
+            return false;
+        }
         e.Charged = false;
         e.Countering = false;
+        e.Cursed = false;
         e.DefenseHalved = false;
         e.MagicDefenseHalved = false;
         e.SpeedHalved = false;
         e.ClearElementAffinityOverrides();
+        _synchronizedEnemyToAlly.Remove(enemyIndex);
+        Turn++;
+        return true;
+    }
+
+    /// <summary>
+    /// Casts retail <c>Curse</c> Arcana (<c>SCUS_972.03</c> Action #72, 48 FP, <c>0x002082E4..0x00208638</c>):
+    /// halves <paramref name="enemyIndex"/>'s resistance to status/Arcana effects (doubling vulnerability %, capped at 100%).
+    /// </summary>
+    public bool PartyCurseArcana(int memberIndex, int enemyIndex, int fpCost = 48)
+    {
+        int effCost = ResolveArcanaCost(memberIndex, fpCost);
+        if (!TryResolvePartyAndEnemy(memberIndex, enemyIndex, out Wild3PartyMember a, out Wild3Enemy e, effCost) || e.Cursed) return false;
+        a.Fp -= effCost;
+        e.Cursed = true;
+        Turn++;
+        return true;
+    }
+
+    /// <summary>
+    /// Casts retail <c>Requiem</c> Arcana (<c>SCUS_972.03</c> Action #60, 24 FP, <c>0x0020B890..0x0020B924</c>):
+    /// instantly defeats Undead enemies using <c>BTLMON.BIN</c> sub-block 7 <c>+0x66</c> (<see cref="Wild3Enemy.UndeadRate"/>).
+    /// </summary>
+    public bool PartyRequiemArcana(int memberIndex, int enemyIndex, int fpCost = 24)
+    {
+        int effCost = ResolveArcanaCost(memberIndex, fpCost);
+        if (!TryResolvePartyAndEnemy(memberIndex, enemyIndex, out Wild3PartyMember a, out Wild3Enemy e, effCost)) return false;
+        a.Fp -= effCost;
+        int effRate = e.EffectiveVulnerability(e.UndeadRate);
+        bool slain = effRate > 0 && (effRate >= 100 || _random.Next(100) < effRate);
+        if (slain) e.Hp = 0;
+        Turn++;
+        EvaluateOutcome();
+        return slain;
+    }
+
+    /// <summary>
+    /// Casts retail <c>Synchronizer</c> Arcana (<c>SCUS_972.03</c> Action #62, 48 FP, <c>0x0020E2B0..0x0020E36C</c>):
+    /// binds <paramref name="enemyIndex"/> to <paramref name="memberIndex"/> using <see cref="Wild3Enemy.SynchronizerRate"/>
+    /// (fails if already bound).
+    /// </summary>
+    public bool PartySynchronizerArcana(int memberIndex, int enemyIndex, int fpCost = 48)
+    {
+        if (_synchronizedEnemyToAlly.ContainsKey(enemyIndex)) return false;
+        int effCost = ResolveArcanaCost(memberIndex, fpCost);
+        if (!TryResolvePartyAndEnemy(memberIndex, enemyIndex, out Wild3PartyMember a, out Wild3Enemy e, effCost)) return false;
+        a.Fp -= effCost;
+        int effRate = e.EffectiveVulnerability(e.SynchronizerRate);
+        if (effRate <= 0 || (effRate < 100 && _random.Next(100) >= effRate))
+        {
+            Turn++;
+            return false;
+        }
+        _synchronizedEnemyToAlly[enemyIndex] = memberIndex;
         Turn++;
         return true;
     }
@@ -3087,6 +3188,12 @@ public sealed class Wild3Battle
         int effCost = ResolveArcanaCost(memberIndex, fpCost);
         if (IsBossBattle || !TryResolvePartyAndEnemy(memberIndex, enemyIndex, out Wild3PartyMember a, out Wild3Enemy e, effCost)) return 0;
         a.Fp -= effCost;
+        int effRate = e.EffectiveVulnerability(e.GravRate);
+        if (effRate <= 0 || (effRate < 100 && _random.Next(100) >= effRate))
+        {
+            Turn++;
+            return 0;
+        }
         int effMag = a.SpellPower + MediumBonus(a).Mag;
         int dmg = RetailGravDamage(e.Hp, effMag);
         e.Hp = Math.Max(0, e.Hp - dmg);
