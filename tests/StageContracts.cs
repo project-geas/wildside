@@ -1485,6 +1485,41 @@ public partial class StageContracts : Node
                     throw new InvalidOperationException($"Hobgob Boss (#102) debuff/status vulnerabilities mismatch: {bossVuln}.");
                 if (raguVuln is not { AttDownRate: 0, DefDownRate: 0, MgrDownRate: 0, RfxDownRate: 0, PoisonRate: 0, SleepRate: 0, BronzeRate: 0 })
                     throw new InvalidOperationException($"Ragu O Ragla (#397) expected 0% debuff/status immunity: {raguVuln}.");
+
+                // Retail BTLMON.BIN sub-block 8 AI rule engine (0x0021B150 / 0x004DB6A0 / 0x0021C3D8) & multi-form decoding (0x8B0 stride).
+                Wild3MonsterStats? critterAi = monArch.DecodeStats(ms, 120);
+                if (critterAi?.AiRules is not { Length: 4 } crRules
+                    || crRules[0].Condition != Wild3MonsterAiCondition.None
+                    || crRules[3].Condition != Wild3MonsterAiCondition.CounterOnly
+                    || !crRules[3].IsReactionOnly)
+                    throw new InvalidOperationException($"Critter (#120) AI rules mismatch: count={critterAi?.AiRules?.Length}.");
+                // Normal turn selection must NEVER pick Critter's CounterOnly slot 3.
+                var aiCtx = new Wild3MonsterAiContext(BattleTurn: 1, SelfHpPercent: 100, SelfMonsterId: 120, AliveAllies: 1, AliveParty: 4);
+                for (int r = 0; r < 12; r++)
+                {
+                    int picked = Wild3MonsterArchive.SelectNormalTurnSlot(crRules, aiCtx, max => r % max);
+                    if (picked < 0 || picked >= 3)
+                        throw new InvalidOperationException($"Critter (#120) normal AI picked invalid/reaction slot {picked}.");
+                }
+
+                // Armordrake (#8): Slot 0 has CounterKind=OnMagic (65) with 50% CounterChance; Slot 1 has AllyHasStatusId (45) at 50%.
+                Wild3MonsterStats? drakeAi = monArch.DecodeStats(ms, 8);
+                if (drakeAi?.AiRules is not { Length: 2 } drRules
+                    || drRules[0].CounterKind != Wild3MonsterCounterKind.OnMagic || drRules[0].CounterChance != 50
+                    || drRules[1].Condition != Wild3MonsterAiCondition.AllyHasStatusId || drRules[1].ProbabilityPercent != 50)
+                    throw new InvalidOperationException($"Armordrake (#8) AI rules mismatch: {drakeAi?.AiRules?.Length}.");
+                if (Wild3MonsterArchive.SelectCounterSlot(drRules, incomingCategory: 1, incomingElementMask: 0, incomingActionId: 25, incomingHitLanded: true, selfHasStatusCondition: false, _ => 10) != 0)
+                    throw new InvalidOperationException("Armordrake (#8) expected slot 0 counter on magic attack when roll < 50.");
+                if (Wild3MonsterArchive.SelectCounterSlot(drRules, incomingCategory: 0, incomingElementMask: 0, incomingActionId: 0, incomingHitLanded: true, selfHasStatusCondition: false, _ => 0) != -1)
+                    throw new InvalidOperationException("Armordrake (#8) must not fire magic counter on physical attack.");
+
+                // Multi-form bosses (0x8B0 stride in sub-block 7, 0x100 stride in sub-block 8): #63 (3 forms) & #298 (4 forms).
+                IReadOnlyList<Wild3MonsterStats> forms63 = monArch.DecodeAllForms(ms, 63);
+                IReadOnlyList<Wild3MonsterStats> forms298 = monArch.DecodeAllForms(ms, 298);
+                if (forms63.Count != 3 || forms63[0].MaxHp != 168 || forms63[2].MaxHp != 256 || forms63[2].FormIndex != 2)
+                    throw new InvalidOperationException($"Multi-form monster #63 mismatch: count={forms63.Count}.");
+                if (forms298.Count != 4 || forms298[0].MaxHp != 120 || forms298[3].MaxHp != 10 || forms298[3].FormIndex != 3)
+                    throw new InvalidOperationException($"Multi-form monster #298 mismatch: count={forms298.Count}.");
             }
 
             // Phase 304: SYS/SYS.BIN 8bpp CSM1-unswizzled Drifter textures & portraits (blocks 7-10, palettes 6-9).

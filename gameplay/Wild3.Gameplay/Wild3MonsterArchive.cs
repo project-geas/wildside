@@ -103,6 +103,144 @@ public readonly record struct Wild3MonsterMesh(
 }
 
 /// <summary>
+/// Retail monster AI primary condition opcodes (<c>SCUS_972.03</c> jump table <c>0x004DB6A0</c>, 47 entries,
+/// decoded from <c>BTL/BTLMON.BIN</c> sub-block 8 <c>+0x02</c>).
+/// </summary>
+public enum Wild3MonsterAiCondition : short
+{
+    None = 0,
+    BattleTurnEquals = 1,
+    BattleTurnModuloEquals = 2,
+    SelfHpPercentRange = 3,
+    AllyHpPercentRange = 4,
+    PartyHpPercentRange = 5,
+    AllyKoCount = 6,
+    PartyKoCount = 7,
+    AliveAlliesMax = 8,
+    AlivePartyMax = 9,
+    BattleFieldFlagEquals = 10,
+    BattleScriptSlotEquals = 11,
+    SelfHasDebuff = 12,
+    AllyHasDebuff = 13,
+    PartyHasDebuff = 14,
+    BattleTurnAtMost = 15,
+    BattleTurnAtLeast = 16,
+    BattleCounterEquals = 17,
+    BattleCounterDivisible = 18,
+    BattleCounterAtLeast = 19,
+    BattleCounterAtMost = 20,
+    AliveAlliesAtLeast = 21,
+    DeathOrScripted = 22,
+    CounterOnly = 23,
+    SelfHasSpecificBuff = 24,
+    SelfHasSpecificDebuff = 25,
+    SelfHasSpecificStatus = 26,
+    SelfHasStatusConditionChance = 27,
+    AllyMonsterIdAlive = 28,
+    PartyHasSpecificBuff = 29,
+    PartyHasSpecificDebuff = 30,
+    PartyHasSpecificStatus = 31,
+    AlivePartyInRange = 32,
+    AllAliveEnemiesSameMonsterId = 33,
+    SelfHasBuff = 34,
+    AllyHasBuff = 35,
+    PartyHasBuff = 36,
+    SelfHasSpecialStatus = 37,
+    AllyHasSpecialStatus = 38,
+    PartyHasSpecialStatus = 39,
+    HasLastTarget = 40,
+    HasLastAttacker = 41,
+    PartyLacksSpecialStatus = 42,
+    BattleFlagBit0Clear = 43,
+    ReservedSkip = 44,
+    AllyHasStatusId = 45,
+    PartyHasStatusId = 46,
+}
+
+/// <summary>
+/// Retail monster AI counter-attack trigger kinds (<c>SCUS_972.03 0x0021C3E8..0x0021C8A0</c>,
+/// decoded from <c>BTL/BTLMON.BIN</c> sub-block 8 <c>+0x0A</c>).
+/// </summary>
+public enum Wild3MonsterCounterKind : short
+{
+    None = 0,
+    OnPhysical = 64,
+    OnMagic = 65,
+    OnElementBit = 66,
+    OnSpecificAction = 67,
+    OnHitLanded = 68,
+    OnAnyAttack = 69,
+    OnStatused = 70,
+    OnNonHit = 71,
+}
+
+/// <summary>
+/// One paired monster action &amp; AI rule decoded from <c>BTL/BTLMON.BIN</c> sub-block 7 (<c>+0x170 + slot * 0x74</c>)
+/// and sub-block 8 (<c>form * 0x100 + slot * 0x10</c>).
+/// </summary>
+public readonly record struct Wild3MonsterAiRule(
+    int SlotIndex,
+    int ActionId,
+    int ProbabilityPercent,
+    Wild3MonsterAiCondition Condition,
+    short Param1,
+    short Param2,
+    Wild3MonsterCounterKind CounterKind,
+    short CounterChance,
+    short CounterParam2)
+{
+    /// <summary>True when this slot belongs to the normal unconditional random turn pool (<c>Condition == 0</c>).</summary>
+    public bool IsNormalRandomPool => ActionId > 0 && Condition == Wild3MonsterAiCondition.None;
+
+    /// <summary>True when retail skips this slot during normal turn selection (<c>Condition 22/23/44</c>).</summary>
+    public bool IsReactionOnly => Condition is Wild3MonsterAiCondition.DeathOrScripted
+        or Wild3MonsterAiCondition.CounterOnly
+        or Wild3MonsterAiCondition.ReservedSkip;
+
+    /// <summary>True when this slot carries an active retail counter-attack trigger (<c>64..71</c>).</summary>
+    public bool HasCounterRule => ActionId > 0
+        && CounterKind is >= Wild3MonsterCounterKind.OnPhysical and <= Wild3MonsterCounterKind.OnNonHit
+        && (CounterKind is Wild3MonsterCounterKind.OnSpecificAction or Wild3MonsterCounterKind.OnNonHit || CounterChance > 0);
+}
+
+/// <summary>
+/// Authoritative battle snapshot evaluated by <see cref="Wild3MonsterArchive.SelectNormalTurnSlot"/>
+/// (<c>SCUS_972.03 0x0021B150..0x0021BA28</c>).
+/// </summary>
+public readonly record struct Wild3MonsterAiContext(
+    int BattleTurn,
+    int SelfHpPercent,
+    int SelfMonsterId,
+    int AliveAllies,
+    int AliveParty,
+    int KoAllies = 0,
+    int KoParty = 0,
+    IReadOnlyList<int>? AllyHpPercents = null,
+    IReadOnlyList<int>? PartyHpPercents = null,
+    IReadOnlyList<int>? AliveAllyMonsterIds = null,
+    bool SelfHasBuff = false,
+    bool AllyHasBuff = false,
+    bool PartyHasBuff = false,
+    bool SelfHasDebuff = false,
+    bool AllyHasDebuff = false,
+    bool PartyHasDebuff = false,
+    bool SelfHasSpecialStatus = false,
+    bool AllyHasSpecialStatus = false,
+    bool PartyHasSpecialStatus = false,
+    bool SelfHasStatusCondition = false,
+    bool HasLastTarget = false,
+    bool HasLastAttacker = false,
+    bool BattleFlagBit0Set = false,
+    Func<int, int>? ReadBattleCounter = null,
+    Func<int, bool>? SelfHasBuffId = null,
+    Func<int, bool>? SelfHasDebuffId = null,
+    Func<int, bool>? SelfHasStatusId = null,
+    Func<int, bool>? AllyHasStatusId = null,
+    Func<int, bool>? PartyHasBuffId = null,
+    Func<int, bool>? PartyHasDebuffId = null,
+    Func<int, bool>? PartyHasStatusId = null);
+
+/// <summary>
 /// Decoded retail monster stats from sub-block 7 (8,896 bytes) of a <c>BTL/BTLMON.BIN</c> monster entry:
 /// <c>+0x00</c> HP, <c>+0x04</c> Gella, <c>+0x08</c> EXP, <c>+0x18..+0x24</c> ATP/DFP/MAG/MGR/AIM/EVA/RFX,
 /// and <c>+0x2C</c> Level. The monster's actions follow as records 0x74 bytes apart from <c>+0x184</c>, each opening
@@ -157,7 +295,9 @@ public readonly record struct Wild3MonsterStats(
     int GlassRate = 100,
     int BronzeRate = 100,
     int AmnesiaRate = 100,
-    int MiseryRate = 100);
+    int MiseryRate = 100,
+    Wild3MonsterAiRule[]? AiRules = null,
+    int FormIndex = 0);
 
 /// <summary>
 /// Wild Arms 3's battle monster archive (<c>BTL/BTLMON.BIN</c>): 440 monster entries indexed by the sector table at
@@ -172,8 +312,14 @@ public sealed class Wild3MonsterArchive
     public const uint ArchiveBase = 0x01D00000;
     public const int EntryCount = 440;
     public const int SectorBytes = 2048;
-    /// <summary>Where a monster's first action record lies in its stats block, how far apart the records are, and how long the block is.</summary>
-    public const int ActionFirst = 0x184, ActionStride = 0x74, StatsBytes = 8896;
+    /// <summary>
+    /// Sub-block 7 layout: 4 forms × <c>0x8B0</c> bytes = 8,896 bytes; each form holds 16 action slots starting at
+    /// <c>+0x170</c> with stride <c>0x74</c> (<c>0x170 + 16 * 0x74 == 0x8B0</c>) and <c>int16 ActionId</c> at <c>+0x14</c> (<c>+0x184</c>).
+    /// Sub-block 8 layout: 4 forms × 16 rules × 16 bytes = 1,024 bytes.
+    /// </summary>
+    public const int ActionFirst = 0x184, ActionSlotBase = 0x170, ActionIdSlotOffset = 0x14, ActionStride = 0x74;
+    public const int FormBytes = 0x8B0, FormCount = 4, FormActionSlots = 16, StatsBytes = FormBytes * FormCount;
+    public const int AiFormBytes = 0x100, AiRuleBytes = 0x10, AiBlockBytes = AiFormBytes * FormCount;
 
     private readonly uint[] _sectors = new uint[EntryCount];
     private readonly uint _totalSectors;
@@ -250,15 +396,42 @@ public sealed class Wild3MonsterArchive
         return new Wild3MonsterTexture(monsterId, width, height, rgba);
     }
 
-    /// <summary>Reads and decodes retail monster stats from sub-block 7 of <paramref name="monsterId"/>.</summary>
-    public Wild3MonsterStats? DecodeStats(Stream btlMonStream, int monsterId)
+    /// <summary>Reads and decodes retail monster stats (form 0) and sub-block 8 AI rules of <paramref name="monsterId"/>.</summary>
+    public Wild3MonsterStats? DecodeStats(Stream btlMonStream, int monsterId) =>
+        DecodeFormStats(btlMonStream, monsterId, 0);
+
+    /// <summary>Reads and decodes all active retail forms (<c>0..3</c>, <c>0x8B0</c> stride) of <paramref name="monsterId"/>.</summary>
+    public IReadOnlyList<Wild3MonsterStats> DecodeAllForms(Stream btlMonStream, int monsterId)
     {
+        if (ReadEntrySlice(btlMonStream, monsterId, 64, out int read) is not { } data) return [];
+        var forms = new List<Wild3MonsterStats>(FormCount);
+        for (int f = 0; f < FormCount; f++)
+        {
+            if (DecodeFormFromSlice(data, read, monsterId, f) is { } st && (f == 0 || (st.Actions is { Length: > 0 })))
+                forms.Add(st);
+        }
+        return forms;
+    }
+
+    /// <summary>Reads and decodes retail monster stats and sub-block 8 AI rules for <paramref name="formIndex"/> (<c>0..3</c>).</summary>
+    public Wild3MonsterStats? DecodeFormStats(Stream btlMonStream, int monsterId, int formIndex)
+    {
+        if (formIndex < 0 || formIndex >= FormCount) return null;
         if (ReadEntrySlice(btlMonStream, monsterId, 64, out int read) is not { } data) return null;
+        return DecodeFormFromSlice(data, read, monsterId, formIndex);
+    }
 
+    private static Wild3MonsterStats? DecodeFormFromSlice(byte[] data, int read, int monsterId, int formIndex)
+    {
         int p7 = (int)(BinaryPrimitives.ReadUInt32LittleEndian(data.AsSpan(7 * 4, 4)) - ArchiveBase);
-        if (p7 < 0 || p7 + 0x58 > read) return null;
+        int formBase = p7 + formIndex * FormBytes;
+        if (p7 < 0 || formBase < 0 || formBase + 0x58 > read) return null;
 
-        ReadOnlySpan<byte> s = data.AsSpan(p7, Math.Min(StatsBytes, read - p7));
+        int p8 = (int)(BinaryPrimitives.ReadUInt32LittleEndian(data.AsSpan(8 * 4, 4)) - ArchiveBase);
+        int aiFormBase = p8 + formIndex * AiFormBytes;
+        bool hasAi = p8 >= 0 && aiFormBase >= 0 && aiFormBase + AiFormBytes <= read;
+
+        ReadOnlySpan<byte> s = data.AsSpan(formBase, Math.Min(FormBytes, read - formBase));
         int hp = (int)BinaryPrimitives.ReadUInt32LittleEndian(s.Slice(0x00, 4));
         // Gella before EXP: the longplay's two Gobs (2 and 1 here) pay 4 Gella and 2 EXP
         int gella = (int)BinaryPrimitives.ReadUInt32LittleEndian(s.Slice(0x04, 4));
@@ -289,12 +462,31 @@ public sealed class Wild3MonsterArchive
         if (rareDropItem == 0xFFFF) rareDropRate = 0;
         int level = BinaryPrimitives.ReadUInt16LittleEndian(s.Slice(0x2C, 2));
         if (hp <= 0) return null;
-        var actions = new List<int>();
-        for (int at = p7 + ActionFirst; at + 2 <= read && at + 2 <= p7 + StatsBytes; at += ActionStride)
+        var actions = new List<int>(FormActionSlots);
+        var aiRules = new List<Wild3MonsterAiRule>(FormActionSlots);
+        for (int slot = 0; slot < FormActionSlots; slot++)
         {
+            int at = formBase + ActionSlotBase + slot * ActionStride + ActionIdSlotOffset;
+            if (at + 2 > read || at + 2 > formBase + FormBytes) break;
             int action = BinaryPrimitives.ReadUInt16LittleEndian(data.AsSpan(at, 2));
             if (action == 0) break;
             actions.Add(action);
+            if (hasAi)
+            {
+                ReadOnlySpan<byte> r = data.AsSpan(aiFormBase + slot * AiRuleBytes, AiRuleBytes);
+                int prob = r[0] >> 1; // SCUS_972.03 0x0021B1AC..0x0021B1B4: (b0 << 56) >> 57
+                var cond = (Wild3MonsterAiCondition)BinaryPrimitives.ReadInt16LittleEndian(r.Slice(2, 2));
+                short p1 = BinaryPrimitives.ReadInt16LittleEndian(r.Slice(4, 2));
+                short p2 = BinaryPrimitives.ReadInt16LittleEndian(r.Slice(6, 2));
+                var counterKind = (Wild3MonsterCounterKind)BinaryPrimitives.ReadInt16LittleEndian(r.Slice(10, 2));
+                short counterChance = BinaryPrimitives.ReadInt16LittleEndian(r.Slice(12, 2));
+                short counterParam2 = BinaryPrimitives.ReadInt16LittleEndian(r.Slice(14, 2));
+                aiRules.Add(new Wild3MonsterAiRule(slot, action, prob, cond, p1, p2, counterKind, counterChance, counterParam2));
+            }
+            else
+            {
+                aiRules.Add(new Wild3MonsterAiRule(slot, action, 100, Wild3MonsterAiCondition.None, 0, 0, Wild3MonsterCounterKind.None, 0, 0));
+            }
         }
 
         // each element's value is a set of bits, which the executable (0x201450) tests in this order: 32 and 16 (no
@@ -367,7 +559,151 @@ public sealed class Wild3MonsterArchive
             rareDropRate > 0 ? rareDropItem : -1, rareDropRate,
             undeadRate, eraserRate, gravRate, weakenRate, copyAbilityRate, syncRate, exploderRate, pickpocketRate, fallenRate,
             attDownRate, defDownRate, magDownRate, mgrDownRate, aimDownRate, evaDownRate, rfxDownRate,
-            diseaseRate, poisonRate, sleepRate, paralysisRate, confusionRate, glassRate, bronzeRate, amnesiaRate, miseryRate);
+            diseaseRate, poisonRate, sleepRate, paralysisRate, confusionRate, glassRate, bronzeRate, amnesiaRate, miseryRate,
+            aiRules.ToArray(), formIndex);
+    }
+
+    /// <summary>
+    /// Evaluates the retail monster normal-turn AI rule loop (<c>SCUS_972.03 0x0021B150..0x0021BA28</c>) over
+    /// <paramref name="rules"/> and returns the selected slot index (<c>-1</c> if <paramref name="rules"/> is empty).
+    /// Conditional rules (<c>1..46</c>, skipping <c>22/23/44</c>) are evaluated in slot order first; if none fire,
+    /// a slot with <see cref="Wild3MonsterAiCondition.None"/> is chosen uniformly at random.
+    /// </summary>
+    public static int SelectNormalTurnSlot(
+        IReadOnlyList<Wild3MonsterAiRule> rules,
+        in Wild3MonsterAiContext ctx,
+        Func<int, int> nextRand)
+    {
+        if (rules.Count == 0) return -1;
+        static bool InRange(int val, int a, int b) => a <= b ? (val >= a && val <= b) : (val >= b && val <= a);
+        static bool AnyInRange(IReadOnlyList<int>? list, int a, int b)
+        {
+            if (list is null) return false;
+            for (int i = 0; i < list.Count; i++)
+                if (InRange(list[i], a, b)) return true;
+            return false;
+        }
+
+        // Pass 1: priority-ordered conditional rules (SCUS_972.03 0x0021B198..0x0021B924).
+        for (int i = 0; i < rules.Count; i++)
+        {
+            Wild3MonsterAiRule rule = rules[i];
+            if (rule.ActionId <= 0 || rule.Condition == Wild3MonsterAiCondition.None || rule.IsReactionOnly)
+                continue;
+            // 0x0021B1D8: slt v0, prob, (rand % 100); bne -> skip
+            if (rule.ProbabilityPercent < nextRand(100))
+                continue;
+
+            int p1 = rule.Param1, p2 = rule.Param2;
+            bool matched = rule.Condition switch
+            {
+                Wild3MonsterAiCondition.BattleTurnEquals => ctx.BattleTurn == p1,
+                Wild3MonsterAiCondition.BattleTurnModuloEquals => p1 != 0 && (ctx.BattleTurn % p1) == p2,
+                Wild3MonsterAiCondition.SelfHpPercentRange => InRange(ctx.SelfHpPercent, p1, p2),
+                Wild3MonsterAiCondition.AllyHpPercentRange => AnyInRange(ctx.AllyHpPercents, p1, p2),
+                Wild3MonsterAiCondition.PartyHpPercentRange => AnyInRange(ctx.PartyHpPercents, p1, p2),
+                Wild3MonsterAiCondition.AllyKoCount => InRange(ctx.KoAllies, p1, p2),
+                Wild3MonsterAiCondition.PartyKoCount => InRange(ctx.KoParty, p1, p2),
+                Wild3MonsterAiCondition.AliveAlliesMax => InRange(ctx.AliveAllies, 0, p1),
+                Wild3MonsterAiCondition.AlivePartyMax => InRange(ctx.AliveParty, 0, p1),
+                Wild3MonsterAiCondition.SelfHasDebuff => ctx.SelfHasDebuff,
+                Wild3MonsterAiCondition.AllyHasDebuff => ctx.AllyHasDebuff,
+                Wild3MonsterAiCondition.PartyHasDebuff => ctx.PartyHasDebuff,
+                Wild3MonsterAiCondition.BattleTurnAtMost => ctx.BattleTurn <= p1,
+                Wild3MonsterAiCondition.BattleTurnAtLeast => ctx.BattleTurn >= p1,
+                Wild3MonsterAiCondition.BattleCounterEquals => (ctx.ReadBattleCounter?.Invoke(p1) ?? 0) == p2,
+                Wild3MonsterAiCondition.BattleCounterDivisible => p2 != 0 && (ctx.ReadBattleCounter?.Invoke(p1) ?? 0) is > 0 and var c && (c % p2) == 0,
+                Wild3MonsterAiCondition.BattleCounterAtLeast => (ctx.ReadBattleCounter?.Invoke(p1) ?? 0) >= p2,
+                Wild3MonsterAiCondition.BattleCounterAtMost => (ctx.ReadBattleCounter?.Invoke(p1) ?? 0) <= p2,
+                Wild3MonsterAiCondition.AliveAlliesAtLeast => InRange(ctx.AliveAllies, p1, 12),
+                Wild3MonsterAiCondition.SelfHasSpecificBuff => ctx.SelfHasBuffId?.Invoke(p1) ?? ctx.SelfHasBuff,
+                Wild3MonsterAiCondition.SelfHasSpecificDebuff => ctx.SelfHasDebuffId?.Invoke(p1) ?? ctx.SelfHasDebuff,
+                Wild3MonsterAiCondition.SelfHasSpecificStatus => ctx.SelfHasStatusId?.Invoke(p1) ?? ctx.SelfHasSpecialStatus,
+                Wild3MonsterAiCondition.SelfHasStatusConditionChance => ctx.SelfHasStatusCondition && nextRand(100) < p1,
+                Wild3MonsterAiCondition.AllyMonsterIdAlive => ctx.AliveAllyMonsterIds is { } ids && ContainsValue(ids, p1),
+                Wild3MonsterAiCondition.PartyHasSpecificBuff => ctx.PartyHasBuffId?.Invoke(p1) ?? ctx.PartyHasBuff,
+                Wild3MonsterAiCondition.PartyHasSpecificDebuff => ctx.PartyHasDebuffId?.Invoke(p1) ?? ctx.PartyHasDebuff,
+                Wild3MonsterAiCondition.PartyHasSpecificStatus => ctx.PartyHasStatusId?.Invoke(p1) ?? ctx.PartyHasSpecialStatus,
+                Wild3MonsterAiCondition.AlivePartyInRange => InRange(ctx.AliveParty, p1, p2),
+                Wild3MonsterAiCondition.AllAliveEnemiesSameMonsterId => ctx.AliveAllyMonsterIds is { Count: > 0 } allIds && AllEqual(allIds, ctx.SelfMonsterId),
+                Wild3MonsterAiCondition.SelfHasBuff => ctx.SelfHasBuff,
+                Wild3MonsterAiCondition.AllyHasBuff => ctx.AllyHasBuff,
+                Wild3MonsterAiCondition.PartyHasBuff => ctx.PartyHasBuff,
+                Wild3MonsterAiCondition.SelfHasSpecialStatus => ctx.SelfHasSpecialStatus,
+                Wild3MonsterAiCondition.AllyHasSpecialStatus => ctx.AllyHasSpecialStatus,
+                Wild3MonsterAiCondition.PartyHasSpecialStatus => ctx.PartyHasSpecialStatus,
+                Wild3MonsterAiCondition.HasLastTarget => ctx.HasLastTarget,
+                Wild3MonsterAiCondition.HasLastAttacker => ctx.HasLastAttacker,
+                Wild3MonsterAiCondition.PartyLacksSpecialStatus => !ctx.PartyHasSpecialStatus,
+                Wild3MonsterAiCondition.BattleFlagBit0Clear => !ctx.BattleFlagBit0Set,
+                Wild3MonsterAiCondition.AllyHasStatusId => ctx.AllyHasStatusId?.Invoke(p1) ?? ctx.AllyHasDebuff,
+                Wild3MonsterAiCondition.PartyHasStatusId => ctx.PartyHasStatusId?.Invoke(p1) ?? ctx.PartyHasDebuff,
+                _ => false,
+            };
+            if (matched) return i;
+        }
+
+        // Pass 2: fallback random draw across Condition == 0 slots (SCUS_972.03 0x0021B9BC..0x0021BA14).
+        int normalCount = 0;
+        for (int i = 0; i < rules.Count; i++)
+            if (rules[i].IsNormalRandomPool) normalCount++;
+        if (normalCount > 0)
+        {
+            int pick = nextRand(normalCount);
+            for (int i = 0; i < rules.Count; i++)
+            {
+                if (!rules[i].IsNormalRandomPool) continue;
+                if (pick == 0) return i;
+                pick--;
+            }
+        }
+        return nextRand(rules.Count);
+
+        static bool ContainsValue(IReadOnlyList<int> list, int value)
+        {
+            for (int i = 0; i < list.Count; i++) if (list[i] == value) return true;
+            return false;
+        }
+        static bool AllEqual(IReadOnlyList<int> list, int value)
+        {
+            for (int i = 0; i < list.Count; i++) if (list[i] != value) return false;
+            return true;
+        }
+    }
+
+    /// <summary>
+    /// Evaluates the retail monster counter-attack rule loop (<c>SCUS_972.03 0x0021C3D8..0x0021C8F0</c>) against an
+    /// incoming attack (<paramref name="incomingCategory"/>: 0 physical, 1 magic/Arcana; <paramref name="incomingElementMask"/>:
+    /// 8-bit element mask Fire..Dark) and returns the triggered counter slot index, or <c>-1</c> if none fires.
+    /// </summary>
+    public static int SelectCounterSlot(
+        IReadOnlyList<Wild3MonsterAiRule> rules,
+        int incomingCategory,
+        byte incomingElementMask,
+        int incomingActionId,
+        bool incomingHitLanded,
+        bool selfHasStatusCondition,
+        Func<int, int> nextRand)
+    {
+        for (int i = 0; i < rules.Count; i++)
+        {
+            Wild3MonsterAiRule rule = rules[i];
+            if (rule.ActionId <= 0) continue;
+            bool fired = rule.CounterKind switch
+            {
+                Wild3MonsterCounterKind.OnPhysical => incomingCategory == 0 && rule.CounterChance > 0 && nextRand(100) < rule.CounterChance,
+                Wild3MonsterCounterKind.OnMagic => incomingCategory == 1 && rule.CounterChance > 0 && nextRand(100) < rule.CounterChance,
+                Wild3MonsterCounterKind.OnElementBit => rule.CounterChance >= 0 && rule.CounterChance < 8 && (incomingElementMask & (1 << rule.CounterChance)) != 0,
+                Wild3MonsterCounterKind.OnSpecificAction => incomingActionId == rule.CounterChance,
+                Wild3MonsterCounterKind.OnHitLanded => incomingHitLanded && rule.CounterChance > 0 && nextRand(100) < rule.CounterChance,
+                Wild3MonsterCounterKind.OnAnyAttack => rule.CounterChance > 0 && nextRand(100) < rule.CounterChance,
+                Wild3MonsterCounterKind.OnStatused => selfHasStatusCondition && rule.CounterChance > 0 && nextRand(100) < rule.CounterChance,
+                Wild3MonsterCounterKind.OnNonHit => !incomingHitLanded,
+                _ => false,
+            };
+            if (fired) return i;
+        }
+        return -1;
     }
 
     /// <summary>Reads the PS2 <c>SShd</c> sound bank sizes (HD/BD bytes) from sub-block 1 of <paramref name="monsterId"/>.</summary>
