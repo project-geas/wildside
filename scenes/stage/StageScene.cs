@@ -782,6 +782,17 @@ public partial class StageScene : Node3D
     /// <summary>The stage's title, as the disc's executable words it: "001 World Map", "T01 Little Rock".</summary>
     public string StageTitle { get; private set; } = "";
 
+    /// <summary>Retail Filgaia location name resolved via <c>SCUS_972.03 0x0028ACB0</c> (<c>0x002D7158</c>).</summary>
+    public string RetailLocationName
+    {
+        get
+        {
+            if (_content.Executable is not { FilgaiaLocations.Count: > 0 } exe) return StageTitle;
+            int locId = _content.World.ResolveRetailLocationId(Stage?.Index ?? _content.World.StageModule);
+            return locId >= 0 && locId < exe.FilgaiaLocations.Count ? exe.FilgaiaLocations[locId] : StageTitle;
+        }
+    }
+
     /// <summary>
     /// The tag the disc's map uses for this stage: "001" for the world map, "213" for the thirteenth event scene.
     /// </summary>
@@ -3047,14 +3058,36 @@ public partial class StageScene : Node3D
         return _campPage;
     }
 
-    /// <summary>Opens the interactive retail Shop overlay for <paramref name="shop"/> (defaults to Town Shop).</summary>
-    public void OpenShop(Wild3Shop? shop = null)
+    private Wild3Shop BuildShopForKind(int kind)
+    {
+        bool hasDiscount = _content.World.GetItemCount(0x9A) > 0;
+        return kind switch
+        {
+            1 => _content.Executable is { } bmExe
+                ? Wild3Shop.CreateRetailBlackMarket(
+                    bmExe,
+                    _content.World,
+                    healBerryGardenCount: _content.World.GetRetailGardenCrop(0).HarvestChancePct,
+                    potionBerryGardenCount: _content.World.GetRetailGardenCrop(1).HarvestChancePct,
+                    reviveFruitGardenCount: _content.World.GetRetailGardenCrop(3).HarvestChancePct)
+                : Wild3Shop.CreateBlackMarketShop(_content.Executable?.ItemRecords, hasDiscount),
+            2 => Wild3Shop.CreateGearShop(_content.Executable?.ItemRecords, hasDiscount),
+            3 => Wild3Shop.CreateStatusRemedyShop(_content.Executable?.ItemRecords, hasDiscount),
+            _ => _content.Executable is { } itemExe
+                ? Wild3Shop.CreateRetailItemShop(itemExe, _content.World)
+                : Wild3Shop.CreateDefaultTownShop(_content.Executable?.ItemRecords, hasDiscount),
+        };
+    }
+
+    /// <summary>Opens the interactive retail Shop overlay for <paramref name="shop"/> (defaults to Town Item Shop).</summary>
+    public void OpenShop(Wild3Shop? shop = null) => OpenShopKind(0, shop);
+
+    /// <summary>Opens the interactive retail Shop overlay directly on <paramref name="kind"/> (0=Town Item Shop, 1=Black Market, 2=Gear, 3=Remedy).</summary>
+    public void OpenShopKind(int kind, Wild3Shop? shop = null)
     {
         if (_shopPanel is null) return;
-        _shopKind = 0;
-        IReadOnlyList<Wild3ItemRecord>? retailItems = _content.Executable?.ItemRecords;
-        bool hasDiscount = _content.World.GetItemCount(0x9A) > 0;
-        _activeShop = shop ?? Wild3Shop.CreateDefaultTownShop(retailItems, hasDiscount);
+        _shopKind = ((kind % 4) + 4) % 4;
+        _activeShop = shop ?? BuildShopForKind(_shopKind);
         _selectedShopIndex = 0;
         _shopStatus = "";
         if (_campPanel is { Visible: true })
@@ -3073,13 +3106,7 @@ public partial class StageScene : Node3D
     public int CycleShopKind(int delta)
     {
         _shopKind = ((_shopKind + delta) % 4 + 4) % 4;
-        _activeShop = _shopKind switch
-        {
-            1 => Wild3Shop.CreateBlackMarketShop(_content.Executable?.ItemRecords, _content.World.GetItemCount(0x9A) > 0),
-            2 => Wild3Shop.CreateGearShop(_content.Executable?.ItemRecords, _content.World.GetItemCount(0x9A) > 0),
-            3 => Wild3Shop.CreateStatusRemedyShop(_content.Executable?.ItemRecords, _content.World.GetItemCount(0x9A) > 0),
-            _ => Wild3Shop.CreateDefaultTownShop(_content.Executable?.ItemRecords, _content.World.GetItemCount(0x9A) > 0),
-        };
+        _activeShop = BuildShopForKind(_shopKind);
         _selectedShopIndex = 0;
         _shopStatus = "";
         RefreshShopOverlay();

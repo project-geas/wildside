@@ -1446,17 +1446,23 @@ public partial class StageSceneContracts : Node
                 throw new InvalidOperationException("StageScene.UpgradeCampTransport did not upgrade active Horse.");
             scene.OpenShop();
             overlayContent.World.Gella = 1000;
-            overlayContent.World.SetItemCount(Wild3ItemIds.HealBerry, 0);
+            // Retail SCUS_972.03 0x002F1FF0 Town Item Shop opens with Antidote (#6, 20G -> SellPrice 10G -> x5 = 50G).
+            overlayContent.World.SetItemCount(Wild3ItemIds.Antidote, 0);
             if (scene.CampMenuOpen)
                 throw new InvalidOperationException("OpenShop must close any open Camp overlay so overlays never stack.");
-            // Retail 0x002E7A88 Heal Berry price is 20G -> SellPrice is 10G -> x5 sell yields 50G.
-            if (scene.BuySelectedShopBulk(5) != 5 || scene.SellSelectedShopBulk(5) != 50 || overlayContent.World.GetItemCount(Wild3ItemIds.HealBerry) != 0)
+            if (scene.BuySelectedShopBulk(5) != 5 || scene.SellSelectedShopBulk(5) != 50 || overlayContent.World.GetItemCount(Wild3ItemIds.Antidote) != 0)
                 throw new InvalidOperationException("StageScene Shop bulk buy/sell x5 round-trip failed.");
-            overlayContent.World.SetItemCount(Wild3ItemIds.HealBerry, 99);
+            overlayContent.World.SetItemCount(Wild3ItemIds.Antidote, 99);
             int gellaAtCap = overlayContent.World.Gella;
             if (scene.BuySelectedShopItem() || overlayContent.World.Gella != gellaAtCap)
                 throw new InvalidOperationException("StageScene Shop buy must fail cleanly at 99-stack cap without deducting Gella.");
-            overlayContent.World.SetItemCount(Wild3ItemIds.HealBerry, 0);
+            overlayContent.World.SetItemCount(Wild3ItemIds.Antidote, 0);
+            if (string.IsNullOrEmpty(scene.RetailLocationName))
+                throw new InvalidOperationException("StageScene.RetailLocationName must resolve a retail Filgaia location name.");
+            scene.OpenShopKind(1);
+            if (!scene.ShopOpen || scene.ShopKind != 1)
+                throw new InvalidOperationException("StageScene.OpenShopKind(1) did not open retail Black Market.");
+            scene.CloseShop();
             // Phase 267: 3-way mutual exclusion across Shop, Camp, and WorldMap overlays.
             scene.ToggleCampMenu();
             if (!scene.CampMenuOpen || scene.ShopOpen || scene.WorldMapOpen)
@@ -2563,6 +2569,24 @@ public partial class StageSceneContracts : Node
             if (animatedGuardians < 10)
                 throw new InvalidOperationException($"Expected >=10 animated Guardian 3D summons, got {animatedGuardians}/12.");
 
+            // Verify real BTLMON.BIN Critter (#120) wired through CreateEnemy excludes its CounterOnly slot on normal turns.
+            if (contentAudit.LoadMonsterStats(120) is { } auditCritterStats && contentAudit.Catalog is { } auditCat && contentAudit.Executable is { } auditExe)
+            {
+                var critWorld = new Wild3World(32);
+                auditCat.EnsureDefaultParty(critWorld);
+                Wild3Enemy critEnemy = auditCat.CreateEnemy(120, auditCritterStats);
+                if (critEnemy.AiRules.Count != 4 || critEnemy.AiRules[3].Condition != Wild3MonsterAiCondition.CounterOnly)
+                    throw new InvalidOperationException($"CreateEnemy(120) did not populate BTLMON.BIN sub-block 8 AiRules: count={critEnemy.AiRules.Count}.");
+                int counterOnlyActionId = critEnemy.AiRules[3].ActionId;
+                var critBattle = new Wild3Battle(120, critWorld, [critEnemy], randomSeed: 11, actions: auditExe.Actions);
+                for (int t = 0; t < 20; t++)
+                {
+                    critWorld.Party[0].Hp = critWorld.Party[0].MaxHp;
+                    critBattle.EnemyTakeTurn(0, 0);
+                    if (critBattle.LastEnemyActionId == counterOnlyActionId)
+                        throw new InvalidOperationException($"Critter (#120) executed CounterOnly action #{counterOnlyActionId} on a normal turn.");
+                }
+            }
             GD.Print("STAGE_SCENE_CONTRACTS_OK: the colour table, the stage containers, the world map and the field the game enters read from the installed disc");
             GetTree().Quit(0);
         }

@@ -102,21 +102,60 @@ public sealed class Wild3Enemy(
     public int MonsterId { get; } = monsterId;
     public string Name { get; } = name;
     /// <summary>The names of the monster's actions as the disc lists them; its plain attack is shown by the first.</summary>
-    public IReadOnlyList<string> Actions { get; init; } = [];
+    public IReadOnlyList<string> Actions { get; set; } = [];
     /// <summary>Retail action IDs from <c>BTLMON.BIN</c> sub-block 7 (+0x184, stride 0x74), indexing <see cref="Wild3Executable.Actions"/>.</summary>
-    public IReadOnlyList<int> ActionIds { get; init; } = [];
+    public IReadOnlyList<int> ActionIds { get; set; } = [];
+    /// <summary>Retail AI &amp; counter-attack rules decoded from <c>BTLMON.BIN</c> sub-block 8 (<c>SCUS_972.03 0x0021B150</c>).</summary>
+    public IReadOnlyList<Wild3MonsterAiRule> AiRules { get; set; } = [];
+    /// <summary>Optional multi-form stat tables decoded from <c>BTLMON.BIN</c> sub-block 7 (<c>0x8B0</c> stride, up to 4 forms).</summary>
+    public IReadOnlyList<Wild3MonsterStats> Forms { get; init; } = [];
+    /// <summary>Active form index (0..3) for multi-form bosses.</summary>
+    public int CurrentFormIndex { get; private set; }
+    /// <summary>Last party member targeted by this enemy (<c>Wild3MonsterAiCondition.HasLastTarget</c>), or -1.</summary>
+    public int LastTargetMemberIndex { get; set; } = -1;
+    /// <summary>Last party member who attacked this enemy (<c>Wild3MonsterAiCondition.HasLastAttacker</c>), or -1.</summary>
+    public int LastAttackerMemberIndex { get; set; } = -1;
     public int Hp { get; set; } = maxHp;
-    public int MaxHp { get; } = maxHp;
-    public int Attack { get; } = attack;
-    public int Defense { get; } = defense;
+    public int MaxHp { get; private set; } = maxHp;
+    public int Attack { get; private set; } = attack;
+    public int Defense { get; private set; } = defense;
     public int GellaReward { get; } = gellaReward;
     public int ExpReward { get; } = expReward;
-    public int Level { get; } = level;
-    public int Magic { get; } = magic;
-    public int MagicDefense { get; } = magicDefense;
-    public int Reflex { get; } = reflex;
-    public int Aim { get; } = aim;
-    public int Eva { get; } = eva;
+    public int Level { get; private set; } = level;
+    public int Magic { get; private set; } = magic;
+    public int MagicDefense { get; private set; } = magicDefense;
+    public int Reflex { get; private set; } = reflex;
+    public int Aim { get; private set; } = aim;
+    public int Eva { get; private set; } = eva;
+
+    /// <summary>Transitions this enemy to decoded <c>BTLMON.BIN</c> form <paramref name="formIndex"/>.</summary>
+    public bool TransformToForm(int formIndex, Wild3Catalog? catalog = null, bool refillHp = false)
+    {
+        if (formIndex < 0 || formIndex >= Forms.Count) return false;
+        Wild3MonsterStats f = Forms[formIndex];
+        CurrentFormIndex = formIndex;
+        MaxHp = Math.Max(1, f.MaxHp);
+        Hp = refillHp ? MaxHp : Math.Clamp(Hp, 1, MaxHp);
+        Attack = Math.Max(1, f.Atp);
+        Defense = Math.Max(0, f.Dfp);
+        Magic = f.Mag;
+        MagicDefense = f.Mgr;
+        Reflex = f.Rfx;
+        Aim = f.Aim;
+        Eva = f.Eva;
+        Level = f.Level;
+        ActionIds = f.Actions ?? [];
+        AiRules = f.AiRules ?? [];
+        if (catalog is not null)
+        {
+            var names = new List<string>(ActionIds.Count);
+            foreach (int a in ActionIds)
+                if (a >= 0 && a < catalog.SkillNames.Count && catalog.SkillNames[a].Length > 0)
+                    names.Add(catalog.SkillNames[a]);
+            Actions = names;
+        }
+        return true;
+    }
     public int DropItemId { get; } = dropItemId;
     public int DropRate { get; } = dropRate;
     public int StealItemId { get; } = stealItemId;
@@ -458,6 +497,43 @@ public sealed class Wild3Battle
     public int LastEnemyActionId { get; private set; } = -1;
     /// <summary>Retail skill name selected by the most recent <see cref="EnemyTakeTurn"/> (empty if none).</summary>
     public string LastEnemyActionName { get; private set; } = "";
+    /// <summary>Retail action ID triggered by an enemy counter-attack (<c>SCUS_972.03 0x0021C190</c>), or -1.</summary>
+    public int LastEnemyCounterActionId { get; private set; } = -1;
+    /// <summary>Retail skill name triggered by the most recent enemy counter-attack (empty if none).</summary>
+    public string LastEnemyCounterActionName { get; private set; } = "";
+    /// <summary>Damage dealt by the most recent enemy counter-attack.</summary>
+    public int LastEnemyCounterDamage { get; private set; }
+    /// <summary>Enemy index that fired the most recent retail counter-attack, or -1.</summary>
+    public int LastEnemyCounterEnemyIndex { get; private set; } = -1;
+    /// <summary>Party member index targeted by the most recent retail counter-attack, or -1.</summary>
+    public int LastEnemyCounterTargetIndex { get; private set; } = -1;
+    private readonly int[] _battleCounters = new int[16];
+    private bool _inEnemyCounter;
+
+    /// <summary>Retail battle AI flag bit 0 evaluated by <see cref="Wild3MonsterAiCondition.BattleFlagBit0Clear"/>.</summary>
+    public bool BattleFlagBit0Set { get; set; }
+
+    /// <summary>Reads retail battle AI counter <paramref name="index"/> (0..15) used by conditions 17..20.</summary>
+    public int GetBattleCounter(int index) => index >= 0 && index < _battleCounters.Length ? _battleCounters[index] : 0;
+
+    /// <summary>Writes retail battle AI counter <paramref name="index"/> (0..15).</summary>
+    public void SetBattleCounter(int index, int value)
+    {
+        if (index >= 0 && index < _battleCounters.Length) _battleCounters[index] = value;
+    }
+
+    /// <summary>Increments retail battle AI counter <paramref name="index"/> (0..15) and returns its new value.</summary>
+    public int IncrementBattleCounter(int index) =>
+        index >= 0 && index < _battleCounters.Length ? ++_battleCounters[index] : 0;
+
+    private void ClearLastEnemyCounter()
+    {
+        LastEnemyCounterActionId = -1;
+        LastEnemyCounterActionName = "";
+        LastEnemyCounterDamage = 0;
+        LastEnemyCounterEnemyIndex = -1;
+        LastEnemyCounterTargetIndex = -1;
+    }
 
     /// <summary>Retail battle action records read from <c>SCUS_972.03</c> (<c>0x00468950</c>), when supplied.</summary>
     public IReadOnlyList<Wild3ActionRecord> Actions { get; }
@@ -1674,7 +1750,9 @@ public sealed class Wild3Battle
         LastAttackHitsLanded = 0;
         LastAttackDefNull = false;
         LastAutoReloadTriggered = false;
+        ClearLastEnemyCounter();
         if (!TryResolvePartyAndEnemy(memberIndex, enemyIndex, out Wild3PartyMember actor, out Wild3Enemy target)) return 0;
+        target.LastAttackerMemberIndex = memberIndex;
         _invisible.Remove(memberIndex);
         if (actor.Bullets <= 0)
         {
@@ -1716,6 +1794,7 @@ public sealed class Wild3Battle
             _log.Add($"{target.Name} evaded {actor.Name}'s shot!");
             GainForcePoints(actor, 6);
             TryAutoReload(actor);
+            TryTriggerEnemyCounter(enemyIndex, memberIndex, incomingCategory: 0, GetAttachedElement(memberIndex), incomingActionId: 0, hitLanded: false);
             Turn++;
             EvaluateOutcome();
             return 0;
@@ -1791,6 +1870,7 @@ public sealed class Wild3Battle
         TryAutoReload(actor);
         int turnBefore = Turn;
         if (target.Countering && target.Alive) EnemyAttack(enemyIndex, memberIndex);
+        else if (target.Alive) TryTriggerEnemyCounter(enemyIndex, memberIndex, incomingCategory: 0, attached, incomingActionId: 0, hitLanded: true);
         Turn = turnBefore + 1;
         EvaluateOutcome();
         return damage;
@@ -1840,6 +1920,9 @@ public sealed class Wild3Battle
         }
         TotalDamageDealt += totalDamage;
         TryAutoReload(actor);
+        target.LastAttackerMemberIndex = memberIndex;
+        ClearLastEnemyCounter();
+        if (target.Alive) TryTriggerEnemyCounter(enemyIndex, memberIndex, incomingCategory: 0, attached, incomingActionId: 0, hitLanded: totalDamage > 0);
         Turn++;
         EvaluateOutcome();
         return totalDamage;
@@ -1893,6 +1976,9 @@ public sealed class Wild3Battle
         else target.Hp = Math.Max(0, target.Hp - totalDamage);
         TotalDamageDealt += totalDamage;
         TryAutoReload(actor);
+        target.LastAttackerMemberIndex = memberIndex;
+        ClearLastEnemyCounter();
+        if (target.Alive) TryTriggerEnemyCounter(enemyIndex, memberIndex, incomingCategory: 0, attached, incomingActionId: 0, hitLanded: totalDamage > 0);
         Turn++;
         EvaluateOutcome();
         return totalDamage;
@@ -2101,6 +2187,14 @@ public sealed class Wild3Battle
             }
         }
         TotalDamageDealt += totalDamage;
+        ClearLastEnemyCounter();
+        for (int ei = 0; ei < Enemies.Count; ei++)
+        {
+            if (!Enemies[ei].Alive) continue;
+            Enemies[ei].LastAttackerMemberIndex = memberIndex;
+            if (TryTriggerEnemyCounter(ei, memberIndex, incomingCategory: 1, elem, incomingActionId: summonActionId, hitLanded: totalDamage > 0) > 0 || LastEnemyCounterActionId >= 0)
+                break;
+        }
         Turn++;
         EvaluateOutcome();
         return totalDamage;
@@ -2129,6 +2223,14 @@ public sealed class Wild3Battle
         }
         TotalDamageDealt += total;
         _log.Add($"Lombardia unleashes Draconic Gunblaze across all foes for {total}");
+        ClearLastEnemyCounter();
+        for (int ei = 0; ei < _enemies.Count; ei++)
+        {
+            if (!_enemies[ei].Alive) continue;
+            _enemies[ei].LastAttackerMemberIndex = memberIndex;
+            if (TryTriggerEnemyCounter(ei, memberIndex, incomingCategory: 0, Wild3Element.None, incomingActionId: 117, hitLanded: total > 0) > 0 || LastEnemyCounterActionId >= 0)
+                break;
+        }
         Turn++;
         EvaluateOutcome();
         return total;
@@ -2574,19 +2676,200 @@ public sealed class Wild3Battle
         return totalDamage;
     }
 
+    private static Wild3Status RetailStatusIdToFlag(int statusId) => statusId switch
+    {
+        0 => Wild3Status.Amnesia,
+        1 => Wild3Status.Disease,
+        2 => Wild3Status.Poison,
+        3 => Wild3Status.Sleep,
+        4 => Wild3Status.Misery,
+        5 => Wild3Status.Paralysis,
+        6 => Wild3Status.Glass,
+        7 => Wild3Status.Confusion,
+        8 => Wild3Status.Fallen,
+        9 => Wild3Status.Bronze,
+        _ => Wild3Status.None,
+    };
+
+    private static bool EnemyHasDebuff(Wild3Enemy e) =>
+        e.AttackHalved || e.DefenseHalved || e.MagicHalved || e.MagicDefenseHalved || e.SpeedHalved || e.Cursed;
+
+    private static bool EnemyHasSpecialStatus(Wild3Enemy e) => e.Asleep || e.Cursed;
+
+    private bool PartyMemberHasBuff(int idx) =>
+        _inspired.Contains(idx) || _hasted.Contains(idx) || _hyper.Contains(idx) || _valiantBuff.Contains(idx)
+        || _reflecting.Contains(idx) || _turbulence.Contains(idx) || _permanence.Contains(idx)
+        || _statusLockBuff.Contains(idx) || _invisible.Contains(idx)
+        || (_barrierHp.TryGetValue(idx, out int bp) && bp > 0)
+        || (_attachedElement.TryGetValue(idx, out Wild3Element ae) && ae != Wild3Element.None)
+        || (_luckDelta.TryGetValue(idx, out int ld) && ld > 0);
+
+    /// <summary>Builds the authoritative battle snapshot for <see cref="Wild3MonsterArchive.SelectNormalTurnSlot"/>.</summary>
+    public Wild3MonsterAiContext BuildMonsterAiContext(int enemyIndex)
+    {
+        Wild3Enemy actor = Enemies[enemyIndex];
+        int selfHpPct = Math.Clamp(actor.Hp * 100 / Math.Max(1, actor.MaxHp), 0, 100);
+        int aliveAllies = 0, koAllies = 0;
+        bool allyHasBuff = false, allyHasDebuff = false, allyHasSpecial = false;
+        var allyHpPcts = new List<int>(Enemies.Count);
+        var aliveAllyIds = new List<int>(Enemies.Count);
+        for (int i = 0; i < Enemies.Count; i++)
+        {
+            Wild3Enemy e = Enemies[i];
+            if (!e.Alive) { koAllies++; continue; }
+            aliveAllies++;
+            allyHpPcts.Add(Math.Clamp(e.Hp * 100 / Math.Max(1, e.MaxHp), 0, 100));
+            if (e.MonsterId >= 0) aliveAllyIds.Add(e.MonsterId);
+            if (e.Charged || e.Countering) allyHasBuff = true;
+            if (EnemyHasDebuff(e)) allyHasDebuff = true;
+            if (EnemyHasSpecialStatus(e)) allyHasSpecial = true;
+        }
+        int aliveParty = 0, koParty = 0;
+        bool partyHasBuff = false, partyHasDebuff = false, partyHasSpecial = false;
+        var partyHpPcts = new List<int>(World.Party.Count);
+        for (int i = 0; i < World.Party.Count; i++)
+        {
+            Wild3PartyMember pm = World.Party[i];
+            if (pm.Hp <= 0) { koParty++; continue; }
+            aliveParty++;
+            partyHpPcts.Add(Math.Clamp(pm.Hp * 100 / Math.Max(1, pm.MaxHp), 0, 100));
+            if (PartyMemberHasBuff(i)) partyHasBuff = true;
+            if (_luckDelta.TryGetValue(i, out int ld) && ld < 0) partyHasDebuff = true;
+            if (pm.Status != Wild3Status.None) partyHasSpecial = true;
+        }
+        bool selfHasStatus = EnemyHasSpecialStatus(actor);
+        return new Wild3MonsterAiContext(
+            BattleTurn: Turn,
+            SelfHpPercent: selfHpPct,
+            SelfMonsterId: actor.MonsterId,
+            AliveAllies: aliveAllies,
+            AliveParty: aliveParty,
+            KoAllies: koAllies,
+            KoParty: koParty,
+            AllyHpPercents: allyHpPcts,
+            PartyHpPercents: partyHpPcts,
+            AliveAllyMonsterIds: aliveAllyIds,
+            SelfHasBuff: actor.Charged || actor.Countering,
+            AllyHasBuff: allyHasBuff,
+            PartyHasBuff: partyHasBuff,
+            SelfHasDebuff: EnemyHasDebuff(actor),
+            AllyHasDebuff: allyHasDebuff,
+            PartyHasDebuff: partyHasDebuff,
+            SelfHasSpecialStatus: selfHasStatus,
+            AllyHasSpecialStatus: allyHasSpecial,
+            PartyHasSpecialStatus: partyHasSpecial,
+            SelfHasStatusCondition: selfHasStatus,
+            HasLastTarget: actor.LastTargetMemberIndex >= 0,
+            HasLastAttacker: actor.LastAttackerMemberIndex >= 0,
+            BattleFlagBit0Set: BattleFlagBit0Set,
+            ReadBattleCounter: GetBattleCounter,
+            SelfHasStatusId: id => id == 3 && actor.Asleep,
+            AllyHasStatusId: id =>
+            {
+                if (id == 3)
+                {
+                    foreach (Wild3Enemy e in Enemies) if (e.Alive && e.Asleep) return true;
+                }
+                return false;
+            },
+            PartyHasStatusId: id =>
+            {
+                Wild3Status flag = RetailStatusIdToFlag(id);
+                if (flag == Wild3Status.None) return false;
+                foreach (Wild3PartyMember pm in World.Party)
+                    if (pm.Hp > 0 && pm.Status.HasFlag(flag)) return true;
+                return false;
+            });
+    }
+
+    private static string ResolveEnemySlotName(Wild3Enemy enemy, int slotIndex, int actionId)
+    {
+        if (slotIndex >= 0 && slotIndex < enemy.Actions.Count) return enemy.Actions[slotIndex];
+        for (int i = 0; i < enemy.ActionIds.Count; i++)
+            if (enemy.ActionIds[i] == actionId && i < enemy.Actions.Count)
+                return enemy.Actions[i];
+        return enemy.Actions.Count > 0 ? enemy.Actions[0] : $"Action #{actionId}";
+    }
+
     /// <summary>
-    /// Enemy AI turn: when retail <see cref="Wild3Enemy.ActionIds"/> and <see cref="Actions"/> are loaded, picks an
-    /// action slot uniformly (<c>SCUS_972.03</c> <c>0x21B950</c>: <c>rand() % actionCount</c>) and executes it using
-    /// its retail <see cref="Wild3ActionRecord"/> (<c>Power</c>, <c>Kind</c>). Falls back to stat-driven AI when no
-    /// retail action table is attached.
+    /// Evaluates retail monster counter-attack rules (<c>SCUS_972.03 0x0021C190..0x0021C8F0</c>) after a party action
+    /// hits or misses <paramref name="enemyIndex"/>, executing the triggered counter skill without advancing <see cref="Turn"/>.
+    /// </summary>
+    private int TryTriggerEnemyCounter(int enemyIndex, int attackerMemberIndex, int incomingCategory, Wild3Element element, int incomingActionId, bool hitLanded)
+    {
+        if (_inEnemyCounter || Outcome != Wild3BattleOutcome.Ongoing) return 0;
+        if (enemyIndex < 0 || enemyIndex >= Enemies.Count) return 0;
+        Wild3Enemy enemy = Enemies[enemyIndex];
+        if (!enemy.Alive || enemy.Asleep || enemy.AiRules.Count == 0 || Actions.Count == 0) return 0;
+        if (attackerMemberIndex < 0 || attackerMemberIndex >= World.Party.Count || World.Party[attackerMemberIndex].Hp <= 0) return 0;
+
+        int ruleIdx = Wild3MonsterArchive.SelectCounterSlot(
+            enemy.AiRules,
+            incomingCategory,
+            (byte)ElementBitsOf(element),
+            incomingActionId,
+            hitLanded,
+            EnemyHasSpecialStatus(enemy) || EnemyHasDebuff(enemy),
+            _random.Next);
+        if (ruleIdx < 0 || ruleIdx >= enemy.AiRules.Count) return 0;
+        Wild3MonsterAiRule rule = enemy.AiRules[ruleIdx];
+        if (GetActionRecord(rule.ActionId) is not { } rec) return 0;
+
+        _inEnemyCounter = true;
+        int savedTurn = Turn;
+        int savedActionId = LastEnemyActionId;
+        string savedActionName = LastEnemyActionName;
+        try
+        {
+            string counterName = ResolveEnemySlotName(enemy, rule.SlotIndex, rule.ActionId);
+            LastEnemyActionId = rule.ActionId;
+            LastEnemyActionName = counterName;
+            enemy.LastTargetMemberIndex = attackerMemberIndex;
+            int dmg = ExecuteRetailEnemyAction(enemyIndex, attackerMemberIndex, rec);
+            Turn = savedTurn;
+            LastEnemyCounterActionId = rule.ActionId;
+            LastEnemyCounterActionName = counterName;
+            LastEnemyCounterDamage = dmg;
+            LastEnemyCounterEnemyIndex = enemyIndex;
+            LastEnemyCounterTargetIndex = attackerMemberIndex;
+            _log.Add($"{enemy.Name} counters with {counterName}!");
+            return dmg;
+        }
+        finally
+        {
+            LastEnemyActionId = savedActionId;
+            LastEnemyActionName = savedActionName;
+            _inEnemyCounter = false;
+        }
+    }
+
+    /// <summary>
+    /// Enemy AI turn: when retail <see cref="Wild3Enemy.AiRules"/> and <see cref="Actions"/> are loaded, evaluates the
+    /// 47-condition priority rule engine (<c>SCUS_972.03 0x0021B120..0x0021BA28</c>) with unconditional random-pool
+    /// fallback (excluding <c>CounterOnly</c>/<c>DeathOrScripted</c> slots). Falls back to uniform <see cref="Wild3Enemy.ActionIds"/>
+    /// or stat-driven AI when no sub-block 8 rules or retail action table are attached.
     /// </summary>
     public int EnemyTakeTurn(int enemyIndex, int memberIndex)
     {
         if (enemyIndex < 0 || enemyIndex >= Enemies.Count) return 0;
         Wild3Enemy actor = Enemies[enemyIndex];
         if (!actor.Alive || Outcome != Wild3BattleOutcome.Ongoing) return 0;
+        actor.LastTargetMemberIndex = memberIndex;
         LastEnemyActionId = -1;
         LastEnemyActionName = actor.Actions.Count > 0 ? actor.Actions[0] : "";
+        if (actor.AiRules.Count > 0 && Actions.Count > 0)
+        {
+            Wild3MonsterAiContext ctx = BuildMonsterAiContext(enemyIndex);
+            int ruleIdx = Wild3MonsterArchive.SelectNormalTurnSlot(actor.AiRules, ctx, _random.Next);
+            if (ruleIdx >= 0 && ruleIdx < actor.AiRules.Count)
+            {
+                Wild3MonsterAiRule rule = actor.AiRules[ruleIdx];
+                LastEnemyActionId = rule.ActionId;
+                LastEnemyActionName = ResolveEnemySlotName(actor, rule.SlotIndex, rule.ActionId);
+                if (GetActionRecord(rule.ActionId) is { } rec)
+                    return ExecuteRetailEnemyAction(enemyIndex, memberIndex, rec);
+            }
+        }
         if (actor.ActionIds.Count > 0 && Actions.Count > 0)
         {
             int count = Math.Min(actor.ActionIds.Count, 16);
@@ -2692,6 +2975,9 @@ public sealed class Wild3Battle
             if (killBits != 0) _elementalKillBits[enemyIndex] = killBits;
         }
         TotalDamageDealt += damage;
+        target.LastAttackerMemberIndex = memberIndex;
+        ClearLastEnemyCounter();
+        if (target.Alive) TryTriggerEnemyCounter(enemyIndex, memberIndex, incomingCategory: 1, elem, incomingActionId: 0, hitLanded: damage > 0);
         Turn++;
         EvaluateOutcome();
         return damage;
@@ -2839,6 +3125,14 @@ public sealed class Wild3Battle
             totalDamage += ApplyElementalHit(baseDmg, elem, enemy, actor.WeaknessRank);
         }
         TotalDamageDealt += totalDamage;
+        ClearLastEnemyCounter();
+        for (int ei = 0; ei < Enemies.Count; ei++)
+        {
+            if (!Enemies[ei].Alive) continue;
+            Enemies[ei].LastAttackerMemberIndex = memberIndex;
+            if (TryTriggerEnemyCounter(ei, memberIndex, incomingCategory: 1, elem, incomingActionId: 0, hitLanded: totalDamage > 0) > 0 || LastEnemyCounterActionId >= 0)
+                break;
+        }
         Turn++;
         EvaluateOutcome();
         return totalDamage;
@@ -2937,6 +3231,9 @@ public sealed class Wild3Battle
         }
         target.Hp = Math.Max(0, target.Hp - totalDamage);
         TotalDamageDealt += totalDamage;
+        target.LastAttackerMemberIndex = memberIndex;
+        ClearLastEnemyCounter();
+        if (target.Alive) TryTriggerEnemyCounter(enemyIndex, memberIndex, incomingCategory: 0, Wild3Element.None, incomingActionId: 0, hitLanded: totalDamage > 0);
         Turn++;
         EvaluateOutcome();
         return totalDamage;

@@ -1992,8 +1992,8 @@ public partial class StageScene
                 OpenCampMenuOnPage(3);
                 break;
             case 3:
-                // Town / Black Market Shop (0x298F38).
-                OpenShop();
+                // Town Item Shop (V[2]==0, 0x00298690) vs Black Market (V[2]==1, 0x002989D0) per SCUS_972.03 0x00298CB0.
+                OpenShopKind(ReadScriptRegister(2) == 1 ? 1 : 0);
                 break;
             case 4:
                 // Rolling Stone Music Box / Sound Test (0x27761C): Camp Page 3 (System & Audio).

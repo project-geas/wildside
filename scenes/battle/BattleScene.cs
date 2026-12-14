@@ -3606,6 +3606,22 @@ public partial class BattleScene : Control
                     break;
                 }
             }
+            if (battle.LastEnemyCounterActionId >= 0 && battle.LastEnemyCounterEnemyIndex >= 0 && battle.LastEnemyCounterEnemyIndex < battle.Enemies.Count)
+            {
+                Wild3Enemy counterEnemy = battle.Enemies[battle.LastEnemyCounterEnemyIndex];
+                string cName = !string.IsNullOrEmpty(battle.LastEnemyCounterActionName) ? battle.LastEnemyCounterActionName : "Counter";
+                ShowActionName($"COUNTER: {cName}");
+                int cTarget = battle.LastEnemyCounterTargetIndex;
+                Vector3 cPos = cTarget >= 0 && cTarget < _content.World.Party.Count
+                    ? _cfPartyPos[Math.Clamp(DrifterMeshIndex(_content.World.Party[cTarget].Name), 0, 3)]
+                    : _cfPartyPos[0];
+                if (battle.LastEnemyCounterDamage > 0)
+                {
+                    ShowProjectedPopup($"-{battle.LastEnemyCounterDamage}", new Color(1f, 0.35f, 0.25f), cPos);
+                    PlayBattleSfx(1);
+                }
+                _logLabel.Text = $"{counterEnemy.Name} counters with {cName}" + (battle.LastEnemyCounterDamage > 0 ? $" for {battle.LastEnemyCounterDamage}!" : "!");
+            }
         }
         else
         {

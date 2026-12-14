@@ -1061,7 +1061,7 @@ public sealed class Wild3MonsterArchive
 
     /// <summary>
     /// Decodes <paramref name="sampleCount"/> evenly spaced skeletal animation frames for a <c>BTL/BTLMON.BIN</c>
-    /// monster/boss from its own sub-block <c>15 + clipIndex</c> (<c>213 </c>) animation track.
+    /// monster/boss from its own sub-block <c>15 + clipIndex</c> (<c>213</c>) animation track.
     /// </summary>
     public Wild3MonsterMesh[] DecodeMeshAnimation(Stream btlMonStream, int monsterId, int clipIndex = 0, int sampleCount = 8)
     {

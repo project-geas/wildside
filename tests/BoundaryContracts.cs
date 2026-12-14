@@ -4279,6 +4279,64 @@ public partial class BoundaryContracts : Node
                 if (vm.RadarActive || !vm.ActiveFieldToolsCleared || vm.LastStageHook != 2057)
                     throw new InvalidOperationException($"Hooks -2088/2057 mismatch: radar={vm.RadarActive}, cleared={vm.ActiveFieldToolsCleared}.");
             }
+            {
+                // Retail Monster AI rule engine (0x0021B120), counter-attack engine (0x0021C190), and multi-form boss transition.
+                var aiWorld = new Wild3World(32);
+                aiWorld.Party.Add(new Wild3PartyMember("Virginia", 15, 500, 30, 12, 12) { Aim = 100, Eva = 0, MaxBullets = 8, Bullets = 8 });
+                var actions = new Wild3ActionRecord[12];
+                actions[1] = new Wild3ActionRecord(0x00, 0, 0, 2, 0, 0, 2, 1, 0, ActionSubKind: 0, TargetScope: 1); // physical power 2
+                actions[2] = new Wild3ActionRecord(0x01, 0, 0, 3, 0, 0, 2, 2, 0, ActionSubKind: 1, TargetScope: 1); // fire magic power 3
+                actions[3] = new Wild3ActionRecord(0x00, 0, 0, 4, 0, 0, 2, 3, 0, ActionSubKind: 0, TargetScope: 1); // counter physical power 4
+                actions[4] = new Wild3ActionRecord(0x02, 0, 0, 2, 0, 0, 2, 4, 0, ActionSubKind: 1, TargetScope: 1); // ice counter power 2
+                var form0 = new Wild3MonsterStats(900, 400, 10, 10, Level: 10, Atp: 25, Dfp: 8, Mag: 20, Mgr: 8, Aim: 80, Eva: 0, Rfx: 10, Actions: [1, 2, 3, 4]);
+                var form1 = new Wild3MonsterStats(900, 800, 10, 10, Level: 12, Atp: 40, Dfp: 12, Mag: 35, Mgr: 12, Aim: 90, Eva: 0, Rfx: 15, Actions: [2], FormIndex: 1);
+                var aiEnemy = new Wild3Enemy("RuleTester", 400, 25, 8, 10, 10, level: 10, magic: 20, magicDefense: 8, reflex: 10, aim: 100, eva: 0, monsterId: 900)
+                {
+                    Actions = ["Slash", "FireBreath", "PhysCounter", "IceCounter"],
+                    ActionIds = [1, 2, 3, 4],
+                    Forms = [form0, form1],
+                    AiRules =
+                    [
+                        new Wild3MonsterAiRule(0, 1, 100, Wild3MonsterAiCondition.None, 0, 0, Wild3MonsterCounterKind.None, 0, 0),
+                        new Wild3MonsterAiRule(1, 2, 100, Wild3MonsterAiCondition.SelfHpPercentRange, 0, 50, Wild3MonsterCounterKind.None, 0, 0),
+                        new Wild3MonsterAiRule(2, 3, 100, Wild3MonsterAiCondition.CounterOnly, 0, 0, Wild3MonsterCounterKind.OnPhysical, 100, 0),
+                        new Wild3MonsterAiRule(3, 4, 100, Wild3MonsterAiCondition.CounterOnly, 0, 0, Wild3MonsterCounterKind.OnElementBit, 0, 0), // Fire bit 0
+                    ],
+                };
+                var aiBattle = new Wild3Battle(1, aiWorld, [aiEnemy], randomSeed: 7, actions: actions);
+                // Full HP (100%): SelfHpPercentRange(0..50) false & CounterOnly slots excluded -> must pick slot 0 (Action 1).
+                for (int k = 0; k < 6; k++)
+                {
+                    aiWorld.Party[0].Hp = 500;
+                    aiBattle.EnemyTakeTurn(0, 0);
+                    if (aiBattle.LastEnemyActionId != 1)
+                        throw new InvalidOperationException($"Monster AI at 100% HP must exclude CounterOnly and pick Action #1, got #{aiBattle.LastEnemyActionId}.");
+                }
+                // Drop to 40% HP: SelfHpPercentRange(0..50) fires -> must pick Action #2 ("FireBreath").
+                aiEnemy.Hp = 160;
+                aiBattle.EnemyTakeTurn(0, 0);
+                if (aiBattle.LastEnemyActionId != 2 || aiBattle.LastEnemyActionName != "FireBreath")
+                    throw new InvalidOperationException($"Monster AI at 40% HP did not trigger SelfHpPercentRange rule: got #{aiBattle.LastEnemyActionId} ({aiBattle.LastEnemyActionName}).");
+
+                // Physical attack triggers OnPhysical CounterOnly slot 2 (Action #3) without double-advancing Turn.
+                aiWorld.Party[0].Hp = 500;
+                aiEnemy.Hp = 400;
+                int turnBefore = aiBattle.Turn;
+                aiBattle.PartyAttack(0, 0);
+                if (aiBattle.LastEnemyCounterActionId != 3 || aiBattle.LastEnemyCounterActionName != "PhysCounter" || aiBattle.Turn != turnBefore + 1)
+                    throw new InvalidOperationException($"OnPhysical monster counter mismatch: id={aiBattle.LastEnemyCounterActionId}, name={aiBattle.LastEnemyCounterActionName}, turnDelta={aiBattle.Turn - turnBefore}.");
+
+                // Fire Arcana triggers OnElementBit(0) CounterOnly slot 3 (Action #4).
+                aiWorld.Party[0].Fp = 50;
+                aiWorld.Party[0].Hp = 500;
+                aiBattle.PartyArcana(0, 0, 10, Wild3Element.Fire);
+                if (aiBattle.LastEnemyCounterActionId != 4 || aiBattle.LastEnemyCounterActionName != "IceCounter")
+                    throw new InvalidOperationException($"OnElementBit(Fire) monster counter mismatch: id={aiBattle.LastEnemyCounterActionId}, name={aiBattle.LastEnemyCounterActionName}.");
+
+                // Multi-form boss TransformToForm updates stats, MaxHp, and ActionIds cleanly.
+                if (!aiEnemy.TransformToForm(1, refillHp: true) || aiEnemy.CurrentFormIndex != 1 || aiEnemy.MaxHp != 800 || aiEnemy.Hp != 800 || aiEnemy.Attack != 40 || aiEnemy.ActionIds.Count != 1)
+                    throw new InvalidOperationException($"Multi-form TransformToForm(1) failed: form={aiEnemy.CurrentFormIndex}, hp={aiEnemy.Hp}/{aiEnemy.MaxHp}, atk={aiEnemy.Attack}.");
+            }
             GD.Print("BOUNDARY_CONTRACTS_OK: the script libraries name no engine type; the interpreter runs, budgets, calls and faults with the script address; the scanner lists the opcodes a program uses");
             GetTree().Quit(0);
         }
