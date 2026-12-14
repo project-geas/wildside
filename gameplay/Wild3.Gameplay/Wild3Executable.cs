@@ -509,6 +509,15 @@ public sealed class Wild3Executable
         int raw = TrainStations[fromStation].Fares[toStation];
         return raw <= 0 ? 0 : EffectiveBuyPrice(raw, hasDiscountItem);
     }
+    public const uint SecretGardenThresholdTableAddress = 0x002F0EF0;
+    public const int SecretGardenTierCount = 3;
+    public const int SecretGardenStageSteps = 4;
+
+    /// <summary>
+    /// Retail Secret Garden growth-stage thresholds (<c>SCUS_972.03 0x002F0EF0</c>, read by <c>0x00271150</c>):
+    /// 3 tiers (25 / 50 / 100 battles) x 4 progress thresholds ([6,12,17,25], [12,24,36,50], [25,50,75,100]).
+    /// </summary>
+    public IReadOnlyList<IReadOnlyList<byte>> SecretGardenThresholds { get; }
 
     /// <summary>
     /// All 12 Guardian Mediums' 4-Arcana FP cost pairs from <c>0x004DDB90</c> (12 Mediums x 4 slots x 2 bytes,
@@ -806,6 +815,18 @@ public sealed class Wild3Executable
         SandcraftParts = ReadSandcraftParts(bytes);
         FilgaiaLocations = ReadPointerStringTable(bytes, FilgaiaLocationTableAddress, FilgaiaLocationCount, "Filgaia locations");
         TrainStations = ReadTrainStations(bytes, FilgaiaLocations);
+        int sgTable = OffsetOf(SecretGardenThresholdTableAddress);
+        if (sgTable < 0 || sgTable + SecretGardenTierCount * SecretGardenStageSteps > bytes.Length)
+            throw new InvalidDataException("The executable is too small to hold the Secret Garden threshold table.");
+        var sgRows = new IReadOnlyList<byte>[SecretGardenTierCount];
+        for (int t = 0; t < SecretGardenTierCount; t++)
+        {
+            var row = new byte[SecretGardenStageSteps];
+            for (int st = 0; st < SecretGardenStageSteps; st++)
+                row[st] = bytes[sgTable + t * SecretGardenStageSteps + st];
+            sgRows[t] = row;
+        }
+        SecretGardenThresholds = sgRows;
         int icons = OffsetOf(IconSheetAddress);
         if (icons < 0 || icons + IconCount * IconWidth * IconHeight > bytes.Length)
             throw new InvalidDataException("The executable is too small to hold the interface's icons.");

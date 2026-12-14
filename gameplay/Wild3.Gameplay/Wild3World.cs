@@ -110,6 +110,18 @@ public enum Wild3SandcraftWeapon
 
 public readonly record struct Wild3Gear(int ItemId, string Name, int BonusDefense, int BonusRfx, Wild3Status Immunity);
 
+/// <summary>Retail Secret Garden crop state (<c>SCUS_972.03 0x00668D44</c>, 8 varieties x 12 bytes).</summary>
+public readonly record struct Wild3GardenCropState(
+    int CropIndex,
+    short ItemId,
+    bool Unlocked,
+    short HarvestStock,
+    short HarvestChancePct,
+    short BattlesToMature);
+
+/// <summary>Retail Secret Garden plot state (<c>SCUS_972.03 0x00668D24</c>, 8 beds x 4 bytes).</summary>
+public readonly record struct Wild3GardenPlotState(int PlotIndex, short CropIndex, short Progress);
+
 /// <summary>Non-mutating preview metadata read from a binary campaign save slot.</summary>
 public readonly record struct Wild3SaveSummary(
     string LeaderName,
@@ -514,7 +526,7 @@ public sealed class Wild3PartyMember(string name, int level, int maxHp, int maxM
 public sealed class Wild3World(int valueCount)
 {
     private const uint SaveMagic = 0x33415753; // "SWA3"
-    private const int SaveVersion = 25;
+    private const int SaveVersion = 26;
 
     /// <summary>Retail event-flag bit capacity in <c>SCUS_972.03</c> (<c>0x171970</c>/<c>0x171A60</c>: 8,192 flags, 4096..5447 story progress).</summary>
     public const int RetailFlagCount = 8192;
@@ -1615,11 +1627,221 @@ public sealed class Wild3World(int valueCount)
         return true;
     }
 
-    /// <summary>Secret Garden: advances growth of all planted plots by 1 battle (ready to harvest at 3).</summary>
+    /// <summary>Secret Garden: advances growth of all planted plots by 1 battle (ready to harvest at 3) and ticks the retail 8-plot garden.</summary>
     public void AdvanceGardenGrowth()
     {
         for (int i = 0; i < 4; i++)
             if (_gardenItem[i] >= 0 && _gardenGrowth[i] < 3) _gardenGrowth[i]++;
+        AdvanceRetailGarden(1);
+    }
+
+    /// <summary>Retail Secret Garden crop count (8 varieties at <c>0x00668D44</c>) and bed count (8 plots at <c>0x00668D24</c>).</summary>
+    public const int RetailGardenCropCount = 8;
+    public const int RetailGardenPlotCount = 8;
+
+    private static readonly (short ItemId, short BaseChancePct, short BattlesToMature)[] DefaultRetailGardenCrops =
+    [
+        (0, 70, 25),   // Heal Berry
+        (1, 50, 50),   // Potion Berry
+        (2, 30, 100),  // Mega Berry
+        (3, 60, 25),   // Revive Fruit
+        (14, 40, 50),  // Holy Root
+        (16, 5, 25),   // Tiny Flower
+        (17, 20, 50),  // Mini Carrot
+        (18, 10, 100), // Full Carrot
+    ];
+
+    private static readonly byte[][] DefaultGardenThresholds =
+    [
+        [6, 12, 17, 25],
+        [12, 24, 36, 50],
+        [25, 50, 75, 100],
+    ];
+
+    private readonly short[] _retailGardenPlotCrop = [-1, -1, -1, -1, -1, -1, -1, -1];
+    private readonly short[] _retailGardenPlotProgress = new short[RetailGardenPlotCount];
+    private readonly bool[] _retailGardenCropUnlocked = new bool[RetailGardenCropCount];
+    private readonly short[] _retailGardenCropStock = new short[RetailGardenCropCount];
+    private readonly short[] _retailGardenCropChance = [70, 50, 30, 60, 40, 5, 20, 10];
+
+    private void ResetRetailGarden()
+    {
+        Array.Fill(_retailGardenPlotCrop, (short)-1);
+        Array.Clear(_retailGardenPlotProgress);
+        Array.Clear(_retailGardenCropUnlocked);
+        Array.Clear(_retailGardenCropStock);
+        for (int i = 0; i < RetailGardenCropCount; i++)
+            _retailGardenCropChance[i] = DefaultRetailGardenCrops[i].BaseChancePct;
+    }
+
+    /// <summary>Returns the retail Secret Garden state for crop variety <paramref name="cropIndex"/> (0..7).</summary>
+    public Wild3GardenCropState GetRetailGardenCrop(int cropIndex)
+    {
+        if (cropIndex < 0 || cropIndex >= RetailGardenCropCount)
+            return new Wild3GardenCropState(-1, -1, false, 0, 0, 0);
+        var def = DefaultRetailGardenCrops[cropIndex];
+        return new Wild3GardenCropState(
+            cropIndex,
+            def.ItemId,
+            _retailGardenCropUnlocked[cropIndex],
+            _retailGardenCropStock[cropIndex],
+            _retailGardenCropChance[cropIndex],
+            def.BattlesToMature);
+    }
+
+    /// <summary>Returns the retail Secret Garden state for plot <paramref name="plotIndex"/> (0..7).</summary>
+    public Wild3GardenPlotState GetRetailGardenPlot(int plotIndex) =>
+        plotIndex >= 0 && plotIndex < RetailGardenPlotCount
+            ? new Wild3GardenPlotState(plotIndex, _retailGardenPlotCrop[plotIndex], _retailGardenPlotProgress[plotIndex])
+            : new Wild3GardenPlotState(-1, -1, 0);
+
+    /// <summary>Total unharvested items queued across all 8 retail Secret Garden crops (<c>SCUS_972.03 0x00271070</c>).</summary>
+    public int TotalRetailGardenHarvestStock
+    {
+        get
+        {
+            int sum = 0;
+            for (int i = 0; i < RetailGardenCropCount; i++) sum += _retailGardenCropStock[i];
+            return sum;
+        }
+    }
+
+    /// <summary>
+    /// Computes visual growth stage (0..4) for retail Secret Garden plot <paramref name="plotIndex"/> using the
+    /// 3x4 threshold table at <c>SCUS_972.03 0x002F0EF0</c> (<c>0x002710E0..0x00271198</c>).
+    /// </summary>
+    public int GetRetailGardenPlotStage(int plotIndex, Wild3Executable? executable = null)
+    {
+        if (plotIndex < 0 || plotIndex >= RetailGardenPlotCount) return 0;
+        int crop = _retailGardenPlotCrop[plotIndex];
+        if (crop < 0 || crop >= RetailGardenCropCount) return 0;
+        short battles = DefaultRetailGardenCrops[crop].BattlesToMature;
+        int tier = battles >= 100 ? 2 : (battles >= 50 ? 1 : 0);
+        IReadOnlyList<byte> thresholds = executable is { SecretGardenThresholds.Count: >= 3 }
+            ? executable.SecretGardenThresholds[tier]
+            : DefaultGardenThresholds[tier];
+        short progress = _retailGardenPlotProgress[plotIndex];
+        int stage = 0;
+        for (int i = 0; i < thresholds.Count; i++)
+            if (progress > thresholds[i]) stage++;
+        return stage;
+    }
+
+    /// <summary>
+    /// Retail Secret Garden Sow (<c>SCUS_972.03 0x00271FB8..0x00272048</c>): first time unlocking
+    /// <paramref name="cropIndex"/> consumes 1 of its item; then plants it into <paramref name="plotIndex"/> (0..7)
+    /// with progress reset to 0.
+    /// </summary>
+    public bool SowRetailGardenCrop(int plotIndex, int cropIndex)
+    {
+        if (plotIndex < 0 || plotIndex >= RetailGardenPlotCount || cropIndex < 0 || cropIndex >= RetailGardenCropCount)
+            return false;
+        if (!_retailGardenCropUnlocked[cropIndex])
+        {
+            if (!TryConsumeItem(DefaultRetailGardenCrops[cropIndex].ItemId)) return false;
+            _retailGardenCropUnlocked[cropIndex] = true;
+        }
+        _retailGardenPlotCrop[plotIndex] = (short)cropIndex;
+        _retailGardenPlotProgress[plotIndex] = 0;
+        return true;
+    }
+
+    /// <summary>
+    /// Retail Secret Garden Breeding (<c>SCUS_972.03 0x0027205C..0x002720B4</c>): consumes 1 of
+    /// <paramref name="cropIndex"/>'s item to permanently increase its harvest chance by +1% (capped at 100%).
+    /// </summary>
+    public bool BreedRetailGardenCrop(int cropIndex)
+    {
+        if (cropIndex < 0 || cropIndex >= RetailGardenCropCount || !_retailGardenCropUnlocked[cropIndex])
+            return false;
+        if (_retailGardenCropChance[cropIndex] >= 100) return false;
+        if (!TryConsumeItem(DefaultRetailGardenCrops[cropIndex].ItemId)) return false;
+        _retailGardenCropChance[cropIndex]++;
+        return true;
+    }
+
+    /// <summary>
+    /// Advances all 8 retail Secret Garden plots by <paramref name="ticks"/> (<c>SCUS_972.03 0x00270E50..0x00270F7C</c>):
+    /// upon reaching <c>BattlesToMature</c>, resets progress to 0, rolls <c>rng.Next(100) &lt; HarvestChancePct</c>
+    /// to increment <c>HarvestStock</c> (up to 99), or clears the plot once stock reaches 99. Returns newly stocked items.
+    /// </summary>
+    public int AdvanceRetailGarden(int ticks = 1, Random? rng = null)
+    {
+        if (ticks <= 0) return 0;
+        Random r = rng ?? Random.Shared;
+        int produced = 0;
+        for (int plot = 0; plot < RetailGardenPlotCount; plot++)
+        {
+            int crop = _retailGardenPlotCrop[plot];
+            if (crop < 0 || crop >= RetailGardenCropCount) continue;
+            short target = DefaultRetailGardenCrops[crop].BattlesToMature;
+            int prog = _retailGardenPlotProgress[plot] + ticks;
+            if (prog < target)
+            {
+                _retailGardenPlotProgress[plot] = (short)prog;
+                continue;
+            }
+            _retailGardenPlotProgress[plot] = 0;
+            if (_retailGardenCropStock[crop] >= 99)
+            {
+                _retailGardenPlotCrop[plot] = -1;
+                continue;
+            }
+            if (r.Next(100) < _retailGardenCropChance[crop])
+            {
+                _retailGardenCropStock[crop]++;
+                produced++;
+            }
+        }
+        return produced;
+    }
+
+    /// <summary>
+    /// Retail Secret Garden Harvest (<c>SCUS_972.03 0x00270F90..0x0027105C</c>): transfers up to
+    /// <c>99 - GetItemCount(itemId)</c> of each crop's <c>HarvestStock</c> into inventory and returns total items harvested.
+    /// </summary>
+    public int HarvestRetailGarden()
+    {
+        int totalHarvested = 0;
+        for (int crop = 0; crop < RetailGardenCropCount; crop++)
+        {
+            int stock = _retailGardenCropStock[crop];
+            if (stock <= 0) continue;
+            int itemId = DefaultRetailGardenCrops[crop].ItemId;
+            int held = GetItemCount(itemId);
+            int take = Math.Min(stock, Math.Max(0, 99 - held));
+            if (take <= 0) continue;
+            SetItemCount(itemId, held + take);
+            _retailGardenCropStock[crop] = (short)(stock - take);
+            totalHarvested += take;
+        }
+        return totalHarvested;
+    }
+
+    /// <summary>
+    /// Retail Stage-to-Filgaia Location ID resolver (<c>SCUS_972.03 0x0028ACB0..0x0028ADF8</c>): maps
+    /// <paramref name="stageModule"/> and campaign flags to the 102-entry location table at <c>0x002D7158</c>
+    /// (Stage 72 -&gt; 62 EX File; Stage 11 -&gt; flags 721..726 -&gt; 53..58 Train Stations; flags 108/!2808 -&gt; 63 End of Ch 1;
+    /// flags 118/!2254 -&gt; 64 End of Ch 2; flags 619/!2168 -&gt; 65 End of Ch 3).
+    /// </summary>
+    public int ResolveRetailLocationId(int stageModule)
+    {
+        bool Flag(int id) => id >= 0 && id < _values.Length && _values[id] != 0;
+        if (stageModule == 72) return 62; // EX File
+        if (stageModule == 11)
+        {
+            if (Flag(721)) return 53; // Midland Station
+            if (Flag(722)) return 54; // Westwood
+            if (Flag(723)) return 55; // East Highlands
+            if (Flag(724)) return 56; // Dune Canyon
+            if (Flag(725)) return 57; // Southfarm
+            if (Flag(726)) return 58; // Sunset Peak
+            return 11;                // Station
+        }
+        if (Flag(108) && !Flag(2808)) return 63; // End of Chapter 1
+        if (Flag(118) && !Flag(2254)) return 64; // End of Chapter 2
+        if (Flag(619) && !Flag(2168)) return 65; // End of Chapter 3
+        return stageModule;
     }
 
     /// <summary>Returns the planted retail item ID (-1 if empty) and growth stage (0..3) of Secret Garden <paramref name="plot"/> (0..3).</summary>
@@ -2911,6 +3133,7 @@ public sealed class Wild3World(int valueCount)
         Array.Clear(_bestiary);
         Array.Fill(_gardenItem, -1);
         Array.Clear(_gardenGrowth);
+        ResetRetailGarden();
         Array.Clear(_chests);
         ExFileKeys = 0;
         SandcraftCannonLevel = 0;
@@ -3122,6 +3345,17 @@ public sealed class Wild3World(int valueCount)
         writer.Write((byte)EquippedSandcraftFrame);
         writer.Write((byte)EquippedSandcraftEngine);
         writer.Write(CurrentTrainStation);
+        for (int i = 0; i < RetailGardenPlotCount; i++)
+        {
+            writer.Write(_retailGardenPlotCrop[i]);
+            writer.Write(_retailGardenPlotProgress[i]);
+        }
+        for (int i = 0; i < RetailGardenCropCount; i++)
+        {
+            writer.Write(_retailGardenCropUnlocked[i]);
+            writer.Write(_retailGardenCropStock[i]);
+            writer.Write(_retailGardenCropChance[i]);
+        }
         writer.Flush();
         byte[] body = stream.ToArray();
         uint checksum = ComputeFnv1a(body);
@@ -3402,6 +3636,21 @@ public sealed class Wild3World(int valueCount)
             EquippedSandcraftFrame = Math.Clamp((int)reader.ReadByte(), 16, 23);
             EquippedSandcraftEngine = Math.Clamp((int)reader.ReadByte(), 24, 31);
             CurrentTrainStation = Math.Clamp(reader.ReadInt32(), -1, Wild3Executable.TrainStationCount - 1);
+        }
+        if (version >= 26)
+        {
+            for (int i = 0; i < RetailGardenPlotCount; i++)
+            {
+                short crop = reader.ReadInt16();
+                _retailGardenPlotCrop[i] = crop is >= 0 and < RetailGardenCropCount ? crop : (short)-1;
+                _retailGardenPlotProgress[i] = Math.Max((short)0, reader.ReadInt16());
+            }
+            for (int i = 0; i < RetailGardenCropCount; i++)
+            {
+                _retailGardenCropUnlocked[i] = reader.ReadBoolean();
+                _retailGardenCropStock[i] = Math.Clamp(reader.ReadInt16(), (short)0, (short)99);
+                _retailGardenCropChance[i] = Math.Clamp(reader.ReadInt16(), (short)0, (short)100);
+            }
         }
     }
 
