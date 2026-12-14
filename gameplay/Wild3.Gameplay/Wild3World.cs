@@ -51,6 +51,8 @@ public static class Wild3ItemIds
     public const int DragonFossil = 139;
     public const int ExFileKey = 97;
     public const int GoddessIdol = 136;
+    /// <summary>Retail item #146 (<c>SCUS_972.03 0x0018DED4</c>, <c>0x002DF038</c>): forces Drifter Max HP to 1 while held.</summary>
+    public const int CorpseRing = 146;
 }
 
 /// <summary>The four tunable ARM parameters at a Wild Arms 3 ARM Meister (SHT, HIT, BLT, WGT).</summary>
@@ -378,6 +380,8 @@ public sealed class Wild3PartyMember(string name, int level, int maxHp, int maxM
     public int DarkWardRank { get; set; }
     /// <summary>Retail <c>#47 MTC Recovery</c> field step accumulator (<c>SCUS_972.03</c> <c>0x18EF20..0x18F144</c>).</summary>
     public int MtcStepAccumulator { get; set; }
+    /// <summary>Retail KO Max HP penalty counter (<c>SCUS_972.03</c> offset <c>430</c>, <c>0x18E3C0</c>/<c>0x18DE50</c>): each KO reduces effective Max HP by 20% until cured by Nectar (<c>0x20EF60</c>) or Inn (<c>0x1B5320</c>).</summary>
+    public int KoCount { get; set; }
 
     /// <summary>
     /// True when this Drifter is alive and in retail SOS (<c>SCUS_972.03</c> <c>0x002187D4</c>, <c>0x0021909C</c>):
@@ -510,7 +514,7 @@ public sealed class Wild3PartyMember(string name, int level, int maxHp, int maxM
 public sealed class Wild3World(int valueCount)
 {
     private const uint SaveMagic = 0x33415753; // "SWA3"
-    private const int SaveVersion = 24;
+    private const int SaveVersion = 25;
 
     /// <summary>Retail event-flag bit capacity in <c>SCUS_972.03</c> (<c>0x171970</c>/<c>0x171A60</c>: 8,192 flags, 4096..5447 story progress).</summary>
     public const int RetailFlagCount = 8192;
@@ -1371,6 +1375,7 @@ public sealed class Wild3World(int valueCount)
     {
         foreach (Wild3PartyMember m in _party)
         {
+            m.KoCount = 0; // SCUS_972.03 0x001B5320: Inn rest clears KO Max HP penalty counter
             m.Hp = m.MaxHp;
             m.Mp = m.MaxMp;
             m.Status = Wild3Status.None;
@@ -1685,16 +1690,16 @@ public sealed class Wild3World(int valueCount)
     /// <summary>Maps a <see cref="Wild3PersonalSkill"/> to its verified index in <c>SCUS_972.03</c> (<c>0x004DDBF0</c> / <c>0x002E4F94</c>, 0..59), or -1 if unmapped.</summary>
     public static int PersonalSkillRecordIndex(Wild3PersonalSkill skill) => skill switch
     {
-        Wild3PersonalSkill.DiseaseWard => 0,     // Disease Status Ward (0x00, 0x20639C)
-        Wild3PersonalSkill.PoisonWard => 1,      // Poison Status Ward (0x01, 0x206360)
-        Wild3PersonalSkill.FallenWard => 2,      // Fallen Status Ward (0x02, 0x206414)
-        Wild3PersonalSkill.BronzeWard => 3,      // Bronze Status Ward (0x03, 0x206450)
-        Wild3PersonalSkill.MiseryWard => 4,      // Misery Status Ward (0x04, 0x206540)
-        Wild3PersonalSkill.AmnesiaWard => 5,     // Amnesia Status Ward (0x05, 0x20657C)
-        Wild3PersonalSkill.ConfusionWard => 6,   // Confusion Status Ward (0x06, 0x2063D8)
-        Wild3PersonalSkill.ParalysisWard => 7,   // Paralysis Status Ward (0x07, 0x20648C)
-        Wild3PersonalSkill.GlassWard => 8,       // Glass Status Ward (0x08, 0x2064C8)
-        Wild3PersonalSkill.SleepWard => 9,       // Sleep Status Ward (0x09, 0x206504)
+        Wild3PersonalSkill.PoisonWard => 0,      // Poison Status Ward (0x00, Gear #37 Moonstone, 0x20639C / 0x2DFB88)
+        Wild3PersonalSkill.DiseaseWard => 1,     // Disease Status Ward (0x01, Gear #38 Hazel Sprig, 0x206360 / 0x2DFB88)
+        Wild3PersonalSkill.ParalysisWard => 2,   // Paralysis Status Ward (0x02, Gear #39 Blue Bracer, 0x206414 / 0x2DFB88)
+        Wild3PersonalSkill.ConfusionWard => 3,   // Confusion Status Ward (0x03, Gear #40 Clear Chime, 0x206450 / 0x2DFB88)
+        Wild3PersonalSkill.AmnesiaWard => 4,     // Amnesia Status Ward (0x04, Gear #41 Memo Pen, 0x206540 / 0x2DFB88)
+        Wild3PersonalSkill.MiseryWard => 5,      // Misery Status Ward (0x05, Gear #42 Heart Leaf, 0x20657C / 0x2DFB88)
+        Wild3PersonalSkill.SleepWard => 6,       // Sleep Status Ward (0x06, Gear #43 Alarm Clock, 0x2063D8 / 0x2DFB88)
+        Wild3PersonalSkill.GlassWard => 7,       // Glass Status Ward (0x07, Gear #44 Soul Feather, 0x20648C / 0x2DFB88)
+        Wild3PersonalSkill.BronzeWard => 8,      // Bronze Status Ward (0x08, Gear #45 Holy Ankh, 0x2064C8 / 0x2DFB88)
+        Wild3PersonalSkill.FallenWard => 9,      // Fallen Status Ward (0x09, Gear #46 Holy Grail, 0x206504 / 0x2DFB88)
         Wild3PersonalSkill.Inoculation => 10,    // Inoculation (0x0A, 0x2065BC)
         Wild3PersonalSkill.Focus => 11,          // Focus (0x0B, 0x2066AC)
         Wild3PersonalSkill.TotalWard => 12,      // Total Ward (0x0C, 0x20681C)
@@ -1912,36 +1917,39 @@ public sealed class Wild3World(int valueCount)
     /// sums each equipped Medium's percentage modifier across the 3 slots and applies <c>stat * pct / 100</c>.
     /// Falls back to <see cref="TotalMediumBonus(Wild3PartyMember)"/> when <paramref name="statTable"/> is null/empty.
     /// </summary>
-    public static Wild3MediumBonus TotalMediumBonus(Wild3PartyMember member, IReadOnlyList<Wild3MediumStatPercent>? statTable)
+    /// <summary>Maps catalog Medium ID (0..11) to its verified <c>0x004DD5C0</c> / <c>0x002E20D0</c> table index (0..11).</summary>
+    public static int MediumStatTableIndex(int medId) => medId switch
+    {
+        0 => 1,  // Schturdark (Water: +30% MAG, +10% HP)
+        1 => 2,  // Moor Gault (Fire: +30% ATT)
+        2 => 3,  // Fengalon (Wind: +30% RFX)
+        3 => 8,  // Raftina (Love, 0x002E20D0 #8: +25% MAG, +50% MGR, +10% HP)
+        4 => 9,  // Justine (Courage, 0x002E20D0 #9: +50% ATT, +25% AIM, +20% HP)
+        5 => 10, // Zephyr (Hope, 0x002E20D0 #10: +50% DEF, +25% EVA, +50% HP)
+        6 => 11, // Luceid (Desire, 0x002E20D0 #11: +50% MAG, +50% MGR)
+        7 => 4,  // Lolithia / Celesdue (Ice: +10% MAG, +30% MGR, +30% HP)
+        8 => 0,  // Gorg / Grudiev (Earth: +30% DEF, +30% HP)
+        9 => 7,  // Nidhogg / Dan Dairam (Time: +10% DEF/MGR/RFX/EVA)
+        10 => 5, // Bamulvris / Stare Roe (Thunder: +30% AIM, +20% HP)
+        11 => 6, // Disaster Luck / Chapapanga (Luck: +10% AIM, +30% EVA, +10% HP)
+        _ => -1,
+    };
+
+    public static Wild3MediumBonus TotalMediumBonus(Wild3PartyMember member, IReadOnlyList<Wild3MediumStatPercent>? statTable, int awakenedMediumMask = 0)
     {
         if (statTable is null || statTable.Count < 12) return TotalMediumBonus(member);
-        // Map GuardianNames (0x002D9D50) order to 0x004DD5C0 order (Grudiev, Schturdark, Moor Gault, Fengalon,
-        // Lolithia, Flash, Chapapanga, Dan Dairam, Zephyr, Justine, Raftina, Luceid).
-        static int ToTableIndex(int medId) => medId switch
-        {
-            0 => 1,  // Schturdark
-            1 => 2,  // Moor Gault
-            2 => 3,  // Fengalon
-            3 => 10, // Raftina
-            4 => 9,  // Justine
-            5 => 8,  // Zephyr
-            6 => 11, // Luceid
-            7 => 4,  // Lolithia
-            8 => 0,  // Gorg / Grudiev
-            9 => 7,  // Nidhogg / Dan Dairam
-            10 => 5, // Bamulvris / Flash
-            11 => 6, // Disaster Luck / Chapapanga
-            _ => -1,
-        };
         int atpPct = 0, dfpPct = 0, magPct = 0, mgrPct = 0, rfxPct = 0, aimPct = 0, evaPct = 0;
         int m0 = member.EquippedMediumId;
         int m1 = member.MediumSlot1 == m0 ? -1 : member.MediumSlot1;
         int m2 = (member.MediumSlot2 == m0 || member.MediumSlot2 == m1) ? -1 : member.MediumSlot2;
         foreach (int med in (ReadOnlySpan<int>)[m0, m1, m2])
         {
-            int idx = ToTableIndex(med);
-            if (idx < 0 || idx >= statTable.Count) continue;
-            Wild3MediumStatPercent p = statTable[idx];
+            int idx = MediumStatTableIndex(med);
+            if (idx < 0) continue;
+            // SCUS_972.03 0x0018D624..0x0018D634: flag (1976 + tableIdx) upgrades Medium stat entry by +13
+            int entryIdx = ((awakenedMediumMask & (1 << idx)) != 0 && idx + 13 < statTable.Count) ? idx + 13 : idx;
+            if (entryIdx >= statTable.Count) continue;
+            Wild3MediumStatPercent p = statTable[entryIdx];
             atpPct += p.AtpPct; dfpPct += p.DfpPct; magPct += p.MagPct; mgrPct += p.MgrPct;
             rfxPct += p.RfxPct; aimPct += p.AimPct; evaPct += p.EvaPct;
         }
@@ -1953,6 +1961,43 @@ public sealed class Wild3World(int valueCount)
             member.Rfx * rfxPct / 100,
             member.Aim * aimPct / 100,
             member.Eva * evaPct / 100);
+    }
+
+    /// <summary>
+    /// Retail effective Max HP (<c>SCUS_972.03 0x0018DD90..0x0018DEEC</c>): applies equipped Medium <c>ExtraPct</c>
+    /// (<c>byte 7</c> of <c>0x004DD5C0</c>) across the 3 slots, then applies <paramref name="member"/>.<see cref="Wild3PartyMember.KoCount"/>
+    /// iterative <c>-20%</c> KO penalties (minimum loss 1, floor 1 HP), and forces <c>1</c> when <see cref="Wild3ItemIds.CorpseRing"/>
+    /// (<c>#146</c>) is held.
+    /// </summary>
+    public static int RetailEffectiveMaxHp(
+        Wild3PartyMember member,
+        IReadOnlyList<Wild3MediumStatPercent>? statTable = null,
+        int awakenedMediumMask = 0,
+        bool hasCorpseRing = false)
+    {
+        if (hasCorpseRing) return 1;
+        int hpPct = 100;
+        if (statTable is not null && statTable.Count >= 12)
+        {
+            int m0 = member.EquippedMediumId;
+            int m1 = member.MediumSlot1 == m0 ? -1 : member.MediumSlot1;
+            int m2 = (member.MediumSlot2 == m0 || member.MediumSlot2 == m1) ? -1 : member.MediumSlot2;
+            foreach (int med in (ReadOnlySpan<int>)[m0, m1, m2])
+            {
+                int idx = MediumStatTableIndex(med);
+                if (idx < 0) continue;
+                int entryIdx = ((awakenedMediumMask & (1 << idx)) != 0 && idx + 13 < statTable.Count) ? idx + 13 : idx;
+                if (entryIdx < statTable.Count) hpPct += statTable[entryIdx].ExtraPct;
+            }
+        }
+        int maxHp = Math.Max(1, member.MaxHp * hpPct / 100);
+        int kos = Math.Max(0, member.KoCount);
+        for (int i = 0; i < kos; i++)
+        {
+            int loss = Math.Max(1, maxHp * 20 / 100);
+            maxHp = Math.Max(1, maxHp - loss);
+        }
+        return maxHp;
     }
 
     /// <summary>Bitmask of unlocked retail EX File extras.</summary>
@@ -2624,6 +2669,7 @@ public sealed class Wild3World(int valueCount)
             writer.Write(member.WaterWardRank);
             writer.Write(member.LightWardRank);
             writer.Write(member.DarkWardRank);
+            writer.Write(member.KoCount);
         }
         writer.Write(_items.Length);
         for (int i = 0; i < _items.Length; i++) writer.Write(_items[i]);
@@ -2820,6 +2866,7 @@ public sealed class Wild3World(int valueCount)
                 WaterWardRank = version >= 24 ? reader.ReadInt32() : 0,
                 LightWardRank = version >= 24 ? reader.ReadInt32() : 0,
                 DarkWardRank = version >= 24 ? reader.ReadInt32() : 0,
+                KoCount = version >= 25 ? reader.ReadInt32() : 0,
             });
         }
         if (version >= 2)

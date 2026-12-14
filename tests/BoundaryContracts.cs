@@ -1526,16 +1526,16 @@ public partial class BoundaryContracts : Node
                 var bMis = new Wild3Battle(0, wMis, [new Wild3Enemy("Shade", 1000, 20, 10, 10, 10)], randomSeed: 67);
                 wMis.Party[0].Fp = 0;
                 wMis.Party[0].Status = Wild3Status.Misery;
-                bMis.PartyGuard(0); // +20 -> +10 under Misery
-                if (wMis.Party[0].Fp != 10)
-                    throw new InvalidOperationException($"Misery did not halve PartyGuard FP gain (got {wMis.Party[0].Fp}).");
-                bMis.PartyFocus(0); // +35 -> +17 under Misery -> 27
-                if (wMis.Party[0].Fp != 27)
-                    throw new InvalidOperationException($"Misery did not halve PartyFocus FP gain (got {wMis.Party[0].Fp}).");
+                // SCUS_972.03 0x001FDBF0..0x001FDC00: Misery clamps any positive FP gain to 1.
+                bMis.PartyGuard(0); // +20 -> +1 under Misery
+                if (wMis.Party[0].Fp != 1)
+                    throw new InvalidOperationException($"Misery did not clamp PartyGuard FP gain to 1 (got {wMis.Party[0].Fp}).");
+                bMis.PartyFocus(0); // +35 -> +1 under Misery -> 2
+                if (wMis.Party[0].Fp != 2)
+                    throw new InvalidOperationException($"Misery did not clamp PartyFocus FP gain to 1 (got {wMis.Party[0].Fp}).");
                 int misHit = bMis.EnemyAttack(0, 0);
-                int expectedMisFp = 27 + Math.Max(1, Wild3Battle.RetailDamageTakenFpGain(misHit, 500) / 2);
-                if (wMis.Party[0].Fp != expectedMisFp)
-                    throw new InvalidOperationException($"Misery did not halve retail EnemyAttack on-hit FP gain (expected {expectedMisFp}, got {wMis.Party[0].Fp}).");
+                if (misHit <= 0 || wMis.Party[0].Fp != 3)
+                    throw new InvalidOperationException($"Misery did not clamp retail EnemyAttack on-hit FP gain to +1 (hit={misHit}, fp={wMis.Party[0].Fp}).");
             }
 
             // Phase 196: EnemyAttackAll defensive parity (Medium DFP, BackRow, FullGuard, Glass, Fallen, TotalDamageTaken).
@@ -1566,7 +1566,7 @@ public partial class BoundaryContracts : Node
                 if (bF.PartyTransferFp(0, 1, 25))
                     throw new InvalidOperationException("PartyTransferFp must reject recipient already at 100 FP.");
                 wF.Party[1].Fp = 20;
-                if (!bF.PartyTransferFp(0, 1, 20) || wF.Party[0].Fp != 80 || wF.Party[1].Fp != 30)
+                if (!bF.PartyTransferFp(0, 1, 20) || wF.Party[0].Fp != 80 || wF.Party[1].Fp != 21) // SCUS_972.03 0x001FDBF0: Misery clamps FP gain to +1
                     throw new InvalidOperationException($"PartyTransferFp Misery parity mismatch: src={wF.Party[0].Fp}, dst={wF.Party[1].Fp}.");
                 wF.Party[0].Hp = 400; // 100 missing HP
                 int effAtk0 = 30 + medAtp;
@@ -2973,8 +2973,10 @@ public partial class BoundaryContracts : Node
                 var bGb = new Wild3Battle(0, wGb, [new Wild3Enemy("Gob", 10, 5, 0, 100, 50)], randomSeed: 9);
                 bGb.PartyUseGellaCard(0);
                 bGb.PartyAttack(0, 0);
-                if (bGb.LastGainedGella != 300)
-                    throw new InvalidOperationException($"Gella Card + 100% Gella Boost (#50, 0x233EC0) must add +baseGella twice (300), got {bGb.LastGainedGella}.");
+                // SCUS_972.03 0x00200070..0x002000DC + 0x00233EC4..0x00233ED8: Gella Card doubles enemy Gella into baseGella (200),
+                // then #50 Gella Boost doubles baseGella to 400 (4x combined).
+                if (bGb.LastGainedGella != 400)
+                    throw new InvalidOperationException($"Gella Card + 100% Gella Boost (#50, 0x200090 + 0x233EC4) must yield 4x (400), got {bGb.LastGainedGella}.");
                 // Lifebringer (#58, 0x234A70..0x234BC0): 500 missing / 1000 max -> pctNeeded=50; rank 0 -> 50 VIT, rank 4 -> 10 VIT.
                 var (vit0, rec0) = Wild3Battle.RetailVitRecovery(500, 1000, 100, lifebringerRank: 0);
                 var (vit4, rec4) = Wild3Battle.RetailVitRecovery(500, 1000, 100, lifebringerRank: 4);
@@ -3907,6 +3909,84 @@ public partial class BoundaryContracts : Node
                 var m28L = w28L.Party[0];
                 if (m28L.DiseaseWardRank != 1 || m28L.MiseryWardRank != 1 || m28L.ParalysisWardRank != 2 || m28L.FireWardRank != 2 || m28L.IceWardRank != 1)
                     throw new InvalidOperationException("SaveVersion 24 round-trip lost individual Ward PS ranks.");
+            }
+            // Wave 29: Exact 10 Status Ward PS indices (#0..#9, 0x004DDBF0/0x002DFB88), Raftina/Zephyr Medium mapping (0x004DD5C0/0x002E20D0),
+            // Effective Max HP (Medium HP% + KO -20% penalty + Corpse Ring #146, 0x0018DD90..0x0018DEEC), Glass/Bronze FP block (0x001FDB0C/4C),
+            // Per-Drifter PS Bonus EXP (0x0023F7B0/0x00185D70), Lucky Card +1.0x (0x002341B4), ClearBattleOnlyStatuses (0x00234124), and KO->1HP revival (0x00234218).
+            {
+                if (Wild3World.PersonalSkillRecordIndex(Wild3PersonalSkill.PoisonWard) != 0
+                    || Wild3World.PersonalSkillRecordIndex(Wild3PersonalSkill.DiseaseWard) != 1
+                    || Wild3World.PersonalSkillRecordIndex(Wild3PersonalSkill.ParalysisWard) != 2
+                    || Wild3World.PersonalSkillRecordIndex(Wild3PersonalSkill.ConfusionWard) != 3
+                    || Wild3World.PersonalSkillRecordIndex(Wild3PersonalSkill.AmnesiaWard) != 4
+                    || Wild3World.PersonalSkillRecordIndex(Wild3PersonalSkill.MiseryWard) != 5
+                    || Wild3World.PersonalSkillRecordIndex(Wild3PersonalSkill.SleepWard) != 6
+                    || Wild3World.PersonalSkillRecordIndex(Wild3PersonalSkill.GlassWard) != 7
+                    || Wild3World.PersonalSkillRecordIndex(Wild3PersonalSkill.BronzeWard) != 8
+                    || Wild3World.PersonalSkillRecordIndex(Wild3PersonalSkill.FallenWard) != 9)
+                    throw new InvalidOperationException("Wave 29: Status Ward PS indices #0..#9 must match SCUS_972.03 0x004DDBF0/0x002DFB88.");
+                // Raftina (catalog 3 -> table 8: +25% MAG, +50% MGR, +10% HP) vs Zephyr (catalog 5 -> table 10: +50% DEF, +25% EVA, +50% HP)
+                var med29 = new Wild3MediumStatPercent[26];
+                med29[8] = new Wild3MediumStatPercent(0, 0, 25, 50, 0, 0, 0, 10);   // Raftina
+                med29[10] = new Wild3MediumStatPercent(0, 50, 0, 0, 0, 0, 25, 50);  // Zephyr
+                med29[2] = new Wild3MediumStatPercent(30, 0, 0, 0, 0, 0, 0, 0);     // Moor Gault base
+                med29[15] = new Wild3MediumStatPercent(50, 0, 0, 0, 0, 0, 0, 0);    // Moor Gault awakened (+13)
+                var mRaf = new Wild3PartyMember("Virginia", 20, 1000, 100, 100, 100) { Defense = 100, Magic = 100, MagicDefense = 100, Eva = 100, EquippedMediumId = 3 };
+                var bRaf = Wild3World.TotalMediumBonus(mRaf, med29);
+                if (bRaf.Mag != 25 || bRaf.Mgr != 50 || bRaf.Dfp != 0)
+                    throw new InvalidOperationException($"Wave 29: Raftina (table #8) must grant +25% MAG/+50% MGR, got mag={bRaf.Mag}, mgr={bRaf.Mgr}, dfp={bRaf.Dfp}.");
+                var mZeph = new Wild3PartyMember("Jet", 20, 1000, 100, 100, 100) { Defense = 100, Magic = 100, MagicDefense = 100, Eva = 100, EquippedMediumId = 5 };
+                var bZeph = Wild3World.TotalMediumBonus(mZeph, med29);
+                if (bZeph.Dfp != 50 || bZeph.Eva != 25 || bZeph.Mag != 0)
+                    throw new InvalidOperationException($"Wave 29: Zephyr (table #10) must grant +50% DEF/+25% EVA, got dfp={bZeph.Dfp}, eva={bZeph.Eva}, mag={bZeph.Mag}.");
+                var mMg = new Wild3PartyMember("Clive", 20, 1000, 100, 100, 100) { EquippedMediumId = 1 };
+                if (Wild3World.TotalMediumBonus(mMg, med29, awakenedMediumMask: 1 << 2).Atp != 50)
+                    throw new InvalidOperationException("Wave 29: Awakened Moor Gault (+13) must grant +50% ATT.");
+                // RetailEffectiveMaxHp: Zephyr +50% HP -> 1500; 1 KO (-20%) -> 1200; 2 KOs -> 960; Corpse Ring (#146) -> 1
+                if (Wild3World.RetailEffectiveMaxHp(mZeph, med29) != 1500)
+                    throw new InvalidOperationException($"Wave 29: Zephyr +50% MaxHP must be 1500, got {Wild3World.RetailEffectiveMaxHp(mZeph, med29)}.");
+                mZeph.KoCount = 2;
+                if (Wild3World.RetailEffectiveMaxHp(mZeph, med29) != 960
+                    || Wild3World.RetailEffectiveMaxHp(mZeph, med29, hasCorpseRing: true) != 1)
+                    throw new InvalidOperationException("Wave 29: KO -20% penalty (1500->1200->960) or Corpse Ring (#146 -> 1) failed.");
+                // Glass & Bronze block FP gain (0x001FDB0C/0x001FDB4C); FP Plus (#38) increments Bonus EXP tenths (+0.1x)
+                var w29 = new Wild3World(16);
+                w29.Party.Add(new Wild3PartyMember("Virginia", 10, 500, 50, 80, 20) { Fp = 0, FpAdvanceRank = 2, ExpBoostRank = 2, Status = Wild3Status.Glass | Wild3Status.Poison });
+                w29.Party.Add(new Wild3PartyMember("Jet", 10, 500, 50, 80, 20) { Hp = 0, Status = Wild3Status.Bronze | Wild3Status.Amnesia });
+                var b29 = new Wild3Battle(0, w29, [new Wild3Enemy("Gob", 10, 5, 0, 100, 100)], randomSeed: 11);
+                w29.Party[0].Fp = 0;
+                b29.PartyGuard(0); // Glass blocks FP gain
+                if (w29.Party[0].Fp != 0 || b29.GetBonusTenths(0) != 0)
+                    throw new InvalidOperationException($"Wave 29: Glass must block FP gain (fp={w29.Party[0].Fp}, bonus={b29.GetBonusTenths(0)}).");
+                w29.Party[0].Status = Wild3Status.Bronze | Wild3Status.Poison;
+                b29.PartyGuard(0); // Bronze blocks FP gain
+                if (w29.Party[0].Fp != 0)
+                    throw new InvalidOperationException($"Wave 29: Bronze must block FP gain (fp={w29.Party[0].Fp}).");
+                w29.Party[0].Status = Wild3Status.Poison;
+                b29.PartyGuard(0); // +20 + 2 (FP Plus #38 -> +1 bonus tenth!)
+                if (w29.Party[0].Fp != 22 || b29.GetBonusTenths(0) != 1)
+                    throw new InvalidOperationException($"Wave 29: FP Plus (#38) must add +2 FP and +1 Bonus EXP tenth (fp={w29.Party[0].Fp}, bonus={b29.GetBonusTenths(0)}).");
+                w29.SetItemCount(Wild3ItemIds.LuckyCard, 1);
+                b29.PartyUseLuckyCard(0);
+                // Re-apply Glass/Bronze to test ClearBattleOnlyStatuses clears them while keeping Poison/Amnesia, and prevents second FP Plus trigger on attack
+                w29.Party[0].Status = Wild3Status.Poison | Wild3Status.Glass | Wild3Status.Bronze;
+                b29.PartyAttack(0, 0);
+                // Expected multTenths for Virginia: 10 (base) + 1 (FP Plus bonus) + 2 (ExpBoost) + 10 (LuckyCard) = 23 -> 230 EXP!
+                if (b29.Outcome != Wild3BattleOutcome.Victory || b29.LastGainedExpPerMember[0] != 230 || b29.LastGainedExpPerMember[1] != 0)
+                    throw new InvalidOperationException($"Wave 29: Per-Drifter Bonus EXP + Lucky Card (+1.0x) mismatch: exp0={b29.LastGainedExpPerMember[0]}, exp1={b29.LastGainedExpPerMember[1]}.");
+                if (w29.Party[0].Status != Wild3Status.Poison || w29.Party[1].Status != Wild3Status.Amnesia)
+                    throw new InvalidOperationException($"Wave 29: ClearBattleOnlyStatuses must clear Glass/Bronze and preserve Poison/Amnesia (s0={w29.Party[0].Status}, s1={w29.Party[1].Status}).");
+                if (w29.Party[1].Hp != 1 || w29.Party[1].KoCount != 1)
+                    throw new InvalidOperationException($"Wave 29: KO'd Drifter at victory must increment KoCount=1 and revive to 1 HP (hp={w29.Party[1].Hp}, ko={w29.Party[1].KoCount}).");
+                // SaveVersion 25 round-trip preserves KoCount; RestAtInn clears KoCount
+                var w29Loaded = new Wild3World(16);
+                w29Loaded.LoadFromBytes(w29.SaveToBytes());
+                if (w29Loaded.Party[1].KoCount != 1)
+                    throw new InvalidOperationException("Wave 29: SaveVersion 25 did not preserve KoCount.");
+                w29Loaded.Gella = 100;
+                w29Loaded.RestAtInn(50);
+                if (w29Loaded.Party[1].KoCount != 0)
+                    throw new InvalidOperationException("Wave 29: RestAtInn did not clear KoCount (0x001B5320).");
             }
             GD.Print("BOUNDARY_CONTRACTS_OK: the script libraries name no engine type; the interpreter runs, budgets, calls and faults with the script address; the scanner lists the opcodes a program uses");
             GetTree().Quit(0);
