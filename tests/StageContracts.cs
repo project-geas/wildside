@@ -1411,6 +1411,11 @@ public partial class StageContracts : Node
             // Phase 302: Wild3Host live BGM (Bank 1), BattleStarted, and SceneChangeRequested event wiring.
             var evtWorld = new Wild3World(256);
             arcCatalog.EnsureDefaultParty(evtWorld);
+            // Wave 23: FormationTable chest trap mask & rate (0x2328CC, 0x2334A4): form 18 has no trap (0/0), form 3 has mask 11 & rate 100%
+            if (executable.FormationChestTrapMask(18) != 0 || executable.FormationChestTrapRate(18) != 0)
+                throw new InvalidOperationException($"Formation 18 expected trap mask 0 / rate 0, got {executable.FormationChestTrapMask(18)}/{executable.FormationChestTrapRate(18)}.");
+            if (executable.FormationChestTrapMask(3) != 11 || executable.FormationChestTrapRate(3) != 100)
+                throw new InvalidOperationException($"Formation 3 expected trap mask 11 / rate 100, got {executable.FormationChestTrapMask(3)}/{executable.FormationChestTrapRate(3)}.");
             // the executable's formation table: Gob's Hideout's ambush (18) is two Gobs, its boss (35) one Hobgob Boss
             // (102), Clive's Den of Miasma (36) one Goldrake (63); a number past the table names nobody
             if (!executable.FormationMonsters(18).SequenceEqual([98, 98]) || !executable.FormationMonsters(35).SequenceEqual([102])
