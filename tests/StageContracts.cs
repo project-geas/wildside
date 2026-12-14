@@ -1608,6 +1608,34 @@ public partial class StageContracts : Node
                     throw new InvalidOperationException($"Ark Smasher (SHT 270) should greatly outdamage Revolver Cannon (SHT 60) in Sandcraft battle: ark={arkDmg}, rev={revDmg}.");
             }
 
+            // Verify retail Event VM inline text substitution (<05>D item name, <0A>D button, <1E>0170 notice chime) with real disc Wild3Catalog
+            {
+                var cat = new Wild3Catalog(program);
+                var wTxt = new Wild3World(Wild3World.RetailFlagCount);
+                var vmTxt = new Wild3EventVm(wTxt, catalog: cat);
+                var hostTxt = new Wol.Games.Wild3.Runtime.Wild3Host(wTxt, null, null, null, [], [], cat);
+                var mTxt = vmTxt.Create(hostTxt, variableCount: 32, instructionBudget: 128);
+                var raw = new System.Collections.Generic.List<byte>();
+                raw.Add(0x06);
+                raw.AddRange(System.Text.Encoding.ASCII.GetBytes("\x17\x06" + "1\x16" + "3\x05" + "1\x16" + "1 x \x02" + "3 acquired!\x14"));
+                raw.Add(0x00);
+                raw.Add(0x06);
+                raw.AddRange(System.Text.Encoding.ASCII.GetBytes("\x1e" + "0170*Press the \x0a" + "2 button to jump.\x14"));
+                raw.Add(0x00);
+                raw.Add(0x00);
+                var prg = new ScriptProgram(Wild3EventVm.Name, "disc-text-ctrl", 0x00700000, raw.ToArray(), [0], 0);
+                mTxt.Variables[1] = 1; // Heal Berry on US disc
+                mTxt.Variables[3] = 3;
+                mTxt.Start(prg, 0);
+                mTxt.Run();
+                if (hostTxt.ShownMessages.Count != 2)
+                    throw new InvalidOperationException($"Expected 2 disc-catalog decoded messages, got {hostTxt.ShownMessages.Count}.");
+                if (hostTxt.ShownMessages[0].Text != $"{cat.ItemNames[1]} x 3 acquired!")
+                    throw new InvalidOperationException($"Disc <05>1 item substitution mismatch: '{hostTxt.ShownMessages[0].Text}' (expected '{cat.ItemNames[1]} x 3 acquired!').");
+                if (hostTxt.ShownMessages[1].Text != "*Press the Circle button to jump." || hostTxt.PlayedSounds.Count == 0 || hostTxt.PlayedSounds[0].Sound != 170)
+                    throw new InvalidOperationException($"Disc <1E>0170/<0A>2 substitution mismatch: text='{hostTxt.ShownMessages[1].Text}', sounds={hostTxt.PlayedSounds.Count}.");
+            }
+
             // Phase 304: SYS/SYS.BIN 8bpp CSM1-unswizzled Drifter textures & portraits (blocks 7-10, palettes 6-9).
             string sysPath = Path.Combine(root, "disc", Wild3SysArchive.File);
             if (File.Exists(sysPath))
