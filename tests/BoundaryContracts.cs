@@ -1201,9 +1201,13 @@ public partial class BoundaryContracts : Node
                 if (bCu.PartyCureBestStatusItem(0) != Wild3ItemIds.PixieDust || wCu.Party[0].Status != Wild3Status.None)
                     throw new InvalidOperationException("PartyCureBestStatusItem did not use PixieDust for Paralysis.");
                 wCu.Party[0].Status = Wild3Status.Glass;
+                wCu.SetItemCount(Wild3ItemIds.SeedPowder, 1);
+                if (bCu.PartyCureBestStatusItem(0) != Wild3ItemIds.SeedPowder || wCu.Party[0].Status != Wild3Status.None)
+                    throw new InvalidOperationException("PartyCureBestStatusItem did not use SeedPowder for Glass (0x1E226A).");
+                wCu.Party[0].Status = Wild3Status.Bronze;
                 wCu.SetItemCount(Wild3ItemIds.Magicleanser, 1);
                 if (bCu.PartyCureBestStatusItem(0) != Wild3ItemIds.Magicleanser || wCu.Party[0].Status != Wild3Status.None)
-                    throw new InvalidOperationException("PartyCureBestStatusItem did not use Magicleanser for Glass.");
+                    throw new InvalidOperationException("PartyCureBestStatusItem did not use Magicleanser for Bronze (0x1E2297).");
             }
 
             // The executable's spell damage: (MAG x 2 - MGR) x 3/4 at 80 to 119 percent, tripled on a weakness. Gallows
@@ -1636,13 +1640,13 @@ public partial class BoundaryContracts : Node
                 var wS = new Wild3World(32);
                 wS.Party.Add(new Wild3PartyMember("Virginia", 5, 200, 0, 20, 15) { Status = Wild3Status.Poison | Wild3Status.Misery });
                 wS.SetItemCount(Wild3ItemIds.Antidote, 1);
-                wS.SetItemCount(Wild3ItemIds.BreathMint, 1);
+                wS.SetItemCount(Wild3ItemIds.PeppyAcorn, 1);
                 var (id1, h1) = wS.HealBestOutOfBattle(0);
                 if (id1 != Wild3ItemIds.Antidote || h1 != 0 || wS.Party[0].Status != Wild3Status.Misery || wS.GetItemCount(Wild3ItemIds.Antidote) != 0)
                     throw new InvalidOperationException($"HealBestOutOfBattle Poison cure mismatch: id={id1}, status={wS.Party[0].Status}.");
                 var (id2, h2) = wS.HealBestOutOfBattle(0);
-                if (id2 != Wild3ItemIds.BreathMint || h2 != 0 || wS.Party[0].Status != Wild3Status.None || wS.GetItemCount(Wild3ItemIds.BreathMint) != 0)
-                    throw new InvalidOperationException($"HealBestOutOfBattle Misery cure mismatch: id={id2}, status={wS.Party[0].Status}.");
+                if (id2 != Wild3ItemIds.PeppyAcorn || h2 != 0 || wS.Party[0].Status != Wild3Status.None || wS.GetItemCount(Wild3ItemIds.PeppyAcorn) != 0)
+                    throw new InvalidOperationException($"HealBestOutOfBattle Misery cure mismatch (PeppyAcorn 0x1E220F): id={id2}, status={wS.Party[0].Status}.");
             }
             // Phase 203: Wild3Shop.Sell overflow-safe MaxGella capping.
             {
@@ -1880,8 +1884,13 @@ public partial class BoundaryContracts : Node
             }
             // Phase 222: Single authoritative ResolveStatusCureMask (Pinwheel=Confusion, PeppyAcorn=Sleep) and healthy-target guards.
             {
-                if (Wild3World.ResolveStatusCureMask(Wild3ItemIds.Pinwheel) != Wild3Status.Confusion || Wild3World.ResolveStatusCureMask(Wild3ItemIds.PeppyAcorn) != Wild3Status.Sleep)
-                    throw new InvalidOperationException("ResolveStatusCureMask Pinwheel/PeppyAcorn retail mapping mismatch.");
+                if (Wild3World.ResolveStatusCureMask(Wild3ItemIds.Pinwheel) != Wild3Status.Confusion
+                    || Wild3World.ResolveStatusCureMask(Wild3ItemIds.PeppyAcorn) != Wild3Status.Misery
+                    || Wild3World.ResolveStatusCureMask(Wild3ItemIds.BreathMint) != Wild3Status.Sleep
+                    || Wild3World.ResolveStatusCureMask(Wild3ItemIds.SeedPowder) != Wild3Status.Glass
+                    || Wild3World.ResolveStatusCureMask(Wild3ItemIds.Magicleanser) != Wild3Status.Bronze
+                    || Wild3World.ResolveStatusCureMask(Wild3ItemIds.HolyRoot) != ~Wild3Status.Fallen)
+                    throw new InvalidOperationException("ResolveStatusCureMask retail mapping mismatch (0x1E20E3..0x1E2350).");
                 var wCu = new Wild3World(32);
                 wCu.Party.Add(new Wild3PartyMember("Virginia", 10, 200, 0, 20, 15));
                 wCu.SetItemCount(Wild3ItemIds.Antidote, 1);
@@ -2004,15 +2013,15 @@ public partial class BoundaryContracts : Node
                 wCm.Party.Add(new Wild3PartyMember("Virginia", 10, 300, 50, 30, 20));
                 wCm.SetItemCount(Wild3ItemIds.HealBerry, 2);
                 wCm.SetItemCount(Wild3ItemIds.Antidote, 2);
-                wCm.SetItemCount(Wild3ItemIds.Magicleanser, 1);
+                wCm.SetItemCount(Wild3ItemIds.HolyRoot, 1);
                 wCm.Party[0].Status = Wild3Status.Disease;
                 if (wCm.CureMemberStatus(0, Wild3ItemIds.Antidote) || wCm.GetItemCount(Wild3ItemIds.Antidote) != 2)
                     throw new InvalidOperationException("CureMemberStatus must not cure Disease with Antidote.");
                 if (wCm.CureMemberStatus(0, Wild3ItemIds.HealBerry) || wCm.GetItemCount(Wild3ItemIds.HealBerry) != 2)
                     throw new InvalidOperationException("CureMemberStatus must reject non-remedy HealBerry.");
                 var (itemUsed, hpRestored) = wCm.HealBestOutOfBattle(0);
-                if (itemUsed != Wild3ItemIds.Magicleanser || hpRestored != 0 || wCm.Party[0].Status != Wild3Status.None)
-                    throw new InvalidOperationException($"HealBestOutOfBattle must cure full-HP Disease via Magicleanser: item={itemUsed}, status={wCm.Party[0].Status}.");
+                if (itemUsed != Wild3ItemIds.HolyRoot || hpRestored != 0 || wCm.Party[0].Status != Wild3Status.None)
+                    throw new InvalidOperationException($"HealBestOutOfBattle must cure full-HP Disease via HolyRoot (0x1E22E6): item={itemUsed}, status={wCm.Party[0].Status}.");
                 wCm.Party[0].Hp = 0;
                 wCm.Party[0].Status = Wild3Status.Fallen | Wild3Status.Poison;
                 if (wCm.CureMemberStatus(0, Wild3ItemIds.Antidote) || wCm.GetItemCount(Wild3ItemIds.Antidote) != 2)
@@ -3812,6 +3821,21 @@ public partial class BoundaryContracts : Node
                 int famDmg = b26.PartyFamiliarArcana(0, 0);
                 if (famDmg <= 0 || b26.LastFamiliarHits <= 0 || w26.Party[0].Fp != 36)
                     throw new InvalidOperationException($"PartyFamiliarArcana (#52, 64 FP, 0x208AF0/0x209190) failed: dmg={famDmg}, hits={b26.LastFamiliarHits}, fp={w26.Party[0].Fp}.");
+            }
+            // Wave 27: Retail BTLMON.BIN debuff/status vulnerability gates (+0x58..+0x8C) and ATT/MAG Down halving (0x207E1C/0x207EEC).
+            {
+                var w27 = new Wild3World(32);
+                w27.Party.Add(new Wild3PartyMember("Virginia", 20, 500, 0, 50, 10) { Fp = 100, Eva = 0 });
+                var immuneBoss = new Wild3Enemy("Ragu", 9999, 100, 50, 0, 0, magic: 100) { AttDownRate = 0, DefDownRate = 0, MagDownRate = 0, MgrDownRate = 0, RfxDownRate = 0, SleepRate = 0 };
+                var bImm = new Wild3Battle(0, w27, [immuneBoss], randomSeed: 1);
+                w27.Party[0].Fp = 100;
+                if (bImm.PartyFragileArcana(0, 0) || bImm.PartyFeebleMindArcana(0, 0) || bImm.PartySlowArcana(0, 0) || bImm.PartyAttDownArcana(0, 0) || bImm.PartyMagDownArcana(0, 0) || bImm.PartySleepArcana(0, 0))
+                    throw new InvalidOperationException("0% BTLMON.BIN debuff/status vulnerabilities (Ragu O Ragla) must resist debuffs and Sleep.");
+                var vulnFoe = new Wild3Enemy("Foe", 9999, 100, 20, 0, 0, magic: 100, aim: 100) { AttDownRate = 100, MagDownRate = 100 };
+                var bVuln = new Wild3Battle(0, w27, [vulnFoe], randomSeed: 1);
+                w27.Party[0].Fp = 100;
+                if (!bVuln.PartyAttDownArcana(0, 0) || !vulnFoe.AttackHalved || !bVuln.PartyMagDownArcana(0, 0) || !vulnFoe.MagicHalved)
+                    throw new InvalidOperationException("PartyAttDownArcana / PartyMagDownArcana (0x207E1C/0x207EEC) failed on 100%-vulnerable enemy.");
             }
             GD.Print("BOUNDARY_CONTRACTS_OK: the script libraries name no engine type; the interpreter runs, budgets, calls and faults with the script address; the scanner lists the opcodes a program uses");
             GetTree().Quit(0);

@@ -2448,3 +2448,16 @@ from `batld04`; its source in the common VU1/GS path remains open.
   - **Elemental Null (`+50%`, `9980`) & Absorb (`+100%`, `9981`) Physical Counter-Buffs (`0x213670..0x2136C4`,
     `0x213BE8..0x213C2C`)**: `RecordElementalNullCounter` / `RecordElementalAbsorbCounter` (auto-triggered on rank 4+
     Elemental Ward nullification) boost physical ARM damage for `RetailBuffDuration` turns.
+- **Retail `BTLMON.BIN` Debuff & Status Vulnerability Table (`+0x58..+0x8C`) & Exact Remedy Mapping (`0x1E20E3..0x1E2350`) (Wave 27)**:
+  - **Complete `BTLMON.BIN` Sub-Block 7 Debuff & Status Rates (`0x20AAE8..0x20B788`)**: `Wild3MonsterArchive.DecodeStats`
+    now decodes all 7 debuff rates (`+0x58..+0x64`: `AttDown/DefDown/MagDown/MgrDown/AimDown/EvaDown/RfxDown`) and all 9
+    status ailment rates (`+0x78..+0x8C`: `Disease/Poison/Sleep/Paralysis/Confusion/Glass/Bronze/Amnesia/Misery`),
+    propagated via `Wild3Catalog.CreateEnemy` into `Wild3Enemy` (e.g. Ragu O Ragla `#397` is `0%` immune across all
+    debuffs/statuses while Hobgob Boss `#102` is `50%` debuff / `25%` status).
+  - **Debuff Arcana Vulnerability Gates (`0x207E1C..0x208084`)**: `PartyFragileArcana`, `PartyFeebleMindArcana`,
+    `PartySlowArcana`, `PartyAttDownArcana`, and `PartyMagDownArcana` roll against `EffectiveVulnerability` (doubled by
+    Curse), and `AttackHalved`/`MagicHalved` halve enemy `ATT`/`MAG` in `EnemyAttack`/`EnemyMagicAttack`.
+  - **Exact Retail Remedy Items (`0x1E20E3..0x1E2350`, `0x00468950 #155..#165`)**: added `Wild3Status.Bronze` and
+    fixed `Wild3World.ResolveStatusCureMask`, `CureBestStatusOutOfBattle`, `SelectBestMysticItem`, and
+    `PartyCureBestStatusItem` so `PeppyAcorn` cures `Misery`, `BreathMint` cures `Sleep`, `SeedPowder` cures `Glass`,
+    `Magicleanser` cures `Bronze`, and `HolyRoot` cures all non-Fallen ailments.

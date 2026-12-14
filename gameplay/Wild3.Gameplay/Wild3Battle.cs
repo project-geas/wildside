@@ -180,7 +180,9 @@ public sealed class Wild3Enemy(
         if (abs.Count > 0) parts.Add("A:" + string.Join(",", abs));
         return string.Join("  ", parts);
     }
+    public bool AttackHalved { get; set; }
     public bool DefenseHalved { get; set; }
+    public bool MagicHalved { get; set; }
     public bool MagicDefenseHalved { get; set; }
     public bool SpeedHalved { get; set; }
     public bool Charged { get; set; }
@@ -189,8 +191,24 @@ public sealed class Wild3Enemy(
     public bool Cursed { get; set; }
     /// <summary>True while afflicted by <c>Sleep</c> Arcana (Action #42, 32 FP, <c>0x2041C8</c>): guarantees all ARM pellets hit and wakes on physical hit.</summary>
     public bool Asleep { get; set; }
-    /// <summary>Sleep vulnerability percentage (0..100, doubled by Curse).</summary>
+    /// <summary>Retail debuff vulnerability rates from <c>BTLMON.BIN</c> sub-block 7 <c>+0x58..+0x64</c> (<c>0x20AAE8..0x20AE34</c>).</summary>
+    public int AttDownRate { get; init; } = 100;
+    public int DefDownRate { get; init; } = 100;
+    public int MagDownRate { get; init; } = 100;
+    public int MgrDownRate { get; init; } = 100;
+    public int AimDownRate { get; init; } = 100;
+    public int EvaDownRate { get; init; } = 100;
+    public int RfxDownRate { get; init; } = 100;
+    /// <summary>Retail status vulnerability rates from <c>BTLMON.BIN</c> sub-block 7 <c>+0x78..+0x8C</c> (<c>0x20B340..0x20B788</c>).</summary>
+    public int DiseaseRate { get; init; } = 100;
+    public int PoisonRate { get; init; } = 100;
     public int SleepRate { get; init; } = 100;
+    public int ParalysisRate { get; init; } = 100;
+    public int ConfusionRate { get; init; } = 100;
+    public int GlassRate { get; init; } = 100;
+    public int BronzeRate { get; init; } = 100;
+    public int AmnesiaRate { get; init; } = 100;
+    public int MiseryRate { get; init; } = 100;
     /// <summary>Retail Undead / Requiem vulnerability from <c>BTLMON.BIN</c> sub-block 7 <c>+0x66</c> (<c>0x20B900</c>: 0 or 100).</summary>
     public int UndeadRate { get; init; }
     /// <summary>Retail Eraser vulnerability from <c>BTLMON.BIN</c> sub-block 7 <c>+0x6A</c> (<c>0x20DA88</c>).</summary>
@@ -1779,7 +1797,7 @@ public sealed class Wild3Battle
         if (anyKo && World.GetItemCount(Wild3ItemIds.ReviveFruit) > 0) return Wild3ItemIds.ReviveFruit;
         if (partyStatuses != Wild3Status.None)
         {
-            ReadOnlySpan<int> remedies = [Wild3ItemIds.Medicine, Wild3ItemIds.PixieDust, Wild3ItemIds.Pinwheel, Wild3ItemIds.Antidote, Wild3ItemIds.PeppyAcorn, Wild3ItemIds.ToyHammer, Wild3ItemIds.BreathMint, Wild3ItemIds.Magicleanser, Wild3ItemIds.HolyRoot];
+            ReadOnlySpan<int> remedies = [Wild3ItemIds.Medicine, Wild3ItemIds.PixieDust, Wild3ItemIds.Pinwheel, Wild3ItemIds.Antidote, Wild3ItemIds.BreathMint, Wild3ItemIds.ToyHammer, Wild3ItemIds.PeppyAcorn, Wild3ItemIds.SeedPowder, Wild3ItemIds.Magicleanser, Wild3ItemIds.HolyRoot];
             foreach (int rid in remedies)
                 if (World.GetItemCount(rid) > 0 && (partyStatuses & Wild3World.ResolveStatusCureMask(rid)) != Wild3Status.None) return rid;
         }
@@ -2122,7 +2140,8 @@ public sealed class Wild3Battle
         int effDef = target.Defense + Wild3World.ResolveGear(target.EquippedGearId).BonusDefense + targetMed.Dfp + (IsSandcraftBattle ? World.SandcraftHullLevel * 10 : 0) + (IsLombardiaBattle ? 12 + World.LombardiaLevel * 10 : 0);
         // SCUS_972.03 0x00207B44..0x00207B94: Horseback battle multiplies DEF by 1.25f
         if (IsHorsebackBattle) effDef = RetailHorsebackStat(effDef);
-        int atk = actor.Enraged ? actor.Attack * 5 / 4 : actor.Attack;
+        int atk = actor.AttackHalved ? actor.Attack / 2 : actor.Attack;
+        if (actor.Enraged) atk = atk * 5 / 4;
         if (actor.Charged) { atk *= 2; actor.Charged = false; }
         // the executable's attack (0x21242C, 0x21256C, 0x21259C): (ATT x power x m / 16 - DEF) at 80 to 119 percent,
         // where m starts at 16, drops to 12 under Protect (byte 9969), and drops by 4 again under Guard (state 10136)
@@ -2216,7 +2235,9 @@ public sealed class Wild3Battle
             _log.Add($"{target.Name} reflected magic back at {actor.Name} for {bounced}!");
             Turn++; EvaluateOutcome(); return 0;
         }
-        int power = Math.Max(actor.Magic, actor.Attack);
+        int rawMag = actor.MagicHalved ? actor.Magic / 2 : actor.Magic;
+        int rawAtk = actor.AttackHalved ? actor.Attack / 2 : actor.Attack;
+        int power = Math.Max(rawMag, rawAtk);
         int effMgr = target.SpellDefense + Wild3World.ResolveGear(target.EquippedGearId).BonusDefense + MediumBonus(target).Mgr + (IsSandcraftBattle ? World.SandcraftHullLevel * 10 : 0) + (IsLombardiaBattle ? 12 + World.LombardiaLevel * 10 : 0);
         if (actor.Enraged) power = power * 5 / 4;
         if (actor.Charged) { power = power * 3 / 2; actor.Charged = false; }
@@ -2766,6 +2787,8 @@ public sealed class Wild3Battle
         int effCost = ResolveArcanaCost(memberIndex, fpCost);
         if (!TryResolvePartyAndEnemy(memberIndex, enemyIndex, out Wild3PartyMember actor, out Wild3Enemy target, effCost) || target.DefenseHalved) return false;
         actor.Fp -= effCost;
+        int rate = target.EffectiveVulnerability(target.DefDownRate);
+        if (rate <= 0 || (rate < 100 && _random.Next(100) >= rate)) { Turn++; return false; }
         target.DefenseHalved = true;
         Turn++;
         return true;
@@ -2933,14 +2956,42 @@ public sealed class Wild3Battle
     {
         int effCost = ResolveArcanaCost(memberIndex, fpCost);
         if (!TryResolvePartyAndEnemy(memberIndex, enemyIndex, out Wild3PartyMember a, out Wild3Enemy e, effCost) || e.MagicDefenseHalved) return false;
-        a.Fp -= effCost; e.MagicDefenseHalved = true; Turn++; return true;
+        a.Fp -= effCost;
+        int rate = e.EffectiveVulnerability(e.MgrDownRate);
+        if (rate <= 0 || (rate < 100 && _random.Next(100) >= rate)) { Turn++; return false; }
+        e.MagicDefenseHalved = true; Turn++; return true;
     }
 
     public bool PartySlowArcana(int memberIndex, int enemyIndex, int fpCost = 8)
     {
         int effCost = ResolveArcanaCost(memberIndex, fpCost);
         if (!TryResolvePartyAndEnemy(memberIndex, enemyIndex, out Wild3PartyMember a, out Wild3Enemy e, effCost) || e.SpeedHalved) return false;
-        a.Fp -= effCost; e.SpeedHalved = true; Turn++; return true;
+        a.Fp -= effCost;
+        int rate = e.EffectiveVulnerability(e.RfxDownRate);
+        if (rate <= 0 || (rate < 100 && _random.Next(100) >= rate)) { Turn++; return false; }
+        e.SpeedHalved = true; Turn++; return true;
+    }
+
+    /// <summary>Inflicts retail ATT Down (<c>SCUS_972.03 0x00207E1C</c>, <c>ATT * 50 / 100</c>) gated by <c>AttDownRate</c> (<c>+0x58</c>).</summary>
+    public bool PartyAttDownArcana(int memberIndex, int enemyIndex, int fpCost = 8)
+    {
+        int effCost = ResolveArcanaCost(memberIndex, fpCost);
+        if (!TryResolvePartyAndEnemy(memberIndex, enemyIndex, out Wild3PartyMember a, out Wild3Enemy e, effCost) || e.AttackHalved) return false;
+        a.Fp -= effCost;
+        int rate = e.EffectiveVulnerability(e.AttDownRate);
+        if (rate <= 0 || (rate < 100 && _random.Next(100) >= rate)) { Turn++; return false; }
+        e.AttackHalved = true; Turn++; return true;
+    }
+
+    /// <summary>Inflicts retail MAG Down (<c>SCUS_972.03 0x00207EEC</c>, <c>MAG * 50 / 100</c>) gated by <c>MagDownRate</c> (<c>+0x5C</c>).</summary>
+    public bool PartyMagDownArcana(int memberIndex, int enemyIndex, int fpCost = 8)
+    {
+        int effCost = ResolveArcanaCost(memberIndex, fpCost);
+        if (!TryResolvePartyAndEnemy(memberIndex, enemyIndex, out Wild3PartyMember a, out Wild3Enemy e, effCost) || e.MagicHalved) return false;
+        a.Fp -= effCost;
+        int rate = e.EffectiveVulnerability(e.MagDownRate);
+        if (rate <= 0 || (rate < 100 && _random.Next(100) >= rate)) { Turn++; return false; }
+        e.MagicHalved = true; Turn++; return true;
     }
 
     /// <summary>Casts Reflect Arcana (retail Action #47, 36 FP) on <paramref name="targetMember"/>, bouncing the next enemy magic attack back.</summary>
@@ -3532,10 +3583,11 @@ public sealed class Wild3Battle
         if (m.Status.HasFlag(Wild3Status.Paralysis) && PartyCureStatusItem(Wild3ItemIds.PixieDust, targetMember)) return Wild3ItemIds.PixieDust;
         if (m.Status.HasFlag(Wild3Status.Confusion) && PartyCureStatusItem(Wild3ItemIds.Pinwheel, targetMember)) return Wild3ItemIds.Pinwheel;
         if (m.Status.HasFlag(Wild3Status.Poison) && PartyCureStatusItem(Wild3ItemIds.Antidote, targetMember)) return Wild3ItemIds.Antidote;
-        if (m.Status.HasFlag(Wild3Status.Sleep) && PartyCureStatusItem(Wild3ItemIds.PeppyAcorn, targetMember)) return Wild3ItemIds.PeppyAcorn;
+        if (m.Status.HasFlag(Wild3Status.Sleep) && PartyCureStatusItem(Wild3ItemIds.BreathMint, targetMember)) return Wild3ItemIds.BreathMint;
         if (m.Status.HasFlag(Wild3Status.Amnesia) && PartyCureStatusItem(Wild3ItemIds.ToyHammer, targetMember)) return Wild3ItemIds.ToyHammer;
-        if (m.Status.HasFlag(Wild3Status.Misery) && PartyCureStatusItem(Wild3ItemIds.BreathMint, targetMember)) return Wild3ItemIds.BreathMint;
-        if (PartyCureStatusItem(Wild3ItemIds.Magicleanser, targetMember)) return Wild3ItemIds.Magicleanser;
+        if (m.Status.HasFlag(Wild3Status.Misery) && PartyCureStatusItem(Wild3ItemIds.PeppyAcorn, targetMember)) return Wild3ItemIds.PeppyAcorn;
+        if (m.Status.HasFlag(Wild3Status.Glass) && PartyCureStatusItem(Wild3ItemIds.SeedPowder, targetMember)) return Wild3ItemIds.SeedPowder;
+        if (m.Status.HasFlag(Wild3Status.Bronze) && PartyCureStatusItem(Wild3ItemIds.Magicleanser, targetMember)) return Wild3ItemIds.Magicleanser;
         if (PartyCureStatusItem(Wild3ItemIds.HolyRoot, targetMember)) return Wild3ItemIds.HolyRoot;
         if (World.GetItemCount(Wild3ItemIds.Nectar) > 0 && PartyUseItem(Wild3ItemIds.Nectar, targetMember) >= 0) return Wild3ItemIds.Nectar;
         return -1;

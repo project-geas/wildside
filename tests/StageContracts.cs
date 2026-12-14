@@ -1459,6 +1459,12 @@ public partial class StageContracts : Node
                     throw new InvalidOperationException($"Hobgob Boss (#102) vulnerability table mismatch: {bossVuln}.");
                 if (boneVuln is not { UndeadRate: 100 } || skelVuln is not { UndeadRate: 100 })
                     throw new InvalidOperationException("Undead (+0x66) expected 100 for Bonedrake (#14) and Gasher Skeleton (#174).");
+                // Wave 27: BTLMON.BIN sub-block 7 debuff (+0x58..+0x64) & status (+0x78..+0x8C) vulnerabilities
+                Wild3MonsterStats? raguVuln = monArch.DecodeStats(ms, 397);
+                if (bossVuln is not { AttDownRate: 50, DefDownRate: 50, MgrDownRate: 50, RfxDownRate: 50, PoisonRate: 25, SleepRate: 25, BronzeRate: 25 })
+                    throw new InvalidOperationException($"Hobgob Boss (#102) debuff/status vulnerabilities mismatch: {bossVuln}.");
+                if (raguVuln is not { AttDownRate: 0, DefDownRate: 0, MgrDownRate: 0, RfxDownRate: 0, PoisonRate: 0, SleepRate: 0, BronzeRate: 0 })
+                    throw new InvalidOperationException($"Ragu O Ragla (#397) expected 0% debuff/status immunity: {raguVuln}.");
             }
 
             // Phase 304: SYS/SYS.BIN 8bpp CSM1-unswizzled Drifter textures & portraits (blocks 7-10, palettes 6-9).

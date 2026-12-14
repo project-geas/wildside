@@ -137,7 +137,23 @@ public readonly record struct Wild3MonsterStats(
     int SynchronizerRate = 100,
     int ExploderRate = 100,
     int PickpocketRate = 100,
-    int FallenRate = 100);
+    int FallenRate = 100,
+    int AttDownRate = 100,
+    int DefDownRate = 100,
+    int MagDownRate = 100,
+    int MgrDownRate = 100,
+    int AimDownRate = 100,
+    int EvaDownRate = 100,
+    int RfxDownRate = 100,
+    int DiseaseRate = 100,
+    int PoisonRate = 100,
+    int SleepRate = 100,
+    int ParalysisRate = 100,
+    int ConfusionRate = 100,
+    int GlassRate = 100,
+    int BronzeRate = 100,
+    int AmnesiaRate = 100,
+    int MiseryRate = 100);
 
 /// <summary>
 /// Wild Arms 3's battle monster archive (<c>BTL/BTLMON.BIN</c>): 440 monster entries indexed by the sector table at
@@ -315,6 +331,23 @@ public sealed class Wild3MonsterArchive
         int exploderRate = s.Length >= 0x88 ? BinaryPrimitives.ReadUInt16LittleEndian(s.Slice(0x74, 2)) : 100;
         int pickpocketRate = s.Length >= 0x88 ? BinaryPrimitives.ReadUInt16LittleEndian(s.Slice(0x76, 2)) : 100;
         int fallenRate = s.Length >= 0x88 ? BinaryPrimitives.ReadUInt16LittleEndian(s.Slice(0x86, 2)) : 100;
+        // SCUS_972.03 0x0020AAE8..0x0020B788: BTLMON.BIN sub-block 7 debuff (+0x58..+0x64) & status (+0x78..+0x8C) vulnerabilities
+        int attDownRate = s.Length >= 0x66 ? BinaryPrimitives.ReadUInt16LittleEndian(s.Slice(0x58, 2)) : 100;
+        int defDownRate = s.Length >= 0x66 ? BinaryPrimitives.ReadUInt16LittleEndian(s.Slice(0x5A, 2)) : 100;
+        int magDownRate = s.Length >= 0x66 ? BinaryPrimitives.ReadUInt16LittleEndian(s.Slice(0x5C, 2)) : 100;
+        int mgrDownRate = s.Length >= 0x66 ? BinaryPrimitives.ReadUInt16LittleEndian(s.Slice(0x5E, 2)) : 100;
+        int aimDownRate = s.Length >= 0x66 ? BinaryPrimitives.ReadUInt16LittleEndian(s.Slice(0x60, 2)) : 100;
+        int evaDownRate = s.Length >= 0x66 ? BinaryPrimitives.ReadUInt16LittleEndian(s.Slice(0x62, 2)) : 100;
+        int rfxDownRate = s.Length >= 0x66 ? BinaryPrimitives.ReadUInt16LittleEndian(s.Slice(0x64, 2)) : 100;
+        int diseaseRate = s.Length >= 0x8E ? BinaryPrimitives.ReadUInt16LittleEndian(s.Slice(0x78, 2)) : 100;
+        int poisonRate = s.Length >= 0x8E ? BinaryPrimitives.ReadUInt16LittleEndian(s.Slice(0x7A, 2)) : 100;
+        int sleepRate = s.Length >= 0x8E ? BinaryPrimitives.ReadUInt16LittleEndian(s.Slice(0x7C, 2)) : 100;
+        int paralysisRate = s.Length >= 0x8E ? BinaryPrimitives.ReadUInt16LittleEndian(s.Slice(0x7E, 2)) : 100;
+        int confusionRate = s.Length >= 0x8E ? BinaryPrimitives.ReadUInt16LittleEndian(s.Slice(0x80, 2)) : 100;
+        int glassRate = s.Length >= 0x8E ? BinaryPrimitives.ReadUInt16LittleEndian(s.Slice(0x82, 2)) : 100;
+        int bronzeRate = s.Length >= 0x8E ? BinaryPrimitives.ReadUInt16LittleEndian(s.Slice(0x84, 2)) : 100;
+        int amnesiaRate = s.Length >= 0x8E ? BinaryPrimitives.ReadUInt16LittleEndian(s.Slice(0x8A, 2)) : 100;
+        int miseryRate = s.Length >= 0x8E ? BinaryPrimitives.ReadUInt16LittleEndian(s.Slice(0x8C, 2)) : 100;
 
         return new Wild3MonsterStats(
             monsterId, hp, exp, gella, Math.Max(1, level), atp, dfp, mag, mgr, aim, eva, rfx,
@@ -323,7 +356,9 @@ public sealed class Wild3MonsterArchive
             weak, resist, aff, actions.ToArray(),
             stealRate2 > 0 ? stealItem2 : -1, stealRate2,
             rareDropRate > 0 ? rareDropItem : -1, rareDropRate,
-            undeadRate, eraserRate, gravRate, weakenRate, copyAbilityRate, syncRate, exploderRate, pickpocketRate, fallenRate);
+            undeadRate, eraserRate, gravRate, weakenRate, copyAbilityRate, syncRate, exploderRate, pickpocketRate, fallenRate,
+            attDownRate, defDownRate, magDownRate, mgrDownRate, aimDownRate, evaDownRate, rfxDownRate,
+            diseaseRate, poisonRate, sleepRate, paralysisRate, confusionRate, glassRate, bronzeRate, amnesiaRate, miseryRate);
     }
 
     /// <summary>Reads the PS2 <c>SShd</c> sound bank sizes (HD/BD bytes) from sub-block 1 of <paramref name="monsterId"/>.</summary>
