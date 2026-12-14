@@ -3733,6 +3733,86 @@ public partial class BoundaryContracts : Node
                 if (missDmg != 0 || !bMiss.LastAttackEvaded || bMiss.LastAttackHitsLanded != 0)
                     throw new InvalidOperationException($"EVA >= 999 (0x204418) must evade PartyAttack: dmg={missDmg}, evaded={bMiss.LastAttackEvaded}, hits={bMiss.LastAttackHitsLanded}.");
             }
+            // Wave 26: Retail Buff/Debuff Durations (0x206A80/0x206B90), Permanence (#67), Familiar (#52), Devastate (#34), Lucky (#49), Sleep (#42), Valiant->Hyper clear, & Null/Absorb physical counter-buff.
+            {
+                var rngDur = new Random(123);
+                int sumWorstBuff = 0, sumBestBuff = 0, sumWorstDebuff = 0, sumBestDebuff = 0;
+                for (int i = 0; i < 400; i++)
+                {
+                    int bW = Wild3Battle.RetailBuffDuration(0, rngDur);
+                    int bB = Wild3Battle.RetailBuffDuration(4, rngDur);
+                    int dW = Wild3Battle.RetailDebuffDuration(0, rngDur);
+                    int dB = Wild3Battle.RetailDebuffDuration(4, rngDur);
+                    if (bW is < 3 or > 6 || bB is < 3 or > 6 || dW is < 3 or > 6 || dB is < 3 or > 6)
+                        throw new InvalidOperationException("RetailBuffDuration/RetailDebuffDuration must stay in 3..6 turns.");
+                    sumWorstBuff += bW; sumBestBuff += bB; sumWorstDebuff += dW; sumBestDebuff += dB;
+                }
+                if (sumBestBuff <= sumWorstBuff || sumBestDebuff >= sumWorstDebuff)
+                    throw new InvalidOperationException($"Luck duration bias mismatch (0x206A80/0x206B90): buff={sumWorstBuff}/{sumBestBuff}, debuff={sumWorstDebuff}/{sumBestDebuff}.");
+
+                var w26 = new Wild3World(64);
+                w26.Party.Add(new Wild3PartyMember("Gallows", 20, 400, 0, 50, 20, maxBullets: 5) { Drifter = 3, Magic = 80, Luck = Wild3Luck.Normal, Fp = 100 });
+                var e26 = new Wild3Enemy("Dummy", 5000, 20, 10, 10, 10, magicDefense: 16, eva: 500) { SleepRate = 100 };
+                var b26 = new Wild3Battle(0, w26, [e26], randomSeed: 17);
+
+                // Valiant clears Hyper (0x20AA50)
+                w26.Party[0].Fp = 100;
+                if (!b26.PartyHyper(0) || !b26.PartyValiantBuffArcana(0, 0))
+                    throw new InvalidOperationException("Hyper + Valiant setup failed.");
+                // Permanence (#67, 48 FP) prevents buff decay in TickBuffDurations (0x205718)
+                b26.RecordElementalNullCounter(0);
+                int nullBefore = b26.GetElementNullBoostTurns(0);
+                if (nullBefore is < 3 or > 6) throw new InvalidOperationException($"Elemental Null boost turns expected 3..6, got {nullBefore}.");
+                w26.Party[0].Fp = 100;
+                if (!b26.PartyPermanenceArcana(0, 0) || !b26.IsPermanentBuffed(0) || w26.Party[0].Fp != 52)
+                    throw new InvalidOperationException("PartyPermanenceArcana (#67, 48 FP) failed.");
+                b26.TickBuffDurations(0);
+                if (b26.GetElementNullBoostTurns(0) != nullBefore)
+                    throw new InvalidOperationException("Permanence (0x205718) must prevent buff turn countdown.");
+                // Eraser clears Permanence & elemental counter-buffs
+                w26.Party[0].Fp = 100;
+                b26.PartyEraserAllyArcana(0, 0);
+                if (b26.IsPermanentBuffed(0) || b26.GetElementNullBoostTurns(0) != 0)
+                    throw new InvalidOperationException("PartyEraserAllyArcana must clear Permanence and counter-buffs.");
+                // Without Permanence, TickBuffDurations decrements
+                b26.RecordElementalAbsorbCounter(0);
+                int absBefore = b26.GetElementAbsorbBoostTurns(0);
+                b26.TickBuffDurations(0);
+                if (b26.GetElementAbsorbBoostTurns(0) != absBefore - 1)
+                    throw new InvalidOperationException("TickBuffDurations must decrement counter-buff when Permanence is inactive.");
+
+                // Elemental Absorb (+100%) physical counter-buff doubles PartyAttack damage vs baseline (0x213C1C)
+                var wNoC = new Wild3World(16);
+                wNoC.Party.Add(new Wild3PartyMember("Clive", 20, 400, 0, 60, 20, maxBullets: 5) { Drifter = 2, Aim = 100, Luck = Wild3Luck.Worst });
+                var bNoC = new Wild3Battle(0, wNoC, [new Wild3Enemy("T", 5000, 10, 10, 10, 10, eva: 10)], randomSeed: 99);
+                int dmgPlain = bNoC.PartyAttack(0, 0);
+                var wAbs = new Wild3World(16);
+                wAbs.Party.Add(new Wild3PartyMember("Clive", 20, 400, 0, 60, 20, maxBullets: 5) { Drifter = 2, Aim = 100, Luck = Wild3Luck.Worst });
+                var bAbs = new Wild3Battle(0, wAbs, [new Wild3Enemy("T", 5000, 10, 10, 10, 10, eva: 10)], randomSeed: 99);
+                bAbs.RecordElementalAbsorbCounter(0);
+                int dmgAbs = bAbs.PartyAttack(0, 0);
+                if (dmgAbs < dmgPlain * 3 / 2)
+                    throw new InvalidOperationException($"Elemental Absorb counter-buff (+100%, 0x213C1C) expected ~2x damage: plain={dmgPlain}, abs={dmgAbs}.");
+
+                // Lucky (#49, 18 FP), Sleep (#42, 32 FP, guarantees all 8 Gallows pellets on 500-EVA foe), Devastate (#34, 20 FP), Familiar (#52, 64 FP)
+                w26.Party[0].Fp = 100;
+                if (!b26.PartyLuckUpArcana(0, 0) || w26.Party[0].Fp != 82 || b26.PartyLuckUpArcana(0, 0))
+                    throw new InvalidOperationException("PartyLuckUpArcana (#49, 18 FP) failed or allowed double-cast.");
+                w26.Party[0].Fp = 100;
+                if (!b26.PartySleepArcana(0, 0) || !e26.Asleep || w26.Party[0].Fp != 68)
+                    throw new InvalidOperationException("PartySleepArcana (#42, 32 FP) failed.");
+                int sleepHit = b26.PartyAttack(0, 0);
+                if (sleepHit <= 0 || b26.LastAttackHitsLanded != 8 || e26.Asleep)
+                    throw new InvalidOperationException($"Sleep target (0x2041C8) must guarantee all 8 Gallows pellets and wake on hit: dmg={sleepHit}, hits={b26.LastAttackHitsLanded}, asleep={e26.Asleep}.");
+                w26.Party[0].Fp = 100;
+                int devDmg = b26.PartyDevastateArcana(0, 0);
+                if (devDmg <= 0 || w26.Party[0].Fp != 80)
+                    throw new InvalidOperationException($"PartyDevastateArcana (#34, 20 FP, pow 4) failed: dmg={devDmg}, fp={w26.Party[0].Fp}.");
+                w26.Party[0].Fp = 100;
+                int famDmg = b26.PartyFamiliarArcana(0, 0);
+                if (famDmg <= 0 || b26.LastFamiliarHits <= 0 || w26.Party[0].Fp != 36)
+                    throw new InvalidOperationException($"PartyFamiliarArcana (#52, 64 FP, 0x208AF0/0x209190) failed: dmg={famDmg}, hits={b26.LastFamiliarHits}, fp={w26.Party[0].Fp}.");
+            }
             GD.Print("BOUNDARY_CONTRACTS_OK: the script libraries name no engine type; the interpreter runs, budgets, calls and faults with the script address; the scanner lists the opcodes a program uses");
             GetTree().Quit(0);
         }

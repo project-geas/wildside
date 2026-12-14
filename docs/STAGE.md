@@ -2435,3 +2435,16 @@ from `batld04`; its source in the common VU1/GS path remains open.
     (`2/6/1/8`), and `RetailScalePelletDamage` (Virginia 1-hit `7/10`, Jet `hits/6`, Gallows `hits/8`) wired into
     `PartyAttack` (`LastAttackHitsLanded`), while `EnemyAttack` uses `0x204488` + 3% dodge floor (`rand() % 100 < 97`)
     in foot/horseback battles and `0x214DF8` (`rand() % 1000 < 900 + AIM - EVA`) in Sandcraft/Lombardia battles.
+- **Retail Buff/Debuff Durations (`0x206A80`/`0x206B90`), `Permanence`, `Familiar`, `Devastate`, `Lucky`, `Sleep`, & Elemental Counter-Buffs (Wave 26)**:
+  - **Luck-Scaled Buff/Debuff Turn Durations (`0x206A80`, `0x206B90`)**: added `Wild3Battle.RetailBuffDuration`
+    (3..6 turns, longer with higher Luck) and `RetailDebuffDuration` (3..6 turns, shorter with higher Luck).
+  - **`Permanence` (`Action #67`, 48 FP, `0x20AA54`, `0x205718`)**: `PartyPermanenceArcana` locks active buffs against
+    `TickBuffDurations` decay until KO or `PartyEraserAllyArcana`.
+  - **`Familiar` (`Action #52`, 64 FP, Case 4 `0x208AF0`/`0x209190`)**: `RetailFamiliarHitCount` rolls diminishing-odds
+    hit chains over `cap = 60 + luckTier * 10`, each hit dealing `((MAG * 2 - MGR) / 8) * (80..119) / 100`.
+  - **`Devastate` (`#34`, 20 FP, Power 4), `Lucky` (`#49`, 18 FP, `+1` Luck tier), `Sleep` (`#42`, 32 FP, guaranteed
+    all-pellet hit at `0x2041C8`), & `Valiant` clearing `Hyper` (`0x20AA50`)**: added `PartyDevastateArcana`,
+    `PartyLuckUpArcana`, `PartySleepArcana`, and cleared `_hyper` on `PartyValiantBuffArcana`.
+  - **Elemental Null (`+50%`, `9980`) & Absorb (`+100%`, `9981`) Physical Counter-Buffs (`0x213670..0x2136C4`,
+    `0x213BE8..0x213C2C`)**: `RecordElementalNullCounter` / `RecordElementalAbsorbCounter` (auto-triggered on rank 4+
+    Elemental Ward nullification) boost physical ARM damage for `RetailBuffDuration` turns.
