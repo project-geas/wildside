@@ -41,6 +41,34 @@ public enum Wild3ArcanaKind
     Eraser,
     Petrify,
     Inspire,
+    Analyze,
+    Devastate,
+    Turbulence,
+    Sleep,
+    Grav,
+    Lucky,
+    Pickpocket,
+    Randomizer,
+    Familiar,
+    Vanish,
+    Replay,
+    Escape,
+    Reset,
+    Weaken,
+    CopyAbility,
+    StatusLock,
+    Requiem,
+    Magnarize,
+    Synchronizer,
+    Distortion,
+    Hyper,
+    ArcImpulse,
+    Attachment,
+    Permanence,
+    Exploder,
+    Lifedrain,
+    DarkLuceid,
+    Curse,
 }
 
 /// <summary>A single Guardian Medium Arcana spell unlocked by equipping a Medium.</summary>
@@ -308,19 +336,47 @@ public sealed class Wild3Catalog
         Wild3ArcanaKind.Pressure => 29,
         Wild3ArcanaKind.Refrigerate => 30,
         Wild3ArcanaKind.Heal => 31,
+        Wild3ArcanaKind.Analyze => 32,
         Wild3ArcanaKind.Cremate => 33,
+        Wild3ArcanaKind.Devastate => 34,
         Wild3ArcanaKind.Fragile => 35,
         Wild3ArcanaKind.Revive => 36,
         Wild3ArcanaKind.Vortex => 37,
         Wild3ArcanaKind.Inspire => 38,
+        Wild3ArcanaKind.Turbulence => 39,
         Wild3ArcanaKind.Quicken => 40,
         Wild3ArcanaKind.FeebleMind => 41,
+        Wild3ArcanaKind.Sleep => 42,
         Wild3ArcanaKind.Eraser => 43,
+        Wild3ArcanaKind.Grav => 44,
         Wild3ArcanaKind.Spectre => 45,
         Wild3ArcanaKind.Clearance => 46,
         Wild3ArcanaKind.Reflect => 47,
         Wild3ArcanaKind.Valiant => 48,
+        Wild3ArcanaKind.Lucky => 49,
+        Wild3ArcanaKind.Pickpocket => 50,
+        Wild3ArcanaKind.Randomizer => 51,
+        Wild3ArcanaKind.Familiar => 52,
+        Wild3ArcanaKind.Vanish => 53,
+        Wild3ArcanaKind.Replay => 54,
+        Wild3ArcanaKind.Escape => 55,
+        Wild3ArcanaKind.Reset => 56,
+        Wild3ArcanaKind.Weaken => 57,
+        Wild3ArcanaKind.CopyAbility => 58,
+        Wild3ArcanaKind.StatusLock => 59,
+        Wild3ArcanaKind.Requiem => 60,
+        Wild3ArcanaKind.Magnarize => 61,
+        Wild3ArcanaKind.Synchronizer => 62,
+        Wild3ArcanaKind.Distortion => 63,
+        Wild3ArcanaKind.Hyper => 64,
+        Wild3ArcanaKind.ArcImpulse => 65,
+        Wild3ArcanaKind.Attachment => 66,
+        Wild3ArcanaKind.Permanence => 67,
+        Wild3ArcanaKind.Exploder => 68,
         Wild3ArcanaKind.DarkMatter => 69,
+        Wild3ArcanaKind.Lifedrain => 70,
+        Wild3ArcanaKind.DarkLuceid => 71,
+        Wild3ArcanaKind.Curse => 72,
         _ => -1,
     };
 
@@ -333,9 +389,9 @@ public sealed class Wild3Catalog
         0 => 11, // Schturdark -> Assault Tide (Water, pwr 8)
         1 => 12, // Moor Gault -> Vapor Blast (Fire, pwr 8)
         2 => 13, // Fengalon -> Hi-Speed Ripper (Wind, pwr 8)
-        3 => 20, // Raftina -> Phantasmic Heart (pwr 16)
-        4 => 19, // Justine -> Justine Attack
-        5 => 18, // Zephyr -> Sacred Blood (pwr 8)
+        3 => 18, // Raftina (Love, table #8) -> Sacred Blood (pwr 8)
+        4 => 19, // Justine (Courage, table #9) -> Justine Attack
+        5 => 20, // Zephyr (Hope, table #10) -> Phantasmic Heart (pwr 16)
         6 => 21, // Luceid -> Dark Destruction (Dark, pwr 8)
         7 => 14, // Lolithia -> Merciless Queen
         8 => 10, // Gorg / Grudiev -> Planet Breaker (Earth, pwr 8)
@@ -361,9 +417,9 @@ public sealed class Wild3Catalog
             10 => 5, // Bamulvris / Flash (#45..#48: Spectre, Clearance, Reflect, Valiant)
             11 => 6, // Disaster Luck / Chapapanga (#49..#52: Hox Pox, Pickpocket, Randomizer, Familiar)
             9 => 7,  // Nidhogg / Dan Dairam (#53..#56: Vanish, Replay, Escape, Reset)
-            5 => 8,  // Zephyr (#57..#60: Weaken, Copy Ability, Status Lock, Requiem)
-            4 => 9,  // Justine (#61..#64: Magnarize, Synchronizer, Distortion, Hyper)
-            3 => 10, // Raftina (#65..#68: Arc Impulse, Attachment, Permanence, Exploder)
+            3 => 8,  // Raftina (Love, #57..#60: Weaken, Copy Ability, Status Lock, Requiem)
+            4 => 9,  // Justine (Courage, #61..#64: Magnarize, Synchronizer, Distortion, Hyper)
+            5 => 10, // Zephyr (Hope, #65..#68: Arc Impulse, Attachment, Permanence, Exploder)
             6 => 11, // Luceid (#69..#72: Dark Matter, Lifedrain, Dark Luceid, Curse)
             _ => -1,
         };
@@ -373,104 +429,107 @@ public sealed class Wild3Catalog
     }
 
 
-    /// <summary>Returns the retail Arcana spell list unlocked by Guardian Medium <paramref name="mediumId"/> (0..11) with retail <c>SCUS_972.03</c> (<c>0x00468950</c>) FP costs.</summary>
+    /// <summary>
+    /// Returns the exact 4 retail Arcana spells unlocked by Guardian Medium <paramref name="mediumId"/> (0..11),
+    /// matching <c>SCUS_972.03 0x004DDB90</c> and <c>0x00468950</c> (<c>#25..#72</c>) 1-to-1 across all 48 Arcana.
+    /// </summary>
     public static IReadOnlyList<Wild3ArcanaSpell> ResolveMediumArcana(int mediumId) => mediumId switch
     {
-        // 0: Schturdark (Water)
+        // 0: Schturdark (#29..#32)
         0 =>
         [
+            new(Wild3ArcanaKind.Pressure, "Pressure", 10, Wild3Element.Water, false),
             new(Wild3ArcanaKind.Refrigerate, "Refrigerate", 10, Wild3Element.Ice, false),
-            new(Wild3ArcanaKind.Heal, "Heal", 12, Wild3Element.Water, true),
-            new(Wild3ArcanaKind.Clearance, "Clearance", 32, Wild3Element.Water, true),
-            new(Wild3ArcanaKind.Shield, "Shield", 8, Wild3Element.Water, true),
+            new(Wild3ArcanaKind.Heal, "Heal", 12, Wild3Element.None, true),
+            new(Wild3ArcanaKind.Analyze, "Analyze", 4, Wild3Element.None, false),
         ],
-        // 1: Moor Gault (Fire)
+        // 1: Moor Gault (#33..#36)
         1 =>
         [
             new(Wild3ArcanaKind.Cremate, "Cremate", 10, Wild3Element.Fire, false),
-            new(Wild3ArcanaKind.Fragile, "Fragile", 6, Wild3Element.Fire, false),
-            new(Wild3ArcanaKind.Valiant, "Valiant", 24, Wild3Element.Fire, true),
-            new(Wild3ArcanaKind.Revive, "Revive", 8, Wild3Element.Fire, true),
+            new(Wild3ArcanaKind.Devastate, "Devastate", 20, Wild3Element.None, false),
+            new(Wild3ArcanaKind.Fragile, "Fragile", 6, Wild3Element.None, false),
+            new(Wild3ArcanaKind.Revive, "Revive", 8, Wild3Element.None, true),
         ],
-        // 2: Fengalon (Wind)
+        // 2: Fengalon (#37..#40)
         2 =>
         [
             new(Wild3ArcanaKind.Vortex, "Vortex", 10, Wild3Element.Wind, false),
-            new(Wild3ArcanaKind.Quicken, "Quicken", 8, Wild3Element.Wind, true),
-            new(Wild3ArcanaKind.Slow, "Slow", 8, Wild3Element.Wind, false),
-            new(Wild3ArcanaKind.Valiant, "Valiant", 24, Wild3Element.Wind, true),
+            new(Wild3ArcanaKind.Inspire, "Inspire", 10, Wild3Element.Thunder, false),
+            new(Wild3ArcanaKind.Turbulence, "Turbulence", 12, Wild3Element.None, true),
+            new(Wild3ArcanaKind.Quicken, "Quicken", 8, Wild3Element.None, true),
         ],
-        // 3: Raftina (Light)
+        // 3: Raftina (Love, #57..#60)
         3 =>
         [
-            new(Wild3ArcanaKind.Spectre, "Spectre", 10, Wild3Element.Light, false),
-            new(Wild3ArcanaKind.Heal, "Heal", 12, Wild3Element.Light, true),
-            new(Wild3ArcanaKind.Reflect, "Reflect", 36, Wild3Element.Light, true),
-            new(Wild3ArcanaKind.Revive, "Revive", 8, Wild3Element.Light, true),
+            new(Wild3ArcanaKind.Weaken, "Weaken", 32, Wild3Element.None, false),
+            new(Wild3ArcanaKind.CopyAbility, "Copy Ability", 64, Wild3Element.None, false),
+            new(Wild3ArcanaKind.StatusLock, "Status Lock", 38, Wild3Element.None, true),
+            new(Wild3ArcanaKind.Requiem, "Requiem", 24, Wild3Element.None, false),
         ],
-        // 4: Justine (Earth / Brave)
+        // 4: Justine (Courage, #61..#64)
         4 =>
         [
-            new(Wild3ArcanaKind.Pressure, "Pressure", 10, Wild3Element.Water, false),
-            new(Wild3ArcanaKind.Protect, "Protect", 8, Wild3Element.Earth, true),
-            new(Wild3ArcanaKind.Valiant, "Valiant", 24, Wild3Element.Earth, true),
-            new(Wild3ArcanaKind.Decelerate, "Decelerate", 8, Wild3Element.Earth, false, true),
+            new(Wild3ArcanaKind.Magnarize, "Magnarize", 32, Wild3Element.None, false),
+            new(Wild3ArcanaKind.Synchronizer, "Synchronizer", 48, Wild3Element.None, false),
+            new(Wild3ArcanaKind.Distortion, "Distortion", 24, Wild3Element.None, true),
+            new(Wild3ArcanaKind.Hyper, "Hyper", 48, Wild3Element.None, true),
         ],
-        // 5: Zephyr (Hope)
+        // 5: Zephyr (Hope, #65..#68)
         5 =>
         [
-            new(Wild3ArcanaKind.Eraser, "Eraser", 24, Wild3Element.None, false),
-            new(Wild3ArcanaKind.Clearance, "Clearance", 32, Wild3Element.None, true),
-            new(Wild3ArcanaKind.Quicken, "Quicken", 8, Wild3Element.None, true),
-            new(Wild3ArcanaKind.Protect, "Protect", 8, Wild3Element.None, true),
+            new(Wild3ArcanaKind.ArcImpulse, "Arc Impulse", 32, Wild3Element.None, false),
+            new(Wild3ArcanaKind.Attachment, "Attachment", 24, Wild3Element.None, true),
+            new(Wild3ArcanaKind.Permanence, "Permanence", 48, Wild3Element.None, true),
+            new(Wild3ArcanaKind.Exploder, "Exploder", 64, Wild3Element.None, false),
         ],
-        // 6: Luceid (Dark)
+        // 6: Luceid (#69..#72)
         6 =>
         [
             new(Wild3ArcanaKind.DarkMatter, "Dark Matter", 10, Wild3Element.Dark, false),
-            new(Wild3ArcanaKind.FeebleMind, "Feeble Mind", 16, Wild3Element.Dark, false),
-            new(Wild3ArcanaKind.Fragile, "Fragile", 6, Wild3Element.Dark, false),
-            new(Wild3ArcanaKind.Eraser, "Eraser", 24, Wild3Element.Dark, false),
+            new(Wild3ArcanaKind.Lifedrain, "Lifedrain", 16, Wild3Element.None, false),
+            new(Wild3ArcanaKind.DarkLuceid, "Dark Luceid", 32, Wild3Element.None, false),
+            new(Wild3ArcanaKind.Curse, "Curse", 48, Wild3Element.None, false),
         ],
-        // 7: Lolithia (Water / Ice)
+        // 7: Lolithia (#41..#44)
         7 =>
         [
-            new(Wild3ArcanaKind.Refrigerate, "Refrigerate", 10, Wild3Element.Ice, false),
-            new(Wild3ArcanaKind.Shield, "Shield", 8, Wild3Element.Water, true),
-            new(Wild3ArcanaKind.FeebleMind, "Feeble Mind", 16, Wild3Element.Water, false),
-            new(Wild3ArcanaKind.Decelerate, "Decelerate", 8, Wild3Element.Water, false, true),
+            new(Wild3ArcanaKind.FeebleMind, "Feeble Mind", 16, Wild3Element.None, false),
+            new(Wild3ArcanaKind.Sleep, "Sleep", 32, Wild3Element.None, false),
+            new(Wild3ArcanaKind.Eraser, "Eraser", 24, Wild3Element.None, false),
+            new(Wild3ArcanaKind.Grav, "Grav", 16, Wild3Element.None, false),
         ],
-        // 8: Gorg (Earth)
+        // 8: Gorg / Grudiev (#25..#28)
         8 =>
         [
-            new(Wild3ArcanaKind.Pressure, "Pressure", 10, Wild3Element.Water, false),
-            new(Wild3ArcanaKind.Protect, "Protect", 8, Wild3Element.Earth, true),
-            new(Wild3ArcanaKind.Shield, "Shield", 8, Wild3Element.Earth, true),
-            new(Wild3ArcanaKind.Slow, "Slow", 8, Wild3Element.Earth, false),
+            new(Wild3ArcanaKind.Petrify, "Petrify", 10, Wild3Element.Earth, false),
+            new(Wild3ArcanaKind.Shield, "Shield", 8, Wild3Element.None, true),
+            new(Wild3ArcanaKind.Protect, "Protect", 8, Wild3Element.None, true),
+            new(Wild3ArcanaKind.Decelerate, "Decelerate", 8, Wild3Element.None, false),
         ],
-        // 9: Nidhogg (Dark)
+        // 9: Nidhogg / Dan Dairam (#53..#56)
         9 =>
         [
-            new(Wild3ArcanaKind.DarkMatter, "Dark Matter", 10, Wild3Element.Dark, false),
-            new(Wild3ArcanaKind.FeebleMind, "Feeble Mind", 16, Wild3Element.Dark, false),
-            new(Wild3ArcanaKind.Decelerate, "Decelerate", 8, Wild3Element.Dark, false, true),
-            new(Wild3ArcanaKind.Fragile, "Fragile", 6, Wild3Element.Dark, false),
+            new(Wild3ArcanaKind.Vanish, "Vanish", 48, Wild3Element.None, false),
+            new(Wild3ArcanaKind.Replay, "Replay", 100, Wild3Element.None, true),
+            new(Wild3ArcanaKind.Escape, "Escape", 5, Wild3Element.None, true),
+            new(Wild3ArcanaKind.Reset, "Reset", 100, Wild3Element.None, false),
         ],
-        // 10: Bamulvris (Wind / Time)
+        // 10: Bamulvris / Flash (#45..#48)
         10 =>
         [
-            new(Wild3ArcanaKind.Vortex, "Vortex", 10, Wild3Element.Wind, false),
-            new(Wild3ArcanaKind.Quicken, "Quicken", 8, Wild3Element.Wind, true),
-            new(Wild3ArcanaKind.Eraser, "Eraser", 24, Wild3Element.Wind, false),
-            new(Wild3ArcanaKind.Reflect, "Reflect", 36, Wild3Element.Wind, true),
+            new(Wild3ArcanaKind.Spectre, "Spectre", 10, Wild3Element.Light, false),
+            new(Wild3ArcanaKind.Clearance, "Clearance", 32, Wild3Element.None, true),
+            new(Wild3ArcanaKind.Reflect, "Reflect", 36, Wild3Element.None, true),
+            new(Wild3ArcanaKind.Valiant, "Valiant", 24, Wild3Element.None, true),
         ],
-        // 11: Disaster Luck (Light / Luck)
+        // 11: Disaster Luck / Chapapanga (#49..#52)
         11 =>
         [
-            new(Wild3ArcanaKind.Spectre, "Spectre", 10, Wild3Element.Light, false),
-            new(Wild3ArcanaKind.Revive, "Revive", 8, Wild3Element.Light, true),
-            new(Wild3ArcanaKind.Reflect, "Reflect", 36, Wild3Element.Light, true),
-            new(Wild3ArcanaKind.Eraser, "Eraser", 24, Wild3Element.Light, false),
+            new(Wild3ArcanaKind.Lucky, "Hox Pox", 18, Wild3Element.None, true),
+            new(Wild3ArcanaKind.Pickpocket, "Pickpocket", 32, Wild3Element.None, false),
+            new(Wild3ArcanaKind.Randomizer, "Randomizer", 6, Wild3Element.None, false),
+            new(Wild3ArcanaKind.Familiar, "Familiar", 64, Wild3Element.None, false),
         ],
         _ => [],
     };

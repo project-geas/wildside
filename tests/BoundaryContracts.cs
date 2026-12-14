@@ -2724,7 +2724,7 @@ public partial class BoundaryContracts : Node
                 int dmg8 = bS1.PartySummonGuardian(0, 0);
                 var wS2 = new Wild3World(16);
                 wS2.Party.Add(new Wild3PartyMember("Virginia", 10, 300, 30, 20, 20) { Magic = 40 });
-                wS2.EquipMediumSlot(0, 0, 3); // Raftina -> #20 (pwr 16)
+                wS2.EquipMediumSlot(0, 0, 5); // Zephyr -> #20 Phantasmic Heart (pwr 16)
                 var bS2 = new Wild3Battle(0, wS2, [new Wild3Enemy("Dummy", 5000, 10, 10, 10, 10, magicDefense: 10)], randomSeed: 12, actions: synthActions);
                 wS2.Party[0].Fp = 100;
                 int dmg16 = bS2.PartySummonGuardian(0, 0);
@@ -3380,11 +3380,11 @@ public partial class BoundaryContracts : Node
                     Wild3Battle.RetailSacredBloodHeal(400, 80, true, 30, 8, 100) != 241 ||
                     Wild3Battle.RetailSacredBloodHeal(400, 100, true, 30) != 401)
                     throw new InvalidOperationException("RetailSacredBloodHeal (0x210A94) mismatch.");
-                // Live Sacred Blood (#18, Zephyr = medium 5) & Merciless Queen (#14, Lolithia = medium 7)
+                // Live Sacred Blood (#18, Raftina = medium 3) & Merciless Queen (#14, Lolithia = medium 7)
                 var w19 = new Wild3World(32);
                 w19.Party.Add(new Wild3PartyMember("Virginia", 20, 400, 0, 30, 15) { Magic = 30, Hp = 100 });
                 w19.Party.Add(new Wild3PartyMember("Jet", 20, 400, 0, 30, 15) { Hp = 0, Status = Wild3Status.Fallen });
-                w19.EquipMediumSlot(0, 0, 5); // Zephyr -> #18 Sacred Blood
+                w19.EquipMediumSlot(0, 0, 3); // Raftina -> #18 Sacred Blood
                 w19.EquipMediumSlot(0, 1, 7); // Lolithia -> #14 Merciless Queen
                 var e19 = new Wild3Enemy("Golem", 2000, 10, 10, 10, 10, magicDefense: 20, weakElement: Wild3Element.Fire);
                 var b19 = new Wild3Battle(0, w19, [e19], randomSeed: 19);
@@ -3407,12 +3407,12 @@ public partial class BoundaryContracts : Node
                 int expectedGem = Math.Max(0, effMag19 * 2 - 20) * 3;
                 if (gemDmg != expectedGem || w19.GetItemCount(100) != 0)
                     throw new InvalidOperationException($"Elemental Gem (0x2113E0) mismatch: got={gemDmg}, expected={expectedGem}.");
-                // Retail 0x00468950 Arcana FP costs in ResolveMediumArcana
-                if (Wild3Catalog.ResolveMediumArcana(0)[0].FpCost != 10 ||
-                    Wild3Catalog.ResolveMediumArcana(0)[1].FpCost != 12 ||
-                    Wild3Catalog.ResolveMediumArcana(1)[1].FpCost != 6 ||
-                    Wild3Catalog.ResolveMediumArcana(1)[3].FpCost != 8 ||
-                    Wild3Catalog.ResolveMediumArcana(3)[2].FpCost != 36)
+                // Retail 0x00468950 Arcana FP costs in ResolveMediumArcana (exact 12x4 = 48 retail roster)
+                if (Wild3Catalog.ResolveMediumArcana(0)[0].FpCost != 10 || // Pressure
+                    Wild3Catalog.ResolveMediumArcana(0)[2].FpCost != 12 || // Heal
+                    Wild3Catalog.ResolveMediumArcana(1)[2].FpCost != 6 ||  // Fragile
+                    Wild3Catalog.ResolveMediumArcana(1)[3].FpCost != 8 ||  // Revive
+                    Wild3Catalog.ResolveMediumArcana(10)[2].FpCost != 36)  // Reflect (Flash/Bamulvris)
                     throw new InvalidOperationException("ResolveMediumArcana retail 0x00468950 FP costs mismatch.");
             }
             // Wave 20: retail Horseback 1.25x DEF/RFX (0x207B44), Turbulence 2x EVA (0x207CF4), Valiant buff +missingHP (0x20D38C), #37 SOS Power Boost on magic/summon (0x20D320), and LUCK Up/Down (0x207DC4/0x2080F4).
@@ -3894,7 +3894,7 @@ public partial class BoundaryContracts : Node
                 // Sacred Blood (#18, 0x20A330) FP>=25 cures primary ailments; FP>=50 cures all 9 ailments
                 m28.Status = Wild3Status.Poison | Wild3Status.Disease | Wild3Status.Bronze;
                 m28.Hp = 500;
-                w28.EquipMediumSlot(0, 0, 5); // Zephyr -> #18 Sacred Blood
+                w28.EquipMediumSlot(0, 0, 3); // Raftina -> #18 Sacred Blood
                 m28.Fp = 30;
                 int sb25 = b28.PartySummonGuardian(0, 0);
                 if (sb25 <= 0 || m28.Status != Wild3Status.Bronze)
@@ -4105,6 +4105,98 @@ public partial class BoundaryContracts : Node
                 vm29.ClearWait();
                 m29.Run();
                 if (vm29.WaitMode != -8 || vm29.WaitArg != 8) throw new InvalidOperationException($"OpWait -8(8) mismatch: mode={vm29.WaitMode}, arg={vm29.WaitArg}.");
+            }
+            // Retail 60-byte Action Table (0x00468950), Monster Action Execution (EnemyTakeTurn), & 48-Arcana Roster (0x004DDB90).
+            {
+                // Verify all 12 Guardian Mediums expose 48 completely unique retail Arcana matching ResolveRetailMediumArcanaActionIds 1-to-1.
+                var uniqueKinds = new System.Collections.Generic.HashSet<Wild3ArcanaKind>();
+                for (int med = 0; med < Wild3Catalog.GuardianCount; med++)
+                {
+                    var spells = Wild3Catalog.ResolveMediumArcana(med);
+                    var aids = Wild3Catalog.ResolveRetailMediumArcanaActionIds(med);
+                    if (spells.Count != 4 || aids.Count != 4)
+                        throw new InvalidOperationException($"Medium #{med} expected 4 Arcana spells.");
+                    for (int s = 0; s < 4; s++)
+                    {
+                        if (!uniqueKinds.Add(spells[s].Kind))
+                            throw new InvalidOperationException($"Duplicate Arcana {spells[s].Kind} across 12 Mediums.");
+                        if (Wild3Catalog.ArcanaActionId(spells[s].Kind) != aids[s])
+                            throw new InvalidOperationException($"Medium #{med} slot {s} ({spells[s].Kind}) mapped to action {Wild3Catalog.ArcanaActionId(spells[s].Kind)}, expected {aids[s]}.");
+                    }
+                }
+                if (uniqueKinds.Count != 48)
+                    throw new InvalidOperationException($"Expected 48 unique retail Arcana, got {uniqueKinds.Count}.");
+
+                // Test EnemyTakeTurn with 60-byte retail ActionSubKind=1 (Magic), ElementBits=0x01 (Fire), TargetScope=5 (AoE), and #13 Fire Ward.
+                var wAct = new Wild3World(32);
+                wAct.Party.Add(new Wild3PartyMember("Virginia", 20, 600, 40, 20, 20) { FireWardRank = 4 }); // 100% Fire null
+                wAct.Party.Add(new Wild3PartyMember("Jet", 20, 600, 40, 20, 20) { FireWardRank = 0 });      // takes Fire AoE
+                var actTable = new Wild3ActionRecord[240];
+                // Action #229: Fire AoE Magic (Category Kind=2, SubKind=1, ElementBits=0x01, Power=3, TargetScope=5)
+                actTable[229] = new Wild3ActionRecord(0x01, 24, 24, 3, 0, 0, 2, 0x7D, 0, ActionSubKind: 1, TargetScope: 5);
+                // Action #213: Poison AoE (Category Kind=2, SubKind=0, StatusBits=0x0020 Poison, TargetScope=5)
+                actTable[213] = new Wild3ActionRecord(0x00, 0, 0, 0, 0, 0, 2, 0xA1, 0, ActionSubKind: 0, StatusBits: 0x0020, TargetScope: 5);
+                // Action #235: Drain Magic (Category Kind=2, SubKind=1, Power=2, Flags0=0x80 Drain, TargetScope=1)
+                actTable[235] = new Wild3ActionRecord(0x00, 0, 0, 2, 0x80, 0, 2, 0, 0, ActionSubKind: 1, TargetScope: 1);
+
+                var fireDragon = new Wild3Enemy("Fire Dragon", 500, 20, 20, 100, 100, magic: 60, magicDefense: 10) { ActionIds = [229], Actions = ["Fire Breath"], Charged = true };
+                var bFire = new Wild3Battle(0, wAct, [fireDragon], randomSeed: 1, actions: actTable);
+                int aoeDmg = bFire.EnemyTakeTurn(0, 0);
+                if (aoeDmg <= 0 || wAct.Party[0].Hp != 600 || wAct.Party[1].Hp >= 600 || bFire.Turn != 1 || fireDragon.Charged)
+                    throw new InvalidOperationException($"Retail Fire AoE (#229) mismatch: dmg={aoeDmg}, p0Hp={wAct.Party[0].Hp}, p1Hp={wAct.Party[1].Hp}, turn={bFire.Turn}, charged={fireDragon.Charged}.");
+
+                // Test Poison AoE (#213): Virginia has PoisonWardRank=4 (immune), Jet gets Poisoned.
+                wAct.Party[0].PoisonWardRank = 4;
+                var poisonFoe = new Wild3Enemy("Venom Toad", 300, 10, 10, 50, 50) { ActionIds = [213], Actions = ["Toxic Mist"] };
+                var bPois = new Wild3Battle(0, wAct, [poisonFoe], randomSeed: 2, actions: actTable);
+                bPois.EnemyTakeTurn(0, 0);
+                if (wAct.Party[0].Status.HasFlag(Wild3Status.Poison) || !wAct.Party[1].Status.HasFlag(Wild3Status.Poison))
+                    throw new InvalidOperationException($"Retail Poison AoE (#213) ward mismatch: p0={wAct.Party[0].Status}, p1={wAct.Party[1].Status}.");
+
+                // Test Enemy Drain (#235): heals enemy by damage dealt.
+                var drainFoe = new Wild3Enemy("Vampire", 400, 10, 10, 50, 50, magic: 50) { ActionIds = [235], Actions = ["Blood Drain"] };
+                drainFoe.Hp -= 200;
+                int hpBeforeDrain = drainFoe.Hp;
+                var bDrain = new Wild3Battle(0, wAct, [drainFoe], randomSeed: 3, actions: actTable);
+                int drained = bDrain.EnemyTakeTurn(0, 1);
+                if (drained <= 0 || drainFoe.Hp <= hpBeforeDrain)
+                    throw new InvalidOperationException($"Retail Enemy Drain (#235) did not heal enemy: drained={drained}, before={hpBeforeDrain}, after={drainFoe.Hp}.");
+
+                // Test ExecuteArcanaSpell dispatch across newly wired retail Arcana (Devastate, Magnarize, Lifedrain, Analyze, Distortion, Hyper, Permanence, Curse, Reset).
+                var w48 = new Wild3World(32);
+                w48.Party.Add(new Wild3PartyMember("Virginia", 50, 1000, 80, 40, 40) { Hp = 500, Fp = 100 });
+                var dummy48 = new Wild3Enemy("Arcana Dummy", 5000, 20, 20, 100, 100, magicDefense: 10) { CopyAbilityRate = 100, ActionIds = [229] };
+                var b48 = new Wild3Battle(0, w48, [dummy48], randomSeed: 4, actions: actTable);
+                foreach (Wild3ArcanaSpell sp in new[]
+                {
+                    Wild3Catalog.ResolveMediumArcana(0)[3], // Analyze
+                    Wild3Catalog.ResolveMediumArcana(1)[1], // Devastate
+                    Wild3Catalog.ResolveMediumArcana(2)[2], // Turbulence
+                    Wild3Catalog.ResolveMediumArcana(4)[0], // Magnarize
+                    Wild3Catalog.ResolveMediumArcana(4)[2], // Distortion
+                    Wild3Catalog.ResolveMediumArcana(4)[3], // Hyper
+                    Wild3Catalog.ResolveMediumArcana(3)[1], // Raftina: Copy Ability
+                    Wild3Catalog.ResolveMediumArcana(5)[2], // Zephyr: Permanence
+                    Wild3Catalog.ResolveMediumArcana(6)[1], // Lifedrain
+                    Wild3Catalog.ResolveMediumArcana(6)[3], // Curse
+                    Wild3Catalog.ResolveMediumArcana(9)[3], // Reset
+                })
+                {
+                    w48.Party[0].Fp = 100;
+                    int turnBefore48 = b48.Turn;
+                    Wild3ArcanaOutcome res = b48.ExecuteArcanaSpell(0, sp, 0, allyIndex: 0);
+                    if (!res.Succeeded || b48.Turn != turnBefore48 + 1)
+                        throw new InvalidOperationException($"ExecuteArcanaSpell failed for retail Arcana {sp.Kind}: {res.Summary}, turn={b48.Turn}");
+                }
+                // Pickpocket (#50) spends exactly 32 FP (no +10 free-Steal gain) and increments Turn; Escape (#55) spends 5 FP and escapes non-boss battles.
+                w48.Party[0].Fp = 50;
+                int turnBeforePick = b48.Turn;
+                Wild3ArcanaOutcome pickRes = b48.ExecuteArcanaSpell(0, Wild3Catalog.ResolveMediumArcana(11)[1], 0);
+                if (!pickRes.Succeeded || w48.Party[0].Fp != 18 || b48.Turn != turnBeforePick + 1)
+                    throw new InvalidOperationException($"Pickpocket (#50) mismatch: ok={pickRes.Succeeded}, fp={w48.Party[0].Fp}, turn={b48.Turn}.");
+                Wild3ArcanaOutcome escRes = b48.ExecuteArcanaSpell(0, Wild3Catalog.ResolveMediumArcana(9)[2], 0);
+                if (!escRes.Succeeded || w48.Party[0].Fp != 13 || b48.Outcome != Wild3BattleOutcome.Escaped)
+                    throw new InvalidOperationException($"Escape (#55) mismatch: ok={escRes.Succeeded}, fp={w48.Party[0].Fp}, outcome={b48.Outcome}.");
             }
             GD.Print("BOUNDARY_CONTRACTS_OK: the script libraries name no engine type; the interpreter runs, budgets, calls and faults with the script address; the scanner lists the opcodes a program uses");
             GetTree().Quit(0);

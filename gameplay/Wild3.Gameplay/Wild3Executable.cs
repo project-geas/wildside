@@ -35,7 +35,46 @@ public readonly record struct Wild3ActionRecord(
     byte Flags1,
     ushort Kind,
     ushort NameId,
-    ushort SpecialFormula);
+    ushort SpecialFormula,
+    ushort ActionSubKind = 0,
+    ushort BuffBits = 0,
+    ushort DebuffBits = 0,
+    ushort StatusBits = 0,
+    ushort SpecialStatusBits = 0,
+    ushort TargetScope = 1)
+{
+    /// <summary>True when this action uses magic damage (<c>+0x0A == 1</c>, or mock <c>Kind == 1</c> when <c>ActionSubKind == 0</c>).</summary>
+    public bool IsMagicAttack => ActionSubKind == 1 || (ActionSubKind == 0 && Kind == 1);
+
+    /// <summary>True when <see cref="TargetScope"/> (<c>+0x1E</c>) targets an entire side (3, 4, 5, 7, or 0xF).</summary>
+    public bool TargetsAll => TargetScope is 3 or 4 or 5 or 7 or 0xF;
+
+    /// <summary>True when <see cref="TargetScope"/> (<c>+0x1E</c>) targets the caster or the caster's allies (0, 4, 6, 7).</summary>
+    public bool TargetsSelfOrAllies => TargetScope is 0 or 4 or 6 or 7;
+
+    /// <summary>
+    /// Decodes the exact retail status ailment infliction mask from <see cref="StatusBits"/> (<c>+0x14</c> odd bits)
+    /// and <see cref="SpecialStatusBits"/> (<c>+0x16</c> bits 1/3) in <c>SCUS_972.03 0x00468950</c>.
+    /// </summary>
+    public Wild3Status InflictStatusMask
+    {
+        get
+        {
+            Wild3Status s = Wild3Status.None;
+            if ((StatusBits & 0x0002) != 0) s |= Wild3Status.Amnesia;
+            if ((StatusBits & 0x0008) != 0) s |= Wild3Status.Disease;
+            if ((StatusBits & 0x0020) != 0) s |= Wild3Status.Poison;
+            if ((StatusBits & 0x0080) != 0) s |= Wild3Status.Sleep;
+            if ((StatusBits & 0x0200) != 0) s |= Wild3Status.Misery;
+            if ((StatusBits & 0x0800) != 0) s |= Wild3Status.Paralysis;
+            if ((StatusBits & 0x2000) != 0) s |= Wild3Status.Glass;
+            if ((StatusBits & 0x8000) != 0) s |= Wild3Status.Confusion;
+            if ((SpecialStatusBits & 0x0002) != 0) s |= Wild3Status.Fallen;
+            if ((SpecialStatusBits & 0x0008) != 0) s |= Wild3Status.Bronze;
+            return s;
+        }
+    }
+}
 
 /// <summary>
 /// One 20-byte ARM tune-up level entry from the executable's table at <c>0x004DD690</c> (4 Drifters x 16 levels,
@@ -583,7 +622,13 @@ public sealed class Wild3Executable
                 rec[9],
                 BinaryPrimitives.ReadUInt16LittleEndian(rec[12..]),
                 BinaryPrimitives.ReadUInt16LittleEndian(rec[28..]),
-                BinaryPrimitives.ReadUInt16LittleEndian(rec[40..]));
+                BinaryPrimitives.ReadUInt16LittleEndian(rec[40..]),
+                BinaryPrimitives.ReadUInt16LittleEndian(rec[10..]),
+                BinaryPrimitives.ReadUInt16LittleEndian(rec[16..]),
+                BinaryPrimitives.ReadUInt16LittleEndian(rec[18..]),
+                BinaryPrimitives.ReadUInt16LittleEndian(rec[20..]),
+                BinaryPrimitives.ReadUInt16LittleEndian(rec[22..]),
+                BinaryPrimitives.ReadUInt16LittleEndian(rec[30..]));
         }
         Actions = actionList;
         int angleTable = OffsetOf(BattleAngleTableAddress);
