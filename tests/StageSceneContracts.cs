@@ -1558,6 +1558,11 @@ public partial class StageSceneContracts : Node
                 throw new InvalidOperationException("OpenRetailSubsystem(10) must close Camp and open EX File.");
             scene.CloseRetailSubsystem(cancelled: true);
 
+            if (overlayContent.ResolveScriptMovie(81) is not { } m81 || !m81.EndsWith("OPEN01.PSS", StringComparison.Ordinal)
+                || overlayContent.ResolveScriptMovie(84) is not { } m84 || !m84.EndsWith("OPEN03.PSS", StringComparison.Ordinal)
+                || overlayContent.ResolveScriptMovie(93) is not { } m93 || !m93.EndsWith("STOP01.PSS", StringComparison.Ordinal)
+                || overlayContent.ResolveScriptMovie(97) is not { } m97 || !m97.EndsWith("END001.PSS", StringComparison.Ordinal))
+                throw new InvalidOperationException("RetailContent.ResolveScriptMovie did not resolve installed disc BGM/*.PSS files.");
             overlayContent.World.AwardExFileKey(1);
             if (scene.UnlockNextCampExExtra() == Wild3ExUnlock.None)
                 throw new InvalidOperationException("StageScene.UnlockNextCampExExtra did not unlock an EX File extra.");

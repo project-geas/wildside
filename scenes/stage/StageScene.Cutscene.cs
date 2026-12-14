@@ -1309,7 +1309,7 @@ public partial class StageScene
     private bool IsScriptWaitSatisfied(Wild3EventVm vm)
     {
         // The field's script stands still while any scripted overlay (Name Entry, Battle, Shop, Camp, Map, Puzzle) is open.
-        if (NameEntryOpen || BattleOverlayOpen || ShopOpen || CampMenuOpen || WorldMapOpen || PuzzleOverlayOpen || SubsystemOverlayOpen)
+        if (NameEntryOpen || BattleOverlayOpen || ShopOpen || CampMenuOpen || WorldMapOpen || PuzzleOverlayOpen || SubsystemOverlayOpen || (_movieBackdrop is { Visible: true } && GodotObject.IsInstanceValid(_movieBackdrop)))
             return false;
         return vm.WaitMode switch
         {
@@ -1633,6 +1633,67 @@ public partial class StageScene
             float intensity = Math.Clamp(a2 / 1024f, 0.5f, 3.0f);
             _arkGlowLight.LightEnergy = 3.5f * intensity;
         }
+        else if (hook == 2013)
+        {
+            // SCUS_972.03 0x001a50c0 (38 calls): save active field camera state (0x669140 -> 0x68CCB0).
+            _savedFieldCameraPitch = _fieldCameraPitch;
+            _savedFieldCameraYaw = _fieldCameraYaw;
+            _savedFieldCameraDefaultYaw = _fieldCameraDefaultYaw;
+            _savedFieldCameraDistance = _fieldCameraDistance;
+            _savedFieldCameraFocal = _fieldCameraFocal;
+            _hasSavedFieldCamera = true;
+        }
+        else if (hook == 2015)
+        {
+            // SCUS_972.03 0x001a5240 (37 calls): restore saved field camera state (0x68CCB0 -> 0x669140).
+            if (_hasSavedFieldCamera)
+            {
+                _fieldCameraPitch = _savedFieldCameraPitch;
+                _fieldCameraYaw = _savedFieldCameraYaw;
+                _fieldCameraDefaultYaw = _savedFieldCameraDefaultYaw;
+                _fieldCameraDistance = _savedFieldCameraDistance;
+                _fieldCameraFocal = _savedFieldCameraFocal;
+                ApplyFieldCamera();
+            }
+        }
+        else if (hook == 2045)
+        {
+            // SCUS_972.03 0x001a89c0: query player (-2) or actor V[1]'s PS2 position into V[12..14] and status into V[0].
+            int actorQuery = a1 == -2 ? 0 : a1;
+            if (ResolveOrSpawnScriptActor(actorQuery) is { } posNode)
+            {
+                WriteScriptRegister(12, (int)MathF.Round(posNode.Position.X));
+                WriteScriptRegister(13, (int)MathF.Round(-posNode.Position.Y));
+                WriteScriptRegister(14, (int)MathF.Round(-posNode.Position.Z));
+                WriteScriptRegister(0, 1);
+            }
+            else
+            {
+                WriteScriptRegister(0, 0);
+            }
+        }
+        else if (hook == 2050)
+        {
+            // SCUS_972.03 0x001a94e0 (68 calls): aim field camera target at actor V[1] (-1=player) + offset (V[2], V[3], V[4]).
+            int followActor = a1 == -1 ? 0 : a1;
+            if (ResolveOrSpawnScriptActor(followActor) is { } targetNode)
+            {
+                Vector3 targetPos = targetNode.Position + new Vector3(a2, -a3, -a4);
+                HandleScriptCameraPoint(isTarget: true, (int)MathF.Round(targetPos.X), (int)MathF.Round(-targetPos.Y), (int)MathF.Round(-targetPos.Z), a5);
+            }
+        }
+        else if (hook == 2103)
+        {
+            // SCUS_972.03 0x001b40c0 (65 calls): play retail PSS anime movie indexed by V[0] - 81 (0x002B498C).
+            int movieReg = ReadScriptRegister(0);
+            if (_content.ResolveScriptMovie(movieReg) is { } moviePath)
+            {
+                LastScriptedMoviePath = moviePath;
+                bool isEnd = movieReg == Wild3Executable.ScriptMovieBaseIndex + Wild3Executable.MovieTableCount - 1;
+                if (!string.Equals(DisplayServer.GetName(), "headless", StringComparison.OrdinalIgnoreCase))
+                    StartFullscreenMovie(moviePath, "ScriptMovieBackdrop", $"Retail Movie {movieReg}", isEnding: isEnd);
+            }
+        }
         else if (hook == 2021)
         {
             // The field camera's block: pitch, yaw and roll in 4096ths of a turn, the eye's distance from what it follows,
@@ -1688,6 +1749,12 @@ public partial class StageScene
 
     private float? _fieldCameraPitch, _fieldCameraYaw, _fieldCameraDistance, _fieldCameraFocal;
     private float _fieldCameraDefaultYaw, _fieldCameraTurnLeft, _fieldCameraFrames, _fieldCameraHeading;
+    private float? _savedFieldCameraPitch, _savedFieldCameraYaw, _savedFieldCameraDistance, _savedFieldCameraFocal;
+    private float _savedFieldCameraDefaultYaw;
+    private bool _hasSavedFieldCamera;
+
+    /// <summary>Most recent retail <c>BGM/*.PSS</c> path resolved by global hook <c>2103</c> (<c>0x001B40C0</c>).</summary>
+    public string? LastScriptedMoviePath { get; private set; }
 
     /// <summary>
     /// The player turns the walking camera as the console does: a shoulder button queues 512 when nothing is queued

@@ -583,6 +583,23 @@ public sealed class Wild3Executable
     public IReadOnlyList<int> DrifterStartLevels { get; }
 
     /// <summary>Where the table of experience is kept, and how many levels it reaches.</summary>
+    /// <summary>Retail scripted PSS movie name table (<c>SCUS_972.03 0x002B498C</c>, 17 entries x 12 bytes, indexed by Hook 2103 <c>V[0] - 81</c>).</summary>
+    public const uint MovieTableAddress = 0x002B498C;
+    public const int MovieTableCount = 17;
+    public const int MovieTableStride = 12;
+    public const int ScriptMovieBaseIndex = 81;
+
+    /// <summary>All 17 retail PSS movie base names decoded from <c>0x002B498C</c> (<c>open01..open12</c>, <c>stop01..stop04</c>, <c>end001</c>).</summary>
+    public IReadOnlyList<string> ScriptMovies { get; }
+
+    /// <summary>Returns the uppercase <c>.PSS</c> filename (e.g. <c>OPEN01.PSS</c>, <c>STOP01.PSS</c>, <c>END001.PSS</c>) for Hook 2103 <paramref name="hookV0"/> (81..97), or null.</summary>
+    public string? ScriptMovieFileName(int hookV0)
+    {
+        int idx = hookV0 - ScriptMovieBaseIndex;
+        if (idx < 0 || idx >= ScriptMovies.Count || string.IsNullOrEmpty(ScriptMovies[idx])) return null;
+        return $"{ScriptMovies[idx].ToUpperInvariant()}.PSS";
+    }
+
     /// <summary>Retail Town Item Shop stock table (<c>-1</c>-terminated <c>int16</c> item IDs, read by <c>0x2987D0</c>).</summary>
     public const uint RetailItemShopTableAddress = 0x002F1FF0;
 
@@ -847,6 +864,7 @@ public sealed class Wild3Executable
         _formations = bytes.AsSpan(formations, FormationCount * FormationBytes).ToArray();
         StageRegions = ReadStageRegions(bytes);
         StageImages = ReadStageImages(bytes);
+        ScriptMovies = ReadScriptMovies(bytes);
         RetailItemShopIds = ReadTerminatedItemIds(bytes, RetailItemShopTableAddress);
         RetailBlackMarketIds = ReadTerminatedItemIds(bytes, RetailBlackMarketTableAddress);
         StageChanges = Wild3StageSlots.ReadChanges(
@@ -987,6 +1005,24 @@ public sealed class Wild3Executable
             ids.Add(id);
         }
         return ids.ToArray();
+    }
+
+    private static string[] ReadScriptMovies(byte[] bytes)
+    {
+        int table = OffsetOf(MovieTableAddress);
+        if (table < 0 || table + MovieTableCount * MovieTableStride > bytes.Length)
+            throw new InvalidDataException("The executable is too small to hold the scripted PSS movie table.");
+        var movies = new string[MovieTableCount];
+        for (int i = 0; i < MovieTableCount; i++)
+        {
+            uint ptr = BinaryPrimitives.ReadUInt32LittleEndian(bytes.AsSpan(table + i * MovieTableStride, 4));
+            int off = OffsetOf(ptr);
+            if (off < 0 || off >= bytes.Length) { movies[i] = ""; continue; }
+            int end = off;
+            while (end < bytes.Length && bytes[end] != 0) end++;
+            movies[i] = Encoding.ASCII.GetString(bytes, off, end - off);
+        }
+        return movies;
     }
 
     private static string[] ReadPointerStringTable(byte[] bytes, uint tableAddress, int count, string label)

@@ -1703,6 +1703,17 @@ public partial class StageContracts : Node
                 }
             }
 
+            // Retail Scripted PSS Movie Table (SCUS_972.03 0x002B498C, 17 entries indexed by Hook 2103 V[0]-81).
+            if (executable.ScriptMovies.Count != 17
+                || executable.ScriptMovieFileName(81) != "OPEN01.PSS"
+                || executable.ScriptMovieFileName(92) != "OPEN12.PSS"
+                || executable.ScriptMovieFileName(93) != "STOP01.PSS"
+                || executable.ScriptMovieFileName(96) != "STOP04.PSS"
+                || executable.ScriptMovieFileName(97) != "END001.PSS"
+                || executable.ScriptMovieFileName(80) is not null
+                || executable.ScriptMovieFileName(98) is not null)
+                throw new InvalidOperationException($"SCUS_972.03 0x002B498C ScriptMovies mismatch: count={executable.ScriptMovies.Count}, v81={executable.ScriptMovieFileName(81)}, v93={executable.ScriptMovieFileName(93)}, v97={executable.ScriptMovieFileName(97)}.");
+
             // Retail Event VM Hooks & Subsystems: verify SCUS_972.03 ItemRecords Flags1 key-item bit (0x40, read by Hook 2129 at 0x1B7D50).
             if ((executable.ItemRecords[0].Flags1 & 0x40) != 0 || (executable.ItemRecords[95].Flags1 & 0x40) == 0)
                 throw new InvalidOperationException("SCUS_972.03 item table key-item bit (Flags1 & 0x40) mismatch for Heal Berry (0) vs Migrant Seal (95).");
