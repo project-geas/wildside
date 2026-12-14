@@ -3584,6 +3584,59 @@ public partial class BoundaryContracts : Node
                 if (!bQ.Enemies[0].DefenseHalved || wQ.Party[0].Fp != 4)
                     throw new InvalidOperationException($"Queued FragileArcana retail default expected 6 FP (4 left), got fp={wQ.Party[0].Fp}.");
             }
+            // Wave 23: Retail Distortion barrier (0x20A8D0/0x213F64), Status Lock (0x20A880), Weaken (0x20A240), Vanish (0x2097A0), Eraser (0x20DA68), & Boss Stage-1 drop skip (0x1FF3DC).
+            {
+                var w23 = new Wild3World(64);
+                w23.Party.Add(new Wild3PartyMember("Virginia", 20, 400, 0, 40, 10) { Magic = 50, Fp = 100 });
+                var fireAbsorb = new Wild3ElementAffinities(Fire: Wild3Affinity.Absorb, Water: Wild3Affinity.Weak);
+                var foe23 = new Wild3Enemy("Guardian", 5000, 120, 10, 10, 10, magicDefense: 10, affinities: fireAbsorb, dropItemId: 0, dropRate: 100, rareDropItemId: 7, rareDropRate: 100);
+                var b23 = new Wild3Battle(0, w23, [foe23], randomSeed: 3);
+                w23.Party[0].Fp = 100;
+
+                // Distortion (Action #63, 24 FP): MaxHp / 4 = 100 barrier, rejects overwrite, absorbs incoming EnemyAttack damage
+                if (!b23.PartyDistortionArcana(0, 0) || b23.GetBarrierHp(0) != 100 || w23.Party[0].Fp != 76)
+                    throw new InvalidOperationException($"Distortion expected 100 barrier and 76 FP, got barrier={b23.GetBarrierHp(0)} fp={w23.Party[0].Fp}.");
+                if (b23.PartyDistortionArcana(0, 0))
+                    throw new InvalidOperationException("Distortion must not overwrite an existing active barrier (0x20A8D4).");
+                int hpBeforeBarrier = w23.Party[0].Hp;
+                int hitDmg = b23.EnemyAttack(0, 0);
+                if (b23.GetBarrierHp(0) == 100 && hitDmg > 0)
+                    throw new InvalidOperationException("Distortion barrier failed to absorb incoming damage (0x213F64).");
+                if (hpBeforeBarrier - w23.Party[0].Hp != hitDmg)
+                    throw new InvalidOperationException("HP delta after barrier absorption mismatch.");
+
+                // Status Lock (Action #59, 38 FP): blocks non-KO status ailments; Eraser clears it
+                w23.Party[0].Fp = 100;
+                if (!b23.PartyStatusLockArcana(0, 0) || !b23.HasStatusLockBuff(0) || w23.Party[0].Fp != 62)
+                    throw new InvalidOperationException("PartyStatusLockArcana (Action #59, 38 FP) failed.");
+                if (b23.EnemyInflictStatus(0, 0, Wild3Status.Poison))
+                    throw new InvalidOperationException("Status Lock Arcana must block Poison infliction.");
+                if (!b23.PartyEraserAllyArcana(0, 0) || b23.HasStatusLockBuff(0))
+                    throw new InvalidOperationException("PartyEraserAllyArcana (Action #43, 24 FP) failed to clear Status Lock.");
+
+                // Weaken (Action #57, 32 FP): overrides Fire Absorb to Fire Weak
+                w23.Party[0].Fp = 100;
+                if (!b23.PartyWeakenArcana(0, 0, Wild3Element.Fire) || foe23.AffinityOf(Wild3Element.Fire) != Wild3Affinity.Weak)
+                    throw new InvalidOperationException("PartyWeakenArcana (Action #57) did not override Fire Absorb to Weak.");
+
+                // Vanish (Action #53, 48 FP): 0% on bosses, FP + 10*weak - 5*(res/nul/abs) on non-boss
+                if (Wild3Battle.RetailVanishChance(80, foe23, isBoss: true) != 0)
+                    throw new InvalidOperationException("Vanish must be 0% against boss formations (0x209814).");
+                if (Wild3Battle.RetailVanishChance(80, foe23, isBoss: false) != 100)
+                    throw new InvalidOperationException($"Vanish chance expected 100, got {Wild3Battle.RetailVanishChance(80, foe23, false)}.");
+                w23.Party[0].Fp = 80;
+                if (!b23.PartyVanishArcana(0, 0) || foe23.Alive || b23.Outcome != Wild3BattleOutcome.Victory)
+                    throw new InvalidOperationException("PartyVanishArcana at 100% chance failed to defeat non-boss target.");
+
+                // Boss Stage-1 drop skip (0x1FF3DC): Boss skips RareDropItemId (7) and awards normal DropItemId (0)
+                var wBoss = new Wild3World(64);
+                wBoss.Party.Add(new Wild3PartyMember("Virginia", 20, 400, 0, 200, 10) { Bullets = 5 });
+                var bossDropFoe = new Wild3Enemy("Boss", 1, 10, 0, 10, 10, dropItemId: 0, dropRate: 100, rareDropItemId: 7, rareDropRate: 100);
+                var bBoss = new Wild3Battle(35, wBoss, [bossDropFoe], randomSeed: 1, isBossBattle: true);
+                bBoss.PartyAttack(0, 0);
+                if (bBoss.DroppedItems.Count != 1 || bBoss.DroppedItems[0] != 0)
+                    throw new InvalidOperationException($"Boss drop (0x1FF3DC) expected normal drop [0] (skipping rare stage [7]), got [{string.Join(",", bBoss.DroppedItems)}].");
+            }
             GD.Print("BOUNDARY_CONTRACTS_OK: the script libraries name no engine type; the interpreter runs, budgets, calls and faults with the script address; the scanner lists the opcodes a program uses");
             GetTree().Quit(0);
         }

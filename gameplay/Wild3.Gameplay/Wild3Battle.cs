@@ -130,9 +130,22 @@ public sealed class Wild3Enemy(
     public Wild3Element WeakElement { get; set; } = weakElement;
     public Wild3Element ResistElement { get; } = resistElement;
     public Wild3ElementAffinities Affinities { get; } = affinities;
+    private Dictionary<Wild3Element, Wild3Affinity>? _affinityOverrides;
+
+    /// <summary>Overrides <paramref name="element"/>'s affinity in battle (e.g. retail <c>Weaken</c> Action #57, <c>0x20A240</c>).</summary>
+    public void SetElementAffinity(Wild3Element element, Wild3Affinity affinity)
+    {
+        if (element == Wild3Element.None) return;
+        (_affinityOverrides ??= [])[element] = affinity;
+    }
+
+    /// <summary>Clears any battle-applied elemental affinity overrides.</summary>
+    public void ClearElementAffinityOverrides() => _affinityOverrides?.Clear();
 
     public Wild3Affinity AffinityOf(Wild3Element element)
     {
+        if (_affinityOverrides is not null && _affinityOverrides.TryGetValue(element, out Wild3Affinity over))
+            return over;
         Wild3Affinity exact = Affinities.Of(element);
         if (exact != Wild3Affinity.Normal) return exact;
         if (element != Wild3Element.None && element == WeakElement) return Wild3Affinity.Weak;
@@ -197,6 +210,8 @@ public sealed class Wild3Battle
     private readonly HashSet<int> _turbulence = [];
     private readonly HashSet<int> _valiantBuff = [];
     private readonly Dictionary<int, Wild3Element> _attachedElement = [];
+    private readonly Dictionary<int, int> _barrierHp = [];
+    private readonly HashSet<int> _statusLockBuff = [];
     private readonly HashSet<int> _fledEnemies = [];
     private readonly HashSet<int> _luckyShotKills = [];
     private readonly Dictionary<int, ushort> _elementalKillBits = [];
@@ -932,6 +947,50 @@ public sealed class Wild3Battle
     /// <summary>Returns the elemental Attachment (<c>Action #66</c>, <c>0x213360</c>) active on <paramref name="memberIndex"/>, or <see cref="Wild3Element.None"/>.</summary>
     public Wild3Element GetAttachedElement(int memberIndex) =>
         _attachedElement.TryGetValue(memberIndex, out Wild3Element elem) ? elem : Wild3Element.None;
+
+    /// <summary>Returns remaining <c>Distortion</c> barrier HP (<c>Action #63</c>, <c>0x20A8D0</c> / <c>0x213F64</c>) on <paramref name="memberIndex"/>.</summary>
+    public int GetBarrierHp(int memberIndex) =>
+        _barrierHp.TryGetValue(memberIndex, out int hp) ? hp : 0;
+
+    /// <summary>True when <c>Status Lock</c> Arcana (<c>Action #59</c>, <c>0x20A880</c>) shields <paramref name="memberIndex"/> from non-KO status ailments.</summary>
+    public bool HasStatusLockBuff(int memberIndex) => _statusLockBuff.Contains(memberIndex);
+
+    /// <summary>
+    /// Retail <c>Vanish</c> instant-banish chance (<c>SCUS_972.03</c> Action #53, 48 FP, <c>0x002097A0..0x00209C18</c>):
+    /// returns <c>0</c> on bosses (<c>FormationEscapeBlocked</c>); otherwise starts from <c>casterFp</c> (<c>+9942</c>),
+    /// adds <c>+10</c> per elemental weakness and subtracts <c>-5</c> per resist/null/absorb affinity.
+    /// </summary>
+    public static int RetailVanishChance(int casterFp, Wild3Enemy target, bool isBoss = false)
+    {
+        if (isBoss) return 0;
+        int chance = Math.Clamp(casterFp, 0, 100);
+        ReadOnlySpan<Wild3Element> elems = [Wild3Element.Fire, Wild3Element.Water, Wild3Element.Wind, Wild3Element.Earth, Wild3Element.Light, Wild3Element.Dark];
+        foreach (Wild3Element e in elems)
+        {
+            switch (target.AffinityOf(e))
+            {
+                case Wild3Affinity.Weak: chance += 10; break;
+                case Wild3Affinity.Resist:
+                case Wild3Affinity.Null:
+                case Wild3Affinity.Absorb: chance -= 5; break;
+            }
+        }
+        return Math.Clamp(chance, 0, 100);
+    }
+
+    private int AbsorbWithBarrier(int memberIndex, int damage)
+    {
+        if (damage <= 0 || !_barrierHp.TryGetValue(memberIndex, out int barrier) || barrier <= 0) return damage;
+        if (barrier >= damage)
+        {
+            barrier -= damage;
+            if (barrier > 0) _barrierHp[memberIndex] = barrier;
+            else _barrierHp.Remove(memberIndex);
+            return 0;
+        }
+        _barrierHp.Remove(memberIndex);
+        return damage - barrier;
+    }
 
     /// <summary>
     /// Retail Horseback battle DEF / RFX multiplier (<c>SCUS_972.03</c> <c>0x00207B44..0x00207BD4</c>):
@@ -1758,6 +1817,7 @@ public sealed class Wild3Battle
         if (target.BackRow) damage = Math.Max(0, damage * 3 / 4);
         if (target.Status.HasFlag(Wild3Status.Glass)) damage *= 2;
         if (fullGuard) damage = damage / 2;
+        damage = AbsorbWithBarrier(memberIndex, damage);
         bool wasInSos = target.IsInSos;
         target.Hp = Math.Max(0, target.Hp - damage);
         TotalDamageTaken += damage;
@@ -1766,6 +1826,8 @@ public sealed class Wild3Battle
             target.Status |= Wild3Status.Fallen;
             _valiantBuff.Remove(memberIndex);
             _attachedElement.Remove(memberIndex);
+            _barrierHp.Remove(memberIndex);
+            _statusLockBuff.Remove(memberIndex);
             TryResurrectOnKo(target);
         }
         else target.Status &= ~Wild3Status.Sleep;
@@ -1849,6 +1911,7 @@ public sealed class Wild3Battle
         if (target.ResisterRank > 0) damage = Math.Max(0, damage * Math.Max(20, 100 - target.ResisterRank * 15) / 100);
         if (target.Status.HasFlag(Wild3Status.Glass)) damage *= 2;
         if (fullGuard) damage = damage / 2;
+        damage = AbsorbWithBarrier(memberIndex, damage);
         bool wasInSos = target.IsInSos;
         target.Hp = Math.Max(0, target.Hp - damage);
         TotalDamageTaken += damage;
@@ -1857,6 +1920,8 @@ public sealed class Wild3Battle
             target.Status |= Wild3Status.Fallen;
             _valiantBuff.Remove(memberIndex);
             _attachedElement.Remove(memberIndex);
+            _barrierHp.Remove(memberIndex);
+            _statusLockBuff.Remove(memberIndex);
             TryResurrectOnKo(target);
         }
         if (target.Hp > 0)
@@ -2394,6 +2459,8 @@ public sealed class Wild3Battle
         Wild3PartyMember target = World.Party[memberIndex];
         if (target.Hp <= 0 || target.Status.HasFlag(status)) return false;
         if (Wild3World.ResolveGear(target.EquippedGearId).Immunity.HasFlag(status) || _fullGuarding.Contains(memberIndex)) return false;
+        // SCUS_972.03 0x0020A880..0x0020A8B8: Action #59 Status Lock Arcana nullifies all non-KO status ailments
+        if (_statusLockBuff.Contains(memberIndex)) return false;
         // SCUS_972.03 0x0020B7A4..0x0020BA38: #56 Status Guard grants 100% status immunity while Guarding (+0x2798)
         if (target.StatusLockRank > 0 && _guarding.Contains(memberIndex)) return false;
         // SCUS_972.03 0x00206350..0x00206A64: #10 Inoculation / #11 Focus / #12 Total Ward reduce susceptibility by 25%/rank
@@ -2444,6 +2511,7 @@ public sealed class Wild3Battle
             if (target.BackRow) dmg = Math.Max(0, dmg * 3 / 4);
             if (target.Status.HasFlag(Wild3Status.Glass)) dmg *= 2;
             if (fullGuard) dmg = dmg / 2;
+            dmg = AbsorbWithBarrier(i, dmg);
             bool wasInSos = target.IsInSos;
             target.Hp = Math.Max(0, target.Hp - dmg);
             TotalDamageTaken += dmg;
@@ -2452,6 +2520,8 @@ public sealed class Wild3Battle
                 target.Status |= Wild3Status.Fallen;
                 _valiantBuff.Remove(i);
                 _attachedElement.Remove(i);
+                _barrierHp.Remove(i);
+                _statusLockBuff.Remove(i);
                 TryResurrectOnKo(target);
             }
             else
@@ -2656,6 +2726,8 @@ public sealed class Wild3Battle
         actor.Status |= Wild3Status.Fallen;
         _valiantBuff.Remove(memberIndex);
         _attachedElement.Remove(memberIndex);
+        _barrierHp.Remove(memberIndex);
+        _statusLockBuff.Remove(memberIndex);
         target.Hp = Math.Max(0, target.Hp - damage);
         TotalDamageDealt += damage;
         Turn++;
@@ -2676,11 +2748,103 @@ public sealed class Wild3Battle
         Turn++; return true;
     }
 
+    /// <summary>
+    /// Casts retail <c>Distortion</c> Arcana (<c>SCUS_972.03</c> Action #63, 24 FP, <c>0x0020A8D0..0x0020A988</c>):
+    /// shields <paramref name="targetMember"/> with a damage-absorbing barrier of <c>MaxHp / 4</c> HP (cannot overwrite an active barrier).
+    /// </summary>
+    public bool PartyDistortionArcana(int memberIndex, int targetMember, int fpCost = 24)
+    {
+        if (GetBarrierHp(targetMember) > 0) return false;
+        int effCost = ResolveArcanaCost(memberIndex, fpCost);
+        if (!TryResolvePartyPair(memberIndex, targetMember, out Wild3PartyMember a, out Wild3PartyMember t, effCost)) return false;
+        a.Fp -= effCost;
+        _barrierHp[targetMember] = Math.Max(1, t.MaxHp / 4);
+        Turn++;
+        return true;
+    }
+
+    /// <summary>
+    /// Casts retail <c>Status Lock</c> Arcana (<c>SCUS_972.03</c> Action #59, 38 FP, <c>0x0020A880..0x0020A8B8</c>):
+    /// nullifies all non-KO status ailments on <paramref name="targetMember"/>.
+    /// </summary>
+    public bool PartyStatusLockArcana(int memberIndex, int targetMember, int fpCost = 38)
+    {
+        if (_statusLockBuff.Contains(targetMember)) return false;
+        int effCost = ResolveArcanaCost(memberIndex, fpCost);
+        if (!TryResolvePartyPair(memberIndex, targetMember, out Wild3PartyMember a, out _, effCost)) return false;
+        a.Fp -= effCost;
+        _statusLockBuff.Add(targetMember);
+        Turn++;
+        return true;
+    }
+
+    /// <summary>
+    /// Casts retail <c>Weaken</c> Arcana (<c>SCUS_972.03</c> Action #57, 32 FP, <c>0x0020A240..0x0020A2FC</c>):
+    /// overrides <paramref name="enemyIndex"/>'s affinity for <paramref name="element"/> to <see cref="Wild3Affinity.Weak"/>.
+    /// </summary>
+    public bool PartyWeakenArcana(int memberIndex, int enemyIndex, Wild3Element element, int fpCost = 32)
+    {
+        if (element == Wild3Element.None) return false;
+        int effCost = ResolveArcanaCost(memberIndex, fpCost);
+        if (!TryResolvePartyAndEnemy(memberIndex, enemyIndex, out Wild3PartyMember a, out Wild3Enemy e, effCost)) return false;
+        a.Fp -= effCost;
+        e.SetElementAffinity(element, Wild3Affinity.Weak);
+        Turn++;
+        return true;
+    }
+
+    /// <summary>
+    /// Casts retail <c>Vanish</c> Arcana (<c>SCUS_972.03</c> Action #53, 48 FP, <c>0x002097A0..0x00209C18</c>):
+    /// attempts to instantly defeat <paramref name="enemyIndex"/> using <see cref="RetailVanishChance"/> (always fails on bosses).
+    /// </summary>
+    public bool PartyVanishArcana(int memberIndex, int enemyIndex, int fpCost = 48)
+    {
+        int effCost = ResolveArcanaCost(memberIndex, fpCost);
+        if (!TryResolvePartyAndEnemy(memberIndex, enemyIndex, out Wild3PartyMember a, out Wild3Enemy e, effCost)) return false;
+        int chance = RetailVanishChance(a.Fp, e, IsBossBattle);
+        a.Fp -= effCost;
+        bool vanished = chance > 0 && _random.Next(100) < chance;
+        if (vanished) e.Hp = 0;
+        Turn++;
+        EvaluateOutcome();
+        return vanished;
+    }
+
+    /// <summary>Casts retail <c>Eraser</c> Arcana (<c>SCUS_972.03</c> Action #43, 24 FP, <c>0x0020DA68..0x0020DB28</c>) on an enemy, clearing active buffs and overrides.</summary>
     public bool PartyDispelArcana(int memberIndex, int enemyIndex, int fpCost = 24)
     {
         int effCost = ResolveArcanaCost(memberIndex, fpCost);
         if (!TryResolvePartyAndEnemy(memberIndex, enemyIndex, out Wild3PartyMember a, out Wild3Enemy e, effCost)) return false;
-        a.Fp -= effCost; e.Charged = false; e.Countering = false; Turn++; return true;
+        a.Fp -= effCost;
+        e.Charged = false;
+        e.Countering = false;
+        e.DefenseHalved = false;
+        e.MagicDefenseHalved = false;
+        e.SpeedHalved = false;
+        e.ClearElementAffinityOverrides();
+        Turn++;
+        return true;
+    }
+
+    /// <summary>Casts retail <c>Eraser</c> Arcana (<c>SCUS_972.03</c> Action #43, 24 FP, <c>0x0020DA68..0x0020DB28</c>) on an ally, clearing all active Arcana buff slots.</summary>
+    public bool PartyEraserAllyArcana(int memberIndex, int targetMember, int fpCost = 24)
+    {
+        int effCost = ResolveArcanaCost(memberIndex, fpCost);
+        if (!TryResolvePartyPair(memberIndex, targetMember, out Wild3PartyMember a, out _, effCost)) return false;
+        a.Fp -= effCost;
+        _hasted.Remove(targetMember);
+        _accelerated.Remove(targetMember);
+        _inspired.Remove(targetMember);
+        _hyper.Remove(targetMember);
+        _reflecting.Remove(targetMember);
+        _invisible.Remove(targetMember);
+        _turbulence.Remove(targetMember);
+        _valiantBuff.Remove(targetMember);
+        _attachedElement.Remove(targetMember);
+        _statusLockBuff.Remove(targetMember);
+        _barrierHp.Remove(targetMember);
+        Turn++;
+        return true;
     }
 
     public bool PartyRemedyArcana(int memberIndex, int targetMember, int fpCost = 32)
@@ -3220,7 +3384,8 @@ public sealed class Wild3Battle
                 // did not award an item.
                 bool luckyKill = _luckyShotKills.Contains(ei);
                 bool droppedRareStage = false;
-                if (enemy.RareDropItemId >= 0 && enemy.RareDropRate > 0 && _droppedItems.Count < SpoilsLimit
+                // SCUS_972.03 0x001FF3DC..0x001FF720: boss formations (FormationEscapeBlocked) skip Stage 1 rare drop and roll Stage 2 directly
+                if (!IsBossBattle && enemy.RareDropItemId >= 0 && enemy.RareDropRate > 0 && _droppedItems.Count < SpoilsLimit
                     && (luckyKill || _random.Next(100) < enemy.RareDropRate))
                 {
                     int awarded = enemy.RareDropItemId;

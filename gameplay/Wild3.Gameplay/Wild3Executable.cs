@@ -348,6 +348,27 @@ public sealed class Wild3Executable
     /// <summary>Whether the formation's byte 0 top bit (0x80) marks a boss/scripted formation (e.g. 35, 36, 37).</summary>
     public bool FormationIsBoss(int formation) =>
         formation >= 0 && formation < FormationCount && (_formations[formation * FormationBytes] & 0x80) != 0;
+
+    /// <summary>
+    /// Retail battle treasure chest trap bitmask (<c>SCUS_972.03 0x002328CC..0x002328EC</c>):
+    /// 6-bit value packed in top 3 bits of formation bytes +3 and +5 (<c>(b[3] >> 5) | ((b[5] >> 5) &lt;&lt; 3)</c>).
+    /// </summary>
+    public int FormationChestTrapMask(int formation)
+    {
+        if (formation < 0 || formation >= FormationCount) return 0;
+        int off = formation * FormationBytes;
+        return ((_formations[off + 3] >> 5) & 7) | (((_formations[off + 5] >> 5) & 7) << 3);
+    }
+
+    /// <summary>
+    /// Retail battle treasure chest trap chance percentage (<c>SCUS_972.03 0x002334A4..0x002334C4</c>):
+    /// top 3 bits of formation byte +7 multiplied by 25 (<c>0..175%</c>).
+    /// </summary>
+    public int FormationChestTrapRate(int formation)
+    {
+        if (formation < 0 || formation >= FormationCount) return 0;
+        return ((_formations[formation * FormationBytes + 7] >> 5) & 7) * 25;
+    }
     public const int DrifterArmBytes = 320;
     public const uint ArmTuneUpTableAddress = 0x004DD690;
     public const int ArmTuneUpLevels = 16;

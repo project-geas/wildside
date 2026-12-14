@@ -2400,3 +2400,14 @@ from `batld04`; its source in the common VU1/GS path remains open.
     resistance/null/absorb score, Case 6 `0x209460`), `PartyExploder` (Action #68, 64 FP, sacrifices caster HP,
     `0x21213C`), and `PartyAttachmentArcana` (Action #66, 24 FP, elemental imbue on ARM attacks, `0x213360`), and
     aligned `ExecuteQueuedRound` Protect/Shield/Fragile/Quick fallback FP costs to retail `8 / 8 / 6 / 8` FP.
+- **Retail Distortion Barrier, Status Lock, Weaken, Vanish, Eraser, & Formation Chest Traps / Boss Drop Skip (Wave 23)**:
+  - **`Distortion` Barrier (`Action #63`, `0x20A8D0..0x20A988`, `0x213F64..0x213FB8`)**: `PartyDistortionArcana` shields
+    an ally with `MaxHp / 4` barrier HP (cannot overwrite an active barrier), absorbing incoming damage across
+    `EnemyAttack`, `EnemyAttackAll`, and `EnemyMagicAttack`.
+  - **`Status Lock` (`Action #59`, `0x20A880`), `Weaken` (`Action #57`, `0x20A240`), `Vanish` (`Action #53`, `0x2097A0`), & `Eraser` (`Action #43`, `0x20DA68`)**:
+    added `PartyStatusLockArcana` (full non-KO status immunity), `PartyWeakenArcana` (overrides any elemental affinity to
+    `Weak`), `PartyVanishArcana` (`casterFp + 10*weak - 5*(res/nul/abs)`, 0% on bosses), and full buff-clearing
+    `PartyDispelArcana` / `PartyEraserAllyArcana`.
+  - **`FormationTable` Chest Traps & Boss Drop Stage-1 Skip (`0x2328CC`, `0x2334A4`, `0x1FF3DC`)**: `Wild3Executable`
+    exposes `FormationChestTrapMask` (`(b[3]>>5) | ((b[5]>>5)<<3)`) and `FormationChestTrapRate` (`(b[7]>>5)*25`), and
+    `Wild3Battle.EvaluateOutcome` skips Stage 1 rare drops on boss formations (`0x1FF3DC`).
