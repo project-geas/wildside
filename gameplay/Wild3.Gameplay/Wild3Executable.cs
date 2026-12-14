@@ -56,9 +56,9 @@ public readonly record struct Wild3ArmTuneUpEntry(
     ushort CriticalCost);
 
 /// <summary>
-/// One 8-byte Guardian Medium percentage stat modifier entry from <c>0x004DD5C0</c> (read by <c>0x18D540</c>):
+/// One 8-byte Guardian Medium percentage stat modifier entry from <c>0x004DD5C0</c> (read by <c>0x18D540</c> &amp; <c>0x18DE14</c>):
 /// signed percentages added to <c>100</c> across the 3 equipped Mediums for ATT, DEF, MAG, MGR, RFX, AIM, EVA,
-/// and byte 7 (reserve/VIT). Entries 0..11 are the 12 Mediums; entries 13..24 are the upgraded tier (<c>0x18D634</c>).
+/// and Max HP (<c>ExtraPct</c>, read at <c>0x18DE14</c>). Entries 0..11 are the 12 Mediums; entries 13..24 are the upgraded tier (<c>0x18D634</c>).
 /// </summary>
 public readonly record struct Wild3MediumStatPercent(
     sbyte AtpPct,
@@ -431,8 +431,8 @@ public sealed class Wild3Executable
 
     /// <summary>
     /// Guardian Medium percentage stat bonuses from <c>0x004DD5C0</c> (<c>0x18D540</c>): entries 0..11 are the 12
-    /// Mediums (Grudiev, Schturdark, Moor Gault, Fengalon, Lolithia, Flash, Chapapanga, Dan Dairam, Zephyr, Justine,
-    /// Raftina, Luceid), and entries 13..24 are the upgraded tier (<c>+13</c> at <c>0x18D634</c>).
+    /// Mediums (Grudiev, Schturdark, Moor Gault, Fengalon, Celesdue/Lolithia, Stare Roe/Flash, Chapapanga, Dan Dairam,
+    /// Raftina, Justine, Zephyr, Luceid per <c>0x002E20D0</c>), and entries 13..24 are the upgraded tier (<c>+13</c> at <c>0x18D634</c>).
     /// </summary>
     public IReadOnlyList<Wild3MediumStatPercent> MediumStatBonuses { get; }
 

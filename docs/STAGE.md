@@ -2478,3 +2478,22 @@ from `batld04`; its source in the common VU1/GS path remains open.
     `FP >= 25` and all 9 ailments at `FP >= 50`; `Glass`/`Bronze` bypass evasion; `Glass` shatters on hit at `3/32`;
     `#23 Counter` is blocked by `Paralysis/Glass/Sleep/Confusion/Bronze` or Sandcraft; `BattleScene.StartAnimatedRoundExecution`
     now orders round steps directly from `Wild3Battle.GetTurnOrder()`.
+- **Retail Status Ward Indices (`#0..#9`), Medium Table (`0x004DD5C0`), Effective Max HP / KO Penalty, FP Gain Rules, & Per-Drifter PS Bonus EXP (Wave 29)**:
+  - **Exact 10 Status Ward PS Indices (`0x004DDBF0`, `0x002E4F94`, `0x002DFB88`)**: fixed all 10 `#0..#9` mappings
+    in `Wild3World.PersonalSkillRecordIndex` (`#0 Poison/Moonstone`, `#1 Disease/Hazel Sprig`, `#2 Paralysis/Blue Bracer`,
+    `#3 Confusion/Clear Chime`, `#4 Amnesia/Memo Pen`, `#5 Misery/Heart Leaf`, `#6 Sleep/Alarm Clock`,
+    `#7 Glass/Soul Feather`, `#8 Bronze/Holy Ankh`, `#9 Fallen/Holy Grail`).
+  - **Guardian Medium Mapping (`0x004DD5C0`, `0x002E20D0`) & Effective Max HP (`0x0018DD90..0x0018DEEC`)**: fixed
+    swapped Raftina (`table #8`: `+25% MAG / +50% MGR / +10% HP`) and Zephyr (`table #10`: `+50% DEF / +25% EVA / +50% HP`),
+    added awakened Medium tier (`+13` via `awakenedMediumMask`), and added `Wild3World.RetailEffectiveMaxHp`
+    implementing Medium `byte 7` HP%, iterative `-20%` KO Max HP penalty (`KoCount`, persisted in `SaveVersion = 25`,
+    cleared by `Nectar` `0x0020EF60` and `RestAtInn` `0x001B5320`), and `CorpseRing` (`#146`, forces `1 HP`).
+  - **Retail FP Gain Rules (`0x001FDB0C..0x001FDC04`)**: `Glass` (`+10006`) and `Bronze` (`+10009 == 5`) block all FP
+    gain; `Misery` (`+10004`) clamps any positive FP gain to `1`; `#38 FP Plus`, `#42 Restoration`, and `#41 Regeneration`
+    log Personal Skill activations (`0x0023F7B0` -> `0x00185D70`).
+  - **Per-Drifter PS Bonus EXP, Lucky Card (`+1.0x`), Gella Card + Gella Boost (`4x`), Battle-End Status Persistence, & KO Revival (`0x00200070`, `0x00233E80..0x00234280`)**:
+    added `Wild3Battle.RecordPersonalSkillActivation` / `GetBonusTenths` (`+0.1x` per PS activation, cap `99`), updated
+    `RetailExpMultiplierTenths` to add `+10` tenths (`+1.0x`) for Lucky Card (`0x002341B4`), applied Gella Card before
+    `#50 Gella Boost` (`4x` combined), updated `ClearBattleOnlyStatuses` to clear all 6 battle-only statuses
+    (`Sleep/Confusion/Paralysis/Glass/Bronze/Fallen`) while preserving only `Amnesia/Disease/Poison/Misery`, and revived
+    KO'd Drifters to `1 HP` with `KoCount++` at victory (`0x00234218`, `0x0018E3C0`).

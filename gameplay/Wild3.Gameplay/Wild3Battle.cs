@@ -358,8 +358,38 @@ public sealed class Wild3Battle
     /// <summary>Total base EXP awarded upon <see cref="Wild3BattleOutcome.Victory"/>.</summary>
     public int LastGainedExp { get; private set; }
     private readonly List<int> _lastGainedExpPerMember = [];
-    /// <summary>Per-Drifter EXP awarded on the most recent battle victory (reflecting each Drifter's <c>#49 EXP Boost</c>, <c>0x233EDC..0x234014</c>).</summary>
+    /// <summary>Per-Drifter EXP awarded on the most recent battle victory (reflecting each Drifter's PS Bonus EXP, <c>#49 EXP Boost</c>, and Lucky Card, <c>0x233EDC..0x2341EC</c>).</summary>
     public IReadOnlyList<int> LastGainedExpPerMember => _lastGainedExpPerMember;
+
+    private readonly Dictionary<int, int> _bonusTenthsPerMember = [];
+    private readonly Dictionary<int, List<int>> _triggeredPsPerMember = [];
+
+    /// <summary>
+    /// Retail per-Drifter Personal Skill Bonus EXP tenths (<c>SCUS_972.03 0x00185D70</c>, <c>0x00669A32 + 72*i</c>):
+    /// each in-battle Personal Skill activation adds <c>+1</c> tenth (<c>+0.1x</c>), capped at <c>99</c>.
+    /// </summary>
+    public int GetBonusTenths(int memberIndex) => _bonusTenthsPerMember.GetValueOrDefault(memberIndex, 0);
+
+    /// <summary>Retail Personal Skill record IDs (<c>0..59</c>) activated by <paramref name="memberIndex"/> during this battle (<c>0x00185D70</c>).</summary>
+    public IReadOnlyList<int> GetTriggeredPersonalSkills(int memberIndex) =>
+        _triggeredPsPerMember.TryGetValue(memberIndex, out List<int>? list) ? list : [];
+
+    /// <summary>
+    /// Records one retail Personal Skill activation (<c>SCUS_972.03 0x0023F7B0</c> -&gt; <c>0x00185D70</c>):
+    /// appends <paramref name="psRecordIndex"/> to the Drifter's log and increments their Bonus EXP tenths by <c>+1</c> (cap <c>99</c>).
+    /// </summary>
+    public void RecordPersonalSkillActivation(int memberIndex, int psRecordIndex)
+    {
+        if (Outcome != Wild3BattleOutcome.Ongoing || memberIndex < 0 || memberIndex >= World.Party.Count) return;
+        int cur = _bonusTenthsPerMember.GetValueOrDefault(memberIndex, 0);
+        if (cur < 99) _bonusTenthsPerMember[memberIndex] = cur + 1;
+        if (!_triggeredPsPerMember.TryGetValue(memberIndex, out List<int>? log))
+        {
+            log = [];
+            _triggeredPsPerMember[memberIndex] = log;
+        }
+        if (log.Count < 32) log.Add(psRecordIndex);
+    }
     public int LastVitRecoveredHp { get; private set; }
 
     /// <summary>Each party member's HP and VIT as the battle was won, before VIT paid for the missing HP, by party place.</summary>
@@ -964,11 +994,12 @@ public sealed class Wild3Battle
     }
 
     /// <summary>
-    /// Retail per-Drifter EXP multiplier in tenths (<c>SCUS_972.03</c> <c>0x00233EDC..0x00234014</c>):
-    /// <c>min(99, bonusTenths + 10 + expBoostRank)</c> (10 = 1.0x base, +1 tenth / +0.1x per <c>#49 EXP Boost</c> rank, capped at 9.9x).
+    /// Retail per-Drifter EXP multiplier in tenths (<c>SCUS_972.03</c> <c>0x00233EDC..0x00234014</c>, <c>0x002341B4..0x002341EC</c>):
+    /// <c>min(99, bonusTenths + 10 + expBoostRank + (luckyCard ? 10 : 0))</c> (10 = 1.0x base, +1 tenth per PS activation,
+    /// +1 tenth per <c>#49 EXP Boost</c> rank, +10 tenths for Lucky Card, capped at 9.9x).
     /// </summary>
-    public static int RetailExpMultiplierTenths(int bonusTenths, int expBoostRank = 0) =>
-        Math.Clamp(bonusTenths + 10 + Math.Max(0, expBoostRank), 10, 99);
+    public static int RetailExpMultiplierTenths(int bonusTenths, int expBoostRank = 0, bool luckyCard = false) =>
+        Math.Clamp(bonusTenths + 10 + Math.Max(0, expBoostRank) + (luckyCard ? 10 : 0), 10, 99);
 
     /// <summary>
     /// Retail <c>#50 Gella Boost</c> trigger (<c>SCUS_972.03</c> <c>0x00233E80..0x00233ED8</c>):
@@ -994,22 +1025,36 @@ public sealed class Wild3Battle
     }
 
     /// <summary>
-    /// Grants Force Points to <paramref name="member"/>: adds <c>+FpAdvanceRank</c> (<c>#38 FP Plus</c>,
-    /// <c>SCUS_972.03</c> <c>0x1FDB58..0x1FDBC4</c>), halves gains while afflicted with <see cref="Wild3Status.Misery"/>,
-    /// and when FP crosses to 100 triggers <c>#42 Restoration</c> (<c>0x1FDDB4</c>) followed by <c>#41 Regeneration</c> (<c>0x1FDEAC</c>).
+    /// Grants Force Points to <paramref name="member"/> (<c>SCUS_972.03 0x001FDB0C..0x001FE078</c>):
+    /// blocked by <see cref="Wild3Status.Glass"/> (<c>+10006</c>) or <see cref="Wild3Status.Bronze"/> (<c>+10009 == 5</c>);
+    /// adds <c>+FpAdvanceRank</c> (<c>#38 FP Plus</c>, <c>0x1FDB58..0x1FDBC4</c>); clamps gain to <c>1</c> under
+    /// <see cref="Wild3Status.Misery"/> (<c>0x1FDBF0..0x1FDC00</c>); and when FP crosses to 100 triggers
+    /// <c>#42 Restoration</c> (<c>0x1FDDB4</c>) followed by <c>#41 Regeneration</c> (<c>0x1FDEAC</c>).
     /// </summary>
-    private static void GainForcePoints(Wild3PartyMember member, int baseGain)
+    private void GainForcePoints(Wild3PartyMember member, int baseGain)
     {
         if (baseGain <= 0) return;
+        if (member.Status.HasFlag(Wild3Status.Glass) || member.Status.HasFlag(Wild3Status.Bronze)) return;
+        int memberIndex = -1;
+        for (int i = 0; i < World.Party.Count; i++) if (ReferenceEquals(World.Party[i], member)) { memberIndex = i; break; }
         bool wasBelow100 = member.Fp < 100;
-        int adjusted = baseGain + Math.Max(0, member.FpAdvanceRank);
-        int gain = member.Status.HasFlag(Wild3Status.Misery) ? Math.Max(1, adjusted / 2) : adjusted;
+        int fpPlus = Math.Max(0, member.FpAdvanceRank);
+        if (fpPlus > 0 && memberIndex >= 0) RecordPersonalSkillActivation(memberIndex, 38);
+        int adjusted = baseGain + fpPlus;
+        int gain = member.Status.HasFlag(Wild3Status.Misery) ? 1 : adjusted;
         member.Fp = Math.Min(100, member.Fp + gain);
         if (wasBelow100 && member.Fp >= 100 && member.Hp > 0)
         {
-            if (member.RestorationRank > 0) member.Status = Wild3Status.None;
+            if (member.RestorationRank > 0)
+            {
+                member.Status = Wild3Status.None;
+                if (memberIndex >= 0) RecordPersonalSkillActivation(memberIndex, 42);
+            }
             if (member.RegenerationRank > 0 && !member.Status.HasFlag(Wild3Status.Disease))
+            {
                 member.Hp = Math.Min(member.MaxHp, member.Hp + RetailRegenerationHeal(member.MaxHp, member.RegenerationRank));
+                if (memberIndex >= 0) RecordPersonalSkillActivation(memberIndex, 41);
+            }
         }
     }
 
@@ -2564,8 +2609,9 @@ public sealed class Wild3Battle
         Wild3PartyMember target = World.Party[targetMember];
         if (target.Hp <= 0) return 0;
         if (target.Status.HasFlag(Wild3Status.Disease) && itemId != Wild3ItemIds.Nectar) return 0;
-        if (target.Hp >= target.MaxHp && (itemId != Wild3ItemIds.Nectar || target.Status == Wild3Status.None)) return 0;
+        if (target.Hp >= target.MaxHp && (itemId != Wild3ItemIds.Nectar || (target.Status == Wild3Status.None && target.KoCount == 0))) return 0;
         World.SetItemCount(itemId, qty - 1);
+        if (itemId == Wild3ItemIds.Nectar) target.KoCount = 0; // SCUS_972.03 0x0020EF60..0x0020F030: clears KO Max HP penalty
         int before = target.Hp;
         target.Hp = Math.Min(target.MaxHp, target.Hp + heal);
         if (itemId == Wild3ItemIds.Nectar) target.Status = Wild3Status.None;
@@ -4007,8 +4053,10 @@ public sealed class Wild3Battle
 
     private void ClearBattleOnlyStatuses()
     {
+        // SCUS_972.03 0x00234124..0x002341AC: only Amnesia/Disease/Poison/Misery persist out of battle;
+        // Sleep, Confusion, Paralysis, Glass, Bronze, and Fallen clear at battle end.
         foreach (Wild3PartyMember member in World.Party)
-            member.Status &= ~(Wild3Status.Sleep | Wild3Status.Confusion | Wild3Status.Paralysis);
+            member.Status &= Wild3Status.Amnesia | Wild3Status.Disease | Wild3Status.Poison | Wild3Status.Misery;
     }
 
     private void EvaluateOutcome()
@@ -4068,10 +4116,10 @@ public sealed class Wild3Battle
             if (LuckyCardActive) _bonusTags.Add("Lucky Card (2x EXP)");
             if (GellaCardActive) _bonusTags.Add("Gella Card (2x Gella)");
             if (World.GetItemCount(Wild3ItemIds.GrowthEgg) > 0) _bonusTags.Add("Growth Egg (2x EXP)");
-            // the longplay's rate stays x 1.0 whether or not the party was hit or used a Force (Virginia unhurt with a Force
-            // level at 10:16, Gallows at 1:04:20)
-            BonusMultiplier = 1.0f;
-            int bonusTenths = Math.Max(0, (int)Math.Round((BonusMultiplier - 1.0f) * 10.0f));
+            // SCUS_972.03 0x0023F7B0 -> 0x00185D70 -> 0x00233EE8..0x00234014: each Drifter's Bonus EXP tenths
+            // starts at 0 (x 1.0 when no Personal Skills triggered, matching early longplay battles) and rises +0.1x per PS trigger.
+            int leaderBonusTenths = GetBonusTenths(0);
+            BonusMultiplier = Math.Min(99, 10 + leaderBonusTenths) / 10.0f;
             int gellaBoostHolders = 0, maxExpBoostRank = 0;
             bool anyKo = false;
             foreach (Wild3PartyMember m in World.Party)
@@ -4080,18 +4128,19 @@ public sealed class Wild3Battle
                 gellaBoostHolders += Math.Max(0, m.GellaBoostRank);
                 if (m.ExpBoostRank > maxExpBoostRank) maxExpBoostRank = m.ExpBoostRank;
             }
-            // SCUS_972.03 0x00233E80..0x00233ED8: #50 Gella Boost adds +baseGella when rand % 100 <= 25 * 0x18EE10(50)
-            int baseGella = (int)Math.Round(totalGella * BonusMultiplier);
-            int finalGella = baseGella + (GellaCardActive ? baseGella : 0);
+            // SCUS_972.03 0x00200070..0x002000DC + 0x00233E80..0x00233ED8: Gella Card doubles enemy Gella into
+            // battle baseGella (0x5BED40), then #50 Gella Boost adds +baseGella when rand % 100 <= 25 * 0x18EE10(50) (4x combined).
+            int baseGella = GellaCardActive ? totalGella * 2 : totalGella;
+            int finalGella = baseGella;
             if (RollGellaBoost(gellaBoostHolders, _random))
             {
                 finalGella += baseGella;
                 _bonusTags.Add("Gella Boost (2x Gella)");
             }
             if (maxExpBoostRank > 0) _bonusTags.Add($"EXP Boost (+{maxExpBoostRank * 10}%)");
-            int baseExp = totalExp * (LuckyCardActive ? 2 : 1) * (World.GetItemCount(Wild3ItemIds.GrowthEgg) > 0 ? 2 : 1);
+            int baseExp = totalExp * (World.GetItemCount(Wild3ItemIds.GrowthEgg) > 0 ? 2 : 1);
             LastGainedGella = finalGella;
-            LastGainedExp = baseExp * RetailExpMultiplierTenths(bonusTenths, 0) / 10;
+            LastGainedExp = baseExp * RetailExpMultiplierTenths(leaderBonusTenths, 0, LuckyCardActive) / 10;
             BattleGrade = !anyKo && BonusMultiplier >= 1.5f ? 'S' : (!anyKo ? 'A' : (BonusMultiplier >= 1.25f ? 'B' : 'C'));
             World.TotalBattlesWon++;
             World.TotalGellaEarned += finalGella;
@@ -4109,12 +4158,20 @@ public sealed class Wild3Battle
             _hpVitBeforeRecovery.Clear();
             _lastGainedExpPerMember.Clear();
             foreach (Wild3PartyMember member in World.Party) _hpVitBeforeRecovery.Add((member.Hp, member.Vit));
-            foreach (Wild3PartyMember member in World.Party)
+            for (int mi = 0; mi < World.Party.Count; mi++)
             {
-                if (member.Hp <= 0) { _lastGainedExpPerMember.Add(0); continue; }
+                Wild3PartyMember member = World.Party[mi];
+                if (member.Hp <= 0)
+                {
+                    // SCUS_972.03 0x00234218..0x00234234 + 0x0018E3C0: KO'd Drifters get 0 EXP, increment KoCount, and revive at 1 HP.
+                    member.KoCount++;
+                    member.Hp = 1;
+                    _lastGainedExpPerMember.Add(0);
+                    continue;
+                }
                 int beforeLevel = member.Level;
-                // SCUS_972.03 0x00233EDC..0x00234014: per-Drifter EXP multiplier min(99, bonus + 10 + psRank(i, 49))
-                int multTenths = RetailExpMultiplierTenths(bonusTenths, member.ExpBoostRank);
+                // SCUS_972.03 0x00233EDC..0x00234014 + 0x002341B4..0x002341EC: min(99, bonus + 10 + psRank(i, 49) + (luckyCard ? 10 : 0))
+                int multTenths = RetailExpMultiplierTenths(GetBonusTenths(mi), member.ExpBoostRank, LuckyCardActive);
                 int memberExp = member.Status.HasFlag(Wild3Status.Amnesia) ? 0 : baseExp * multTenths / 10;
                 _lastGainedExpPerMember.Add(memberExp);
                 // EXP is the running total; the disc's table gives the total each level takes, its last entry the most kept
