@@ -74,6 +74,7 @@ public sealed class Wild3EventVm
     private readonly Random _random;
     private readonly Wild3World? _world;
     private readonly Wild3Catalog? _catalog;
+    private readonly IReadOnlyList<Wild3ItemRecord>? _itemRecords;
     private Wild3EventImage? _currentImage;
     private int _loopWraps;
 
@@ -144,8 +145,17 @@ public sealed class Wild3EventVm
     /// <summary>Most recent subsystem id invoked by opcode <c>0x21</c>, or -1 if none.</summary>
     public int LastSubsystem { get; private set; } = -1;
 
-    /// <summary>Most recent party roster configured by opcode <c>0x23</c>, if any.</summary>
+    /// <summary>Most recent party roster or scripted action target list configured by opcode <c>0x23</c> / hook <c>2038</c>.</summary>
     public WildArmsPartyRoster? LastPartyRoster { get; private set; }
+
+    /// <summary>Most recent scripted in-cutscene battle action ID set by opcode <c>0x22</c> (<c>0x177250</c>), or -1 if none.</summary>
+    public int LastScriptBattleAction { get; private set; } = -1;
+
+    /// <summary>Caster actor slot passed to the most recent opcode <c>0x23</c> (<c>0x1772E0</c>), or -1 if none.</summary>
+    public int LastScriptActionCaster { get; private set; } = -1;
+
+    /// <summary>Target actor count (1..4) computed by opcode <c>0x23</c> (<c>0x1772E0</c>).</summary>
+    public int LastScriptActionTargetCount { get; private set; }
 
     /// <summary>Current dialogue window mode set by opcode <c>0x03</c>.</summary>
     public byte WindowMode => _windowMode;
@@ -202,10 +212,11 @@ public sealed class Wild3EventVm
     /// <summary>The expression accumulator (<c>0x11</c>).</summary>
     public int Accumulator => _accumulator;
 
-    public Wild3EventVm(Wild3World? world = null, int randomSeed = 0, Wild3Catalog? catalog = null)
+    public Wild3EventVm(Wild3World? world = null, int randomSeed = 0, Wild3Catalog? catalog = null, IReadOnlyList<Wild3ItemRecord>? itemRecords = null)
     {
         _world = world;
         _catalog = catalog;
+        _itemRecords = itemRecords;
         _random = new Random(randomSeed);
         RegisterOpcodes();
     }
@@ -271,6 +282,9 @@ public sealed class Wild3EventVm
         LastScriptEffect = null;
         LastSubsystem = -1;
         LastPartyRoster = null;
+        LastScriptBattleAction = -1;
+        LastScriptActionCaster = -1;
+        LastScriptActionTargetCount = 0;
         MaxCallDepth = 0;
         Array.Clear(_actorFacings);
         LastEffectOrBattle = -1;
@@ -876,7 +890,7 @@ public sealed class Wild3EventVm
             WaitMode = 0;
             WaitFrames = mode;
         }
-        else if (mode == -15)
+        else if (mode is -14 or -15)
         {
             WaitMode = mode;
             WaitFrames = arg > 0 ? arg : 1;
@@ -937,11 +951,107 @@ public sealed class Wild3EventVm
             case 2070:
                 context.Host.SlideActorTimed(v1, 0, v2, 0, v3 > 0 ? v3 : 30);
                 break;
-            case 2128:
-                context.Host.SetPlayerControlLocked(true);
+            // Retail 0x1A82B0 (74 calls): set active party roster (V[1..4]) and field leader (V[1]).
+            case 2038:
+            {
+                _world?.SetScriptPartyRoster(v1, v2, v3, v4);
+                int activeCount = (v1 >= 0 ? 1 : 0) + (v2 >= 0 ? 1 : 0) + (v3 >= 0 ? 1 : 0) + (v4 >= 0 ? 1 : 0);
+                var roster = new WildArmsPartyRoster(activeCount, v1, v2, v3, v4);
+                LastPartyRoster = roster;
+                context.Host.SetPartyRoster(roster);
                 break;
+            }
+            // Retail 0x1A88F0 (48 calls): write current map slice (0x664896) into V[1].
+            case 2043:
+                if (context.Variables.Count > 1 && _world is { MapSlice: >= 0 })
+                    context.Variables[1] = _world.MapSlice;
+                break;
+            // Retail 0x1A8BF0 (34 calls): write active leader (0x6648B0) and 4 party slots (0x6648A0..A3) into V[0..4].
+            case 2047:
+                if (context.Variables.Count > 4)
+                {
+                    var (ldr, s0, s1, s2, s3) = _world?.GetScriptPartyRoster() ?? (0, 0, 1, 2, 3);
+                    context.Variables[0] = ldr;
+                    context.Variables[1] = s0;
+                    context.Variables[2] = s1;
+                    context.Variables[3] = s2;
+                    context.Variables[4] = s3;
+                }
+                break;
+            // Retail 0x1AB270: read clock into V[123].
+            case 2063:
+                if (context.Variables.Count > 123)
+                {
+                    DateTime now = DateTime.UtcNow;
+                    context.Variables[123] = now.Hour * 100 + now.Minute;
+                }
+                break;
+            // Retail 0x1B52C0 (45 calls): full party rest restoration (HP, MP, Status, Bullets, VIT=100, Luck, ECN).
+            case 2106:
+                _world?.FullRestoreAtScriptRest(_random);
+                break;
+            // Retail 0x1B6F90 -> 0x18C710(2) (23 calls): forced Luck re-roll for active party members.
+            case 2117:
+                _world?.RerollPartyLuck(2, _random);
+                break;
+            // Retail 0x1B6FC0 (56 calls): write current stage module (0x664894) into V[107].
+            case 2118:
+                if (context.Variables.Count > 107 && _world is { StageModule: >= 0 })
+                    context.Variables[107] = _world.StageModule;
+                break;
+            // Retail 0x1B6FE0: switch active field leader to V[0] if that Drifter is in the active party.
+            case 2119:
+                if (context.Variables.Count > 0)
+                    _world?.SetActiveLeaderByDrifterId(context.Variables[0], requireInParty: true);
+                break;
+            // Retail 0x1B7920: V[0] = 1 if mounted on Sandcraft/Lombardia (0x664660 >= 2), else 0.
+            case 2125:
+                if (context.Variables.Count > 0)
+                    context.Variables[0] = _world is { ActiveTransport: >= Wild3Transport.Sandcraft } ? 1 : 0;
+                break;
+            // Retail 0x1B7CA0 (62 calls): give V[3] copies of item V[1] (force if V[4]!=0), setting V[9]=1 on fit else 0.
+            case 2128:
+                GiveItemStackFromHook(context, v1, v3, v4 != 0);
+                break;
+            // Retail 0x1B7D50 (199 calls): play Key Item (0x800C) or normal Item Get (0x800B) fanfare via item Flags1 & 0x40.
             case 2129:
-                context.Host.SetPlayerControlLocked(false);
+            {
+                bool isKeyItem = _itemRecords is not null && v1 >= 0 && v1 < _itemRecords.Count && (_itemRecords[v1].Flags1 & 0x40) != 0;
+                context.Host.PlaySound(new WildArmsSound(0, isKeyItem ? 0x800C : 0x800B, 127, 0));
+                break;
+            }
+            // Retail 0x1B7E00 -> 0x172820 (23 calls): advance 50-tick counter V[104] (flag 0x80B) & 100-tick Secret Garden V[103] (flag 0x740).
+            case 2131:
+            {
+                if (context.Host.GetGameValue(0x80B) != 0 && context.Variables.Count > 104)
+                {
+                    int next = context.Variables[104] + v1;
+                    if (next >= 50)
+                    {
+                        context.Variables[104] = 50;
+                        context.Host.SetGameValue(0x80B, 0);
+                    }
+                    else context.Variables[104] = next;
+                }
+                if (context.Host.GetGameValue(0x740) != 0 && context.Variables.Count > 103)
+                {
+                    int next = context.Variables[103] + v1;
+                    if (next >= 100)
+                    {
+                        context.Variables[103] = next - 100;
+                        _world?.AdvanceGardenGrowth();
+                    }
+                    else context.Variables[103] = next;
+                }
+                break;
+            }
+            // Retail 0x1BA640: give V[7] copies of item V[1] (force if V[4]!=0), setting V[9]=1 on fit else 0.
+            case 2139:
+                GiveItemStackFromHook(context, v1, context.Variables.Count > 7 ? context.Variables[7] : 0, v4 != 0);
+                break;
+            // Retail 0x1C3A50: switch active field leader directly to V[1].
+            case 2174:
+                _world?.SetActiveLeaderByDrifterId(v1, requireInParty: false);
                 break;
             case 2077:
                 if (context.Variables.Count > 3 && context.Variables[1] != 0)
@@ -1271,25 +1381,58 @@ public sealed class Wild3EventVm
     /// <summary>The arena number that names the battle map of the room a battle comes in.</summary>
     public const int RoomBattleMap = 9998;
 
-    private void OpBattleFormation(ScriptContext context)
+    private void GiveItemStackFromHook(ScriptContext context, int itemId, int quantity, bool force)
     {
-        short formationId = context.Reader.ReadInt16();
-        LastEffectOrBattle = formationId;
-        // it names no arena: the battle is drawn on the room's own map, as opcode 0x1C's 9998 asks
-        if (formationId >= 0)
-            context.Host.StartBattle(formationId, RoomBattleMap);
+        bool ok;
+        if (_world is not null)
+        {
+            ok = _world.TryGiveItemStack(itemId, quantity, force);
+        }
+        else if (itemId >= 0 && itemId < _localItems.Length && quantity > 0)
+        {
+            int held = _localItems[itemId];
+            if (!force && held + quantity > 99) ok = false;
+            else { _localItems[itemId] = Math.Min(99, held + quantity); ok = true; }
+        }
+        else
+        {
+            ok = false;
+        }
+        if (!force && context.Variables.Count > 9)
+            context.Variables[9] = ok ? 1 : 0;
     }
 
+    /// <summary>
+    /// Retail opcode <c>0x22</c> (<c>SCUS_972.03 0x177250</c>): selects a battle action ID (table <c>0x00468950</c>)
+    /// for an in-cutscene battle animation demo (e.g. Lock On tutorial #389, Lombardia #117); does not start a full
+    /// encounter.
+    /// </summary>
+    private void OpBattleFormation(ScriptContext context)
+    {
+        short actionId = context.Reader.ReadInt16();
+        LastEffectOrBattle = actionId;
+        LastScriptBattleAction = actionId;
+        if (actionId >= 0)
+            context.Host.TriggerEffect(new WildArmsScriptEffect(actionId, 0, 0x22));
+    }
+
+    /// <summary>
+    /// Retail opcode <c>0x23</c> (<c>SCUS_972.03 0x1772E0</c>): triggers the scripted in-cutscene battle action set by
+    /// <c>0x22</c> with <c>(caster, target0, target1, target2, target3)</c>, counting active non-<c>-1</c> targets.
+    /// </summary>
     private void OpPartyRoster(ScriptContext context)
     {
-        short count = context.Reader.ReadInt16();
-        short s0 = context.Reader.ReadInt16();
-        short s1 = context.Reader.ReadInt16();
-        short s2 = context.Reader.ReadInt16();
-        short s3 = context.Reader.ReadInt16();
-        var roster = new WildArmsPartyRoster(count, s0, s1, s2, s3);
+        short caster = context.Reader.ReadInt16();
+        short t0 = context.Reader.ReadInt16();
+        short t1 = context.Reader.ReadInt16();
+        short t2 = context.Reader.ReadInt16();
+        short t3 = context.Reader.ReadInt16();
+        int targetCount = 1 + (t1 != -1 ? 1 : 0) + (t2 != -1 ? 1 : 0) + (t3 != -1 ? 1 : 0);
+        LastScriptActionCaster = caster;
+        LastScriptActionTargetCount = targetCount;
+        var roster = new WildArmsPartyRoster(caster, t0, t1, t2, t3);
         LastPartyRoster = roster;
-        context.Host.SetPartyRoster(roster);
+        context.Host.TriggerEffect(new WildArmsScriptEffect(LastScriptBattleAction, targetCount, 0x23));
     }
 
     /// <summary>Reads the digits of a <c>&lt;04&gt;</c> name and gives the name: person N is entry 8 + N.</summary>

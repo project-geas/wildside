@@ -3988,6 +3988,124 @@ public partial class BoundaryContracts : Node
                 if (w29Loaded.Party[1].KoCount != 0)
                     throw new InvalidOperationException("Wave 29: RestAtInn did not clear KoCount (0x001B5320).");
             }
+            // Retail Event VM Hooks & Subsystems: retail global stage hooks (0x002EBEB0: 2038/2043/2047/2106/2117/2118/2119/2125/2128/2129/2131/2139/2174),
+            // Luck transition table (0x002E9D40), OpWait (-8/-10/-13/-14), and Op 0x22/0x23 scripted cutscene battle actions.
+            {
+                var w29 = new Wild3World(8192);
+                w29.Party.Add(new Wild3PartyMember("Virginia", 10, 400, 40, 20, 25) { Drifter = 0, Hp = 120, Bullets = 1, Vit = 30, Status = Wild3Status.Poison, Luck = Wild3Luck.Normal });
+                w29.Party.Add(new Wild3PartyMember("Jet", 10, 420, 45, 22, 30) { Drifter = 1, Luck = Wild3Luck.Good });
+                w29.Party.Add(new Wild3PartyMember("Clive", 10, 500, 55, 28, 15) { Drifter = 2, Luck = Wild3Luck.Bad });
+                w29.Party.Add(new Wild3PartyMember("Gallows", 10, 440, 38, 24, 18) { Drifter = 3, Luck = Wild3Luck.Worst });
+                w29.StageModule = 12;
+                w29.MapSlice = 215;
+
+                // Verify Luck transition mode 2 (0x002E9D40 / 0x18C710(2)) NEVER keeps the same Luck tier.
+                for (int tier = 0; tier <= 4; tier++)
+                {
+                    var rng = new Random(tier + 7);
+                    for (int trial = 0; trial < 32; trial++)
+                    {
+                        Wild3Luck rolled = Wild3World.RetailRollLuckTransition((Wild3Luck)tier, 2, rng);
+                        if ((int)rolled == tier)
+                            throw new InvalidOperationException($"RetailRollLuckTransition mode=2 must always change Luck tier {tier}.");
+                    }
+                }
+
+                var items29 = new Wild3ItemRecord[128];
+                items29[0] = new Wild3ItemRecord(0x14, 0x00, 0, 20, 0, 0);   // Heal Berry (normal)
+                items29[95] = new Wild3ItemRecord(0x14, 0x40, 0, 0, 0, 0);   // Migrant Seal (key item bit 0x40)
+
+                var host29 = new RecordingHost();
+                var vm29 = new Wild3EventVm(w29, randomSeed: 123, itemRecords: items29);
+                var m29 = vm29.Create(host29, variableCount: 256);
+
+                // Run Hooks 2038, 2047, 2119, 2174, 2043, 2118, 2125, 2106, 2117, 2128, 2139, 2129, 2131, plus 0x22/0x23.
+                static byte[] HookBytes(ushort h) => [0x0E, (byte)(h & 0xFF), (byte)(h >> 8)];
+                var code29 = new System.Collections.Generic.List<byte>();
+                // 2038 (set roster to Clive=2, Jet=1, -1, -1)
+                code29.AddRange(HookBytes(2038));
+                // 2047 (read roster into V[0..4])
+                code29.AddRange(HookBytes(2047));
+                // 2043 (V[1]=MapSlice), 2118 (V[107]=StageModule), 2125 (V[0]=mounted>=Sandcraft)
+                code29.AddRange(HookBytes(2043));
+                code29.AddRange(HookBytes(2118));
+                code29.AddRange(HookBytes(2125));
+                // 2106 (full restore) & 2117 (forced luck reroll)
+                code29.AddRange(HookBytes(2106));
+                code29.AddRange(HookBytes(2117));
+                // 0x22(389) & 0x23(4, 2, -1, -1, -1): scripted cutscene action, must NOT start battle!
+                code29.AddRange([0x22, 0x85, 0x01]);
+                code29.AddRange([0x23, 4, 0, 2, 0, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF]);
+                code29.Add(0x00);
+
+                m29.Variables[1] = 2; m29.Variables[2] = 1; m29.Variables[3] = -1; m29.Variables[4] = -1;
+                w29.UnlockTransport(Wild3Transport.Sandcraft);
+                w29.SetTransport(Wild3Transport.Sandcraft);
+                m29.Start(new ScriptProgram(Wild3EventVm.Name, "wave29", 0, code29.ToArray(), [0], 0), 0);
+                m29.Run();
+
+                if (w29.ActiveLeaderDrifterId != 2 || w29.ActiveLeaderIndex != 2)
+                    throw new InvalidOperationException($"Hook 2038 did not set leader to Clive (2), got drifter={w29.ActiveLeaderDrifterId}, idx={w29.ActiveLeaderIndex}.");
+                if (m29.Variables[1] != 215 || m29.Variables[107] != 12)
+                    throw new InvalidOperationException($"Hook 2043/2118 slice/stage mismatch: V[1]={m29.Variables[1]}, V[107]={m29.Variables[107]}.");
+                if (m29.Variables[0] != 1)
+                    throw new InvalidOperationException($"Hook 2125 expected 1 on Sandcraft, got {m29.Variables[0]}.");
+                if (w29.Party[0].Hp != w29.Party[0].MaxHp || w29.Party[0].Status != Wild3Status.None || w29.Party[0].Vit != 100 || w29.Party[0].Bullets != w29.Party[0].MaxBullets)
+                    throw new InvalidOperationException("Hook 2106 did not perform full party rest restoration.");
+                if (host29.BattlesStarted != 0 || vm29.LastScriptBattleAction != 389 || vm29.LastScriptActionCaster != 4 || vm29.LastScriptActionTargetCount != 1)
+                    throw new InvalidOperationException($"Op 0x22/0x23 mismatch: battles={host29.BattlesStarted}, action={vm29.LastScriptBattleAction}, caster={vm29.LastScriptActionCaster}, targets={vm29.LastScriptActionTargetCount}.");
+
+                // Test Hook 2128 (99-cap grant -> V[9]), Hook 2139 (V[7] qty), Hook 2129 (0x800B vs 0x800C), Hook 2131 (V[104]/V[103] + Garden).
+                var flagHost29 = new FlagMapHost();
+                flagHost29.SetGameValue(0x80B, 1);
+                flagHost29.SetGameValue(0x740, 1);
+                var vm29b = new Wild3EventVm(w29, randomSeed: 1, itemRecords: items29);
+                var m29b = vm29b.Create(flagHost29, variableCount: 256);
+                w29.SetItemCount(0, 96);
+                m29b.Variables[1] = 0; m29b.Variables[3] = 3; m29b.Variables[4] = 0;
+                byte[] grantOk = [.. HookBytes(2128), 0x00];
+                m29b.Start(new ScriptProgram(Wild3EventVm.Name, "h2128a", 0, grantOk, [0], 0), 0);
+                m29b.Run();
+                if (m29b.Variables[9] != 1 || w29.GetItemCount(0) != 99)
+                    throw new InvalidOperationException($"Hook 2128 fit grant failed: V[9]={m29b.Variables[9]}, count={w29.GetItemCount(0)}.");
+                // Overflow check (99 + 1 > 99 -> V[9] = 0)
+                m29b.Variables[1] = 0; m29b.Variables[3] = 1; m29b.Variables[4] = 0;
+                m29b.Start(new ScriptProgram(Wild3EventVm.Name, "h2128b", 0, grantOk, [0], 0), 0);
+                m29b.Run();
+                if (m29b.Variables[9] != 0 || w29.GetItemCount(0) != 99)
+                    throw new InvalidOperationException($"Hook 2128 overflow must set V[9]=0, got V[9]={m29b.Variables[9]}.");
+                // Hook 2139 (V[7] qty)
+                m29b.Variables[1] = 95; m29b.Variables[7] = 2; m29b.Variables[4] = 0;
+                m29b.Start(new ScriptProgram(Wild3EventVm.Name, "h2139", 0, new byte[] { 0x0E, 0x5B, 0x08, 0x00 }, [0], 0), 0);
+                m29b.Run();
+                if (m29b.Variables[9] != 1 || w29.GetItemCount(95) != 2)
+                    throw new InvalidOperationException($"Hook 2139 grant failed: V[9]={m29b.Variables[9]}, count={w29.GetItemCount(95)}.");
+                // Hook 2129 key item (0x800C) vs normal item (0x800B)
+                host29.Sounds.Clear();
+                m29.Variables[1] = 0;
+                m29.Start(new ScriptProgram(Wild3EventVm.Name, "h2129a", 0, new byte[] { 0x0E, 0x51, 0x08, 0x00 }, [0], 0), 0);
+                m29.Run();
+                m29.Variables[1] = 95;
+                m29.Start(new ScriptProgram(Wild3EventVm.Name, "h2129b", 0, new byte[] { 0x0E, 0x51, 0x08, 0x00 }, [0], 0), 0);
+                m29.Run();
+                if (host29.Sounds.Count != 2 || host29.Sounds[0].Sound != 0x800B || host29.Sounds[1].Sound != 0x800C)
+                    throw new InvalidOperationException("Hook 2129 must play 0x800B for normal item and 0x800C for key item (Flags1 & 0x40).");
+                // Hook 2131 (50-cap V[104] clears 0x80B; 100-wrap V[103] advances Secret Garden)
+                w29.SetItemCount(Wild3ItemIds.HealBerry, 2);
+                w29.PlantBerry(0, Wild3ItemIds.HealBerry);
+                m29b.Variables[1] = 55; m29b.Variables[104] = 0; m29b.Variables[103] = 60;
+                m29b.Start(new ScriptProgram(Wild3EventVm.Name, "h2131", 0, new byte[] { 0x0E, 0x53, 0x08, 0x00 }, [0], 0), 0);
+                m29b.Run();
+                if (m29b.Variables[104] != 50 || flagHost29.GetGameValue(0x80B) != 0 || m29b.Variables[103] != 15 || w29.GetGardenPlot(0).Growth != 1)
+                    throw new InvalidOperationException($"Hook 2131 mismatch: V[104]={m29b.Variables[104]}, f80B={flagHost29.GetGameValue(0x80B)}, V[103]={m29b.Variables[103]}, growth={w29.GetGardenPlot(0).Growth}.");
+                // OpWait -10 and -8 decode
+                m29.Start(new ScriptProgram(Wild3EventVm.Name, "w10", 0, new byte[] { 0x0D, 0xF6, 0xFF, 0x0D, 0xF8, 0xFF, 0x08, 0x00, 0x00 }, [0], 0), 0);
+                m29.Run();
+                if (vm29.WaitMode != -10) throw new InvalidOperationException($"OpWait -10 expected WaitMode=-10, got {vm29.WaitMode}.");
+                vm29.ClearWait();
+                m29.Run();
+                if (vm29.WaitMode != -8 || vm29.WaitArg != 8) throw new InvalidOperationException($"OpWait -8(8) mismatch: mode={vm29.WaitMode}, arg={vm29.WaitArg}.");
+            }
             GD.Print("BOUNDARY_CONTRACTS_OK: the script libraries name no engine type; the interpreter runs, budgets, calls and faults with the script address; the scanner lists the opcodes a program uses");
             GetTree().Quit(0);
         }
@@ -4021,14 +4139,16 @@ public partial class BoundaryContracts : Node
         public int GetGameValue(int id) => 0;
         public void SetGameValue(int id, int value) { }
         public System.Collections.Generic.List<WildArmsMessage> Messages { get; } = [];
+        public System.Collections.Generic.List<WildArmsSound> Sounds { get; } = [];
+        public int BattlesStarted { get; private set; }
         public void ShowMessage(in WildArmsMessage message) => Messages.Add(message);
         public void WaitForMessage() { }
-        public void PlaySound(in WildArmsSound sound) { }
+        public void PlaySound(in WildArmsSound sound) => Sounds.Add(sound);
         public void StopSound(in WildArmsSound sound) { }
         public void MoveActor(int actor, in WildArmsMove move) { }
         public void FaceActor(int actor, int direction) { }
         public void SetCamera(in WildArmsCamera camera) { }
-        public void StartBattle(int formation, int arena) { }
+        public void StartBattle(int formation, int arena) => BattlesStarted++;
         public void ChangeScene(string scene) { }
         public void NameThing(WildArmsThing? thing, WildArmsThing? first, WildArmsThing? second) { }
     }
