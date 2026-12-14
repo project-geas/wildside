@@ -347,6 +347,8 @@ public sealed class Wild3Battle
     /// <summary>True when the most recent <see cref="PartyAttack"/> landed a critical hit.</summary>
     public bool LastAttackCritical { get; private set; }
     public bool LastAttackEvaded { get; private set; }
+    /// <summary>Sub-hit pellet count that connected on the most recent party ARM attack (<c>SCUS_972.03 0x00204588..0x0020460C</c>).</summary>
+    public int LastAttackHitsLanded { get; private set; }
     /// <summary>True when the most recent enemy attack was nullified by <c>#24 ATT Blocker</c> or <c>#44 Arcana Blocker</c>.</summary>
     public bool LastAttackBlocked { get; private set; }
     /// <summary>True when the most recent KO triggered <c>#29 Resurrection</c> (<c>0x1FEEE0..0x1FF138</c>).</summary>
@@ -786,6 +788,86 @@ public sealed class Wild3Battle
     /// <c>max(1, MaxHp / 4)</c> (25% MaxHP).
     /// </summary>
     public static int RetailReviveFruitHp(int maxHp) => Math.Max(1, maxHp / 4);
+
+    /// <summary>
+    /// Retail Gatling FP cost per bullet (<c>SCUS_972.03 0x00222980..0x002229E4</c>, base table at <c>0x002EF6B0</c>):
+    /// Virginia=20, Jet=25, Clive=25, Gallows=30 minus the ARM's <c>WGT</c> upgrade value (<c>0..15</c>).
+    /// </summary>
+    public static int RetailGatlingFpPerBullet(int drifterIndex, int weightLevel)
+    {
+        int baseFp = drifterIndex switch
+        {
+            0 => 20, // Virginia
+            1 => 25, // Jet
+            2 => 25, // Clive
+            3 => 30, // Gallows
+            _ => 25,
+        };
+        return Math.Max(1, baseFp - Math.Clamp(weightLevel, 0, 15));
+    }
+
+    /// <summary>
+    /// Maximum bullets fireable in one retail Gatling burst given <paramref name="availableFp"/>,
+    /// loaded <paramref name="bullets"/>, and <see cref="RetailGatlingFpPerBullet"/>.
+    /// </summary>
+    public static int RetailGatlingShotCount(int availableFp, int bullets, int drifterIndex, int weightLevel)
+    {
+        int perBullet = RetailGatlingFpPerBullet(drifterIndex, weightLevel);
+        return Math.Min(Math.Max(0, bullets), Math.Max(0, availableFp) / perBullet);
+    }
+
+    /// <summary>
+    /// Retail foot/horseback physical hit percentage (<c>SCUS_972.03 0x00204418..0x002044BC</c>):
+    /// <c>0</c> if <paramref name="targetEva"/> &gt;= 999, <c>100</c> if <paramref name="targetEva"/> &lt;= 0,
+    /// otherwise <c>(attackerAim * 100) / targetEva</c>.
+    /// </summary>
+    public static int RetailHitPercent(int attackerAim, int targetEva)
+    {
+        if (targetEva >= 999) return 0;
+        if (targetEva <= 0) return 100;
+        return Math.Max(0, attackerAim) * 100 / targetEva;
+    }
+
+    /// <summary>
+    /// Retail ARM sub-hit pellet count per shot (<c>SCUS_972.03 0x00204108..0x00204180</c>, <c>0x002044FC..0x00204584</c>):
+    /// Virginia=2, Jet=6, Clive=1, Gallows=8.
+    /// </summary>
+    public static int RetailPelletCount(int drifterIndex) => drifterIndex switch
+    {
+        0 => 2, // Virginia (dual pistols)
+        1 => 6, // Jet (assault rifle burst)
+        2 => 1, // Clive (single-shot rifle)
+        3 => 8, // Gallows (shotgun pellets)
+        _ => 1,
+    };
+
+    /// <summary>
+    /// Retail ARM multi-pellet damage scaling (<c>SCUS_972.03 0x002128B4..0x002129C8</c>):
+    /// Virginia deals <c>7/10</c> when 1 of 2 hits land (full on 2), Jet deals <c>hits/6</c>, Clive deals full on 1,
+    /// and Gallows deals <c>hits/8</c>.
+    /// </summary>
+    public static int RetailScalePelletDamage(int drifterIndex, int baseDamage, int hitsLanded)
+    {
+        if (hitsLanded <= 0 || baseDamage <= 0) return 0;
+        return drifterIndex switch
+        {
+            0 => hitsLanded == 1 ? baseDamage * 7 / 10 : baseDamage,
+            1 => baseDamage * Math.Min(6, hitsLanded) / 6,
+            2 => baseDamage,
+            3 => baseDamage * Math.Min(8, hitsLanded) / 8,
+            _ => baseDamage,
+        };
+    }
+
+    private static int ResolveDrifterIndex(Wild3PartyMember actor, int memberIndex) =>
+        actor.Drifter >= 0 ? actor.Drifter : actor.Name switch
+        {
+            "Virginia" => 0,
+            "Jet" => 1,
+            "Clive" => 2,
+            "Gallows" => 3,
+            _ => memberIndex & 3,
+        };
 
     /// <summary>
     /// Retail <c>Grav</c> Arcana damage (<c>SCUS_972.03</c> Action #44, Case 3 <c>0x00210780..0x00210800</c>):
@@ -1351,6 +1433,8 @@ public sealed class Wild3Battle
     public int PartyAttack(int memberIndex, int enemyIndex)
     {
         LastAttackCritical = false;
+        LastAttackEvaded = false;
+        LastAttackHitsLanded = 0;
         LastAttackDefNull = false;
         LastAutoReloadTriggered = false;
         if (!TryResolvePartyAndEnemy(memberIndex, enemyIndex, out Wild3PartyMember actor, out Wild3Enemy target)) return 0;
@@ -1366,6 +1450,39 @@ public sealed class Wild3Battle
         actor.Bullets--;
         int effDef = target.DefenseHalved ? target.Defense / 2 : target.Defense;
         Wild3MediumBonus med = MediumBonus(actor);
+        // SCUS_972.03 0x00204418..0x00204628: per-pellet ARM hit/evade test (2/6/1/8 pellets for Virginia/Jet/Clive/Gallows)
+        int drifter = ResolveDrifterIndex(actor, memberIndex);
+        int pellets = RetailPelletCount(drifter);
+        int hitsLanded;
+        if (IsSandcraftBattle || IsLombardiaBattle)
+        {
+            hitsLanded = pellets;
+        }
+        else
+        {
+            int hitPct = RetailHitPercent(actor.Aim + med.Aim, target.Eva);
+            if (hitPct >= 100)
+                hitsLanded = pellets;
+            else if (hitPct <= 0)
+                hitsLanded = 0;
+            else
+            {
+                hitsLanded = 0;
+                for (int p = 0; p < pellets; p++)
+                    if (_random.Next(100) < hitPct) hitsLanded++;
+            }
+        }
+        LastAttackHitsLanded = hitsLanded;
+        if (hitsLanded <= 0)
+        {
+            LastAttackEvaded = true;
+            _log.Add($"{target.Name} evaded {actor.Name}'s shot!");
+            GainForcePoints(actor, 6);
+            TryAutoReload(actor);
+            Turn++;
+            EvaluateOutcome();
+            return 0;
+        }
         int effAtk = actor.Attack + med.Atp;
         int sandcraftCritBonus = 0;
         if (IsLombardiaBattle) effAtk += 10 + World.LombardiaLevel * 10;
@@ -1396,6 +1513,8 @@ public sealed class Wild3Battle
         // 0x468950) carry power 2, and #46 ATT Plus (0x20D708..0x20D7E0) adds +rank directly to power
         int atkPower = AttackPower + Math.Max(0, actor.AttackerRank);
         int baseDmg = Math.Max(0, effAtk * atkPower - effDef) * (80 + _random.Next(40)) / 100;
+        // SCUS_972.03 0x002128B4..0x002129C8: scale ARM damage by landed pellets (Virginia 7/10 for 1/2, Jet hits/6, Gallows hits/8)
+        if (hitsLanded < pellets) baseDmg = RetailScalePelletDamage(drifter, baseDmg, hitsLanded);
         if (_inspired.Contains(memberIndex)) baseDmg = baseDmg * 3 / 2;
         if (_hyper.Remove(memberIndex)) baseDmg *= 2;
         if (_valiantBuff.Contains(memberIndex)) baseDmg += Math.Max(0, actor.MaxHp - actor.Hp);
@@ -1476,6 +1595,59 @@ public sealed class Wild3Battle
         {
             target.Hp = Math.Max(0, target.Hp - totalDamage);
         }
+        TotalDamageDealt += totalDamage;
+        TryAutoReload(actor);
+        Turn++;
+        EvaluateOutcome();
+        return totalDamage;
+    }
+
+    /// <summary>
+    /// Retail Gatling Force Ability (<c>SCUS_972.03 0x00222980</c>, <c>0x002EF6B0</c>):
+    /// each bullet costs <see cref="RetailGatlingFpPerBullet"/> FP (<c>20/25/25/30 - WeightLevel</c>), firing up to
+    /// <paramref name="requestedShots"/> (default: maximum affordable loaded bullets).
+    /// </summary>
+    public int PartyRetailGatling(int memberIndex, int enemyIndex, int? requestedShots = null)
+    {
+        if (!TryResolvePartyAndEnemy(memberIndex, enemyIndex, out Wild3PartyMember actor, out Wild3Enemy target) || actor.Bullets <= 0) return 0;
+        int drifter = ResolveDrifterIndex(actor, memberIndex);
+        int fpPerBullet = RetailGatlingFpPerBullet(drifter, actor.WeightLevel);
+        int maxShots = RetailGatlingShotCount(actor.Fp, actor.Bullets, drifter, actor.WeightLevel);
+        int shots = requestedShots.HasValue ? Math.Min(Math.Max(0, requestedShots.Value), maxShots) : maxShots;
+        if (shots <= 0) return 0;
+        _invisible.Remove(memberIndex);
+        LastAttackDefNull = false;
+        LastAutoReloadTriggered = false;
+        actor.Bullets -= shots;
+        actor.Fp -= shots * fpPerBullet;
+        int effAtk = actor.Attack + MediumBonus(actor).Atp + (IsSandcraftBattle ? World.SandcraftCannonLevel * 12 : 0) + (IsLombardiaBattle ? 10 + World.LombardiaLevel * 10 : 0);
+        int effDef = target.DefenseHalved ? target.Defense / 2 : target.Defense;
+        if (TryRollDefNull(actor)) effDef = 0;
+        bool hyper = _hyper.Remove(memberIndex);
+        bool inspired = _inspired.Contains(memberIndex);
+        bool valiant = _valiantBuff.Contains(memberIndex);
+        int sosRank = actor.IsInSos ? actor.SosPowerBoostRank : 0;
+        int valiantBonus = valiant ? Math.Max(0, actor.MaxHp - actor.Hp) : 0;
+        int totalDamage = 0;
+        int shotPower = AttackPower + Math.Max(0, actor.AttackerRank);
+        for (int s = 0; s < shots; s++)
+        {
+            int shotDmg = Math.Max(0, effAtk * shotPower - effDef) * (80 + _random.Next(40)) / 100;
+            if (inspired) shotDmg = shotDmg * 3 / 2;
+            shotDmg = RetailAdditiveDamageBonus(shotDmg, hyper, sosRank, actor.IsInSos, valiantBonus);
+            totalDamage += shotDmg;
+        }
+        Wild3Element attached = GetAttachedElement(memberIndex);
+        if (attached != Wild3Element.None)
+        {
+            totalDamage = ApplyElementalHit(totalDamage, attached, target, actor.WeaknessRank);
+            if (!target.Alive)
+            {
+                ushort killBits = ElementBitsOf(attached);
+                if (killBits != 0) _elementalKillBits[enemyIndex] = killBits;
+            }
+        }
+        else target.Hp = Math.Max(0, target.Hp - totalDamage);
         TotalDamageDealt += totalDamage;
         TryAutoReload(actor);
         Turn++;
@@ -1800,13 +1972,23 @@ public sealed class Wild3Battle
         int horseEva = (IsHorsebackBattle ? World.HorseStaminaLevel * 4 : 0) + (IsLombardiaBattle ? 10 + World.LombardiaLevel * 5 : 0);
         if (!target.Status.HasFlag(Wild3Status.Sleep) && !target.Status.HasFlag(Wild3Status.Paralysis))
         {
-            // the executable's hit/evade test (0x214DF8..0x214EC0): rand() % 1000 < 900 + attacker.AIM - target.EVA hits;
-            // otherwise the attack misses/is evaded
             int totalEva = target.Eva + targetMed.Eva + horseEva;
             // SCUS_972.03 0x00207CF4..0x00207D54: Turbulence (9972) multiplies EVA by 200 / 100 (2.0x)
             if (_turbulence.Contains(memberIndex)) totalEva *= 2;
-            int hitThreshold = 900 + actor.Aim - totalEva;
-            if (_random.Next(1000) >= hitThreshold)
+            bool evaded;
+            if (IsSandcraftBattle || IsLombardiaBattle)
+            {
+                // SCUS_972.03 0x00214DF8..0x00214EC0: Sandcraft/Lombardia hit test rand() % 1000 < 900 + AIM - EVA
+                evaded = _random.Next(1000) >= 900 + actor.Aim - totalEva;
+            }
+            else
+            {
+                // SCUS_972.03 0x00204418..0x00204698: foot/horseback enemy hit test:
+                // EVA >= 999 misses; otherwise (rand() % 100 < (AIM * 100) / EVA) && (rand() % 100 < 97)
+                int hitPct = RetailHitPercent(actor.Aim, totalEva);
+                evaded = hitPct <= 0 || (hitPct < 100 && _random.Next(100) >= hitPct) || _random.Next(100) >= 97;
+            }
+            if (evaded)
             {
                 LastAttackEvaded = true;
                 // SCUS_972.03 0x00214A8C..0x00214AB0: evading an attack grants +12 FP via AddFP

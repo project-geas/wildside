@@ -2757,22 +2757,24 @@ public partial class BoundaryContracts : Node
                 if (seenIds.Count < 3 || !sawZeroPower || !sawDamaging)
                     throw new InvalidOperationException($"Monster AI (0x21B950) must sample across Gob's action slots: seen={seenIds.Count}, zero={sawZeroPower}, dmg={sawDamaging}.");
             }
-            // Wave 4 Step 2: Retail ARM tune-up table (0x004DD690) progression and CRT crit-threshold boost.
+            // Wave 4 Step 2 / Wave 25: Retail ARM tune-up table (0x004DD690, 0x291D70) SHT/HIT/BLT/WGT/CRT order and x10 Gella costs.
             {
                 var virgTbl = new Wild3ArmTuneUpEntry[16];
                 virgTbl[0] = new Wild3ArmTuneUpEntry(8, 0, 16, 0, 5, 0, 0, 0, 2, 0);
                 virgTbl[1] = new Wild3ArmTuneUpEntry(15, 150, 32, 60, 6, 90, 1, 15, 3, 30);
                 var armTables = new System.Collections.Generic.IReadOnlyList<Wild3ArmTuneUpEntry>[] { virgTbl };
-                var wArm = new Wild3World(16) { Gella = 1000 };
-                wArm.Party.Add(new Wild3PartyMember("Virginia", 1, 31, 20, 10, 15, maxBullets: 5) { Attack = 20, Aim = 34 });
+                var wArm = new Wild3World(16) { Gella = 10000 };
+                wArm.Party.Add(new Wild3PartyMember("Virginia", 1, 31, 20, 10, 15, maxBullets: 5) { Drifter = 0, Attack = 20, Aim = 34, ArmPower = 8, ArmAim = 16 });
+                int rfxBefore = wArm.Party[0].Rfx;
                 int shotCost = wArm.UpgradeArmStat(0, Wild3ArmStat.Shot, armTables);
                 int hitCost = wArm.UpgradeArmStat(0, Wild3ArmStat.Hit, armTables);
                 int bltCost = wArm.UpgradeArmStat(0, Wild3ArmStat.Bullets, armTables);
-                int crtCost = wArm.UpgradeArmStat(0, Wild3ArmStat.Critical, armTables);
                 int wgtCost = wArm.UpgradeArmStat(0, Wild3ArmStat.Weight, armTables);
-                if (shotCost != 150 || hitCost != 60 || bltCost != 90 || crtCost != 15 || wgtCost != 30
-                    || wArm.Party[0].Attack != 27 || wArm.Party[0].Aim != 50 || wArm.Party[0].MaxBullets != 6 || wArm.Party[0].CritLevel != 1)
-                    throw new InvalidOperationException($"Retail ARM tune-up (0x004DD690) mismatch: costs=({shotCost},{hitCost},{bltCost},{crtCost},{wgtCost}), att={wArm.Party[0].Attack}, aim={wArm.Party[0].Aim}, blt={wArm.Party[0].MaxBullets}, crt={wArm.Party[0].CritLevel}.");
+                int crtCost = wArm.UpgradeArmStat(0, Wild3ArmStat.Critical, armTables);
+                if (shotCost != 1500 || hitCost != 600 || bltCost != 900 || wgtCost != 150 || crtCost != 300
+                    || wArm.Party[0].Attack != 27 || wArm.Party[0].ArmPower != 15 || wArm.Party[0].Aim != 50 || wArm.Party[0].ArmAim != 32
+                    || wArm.Party[0].MaxBullets != 6 || wArm.Party[0].WeightLevel != 1 || wArm.Party[0].CritLevel != 1 || wArm.Party[0].Rfx != rfxBefore)
+                    throw new InvalidOperationException($"Retail ARM tune-up (0x004DD690/0x291D70) mismatch: costs=({shotCost},{hitCost},{bltCost},{wgtCost},{crtCost}), att={wArm.Party[0].Attack}, aim={wArm.Party[0].Aim}, blt={wArm.Party[0].MaxBullets}, wgt={wArm.Party[0].WeightLevel}, crt={wArm.Party[0].CritLevel}, rfx={wArm.Party[0].Rfx}.");
             }
             // Wave 4 Step 3: Retail Lucky Shot (#16) guaranteed drop rule (0x1FF74C) even at 0% normal DropRate.
             {
@@ -3673,6 +3675,63 @@ public partial class BoundaryContracts : Node
                 w24.Party[0].Fp = 100;
                 if (bSync.PartySynchronizerArcana(0, 0))
                     throw new InvalidOperationException("Synchronizer must reject already-bound target (0x20E2DC).");
+            }
+            // Wave 25: Retail ARM x10 + item #154 discount, level-up ArmPower/ArmAim persistence, ResetArmStat, Gatling WGT FP/bullet, and foot hit/evade + multi-pellet scaling.
+            {
+                var virgTbl = new Wild3ArmTuneUpEntry[16];
+                virgTbl[0] = new Wild3ArmTuneUpEntry(8, 0, 16, 0, 5, 0, 0, 0, 2, 0);
+                virgTbl[1] = new Wild3ArmTuneUpEntry(15, 150, 32, 60, 6, 90, 1, 15, 3, 30);
+                var armTables = new System.Collections.Generic.IReadOnlyList<Wild3ArmTuneUpEntry>[] { virgTbl };
+                var w25 = new Wild3World(64) { Gella = 5000 };
+                w25.SetItemCount(154, 1); // Black Pass 50% discount (0x18CF00)
+                w25.Party.Add(new Wild3PartyMember("Virginia", 1, 31, 0, 20, 10, maxBullets: 5) { Drifter = 0, ArmPower = 8, ArmAim = 16, Aim = 34 });
+                int discShot = w25.UpgradeArmStat(0, Wild3ArmStat.Shot, armTables);
+                int discCrt = w25.UpgradeArmStat(0, Wild3ArmStat.Critical, armTables);
+                if (discShot != 750 || discCrt != 150)
+                    throw new InvalidOperationException($"ARM tune-up item #154 50% discount expected 750/150, got {discShot}/{discCrt}.");
+                // Level-up TakeStats preserves upgraded ArmPower (15) & ArmAim (16)
+                var lvStats = new Wild3DrifterStats[] { new(31, 12, 10, 10, 10, 18, 10, 15), new(45, 16, 12, 12, 12, 20, 12, 18) };
+                w25.Party[0].ApplyLevelUp(lvStats);
+                if (w25.Party[0].Attack != 31 || w25.Party[0].Aim != 36)
+                    throw new InvalidOperationException($"ApplyLevelUp clobbered tuned ARM stats: att={w25.Party[0].Attack}, aim={w25.Party[0].Aim}.");
+                // v23 Save/Load persists CritLevel, ArmPower, ArmAim
+                byte[] v23Bytes = w25.SaveToBytes();
+                var w25Load = new Wild3World(64);
+                w25Load.LoadFromBytes(v23Bytes);
+                if (w25Load.Party[0].CritLevel != 1 || w25Load.Party[0].ArmPower != 15 || w25Load.Party[0].ArmAim != 16)
+                    throw new InvalidOperationException("SaveVersion 23 did not persist CritLevel/ArmPower/ArmAim.");
+                // Retail ResetArmStat (0x292938): frees upgrade slots with 0 Gella refund
+                int gellaBeforeReset = w25.Gella;
+                if (!w25.ResetArmStat(0, Wild3ArmStat.Shot, armTables) || w25.Party[0].ShotLevel != 0 || w25.Party[0].ArmPower != 8 || w25.Party[0].ArmUpgradeLevel != 1 || w25.Gella != gellaBeforeReset)
+                    throw new InvalidOperationException("ResetArmStat (0x292938) did not reset SHT cleanly.");
+
+                // Retail Gatling FP/bullet (0x222980, 0x2EF6B0): Virginia 20-WGT, Jet 25-WGT, Clive 25-WGT, Gallows 30-WGT
+                if (Wild3Battle.RetailGatlingFpPerBullet(0, 0) != 20 || Wild3Battle.RetailGatlingFpPerBullet(0, 15) != 5
+                    || Wild3Battle.RetailGatlingFpPerBullet(1, 5) != 20 || Wild3Battle.RetailGatlingFpPerBullet(2, 10) != 15
+                    || Wild3Battle.RetailGatlingFpPerBullet(3, 0) != 30 || Wild3Battle.RetailGatlingFpPerBullet(3, 15) != 15)
+                    throw new InvalidOperationException("RetailGatlingFpPerBullet (0x222980/0x2EF6B0) mismatch.");
+                var wGat = new Wild3World(16);
+                wGat.Party.Add(new Wild3PartyMember("Virginia", 10, 400, 0, 60, 20, maxBullets: 5) { Drifter = 0, WeightLevel = 10, Fp = 35 });
+                var bGat = new Wild3Battle(0, wGat, [new Wild3Enemy("Target", 5000, 10, 10, 10, 10)], randomSeed: 7);
+                wGat.Party[0].Fp = 35; // 20 - 10 = 10 FP/bullet -> 3 shots for 30 FP, leaving 5 FP & 2 bullets
+                int gatDmg = bGat.PartyRetailGatling(0, 0);
+                if (gatDmg <= 0 || wGat.Party[0].Bullets != 2 || wGat.Party[0].Fp != 5)
+                    throw new InvalidOperationException($"PartyRetailGatling expected 3 shots (2 bullets / 5 FP left), got dmg={gatDmg}, blt={wGat.Party[0].Bullets}, fp={wGat.Party[0].Fp}.");
+
+                // Retail Hit/Evade (0x204418..0x204698) & Drifter multi-pellet scaling (0x2128B4..0x2129C8)
+                if (Wild3Battle.RetailHitPercent(50, 999) != 0 || Wild3Battle.RetailHitPercent(50, 0) != 100 || Wild3Battle.RetailHitPercent(50, 100) != 50)
+                    throw new InvalidOperationException("RetailHitPercent (0x204418) mismatch.");
+                if (Wild3Battle.RetailPelletCount(0) != 2 || Wild3Battle.RetailPelletCount(1) != 6 || Wild3Battle.RetailPelletCount(2) != 1 || Wild3Battle.RetailPelletCount(3) != 8)
+                    throw new InvalidOperationException("RetailPelletCount (0x204108) must be 2/6/1/8.");
+                if (Wild3Battle.RetailScalePelletDamage(0, 100, 1) != 70 || Wild3Battle.RetailScalePelletDamage(0, 100, 2) != 100
+                    || Wild3Battle.RetailScalePelletDamage(1, 120, 3) != 60 || Wild3Battle.RetailScalePelletDamage(3, 160, 4) != 80)
+                    throw new InvalidOperationException("RetailScalePelletDamage (0x2128B4) mismatch.");
+                var wMiss = new Wild3World(16);
+                wMiss.Party.Add(new Wild3PartyMember("Virginia", 10, 400, 0, 60, 20, maxBullets: 5) { Drifter = 0, Aim = 50 });
+                var bMiss = new Wild3Battle(0, wMiss, [new Wild3Enemy("Ghost", 500, 10, 10, 10, 10, eva: 999)], randomSeed: 3);
+                int missDmg = bMiss.PartyAttack(0, 0);
+                if (missDmg != 0 || !bMiss.LastAttackEvaded || bMiss.LastAttackHitsLanded != 0)
+                    throw new InvalidOperationException($"EVA >= 999 (0x204418) must evade PartyAttack: dmg={missDmg}, evaded={bMiss.LastAttackEvaded}, hits={bMiss.LastAttackHitsLanded}.");
             }
             GD.Print("BOUNDARY_CONTRACTS_OK: the script libraries name no engine type; the interpreter runs, budgets, calls and faults with the script address; the scanner lists the opcodes a program uses");
             GetTree().Quit(0);

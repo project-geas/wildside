@@ -470,7 +470,7 @@ public sealed class Wild3PartyMember(string name, int level, int maxHp, int maxM
 public sealed class Wild3World(int valueCount)
 {
     private const uint SaveMagic = 0x33415753; // "SWA3"
-    private const int SaveVersion = 22;
+    private const int SaveVersion = 23;
 
     /// <summary>Retail event-flag bit capacity in <c>SCUS_972.03</c> (<c>0x171970</c>/<c>0x171A60</c>: 8,192 flags, 4096..5447 story progress).</summary>
     public const int RetailFlagCount = 8192;
@@ -700,25 +700,50 @@ public sealed class Wild3World(int valueCount)
             if (curLv >= 15) return 0;
             Wild3ArmTuneUpEntry prev = tbl[curLv];
             Wild3ArmTuneUpEntry next = tbl[curLv + 1];
-            int retailCost = stat switch
+            ushort rawCost = stat switch
             {
                 Wild3ArmStat.Shot => next.ShotCost,
                 Wild3ArmStat.Hit => next.HitCost,
                 Wild3ArmStat.Bullets => next.BulletsCost,
                 Wild3ArmStat.Weight => next.WeightCost,
                 Wild3ArmStat.Critical => next.CriticalCost,
-                _ => 0,
+                _ => (ushort)0,
             };
+            // SCUS_972.03 0x00291DE0..0x0029209C: ARM tune-up cost = tableCost * 10 routed through 0x18CF00 (item #154 50% discount)
+            int retailCost = Wild3Executable.RetailArmUpgradeCost(rawCost, GetItemCount(154) > 0);
             if (retailCost <= 0 || Gella < retailCost) return 0;
             Gella -= retailCost;
             m.ArmUpgradeLevel++;
             switch (stat)
             {
-                case Wild3ArmStat.Shot: m.ShotLevel++; m.Attack += next.Shot - prev.Shot; break;
-                case Wild3ArmStat.Hit: m.HitLevel++; m.Aim += next.Hit - prev.Hit; break;
-                case Wild3ArmStat.Bullets: m.BulletLevel++; m.MaxBullets += next.Bullets - prev.Bullets; m.Bullets = m.MaxBullets; break;
-                case Wild3ArmStat.Weight: m.WeightLevel++; m.Rfx += next.Weight - prev.Weight; break;
-                case Wild3ArmStat.Critical: m.CritLevel++; break;
+                case Wild3ArmStat.Shot:
+                {
+                    int delta = next.Shot - prev.Shot;
+                    m.ShotLevel++;
+                    m.ArmPower += delta;
+                    m.Attack += delta;
+                    break;
+                }
+                case Wild3ArmStat.Hit:
+                {
+                    int delta = next.Hit - prev.Hit;
+                    m.HitLevel++;
+                    m.ArmAim += delta;
+                    m.Aim += delta;
+                    break;
+                }
+                case Wild3ArmStat.Bullets:
+                    m.BulletLevel++;
+                    m.MaxBullets += next.Bullets - prev.Bullets;
+                    m.Bullets = m.MaxBullets;
+                    break;
+                // SCUS_972.03 0x0029280C / 0x0018DFB0 / 0x00222980: WGT reduces Gatling FP/bullet (does not modify RFX)
+                case Wild3ArmStat.Weight:
+                    m.WeightLevel++;
+                    break;
+                case Wild3ArmStat.Critical:
+                    m.CritLevel++;
+                    break;
             }
             return retailCost;
         }
@@ -728,13 +753,70 @@ public sealed class Wild3World(int valueCount)
         m.ArmUpgradeLevel++;
         switch (stat)
         {
-            case Wild3ArmStat.Shot: m.ShotLevel++; m.Attack += 8; break;
-            case Wild3ArmStat.Hit: m.HitLevel++; m.Aim = Math.Min(100, m.Aim + 5); break;
+            case Wild3ArmStat.Shot: m.ShotLevel++; m.ArmPower += 8; m.Attack += 8; break;
+            case Wild3ArmStat.Hit: m.HitLevel++; m.ArmAim += 5; m.Aim = Math.Min(100, m.Aim + 5); break;
             case Wild3ArmStat.Bullets: m.BulletLevel++; m.MaxBullets++; m.Bullets = m.MaxBullets; break;
             case Wild3ArmStat.Weight: m.WeightLevel++; m.Rfx += 5; break;
             case Wild3ArmStat.Critical: m.CritLevel++; break;
         }
         return cost;
+    }
+
+    /// <summary>
+    /// Retail ARM Meister single-stat reset (<c>SCUS_972.03 0x00292938..0x00292AC8</c>): resets one tuned ARM
+    /// parameter back to its level-0 baseline and frees its upgrade slots out of the 15-upgrade cap (0 Gella refunded).
+    /// </summary>
+    public bool ResetArmStat(int memberIndex, Wild3ArmStat stat, IReadOnlyList<IReadOnlyList<Wild3ArmTuneUpEntry>>? armTuneUpTable = null)
+    {
+        if (!TryGetPartyMember(memberIndex, out Wild3PartyMember m)) return false;
+        int levels = stat switch
+        {
+            Wild3ArmStat.Shot => m.ShotLevel,
+            Wild3ArmStat.Hit => m.HitLevel,
+            Wild3ArmStat.Bullets => m.BulletLevel,
+            Wild3ArmStat.Weight => m.WeightLevel,
+            Wild3ArmStat.Critical => m.CritLevel,
+            _ => 0,
+        };
+        if (levels <= 0) return false;
+        int drifter = m.Drifter >= 0 ? m.Drifter : memberIndex;
+        bool hasTable = armTuneUpTable is not null && drifter >= 0 && drifter < armTuneUpTable.Count && armTuneUpTable[drifter].Count >= 16;
+        switch (stat)
+        {
+            case Wild3ArmStat.Shot:
+            {
+                int delta = hasTable ? armTuneUpTable![drifter][Math.Min(levels, 15)].Shot - armTuneUpTable[drifter][0].Shot : levels * 8;
+                m.ArmPower = Math.Max(0, m.ArmPower - delta);
+                m.Attack = Math.Max(1, m.Attack - delta);
+                m.ShotLevel = 0;
+                break;
+            }
+            case Wild3ArmStat.Hit:
+            {
+                int delta = hasTable ? armTuneUpTable![drifter][Math.Min(levels, 15)].Hit - armTuneUpTable[drifter][0].Hit : levels * 5;
+                m.ArmAim = Math.Max(0, m.ArmAim - delta);
+                m.Aim = Math.Max(0, m.Aim - delta);
+                m.HitLevel = 0;
+                break;
+            }
+            case Wild3ArmStat.Bullets:
+            {
+                int delta = hasTable ? armTuneUpTable![drifter][Math.Min(levels, 15)].Bullets - armTuneUpTable[drifter][0].Bullets : levels;
+                m.MaxBullets = Math.Max(1, m.MaxBullets - delta);
+                m.Bullets = m.MaxBullets;
+                m.BulletLevel = 0;
+                break;
+            }
+            case Wild3ArmStat.Weight:
+                if (!hasTable) m.Rfx = Math.Max(1, m.Rfx - levels * 5);
+                m.WeightLevel = 0;
+                break;
+            case Wild3ArmStat.Critical:
+                m.CritLevel = 0;
+                break;
+        }
+        m.ArmUpgradeLevel = Math.Max(0, m.ArmUpgradeLevel - levels);
+        return true;
     }
 
     /// <summary>Resets <paramref name="memberIndex"/>'s ARM customizations and refunds 50% of invested Gella.</summary>
@@ -745,13 +827,15 @@ public sealed class Wild3World(int valueCount)
         int totalInvested = 0;
         for (int lv = 1; lv <= m.ArmUpgradeLevel; lv++) totalInvested += 100 * lv;
         int refund = totalInvested / 2;
-        int generalUpgrades = Math.Max(0, m.ArmUpgradeLevel - (m.ShotLevel + m.HitLevel + m.BulletLevel + m.WeightLevel));
+        int generalUpgrades = Math.Max(0, m.ArmUpgradeLevel - (m.ShotLevel + m.HitLevel + m.BulletLevel + m.WeightLevel + m.CritLevel));
         m.Attack = Math.Max(10, m.Attack - m.ShotLevel * 8 - generalUpgrades * 6);
+        m.ArmPower = Math.Max(0, m.ArmPower - m.ShotLevel * 8);
         m.Aim = Math.Max(60, m.Aim - m.HitLevel * 5);
+        m.ArmAim = Math.Max(0, m.ArmAim - m.HitLevel * 5);
         m.MaxBullets = Math.Max(1, m.MaxBullets - m.BulletLevel - generalUpgrades);
         m.Bullets = Math.Min(m.Bullets, m.MaxBullets);
         m.Rfx = Math.Max(10, m.Rfx - m.WeightLevel * 5);
-        m.ArmUpgradeLevel = m.ShotLevel = m.HitLevel = m.BulletLevel = m.WeightLevel = 0;
+        m.ArmUpgradeLevel = m.ShotLevel = m.HitLevel = m.BulletLevel = m.WeightLevel = m.CritLevel = 0;
         Gella = (int)Math.Min(Wild3EventVm.MaxGella, (long)Gella + refund);
         return refund;
     }
@@ -2409,6 +2493,9 @@ public sealed class Wild3World(int valueCount)
             writer.Write(member.DisarmRank);
             writer.Write(member.GunHeroRank);
             writer.Write(member.MtcStepAccumulator);
+            writer.Write(member.CritLevel);
+            writer.Write(member.ArmPower);
+            writer.Write(member.ArmAim);
         }
         writer.Write(_items.Length);
         for (int i = 0; i < _items.Length; i++) writer.Write(_items[i]);
@@ -2584,6 +2671,9 @@ public sealed class Wild3World(int valueCount)
                 DisarmRank = version >= 22 ? reader.ReadInt32() : 0,
                 GunHeroRank = version >= 22 ? reader.ReadInt32() : 0,
                 MtcStepAccumulator = version >= 22 ? reader.ReadInt32() : 0,
+                CritLevel = version >= 23 ? reader.ReadInt32() : 0,
+                ArmPower = version >= 23 ? reader.ReadInt32() : 0,
+                ArmAim = version >= 23 ? reader.ReadInt32() : 0,
             });
         }
         if (version >= 2)
