@@ -1584,6 +1584,18 @@ public partial class StageScene
     private void HandleScriptStageHook(int hook, int a1, int a2, int a3, int a4, int a5, int a6)
     {
         if (hook == 2005) _scriptHidesFieldDisplay = a1 != 0;
+        if (hook == 2061 && ResolveOrSpawnScriptActor(a1) is { } repoNode)
+        {
+            // SCUS_972.03 0x001aa9f0: reposition player (a1==0) or actor a1 to (a2, a3, a4) and yaw a5, preserving any -1 axis.
+            Vector3 ps2 = new(repoNode.Position.X, -repoNode.Position.Y, -repoNode.Position.Z);
+            float nx = a2 == -1 ? ps2.X : a2;
+            float ny = a3 == -1 ? ps2.Y : a3;
+            float nz = a4 == -1 ? ps2.Z : a4;
+            if (a2 != -1 || a3 != -1 || a4 != -1)
+                repoNode.Position = Ps2ToGodotPos((int)nx, (int)ny, (int)nz);
+            if (a5 != -1)
+                repoNode.Rotation = new Vector3(repoNode.Rotation.X, -a5 * Ps2RotToRad, repoNode.Rotation.Z);
+        }
         if (hook == 4)
         {
             // the opening's storm clouds over black, out of the slice's own cloud pictures

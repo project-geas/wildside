@@ -157,6 +157,27 @@ public sealed class Wild3EventVm
     /// <summary>Target actor count (1..4) computed by opcode <c>0x23</c> (<c>0x1772E0</c>).</summary>
     public int LastScriptActionTargetCount { get; private set; }
 
+    /// <summary>Pending stage module preloaded by global hook <c>2026</c> (<c>0x001a6c90 -> 0x664898</c>), or -1.</summary>
+    public int PendingPreloadStageModule { get; private set; } = -1;
+
+    /// <summary>Pending map slice preloaded by global hook <c>2026</c> (<c>0x001a6c90 -> 0x66489A</c>), or -1.</summary>
+    public int PendingPreloadMapSlice { get; private set; } = -1;
+
+    /// <summary>True while field Radar/Search is active via global hook <c>2088</c> (<c>0x001b1080 -> 0x6645A8</c>).</summary>
+    public bool RadarActive { get; set; }
+
+    /// <summary>True when global hook <c>2057</c> (<c>0x0012ecd0</c>) cancelled all active field tools during this run.</summary>
+    public bool ActiveFieldToolsCleared { get; private set; }
+
+    /// <summary>Player flag bit 2 controlled by global hook <c>2171</c> (<c>0x001c38c0 -> player+0x160 bit 2</c>).</summary>
+    public bool PlayerFlagBit2 { get; private set; }
+
+    /// <summary>Field interactivity readiness queried by global hook <c>2142</c> (<c>0x001ba800</c>).</summary>
+    public bool FieldInteractive { get; set; } = true;
+
+    /// <summary>Controller input bitmask queried by global hooks <c>2001</c> (<c>0x00800000</c>) and <c>2109</c> (<c>0x0800</c>).</summary>
+    public int FieldInputFlags { get; set; }
+
     /// <summary>Current dialogue window mode set by opcode <c>0x03</c>.</summary>
     public byte WindowMode => _windowMode;
 
@@ -267,6 +288,9 @@ public sealed class Wild3EventVm
         _speakerId = -1;
         _windowMode = 0;
         PendingWarp = null;
+        PendingPreloadStageModule = -1;
+        PendingPreloadMapSlice = -1;
+        ActiveFieldToolsCleared = false;
         ActiveFade = null;
         _placedActors.Clear();
         LastStageHook = -1;
@@ -816,7 +840,7 @@ public sealed class Wild3EventVm
         ReadOnlySpan<byte> raw = context.Reader.ReadBytes(context.Reader.Remaining);
         int textLength = raw.Length > 0 ? raw.Length - 1 : 0;
         string decoded = DecodeEventText(context, raw[..textLength], out string? inlineSpeaker, out int autoAdvanceFrames, out int bust, out int choice, out List<int>? pageHolds);
-        bool goesOn = raw[..textLength].IndexOf((byte)0x15) >= 0 && autoAdvanceFrames == 120;
+        bool goesOn = (raw[..textLength].IndexOf((byte)0x15) >= 0 || raw[..textLength].IndexOf((byte)0x14) >= 0) && autoAdvanceFrames == 120;
         WaitingForMessage = !goesOn;
         // a speaker named once in a scene keeps the name: the Hobgob Boss's later lines carry no header of their own
         if (!string.IsNullOrEmpty(inlineSpeaker) && _speakerId >= 0) _speakerNames[_speakerId] = inlineSpeaker;
@@ -905,9 +929,12 @@ public sealed class Wild3EventVm
 
     private void OpStageHook(ScriptContext context)
     {
-        ushort hook = context.Reader.ReadUInt16();
+        ushort rawHook = context.Reader.ReadUInt16();
+        // STG/STGEVTP.BIN +0x86dc takes |hookId| before indexing the 1-based stride-8 table at 0x002EBEB0 (2001..2177).
+        short signedHook = unchecked((short)rawHook);
+        int hook = signedHook == short.MinValue ? rawHook : Math.Abs((int)signedHook);
         LastStageHook = hook;
-        OnStageHook?.Invoke(hook);
+        OnStageHook?.Invoke((ushort)hook);
         int v1 = context.Variables.Count > 1 ? context.Variables[1] : 0;
         int v2 = context.Variables.Count > 2 ? context.Variables[2] : 0;
         int v3 = context.Variables.Count > 3 ? context.Variables[3] : 0;
@@ -918,8 +945,70 @@ public sealed class Wild3EventVm
         // Hook 2005 is not a letterbox: the retail longplay shows no bars through the D50 opening, which calls it.
         switch (hook)
         {
+            case 2001:
+                // SCUS_972.03 0x001a43b0: clears V[0] when field input bit 0x00800000 is set.
+                if ((FieldInputFlags & 0x00800000) != 0 && context.Variables.Count > 0)
+                    context.Variables[0] = 0;
+                break;
             case 2002:
                 context.Host.SetCameraPoint(v1 == 1, v2, v3, v4, 0);
+                break;
+            case 2026:
+                // SCUS_972.03 0x001a6c90: sets PendingStageModule (0x664898) and PendingStageSlice (0x66489A) when != -1.
+                if (v1 != -1) PendingPreloadStageModule = v1;
+                if (v2 != -1) PendingPreloadMapSlice = v2;
+                break;
+            case 2057:
+                // SCUS_972.03 0x0012ecd0: cancels/resets all active field tools (0x664600..0x6647DC).
+                ActiveFieldToolsCleared = true;
+                RadarActive = false;
+                break;
+            case 2061:
+                // SCUS_972.03 0x001aa9f0: repositions player (V[1]==0) or actor V[1] to (V[2], V[3], V[4]) and rot V[5], skipping -1.
+                if (v5 != -1)
+                {
+                    if (v1 >= 0 && v1 < _actorFacings.Length) _actorFacings[v1] = v5;
+                    context.Host.FaceActor(v1, v5);
+                }
+                break;
+            case 2088:
+                // SCUS_972.03 0x001b1080: Radar/Search control (V[1]==1 trigger, V[1]==2 query -> V[0], else clear).
+                if (context.Variables.Count > 0) context.Variables[0] = 0;
+                if (v1 == 1) RadarActive = true;
+                else if (v1 == 2)
+                {
+                    if (RadarActive && context.Variables.Count > 0) context.Variables[0] = 1;
+                }
+                else RadarActive = false;
+                break;
+            case 2109:
+                // SCUS_972.03 0x001b5400: clears V[0] when input cancel bit 0x0800 is set.
+                if ((FieldInputFlags & 0x0800) != 0 && context.Variables.Count > 0)
+                    context.Variables[0] = 0;
+                break;
+            case 2130:
+                // SCUS_972.03 0x001b7db0 -> 0x001a0940: plays sound effect V[1] (bank 0x81 if V[2]==0 else 0x01).
+                context.Host.PlaySound(new WildArmsSound(0, v1, 127, 0));
+                break;
+            case 2142:
+                // SCUS_972.03 0x001ba800: queries field interaction readiness into V[0] (1 when idle/interactive, else 0).
+                if (context.Variables.Count > 0)
+                    context.Variables[0] = FieldInteractive ? 1 : 0;
+                break;
+            case 2171:
+                // SCUS_972.03 0x001c38c0: sets/clears player+0x160 bit 2 from V[1] != 0.
+                PlayerFlagBit2 = v1 != 0;
+                break;
+            case 2175:
+                // SCUS_972.03 0x001c3ae0: checks whether party slot V[1] (0..3) is active & alive -> V[9] = 1 or 0.
+                if (context.Variables.Count > 9)
+                {
+                    bool alive = _world is not null
+                        && v1 >= 0 && v1 < 4 && v1 < _world.Party.Count
+                        && _world.Party[v1].Hp > 0
+                        && !_world.Party[v1].Status.HasFlag(Wild3Status.Bronze);
+                    context.Variables[9] = alive ? 1 : 0;
+                }
                 break;
             case 2006:
                 context.Host.SetCameraPoint(v1 == 1, v2, v3, v4, v5);
@@ -1519,7 +1608,49 @@ public sealed class Wild3EventVm
                         at++;
                     }
                     break;
-                case 0x05:
+                case 0x05: // <05>D: retail item name substitution from script variable V[D] (607x across all 78 stages)
+                    if (at + 1 < text.Length && text[at + 1] >= (byte)'0' && text[at + 1] <= (byte)'9')
+                    {
+                        int varIndex = text[at + 1] - (byte)'0';
+                        int itemId = varIndex < context.Variables.Count ? context.Variables[varIndex] : _accumulator;
+                        if (_catalog is not null && itemId >= 0 && itemId < _catalog.ItemNames.Count && _catalog.ItemNames[itemId].Length > 0)
+                            builder.Append(_catalog.ItemNames[itemId]);
+                        else
+                            builder.Append($"Item #{itemId}");
+                        at += 2;
+                    }
+                    else
+                    {
+                        at++;
+                    }
+                    break;
+                case 0x0A: // <0A>D: retail DualShock 2 button prompt (0=Triangle, 1=Square, 2=Circle, 3=Cross, 4=L1, 5=L2, 6=R1, 7=R2, 8=Select, 9=Start)
+                    if (at + 1 < text.Length && text[at + 1] >= (byte)'0' && text[at + 1] <= (byte)'9')
+                    {
+                        int btn = text[at + 1] - (byte)'0';
+                        builder.Append(btn switch
+                        {
+                            0 => "Triangle",
+                            1 => "Square",
+                            2 => "Circle",
+                            3 => "Cross",
+                            4 => "L1",
+                            5 => "L2",
+                            6 => "R1",
+                            7 => "R2",
+                            8 => "Select",
+                            9 => "Start",
+                            _ => "",
+                        });
+                        at += 2;
+                    }
+                    else
+                    {
+                        at++;
+                    }
+                    break;
+                case 0x0E: // Inline emphasis / highlight delimiter
+                case 0x17: // Inline center-align marker
                     at++;
                     break;
                 case 0x10:
@@ -1615,10 +1746,25 @@ public sealed class Wild3EventVm
                     at++;
                     if (at < text.Length && text[at] >= (byte)'0' && text[at] <= (byte)'9') choice = text[at++] - (byte)'0';
                     break;
+                case 0x14: // Inline auto-close/continue marker (195x across stages)
                 case 0x15: // Inline auto-close/continue marker
                     at++;
                     if (autoAdvanceFrames == 0) autoAdvanceFrames = 120;
                     break;
+                case 0x1E: // <1E>NNNN: inline notice/chime SFX ID (209x across stages, e.g. <1E>0170*Gimel Coins...)
+                {
+                    at++;
+                    int sfxId = 0, digits = 0;
+                    while (at < text.Length && digits < 4 && text[at] >= (byte)'0' && text[at] <= (byte)'9')
+                    {
+                        sfxId = sfxId * 10 + (text[at] - (byte)'0');
+                        at++;
+                        digits++;
+                    }
+                    if (digits > 0)
+                        context.Host.PlaySound(new WildArmsSound(0, sfxId, 127, 0));
+                    break;
+                }
                 default:
                     if (((c >= 0x81 && c <= 0x9F) || (c >= 0xE0 && c <= 0xFC)) && at + 1 < text.Length)
                     {

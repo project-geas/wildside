@@ -4198,6 +4198,87 @@ public partial class BoundaryContracts : Node
                 if (!escRes.Succeeded || w48.Party[0].Fp != 13 || b48.Outcome != Wild3BattleOutcome.Escaped)
                     throw new InvalidOperationException($"Escape (#55) mismatch: ok={escRes.Succeeded}, fp={w48.Party[0].Fp}, outcome={b48.Outcome}.");
             }
+            // Retail Event VM text control codes (<05>D item name, <0A>D DualShock 2 button, <1E>NNNN chime SFX, <02>D zero preservation, <14> auto-continue)
+            // and stride-8 0x002EBEB0 global stage hooks (2001, 2026, 2057, 2061, 2088, 2109, 2130, 2142, 2171, 2175, negative hook normalization)
+            {
+                var wVm = new Wild3World(Wild3World.RetailFlagCount);
+                wVm.Party.Add(new Wild3PartyMember("Virginia", 5, 120, 0, 20, 12, 5));
+                wVm.Party.Add(new Wild3PartyMember("Jet", 5, 110, 0, 18, 11, 4) { Hp = 0 }); // KO'd
+                var recHost = new RecordingHost();
+                var vm = new Wild3EventVm(wVm);
+                var mach = vm.Create(recHost, variableCount: 32, instructionBudget: 256);
+                var textBytes = new System.Collections.Generic.List<byte>();
+                textBytes.Add(0x06);
+                textBytes.AddRange(System.Text.Encoding.ASCII.GetBytes("\x1e" + "0170\x17\x06" + "1\x16" + "3\x05" + "1\x16" + "1 x \x02" + "3 (\x02" + "2%): Press \x0a" + "2, \x0a" + "3, \x0a" + "4/\x0a" + "6, \x0a" + "7\x14"));
+                textBytes.Add(0x00);
+                void EmitHook(short id)
+                {
+                    textBytes.Add(0x0E);
+                    textBytes.Add((byte)(id & 0xFF));
+                    textBytes.Add((byte)((id >> 8) & 0xFF));
+                }
+                EmitHook(2026);
+                EmitHook(2130);
+                EmitHook(2142);
+                EmitHook(2171);
+                EmitHook(2175);
+                EmitHook(2061);
+                textBytes.Add(0x00);
+
+                var prog = new ScriptProgram(Wild3EventVm.Name, "vm-text-hooks", 0x00700000, textBytes.ToArray(), [0], 0);
+                mach.Variables[1] = 0;
+                mach.Variables[2] = 0;
+                mach.Variables[3] = 5;
+                mach.Variables[4] = 100;
+                mach.Variables[5] = 1024;
+                mach.Start(prog, 0);
+                mach.Run();
+                if (recHost.Messages.Count != 1)
+                    throw new InvalidOperationException($"Expected 1 message from text control test, got {recHost.Messages.Count}.");
+                string msg = recHost.Messages[0].Text;
+                if (msg != "Item #0 x 5 (0%): Press Circle, Cross, L1/R1, R2")
+                    throw new InvalidOperationException($"Decoded event text mismatch: got '{msg}'.");
+                if (recHost.Sounds.Count < 2 || recHost.Sounds[0].Sound != 170)
+                    throw new InvalidOperationException($"Expected <1E>0170 to emit SFX 170 and hook 2130 to emit SFX, got {recHost.Sounds.Count} sounds.");
+                if (vm.PendingPreloadStageModule != 0 || vm.PendingPreloadMapSlice != 0)
+                    throw new InvalidOperationException($"Hook 2026 preload mismatch: mod={vm.PendingPreloadStageModule}, slice={vm.PendingPreloadMapSlice}.");
+                if (mach.Variables[0] != 1)
+                    throw new InvalidOperationException($"Hook 2142 expected V[0]=1 when FieldInteractive=true, got {mach.Variables[0]}.");
+                if (vm.PlayerFlagBit2)
+                    throw new InvalidOperationException("Hook 2171 with V[1]=0 expected PlayerFlagBit2=false.");
+                if (mach.Variables[9] != 1)
+                    throw new InvalidOperationException($"Hook 2175 for alive Virginia (slot 0) expected V[9]=1, got {mach.Variables[9]}.");
+                if (vm.ActorFacing(0) != 1024)
+                    throw new InvalidOperationException($"Hook 2061 expected ActorFacing(0)=1024, got {vm.ActorFacing(0)}.");
+
+                var bytes2 = new System.Collections.Generic.List<byte>();
+                void EmitHook2(short id) { bytes2.Add(0x0E); bytes2.Add((byte)(id & 0xFF)); bytes2.Add((byte)((id >> 8) & 0xFF)); }
+                EmitHook2(2088); // V[1]=1 -> RadarActive=true
+                EmitHook2(2175); // V[1]=1 -> Jet is KO -> V[9]=0
+                EmitHook2(2171); // V[1]=1 -> PlayerFlagBit2=true
+                bytes2.Add(0x00);
+                var prog2 = new ScriptProgram(Wild3EventVm.Name, "vm-hooks-2", 0x00700000, bytes2.ToArray(), [0], 0);
+                mach.Variables[1] = 1;
+                mach.Start(prog2, 0);
+                mach.Run();
+                if (!vm.RadarActive || mach.Variables[9] != 0 || !vm.PlayerFlagBit2)
+                    throw new InvalidOperationException($"Hooks 2088/2175/2171 mismatch: radar={vm.RadarActive}, alive={mach.Variables[9]}, bit2={vm.PlayerFlagBit2}.");
+
+                var bytes3 = new System.Collections.Generic.List<byte>();
+                void EmitHook3(short id) { bytes3.Add(0x0E); bytes3.Add((byte)(id & 0xFF)); bytes3.Add((byte)((id >> 8) & 0xFF)); }
+                EmitHook3(2088);  // V[1]=2 -> queries RadarActive -> V[0]=1
+                EmitHook3(2001);  // FieldInputFlags has 0x00800000 -> clears V[0]=0
+                EmitHook3(-2088); // negative hook id normalized to 2088
+                EmitHook3(2057);  // clears RadarActive & sets ActiveFieldToolsCleared
+                bytes3.Add(0x00);
+                var prog3 = new ScriptProgram(Wild3EventVm.Name, "vm-hooks-3", 0x00700000, bytes3.ToArray(), [0], 0);
+                vm.FieldInputFlags = 0x00800000;
+                mach.Variables[1] = 2;
+                mach.Start(prog3, 0);
+                mach.Run();
+                if (vm.RadarActive || !vm.ActiveFieldToolsCleared || vm.LastStageHook != 2057)
+                    throw new InvalidOperationException($"Hooks -2088/2057 mismatch: radar={vm.RadarActive}, cleared={vm.ActiveFieldToolsCleared}.");
+            }
             GD.Print("BOUNDARY_CONTRACTS_OK: the script libraries name no engine type; the interpreter runs, budgets, calls and faults with the script address; the scanner lists the opcodes a program uses");
             GetTree().Quit(0);
         }
