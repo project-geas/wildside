@@ -39,7 +39,9 @@ public readonly record struct Wild3ActionRecord(
 
 /// <summary>
 /// One 20-byte ARM tune-up level entry from the executable's table at <c>0x004DD690</c> (4 Drifters x 16 levels,
-/// read by <c>0x2934E4</c>): SHT/HIT/BLT/CRT/WGT stat value and Gella upgrade cost at each level 0..15.
+/// read by <c>0x291D70..0x293770</c>): SHT (+0), HIT (+4), BLT (+8), WGT (+12, Gatling FP reduction 0..15), and
+/// CRT (+16, displayed as tenths via <c>%d.%d</c>) stat values and base Gella upgrade costs (multiplied by 10 at
+/// <c>0x291DE0..0x29209C</c> and passed through <see cref="Wild3Executable.EffectiveBuyPrice"/>).
 /// </summary>
 public readonly record struct Wild3ArmTuneUpEntry(
     ushort Shot,
@@ -48,10 +50,10 @@ public readonly record struct Wild3ArmTuneUpEntry(
     ushort HitCost,
     ushort Bullets,
     ushort BulletsCost,
-    ushort Critical,
-    ushort CriticalCost,
     ushort Weight,
-    ushort WeightCost);
+    ushort WeightCost,
+    ushort Critical,
+    ushort CriticalCost);
 
 /// <summary>
 /// One 8-byte Guardian Medium percentage stat modifier entry from <c>0x004DD5C0</c> (read by <c>0x18D540</c>):
@@ -412,6 +414,14 @@ public sealed class Wild3Executable
         int p = Math.Min(9_999_999, Math.Abs(rawPrice));
         return hasDiscountItem ? p / 2 : p;
     }
+
+    /// <summary>
+    /// Retail ARM Meister upgrade Gella cost (<c>SCUS_972.03 0x00291DE0..0x0029209C</c>):
+    /// multiplies the 16-bit table cost from <c>0x004DD690</c> by 10 and applies <see cref="EffectiveBuyPrice"/>
+    /// (50% discount when item <c>#154</c> is held).
+    /// </summary>
+    public static int RetailArmUpgradeCost(ushort tableCost, bool hasDiscountItem = false) =>
+        EffectiveBuyPrice(tableCost * 10, hasDiscountItem);
 
     /// <summary>
     /// All 4 Drifters' 16-level ARM tune-up tables from <c>0x004DD690</c> (<c>0x2934E4</c>): level 0 holds each

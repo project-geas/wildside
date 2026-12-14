@@ -1589,6 +1589,8 @@ public partial class StageSceneContracts : Node
                 || exe.ArmTuneUpTable[0][0] != new Wild3ArmTuneUpEntry(8, 0, 16, 0, 5, 0, 0, 0, 2, 0)
                 || exe.ArmTuneUpTable[0][1] != new Wild3ArmTuneUpEntry(15, 150, 32, 60, 6, 90, 1, 15, 3, 30)
                 || exe.ArmTuneUpTable[0][15].Shot != 120 || exe.ArmTuneUpTable[0][15].ShotCost != 33750
+                || exe.ArmTuneUpTable[0][15].Weight != 15 || exe.ArmTuneUpTable[0][15].WeightCost != 3375
+                || exe.ArmTuneUpTable[0][15].Critical != 17 || exe.ArmTuneUpTable[0][15].CriticalCost != 6750
                 || exe.ArmTuneUpTable[1][0].Bullets != 4 || exe.ArmTuneUpTable[2][0].Bullets != 2 || exe.ArmTuneUpTable[3][0].Bullets != 3)
                 throw new InvalidOperationException("Wild3Executable.ArmTuneUpTable did not match 0x004DD690.");
             if (exe.MediumStatBonuses.Count != 26

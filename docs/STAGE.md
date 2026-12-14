@@ -2421,3 +2421,17 @@ from `batld04`; its source in the common VU1/GS path remains open.
     added `PartyCurseArcana` (doubles target vulnerability percentages capped at `100%`), `PartyRequiemArcana` (instant
     defeat on Undead via `UndeadRate`), `PartySynchronizerArcana` (binds enemy to caster via `SynchronizerRate`), and
     wired `EffectiveVulnerability` into `PartyGravity`, `PartyWeakenArcana`, `PartyDispelArcana`, and `PartyExploder`.
+- **Retail ARM Tune-Up (`0x004DD690`, `0x291D70`), Gatling WGT Cost (`0x222980`, `0x2EF6B0`), & Multi-Pellet Hit/Evade (`0x2040E0..0x204698`, `0x2128B4`) (Wave 25)**:
+  - **ARM Tune-Up Column Order, `x10` Gella Costs, & Level-Up Persistence (`0x004DD690`, `0x291D70..0x293770`)**:
+    fixed `Wild3ArmTuneUpEntry` column order so `Weight` (`+12`, `0..15`) and `Critical` (`+16`, tenths displayed
+    `%d.%d`) match `SCUS_972.03`; `Wild3Executable.RetailArmUpgradeCost` multiplies table costs by `10` and applies
+    item `#154` 50% discount (`0x18CF00`); `UpgradeArmStat` updates `ArmPower`/`ArmAim` (persisting across
+    `ApplyLevelUp`) without mutating `RFX` on `Weight`; added retail single-stat `ResetArmStat` (`0x292938`); bumped
+    `SaveVersion` to `23` to persist `CritLevel`/`ArmPower`/`ArmAim`.
+  - **Gatling WGT FP Cost per Bullet (`0x222980`, `0x2EF6B0`)**: added `Wild3Battle.RetailGatlingFpPerBullet`
+    (`20/25/25/30 - WeightLevel` for Virginia/Jet/Clive/Gallows), `RetailGatlingShotCount`, and `PartyRetailGatling`.
+  - **Foot-Battle Hit/Evade & Drifter Multi-Pellet Scaling (`0x2040E0..0x204698`, `0x2128B4..0x2129C8`)**:
+    `RetailHitPercent` (`0` at `EVA >= 999`, `100` at `EVA <= 0`, else `(AIM * 100) / EVA`), `RetailPelletCount`
+    (`2/6/1/8`), and `RetailScalePelletDamage` (Virginia 1-hit `7/10`, Jet `hits/6`, Gallows `hits/8`) wired into
+    `PartyAttack` (`LastAttackHitsLanded`), while `EnemyAttack` uses `0x204488` + 3% dodge floor (`rand() % 100 < 97`)
+    in foot/horseback battles and `0x214DF8` (`rand() % 1000 < 900 + AIM - EVA`) in Sandcraft/Lombardia battles.
