@@ -2497,3 +2497,16 @@ from `batld04`; its source in the common VU1/GS path remains open.
     `#50 Gella Boost` (`4x` combined), updated `ClearBattleOnlyStatuses` to clear all 6 battle-only statuses
     (`Sleep/Confusion/Paralysis/Glass/Bronze/Fallen`) while preserving only `Amnesia/Disease/Poison/Misery`, and revived
     KO'd Drifters to `1 HP` with `KoCount++` at victory (`0x00234218`, `0x0018E3C0`).
+
+- **Retail Event VM Global Hooks (`0x002EBEB0`), All 11 `OpSubsystem` Menus (`0x1770A0`), `OpWait` Sync Modes (`0x173F60`), & Cutscene Battle Actions (`0x177250`/`0x1772E0`) (Event VM Hooks & Subsystems)**:
+  - **Global Stage Hook Table (`0x002EBEB0`, 177 hooks `2001..2177`)**: implemented retail hooks in `Wild3EventVm` & `Wild3World` —
+    `2128` (`0x1B7CA0`, 62 calls) & `2139` (`0x1BA640`) 99-cap multi-item stack grant writing `V[9]=1/0` (replacing erroneous control lock),
+    `2129` (`0x1B7D50`, 199 calls) key-item (`0x800C`, `Flags1 & 0x40`) vs normal item (`0x800B`) fanfare SFX,
+    `2038` (`0x1A82B0`, 74 calls) & `2047` (`0x1A8BF0`, 34 calls) 4-slot party roster & leader set/get,
+    `2119` (`0x1B6FE0`) & `2174` (`0x1C3A50`) field leader switch,
+    `2043` (`0x1A88F0`, 48 calls) `V[1]=MapSlice` & `2118` (`0x1B6FC0`, 56 calls) `V[107]=StageModule`,
+    `2106` (`0x1B52C0`, 45 calls) full party rest restore & `2117` (`0x1B6F90`, 23 calls) forced Luck re-roll using the exact 3×5×7 Luck transition table (`0x002E9D40`, `0x18C600`),
+    `2125` (`0x1B7920`) Sandcraft/Lombardia mount query, `2063` (`0x1AB270`) clock query, and
+    `2131` (`0x1B7E00` -> `0x172820`, 23 calls) 50-tick `V[104]` (`0x80B`) & 100-tick Secret Garden `V[103]` (`0x740`) advance.
+  - **All 11 Retail `OpSubsystem` (`0x21`, `0x1770A0`, `0x004DA090`) Menus**: mapped `0` Name Entry, `1` Secret Garden, `2` Save/Load Memory Card, `3` Shop, `4` Music Box/Sound Test, `5` ARM Meister Tune-Up, `6` Sandcraft Parts, `7` Guardian Lord Medium Vitalize, `8` Gunner's Heaven Arena, `9` Train/Station Travel, and `10` EX File/Clear Save, and paused script execution while any scripted overlay is open.
+  - **`OpWait` (`0x0D`, `0x173F60`) & Cutscene Battle Actions (`0x22`/`0x23`, `0x177250`/`0x1772E0`)**: wired `-10` (`0x119B20`, 2,218 calls) all-actor path sync, `-13` (`0x119C90`) single-actor path sync, `-8` (`0x17415C`) `V[arg]!=0` sync, and `-14` timed wait; fixed `0x22`/`0x23` so scripted in-cutscene battle action demos (Clive Lock On `#389`, Lombardia `#117`, etc.) emit cutscene effects instead of launching random battles or corrupting `ActiveLeaderIndex`; guarded headless viewport texture capture in `StageScene.StartBattleOverlay`.

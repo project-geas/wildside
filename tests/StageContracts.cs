@@ -1480,6 +1480,10 @@ public partial class StageContracts : Node
                 }
             }
 
+            // Retail Event VM Hooks & Subsystems: verify SCUS_972.03 ItemRecords Flags1 key-item bit (0x40, read by Hook 2129 at 0x1B7D50).
+            if ((executable.ItemRecords[0].Flags1 & 0x40) != 0 || (executable.ItemRecords[95].Flags1 & 0x40) == 0)
+                throw new InvalidOperationException("SCUS_972.03 item table key-item bit (Flags1 & 0x40) mismatch for Heal Berry (0) vs Migrant Seal (95).");
+
             GD.Print($"STAGE_CONTRACTS_OK: {stages.Count} stage modules and the event data header read from the installed disc; "
                 + $"{scriptHeaders.Count} script headers and {programGroups.Count} programs; "
                 + $"{eventData.Images.Count} stage images; the first holds {worldScript.Instructions.Count} instructions and {eventImage.Records.Count} records, {withText} of them with the game's own text; "

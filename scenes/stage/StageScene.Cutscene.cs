@@ -1151,12 +1151,12 @@ public partial class StageScene
     }
 
     private bool IsActorTrackBusy(int actorId) =>
-        _actorTracks.TryGetValue(actorId, out ActiveActorTrack? t) && (t.Moving || t.Rotating || t.AnimTimer > 0f);
+        _actorTracks.TryGetValue(actorId, out ActiveActorTrack? t) && (t.Moving || t.Rotating || t.AnimTimer > 0f || t.DelayTimer > 0f);
 
     private bool AnyActorTrackBusy()
     {
         foreach (ActiveActorTrack t in _actorTracks.Values)
-            if (t.Moving || t.Rotating || t.AnimTimer > 0f) return true;
+            if (t.Moving || t.Rotating || t.AnimTimer > 0f || t.DelayTimer > 0f) return true;
         return false;
     }
 
@@ -1308,16 +1308,18 @@ public partial class StageScene
 
     private bool IsScriptWaitSatisfied(Wild3EventVm vm)
     {
-        if (NameEntryOpen) return false;
-        // the field's script stands still while a battle it started is fought
-        if (BattleOverlayOpen) return false;
+        // The field's script stands still while any scripted overlay (Name Entry, Battle, Shop, Camp, Map, Puzzle) is open.
+        if (NameEntryOpen || BattleOverlayOpen || ShopOpen || CampMenuOpen || WorldMapOpen || PuzzleOverlayOpen)
+            return false;
         return vm.WaitMode switch
         {
             -1 => !_fadeActive && !_flashActive,
-            -2 or -6 => !IsActorTrackBusy(vm.WaitArg),
+            -2 or -6 or -13 => !IsActorTrackBusy(vm.WaitArg),
             -3 => _cameraTrack.EyeDuration <= 0f || _cameraTrack.EyeElapsed >= _cameraTrack.EyeDuration,
             -4 => _cameraTrack.TargetDuration <= 0f || _cameraTrack.TargetElapsed >= _cameraTrack.TargetDuration,
             -5 => true,
+            -8 => ReadScriptRegister(vm.WaitArg) != 0,
+            -10 => !AnyActorTrackBusy(),
             _ => true,
         };
     }
@@ -1955,19 +1957,59 @@ public partial class StageScene
         _openingTitleOverlay.Modulate = new Color(1f, 1f, 1f, 0f);
     }
 
+    /// <summary>
+    /// Dispatches all 11 retail <c>OpSubsystem</c> (<c>0x21</c>, <c>SCUS_972.03 0x1770A0</c>) menus:
+    /// 0=Name Entry, 1=Secret Garden, 2=Save/Load Memory Card, 3=Shop, 4=Music Box/Sound Test,
+    /// 5=ARM Meister Tune-Up, 6=Sandcraft Parts, 7=Guardian Lord Medium Vitalize,
+    /// 8=Gunner's Heaven Arena, 9=Train/Station Travel, 10=EX File / Clear Game Save.
+    /// </summary>
     private void HandleScriptSubsystem(int subsystemId)
     {
         switch (subsystemId)
         {
             case 0:
-                // Enter Name: the script names the Drifter in its variable 2 and the bust in its variable 3
+                // Enter Name (0x2296FC): the script names the Drifter in V[2] and the bust in V[3].
                 OpenNameEntry(ReadScriptRegister(2), ReadScriptRegister(3));
                 break;
             case 1:
-                if (!CampMenuOpen) ToggleCampMenu();
+                // Secret Garden (0x272160): Camp Page 2 (Garden & Quests).
+                OpenCampMenuOnPage(2);
                 break;
             case 2:
+                // Save / Load Memory Card (0x28DF68): Camp Page 3 (System & Save).
+                OpenCampMenuOnPage(3);
+                break;
+            case 3:
+                // Town / Black Market Shop (0x298F38).
                 OpenShop();
+                break;
+            case 4:
+                // Rolling Stone Music Box / Sound Test (0x27761C): Camp Page 3 (System & Audio).
+                OpenCampMenuOnPage(3);
+                break;
+            case 5:
+                // ARM Meister Tune-Up (0x292538): Camp Page 1 (ARM & Mediums).
+                OpenCampMenuOnPage(1);
+                break;
+            case 6:
+                // Sandcraft Parts & Upgrades (0x295330): Camp Page 2 (Transport & Quests).
+                OpenCampMenuOnPage(2);
+                break;
+            case 7:
+                // Guardian Lord Medium Vitalize (0x29D91C): Camp Page 1 (ARM & Mediums).
+                OpenCampMenuOnPage(1);
+                break;
+            case 8:
+                // Gunner's Heaven Arena Division (0x29DFCC): Camp Page 2 (Bounty & Quests).
+                OpenCampMenuOnPage(2);
+                break;
+            case 9:
+                // Train / Station Ticket Travel (0x29EA0C): Filgaia World Map travel selector.
+                if (!WorldMapOpen) ToggleWorldMap();
+                break;
+            case 10:
+                // EX File / Clear Game Save & EX New Game (0x2A7504): Camp Page 3 (EX File & Save).
+                OpenCampMenuOnPage(3);
                 break;
         }
     }

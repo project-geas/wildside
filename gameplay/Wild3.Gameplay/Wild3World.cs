@@ -610,6 +610,10 @@ public sealed class Wild3World(int valueCount)
     /// <summary>Index (0..3) of the current lead character on the field, determining the active field Tool.</summary>
     public int ActiveLeaderIndex { get; set; }
 
+    private readonly int[] _scriptPartySlots = [0, 1, 2, 3];
+    private bool _hasScriptPartySlots;
+    private int _scriptLeaderDrifterId = -1;
+
     /// <summary>
     /// Retail active field leader Drifter ID (<c>0x006648B0</c>, returned by event expression tag <c>0x22(0)</c> at
     /// <c>0x172024</c>): 0=Virginia, 1=Jet, 2=Clive, 3=Gallows.
@@ -618,11 +622,82 @@ public sealed class Wild3World(int valueCount)
     {
         get
         {
-            if (_party.Count == 0) return 0;
+            if (_party.Count == 0) return _scriptLeaderDrifterId >= 0 ? _scriptLeaderDrifterId : 0;
             int idx = Math.Clamp(ActiveLeaderIndex, 0, _party.Count - 1);
             int drifter = _party[idx].Drifter;
             return drifter >= 0 ? drifter : idx;
         }
+    }
+
+    /// <summary>
+    /// Sets the retail 4-slot party Drifter IDs (<c>0x6648A0..0x6648A3</c>) and active field leader
+    /// (<c>0x6648B0 = slot0</c>) for event hook <c>2038</c> (<c>SCUS_972.03 0x1A82B0</c>).
+    /// </summary>
+    public void SetScriptPartyRoster(int slot0, int slot1, int slot2, int slot3)
+    {
+        _scriptPartySlots[0] = slot0;
+        _scriptPartySlots[1] = slot1;
+        _scriptPartySlots[2] = slot2;
+        _scriptPartySlots[3] = slot3;
+        _hasScriptPartySlots = true;
+        if (slot0 >= 0)
+            SetActiveLeaderByDrifterId(slot0, requireInParty: false);
+    }
+
+    /// <summary>
+    /// Returns the retail active leader Drifter ID and 4-slot party roster (<c>0x6648B0</c>, <c>0x6648A0..0x6648A3</c>)
+    /// for event hook <c>2047</c> (<c>SCUS_972.03 0x1A8BF0</c>).
+    /// </summary>
+    public (int LeaderDrifterId, int Slot0, int Slot1, int Slot2, int Slot3) GetScriptPartyRoster()
+    {
+        if (_hasScriptPartySlots)
+            return (ActiveLeaderDrifterId, _scriptPartySlots[0], _scriptPartySlots[1], _scriptPartySlots[2], _scriptPartySlots[3]);
+        int SlotOf(int i) => i < _party.Count ? (_party[i].Drifter >= 0 ? _party[i].Drifter : i) : -1;
+        return (ActiveLeaderDrifterId, SlotOf(0), SlotOf(1), SlotOf(2), SlotOf(3));
+    }
+
+    /// <summary>
+    /// Switches the active field leader to <paramref name="drifterId"/> (0..3), matching event hooks <c>2119</c>
+    /// (<c>0x1B6FE0</c>, <paramref name="requireInParty"/>=true) and <c>2174</c> (<c>0x1C3A50</c>).
+    /// </summary>
+    public bool SetActiveLeaderByDrifterId(int drifterId, bool requireInParty)
+    {
+        if (drifterId < 0 || drifterId >= DrifterCount) return false;
+        if (requireInParty && _hasScriptPartySlots)
+        {
+            bool inSlots = false;
+            for (int i = 0; i < 4; i++)
+                if (_scriptPartySlots[i] == drifterId) { inSlots = true; break; }
+            if (!inSlots) return false;
+        }
+        int matchedIndex = -1;
+        for (int i = 0; i < _party.Count; i++)
+        {
+            int d = _party[i].Drifter >= 0 ? _party[i].Drifter : i;
+            if (d == drifterId) { matchedIndex = i; break; }
+        }
+        if (matchedIndex >= 0)
+        {
+            ActiveLeaderIndex = matchedIndex;
+            _scriptLeaderDrifterId = drifterId;
+            return true;
+        }
+        if (requireInParty) return false;
+        _scriptLeaderDrifterId = drifterId;
+        return true;
+    }
+
+    /// <summary>
+    /// Retail 99-cap item stack grant used by event hooks <c>2128</c> (<c>0x1B7CA0</c>) and <c>2139</c>
+    /// (<c>0x1BA640</c>): when <paramref name="force"/> is false, refuses the grant if <c>held + quantity &gt; 99</c>.
+    /// </summary>
+    public bool TryGiveItemStack(int itemId, int quantity, bool force = false)
+    {
+        if (itemId < 0 || itemId >= _items.Length || quantity <= 0) return false;
+        int held = _items[itemId];
+        if (!force && held + quantity > 99) return false;
+        _items[itemId] = Math.Min(99, held + quantity);
+        return true;
     }
 
     /// <summary>
@@ -1369,6 +1444,79 @@ public sealed class Wild3World(int valueCount)
         Gella -= cost;
         RestorePartyAtRest();
         return true;
+    }
+
+    // Exact retail 3x5x7 Luck transition probability table from SCUS_972.03 0x002E9D40 (read by 0x18C600):
+    // mode 0 = mild shift, mode 1 = balanced/Inn rest, mode 2 = guaranteed change (Hook 2117 / 0x18C710(2)).
+    // Each row sums to 16; column c (0..6) applies delta (c - 3) clamped to Wild3Luck 0..4.
+    private static readonly byte[] RetailLuckTransitionTable =
+    [
+        // mode 0
+        0, 0, 0, 9, 4, 3, 0,
+        0, 0, 1, 10, 3, 2, 0,
+        0, 1, 2, 10, 2, 1, 0,
+        0, 2, 3, 10, 1, 0, 0,
+        0, 3, 4, 9, 0, 0, 0,
+        // mode 1
+        0, 0, 0, 6, 6, 4, 0,
+        0, 0, 3, 5, 5, 3, 0,
+        0, 2, 4, 4, 4, 2, 0,
+        0, 3, 5, 5, 3, 0, 0,
+        0, 4, 6, 6, 0, 0, 0,
+        // mode 2
+        0, 0, 0, 0, 8, 5, 3,
+        0, 0, 4, 0, 6, 4, 2,
+        0, 2, 6, 0, 6, 2, 0,
+        2, 4, 6, 0, 4, 0, 0,
+        3, 5, 8, 0, 0, 0, 0,
+    ];
+
+    /// <summary>
+    /// Rolls a retail Luck tier transition (<c>SCUS_972.03 0x18C600</c>, table <c>0x002E9D40</c>) for
+    /// <paramref name="current"/> under <paramref name="mode"/> (0=mild, 1=rest, 2=forced change).
+    /// </summary>
+    public static Wild3Luck RetailRollLuckTransition(Wild3Luck current, int mode, Random rng)
+    {
+        int m = Math.Clamp(mode, 0, 2);
+        int cur = Math.Clamp((int)current, 0, 4);
+        int rowBase = (m * 5 + cur) * 7;
+        int roll = rng.Next(16) + 1;
+        int acc = 0;
+        int delta = 0;
+        for (int col = 0; col < 7; col++)
+        {
+            acc += RetailLuckTransitionTable[rowBase + col];
+            if (roll <= acc) { delta = col - 3; break; }
+        }
+        return (Wild3Luck)Math.Clamp(cur + delta, 0, 4);
+    }
+
+    /// <summary>Re-rolls Luck for every active party member using <see cref="RetailRollLuckTransition"/> (<c>0x18C710</c>, Hook <c>2117</c>).</summary>
+    public void RerollPartyLuck(int mode = 2, Random? rng = null)
+    {
+        Random r = rng ?? Random.Shared;
+        foreach (Wild3PartyMember m in _party)
+            m.Luck = RetailRollLuckTransition(m.Luck, mode, r);
+    }
+
+    /// <summary>
+    /// Performs retail Hook <c>2106</c> (<c>0x1B52C0</c>) full party restoration: clears ailments, refills HP/MP,
+    /// reloads ARM bullets, restores VIT to 100, rolls Luck (<c>0x18C600</c>), and refills ECN gauge (<c>0x18CE70</c>).
+    /// </summary>
+    public void FullRestoreAtScriptRest(Random? rng = null)
+    {
+        Random r = rng ?? Random.Shared;
+        foreach (Wild3PartyMember m in _party)
+        {
+            m.KoCount = 0; // SCUS_972.03 0x001B5320: Inn rest clears KO Max HP penalty counter
+            m.Hp = m.MaxHp;
+            m.Mp = m.MaxMp;
+            m.Status = Wild3Status.None;
+            m.Bullets = m.MaxBullets;
+            m.Vit = 100;
+            m.Luck = RetailRollLuckTransition(m.Luck, 1, r);
+        }
+        EncounterGauge = EncounterGaugeLimit;
     }
 
     private void RestorePartyAtRest()

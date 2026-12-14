@@ -1024,6 +1024,9 @@ public partial class StageScene : Node3D
         if (StageSlice < 0 && _map is not null)
             StageSlice = ResolveFirstOwnMapSlice(interpreter.EventData.ImageAt(Stage.Index), Stage.Index, _map.Slices.Count);
 
+        _content.World.StageModule = Stage.Index;
+        if (StageSlice >= 0) _content.World.MapSlice = StageSlice;
+
         _eventPoints = _map is { } pointMap && StageSlice >= 0 && StageSlice < pointMap.Slices.Count
             ? pointMap.EventPoints(pointMap.Slices[StageSlice]) : [];
         _contactEntry = -1;
@@ -1732,7 +1735,7 @@ public partial class StageScene : Node3D
         _stageSfxBank = _content.LoadStageSfxBank(Stage.Index);
         if (!preserveLiveEvent)
         {
-            var eventVm = new Wild3EventVm(_content.World, catalog: _content.Catalog);
+            var eventVm = new Wild3EventVm(_content.World, catalog: _content.Catalog, itemRecords: _content.Executable?.ItemRecords);
             eventVm.OnStageHook = HandleStageHook;
             ScriptOpcodeScan eventScan = eventVm.ScanAll(interpreter.EventData);
             int implemented = eventScan.Usages.Count(usage => usage.Implemented);
@@ -3024,6 +3027,15 @@ public partial class StageScene : Node3D
             ? $"Tended Secret Garden ({_content.World.ReadyGardenPlots} plot(s) READY to harvest)!"
             : "Tended Secret Garden (growth +1).";
         RefreshCampMenu();
+    }
+
+    /// <summary>Opens the Camp Menu directly on <paramref name="page"/> (0=Status, 1=ARM &amp; Mediums, 2=Garden &amp; Quests, 3=System &amp; Save).</summary>
+    public void OpenCampMenuOnPage(int page)
+    {
+        _campPage = Math.Clamp(page, 0, 3);
+        _campStatus = "";
+        if (!CampMenuOpen) ToggleCampMenu();
+        else RefreshCampMenu();
     }
 
     /// <summary>Switches between the 4 Camp Menu pages (0=Status, 1=ARM &amp; Mediums, 2=Garden &amp; Quests, 3=System &amp; Save).</summary>
@@ -5319,8 +5331,8 @@ public partial class StageScene : Node3D
             _bgmPlayer.StreamPaused = true;
         if (_compassPanel is not null) _compassPanel.Visible = false;
         if (_ecnLabel is not null) _ecnLabel.Visible = false;
-        // the field's last picture, which the battle opens by shattering
-        Image? fieldPicture = GetViewport().GetTexture()?.GetImage();
+        // the field's last picture, which the battle opens by shattering (skip dummy texture fetch in headless mode)
+        Image? fieldPicture = DisplayServer.GetName() == "headless" ? null : GetViewport().GetTexture()?.GetImage();
         Vector2 shatterFocus = GetViewport().GetVisibleRect().Size * 0.5f;
         if (_field.Camera is { } focusCamera && _field.Actors.TryGetValue("0", out Node3D? focusActor) && !focusCamera.IsPositionBehind(focusActor.GlobalPosition))
             shatterFocus = focusCamera.UnprojectPosition(focusActor.GlobalPosition + new Vector3(0f, 40f, 0f));
