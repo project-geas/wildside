@@ -2996,23 +2996,24 @@ public partial class BattleScene : Control
     private void StartAnimatedRoundExecution()
     {
         if (Battle is not { } battle) return;
+        // Order animated round steps directly from Wild3Battle.GetTurnOrder() so Quick/Slow, #34 SOS RFX Boost,
+        // Horseback 1.25x RFX, Accelerator, and Preemptive/Ambush/Surrounded initiative match retail turn order.
         var steps = new List<BattleExecStep>();
+        var queuedByMember = new Dictionary<int, Wild3QueuedCommand>();
         foreach (Wild3QueuedCommand q in _queuedCommands)
+            if (q.MemberIndex >= 0 && q.MemberIndex < _content.World.Party.Count) queuedByMember[q.MemberIndex] = q;
+        foreach (Wild3TurnActor actor in battle.GetTurnOrder())
         {
-            if (q.MemberIndex < 0 || q.MemberIndex >= _content.World.Party.Count) continue;
-            Wild3PartyMember pm = _content.World.Party[q.MemberIndex];
-            if (pm.Hp <= 0) continue;
-            int rfx = pm.Rfx + Wild3World.ResolveGear(pm.EquippedGearId).BonusRfx + Wild3World.TotalMediumBonus(pm, _content.Executable?.MediumStatBonuses).Rfx + _cfRng.Next(-3, 4);
-            steps.Add(new BattleExecStep(true, q.MemberIndex, q.Kind, q.TargetIndex, q.Param, rfx));
+            if (actor.IsParty)
+            {
+                if (queuedByMember.TryGetValue(actor.Index, out Wild3QueuedCommand q))
+                    steps.Add(new BattleExecStep(true, q.MemberIndex, q.Kind, q.TargetIndex, q.Param, actor.Reflex));
+            }
+            else
+            {
+                steps.Add(new BattleExecStep(false, actor.Index, Wild3BattleCommandKind.Attack, 0, 0, actor.Reflex));
+            }
         }
-        for (int ei = 0; ei < battle.Enemies.Count; ei++)
-        {
-            Wild3Enemy en = battle.Enemies[ei];
-            if (!en.Alive) continue;
-            int rfx = en.Reflex + _cfRng.Next(-3, 4);
-            steps.Add(new BattleExecStep(false, ei, Wild3BattleCommandKind.Attack, 0, 0, rfx));
-        }
-        steps.Sort((a, b) => b.Reflex.CompareTo(a.Reflex));
         _queuedCommands.Clear();
         _execQueue.Clear();
         foreach (BattleExecStep st in steps) _execQueue.Enqueue(st);

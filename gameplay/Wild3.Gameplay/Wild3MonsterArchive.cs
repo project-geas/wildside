@@ -55,14 +55,18 @@ public readonly record struct Wild3ElementAffinities(
     Wild3Affinity Wind = Wild3Affinity.Normal,
     Wild3Affinity Earth = Wild3Affinity.Normal,
     Wild3Affinity Light = Wild3Affinity.Normal,
-    Wild3Affinity Dark = Wild3Affinity.Normal)
+    Wild3Affinity Dark = Wild3Affinity.Normal,
+    Wild3Affinity Ice = Wild3Affinity.Normal,
+    Wild3Affinity Thunder = Wild3Affinity.Normal)
 {
     public Wild3Affinity Of(Wild3Element element) => element switch
     {
         Wild3Element.Fire => Fire,
-        Wild3Element.Water => Water,
-        Wild3Element.Wind => Wind,
+        Wild3Element.Ice => Ice,
         Wild3Element.Earth => Earth,
+        Wild3Element.Wind => Wind,
+        Wild3Element.Water => Water,
+        Wild3Element.Thunder => Thunder,
         Wild3Element.Light => Light,
         Wild3Element.Dark => Dark,
         _ => Wild3Affinity.Normal,
@@ -302,16 +306,21 @@ public sealed class Wild3MonsterArchive
             : (raw & 2) != 0 ? Wild3Affinity.Resist
             : (raw & 1) != 0 ? Wild3Affinity.Weak
             : Wild3Affinity.Normal;
+        // SCUS_972.03 0x00201450 & 0x00202A10..0x00202F60: exact 8-element BTLMON.BIN +0x48..+0x56 order:
+        // +0x48 Fire (0x01), +0x4A Ice (0x02), +0x4C Earth (0x04), +0x4E Wind (0x08),
+        // +0x50 Water (0x10), +0x52 Thunder (0x20), +0x54 Light (0x40), +0x56 Dark (0x80).
         var aff = new Wild3ElementAffinities(
             Fire: ToAffinity(BinaryPrimitives.ReadUInt16LittleEndian(s.Slice(0x48, 2))),
-            Water: ToAffinity(BinaryPrimitives.ReadUInt16LittleEndian(s.Slice(0x4A, 2))),
-            Wind: ToAffinity(BinaryPrimitives.ReadUInt16LittleEndian(s.Slice(0x4C, 2))),
-            Earth: ToAffinity(BinaryPrimitives.ReadUInt16LittleEndian(s.Slice(0x4E, 2))),
-            Light: ToAffinity(BinaryPrimitives.ReadUInt16LittleEndian(s.Slice(0x52, 2))),
-            Dark: ToAffinity(BinaryPrimitives.ReadUInt16LittleEndian(s.Slice(0x54, 2))));
+            Water: ToAffinity(BinaryPrimitives.ReadUInt16LittleEndian(s.Slice(0x50, 2))),
+            Wind: ToAffinity(BinaryPrimitives.ReadUInt16LittleEndian(s.Slice(0x4E, 2))),
+            Earth: ToAffinity(BinaryPrimitives.ReadUInt16LittleEndian(s.Slice(0x4C, 2))),
+            Light: ToAffinity(BinaryPrimitives.ReadUInt16LittleEndian(s.Slice(0x54, 2))),
+            Dark: ToAffinity(BinaryPrimitives.ReadUInt16LittleEndian(s.Slice(0x56, 2))),
+            Ice: ToAffinity(BinaryPrimitives.ReadUInt16LittleEndian(s.Slice(0x4A, 2))),
+            Thunder: ToAffinity(BinaryPrimitives.ReadUInt16LittleEndian(s.Slice(0x52, 2))));
 
         ReadOnlySpan<Wild3Element> allElems =
-            [Wild3Element.Fire, Wild3Element.Water, Wild3Element.Wind, Wild3Element.Earth, Wild3Element.Light, Wild3Element.Dark];
+            [Wild3Element.Fire, Wild3Element.Ice, Wild3Element.Earth, Wild3Element.Wind, Wild3Element.Water, Wild3Element.Thunder, Wild3Element.Light, Wild3Element.Dark];
         Wild3Element weak = Wild3Element.None;
         Wild3Element resist = Wild3Element.None;
         foreach (Wild3Element elem in allElems)

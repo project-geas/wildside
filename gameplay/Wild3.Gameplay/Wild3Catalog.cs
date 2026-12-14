@@ -39,6 +39,8 @@ public enum Wild3ArcanaKind
     Slow,
     Decelerate,
     Eraser,
+    Petrify,
+    Inspire,
 }
 
 /// <summary>A single Guardian Medium Arcana spell unlocked by equipping a Medium.</summary>
@@ -284,12 +286,13 @@ public sealed class Wild3Catalog
     /// <summary>Returns the retail elemental affinity for Guardian Medium <paramref name="mediumId"/> (0..11).</summary>
     public static Wild3Element GuardianElement(int mediumId) => mediumId switch
     {
-        0 or 7 => Wild3Element.Water,
-        1 => Wild3Element.Fire,
-        2 or 10 => Wild3Element.Wind,
-        3 or 11 => Wild3Element.Light,
-        4 or 8 => Wild3Element.Earth,
-        6 or 9 => Wild3Element.Dark,
+        0 => Wild3Element.Water,       // Schturdark (Assault Tide 0x10)
+        1 => Wild3Element.Fire,        // Moor Gault (Vapor Blast 0x01)
+        2 => Wild3Element.Wind,        // Fengalon (Hi-Speed Ripper 0x08)
+        3 or 10 or 11 => Wild3Element.Light, // Raftina, Flash (Augoeides 0x40), Chapapanga
+        4 or 8 => Wild3Element.Earth,  // Justine, Grudiev (Planet Breaker 0x04)
+        6 or 9 => Wild3Element.Dark,   // Luceid (Dark Destruction 0x80), Dan Dairam
+        7 => Wild3Element.Ice,         // Lolithia (Ice Medium)
         _ => Wild3Element.None,
     };
 
@@ -298,6 +301,7 @@ public sealed class Wild3Catalog
     /// </summary>
     public static int ArcanaActionId(Wild3ArcanaKind kind) => kind switch
     {
+        Wild3ArcanaKind.Petrify => 25,
         Wild3ArcanaKind.Shield => 26,
         Wild3ArcanaKind.Protect => 27,
         Wild3ArcanaKind.Slow or Wild3ArcanaKind.Decelerate => 28,
@@ -308,6 +312,7 @@ public sealed class Wild3Catalog
         Wild3ArcanaKind.Fragile => 35,
         Wild3ArcanaKind.Revive => 36,
         Wild3ArcanaKind.Vortex => 37,
+        Wild3ArcanaKind.Inspire => 38,
         Wild3ArcanaKind.Quicken => 40,
         Wild3ArcanaKind.FeebleMind => 41,
         Wild3ArcanaKind.Eraser => 43,
@@ -374,7 +379,7 @@ public sealed class Wild3Catalog
         // 0: Schturdark (Water)
         0 =>
         [
-            new(Wild3ArcanaKind.Refrigerate, "Refrigerate", 10, Wild3Element.Water, false),
+            new(Wild3ArcanaKind.Refrigerate, "Refrigerate", 10, Wild3Element.Ice, false),
             new(Wild3ArcanaKind.Heal, "Heal", 12, Wild3Element.Water, true),
             new(Wild3ArcanaKind.Clearance, "Clearance", 32, Wild3Element.Water, true),
             new(Wild3ArcanaKind.Shield, "Shield", 8, Wild3Element.Water, true),
@@ -406,7 +411,7 @@ public sealed class Wild3Catalog
         // 4: Justine (Earth / Brave)
         4 =>
         [
-            new(Wild3ArcanaKind.Pressure, "Pressure", 10, Wild3Element.Earth, false),
+            new(Wild3ArcanaKind.Pressure, "Pressure", 10, Wild3Element.Water, false),
             new(Wild3ArcanaKind.Protect, "Protect", 8, Wild3Element.Earth, true),
             new(Wild3ArcanaKind.Valiant, "Valiant", 24, Wild3Element.Earth, true),
             new(Wild3ArcanaKind.Decelerate, "Decelerate", 8, Wild3Element.Earth, false, true),
@@ -430,7 +435,7 @@ public sealed class Wild3Catalog
         // 7: Lolithia (Water / Ice)
         7 =>
         [
-            new(Wild3ArcanaKind.Refrigerate, "Refrigerate", 10, Wild3Element.Water, false),
+            new(Wild3ArcanaKind.Refrigerate, "Refrigerate", 10, Wild3Element.Ice, false),
             new(Wild3ArcanaKind.Shield, "Shield", 8, Wild3Element.Water, true),
             new(Wild3ArcanaKind.FeebleMind, "Feeble Mind", 16, Wild3Element.Water, false),
             new(Wild3ArcanaKind.Decelerate, "Decelerate", 8, Wild3Element.Water, false, true),
@@ -438,7 +443,7 @@ public sealed class Wild3Catalog
         // 8: Gorg (Earth)
         8 =>
         [
-            new(Wild3ArcanaKind.Pressure, "Pressure", 10, Wild3Element.Earth, false),
+            new(Wild3ArcanaKind.Pressure, "Pressure", 10, Wild3Element.Water, false),
             new(Wild3ArcanaKind.Protect, "Protect", 8, Wild3Element.Earth, true),
             new(Wild3ArcanaKind.Shield, "Shield", 8, Wild3Element.Earth, true),
             new(Wild3ArcanaKind.Slow, "Slow", 8, Wild3Element.Earth, false),

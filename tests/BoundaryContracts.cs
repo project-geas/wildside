@@ -1219,10 +1219,10 @@ public partial class BoundaryContracts : Node
                 for (int seed = 0; seed < 40; seed++)
                 {
                     var bug = new Wild3Enemy("Pillbug", 54000, 15, 64, 0, 0, magicDefense: 2,
-                        affinities: new Wild3ElementAffinities(Water: Wild3Affinity.Weak));
+                        affinities: new Wild3ElementAffinities(Ice: Wild3Affinity.Weak));
                     var bSp = new Wild3Battle(0, wSp, [bug], randomSeed: seed);
                     wSp.Party[0].Fp = 100;
-                    int hit = bSp.PartyArcana(0, 0, 10, Wild3Element.Water);
+                    int hit = bSp.PartyArcana(0, 0, 10, Wild3Element.Ice);
                     if (hit < 3 * (52 * 80 / 100) || hit > 3 * (52 * 119 / 100) || hit % 3 != 0)
                         throw new InvalidOperationException($"Refrigerate on a water-weak MGR 2 foe at MAG 36 hit for {hit}, outside the executable's 123 to 183.");
                 }
@@ -3836,6 +3836,77 @@ public partial class BoundaryContracts : Node
                 w27.Party[0].Fp = 100;
                 if (!bVuln.PartyAttDownArcana(0, 0) || !vulnFoe.AttackHalved || !bVuln.PartyMagDownArcana(0, 0) || !vulnFoe.MagicHalved)
                     throw new InvalidOperationException("PartyAttDownArcana / PartyMagDownArcana (0x207E1C/0x207EEC) failed on 100%-vulnerable enemy.");
+            }
+            // Wave 28: Exact 8-element BTLMON/Arcana/Gem/Ward parity, all 18 individual Ward PS (#0..#9, #13..#20),
+            // retail Inoculation vs Focus split (0x2065BC), party Fallen formula (0x2099BC), Sacred Blood FP>=25/50 cure tiers
+            // (0x20A330), Glass/Bronze evade bypass (0x2041BC), and #23 Counter incapacitation preconditions (0x21431C).
+            {
+                var w28 = new Wild3World(32);
+                var m28 = new Wild3PartyMember("Virginia", 20, 1000, 0, 60, 20, maxBullets: 6)
+                {
+                    Magic = 50,
+                    MagicDefense = 10,
+                    Eva = 500,
+                    Fp = 100,
+                    CounterRank = 4,
+                    FireWardRank = 2,
+                    IceWardRank = 1,
+                    ElementalWardRank = 2,
+                    DiseaseWardRank = 1,
+                    MiseryWardRank = 1,
+                    ParalysisWardRank = 2,
+                    InoculationRank = 1,
+                    FocusRank = 1,
+                };
+                w28.Party.Add(m28);
+                // Inoculation (#10) applies to Poison/Disease/Misery/Amnesia; Focus (#11) applies to Paralysis/Fallen/Glass/Sleep/Confusion/Bronze.
+                if (Wild3Battle.RetailStatusSusceptibility(m28, Wild3Status.Misery) != 50
+                    || Wild3Battle.RetailStatusSusceptibility(m28, Wild3Status.Paralysis) != 25
+                    || Wild3Battle.RetailStatusSusceptibility(m28, Wild3Status.Fallen) != 75)
+                    throw new InvalidOperationException("Inoculation (#10) / Focus (#11) + individual status ward susceptibility mismatch (0x206350..0x206810).");
+                // Party Fallen chance (0x2099BC): 100 - 32*2 (ElemWard) - 4*(2+1) (FireWard+IceWard) = 24
+                if (Wild3Battle.RetailPartyFallenChance(100, m28) != 24)
+                    throw new InvalidOperationException($"RetailPartyFallenChance expected 24, got {Wild3Battle.RetailPartyFallenChance(100, m28)}.");
+                // Specific Elemental Ward (#13 Fire Ward rank 2) + #21 Elemental Ward rank 2 = rank 4 -> nullifies Fire magic & records counter-buff
+                var e28 = new Wild3Enemy("Ifrit", 5000, 80, 10, 0, 0, magic: 80, aim: 10,
+                    affinities: new Wild3ElementAffinities(Ice: Wild3Affinity.Weak, Thunder: Wild3Affinity.Null));
+                var b28 = new Wild3Battle(0, w28, [e28], randomSeed: 5);
+                int fireDmg = b28.EnemyMagicAttack(0, 0, actionPower: 4, element: Wild3Element.Fire);
+                if (fireDmg != 0 || b28.GetElementNullBoostTurns(0) <= 0)
+                    throw new InvalidOperationException($"FireWard(2)+ElementalWard(2) must nullify Fire magic and grant counter-buff, got dmg={fireDmg}.");
+                // Ice Gem (103) hits Ice weakness & Thunder Gem (102) hits Thunder Null
+                w28.SetItemCount(103, 1);
+                w28.SetItemCount(102, 1);
+                int iceGemDmg = b28.PartyUseElementalGem(0, 103, 0);
+                if (iceGemDmg <= 0 || b28.LastElementalAffinity != Wild3Affinity.Weak)
+                    throw new InvalidOperationException($"Ice Gem (103) must deal Ice Weak damage, got dmg={iceGemDmg}, aff={b28.LastElementalAffinity}.");
+                int thGemDmg = b28.PartyUseElementalGem(0, 102, 0);
+                if (thGemDmg != 0 || b28.LastElementalAffinity != Wild3Affinity.Null)
+                    throw new InvalidOperationException($"Thunder Gem (102) must hit Thunder Null, got dmg={thGemDmg}, aff={b28.LastElementalAffinity}.");
+                // Bronze target cannot evade (0x2041E0) and cannot Counter (0x2143C0)
+                m28.Status = Wild3Status.Bronze;
+                m28.Hp = 1000;
+                b28.EnemyAttack(0, 0);
+                if (b28.LastAttackEvaded || b28.LastCounterDamage != 0)
+                    throw new InvalidOperationException("Bronze target must not evade (0x2041E0) and must not Counter (0x2143C0).");
+                // Sacred Blood (#18, 0x20A330) FP>=25 cures primary ailments; FP>=50 cures all 9 ailments
+                m28.Status = Wild3Status.Poison | Wild3Status.Disease | Wild3Status.Bronze;
+                m28.Hp = 500;
+                w28.EquipMediumSlot(0, 0, 5); // Zephyr -> #18 Sacred Blood
+                m28.Fp = 30;
+                int sb25 = b28.PartySummonGuardian(0, 0);
+                if (sb25 <= 0 || m28.Status != Wild3Status.Bronze)
+                    throw new InvalidOperationException($"Sacred Blood at 30 FP must cure Poison/Disease and leave Bronze, got status={m28.Status}, heal={sb25}.");
+                m28.Fp = 55;
+                b28.PartySummonGuardian(0, 0);
+                if (m28.Status != Wild3Status.None)
+                    throw new InvalidOperationException($"Sacred Blood at 55 FP must cure Bronze too, got status={m28.Status}.");
+                // SaveVersion 24 round-trip of individual Ward PS ranks
+                var w28L = new Wild3World(32);
+                w28L.LoadFromBytes(w28.SaveToBytes());
+                var m28L = w28L.Party[0];
+                if (m28L.DiseaseWardRank != 1 || m28L.MiseryWardRank != 1 || m28L.ParalysisWardRank != 2 || m28L.FireWardRank != 2 || m28L.IceWardRank != 1)
+                    throw new InvalidOperationException("SaveVersion 24 round-trip lost individual Ward PS ranks.");
             }
             GD.Print("BOUNDARY_CONTRACTS_OK: the script libraries name no engine type; the interpreter runs, budgets, calls and faults with the script address; the scanner lists the opcodes a program uses");
             GetTree().Quit(0);
