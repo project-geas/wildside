@@ -285,6 +285,61 @@ public partial class MapContracts : Node
             if (tintedSlices == 0 || objectTintedSlices == 0)
                 throw new InvalidOperationException($"Expected non-neutral retail block 1 light tints: char={tintedSlices}, obj={objectTintedSlices}.");
 
+            // Retail Town Item Shop (0x002F1FF0 / 0x298690) & Black Market (0x002F2010 / 0x298800 / 0x2989D0, 50x markup) contracts.
+            if (executable.RetailItemShopIds.Count != 11 || executable.RetailItemShopIds[0] != Wild3ItemIds.Antidote || executable.RetailItemShopIds[10] != Wild3Shop.WorldScreenItemId)
+                throw new InvalidOperationException($"SCUS_972.03 0x002F1FF0 expected 11 Item Shop entries ending in World Screen (#31), got {executable.RetailItemShopIds.Count}.");
+            if (executable.RetailBlackMarketIds.Count != 25 || executable.RetailBlackMarketIds[0] != Wild3ItemIds.HealBerry || executable.RetailBlackMarketIds[24] != Wild3ItemIds.DragonFossil)
+                throw new InvalidOperationException($"SCUS_972.03 0x002F2010 expected 25 Black Market entries, got {executable.RetailBlackMarketIds.Count}.");
+            {
+                var shopWorld = new Wild3World(32);
+                shopWorld.Party.Add(new Wild3PartyMember("Virginia", 10, 200, 20, 10, 10));
+                shopWorld.Party.Add(new Wild3PartyMember("Jet", 10, 200, 20, 10, 10));
+                shopWorld.Party.Add(new Wild3PartyMember("Clive", 10, 200, 20, 10, 10));
+                shopWorld.Party.Add(new Wild3PartyMember("Gallows", 10, 200, 20, 10, 10));
+
+                // Item shop includes World Screen (5,000 G) when unowned and hides it once owned (0x2986B0).
+                Wild3Shop itemShop0 = Wild3Shop.CreateRetailItemShop(executable, shopWorld);
+                if (itemShop0.Stock.Count != 11 || itemShop0.Stock[10].BuyPrice != 5000)
+                    throw new InvalidOperationException($"Retail Item Shop unowned World Screen mismatch: count={itemShop0.Stock.Count}, lastPrice={itemShop0.Stock[^1].BuyPrice}.");
+                shopWorld.SetItemCount(Wild3Shop.WorldScreenItemId, 1);
+                Wild3Shop itemShop1 = Wild3Shop.CreateRetailItemShop(executable, shopWorld);
+                if (itemShop1.Stock.Count != 10)
+                    throw new InvalidOperationException($"Retail Item Shop must hide World Screen (#31) once owned: got {itemShop1.Stock.Count}.");
+
+                // Black Market base unlocks: only EX File Key (9,999,999 G), Warp Star (1,000 G), Dragon Fossil (2,000 G).
+                Wild3Shop bmBase = Wild3Shop.CreateRetailBlackMarket(executable, shopWorld);
+                if (bmBase.Stock.Count != 3 || bmBase.Stock[0].BuyPrice != 9_999_999 || bmBase.Stock[1].BuyPrice != 1000 || bmBase.Stock[2].BuyPrice != 2000)
+                    throw new InvalidOperationException($"Retail Black Market base stock/50x price mismatch: count={bmBase.Stock.Count}.");
+
+                // Unlock Gimel Coin (Relic Coin #25 -> 300 G), Growth Egg (party level sum >= 50 -> 50,000 G), Moonstone (flag 0x25+0xF3B -> 50,000 G), Heal Berry (garden 100 -> 1,000 G), and hide EX File Key (flag 0x79A).
+                shopWorld.SetItemCount(Wild3ItemIds.RelicCoin, 1);
+                shopWorld.Party[0].Level = 20; // 20+10+10+10 = 50
+                Wild3Shop bmUnlocked = Wild3Shop.CreateRetailBlackMarket(
+                    executable,
+                    shopWorld,
+                    hasGameFlag: f => f == Wild3Shop.ExFileKeyPurchasedFlag || f == Wild3ItemIds.Moonstone + Wild3Shop.BlackMarketGearFlagOffset,
+                    healBerryGardenCount: 100);
+                if (bmUnlocked.Stock.Count != 6)
+                    throw new InvalidOperationException($"Retail Black Market unlock count mismatch: got {bmUnlocked.Stock.Count}, expected 6.");
+                if (bmUnlocked.Stock[0].ItemId != Wild3ItemIds.HealBerry || bmUnlocked.Stock[0].BuyPrice != 1000 ||
+                    bmUnlocked.Stock[1].ItemId != Wild3ItemIds.GimelCoin || bmUnlocked.Stock[1].BuyPrice != 300 ||
+                    bmUnlocked.Stock[2].ItemId != Wild3ItemIds.GrowthEgg || bmUnlocked.Stock[2].BuyPrice != 50000 ||
+                    bmUnlocked.Stock[3].ItemId != Wild3ItemIds.Moonstone || bmUnlocked.Stock[3].BuyPrice != 50000)
+                    throw new InvalidOperationException("Retail Black Market 50x prices or unlock items did not match SCUS_972.03 0x298800/0x298A80.");
+
+                // Live Wild3World flag fallback: buying EX File Key sets flag 0x79A, awards +1 EX File Key, and removes it on rebuild.
+                var fullFlagWorld = new Wild3World(Wild3World.RetailFlagCount);
+                fullFlagWorld.Gella = 9_999_999;
+                Wild3Shop bmLive0 = Wild3Shop.CreateRetailBlackMarket(executable, fullFlagWorld);
+                if (bmLive0.Stock.Count != 3 || bmLive0.Stock[0].ItemId != Wild3ItemIds.ExFileKey || !bmLive0.Buy(fullFlagWorld, 0, 1))
+                    throw new InvalidOperationException("Retail Black Market EX File Key purchase failed.");
+                if (fullFlagWorld.ExFileKeys != 1 || fullFlagWorld[Wild3Shop.ExFileKeyPurchasedFlag] != 1)
+                    throw new InvalidOperationException("Buying Black Market EX File Key must award +1 ExFileKeys and set flag 0x79A.");
+                Wild3Shop bmLive1 = Wild3Shop.CreateRetailBlackMarket(executable, fullFlagWorld);
+                if (bmLive1.Stock.Count != 2)
+                    throw new InvalidOperationException($"EX File Key must be hidden from Black Market once flag 0x79A is set, got {bmLive1.Stock.Count} entries.");
+            }
+
             GD.Print($"MAP_CONTRACTS_OK: {map.Slices.Count} map slices ({tintedSlices} char-tinted, {objectTintedSlices} obj-tinted, {screenTintedSlices} screen-tinted), the world map's {cells.Count} cells, {descriptors.Count} stage descriptors, {objects.Count} objects, {withCells} slices with cells and {withMesh} meshes read from the installed disc");
             GetTree().Quit(0);
         }
