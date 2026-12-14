@@ -826,9 +826,10 @@ public sealed class Wild3World(int valueCount)
         if (!TryGetPartyMember(memberIndex, out Wild3PartyMember m)) return 0;
         if (stat is not (Wild3ArmStat.Shot or Wild3ArmStat.Hit or Wild3ArmStat.Bullets or Wild3ArmStat.Weight or Wild3ArmStat.Critical)) return 0;
         if (m.ArmUpgradeLevel >= 15) return 0;
-        if (armTuneUpTable is not null && memberIndex < armTuneUpTable.Count && armTuneUpTable[memberIndex].Count >= 16)
+        int drifterIdx = armTuneUpTable is not null && m.Drifter >= 0 && m.Drifter < armTuneUpTable.Count ? m.Drifter : memberIndex;
+        if (armTuneUpTable is not null && drifterIdx >= 0 && drifterIdx < armTuneUpTable.Count && armTuneUpTable[drifterIdx].Count >= 16)
         {
-            IReadOnlyList<Wild3ArmTuneUpEntry> tbl = armTuneUpTable[memberIndex];
+            IReadOnlyList<Wild3ArmTuneUpEntry> tbl = armTuneUpTable[drifterIdx];
             int curLv = stat switch
             {
                 Wild3ArmStat.Shot => m.ShotLevel,

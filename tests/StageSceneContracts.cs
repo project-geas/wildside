@@ -1546,6 +1546,24 @@ public partial class StageSceneContracts : Node
                     throw new InvalidOperationException("Train Network script confirm must write V[2]=1, V[3]=fare, V[9]=99 without double-charging Gella.");
             }
 
+            // Subsystem 2 (Memory Card Save/Load) & Subsystem 5 (ARM Meister Tune-Up, 0x004DD690) -> 11/11 dedicated retail OpSubsystems.
+            overlayContent.World.ScriptRegisters[1] = 0; // Save mode
+            scene.OpenRetailSubsystem(2, fromScript: true);
+            if (!scene.SubsystemOverlayOpen || scene.ActiveSubsystemId != 2 || !scene.ConfirmSubsystemEntry())
+                throw new InvalidOperationException("Memory Card Subsystem 2 Save failed.");
+            scene.CloseRetailSubsystem(cancelled: true);
+
+            overlayContent.World.Gella = 10000;
+            int shotBefore = overlayContent.World.Party[0].ShotLevel;
+            scene.OpenRetailSubsystem(5, fromScript: true);
+            if (!scene.SubsystemOverlayOpen || scene.ActiveSubsystemId != 5 || !scene.ConfirmSubsystemEntry()
+                || overlayContent.World.Party[0].ShotLevel != shotBefore + 1)
+                throw new InvalidOperationException("ARM Meister Subsystem 5 SHT upgrade failed.");
+            scene.SecondarySubsystemAction(); // Refund
+            if (overlayContent.World.Party[0].ShotLevel != 0)
+                throw new InvalidOperationException("ARM Meister Subsystem 5 Refund failed.");
+            scene.CloseRetailSubsystem(cancelled: true);
+
             // Subsystem 4 (Music Box) & Subsystem 10 (EX File) + 4-way mutual exclusion with Camp/Shop/WorldMap.
             scene.OpenRetailSubsystem(4);
             if (!scene.SubsystemOverlayOpen || scene.ActiveSubsystemId != 4)

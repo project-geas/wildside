@@ -3,6 +3,7 @@ using System;
 using System.Collections.Generic;
 using Godot;
 using Wol.Games.Wild3;
+using Wol.Games.Wild3.Runtime;
 
 namespace Wol.Games.Wild3.Scenes.Stage;
 
@@ -90,7 +91,13 @@ public partial class StageScene
         _subsystemCropSelection = 0;
         _subsystemVitalizeFirst = -1;
         _subsystemStatus = "";
-        _subsystemMode = subsystemId == 6 && ReadScriptRegister(1) == 1 ? 1 : 0;
+        _subsystemMode = subsystemId switch
+        {
+            2 => ReadScriptRegister(1) == 1 ? 1 : 0, // 0=Save, 1=Load
+            5 => Math.Clamp(_content.World.ActiveLeaderIndex, 0, Math.Max(0, _content.World.Party.Count - 1)),
+            6 => ReadScriptRegister(1) == 1 ? 1 : 0, // 0=Parts Research, 1=Equip
+            _ => 0,
+        };
         if (subsystemId == 9)
         {
             int regOrigin = ReadScriptRegister(1);
@@ -159,9 +166,17 @@ public partial class StageScene
             RefreshSubsystemOverlay();
             return _subsystemCropSelection;
         }
-        if (_activeSubsystemId == 6)
+        if (_activeSubsystemId is 2 or 6)
         {
             _subsystemMode = ((_subsystemMode + delta) % 2 + 2) % 2;
+            _subsystemStatus = "";
+            RefreshSubsystemOverlay();
+            return _subsystemMode;
+        }
+        if (_activeSubsystemId == 5 && _content.World.Party.Count > 0)
+        {
+            int pc = _content.World.Party.Count;
+            _subsystemMode = ((_subsystemMode + delta) % pc + pc) % pc;
             _subsystemStatus = "";
             RefreshSubsystemOverlay();
             return _subsystemMode;
@@ -176,7 +191,9 @@ public partial class StageScene
         return _activeSubsystemId switch
         {
             1 => ConfirmSecretGardenSow(),
+            2 => ConfirmMemoryCardAction(),
             4 => ConfirmMusicBoxPlay(),
+            5 => ConfirmArmMeisterUpgrade(),
             6 => ConfirmSandcraftAction(),
             7 => ConfirmMediumVitalize(),
             8 => ConfirmGunnerLeague(),
@@ -202,11 +219,25 @@ public partial class StageScene
                 RefreshSubsystemOverlay();
                 return harvested > 0;
             }
+            case 2:
+                CycleSubsystemSubMode(1);
+                return true;
             case 4:
                 _bgmPlayer?.Stop();
                 _subsystemStatus = "Stopped BGM playback.";
                 RefreshSubsystemOverlay();
                 return true;
+            case 5:
+            {
+                int slot = Math.Clamp(_subsystemMode, 0, Math.Max(0, _content.World.Party.Count - 1));
+                int refund = _content.World.RefundArmUpgrades(slot);
+                _subsystemStatus = refund > 0
+                    ? $"Reset ARM customizations (+{refund}G refunded)!"
+                    : "No ARM customizations to refund.";
+                if (refund > 0) PlaySfxClip(_content.LoadSfxClip(7));
+                RefreshSubsystemOverlay();
+                return refund > 0;
+            }
             case 6:
                 CycleSubsystemSubMode(1);
                 return true;
@@ -275,7 +306,9 @@ public partial class StageScene
     private int GetSubsystemItemCount() => _activeSubsystemId switch
     {
         1 => Wild3World.RetailGardenPlotCount,
+        2 => RetailContent.SaveSlotCount,
         4 => Wild3BgmArchive.TrackCount,
+        5 => 5,
         6 => _content.Executable?.SandcraftParts.Count ?? 0,
         7 => Wild3World.GoldenMediumCount,
         8 => 3,
@@ -294,6 +327,51 @@ public partial class StageScene
         if (ok) PlaySfxClip(_content.LoadSfxClip(7));
         RefreshSubsystemOverlay();
         return ok;
+    }
+
+    private static readonly Wild3ArmStat[] ArmMeisterStats =
+    [
+        Wild3ArmStat.Shot,
+        Wild3ArmStat.Hit,
+        Wild3ArmStat.Bullets,
+        Wild3ArmStat.Critical,
+        Wild3ArmStat.Weight,
+    ];
+
+    private bool ConfirmMemoryCardAction()
+    {
+        int slot = Math.Clamp(_subsystemSelection, 0, RetailContent.SaveSlotCount - 1);
+        if (_subsystemMode == 0)
+        {
+            _content.SaveCampaign(slot);
+            _campSaveSlot = slot;
+            _subsystemStatus = $"Saved campaign to Memory Card Slot {slot + 1}!";
+            PlaySfxClip(_content.LoadSfxClip(7));
+            RefreshSubsystemOverlay();
+            return true;
+        }
+        bool loaded = _content.LoadCampaign(slot);
+        _subsystemStatus = loaded
+            ? $"Loaded campaign from Memory Card Slot {slot + 1}!"
+            : $"Memory Card Slot {slot + 1} is empty.";
+        if (loaded) PlaySfxClip(_content.LoadSfxClip(7));
+        RefreshSubsystemOverlay();
+        return loaded;
+    }
+
+    private bool ConfirmArmMeisterUpgrade()
+    {
+        if (_content.World.Party.Count == 0) return false;
+        int memberSlot = Math.Clamp(_subsystemMode, 0, _content.World.Party.Count - 1);
+        Wild3ArmStat stat = ArmMeisterStats[Math.Clamp(_subsystemSelection, 0, ArmMeisterStats.Length - 1)];
+        int spent = _content.World.UpgradeArmStat(memberSlot, stat, _content.Executable?.ArmTuneUpTable);
+        Wild3PartyMember m = _content.World.Party[memberSlot];
+        _subsystemStatus = spent > 0
+            ? $"Tuned {m.Name}'s ARM {stat} (-{spent}G, Lv{m.ArmUpgradeLevel}/15)!"
+            : $"Cannot tune {m.Name}'s ARM {stat} (maxed or insufficient Gella).";
+        if (spent > 0) PlaySfxClip(_content.LoadSfxClip(7));
+        RefreshSubsystemOverlay();
+        return spent > 0;
     }
 
     private bool ConfirmMusicBoxPlay()
@@ -535,6 +613,74 @@ public partial class StageScene
                 lines.Add("");
                 lines.Add("[Up/Dn] Bed  [Lt/Rt] Seed  [O] Sow  [Sq] Harvest  [L1] Breed  [R1] Grow  [Tri] Exit");
                 break;
+
+            case 2:
+            {
+                string modeTag = _subsystemMode == 0 ? "SAVE DATA" : "LOAD DATA";
+                lines.Add($"=== MEMORY CARD (PS2): {modeTag} ===   Slot {_subsystemSelection + 1}/{RetailContent.SaveSlotCount}");
+                lines.Add("");
+                int firstSlot = Math.Clamp(_subsystemSelection - 3, 0, Math.Max(0, RetailContent.SaveSlotCount - 8));
+                int endSlot = Math.Min(RetailContent.SaveSlotCount, firstSlot + 8);
+                for (int sl = firstSlot; sl < endSlot; sl++)
+                {
+                    string mark = sl == _subsystemSelection ? ">" : " ";
+                    if (_content.ReadSaveSlotSummary(sl) is { } sum)
+                        lines.Add($"{mark} Slot {sl + 1:D2}: {sum.LeaderName,-10} Lv{sum.LeaderLevel,2}  {sum.Gella,7}G  Stage {sum.StageModule:D2}/{sum.MapSlice:D3}");
+                    else
+                        lines.Add($"{mark} Slot {sl + 1:D2}: [Empty]");
+                }
+                lines.Add("");
+                lines.Add("[Up/Dn] Slot  [Lt/Rt/Sq] Save/Load  [O] Confirm  [Tri] Exit");
+                break;
+            }
+
+            case 5:
+            {
+                int slot = Math.Clamp(_subsystemMode, 0, Math.Max(0, _content.World.Party.Count - 1));
+                Wild3PartyMember? m = slot < _content.World.Party.Count ? _content.World.Party[slot] : null;
+                lines.Add($"=== ARM MEISTER TUNE-UP ===   Gella: {_content.World.Gella}G");
+                if (m is not null)
+                {
+                    lines.Add($"Drifter (< / >): {m.Name}   ARM Modifications: {m.ArmUpgradeLevel}/15   Power:{m.ArmPower} Aim:{m.ArmAim} Bullets:{m.MaxBullets}");
+                    lines.Add("");
+                    var tbl = _content.Executable?.ArmTuneUpTable;
+                    int dIdx = tbl is not null && m.Drifter >= 0 && m.Drifter < tbl.Count ? m.Drifter : slot;
+                    bool hasDiscount = _content.World.GetItemCount(154) > 0;
+                    for (int i = 0; i < ArmMeisterStats.Length; i++)
+                    {
+                        Wild3ArmStat st = ArmMeisterStats[i];
+                        string mark = i == _subsystemSelection ? ">" : " ";
+                        int curLv = st switch
+                        {
+                            Wild3ArmStat.Shot => m.ShotLevel,
+                            Wild3ArmStat.Hit => m.HitLevel,
+                            Wild3ArmStat.Bullets => m.BulletLevel,
+                            Wild3ArmStat.Critical => m.CritLevel,
+                            Wild3ArmStat.Weight => m.WeightLevel,
+                            _ => 0,
+                        };
+                        string costStr = curLv >= 15 || m.ArmUpgradeLevel >= 15 ? "[MAX]" : "";
+                        if (costStr.Length == 0 && tbl is not null && dIdx < tbl.Count && curLv + 1 < tbl[dIdx].Count)
+                        {
+                            Wild3ArmTuneUpEntry nx = tbl[dIdx][curLv + 1];
+                            ushort raw = st switch
+                            {
+                                Wild3ArmStat.Shot => nx.ShotCost,
+                                Wild3ArmStat.Hit => nx.HitCost,
+                                Wild3ArmStat.Bullets => nx.BulletsCost,
+                                Wild3ArmStat.Critical => nx.CriticalCost,
+                                Wild3ArmStat.Weight => nx.WeightCost,
+                                _ => (ushort)0,
+                            };
+                            costStr = $"Next: {Wild3Executable.RetailArmUpgradeCost(raw, hasDiscount),6}G";
+                        }
+                        lines.Add($"{mark} {st,-10} Lv {curLv,2}/15   {costStr}");
+                    }
+                }
+                lines.Add("");
+                lines.Add("[Up/Dn] Stat  [Lt/Rt] Drifter  [O] Tune Up  [Sq] Refund All  [Tri] Exit");
+                break;
+            }
 
             case 4:
                 lines.Add($"=== ROLLING STONE MUSIC BOX ===   Track {_subsystemSelection:D2}/{Wild3BgmArchive.TrackCount - 1:D2}");

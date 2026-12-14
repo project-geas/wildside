@@ -2055,8 +2055,8 @@ public partial class StageScene
                 OpenRetailSubsystem(1, fromScript: true);
                 break;
             case 2:
-                // Save / Load Memory Card (0x28DF68): Camp Page 3 (System & Save).
-                OpenCampMenuOnPage(3);
+                // Save / Load Memory Card (0x28DF68): dedicated Memory Card slot overlay (V[1]==0 Save, V[1]==1 Load).
+                OpenRetailSubsystem(2, fromScript: true);
                 break;
             case 3:
                 // Town Item Shop (V[2]==0, 0x00298690) vs Black Market (V[2]==1, 0x002989D0) per SCUS_972.03 0x00298CB0.
@@ -2067,8 +2067,8 @@ public partial class StageScene
                 OpenRetailSubsystem(4, fromScript: true);
                 break;
             case 5:
-                // ARM Meister Tune-Up (0x292538): Camp Page 1 (ARM & Mediums).
-                OpenCampMenuOnPage(1);
+                // ARM Meister Tune-Up (0x292538): dedicated 5-stat ARM Meister overlay (0x004DD690).
+                OpenRetailSubsystem(5, fromScript: true);
                 break;
             case 6:
                 // Sandcraft Parts & Upgrades (0x295330): dedicated 40-part Research (V[1]==0) / Equip (V[1]==1) overlay.
