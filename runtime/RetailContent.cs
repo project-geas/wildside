@@ -161,6 +161,7 @@ public partial class RetailContent : Node
             World.DrifterStartLevels = Executable.DrifterStartLevels;
             World.DrifterArmLoads = Executable.DrifterArmLoads;
             World.DrifterArms = Executable.DrifterArms;
+            World.SyncSandcraftPartStats(Executable);
             Catalog.EnsureDefaultParty(World);
             string sysFile = installation.InstalledFile(Wild3SfxBank.File);
             if (File.Exists(sysFile)) SfxBank = new Wild3SfxBank(File.ReadAllBytes(sysFile));

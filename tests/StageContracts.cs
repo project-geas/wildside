@@ -1522,6 +1522,92 @@ public partial class StageContracts : Node
                     throw new InvalidOperationException($"Multi-form monster #298 mismatch: count={forms298.Count}.");
             }
 
+            // Retail 40-part Sandcraft customization (0x002E8A88), 102 Filgaia locations (0x002D7158), and 6-station Train Network (0x002F2130/0x002F21C0/0x002F21E0)
+            if (executable.SandcraftParts.Count != 40)
+                throw new InvalidOperationException($"Expected 40 retail Sandcraft parts, got {executable.SandcraftParts.Count}.");
+            if (executable.SandcraftParts[0] is not { Name: "Revolver Cannon", Category: Wild3SandcraftCategory.MainCannon, DragonFossilCost: 0, Sht: 60, Hit: 50, Blt: 2, Crt: 1, Weight: 400 }
+                || executable.SandcraftParts[7] is not { Name: "Ark Smasher", DragonFossilCost: 50, Sht: 270, Hit: 250, Blt: 8, Crt: 7, Weight: 1800 }
+                || executable.SandcraftParts[8] is not { Name: "Singing Swallow", Category: Wild3SandcraftCategory.Harpoon, Sht: 30, Hit: 30, Weight: 200 }
+                || executable.SandcraftParts[16] is not { Name: "Econo-Frame", Category: Wild3SandcraftCategory.ArmorFrame, Weight: 600, Defense: 75, MagicDefense: 75 }
+                || executable.SandcraftParts[24] is not { Name: "Dragonheart OG", Category: Wild3SandcraftCategory.Engine, EngineOutput: 1200 }
+                || executable.SandcraftParts[31] is not { Name: "Dragonheart NG", DragonFossilCost: 50, EngineOutput: 5400 }
+                || executable.SandcraftParts[32] is not { Name: "Fire Shell", Category: Wild3SandcraftCategory.ElementalShell, DragonFossilCost: 1 }
+                || executable.SandcraftParts[39] is not { Name: "Dark Shell", Category: Wild3SandcraftCategory.ElementalShell, DragonFossilCost: 1 })
+                throw new InvalidOperationException("Retail Sandcraft 40-part table (0x002E8A88) verification failed.");
+            if (executable.FilgaiaLocations.Count != 102
+                || executable.FilgaiaLocations[0] != "Filgaia"
+                || executable.FilgaiaLocations[1] != "Little Rock"
+                || executable.FilgaiaLocations[53] != "Midland Station"
+                || executable.FilgaiaLocations[58] != "Sunset Peak"
+                || executable.FilgaiaLocations[66] != "Millennium Puzzle #1"
+                || executable.FilgaiaLocations[101] != "Telepath Tower #15")
+                throw new InvalidOperationException("Retail 102 Filgaia locations table (0x002D7158) verification failed.");
+            if (executable.TrainStations.Count != 6
+                || executable.TrainStations[0] is not { Name: "Midland Station", UnlockFlag: 2402, WorldX: 11355, WorldZ: 6818 }
+                || executable.TrainStations[1] is not { Name: "Westwood", UnlockFlag: 2403, WorldX: 6436, WorldZ: 7200 }
+                || executable.TrainStations[2] is not { Name: "East Highlands", UnlockFlag: 2291, WorldX: 17929, WorldZ: 12027 }
+                || executable.TrainStations[3] is not { Name: "Dune Canyon", UnlockFlag: 2553, WorldX: 16360, WorldZ: 9580 }
+                || executable.TrainStations[4] is not { Name: "Southfarm", UnlockFlag: 2554, WorldX: 15707, WorldZ: 943 }
+                || executable.TrainStations[5] is not { Name: "Sunset Peak", UnlockFlag: 3659, WorldX: 4120, WorldZ: 11390 }
+                || executable.TrainFare(0, 1) != 120
+                || executable.TrainFare(0, 1, hasDiscountItem: true) != 60
+                || executable.TrainFare(2, 4) != 1600
+                || executable.TrainFare(5, 0) != 520)
+                throw new InvalidOperationException("Retail 6-station Filgaia Train Network table (0x002F2130/C0/E0) verification failed.");
+            {
+                // Verify Wild3World Sandcraft Dragon Fossil shop, weight/engine rules, battle bonuses, and Train boarding
+                var wSc = new Wild3World(Wild3World.RetailFlagCount) { Gella = 2000 };
+                wSc.SyncSandcraftPartStats(executable);
+                var load0 = wSc.ComputeSandcraftLoad(executable);
+                if (load0.TotalWeight != 1200 || load0.EngineOutput != 1200 || load0.Overweight)
+                    throw new InvalidOperationException($"Starter Sandcraft load expected 1200/1200, got {load0}.");
+                wSc.SetItemCount(Wild3ItemIds.DragonFossil, 99);
+                if (wSc.BuySandcraftPart(executable, 0) != 0)
+                    throw new InvalidOperationException("Should not re-buy already owned Revolver Cannon (#0).");
+                if (wSc.BuySandcraftPart(executable, 7) != 50 || wSc.GetSandcraftPartCount(7) != 1 || wSc.GetItemCount(Wild3ItemIds.DragonFossil) != 49)
+                    throw new InvalidOperationException("Failed to purchase Ark Smasher (#7) for 50 Dragon Fossils.");
+                if (wSc.EquipSandcraftPart(executable, 7, rejectOverweight: true))
+                    throw new InvalidOperationException("Ark Smasher (1800) with Dragonheart OG (1200) must be rejected when rejectOverweight=true.");
+                if (!wSc.EquipSandcraftPart(executable, 7) || !wSc.ComputeSandcraftLoad(executable).Overweight || wSc.SandcraftOverweightHpPenalty(executable) != 14000)
+                    throw new InvalidOperationException($"Overweight Sandcraft HP penalty expected 14000, got {wSc.SandcraftOverweightHpPenalty(executable)}.");
+                wSc.SetItemCount(Wild3ItemIds.DragonFossil, 60);
+                if (wSc.BuySandcraftPart(executable, 31) != 50 || !wSc.EquipSandcraftPart(executable, 31, rejectOverweight: true) || wSc.ComputeSandcraftLoad(executable).Overweight)
+                    throw new InvalidOperationException("Dragonheart NG (5400) should support Ark Smasher cleanly.");
+                if (wSc.ComputeSandcraftBattleBonus(0) != (270, 250, 0, 0)
+                    || wSc.ComputeSandcraftBattleBonus(1) != (30, 30, 0, 0)
+                    || wSc.ComputeSandcraftBattleBonus(2) != (0, 0, 75, 75)
+                    || wSc.ComputeSandcraftBattleBonus(3) != (0, 0, 0, 0))
+                    throw new InvalidOperationException("ComputeSandcraftBattleBonus mismatch against 0x0018DB30.");
+                if (wSc.BuySandcraftPart(executable, 32) != 1 || wSc.BuySandcraftPart(executable, 32) != 1 || wSc.GetSandcraftPartCount(32) != 2 || !wSc.TryConsumeSandcraftShell(0) || wSc.GetSandcraftPartCount(32) != 1)
+                    throw new InvalidOperationException("Sandcraft Elemental Shell stack/consume failed.");
+                // Train travel + item #154 50% discount + save v25 roundtrip
+                wSc[executable.TrainStations[0].UnlockFlag] = 1;
+                wSc[executable.TrainStations[1].UnlockFlag] = 1;
+                wSc[executable.TrainStations[4].UnlockFlag] = 1;
+                var dests = wSc.GetAvailableTrainDestinations(executable, 0);
+                if (dests.Count != 2 || dests[0].StationId != 1 || dests[0].Fare != 120 || dests[1].StationId != 4 || dests[1].Fare != 880)
+                    throw new InvalidOperationException($"Available train destinations from Midland mismatch: count={dests.Count}.");
+                wSc.SetItemCount(154, 1); // 50% discount item
+                int paid = wSc.TryBoardTrain(executable, 0, 4);
+                if (paid != 440 || wSc.Gella != 1560 || wSc.CurrentTrainStation != 4)
+                    throw new InvalidOperationException($"Discounted Midland->Southfarm train boarding failed: paid={paid}, gella={wSc.Gella}, station={wSc.CurrentTrainStation}.");
+                var wScLoaded = new Wild3World(Wild3World.RetailFlagCount);
+                wScLoaded.LoadFromBytes(wSc.SaveToBytes());
+                if (wScLoaded.EquippedSandcraftCannon != 7 || wScLoaded.EquippedSandcraftEngine != 31 || wScLoaded.GetSandcraftPartCount(32) != 1 || wScLoaded.CurrentTrainStation != 4)
+                    throw new InvalidOperationException("SaveVersion 25 round-trip lost Sandcraft parts or CurrentTrainStation.");
+                // Verify Sandcraft battle scales using retail part SHT
+                wSc.UnlockTransport(Wild3Transport.Sandcraft);
+                wSc.SetTransport(Wild3Transport.Sandcraft);
+                wSc.Party.Add(new Wild3PartyMember("Virginia", 10, 500, 0, 20, 15, 6));
+                var bStarter = new Wild3Battle(1, wSc, [new Wild3Enemy("Sandworm", 5000, 10, 10, 10, 10, 10)], randomSeed: 7);
+                int arkDmg = bStarter.PartyAttack(0, 0);
+                wSc.EquipSandcraftPart(executable, 0); // downgrade back to Revolver Cannon (SHT 60 vs 270)
+                var bRev = new Wild3Battle(1, wSc, [new Wild3Enemy("Sandworm", 5000, 10, 10, 10, 10, 10)], randomSeed: 7);
+                int revDmg = bRev.PartyAttack(0, 0);
+                if (arkDmg <= revDmg * 2)
+                    throw new InvalidOperationException($"Ark Smasher (SHT 270) should greatly outdamage Revolver Cannon (SHT 60) in Sandcraft battle: ark={arkDmg}, rev={revDmg}.");
+            }
+
             // Phase 304: SYS/SYS.BIN 8bpp CSM1-unswizzled Drifter textures & portraits (blocks 7-10, palettes 6-9).
             string sysPath = Path.Combine(root, "disc", Wild3SysArchive.File);
             if (File.Exists(sysPath))

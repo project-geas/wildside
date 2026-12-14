@@ -132,6 +132,49 @@ public readonly record struct Wild3PersonalSkillRecord(
     byte GearItemId,
     byte Category);
 
+/// <summary>Retail Sandcraft part category (<c>partId &gt;&gt; 3</c> at <c>SCUS_972.03 0x00294624</c>).</summary>
+public enum Wild3SandcraftCategory
+{
+    MainCannon = 0,
+    Harpoon = 1,
+    ArmorFrame = 2,
+    Engine = 3,
+    ElementalShell = 4,
+}
+
+/// <summary>
+/// One 20-byte Sandcraft customization part record from <c>0x002E8A88</c> (40 entries: 8 Main Cannons, 8 Harpoons,
+/// 8 Armor Frames, 8 Engines, 8 Elemental Shells), paired with names at <c>0x002D7D74</c> and descriptions at
+/// <c>0x002D8020</c>. Read by <c>0x00294600</c> (weight/engine), <c>0x002947B0</c> (Dragon Fossil shop), and
+/// <c>0x0018DB30</c> (battle stat bonuses).
+/// </summary>
+public readonly record struct Wild3SandcraftPartRecord(
+    int Id,
+    Wild3SandcraftCategory Category,
+    string Name,
+    string Description,
+    short DragonFossilCost,
+    short Sht,
+    short Hit,
+    short Blt,
+    short Crt,
+    short Weight,
+    short Defense,
+    short MagicDefense,
+    short EngineOutput);
+
+/// <summary>
+/// One station in the 6-station Filgaia Train Network (<c>0x002F2130</c> 6x6 Gella fare matrix, <c>0x002F21C0</c>
+/// unlock flag IDs, <c>0x002F21E0</c> world-map (X, Z) coordinates, and <c>0x002D7158[53..58]</c> station names).
+/// </summary>
+public readonly record struct Wild3TrainStationRecord(
+    int Id,
+    string Name,
+    int UnlockFlag,
+    int WorldX,
+    int WorldZ,
+    IReadOnlyList<int> Fares);
+
 public sealed class Wild3Executable
 {
     /// <summary>The file the executable is read from, relative to the installation root.</summary>
@@ -426,6 +469,46 @@ public sealed class Wild3Executable
     public const uint MediumArcanaFpTableAddress = 0x004DDB90;
     public const int MediumArcanaMediumCount = 12;
     public const int MediumArcanaSlots = 4;
+    public const uint SandcraftPartTableAddress = 0x002E8A88;
+    public const uint SandcraftNameTableAddress = 0x002D7D74;
+    public const uint SandcraftDescTableAddress = 0x002D8020;
+    public const int SandcraftPartCount = 40;
+    public const int SandcraftPartBytes = 20;
+    public const uint FilgaiaLocationTableAddress = 0x002D7158;
+    public const int FilgaiaLocationCount = 102;
+    public const uint TrainFareTableAddress = 0x002F2130;
+    public const uint TrainFlagTableAddress = 0x002F21C0;
+    public const uint TrainCoordTableAddress = 0x002F21E0;
+    public const int TrainStationCount = 6;
+    public const int TrainLocationNameBase = 53;
+
+    /// <summary>
+    /// All 40 retail Sandcraft parts decoded from <c>0x002E8A88</c> with names (<c>0x002D7D74</c>) and descriptions
+    /// (<c>0x002D8020</c>): 0..7 Main Cannons, 8..15 Harpoons, 16..23 Armor Frames, 24..31 Engines, 32..39 Shells.
+    /// </summary>
+    public IReadOnlyList<Wild3SandcraftPartRecord> SandcraftParts { get; }
+
+    /// <summary>All 102 retail Filgaia location names decoded from the pointer table at <c>0x002D7158</c>.</summary>
+    public IReadOnlyList<string> FilgaiaLocations { get; }
+
+    /// <summary>
+    /// All 6 stations of the Filgaia Train Network decoded from <c>0x002F2130</c> (6x6 fare matrix),
+    /// <c>0x002F21C0</c> (unlock flags), and <c>0x002F21E0</c> (overworld coordinates).
+    /// </summary>
+    public IReadOnlyList<Wild3TrainStationRecord> TrainStations { get; }
+
+    /// <summary>
+    /// Retail Filgaia Train fare between <paramref name="fromStation"/> and <paramref name="toStation"/>
+    /// (<c>SCUS_972.03 0x0029E69C..0x0029E6D0</c>): reads <c>0x002F2130[from][to]</c> and passes it through
+    /// <see cref="EffectiveBuyPrice"/> (50% discount when item <c>#154</c> is held). Returns 0 if invalid or same station.
+    /// </summary>
+    public int TrainFare(int fromStation, int toStation, bool hasDiscountItem = false)
+    {
+        if (fromStation < 0 || fromStation >= TrainStations.Count || toStation < 0 || toStation >= TrainStationCount)
+            return 0;
+        int raw = TrainStations[fromStation].Fares[toStation];
+        return raw <= 0 ? 0 : EffectiveBuyPrice(raw, hasDiscountItem);
+    }
 
     /// <summary>
     /// All 12 Guardian Mediums' 4-Arcana FP cost pairs from <c>0x004DDB90</c> (12 Mediums x 4 slots x 2 bytes,
@@ -720,6 +803,9 @@ public sealed class Wild3Executable
             medFpRows[m] = slots;
         }
         MediumArcanaFpTable = medFpRows;
+        SandcraftParts = ReadSandcraftParts(bytes);
+        FilgaiaLocations = ReadPointerStringTable(bytes, FilgaiaLocationTableAddress, FilgaiaLocationCount, "Filgaia locations");
+        TrainStations = ReadTrainStations(bytes, FilgaiaLocations);
         int icons = OffsetOf(IconSheetAddress);
         if (icons < 0 || icons + IconCount * IconWidth * IconHeight > bytes.Length)
             throw new InvalidDataException("The executable is too small to hold the interface's icons.");
@@ -880,5 +966,80 @@ public sealed class Wild3Executable
             ids.Add(id);
         }
         return ids.ToArray();
+    }
+
+    private static string[] ReadPointerStringTable(byte[] bytes, uint tableAddress, int count, string label)
+    {
+        int table = OffsetOf(tableAddress);
+        if (table < 0 || table + count * 4 > bytes.Length)
+            throw new InvalidDataException($"The executable is too small to hold the table of {label}.");
+        var list = new string[count];
+        for (int i = 0; i < count; i++)
+        {
+            uint ptr = BinaryPrimitives.ReadUInt32LittleEndian(bytes.AsSpan(table + i * 4, 4));
+            int off = OffsetOf(ptr);
+            if (off < 0 || off >= bytes.Length)
+            {
+                list[i] = "";
+                continue;
+            }
+            int end = off;
+            while (end < bytes.Length && bytes[end] != 0) end++;
+            list[i] = Encoding.ASCII.GetString(bytes, off, end - off);
+        }
+        return list;
+    }
+
+    private static Wild3SandcraftPartRecord[] ReadSandcraftParts(byte[] bytes)
+    {
+        int table = OffsetOf(SandcraftPartTableAddress);
+        if (table < 0 || table + SandcraftPartCount * SandcraftPartBytes > bytes.Length)
+            throw new InvalidDataException("The executable is too small to hold the Sandcraft customization table.");
+        string[] names = ReadPointerStringTable(bytes, SandcraftNameTableAddress, SandcraftPartCount, "Sandcraft part names");
+        string[] descs = ReadPointerStringTable(bytes, SandcraftDescTableAddress, SandcraftPartCount, "Sandcraft part descriptions");
+        var parts = new Wild3SandcraftPartRecord[SandcraftPartCount];
+        for (int i = 0; i < SandcraftPartCount; i++)
+        {
+            ReadOnlySpan<byte> rec = bytes.AsSpan(table + i * SandcraftPartBytes, SandcraftPartBytes);
+            parts[i] = new Wild3SandcraftPartRecord(
+                i,
+                (Wild3SandcraftCategory)(i >> 3),
+                names[i],
+                descs[i],
+                BinaryPrimitives.ReadInt16LittleEndian(rec[0..]),
+                BinaryPrimitives.ReadInt16LittleEndian(rec[4..]),
+                BinaryPrimitives.ReadInt16LittleEndian(rec[6..]),
+                BinaryPrimitives.ReadInt16LittleEndian(rec[8..]),
+                BinaryPrimitives.ReadInt16LittleEndian(rec[10..]),
+                BinaryPrimitives.ReadInt16LittleEndian(rec[12..]),
+                BinaryPrimitives.ReadInt16LittleEndian(rec[14..]),
+                BinaryPrimitives.ReadInt16LittleEndian(rec[16..]),
+                BinaryPrimitives.ReadInt16LittleEndian(rec[18..]));
+        }
+        return parts;
+    }
+
+    private static Wild3TrainStationRecord[] ReadTrainStations(byte[] bytes, IReadOnlyList<string> locations)
+    {
+        int fareTable = OffsetOf(TrainFareTableAddress);
+        int flagTable = OffsetOf(TrainFlagTableAddress);
+        int coordTable = OffsetOf(TrainCoordTableAddress);
+        if (fareTable < 0 || fareTable + TrainStationCount * TrainStationCount * 4 > bytes.Length
+            || flagTable < 0 || flagTable + TrainStationCount * 4 > bytes.Length
+            || coordTable < 0 || coordTable + TrainStationCount * 8 > bytes.Length)
+            throw new InvalidDataException("The executable is too small to hold the Filgaia Train Network tables.");
+        var stations = new Wild3TrainStationRecord[TrainStationCount];
+        for (int i = 0; i < TrainStationCount; i++)
+        {
+            int flag = BinaryPrimitives.ReadInt32LittleEndian(bytes.AsSpan(flagTable + i * 4, 4));
+            int wx = BinaryPrimitives.ReadInt32LittleEndian(bytes.AsSpan(coordTable + i * 8, 4));
+            int wz = BinaryPrimitives.ReadInt32LittleEndian(bytes.AsSpan(coordTable + i * 8 + 4, 4));
+            var fares = new int[TrainStationCount];
+            for (int j = 0; j < TrainStationCount; j++)
+                fares[j] = BinaryPrimitives.ReadInt32LittleEndian(bytes.AsSpan(fareTable + (i * TrainStationCount + j) * 4, 4));
+            string name = TrainLocationNameBase + i < locations.Count ? locations[TrainLocationNameBase + i] : $"Station {i}";
+            stations[i] = new Wild3TrainStationRecord(i, name, flag, wx, wz, fares);
+        }
+        return stations;
     }
 }

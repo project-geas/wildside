@@ -1335,6 +1335,249 @@ public sealed class Wild3World(int valueCount)
         return SandcraftWeapon;
     }
 
+    /// <summary>
+    /// Owned counts for the 40 retail Sandcraft parts (<c>SCUS_972.03 0x00664D02</c>): parts 0..31 are unique
+    /// equipment (0 or 1; New Game starts with 0 Revolver Cannon, 8 Singing Swallow, 16 Econo-Frame, 24 Dragonheart OG)
+    /// and parts 32..39 are Elemental Shell ammo stacked up to 99.
+    /// </summary>
+    private readonly byte[] _sandcraftOwnedParts = CreateDefaultSandcraftParts();
+
+    private static byte[] CreateDefaultSandcraftParts()
+    {
+        var owned = new byte[Wild3Executable.SandcraftPartCount];
+        owned[0] = 1;  // Revolver Cannon
+        owned[8] = 1;  // Singing Swallow
+        owned[16] = 1; // Econo-Frame
+        owned[24] = 1; // Dragonheart OG
+        return owned;
+    }
+
+    /// <summary>Equipped Sandcraft Main Cannon part ID (<c>0..7</c>, <c>0x00664D2A</c>; default 0 Revolver Cannon).</summary>
+    public int EquippedSandcraftCannon { get; private set; } = 0;
+
+    /// <summary>Equipped Sandcraft Harpoon part ID (<c>8..15</c>, <c>0x00664D2B</c>; default 8 Singing Swallow).</summary>
+    public int EquippedSandcraftHarpoon { get; private set; } = 8;
+
+    /// <summary>Equipped Sandcraft Armor Frame part ID (<c>16..23</c>, <c>0x00664D2C</c>; default 16 Econo-Frame).</summary>
+    public int EquippedSandcraftFrame { get; private set; } = 16;
+
+    /// <summary>Equipped Sandcraft Engine part ID (<c>24..31</c>, <c>0x00664D2D</c>; default 24 Dragonheart OG).</summary>
+    public int EquippedSandcraftEngine { get; private set; } = 24;
+
+    /// <summary>True once retail Sandcraft part stats have been synchronized from <see cref="Wild3Executable.SandcraftParts"/>.</summary>
+    public bool HasRetailSandcraftParts { get; private set; }
+
+    /// <summary>Cached retail battle stat bonuses from equipped Sandcraft parts (<c>SCUS_972.03 0x0018DB30</c>).</summary>
+    public int SandcraftCannonSht { get; private set; }
+    public int SandcraftCannonHit { get; private set; }
+    public int SandcraftHarpoonSht { get; private set; }
+    public int SandcraftHarpoonHit { get; private set; }
+    public int SandcraftFrameDef { get; private set; }
+    public int SandcraftFrameMgr { get; private set; }
+
+    /// <summary>Returns the owned quantity of retail Sandcraft part <paramref name="partId"/> (0..39).</summary>
+    public int GetSandcraftPartCount(int partId) =>
+        partId >= 0 && partId < _sandcraftOwnedParts.Length ? _sandcraftOwnedParts[partId] : 0;
+
+    /// <summary>Returns the currently equipped Sandcraft part ID for <paramref name="category"/> (0..3), or -1.</summary>
+    public int GetEquippedSandcraftPart(Wild3SandcraftCategory category) => category switch
+    {
+        Wild3SandcraftCategory.MainCannon => EquippedSandcraftCannon,
+        Wild3SandcraftCategory.Harpoon => EquippedSandcraftHarpoon,
+        Wild3SandcraftCategory.ArmorFrame => EquippedSandcraftFrame,
+        Wild3SandcraftCategory.Engine => EquippedSandcraftEngine,
+        _ => -1,
+    };
+
+    /// <summary>
+    /// Synchronizes cached Sandcraft battle stat bonuses from <paramref name="executable"/>'s 40-part table
+    /// (<c>SCUS_972.03 0x0018DB30</c>).
+    /// </summary>
+    public void SyncSandcraftPartStats(Wild3Executable executable)
+    {
+        if (executable is null || executable.SandcraftParts.Count < Wild3Executable.SandcraftPartCount) return;
+        Wild3SandcraftPartRecord cannon = executable.SandcraftParts[Math.Clamp(EquippedSandcraftCannon, 0, 7)];
+        Wild3SandcraftPartRecord harpoon = executable.SandcraftParts[Math.Clamp(EquippedSandcraftHarpoon, 8, 15)];
+        Wild3SandcraftPartRecord frame = executable.SandcraftParts[Math.Clamp(EquippedSandcraftFrame, 16, 23)];
+        SandcraftCannonSht = cannon.Sht;
+        SandcraftCannonHit = cannon.Hit;
+        SandcraftHarpoonSht = harpoon.Sht;
+        SandcraftHarpoonHit = harpoon.Hit;
+        SandcraftFrameDef = frame.Defense;
+        SandcraftFrameMgr = frame.MagicDefense;
+        HasRetailSandcraftParts = true;
+    }
+
+    /// <summary>
+    /// Computes Sandcraft total weight and engine output (<c>SCUS_972.03 0x00294600</c>), optionally previewing
+    /// equipping <paramref name="candidatePartId"/> in place of its category's current part.
+    /// </summary>
+    public (int TotalWeight, int EngineOutput, bool Overweight) ComputeSandcraftLoad(Wild3Executable executable, int candidatePartId = -1)
+    {
+        if (executable is null || executable.SandcraftParts.Count < Wild3Executable.SandcraftPartCount)
+            return (0, 0, false);
+        int cannon = EquippedSandcraftCannon;
+        int harpoon = EquippedSandcraftHarpoon;
+        int frame = EquippedSandcraftFrame;
+        int engine = EquippedSandcraftEngine;
+        if (candidatePartId is >= 0 and < 32)
+        {
+            switch ((Wild3SandcraftCategory)(candidatePartId >> 3))
+            {
+                case Wild3SandcraftCategory.MainCannon: cannon = candidatePartId; break;
+                case Wild3SandcraftCategory.Harpoon: harpoon = candidatePartId; break;
+                case Wild3SandcraftCategory.ArmorFrame: frame = candidatePartId; break;
+                case Wild3SandcraftCategory.Engine: engine = candidatePartId; break;
+            }
+        }
+        int totalWeight = executable.SandcraftParts[cannon].Weight
+            + executable.SandcraftParts[harpoon].Weight
+            + executable.SandcraftParts[frame].Weight
+            + executable.SandcraftParts[engine].Weight;
+        int engineOutput = executable.SandcraftParts[cannon].EngineOutput
+            + executable.SandcraftParts[harpoon].EngineOutput
+            + executable.SandcraftParts[frame].EngineOutput
+            + executable.SandcraftParts[engine].EngineOutput;
+        return (totalWeight, engineOutput, totalWeight > engineOutput);
+    }
+
+    /// <summary>
+    /// Retail Sandcraft overweight HP penalty (<c>SCUS_972.03 0x0012EFF0..0x0012F02C</c>):
+    /// <c>max(0, TotalWeight - EngineOutput) * 10</c>.
+    /// </summary>
+    public int SandcraftOverweightHpPenalty(Wild3Executable executable)
+    {
+        (int totalWeight, int engineOutput, bool overweight) = ComputeSandcraftLoad(executable);
+        return overweight ? (totalWeight - engineOutput) * 10 : 0;
+    }
+
+    /// <summary>
+    /// Buys retail Sandcraft part <paramref name="partId"/> (0..39) at the Jolly Roger / Sandcraft Dock shop using
+    /// Dragon Fossils (item <c>#139</c>, <c>SCUS_972.03 0x002947B0..0x00294920</c>). Unique parts (0..31) cannot be
+    /// purchased if already owned or equipped; Elemental Shells (32..39) stack up to 99. Returns fossils spent, or 0.
+    /// </summary>
+    public int BuySandcraftPart(Wild3Executable executable, int partId)
+    {
+        if (executable is null || partId < 0 || partId >= executable.SandcraftParts.Count) return 0;
+        if (partId < 32)
+        {
+            if (_sandcraftOwnedParts[partId] > 0
+                || EquippedSandcraftCannon == partId
+                || EquippedSandcraftHarpoon == partId
+                || EquippedSandcraftFrame == partId
+                || EquippedSandcraftEngine == partId)
+                return 0;
+        }
+        else if (_sandcraftOwnedParts[partId] >= 99)
+        {
+            return 0;
+        }
+        int cost = Math.Max(0, (int)executable.SandcraftParts[partId].DragonFossilCost);
+        int held = GetItemCount(Wild3ItemIds.DragonFossil);
+        if (held < cost) return 0;
+        if (cost > 0) SetItemCount(Wild3ItemIds.DragonFossil, held - cost);
+        _sandcraftOwnedParts[partId] = (byte)Math.Min(99, _sandcraftOwnedParts[partId] + 1);
+        return cost > 0 ? cost : 1;
+    }
+
+    /// <summary>
+    /// Equips an owned retail Sandcraft part (<paramref name="partId"/> 0..31) into its category slot and refreshes
+    /// cached battle stats (<c>SCUS_972.03 0x00294600</c>, <c>0x0018DB30</c>).
+    /// </summary>
+    public bool EquipSandcraftPart(Wild3Executable executable, int partId, bool rejectOverweight = false)
+    {
+        if (executable is null || partId < 0 || partId >= 32) return false;
+        if (_sandcraftOwnedParts[partId] == 0) return false;
+        if (rejectOverweight && ComputeSandcraftLoad(executable, partId).Overweight) return false;
+        switch ((Wild3SandcraftCategory)(partId >> 3))
+        {
+            case Wild3SandcraftCategory.MainCannon: EquippedSandcraftCannon = partId; break;
+            case Wild3SandcraftCategory.Harpoon: EquippedSandcraftHarpoon = partId; break;
+            case Wild3SandcraftCategory.ArmorFrame: EquippedSandcraftFrame = partId; break;
+            case Wild3SandcraftCategory.Engine: EquippedSandcraftEngine = partId; break;
+            default: return false;
+        }
+        SyncSandcraftPartStats(executable);
+        return true;
+    }
+
+    /// <summary>Consumes one Sandcraft Elemental Shell (<paramref name="elementIndex"/> 0..7 = Fire..Dark, parts 32..39).</summary>
+    public bool TryConsumeSandcraftShell(int elementIndex)
+    {
+        int partId = 32 + elementIndex;
+        if (elementIndex < 0 || elementIndex >= 8 || _sandcraftOwnedParts[partId] == 0) return false;
+        _sandcraftOwnedParts[partId]--;
+        return true;
+    }
+
+    /// <summary>
+    /// Computes retail Sandcraft battle stat bonuses for Drifter slot <paramref name="drifterSlot"/>
+    /// (<c>SCUS_972.03 0x0018DB30</c>): slot 0 = Main Cannon (SHT/HIT), slot 1 = Harpoon (SHT/HIT),
+    /// slot 2 = Armor Frame (DEF/MGR), slot 3 = none.
+    /// </summary>
+    public (int Sht, int Hit, int Def, int Mgr) ComputeSandcraftBattleBonus(int drifterSlot) => drifterSlot switch
+    {
+        0 => (SandcraftCannonSht, SandcraftCannonHit, 0, 0),
+        1 => (SandcraftHarpoonSht, SandcraftHarpoonHit, 0, 0),
+        2 => (0, 0, SandcraftFrameDef, SandcraftFrameMgr),
+        _ => (0, 0, 0, 0),
+    };
+
+    /// <summary>Current Filgaia Train Network station index (0..5), or -1 when not at a station.</summary>
+    public int CurrentTrainStation { get; set; } = -1;
+
+    /// <summary>
+    /// True when train station <paramref name="stationId"/> (0..5) has been unlocked via its retail game flag in
+    /// <c>SCUS_972.03 0x002F21C0</c> (<c>0x0029E678 -> 0x171A60</c>).
+    /// </summary>
+    public bool IsTrainStationUnlocked(Wild3Executable executable, int stationId)
+    {
+        if (executable is null || stationId < 0 || stationId >= executable.TrainStations.Count) return false;
+        int flag = executable.TrainStations[stationId].UnlockFlag;
+        return flag >= 0 && flag < _values.Length && _values[flag] != 0;
+    }
+
+    /// <summary>
+    /// Returns the selectable Filgaia Train destinations from <paramref name="fromStation"/> matching
+    /// <c>SCUS_972.03 0x0029E640..0x0029E738</c>: stations 0..4 whose unlock flag is set (skipping
+    /// <paramref name="fromStation"/>), with retail Gella fares passed through item #154's 50% discount.
+    /// </summary>
+    public IReadOnlyList<(int StationId, string Name, int Fare, bool CanAfford)> GetAvailableTrainDestinations(
+        Wild3Executable executable, int fromStation)
+    {
+        var list = new List<(int, string, int, bool)>();
+        if (executable is null || fromStation < 0 || fromStation >= executable.TrainStations.Count) return list;
+        bool hasDiscount = GetItemCount(154) > 0;
+        int limit = Math.Min(5, executable.TrainStations.Count);
+        for (int dest = 0; dest < limit; dest++)
+        {
+            if (dest == fromStation) continue;
+            Wild3TrainStationRecord station = executable.TrainStations[dest];
+            if (station.UnlockFlag < 0 || station.UnlockFlag >= _values.Length || _values[station.UnlockFlag] == 0) continue;
+            int fare = executable.TrainFare(fromStation, dest, hasDiscount);
+            list.Add((dest, station.Name, fare, fare > 0 && Gella >= fare));
+        }
+        return list;
+    }
+
+    /// <summary>
+    /// Boards the Filgaia Train from <paramref name="fromStation"/> to <paramref name="toStation"/>, validating the
+    /// destination unlock flag, fare &gt; 0, and Gella balance (with item #154 50% discount). Returns Gella paid, or -1.
+    /// </summary>
+    public int TryBoardTrain(Wild3Executable executable, int fromStation, int toStation)
+    {
+        if (executable is null || fromStation == toStation
+            || fromStation < 0 || fromStation >= executable.TrainStations.Count
+            || toStation < 0 || toStation >= Math.Min(5, executable.TrainStations.Count))
+            return -1;
+        if (!IsTrainStationUnlocked(executable, toStation)) return -1;
+        int fare = executable.TrainFare(fromStation, toStation, GetItemCount(154) > 0);
+        if (fare <= 0 || Gella < fare) return -1;
+        Gella -= fare;
+        CurrentTrainStation = toStation;
+        return fare;
+    }
+
     /// <summary>Returns the Gella cost of the next <see cref="UpgradeActiveTransport"/> call, or 0 when on Foot or already at Lv10 max.</summary>
     public int NextActiveTransportUpgradeCost() => ActiveTransport switch
     {
@@ -2672,6 +2915,18 @@ public sealed class Wild3World(int valueCount)
         ExFileKeys = 0;
         SandcraftCannonLevel = 0;
         SandcraftHullLevel = 0;
+        Array.Clear(_sandcraftOwnedParts);
+        _sandcraftOwnedParts[0] = 1;
+        _sandcraftOwnedParts[8] = 1;
+        _sandcraftOwnedParts[16] = 1;
+        _sandcraftOwnedParts[24] = 1;
+        EquippedSandcraftCannon = 0;
+        EquippedSandcraftHarpoon = 8;
+        EquippedSandcraftFrame = 16;
+        EquippedSandcraftEngine = 24;
+        HasRetailSandcraftParts = false;
+        SandcraftCannonSht = SandcraftCannonHit = SandcraftHarpoonSht = SandcraftHarpoonHit = SandcraftFrameDef = SandcraftFrameMgr = 0;
+        CurrentTrainStation = -1;
         CurrentChapter = 0;
         CompletedPrologues = 0;
         ClaimedBounties = 0;
@@ -2860,6 +3115,13 @@ public sealed class Wild3World(int valueCount)
         writer.Write((byte)((ControllerCustomize ? 1 : 0) | (SoundMono ? 2 : 0) | (CompassOff ? 4 : 0) | (BattleCommandFixed ? 8 : 0)
             | (CursorMemory ? 16 : 0) | (ScreenCustomize ? 32 : 0) | (ScreenSaverOff ? 64 : 0)));
         foreach (short tool in _toolSlots) writer.Write(tool);
+        writer.Write(_sandcraftOwnedParts.Length);
+        writer.Write(_sandcraftOwnedParts);
+        writer.Write((byte)EquippedSandcraftCannon);
+        writer.Write((byte)EquippedSandcraftHarpoon);
+        writer.Write((byte)EquippedSandcraftFrame);
+        writer.Write((byte)EquippedSandcraftEngine);
+        writer.Write(CurrentTrainStation);
         writer.Flush();
         byte[] body = stream.ToArray();
         uint checksum = ComputeFnv1a(body);
@@ -3128,6 +3390,19 @@ public sealed class Wild3World(int valueCount)
                 short tool = reader.ReadInt16();
                 _toolSlots[i] = tool == i ? tool : (short)-1;
             }
+        if (version >= 25)
+        {
+            int partLen = reader.ReadInt32();
+            if (partLen < 0 || partLen > 128) throw new InvalidDataException($"Invalid save Sandcraft part count {partLen}.");
+            byte[] parts = reader.ReadBytes(partLen);
+            Array.Clear(_sandcraftOwnedParts);
+            Array.Copy(parts, _sandcraftOwnedParts, Math.Min(parts.Length, _sandcraftOwnedParts.Length));
+            EquippedSandcraftCannon = Math.Clamp((int)reader.ReadByte(), 0, 7);
+            EquippedSandcraftHarpoon = Math.Clamp((int)reader.ReadByte(), 8, 15);
+            EquippedSandcraftFrame = Math.Clamp((int)reader.ReadByte(), 16, 23);
+            EquippedSandcraftEngine = Math.Clamp((int)reader.ReadByte(), 24, 31);
+            CurrentTrainStation = Math.Clamp(reader.ReadInt32(), -1, Wild3Executable.TrainStationCount - 1);
+        }
     }
 
     private static uint ComputeFnv1a(ReadOnlySpan<byte> data)
