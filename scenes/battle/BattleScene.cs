@@ -1382,12 +1382,15 @@ public partial class BattleScene : Control
     /// <summary>Index of the currently selected Guardian Medium Arcana spell for the active Drifter.</summary>
     public int SelectedArcanaIndex => _selectedArcanaIndex;
 
-    /// <summary>Returns the Arcana spell list unlocked by the active Drifter's equipped Guardian Mediums.</summary>
-    public IReadOnlyList<Wild3ArcanaSpell> GetActiveMemberArcana()
+    /// <summary>Returns the Arcana spell list unlocked by <paramref name="memberIndex"/>'s equipped Guardian Mediums.</summary>
+    public IReadOnlyList<Wild3ArcanaSpell> GetMemberArcana(int memberIndex)
     {
-        if (_content is null || _activeMember < 0 || _activeMember >= _content.World.Party.Count) return [];
-        return Wild3Catalog.ResolveMemberArcana(_content.World.Party[_activeMember]);
+        if (_content is null || memberIndex < 0 || memberIndex >= _content.World.Party.Count) return [];
+        return Wild3Catalog.ResolveMemberArcana(_content.World.Party[memberIndex]);
     }
+
+    /// <summary>Returns the Arcana spell list unlocked by the active Drifter's equipped Guardian Mediums.</summary>
+    public IReadOnlyList<Wild3ArcanaSpell> GetActiveMemberArcana() => GetMemberArcana(_activeMember);
 
     /// <summary>Cycles the active Drifter's selected Guardian Medium Arcana spell by <paramref name="delta"/>.</summary>
     public Wild3ArcanaSpell? CycleSelectedArcana(int delta = 1)
@@ -2678,6 +2681,12 @@ public partial class BattleScene : Control
             int coins = _content?.World.GetItemCount(Wild3ItemIds.GimelCoin) ?? 0;
             _logLabel.Text = coins > 0 ? $"DEFEAT! Press Circle to retry with Gimel Coin ({coins} left)." : "DEFEAT! Press Circle to exit.";
         }
+        else if (battle.LastAttackBlocked)
+        {
+            ShowDamagePopup("ARCANA BLOCKER!", new Color(0.45f, 0.94f, 1.0f));
+            string blocker = _activeMember < battle.World.Party.Count ? battle.World.Party[_activeMember].Name : "Drifter";
+            _logLabel.Text = $"{prefix} {blocker} blocked {battle.Enemies[attacker].Name}'s magic with Arcana Blocker!{poisonText}";
+        }
         else if (battle.LastAttackEvaded)
         {
             ShowDamagePopup("MISS!", new Color(0.55f, 0.90f, 1.0f));
@@ -2880,7 +2889,21 @@ public partial class BattleScene : Control
             Wild3PartyMember actor = _content.World.Party[_activeMember];
             if (_crossDir == 0)
             {
-                if (actor.Bullets <= 0)
+                if (actor.Bullets <= 0 && actor.Fp >= 100)
+                {
+                    if (Battle.LivingEnemyCount > 1)
+                    {
+                        _pendingKind = Wild3BattleCommandKind.FinestArts;
+                        _pendingParam = 0;
+                        _uiMode = BattleUiMode.TargetSelect;
+                        RefreshInteractiveUi();
+                    }
+                    else
+                    {
+                        QueueInteractiveCommand(Wild3BattleCommandKind.FinestArts, _selectedEnemy, 0);
+                    }
+                }
+                else if (actor.Bullets <= 0)
                 {
                     QueueInteractiveCommand(Wild3BattleCommandKind.Reload, 0, 0);
                 }
@@ -2924,11 +2947,26 @@ public partial class BattleScene : Control
                 _subMenuItems.Add(new SubMenuEntry($"{sp.Name} [{sp.FpCost} FP]", Wild3BattleCommandKind.MediumArcana, ai, !sp.TargetsAlly && !sp.TargetsAllEnemies, $"{sp.Element} Arcana ({sp.FpCost} FP)"));
             }
             _subMenuItems.Add(new SubMenuEntry($"Gatling [25+ FP, {actor.Bullets}b]", Wild3BattleCommandKind.Gatling, 0, true, "Unload multiple ARM rounds using Force Points"));
-            if (actor.Fp >= 1 && (actor.EquippedMediumId >= 0 || actor.MediumSlot1 >= 0 || actor.MediumSlot2 >= 0))
-                _subMenuItems.Add(new SubMenuEntry("Summon Guardian [ALL FP]", Wild3BattleCommandKind.Summon, Math.Max(0, battle.SelectBestMediumSlot(_activeMember, _selectedEnemy)), false, "Invoke equipped Guardian for massive damage"));
+            _subMenuItems.Add(new SubMenuEntry($"Lock On [25 FP, {actor.Bullets}b]", Wild3BattleCommandKind.LockOn, 0, true, "Guaranteed 1.5x Critical ARM shot"));
+            if (actor.Fp >= 1)
+            {
+                for (int slot = 0; slot < 3; slot++)
+                {
+                    int mId = actor.GetMediumSlot(slot);
+                    if (mId < 0) continue;
+                    string gName = _content.Catalog is { } cat && mId < cat.GuardianNames.Count ? cat.GuardianNames[mId] : $"Guardian #{mId}";
+                    bool isHealSummon = Wild3Catalog.GuardianSummonActionId(mId) == 18;
+                    _subMenuItems.Add(new SubMenuEntry($"Summon {gName} [ALL FP]", Wild3BattleCommandKind.Summon, slot, false,
+                        isHealSummon ? "Heal, cure ailments, and revive fallen allies" : $"Invoke {gName} against all enemies"));
+                }
+            }
             if (actor.Bullets == 0 && actor.Fp >= 100)
                 _subMenuItems.Add(new SubMenuEntry("Finest Arts [100 FP]", Wild3BattleCommandKind.FinestArts, 0, true, "Unleash empty-clip 100 FP finisher"));
-            _subMenuItems.Add(new SubMenuEntry("Mystic [25 FP]", Wild3BattleCommandKind.Mystic, 0, false, "Amplify a healing item across the whole party"));
+            if (battle.IsLombardiaBattle && actor.Fp >= 100)
+                _subMenuItems.Add(new SubMenuEntry("Draconic Gunblaze [100 FP]", Wild3BattleCommandKind.DraconicGunblaze, 0, false, "Unleash Lombardia's aerial finisher"));
+            int bestMystic = battle.SelectBestMysticItem();
+            _subMenuItems.Add(new SubMenuEntry("Mystic [25 FP]", Wild3BattleCommandKind.Mystic, bestMystic >= 0 ? bestMystic : Wild3ItemIds.HealBerry, false, "Amplify a berry, revive, or remedy across the whole party"));
+            _subMenuItems.Add(new SubMenuEntry("Steal", Wild3BattleCommandKind.Steal, 0, true, "Attempt to steal an item from an enemy (+10 FP)"));
             _subMenuItems.Add(new SubMenuEntry("Reload ARM", Wild3BattleCommandKind.Reload, 0, false, $"Refill ARM chamber ({actor.Bullets}/{actor.MaxBullets})"));
             _subMenuItems.Add(new SubMenuEntry("Escape", Wild3BattleCommandKind.Escape, 0, false, "Attempt to flee from battle"));
         }
@@ -2940,21 +2978,42 @@ public partial class BattleScene : Control
     private void OpenItemSubMenu()
     {
         _subMenuItems.Clear();
-        (int Id, string Name, string Hint)[] battleItems =
+        (int Id, string Name, bool NeedsEnemy, string Hint)[] battleItems =
         [
-            (Wild3ItemIds.HealBerry, "Heal Berry", "Restores 300 HP"),
-            (Wild3ItemIds.PotionBerry, "Potion Berry", "Restores 1000 HP"),
-            (Wild3ItemIds.MegaBerry, "Mega Berry", "Restores 3000 HP"),
-            (Wild3ItemIds.ReviveFruit, "Revive Fruit", "Revives a fallen ally"),
-            (Wild3ItemIds.Antidote, "Antidote", "Cures Poison"),
-            (Wild3ItemIds.FullCarrot, "Full Carrot", "Fills FP to 100"),
-            (Wild3ItemIds.MiniCarrot, "Mini Carrot", "Restores 25 FP"),
+            (Wild3ItemIds.HealBerry, "Heal Berry", false, "Restores 300 HP"),
+            (Wild3ItemIds.PotionBerry, "Potion Berry", false, "Restores 1000 HP"),
+            (Wild3ItemIds.MegaBerry, "Mega Berry", false, "Restores 3000 HP"),
+            (Wild3ItemIds.ReviveFruit, "Revive Fruit", false, "Revives a fallen ally (25% HP)"),
+            (Wild3ItemIds.Nectar, "Nectar", false, "Full HP, clears KO penalty & ailments"),
+            (Wild3ItemIds.Ambrosia, "Ambrosia", false, "Full HP, revives & cures entire party"),
+            (Wild3ItemIds.Antidote, "Antidote", false, "Cures Poison"),
+            (Wild3ItemIds.Medicine, "Medicine", false, "Cures Disease"),
+            (Wild3ItemIds.PixieDust, "Pixie Dust", false, "Cures Amnesia"),
+            (Wild3ItemIds.Pinwheel, "Pinwheel", false, "Cures Confusion"),
+            (Wild3ItemIds.ToyHammer, "Toy Hammer", false, "Cures Misery"),
+            (Wild3ItemIds.PeppyAcorn, "Peppy Acorn", false, "Cures Sleep"),
+            (Wild3ItemIds.BreathMint, "Breath Mint", false, "Cures Paralysis"),
+            (Wild3ItemIds.SeedPowder, "Seed Powder", false, "Cures Glass"),
+            (Wild3ItemIds.Magicleanser, "Magicleanser", false, "Cures Bronze"),
+            (Wild3ItemIds.HolyRoot, "Holy Root", false, "Cures all status ailments"),
+            (Wild3ItemIds.MiniCarrot, "Mini Carrot", false, "Restores 25 FP"),
+            (Wild3ItemIds.FullCarrot, "Full Carrot", false, "Fills FP to 100"),
+            (Wild3ItemIds.LuckyCard, "Lucky Card", false, "Doubles EXP earned on victory"),
+            (Wild3ItemIds.GellaCard, "Gella Card", false, "Doubles Gella earned on victory"),
+            (98, "Earth Gem", true, "Deals Earth magic damage"),
+            (99, "Water Gem", true, "Deals Water magic damage"),
+            (100, "Fire Gem", true, "Deals Fire magic damage"),
+            (101, "Wind Gem", true, "Deals Wind magic damage"),
+            (102, "Thunder Gem", true, "Deals Thunder magic damage"),
+            (103, "Ice Gem", true, "Deals Ice magic damage"),
+            (104, "Light Gem", true, "Deals Light magic damage"),
+            (105, "Dark Gem", true, "Deals Dark magic damage"),
         ];
-        foreach (var (id, name, hint) in battleItems)
+        foreach (var (id, name, needsEnemy, hint) in battleItems)
         {
             int qty = _content.World.GetItemCount(id);
             if (qty > 0)
-                _subMenuItems.Add(new SubMenuEntry($"{name} x{qty}", Wild3BattleCommandKind.Item, id, false, hint));
+                _subMenuItems.Add(new SubMenuEntry($"{name} x{qty}", Wild3BattleCommandKind.Item, id, needsEnemy, hint));
         }
         if (_subMenuItems.Count == 0)
             _subMenuItems.Add(new SubMenuEntry("(No usable items)", Wild3BattleCommandKind.Guard, 0, false, "Press Cross to go back"));
@@ -2963,7 +3022,7 @@ public partial class BattleScene : Control
         RefreshInteractiveUi();
     }
 
-    private void QueueInteractiveCommand(Wild3BattleCommandKind kind, int targetIndex, int param)
+    internal void QueueInteractiveCommand(Wild3BattleCommandKind kind, int targetIndex, int param)
     {
         if (Battle is not { Outcome: Wild3BattleOutcome.Ongoing }) return;
         EnsureLivingTarget();
@@ -3073,13 +3132,16 @@ public partial class BattleScene : Control
             for (int pi = 0; pi < _content.World.Party.Count; pi++)
                 if (_content.World.Party[pi].Hp > 0)
                     battle.ApplyEndOfTurnStatus(pi);
-            for (int pi = 0; pi < _content.World.Party.Count; pi++)
-                if (_content.World.Party[pi].Hp > 0) { _activeMember = pi; break; }
-            _uiMode = BattleUiMode.CrossWheel;
-            _crossDir = 0; _crossLevel = 0; _crossCell = 0;
-            if (_crossWheelPanel is not null) _crossWheelPanel.Visible = true;
-            if (_cmdPanel is not null) _cmdPanel.Visible = true;
-            _logLabel.Text = $"{_content.World.Party[_activeMember].Name}'s turn — choose a Cross Command.";
+            if (battle.Outcome == Wild3BattleOutcome.Ongoing)
+            {
+                for (int pi = 0; pi < _content.World.Party.Count; pi++)
+                    if (_content.World.Party[pi].Hp > 0) { _activeMember = pi; break; }
+                _uiMode = BattleUiMode.CrossWheel;
+                _crossDir = 0; _crossLevel = 0; _crossCell = 0;
+                if (_crossWheelPanel is not null) _crossWheelPanel.Visible = true;
+                if (_cmdPanel is not null) _cmdPanel.Visible = true;
+                _logLabel.Text = $"{_content.World.Party[_activeMember].Name}'s turn — choose a Cross Command.";
+            }
         }
         RefreshView();
         RefreshInteractiveUi();
@@ -3102,9 +3164,18 @@ public partial class BattleScene : Control
             {
                 Wild3BattleCommandKind.Attack => $"{actor.Name} — Shoot",
                 Wild3BattleCommandKind.Gatling => $"{actor.Name} — Gatling!",
-                Wild3BattleCommandKind.MediumArcana => $"{actor.Name} — Arcana",
-                Wild3BattleCommandKind.Summon => $"{actor.Name} — Summon Guardian!",
+                Wild3BattleCommandKind.LockOn => $"{actor.Name} — Lock On!",
+                Wild3BattleCommandKind.MediumArcana => GetMemberArcana(step.ActorIndex) is { Count: > 0 } arcSp
+                    ? $"{actor.Name} — {arcSp[Math.Clamp(step.Param, 0, arcSp.Count - 1)].Name}"
+                    : $"{actor.Name} — Arcana",
+                Wild3BattleCommandKind.Summon => actor.GetMediumSlot(step.Param) is >= 0 and var smId && _content.Catalog is { } smCat && smId < smCat.GuardianNames.Count
+                    ? $"{actor.Name} — {smCat.GuardianNames[smId]}!"
+                    : $"{actor.Name} — Summon Guardian!",
                 Wild3BattleCommandKind.Mystic => $"{actor.Name} — Mystic!",
+                Wild3BattleCommandKind.Steal => $"{actor.Name} — Steal",
+                Wild3BattleCommandKind.Focus => $"{actor.Name} — Focus",
+                Wild3BattleCommandKind.Extension => $"{actor.Name} — Extension!",
+                Wild3BattleCommandKind.DraconicGunblaze => $"{actor.Name} — Draconic Gunblaze!",
                 Wild3BattleCommandKind.Reload => $"{actor.Name} — Reload ARM",
                 Wild3BattleCommandKind.Guard => $"{actor.Name} — Defend",
                 Wild3BattleCommandKind.Item => $"{actor.Name} — Item",
@@ -3238,22 +3309,65 @@ public partial class BattleScene : Control
                     }
                     break;
                 }
+                case Wild3BattleCommandKind.LockOn:
+                {
+                    int dmg = battle.PartyLockOn(step.ActorIndex, tgt);
+                    if (dmg > 0) TriggerEnemyHitFx(tgt, dmg, true, $"{actor.Name} locks on to {battle.Enemies[tgt].Name} for {dmg}!");
+                    else
+                    {
+                        ShowProjectedPopup("NEED 25 FP!", new Color(1f, 0.55f, 0.35f), _cfPartyPos[Math.Clamp(DrifterMeshIndex(actor.Name), 0, 3)]);
+                        _logLabel.Text = $"{actor.Name} needs 25 FP and bullets for Lock On!";
+                    }
+                    break;
+                }
                 case Wild3BattleCommandKind.MediumArcana:
                 {
-                    IReadOnlyList<Wild3ArcanaSpell> spells = GetActiveMemberArcana();
-                    Wild3ArcanaOutcome res = spells.Count > 0
-                        ? battle.ExecuteArcanaSpell(step.ActorIndex, spells[Math.Clamp(step.Param, 0, spells.Count - 1)], tgt)
-                        : new Wild3ArcanaOutcome(false, 0, false, $"{actor.Name} has no Arcana!");
+                    IReadOnlyList<Wild3ArcanaSpell> spells = GetMemberArcana(step.ActorIndex);
+                    if (spells.Count == 0)
+                    {
+                        ShowProjectedPopup("NO ARCANA!", new Color(1f, 0.55f, 0.35f), _cfPartyPos[Math.Clamp(DrifterMeshIndex(actor.Name), 0, 3)]);
+                        _logLabel.Text = $"{actor.Name} has no Arcana!";
+                        break;
+                    }
+                    Wild3ArcanaSpell spell = spells[Math.Clamp(step.Param, 0, spells.Count - 1)];
+                    ShowActionName(spell.Name);
+                    int allyIdx = step.ActorIndex;
+                    if (spell.Kind == Wild3ArcanaKind.Revive)
+                    {
+                        for (int pi = 0; pi < _content.World.Party.Count; pi++)
+                            if (_content.World.Party[pi].Hp <= 0) { allyIdx = pi; break; }
+                    }
+                    else if (spell.Kind == Wild3ArcanaKind.Heal)
+                    {
+                        float lowRatio = 2f;
+                        for (int pi = 0; pi < _content.World.Party.Count; pi++)
+                        {
+                            var pm = _content.World.Party[pi];
+                            if (pm.Hp > 0 && (float)pm.Hp / pm.MaxHp < lowRatio) { lowRatio = (float)pm.Hp / pm.MaxHp; allyIdx = pi; }
+                        }
+                    }
+                    else if (spell.Kind == Wild3ArcanaKind.Clearance)
+                    {
+                        for (int pi = 0; pi < _content.World.Party.Count; pi++)
+                            if (_content.World.Party[pi].Hp > 0 && _content.World.Party[pi].Status != Wild3Status.None) { allyIdx = pi; break; }
+                    }
+                    Wild3ArcanaOutcome res = battle.ExecuteArcanaSpell(step.ActorIndex, spell, tgt, allyIndex: allyIdx);
                     if (res.Succeeded)
                     {
                         if (res.IsHeal)
                         {
-                            ShowProjectedPopup($"+{res.Magnitude} HP", new Color(0.35f, 0.96f, 0.55f), _cfPartyPos[Math.Clamp(DrifterMeshIndex(actor.Name), 0, 3)]);
+                            string healPop = res.Magnitude > 0 ? $"+{res.Magnitude} HP" : spell.Name.ToUpperInvariant();
+                            ShowProjectedPopup(healPop, new Color(0.35f, 0.96f, 0.55f), _cfPartyPos[Math.Clamp(DrifterMeshIndex(_content.World.Party[allyIdx].Name), 0, 3)]);
                             PlayBattleSfx(1);
+                        }
+                        else if (res.Magnitude > 0)
+                        {
+                            TriggerEnemyHitFx(tgt, res.Magnitude, battle.LastElementalAffinity == Wild3Affinity.Weak, res.Summary);
                         }
                         else
                         {
-                            TriggerEnemyHitFx(tgt, res.Magnitude, false, res.Summary);
+                            ShowProjectedPopup(spell.Name.ToUpperInvariant(), new Color(0.55f, 0.88f, 1f), tPos);
+                            PlayBattleSfx(1);
                         }
                         _logLabel.Text = res.Summary;
                     }
@@ -3267,14 +3381,33 @@ public partial class BattleScene : Control
                 case Wild3BattleCommandKind.Summon:
                 {
                     int turn = battle.Turn;
+                    int mId = actor.GetMediumSlot(step.Param);
+                    string gName = _content.Catalog is { } smCat && mId >= 0 && mId < smCat.GuardianNames.Count
+                        ? smCat.GuardianNames[mId] : "Guardian";
                     int dmg = battle.PartySummonGuardian(step.ActorIndex, step.Param);
                     if (battle.Turn != turn)
                     {
-                        int mId = Math.Max(0, actor.GetMediumSlot(step.Param));
-                        TriggerGuardianSummonFx("Guardian", mId, dmg);
-                        string summary = $"{actor.Name} summons Guardian for {dmg}!";
-                        if (dmg > 0) TriggerEnemyHitFx(tgt, dmg, true, summary);
-                        else _logLabel.Text = summary;
+                        ShowActionName(gName);
+                        TriggerGuardianSummonFx(gName, Math.Max(0, mId), battle.LastSummonHealedParty ? 0 : dmg);
+                        if (battle.LastSummonHealedParty)
+                        {
+                            ShowProjectedPopup($"+{dmg} HP ({gName.ToUpperInvariant()})", new Color(0.35f, 0.96f, 0.55f), _cfPartyPos[Math.Clamp(DrifterMeshIndex(actor.Name), 0, 3)]);
+                            PlayBattleSfx(1);
+                            _logLabel.Text = $"{actor.Name} summons {gName} (+{dmg} total party HP)!";
+                        }
+                        else if (dmg <= 0 && battle.LastElementalAffinity is Wild3Affinity.Null or Wild3Affinity.Absorb)
+                        {
+                            string affTxt = battle.LastElementalAffinity == Wild3Affinity.Absorb ? "ABSORBED!" : "IMMUNE!";
+                            ShowProjectedPopup($"{gName.ToUpperInvariant()} {affTxt}", new Color(0.65f, 0.72f, 0.85f), tPos);
+                            PlayBattleSfx(0);
+                            _logLabel.Text = $"{actor.Name} summons {gName} — {affTxt}";
+                        }
+                        else
+                        {
+                            string summary = $"{actor.Name} summons {gName} for {dmg}!";
+                            if (dmg > 0) TriggerEnemyHitFx(tgt, dmg, true, summary);
+                            else _logLabel.Text = summary;
+                        }
                     }
                     else
                     {
@@ -3289,12 +3422,82 @@ public partial class BattleScene : Control
                     if (dmg > 0) TriggerEnemyHitFx(tgt, dmg, true, $"{actor.Name} unleashes FINEST ARTS for {dmg}!");
                     break;
                 }
+                case Wild3BattleCommandKind.DraconicGunblaze:
+                {
+                    int dmg = battle.PartyDraconicGunblaze(step.ActorIndex);
+                    if (dmg > 0) TriggerEnemyHitFx(tgt, dmg, true, $"{actor.Name} unleashes DRACONIC GUNBLAZE for {dmg}!");
+                    else
+                    {
+                        ShowProjectedPopup("NEED 100 FP!", new Color(1f, 0.55f, 0.35f), _cfPartyPos[Math.Clamp(DrifterMeshIndex(actor.Name), 0, 3)]);
+                        _logLabel.Text = $"{actor.Name} needs 100 FP for Draconic Gunblaze!";
+                    }
+                    break;
+                }
+                case Wild3BattleCommandKind.Extension:
+                {
+                    int dmg = battle.PartyExtension(step.ActorIndex, 50);
+                    if (dmg > 0) TriggerEnemyHitFx(tgt, dmg, false, $"{actor.Name} casts Extension Arcana for {dmg} total damage!");
+                    else
+                    {
+                        ShowProjectedPopup("NEED 50 FP!", new Color(1f, 0.55f, 0.35f), _cfPartyPos[Math.Clamp(DrifterMeshIndex(actor.Name), 0, 3)]);
+                        _logLabel.Text = $"{actor.Name} needs 50 FP for Extension!";
+                    }
+                    break;
+                }
+                case Wild3BattleCommandKind.Focus:
+                    battle.PartyFocus(step.ActorIndex);
+                    ShowProjectedPopup("FOCUS +25 FP", new Color(0.55f, 0.88f, 1f), _cfPartyPos[Math.Clamp(DrifterMeshIndex(actor.Name), 0, 3)]);
+                    PlayBattleSfx(0);
+                    _logLabel.Text = $"{actor.Name} focuses (+25 FP)!";
+                    break;
+                case Wild3BattleCommandKind.Steal:
+                {
+                    int stolenId = battle.PartySteal(step.ActorIndex, tgt);
+                    if (stolenId >= 0)
+                    {
+                        string itemName = _content.Catalog is { } stCat && stolenId < stCat.ItemNames.Count && stCat.ItemNames[stolenId].Length > 0
+                            ? stCat.ItemNames[stolenId] : $"Item #{stolenId}";
+                        ShowProjectedPopup($"STOLEN: {itemName}!", new Color(1f, 0.90f, 0.30f), tPos);
+                        PlayBattleSfx(1);
+                        _logLabel.Text = $"{actor.Name} stole {itemName}!";
+                    }
+                    else
+                    {
+                        ShowProjectedPopup("STEAL FAILED", new Color(0.70f, 0.76f, 0.88f), tPos);
+                        PlayBattleSfx(0);
+                        _logLabel.Text = $"{actor.Name} failed to steal!";
+                    }
+                    break;
+                }
                 case Wild3BattleCommandKind.Mystic:
                 {
-                    int amt = battle.PartyMystic(step.ActorIndex, Wild3ItemIds.HealBerry);
-                    ShowProjectedPopup(amt > 0 ? $"MYSTIC +{amt}" : "NEED 25 FP!", new Color(0.40f, 0.95f, 0.72f), _cfPartyPos[Math.Clamp(DrifterMeshIndex(actor.Name), 0, 3)]);
-                    PlayBattleSfx(1);
-                    _logLabel.Text = amt > 0 ? $"{actor.Name} invokes Mystic! Party healed +{amt} HP!" : $"{actor.Name} needs 25 FP for Mystic!";
+                    int mysticItem = step.Param > 0 && _content.World.GetItemCount(step.Param) > 0
+                        ? step.Param : battle.SelectBestMysticItem();
+                    int amt = mysticItem >= 0 ? battle.PartyMystic(step.ActorIndex, mysticItem) : 0;
+                    Vector3 aPos = _cfPartyPos[Math.Clamp(DrifterMeshIndex(actor.Name), 0, 3)];
+                    if (amt <= 0)
+                    {
+                        ShowProjectedPopup("NEED 25 FP!", new Color(1f, 0.55f, 0.35f), aPos);
+                        _logLabel.Text = $"{actor.Name} needs 25 FP and a usable item for Mystic!";
+                    }
+                    else if (mysticItem == Wild3ItemIds.ReviveFruit)
+                    {
+                        ShowProjectedPopup("MYSTIC REVIVE ALL!", new Color(1f, 0.92f, 0.35f), aPos);
+                        PlayBattleSfx(1);
+                        _logLabel.Text = $"{actor.Name} invokes Mystic Revive Fruit (+{amt} total HP)!";
+                    }
+                    else if (Wild3World.ResolveStatusCureMask(mysticItem) != Wild3Status.None)
+                    {
+                        ShowProjectedPopup("MYSTIC CURE ALL!", new Color(0.45f, 0.95f, 0.92f), aPos);
+                        PlayBattleSfx(1);
+                        _logLabel.Text = $"{actor.Name} invokes Mystic Remedy (cured {amt} allies)!";
+                    }
+                    else
+                    {
+                        ShowProjectedPopup($"MYSTIC +{amt}", new Color(0.40f, 0.95f, 0.72f), aPos);
+                        PlayBattleSfx(1);
+                        _logLabel.Text = $"{actor.Name} invokes Mystic! Party healed +{amt} HP!";
+                    }
                     break;
                 }
                 case Wild3BattleCommandKind.Reload:
@@ -3311,25 +3514,78 @@ public partial class BattleScene : Control
                     break;
                 case Wild3BattleCommandKind.Item:
                 {
-                    int healTarget = step.ActorIndex;
-                    if (step.Param == Wild3ItemIds.ReviveFruit)
+                    Vector3 aPos = _cfPartyPos[Math.Clamp(DrifterMeshIndex(actor.Name), 0, 3)];
+                    if (step.Param is >= 98 and <= 105)
                     {
-                        for (int pi = 0; pi < _content.World.Party.Count; pi++)
-                            if (_content.World.Party[pi].Hp <= 0) { healTarget = pi; break; }
+                        int gemDmg = battle.PartyUseElementalGem(step.ActorIndex, step.Param, tgt);
+                        if (gemDmg > 0) TriggerEnemyHitFx(tgt, gemDmg, battle.LastElementalAffinity == Wild3Affinity.Weak, $"{actor.Name} used an Elemental Gem for {gemDmg}!");
+                        else
+                        {
+                            string affTxt = battle.LastElementalAffinity == Wild3Affinity.Absorb ? "ABSORBED!" : "IMMUNE!";
+                            ShowProjectedPopup(affTxt, new Color(0.65f, 0.72f, 0.85f), tPos);
+                            PlayBattleSfx(0);
+                            _logLabel.Text = $"{actor.Name}'s Elemental Gem was {affTxt}";
+                        }
+                    }
+                    else if (step.Param is Wild3ItemIds.MiniCarrot or Wild3ItemIds.FullCarrot)
+                    {
+                        bool ok = battle.PartyUseCarrot(step.ActorIndex, step.Param);
+                        string pop = ok ? (step.Param == Wild3ItemIds.FullCarrot ? "+100 FP!" : "+25 FP!") : "FP FULL!";
+                        ShowProjectedPopup(pop, new Color(1f, 0.85f, 0.35f), aPos);
+                        PlayBattleSfx(ok ? 1 : 0);
+                        _logLabel.Text = ok ? $"{actor.Name} restored Force Points!" : $"{actor.Name}'s FP is already full!";
+                    }
+                    else if (step.Param == Wild3ItemIds.LuckyCard)
+                    {
+                        bool ok = battle.PartyUseLuckyCard(step.ActorIndex);
+                        ShowProjectedPopup(ok ? "LUCKY CARD! 2x EXP" : "ALREADY ACTIVE", new Color(1f, 0.90f, 0.32f), aPos);
+                        PlayBattleSfx(ok ? 1 : 0);
+                        _logLabel.Text = ok ? $"{actor.Name} used a Lucky Card (2x EXP)!" : "Lucky Card is already active!";
+                    }
+                    else if (step.Param == Wild3ItemIds.GellaCard)
+                    {
+                        bool ok = battle.PartyUseGellaCard(step.ActorIndex);
+                        ShowProjectedPopup(ok ? "GELLA CARD! 2x GELLA" : "ALREADY ACTIVE", new Color(1f, 0.90f, 0.32f), aPos);
+                        PlayBattleSfx(ok ? 1 : 0);
+                        _logLabel.Text = ok ? $"{actor.Name} used a Gella Card (2x Gella)!" : "Gella Card is already active!";
+                    }
+                    else if (Wild3World.ResolveStatusCureMask(step.Param) is var cureMask && cureMask != Wild3Status.None)
+                    {
+                        int stTarget = step.ActorIndex;
+                        if (!actor.Status.HasFlag(cureMask) && (actor.Status & cureMask) == Wild3Status.None)
+                        {
+                            for (int pi = 0; pi < _content.World.Party.Count; pi++)
+                                if (_content.World.Party[pi].Hp > 0 && (_content.World.Party[pi].Status & cureMask) != Wild3Status.None)
+                                { stTarget = pi; break; }
+                        }
+                        bool cured = battle.PartyCureStatusItem(step.Param, stTarget);
+                        Vector3 stPos = _cfPartyPos[Math.Clamp(DrifterMeshIndex(_content.World.Party[stTarget].Name), 0, 3)];
+                        ShowProjectedPopup(cured ? "CURED!" : "NO EFFECT", new Color(0.45f, 0.95f, 0.92f), stPos);
+                        PlayBattleSfx(cured ? 1 : 0);
+                        _logLabel.Text = cured ? $"{actor.Name} cured {_content.World.Party[stTarget].Name}!" : $"{actor.Name}'s remedy had no effect.";
                     }
                     else
                     {
-                        float lowRatio = 2f;
-                        for (int pi = 0; pi < _content.World.Party.Count; pi++)
+                        int healTarget = step.ActorIndex;
+                        if (step.Param == Wild3ItemIds.ReviveFruit)
                         {
-                            var pm = _content.World.Party[pi];
-                            if (pm.Hp > 0 && (float)pm.Hp / pm.MaxHp < lowRatio) { lowRatio = (float)pm.Hp / pm.MaxHp; healTarget = pi; }
+                            for (int pi = 0; pi < _content.World.Party.Count; pi++)
+                                if (_content.World.Party[pi].Hp <= 0) { healTarget = pi; break; }
                         }
+                        else
+                        {
+                            float lowRatio = 2f;
+                            for (int pi = 0; pi < _content.World.Party.Count; pi++)
+                            {
+                                var pm = _content.World.Party[pi];
+                                if (pm.Hp > 0 && (float)pm.Hp / pm.MaxHp < lowRatio) { lowRatio = (float)pm.Hp / pm.MaxHp; healTarget = pi; }
+                            }
+                        }
+                        int amt = battle.PartyUseItem(step.Param, healTarget, step.ActorIndex);
+                        ShowProjectedPopup(amt > 0 ? $"+{amt}" : "NO EFFECT", new Color(0.35f, 0.96f, 0.55f), _cfPartyPos[Math.Clamp(DrifterMeshIndex(_content.World.Party[healTarget].Name), 0, 3)]);
+                        PlayBattleSfx(amt > 0 ? 1 : 0);
+                        _logLabel.Text = amt > 0 ? $"{actor.Name} healed {_content.World.Party[healTarget].Name} for +{amt} HP!" : $"{actor.Name}'s item had no effect.";
                     }
-                    int amt = battle.PartyUseItem(step.Param, healTarget, step.ActorIndex);
-                    ShowProjectedPopup(amt > 0 ? $"+{amt}" : "USED!", new Color(0.35f, 0.96f, 0.55f), _cfPartyPos[Math.Clamp(DrifterMeshIndex(_content.World.Party[healTarget].Name), 0, 3)]);
-                    PlayBattleSfx(1);
-                    _logLabel.Text = $"{actor.Name} used item on {_content.World.Party[healTarget].Name}!";
                     break;
                 }
                 case Wild3BattleCommandKind.Escape:
@@ -3357,12 +3613,25 @@ public partial class BattleScene : Control
             Wild3PartyMember victim = _content.World.Party[step.TargetIndex];
             int vMeshIdx = DrifterMeshIndex(victim.Name);
             Vector3 vPos = vMeshIdx >= 0 && vMeshIdx < 4 ? _cfPartyPos[vMeshIdx] : new Vector3(0f, 0f, 8f);
+            Vector3 ePos = step.ActorIndex < _cfEnemyPos.Count ? _cfEnemyPos[step.ActorIndex] : new Vector3(0f, 0f, EnemyLine);
             int dmg = battle.EnemyTakeTurn(step.ActorIndex, step.TargetIndex);
             string actionBanner = !string.IsNullOrEmpty(battle.LastEnemyActionName)
                 ? battle.LastEnemyActionName
                 : (en.Actions.Count > 0 ? en.Actions[0] : "");
             if (actionBanner.Length > 0) ShowActionName(actionBanner);
-            if (battle.LastAttackEvaded)
+            if (battle.LastAttackBlocked)
+            {
+                ShowProjectedPopup("ARCANA BLOCKER!", new Color(0.45f, 0.94f, 1.0f), vPos);
+                PlayBattleSfx(0);
+                _logLabel.Text = $"{victim.Name} blocked {en.Name}'s magic with Arcana Blocker!";
+            }
+            else if (battle.LastReflectedDamage > 0)
+            {
+                ShowProjectedPopup($"REFLECT -{battle.LastReflectedDamage}!", new Color(0.45f, 0.94f, 1.0f), ePos);
+                PlayBattleSfx(1);
+                _logLabel.Text = $"{victim.Name} reflected {en.Name}'s magic for {battle.LastReflectedDamage}!";
+            }
+            else if (battle.LastAttackEvaded)
             {
                 ShowProjectedPopup("MISS!", new Color(0.55f, 0.90f, 1.0f), vPos);
                 if (vMeshIdx >= 0 && vMeshIdx < 4)
@@ -3389,11 +3658,19 @@ public partial class BattleScene : Control
                     _impactBurst3D.Visible = true;
                     _impactBurstTimer = 0.38f;
                 }
-                _logLabel.Text = $"{en.Name} hits {victim.Name} for {dmg}!";
+                if (battle.LastCounterDamage > 0)
+                {
+                    ShowProjectedPopup($"COUNTER -{battle.LastCounterDamage}!", new Color(1.0f, 0.86f, 0.30f), ePos);
+                    _logLabel.Text = $"{en.Name} hits {victim.Name} for {dmg}! (COUNTER -{battle.LastCounterDamage}!)";
+                }
+                else
+                {
+                    _logLabel.Text = $"{en.Name} hits {victim.Name} for {dmg}!";
+                }
             }
             else if (en.Charged)
             {
-                ShowProjectedPopup("CHARGING!", new Color(1.0f, 0.72f, 0.28f), _cfEnemyPos[step.ActorIndex]);
+                ShowProjectedPopup("CHARGING!", new Color(1.0f, 0.72f, 0.28f), ePos);
                 _logLabel.Text = $"{en.Name} gathers dark energy!";
             }
         }

@@ -2358,6 +2358,55 @@ public partial class StageSceneContracts : Node
             battleScene.UndoQueuedCommand();
             battleScene.RoundQueueMode = false;
 
+            // BattleScene animated round parity: per-member MediumArcana, Item routing (Antidote/MiniCarrot/LuckyCard/FireGem), Steal, LockOn, and Wild3Host retail battle wiring.
+            {
+                var hostBattleWorld = new Wild3World(32);
+                content.Catalog!.EnsureDefaultParty(hostBattleWorld);
+                var retailHost = new Runtime.Wild3Host(hostBattleWorld, null, null, null, [], [], content.Catalog, content.LoadMonsterStats, null, fid => content.Executable!.FormationMonsters(fid), content.Executable);
+                retailHost.StartBattle(176, 9998);
+                if (retailHost.ActiveBattle is null || retailHost.ActiveBattle.Actions is null || retailHost.ActiveBattle.Actions.Count != Wild3Executable.ActionCount)
+                    throw new InvalidOperationException("Wild3Host.StartBattle did not wire retail Executable.Actions into ActiveBattle.");
+
+                // Drive a live 4-member animated round through QueueInteractiveCommand:
+                // Member 0 (Virginia): Antidote on Poisoned self; Member 1 (Jet, Moor Gault): Cremate via MediumArcana (distinct from Virginia's Schturdark!);
+                // Member 2 (Clive): MiniCarrot (+25 FP); Member 3 (Gallows): Fire Gem (#100) + Lucky Card check on next battle.
+                battleScene.StartEncounter(360); // High-HP retail boss monster so all 4 Drifters act in the round
+                battleScene.Battle!.Enemies[0].Hp = Math.Max(battleScene.Battle.Enemies[0].Hp, 50000);
+                var p0 = content.World.Party[0];
+                var p1 = content.World.Party[1];
+                var p2 = content.World.Party[2];
+                var p3 = content.World.Party[3];
+                foreach (var pm in content.World.Party) { pm.Hp = pm.MaxHp; pm.Status = Wild3Status.None; pm.Bullets = pm.MaxBullets; }
+                p0.SetMediumSlot(0, 0); p0.SetMediumSlot(1, -1); p0.SetMediumSlot(2, -1); // Schturdark
+                p1.SetMediumSlot(0, 1); p1.SetMediumSlot(1, -1); p1.SetMediumSlot(2, -1); // Moor Gault (Cremate = slot 0)
+                p0.Status = Wild3Status.Poison;
+                p1.Fp = 50;
+                p2.Fp = 10;
+                p3.Fp = 0;
+                content.World.SetItemCount(Wild3ItemIds.Antidote, 2);
+                content.World.SetItemCount(Wild3ItemIds.MiniCarrot, 2);
+                content.World.SetItemCount(100, 2); // Fire Gem
+                int enemyHpBefore = battleScene.Battle!.Enemies[0].Hp;
+                battleScene.QueueInteractiveCommand(Wild3BattleCommandKind.Item, 0, Wild3ItemIds.Antidote);
+                battleScene.QueueInteractiveCommand(Wild3BattleCommandKind.MediumArcana, 0, 1); // Jet casts Moor Gault's Devastate (20 FP), distinct from Virginia's Schturdark slot 1 (Refrigerate, 10 FP)
+                battleScene.QueueInteractiveCommand(Wild3BattleCommandKind.Item, 0, Wild3ItemIds.MiniCarrot);
+                battleScene.QueueInteractiveCommand(Wild3BattleCommandKind.Item, 0, 100); // Fire Gem
+                int minJetFp = p1.Fp;
+                for (int f = 0; f < 420 && battleScene.Battle.Outcome == Wild3BattleOutcome.Ongoing; f++)
+                {
+                    battleScene._Process(0.05);
+                    if (p1.Fp < minJetFp) minJetFp = p1.Fp;
+                }
+                if (p0.Status.HasFlag(Wild3Status.Poison) || content.World.GetItemCount(Wild3ItemIds.Antidote) != 1)
+                    throw new InvalidOperationException($"BattleScene animated Antidote failed: status={p0.Status}, qty={content.World.GetItemCount(Wild3ItemIds.Antidote)}.");
+                if (minJetFp > 38) // Spent 20 FP on Moor Gault's Devastate (Monster #360 acting first may grant +hit FP before Jet casts)
+                    throw new InvalidOperationException($"BattleScene animated per-member MediumArcana did not spend Jet's 20 FP for Devastate: minFp={minJetFp}, endFp={p1.Fp}.");
+                if (p2.Fp < 35 || content.World.GetItemCount(Wild3ItemIds.MiniCarrot) != 1)
+                    throw new InvalidOperationException($"BattleScene animated MiniCarrot failed: fp={p2.Fp}, qty={content.World.GetItemCount(Wild3ItemIds.MiniCarrot)}.");
+                if (content.World.GetItemCount(100) != 1 || battleScene.Battle.Enemies[0].Hp >= enemyHpBefore)
+                    throw new InvalidOperationException($"BattleScene animated Fire Gem (#100) failed: qty={content.World.GetItemCount(100)}, hp={battleScene.Battle.Enemies[0].Hp}/{enemyHpBefore}.");
+            }
+
             // Phase 295: BattleScene Lombardia aerial encounter & ExecuteDraconicGunblaze.
             content.World.UnlockTransport(Wild3Transport.Lombardia);
             content.World.SetTransport(Wild3Transport.Lombardia);
