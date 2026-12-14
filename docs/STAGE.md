@@ -2389,3 +2389,14 @@ from `batld04`; its source in the common VU1/GS path remains open.
     `Wild3StageActorDef` reads `Flag0`/`Flag1`, `Wild3EventVm` resolves `0x14(-1)`/`0x14(-2)` across all 557 local
     actor flag accesses with 1-bit boolean semantics, and `RetailContent.World` / `Wild3World` support all `8,192`
     retail flags (including story progress flags `4096..5447`).
+- **Retail Target-FP Damage Reduction, Special Arcana (`Arc Impulse`, `Dark Luceid`, `Exploder`, `Attachment`), & `#28 DEF Null` on Magic (Wave 22)**:
+  - **Target-FP Damage Reduction (`0x21327C..0x2132B8`)**: `Wild3Battle.RetailFpDamageReduction` scales incoming
+    physical and magic damage by `100 / (100 + target.Fp)` (`100%` at 0 FP down to `50%` at 100 FP) in
+    `EnemyAttack` and `EnemyMagicAttack`.
+  - **`#28 DEF Null` on Magic (`0x210558..0x210580`, `0x212B9C`)**: `#28 DEF Null` now zeroes target `MGR` on
+    `PartyArcana`, `PartyExtension`, `PartyArcImpulse`, and `PartyDarkLuceid`.
+  - **Special Arcana & Queued FP Defaults (`0x004DB580`, `0x00468950`)**: added retail `PartyArcImpulse` (Action #65,
+    32 FP, `power = 3 * livingPartyCount`, Case 9 `0x209C20`), `PartyDarkLuceid` (Action #71, 32 FP, elemental
+    resistance/null/absorb score, Case 6 `0x209460`), `PartyExploder` (Action #68, 64 FP, sacrifices caster HP,
+    `0x21213C`), and `PartyAttachmentArcana` (Action #66, 24 FP, elemental imbue on ARM attacks, `0x213360`), and
+    aligned `ExecuteQueuedRound` Protect/Shield/Fragile/Quick fallback FP costs to retail `8 / 8 / 6 / 8` FP.

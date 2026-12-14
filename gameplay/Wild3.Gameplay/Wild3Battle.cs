@@ -196,6 +196,7 @@ public sealed class Wild3Battle
     private readonly HashSet<int> _invisible = [];
     private readonly HashSet<int> _turbulence = [];
     private readonly HashSet<int> _valiantBuff = [];
+    private readonly Dictionary<int, Wild3Element> _attachedElement = [];
     private readonly HashSet<int> _fledEnemies = [];
     private readonly HashSet<int> _luckyShotKills = [];
     private readonly Dictionary<int, ushort> _elementalKillBits = [];
@@ -503,21 +504,21 @@ public sealed class Wild3Battle
                         break;
                     }
                     case Wild3BattleCommandKind.ProtectArcana:
-                        if (PartyProtectArcana(turnActor.Index, cmd.Param > 0 ? cmd.Param : 20))
+                        if (PartyProtectArcana(turnActor.Index, cmd.Param > 0 ? cmd.Param : (GetActionRecord(27)?.FpMin ?? 8)))
                             roundLog.Add($"{actor.Name} cast {skillLabel("Protect")}!");
                         break;
                     case Wild3BattleCommandKind.ShieldArcana:
-                        if (PartyShieldArcana(turnActor.Index, cmd.Param > 0 ? cmd.Param : 20))
+                        if (PartyShieldArcana(turnActor.Index, cmd.Param > 0 ? cmd.Param : (GetActionRecord(26)?.FpMin ?? 8)))
                             roundLog.Add($"{actor.Name} cast {skillLabel("Shield")}!");
                         break;
                     case Wild3BattleCommandKind.FragileArcana:
-                        if (enemyTarget >= 0 && PartyFragileArcana(turnActor.Index, enemyTarget, cmd.Param > 0 ? cmd.Param : 20))
+                        if (enemyTarget >= 0 && PartyFragileArcana(turnActor.Index, enemyTarget, cmd.Param > 0 ? cmd.Param : (GetActionRecord(35)?.FpMin ?? 6)))
                             roundLog.Add($"{actor.Name} cast {skillLabel("Fragile")} on {Enemies[enemyTarget].Name}!");
                         break;
                     case Wild3BattleCommandKind.QuickArcana:
                     {
                         int ally = cmd.TargetIndex >= 0 && cmd.TargetIndex < World.Party.Count ? cmd.TargetIndex : turnActor.Index;
-                        if (PartyQuickArcana(turnActor.Index, ally, cmd.Param > 0 ? cmd.Param : 20))
+                        if (PartyQuickArcana(turnActor.Index, ally, cmd.Param > 0 ? cmd.Param : (GetActionRecord(40)?.FpMin ?? 8)))
                             roundLog.Add($"{actor.Name} cast {skillLabel("Quick")} on {World.Party[ally].Name}!");
                         break;
                     }
@@ -870,6 +871,67 @@ public sealed class Wild3Battle
         int tier = baseLuck switch { Wild3Luck.Worst => 0, Wild3Luck.Bad => 1, Wild3Luck.Good => 3, Wild3Luck.Best => 4, _ => 2 };
         return Math.Clamp(tier + Math.Max(0, luckBoostRank) + luckBuffDelta, 0, 4);
     }
+
+    /// <summary>
+    /// Retail target-FP incoming damage reduction (<c>SCUS_972.03 0x0021327C..0x002132B8</c>):
+    /// scales incoming physical, magic, and summon damage by <c>100 / (100 + targetFp)</c>
+    /// (at 0 FP: 100%, at 50 FP: 66.7%, at 100 FP: 50%).
+    /// </summary>
+    public static int RetailFpDamageReduction(int damage, int targetFp)
+    {
+        if (damage <= 0) return 0;
+        int fp = Math.Clamp(targetFp, 0, 100);
+        return (damage * 100) / (100 + fp);
+    }
+
+    /// <summary>
+    /// Retail <c>Arc Impulse</c> formula (<c>SCUS_972.03</c> Action #65, 32 FP, Case 9 <c>0x00209C20..0x00209E88</c>):
+    /// <c>power = livingPartyCount * 3</c> (3/6/9/12), dealing
+    /// <c>max(0, (MAG * power - (mgrNullified ? 0 : MGR)) * 3 / 4) * roll80To119 / 100</c>.
+    /// </summary>
+    public static int RetailArcImpulseDamage(int casterMag, int targetMgr, int livingPartyCount, int roll80To119 = 100, bool mgrNullified = false)
+    {
+        int power = Math.Max(1, livingPartyCount) * 3;
+        int raw = Math.Max(0, (Math.Max(0, casterMag) * power - (mgrNullified ? 0 : Math.Max(0, targetMgr))) * 3 / 4);
+        return raw * Math.Clamp(roll80To119, 80, 119) / 100;
+    }
+
+    /// <summary>
+    /// Retail <c>Dark Luceid</c> elemental affinity score (<c>SCUS_972.03</c> Action #71, 32 FP, Case 6
+    /// <c>0x00209460..0x00209608</c>): sums across the target's elemental affinities (+3 Absorb, +3 Null,
+    /// +2 Resist, -1 Weak).
+    /// </summary>
+    public static int RetailDarkLuceidScore(Wild3Enemy target)
+    {
+        int score = 0;
+        ReadOnlySpan<Wild3Element> elems = [Wild3Element.Fire, Wild3Element.Water, Wild3Element.Wind, Wild3Element.Earth, Wild3Element.Light, Wild3Element.Dark];
+        foreach (Wild3Element e in elems)
+        {
+            score += target.AffinityOf(e) switch
+            {
+                Wild3Affinity.Absorb => 3,
+                Wild3Affinity.Null => 3,
+                Wild3Affinity.Resist => 2,
+                Wild3Affinity.Weak => -1,
+                _ => 0,
+            };
+        }
+        return score;
+    }
+
+    /// <summary>
+    /// Retail <c>Dark Luceid</c> formula (<c>SCUS_972.03</c> Action #71, Case 6 <c>0x0020960C..0x002096C8</c>):
+    /// <c>max(0, (MAG * affinityScore - (mgrNullified ? 0 : MGR)) * 3 / 4) * roll80To119 / 100</c>.
+    /// </summary>
+    public static int RetailDarkLuceidDamage(int casterMag, int targetMgr, int affinityScore, int roll80To119 = 100, bool mgrNullified = false)
+    {
+        int raw = Math.Max(0, (Math.Max(0, casterMag) * affinityScore - (mgrNullified ? 0 : Math.Max(0, targetMgr))) * 3 / 4);
+        return raw * Math.Clamp(roll80To119, 80, 119) / 100;
+    }
+
+    /// <summary>Returns the elemental Attachment (<c>Action #66</c>, <c>0x213360</c>) active on <paramref name="memberIndex"/>, or <see cref="Wild3Element.None"/>.</summary>
+    public Wild3Element GetAttachedElement(int memberIndex) =>
+        _attachedElement.TryGetValue(memberIndex, out Wild3Element elem) ? elem : Wild3Element.None;
 
     /// <summary>
     /// Retail Horseback battle DEF / RFX multiplier (<c>SCUS_972.03</c> <c>0x00207B44..0x00207BD4</c>):
@@ -1260,7 +1322,20 @@ public sealed class Wild3Battle
             damage = RetailCriticalDamage(baseDmg, actor.CriticalHitRank, actor.IsInSos ? actor.SosCriticalRank : 0);
             LastAttackCritical = true;
         }
-        target.Hp = Math.Max(0, target.Hp - damage);
+        Wild3Element attached = GetAttachedElement(memberIndex);
+        if (attached != Wild3Element.None)
+        {
+            damage = ApplyElementalHit(damage, attached, target, actor.WeaknessRank);
+            if (!target.Alive)
+            {
+                ushort killBits = ElementBitsOf(attached);
+                if (killBits != 0) _elementalKillBits[enemyIndex] = killBits;
+            }
+        }
+        else
+        {
+            target.Hp = Math.Max(0, target.Hp - damage);
+        }
         TotalDamageDealt += damage;
         _log.Add($"{actor.Name} shoots {target.Name} for {damage}");
         GainForcePoints(actor, 15);
@@ -1300,7 +1375,20 @@ public sealed class Wild3Battle
             shotDmg = RetailAdditiveDamageBonus(shotDmg, hyper, sosRank, actor.IsInSos, valiantBonus);
             totalDamage += shotDmg;
         }
-        target.Hp = Math.Max(0, target.Hp - totalDamage);
+        Wild3Element attached = GetAttachedElement(memberIndex);
+        if (attached != Wild3Element.None)
+        {
+            totalDamage = ApplyElementalHit(totalDamage, attached, target, actor.WeaknessRank);
+            if (!target.Alive)
+            {
+                ushort killBits = ElementBitsOf(attached);
+                if (killBits != 0) _elementalKillBits[enemyIndex] = killBits;
+            }
+        }
+        else
+        {
+            target.Hp = Math.Max(0, target.Hp - totalDamage);
+        }
         TotalDamageDealt += totalDamage;
         TryAutoReload(actor);
         Turn++;
@@ -1665,6 +1753,8 @@ public sealed class Wild3Battle
         int mPhys = (PartyProtected ? 12 : 16) - (guarding || fullGuard ? 4 : 0);
         int atkPower = actionPower is > 0 ? actionPower.Value : AttackPower;
         int damage = Math.Max(0, atk * atkPower * mPhys / 16 - effDef) * (80 + _random.Next(40)) / 100;
+        // SCUS_972.03 0x0021327C..0x002132B8: incoming damage reduced by 100 / (100 + target.FP)
+        damage = RetailFpDamageReduction(damage, target.Fp);
         if (target.BackRow) damage = Math.Max(0, damage * 3 / 4);
         if (target.Status.HasFlag(Wild3Status.Glass)) damage *= 2;
         if (fullGuard) damage = damage / 2;
@@ -1675,6 +1765,7 @@ public sealed class Wild3Battle
         {
             target.Status |= Wild3Status.Fallen;
             _valiantBuff.Remove(memberIndex);
+            _attachedElement.Remove(memberIndex);
             TryResurrectOnKo(target);
         }
         else target.Status &= ~Wild3Status.Sleep;
@@ -1751,6 +1842,8 @@ public sealed class Wild3Battle
         int mMag = (PartyShielded ? 12 : 16) - (guarding || fullGuard ? 4 : 0);
         int magPower = actionPower is > 0 ? actionPower.Value : ArcanaPower;
         int damage = Math.Max(0, (power * magPower * mMag / 16 - effMgr) * 3 / 4) * (80 + _random.Next(40)) / 100;
+        // SCUS_972.03 0x0021327C..0x002132B8: incoming damage reduced by 100 / (100 + target.FP)
+        damage = RetailFpDamageReduction(damage, target.Fp);
         // SCUS_972.03 0x002038C0..0x00203B60 & 0x002118CC..0x00211974: #21 Elemental Ward reduces magic damage by 25% per rank (0 at 4+)
         if (target.ElementalWardRank > 0) damage = RetailElementalWardDamage(damage, 0, target.ElementalWardRank);
         if (target.ResisterRank > 0) damage = Math.Max(0, damage * Math.Max(20, 100 - target.ResisterRank * 15) / 100);
@@ -1763,6 +1856,7 @@ public sealed class Wild3Battle
         {
             target.Status |= Wild3Status.Fallen;
             _valiantBuff.Remove(memberIndex);
+            _attachedElement.Remove(memberIndex);
             TryResurrectOnKo(target);
         }
         if (target.Hp > 0)
@@ -1888,9 +1982,12 @@ public sealed class Wild3Battle
         if (!TryResolvePartyAndEnemy(memberIndex, enemyIndex, out Wild3PartyMember actor, out Wild3Enemy target, effCost)) return 0;
         actor.Fp -= effCost;
         LastElementalAffinity = Wild3Affinity.Normal;
+        LastAttackDefNull = false;
         int bestSlot = element == Wild3Element.None ? SelectBestMediumSlot(memberIndex, enemyIndex) : -1;
         Wild3Element elem = element != Wild3Element.None ? element : (bestSlot >= 0 ? Wild3Catalog.GuardianElement(actor.GetMediumSlot(bestSlot)) : Wild3Element.None);
         int effMDef = target.MagicDefenseHalved ? target.MagicDefense / 2 : target.MagicDefense;
+        // SCUS_972.03 0x00210558..0x00210580 & 0x00212B9C: #28 DEF Null also zeroes target MGR on magic
+        if (TryRollDefNull(actor)) effMDef = 0;
         int effMag = actor.SpellPower + MediumBonus(actor).Mag;
         // SCUS_972.03 0x0020CE30 / 0x0020D868: #45 Necronomicon adds +rank directly to magic action Power
         int arcanaPower = (power is > 0 ? power.Value : ArcanaPower) + Math.Max(0, actor.NecronomiconRank);
@@ -2003,7 +2100,17 @@ public sealed class Wild3Battle
         if (_hyper.Remove(memberIndex)) baseDmg *= 2;
         int damage = Math.Max(baseDmg + 1, baseDmg * 3 / 2);
         LastAttackCritical = true;
-        target.Hp = Math.Max(0, target.Hp - damage);
+        Wild3Element attached = GetAttachedElement(memberIndex);
+        if (attached != Wild3Element.None)
+        {
+            damage = ApplyElementalHit(damage, attached, target, actor.WeaknessRank);
+            if (!target.Alive)
+            {
+                ushort killBits = ElementBitsOf(attached);
+                if (killBits != 0) _elementalKillBits[enemyIndex] = killBits;
+            }
+        }
+        else target.Hp = Math.Max(0, target.Hp - damage);
         TotalDamageDealt += damage;
         Turn++;
         EvaluateOutcome();
@@ -2024,6 +2131,7 @@ public sealed class Wild3Battle
         for (int i = 0; i < Enemies.Count; i++) if (Enemies[i].Alive) { firstAlive = i; break; }
         int bestSlot = SelectBestMediumSlot(memberIndex, firstAlive);
         Wild3Element elem = bestSlot >= 0 ? Wild3Catalog.GuardianElement(actor.GetMediumSlot(bestSlot)) : Wild3Element.None;
+        LastAttackDefNull = false;
         int totalDamage = 0;
         int extPower = ArcanaPower + Math.Max(0, actor.NecronomiconRank);
         foreach (Wild3Enemy enemy in Enemies)
@@ -2031,6 +2139,7 @@ public sealed class Wild3Battle
             if (!enemy.Alive) continue;
             int effMag = actor.SpellPower + MediumBonus(actor).Mag;
             int effMDef = enemy.MagicDefenseHalved ? enemy.MagicDefense / 2 : enemy.MagicDefense;
+            if (TryRollDefNull(actor)) effMDef = 0;
             // the executable's spell damage runs once a target and holds no count of targets (0x212B48), so each enemy
             // takes what the spell alone would deal it
             int baseDmg = Math.Max(0, (effMag * extPower - effMDef) * 3 / 4) * (80 + _random.Next(40)) / 100;
@@ -2170,7 +2279,20 @@ public sealed class Wild3Battle
             shotDmg = RetailAdditiveDamageBonus(shotDmg, hyper, sosRank, actor.IsInSos, valiantBonus);
             totalDamage += shotDmg;
         }
-        target.Hp = Math.Max(0, target.Hp - totalDamage);
+        Wild3Element attached = GetAttachedElement(memberIndex);
+        if (attached != Wild3Element.None)
+        {
+            totalDamage = ApplyElementalHit(totalDamage, attached, target, actor.WeaknessRank);
+            if (!target.Alive)
+            {
+                ushort killBits = ElementBitsOf(attached);
+                if (killBits != 0) _elementalKillBits[enemyIndex] = killBits;
+            }
+        }
+        else
+        {
+            target.Hp = Math.Max(0, target.Hp - totalDamage);
+        }
         TotalDamageDealt += totalDamage;
         TryAutoReload(actor);
         Turn++;
@@ -2313,10 +2435,12 @@ public sealed class Wild3Battle
             Wild3PartyMember target = World.Party[i];
             if (target.Hp <= 0) continue;
             int effDef = target.Defense + Wild3World.ResolveGear(target.EquippedGearId).BonusDefense + MediumBonus(target).Dfp + (IsSandcraftBattle ? World.SandcraftHullLevel * 10 : 0) + (IsLombardiaBattle ? 12 + World.LombardiaLevel * 10 : 0);
+            if (IsHorsebackBattle) effDef = RetailHorsebackStat(effDef);
             bool fullGuard = _fullGuarding.Remove(i);
             bool guarding = !fullGuard && _guarding.Remove(i);
             int mPhys = (PartyProtected ? 12 : 16) - (guarding || fullGuard ? 4 : 0);
             int dmg = Math.Max(0, atk * AttackPower * mPhys / 16 - effDef) * 3 / 4 * (80 + _random.Next(40)) / 100;
+            dmg = RetailFpDamageReduction(dmg, target.Fp);
             if (target.BackRow) dmg = Math.Max(0, dmg * 3 / 4);
             if (target.Status.HasFlag(Wild3Status.Glass)) dmg *= 2;
             if (fullGuard) dmg = dmg / 2;
@@ -2326,6 +2450,8 @@ public sealed class Wild3Battle
             if (target.Hp <= 0)
             {
                 target.Status |= Wild3Status.Fallen;
+                _valiantBuff.Remove(i);
+                _attachedElement.Remove(i);
                 TryResurrectOnKo(target);
             }
             else
@@ -2450,6 +2576,91 @@ public sealed class Wild3Battle
         int effCost = ResolveArcanaCost(memberIndex, fpCost);
         if (_turbulence.Contains(targetMember) || !TryResolvePartyPair(memberIndex, targetMember, out Wild3PartyMember a, out _, effCost)) return false;
         a.Fp -= effCost; _turbulence.Add(targetMember); Turn++; return true;
+    }
+
+    /// <summary>
+    /// Casts Attachment Arcana (retail Action #66, 24 FP, <c>SCUS_972.03 0x00213360..0x002133A4</c>),
+    /// imbuing <paramref name="targetMember"/>'s physical ARM attacks with <paramref name="element"/>.
+    /// </summary>
+    public bool PartyAttachmentArcana(int memberIndex, int targetMember, Wild3Element element, int fpCost = 24)
+    {
+        if (element == Wild3Element.None) return false;
+        int effCost = ResolveArcanaCost(memberIndex, fpCost);
+        if (!TryResolvePartyPair(memberIndex, targetMember, out Wild3PartyMember actor, out _, effCost)) return false;
+        actor.Fp -= effCost;
+        _attachedElement[targetMember] = element;
+        Turn++;
+        return true;
+    }
+
+    /// <summary>
+    /// Casts Arc Impulse (retail Action #65, 32 FP, Case 9 <c>SCUS_972.03 0x00209C20..0x00209E88</c>):
+    /// power scales by <c>3 * livingPartyCount</c> (3/6/9/12).
+    /// </summary>
+    public int PartyArcImpulse(int memberIndex, int enemyIndex, int fpCost = 32)
+    {
+        int effCost = ResolveArcanaCost(memberIndex, fpCost);
+        if (!TryResolvePartyAndEnemy(memberIndex, enemyIndex, out Wild3PartyMember actor, out Wild3Enemy target, effCost)) return 0;
+        actor.Fp -= effCost;
+        LastAttackDefNull = false;
+        int living = 0;
+        foreach (Wild3PartyMember m in World.Party) if (m.Hp > 0) living++;
+        int effMag = actor.SpellPower + MediumBonus(actor).Mag;
+        int effMDef = target.MagicDefenseHalved ? target.MagicDefense / 2 : target.MagicDefense;
+        bool defNull = TryRollDefNull(actor);
+        int damage = RetailArcImpulseDamage(effMag, effMDef, living, 80 + _random.Next(40), defNull);
+        if (actor.IsInSos && actor.SosPowerBoostRank > 0) damage += RetailSosPowerBonus(damage, actor.SosPowerBoostRank);
+        if (actor.SorceryRank > 0) damage = damage * (100 + actor.SorceryRank * 15) / 100;
+        target.Hp = Math.Max(0, target.Hp - damage);
+        TotalDamageDealt += damage;
+        Turn++;
+        EvaluateOutcome();
+        return damage;
+    }
+
+    /// <summary>
+    /// Casts Dark Luceid (retail Action #71, 32 FP, Case 6 <c>SCUS_972.03 0x00209460..0x002096C8</c>):
+    /// scales power by target's elemental resistance/immunity/absorb score.
+    /// </summary>
+    public int PartyDarkLuceid(int memberIndex, int enemyIndex, int fpCost = 32)
+    {
+        int effCost = ResolveArcanaCost(memberIndex, fpCost);
+        if (!TryResolvePartyAndEnemy(memberIndex, enemyIndex, out Wild3PartyMember actor, out Wild3Enemy target, effCost)) return 0;
+        actor.Fp -= effCost;
+        LastAttackDefNull = false;
+        int effMag = actor.SpellPower + MediumBonus(actor).Mag;
+        int effMDef = target.MagicDefenseHalved ? target.MagicDefense / 2 : target.MagicDefense;
+        bool defNull = TryRollDefNull(actor);
+        int score = RetailDarkLuceidScore(target);
+        int damage = RetailDarkLuceidDamage(effMag, effMDef, score, 80 + _random.Next(40), defNull);
+        if (actor.IsInSos && actor.SosPowerBoostRank > 0) damage += RetailSosPowerBonus(damage, actor.SosPowerBoostRank);
+        if (actor.SorceryRank > 0) damage = damage * (100 + actor.SorceryRank * 15) / 100;
+        target.Hp = Math.Max(0, target.Hp - damage);
+        TotalDamageDealt += damage;
+        Turn++;
+        EvaluateOutcome();
+        return damage;
+    }
+
+    /// <summary>
+    /// Casts Exploder (retail Action #68, 64 FP, <c>SCUS_972.03 0x0021213C..0x002121B8</c>):
+    /// sacrifices caster's current HP as direct damage and KO's the caster.
+    /// </summary>
+    public int PartyExploder(int memberIndex, int enemyIndex, int fpCost = 64)
+    {
+        int effCost = ResolveArcanaCost(memberIndex, fpCost);
+        if (!TryResolvePartyAndEnemy(memberIndex, enemyIndex, out Wild3PartyMember actor, out Wild3Enemy target, effCost)) return 0;
+        actor.Fp -= effCost;
+        int damage = Math.Max(0, actor.Hp);
+        actor.Hp = 0;
+        actor.Status |= Wild3Status.Fallen;
+        _valiantBuff.Remove(memberIndex);
+        _attachedElement.Remove(memberIndex);
+        target.Hp = Math.Max(0, target.Hp - damage);
+        TotalDamageDealt += damage;
+        Turn++;
+        EvaluateOutcome();
+        return damage;
     }
 
     /// <summary>Casts Decelerate Arcana (retail Action #28, 8 FP), halving the RFX of all living enemies.</summary>
@@ -2741,7 +2952,17 @@ public sealed class Wild3Battle
         int effDef = (t.DefenseHalved ? t.Defense / 2 : t.Defense) / 2;
         int dmg = Math.Max(0, effAtk * (AttackPower + Math.Max(0, a.AttackerRank)) - effDef) * (80 + _random.Next(40)) / 100;
         dmg = ApplyArmDamageModifiers(memberIndex, a, dmg, _hyper.Remove(memberIndex));
-        t.Hp = Math.Max(0, t.Hp - dmg);
+        Wild3Element attached = GetAttachedElement(memberIndex);
+        if (attached != Wild3Element.None)
+        {
+            dmg = ApplyElementalHit(dmg, attached, t, a.WeaknessRank);
+            if (!t.Alive)
+            {
+                ushort killBits = ElementBitsOf(attached);
+                if (killBits != 0) _elementalKillBits[enemyIndex] = killBits;
+            }
+        }
+        else t.Hp = Math.Max(0, t.Hp - dmg);
         TotalDamageDealt += dmg; Turn++; EvaluateOutcome(); return dmg;
     }
 
@@ -2752,13 +2973,24 @@ public sealed class Wild3Battle
         int effAtk = a.Attack + MediumBonus(a).Atp;
         bool isHyper = _hyper.Remove(memberIndex);
         int total = 0;
-        foreach (Wild3Enemy e in Enemies)
+        Wild3Element attached = GetAttachedElement(memberIndex);
+        for (int i = 0; i < Enemies.Count; i++)
         {
+            Wild3Enemy e = Enemies[i];
             if (!e.Alive) continue;
             int effDef = e.DefenseHalved ? e.Defense / 2 : e.Defense;
             int dmg = Math.Max(0, effAtk * (AttackPower + Math.Max(0, a.AttackerRank)) - effDef) * 3 / 4 * (80 + _random.Next(40)) / 100;
             dmg = ApplyArmDamageModifiers(memberIndex, a, dmg, isHyper);
-            e.Hp = Math.Max(0, e.Hp - dmg);
+            if (attached != Wild3Element.None)
+            {
+                dmg = ApplyElementalHit(dmg, attached, e, a.WeaknessRank);
+                if (!e.Alive)
+                {
+                    ushort killBits = ElementBitsOf(attached);
+                    if (killBits != 0) _elementalKillBits[i] = killBits;
+                }
+            }
+            else e.Hp = Math.Max(0, e.Hp - dmg);
             total += dmg;
         }
         TotalDamageDealt += total; Turn++; EvaluateOutcome(); return total;

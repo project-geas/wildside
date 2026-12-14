@@ -3520,6 +3520,70 @@ public partial class BoundaryContracts : Node
                 if (wEvLoaded[4183] != 1)
                     throw new InvalidOperationException("8192-flag save round-trip did not preserve story flag 4183.");
             }
+            // Wave 22: Retail FP damage reduction (0x21327C), #28 DEF Null on magic, Attachment (0x213360), Arc Impulse (0x209C20), Dark Luceid (0x209460), Exploder (0x212180), & queued Arcana FP costs.
+            {
+                if (Wild3Battle.RetailFpDamageReduction(200, 0) != 200
+                    || Wild3Battle.RetailFpDamageReduction(200, 50) != 133
+                    || Wild3Battle.RetailFpDamageReduction(200, 100) != 100)
+                    throw new InvalidOperationException("RetailFpDamageReduction (0x21327C) mismatch at 0/50/100 FP.");
+
+                // EnemyAttack deals half damage at 100 FP compared to 0 FP with same seed
+                var wFp0 = new Wild3World(64);
+                wFp0.Party.Add(new Wild3PartyMember("Virginia", 10, 1000, 0, 20, 10));
+                var bFp0 = new Wild3Battle(0, wFp0, [new Wild3Enemy("Ogre", 500, 100, 10, 10, 10)], randomSeed: 7);
+                wFp0.Party[0].Fp = 0;
+                int dmgFp0 = bFp0.EnemyAttack(0, 0);
+
+                var wFp100 = new Wild3World(64);
+                wFp100.Party.Add(new Wild3PartyMember("Virginia", 10, 1000, 0, 20, 10));
+                var bFp100 = new Wild3Battle(0, wFp100, [new Wild3Enemy("Ogre", 500, 100, 10, 10, 10)], randomSeed: 7);
+                wFp100.Party[0].Fp = 100;
+                int dmgFp100 = bFp100.EnemyAttack(0, 0);
+                if (dmgFp0 <= 0 || dmgFp100 != dmgFp0 / 2)
+                    throw new InvalidOperationException($"EnemyAttack FP damage reduction expected {dmgFp0 / 2} at 100 FP vs {dmgFp0} at 0 FP, got {dmgFp100}.");
+
+                // Arc Impulse (Action #65, 32 FP): 4 living allies -> power 12
+                if (Wild3Battle.RetailArcImpulseDamage(50, 100, 4, 100, false) != 375
+                    || Wild3Battle.RetailArcImpulseDamage(50, 100, 4, 100, true) != 450)
+                    throw new InvalidOperationException("RetailArcImpulseDamage (0x209C20) mismatch.");
+
+                // Dark Luceid (Action #71, 32 FP): Absorb(+3) + Resist(+2) + Weak(-1) = score 4
+                var dlAff = new Wild3ElementAffinities(
+                    Fire: Wild3Affinity.Absorb,
+                    Water: Wild3Affinity.Resist,
+                    Wind: Wild3Affinity.Weak);
+                var dlEnemy = new Wild3Enemy("Wraith", 2000, 20, 10, 10, 10, magicDefense: 40, affinities: dlAff);
+                if (Wild3Battle.RetailDarkLuceidScore(dlEnemy) != 4
+                    || Wild3Battle.RetailDarkLuceidDamage(50, 40, 4, 100) != 120)
+                    throw new InvalidOperationException($"RetailDarkLuceid (0x209460) mismatch: score={Wild3Battle.RetailDarkLuceidScore(dlEnemy)}.");
+
+                var w22 = new Wild3World(64);
+                w22.Party.Add(new Wild3PartyMember("Virginia", 20, 500, 0, 60, 20) { Magic = 50, Fp = 100, Bullets = 5 });
+                w22.Party.Add(new Wild3PartyMember("Jet", 20, 400, 0, 50, 20) { Fp = 100 });
+                var b22 = new Wild3Battle(0, w22, [new Wild3Enemy("Golem", 5000, 20, 10, 10, 10, magicDefense: 20, weakElement: Wild3Element.Fire)], randomSeed: 3);
+                w22.Party[0].Fp = 100;
+                if (!b22.PartyAttachmentArcana(0, 0, Wild3Element.Fire) || b22.GetAttachedElement(0) != Wild3Element.Fire || w22.Party[0].Fp != 76)
+                    throw new InvalidOperationException("PartyAttachmentArcana (Action #66, 24 FP) failed.");
+                int attDmg = b22.PartyAttack(0, 0);
+                if (attDmg <= 0 || b22.LastElementalAffinity != Wild3Affinity.Weak)
+                    throw new InvalidOperationException($"Attached Fire ARM shot expected Weak affinity, got {b22.LastElementalAffinity}.");
+                w22.Party[0].Fp = 100;
+                int aiDmg = b22.PartyArcImpulse(0, 0);
+                if (aiDmg <= 0 || w22.Party[0].Fp != 68)
+                    throw new InvalidOperationException($"PartyArcImpulse expected >0 dmg and 68 FP remaining, got dmg={aiDmg} fp={w22.Party[0].Fp}.");
+                w22.Party[1].Fp = 100;
+                int expDmg = b22.PartyExploder(1, 0);
+                if (expDmg != 400 || w22.Party[1].Hp != 0 || !w22.Party[1].Status.HasFlag(Wild3Status.Fallen))
+                    throw new InvalidOperationException($"PartyExploder (Action #68) expected 400 dmg and caster KO, got dmg={expDmg} hp={w22.Party[1].Hp}.");
+
+                // ExecuteQueuedRound retail FP defaults: Protect 8 FP, Shield 8 FP, Fragile 6 FP, Quick 8 FP
+                var wQ = new Wild3World(64);
+                wQ.Party.Add(new Wild3PartyMember("Virginia", 10, 300, 0, 20, 20) { Fp = 10 });
+                var bQ = new Wild3Battle(0, wQ, [new Wild3Enemy("Gob", 200, 10, 10, 10, 10, reflex: 1)]);
+                bQ.ExecuteQueuedRound([new Wild3QueuedCommand(0, Wild3BattleCommandKind.FragileArcana, 0)]);
+                if (!bQ.Enemies[0].DefenseHalved || wQ.Party[0].Fp != 4)
+                    throw new InvalidOperationException($"Queued FragileArcana retail default expected 6 FP (4 left), got fp={wQ.Party[0].Fp}.");
+            }
             GD.Print("BOUNDARY_CONTRACTS_OK: the script libraries name no engine type; the interpreter runs, budgets, calls and faults with the script address; the scanner lists the opcodes a program uses");
             GetTree().Quit(0);
         }
