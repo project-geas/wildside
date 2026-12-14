@@ -1471,6 +1471,116 @@ public partial class StageSceneContracts : Node
             if (!scene.WorldMapOpen || scene.CampMenuOpen || scene.ShopOpen)
                 throw new InvalidOperationException("ToggleWorldMap must close Camp/Shop overlays.");
             scene.ToggleWorldMap();
+            // Dedicated retail OpSubsystem overlays (1, 4, 6, 7, 8, 9, 10) & SCUS_972.03 V[0..9] register return contracts:
+            // Subsystem 1 (Secret Garden): sow bed 0 with Heal Berry, advance, harvest, and close -> V[1] = 99 (Stage 12 0x8F9E0).
+            overlayContent.World.ScriptRegisters[1] = 0;
+            overlayContent.World.SetItemCount(Wild3ItemIds.HealBerry, 2);
+            scene.OpenRetailSubsystem(1, fromScript: true);
+            if (!scene.SubsystemOverlayOpen || scene.ActiveSubsystemId != 1)
+                throw new InvalidOperationException("OpenRetailSubsystem(1) did not open Secret Garden overlay.");
+            if (!scene.ConfirmSubsystemEntry() || overlayContent.World.GetRetailGardenPlot(0).CropIndex != 0)
+                throw new InvalidOperationException("Secret Garden subsystem did not sow Crop 0 into Bed 0.");
+            scene.CloseRetailSubsystem(cancelled: true);
+            if (scene.SubsystemOverlayOpen || overlayContent.World.ScriptRegisters[1] != 99)
+                throw new InvalidOperationException($"Secret Garden close must write V[1]=99, got {overlayContent.World.ScriptRegisters[1]}.");
+
+            // Subsystem 6 (Sandcraft Parts Research & Equip): research & equip part using Dragon Fossils.
+            overlayContent.World.ScriptRegisters[1] = 0;
+            overlayContent.World.SetItemCount(Wild3ItemIds.DragonFossil, 20);
+            scene.OpenRetailSubsystem(6, fromScript: true);
+            if (!scene.SubsystemOverlayOpen || scene.ActiveSubsystemId != 6 || scene.SubsystemModeIndex != 0)
+                throw new InvalidOperationException("OpenRetailSubsystem(6) did not open Sandcraft Parts Research.");
+            scene.SelectSubsystemEntry(1); // part 1
+            if (!scene.ConfirmSubsystemEntry() || overlayContent.World.GetSandcraftPartCount(1) <= 0)
+                throw new InvalidOperationException("Sandcraft Parts Research did not develop Part #1.");
+            scene.CycleSubsystemSubMode(1); // Equip mode
+            if (scene.SubsystemModeIndex != 1)
+                throw new InvalidOperationException("Sandcraft sub-mode did not switch to Equip.");
+            scene.CloseRetailSubsystem(cancelled: true);
+
+            // Subsystem 7 (Guardian Lord Medium Vitalize): pick Medium 1 & Medium 2 -> flags 1977 & 1978 set, V[1]=99 (Stage 16 0xD5744).
+            overlayContent.World.ScriptRegisters[1] = 0;
+            scene.OpenRetailSubsystem(7, fromScript: true);
+            scene.SelectSubsystemEntry(1);
+            if (!scene.ConfirmSubsystemEntry() || !scene.SubsystemOverlayOpen)
+                throw new InvalidOperationException("Medium Vitalize first pick should stay open for second pick.");
+            scene.SelectSubsystemEntry(1); // index 2
+            if (!scene.ConfirmSubsystemEntry() || scene.SubsystemOverlayOpen
+                || !overlayContent.World.IsMediumGolden(1) || !overlayContent.World.IsMediumGolden(2)
+                || overlayContent.World.ScriptRegisters[1] != 99)
+                throw new InvalidOperationException("Medium Vitalize pair confirm did not set Golden flags 1977/1978 and V[1]=99.");
+
+            // Subsystem 8 (Gunner's Heaven Arena): cancel -> V[9]=99; confirm Novice -> V[9]=0, V[8]=fee (Stage 10 0xAECBF).
+            overlayContent.World.Gella = 5000;
+            overlayContent.World.ScriptRegisters[9] = 0;
+            scene.OpenRetailSubsystem(8, fromScript: true);
+            scene.CloseRetailSubsystem(cancelled: true);
+            if (overlayContent.World.ScriptRegisters[9] != 99)
+                throw new InvalidOperationException($"Gunner's Heaven cancel must write V[9]=99, got {overlayContent.World.ScriptRegisters[9]}.");
+            int gellaBeforeArena = overlayContent.World.Gella;
+            scene.OpenRetailSubsystem(8, fromScript: true);
+            if (!scene.ConfirmSubsystemEntry() || scene.SubsystemOverlayOpen
+                || overlayContent.World.ScriptRegisters[9] != 0 || overlayContent.World.ScriptRegisters[8] <= 0
+                || overlayContent.World.Gella != gellaBeforeArena)
+                throw new InvalidOperationException("Gunner's Heaven script confirm must write V[9]=0, V[8]=fee without double-charging Gella.");
+
+            // Subsystem 9 (Filgaia Train Network): cancel -> V[9]=98; confirm unlocked dest -> V[2]=dest, V[3]=fare, V[9]=99 (Stage 11 0x98A03).
+            if (overlayContent.Executable is { TrainStations.Count: >= 2 } trExe)
+            {
+                overlayContent.World[trExe.TrainStations[0].UnlockFlag] = 1;
+                overlayContent.World[trExe.TrainStations[1].UnlockFlag] = 1;
+                overlayContent.World.ScriptRegisters[1] = 0; // origin = station 0
+                overlayContent.World.ScriptRegisters[9] = 0;
+                scene.OpenRetailSubsystem(9, fromScript: true);
+                scene.CloseRetailSubsystem(cancelled: true);
+                if (overlayContent.World.ScriptRegisters[9] != 98)
+                    throw new InvalidOperationException($"Train Network cancel must write V[9]=98, got {overlayContent.World.ScriptRegisters[9]}.");
+                int gellaBeforeTrain = overlayContent.World.Gella;
+                scene.OpenRetailSubsystem(9, fromScript: true);
+                scene.SelectSubsystemEntry(1); // destination = station 1
+                if (!scene.ConfirmSubsystemEntry() || scene.SubsystemOverlayOpen
+                    || overlayContent.World.ScriptRegisters[2] != 1
+                    || overlayContent.World.ScriptRegisters[3] <= 0
+                    || overlayContent.World.ScriptRegisters[9] != 99
+                    || overlayContent.World.Gella != gellaBeforeTrain)
+                    throw new InvalidOperationException("Train Network script confirm must write V[2]=1, V[3]=fare, V[9]=99 without double-charging Gella.");
+            }
+
+            // Subsystem 2 (Memory Card Save/Load) & Subsystem 5 (ARM Meister Tune-Up, 0x004DD690) -> 11/11 dedicated retail OpSubsystems.
+            overlayContent.World.ScriptRegisters[1] = 0; // Save mode
+            scene.OpenRetailSubsystem(2, fromScript: true);
+            if (!scene.SubsystemOverlayOpen || scene.ActiveSubsystemId != 2 || !scene.ConfirmSubsystemEntry())
+                throw new InvalidOperationException("Memory Card Subsystem 2 Save failed.");
+            scene.CloseRetailSubsystem(cancelled: true);
+
+            overlayContent.World.Gella = 10000;
+            int shotBefore = overlayContent.World.Party[0].ShotLevel;
+            scene.OpenRetailSubsystem(5, fromScript: true);
+            if (!scene.SubsystemOverlayOpen || scene.ActiveSubsystemId != 5 || !scene.ConfirmSubsystemEntry()
+                || overlayContent.World.Party[0].ShotLevel != shotBefore + 1)
+                throw new InvalidOperationException("ARM Meister Subsystem 5 SHT upgrade failed.");
+            scene.SecondarySubsystemAction(); // Refund
+            if (overlayContent.World.Party[0].ShotLevel != 0)
+                throw new InvalidOperationException("ARM Meister Subsystem 5 Refund failed.");
+            scene.CloseRetailSubsystem(cancelled: true);
+
+            // Subsystem 4 (Music Box) & Subsystem 10 (EX File) + 4-way mutual exclusion with Camp/Shop/WorldMap.
+            scene.OpenRetailSubsystem(4);
+            if (!scene.SubsystemOverlayOpen || scene.ActiveSubsystemId != 4)
+                throw new InvalidOperationException("OpenRetailSubsystem(4) did not open Music Box.");
+            scene.ToggleCampMenu();
+            if (!scene.CampMenuOpen || scene.SubsystemOverlayOpen)
+                throw new InvalidOperationException("ToggleCampMenu must close any open Retail Subsystem overlay.");
+            scene.OpenRetailSubsystem(10);
+            if (!scene.SubsystemOverlayOpen || scene.ActiveSubsystemId != 10 || scene.CampMenuOpen)
+                throw new InvalidOperationException("OpenRetailSubsystem(10) must close Camp and open EX File.");
+            scene.CloseRetailSubsystem(cancelled: true);
+
+            if (overlayContent.ResolveScriptMovie(81) is not { } m81 || !m81.EndsWith("OPEN01.PSS", StringComparison.Ordinal)
+                || overlayContent.ResolveScriptMovie(84) is not { } m84 || !m84.EndsWith("OPEN03.PSS", StringComparison.Ordinal)
+                || overlayContent.ResolveScriptMovie(93) is not { } m93 || !m93.EndsWith("STOP01.PSS", StringComparison.Ordinal)
+                || overlayContent.ResolveScriptMovie(97) is not { } m97 || !m97.EndsWith("END001.PSS", StringComparison.Ordinal))
+                throw new InvalidOperationException("RetailContent.ResolveScriptMovie did not resolve installed disc BGM/*.PSS files.");
             overlayContent.World.AwardExFileKey(1);
             if (scene.UnlockNextCampExExtra() == Wild3ExUnlock.None)
                 throw new InvalidOperationException("StageScene.UnlockNextCampExExtra did not unlock an EX File extra.");

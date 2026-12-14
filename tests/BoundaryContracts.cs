@@ -4337,6 +4337,71 @@ public partial class BoundaryContracts : Node
                 if (!aiEnemy.TransformToForm(1, refillHp: true) || aiEnemy.CurrentFormIndex != 1 || aiEnemy.MaxHp != 800 || aiEnemy.Hp != 800 || aiEnemy.Attack != 40 || aiEnemy.ActionIds.Count != 1)
                     throw new InvalidOperationException($"Multi-form TransformToForm(1) failed: form={aiEnemy.CurrentFormIndex}, hp={aiEnemy.Hp}/{aiEnemy.MaxHp}, atk={aiEnemy.Attack}.");
             }
+            {
+                // Retail Gunner's Heaven Arena leagues (SCUS_972.03 0x0029DC80..0x0029DDB8) & Guardian Lord Medium Vitalize (0x0029D7F4).
+                var subWorld = new Wild3World(2048);
+                subWorld.Gella = 6000;
+                var leagues0 = subWorld.GetGunnerLeagues();
+                if (leagues0.Count != 3 || !leagues0[0].Unlocked || leagues0[0].Fee != 2000 || !leagues0[0].CanAfford
+                    || leagues0[1].Unlocked || leagues0[1].Fee != 5000 || leagues0[2].Unlocked || leagues0[2].Fee != 10000)
+                    throw new InvalidOperationException("Initial Gunner's Heaven league table did not match SCUS_972.03 0x29DC80.");
+                subWorld[Wild3World.GunnerJourneymanUnlockFlag] = 1;
+                subWorld[Wild3World.GunnerMasterUnlockFlag] = 1;
+                subWorld.SetItemCount(154, 1); // 0x9A Discount item halves fees via 0x18CF00
+                var leagues1 = subWorld.GetGunnerLeagues();
+                if (!leagues1[1].Unlocked || leagues1[1].Fee != 2500 || !leagues1[1].CanAfford
+                    || !leagues1[2].Unlocked || leagues1[2].Fee != 5000 || !leagues1[2].CanAfford)
+                    throw new InvalidOperationException("Discounted/unlocked Gunner's Heaven league table mismatch.");
+
+                // Guardian Lord Medium Vitalize: pair of distinct non-Golden Mediums sets flags 1976 + idx.
+                if (subWorld.TryVitalizeMediumPair(0, 0) || subWorld.GoldenMediumTotalCount != 0)
+                    throw new InvalidOperationException("TryVitalizeMediumPair must reject identical medium indices.");
+                if (!subWorld.TryVitalizeMediumPair(0, 3) || !subWorld.IsMediumGolden(0) || !subWorld.IsMediumGolden(3)
+                    || subWorld[Wild3World.GoldenMediumFlagBase + 0] != 1 || subWorld[Wild3World.GoldenMediumFlagBase + 3] != 1
+                    || subWorld.GoldenMediumTotalCount != 2)
+                    throw new InvalidOperationException("TryVitalizeMediumPair(0, 3) did not set retail Golden Medium flags 1976 & 1979.");
+                if (subWorld.TryVitalizeMediumPair(0, 4))
+                    throw new InvalidOperationException("TryVitalizeMediumPair must reject already-Golden mediums.");
+            }
+            {
+                // Retail global hooks 2081 (ActiveTool), 2093 (ActorAnim), 2094 (ActorVisible), 2103 (PSS Movie V[0]=81..97).
+                var hkWorld = new Wild3World(256);
+                hkWorld.CycleActiveTool(1);
+                var hkVm = new Wild3EventVm(hkWorld);
+                var hkHost = new FlagMapHost();
+                var hkMachine = hkVm.Create(hkHost);
+                var code = new System.Collections.Generic.List<byte>();
+                // OpActorShow(7): 0x17, 7, 0
+                code.AddRange([0x17, 0x07, 0x00]);
+                // OpActorAnim(7, anim=19, flags=0): 0x15, 7,0, 19,0, 0,0
+                code.AddRange([0x15, 0x07, 0x00, 0x13, 0x00, 0x00, 0x00]);
+                // V[1] = 7; hook(2093) -> V[0] = 19
+                code.AddRange([0x08, 0x10, 0x07, 0x00, 0x13, 0x10, 0x01, 0x00]);
+                code.AddRange([0x0E, 0x2D, 0x08]); // 2093 = 0x082D
+                // V[2] = V[0]
+                code.AddRange([0x08, 0x13, 0x10, 0x00, 0x00, 0x13, 0x10, 0x02, 0x00]);
+                // hook(2094) -> V[0] = 1 (actor 7 visible)
+                code.AddRange([0x0E, 0x2E, 0x08]); // 2094 = 0x082E
+                // V[3] = V[0]
+                code.AddRange([0x08, 0x13, 0x10, 0x00, 0x00, 0x13, 0x10, 0x03, 0x00]);
+                // OpActorHide(7); hook(2094) -> V[0] = 0; V[4] = V[0]
+                code.AddRange([0x18, 0x07, 0x00]);
+                code.AddRange([0x0E, 0x2E, 0x08]);
+                code.AddRange([0x08, 0x13, 0x10, 0x00, 0x00, 0x13, 0x10, 0x04, 0x00]);
+                // hook(2081) -> V[0] = (int)ActiveTool; V[5] = V[0]
+                code.AddRange([0x0E, 0x21, 0x08]); // 2081 = 0x0821
+                code.AddRange([0x08, 0x13, 0x10, 0x00, 0x00, 0x13, 0x10, 0x05, 0x00]);
+                // V[0] = 93 (stop01); hook(2103) -> LastRequestedMovieId = 93
+                code.AddRange([0x08, 0x10, 0x5D, 0x00, 0x13, 0x10, 0x00, 0x00]);
+                code.AddRange([0x0E, 0x37, 0x08]); // 2103 = 0x0837
+                code.Add(0x00); // ret
+                var prog = new ScriptProgram(Wild3EventVm.Name, "hook_2081_2093_2094_2103", 0x00700000, code.ToArray(), [0], 0);
+                hkMachine.Start(prog, 0);
+                hkMachine.Run();
+                if (hkMachine.Variables[2] != 19 || hkMachine.Variables[3] != 1 || hkMachine.Variables[4] != 0
+                    || hkMachine.Variables[5] != (int)hkWorld.ActiveTool || hkVm.LastRequestedMovieId != 93)
+                    throw new InvalidOperationException($"Global hooks 2081/2093/2094/2103 mismatch: V2={hkMachine.Variables[2]}, V3={hkMachine.Variables[3]}, V4={hkMachine.Variables[4]}, V5={hkMachine.Variables[5]}, movie={hkVm.LastRequestedMovieId}.");
+            }
             GD.Print("BOUNDARY_CONTRACTS_OK: the script libraries name no engine type; the interpreter runs, budgets, calls and faults with the script address; the scanner lists the opcodes a program uses");
             GetTree().Quit(0);
         }

@@ -114,6 +114,31 @@ public partial class RetailContent : Node
     /// <summary>Path of the retail Ending FMV (<c>BGM/END001.PSS</c>).</summary>
     public string EndingMovie => Path.Combine(GlobalRoot, RetailInstallation.DiscFolder, "BGM", "END001.PSS");
 
+    /// <summary>
+    /// Resolves Hook 2103 (<c>SCUS_972.03 0x001B40C0</c>) movie register <paramref name="hookV0"/> (81..97) via
+    /// <see cref="Wild3Executable.ScriptMovies"/> to its installed <c>BGM/*.PSS</c> path, falling back to the
+    /// nearest existing opening chapter movie for unused US-disc aliases (<c>open04/06/08/11</c>).
+    /// </summary>
+    public string? ResolveScriptMovie(int hookV0)
+    {
+        string? fileName = Executable?.ScriptMovieFileName(hookV0);
+        if (fileName is null) return null;
+        string direct = Path.Combine(GlobalRoot, RetailInstallation.DiscFolder, "BGM", fileName);
+        if (File.Exists(direct)) return direct;
+        int idx = hookV0 - Wild3Executable.ScriptMovieBaseIndex;
+        if (idx >= 0 && idx < 12)
+        {
+            for (int probe = idx - 1; probe >= 0; probe--)
+            {
+                string? fallbackName = Executable?.ScriptMovieFileName(Wild3Executable.ScriptMovieBaseIndex + probe);
+                if (fallbackName is null) continue;
+                string fallback = Path.Combine(GlobalRoot, RetailInstallation.DiscFolder, "BGM", fallbackName);
+                if (File.Exists(fallback)) return fallback;
+            }
+        }
+        return null;
+    }
+
     public override void _Ready()
     {
         foreach (string argument in OS.GetCmdlineUserArgs())

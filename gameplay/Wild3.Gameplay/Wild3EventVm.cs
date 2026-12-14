@@ -67,6 +67,8 @@ public sealed class Wild3EventVm
     private readonly List<int> _argFrames = [];
     private readonly List<Wild3EventActorPlacement> _placedActors = [];
     private readonly int[] _actorFacings = new int[64];
+    private readonly int[] _actorAnims = new int[128];
+    private readonly bool[] _actorVisible = new bool[128];
     private readonly List<int> _trace = [];
     private readonly int[] _localItems = new int[Wild3Catalog.ItemCount];
     private short _currentEventFlag0 = -1;
@@ -177,6 +179,15 @@ public sealed class Wild3EventVm
 
     /// <summary>Controller input bitmask queried by global hooks <c>2001</c> (<c>0x00800000</c>) and <c>2109</c> (<c>0x0800</c>).</summary>
     public int FieldInputFlags { get; set; }
+
+    /// <summary>Most recent retail PSS movie register <c>V[0]</c> (81..97) requested by global hook <c>2103</c> (<c>0x001B40C0</c>), or -1.</summary>
+    public int LastRequestedMovieId { get; private set; } = -1;
+
+    /// <summary>Returns the most recent animation ID recorded for <paramref name="actorId"/> by <c>OpPlace</c>/<c>OpActorAnim</c> (queried by Hook 2093).</summary>
+    public int ActorAnimationId(int actorId) => actorId >= 0 && actorId < _actorAnims.Length ? _actorAnims[actorId] : 0;
+
+    /// <summary>Returns whether <paramref name="actorId"/> is currently marked active/visible (queried by Hook 2094).</summary>
+    public bool IsActorVisible(int actorId) => actorId >= 0 && actorId < _actorVisible.Length && _actorVisible[actorId];
 
     /// <summary>Current dialogue window mode set by opcode <c>0x03</c>.</summary>
     public byte WindowMode => _windowMode;
@@ -311,6 +322,9 @@ public sealed class Wild3EventVm
         LastScriptActionTargetCount = 0;
         MaxCallDepth = 0;
         Array.Clear(_actorFacings);
+        Array.Clear(_actorAnims);
+        Array.Clear(_actorVisible);
+        LastRequestedMovieId = -1;
         LastEffectOrBattle = -1;
         WaitFrames = 0;
         WaitMode = 0;
@@ -971,6 +985,29 @@ public sealed class Wild3EventVm
                     context.Host.FaceActor(v1, v5);
                 }
                 break;
+            case 2081:
+                // SCUS_972.03 0x001af7e0: reads active player field tool byte (*(u8*)(player + 328)) into V[0].
+                if (context.Variables.Count > 0 && _world is not null)
+                    context.Variables[0] = (int)_world.ActiveTool;
+                break;
+            case 2093:
+                // SCUS_972.03 0x001b1370: reads actor V[1]'s active animation/state halfword (+196) into V[0].
+                if (context.Variables.Count > 0)
+                    context.Variables[0] = ActorAnimationId(v1);
+                break;
+            case 2094:
+                // SCUS_972.03 0x001b13c0: reads actor V[1]'s active flag bit 1 ((*(u32*)(actor + 124) & 2) != 0) into V[0].
+                if (context.Variables.Count > 0)
+                    context.Variables[0] = IsActorVisible(v1) ? 1 : 0;
+                break;
+            case 2103:
+                // SCUS_972.03 0x001b40c0: plays retail PSS anime movie indexed by V[0] - 81 (81..97: open01..open12, stop01..04, end001).
+                if (context.Variables.Count > 0 && context.Variables[0] >= Wild3Executable.ScriptMovieBaseIndex
+                    && context.Variables[0] < Wild3Executable.ScriptMovieBaseIndex + Wild3Executable.MovieTableCount)
+                {
+                    LastRequestedMovieId = context.Variables[0];
+                }
+                break;
             case 2088:
                 // SCUS_972.03 0x001b1080: Radar/Search control (V[1]==1 trigger, V[1]==2 query -> V[0], else clear).
                 if (context.Variables.Count > 0) context.Variables[0] = 0;
@@ -1231,6 +1268,7 @@ public sealed class Wild3EventVm
         short flags = context.Reader.ReadInt16();
         _placedActors.Add(new Wild3EventActorPlacement(actorId, x, y, z, rotX, rotY, rotZ, flags));
         if (actorId >= 0 && actorId < _actorFacings.Length) _actorFacings[actorId] = rotY;
+        if (actorId >= 0 && actorId < _actorVisible.Length) _actorVisible[actorId] = true;
         context.Host.PlaceActor(new WildArmsActorPlacement(actorId, x, y, z, rotX, rotY, rotZ, flags));
     }
 
@@ -1285,6 +1323,7 @@ public sealed class Wild3EventVm
         short flags = context.Reader.ReadInt16();
         var anim = new WildArmsActorAnimation(actor, animId, flags);
         LastActorAnimation = anim;
+        if (actor >= 0 && actor < _actorAnims.Length) _actorAnims[actor] = animId;
         context.Host.PlayActorAnimation(anim);
     }
 
@@ -1305,12 +1344,14 @@ public sealed class Wild3EventVm
     private void OpActorShow(ScriptContext context)
     {
         short actor = context.Reader.ReadInt16();
+        if (actor >= 0 && actor < _actorVisible.Length) _actorVisible[actor] = true;
         context.Host.SetActorVisible(actor, true);
     }
 
     private void OpActorHide(ScriptContext context)
     {
         short actor = context.Reader.ReadInt16();
+        if (actor >= 0 && actor < _actorVisible.Length) _actorVisible[actor] = false;
         context.Host.SetActorVisible(actor, false);
     }
 

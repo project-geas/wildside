@@ -122,6 +122,16 @@ public readonly record struct Wild3GardenCropState(
 /// <summary>Retail Secret Garden plot state (<c>SCUS_972.03 0x00668D24</c>, 8 beds x 4 bytes).</summary>
 public readonly record struct Wild3GardenPlotState(int PlotIndex, short CropIndex, short Progress);
 
+/// <summary>One Gunner's Heaven Arena division decoded from <c>SCUS_972.03 0x0029DC80..0x0029DDB8</c>.</summary>
+public readonly record struct Wild3GunnerLeague(
+    int Index,
+    string Name,
+    int BaseFee,
+    int Fee,
+    int UnlockFlag,
+    bool Unlocked,
+    bool CanAfford);
+
 /// <summary>Non-mutating preview metadata read from a binary campaign save slot.</summary>
 public readonly record struct Wild3SaveSummary(
     string LeaderName,
@@ -816,9 +826,10 @@ public sealed class Wild3World(int valueCount)
         if (!TryGetPartyMember(memberIndex, out Wild3PartyMember m)) return 0;
         if (stat is not (Wild3ArmStat.Shot or Wild3ArmStat.Hit or Wild3ArmStat.Bullets or Wild3ArmStat.Weight or Wild3ArmStat.Critical)) return 0;
         if (m.ArmUpgradeLevel >= 15) return 0;
-        if (armTuneUpTable is not null && memberIndex < armTuneUpTable.Count && armTuneUpTable[memberIndex].Count >= 16)
+        int drifterIdx = armTuneUpTable is not null && m.Drifter >= 0 && m.Drifter < armTuneUpTable.Count ? m.Drifter : memberIndex;
+        if (armTuneUpTable is not null && drifterIdx >= 0 && drifterIdx < armTuneUpTable.Count && armTuneUpTable[drifterIdx].Count >= 16)
         {
-            IReadOnlyList<Wild3ArmTuneUpEntry> tbl = armTuneUpTable[memberIndex];
+            IReadOnlyList<Wild3ArmTuneUpEntry> tbl = armTuneUpTable[drifterIdx];
             int curLv = stat switch
             {
                 Wild3ArmStat.Shot => m.ShotLevel,
@@ -1534,6 +1545,73 @@ public sealed class Wild3World(int valueCount)
         2 => (0, 0, SandcraftFrameDef, SandcraftFrameMgr),
         _ => (0, 0, 0, 0),
     };
+
+    /// <summary>First retail game flag marking a Guardian Medium awakened to Gold (<c>SCUS_972.03 0x0029D7F4..0x0029D808</c> &amp; <c>0x0018D624</c>: flags <c>1976..1983</c>).</summary>
+    public const int GoldenMediumFlagBase = 1976;
+
+    /// <summary>Number of Guardian Mediums eligible for Guardian Lord Vitalize (<c>0..7</c>).</summary>
+    public const int GoldenMediumCount = 8;
+
+    /// <summary>Retail unlock flags for Gunner's Heaven Journeyman (<c>0x0029DCD8</c>) and Master (<c>0x0029DD48</c>) leagues.</summary>
+    public const int GunnerJourneymanUnlockFlag = 608;
+    public const int GunnerMasterUnlockFlag = 606;
+
+    /// <summary>True when Guardian Medium <paramref name="mediumIndex"/> (0..7) has been awakened to Gold via flag <c>1976 + mediumIndex</c>.</summary>
+    public bool IsMediumGolden(int mediumIndex) =>
+        mediumIndex >= 0 && mediumIndex < GoldenMediumCount
+        && GoldenMediumFlagBase + mediumIndex < _values.Length
+        && _values[GoldenMediumFlagBase + mediumIndex] != 0;
+
+    /// <summary>Total count of Guardian Mediums (0..8) currently awakened to Gold.</summary>
+    public int GoldenMediumTotalCount
+    {
+        get
+        {
+            int count = 0;
+            for (int i = 0; i < GoldenMediumCount; i++)
+                if (IsMediumGolden(i)) count++;
+            return count;
+        }
+    }
+
+    /// <summary>
+    /// Guardian Lord Medium Vitalize (<c>SCUS_972.03 0x0029D7F4..0x0029D808</c>): awakens two distinct non-Golden
+    /// Guardian Mediums (<c>0..7</c>) to Gold by setting game flags <c>1976 + firstIndex</c> and <c>1976 + secondIndex</c>,
+    /// activating their <c>+13</c> Golden Medium stat bonus tier (<c>0x0018D624</c>).
+    /// </summary>
+    public bool TryVitalizeMediumPair(int firstIndex, int secondIndex)
+    {
+        if (firstIndex < 0 || firstIndex >= GoldenMediumCount
+            || secondIndex < 0 || secondIndex >= GoldenMediumCount
+            || firstIndex == secondIndex)
+            return false;
+        if (IsMediumGolden(firstIndex) || IsMediumGolden(secondIndex))
+            return false;
+        _values[GoldenMediumFlagBase + firstIndex] = 1;
+        _values[GoldenMediumFlagBase + secondIndex] = 1;
+        return true;
+    }
+
+    /// <summary>
+    /// Returns the 3 retail Gunner's Heaven Arena leagues matching <c>SCUS_972.03 0x0029DC80..0x0029DDB8</c>:
+    /// Novice (2000G, always open), Journeyman (5000G, Flag 608), and Master (10000G, Flag 606), with item #154's
+    /// 50% discount (<c>0x0018CF00</c>) applied to entry fees.
+    /// </summary>
+    public IReadOnlyList<Wild3GunnerLeague> GetGunnerLeagues()
+    {
+        bool hasDiscount = GetItemCount(154) > 0;
+        int fee0 = hasDiscount ? 1000 : 2000;
+        int fee1 = hasDiscount ? 2500 : 5000;
+        int fee2 = hasDiscount ? 5000 : 10000;
+        bool unlock1 = GunnerJourneymanUnlockFlag < _values.Length && _values[GunnerJourneymanUnlockFlag] != 0;
+        bool unlock2 = GunnerMasterUnlockFlag < _values.Length && _values[GunnerMasterUnlockFlag] != 0;
+        return
+        [
+            new Wild3GunnerLeague(0, "Novice League", 2000, fee0, -1, true, Gella >= fee0),
+            new Wild3GunnerLeague(1, "Journeyman League", 5000, fee1, GunnerJourneymanUnlockFlag, unlock1, unlock1 && Gella >= fee1),
+            new Wild3GunnerLeague(2, "Master League", 10000, fee2, GunnerMasterUnlockFlag, unlock2, unlock2 && Gella >= fee2),
+        ];
+    }
 
     /// <summary>Current Filgaia Train Network station index (0..5), or -1 when not at a station.</summary>
     public int CurrentTrainStation { get; set; } = -1;

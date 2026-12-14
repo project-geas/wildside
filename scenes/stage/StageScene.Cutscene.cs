@@ -1309,7 +1309,7 @@ public partial class StageScene
     private bool IsScriptWaitSatisfied(Wild3EventVm vm)
     {
         // The field's script stands still while any scripted overlay (Name Entry, Battle, Shop, Camp, Map, Puzzle) is open.
-        if (NameEntryOpen || BattleOverlayOpen || ShopOpen || CampMenuOpen || WorldMapOpen || PuzzleOverlayOpen)
+        if (NameEntryOpen || BattleOverlayOpen || ShopOpen || CampMenuOpen || WorldMapOpen || PuzzleOverlayOpen || SubsystemOverlayOpen || (_movieBackdrop is { Visible: true } && GodotObject.IsInstanceValid(_movieBackdrop)))
             return false;
         return vm.WaitMode switch
         {
@@ -1633,6 +1633,67 @@ public partial class StageScene
             float intensity = Math.Clamp(a2 / 1024f, 0.5f, 3.0f);
             _arkGlowLight.LightEnergy = 3.5f * intensity;
         }
+        else if (hook == 2013)
+        {
+            // SCUS_972.03 0x001a50c0 (38 calls): save active field camera state (0x669140 -> 0x68CCB0).
+            _savedFieldCameraPitch = _fieldCameraPitch;
+            _savedFieldCameraYaw = _fieldCameraYaw;
+            _savedFieldCameraDefaultYaw = _fieldCameraDefaultYaw;
+            _savedFieldCameraDistance = _fieldCameraDistance;
+            _savedFieldCameraFocal = _fieldCameraFocal;
+            _hasSavedFieldCamera = true;
+        }
+        else if (hook == 2015)
+        {
+            // SCUS_972.03 0x001a5240 (37 calls): restore saved field camera state (0x68CCB0 -> 0x669140).
+            if (_hasSavedFieldCamera)
+            {
+                _fieldCameraPitch = _savedFieldCameraPitch;
+                _fieldCameraYaw = _savedFieldCameraYaw;
+                _fieldCameraDefaultYaw = _savedFieldCameraDefaultYaw;
+                _fieldCameraDistance = _savedFieldCameraDistance;
+                _fieldCameraFocal = _savedFieldCameraFocal;
+                ApplyFieldCamera();
+            }
+        }
+        else if (hook == 2045)
+        {
+            // SCUS_972.03 0x001a89c0: query player (-2) or actor V[1]'s PS2 position into V[12..14] and status into V[0].
+            int actorQuery = a1 == -2 ? 0 : a1;
+            if (ResolveOrSpawnScriptActor(actorQuery) is { } posNode)
+            {
+                WriteScriptRegister(12, (int)MathF.Round(posNode.Position.X));
+                WriteScriptRegister(13, (int)MathF.Round(-posNode.Position.Y));
+                WriteScriptRegister(14, (int)MathF.Round(-posNode.Position.Z));
+                WriteScriptRegister(0, 1);
+            }
+            else
+            {
+                WriteScriptRegister(0, 0);
+            }
+        }
+        else if (hook == 2050)
+        {
+            // SCUS_972.03 0x001a94e0 (68 calls): aim field camera target at actor V[1] (-1=player) + offset (V[2], V[3], V[4]).
+            int followActor = a1 == -1 ? 0 : a1;
+            if (ResolveOrSpawnScriptActor(followActor) is { } targetNode)
+            {
+                Vector3 targetPos = targetNode.Position + new Vector3(a2, -a3, -a4);
+                HandleScriptCameraPoint(isTarget: true, (int)MathF.Round(targetPos.X), (int)MathF.Round(-targetPos.Y), (int)MathF.Round(-targetPos.Z), a5);
+            }
+        }
+        else if (hook == 2103)
+        {
+            // SCUS_972.03 0x001b40c0 (65 calls): play retail PSS anime movie indexed by V[0] - 81 (0x002B498C).
+            int movieReg = ReadScriptRegister(0);
+            if (_content.ResolveScriptMovie(movieReg) is { } moviePath)
+            {
+                LastScriptedMoviePath = moviePath;
+                bool isEnd = movieReg == Wild3Executable.ScriptMovieBaseIndex + Wild3Executable.MovieTableCount - 1;
+                if (!string.Equals(DisplayServer.GetName(), "headless", StringComparison.OrdinalIgnoreCase))
+                    StartFullscreenMovie(moviePath, "ScriptMovieBackdrop", $"Retail Movie {movieReg}", isEnding: isEnd);
+            }
+        }
         else if (hook == 2021)
         {
             // The field camera's block: pitch, yaw and roll in 4096ths of a turn, the eye's distance from what it follows,
@@ -1688,6 +1749,12 @@ public partial class StageScene
 
     private float? _fieldCameraPitch, _fieldCameraYaw, _fieldCameraDistance, _fieldCameraFocal;
     private float _fieldCameraDefaultYaw, _fieldCameraTurnLeft, _fieldCameraFrames, _fieldCameraHeading;
+    private float? _savedFieldCameraPitch, _savedFieldCameraYaw, _savedFieldCameraDistance, _savedFieldCameraFocal;
+    private float _savedFieldCameraDefaultYaw;
+    private bool _hasSavedFieldCamera;
+
+    /// <summary>Most recent retail <c>BGM/*.PSS</c> path resolved by global hook <c>2103</c> (<c>0x001B40C0</c>).</summary>
+    public string? LastScriptedMoviePath { get; private set; }
 
     /// <summary>
     /// The player turns the walking camera as the console does: a shoulder button queues 512 when nothing is queued
@@ -1984,44 +2051,44 @@ public partial class StageScene
                 OpenNameEntry(ReadScriptRegister(2), ReadScriptRegister(3));
                 break;
             case 1:
-                // Secret Garden (0x272160): Camp Page 2 (Garden & Quests).
-                OpenCampMenuOnPage(2);
+                // Secret Garden (0x272160): dedicated 8-bed/8-crop overlay; writes V[1]=99 on close (Stage 12 0x8F9E0).
+                OpenRetailSubsystem(1, fromScript: true);
                 break;
             case 2:
-                // Save / Load Memory Card (0x28DF68): Camp Page 3 (System & Save).
-                OpenCampMenuOnPage(3);
+                // Save / Load Memory Card (0x28DF68): dedicated Memory Card slot overlay (V[1]==0 Save, V[1]==1 Load).
+                OpenRetailSubsystem(2, fromScript: true);
                 break;
             case 3:
                 // Town Item Shop (V[2]==0, 0x00298690) vs Black Market (V[2]==1, 0x002989D0) per SCUS_972.03 0x00298CB0.
                 OpenShopKind(ReadScriptRegister(2) == 1 ? 1 : 0);
                 break;
             case 4:
-                // Rolling Stone Music Box / Sound Test (0x27761C): Camp Page 3 (System & Audio).
-                OpenCampMenuOnPage(3);
+                // Rolling Stone Music Box / Sound Test (0x27761C): dedicated retail BGM jukebox overlay.
+                OpenRetailSubsystem(4, fromScript: true);
                 break;
             case 5:
-                // ARM Meister Tune-Up (0x292538): Camp Page 1 (ARM & Mediums).
-                OpenCampMenuOnPage(1);
+                // ARM Meister Tune-Up (0x292538): dedicated 5-stat ARM Meister overlay (0x004DD690).
+                OpenRetailSubsystem(5, fromScript: true);
                 break;
             case 6:
-                // Sandcraft Parts & Upgrades (0x295330): Camp Page 2 (Transport & Quests).
-                OpenCampMenuOnPage(2);
+                // Sandcraft Parts & Upgrades (0x295330): dedicated 40-part Research (V[1]==0) / Equip (V[1]==1) overlay.
+                OpenRetailSubsystem(6, fromScript: true);
                 break;
             case 7:
-                // Guardian Lord Medium Vitalize (0x29D91C): Camp Page 1 (ARM & Mediums).
-                OpenCampMenuOnPage(1);
+                // Guardian Lord Medium Vitalize (0x29D91C): dedicated pair-selector setting Flags 1976..1983 & V[1]=99 on close.
+                OpenRetailSubsystem(7, fromScript: true);
                 break;
             case 8:
-                // Gunner's Heaven Arena Division (0x29DFCC): Camp Page 2 (Bounty & Quests).
-                OpenCampMenuOnPage(2);
+                // Gunner's Heaven Arena Division (0x29DC80..0x29DFCC): dedicated 3-league selector writing V[9]=league|99, V[8]=fee.
+                OpenRetailSubsystem(8, fromScript: true);
                 break;
             case 9:
-                // Train / Station Ticket Travel (0x29EA0C): Filgaia World Map travel selector.
-                if (!WorldMapOpen) ToggleWorldMap();
+                // Train / Station Ticket Travel (0x29E640..0x29EA0C): dedicated 6-station selector writing V[2], V[3], V[9]=99|98.
+                OpenRetailSubsystem(9, fromScript: true);
                 break;
             case 10:
-                // EX File / Clear Game Save & EX New Game (0x2A7504): Camp Page 3 (EX File & Save).
-                OpenCampMenuOnPage(3);
+                // EX File / Clear Game Save & EX New Game (0x2A7504): dedicated retail EX File overlay.
+                OpenRetailSubsystem(10, fromScript: true);
                 break;
         }
     }

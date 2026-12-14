@@ -1,0 +1,815 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+using System;
+using System.Collections.Generic;
+using Godot;
+using Wol.Games.Wild3;
+using Wol.Games.Wild3.Runtime;
+
+namespace Wol.Games.Wild3.Scenes.Stage;
+
+/// <summary>
+/// Interactive retail <c>OpSubsystem</c> (<c>0x21</c>, <c>SCUS_972.03 0x1770A0</c>) overlays and exact
+/// <c>V[0..9]</c> script-register return contracts for:
+/// <list type="bullet">
+///   <item>1: Retail 8-plot / 8-crop Secret Garden (<c>0x272160</c>, Stage 12 <c>0x8EFDA</c> -> <c>V[1]=99</c>).</item>
+///   <item>4: Rolling Stone Music Box / Sound Test (<c>0x27761C</c>, Stage 01 <c>0xAA37B</c>).</item>
+///   <item>6: 40-part Sandcraft Parts Research &amp; Equip (<c>0x295330</c>, Stage 07 <c>0xE337C</c> / <c>0xE339E</c>).</item>
+///   <item>7: Guardian Lord Medium Vitalize (<c>0x29D91C</c>, Stage 16 <c>0xD55D6</c> -> flags <c>1976..1983</c>, <c>V[1]=99</c>).</item>
+///   <item>8: Gunner's Heaven Arena (<c>0x29DC80..0x29DFCC</c>, Stage 10 <c>0xAECBF</c> -> <c>V[9]=league|99</c>, <c>V[8]=fee</c>).</item>
+///   <item>9: Filgaia 6-Station Train Network (<c>0x29E640..0x29EA0C</c>, Stage 11 <c>0x98A03</c> -> <c>V[2]=dest</c>, <c>V[3]=fare</c>, <c>V[9]=99|98</c>).</item>
+///   <item>10: EX File (<c>0x2A7504</c>, Stage 72 <c>0x05C0F</c>).</item>
+/// </list>
+/// </summary>
+public partial class StageScene
+{
+    private static readonly Wild3ExUnlock[] ExFileUnlockOrder =
+    [
+        Wild3ExUnlock.SoundTest,
+        Wild3ExUnlock.MonsterEncyclopedia,
+        Wild3ExUnlock.ArtGallery,
+        Wild3ExUnlock.EventTheater,
+        Wild3ExUnlock.MiniGames,
+        Wild3ExUnlock.ExtraBosses,
+        Wild3ExUnlock.NewGamePlus,
+        Wild3ExUnlock.Costumes,
+    ];
+
+    private static readonly string[] DefaultVitalizeMediumNames =
+    [
+        "Schturdark", "Moor Gault", "Fengalon", "Grudiev",
+        "Flash Hit", "Cosmic Cog", "Lust Jaw", "Fiery Wreck",
+    ];
+
+    private PanelContainer? _subsystemPanel;
+    private Label? _subsystemLabel;
+    private int _activeSubsystemId = -1;
+    private int _subsystemMode;
+    private int _subsystemSelection;
+    private int _subsystemCropSelection;
+    private int _subsystemVitalizeFirst = -1;
+    private int _subsystemTrainOrigin;
+    private bool _subsystemOpenedByScript;
+    private bool _subsystemCommitted;
+    private string _subsystemStatus = "";
+
+    /// <summary>True while a dedicated retail <c>OpSubsystem</c> overlay (1, 4, 6, 7, 8, 9, or 10) is visible.</summary>
+    public bool SubsystemOverlayOpen => _subsystemPanel is { Visible: true };
+
+    /// <summary>Retail subsystem ID currently open (1, 4, 6, 7, 8, 9, or 10), or -1 if closed.</summary>
+    public int ActiveSubsystemId => SubsystemOverlayOpen ? _activeSubsystemId : -1;
+
+    /// <summary>Current cursor selection index inside the active retail subsystem overlay.</summary>
+    public int SubsystemSelectionIndex => _subsystemSelection;
+
+    /// <summary>Current sub-mode (e.g. Sandcraft Research=0 vs Equip=1) or crop cursor inside the active subsystem.</summary>
+    public int SubsystemModeIndex => _activeSubsystemId == 1 ? _subsystemCropSelection : _subsystemMode;
+
+    /// <summary>Status message displayed at the bottom of the active retail subsystem overlay.</summary>
+    public string SubsystemStatus => _subsystemStatus;
+
+    /// <summary>Rendered body text of the active retail subsystem overlay.</summary>
+    public string SubsystemBodyText => _subsystemLabel?.Text ?? "";
+
+    /// <summary>Opens the dedicated interactive retail overlay for <paramref name="subsystemId"/> (1, 4, 6, 7, 8, 9, or 10).</summary>
+    public void OpenRetailSubsystem(int subsystemId, bool fromScript = false)
+    {
+        if (_subsystemPanel is null || _subsystemLabel is null) return;
+        if (_campPanel is { Visible: true })
+        {
+            _campPanel.Visible = false;
+            if (_bgmPlayer is not null) _bgmPlayer.VolumeDb = _content.EffectiveBgmVolumeDb;
+        }
+        if (_worldMapPanel is not null) _worldMapPanel.Visible = false;
+        if (ShopOpen) CloseShop();
+        if (_chapterCard is not null) _chapterCard.Visible = false;
+        _chapterCardTimer = 0f;
+
+        _activeSubsystemId = subsystemId;
+        _subsystemOpenedByScript = fromScript;
+        _subsystemCommitted = false;
+        _subsystemSelection = 0;
+        _subsystemCropSelection = 0;
+        _subsystemVitalizeFirst = -1;
+        _subsystemStatus = "";
+        _subsystemMode = subsystemId switch
+        {
+            2 => ReadScriptRegister(1) == 1 ? 1 : 0, // 0=Save, 1=Load
+            5 => Math.Clamp(_content.World.ActiveLeaderIndex, 0, Math.Max(0, _content.World.Party.Count - 1)),
+            6 => ReadScriptRegister(1) == 1 ? 1 : 0, // 0=Parts Research, 1=Equip
+            _ => 0,
+        };
+        if (subsystemId == 9)
+        {
+            int regOrigin = ReadScriptRegister(1);
+            _subsystemTrainOrigin = regOrigin >= 0 && regOrigin < Wild3Executable.TrainStationCount
+                ? regOrigin
+                : Math.Clamp(_content.World.CurrentTrainStation, 0, Wild3Executable.TrainStationCount - 1);
+            if (_subsystemTrainOrigin < 0) _subsystemTrainOrigin = 0;
+        }
+
+        _subsystemPanel.Visible = true;
+        RefreshSubsystemOverlay();
+    }
+
+    /// <summary>
+    /// Closes the active retail subsystem overlay and writes its retail <c>SCUS_972.03</c> exit register contract
+    /// (<c>V[1]=99</c> for Secret Garden / Medium Vitalize, <c>V[9]=99</c> on Gunner's Heaven cancel, <c>V[9]=98</c> on Train cancel).
+    /// </summary>
+    public void CloseRetailSubsystem(bool cancelled = true)
+    {
+        if (!SubsystemOverlayOpen) return;
+        switch (_activeSubsystemId)
+        {
+            case 1:
+                // Stage 12 0x8F9E0: jz !(V[1] == 99) exits the Secret Garden script loop.
+                WriteScriptRegister(1, 99);
+                break;
+            case 7:
+                // Stage 16 0xD5744: jz !(V[1] == 99) exits the Guardian Lord Medium Vitalize loop.
+                WriteScriptRegister(1, 99);
+                break;
+            case 8:
+                // Stage 10 0xAECC1: jz !(V[9] == 99) cancels Gunner's Heaven Arena entry.
+                if (cancelled && !_subsystemCommitted) WriteScriptRegister(9, 99);
+                break;
+            case 9:
+                // Stage 11 0x98A88: jz !(V[9] == 98) cancels Train Network departure.
+                if (cancelled && !_subsystemCommitted) WriteScriptRegister(9, 98);
+                break;
+        }
+        if (_subsystemPanel is not null) _subsystemPanel.Visible = false;
+        _activeSubsystemId = -1;
+        _subsystemOpenedByScript = false;
+        _subsystemVitalizeFirst = -1;
+    }
+
+    /// <summary>Moves the primary selection cursor by <paramref name="delta"/> inside the active retail subsystem.</summary>
+    public int SelectSubsystemEntry(int delta)
+    {
+        if (!SubsystemOverlayOpen) return -1;
+        int count = GetSubsystemItemCount();
+        if (count <= 0) return 0;
+        _subsystemSelection = ((_subsystemSelection + delta) % count + count) % count;
+        _subsystemStatus = "";
+        RefreshSubsystemOverlay();
+        return _subsystemSelection;
+    }
+
+    /// <summary>Cycles secondary selection (Secret Garden crop 0..7 or Sandcraft Research/Equip mode).</summary>
+    public int CycleSubsystemSubMode(int delta)
+    {
+        if (!SubsystemOverlayOpen) return 0;
+        if (_activeSubsystemId == 1)
+        {
+            _subsystemCropSelection = ((_subsystemCropSelection + delta) % Wild3World.RetailGardenCropCount + Wild3World.RetailGardenCropCount) % Wild3World.RetailGardenCropCount;
+            _subsystemStatus = "";
+            RefreshSubsystemOverlay();
+            return _subsystemCropSelection;
+        }
+        if (_activeSubsystemId is 2 or 6)
+        {
+            _subsystemMode = ((_subsystemMode + delta) % 2 + 2) % 2;
+            _subsystemStatus = "";
+            RefreshSubsystemOverlay();
+            return _subsystemMode;
+        }
+        if (_activeSubsystemId == 5 && _content.World.Party.Count > 0)
+        {
+            int pc = _content.World.Party.Count;
+            _subsystemMode = ((_subsystemMode + delta) % pc + pc) % pc;
+            _subsystemStatus = "";
+            RefreshSubsystemOverlay();
+            return _subsystemMode;
+        }
+        return 0;
+    }
+
+    /// <summary>Executes the primary confirm action (<c>Circle</c>/<c>Enter</c>) for the active retail subsystem.</summary>
+    public bool ConfirmSubsystemEntry()
+    {
+        if (!SubsystemOverlayOpen) return false;
+        return _activeSubsystemId switch
+        {
+            1 => ConfirmSecretGardenSow(),
+            2 => ConfirmMemoryCardAction(),
+            4 => ConfirmMusicBoxPlay(),
+            5 => ConfirmArmMeisterUpgrade(),
+            6 => ConfirmSandcraftAction(),
+            7 => ConfirmMediumVitalize(),
+            8 => ConfirmGunnerLeague(),
+            9 => ConfirmTrainDestination(),
+            10 => ConfirmExFileUnlock(),
+            _ => false,
+        };
+    }
+
+    /// <summary>Executes the secondary action (<c>Square</c>: Garden harvest, Music Box stop, Sandcraft mode toggle).</summary>
+    public bool SecondarySubsystemAction()
+    {
+        if (!SubsystemOverlayOpen) return false;
+        switch (_activeSubsystemId)
+        {
+            case 1:
+            {
+                int harvested = _content.World.HarvestRetailGarden();
+                _subsystemStatus = harvested > 0
+                    ? $"Harvested {harvested} item(s) from the Secret Garden!"
+                    : "No ripe Secret Garden stock ready to harvest yet.";
+                if (harvested > 0) PlaySfxClip(_content.LoadSfxClip(7));
+                RefreshSubsystemOverlay();
+                return harvested > 0;
+            }
+            case 2:
+                CycleSubsystemSubMode(1);
+                return true;
+            case 4:
+                _bgmPlayer?.Stop();
+                _subsystemStatus = "Stopped BGM playback.";
+                RefreshSubsystemOverlay();
+                return true;
+            case 5:
+            {
+                int slot = Math.Clamp(_subsystemMode, 0, Math.Max(0, _content.World.Party.Count - 1));
+                int refund = _content.World.RefundArmUpgrades(slot);
+                _subsystemStatus = refund > 0
+                    ? $"Reset ARM customizations (+{refund}G refunded)!"
+                    : "No ARM customizations to refund.";
+                if (refund > 0) PlaySfxClip(_content.LoadSfxClip(7));
+                RefreshSubsystemOverlay();
+                return refund > 0;
+            }
+            case 6:
+                CycleSubsystemSubMode(1);
+                return true;
+            case 7:
+                if (_subsystemVitalizeFirst >= 0)
+                {
+                    _subsystemVitalizeFirst = -1;
+                    _subsystemStatus = "Cleared first Medium selection.";
+                    RefreshSubsystemOverlay();
+                    return true;
+                }
+                return false;
+            default:
+                return false;
+        }
+    }
+
+    /// <summary>Executes the tertiary action (<c>L1</c>/<c>R1</c>: Secret Garden breed crop or advance growth cycle).</summary>
+    public bool TertiarySubsystemAction(bool advanceCycle = false)
+    {
+        if (!SubsystemOverlayOpen || _activeSubsystemId != 1) return false;
+        if (advanceCycle)
+        {
+            int ready = _content.World.AdvanceRetailGarden(1);
+            _subsystemStatus = ready > 0
+                ? $"Secret Garden advanced (+1 cycle): {ready} crop harvest(s) matured!"
+                : "Secret Garden advanced (+1 cycle).";
+            RefreshSubsystemOverlay();
+            return true;
+        }
+        bool bred = _content.World.BreedRetailGardenCrop(_subsystemCropSelection);
+        string cropName = RetailGardenCropName(_subsystemCropSelection);
+        _subsystemStatus = bred
+            ? $"Cross-bred {cropName}! Harvest rate increased."
+            : $"Cannot breed {cropName} (need 1 in inventory or already at 100%).";
+        if (bred) PlaySfxClip(_content.LoadSfxClip(7));
+        RefreshSubsystemOverlay();
+        return bred;
+    }
+
+    private bool HandleSubsystemInput(InputEvent @event)
+    {
+        if (!SubsystemOverlayOpen) return false;
+        if (@event.IsActionPressed("ps_triangle") || @event.IsActionPressed("ps_cross") || @event is InputEventKey { Pressed: true, Keycode: Key.Escape })
+        {
+            CloseRetailSubsystem(cancelled: true);
+            GetViewport().SetInputAsHandled();
+            return true;
+        }
+        if (@event.IsActionPressed("ps_up")) { SelectSubsystemEntry(-1); GetViewport().SetInputAsHandled(); return true; }
+        if (@event.IsActionPressed("ps_down")) { SelectSubsystemEntry(1); GetViewport().SetInputAsHandled(); return true; }
+        if (@event.IsActionPressed("ps_left")) { CycleSubsystemSubMode(-1); GetViewport().SetInputAsHandled(); return true; }
+        if (@event.IsActionPressed("ps_right")) { CycleSubsystemSubMode(1); GetViewport().SetInputAsHandled(); return true; }
+        if (@event.IsActionPressed("ps_circle") || @event is InputEventKey { Pressed: true, Keycode: Key.Enter or Key.KpEnter })
+        {
+            ConfirmSubsystemEntry();
+            GetViewport().SetInputAsHandled();
+            return true;
+        }
+        if (@event.IsActionPressed("ps_square")) { SecondarySubsystemAction(); GetViewport().SetInputAsHandled(); return true; }
+        if (@event.IsActionPressed("ps_l1")) { TertiarySubsystemAction(advanceCycle: false); GetViewport().SetInputAsHandled(); return true; }
+        if (@event.IsActionPressed("ps_r1")) { TertiarySubsystemAction(advanceCycle: true); GetViewport().SetInputAsHandled(); return true; }
+        return true;
+    }
+
+    private int GetSubsystemItemCount() => _activeSubsystemId switch
+    {
+        1 => Wild3World.RetailGardenPlotCount,
+        2 => RetailContent.SaveSlotCount,
+        4 => Wild3BgmArchive.TrackCount,
+        5 => 5,
+        6 => _content.Executable?.SandcraftParts.Count ?? 0,
+        7 => Wild3World.GoldenMediumCount,
+        8 => 3,
+        9 => Math.Min(5, _content.Executable?.TrainStations.Count ?? 0),
+        10 => ExFileUnlockOrder.Length,
+        _ => 0,
+    };
+
+    private bool ConfirmSecretGardenSow()
+    {
+        bool ok = _content.World.SowRetailGardenCrop(_subsystemSelection, _subsystemCropSelection);
+        string cropName = RetailGardenCropName(_subsystemCropSelection);
+        _subsystemStatus = ok
+            ? $"Planted {cropName} in Flower Bed #{_subsystemSelection + 1}!"
+            : $"Could not plant {cropName} in Bed #{_subsystemSelection + 1} (need 1 seed in inventory).";
+        if (ok) PlaySfxClip(_content.LoadSfxClip(7));
+        RefreshSubsystemOverlay();
+        return ok;
+    }
+
+    private static readonly Wild3ArmStat[] ArmMeisterStats =
+    [
+        Wild3ArmStat.Shot,
+        Wild3ArmStat.Hit,
+        Wild3ArmStat.Bullets,
+        Wild3ArmStat.Critical,
+        Wild3ArmStat.Weight,
+    ];
+
+    private bool ConfirmMemoryCardAction()
+    {
+        int slot = Math.Clamp(_subsystemSelection, 0, RetailContent.SaveSlotCount - 1);
+        if (_subsystemMode == 0)
+        {
+            _content.SaveCampaign(slot);
+            _campSaveSlot = slot;
+            _subsystemStatus = $"Saved campaign to Memory Card Slot {slot + 1}!";
+            PlaySfxClip(_content.LoadSfxClip(7));
+            RefreshSubsystemOverlay();
+            return true;
+        }
+        bool loaded = _content.LoadCampaign(slot);
+        _subsystemStatus = loaded
+            ? $"Loaded campaign from Memory Card Slot {slot + 1}!"
+            : $"Memory Card Slot {slot + 1} is empty.";
+        if (loaded) PlaySfxClip(_content.LoadSfxClip(7));
+        RefreshSubsystemOverlay();
+        return loaded;
+    }
+
+    private bool ConfirmArmMeisterUpgrade()
+    {
+        if (_content.World.Party.Count == 0) return false;
+        int memberSlot = Math.Clamp(_subsystemMode, 0, _content.World.Party.Count - 1);
+        Wild3ArmStat stat = ArmMeisterStats[Math.Clamp(_subsystemSelection, 0, ArmMeisterStats.Length - 1)];
+        int spent = _content.World.UpgradeArmStat(memberSlot, stat, _content.Executable?.ArmTuneUpTable);
+        Wild3PartyMember m = _content.World.Party[memberSlot];
+        _subsystemStatus = spent > 0
+            ? $"Tuned {m.Name}'s ARM {stat} (-{spent}G, Lv{m.ArmUpgradeLevel}/15)!"
+            : $"Cannot tune {m.Name}'s ARM {stat} (maxed or insufficient Gella).";
+        if (spent > 0) PlaySfxClip(_content.LoadSfxClip(7));
+        RefreshSubsystemOverlay();
+        return spent > 0;
+    }
+
+    private bool ConfirmMusicBoxPlay()
+    {
+        int trackId = Math.Clamp(_subsystemSelection, 0, Wild3BgmArchive.TrackCount - 1);
+        if (_content.LoadBgmTrack(trackId, maxSeconds: 0) is { } stream && _bgmPlayer is not null)
+        {
+            _bgmPlayer.Stream = stream;
+            _bgmPlayer.VolumeDb = _content.EffectiveBgmVolumeDb;
+            _bgmPlayer.Play();
+            _subsystemStatus = $"Playing Retail BGM Track #{trackId:D2}...";
+            RefreshSubsystemOverlay();
+            return true;
+        }
+        _subsystemStatus = $"BGM Track #{trackId:D2} unavailable in current environment.";
+        RefreshSubsystemOverlay();
+        return false;
+    }
+
+    private bool ConfirmSandcraftAction()
+    {
+        if (_content.Executable is not { } exe || _subsystemSelection < 0 || _subsystemSelection >= exe.SandcraftParts.Count)
+            return false;
+        Wild3SandcraftPartRecord part = exe.SandcraftParts[_subsystemSelection];
+        if (_subsystemMode == 0)
+        {
+            int cost = _content.World.BuySandcraftPart(exe, part.Id);
+            if (cost >= 0)
+            {
+                _content.World.SyncSandcraftPartStats(exe);
+                _subsystemStatus = $"Developed {part.Name} for {cost} Dragon Fossil(s)!";
+                PlaySfxClip(_content.LoadSfxClip(7));
+                RefreshSubsystemOverlay();
+                return true;
+            }
+            _subsystemStatus = $"Cannot develop {part.Name} (need {part.DragonFossilCost} Dragon Fossils).";
+            RefreshSubsystemOverlay();
+            return false;
+        }
+        bool equipped = _content.World.EquipSandcraftPart(exe, part.Id, rejectOverweight: true);
+        if (equipped)
+        {
+            _content.World.SyncSandcraftPartStats(exe);
+            _subsystemStatus = $"Equipped {part.Name} ({part.Category})!";
+            PlaySfxClip(_content.LoadSfxClip(7));
+        }
+        else
+        {
+            var (w, eng, over) = _content.World.ComputeSandcraftLoad(exe, part.Id);
+            _subsystemStatus = _content.World.GetSandcraftPartCount(part.Id) <= 0
+                ? $"{part.Name} is not yet developed (switch to Parts Research)."
+                : over
+                    ? $"Overweight! Load {w}/{eng} exceeds Engine Output."
+                    : $"Cannot equip {part.Name}.";
+        }
+        RefreshSubsystemOverlay();
+        return equipped;
+    }
+
+    private bool ConfirmMediumVitalize()
+    {
+        int idx = Math.Clamp(_subsystemSelection, 0, Wild3World.GoldenMediumCount - 1);
+        string name = VitalizeMediumName(idx);
+        if (_content.World.IsMediumGolden(idx))
+        {
+            _subsystemStatus = $"{name} is already awakened to Gold.";
+            RefreshSubsystemOverlay();
+            return false;
+        }
+        if (_subsystemVitalizeFirst < 0)
+        {
+            _subsystemVitalizeFirst = idx;
+            _subsystemStatus = $"Selected {name}. Choose a second Medium to vitalize.";
+            PlaySfxClip(_content.LoadSfxClip(4));
+            RefreshSubsystemOverlay();
+            return true;
+        }
+        if (_subsystemVitalizeFirst == idx)
+        {
+            _subsystemVitalizeFirst = -1;
+            _subsystemStatus = $"Deselected {name}.";
+            RefreshSubsystemOverlay();
+            return true;
+        }
+        int first = _subsystemVitalizeFirst;
+        if (!_content.World.TryVitalizeMediumPair(first, idx))
+        {
+            _subsystemStatus = "Cannot vitalize that Medium pair.";
+            RefreshSubsystemOverlay();
+            return false;
+        }
+        _subsystemCommitted = true;
+        PlaySfxClip(_content.LoadSfxClip(7));
+        _subsystemStatus = $"{VitalizeMediumName(first)} & {name} awakened to GOLD (+13 stat tier)!";
+        CloseRetailSubsystem(cancelled: false);
+        return true;
+    }
+
+    private bool ConfirmGunnerLeague()
+    {
+        IReadOnlyList<Wild3GunnerLeague> leagues = _content.World.GetGunnerLeagues();
+        if (_subsystemSelection < 0 || _subsystemSelection >= leagues.Count) return false;
+        Wild3GunnerLeague league = leagues[_subsystemSelection];
+        if (!league.Unlocked)
+        {
+            _subsystemStatus = $"{league.Name} is locked (requires Flag {league.UnlockFlag}).";
+            RefreshSubsystemOverlay();
+            return false;
+        }
+        if (!league.CanAfford)
+        {
+            _subsystemStatus = $"Not enough Gella for {league.Name} (need {league.Fee}G).";
+            RefreshSubsystemOverlay();
+            return false;
+        }
+        // SCUS_972.03 0x29DF8C / 0x29DFC4: V[9] = league index, V[8] = entry fee.
+        // Stage 10 (0xAEEF5) deducts GELLA -= V[8] itself when invoked by script.
+        WriteScriptRegister(9, league.Index);
+        WriteScriptRegister(8, league.Fee);
+        if (!_subsystemOpenedByScript) _content.World.Gella -= league.Fee;
+        _subsystemCommitted = true;
+        PlaySfxClip(_content.LoadSfxClip(7));
+        CloseRetailSubsystem(cancelled: false);
+        return true;
+    }
+
+    private bool ConfirmTrainDestination()
+    {
+        if (_content.Executable is not { } exe) return false;
+        int limit = Math.Min(5, exe.TrainStations.Count);
+        if (_subsystemSelection < 0 || _subsystemSelection >= limit) return false;
+        if (_subsystemSelection == _subsystemTrainOrigin)
+        {
+            _subsystemStatus = "You are already at this station.";
+            RefreshSubsystemOverlay();
+            return false;
+        }
+        Wild3TrainStationRecord dest = exe.TrainStations[_subsystemSelection];
+        if (!_content.World.IsTrainStationUnlocked(exe, _subsystemSelection))
+        {
+            _subsystemStatus = $"{dest.Name} is not yet unlocked.";
+            RefreshSubsystemOverlay();
+            return false;
+        }
+        bool hasDiscount = _content.World.GetItemCount(154) > 0;
+        int fare = exe.TrainFare(_subsystemTrainOrigin, _subsystemSelection, hasDiscount);
+        if (fare <= 0 || _content.World.Gella < fare)
+        {
+            _subsystemStatus = $"Not enough Gella for {dest.Name} (need {fare}G).";
+            RefreshSubsystemOverlay();
+            return false;
+        }
+        // SCUS_972.03 0x29E9C8/0x29E9E8/0x29EB18: V[2] = dest station, V[3] = fare, V[9] = 99.
+        // Stage 11 (0x98ACF) deducts GELLA -= V[3] and warps when invoked by script.
+        WriteScriptRegister(2, _subsystemSelection);
+        WriteScriptRegister(3, fare);
+        WriteScriptRegister(9, 99);
+        _content.World.CurrentTrainStation = _subsystemSelection;
+        if (!_subsystemOpenedByScript) _content.World.Gella -= fare;
+        _subsystemCommitted = true;
+        PlaySfxClip(_content.LoadSfxClip(7));
+        CloseRetailSubsystem(cancelled: false);
+        return true;
+    }
+
+    private bool ConfirmExFileUnlock()
+    {
+        if (_subsystemSelection < 0 || _subsystemSelection >= ExFileUnlockOrder.Length) return false;
+        Wild3ExUnlock extra = ExFileUnlockOrder[_subsystemSelection];
+        if (_content.World.UnlockedExExtras.HasFlag(extra))
+        {
+            _subsystemStatus = $"{extra} is already unlocked.";
+            RefreshSubsystemOverlay();
+            return false;
+        }
+        bool ok = _content.World.UnlockExExtra(extra);
+        _subsystemStatus = ok
+            ? $"Unlocked EX File extra: {extra}!"
+            : "Need at least 1 EX File Key to unlock.";
+        if (ok) PlaySfxClip(_content.LoadSfxClip(7));
+        RefreshSubsystemOverlay();
+        return ok;
+    }
+
+    private string RetailGardenCropName(int cropIndex)
+    {
+        Wild3GardenCropState crop = _content.World.GetRetailGardenCrop(cropIndex);
+        if (_content.Catalog is { } cat && crop.ItemId >= 0 && crop.ItemId < cat.ItemNames.Count && cat.ItemNames[crop.ItemId].Length > 0)
+            return cat.ItemNames[crop.ItemId];
+        return cropIndex switch
+        {
+            0 => "Heal Berry",
+            1 => "Potion Berry",
+            2 => "Mega Berry",
+            3 => "Revive Fruit",
+            4 => "Holy Root",
+            5 => "Tiny Flower",
+            6 => "Mini Carrot",
+            7 => "Full Carrot",
+            _ => $"Crop #{cropIndex}",
+        };
+    }
+
+    private string VitalizeMediumName(int mediumIndex)
+    {
+        if (_content.Catalog is { } cat && mediumIndex >= 0 && mediumIndex < cat.MediumNames.Count && cat.MediumNames[mediumIndex].Length > 0)
+            return cat.MediumNames[mediumIndex];
+        return mediumIndex >= 0 && mediumIndex < DefaultVitalizeMediumNames.Length
+            ? DefaultVitalizeMediumNames[mediumIndex]
+            : $"Medium #{mediumIndex + 1}";
+    }
+
+    private void RefreshSubsystemOverlay()
+    {
+        if (_subsystemLabel is null || !SubsystemOverlayOpen) return;
+        var lines = new List<string>(24);
+        switch (_activeSubsystemId)
+        {
+            case 1:
+                lines.Add($"=== SECRET GARDEN (8 BEDS / 8 CROPS) ===   Harvest Stock: {_content.World.TotalRetailGardenHarvestStock}");
+                Wild3GardenCropState selCrop = _content.World.GetRetailGardenCrop(_subsystemCropSelection);
+                lines.Add($"Selected Seed (< / >): {RetailGardenCropName(_subsystemCropSelection)}  Held: {_content.World.GetItemCount(selCrop.ItemId)}  Rate: {selCrop.HarvestChancePct}%  Ready: {selCrop.HarvestStock}");
+                lines.Add("");
+                for (int p = 0; p < Wild3World.RetailGardenPlotCount; p++)
+                {
+                    Wild3GardenPlotState plot = _content.World.GetRetailGardenPlot(p);
+                    string mark = p == _subsystemSelection ? ">" : " ";
+                    if (plot.CropIndex < 0)
+                    {
+                        lines.Add($"{mark} Bed {p + 1}: [Empty]");
+                    }
+                    else
+                    {
+                        int stage = _content.World.GetRetailGardenPlotStage(p, _content.Executable);
+                        Wild3GardenCropState crop = _content.World.GetRetailGardenCrop(plot.CropIndex);
+                        lines.Add($"{mark} Bed {p + 1}: {RetailGardenCropName(plot.CropIndex),-14}  Progress {plot.Progress}/{crop.BattlesToMature}  Stage {stage}/4");
+                    }
+                }
+                lines.Add("");
+                lines.Add("[Up/Dn] Bed  [Lt/Rt] Seed  [O] Sow  [Sq] Harvest  [L1] Breed  [R1] Grow  [Tri] Exit");
+                break;
+
+            case 2:
+            {
+                string modeTag = _subsystemMode == 0 ? "SAVE DATA" : "LOAD DATA";
+                lines.Add($"=== MEMORY CARD (PS2): {modeTag} ===   Slot {_subsystemSelection + 1}/{RetailContent.SaveSlotCount}");
+                lines.Add("");
+                int firstSlot = Math.Clamp(_subsystemSelection - 3, 0, Math.Max(0, RetailContent.SaveSlotCount - 8));
+                int endSlot = Math.Min(RetailContent.SaveSlotCount, firstSlot + 8);
+                for (int sl = firstSlot; sl < endSlot; sl++)
+                {
+                    string mark = sl == _subsystemSelection ? ">" : " ";
+                    if (_content.ReadSaveSlotSummary(sl) is { } sum)
+                        lines.Add($"{mark} Slot {sl + 1:D2}: {sum.LeaderName,-10} Lv{sum.LeaderLevel,2}  {sum.Gella,7}G  Stage {sum.StageModule:D2}/{sum.MapSlice:D3}");
+                    else
+                        lines.Add($"{mark} Slot {sl + 1:D2}: [Empty]");
+                }
+                lines.Add("");
+                lines.Add("[Up/Dn] Slot  [Lt/Rt/Sq] Save/Load  [O] Confirm  [Tri] Exit");
+                break;
+            }
+
+            case 5:
+            {
+                int slot = Math.Clamp(_subsystemMode, 0, Math.Max(0, _content.World.Party.Count - 1));
+                Wild3PartyMember? m = slot < _content.World.Party.Count ? _content.World.Party[slot] : null;
+                lines.Add($"=== ARM MEISTER TUNE-UP ===   Gella: {_content.World.Gella}G");
+                if (m is not null)
+                {
+                    lines.Add($"Drifter (< / >): {m.Name}   ARM Modifications: {m.ArmUpgradeLevel}/15   Power:{m.ArmPower} Aim:{m.ArmAim} Bullets:{m.MaxBullets}");
+                    lines.Add("");
+                    var tbl = _content.Executable?.ArmTuneUpTable;
+                    int dIdx = tbl is not null && m.Drifter >= 0 && m.Drifter < tbl.Count ? m.Drifter : slot;
+                    bool hasDiscount = _content.World.GetItemCount(154) > 0;
+                    for (int i = 0; i < ArmMeisterStats.Length; i++)
+                    {
+                        Wild3ArmStat st = ArmMeisterStats[i];
+                        string mark = i == _subsystemSelection ? ">" : " ";
+                        int curLv = st switch
+                        {
+                            Wild3ArmStat.Shot => m.ShotLevel,
+                            Wild3ArmStat.Hit => m.HitLevel,
+                            Wild3ArmStat.Bullets => m.BulletLevel,
+                            Wild3ArmStat.Critical => m.CritLevel,
+                            Wild3ArmStat.Weight => m.WeightLevel,
+                            _ => 0,
+                        };
+                        string costStr = curLv >= 15 || m.ArmUpgradeLevel >= 15 ? "[MAX]" : "";
+                        if (costStr.Length == 0 && tbl is not null && dIdx < tbl.Count && curLv + 1 < tbl[dIdx].Count)
+                        {
+                            Wild3ArmTuneUpEntry nx = tbl[dIdx][curLv + 1];
+                            ushort raw = st switch
+                            {
+                                Wild3ArmStat.Shot => nx.ShotCost,
+                                Wild3ArmStat.Hit => nx.HitCost,
+                                Wild3ArmStat.Bullets => nx.BulletsCost,
+                                Wild3ArmStat.Critical => nx.CriticalCost,
+                                Wild3ArmStat.Weight => nx.WeightCost,
+                                _ => (ushort)0,
+                            };
+                            costStr = $"Next: {Wild3Executable.RetailArmUpgradeCost(raw, hasDiscount),6}G";
+                        }
+                        lines.Add($"{mark} {st,-10} Lv {curLv,2}/15   {costStr}");
+                    }
+                }
+                lines.Add("");
+                lines.Add("[Up/Dn] Stat  [Lt/Rt] Drifter  [O] Tune Up  [Sq] Refund All  [Tri] Exit");
+                break;
+            }
+
+            case 4:
+                lines.Add($"=== ROLLING STONE MUSIC BOX ===   Track {_subsystemSelection:D2}/{Wild3BgmArchive.TrackCount - 1:D2}");
+                lines.Add("");
+                int mStart = Math.Max(0, _subsystemSelection - 5);
+                int mEnd = Math.Min(Wild3BgmArchive.TrackCount, mStart + 12);
+                for (int t = mStart; t < mEnd; t++)
+                {
+                    string mark = t == _subsystemSelection ? ">" : " ";
+                    lines.Add($"{mark} Track #{t:D2}  (BGM/BGM{t:D2}.BIN)");
+                }
+                lines.Add("");
+                lines.Add("[Up/Dn] Track  [O] Play  [Sq] Stop  [Tri] Exit");
+                break;
+
+            case 6:
+            {
+                string modeLabel = _subsystemMode == 0 ? "PARTS RESEARCH" : "EQUIP & LOADOUT";
+                int fossils = _content.World.GetItemCount(Wild3ItemIds.DragonFossil);
+                lines.Add($"=== SANDCRAFT: {modeLabel} ===   Dragon Fossils: {fossils}");
+                if (_content.Executable is { } exe)
+                {
+                    var (weight, engOut, overweight) = _content.World.ComputeSandcraftLoad(exe);
+                    lines.Add($"Load: {weight}/{engOut}{(overweight ? " [OVERWEIGHT]" : "")}   SHT:{_content.World.SandcraftCannonSht} HIT:{_content.World.SandcraftCannonHit} DEF:{_content.World.SandcraftFrameDef} MGR:{_content.World.SandcraftFrameMgr}");
+                    lines.Add("");
+                    int sStart = Math.Max(0, _subsystemSelection - 5);
+                    int sEnd = Math.Min(exe.SandcraftParts.Count, sStart + 11);
+                    for (int i = sStart; i < sEnd; i++)
+                    {
+                        Wild3SandcraftPartRecord p = exe.SandcraftParts[i];
+                        string mark = i == _subsystemSelection ? ">" : " ";
+                        int owned = _content.World.GetSandcraftPartCount(p.Id);
+                        bool eq = _content.World.GetEquippedSandcraftPart(p.Category) == p.Id;
+                        string tag = eq ? "[EQ]" : (owned > 0 ? $"x{owned}" : " -- ");
+                        lines.Add($"{mark} {p.Name,-22} {p.Category,-10} {tag,-4} Cost:{p.DragonFossilCost,2}F  WGT:{p.Weight,3}  OUT:{p.EngineOutput,3}");
+                    }
+                    if (_subsystemSelection >= 0 && _subsystemSelection < exe.SandcraftParts.Count)
+                        lines.Add($"Info: {exe.SandcraftParts[_subsystemSelection].Description}");
+                }
+                lines.Add("[Up/Dn] Part  [Lt/Rt/Sq] Mode  [O] Develop / Equip  [Tri] Exit");
+                break;
+            }
+
+            case 7:
+                lines.Add($"=== GUARDIAN LORD: SELECT MEDIUM ===   Golden: {_content.World.GoldenMediumTotalCount}/{Wild3World.GoldenMediumCount}");
+                lines.Add("Choose two Mediums to awaken to GOLD (+13 stat bonus tier).");
+                lines.Add("");
+                for (int i = 0; i < Wild3World.GoldenMediumCount; i++)
+                {
+                    string mark = i == _subsystemSelection ? ">" : " ";
+                    bool gold = _content.World.IsMediumGolden(i);
+                    string state = gold ? "[GOLD]" : (i == _subsystemVitalizeFirst ? "[PICK 1]" : "[Ready]");
+                    lines.Add($"{mark} {VitalizeMediumName(i),-16} {state}");
+                }
+                lines.Add("");
+                lines.Add("[Up/Dn] Medium  [O] Select / Confirm Pair  [Sq] Clear  [Tri] Exit");
+                break;
+
+            case 8:
+            {
+                IReadOnlyList<Wild3GunnerLeague> leagues = _content.World.GetGunnerLeagues();
+                lines.Add($"=== GUNNER'S HEAVEN ARENA ===   Gella: {_content.World.Gella}G");
+                lines.Add("Select a division to enter:");
+                lines.Add("");
+                for (int i = 0; i < leagues.Count; i++)
+                {
+                    Wild3GunnerLeague lg = leagues[i];
+                    string mark = i == _subsystemSelection ? ">" : " ";
+                    string avail = !lg.Unlocked ? "[LOCKED]" : (lg.CanAfford ? "[OPEN]" : "[LOW GELLA]");
+                    lines.Add($"{mark} {lg.Name,-20} Fee: {lg.Fee,5}G   {avail}");
+                }
+                lines.Add("");
+                lines.Add("[Up/Dn] League  [O] Enter Division  [Tri] Cancel");
+                break;
+            }
+
+            case 9:
+                lines.Add($"=== FILGAIA TRAIN NETWORK ===   Gella: {_content.World.Gella}G");
+                if (_content.Executable is { } trExe)
+                {
+                    string hereName = _subsystemTrainOrigin >= 0 && _subsystemTrainOrigin < trExe.TrainStations.Count
+                        ? trExe.TrainStations[_subsystemTrainOrigin].Name
+                        : $"Station #{_subsystemTrainOrigin}";
+                    lines.Add($"Here: {hereName}");
+                    lines.Add("");
+                    bool hasDiscount = _content.World.GetItemCount(154) > 0;
+                    int limit = Math.Min(5, trExe.TrainStations.Count);
+                    for (int i = 0; i < limit; i++)
+                    {
+                        Wild3TrainStationRecord st = trExe.TrainStations[i];
+                        string mark = i == _subsystemSelection ? ">" : " ";
+                        if (i == _subsystemTrainOrigin)
+                        {
+                            lines.Add($"{mark} {st.Name,-26} [Here]");
+                        }
+                        else
+                        {
+                            bool unlocked = _content.World.IsTrainStationUnlocked(trExe, i);
+                            int fare = trExe.TrainFare(_subsystemTrainOrigin, i, hasDiscount);
+                            string status = !unlocked ? "[LOCKED]" : (_content.World.Gella >= fare ? $"Fee: {fare,4}G" : $"Fee: {fare,4}G (Need Gella)");
+                            lines.Add($"{mark} {st.Name,-26} {status}");
+                        }
+                    }
+                }
+                lines.Add("");
+                lines.Add("[Up/Dn] Station  [O] Board Train  [Tri] Cancel");
+                break;
+
+            case 10:
+                lines.Add($"=== EX FILE ===   EX File Keys: {_content.World.ExFileKeys}   Unlocked: {_content.World.UnlockedExCount}/8");
+                lines.Add($"Gella: {_content.World.Gella}G   Migrant Level: {_content.World.MigrantLevel}/{Wild3World.MaxMigrantLevel}   Chests: {_content.World.OpenedChestCount}/318   Puzzles: {_content.World.SolvedPuzzleCount}/20");
+                lines.Add($"Bestiary: {_content.World.DefeatedMonsterCount}/{Wild3MonsterArchive.EntryCount}   Abyss Floor: {_content.World.AbyssFloorsCleared}/100");
+                lines.Add("");
+                for (int i = 0; i < ExFileUnlockOrder.Length; i++)
+                {
+                    Wild3ExUnlock extra = ExFileUnlockOrder[i];
+                    string mark = i == _subsystemSelection ? ">" : " ";
+                    bool open = _content.World.UnlockedExExtras.HasFlag(extra);
+                    lines.Add($"{mark} {extra,-22} {(open ? "[UNLOCKED]" : "[1 EX Key]")}");
+                }
+                lines.Add("");
+                lines.Add("[Up/Dn] Extra  [O] Unlock (1 EX Key)  [Tri] Exit");
+                break;
+        }
+        if (!string.IsNullOrEmpty(_subsystemStatus))
+        {
+            lines.Add("");
+            lines.Add(_subsystemStatus);
+        }
+        _subsystemLabel.Text = string.Join('\n', lines);
+    }
+}
