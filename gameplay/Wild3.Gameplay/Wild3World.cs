@@ -536,7 +536,7 @@ public sealed class Wild3PartyMember(string name, int level, int maxHp, int maxM
 public sealed class Wild3World(int valueCount)
 {
     private const uint SaveMagic = 0x33415753; // "SWA3"
-    private const int SaveVersion = 26;
+    private const int SaveVersion = 27;
 
     /// <summary>Retail event-flag bit capacity in <c>SCUS_972.03</c> (<c>0x171970</c>/<c>0x171A60</c>: 8,192 flags, 4096..5447 story progress).</summary>
     public const int RetailFlagCount = 8192;
@@ -3456,6 +3456,10 @@ public sealed class Wild3World(int valueCount)
         ActiveLeaderIndex = 0;
         PlayTimeSeconds = 0;
         DiscoveredLocations = 0;
+        Array.Clear(_exploredWorldMapCells);
+        _scriptPartySlots[0] = 0; _scriptPartySlots[1] = 1; _scriptPartySlots[2] = 2; _scriptPartySlots[3] = 3;
+        _hasScriptPartySlots = false;
+        _scriptLeaderDrifterId = -1;
         ActiveTransport = Wild3Transport.Foot;
         UnlockedTransports = 1;
     }
@@ -3633,6 +3637,12 @@ public sealed class Wild3World(int valueCount)
             writer.Write(_retailGardenCropStock[i]);
             writer.Write(_retailGardenCropChance[i]);
         }
+        for (int i = 0; i < _exploredWorldMapCells.Length; i++)
+            writer.Write(_exploredWorldMapCells[i]);
+        writer.Write(_hasScriptPartySlots);
+        for (int i = 0; i < 4; i++)
+            writer.Write(_scriptPartySlots[i]);
+        writer.Write(_scriptLeaderDrifterId);
         writer.Flush();
         byte[] body = stream.ToArray();
         uint checksum = ComputeFnv1a(body);
@@ -3928,6 +3938,18 @@ public sealed class Wild3World(int valueCount)
                 _retailGardenCropStock[i] = Math.Clamp(reader.ReadInt16(), (short)0, (short)99);
                 _retailGardenCropChance[i] = Math.Clamp(reader.ReadInt16(), (short)0, (short)100);
             }
+        }
+        Array.Clear(_exploredWorldMapCells);
+        _hasScriptPartySlots = false;
+        _scriptLeaderDrifterId = -1;
+        if (version >= 27)
+        {
+            for (int i = 0; i < _exploredWorldMapCells.Length; i++)
+                _exploredWorldMapCells[i] = reader.ReadUInt64();
+            _hasScriptPartySlots = reader.ReadBoolean();
+            for (int i = 0; i < 4; i++)
+                _scriptPartySlots[i] = Math.Clamp(reader.ReadInt32(), -1, DrifterCount - 1);
+            _scriptLeaderDrifterId = Math.Clamp(reader.ReadInt32(), -1, DrifterCount - 1);
         }
     }
 

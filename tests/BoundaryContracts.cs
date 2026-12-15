@@ -4571,6 +4571,25 @@ public partial class BoundaryContracts : Node
                 if (!hVm.IsActorVisible(5) || hMachine.Variables[0] != 1)
                     throw new InvalidOperationException($"Hooks 2100/2108/2173 mismatch: vis={hVm.IsActorVisible(5)}, V[0]={hMachine.Variables[0]}.");
             }
+                        // SaveVersion 27 round-trip: 4096-cell Filgaia World Map bitfield (0x66A9D0) and 4-slot script party roster.
+            {
+                var w27 = new Wild3World(32);
+                w27.Party.Add(new Wild3PartyMember("Virginia", 5, 220, 0, 22, 14) { Drifter = 0 });
+                w27.Party.Add(new Wild3PartyMember("Jet", 5, 240, 0, 26, 15) { Drifter = 1 });
+                w27.Party.Add(new Wild3PartyMember("Clive", 5, 260, 0, 28, 17) { Drifter = 2 });
+                w27.Party.Add(new Wild3PartyMember("Gallows", 5, 250, 0, 20, 16) { Drifter = 3 });
+                for (int c = 0; c < 2048; c++) w27.MarkWorldMapCellExplored(c);
+                w27.SetScriptPartyRoster(0, 2, -1, -1);
+                w27.SetActiveLeaderByDrifterId(2, requireInParty: true);
+                byte[] saved27 = w27.SaveToBytes();
+                var loaded27 = new Wild3World(32);
+                loaded27.LoadFromBytes(saved27);
+                if (loaded27.ExploredWorldMapCellCount != 2048 || loaded27.WorldMapExplorationPercent != 50)
+                    throw new InvalidOperationException($"Save v27 world-map bitfield round-trip failed: cells={loaded27.ExploredWorldMapCellCount}, pct={loaded27.WorldMapExplorationPercent}.");
+                if (loaded27.GetScriptPartyRoster() != (2, 0, 2, -1, -1))
+                    throw new InvalidOperationException($"Save v27 script party roster round-trip failed: {loaded27.GetScriptPartyRoster()}.");
+            }
+
             GD.Print("BOUNDARY_CONTRACTS_OK: the script libraries name no engine type; the interpreter runs, budgets, calls and faults with the script address; the scanner lists the opcodes a program uses");
             GetTree().Quit(0);
         }
