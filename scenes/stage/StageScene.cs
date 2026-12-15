@@ -328,8 +328,7 @@ public partial class StageScene : Node3D
             if (!point.IsFacedBy(field.X, -field.Z, MathF.Sin(yaw), -MathF.Cos(yaw)))
                 return false;
         }
-        WriteScriptRegister(Wild3EventVm.TriggerToolRegister, Wild3EventVm.TriggerInteractionAction);
-        RunEvent(point.Entry);
+        RunEvent(point.Entry, Wild3EventVm.TriggerInteractionAction);
         return true;
     }
 
@@ -395,8 +394,7 @@ public partial class StageScene : Node3D
         if (InOverworld || FieldEventRunning || itemId < 0) return false;
         if (FindKeyItemTargetPoint() is not { } hit) return false;
         LastFieldToolHitEntry = hit.Entry;
-        WriteScriptRegister(Wild3EventVm.TriggerToolRegister, itemId);
-        RunEvent(hit.Entry);
+        RunEvent(hit.Entry, itemId);
         return true;
     }
 
@@ -3000,8 +2998,7 @@ public partial class StageScene : Node3D
             if (FindToolTargetPoint(retailToolId) is { } hit)
             {
                 LastFieldToolHitEntry = hit.Entry;
-                WriteScriptRegister(Wild3EventVm.TriggerToolRegister, retailToolId);
-                RunEvent(hit.Entry);
+                RunEvent(hit.Entry, retailToolId);
                 _toolFeedback += $" [Hit #{hit.Entry}]";
             }
         }
@@ -4392,7 +4389,7 @@ public partial class StageScene : Node3D
     }
 
     /// <summary>Starts event script <paramref name="eventIndex"/> on the current stage's live event VM.</summary>
-    public void RunEvent(int eventIndex)
+    public void RunEvent(int eventIndex, int triggerAction = -1)
     {
         if (_eventVm is not { } vm || _eventImage is not { } stage) return;
         _eventHost = new Wild3Host(
@@ -4440,6 +4437,8 @@ public partial class StageScene : Node3D
         _shownMessageCount = 0;
         if (_dialoguePanel is not null) _dialoguePanel.Visible = false;
         vm.Start(_eventMachine, stage, eventIndex, StageName);
+        if (triggerAction >= 0 && _eventMachine.Variables.Count > Wild3EventVm.TriggerToolRegister)
+            _eventMachine.Variables[Wild3EventVm.TriggerToolRegister] = triggerAction;
         StepLiveEvent();
     }
 
@@ -4853,7 +4852,11 @@ public partial class StageScene : Node3D
         if (HandleSubsystemInput(@event)) return;
         if (@event is InputEventKey { Pressed: true, Keycode: Key.P } && !CampMenuOpen && !WorldMapOpen && !ShopOpen && !SubsystemOverlayOpen)
         {
-            OpenMillenniumPuzzleOverlay(ActivePuzzle?.PuzzleIndex ?? 0);
+            int defaultPuzzle = StageSlice >= Wild3MillenniumPuzzle.FirstEntranceSlice
+                && StageSlice < Wild3MillenniumPuzzle.FirstEntranceSlice + Wild3MillenniumPuzzle.PuzzleCount * 2
+                ? (StageSlice - Wild3MillenniumPuzzle.FirstEntranceSlice) / 2
+                : (ActivePuzzle?.PuzzleIndex ?? 0);
+            OpenMillenniumPuzzleOverlay(defaultPuzzle);
             GetViewport().SetInputAsHandled();
             return;
         }
@@ -5440,10 +5443,19 @@ public partial class StageScene : Node3D
     /// <summary>Currently active Filgaia Millennium Puzzle chamber, if any.</summary>
     public Wild3MillenniumPuzzle? ActivePuzzle { get; private set; }
 
-    /// <summary>Opens Filgaia Millennium Puzzle <paramref name="puzzleIndex"/> (0..19).</summary>
+    /// <summary>Opens Filgaia Millennium Puzzle <paramref name="puzzleIndex"/> (0..19) decoded from retail <c>d39.bin</c> + <c>STG/STGMAP.BIN</c>.</summary>
     public Wild3MillenniumPuzzle StartMillenniumPuzzle(int puzzleIndex)
     {
-        ActivePuzzle = new Wild3MillenniumPuzzle(puzzleIndex);
+        if (_map is not null && _content.Interpreter is { EventData.Images: { } images }
+            && Wild3MillenniumPuzzle.RetailStageIndex < images.Count)
+        {
+            ActivePuzzle = Wild3MillenniumPuzzle.FromRetailDisc(
+                puzzleIndex, _map, images[Wild3MillenniumPuzzle.RetailStageIndex], _content.Catalog);
+        }
+        else
+        {
+            ActivePuzzle = new Wild3MillenniumPuzzle(puzzleIndex);
+        }
         return ActivePuzzle;
     }
 
@@ -5451,8 +5463,8 @@ public partial class StageScene : Node3D
     public Wild3MillenniumPuzzle OpenMillenniumPuzzleOverlay(int puzzleIndex = 0)
     {
         Wild3MillenniumPuzzle puzzle = StartMillenniumPuzzle(puzzleIndex);
-        _puzzleCursorX = 1;
-        _puzzleCursorY = 1;
+        _puzzleCursorX = Math.Clamp(1, 0, puzzle.Width - 1);
+        _puzzleCursorY = Math.Clamp(1, 0, puzzle.Height - 1);
         _puzzleGrabbed = false;
         if (_puzzlePanel is not null)
         {
@@ -5478,13 +5490,13 @@ public partial class StageScene : Node3D
         {
             if (puzzle.PushBlock(_puzzleCursorX, _puzzleCursorY, dx, dy))
             {
-                _puzzleCursorX = Math.Clamp(_puzzleCursorX + dx, 0, Wild3MillenniumPuzzle.GridSize - 1);
-                _puzzleCursorY = Math.Clamp(_puzzleCursorY + dy, 0, Wild3MillenniumPuzzle.GridSize - 1);
+                _puzzleCursorX = Math.Clamp(_puzzleCursorX + dx, 0, puzzle.Width - 1);
+                _puzzleCursorY = Math.Clamp(_puzzleCursorY + dy, 0, puzzle.Height - 1);
                 _puzzleGrabbed = puzzle.CellAt(_puzzleCursorX, _puzzleCursorY) is not (Wild3PuzzleCell.Empty or Wild3PuzzleCell.Wall);
                 if (puzzle.Solved)
                 {
                     puzzle.ClaimReward(_content.World);
-                    PlaySfxClip(_content.LoadSfxClip(7));
+                    PlaySfxClip(_content.LoadSfxClip(0x0B));
                 }
                 else
                 {
@@ -5498,8 +5510,8 @@ public partial class StageScene : Node3D
         }
         else
         {
-            _puzzleCursorX = Math.Clamp(_puzzleCursorX + dx, 0, Wild3MillenniumPuzzle.GridSize - 1);
-            _puzzleCursorY = Math.Clamp(_puzzleCursorY + dy, 0, Wild3MillenniumPuzzle.GridSize - 1);
+            _puzzleCursorX = Math.Clamp(_puzzleCursorX + dx, 0, puzzle.Width - 1);
+            _puzzleCursorY = Math.Clamp(_puzzleCursorY + dy, 0, puzzle.Height - 1);
         }
         RefreshMillenniumPuzzleOverlay();
     }
@@ -5507,23 +5519,26 @@ public partial class StageScene : Node3D
     private void RefreshMillenniumPuzzleOverlay()
     {
         if (_puzzleLabel is null || ActivePuzzle is not { } puzzle) return;
+        string rewardInfo = puzzle.RewardItemId >= 0 ? $"  Reward: {puzzle.RewardItemName}" : "";
         var lines = new List<string>
         {
-            $"=== MILLENNIUM PUZZLE #{puzzle.PuzzleIndex + 1:00}/20 ===   Solved: {_content.World.SolvedPuzzleCount}/20   Time: {puzzle.RemainingSeconds:0}s   Moves: {puzzle.Moves}",
+            $"=== MILLENNIUM PUZZLE #{puzzle.PuzzleIndex + 1:00}/20 ===   Blocks: {puzzle.RemainingBlocks}   Solved: {_content.World.SolvedPuzzleCount}/20   Time: {puzzle.RemainingSeconds:0}s{rewardInfo}",
             "------------------------------------------------------------------",
         };
-        for (int y = 0; y < Wild3MillenniumPuzzle.GridSize; y++)
+        for (int y = 0; y < puzzle.Height; y++)
         {
-            var row = new System.Text.StringBuilder("    ");
-            for (int x = 0; x < Wild3MillenniumPuzzle.GridSize; x++)
+            var row = new System.Text.StringBuilder("  ");
+            for (int x = 0; x < puzzle.Width; x++)
             {
+                int stackH = puzzle.StackHeightAt(x, y);
+                string tag = stackH > 1 ? stackH.ToString() : "]";
                 string sym = puzzle.CellAt(x, y) switch
                 {
                     Wild3PuzzleCell.Wall => "###",
-                    Wild3PuzzleCell.Red => "[R]",
-                    Wild3PuzzleCell.Blue => "[B]",
-                    Wild3PuzzleCell.Green => "[G]",
-                    Wild3PuzzleCell.Yellow => "[Y]",
+                    Wild3PuzzleCell.Red => $"[R{tag}",
+                    Wild3PuzzleCell.Blue => $"[B{tag}",
+                    Wild3PuzzleCell.Green => $"[G{tag}",
+                    Wild3PuzzleCell.Yellow => $"[Y{tag}",
                     _ => " . ",
                 };
                 bool isCur = x == _puzzleCursorX && y == _puzzleCursorY;
@@ -5532,8 +5547,11 @@ public partial class StageScene : Node3D
             lines.Add(row.ToString());
         }
         lines.Add("------------------------------------------------------------------");
+        string rewardMsg = puzzle.RewardItemId >= 0
+            ? $"CHAMBER CLEARED! Claimed {puzzle.RewardItemName} x{puzzle.RewardItemCount}!  [L1/R1] Next  [Cross] Close"
+            : $"CHAMBER CLEARED! Claimed +{500 + puzzle.PuzzleIndex * 250}G & +1 Gimel Coin!  [L1/R1] Next  [Cross] Close";
         lines.Add(puzzle.Solved
-            ? $"CHAMBER CLEARED! Claimed +{500 + puzzle.PuzzleIndex * 250}G & +1 Gimel Coin!  [L1/R1] Next  [Cross] Close"
+            ? rewardMsg
             : "[D-Pad] Move/Push  [Circle] Grab/Drop Block  [Square] Reset  [L1/R1] Puzzle  [Cross] Close");
         _puzzleLabel.Text = string.Join("\n", lines);
     }

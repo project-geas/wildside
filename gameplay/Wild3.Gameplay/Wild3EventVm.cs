@@ -581,6 +581,20 @@ public sealed class Wild3EventVm
             Wild3StageActorDef def = image.ActorDefinitions[eventIndex];
             _currentEventFlag0 = def.Flag0;
             _currentEventFlag1 = def.Flag1;
+            // Retail chest payload dispatch (SCUS_972.03 0x00178458..0x001784CC & 0x002255F0..0x00225650):
+            // ContactFlags bit 0x20 or Flags bit 0x80 populates Flag[2001]=1, V[126] (item ID or negative Gella), and V[3] (stack count).
+            if (def.IsChest)
+            {
+                if (_world is not null && 2001 < _world.ValueCount) _world[2001] = 1;
+                if (machine.Variables.Count > 126)
+                    machine.Variables[126] = def.ChestPayload < 0 ? def.ChestPayload : (def.ChestPayload & 0xFF);
+                if (machine.Variables.Count > 3 && def.ChestPayload >= 0)
+                    machine.Variables[3] = def.ChestPayload >> 8;
+            }
+            else if (_world is not null && 2001 < _world.ValueCount)
+            {
+                _world[2001] = 0;
+            }
         }
         machine.BeforeFetch = WrapLoopBeforeFetch;
         ScriptProgram program = image.ToEventProgram(name);

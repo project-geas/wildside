@@ -962,8 +962,8 @@ public partial class StageSceneContracts : Node
             scene.CycleFieldLeader(-1); // Virginia
 
             scene.OpenMillenniumPuzzleOverlay(1);
-            if (!scene.PuzzleOverlayOpen || scene.ActivePuzzle is not { PuzzleIndex: 1 })
-                throw new InvalidOperationException("OpenMillenniumPuzzleOverlay failed.");
+            if (!scene.PuzzleOverlayOpen || scene.ActivePuzzle is not { PuzzleIndex: 1, IsRetailDiscLayout: true, RemainingBlocks: 32, RewardItemName: "LVL Apple" })
+                throw new InvalidOperationException($"OpenMillenniumPuzzleOverlay(1) retail disc mismatch: {scene.ActivePuzzle?.RemainingBlocks} / {scene.ActivePuzzle?.RewardItemName}.");
             scene.CloseMillenniumPuzzleOverlay();
             if (scene.PuzzleOverlayOpen)
                 throw new InvalidOperationException("CloseMillenniumPuzzleOverlay failed.");
@@ -3014,6 +3014,27 @@ public partial class StageSceneContracts : Node
                 || content.ResolveRetailSfxClip(0x4000, inBattle: true) is null
                 || content.ResolveRetailSfxClip(0x2007, inBattle: true) is null)
                 throw new InvalidOperationException("RetailContent.ResolveRetailSfxClip failed across one of the 4 retail PS2 SFX slots.");
+
+            // Retail Millennium Puzzle live overlay & live d01.bin chest execution (V[125]=10 + ChestPayload V[126]/V[3]/Flag[2001]).
+            {
+                var chestScene = new StageScene();
+                AddChild(chestScene);
+                await Frames(1);
+                Wild3MillenniumPuzzle retailPz = chestScene.OpenMillenniumPuzzleOverlay(0);
+                if (!retailPz.IsRetailDiscLayout || retailPz.RemainingBlocks != 36 || retailPz.RewardItemName != "Cait's Boots")
+                    throw new InvalidOperationException($"StageScene retail Millennium Puzzle #1 mismatch: retail={retailPz.IsRetailDiscLayout}, blocks={retailPz.RemainingBlocks}, reward={retailPz.RewardItemName}.");
+                chestScene.CloseMillenniumPuzzleOverlay();
+
+                chestScene.Load("d01.bin", 7);
+                content.World[228] = 0;
+                int gellaBeforeChest = content.World.Gella;
+                chestScene.RunEvent(221, Wild3EventVm.TriggerInteractionAction);
+                for (int step = 0; step < 45; step++) { chestScene._Process(1.0 / 60.0); chestScene.AdvanceEvent(); }
+                if (content.World.Gella - gellaBeforeChest != 400 || content.World[228] == 0)
+                    throw new InvalidOperationException($"Live d01.bin chest ev[221] failed: gellaDelta={content.World.Gella - gellaBeforeChest}, flag228={content.World[228]}.");
+                chestScene.QueueFree();
+                await Frames(1);
+            }
 
             GD.Print("STAGE_SCENE_CONTRACTS_OK: the colour table, the stage containers, the world map and the field the game enters read from the installed disc");
             GetTree().Quit(0);

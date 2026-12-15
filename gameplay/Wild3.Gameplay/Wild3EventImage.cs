@@ -51,7 +51,8 @@ public readonly record struct Wild3StageActorDef(
     short ContactFlags = 0,
     short EventFlags = 0,
     short Flag0 = -1,
-    short Flag1 = -1)
+    short Flag1 = -1,
+    short ChestPayload = 0)
 {
     /// <summary>The object's event starts as soon as the player touches it (+0x14 bit 0), as a door's does.</summary>
     public bool StartsOnContact => (EventFlags & 1) != 0;
@@ -104,6 +105,21 @@ public readonly record struct Wild3StageActorDef(
     /// stand, among them entry 51's 0xA012 beside entry 57's 0x8000 at the same place.
     /// </summary>
     public bool IsStageModel => (Flags & 0xC000) == 0x8000;
+
+    /// <summary>
+    /// True when this actor is a retail treasure chest or overworld pickup (<c>SCUS_972.03 0x0017845C..0x00178474</c>:
+    /// <c>ContactFlags &amp; 0x0020</c> or <c>Flags &amp; 0x0080</c>), carrying item/Gella loot in <see cref="ChestPayload"/>.
+    /// </summary>
+    public bool IsChest => (ContactFlags & 0x0020) != 0 || (Flags & 0x0080) != 0;
+
+    /// <summary>Retail item ID (<c>0..255</c>) inside this chest when <see cref="ChestPayload"/> is non-negative, else <c>-1</c>.</summary>
+    public int ChestItemId => ChestPayload >= 0 ? (ChestPayload & 0xFF) : -1;
+
+    /// <summary>Retail item stack count inside this chest (<c>1</c> when high byte is 0, else <c>ChestPayload &gt;&gt; 8</c>).</summary>
+    public int ChestItemCount => ChestPayload >= 0 ? Math.Max(1, ChestPayload >> 8) : 0;
+
+    /// <summary>Retail Gella amount inside this chest when <see cref="ChestPayload"/> is less than <c>-1</c>, else <c>0</c>.</summary>
+    public int ChestGella => ChestPayload < -1 ? -ChestPayload : 0;
 }
 
 public sealed class Wild3EventImage
@@ -925,9 +941,10 @@ public sealed class Wild3EventImage
             short modelSlot = BinaryPrimitives.ReadInt16LittleEndian(file.Slice(at + 4, 2));
             short flags = BinaryPrimitives.ReadInt16LittleEndian(file.Slice(at + 22, 2));
             short subFlags = BinaryPrimitives.ReadInt16LittleEndian(file.Slice(at + 26, 2));
+            short chestPayload = BinaryPrimitives.ReadInt16LittleEndian(file.Slice(at + 16, 2));
             short contactFlags = BinaryPrimitives.ReadInt16LittleEndian(file.Slice(at + 18, 2));
             short eventFlags = BinaryPrimitives.ReadInt16LittleEndian(file.Slice(at + 20, 2));
-            defs.Add(new Wild3StageActorDef(i, modelSlot, flags, subFlags, contactFlags, eventFlags, flag0, flag1));
+            defs.Add(new Wild3StageActorDef(i, modelSlot, flags, subFlags, contactFlags, eventFlags, flag0, flag1, chestPayload));
         }
         return defs;
     }

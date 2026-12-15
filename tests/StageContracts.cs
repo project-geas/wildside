@@ -2257,6 +2257,74 @@ public partial class StageContracts : Node
                     throw new InvalidOperationException($"Expected >=130 disc-wide stage SShd+STGSE banks with 100% valid BD tone offsets, got {stageSshdBanks}.");
             }
 
+            // Retail 422-chest trigger contract (SCUS_972.03 0x00178458: Header[1] +0x10 -> V[126], V[3], Flag[2001]) & all 20 retail Millennium Puzzles (d39.bin slices 438..477).
+            {
+                int totalChests = 0, itemChests = 0, gellaChests = 0;
+                foreach (Wild3EventImage img in eventData.Images)
+                {
+                    foreach (Wild3StageActorDef def in img.ActorDefinitions)
+                    {
+                        if (!def.IsChest) continue;
+                        totalChests++;
+                        if (def.ChestPayload >= 0) itemChests++;
+                        else gellaChests++;
+                    }
+                }
+                if (totalChests < 400 || itemChests < 350 || gellaChests < 40)
+                    throw new InvalidOperationException($"Disc-wide chest count mismatch: total={totalChests}, item={itemChests}, gella={gellaChests}.");
+
+                var cat = new Wild3Catalog(program);
+                void VerifyChest(int stgIdx, int evId, int expectedItemId, int expectedItemDelta, int expectedGellaDelta)
+                {
+                    Wild3EventImage img = eventData.Images[stgIdx];
+                    Wild3StageActorDef def = img.ActorDefinitions[evId];
+                    var w = new Wild3World(8192) { ExperienceTable = executable.ExperienceTable };
+                    if (def.Flag0 >= 0) w[def.Flag0] = 1;
+                    int beforeItem = expectedItemId >= 0 ? w.GetItemCount(expectedItemId) : 0;
+                    int beforeGella = w.Gella;
+                    var vm = new Wild3EventVm(w, catalog: cat, itemRecords: executable.ItemRecords);
+                    var host = new PrologueProbeHost(w, _ => { });
+                    ScriptMachine m = vm.Create(host, 512, 2048);
+                    vm.Start(m, img, evId, $"stg{stgIdx}");
+                    m.Variables[Wild3EventVm.TriggerToolRegister] = Wild3EventVm.TriggerInteractionAction;
+                    for (int step = 0; step < 60; step++)
+                    {
+                        vm.TickActiveHooks(host);
+                        if (m.Status == ScriptStatus.Waiting) vm.ClearWait();
+                        m.Run();
+                    }
+                    if (expectedItemId >= 0 && w.GetItemCount(expectedItemId) - beforeItem != expectedItemDelta)
+                        throw new InvalidOperationException($"Chest stg{stgIdx} ev{evId} expected item #{expectedItemId} +{expectedItemDelta}, got +{w.GetItemCount(expectedItemId) - beforeItem}.");
+                    if (expectedGellaDelta > 0 && w.Gella - beforeGella != expectedGellaDelta)
+                        throw new InvalidOperationException($"Chest stg{stgIdx} ev{evId} expected +{expectedGellaDelta}G, got +{w.Gella - beforeGella}G.");
+                    if (def.Flag1 >= 0 && w[def.Flag1] == 0)
+                        throw new InvalidOperationException($"Chest stg{stgIdx} ev{evId} did not set opened flag {def.Flag1}.");
+                }
+
+                VerifyChest(14, 221, -1, 0, 400);    // d01.bin: 400 Gella
+                VerifyChest(14, 242, 0x89, 1, 0);    // d01.bin: Wolf Idol
+                VerifyChest(15, 54, 0x03, 2, 0);     // d02.bin: 2x Revive Fruit (multi-quantity payload 0x0203)
+                VerifyChest(51, 666, 0x45, 1, 0);    // d39.bin Puzzle #1: Cait's Boots
+                VerifyChest(51, 704, 0x39, 1, 0);    // d39.bin Puzzle #20: Gunstar Sign
+
+                var puzzleMap = new Wild3Map(Path.Combine(root, "disc", Wild3Map.File), executable);
+                Wild3EventImage d39Img = eventData.Images[Wild3MillenniumPuzzle.RetailStageIndex];
+                int totalPuzzleBlocks = 0;
+                for (int p = 0; p < Wild3MillenniumPuzzle.PuzzleCount; p++)
+                {
+                    Wild3MillenniumPuzzle pz = Wild3MillenniumPuzzle.FromRetailDisc(p, puzzleMap, d39Img, cat);
+                    if (!pz.IsRetailDiscLayout || pz.RemainingBlocks <= 0 || pz.RewardItemId < 0)
+                        throw new InvalidOperationException($"Retail Millennium Puzzle #{p + 1} failed disc decode.");
+                    totalPuzzleBlocks += pz.RemainingBlocks;
+                    if (p == 0 && (pz.RemainingBlocks != 36 || pz.RewardItemName != "Cait's Boots"))
+                        throw new InvalidOperationException($"Millennium Puzzle #1 mismatch: blocks={pz.RemainingBlocks}, reward={pz.RewardItemName}.");
+                    if (p == 19 && (pz.RemainingBlocks != 16 || pz.RewardItemName != "Gunstar Sign"))
+                        throw new InvalidOperationException($"Millennium Puzzle #20 mismatch: blocks={pz.RemainingBlocks}, reward={pz.RewardItemName}.");
+                }
+                if (totalPuzzleBlocks != 489)
+                    throw new InvalidOperationException($"Expected 489 retail colored blocks across all 20 Millennium Puzzles, got {totalPuzzleBlocks}.");
+            }
+
             // Retail Event VM Hooks & Subsystems: verify SCUS_972.03 ItemRecords Flags1 key-item bit (0x40, read by Hook 2129 at 0x1B7D50).
             if ((executable.ItemRecords[0].Flags1 & 0x40) != 0 || (executable.ItemRecords[95].Flags1 & 0x40) == 0)
                 throw new InvalidOperationException("SCUS_972.03 item table key-item bit (Flags1 & 0x40) mismatch for Heal Berry (0) vs Migrant Seal (95).");
