@@ -2088,8 +2088,9 @@ public partial class BattleScene : Control
         var enemies = new List<Wild3Enemy>(monsterIds.Length);
         foreach (int id in monsterIds)
         {
-            Wild3MonsterStats? stats = _content.LoadMonsterStats(id);
-            enemies.Add(catalog.CreateEnemy(id, stats));
+            IReadOnlyList<Wild3MonsterStats> forms = _content.LoadMonsterForms(id);
+            Wild3MonsterStats? stats = forms.Count > 0 ? forms[0] : _content.LoadMonsterStats(id);
+            enemies.Add(catalog.CreateEnemy(id, stats, forms));
         }
         foreach (Wild3PartyMember pm in _content.World.Party)
             if (pm.Hp > 0) pm.Bullets = pm.MaxBullets;

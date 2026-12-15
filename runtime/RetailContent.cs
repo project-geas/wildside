@@ -587,6 +587,14 @@ public partial class RetailContent : Node
         return monsters.DecodeStats(stream, monsterId);
     }
 
+    /// <summary>Decodes all active retail forms (0..3, <c>0x8B0</c> stride) of <paramref name="monsterId"/> from <c>BTL/BTLMON.BIN</c>.</summary>
+    public IReadOnlyList<Wild3MonsterStats> LoadMonsterForms(int monsterId)
+    {
+        if (Monsters is not { } monsters || !File.Exists(MonsterPath)) return [];
+        using FileStream stream = File.OpenRead(MonsterPath);
+        return monsters.DecodeAllForms(stream, monsterId);
+    }
+
     private byte[]? _cachedStgOutBytes;
 
     private byte[]? _cachedStgObjBytes;

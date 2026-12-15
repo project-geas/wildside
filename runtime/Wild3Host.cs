@@ -29,6 +29,7 @@ public sealed class Wild3Host : IWildArmsHost
     private readonly AudioStream[] _sounds;
     private readonly Wild3Catalog? _catalog;
     private readonly Func<int, Wild3MonsterStats?>? _monsterStatsLoader;
+    private readonly Func<int, IReadOnlyList<Wild3MonsterStats>>? _monsterFormsLoader;
     private readonly Func<int, AudioStream?>? _bgmLoader;
     private readonly Wild3Executable? _executable;
 
@@ -38,7 +39,7 @@ public sealed class Wild3Host : IWildArmsHost
     /// <param name="scenes">The engine's scene owner.</param>
     /// <param name="actors">The engine's actor id for each of the script's actor numbers.</param>
     /// <param name="sounds">The sound each of the game's sound numbers plays.</param>
-    public Wild3Host(Wild3World world, FieldScene? field, AudioDirector? audio, SceneManager? scenes, string[] actors, AudioStream[] sounds, Wild3Catalog? catalog = null, Func<int, Wild3MonsterStats?>? monsterStatsLoader = null, Func<int, AudioStream?>? bgmLoader = null, Func<int, IReadOnlyList<int>>? formationMonsters = null, Wild3Executable? executable = null)
+    public Wild3Host(Wild3World world, FieldScene? field, AudioDirector? audio, SceneManager? scenes, string[] actors, AudioStream[] sounds, Wild3Catalog? catalog = null, Func<int, Wild3MonsterStats?>? monsterStatsLoader = null, Func<int, AudioStream?>? bgmLoader = null, Func<int, IReadOnlyList<int>>? formationMonsters = null, Wild3Executable? executable = null, Func<int, IReadOnlyList<Wild3MonsterStats>>? monsterFormsLoader = null)
     {
         _formationMonsters = formationMonsters;
         _world = world;
@@ -51,6 +52,7 @@ public sealed class Wild3Host : IWildArmsHost
         _monsterStatsLoader = monsterStatsLoader;
         _bgmLoader = bgmLoader;
         _executable = executable;
+        _monsterFormsLoader = monsterFormsLoader;
     }
 
     /// <summary>How many things the script has named.</summary>
@@ -286,8 +288,9 @@ public sealed class Wild3Host : IWildArmsHost
         var enemies = new List<Wild3Enemy>(monsters.Count);
         foreach (int monster in monsters)
         {
-            Wild3MonsterStats? stats = _monsterStatsLoader?.Invoke(monster);
-            enemies.Add(_catalog is not null ? _catalog.CreateEnemy(monster, stats) : new Wild3Enemy($"Monster {monster}", 60, 14, 6, 40, 35, monsterId: monster));
+            IReadOnlyList<Wild3MonsterStats>? forms = _monsterFormsLoader?.Invoke(monster);
+            Wild3MonsterStats? stats = forms is { Count: > 0 } ? forms[0] : _monsterStatsLoader?.Invoke(monster);
+            enemies.Add(_catalog is not null ? _catalog.CreateEnemy(monster, stats, forms) : new Wild3Enemy($"Monster {monster}", 60, 14, 6, 40, 35, monsterId: monster));
         }
         bool? formationBoss = _executable is { } exe
             ? exe.FormationIsBoss(formation) || exe.FormationEscapeBlocked(formation)

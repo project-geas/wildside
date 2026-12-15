@@ -1286,6 +1286,9 @@ public sealed class Wild3EventVm
         LastEffectOrBattle = id;
         var eff = new WildArmsScriptEffect(id, param, mode);
         LastScriptEffect = eff;
+        // SCUS_972.03 0x17699C..0x1769A8: set retail game flag 2043 whenever mode != 255.
+        if (mode != 255)
+            context.Host.SetGameValue(Wild3World.BattleStartedFlag, 1);
         context.Host.TriggerEffect(eff);
         if (id >= 0)
             context.Host.StartBattle(id, param);
@@ -1510,6 +1513,8 @@ public sealed class Wild3EventVm
 
     /// <summary>The arena number that names the battle map of the room a battle comes in.</summary>
     public const int RoomBattleMap = 9998;
+    /// <summary>The arena number that requests a random room formation and room battle map (<c>SCUS_972.03 0x1769D8</c>).</summary>
+    public const int RandomBattleMap = 9999;
 
     private void GiveItemStackFromHook(ScriptContext context, int itemId, int quantity, bool force)
     {

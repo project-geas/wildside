@@ -2684,7 +2684,9 @@ public partial class StageSceneContracts : Node
             {
                 var critWorld = new Wild3World(32);
                 auditCat.EnsureDefaultParty(critWorld);
-                Wild3Enemy critEnemy = auditCat.CreateEnemy(120, auditCritterStats);
+                var critForms = contentAudit.LoadMonsterForms(120);
+                Wild3Enemy critEnemy = auditCat.CreateEnemy(120, auditCritterStats, critForms);
+                if (critEnemy.Forms.Count < 1) throw new InvalidOperationException("LoadMonsterForms/CreateEnemy did not populate Forms.");
                 if (critEnemy.AiRules.Count != 4 || critEnemy.AiRules[3].Condition != Wild3MonsterAiCondition.CounterOnly)
                     throw new InvalidOperationException($"CreateEnemy(120) did not populate BTLMON.BIN sub-block 8 AiRules: count={critEnemy.AiRules.Count}.");
                 int counterOnlyActionId = critEnemy.AiRules[3].ActionId;
