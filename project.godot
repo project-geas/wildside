@@ -15,6 +15,7 @@ config/features=PackedStringArray("4.7", "C#", "Forward Plus")
 EngineBootstrap="*res://runtime/EngineBootstrap.cs"
 DisplaySettings="*res://addons/wol_engine/runtime/display/DisplaySettings.cs"
 SceneManager="*res://addons/wol_engine/runtime/SceneManager.cs"
+AudioDirector="*res://addons/wol_engine/runtime/audio/AudioDirector.cs"
 InputBindings="*res://addons/wol_engine/runtime/controls/InputBindings.cs"
 RetailContent="*res://runtime/RetailContent.cs"
 

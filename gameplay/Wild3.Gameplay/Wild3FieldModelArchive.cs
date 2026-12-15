@@ -94,6 +94,48 @@ public sealed class Wild3FieldModelArchive
         return TryDecodePackedMesh(stgOutBytes.Slice(start, len).ToArray());
     }
 
+    /// <summary>
+    /// Decodes one Filgaia World Map terrain tile (<paramref name="index"/> in <c>0..255</c>, laid out as a
+    /// 16×16 grid of 1600×1600-unit tiles across Planet Filgaia) from <c>STG/STGOUT.BIN</c> with its exact
+    /// per-material texture bindings from sub-block 0 (texture remap) and sub-block 1 (PS2 draw header).
+    /// </summary>
+    public Wild3StageModel? DecodeOutTileWithMaterials(ReadOnlySpan<byte> stgOutBytes, int index)
+    {
+        if (index < 0 || index >= OutModels.Count) return null;
+        Wild3FieldModelEntry entry = OutModels[index];
+        uint b0 = entry.SubBlocks[0];
+        uint b1 = entry.SubBlocks[1];
+        uint b2 = entry.SubBlocks[2];
+        uint b5 = entry.SubBlocks[5];
+        uint b6 = entry.SubBlocks[6];
+        if (b5 == 0 || b5 >= (uint)entry.ByteLength) return null;
+        int mStart = (int)entry.ByteOffset + (int)b5;
+        int mLen = b6 > b5 && b6 <= (uint)entry.ByteLength ? (int)(b6 - b5) : entry.ByteLength - (int)b5;
+        if (mStart < 0 || mLen < 8 || mStart + mLen > stgOutBytes.Length) return null;
+        byte[] mRaw = stgOutBytes.Slice(mStart, mLen).ToArray();
+        var packed = new Wild3PackedBlock(mRaw);
+        if (!packed.IsMesh) return null;
+        byte[] expanded;
+        try { expanded = packed.Expand(); }
+        catch (InvalidDataException) { return null; }
+
+        byte[] dRaw = [];
+        if (b1 > 0 && b2 > b1 && b2 <= (uint)entry.ByteLength && (int)entry.ByteOffset + (int)b2 <= stgOutBytes.Length)
+            dRaw = stgOutBytes.Slice((int)entry.ByteOffset + (int)b1, (int)(b2 - b1)).ToArray();
+
+        // Stage texture remap rows start at offset 0x40 for slot 0; sub-block 0 holds this tile's 64-byte remap table.
+        byte[] texRemap = new byte[0x40 + 0x40];
+        Array.Fill(texRemap, (byte)0xFF);
+        if (b0 > 0 && b1 > b0 && b1 <= (uint)entry.ByteLength && (int)entry.ByteOffset + (int)b1 <= stgOutBytes.Length)
+        {
+            int rLen = Math.Min(0x40, (int)(b1 - b0));
+            stgOutBytes.Slice((int)entry.ByteOffset + (int)b0, rLen).CopyTo(texRemap.AsSpan(0x40, rLen));
+        }
+
+        Wild3StageModel model = Wild3Map.ReadModelWithMaterials(dRaw, expanded, texRemap, modelSlot: 0, isStaticRoom: true);
+        return model.Parts.Count > 0 ? model : null;
+    }
+
     /// <summary>Decodes an LZSS-packed VIF/GIF mesh from <c>STG/STGOBJ.BIN</c> entry <paramref name="index"/>.</summary>
     public Wild3StageMesh? DecodeStageObjectMesh(ReadOnlySpan<byte> stgObjBytes, int index)
     {

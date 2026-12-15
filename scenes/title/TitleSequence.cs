@@ -5,6 +5,7 @@ using System.Globalization;
 using System.IO;
 using Godot;
 using Wol.Engine;
+using Wol.Engine.Audio;
 using Wol.Engine.Install.PS2;
 using Wol.Engine.Media;
 using Wol.Games.Wild3;
@@ -152,14 +153,13 @@ public partial class TitleSequence : Control
 
     private static readonly (string Drifter, string Subtitle, string Stage, string Gear)[] PrologueChoices =
     [
-        ("Virginia Maxwell", "D01 Gob's Hideout", "d01.bin", "Twin Shooters / Tindercrest"),
-        ("Jet Enduro",       "D04 Doomed to Obscurity", "d04.bin", "Assault Rifle / Boomerang"),
-        ("Clive Winslett",   "D02 Den of Miasma", "d02.bin", "Sniper Rifle / Bombs"),
-        ("Gallows Carradine","D03 Fallen Sanctuary", "d03.bin", "Shotgun / Freezer"),
-        ("Runaway Express",  "D50 New Runaway Express - Fateful Encounter", "d50.bin", "All 4 Drifters"),
+        ("Virginia Maxwell", "Gob's Hideout", "d01.bin", "Twin Shooters / Tindercrest"),
+        ("Jet Enduro",       "Doomed to Obscurity", "d04.bin", "Assault Rifle / Boomerang"),
+        ("Clive Winslett",   "Den of Miasma", "d02.bin", "Sniper Rifle / Bombs"),
+        ("Gallows Carradine","Fallen Sanctuary", "d03.bin", "Shotgun / Freezer"),
+        ("Runaway Express",  "Fateful Encounter", "d50.bin", "All 4 Drifters"),
     ];
-    private AudioStreamPlayer? _bgmPlayer;
-    private AudioStreamPlayer? _sfxPlayer;
+    private AudioDirector? _audio;
     private int _selected;
     private bool _confirm, _moveBack, _moveNext, _moveUp, _moveDown;
     private float _idleSeconds;
@@ -259,7 +259,7 @@ public partial class TitleSequence : Control
         ClosePrologueSelect();
         if (changeScene)
         {
-            _bgmPlayer?.Stop();
+            _audio?.StopMusic();
             _ = GetNode<SceneManager>("/root/SceneManager").ChangeScene(StageScene.Scene);
         }
         return stageFile;
@@ -295,7 +295,7 @@ public partial class TitleSequence : Control
             var (drifter, sub, stage, gear) = PrologueChoices[i];
             string cursor = i == SelectedPrologue ? ">" : " ";
             string done = i < 4 && (_content.World.CompletedPrologues & (1 << i)) != 0 ? " [CLEAR]" : "";
-            lines.Add($"{cursor} {i + 1}. {drifter,-18} [{stage}]{done}");
+            lines.Add($"{cursor} {i + 1}. {drifter,-18} - {sub}{done}");
         }
         var sel = PrologueChoices[Math.Clamp(SelectedPrologue, 0, PrologueChoices.Length - 1)];
         lines.Add("");
@@ -360,7 +360,7 @@ public partial class TitleSequence : Control
         string path = Path.Combine(Path.GetDirectoryName(_content.OpeningMovie) ?? "", TheaterMovies[_theaterCursor]);
         if (!File.Exists(path)) return false;
         CloseSoundTest();
-        _bgmPlayer?.Stop();
+        _audio?.SuspendMusic();
         var player = new MoviePlayer { Name = "EX File Theater Movie" };
         player.SetAnchorsPreset(LayoutPreset.FullRect);
         AddChild(player);
@@ -510,8 +510,8 @@ public partial class TitleSequence : Control
     /// <summary>Applies <see cref="RetailContent.BgmVolumeDb"/> and <see cref="RetailContent.SfxVolumeDb"/> to live title players.</summary>
     public void SyncAudioVolumes()
     {
-        if (_bgmPlayer is not null) _bgmPlayer.VolumeDb = _content.EffectiveBgmVolumeDb;
-        if (_sfxPlayer is not null) _sfxPlayer.VolumeDb = _content.EffectiveSfxVolumeDb;
+        _audio?.FadeMusic(_content.EffectiveBgmVolumeLinear, ticks: 1);
+        _audio?.AdvancePresentation();
     }
 
     /// <summary>Toggles master audio mute on <see cref="RetailContent"/> and updates live players.</summary>
@@ -530,11 +530,7 @@ public partial class TitleSequence : Control
     {
         if (trackIndex < 0 || trackIndex >= Wild3BgmArchive.TrackCount) return false;
         if (_content.LoadBgmTrack(trackIndex, maxSeconds: 0) is not { } stream) return false;
-        _bgmPlayer ??= new AudioStreamPlayer { VolumeDb = _content.EffectiveBgmVolumeDb };
-        if (_bgmPlayer.GetParent() is null) AddChild(_bgmPlayer);
-        _bgmPlayer.Stream = stream;
-        _bgmPlayer.VolumeDb = _content.EffectiveBgmVolumeDb;
-        _bgmPlayer.Play();
+        _audio?.PlayMusic(stream, $"bgm:{trackIndex}", _content.EffectiveBgmVolumeLinear);
         CurrentSoundTestTrack = trackIndex;
         if (_slotLabel is not null)
         {
@@ -547,6 +543,7 @@ public partial class TitleSequence : Control
     public override void _Ready()
     {
         _content = GetNode<RetailContent>("/root/RetailContent");
+        _audio = GetNodeOrNull<AudioDirector>("/root/AudioDirector");
         SetAnchorsPreset(LayoutPreset.FullRect);
         AddChild(new ColorRect { Color = Colors.Black, AnchorRight = 1, AnchorBottom = 1 });
 
@@ -860,13 +857,9 @@ public partial class TitleSequence : Control
         picture.AddChild(_savePanel);
         Highlight();
 
-        // Start retail title BGM from BGM/WA3BGM.DAT when available.
+        // Start retail title BGM from BGM/WA3BGM.DAT when available via wol-engine AudioDirector.
         if (_content.LoadBgmTrack(1, maxSeconds: 0) is { } bgmStream)
-        {
-            _bgmPlayer = new AudioStreamPlayer { Stream = bgmStream, VolumeDb = _content.EffectiveBgmVolumeDb };
-            AddChild(_bgmPlayer);
-            _bgmPlayer.Play();
-        }
+            _audio?.PlayMusic(bgmStream, "bgm:1", _content.EffectiveBgmVolumeLinear);
     }
 
     /// <summary>The background's shader: the four colours the disc names, blended across the picture.</summary>
@@ -1233,7 +1226,7 @@ public partial class TitleSequence : Control
                 PlaySfx(4);
                 return;
             }
-            _bgmPlayer?.Stop();
+            _audio?.StopMusic();
             _ = GetNode<SceneManager>("/root/SceneManager").ChangeScene(StageScene.Scene);
             return;
         }
@@ -1299,7 +1292,7 @@ public partial class TitleSequence : Control
                 {
                     PlaySfx(7);
                     CloseSaveManager();
-                    _bgmPlayer?.Stop();
+                    _audio?.StopMusic();
                     _ = GetNode<SceneManager>("/root/SceneManager").ChangeScene(StageScene.Scene);
                 }
                 else
@@ -1408,12 +1401,14 @@ public partial class TitleSequence : Control
             BeginBootCards();
             return;
         }
-        _bgmPlayer?.Play();
+        if (_audio is { MusicSuspended: true }) _audio.ResumeMusic();
+        else if (_content.LoadBgmTrack(1, maxSeconds: 0) is { } bgmStream)
+            _audio?.PlayMusic(bgmStream, "bgm:1", _content.EffectiveBgmVolumeLinear);
     }
 
     private void BeginBootCards()
     {
-        _bgmPlayer?.Stop();
+        _audio?.StopMusic();
         _titlePicture.Visible = false;
         _bootCardFrames = 0;
     }
@@ -1452,7 +1447,8 @@ public partial class TitleSequence : Control
         _titlePicture.Visible = true;
         _introFrames = 0;
         _blinkFrames = 0;
-        if (_bgmPlayer is { Playing: false } bgm) bgm.Play();
+        if (_audio is not null && string.IsNullOrEmpty(_audio.MusicKey) && _content.LoadBgmTrack(1, maxSeconds: 0) is { } bgmStream)
+            _audio.PlayMusic(bgmStream, "bgm:1", _content.EffectiveBgmVolumeLinear);
         StepIntro();
     }
 
@@ -1476,7 +1472,7 @@ public partial class TitleSequence : Control
         _content.World.StageModule = _content.Interpreter is { } ngInterp ? ngInterp.Stage("d50.bin").Index : -1;
         _content.World.MapSlice = -1;
         if (!changeScene) return;
-        _bgmPlayer?.Stop();
+        _audio?.StopMusic();
         _ = GetNode<SceneManager>("/root/SceneManager").ChangeScene(StageScene.Scene);
     }
 
@@ -1485,23 +1481,18 @@ public partial class TitleSequence : Control
         var player = new MoviePlayer { Name = "Opening Movie" };
         AddChild(player);
         player.Start(PS2Movie.Open(_content.ResolveOpeningMovie(_content.World.CurrentChapter)));
-        _bgmPlayer?.Stop();
+        _audio?.SuspendMusic();
         Movie = player;
     }
 
     private void PlaySfx(int clipIndex)
     {
         if (_content.LoadSfxClip(clipIndex) is not { } clip) return;
-        _sfxPlayer ??= new AudioStreamPlayer();
-        if (_sfxPlayer.GetParent() is null) AddChild(_sfxPlayer);
-        _sfxPlayer.VolumeDb = _content.EffectiveSfxVolumeDb;
-        _sfxPlayer.Stream = clip;
-        _sfxPlayer.Play();
+        _audio?.PlaySound(clip, volume: _content.EffectiveSfxVolumeLinear);
     }
 
     public override void _ExitTree()
     {
-        if (_bgmPlayer is not null) { _bgmPlayer.Stop(); _bgmPlayer.Stream = null; }
-        if (_sfxPlayer is not null) { _sfxPlayer.Stop(); _sfxPlayer.Stream = null; }
+        _audio?.StopMusic();
     }
 }

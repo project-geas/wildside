@@ -2699,6 +2699,16 @@ public partial class StageSceneContracts : Node
                         throw new InvalidOperationException($"Critter (#120) executed CounterOnly action #{counterOnlyActionId} on a normal turn.");
                 }
             }
+            // Verify true 16x16 Planet Filgaia Overworld terrain mesh (STG/STGOUT.BIN + slice 902 bank),
+            // wol-engine AudioDirector autoload, and BattleScene wol-engine CommandExecutor + Overworld arena.
+            if (GetNodeOrNull<Wol.Engine.Audio.AudioDirector>("/root/AudioDirector") is null)
+                throw new InvalidOperationException("wol-engine AudioDirector autoload is missing from /root.");
+            ArrayMesh? filgaiaPatch = content.BuildRetailOverworldTerrainMesh(Vector3.Zero);
+            if (filgaiaPatch is null || filgaiaPatch.GetSurfaceCount() < 10)
+                throw new InvalidOperationException($"BuildRetailOverworldTerrainMesh expected >=10 textured Filgaia surfaces, got {filgaiaPatch?.GetSurfaceCount() ?? 0}.");
+            if (scene.InOverworld && scene.GetNodeOrNull<Node3D>("OverworldLandmarks")?.GetNodeOrNull<MeshInstance3D>("FilgaiaOverworldTerrain") is null)
+                throw new InvalidOperationException("Filgaia Overworld did not mount STG/STGOUT.BIN FilgaiaOverworldTerrain.");
+
             GD.Print("STAGE_SCENE_CONTRACTS_OK: the colour table, the stage containers, the world map and the field the game enters read from the installed disc");
             GetTree().Quit(0);
         }

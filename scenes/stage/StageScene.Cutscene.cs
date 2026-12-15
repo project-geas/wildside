@@ -1919,8 +1919,7 @@ public partial class StageScene
             }
         }
         AddChild(_cloudOverlay);
-        if (_openingTitleOverlay is not null) MoveChild(_openingTitleOverlay, GetChildCount() - 1);
-        if (_fadeRect is not null) MoveChild(_fadeRect, GetChildCount() - 1);
+        KeepCutsceneOverlaysBelowMenus();
     }
 
     private void ApplyOpeningSkyPalette(bool nightSkyActive)
@@ -2004,7 +2003,7 @@ public partial class StageScene
             });
         }
         AddChild(_placeName);
-        if (_fadeRect is not null) MoveChild(_fadeRect, GetChildCount() - 1);
+        KeepCutsceneOverlaysBelowMenus();
         LayOverPicture(_placeName);
         _placeNameFrames = 0f;
         PlaceNamePicture = picture;
@@ -2029,7 +2028,7 @@ public partial class StageScene
             MouseFilter = Control.MouseFilterEnum.Ignore,
         });
         AddChild(_openingTitleOverlay);
-        if (_fadeRect is not null) MoveChild(_fadeRect, GetChildCount() - 1);
+        KeepCutsceneOverlaysBelowMenus();
         LayOverPicture(_openingTitleOverlay);
         _openingTitleElapsed = 0f;
         _openingTitleDuration = durationSeconds;

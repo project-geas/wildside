@@ -77,7 +77,8 @@ public partial class StageScene
         if (_campPanel is { Visible: true })
         {
             _campPanel.Visible = false;
-            if (_bgmPlayer is not null) _bgmPlayer.VolumeDb = _content.EffectiveBgmVolumeDb;
+            _audio?.FadeMusic(_content.EffectiveBgmVolumeLinear, ticks: 1);
+            _audio?.AdvancePresentation();
         }
         if (_worldMapPanel is not null) _worldMapPanel.Visible = false;
         if (ShopOpen) CloseShop();
@@ -108,6 +109,7 @@ public partial class StageScene
         }
 
         _subsystemPanel.Visible = true;
+        EnsureMenuVisibleAboveFade(_subsystemPanel);
         RefreshSubsystemOverlay();
     }
 
@@ -223,7 +225,7 @@ public partial class StageScene
                 CycleSubsystemSubMode(1);
                 return true;
             case 4:
-                _bgmPlayer?.Stop();
+                _audio?.StopMusic();
                 _subsystemStatus = "Stopped BGM playback.";
                 RefreshSubsystemOverlay();
                 return true;
@@ -377,11 +379,9 @@ public partial class StageScene
     private bool ConfirmMusicBoxPlay()
     {
         int trackId = Math.Clamp(_subsystemSelection, 0, Wild3BgmArchive.TrackCount - 1);
-        if (_content.LoadBgmTrack(trackId, maxSeconds: 0) is { } stream && _bgmPlayer is not null)
+        if (_content.LoadBgmTrack(trackId, maxSeconds: 0) is { } stream && _audio is not null)
         {
-            _bgmPlayer.Stream = stream;
-            _bgmPlayer.VolumeDb = _content.EffectiveBgmVolumeDb;
-            _bgmPlayer.Play();
+            _audio.PlayMusic(stream, $"bgm:{trackId}", _content.EffectiveBgmVolumeLinear);
             _subsystemStatus = $"Playing Retail BGM Track #{trackId:D2}...";
             RefreshSubsystemOverlay();
             return true;

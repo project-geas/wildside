@@ -31,6 +31,9 @@ public sealed class Wild3Host : IWildArmsHost
     private readonly Func<int, Wild3MonsterStats?>? _monsterStatsLoader;
     private readonly Func<int, IReadOnlyList<Wild3MonsterStats>>? _monsterFormsLoader;
     private readonly Func<int, AudioStream?>? _bgmLoader;
+    private readonly Func<int, AudioStream?>? _sfxLoader;
+    private readonly Func<float>? _bgmVolume;
+    private readonly Func<float>? _sfxVolume;
     private readonly Wild3Executable? _executable;
 
     /// <param name="world">The campaign state the script's values live in.</param>
@@ -39,7 +42,7 @@ public sealed class Wild3Host : IWildArmsHost
     /// <param name="scenes">The engine's scene owner.</param>
     /// <param name="actors">The engine's actor id for each of the script's actor numbers.</param>
     /// <param name="sounds">The sound each of the game's sound numbers plays.</param>
-    public Wild3Host(Wild3World world, FieldScene? field, AudioDirector? audio, SceneManager? scenes, string[] actors, AudioStream[] sounds, Wild3Catalog? catalog = null, Func<int, Wild3MonsterStats?>? monsterStatsLoader = null, Func<int, AudioStream?>? bgmLoader = null, Func<int, IReadOnlyList<int>>? formationMonsters = null, Wild3Executable? executable = null, Func<int, IReadOnlyList<Wild3MonsterStats>>? monsterFormsLoader = null)
+    public Wild3Host(Wild3World world, FieldScene? field, AudioDirector? audio, SceneManager? scenes, string[] actors, AudioStream[] sounds, Wild3Catalog? catalog = null, Func<int, Wild3MonsterStats?>? monsterStatsLoader = null, Func<int, AudioStream?>? bgmLoader = null, Func<int, IReadOnlyList<int>>? formationMonsters = null, Wild3Executable? executable = null, Func<int, IReadOnlyList<Wild3MonsterStats>>? monsterFormsLoader = null, Func<int, AudioStream?>? sfxLoader = null, Func<float>? bgmVolume = null, Func<float>? sfxVolume = null)
     {
         _formationMonsters = formationMonsters;
         _world = world;
@@ -51,6 +54,9 @@ public sealed class Wild3Host : IWildArmsHost
         _catalog = catalog;
         _monsterStatsLoader = monsterStatsLoader;
         _bgmLoader = bgmLoader;
+        _sfxLoader = sfxLoader;
+        _bgmVolume = bgmVolume;
+        _sfxVolume = sfxVolume;
         _executable = executable;
         _monsterFormsLoader = monsterFormsLoader;
     }
@@ -155,12 +161,20 @@ public sealed class Wild3Host : IWildArmsHost
         {
             BgmRequested?.Invoke(sound.Sound);
             if (_audio is { } bgmAudio && _bgmLoader?.Invoke(sound.Sound) is { } bgmStream)
-                bgmAudio.PlayMusic(bgmStream);
+                bgmAudio.PlayMusic(bgmStream, $"bgm:{sound.Sound}", _bgmVolume?.Invoke() ?? 1f);
             return;
         }
-        int number = sound.Bank * 1000 + sound.Sound;
-        if (_audio is { } audio && number >= 0 && number < _sounds.Length)
-            audio.PlaySound(_sounds[number], volume: sound.Volume / 127f, pan: sound.Pan / 63f);
+        if (_audio is { } audio)
+        {
+            int number = sound.Bank * 1000 + sound.Sound;
+            AudioStream? clip = number >= 0 && number < _sounds.Length ? _sounds[number] : _sfxLoader?.Invoke(sound.Sound);
+            if (clip is not null)
+            {
+                float baseVol = _sfxVolume?.Invoke() ?? 1f;
+                float scale = sound.Volume > 0 ? Math.Clamp(sound.Volume / 127f, 0f, 1f) : 1f;
+                audio.PlaySound(clip, volume: baseVol * scale, pan: Math.Clamp(sound.Pan / 63f, -1f, 1f));
+            }
+        }
     }
 
     public void StopSound(in WildArmsSound sound)
