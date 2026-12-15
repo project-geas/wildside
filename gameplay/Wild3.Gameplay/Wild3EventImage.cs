@@ -56,6 +56,39 @@ public readonly record struct Wild3StageActorDef(
     /// <summary>The object's event starts as soon as the player touches it (+0x14 bit 0), as a door's does.</summary>
     public bool StartsOnContact => (EventFlags & 1) != 0;
 
+    /// <summary>Projectile/hit Field Tool trigger (<c>+0x14</c> bit 1: Tindercrest/Galecrest/Boomerang/Bomb/Grappling Hook/Freezer/Thrown Crate).</summary>
+    public bool ReactsToProjectileTool => (EventFlags & 0x0002) != 0;
+
+    /// <summary>Key Item / Duplicator trigger (<c>+0x14</c> bit 2, <c>SCUS_972.03 0x2255E0</c>: Duplicator #26, Name Tag #35, Ark Scepter #128).</summary>
+    public bool AcceptsKeyItem => (EventFlags & 0x0004) != 0;
+
+    /// <summary>Grappling Hook anchor post trigger (<c>+0x14</c> bit 4, <c>SCUS_972.03 0x230364</c>).</summary>
+    public bool ReactsToGrapplePost => (EventFlags & 0x0010) != 0;
+
+    /// <summary>Changecrest gem/crystal transform trigger (<c>+0x14</c> bit 5, <c>SCUS_972.03 0x230018</c>).</summary>
+    public bool ReactsToChangeCrest => (EventFlags & 0x0020) != 0;
+
+    /// <summary>Mighty Gloves lift/carry trigger (<c>+0x14</c> bits 6/8, <c>SCUS_972.03 0x135174/0x1389EC</c>).</summary>
+    public bool ReactsToMightyGloves => (EventFlags & 0x0140) != 0;
+
+    /// <summary>Kramer Dolls sonic-wave trigger (<c>+0x14</c> bit 10, <c>SCUS_972.03 0x138158</c>).</summary>
+    public bool ReactsToKramerDolls => (EventFlags & 0x0400) != 0;
+
+    /// <summary>Radical Sneakers dash-ram trigger (<c>+0x14</c> bit 12, <c>SCUS_972.03 0x138960</c>).</summary>
+    public bool ReactsToRadicalSneakers => (EventFlags & 0x1000) != 0;
+
+    /// <summary>True when retail Field Tool ID <paramref name="retailToolId"/> (<c>0..11</c> or <c>100</c> thrown crate) matches this actor's <c>+0x14</c> mask.</summary>
+    public bool MatchesRetailTool(int retailToolId) => retailToolId switch
+    {
+        0 or 1 or 3 or 6 or 9 or 100 => ReactsToProjectileTool,
+        2 => ReactsToChangeCrest,
+        5 => ReactsToRadicalSneakers,
+        7 => ReactsToMightyGloves || ReactsToProjectileTool,
+        8 => ReactsToProjectileTool || ReactsToGrapplePost,
+        11 => ReactsToKramerDolls,
+        _ => false,
+    };
+
     /// <summary>
     /// Whether a button-started point must pass retail's facing test (0x177DA0 -> 0x177BC0): points whose +0x12
     /// (<see cref="ContactFlags"/>) has bit 0 or 0x2000 start at once; the rest require the player's forward ray to

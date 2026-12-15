@@ -3916,6 +3916,12 @@ public sealed class Wild3EventVm
     public const int RoomBattleMap = 9998;
     /// <summary>The arena number that requests a random room formation and room battle map (<c>SCUS_972.03 0x1769D8</c>).</summary>
     public const int RandomBattleMap = 9999;
+    /// <summary>Retail script variable <c>V[125]</c> (<c>SCUS_972.03 0x0066B464</c>) carrying the triggering Field Tool ID (<c>0..11</c>), Circle/Contact (<c>10</c>), Thrown Crate (<c>100</c>), or Key Item ID (e.g. Duplicator <c>26</c>).</summary>
+    public const int TriggerToolRegister = 125;
+    /// <summary>Retail <c>V[125]</c> value written on Circle-button or walk-on contact event launch (<c>SCUS_972.03 0x178508</c>).</summary>
+    public const int TriggerInteractionAction = 10;
+    /// <summary>Retail <c>V[125]</c> value written when a lifted crate/object strikes a tool-reactive actor (<c>SCUS_972.03 0x230D60</c>).</summary>
+    public const int TriggerThrownCrateAction = 100;
 
     private void GiveItemStackFromHook(ScriptContext context, int itemId, int quantity, bool force)
     {

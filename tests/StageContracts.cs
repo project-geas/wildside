@@ -2117,6 +2117,36 @@ public partial class StageContracts : Node
                     throw new InvalidOperationException("Hook 2039 X-axis rotation did not emit 3-axis PlaceActor(-1,-1,-1) to host.");
             }
 
+            // Retail Field Tool & Key Item trigger masks (SCUS_972.03 0x138154..0x230D68, Header[1] +0x14 EventFlags & V[125]).
+            {
+                int projCount = 0, keyItemCount = 0, changeCount = 0, glovesCount = 0, kramerCount = 0, sneakersCount = 0;
+                for (int si = 0; si < eventData.Images.Count; si++)
+                {
+                    foreach (Wild3StageActorDef def in eventData.ImageAt(si).ActorDefinitions)
+                    {
+                        if (def.ReactsToProjectileTool) projCount++;
+                        if (def.AcceptsKeyItem) keyItemCount++;
+                        if (def.ReactsToChangeCrest) changeCount++;
+                        if (def.ReactsToMightyGloves) glovesCount++;
+                        if (def.ReactsToKramerDolls) kramerCount++;
+                        if (def.ReactsToRadicalSneakers) sneakersCount++;
+                    }
+                }
+                if (projCount < 1000 || keyItemCount < 300 || changeCount < 1000 || glovesCount < 50 || kramerCount < 5 || sneakersCount < 50)
+                    throw new InvalidOperationException($"Disc-wide EventFlags tool masks unexpected: proj={projCount} key={keyItemCount} change={changeCount} gloves={glovesCount} kramer={kramerCount} sneakers={sneakersCount}.");
+                Wild3EventImage d01Img = eventData.ImageAt(14);
+                if (!d01Img.ActorDefinitions[69].MatchesRetailTool(0) || !d01Img.ActorDefinitions[430].MatchesRetailTool(2) || d01Img.ActorDefinitions[430].MatchesRetailTool(0))
+                    throw new InvalidOperationException("d01.bin actor 69 (Tindercrest) / actor 430 (Changecrest) tool-mask contract failed.");
+                Wild3EventImage t01Img = eventData.ImageAt(1);
+                if (!t01Img.ActorDefinitions[16].AcceptsKeyItem)
+                    throw new InvalidOperationException("t01.bin actor 16 AcceptsKeyItem (+0x14 bit 2) contract failed.");
+                var rayPt = new Wild3EventPoint(69, 0, 0, -200, 0, 0, 0, 0, 30, -80, 30);
+                if (!rayPt.IsHitByRay(0f, 0f, 0f, -1f, 280f, 40f, out _)
+                    || rayPt.IsHitByRay(0f, 0f, 0f, 1f, 280f, 40f, out _)
+                    || rayPt.IsHitByRay(0f, 0f, 0f, -1f, 100f, 40f, out _))
+                    throw new InvalidOperationException("Wild3EventPoint.IsHitByRay forward/behind/range contract failed.");
+            }
+
             // Retail Event VM Hooks & Subsystems: verify SCUS_972.03 ItemRecords Flags1 key-item bit (0x40, read by Hook 2129 at 0x1B7D50).
             if ((executable.ItemRecords[0].Flags1 & 0x40) != 0 || (executable.ItemRecords[95].Flags1 & 0x40) == 0)
                 throw new InvalidOperationException("SCUS_972.03 item table key-item bit (Flags1 & 0x40) mismatch for Heal Berry (0) vs Migrant Seal (95).");
