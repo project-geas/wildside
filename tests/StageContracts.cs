@@ -1735,6 +1735,35 @@ public partial class StageContracts : Node
                 || executable.WorldMapDirectory[18].Name != "Gob's Hideout" || executable.WorldMapDirectory[18].ClearedFlag != 239)
                 throw new InvalidOperationException($"SCUS_972.03 0x002F0860 WorldMapDirectory mismatch: total={executable.WorldMapDirectory.Count} ({wmTowns}/{wmDungeons}/{wmPuzzles}/{wmTowers}).");
 
+            // Stage 0 Filgaia Overworld Op 0x10 landmark warps & 16 Telepath Tower Op 0x1C battle formations (129..144).
+            {
+                var stgMap = new Wild3Map(Path.Combine(root, "disc", Wild3Map.File), executable);
+                IReadOnlyList<Wild3WorldMapPin> pins = stgMap.ResolveWorldMapPins(executable, eventData);
+                int warps = 0, towers = 0;
+                Wild3WorldMapPin? baskar = null, bootHill = null, garden = null, gobs = null;
+                foreach (Wild3WorldMapPin pin in pins)
+                {
+                    if (pin.EntryWarp is not null) warps++;
+                    if (pin.Entry.Category == Wild3WorldMapCategory.TelepathTower)
+                    {
+                        if (pin.BattleFormationId < 129 || pin.BattleFormationId > 144 || executable.FormationMonsters(pin.BattleFormationId).Count == 0)
+                            throw new InvalidOperationException($"Telepath Tower {pin.Name} did not decode retail formation 129..144: f={pin.BattleFormationId}.");
+                        towers++;
+                    }
+                    if (pin.Name == "Baskar Colony") baskar = pin;
+                    else if (pin.Name == "Boot Hill") bootHill = pin;
+                    else if (pin.Name == "The Secret Garden") garden = pin;
+                    else if (pin.Name == "Gob's Hideout") gobs = pin;
+                }
+                if (pins.Count != 88 || warps < 71 || towers != 16)
+                    throw new InvalidOperationException($"Stage 0 Filgaia pin entry decode mismatch: pins={pins.Count}, warps={warps}, towers={towers}.");
+                if (baskar?.EntryWarp is not { StageModule: 2, MapSlice: 160 }
+                    || bootHill?.EntryWarp is not { StageModule: 3, MapSlice: 915 }
+                    || garden?.EntryWarp is not { StageModule: 12, MapSlice: 364 }
+                    || gobs?.EntryWarp is not { StageModule: 14, MapSlice: 19 })
+                    throw new InvalidOperationException($"Stage 0 Op 0x10 landmark warp mismatch: Baskar={baskar?.EntryWarp}, BootHill={bootHill?.EntryWarp}, Garden={garden?.EntryWarp}, Gobs={gobs?.EntryWarp}.");
+            }
+
             // Retail Event VM Hooks & Subsystems: verify SCUS_972.03 ItemRecords Flags1 key-item bit (0x40, read by Hook 2129 at 0x1B7D50).
             if ((executable.ItemRecords[0].Flags1 & 0x40) != 0 || (executable.ItemRecords[95].Flags1 & 0x40) == 0)
                 throw new InvalidOperationException("SCUS_972.03 item table key-item bit (Flags1 & 0x40) mismatch for Heal Berry (0) vs Migrant Seal (95).");

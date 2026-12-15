@@ -3342,8 +3342,44 @@ public partial class StageScene : Node3D
     private IReadOnlyList<Wild3WorldMapPin> EnsureWorldMapPins()
     {
         if (_worldMapPins.Count == 0 && _map is not null && _content.Executable is { } exe)
-            _worldMapPins = _map.ResolveWorldMapPins(exe);
+            _worldMapPins = _map.ResolveWorldMapPins(exe, _content.Interpreter?.EventData);
         return _worldMapPins;
+    }
+
+    /// <summary>
+    /// Enters any of Filgaia's 88 retail World Map pins using its Stage 0 (<c>STG/STGEVTD.BIN</c>) <c>Op 0x10</c>
+    /// stage/slice warp or <c>Op 0x1C</c> Telepath Tower formation battle.
+    /// </summary>
+    public bool TravelToWorldMapPin(Wild3WorldMapPin pin)
+    {
+        if (pin.EntryWarp is { } warp && _content.Interpreter is { Stages: { } stages }
+            && warp.StageModule > 0 && warp.StageModule < stages.Count)
+        {
+            if (_worldMapPanel is not null) _worldMapPanel.Visible = false;
+            _content.World.DiscoverWorldMapEntry(pin.Entry);
+            string targetStage = stages[warp.StageModule].Name;
+            _campStatus = $"Teleport Orb -> {pin.Name} ({targetStage}, slice {warp.MapSlice})";
+            Load(targetStage, warp.MapSlice);
+            return true;
+        }
+        if (pin.BattleFormationId > 0 && _content.Executable is { } exe)
+        {
+            IReadOnlyList<int> monsters = exe.FormationMonsters(pin.BattleFormationId);
+            if (monsters.Count > 0)
+            {
+                if (_worldMapPanel is not null) _worldMapPanel.Visible = false;
+                var arr = new int[monsters.Count];
+                for (int i = 0; i < monsters.Count; i++) arr[i] = monsters[i];
+                Scenes.Battle.BattleScene battle = StartBattleOverlay(Wild3EncounterInitiative.Normal, arr, pin.BattleFormationId, pin.BattleArenaId);
+                battle.BattleFinished += outcome =>
+                {
+                    if (outcome == Wild3BattleOutcome.Victory && pin.Entry.ClearedFlag >= 0)
+                        _content.World[pin.Entry.ClearedFlag] = 1;
+                };
+                return true;
+            }
+        }
+        return false;
     }
 
     private Wild3WorldMapPin? FindWorldMapPinByName(string name)
@@ -5369,18 +5405,42 @@ public partial class StageScene : Node3D
     }
 
     /// <summary>
-    /// Starts one of Filgaia's 10 Telepath Tower battles (<paramref name="towerIndex"/> 0..9),
-    /// recording <see cref="Wild3World.ClearTelepathTower"/> on victory.
+    /// Starts one of Filgaia's 16 retail Telepath Tower battles (<paramref name="towerIndex"/> 0..15) using the
+    /// exact <c>Op 0x1C</c> formation (<c>129..144</c>) and battle arena (<c>28/30/31/32/65</c>) decoded from
+    /// <c>STG/STGEVTD.BIN</c> Stage 0, recording <see cref="Wild3World.ClearTelepathTower"/> and the retail cleared flag on victory.
     /// </summary>
     public Scenes.Battle.BattleScene StartTelepathTowerBattle(int towerIndex)
     {
-        int clamped = Math.Clamp(towerIndex, 0, 9);
-        int bossId = Math.Clamp(150 + clamped * 12, 1, Wild3Catalog.MonsterCount - 1);
-        Scenes.Battle.BattleScene battle = StartBattleOverlay(bossId);
+        int clamped = Math.Clamp(towerIndex, 0, 15);
+        Wild3WorldMapPin? towerPin = null;
+        int seen = 0;
+        foreach (Wild3WorldMapPin p in EnsureWorldMapPins())
+        {
+            if (p.Entry.Category != Wild3WorldMapCategory.TelepathTower) continue;
+            if (seen == clamped) { towerPin = p; break; }
+            seen++;
+        }
+        int formationId = towerPin is { BattleFormationId: > 0 } ? towerPin.Value.BattleFormationId : 129 + clamped;
+        int arenaId = towerPin is { BattleArenaId: >= 0 } ? towerPin.Value.BattleArenaId : 28;
+        int[] monsterIds;
+        if (_content.Executable is { } exe && exe.FormationMonsters(formationId) is { Count: > 0 } retailMons)
+        {
+            monsterIds = new int[retailMons.Count];
+            for (int i = 0; i < retailMons.Count; i++) monsterIds[i] = retailMons[i];
+        }
+        else
+        {
+            monsterIds = [Math.Clamp(150 + clamped * 12, 1, Wild3Catalog.MonsterCount - 1)];
+        }
+        Scenes.Battle.BattleScene battle = StartBattleOverlay(Wild3EncounterInitiative.Normal, monsterIds, formationId, arenaId);
         battle.BattleFinished += outcome =>
         {
             if (outcome == Wild3BattleOutcome.Victory)
+            {
                 _content.World.ClearTelepathTower(clamped);
+                if (towerPin is { } tp && tp.Entry.ClearedFlag >= 0)
+                    _content.World[tp.Entry.ClearedFlag] = 1;
+            }
         };
         return battle;
     }

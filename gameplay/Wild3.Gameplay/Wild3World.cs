@@ -1233,14 +1233,15 @@ public sealed class Wild3World(int valueCount)
     /// <summary>Formats a concise ASCII career statistics summary for Camp Page 3.</summary>
     public string FormatCareerSummary() => $"Steps:{TotalSteps}  Wins:{TotalBattlesWon}  Escapes:{TotalEscapes}  Earned:{TotalGellaEarned}G";
 
-    /// <summary>Marks Telepath Tower <paramref name="index"/> (0..9) cleared; awards +1 EX File Key when all 10 are cleared.</summary>
+    /// <summary>Marks Telepath Tower <paramref name="index"/> (0..15, matching the 16 retail towers in <c>0x002F0860</c>) cleared; awards +1 EX File Key once the first 10 are cleared.</summary>
     public bool ClearTelepathTower(int index)
     {
-        if (index < 0 || index >= 10) return false;
+        if (index < 0 || index >= 16) return false;
         int bit = 1 << index;
         if ((ClearedTelepathTowers & bit) != 0) return false;
+        bool wasFirst10Done = (ClearedTelepathTowers & 0x3FF) == 0x3FF;
         ClearedTelepathTowers |= bit;
-        if ((ClearedTelepathTowers & 0x3FF) == 0x3FF) AwardExFileKey(1);
+        if (!wasFirst10Done && (ClearedTelepathTowers & 0x3FF) == 0x3FF) AwardExFileKey(1);
         return true;
     }
 
