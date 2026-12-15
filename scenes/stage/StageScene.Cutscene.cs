@@ -1913,6 +1913,26 @@ public partial class StageScene
                 WriteScriptRegister(37, _encounterRandom.Next(14400) + 5600);
                 WriteScriptRegister(38, _encounterRandom.Next(14400) + 5600);
             }
+            else if (hook == 22)
+            {
+                // STG/STGEVTP.BIN outmap.bin hook 22 (0x8b5c30): 17 Filgaia warp coordinates by CurrentMapSlice -> V[117..119].
+                (int X, int Y, int Z)? coord = StageSlice switch
+                {
+                    1 => (12510, -150, 25290), 2 => (10758, -100, 12998), 3 => (445, -100, 15714),
+                    4 => (11910, -99, 23130), 5 => (7010, -210, 11788), 6 => (14130, -300, 11890),
+                    7 => (5468, -100, 15527), 8 => (18980, -199, 17780), 9 => (8256, -99, 6105),
+                    10 => (15784, -99, 2030), 11 => (6694, -99, 14559), 12 => (7101, -119, 9630),
+                    13 => (11944, -100, 21132), 14 => (9480, -207, 19560), 15 => (872, -99, 18994),
+                    16 => (11290, -100, 7320), 17 => (8190, -294, 17695),
+                    _ => null,
+                };
+                if (coord is { } c)
+                {
+                    WriteScriptRegister(117, c.X);
+                    WriteScriptRegister(118, c.Y);
+                    WriteScriptRegister(119, c.Z);
+                }
+            }
             else if (hook == 29)
             {
                 // STG/STGEVTP.BIN outmap.bin hook 29 (0x8b7a80): Nidhogg / Filgaia world gate check -> V[1].
@@ -1958,10 +1978,18 @@ public partial class StageScene
             ToggleSoloVirginiaTownSplit(2170, clearFlagOnSave: false);
             return;
         }
-        if (stage == "t03.bin" && hook == 11)
+        if (stage == "t03.bin")
         {
-            // STG/STGEVTP.BIN t03.bin hook 11 (0x8b1b80): Baskar Colony solo-Virginia party split/restore via Flag 623 & V[20..24].
-            ToggleSoloVirginiaTownSplit(623, clearFlagOnSave: true);
+            if (hook == 11)
+            {
+                // STG/STGEVTP.BIN t03.bin hook 11 (0x8b1b80): Baskar Colony solo-Virginia party split/restore via Flag 623 & V[20..24].
+                ToggleSoloVirginiaTownSplit(623, clearFlagOnSave: true);
+            }
+            else if (hook == 13)
+            {
+                // STG/STGEVTP.BIN t03.bin hook 13 (0x8b1d80): Baskar Colony solo-Virginia party split/restore via Flag 626 & V[20..24].
+                ToggleSoloVirginiaTownSplit(626, clearFlagOnSave: true);
+            }
             return;
         }
         if (stage == "t04.bin")
@@ -2076,10 +2104,21 @@ public partial class StageScene
         }
         if (stage == "d09.bin")
         {
-            if (hook == 23)
+            if (hook is 21 or 22)
+            {
+                // STG/STGEVTP.BIN d09.bin hooks 21 (0x8b7a20) & 22 (0x8b7ad0): turn actor V[1] to face player, clear V[1]=0.
+                WriteScriptRegister(1, 0);
+                FaceActorTowardPlayer(a1, reverseToPlayer: false);
+            }
+            else if (hook == 23)
             {
                 // STG/STGEVTP.BIN d09.bin hook 23 (0x8b7b80): toggle V[29] (0 <-> 1).
                 WriteScriptRegister(29, ReadScriptRegister(29) == 0 ? 1 : 0);
+            }
+            else if (hook == 27)
+            {
+                // STG/STGEVTP.BIN d09.bin hook 27 (0x8b8840): clear V[20..27] = 0.
+                for (int r = 20; r <= 27; r++) WriteScriptRegister(r, 0);
             }
             else if (hook == 31)
             {
@@ -2089,10 +2128,26 @@ public partial class StageScene
             }
             return;
         }
-        if (stage == "d04.bin" && hook == 17)
+        if (stage == "d01.bin" && hook == 3)
         {
-            // STG/STGEVTP.BIN d04.bin hook 17 (0x8b2bc0): Sacrificial Altar Flag 381 gate -> V[0].
-            WriteScriptRegister(0, _content.World[381] != 0 ? 1 : 0);
+            // STG/STGEVTP.BIN d01.bin hook 3 (0x8b0590): Gob's Hideout player camera focus setup.
+            WriteScriptRegister(1, -1); WriteScriptRegister(2, 0); WriteScriptRegister(3, -80);
+            WriteScriptRegister(4, 0); WriteScriptRegister(5, 0x8000);
+            return;
+        }
+        if (stage == "d04.bin")
+        {
+            if (hook == 12)
+            {
+                // STG/STGEVTP.BIN d04.bin hook 12 (0x8b2020): Sacrificial Altar player camera focus setup (calls 0x1a67c0 / hook 2024).
+                WriteScriptRegister(1, -1); WriteScriptRegister(2, 0); WriteScriptRegister(3, -80);
+                WriteScriptRegister(4, 0); WriteScriptRegister(5, 0x8000);
+            }
+            else if (hook == 17)
+            {
+                // STG/STGEVTP.BIN d04.bin hook 17 (0x8b2bc0): Sacrificial Altar Flag 381 gate -> V[0].
+                WriteScriptRegister(0, _content.World[381] != 0 ? 1 : 0);
+            }
             return;
         }
         if ((stage == "d06.bin" && hook == 4) || (stage == "d11.bin" && hook == 6)
@@ -2147,10 +2202,25 @@ public partial class StageScene
             }
             return;
         }
-        if (stage == "d14.bin" && hook == 11)
+        if (stage == "d14.bin")
         {
-            // STG/STGEVTP.BIN d14.bin hook 11 (0x8b0f50): ClearFlag(58).
-            _content.World[58] = 0;
+            if (hook == 9)
+            {
+                // STG/STGEVTP.BIN d14.bin hook 9 (0x8b0e00): turn actor V[1] to face player, clear V[1]=0.
+                WriteScriptRegister(1, 0);
+                FaceActorTowardPlayer(a1, reverseToPlayer: false);
+            }
+            else if (hook == 10)
+            {
+                // STG/STGEVTP.BIN d14.bin hook 10 (0x8b0eb0): turn player to face actor V[1], clear V[1]=0.
+                WriteScriptRegister(1, 0);
+                FaceActorTowardPlayer(a1, reverseToPlayer: true);
+            }
+            else if (hook == 11)
+            {
+                // STG/STGEVTP.BIN d14.bin hook 11 (0x8b0f50): ClearFlag(58).
+                _content.World[58] = 0;
+            }
             return;
         }
         if (stage == "d17.bin")
@@ -2160,6 +2230,13 @@ public partial class StageScene
                 // STG/STGEVTP.BIN d17.bin hook 2 (0x8b0100): clear field effect params V[28]=0, V[29]=0.
                 WriteScriptRegister(28, 0);
                 WriteScriptRegister(29, 0);
+            }
+            else if (hook == 11)
+            {
+                // STG/STGEVTP.BIN d17.bin hook 11 (0x8b4140, 8 calls): mark switch index V[22] active and clear V[22]=0.
+                int sw = ReadScriptRegister(22);
+                if (sw >= 0) _d17SwitchesActivated.Add(sw);
+                WriteScriptRegister(22, 0);
             }
             else if (hook == 19)
             {
@@ -2228,6 +2305,15 @@ public partial class StageScene
                 bool solved = (mask & 0x00000FFF) == 0 && (mask & 0x3FFE0000) == 0x3FFE0000;
                 _eventVm?.SetAccumulator(solved ? 1 : 0);
             }
+            else if (hook == 25)
+            {
+                // STG/STGEVTP.BIN d20.bin hook 25 (0x8b41f0): toggle actor V[1] state halfword (0 <-> 1) and clear V[1]=0.
+                if (a1 != 0 && _eventVm is not null)
+                {
+                    WriteScriptRegister(1, 0);
+                    _eventVm.SetActorAnimState(a1, _eventVm.ActorAnimationId(a1) == 0 ? 1 : 0);
+                }
+            }
             else if (hook == 39)
             {
                 // STG/STGEVTP.BIN d20.bin hook 39 (0x8ba4b0): if Flag[78]==0 -> set Flags 736..739.
@@ -2258,6 +2344,12 @@ public partial class StageScene
                 // STG/STGEVTP.BIN d20.bin hook 43 (0x8ba530): V[21] = 0, V[29] = 2.
                 WriteScriptRegister(21, 0);
                 WriteScriptRegister(29, 2);
+            }
+            else if (hook == 58)
+            {
+                // STG/STGEVTP.BIN d20.bin hook 58 (0x8bddd0): if cutscene/event pause active -> V[9] = 1.
+                if (ScriptCutsceneActive || (_eventVm?.EventPauseFlag ?? false))
+                    WriteScriptRegister(9, 1);
             }
             return;
         }
@@ -2426,6 +2518,20 @@ public partial class StageScene
         int drifterId = rawDrifterArg < 0 ? -100 - rawDrifterArg : rawDrifterArg;
         _content.World.RemoveFromScriptPartyRoster(drifterId);
         SyncFieldAvatarAppearance();
+    }
+
+    private readonly HashSet<int> _d17SwitchesActivated = [];
+
+    private void FaceActorTowardPlayer(int actorId, bool reverseToPlayer)
+    {
+        if (_field is null || !_field.Actors.TryGetValue("0", out Node3D? player)) return;
+        if (!_scriptActors.TryGetValue(actorId, out Node3D? actor)) return;
+        float dx = reverseToPlayer ? actor.Position.X - player.Position.X : player.Position.X - actor.Position.X;
+        float dz = reverseToPlayer ? actor.Position.Z - player.Position.Z : player.Position.Z - actor.Position.Z;
+        if (dx * dx + dz * dz < 1e-4f) return;
+        float yaw = MathF.Atan2(dx, dz);
+        Node3D target = reverseToPlayer ? player : actor;
+        target.Rotation = new Vector3(target.Rotation.X, yaw, target.Rotation.Z);
     }
 
     private float? _fieldCameraPitch, _fieldCameraYaw, _fieldCameraDistance, _fieldCameraFocal;
