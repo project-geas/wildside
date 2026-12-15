@@ -3046,6 +3046,7 @@ public partial class StageScene : Node3D
             return;
         }
         _content.World.AdvanceGardenGrowth();
+        _content.World.AdvanceRetailGarden(1);
         _campStatus = _content.World.ReadyGardenPlots > 0
             ? $"Tended Secret Garden ({_content.World.ReadyGardenPlots} plot(s) READY to harvest)!"
             : "Tended Secret Garden (growth +1).";
@@ -4071,6 +4072,15 @@ public partial class StageScene : Node3D
                 string status = itemId < 0 ? "" : (growth >= 3 ? " READY!" : $" {growth}/3");
                 lines.Add($"  Plot {p + 1}: {gauge} {crop}{status}");
             }
+            int retailBedsPlanted = 0, retailBedsMature = 0;
+            for (int bed = 0; bed < Wild3World.RetailGardenPlotCount; bed++)
+            {
+                Wild3GardenPlotState stBed = _content.World.GetRetailGardenPlot(bed);
+                if (stBed.CropIndex < 0) continue;
+                retailBedsPlanted++;
+                if (_content.World.GetRetailGardenPlotStage(bed, _content.Executable) >= 3) retailBedsMature++;
+            }
+            lines.Add($"  Retail 8-Bed Garden (0x2F0EF0): {retailBedsPlanted}/8 planted, {retailBedsMature}/8 mature, Harvest Stock:{_content.World.TotalRetailGardenHarvestStock}");
             lines.Add("");
             int bestId = ResolveSelectedBestiaryMonster();
             if (bestId >= 0)

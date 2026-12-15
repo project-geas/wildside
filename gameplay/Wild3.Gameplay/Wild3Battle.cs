@@ -128,22 +128,29 @@ public sealed class Wild3Enemy(
     public int Aim { get; private set; } = aim;
     public int Eva { get; private set; } = eva;
 
-    /// <summary>Transitions this enemy to decoded <c>BTLMON.BIN</c> form <paramref name="formIndex"/>.</summary>
+    /// <summary>Transitions this enemy to decoded <c>BTLMON.BIN</c> form <paramref name="formIndex"/> (<c>SCUS_972.03 0x00243940</c> / <c>0x0016F8C0</c>).</summary>
     public bool TransformToForm(int formIndex, Wild3Catalog? catalog = null, bool refillHp = false)
     {
         if (formIndex < 0 || formIndex >= Forms.Count) return false;
         Wild3MonsterStats f = Forms[formIndex];
         CurrentFormIndex = formIndex;
-        MaxHp = Math.Max(1, f.MaxHp);
+        if (f.MaxHp > 0) MaxHp = f.MaxHp;
         Hp = refillHp ? MaxHp : Math.Clamp(Hp, 1, MaxHp);
-        Attack = Math.Max(1, f.Atp);
-        Defense = Math.Max(0, f.Dfp);
-        Magic = f.Mag;
-        MagicDefense = f.Mgr;
-        Reflex = f.Rfx;
-        Aim = f.Aim;
-        Eva = f.Eva;
-        Level = f.Level;
+        if (f.Atp > 0 || f.Dfp > 0 || f.Mag > 0 || f.Mgr > 0)
+        {
+            Attack = Math.Max(1, f.Atp);
+            Defense = Math.Max(0, f.Dfp);
+            Magic = f.Mag;
+            MagicDefense = f.Mgr;
+            Reflex = f.Rfx;
+            Aim = f.Aim;
+            Eva = f.Eva;
+        }
+        if (f.Level > 0) Level = f.Level;
+        Affinities = f.Affinities;
+        WeakElement = f.WeakElement;
+        ResistElement = f.ResistElement;
+        _affinityOverrides?.Clear();
         ActionIds = f.Actions ?? [];
         AiRules = f.AiRules ?? [];
         if (catalog is not null)
@@ -167,8 +174,8 @@ public sealed class Wild3Enemy(
     /// <summary>Retail rare drop percentage from <c>BTLMON.BIN</c> sub-block 7 (<c>+0x30</c>, <c>SCUS_972.03</c> <c>0x1FF434</c>).</summary>
     public int RareDropRate { get; } = rareDropRate;
     public Wild3Element WeakElement { get; set; } = weakElement;
-    public Wild3Element ResistElement { get; } = resistElement;
-    public Wild3ElementAffinities Affinities { get; } = affinities;
+    public Wild3Element ResistElement { get; private set; } = resistElement;
+    public Wild3ElementAffinities Affinities { get; private set; } = affinities;
     private Dictionary<Wild3Element, Wild3Affinity>? _affinityOverrides;
 
     /// <summary>Overrides <paramref name="element"/>'s affinity in battle (e.g. retail <c>Weaken</c> Action #57, <c>0x20A240</c>).</summary>
@@ -507,7 +514,12 @@ public sealed class Wild3Battle
     public int LastEnemyCounterEnemyIndex { get; private set; } = -1;
     /// <summary>Party member index targeted by the most recent retail counter-attack, or -1.</summary>
     public int LastEnemyCounterTargetIndex { get; private set; } = -1;
+    /// <summary>Enemy index that most recently transitioned <c>BTLMON.BIN</c> forms (<c>SCUS_972.03 0x00243940</c>), or -1.</summary>
+    public int LastTransformedEnemyIndex { get; private set; } = -1;
+    /// <summary>New active form index (0..3) from the most recent multi-form transition, or -1.</summary>
+    public int LastTransformedFormIndex { get; private set; } = -1;
     private readonly int[] _battleCounters = new int[16];
+    private readonly Wild3Catalog? _catalog;
     private bool _inEnemyCounter;
 
     /// <summary>Retail battle AI flag bit 0 evaluated by <see cref="Wild3MonsterAiCondition.BattleFlagBit0Clear"/>.</summary>
@@ -548,13 +560,14 @@ public sealed class Wild3Battle
     public Wild3ActionRecord? GetActionRecord(int actionId) =>
         actionId >= 0 && actionId < Actions.Count ? Actions[actionId] : null;
 
-    public Wild3Battle(int formationId, Wild3World world, IReadOnlyList<Wild3Enemy> enemies, int randomSeed = 0, bool? isBossBattle = null, Wild3EncounterInitiative initiative = Wild3EncounterInitiative.Normal, IReadOnlyList<Wild3ActionRecord>? actions = null, IReadOnlyList<Wild3MediumStatPercent>? mediumStatBonuses = null)
+    public Wild3Battle(int formationId, Wild3World world, IReadOnlyList<Wild3Enemy> enemies, int randomSeed = 0, bool? isBossBattle = null, Wild3EncounterInitiative initiative = Wild3EncounterInitiative.Normal, IReadOnlyList<Wild3ActionRecord>? actions = null, IReadOnlyList<Wild3MediumStatPercent>? mediumStatBonuses = null, Wild3Catalog? catalog = null)
     {
         FormationId = formationId;
         World = world;
         _enemies = [.. enemies];
         Actions = actions ?? [];
         MediumStatBonuses = mediumStatBonuses ?? [];
+        _catalog = catalog;
         IsHorsebackBattle = world.ActiveTransport == Wild3Transport.Horse;
         IsSandcraftBattle = world.ActiveTransport == Wild3Transport.Sandcraft;
         IsLombardiaBattle = world.ActiveTransport == Wild3Transport.Lombardia;
@@ -2583,6 +2596,7 @@ public sealed class Wild3Battle
             if ((rec.BuffBits & 0x0001) != 0) actor.Charged = true;
             if (!string.IsNullOrEmpty(LastEnemyActionName))
                 _log.Add($"{actor.Name}: {LastEnemyActionName}");
+            TryActionTriggeredFormShift(enemyIndex, LastEnemyActionId);
             Turn++;
             EvaluateOutcome();
             return 0;
@@ -2671,6 +2685,7 @@ public sealed class Wild3Battle
             if (!string.IsNullOrEmpty(LastEnemyActionName))
                 _log.Add($"{actor.Name}: {LastEnemyActionName}");
         }
+        TryActionTriggeredFormShift(enemyIndex, LastEnemyActionId);
         Turn = turnBefore + 1;
         EvaluateOutcome();
         return totalDamage;
@@ -4791,9 +4806,108 @@ public sealed class Wild3Battle
             member.Status &= Wild3Status.Amnesia | Wild3Status.Disease | Wild3Status.Poison | Wild3Status.Misery;
     }
 
+    /// <summary>Clears <see cref="LastTransformedEnemyIndex"/> after UI presentation.</summary>
+    public void ClearLastTransformation()
+    {
+        LastTransformedEnemyIndex = -1;
+        LastTransformedFormIndex = -1;
+    }
+
+    private static bool HasCombatFormStats(Wild3MonsterStats f) =>
+        f.MaxHp > 0 && f.MaxHp < 999999 && (f.Atp > 0 || f.Dfp > 0 || f.Mag > 0 || (f.Actions is { Length: > 0 }));
+
+    private static bool FormsDiffer(Wild3MonsterStats a, Wild3MonsterStats b)
+    {
+        if (a.MaxHp != b.MaxHp || a.Atp != b.Atp || a.Dfp != b.Dfp || a.Mag != b.Mag || a.Mgr != b.Mgr || a.Affinities != b.Affinities)
+            return true;
+        int[] aa = a.Actions ?? [];
+        int[] bb = b.Actions ?? [];
+        if (aa.Length != bb.Length) return true;
+        for (int i = 0; i < aa.Length; i++) if (aa[i] != bb[i]) return true;
+        return false;
+    }
+
+    private static bool HasExplicitFormShiftAction(Wild3MonsterStats f)
+    {
+        if (f.Actions is null) return false;
+        foreach (int a in f.Actions)
+            if (a is 400 or 426 or 427 or 428 or 449 or 724) return true;
+        return false;
+    }
+
+    /// <summary>Applies retail action-triggered multi-form switches (<c>SCUS_972.03 0x00246B84</c>, <c>0x0024A864</c>).</summary>
+    private void TryActionTriggeredFormShift(int enemyIndex, int actionId)
+    {
+        if (enemyIndex < 0 || enemyIndex >= Enemies.Count) return;
+        Wild3Enemy actor = Enemies[enemyIndex];
+        if (!actor.Alive || actor.Forms.Count < 2) return;
+        // SCUS_972.03 0x0024A864 (xori s2, v0, 1): Shelter Charge (#724) / Scissors Attack (#334) toggle Form 0 <-> Form 1.
+        if (actionId is 724 or 334)
+        {
+            int nextForm = actor.CurrentFormIndex ^ 1;
+            if (nextForm < actor.Forms.Count && actor.TransformToForm(nextForm, _catalog, refillHp: false))
+            {
+                LastTransformedEnemyIndex = enemyIndex;
+                LastTransformedFormIndex = nextForm;
+                _log.Add($"{actor.Name} shifts to Form {nextForm + 1}!");
+            }
+            return;
+        }
+        // SCUS_972.03 0x00246B84 / 0x00246BA8: Closes briefly (#426), Annihilator (#427), Anti-Terror Field (#428),
+        // High-power barrier (#400), Teardrop (#449) shift Form 0 -> Form 1 preserving HP.
+        if (actionId is 400 or 426 or 427 or 428 or 449 && actor.CurrentFormIndex == 0)
+        {
+            if (actor.TransformToForm(1, _catalog, refillHp: false))
+            {
+                LastTransformedEnemyIndex = enemyIndex;
+                LastTransformedFormIndex = 1;
+                _log.Add($"{actor.Name} shifts to Form 2!");
+            }
+        }
+    }
+
+    /// <summary>Evaluates retail HP-threshold multi-form boss transitions (<c>SCUS_972.03 0x00247F58</c>: &lt;50% HP Form 0 -&gt; 1, &lt;25% HP Form 1 -&gt; 2).</summary>
+    private void CheckMultiFormTransitions()
+    {
+        if (!IsBossBattle) return;
+        for (int ei = 0; ei < Enemies.Count; ei++)
+        {
+            Wild3Enemy enemy = Enemies[ei];
+            if (!enemy.Alive || enemy.Forms.Count < 2) continue;
+            int hpPct = (int)((long)enemy.Hp * 100 / Math.Max(1, enemy.MaxHp));
+            if (enemy.CurrentFormIndex == 0
+                && hpPct < 50
+                && HasCombatFormStats(enemy.Forms[1])
+                && FormsDiffer(enemy.Forms[0], enemy.Forms[1])
+                && !HasExplicitFormShiftAction(enemy.Forms[0]))
+            {
+                if (enemy.TransformToForm(1, _catalog, refillHp: false))
+                {
+                    LastTransformedEnemyIndex = ei;
+                    LastTransformedFormIndex = 1;
+                    _log.Add($"{enemy.Name} shifts to Form 2!");
+                }
+            }
+            else if (enemy.CurrentFormIndex == 1
+                && enemy.Forms.Count > 2
+                && hpPct < 25
+                && HasCombatFormStats(enemy.Forms[2])
+                && FormsDiffer(enemy.Forms[1], enemy.Forms[2]))
+            {
+                if (enemy.TransformToForm(2, _catalog, refillHp: false))
+                {
+                    LastTransformedEnemyIndex = ei;
+                    LastTransformedFormIndex = 2;
+                    _log.Add($"{enemy.Name} shifts to Form 3!");
+                }
+            }
+        }
+    }
+
     private void EvaluateOutcome()
     {
         if (Outcome != Wild3BattleOutcome.Ongoing) return;
+        CheckMultiFormTransitions();
         bool anyEnemyAlive = false;
         foreach (Wild3Enemy enemy in Enemies)
             if (enemy.Alive) { anyEnemyAlive = true; break; }

@@ -4464,6 +4464,94 @@ public partial class BoundaryContracts : Node
                 if (!wmWorld.IsWorldMapEntryDiscovered(gobEntry) || !wmWorld.IsWorldMapEntryCleared(gobEntry))
                     throw new InvalidOperationException("WorldMapEntry discovery/cleared retail flags (3613/239) mismatch.");
             }
+            // Retail multi-form boss transitions (SCUS_972.03 0x00243940 / 0x00247F58 / 0x0024A864) and global stage hooks 2068/2096/2100/2108/2173.
+            {
+                var mfWorld = new Wild3World(256);
+                mfWorld.Party.Add(new Wild3PartyMember("Virginia", 500, 120, 40, 30, 20, 20));
+                var f0 = new Wild3MonsterStats(63, 200, 10, 10, 1, 40, 20, 20, 10, 20, 10, 20,
+                    WeakElement: Wild3Element.Fire, ResistElement: Wild3Element.None,
+                    Affinities: new Wild3ElementAffinities(Fire: Wild3Affinity.Weak), Actions: [262]);
+                var f1 = new Wild3MonsterStats(63, 200, 10, 10, 2, 80, 50, 40, 20, 20, 10, 25,
+                    WeakElement: Wild3Element.Ice, ResistElement: Wild3Element.Fire,
+                    Affinities: new Wild3ElementAffinities(Fire: Wild3Affinity.Resist, Ice: Wild3Affinity.Weak), Actions: [211, 389]);
+                var f2 = new Wild3MonsterStats(63, 200, 10, 10, 3, 110, 60, 55, 25, 20, 10, 30,
+                    WeakElement: Wild3Element.Thunder, ResistElement: Wild3Element.Ice,
+                    Affinities: new Wild3ElementAffinities(Ice: Wild3Affinity.Resist, Thunder: Wild3Affinity.Weak), Actions: [211, 389]);
+                var boss = new Wild3Enemy("Goldrake", 200, 40, 20, 10, 10, 1, 20, 10, 20, 20, 10,
+                    weakElement: Wild3Element.Fire, resistElement: Wild3Element.None, affinities: f0.Affinities, monsterId: 63)
+                {
+                    Forms = [f0, f1, f2],
+                    ActionIds = [262],
+                };
+                var mfBattle = new Wild3Battle(63, mfWorld, [boss], randomSeed: 7, isBossBattle: true);
+                boss.Hp = 95; // attack drops below 50% HP -> Form 1 (0x00247F58)
+                mfBattle.PartyAttack(0, 0);
+                if (boss.CurrentFormIndex != 1 || boss.Attack != 80 || boss.WeakElement != Wild3Element.Ice || boss.Affinities.Fire != Wild3Affinity.Resist || mfBattle.LastTransformedFormIndex != 1)
+                    throw new InvalidOperationException($"HP-threshold Form 0->1 shift failed: form={boss.CurrentFormIndex}, atp={boss.Attack}, weak={boss.WeakElement}, fire={boss.Affinities.Fire}.");
+                boss.Hp = 45; // attack drops below 25% HP -> Form 2
+                mfBattle.PartyAttack(0, 0);
+                if (boss.CurrentFormIndex != 2 || boss.Attack != 110 || boss.WeakElement != Wild3Element.Thunder || mfBattle.LastTransformedFormIndex != 2)
+                    throw new InvalidOperationException($"HP-threshold Form 1->2 shift failed: form={boss.CurrentFormIndex}, atp={boss.Attack}, weak={boss.WeakElement}.");
+
+                // Action-triggered shell toggle (#724 Shelter Charge / #334 Scissors Attack, 0x0024A864 xori 1).
+                var actions = new Wild3ActionRecord[750];
+                actions[334] = new Wild3ActionRecord(334, 0, 0, 0, 0, 0, 2, 10, 0, 0, 0, 0, 1);
+                actions[426] = new Wild3ActionRecord(426, 0, 0, 0, 0, 2, 2, 0, 0, 0, 0, 0, 6);
+                actions[724] = new Wild3ActionRecord(724, 0, 0, 0, 0, 0, 2, 10, 0, 0, 0, 0, 1);
+                var sf0 = new Wild3MonsterStats(199, 730, 0, 0, 10, 100, 999, 100, 50, 20, 10, 20, Actions: [724]);
+                var sf1 = new Wild3MonsterStats(199, 730, 0, 0, 10, 100, 0, 100, 50, 20, 10, 20, Actions: [334]);
+                var decarabia = new Wild3Enemy("Decarabia", 730, 100, 999, 0, 0, 10, 100, 50, 20, 20, 10, monsterId: 199)
+                {
+                    Forms = [sf0, sf1],
+                    ActionIds = [724],
+                };
+                var shellBattle = new Wild3Battle(199, mfWorld, [decarabia], randomSeed: 3, actions: actions);
+                decarabia.Hp = 500;
+                shellBattle.EnemyTakeTurn(0, 0); // executes #724 -> toggles Form 0 -> Form 1 (DFP 999 -> 0) preserving HP 500
+                if (decarabia.CurrentFormIndex != 1 || decarabia.Defense != 0 || decarabia.Hp != 500)
+                    throw new InvalidOperationException($"Shelter Charge (#724) form toggle failed: form={decarabia.CurrentFormIndex}, dfp={decarabia.Defense}, hp={decarabia.Hp}.");
+                shellBattle.EnemyTakeTurn(0, 0); // executes #334 -> toggles Form 1 -> Form 0 (DFP 0 -> 999) preserving HP 500
+                if (decarabia.CurrentFormIndex != 0 || decarabia.Defense != 999 || decarabia.Hp != 500)
+                    throw new InvalidOperationException($"Scissors Attack (#334) form toggle failed: form={decarabia.CurrentFormIndex}, dfp={decarabia.Defense}, hp={decarabia.Hp}.");
+
+                // Global stage hooks 2068 (actor facing), 2096 (drifter anim), 2100 (visibility bit), 2108 (no-op), 2173 (actor moving).
+                var hVm = new Wild3EventVm(mfWorld);
+                var hHost = new FlagMapHost();
+                var hMachine = hVm.Create(hHost);
+                // OpFace(0, 1024): 0x1A, 0,0, 0x00,0x04; OpActorAnim(2, 47, 0): 0x15, 2,0, 47,0, 0,0; V[1]=-1; Hook 2068 -> V[0]=1024;
+                // V[2]=V[0]; V[1]=-102; Hook 2096 -> V[0]=47; V[3]=V[0]; V[1]=5; V[2]=1; Hook 2100; Hook 2108; Hook 2173 -> V[0]=1.
+                var hCode = new System.Collections.Generic.List<byte>();
+                hCode.AddRange([0x0E, 0x0D, 0x08]); // Hook 2061: face actor V[1]=0 to V[5]=1024
+                hCode.AddRange([0x15, 0x02, 0x00, 0x2F, 0x00, 0x00, 0x00]); // OpActorAnim actor 2 -> 47
+                hCode.AddRange([0x08, 0x10, 0xFF, 0xFF, 0x13, 0x10, 0x01, 0x00]); // V[1] = -1
+                hCode.AddRange([0x0E, 0x14, 0x08]); // Hook 2068 (V[1] = -1 -> active player facing)
+                hCode.Add(0x00);
+                var hProg = new ScriptProgram(Wild3EventVm.Name, "hook2068", 0x00700000, hCode.ToArray(), [0], 0);
+                hMachine.Variables[1] = 0;
+                hMachine.Variables[5] = 1024;
+                hMachine.Start(hProg, 0);
+                hMachine.Run();
+                if (hMachine.Variables[0] != 1024)
+                    throw new InvalidOperationException($"Hook 2068 did not read active player facing 1024: V[0]={hMachine.Variables[0]}.");
+
+                var hProg2 = new ScriptProgram(Wild3EventVm.Name, "hook2096", 0x00700000, new byte[] { 0x0E, 0x30, 0x08, 0x00 }, [0], 0);
+                hMachine.Variables[0] = 0;
+                hMachine.Variables[1] = -102; // drifter 2 (-100 - (-102) = 2)
+                hMachine.Start(hProg2, 0);
+                hMachine.Run();
+                if (hMachine.Variables[0] != 47)
+                    throw new InvalidOperationException($"Hook 2096 did not read drifter 2 anim 47: V[0]={hMachine.Variables[0]}.");
+
+                var hProg3 = new ScriptProgram(Wild3EventVm.Name, "hook2100_2173", 0x00700000, new byte[] { 0x0E, 0x34, 0x08, 0x0E, 0x3C, 0x08, 0x0E, 0x7D, 0x08, 0x00 }, [0], 0);
+                hVm.SetActorMoving(5, true);
+                hMachine.Variables[0] = 0;
+                hMachine.Variables[1] = 5;
+                hMachine.Variables[2] = 1;
+                hMachine.Start(hProg3, 0);
+                hMachine.Run();
+                if (!hVm.IsActorVisible(5) || hMachine.Variables[0] != 1)
+                    throw new InvalidOperationException($"Hooks 2100/2108/2173 mismatch: vis={hVm.IsActorVisible(5)}, V[0]={hMachine.Variables[0]}.");
+            }
             GD.Print("BOUNDARY_CONTRACTS_OK: the script libraries name no engine type; the interpreter runs, budgets, calls and faults with the script address; the scanner lists the opcodes a program uses");
             GetTree().Quit(0);
         }
