@@ -32,6 +32,25 @@ public partial class BoundaryContracts : Node
                 throw new InvalidOperationException("The Wild Arms 3 library does not reference the family core: it references "
                     + string.Join(", ", typeof(Wild3Interpreter).Assembly.GetReferencedAssemblies().Select(reference => reference.Name)) + ".");
 
+            // Native wol-engine integration contracts: BattleScene uses wol-engine CommandExecutor and all game scenes
+            // route audio through AudioDirector (zero raw AudioStreamPlayer fields).
+            if (!typeof(Wol.Engine.Combat.ICombatRules<Wild3Battle, Wol.Games.Wild3.Scenes.Battle.Wild3BattleRoundAction>).IsAssignableFrom(typeof(Wol.Games.Wild3.Scenes.Battle.BattleScene)))
+                throw new InvalidOperationException("BattleScene does not implement wol-engine ICombatRules.");
+            foreach (Type sceneType in new[]
+            {
+                typeof(Wol.Games.Wild3.Scenes.Title.TitleSequence),
+                typeof(Wol.Games.Wild3.Scenes.Stage.StageScene),
+                typeof(Wol.Games.Wild3.Scenes.Battle.BattleScene),
+                typeof(Wol.Games.Wild3.Runtime.Wild3Host),
+            })
+            {
+                foreach (FieldInfo f in sceneType.GetFields(BindingFlags.Instance | BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic))
+                {
+                    if (f.FieldType == typeof(AudioStreamPlayer))
+                        throw new InvalidOperationException($"{sceneType.Name}.{f.Name} uses raw AudioStreamPlayer instead of wol-engine AudioDirector.");
+                }
+            }
+
             // A program runs, spends its budget and keeps its place.
             var host = new RecordingHost();
             var opcodes = new ScriptOpcodeTable("contract.stage");

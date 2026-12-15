@@ -175,4 +175,57 @@ public sealed class Wild3PackedBlock
         }
         return expansion;
     }
+
+    /// <summary>
+    /// Attempts to expand this packed block without throwing, also returning how many source bytes were consumed.
+    /// Used by stage texture decoding to distinguish LZSS-compressed texture blocks (such as <c>outmap.bin</c> slice 0)
+    /// from raw uncompressed 8bpp PS2 textures.
+    /// </summary>
+    public bool TryExpand(out byte[] expanded, out int consumedBytes)
+    {
+        expanded = [];
+        consumedBytes = 0;
+        if (ExpandedSize == 0 || Stored.Length <= SizeBytes) return false;
+        byte[] ring = new byte[WindowBytes];
+        byte[] expansion = new byte[ExpandedSize];
+        int source = SizeBytes;
+        uint flags = 0;
+        int left = 0;
+        int written = 0;
+        while (written < expansion.Length)
+        {
+            if (left == 0)
+            {
+                if (source >= Stored.Length) return false;
+                flags = Stored[source++];
+                left = TokensPerFlag;
+            }
+            left--;
+            if ((flags & 1) != 0)
+            {
+                if (source >= Stored.Length) return false;
+                byte value = Stored[source++];
+                ring[(OutputStart + written) % WindowBytes] = value;
+                expansion[written++] = value;
+            }
+            else
+            {
+                if (source + ReferenceBytes > Stored.Length) return false;
+                byte first = Stored[source++];
+                byte second = Stored[source++];
+                int offset = first | ((second & 0xf0) << 4);
+                int length = (second & 0x0f) + ReferenceBase;
+                for (int copied = 0; copied < length && written < expansion.Length; copied++)
+                {
+                    byte value = ring[(offset + copied) % WindowBytes];
+                    ring[(OutputStart + written) % WindowBytes] = value;
+                    expansion[written++] = value;
+                }
+            }
+            flags >>= 1;
+        }
+        expanded = expansion;
+        consumedBytes = source;
+        return true;
+    }
 }

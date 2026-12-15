@@ -4,6 +4,8 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
 using Godot;
+using Wol.Engine.Audio;
+using Wol.Engine.Combat;
 using Wol.Games.Wild3;
 using Wol.Games.Wild3.Runtime;
 
@@ -14,7 +16,10 @@ namespace Wol.Games.Wild3.Scenes.Battle;
 /// desert arena, multi-enemy live PS2 VIF/GIF 3D monster meshes (<c>BTL/BTLMON.BIN</c> sub-block 14), 3D party
 /// drifters, ARM bullets &amp; Reload, Force Points (FP), Force Abilities, and retail drops directly on <see cref="Wild3World"/>.
 /// </summary>
-public partial class BattleScene : Control
+/// <summary>Value-type battle round action routed through <see cref="CommandExecutor{TWorld, TCommand}"/>.</summary>
+public readonly record struct Wild3BattleRoundAction(IReadOnlyList<Wild3QueuedCommand> Commands);
+
+public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3BattleRoundAction>
 {
     public const string Scene = "res://scenes/battle/battle.tscn";
 
@@ -193,6 +198,7 @@ public partial class BattleScene : Control
         _arenaSubViewport.OwnWorld3D = false;
         _arenaSubViewport.World3D = world;
         _arenaSubViewport.AddChild(root);
+        HasRetailArenaGeometry = true;
         Vector3 back = towardCamera with { Y = 0f };
         if (back.LengthSquared() < 1e-4f) back = Vector3.Back;
         back = back.Normalized();
@@ -283,6 +289,7 @@ public partial class BattleScene : Control
             root.AddChild(new MeshInstance3D { Mesh = tool.Commit(), MaterialOverride = material });
         }
         _arenaSubViewport.AddChild(root);
+        HasRetailArenaGeometry = true;
         AimArenaCamera(new Vector3(0f, 16.5f, PartyRing + 32.5f), new Vector3(0f, -1.0f, PartyRing - 10.5f));
     }
 
@@ -1373,8 +1380,20 @@ public partial class BattleScene : Control
     private static readonly string[] ForceArtNames = ["Pierce Shot (15 FP)", "Scatter Shot (20 FP)", "Transfer FP (25 FP)", "Hyper (50 FP)", "Replay (50 FP)", "Valiant (50 FP)", "Double Command (75 FP)"];
     private int _selectedEnemy;
     private int _activeMember;
-    private AudioStreamPlayer? _sfxPlayer;
-    private AudioStreamPlayer? _bgmPlayer;
+    private AudioDirector? _audio;
+    private int _currentBgmTrack = -1;
+    private Node3D? _retailArenaNode;
+    private CommandExecutor<Wild3Battle, Wild3BattleRoundAction>? _combatExecutor;
+    private IReadOnlyList<string> _lastExecutedRoundLog = [];
+
+    /// <summary>Authoritative <c>wol-engine</c> combat command executor owning battle round execution.</summary>
+    public CommandExecutor<Wild3Battle, Wild3BattleRoundAction> CombatExecutor => _combatExecutor ??= new(this);
+
+    /// <summary>True when the battle arena is backed by decoded retail 3D geometry (<c>BTL/BTLDMED.BIN</c>, <c>STG/STGOUT.BIN</c>, or <c>STG/STGMAP.BIN</c>).</summary>
+    public bool HasRetailArenaGeometry { get; private set; }
+
+    /// <summary>The <c>STG/STGMAP.BIN</c> slice index currently backing a stage/overworld battle arena, or -1 if none.</summary>
+    public int RetailArenaSlice { get; private set; } = -1;
 
     public event Action<Wild3BattleOutcome>? BattleFinished;
     public Wild3Battle? Battle { get; private set; }
@@ -1409,6 +1428,7 @@ public partial class BattleScene : Control
     public override void _Ready()
     {
         _content = GetNode<RetailContent>("/root/RetailContent");
+        _audio = GetNodeOrNull<AudioDirector>("/root/AudioDirector");
         SetAnchorsPreset(LayoutPreset.TopLeft);
         Vector2 vpSize = GetViewport().GetVisibleRect().Size;
         if (vpSize.X < 320f || vpSize.Y < 240f) vpSize = new Vector2(1280, 720);
@@ -2370,7 +2390,7 @@ public partial class BattleScene : Control
             }
             if (_arenaFloorMat is not null)
                 _arenaFloorMat.AlbedoColor = Battle.IsBossBattle ? new Color(0.92f, 0.48f, 0.24f) : new Color(0.84f, 0.60f, 0.36f);
-            if (_bgmPlayer is { Stream: not null, Playing: false }) _bgmPlayer.Play();
+            if (_currentBgmTrack >= 0) PlayBgmTrack(_currentBgmTrack);
             ShowDamagePopup("GIMEL COIN RETRY!", new Color(1f, 0.90f, 0.32f));
             PlayBattleSfx(1);
             _logLabel.Text = "Used Gimel Coin! Party revived for retry!";
@@ -2678,7 +2698,7 @@ public partial class BattleScene : Control
         string poisonText = poisonDmg > 0 ? $" (Poison -{poisonDmg})" : "";
         if (battle.Outcome == Wild3BattleOutcome.Defeat)
         {
-            _bgmPlayer?.Stop();
+            _audio?.StopMusic();
             int coins = _content?.World.GetItemCount(Wild3ItemIds.GimelCoin) ?? 0;
             _logLabel.Text = coins > 0 ? $"DEFEAT! Press Circle to retry with Gimel Coin ({coins} left)." : "DEFEAT! Press Circle to exit.";
         }
@@ -2720,9 +2740,60 @@ public partial class BattleScene : Control
         }
     }
 
-    public void ConfigureArenaTheme(string stageName, bool inOverworld)
+    public void ConfigureArenaTheme(string stageName, bool inOverworld, int stageSlice = -1, Vector3? focusPos = null)
     {
         bool isDungeon = !inOverworld && !stageName.StartsWith("t", StringComparison.OrdinalIgnoreCase);
+        if (_retailArenaNode is not null && GodotObject.IsInstanceValid(_retailArenaNode))
+        {
+            _retailArenaNode.QueueFree();
+            _retailArenaNode = null;
+        }
+        RetailArenaSlice = -1;
+        // For Filgaia Overworld encounters (which do not use BTL/BTLDMED.BIN dungeon halls),
+        // stream the local 3x3 Planet Filgaia 3D terrain patch directly from STG/STGOUT.BIN.
+        if (inOverworld && _arenaSubViewport is not null
+            && _content?.BuildRetailOverworldTerrainMesh(focusPos) is { } arenaMesh)
+        {
+            Aabb b = arenaMesh.GetAabb();
+            float spanXZ = MathF.Max(b.Size.X, b.Size.Z);
+            float sc = Math.Clamp(112f / MathF.Max(140f, spanXZ), 0.10f, 0.30f);
+            Vector3 center = b.GetCenter();
+            var nearFloorYs = new List<float>();
+            var floorYs = new List<float>();
+            for (int s = 0; s < arenaMesh.GetSurfaceCount(); s++)
+            {
+                Godot.Collections.Array arrays = arenaMesh.SurfaceGetArrays(s);
+                if (arrays.Count <= (int)Mesh.ArrayType.Vertex) continue;
+                var verts = arrays[(int)Mesh.ArrayType.Vertex].AsVector3Array();
+                for (int vi = 0; vi + 2 < verts.Length; vi += 3)
+                {
+                    Vector3 v0 = verts[vi], v1 = verts[vi + 1], v2 = verts[vi + 2];
+                    Vector3 n = (v1 - v0).Cross(v2 - v0);
+                    float len = n.Length();
+                    if (len < 20f || MathF.Abs(n.Y) / len < 0.78f) continue;
+                    float avgY = (v0.Y + v1.Y + v2.Y) / 3f;
+                    if (avgY <= b.Position.Y + b.Size.Y * 0.55f) floorYs.Add(avgY);
+                    float dx = (v0.X + v1.X + v2.X) / 3f - center.X;
+                    float dz = (v0.Z + v1.Z + v2.Z) / 3f - center.Z;
+                    if (dx * dx + dz * dz <= 450f * 450f) nearFloorYs.Add(avgY);
+                }
+            }
+            if (nearFloorYs.Count > 0) floorYs = nearFloorYs;
+            float floorY = b.Position.Y;
+            if (floorYs.Count > 0) { floorYs.Sort(); floorY = floorYs[floorYs.Count / 2]; }
+            var root = new Node3D { Name = "RetailOverworldArena_s0" };
+            root.AddChild(new MeshInstance3D
+            {
+                Name = "RetailArenaMesh",
+                Mesh = arenaMesh,
+                Scale = new Vector3(sc, sc, sc),
+                Position = new Vector3(-center.X * sc, -floorY * sc - 0.55f, -center.Z * sc),
+            });
+            _arenaSubViewport.AddChild(root);
+            _retailArenaNode = root;
+            HasRetailArenaGeometry = true;
+            RetailArenaSlice = 0;
+        }
         if (_arenaSkyMat is not null)
         {
             if (isDungeon)
@@ -2747,7 +2818,7 @@ public partial class BattleScene : Control
                 : new Color(0.84f, 0.60f, 0.36f);
         }
         if (_dungeonArenaWalls is not null)
-            _dungeonArenaWalls.Visible = isDungeon;
+            _dungeonArenaWalls.Visible = isDungeon && !HasRetailArenaGeometry;
     }
 
     public override void _UnhandledInput(InputEvent @event)
@@ -2755,8 +2826,8 @@ public partial class BattleScene : Control
         if (@event is InputEventKey { Pressed: true, Keycode: Key.M })
         {
             _content.AudioMuted = !_content.AudioMuted;
-            if (_bgmPlayer is not null) _bgmPlayer.VolumeDb = _content.EffectiveBgmVolumeDb;
-            if (_sfxPlayer is not null) _sfxPlayer.VolumeDb = _content.EffectiveSfxVolumeDb;
+            _audio?.FadeMusic(_content.EffectiveBgmVolumeLinear, ticks: 1);
+            _audio?.AdvancePresentation();
             GetViewport().SetInputAsHandled();
             return;
         }
@@ -3999,15 +4070,33 @@ public partial class BattleScene : Control
         return _retailCameraShotIndex;
     }
 
+    CommandResult ICombatRules<Wild3Battle, Wild3BattleRoundAction>.Execute(
+        Wild3Battle world,
+        in Wild3BattleRoundAction command,
+        CommandExecutor<Wild3Battle, Wild3BattleRoundAction> executor)
+    {
+        _lastExecutedRoundLog = world.ExecuteQueuedRound(command.Commands, _content.Catalog);
+        return CommandResult.Success;
+    }
+
     /// <summary>
-    /// Executes a full Wild Arms 3 RFX-interleaved battle round for all living party members via
-    /// <see cref="Wild3Battle.ExecuteQueuedRound"/>, updating VFX, retail camera framing, and outcome HUD.
+    /// Executes a full Wild Arms 3 RFX-interleaved battle round for all living party members through
+    /// <c>wol-engine</c>'s <see cref="CommandExecutor{TWorld, TCommand}"/> and <see cref="Wild3Battle.ExecuteQueuedRound"/>,
+    /// updating VFX, retail camera framing, and outcome HUD.
     /// </summary>
     public IReadOnlyList<string> ExecuteFullPartyRound(IReadOnlyList<Wild3QueuedCommand>? customCommands = null)
     {
         if (Battle is not { Outcome: Wild3BattleOutcome.Ongoing } battle) return [];
         IReadOnlyList<Wild3QueuedCommand> commands = customCommands ?? BuildDefaultRoundCommands();
-        IReadOnlyList<string> log = battle.ExecuteQueuedRound(commands, _content.Catalog);
+        _lastExecutedRoundLog = [];
+        CommandExecutor<Wild3Battle, Wild3BattleRoundAction> exec = CombatExecutor;
+        var action = new Wild3BattleRoundAction(commands);
+        exec.Stage(in action);
+        exec.CommitPending();
+        CommandResult result = exec.Execute(battle);
+        exec.Finish();
+        if (!result.Succeeded) return [];
+        IReadOnlyList<string> log = _lastExecutedRoundLog;
         if (log.Count > 0)
         {
             PlayBattleSfx(0);
@@ -4932,12 +5021,9 @@ public partial class BattleScene : Control
 
     private void PlayBgmTrack(int trackIndex)
     {
+        _currentBgmTrack = trackIndex;
         if (_content.LoadBgmTrack(trackIndex, maxSeconds: 0) is not { } bgm) return;
-        _bgmPlayer ??= new AudioStreamPlayer();
-        if (_bgmPlayer.GetParent() is null) AddChild(_bgmPlayer);
-        _bgmPlayer.VolumeDb = _content.EffectiveBgmVolumeDb;
-        _bgmPlayer.Stream = bgm;
-        _bgmPlayer.Play();
+        _audio?.PlayMusic(bgm, $"bgm:{trackIndex}", _content.EffectiveBgmVolumeLinear);
     }
 
     private static void SetBarFillColor(ProgressBar bar, Color color)
@@ -4993,11 +5079,7 @@ public partial class BattleScene : Control
     private void PlayBattleSfx(int clipIndex)
     {
         if (_content.LoadBattleSfxClip(clipIndex) is not { } clip) return;
-        _sfxPlayer ??= new AudioStreamPlayer { VolumeDb = _content.EffectiveSfxVolumeDb };
-        if (_sfxPlayer.GetParent() is null) AddChild(_sfxPlayer);
-        _sfxPlayer.Stream = clip;
-        _sfxPlayer.VolumeDb = _content.EffectiveSfxVolumeDb;
-        _sfxPlayer.Play();
+        _audio?.PlaySound(clip, volume: _content.EffectiveSfxVolumeLinear);
     }
 
     public override void _Process(double delta)
@@ -5516,8 +5598,7 @@ public partial class BattleScene : Control
 
     public override void _ExitTree()
     {
-        if (_bgmPlayer is not null) { _bgmPlayer.Stop(); _bgmPlayer.Stream = null; }
-        if (_sfxPlayer is not null) { _sfxPlayer.Stop(); _sfxPlayer.Stream = null; }
+        _audio?.StopMusic();
     }
 
     private void TriggerGuardianSummonFx(string guardianName, int mediumId, int dmg)

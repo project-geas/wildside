@@ -6,6 +6,7 @@ using System.IO;
 using System.Linq;
 using Godot;
 using Wol.Engine;
+using Wol.Engine.Audio;
 using Wol.Engine.Install.PS2;
 using Wol.Engine.Media;
 using Wol.Engine.World;
@@ -748,8 +749,7 @@ public partial class StageScene : Node3D
     private float _waitSeconds;
     private int _shownMessageCount;
     private int _playedSoundCount;
-    private AudioStreamPlayer? _bgmPlayer;
-    private AudioStreamPlayer? _sfxPlayer;
+    private AudioDirector? _audio;
     private PanelContainer? _campPanel;
     private Label? _campLabel;
     private readonly PanelContainer[] _campCards = new PanelContainer[4];
@@ -849,6 +849,7 @@ public partial class StageScene : Node3D
     public override void _Ready()
     {
         _content = GetNode<RetailContent>("/root/RetailContent");
+        _audio = GetNodeOrNull<AudioDirector>("/root/AudioDirector");
 
         _name = new Label { HorizontalAlignment = HorizontalAlignment.Center, AnchorRight = 1, OffsetTop = 16 };
         AddChild(_name);
@@ -2923,9 +2924,10 @@ public partial class StageScene : Node3D
     {
         if (_campPanel is null || _campLabel is null) return;
         _campPanel.Visible = !_campPanel.Visible;
-        if (_bgmPlayer is not null)
-            _bgmPlayer.VolumeDb = _content.AudioMuted ? _content.EffectiveBgmVolumeDb : (_campPanel.Visible ? _content.BgmVolumeDb - 6f : _content.BgmVolumeDb);
+        _audio?.FadeMusic(_campPanel.Visible ? _content.EffectiveBgmVolumeLinear * 0.5f : _content.EffectiveBgmVolumeLinear, ticks: 1);
+        _audio?.AdvancePresentation();
         if (!_campPanel.Visible) { _campStatus = ""; return; }
+        EnsureMenuVisibleAboveFade(_campPanel);
         if (_worldMapPanel is not null) _worldMapPanel.Visible = false;
         if (ShopOpen) CloseShop();
         if (SubsystemOverlayOpen) CloseRetailSubsystem(cancelled: true);
@@ -3106,13 +3108,15 @@ public partial class StageScene : Node3D
         if (_campPanel is { Visible: true })
         {
             _campPanel.Visible = false;
-            if (_bgmPlayer is not null) _bgmPlayer.VolumeDb = _content.EffectiveBgmVolumeDb;
+            _audio?.FadeMusic(_content.EffectiveBgmVolumeLinear, ticks: 1);
+            _audio?.AdvancePresentation();
         }
         if (_worldMapPanel is not null) _worldMapPanel.Visible = false;
         if (SubsystemOverlayOpen) CloseRetailSubsystem(cancelled: true);
         if (_chapterCard is not null) _chapterCard.Visible = false;
         _chapterCardTimer = 0f;
         _shopPanel.Visible = true;
+        EnsureMenuVisibleAboveFade(_shopPanel);
         RefreshShopOverlay();
     }
 
@@ -3243,8 +3247,8 @@ public partial class StageScene : Node3D
     public bool ToggleAudioMute()
     {
         _content.AudioMuted = !_content.AudioMuted;
-        if (_bgmPlayer is not null) _bgmPlayer.VolumeDb = _content.EffectiveBgmVolumeDb;
-        if (_sfxPlayer is not null) _sfxPlayer.VolumeDb = _content.EffectiveSfxVolumeDb;
+        _audio?.FadeMusic(_content.EffectiveBgmVolumeLinear, ticks: 1);
+        _audio?.AdvancePresentation();
         return _content.AudioMuted;
     }
 
@@ -3257,7 +3261,7 @@ public partial class StageScene : Node3D
             if (_content.World.SetTransport(next))
             {
                 SyncFieldTransportVisual();
-                if (InOverworld && _bgmPlayer is not null)
+                if (InOverworld && _audio is not null)
                 {
                     int track = next switch
                     {
@@ -3267,11 +3271,7 @@ public partial class StageScene : Node3D
                         _ => 3,
                     };
                     if (_content.LoadBgmTrack(track, maxSeconds: 0) is { } bgm)
-                    {
-                        _bgmPlayer.VolumeDb = _content.EffectiveBgmVolumeDb;
-                        _bgmPlayer.Stream = bgm;
-                        _bgmPlayer.Play();
-                    }
+                        _audio.PlayMusic(bgm, $"bgm:{track}", _content.EffectiveBgmVolumeLinear);
                 }
                 RefreshEcnHud();
                 return next;
@@ -3418,8 +3418,10 @@ public partial class StageScene : Node3D
             if (_campPanel is { Visible: true })
             {
                 _campPanel.Visible = false;
-                if (_bgmPlayer is not null) _bgmPlayer.VolumeDb = _content.EffectiveBgmVolumeDb;
+                _audio?.FadeMusic(_content.EffectiveBgmVolumeLinear, ticks: 1);
+                _audio?.AdvancePresentation();
             }
+            EnsureMenuVisibleAboveFade(_worldMapPanel);
             if (ShopOpen) CloseShop();
             if (SubsystemOverlayOpen) CloseRetailSubsystem(cancelled: true);
             _campStatus = "";
@@ -3535,59 +3537,69 @@ public partial class StageScene : Node3D
             _overworldLandmarksRoot.QueueFree();
         _overworldLandmarksRoot = new Node3D { Name = "OverworldLandmarks" };
         Vector3 origin = _field.Actors.TryGetValue("0", out Node3D? pNode) ? pNode.Position : Vector3.Zero;
-        ImageTexture? desertGroundTex = _content.LoadBattleObjectTexture(2);
         _overworldLandmarksRoot.AddChild(new DirectionalLight3D
         {
             Name = "FilgaiaOverworldSun",
-            RotationDegrees = new Vector3(-52f, 35f, 0f),
-            LightEnergy = 1.45f,
-            LightColor = new Color(1.0f, 0.92f, 0.78f),
+            RotationDegrees = new Vector3(-48f, 35f, 0f),
+            LightEnergy = 1.65f,
+            LightColor = new Color(1.0f, 0.94f, 0.82f),
         });
-        var desertFloorMat = new StandardMaterial3D
+        // Stream the real 3x3 Planet Filgaia 3D terrain patch directly from STG/STGOUT.BIN (16x16 world grid,
+        // textured with the sunlit Filgaia terrain bank in STG/STGMAP.BIN slice 902), grounding the local patch
+        // cleanly beneath the player's boots.
+        if (_content.BuildRetailOverworldTerrainMesh(origin) is { } overworldMesh)
         {
-            AlbedoTexture = desertGroundTex,
-            AlbedoColor = new Color(1.0f, 0.86f, 0.62f),
-            ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded,
-            Uv1Scale = new Vector3(22f, 22f, 1f),
-        };
-        if (desertGroundTex is not null)
+            foreach (Node child in _field.GetChildren())
+                if (child is MeshInstance3D mi) mi.Visible = false;
+            Aabb b = overworldMesh.GetAabb();
+            Vector3 center = b.GetCenter();
+            var nearFloorYs = new List<float>();
+            var floorYs = new List<float>();
+            for (int s = 0; s < overworldMesh.GetSurfaceCount(); s++)
+            {
+                Godot.Collections.Array arrays = overworldMesh.SurfaceGetArrays(s);
+                if (arrays.Count <= (int)Mesh.ArrayType.Vertex) continue;
+                var verts = arrays[(int)Mesh.ArrayType.Vertex].AsVector3Array();
+                for (int vi = 0; vi + 2 < verts.Length; vi += 3)
+                {
+                    Vector3 v0 = verts[vi], v1 = verts[vi + 1], v2 = verts[vi + 2];
+                    Vector3 n = (v1 - v0).Cross(v2 - v0);
+                    float len = n.Length();
+                    if (len < 20f || MathF.Abs(n.Y) / len < 0.78f) continue;
+                    float avgY = (v0.Y + v1.Y + v2.Y) / 3f;
+                    if (avgY <= b.Position.Y + b.Size.Y * 0.55f) floorYs.Add(avgY);
+                    float dx = (v0.X + v1.X + v2.X) / 3f - center.X;
+                    float dz = (v0.Z + v1.Z + v2.Z) / 3f - center.Z;
+                    if (dx * dx + dz * dz <= 450f * 450f) nearFloorYs.Add(avgY);
+                }
+            }
+            if (nearFloorYs.Count > 0) floorYs = nearFloorYs;
+            float floorY = b.Position.Y;
+            if (floorYs.Count > 0) { floorYs.Sort(); floorY = floorYs[floorYs.Count / 2]; }
+            float sc = 0.25f;
+            _overworldLandmarksRoot.AddChild(new MeshInstance3D
+            {
+                Name = "FilgaiaOverworldTerrain",
+                Mesh = overworldMesh,
+                Scale = new Vector3(sc, sc, sc),
+                Position = new Vector3(origin.X - center.X * sc, origin.Y - floorY * sc - 0.8f, origin.Z - center.Z * sc),
+            });
+        }
+        else if (_content.LoadBattleObjectTexture(2) is { } desertGroundTex)
         {
-            var stgMapDesertMat = new StandardMaterial3D
+            var desertFloorMat = new StandardMaterial3D
             {
                 AlbedoTexture = desertGroundTex,
                 AlbedoColor = new Color(1.0f, 0.86f, 0.62f),
                 ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded,
-                Uv1Triplanar = true,
-                Uv1Scale = new Vector3(0.02f, 0.02f, 0.02f),
-                CullMode = BaseMaterial3D.CullModeEnum.Disabled,
+                Uv1Scale = new Vector3(22f, 22f, 1f),
             };
-            ApplyMaterialRecursive(_field, stgMapDesertMat);
-        }
-        _overworldLandmarksRoot.AddChild(new MeshInstance3D
-        {
-            Name = "FilgaiaDesertFloor",
-            Mesh = new PlaneMesh { Size = new Vector2(1100f, 1100f) },
-            Position = new Vector3(origin.X, origin.Y + 0.15f, origin.Z),
-            MaterialOverride = desertFloorMat,
-        });
-        var mesaMat = new StandardMaterial3D
-        {
-            AlbedoTexture = desertGroundTex,
-            AlbedoColor = new Color(0.76f, 0.46f, 0.28f),
-            DiffuseMode = BaseMaterial3D.DiffuseModeEnum.Toon,
-            Roughness = 0.88f,
-            Uv1Triplanar = true,
-            Uv1Scale = new Vector3(0.03f, 0.03f, 0.03f),
-        };
-        for (int m = 0; m < 8; m++)
-        {
-            float mang = m * (MathF.PI * 2f / 8f) + 0.35f;
-            float mh = 48f + (m % 3) * 18f;
             _overworldLandmarksRoot.AddChild(new MeshInstance3D
             {
-                Mesh = new CylinderMesh { TopRadius = 28f + (m % 2) * 10f, BottomRadius = 46f + (m % 3) * 10f, Height = mh, RadialSegments = 7 },
-                Position = new Vector3(origin.X + MathF.Cos(mang) * 230f, origin.Y + mh * 0.48f, origin.Z + MathF.Sin(mang) * 230f),
-                MaterialOverride = mesaMat,
+                Name = "FilgaiaDesertFloor",
+                Mesh = new PlaneMesh { Size = new Vector2(1100f, 1100f) },
+                Position = new Vector3(origin.X, origin.Y + 0.15f, origin.Z),
+                MaterialOverride = desertFloorMat,
             });
         }
         var towerMat = CreateCelMaterial(new Color(0.92f, 0.80f, 0.56f), 0.35f);
@@ -3901,7 +3913,7 @@ public partial class StageScene : Node3D
     /// <summary>Stops field audio and returns cleanly to the Title Screen.</summary>
     public void ReturnToTitle()
     {
-        if (_bgmPlayer is not null) { _bgmPlayer.Stop(); _bgmPlayer.Stream = null; }
+        _audio?.StopMusic();
         if (GetNodeOrNull<SceneManager>("/root/SceneManager") is { } scenes)
             _ = scenes.ChangeScene(Scenes.Startup.Startup.TitleScene);
     }
@@ -4235,8 +4247,22 @@ public partial class StageScene : Node3D
     public void RunEvent(int eventIndex)
     {
         if (_eventVm is not { } vm || _eventImage is not { } stage) return;
-        _eventHost = new Wild3Host(_content.World, _field, null, null, ["0"], [], _content.Catalog, _content.LoadMonsterStats, id => _content.LoadBgmTrack(id),
-            formation => _content.Executable?.FormationMonsters(formation) ?? [], _content.Executable, _content.LoadMonsterForms);
+        _eventHost = new Wild3Host(
+            _content.World,
+            _field,
+            _audio,
+            GetNodeOrNull<SceneManager>("/root/SceneManager"),
+            ["0"],
+            [],
+            _content.Catalog,
+            _content.LoadMonsterStats,
+            id => _content.LoadBgmTrack(id),
+            formation => _content.Executable?.FormationMonsters(formation) ?? [],
+            _content.Executable,
+            _content.LoadMonsterForms,
+            id => _content.LoadSfxClip(id),
+            () => _content.EffectiveBgmVolumeLinear,
+            () => _content.EffectiveSfxVolumeLinear);
         WireCutsceneHostEvents(_eventHost);
         _eventHost.ActorMoveRequested += (actorId, move) =>
         {
@@ -4263,14 +4289,9 @@ public partial class StageScene : Node3D
         };
         _eventHost.BgmRequested += trackId =>
         {
+            if (_audio is null) return;
             if (trackId >= 0 && trackId < Wild3BgmArchive.TrackCount && _content.LoadBgmTrack(trackId) is { } bgm)
-            {
-                _bgmPlayer ??= new AudioStreamPlayer();
-                if (_bgmPlayer.GetParent() is null) AddChild(_bgmPlayer);
-                _bgmPlayer.VolumeDb = _content.EffectiveBgmVolumeDb;
-                _bgmPlayer.Stream = bgm;
-                _bgmPlayer.Play();
-            }
+                _audio.PlayMusic(bgm, $"bgm:{trackId}", _content.EffectiveBgmVolumeLinear);
         };
         _eventMachine = vm.Create(_eventHost, 512, 4096);
         _waitSeconds = 0f;
@@ -4300,6 +4321,13 @@ public partial class StageScene : Node3D
             return;
         }
         _waitSeconds = 0f;
+        // Flush any in-progress script screen fade (WaitMode == -1) so stepping past a fade never leaves a half-alpha veil.
+        if (_fadeActive)
+        {
+            _fadeActive = false;
+            _fadeElapsed = _fadeDuration;
+            if (_fadeRect is not null) _fadeRect.Color = _fadeToColor;
+        }
         vm.ClearWait();
         if (_dialoguePanel is not null) _dialoguePanel.Visible = false;
         StepLiveEvent();
@@ -5055,14 +5083,8 @@ public partial class StageScene : Node3D
             }
             else if (snd.Bank == 1 && snd.Sound >= 0 && snd.Sound < Wild3BgmArchive.TrackCount)
             {
-                if (_content.LoadBgmTrack(snd.Sound, maxSeconds: 0) is { } stream)
-                {
-                    _bgmPlayer ??= new AudioStreamPlayer();
-                    _bgmPlayer.VolumeDb = _content.EffectiveBgmVolumeDb;
-                    if (_bgmPlayer.GetParent() is null) AddChild(_bgmPlayer);
-                    _bgmPlayer.Stream = stream;
-                    _bgmPlayer.Play();
-                }
+                if (_audio is not null && _content.LoadBgmTrack(snd.Sound, maxSeconds: 0) is { } stream)
+                    _audio.PlayMusic(stream, $"bgm:{snd.Sound}", _content.EffectiveBgmVolumeLinear);
             }
         }
 
@@ -5207,11 +5229,36 @@ public partial class StageScene : Node3D
     private void PlaySfxClip(AudioStreamWav? clip)
     {
         if (clip is null) return;
-        _sfxPlayer ??= new AudioStreamPlayer();
-        if (_sfxPlayer.GetParent() is null) AddChild(_sfxPlayer);
-        _sfxPlayer.VolumeDb = _content.EffectiveSfxVolumeDb;
-        _sfxPlayer.Stream = clip;
-        _sfxPlayer.Play();
+        _audio?.PlaySound(clip, volume: _content.EffectiveSfxVolumeLinear);
+    }
+
+    /// <summary>Keeps cutscene fade/title overlays below interactive menus (Camp, Shop, World Map, Puzzle, Subsystems).</summary>
+    private void KeepCutsceneOverlaysBelowMenus()
+    {
+        int ceiling = GetChildCount();
+        foreach (Control? panel in new Control?[] { _campPanel, _shopPanel, _worldMapPanel, _puzzlePanel, _subsystemPanel })
+        {
+            if (panel is not null && panel.GetParent() == this)
+                ceiling = Math.Min(ceiling, panel.GetIndex());
+        }
+        int target = Math.Max(0, ceiling - 1);
+        if (_openingTitleOverlay is not null && _openingTitleOverlay.GetParent() == this)
+            MoveChild(_openingTitleOverlay, Math.Min(target, GetChildCount() - 1));
+        if (_placeName is not null && _placeName.GetParent() == this)
+            MoveChild(_placeName, Math.Min(target, GetChildCount() - 1));
+        if (_fadeRect is not null && _fadeRect.GetParent() == this)
+            MoveChild(_fadeRect, Math.Min(target, GetChildCount() - 1));
+    }
+
+    /// <summary>Clears any lingering transition fade and raises <paramref name="menu"/> above cutscene overlays.</summary>
+    private void EnsureMenuVisibleAboveFade(Control? menu)
+    {
+        _stageFadeAlpha = 0f;
+        _fadeActive = false;
+        if (_fadeRect is not null) _fadeRect.Color = new Color(0f, 0f, 0f, 0f);
+        KeepCutsceneOverlaysBelowMenus();
+        if (menu is not null && menu.GetParent() == this)
+            MoveChild(menu, GetChildCount() - 1);
     }
 
     private MoviePlayer? StartFullscreenMovie(string path, string backdropName, string playerName, bool isEnding)
@@ -5219,13 +5266,9 @@ public partial class StageScene : Node3D
         if (!File.Exists(path)) return null;
         StopActiveMovie();
         if (isEnding)
-        {
-            if (_bgmPlayer is not null) { _bgmPlayer.Stop(); _bgmPlayer.Stream = null; }
-        }
-        else if (_bgmPlayer is not null && _bgmPlayer.Playing)
-        {
-            _bgmPlayer.StreamPaused = true;
-        }
+            _audio?.StopMusic();
+        else
+            _audio?.SuspendMusic();
         Vector2 vpSize = GetViewport().GetVisibleRect().Size;
         var backdrop = new ColorRect { Name = backdropName, Color = Colors.Black, Size = vpSize };
         backdrop.SetAnchorsPreset(Control.LayoutPreset.TopLeft);
@@ -5252,10 +5295,11 @@ public partial class StageScene : Node3D
         _movieBackdrop = null;
         _activeMovieIsEnding = false;
         EndingMovie = null;
-        if (_bgmPlayer is not null && _bgmPlayer.Stream is not null)
+        if (_audio is { MusicSuspended: true })
         {
-            _bgmPlayer.VolumeDb = _content.EffectiveBgmVolumeDb;
-            _bgmPlayer.StreamPaused = false;
+            _audio.ResumeMusic();
+            _audio.FadeMusic(_content.EffectiveBgmVolumeLinear, ticks: 1);
+            _audio.AdvancePresentation();
         }
     }
 
@@ -5289,7 +5333,11 @@ public partial class StageScene : Node3D
         _puzzleCursorX = 1;
         _puzzleCursorY = 1;
         _puzzleGrabbed = false;
-        if (_puzzlePanel is not null) _puzzlePanel.Visible = true;
+        if (_puzzlePanel is not null)
+        {
+            _puzzlePanel.Visible = true;
+            EnsureMenuVisibleAboveFade(_puzzlePanel);
+        }
         RefreshMillenniumPuzzleOverlay();
         return puzzle;
     }
@@ -5514,8 +5562,7 @@ public partial class StageScene : Node3D
         // a battle starts the passes' count again (0x1381B8)
         _encounterPasses = 0;
         RefreshEcnHud();
-        if (_bgmPlayer is not null && _bgmPlayer.Playing)
-            _bgmPlayer.StreamPaused = true;
+        _audio?.SuspendMusic();
         if (_compassPanel is not null) _compassPanel.Visible = false;
         if (_ecnLabel is not null) _ecnLabel.Visible = false;
         // the field's last picture, which the battle opens by shattering (skip dummy texture fetch in headless mode)
@@ -5547,7 +5594,8 @@ public partial class StageScene : Node3D
             busts.Add(bust);
         }
         battle.SetStatusBusts(busts);
-        battle.ConfigureArenaTheme(StageName, InOverworld);
+        Vector3? battleFocus = _field.Actors.TryGetValue("0", out Node3D? bfActor) ? bfActor.Position : null;
+        battle.ConfigureArenaTheme(StageName, InOverworld, StageSlice, battleFocus);
         // retail fights in the room the encounter came in: the battle stands where the player was, its camera on the
         // room's side, and the field's own actors stand aside until it ends
         var hiddenActors = new List<Node3D>();
@@ -5594,8 +5642,7 @@ public partial class StageScene : Node3D
             if (_content.World.IsGunnerArenaActive)
             {
                 _content.World.RestorePartyForGunnerArenaExit();
-                if (_bgmPlayer is not null) { _bgmPlayer.VolumeDb = _content.EffectiveBgmVolumeDb; _bgmPlayer.StreamPaused = false; }
-                if (_sfxPlayer is not null) _sfxPlayer.VolumeDb = _content.EffectiveSfxVolumeDb;
+                ResumeStageMusicAfterBattle();
                 RefreshEcnHud();
                 return;
             }
@@ -5628,7 +5675,7 @@ public partial class StageScene : Node3D
                     _content.World.CompletePrologue(prologueIdx);
                     if (_content.World.CompletedPrologueCount < 4)
                     {
-                        if (_bgmPlayer is not null) { _bgmPlayer.VolumeDb = _content.EffectiveBgmVolumeDb; _bgmPlayer.StreamPaused = false; }
+                        ResumeStageMusicAfterBattle();
                         OpenPrologueSelect();
                         return;
                     }
@@ -5642,7 +5689,7 @@ public partial class StageScene : Node3D
                 if (monsterIds.Length == janusForm.Length && monsterIds.SequenceEqual(janusForm))
                 {
                     _content.World.AdvanceStoryBeat(Wild3StoryBeat.Chapter1Filgaia);
-                    if (_bgmPlayer is not null) { _bgmPlayer.VolumeDb = _content.EffectiveBgmVolumeDb; _bgmPlayer.StreamPaused = false; }
+                    ResumeStageMusicAfterBattle();
                     if (!InOverworld) ToggleWorldMap();
                     RefreshEcnHud();
                     return;
@@ -5659,8 +5706,7 @@ public partial class StageScene : Node3D
                     }
                 }
             }
-            if (_bgmPlayer is not null) { _bgmPlayer.VolumeDb = _content.EffectiveBgmVolumeDb; _bgmPlayer.StreamPaused = false; }
-            if (_sfxPlayer is not null) _sfxPlayer.VolumeDb = _content.EffectiveSfxVolumeDb;
+            ResumeStageMusicAfterBattle();
             RefreshEcnHud();
         };
         return battle;
@@ -5687,10 +5733,19 @@ public partial class StageScene : Node3D
         return changes;
     }
 
+    private void ResumeStageMusicAfterBattle()
+    {
+        if (_audio is { MusicSuspended: true })
+        {
+            _audio.ResumeMusic();
+            _audio.FadeMusic(_content.EffectiveBgmVolumeLinear, ticks: 1);
+            _audio.AdvancePresentation();
+        }
+    }
+
     public override void _ExitTree()
     {
-        if (_bgmPlayer is not null) { _bgmPlayer.Stop(); _bgmPlayer.Stream = null; }
-        if (_sfxPlayer is not null) { _sfxPlayer.Stop(); _sfxPlayer.Stream = null; }
+        _audio?.StopMusic();
     }
 
     /// <summary>Shows the bust a text names with <c>&lt;1D&gt;</c>, read out of the stage's own event image, or none.</summary>
@@ -6112,7 +6167,7 @@ public partial class StageScene : Node3D
     private int ResolveFirstOwnMapSlice(Wild3EventImage image, int stageIndex, int sliceCount)
     {
         var probeVm = new Wild3EventVm(null);
-        var probeHost = new Wild3Host(_content.World, _field, null, null, ["0"], [], _content.Catalog, _content.LoadMonsterStats, null);
+        var probeHost = new Wild3Host(_content.World, null, null, null, ["0"], [], _content.Catalog, _content.LoadMonsterStats, null);
         int limit = image.EventEntries.Count;
         int fallbackSlice = -1;
         var seen = new HashSet<int>();

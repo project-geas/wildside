@@ -362,6 +362,40 @@ public partial class MapContracts : Node
                     throw new InvalidOperationException($"Slice 204 landmark coordinates mismatch: Baskar={baskar}, BootHill={bootHill}, Garden={secretGarden}, Gobs={gobsHideout}.");
             }
 
+            // Verify Wild3Map.DecodeStageTexturesByIndex decodes LZSS-packed textures (slice 0 = 49/49),
+            // 1024x512 (0x80000) sheets (slice 377 = 28/28), Filgaia palette bank (slice 902 = 56/56),
+            // and trailing sector-padded final textures (Boot Hill 924 = 35/35, Baskar Colony 931 = 53/53).
+            foreach ((int slIdx, string slLabel, int expectedTexCount) in new[]
+            {
+                (0,   "outmap slice 0 (LZSS + raw + sector-padded)", 49),
+                (377, "slice 377 (1024x512 0x80000 sheet)", 28),
+                (902, "Filgaia Overworld texture bank slice 902", 56),
+                (924, "Boot Hill slice 924", 35),
+                (931, "Baskar Colony slice 931", 53),
+            })
+            {
+                int decCount = map.DecodeStageTexturesByIndex(slIdx).Count;
+                if (decCount != expectedTexCount)
+                    throw new InvalidOperationException($"{slLabel} expected {expectedTexCount} decoded textures, got {decCount}.");
+            }
+
+            // Verify all 256 16x16 Planet Filgaia Overworld terrain tiles in STG/STGOUT.BIN decode with materials.
+            byte[] stgOutBytes = File.ReadAllBytes(Path.Combine(root, "disc", Wild3FieldModelArchive.FieldOutFile));
+            byte[] stgObjBytes = File.ReadAllBytes(Path.Combine(root, "disc", Wild3FieldModelArchive.FieldObjFile));
+            var fieldArchive = new Wild3FieldModelArchive(stgOutBytes, stgObjBytes);
+            int outTilesDecoded = 0, outParts = 0, outTris = 0;
+            for (int ti = 0; ti < fieldArchive.OutModels.Count; ti++)
+            {
+                if (fieldArchive.DecodeOutTileWithMaterials(stgOutBytes, ti) is { } tm)
+                {
+                    outTilesDecoded++;
+                    outParts += tm.Parts.Count;
+                    foreach (Wild3StageModelPart tp in tm.Parts) outTris += tp.Mesh.TriangleCount;
+                }
+            }
+            if (outTilesDecoded != 256 || outParts < 1300 || outTris < 110000)
+                throw new InvalidOperationException($"STG/STGOUT.BIN expected 256/256 Filgaia tiles (>=1300 parts, >=110000 tris), got {outTilesDecoded} tiles / {outParts} parts / {outTris} tris.");
+
             GD.Print($"MAP_CONTRACTS_OK: {map.Slices.Count} map slices ({tintedSlices} char-tinted, {objectTintedSlices} obj-tinted, {screenTintedSlices} screen-tinted), the world map's {cells.Count} cells, {descriptors.Count} stage descriptors, {objects.Count} objects, {withCells} slices with cells and {withMesh} meshes read from the installed disc");
             GetTree().Quit(0);
         }

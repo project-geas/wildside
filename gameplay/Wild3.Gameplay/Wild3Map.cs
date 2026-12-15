@@ -1071,31 +1071,9 @@ public sealed class Wild3Map
         {
             long tOff = OffsetOf(slice, slice.Blocks[22 + k]);
             long tLen = BlockLength(slice, 22 + k);
-            if (tOff < 0 || tLen < 0x1000 || tLen > 0x40000) continue;
-
-            (int w, int h) = tLen switch
-            {
-                0x40000 => (512, 512),
-                0x20000 => (512, 256),
-                0x10000 => (256, 256),
-                0x8000 => (256, 128),
-                0x4000 => (128, 128),
-                0x2000 => (128, 64),
-                0x1000 => (64, 64),
-                _ => (0, 0),
-            };
-            if (w == 0) continue;
-
-            byte[] raw = new byte[w * h];
-            reader.Seek(tOff, SeekOrigin.Begin);
-            int rRead = 0;
-            while (rRead < raw.Length)
-            {
-                int n = reader.Read(raw, rRead, raw.Length - rRead);
-                if (n <= 0) break;
-                rRead += n;
-            }
-            if (rRead < raw.Length) continue;
+            if (!TryReadStageTexturePixels(reader, tOff, tLen, isLastBlock: k == texCount - 1, out int w, out int h, out byte[] raw)
+                || w * h < 0x1000)
+                continue;
 
             bool nonZero = false;
             for (int i = 0; i < Math.Min(raw.Length, 512); i++)
@@ -1191,39 +1169,8 @@ public sealed class Wild3Map
         {
             long tOff = OffsetOf(slice, slice.Blocks[22 + k]);
             long tLen = BlockLength(slice, 22 + k);
-            // the slice's last block runs on to the slice's end: Gob's Hideout's room 8 keeps the Gobs' 256 by 256
-            // picture (texture 12, palette 12 of 13) in a last block of 0x106A0 bytes, so it takes the largest size
-            // that fits
-            if (k == texCount - 1)
-                foreach (long size in new long[] { 0x40000, 0x20000, 0x10000, 0x8000, 0x4000, 0x2000, 0x1000, 0x800, 0x400, 0x200, 0x100 })
-                    if (tLen > size && tLen < size * 2) { tLen = size; break; }
-            (int w, int h) = tLen switch
-            {
-                0x40000 => (512, 512),
-                0x20000 => (512, 256),
-                0x10000 => (256, 256),
-                0x8000 => (256, 128),
-                0x4000 => (128, 128),
-                0x2000 => (128, 64),
-                0x1000 => (64, 64),
-                0x800 => (64, 32),
-                0x400 => (32, 32),
-                0x200 => (32, 16),
-                0x100 => (16, 16),
-                _ => (0, 0),
-            };
-            if (tOff < 0 || w == 0) continue;
-
-            byte[] raw = new byte[w * h];
-            reader.Seek(tOff, SeekOrigin.Begin);
-            int rRead = 0;
-            while (rRead < raw.Length)
-            {
-                int n = reader.Read(raw, rRead, raw.Length - rRead);
-                if (n <= 0) break;
-                rRead += n;
-            }
-            if (rRead < raw.Length) continue;
+            if (!TryReadStageTexturePixels(reader, tOff, tLen, isLastBlock: k == texCount - 1, out int w, out int h, out byte[] raw))
+                continue;
 
             int palBase = (k % palCount) * 1024;
             byte[] rgba = new byte[w * h * 4];
@@ -1243,6 +1190,99 @@ public sealed class Wild3Map
             result.Add(new Wild3StageTexture(k, w, h, rgba));
         }
         return result;
+    }
+
+    private static (int Width, int Height) StageTextureDimensions(long byteLength) => byteLength switch
+    {
+        0x80000 => (1024, 512),
+        0x40000 => (512, 512),
+        0x20000 => (512, 256),
+        0x10000 => (256, 256),
+        0x8000 => (256, 128),
+        0x4000 => (128, 128),
+        0x2000 => (128, 64),
+        0x1000 => (64, 64),
+        0x800 => (64, 32),
+        0x400 => (32, 32),
+        0x200 => (32, 16),
+        0x100 => (16, 16),
+        _ => (0, 0),
+    };
+
+    private static bool TryReadStageTexturePixels(
+        FileStream reader, long offset, long length, bool isLastBlock,
+        out int width, out int height, out byte[] pixels)
+    {
+        width = 0;
+        height = 0;
+        pixels = [];
+        if (offset < 0 || length < 16 || length > 0x100000) return false;
+
+        // First check whether the block is LZSS-packed (Wild3PackedBlock):
+        // outmap.bin slice 0 compresses its first 37 terrain/prop textures with a 4-byte expanded-size header
+        // followed by 16-byte-aligned LZSS tokens. Checking TryExpand first also catches compressed blocks
+        // whose stored length happens to equal a power of two (such as slice 0 tex[1] at 0x4000 bytes).
+        byte[] hdr = new byte[4];
+        reader.Seek(offset, SeekOrigin.Begin);
+        if (reader.Read(hdr, 0, 4) < 4) return false;
+        uint maybeExpanded = BinaryPrimitives.ReadUInt32LittleEndian(hdr);
+        (int lw, int lh) = StageTextureDimensions(maybeExpanded);
+        int maxPad = isLastBlock ? Wild3Executable.SectorBytes : 16;
+        if (lw > 0 && length <= maybeExpanded + maxPad + 0x2000)
+        {
+            byte[] stored = new byte[length];
+            reader.Seek(offset, SeekOrigin.Begin);
+            int sRead = 0;
+            while (sRead < stored.Length)
+            {
+                int n = reader.Read(stored, sRead, stored.Length - sRead);
+                if (n <= 0) break;
+                sRead += n;
+            }
+            if (sRead == stored.Length && new Wild3PackedBlock(stored).TryExpand(out byte[] expanded, out int consumed))
+            {
+                int rem = stored.Length - consumed;
+                if (rem >= 0 && rem <= maxPad)
+                {
+                    width = lw;
+                    height = lh;
+                    pixels = expanded;
+                    return true;
+                }
+            }
+        }
+
+        // Uncompressed raw 8bpp PS2 texture: exact power-of-two size, or for the final block in a slice
+        // (which runs on to the slice's sector-aligned end), the largest power-of-two size that fits.
+        (int w, int h) = StageTextureDimensions(length);
+        if (w == 0 && isLastBlock)
+        {
+            long[] sizes = [0x80000, 0x40000, 0x20000, 0x10000, 0x8000, 0x4000, 0x2000, 0x1000, 0x800, 0x400, 0x200, 0x100];
+            foreach (long sz in sizes)
+            {
+                if (length > sz && length < sz * 2)
+                {
+                    (w, h) = StageTextureDimensions(sz);
+                    break;
+                }
+            }
+        }
+        if (w == 0) return false;
+
+        byte[] raw = new byte[w * h];
+        reader.Seek(offset, SeekOrigin.Begin);
+        int rRead = 0;
+        while (rRead < raw.Length)
+        {
+            int n = reader.Read(raw, rRead, raw.Length - rRead);
+            if (n <= 0) break;
+            rRead += n;
+        }
+        if (rRead < raw.Length) return false;
+        width = w;
+        height = h;
+        pixels = raw;
+        return true;
     }
 
     /// <summary>

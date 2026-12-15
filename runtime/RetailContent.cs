@@ -413,6 +413,12 @@ public partial class RetailContent : Node
     /// <summary>Effective SFX volume in decibels (muted to -80 dB when <see cref="AudioMuted"/> is true).</summary>
     public float EffectiveSfxVolumeDb => AudioMuted ? -80f : SfxVolumeDb;
 
+    /// <summary>Effective BGM linear gain (0..1) for <see cref="Wol.Engine.Audio.AudioDirector"/>.</summary>
+    public float EffectiveBgmVolumeLinear => AudioMuted ? 0f : Math.Clamp(Mathf.DbToLinear(BgmVolumeDb), 0f, 1f);
+
+    /// <summary>Effective SFX linear gain (0..1) for <see cref="Wol.Engine.Audio.AudioDirector"/>.</summary>
+    public float EffectiveSfxVolumeLinear => AudioMuted ? 0f : Math.Clamp(Mathf.DbToLinear(SfxVolumeDb), 0f, 1f);
+
     /// <summary>Number of save files (0..29) currently occupied.</summary>
     public int OccupiedSaveSlotCount
     {
@@ -1347,7 +1353,168 @@ public partial class RetailContent : Node
 
     public AudioStreamWav? LoadSfxClip(int clipIndex) => DecodeSfxClip(SfxBank, clipIndex);
 
+    private readonly Dictionary<(int Slice, int BucketX, int BucketZ), ArrayMesh?> _stageArenaMeshCache = [];
     private readonly Dictionary<(int Track, int MaxSec), AudioStreamWav> _bgmCache = [];
+
+    /// <summary>
+    /// Decodes a continuous 3×3 tile patch of Planet Filgaia's real 16×16 (<c>25,600 × 25,600</c>) 3D Overworld
+    /// terrain from <c>STG/STGOUT.BIN</c> around <paramref name="focusPos"/>, textured with the sunlit Filgaia
+    /// Overworld terrain palette bank (<c>STG/STGMAP.BIN</c> slice 902, textures 1..40).
+    /// </summary>
+    public ArrayMesh? BuildRetailOverworldTerrainMesh(Vector3? focusPos = null)
+    {
+        int dtx = focusPos is { } fp0 ? (int)MathF.Floor(fp0.X / 1600f) : 0;
+        int dtz = focusPos is { } fp1 ? (int)MathF.Floor(fp1.Z / 1600f) : 0;
+        // Anchor the Filgaia starting region on the central Boot Hill / Baskar Colony continent (tile 8,5 -> index 88).
+        int centerTx = ((8 + dtx) % 16 + 16) % 16;
+        int centerTz = ((5 + dtz) % 16 + 16) % 16;
+        var cacheKey = (0, centerTx, centerTz);
+        if (_stageArenaMeshCache.TryGetValue(cacheKey, out ArrayMesh? cached)) return cached;
+        if (FieldModels is not { } fm || Executable is not { } exe || !File.Exists(MapPath)) return null;
+        if (_cachedStgOutBytes is null)
+        {
+            string outPath = Path.Combine(GlobalRoot, RetailInstallation.DiscFolder, Wild3FieldModelArchive.FieldOutFile);
+            if (!File.Exists(outPath)) return null;
+            _cachedStgOutBytes = File.ReadAllBytes(outPath);
+        }
+        var map = new Wild3Map(MapPath, exe);
+        // Slice 902 holds all 40 sunlit Filgaia Overworld terrain textures (1..40: golden sand, canyon rock, plateaus, Sea of Sand).
+        int texSlice = map.Slices.Count > 902 ? 902 : 0;
+        var texMap = BuildStageTextureMap(map, texSlice);
+        var selectedParts = new List<Wild3StageModelPart>();
+        for (int oz = -1; oz <= 1; oz++)
+        {
+            for (int ox = -1; ox <= 1; ox++)
+            {
+                int tx = ((centerTx + ox) % 16 + 16) % 16;
+                int tz = ((centerTz + oz) % 16 + 16) % 16;
+                int tileIdx = tz * 16 + tx;
+                if (fm.DecodeOutTileWithMaterials(_cachedStgOutBytes, tileIdx) is not { } tileModel) continue;
+                foreach (Wild3StageModelPart part in tileModel.Parts)
+                    if (!part.IsAdditive && part.Mesh.TriangleCount > 0)
+                        selectedParts.Add(part);
+            }
+        }
+        ArrayMesh? built = BuildStagePartsArrayMesh(selectedParts, texMap);
+        if (_stageArenaMeshCache.Count >= 8) _stageArenaMeshCache.Clear();
+        _stageArenaMeshCache[cacheKey] = built;
+        return built;
+    }
+
+    private static Dictionary<int, (ImageTexture Tex, bool HasAlpha, bool HasSemiAlpha)> BuildStageTextureMap(Wild3Map map, int sliceIndex)
+    {
+        var texMap = new Dictionary<int, (ImageTexture Tex, bool HasAlpha, bool HasSemiAlpha)>();
+        foreach (Wild3StageTexture st in map.DecodeStageTexturesByIndex(sliceIndex))
+        {
+            bool hasAlpha = false, hasSemiAlpha = false;
+            byte[] px = st.RgbaPixels;
+            for (int pi = 3; pi < px.Length; pi += 4)
+            {
+                byte a = px[pi];
+                if (a < 250) { hasAlpha = true; if (a > 12) { hasSemiAlpha = true; break; } }
+            }
+            var img = Image.CreateFromData(st.Width, st.Height, false, Image.Format.Rgba8, px);
+            texMap[st.Index] = (ImageTexture.CreateFromImage(img), hasAlpha, hasSemiAlpha);
+        }
+        return texMap;
+    }
+
+    private static ArrayMesh? BuildStagePartsArrayMesh(
+        IReadOnlyList<Wild3StageModelPart> selectedParts,
+        Dictionary<int, (ImageTexture Tex, bool HasAlpha, bool HasSemiAlpha)> texMap)
+    {
+        var am = new ArrayMesh();
+        int surfIdx = 0;
+        foreach (Wild3StageModelPart part in selectedParts)
+        {
+            Wild3StageMesh mesh = part.Mesh;
+            int vCount = mesh.TriangleCount * 3;
+            var verts = new Vector3[vCount];
+            var norms = new Vector3[vCount];
+            var uvs = new Vector2[vCount];
+            var cols = new Color[vCount];
+            for (int t = 0; t < mesh.TriangleCount; t++)
+            {
+                Wild3StageMesh.Corner c0 = mesh.Corners[mesh.Triangles[t * 3]];
+                Wild3StageMesh.Corner c1 = mesh.Corners[mesh.Triangles[t * 3 + 1]];
+                Wild3StageMesh.Corner c2 = mesh.Corners[mesh.Triangles[t * 3 + 2]];
+                Vector3 v0 = new(c0.Place.X, -c0.Place.Y, c0.Place.Z);
+                Vector3 v1 = new(c1.Place.X, -c1.Place.Y, c1.Place.Z);
+                Vector3 v2 = new(c2.Place.X, -c2.Place.Y, c2.Place.Z);
+                Vector3 n = (v2 - v0).Cross(v1 - v0);
+                n = n.LengthSquared() > 1e-6f ? n.Normalized() : Vector3.Up;
+                for (int c = 0; c < 3; c++)
+                {
+                    int pci = c > 0 ? (3 - c) : c;
+                    Wild3StageMesh.Corner pt = mesh.Corners[mesh.Triangles[t * 3 + pci]];
+                    int vi = t * 3 + c;
+                    verts[vi] = new Vector3(pt.Place.X, -pt.Place.Y, pt.Place.Z);
+                    norms[vi] = n;
+                    uvs[vi] = new Vector2(pt.Texture.X, pt.Texture.Y);
+                    cols[vi] = new Color(
+                        Math.Clamp(pt.Colour.X / 128f, 0.50f, 1.35f),
+                        Math.Clamp(pt.Colour.Y / 128f, 0.50f, 1.35f),
+                        Math.Clamp(pt.Colour.Z / 128f, 0.50f, 1.35f),
+                        1f);
+                }
+            }
+            var arr = new Godot.Collections.Array();
+            arr.Resize((int)Mesh.ArrayType.Max);
+            arr[(int)Mesh.ArrayType.Vertex] = verts;
+            arr[(int)Mesh.ArrayType.Normal] = norms;
+            arr[(int)Mesh.ArrayType.TexUV] = uvs;
+            arr[(int)Mesh.ArrayType.Color] = cols;
+            am.AddSurfaceFromArrays(Mesh.PrimitiveType.Triangles, arr);
+            var mat = new StandardMaterial3D
+            {
+                VertexColorUseAsAlbedo = true,
+                DiffuseMode = BaseMaterial3D.DiffuseModeEnum.Toon,
+                CullMode = BaseMaterial3D.CullModeEnum.Disabled,
+                Roughness = 0.78f,
+                TextureFilter = BaseMaterial3D.TextureFilterEnum.LinearWithMipmapsAnisotropic,
+            };
+            if (texMap.TryGetValue(part.TextureIndex, out var ti))
+            {
+                mat.AlbedoTexture = ti.Tex;
+                if (ti.HasSemiAlpha) mat.Transparency = BaseMaterial3D.TransparencyEnum.Alpha;
+                else if (ti.HasAlpha) { mat.Transparency = BaseMaterial3D.TransparencyEnum.AlphaScissor; mat.AlphaScissorThreshold = 0.35f; }
+            }
+            am.SurfaceSetMaterial(surfIdx++, mat);
+        }
+        return surfIdx > 0 ? am : null;
+    }
+
+    /// <summary>
+    /// Builds a textured, cel-shaded 3D battle arena mesh directly from the static room/terrain models of
+    /// <c>STG/STGMAP.BIN</c> slice <paramref name="sliceIndex"/>. For the Filgaia Overworld (<c>slice 0</c>),
+    /// decodes the local 3×3 Planet Filgaia terrain tiles directly from <c>STG/STGOUT.BIN</c>.
+    /// </summary>
+    public ArrayMesh? BuildRetailStageArenaMesh(int sliceIndex, Vector3? focusPos = null)
+    {
+        if (sliceIndex < 0) return null;
+        if (sliceIndex == 0) return BuildRetailOverworldTerrainMesh(focusPos);
+        var cacheKey = (sliceIndex, 0, 0);
+        if (_stageArenaMeshCache.TryGetValue(cacheKey, out ArrayMesh? cached)) return cached;
+        if (Executable is not { } exe || !File.Exists(MapPath)) return null;
+        var map = new Wild3Map(MapPath, exe);
+        if (sliceIndex >= map.Slices.Count) return null;
+        Wild3MapSlice sl = map.Slices[sliceIndex];
+        IReadOnlyList<Wild3StageModel> sms = map.StageModels(sl);
+        if (sms.Count == 0) { _stageArenaMeshCache[cacheKey] = null; return null; }
+        var texMap = BuildStageTextureMap(map, sliceIndex);
+        var selectedParts = new List<Wild3StageModelPart>();
+        foreach (Wild3StageModel sm in sms)
+        {
+            if (!sm.IsStaticRoom || sm.Parts.Count == 0) continue;
+            foreach (Wild3StageModelPart part in sm.Parts)
+                if (!part.IsAdditive && part.Mesh.TriangleCount > 0)
+                    selectedParts.Add(part);
+        }
+        ArrayMesh? built = BuildStagePartsArrayMesh(selectedParts, texMap);
+        if (_stageArenaMeshCache.Count >= 8) _stageArenaMeshCache.Clear();
+        _stageArenaMeshCache[cacheKey] = built;
+        return built;
+    }
 
     /// <summary>Decodes up to <paramref name="maxSeconds"/> of a retail BGM track into a Godot <see cref="AudioStreamWav"/>.</summary>
     public AudioStreamWav? LoadBgmTrack(int trackIndex, int maxSeconds = 0)
@@ -1370,5 +1537,33 @@ public partial class RetailContent : Node
         if (_bgmCache.Count >= 12) _bgmCache.Clear();
         _bgmCache[(trackIndex, maxSeconds)] = wav;
         return wav;
+    }
+
+    public override void _ExitTree()
+    {
+        _stageArenaMeshCache.Clear();
+        _bgmCache.Clear();
+        _icons.Clear();
+        _commandIcons.Clear();
+        _battleCameraCache.Clear();
+        _battleMaps.Clear();
+        _sliceNpcMeshes.Clear();
+        _sliceNpcFrames.Clear();
+        _sliceTextures.Clear();
+        _meshJoints.Clear();
+        _virginiaSeatedMesh = null;
+        Array.Clear(_drifterMeshes);
+        Array.Clear(_drifterWalkFrames);
+        Array.Clear(_drifterIdleFrames);
+        Array.Clear(_drifterRunFrames);
+        Array.Clear(_drifterBattleClips);
+        Array.Clear(_monsterIdleFrames);
+        Array.Clear(_monsterAttackFrames);
+        Array.Clear(_monsterHurtFrames);
+        Array.Clear(_monsterDeathFrames);
+        Array.Clear(_monsterSpecialFrames);
+        Array.Clear(_guardianSummonFrames);
+        Array.Clear(_drifterToolFrames);
+        Array.Clear(_stgObjFrames);
     }
 }
