@@ -393,6 +393,25 @@ public partial class StageScene : Node3D
         RunEvent(hit.Entry);
         return true;
     }
+
+    /// <summary>Uses a Duplicator (#26) from Camp Page 0 against an adjacent <c>EventFlags &amp; 0x0004</c> lock/chest.</summary>
+    public bool UseCampDuplicator()
+    {
+        if (_content.World.GetItemCount(Wild3ItemIds.Duplicator) <= 0)
+        {
+            _campStatus = "No Duplicator in inventory.";
+            RefreshCampMenu();
+            return false;
+        }
+        if (FindKeyItemTargetPoint() is null)
+        {
+            _campStatus = "No sealed lock or chest in front of you.";
+            RefreshCampMenu();
+            return false;
+        }
+        if (CampMenuOpen) ToggleCampMenu();
+        return UseFieldKeyItem(Wild3ItemIds.Duplicator);
+    }
     private float _dialogueRevealChars;
     private string[] _dialoguePages = [];
     private int _dialoguePageIndex;
@@ -4182,7 +4201,7 @@ public partial class StageScene : Node3D
                 if (held.Count > 0) { lines.Add("------------------------------------------------------------------------"); lines.Add("Items: " + string.Join(", ", held)); }
             }
             lines.Add("------------------------------------------------------------------------");
-            lines.Add("[O] Heal  [R1] Boost  [Sel] Row  [L1] Swap  [L2] Reload  [R2] Tent  [Sq] Inn(50G)");
+            lines.Add($"[O] Heal  [R1] Boost  [Sel] Row  [L1] Swap  [L2] Reload  [R2] Tent  [D] Duplicator  [Sq] Inn({_content.World.RetailInnCost()}G)");
         }
         else if (_campPage == 1) // ARM & GUARDIAN MEDIUMS
         {
@@ -4854,6 +4873,7 @@ public partial class StageScene : Node3D
             {
                 if (campKey.Keycode == Key.G) { UseCampGrowthEgg(); GetViewport().SetInputAsHandled(); return; }
                 if (campKey.Keycode == Key.T) { UseCampTeleportOrb(1); GetViewport().SetInputAsHandled(); return; }
+                if (campKey.Keycode == Key.D) { UseCampDuplicator(); GetViewport().SetInputAsHandled(); return; }
             }
             if (_campPage == 1 && @event is InputEventKey { Pressed: true } armKey)
             {
