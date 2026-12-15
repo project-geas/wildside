@@ -165,6 +165,8 @@ public partial class RetailContent : Node
         BattleEffects = null;
         StageAnimations = null;
         OverworldAnimations = null;
+        _cachedMap = null;
+        _stageTextureMapCache.Clear();
         try
         {
             var installation = new RetailInstallation(GlobalRoot);
@@ -340,10 +342,19 @@ public partial class RetailContent : Node
     public IReadOnlyList<Wild3PictureSheet>? LoadAttractPictures() => LoadSlicePictures(904);
 
     /// <summary>Reads the pictures a map slice carries, such as the D50 opening's clouds and captions in slice 905.</summary>
+    private Wild3Map? _cachedMap;
+    private readonly Dictionary<int, Dictionary<int, (ImageTexture Tex, bool HasAlpha, bool HasSemiAlpha)>> _stageTextureMapCache = [];
+
+    private Wild3Map? GetCachedMap()
+    {
+        if (_cachedMap is not null) return _cachedMap;
+        if (Executable is not { } exe || !File.Exists(MapPath)) return null;
+        return _cachedMap = new Wild3Map(MapPath, exe);
+    }
+
     public IReadOnlyList<Wild3PictureSheet>? LoadSlicePictures(int slice)
     {
-        if (Executable is not { } exe || !File.Exists(MapPath)) return null;
-        var map = new Wild3Map(MapPath, exe);
+        if (GetCachedMap() is not { } map) return null;
         return slice >= 0 && slice < map.Slices.Count ? map.Pictures(map.Slices[slice]) : null;
     }
 
@@ -1382,10 +1393,10 @@ public partial class RetailContent : Node
             if (!File.Exists(outPath)) return null;
             _cachedStgOutBytes = File.ReadAllBytes(outPath);
         }
-        var map = new Wild3Map(MapPath, exe);
+        if (GetCachedMap() is not { } map) return null;
         // Slice 902 holds all 40 sunlit Filgaia Overworld terrain textures (1..40: golden sand, canyon rock, plateaus, Sea of Sand).
         int texSlice = map.Slices.Count > 902 ? 902 : 0;
-        var texMap = BuildStageTextureMap(map, texSlice);
+        var texMap = GetCachedStageTextureMap(map, texSlice);
         var selectedParts = new List<Wild3StageModelPart>();
         for (int oz = -1; oz <= 1; oz++)
         {
@@ -1403,6 +1414,15 @@ public partial class RetailContent : Node
         ArrayMesh? built = BuildStagePartsArrayMesh(selectedParts, texMap);
         if (_stageArenaMeshCache.Count >= 8) _stageArenaMeshCache.Clear();
         _stageArenaMeshCache[cacheKey] = built;
+        return built;
+    }
+
+    private Dictionary<int, (ImageTexture Tex, bool HasAlpha, bool HasSemiAlpha)> GetCachedStageTextureMap(Wild3Map map, int sliceIndex)
+    {
+        if (_stageTextureMapCache.TryGetValue(sliceIndex, out var cached)) return cached;
+        if (_stageTextureMapCache.Count >= 4) _stageTextureMapCache.Clear();
+        var built = BuildStageTextureMap(map, sliceIndex);
+        _stageTextureMapCache[sliceIndex] = built;
         return built;
     }
 
@@ -1500,8 +1520,7 @@ public partial class RetailContent : Node
         if (sliceIndex == 0) return BuildRetailOverworldTerrainMesh(focusPos);
         var cacheKey = (sliceIndex, 0, 0);
         if (_stageArenaMeshCache.TryGetValue(cacheKey, out ArrayMesh? cached)) return cached;
-        if (Executable is not { } exe || !File.Exists(MapPath)) return null;
-        var map = new Wild3Map(MapPath, exe);
+        if (GetCachedMap() is not { } map) return null;
         if (sliceIndex >= map.Slices.Count) return null;
         Wild3MapSlice sl = map.Slices[sliceIndex];
         IReadOnlyList<Wild3StageModel> sms = map.StageModels(sl);
@@ -1529,11 +1548,10 @@ public partial class RetailContent : Node
     {
         if (poolModel < 0) return null;
         if (_overworldLandmarkMeshCache.TryGetValue(poolModel, out ArrayMesh? cached)) return cached;
-        if (Executable is not { } exe || !File.Exists(MapPath)) return null;
-        var map = new Wild3Map(MapPath, exe);
+        if (GetCachedMap() is not { } map) return null;
         if (map.Slices.Count == 0) return null;
         Wild3MapSlice sl = map.Slices[0];
-        var texMap = BuildStageTextureMap(map, 0);
+        var texMap = GetCachedStageTextureMap(map, 0);
         var parts = new List<Wild3StageModelPart>();
         foreach (Wild3StageModel sm in map.StageModels(sl))
         {
@@ -1574,6 +1592,8 @@ public partial class RetailContent : Node
     {
         _stageArenaMeshCache.Clear();
         _overworldLandmarkMeshCache.Clear();
+        _stageTextureMapCache.Clear();
+        _cachedMap = null;
         _bgmCache.Clear();
         _icons.Clear();
         _commandIcons.Clear();
