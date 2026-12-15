@@ -3036,6 +3036,32 @@ public partial class StageSceneContracts : Node
                 await Frames(1);
             }
 
+            // Live BattleScene retail BGM routing (SCUS_972.03 0x00165740, 0x00234628, 0x0018A08C): tracks 85/83/28 and V[109]/V[111].
+            {
+                var rcBgm = GetNode<Runtime.RetailContent>("/root/RetailContent");
+                int prevV109 = rcBgm.World.ScriptRegisters[Wild3World.VictoryBgmRegister];
+                int prevV111 = rcBgm.World.ScriptRegisters[Wild3World.BattleBgmRegister];
+                rcBgm.World.ScriptRegisters[Wild3World.VictoryBgmRegister] = 0;
+                rcBgm.World.ScriptRegisters[Wild3World.BattleBgmRegister] = 0;
+                var bgmBattle = GD.Load<PackedScene>(Scenes.Battle.BattleScene.Scene).Instantiate<Scenes.Battle.BattleScene>();
+                AddChild(bgmBattle);
+                await Frames(1);
+                bgmBattle.StartEncounter(Wild3EncounterInitiative.Normal, 0, [0]);
+                if (bgmBattle.CurrentBgmTrack != Wild3BgmArchive.NormalBattleTrack)
+                    throw new InvalidOperationException($"Normal battle played track {bgmBattle.CurrentBgmTrack}, expected retail {Wild3BgmArchive.NormalBattleTrack}.");
+                bgmBattle.StartEncounter(Wild3EncounterInitiative.Normal, 35, [360]); // Retail boss formation 35 (FormationIsBoss)
+                if (bgmBattle.CurrentBgmTrack != Wild3BgmArchive.BossBattleTrack)
+                    throw new InvalidOperationException($"Boss battle played track {bgmBattle.CurrentBgmTrack}, expected retail {Wild3BgmArchive.BossBattleTrack}.");
+                rcBgm.World.ScriptRegisters[Wild3World.BattleBgmRegister] = 82;
+                bgmBattle.StartEncounter(Wild3EncounterInitiative.Normal, 0, [0]);
+                if (bgmBattle.CurrentBgmTrack != 82)
+                    throw new InvalidOperationException($"V[111]=82 battle override played track {bgmBattle.CurrentBgmTrack}, expected 82.");
+                bgmBattle.QueueFree();
+                await Frames(1);
+                rcBgm.World.ScriptRegisters[Wild3World.VictoryBgmRegister] = prevV109;
+                rcBgm.World.ScriptRegisters[Wild3World.BattleBgmRegister] = prevV111;
+            }
+
             GD.Print("STAGE_SCENE_CONTRACTS_OK: the colour table, the stage containers, the world map and the field the game enters read from the installed disc");
             GetTree().Quit(0);
         }

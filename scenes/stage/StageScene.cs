@@ -3351,18 +3351,7 @@ public partial class StageScene : Node3D
             if (_content.World.SetTransport(next))
             {
                 SyncFieldTransportVisual();
-                if (InOverworld && _audio is not null)
-                {
-                    int track = next switch
-                    {
-                        Wild3Transport.Horse => 5,
-                        Wild3Transport.Sandcraft => 6,
-                        Wild3Transport.Lombardia => 7,
-                        _ => 3,
-                    };
-                    if (_content.LoadBgmTrack(track, maxSeconds: 0) is { } bgm)
-                        _audio.PlayMusic(bgm, $"bgm:{track}", _content.EffectiveBgmVolumeLinear);
-                }
+                if (InOverworld) PlayOverworldTransportBgm(next);
                 RefreshEcnHud();
                 return next;
             }
@@ -3627,7 +3616,19 @@ public partial class StageScene : Node3D
         _name.Text = "Filgaia Overworld";
         ShowChapterTitleCard("FILGAIA OVERWORLD", "Use Radar [L2] to Reveal Hidden Landmarks");
         SpawnOverworldLandmarks3D();
+        PlayOverworldTransportBgm(_content.World.ActiveTransport);
         RefreshEcnHud();
+    }
+
+    /// <summary>Plays the retail Filgaia Overworld BGM for <paramref name="transport"/> (<c>SCUS_972.03 0x00139790..0x0013A750</c>) and records <c>V[110]</c>.</summary>
+    private void PlayOverworldTransportBgm(Wild3Transport transport)
+    {
+        int track = _content.World.ResolveOverworldBgm(transport);
+        if (track < 0) return;
+        WriteScriptRegister(Wild3World.StageBgmRegister, track);
+        _content.World.UnlockMusicBoxTrack(track);
+        if (_audio is not null && _content.LoadBgmTrack(track, maxSeconds: 0) is { } bgm)
+            _audio.PlayMusic(bgm, $"bgm:{track}", _content.EffectiveBgmVolumeLinear);
     }
 
     /// <summary>
@@ -5701,7 +5702,8 @@ public partial class StageScene : Node3D
         // a battle starts the passes' count again (0x1381B8)
         _encounterPasses = 0;
         RefreshEcnHud();
-        _audio?.SuspendMusic();
+        int btlBgmReg = _content.World.ScriptRegisters[Wild3World.BattleBgmRegister];
+        if (btlBgmReg == 0 || (btlBgmReg & 0xFF) != 255) _audio?.SuspendMusic();
         if (_compassPanel is not null) _compassPanel.Visible = false;
         if (_ecnLabel is not null) _ecnLabel.Visible = false;
         // the field's last picture, which the battle opens by shattering (skip dummy texture fetch in headless mode)
@@ -5874,6 +5876,30 @@ public partial class StageScene : Node3D
 
     private void ResumeStageMusicAfterBattle()
     {
+        // SCUS_972.03 0x00164B30..0x00164B84: clear Flag[2043], honor Flag[2036] suppress, and restore V[110] stage BGM.
+        int restoreTrack = _content.World.ConsumeStageBgmRestoreAfterBattle();
+        if (restoreTrack < 0)
+        {
+            _audio?.DiscardSuspendedMusic();
+            return;
+        }
+        if (restoreTrack > 0)
+        {
+            _content.World.UnlockMusicBoxTrack(restoreTrack);
+            if (_audio is { MusicSuspended: true } && _audio.MusicKey == $"bgm:{restoreTrack}")
+            {
+                _audio.ResumeMusic();
+                _audio.FadeMusic(_content.EffectiveBgmVolumeLinear, ticks: 1);
+                _audio.AdvancePresentation();
+                return;
+            }
+            _audio?.DiscardSuspendedMusic();
+            if (_audio is not null && _content.LoadBgmTrack(restoreTrack, maxSeconds: 0) is { } stageBgm)
+            {
+                _audio.PlayMusic(stageBgm, $"bgm:{restoreTrack}", _content.EffectiveBgmVolumeLinear);
+                return;
+            }
+        }
         if (_audio is { MusicSuspended: true })
         {
             _audio.ResumeMusic();

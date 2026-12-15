@@ -1409,6 +1409,13 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
     private int _activeMember;
     private AudioDirector? _audio;
     private int _currentBgmTrack = -1;
+    private int _lastPlayedBgmTrack = -1;
+
+    /// <summary>Active battle combat BGM track ID (restored on Gimel Coin retry), or -1 if preserving stage BGM (<c>V[111] == 255</c>).</summary>
+    public int CurrentBgmTrack => _currentBgmTrack;
+
+    /// <summary>Most recent BGM track ID played by this battle scene (battle, phase shift, victory, or defeat), or -1 if unchanged.</summary>
+    public int LastPlayedBgmTrack => _lastPlayedBgmTrack;
     private Node3D? _retailArenaNode;
     private CommandExecutor<Wild3Battle, Wild3BattleRoundAction>? _combatExecutor;
     private IReadOnlyList<string> _lastExecutedRoundLog = [];
@@ -2240,7 +2247,12 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
         _retailCameraShots = _content.LoadBattleCameraShots(monsterIds[0]);
         _retailCameraShotIndex = 0;
         _queuedCommands.Clear();
-        PlayBgmTrack(Battle.IsBossBattle ? 12 : 10);
+        int currentStageTrack = -1;
+        if (_audio is { MusicKey: string key } && key.StartsWith("bgm:", StringComparison.Ordinal) && int.TryParse(key.AsSpan(4), out int parsedTrack))
+            currentStageTrack = parsedTrack;
+        int battleTrack = _content.World.ResolveBattleBgm(Battle, currentStageTrack);
+        _currentBgmTrack = battleTrack;
+        if (battleTrack >= 0) PlayBgmTrack(battleTrack, updateCombatTrack: true);
         string initTag = Battle.Initiative switch
         {
             Wild3EncounterInitiative.Preemptive => "PREEMPTIVE STRIKE! ",
@@ -2353,7 +2365,11 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
     private string FormatVictoryText(string actionText)
     {
         if (Battle is not { } battle) return actionText;
-        PlayBgmTrack(11);
+        int victoryTrack = _content.World.ResolveVictoryBgm();
+        if (victoryTrack >= 0)
+            PlayBgmTrack(victoryTrack, updateCombatTrack: false);
+        else if (victoryTrack == -1)
+            _audio?.StopMusic();
         var lines = new List<string>
         {
             $"{actionText} VICTORY! [Grade {battle.BattleGrade}]",
@@ -2692,7 +2708,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
         string poisonText = poisonDmg > 0 ? $" (Poison -{poisonDmg})" : "";
         if (battle.Outcome == Wild3BattleOutcome.Defeat)
         {
-            _audio?.StopMusic();
+            PlayBgmTrack(Wild3BgmArchive.DefeatTrack, updateCombatTrack: false);
             int coins = _content?.World.GetItemCount(Wild3ItemIds.GimelCoin) ?? 0;
             _logLabel.Text = coins > 0 ? $"DEFEAT! Press Circle to retry with Gimel Coin ({coins} left)." : "DEFEAT! Press Circle to exit.";
         }
@@ -3763,6 +3779,15 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
             ShowProjectedPopup($"FORM {battle.LastTransformedFormIndex + 1}!", new Color(1f, 0.85f, 0.28f), sPos);
             ShowActionName($"{shifted.Name}: FORM {battle.LastTransformedFormIndex + 1}!");
             PlayBattleSfx(2);
+            int phaseTrack = Wild3BgmArchive.BeatricePhaseTrack(shifted.MonsterId);
+            if (phaseTrack < 0 && shifted.Name.Contains("Beatrice", StringComparison.OrdinalIgnoreCase))
+                phaseTrack = Wild3BgmArchive.BeatricePhaseTrack(120 + battle.LastTransformedFormIndex * 2);
+            if (phaseTrack >= 0)
+            {
+                if (Wild3World.BattleBgmRegister < _content.World.ScriptRegisters.Count)
+                    _content.World.ScriptRegisters[Wild3World.BattleBgmRegister] = phaseTrack;
+                PlayBgmTrack(phaseTrack, updateCombatTrack: true);
+            }
             if (_impactBurst3D is not null)
             {
                 _impactBurst3D.Position = sPos + new Vector3(0f, 5.2f, 0f);
@@ -4106,7 +4131,10 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
             if (battle.Outcome == Wild3BattleOutcome.Victory)
                 _logLabel.Text = FormatVictoryText(summary);
             else if (battle.Outcome == Wild3BattleOutcome.Defeat)
+            {
+                PlayBgmTrack(Wild3BgmArchive.DefeatTrack, updateCombatTrack: false);
                 _logLabel.Text = $"{summary} Party defeated...";
+            }
             else
                 _logLabel.Text = string.Join("  ", log.Count > 2 ? [log[^2], log[^1]] : log);
             RefreshView();
@@ -5001,9 +5029,11 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
         new(0.45f, 0.72f, 0.96f), new(0.38f, 0.88f, 0.62f),
     ];
 
-    private void PlayBgmTrack(int trackIndex)
+    private void PlayBgmTrack(int trackIndex, bool updateCombatTrack = true)
     {
-        _currentBgmTrack = trackIndex;
+        if (updateCombatTrack) _currentBgmTrack = trackIndex;
+        _lastPlayedBgmTrack = trackIndex;
+        _content.World.UnlockMusicBoxTrack(trackIndex);
         if (_content.LoadBgmTrack(trackIndex, maxSeconds: 0) is not { } bgm) return;
         _audio?.PlayMusic(bgm, $"bgm:{trackIndex}", _content.EffectiveBgmVolumeLinear);
     }

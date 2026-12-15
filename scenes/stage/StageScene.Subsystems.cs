@@ -381,8 +381,10 @@ public partial class StageScene
         int trackId = Math.Clamp(_subsystemSelection, 0, Wild3BgmArchive.TrackCount - 1);
         if (_content.LoadBgmTrack(trackId, maxSeconds: 0) is { } stream && _audio is not null)
         {
+            _content.World.UnlockMusicBoxTrack(trackId);
             _audio.PlayMusic(stream, $"bgm:{trackId}", _content.EffectiveBgmVolumeLinear);
-            _subsystemStatus = $"Playing Retail BGM Track #{trackId:D2}...";
+            string label = _content.Bgm?.MusicBoxLabel(trackId) is { } mb ? $" ({mb})" : "";
+            _subsystemStatus = $"Playing Retail BGM #{trackId:D3}{label}...";
             RefreshSubsystemOverlay();
             return true;
         }
@@ -690,7 +692,10 @@ public partial class StageScene
                 for (int t = mStart; t < mEnd; t++)
                 {
                     string mark = t == _subsystemSelection ? ">" : " ";
-                    lines.Add($"{mark} Track #{t:D2}  (BGM/BGM{t:D2}.BIN)");
+                    string retailLabel = _content.Bgm?.MusicBoxLabel(t) ?? $"TRACK_{t:D3}";
+                    string heard = _content.World.IsMusicBoxTrackUnlocked(t) ? "*" : " ";
+                    string dur = TimeSpan.FromSeconds(_content.GetBgmTrackDuration(t)).ToString(@"mm\:ss");
+                    lines.Add($"{mark}{heard} #{t:D3}  {retailLabel,-12}  ({dur})");
                 }
                 lines.Add("");
                 lines.Add("[Up/Dn] Track  [O] Play  [Sq] Stop  [Tri] Exit");

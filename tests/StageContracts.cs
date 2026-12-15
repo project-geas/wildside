@@ -2329,6 +2329,93 @@ public partial class StageContracts : Node
             if ((executable.ItemRecords[0].Flags1 & 0x40) != 0 || (executable.ItemRecords[95].Flags1 & 0x40) == 0)
                 throw new InvalidOperationException("SCUS_972.03 item table key-item bit (Flags1 & 0x40) mismatch for Heal Berry (0) vs Migrant Seal (95).");
 
+            // Retail BGM routing (SCUS_972.03 0x001768A0, 0x001A0480, 0x00165740, 0x00164B30, 0x00139790, 0x00234628, 0x0029B780).
+            {
+                var bgmWorld = new Wild3World(Wild3World.RetailFlagCount);
+                if (bgmWorld.ResolveOverworldBgm(Wild3Transport.Foot) != 9
+                    || bgmWorld.ResolveOverworldBgm(Wild3Transport.Horse) != 10
+                    || bgmWorld.ResolveOverworldBgm(Wild3Transport.Sandcraft) != 10
+                    || bgmWorld.ResolveOverworldBgm(Wild3Transport.Lombardia) != 58)
+                    throw new InvalidOperationException("ResolveOverworldBgm did not return retail tracks 9/10/10/58.");
+                bgmWorld[Wild3World.OverworldLateStateBgmFlag] = 1;
+                if (bgmWorld.ResolveOverworldBgm(Wild3Transport.Foot) != -1)
+                    throw new InvalidOperationException("Flag[128]=1 without Flag[2474]=1 must suppress Overworld BGM.");
+                bgmWorld[Wild3World.OverworldBgmOverrideFlag] = 1;
+                if (bgmWorld.ResolveOverworldBgm(Wild3Transport.Lombardia) != 58)
+                    throw new InvalidOperationException("Flag[2474]=1 must restore Overworld BGM selection.");
+
+                var dummyEnemy = new Wild3Enemy("Gob", 1, 100, 10, 5, 10, 10, 0, 0, 10, 10);
+                var normalBattle = new Wild3Battle(0, bgmWorld, [dummyEnemy], isBossBattle: false, initiative: Wild3EncounterInitiative.Normal);
+                var ambushBattle = new Wild3Battle(0, bgmWorld, [dummyEnemy], isBossBattle: false, initiative: Wild3EncounterInitiative.Ambush);
+                var bossBattle = new Wild3Battle(0, bgmWorld, [dummyEnemy], isBossBattle: true);
+                if (bgmWorld.ResolveBattleBgm(normalBattle) != 85
+                    || bgmWorld.ResolveBattleBgm(ambushBattle) != 84
+                    || bgmWorld.ResolveBattleBgm(bossBattle) != 83)
+                    throw new InvalidOperationException("ResolveBattleBgm default tracks did not match retail 85/84/83.");
+                bgmWorld.UnlockTransport(Wild3Transport.Sandcraft);
+                bgmWorld.SetTransport(Wild3Transport.Sandcraft);
+                var scBattle = new Wild3Battle(0, bgmWorld, [dummyEnemy], isBossBattle: false);
+                bgmWorld.UnlockTransport(Wild3Transport.Lombardia);
+                bgmWorld.SetTransport(Wild3Transport.Lombardia);
+                var lombBattle = new Wild3Battle(0, bgmWorld, [dummyEnemy], isBossBattle: false);
+                bgmWorld.SetTransport(Wild3Transport.Foot);
+                if (bgmWorld.ResolveBattleBgm(scBattle) != 75 || bgmWorld.ResolveBattleBgm(lombBattle) != 76)
+                    throw new InvalidOperationException("ResolveBattleBgm vehicle tracks did not match retail 75/76.");
+                bgmWorld.ScriptRegisters[Wild3World.BattleBgmRegister] = 82;
+                if (bgmWorld.ResolveBattleBgm(normalBattle) != 82)
+                    throw new InvalidOperationException("V[111] battle BGM override failed.");
+                bgmWorld.ScriptRegisters[Wild3World.BattleBgmRegister] = 255;
+                if (bgmWorld.ResolveBattleBgm(normalBattle, currentPlayingTrack: 24) != -1
+                    || bgmWorld.ScriptRegisters[Wild3World.BattleBgmRegister] != 24)
+                    throw new InvalidOperationException("V[111]==255 must keep current stage BGM (-1) and record current track.");
+                bgmWorld.ScriptRegisters[Wild3World.BattleBgmRegister] = 0;
+
+                if (bgmWorld.ResolveVictoryBgm() != 28)
+                    throw new InvalidOperationException("Default victory BGM must be retail track 28.");
+                bgmWorld.ScriptRegisters[Wild3World.VictoryBgmRegister] = 254;
+                if (bgmWorld.ResolveVictoryBgm() != -2)
+                    throw new InvalidOperationException("V[109]==254 must keep current BGM (-2).");
+                bgmWorld.ScriptRegisters[Wild3World.VictoryBgmRegister] = 255;
+                if (bgmWorld.ResolveVictoryBgm() != -1)
+                    throw new InvalidOperationException("V[109]==255 must stop BGM silently (-1).");
+                if (Wild3BgmArchive.BeatricePhaseTrack(120) != 69 || Wild3BgmArchive.BeatricePhaseTrack(122) != 70
+                    || Wild3BgmArchive.BeatricePhaseTrack(124) != 71 || Wild3BgmArchive.BeatricePhaseTrack(126) != 72
+                    || Wild3BgmArchive.BeatricePhaseTrack(128) != 67)
+                    throw new InvalidOperationException("Beatrice phase BGM table did not match SCUS_972.03 0x0029B780..0x0029B83C.");
+
+                // Op 0x1B (OpPlayBgm): play track 24 -> V[110]=24 & Flag[3968+24]=1; fast fade (b2=0x40) -> StopSound(pan=30) keeping V[110]; 0xFF -> reloads V[110]=24; b2=0x02 -> records V[110] silently.
+                byte[] bgmScript =
+                [
+                    0x1B, 24, 0x00, 0x00,
+                    0x1B, 0x00, 0x00, 0x40,
+                    0x1B, 0xFF, 0x00, 0x00,
+                    0x1B, 26, 0x00, 0x02,
+                    0x02,
+                ];
+                var bgmHost = new Wild3Host(bgmWorld, null, null, null, [], []);
+                var bgmVm = new Wild3EventVm(world: bgmWorld);
+                ScriptMachine bgmMach = bgmVm.Create(bgmHost);
+                bgmMach.Start(new ScriptProgram("bgm_test", "event", 0, bgmScript, [0], 0), 0);
+                bgmMach.Run();
+                if (!bgmWorld.IsMusicBoxTrackUnlocked(24))
+                    throw new InvalidOperationException("OpPlayBgm(24) did not set Flag[3968+24].");
+                if (bgmHost.PlayedSounds.Count != 2 || bgmHost.PlayedSounds[0].Sound != 24 || bgmHost.PlayedSounds[1].Sound != 24)
+                    throw new InvalidOperationException($"OpPlayBgm expected 2 plays of track 24 (initial + 0xFF restore), got {bgmHost.PlayedSounds.Count}.");
+                if (bgmHost.StoppedSounds.Count != 1 || bgmHost.StoppedSounds[0].Bank != 1 || bgmHost.StoppedSounds[0].Pan != 30)
+                    throw new InvalidOperationException("OpPlayBgm fast fade-out (b2=0x40) did not emit StopSound(bank=1, pan=30).");
+                if (bgmWorld.ScriptRegisters[Wild3World.StageBgmRegister] != 0x02001A)
+                    throw new InvalidOperationException($"OpPlayBgm silent-store (b2=0x02) wrote V[110]=0x{bgmWorld.ScriptRegisters[Wild3World.StageBgmRegister]:X}, expected 0x02001A.");
+
+                // Post-battle stage BGM restore (SCUS_972.03 0x00164B30..0x00164B84).
+                bgmWorld[Wild3World.BattleStartedFlag] = 1;
+                bgmWorld[Wild3World.StageBgmRestoreSuppressFlag] = 1;
+                if (bgmWorld.ConsumeStageBgmRestoreAfterBattle() != -1 || bgmWorld[Wild3World.StageBgmRestoreSuppressFlag] != 0 || bgmWorld[Wild3World.BattleStartedFlag] != 0)
+                    throw new InvalidOperationException("Flag[2036]=1 must suppress stage BGM restore and clear Flag[2036] & Flag[2043].");
+                bgmWorld.ScriptRegisters[Wild3World.StageBgmRegister] = 24;
+                if (bgmWorld.ConsumeStageBgmRestoreAfterBattle() != 24)
+                    throw new InvalidOperationException("ConsumeStageBgmRestoreAfterBattle must return V[110]=24 when unsuppressed.");
+            }
+
             GD.Print($"STAGE_CONTRACTS_OK: {stages.Count} stage modules and the event data header read from the installed disc; "
                 + $"{scriptHeaders.Count} script headers and {programGroups.Count} programs; "
                 + $"{eventData.Images.Count} stage images; the first holds {worldScript.Instructions.Count} instructions and {eventImage.Records.Count} records, {withText} of them with the game's own text; "

@@ -1653,6 +1653,19 @@ public sealed class Wild3World(int valueCount)
     public const int BattleTurnsRegister = 101;
     public const int BattleResultRegister = 108;
     public const int BattleResetRegister = 109;
+    /// <summary>Retail Victory BGM register (<c>V[109]</c>, <c>SCUS_972.03 0x0066B424</c>): <c>254</c>=keep current BGM, <c>255</c>=silent stop, else track 28.</summary>
+    public const int VictoryBgmRegister = BattleResetRegister;
+    /// <summary>Retail Stage/Field BGM command register (<c>V[110]</c>, <c>SCUS_972.03 0x0066B428</c>).</summary>
+    public const int StageBgmRegister = 110;
+    /// <summary>Retail Battle BGM override register (<c>V[111]</c>, <c>SCUS_972.03 0x0066B42C</c>): <c>0</c>=default, <c>255</c>=keep stage BGM, else track ID.</summary>
+    public const int BattleBgmRegister = 111;
+    /// <summary>Retail flag (<c>Flag[2036]</c>, <c>SCUS_972.03 0x00164B38</c>) suppressing automatic stage BGM restore after battle.</summary>
+    public const int StageBgmRestoreSuppressFlag = 2036;
+    /// <summary>Retail Overworld world-state flags (<c>Flag[128]</c> / <c>Flag[2474]</c>, <c>SCUS_972.03 0x001397A0..0x0013A750</c>) gating Overworld transport BGM.</summary>
+    public const int OverworldLateStateBgmFlag = 128;
+    public const int OverworldBgmOverrideFlag = 2474;
+    /// <summary>Base game flag for unlocked EX File Music Box tracks (<c>Flag[3968 + trackId]</c>, <c>SCUS_972.03 0x001A0600</c>).</summary>
+    public const int MusicBoxUnlockFlagBase = Wild3BgmArchive.MusicBoxUnlockFlagBase;
 
     /// <summary>True while a Gunner's Heaven Arena match is active (<c>Flag[645] != 0</c>, <c>SCUS_972.03 0x00232E14</c>).</summary>
     public bool IsGunnerArenaActive =>
@@ -1674,6 +1687,98 @@ public sealed class Wild3World(int valueCount)
             ScriptRegisters[BattleTurnsRegister] = Math.Max(0, turnsElapsed);
         if (BattleCountRegister < ScriptRegisters.Count)
             ScriptRegisters[BattleCountRegister]++;
+    }
+
+    /// <summary>Records track <paramref name="trackId"/> as heard in the retail EX File Music Box (<c>Flag[3968 + trackId] = 1</c>).</summary>
+    public void UnlockMusicBoxTrack(int trackId)
+    {
+        if (trackId < 0 || trackId >= Wild3BgmArchive.TrackCount) return;
+        int flag = MusicBoxUnlockFlagBase + trackId;
+        if (flag >= 0 && flag < _values.Length) _values[flag] = 1;
+    }
+
+    /// <summary>True when track <paramref name="trackId"/> has been heard and unlocked in the retail EX File Music Box (<c>Flag[3968 + trackId] != 0</c>).</summary>
+    public bool IsMusicBoxTrackUnlocked(int trackId)
+    {
+        if (trackId < 0 || trackId >= Wild3BgmArchive.TrackCount) return false;
+        int flag = MusicBoxUnlockFlagBase + trackId;
+        return flag >= 0 && flag < _values.Length && _values[flag] != 0;
+    }
+
+    /// <summary>
+    /// Resolves the retail Filgaia Overworld BGM for <paramref name="transport"/> (<c>SCUS_972.03 0x00139790..0x0013A750</c>),
+    /// returning <c>-1</c> when suppressed by late-game world state (<c>Flag[128] != 0 &amp;&amp; Flag[2474] == 0</c>).
+    /// </summary>
+    public int ResolveOverworldBgm(Wild3Transport transport)
+    {
+        bool lateWorld = OverworldLateStateBgmFlag < _values.Length && _values[OverworldLateStateBgmFlag] != 0;
+        bool overrideAllowed = OverworldBgmOverrideFlag < _values.Length && _values[OverworldBgmOverrideFlag] != 0;
+        if (lateWorld && !overrideAllowed) return -1;
+        return transport switch
+        {
+            Wild3Transport.Horse => Wild3BgmArchive.OverworldHorseTrack,
+            Wild3Transport.Sandcraft => Wild3BgmArchive.OverworldSandcraftTrack,
+            Wild3Transport.Lombardia => Wild3BgmArchive.OverworldLombardiaTrack,
+            _ => Wild3BgmArchive.OverworldFootTrack,
+        };
+    }
+
+    /// <summary>
+    /// Resolves the retail battle BGM track (<c>SCUS_972.03 0x00165740..0x00165864</c>): honors <c>V[111]</c> overrides
+    /// (<c>255</c> preserves the currently playing stage BGM and returns <c>-1</c>), then Sandcraft (<c>75</c>),
+    /// Lombardia (<c>76</c>), Boss / Gunner's Heaven (<c>83</c>), Ambush (<c>84</c>), and Normal (<c>85</c>).
+    /// </summary>
+    public int ResolveBattleBgm(Wild3Battle battle, int currentPlayingTrack = -1)
+    {
+        int overrideVal = BattleBgmRegister < ScriptRegisters.Count ? ScriptRegisters[BattleBgmRegister] : 0;
+        if (overrideVal != 0)
+        {
+            int low = overrideVal & 0xFF;
+            if (low == 255)
+            {
+                ScriptRegisters[BattleBgmRegister] = currentPlayingTrack >= 0 ? currentPlayingTrack : 255;
+                return -1;
+            }
+            if (low > 0 && low < Wild3BgmArchive.TrackCount) return low;
+        }
+        if (battle.IsSandcraftBattle) return Wild3BgmArchive.SandcraftBattleTrack;
+        if (battle.IsLombardiaBattle) return Wild3BgmArchive.LombardiaBattleTrack;
+        if (battle.IsBossBattle || IsGunnerArenaActive) return Wild3BgmArchive.BossBattleTrack;
+        if (battle.Initiative == Wild3EncounterInitiative.Ambush) return Wild3BgmArchive.AmbushBattleTrack;
+        return Wild3BgmArchive.NormalBattleTrack;
+    }
+
+    /// <summary>
+    /// Resolves the retail victory BGM action (<c>SCUS_972.03 0x00234628..0x00234664</c>):
+    /// returns <c>-2</c> when <c>V[109] == 254</c> (keep battle BGM playing), <c>-1</c> when <c>V[109] == 255</c>
+    /// (stop battle BGM silently), or <see cref="Wild3BgmArchive.VictoryTrack"/> (<c>28</c>).
+    /// </summary>
+    public int ResolveVictoryBgm()
+    {
+        int v109 = VictoryBgmRegister < ScriptRegisters.Count ? ScriptRegisters[VictoryBgmRegister] : 0;
+        if (v109 == 254) return -2;
+        if (v109 == 255) return -1;
+        return Wild3BgmArchive.VictoryTrack;
+    }
+
+    /// <summary>
+    /// Resolves the stage BGM track to restore upon returning from battle (<c>SCUS_972.03 0x00164B30..0x00164B84</c>):
+    /// clears <c>Flag[2043]</c>, honors and clears <c>Flag[2036]</c> (returning <c>-1</c> when suppressed),
+    /// and otherwise returns <c>V[110] &amp; 0xFF</c> when valid (or <c>0</c> if unset).
+    /// </summary>
+    public int ConsumeStageBgmRestoreAfterBattle()
+    {
+        if (BattleStartedFlag < _values.Length) _values[BattleStartedFlag] = 0;
+        if (StageBgmRestoreSuppressFlag < _values.Length && _values[StageBgmRestoreSuppressFlag] != 0)
+        {
+            _values[StageBgmRestoreSuppressFlag] = 0;
+            return -1;
+        }
+        int cmd = StageBgmRegister < ScriptRegisters.Count ? ScriptRegisters[StageBgmRegister] : 0;
+        if ((cmd & 0x00E20000) != 0) return -1;
+        int track = cmd & 0xFF;
+        if (track == 255) return -1;
+        return track > 0 && track < Wild3BgmArchive.TrackCount ? track : 0;
     }
 
     /// <summary>
