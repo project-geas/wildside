@@ -1388,10 +1388,20 @@ public partial class TitleSequence : Control
         PlaySfx(7);
     }
 
+    private static void ReleaseMovieAudio(MoviePlayer movie)
+    {
+        if (movie.GetNodeOrNull<AudioStreamPlayer>("Sound") is { } sound)
+        {
+            sound.Stop();
+            sound.Stream = null;
+        }
+    }
+
     private void FinishActiveMovie()
     {
         if (Movie is { } movie)
         {
+            ReleaseMovieAudio(movie);
             movie.QueueFree();
             Movie = null;
         }
@@ -1493,6 +1503,7 @@ public partial class TitleSequence : Control
 
     public override void _ExitTree()
     {
+        if (Movie is { } movie) ReleaseMovieAudio(movie);
         _audio?.StopMusic();
     }
 }

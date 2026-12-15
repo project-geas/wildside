@@ -2010,7 +2010,6 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
     private void BuildPartyDrifters3D()
     {
         // 4 stylized cel-lit 3D drifters (Virginia, Jet, Clive, Gallows) with signature western coats, hats/hair, and ARM silhouettes.
-        Color[] coatColors = [new(0.46f, 0.22f, 0.72f), new(0.72f, 0.42f, 0.18f), new(0.24f, 0.36f, 0.56f), new(0.20f, 0.54f, 0.44f)];
         Color[] hairColors = [new(0.56f, 0.28f, 0.14f), new(0.92f, 0.78f, 0.36f), new(0.22f, 0.20f, 0.22f), new(0.46f, 0.22f, 0.16f)];
         var skinMat = CreateCelMaterial(new Color(0.96f, 0.80f, 0.68f), 0.12f);
         var gunMetalMat = CreateCelMaterial(new Color(0.32f, 0.35f, 0.42f), 0.08f);
@@ -2049,16 +2048,6 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                     Scale = new Vector3(sc, sc, sc),
                     Position = new Vector3(-cx * sc, -bounds.Position.Y * sc, -cz * sc),
                     RotationDegrees = Vector3.Zero,
-                });
-            }
-            else
-            {
-                drifter.AddChild(new MeshInstance3D
-                {
-                    Name = "Coat",
-                    Mesh = new CapsuleMesh { Radius = 1.2f, Height = targetHeight * 0.7f },
-                    Position = new Vector3(0f, targetHeight * 0.45f, 0f),
-                    MaterialOverride = CreateCelMaterial(coatColors[i], 0.16f),
                 });
             }
 
@@ -4715,8 +4704,6 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
 
         // Distinct Filgaia steeds per drifter: Virginia (chestnut), Jet (palomino), Clive (black), Gallows (dappled white).
         Color[] steedCoats = [new(0.60f, 0.34f, 0.18f), new(0.82f, 0.64f, 0.32f), new(0.22f, 0.20f, 0.24f), new(0.84f, 0.84f, 0.86f)];
-        Color[] maneCoats = [new(0.22f, 0.12f, 0.08f), new(0.95f, 0.88f, 0.68f), new(0.10f, 0.10f, 0.12f), new(0.58f, 0.58f, 0.62f)];
-        var saddleMat = CreateCelMaterial(new Color(0.42f, 0.22f, 0.12f), 0.14f);
         for (int i = 0; i < _partyDrifters3D.Count; i++)
         {
             Node3D d = _partyDrifters3D[i];
@@ -4737,24 +4724,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                     Position = new Vector3(-hb.GetCenter().X * hs, -hb.Position.Y * hs, -hb.GetCenter().Z * hs),
                     MaterialOverride = CreateCelMaterial(steedCoats[i % steedCoats.Length], 0.22f),
                 });
-                d.AddChild(horse);
-                continue;
             }
-            var mat = CreateCelMaterial(steedCoats[i % steedCoats.Length], 0.22f);
-            var maneMat = CreateCelMaterial(maneCoats[i % maneCoats.Length], 0.18f);
-            var hoofMat = CreateCelMaterial(new Color(0.14f, 0.11f, 0.10f), 0.40f);
-            horse.AddChild(new MeshInstance3D { Mesh = new CapsuleMesh { Radius = 1.25f, Height = 5.4f }, Position = new Vector3(0f, 2.35f, 0f), RotationDegrees = new Vector3(90f, 0f, 0f), MaterialOverride = mat });
-            horse.AddChild(new MeshInstance3D { Mesh = new CapsuleMesh { Radius = 1.32f, Height = 2.6f }, Position = new Vector3(0f, 2.55f, 0.1f), RotationDegrees = new Vector3(90f, 0f, 0f), Scale = new Vector3(1.0f, 0.85f, 0.52f), MaterialOverride = saddleMat });
-            horse.AddChild(new MeshInstance3D { Mesh = new CylinderMesh { TopRadius = 0.58f, BottomRadius = 0.92f, Height = 2.6f }, Position = new Vector3(0f, 3.6f, -2.2f), RotationDegrees = new Vector3(-28f, 0f, 0f), MaterialOverride = mat });
-            horse.AddChild(new MeshInstance3D { Mesh = new CapsuleMesh { Radius = 0.52f, Height = 1.8f }, Position = new Vector3(0f, 4.55f, -3.2f), RotationDegrees = new Vector3(68f, 0f, 0f), MaterialOverride = mat });
-            horse.AddChild(new MeshInstance3D { Mesh = new CapsuleMesh { Radius = 0.30f, Height = 2.1f }, Position = new Vector3(0f, 3.9f, -1.75f), RotationDegrees = new Vector3(-28f, 0f, 0f), MaterialOverride = maneMat });
-            horse.AddChild(new MeshInstance3D { Mesh = new CylinderMesh { TopRadius = 0.22f, BottomRadius = 0.36f, Height = 2.0f }, Position = new Vector3(0f, 1.9f, 2.95f), RotationDegrees = new Vector3(20f, 0f, 0f), MaterialOverride = maneMat });
-            foreach (float lx in new[] { -0.78f, 0.78f })
-                foreach (float lz in new[] { -1.75f, 1.75f })
-                {
-                    horse.AddChild(new MeshInstance3D { Mesh = new CylinderMesh { TopRadius = 0.34f, BottomRadius = 0.24f, Height = 1.85f }, Position = new Vector3(lx, 1.05f, lz), MaterialOverride = mat });
-                    horse.AddChild(new MeshInstance3D { Mesh = new CylinderMesh { TopRadius = 0.25f, BottomRadius = 0.28f, Height = 0.30f }, Position = new Vector3(lx, 0.15f, lz), MaterialOverride = hoofMat });
-                }
             d.AddChild(horse);
         }
         if (transport == Wild3Transport.Horse)

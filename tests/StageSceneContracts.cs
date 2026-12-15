@@ -1343,10 +1343,21 @@ public partial class StageSceneContracts : Node
                 }
             }
 
-            // Milestone 4: Live 3D Filgaia Overworld (STG/STGMAP.BIN slice 0 = 372 cells) & Radar 3D Landmark Pop-Up.
+            // Milestone 4: Live 3D Filgaia Overworld (STG/STGMAP.BIN slice 0 = 372 cells), dynamic 16x16 STG/STGOUT.BIN streaming & Radar 3D Landmark Pop-Up.
             scene.EnterFilgaiaOverworld();
             if (!scene.InOverworld || scene.StageSlice != 0 || scene.AreaCells != 372)
                 throw new InvalidOperationException($"EnterFilgaiaOverworld failed: inOverworld={scene.InOverworld}, slice={scene.StageSlice}, cells={scene.AreaCells}.");
+            if (scene.OverworldStreamTile != (8, 5))
+                throw new InvalidOperationException($"EnterFilgaiaOverworld did not stream initial Filgaia tile (8,5) (got {scene.OverworldStreamTile}).");
+            if (scene.Field?.Actors.TryGetValue("0", out Node3D? owOriginActor) == true)
+            {
+                Vector3 owOriginPos = owOriginActor.Position;
+                if (!scene.StreamOverworldTerrainForPosition(owOriginPos + new Vector3(450f, 0f, 0f)) || scene.OverworldStreamTile != (9, 5))
+                    throw new InvalidOperationException($"Overworld dynamic tile streaming did not advance to tile (9,5) (got {scene.OverworldStreamTile}).");
+                scene.StreamOverworldTerrainForPosition(owOriginPos);
+                if (scene.OverworldStreamTile != (8, 5))
+                    throw new InvalidOperationException($"Overworld dynamic tile streaming did not return to tile (8,5) (got {scene.OverworldStreamTile}).");
+            }
             int visBefore = scene.VisibleOverworldLandmarks;
             scene.PingFilgaiaSearch();
             if (scene.VisibleOverworldLandmarks <= visBefore)
