@@ -163,6 +163,27 @@ public readonly record struct Wild3SandcraftPartRecord(
     short MagicDefense,
     short EngineOutput);
 
+/// <summary>Retail Filgaia World Map directory category (<c>SCUS_972.03 0x002F0860</c>, separated by <c>-1</c> markers).</summary>
+public enum Wild3WorldMapCategory
+{
+    TownOrStation = 0,
+    DungeonOrRuin = 1,
+    MillenniumPuzzle = 2,
+    TelepathTower = 3,
+}
+
+/// <summary>
+/// One 8-byte Filgaia World Map location entry decoded from <c>SCUS_972.03 0x002F0860</c> (88 entries across
+/// 4 categories: 18 Towns/Stations, 34 Dungeons/Ruins, 20 Millennium Puzzles, 16 Telepath Towers).
+/// </summary>
+public readonly record struct Wild3WorldMapEntry(
+    Wild3WorldMapCategory Category,
+    short DiscoveryFlag,
+    short ClearedFlag,
+    short MapPinId,
+    short LocationNameIndex,
+    string Name);
+
 /// <summary>
 /// One station in the 6-station Filgaia Train Network (<c>0x002F2130</c> 6x6 Gella fare matrix, <c>0x002F21C0</c>
 /// unlock flag IDs, <c>0x002F21E0</c> world-map (X, Z) coordinates, and <c>0x002D7158[53..58]</c> station names).
@@ -476,6 +497,16 @@ public sealed class Wild3Executable
     public const int SandcraftPartBytes = 20;
     public const uint FilgaiaLocationTableAddress = 0x002D7158;
     public const int FilgaiaLocationCount = 102;
+    public const uint FieldToolNameTableAddress = 0x002D6478;
+    public const int FieldToolCount = 12;
+    public const uint WorldMapDirectoryAddress = 0x002F0860;
+    public const int WorldMapDirectoryEntryBytes = 8;
+
+    /// <summary>All 12 retail Field Tool names decoded from <c>SCUS_972.03 0x002D6478</c> (Virginia 0..2, Jet 3..5, Clive 6..8, Gallows 9..11).</summary>
+    public IReadOnlyList<string> FieldToolNames { get; }
+
+    /// <summary>All 88 retail Filgaia World Map locations decoded from <c>SCUS_972.03 0x002F0860</c> across 4 categories.</summary>
+    public IReadOnlyList<Wild3WorldMapEntry> WorldMapDirectory { get; }
     public const uint TrainFareTableAddress = 0x002F2130;
     public const uint TrainFlagTableAddress = 0x002F21C0;
     public const uint TrainCoordTableAddress = 0x002F21E0;
@@ -831,6 +862,8 @@ public sealed class Wild3Executable
         MediumArcanaFpTable = medFpRows;
         SandcraftParts = ReadSandcraftParts(bytes);
         FilgaiaLocations = ReadPointerStringTable(bytes, FilgaiaLocationTableAddress, FilgaiaLocationCount, "Filgaia locations");
+        FieldToolNames = ReadPointerStringTable(bytes, FieldToolNameTableAddress, FieldToolCount, "field tool names");
+        WorldMapDirectory = ReadWorldMapDirectory(bytes, FilgaiaLocations);
         TrainStations = ReadTrainStations(bytes, FilgaiaLocations);
         int sgTable = OffsetOf(SecretGardenThresholdTableAddress);
         if (sgTable < 0 || sgTable + SecretGardenTierCount * SecretGardenStageSteps > bytes.Length)
@@ -1074,6 +1107,33 @@ public sealed class Wild3Executable
                 BinaryPrimitives.ReadInt16LittleEndian(rec[18..]));
         }
         return parts;
+    }
+
+    private static Wild3WorldMapEntry[] ReadWorldMapDirectory(byte[] bytes, IReadOnlyList<string> locations)
+    {
+        int table = OffsetOf(WorldMapDirectoryAddress);
+        if (table < 0 || table + WorldMapDirectoryEntryBytes > bytes.Length)
+            throw new InvalidDataException("The executable is too small to hold the Filgaia World Map directory.");
+        var list = new List<Wild3WorldMapEntry>(96);
+        int category = 0;
+        for (int i = 0; i < 128 && table + (i + 1) * WorldMapDirectoryEntryBytes <= bytes.Length; i++)
+        {
+            ReadOnlySpan<byte> rec = bytes.AsSpan(table + i * WorldMapDirectoryEntryBytes, WorldMapDirectoryEntryBytes);
+            short discFlag = BinaryPrimitives.ReadInt16LittleEndian(rec[0..2]);
+            short clrFlag = BinaryPrimitives.ReadInt16LittleEndian(rec[2..4]);
+            short pinId = BinaryPrimitives.ReadInt16LittleEndian(rec[4..6]);
+            short nameIdx = BinaryPrimitives.ReadInt16LittleEndian(rec[6..8]);
+            if (discFlag == -2 && clrFlag == -2) break;
+            if (discFlag == 0 && clrFlag == 0 && pinId == 0 && nameIdx == 0) break;
+            if (discFlag == -1 && clrFlag == -1 && pinId == -1 && nameIdx == -1)
+            {
+                category++;
+                continue;
+            }
+            string name = nameIdx >= 0 && nameIdx < locations.Count ? locations[nameIdx] : $"Location #{nameIdx}";
+            list.Add(new Wild3WorldMapEntry((Wild3WorldMapCategory)Math.Clamp(category, 0, 3), discFlag, clrFlag, pinId, nameIdx, name));
+        }
+        return [.. list];
     }
 
     private static Wild3TrainStationRecord[] ReadTrainStations(byte[] bytes, IReadOnlyList<string> locations)

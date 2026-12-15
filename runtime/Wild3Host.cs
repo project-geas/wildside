@@ -295,7 +295,7 @@ public sealed class Wild3Host : IWildArmsHost
         bool? formationBoss = _executable is { } exe
             ? exe.FormationIsBoss(formation) || exe.FormationEscapeBlocked(formation)
             : null;
-        ActiveBattle = new Wild3Battle(formation, _world, enemies, isBossBattle: formationBoss, actions: _executable?.Actions, mediumStatBonuses: _executable?.MediumStatBonuses);
+        ActiveBattle = new Wild3Battle(formation, _world, enemies, isBossBattle: formationBoss, actions: _executable?.Actions, mediumStatBonuses: _executable?.MediumStatBonuses, catalog: _catalog);
         BattleStarted?.Invoke(formation, ActiveBattle);
     }
 

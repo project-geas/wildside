@@ -69,6 +69,7 @@ public sealed class Wild3EventVm
     private readonly int[] _actorFacings = new int[64];
     private readonly int[] _actorAnims = new int[128];
     private readonly bool[] _actorVisible = new bool[128];
+    private readonly bool[] _actorMoving = new bool[128];
     private readonly List<int> _trace = [];
     private readonly int[] _localItems = new int[Wild3Catalog.ItemCount];
     private short _currentEventFlag0 = -1;
@@ -198,6 +199,15 @@ public sealed class Wild3EventVm
     /// <summary>Returns the most recent facing direction recorded for <paramref name="actorId"/> by opcode <c>0x1B</c>.</summary>
     public int ActorFacing(int actorId) => actorId >= 0 && actorId < _actorFacings.Length ? _actorFacings[actorId] : 0;
 
+    /// <summary>Returns whether <paramref name="actorId"/> is currently moving (Hook <c>2173</c>, <c>SCUS_972.03 0x001C39B0</c>).</summary>
+    public bool IsActorMoving(int actorId) => actorId >= 0 && actorId < _actorMoving.Length && _actorMoving[actorId];
+
+    /// <summary>Sets runtime movement state for <paramref name="actorId"/> queried by Hook <c>2173</c>.</summary>
+    public void SetActorMoving(int actorId, bool moving)
+    {
+        if (actorId >= 0 && actorId < _actorMoving.Length) _actorMoving[actorId] = moving;
+    }
+
     /// <summary>Frame count requested by the most recent <c>0x0D</c> wait opcode (0 if not a timed wait).</summary>
     public int WaitFrames { get; private set; }
 
@@ -324,6 +334,7 @@ public sealed class Wild3EventVm
         Array.Clear(_actorFacings);
         Array.Clear(_actorAnims);
         Array.Clear(_actorVisible);
+        Array.Clear(_actorMoving);
         LastRequestedMovieId = -1;
         LastEffectOrBattle = -1;
         WaitFrames = 0;
@@ -985,10 +996,18 @@ public sealed class Wild3EventVm
                     context.Host.FaceActor(v1, v5);
                 }
                 break;
+            case 2068:
+                // SCUS_972.03 0x001ab560: reads actor V[1] (-1 = active player) facing angle into V[0].
+                if (context.Variables.Count > 0)
+                {
+                    int targetActor = v1 == -1 ? 0 : v1;
+                    context.Variables[0] = ActorFacing(targetActor);
+                }
+                break;
             case 2081:
-                // SCUS_972.03 0x001af7e0: reads active player field tool byte (*(u8*)(player + 328)) into V[0].
+                // SCUS_972.03 0x001af7e0: reads active player retail tool index (0..11, 0x002D6478) into V[0].
                 if (context.Variables.Count > 0 && _world is not null)
-                    context.Variables[0] = (int)_world.ActiveTool;
+                    context.Variables[0] = _world.ActiveDrifterRetailToolId;
                 break;
             case 2093:
                 // SCUS_972.03 0x001b1370: reads actor V[1]'s active animation/state halfword (+196) into V[0].
@@ -1000,6 +1019,21 @@ public sealed class Wild3EventVm
                 if (context.Variables.Count > 0)
                     context.Variables[0] = IsActorVisible(v1) ? 1 : 0;
                 break;
+            case 2096:
+                // SCUS_972.03 0x001b14d0: queries actor V[1] (0=leader, -100..-103=drifter 0..3, >0=stage actor) active anim ID into V[0].
+                if (context.Variables.Count > 0)
+                {
+                    int aid = v1 <= -100 && v1 >= -103 ? (-100 - v1) : v1;
+                    context.Variables[0] = ActorAnimationId(aid);
+                }
+                break;
+            case 2100:
+                // SCUS_972.03 0x001b3e50: sets actor V[1]'s visibility/collision flag bit 4 from V[2] & 1.
+                {
+                    int aid = v1 <= -100 && v1 >= -103 ? (-100 - v1) : v1;
+                    if (aid >= 0 && aid < _actorVisible.Length) _actorVisible[aid] = (v2 & 1) != 0;
+                }
+                break;
             case 2103:
                 // SCUS_972.03 0x001b40c0: plays retail PSS anime movie indexed by V[0] - 81 (81..97: open01..open12, stop01..04, end001).
                 if (context.Variables.Count > 0 && context.Variables[0] >= Wild3Executable.ScriptMovieBaseIndex
@@ -1007,6 +1041,14 @@ public sealed class Wild3EventVm
                 {
                     LastRequestedMovieId = context.Variables[0];
                 }
+                break;
+            case 2108:
+                // SCUS_972.03 0x001b53f0: explicit retail no-op (jr ra; move v0, a0).
+                break;
+            case 2173:
+                // SCUS_972.03 0x001c39b0: queries whether actor V[1] is currently moving (vel.x != 0 || vel.z != 0) into V[0].
+                if (context.Variables.Count > 0)
+                    context.Variables[0] = IsActorMoving(v1) ? 1 : 0;
                 break;
             case 2088:
                 // SCUS_972.03 0x001b1080: Radar/Search control (V[1]==1 trigger, V[1]==2 query -> V[0], else clear).

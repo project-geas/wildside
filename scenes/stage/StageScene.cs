@@ -3046,6 +3046,7 @@ public partial class StageScene : Node3D
             return;
         }
         _content.World.AdvanceGardenGrowth();
+        _content.World.AdvanceRetailGarden(1);
         _campStatus = _content.World.ReadyGardenPlots > 0
             ? $"Tended Secret Garden ({_content.World.ReadyGardenPlots} plot(s) READY to harvest)!"
             : "Tended Secret Garden (growth +1).";
@@ -3336,6 +3337,30 @@ public partial class StageScene : Node3D
         "t08.bin",
     ];
 
+    private IReadOnlyList<Wild3WorldMapPin> _worldMapPins = [];
+
+    private IReadOnlyList<Wild3WorldMapPin> EnsureWorldMapPins()
+    {
+        if (_worldMapPins.Count == 0 && _map is not null && _content.Executable is { } exe)
+            _worldMapPins = _map.ResolveWorldMapPins(exe);
+        return _worldMapPins;
+    }
+
+    private Wild3WorldMapPin? FindWorldMapPinByName(string name)
+    {
+        foreach (Wild3WorldMapPin pin in EnsureWorldMapPins())
+            if (string.Equals(pin.Name, name, StringComparison.OrdinalIgnoreCase))
+                return pin;
+        return null;
+    }
+
+    private string FormatLandmarkCoords(int idx)
+    {
+        if (idx >= 0 && idx < FilgaiaLandmarks.Length && FindWorldMapPinByName(FilgaiaLandmarks[idx]) is { } pin)
+            return $"X:{pin.X:D5} Z:{pin.Z:D5}";
+        return idx >= 0 && idx < FilgaiaLandmarkCoords.Length ? FilgaiaLandmarkCoords[idx] : "";
+    }
+
     private static readonly string[] FilgaiaLandmarkCoords =
     [
         "X:11200 Z:14800",
@@ -3414,8 +3439,33 @@ public partial class StageScene : Node3D
             bool found = _content.World.IsLocationDiscovered(i);
             bool here = found && string.Equals(FilgaiaLandmarkStages[i], StageName, StringComparison.OrdinalIgnoreCase);
             string title = found ? FilgaiaLandmarks[i] : "??? (Hidden Landmark)";
-            string tag = found ? $"[{FilgaiaLandmarkStages[i]}]  {FilgaiaLandmarkCoords[i]}  {(here ? "[HERE]" : "[READY]")}" : "[HIDDEN - Radar L2]";
+            string coords = FormatLandmarkCoords(i);
+            string tag = found ? $"[{FilgaiaLandmarkStages[i]}]  {coords}  {(here ? "[HERE]" : "[READY]")}" : "[HIDDEN - Radar L2]";
             lines.Add($"{cursor} {i + 1}. {title,-23} {tag}");
+        }
+        IReadOnlyList<Wild3WorldMapPin> allPins = EnsureWorldMapPins();
+        if (allPins.Count > 0)
+        {
+            int[] catFound = new int[4], catTotal = new int[4];
+            int wmFound = 0, wmCleared = 0;
+            foreach (Wild3WorldMapPin pin in allPins)
+            {
+                int ci = Math.Clamp((int)pin.Entry.Category, 0, 3);
+                catTotal[ci]++;
+                if (_content.World.IsWorldMapEntryDiscovered(pin.Entry)) { wmFound++; catFound[ci]++; }
+                if (_content.World.IsWorldMapEntryCleared(pin.Entry)) wmCleared++;
+            }
+            lines.Add($"Filgaia Directory (0x2F0860/S204): {wmFound}/{allPins.Count} Found, {wmCleared} Cleared  [Towns:{catFound[0]}/{catTotal[0]} Dung:{catFound[1]}/{catTotal[1]} Puz:{catFound[2]}/{catTotal[2]} Twr:{catFound[3]}/{catTotal[3]}]");
+        }
+        else if (_content.Executable is { WorldMapDirectory.Count: > 0 } wmExe)
+        {
+            int wmFound = 0, wmCleared = 0;
+            foreach (Wild3WorldMapEntry entry in wmExe.WorldMapDirectory)
+            {
+                if (_content.World.IsWorldMapEntryDiscovered(entry)) wmFound++;
+                if (_content.World.IsWorldMapEntryCleared(entry)) wmCleared++;
+            }
+            lines.Add($"Filgaia Directory (0x2F0860): {wmFound}/{wmExe.WorldMapDirectory.Count} Discovered   {wmCleared}/{wmExe.WorldMapDirectory.Count} Cleared");
         }
         lines.Add("----------------------------------------------------------------");
         if (_worldMapSelection >= 0 && _worldMapSelection < FilgaiaLandmarks.Length)
@@ -3423,7 +3473,7 @@ public partial class StageScene : Node3D
             bool selFound = _content.World.IsLocationDiscovered(_worldMapSelection);
             bool selHere = selFound && string.Equals(FilgaiaLandmarkStages[_worldMapSelection], StageName, StringComparison.OrdinalIgnoreCase);
             lines.Add(selFound
-                ? $"Target: {FilgaiaLandmarks[_worldMapSelection]} ({FilgaiaLandmarkStages[_worldMapSelection]})  {FilgaiaLandmarkCoords[_worldMapSelection]}  -  {(selHere ? "[HERE] Already here" : "[O] Teleport")}"
+                ? $"Target: {FilgaiaLandmarks[_worldMapSelection]} ({FilgaiaLandmarkStages[_worldMapSelection]})  {FormatLandmarkCoords(_worldMapSelection)}  -  {(selHere ? "[HERE] Already here" : "[O] Teleport")}"
                 : $"Target: Landmark #{_worldMapSelection + 1} (Hidden)  -  Press [L2] Radar Search to Reveal");
         }
         if (_campStatus.Length > 0) lines.Add($"Status: {_campStatus}");
@@ -3600,13 +3650,15 @@ public partial class StageScene : Node3D
             {
                 _content.World.DiscoverLocation(i);
                 string found = FilgaiaLandmarks[i];
+                if (FindWorldMapPinByName(found) is { } foundPin)
+                    _content.World.DiscoverWorldMapEntry(foundPin.Entry);
                 _campStatus = $"RADAR PING: Discovered {found}!";
                 _toolFeedback = _campStatus;
                 _toolFeedbackTimer = 2.0f;
                 SpawnFieldToolEffect(Wild3Tool.Radar);
                 SyncOverworldLandmarks3D();
                 if (InOverworld && !CampMenuOpen && !WorldMapOpen && !ShopOpen)
-                    ShowChapterTitleCard("LANDMARK DISCOVERED!", $"{found}  ({FilgaiaLandmarkCoords[i]})  -  Approach to Enter", 2.6f);
+                    ShowChapterTitleCard("LANDMARK DISCOVERED!", $"{found}  ({FormatLandmarkCoords(i)})  -  Approach to Enter", 2.6f);
                 RefreshEcnHud();
                 return found;
             }
@@ -4061,6 +4113,15 @@ public partial class StageScene : Node3D
                 string status = itemId < 0 ? "" : (growth >= 3 ? " READY!" : $" {growth}/3");
                 lines.Add($"  Plot {p + 1}: {gauge} {crop}{status}");
             }
+            int retailBedsPlanted = 0, retailBedsMature = 0;
+            for (int bed = 0; bed < Wild3World.RetailGardenPlotCount; bed++)
+            {
+                Wild3GardenPlotState stBed = _content.World.GetRetailGardenPlot(bed);
+                if (stBed.CropIndex < 0) continue;
+                retailBedsPlanted++;
+                if (_content.World.GetRetailGardenPlotStage(bed, _content.Executable) >= 3) retailBedsMature++;
+            }
+            lines.Add($"  Retail 8-Bed Garden (0x2F0EF0): {retailBedsPlanted}/8 planted, {retailBedsMature}/8 mature, Harvest Stock:{_content.World.TotalRetailGardenHarvestStock}");
             lines.Add("");
             int bestId = ResolveSelectedBestiaryMonster();
             if (bestId >= 0)

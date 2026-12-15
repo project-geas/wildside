@@ -1714,6 +1714,27 @@ public partial class StageContracts : Node
                 || executable.ScriptMovieFileName(98) is not null)
                 throw new InvalidOperationException($"SCUS_972.03 0x002B498C ScriptMovies mismatch: count={executable.ScriptMovies.Count}, v81={executable.ScriptMovieFileName(81)}, v93={executable.ScriptMovieFileName(93)}, v97={executable.ScriptMovieFileName(97)}.");
 
+            // Retail Field Tool Names (SCUS_972.03 0x002D6478, 12 entries) & Filgaia World Map Directory (0x002F0860, 88 entries).
+            if (executable.FieldToolNames.Count != 12
+                || executable.FieldToolNames[0] != "Tindercrest"
+                || executable.FieldToolNames[1] != "Galecrest"
+                || executable.FieldToolNames[5] != "Radical Sneakers"
+                || executable.FieldToolNames[8] != "Grappling Hook"
+                || executable.FieldToolNames[11] != "Kramer Dolls")
+                throw new InvalidOperationException($"SCUS_972.03 0x002D6478 FieldToolNames mismatch: count={executable.FieldToolNames.Count}.");
+            int wmTowns = 0, wmDungeons = 0, wmPuzzles = 0, wmTowers = 0;
+            foreach (Wild3WorldMapEntry entry in executable.WorldMapDirectory)
+            {
+                if (entry.Category == Wild3WorldMapCategory.TownOrStation) wmTowns++;
+                else if (entry.Category == Wild3WorldMapCategory.DungeonOrRuin) wmDungeons++;
+                else if (entry.Category == Wild3WorldMapCategory.MillenniumPuzzle) wmPuzzles++;
+                else if (entry.Category == Wild3WorldMapCategory.TelepathTower) wmTowers++;
+            }
+            if (executable.WorldMapDirectory.Count != 88 || wmTowns != 18 || wmDungeons != 34 || wmPuzzles != 20 || wmTowers != 16
+                || executable.WorldMapDirectory[0].Name != "Baskar Colony" || executable.WorldMapDirectory[0].DiscoveryFlag != 3601
+                || executable.WorldMapDirectory[18].Name != "Gob's Hideout" || executable.WorldMapDirectory[18].ClearedFlag != 239)
+                throw new InvalidOperationException($"SCUS_972.03 0x002F0860 WorldMapDirectory mismatch: total={executable.WorldMapDirectory.Count} ({wmTowns}/{wmDungeons}/{wmPuzzles}/{wmTowers}).");
+
             // Retail Event VM Hooks & Subsystems: verify SCUS_972.03 ItemRecords Flags1 key-item bit (0x40, read by Hook 2129 at 0x1B7D50).
             if ((executable.ItemRecords[0].Flags1 & 0x40) != 0 || (executable.ItemRecords[95].Flags1 & 0x40) == 0)
                 throw new InvalidOperationException("SCUS_972.03 item table key-item bit (Flags1 & 0x40) mismatch for Heal Berry (0) vs Migrant Seal (95).");

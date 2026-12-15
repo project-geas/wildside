@@ -307,6 +307,12 @@ public readonly record struct Wild3EventPoint(int Entry, short X, short Y, short
 public readonly record struct Wild3ActorModel(int DrawSection, int SkeletonSection, int MeshSection, int AnimationSection, int TextureIndex);
 
 /// <summary>
+/// One Filgaia World Map directory landmark resolved to its exact PS2 world coordinates in <c>STG/STGMAP.BIN</c>
+/// Slice 204 Block 2 (<c>SCUS_972.03 0x001C3D70</c> / <c>0x0025EAD0</c> joined with <c>0x002F0860</c>).
+/// </summary>
+public readonly record struct Wild3WorldMapPin(Wild3WorldMapEntry Entry, string Name, short X, short Y, short Z, short Heading);
+
+/// <summary>
 /// The disc's map file, read the way the retail game reads it: as the image it loads at <see cref="Base"/>, cut into
 /// the slices the retail executable's own table names.
 /// <para>
@@ -322,6 +328,9 @@ public sealed class Wild3Map
 
     /// <summary>The address the retail game loads the map image at.</summary>
     public const uint Base = 0x00A00000;
+
+    /// <summary>Slice index holding all 214 Filgaia Overworld landmark/pin coordinates (Block 2, <c>SCUS_972.03 0x001C4F90</c>).</summary>
+    public const int WorldMapPinSliceIndex = 204;
 
     /// <summary>How many bytes of a cell's header come before its entries.</summary>
     public const int CellHeaderBytes = 48;
@@ -543,6 +552,30 @@ public sealed class Wild3Map
             result.Add(new Wild3EventPoint(entry, Point(1), Point(2), Point(3), Point(5), Half(0), Half(1), Half(2), Half(3), Half(4), Half(5)));
         }
         return result;
+    }
+
+    /// <summary>
+    /// Joins all 88 retail Filgaia World Map directory entries (<c>SCUS_972.03 0x002F0860</c>) against
+    /// <c>STG/STGMAP.BIN</c> Slice 204 Block 2 (<see cref="WorldMapPinSliceIndex"/>) by <c>MapPinId</c>, returning
+    /// each landmark's exact PS2 Filgaia <c>(X, Y, Z)</c> coordinates and retail name (<c>0x002D7158</c>).
+    /// </summary>
+    public IReadOnlyList<Wild3WorldMapPin> ResolveWorldMapPins(Wild3Executable executable)
+    {
+        if (WorldMapPinSliceIndex >= Slices.Count || executable.WorldMapDirectory.Count == 0) return [];
+        IReadOnlyList<Wild3EventPoint> points = EventPoints(Slices[WorldMapPinSliceIndex]);
+        var byPin = new Dictionary<int, Wild3EventPoint>(points.Count);
+        foreach (Wild3EventPoint ep in points)
+            byPin.TryAdd(ep.Entry, ep);
+        var resolved = new List<Wild3WorldMapPin>(executable.WorldMapDirectory.Count);
+        foreach (Wild3WorldMapEntry entry in executable.WorldMapDirectory)
+        {
+            if (!byPin.TryGetValue(entry.MapPinId, out Wild3EventPoint ep)) continue;
+            string name = entry.LocationNameIndex >= 0 && entry.LocationNameIndex < executable.FilgaiaLocations.Count
+                ? executable.FilgaiaLocations[entry.LocationNameIndex]
+                : $"Pin #{entry.MapPinId}";
+            resolved.Add(new Wild3WorldMapPin(entry, name, ep.X, ep.Y, ep.Z, ep.Heading));
+        }
+        return resolved;
     }
 
     public byte[] Block(Wild3MapSlice slice, int index)

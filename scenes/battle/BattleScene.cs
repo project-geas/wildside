@@ -2097,7 +2097,7 @@ public partial class BattleScene : Control
         bool? formationBoss = formationId is { } fid && _content.Executable is { } fExe
             ? fExe.FormationIsBoss(fid) || fExe.FormationEscapeBlocked(fid)
             : null;
-        Battle = new Wild3Battle(formationId ?? monsterIds[0], _content.World, enemies, isBossBattle: formationBoss, initiative: initiative, actions: _content.Executable?.Actions, mediumStatBonuses: _content.Executable?.MediumStatBonuses);
+        Battle = new Wild3Battle(formationId ?? monsterIds[0], _content.World, enemies, isBossBattle: formationBoss, initiative: initiative, actions: _content.Executable?.Actions, mediumStatBonuses: _content.Executable?.MediumStatBonuses, catalog: _content.Catalog);
         BattleCamera = formationId is { } idForCamera ? _content.Executable?.FormationCamera(idForCamera) ?? 0 : 0;
         _battleCameraTurn = 0f;
         _activeMember = 0;
@@ -3690,6 +3690,14 @@ public partial class BattleScene : Control
                 ShowProjectedPopup("CHARGING!", new Color(1.0f, 0.72f, 0.28f), ePos);
                 _logLabel.Text = $"{en.Name} gathers dark energy!";
             }
+        }
+        if (battle.LastTransformedEnemyIndex >= 0 && battle.LastTransformedEnemyIndex < battle.Enemies.Count)
+        {
+            Wild3Enemy shifted = battle.Enemies[battle.LastTransformedEnemyIndex];
+            Vector3 sPos = battle.LastTransformedEnemyIndex < _cfEnemyPos.Count ? _cfEnemyPos[battle.LastTransformedEnemyIndex] : new Vector3(0f, 0f, EnemyLine);
+            ShowProjectedPopup($"FORM {battle.LastTransformedFormIndex + 1}!", new Color(1f, 0.85f, 0.28f), sPos);
+            ShowActionName($"{shifted.Name}: FORM {battle.LastTransformedFormIndex + 1}!");
+            battle.ClearLastTransformation();
         }
         RefreshView();
     }
