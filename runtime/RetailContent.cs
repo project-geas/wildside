@@ -1354,6 +1354,7 @@ public partial class RetailContent : Node
     public AudioStreamWav? LoadSfxClip(int clipIndex) => DecodeSfxClip(SfxBank, clipIndex);
 
     private readonly Dictionary<(int Slice, int BucketX, int BucketZ), ArrayMesh?> _stageArenaMeshCache = [];
+    private readonly Dictionary<int, ArrayMesh?> _overworldLandmarkMeshCache = [];
     private readonly Dictionary<(int Track, int MaxSec), AudioStreamWav> _bgmCache = [];
 
     /// <summary>
@@ -1516,6 +1517,32 @@ public partial class RetailContent : Node
         return built;
     }
 
+    /// <summary>
+    /// Decodes a retail Filgaia Overworld landmark 3D model (<paramref name="poolModel"/> = <c>7 + ModelSlot</c>)
+    /// directly from <c>STG/STGMAP.BIN</c> slice <c>0</c> with its decoded LZSS stage textures.
+    /// </summary>
+    public ArrayMesh? LoadOverworldLandmarkMesh(int poolModel)
+    {
+        if (poolModel < 0) return null;
+        if (_overworldLandmarkMeshCache.TryGetValue(poolModel, out ArrayMesh? cached)) return cached;
+        if (Executable is not { } exe || !File.Exists(MapPath)) return null;
+        var map = new Wild3Map(MapPath, exe);
+        if (map.Slices.Count == 0) return null;
+        Wild3MapSlice sl = map.Slices[0];
+        var texMap = BuildStageTextureMap(map, 0);
+        var parts = new List<Wild3StageModelPart>();
+        foreach (Wild3StageModel sm in map.StageModels(sl))
+        {
+            if (sm.PoolModel != poolModel) continue;
+            foreach (Wild3StageModelPart p in sm.Parts)
+                if (!p.IsAdditive && p.Mesh.TriangleCount > 0)
+                    parts.Add(p);
+        }
+        ArrayMesh? built = parts.Count > 0 ? BuildStagePartsArrayMesh(parts, texMap) : null;
+        _overworldLandmarkMeshCache[poolModel] = built;
+        return built;
+    }
+
     /// <summary>Decodes up to <paramref name="maxSeconds"/> of a retail BGM track into a Godot <see cref="AudioStreamWav"/>.</summary>
     public AudioStreamWav? LoadBgmTrack(int trackIndex, int maxSeconds = 0)
     {
@@ -1542,6 +1569,7 @@ public partial class RetailContent : Node
     public override void _ExitTree()
     {
         _stageArenaMeshCache.Clear();
+        _overworldLandmarkMeshCache.Clear();
         _bgmCache.Clear();
         _icons.Clear();
         _commandIcons.Clear();

@@ -221,6 +221,11 @@ public partial class StageScene : Node3D
     public bool WorldMapOpen => _worldMapPanel is { Visible: true };
     public bool InOverworld { get; private set; }
     private Node3D? _overworldLandmarksRoot;
+    private MeshInstance3D? _overworldTerrainNode;
+    private Vector3 _overworldOrigin;
+    private int _overworldStreamTileX = int.MinValue;
+    private int _overworldStreamTileZ = int.MinValue;
+    public (int TileX, int TileZ) OverworldStreamTile => (_overworldStreamTileX, _overworldStreamTileZ);
     public int VisibleOverworldLandmarks { get; private set; }
     private PanelContainer? _chapterCard;
     private Label? _chapterCardHeading;
@@ -1064,6 +1069,9 @@ public partial class StageScene : Node3D
             _overworldLandmarksRoot.QueueFree();
             _overworldLandmarksRoot = null;
         }
+        _overworldTerrainNode = null;
+        _overworldStreamTileX = int.MinValue;
+        _overworldStreamTileZ = int.MinValue;
         StageTitle = "";
         StageTag = "";
         StageSlice = -1;
@@ -2719,6 +2727,13 @@ public partial class StageScene : Node3D
             return _encounterWarningActive;
         (int threshold, int odds) = slice is not null && _map!.EncounterRate(slice) is { Threshold: > 0, Odds: > 0 } rate ? rate : (400, 100);
         _content.World.TotalSteps += (long)Math.Max(1f, distance);
+        if (InOverworld && _field is not null && _field.Actors.TryGetValue("0", out Node3D? stepActor))
+        {
+            float fx = ((12800f + (stepActor.Position.X - _overworldOrigin.X) * 4f) % 25600f + 25600f) % 25600f;
+            float fz = ((8000f + (stepActor.Position.Z - _overworldOrigin.Z) * 4f) % 25600f + 25600f) % 25600f;
+            _content.World.MarkOverworldPositionExplored(fx, fz);
+            StreamOverworldTerrainForPosition(stepActor.Position);
+        }
         _content.World.AdvanceMtcRecoverySteps(EncounterGaugePerFrame);
         _encounterGauge += EncounterGaugePerFrame;
         if (_encounterGauge <= threshold) return _encounterWarningActive;
@@ -2853,23 +2868,7 @@ public partial class StageScene : Node3D
                     Scale = new Vector3(hs, hs, hs),
                     Position = new Vector3(-hb.GetCenter().X * hs, -hb.Position.Y * hs, -hb.GetCenter().Z * hs),
                 });
-                playerNode.AddChild(mount);
-                return;
             }
-            var bodyMat = CreateCelMaterial(new Color(0.58f, 0.34f, 0.18f), 0.35f);
-            var maneMat = CreateCelMaterial(new Color(0.22f, 0.14f, 0.10f), 0.25f);
-            var hoofMat = CreateCelMaterial(new Color(0.14f, 0.11f, 0.10f), 0.40f);
-            mount.AddChild(new MeshInstance3D { Mesh = new CapsuleMesh { Radius = 5.4f, Height = 23f }, Position = new Vector3(0f, 10.5f, 0f), RotationDegrees = new Vector3(90f, 0f, 0f), MaterialOverride = bodyMat });
-            mount.AddChild(new MeshInstance3D { Mesh = new CylinderMesh { TopRadius = 2.6f, BottomRadius = 4.0f, Height = 11.5f }, Position = new Vector3(0f, 16f, -9.5f), RotationDegrees = new Vector3(-28f, 0f, 0f), MaterialOverride = bodyMat });
-            mount.AddChild(new MeshInstance3D { Mesh = new CapsuleMesh { Radius = 2.3f, Height = 8.0f }, Position = new Vector3(0f, 20.2f, -14f), RotationDegrees = new Vector3(68f, 0f, 0f), MaterialOverride = bodyMat });
-            mount.AddChild(new MeshInstance3D { Mesh = new CapsuleMesh { Radius = 1.3f, Height = 9.2f }, Position = new Vector3(0f, 17.2f, -7.6f), RotationDegrees = new Vector3(-28f, 0f, 0f), MaterialOverride = maneMat });
-            mount.AddChild(new MeshInstance3D { Mesh = new CylinderMesh { TopRadius = 1.0f, BottomRadius = 1.6f, Height = 9.0f }, Position = new Vector3(0f, 8.5f, 12.8f), RotationDegrees = new Vector3(20f, 0f, 0f), MaterialOverride = maneMat });
-            foreach (float lx in new[] { -3.4f, 3.4f })
-                foreach (float lz in new[] { -7.6f, 7.6f })
-                {
-                    mount.AddChild(new MeshInstance3D { Mesh = new CylinderMesh { TopRadius = 1.5f, BottomRadius = 1.05f, Height = 8.2f }, Position = new Vector3(lx, 4.6f, lz), MaterialOverride = bodyMat });
-                    mount.AddChild(new MeshInstance3D { Mesh = new CylinderMesh { TopRadius = 1.1f, BottomRadius = 1.25f, Height = 1.4f }, Position = new Vector3(lx, 0.7f, lz), MaterialOverride = hoofMat });
-                }
         }
         else
         {
@@ -3474,11 +3473,19 @@ public partial class StageScene : Node3D
         return false;
     }
 
-    private Wild3WorldMapPin? FindWorldMapPinByName(string name)
+    private Wild3WorldMapPin? FindWorldMapPinByName(string name, string? fallbackStageName = null)
     {
-        foreach (Wild3WorldMapPin pin in EnsureWorldMapPins())
+        IReadOnlyList<Wild3WorldMapPin> pins = EnsureWorldMapPins();
+        foreach (Wild3WorldMapPin pin in pins)
             if (string.Equals(pin.Name, name, StringComparison.OrdinalIgnoreCase))
                 return pin;
+        if (!string.IsNullOrEmpty(fallbackStageName) && _content.Interpreter is { Stages: { } stages })
+        {
+            foreach (Wild3WorldMapPin pin in pins)
+                if (pin.EntryWarp is { } w && w.StageModule > 0 && w.StageModule < stages.Count
+                    && string.Equals(stages[w.StageModule].Name, fallbackStageName, StringComparison.OrdinalIgnoreCase))
+                    return pin;
+        }
         return null;
     }
 
@@ -3559,7 +3566,7 @@ public partial class StageScene : Node3D
         int sliceCount = _map?.Slices.Count ?? 0;
         var lines = new List<string>
         {
-            $"FILGAIA WORLD MAP & TELEPORT ORB   [Discovered: {discovered}/{FilgaiaLandmarks.Length}]",
+            $"FILGAIA WORLD MAP & TELEPORT ORB   [Discovered: {discovered}/{FilgaiaLandmarks.Length}]   [Map: {_content.World.WorldMapExplorationPercent}%]",
             $"Map Slices: {sliceCount} (372 Overworld Cells)   Stage: {StageName}   Ride: {_content.World.ActiveTransportUpgradeSummary()} ({_content.World.UnlockedTransportCount}/4)",
             "----------------------------------------------------------------",
         };
@@ -3585,7 +3592,7 @@ public partial class StageScene : Node3D
                 if (_content.World.IsWorldMapEntryDiscovered(pin.Entry)) { wmFound++; catFound[ci]++; }
                 if (_content.World.IsWorldMapEntryCleared(pin.Entry)) wmCleared++;
             }
-            lines.Add($"Filgaia Directory (0x2F0860/S204): {wmFound}/{allPins.Count} Found, {wmCleared} Cleared  [Towns:{catFound[0]}/{catTotal[0]} Dung:{catFound[1]}/{catTotal[1]} Puz:{catFound[2]}/{catTotal[2]} Twr:{catFound[3]}/{catTotal[3]}]");
+            lines.Add($"Filgaia Directory: {wmFound}/{allPins.Count} Found, {wmCleared} Cleared  [Towns:{catFound[0]}/{catTotal[0]} Dung:{catFound[1]}/{catTotal[1]} Puz:{catFound[2]}/{catTotal[2]} Twr:{catFound[3]}/{catTotal[3]}]");
         }
         else if (_content.Executable is { WorldMapDirectory.Count: > 0 } wmExe)
         {
@@ -3595,7 +3602,7 @@ public partial class StageScene : Node3D
                 if (_content.World.IsWorldMapEntryDiscovered(entry)) wmFound++;
                 if (_content.World.IsWorldMapEntryCleared(entry)) wmCleared++;
             }
-            lines.Add($"Filgaia Directory (0x2F0860): {wmFound}/{wmExe.WorldMapDirectory.Count} Discovered   {wmCleared}/{wmExe.WorldMapDirectory.Count} Cleared");
+            lines.Add($"Filgaia Directory: {wmFound}/{wmExe.WorldMapDirectory.Count} Discovered   {wmCleared}/{wmExe.WorldMapDirectory.Count} Cleared");
         }
         lines.Add("----------------------------------------------------------------");
         if (_worldMapSelection >= 0 && _worldMapSelection < FilgaiaLandmarks.Length)
@@ -3617,10 +3624,75 @@ public partial class StageScene : Node3D
         if (_worldMapPanel is not null) _worldMapPanel.Visible = false;
         Load(StageName.Length > 0 ? StageName : "t03.bin", overrideSlice: 0);
         InOverworld = true;
-        _name.Text = "Filgaia Overworld (372 Cells)";
+        _name.Text = "Filgaia Overworld";
         ShowChapterTitleCard("FILGAIA OVERWORLD", "Use Radar [L2] to Reveal Hidden Landmarks");
         SpawnOverworldLandmarks3D();
         RefreshEcnHud();
+    }
+
+    /// <summary>
+    /// Dynamically streams the surrounding 3x3 Planet Filgaia terrain patch from <c>STG/STGOUT.BIN</c> (16x16 grid,
+    /// textured with <c>STG/STGMAP.BIN</c> slice 902) whenever the player crosses a 400-unit tile boundary.
+    /// </summary>
+    public bool StreamOverworldTerrainForPosition(Vector3 playerPos)
+    {
+        if (!InOverworld || _overworldLandmarksRoot is null || !GodotObject.IsInstanceValid(_overworldLandmarksRoot)) return false;
+        int dtx = (int)MathF.Floor((playerPos.X - _overworldOrigin.X + 200f) / 400f);
+        int dtz = (int)MathF.Floor((playerPos.Z - _overworldOrigin.Z + 200f) / 400f);
+        int tx = ((8 + dtx) % 16 + 16) % 16;
+        int tz = ((5 + dtz) % 16 + 16) % 16;
+        if (tx == _overworldStreamTileX && tz == _overworldStreamTileZ && _overworldTerrainNode is not null && GodotObject.IsInstanceValid(_overworldTerrainNode))
+            return false;
+        if (_content.BuildRetailOverworldTerrainMesh(new Vector3(dtx * 1600f, 0f, dtz * 1600f)) is not { } overworldMesh)
+            return false;
+        foreach (Node child in _field.GetChildren())
+            if (child is MeshInstance3D mi) mi.Visible = false;
+        Aabb b = overworldMesh.GetAabb();
+        Vector3 center = b.GetCenter();
+        var nearFloorYs = new List<float>();
+        var floorYs = new List<float>();
+        for (int s = 0; s < overworldMesh.GetSurfaceCount(); s++)
+        {
+            Godot.Collections.Array arrays = overworldMesh.SurfaceGetArrays(s);
+            if (arrays.Count <= (int)Mesh.ArrayType.Vertex) continue;
+            var verts = arrays[(int)Mesh.ArrayType.Vertex].AsVector3Array();
+            for (int vi = 0; vi + 2 < verts.Length; vi += 3)
+            {
+                Vector3 v0 = verts[vi], v1 = verts[vi + 1], v2 = verts[vi + 2];
+                Vector3 n = (v1 - v0).Cross(v2 - v0);
+                float len = n.Length();
+                if (len < 20f || MathF.Abs(n.Y) / len < 0.78f) continue;
+                float avgY = (v0.Y + v1.Y + v2.Y) / 3f;
+                if (avgY <= b.Position.Y + b.Size.Y * 0.55f) floorYs.Add(avgY);
+                float dx = (v0.X + v1.X + v2.X) / 3f - center.X;
+                float dz = (v0.Z + v1.Z + v2.Z) / 3f - center.Z;
+                if (dx * dx + dz * dz <= 450f * 450f) nearFloorYs.Add(avgY);
+            }
+        }
+        if (nearFloorYs.Count > 0) floorYs = nearFloorYs;
+        float floorY = b.Position.Y;
+        if (floorYs.Count > 0) { floorYs.Sort(); floorY = floorYs[floorYs.Count / 2]; }
+        const float sc = 0.25f;
+        Vector3 patchPos = new Vector3(_overworldOrigin.X + dtx * 400f - center.X * sc, playerPos.Y - floorY * sc - 0.8f, _overworldOrigin.Z + dtz * 400f - center.Z * sc);
+        if (_overworldTerrainNode is null || !GodotObject.IsInstanceValid(_overworldTerrainNode))
+        {
+            _overworldTerrainNode = new MeshInstance3D
+            {
+                Name = "FilgaiaOverworldTerrain",
+                Mesh = overworldMesh,
+                Scale = new Vector3(sc, sc, sc),
+                Position = patchPos,
+            };
+            _overworldLandmarksRoot.AddChild(_overworldTerrainNode);
+        }
+        else
+        {
+            _overworldTerrainNode.Mesh = overworldMesh;
+            _overworldTerrainNode.Position = patchPos;
+        }
+        _overworldStreamTileX = tx;
+        _overworldStreamTileZ = tz;
+        return true;
     }
 
     private void SpawnOverworldLandmarks3D()
@@ -3628,7 +3700,11 @@ public partial class StageScene : Node3D
         if (_overworldLandmarksRoot is not null && GodotObject.IsInstanceValid(_overworldLandmarksRoot))
             _overworldLandmarksRoot.QueueFree();
         _overworldLandmarksRoot = new Node3D { Name = "OverworldLandmarks" };
+        _overworldTerrainNode = null;
+        _overworldStreamTileX = int.MinValue;
+        _overworldStreamTileZ = int.MinValue;
         Vector3 origin = _field.Actors.TryGetValue("0", out Node3D? pNode) ? pNode.Position : Vector3.Zero;
+        _overworldOrigin = origin;
         _overworldLandmarksRoot.AddChild(new DirectionalLight3D
         {
             Name = "FilgaiaOverworldSun",
@@ -3636,94 +3712,70 @@ public partial class StageScene : Node3D
             LightEnergy = 1.65f,
             LightColor = new Color(1.0f, 0.94f, 0.82f),
         });
-        // Stream the real 3x3 Planet Filgaia 3D terrain patch directly from STG/STGOUT.BIN (16x16 world grid,
-        // textured with the sunlit Filgaia terrain bank in STG/STGMAP.BIN slice 902), grounding the local patch
-        // cleanly beneath the player's boots.
-        if (_content.BuildRetailOverworldTerrainMesh(origin) is { } overworldMesh)
+        StreamOverworldTerrainForPosition(origin);
+        // Resolve each landmark's retail 3D pool model from outmap.bin (STG/STGEVTD.BIN stage 0 -> STG/STGMAP.BIN slice 0 blk[16]).
+        var stageToPool = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        if (_content.Interpreter is { } interp && interp.EventData.Images.Count > 0)
         {
-            foreach (Node child in _field.GetChildren())
-                if (child is MeshInstance3D mi) mi.Visible = false;
-            Aabb b = overworldMesh.GetAabb();
-            Vector3 center = b.GetCenter();
-            var nearFloorYs = new List<float>();
-            var floorYs = new List<float>();
-            for (int s = 0; s < overworldMesh.GetSurfaceCount(); s++)
+            Wild3EventImage outImg = interp.EventData.ImageAt(0);
+            var probeVm = new Wild3EventVm();
+            int limit = Math.Min(78, outImg.ActorDefinitions.Count - 1);
+            for (int e = 1; e <= limit; e++)
             {
-                Godot.Collections.Array arrays = overworldMesh.SurfaceGetArrays(s);
-                if (arrays.Count <= (int)Mesh.ArrayType.Vertex) continue;
-                var verts = arrays[(int)Mesh.ArrayType.Vertex].AsVector3Array();
-                for (int vi = 0; vi + 2 < verts.Length; vi += 3)
+                Wild3OverworldEntryTarget tgt = probeVm.InspectEntryTarget(outImg, e);
+                if (tgt.Warp is { } w && w.StageModule >= 0 && w.StageModule < interp.Stages.Count)
                 {
-                    Vector3 v0 = verts[vi], v1 = verts[vi + 1], v2 = verts[vi + 2];
-                    Vector3 n = (v1 - v0).Cross(v2 - v0);
-                    float len = n.Length();
-                    if (len < 20f || MathF.Abs(n.Y) / len < 0.78f) continue;
-                    float avgY = (v0.Y + v1.Y + v2.Y) / 3f;
-                    if (avgY <= b.Position.Y + b.Size.Y * 0.55f) floorYs.Add(avgY);
-                    float dx = (v0.X + v1.X + v2.X) / 3f - center.X;
-                    float dz = (v0.Z + v1.Z + v2.Z) / 3f - center.Z;
-                    if (dx * dx + dz * dz <= 450f * 450f) nearFloorYs.Add(avgY);
+                    string targetStage = interp.Stages[w.StageModule].Name;
+                    int slot = outImg.ActorDefinitions[e].ModelSlot;
+                    if (slot >= 0 && !stageToPool.ContainsKey(targetStage))
+                        stageToPool[targetStage] = Wild3Map.SharedPoolModels + slot;
                 }
             }
-            if (nearFloorYs.Count > 0) floorYs = nearFloorYs;
-            float floorY = b.Position.Y;
-            if (floorYs.Count > 0) { floorYs.Sort(); floorY = floorYs[floorYs.Count / 2]; }
-            float sc = 0.25f;
-            _overworldLandmarksRoot.AddChild(new MeshInstance3D
-            {
-                Name = "FilgaiaOverworldTerrain",
-                Mesh = overworldMesh,
-                Scale = new Vector3(sc, sc, sc),
-                Position = new Vector3(origin.X - center.X * sc, origin.Y - floorY * sc - 0.8f, origin.Z - center.Z * sc),
-            });
         }
-        else if (_content.LoadBattleObjectTexture(2) is { } desertGroundTex)
-        {
-            var desertFloorMat = new StandardMaterial3D
-            {
-                AlbedoTexture = desertGroundTex,
-                AlbedoColor = new Color(1.0f, 0.86f, 0.62f),
-                ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded,
-                Uv1Scale = new Vector3(22f, 22f, 1f),
-            };
-            _overworldLandmarksRoot.AddChild(new MeshInstance3D
-            {
-                Name = "FilgaiaDesertFloor",
-                Mesh = new PlaneMesh { Size = new Vector2(1100f, 1100f) },
-                Position = new Vector3(origin.X, origin.Y + 0.15f, origin.Z),
-                MaterialOverride = desertFloorMat,
-            });
-        }
-        var towerMat = CreateCelMaterial(new Color(0.92f, 0.80f, 0.56f), 0.35f);
-        if (_content.LoadStageObjectTexture(0) is { } objTex)
-            towerMat.AlbedoTexture = objTex;
-        var crystalMat = CreateEmissiveMaterial(new Color(1.0f, 0.92f, 0.38f), new Color(1.0f, 0.85f, 0.25f), 1.6f);
-        var beaconRingMat = CreateEmissiveMaterial(new Color(1.0f, 0.84f, 0.28f, 0.88f), new Color(1.0f, 0.78f, 0.22f), 1.6f, alpha: true);
-        var beaconBeamMat = CreateEmissiveMaterial(new Color(1.0f, 0.88f, 0.38f, 0.30f), new Color(1.0f, 0.84f, 0.32f), 1.4f, alpha: true, doubleSided: true);
+        // Anchor landmark bearings and proportional distances to retail STG/STGMAP.BIN Slice 204 World Map coordinates.
+        const float anchorX = 15400f;
+        const float anchorZ = 9800f;
         for (int i = 0; i < FilgaiaLandmarks.Length; i++)
         {
+            string stageHint = i < FilgaiaLandmarkStages.Length ? FilgaiaLandmarkStages[i] : "";
             float angle = i * (MathF.PI * 2f / FilgaiaLandmarks.Length);
             float radius = 110f + (i % 2) * 45f;
+            if (FindWorldMapPinByName(FilgaiaLandmarks[i], stageHint) is { } pin)
+            {
+                float dx = pin.X - anchorX;
+                float dz = pin.Z - anchorZ;
+                float rawDist = MathF.Sqrt(dx * dx + dz * dz);
+                if (rawDist > 1f)
+                {
+                    angle = MathF.Atan2(dz, dx);
+                    radius = Math.Clamp(rawDist / 68f, 92f, 205f);
+                }
+            }
             var marker = new Node3D
             {
                 Name = $"Landmark_{i}",
                 Position = new Vector3(origin.X + MathF.Cos(angle) * radius, origin.Y, origin.Z + MathF.Sin(angle) * radius),
                 Visible = _content.World.IsLocationDiscovered(i),
             };
-            var outpostMat = CreateCelMaterial(new Color(0.58f, 0.42f, 0.28f), 0.72f);
-            var roofMat = CreateCelMaterial(new Color(0.42f, 0.28f, 0.18f), 0.78f);
-            marker.AddChild(new MeshInstance3D
+            int poolModel = i < FilgaiaLandmarkStages.Length && stageToPool.TryGetValue(FilgaiaLandmarkStages[i], out int pm)
+                ? pm
+                : Wild3Map.SharedPoolModels;
+            ArrayMesh? retailMesh = _content.LoadOverworldLandmarkMesh(poolModel)
+                ?? _content.LoadOverworldLandmarkMesh(Wild3Map.SharedPoolModels);
+            if (retailMesh is not null)
             {
-                Mesh = new CylinderMesh { TopRadius = 6.5f, BottomRadius = 9.5f, Height = 12f, RadialSegments = 8 },
-                Position = new Vector3(0f, 6f, 0f),
-                MaterialOverride = outpostMat,
-            });
-            marker.AddChild(new MeshInstance3D
-            {
-                Mesh = new CylinderMesh { TopRadius = 0.8f, BottomRadius = 8.0f, Height = 5.5f, RadialSegments = 8 },
-                Position = new Vector3(0f, 14.5f, 0f),
-                MaterialOverride = roofMat,
-            });
+                Aabb bb = retailMesh.GetAabb();
+                float maxDim = MathF.Max(1f, MathF.Max(bb.Size.Y, MathF.Max(bb.Size.X, bb.Size.Z) * 0.6f));
+                float scale = 24f / maxDim;
+                Vector3 center = bb.GetCenter();
+                marker.AddChild(new MeshInstance3D
+                {
+                    Name = "RetailLandmarkMesh",
+                    Mesh = retailMesh,
+                    Scale = new Vector3(scale, scale, scale),
+                    Position = new Vector3(-center.X * scale, -bb.Position.Y * scale, -center.Z * scale),
+                });
+            }
             marker.AddChild(new Label3D
             {
                 Text = FilgaiaLandmarks[i],
@@ -4261,7 +4313,7 @@ public partial class StageScene : Node3D
                 retailBedsPlanted++;
                 if (_content.World.GetRetailGardenPlotStage(bed, _content.Executable) >= 3) retailBedsMature++;
             }
-            lines.Add($"  Retail 8-Bed Garden (0x2F0EF0): {retailBedsPlanted}/8 planted, {retailBedsMature}/8 mature, Harvest Stock:{_content.World.TotalRetailGardenHarvestStock}");
+            lines.Add($"  8-Bed Secret Garden: {retailBedsPlanted}/8 planted, {retailBedsMature}/8 mature, Harvest Stock:{_content.World.TotalRetailGardenHarvestStock}");
             lines.Add("");
             int bestId = ResolveSelectedBestiaryMonster();
             if (bestId >= 0)
@@ -4655,6 +4707,7 @@ public partial class StageScene : Node3D
             else if (InOverworld)
             {
                 _field.SetCameraScriptMode(false);
+                StreamOverworldTerrainForPosition(playerNode.Position);
             }
             Vector3 pos = playerNode.Position;
             if (!ScriptCutsceneActive && !InOverworld) StartTouchedEvent(pos, false);
@@ -5839,6 +5892,7 @@ public partial class StageScene : Node3D
     public override void _ExitTree()
     {
         _audio?.StopMusic();
+        _bustTextures.Clear();
     }
 
     /// <summary>Shows the bust a text names with <c>&lt;1D&gt;</c>, read out of the stage's own event image, or none.</summary>

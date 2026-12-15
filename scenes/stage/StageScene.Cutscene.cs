@@ -1649,44 +1649,12 @@ public partial class StageScene
             if (a5 != -1)
                 repoNode.Rotation = new Vector3(repoNode.Rotation.X, -a5 * Ps2RotToRad, repoNode.Rotation.Z);
         }
-        bool isOpeningTrainStage = string.Equals(StageName, "d50.bin", StringComparison.OrdinalIgnoreCase);
-        if (isOpeningTrainStage && hook == 4)
+        if (hook < 2000)
         {
-            // d50.bin local hook 4: opening storm clouds over black, out of the slice's own cloud pictures
-            _cloudsActive = a1 != 0;
-            EnsureCloudOverlay();
-            if (_cloudOverlay is not null) _cloudOverlay.Visible = _cloudsActive;
-            if (_cloudsActive) ApplyOpeningSkyPalette(true);
+            HandleLocalStageHook(hook, a1, a2, a3, a4, a5, a6);
+            return;
         }
-        else if (isOpeningTrainStage && hook == 3)
-        {
-            // d50.bin local hook 3: Character Selection — module keeps chosen Drifter in V[9] and clears V[8] on confirm
-            OpenPrologueSelect();
-            _prologueSelectByScript = true;
-            WriteScriptRegister(9, SelectedPrologueIndex);
-        }
-        else if (isOpeningTrainStage && hook == 7 && _field is not null)
-        {
-            if (_arkGlowLight is null || !GodotObject.IsInstanceValid(_arkGlowLight))
-            {
-                _arkGlowLight = new OmniLight3D
-                {
-                    Name = "ArkCrateGlowLight",
-                    LightColor = new Color(1.0f, 0.88f, 0.48f),
-                    LightEnergy = 4.5f,
-                    OmniRange = 420f,
-                };
-                _field.AddChild(_arkGlowLight);
-            }
-            _arkGlowLight.Position = Ps2ToGodotPos(a1, a2, a3) + new Vector3(0f, 28f, 0f);
-            _arkGlowLight.Visible = true;
-        }
-        else if (isOpeningTrainStage && hook is 8 or 10 && _arkGlowLight is not null && GodotObject.IsInstanceValid(_arkGlowLight))
-        {
-            float intensity = Math.Clamp(a2 / 1024f, 0.5f, 3.0f);
-            _arkGlowLight.LightEnergy = 3.5f * intensity;
-        }
-        else if (hook == 2013)
+        if (hook == 2013)
         {
             // SCUS_972.03 0x001a50c0 (38 calls): save active field camera state (0x669140 -> 0x68CCB0).
             _savedFieldCameraPitch = _fieldCameraPitch;
@@ -1836,11 +1804,997 @@ public partial class StageScene
             // the slice's sky picture behind the field: 905 names its storm sky (picture 33), 906 its own copy (25)
             SetSkyBackdrop(a1);
         }
-        else if (isOpeningTrainStage && hook == 39)
+    }
+
+    /// <summary>
+    /// Dispatches stage-local <c>Op 0x0E</c> module hooks (<c>hook &lt; 2000</c>) from <c>STG/STGEVTP.BIN</c>, scoped
+    /// strictly to each stage module so local IDs never collide across stages.
+    /// </summary>
+    internal void HandleLocalStageHook(int hook, int a1, int a2, int a3, int a4, int a5, int a6)
+    {
+        string stage = StageName.ToLowerInvariant();
+        if (stage == "d50.bin")
         {
-            // d50.bin local hook 39: slice picture overlay (a4 by a5 centred, e.g. opening caption picture 35, 512x128)
-            ShowSlicePicture(a1, a4, a5, 9f);
+            if (hook == 4)
+            {
+                // d50.bin local hook 4: opening storm clouds over black, out of the slice's own cloud pictures
+                _cloudsActive = a1 != 0;
+                EnsureCloudOverlay();
+                if (_cloudOverlay is not null) _cloudOverlay.Visible = _cloudsActive;
+                if (_cloudsActive) ApplyOpeningSkyPalette(true);
+            }
+            else if (hook == 3)
+            {
+                // d50.bin local hook 3: Character Selection — module keeps chosen Drifter in V[9] and clears V[8] on confirm
+                OpenPrologueSelect();
+                _prologueSelectByScript = true;
+                WriteScriptRegister(9, SelectedPrologueIndex);
+            }
+            else if (hook == 7 && _field is not null)
+            {
+                if (_arkGlowLight is null || !GodotObject.IsInstanceValid(_arkGlowLight))
+                {
+                    _arkGlowLight = new OmniLight3D
+                    {
+                        Name = "ArkCrateGlowLight",
+                        LightColor = new Color(1.0f, 0.88f, 0.48f),
+                        LightEnergy = 4.5f,
+                        OmniRange = 420f,
+                    };
+                    _field.AddChild(_arkGlowLight);
+                }
+                _arkGlowLight.Position = Ps2ToGodotPos(a1, a2, a3) + new Vector3(0f, 28f, 0f);
+                _arkGlowLight.Visible = true;
+            }
+            else if (hook is 8 or 10 && _arkGlowLight is not null && GodotObject.IsInstanceValid(_arkGlowLight))
+            {
+                float intensity = Math.Clamp(a2 / 1024f, 0.5f, 3.0f);
+                _arkGlowLight.LightEnergy = 3.5f * intensity;
+            }
+            else if (hook == 39)
+            {
+                // d50.bin local hook 39: slice picture overlay (a4 by a5 centred, e.g. opening caption picture 35, 512x128)
+                ShowSlicePicture(a1, a4, a5, 9f);
+            }
+            return;
         }
+        if (stage == "t12.bin")
+        {
+            // STG/STGEVTP.BIN t12.bin hooks 1 (0x8b0080) & 2 (0x8b00d0): Secret Garden 8-bed bloom checks (Progress >= 100).
+            if (hook == 1)
+            {
+                bool anyBloomed = false;
+                for (int b = 0; b < Wild3World.RetailGardenPlotCount; b++)
+                    if (_content.World.GetRetailGardenPlot(b).Progress >= 100) { anyBloomed = true; break; }
+                WriteScriptRegister(0, anyBloomed ? 1 : 0);
+            }
+            else if (hook == 2)
+            {
+                bool allBloomed = true;
+                for (int b = 0; b < Wild3World.RetailGardenPlotCount; b++)
+                    if (_content.World.GetRetailGardenPlot(b).Progress < 100) { allBloomed = false; break; }
+                WriteScriptRegister(0, allBloomed ? 1 : 0);
+            }
+            return;
+        }
+        if (stage == "outmap.bin")
+        {
+            if (hook == 8)
+            {
+                // STG/STGEVTP.BIN outmap.bin hook 8 (0x8b27b0): Filgaia Overworld cutscene actor/camera sync.
+                _eventVm?.SetAccumulator(0);
+            }
+            else if (hook == 9)
+            {
+                // STG/STGEVTP.BIN outmap.bin hook 9 (0x8b2f10, 10 calls): Filgaia play-time/story-flag gate -> Flag 1905.
+                int mode = ReadScriptRegister(0);
+                int totalSec = Math.Max(0, (int)_content.World.PlayTimeSeconds);
+                int hours = totalSec / 3600;
+                int minTens = ((totalSec / 60) % 60 / 10) * 10;
+                bool keep = mode switch
+                {
+                    1 => hours != 0 && _content.World[2150] != 0,
+                    2 => minTens != 0 && hours != 1,
+                    3 => minTens != 10 && hours != 2 && _content.World[2270] != 0,
+                    4 => minTens != 20 && hours != 3 && _content.World[2301] != 0,
+                    5 => hours != 4 && _content.World[2350] != 0,
+                    6 => hours != 5 && _content.World[2373] != 0,
+                    7 => minTens != 30 && hours != 6 && _content.World[2412] != 0,
+                    8 => minTens != 40 && hours != 7 && _content.World[2451] != 0,
+                    9 => hours != 8 && _content.World[2475] != 0,
+                    10 => minTens != 50 && hours != 9 && _content.World[2514] != 0,
+                    _ => true,
+                };
+                _content.World[1905] = keep ? 1 : 0;
+            }
+            else if (hook == 11)
+            {
+                // STG/STGEVTP.BIN outmap.bin hook 11 (0x8b3430 / 0x8b3a30): Filgaia Overworld cutscene reposition by V[0] (10..17, 56); V[1]=1 when ready.
+                WriteScriptRegister(1, 1);
+            }
+            else if (hook == 15)
+            {
+                // STG/STGEVTP.BIN outmap.bin hook 15 (0x8b4d10): Filgaia Overworld cutscene camera orbit sync.
+                _eventVm?.SetAccumulator(0);
+            }
+            else if (hook == 17)
+            {
+                // STG/STGEVTP.BIN outmap.bin hook 17 (0x8b59d0): V[0] = rand() % 4.
+                WriteScriptRegister(0, _encounterRandom.Next(4));
+            }
+            else if (hook == 19)
+            {
+                // STG/STGEVTP.BIN outmap.bin hook 19 (0x8b5af0): Filgaia Lombardia flight/landing state (0x6682F8 != 0) -> V[0].
+                WriteScriptRegister(0, _content.World.ActiveTransport == Wild3Transport.Lombardia ? 1 : 0);
+            }
+            else if (hook == 20)
+            {
+                // STG/STGEVTP.BIN outmap.bin hook 20 (0x8b5b30): random Filgaia coordinates (5600..19999) -> V[37], V[38].
+                WriteScriptRegister(37, _encounterRandom.Next(14400) + 5600);
+                WriteScriptRegister(38, _encounterRandom.Next(14400) + 5600);
+            }
+            else if (hook == 22)
+            {
+                // STG/STGEVTP.BIN outmap.bin hook 22 (0x8b5c30): 17 Filgaia warp coordinates by CurrentMapSlice -> V[117..119].
+                (int X, int Y, int Z)? coord = StageSlice switch
+                {
+                    1 => (12510, -150, 25290), 2 => (10758, -100, 12998), 3 => (445, -100, 15714),
+                    4 => (11910, -99, 23130), 5 => (7010, -210, 11788), 6 => (14130, -300, 11890),
+                    7 => (5468, -100, 15527), 8 => (18980, -199, 17780), 9 => (8256, -99, 6105),
+                    10 => (15784, -99, 2030), 11 => (6694, -99, 14559), 12 => (7101, -119, 9630),
+                    13 => (11944, -100, 21132), 14 => (9480, -207, 19560), 15 => (872, -99, 18994),
+                    16 => (11290, -100, 7320), 17 => (8190, -294, 17695),
+                    _ => null,
+                };
+                if (coord is { } c)
+                {
+                    WriteScriptRegister(117, c.X);
+                    WriteScriptRegister(118, c.Y);
+                    WriteScriptRegister(119, c.Z);
+                }
+            }
+            else if (hook == 23)
+            {
+                // STG/STGEVTP.BIN outmap.bin hook 23 (0x8b5f30 / 0x8b5fd0): Filgaia Overworld reposition to (15017, 0, 5606) and mark V[1]=1 ready.
+                if (_field is not null && _field.Actors.TryGetValue("0", out Node3D? player))
+                    player.Position = new Vector3(15017f, 0f, -5606f);
+                WriteScriptRegister(1, 1);
+            }
+            else if (hook == 29)
+            {
+                // STG/STGEVTP.BIN outmap.bin hook 29 (0x8b7a80): Nidhogg / Filgaia world gate check -> V[1].
+                bool ok = _content.World[31] != 0 && !(_content.World[3631] != 0 && _content.World[3660] != 0);
+                WriteScriptRegister(1, ok ? 1 : 0);
+            }
+            else if (hook == 34)
+            {
+                // STG/STGEVTP.BIN outmap.bin hook 34 (0x8b7d90): Filgaia Sandcraft active state (0x668318 != 0) -> V[0].
+                WriteScriptRegister(0, _content.World.ActiveTransport == Wild3Transport.Sandcraft ? 1 : 0);
+            }
+            else if (hook == 35)
+            {
+                // STG/STGEVTP.BIN outmap.bin hook 35 (0x8b7dc0 -> 0x172e70): current map slice -> V[0].
+                WriteScriptRegister(0, StageSlice);
+            }
+            else if (hook == 40)
+            {
+                // STG/STGEVTP.BIN outmap.bin hook 40 (0x8b8490): player XZ distance to actor 98 < 100.0 -> V[0].
+                bool near = false;
+                if (_field is not null && _field.Actors.TryGetValue("0", out Node3D? p) && _scriptActors.TryGetValue(98, out Node3D? a98))
+                {
+                    float dx = p.Position.X - a98.Position.X, dz = p.Position.Z - a98.Position.Z;
+                    near = dx * dx + dz * dz < 100f * 100f;
+                }
+                WriteScriptRegister(0, near ? 1 : 0);
+            }
+            else if (hook == 41)
+            {
+                // STG/STGEVTP.BIN outmap.bin hook 41 (0x8b8520): nearest landmark actor 1..78 within XZ <= 200.0 -> V[0].
+                int found = 0;
+                if (_field is not null && _field.Actors.TryGetValue("0", out Node3D? p))
+                {
+                    for (int aid = 1; aid < 79; aid++)
+                    {
+                        if (!_scriptActors.TryGetValue(aid, out Node3D? node) || !node.Visible) continue;
+                        float dx = p.Position.X - node.Position.X, dz = p.Position.Z - node.Position.Z;
+                        if (dx * dx + dz * dz <= 200f * 200f) { found = aid; break; }
+                    }
+                }
+                WriteScriptRegister(0, found);
+            }
+            return;
+        }
+        if (stage == "t02.bin" && hook == 14)
+        {
+            // STG/STGEVTP.BIN t02.bin hook 14 (0x8b2370): Jolly Roger solo-Virginia party split/restore via Flag 2170 & V[20..24].
+            ToggleSoloVirginiaTownSplit(2170, clearFlagOnSave: false);
+            return;
+        }
+        if (stage == "t03.bin")
+        {
+            if (hook == 2)
+            {
+                // STG/STGEVTP.BIN t03.bin hook 2 (0x8b0500): shortest signed 12-bit PS2 yaw delta [-2048..2048] (actor V[1] - player) -> ACC (-2 if missing).
+                int targetActor = a1 == -1 ? (_eventVm?.CurrentEventIndex ?? -1) : a1;
+                int delta = -2;
+                if (_field is not null && _field.Actors.TryGetValue("0", out Node3D? player) && _scriptActors.TryGetValue(targetActor, out Node3D? actor))
+                {
+                    int pAng = (int)MathF.Round(player.Rotation.Y * (2048f / MathF.PI));
+                    int aAng = (int)MathF.Round(actor.Rotation.Y * (2048f / MathF.PI));
+                    delta = ((aAng - pAng) % 4096 + 4096) % 4096;
+                    if (delta > 2048) delta -= 4096;
+                }
+                _eventVm?.SetAccumulator(delta);
+            }
+            else if (hook == 11)
+            {
+                // STG/STGEVTP.BIN t03.bin hook 11 (0x8b1b80): Baskar Colony solo-Virginia party split/restore via Flag 623 & V[20..24].
+                ToggleSoloVirginiaTownSplit(623, clearFlagOnSave: true);
+            }
+            else if (hook == 13)
+            {
+                // STG/STGEVTP.BIN t03.bin hook 13 (0x8b1d80): Baskar Colony solo-Virginia party split/restore via Flag 626 & V[20..24].
+                ToggleSoloVirginiaTownSplit(626, clearFlagOnSave: true);
+            }
+            return;
+        }
+        if (stage == "t04.bin")
+        {
+            if (hook == 1)
+            {
+                // STG/STGEVTP.BIN t04.bin hook 1 (0x8b0080): remove Drifter V[1] from active party roster and compact.
+                RemovePartyMemberLocalHook(a1);
+            }
+            else if (hook == 3)
+            {
+                // STG/STGEVTP.BIN t04.bin hook 3 (0x8b02a0): Filgaia 4096-cell World Map completion % -> V[1].
+                WriteScriptRegister(1, _content.World.WorldMapExplorationPercent);
+            }
+            else if (hook == 4)
+            {
+                // STG/STGEVTP.BIN t04.bin hook 4 (0x8b0330): Claiborne solo-Virginia party split/restore via Flag 2293 & V[20..24].
+                ToggleSoloVirginiaTownSplit(2293, clearFlagOnSave: false);
+            }
+            return;
+        }
+        if (stage == "t07.bin")
+        {
+            if (hook == 1)
+            {
+                // STG/STGEVTP.BIN t07.bin hook 1 (0x8b0080 -> 0x18cd90): count of item #139 -> V[2].
+                WriteScriptRegister(2, _content.World.GetItemCount(139));
+            }
+            else if (hook == 2)
+            {
+                // STG/STGEVTP.BIN t07.bin hook 2 (0x8b00b0): Sandcraft/player XZ in [14793..15348] x [5398..5722] -> V[9].
+                bool inZone = _field is not null && _field.Actors.TryGetValue("0", out Node3D? p)
+                    && p.Position.X >= 14793f && p.Position.X <= 15348f
+                    && p.Position.Z >= 5398f && p.Position.Z <= 5722f;
+                WriteScriptRegister(9, inZone ? 1 : 0);
+            }
+            else if (hook == 3)
+            {
+                // STG/STGEVTP.BIN t07.bin hook 3 (0x8b0150): any empty slot in 4-member party roster -> V[20].
+                var (_, s0, s1, s2, s3) = _content.World.GetScriptPartyRoster();
+                WriteScriptRegister(20, (s0 < 0 || s1 < 0 || s2 < 0 || s3 < 0) ? 1 : 0);
+            }
+            return;
+        }
+        if (stage == "t13.bin" && hook == 2)
+        {
+            // STG/STGEVTP.BIN t13.bin hook 2 (0x8b0270): Humphrey's Peak solo-Virginia party split/restore via Flag 2602 & V[20..24].
+            ToggleSoloVirginiaTownSplit(2602, clearFlagOnSave: false);
+            return;
+        }
+        if (stage == "d03.bin")
+        {
+            if (hook == 10)
+            {
+                // STG/STGEVTP.BIN d03.bin hook 10 (0x8b32e0, 13 calls): Shrine of Repose crystal state update + chime SFX 0x4027.
+                _eventVm?.SetActorAnimState(a1, a2);
+                PlaySfxClip(_content.LoadSfxClip(0x4027 & 0xFF));
+                WriteScriptRegister(20, 1);
+            }
+            else if (hook == 23)
+            {
+                // STG/STGEVTP.BIN d03.bin hook 23 (0x8b6e10): actor V[1] visibility flag 0x02 -> V[9].
+                bool vis = _scriptActors.TryGetValue(a1, out Node3D? node) && node.Visible;
+                WriteScriptRegister(9, vis ? 1 : 0);
+            }
+            else if (hook == 26)
+            {
+                // STG/STGEVTP.BIN d03.bin hook 26 (0x8b6f90): store (short)V[1] into 0x66460C.
+                _eventVm?.SetStageMotionParam((short)a1);
+            }
+            else if (hook == 27)
+            {
+                // STG/STGEVTP.BIN d03.bin hook 27 (0x8b6fb0): read actor V[1] state halfword -> V[0].
+                WriteScriptRegister(0, _eventVm?.ActorAnimationId(a1) ?? 0);
+            }
+            else if (hook == 36)
+            {
+                // STG/STGEVTP.BIN d03.bin hook 36 (0x8b9650): read 0x576690 -> V[26], reset 0x576690 = 1.
+                WriteScriptRegister(26, _eventVm?.BattleStageParam ?? 1);
+                _eventVm?.SetBattleStageParam(1);
+            }
+            return;
+        }
+        if ((stage == "d05b.bin" && hook == 18) || (stage == "d05c.bin" && hook == 8))
+        {
+            // STG/STGEVTP.BIN d05b:18 (0x8b4b10) & d05c:8 (0x8b1eb0): Convergence Train frame counter V[10]++.
+            WriteScriptRegister(10, ReadScriptRegister(10) + 1);
+            return;
+        }
+        if (stage == "d05d.bin" && hook == 31)
+        {
+            // STG/STGEVTP.BIN d05d.bin hook 31 (0x8ba4e0): switch active roster to solo Jet (slot0=1, slots 1..3=-1, leader=1).
+            _content.World.SetScriptPartyRoster(1, -1, -1, -1);
+            SyncFieldAvatarAppearance();
+            return;
+        }
+        if (stage == "d06.bin" && hook == 31)
+        {
+            // STG/STGEVTP.BIN d06.bin hook 31 (0x8b79c0): if CurrentMapSlice == 49 -> V[25] = 0.
+            if (StageSlice == 49) WriteScriptRegister(25, 0);
+            return;
+        }
+        if (stage == "d07.bin")
+        {
+            if (hook == 9)
+            {
+                // STG/STGEVTP.BIN d07.bin hook 9 (0x8b1450): switch active field leader to V[0] if present in party.
+                if (_content.World.SetActiveLeaderByDrifterId(ReadScriptRegister(0), requireInParty: true))
+                    SyncFieldAvatarAppearance();
+            }
+            else if (hook == 13)
+            {
+                // STG/STGEVTP.BIN d07.bin hook 13 (0x8b21a0): when Flag[48]==0, Flag[50] = (V[23]==0 ? 1 : 0).
+                if (_content.World[48] == 0)
+                    _content.World[50] = ReadScriptRegister(23) == 0 ? 1 : 0;
+            }
+            return;
+        }
+        if (stage == "d09.bin")
+        {
+            if (hook is 21 or 22)
+            {
+                // STG/STGEVTP.BIN d09.bin hooks 21 (0x8b7a20) & 22 (0x8b7ad0): turn actor V[1] to face player, clear V[1]=0.
+                WriteScriptRegister(1, 0);
+                FaceActorTowardPlayer(a1, reverseToPlayer: false);
+            }
+            else if (hook == 23)
+            {
+                // STG/STGEVTP.BIN d09.bin hook 23 (0x8b7b80): toggle V[29] (0 <-> 1).
+                WriteScriptRegister(29, ReadScriptRegister(29) == 0 ? 1 : 0);
+            }
+            else if (hook == 27)
+            {
+                // STG/STGEVTP.BIN d09.bin hook 27 (0x8b8840): clear V[20..27] = 0.
+                for (int r = 20; r <= 27; r++) WriteScriptRegister(r, 0);
+            }
+            else if (hook == 31)
+            {
+                // STG/STGEVTP.BIN d09.bin hook 31 (0x8ba940): if Flag[2652]==0 && Flag[629]==0 -> Flag[85]=1.
+                if (_content.World[2652] == 0 && _content.World[629] == 0)
+                    _content.World[85] = 1;
+            }
+            return;
+        }
+        if (stage == "d01.bin")
+        {
+            if (hook == 3)
+            {
+                // STG/STGEVTP.BIN d01.bin hook 3 (0x8b0590): Gob's Hideout player camera focus setup.
+                WriteScriptRegister(1, -1); WriteScriptRegister(2, 0); WriteScriptRegister(3, -80);
+                WriteScriptRegister(4, 0); WriteScriptRegister(5, 0x8000);
+            }
+            else if (hook == 8)
+            {
+                // STG/STGEVTP.BIN d01.bin hook 8 (0x8b0c20): player movement state byte (328(player)) -> ACC.
+                _eventVm?.SetAccumulator(PlayerFieldMotionStateByte());
+            }
+            else if (hook == 12)
+            {
+                // STG/STGEVTP.BIN d01.bin hook 12 (0x8b1380): test controller bit (1 << V[1]) against pad mask -> V[0] & ACC.
+                int bit = a1 >= 0 && a1 < 31 ? (1 << a1) : 0;
+                int pad = IsConfirmActionPressed() ? 0x00800000 : 0;
+                int res = pad & bit;
+                WriteScriptRegister(0, res);
+                _eventVm?.SetAccumulator(res);
+            }
+            return;
+        }
+        if (stage == "d02.bin")
+        {
+            if (hook is 3 or 5)
+            {
+                // STG/STGEVTP.BIN d02.bin hooks 3 (0x8b5490, 22 calls) & 5 (0x8b5a40, 12 calls): Ruin of Memories laser/switch cue (SFX 0x10194).
+                PlaySfxClip(_content.LoadSfxClip(0x94));
+            }
+            else if (hook == 23)
+            {
+                // STG/STGEVTP.BIN d02.bin hook 23 (0x8b3130, 22 calls): clear laser/switch index V[1] active byte.
+                _d02SwitchesDisabled.Add(a1);
+            }
+            return;
+        }
+        if (stage == "d04.bin")
+        {
+            if (hook == 11)
+            {
+                // STG/STGEVTP.BIN d04.bin hook 11 (0x8b1fa0): Sacrificial Altar field puzzle state (0x6645A0) -> V[0] & ACC.
+                int st = _eventVm?.StageMotionParam ?? 0;
+                WriteScriptRegister(0, st);
+                _eventVm?.SetAccumulator(st);
+            }
+            else if (hook == 12)
+            {
+                // STG/STGEVTP.BIN d04.bin hook 12 (0x8b2020): Sacrificial Altar player camera focus setup (calls 0x1a67c0 / hook 2024).
+                WriteScriptRegister(1, -1); WriteScriptRegister(2, 0); WriteScriptRegister(3, -80);
+                WriteScriptRegister(4, 0); WriteScriptRegister(5, 0x8000);
+            }
+            else if (hook == 17)
+            {
+                // STG/STGEVTP.BIN d04.bin hook 17 (0x8b2bc0): Sacrificial Altar Flag 381 gate -> V[0].
+                WriteScriptRegister(0, _content.World[381] != 0 ? 1 : 0);
+            }
+            return;
+        }
+        if ((stage == "d06.bin" && hook == 4) || (stage == "d11.bin" && hook == 6)
+            || (stage == "d15.bin" && hook == 7) || (stage == "d23.bin" && hook == 19)
+            || (stage == "d25.bin" && hook == 5) || (stage == "d26.bin" && hook == 3))
+        {
+            // STG/STGEVTP.BIN shared carry/mount state query (0x00664590 == 1 || 2) -> V[0].
+            bool mounted = InOverworld && _content.World.ActiveTransport != Wild3Transport.Foot;
+            WriteScriptRegister(0, mounted ? 1 : 0);
+            return;
+        }
+        if (stage == "d12.bin")
+        {
+            if (hook == 6)
+            {
+                // STG/STGEVTP.BIN d12.bin hook 6 (0x8b24c0): carry/mount state query (0x00664590 == 1 || 2) -> V[20].
+                bool mounted = InOverworld && _content.World.ActiveTransport != Wild3Transport.Foot;
+                WriteScriptRegister(20, mounted ? 1 : 0);
+            }
+            else if (hook == 18)
+            {
+                // STG/STGEVTP.BIN d12.bin hook 18 (0x8b4420): slice 121/129 -> V[25]=0; slice 125 -> V[27]=Flag[423].
+                if (StageSlice is 121 or 129) WriteScriptRegister(25, 0);
+                else if (StageSlice == 125) WriteScriptRegister(27, _content.World[423] != 0 ? 1 : 0);
+            }
+            return;
+        }
+        if (stage == "d11.bin" && hook == 4)
+        {
+            // STG/STGEVTP.BIN d11.bin hook 4 (0x8b0680, 2 calls): player inside current actor box shifted by (V[2], V[3], V[4]) -> ACC.
+            int actorId = _eventVm?.CurrentEventIndex ?? -1;
+            _eventVm?.SetAccumulator(IsPlayerInsideShiftedActorBox(actorId, a2, a3, a4) ? 1 : 0);
+            return;
+        }
+        if (stage == "d15.bin")
+        {
+            if (hook == 1)
+            {
+                // STG/STGEVTP.BIN d15.bin hook 1 (0x8b0240, 32 calls): snap stage prop actor V[1] visual transform to logical position.
+                if (_scriptActors.TryGetValue(a1, out Node3D? prop) && _eventVm is not null)
+                {
+                    var pos = _eventVm.ActorPosition(a1);
+                    prop.Position = new Vector3(pos.X, -pos.Y, -pos.Z);
+                }
+            }
+            else if (hook == 4)
+            {
+                // STG/STGEVTP.BIN d15.bin hook 4 (0x8b05b0, 24 calls): write actor V[1] state halfword = V[2] (paired with d15:5 getter).
+                _eventVm?.SetActorAnimState(a1, a2);
+            }
+            else if (hook == 5)
+            {
+                // STG/STGEVTP.BIN d15.bin hook 5 (0x8b0640, 9 calls): read actor V[2] state halfword into V[V[1]].
+                if (a1 >= 0 && _eventVm is not null)
+                    WriteScriptRegister(a1, _eventVm.ActorAnimationId(a2));
+            }
+            else if (hook == 16)
+            {
+                // STG/STGEVTP.BIN d15.bin hook 16 (0x8b2f20, 33 calls): set EventPauseFlag (0x664578 = 1) and reset camera pause state.
+                _eventVm?.SetEventPauseFlag(true);
+            }
+            return;
+        }
+        if (stage == "d16.bin")
+        {
+            if (hook == 6)
+            {
+                // STG/STGEVTP.BIN d16.bin hook 6 (0x8b0990): EventPauseFlag (0x664578 == 1) -> ACC.
+                _eventVm?.SetAccumulator((_eventVm.EventPauseFlag) ? 1 : 0);
+            }
+            else if (hook == 16)
+            {
+                // STG/STGEVTP.BIN d16.bin hook 16 (0x8b2c70): confirm/action button bit (-29824(gp) & 0x800000) -> ACC.
+                _eventVm?.SetAccumulator(IsConfirmActionPressed() ? 1 : 0);
+            }
+            return;
+        }
+        if (stage == "d13.bin")
+        {
+            if (hook == 33)
+            {
+                // STG/STGEVTP.BIN d13.bin hook 33 (0x8beb40): read 0x576690 -> V[20], reset 0x576690 = 1.
+                WriteScriptRegister(20, _eventVm?.BattleStageParam ?? 1);
+                _eventVm?.SetBattleStageParam(1);
+            }
+            else if (hook == 34)
+            {
+                // STG/STGEVTP.BIN d13.bin hook 34 (0x8beb70): save (short)V[20] -> 0x576690.
+                _eventVm?.SetBattleStageParam((short)ReadScriptRegister(20));
+            }
+            else if (hook == 35)
+            {
+                // STG/STGEVTP.BIN d13.bin hook 35 (0x8beb90 -> 0x18cec0): current Migrant Level (min(20, MigrantSeals + 1)) -> V[0].
+                WriteScriptRegister(0, Math.Clamp(_content.World.MigrantLevel, 1, 20));
+            }
+            return;
+        }
+        if (stage == "d14.bin")
+        {
+            if (hook == 7)
+            {
+                // STG/STGEVTP.BIN d14.bin hook 7 (0x8b0980, 6 calls): consume V[22] into actor slot and clear V[22]=0.
+                WriteScriptRegister(22, 0);
+            }
+            else if (hook == 9)
+            {
+                // STG/STGEVTP.BIN d14.bin hook 9 (0x8b0e00): turn actor V[1] to face player, clear V[1]=0.
+                WriteScriptRegister(1, 0);
+                FaceActorTowardPlayer(a1, reverseToPlayer: false);
+            }
+            else if (hook == 10)
+            {
+                // STG/STGEVTP.BIN d14.bin hook 10 (0x8b0eb0): turn player to face actor V[1], clear V[1]=0.
+                WriteScriptRegister(1, 0);
+                FaceActorTowardPlayer(a1, reverseToPlayer: true);
+            }
+            else if (hook == 11)
+            {
+                // STG/STGEVTP.BIN d14.bin hook 11 (0x8b0f50): ClearFlag(58).
+                _content.World[58] = 0;
+            }
+            return;
+        }
+        if (stage == "d17.bin")
+        {
+            if (hook == 2)
+            {
+                // STG/STGEVTP.BIN d17.bin hook 2 (0x8b0100): clear field effect params V[28]=0, V[29]=0.
+                WriteScriptRegister(28, 0);
+                WriteScriptRegister(29, 0);
+            }
+            else if (hook == 11)
+            {
+                // STG/STGEVTP.BIN d17.bin hook 11 (0x8b4140, 8 calls): mark switch index V[22] active and clear V[22]=0.
+                int sw = ReadScriptRegister(22);
+                if (sw >= 0) _d17SwitchesActivated.Add(sw);
+                WriteScriptRegister(22, 0);
+            }
+            else if (hook == 19)
+            {
+                // STG/STGEVTP.BIN d17.bin hook 19 (0x8b6b90): V[24] = 0.
+                WriteScriptRegister(24, 0);
+            }
+            else if (hook == 20)
+            {
+                // STG/STGEVTP.BIN d17.bin hook 20 (0x8b6ba0): V[24] = 1.
+                WriteScriptRegister(24, 1);
+            }
+            else if (hook == 21)
+            {
+                // STG/STGEVTP.BIN d17.bin hook 21 (0x8b6bc0): if Flag[632]==0 -> V[21]=1, V[24]=1, V[25]=8, V[26]=0.
+                if (_content.World[632] == 0)
+                {
+                    WriteScriptRegister(21, 1); WriteScriptRegister(24, 1);
+                    WriteScriptRegister(25, 8); WriteScriptRegister(26, 0);
+                }
+            }
+            else if (hook == 22)
+            {
+                // STG/STGEVTP.BIN d17.bin hook 22 (0x8b6c10): if Flag[630]==0 -> init puzzle state V[21..26,29].
+                if (_content.World[630] == 0)
+                {
+                    WriteScriptRegister(21, 1); WriteScriptRegister(22, 0); WriteScriptRegister(23, 0);
+                    WriteScriptRegister(24, 1); WriteScriptRegister(25, 10); WriteScriptRegister(26, 0); WriteScriptRegister(29, 1);
+                }
+            }
+            else if (hook == 23)
+            {
+                // STG/STGEVTP.BIN d17.bin hook 23 (0x8b6c80): if Flag[631]==0 -> init puzzle state V[21..26,29].
+                if (_content.World[631] == 0)
+                {
+                    WriteScriptRegister(21, 1); WriteScriptRegister(22, 0); WriteScriptRegister(23, 0);
+                    WriteScriptRegister(24, 1); WriteScriptRegister(25, 13); WriteScriptRegister(26, 0); WriteScriptRegister(29, 1);
+                }
+            }
+            return;
+        }
+        if (stage == "d18.bin")
+        {
+            if (hook == 12)
+            {
+                // STG/STGEVTP.BIN d18.bin hook 12 (0x8b3060): field idle state check (0x00664520 == 0) -> V[0].
+                WriteScriptRegister(0, !InOverworld ? 1 : 0);
+            }
+            else if (hook == 26)
+            {
+                // STG/STGEVTP.BIN d18.bin hook 26 (0x8b7960): remove Drifter V[1] from active party roster and compact.
+                RemovePartyMemberLocalHook(a1);
+            }
+            else if (hook == 27)
+            {
+                // STG/STGEVTP.BIN d18.bin hook 27 (0x8b7ab0): restore Gallows (3) into party slot 3.
+                _content.World.SetScriptPartySlot(3, 3);
+            }
+            return;
+        }
+        if (stage == "d20.bin")
+        {
+            if (hook == 5)
+            {
+                // STG/STGEVTP.BIN d20.bin hook 5 (0x8b0850, 8 calls): record (byte)V[1] into stage sequence buffer and clear V[1]=0.
+                _d20SequenceBuffer.Add((byte)(a1 & 0xFF));
+                WriteScriptRegister(1, 0);
+            }
+            else if (hook == 22)
+            {
+                // STG/STGEVTP.BIN d20.bin hook 22 (0x8b2b90, 25 calls): 30-bit puzzle bitmask on V[20] -> ACC (bits 0..11 == 0 && bits 17..29 == 1).
+                int mask = ReadScriptRegister(20);
+                bool solved = (mask & 0x00000FFF) == 0 && (mask & 0x3FFE0000) == 0x3FFE0000;
+                _eventVm?.SetAccumulator(solved ? 1 : 0);
+            }
+            else if (hook == 25)
+            {
+                // STG/STGEVTP.BIN d20.bin hook 25 (0x8b41f0): toggle actor V[1] state halfword (0 <-> 1) and clear V[1]=0.
+                if (a1 != 0 && _eventVm is not null)
+                {
+                    WriteScriptRegister(1, 0);
+                    _eventVm.SetActorAnimState(a1, _eventVm.ActorAnimationId(a1) == 0 ? 1 : 0);
+                }
+            }
+            else if (hook == 29)
+            {
+                // STG/STGEVTP.BIN d20.bin hook 29 (0x8b5820): confirm/action button bit (-29824(gp) & 0x800000) -> ACC.
+                _eventVm?.SetAccumulator(IsConfirmActionPressed() ? 1 : 0);
+            }
+            else if (hook == 31)
+            {
+                // STG/STGEVTP.BIN d20.bin hook 31 (0x8b5880 -> 0x1176f0): screen fade in progress -> ACC.
+                _eventVm?.SetAccumulator(_fadeActive ? 1 : 0);
+            }
+            else if (hook == 39)
+            {
+                // STG/STGEVTP.BIN d20.bin hook 39 (0x8ba4b0): if Flag[78]==0 -> set Flags 736..739.
+                if (_content.World[78] == 0)
+                {
+                    _content.World[736] = 1;
+                    _content.World[737] = 1;
+                    _content.World[738] = 1;
+                    _content.World[739] = 1;
+                }
+            }
+            else if (hook == 40)
+            {
+                // STG/STGEVTP.BIN d20.bin hook 40 (0x8ba500): clear V[20..23] = 0.
+                WriteScriptRegister(20, 0);
+                WriteScriptRegister(21, 0);
+                WriteScriptRegister(22, 0);
+                WriteScriptRegister(23, 0);
+            }
+            else if (hook == 41)
+            {
+                // STG/STGEVTP.BIN d20.bin hook 41 (0x8ba550): V[20] = -1, V[21] = 0.
+                WriteScriptRegister(20, -1);
+                WriteScriptRegister(21, 0);
+            }
+            else if (hook == 43)
+            {
+                // STG/STGEVTP.BIN d20.bin hook 43 (0x8ba530): V[21] = 0, V[29] = 2.
+                WriteScriptRegister(21, 0);
+                WriteScriptRegister(29, 2);
+            }
+            else if (hook == 58)
+            {
+                // STG/STGEVTP.BIN d20.bin hook 58 (0x8bddd0): if cutscene/event pause active -> V[9] = 1.
+                if (ScriptCutsceneActive || (_eventVm?.EventPauseFlag ?? false))
+                    WriteScriptRegister(9, 1);
+            }
+            return;
+        }
+        if (stage == "d22.bin" && hook == 10)
+        {
+            // STG/STGEVTP.BIN d22.bin hook 10 (0x8b1740): player XZ in [210..280] x [1680..1750] -> V[9].
+            bool inRect = _field is not null && _field.Actors.TryGetValue("0", out Node3D? p)
+                && p.Position.X >= 210f && p.Position.X <= 280f
+                && p.Position.Z >= 1680f && p.Position.Z <= 1750f;
+            WriteScriptRegister(9, inRect ? 1 : 0);
+            return;
+        }
+        if (stage == "d23.bin")
+        {
+            if (hook == 3)
+            {
+                // STG/STGEVTP.BIN d23.bin hook 3 (0x8b0b50): EventPauseFlag (0x664578 == 1) -> V[0].
+                WriteScriptRegister(0, (_eventVm?.EventPauseFlag ?? false) ? 1 : 0);
+            }
+            else if (hook == 4)
+            {
+                // STG/STGEVTP.BIN d23.bin hook 4 (0x8b0b80): player inside current actor box shifted by (V[2], V[3], V[4]) -> ACC.
+                int actorId = _eventVm?.CurrentEventIndex ?? -1;
+                _eventVm?.SetAccumulator(IsPlayerInsideShiftedActorBox(actorId, a2, a3, a4) ? 1 : 0);
+            }
+            else if (hook == 5)
+            {
+                // STG/STGEVTP.BIN d23.bin hook 5 (0x8b0cc0): confirm/action button bit (-29824(gp) & 0x800000) -> V[0], ACC=0.
+                WriteScriptRegister(0, IsConfirmActionPressed() ? 1 : 0);
+                _eventVm?.SetAccumulator(0);
+            }
+            return;
+        }
+        if (stage == "d24.bin")
+        {
+            if (hook == 2)
+            {
+                // STG/STGEVTP.BIN d24.bin hook 2 (0x8b01e0, 7 calls): player movement state byte (328(player)) -> ACC.
+                _eventVm?.SetAccumulator(PlayerFieldMotionStateByte());
+            }
+            else if (hook == 10)
+            {
+                // STG/STGEVTP.BIN d24.bin hook 10 (0x8b1590): if CurrentMapSlice == 714 -> V[25] = 0.
+                if (StageSlice == 714) WriteScriptRegister(25, 0);
+            }
+            return;
+        }
+        if (stage == "d25.bin" && hook == 7)
+        {
+            // STG/STGEVTP.BIN d25.bin hook 7 (0x8b2560): player movement state byte (328(player)) -> ACC.
+            _eventVm?.SetAccumulator(PlayerFieldMotionStateByte());
+            return;
+        }
+        if ((stage == "d19.bin" && hook == 15) || (stage == "d35.bin" && hook == 9) || (stage == "d38.bin" && hook == 10))
+        {
+            // STG/STGEVTP.BIN d19:15 (0x8b3950), d35:9 (0x8b2db0), d38:10 (0x8b1d00): player carrying block (328/340 == 42) -> V[5].
+            WriteScriptRegister(5, PlayerFieldMotionStateByte() == 42 ? 1 : 0);
+            return;
+        }
+        if (stage == "d26.bin" && hook == 8)
+        {
+            // STG/STGEVTP.BIN d26.bin hook 8 (0x8b1dd0): if CurrentMapSlice == 556 -> set Flags 558 & 559.
+            if (StageSlice == 556) { _content.World[558] = 1; _content.World[559] = 1; }
+            return;
+        }
+        if (stage == "d27.bin" && hook == 8)
+        {
+            // STG/STGEVTP.BIN d27.bin hook 8 (0x8b0ec0): add count of equipped Mediums across all 4 Drifters (3 slots each) to V[20].
+            WriteScriptRegister(20, ReadScriptRegister(20) + _content.World.CountEquippedMediums());
+            return;
+        }
+        if (stage == "d28.bin")
+        {
+            if (hook == 10)
+            {
+                // STG/STGEVTP.BIN d28.bin hook 10 (0x8b33c0): player inside actor V[1] box shifted by (V[2], V[3], V[4]) -> V[0].
+                WriteScriptRegister(0, IsPlayerInsideShiftedActorBox(a1, a2, a3, a4) ? 1 : 0);
+            }
+            else if (hook == 18)
+            {
+                // STG/STGEVTP.BIN d28.bin hook 18 (0x8b71c0): active dash/tool state (0x006647DC) -> V[0].
+                WriteScriptRegister(0, _acceleratorTimer > 0f ? 1 : 0);
+            }
+            else if (hook == 20)
+            {
+                // STG/STGEVTP.BIN d28.bin hook 20 (0x8b76a0): if CurrentMapSlice == 797 -> V[27] = 0.
+                if (StageSlice == 797) WriteScriptRegister(27, 0);
+            }
+            return;
+        }
+        if (stage == "d30.bin" && hook == 18)
+        {
+            // STG/STGEVTP.BIN d30.bin hook 18 (0x8b89b0, 8 calls): party slot V[1] active check -> V[0].
+            bool active = a1 >= 0 && a1 < _content.World.Party.Count;
+            WriteScriptRegister(0, active ? 1 : 0);
+            return;
+        }
+        if (stage == "d31.bin" && hook == 8)
+        {
+            // STG/STGEVTP.BIN d31.bin hook 8 (0x8b2280): if CurrentMapSlice == 567 -> V[25] = 0.
+            if (StageSlice == 567) WriteScriptRegister(25, 0);
+            return;
+        }
+        if (stage == "d32.bin")
+        {
+            if (hook is 7 or 9)
+            {
+                // STG/STGEVTP.BIN d32.bin hooks 7 (0x8b1490) & 9 (0x8b2340): read actor V[1] state halfword -> V[9].
+                WriteScriptRegister(9, _eventVm?.ActorAnimationId(a1) ?? 0);
+            }
+            else if (hook == 10)
+            {
+                // STG/STGEVTP.BIN d32.bin hook 10 (0x8b23b0): actor V[1] visibility flag 0x02 -> V[9].
+                bool vis = _scriptActors.TryGetValue(a1, out Node3D? node) && node.Visible;
+                WriteScriptRegister(9, vis ? 1 : 0);
+            }
+            else if (hook == 18)
+            {
+                // STG/STGEVTP.BIN d32.bin hook 18 (0x8b5860): ClearFlag(2023), snapshot party roster for split-party dungeon.
+                _content.World[2023] = 0;
+                _savedSplitPartyRoster = _content.World.GetScriptPartyRoster();
+            }
+            else if (hook == 19)
+            {
+                // STG/STGEVTP.BIN d32.bin hook 19 (0x8b5930): SetFlag(2023), compact party roster and restore active leader.
+                _content.World[2023] = 1;
+                _content.World.CompactScriptPartyRoster();
+                SyncFieldAvatarAppearance();
+            }
+            else if (hook == 21)
+            {
+                // STG/STGEVTP.BIN d32.bin hook 21 (0x8b5e90, 16 calls): reset field camera/pause accumulators (0x12eb10..0x12ecb0) and player state (0x12cda0).
+                _eventVm?.SetEventPauseFlag(false);
+            }
+            else if (hook == 27)
+            {
+                // STG/STGEVTP.BIN d32.bin hook 27 (0x8b9ee0): read 0x66460C -> V[0].
+                WriteScriptRegister(0, _eventVm?.StageMotionParam ?? 0);
+            }
+            else if (hook == 28)
+            {
+                // STG/STGEVTP.BIN d32.bin hook 28 (0x8b9f10): if CurrentMapSlice == 627 -> V[26] = 0.
+                if (StageSlice == 627) WriteScriptRegister(26, 0);
+            }
+            return;
+        }
+        if (stage == "d33.bin")
+        {
+            if (hook == 2)
+            {
+                // STG/STGEVTP.BIN d33.bin hook 2 (0x8b0100): clear field effect params V[28]=0, V[29]=0.
+                WriteScriptRegister(28, 0);
+                WriteScriptRegister(29, 0);
+            }
+            else if (hook == 20)
+            {
+                // STG/STGEVTP.BIN d33.bin hook 20 (0x8b3e90 -> 0x284de8 strcmp): compare event-image strings at V[7] and V[8] -> V[9].
+                int cmp = _eventVm?.CompareImageStrings(ReadScriptRegister(7), ReadScriptRegister(8)) ?? 0;
+                WriteScriptRegister(9, cmp);
+            }
+            return;
+        }
+        if (stage == "d34.bin" && hook == 7)
+        {
+            // STG/STGEVTP.BIN d34.bin hook 7 (0x8b1cb0): if player PS2 Y < -350.0 -> ACC=-1, else player state byte (328(player)) -> ACC.
+            int state = -1;
+            if (_field is not null && _field.Actors.TryGetValue("0", out Node3D? player))
+            {
+                float ps2Y = -player.Position.Y;
+                state = ps2Y < -350f ? -1 : PlayerFieldMotionStateByte();
+            }
+            _eventVm?.SetAccumulator(state);
+            return;
+        }
+        if (stage == "d37.bin" && hook == 16)
+        {
+            // STG/STGEVTP.BIN d37.bin hook 16 (0x8b4f00): Nightmare Castle return spawn setup (5005, 0, 3780), stage 9, slice 902, BGM 102.
+            _eventVm?.SetSavedReturnPoint(5005f, 0f, 3780f, 0f);
+            _content.World.StageModule = 9;
+            _content.World.MapSlice = 902;
+            return;
+        }
+        if (stage == "d40.bin")
+        {
+            if (hook == 2)
+            {
+                // STG/STGEVTP.BIN d40.bin hook 2 (0x8b0240, Abyss): increment step byte V[21].
+                WriteScriptRegister(21, (ReadScriptRegister(21) + 1) & 0xFF);
+            }
+            else if (hook == 11)
+            {
+                // STG/STGEVTP.BIN d40.bin hook 11 (0x8b39e0, Abyss): V[28] = 1 on Abyss deep slices 358..361, else 0.
+                WriteScriptRegister(28, StageSlice is 358 or 359 or 360 or 361 ? 1 : 0);
+            }
+            else if (hook == 12)
+            {
+                // STG/STGEVTP.BIN d40.bin hook 12 (0x8b3a40, Abyss): hide actor 120 (slice 357 when V[29]!=0) or actor 123.
+                if (StageSlice == 357 && ReadScriptRegister(29) == 0) return;
+                int hideId = StageSlice == 357 ? 120 : 123;
+                HandleScriptActorVisible(hideId, false);
+            }
+            else if (hook == 13)
+            {
+                // STG/STGEVTP.BIN d40.bin hook 13 (0x8b3ac0, Abyss): EventPauseFlag (0x664578 != 0) -> V[24].
+                WriteScriptRegister(24, (_eventVm?.EventPauseFlag ?? false) ? 1 : 0);
+            }
+        }
+    }
+
+    private (int Leader, int S0, int S1, int S2, int S3)? _savedSplitPartyRoster;
+
+    private void ToggleSoloVirginiaTownSplit(int flagId, bool clearFlagOnSave)
+    {
+        if (_content.World[flagId] == 0)
+        {
+            if (clearFlagOnSave) _content.World[flagId] = 0;
+            var (leader, s0, s1, s2, s3) = _content.World.GetScriptPartyRoster();
+            WriteScriptRegister(20, s0);
+            WriteScriptRegister(21, s1);
+            WriteScriptRegister(22, s2);
+            WriteScriptRegister(23, s3);
+            WriteScriptRegister(24, leader);
+            _content.World.SetScriptPartyRoster(0, -1, -1, -1);
+        }
+        else
+        {
+            int s0 = ReadScriptRegister(20);
+            int s1 = ReadScriptRegister(21);
+            int s2 = ReadScriptRegister(22);
+            int s3 = ReadScriptRegister(23);
+            int leader = ReadScriptRegister(24);
+            _content.World.SetScriptPartyRoster(s0, s1, s2, s3);
+            _content.World.SetActiveLeaderByDrifterId(leader, requireInParty: false);
+        }
+        SyncFieldAvatarAppearance();
+    }
+
+    private void RemovePartyMemberLocalHook(int rawDrifterArg)
+    {
+        int drifterId = rawDrifterArg < 0 ? -100 - rawDrifterArg : rawDrifterArg;
+        _content.World.RemoveFromScriptPartyRoster(drifterId);
+        SyncFieldAvatarAppearance();
+    }
+
+    private readonly HashSet<int> _d17SwitchesActivated = [];
+    private readonly HashSet<int> _d02SwitchesDisabled = [];
+    private readonly List<byte> _d20SequenceBuffer = [];
+
+    private static int PlayerFieldMotionStateByte()
+    {
+        bool moving = Input.IsActionPressed("ps_left") || Input.IsActionPressed("ps_right")
+            || Input.IsActionPressed("ps_up") || Input.IsActionPressed("ps_down");
+        if (!moving) return 0;
+        bool sprinting = Input.IsActionPressed("ps_square") || Input.IsKeyPressed(Key.Shift);
+        return sprinting ? 3 : 2;
+    }
+
+    private static bool IsConfirmActionPressed() =>
+        Input.IsActionPressed("ps_circle") || Input.IsKeyPressed(Key.Enter) || Input.IsKeyPressed(Key.Space);
+
+    private bool IsPlayerInsideShiftedActorBox(int actorId, int dx, int dy, int dz)
+    {
+        if (_field is null || !_field.Actors.TryGetValue("0", out Node3D? player)) return false;
+        float px = player.Position.X, py = -player.Position.Y, pz = -player.Position.Z;
+        foreach (Wild3EventPoint point in _eventPoints)
+        {
+            if (point.Entry != actorId || point.HalfX == 0 || point.HalfZ == 0) continue;
+            float cx = point.X + point.OffsetX + dx;
+            float cy = point.Y + point.OffsetY + dy;
+            float cz = point.Z + point.OffsetZ + dz;
+            if (MathF.Abs(px - cx) <= 30f + MathF.Abs(point.HalfX)
+                && MathF.Abs(pz - cz) <= 30f + MathF.Abs(point.HalfZ))
+            {
+                float top = cy + Math.Min((int)point.Height, 0);
+                float bottom = cy + Math.Max((int)point.Height, 0);
+                if (py - 100f <= bottom && py >= top) return true;
+            }
+        }
+        return false;
+    }
+
+    private void FaceActorTowardPlayer(int actorId, bool reverseToPlayer)
+    {
+        if (_field is null || !_field.Actors.TryGetValue("0", out Node3D? player)) return;
+        if (!_scriptActors.TryGetValue(actorId, out Node3D? actor)) return;
+        float dx = reverseToPlayer ? actor.Position.X - player.Position.X : player.Position.X - actor.Position.X;
+        float dz = reverseToPlayer ? actor.Position.Z - player.Position.Z : player.Position.Z - actor.Position.Z;
+        if (dx * dx + dz * dz < 1e-4f) return;
+        float yaw = MathF.Atan2(dx, dz);
+        Node3D target = reverseToPlayer ? player : actor;
+        target.Rotation = new Vector3(target.Rotation.X, yaw, target.Rotation.Z);
     }
 
     private float? _fieldCameraPitch, _fieldCameraYaw, _fieldCameraDistance, _fieldCameraFocal;

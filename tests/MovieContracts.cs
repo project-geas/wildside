@@ -128,6 +128,8 @@ public partial class MovieContracts : Node
                 if (screen.Labels.Count == 0) throw new InvalidOperationException("The title has no menu after the film.");
             }
 
+            screen.QueueFree();
+            await Frames(2);
             GD.Print("MOVIE_CONTRACTS_OK: the opening movie's 3060 pictures and its sound are read by the engine, and the title plays it");
             GetTree().Quit(0);
         }

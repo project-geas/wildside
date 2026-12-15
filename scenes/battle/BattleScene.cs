@@ -190,11 +190,10 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
         var root = new Node3D { Name = "BattleRoot" };
         foreach (Node child in _arenaSubViewport.GetChildren())
         {
-            if (child is WorldEnvironment || child.Name == "ArenaFloor" || child == _dungeonArenaWalls) { child.QueueFree(); continue; }
+            if (child is WorldEnvironment || child.Name == "ArenaFloor") { child.QueueFree(); continue; }
             _arenaSubViewport.RemoveChild(child);
             root.AddChild(child);
         }
-        _dungeonArenaWalls = new Node3D { Name = "DungeonArenaWalls", Visible = false };
         _arenaSubViewport.OwnWorld3D = false;
         _arenaSubViewport.World3D = world;
         _arenaSubViewport.AddChild(root);
@@ -245,8 +244,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
     {
         if (_arenaSubViewport is null || _battleRoot is not null) return;
         foreach (Node child in _arenaSubViewport.GetChildren())
-            if (child is WorldEnvironment || child.Name == "ArenaFloor" || child == _dungeonArenaWalls) child.QueueFree();
-        _dungeonArenaWalls = new Node3D { Name = "DungeonArenaWalls", Visible = false };
+            if (child is WorldEnvironment || child.Name == "ArenaFloor") child.QueueFree();
         _arenaSubViewport.AddChild(new WorldEnvironment
         {
             Environment = new Godot.Environment
@@ -776,10 +774,21 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
     /// <summary>Where the items' icons begin among the interface's icons: item n is icon 64 + n (the draw at 0x126840).</summary>
     private const int ItemIconBase = 64;
 
+    private void DismissResultsWindow()
+    {
+        if (_resultsWindow is not null && GodotObject.IsInstanceValid(_resultsWindow))
+        {
+            _resultsWindow.GetParent()?.RemoveChild(_resultsWindow);
+            _resultsWindow.QueueFree();
+        }
+        _resultsWindow = null;
+        _resultsPage = 0;
+    }
+
     private void ShowResultsPage(int page)
     {
         if (_statusLayer is null || _content is null || Battle is not { } battle) return;
-        _resultsWindow?.QueueFree();
+        DismissResultsWindow();
         _resultsPage = page;
         var root = new Control { Name = "ResultsWindow", Size = new Vector2(640f, 448f), MouseFilter = MouseFilterEnum.Ignore, ZIndex = 8 };
         root.AddChild(new ColorRect { Color = Colors.Black, Position = new Vector2(-400f, -200f), Size = new Vector2(1440f, 848f), MouseFilter = MouseFilterEnum.Ignore });
@@ -1217,7 +1226,6 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
     public IReadOnlyList<Wild3QueuedCommand> QueuedCommands => _queuedCommands;
     private ProceduralSkyMaterial? _arenaSkyMat;
     private StandardMaterial3D? _arenaFloorMat;
-    private Node3D? _dungeonArenaWalls;
     private StandardMaterial3D? _arenaRingMat;
     private StandardMaterial3D? _arenaMesaMat;
     private StandardMaterial3D? _arenaOrbMat;
@@ -1497,33 +1505,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
         _arenaMesaMat = CreateCelMaterial(new Color(0.36f, 0.20f, 0.14f), 0.75f);
         _arenaOrbMat = CreateEmissiveMaterial(new Color(1.0f, 0.92f, 0.56f), new Color(1.0f, 0.86f, 0.44f), 1.4f);
         _arenaOrbHaloMat = CreateEmissiveMaterial(new Color(1.0f, 0.84f, 0.42f, 0.35f), new Color(1.0f, 0.78f, 0.34f), 1.2f, alpha: true);
-        // Dungeon cavern perimeter pillars/walls (shown in dungeon encounters like D01 Gob's Hideout, hidden on Filgaia overworld).
-        _dungeonArenaWalls = new Node3D { Name = "DungeonArenaWalls", Visible = false };
-        var rockMat = new StandardMaterial3D
-        {
-            AlbedoColor = new Color(0.42f, 0.30f, 0.22f),
-            Roughness = 0.96f,
-        };
-        if (_content.LoadBattleObjectTexture(2) is { } rockTex)
-        {
-            rockMat.AlbedoTexture = rockTex;
-            rockMat.Uv1Scale = new Vector3(2f, 3f, 1f);
-        }
-        for (int wi = 0; wi < 14; wi++)
-        {
-            float ang = wi * (MathF.Tau / 14f) + 0.14f;
-            float rad = 46f + (wi % 3) * 5.5f;
-            float h = 24f + (wi % 4) * 6f;
-            float r = 6.5f + (wi % 3) * 2.5f;
-            _dungeonArenaWalls.AddChild(new MeshInstance3D
-            {
-                Mesh = new CylinderMesh { TopRadius = r * 0.72f, BottomRadius = r, Height = h, RadialSegments = 7 },
-                Position = new Vector3(MathF.Cos(ang) * rad, h * 0.45f, MathF.Sin(ang) * rad),
-                Rotation = new Vector3(0f, ang, 0f),
-                MaterialOverride = rockMat,
-            });
-        }
-        _arenaSubViewport.AddChild(_dungeonArenaWalls);
+
 
         // 3-point lighting: warm key + cool opposite fill + overhead rim so 3D PS2 meshes never show harsh black halves.
         _arenaSubViewport.AddChild(new DirectionalLight3D { RotationDegrees = new Vector3(-35f, 35f, 0f), LightEnergy = 1.15f, LightColor = new Color(1.0f, 0.95f, 0.86f) });
@@ -2028,7 +2010,6 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
     private void BuildPartyDrifters3D()
     {
         // 4 stylized cel-lit 3D drifters (Virginia, Jet, Clive, Gallows) with signature western coats, hats/hair, and ARM silhouettes.
-        Color[] coatColors = [new(0.46f, 0.22f, 0.72f), new(0.72f, 0.42f, 0.18f), new(0.24f, 0.36f, 0.56f), new(0.20f, 0.54f, 0.44f)];
         Color[] hairColors = [new(0.56f, 0.28f, 0.14f), new(0.92f, 0.78f, 0.36f), new(0.22f, 0.20f, 0.22f), new(0.46f, 0.22f, 0.16f)];
         var skinMat = CreateCelMaterial(new Color(0.96f, 0.80f, 0.68f), 0.12f);
         var gunMetalMat = CreateCelMaterial(new Color(0.32f, 0.35f, 0.42f), 0.08f);
@@ -2067,16 +2048,6 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                     Scale = new Vector3(sc, sc, sc),
                     Position = new Vector3(-cx * sc, -bounds.Position.Y * sc, -cz * sc),
                     RotationDegrees = Vector3.Zero,
-                });
-            }
-            else
-            {
-                drifter.AddChild(new MeshInstance3D
-                {
-                    Name = "Coat",
-                    Mesh = new CapsuleMesh { Radius = 1.2f, Height = targetHeight * 0.7f },
-                    Position = new Vector3(0f, targetHeight * 0.45f, 0f),
-                    MaterialOverride = CreateCelMaterial(coatColors[i], 0.16f),
                 });
             }
 
@@ -2126,6 +2097,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
         _damagePopupTimer = 0f;
         if (_damagePopupLabel is not null) _damagePopupLabel.Visible = false;
         if (_skillBannerPanel is not null) _skillBannerPanel.Visible = false;
+        DismissResultsWindow();
         if (_outcomeBanner is not null) _outcomeBanner.Visible = false;
         _impactBurstTimer = 0f;
         _summonTimer = 0f;
@@ -2383,6 +2355,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
         if (Battle is null) return;
         if (Battle.Outcome == Wild3BattleOutcome.Defeat && Battle.RetryWithGimelCoin())
         {
+            DismissResultsWindow();
             if (_arenaSkyMat is not null)
             {
                 _arenaSkyMat.SkyTopColor = Battle.IsBossBattle ? new Color(0.28f, 0.10f, 0.24f) : new Color(0.18f, 0.36f, 0.68f);
@@ -2817,8 +2790,8 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                 ? new Color(0.56f, 0.46f, 0.36f)
                 : new Color(0.84f, 0.60f, 0.36f);
         }
-        if (_dungeonArenaWalls is not null)
-            _dungeonArenaWalls.Visible = isDungeon && !HasRetailArenaGeometry;
+        if (_arenaSubViewport?.GetNodeOrNull<Node3D>("ArenaFloor") is { } arenaFloor)
+            arenaFloor.Visible = !HasRetailArenaGeometry;
     }
 
     public override void _UnhandledInput(InputEvent @event)
@@ -3768,6 +3741,13 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
             Vector3 sPos = battle.LastTransformedEnemyIndex < _cfEnemyPos.Count ? _cfEnemyPos[battle.LastTransformedEnemyIndex] : new Vector3(0f, 0f, EnemyLine);
             ShowProjectedPopup($"FORM {battle.LastTransformedFormIndex + 1}!", new Color(1f, 0.85f, 0.28f), sPos);
             ShowActionName($"{shifted.Name}: FORM {battle.LastTransformedFormIndex + 1}!");
+            PlayBattleSfx(2);
+            if (_impactBurst3D is not null)
+            {
+                _impactBurst3D.Position = sPos + new Vector3(0f, 5.2f, 0f);
+                _impactBurst3D.Visible = true;
+                _impactBurstTimer = 0.55f;
+            }
             battle.ClearLastTransformation();
         }
         RefreshView();
@@ -4724,8 +4704,6 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
 
         // Distinct Filgaia steeds per drifter: Virginia (chestnut), Jet (palomino), Clive (black), Gallows (dappled white).
         Color[] steedCoats = [new(0.60f, 0.34f, 0.18f), new(0.82f, 0.64f, 0.32f), new(0.22f, 0.20f, 0.24f), new(0.84f, 0.84f, 0.86f)];
-        Color[] maneCoats = [new(0.22f, 0.12f, 0.08f), new(0.95f, 0.88f, 0.68f), new(0.10f, 0.10f, 0.12f), new(0.58f, 0.58f, 0.62f)];
-        var saddleMat = CreateCelMaterial(new Color(0.42f, 0.22f, 0.12f), 0.14f);
         for (int i = 0; i < _partyDrifters3D.Count; i++)
         {
             Node3D d = _partyDrifters3D[i];
@@ -4746,24 +4724,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                     Position = new Vector3(-hb.GetCenter().X * hs, -hb.Position.Y * hs, -hb.GetCenter().Z * hs),
                     MaterialOverride = CreateCelMaterial(steedCoats[i % steedCoats.Length], 0.22f),
                 });
-                d.AddChild(horse);
-                continue;
             }
-            var mat = CreateCelMaterial(steedCoats[i % steedCoats.Length], 0.22f);
-            var maneMat = CreateCelMaterial(maneCoats[i % maneCoats.Length], 0.18f);
-            var hoofMat = CreateCelMaterial(new Color(0.14f, 0.11f, 0.10f), 0.40f);
-            horse.AddChild(new MeshInstance3D { Mesh = new CapsuleMesh { Radius = 1.25f, Height = 5.4f }, Position = new Vector3(0f, 2.35f, 0f), RotationDegrees = new Vector3(90f, 0f, 0f), MaterialOverride = mat });
-            horse.AddChild(new MeshInstance3D { Mesh = new CapsuleMesh { Radius = 1.32f, Height = 2.6f }, Position = new Vector3(0f, 2.55f, 0.1f), RotationDegrees = new Vector3(90f, 0f, 0f), Scale = new Vector3(1.0f, 0.85f, 0.52f), MaterialOverride = saddleMat });
-            horse.AddChild(new MeshInstance3D { Mesh = new CylinderMesh { TopRadius = 0.58f, BottomRadius = 0.92f, Height = 2.6f }, Position = new Vector3(0f, 3.6f, -2.2f), RotationDegrees = new Vector3(-28f, 0f, 0f), MaterialOverride = mat });
-            horse.AddChild(new MeshInstance3D { Mesh = new CapsuleMesh { Radius = 0.52f, Height = 1.8f }, Position = new Vector3(0f, 4.55f, -3.2f), RotationDegrees = new Vector3(68f, 0f, 0f), MaterialOverride = mat });
-            horse.AddChild(new MeshInstance3D { Mesh = new CapsuleMesh { Radius = 0.30f, Height = 2.1f }, Position = new Vector3(0f, 3.9f, -1.75f), RotationDegrees = new Vector3(-28f, 0f, 0f), MaterialOverride = maneMat });
-            horse.AddChild(new MeshInstance3D { Mesh = new CylinderMesh { TopRadius = 0.22f, BottomRadius = 0.36f, Height = 2.0f }, Position = new Vector3(0f, 1.9f, 2.95f), RotationDegrees = new Vector3(20f, 0f, 0f), MaterialOverride = maneMat });
-            foreach (float lx in new[] { -0.78f, 0.78f })
-                foreach (float lz in new[] { -1.75f, 1.75f })
-                {
-                    horse.AddChild(new MeshInstance3D { Mesh = new CylinderMesh { TopRadius = 0.34f, BottomRadius = 0.24f, Height = 1.85f }, Position = new Vector3(lx, 1.05f, lz), MaterialOverride = mat });
-                    horse.AddChild(new MeshInstance3D { Mesh = new CylinderMesh { TopRadius = 0.25f, BottomRadius = 0.28f, Height = 0.30f }, Position = new Vector3(lx, 0.15f, lz), MaterialOverride = hoofMat });
-                }
             d.AddChild(horse);
         }
         if (transport == Wild3Transport.Horse)
@@ -5084,13 +5045,34 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
 
     public override void _Process(double delta)
     {
-        foreach (StatusForceRow force in _statusForce)
+        IList<Wild3PartyMember> statusParty = _content.World.Party;
+        for (int i = 0; i < _statusForce.Count; i++)
         {
-            if (force.ShowFor <= 0f) continue;
-            force.ShowFor -= (float)delta;
-            if (force.ShowFor > 0f) continue;
-            force.Row.Visible = true;
-            force.Message.Visible = false;
+            StatusForceRow force = _statusForce[i];
+            if (i < statusParty.Count)
+            {
+                Wild3PartyMember m = statusParty[i];
+                if (m.ForceLevel > force.Level)
+                    force.ShowFor = ForceLevelUpSeconds;
+                if (m.ForceLevel != force.Level)
+                {
+                    force.Level = m.ForceLevel;
+                    for (int seg = 0; seg < force.Segments.Length; seg++)
+                        force.Segments[seg].Color = m.ForceLevel > seg ? StatusForceLit : StatusForce;
+                }
+                if (i < _statusColumns.Count)
+                {
+                    var (_, _, fpLbl, fillRect) = _statusColumns[i];
+                    fpLbl.Text = m.Fp.ToString(CultureInfo.InvariantCulture);
+                    fillRect.Size = new Vector2(61f * Math.Clamp(m.Fp, 0, 100) / 100f, 8f);
+                }
+            }
+            if (force.ShowFor > 0f)
+            {
+                force.ShowFor = MathF.Max(0f, force.ShowFor - (float)delta);
+                force.Row.Visible = force.ShowFor <= 0f;
+                force.Message.Visible = force.ShowFor > 0f;
+            }
         }
         Vector2 vpNow = GetViewport().GetVisibleRect().Size;
         if (vpNow.X >= 320f && vpNow.Y >= 240f && (MathF.Abs(Size.X - vpNow.X) > 1f || MathF.Abs(Size.Y - vpNow.Y) > 1f))

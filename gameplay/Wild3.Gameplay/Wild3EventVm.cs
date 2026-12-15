@@ -274,8 +274,20 @@ public sealed class Wild3EventVm
     /// <summary>Event pause/lock flag set by global hook <c>2041</c> (<c>0x001A8840 -> 0x664578</c>).</summary>
     public bool EventPauseFlag { get; private set; }
 
-    /// <summary>Stage motion/speed parameter written by global hook <c>2092</c> (<c>0x001B1350 -> 0x66460C</c>).</summary>
+    /// <summary>Index of the event script entry most recently started via <see cref="Start"/>, or -1 if none.</summary>
+    public int CurrentEventIndex { get; private set; } = -1;
+
+    /// <summary>Stage motion/speed parameter written by global hook <c>2092</c> (<c>0x001B1350 -> 0x66460C</c>) and local hooks <c>d03:26</c>/<c>d32:27</c>.</summary>
     public short StageMotionParam { get; private set; }
+
+    /// <summary>Updates <see cref="StageMotionParam"/> (<c>0x66460C</c>) from a stage-local hook.</summary>
+    public void SetStageMotionParam(short value) => StageMotionParam = value;
+
+    /// <summary>Shared battle/stage state register (<c>0x00576690</c>) read/written by local hooks <c>d13:33/34</c> and <c>d03:36</c>.</summary>
+    public short BattleStageParam { get; private set; } = 1;
+
+    /// <summary>Updates <see cref="BattleStageParam"/> (<c>0x00576690</c>) from a stage-local hook.</summary>
+    public void SetBattleStageParam(short value) => BattleStageParam = value;
 
     /// <summary>True when global hook <c>2003</c> (<c>0x001A44C0</c>) requested an immediate camera eye/target snap.</summary>
     public bool CameraSnapRequested { get; private set; }
@@ -563,6 +575,7 @@ public sealed class Wild3EventVm
     {
         ResetExecutionState();
         _currentImage = image;
+        CurrentEventIndex = eventIndex;
         if (eventIndex >= 0 && eventIndex < image.ActorDefinitions.Count)
         {
             Wild3StageActorDef def = image.ActorDefinitions[eventIndex];
@@ -631,6 +644,7 @@ public sealed class Wild3EventVm
         CutsceneLockFlag = false;
         EventPauseFlag = false;
         StageMotionParam = 0;
+        BattleStageParam = 1;
         CameraSnapRequested = false;
         CameraEye = default;
         CameraTarget = default;
@@ -669,6 +683,7 @@ public sealed class Wild3EventVm
         WaitingForMessage = false;
         _currentEventFlag0 = -1;
         _currentEventFlag1 = -1;
+        CurrentEventIndex = -1;
         _accumulator = 0;
     }
 
@@ -997,6 +1012,43 @@ public sealed class Wild3EventVm
     /// answer as 0 (the library's bookshelf reads its book when <c>accumulator == 0</c>, the Yes).
     /// </summary>
     public void AnswerChoice(int answer) => _accumulator = answer;
+
+    /// <summary>Writes <paramref name="value"/> to the VM expression accumulator (<c>0x11</c>).</summary>
+    public void SetAccumulator(int value) => _accumulator = value;
+
+    /// <summary>Updates actor <paramref name="actorId"/>'s animation/state halfword (<c>+0xC8</c>) in VM state.</summary>
+    public void SetActorAnimState(int actorId, int state)
+    {
+        if (actorId >= 0 && actorId < _actorAnims.Length) _actorAnims[actorId] = state;
+    }
+
+    /// <summary>Updates <see cref="EventPauseFlag"/> (<c>0x664578</c>) from stage-local hooks (e.g. <c>d15:16</c>, <c>d32:21</c>).</summary>
+    public void SetEventPauseFlag(bool paused) => EventPauseFlag = paused;
+
+    /// <summary>Updates the saved return spawn point (<c>0x668DA4..0x668DB0</c>, used by global hook <c>2141</c> and <c>d37.bin</c> hook <c>16</c>).</summary>
+    public void SetSavedReturnPoint(float x, float y, float z, float angleRad) => SavedReturnPoint = (x, y, z, angleRad);
+
+    /// <summary>
+    /// Compares two null-terminated byte strings in the active stage event image at PS2 virtual addresses
+    /// <paramref name="addrA"/> and <paramref name="addrB"/>, matching <c>SCUS_972.03 0x284DE8</c> (<c>strcmp</c>, used by <c>d33.bin</c> hook 20).
+    /// </summary>
+    public int CompareImageStrings(int addrA, int addrB)
+    {
+        if (_currentImage is null) return addrA.CompareTo(addrB);
+        ReadOnlySpan<byte> bytes = _currentImage.EventBytes.Span;
+        int offA = addrA - (int)Wild3EventImage.AddressBase;
+        int offB = addrB - (int)Wild3EventImage.AddressBase;
+        if (offA < 0 || offA >= bytes.Length || offB < 0 || offB >= bytes.Length)
+            return addrA.CompareTo(addrB);
+        for (int i = 0; i < 256 && offA + i < bytes.Length && offB + i < bytes.Length; i++)
+        {
+            byte a = bytes[offA + i];
+            byte b = bytes[offB + i];
+            if (a != b) return a - b;
+            if (a == 0) return 0;
+        }
+        return 0;
+    }
 
     // ---- Expression evaluation (matching SCUS_972.03 0x171C10 / 0x171C40) ----
 
