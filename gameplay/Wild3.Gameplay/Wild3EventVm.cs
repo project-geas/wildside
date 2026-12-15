@@ -3047,14 +3047,32 @@ public sealed class Wild3EventVm
                 context.Host.SetActorTexture(v1, v2);
                 break;
             case 2087:
+                // SCUS_972.03 0x001a8960: scale actor V[1] in thousandths (1000 = 1.0, -1 keeps axis); normalize to 12-bit (4096 = 1.0) for IWildArmsHost.ScaleActor.
                 {
                     int aid = ResolveHookActorSlot(v1);
-                    if (aid >= 0 && aid < _actorScales.Length) _actorScales[aid] = (v2, v3, v4);
-                    context.Host.ScaleActor(v1, v2, v3, v4);
+                    (int X, int Y, int Z) cur = aid >= 0 && aid < _actorScales.Length ? _actorScales[aid] : (4096, 4096, 4096);
+                    int sx = v2 == -1 ? cur.X : (int)MathF.Round(v2 * 4096f / 1000f);
+                    int sy = v3 == -1 ? cur.Y : (int)MathF.Round(v3 * 4096f / 1000f);
+                    int sz = v4 == -1 ? cur.Z : (int)MathF.Round(v4 * 4096f / 1000f);
+                    if (aid >= 0 && aid < _actorScales.Length) _actorScales[aid] = (sx, sy, sz);
+                    context.Host.ScaleActor(v1, sx, sy, sz);
                 }
                 break;
             case 2070:
-                context.Host.SlideActorTimed(v1, 0, v2, 0, v3 > 0 ? v3 : 30);
+                // SCUS_972.03 0x001a7dd0: move actor V[1] to (V[2], V[3], V[4]) over V[5] frames (flags V[6]: 0x7000 relative, -1 keeps axis).
+                if ((v6 & 0x7C0) == 0)
+                {
+                    int aid = ResolveHookActorSlot(v1);
+                    if (aid >= 0 && aid < _actorPositions.Length)
+                    {
+                        bool rel = (v6 & 0x7000) != 0;
+                        var cur = _actorPositions[aid];
+                        float nx = v2 == -1 ? cur.X : (rel ? cur.X + v2 : v2);
+                        float ny = v3 == -1 ? cur.Y : (rel ? cur.Y + v3 : v3);
+                        float nz = v4 == -1 ? cur.Z : (rel ? cur.Z + v4 : v4);
+                        _actorPositions[aid] = (nx, ny, nz);
+                    }
+                }
                 break;
             // Retail 0x1A82B0 (74 calls): set active party roster (V[1..4]) and field leader (V[1]).
             case 2038:
@@ -3215,7 +3233,8 @@ public sealed class Wild3EventVm
                 case TimedHookKind.ChestOpen:
                 {
                     var e = _actorEulerRad[t.ActorId];
-                    _actorEulerRad[t.ActorId] = (e.X + t.Delta0, e.Y, e.Z);
+                    float nx = e.X + t.Delta0;
+                    ApplyActorAxisEuler(t.ActorId, 0, nx, host);
                     if (--t.RemainingFrames <= 0) done = true;
                     break;
                 }
@@ -3569,14 +3588,23 @@ public sealed class Wild3EventVm
     private void ApplyActorAxisEuler(int actorId, int axis, float angleRad, IWildArmsHost host)
     {
         var e = _actorEulerRad[actorId];
-        _actorEulerRad[actorId] = axis == 0 ? (angleRad, e.Y, e.Z)
+        var next = axis == 0 ? (angleRad, e.Y, e.Z)
             : axis == 1 ? (e.X, angleRad, e.Z)
             : (e.X, e.Y, angleRad);
+        _actorEulerRad[actorId] = next;
+        const float RadToPs2 = 2048f / MathF.PI;
         if (axis == 1)
         {
-            int ps2 = (int)MathF.Round(angleRad * (2048f / MathF.PI));
+            int ps2 = (int)MathF.Round(angleRad * RadToPs2);
             _actorFacings[actorId] = ps2;
             host.FaceActor(actorId, ps2);
+        }
+        else
+        {
+            int rx = (int)MathF.Round(next.Item1 * RadToPs2);
+            int ry = (int)MathF.Round(next.Item2 * RadToPs2);
+            int rz = (int)MathF.Round(next.Item3 * RadToPs2);
+            host.PlaceActor(new WildArmsActorPlacement(actorId, -1, -1, -1, rx, ry, rz, 0));
         }
     }
 

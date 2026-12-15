@@ -2097,6 +2097,24 @@ public partial class StageContracts : Node
                 RunHook(2176);
                 if (!hookVm.HasActorFlagBit1(5) || hookVm.ActorExtraParam(5) != 77 || hookWorld.ScriptRegisters[0] != 42)
                     throw new InvalidOperationException($"Hooks 2165/2166/2176 mismatch: bit1={hookVm.HasActorFlagBit1(5)} param={hookVm.ActorExtraParam(5)} v0={hookWorld.ScriptRegisters[0]}.");
+
+                // Regression: Hook 2087 normalizes thousandths (1200 -> 4915 in 12-bit 4096=1.0) preserving -1 axes; Hook 2070 updates (X,Y,Z) cleanly; Hook 2039 X-axis emits 3-axis PlaceActor(-1,-1,-1).
+                RunHook(2087, (1, 5), (2, 1200), (3, -1), (4, 950));
+                var sc2087 = hookVm.ActorScale(5);
+                if (sc2087.X != 4915 || sc2087.Z != 3891)
+                    throw new InvalidOperationException($"Hook 2087 12-bit scale normalization mismatch: {sc2087}.");
+                hookVm.SetActorPosition(5, 100f, 20f, 300f);
+                RunHook(2070, (1, 5), (2, 250), (3, -1), (4, 400), (5, 15), (6, 0));
+                var p2070 = hookVm.ActorPosition(5);
+                if (MathF.Abs(p2070.X - 250f) > 0.1f || MathF.Abs(p2070.Y - 20f) > 0.1f || MathF.Abs(p2070.Z - 400f) > 0.1f)
+                    throw new InvalidOperationException($"Hook 2070 position update mismatch: {p2070}.");
+                int xRotPlacements = 0;
+                hookHost.ActorPlaceRequested += pl => { if (pl.Actor == 5 && pl.X == -1 && pl.Y == -1 && pl.Z == -1 && pl.RotX != 0) xRotPlacements++; };
+                RunHook(2039, (1, 5), (2, 0), (3, 1), (4, 512), (5, 2), (6, 0));
+                hookVm.TickActiveHooks(hookHost);
+                hookVm.TickActiveHooks(hookHost);
+                if (xRotPlacements == 0)
+                    throw new InvalidOperationException("Hook 2039 X-axis rotation did not emit 3-axis PlaceActor(-1,-1,-1) to host.");
             }
 
             // Retail Event VM Hooks & Subsystems: verify SCUS_972.03 ItemRecords Flags1 key-item bit (0x40, read by Hook 2129 at 0x1B7D50).

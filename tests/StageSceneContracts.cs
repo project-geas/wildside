@@ -1209,6 +1209,8 @@ public partial class StageSceneContracts : Node
                 for (int ev = 0; ev < 10; ev++)
                 {
                     scene.RunEvent(ev);
+                    if (scene.PrologueSelectOpen)
+                        throw new InvalidOperationException($"Non-d50 stage {proStage} ev[{ev}] erroneously triggered d50.bin Prologue Select overlay.");
                     for (int step = 0; step < 5 && scene.EventVm is { WaitingForMessage: true }; step++)
                     {
                         string dlg = scene.ActiveDialogue;
