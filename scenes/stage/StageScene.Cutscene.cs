@@ -910,10 +910,11 @@ public partial class StageScene
         }
         if (!_cameraTrack.HasEye || !_cameraTrack.HasTarget) return;
 
-        Vector3 rumble = _cameraTrack.RumbleAmp > 0f
+        float quakeAmp = _cameraTrack.RumbleAmp + (_eventVm is { CameraShakeFrames: > 0 } ? _eventVm.CameraShakeIntensity : 0f);
+        Vector3 rumble = quakeAmp > 0f
             ? new Vector3(
-                MathF.Sin(_cutsceneClock * 23f) * _cameraTrack.RumbleAmp * 0.45f,
-                MathF.Cos(_cutsceneClock * 31f) * _cameraTrack.RumbleAmp * 0.35f,
+                MathF.Sin(_cutsceneClock * 23f) * quakeAmp * 0.45f,
+                MathF.Cos(_cutsceneClock * 31f) * quakeAmp * 0.35f,
                 0f)
             : Vector3.Zero;
         Vector3 eye = _cameraTrack.EyeCurrent + rumble;
@@ -1294,6 +1295,33 @@ public partial class StageScene
             }
         }
 
+        // Tick Godot-free Wild3EventVm multi-frame global hooks at 60Hz (Wave 3: 2019/2039/2049/2062/2073/2113/2115/2120/2122/2126/2127/2134/2152/2154).
+        if (_eventVm is not null && _eventHost is not null)
+        {
+            if (_field?.Camera is { } activeCam)
+            {
+                Vector3 p = activeCam.GlobalPosition;
+                _eventVm.ActiveCameraEye = (p.X, -p.Y, -p.Z);
+                Vector3 r = activeCam.GlobalRotation;
+                _eventVm.CameraRotationRad = (r.X, -r.Y, r.Z);
+            }
+            _vmHookTickAccum += dt;
+            int ticks = 0;
+            while (_vmHookTickAccum >= Ps2FrameSeconds && ticks < 4)
+            {
+                _vmHookTickAccum -= Ps2FrameSeconds;
+                float prevFocal = _eventVm.CameraFocalLength;
+                _eventVm.TickActiveHooks(_eventHost);
+                if (MathF.Abs(_eventVm.CameraFocalLength - prevFocal) > 1e-3f)
+                {
+                    _fieldCameraFocal = _eventVm.CameraFocalLength;
+                    if (!_cameraTrack.Active) ApplyFieldCamera();
+                }
+                ticks++;
+            }
+            if (_vmHookTickAccum > Ps2FrameSeconds * 4f) _vmHookTickAccum = 0f;
+        }
+
         // Tick camera keyframe track (hook 2082).
         ApplyCutsceneCamera(dt);
 
@@ -1319,7 +1347,9 @@ public partial class StageScene
             -4 => _cameraTrack.TargetDuration <= 0f || _cameraTrack.TargetElapsed >= _cameraTrack.TargetDuration,
             -5 => true,
             -8 => ReadScriptRegister(vm.WaitArg) != 0,
+            -9 => !vm.HasActiveSceneTint,
             -10 => !AnyActorTrackBusy(),
+            -11 => !vm.HasBlockingTimedHook,
             _ => true,
         };
     }
@@ -1771,6 +1801,13 @@ public partial class StageScene
             // the place name, typed: the slice's picture a1, when the slice carries one
             TypePlaceName(a1);
         }
+        else if (hook == 2054 && a1 > 0)
+        {
+            // SCUS_972.03 0x001aa000: set camera vertical FOV in hundredths of a degree (e.g. 4500 = 45.0 deg).
+            float fovDeg = Math.Clamp(a1 / 100f, 10f, 120f);
+            _cameraTrack.FovCurrent = fovDeg;
+            if (_field?.Camera is { } fovCam) fovCam.Fov = fovDeg;
+        }
         else if (hook == 2104 && a1 >= 0)
         {
             // the slice's sky picture behind the field: 905 names its storm sky (picture 33), 906 its own copy (25)
@@ -1785,6 +1822,7 @@ public partial class StageScene
 
     private float? _fieldCameraPitch, _fieldCameraYaw, _fieldCameraDistance, _fieldCameraFocal;
     private float _fieldCameraDefaultYaw, _fieldCameraTurnLeft, _fieldCameraFrames, _fieldCameraHeading;
+    private float _vmHookTickAccum;
     private float? _savedFieldCameraPitch, _savedFieldCameraYaw, _savedFieldCameraDistance, _savedFieldCameraFocal;
     private float _savedFieldCameraDefaultYaw;
     private bool _hasSavedFieldCamera;
