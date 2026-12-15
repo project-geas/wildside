@@ -2228,6 +2228,8 @@ public partial class StageSceneContracts : Node
             // Chapter 2 Boss Armordrake (8, 7000 HP, 784 tris): Analyze + 100 FP Summon Guardian live combat showcase.
             content.World.RestAtInn();
             battleScene.StartEncounter(8);
+            if (battleScene.FindChild("ResultsWindow", recursive: true, owned: false) is not null)
+                throw new InvalidOperationException("StartEncounter(8) left a stale ResultsWindow covering the new battle.");
             battleScene.AnalyzeSelectedEnemy();
             content.World.Party[0].Fp = 100;
             battleScene.SelectCommand(3); // Summon Guardian

@@ -190,11 +190,10 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
         var root = new Node3D { Name = "BattleRoot" };
         foreach (Node child in _arenaSubViewport.GetChildren())
         {
-            if (child is WorldEnvironment || child.Name == "ArenaFloor" || child == _dungeonArenaWalls) { child.QueueFree(); continue; }
+            if (child is WorldEnvironment || child.Name == "ArenaFloor") { child.QueueFree(); continue; }
             _arenaSubViewport.RemoveChild(child);
             root.AddChild(child);
         }
-        _dungeonArenaWalls = null;
         _arenaSubViewport.OwnWorld3D = false;
         _arenaSubViewport.World3D = world;
         _arenaSubViewport.AddChild(root);
@@ -245,8 +244,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
     {
         if (_arenaSubViewport is null || _battleRoot is not null) return;
         foreach (Node child in _arenaSubViewport.GetChildren())
-            if (child is WorldEnvironment || child.Name == "ArenaFloor" || child == _dungeonArenaWalls) child.QueueFree();
-        _dungeonArenaWalls = null;
+            if (child is WorldEnvironment || child.Name == "ArenaFloor") child.QueueFree();
         _arenaSubViewport.AddChild(new WorldEnvironment
         {
             Environment = new Godot.Environment
@@ -776,10 +774,21 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
     /// <summary>Where the items' icons begin among the interface's icons: item n is icon 64 + n (the draw at 0x126840).</summary>
     private const int ItemIconBase = 64;
 
+    private void DismissResultsWindow()
+    {
+        if (_resultsWindow is not null && GodotObject.IsInstanceValid(_resultsWindow))
+        {
+            _resultsWindow.GetParent()?.RemoveChild(_resultsWindow);
+            _resultsWindow.QueueFree();
+        }
+        _resultsWindow = null;
+        _resultsPage = 0;
+    }
+
     private void ShowResultsPage(int page)
     {
         if (_statusLayer is null || _content is null || Battle is not { } battle) return;
-        _resultsWindow?.QueueFree();
+        DismissResultsWindow();
         _resultsPage = page;
         var root = new Control { Name = "ResultsWindow", Size = new Vector2(640f, 448f), MouseFilter = MouseFilterEnum.Ignore, ZIndex = 8 };
         root.AddChild(new ColorRect { Color = Colors.Black, Position = new Vector2(-400f, -200f), Size = new Vector2(1440f, 848f), MouseFilter = MouseFilterEnum.Ignore });
@@ -1217,7 +1226,6 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
     public IReadOnlyList<Wild3QueuedCommand> QueuedCommands => _queuedCommands;
     private ProceduralSkyMaterial? _arenaSkyMat;
     private StandardMaterial3D? _arenaFloorMat;
-    private Node3D? _dungeonArenaWalls;
     private StandardMaterial3D? _arenaRingMat;
     private StandardMaterial3D? _arenaMesaMat;
     private StandardMaterial3D? _arenaOrbMat;
@@ -1497,33 +1505,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
         _arenaMesaMat = CreateCelMaterial(new Color(0.36f, 0.20f, 0.14f), 0.75f);
         _arenaOrbMat = CreateEmissiveMaterial(new Color(1.0f, 0.92f, 0.56f), new Color(1.0f, 0.86f, 0.44f), 1.4f);
         _arenaOrbHaloMat = CreateEmissiveMaterial(new Color(1.0f, 0.84f, 0.42f, 0.35f), new Color(1.0f, 0.78f, 0.34f), 1.2f, alpha: true);
-        // Dungeon cavern perimeter pillars/walls (shown in dungeon encounters like D01 Gob's Hideout, hidden on Filgaia overworld).
-        _dungeonArenaWalls = new Node3D { Name = "DungeonArenaWalls", Visible = false };
-        var rockMat = new StandardMaterial3D
-        {
-            AlbedoColor = new Color(0.42f, 0.30f, 0.22f),
-            Roughness = 0.96f,
-        };
-        if (_content.LoadBattleObjectTexture(2) is { } rockTex)
-        {
-            rockMat.AlbedoTexture = rockTex;
-            rockMat.Uv1Scale = new Vector3(2f, 3f, 1f);
-        }
-        for (int wi = 0; wi < 14; wi++)
-        {
-            float ang = wi * (MathF.Tau / 14f) + 0.14f;
-            float rad = 46f + (wi % 3) * 5.5f;
-            float h = 24f + (wi % 4) * 6f;
-            float r = 6.5f + (wi % 3) * 2.5f;
-            _dungeonArenaWalls.AddChild(new MeshInstance3D
-            {
-                Mesh = new CylinderMesh { TopRadius = r * 0.72f, BottomRadius = r, Height = h, RadialSegments = 7 },
-                Position = new Vector3(MathF.Cos(ang) * rad, h * 0.45f, MathF.Sin(ang) * rad),
-                Rotation = new Vector3(0f, ang, 0f),
-                MaterialOverride = rockMat,
-            });
-        }
-        _arenaSubViewport.AddChild(_dungeonArenaWalls);
+
 
         // 3-point lighting: warm key + cool opposite fill + overhead rim so 3D PS2 meshes never show harsh black halves.
         _arenaSubViewport.AddChild(new DirectionalLight3D { RotationDegrees = new Vector3(-35f, 35f, 0f), LightEnergy = 1.15f, LightColor = new Color(1.0f, 0.95f, 0.86f) });
@@ -2126,6 +2108,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
         _damagePopupTimer = 0f;
         if (_damagePopupLabel is not null) _damagePopupLabel.Visible = false;
         if (_skillBannerPanel is not null) _skillBannerPanel.Visible = false;
+        DismissResultsWindow();
         if (_outcomeBanner is not null) _outcomeBanner.Visible = false;
         _impactBurstTimer = 0f;
         _summonTimer = 0f;
@@ -2383,6 +2366,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
         if (Battle is null) return;
         if (Battle.Outcome == Wild3BattleOutcome.Defeat && Battle.RetryWithGimelCoin())
         {
+            DismissResultsWindow();
             if (_arenaSkyMat is not null)
             {
                 _arenaSkyMat.SkyTopColor = Battle.IsBossBattle ? new Color(0.28f, 0.10f, 0.24f) : new Color(0.18f, 0.36f, 0.68f);
@@ -2817,8 +2801,8 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                 ? new Color(0.56f, 0.46f, 0.36f)
                 : new Color(0.84f, 0.60f, 0.36f);
         }
-        if (_dungeonArenaWalls is not null)
-            _dungeonArenaWalls.Visible = isDungeon && !HasRetailArenaGeometry;
+        if (_arenaSubViewport?.GetNodeOrNull<Node3D>("ArenaFloor") is { } arenaFloor)
+            arenaFloor.Visible = !HasRetailArenaGeometry;
     }
 
     public override void _UnhandledInput(InputEvent @event)
