@@ -1649,44 +1649,12 @@ public partial class StageScene
             if (a5 != -1)
                 repoNode.Rotation = new Vector3(repoNode.Rotation.X, -a5 * Ps2RotToRad, repoNode.Rotation.Z);
         }
-        bool isOpeningTrainStage = string.Equals(StageName, "d50.bin", StringComparison.OrdinalIgnoreCase);
-        if (isOpeningTrainStage && hook == 4)
+        if (hook < 2000)
         {
-            // d50.bin local hook 4: opening storm clouds over black, out of the slice's own cloud pictures
-            _cloudsActive = a1 != 0;
-            EnsureCloudOverlay();
-            if (_cloudOverlay is not null) _cloudOverlay.Visible = _cloudsActive;
-            if (_cloudsActive) ApplyOpeningSkyPalette(true);
+            HandleLocalStageHook(hook, a1, a2, a3, a4, a5, a6);
+            return;
         }
-        else if (isOpeningTrainStage && hook == 3)
-        {
-            // d50.bin local hook 3: Character Selection — module keeps chosen Drifter in V[9] and clears V[8] on confirm
-            OpenPrologueSelect();
-            _prologueSelectByScript = true;
-            WriteScriptRegister(9, SelectedPrologueIndex);
-        }
-        else if (isOpeningTrainStage && hook == 7 && _field is not null)
-        {
-            if (_arkGlowLight is null || !GodotObject.IsInstanceValid(_arkGlowLight))
-            {
-                _arkGlowLight = new OmniLight3D
-                {
-                    Name = "ArkCrateGlowLight",
-                    LightColor = new Color(1.0f, 0.88f, 0.48f),
-                    LightEnergy = 4.5f,
-                    OmniRange = 420f,
-                };
-                _field.AddChild(_arkGlowLight);
-            }
-            _arkGlowLight.Position = Ps2ToGodotPos(a1, a2, a3) + new Vector3(0f, 28f, 0f);
-            _arkGlowLight.Visible = true;
-        }
-        else if (isOpeningTrainStage && hook is 8 or 10 && _arkGlowLight is not null && GodotObject.IsInstanceValid(_arkGlowLight))
-        {
-            float intensity = Math.Clamp(a2 / 1024f, 0.5f, 3.0f);
-            _arkGlowLight.LightEnergy = 3.5f * intensity;
-        }
-        else if (hook == 2013)
+        if (hook == 2013)
         {
             // SCUS_972.03 0x001a50c0 (38 calls): save active field camera state (0x669140 -> 0x68CCB0).
             _savedFieldCameraPitch = _fieldCameraPitch;
@@ -1836,10 +1804,142 @@ public partial class StageScene
             // the slice's sky picture behind the field: 905 names its storm sky (picture 33), 906 its own copy (25)
             SetSkyBackdrop(a1);
         }
-        else if (isOpeningTrainStage && hook == 39)
+    }
+
+    /// <summary>
+    /// Dispatches stage-local <c>Op 0x0E</c> module hooks (<c>hook &lt; 2000</c>) from <c>STG/STGEVTP.BIN</c>, scoped
+    /// strictly to each stage module so local IDs never collide across stages.
+    /// </summary>
+    internal void HandleLocalStageHook(int hook, int a1, int a2, int a3, int a4, int a5, int a6)
+    {
+        string stage = StageName.ToLowerInvariant();
+        if (stage == "d50.bin")
         {
-            // d50.bin local hook 39: slice picture overlay (a4 by a5 centred, e.g. opening caption picture 35, 512x128)
-            ShowSlicePicture(a1, a4, a5, 9f);
+            if (hook == 4)
+            {
+                // d50.bin local hook 4: opening storm clouds over black, out of the slice's own cloud pictures
+                _cloudsActive = a1 != 0;
+                EnsureCloudOverlay();
+                if (_cloudOverlay is not null) _cloudOverlay.Visible = _cloudsActive;
+                if (_cloudsActive) ApplyOpeningSkyPalette(true);
+            }
+            else if (hook == 3)
+            {
+                // d50.bin local hook 3: Character Selection — module keeps chosen Drifter in V[9] and clears V[8] on confirm
+                OpenPrologueSelect();
+                _prologueSelectByScript = true;
+                WriteScriptRegister(9, SelectedPrologueIndex);
+            }
+            else if (hook == 7 && _field is not null)
+            {
+                if (_arkGlowLight is null || !GodotObject.IsInstanceValid(_arkGlowLight))
+                {
+                    _arkGlowLight = new OmniLight3D
+                    {
+                        Name = "ArkCrateGlowLight",
+                        LightColor = new Color(1.0f, 0.88f, 0.48f),
+                        LightEnergy = 4.5f,
+                        OmniRange = 420f,
+                    };
+                    _field.AddChild(_arkGlowLight);
+                }
+                _arkGlowLight.Position = Ps2ToGodotPos(a1, a2, a3) + new Vector3(0f, 28f, 0f);
+                _arkGlowLight.Visible = true;
+            }
+            else if (hook is 8 or 10 && _arkGlowLight is not null && GodotObject.IsInstanceValid(_arkGlowLight))
+            {
+                float intensity = Math.Clamp(a2 / 1024f, 0.5f, 3.0f);
+                _arkGlowLight.LightEnergy = 3.5f * intensity;
+            }
+            else if (hook == 39)
+            {
+                // d50.bin local hook 39: slice picture overlay (a4 by a5 centred, e.g. opening caption picture 35, 512x128)
+                ShowSlicePicture(a1, a4, a5, 9f);
+            }
+            return;
+        }
+        if (stage == "t12.bin")
+        {
+            // STG/STGEVTP.BIN t12.bin hooks 1 (0x8b0080) & 2 (0x8b00d0): Secret Garden 8-bed bloom checks (Progress >= 100).
+            if (hook == 1)
+            {
+                bool anyBloomed = false;
+                for (int b = 0; b < Wild3World.RetailGardenPlotCount; b++)
+                    if (_content.World.GetRetailGardenPlot(b).Progress >= 100) { anyBloomed = true; break; }
+                WriteScriptRegister(0, anyBloomed ? 1 : 0);
+            }
+            else if (hook == 2)
+            {
+                bool allBloomed = true;
+                for (int b = 0; b < Wild3World.RetailGardenPlotCount; b++)
+                    if (_content.World.GetRetailGardenPlot(b).Progress < 100) { allBloomed = false; break; }
+                WriteScriptRegister(0, allBloomed ? 1 : 0);
+            }
+            return;
+        }
+        if (stage == "outmap.bin" && hook == 29)
+        {
+            // STG/STGEVTP.BIN outmap.bin hook 29 (0x8b7a80): Nidhogg / Filgaia world gate check -> V[1].
+            bool ok = _content.World[31] != 0 && !(_content.World[3631] != 0 && _content.World[3660] != 0);
+            WriteScriptRegister(1, ok ? 1 : 0);
+            return;
+        }
+        if (stage == "d03.bin" && hook == 10)
+        {
+            // STG/STGEVTP.BIN d03.bin hook 10 (0x8b32e0, 13 calls): Shrine of Repose crystal state update + chime SFX 0x4027.
+            _eventVm?.SetActorAnimState(a1, a2);
+            PlaySfxClip(_content.LoadSfxClip(0x4027 & 0xFF));
+            WriteScriptRegister(20, 1);
+            return;
+        }
+        if (stage == "d04.bin" && hook == 17)
+        {
+            // STG/STGEVTP.BIN d04.bin hook 17 (0x8b2bc0): Sacrificial Altar Flag 381 gate -> V[0].
+            WriteScriptRegister(0, _content.World[381] != 0 ? 1 : 0);
+            return;
+        }
+        if ((stage == "d06.bin" && hook == 4) || (stage == "d11.bin" && hook == 6)
+            || (stage == "d15.bin" && hook == 7) || (stage == "d23.bin" && hook == 19)
+            || (stage == "d25.bin" && hook == 5) || (stage == "d26.bin" && hook == 3))
+        {
+            // STG/STGEVTP.BIN shared carry/mount state query (0x00664590 == 1 || 2) -> V[0].
+            bool mounted = InOverworld && _content.World.ActiveTransport != Wild3Transport.Foot;
+            WriteScriptRegister(0, mounted ? 1 : 0);
+            return;
+        }
+        if (stage == "d12.bin" && hook == 6)
+        {
+            // STG/STGEVTP.BIN d12.bin hook 6 (0x8b24c0): carry/mount state query (0x00664590 == 1 || 2) -> V[20].
+            bool mounted = InOverworld && _content.World.ActiveTransport != Wild3Transport.Foot;
+            WriteScriptRegister(20, mounted ? 1 : 0);
+            return;
+        }
+        if (stage == "d15.bin" && hook == 5)
+        {
+            // STG/STGEVTP.BIN d15.bin hook 5 (0x8b0640, 9 calls): read actor V[2] state halfword into V[V[1]].
+            if (a1 >= 0 && _eventVm is not null)
+                WriteScriptRegister(a1, _eventVm.ActorAnimationId(a2));
+            return;
+        }
+        if (stage == "d20.bin" && hook == 22)
+        {
+            // STG/STGEVTP.BIN d20.bin hook 22 (0x8b2b90, 25 calls): 30-bit puzzle bitmask on V[20] -> ACC (bits 0..11 == 0 && bits 17..29 == 1).
+            int mask = ReadScriptRegister(20);
+            bool solved = (mask & 0x00000FFF) == 0 && (mask & 0x3FFE0000) == 0x3FFE0000;
+            _eventVm?.SetAccumulator(solved ? 1 : 0);
+            return;
+        }
+        if (stage == "d28.bin" && hook == 18)
+        {
+            // STG/STGEVTP.BIN d28.bin hook 18 (0x8b71c0): active dash/tool state (0x006647DC) -> V[0].
+            WriteScriptRegister(0, _acceleratorTimer > 0f ? 1 : 0);
+            return;
+        }
+        if (stage == "d30.bin" && hook == 18)
+        {
+            // STG/STGEVTP.BIN d30.bin hook 18 (0x8b89b0, 8 calls): party slot V[1] active check -> V[0].
+            bool active = a1 >= 0 && a1 < _content.World.Party.Count;
+            WriteScriptRegister(0, active ? 1 : 0);
         }
     }
 

@@ -1676,6 +1676,41 @@ public partial class StageSceneContracts : Node
                 }
                 if (!hitKeyItem)
                     throw new InvalidOperationException("No live EventFlags & 0x0004 AcceptsKeyItem actor found in t01.bin slice 924.");
+
+                // Progression-critical STG/STGEVTP.BIN local stage hooks Wave 1 contracts:
+                scene.Load("d20.bin");
+                overlayContent.World.ScriptRegisters[20] = 0x3FFE0000;
+                scene.HandleLocalStageHook(22, 0, 0, 0, 0, 0, 0);
+                if (scene.EventVm?.Accumulator != 1)
+                    throw new InvalidOperationException($"d20.bin hook 22 solved mask 0x3FFE0000 expected ACC=1, got {scene.EventVm?.Accumulator}.");
+                overlayContent.World.ScriptRegisters[20] = 0x3FFE0001;
+                scene.HandleLocalStageHook(22, 0, 0, 0, 0, 0, 0);
+                if (scene.EventVm?.Accumulator != 0)
+                    throw new InvalidOperationException($"d20.bin hook 22 unsolved mask 0x3FFE0001 expected ACC=0, got {scene.EventVm?.Accumulator}.");
+
+                scene.Load("d30.bin");
+                scene.HandleLocalStageHook(18, 0, 0, 0, 0, 0, 0);
+                if (overlayContent.World.ScriptRegisters[0] != 1)
+                    throw new InvalidOperationException("d30.bin hook 18 slot 0 active check expected V[0]=1.");
+                scene.HandleLocalStageHook(18, 9, 0, 0, 0, 0, 0);
+                if (overlayContent.World.ScriptRegisters[0] != 0)
+                    throw new InvalidOperationException("d30.bin hook 18 invalid slot 9 expected V[0]=0.");
+
+                scene.Load("outmap.bin");
+                overlayContent.World[31] = 1; overlayContent.World[3631] = 0; overlayContent.World[3660] = 0;
+                scene.HandleLocalStageHook(29, 0, 0, 0, 0, 0, 0);
+                if (overlayContent.World.ScriptRegisters[1] != 1)
+                    throw new InvalidOperationException("outmap.bin hook 29 expected V[1]=1 when Flag[31]=1.");
+                overlayContent.World[3631] = 1; overlayContent.World[3660] = 1;
+                scene.HandleLocalStageHook(29, 0, 0, 0, 0, 0, 0);
+                if (overlayContent.World.ScriptRegisters[1] != 0)
+                    throw new InvalidOperationException("outmap.bin hook 29 expected V[1]=0 when Flag[3631]=1 && Flag[3660]=1.");
+
+                scene.Load("d15.bin");
+                scene.EventVm?.SetActorAnimState(42, 7);
+                scene.HandleLocalStageHook(5, 20, 42, 0, 0, 0, 0);
+                if (overlayContent.World.ScriptRegisters[20] != 7)
+                    throw new InvalidOperationException($"d15.bin hook 5 expected V[20]=7, got {overlayContent.World.ScriptRegisters[20]}.");
             }
             // Phase 69: Retail Chapter Intermission anime FMV (BGM/STOP01.PSS) playback & clean StopActiveMovie() contract
             var interPlayer = scene.PlayIntermissionMovie(0);

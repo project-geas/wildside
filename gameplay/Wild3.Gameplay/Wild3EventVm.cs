@@ -998,6 +998,15 @@ public sealed class Wild3EventVm
     /// </summary>
     public void AnswerChoice(int answer) => _accumulator = answer;
 
+    /// <summary>Writes <paramref name="value"/> to the VM expression accumulator (<c>0x11</c>).</summary>
+    public void SetAccumulator(int value) => _accumulator = value;
+
+    /// <summary>Updates actor <paramref name="actorId"/>'s animation/state halfword (<c>+0xC8</c>) in VM state.</summary>
+    public void SetActorAnimState(int actorId, int state)
+    {
+        if (actorId >= 0 && actorId < _actorAnims.Length) _actorAnims[actorId] = state;
+    }
+
     // ---- Expression evaluation (matching SCUS_972.03 0x171C10 / 0x171C40) ----
 
     private int EvalExpr(ScriptContext context)
