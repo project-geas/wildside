@@ -194,7 +194,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
             _arenaSubViewport.RemoveChild(child);
             root.AddChild(child);
         }
-        _dungeonArenaWalls = new Node3D { Name = "DungeonArenaWalls", Visible = false };
+        _dungeonArenaWalls = null;
         _arenaSubViewport.OwnWorld3D = false;
         _arenaSubViewport.World3D = world;
         _arenaSubViewport.AddChild(root);
@@ -246,7 +246,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
         if (_arenaSubViewport is null || _battleRoot is not null) return;
         foreach (Node child in _arenaSubViewport.GetChildren())
             if (child is WorldEnvironment || child.Name == "ArenaFloor" || child == _dungeonArenaWalls) child.QueueFree();
-        _dungeonArenaWalls = new Node3D { Name = "DungeonArenaWalls", Visible = false };
+        _dungeonArenaWalls = null;
         _arenaSubViewport.AddChild(new WorldEnvironment
         {
             Environment = new Godot.Environment

@@ -5841,6 +5841,7 @@ public partial class StageScene : Node3D
     public override void _ExitTree()
     {
         _audio?.StopMusic();
+        _bustTextures.Clear();
     }
 
     /// <summary>Shows the bust a text names with <c>&lt;1D&gt;</c>, read out of the stage's own event image, or none.</summary>
