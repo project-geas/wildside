@@ -2616,6 +2616,22 @@ public partial class StageSceneContracts : Node
                     throw new InvalidOperationException($"BattleScene animated MiniCarrot failed: fp={p2.Fp}, qty={content.World.GetItemCount(Wild3ItemIds.MiniCarrot)}.");
                 if (content.World.GetItemCount(100) != 1 || battleScene.Battle.Enemies[0].Hp >= enemyHpBefore)
                     throw new InvalidOperationException($"BattleScene animated Fire Gem (#100) failed: qty={content.World.GetItemCount(100)}, hp={battleScene.Battle.Enemies[0].Hp}/{enemyHpBefore}.");
+
+                // Live _Process FP/ForceLevel polling must surface FORCE LEVEL UP ! for ~1.3s when crossing a 25-FP boundary.
+                p3.Fp = 10;
+                for (int f = 0; f < 30; f++) battleScene._Process(0.05);
+                var p3Col = battleScene.GetNodeOrNull<Control>("StatusWindow/Column3");
+                var p3ForceMsg = p3Col?.GetNodeOrNull<Label>("ForceLevelUp");
+                var p3FpRow = p3Col?.GetNodeOrNull<Control>("FpRow");
+                if (p3ForceMsg is null || p3FpRow is null || p3ForceMsg.Visible || !p3FpRow.Visible)
+                    throw new InvalidOperationException("StatusWindow/Column3 ForceLevelUp baseline visibility mismatch.");
+                p3.Fp = 30; // ForceLevel 0 -> 1
+                battleScene._Process(0.05);
+                if (!p3ForceMsg.Visible || p3FpRow.Visible)
+                    throw new InvalidOperationException("BattleScene._Process did not show FORCE LEVEL UP ! on live FP threshold crossing.");
+                for (int f = 0; f < 30; f++) battleScene._Process(0.05);
+                if (p3ForceMsg.Visible || !p3FpRow.Visible)
+                    throw new InvalidOperationException("BattleScene._Process did not restore FpRow after ForceLevelUpSeconds elapsed.");
             }
 
             // Phase 295: BattleScene Lombardia aerial encounter & ExecuteDraconicGunblaze.
