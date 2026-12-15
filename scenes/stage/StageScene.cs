@@ -5386,16 +5386,40 @@ public partial class StageScene : Node3D
     }
 
     /// <summary>
-    /// Starts an Abyss floor battle (floors 1..100, culminating in Floor 100 superboss Ragu O Ragla #397),
-    /// recording <see cref="Wild3World.ClearAbyssFloor"/> on victory.
+    /// Starts an Abyss floor battle (floors 1..100) using Stage 52's retail boss formations in Arena 63
+    /// (F10 Ephrem Zein #91, F30 3x Luranaire Zein #92, F60 4x Zaverga Zein #93, F100 Ragu O Ragla #94) and
+    /// Slice 357 Block 4 depth-tier encounter groups (0..3), recording <see cref="Wild3World.ClearAbyssFloor"/> on victory.
     /// </summary>
     public Scenes.Battle.BattleScene StartAbyssFloorBattle(int floor)
     {
         int clamped = Math.Clamp(floor, 1, 100);
-        int[] formation = clamped == 100
-            ? [397]
-            : [Math.Clamp(80 + clamped * 2, 1, Wild3Catalog.MonsterCount - 1), Math.Clamp(81 + clamped * 2, 1, Wild3Catalog.MonsterCount - 1)];
-        Scenes.Battle.BattleScene battle = StartBattleOverlay(formation);
+        const int abyssSlice = 357;
+        const int abyssArena = 63;
+        int formationId = clamped switch
+        {
+            10 => 91,
+            30 => 92,
+            60 => 93,
+            100 => 94,
+            _ => -1,
+        };
+        if (formationId < 0 && _map is not null && abyssSlice < _map.Slices.Count)
+        {
+            int tier = clamped < 10 ? 0 : (clamped < 30 ? 1 : (clamped < 60 ? 2 : 3));
+            IReadOnlyList<int> pool = _map.EncounterFormations(_map.Slices[abyssSlice], tier);
+            if (pool.Count > 0) formationId = pool[clamped % pool.Count];
+        }
+        int[] monsterIds;
+        if (formationId >= 0 && _content.Executable is { } exe && exe.FormationMonsters(formationId) is { Count: > 0 } retailMons)
+        {
+            monsterIds = new int[retailMons.Count];
+            for (int i = 0; i < retailMons.Count; i++) monsterIds[i] = retailMons[i];
+        }
+        else
+        {
+            monsterIds = clamped == 100 ? [397] : [Math.Clamp(80 + clamped * 2, 1, Wild3Catalog.MonsterCount - 1)];
+        }
+        Scenes.Battle.BattleScene battle = StartBattleOverlay(Wild3EncounterInitiative.Normal, monsterIds, formationId >= 0 ? formationId : null, abyssArena);
         battle.BattleFinished += outcome =>
         {
             if (outcome == Wild3BattleOutcome.Victory)

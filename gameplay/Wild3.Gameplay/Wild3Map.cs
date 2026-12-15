@@ -484,11 +484,14 @@ public sealed class Wild3Map
     /// draws one of them evenly. Gob's Hideout's rooms name formations 175 to 180, one to three Gobs, as the longplay's
     /// battles there show (14:42). Empty when the block is short or names none.
     /// </summary>
-    public IReadOnlyList<int> EncounterFormations(Wild3MapSlice slice)
+    public IReadOnlyList<int> EncounterFormations(Wild3MapSlice slice, int groupIndex = 0)
     {
         ReadOnlySpan<byte> block = FieldEncounterBlock(slice);
+        if (block.IsEmpty || groupIndex < 0 || groupIndex >= 16) return [];
+        int groupOffset = (int)BinaryPrimitives.ReadUInt32LittleEndian(block[(groupIndex * 4)..]);
+        if (groupOffset < EncounterHeaderBytes || groupOffset + EncounterGroupHeaderBytes > block.Length) return [];
         var formations = new List<int>();
-        for (int at = EncounterHeaderBytes + EncounterGroupHeaderBytes; at + 2 <= block.Length; at += 2)
+        for (int at = groupOffset + EncounterGroupHeaderBytes; at + 2 <= block.Length; at += 2)
         {
             short formation = BinaryPrimitives.ReadInt16LittleEndian(block[at..]);
             if (formation == -1) return formations;

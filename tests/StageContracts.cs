@@ -1762,6 +1762,17 @@ public partial class StageContracts : Node
                     || garden?.EntryWarp is not { StageModule: 12, MapSlice: 364 }
                     || gobs?.EntryWarp is not { StageModule: 14, MapSlice: 19 })
                     throw new InvalidOperationException($"Stage 0 Op 0x10 landmark warp mismatch: Baskar={baskar?.EntryWarp}, BootHill={bootHill?.EntryWarp}, Garden={garden?.EntryWarp}, Gobs={gobs?.EntryWarp}.");
+
+                // The Abyss (Stage 52, Slice 357): verify all 4 Block 4 depth-tier encounter groups and all 5 boss formations (91..95).
+                for (int tier = 0; tier < 4; tier++)
+                    if (stgMap.EncounterFormations(stgMap.Slices[357], tier).Count == 0)
+                        throw new InvalidOperationException($"The Abyss Slice 357 Block 4 tier {tier} decoded zero formations.");
+                if (executable.FormationMonsters(91).Count != 1 || executable.FormationMonsters(91)[0] != 256
+                    || executable.FormationMonsters(92).Count != 3 || executable.FormationMonsters(92)[0] != 257
+                    || executable.FormationMonsters(93).Count != 4 || executable.FormationMonsters(93)[0] != 290
+                    || executable.FormationMonsters(94).Count != 1 || executable.FormationMonsters(94)[0] != 397
+                    || executable.FormationMonsters(95).Count != 1 || executable.FormationMonsters(95)[0] != 398)
+                    throw new InvalidOperationException("The Abyss Stage 52 milestone boss formations (91..95) did not match retail.");
             }
 
             // Retail Event VM Hooks & Subsystems: verify SCUS_972.03 ItemRecords Flags1 key-item bit (0x40, read by Hook 2129 at 0x1B7D50).
