@@ -1935,11 +1935,31 @@ public partial class StageScene
             WriteScriptRegister(0, _acceleratorTimer > 0f ? 1 : 0);
             return;
         }
+        if (stage == "d13.bin" && hook == 35)
+        {
+            // STG/STGEVTP.BIN d13.bin hook 35 (0x8beb90 -> 0x18cec0): current Migrant Level (min(20, MigrantSeals + 1)) -> V[0].
+            WriteScriptRegister(0, Math.Clamp(_content.World.MigrantLevel, 1, 20));
+            return;
+        }
+        if (stage == "d18.bin" && hook == 12)
+        {
+            // STG/STGEVTP.BIN d18.bin hook 12 (0x8b3060): field idle state check (0x00664520 == 0) -> V[0].
+            WriteScriptRegister(0, !InOverworld ? 1 : 0);
+            return;
+        }
         if (stage == "d30.bin" && hook == 18)
         {
             // STG/STGEVTP.BIN d30.bin hook 18 (0x8b89b0, 8 calls): party slot V[1] active check -> V[0].
             bool active = a1 >= 0 && a1 < _content.World.Party.Count;
             WriteScriptRegister(0, active ? 1 : 0);
+            return;
+        }
+        if (stage == "d40.bin" && hook == 12)
+        {
+            // STG/STGEVTP.BIN d40.bin hook 12 (0x8b3a40, Abyss): hide actor 120 (slice 357 when V[29]!=0) or actor 123.
+            if (StageSlice == 357 && ReadScriptRegister(29) == 0) return;
+            int hideId = StageSlice == 357 ? 120 : 123;
+            HandleScriptActorVisible(hideId, false);
         }
     }
 

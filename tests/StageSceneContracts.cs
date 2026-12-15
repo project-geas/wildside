@@ -1711,6 +1711,11 @@ public partial class StageSceneContracts : Node
                 scene.HandleLocalStageHook(5, 20, 42, 0, 0, 0, 0);
                 if (overlayContent.World.ScriptRegisters[20] != 7)
                     throw new InvalidOperationException($"d15.bin hook 5 expected V[20]=7, got {overlayContent.World.ScriptRegisters[20]}.");
+
+                scene.Load("d13.bin");
+                scene.HandleLocalStageHook(35, 0, 0, 0, 0, 0, 0);
+                if (overlayContent.World.ScriptRegisters[0] != Math.Clamp(overlayContent.World.MigrantLevel, 1, 20))
+                    throw new InvalidOperationException($"d13.bin hook 35 MigrantLevel mismatch: got {overlayContent.World.ScriptRegisters[0]}.");
             }
             // Phase 69: Retail Chapter Intermission anime FMV (BGM/STOP01.PSS) playback & clean StopActiveMovie() contract
             var interPlayer = scene.PlayIntermissionMovie(0);
