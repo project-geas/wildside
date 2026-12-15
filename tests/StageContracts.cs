@@ -1778,7 +1778,7 @@ public partial class StageContracts : Node
             // Retail Event VM Global Hooks Wave 2 (SCUS_972.03 0x002EBEB0): verify all 16 newly implemented high-frequency
             // global hooks (2003, 2004, 2022, 2023, 2024, 2040, 2041, 2069, 2091, 2092, 2095, 2110, 2114, 2116, 2141, 2148).
             {
-                var hookWorld = new Wild3World(256);
+                var hookWorld = new Wild3World(Wild3World.RetailFlagCount);
                 var hookVm = new Wild3EventVm(hookWorld, randomSeed: 7);
                 var hookHost = new Wild3Host(hookWorld, null, null, null, ["0"], []);
                 void RunHook(ushort id, params (int Reg, int Val)[] regs)
@@ -2014,6 +2014,137 @@ public partial class StageContracts : Node
                 RunHook(2164);
                 if (hookHost.StoppedSounds.Count == 0 || hookVm.ActiveTimedHookCount != 0)
                     throw new InvalidOperationException($"Hook 2164/cleanup mismatch: stopped={hookHost.StoppedSounds.Count}, activeHooks={hookVm.ActiveTimedHookCount}.");
+
+                // Wave 4 global stage hooks (all remaining 40 hooks -> 143/143 = 100% disc-wide global hook coverage):
+                // Verify 100% of global hooks (>=2000) referenced across all 78 stages of STG/STGEVTD.BIN are implemented in Wild3EventVm.
+                var discHooks = hookVm.CollectStageHooks(eventData);
+                int globalDiscHookCount = 0;
+                foreach (ushort rawH in discHooks)
+                {
+                    short sh = unchecked((short)rawH);
+                    int normH = sh == short.MinValue ? rawH : Math.Abs((int)sh);
+                    if (normH >= 2000)
+                    {
+                        globalDiscHookCount++;
+                        if (!Wild3EventVm.IsGlobalHookImplemented(normH))
+                            throw new InvalidOperationException($"Retail disc global hook {normH} is not implemented in Wild3EventVm.");
+                    }
+                }
+                if (globalDiscHookCount < 140)
+                    throw new InvalidOperationException($"Expected >=140 distinct global hooks on disc, scanned {globalDiscHookCount}.");
+
+                // Hook 2067 (trigger box 9 shorts), 2072 (actor pos query), 2084 (mesh flags), 2102 (UV offset), 2123/2138 (proximity).
+                RunHook(2067, (1, 5), (2, -50), (3, 0), (4, -50), (5, 50), (6, 100), (7, 50));
+                if (hookVm.ActorTriggerBoxField(5, 0) != -50 || hookVm.ActorTriggerBoxField(5, 4) != 100)
+                    throw new InvalidOperationException("Hook 2067 trigger box update mismatch.");
+                hookVm.SetActorPosition(5, 310f, 40f, 520f);
+                RunHook(2072, (1, 5), (2, 40), (3, 41), (4, 42));
+                if (hookWorld.ScriptRegisters[40] != 310 || hookWorld.ScriptRegisters[41] != 40 || hookWorld.ScriptRegisters[42] != 520)
+                    throw new InvalidOperationException($"Hook 2072 world pos query mismatch: ({hookWorld.ScriptRegisters[40]},{hookWorld.ScriptRegisters[41]},{hookWorld.ScriptRegisters[42]}).");
+                RunHook(2084, (1, 5), (2, 1), (3, 1));
+                if (hookVm.ActorMeshFlags(5) != 3)
+                    throw new InvalidOperationException($"Hook 2084 expected mesh flags 3, got {hookVm.ActorMeshFlags(5)}.");
+                RunHook(2102, (1, 3), (2, 5), (3, 0));
+                RunHook(2102, (1, 3), (2, 7), (3, 1));
+                if (hookVm.TextureUvOffset(3) != (80, 112))
+                    throw new InvalidOperationException($"Hook 2102 UV scroll mismatch: {hookVm.TextureUvOffset(3)}.");
+                hookVm.SetActorPosition(0, 320f, 40f, 530f);
+                RunHook(2123, (1, 5));
+                if (hookWorld.ScriptRegisters[0] != 1) throw new InvalidOperationException("Hook 2123 expected player near actor 5 -> 1.");
+                RunHook(2138, (1, 5));
+                if (hookWorld.ScriptRegisters[0] != 1) throw new InvalidOperationException("Hook 2138 expected player near actor 5 -> 1.");
+
+                // Hook 2076 (parabolic jump), 2137 (timed actor scale), 2132 (delayed event), 2155 (one-shot anim & Flag 0x575),
+                // 2027/2028 (light dir/color), 2170 (restore default fog), 2144/2145 (stream cue), 2136 (puzzle monitor).
+                RunHook(2076, (2, 500), (3, 40), (4, 700), (5, 80), (6, 4));
+                RunHook(2137, (1, 5), (2, 2000), (3, 2000), (4, 2000), (5, 4));
+                RunHook(2132, (1, 99), (2, 3), (3, 0));
+                RunHook(2155, (1, 5), (2, 14));
+                if (hookHost.GetGameValue(0x575) != 1 || hookVm.ActorAnimationId(5) != 14)
+                    throw new InvalidOperationException("Hook 2155 did not set Flag 0x575 and play anim 14.");
+                RunHook(2027, (1, 0), (2, -100), (3, 0), (4, 100), (5, 0), (6, 0), (7, 4));
+                RunHook(2028, (1, 4096), (2, 4096), (3, 4096), (4, 2048), (5, 1024), (6, 512), (7, 4));
+                for (int f = 0; f < 16; f++) hookVm.TickActiveHooks(hookHost);
+                if (hookVm.ActorPosition(0) != (500f, 40f, 700f) || hookVm.ActorScale(5).X != 8192 || hookVm.PendingDelayedEventId != 99 || hookHost.GetGameValue(0x575) != 0 || hookVm.LightColor != (2048, 1024, 512))
+                    throw new InvalidOperationException($"Wave 4 timed hooks mismatch: p0={hookVm.ActorPosition(0)} scale={hookVm.ActorScale(5)} delayed={hookVm.PendingDelayedEventId} flag575={hookHost.GetGameValue(0x575)} light={hookVm.LightColor}.");
+                hookVm.ClearPendingDelayedEvent();
+                hookVm.DefaultSceneAmbientColor = (1, 12, 34, 56, 7);
+                RunHook(2170);
+                if (hookVm.SceneAmbientColor != (1, 12, 34, 56, 7))
+                    throw new InvalidOperationException($"Hook 2170 default fog restore mismatch: {hookVm.SceneAmbientColor}.");
+                RunHook(2144, (1, 5));
+                if (!hookVm.StreamCueActive || hookVm.ActiveStreamCueId != 5)
+                    throw new InvalidOperationException("Hook 2144 stream cue start failed.");
+                RunHook(2145);
+                if (hookVm.StreamCueActive) throw new InvalidOperationException("Hook 2145 stream cue stop failed.");
+                for (int r = 1; r <= 8; r++) hookWorld.ScriptRegisters[r] = 10 + r;
+                RunHook(2136);
+                for (int r = 1; r <= 8; r++)
+                    if (hookWorld.ScriptRegisters[r] != 0)
+                        throw new InvalidOperationException($"Hook 2136 did not zero V[{r}].");
+
+                // Final 6 hooks (2105, 2149, 2160, 2165, 2166, 2176).
+                hookVm.SetActorPosition(5, 200f, 40f, 300f);
+                RunHook(2105, (1, 5), (2, 2000), (3, -1), (4, -2000));
+                if (MathF.Abs(hookVm.ActorPosition(5).X - 400f) > 0.1f || MathF.Abs(hookVm.ActorPosition(5).Z - 150f) > 0.1f)
+                    throw new InvalidOperationException($"Hook 2105 pos scale mismatch: {hookVm.ActorPosition(5)}.");
+                RunHook(2149, (1, 5), (2, 1000), (3, 1500), (4, 2000), (6, 0));
+                if (hookVm.ActorTint(5) != (1000, 1500, 2000))
+                    throw new InvalidOperationException($"Hook 2149 immediate tint mismatch: {hookVm.ActorTint(5)}.");
+                RunHook(2165, (1, 5), (2, 1));
+                RunHook(2166, (1, 5), (2, 77));
+                hookVm.GlobalStageStatusWord = 42;
+                RunHook(2176);
+                if (!hookVm.HasActorFlagBit1(5) || hookVm.ActorExtraParam(5) != 77 || hookWorld.ScriptRegisters[0] != 42)
+                    throw new InvalidOperationException($"Hooks 2165/2166/2176 mismatch: bit1={hookVm.HasActorFlagBit1(5)} param={hookVm.ActorExtraParam(5)} v0={hookWorld.ScriptRegisters[0]}.");
+
+                // Regression: Hook 2087 normalizes thousandths (1200 -> 4915 in 12-bit 4096=1.0) preserving -1 axes; Hook 2070 updates (X,Y,Z) cleanly; Hook 2039 X-axis emits 3-axis PlaceActor(-1,-1,-1).
+                RunHook(2087, (1, 5), (2, 1200), (3, -1), (4, 950));
+                var sc2087 = hookVm.ActorScale(5);
+                if (sc2087.X != 4915 || sc2087.Z != 3891)
+                    throw new InvalidOperationException($"Hook 2087 12-bit scale normalization mismatch: {sc2087}.");
+                hookVm.SetActorPosition(5, 100f, 20f, 300f);
+                RunHook(2070, (1, 5), (2, 250), (3, -1), (4, 400), (5, 15), (6, 0));
+                var p2070 = hookVm.ActorPosition(5);
+                if (MathF.Abs(p2070.X - 250f) > 0.1f || MathF.Abs(p2070.Y - 20f) > 0.1f || MathF.Abs(p2070.Z - 400f) > 0.1f)
+                    throw new InvalidOperationException($"Hook 2070 position update mismatch: {p2070}.");
+                int xRotPlacements = 0;
+                hookHost.ActorPlaceRequested += pl => { if (pl.Actor == 5 && pl.X == -1 && pl.Y == -1 && pl.Z == -1 && pl.RotX != 0) xRotPlacements++; };
+                RunHook(2039, (1, 5), (2, 0), (3, 1), (4, 512), (5, 2), (6, 0));
+                hookVm.TickActiveHooks(hookHost);
+                hookVm.TickActiveHooks(hookHost);
+                if (xRotPlacements == 0)
+                    throw new InvalidOperationException("Hook 2039 X-axis rotation did not emit 3-axis PlaceActor(-1,-1,-1) to host.");
+            }
+
+            // Retail Field Tool & Key Item trigger masks (SCUS_972.03 0x138154..0x230D68, Header[1] +0x14 EventFlags & V[125]).
+            {
+                int projCount = 0, keyItemCount = 0, changeCount = 0, glovesCount = 0, kramerCount = 0, sneakersCount = 0;
+                for (int si = 0; si < eventData.Images.Count; si++)
+                {
+                    foreach (Wild3StageActorDef def in eventData.ImageAt(si).ActorDefinitions)
+                    {
+                        if (def.ReactsToProjectileTool) projCount++;
+                        if (def.AcceptsKeyItem) keyItemCount++;
+                        if (def.ReactsToChangeCrest) changeCount++;
+                        if (def.ReactsToMightyGloves) glovesCount++;
+                        if (def.ReactsToKramerDolls) kramerCount++;
+                        if (def.ReactsToRadicalSneakers) sneakersCount++;
+                    }
+                }
+                if (projCount < 1000 || keyItemCount < 300 || changeCount < 1000 || glovesCount < 50 || kramerCount < 5 || sneakersCount < 50)
+                    throw new InvalidOperationException($"Disc-wide EventFlags tool masks unexpected: proj={projCount} key={keyItemCount} change={changeCount} gloves={glovesCount} kramer={kramerCount} sneakers={sneakersCount}.");
+                Wild3EventImage d01Img = eventData.ImageAt(14);
+                if (!d01Img.ActorDefinitions[69].MatchesRetailTool(0) || !d01Img.ActorDefinitions[430].MatchesRetailTool(2) || d01Img.ActorDefinitions[430].MatchesRetailTool(0))
+                    throw new InvalidOperationException("d01.bin actor 69 (Tindercrest) / actor 430 (Changecrest) tool-mask contract failed.");
+                Wild3EventImage t01Img = eventData.ImageAt(1);
+                if (!t01Img.ActorDefinitions[16].AcceptsKeyItem)
+                    throw new InvalidOperationException("t01.bin actor 16 AcceptsKeyItem (+0x14 bit 2) contract failed.");
+                var rayPt = new Wild3EventPoint(69, 0, 0, -200, 0, 0, 0, 0, 30, -80, 30);
+                if (!rayPt.IsHitByRay(0f, 0f, 0f, -1f, 280f, 40f, out _)
+                    || rayPt.IsHitByRay(0f, 0f, 0f, 1f, 280f, 40f, out _)
+                    || rayPt.IsHitByRay(0f, 0f, 0f, -1f, 100f, 40f, out _))
+                    throw new InvalidOperationException("Wild3EventPoint.IsHitByRay forward/behind/range contract failed.");
             }
 
             // Retail Event VM Hooks & Subsystems: verify SCUS_972.03 ItemRecords Flags1 key-item bit (0x40, read by Hook 2129 at 0x1B7D50).

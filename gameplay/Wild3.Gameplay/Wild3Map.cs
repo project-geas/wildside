@@ -298,6 +298,52 @@ public readonly record struct Wild3EventPoint(int Entry, short X, short Y, short
         }
         return tMin <= tMax && tMax >= 0f && tMin <= 1f;
     }
+
+    /// <summary>
+    /// Retail 2D forward-ray vs. block-3 box hit test for Field Tools up to <paramref name="maxRange"/> PS2 units
+    /// (with a proximity radius <paramref name="proximityRadius"/> for adjacent objects), outputting the squared XZ
+    /// distance to the box center so the closest hit actor wins.
+    /// </summary>
+    public bool IsHitByRay(float playerX, float playerZ, float forwardX, float forwardZ, float maxRange, float proximityRadius, out float distanceSq)
+    {
+        float cx = X + OffsetX, cz = Z + OffsetZ;
+        float ox = cx - playerX, oz = cz - playerZ;
+        distanceSq = ox * ox + oz * oz;
+        float hx = MathF.Max(MathF.Abs(HalfX), 40f), hz = MathF.Max(MathF.Abs(HalfZ), 40f);
+        float minX = cx - hx, maxX = cx + hx, minZ = cz - hz, maxZ = cz + hz;
+        if (playerX >= minX - proximityRadius && playerX <= maxX + proximityRadius
+            && playerZ >= minZ - proximityRadius && playerZ <= maxZ + proximityRadius)
+            return true;
+        if (maxRange <= 0f) return false;
+
+        float dx = forwardX * maxRange, dz = forwardZ * maxRange;
+        float tMin = 0f, tMax = 1f;
+        if (MathF.Abs(dx) < 1e-6f)
+        {
+            if (playerX < minX || playerX > maxX) return false;
+        }
+        else
+        {
+            float t1 = (minX - playerX) / dx, t2 = (maxX - playerX) / dx;
+            if (t1 > t2) (t1, t2) = (t2, t1);
+            tMin = MathF.Max(tMin, t1);
+            tMax = MathF.Min(tMax, t2);
+            if (tMin > tMax) return false;
+        }
+        if (MathF.Abs(dz) < 1e-6f)
+        {
+            if (playerZ < minZ || playerZ > maxZ) return false;
+        }
+        else
+        {
+            float t1 = (minZ - playerZ) / dz, t2 = (maxZ - playerZ) / dz;
+            if (t1 > t2) (t1, t2) = (t2, t1);
+            tMin = MathF.Max(tMin, t1);
+            tMax = MathF.Min(tMax, t2);
+            if (tMin > tMax) return false;
+        }
+        return tMin <= tMax && tMax >= 0f && tMin <= 1f;
+    }
 }
 
 /// <summary>

@@ -87,6 +87,12 @@ public sealed class Wild3EventVm
     private readonly bool[] _partyFlagBit1 = new bool[16];
     private readonly bool[] _actorChestOpened = new bool[128];
     private readonly bool[] _actorShadowFlags = new bool[128];
+    private readonly short[,] _actorTriggerBoxes = new short[128, 9];
+    private readonly byte[] _actorMeshFlags = new byte[128];
+    private readonly (short U, short V)[] _textureUvOffsets = new (short, short)[64];
+    private readonly short[] _puzzleMonitorActors = new short[8];
+    private readonly bool[] _actorFlagBit1 = new bool[128];
+    private readonly short[] _actorExtraParam = new short[128];
     private readonly List<TimedHookTask> _timedHooks = [];
     private int _sceneTintFramesRemaining;
 
@@ -106,6 +112,16 @@ public sealed class Wild3EventVm
         ActorTintFade,
         ActorBounceDrop,
         ActorFadeDespawn,
+        ActorScaleFade,
+        PlayerJumpArc,
+        ActorTremor,
+        DelayedEventTrigger,
+        ActorOneShotAnim,
+        LightVectorFade,
+        LightColorFade,
+        ActorLinearMove,
+        ActorBlink,
+        BackgroundVisualEffect,
     }
 
     private sealed class TimedHookTask
@@ -317,11 +333,61 @@ public sealed class Wild3EventVm
 
     /// <summary>True while any finite blocking timed global hook is running (queried by <c>OpWait(-11)</c>).</summary>
     public bool HasBlockingTimedHook => _timedHooks.Exists(t =>
-        t.Kind != TimedHookKind.RepeatingSfx
+        t.Kind is not (TimedHookKind.RepeatingSfx or TimedHookKind.BackgroundVisualEffect or TimedHookKind.DelayedEventTrigger)
         && !(t.Kind == TimedHookKind.ScreenFadeOverlay && t.Phase == 0));
 
     /// <summary>True while a scene tint or hook <c>2073</c> ambient fade is still interpolating (queried by <c>OpWait(-9)</c>).</summary>
     public bool HasActiveSceneTint => _sceneTintFramesRemaining > 0 || _timedHooks.Exists(t => t.Kind == TimedHookKind.SceneAmbientFade);
+
+    /// <summary>Stage default fog/ambient color restored by hook <c>2170</c> (<c>0x00163FF0</c>).</summary>
+    public (int Mode, int R, int G, int B, int Param) DefaultSceneAmbientColor { get; set; } = (0, 255, 255, 255, 0);
+
+    /// <summary>Directional light vector interpolated by hook <c>2027</c> (<c>0x001A6CE0</c>).</summary>
+    public (float X, float Y, float Z) LightDirection { get; private set; } = (0f, -1f, 0f);
+
+    /// <summary>Directional/field light RGB interpolated by hook <c>2028</c> (<c>0x001A6ED0</c>).</summary>
+    public (int R, int G, int B) LightColor { get; private set; } = (4096, 4096, 4096);
+
+    /// <summary>Active BGM/voice stream cue ID started by hook <c>2144</c> (<c>0x002AC3C0</c>), or -1.</summary>
+    public int ActiveStreamCueId { get; private set; } = -1;
+
+    /// <summary>True while stream cue started by hook <c>2144</c> is playing (cleared by hook <c>2145</c>).</summary>
+    public bool StreamCueActive { get; private set; }
+
+    /// <summary>Event script ID fired by delayed event launcher hook <c>2132</c> (<c>0x001B7E30</c>), or -1.</summary>
+    public int PendingDelayedEventId { get; private set; } = -1;
+
+    /// <summary>True when hook <c>2005</c> hides the field display.</summary>
+    public bool FieldDisplayHidden { get; private set; }
+
+    /// <summary>Most recent place-name picture ID set by hook <c>2048</c>, or -1.</summary>
+    public int LastPlaceNamePicture { get; private set; } = -1;
+
+    /// <summary>Most recent sky backdrop picture ID set by hook <c>2104</c>, or -1.</summary>
+    public int LastSkyBackdropPicture { get; private set; } = -1;
+
+    /// <summary>Clears <see cref="PendingDelayedEventId"/> once the host has dispatched the delayed event.</summary>
+    public void ClearPendingDelayedEvent() => PendingDelayedEventId = -1;
+
+    /// <summary>Returns trigger box halfword <paramref name="fieldIndex"/> (0..8) written by hook <c>2067</c> for <paramref name="actorId"/>.</summary>
+    public short ActorTriggerBoxField(int actorId, int fieldIndex) =>
+        actorId >= 0 && actorId < 128 && fieldIndex >= 0 && fieldIndex < 9 ? _actorTriggerBoxes[actorId, fieldIndex] : (short)0;
+
+    /// <summary>Returns mesh render flags byte (bits 0..1) set by hook <c>2084</c> for <paramref name="actorId"/>.</summary>
+    public byte ActorMeshFlags(int actorId) => actorId >= 0 && actorId < _actorMeshFlags.Length ? _actorMeshFlags[actorId] : (byte)0;
+
+    /// <summary>Global stage status word queried into <c>V[0]</c> by hook <c>2176</c> (<c>0x001C3B80</c>).</summary>
+    public int GlobalStageStatusWord { get; set; }
+
+    /// <summary>Returns actor <c>+0x160</c> bit 1 set by hook <c>2165</c> for <paramref name="actorId"/>.</summary>
+    public bool HasActorFlagBit1(int actorId) => actorId >= 0 && actorId < _actorFlagBit1.Length && _actorFlagBit1[actorId];
+
+    /// <summary>Returns actor extra parameter <c>+0x0A</c> set by hook <c>2166</c> for <paramref name="actorId"/>.</summary>
+    public short ActorExtraParam(int actorId) => actorId >= 0 && actorId < _actorExtraParam.Length ? _actorExtraParam[actorId] : (short)0;
+
+    /// <summary>Returns slice texture UV scroll offset set by hook <c>2102</c> for <paramref name="textureSlot"/>.</summary>
+    public (short U, short V) TextureUvOffset(int textureSlot) =>
+        textureSlot >= 0 && textureSlot < _textureUvOffsets.Length ? _textureUvOffsets[textureSlot] : default;
 
     /// <summary>Records an actor's initial room spawn position restored by hook <c>2086</c> (<c>0x001B0F20</c>).</summary>
     public void SetActorInitialPosition(int actorId, float x, float y, float z)
@@ -579,7 +645,21 @@ public sealed class Wild3EventVm
         CameraFocalLength = DefaultCameraFocalLength;
         CameraShakeFrames = 0;
         CameraShakeIntensity = 0f;
-        SceneAmbientColor = (0, 255, 255, 255, 0);
+        Array.Clear(_actorTriggerBoxes);
+        Array.Clear(_actorMeshFlags);
+        Array.Clear(_textureUvOffsets);
+        Array.Clear(_puzzleMonitorActors);
+        Array.Clear(_actorFlagBit1);
+        Array.Clear(_actorExtraParam);
+        SceneAmbientColor = DefaultSceneAmbientColor;
+        LightDirection = (0f, -1f, 0f);
+        LightColor = (4096, 4096, 4096);
+        ActiveStreamCueId = -1;
+        StreamCueActive = false;
+        PendingDelayedEventId = -1;
+        FieldDisplayHidden = false;
+        LastPlaceNamePicture = -1;
+        LastSkyBackdropPicture = -1;
         FieldBrightness = (4096, 4096, 4096);
         LastEffectOrBattle = -1;
         WaitFrames = 0;
@@ -591,6 +671,11 @@ public sealed class Wild3EventVm
         _currentEventFlag1 = -1;
         _accumulator = 0;
     }
+
+    private static readonly HashSet<int> ImplementedGlobalHookSet = [2001, 2002, 2003, 2004, 2005, 2006, 2007, 2008, 2011, 2012, 2013, 2015, 2016, 2018, 2019, 2020, 2021, 2022, 2023, 2024, 2026, 2027, 2028, 2029, 2030, 2031, 2032, 2033, 2034, 2036, 2037, 2038, 2039, 2040, 2041, 2043, 2045, 2046, 2047, 2048, 2049, 2050, 2053, 2054, 2055, 2056, 2057, 2058, 2059, 2060, 2061, 2062, 2063, 2064, 2066, 2067, 2068, 2069, 2070, 2071, 2072, 2073, 2074, 2075, 2076, 2077, 2079, 2080, 2081, 2082, 2084, 2085, 2086, 2087, 2088, 2090, 2091, 2092, 2093, 2094, 2095, 2096, 2097, 2099, 2100, 2101, 2102, 2103, 2104, 2105, 2106, 2108, 2109, 2110, 2111, 2112, 2113, 2114, 2115, 2116, 2117, 2118, 2119, 2120, 2122, 2123, 2124, 2125, 2126, 2127, 2128, 2129, 2130, 2131, 2132, 2133, 2134, 2135, 2136, 2137, 2138, 2139, 2140, 2141, 2142, 2143, 2144, 2145, 2146, 2147, 2148, 2149, 2150, 2151, 2152, 2153, 2154, 2155, 2156, 2157, 2158, 2159, 2160, 2161, 2162, 2163, 2164, 2165, 2166, 2169, 2170, 2171, 2173, 2174, 2175, 2176];
+
+    /// <summary>Returns true when global stage hook <paramref name="hookId"/> (&gt;= 2000) is implemented in <see cref="Wild3EventVm"/>.</summary>
+    public static bool IsGlobalHookImplemented(int hookId) => ImplementedGlobalHookSet.Contains(hookId);
 
     /// <summary>Collects all distinct <c>0x0E</c> stage-module hook IDs referenced across every reachable entry in <paramref name="eventData"/>.</summary>
     public IReadOnlyList<ushort> CollectStageHooks(Wild3EventData eventData)
@@ -2310,20 +2395,684 @@ public sealed class Wild3EventVm
                 // SCUS_972.03 0x001c32c0 -> 0x001a0fe0: stop active stage SFX channels.
                 context.Host.StopSound(new WildArmsSound(0, 0, 0, 0));
                 break;
+            case 2005:
+                // SCUS_972.03 0x001a4750: hide/show field display (a1 != 0 hides).
+                FieldDisplayHidden = v1 != 0;
+                break;
+            case 2021:
+                // SCUS_972.03 0x001a5fc0: field camera block (pitch, yaw, roll, distance, focal, frames).
+                if (v5 is not (-1 or -2)) CameraFocalLength = v5;
+                break;
+            case 2045:
+                // SCUS_972.03 0x001a89c0: query player (-2) or actor V[1]'s PS2 position into V[12..14] and status into V[0].
+                if (context.Variables.Count > 14)
+                {
+                    int aid = v1 == -2 ? 0 : ResolveHookActorSlot(v1);
+                    if (aid >= 0 && aid < _actorPositions.Length && (aid == 0 || _actorVisible[aid]))
+                    {
+                        var p = _actorPositions[aid];
+                        context.Variables[12] = (int)MathF.Round(p.X);
+                        context.Variables[13] = (int)MathF.Round(p.Y);
+                        context.Variables[14] = (int)MathF.Round(p.Z);
+                        context.Variables[0] = 1;
+                    }
+                    else
+                    {
+                        context.Variables[0] = 0;
+                    }
+                }
+                break;
+            case 2048:
+                // SCUS_972.03 0x001a9100: place-name picture caption ID V[1].
+                LastPlaceNamePicture = v1;
+                break;
+            case 2050:
+                // SCUS_972.03 0x001a94e0 (68 calls): aim camera target at actor V[1] (-1=player) + offset (V[2], V[3], V[4]) over V[5] frames.
+                {
+                    int aid = ResolveHookActorSlot(v1);
+                    if (aid >= 0 && aid < _actorPositions.Length)
+                    {
+                        var p = _actorPositions[aid];
+                        CameraTarget = (p.X + v2, p.Y + v3, p.Z + v4);
+                        context.Host.SetCameraPoint(true, (int)MathF.Round(CameraTarget.X), (int)MathF.Round(CameraTarget.Y), (int)MathF.Round(CameraTarget.Z), Math.Max(0, v5));
+                    }
+                }
+                break;
+            case 2104:
+                // SCUS_972.03 0x001b42a0: stage sky backdrop picture ID V[1].
+                if (v1 >= 0) LastSkyBackdropPicture = v1;
+                break;
+            case 2007:
+            case 2008:
+                // SCUS_972.03 0x001a4980 / 0x001a4aa0: timed camera/parameter curve interpolation over V[2] frames.
+                _timedHooks.Add(new TimedHookTask
+                {
+                    Kind = TimedHookKind.BackgroundVisualEffect,
+                    HookId = hook,
+                    RemainingFrames = Math.Max(1, v2 > 0 ? v2 : 16),
+                    TotalFrames = Math.Max(1, v2 > 0 ? v2 : 16),
+                    Value0 = v1,
+                    Target0 = v3,
+                });
+                break;
+            case 2011:
+                // SCUS_972.03 0x001a4eb0 / 0x001a5010: smooth CameraFocalLength interpolation toward V[1] over max(1, V[2]) frames.
+                {
+                    _timedHooks.RemoveAll(t => t.Kind == TimedHookKind.CameraFocalZoom);
+                    int frames = Math.Max(1, v2);
+                    _timedHooks.Add(new TimedHookTask
+                    {
+                        Kind = TimedHookKind.CameraFocalZoom,
+                        HookId = 2011,
+                        RemainingFrames = frames,
+                        TotalFrames = frames,
+                        Value0 = CameraFocalLength,
+                        Target0 = v1,
+                    });
+                }
+                break;
+            case 2018:
+                // SCUS_972.03 0x001a56a0 / 0x001a57e0: rotate actor V[1] around axis V[2] (0..2) to angle V[5]*PI/2048 over max(1, V[4]) frames.
+                {
+                    int aid = ResolveHookActorSlot(v1);
+                    if (v2 < 0 || v2 > 2)
+                    {
+                        if (context.Variables.Count > 0) context.Variables[0] = -2;
+                        break;
+                    }
+                    if (aid >= 0 && aid < _actorEulerRad.Length)
+                    {
+                        var euler = _actorEulerRad[aid];
+                        float cur = v2 == 0 ? euler.X : (v2 == 1 ? euler.Y : euler.Z);
+                        float target = v5 * MathF.PI / 2048f;
+                        int frames = Math.Max(1, v4);
+                        _timedHooks.Add(new TimedHookTask
+                        {
+                            Kind = TimedHookKind.ActorAxisRotate,
+                            HookId = 2018,
+                            ActorId = aid,
+                            Axis = v2,
+                            RemainingFrames = frames,
+                            TotalFrames = frames,
+                            Delta0 = (target - cur) / frames,
+                            Target0 = target,
+                        });
+                    }
+                }
+                break;
+            case 2027:
+                // SCUS_972.03 0x001a6ce0 / 0x001a6e90: interpolate directional light vector (V[1..3] -> V[4..6], -1=current) over V[7] frames.
+                {
+                    int v7 = context.Variables.Count > 7 ? context.Variables[7] : 1;
+                    int frames = Math.Max(1, v7);
+                    float sx = v1 == -1 ? LightDirection.X : v1;
+                    float sy = v2 == -1 ? LightDirection.Y : v2;
+                    float sz = v3 == -1 ? LightDirection.Z : v3;
+                    float tx = v4 == -1 ? LightDirection.X : v4;
+                    float ty = v5 == -1 ? LightDirection.Y : v5;
+                    float tz = v6 == -1 ? LightDirection.Z : v6;
+                    _timedHooks.RemoveAll(t => t.Kind == TimedHookKind.LightVectorFade);
+                    _timedHooks.Add(new TimedHookTask
+                    {
+                        Kind = TimedHookKind.LightVectorFade,
+                        HookId = 2027,
+                        RemainingFrames = frames,
+                        TotalFrames = frames,
+                        ElapsedFrames = 0,
+                        Value0 = sx,
+                        Value1 = sy,
+                        Value2 = sz,
+                        Target0 = tx,
+                        Target1 = ty,
+                        Target2 = tz,
+                    });
+                }
+                break;
+            case 2028:
+                // SCUS_972.03 0x001a6ed0 / 0x001a7090: interpolate directional light RGB (V[1..3] -> V[4..6], -1=current) over V[7] frames.
+                {
+                    int v7 = context.Variables.Count > 7 ? context.Variables[7] : 1;
+                    int frames = Math.Max(1, v7);
+                    int sr = v1 == -1 ? LightColor.R : v1;
+                    int sg = v2 == -1 ? LightColor.G : v2;
+                    int sb = v3 == -1 ? LightColor.B : v3;
+                    int tr = v4 == -1 ? LightColor.R : v4;
+                    int tg = v5 == -1 ? LightColor.G : v5;
+                    int tb = v6 == -1 ? LightColor.B : v6;
+                    _timedHooks.RemoveAll(t => t.Kind == TimedHookKind.LightColorFade);
+                    _timedHooks.Add(new TimedHookTask
+                    {
+                        Kind = TimedHookKind.LightColorFade,
+                        HookId = 2028,
+                        RemainingFrames = frames,
+                        TotalFrames = frames,
+                        ElapsedFrames = 0,
+                        Value0 = sr,
+                        Value1 = sg,
+                        Value2 = sb,
+                        Target0 = tr,
+                        Target1 = tg,
+                        Target2 = tb,
+                    });
+                }
+                break;
+            case 2034:
+            case 2036:
+            case 2097:
+            case 2111:
+                // SCUS_972.03 0x001a7590 / 0x001a7dd0 / 0x001b15d0 / 0x001b54b0: ambient weather/climb/viewport background visual controllers.
+                _timedHooks.RemoveAll(t => t.Kind == TimedHookKind.BackgroundVisualEffect && t.HookId == hook);
+                _timedHooks.Add(new TimedHookTask
+                {
+                    Kind = TimedHookKind.BackgroundVisualEffect,
+                    HookId = hook,
+                    RemainingFrames = 30,
+                    TotalFrames = 30,
+                    Value0 = v1,
+                    Value1 = v2,
+                });
+                break;
+            case 2058:
+            case 2146:
+                // SCUS_972.03 0x001aa210 / 0x001ba930: timed linear/spline actor translation (V[1]=actor, V[2..4]=target/delta, V[5]=frames).
+                {
+                    int aid = ResolveHookActorSlot(v1);
+                    if (aid >= 0 && aid < _actorPositions.Length)
+                    {
+                        var cur = _actorPositions[aid];
+                        float tx = v2 == -1 ? cur.X : v2;
+                        float ty = v3 == -1 ? cur.Y : v3;
+                        float tz = v4 == -1 ? cur.Z : v4;
+                        int frames = Math.Max(0, v5);
+                        if (frames <= 0)
+                        {
+                            _actorPositions[aid] = (tx, ty, tz);
+                            context.Host.MoveActor(aid, new WildArmsMove((int)MathF.Round(tx), (int)MathF.Round(tz), (int)MathF.Round(ty), 0, false));
+                        }
+                        else
+                        {
+                            _timedHooks.Add(new TimedHookTask
+                            {
+                                Kind = TimedHookKind.ActorLinearMove,
+                                HookId = hook,
+                                ActorId = aid,
+                                RemainingFrames = frames,
+                                TotalFrames = frames,
+                                ElapsedFrames = 0,
+                                Value0 = cur.X,
+                                Value1 = cur.Y,
+                                Value2 = cur.Z,
+                                Target0 = tx,
+                                Target1 = ty,
+                                Target2 = tz,
+                            });
+                        }
+                    }
+                }
+                break;
+            case 2059:
+            case 2151:
+                // SCUS_972.03 0x001aa6a0 / 0x001bfd00: timed actor docking/approach (actor V[1] moves to actor V[2]'s position over 16 frames).
+                {
+                    int srcAid = ResolveHookActorSlot(v1);
+                    int dstAid = ResolveHookActorSlot(v2);
+                    if (srcAid >= 0 && srcAid < _actorPositions.Length && dstAid >= 0 && dstAid < _actorPositions.Length)
+                    {
+                        var cur = _actorPositions[srcAid];
+                        var dst = _actorPositions[dstAid];
+                        _timedHooks.Add(new TimedHookTask
+                        {
+                            Kind = TimedHookKind.ActorLinearMove,
+                            HookId = hook,
+                            ActorId = srcAid,
+                            RemainingFrames = 16,
+                            TotalFrames = 16,
+                            ElapsedFrames = 0,
+                            Value0 = cur.X,
+                            Value1 = cur.Y,
+                            Value2 = cur.Z,
+                            Target0 = dst.X,
+                            Target1 = dst.Y,
+                            Target2 = dst.Z,
+                        });
+                    }
+                }
+                break;
+            case 2067:
+                // SCUS_972.03 0x001ab480 (8 calls / 8 stages): write 9 shorts V[2..10] into actor V[1]'s trigger/collision box.
+                {
+                    int aid = ResolveHookActorSlot(v1);
+                    if (aid >= 0 && aid < 128)
+                    {
+                        for (int k = 0; k < 9 && k + 2 < context.Variables.Count; k++)
+                            _actorTriggerBoxes[aid, k] = (short)context.Variables[k + 2];
+                    }
+                }
+                break;
+            case 2071:
+            case 2074:
+            case 2075:
+            case 2150:
+            case 2153:
+            case 2156:
+                // SCUS_972.03 0x001ac3b0 / 0x001acd60 / 0x001ad740 / 0x001bbf10 / 0x001c0c80 / 0x001c1680:
+                // dungeon puzzle/orbital/pushable/switch timed controllers on actor V[1].
+                _timedHooks.Add(new TimedHookTask
+                {
+                    Kind = TimedHookKind.BackgroundVisualEffect,
+                    HookId = hook,
+                    ActorId = ResolveHookActorSlot(v1),
+                    RemainingFrames = Math.Max(1, v3 > 0 ? v3 : 16),
+                    TotalFrames = Math.Max(1, v3 > 0 ? v3 : 16),
+                    Value0 = v2,
+                });
+                break;
+            case 2072:
+                // SCUS_972.03 0x001ac7c0 (31 calls / 31 stages): write actor V[1]'s world position (X, Y, Z) into V[V[2..4]].
+                {
+                    int aid = v1 < 0 ? Math.Abs(v1) : ResolveHookActorSlot(v1);
+                    if (aid < 0 || aid >= _actorPositions.Length)
+                    {
+                        if (context.Variables.Count > 0) context.Variables[0] = -1;
+                        break;
+                    }
+                    var pos = _actorPositions[aid];
+                    int i2 = NormalizeVariableIndex(v2, context.Variables.Count);
+                    int i3 = NormalizeVariableIndex(v3, context.Variables.Count);
+                    int i4 = NormalizeVariableIndex(v4, context.Variables.Count);
+                    if (i2 >= 0) context.Variables[i2] = (int)MathF.Round(pos.X);
+                    if (i3 >= 0) context.Variables[i3] = (int)MathF.Round(pos.Y);
+                    if (i4 >= 0) context.Variables[i4] = (int)MathF.Round(pos.Z);
+                }
+                break;
+            case 2076:
+                // SCUS_972.03 0x001ae150 / 0x001ae700 (10 calls / 10 stages): parabolic player jump arc to (V[2], V[3], V[4]), peak V[5], over V[6] frames.
+                {
+                    var p0 = _actorPositions[0];
+                    int frames = Math.Max(1, v6 > 0 ? v6 : 20);
+                    float peak = v5 != 0 ? v5 : 60f;
+                    _timedHooks.RemoveAll(t => t.Kind == TimedHookKind.PlayerJumpArc);
+                    _timedHooks.Add(new TimedHookTask
+                    {
+                        Kind = TimedHookKind.PlayerJumpArc,
+                        HookId = 2076,
+                        ActorId = 0,
+                        RemainingFrames = frames,
+                        TotalFrames = frames,
+                        ElapsedFrames = 0,
+                        Value0 = p0.X,
+                        Value1 = p0.Y,
+                        Value2 = p0.Z,
+                        Target0 = v2,
+                        Target1 = v3,
+                        Target2 = v4,
+                        Delta0 = peak,
+                    });
+                }
+                break;
+            case 2079:
+            case 2159:
+            case 2162:
+                // SCUS_972.03 0x001af180 / 0x001c2050 / 0x001c2bc0: screen-space flash/blur/color-wash pulse (V[1..4]==-1 cancels).
+                if (v1 == -1 && v2 == -1 && v3 == -1 && v4 == -1)
+                {
+                    _timedHooks.RemoveAll(t => t.Kind == TimedHookKind.ScreenVignette && t.HookId == hook);
+                    var cleared = new WildArmsScreenOverlay(0, 0, 0, 0, 0);
+                    ActiveScreenOverlay = cleared;
+                    context.Host.SetScreenOverlay(cleared);
+                }
+                else
+                {
+                    _timedHooks.RemoveAll(t => t.Kind == TimedHookKind.ScreenVignette && t.HookId == hook);
+                    int fadeIn = Math.Max(1, v1 > 0 ? v1 : 8);
+                    int hold = Math.Max(0, v2);
+                    int fadeOut = Math.Max(1, v3 > 0 ? v3 : 8);
+                    _timedHooks.Add(new TimedHookTask
+                    {
+                        Kind = TimedHookKind.ScreenVignette,
+                        HookId = hook,
+                        Phase = 1,
+                        TotalFrames = fadeIn,
+                        ElapsedFrames = 0,
+                        HoldFrames = hold,
+                        FadeOutFrames = fadeOut,
+                        RemainingFrames = fadeIn + hold + fadeOut,
+                    });
+                }
+                break;
+            case 2084:
+                // SCUS_972.03 0x001b0d30 -> 0x001b0aa0: set actor V[1] per-mesh render flags (bit 0 = V[2]&1, bit 1 = V[3]&1).
+                {
+                    int aid = ResolveHookActorSlot(v1);
+                    if (aid < 0 || aid >= _actorMeshFlags.Length)
+                    {
+                        if (context.Variables.Count > 0) context.Variables[0] = -1;
+                    }
+                    else if (aid > 0 && !_actorVisible[aid])
+                    {
+                        if (context.Variables.Count > 0) context.Variables[0] = -2;
+                    }
+                    else
+                    {
+                        _actorMeshFlags[aid] = (byte)((v2 & 1) | ((v3 & 1) << 1));
+                    }
+                }
+                break;
+            case 2099:
+                // SCUS_972.03 0x001b3360 / 0x001b3680: timed actor vibration/tremor on actor V[1] (amp V[2], frames V[3]).
+                {
+                    int aid = ResolveHookActorSlot(v1);
+                    if (aid >= 0 && aid < _actorPositions.Length)
+                    {
+                        var p = _actorPositions[aid];
+                        int frames = Math.Max(1, v3 > 0 ? v3 : 16);
+                        _timedHooks.Add(new TimedHookTask
+                        {
+                            Kind = TimedHookKind.ActorTremor,
+                            HookId = 2099,
+                            ActorId = aid,
+                            RemainingFrames = frames,
+                            TotalFrames = frames,
+                            Value0 = p.X,
+                            Value1 = p.Y,
+                            Value2 = p.Z,
+                            Delta0 = v2 > 0 ? v2 : 6f,
+                        });
+                    }
+                }
+                break;
+            case 2102:
+                // SCUS_972.03 0x001b4040: set slice texture V[1] UV scroll offset (V[2]<<4) on U (V[3]!=1) or V (V[3]==1).
+                if (v1 >= 0 && v1 < _textureUvOffsets.Length)
+                {
+                    short shifted = unchecked((short)(v2 << 4));
+                    var cur = _textureUvOffsets[v1];
+                    _textureUvOffsets[v1] = v3 == 1 ? (cur.U, shifted) : (shifted, cur.V);
+                }
+                break;
+            case 2123:
+                // SCUS_972.03 0x001b7880 -> 0x001b7690 (11 calls / 11 stages): player interaction/overlap check against actor V[1] -> V[0]=1/0.
+                if (context.Variables.Count > 0)
+                {
+                    int aid = ResolveHookActorSlot(v1);
+                    bool near = false;
+                    if (aid > 0 && aid < _actorPositions.Length && _actorVisible[aid])
+                    {
+                        var p0 = _actorPositions[0];
+                        var pa = _actorPositions[aid];
+                        float dx = p0.X - pa.X, dy = p0.Y - pa.Y, dz = p0.Z - pa.Z;
+                        near = (dx * dx + dy * dy + dz * dz) <= 120f * 120f;
+                    }
+                    context.Variables[0] = near ? 1 : 0;
+                }
+                break;
+            case 2132:
+                // SCUS_972.03 0x001b7e30 / 0x001b7e90 (6 calls / 6 stages): delayed event launcher (V[1]=eventId, V[2]=delayFrames, V[3]=optional gate reg).
+                _timedHooks.Add(new TimedHookTask
+                {
+                    Kind = TimedHookKind.DelayedEventTrigger,
+                    HookId = 2132,
+                    ActorId = v1,
+                    DelayFrames = Math.Max(0, v2),
+                    Phase = v3,
+                    RemainingFrames = Math.Max(1, v2 + 1),
+                    TotalFrames = Math.Max(1, v2 + 1),
+                });
+                break;
+            case 2136:
+                // SCUS_972.03 0x001b9310: multi-actor puzzle monitor — captures V[1..8] and zeroes V[1..8].
+                for (int k = 0; k < 8 && k + 1 < context.Variables.Count; k++)
+                {
+                    _puzzleMonitorActors[k] = (short)context.Variables[k + 1];
+                    context.Variables[k + 1] = 0;
+                }
+                break;
+            case 2137:
+                // SCUS_972.03 0x001ba3d0 / 0x001ba570: timed actor 3-axis scale interpolation (V[1]=actor, V[2..4]/1000, V[5]=frames).
+                {
+                    int aid = ResolveHookActorSlot(v1);
+                    if (aid >= 0 && aid < _actorScales.Length)
+                    {
+                        var cur = _actorScales[aid];
+                        int tx = (int)MathF.Round(v2 * 4096f / 1000f);
+                        int ty = (int)MathF.Round(v3 * 4096f / 1000f);
+                        int tz = (int)MathF.Round(v4 * 4096f / 1000f);
+                        if (v5 <= 0)
+                        {
+                            _actorScales[aid] = (tx, ty, tz);
+                            context.Host.ScaleActor(aid, tx, ty, tz);
+                        }
+                        else
+                        {
+                            _timedHooks.RemoveAll(t => t.Kind == TimedHookKind.ActorScaleFade && t.ActorId == aid);
+                            _timedHooks.Add(new TimedHookTask
+                            {
+                                Kind = TimedHookKind.ActorScaleFade,
+                                HookId = 2137,
+                                ActorId = aid,
+                                RemainingFrames = v5,
+                                TotalFrames = v5,
+                                Value0 = cur.X,
+                                Value1 = cur.Y,
+                                Value2 = cur.Z,
+                                Target0 = tx,
+                                Target1 = ty,
+                                Target2 = tz,
+                                Delta0 = (tx - cur.X) / (float)v5,
+                                Delta1 = (ty - cur.Y) / (float)v5,
+                                Delta2 = (tz - cur.Z) / (float)v5,
+                            });
+                        }
+                    }
+                }
+                break;
+            case 2138:
+                // SCUS_972.03 0x001ba5e0 -> 0x00177a00: player proximity check against actor V[1] -> V[0]=1/0.
+                if (context.Variables.Count > 0)
+                {
+                    int aid = ResolveHookActorSlot(v1);
+                    bool near = false;
+                    if (aid > 0 && aid < _actorPositions.Length && _actorVisible[aid])
+                    {
+                        var p0 = _actorPositions[0];
+                        var pa = _actorPositions[aid];
+                        float dx = p0.X - pa.X, dy = p0.Y - pa.Y, dz = p0.Z - pa.Z;
+                        near = (dx * dx + dy * dy + dz * dz) <= 160f * 160f;
+                    }
+                    context.Variables[0] = near ? 1 : 0;
+                }
+                break;
+            case 2143:
+                // SCUS_972.03 0x001ba8b0 -> 0x00172a90 / 0x00184880: reset transient stage/event visual overlays and tool locks.
+                ActiveScreenOverlay = null;
+                CameraShakeFrames = 0;
+                ActiveFieldToolsCleared = true;
+                break;
+            case 2144:
+                // SCUS_972.03 0x001ba8e0 -> 0x002ac3c0: start stream/BGM cue indexed by V[1] (table 0x2F2C80).
+                ActiveStreamCueId = v1;
+                StreamCueActive = true;
+                context.Host.PlaySound(new WildArmsSound(1, v1, 127, 0));
+                break;
+            case 2145:
+                // SCUS_972.03 0x001ba910 -> 0x002ac5c0: fade/stop active stream cue.
+                StreamCueActive = false;
+                context.Host.StopSound(new WildArmsSound(1, Math.Max(0, ActiveStreamCueId), 0, 16));
+                break;
+            case 2147:
+                // SCUS_972.03 0x001bafc0 / 0x001bb170: timed actor blink/flicker alpha effect on actor V[1].
+                {
+                    int aid = ResolveHookActorSlot(v1);
+                    if (aid >= 0 && aid < _actorAlphas.Length)
+                    {
+                        int frames = Math.Max(2, v2 > 0 ? v2 : 24);
+                        _timedHooks.Add(new TimedHookTask
+                        {
+                            Kind = TimedHookKind.ActorBlink,
+                            HookId = 2147,
+                            ActorId = v1,
+                            RemainingFrames = frames,
+                            TotalFrames = frames,
+                            Value0 = _actorAlphas[aid],
+                        });
+                    }
+                }
+                break;
+            case 2155:
+                // SCUS_972.03 0x001c1440 / 0x001c15b0: play one-shot animation V[2] on stage actor V[1], gating Flag 0x575 (1397).
+                {
+                    int aid = ResolveHookActorSlot(v1);
+                    if (aid < 0 || aid >= _actorAnims.Length) break;
+                    if (aid > 0 && !_actorVisible[aid])
+                    {
+                        if (context.Variables.Count > 0) context.Variables[0] = -3;
+                        break;
+                    }
+                    if (context.Host.GetGameValue(0x575) != 0 || context.Host.GetGameValue(0x576) != 0) break;
+                    int prevAnim = _actorAnims[aid];
+                    _actorAnims[aid] = v2;
+                    context.Host.SetGameValue(0x575, 1);
+                    var anim = new WildArmsActorAnimation((short)v1, (short)v2, 5);
+                    LastActorAnimation = anim;
+                    context.Host.PlayActorAnimation(anim);
+                    _timedHooks.Add(new TimedHookTask
+                    {
+                        Kind = TimedHookKind.ActorOneShotAnim,
+                        HookId = 2155,
+                        ActorId = v1,
+                        Phase = prevAnim,
+                        RemainingFrames = 16,
+                        TotalFrames = 16,
+                    });
+                }
+                break;
+            case 2105:
+                // SCUS_972.03 0x001b4f60: scale actor V[1]'s position (X, Y, Z) by V[2..4]/1000 (>0 multiplies, <0 divides by |V|/1000, -1 unchanged).
+                {
+                    int aid = ResolveHookActorSlot(v1);
+                    if (aid > 0 && aid < _actorPositions.Length)
+                    {
+                        static float ScaleAxis(float cur, int p) => p == -1 || p == 0 ? cur : (p > 0 ? cur * (p / 1000f) : cur / ((-p) / 1000f));
+                        var p = _actorPositions[aid];
+                        (float X, float Y, float Z) np = (ScaleAxis(p.X, v2), ScaleAxis(p.Y, v3), ScaleAxis(p.Z, v4));
+                        _actorPositions[aid] = np;
+                        context.Host.MoveActor(aid, new WildArmsMove((int)MathF.Round(np.X), (int)MathF.Round(np.Z), (int)MathF.Round(np.Y), 0, false));
+                    }
+                }
+                break;
+            case 2149:
+                // SCUS_972.03 0x001bbbb0 / 0x001bbd40: actor material RGB tint (V[1]=actor, V[2..4]=RGB, V[6]=frames; 0=immediate).
+                {
+                    int aid = ResolveHookActorSlot(v1);
+                    if (aid < 0 || aid >= _actorTints.Length) break;
+                    var cur = _actorTints[aid];
+                    int tr = v2 == -1 ? cur.R : v2;
+                    int tg = v3 == -1 ? cur.G : v3;
+                    int tb = v4 == -1 ? cur.B : v4;
+                    if (v6 <= 0)
+                    {
+                        _actorTints[aid] = (tr, tg, tb);
+                        context.Host.SetActorTint(v1, tr, tg, tb);
+                    }
+                    else
+                    {
+                        _timedHooks.Add(new TimedHookTask
+                        {
+                            Kind = TimedHookKind.ActorTintFade,
+                            HookId = 2149,
+                            ActorId = v1,
+                            RemainingFrames = v6,
+                            TotalFrames = v6,
+                            Value0 = cur.R,
+                            Value1 = cur.G,
+                            Value2 = cur.B,
+                            Target0 = tr,
+                            Target1 = tg,
+                            Target2 = tb,
+                            Delta0 = (tr - cur.R) / (float)v6,
+                            Delta1 = (tg - cur.G) / (float)v6,
+                            Delta2 = (tb - cur.B) / (float)v6,
+                        });
+                    }
+                }
+                break;
+            case 2160:
+                // SCUS_972.03 0x001c23c0 / 0x001c25d0: attach/track child actor V[1] to parent V[2] joint/slot V[3].
+                context.Host.AttachActor(v1, v2, v3);
+                break;
+            case 2165:
+                // SCUS_972.03 0x001c32e0: set/clear stage actor V[1] flag byte +0x160 bit 1 (0x02) from V[2] != 0.
+                {
+                    int aid = ResolveHookActorSlot(v1);
+                    if (aid < 0 || aid >= _actorFlagBit1.Length) break;
+                    if (aid > 0 && !_actorVisible[aid])
+                    {
+                        if (context.Variables.Count > 0) context.Variables[0] = -3;
+                        break;
+                    }
+                    _actorFlagBit1[aid] = v2 != 0;
+                }
+                break;
+            case 2166:
+                // SCUS_972.03 0x001c3380: set stage actor V[1] parameter +0x0A to (short)V[2].
+                {
+                    int aid = ResolveHookActorSlot(v1);
+                    if (aid < 0 || aid >= _actorExtraParam.Length) break;
+                    if (aid > 0 && !_actorVisible[aid])
+                    {
+                        if (context.Variables.Count > 0) context.Variables[0] = -3;
+                        break;
+                    }
+                    _actorExtraParam[aid] = (short)v2;
+                }
+                break;
+            case 2176:
+                // SCUS_972.03 0x001c3b80: query global stage status word (-0x7E68($gp)) into V[0].
+                if (context.Variables.Count > 0)
+                    context.Variables[0] = GlobalStageStatusWord;
+                break;
+            case 2170:
+                // SCUS_972.03 0x001c38a0 -> 0x00163ff0: restore stage default fog/ambient color.
+                SceneAmbientColor = DefaultSceneAmbientColor;
+                {
+                    var def = DefaultSceneAmbientColor;
+                    var tint = new WildArmsSceneTint((short)def.R, (short)def.G, (short)def.B, (short)def.R, (short)def.G, (short)def.B, 0);
+                    LastSceneTint = tint;
+                    context.Host.SetSceneTint(tint);
+                }
+                break;
             // 2101 dresses an actor in another texture of the slice: Boot Hill's Hobgob Boss (72) shares the
             // Hobgobs' model (slot 20) and wears the red texture 47 through (72, 47, 1). The third value is unread.
             case 2101:
                 context.Host.SetActorTexture(v1, v2);
                 break;
             case 2087:
+                // SCUS_972.03 0x001a8960: scale actor V[1] in thousandths (1000 = 1.0, -1 keeps axis); normalize to 12-bit (4096 = 1.0) for IWildArmsHost.ScaleActor.
                 {
                     int aid = ResolveHookActorSlot(v1);
-                    if (aid >= 0 && aid < _actorScales.Length) _actorScales[aid] = (v2, v3, v4);
-                    context.Host.ScaleActor(v1, v2, v3, v4);
+                    (int X, int Y, int Z) cur = aid >= 0 && aid < _actorScales.Length ? _actorScales[aid] : (4096, 4096, 4096);
+                    int sx = v2 == -1 ? cur.X : (int)MathF.Round(v2 * 4096f / 1000f);
+                    int sy = v3 == -1 ? cur.Y : (int)MathF.Round(v3 * 4096f / 1000f);
+                    int sz = v4 == -1 ? cur.Z : (int)MathF.Round(v4 * 4096f / 1000f);
+                    if (aid >= 0 && aid < _actorScales.Length) _actorScales[aid] = (sx, sy, sz);
+                    context.Host.ScaleActor(v1, sx, sy, sz);
                 }
                 break;
             case 2070:
-                context.Host.SlideActorTimed(v1, 0, v2, 0, v3 > 0 ? v3 : 30);
+                // SCUS_972.03 0x001a7dd0: move actor V[1] to (V[2], V[3], V[4]) over V[5] frames (flags V[6]: 0x7000 relative, -1 keeps axis).
+                if ((v6 & 0x7C0) == 0)
+                {
+                    int aid = ResolveHookActorSlot(v1);
+                    if (aid >= 0 && aid < _actorPositions.Length)
+                    {
+                        bool rel = (v6 & 0x7000) != 0;
+                        var cur = _actorPositions[aid];
+                        float nx = v2 == -1 ? cur.X : (rel ? cur.X + v2 : v2);
+                        float ny = v3 == -1 ? cur.Y : (rel ? cur.Y + v3 : v3);
+                        float nz = v4 == -1 ? cur.Z : (rel ? cur.Z + v4 : v4);
+                        _actorPositions[aid] = (nx, ny, nz);
+                    }
+                }
                 break;
             // Retail 0x1A82B0 (74 calls): set active party roster (V[1..4]) and field leader (V[1]).
             case 2038:
@@ -2484,7 +3233,8 @@ public sealed class Wild3EventVm
                 case TimedHookKind.ChestOpen:
                 {
                     var e = _actorEulerRad[t.ActorId];
-                    _actorEulerRad[t.ActorId] = (e.X + t.Delta0, e.Y, e.Z);
+                    float nx = e.X + t.Delta0;
+                    ApplyActorAxisEuler(t.ActorId, 0, nx, host);
                     if (--t.RemainingFrames <= 0) done = true;
                     break;
                 }
@@ -2694,6 +3444,134 @@ public sealed class Wild3EventVm
                     }
                     break;
                 }
+                case TimedHookKind.ActorScaleFade:
+                {
+                    t.RemainingFrames--;
+                    int sx, sy, sz;
+                    if (t.RemainingFrames <= 0)
+                    {
+                        sx = (int)MathF.Round(t.Target0);
+                        sy = (int)MathF.Round(t.Target1);
+                        sz = (int)MathF.Round(t.Target2);
+                        done = true;
+                    }
+                    else
+                    {
+                        t.Value0 += t.Delta0;
+                        t.Value1 += t.Delta1;
+                        t.Value2 += t.Delta2;
+                        sx = (int)MathF.Round(t.Value0);
+                        sy = (int)MathF.Round(t.Value1);
+                        sz = (int)MathF.Round(t.Value2);
+                    }
+                    _actorScales[t.ActorId] = (sx, sy, sz);
+                    host.ScaleActor(t.ActorId, sx, sy, sz);
+                    break;
+                }
+                case TimedHookKind.PlayerJumpArc:
+                {
+                    t.ElapsedFrames++;
+                    t.RemainingFrames--;
+                    float u = t.TotalFrames > 0 ? Math.Clamp(t.ElapsedFrames / (float)t.TotalFrames, 0f, 1f) : 1f;
+                    float x = t.Value0 + (t.Target0 - t.Value0) * u;
+                    float z = t.Value2 + (t.Target2 - t.Value2) * u;
+                    float baseY = t.Value1 + (t.Target1 - t.Value1) * u;
+                    float arc = 4f * u * (1f - u) * t.Delta0;
+                    float y = baseY - arc; // PS2 Y-down: upward jump reduces Y
+                    _actorPositions[0] = (x, y, z);
+                    host.MoveActor(0, new WildArmsMove((int)MathF.Round(x), (int)MathF.Round(z), (int)MathF.Round(y), 0, false));
+                    if (t.RemainingFrames <= 0) done = true;
+                    break;
+                }
+                case TimedHookKind.ActorTremor:
+                {
+                    t.RemainingFrames--;
+                    if (t.RemainingFrames <= 0)
+                    {
+                        _actorPositions[t.ActorId] = (t.Value0, t.Value1, t.Value2);
+                        host.MoveActor(t.ActorId, new WildArmsMove((int)MathF.Round(t.Value0), (int)MathF.Round(t.Value2), (int)MathF.Round(t.Value1), 0, false));
+                        done = true;
+                    }
+                    else
+                    {
+                        float ox = ((t.RemainingFrames & 1) == 0 ? 1f : -1f) * t.Delta0;
+                        _actorPositions[t.ActorId] = (t.Value0 + ox, t.Value1, t.Value2);
+                        host.MoveActor(t.ActorId, new WildArmsMove((int)MathF.Round(t.Value0 + ox), (int)MathF.Round(t.Value2), (int)MathF.Round(t.Value1), 0, false));
+                    }
+                    break;
+                }
+                case TimedHookKind.DelayedEventTrigger:
+                {
+                    t.DelayFrames--;
+                    if (t.DelayFrames < 0)
+                    {
+                        PendingDelayedEventId = t.ActorId;
+                        done = true;
+                    }
+                    break;
+                }
+                case TimedHookKind.ActorOneShotAnim:
+                {
+                    if (--t.RemainingFrames <= 0)
+                    {
+                        int aid = ResolveHookActorSlot(t.ActorId);
+                        if (aid >= 0 && aid < _actorAnims.Length) _actorAnims[aid] = t.Phase;
+                        host.SetGameValue(0x575, 0);
+                        host.PlayActorAnimation(new WildArmsActorAnimation((short)t.ActorId, (short)t.Phase, 5));
+                        done = true;
+                    }
+                    break;
+                }
+                case TimedHookKind.LightVectorFade:
+                {
+                    t.ElapsedFrames++;
+                    t.RemainingFrames--;
+                    float u = t.TotalFrames > 0 ? Math.Clamp(t.ElapsedFrames / (float)t.TotalFrames, 0f, 1f) : 1f;
+                    LightDirection = (
+                        t.Value0 + (t.Target0 - t.Value0) * u,
+                        t.Value1 + (t.Target1 - t.Value1) * u,
+                        t.Value2 + (t.Target2 - t.Value2) * u);
+                    if (t.RemainingFrames <= 0) done = true;
+                    break;
+                }
+                case TimedHookKind.LightColorFade:
+                {
+                    t.ElapsedFrames++;
+                    t.RemainingFrames--;
+                    float u = t.TotalFrames > 0 ? Math.Clamp(t.ElapsedFrames / (float)t.TotalFrames, 0f, 1f) : 1f;
+                    int r = (int)MathF.Round(t.Value0 + (t.Target0 - t.Value0) * u);
+                    int g = (int)MathF.Round(t.Value1 + (t.Target1 - t.Value1) * u);
+                    int b = (int)MathF.Round(t.Value2 + (t.Target2 - t.Value2) * u);
+                    LightColor = (r, g, b);
+                    if (t.RemainingFrames <= 0) done = true;
+                    break;
+                }
+                case TimedHookKind.ActorLinearMove:
+                {
+                    t.ElapsedFrames++;
+                    t.RemainingFrames--;
+                    float u = t.TotalFrames > 0 ? Math.Clamp(t.ElapsedFrames / (float)t.TotalFrames, 0f, 1f) : 1f;
+                    float x = t.Value0 + (t.Target0 - t.Value0) * u;
+                    float y = t.Value1 + (t.Target1 - t.Value1) * u;
+                    float z = t.Value2 + (t.Target2 - t.Value2) * u;
+                    _actorPositions[t.ActorId] = (x, y, z);
+                    host.MoveActor(t.ActorId, new WildArmsMove((int)MathF.Round(x), (int)MathF.Round(z), (int)MathF.Round(y), 0, false));
+                    if (t.RemainingFrames <= 0) done = true;
+                    break;
+                }
+                case TimedHookKind.ActorBlink:
+                {
+                    t.RemainingFrames--;
+                    int alpha = t.RemainingFrames <= 0 ? (int)MathF.Round(t.Value0) : ((t.RemainingFrames & 2) == 0 ? 64 : 255);
+                    int aid = ResolveHookActorSlot(t.ActorId);
+                    if (aid >= 0 && aid < _actorAlphas.Length) _actorAlphas[aid] = alpha;
+                    host.SetActorAlpha(t.ActorId, alpha);
+                    if (t.RemainingFrames <= 0) done = true;
+                    break;
+                }
+                case TimedHookKind.BackgroundVisualEffect:
+                    if (--t.RemainingFrames <= 0) done = true;
+                    break;
             }
             if (done) _timedHooks.RemoveAt(i);
         }
@@ -2710,14 +3588,23 @@ public sealed class Wild3EventVm
     private void ApplyActorAxisEuler(int actorId, int axis, float angleRad, IWildArmsHost host)
     {
         var e = _actorEulerRad[actorId];
-        _actorEulerRad[actorId] = axis == 0 ? (angleRad, e.Y, e.Z)
+        var next = axis == 0 ? (angleRad, e.Y, e.Z)
             : axis == 1 ? (e.X, angleRad, e.Z)
             : (e.X, e.Y, angleRad);
+        _actorEulerRad[actorId] = next;
+        const float RadToPs2 = 2048f / MathF.PI;
         if (axis == 1)
         {
-            int ps2 = (int)MathF.Round(angleRad * (2048f / MathF.PI));
+            int ps2 = (int)MathF.Round(angleRad * RadToPs2);
             _actorFacings[actorId] = ps2;
             host.FaceActor(actorId, ps2);
+        }
+        else
+        {
+            int rx = (int)MathF.Round(next.Item1 * RadToPs2);
+            int ry = (int)MathF.Round(next.Item2 * RadToPs2);
+            int rz = (int)MathF.Round(next.Item3 * RadToPs2);
+            host.PlaceActor(new WildArmsActorPlacement(actorId, -1, -1, -1, rx, ry, rz, 0));
         }
     }
 
@@ -3029,6 +3916,12 @@ public sealed class Wild3EventVm
     public const int RoomBattleMap = 9998;
     /// <summary>The arena number that requests a random room formation and room battle map (<c>SCUS_972.03 0x1769D8</c>).</summary>
     public const int RandomBattleMap = 9999;
+    /// <summary>Retail script variable <c>V[125]</c> (<c>SCUS_972.03 0x0066B464</c>) carrying the triggering Field Tool ID (<c>0..11</c>), Circle/Contact (<c>10</c>), Thrown Crate (<c>100</c>), or Key Item ID (e.g. Duplicator <c>26</c>).</summary>
+    public const int TriggerToolRegister = 125;
+    /// <summary>Retail <c>V[125]</c> value written on Circle-button or walk-on contact event launch (<c>SCUS_972.03 0x178508</c>).</summary>
+    public const int TriggerInteractionAction = 10;
+    /// <summary>Retail <c>V[125]</c> value written when a lifted crate/object strikes a tool-reactive actor (<c>SCUS_972.03 0x230D60</c>).</summary>
+    public const int TriggerThrownCrateAction = 100;
 
     private void GiveItemStackFromHook(ScriptContext context, int itemId, int quantity, bool force)
     {

@@ -539,7 +539,7 @@ public partial class StageScene
 
     private void HandleScriptActorFace(int actorId, int direction)
     {
-        if (!ScriptCutsceneActive) return;
+        if (!ScriptCutsceneActive && (actorId == 0 || actorId == -100)) return;
         Node3D? node = ResolveOrSpawnScriptActor(actorId);
         if (node is null) return;
         node.Rotation = new Vector3(node.Rotation.X, -direction * Ps2RotToRad, node.Rotation.Z);
@@ -1317,13 +1317,31 @@ public partial class StageScene
                     _fieldCameraFocal = _eventVm.CameraFocalLength;
                     if (!_cameraTrack.Active) ApplyFieldCamera();
                 }
+                if (_eventVm.PendingDelayedEventId >= 0)
+                {
+                    int delayedId = _eventVm.PendingDelayedEventId;
+                    _eventVm.ClearPendingDelayedEvent();
+                    if (_eventMachine is null || _eventMachine.Status == ScriptStatus.Finished)
+                        RunEvent(delayedId);
+                }
                 ticks++;
             }
             if (_vmHookTickAccum > Ps2FrameSeconds * 4f) _vmHookTickAccum = 0f;
         }
 
-        // Tick camera keyframe track (hook 2082).
+        // Tick camera keyframe track (hook 2082) or apply field-mode camera quake (hook 2037).
         ApplyCutsceneCamera(dt);
+        if (!_cameraTrack.Active && _eventVm is { CameraShakeFrames: > 0 } && _field?.Camera is { } fieldQuakeCam)
+        {
+            float amp = _eventVm.CameraShakeIntensity;
+            fieldQuakeCam.HOffset = MathF.Sin(_cutsceneClock * 23f) * amp * 0.45f;
+            fieldQuakeCam.VOffset = MathF.Cos(_cutsceneClock * 31f) * amp * 0.35f;
+        }
+        else if (!_cameraTrack.Active && _field?.Camera is { } resetQuakeCam && (resetQuakeCam.HOffset != 0f || resetQuakeCam.VOffset != 0f))
+        {
+            resetQuakeCam.HOffset = 0f;
+            resetQuakeCam.VOffset = 0f;
+        }
 
         // Tick auto-advance timer on scripted dialogue balloons.
         if (_eventVm is { WaitingForMessage: true } && _dialogueAutoAdvanceTimer > 0f)
@@ -1402,10 +1420,15 @@ public partial class StageScene
     {
         if (_field?.GetNodeOrNull<WorldEnvironment>("FilgaiaSky") is { Environment: { } env })
         {
-            float r = Math.Clamp(tint.ToR / 4096f, 0.25f, 1.5f);
-            float g = Math.Clamp(tint.ToG / 4096f, 0.25f, 1.5f);
-            float b = Math.Clamp(tint.ToB / 4096f, 0.25f, 1.5f);
-            env.AmbientLightEnergy = Math.Clamp((r + g + b) / 3f, 0.35f, 1.35f);
+            float r = Math.Clamp(tint.ToR / 4096f, 0.20f, 1.5f);
+            float g = Math.Clamp(tint.ToG / 4096f, 0.20f, 1.5f);
+            float b = Math.Clamp(tint.ToB / 4096f, 0.20f, 1.5f);
+            float avg = (r + g + b) / 3f;
+            float maxC = MathF.Max(0.01f, MathF.Max(r, MathF.Max(g, b)));
+            env.AmbientLightColor = new Color(Math.Clamp(r / maxC, 0.25f, 1f), Math.Clamp(g / maxC, 0.25f, 1f), Math.Clamp(b / maxC, 0.25f, 1f));
+            env.AmbientLightEnergy = Math.Clamp(avg, 0.35f, 1.35f);
+            if (env.FogEnabled)
+                env.FogLightColor = new Color(Math.Clamp(r, 0f, 1f), Math.Clamp(g, 0f, 1f), Math.Clamp(b, 0f, 1f));
         }
     }
 
@@ -1449,10 +1472,10 @@ public partial class StageScene
     {
         Node3D? node = ResolveOrSpawnScriptActor(actorId);
         if (node is null) return;
-        // hook 2087 scales in thousandths: Virginia's train scene sets her to 950, Boot Hill's Hobgob Boss to 1200
-        float fx = sx > 0 ? Math.Clamp(sx / 1000f, 0.1f, 4f) : 1f;
-        float fy = sy > 0 ? Math.Clamp(sy / 1000f, 0.1f, 4f) : 1f;
-        float fz = sz > 0 ? Math.Clamp(sz / 1000f, 0.1f, 4f) : 1f;
+        // IWildArmsHost.ScaleActor uses 12-bit fixed point (4096 = 1.0): 2032/2085/2087/2137 all normalize to 4096 = 1.0.
+        float fx = sx > 0 ? Math.Clamp(sx / 4096f, 0.1f, 4f) : 1f;
+        float fy = sy > 0 ? Math.Clamp(sy / 4096f, 0.1f, 4f) : 1f;
+        float fz = sz > 0 ? Math.Clamp(sz / 4096f, 0.1f, 4f) : 1f;
         node.Scale = new Vector3(fx, fy, fz);
     }
 
@@ -1626,23 +1649,23 @@ public partial class StageScene
             if (a5 != -1)
                 repoNode.Rotation = new Vector3(repoNode.Rotation.X, -a5 * Ps2RotToRad, repoNode.Rotation.Z);
         }
-        if (hook == 4)
+        bool isOpeningTrainStage = string.Equals(StageName, "d50.bin", StringComparison.OrdinalIgnoreCase);
+        if (isOpeningTrainStage && hook == 4)
         {
-            // the opening's storm clouds over black, out of the slice's own cloud pictures
+            // d50.bin local hook 4: opening storm clouds over black, out of the slice's own cloud pictures
             _cloudsActive = a1 != 0;
             EnsureCloudOverlay();
             if (_cloudOverlay is not null) _cloudOverlay.Visible = _cloudsActive;
             if (_cloudsActive) ApplyOpeningSkyPalette(true);
         }
-        else if (hook == 3)
+        else if (isOpeningTrainStage && hook == 3)
         {
-            // D50's own Character Selection: the module reads the pad, keeps the chosen Drifter in register 9 and clears
-            // register 8 when one is taken; the script lights the choice and goes on to their prologue
+            // d50.bin local hook 3: Character Selection — module keeps chosen Drifter in V[9] and clears V[8] on confirm
             OpenPrologueSelect();
             _prologueSelectByScript = true;
             WriteScriptRegister(9, SelectedPrologueIndex);
         }
-        else if (hook == 7 && _field is not null)
+        else if (isOpeningTrainStage && hook == 7 && _field is not null)
         {
             if (_arkGlowLight is null || !GodotObject.IsInstanceValid(_arkGlowLight))
             {
@@ -1658,7 +1681,7 @@ public partial class StageScene
             _arkGlowLight.Position = Ps2ToGodotPos(a1, a2, a3) + new Vector3(0f, 28f, 0f);
             _arkGlowLight.Visible = true;
         }
-        else if (hook is 8 or 10 && _arkGlowLight is not null && GodotObject.IsInstanceValid(_arkGlowLight))
+        else if (isOpeningTrainStage && hook is 8 or 10 && _arkGlowLight is not null && GodotObject.IsInstanceValid(_arkGlowLight))
         {
             float intensity = Math.Clamp(a2 / 1024f, 0.5f, 3.0f);
             _arkGlowLight.LightEnergy = 3.5f * intensity;
@@ -1813,9 +1836,9 @@ public partial class StageScene
             // the slice's sky picture behind the field: 905 names its storm sky (picture 33), 906 its own copy (25)
             SetSkyBackdrop(a1);
         }
-        else if (hook == 39)
+        else if (isOpeningTrainStage && hook == 39)
         {
-            // one of the slice's pictures, a4 by a5, centred on the picture: the opening's caption is picture 35, 512 by 128
+            // d50.bin local hook 39: slice picture overlay (a4 by a5 centred, e.g. opening caption picture 35, 512x128)
             ShowSlicePicture(a1, a4, a5, 9f);
         }
     }

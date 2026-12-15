@@ -1209,6 +1209,8 @@ public partial class StageSceneContracts : Node
                 for (int ev = 0; ev < 10; ev++)
                 {
                     scene.RunEvent(ev);
+                    if (scene.PrologueSelectOpen)
+                        throw new InvalidOperationException($"Non-d50 stage {proStage} ev[{ev}] erroneously triggered d50.bin Prologue Select overlay.");
                     for (int step = 0; step < 5 && scene.EventVm is { WaitingForMessage: true }; step++)
                     {
                         string dlg = scene.ActiveDialogue;
@@ -1615,12 +1617,65 @@ public partial class StageSceneContracts : Node
             if (scene.BattleOverlayOpen)
                 throw new InvalidOperationException("StageScene.BattleOverlayOpen should be false after Escape.");
 
-            // Milestone 5: Field tool puzzle solving & retail Ending FMV (BGM/END001.PSS) playback contract.
-            if (overlayContent.World.SolvedPuzzles == 0)
+            // Retail Field Tool & Key Item V[125] (0x0066B464) live dispatch contract:
+            // Stand in front of a real d01.bin projectile-tool prop (EventFlags & 0x0002), fire Virginia's Tindercrest,
+            // and verify V[125] = 0 and the actor's real STG/STGEVTD.BIN script executes through Wild3EventVm.
             {
-                scene.UseFieldTool();
-                if (overlayContent.World.SolvedPuzzles == 0)
-                    throw new InvalidOperationException("StageScene.UseFieldTool did not solve a dungeon tool puzzle.");
+                bool hitProjectile = false;
+                foreach (int testSlice in new[] { 7, 8, 9, 10, 12, 13, 14 })
+                {
+                    scene.Load("d01.bin", testSlice);
+                    await Frames(2);
+                    if (scene.EventImage is not { } img || scene.Field is null || !scene.Field.Actors.TryGetValue("0", out Node3D? pNode)) continue;
+                    foreach (Wild3EventPoint pt in scene.EventPoints)
+                    {
+                        if (pt.Entry <= 0 || pt.Entry >= img.ActorDefinitions.Count) continue;
+                        if (!img.ActorDefinitions[pt.Entry].MatchesRetailTool(0)) continue;
+                        // Stand 70 PS2 units south of the target (+Z in PS2 = -Z in Godot) facing north (yaw = 0 -> forwardZ = -1 in PS2).
+                        float tx = pt.X + pt.OffsetX, tz = pt.Z + pt.OffsetZ;
+                        pNode.Position = new Vector3(tx, pNode.Position.Y, -(tz + 70f));
+                        pNode.Rotation = new Vector3(0f, 0f, 0f);
+                        overlayContent.World.ActiveLeaderIndex = 0;
+                        for (int tries = 0; tries < 4 && overlayContent.World.ActiveTool != Wild3Tool.Tindercrest; tries++)
+                            overlayContent.World.CycleActiveTool(1);
+                        overlayContent.World.ScriptRegisters[Wild3EventVm.TriggerToolRegister] = -1;
+                        scene.UseFieldTool();
+                        if (scene.LastFieldToolHitEntry != pt.Entry)
+                            throw new InvalidOperationException($"d01.bin slice {testSlice} Tindercrest hit entry {scene.LastFieldToolHitEntry}, expected {pt.Entry}.");
+                        if (overlayContent.World.ScriptRegisters[Wild3EventVm.TriggerToolRegister] != 0)
+                            throw new InvalidOperationException($"Tindercrest did not write V[125]=0 (got {overlayContent.World.ScriptRegisters[Wild3EventVm.TriggerToolRegister]}).");
+                        if (scene.EventVm is not { ExecutedInstructions: > 0 })
+                            throw new InvalidOperationException($"d01.bin slice {testSlice} actor {pt.Entry} Tindercrest script did not execute.");
+                        hitProjectile = true;
+                        break;
+                    }
+                    if (hitProjectile) break;
+                }
+                if (!hitProjectile)
+                    throw new InvalidOperationException("No live EventFlags & 0x0002 tool-reactive actor found across d01.bin slices 7..14.");
+
+                // Verify UseFieldKeyItem(26 = Duplicator) dispatches V[125] = 26 against a real EventFlags & 0x0004 actor in t01.bin.
+                scene.Load("t01.bin", 924);
+                await Frames(2);
+                bool hitKeyItem = false;
+                if (scene.EventImage is { } t01Img && scene.Field is not null && scene.Field.Actors.TryGetValue("0", out Node3D? t01P))
+                {
+                    foreach (Wild3EventPoint pt in scene.EventPoints)
+                    {
+                        if (pt.Entry <= 0 || pt.Entry >= t01Img.ActorDefinitions.Count) continue;
+                        if (!t01Img.ActorDefinitions[pt.Entry].AcceptsKeyItem) continue;
+                        float tx = pt.X + pt.OffsetX, tz = pt.Z + pt.OffsetZ;
+                        t01P.Position = new Vector3(tx, t01P.Position.Y, -(tz + 60f));
+                        t01P.Rotation = Vector3.Zero;
+                        overlayContent.World.ScriptRegisters[Wild3EventVm.TriggerToolRegister] = -1;
+                        if (!scene.UseFieldKeyItem(26) || scene.LastFieldToolHitEntry != pt.Entry || overlayContent.World.ScriptRegisters[Wild3EventVm.TriggerToolRegister] != 26)
+                            throw new InvalidOperationException($"t01.bin Duplicator (#26) UseFieldKeyItem failed (hit={scene.LastFieldToolHitEntry}, V[125]={overlayContent.World.ScriptRegisters[Wild3EventVm.TriggerToolRegister]}).");
+                        hitKeyItem = true;
+                        break;
+                    }
+                }
+                if (!hitKeyItem)
+                    throw new InvalidOperationException("No live EventFlags & 0x0004 AcceptsKeyItem actor found in t01.bin slice 924.");
             }
             // Phase 69: Retail Chapter Intermission anime FMV (BGM/STOP01.PSS) playback & clean StopActiveMovie() contract
             var interPlayer = scene.PlayIntermissionMovie(0);

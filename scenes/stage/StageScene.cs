@@ -265,6 +265,8 @@ public partial class StageScene : Node3D
 
     /// <summary>The room's event points (slice blocks 2 and 3), read when the slice loads.</summary>
     private IReadOnlyList<Wild3EventPoint> _eventPoints = [];
+    public IReadOnlyList<Wild3EventPoint> EventPoints => _eventPoints;
+    public Wild3EventImage? EventImage => _eventImage;
 
     /// <summary>The event entry of the point the player last touched, as retail keeps it (0x668dd0), or 0.</summary>
     private int _contactEntry;
@@ -320,8 +322,95 @@ public partial class StageScene : Node3D
             if (!point.IsFacedBy(field.X, -field.Z, MathF.Sin(yaw), -MathF.Cos(yaw)))
                 return false;
         }
+        WriteScriptRegister(Wild3EventVm.TriggerToolRegister, Wild3EventVm.TriggerInteractionAction);
         RunEvent(point.Entry);
         return true;
+    }
+
+    /// <summary>Event entry most recently struck by <see cref="UseFieldTool"/> or <see cref="UseFieldKeyItem"/>, or -1 if none.</summary>
+    public int LastFieldToolHitEntry { get; private set; } = -1;
+
+    private Wild3EventPoint? FindToolTargetPoint(int retailToolId)
+    {
+        if (_eventImage is not { } image || _eventPoints.Count == 0 || _field is null || !_field.Actors.TryGetValue("0", out Node3D? player))
+            return null;
+        float px = player.Position.X, pz = -player.Position.Z;
+        float yaw = player.Rotation.Y;
+        float fx = MathF.Sin(yaw), fz = -MathF.Cos(yaw);
+        float maxRange = retailToolId switch
+        {
+            11 => 0f,     // Kramer Dolls: omnidirectional sonic wave radius
+            0 or 5 or 6 or 7 => 280f,
+            _ => 650f,    // Galecrest, Changecrest, Boomerang, Grappling Hook, Freezer Doll
+        };
+        float proximity = retailToolId == 11 ? 360f : 120f;
+        Wild3EventPoint? bestFresh = null, bestAny = null;
+        float bestFreshDist = float.MaxValue, bestAnyDist = float.MaxValue;
+        foreach (Wild3EventPoint pt in _eventPoints)
+        {
+            if (pt.Entry <= 0 || pt.Entry >= image.EventEntries.Count || pt.Entry >= image.ActorDefinitions.Count) continue;
+            Wild3StageActorDef def = image.ActorDefinitions[pt.Entry];
+            if (!def.MatchesRetailTool(retailToolId)) continue;
+            if (!pt.IsHitByRay(px, pz, fx, fz, maxRange, proximity, out float distSq)) continue;
+            bool alreadyCompleted = def.Flag1 >= 0 && def.Flag1 < _content.World.ValueCount && _content.World[def.Flag1] != 0;
+            if (!alreadyCompleted && distSq < bestFreshDist) { bestFreshDist = distSq; bestFresh = pt; }
+            if (distSq < bestAnyDist) { bestAnyDist = distSq; bestAny = pt; }
+        }
+        return bestFresh ?? bestAny;
+    }
+
+    private Wild3EventPoint? FindKeyItemTargetPoint()
+    {
+        if (_eventImage is not { } image || _eventPoints.Count == 0 || _field is null || !_field.Actors.TryGetValue("0", out Node3D? player))
+            return null;
+        float px = player.Position.X, pz = -player.Position.Z;
+        float yaw = player.Rotation.Y;
+        float fx = MathF.Sin(yaw), fz = -MathF.Cos(yaw);
+        Wild3EventPoint? best = null;
+        float bestDist = float.MaxValue;
+        foreach (Wild3EventPoint pt in _eventPoints)
+        {
+            if (pt.Entry <= 0 || pt.Entry >= image.EventEntries.Count || pt.Entry >= image.ActorDefinitions.Count) continue;
+            if (!image.ActorDefinitions[pt.Entry].AcceptsKeyItem) continue;
+            if (!pt.IsHitByRay(px, pz, fx, fz, 180f, 90f, out float distSq)) continue;
+            if (distSq < bestDist) { bestDist = distSq; best = pt; }
+        }
+        return best;
+    }
+
+    /// <summary>
+    /// Uses retail Key Item <paramref name="itemId"/> (e.g. Duplicator #26, Name Tag #35, Ark Scepter #128) against an
+    /// adjacent <c>EventFlags &amp; 0x0004</c> room actor (<c>SCUS_972.03 0x2255E0</c>), writing <c>V[125] = itemId</c>
+    /// and running its <c>STG/STGEVTD.BIN</c> script through <see cref="Wild3EventVm"/>.
+    /// </summary>
+    public bool UseFieldKeyItem(int itemId)
+    {
+        LastFieldToolHitEntry = -1;
+        if (InOverworld || FieldEventRunning || itemId < 0) return false;
+        if (FindKeyItemTargetPoint() is not { } hit) return false;
+        LastFieldToolHitEntry = hit.Entry;
+        WriteScriptRegister(Wild3EventVm.TriggerToolRegister, itemId);
+        RunEvent(hit.Entry);
+        return true;
+    }
+
+    /// <summary>Uses a Duplicator (#26) from Camp Page 0 against an adjacent <c>EventFlags &amp; 0x0004</c> lock/chest.</summary>
+    public bool UseCampDuplicator()
+    {
+        if (_content.World.GetItemCount(Wild3ItemIds.Duplicator) <= 0)
+        {
+            _campStatus = "No Duplicator in inventory.";
+            RefreshCampMenu();
+            return false;
+        }
+        if (FindKeyItemTargetPoint() is null)
+        {
+            _campStatus = "No sealed lock or chest in front of you.";
+            RefreshCampMenu();
+            return false;
+        }
+        if (CampMenuOpen) ToggleCampMenu();
+        return UseFieldKeyItem(Wild3ItemIds.Duplicator);
     }
     private float _dialogueRevealChars;
     private string[] _dialoguePages = [];
@@ -2903,13 +2992,16 @@ public partial class StageScene : Node3D
         };
         if (tool == Wild3Tool.Accelerator) _acceleratorTimer = 5.0f;
         if (StageSlice >= 0) _content.World.DiscoverLocation(StageSlice % 64);
-        if (!InOverworld && tool != Wild3Tool.Radar)
+        LastFieldToolHitEntry = -1;
+        if (!InOverworld && !FieldEventRunning && tool != Wild3Tool.Radar)
         {
-            int puzzleIdx = ((int)tool + ((Stage?.Index ?? 0) % 5) * 4) % 20;
-            if (_content.World.SolvePuzzle(puzzleIdx))
+            int retailToolId = Wild3World.ToRetailToolId(tool);
+            if (FindToolTargetPoint(retailToolId) is { } hit)
             {
-                _content.World.Gella = Math.Min(Wild3EventVm.MaxGella, _content.World.Gella + 100);
-                _toolFeedback += " [PUZZLE SOLVED! +100G]";
+                LastFieldToolHitEntry = hit.Entry;
+                WriteScriptRegister(Wild3EventVm.TriggerToolRegister, retailToolId);
+                RunEvent(hit.Entry);
+                _toolFeedback += $" [Hit #{hit.Entry}]";
             }
         }
         _toolFeedbackTimer = 2.0f;
@@ -4109,7 +4201,7 @@ public partial class StageScene : Node3D
                 if (held.Count > 0) { lines.Add("------------------------------------------------------------------------"); lines.Add("Items: " + string.Join(", ", held)); }
             }
             lines.Add("------------------------------------------------------------------------");
-            lines.Add("[O] Heal  [R1] Boost  [Sel] Row  [L1] Swap  [L2] Reload  [R2] Tent  [Sq] Inn(50G)");
+            lines.Add($"[O] Heal  [R1] Boost  [Sel] Row  [L1] Swap  [L2] Reload  [R2] Tent  [D] Duplicator  [Sq] Inn({_content.World.RetailInnCost()}G)");
         }
         else if (_campPage == 1) // ARM & GUARDIAN MEDIUMS
         {
@@ -4781,6 +4873,7 @@ public partial class StageScene : Node3D
             {
                 if (campKey.Keycode == Key.G) { UseCampGrowthEgg(); GetViewport().SetInputAsHandled(); return; }
                 if (campKey.Keycode == Key.T) { UseCampTeleportOrb(1); GetViewport().SetInputAsHandled(); return; }
+                if (campKey.Keycode == Key.D) { UseCampDuplicator(); GetViewport().SetInputAsHandled(); return; }
             }
             if (_campPage == 1 && @event is InputEventKey { Pressed: true } armKey)
             {
