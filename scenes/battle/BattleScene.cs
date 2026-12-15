@@ -3768,6 +3768,13 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
             Vector3 sPos = battle.LastTransformedEnemyIndex < _cfEnemyPos.Count ? _cfEnemyPos[battle.LastTransformedEnemyIndex] : new Vector3(0f, 0f, EnemyLine);
             ShowProjectedPopup($"FORM {battle.LastTransformedFormIndex + 1}!", new Color(1f, 0.85f, 0.28f), sPos);
             ShowActionName($"{shifted.Name}: FORM {battle.LastTransformedFormIndex + 1}!");
+            PlayBattleSfx(2);
+            if (_impactBurst3D is not null)
+            {
+                _impactBurst3D.Position = sPos + new Vector3(0f, 5.2f, 0f);
+                _impactBurst3D.Visible = true;
+                _impactBurstTimer = 0.55f;
+            }
             battle.ClearLastTransformation();
         }
         RefreshView();
@@ -5084,13 +5091,34 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
 
     public override void _Process(double delta)
     {
-        foreach (StatusForceRow force in _statusForce)
+        IList<Wild3PartyMember> statusParty = _content.World.Party;
+        for (int i = 0; i < _statusForce.Count; i++)
         {
-            if (force.ShowFor <= 0f) continue;
-            force.ShowFor -= (float)delta;
-            if (force.ShowFor > 0f) continue;
-            force.Row.Visible = true;
-            force.Message.Visible = false;
+            StatusForceRow force = _statusForce[i];
+            if (i < statusParty.Count)
+            {
+                Wild3PartyMember m = statusParty[i];
+                if (m.ForceLevel > force.Level)
+                    force.ShowFor = ForceLevelUpSeconds;
+                if (m.ForceLevel != force.Level)
+                {
+                    force.Level = m.ForceLevel;
+                    for (int seg = 0; seg < force.Segments.Length; seg++)
+                        force.Segments[seg].Color = m.ForceLevel > seg ? StatusForceLit : StatusForce;
+                }
+                if (i < _statusColumns.Count)
+                {
+                    var (_, _, fpLbl, fillRect) = _statusColumns[i];
+                    fpLbl.Text = m.Fp.ToString(CultureInfo.InvariantCulture);
+                    fillRect.Size = new Vector2(61f * Math.Clamp(m.Fp, 0, 100) / 100f, 8f);
+                }
+            }
+            if (force.ShowFor > 0f)
+            {
+                force.ShowFor = MathF.Max(0f, force.ShowFor - (float)delta);
+                force.Row.Visible = force.ShowFor <= 0f;
+                force.Message.Visible = force.ShowFor > 0f;
+            }
         }
         Vector2 vpNow = GetViewport().GetVisibleRect().Size;
         if (vpNow.X >= 320f && vpNow.Y >= 240f && (MathF.Abs(Size.X - vpNow.X) > 1f || MathF.Abs(Size.Y - vpNow.Y) > 1f))
