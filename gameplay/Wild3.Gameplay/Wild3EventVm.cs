@@ -1025,6 +1025,9 @@ public sealed class Wild3EventVm
     /// <summary>Updates <see cref="EventPauseFlag"/> (<c>0x664578</c>) from stage-local hooks (e.g. <c>d15:16</c>, <c>d32:21</c>).</summary>
     public void SetEventPauseFlag(bool paused) => EventPauseFlag = paused;
 
+    /// <summary>Updates the saved return spawn point (<c>0x668DA4..0x668DB0</c>, used by global hook <c>2141</c> and <c>d37.bin</c> hook <c>16</c>).</summary>
+    public void SetSavedReturnPoint(float x, float y, float z, float angleRad) => SavedReturnPoint = (x, y, z, angleRad);
+
     /// <summary>
     /// Compares two null-terminated byte strings in the active stage event image at PS2 virtual addresses
     /// <paramref name="addrA"/> and <paramref name="addrB"/>, matching <c>SCUS_972.03 0x284DE8</c> (<c>strcmp</c>, used by <c>d33.bin</c> hook 20).

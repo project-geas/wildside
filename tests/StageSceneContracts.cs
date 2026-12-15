@@ -1855,6 +1855,28 @@ public partial class StageSceneContracts : Node
                 scene.HandleLocalStageHook(20, 0, 0, 0, 0, 0, 0);
                 if (overlayContent.World.ScriptRegisters[9] != 0)
                     throw new InvalidOperationException($"d33.bin hook 20 strcmp on identical addresses expected 0, got {overlayContent.World.ScriptRegisters[9]}.");
+                // Wave 5 retail local stage hooks: outmap #34 Sandcraft, d05b #18 counter, d20 #5 sequence clear, d25 #7 motion state, d37 #16 return point.
+                scene.Load("outmap.bin");
+                overlayContent.World.UnlockTransport(Wild3Transport.Sandcraft);
+                overlayContent.World.SetTransport(Wild3Transport.Sandcraft);
+                scene.HandleLocalStageHook(34, 0, 0, 0, 0, 0, 0);
+                if (overlayContent.World.ScriptRegisters[0] != 1)
+                    throw new InvalidOperationException("outmap.bin hook 34 did not report V[0]=1 while mounted on Sandcraft.");
+                overlayContent.World.SetTransport(Wild3Transport.Foot);
+                scene.Load("d05b.bin");
+                overlayContent.World.ScriptRegisters[10] = 5;
+                scene.HandleLocalStageHook(18, 0, 0, 0, 0, 0, 0);
+                if (overlayContent.World.ScriptRegisters[10] != 6)
+                    throw new InvalidOperationException("d05b.bin hook 18 did not increment V[10].");
+                scene.Load("d20.bin");
+                overlayContent.World.ScriptRegisters[1] = 3;
+                scene.HandleLocalStageHook(5, 3, 0, 0, 0, 0, 0);
+                if (overlayContent.World.ScriptRegisters[1] != 0)
+                    throw new InvalidOperationException("d20.bin hook 5 did not clear V[1]=0.");
+                scene.Load("d37.bin");
+                scene.HandleLocalStageHook(16, 0, 0, 0, 0, 0, 0);
+                if (overlayContent.World.StageModule != 9 || overlayContent.World.MapSlice != 902)
+                    throw new InvalidOperationException("d37.bin hook 16 did not set return stage 9 / slice 902.");
             }
             // Phase 69: Retail Chapter Intermission anime FMV (BGM/STOP01.PSS) playback & clean StopActiveMovie() contract
             var interPlayer = scene.PlayIntermissionMovie(0);

@@ -1966,6 +1966,11 @@ public partial class StageScene
                 bool ok = _content.World[31] != 0 && !(_content.World[3631] != 0 && _content.World[3660] != 0);
                 WriteScriptRegister(1, ok ? 1 : 0);
             }
+            else if (hook == 34)
+            {
+                // STG/STGEVTP.BIN outmap.bin hook 34 (0x8b7d90): Filgaia Sandcraft active state (0x668318 != 0) -> V[0].
+                WriteScriptRegister(0, _content.World.ActiveTransport == Wild3Transport.Sandcraft ? 1 : 0);
+            }
             else if (hook == 35)
             {
                 // STG/STGEVTP.BIN outmap.bin hook 35 (0x8b7dc0 -> 0x172e70): current map slice -> V[0].
@@ -2114,6 +2119,12 @@ public partial class StageScene
             }
             return;
         }
+        if ((stage == "d05b.bin" && hook == 18) || (stage == "d05c.bin" && hook == 8))
+        {
+            // STG/STGEVTP.BIN d05b:18 (0x8b4b10) & d05c:8 (0x8b1eb0): Convergence Train frame counter V[10]++.
+            WriteScriptRegister(10, ReadScriptRegister(10) + 1);
+            return;
+        }
         if (stage == "d05d.bin" && hook == 31)
         {
             // STG/STGEVTP.BIN d05d.bin hook 31 (0x8ba4e0): switch active roster to solo Jet (slot0=1, slots 1..3=-1, leader=1).
@@ -2182,6 +2193,15 @@ public partial class StageScene
                 // STG/STGEVTP.BIN d01.bin hook 8 (0x8b0c20): player movement state byte (328(player)) -> ACC.
                 _eventVm?.SetAccumulator(PlayerFieldMotionStateByte());
             }
+            else if (hook == 12)
+            {
+                // STG/STGEVTP.BIN d01.bin hook 12 (0x8b1380): test controller bit (1 << V[1]) against pad mask -> V[0] & ACC.
+                int bit = a1 >= 0 && a1 < 31 ? (1 << a1) : 0;
+                int pad = IsConfirmActionPressed() ? 0x00800000 : 0;
+                int res = pad & bit;
+                WriteScriptRegister(0, res);
+                _eventVm?.SetAccumulator(res);
+            }
             return;
         }
         if (stage == "d02.bin")
@@ -2200,7 +2220,14 @@ public partial class StageScene
         }
         if (stage == "d04.bin")
         {
-            if (hook == 12)
+            if (hook == 11)
+            {
+                // STG/STGEVTP.BIN d04.bin hook 11 (0x8b1fa0): Sacrificial Altar field puzzle state (0x6645A0) -> V[0] & ACC.
+                int st = _eventVm?.StageMotionParam ?? 0;
+                WriteScriptRegister(0, st);
+                _eventVm?.SetAccumulator(st);
+            }
+            else if (hook == 12)
             {
                 // STG/STGEVTP.BIN d04.bin hook 12 (0x8b2020): Sacrificial Altar player camera focus setup (calls 0x1a67c0 / hook 2024).
                 WriteScriptRegister(1, -1); WriteScriptRegister(2, 0); WriteScriptRegister(3, -80);
@@ -2310,7 +2337,12 @@ public partial class StageScene
         }
         if (stage == "d14.bin")
         {
-            if (hook == 9)
+            if (hook == 7)
+            {
+                // STG/STGEVTP.BIN d14.bin hook 7 (0x8b0980, 6 calls): consume V[22] into actor slot and clear V[22]=0.
+                WriteScriptRegister(22, 0);
+            }
+            else if (hook == 9)
             {
                 // STG/STGEVTP.BIN d14.bin hook 9 (0x8b0e00): turn actor V[1] to face player, clear V[1]=0.
                 WriteScriptRegister(1, 0);
@@ -2404,7 +2436,13 @@ public partial class StageScene
         }
         if (stage == "d20.bin")
         {
-            if (hook == 22)
+            if (hook == 5)
+            {
+                // STG/STGEVTP.BIN d20.bin hook 5 (0x8b0850, 8 calls): record (byte)V[1] into stage sequence buffer and clear V[1]=0.
+                _d20SequenceBuffer.Add((byte)(a1 & 0xFF));
+                WriteScriptRegister(1, 0);
+            }
+            else if (hook == 22)
             {
                 // STG/STGEVTP.BIN d20.bin hook 22 (0x8b2b90, 25 calls): 30-bit puzzle bitmask on V[20] -> ACC (bits 0..11 == 0 && bits 17..29 == 1).
                 int mask = ReadScriptRegister(20);
@@ -2513,6 +2551,18 @@ public partial class StageScene
             }
             return;
         }
+        if (stage == "d25.bin" && hook == 7)
+        {
+            // STG/STGEVTP.BIN d25.bin hook 7 (0x8b2560): player movement state byte (328(player)) -> ACC.
+            _eventVm?.SetAccumulator(PlayerFieldMotionStateByte());
+            return;
+        }
+        if ((stage == "d19.bin" && hook == 15) || (stage == "d35.bin" && hook == 9) || (stage == "d38.bin" && hook == 10))
+        {
+            // STG/STGEVTP.BIN d19:15 (0x8b3950), d35:9 (0x8b2db0), d38:10 (0x8b1d00): player carrying block (328/340 == 42) -> V[5].
+            WriteScriptRegister(5, PlayerFieldMotionStateByte() == 42 ? 1 : 0);
+            return;
+        }
         if (stage == "d26.bin" && hook == 8)
         {
             // STG/STGEVTP.BIN d26.bin hook 8 (0x8b1dd0): if CurrentMapSlice == 556 -> set Flags 558 & 559.
@@ -2527,7 +2577,12 @@ public partial class StageScene
         }
         if (stage == "d28.bin")
         {
-            if (hook == 18)
+            if (hook == 10)
+            {
+                // STG/STGEVTP.BIN d28.bin hook 10 (0x8b33c0): player inside actor V[1] box shifted by (V[2], V[3], V[4]) -> V[0].
+                WriteScriptRegister(0, IsPlayerInsideShiftedActorBox(a1, a2, a3, a4) ? 1 : 0);
+            }
+            else if (hook == 18)
             {
                 // STG/STGEVTP.BIN d28.bin hook 18 (0x8b71c0): active dash/tool state (0x006647DC) -> V[0].
                 WriteScriptRegister(0, _acceleratorTimer > 0f ? 1 : 0);
@@ -2623,6 +2678,14 @@ public partial class StageScene
             _eventVm?.SetAccumulator(state);
             return;
         }
+        if (stage == "d37.bin" && hook == 16)
+        {
+            // STG/STGEVTP.BIN d37.bin hook 16 (0x8b4f00): Nightmare Castle return spawn setup (5005, 0, 3780), stage 9, slice 902, BGM 102.
+            _eventVm?.SetSavedReturnPoint(5005f, 0f, 3780f, 0f);
+            _content.World.StageModule = 9;
+            _content.World.MapSlice = 902;
+            return;
+        }
         if (stage == "d40.bin")
         {
             if (hook == 2)
@@ -2687,6 +2750,7 @@ public partial class StageScene
 
     private readonly HashSet<int> _d17SwitchesActivated = [];
     private readonly HashSet<int> _d02SwitchesDisabled = [];
+    private readonly List<byte> _d20SequenceBuffer = [];
 
     private static int PlayerFieldMotionStateByte()
     {
