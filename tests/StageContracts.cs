@@ -2147,6 +2147,54 @@ public partial class StageContracts : Node
                     throw new InvalidOperationException("Wild3EventPoint.IsHitByRay forward/behind/range contract failed.");
             }
 
+            // Retail All-4-Drifter Opening Prologue End-to-End Contract (d50.bin ev[0] -> Character Selection Hook 3 -> Virginia/Jet/Clive/Gallows).
+            {
+                int d50Idx = -1;
+                for (int si = 0; si < stages.Count; si++)
+                    if (string.Equals(stages[si].Name, "d50.bin", StringComparison.OrdinalIgnoreCase)) { d50Idx = si; break; }
+                if (d50Idx < 0) throw new InvalidOperationException("d50.bin not found in stage modules.");
+                string[] expectedFinalStages = ["d01.bin", "d04.bin", "d02.bin", "t02.bin"];
+                int[] expectedFinalSlices = [7, 205, 24, 927];
+                for (int choice = 0; choice < 4; choice++)
+                {
+                    var pWorld = new Wild3World(8192);
+                    var pVm = new Wild3EventVm(pWorld);
+                    bool hitSelect = false, picked = false;
+                    string curStageName = "d50.bin";
+                    var pHost = new PrologueProbeHost(pWorld, hk => { if (curStageName == "d50.bin" && hk == 3) hitSelect = true; });
+                    int curStage = d50Idx;
+                    int lastSlice = 905;
+                    ScriptMachine pm = pVm.Create(pHost, 512, 100000);
+                    pVm.Start(pm, eventData.ImageAt(curStage), 0, curStageName);
+                    for (int step = 0; step < 600 && pm.Status != ScriptStatus.Finished; step++)
+                    {
+                        pm.Run();
+                        if (hitSelect && !picked && curStage == d50Idx)
+                        {
+                            picked = true;
+                            pm.Variables[9] = choice;
+                            pm.Variables[8] = 0;
+                        }
+                        pVm.ClearWait();
+                        pVm.TickActiveHooks(pHost);
+                        if (pVm.PendingWarp is { } pw)
+                        {
+                            pVm.ClearPendingWarp();
+                            lastSlice = pw.MapSlice;
+                            int nxt = pw.StageModule >= 0 && pw.StageModule < stages.Count ? pw.StageModule : curStage;
+                            if (nxt != curStage)
+                            {
+                                curStage = nxt;
+                                curStageName = stages[curStage].Name;
+                                pVm.Start(pm, eventData.ImageAt(curStage), 0, curStageName);
+                            }
+                        }
+                    }
+                    if (!picked || pm.Status != ScriptStatus.Finished || !string.Equals(curStageName, expectedFinalStages[choice], StringComparison.OrdinalIgnoreCase) || lastSlice != expectedFinalSlices[choice])
+                        throw new InvalidOperationException($"Drifter prologue choice {choice} failed: picked={picked}, status={pm.Status}, final={curStageName}:s{lastSlice}, expected={expectedFinalStages[choice]}:s{expectedFinalSlices[choice]}.");
+                }
+            }
+
             // Retail Event VM Hooks & Subsystems: verify SCUS_972.03 ItemRecords Flags1 key-item bit (0x40, read by Hook 2129 at 0x1B7D50).
             if ((executable.ItemRecords[0].Flags1 & 0x40) != 0 || (executable.ItemRecords[95].Flags1 & 0x40) == 0)
                 throw new InvalidOperationException("SCUS_972.03 item table key-item bit (Flags1 & 0x40) mismatch for Heal Berry (0) vs Migrant Seal (95).");
@@ -2167,5 +2215,22 @@ public partial class StageContracts : Node
             GD.PrintErr("STAGE_CONTRACTS_FAILED: " + error.ToString());
             GetTree().Quit(1);
         }
+    }
+
+    private sealed class PrologueProbeHost(Wild3World world, Action<int> onHook) : IWildArmsHost
+    {
+        public int GetGameValue(int id) => world[id];
+        public void SetGameValue(int id, int value) => world[id] = value;
+        public void ShowMessage(in WildArmsMessage message) { }
+        public void WaitForMessage() { }
+        public void PlaySound(in WildArmsSound sound) { }
+        public void StopSound(in WildArmsSound sound) { }
+        public void MoveActor(int actor, in WildArmsMove move) { }
+        public void FaceActor(int actor, int direction) { }
+        public void SetCamera(in WildArmsCamera camera) { }
+        public void StartBattle(int formation, int arena) { }
+        public void ChangeScene(string scene) { }
+        public void NameThing(WildArmsThing? thing, WildArmsThing? first, WildArmsThing? second) { }
+        public void InvokeStageHook(int hook, int a1, int a2, int a3, int a4, int a5, int a6) => onHook(hook);
     }
 }

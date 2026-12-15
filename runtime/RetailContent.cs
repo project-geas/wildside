@@ -197,7 +197,11 @@ public partial class RetailContent : Node
             string stgOutFile = Path.Combine(GlobalRoot, RetailInstallation.DiscFolder, Wild3FieldModelArchive.FieldOutFile);
             string stgObjFile = Path.Combine(GlobalRoot, RetailInstallation.DiscFolder, Wild3FieldModelArchive.FieldObjFile);
             if (File.Exists(stgOutFile) && File.Exists(stgObjFile))
-                FieldModels = new Wild3FieldModelArchive(File.ReadAllBytes(stgOutFile), File.ReadAllBytes(stgObjFile));
+            {
+                _cachedStgOutBytes = File.ReadAllBytes(stgOutFile);
+                _cachedStgObjBytes = File.ReadAllBytes(stgObjFile);
+                FieldModels = new Wild3FieldModelArchive(_cachedStgOutBytes, _cachedStgObjBytes);
+            }
             string karFile = Path.Combine(GlobalRoot, RetailInstallation.DiscFolder, Wild3BattleArenaArchive.ArenaFile);
             string odtFile = Path.Combine(GlobalRoot, RetailInstallation.DiscFolder, Wild3BattleArenaArchive.BattleObjectFile);
             if (File.Exists(karFile) && File.Exists(odtFile))
