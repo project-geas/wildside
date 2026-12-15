@@ -2980,6 +2980,9 @@ public partial class StageSceneContracts : Node
                 throw new InvalidOperationException($"BuildRetailOverworldTerrainMesh expected >=10 textured Filgaia surfaces, got {filgaiaPatch?.GetSurfaceCount() ?? 0}.");
             if (scene.InOverworld && scene.GetNodeOrNull<Node3D>("OverworldLandmarks")?.GetNodeOrNull<MeshInstance3D>("FilgaiaOverworldTerrain") is null)
                 throw new InvalidOperationException("Filgaia Overworld did not mount STG/STGOUT.BIN FilgaiaOverworldTerrain.");
+            ArrayMesh? landmarkOutpost = content.LoadOverworldLandmarkMesh(Wild3Map.SharedPoolModels);
+            if (landmarkOutpost is null || landmarkOutpost.GetSurfaceCount() < 1)
+                throw new InvalidOperationException("LoadOverworldLandmarkMesh(7) did not decode retail STG/STGMAP.BIN slice-0 landmark geometry.");
 
             GD.Print("STAGE_SCENE_CONTRACTS_OK: the colour table, the stage containers, the world map and the field the game enters read from the installed disc");
             GetTree().Quit(0);

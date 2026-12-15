@@ -3696,12 +3696,25 @@ public partial class StageScene : Node3D
                 MaterialOverride = desertFloorMat,
             });
         }
-        var towerMat = CreateCelMaterial(new Color(0.92f, 0.80f, 0.56f), 0.35f);
-        if (_content.LoadStageObjectTexture(0) is { } objTex)
-            towerMat.AlbedoTexture = objTex;
-        var crystalMat = CreateEmissiveMaterial(new Color(1.0f, 0.92f, 0.38f), new Color(1.0f, 0.85f, 0.25f), 1.6f);
-        var beaconRingMat = CreateEmissiveMaterial(new Color(1.0f, 0.84f, 0.28f, 0.88f), new Color(1.0f, 0.78f, 0.22f), 1.6f, alpha: true);
-        var beaconBeamMat = CreateEmissiveMaterial(new Color(1.0f, 0.88f, 0.38f, 0.30f), new Color(1.0f, 0.84f, 0.32f), 1.4f, alpha: true, doubleSided: true);
+        // Resolve each landmark's retail 3D pool model from outmap.bin (STG/STGEVTD.BIN stage 0 -> STG/STGMAP.BIN slice 0 blk[16]).
+        var stageToPool = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        if (_content.Interpreter is { } interp && interp.EventData.Images.Count > 0)
+        {
+            Wild3EventImage outImg = interp.EventData.ImageAt(0);
+            var probeVm = new Wild3EventVm();
+            int limit = Math.Min(78, outImg.ActorDefinitions.Count - 1);
+            for (int e = 1; e <= limit; e++)
+            {
+                Wild3OverworldEntryTarget tgt = probeVm.InspectEntryTarget(outImg, e);
+                if (tgt.Warp is { } w && w.StageModule >= 0 && w.StageModule < interp.Stages.Count)
+                {
+                    string targetStage = interp.Stages[w.StageModule].Name;
+                    int slot = outImg.ActorDefinitions[e].ModelSlot;
+                    if (slot >= 0 && !stageToPool.ContainsKey(targetStage))
+                        stageToPool[targetStage] = Wild3Map.SharedPoolModels + slot;
+                }
+            }
+        }
         for (int i = 0; i < FilgaiaLandmarks.Length; i++)
         {
             float angle = i * (MathF.PI * 2f / FilgaiaLandmarks.Length);
@@ -3712,20 +3725,25 @@ public partial class StageScene : Node3D
                 Position = new Vector3(origin.X + MathF.Cos(angle) * radius, origin.Y, origin.Z + MathF.Sin(angle) * radius),
                 Visible = _content.World.IsLocationDiscovered(i),
             };
-            var outpostMat = CreateCelMaterial(new Color(0.58f, 0.42f, 0.28f), 0.72f);
-            var roofMat = CreateCelMaterial(new Color(0.42f, 0.28f, 0.18f), 0.78f);
-            marker.AddChild(new MeshInstance3D
+            int poolModel = i < FilgaiaLandmarkStages.Length && stageToPool.TryGetValue(FilgaiaLandmarkStages[i], out int pm)
+                ? pm
+                : Wild3Map.SharedPoolModels;
+            ArrayMesh? retailMesh = _content.LoadOverworldLandmarkMesh(poolModel)
+                ?? _content.LoadOverworldLandmarkMesh(Wild3Map.SharedPoolModels);
+            if (retailMesh is not null)
             {
-                Mesh = new CylinderMesh { TopRadius = 6.5f, BottomRadius = 9.5f, Height = 12f, RadialSegments = 8 },
-                Position = new Vector3(0f, 6f, 0f),
-                MaterialOverride = outpostMat,
-            });
-            marker.AddChild(new MeshInstance3D
-            {
-                Mesh = new CylinderMesh { TopRadius = 0.8f, BottomRadius = 8.0f, Height = 5.5f, RadialSegments = 8 },
-                Position = new Vector3(0f, 14.5f, 0f),
-                MaterialOverride = roofMat,
-            });
+                Aabb bb = retailMesh.GetAabb();
+                float maxDim = MathF.Max(1f, MathF.Max(bb.Size.Y, MathF.Max(bb.Size.X, bb.Size.Z) * 0.6f));
+                float scale = 24f / maxDim;
+                Vector3 center = bb.GetCenter();
+                marker.AddChild(new MeshInstance3D
+                {
+                    Name = "RetailLandmarkMesh",
+                    Mesh = retailMesh,
+                    Scale = new Vector3(scale, scale, scale),
+                    Position = new Vector3(-center.X * scale, -bb.Position.Y * scale, -center.Z * scale),
+                });
+            }
             marker.AddChild(new Label3D
             {
                 Text = FilgaiaLandmarks[i],
