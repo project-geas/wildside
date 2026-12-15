@@ -1317,6 +1317,13 @@ public partial class StageScene
                     _fieldCameraFocal = _eventVm.CameraFocalLength;
                     if (!_cameraTrack.Active) ApplyFieldCamera();
                 }
+                if (_eventVm.PendingDelayedEventId >= 0)
+                {
+                    int delayedId = _eventVm.PendingDelayedEventId;
+                    _eventVm.ClearPendingDelayedEvent();
+                    if (_eventMachine is null || _eventMachine.Status == ScriptStatus.Finished)
+                        RunEvent(delayedId);
+                }
                 ticks++;
             }
             if (_vmHookTickAccum > Ps2FrameSeconds * 4f) _vmHookTickAccum = 0f;
