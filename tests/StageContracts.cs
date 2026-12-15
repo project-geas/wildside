@@ -1871,6 +1871,149 @@ public partial class StageContracts : Node
                 if (!hookVm.HasActorShadowFlag(5)) throw new InvalidOperationException("Hook 2148 failed to set shadow bit.");
                 RunHook(2148, (1, 5), (2, 0));
                 if (hookVm.HasActorShadowFlag(5)) throw new InvalidOperationException("Hook 2148 failed to clear shadow bit.");
+
+                // Wave 3 global stage hooks (36 SCUS_972.03 hooks + Godot-free TickActiveHooks per-frame runner):
+                // Hook 2056 (bit-set), 2055 (bit-test -> V[9]), 2064 (bit-clear).
+                hookWorld.ScriptRegisters[30] = 0;
+                RunHook(2056, (1, 30), (2, 4)); // sets bit 3 (0x8)
+                RunHook(2055, (1, 30), (2, 4));
+                if (hookWorld.ScriptRegisters[30] != 8 || hookWorld.ScriptRegisters[9] != 1)
+                    throw new InvalidOperationException($"Hooks 2056/2055 failed: V[30]={hookWorld.ScriptRegisters[30]} V[9]={hookWorld.ScriptRegisters[9]}.");
+                RunHook(2064, (1, 30), (2, 4));
+                RunHook(2055, (1, 30), (2, 4));
+                if (hookWorld.ScriptRegisters[30] != 0 || hookWorld.ScriptRegisters[9] != 0)
+                    throw new InvalidOperationException($"Hook 2064 failed: V[30]={hookWorld.ScriptRegisters[30]} V[9]={hookWorld.ScriptRegisters[9]}.");
+
+                // Hook 2066: inclusive random integer in [V[2], V[3]] -> V[V[1]].
+                RunHook(2066, (1, 31), (2, 10), (3, 20));
+                if (hookWorld.ScriptRegisters[31] < 10 || hookWorld.ScriptRegisters[31] > 20)
+                    throw new InvalidOperationException($"Hook 2066 out of range [10..20]: {hookWorld.ScriptRegisters[31]}.");
+
+                // Hook 2046: snap player facing to 8-way octant (512 PS2 units).
+                RunHook(2061, (1, 0), (2, -1), (3, -1), (4, -1), (5, 700));
+                RunHook(2046);
+                if (hookVm.ActorFacing(0) != 512)
+                    throw new InvalidOperationException($"Hook 2046 expected snapped octant 512, got {hookVm.ActorFacing(0)}.");
+
+                // Hook 2053: ladder Y-step & [V[1], V[2]] bounds check.
+                hookVm.SetActorPosition(0, 100f, 50f, 200f);
+                hookVm.FieldInputFlags = 0x1; // up -> Y -= 2 -> 48
+                RunHook(2053, (1, 49), (2, 200));
+                if (hookWorld.ScriptRegisters[0] != -1 || MathF.Abs(hookVm.ActorPosition(0).Y - 48f) > 0.01f)
+                    throw new InvalidOperationException($"Hook 2053 upper-bound check failed: V[0]={hookWorld.ScriptRegisters[0]} Y={hookVm.ActorPosition(0).Y}.");
+                hookVm.FieldInputFlags = 0;
+
+                // Hook 2054 (camera FOV), 2037 (camera quake), 2012/2013/2015/2016 (camera snapshot/restore), 2161 (camera rot query).
+                RunHook(2054, (1, 5500));
+                if (MathF.Abs(hookVm.CameraFovDegrees - 55f) > 0.01f)
+                    throw new InvalidOperationException($"Hook 2054 expected 55 deg FOV, got {hookVm.CameraFovDegrees}.");
+                hookVm.ActiveCameraEye = (11f, 22f, 33f);
+                RunHook(2012);
+                RunHook(2013);
+                RunHook(2022, (1, 900), (2, 800), (3, 700), (4, 0));
+                RunHook(2016, (1, 1), (3, 0)); // restore saved eye
+                if (hookVm.CameraEye != (11f, 22f, 33f))
+                    throw new InvalidOperationException($"Hooks 2012/2013/2016 camera restore mismatch: {hookVm.CameraEye}.");
+                RunHook(2037, (1, 4), (2, 8));
+                if (hookVm.CameraShakeFrames != 20)
+                    throw new InvalidOperationException($"Hook 2037 expected 20 shake frames, got {hookVm.CameraShakeFrames}.");
+                hookVm.CameraRotationRad = (MathF.PI * 0.5f, MathF.PI, 0f);
+                RunHook(2161, (1, 32), (2, 33), (3, 34));
+                if (hookWorld.ScriptRegisters[32] != 1024 || hookWorld.ScriptRegisters[33] != 2048)
+                    throw new InvalidOperationException($"Hook 2161 expected (1024, 2048), got ({hookWorld.ScriptRegisters[32]}, {hookWorld.ScriptRegisters[33]}).");
+
+                // Hook 2060 (actor anim speed/frame/bit2), 2157 (actor flag words 0..3), 2158 (party bit 1), 2032/2085 (actor scales).
+                RunHook(2060, (1, 5), (2, -2), (3, 12), (4, 1));
+                if (hookVm.ActorAnimSpeed(5) != 1000 || hookVm.ActorAnimFrame(5) != 12 || !hookVm.HasActorFlagBit2(5))
+                    throw new InvalidOperationException("Hook 2060 actor anim state mismatch.");
+                RunHook(2157, (1, 5), (2, 1), (3, 6), (4, 0));
+                if ((hookVm.ActorFlagWord(5, 1) & (1 << 6)) == 0)
+                    throw new InvalidOperationException("Hook 2157 failed to set actor flag bit.");
+                RunHook(2157, (1, 5), (2, 1), (3, 6), (4, 1));
+                if ((hookVm.ActorFlagWord(5, 1) & (1 << 6)) != 0)
+                    throw new InvalidOperationException("Hook 2157 failed to clear actor flag bit.");
+                RunHook(2158, (1, 2), (2, 1));
+                if (!hookVm.HasPartyFlagBit1(2))
+                    throw new InvalidOperationException("Hook 2158 failed to set party flag bit 1.");
+                RunHook(2032, (1, 2), (2, 2048), (3, -1), (4, 6144));
+                if (hookVm.ActorScale(2) != (2048, 4096, 6144))
+                    throw new InvalidOperationException($"Hook 2032 scale mismatch: {hookVm.ActorScale(2)}.");
+                RunHook(2085, (1, 0), (2, 500), (3, 1000), (4, 2000));
+                if (hookVm.ActorScale(40).X != 2048)
+                    throw new InvalidOperationException($"Hook 2085 mount scale mismatch: {hookVm.ActorScale(40)}.");
+
+                // Hook 2086 (reset to initial spawn) & 2090 (multiply all stage actor positions).
+                RunHook(2086, (1, 5));
+                if (hookVm.ActorPosition(5) != (400f, 50f, 600f))
+                    throw new InvalidOperationException($"Hook 2086 expected initial spawn (400,50,600), got {hookVm.ActorPosition(5)}.");
+                RunHook(2090, (1, 500), (2, -1), (3, 500));
+                if (MathF.Abs(hookVm.ActorPosition(5).X - 200f) > 0.1f || MathF.Abs(hookVm.ActorPosition(5).Z - 300f) > 0.1f)
+                    throw new InvalidOperationException($"Hook 2090 scale positions mismatch: {hookVm.ActorPosition(5)}.");
+
+                // Hook 2019 (treasure chest lid open): returns 1 once, sweeps lid over frames, returns 0 if already open.
+                RunHook(2019, (1, 5), (2, 10));
+                if (hookWorld.ScriptRegisters[0] != 1 || !hookVm.IsChestOpened(5) || !hookVm.HasBlockingTimedHook)
+                    throw new InvalidOperationException("Hook 2019 failed to start chest open.");
+                RunHook(2019, (1, 5), (2, 10));
+                if (hookWorld.ScriptRegisters[0] != 0)
+                    throw new InvalidOperationException("Hook 2019 should return 0 for already-opened chest.");
+                for (int f = 0; f < 10; f++) hookVm.TickActiveHooks(hookHost);
+                if (MathF.Abs(hookVm.ActorEulerRad(5).X - 2.35f) > 0.05f)
+                    throw new InvalidOperationException($"Hook 2019 lid rotation mismatch: {hookVm.ActorEulerRad(5).X}.");
+
+                // Hook 2039 (timed actor axis rotation), 2062 (timed actor alpha), 2073 (scene ambient), 2134/2135 (timed tint + query).
+                RunHook(2039, (1, 5), (2, 1), (3, 0), (4, 1024), (5, 5), (6, 0));
+                RunHook(2062, (1, 5), (2, 1), (3, 255), (4, 64), (5, 5));
+                RunHook(2073, (1, 1), (2, 100), (3, 150), (4, 200), (5, 10), (6, 5));
+                RunHook(2134, (1, 5), (2, 2048), (3, 1024), (4, 512), (5, 5));
+                if (!hookVm.HasActiveSceneTint || !hookVm.HasBlockingTimedHook)
+                    throw new InvalidOperationException("Wave 3 timed hooks did not mark HasActiveSceneTint/HasBlockingTimedHook.");
+                for (int f = 0; f < 5; f++) hookVm.TickActiveHooks(hookHost);
+                if (hookVm.ActorAlpha(5) != 64 || hookVm.SceneAmbientColor.R != 100 || hookVm.ActorTint(5) != (2048, 1024, 512) || hookVm.HasActiveSceneTint)
+                    throw new InvalidOperationException($"Wave 3 timed interpolation mismatch: alpha={hookVm.ActorAlpha(5)} amb={hookVm.SceneAmbientColor} tint={hookVm.ActorTint(5)}.");
+                RunHook(2135, (1, 5), (2, 35), (3, 36), (4, 37));
+                if (hookWorld.ScriptRegisters[35] != 2048 || hookWorld.ScriptRegisters[36] != 1024 || hookWorld.ScriptRegisters[37] != 512)
+                    throw new InvalidOperationException($"Hook 2135 actor tint query mismatch: ({hookWorld.ScriptRegisters[35]},{hookWorld.ScriptRegisters[36]},{hookWorld.ScriptRegisters[37]}).");
+                RunHook(2029, (1, 1024), (2, 2048), (3, 3072));
+                RunHook(2135, (1, 9999), (2, 35), (3, 36), (4, 37));
+                if (hookWorld.ScriptRegisters[35] != 1024 || hookWorld.ScriptRegisters[36] != 2048 || hookWorld.ScriptRegisters[37] != 3072)
+                    throw new InvalidOperationException($"Hook 2135 field brightness query mismatch.");
+
+                // Hook 2120 (repeating SFX), 2122 (focal zoom), 2126/2127 (camera target glide/ease), 2152 (bounce drop), 2115 (shatter), 2154 (fade despawn), 2049/2113 (overlays), 2124/2140/2163/2164/2169.
+                int soundsBefore2120 = hookHost.PlayedSounds.Count;
+                RunHook(2120, (1, 0), (2, 0x42), (3, 1), (4, 2), (5, 2));
+                for (int f = 0; f < 6; f++) hookVm.TickActiveHooks(hookHost);
+                if (hookHost.PlayedSounds.Count - soundsBefore2120 < 2)
+                    throw new InvalidOperationException($"Hook 2120 expected 2 scheduled SFX plays, got {hookHost.PlayedSounds.Count - soundsBefore2120}.");
+                RunHook(2122, (1, 800), (2, 4));
+                RunHook(2126, (1, 5), (2, 4));
+                RunHook(2152, (1, 5), (2, 4));
+                for (int f = 0; f < 4; f++) hookVm.TickActiveHooks(hookHost);
+                if (MathF.Abs(hookVm.CameraFocalLength - 800f) > 0.1f)
+                    throw new InvalidOperationException($"Hook 2122 focal zoom mismatch: {hookVm.CameraFocalLength}.");
+                RunHook(2127);
+                for (int f = 0; f < 50; f++) hookVm.TickActiveHooks(hookHost);
+                RunHook(2049); // fade-in (non-blocking)
+                if (hookVm.HasBlockingTimedHook)
+                    throw new InvalidOperationException("Hook 2049 Phase 0 hold should not block OpWait(-11).");
+                RunHook(2049); // fade-out
+                RunHook(2113, (1, 2), (2, 1), (3, 2), (4, 0));
+                for (int f = 0; f < 20; f++) hookVm.TickActiveHooks(hookHost);
+                RunHook(2154, (1, 5));
+                for (int f = 0; f < 20; f++) hookVm.TickActiveHooks(hookHost);
+                if (hookVm.IsActorVisible(5))
+                    throw new InvalidOperationException("Hook 2154 failed to fade out and hide actor 5.");
+                RunHook(2115, (1, 7), (4, 5));
+                if (!hookVm.IsActorVisible(5))
+                    throw new InvalidOperationException("Hook 2115 failed to reveal drop actor 5.");
+                for (int f = 0; f < 20; f++) hookVm.TickActiveHooks(hookHost);
+                RunHook(2124);
+                RunHook(2140);
+                RunHook(2163);
+                RunHook(2169);
+                RunHook(2164);
+                if (hookHost.StoppedSounds.Count == 0 || hookVm.ActiveTimedHookCount != 0)
+                    throw new InvalidOperationException($"Hook 2164/cleanup mismatch: stopped={hookHost.StoppedSounds.Count}, activeHooks={hookVm.ActiveTimedHookCount}.");
             }
 
             // Retail Event VM Hooks & Subsystems: verify SCUS_972.03 ItemRecords Flags1 key-item bit (0x40, read by Hook 2129 at 0x1B7D50).

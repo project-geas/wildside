@@ -74,7 +74,67 @@ public sealed class Wild3EventVm
     private readonly bool[] _actorVisible = new bool[128];
     private readonly bool[] _actorMoving = new bool[128];
     private readonly (float X, float Y, float Z)[] _actorPositions = new (float, float, float)[128];
+    private readonly (float X, float Y, float Z)[] _actorInitialPositions = new (float, float, float)[128];
+    private readonly bool[] _actorHasInitialPosition = new bool[128];
+    private readonly (float X, float Y, float Z)[] _actorEulerRad = new (float, float, float)[128];
+    private readonly (int R, int G, int B)[] _actorTints = new (int, int, int)[128];
+    private readonly int[] _actorAlphas = new int[128];
+    private readonly (int X, int Y, int Z)[] _actorScales = new (int, int, int)[128];
+    private readonly short[,] _actorFlagWords = new short[128, 4];
+    private readonly int[] _actorAnimSpeeds = new int[128];
+    private readonly int[] _actorAnimFrames = new int[128];
+    private readonly bool[] _actorFlagBit2 = new bool[128];
+    private readonly bool[] _partyFlagBit1 = new bool[16];
+    private readonly bool[] _actorChestOpened = new bool[128];
     private readonly bool[] _actorShadowFlags = new bool[128];
+    private readonly List<TimedHookTask> _timedHooks = [];
+    private int _sceneTintFramesRemaining;
+
+    private enum TimedHookKind
+    {
+        ChestOpen,
+        ActorAxisRotate,
+        ScreenFadeOverlay,
+        ActorAlphaFade,
+        SceneAmbientFade,
+        ScreenVignette,
+        ObjectShatter,
+        RepeatingSfx,
+        CameraFocalZoom,
+        CameraTargetGlide,
+        CameraTargetEasePlayer,
+        ActorTintFade,
+        ActorBounceDrop,
+        ActorFadeDespawn,
+    }
+
+    private sealed class TimedHookTask
+    {
+        public TimedHookKind Kind;
+        public int HookId;
+        public int ActorId;
+        public int Axis;
+        public int Phase;
+        public int RemainingFrames;
+        public int TotalFrames;
+        public int ElapsedFrames;
+        public int HoldFrames;
+        public int FadeOutFrames;
+        public int Bank;
+        public int SoundId;
+        public int DelayFrames;
+        public int IntervalFrames;
+        public int RepeatCount;
+        public float Value0;
+        public float Value1;
+        public float Value2;
+        public float Delta0;
+        public float Delta1;
+        public float Delta2;
+        public float Target0;
+        public float Target1;
+        public float Target2;
+    }
     private readonly List<int> _trace = [];
     private readonly int[] _localItems = new int[Wild3Catalog.ItemCount];
     private short _currentEventFlag0 = -1;
@@ -216,6 +276,98 @@ public sealed class Wild3EventVm
     /// <summary>Saved return spawn point (<c>X, Y, Z, RotYRad</c>) written by global hook <c>2141</c> (<c>0x001BA710 -> 0x668DA4..0x668DB0</c>).</summary>
     public (float X, float Y, float Z, float RotYRad) SavedReturnPoint { get; private set; }
 
+    /// <summary>Current active render camera eye synced by host for hook <c>2012</c> (<c>0x001A5090</c>).</summary>
+    public (float X, float Y, float Z) ActiveCameraEye { get; set; }
+
+    /// <summary>Camera eye saved by hook <c>2013</c> (<c>0x001A50C0</c>) and restored by hooks <c>2015</c>/<c>2016</c>.</summary>
+    public (float X, float Y, float Z) SavedCameraEye { get; private set; }
+
+    /// <summary>Camera look-at target saved by hook <c>2013</c> (<c>0x001A50C0</c>) and restored by hooks <c>2015</c>/<c>2016</c>.</summary>
+    public (float X, float Y, float Z) SavedCameraTarget { get; private set; }
+
+    /// <summary>True once hook <c>2013</c> has captured a camera snapshot.</summary>
+    public bool HasSavedCamera { get; private set; }
+
+    /// <summary>Current camera Euler rotation in radians, queried in PS2 units by hook <c>2161</c> (<c>0x001C2960</c>).</summary>
+    public (float X, float Y, float Z) CameraRotationRad { get; set; }
+
+    /// <summary>Vertical camera FOV in degrees updated by hook <c>2054</c> (<c>0x001AA000</c>).</summary>
+    public float CameraFovDegrees { get; private set; } = 45f;
+
+    /// <summary>Camera focal length updated by hook <c>2122</c> (<c>0x001B74B0</c>).</summary>
+    public float CameraFocalLength { get; set; } = 512f;
+
+    /// <summary>Stage default camera focal length restored when hook <c>2122</c> receives <c>V[1] == -1</c>.</summary>
+    public float DefaultCameraFocalLength { get; set; } = 512f;
+
+    /// <summary>Remaining camera quake frames started by hook <c>2037</c> (<c>0x001A8200</c>).</summary>
+    public int CameraShakeFrames { get; private set; }
+
+    /// <summary>Camera quake intensity started by hook <c>2037</c>.</summary>
+    public float CameraShakeIntensity { get; private set; }
+
+    /// <summary>Scene fog/ambient RGB state controlled by hook <c>2073</c> (<c>0x001ACA80</c>).</summary>
+    public (int Mode, int R, int G, int B, int Param) SceneAmbientColor { get; private set; } = (0, 255, 255, 255, 0);
+
+    /// <summary>Field brightness RGB (12-bit fixed point, 4096 = 1.0) set by hook <c>2029</c> and queried by hook <c>2135</c> (<c>V[1]==9999</c>).</summary>
+    public (int R, int G, int B) FieldBrightness { get; private set; } = (4096, 4096, 4096);
+
+    /// <summary>Number of active multi-frame global hooks running.</summary>
+    public int ActiveTimedHookCount => _timedHooks.Count;
+
+    /// <summary>True while any finite blocking timed global hook is running (queried by <c>OpWait(-11)</c>).</summary>
+    public bool HasBlockingTimedHook => _timedHooks.Exists(t =>
+        t.Kind != TimedHookKind.RepeatingSfx
+        && !(t.Kind == TimedHookKind.ScreenFadeOverlay && t.Phase == 0));
+
+    /// <summary>True while a scene tint or hook <c>2073</c> ambient fade is still interpolating (queried by <c>OpWait(-9)</c>).</summary>
+    public bool HasActiveSceneTint => _sceneTintFramesRemaining > 0 || _timedHooks.Exists(t => t.Kind == TimedHookKind.SceneAmbientFade);
+
+    /// <summary>Records an actor's initial room spawn position restored by hook <c>2086</c> (<c>0x001B0F20</c>).</summary>
+    public void SetActorInitialPosition(int actorId, float x, float y, float z)
+    {
+        if (actorId >= 0 && actorId < _actorInitialPositions.Length)
+        {
+            _actorInitialPositions[actorId] = (x, y, z);
+            _actorHasInitialPosition[actorId] = true;
+        }
+    }
+
+    /// <summary>Returns the current 12-bit RGB tint (4096 = 1.0) of <paramref name="actorId"/> (hooks <c>2030/2031/2033/2134/2135</c>).</summary>
+    public (int R, int G, int B) ActorTint(int actorId) =>
+        actorId >= 0 && actorId < _actorTints.Length ? _actorTints[actorId] : (4096, 4096, 4096);
+
+    /// <summary>Returns the current opacity (0..255) of <paramref name="actorId"/> (hooks <c>2020/2062/2154</c>).</summary>
+    public int ActorAlpha(int actorId) =>
+        actorId >= 0 && actorId < _actorAlphas.Length ? _actorAlphas[actorId] : 255;
+
+    /// <summary>Returns the current 12-bit scale (4096 = 1.0) of <paramref name="actorId"/> (hooks <c>2032/2085/2087</c>).</summary>
+    public (int X, int Y, int Z) ActorScale(int actorId) =>
+        actorId >= 0 && actorId < _actorScales.Length ? _actorScales[actorId] : (4096, 4096, 4096);
+
+    /// <summary>Returns the current 3-axis Euler rotation in radians of <paramref name="actorId"/> (hooks <c>2019/2039</c>).</summary>
+    public (float X, float Y, float Z) ActorEulerRad(int actorId) =>
+        actorId >= 0 && actorId < _actorEulerRad.Length ? _actorEulerRad[actorId] : default;
+
+    /// <summary>Returns flag halfword <paramref name="wordIndex"/> (0..3) of <paramref name="actorId"/> (hook <c>2157</c>).</summary>
+    public short ActorFlagWord(int actorId, int wordIndex) =>
+        actorId >= 0 && actorId < 128 && wordIndex >= 0 && wordIndex < 4 ? _actorFlagWords[actorId, wordIndex] : (short)0;
+
+    /// <summary>Returns animation speed set by hook <c>2060</c> for <paramref name="actorId"/>.</summary>
+    public int ActorAnimSpeed(int actorId) => actorId >= 0 && actorId < _actorAnimSpeeds.Length ? _actorAnimSpeeds[actorId] : 0;
+
+    /// <summary>Returns animation frame set by hook <c>2060</c> for <paramref name="actorId"/>.</summary>
+    public int ActorAnimFrame(int actorId) => actorId >= 0 && actorId < _actorAnimFrames.Length ? _actorAnimFrames[actorId] : 0;
+
+    /// <summary>Returns actor <c>+0x160</c> bit 2 set by hook <c>2060</c> for <paramref name="actorId"/>.</summary>
+    public bool HasActorFlagBit2(int actorId) => actorId >= 0 && actorId < _actorFlagBit2.Length && _actorFlagBit2[actorId];
+
+    /// <summary>Returns party actor <c>+0x160</c> bit 1 set by hook <c>2158</c> for <paramref name="partySlot"/>.</summary>
+    public bool HasPartyFlagBit1(int partySlot) => partySlot >= 0 && partySlot < _partyFlagBit1.Length && _partyFlagBit1[partySlot];
+
+    /// <summary>Returns whether chest actor <paramref name="actorId"/> has been opened by hook <c>2019</c>.</summary>
+    public bool IsChestOpened(int actorId) => actorId >= 0 && actorId < _actorChestOpened.Length && _actorChestOpened[actorId];
+
     /// <summary>Returns the current PS2 position recorded for <paramref name="actorId"/>.</summary>
     public (float X, float Y, float Z) ActorPosition(int actorId) =>
         actorId >= 0 && actorId < _actorPositions.Length ? _actorPositions[actorId] : default;
@@ -311,7 +463,15 @@ public sealed class Wild3EventVm
         _catalog = catalog;
         _itemRecords = itemRecords;
         _random = new Random(randomSeed);
+        ResetActorVisualDefaults();
         RegisterOpcodes();
+    }
+
+    private void ResetActorVisualDefaults()
+    {
+        for (int i = 0; i < _actorTints.Length; i++) _actorTints[i] = (4096, 4096, 4096);
+        Array.Fill(_actorAlphas, 255);
+        for (int i = 0; i < _actorScales.Length; i++) _actorScales[i] = (4096, 4096, 4096);
     }
 
     /// <summary>Creates a <see cref="ScriptMachine"/> bound to this VM's opcode table and pre-fetch loop-wrap hook.</summary>
@@ -387,7 +547,19 @@ public sealed class Wild3EventVm
         Array.Clear(_actorVisible);
         Array.Clear(_actorMoving);
         Array.Clear(_actorPositions);
+        Array.Clear(_actorInitialPositions);
+        Array.Clear(_actorHasInitialPosition);
+        Array.Clear(_actorEulerRad);
+        Array.Clear(_actorFlagWords);
+        Array.Clear(_actorAnimSpeeds);
+        Array.Clear(_actorAnimFrames);
+        Array.Clear(_actorFlagBit2);
+        Array.Clear(_partyFlagBit1);
+        Array.Clear(_actorChestOpened);
         Array.Clear(_actorShadowFlags);
+        ResetActorVisualDefaults();
+        _timedHooks.Clear();
+        _sceneTintFramesRemaining = 0;
         LastRequestedMovieId = -1;
         ScriptMovieActive = false;
         CutsceneLockFlag = false;
@@ -398,6 +570,17 @@ public sealed class Wild3EventVm
         CameraTarget = default;
         CameraFocusActor = -1;
         SavedReturnPoint = default;
+        ActiveCameraEye = default;
+        SavedCameraEye = default;
+        SavedCameraTarget = default;
+        HasSavedCamera = false;
+        CameraRotationRad = default;
+        CameraFovDegrees = 45f;
+        CameraFocalLength = DefaultCameraFocalLength;
+        CameraShakeFrames = 0;
+        CameraShakeIntensity = 0f;
+        SceneAmbientColor = (0, 255, 255, 255, 0);
+        FieldBrightness = (4096, 4096, 4096);
         LastEffectOrBattle = -1;
         WaitFrames = 0;
         WaitMode = 0;
@@ -1404,21 +1587,728 @@ public sealed class Wild3EventVm
             case 2006:
                 context.Host.SetCameraPoint(v1 == 1, v2, v3, v4, v5);
                 break;
+            case 2012:
+                // SCUS_972.03 0x001a5090: copy active render camera Eye (0x669160) to cutscene camera Eye (0x669120).
+                CameraEye = ActiveCameraEye;
+                context.Host.SetCameraPoint(false, (int)MathF.Round(CameraEye.X), (int)MathF.Round(CameraEye.Y), (int)MathF.Round(CameraEye.Z), 0);
+                break;
+            case 2013:
+                // SCUS_972.03 0x001a50c0: save current camera eye/target snapshot.
+                SavedCameraEye = CameraEye;
+                SavedCameraTarget = CameraTarget;
+                HasSavedCamera = true;
+                break;
+            case 2015:
+                // SCUS_972.03 0x001a5240: restore saved camera snapshot.
+                if (HasSavedCamera)
+                {
+                    CameraEye = SavedCameraEye;
+                    CameraTarget = SavedCameraTarget;
+                    context.Host.SetCameraPoint(false, (int)MathF.Round(CameraEye.X), (int)MathF.Round(CameraEye.Y), (int)MathF.Round(CameraEye.Z), 0);
+                    context.Host.SetCameraPoint(true, (int)MathF.Round(CameraTarget.X), (int)MathF.Round(CameraTarget.Y), (int)MathF.Round(CameraTarget.Z), 0);
+                }
+                break;
+            case 2016:
+                // SCUS_972.03 0x001a5300: restore saved camera target (V[1]==0) or eye (V[1]!=0) over V[3] frames (0 = immediate).
+                if (HasSavedCamera)
+                {
+                    int frames = Math.Max(0, v3);
+                    if (v1 == 0)
+                    {
+                        CameraTarget = SavedCameraTarget;
+                        context.Host.SetCameraPoint(true, (int)MathF.Round(SavedCameraTarget.X), (int)MathF.Round(SavedCameraTarget.Y), (int)MathF.Round(SavedCameraTarget.Z), frames);
+                    }
+                    else
+                    {
+                        CameraEye = SavedCameraEye;
+                        context.Host.SetCameraPoint(false, (int)MathF.Round(SavedCameraEye.X), (int)MathF.Round(SavedCameraEye.Y), (int)MathF.Round(SavedCameraEye.Z), frames);
+                    }
+                }
+                break;
+            case 2019:
+                // SCUS_972.03 0x001a5850 / 0x001a5c80 (40 calls / 40 stages): open treasure chest lid over V[2] frames.
+                // Plays chest-creak SFX (0x00010080), swings lid ~2.35 rad, writes V[0]=1 (or 0 if already opened).
+                {
+                    int aid = ResolveHookActorSlot(v1);
+                    if (aid < 0 || aid >= _actorChestOpened.Length)
+                    {
+                        if (context.Variables.Count > 0) context.Variables[0] = -2;
+                    }
+                    else if (_actorChestOpened[aid])
+                    {
+                        if (context.Variables.Count > 0) context.Variables[0] = 0;
+                    }
+                    else
+                    {
+                        _actorChestOpened[aid] = true;
+                        int frames = Math.Max(1, v2);
+                        context.Host.PlaySound(new WildArmsSound(0, 0x00010080, 127, 0));
+                        _timedHooks.Add(new TimedHookTask
+                        {
+                            Kind = TimedHookKind.ChestOpen,
+                            HookId = 2019,
+                            ActorId = aid,
+                            Axis = 0,
+                            RemainingFrames = frames,
+                            TotalFrames = frames,
+                            Delta0 = 2.35f / frames,
+                        });
+                        if (context.Variables.Count > 0) context.Variables[0] = 1;
+                    }
+                }
+                break;
             case 2020:
-                context.Host.SetActorAlpha(v1, v2);
+                {
+                    int aid = ResolveHookActorSlot(v1);
+                    if (aid >= 0 && aid < _actorAlphas.Length) _actorAlphas[aid] = Math.Clamp(v2, 0, 255);
+                    context.Host.SetActorAlpha(v1, v2);
+                }
                 break;
             // 2029 is the field's own brightness, 2030 a party Drifter's by place in the party (the actor the script
             // names -100 - place), 2031 and 2033 a stage actor's; 4096 is as built. D50's Character Selection sets the
             // field to 1024 and lights the chosen Drifter at 4096 against the others at 1024.
             case 2029:
+                FieldBrightness = (
+                    v1 == -1 ? FieldBrightness.R : v1,
+                    v2 == -1 ? FieldBrightness.G : v2,
+                    v3 == -1 ? FieldBrightness.B : v3);
                 context.Host.SetFieldBrightness(v1, v2, v3);
                 break;
             case 2030:
-                context.Host.SetActorTint(-100 - v1, v2, v3, v4);
+                {
+                    int slot = ResolveHookActorSlot(-100 - v1);
+                    if (slot >= 0 && slot < _actorTints.Length)
+                    {
+                        var cur = _actorTints[slot];
+                        _actorTints[slot] = (v2 == -1 ? cur.R : v2, v3 == -1 ? cur.G : v3, v4 == -1 ? cur.B : v4);
+                    }
+                    context.Host.SetActorTint(-100 - v1, v2, v3, v4);
+                }
                 break;
             case 2031:
             case 2033:
-                context.Host.SetActorTint(v1, v2, v3, v4);
+                {
+                    int aid = ResolveHookActorSlot(v1);
+                    if (aid >= 0 && aid < _actorTints.Length)
+                    {
+                        var cur = _actorTints[aid];
+                        _actorTints[aid] = (v2 == -1 ? cur.R : v2, v3 == -1 ? cur.G : v3, v4 == -1 ? cur.B : v4);
+                    }
+                    context.Host.SetActorTint(v1, v2, v3, v4);
+                }
+                break;
+            case 2032:
+                // SCUS_972.03 0x001a73c0: set party/model actor V[1] scale in 12-bit fixed point (4096=1.0), skipping -1.
+                {
+                    int aid = ResolveHookActorSlot(v1);
+                    if (aid >= 0 && aid < _actorScales.Length)
+                    {
+                        var cur = _actorScales[aid];
+                        var next = (v2 == -1 ? cur.X : v2, v3 == -1 ? cur.Y : v3, v4 == -1 ? cur.Z : v4);
+                        _actorScales[aid] = next;
+                        context.Host.ScaleActor(aid, next.Item1, next.Item2, next.Item3);
+                    }
+                }
+                break;
+            case 2037:
+                // SCUS_972.03 0x001a8280 -> 0x001a8200: trigger camera quake (20 frames, intensity 10.0f) + rumble SFX 0x4008.
+                CameraShakeFrames = 20;
+                CameraShakeIntensity = 10f;
+                CameraEye = ActiveCameraEye;
+                context.Host.PlaySound(new WildArmsSound(0, 0x4008, 127, 0));
+                break;
+            case 2039:
+                // SCUS_972.03 0x001a8380 / 0x001a86f0 (29 calls / 29 stages): rotate actor V[1] around axis V[2] (0=X,1=Y,2=Z)
+                // by/to angle V[4] (PS2 units, 2048=PI) with direction V[3] (1=CW,-1=CCW,0=shortest) over V[5] frames; (V[6]&0x7000)!=0 relative.
+                {
+                    int aid = ResolveHookActorSlot(v1);
+                    if (v2 < 0 || v2 > 2)
+                    {
+                        if (context.Variables.Count > 0) context.Variables[0] = -2;
+                        break;
+                    }
+                    if (aid >= 0 && aid < _actorEulerRad.Length)
+                    {
+                        var euler = _actorEulerRad[aid];
+                        float current = v2 == 0 ? euler.X : (v2 == 1 ? euler.Y : euler.Z);
+                        float argRad = v4 * MathF.PI / 2048f;
+                        bool rel = (v6 & 0x7000) != 0;
+                        float delta;
+                        if (rel)
+                        {
+                            delta = argRad;
+                        }
+                        else
+                        {
+                            float target = WrapAnglePi(argRad);
+                            delta = target - current;
+                            if (v3 == 1 && delta < 0f) delta += MathF.Tau;
+                            else if (v3 == -1 && delta > 0f) delta -= MathF.Tau;
+                            else if (v3 == 0) delta = WrapAnglePi(delta);
+                        }
+                        if (v5 <= 0)
+                        {
+                            ApplyActorAxisEuler(aid, v2, WrapAnglePi(current + delta), context.Host);
+                        }
+                        else
+                        {
+                            _timedHooks.Add(new TimedHookTask
+                            {
+                                Kind = TimedHookKind.ActorAxisRotate,
+                                HookId = 2039,
+                                ActorId = aid,
+                                Axis = v2,
+                                RemainingFrames = v5,
+                                TotalFrames = v5,
+                                Delta0 = delta / v5,
+                                Target0 = WrapAnglePi(current + delta),
+                            });
+                        }
+                    }
+                }
+                break;
+            case 2046:
+                // SCUS_972.03 0x001a4510: snap player facing to nearest 8-way octant (512 PS2 units = 45 degrees).
+                {
+                    int f = ((_actorFacings[0] % 4096) + 4096) % 4096;
+                    int snapped = (((f + 256) / 512) * 512) & 0xFFF;
+                    _actorFacings[0] = snapped;
+                    context.Host.FaceActor(0, snapped);
+                }
+                break;
+            case 2049:
+                // SCUS_972.03 0x001a92c0 / 0x001a9320 (14 calls / 7 stages): toggle screen-space fade overlay (0->128 / 128->0).
+                {
+                    TimedHookTask? existing = _timedHooks.Find(t => t.Kind == TimedHookKind.ScreenFadeOverlay);
+                    if (existing is not null)
+                    {
+                        existing.Phase = 1;
+                        existing.Value0 = 128f;
+                        existing.RemainingFrames = 16;
+                    }
+                    else
+                    {
+                        _timedHooks.Add(new TimedHookTask
+                        {
+                            Kind = TimedHookKind.ScreenFadeOverlay,
+                            HookId = 2049,
+                            Phase = 0,
+                            Value0 = 0f,
+                            RemainingFrames = 16,
+                            TotalFrames = 16,
+                        });
+                    }
+                }
+                break;
+            case 2053:
+                // SCUS_972.03 0x001a9e70 (22 calls / 15 stages): ladder/elevator Y-step & [V[1], V[2]] bounds check -> V[0].
+                {
+                    var p = _actorPositions[0];
+                    float ny = p.Y;
+                    if ((FieldInputFlags & 0x1) != 0) ny -= 2f;
+                    else if ((FieldInputFlags & 0x2) != 0) ny += 2f;
+                    _actorPositions[0] = (p.X, ny, p.Z);
+                    if (context.Variables.Count > 0)
+                        context.Variables[0] = ny < v1 ? -1 : (ny > v2 ? 1 : 0);
+                    CameraTarget = (p.X, ny - 80f, p.Z);
+                    context.Host.SetCameraPoint(true, (int)MathF.Round(p.X), (int)MathF.Round(ny - 80f), (int)MathF.Round(p.Z), 0);
+                }
+                break;
+            case 2054:
+                // SCUS_972.03 0x001aa000: set camera vertical FOV in hundredths of a degree (e.g. 4500 = 45.0 deg).
+                if (v1 > 0)
+                    CameraFovDegrees = Math.Clamp(v1 / 100f, 10f, 120f);
+                break;
+            case 2055:
+                // SCUS_972.03 0x001aa090 (7 calls / 7 stages): bit-test ((V[V[1]] >> (V[2] - 1)) & 1) -> V[9].
+                if (context.Variables.Count > 9)
+                {
+                    int idx = NormalizeVariableIndex(v1, context.Variables.Count);
+                    int bit = v2 - 1;
+                    context.Variables[9] = idx >= 0 && bit >= 0 && bit < 32
+                        ? ((context.Variables[idx] >> bit) & 1)
+                        : 0;
+                }
+                break;
+            case 2056:
+                // SCUS_972.03 0x001aa0d0 (8 calls / 8 stages): bit-set V[V[1]] |= (1 << (V[2] - 1)).
+                {
+                    int idx = NormalizeVariableIndex(v1, context.Variables.Count);
+                    int bit = v2 - 1;
+                    if (idx >= 0 && bit >= 0 && bit < 32)
+                        context.Variables[idx] |= (1 << bit);
+                }
+                break;
+            case 2060:
+                // SCUS_972.03 0x001aa840 (15 calls / 15 stages): actor anim speed (V[2]), frame (V[3]), & flag bit 2 (V[4]).
+                {
+                    int aid = ResolveHookActorSlot(v1);
+                    if (aid >= 0 && aid < _actorAnimSpeeds.Length)
+                    {
+                        if (v2 != -1)
+                            _actorAnimSpeeds[aid] = v2 == -2 ? 1000 : (v2 == -3 ? -1000 : v2);
+                        if (v3 != -1)
+                            _actorAnimFrames[aid] = v3;
+                        _actorFlagBit2[aid] = v4 != 0;
+                    }
+                }
+                break;
+            case 2062:
+                // SCUS_972.03 0x001aaf70 / 0x001ab140 (34 calls / 34 stages): timed actor alpha fade (V[1]=actor, V[2]=enable, V[3]=start, V[4]=end, V[5]=frames).
+                {
+                    int aid = ResolveHookActorSlot(v1);
+                    if (aid < 0 || aid >= _actorAlphas.Length) break;
+                    if (aid > 0 && !_actorVisible[aid])
+                    {
+                        if (context.Variables.Count > 0) context.Variables[0] = -3;
+                        break;
+                    }
+                    int startAlpha = v2 == 0 ? 128 : Math.Clamp(v3, 0, 255);
+                    _actorAlphas[aid] = startAlpha;
+                    context.Host.SetActorAlpha(v1, startAlpha);
+                    if (v5 <= 0)
+                    {
+                        int endAlpha = v2 == 0 ? 128 : Math.Clamp(v4, 0, 255);
+                        _actorAlphas[aid] = endAlpha;
+                        context.Host.SetActorAlpha(v1, endAlpha);
+                    }
+                    else
+                    {
+                        int targetAlpha = Math.Clamp(v4, 0, 255);
+                        _timedHooks.Add(new TimedHookTask
+                        {
+                            Kind = TimedHookKind.ActorAlphaFade,
+                            HookId = 2062,
+                            ActorId = v1,
+                            RemainingFrames = v5,
+                            TotalFrames = v5,
+                            Value0 = startAlpha,
+                            Target0 = targetAlpha,
+                            Delta0 = (targetAlpha - startAlpha) / (float)v5,
+                        });
+                    }
+                }
+                break;
+            case 2064:
+                // SCUS_972.03 0x001aa110 (3 calls / 3 stages): bit-clear V[V[1]] &= ~(1 << (V[2] - 1)).
+                {
+                    int idx = NormalizeVariableIndex(v1, context.Variables.Count);
+                    int bit = v2 - 1;
+                    if (idx >= 0 && bit >= 0 && bit < 32)
+                        context.Variables[idx] &= ~(1 << bit);
+                }
+                break;
+            case 2066:
+                // SCUS_972.03 0x001ab420 -> 0x0018fdc0 (5 calls / 5 stages): V[V[1]] = random integer in [V[2], V[3]] inclusive.
+                {
+                    int idx = NormalizeVariableIndex(v1, context.Variables.Count);
+                    if (idx >= 0)
+                    {
+                        int lo = Math.Min(v2, v3);
+                        int hi = Math.Max(v2, v3);
+                        long range = (long)hi - lo + 1L;
+                        context.Variables[idx] = range <= 1 ? lo : lo + (int)(_random.NextInt64(range));
+                    }
+                }
+                break;
+            case 2073:
+                // SCUS_972.03 0x001aca80 / 0x001acc30 (21 calls / 21 stages): scene fog/ambient RGB (V[1]=mode, V[2..4]=RGB, V[5]=param, V[6]=frames).
+                {
+                    _timedHooks.RemoveAll(t => t.Kind == TimedHookKind.SceneAmbientFade);
+                    var cur = SceneAmbientColor;
+                    int nr = v2 == -1 ? cur.R : v2;
+                    int ng = v3 == -1 ? cur.G : v3;
+                    int nb = v4 == -1 ? cur.B : v4;
+                    int np = v5 == -1 ? cur.Param : v5;
+                    if (v6 <= 0)
+                    {
+                        SceneAmbientColor = (v1, nr, ng, nb, np);
+                        var tint = new WildArmsSceneTint((short)nr, (short)ng, (short)nb, (short)nr, (short)ng, (short)nb, 0);
+                        LastSceneTint = tint;
+                        context.Host.SetSceneTint(tint);
+                    }
+                    else if (v1 != 0)
+                    {
+                        _timedHooks.Add(new TimedHookTask
+                        {
+                            Kind = TimedHookKind.SceneAmbientFade,
+                            HookId = 2073,
+                            Phase = v1,
+                            RemainingFrames = v6,
+                            TotalFrames = v6,
+                            ElapsedFrames = 0,
+                            Value0 = cur.R,
+                            Value1 = cur.G,
+                            Value2 = cur.B,
+                            Target0 = nr,
+                            Target1 = ng,
+                            Target2 = nb,
+                            HoldFrames = np,
+                        });
+                    }
+                }
+                break;
+            case 2085:
+                // SCUS_972.03 0x001b0da0: set mount/vehicle actor (slot 40 if V[1]==0 else 41) scale (V[2..4]/1000), skipping -1.
+                {
+                    int aid = v1 == 0 ? 40 : 41;
+                    var cur = _actorScales[aid];
+                    int sx = v2 == -1 ? cur.X : (int)MathF.Round(v2 * 4096f / 1000f);
+                    int sy = v3 == -1 ? cur.Y : (int)MathF.Round(v3 * 4096f / 1000f);
+                    int sz = v4 == -1 ? cur.Z : (int)MathF.Round(v4 * 4096f / 1000f);
+                    _actorScales[aid] = (sx, sy, sz);
+                    context.Host.ScaleActor(aid, sx, sy, sz);
+                }
+                break;
+            case 2086:
+                // SCUS_972.03 0x001b0f20 -> 0x001b0ea0 (9 calls / 9 stages): reset actor V[1] position to initial spawn.
+                {
+                    int aid = ResolveHookActorSlot(v1);
+                    if (aid >= 0 && aid < _actorPositions.Length && _actorHasInitialPosition[aid])
+                    {
+                        var initPos = _actorInitialPositions[aid];
+                        _actorPositions[aid] = initPos;
+                        context.Host.MoveActor(aid, new WildArmsMove((int)MathF.Round(initPos.X), (int)MathF.Round(initPos.Z), (int)MathF.Round(initPos.Y), 0, false));
+                    }
+                }
+                break;
+            case 2090:
+                // SCUS_972.03 0x001b1150: multiply all stage actor positions by (V[1]/1000, V[2]/1000, V[3]/1000), skipping -1.
+                {
+                    float mx = v1 == -1 ? 1f : v1 / 1000f;
+                    float my = v2 == -1 ? 1f : v2 / 1000f;
+                    float mz = v3 == -1 ? 1f : v3 / 1000f;
+                    for (int aid = 1; aid < _actorPositions.Length; aid++)
+                    {
+                        if (!_actorVisible[aid]) continue;
+                        var p = _actorPositions[aid];
+                        (float X, float Y, float Z) np = (p.X * mx, p.Y * my, p.Z * mz);
+                        _actorPositions[aid] = np;
+                        context.Host.MoveActor(aid, new WildArmsMove((int)MathF.Round(np.X), (int)MathF.Round(np.Z), (int)MathF.Round(np.Y), 0, false));
+                    }
+                }
+                break;
+            case 2113:
+                // SCUS_972.03 0x001b5aa0 / 0x001b5c90 (12 calls / 12 stages): screen vignette/flash fade-in(V[1])/hold(V[2])/fade-out(V[3]); all -1 cancels.
+                if (v1 == -1 && v2 == -1 && v3 == -1 && v4 == -1)
+                {
+                    _timedHooks.RemoveAll(t => t.Kind == TimedHookKind.ScreenVignette);
+                    var cleared = new WildArmsScreenOverlay(0, 0, 0, 0, 0);
+                    ActiveScreenOverlay = cleared;
+                    context.Host.SetScreenOverlay(cleared);
+                }
+                else
+                {
+                    _timedHooks.RemoveAll(t => t.Kind == TimedHookKind.ScreenVignette);
+                    int fadeIn = Math.Max(0, v1);
+                    int hold = Math.Max(0, v2);
+                    int fadeOut = Math.Max(1, v3);
+                    _timedHooks.Add(new TimedHookTask
+                    {
+                        Kind = TimedHookKind.ScreenVignette,
+                        HookId = 2113,
+                        Phase = fadeIn > 0 ? 1 : 2,
+                        TotalFrames = Math.Max(1, fadeIn),
+                        ElapsedFrames = 0,
+                        HoldFrames = hold,
+                        FadeOutFrames = fadeOut,
+                        RemainingFrames = fadeIn + hold + fadeOut,
+                    });
+                }
+                break;
+            case 2115:
+                // SCUS_972.03 0x001b60f0 (42 calls / 21 stages): shatter destructible object actor V[1], play shatter SFX 0x4041,
+                // and reveal optional drop actor V[4] (setting its actor Flag1 if present).
+                {
+                    context.Host.PlaySound(new WildArmsSound(0, 0x4041, 127, 0));
+                    int aid = ResolveHookActorSlot(v1);
+                    if (aid >= 0 && aid < _actorVisible.Length)
+                    {
+                        _actorVisible[aid] = false;
+                        context.Host.SetActorVisible(v1, false);
+                    }
+                    if (v4 != -1)
+                    {
+                        int dropId = ResolveHookActorSlot(v4);
+                        if (dropId >= 0 && dropId < _actorVisible.Length)
+                        {
+                            _actorVisible[dropId] = true;
+                            context.Host.SetActorVisible(v4, true);
+                        }
+                        if (_currentImage is not null && v4 >= 0 && v4 < _currentImage.ActorDefinitions.Count)
+                        {
+                            short flag1 = _currentImage.ActorDefinitions[v4].Flag1;
+                            if (flag1 >= 0 && flag1 < Wild3World.RetailFlagCount)
+                                context.Host.SetGameValue(flag1, 1);
+                        }
+                    }
+                    _timedHooks.Add(new TimedHookTask
+                    {
+                        Kind = TimedHookKind.ObjectShatter,
+                        HookId = 2115,
+                        ActorId = v1,
+                        RemainingFrames = 16,
+                        TotalFrames = 16,
+                    });
+                }
+                break;
+            case 2120:
+                // SCUS_972.03 0x001b7170 / 0x001b7240 (13 calls / 13 stages): timed/repeating SFX scheduler
+                // (V[1]=bank, V[2]=id, V[3]=delay, V[4]=interval, V[5]=count; bit 0x8000 cancels).
+                if ((v5 & 0x8000) != 0)
+                {
+                    _timedHooks.RemoveAll(t => t.Kind == TimedHookKind.RepeatingSfx);
+                }
+                else
+                {
+                    _timedHooks.Add(new TimedHookTask
+                    {
+                        Kind = TimedHookKind.RepeatingSfx,
+                        HookId = 2120,
+                        Bank = v1,
+                        SoundId = v2,
+                        DelayFrames = v3,
+                        IntervalFrames = Math.Max(1, v4),
+                        RepeatCount = Math.Max(1, v5),
+                        RemainingFrames = Math.Max(1, v3 + Math.Max(1, v4) * Math.Max(1, v5)),
+                    });
+                }
+                break;
+            case 2122:
+                // SCUS_972.03 0x001b74b0 / 0x001b75e0 (10 calls / 10 stages): smooth sinusoidal camera focal zoom toward V[1] (-1=default) over V[2] frames.
+                {
+                    _timedHooks.RemoveAll(t => t.Kind == TimedHookKind.CameraFocalZoom);
+                    float targetFocal = v1 == -1 ? DefaultCameraFocalLength : v1;
+                    int frames = Math.Max(0, v2);
+                    if (frames <= 0)
+                    {
+                        CameraFocalLength = targetFocal;
+                    }
+                    else
+                    {
+                        _timedHooks.Add(new TimedHookTask
+                        {
+                            Kind = TimedHookKind.CameraFocalZoom,
+                            HookId = 2122,
+                            RemainingFrames = frames,
+                            TotalFrames = frames,
+                            Value0 = CameraFocalLength,
+                            Target0 = targetFocal,
+                        });
+                    }
+                }
+                break;
+            case 2124:
+                // SCUS_972.03 0x001b78f0 -> 0x0013b4f0 (11 calls / 11 stages): cancel active field tool & play dismiss SFX 0x4015.
+                ActiveFieldToolsCleared = true;
+                RadarActive = false;
+                context.Host.PlaySound(new WildArmsSound(0, 0x4015, 127, 0));
+                break;
+            case 2126:
+                // SCUS_972.03 0x001b7950 / 0x001b7a80 (10 calls / 10 stages): smooth sinusoidal camera target glide toward actor V[1] over V[2] frames.
+                {
+                    _timedHooks.RemoveAll(t => t.Kind is TimedHookKind.CameraTargetGlide or TimedHookKind.CameraTargetEasePlayer);
+                    int aid = ResolveHookActorSlot(v1);
+                    if (aid >= 0 && aid < _actorPositions.Length)
+                    {
+                        var dst = _actorPositions[aid];
+                        int frames = Math.Max(0, v2);
+                        if (frames <= 0)
+                        {
+                            CameraTarget = dst;
+                            context.Host.SetCameraPoint(true, (int)MathF.Round(dst.X), (int)MathF.Round(dst.Y), (int)MathF.Round(dst.Z), 0);
+                        }
+                        else
+                        {
+                            _timedHooks.Add(new TimedHookTask
+                            {
+                                Kind = TimedHookKind.CameraTargetGlide,
+                                HookId = 2126,
+                                ActorId = aid,
+                                RemainingFrames = frames,
+                                TotalFrames = frames,
+                                Value0 = CameraTarget.X,
+                                Value1 = CameraTarget.Y,
+                                Value2 = CameraTarget.Z,
+                                Target0 = dst.X,
+                                Target1 = dst.Y,
+                                Target2 = dst.Z,
+                            });
+                        }
+                    }
+                }
+                break;
+            case 2127:
+                // SCUS_972.03 0x001b7b50 / 0x001b7be0 (10 calls / 10 stages): exponential ease-back (d -= d / 12) of camera target to player.
+                {
+                    _timedHooks.RemoveAll(t => t.Kind is TimedHookKind.CameraTargetGlide or TimedHookKind.CameraTargetEasePlayer);
+                    var p = _actorPositions[0];
+                    _timedHooks.Add(new TimedHookTask
+                    {
+                        Kind = TimedHookKind.CameraTargetEasePlayer,
+                        HookId = 2127,
+                        RemainingFrames = 48,
+                        TotalFrames = 48,
+                        Value0 = CameraTarget.X - p.X,
+                        Value1 = CameraTarget.Y - (p.Y - 80f),
+                        Value2 = CameraTarget.Z - p.Z,
+                    });
+                }
+                break;
+            case 2134:
+                // SCUS_972.03 0x001b8dd0 / 0x001b9080 (12 calls / 12 stages): timed actor RGB tint interpolation (V[1]=actor, V[2..4]=RGB, V[5]=frames).
+                {
+                    int aid = ResolveHookActorSlot(v1);
+                    if (aid < 0 || aid >= _actorTints.Length) break;
+                    if (aid > 0 && !_actorVisible[aid])
+                    {
+                        if (context.Variables.Count > 0) context.Variables[0] = -3;
+                        break;
+                    }
+                    var cur = _actorTints[aid];
+                    int tr = v2 == -1 ? cur.R : v2;
+                    int tg = v3 == -1 ? cur.G : v3;
+                    int tb = v4 == -1 ? cur.B : v4;
+                    if (v5 <= 0)
+                    {
+                        _actorTints[aid] = (tr, tg, tb);
+                        context.Host.SetActorTint(v1, tr, tg, tb);
+                    }
+                    else
+                    {
+                        _timedHooks.RemoveAll(t => t.Kind == TimedHookKind.ActorTintFade && t.ActorId == v1);
+                        _timedHooks.Add(new TimedHookTask
+                        {
+                            Kind = TimedHookKind.ActorTintFade,
+                            HookId = 2134,
+                            ActorId = v1,
+                            RemainingFrames = v5,
+                            TotalFrames = v5,
+                            Value0 = cur.R,
+                            Value1 = cur.G,
+                            Value2 = cur.B,
+                            Target0 = tr,
+                            Target1 = tg,
+                            Target2 = tb,
+                            Delta0 = (tr - cur.R) / (float)v5,
+                            Delta1 = (tg - cur.G) / (float)v5,
+                            Delta2 = (tb - cur.B) / (float)v5,
+                        });
+                    }
+                }
+                break;
+            case 2135:
+                // SCUS_972.03 0x001b9100 (12 calls / 12 stages): read actor V[1] (or field brightness when V[1]==9999) RGB tint into V[V[2..4]].
+                {
+                    (int r, int g, int b) rgb;
+                    if (v1 == 9999)
+                    {
+                        rgb = FieldBrightness;
+                    }
+                    else
+                    {
+                        int aid = ResolveHookActorSlot(v1);
+                        if (aid < 0 || aid >= _actorTints.Length) break;
+                        rgb = _actorTints[aid];
+                    }
+                    int i2 = NormalizeVariableIndex(v2, context.Variables.Count);
+                    int i3 = NormalizeVariableIndex(v3, context.Variables.Count);
+                    int i4 = NormalizeVariableIndex(v4, context.Variables.Count);
+                    if (i2 >= 0) context.Variables[i2] = rgb.r;
+                    if (i3 >= 0) context.Variables[i3] = rgb.g;
+                    if (i4 >= 0) context.Variables[i4] = rgb.b;
+                }
+                break;
+            case 2140:
+            case 2163:
+            case 2169:
+                // SCUS_972.03 0x001ba6f0 / 0x001c32a0 / 0x001c3880 (19 combined calls): dismiss/clear active field tools & projectiles.
+                ActiveFieldToolsCleared = true;
+                RadarActive = false;
+                break;
+            case 2152:
+                // SCUS_972.03 0x001c0940 / 0x001c0ad0 (10 calls / 10 stages): timed actor Y-bounce/gravity drop.
+                {
+                    int aid = ResolveHookActorSlot(v1);
+                    if (aid < 0 || aid >= _actorPositions.Length) break;
+                    if (aid > 0 && !_actorVisible[aid])
+                    {
+                        if (context.Variables.Count > 0) context.Variables[0] = -3;
+                        break;
+                    }
+                    int frames = Math.Max(1, v2 > 0 ? v2 : 16);
+                    _timedHooks.Add(new TimedHookTask
+                    {
+                        Kind = TimedHookKind.ActorBounceDrop,
+                        HookId = 2152,
+                        ActorId = aid,
+                        RemainingFrames = frames,
+                        TotalFrames = frames,
+                        ElapsedFrames = 0,
+                    });
+                }
+                break;
+            case 2154:
+                // SCUS_972.03 0x001c1200 / 0x001c1320 (12 calls / 12 stages): fade actor V[1] alpha out (-4/frame) and hide/despawn.
+                {
+                    int aid = ResolveHookActorSlot(v1);
+                    if (aid < 0 || aid >= _actorAlphas.Length) break;
+                    if (aid > 0 && !_actorVisible[aid])
+                    {
+                        if (context.Variables.Count > 0) context.Variables[0] = -3;
+                        break;
+                    }
+                    int startAlpha = Math.Clamp(_actorAlphas[aid], 4, 255);
+                    _timedHooks.Add(new TimedHookTask
+                    {
+                        Kind = TimedHookKind.ActorFadeDespawn,
+                        HookId = 2154,
+                        ActorId = v1,
+                        Value0 = startAlpha,
+                        RemainingFrames = (startAlpha + 3) / 4,
+                        TotalFrames = (startAlpha + 3) / 4,
+                    });
+                }
+                break;
+            case 2157:
+                // SCUS_972.03 0x001c1dd0 (12 calls / 12 stages): set (V[4]==0) or clear (V[4]==1) bit (1 << V[3]) on actor V[1] flag word V[2] (0..3).
+                {
+                    int aid = ResolveHookActorSlot(v1);
+                    if (aid < 0 || aid >= 128) break;
+                    if (aid > 0 && !_actorVisible[aid])
+                    {
+                        if (context.Variables.Count > 0) context.Variables[0] = -3;
+                        break;
+                    }
+                    if (v2 >= 0 && v2 < 4 && v3 >= 0 && v3 < 16)
+                    {
+                        ushort mask = (ushort)(1 << v3);
+                        ushort cur = unchecked((ushort)_actorFlagWords[aid, v2]);
+                        ushort next = v4 == 0 ? (ushort)(cur | mask) : (v4 == 1 ? (ushort)(cur & ~mask) : cur);
+                        _actorFlagWords[aid, v2] = unchecked((short)next);
+                    }
+                }
+                break;
+            case 2158:
+                // SCUS_972.03 0x001c1fb0: set/clear party actor V[1] flag byte +0x160 bit 1 (0x02) from V[2] != 0.
+                if (v1 >= 0 && v1 < _partyFlagBit1.Length)
+                    _partyFlagBit1[v1] = v2 != 0;
+                break;
+            case 2161:
+                // SCUS_972.03 0x001c2960 (6 calls / 6 stages): read camera rotation (rx, ry, rz) in PS2 angle units (2048/PI) into V[V[1..3]].
+                {
+                    const float radToPs2 = 2048f / MathF.PI;
+                    int i1 = NormalizeVariableIndex(v1, context.Variables.Count);
+                    int i2 = NormalizeVariableIndex(v2, context.Variables.Count);
+                    int i3 = NormalizeVariableIndex(v3, context.Variables.Count);
+                    if (i1 >= 0) context.Variables[i1] = (int)(CameraRotationRad.X * radToPs2);
+                    if (i2 >= 0) context.Variables[i2] = (int)(CameraRotationRad.Y * radToPs2);
+                    if (i3 >= 0) context.Variables[i3] = (int)(CameraRotationRad.Z * radToPs2);
+                }
+                break;
+            case 2164:
+                // SCUS_972.03 0x001c32c0 -> 0x001a0fe0: stop active stage SFX channels.
+                context.Host.StopSound(new WildArmsSound(0, 0, 0, 0));
                 break;
             // 2101 dresses an actor in another texture of the slice: Boot Hill's Hobgob Boss (72) shares the
             // Hobgobs' model (slot 20) and wears the red texture 47 through (72, 47, 1). The third value is unread.
@@ -1426,7 +2316,11 @@ public sealed class Wild3EventVm
                 context.Host.SetActorTexture(v1, v2);
                 break;
             case 2087:
-                context.Host.ScaleActor(v1, v2, v3, v4);
+                {
+                    int aid = ResolveHookActorSlot(v1);
+                    if (aid >= 0 && aid < _actorScales.Length) _actorScales[aid] = (v2, v3, v4);
+                    context.Host.ScaleActor(v1, v2, v3, v4);
+                }
                 break;
             case 2070:
                 context.Host.SlideActorTimed(v1, 0, v2, 0, v3 > 0 ? v3 : 30);
@@ -1572,6 +2466,261 @@ public sealed class Wild3EventVm
         }
     }
 
+    /// <summary>
+    /// Advances all active multi-frame retail global hooks (<c>2019, 2039, 2049, 2062, 2073, 2113, 2115, 2120,
+    /// 2122, 2126, 2127, 2134, 2152, 2154</c>), camera shake, and scene tint timers by one 60Hz PS2 frame,
+    /// emitting typed <see cref="IWildArmsHost"/> updates. Returns the remaining active timed hook count.
+    /// </summary>
+    public int TickActiveHooks(IWildArmsHost host)
+    {
+        if (CameraShakeFrames > 0) CameraShakeFrames--;
+        if (_sceneTintFramesRemaining > 0) _sceneTintFramesRemaining--;
+        for (int i = _timedHooks.Count - 1; i >= 0; i--)
+        {
+            TimedHookTask t = _timedHooks[i];
+            bool done = false;
+            switch (t.Kind)
+            {
+                case TimedHookKind.ChestOpen:
+                {
+                    var e = _actorEulerRad[t.ActorId];
+                    _actorEulerRad[t.ActorId] = (e.X + t.Delta0, e.Y, e.Z);
+                    if (--t.RemainingFrames <= 0) done = true;
+                    break;
+                }
+                case TimedHookKind.ActorAxisRotate:
+                {
+                    var e = _actorEulerRad[t.ActorId];
+                    float cur = t.Axis == 0 ? e.X : (t.Axis == 1 ? e.Y : e.Z);
+                    t.RemainingFrames--;
+                    float next = t.RemainingFrames <= 0 ? t.Target0 : WrapAnglePi(cur + t.Delta0);
+                    ApplyActorAxisEuler(t.ActorId, t.Axis, next, host);
+                    if (t.RemainingFrames <= 0) done = true;
+                    break;
+                }
+                case TimedHookKind.ScreenFadeOverlay:
+                {
+                    t.RemainingFrames--;
+                    if (t.Phase == 0)
+                    {
+                        t.Value0 = MathF.Min(128f, t.Value0 + 8f);
+                        var ov = new WildArmsScreenOverlay((short)t.Value0, 0, 0, 640, 448);
+                        ActiveScreenOverlay = ov;
+                        host.SetScreenOverlay(ov);
+                        // Phase 0 stays active until a second hook 2049 call flips Phase = 1 to fade out.
+                    }
+                    else
+                    {
+                        t.Value0 = MathF.Max(0f, t.Value0 - 8f);
+                        var ov = new WildArmsScreenOverlay((short)t.Value0, 0, 0, 640, 448);
+                        ActiveScreenOverlay = ov;
+                        host.SetScreenOverlay(ov);
+                        if (t.Value0 <= 0f || t.RemainingFrames <= 0) done = true;
+                    }
+                    break;
+                }
+                case TimedHookKind.ActorAlphaFade:
+                {
+                    t.RemainingFrames--;
+                    t.Value0 = t.RemainingFrames <= 0 ? t.Target0 : Math.Clamp(t.Value0 + t.Delta0, 0f, 255f);
+                    int alpha = Math.Clamp((int)MathF.Round(t.Value0), 0, 255);
+                    int aid = ResolveHookActorSlot(t.ActorId);
+                    if (aid >= 0 && aid < _actorAlphas.Length) _actorAlphas[aid] = alpha;
+                    host.SetActorAlpha(t.ActorId, alpha);
+                    if (t.RemainingFrames <= 0) done = true;
+                    break;
+                }
+                case TimedHookKind.SceneAmbientFade:
+                {
+                    t.ElapsedFrames++;
+                    t.RemainingFrames--;
+                    float frac = t.TotalFrames > 0 ? Math.Clamp(t.ElapsedFrames / (float)t.TotalFrames, 0f, 1f) : 1f;
+                    int r = (int)MathF.Round(t.Value0 + (t.Target0 - t.Value0) * frac);
+                    int g = (int)MathF.Round(t.Value1 + (t.Target1 - t.Value1) * frac);
+                    int b = (int)MathF.Round(t.Value2 + (t.Target2 - t.Value2) * frac);
+                    SceneAmbientColor = (t.Phase, r, g, b, t.HoldFrames);
+                    var tint = new WildArmsSceneTint((short)r, (short)g, (short)b, (short)r, (short)g, (short)b, 0);
+                    LastSceneTint = tint;
+                    host.SetSceneTint(tint);
+                    if (t.RemainingFrames <= 0) done = true;
+                    break;
+                }
+                case TimedHookKind.ScreenVignette:
+                {
+                    t.ElapsedFrames++;
+                    int alpha;
+                    if (t.Phase == 1)
+                    {
+                        alpha = (int)MathF.Round(128f * Math.Clamp(t.ElapsedFrames / (float)Math.Max(1, t.TotalFrames), 0f, 1f));
+                        if (t.ElapsedFrames >= t.TotalFrames) { t.ElapsedFrames = 0; t.Phase = t.HoldFrames > 0 ? 2 : 3; }
+                    }
+                    else if (t.Phase == 2)
+                    {
+                        alpha = 128;
+                        if (t.ElapsedFrames >= t.HoldFrames) { t.ElapsedFrames = 0; t.Phase = 3; }
+                    }
+                    else
+                    {
+                        alpha = (int)MathF.Round(128f * Math.Clamp(1f - t.ElapsedFrames / (float)Math.Max(1, t.FadeOutFrames), 0f, 1f));
+                        if (t.ElapsedFrames >= t.FadeOutFrames) { alpha = 0; done = true; }
+                    }
+                    var ov = new WildArmsScreenOverlay((short)alpha, 0, 0, 640, 448);
+                    ActiveScreenOverlay = ov;
+                    host.SetScreenOverlay(ov);
+                    break;
+                }
+                case TimedHookKind.ObjectShatter:
+                    if (--t.RemainingFrames <= 0) done = true;
+                    break;
+                case TimedHookKind.RepeatingSfx:
+                {
+                    t.DelayFrames--;
+                    if (t.DelayFrames < 0)
+                    {
+                        host.PlaySound(new WildArmsSound(t.Bank, t.SoundId, 127, 0));
+                        t.RepeatCount--;
+                        if (t.RepeatCount <= 0) done = true;
+                        else t.DelayFrames = t.IntervalFrames;
+                    }
+                    break;
+                }
+                case TimedHookKind.CameraFocalZoom:
+                {
+                    t.RemainingFrames--;
+                    if (t.RemainingFrames <= 0)
+                    {
+                        CameraFocalLength = t.Target0;
+                        done = true;
+                    }
+                    else
+                    {
+                        float s = MathF.Sin((MathF.PI * 0.5f) * t.RemainingFrames / Math.Max(1, t.TotalFrames));
+                        CameraFocalLength = t.Target0 + (t.Value0 - t.Target0) * s;
+                    }
+                    break;
+                }
+                case TimedHookKind.CameraTargetGlide:
+                {
+                    t.RemainingFrames--;
+                    if (t.RemainingFrames <= 0)
+                    {
+                        CameraTarget = (t.Target0, t.Target1, t.Target2);
+                        done = true;
+                    }
+                    else
+                    {
+                        float s = MathF.Sin((MathF.PI * 0.5f) * t.RemainingFrames / Math.Max(1, t.TotalFrames));
+                        CameraTarget = (
+                            t.Target0 + (t.Value0 - t.Target0) * s,
+                            t.Target1 + (t.Value1 - t.Target1) * s,
+                            t.Target2 + (t.Value2 - t.Target2) * s);
+                    }
+                    host.SetCameraPoint(true, (int)MathF.Round(CameraTarget.X), (int)MathF.Round(CameraTarget.Y), (int)MathF.Round(CameraTarget.Z), 0);
+                    break;
+                }
+                case TimedHookKind.CameraTargetEasePlayer:
+                {
+                    t.Value0 -= t.Value0 / 12f;
+                    t.Value1 -= t.Value1 / 12f;
+                    t.Value2 -= t.Value2 / 12f;
+                    t.RemainingFrames--;
+                    var p = _actorPositions[0];
+                    if (t.RemainingFrames <= 0 || (MathF.Abs(t.Value0) < 0.5f && MathF.Abs(t.Value1) < 0.5f && MathF.Abs(t.Value2) < 0.5f))
+                    {
+                        CameraTarget = (p.X, p.Y - 80f, p.Z);
+                        done = true;
+                    }
+                    else
+                    {
+                        CameraTarget = (p.X + t.Value0, (p.Y - 80f) + t.Value1, p.Z + t.Value2);
+                    }
+                    host.SetCameraPoint(true, (int)MathF.Round(CameraTarget.X), (int)MathF.Round(CameraTarget.Y), (int)MathF.Round(CameraTarget.Z), 0);
+                    break;
+                }
+                case TimedHookKind.ActorTintFade:
+                {
+                    t.RemainingFrames--;
+                    int aid = ResolveHookActorSlot(t.ActorId);
+                    if (t.RemainingFrames <= 0)
+                    {
+                        int r = (int)MathF.Round(t.Target0);
+                        int g = (int)MathF.Round(t.Target1);
+                        int b = (int)MathF.Round(t.Target2);
+                        if (aid >= 0 && aid < _actorTints.Length) _actorTints[aid] = (r, g, b);
+                        host.SetActorTint(t.ActorId, r, g, b);
+                        done = true;
+                    }
+                    else
+                    {
+                        t.Value0 += t.Delta0;
+                        t.Value1 += t.Delta1;
+                        t.Value2 += t.Delta2;
+                        int r = (int)MathF.Round(t.Value0);
+                        int g = (int)MathF.Round(t.Value1);
+                        int b = (int)MathF.Round(t.Value2);
+                        if (aid >= 0 && aid < _actorTints.Length) _actorTints[aid] = (r, g, b);
+                        host.SetActorTint(t.ActorId, r, g, b);
+                    }
+                    break;
+                }
+                case TimedHookKind.ActorBounceDrop:
+                {
+                    float dy = (t.TotalFrames - t.ElapsedFrames) * 0.07f;
+                    t.ElapsedFrames++;
+                    t.RemainingFrames--;
+                    var p = _actorPositions[t.ActorId];
+                    float ny = p.Y - dy;
+                    _actorPositions[t.ActorId] = (p.X, ny, p.Z);
+                    host.MoveActor(t.ActorId, new WildArmsMove((int)MathF.Round(p.X), (int)MathF.Round(p.Z), (int)MathF.Round(ny), 0, false));
+                    if (t.RemainingFrames <= 0) done = true;
+                    break;
+                }
+                case TimedHookKind.ActorFadeDespawn:
+                {
+                    t.Value0 = MathF.Max(0f, t.Value0 - 4f);
+                    int alpha = (int)MathF.Round(t.Value0);
+                    int aid = ResolveHookActorSlot(t.ActorId);
+                    if (aid >= 0 && aid < _actorAlphas.Length) _actorAlphas[aid] = alpha;
+                    host.SetActorAlpha(t.ActorId, alpha);
+                    if (alpha <= 0)
+                    {
+                        if (aid >= 0 && aid < _actorVisible.Length)
+                        {
+                            _actorVisible[aid] = false;
+                            _actorFlagWords[aid, 1] = unchecked((short)(unchecked((ushort)_actorFlagWords[aid, 1]) & ~0x40));
+                        }
+                        host.SetActorVisible(t.ActorId, false);
+                        done = true;
+                    }
+                    break;
+                }
+            }
+            if (done) _timedHooks.RemoveAt(i);
+        }
+        return _timedHooks.Count;
+    }
+
+    private static float WrapAnglePi(float rad)
+    {
+        while (rad <= -MathF.PI) rad += MathF.Tau;
+        while (rad > MathF.PI) rad -= MathF.Tau;
+        return rad;
+    }
+
+    private void ApplyActorAxisEuler(int actorId, int axis, float angleRad, IWildArmsHost host)
+    {
+        var e = _actorEulerRad[actorId];
+        _actorEulerRad[actorId] = axis == 0 ? (angleRad, e.Y, e.Z)
+            : axis == 1 ? (e.X, angleRad, e.Z)
+            : (e.X, e.Y, angleRad);
+        if (axis == 1)
+        {
+            int ps2 = (int)MathF.Round(angleRad * (2048f / MathF.PI));
+            _actorFacings[actorId] = ps2;
+            host.FaceActor(actorId, ps2);
+        }
+    }
+
     private void OpFade(ScriptContext context)
     {
         sbyte mode = context.Reader.ReadSByte();
@@ -1623,7 +2772,16 @@ public sealed class Wild3EventVm
         _placedActors.Add(new Wild3EventActorPlacement(actorId, x, y, z, rotX, rotY, rotZ, flags));
         if (actorId >= 0 && actorId < _actorFacings.Length) _actorFacings[actorId] = rotY;
         if (actorId >= 0 && actorId < _actorVisible.Length) _actorVisible[actorId] = true;
-        if (actorId >= 0 && actorId < _actorPositions.Length) _actorPositions[actorId] = (x, y, z);
+        if (actorId >= 0 && actorId < _actorPositions.Length)
+        {
+            _actorPositions[actorId] = (x, y, z);
+            if (!_actorHasInitialPosition[actorId])
+            {
+                _actorInitialPositions[actorId] = (x, y, z);
+                _actorHasInitialPosition[actorId] = true;
+            }
+            _actorEulerRad[actorId] = (rotX * MathF.PI / 2048f, rotY * MathF.PI / 2048f, rotZ * MathF.PI / 2048f);
+        }
         context.Host.PlaceActor(new WildArmsActorPlacement(actorId, x, y, z, rotX, rotY, rotZ, flags));
     }
 
@@ -1696,6 +2854,7 @@ public sealed class Wild3EventVm
         short durationOrSpeed = context.Reader.ReadInt16();
         var tint = new WildArmsSceneTint(fromR, fromG, fromB, toR, toG, toB, durationOrSpeed);
         LastSceneTint = tint;
+        _sceneTintFramesRemaining = Math.Max(0, (int)durationOrSpeed);
         context.Host.SetSceneTint(tint);
     }
 
