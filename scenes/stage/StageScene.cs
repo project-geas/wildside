@@ -836,6 +836,7 @@ public partial class StageScene : Node3D
 
     /// <summary>True when a field random encounter warning (!) is active and can be cancelled with ECN.</summary>
     public bool EncounterWarningActive => _encounterWarningActive;
+    private ScriptOpcodeScan? _cachedEventOpcodeScan;
     private Wild3EventVm? _eventVm;
     private ScriptMachine? _eventMachine;
     private Wild3Host? _eventHost;
@@ -1852,10 +1853,10 @@ public partial class StageScene : Node3D
         {
             var eventVm = new Wild3EventVm(_content.World, catalog: _content.Catalog, itemRecords: _content.Executable?.ItemRecords);
             eventVm.OnStageHook = HandleStageHook;
-            ScriptOpcodeScan eventScan = eventVm.ScanAll(interpreter.EventData);
-            int implemented = eventScan.Usages.Count(usage => usage.Implemented);
+            _cachedEventOpcodeScan ??= eventVm.ScanAll(interpreter.EventData);
+            int implemented = _cachedEventOpcodeScan.Usages.Count(usage => usage.Implemented);
             _program.Text = $"Wild Arms 3 event VM: {eventImage.EventEntries.Count} event scripts in this stage, "
-                + $"{implemented}/{eventScan.Usages.Count} used opcodes implemented ({Wild3EventVm.OpcodeCount} total). "
+                + $"{implemented}/{_cachedEventOpcodeScan.Usages.Count} used opcodes implemented ({Wild3EventVm.OpcodeCount} total). "
                 + RunStageEvent(eventVm, eventImage, Stage.Name);
         }
         Vector3 preEventPosCheck = _field.Actors.TryGetValue("0", out Node3D? preP2) ? preP2.Position : Vector3.Zero;
@@ -3491,7 +3492,8 @@ public partial class StageScene : Node3D
 
     private string FormatLandmarkCoords(int idx)
     {
-        if (idx >= 0 && idx < FilgaiaLandmarks.Length && FindWorldMapPinByName(FilgaiaLandmarks[idx]) is { } pin)
+        string? stageHint = idx >= 0 && idx < FilgaiaLandmarkStages.Length ? FilgaiaLandmarkStages[idx] : null;
+        if (idx >= 0 && idx < FilgaiaLandmarks.Length && FindWorldMapPinByName(FilgaiaLandmarks[idx], stageHint) is { } pin)
             return $"X:{pin.X:D5} Z:{pin.Z:D5}";
         return idx >= 0 && idx < FilgaiaLandmarkCoords.Length ? FilgaiaLandmarkCoords[idx] : "";
     }
@@ -3842,7 +3844,8 @@ public partial class StageScene : Node3D
             {
                 _content.World.DiscoverLocation(i);
                 string found = FilgaiaLandmarks[i];
-                if (FindWorldMapPinByName(found) is { } foundPin)
+                string? stageHint = i < FilgaiaLandmarkStages.Length ? FilgaiaLandmarkStages[i] : null;
+                if (FindWorldMapPinByName(found, stageHint) is { } foundPin)
                     _content.World.DiscoverWorldMapEntry(foundPin.Entry);
                 _campStatus = $"RADAR PING: Discovered {found}!";
                 _toolFeedback = _campStatus;
