@@ -679,6 +679,94 @@ public sealed class Wild3World(int valueCount)
     }
 
     /// <summary>
+    /// Removes <paramref name="drifterId"/> from the 4-slot retail party roster (<c>0x6648A0..0x6648A3</c>), compacts
+    /// remaining slots toward slot 0, and switches active leader to slot 0 (<c>d18.bin:26</c>, <c>t04.bin:1</c>).
+    /// </summary>
+    public void RemoveFromScriptPartyRoster(int drifterId)
+    {
+        if (!_hasScriptPartySlots)
+        {
+            var (_, s0, s1, s2, s3) = GetScriptPartyRoster();
+            _scriptPartySlots[0] = s0; _scriptPartySlots[1] = s1; _scriptPartySlots[2] = s2; _scriptPartySlots[3] = s3;
+            _hasScriptPartySlots = true;
+        }
+        for (int i = 0; i < 4; i++)
+            if (_scriptPartySlots[i] == drifterId) { _scriptPartySlots[i] = -1; break; }
+        CompactScriptPartyRoster();
+    }
+
+    /// <summary>Sets a single slot (<c>0..3</c>) of the 4-slot retail party roster (<c>0x6648A0..0x6648A3</c>).</summary>
+    public void SetScriptPartySlot(int slotIndex, int drifterId)
+    {
+        if (slotIndex < 0 || slotIndex >= 4) return;
+        if (!_hasScriptPartySlots)
+        {
+            var (_, s0, s1, s2, s3) = GetScriptPartyRoster();
+            _scriptPartySlots[0] = s0; _scriptPartySlots[1] = s1; _scriptPartySlots[2] = s2; _scriptPartySlots[3] = s3;
+            _hasScriptPartySlots = true;
+        }
+        _scriptPartySlots[slotIndex] = drifterId;
+    }
+
+    /// <summary>Compacts non-empty slots in the 4-slot retail party roster toward slot 0 and updates active leader (<c>d32.bin:19</c>).</summary>
+    public void CompactScriptPartyRoster()
+    {
+        if (!_hasScriptPartySlots) return;
+        int write = 0;
+        for (int i = 0; i < 4; i++)
+            if (_scriptPartySlots[i] >= 0) _scriptPartySlots[write++] = _scriptPartySlots[i];
+        while (write < 4) _scriptPartySlots[write++] = -1;
+        if (_scriptPartySlots[0] >= 0) SetActiveLeaderByDrifterId(_scriptPartySlots[0], requireInParty: false);
+    }
+
+    /// <summary>Counts total equipped Mediums across all party members (3 slots each, <c>d27.bin:8</c>).</summary>
+    public int CountEquippedMediums()
+    {
+        int total = 0;
+        for (int i = 0; i < _party.Count; i++)
+            for (int s = 0; s < 3; s++)
+                if (_party[i].GetMediumSlot(s) >= 0) total++;
+        return total;
+    }
+
+    /// <summary>Retail 64×64 (4096-cell) Filgaia World Map exploration bitfield (<c>0x66A9D0</c>, queried by <c>t04.bin:3</c> via <c>0x00171BC0</c>).</summary>
+    private readonly ulong[] _exploredWorldMapCells = new ulong[64];
+
+    /// <summary>Total number of Filgaia World Map cells explored (0..4096).</summary>
+    public int ExploredWorldMapCellCount
+    {
+        get
+        {
+            int count = 0;
+            for (int i = 0; i < _exploredWorldMapCells.Length; i++)
+                count += System.Numerics.BitOperations.PopCount(_exploredWorldMapCells[i]);
+            return count;
+        }
+    }
+
+    /// <summary>Retail integer Filgaia World Map completion percentage: <c>(ExploredWorldMapCellCount * 100) / 4096</c> (<c>t04.bin:3</c>).</summary>
+    public int WorldMapExplorationPercent => (ExploredWorldMapCellCount * 100) / 4096;
+
+    /// <summary>Returns true if Filgaia World Map cell <paramref name="cellIndex"/> (0..4095) has been explored.</summary>
+    public bool IsWorldMapCellExplored(int cellIndex) =>
+        cellIndex >= 0 && cellIndex < 4096 && (_exploredWorldMapCells[cellIndex >> 6] & (1UL << (cellIndex & 63))) != 0;
+
+    /// <summary>Marks Filgaia World Map cell <paramref name="cellIndex"/> (0..4095) explored.</summary>
+    public void MarkWorldMapCellExplored(int cellIndex)
+    {
+        if (cellIndex < 0 || cellIndex >= 4096) return;
+        _exploredWorldMapCells[cellIndex >> 6] |= 1UL << (cellIndex & 63);
+    }
+
+    /// <summary>Marks the Filgaia 64×64 cell covering PS2 overworld position (<paramref name="ps2X"/>, <paramref name="ps2Z"/>) explored.</summary>
+    public void MarkOverworldPositionExplored(float ps2X, float ps2Z)
+    {
+        int cx = Math.Clamp((int)MathF.Floor(ps2X / 400f), 0, 63);
+        int cz = Math.Clamp((int)MathF.Floor(ps2Z / 400f), 0, 63);
+        MarkWorldMapCellExplored((cz << 6) | cx);
+    }
+
+    /// <summary>
     /// Switches the active field leader to <paramref name="drifterId"/> (0..3), matching event hooks <c>2119</c>
     /// (<c>0x1B6FE0</c>, <paramref name="requireInParty"/>=true) and <c>2174</c> (<c>0x1C3A50</c>).
     /// </summary>

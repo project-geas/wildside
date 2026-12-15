@@ -274,8 +274,17 @@ public sealed class Wild3EventVm
     /// <summary>Event pause/lock flag set by global hook <c>2041</c> (<c>0x001A8840 -> 0x664578</c>).</summary>
     public bool EventPauseFlag { get; private set; }
 
-    /// <summary>Stage motion/speed parameter written by global hook <c>2092</c> (<c>0x001B1350 -> 0x66460C</c>).</summary>
+    /// <summary>Stage motion/speed parameter written by global hook <c>2092</c> (<c>0x001B1350 -> 0x66460C</c>) and local hooks <c>d03:26</c>/<c>d32:27</c>.</summary>
     public short StageMotionParam { get; private set; }
+
+    /// <summary>Updates <see cref="StageMotionParam"/> (<c>0x66460C</c>) from a stage-local hook.</summary>
+    public void SetStageMotionParam(short value) => StageMotionParam = value;
+
+    /// <summary>Shared battle/stage state register (<c>0x00576690</c>) read/written by local hooks <c>d13:33/34</c> and <c>d03:36</c>.</summary>
+    public short BattleStageParam { get; private set; } = 1;
+
+    /// <summary>Updates <see cref="BattleStageParam"/> (<c>0x00576690</c>) from a stage-local hook.</summary>
+    public void SetBattleStageParam(short value) => BattleStageParam = value;
 
     /// <summary>True when global hook <c>2003</c> (<c>0x001A44C0</c>) requested an immediate camera eye/target snap.</summary>
     public bool CameraSnapRequested { get; private set; }
@@ -631,6 +640,7 @@ public sealed class Wild3EventVm
         CutsceneLockFlag = false;
         EventPauseFlag = false;
         StageMotionParam = 0;
+        BattleStageParam = 1;
         CameraSnapRequested = false;
         CameraEye = default;
         CameraTarget = default;

@@ -1716,6 +1716,84 @@ public partial class StageSceneContracts : Node
                 scene.HandleLocalStageHook(35, 0, 0, 0, 0, 0, 0);
                 if (overlayContent.World.ScriptRegisters[0] != Math.Clamp(overlayContent.World.MigrantLevel, 1, 20))
                     throw new InvalidOperationException($"d13.bin hook 35 MigrantLevel mismatch: got {overlayContent.World.ScriptRegisters[0]}.");
+
+                // Progression-critical STG/STGEVTP.BIN local stage hooks Wave 2 contracts (party splits, map %, Mediums, Abyss, play-time gate):
+                overlayContent.World.SetScriptPartyRoster(0, 1, 2, 3);
+                overlayContent.World.SetActiveLeaderByDrifterId(2, requireInParty: false); // Clive leading
+                scene.Load("t02.bin");
+                overlayContent.World[2170] = 0;
+                scene.HandleLocalStageHook(14, 0, 0, 0, 0, 0, 0);
+                var splitRoster = overlayContent.World.GetScriptPartyRoster();
+                if (splitRoster != (0, 0, -1, -1, -1))
+                    throw new InvalidOperationException($"t02.bin hook 14 solo-Virginia split mismatch: {splitRoster}.");
+                overlayContent.World[2170] = 1;
+                scene.HandleLocalStageHook(14, 0, 0, 0, 0, 0, 0);
+                var restoredRoster = overlayContent.World.GetScriptPartyRoster();
+                if (restoredRoster != (2, 0, 1, 2, 3))
+                    throw new InvalidOperationException($"t02.bin hook 14 restore mismatch: {restoredRoster}.");
+
+                scene.Load("t04.bin");
+                for (int cell = 0; cell < 1024; cell++) overlayContent.World.MarkWorldMapCellExplored(cell); // 25%
+                scene.HandleLocalStageHook(3, 0, 0, 0, 0, 0, 0);
+                if (overlayContent.World.ScriptRegisters[1] != 25)
+                    throw new InvalidOperationException($"t04.bin hook 3 Filgaia map completion expected 25%, got {overlayContent.World.ScriptRegisters[1]}.");
+                scene.HandleLocalStageHook(1, -101, 0, 0, 0, 0, 0); // remove Jet (-100 - (-101) = 1)
+                var afterRemove = overlayContent.World.GetScriptPartyRoster();
+                if (afterRemove.Slot0 != 0 || afterRemove.Slot1 != 2 || afterRemove.Slot2 != 3 || afterRemove.Slot3 != -1)
+                    throw new InvalidOperationException($"t04.bin hook 1 remove Jet mismatch: {afterRemove}.");
+
+                scene.Load("d18.bin");
+                scene.HandleLocalStageHook(27, 0, 0, 0, 0, 0, 0); // restore Gallows into slot 3
+                if (overlayContent.World.GetScriptPartyRoster().Slot3 != 3)
+                    throw new InvalidOperationException("d18.bin hook 27 did not restore Gallows (3) into slot 3.");
+
+                scene.Load("d05d.bin");
+                scene.HandleLocalStageHook(31, 0, 0, 0, 0, 0, 0); // solo Jet
+                if (overlayContent.World.GetScriptPartyRoster() != (1, 1, -1, -1, -1))
+                    throw new InvalidOperationException($"d05d.bin hook 31 solo-Jet mismatch: {overlayContent.World.GetScriptPartyRoster()}.");
+                overlayContent.World.SetScriptPartyRoster(0, 1, 2, 3);
+
+                scene.Load("d27.bin");
+                overlayContent.World.Party[0].SetMediumSlot(0, 0);
+                overlayContent.World.Party[1].SetMediumSlot(0, 1);
+                overlayContent.World.ScriptRegisters[20] = 0;
+                scene.HandleLocalStageHook(8, 0, 0, 0, 0, 0, 0);
+                if (overlayContent.World.ScriptRegisters[20] != overlayContent.World.CountEquippedMediums() || overlayContent.World.ScriptRegisters[20] < 2)
+                    throw new InvalidOperationException($"d27.bin hook 8 equipped Medium count mismatch: got {overlayContent.World.ScriptRegisters[20]}.");
+
+                scene.Load("outmap.bin");
+                overlayContent.World.PlayTimeSeconds = 2 * 3600 + 25 * 60; // 2h25m (minTens=20, hours=2)
+                overlayContent.World[2150] = 1;
+                overlayContent.World.ScriptRegisters[0] = 1;
+                scene.HandleLocalStageHook(9, 0, 0, 0, 0, 0, 0);
+                if (overlayContent.World[1905] != 1)
+                    throw new InvalidOperationException("outmap.bin hook 9 case 1 expected Flag[1905]=1 at 2h25m with Flag[2150]=1.");
+                overlayContent.World.ScriptRegisters[0] = 4; // minTens==20 clears Flag[1905]
+                scene.HandleLocalStageHook(9, 0, 0, 0, 0, 0, 0);
+                if (overlayContent.World[1905] != 0)
+                    throw new InvalidOperationException("outmap.bin hook 9 case 4 expected Flag[1905]=0 when minTens==20.");
+                scene.HandleLocalStageHook(20, 0, 0, 0, 0, 0, 0);
+                int rx = overlayContent.World.ScriptRegisters[37], rz = overlayContent.World.ScriptRegisters[38];
+                if (rx < 5600 || rx >= 20000 || rz < 5600 || rz >= 20000)
+                    throw new InvalidOperationException($"outmap.bin hook 20 random Filgaia coords out of [5600..19999]: ({rx},{rz}).");
+                scene.HandleLocalStageHook(35, 0, 0, 0, 0, 0, 0);
+                if (overlayContent.World.ScriptRegisters[0] != scene.StageSlice)
+                    throw new InvalidOperationException("outmap.bin hook 35 did not write current StageSlice to V[0].");
+
+                scene.Load("d20.bin");
+                overlayContent.World[78] = 0;
+                scene.HandleLocalStageHook(39, 0, 0, 0, 0, 0, 0);
+                if (overlayContent.World[736] != 1 || overlayContent.World[739] != 1)
+                    throw new InvalidOperationException("d20.bin hook 39 did not set Flags 736..739.");
+                scene.HandleLocalStageHook(41, 0, 0, 0, 0, 0, 0);
+                if (overlayContent.World.ScriptRegisters[20] != -1 || overlayContent.World.ScriptRegisters[21] != 0)
+                    throw new InvalidOperationException("d20.bin hook 41 expected V[20]=-1, V[21]=0.");
+
+                scene.Load("d03.bin");
+                scene.HandleLocalStageHook(26, 77, 0, 0, 0, 0, 0);
+                scene.Load("d32.bin");
+                scene.HandleLocalStageHook(27, 0, 0, 0, 0, 0, 0);
+                if (scene.EventVm is null) throw new InvalidOperationException("d32.bin EventVm missing.");
             }
             // Phase 69: Retail Chapter Intermission anime FMV (BGM/STOP01.PSS) playback & clean StopActiveMovie() contract
             var interPlayer = scene.PlayIntermissionMovie(0);

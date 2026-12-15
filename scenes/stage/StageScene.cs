@@ -2719,6 +2719,8 @@ public partial class StageScene : Node3D
             return _encounterWarningActive;
         (int threshold, int odds) = slice is not null && _map!.EncounterRate(slice) is { Threshold: > 0, Odds: > 0 } rate ? rate : (400, 100);
         _content.World.TotalSteps += (long)Math.Max(1f, distance);
+        if (InOverworld && _field is not null && _field.Actors.TryGetValue("0", out Node3D? stepActor))
+            _content.World.MarkOverworldPositionExplored(stepActor.Position.X, stepActor.Position.Z);
         _content.World.AdvanceMtcRecoverySteps(EncounterGaugePerFrame);
         _encounterGauge += EncounterGaugePerFrame;
         if (_encounterGauge <= threshold) return _encounterWarningActive;
