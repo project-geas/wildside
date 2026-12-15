@@ -2092,7 +2092,7 @@ public partial class StageScene
             {
                 // STG/STGEVTP.BIN d03.bin hook 10 (0x8b32e0, 13 calls): Shrine of Repose crystal state update + chime SFX 0x4027.
                 _eventVm?.SetActorAnimState(a1, a2);
-                PlaySfxClip(_content.LoadSfxClip(0x4027 & 0xFF));
+                PlaySfxClip(_content.ResolveRetailSfxClip(0x4027, _eventImage, _stagePrimarySfxBank, _stageSecondarySfxBank));
                 WriteScriptRegister(20, 1);
             }
             else if (hook == 23)
@@ -2209,7 +2209,7 @@ public partial class StageScene
             if (hook is 3 or 5)
             {
                 // STG/STGEVTP.BIN d02.bin hooks 3 (0x8b5490, 22 calls) & 5 (0x8b5a40, 12 calls): Ruin of Memories laser/switch cue (SFX 0x10194).
-                PlaySfxClip(_content.LoadSfxClip(0x94));
+                PlaySfxClip(_content.ResolveRetailSfxClip(0x00010194, _eventImage, _stagePrimarySfxBank, _stageSecondarySfxBank));
             }
             else if (hook == 23)
             {

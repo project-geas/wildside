@@ -868,6 +868,46 @@ public sealed class Wild3EventImage
         return new WildArmsCameraTrack(frames, autoAdvance);
     }
 
+    /// <summary>
+    /// Resolves a retail PS2 SFX ID through this stage event image's <c>Header[4]</c> indirect remap table
+    /// (<c>SCUS_972.03 0x001A0980..0x001A09B4</c>): when bit <c>0x00010000</c> is set (e.g. <c>0x00010080</c> chest
+    /// open or <c>0x00010194</c> Ruin of Memories laser), reads <c>((int16*)Header[4])[2 * (id &amp; 0xFFF) + 1]</c>
+    /// and maps it onto Stage Primary Slot 2 (<c>| 0x2000</c>). Returns <c>-1</c> if the slot is unmapped.
+    /// </summary>
+    public int ResolveStageSfxId(int sfxId)
+    {
+        if ((sfxId & 0x00010000) == 0) return sfxId;
+        if (Header.Count < 5 || Header[4] < AddressBase) return -1;
+        int tableOff = OffsetInImage(Header[4]);
+        int entryOff = tableOff + (sfxId & 0x0FFF) * 4 + 2;
+        if (tableOff < 0 || entryOff + 2 > Span) return -1;
+        short mapped = BinaryPrimitives.ReadInt16LittleEndian(_file.Span.Slice(Offset + entryOff, 2));
+        return mapped < 0 ? -1 : (mapped | 0x2000);
+    }
+
+    /// <summary>
+    /// Returns the raw PS2 <c>SShd</c> sound header slice for this stage's primary (<paramref name="slot"/> 0,
+    /// <c>Header[7]</c> paired with <see cref="FirstStage"/>) or secondary (<paramref name="slot"/> 1,
+    /// <c>Header[8]</c> paired with <see cref="SecondStage"/>) <c>STG/STGSE.BIN</c> bank.
+    /// </summary>
+    public ReadOnlySpan<byte> GetStageSfxHeader(int slot)
+    {
+        int headerIndex = slot == 0 ? 7 : slot == 1 ? 8 : -1;
+        if (headerIndex < 0 || Header.Count <= headerIndex) return ReadOnlySpan<byte>.Empty;
+        uint ptr = Header[headerIndex];
+        if (ptr < AddressBase) return ReadOnlySpan<byte>.Empty;
+        int rel = OffsetInImage(ptr) + 12;
+        int abs = Offset + rel;
+        if (rel < 0 || abs + 0x100 > _file.Length) return ReadOnlySpan<byte>.Empty;
+        ReadOnlySpan<byte> tail = _file.Span[abs..];
+        if (!tail[..4].SequenceEqual("SShd"u8)) return ReadOnlySpan<byte>.Empty;
+        // Slice cleanly up to the next header or end of image (with a bounded ceiling for trailing Stage 16 headers).
+        int maxLen = Math.Min(tail.Length, Math.Max(Span - rel, 0x4000));
+        if (slot == 0 && Header.Count > 8 && Header[8] > ptr)
+            maxLen = Math.Min(maxLen, (int)(Header[8] - ptr) - 12);
+        return maxLen >= 0x100 ? tail[..maxLen] : ReadOnlySpan<byte>.Empty;
+    }
+
     private static IReadOnlyList<Wild3StageActorDef> ReadActorDefinitions(
         ReadOnlySpan<byte> file, int offset, int span, uint tableAddress, uint endAddress)
     {
