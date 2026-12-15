@@ -1682,9 +1682,45 @@ public partial class StageScene
                 HandleScriptCameraPoint(isTarget: true, (int)MathF.Round(targetPos.X), (int)MathF.Round(-targetPos.Y), (int)MathF.Round(-targetPos.Z), a5);
             }
         }
-        else if (hook == 2103)
+        else if (hook == 2024)
         {
-            // SCUS_972.03 0x001b40c0 (65 calls): play retail PSS anime movie indexed by V[0] - 81 (0x002B498C).
+            // SCUS_972.03 0x001a67c0 (47 calls): focus cutscene camera target on actor V[1] (-1/0=player, -100..-103=party 0..3).
+            int focusActor = a1 == -1 ? 0 : (a1 <= -100 && a1 >= -103 ? (-100 - a1) : a1);
+            if (ResolveOrSpawnScriptActor(focusActor) is { } focusNode)
+            {
+                Vector3 p = focusNode.Position;
+                HandleScriptCameraPoint(isTarget: true, (int)MathF.Round(p.X), (int)MathF.Round(-p.Y), (int)MathF.Round(-p.Z), 0);
+            }
+        }
+        else if (hook == 2069)
+        {
+            // SCUS_972.03 0x001ab690 (16 calls): adjust visible actor V[1] (-1=player) Y position by V[2] * 0.05f.
+            int actorId = a1 == -1 ? 0 : a1;
+            if (ResolveOrSpawnScriptActor(actorId) is { Visible: true } yNode)
+                yNode.Position = new Vector3(yNode.Position.X, yNode.Position.Y - a2 * 0.05f, yNode.Position.Z);
+        }
+        else if (hook == 2091)
+        {
+            // SCUS_972.03 0x001b1280 (34 calls): copy actor V[2]'s 3D position (and facing when (V[3] & 0x100) != 0) to actor V[1].
+            int dstId = a1 == -1 ? 0 : a1;
+            int srcId = a2 == -1 ? 0 : a2;
+            if (ResolveOrSpawnScriptActor(dstId) is { } dstNode && ResolveOrSpawnScriptActor(srcId) is { } srcNode)
+            {
+                dstNode.Position = srcNode.Position;
+                if ((a3 & 0x100) != 0) dstNode.Rotation = srcNode.Rotation;
+            }
+        }
+        else if (hook == 2095)
+        {
+            // SCUS_972.03 0x001b1420 (33 calls): swap player (actor 0) 3D position with actor V[1].
+            if (a1 > 0 && ResolveOrSpawnScriptActor(0) is { } p0Node && ResolveOrSpawnScriptActor(a1) is { } otherNode)
+            {
+                (p0Node.Position, otherNode.Position) = (otherNode.Position, p0Node.Position);
+            }
+        }
+        else if (hook is 2103 or 2114)
+        {
+            // SCUS_972.03 0x001b40c0 / 0x001b4200 (121 combined calls): play retail PSS anime movie indexed by V[0] - 81 (0x002B498C).
             int movieReg = ReadScriptRegister(0);
             if (_content.ResolveScriptMovie(movieReg) is { } moviePath)
             {

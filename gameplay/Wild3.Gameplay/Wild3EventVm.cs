@@ -69,10 +69,12 @@ public sealed class Wild3EventVm
     private readonly List<int> _args = [];
     private readonly List<int> _argFrames = [];
     private readonly List<Wild3EventActorPlacement> _placedActors = [];
-    private readonly int[] _actorFacings = new int[64];
+    private readonly int[] _actorFacings = new int[128];
     private readonly int[] _actorAnims = new int[128];
     private readonly bool[] _actorVisible = new bool[128];
     private readonly bool[] _actorMoving = new bool[128];
+    private readonly (float X, float Y, float Z)[] _actorPositions = new (float, float, float)[128];
+    private readonly bool[] _actorShadowFlags = new bool[128];
     private readonly List<int> _trace = [];
     private readonly int[] _localItems = new int[Wild3Catalog.ItemCount];
     private short _currentEventFlag0 = -1;
@@ -184,8 +186,49 @@ public sealed class Wild3EventVm
     /// <summary>Controller input bitmask queried by global hooks <c>2001</c> (<c>0x00800000</c>) and <c>2109</c> (<c>0x0800</c>).</summary>
     public int FieldInputFlags { get; set; }
 
-    /// <summary>Most recent retail PSS movie register <c>V[0]</c> (81..97) requested by global hook <c>2103</c> (<c>0x001B40C0</c>), or -1.</summary>
+    /// <summary>Most recent retail PSS movie register <c>V[0]</c> (81..97) requested by global hooks <c>2103</c>/<c>2114</c> (<c>0x001B40C0</c>/<c>0x001B4200</c>), or -1.</summary>
     public int LastRequestedMovieId { get; private set; } = -1;
+
+    /// <summary>True when global hook <c>2114</c> (<c>0x001B4200</c>) armed scripted PSS movie playback (<c>0x20000000</c> flag).</summary>
+    public bool ScriptMovieActive { get; private set; }
+
+    /// <summary>Cutscene camera lock flag cleared by global hook <c>2040</c> (<c>0x001A8830 -> 0x668DD2</c>).</summary>
+    public bool CutsceneLockFlag { get; set; }
+
+    /// <summary>Event pause/lock flag set by global hook <c>2041</c> (<c>0x001A8840 -> 0x664578</c>).</summary>
+    public bool EventPauseFlag { get; private set; }
+
+    /// <summary>Stage motion/speed parameter written by global hook <c>2092</c> (<c>0x001B1350 -> 0x66460C</c>).</summary>
+    public short StageMotionParam { get; private set; }
+
+    /// <summary>True when global hook <c>2003</c> (<c>0x001A44C0</c>) requested an immediate camera eye/target snap.</summary>
+    public bool CameraSnapRequested { get; private set; }
+
+    /// <summary>Cutscene camera eye position maintained by global hook <c>2022</c> (<c>0x001A6260 -> 0x669120</c>).</summary>
+    public (float X, float Y, float Z) CameraEye { get; private set; }
+
+    /// <summary>Cutscene camera look-at target maintained by global hook <c>2023</c> (<c>0x001A6510 -> 0x669130</c>).</summary>
+    public (float X, float Y, float Z) CameraTarget { get; private set; }
+
+    /// <summary>Actor slot focused by global hook <c>2024</c> (<c>0x001A67C0</c>), or -1 if none.</summary>
+    public int CameraFocusActor { get; private set; } = -1;
+
+    /// <summary>Saved return spawn point (<c>X, Y, Z, RotYRad</c>) written by global hook <c>2141</c> (<c>0x001BA710 -> 0x668DA4..0x668DB0</c>).</summary>
+    public (float X, float Y, float Z, float RotYRad) SavedReturnPoint { get; private set; }
+
+    /// <summary>Returns the current PS2 position recorded for <paramref name="actorId"/>.</summary>
+    public (float X, float Y, float Z) ActorPosition(int actorId) =>
+        actorId >= 0 && actorId < _actorPositions.Length ? _actorPositions[actorId] : default;
+
+    /// <summary>Sets the current PS2 position recorded for <paramref name="actorId"/>.</summary>
+    public void SetActorPosition(int actorId, float x, float y, float z)
+    {
+        if (actorId >= 0 && actorId < _actorPositions.Length) _actorPositions[actorId] = (x, y, z);
+    }
+
+    /// <summary>Returns whether actor <paramref name="actorId"/> has shadow/collision bit <c>0x4000</c> set (Hook <c>2148</c>, <c>0x001BBA30</c>).</summary>
+    public bool HasActorShadowFlag(int actorId) =>
+        actorId >= 0 && actorId < _actorShadowFlags.Length && _actorShadowFlags[actorId];
 
     /// <summary>Returns the most recent animation ID recorded for <paramref name="actorId"/> by <c>OpPlace</c>/<c>OpActorAnim</c> (queried by Hook 2093).</summary>
     public int ActorAnimationId(int actorId) => actorId >= 0 && actorId < _actorAnims.Length ? _actorAnims[actorId] : 0;
@@ -201,6 +244,11 @@ public sealed class Wild3EventVm
 
     /// <summary>Returns the most recent facing direction recorded for <paramref name="actorId"/> by opcode <c>0x1B</c>.</summary>
     public int ActorFacing(int actorId) => actorId >= 0 && actorId < _actorFacings.Length ? _actorFacings[actorId] : 0;
+
+    private static int ResolveHookActorSlot(int rawActorId) =>
+        rawActorId == -1 ? 0
+        : rawActorId <= -100 && rawActorId >= -103 ? (-100 - rawActorId)
+        : rawActorId;
 
     /// <summary>Returns whether <paramref name="actorId"/> is currently moving (Hook <c>2173</c>, <c>SCUS_972.03 0x001C39B0</c>).</summary>
     public bool IsActorMoving(int actorId) => actorId >= 0 && actorId < _actorMoving.Length && _actorMoving[actorId];
@@ -338,7 +386,18 @@ public sealed class Wild3EventVm
         Array.Clear(_actorAnims);
         Array.Clear(_actorVisible);
         Array.Clear(_actorMoving);
+        Array.Clear(_actorPositions);
+        Array.Clear(_actorShadowFlags);
         LastRequestedMovieId = -1;
+        ScriptMovieActive = false;
+        CutsceneLockFlag = false;
+        EventPauseFlag = false;
+        StageMotionParam = 0;
+        CameraSnapRequested = false;
+        CameraEye = default;
+        CameraTarget = default;
+        CameraFocusActor = -1;
+        SavedReturnPoint = default;
         LastEffectOrBattle = -1;
         WaitFrames = 0;
         WaitMode = 0;
@@ -1048,6 +1107,181 @@ public sealed class Wild3EventVm
             case 2002:
                 context.Host.SetCameraPoint(v1 == 1, v2, v3, v4, 0);
                 break;
+            case 2003:
+                // SCUS_972.03 0x001a44c0: snaps active render camera eye & target immediately to cutscene eye/target.
+                CameraSnapRequested = true;
+                context.Host.SetCameraPoint(false, (int)MathF.Round(CameraEye.X), (int)MathF.Round(CameraEye.Y), (int)MathF.Round(CameraEye.Z), 0);
+                context.Host.SetCameraPoint(true, (int)MathF.Round(CameraTarget.X), (int)MathF.Round(CameraTarget.Y), (int)MathF.Round(CameraTarget.Z), 0);
+                break;
+            case 2004:
+                // SCUS_972.03 0x001a46d0 (23 calls / 18 stages): signed shortest PS2 angle delta (-2048..+2048)
+                // between actor V[1]'s facing and player's facing -> V[0] (-1 if actor invalid/not visible).
+                if (context.Variables.Count > 0)
+                {
+                    int aid = ResolveHookActorSlot(v1);
+                    if (aid < 0 || aid >= _actorVisible.Length || (aid > 0 && !_actorVisible[aid]))
+                    {
+                        context.Variables[0] = -1;
+                    }
+                    else
+                    {
+                        int delta = ((ActorFacing(aid) - ActorFacing(0)) % 4096 + 4096) % 4096;
+                        if (delta > 2048) delta -= 4096;
+                        context.Variables[0] = delta;
+                    }
+                }
+                break;
+            case 2022:
+                // SCUS_972.03 0x001a6260 (17 calls / 17 stages): sets cutscene camera Eye (0x669120) X/Y/Z from V[1..3]
+                // (-1 leaves an axis unchanged; (V[4] & 0x7000) != 0 adds relative delta).
+                {
+                    bool rel = (v4 & 0x7000) != 0;
+                    float nx = v1 == -1 ? CameraEye.X : (rel ? CameraEye.X + v1 : v1);
+                    float ny = v2 == -1 ? CameraEye.Y : (rel ? CameraEye.Y + v2 : v2);
+                    float nz = v3 == -1 ? CameraEye.Z : (rel ? CameraEye.Z + v3 : v3);
+                    CameraEye = (nx, ny, nz);
+                    context.Host.SetCameraPoint(false, (int)MathF.Round(nx), (int)MathF.Round(ny), (int)MathF.Round(nz), 0);
+                }
+                break;
+            case 2023:
+                // SCUS_972.03 0x001a6510 (34 calls / 34 stages): sets cutscene camera LookAt/Target (0x669130) X/Y/Z from V[1..3]
+                // (-1 leaves an axis unchanged; (V[4] & 0x7000) != 0 adds relative delta).
+                {
+                    bool rel = (v4 & 0x7000) != 0;
+                    float nx = v1 == -1 ? CameraTarget.X : (rel ? CameraTarget.X + v1 : v1);
+                    float ny = v2 == -1 ? CameraTarget.Y : (rel ? CameraTarget.Y + v2 : v2);
+                    float nz = v3 == -1 ? CameraTarget.Z : (rel ? CameraTarget.Z + v3 : v3);
+                    CameraTarget = (nx, ny, nz);
+                    context.Host.SetCameraPoint(true, (int)MathF.Round(nx), (int)MathF.Round(ny), (int)MathF.Round(nz), 0);
+                }
+                break;
+            case 2024:
+                // SCUS_972.03 0x001a67c0 (47 calls / 47 stages): focuses camera target on actor V[1]
+                // (0/-1 = player, -100..-103 = party slot 0..3, positive = stage actor).
+                {
+                    int aid = ResolveHookActorSlot(v1);
+                    CameraFocusActor = aid;
+                    if (aid >= 0 && aid < _actorPositions.Length)
+                    {
+                        var pos = _actorPositions[aid];
+                        CameraTarget = pos;
+                        context.Host.SetCamera(new WildArmsCamera((int)MathF.Round(pos.X), (int)MathF.Round(pos.Z), (int)MathF.Round(pos.Y), aid, 0));
+                    }
+                }
+                break;
+            case 2040:
+                // SCUS_972.03 0x001a8830 (31 calls / 28 stages): clears cutscene lock flag (0x668DD2 = 0).
+                CutsceneLockFlag = false;
+                break;
+            case 2041:
+                // SCUS_972.03 0x001a8840: sets event pause/lock flag (0x664578 = 1).
+                EventPauseFlag = true;
+                break;
+            case 2069:
+                // SCUS_972.03 0x001ab690 (16 calls / 16 stages): adjusts visible actor V[1] (-1 = active leader)
+                // Y-coordinate (+452) by V[2] * 0.05f (0x3D4CCCCD); writes -2 if missing, -3 if hidden into V[0].
+                {
+                    int aid = ResolveHookActorSlot(v1);
+                    if (aid < 0 || aid >= _actorPositions.Length)
+                    {
+                        if (context.Variables.Count > 0) context.Variables[0] = -2;
+                    }
+                    else if (aid > 0 && !_actorVisible[aid])
+                    {
+                        if (context.Variables.Count > 0) context.Variables[0] = -3;
+                    }
+                    else
+                    {
+                        var p = _actorPositions[aid];
+                        float ny = p.Y + v2 * 0.05f;
+                        _actorPositions[aid] = (p.X, ny, p.Z);
+                        context.Host.MoveActor(aid, new WildArmsMove((int)MathF.Round(p.X), (int)MathF.Round(p.Z), (int)MathF.Round(ny), 0, false));
+                    }
+                }
+                break;
+            case 2091:
+                // SCUS_972.03 0x001b1280 (34 calls / 34 stages): copies actor V[2]'s position (+32) into actor V[1],
+                // and when (V[3] & 0x100) != 0 also copies actor V[2]'s facing (+16).
+                {
+                    int dst = ResolveHookActorSlot(v1);
+                    int src = ResolveHookActorSlot(v2);
+                    if (dst >= 0 && dst < _actorPositions.Length && src >= 0 && src < _actorPositions.Length)
+                    {
+                        var pos = _actorPositions[src];
+                        _actorPositions[dst] = pos;
+                        context.Host.MoveActor(dst, new WildArmsMove((int)MathF.Round(pos.X), (int)MathF.Round(pos.Z), (int)MathF.Round(pos.Y), 0, false));
+                        if ((v3 & 0x100) != 0)
+                        {
+                            int rot = _actorFacings[src];
+                            _actorFacings[dst] = rot;
+                            context.Host.FaceActor(dst, rot);
+                        }
+                    }
+                }
+                break;
+            case 2092:
+                // SCUS_972.03 0x001b1350 (34 calls / 34 stages): stores (short)V[1] into stage motion/parameter register 0x66460C.
+                StageMotionParam = (short)v1;
+                break;
+            case 2095:
+                // SCUS_972.03 0x001b1420 (33 calls / 33 stages): swaps player (actor 0) position with actor V[1]'s position.
+                {
+                    int other = ResolveHookActorSlot(v1);
+                    if (other > 0 && other < _actorPositions.Length)
+                    {
+                        var p0 = _actorPositions[0];
+                        var pOther = _actorPositions[other];
+                        _actorPositions[0] = pOther;
+                        _actorPositions[other] = p0;
+                        context.Host.MoveActor(0, new WildArmsMove((int)MathF.Round(pOther.X), (int)MathF.Round(pOther.Z), (int)MathF.Round(pOther.Y), 0, false));
+                        context.Host.MoveActor(other, new WildArmsMove((int)MathF.Round(p0.X), (int)MathF.Round(p0.Z), (int)MathF.Round(p0.Y), 0, false));
+                    }
+                }
+                break;
+            case 2110:
+                // SCUS_972.03 0x001b5420 (19 calls / 19 stages): zeroes event scratch registers V[20..29].
+                for (int r = 20; r < 30 && r < context.Variables.Count; r++)
+                    context.Variables[r] = 0;
+                break;
+            case 2114:
+                // SCUS_972.03 0x001b4200 (56 calls / 56 stages): arms/plays retail PSS anime movie indexed by V[0] - 81
+                // (81..97: open01..open12, stop01..04, end001) and sets movie active bit 0x20000000.
+                if (context.Variables.Count > 0 && context.Variables[0] >= Wild3Executable.ScriptMovieBaseIndex
+                    && context.Variables[0] < Wild3Executable.ScriptMovieBaseIndex + Wild3Executable.MovieTableCount)
+                {
+                    LastRequestedMovieId = context.Variables[0];
+                    ScriptMovieActive = true;
+                }
+                break;
+            case 2116:
+                // SCUS_972.03 0x001b6f20 (7 calls / 7 stages): resets temporary field tools, radar, and transition locks.
+                ActiveFieldToolsCleared = true;
+                RadarActive = false;
+                CutsceneLockFlag = false;
+                EventPauseFlag = false;
+                break;
+            case 2141:
+                // SCUS_972.03 0x001ba710 (21 calls / 21 stages): saves return spawn point (0x668DA4..0x668DB0).
+                // When V[5] == 1, snapshots player (actor 0) current position & facing; otherwise uses V[1..3] and V[4] * PI / 2048.
+                if (v5 == 1)
+                {
+                    var p0 = _actorPositions[0];
+                    SavedReturnPoint = (p0.X, p0.Y, p0.Z, _actorFacings[0] * MathF.PI / 2048f);
+                }
+                else
+                {
+                    float rotRad = v4 == -1 ? SavedReturnPoint.RotYRad : (v4 * MathF.PI / 2048f);
+                    SavedReturnPoint = (v1, v2, v3, rotRad);
+                }
+                break;
+            case 2148:
+                // SCUS_972.03 0x001bba30 (22 calls / 22 stages): clears (V[2]==0) or sets (V[2]!=0) actor V[1] shadow/bit 0x4000 (+22).
+                {
+                    int aid = ResolveHookActorSlot(v1);
+                    if (aid >= 0 && aid < _actorShadowFlags.Length)
+                        _actorShadowFlags[aid] = v2 != 0;
+                }
+                break;
             case 2026:
                 // SCUS_972.03 0x001a6c90: sets PendingStageModule (0x664898) and PendingStageSlice (0x66489A) when != -1.
                 if (v1 != -1) PendingPreloadStageModule = v1;
@@ -1060,10 +1294,18 @@ public sealed class Wild3EventVm
                 break;
             case 2061:
                 // SCUS_972.03 0x001aa9f0: repositions player (V[1]==0) or actor V[1] to (V[2], V[3], V[4]) and rot V[5], skipping -1.
-                if (v5 != -1)
                 {
-                    if (v1 >= 0 && v1 < _actorFacings.Length) _actorFacings[v1] = v5;
-                    context.Host.FaceActor(v1, v5);
+                    int aid = ResolveHookActorSlot(v1);
+                    if (aid >= 0 && aid < _actorPositions.Length)
+                    {
+                        var cur = _actorPositions[aid];
+                        _actorPositions[aid] = (v2 == -1 ? cur.X : v2, v3 == -1 ? cur.Y : v3, v4 == -1 ? cur.Z : v4);
+                    }
+                    if (v5 != -1)
+                    {
+                        if (aid >= 0 && aid < _actorFacings.Length) _actorFacings[aid] = v5;
+                        context.Host.FaceActor(aid, v5);
+                    }
                 }
                 break;
             case 2068:
@@ -1381,6 +1623,7 @@ public sealed class Wild3EventVm
         _placedActors.Add(new Wild3EventActorPlacement(actorId, x, y, z, rotX, rotY, rotZ, flags));
         if (actorId >= 0 && actorId < _actorFacings.Length) _actorFacings[actorId] = rotY;
         if (actorId >= 0 && actorId < _actorVisible.Length) _actorVisible[actorId] = true;
+        if (actorId >= 0 && actorId < _actorPositions.Length) _actorPositions[actorId] = (x, y, z);
         context.Host.PlaceActor(new WildArmsActorPlacement(actorId, x, y, z, rotX, rotY, rotZ, flags));
     }
 

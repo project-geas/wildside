@@ -1775,6 +1775,104 @@ public partial class StageContracts : Node
                     throw new InvalidOperationException("The Abyss Stage 52 milestone boss formations (91..95) did not match retail.");
             }
 
+            // Retail Event VM Global Hooks Wave 2 (SCUS_972.03 0x002EBEB0): verify all 16 newly implemented high-frequency
+            // global hooks (2003, 2004, 2022, 2023, 2024, 2040, 2041, 2069, 2091, 2092, 2095, 2110, 2114, 2116, 2141, 2148).
+            {
+                var hookWorld = new Wild3World(256);
+                var hookVm = new Wild3EventVm(hookWorld, randomSeed: 7);
+                var hookHost = new Wild3Host(hookWorld, null, null, null, ["0"], []);
+                void RunHook(ushort id, params (int Reg, int Val)[] regs)
+                {
+                    byte[] code = [0x0E, (byte)(id & 0xFF), (byte)(id >> 8), 0x00];
+                    var prog = new ScriptProgram(Wild3EventVm.Name, $"hook_{id}", 0, code, [0], 0);
+                    var m = hookVm.Create(hookHost, 512, 64);
+                    foreach ((int r, int v) in regs) m.Variables[r] = v;
+                    m.Start(prog, 0);
+                    m.Run();
+                }
+
+                // Place actor 0 (player) at (100, 10, 200) rot 256, actor 5 at (400, 50, 600) rot 3840 (delta = -512).
+                byte[] placeCode =
+                [
+                    0x11, 0,0, 100,0, 10,0, 200,0, 0,0, 0,1, 0,0, 0,0,
+                    0x11, 5,0, 0x90,0x01, 50,0, 0x58,0x02, 0,0, 0,0x0F, 0,0, 0,0,
+                    0x00,
+                ];
+                var placeMachine = hookVm.Create(hookHost, 512, 64);
+                placeMachine.Start(new ScriptProgram(Wild3EventVm.Name, "place", 0, placeCode, [0], 0), 0);
+                placeMachine.Run();
+
+                // Hook 2004: shortest signed PS2 angle delta (3840 - 256 = 3584 -> -512).
+                RunHook(2004, (1, 5));
+                if (hookWorld.ScriptRegisters[0] != -512)
+                    throw new InvalidOperationException($"Hook 2004 expected shortest angle delta -512, got {hookWorld.ScriptRegisters[0]}.");
+
+                // Hook 2022 & 2023 (absolute + relative) & 2003 (snap).
+                RunHook(2022, (1, 100), (2, 200), (3, 300), (4, 0));
+                RunHook(2022, (1, 25), (2, -1), (3, -50), (4, 0x1000));
+                RunHook(2023, (1, 500), (2, 600), (3, 700), (4, 0));
+                RunHook(2003);
+                if (hookVm.CameraEye != (125f, 200f, 250f) || hookVm.CameraTarget != (500f, 600f, 700f) || !hookVm.CameraSnapRequested)
+                    throw new InvalidOperationException($"Hooks 2022/2023/2003 mismatch: eye={hookVm.CameraEye}, target={hookVm.CameraTarget}, snap={hookVm.CameraSnapRequested}.");
+
+                // Hook 2024: focus camera on actor 5.
+                RunHook(2024, (1, 5));
+                if (hookVm.CameraFocusActor != 5 || hookVm.CameraTarget != (400f, 50f, 600f))
+                    throw new InvalidOperationException($"Hook 2024 expected focus actor 5 at (400,50,600), got actor={hookVm.CameraFocusActor} pos={hookVm.CameraTarget}.");
+
+                // Hook 2069: Y += V[2] * 0.05f (50 + 200 * 0.05 = 60).
+                RunHook(2069, (1, 5), (2, 200));
+                if (MathF.Abs(hookVm.ActorPosition(5).Y - 60f) > 0.01f)
+                    throw new InvalidOperationException($"Hook 2069 expected actor 5 Y=60, got {hookVm.ActorPosition(5).Y}.");
+
+                // Hook 2091: copy actor 5 pos & facing (0x100) to actor 7.
+                RunHook(2091, (1, 7), (2, 5), (3, 0x100));
+                if (hookVm.ActorPosition(7) != (400f, 60f, 600f) || hookVm.ActorFacing(7) != 3840)
+                    throw new InvalidOperationException($"Hook 2091 expected actor 7 copied from 5, got pos={hookVm.ActorPosition(7)} rot={hookVm.ActorFacing(7)}.");
+
+                // Hook 2095: swap player (0) and actor 5 positions.
+                RunHook(2095, (1, 5));
+                if (hookVm.ActorPosition(0) != (400f, 60f, 600f) || hookVm.ActorPosition(5) != (100f, 10f, 200f))
+                    throw new InvalidOperationException($"Hook 2095 swap failed: p0={hookVm.ActorPosition(0)} p5={hookVm.ActorPosition(5)}.");
+
+                // Hook 2092, 2041, 2040, 2116.
+                RunHook(2092, (1, 320));
+                RunHook(2041);
+                hookVm.CutsceneLockFlag = true;
+                RunHook(2040);
+                if (hookVm.StageMotionParam != 320 || !hookVm.EventPauseFlag || hookVm.CutsceneLockFlag)
+                    throw new InvalidOperationException("Hooks 2092/2041/2040 state mismatch.");
+                RunHook(2116);
+                if (hookVm.EventPauseFlag || !hookVm.ActiveFieldToolsCleared)
+                    throw new InvalidOperationException("Hook 2116 did not reset field/transition state.");
+
+                // Hook 2110: zeroes V[20..29].
+                for (int r = 20; r < 30; r++) hookWorld.ScriptRegisters[r] = 999;
+                RunHook(2110);
+                for (int r = 20; r < 30; r++)
+                    if (hookWorld.ScriptRegisters[r] != 0)
+                        throw new InvalidOperationException($"Hook 2110 left V[{r}]={hookWorld.ScriptRegisters[r]}.");
+
+                // Hook 2114: scripted PSS movie V[0] - 81.
+                RunHook(2114, (0, 81));
+                if (hookVm.LastRequestedMovieId != 81 || !hookVm.ScriptMovieActive)
+                    throw new InvalidOperationException($"Hook 2114 expected movie 81 active, got id={hookVm.LastRequestedMovieId} active={hookVm.ScriptMovieActive}.");
+
+                // Hook 2141: save return spawn point (explicit coords + PI/2048 rot, and V[5]==1 player snapshot).
+                RunHook(2141, (1, 777), (2, 22), (3, 888), (4, 1024), (5, 0));
+                if (hookVm.SavedReturnPoint.X != 777f || MathF.Abs(hookVm.SavedReturnPoint.RotYRad - MathF.PI * 0.5f) > 0.001f)
+                    throw new InvalidOperationException($"Hook 2141 explicit save mismatch: {hookVm.SavedReturnPoint}.");
+                RunHook(2141, (5, 1));
+                if (hookVm.SavedReturnPoint.X != 400f || hookVm.SavedReturnPoint.Z != 600f)
+                    throw new InvalidOperationException($"Hook 2141 player snapshot mismatch: {hookVm.SavedReturnPoint}.");
+
+                // Hook 2148: actor shadow/bit 0x4000 toggle.
+                RunHook(2148, (1, 5), (2, 1));
+                if (!hookVm.HasActorShadowFlag(5)) throw new InvalidOperationException("Hook 2148 failed to set shadow bit.");
+                RunHook(2148, (1, 5), (2, 0));
+                if (hookVm.HasActorShadowFlag(5)) throw new InvalidOperationException("Hook 2148 failed to clear shadow bit.");
+            }
+
             // Retail Event VM Hooks & Subsystems: verify SCUS_972.03 ItemRecords Flags1 key-item bit (0x40, read by Hook 2129 at 0x1B7D50).
             if ((executable.ItemRecords[0].Flags1 & 0x40) != 0 || (executable.ItemRecords[95].Flags1 & 0x40) == 0)
                 throw new InvalidOperationException("SCUS_972.03 item table key-item bit (Flags1 & 0x40) mismatch for Heal Berry (0) vs Migrant Seal (95).");
