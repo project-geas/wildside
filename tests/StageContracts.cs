@@ -2199,7 +2199,7 @@ public partial class StageContracts : Node
             {
                 byte[] sysBytes = File.ReadAllBytes(Path.Combine(root, "disc", Wild3SfxBank.File));
                 var sysBank = new Wild3SfxBank(sysBytes);
-                if (!sysBank.HasSshd || sysBank.Tracks.Count != 126 || sysBank.ToneCount != 168 || sysBank.CountValidBdToneOffsets() != 168)
+                if (!sysBank.HasSshd || sysBank.Tracks.Count != 127 || sysBank.ToneCount != 168 || sysBank.CountValidBdToneOffsets() != 168)
                     throw new InvalidOperationException($"SYS/SYS.BIN SShd mismatch: has={sysBank.HasSshd}, tracks={sysBank.Tracks.Count}, tones={sysBank.ToneCount}, valid={sysBank.CountValidBdToneOffsets()}.");
                 byte[] itemFanfare = sysBank.DecodeTrackPcm16(0x0B);
                 byte[] keyItemFanfare = sysBank.DecodeTrackPcm16(0x0C);
@@ -2211,7 +2211,7 @@ public partial class StageContracts : Node
                     program, Wild3SfxBank.StageSfxTableAddress, Wild3SfxBank.StageSfxBankCount,
                     stgSe, stgSe.Length, Wild3SfxBank.FieldSharedBankIndex, Wild3SfxBank.FieldSharedSshdAddress)
                     ?? throw new InvalidOperationException("Failed to load STG/STGSE.BIN[104] with SCUS_972.03 0x0044BA3C SShd.");
-                if (!fieldShared.HasSshd || fieldShared.Tracks.Count != 72 || fieldShared.ToneCount != 97 || fieldShared.CountValidBdToneOffsets() != 97)
+                if (!fieldShared.HasSshd || fieldShared.Tracks.Count != 73 || fieldShared.ToneCount != 97 || fieldShared.CountValidBdToneOffsets() != 97)
                     throw new InvalidOperationException($"Field shared SShd mismatch: tracks={fieldShared.Tracks.Count}, tones={fieldShared.ToneCount}, valid={fieldShared.CountValidBdToneOffsets()}.");
                 if (fieldShared.DecodeTrackPcm16(0x08).Length == 0 || fieldShared.DecodeTrackPcm16(0x41).Length == 0)
                     throw new InvalidOperationException("Field shared SShd tracks 0x4008 (quake) / 0x4041 (shatter) produced empty PCM.");
@@ -2225,9 +2225,9 @@ public partial class StageContracts : Node
                     program, Wild3SfxBank.BattleSfxTableAddress, Wild3SfxBank.BattleSfxBankCount,
                     btlSe, btlSe.Length, Wild3SfxBank.BattleMagicBankIndex, Wild3SfxBank.BattleMagicSshdAddress)
                     ?? throw new InvalidOperationException("Failed to load BTL/BTLSE.BIN[4] with SCUS_972.03 0x0044DA1C SShd.");
-                if (btlCore.Tracks.Count != 45 || btlCore.ToneCount != 112 || btlCore.CountValidBdToneOffsets() != 112)
+                if (btlCore.Tracks.Count != 46 || btlCore.ToneCount != 112 || btlCore.CountValidBdToneOffsets() != 112)
                     throw new InvalidOperationException($"Battle core SShd mismatch: tracks={btlCore.Tracks.Count}, tones={btlCore.ToneCount}, valid={btlCore.CountValidBdToneOffsets()}.");
-                if (btlMagic.Tracks.Count != 24 || btlMagic.ToneCount != 44 || btlMagic.CountValidBdToneOffsets() != 44)
+                if (btlMagic.Tracks.Count != 25 || btlMagic.ToneCount != 44 || btlMagic.CountValidBdToneOffsets() != 44)
                     throw new InvalidOperationException($"Battle magic SShd mismatch: tracks={btlMagic.Tracks.Count}, tones={btlMagic.ToneCount}, valid={btlMagic.CountValidBdToneOffsets()}.");
                 if (btlCore.DecodeTrackPcm16(0).Length == 0 || btlMagic.DecodeTrackPcm16(7).Length == 0)
                     throw new InvalidOperationException("Battle core/magic SShd synthesis produced empty PCM.");
@@ -2414,6 +2414,46 @@ public partial class StageContracts : Node
                 bgmWorld.ScriptRegisters[Wild3World.StageBgmRegister] = 24;
                 if (bgmWorld.ConsumeStageBgmRestoreAfterBattle() != 24)
                     throw new InvalidOperationException("ConsumeStageBgmRestoreAfterBattle must return V[110]=24 when unsuppressed.");
+            }
+
+            // Retail per-monster (BTL/BTLMON.BIN sub[0..3] + sub[7]+324..330 -> BTL/BTLSE.BIN) & per-action (BTL/BTLODT.BIN + BTL/BTLSE.BIN) SShd SFX banks.
+            {
+                string monSfxPath = Path.Combine(root, "disc", Wild3MonsterArchive.File);
+                string odtSfxPath = Path.Combine(root, "disc", Wild3BattleArenaArchive.BattleObjectFile);
+                string btlSeSfxPath = Path.Combine(root, "disc", Wild3SfxBank.BattleSfxFile);
+                using FileStream monFs = File.OpenRead(monSfxPath);
+                using FileStream odtFs = File.OpenRead(odtSfxPath);
+                using FileStream seFs = File.OpenRead(btlSeSfxPath);
+                var monArc = new Wild3MonsterArchive(program, monFs.Length);
+                int totalMonBanks = 0;
+                for (int mid = 0; mid < Wild3MonsterArchive.EntryCount; mid++)
+                    totalMonBanks += monArc.ReadSfxBankRefs(monFs, mid).Count;
+                if (totalMonBanks != 825)
+                    throw new InvalidOperationException($"Expected 825 retail monster SShd banks across 440 monsters, got {totalMonBanks}.");
+
+                // Synthesize Monster 10 slot 0 (BTLSE[89]) and Monster 360 Beatrice slot 2 (BTLSE[88]) to non-empty 16-bit PCM.
+                Wild3SfxBank mon10Bank = monArc.LoadSfxBank(monFs, seFs, seFs.Length, program, 10, 0)
+                    ?? throw new InvalidOperationException("Failed to load Monster 10 slot 0 SShd bank.");
+                byte[] mon10Pcm = mon10Bank.DecodeTrackPcm16(0);
+                if (!mon10Bank.HasSshd || mon10Pcm.Length < 2000)
+                    throw new InvalidOperationException($"Monster 10 slot 0 SShd synthesized only {mon10Pcm.Length} bytes.");
+                Wild3SfxBank mon360Bank = monArc.LoadSfxBank(monFs, seFs, seFs.Length, program, 360, 2)
+                    ?? throw new InvalidOperationException("Failed to load Monster 360 (Beatrice) slot 2 SShd bank.");
+                byte[] mon360Pcm = mon360Bank.DecodeTrackPcm16(0);
+                if (!mon360Bank.HasSshd || mon360Pcm.Length < 2000)
+                    throw new InvalidOperationException($"Monster 360 slot 2 SShd synthesized only {mon360Pcm.Length} bytes.");
+
+                // ActionRecord 25 (Arcana): EffectId=40 -> BTLODT[0], SfxBankId=7 -> BTLSE[7], live SShd PCM.
+                Wild3ActionRecord act25 = executable.Action(25)
+                    ?? throw new InvalidOperationException("Missing ActionRecord 25.");
+                if (act25.BattleEffectOdtIndex != 0 || act25.SfxBankId != 7)
+                    throw new InvalidOperationException($"ActionRecord 25 expected ODT=0 SE=7, got ODT={act25.BattleEffectOdtIndex} SE={act25.SfxBankId}.");
+                Wild3SfxBank act25Bank = Wild3BattleArenaArchive.LoadBattleEffectSfxBank(
+                    program, odtFs, odtFs.Length, seFs, seFs.Length, act25.BattleEffectOdtIndex, act25.SfxBankId)
+                    ?? throw new InvalidOperationException("Failed to load ActionRecord 25 BTLODT[0]+BTLSE[7] SShd bank.");
+                byte[] act25Pcm = act25Bank.DecodeTrackPcm16(0);
+                if (!act25Bank.HasSshd || act25Pcm.Length < 2000)
+                    throw new InvalidOperationException($"ActionRecord 25 SShd synthesized only {act25Pcm.Length} bytes.");
             }
 
             GD.Print($"STAGE_CONTRACTS_OK: {stages.Count} stage modules and the event data header read from the installed disc; "

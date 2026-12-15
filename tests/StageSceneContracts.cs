@@ -3056,6 +3056,13 @@ public partial class StageSceneContracts : Node
                 bgmBattle.StartEncounter(Wild3EncounterInitiative.Normal, 0, [0]);
                 if (bgmBattle.CurrentBgmTrack != 82)
                     throw new InvalidOperationException($"V[111]=82 battle override played track {bgmBattle.CurrentBgmTrack}, expected 82.");
+                // Live per-monster (Monster 10 & Beatrice 360) and per-action (Arcana Action 25) SShd SFX synthesis in BattleScene.
+                if (!bgmBattle.PlayMonsterSfx(10, slot: 0, fallbackBattleSfx: -1) || bgmBattle.LastMonsterSfxId != 10)
+                    throw new InvalidOperationException("BattleScene.PlayMonsterSfx failed for retail Monster 10 (BTLMON+BTLSE[89]).");
+                if (!bgmBattle.PlayMonsterSfx(360, slot: 2, fallbackBattleSfx: -1) || bgmBattle.LastMonsterSfxId != 360)
+                    throw new InvalidOperationException("BattleScene.PlayMonsterSfx failed for retail Monster 360 Beatrice (BTLMON+BTLSE[88]).");
+                if (!bgmBattle.PlayActionSfx(25, fallbackBattleSfx: -1) || bgmBattle.LastActionSfxId != 25)
+                    throw new InvalidOperationException("BattleScene.PlayActionSfx failed for retail Arcana Action 25 (BTLODT[0]+BTLSE[7]).");
                 bgmBattle.QueueFree();
                 await Frames(1);
                 rcBgm.World.ScriptRegisters[Wild3World.VictoryBgmRegister] = prevV109;

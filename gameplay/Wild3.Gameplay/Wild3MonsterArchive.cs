@@ -79,6 +79,12 @@ public readonly record struct Wild3MonsterTexture(int MonsterId, int Width, int 
 /// <summary>Retail PS2 SPU2 HD/BD sound bank metadata decoded from sub-block 1 (<c>SShd</c>) of <c>BTL/BTLMON.BIN</c>.</summary>
 public readonly record struct Wild3MonsterSfxInfo(int MonsterId, int HdBytes, int BdBytes);
 
+/// <summary>
+/// One per-monster retail <c>SShd</c> + <c>BTL/BTLSE.BIN</c> bank pairing decoded from sub-blocks <c>0..3</c>
+/// and the 4 <c>int16</c> bank IDs at <c>sub[7] + 0x144..0x14A</c> (<c>SCUS_972.03 0x0016B0FC..0x0016B42C</c>).
+/// </summary>
+public readonly record struct Wild3MonsterSfxBankRef(int Slot, int BtlSeBankIndex, int SshdOffset, int SshdLength, int HdBytes, int BdBytes);
+
 /// <summary>Retail 3D monster model &amp; animation payload decoded from sub-blocks 13–31 of <c>BTL/BTLMON.BIN</c>.</summary>
 public readonly record struct Wild3MonsterModelInfo(int MonsterId, int SkeletonBytes, int ExpandedMeshBytes, int AnimationClipCount);
 
@@ -716,6 +722,76 @@ public sealed class Wild3MonsterArchive
         int hdBytes = (int)BinaryPrimitives.ReadUInt32LittleEndian(data.AsSpan(p1, 4));
         int bdBytes = (int)BinaryPrimitives.ReadUInt32LittleEndian(data.AsSpan(p1 + 4, 4));
         return new Wild3MonsterSfxInfo(monsterId, hdBytes, bdBytes);
+    }
+
+    /// <summary>
+    /// Reads all populated per-monster <c>SShd</c> sound bank references (slots <c>0..3</c>) for <paramref name="monsterId"/>,
+    /// pairing each <c>sub[slot]</c> <c>SShd</c> slice with its exact <c>BTL/BTLSE.BIN</c> bank ID from <c>sub[7] + 324 + slot*2</c>
+    /// (<c>SCUS_972.03 0x0016B0FC..0x0016B42C</c>, 825/825 exact matches across all 440 monsters).
+    /// </summary>
+    public IReadOnlyList<Wild3MonsterSfxBankRef> ReadSfxBankRefs(Stream btlMonStream, int monsterId)
+    {
+        if (ReadEntrySlice(btlMonStream, monsterId, 64, out int read) is not { } data) return [];
+        int p7 = (int)(BinaryPrimitives.ReadUInt32LittleEndian(data.AsSpan(7 * 4, 4)) - ArchiveBase);
+        if (p7 < 0 || p7 + 332 > read) return [];
+        var refs = new List<Wild3MonsterSfxBankRef>(4);
+        for (int slot = 0; slot < 4; slot++)
+        {
+            int o0 = (int)(BinaryPrimitives.ReadUInt32LittleEndian(data.AsSpan(slot * 4, 4)) - ArchiveBase);
+            int o1 = (int)(BinaryPrimitives.ReadUInt32LittleEndian(data.AsSpan((slot + 1) * 4, 4)) - ArchiveBase);
+            if (o0 < 0 || o1 <= o0 + 16 || o1 > read) continue;
+            if (data[o0 + 12] != (byte)'S' || data[o0 + 13] != (byte)'S' || data[o0 + 14] != (byte)'h' || data[o0 + 15] != (byte)'d') continue;
+            int seBank = BinaryPrimitives.ReadInt16LittleEndian(data.AsSpan(p7 + 324 + slot * 2, 2));
+            if (seBank < 0 || seBank >= Wild3SfxBank.BattleSfxBankCount) continue;
+            int hdBytes = (int)BinaryPrimitives.ReadUInt32LittleEndian(data.AsSpan(o0, 4));
+            int bdBytes = (int)BinaryPrimitives.ReadUInt32LittleEndian(data.AsSpan(o0 + 4, 4));
+            refs.Add(new Wild3MonsterSfxBankRef(slot, seBank, o0 + 12, o1 - (o0 + 12), hdBytes, bdBytes));
+        }
+        return refs;
+    }
+
+    /// <summary>
+    /// Decodes a live polyphonic <see cref="Wild3SfxBank"/> for <paramref name="monsterId"/> slot <paramref name="slot"/>
+    /// (<c>0..3</c>), pairing <c>BTL/BTLMON.BIN</c>'s full <c>SShd</c> sub-block with its matching <c>BTL/BTLSE.BIN</c> ADPCM body.
+    /// </summary>
+    public Wild3SfxBank? LoadSfxBank(
+        Stream btlMonStream,
+        Stream btlSeStream,
+        long btlSeLength,
+        byte[] executable,
+        int monsterId,
+        int slot = 0)
+    {
+        if (ReadEntrySlice(btlMonStream, monsterId, 64, out int read) is not { } data) return null;
+        int p7 = (int)(BinaryPrimitives.ReadUInt32LittleEndian(data.AsSpan(7 * 4, 4)) - ArchiveBase);
+        if (p7 < 0 || p7 + 332 > read) return null;
+
+        int chosenSlot = -1;
+        for (int attempt = 0; attempt < 2; attempt++)
+        {
+            int startSlot = attempt == 0 ? slot : 0;
+            int endSlot = attempt == 0 ? slot + 1 : 4;
+            for (int s = Math.Clamp(startSlot, 0, 3); s < Math.Clamp(endSlot, 0, 4); s++)
+            {
+                int o0 = (int)(BinaryPrimitives.ReadUInt32LittleEndian(data.AsSpan(s * 4, 4)) - ArchiveBase);
+                int o1 = (int)(BinaryPrimitives.ReadUInt32LittleEndian(data.AsSpan((s + 1) * 4, 4)) - ArchiveBase);
+                if (o0 < 0 || o1 <= o0 + 16 || o1 > read) continue;
+                if (data[o0 + 12] != (byte)'S' || data[o0 + 13] != (byte)'S' || data[o0 + 14] != (byte)'h' || data[o0 + 15] != (byte)'d') continue;
+                int seBank = BinaryPrimitives.ReadInt16LittleEndian(data.AsSpan(p7 + 324 + s * 2, 2));
+                if (seBank < 0 || seBank >= Wild3SfxBank.BattleSfxBankCount) continue;
+                chosenSlot = s;
+                return Wild3SfxBank.ReadArchiveBankWithHeader(
+                    executable,
+                    Wild3SfxBank.BattleSfxTableAddress,
+                    Wild3SfxBank.BattleSfxBankCount,
+                    btlSeStream,
+                    btlSeLength,
+                    seBank,
+                    data.AsSpan(o0 + 12, o1 - (o0 + 12)));
+            }
+            if (chosenSlot >= 0) break;
+        }
+        return null;
     }
 
     /// <summary>Decodes sub-block 13 (skeleton), LZSS-expands sub-block 14 (3D mesh), and counts <c>213</c> animation clips.</summary>

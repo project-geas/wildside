@@ -436,16 +436,20 @@ public sealed class Wild3SfxBank
             }
         }
 
-        // Parse track offset table at 0xF6: u16 w0, u16 w1, u16 trackCount, u16 offsets[trackCount + 1].
-        int trackCount = BinaryPrimitives.ReadUInt16LittleEndian(sshd.Slice(0xFA, 2));
-        if (0xFC + (trackCount + 1) * 2 > sshd.Length)
-            trackCount = Math.Max(0, (sshd.Length - 0xFC) / 2 - 1);
+        // Parse track offset table at 0xF6: u16 w0, u16 w1, u16 maxTrackIndex, u16 offsets[maxTrackIndex + 1].
+        // The final track runs up to offProg (matching single-track monster/effect SShd banks where maxTrackIndex == 0).
+        int trackCount = BinaryPrimitives.ReadUInt16LittleEndian(sshd.Slice(0xFA, 2)) + 1;
+        int seqRegionEnd = offProg > 0xFC && offProg <= (uint)sshd.Length ? (int)offProg : sshd.Length;
+        if (0xFC + trackCount * 2 > seqRegionEnd)
+            trackCount = Math.Max(0, (seqRegionEnd - 0xFC) / 2);
 
         var tracks = new List<Wild3SshdTrack>(trackCount);
         for (int ti = 0; ti < trackCount; ti++)
         {
             int start = 0xF6 + BinaryPrimitives.ReadUInt16LittleEndian(sshd.Slice(0xFC + ti * 2, 2));
-            int end = 0xF6 + BinaryPrimitives.ReadUInt16LittleEndian(sshd.Slice(0xFC + (ti + 1) * 2, 2));
+            int end = ti + 1 < trackCount
+                ? 0xF6 + BinaryPrimitives.ReadUInt16LittleEndian(sshd.Slice(0xFC + (ti + 1) * 2, 2))
+                : seqRegionEnd;
             if (start < 0 || end <= start || end > sshd.Length)
             {
                 tracks.Add(new Wild3SshdTrack(ti, 0, Array.Empty<Wild3SshdNoteEvent>()));

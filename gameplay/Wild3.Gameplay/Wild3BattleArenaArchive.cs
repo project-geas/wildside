@@ -28,6 +28,11 @@ public sealed class Wild3BattleArenaArchive
     public const string BattleObjectFile = "BTL/BTLODT.BIN";
     public const int HeaderSlotCount = 132;
     public const uint BattleObjectBaseAddress = 0x01D00000;
+    /// <summary>Virtual address of the 192-entry <c>BTL/BTLODT.BIN</c> sector offset table in <c>SCUS_972.03</c>.</summary>
+    public const uint BattleObjectSectorTableAddress = 0x002E95F0;
+    /// <summary>Number of sector-indexed battle effect/object entries in <c>BTL/BTLODT.BIN</c>.</summary>
+    public const int BattleObjectSectorCount = 192;
+    private const int SectorBytes = 2048;
 
     public IReadOnlyList<Wild3BattleArenaEntry> Arenas { get; }
     public IReadOnlyList<Wild3BattleObjectEntry> BattleObjects { get; }
@@ -188,5 +193,78 @@ public sealed class Wild3BattleArenaArchive
             read += n;
         }
         return read >= 8 ? new Wild3PackedBlock(read == buf.Length ? buf : buf[..read]).Expand() : null;
+    }
+
+    /// <summary>
+    /// Decodes a live polyphonic <see cref="Wild3SfxBank"/> for battle effect entry <paramref name="odtEntryIndex"/>
+    /// (<c>0..191</c>, indexed by <c>SCUS_972.03 0x002E95F0</c> in <c>BTL/BTLODT.BIN</c>), pairing its <c>SShd</c>
+    /// header sub-block with <c>BTL/BTLSE.BIN[btlSeBankIndex]</c> (<c>SCUS_972.03 0x0016C6E8</c>).
+    /// </summary>
+    public static Wild3SfxBank? LoadBattleEffectSfxBank(
+        byte[] executable,
+        Stream btlOdtStream,
+        long btlOdtLength,
+        Stream btlSeStream,
+        long btlSeLength,
+        int odtEntryIndex,
+        int btlSeBankIndex)
+    {
+        if (odtEntryIndex < 0 || odtEntryIndex >= BattleObjectSectorCount) return null;
+        if (btlSeBankIndex < 0 || btlSeBankIndex >= Wild3SfxBank.BattleSfxBankCount) return null;
+        int tableOff = (int)(BattleObjectSectorTableAddress - Wild3Executable.LoadAddress + Wild3Executable.SegmentOffset);
+        if (tableOff < 0 || tableOff + BattleObjectSectorCount * 4 > executable.Length) return null;
+
+        uint totalSectors = (uint)(btlOdtLength / SectorBytes);
+        uint s0 = BinaryPrimitives.ReadUInt32LittleEndian(executable.AsSpan(tableOff + odtEntryIndex * 4, 4));
+        uint s1 = odtEntryIndex + 1 < BattleObjectSectorCount
+            ? BinaryPrimitives.ReadUInt32LittleEndian(executable.AsSpan(tableOff + (odtEntryIndex + 1) * 4, 4))
+            : totalSectors;
+        if (s1 <= s0 || s1 > totalSectors) return null;
+
+        int entryBytes = (int)((s1 - s0) * SectorBytes);
+        if (entryBytes < 64) return null;
+        byte[] entry = new byte[entryBytes];
+        btlOdtStream.Seek((long)s0 * SectorBytes, SeekOrigin.Begin);
+        int read = 0;
+        while (read < entry.Length)
+        {
+            int n = btlOdtStream.Read(entry, read, entry.Length - read);
+            if (n <= 0) break;
+            read += n;
+        }
+        if (read < 64) return null;
+
+        // Parse 0x01D00000 sub-block pointer table to find the full SShd sub-block (typically sub[0] at +0x100).
+        int firstPtr = (int)(BinaryPrimitives.ReadUInt32LittleEndian(entry.AsSpan(0, 4)) - BattleObjectBaseAddress);
+        int ptrCount = firstPtr >= 4 && firstPtr <= 1024 ? Math.Min(64, firstPtr / 4) : 16;
+        for (int i = 0; i < ptrCount; i++)
+        {
+            uint raw0 = BinaryPrimitives.ReadUInt32LittleEndian(entry.AsSpan(i * 4, 4));
+            if (raw0 < BattleObjectBaseAddress) break;
+            int o0 = (int)(raw0 - BattleObjectBaseAddress);
+            int o1 = read;
+            for (int j = i + 1; j < ptrCount; j++)
+            {
+                uint rawNext = BinaryPrimitives.ReadUInt32LittleEndian(entry.AsSpan(j * 4, 4));
+                if (rawNext >= BattleObjectBaseAddress)
+                {
+                    int candidate = (int)(rawNext - BattleObjectBaseAddress);
+                    if (candidate > o0 && candidate <= read) { o1 = candidate; break; }
+                }
+            }
+            if (o0 < 0 || o1 <= o0 + 16 || o1 > read) continue;
+            if (entry[o0 + 12] == (byte)'S' && entry[o0 + 13] == (byte)'S' && entry[o0 + 14] == (byte)'h' && entry[o0 + 15] == (byte)'d')
+            {
+                return Wild3SfxBank.ReadArchiveBankWithHeader(
+                    executable,
+                    Wild3SfxBank.BattleSfxTableAddress,
+                    Wild3SfxBank.BattleSfxBankCount,
+                    btlSeStream,
+                    btlSeLength,
+                    btlSeBankIndex,
+                    entry.AsSpan(o0 + 12, o1 - (o0 + 12)));
+            }
+        }
+        return null;
     }
 }

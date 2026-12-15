@@ -41,8 +41,11 @@ public readonly record struct Wild3ActionRecord(
     ushort DebuffBits = 0,
     ushort StatusBits = 0,
     ushort SpecialStatusBits = 0,
-    ushort TargetScope = 1)
+    ushort TargetScope = 1,
+    short SfxBankId = -1)
 {
+    /// <summary>Retail <c>BTL/BTLODT.BIN</c> effect archive index (<c>NameId - 40</c>, <c>SCUS_972.03 0x001772AC</c>), or <c>-1</c> if none.</summary>
+    public int BattleEffectOdtIndex => NameId >= 40 && NameId - 40 < Wild3BattleArenaArchive.BattleObjectSectorCount ? NameId - 40 : -1;
     /// <summary>True when this action uses magic damage (<c>+0x0A == 1</c>, or mock <c>Kind == 1</c> when <c>ActionSubKind == 0</c>).</summary>
     public bool IsMagicAttack => ActionSubKind == 1 || (ActionSubKind == 0 && Kind == 1);
 
@@ -768,7 +771,8 @@ public sealed class Wild3Executable
                 BinaryPrimitives.ReadUInt16LittleEndian(rec[18..]),
                 BinaryPrimitives.ReadUInt16LittleEndian(rec[20..]),
                 BinaryPrimitives.ReadUInt16LittleEndian(rec[22..]),
-                BinaryPrimitives.ReadUInt16LittleEndian(rec[30..]));
+                BinaryPrimitives.ReadUInt16LittleEndian(rec[30..]),
+                BinaryPrimitives.ReadInt16LittleEndian(rec[44..]));
         }
         Actions = actionList;
         int angleTable = OffsetOf(BattleAngleTableAddress);
