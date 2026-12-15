@@ -3491,7 +3491,8 @@ public partial class StageScene : Node3D
 
     private string FormatLandmarkCoords(int idx)
     {
-        if (idx >= 0 && idx < FilgaiaLandmarks.Length && FindWorldMapPinByName(FilgaiaLandmarks[idx]) is { } pin)
+        string? stageHint = idx >= 0 && idx < FilgaiaLandmarkStages.Length ? FilgaiaLandmarkStages[idx] : null;
+        if (idx >= 0 && idx < FilgaiaLandmarks.Length && FindWorldMapPinByName(FilgaiaLandmarks[idx], stageHint) is { } pin)
             return $"X:{pin.X:D5} Z:{pin.Z:D5}";
         return idx >= 0 && idx < FilgaiaLandmarkCoords.Length ? FilgaiaLandmarkCoords[idx] : "";
     }
@@ -3842,7 +3843,8 @@ public partial class StageScene : Node3D
             {
                 _content.World.DiscoverLocation(i);
                 string found = FilgaiaLandmarks[i];
-                if (FindWorldMapPinByName(found) is { } foundPin)
+                string? stageHint = i < FilgaiaLandmarkStages.Length ? FilgaiaLandmarkStages[i] : null;
+                if (FindWorldMapPinByName(found, stageHint) is { } foundPin)
                     _content.World.DiscoverWorldMapEntry(foundPin.Entry);
                 _campStatus = $"RADAR PING: Discovered {found}!";
                 _toolFeedback = _campStatus;

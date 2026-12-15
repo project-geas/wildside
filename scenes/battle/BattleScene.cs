@@ -749,13 +749,31 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
     }
 
     /// <summary>Opens the battle by breaking <paramref name="picture"/>, the field's last frame, into shards around <paramref name="focus"/>.</summary>
+    private CanvasLayer? _shatterLayer;
+
+    private void DismissEncounterShatter()
+    {
+        if (_shatterLayer is not null && GodotObject.IsInstanceValid(_shatterLayer))
+        {
+            _shatterLayer.GetParent()?.RemoveChild(_shatterLayer);
+            _shatterLayer.QueueFree();
+        }
+        _shatterLayer = null;
+    }
+
     public void ShatterFrom(Image picture, Vector2 focus)
     {
         if (picture.IsEmpty()) return;
+        DismissEncounterShatter();
         var layer = new CanvasLayer { Name = "EncounterShatterLayer", Layer = 60 };
         layer.AddChild(new EncounterShatter(picture, focus));
         AddChild(layer);
-        GetTree().CreateTimer(Release() + 0.2f).Timeout += () => { if (GodotObject.IsInstanceValid(layer)) layer.QueueFree(); };
+        _shatterLayer = layer;
+        GetTree().CreateTimer(Release() + 0.2f).Timeout += () =>
+        {
+            if (ReferenceEquals(_shatterLayer, layer)) _shatterLayer = null;
+            if (GodotObject.IsInstanceValid(layer)) layer.QueueFree();
+        };
         static float Release() => 0.75f + 0.12f + 0.95f;
     }
 
@@ -788,6 +806,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
     private void ShowResultsPage(int page)
     {
         if (_statusLayer is null || _content is null || Battle is not { } battle) return;
+        DismissEncounterShatter();
         DismissResultsWindow();
         _resultsPage = page;
         var root = new Control { Name = "ResultsWindow", Size = new Vector2(640f, 448f), MouseFilter = MouseFilterEnum.Ignore, ZIndex = 8 };
@@ -2097,6 +2116,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
         _damagePopupTimer = 0f;
         if (_damagePopupLabel is not null) _damagePopupLabel.Visible = false;
         if (_skillBannerPanel is not null) _skillBannerPanel.Visible = false;
+        DismissEncounterShatter();
         DismissResultsWindow();
         if (_outcomeBanner is not null) _outcomeBanner.Visible = false;
         _impactBurstTimer = 0f;
@@ -2355,6 +2375,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
         if (Battle is null) return;
         if (Battle.Outcome == Wild3BattleOutcome.Defeat && Battle.RetryWithGimelCoin())
         {
+            DismissEncounterShatter();
             DismissResultsWindow();
             if (_arenaSkyMat is not null)
             {
@@ -5580,6 +5601,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
 
     public override void _ExitTree()
     {
+        DismissEncounterShatter();
         _audio?.StopMusic();
     }
 

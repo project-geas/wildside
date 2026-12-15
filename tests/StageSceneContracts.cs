@@ -1426,6 +1426,8 @@ public partial class StageSceneContracts : Node
             string? resultsDir = OS.GetCmdlineUserArgs().FirstOrDefault(a => a.StartsWith("--capture-results=", StringComparison.Ordinal))?["--capture-results=".Length..];
             if (overlayBattle.FindChild("ResultsWindow", true, false) is not Control)
                 throw new InvalidOperationException("A won battle shows no Results window, as the longplay's does.");
+            if (overlayBattle.FindChild("EncounterShatterLayer", true, false) is not null)
+                throw new InvalidOperationException("ShowResultsPage left EncounterShatterLayer occluding the Results window.");
             if (resultsDir is not null) { Directory.CreateDirectory(resultsDir); SaveScreen(Path.Combine(resultsDir, "results_1.png")); }
             overlayBattle._UnhandledInput(new InputEventAction { Action = "ps_circle", Pressed = true });
             await Frames(2);
