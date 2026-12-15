@@ -1794,6 +1794,16 @@ public partial class StageSceneContracts : Node
                 scene.Load("d32.bin");
                 scene.HandleLocalStageHook(27, 0, 0, 0, 0, 0, 0);
                 if (scene.EventVm is null) throw new InvalidOperationException("d32.bin EventVm missing.");
+                scene.Load("d17.bin");
+                overlayContent.World[630] = 0;
+                scene.HandleLocalStageHook(22, 0, 0, 0, 0, 0, 0);
+                if (overlayContent.World.ScriptRegisters[25] != 10 || overlayContent.World.ScriptRegisters[29] != 1)
+                    throw new InvalidOperationException($"d17.bin hook 22 puzzle init mismatch: V25={overlayContent.World.ScriptRegisters[25]}, V29={overlayContent.World.ScriptRegisters[29]}.");
+                scene.Load("d40.bin");
+                overlayContent.World.ScriptRegisters[21] = 4;
+                scene.HandleLocalStageHook(2, 0, 0, 0, 0, 0, 0);
+                if (overlayContent.World.ScriptRegisters[21] != 5)
+                    throw new InvalidOperationException($"d40.bin hook 2 expected V[21]=5, got {overlayContent.World.ScriptRegisters[21]}.");
             }
             // Phase 69: Retail Chapter Intermission anime FMV (BGM/STOP01.PSS) playback & clean StopActiveMovie() contract
             var interPlayer = scene.PlayIntermissionMovie(0);

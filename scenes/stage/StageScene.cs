@@ -3561,7 +3561,7 @@ public partial class StageScene : Node3D
         int sliceCount = _map?.Slices.Count ?? 0;
         var lines = new List<string>
         {
-            $"FILGAIA WORLD MAP & TELEPORT ORB   [Discovered: {discovered}/{FilgaiaLandmarks.Length}]",
+            $"FILGAIA WORLD MAP & TELEPORT ORB   [Discovered: {discovered}/{FilgaiaLandmarks.Length}]   [Map: {_content.World.WorldMapExplorationPercent}%]",
             $"Map Slices: {sliceCount} (372 Overworld Cells)   Stage: {StageName}   Ride: {_content.World.ActiveTransportUpgradeSummary()} ({_content.World.UnlockedTransportCount}/4)",
             "----------------------------------------------------------------",
         };

@@ -2153,6 +2153,53 @@ public partial class StageScene
             _content.World[58] = 0;
             return;
         }
+        if (stage == "d17.bin")
+        {
+            if (hook == 2)
+            {
+                // STG/STGEVTP.BIN d17.bin hook 2 (0x8b0100): clear field effect params V[28]=0, V[29]=0.
+                WriteScriptRegister(28, 0);
+                WriteScriptRegister(29, 0);
+            }
+            else if (hook == 19)
+            {
+                // STG/STGEVTP.BIN d17.bin hook 19 (0x8b6b90): V[24] = 0.
+                WriteScriptRegister(24, 0);
+            }
+            else if (hook == 20)
+            {
+                // STG/STGEVTP.BIN d17.bin hook 20 (0x8b6ba0): V[24] = 1.
+                WriteScriptRegister(24, 1);
+            }
+            else if (hook == 21)
+            {
+                // STG/STGEVTP.BIN d17.bin hook 21 (0x8b6bc0): if Flag[632]==0 -> V[21]=1, V[24]=1, V[25]=8, V[26]=0.
+                if (_content.World[632] == 0)
+                {
+                    WriteScriptRegister(21, 1); WriteScriptRegister(24, 1);
+                    WriteScriptRegister(25, 8); WriteScriptRegister(26, 0);
+                }
+            }
+            else if (hook == 22)
+            {
+                // STG/STGEVTP.BIN d17.bin hook 22 (0x8b6c10): if Flag[630]==0 -> init puzzle state V[21..26,29].
+                if (_content.World[630] == 0)
+                {
+                    WriteScriptRegister(21, 1); WriteScriptRegister(22, 0); WriteScriptRegister(23, 0);
+                    WriteScriptRegister(24, 1); WriteScriptRegister(25, 10); WriteScriptRegister(26, 0); WriteScriptRegister(29, 1);
+                }
+            }
+            else if (hook == 23)
+            {
+                // STG/STGEVTP.BIN d17.bin hook 23 (0x8b6c80): if Flag[631]==0 -> init puzzle state V[21..26,29].
+                if (_content.World[631] == 0)
+                {
+                    WriteScriptRegister(21, 1); WriteScriptRegister(22, 0); WriteScriptRegister(23, 0);
+                    WriteScriptRegister(24, 1); WriteScriptRegister(25, 13); WriteScriptRegister(26, 0); WriteScriptRegister(29, 1);
+                }
+            }
+            return;
+        }
         if (stage == "d18.bin")
         {
             if (hook == 12)
@@ -2276,7 +2323,18 @@ public partial class StageScene
         }
         if (stage == "d32.bin")
         {
-            if (hook == 18)
+            if (hook is 7 or 9)
+            {
+                // STG/STGEVTP.BIN d32.bin hooks 7 (0x8b1490) & 9 (0x8b2340): read actor V[1] state halfword -> V[9].
+                WriteScriptRegister(9, _eventVm?.ActorAnimationId(a1) ?? 0);
+            }
+            else if (hook == 10)
+            {
+                // STG/STGEVTP.BIN d32.bin hook 10 (0x8b23b0): actor V[1] visibility flag 0x02 -> V[9].
+                bool vis = _scriptActors.TryGetValue(a1, out Node3D? node) && node.Visible;
+                WriteScriptRegister(9, vis ? 1 : 0);
+            }
+            else if (hook == 18)
             {
                 // STG/STGEVTP.BIN d32.bin hook 18 (0x8b5860): ClearFlag(2023), snapshot party roster for split-party dungeon.
                 _content.World[2023] = 0;
@@ -2301,9 +2359,21 @@ public partial class StageScene
             }
             return;
         }
+        if (stage == "d33.bin" && hook == 2)
+        {
+            // STG/STGEVTP.BIN d33.bin hook 2 (0x8b0100): clear field effect params V[28]=0, V[29]=0.
+            WriteScriptRegister(28, 0);
+            WriteScriptRegister(29, 0);
+            return;
+        }
         if (stage == "d40.bin")
         {
-            if (hook == 11)
+            if (hook == 2)
+            {
+                // STG/STGEVTP.BIN d40.bin hook 2 (0x8b0240, Abyss): increment step byte V[21].
+                WriteScriptRegister(21, (ReadScriptRegister(21) + 1) & 0xFF);
+            }
+            else if (hook == 11)
             {
                 // STG/STGEVTP.BIN d40.bin hook 11 (0x8b39e0, Abyss): V[28] = 1 on Abyss deep slices 358..361, else 0.
                 WriteScriptRegister(28, StageSlice is 358 or 359 or 360 or 361 ? 1 : 0);
