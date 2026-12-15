@@ -340,6 +340,28 @@ public partial class MapContracts : Node
                     throw new InvalidOperationException($"EX File Key must be hidden from Black Market once flag 0x79A is set, got {bmLive1.Stock.Count} entries.");
             }
 
+            // Retail Filgaia World Map Slice 204 pin coordinates (STG/STGMAP.BIN Slice 204 Block 2 joined with SCUS_972.03 0x002F0860).
+            {
+                IReadOnlyList<Wild3WorldMapPin> pins = map.ResolveWorldMapPins(executable);
+                if (pins.Count != 88)
+                    throw new InvalidOperationException($"Expected 88 retail Filgaia World Map pins from Slice 204, got {pins.Count}.");
+                Wild3WorldMapPin? baskar = null, bootHill = null, secretGarden = null, gobsHideout = null;
+                foreach (Wild3WorldMapPin pin in pins)
+                {
+                    if (pin.X < 0 || pin.X > 26000 || pin.Z < 0 || pin.Z > 26000)
+                        throw new InvalidOperationException($"Filgaia pin {pin.Name} coordinates out of range: ({pin.X}, {pin.Z}).");
+                    if (pin.Name == "Baskar Colony") baskar = pin;
+                    else if (pin.Name == "Boot Hill") bootHill = pin;
+                    else if (pin.Name == "The Secret Garden") secretGarden = pin;
+                    else if (pin.Name == "Gob's Hideout") gobsHideout = pin;
+                }
+                if (baskar is not { X: 12995, Y: -121, Z: 10965 }
+                    || bootHill is not { X: 15718, Y: -100, Z: 564 }
+                    || secretGarden is not { X: 17695, Y: -274, Z: 8290 }
+                    || gobsHideout is not { X: 15695, Y: -98, Z: 24671 })
+                    throw new InvalidOperationException($"Slice 204 landmark coordinates mismatch: Baskar={baskar}, BootHill={bootHill}, Garden={secretGarden}, Gobs={gobsHideout}.");
+            }
+
             GD.Print($"MAP_CONTRACTS_OK: {map.Slices.Count} map slices ({tintedSlices} char-tinted, {objectTintedSlices} obj-tinted, {screenTintedSlices} screen-tinted), the world map's {cells.Count} cells, {descriptors.Count} stage descriptors, {objects.Count} objects, {withCells} slices with cells and {withMesh} meshes read from the installed disc");
             GetTree().Quit(0);
         }
