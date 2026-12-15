@@ -1819,6 +1819,42 @@ public partial class StageSceneContracts : Node
                 scene.HandleLocalStageHook(11, 0, 0, 0, 0, 0, 0);
                 if (overlayContent.World.ScriptRegisters[22] != 0)
                     throw new InvalidOperationException("d17.bin hook 11 did not clear V[22]=0.");
+                // Wave 4 retail local stage hooks: outmap #11/#19/#23, d15 #4/#5/#16, d16 #6, d32 #21, d33 #20 strcmp.
+                scene.Load("outmap.bin");
+                overlayContent.World.ScriptRegisters[1] = 0;
+                scene.HandleLocalStageHook(11, 0, 0, 0, 0, 0, 0);
+                if (overlayContent.World.ScriptRegisters[1] != 1)
+                    throw new InvalidOperationException("outmap.bin hook 11 did not mark V[1]=1 ready.");
+                overlayContent.World.UnlockTransport(Wild3Transport.Lombardia);
+                overlayContent.World.SetTransport(Wild3Transport.Lombardia);
+                scene.HandleLocalStageHook(19, 0, 0, 0, 0, 0, 0);
+                if (overlayContent.World.ScriptRegisters[0] != 1)
+                    throw new InvalidOperationException("outmap.bin hook 19 did not report V[0]=1 while mounted on Lombardia.");
+                overlayContent.World.SetTransport(Wild3Transport.Foot);
+                overlayContent.World.ScriptRegisters[1] = 0;
+                scene.HandleLocalStageHook(23, 0, 0, 0, 0, 0, 0);
+                if (overlayContent.World.ScriptRegisters[1] != 1)
+                    throw new InvalidOperationException("outmap.bin hook 23 did not mark V[1]=1 ready.");
+                scene.Load("d15.bin");
+                scene.HandleLocalStageHook(4, 12, 7, 0, 0, 0, 0);
+                scene.HandleLocalStageHook(5, 23, 12, 0, 0, 0, 0);
+                if (overlayContent.World.ScriptRegisters[23] != 7)
+                    throw new InvalidOperationException($"d15.bin hooks 4/5 actor state round-trip expected 7, got {overlayContent.World.ScriptRegisters[23]}.");
+                scene.HandleLocalStageHook(16, 0, 0, 0, 0, 0, 0);
+                if (!(scene.EventVm?.EventPauseFlag ?? false))
+                    throw new InvalidOperationException("d15.bin hook 16 did not set EventPauseFlag.");
+                scene.Load("d32.bin");
+                scene.EventVm?.SetEventPauseFlag(true);
+                scene.HandleLocalStageHook(21, 0, 0, 0, 0, 0, 0);
+                if (scene.EventVm?.EventPauseFlag ?? true)
+                    throw new InvalidOperationException("d32.bin hook 21 did not reset EventPauseFlag.");
+                scene.Load("d33.bin");
+                overlayContent.World.ScriptRegisters[7] = (int)Wild3EventImage.AddressBase;
+                overlayContent.World.ScriptRegisters[8] = (int)Wild3EventImage.AddressBase;
+                overlayContent.World.ScriptRegisters[9] = 99;
+                scene.HandleLocalStageHook(20, 0, 0, 0, 0, 0, 0);
+                if (overlayContent.World.ScriptRegisters[9] != 0)
+                    throw new InvalidOperationException($"d33.bin hook 20 strcmp on identical addresses expected 0, got {overlayContent.World.ScriptRegisters[9]}.");
             }
             // Phase 69: Retail Chapter Intermission anime FMV (BGM/STOP01.PSS) playback & clean StopActiveMovie() contract
             var interPlayer = scene.PlayIntermissionMovie(0);
