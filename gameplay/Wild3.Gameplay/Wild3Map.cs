@@ -310,7 +310,7 @@ public readonly record struct Wild3ActorModel(int DrawSection, int SkeletonSecti
 /// One Filgaia World Map directory landmark resolved to its exact PS2 world coordinates in <c>STG/STGMAP.BIN</c>
 /// Slice 204 Block 2 (<c>SCUS_972.03 0x001C3D70</c> / <c>0x0025EAD0</c> joined with <c>0x002F0860</c>).
 /// </summary>
-public readonly record struct Wild3WorldMapPin(Wild3WorldMapEntry Entry, string Name, short X, short Y, short Z, short Heading);
+public readonly record struct Wild3WorldMapPin(Wild3WorldMapEntry Entry, string Name, short X, short Y, short Z, short Heading, Wild3EventWarp? EntryWarp = null, int BattleFormationId = -1, int BattleArenaId = -1);
 
 /// <summary>
 /// The disc's map file, read the way the retail game reads it: as the image it loads at <see cref="Base"/>, cut into
@@ -484,11 +484,14 @@ public sealed class Wild3Map
     /// draws one of them evenly. Gob's Hideout's rooms name formations 175 to 180, one to three Gobs, as the longplay's
     /// battles there show (14:42). Empty when the block is short or names none.
     /// </summary>
-    public IReadOnlyList<int> EncounterFormations(Wild3MapSlice slice)
+    public IReadOnlyList<int> EncounterFormations(Wild3MapSlice slice, int groupIndex = 0)
     {
         ReadOnlySpan<byte> block = FieldEncounterBlock(slice);
+        if (block.IsEmpty || groupIndex < 0 || groupIndex >= 16) return [];
+        int groupOffset = (int)BinaryPrimitives.ReadUInt32LittleEndian(block[(groupIndex * 4)..]);
+        if (groupOffset < EncounterHeaderBytes || groupOffset + EncounterGroupHeaderBytes > block.Length) return [];
         var formations = new List<int>();
-        for (int at = EncounterHeaderBytes + EncounterGroupHeaderBytes; at + 2 <= block.Length; at += 2)
+        for (int at = groupOffset + EncounterGroupHeaderBytes; at + 2 <= block.Length; at += 2)
         {
             short formation = BinaryPrimitives.ReadInt16LittleEndian(block[at..]);
             if (formation == -1) return formations;
@@ -559,13 +562,15 @@ public sealed class Wild3Map
     /// <c>STG/STGMAP.BIN</c> Slice 204 Block 2 (<see cref="WorldMapPinSliceIndex"/>) by <c>MapPinId</c>, returning
     /// each landmark's exact PS2 Filgaia <c>(X, Y, Z)</c> coordinates and retail name (<c>0x002D7158</c>).
     /// </summary>
-    public IReadOnlyList<Wild3WorldMapPin> ResolveWorldMapPins(Wild3Executable executable)
+    public IReadOnlyList<Wild3WorldMapPin> ResolveWorldMapPins(Wild3Executable executable, Wild3EventData? eventData = null)
     {
         if (WorldMapPinSliceIndex >= Slices.Count || executable.WorldMapDirectory.Count == 0) return [];
         IReadOnlyList<Wild3EventPoint> points = EventPoints(Slices[WorldMapPinSliceIndex]);
         var byPin = new Dictionary<int, Wild3EventPoint>(points.Count);
         foreach (Wild3EventPoint ep in points)
             byPin.TryAdd(ep.Entry, ep);
+        Wild3EventImage? overworldImage = eventData is { Images.Count: > 0 } ? eventData.ImageAt(0) : null;
+        Wild3EventVm? vm = overworldImage is not null ? new Wild3EventVm() : null;
         var resolved = new List<Wild3WorldMapPin>(executable.WorldMapDirectory.Count);
         foreach (Wild3WorldMapEntry entry in executable.WorldMapDirectory)
         {
@@ -573,7 +578,10 @@ public sealed class Wild3Map
             string name = entry.LocationNameIndex >= 0 && entry.LocationNameIndex < executable.FilgaiaLocations.Count
                 ? executable.FilgaiaLocations[entry.LocationNameIndex]
                 : $"Pin #{entry.MapPinId}";
-            resolved.Add(new Wild3WorldMapPin(entry, name, ep.X, ep.Y, ep.Z, ep.Heading));
+            Wild3OverworldEntryTarget target = overworldImage is not null && vm is not null
+                ? vm.InspectEntryTarget(overworldImage, entry.MapPinId)
+                : new Wild3OverworldEntryTarget(entry.MapPinId, null);
+            resolved.Add(new Wild3WorldMapPin(entry, name, ep.X, ep.Y, ep.Z, ep.Heading, target.Warp, target.BattleFormationId, target.BattleArenaId));
         }
         return resolved;
     }

@@ -19,6 +19,9 @@ public readonly record struct Wild3EventWarp(
     short Z,
     short Rotation);
 
+/// <summary>Retail overworld landmark entry action decoded from a Stage 0 (<c>STG/STGEVTD.BIN</c>) event script (<c>Op 0x10</c> warp or <c>Op 0x1C</c> battle).</summary>
+public readonly record struct Wild3OverworldEntryTarget(int EntryIndex, Wild3EventWarp? Warp, int BattleFormationId = -1, int BattleArenaId = -1);
+
 /// <summary>A screen fade requested by event opcode <c>0x0F</c>.</summary>
 public readonly record struct Wild3EventFade(sbyte Mode, byte R, byte G, byte B, byte A, byte Frames);
 
@@ -370,8 +373,12 @@ public sealed class Wild3EventVm
                 if (opLen < 0 || pc + 1 + opLen > code.Length) continue;
                 if (op == 0x0E && opLen == 2)
                     hooks.Add(BinaryPrimitives.ReadUInt16LittleEndian(code.Slice(pc + 1, 2)));
-                foreach (int target in ExtractBranchTargets(op, code.Slice(pc + 1, opLen), prog.Origin))
-                    if (target >= 0 && target < code.Length && visited.Add(target)) queue.Enqueue(target);
+                foreach (uint target in ExtractBranchTargets(op, code.Slice(pc + 1, opLen), prog.Origin))
+                    if (target >= prog.Origin && target - prog.Origin < (uint)code.Length)
+                    {
+                        int rel = (int)(target - prog.Origin);
+                        if (visited.Add(rel)) queue.Enqueue(rel);
+                    }
                 int next = pc + 1 + opLen;
                 if (!StopsFallThrough(op) && next < code.Length && visited.Add(next)) queue.Enqueue(next);
             }
@@ -379,6 +386,69 @@ public sealed class Wild3EventVm
         var sorted = new List<ushort>(hooks);
         sorted.Sort();
         return sorted;
+    }
+
+    /// <summary>
+    /// Walks reachable instructions of <paramref name="entryIndex"/> in <paramref name="image"/> using this VM's exact
+    /// opcode layouts and branch targets to decode its retail <c>Op 0x10</c> (<see cref="Wild3EventWarp"/>) or
+    /// <c>Op 0x1C</c> battle encounter (<c>mode == 1</c>).
+    /// </summary>
+    public Wild3OverworldEntryTarget InspectEntryTarget(Wild3EventImage image, int entryIndex)
+    {
+        if (entryIndex < 0 || entryIndex >= image.EventEntries.Count)
+            return new Wild3OverworldEntryTarget(entryIndex, null);
+        ScriptProgram prog = image.ToEventProgram("stage_inspect");
+        ReadOnlySpan<byte> code = prog.Code.Span;
+        int start = prog.Entries[entryIndex];
+        if (start < 0 || start >= code.Length)
+            return new Wild3OverworldEntryTarget(entryIndex, null);
+        var visited = new HashSet<int> { start };
+        var queue = new Queue<int>();
+        queue.Enqueue(start);
+        Wild3EventWarp? firstWarp = null;
+        int battleFormation = -1, battleArena = -1;
+        while (queue.Count > 0)
+        {
+            int pc = queue.Dequeue();
+            if (pc < 0 || pc >= code.Length) continue;
+            byte op = code[pc];
+            ScriptOperandLayout? layout = Opcodes.LayoutOf(op);
+            int opLen = layout?.LengthOf(code[(pc + 1)..]) ?? 0;
+            if (opLen < 0 || pc + 1 + opLen > code.Length) continue;
+            if (op == 0x10 && opLen == 12 && firstWarp is null)
+            {
+                ReadOnlySpan<byte> args = code.Slice(pc + 1, 12);
+                short stageMod = BinaryPrimitives.ReadInt16LittleEndian(args[0..2]);
+                short mapSlice = BinaryPrimitives.ReadInt16LittleEndian(args[2..4]);
+                short x = BinaryPrimitives.ReadInt16LittleEndian(args[4..6]);
+                short y = BinaryPrimitives.ReadInt16LittleEndian(args[6..8]);
+                short z = BinaryPrimitives.ReadInt16LittleEndian(args[8..10]);
+                short rot = BinaryPrimitives.ReadInt16LittleEndian(args[10..12]);
+                if (stageMod > 0 && stageMod < 78)
+                    firstWarp = new Wild3EventWarp(stageMod, mapSlice, x, y, z, rot);
+            }
+            else if (op == 0x1C && opLen == 5 && battleFormation < 0)
+            {
+                ReadOnlySpan<byte> args = code.Slice(pc + 1, 5);
+                short id = BinaryPrimitives.ReadInt16LittleEndian(args[0..2]);
+                short arena = BinaryPrimitives.ReadInt16LittleEndian(args[2..4]);
+                byte mode = args[4];
+                if (mode == 1 && id > 0 && id < 1000)
+                {
+                    battleFormation = id;
+                    battleArena = arena;
+                }
+            }
+            foreach (uint target in ExtractBranchTargets(op, code.Slice(pc + 1, opLen), prog.Origin))
+                if (target >= prog.Origin && target - prog.Origin < (uint)code.Length)
+                {
+                    int rel = (int)(target - prog.Origin);
+                    if (visited.Add(rel)) queue.Enqueue(rel);
+                }
+            int next = pc + 1 + opLen;
+            if (!StopsFallThrough(op) && next < code.Length && visited.Add(next)) queue.Enqueue(next);
+        }
+        return new Wild3OverworldEntryTarget(entryIndex, firstWarp, battleFormation, battleArena);
     }
 
     public ScriptOpcodeScan ScanAll(Wild3EventData eventData)
