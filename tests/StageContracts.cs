@@ -2195,6 +2195,68 @@ public partial class StageContracts : Node
                 }
             }
 
+            // Retail PS2 SShd (SNDN2DRV.IRX) + BD ADPCM sound banks across SYS/SYS.BIN, STG/STGSE.BIN, and BTL/BTLSE.BIN.
+            {
+                byte[] sysBytes = File.ReadAllBytes(Path.Combine(root, "disc", Wild3SfxBank.File));
+                var sysBank = new Wild3SfxBank(sysBytes);
+                if (!sysBank.HasSshd || sysBank.Tracks.Count != 126 || sysBank.ToneCount != 168 || sysBank.CountValidBdToneOffsets() != 168)
+                    throw new InvalidOperationException($"SYS/SYS.BIN SShd mismatch: has={sysBank.HasSshd}, tracks={sysBank.Tracks.Count}, tones={sysBank.ToneCount}, valid={sysBank.CountValidBdToneOffsets()}.");
+                byte[] itemFanfare = sysBank.DecodeTrackPcm16(0x0B);
+                byte[] keyItemFanfare = sysBank.DecodeTrackPcm16(0x0C);
+                if (itemFanfare.Length < 20000 || keyItemFanfare.Length < 60000)
+                    throw new InvalidOperationException($"SYS/SYS.BIN fanfare synthesis too short: 0x800B={itemFanfare.Length}B, 0x800C={keyItemFanfare.Length}B.");
+
+                using FileStream stgSe = File.OpenRead(Path.Combine(root, "disc", Wild3SfxBank.StageSfxFile));
+                Wild3SfxBank fieldShared = Wild3SfxBank.ReadArchiveBankWithExecutableHeader(
+                    program, Wild3SfxBank.StageSfxTableAddress, Wild3SfxBank.StageSfxBankCount,
+                    stgSe, stgSe.Length, Wild3SfxBank.FieldSharedBankIndex, Wild3SfxBank.FieldSharedSshdAddress)
+                    ?? throw new InvalidOperationException("Failed to load STG/STGSE.BIN[104] with SCUS_972.03 0x0044BA3C SShd.");
+                if (!fieldShared.HasSshd || fieldShared.Tracks.Count != 72 || fieldShared.ToneCount != 97 || fieldShared.CountValidBdToneOffsets() != 97)
+                    throw new InvalidOperationException($"Field shared SShd mismatch: tracks={fieldShared.Tracks.Count}, tones={fieldShared.ToneCount}, valid={fieldShared.CountValidBdToneOffsets()}.");
+                if (fieldShared.DecodeTrackPcm16(0x08).Length == 0 || fieldShared.DecodeTrackPcm16(0x41).Length == 0)
+                    throw new InvalidOperationException("Field shared SShd tracks 0x4008 (quake) / 0x4041 (shatter) produced empty PCM.");
+
+                using FileStream btlSe = File.OpenRead(Path.Combine(root, "disc", Wild3SfxBank.BattleSfxFile));
+                Wild3SfxBank btlCore = Wild3SfxBank.ReadArchiveBankWithExecutableHeader(
+                    program, Wild3SfxBank.BattleSfxTableAddress, Wild3SfxBank.BattleSfxBankCount,
+                    btlSe, btlSe.Length, Wild3SfxBank.BattleCoreBankIndex, Wild3SfxBank.BattleCoreSshdAddress)
+                    ?? throw new InvalidOperationException("Failed to load BTL/BTLSE.BIN[1] with SCUS_972.03 0x0044CA9C SShd.");
+                Wild3SfxBank btlMagic = Wild3SfxBank.ReadArchiveBankWithExecutableHeader(
+                    program, Wild3SfxBank.BattleSfxTableAddress, Wild3SfxBank.BattleSfxBankCount,
+                    btlSe, btlSe.Length, Wild3SfxBank.BattleMagicBankIndex, Wild3SfxBank.BattleMagicSshdAddress)
+                    ?? throw new InvalidOperationException("Failed to load BTL/BTLSE.BIN[4] with SCUS_972.03 0x0044DA1C SShd.");
+                if (btlCore.Tracks.Count != 45 || btlCore.ToneCount != 112 || btlCore.CountValidBdToneOffsets() != 112)
+                    throw new InvalidOperationException($"Battle core SShd mismatch: tracks={btlCore.Tracks.Count}, tones={btlCore.ToneCount}, valid={btlCore.CountValidBdToneOffsets()}.");
+                if (btlMagic.Tracks.Count != 24 || btlMagic.ToneCount != 44 || btlMagic.CountValidBdToneOffsets() != 44)
+                    throw new InvalidOperationException($"Battle magic SShd mismatch: tracks={btlMagic.Tracks.Count}, tones={btlMagic.ToneCount}, valid={btlMagic.CountValidBdToneOffsets()}.");
+                if (btlCore.DecodeTrackPcm16(0).Length == 0 || btlMagic.DecodeTrackPcm16(7).Length == 0)
+                    throw new InvalidOperationException("Battle core/magic SShd synthesis produced empty PCM.");
+
+                // Verify Stage 14 (d01.bin) & Stage 15 (d02.bin) Header[4] indirect 0x0001xxxx SFX remap and disc-wide stage SShd pairing.
+                Wild3EventImage d01Img = eventData.Images[14];
+                Wild3EventImage d02Img = eventData.Images[15];
+                if (d01Img.ResolveStageSfxId(0x00010080) != 0x2001 || d02Img.ResolveStageSfxId(0x00010194) != 0x201A)
+                    throw new InvalidOperationException($"Stage Header[4] SFX remap mismatch: d01(0x10080)=0x{d01Img.ResolveStageSfxId(0x00010080):X}, d02(0x10194)=0x{d02Img.ResolveStageSfxId(0x00010194):X}.");
+                int stageSshdBanks = 0;
+                foreach (Wild3EventImage img in eventData.Images)
+                {
+                    for (int slot = 0; slot < 2; slot++)
+                    {
+                        int bIdx = slot == 0 ? img.FirstStage : img.SecondStage;
+                        if (bIdx < 0) continue;
+                        ReadOnlySpan<byte> hdr = img.GetStageSfxHeader(slot);
+                        if (hdr.IsEmpty) continue;
+                        Wild3SfxBank? sb = Wild3SfxBank.ReadArchiveBankWithHeader(
+                            program, Wild3SfxBank.StageSfxTableAddress, Wild3SfxBank.StageSfxBankCount,
+                            stgSe, stgSe.Length, bIdx, hdr);
+                        if (sb is { HasSshd: true, ToneCount: > 0 } && sb.CountValidBdToneOffsets() == sb.ToneCount)
+                            stageSshdBanks++;
+                    }
+                }
+                if (stageSshdBanks < 130)
+                    throw new InvalidOperationException($"Expected >=130 disc-wide stage SShd+STGSE banks with 100% valid BD tone offsets, got {stageSshdBanks}.");
+            }
+
             // Retail Event VM Hooks & Subsystems: verify SCUS_972.03 ItemRecords Flags1 key-item bit (0x40, read by Hook 2129 at 0x1B7D50).
             if ((executable.ItemRecords[0].Flags1 & 0x40) != 0 || (executable.ItemRecords[95].Flags1 & 0x40) == 0)
                 throw new InvalidOperationException("SCUS_972.03 item table key-item bit (Flags1 & 0x40) mismatch for Heal Berry (0) vs Migrant Seal (95).");

@@ -2488,9 +2488,9 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                 int mysticItem = battle.SelectBestMysticItem();
                 int result = mysticItem >= 0 ? battle.PartyMystic(_activeMember, mysticItem, 25) : 0;
                 if (result <= 0) _logLabel.Text = $"{actor.Name} needs 25 FP and a usable berry, Revive Fruit, or remedy for Mystic!";
-                else if (mysticItem == Wild3ItemIds.ReviveFruit) { ShowDamagePopup("MYSTIC REVIVE ALL!", new Color(1f, 0.92f, 0.35f)); PlayBattleSfx(1); CounterAttack($"{actor.Name} casts Mystic Revive Fruit (+{result} total HP)!"); AdvanceMember(); }
-                else if (Wild3World.ResolveStatusCureMask(mysticItem) != Wild3Status.None) { ShowDamagePopup("MYSTIC CURE ALL!", new Color(0.45f, 0.95f, 0.92f)); PlayBattleSfx(1); CounterAttack($"{actor.Name} casts Mystic Remedy (cured {result} allies)!"); AdvanceMember(); }
-                else { ShowDamagePopup($"+{result} HP (MYSTIC)", new Color(0.32f, 0.95f, 0.45f)); PlayBattleSfx(1); CounterAttack($"{actor.Name} casts Mystic (+{result} total party HP)!"); AdvanceMember(); }
+                else if (mysticItem == Wild3ItemIds.ReviveFruit) { ShowDamagePopup("MYSTIC REVIVE ALL!", new Color(1f, 0.92f, 0.35f)); PlayBattleSfx(0x2006); CounterAttack($"{actor.Name} casts Mystic Revive Fruit (+{result} total HP)!"); AdvanceMember(); }
+                else if (Wild3World.ResolveStatusCureMask(mysticItem) != Wild3Status.None) { ShowDamagePopup("MYSTIC CURE ALL!", new Color(0.45f, 0.95f, 0.92f)); PlayBattleSfx(0x2006); CounterAttack($"{actor.Name} casts Mystic Remedy (cured {result} allies)!"); AdvanceMember(); }
+                else { ShowDamagePopup($"+{result} HP (MYSTIC)", new Color(0.32f, 0.95f, 0.45f)); PlayBattleSfx(0x2006); CounterAttack($"{actor.Name} casts Mystic (+{result} total party HP)!"); AdvanceMember(); }
                 RefreshView();
                 return;
             }
@@ -2508,7 +2508,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                 {
                     ShowDamagePopup($"+{sumDmg} HP ({gName.ToUpperInvariant()})", new Color(0.32f, 0.95f, 0.45f));
                     TriggerGuardianSummonFx(gName, medId, 0);
-                    PlayBattleSfx(1);
+                    PlayBattleSfx(0x2007);
                     CounterAttack($"{actor.Name} summons {gName} (+{sumDmg} total party HP)!");
                     AdvanceMember();
                 }
@@ -2526,7 +2526,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                     string affTag = battle.LastElementalAffinity == Wild3Affinity.Weak ? " WEAK!" : battle.LastElementalAffinity == Wild3Affinity.Resist ? " RESIST" : "";
                     ShowDamagePopup($"-{sumDmg} {gName.ToUpperInvariant()}{affTag}", new Color(1f, 0.98f, 0.75f));
                     TriggerGuardianSummonFx(gName, medId, sumDmg);
-                    PlayBattleSfx(1);
+                    PlayBattleSfx(0x2007);
                     string sumLog = $"{actor.Name} summons {gName} for {sumDmg}{affTag}!";
                     if (battle.Outcome == Wild3BattleOutcome.Victory) _logLabel.Text = FormatVictoryText(sumLog);
                     else { EnsureLivingTarget(); CounterAttack(sumLog); AdvanceMember(); }

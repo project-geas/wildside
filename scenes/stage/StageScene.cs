@@ -265,7 +265,8 @@ public partial class StageScene : Node3D
     private static readonly Rect2 ChoiceBand = new(44f, 190f, 88f, 68f);
     private static readonly Vector2 ChoiceWordAt = new(73f, 205f), ChoiceBoxAt = new(70f, 202f), ChoiceBoxSize = new(36f, 20f);
     private const float ChoiceLinePitch = 21f;
-    private Wild3SfxBank? _stageSfxBank;
+    private Wild3SfxBank? _stagePrimarySfxBank;
+    private Wild3SfxBank? _stageSecondarySfxBank;
     private string _campStatus = "";
 
     /// <summary>The room's event points (slice blocks 2 and 3), read when the slice loads.</summary>
@@ -843,7 +844,6 @@ public partial class StageScene : Node3D
     private Wild3EventImage? _eventImage;
     private float _waitSeconds;
     private int _shownMessageCount;
-    private int _playedSoundCount;
     private AudioDirector? _audio;
     private PanelContainer? _campPanel;
     private Label? _campLabel;
@@ -1848,7 +1848,8 @@ public partial class StageScene : Node3D
             + $"{field}{pieces} {scenarios}{areaMeshes} The stage stands in {slice}. {maps} {player} {messages} The disc holds {StageNames.Count} stages.";
 
         // The retail 36-opcode event VM (0x00..0x23): scan all 78 stage images and run entry 0 of this stage.
-        _stageSfxBank = _content.LoadStageSfxBank(Stage.Index);
+        _stagePrimarySfxBank = _content.LoadStageSfxBank(eventImage, 0);
+        _stageSecondarySfxBank = _content.LoadStageSfxBank(eventImage, 1);
         if (!preserveLiveEvent)
         {
             var eventVm = new Wild3EventVm(_content.World, catalog: _content.Catalog, itemRecords: _content.Executable?.ItemRecords);
@@ -4407,7 +4408,7 @@ public partial class StageScene : Node3D
             formation => _content.Executable?.FormationMonsters(formation) ?? [],
             _content.Executable,
             _content.LoadMonsterForms,
-            id => _content.LoadSfxClip(id),
+            id => _content.ResolveRetailSfxClip(id, _eventImage, _stagePrimarySfxBank, _stageSecondarySfxBank),
             () => _content.EffectiveBgmVolumeLinear,
             () => _content.EffectiveSfxVolumeLinear);
         WireCutsceneHostEvents(_eventHost);
@@ -4434,16 +4435,9 @@ public partial class StageScene : Node3D
             if (camera.FollowActor >= 0) _field.FollowCamera("0");
             else _field.SetCameraPoint(CameraPart.Eye, false, new Vector3(camera.X, camera.Height, camera.Z));
         };
-        _eventHost.BgmRequested += trackId =>
-        {
-            if (_audio is null) return;
-            if (trackId >= 0 && trackId < Wild3BgmArchive.TrackCount && _content.LoadBgmTrack(trackId) is { } bgm)
-                _audio.PlayMusic(bgm, $"bgm:{trackId}", _content.EffectiveBgmVolumeLinear);
-        };
         _eventMachine = vm.Create(_eventHost, 512, 4096);
         _waitSeconds = 0f;
         _shownMessageCount = 0;
-        _playedSoundCount = 0;
         if (_dialoguePanel is not null) _dialoguePanel.Visible = false;
         vm.Start(_eventMachine, stage, eventIndex, StageName);
         StepLiveEvent();
@@ -5213,28 +5207,6 @@ public partial class StageScene : Node3D
         {
             _shownMessageCount = host.ShownMessages.Count;
             PresentMessage(host.ShownMessages[^1]);
-        }
-        while (_playedSoundCount < host.PlayedSounds.Count)
-        {
-            WildArmsSound snd = host.PlayedSounds[_playedSoundCount++];
-            if (snd.Bank == 0)
-            {
-                AudioStreamWav? clip = null;
-                if (_stageSfxBank is { Clips.Count: > 0 } stageBank)
-                {
-                    byte[] pcm = stageBank.DecodeClipPcm16(Math.Abs(snd.Sound) % stageBank.Clips.Count);
-                    if (pcm.Length > 0)
-                        clip = new AudioStreamWav { Format = AudioStreamWav.FormatEnum.Format16Bits, Stereo = false, MixRate = Wild3SfxBank.DefaultSampleRate, Data = pcm };
-                }
-                if (clip is null && _content.SfxBank is { Clips.Count: > 0 } sfxBank)
-                    clip = _content.LoadSfxClip(Math.Abs(snd.Sound) % sfxBank.Clips.Count);
-                PlaySfxClip(clip);
-            }
-            else if (snd.Bank == 1 && snd.Sound >= 0 && snd.Sound < Wild3BgmArchive.TrackCount)
-            {
-                if (_audio is not null && _content.LoadBgmTrack(snd.Sound, maxSeconds: 0) is { } stream)
-                    _audio.PlayMusic(stream, $"bgm:{snd.Sound}", _content.EffectiveBgmVolumeLinear);
-            }
         }
 
         if (host.ActiveBattle is { } scriptBattle && scriptBattle.FormationId != _launchedBattleFormation)

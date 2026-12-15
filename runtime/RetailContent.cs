@@ -53,11 +53,17 @@ public partial class RetailContent : Node
     /// <summary>The retail gameplay catalogs (party names, 442 monsters, 1,024 skills, 256 items) read from <c>SCUS_972.03</c>.</summary>
     public Wild3Catalog? Catalog { get; private set; }
 
-    /// <summary>The system sound effects bank (<c>SYS/SYS.BIN</c> block 12, 37 PS2 SPU2 ADPCM clips).</summary>
+    /// <summary>Slot 0 (<c>0x8000</c>): system UI &amp; fanfare sound effects bank (<c>SYS/SYS.BIN</c> block 12 <c>SShd</c> + <c>BD</c>, 126 tracks).</summary>
     public Wild3SfxBank? SfxBank { get; private set; }
 
-    /// <summary>The primary battle sound effects bank (<c>BTL/BTLSE.BIN</c> bank 0).</summary>
+    /// <summary>Slot 1 (<c>0x4000</c> on field): shared field SFX bank (<c>STG/STGSE.BIN[104]</c> + <c>SCUS_972.03 0x0044BA3C</c>, 72 tracks).</summary>
+    public Wild3SfxBank? FieldSharedSfxBank { get; private set; }
+
+    /// <summary>Slot 1 (<c>0x4000</c> in battle): core battle SFX bank (<c>BTL/BTLSE.BIN[1]</c> + <c>SCUS_972.03 0x0044CA9C</c>, 45 tracks).</summary>
     public Wild3SfxBank? BattleSfxBank { get; private set; }
+
+    /// <summary>Slot 2 (<c>0x2000</c> in battle): Arcana/Force/effect battle SFX bank (<c>BTL/BTLSE.BIN[4]</c> + <c>SCUS_972.03 0x0044DA1C</c>, 24 tracks).</summary>
+    public Wild3SfxBank? BattleMagicSfxBank { get; private set; }
 
     /// <summary>The battle monster archive (<c>BTL/BTLMON.BIN</c>, 440 monsters) indexed from <c>SCUS_972.03</c>.</summary>
     public Wild3MonsterArchive? Monsters { get; private set; }
@@ -157,7 +163,10 @@ public partial class RetailContent : Node
         Bgm = null;
         Catalog = null;
         SfxBank = null;
+        FieldSharedSfxBank = null;
         BattleSfxBank = null;
+        BattleMagicSfxBank = null;
+        _sfxTrackCache.Clear();
         Monsters = null;
         FieldModels = null;
         BattleArenas = null;
@@ -192,8 +201,25 @@ public partial class RetailContent : Node
             Catalog.EnsureDefaultParty(World);
             string sysFile = installation.InstalledFile(Wild3SfxBank.File);
             if (File.Exists(sysFile)) SfxBank = new Wild3SfxBank(File.ReadAllBytes(sysFile));
+            string stgSeFile = installation.InstalledFile(Wild3SfxBank.StageSfxFile);
+            if (File.Exists(stgSeFile))
+            {
+                using FileStream s = File.OpenRead(stgSeFile);
+                FieldSharedSfxBank = Wild3SfxBank.ReadArchiveBankWithExecutableHeader(
+                    executable, Wild3SfxBank.StageSfxTableAddress, Wild3SfxBank.StageSfxBankCount,
+                    s, s.Length, Wild3SfxBank.FieldSharedBankIndex, Wild3SfxBank.FieldSharedSshdAddress);
+            }
             string btlSeFile = installation.InstalledFile(Wild3SfxBank.BattleSfxFile);
-            if (File.Exists(btlSeFile)) { using FileStream s = File.OpenRead(btlSeFile); BattleSfxBank = Wild3SfxBank.ReadArchiveBank(executable, Wild3SfxBank.BattleSfxTableAddress, Wild3SfxBank.BattleSfxBankCount, s, s.Length, 0); }
+            if (File.Exists(btlSeFile))
+            {
+                using FileStream s = File.OpenRead(btlSeFile);
+                BattleSfxBank = Wild3SfxBank.ReadArchiveBankWithExecutableHeader(
+                    executable, Wild3SfxBank.BattleSfxTableAddress, Wild3SfxBank.BattleSfxBankCount,
+                    s, s.Length, Wild3SfxBank.BattleCoreBankIndex, Wild3SfxBank.BattleCoreSshdAddress);
+                BattleMagicSfxBank = Wild3SfxBank.ReadArchiveBankWithExecutableHeader(
+                    executable, Wild3SfxBank.BattleSfxTableAddress, Wild3SfxBank.BattleSfxBankCount,
+                    s, s.Length, Wild3SfxBank.BattleMagicBankIndex, Wild3SfxBank.BattleMagicSshdAddress);
+            }
             string monFile = installation.InstalledFile(Wild3MonsterArchive.File);
             if (File.Exists(monFile)) Monsters = new Wild3MonsterArchive(executable, new FileInfo(monFile).Length);
             string stgOutFile = Path.Combine(GlobalRoot, RetailInstallation.DiscFolder, Wild3FieldModelArchive.FieldOutFile);
@@ -1344,29 +1370,87 @@ public partial class RetailContent : Node
         return Wild3SfxBank.ReadArchiveBank(exeBytes, Wild3SfxBank.BattleSfxTableAddress, Wild3SfxBank.BattleSfxBankCount, stream, stream.Length, bankIndex);
     }
 
-    public Wild3SfxBank? LoadStageSfxBank(int stageIndex)
+    private readonly Dictionary<(Wild3SfxBank Bank, int Track), AudioStreamWav?> _sfxTrackCache = [];
+
+    public Wild3SfxBank? LoadStageSfxBank(int bankIndex)
     {
         string stgSePath = Path.Combine(GlobalRoot, RetailInstallation.DiscFolder, Wild3SfxBank.StageSfxFile);
         if (LoadExecutableBytes() is not { } exe || !File.Exists(stgSePath)) return null;
         using FileStream s = File.OpenRead(stgSePath);
-        int idx = Math.Clamp(stageIndex, 0, Wild3SfxBank.StageSfxBankCount - 1);
+        int idx = Math.Clamp(bankIndex, 0, Wild3SfxBank.StageSfxBankCount - 1);
         return Wild3SfxBank.ReadArchiveBank(exe, Wild3SfxBank.StageSfxTableAddress, Wild3SfxBank.StageSfxBankCount, s, s.Length, idx);
     }
 
-    private static AudioStreamWav? DecodeSfxClip(Wild3SfxBank? bank, int clipIndex)
+    /// <summary>
+    /// Loads a stage's primary (<paramref name="slot"/> 0: <c>Header[5]</c> + <c>Header[7]</c> <c>SShd</c>, Slot 2
+    /// <c>0x2000</c>) or secondary (<paramref name="slot"/> 1: <c>Header[6]</c> + <c>Header[8]</c> <c>SShd</c>,
+    /// Slot 3 <c>0x1000</c>) sound bank from <c>STG/STGSE.BIN</c> (<c>SCUS_972.03 0x0016466C..0x001646BC</c>).
+    /// </summary>
+    public Wild3SfxBank? LoadStageSfxBank(Wild3EventImage eventImage, int slot)
     {
-        if (bank is null) return null;
-        byte[] pcm = bank.DecodeClipPcm16(clipIndex);
-        return pcm.Length == 0
-            ? null
-            : new AudioStreamWav { Data = pcm, Format = AudioStreamWav.FormatEnum.Format16Bits, MixRate = Wild3SfxBank.DefaultSampleRate, Stereo = false };
+        int bankIndex = slot == 0 ? eventImage.FirstStage : slot == 1 ? eventImage.SecondStage : -1;
+        if (bankIndex < 0 || bankIndex >= Wild3SfxBank.StageSfxBankCount) return null;
+        string stgSePath = Path.Combine(GlobalRoot, RetailInstallation.DiscFolder, Wild3SfxBank.StageSfxFile);
+        if (LoadExecutableBytes() is not { } exe || !File.Exists(stgSePath)) return null;
+        using FileStream s = File.OpenRead(stgSePath);
+        ReadOnlySpan<byte> sshd = eventImage.GetStageSfxHeader(slot);
+        return Wild3SfxBank.ReadArchiveBankWithHeader(
+            exe, Wild3SfxBank.StageSfxTableAddress, Wild3SfxBank.StageSfxBankCount, s, s.Length, bankIndex, sshd);
     }
 
-    /// <summary>Decodes one battle sound effect clip from <c>BTL/BTLSE.BIN</c> bank 0 into a mono <see cref="AudioStreamWav"/>.</summary>
-    public AudioStreamWav? LoadBattleSfxClip(int clipIndex) =>
-        BattleSfxBank is { Clips.Count: > 0 } bank ? DecodeSfxClip(bank, Math.Abs(clipIndex) % bank.Clips.Count) : null;
+    private AudioStreamWav? DecodeSfxTrack(Wild3SfxBank? bank, int trackIndex)
+    {
+        if (bank is null) return null;
+        var key = (bank, trackIndex);
+        if (_sfxTrackCache.TryGetValue(key, out AudioStreamWav? cached)) return cached;
+        byte[] pcm = bank.HasSshd ? bank.DecodeTrackPcm16(trackIndex) : bank.DecodeClipPcm16(trackIndex);
+        AudioStreamWav? wav = pcm.Length == 0
+            ? null
+            : new AudioStreamWav { Data = pcm, Format = AudioStreamWav.FormatEnum.Format16Bits, MixRate = Wild3SfxBank.DefaultSampleRate, Stereo = false };
+        _sfxTrackCache[key] = wav;
+        return wav;
+    }
 
-    public AudioStreamWav? LoadSfxClip(int clipIndex) => DecodeSfxClip(SfxBank, clipIndex);
+    /// <summary>
+    /// Resolves and synthesizes any retail PS2 SFX ID (<c>SCUS_972.03 0x001A0940</c>): remaps <c>0x0001xxxx</c>
+    /// through <paramref name="stageImage"/>'s <c>Header[4]</c> table onto Slot 2 (<c>| 0x2000</c>), then dispatches
+    /// across Slot 0 (<c>0x8000</c> SYS), Slot 1 (<c>0x4000</c> Field Shared / Battle Core), Slot 2 (<c>0x2000</c>
+    /// Stage Primary / Battle Magic), and Slot 3 (<c>0x1000</c> Stage Secondary).
+    /// </summary>
+    public AudioStreamWav? ResolveRetailSfxClip(
+        int sfxId,
+        Wild3EventImage? stageImage = null,
+        Wild3SfxBank? stagePrimaryBank = null,
+        Wild3SfxBank? stageSecondaryBank = null,
+        bool inBattle = false)
+    {
+        int resolved = stageImage is not null ? stageImage.ResolveStageSfxId(sfxId) : sfxId;
+        if (resolved < 0) return null;
+        int track = resolved & 0xFF;
+
+        if ((resolved & 0x8000) != 0)
+            return DecodeSfxTrack(SfxBank, track);
+        if ((resolved & 0x4000) != 0)
+            return DecodeSfxTrack(inBattle ? BattleSfxBank : FieldSharedSfxBank, track);
+        if ((resolved & 0x2000) != 0)
+            return inBattle
+                ? DecodeSfxTrack(BattleMagicSfxBank, track)
+                : DecodeSfxTrack(stagePrimaryBank, track) ?? DecodeSfxTrack(stageSecondaryBank, track) ?? DecodeSfxTrack(FieldSharedSfxBank, track);
+        if ((resolved & 0x1000) != 0)
+            return DecodeSfxTrack(stageSecondaryBank, track) ?? DecodeSfxTrack(stagePrimaryBank, track);
+
+        // Plain low track index (0..125): route to active battle core or system UI bank.
+        Wild3SfxBank? defaultBank = inBattle ? BattleSfxBank : SfxBank;
+        return DecodeSfxTrack(defaultBank, track);
+    }
+
+    /// <summary>Decodes one battle sound effect track from <c>BTL/BTLSE.BIN</c> core (<c>0x4000</c>) or magic (<c>0x2000</c>) bank.</summary>
+    public AudioStreamWav? LoadBattleSfxClip(int sfxOrTrackId) =>
+        ResolveRetailSfxClip(sfxOrTrackId, inBattle: true);
+
+    /// <summary>Decodes one system UI/fanfare sound effect track from <c>SYS/SYS.BIN</c> block 12 <c>SShd</c>.</summary>
+    public AudioStreamWav? LoadSfxClip(int trackIndex) =>
+        DecodeSfxTrack(SfxBank, trackIndex);
 
     private readonly Dictionary<(int Slice, int BucketX, int BucketZ), ArrayMesh?> _stageArenaMeshCache = [];
     private readonly Dictionary<int, ArrayMesh?> _overworldLandmarkMeshCache = [];
@@ -1595,6 +1679,7 @@ public partial class RetailContent : Node
         _stageTextureMapCache.Clear();
         _cachedMap = null;
         _bgmCache.Clear();
+        _sfxTrackCache.Clear();
         _icons.Clear();
         _commandIcons.Clear();
         _battleCameraCache.Clear();

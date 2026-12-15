@@ -168,10 +168,11 @@ instruction's length is known before it is read and needs no table of lengths. T
 tells a record from an empty slot: the disc writes four zero bytes where a program has nothing to say, and the byte
 that ends such a slot is `0x00` rather than `0x7F`.
 
-## The retail's own scripts
+## The `SShd` blocks (`SNDN2DRV.IRX` PS2 sound headers)
 
-The retail executable holds a script system of its own, and it is not the disc's four-byte records. The system looks for
-the four bytes `SShd` — the script headers the disc holds — and a script's entry is **128 bytes** long: the runner takes
+> **Resolved**: The `SShd` blocks across `SYS/SYS.BIN` (1), `SCUS_972.03` (4), `STG/STGEVTD.BIN` (133 valid stage headers paired with `Header[5]`/`Header[6]` in `STG/STGSE.BIN`), `BTL/BTLODT.BIN` (128), and `BTL/BTLMON.BIN` (827) are Sony PS2 `SNDN2DRV.IRX` sequenced SFX headers (`.HD`), not a second event script language. They are decoded and synthesized directly by `Wild3SfxBank`.
+
+Historically during initial disc exploration, the four bytes `SShd` were catalogued as: and a script's entry is **128 bytes** long: the runner takes
 an entry number of `0` to `0x7F` and a second number below `0x80`, and it walks the header's own tree of halfword
 indexes to find the entry. The blocks the disc holds are **not** empty. Every script of the disc lays its own data out the same way: eighty-eight
 bytes of `0xFF`, then a ramp of counting bytes — `0x00`, `0x00`, `0x00` and `0x01` to `0x7F` — then a run of halfword

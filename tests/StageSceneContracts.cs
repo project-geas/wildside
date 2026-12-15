@@ -2999,6 +2999,22 @@ public partial class StageSceneContracts : Node
             if (landmarkOutpost is null || landmarkOutpost.GetSurfaceCount() < 1)
                 throw new InvalidOperationException("LoadOverworldLandmarkMesh(7) did not decode retail STG/STGMAP.BIN slice-0 landmark geometry.");
 
+            // Retail 4-slot PS2 SShd SFX routing (SYS 0x8000, Field Shared 0x4000, Stage Primary/Secondary 0x2000/0x1000, Battle Core/Magic).
+            if (content.SfxBank is not { HasSshd: true } || content.FieldSharedSfxBank is not { HasSshd: true }
+                || content.BattleSfxBank is not { HasSshd: true } || content.BattleMagicSfxBank is not { HasSshd: true })
+                throw new InvalidOperationException("RetailContent did not initialize all 4 retail SShd sound banks.");
+            Wild3EventImage d01EventImg = content.Interpreter!.EventData.Images[14];
+            Wild3SfxBank? d01Slot2 = content.LoadStageSfxBank(d01EventImg, 0);
+            Wild3SfxBank? d01Slot3 = content.LoadStageSfxBank(d01EventImg, 1);
+            if (d01Slot2 is not { HasSshd: true } || d01Slot3 is not { HasSshd: true })
+                throw new InvalidOperationException("RetailContent.LoadStageSfxBank(d01, 0/1) did not load STGSE[26/27] + Header[7/8] SShd.");
+            if (content.ResolveRetailSfxClip(0x800C) is null
+                || content.ResolveRetailSfxClip(0x4008) is null
+                || content.ResolveRetailSfxClip(0x00010080, d01EventImg, d01Slot2, d01Slot3) is null
+                || content.ResolveRetailSfxClip(0x4000, inBattle: true) is null
+                || content.ResolveRetailSfxClip(0x2007, inBattle: true) is null)
+                throw new InvalidOperationException("RetailContent.ResolveRetailSfxClip failed across one of the 4 retail PS2 SFX slots.");
+
             GD.Print("STAGE_SCENE_CONTRACTS_OK: the colour table, the stage containers, the world map and the field the game enters read from the installed disc");
             GetTree().Quit(0);
         }
