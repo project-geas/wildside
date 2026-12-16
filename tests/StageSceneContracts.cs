@@ -4459,6 +4459,26 @@ public partial class StageSceneContracts : Node
                 accBtl._UnhandledInput(new InputEventAction { Action = "ps_cross", Pressed = true });  // Cancel Accelerator -> back to ForceSubMenu
                 if (accBtl.IsAcceleratorFollowUpActive || accBtl.ActiveBattleUiModeName != "ForceSubMenu")
                     throw new InvalidOperationException($"Jet Accelerator Cross cancel failed: active={accBtl.IsAcceleratorFollowUpActive} mode={accBtl.ActiveBattleUiModeName}.");
+                // Verify interactive multi-shot GatlingTargetSelect (SCUS_972.03 0x002EF610 / MenuHelps[34]: End Gatling selection.)
+                // Currently back in Jet ForceSubMenu (row 0 = Accelerator, row 1 = Gatling)
+                rcHelp.World.Party[jetSlot].Fp = 100;
+                rcHelp.World.Party[jetSlot].Bullets = rcHelp.World.Party[jetSlot].MaxBullets;
+                accBtl._UnhandledInput(new InputEventAction { Action = "ps_down", Pressed = true });   // Highlight Gatling
+                accBtl._UnhandledInput(new InputEventAction { Action = "ps_circle", Pressed = true }); // Enter GatlingTargetSelect
+                if (accBtl.ActiveBattleUiModeName != "GatlingTargetSelect" || accBtl.GatlingMaxShots < 2 || accBtl.GatlingQueuedShotCount != 0
+                    || !accBtl.SubMenuHeaderText.Contains("GATLING", StringComparison.Ordinal))
+                    throw new InvalidOperationException($"GatlingTargetSelect entry mismatch: mode={accBtl.ActiveBattleUiModeName} max={accBtl.GatlingMaxShots} q={accBtl.GatlingQueuedShotCount} hdr='{accBtl.SubMenuHeaderText}'.");
+                accBtl._UnhandledInput(new InputEventAction { Action = "ps_circle", Pressed = true }); // Queue shot 1
+                if (accBtl.GatlingQueuedShotCount != 1)
+                    throw new InvalidOperationException($"GatlingTargetSelect shot 1 queue failed: q={accBtl.GatlingQueuedShotCount}.");
+                accBtl._UnhandledInput(new InputEventAction { Action = "ps_cross", Pressed = true });  // Undo shot 1
+                if (accBtl.GatlingQueuedShotCount != 0 || accBtl.ActiveBattleUiModeName != "GatlingTargetSelect")
+                    throw new InvalidOperationException($"GatlingTargetSelect undo shot failed: q={accBtl.GatlingQueuedShotCount} mode={accBtl.ActiveBattleUiModeName}.");
+                int queuedBeforeGat = accBtl.QueuedCommandCount;
+                accBtl._UnhandledInput(new InputEventAction { Action = "ps_circle", Pressed = true }); // Queue 1 shot
+                accBtl._UnhandledInput(new InputEventAction { Action = "ps_square", Pressed = true }); // End Gatling selection (0x002EF610) with 1 shot!
+                if (accBtl.ActiveBattleUiModeName == "GatlingTargetSelect" || (accBtl.QueuedCommandCount <= queuedBeforeGat && !accBtl.IsExecutingRound))
+                    throw new InvalidOperationException($"GatlingTargetSelect End selection failed: mode={accBtl.ActiveBattleUiModeName} q={accBtl.QueuedCommandCount} exec={accBtl.IsExecutingRound}.");
                 RemoveChild(accBtl);
                 accBtl.Free();
             }

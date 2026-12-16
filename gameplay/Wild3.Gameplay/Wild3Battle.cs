@@ -82,7 +82,7 @@ public readonly record struct Wild3VehicleActionOutcome(
     string Summary);
 
 /// <summary>One party member's queued command for an RFX-ordered battle round.</summary>
-public readonly record struct Wild3QueuedCommand(int MemberIndex, Wild3BattleCommandKind Kind, int TargetIndex = 0, int Param = 0, int AllyTargetIndex = -1, Wild3Element ElementOverride = Wild3Element.None, bool Accelerated = false);
+public readonly record struct Wild3QueuedCommand(int MemberIndex, Wild3BattleCommandKind Kind, int TargetIndex = 0, int Param = 0, int AllyTargetIndex = -1, Wild3Element ElementOverride = Wild3Element.None, bool Accelerated = false, IReadOnlyList<int>? GatlingTargets = null);
 
 /// <summary>Full retail stat &amp; affinity readout produced by <see cref="Wild3Battle.AnalyzeEnemy"/>.</summary>
 public readonly record struct Wild3EnemyAnalysis(
@@ -771,8 +771,14 @@ public sealed class Wild3Battle
                     case Wild3BattleCommandKind.Gatling:
                     {
                         if (enemyTarget < 0) break;
-                        int dmg = PartyGatling(turnActor.Index, enemyTarget, cmd.Param > 0 ? cmd.Param : 25);
-                        if (dmg > 0) roundLog.Add($"{actor.Name} unleashed {skillLabel("Gatling")} on {Enemies[enemyTarget].Name} for {dmg}!");
+                        int dmg = cmd.GatlingTargets is { Count: > 0 }
+                            ? PartyRetailGatlingTargets(turnActor.Index, cmd.GatlingTargets)
+                            : PartyRetailGatling(turnActor.Index, enemyTarget, cmd.Param > 0 ? cmd.Param : null);
+                        if (dmg > 0)
+                        {
+                            string suffix = LastFinestArtsTriggered ? " -> FINEST ARTS" : "";
+                            roundLog.Add($"{actor.Name} unleashed {skillLabel("Gatling")}{suffix} for {dmg}!");
+                        }
                         break;
                     }
                     case Wild3BattleCommandKind.LockOn:
@@ -2236,6 +2242,88 @@ public sealed class Wild3Battle
         target.LastAttackerMemberIndex = memberIndex;
         ClearLastEnemyCounter();
         if (target.Alive) TryTriggerEnemyCounter(enemyIndex, memberIndex, incomingCategory: 0, attached, incomingActionId: 0, hitLanded: totalDamage > 0);
+        Turn++;
+        EvaluateOutcome();
+        return totalDamage;
+    }
+
+    /// <summary>
+    /// Retail multi-target <c>Gatling</c> (<c>SCUS_972.03 0x002EF610</c> / <c>0x00222980</c>): fires each queued bullet
+    /// against its chosen enemy target (redirecting to the first living foe if an earlier shot defeated that target),
+    /// deducting <see cref="RetailGatlingFpPerBullet"/> per shot and auto-chaining <c>#26 Finest Arts</c> on a 100-FP
+    /// empty-clip burst against the last surviving target.
+    /// </summary>
+    public int PartyRetailGatlingTargets(int memberIndex, IReadOnlyList<int> targetEnemyIndices)
+    {
+        if (targetEnemyIndices is null || targetEnemyIndices.Count == 0) return 0;
+        if (!TryResolvePartyMember(memberIndex, out Wild3PartyMember actor) || actor.Bullets <= 0) return 0;
+        int firstLiving = FirstLivingEnemyIndex();
+        if (firstLiving < 0) return 0;
+        int drifter = ResolveDrifterIndex(actor, memberIndex);
+        int fpPerBullet = RetailGatlingFpPerBullet(drifter, actor.WeightLevel);
+        int maxShots = RetailGatlingShotCount(actor.Fp, actor.Bullets, drifter, actor.WeightLevel);
+        int shots = Math.Min(targetEnemyIndices.Count, maxShots);
+        if (shots <= 0) return 0;
+
+        _invisible.Remove(memberIndex);
+        LastAttackDefNull = false;
+        LastAutoReloadTriggered = false;
+        LastFinestArtsTriggered = false;
+        bool startedAtFullFp = actor.Fp >= 100;
+        actor.Bullets -= shots;
+        actor.Fp -= shots * fpPerBullet;
+
+        int effAtk = actor.Attack + MediumBonus(actor).Atp + SandcraftAttackBonus(memberIndex) + LombardiaAtpBonus();
+        bool defNull = TryRollDefNull(actor);
+        bool hyper = _hyper.Remove(memberIndex);
+        bool inspired = _inspired.Contains(memberIndex);
+        bool valiant = _valiantBuff.Contains(memberIndex);
+        int sosRank = actor.IsInSos ? actor.SosPowerBoostRank : 0;
+        int valiantBonus = valiant ? Math.Max(0, actor.MaxHp - actor.Hp) : 0;
+        int shotPower = AttackPower + Math.Max(0, actor.AttackerRank);
+        Wild3Element attached = GetAttachedElement(memberIndex);
+
+        int totalDamage = 0;
+        int lastTargetIdx = firstLiving;
+        for (int s = 0; s < shots; s++)
+        {
+            int tIdx = ResolveLivingEnemyTarget(targetEnemyIndices[s]);
+            if (tIdx < 0) break;
+            lastTargetIdx = tIdx;
+            Wild3Enemy target = Enemies[tIdx];
+            int effDef = defNull ? 0 : (target.DefenseHalved ? target.Defense / 2 : target.Defense);
+            int shotDmg = Math.Max(0, effAtk * shotPower - effDef) * (80 + _random.Next(40)) / 100;
+            if (inspired) shotDmg = shotDmg * 3 / 2;
+            shotDmg = RetailAdditiveDamageBonus(shotDmg, hyper, sosRank, actor.IsInSos, valiantBonus);
+            if (attached != Wild3Element.None)
+            {
+                shotDmg = ApplyElementalHit(shotDmg, attached, target, actor.WeaknessRank);
+                if (!target.Alive)
+                {
+                    ushort killBits = ElementBitsOf(attached);
+                    if (killBits != 0) _elementalKillBits[tIdx] = killBits;
+                }
+            }
+            else shotDmg = ApplyEnemyDamage(target, shotDmg, wakeSleep: true);
+            totalDamage += shotDmg;
+            target.LastAttackerMemberIndex = memberIndex;
+        }
+
+        int finalIdx = ResolveLivingEnemyTarget(lastTargetIdx);
+        if (startedAtFullFp && actor.Bullets == 0 && actor.FinestArtsRank > 0 && finalIdx >= 0 && Enemies[finalIdx].Alive)
+        {
+            LastFinestArtsTriggered = true;
+            actor.Fp = 0;
+            int faBase = RetailFinestArtsBaseDamage(effAtk, shotPower, actor.FinestArtsRank) * (80 + _random.Next(40)) / 100;
+            int faDmg = ApplyArmDamageModifiers(memberIndex, actor, Math.Max(1, faBase), hyper);
+            totalDamage += ApplyEnemyDamage(Enemies[finalIdx], faDmg, wakeSleep: true);
+        }
+
+        TotalDamageDealt += totalDamage;
+        TryAutoReload(actor);
+        ClearLastEnemyCounter();
+        if (finalIdx >= 0 && Enemies[finalIdx].Alive)
+            TryTriggerEnemyCounter(finalIdx, memberIndex, incomingCategory: 0, attached, incomingActionId: 0, hitLanded: totalDamage > 0);
         Turn++;
         EvaluateOutcome();
         return totalDamage;
