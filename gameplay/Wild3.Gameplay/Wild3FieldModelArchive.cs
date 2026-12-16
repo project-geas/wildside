@@ -172,7 +172,11 @@ public sealed class Wild3FieldModelArchive
         byte[] rgba = new byte[256 * 256 * 4];
         for (int i = 0; i < 65536; i++)
         {
-            int p = indices[i] * 4;
+            int ci = indices[i];
+            int blk = ci & 0x18;
+            if (blk == 0x08) ci += 8;
+            else if (blk == 0x10) ci -= 8;
+            int p = ci * 4;
             int d = i * 4;
             rgba[d] = palette1024[p];
             rgba[d + 1] = palette1024[p + 1];

@@ -1453,7 +1453,44 @@ public sealed class Wild3MonsterArchive
         if (anm.Length >= 16 && anm[0] == (byte)'2' && anm[1] == (byte)'1' && anm[2] == (byte)'3')
             animFrames = BinaryPrimitives.ReadUInt16LittleEndian(anm.AsSpan(6, 2));
 
-        int count = animFrames > 2 ? Math.Clamp(sampleCount, 1, 12) : 1;
+        uint drawFlag = pDraw + 20 <= stgObjBytes.Length
+            ? BinaryPrimitives.ReadUInt32LittleEndian(stgObjBytes.AsSpan(pDraw + 16, 4))
+            : 0u;
+        bool riggedAnimated = drawFlag == 1 && animFrames > 2;
+        if (!riggedAnimated)
+        {
+            Wild3StageMesh stageMesh = Wild3StageMesh.Read(mesh);
+            if (stageMesh.TriangleCount > 0)
+            {
+                var verts = new Wild3MonsterVertex[stageMesh.Corners.Count];
+                for (int i = 0; i < stageMesh.Corners.Count; i++)
+                {
+                    Wild3StageMesh.Corner c = stageMesh.Corners[i];
+                    verts[i] = new Wild3MonsterVertex(c.Place.X, -c.Place.Y, c.Place.Z, 0f, 1f, 0f, c.Texture.X, c.Texture.Y, 0);
+                }
+                var idx = new int[stageMesh.Triangles.Count];
+                for (int i = 0; i < idx.Length; i++) idx[i] = stageMesh.Triangles[i];
+                // Compute smooth per-vertex normals from triangle faces.
+                var acc = new Vector3[verts.Length];
+                for (int t = 0; t + 2 < idx.Length; t += 3)
+                {
+                    int i0 = idx[t], i1 = idx[t + 1], i2 = idx[t + 2];
+                    var v0 = new Vector3(verts[i0].X, verts[i0].Y, verts[i0].Z);
+                    var v1 = new Vector3(verts[i1].X, verts[i1].Y, verts[i1].Z);
+                    var v2 = new Vector3(verts[i2].X, verts[i2].Y, verts[i2].Z);
+                    Vector3 n = Vector3.Cross(v1 - v0, v2 - v0);
+                    if (n.LengthSquared() > 1e-8f) { n = Vector3.Normalize(n); acc[i0] += n; acc[i1] += n; acc[i2] += n; }
+                }
+                for (int i = 0; i < verts.Length; i++)
+                {
+                    Vector3 n = acc[i].LengthSquared() > 1e-8f ? Vector3.Normalize(acc[i]) : Vector3.UnitY;
+                    verts[i] = verts[i] with { Nx = n.X, Ny = n.Y, Nz = n.Z };
+                }
+                return [new Wild3MonsterMesh(objectIndex, verts, idx, stageMesh.Pieces.Count)];
+            }
+            return [];
+        }
+        int count = Math.Clamp(sampleCount, 1, 12);
         var frames = new List<Wild3MonsterMesh>(count);
         for (int f = 0; f < count; f++)
         {
