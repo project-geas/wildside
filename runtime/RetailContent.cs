@@ -184,6 +184,9 @@ public partial class RetailContent : Node
         OverworldAnimations = null;
         _cachedMap = null;
         _stageTextureMapCache.Clear();
+        _celSketchPass = null;
+        _celSketchShader = null;
+        _celSketchAlphaShader = null;
         try
         {
             var installation = new RetailInstallation(GlobalRoot);
@@ -1141,6 +1144,102 @@ public partial class RetailContent : Node
     private ImageTexture? _battleGlowLightTex;
     private ImageTexture? _battleSkyIceTex;
     private readonly Dictionary<int, ImageTexture?> _sysOverlaySheets = [];
+    private Shader? _celSketchShader;
+    private Shader? _celSketchAlphaShader;
+    private ShaderMaterial? _celSketchPass;
+
+    /// <summary>Whether Wild Arms 3's retail <c>SYS/SYS.BIN</c> blocks 4 &amp; 6 halftone cross-hatch cel-sketch shader pass is active.</summary>
+    public bool HasRetailCelSketchShader => _celSketchPass is not null;
+
+    private const string RetailCelSketchShaderCode = """
+shader_type spatial;
+render_mode unshaded, blend_mix, depth_draw_never, cull_disabled;
+
+uniform sampler2D halftone_tex : source_color, filter_linear, repeat_enable;
+uniform sampler2D toon_tex : source_color, filter_linear, repeat_enable;
+uniform vec3 ink_color : source_color = vec3(0.10, 0.07, 0.05);
+uniform float hatch_strength = 0.36;
+uniform float rim_ink_strength = 0.48;
+
+void fragment() {
+    vec3 n = normalize(NORMAL);
+    if (!FRONT_FACING) {
+        n = -n;
+    }
+    vec3 key_dir = normalize(vec3(0.32, 0.78, 0.54));
+    float ndotl = dot(n, key_dir);
+    float shadow_band = smoothstep(0.20, -0.22, ndotl);
+    vec2 screen_tile = FRAGCOORD.xy / 96.0;
+    vec3 hatch_rgb = texture(halftone_tex, screen_tile).rgb;
+    float hatch_ink = clamp((1.0 - dot(hatch_rgb, vec3(0.3333))) * 1.80, 0.0, 1.0);
+    float toon_grain = texture(toon_tex, screen_tile * 0.75).r;
+    float sketch_alpha = shadow_band * mix(0.12, hatch_ink, 0.85) * mix(0.88, 1.12, toon_grain) * hatch_strength;
+    float ndotv = abs(dot(n, normalize(VIEW)));
+    float contour = smoothstep(0.24, 0.06, ndotv) * rim_ink_strength;
+    ALBEDO = ink_color;
+    ALPHA = clamp(max(sketch_alpha, contour), 0.0, 0.78);
+}
+""";
+
+    private const string RetailCelSketchAlphaShaderCode = """
+shader_type spatial;
+render_mode unshaded, blend_mix, depth_draw_never, cull_disabled;
+
+uniform sampler2D mask_tex : source_color, filter_linear;
+uniform sampler2D halftone_tex : source_color, filter_linear, repeat_enable;
+uniform sampler2D toon_tex : source_color, filter_linear, repeat_enable;
+uniform vec3 ink_color : source_color = vec3(0.10, 0.07, 0.05);
+uniform float hatch_strength = 0.36;
+uniform float rim_ink_strength = 0.48;
+
+void fragment() {
+    if (texture(mask_tex, UV).a < 0.25) {
+        discard;
+    }
+    vec3 n = normalize(NORMAL);
+    if (!FRONT_FACING) {
+        n = -n;
+    }
+    vec3 key_dir = normalize(vec3(0.32, 0.78, 0.54));
+    float ndotl = dot(n, key_dir);
+    float shadow_band = smoothstep(0.20, -0.22, ndotl);
+    vec2 screen_tile = FRAGCOORD.xy / 96.0;
+    vec3 hatch_rgb = texture(halftone_tex, screen_tile).rgb;
+    float hatch_ink = clamp((1.0 - dot(hatch_rgb, vec3(0.3333))) * 1.80, 0.0, 1.0);
+    float toon_grain = texture(toon_tex, screen_tile * 0.75).r;
+    float sketch_alpha = shadow_band * mix(0.12, hatch_ink, 0.85) * mix(0.88, 1.12, toon_grain) * hatch_strength;
+    float ndotv = abs(dot(n, normalize(VIEW)));
+    float contour = smoothstep(0.24, 0.06, ndotv) * rim_ink_strength;
+    ALBEDO = ink_color;
+    ALPHA = clamp(max(sketch_alpha, contour), 0.0, 0.78);
+}
+""";
+
+    /// <summary>
+    /// Returns the shared Wild Arms 3 PS2 halftone cross-hatch cel-sketch &amp; anime contour <see cref="ShaderMaterial"/>
+    /// driven by retail <c>SYS/SYS.BIN</c> Block 4 (<c>0x001606A4</c>) and Block 6 (<c>0x001606D0</c>).
+    /// </summary>
+    public ShaderMaterial? GetRetailCelSketchPass(Texture2D? alphaMaskTexture = null)
+    {
+        ImageTexture? halftone = LoadSystemOverlaySheet(Wild3SysArchive.HalftoneSketchBlock);
+        ImageTexture? toon = LoadSystemOverlaySheet(Wild3SysArchive.ToonRampBlock);
+        if (halftone is null || toon is null) return null;
+        if (alphaMaskTexture is not null)
+        {
+            _celSketchAlphaShader ??= new Shader { Code = RetailCelSketchAlphaShaderCode };
+            var masked = new ShaderMaterial { Shader = _celSketchAlphaShader };
+            masked.SetShaderParameter("mask_tex", alphaMaskTexture);
+            masked.SetShaderParameter("halftone_tex", halftone);
+            masked.SetShaderParameter("toon_tex", toon);
+            return masked;
+        }
+        if (_celSketchPass is not null) return _celSketchPass;
+        _celSketchShader ??= new Shader { Code = RetailCelSketchShaderCode };
+        _celSketchPass = new ShaderMaterial { Shader = _celSketchShader };
+        _celSketchPass.SetShaderParameter("halftone_tex", halftone);
+        _celSketchPass.SetShaderParameter("toon_tex", toon);
+        return _celSketchPass;
+    }
     private readonly Dictionary<int, Wild3SpriteAnimBank?> _battleSpriteBanks = [];
     private readonly Dictionary<int, Wild3BattleOverlayCue?> _battleOverlayCueCache = [];
     private readonly Dictionary<int, Wild3BattleMapProgramInfo?> _battleMapProgramInfoCache = [];
@@ -1197,6 +1296,7 @@ public partial class RetailContent : Node
         Transparency = BaseMaterial3D.TransparencyEnum.Disabled,
         TextureFilter = BaseMaterial3D.TextureFilterEnum.Linear,
         Roughness = 1.0f,
+        NextPass = GetRetailCelSketchPass(),
     };
 
     private Material? LoadDrifterArmsMaterial() =>
@@ -1364,7 +1464,7 @@ public partial class RetailContent : Node
     /// <summary>Decodes and caches a rigged stage NPC model from <c>STG/STGMAP.BIN</c> <c>sub[16]</c> with its retail texture sheet.</summary>
     private Material?[] BuildSliceNpcMaterials(Wild3Map map, int sliceIndex, int fallbackTextureIndex, IReadOnlyList<int>? textureSlots)
     {
-        static StandardMaterial3D MakeNpcMaterial(ImageTexture? tex) => new()
+        StandardMaterial3D MakeNpcMaterial(ImageTexture? tex) => new()
         {
             AlbedoTexture = tex,
             DiffuseMode = BaseMaterial3D.DiffuseModeEnum.Lambert,
@@ -1373,6 +1473,7 @@ public partial class RetailContent : Node
             Transparency = BaseMaterial3D.TransparencyEnum.Disabled,
             TextureFilter = BaseMaterial3D.TextureFilterEnum.Linear,
             Roughness = 1.0f,
+            NextPass = GetRetailCelSketchPass(),
         };
         if (textureSlots is { Count: > 1 })
         {
@@ -1649,19 +1750,33 @@ public partial class RetailContent : Node
 
         var arrayMesh = new ArrayMesh();
         arrayMesh.AddSurfaceFromArrays(Mesh.PrimitiveType.Triangles, arrays);
+        ImageTexture? monTex = LoadMonsterTexture(monsterId);
         var mat = new StandardMaterial3D
         {
-            AlbedoTexture = LoadMonsterTexture(monsterId),
+            AlbedoTexture = monTex,
             DiffuseMode = BaseMaterial3D.DiffuseModeEnum.Toon,
             CullMode = BaseMaterial3D.CullModeEnum.Disabled,
             Transparency = BaseMaterial3D.TransparencyEnum.AlphaScissor,
             AlphaScissorThreshold = 0.25f,
             TextureFilter = BaseMaterial3D.TextureFilterEnum.Linear,
             Roughness = 0.85f,
+            NextPass = GetRetailCelSketchPass(monTex),
         };
         arrayMesh.SurfaceSetMaterial(0, mat);
         return arrayMesh;
     }
+
+    private StandardMaterial3D CreateMonsterSurfaceMaterial(ImageTexture? monTex) => new()
+    {
+        AlbedoTexture = monTex,
+        DiffuseMode = BaseMaterial3D.DiffuseModeEnum.Toon,
+        CullMode = BaseMaterial3D.CullModeEnum.Disabled,
+        Transparency = BaseMaterial3D.TransparencyEnum.AlphaScissor,
+        AlphaScissorThreshold = 0.25f,
+        TextureFilter = BaseMaterial3D.TextureFilterEnum.Linear,
+        Roughness = 0.85f,
+        NextPass = GetRetailCelSketchPass(monTex),
+    };
 
     /// <summary>
     /// Decodes a smooth 8-frame retail skeletal animation cycle for any monster or boss in <c>BTL/BTLMON.BIN</c>,
@@ -1691,16 +1806,7 @@ public partial class RetailContent : Node
         if (decoded.Length == 0) return [];
         Material? sharedMat = (monsterId >= 0 && monsterId < _monsterIdleFrames.Length && _monsterIdleFrames[monsterId] is { Length: > 0 } idleArr)
             ? idleArr[0].SurfaceGetMaterial(0)
-            : new StandardMaterial3D
-            {
-                AlbedoTexture = LoadMonsterTexture(monsterId),
-                DiffuseMode = BaseMaterial3D.DiffuseModeEnum.Toon,
-                CullMode = BaseMaterial3D.CullModeEnum.Disabled,
-                Transparency = BaseMaterial3D.TransparencyEnum.AlphaScissor,
-                AlphaScissorThreshold = 0.25f,
-                TextureFilter = BaseMaterial3D.TextureFilterEnum.Linear,
-                Roughness = 0.85f,
-            };
+            : CreateMonsterSurfaceMaterial(LoadMonsterTexture(monsterId));
         var result = new ArrayMesh[decoded.Length];
         for (int i = 0; i < decoded.Length; i++)
             result[i] = BuildDrifterArrayMesh(decoded[i], sharedMat);
@@ -1780,9 +1886,10 @@ public partial class RetailContent : Node
             _battleOdtVfxTextures[texKey] = entryTex;
         }
         bool isGuardian = odtEntryIndex is >= 60 and <= 71;
+        ImageTexture? resolvedTex = entryTex ?? LoadBattleObjectTexture(0);
         var mat = new StandardMaterial3D
         {
-            AlbedoTexture = entryTex ?? LoadBattleObjectTexture(0),
+            AlbedoTexture = resolvedTex,
             DiffuseMode = BaseMaterial3D.DiffuseModeEnum.Toon,
             CullMode = BaseMaterial3D.CullModeEnum.Disabled,
             Transparency = isGuardian ? BaseMaterial3D.TransparencyEnum.AlphaScissor : BaseMaterial3D.TransparencyEnum.Alpha,
@@ -1791,6 +1898,7 @@ public partial class RetailContent : Node
             BlendMode = isGuardian ? BaseMaterial3D.BlendModeEnum.Mix : BaseMaterial3D.BlendModeEnum.Add,
             TextureFilter = BaseMaterial3D.TextureFilterEnum.Linear,
             Roughness = 0.78f,
+            NextPass = isGuardian ? GetRetailCelSketchPass(resolvedTex) : null,
         };
         var result = new ArrayMesh[decoded.Length];
         for (int i = 0; i < decoded.Length; i++)
@@ -2031,6 +2139,7 @@ public partial class RetailContent : Node
             DiffuseMode = BaseMaterial3D.DiffuseModeEnum.Toon,
             CullMode = BaseMaterial3D.CullModeEnum.Disabled,
             Roughness = 0.82f,
+            NextPass = GetRetailCelSketchPass(),
         };
         var result = new ArrayMesh[decoded.Length];
         for (int i = 0; i < decoded.Length; i++)
@@ -2493,6 +2602,9 @@ public partial class RetailContent : Node
         _battleGunsmokeTex = null;
         _battleFirePillarTex = null;
         _battleGlowLightTex = null;
+        _celSketchPass = null;
+        _celSketchShader = null;
+        _celSketchAlphaShader = null;
         _battleSkyIceTex = null;
         _sysOverlaySheets.Clear();
         _battleSpriteBanks.Clear();

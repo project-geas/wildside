@@ -1248,7 +1248,6 @@ public partial class StageScene : Node3D
                 fieldTextures[$"stage_tex_{st.Index}"] = ImageTexture.CreateFromImage(img);
             }
             AttachStagePaletteAnimations(StageSlice, fieldTextures);
-            AttachStageSpriteAnimations(StageSlice, fieldTextures);
             IReadOnlyList<Wild3StageTexture> ranked = _map.DecodeStageTextures(StageSlice, 1);
             if (ranked.Count > 0 && fieldTextures.ContainsKey($"stage_tex_{ranked[0].Index}"))
                 groundTexKey = $"stage_tex_{ranked[0].Index}";
@@ -1792,6 +1791,7 @@ public partial class StageScene : Node3D
             _notice.Text = $"Wild Arms 3 could not open the stage {Stage.Name}.";
             return;
         }
+        AttachStageSpriteAnimations(StageSlice, fieldTextures);
         if (walkmeshes.Count > 0 && _field.AttachPlayer("0", _field.WalkmeshLayers[0]) != Error.Ok)
         {
             _notice.Text = $"Wild Arms 3 could not put the player on the stage {Stage.Name}.";

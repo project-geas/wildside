@@ -2685,6 +2685,22 @@ public partial class StageContracts : Node
                     throw new InvalidOperationException($"Queued Accelerator/FullGuard did not execute: {string.Join(" / ", cmdLog)}");
             }
 
+            // Universal MWo3 Block 18 actor-behavior table & Header[1] +0x08 BehaviorId contract across all 78 stages.
+            {
+                int totalBlk18Behaviors = 0;
+                foreach (Wild3StageModule sm in stages) totalBlk18Behaviors += sm.Block18ActorBehaviors.Count;
+                Wild3StageModule d01Mod = stages[14];
+                if (totalBlk18Behaviors < 40
+                    || !d01Mod.Block18ActorBehaviors.TryGetValue(258, out int b258) || b258 != 0
+                    || !d01Mod.Block18ActorBehaviors.TryGetValue(265, out int b265) || b265 != 1
+                    || !d01Mod.Block18ActorBehaviors.TryGetValue(292, out int b292) || b292 != 1)
+                    throw new InvalidOperationException($"Block18ActorBehaviors mismatch: total={totalBlk18Behaviors}, d01 count={d01Mod.Block18ActorBehaviors.Count}.");
+                Wild3EventImage d01Img = eventData.Images[14];
+                if (d01Img.ActorDefinitions[67].BehaviorId != 258 || d01Img.ActorDefinitions[68].BehaviorId != 258
+                    || d01Img.ActorDefinitions[69].BehaviorId != 292 || d01Img.ActorDefinitions[70].BehaviorId != 292)
+                    throw new InvalidOperationException($"d01.bin torch BehaviorId mismatch: 67={d01Img.ActorDefinitions[67].BehaviorId}, 69={d01Img.ActorDefinitions[69].BehaviorId}.");
+            }
+
             GD.Print($"STAGE_CONTRACTS_OK: {stages.Count} stage modules and the event data header read from the installed disc; "
                 + $"{scriptHeaders.Count} script headers and {programGroups.Count} programs; "
                 + $"{eventData.Images.Count} stage images; the first holds {worldScript.Instructions.Count} instructions and {eventImage.Records.Count} records, {withText} of them with the game's own text; "
