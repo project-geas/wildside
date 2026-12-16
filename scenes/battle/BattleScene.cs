@@ -689,6 +689,12 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
         {
             if (_content?.Executable is { CommandCrossHelp.Count: >= 10 } exe)
             {
+                if (_crossLevel == 1 && _crossCell == 2
+                    && Battle is not ({ IsSandcraftBattle: true } or { IsLombardiaBattle: true })
+                    && _activeMember >= 0 && _activeMember < _content.World.Party.Count
+                    && _content.World.Party[_activeMember].HasCopiedEnemyPowers
+                    && exe.CommandCrossHelp.Count > 16 && exe.CommandCrossHelp[16].Length > 0)
+                    return exe.CommandCrossHelp[16];
                 int idx = Math.Clamp(_crossLevel, 0, 1) * 5 + CellToRetailTableSlot[Math.Clamp(_crossCell, 0, 4)];
                 if (idx >= 0 && idx < exe.CommandCrossHelp.Count && exe.CommandCrossHelp[idx].Length > 0)
                     return exe.CommandCrossHelp[idx];
@@ -719,7 +725,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
             if (isVehicle) return true;
             if (_activeMember < 0 || _activeMember >= _content.World.Party.Count) return false;
             Wild3PartyMember act = _content.World.Party[_activeMember];
-            return act.Status != Wild3Status.Amnesia && GetActiveMemberArcana().Count > 0;
+            return !act.Status.HasFlag(Wild3Status.Amnesia) && (act.HasCopiedEnemyPowers || GetActiveMemberArcana().Count > 0);
         }
         return true;
     }
@@ -801,7 +807,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
             {
                 Wild3PartyMember act = _content.World.Party[_activeMember];
                 _logLabel.Text = act.Status.HasFlag(Wild3Status.Amnesia)
-                    ? RetailBattleNotice(3, "Arcana is sealed!")
+                    ? (act.HasCopiedEnemyPowers ? RetailBattleNotice(4, "Enemy power is sealed!") : RetailBattleNotice(3, "Arcana is sealed!"))
                     : RetailBattleNotice(0, "No mediums invoked.");
                 PlayBattleUiSfx(Wild3Executable.UiErrorSfxId);
             }
@@ -4111,7 +4117,16 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                 if (_uiMode == BattleUiMode.MediumSubMenu && _subMenuItems.Count > 0)
                 {
                     int targetMember = _subMenuItems[_subMenuIndex].Param;
-                    RotateBattleMediumSlot(targetMember);
+                    if (targetMember <= -100)
+                    {
+                        int epSlot = -(targetMember + 100);
+                        if (_content.World.DeleteCopiedEnemyPowers(epSlot) && epSlot < _content.World.Party.Count)
+                            _logLabel.Text = $"{_content.World.Party[epSlot].Name}: Enemy Power deleted (Arcana restored).";
+                    }
+                    else
+                    {
+                        RotateBattleMediumSlot(targetMember);
+                    }
                     OpenMediumSubMenu();
                     PlayBattleUiSfx(Wild3Executable.UiConfirmSfxId);
                 }
@@ -4358,9 +4373,23 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
             }
             else if (actor.Status.HasFlag(Wild3Status.Amnesia))
             {
-                _logLabel.Text = RetailBattleNotice(3, "Arcana is sealed!");
+                _logLabel.Text = actor.HasCopiedEnemyPowers
+                    ? RetailBattleNotice(4, "Enemy power is sealed!")
+                    : RetailBattleNotice(3, "Arcana is sealed!");
                 PlayBattleUiSfx(Wild3Executable.UiErrorSfxId);
                 return;
+            }
+            else if (actor.HasCopiedEnemyPowers)
+            {
+                foreach (int epId in actor.CopiedEnemyPowerIds)
+                {
+                    string epName = _content.Catalog is { SkillNames: { } sn } && epId >= 0 && epId < sn.Count && sn[epId].Length > 0
+                        ? sn[epId] : $"Enemy Power #{epId}";
+                    Wild3ActionRecord? epRec = battle.GetActionRecord(epId);
+                    int fpCost = epRec?.FpMin ?? 12;
+                    bool needsTarget = !(epRec?.TargetsAll ?? false);
+                    _subMenuItems.Add(new SubMenuEntry($"{epName} [{fpCost} FP]", Wild3BattleCommandKind.EnemyPower, epId, needsTarget, $"Copied Enemy Power ({fpCost} FP)"));
+                }
             }
             else
             {
@@ -4391,6 +4420,13 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
             int m0 = m.GetMediumSlot(0);
             string medName = m0 >= 0 && _content.Catalog is { } cat && m0 < cat.GuardianNames.Count ? cat.GuardianNames[m0] : "(None)";
             _subMenuItems.Add(new SubMenuEntry($"{m.Name}: {medName}", Wild3BattleCommandKind.Guard, i, false, "Press Circle to cycle Guardian Medium on Slot 1 (no turn lost)"));
+        }
+        for (int i = 0; i < _content.World.Party.Count; i++)
+        {
+            Wild3PartyMember m = _content.World.Party[i];
+            if (!m.HasCopiedEnemyPowers) continue;
+            _subMenuItems.Add(new SubMenuEntry($"Delete Enemy Power ({m.Name})", Wild3BattleCommandKind.Guard, -(i + 100), false,
+                "Cancel enemy powers and change command back to Arcana."));
         }
         _subMenuIndex = Math.Clamp(_subMenuIndex, 0, Math.Max(0, _subMenuItems.Count - 1));
         _uiMode = BattleUiMode.MediumSubMenu;
@@ -4692,6 +4728,9 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                 Wild3BattleCommandKind.Attack => $"{actor.Name} — Shoot",
                 Wild3BattleCommandKind.Gatling => $"{actor.Name} — Gatling!",
                 Wild3BattleCommandKind.LockOn => $"{actor.Name} — Lock On!",
+                Wild3BattleCommandKind.EnemyPower => _content.Catalog is { SkillNames: { } epSn } && step.Param >= 0 && step.Param < epSn.Count && epSn[step.Param].Length > 0
+                    ? $"{actor.Name} — {epSn[step.Param]}!"
+                    : $"{actor.Name} — Enemy Power!",
                 Wild3BattleCommandKind.MediumArcana => GetMemberArcana(step.ActorIndex) is { Count: > 0 } arcSp
                     ? $"{actor.Name} — {arcSp[Math.Clamp(step.Param, 0, arcSp.Count - 1)].Name}"
                     : $"{actor.Name} — Arcana",
@@ -4884,6 +4923,27 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                     {
                         ShowProjectedPopup("NEED 25 FP!", new Color(1f, 0.55f, 0.35f), pPos);
                         _logLabel.Text = $"{actor.Name} needs 25 FP for Full Guard!";
+                    }
+                    break;
+                }
+                case Wild3BattleCommandKind.EnemyPower:
+                {
+                    string epName = _content.Catalog is { SkillNames: { } epSn } && step.Param >= 0 && step.Param < epSn.Count && epSn[step.Param].Length > 0
+                        ? epSn[step.Param] : $"Enemy Power #{step.Param}";
+                    ShowActionName(epName);
+                    int epDmg = battle.PartyUseCopiedEnemyPower(step.ActorIndex, step.Param, tgt);
+                    if (epDmg > 0)
+                    {
+                        string epLog = $"{actor.Name} unleashed {epName} for {epDmg}!";
+                        PlayActionSfx(step.Param, fallbackBattleSfx: 0x2006);
+                        TriggerRetailActionVfx(step.Param, tPos);
+                        TriggerEnemyHitFx(tgt, epDmg, battle.LastElementalAffinity == Wild3Affinity.Weak, epLog);
+                        _logLabel.Text = epLog;
+                    }
+                    else
+                    {
+                        ShowProjectedPopup("NO EFFECT!", new Color(1f, 0.55f, 0.35f), tPos);
+                        _logLabel.Text = $"{actor.Name}'s {epName} had no effect!";
                     }
                     break;
                 }
@@ -5506,7 +5566,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
             _cmdHeaderLabel.Text = _uiMode switch
             {
                 BattleUiMode.ForceSubMenu => $"FORCE ABILITY{rangeSuffix}",
-                BattleUiMode.ArcanaSubMenu => $"ARCANA{rangeSuffix}",
+                BattleUiMode.ArcanaSubMenu => $"{(actor.HasCopiedEnemyPowers ? "ENEMY POWER" : "ARCANA")}{rangeSuffix}",
                 BattleUiMode.ItemSubMenu => $"ITEMS{rangeSuffix}",
                 BattleUiMode.MediumSubMenu => $"MEDIUM{rangeSuffix}",
                 BattleUiMode.FormationSubMenu => $"FORMATION{rangeSuffix}",

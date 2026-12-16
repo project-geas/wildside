@@ -54,6 +54,7 @@ public enum Wild3BattleCommandKind
     VehicleAction,
     Accelerator,
     FullGuard,
+    EnemyPower,
 }
 
 /// <summary>Result of opening or leaving a retail post-battle treasure chest (<c>SCUS_972.03 0x002319B0..0x00232904</c>, <c>0x004DBA90</c>).</summary>
@@ -838,6 +839,17 @@ public sealed class Wild3Battle
                         if (PartyEscape(turnActor.Index)) roundLog.Add($"{actor.Name} led the party to escape!");
                         else roundLog.Add($"{actor.Name} couldn't escape!");
                         break;
+                    case Wild3BattleCommandKind.EnemyPower:
+                    {
+                        int epDmg = PartyUseCopiedEnemyPower(turnActor.Index, cmd.Param, enemyTarget);
+                        if (epDmg > 0)
+                        {
+                            string epName = catalog is not null && cmd.Param >= 0 && cmd.Param < catalog.SkillNames.Count && catalog.SkillNames[cmd.Param].Length > 0
+                                ? catalog.SkillNames[cmd.Param] : $"Enemy Power #{cmd.Param}";
+                            roundLog.Add($"{actor.Name} unleashed {epName} for {epDmg}!");
+                        }
+                        break;
+                    }
                     case Wild3BattleCommandKind.MediumArcana:
                     {
                         IReadOnlyList<Wild3ArcanaSpell> spells = Wild3Catalog.ResolveMemberArcana(actor);
@@ -4618,15 +4630,19 @@ public sealed class Wild3Battle
         }
         int copiedPower = 3;
         Wild3Element copiedElem = Wild3Element.None;
+        var copiedIds = new List<int>(Wild3PartyMember.MaxCopiedEnemyPowers);
         foreach (int aid in target.ActionIds)
         {
-            if (GetActionRecord(aid) is { Power: > 0 } rec)
+            if (aid <= 0) continue;
+            if (!copiedIds.Contains(aid) && copiedIds.Count < Wild3PartyMember.MaxCopiedEnemyPowers)
+                copiedIds.Add(aid);
+            if (copiedPower == 3 && GetActionRecord(aid) is { Power: > 0 } rec)
             {
                 copiedPower = rec.Power;
                 copiedElem = PrimaryElementOf(rec.ElementBits);
-                break;
             }
         }
+        if (copiedIds.Count > 0) actor.SetCopiedEnemyPowers(copiedIds);
         int effMag = actor.SpellPower + MediumBonus(actor).Mag;
         int effMgr = target.MagicDefenseHalved ? target.MagicDefense / 2 : target.MagicDefense;
         int baseDmg = Math.Max(1, effMag * copiedPower - effMgr);
@@ -4636,6 +4652,54 @@ public sealed class Wild3Battle
         Turn++;
         EvaluateOutcome();
         return dmg;
+    }
+
+    /// <summary>
+    /// Casts a monster skill previously stored via <see cref="PartyCopyAbilityArcana"/> (<c>Enemy Power</c>,
+    /// <c>SCUS_972.03 0x002E3604</c>), spending its retail <c>0x00468950</c> FP cost and striking one or all enemies.
+    /// </summary>
+    public int PartyUseCopiedEnemyPower(int memberIndex, int actionId, int enemyIndex)
+    {
+        if (memberIndex < 0 || memberIndex >= World.Party.Count) return 0;
+        Wild3PartyMember actor = World.Party[memberIndex];
+        if (actor.Hp <= 0 || actor.Status.HasFlag(Wild3Status.Amnesia)) return 0;
+        bool hasAction = false;
+        foreach (int id in actor.CopiedEnemyPowerIds) if (id == actionId) { hasAction = true; break; }
+        if (!hasAction) return 0;
+        Wild3ActionRecord? rec = GetActionRecord(actionId);
+        int rawCost = rec?.FpMin ?? 12;
+        int effCost = ResolveArcanaCost(memberIndex, rawCost);
+        if (!TryResolvePartyAndEnemy(memberIndex, enemyIndex, out actor, out Wild3Enemy target, effCost)) return 0;
+        actor.Fp -= effCost;
+        int power = Math.Max(1, (int)(rec?.Power ?? 3));
+        Wild3Element elem = rec is { } r ? PrimaryElementOf(r.ElementBits) : Wild3Element.None;
+        bool hitsAll = rec?.TargetsAll ?? false;
+        int effMag = actor.SpellPower + MediumBonus(actor).Mag;
+        int totalDmg = 0;
+        if (hitsAll)
+        {
+            foreach (Wild3Enemy e in Enemies)
+            {
+                if (e.Hp <= 0) continue;
+                int effMgr = e.MagicDefenseHalved ? e.MagicDefense / 2 : e.MagicDefense;
+                int baseDmg = Math.Max(1, effMag * power - effMgr);
+                int hit = ApplyElementalHit(baseDmg, elem, e, actor.WeaknessRank);
+                e.Hp = Math.Max(0, e.Hp - hit);
+                totalDmg += hit;
+            }
+        }
+        else
+        {
+            int effMgr = target.MagicDefenseHalved ? target.MagicDefense / 2 : target.MagicDefense;
+            int baseDmg = Math.Max(1, effMag * power - effMgr);
+            int hit = ApplyElementalHit(baseDmg, elem, target, actor.WeaknessRank);
+            target.Hp = Math.Max(0, target.Hp - hit);
+            totalDmg = hit;
+        }
+        TotalDamageDealt += totalDmg;
+        Turn++;
+        EvaluateOutcome();
+        return totalDmg;
     }
 
     /// <summary>
@@ -5888,7 +5952,19 @@ public sealed class Wild3Battle
                     break;
 
                 case Wild3AutoBattleTactic.Arcana:
-                    if (TryPickOffensiveArcana(actor, out int arcIdx, out int arcTarget))
+                    if (actor.HasCopiedEnemyPowers && !actor.Status.HasFlag(Wild3Status.Amnesia))
+                    {
+                        int chosenEp = -1;
+                        foreach (int epId in actor.CopiedEnemyPowerIds)
+                        {
+                            int fpNeed = ResolveArcanaCost(i, GetActionRecord(epId)?.FpMin ?? 12);
+                            if (actor.Fp >= fpNeed) { chosenEp = epId; break; }
+                        }
+                        planned.Add(chosenEp > 0
+                            ? new Wild3QueuedCommand(i, Wild3BattleCommandKind.EnemyPower, defaultTarget, chosenEp)
+                            : BasicShoot(i, actor));
+                    }
+                    else if (TryPickOffensiveArcana(actor, out int arcIdx, out int arcTarget))
                         planned.Add(new Wild3QueuedCommand(i, Wild3BattleCommandKind.MediumArcana, arcTarget, arcIdx));
                     else
                         planned.Add(BasicShoot(i, actor));

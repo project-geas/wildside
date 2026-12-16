@@ -3252,6 +3252,14 @@ public partial class StageSceneContracts : Node
             if (content.World.AutoBattleEnabled)
                 throw new InvalidOperationException("Pressing Cross during Auto Battle execution did not cancel Auto Battle.");
             content.World.AutoBattleMode = Wild3AutoBattleMode.Manual;
+            // BattleScene Fight Cross Right swaps to Enemy Powers (CommandCrossHelp[16]) while copied skills are held, and MediumSubMenu deletes them
+            content.World.Party[0].SetCopiedEnemyPowers([200]);
+            battleScene.StartEncounter(98, 98);
+            battleScene._UnhandledInput(new InputEventAction { Action = "ps_circle", Pressed = true }); // Level 1 Fight Cross
+            battleScene._UnhandledInput(new InputEventAction { Action = "ps_right", Pressed = true });  // Right cell (2)
+            if (!battleScene.ActiveCommandHelpText.StartsWith("Enemy Powers:", StringComparison.Ordinal))
+                throw new InvalidOperationException($"Expected Enemy Powers help text on Fight Cross Right when holding copied Enemy Power, got '{battleScene.ActiveCommandHelpText}'.");
+            content.World.DeleteCopiedEnemyPowers(0);
             // System Window live settings parity: BattleCommandFixed (direct jump vs Neutral center-return) & CursorMemory (per-Drifter cell recall).
             battleScene.StartEncounter(98, 98);
             content.World.BattleCommandFixed = true;
@@ -3889,6 +3897,13 @@ public partial class StageSceneContracts : Node
                 rc.World.ClearAutoBattleTactic(rc.World.ActiveLeaderIndex);
                 rc.World.AutoBattleEnabled = false;
                 rc.World.AutoBattleMode = Wild3AutoBattleMode.Manual;
+                // Retail Enemy Power / Delete Enemy Power & PS Auto-Allocate category in Field Camp Page 1
+                rc.World.Party[rc.World.ActiveLeaderIndex].SetCopiedEnemyPowers([200]);
+                if (uiTabScene.CycleCampPersonalSkillAutoCategory() != Wild3PersonalSkillAutoCategory.Attack || uiTabScene.LastUiSfxId != Wild3Executable.UiCursorSfxId)
+                    throw new InvalidOperationException("CycleCampPersonalSkillAutoCategory did not advance to Attack with UiCursorSfxId.");
+                if (!uiTabScene.DeleteCampEnemyPowers() || rc.World.Party[rc.World.ActiveLeaderIndex].HasCopiedEnemyPowers)
+                    throw new InvalidOperationException("DeleteCampEnemyPowers did not clear copied Enemy Powers in Field Camp.");
+                rc.World.PersonalSkillAutoCategory = Wild3PersonalSkillAutoCategory.Average;
                 RemoveChild(uiTabScene);
                 uiTabScene.Free();
                 rc.World.ActiveLeaderIndex = 0;

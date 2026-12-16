@@ -463,6 +463,31 @@ public sealed class Wild3PartyMember(string name, int level, int maxHp, int maxM
         if (GunHeroRank > 0) tags.Add($"HERO+{GunHeroRank}");
         return tags.Count > 0 ? string.Join(" ", tags) : "None";
     }
+    /// <summary>Maximum number of monster skills held by retail Copy Ability / Enemy Power.</summary>
+    public const int MaxCopiedEnemyPowers = 4;
+    private readonly List<int> _copiedEnemyPowerIds = [];
+
+    /// <summary>Retail monster action IDs copied via <c>Copy Ability</c> (#58), replacing the Fight Cross Arcana slot until cleared via <c>Delete Enemy Power</c>.</summary>
+    public IReadOnlyList<int> CopiedEnemyPowerIds => _copiedEnemyPowerIds;
+
+    /// <summary>Whether this Drifter currently holds copied monster skills in place of Medium Arcana.</summary>
+    public bool HasCopiedEnemyPowers => _copiedEnemyPowerIds.Count > 0;
+
+    /// <summary>Stores up to <see cref="MaxCopiedEnemyPowers"/> unique copied monster action IDs on this Drifter.</summary>
+    public void SetCopiedEnemyPowers(IReadOnlyList<int> actionIds)
+    {
+        _copiedEnemyPowerIds.Clear();
+        foreach (int id in actionIds)
+        {
+            if (id <= 0 || _copiedEnemyPowerIds.Contains(id)) continue;
+            _copiedEnemyPowerIds.Add(id);
+            if (_copiedEnemyPowerIds.Count >= MaxCopiedEnemyPowers) break;
+        }
+    }
+
+    /// <summary>Clears copied Enemy Powers, restoring normal Medium Arcana access (retail <c>Delete Enemy Power</c>, <c>0x002E3608</c>).</summary>
+    public void ClearCopiedEnemyPowers() => _copiedEnemyPowerIds.Clear();
+
     public bool NeedsReload => Bullets <= 0;
     /// <summary>Retail Wild Arms 3 maximum character level (Lv100 starts every battle with 100 FP).</summary>
     public const int MaxLevel = 100;
@@ -534,6 +559,16 @@ public sealed class Wild3PartyMember(string name, int level, int maxHp, int maxM
 /// roster, Gella, and the active stage/slice. It is the single authoritative mutable state on the game thread.
 /// </summary>
 /// <summary>Retail Auto Battle global preference (<c>SCUS_972.03 0x002E35A0..0x002E35A8</c>).</summary>
+/// <summary>Retail Personal Skill Auto-Allocation categories (<c>SCUS_972.03 0x002E3610..0x002E3620</c>).</summary>
+public enum Wild3PersonalSkillAutoCategory : byte
+{
+    Average = 0,
+    Attack = 1,
+    Defense = 2,
+    Elemental = 3,
+    Status = 4,
+}
+
 public enum Wild3AutoBattleMode : byte
 {
     Manual = 0,
@@ -554,7 +589,7 @@ public enum Wild3AutoBattleTactic : byte
 public sealed class Wild3World(int valueCount)
 {
     private const uint SaveMagic = 0x33415753; // "SWA3"
-    private const int SaveVersion = 28;
+    private const int SaveVersion = 29;
 
     /// <summary>Retail event-flag bit capacity in <c>SCUS_972.03</c> (<c>0x171970</c>/<c>0x171A60</c>: 8,192 flags, 4096..5447 story progress).</summary>
     public const int RetailFlagCount = 8192;
@@ -2655,6 +2690,66 @@ public sealed class Wild3World(int valueCount)
         return LearnPersonalSkill(memberIndex, best) ? best : null;
     }
 
+    /// <summary>Active retail Personal Skill Auto-Allocation category (<c>Average / Attack / Defense / Elemental / Status</c>).</summary>
+    public Wild3PersonalSkillAutoCategory PersonalSkillAutoCategory { get; set; } = Wild3PersonalSkillAutoCategory.Average;
+
+    /// <summary>Cycles <see cref="PersonalSkillAutoCategory"/> through all five retail categories (<c>0x002E3610..0x002E3620</c>).</summary>
+    public Wild3PersonalSkillAutoCategory CyclePersonalSkillAutoCategory()
+    {
+        PersonalSkillAutoCategory = (Wild3PersonalSkillAutoCategory)(((int)PersonalSkillAutoCategory + 1) % 5);
+        return PersonalSkillAutoCategory;
+    }
+
+    /// <summary>
+    /// Spends 1 PS Point on <paramref name="memberIndex"/> according to the selected retail Auto-Allocation category
+    /// (<c>SCUS_972.03 0x002E3610..0x002E3620</c>: Average, Attack, Defense, Elemental, Status).
+    /// </summary>
+    public Wild3PersonalSkill? AutoAllocatePersonalSkill(
+        int memberIndex,
+        Wild3PersonalSkillAutoCategory category,
+        IReadOnlyList<Wild3PersonalSkillRecord>? personalSkills = null)
+    {
+        if (!TryGetPartyMember(memberIndex, out Wild3PartyMember m) || m.PsPoints <= 0) return null;
+        if (category == Wild3PersonalSkillAutoCategory.Average)
+            return LearnBalancedPersonalSkill(memberIndex);
+        ReadOnlySpan<Wild3PersonalSkill> order = category switch
+        {
+            Wild3PersonalSkillAutoCategory.Attack => [
+                Wild3PersonalSkill.Attacker, Wild3PersonalSkill.Counter, Wild3PersonalSkill.FpAdvance,
+                Wild3PersonalSkill.CriticalHit, Wild3PersonalSkill.Sorcery, Wild3PersonalSkill.DefNull,
+            ],
+            Wild3PersonalSkillAutoCategory.Defense => [
+                Wild3PersonalSkill.Defender, Wild3PersonalSkill.HpUp, Wild3PersonalSkill.Resister,
+                Wild3PersonalSkill.AttBlocker, Wild3PersonalSkill.Regeneration, Wild3PersonalSkill.Resurrection,
+            ],
+            Wild3PersonalSkillAutoCategory.Elemental => [
+                Wild3PersonalSkill.ElementalWard, Wild3PersonalSkill.Sorcery, Wild3PersonalSkill.Resister,
+                Wild3PersonalSkill.Weakness, Wild3PersonalSkill.ArcanaBlocker,
+            ],
+            Wild3PersonalSkillAutoCategory.Status => [
+                Wild3PersonalSkill.StatusLock, Wild3PersonalSkill.ClearMind, Wild3PersonalSkill.Initiative,
+                Wild3PersonalSkill.TotalWard, Wild3PersonalSkill.Disarm, Wild3PersonalSkill.EagleEye,
+            ],
+            _ => [Wild3PersonalSkill.Attacker, Wild3PersonalSkill.Defender, Wild3PersonalSkill.HpUp],
+        };
+        Wild3PersonalSkill best = order[0];
+        int minRank = int.MaxValue;
+        foreach (Wild3PersonalSkill sk in order)
+        {
+            int r = GetPersonalSkillRank(memberIndex, sk);
+            if (r < minRank) { minRank = r; best = sk; }
+        }
+        return LearnPersonalSkill(memberIndex, best, personalSkills) ? best : null;
+    }
+
+    /// <summary>Clears copied Enemy Powers from party slot <paramref name="memberIndex"/> (retail <c>Delete Enemy Power</c>, <c>0x002E3608</c>).</summary>
+    public bool DeleteCopiedEnemyPowers(int memberIndex)
+    {
+        if (!TryGetPartyMember(memberIndex, out Wild3PartyMember m) || !m.HasCopiedEnemyPowers) return false;
+        m.ClearCopiedEnemyPowers();
+        return true;
+    }
+
     /// <summary>Spends 1 PS Point on <paramref name="memberIndex"/> to rank up <paramref name="skill"/>.</summary>
     /// <summary>Maps a <see cref="Wild3PersonalSkill"/> to its verified index in <c>SCUS_972.03</c> (<c>0x004DDBF0</c> / <c>0x002E4F94</c>, 0..59), or -1 if unmapped.</summary>
     public static int PersonalSkillRecordIndex(Wild3PersonalSkill skill) => skill switch
@@ -3696,6 +3791,7 @@ public sealed class Wild3World(int valueCount)
         AutoBattleEnabled = false;
         AutoBattleMode = Wild3AutoBattleMode.Manual;
         for (int i = 0; i < 4; i++) { _autoBattleTactics[i] = Wild3AutoBattleTactic.Shoot; _sandcraftCrewStations[i] = i; }
+        PersonalSkillAutoCategory = Wild3PersonalSkillAutoCategory.Average;
         for (int i = 0; i < 4; i++) _sandcraftCrewStations[i] = i;
         Array.Fill(_toolSlots, (short)-1);
         AutoReload = false;
@@ -3900,6 +3996,14 @@ public sealed class Wild3World(int valueCount)
         writer.Write((byte)AutoBattleMode);
         for (int i = 0; i < 4; i++) writer.Write((byte)_autoBattleTactics[i]);
         for (int i = 0; i < 4; i++) writer.Write((byte)_sandcraftCrewStations[i]);
+        writer.Write((byte)PersonalSkillAutoCategory);
+        writer.Write(Party.Count);
+        foreach (Wild3PartyMember pm in Party)
+        {
+            writer.Write((byte)pm.CopiedEnemyPowerIds.Count);
+            foreach (int epId in pm.CopiedEnemyPowerIds)
+                writer.Write(epId);
+        }
         writer.Flush();
         byte[] body = stream.ToArray();
         uint checksum = ComputeFnv1a(body);
@@ -4216,6 +4320,18 @@ public sealed class Wild3World(int valueCount)
                 _autoBattleTactics[i] = (Wild3AutoBattleTactic)Math.Clamp((int)reader.ReadByte(), 0, 4);
             for (int i = 0; i < 4; i++)
                 _sandcraftCrewStations[i] = Math.Clamp((int)reader.ReadByte(), 0, 3);
+        }
+        if (version >= 29 && stream.Position + 5 <= stream.Length)
+        {
+            PersonalSkillAutoCategory = (Wild3PersonalSkillAutoCategory)Math.Clamp((int)reader.ReadByte(), 0, 4);
+            int epPartyCount = Math.Clamp(reader.ReadInt32(), 0, 16);
+            for (int pIdx = 0; pIdx < epPartyCount; pIdx++)
+            {
+                int epCount = Math.Clamp((int)reader.ReadByte(), 0, Wild3PartyMember.MaxCopiedEnemyPowers);
+                var ids = new List<int>(epCount);
+                for (int k = 0; k < epCount; k++) ids.Add(reader.ReadInt32());
+                if (pIdx < Party.Count) Party[pIdx].SetCopiedEnemyPowers(ids);
+            }
         }
     }
 

@@ -4943,6 +4943,47 @@ public partial class BoundaryContracts : Node
                     throw new InvalidOperationException("ClearAutoBattleTactic (Delete) did not reset tactic to Shoot.");
             }
 
+            // Retail Enemy Power (Copy Ability #58 persistence + Delete Enemy Power 0x002E3608) & 5-category Personal Skill Auto-Allocation (0x002E3610) + Save v29.
+            {
+                var wEp = new Wild3World(256);
+                wEp.Party.Clear();
+                wEp.Party.Add(new Wild3PartyMember("Virginia", 20, 800, 60, 40, 25) { Magic = 45, PsPoints = 5 });
+                wEp.Party[0].SetMediumSlot(0, 3); // Raftina
+                var eCopy = new Wild3Enemy("FireDrake", 1000, 20, 15, 10, 10, level: 15) { CopyAbilityRate = 100, ActionIds = [200, 201] };
+                var bEp = new Wild3Battle(2, wEp, [eCopy], randomSeed: 11);
+                wEp.Party[0].Fp = 100;
+                int copyDmg = bEp.PartyCopyAbilityArcana(0, 0, fpCost: 64);
+                if (copyDmg <= 0 || !wEp.Party[0].HasCopiedEnemyPowers || wEp.Party[0].CopiedEnemyPowerIds.Count != 2 || wEp.Party[0].CopiedEnemyPowerIds[0] != 200)
+                    throw new InvalidOperationException($"Copy Ability did not persist monster ActionIds: dmg={copyDmg}, count={wEp.Party[0].CopiedEnemyPowerIds.Count}.");
+                wEp.Party[0].Fp = 50;
+                int epDmg = bEp.PartyUseCopiedEnemyPower(0, 200, 0);
+                if (epDmg <= 0)
+                    throw new InvalidOperationException("PartyUseCopiedEnemyPower did not execute copied monster skill #200.");
+                wEp.Party[0].Status = Wild3Status.Amnesia;
+                if (bEp.PartyUseCopiedEnemyPower(0, 200, 0) != 0)
+                    throw new InvalidOperationException("Amnesia must block PartyUseCopiedEnemyPower.");
+                wEp.Party[0].Status = Wild3Status.None;
+
+                // 5-category Personal Skill Auto-Allocation
+                if (wEp.AutoAllocatePersonalSkill(0, Wild3PersonalSkillAutoCategory.Attack) != Wild3PersonalSkill.Attacker
+                    || wEp.AutoAllocatePersonalSkill(0, Wild3PersonalSkillAutoCategory.Defense) != Wild3PersonalSkill.Defender
+                    || wEp.AutoAllocatePersonalSkill(0, Wild3PersonalSkillAutoCategory.Elemental) != Wild3PersonalSkill.ElementalWard
+                    || wEp.AutoAllocatePersonalSkill(0, Wild3PersonalSkillAutoCategory.Status) != Wild3PersonalSkill.StatusLock)
+                    throw new InvalidOperationException("5-category Personal Skill Auto-Allocation did not prioritize expected category skills.");
+
+                wEp.PersonalSkillAutoCategory = Wild3PersonalSkillAutoCategory.Elemental;
+                byte[] save29 = wEp.SaveToBytes();
+                var wLoaded29 = new Wild3World(256);
+                wLoaded29.LoadFromBytes(save29);
+                if (wLoaded29.PersonalSkillAutoCategory != Wild3PersonalSkillAutoCategory.Elemental
+                    || !wLoaded29.Party[0].HasCopiedEnemyPowers
+                    || wLoaded29.Party[0].CopiedEnemyPowerIds.Count != 2
+                    || wLoaded29.Party[0].CopiedEnemyPowerIds[1] != 201)
+                    throw new InvalidOperationException("Save v29 Enemy Power / PersonalSkillAutoCategory roundtrip failed.");
+                if (!wLoaded29.DeleteCopiedEnemyPowers(0) || wLoaded29.Party[0].HasCopiedEnemyPowers)
+                    throw new InvalidOperationException("DeleteCopiedEnemyPowers did not clear CopiedEnemyPowerIds.");
+            }
+
             GD.Print("BOUNDARY_CONTRACTS_OK: the script libraries name no engine type; the interpreter runs, budgets, calls and faults with the script address; the scanner lists the opcodes a program uses");
             GetTree().Quit(0);
         }

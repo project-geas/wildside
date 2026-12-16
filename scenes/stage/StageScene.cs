@@ -3589,16 +3589,49 @@ public partial class StageScene : Node3D
         return -1;
     }
 
-    /// <summary>Spends 1 PS Point on the active drifter to rank up their lowest-ranked Personal Skill across all 13 skills.</summary>
+    /// <summary>Spends 1 PS Point on the active drifter using the active retail Auto-Allocation category (<c>Average / Attack / Defense / Elemental / Status</c>).</summary>
     public Wild3PersonalSkill? LearnNextCampPersonalSkill()
     {
         int idx = Math.Clamp(_content.World.ActiveLeaderIndex, 0, Math.Max(0, _content.World.Party.Count - 1));
-        Wild3PersonalSkill? learned = _content.World.LearnBalancedPersonalSkill(idx);
+        Wild3PersonalSkillAutoCategory cat = _content.World.PersonalSkillAutoCategory;
+        Wild3PersonalSkill? learned = _content.World.AutoAllocatePersonalSkill(idx, cat, _content.Executable?.PersonalSkills);
         _campStatus = learned is { } sk && idx < _content.World.Party.Count
-            ? $"{_content.World.Party[idx].Name} learned {sk} (Rank {_content.World.GetPersonalSkillRank(idx, sk)})!"
+            ? $"{_content.World.Party[idx].Name} [{cat}] learned {sk} (Rank {_content.World.GetPersonalSkillRank(idx, sk)})!"
             : "No PS Points available (level up in battle to earn PS).";
+        PlayRetailUiSfx(learned.HasValue ? Wild3Executable.UiConfirmSfxId : Wild3Executable.UiErrorSfxId);
         RefreshCampMenu();
         return learned;
+    }
+
+    /// <summary>Cycles the retail Personal Skill Auto-Allocation category (Average / Attack / Defense / Elemental / Status).</summary>
+    public Wild3PersonalSkillAutoCategory CycleCampPersonalSkillAutoCategory()
+    {
+        Wild3PersonalSkillAutoCategory cat = _content.World.CyclePersonalSkillAutoCategory();
+        int idx = (int)cat;
+        string label = _content.Executable is { PersonalSkillAutoLabels: { } lbl } && idx < lbl.Count && lbl[idx].Length > 0
+            ? lbl[idx] : cat.ToString();
+        _campStatus = $"PS Auto-Allocate preference set to {label}.";
+        PlayRetailUiSfx(Wild3Executable.UiCursorSfxId);
+        RefreshCampMenu();
+        return cat;
+    }
+
+    /// <summary>Clears copied Enemy Powers from the active Drifter in Field Camp Page 1 (retail <c>Delete Enemy Power</c>, <c>0x002E3608</c>).</summary>
+    public bool DeleteCampEnemyPowers()
+    {
+        int idx = Math.Clamp(_content.World.ActiveLeaderIndex, 0, Math.Max(0, _content.World.Party.Count - 1));
+        if (!_content.World.DeleteCopiedEnemyPowers(idx))
+        {
+            _campStatus = "No copied Enemy Powers to delete.";
+            PlayRetailUiSfx(Wild3Executable.UiErrorSfxId);
+            RefreshCampMenu();
+            return false;
+        }
+        string name = idx < _content.World.Party.Count ? _content.World.Party[idx].Name : "Drifter";
+        _campStatus = $"{name}: Enemy Power deleted (Arcana restored).";
+        PlayRetailUiSfx(Wild3Executable.UiCancelSfxId);
+        RefreshCampMenu();
+        return true;
     }
 
     public bool LearnCampPersonalSkill(Wild3PersonalSkill skill)
@@ -4929,9 +4962,19 @@ public partial class StageScene : Node3D
                 lines.Add($"         Mediums: [{m0}] [{m1}]{m2}  Gear:{gName}  PS:[{m.FormatLearnedPersonalSkills()}]");
                 if (i == _content.World.ActiveLeaderIndex)
                 {
-                    IReadOnlyList<Wild3ArcanaSpell> arcana = Wild3Catalog.ResolveMemberArcana(m);
-                    string arcList = arcana.Count == 0 ? "None" : string.Join(", ", arcana.Take(6).Select(a => a.Name)) + (arcana.Count > 6 ? $" (+{arcana.Count - 6})" : "");
-                    lines.Add($"         Arcana ({arcana.Count}): {arcList}");
+                    if (m.HasCopiedEnemyPowers)
+                    {
+                        string epList = string.Join(", ", m.CopiedEnemyPowerIds.Select(id =>
+                            _content.Catalog is { SkillNames: { } sn } && id >= 0 && id < sn.Count && sn[id].Length > 0 ? sn[id] : $"#{id}"));
+                        lines.Add($"         Enemy Power ({m.CopiedEnemyPowerIds.Count}): {epList}  ([E] Delete Enemy Power)");
+                    }
+                    else
+                    {
+                        IReadOnlyList<Wild3ArcanaSpell> arcana = Wild3Catalog.ResolveMemberArcana(m);
+                        string arcList = arcana.Count == 0 ? "None" : string.Join(", ", arcana.Take(6).Select(a => a.Name)) + (arcana.Count > 6 ? $" (+{arcana.Count - 6})" : "");
+                        lines.Add($"         Arcana ({arcana.Count}): {arcList}");
+                    }
+                    lines.Add($"         PS Auto: [{_content.World.PersonalSkillAutoCategory}] ([A] Cycle  [L1] Auto-Allocate)");
                 }
             }
             lines.Add("------------------------------------------------------------------------");
@@ -5721,6 +5764,11 @@ public partial class StageScene : Node3D
             if (_campPage is 0 or 1 && @event.IsActionPressed("ps_down")) { _content.World.CycleLeader(1); RefreshCampMenu(); GetViewport().SetInputAsHandled(); return; }
             if (_campPage == 0 && @event.IsActionPressed("ps_select")) { ToggleCampBackRow(); GetViewport().SetInputAsHandled(); return; }
             if (_campPage == 1 && @event.IsActionPressed("ps_select")) { CycleCampTertiaryMedium(); GetViewport().SetInputAsHandled(); return; }
+            if (_campPage == 1 && @event is InputEventKey { Pressed: true, Echo: false } p1Key)
+            {
+                if (p1Key.Keycode == Key.A) { CycleCampPersonalSkillAutoCategory(); GetViewport().SetInputAsHandled(); return; }
+                if (p1Key.Keycode == Key.E) { DeleteCampEnemyPowers(); GetViewport().SetInputAsHandled(); return; }
+            }
             if (_campPage == 2 && @event.IsActionPressed("ps_select")) { CycleCampSandcraftWeapon(); GetViewport().SetInputAsHandled(); return; }
             if (_campPage == 2 && @event.IsActionPressed("ps_up")) { UpgradeCampTransport(); GetViewport().SetInputAsHandled(); return; }
             if (_campPage == 2 && @event.IsActionPressed("ps_down")) { UseCampRelicOrGrabBag(); GetViewport().SetInputAsHandled(); return; }
