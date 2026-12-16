@@ -5158,6 +5158,17 @@ public partial class BoundaryContracts : Node
                 bExt.ExecuteQueuedRound([new Wild3QueuedCommand(0, Wild3BattleCommandKind.Item, 0, Wild3ItemIds.HealBerry, AllyTargetIndex: 2)]);
                 if (wExt.Party[2].Hp <= cliveBeforeHeal)
                     throw new InvalidOperationException($"ExecuteQueuedRound(Item:HealBerry, target:2) did not heal Clive (hp={wExt.Party[2].Hp}).");
+
+                // 100 FP PartyRetailGatling emptying the clip with #26 Finest Arts chains into Finest Arts!
+                var wFa = new Wild3World(256);
+                wFa.Party.Clear();
+                wFa.Party.Add(new Wild3PartyMember("Clive", 25, 800, 60, 20, 20, maxBullets: 2) { FinestArtsRank = 2, WeightLevel = 0 });
+                var bossFa = new Wild3Enemy("Boss Dummy", 99999, 10, 10, 10, 10);
+                var bFa = new Wild3Battle(50, wFa, [bossFa]);
+                wFa.Party[0].Fp = 100;
+                int faChainDmg = bFa.PartyRetailGatling(0, 0);
+                if (!bFa.LastFinestArtsTriggered || wFa.Party[0].Bullets != 0 || wFa.Party[0].Fp != 0 || faChainDmg < 500)
+                    throw new InvalidOperationException($"100 FP Gatling -> Finest Arts chain failed: triggered={bFa.LastFinestArtsTriggered}, blt={wFa.Party[0].Bullets}, fp={wFa.Party[0].Fp}, dmg={faChainDmg}.");
             }
 
             GD.Print("BOUNDARY_CONTRACTS_OK: the script libraries name no engine type; the interpreter runs, budgets, calls and faults with the script address; the scanner lists the opcodes a program uses");
