@@ -2121,7 +2121,13 @@ public partial class StageSceneContracts : Node
                 scene.SaveFromCamp();
                 if (!scene.LoadFromCamp())
                     throw new InvalidOperationException("StageScene.LoadFromCamp failed to reload a freshly saved Memory Card slot.");
+                // Retail Abyss FLOOR:%03d HUD contract (SCUS_972.03 0x002628B8) + Gob's Hideout StageFloorNumber > 0.
+                scene.Load("d40.bin");
+                if (scene.FieldFloorLabelText != "FLOOR:001")
+                    throw new InvalidOperationException($"The Abyss (d40.bin) expected FieldFloorLabelText 'FLOOR:001', got '{scene.FieldFloorLabelText}'.");
                 scene.Load("t01.bin");
+                if (scene.FieldFloorLabelText.Length != 0)
+                    throw new InvalidOperationException($"Boot Hill (t01.bin) should not display Abyss FLOOR counter, got '{scene.FieldFloorLabelText}'.");
                 _ = keysBefore;
             }
             // Phase 69: Retail Chapter Intermission anime FMV (BGM/STOP01.PSS) playback & clean StopActiveMovie() contract

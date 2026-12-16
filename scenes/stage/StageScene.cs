@@ -566,6 +566,21 @@ public partial class StageScene : Node3D
             (Wild3SysArchive.CounterDigitX, Wild3SysArchive.CounterDigitY, Wild3SysArchive.CounterDigitCell * 10, Wild3SysArchive.CounterDigitHeight),
             Wild3SysArchive.CounterWordClut, false);
         _counterColon = _content.LoadSysPicture(Wild3SysArchive.CounterBlock, Wild3SysArchive.CounterSheetWidth, (210, 81, 5, 14), Wild3SysArchive.CounterWordClut, false);
+        _floorCounterLabel = new Label
+        {
+            Name = "AbyssFloorCounter",
+            Position = new Vector2(492f, 416f),
+            Size = new Vector2(138f, 22f),
+            HorizontalAlignment = HorizontalAlignment.Right,
+            Visible = false,
+            MouseFilter = Control.MouseFilterEnum.Ignore,
+        };
+        if (_content.CreateBoldFont() is { } floorFont) _floorCounterLabel.AddThemeFontOverride("font", floorFont);
+        _floorCounterLabel.AddThemeFontSizeOverride("font_size", 16);
+        _floorCounterLabel.AddThemeColorOverride("font_color", Color.Color8(245, 232, 184));
+        _floorCounterLabel.AddThemeColorOverride("font_outline_color", ParchmentEdge);
+        _floorCounterLabel.AddThemeConstantOverride("outline_size", 3);
+        _fieldCounters.AddChild(_floorCounterLabel);
         LayOverPicture(_fieldCounters);
     }
 
@@ -686,6 +701,18 @@ public partial class StageScene : Node3D
     }
 
     private string _countersShown = "";
+    private Label? _floorCounterLabel;
+
+    /// <summary>Live retail <c>FLOOR:%03d</c> readout (<c>SCUS_972.03 0x002628B8</c>) when visible in The Abyss (<c>d40.bin</c>).</summary>
+    public string FieldFloorLabelText => _floorCounterLabel is { Visible: true } ? _floorCounterLabel.Text : "";
+
+    /// <summary>Retail Wild Arms 3 western parchment UI palette (matching Title Load, Dialogue, and Battle windows).</summary>
+    private static readonly Color ParchmentBg = Color.Color8(145, 127, 78, 245);
+    private static readonly Color ParchmentCardBg = Color.Color8(133, 118, 67, 242);
+    private static readonly Color ParchmentCardActiveBg = Color.Color8(168, 148, 92, 248);
+    private static readonly Color ParchmentEdge = Color.Color8(46, 27, 0);
+    private static readonly Color ParchmentInk = Color.Color8(46, 27, 0);
+    private static readonly Color ParchmentGreen = Color.Color8(6, 61, 1);
 
     /// <summary>True while the field's counters (Gella, time, the ECN gauge) are on screen.</summary>
     public bool FieldCountersShown => _fieldCounters is not null && GodotObject.IsInstanceValid(_fieldCounters) && _fieldCounters.Visible;
@@ -711,7 +738,15 @@ public partial class StageScene : Node3D
         long seconds = (long)_content.World.PlayTimeSeconds;
         string time = $"{Math.Min(999, seconds / 3600):000}:{seconds / 60 % 60:00}:{seconds % 60:00}";
         int ecn = Math.Clamp(_content.World.EncounterGauge, 0, 10), level = Math.Clamp(_content.World.MigrantLevel, 0, 99);
-        string key = $"{gella}|{time}|{ecn}|{level}";
+        bool showAbyssFloor = string.Equals(StageName, "d40.bin", StringComparison.OrdinalIgnoreCase);
+        int floorNum = showAbyssFloor ? Math.Clamp(_content.World.AbyssFloorsCleared + 1, 1, 100) : StageFloorNumber;
+        if (_floorCounterLabel is not null)
+        {
+            _floorCounterLabel.Visible = showAbyssFloor && floorNum > 0;
+            if (_floorCounterLabel.Visible)
+                _floorCounterLabel.Text = $"FLOOR:{floorNum:D3}";
+        }
+        string key = $"{gella}|{time}|{ecn}|{level}|{showAbyssFloor}|{floorNum}";
         if (key == _countersShown) return;
         _countersShown = key;
         EnsureEcnGauge();
@@ -1854,6 +1889,7 @@ public partial class StageScene : Node3D
             _field.SetDirectionalLight("stage", new Color(1.0f, 0.94f, 0.84f), new Vector3(-0.4f, -1f, 0.6f));
             _field.SetAmbientLight(new Color(0.45f, 0.42f, 0.46f));
             ApplyStageVisuals();
+            UpdateCompassHud();
         }
 
         // The stage's own colour table: the console's 256 colours, read off the disc.
@@ -1983,16 +2019,16 @@ public partial class StageScene : Node3D
     /// </summary>
     private static StyleBoxFlat CreateWindowStyle() => new()
     {
-        BgColor = new Color(0.06f, 0.11f, 0.24f, 0.92f),
-        BorderColor = new Color(0.88f, 0.74f, 0.36f, 0.95f),
+        BgColor = ParchmentBg,
+        BorderColor = ParchmentEdge,
         BorderWidthLeft = 2,
         BorderWidthTop = 2,
         BorderWidthRight = 2,
         BorderWidthBottom = 2,
-        CornerRadiusTopLeft = 4,
-        CornerRadiusTopRight = 4,
-        CornerRadiusBottomLeft = 4,
-        CornerRadiusBottomRight = 4,
+        CornerRadiusTopLeft = 2,
+        CornerRadiusTopRight = 2,
+        CornerRadiusBottomLeft = 2,
+        CornerRadiusBottomRight = 2,
         ContentMarginLeft = 14,
         ContentMarginTop = 10,
         ContentMarginRight = 14,
@@ -2378,7 +2414,7 @@ public partial class StageScene : Node3D
             HorizontalAlignment = HorizontalAlignment.Left,
             SizeFlagsHorizontal = Control.SizeFlags.ExpandFill,
             SizeFlagsVertical = Control.SizeFlags.ExpandFill,
-            Modulate = new Color(0.95f, 0.90f, 0.68f),
+            Modulate = ParchmentInk,
             MouseFilter = Control.MouseFilterEnum.Ignore,
         };
         ApplyFont(_compassLabel, font, 14);
@@ -2434,6 +2470,7 @@ public partial class StageScene : Node3D
             var infoBox = new VBoxContainer { SizeFlagsHorizontal = Control.SizeFlags.ExpandFill };
             var pLabel = new Label { HorizontalAlignment = HorizontalAlignment.Left };
             ApplyFont(pLabel, font, 14);
+            pLabel.AddThemeColorOverride("font_color", ParchmentInk);
             var hpBar = new ProgressBar
             {
                 MinValue = 0,
@@ -2477,7 +2514,7 @@ public partial class StageScene : Node3D
                 Label lbl = CreateOverlayLabel(font, 13);
                 lbl.Text = caption;
                 lbl.SizeFlagsHorizontal = Control.SizeFlags.ShrinkBegin;
-                lbl.Modulate = new Color(0.96f, 0.88f, 0.62f);
+                lbl.Modulate = ParchmentGreen;
                 bar.AddChild(lbl);
             }
             return bar;
@@ -2510,8 +2547,17 @@ public partial class StageScene : Node3D
         AddChild(_shopPanel);
 
         _subsystemPanel = CreateWindowPanel(0.08f, 0.08f, 0.92f, 0.88f);
+        var subVBox = new VBoxContainer { SizeFlagsHorizontal = Control.SizeFlags.ExpandFill, SizeFlagsVertical = Control.SizeFlags.ExpandFill };
+        subVBox.AddThemeConstantOverride("separation", 6);
         _subsystemLabel = CreateOverlayLabel(font, 16);
-        _subsystemPanel.AddChild(_subsystemLabel);
+        subVBox.AddChild(_subsystemLabel);
+        subVBox.AddChild(BuildRetailButtonStrip(
+            (Wild3ButtonPrompt.Circle, "Confirm"),
+            (Wild3ButtonPrompt.Cross, "Back"),
+            (Wild3ButtonPrompt.L1, "Prev"),
+            (Wild3ButtonPrompt.R1, "Next"),
+            (Wild3ButtonPrompt.Triangle, "Close")));
+        _subsystemPanel.AddChild(subVBox);
         AddChild(_subsystemPanel);
 
         _worldMapPanel = CreateWindowPanel(0.08f, 0.10f, 0.92f, 0.84f);
@@ -2525,16 +2571,16 @@ public partial class StageScene : Node3D
             BorderColor = new Color(0.56f, 0.48f, 0.28f),
             BorderWidthLeft = 1, BorderWidthRight = 1, BorderWidthTop = 1, BorderWidthBottom = 1,
         };
-        var discTag = new Label { Text = "RADAR", Modulate = new Color(1f, 0.88f, 0.36f) };
+        var discTag = new Label { Text = "RADAR", Modulate = ParchmentGreen };
         ApplyFont(discTag, font, 14);
         _worldMapDiscoveryBar = new ProgressBar { CustomMinimumSize = new Vector2(120, 14), SizeFlagsHorizontal = Control.SizeFlags.ExpandFill, SizeFlagsVertical = Control.SizeFlags.ShrinkCenter, MaxValue = FilgaiaLandmarks.Length, Value = 0, ShowPercentage = false };
         _worldMapDiscoveryBar.AddThemeStyleboxOverride("background", MakeWmBarBg());
-        _worldMapDiscoveryBar.AddThemeStyleboxOverride("fill", new StyleBoxFlat { BgColor = new Color(0.95f, 0.78f, 0.24f) });
-        var compTag = new Label { Text = "FILGAIA", Modulate = new Color(0.45f, 0.94f, 0.62f) };
+        _worldMapDiscoveryBar.AddThemeStyleboxOverride("fill", new StyleBoxFlat { BgColor = Color.Color8(212, 138, 22) });
+        var compTag = new Label { Text = "FILGAIA", Modulate = ParchmentGreen };
         ApplyFont(compTag, font, 14);
         _worldMapCompletionBar = new ProgressBar { CustomMinimumSize = new Vector2(120, 14), SizeFlagsHorizontal = Control.SizeFlags.ExpandFill, SizeFlagsVertical = Control.SizeFlags.ShrinkCenter, MaxValue = 100, Value = 0, ShowPercentage = false };
         _worldMapCompletionBar.AddThemeStyleboxOverride("background", MakeWmBarBg());
-        _worldMapCompletionBar.AddThemeStyleboxOverride("fill", new StyleBoxFlat { BgColor = new Color(0.26f, 0.86f, 0.48f) });
+        _worldMapCompletionBar.AddThemeStyleboxOverride("fill", new StyleBoxFlat { BgColor = Color.Color8(46, 132, 42) });
         wmBarRow.AddChild(discTag);
         wmBarRow.AddChild(_worldMapDiscoveryBar);
         wmBarRow.AddChild(compTag);
@@ -2542,10 +2588,23 @@ public partial class StageScene : Node3D
         wmVBox.AddChild(wmBarRow);
         _worldMapLabel = CreateOverlayLabel(font, 16);
         wmVBox.AddChild(_worldMapLabel);
+        wmVBox.AddChild(BuildRetailButtonStrip(
+            (Wild3ButtonPrompt.Circle, "Teleport"),
+            (Wild3ButtonPrompt.Square, "Overworld"),
+            (Wild3ButtonPrompt.L1, "Ride"),
+            (Wild3ButtonPrompt.L2, "Radar"),
+            (Wild3ButtonPrompt.R2, "Close")));
         _worldMapPanel.AddChild(wmVBox);
         AddChild(_worldMapPanel);
 
         _chapterCard = CreateWindowPanel(0.24f, 0.020f, 0.76f, 0.125f, ignoreMouse: true);
+        _chapterCard.AddThemeStyleboxOverride("panel", new StyleBoxFlat
+        {
+            BgColor = Color.Color8(38, 24, 8, 228),
+            BorderColor = Color.Color8(224, 188, 92),
+            BorderWidthLeft = 2, BorderWidthTop = 2, BorderWidthRight = 2, BorderWidthBottom = 2,
+            ContentMarginLeft = 14, ContentMarginTop = 8, ContentMarginRight = 14, ContentMarginBottom = 8,
+        });
         var chapterBox = new VBoxContainer
         {
             Alignment = BoxContainer.AlignmentMode.Center,
@@ -2588,8 +2647,16 @@ public partial class StageScene : Node3D
 
 
         _puzzlePanel = CreateWindowPanel(0.20f, 0.14f, 0.80f, 0.82f);
+        var puzVBox = new VBoxContainer { SizeFlagsHorizontal = Control.SizeFlags.ExpandFill, SizeFlagsVertical = Control.SizeFlags.ExpandFill };
+        puzVBox.AddThemeConstantOverride("separation", 6);
         _puzzleLabel = CreateOverlayLabel(font, 17);
-        _puzzlePanel.AddChild(_puzzleLabel);
+        puzVBox.AddChild(_puzzleLabel);
+        puzVBox.AddChild(BuildRetailButtonStrip(
+            (Wild3ButtonPrompt.Circle, "Push"),
+            (Wild3ButtonPrompt.Square, "Undo"),
+            (Wild3ButtonPrompt.R1, "Reset"),
+            (Wild3ButtonPrompt.Triangle, "Close")));
+        _puzzlePanel.AddChild(puzVBox);
         AddChild(_puzzlePanel);
     }
 
@@ -2635,6 +2702,7 @@ public partial class StageScene : Node3D
             SizeFlagsVertical = Control.SizeFlags.ExpandFill,
         };
         ApplyFont(label, font, fontSize);
+        label.AddThemeColorOverride("font_color", ParchmentInk);
         return label;
     }
 
@@ -4462,8 +4530,8 @@ public partial class StageScene : Node3D
             bool isLeader = i == _content.World.ActiveLeaderIndex;
             if (_campCards[i].GetThemeStylebox("panel") is StyleBoxFlat csb)
             {
-                csb.BorderColor = isLeader ? new Color(1.0f, 0.86f, 0.30f) : DrifterAccents[i % DrifterAccents.Length];
-                csb.BgColor = isLeader ? new Color(0.11f, 0.16f, 0.34f, 0.96f) : new Color(0.06f, 0.09f, 0.20f, 0.92f);
+                csb.BorderColor = isLeader ? ParchmentGreen : ParchmentEdge;
+                csb.BgColor = isLeader ? ParchmentCardActiveBg : ParchmentCardBg;
             }
             if (_campCardPortraits[i].Texture is null && _content.LoadPortraitTile(i % 4) is { } portrait)
                 _campCardPortraits[i].Texture = portrait;
@@ -4483,7 +4551,7 @@ public partial class StageScene : Node3D
         var lines = new List<string>
         {
             $"{tabBar}   [L/R]",
-            $"({(_content.World.CurrentChapter == 0 ? "Prologue" : $"Ch.{_content.World.CurrentChapter}")}) {(StageTitle.Length > 0 ? StageTitle : StageName)}   Gella:{_content.World.Gella}G  Chests:{_content.World.OpenedChestCount}  Migrant Lv{_content.World.MigrantLevel}  ECN:{_content.World.EncounterGauge}/10  TIME {TimeSpan.FromSeconds(_content.World.PlayTimeSeconds).ToString(@"hh\:mm\:ss")}",
+            $"({(_content.World.CurrentChapter == 0 ? "Prologue" : $"Ch.{_content.World.CurrentChapter}")}) {(StageTitle.Length > 0 ? StageTitle : StageName)}{(StageFloorNumber > 0 ? $" [FLOOR:{StageFloorNumber:D3}]" : "")}   Gella:{_content.World.Gella}G  Chests:{_content.World.OpenedChestCount}  Migrant Lv{_content.World.MigrantLevel}  ECN:{_content.World.EncounterGauge}/10  TIME {TimeSpan.FromSeconds(_content.World.PlayTimeSeconds).ToString(@"hh\:mm\:ss")}",
             "------------------------------------------------------------------------",
         };
         if (_campPage == 0) // STATUS & ITEMS
