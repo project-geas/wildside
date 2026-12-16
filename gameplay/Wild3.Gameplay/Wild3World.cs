@@ -589,7 +589,7 @@ public enum Wild3AutoBattleTactic : byte
 public sealed class Wild3World(int valueCount)
 {
     private const uint SaveMagic = 0x33415753; // "SWA3"
-    private const int SaveVersion = 30;
+    private const int SaveVersion = 31;
 
     /// <summary>Retail event-flag bit capacity in <c>SCUS_972.03</c> (<c>0x171970</c>/<c>0x171A60</c>: 8,192 flags, 4096..5447 story progress).</summary>
     public const int RetailFlagCount = 8192;
@@ -1393,6 +1393,11 @@ public sealed class Wild3World(int valueCount)
     public int TotalBattlesWon { get; set; }
     public int TotalEscapes { get; set; }
     public long TotalGellaEarned { get; set; }
+
+    /// <summary>Retail EX File lifetime counters (<c>SCUS_972.03 0x002E4264..0x002E426C</c>): saves, Gimel Coin continues, and game overs.</summary>
+    public int SaveCount { get; set; }
+    public int ContinueCount { get; set; }
+    public int GameOverCount { get; set; }
 
     /// <summary>Formats a concise ASCII career statistics summary for Camp Page 3.</summary>
     public string FormatCareerSummary() => $"Steps:{TotalSteps}  Wins:{TotalBattlesWon}  Escapes:{TotalEscapes}  Earned:{TotalGellaEarned}G";
@@ -3903,6 +3908,9 @@ public sealed class Wild3World(int valueCount)
         TotalBattlesWon = 0;
         TotalEscapes = 0;
         TotalGellaEarned = 0;
+        SaveCount = 0;
+        ContinueCount = 0;
+        GameOverCount = 0;
         UnlockedExExtras = Wild3ExUnlock.None;
         SandcraftWeapon = Wild3SandcraftWeapon.Cannon;
         OpenedDoors = 0;
@@ -4126,6 +4134,9 @@ public sealed class Wild3World(int valueCount)
         }
         writer.Write((byte)Math.Clamp(SelectedSandcraftShellIndex, 0, 7));
         writer.Write((byte)Math.Clamp((int)ItemSortPriority, 0, 2));
+        writer.Write(Math.Max(0, SaveCount));
+        writer.Write(Math.Max(0, ContinueCount));
+        writer.Write(Math.Max(0, GameOverCount));
         writer.Flush();
         byte[] body = stream.ToArray();
         uint checksum = ComputeFnv1a(body);
@@ -4455,10 +4466,17 @@ public sealed class Wild3World(int valueCount)
                 if (pIdx < Party.Count) Party[pIdx].SetCopiedEnemyPowers(ids);
             }
         }
-        if (version >= 30 && stream.Position + 2 <= stream.Length)
+        long bodyEnd = version >= 11 ? stream.Length - 4 : stream.Length;
+        if (version >= 30 && stream.Position + 2 <= bodyEnd)
         {
             SelectedSandcraftShellIndex = Math.Clamp((int)reader.ReadByte(), 0, 7);
             ItemSortPriority = (Wild3ItemCategory)Math.Clamp((int)reader.ReadByte(), 0, 2);
+        }
+        if (version >= 31 && stream.Position + 12 <= bodyEnd)
+        {
+            SaveCount = Math.Max(0, reader.ReadInt32());
+            ContinueCount = Math.Max(0, reader.ReadInt32());
+            GameOverCount = Math.Max(0, reader.ReadInt32());
         }
     }
 

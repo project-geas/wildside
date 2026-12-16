@@ -5063,20 +5063,20 @@ public partial class StageScene : Node3D
                 lines.Add($"LOMBARDIA  Dragon ARM Lv{lLv}  (Avg Party Lv{avgLv})");
                 if (lRow is { } lr)
                 {
-                    lines.Add($"  HP:{lr.Hp}   DEF:{lr.Dfp}   MGR:{lr.Mgr}   EVA:{lr.Eva}   (BTLANM Slot 191)");
+                    lines.Add($"  HP:{lr.Hp}   DEF:{lr.Dfp}   MGR:{lr.Mgr}   EVA:{lr.Eva}");
                     lines.Add($"  ATT:{lr.Atp} (Apply crew's attack)   PRY:{lr.Pry}   RFX:{lr.Rfx}   AIM:{lr.Aim}");
                 }
                 else
                 {
                     lines.Add("  DEF/MGR/EVA scale with party level; ATT/MAG/RFX/AIM apply crew's parameters.");
                 }
-                var lActs = new List<string>();
+                lines.Add("  Dragon ARM:");
                 for (int aid = 110; aid <= 117; aid++)
                 {
                     string n = _content.Catalog is { SkillNames: { } sn } && aid < sn.Count && sn[aid].Length > 0 ? sn[aid] : $"Action #{aid}";
-                    lActs.Add(n);
+                    string d = _content.Executable?.ResolveVehicleActionDescription(aid) ?? "";
+                    lines.Add(d.Length > 0 ? $"    {n,-20} {d}" : $"    {n}");
                 }
-                lines.Add("  Dragon ARM Actions: " + string.Join(", ", lActs));
                 lines.Add("------------------------------------------------------------------------");
                 lines.Add("[V] Status View (Character/Sandcraft/Lombardia)");
             }
@@ -5312,6 +5312,10 @@ public partial class StageScene : Node3D
             string autoTag = _content.World.AutoBattleEnabled ? "ON" : "OFF";
             lines.Add($"[7] Auto Battle: {autoTag} ({Wild3World.AutoBattleModeName(_content.World.AutoBattleMode)})   [8] {leadName} Tactic: {Wild3World.AutoBattleTacticName(_content.World.GetAutoBattleTactic(leadSlot))}");
             lines.Add($"EX File Keys: {_content.World.ExFileKeys}   Unlocked ({_content.World.UnlockedExCount}/8): {_content.World.UnlockedExExtras}{(_content.World.StoryBeat == Wild3StoryBeat.GameCleared ? "   [NG+ READY]" : "")}");
+            string svLbl = _content.Executable is { ExFileLabels.Count: > 5 } ? _content.Executable.ExFileLabels[3] : "Number of saves: ";
+            string ctLbl = _content.Executable is { ExFileLabels.Count: > 5 } ? _content.Executable.ExFileLabels[4] : "Number of continues: ";
+            string goLbl = _content.Executable is { ExFileLabels.Count: > 5 } ? _content.Executable.ExFileLabels[5] : "Number of game overs: ";
+            lines.Add($"{svLbl}{_content.World.SaveCount}   {ctLbl}{_content.World.ContinueCount}   {goLbl}{_content.World.GameOverCount}");
             lines.Add($"Career: {_content.World.FormatCareerSummary()}");
             lines.Add("");
             lines.Add($"MEMORY CARD (PS2) - SLOT {_campSaveSlot / RetailContent.SaveFilesPerCard + 1}:");

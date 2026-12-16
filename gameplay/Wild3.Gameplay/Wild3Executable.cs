@@ -426,6 +426,22 @@ public sealed class Wild3Executable
     public const uint WorldMapCategoryLabelAddress = 0x002E367C;
     public const int WorldMapCategoryLabelCount = 4;
 
+    /// <summary>Retail Sandcraft battle action description table (<c>SCUS_972.03 0x002D7978</c>): 12 entries matching actions <c>94..105</c>.</summary>
+    public const uint SandcraftActionDescriptionAddress = 0x002D7978;
+    public const int SandcraftActionDescriptionCount = 12;
+
+    /// <summary>Retail Lombardia Dragon ARM / Force description table (<c>SCUS_972.03 0x002D7C30</c>): 6 entries matching actions <c>112..117</c>.</summary>
+    public const uint LombardiaActionDescriptionAddress = 0x002D7C30;
+    public const int LombardiaActionDescriptionCount = 6;
+
+    /// <summary>Retail battle combat messages (<c>SCUS_972.03 0x002DE7A8</c>): 62 entries (Preemptive strike!, Ambushed!, Inertia cancelled., And time resumes..., Finest Arts, Steal, Escape, Copy).</summary>
+    public const uint BattleCombatMessageAddress = 0x002DE7A8;
+    public const int BattleCombatMessageCount = 62;
+
+    /// <summary>Retail EX File screen labels (<c>SCUS_972.03 0x002E4258</c>): EX File, Gella, Migrant Level, Number of saves/continues/game overs, Opening/Exit movie, New Game EX.</summary>
+    public const uint ExFileLabelAddress = 0x002E4258;
+    public const int ExFileLabelCount = 10;
+
     /// <summary>Decoded Foot/Horseback battle command cross cells (0..4 Encounter Cross, 5..9 Fight Cross) from <see cref="FootCommandCrossAddress"/>.</summary>
     public IReadOnlyList<Wild3CommandCrossCell> FootCommandCross { get; }
 
@@ -482,6 +498,45 @@ public sealed class Wild3Executable
 
     /// <summary>Decoded Filgaia World Map category labels (Town, Dungeon, Millennium Puzzle, Telepath Tower) from <see cref="WorldMapCategoryLabelAddress"/>.</summary>
     public IReadOnlyList<string> WorldMapCategoryLabels { get; }
+
+    /// <summary>Decoded 12-entry Sandcraft battle action descriptions (actions 94..105) from <see cref="SandcraftActionDescriptionAddress"/>.</summary>
+    public IReadOnlyList<string> SandcraftActionDescriptions { get; }
+
+    /// <summary>Decoded 6-entry Lombardia Dragon ARM / Force descriptions (actions 112..117) from <see cref="LombardiaActionDescriptionAddress"/>.</summary>
+    public IReadOnlyList<string> LombardiaActionDescriptions { get; }
+
+    /// <summary>Decoded 62-entry retail battle combat messages from <see cref="BattleCombatMessageAddress"/>.</summary>
+    public IReadOnlyList<string> BattleCombatMessages { get; }
+
+    /// <summary>Decoded 10-entry retail EX File screen labels from <see cref="ExFileLabelAddress"/>.</summary>
+    public IReadOnlyList<string> ExFileLabels { get; }
+
+    /// <summary>Returns the retail description for Sandcraft action <c>94..105</c> or Lombardia action <c>110..117</c>.</summary>
+    public string ResolveVehicleActionDescription(int actionId)
+    {
+        if (actionId >= 94 && actionId < 94 + SandcraftActionDescriptions.Count)
+            return SandcraftActionDescriptions[actionId - 94];
+        if (actionId >= 112 && actionId < 112 + LombardiaActionDescriptions.Count)
+            return LombardiaActionDescriptions[actionId - 112];
+        if (actionId == 110 && MenuHelps.Count > 40) return MenuHelps[40];
+        if (actionId == 111 && MenuHelps.Count > 42) return MenuHelps[42];
+        return "";
+    }
+
+    /// <summary>Formats retail battle combat message <paramref name="index"/> from <see cref="BattleCombatMessages"/>, substituting sequential <c>%%</c> tokens with <paramref name="args"/>.</summary>
+    public string FormatBattleCombatMessage(int index, params string[] args)
+    {
+        if (index < 0 || index >= BattleCombatMessages.Count) return "";
+        string msg = BattleCombatMessages[index];
+        if (args.Length == 0 || !msg.Contains("%%", StringComparison.Ordinal)) return msg;
+        foreach (string arg in args)
+        {
+            int pos = msg.IndexOf("%%", StringComparison.Ordinal);
+            if (pos < 0) break;
+            msg = string.Concat(msg.AsSpan(0, pos), arg, msg.AsSpan(pos + 2));
+        }
+        return msg;
+    }
 
     /// <summary>Returns the retail trap name from <see cref="BattleChestNotices"/> for <c>0x004DBA90</c> trap ID <paramref name="trapId"/> (0..10), or the exploded notice for 11.</summary>
     public string FormatBattleChestTrapNotice(int trapId)
@@ -1480,6 +1535,10 @@ public sealed class Wild3Executable
         MenuHelps = ReadPointerStringTable(bytes, MenuHelpAddress, MenuHelpCount);
         PrologueTitles = ReadPointerStringTable(bytes, PrologueTitleAddress, PrologueTitleCount);
         WorldMapCategoryLabels = ReadPointerStringTable(bytes, WorldMapCategoryLabelAddress, WorldMapCategoryLabelCount);
+        SandcraftActionDescriptions = ReadPointerStringTable(bytes, SandcraftActionDescriptionAddress, SandcraftActionDescriptionCount);
+        LombardiaActionDescriptions = ReadPointerStringTable(bytes, LombardiaActionDescriptionAddress, LombardiaActionDescriptionCount);
+        BattleCombatMessages = ReadPointerStringTable(bytes, BattleCombatMessageAddress, BattleCombatMessageCount);
+        ExFileLabels = ReadPointerStringTable(bytes, ExFileLabelAddress, ExFileLabelCount);
         StageChanges = Wild3StageSlots.ReadChanges(
             bytes.AsSpan(SegmentOffset, SegmentSize),
             LoadAddress,

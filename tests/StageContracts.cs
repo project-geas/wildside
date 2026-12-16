@@ -2879,6 +2879,34 @@ public partial class StageContracts : Node
                 || executable.WorldMapCategoryLabels[3] != "Telepath Tower")
                 throw new InvalidOperationException($"Retail 0x002E367C WorldMapCategoryLabels mismatch: [{string.Join(", ", executable.WorldMapCategoryLabels)}].");
 
+            // Retail Sandcraft (0x002D7978) & Lombardia (0x002D7C30) action descriptions, BattleCombatMessages (0x002DE7A8), and ExFileLabels (0x002E4258).
+            if (executable.SandcraftActionDescriptions.Count != Wild3Executable.SandcraftActionDescriptionCount
+                || !executable.SandcraftActionDescriptions[0].Contains("Move beside or behind", StringComparison.Ordinal)
+                || !executable.SandcraftActionDescriptions[6].Contains("Standard armament for Sandcraft", StringComparison.Ordinal)
+                || !executable.ResolveVehicleActionDescription(102).Contains("Fire all ammo", StringComparison.Ordinal))
+                throw new InvalidOperationException($"Retail 0x002D7978 SandcraftActionDescriptions mismatch: count={executable.SandcraftActionDescriptions.Count}.");
+            if (executable.LombardiaActionDescriptions.Count != Wild3Executable.LombardiaActionDescriptionCount
+                || !executable.LombardiaActionDescriptions[2].Contains("bio-missiles", StringComparison.Ordinal)
+                || !executable.ResolveVehicleActionDescription(117).Contains("ultimate attack", StringComparison.Ordinal)
+                || executable.ResolveVehicleActionDescription(110).Length == 0
+                || executable.ResolveVehicleActionDescription(111).Length == 0)
+                throw new InvalidOperationException($"Retail 0x002D7C30 LombardiaActionDescriptions mismatch: count={executable.LombardiaActionDescriptions.Count}.");
+            if (executable.BattleCombatMessages.Count != Wild3Executable.BattleCombatMessageCount
+                || executable.BattleCombatMessages[0] != "Preemptive strike!"
+                || executable.BattleCombatMessages[1] != "Ambushed!"
+                || executable.BattleCombatMessages[8] != "Inertia cancelled."
+                || executable.BattleCombatMessages[9] != "And time resumes..."
+                || executable.BattleCombatMessages[10] != "'s fighting fury explodes!"
+                || executable.BattleCombatMessages[36] != "You can't escape from this battle!"
+                || executable.FormatBattleCombatMessage(11, "Heal Berry") != " Stole Heal Berry!")
+                throw new InvalidOperationException($"Retail 0x002DE7A8 BattleCombatMessages mismatch: count={executable.BattleCombatMessages.Count}.");
+            if (executable.ExFileLabels.Count != Wild3Executable.ExFileLabelCount
+                || executable.ExFileLabels[0] != "EX File"
+                || executable.ExFileLabels[3] != "Number of saves: "
+                || executable.ExFileLabels[4] != "Number of continues: "
+                || executable.ExFileLabels[5] != "Number of game overs: ")
+                throw new InvalidOperationException($"Retail 0x002E4258 ExFileLabels mismatch: [{string.Join(", ", executable.ExFileLabels)}].");
+
                         GD.Print($"STAGE_CONTRACTS_OK: {stages.Count} stage modules and the event data header read from the installed disc; "
                 + $"{scriptHeaders.Count} script headers and {programGroups.Count} programs; "
                 + $"{eventData.Images.Count} stage images; the first holds {worldScript.Instructions.Count} instructions and {eventImage.Records.Count} records, {withText} of them with the game's own text; "

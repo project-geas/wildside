@@ -439,6 +439,7 @@ public partial class RetailContent : Node
     public void SaveCampaign(int slot = 0)
     {
         Directory.CreateDirectory(GlobalRoot);
+        World.SaveCount++;
         WriteAllBytesAtomic(SavePathForSlot(slot), World.SaveToBytes());
     }
 

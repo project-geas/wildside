@@ -854,6 +854,22 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
         _content?.Executable is { MenuHelps: { } helps } && index >= 0 && index < helps.Count && helps[index].Length > 0
             ? helps[index] : fallback;
 
+    private string RetailBattleCombatMessage(int index, string fallback, params string[] args)
+    {
+        if (_content?.Executable is { } exe)
+        {
+            string msg = exe.FormatBattleCombatMessage(index, args);
+            if (msg.Length > 0) return msg;
+        }
+        return fallback;
+    }
+
+    private string RetailVehicleActionDescription(int actionId, string fallback)
+    {
+        string desc = _content?.Executable?.ResolveVehicleActionDescription(actionId) ?? "";
+        return desc.Length > 0 ? desc : fallback;
+    }
+
     /// <summary>Retail help line from SCUS_972.03 0x002E239C[43..51] for the highlighted System Window row.</summary>
     public string ActiveSystemHelpText =>
         RetailMenuHelp(43 + Math.Clamp(_systemRow, 0, SystemRows.Length - 1), "");
@@ -3492,8 +3508,8 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
         if (battleTrack >= 0) PlayBgmTrack(battleTrack, updateCombatTrack: true);
         string initTag = Battle.Initiative switch
         {
-            Wild3EncounterInitiative.Preemptive => "PREEMPTIVE STRIKE! ",
-            Wild3EncounterInitiative.Ambush => "AMBUSH! ",
+            Wild3EncounterInitiative.Preemptive => RetailBattleCombatMessage(0, "Preemptive strike!") + " ",
+            Wild3EncounterInitiative.Ambush => RetailBattleCombatMessage(1, "Ambushed!") + " ",
             _ => "",
         };
         _logLabel.Text = enemies.Count == 1
@@ -3556,7 +3572,9 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
         else if (Battle.Initiative != Wild3EncounterInitiative.Normal && _skillBannerPanel is not null && _skillBannerLabel is not null)
         {
             bool pre = Battle.Initiative == Wild3EncounterInitiative.Preemptive;
-            _skillBannerLabel.Text = pre ? "* PREEMPTIVE STRIKE! (+25 FP) *" : "* AMBUSH! *";
+            _skillBannerLabel.Text = pre
+                ? $"* {RetailBattleCombatMessage(0, "Preemptive strike!")} *"
+                : $"* {RetailBattleCombatMessage(1, "Ambushed!")} *";
             _skillBannerLabel.Modulate = pre ? new Color(0.32f, 0.96f, 0.52f) : new Color(1.0f, 0.36f, 0.30f);
             _skillBannerPanel.Visible = true;
             _damagePopupTimer = 1.6f;
@@ -3644,7 +3662,13 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
             RefreshView();
             return;
         }
-        if (Battle.Outcome != Wild3BattleOutcome.Ongoing) { _handedOffToStage = true; BattleFinished?.Invoke(Battle.Outcome); return; }
+        if (Battle.Outcome != Wild3BattleOutcome.Ongoing)
+        {
+            if (Battle.Outcome == Wild3BattleOutcome.Defeat && !_handedOffToStage) _content.World.GameOverCount++;
+            _handedOffToStage = true;
+            BattleFinished?.Invoke(Battle.Outcome);
+            return;
+        }
         Wild3Battle battle = Battle;
         EnsureLivingTarget();
         Wild3PartyMember actor = _content.World.Party[_activeMember];
@@ -4200,6 +4224,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                 {
                     SelectContinueChoice(false);
                     PlayBattleUiSfx(Wild3Executable.UiCancelSfxId);
+                    if (!_handedOffToStage) _content.World.GameOverCount++;
                     _handedOffToStage = true;
                     BattleFinished?.Invoke(Wild3BattleOutcome.Defeat);
                     GetViewport().SetInputAsHandled();
@@ -4952,7 +4977,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                         ? vSn[vAid] : $"Vehicle Action #{vAid}";
                     int vFp = battle.GetActionRecord(vAid)?.FpMin ?? 0;
                     string fpTag = vAid == 117 ? " [ALL FP]" : (vFp > 0 ? $" [{vFp} FP]" : "");
-                    _subMenuItems.Add(new SubMenuEntry($"{vName}{fpTag}", Wild3BattleCommandKind.VehicleAction, vAid, false, vName));
+                    _subMenuItems.Add(new SubMenuEntry($"{vName}{fpTag}", Wild3BattleCommandKind.VehicleAction, vAid, false, RetailVehicleActionDescription(vAid, vName)));
                 }
                 _subMenuItems.Add(new SubMenuEntry("Full Guard [25 FP]", Wild3BattleCommandKind.FullGuard, 25, false,
                     RetailMenuHelp(42, "Reduce damage received by defending.")));
@@ -5030,7 +5055,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                     int vFp = vRec?.FpMin ?? 0;
                     bool needsEnemy = vAid is 97 or 98 or 100;
                     string fpTag = vFp > 0 ? $" [{vFp} FP]" : "";
-                    _subMenuItems.Add(new SubMenuEntry($"{vName}{fpTag}", Wild3BattleCommandKind.VehicleAction, vAid, needsEnemy, vName));
+                    _subMenuItems.Add(new SubMenuEntry($"{vName}{fpTag}", Wild3BattleCommandKind.VehicleAction, vAid, needsEnemy, RetailVehicleActionDescription(vAid, vName)));
                 }
             }
             else if (battle.IsLombardiaBattle)
@@ -5042,7 +5067,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                     Wild3ActionRecord? vRec = battle.GetActionRecord(vAid);
                     int vFp = vRec?.FpMin ?? 0;
                     string fpTag = vFp > 0 ? $" [{vFp} FP]" : "";
-                    _subMenuItems.Add(new SubMenuEntry($"{vName}{fpTag}", Wild3BattleCommandKind.VehicleAction, vAid, false, vName));
+                    _subMenuItems.Add(new SubMenuEntry($"{vName}{fpTag}", Wild3BattleCommandKind.VehicleAction, vAid, false, RetailVehicleActionDescription(vAid, vName)));
                 }
             }
             else if (actor.Status.HasFlag(Wild3Status.Amnesia))
@@ -5425,7 +5450,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
             }
         }
         if (_subMenuItems.Count == 0)
-            _subMenuItems.Add(new SubMenuEntry("(No usable items)", Wild3BattleCommandKind.Guard, 0, false, "Press Cross to go back"));
+            _subMenuItems.Add(new SubMenuEntry(RetailBattleCombatMessage(17, "Not carrying any items!"), Wild3BattleCommandKind.Guard, 0, false, "Press Cross to go back"));
         _subMenuIndex = 0;
         _uiMode = BattleUiMode.ItemSubMenu;
         RefreshInteractiveUi();
@@ -5525,9 +5550,10 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
         {
             foreach (BattleExecStep st in pending) _execQueue.Enqueue(st);
             Vector3 pPos = _cfPartyPos[Math.Clamp(DrifterMeshIndex(_content.World.Party[targetStep.ActorIndex].Name), 0, 3)];
-            ShowProjectedPopup("NEED 25 FP!", new Color(1f, 0.55f, 0.35f), pPos);
+            string noFp = RetailBattleCombatMessage(16, "Insufficient FP!");
+            ShowProjectedPopup(noFp, new Color(1f, 0.55f, 0.35f), pPos);
             PlayBattleUiSfx(Wild3Executable.UiErrorSfxId);
-            _logLabel.Text = $"{_content.World.Party[targetStep.ActorIndex].Name} needs 25 FP for Inertia Cancel!";
+            _logLabel.Text = noFp;
             return false;
         }
         pending.RemoveAt(cancelIdx);
@@ -5545,9 +5571,10 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
         _uiMode = BattleUiMode.CrossWheel;
         Wild3PartyMember cActor = _content.World.Party[_activeMember];
         Vector3 cPos = _cfPartyPos[Math.Clamp(DrifterMeshIndex(cActor.Name), 0, 3)];
-        ShowProjectedPopup("INERTIA CANCEL!", new Color(0.55f, 0.92f, 1.0f), cPos);
+        string cancelMsg = RetailBattleCombatMessage(8, "Inertia cancelled.");
+        ShowProjectedPopup(cancelMsg, new Color(0.55f, 0.92f, 1.0f), cPos);
         PlayBattleUiSfx(Wild3Executable.UiCancelSfxId);
-        _logLabel.Text = $"Inertia Cancel! Re-enter {cActor.Name}'s command.";
+        _logLabel.Text = $"{cancelMsg} ({cActor.Name})";
         RefreshView();
         RefreshInteractiveUi();
         return true;
@@ -5577,6 +5604,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
             _execImpactApplied = false;
             if (_crossWheelPanel is not null) _crossWheelPanel.Visible = false;
             if (_cmdPanel is not null) _cmdPanel.Visible = false;
+            _logLabel.Text = RetailBattleCombatMessage(9, "And time resumes...");
             BeginNextExecStep();
             return;
         }
@@ -5932,7 +5960,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                         {
                             ShowActionName("Finest Arts");
                             TriggerFirePillarFx(tPos);
-                            TriggerEnemyHitFx(tgt, dmg, true, $"{actor.Name} unleashes Gatling -> FINEST ARTS on {battle.Enemies[tgt].Name} for {dmg}!");
+                            TriggerEnemyHitFx(tgt, dmg, true, $"{actor.Name}{RetailBattleCombatMessage(10, "'s fighting fury explodes!")} ({dmg})");
                         }
                         else
                         {
@@ -6128,7 +6156,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                     if (dmg > 0)
                     {
                         TriggerFirePillarFx(tPos);
-                        TriggerEnemyHitFx(tgt, dmg, true, $"{actor.Name} unleashes FINEST ARTS for {dmg}!");
+                        TriggerEnemyHitFx(tgt, dmg, true, $"{actor.Name}{RetailBattleCombatMessage(10, "'s fighting fury explodes!")} ({dmg})");
                     }
                     break;
                 }
@@ -6246,15 +6274,18 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                     {
                         string itemName = _content.Catalog is { } stCat && stolenId < stCat.ItemNames.Count && stCat.ItemNames[stolenId].Length > 0
                             ? stCat.ItemNames[stolenId] : $"Item #{stolenId}";
-                        ShowProjectedPopup($"STOLEN: {itemName}!", new Color(1f, 0.90f, 0.30f), tPos);
+                        string stoleMsg = RetailBattleCombatMessage(11, $" Stole {itemName}!", itemName).TrimStart();
+                        ShowProjectedPopup(stoleMsg, new Color(1f, 0.90f, 0.30f), tPos);
                         PlayBattleSfx(1);
-                        _logLabel.Text = $"{actor.Name} stole {itemName}!";
+                        _logLabel.Text = $"{actor.Name}: {stoleMsg}";
                     }
                     else
                     {
-                        ShowProjectedPopup("STEAL FAILED", new Color(0.70f, 0.76f, 0.88f), tPos);
+                        string tgtName = tgt >= 0 && tgt < battle.Enemies.Count ? battle.Enemies[tgt].Name : "Enemy";
+                        bool emptyTarget = tgt >= 0 && tgt < battle.Enemies.Count && (battle.Enemies[tgt].Stolen || battle.Enemies[tgt].StealItemId < 0);
+                        ShowProjectedPopup("MISS!", new Color(0.70f, 0.76f, 0.88f), tPos);
                         PlayBattleSfx(0);
-                        _logLabel.Text = $"{actor.Name} failed to steal!";
+                        _logLabel.Text = emptyTarget ? $"{tgtName}{RetailBattleCombatMessage(12, " doesn't have anything!")}" : $"{actor.Name} failed to steal!";
                     }
                     break;
                 }
@@ -6450,13 +6481,18 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                     {
                         ShowProjectedPopup("ESCAPED!", new Color(0.55f, 0.90f, 1f), escapePosition);
                         PlayBattleSfx(0);
-                        _logLabel.Text = "Escaped safely!";
+                        _logLabel.Text = _content.World.Party.Count > 1
+                            ? $"{actor.Name}{RetailBattleCombatMessage(14, " and company escapes!")}"
+                            : $"{actor.Name}{RetailBattleCombatMessage(13, " escapes!")}";
                     }
                     else
                     {
-                        ShowProjectedPopup("FAILED!", new Color(1f, 0.45f, 0.35f), escapePosition);
+                        string escFail = battle.IsBossBattle
+                            ? RetailBattleCombatMessage(36, "You can't escape from this battle!")
+                            : RetailBattleCombatMessage(18, "Couldn't escape!");
+                        ShowProjectedPopup("NO EFFECT!", new Color(1f, 0.45f, 0.35f), escapePosition);
                         PlayBattleSfx(0);
-                        _logLabel.Text = battle.IsBossBattle ? "Can't escape from this battle!" : $"{actor.Name} couldn't escape!";
+                        _logLabel.Text = escFail;
                     }
                     break;
                 }
