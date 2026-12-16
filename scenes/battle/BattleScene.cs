@@ -638,6 +638,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
 
     /// <summary>The cell the cursor is on: 0 the middle, 1 up, 2 right, 3 down, 4 left.</summary>
     private int _crossCell;
+    private readonly int[] _rememberedCrossCell = new int[4];
 
     private Control? _commandCross;
     private readonly TextureRect[] _commandCells = new TextureRect[5];
@@ -760,6 +761,13 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
         }
     }
 
+    private int ResolveFightCrossStartCell(int memberIndex)
+    {
+        if (!_content.World.CursorMemory || memberIndex < 0 || memberIndex >= _rememberedCrossCell.Length) return 0;
+        int saved = _rememberedCrossCell[memberIndex];
+        return IsCommandCellOffered(1, saved) ? saved : 0;
+    }
+
     private string RetailBattleNotice(int index, string fallback) =>
         _content?.Executable is { BattleCommandNotices: { } notices } && index >= 0 && index < notices.Count && notices[index].Length > 0
             ? notices[index] : fallback;
@@ -771,7 +779,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
     /// </summary>
     private bool CommandCrossInput(InputEvent @event)
     {
-        int Toward(int cell) => _crossCell == 0 ? cell : (_crossCell == (cell + 1) % 4 + 1 ? 0 : cell);
+        int Toward(int cell) => _content.World.BattleCommandFixed ? cell : (_crossCell == 0 ? cell : (_crossCell == (cell + 1) % 4 + 1 ? 0 : cell));
         int move = @event.IsActionPressed("ps_up") ? 1 : @event.IsActionPressed("ps_right") ? 2 : @event.IsActionPressed("ps_down") ? 3 : @event.IsActionPressed("ps_left") ? 4 : 0;
         if (move != 0)
         {
@@ -804,7 +812,13 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
         {
             switch (_crossCell)
             {
-                case 0: _crossLevel = 1; _crossCell = 0; _crossDir = 0; PlayBattleSfx(0); RefreshInteractiveUi(); break;
+                case 0:
+                    _crossLevel = 1;
+                    _crossCell = ResolveFightCrossStartCell(_activeMember);
+                    _crossDir = _crossCell switch { 1 => 3, 2 => 4, 4 => 1, 3 => 2, _ => 0 };
+                    PlayBattleSfx(0);
+                    RefreshInteractiveUi();
+                    break;
                 case 1: OpenMediumSubMenu(); break;
                 case 2: ToggleSystemWindow(); break;
                 case 3: OpenFormationSubMenu(); break;
@@ -2730,7 +2744,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
         _bulletTracerTimer = 0f;
         if (_bulletTracer3D is not null) _bulletTracer3D.Visible = false;
         _uiMode = BattleUiMode.CrossWheel;
-        _crossDir = 0; _crossLevel = 0; _crossCell = 0;
+        _crossDir = 0; _crossLevel = 0; _crossCell = 0; Array.Clear(_rememberedCrossCell);
         _subMenuItems.Clear();
         _subMenuIndex = 0;
         int initPCount = _content.World.Party.Count;
@@ -3818,6 +3832,8 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
         int target = targetIndex >= 0 ? targetIndex : _selectedEnemy;
         _queuedCommands.RemoveAll(c => c.MemberIndex == _activeMember);
         _queuedCommands.Add(new Wild3QueuedCommand(_activeMember, kind, target, param));
+        if (_crossLevel == 1 && _activeMember >= 0 && _activeMember < _rememberedCrossCell.Length)
+            _rememberedCrossCell[_activeMember] = _crossCell;
 
         int livingCount = 0;
         int nextUnqueued = -1;
@@ -3832,7 +3848,9 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
         if (nextUnqueued >= 0 && _queuedCommands.Count < livingCount)
         {
             _activeMember = nextUnqueued;
-            _crossDir = 0; _crossLevel = 1; _crossCell = 0;
+            _crossLevel = 1;
+            _crossCell = ResolveFightCrossStartCell(_activeMember);
+            _crossDir = _crossCell switch { 1 => 3, 2 => 4, 4 => 1, 3 => 2, _ => 0 };
             _logLabel.Text = $"{_content.World.Party[_activeMember].Name}'s turn — choose a Cross Command.";
             RefreshView();
             RefreshInteractiveUi();

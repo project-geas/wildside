@@ -6271,6 +6271,8 @@ public partial class StageScene : Node3D
     /// <summary>The bust number the dialogue window shows, or -1 for none.</summary>
     public int DialogueBust { get; private set; } = -1;
 
+    public bool CompassHudVisible => _compassPanel?.Visible == true;
+
     private void UpdateCompassHud()
     {
         if (_compassPanel is null || _compassLabel is null) return;
@@ -6283,7 +6285,7 @@ public partial class StageScene : Node3D
             || (_worldMapPanel?.Visible ?? false)
             || BattleOverlayOpen
             || EndingMoviePlaying;
-        _compassPanel.Visible = !overlayActive;
+        _compassPanel.Visible = !overlayActive && !_content.World.CompassOff;
         UpdateFieldCounters(!overlayActive && !InOverworld && _field is not null && _field.Actors.ContainsKey("0"));
         if (overlayActive) return;
         int leaderIdx = ActiveDrifterIndex();
