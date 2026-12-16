@@ -110,6 +110,7 @@ public partial class StageScene
 
         _subsystemPanel.Visible = true;
         EnsureMenuVisibleAboveFade(_subsystemPanel);
+        PlayRetailUiSfx(Wild3Executable.UiWindowOpenSfxId);
         RefreshSubsystemOverlay();
     }
 
@@ -143,6 +144,7 @@ public partial class StageScene
         _activeSubsystemId = -1;
         _subsystemOpenedByScript = false;
         _subsystemVitalizeFirst = -1;
+        PlayRetailUiSfx(cancelled ? Wild3Executable.UiCancelSfxId : Wild3Executable.UiConfirmSfxId);
     }
 
     /// <summary>Moves the primary selection cursor by <paramref name="delta"/> inside the active retail subsystem.</summary>
@@ -153,6 +155,7 @@ public partial class StageScene
         if (count <= 0) return 0;
         _subsystemSelection = ((_subsystemSelection + delta) % count + count) % count;
         _subsystemStatus = "";
+        PlayRetailUiSfx(Wild3Executable.UiCursorSfxId);
         RefreshSubsystemOverlay();
         return _subsystemSelection;
     }

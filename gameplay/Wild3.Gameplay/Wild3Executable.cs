@@ -586,6 +586,22 @@ public sealed class Wild3Executable
         return sprinting ? (second ? row.RunSfxB : row.RunSfxA) : (second ? row.WalkSfxB : row.WalkSfxA);
     }
 
+    /// <summary>Retail <c>SYS/SYS.BIN[12]</c> Slot 0 UI SFX IDs verified directly from <c>SCUS_972.03</c> (<c>0x00227CE0..0x0028E248</c>).</summary>
+    public const int
+        UiConfirmSfxId = 0x8001,       // 0x227DB0 (0.57s)
+        UiCancelSfxId = 0x8002,        // 0x227E74 (0.21s)
+        UiErrorSfxId = 0x8003,         // 0x229584 (0.16s)
+        UiCursorSfxId = 0x8004,        // 0x227CE0 (0.06s)
+        UiWindowOpenSfxId = 0x8005,    // 0x11ACBC (0.25s)
+        DialogueAdvanceSfxId = 0x8006, // 0x1736D8 (0.16s)
+        DialogueConfirmSfxId = 0x8007, // 0x17378C (0.17s)
+        InnRestSfxId = 0x8009,         // 0x28E0D0 (2.22s)
+        RecoverySaveSfxId = 0x800A,    // 0x28E248 (1.67s)
+        ItemGetSfxId = 0x800B,         // 0x1B7D94 (0.57s)
+        DiscoveryFanfareSfxId = 0x800C,// 0x1B7D84 (1.67s)
+        LevelUpFanfareSfxId = 0x8010,  // 0x226298 (2.94s)
+        BattleMenuTickSfxId = 0x8011;  // 0x234780 (0.08s)
+
     /// <summary>Retail <c>SYS/SYS.BIN[12]</c> Slot 0 SFX ID for the field/overworld <c>[!]</c> encounter warning (<c>SCUS_972.03 0x001F8128</c>).</summary>
     public const int EncounterWarningSfxId = 0x800E;
 

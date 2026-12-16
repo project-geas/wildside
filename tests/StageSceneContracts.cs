@@ -3815,11 +3815,28 @@ public partial class StageSceneContracts : Node
                     if (uiTabScene.FindChild(tabName, true, false) is not TextureRect { Texture: ImageTexture tTex } || tTex.GetWidth() != Wild3SysArchive.WindowTabRect.Width)
                         throw new InvalidOperationException($"StageScene retail SYS[2] slanted tab missing: {tabName}.");
                 }
+                foreach (int uiSfx in new[] { Wild3Executable.UiConfirmSfxId, Wild3Executable.UiCancelSfxId, Wild3Executable.UiErrorSfxId, Wild3Executable.UiCursorSfxId, Wild3Executable.UiWindowOpenSfxId, Wild3Executable.InnRestSfxId, Wild3Executable.RecoverySaveSfxId, Wild3Executable.DiscoveryFanfareSfxId, Wild3Executable.LevelUpFanfareSfxId })
+                {
+                    if (rc.ResolveRetailSfxClip(uiSfx) is null)
+                        throw new InvalidOperationException($"Retail SYS[12] UI SFX 0x{uiSfx:X4} did not decode.");
+                }
                 uiTabScene.OpenNameEntry(0, 0);
                 if (uiTabScene.FindChild("RetailNameEntryTab", true, false) is not TextureRect { Texture: ImageTexture neTex } || neTex.GetWidth() != Wild3SysArchive.WindowTabRect.Width
                     || uiTabScene.FindChild("NameEntryPrompts", true, false) is null)
                     throw new InvalidOperationException("Enter Name window did not build retail SYS[2] WindowTabRect or DualShock 2 prompt strip.");
+                uiTabScene.MoveNameEntry(1, 0);
+                if (uiTabScene.LastUiSfxId != Wild3Executable.UiCursorSfxId)
+                    throw new InvalidOperationException($"Enter Name cursor move did not route 0x8004 (got 0x{uiTabScene.LastUiSfxId:X4}).");
                 uiTabScene.ConfirmNameEntry();
+                if (uiTabScene.LastUiSfxId != Wild3Executable.UiConfirmSfxId)
+                    throw new InvalidOperationException($"Enter Name confirm did not route 0x8001 (got 0x{uiTabScene.LastUiSfxId:X4}).");
+                uiTabScene.OpenShop();
+                uiTabScene.SelectShopItem(1);
+                if (uiTabScene.LastUiSfxId != Wild3Executable.UiCursorSfxId)
+                    throw new InvalidOperationException($"Shop cursor did not route 0x8004 (got 0x{uiTabScene.LastUiSfxId:X4}).");
+                uiTabScene.CloseShop();
+                if (uiTabScene.LastUiSfxId != Wild3Executable.UiCancelSfxId)
+                    throw new InvalidOperationException($"Shop close did not route 0x8002 (got 0x{uiTabScene.LastUiSfxId:X4}).");
                 int jetIdx = -1;
                 for (int pi = 0; pi < rc.World.Party.Count; pi++)
                     if (string.Equals(rc.World.Party[pi].Name, "Jet", StringComparison.OrdinalIgnoreCase)) { jetIdx = pi; break; }

@@ -3419,6 +3419,15 @@ public partial class StageScene : Node3D
     /// <summary>Most recent retail <c>SCUS_972.03 0x004D9EC0</c> Field Tool SFX ID played via <see cref="UseFieldTool"/>.</summary>
     public int LastFieldToolSfxId { get; private set; } = -1;
 
+    /// <summary>Most recent retail <c>SYS/SYS.BIN[12]</c> UI SFX ID (<c>0x8001..0x8011</c>) routed natively through <c>AudioDirector</c>.</summary>
+    public int LastUiSfxId { get; private set; } = -1;
+
+    private void PlayRetailUiSfx(int sfxId)
+    {
+        LastUiSfxId = sfxId;
+        PlaySfxClip(_content.ResolveRetailSfxClip(sfxId));
+    }
+
     /// <summary>Most recent spatial chest-scan readout produced by Jet's Detector (<see cref="Wild3Tool.Detector"/>).</summary>
     public string LastDetectorPingSummary { get; private set; } = "";
 
@@ -3513,7 +3522,8 @@ public partial class StageScene : Node3D
         _campPanel.Visible = !_campPanel.Visible;
         _audio?.FadeMusic(_campPanel.Visible ? _content.EffectiveBgmVolumeLinear * 0.5f : _content.EffectiveBgmVolumeLinear, ticks: 1);
         _audio?.AdvancePresentation();
-        if (!_campPanel.Visible) { _campStatus = ""; return; }
+        if (!_campPanel.Visible) { _campStatus = ""; PlayRetailUiSfx(Wild3Executable.UiCancelSfxId); return; }
+        PlayRetailUiSfx(Wild3Executable.UiWindowOpenSfxId);
         EnsureMenuVisibleAboveFade(_campPanel);
         if (_worldMapPanel is not null) _worldMapPanel.Visible = false;
         if (ShopOpen) CloseShop();
@@ -3529,6 +3539,7 @@ public partial class StageScene : Node3D
         int cost = _content.World.RetailInnCost();
         bool ok = _content.World.RestAtInn(cost);
         _campStatus = ok ? $"Rested at Inn ({cost}G)! HP, VIT, ARMs, and ECN restored." : $"Not enough Gella (need {cost}G).";
+        PlayRetailUiSfx(ok ? Wild3Executable.InnRestSfxId : Wild3Executable.UiErrorSfxId);
         RefreshCampMenu();
         return ok;
     }
@@ -3721,9 +3732,11 @@ public partial class StageScene : Node3D
     /// <summary>Closes the interactive Shop overlay.</summary>
     public void CloseShop()
     {
+        bool wasOpen = _shopPanel is { Visible: true };
         if (_shopPanel is not null) _shopPanel.Visible = false;
         _activeShop = null;
         _shopStatus = "";
+        if (wasOpen) PlayRetailUiSfx(Wild3Executable.UiCancelSfxId);
     }
 
     /// <summary>Moves the Shop selection cursor by <paramref name="delta"/>.</summary>
@@ -3732,6 +3745,7 @@ public partial class StageScene : Node3D
         if (_activeShop is not { Stock.Count: > 0 } shop) return 0;
         _selectedShopIndex = ((_selectedShopIndex + delta) % shop.Stock.Count + shop.Stock.Count) % shop.Stock.Count;
         _shopStatus = "";
+        PlayRetailUiSfx(Wild3Executable.UiCursorSfxId);
         RefreshShopOverlay();
         return _selectedShopIndex;
     }
@@ -3744,6 +3758,7 @@ public partial class StageScene : Node3D
         bool full = !ok && _selectedShopIndex >= 0 && _selectedShopIndex < shop.Stock.Count
             && _content.World.GetItemCount(shop.Stock[_selectedShopIndex].ItemId) >= 99;
         _shopStatus = ok ? "Purchased! Thank you!" : (full ? "Inventory full (99/99)!" : "Not enough Gella!");
+        PlayRetailUiSfx(ok ? Wild3Executable.UiConfirmSfxId : Wild3Executable.UiErrorSfxId);
         RefreshShopOverlay();
         return ok;
     }
@@ -3757,6 +3772,7 @@ public partial class StageScene : Node3D
         bool full = !ok && _selectedShopIndex >= 0 && _selectedShopIndex < shop.Stock.Count
             && _content.World.GetItemCount(shop.Stock[_selectedShopIndex].ItemId) >= 99;
         _shopStatus = ok ? $"Purchased x{qty}! Thank you!" : (full ? "Inventory full (99/99)!" : "Not enough Gella!");
+        PlayRetailUiSfx(ok ? Wild3Executable.UiConfirmSfxId : Wild3Executable.UiErrorSfxId);
         RefreshShopOverlay();
         return ok ? qty : 0;
     }
@@ -3768,6 +3784,7 @@ public partial class StageScene : Node3D
         int itemId = shop.Stock[_selectedShopIndex].ItemId;
         int earned = shop.Sell(_content.World, itemId, 1, _content.Executable?.ItemRecords);
         _shopStatus = earned > 0 ? $"Sold for +{earned} Gella!" : "You do not hold any of that item to sell.";
+        PlayRetailUiSfx(earned > 0 ? Wild3Executable.UiConfirmSfxId : Wild3Executable.UiErrorSfxId);
         RefreshShopOverlay();
         return earned;
     }
@@ -3780,6 +3797,7 @@ public partial class StageScene : Node3D
         int qty = Math.Min(maxCount, _content.World.GetItemCount(itemId));
         int earned = qty > 0 ? shop.Sell(_content.World, itemId, qty, _content.Executable?.ItemRecords) : 0;
         _shopStatus = earned > 0 ? $"Sold x{qty} for +{earned} Gella!" : "You do not hold any of that item to sell.";
+        PlayRetailUiSfx(earned > 0 ? Wild3Executable.UiConfirmSfxId : Wild3Executable.UiErrorSfxId);
         RefreshShopOverlay();
         return earned;
     }
@@ -4015,6 +4033,7 @@ public partial class StageScene : Node3D
             _chapterCardTimer = 0f;
         }
         _worldMapPanel.Visible = open;
+        PlayRetailUiSfx(open ? Wild3Executable.UiWindowOpenSfxId : Wild3Executable.UiCancelSfxId);
         if (open) RefreshWorldMapOverlay();
         SyncOverworldLandmarks3D();
     }
@@ -4362,6 +4381,7 @@ public partial class StageScene : Node3D
                 _toolFeedbackTimer = 2.0f;
                 SpawnFieldToolEffect(Wild3Tool.Radar);
                 SyncOverworldLandmarks3D();
+                PlayRetailUiSfx(Wild3Executable.DiscoveryFanfareSfxId);
                 if (InOverworld && !CampMenuOpen && !WorldMapOpen && !ShopOpen)
                     ShowChapterTitleCard("LANDMARK DISCOVERED!", $"{found}  ({FormatLandmarkCoords(i)})  -  Approach to Enter", 2.6f);
                 RefreshEcnHud();

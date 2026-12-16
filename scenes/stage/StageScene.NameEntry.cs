@@ -300,7 +300,11 @@ public partial class StageScene
             float score = along + across * 3f;
             if (score < bestScore) { bestScore = score; best = i; }
         }
-        if (best >= 0) _nameItem = best;
+        if (best >= 0 && best != _nameItem)
+        {
+            _nameItem = best;
+            PlayRetailUiSfx(Wild3Executable.UiCursorSfxId);
+        }
         RefreshNameEntry();
     }
 
@@ -312,13 +316,16 @@ public partial class StageScene
         {
             case 0:
                 _nameCursor = Math.Max(0, _nameCursor - 1);
+                PlayRetailUiSfx(Wild3Executable.UiCursorSfxId);
                 break;
             case 1:
                 _nameCursor = Math.Min(Math.Min(NameEntryText.Length, Wild3World.MaxDrifterNameLength - 1), _nameCursor + 1);
+                PlayRetailUiSfx(Wild3Executable.UiCursorSfxId);
                 break;
             case 2:
                 NameEntryText = _nameDefault;
                 _nameCursor = Math.Max(0, NameEntryText.Length - 1);
+                PlayRetailUiSfx(Wild3Executable.UiCancelSfxId);
                 break;
             case 3:
                 ConfirmNameEntry();
@@ -337,17 +344,23 @@ public partial class StageScene
         name[_nameCursor] = letter;
         NameEntryText = new string(name).TrimEnd();
         _nameCursor = Math.Min(_nameCursor + 1, Wild3World.MaxDrifterNameLength - 1);
+        PlayRetailUiSfx(Wild3Executable.UiConfirmSfxId);
         RefreshNameEntry();
     }
 
     /// <summary>Takes back the letter before the cursor, as Cross does.</summary>
     public void EraseNameEntry()
     {
-        if (NameEntryText.Length == 0) return;
+        if (NameEntryText.Length == 0)
+        {
+            PlayRetailUiSfx(Wild3Executable.UiErrorSfxId);
+            return;
+        }
         // on the last letter (or past it) Cross takes that letter; inside the name it takes the one before the cursor
         int at = _nameCursor >= NameEntryText.Length - 1 ? NameEntryText.Length - 1 : Math.Max(0, _nameCursor - 1);
         NameEntryText = NameEntryText.Remove(at, 1);
         _nameCursor = at;
+        PlayRetailUiSfx(Wild3Executable.UiCancelSfxId);
         RefreshNameEntry();
     }
 
@@ -355,8 +368,13 @@ public partial class StageScene
     public void ConfirmNameEntry()
     {
         string name = NameEntryText.Trim();
-        if (name.Length == 0 || _content.Catalog is not { } catalog) return;
+        if (name.Length == 0 || _content.Catalog is not { } catalog)
+        {
+            PlayRetailUiSfx(Wild3Executable.UiErrorSfxId);
+            return;
+        }
         _content.World.NameDrifter(catalog, _nameDrifter, name);
+        PlayRetailUiSfx(Wild3Executable.UiConfirmSfxId);
         if (_nameEntryPanel is not null) _nameEntryPanel.Visible = false;
         if (_prologueTaken && _prologuePanel is not null) _prologuePanel.Visible = false;
         _prologueTaken = false;
