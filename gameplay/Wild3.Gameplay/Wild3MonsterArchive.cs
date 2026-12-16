@@ -1347,7 +1347,8 @@ public sealed class Wild3MonsterArchive
             worldBones = ComputeRestPoseBones(buf, read, p13, p14, p15, p16, sampleFrame: sampleFrame);
         }
         Dictionary<int, int> drawMap = ParseDrawBoneMap(buf, p12, p13, mesh);
-        return DecodeVifMesh(drifterIndex, mesh, worldBones, drawMap);
+        List<(int Start, int End, int TextureSlot)> texRanges = ParseDrawTextureRanges(buf, p12, p13, mesh);
+        return DecodeVifMesh(drifterIndex, mesh, worldBones, drawMap, texRanges);
     }
 
     /// <summary>
@@ -1472,7 +1473,8 @@ public sealed class Wild3MonsterArchive
         Buffer.BlockCopy(s16, offAnm, combo, skelLen, anmLen);
         Matrix4x4[]? worldBones = ComputeRestPoseBones(combo, combo.Length, 0, skelLen, skelLen, combo.Length, invertPelvisFrame: false, sampleFrame: sampleFrame);
         Dictionary<int, int> drawMap = ParseDrawBoneMap(s16, offDraw, offSkel, mesh);
-        return DecodeVifMesh(modelId, mesh, worldBones, drawMap);
+        List<(int Start, int End, int TextureSlot)> texRanges = ParseDrawTextureRanges(s16, offDraw, offSkel, mesh);
+        return DecodeVifMesh(modelId, mesh, worldBones, drawMap, texRanges);
     }
 
     /// <summary>

@@ -1362,18 +1362,9 @@ public partial class RetailContent : Node
     }
 
     /// <summary>Decodes and caches a rigged stage NPC model from <c>STG/STGMAP.BIN</c> <c>sub[16]</c> with its retail texture sheet.</summary>
-    public ArrayMesh? LoadSliceNpcMesh(Wild3Map map, int sliceIndex, int drawSlot, int skelSlot, int meshSlot, int anmSlot, int textureIndex, float sampleFrame = 0f)
+    private Material?[] BuildSliceNpcMaterials(Wild3Map map, int sliceIndex, int fallbackTextureIndex, IReadOnlyList<int>? textureSlots)
     {
-        var key = (sliceIndex, drawSlot, skelSlot, meshSlot, anmSlot, textureIndex);
-        if (_sliceNpcMeshes.TryGetValue(key, out ArrayMesh? cached)) return cached;
-        if (sliceIndex < 0 || sliceIndex >= map.Slices.Count) return null;
-        string mapPath = Path.Combine(GlobalRoot, RetailInstallation.DiscFolder, Wild3Map.File);
-        if (!File.Exists(mapPath)) return null;
-        using FileStream fs = File.OpenRead(mapPath);
-        if (Wild3MonsterArchive.DecodeSliceCharacterModel(fs, map.Slices[sliceIndex].Offset, drawSlot, skelSlot, meshSlot, anmSlot, sampleFrame) is not { Vertices.Length: > 0, Indices.Length: > 0 } m)
-            return null;
-        ImageTexture? tex = LoadSliceTexture(map, sliceIndex, textureIndex);
-        var mat = new StandardMaterial3D
+        static StandardMaterial3D MakeNpcMaterial(ImageTexture? tex) => new()
         {
             AlbedoTexture = tex,
             DiffuseMode = BaseMaterial3D.DiffuseModeEnum.Lambert,
@@ -1383,7 +1374,32 @@ public partial class RetailContent : Node
             TextureFilter = BaseMaterial3D.TextureFilterEnum.Linear,
             Roughness = 1.0f,
         };
-        ArrayMesh am = BuildDrifterArrayMesh(m, mat);
+        if (textureSlots is { Count: > 1 })
+        {
+            var mats = new Material?[textureSlots.Count];
+            ImageTexture? fallback = LoadSliceTexture(map, sliceIndex, fallbackTextureIndex);
+            for (int i = 0; i < textureSlots.Count; i++)
+            {
+                int texIdx = textureSlots[i] >= 0 ? textureSlots[i] : fallbackTextureIndex;
+                mats[i] = MakeNpcMaterial(LoadSliceTexture(map, sliceIndex, texIdx) ?? fallback);
+            }
+            return mats;
+        }
+        return [MakeNpcMaterial(LoadSliceTexture(map, sliceIndex, fallbackTextureIndex))];
+    }
+
+    public ArrayMesh? LoadSliceNpcMesh(Wild3Map map, int sliceIndex, int drawSlot, int skelSlot, int meshSlot, int anmSlot, int textureIndex, float sampleFrame = 0f, IReadOnlyList<int>? textureSlots = null)
+    {
+        var key = (sliceIndex, drawSlot, skelSlot, meshSlot, anmSlot, textureIndex);
+        if (_sliceNpcMeshes.TryGetValue(key, out ArrayMesh? cached)) return cached;
+        if (sliceIndex < 0 || sliceIndex >= map.Slices.Count) return null;
+        string mapPath = Path.Combine(GlobalRoot, RetailInstallation.DiscFolder, Wild3Map.File);
+        if (!File.Exists(mapPath)) return null;
+        using FileStream fs = File.OpenRead(mapPath);
+        if (Wild3MonsterArchive.DecodeSliceCharacterModel(fs, map.Slices[sliceIndex].Offset, drawSlot, skelSlot, meshSlot, anmSlot, sampleFrame) is not { Vertices.Length: > 0, Indices.Length: > 0 } m)
+            return null;
+        Material?[] mats = BuildSliceNpcMaterials(map, sliceIndex, textureIndex, textureSlots);
+        ArrayMesh am = BuildDrifterArrayMesh(m, mats);
         _sliceNpcMeshes[key] = am;
         return am;
     }
@@ -1429,13 +1445,13 @@ public partial class RetailContent : Node
         return result;
     }
 
-    public ArrayMesh[] LoadSliceNpcFrames(Wild3Map map, int sliceIndex, int drawSlot, int skelSlot, int meshSlot, int anmSlot, int textureIndex)
+    public ArrayMesh[] LoadSliceNpcFrames(Wild3Map map, int sliceIndex, int drawSlot, int skelSlot, int meshSlot, int anmSlot, int textureIndex, IReadOnlyList<int>? textureSlots = null)
     {
         var key = (sliceIndex, drawSlot, skelSlot, meshSlot, anmSlot, textureIndex);
         if (_sliceNpcFrames.TryGetValue(key, out ArrayMesh[]? cached)) return cached;
-        ArrayMesh? baseMesh = LoadSliceNpcMesh(map, sliceIndex, drawSlot, skelSlot, meshSlot, anmSlot, textureIndex, 0f);
+        ArrayMesh? baseMesh = LoadSliceNpcMesh(map, sliceIndex, drawSlot, skelSlot, meshSlot, anmSlot, textureIndex, 0f, textureSlots);
         if (baseMesh is null) return [];
-        Material? sharedMat = baseMesh.SurfaceGetMaterial(0);
+        Material?[] slotMats = BuildSliceNpcMaterials(map, sliceIndex, textureIndex, textureSlots);
         string mapPath = Path.Combine(GlobalRoot, RetailInstallation.DiscFolder, Wild3Map.File);
         if (!File.Exists(mapPath)) return [baseMesh];
         const int FrameCount = 8;
@@ -1447,7 +1463,7 @@ public partial class RetailContent : Node
             float sf = f * 6f;
             if (Wild3MonsterArchive.DecodeSliceCharacterModel(fs, sliceOff, drawSlot, skelSlot, meshSlot, anmSlot, sf) is { Vertices.Length: > 0, Indices.Length: > 0 } m)
             {
-                ArrayMesh frame = BuildDrifterArrayMesh(m, sharedMat);
+                ArrayMesh frame = BuildDrifterArrayMesh(m, slotMats);
                 if (m.Joints is { } joints) _meshJoints[frame] = GodotJoints(joints);
                 frames.Add(frame);
             }

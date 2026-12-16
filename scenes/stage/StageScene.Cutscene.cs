@@ -639,7 +639,7 @@ public partial class StageScene
     {
         if (_map is null || _field is null || StageSlice < 0 || StageSlice >= _map.Slices.Count) return null;
         if (_map.ActorModel(_map.Slices[StageSlice], modelSlot) is not { } model) return null;
-        ArrayMesh[] frames = _content.LoadSliceNpcFrames(_map, StageSlice, model.DrawSection, model.SkeletonSection, model.MeshSection, model.AnimationSection, model.TextureIndex);
+        ArrayMesh[] frames = _content.LoadSliceNpcFrames(_map, StageSlice, model.DrawSection, model.SkeletonSection, model.MeshSection, model.AnimationSection, model.TextureIndex, model.TextureSlots);
         if (frames.Length == 0) return null;
         Aabb nb = frames[0].GetAabb();
         if (nb.Size.Y < 1f) return null;
@@ -1473,7 +1473,7 @@ public partial class StageScene
                 : (_scriptActorAnimId.TryGetValue(actorId, out int sa) ? sa : (_eventVm?.ActorAnimationId(actorId) ?? 0));
             if (clip > 0 && _map is not null && _scriptNpcModels.TryGetValue(node, out Wild3ActorModel model)
                 && _content.LoadSliceNpcFrames(_map, StageSlice, model.DrawSection, model.SkeletonSection, model.MeshSection,
-                    model.AnimationSection + 2 * clip, model.TextureIndex) is { Length: > 0 } clipFrames)
+                    model.AnimationSection + 2 * clip, model.TextureIndex, model.TextureSlots) is { Length: > 0 } clipFrames)
                 frames = clipFrames;
             if (frames.Length > 1)
             {

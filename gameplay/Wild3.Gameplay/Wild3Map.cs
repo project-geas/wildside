@@ -582,7 +582,13 @@ public readonly record struct Wild3EventPoint(int Entry, short X, short Y, short
 /// Where one actor's rigged model lies in a slice's block 16: its draw table, skeleton, packed mesh and first
 /// animation sections, and the slice texture its block-0 record names.
 /// </summary>
-public readonly record struct Wild3ActorModel(int DrawSection, int SkeletonSection, int MeshSection, int AnimationSection, int TextureIndex);
+public readonly record struct Wild3ActorModel(
+    int DrawSection,
+    int SkeletonSection,
+    int MeshSection,
+    int AnimationSection,
+    int TextureIndex,
+    IReadOnlyList<int>? TextureSlots = null);
 
 /// <summary>
 /// One Filgaia World Map directory landmark resolved to its exact PS2 world coordinates in <c>STG/STGMAP.BIN</c>
@@ -1406,8 +1412,36 @@ public sealed class Wild3Map
             if (model++ != want) continue;
             byte[] textures = Block(slice, 0);
             int record = 0x40 + (2 + want) * 0x30;
-            int texture = record < textures.Length ? textures[record] : -1;
-            return new Wild3ActorModel(i - 1, i, i + 1, i + 2, texture);
+            int texture = -1;
+            int[]? slots = null;
+            if (record < textures.Length)
+            {
+                int avail = Math.Min(0x30, textures.Length - record);
+                int lastValid = -1;
+                for (int k = 0; k < avail; k++)
+                {
+                    byte b = textures[record + k];
+                    if (b < 0xFE)
+                    {
+                        if (texture < 0) texture = b;
+                        lastValid = k;
+                    }
+                }
+                if (lastValid >= 0)
+                {
+                    slots = new int[lastValid + 1];
+                    for (int k = 0; k <= lastValid; k++)
+                    {
+                        byte b = textures[record + k];
+                        slots[k] = b < 0xFE ? b : texture;
+                    }
+                }
+                else
+                {
+                    texture = textures[record];
+                }
+            }
+            return new Wild3ActorModel(i - 1, i, i + 1, i + 2, texture, slots);
         }
         return null;
     }

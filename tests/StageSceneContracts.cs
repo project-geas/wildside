@@ -3544,6 +3544,10 @@ public partial class StageSceneContracts : Node
                     throw new InvalidOperationException("RetailContent.LoadSliceDynamicTextureTiles(910, 0) failed.");
                 if (rc.LoadDrifterArmsTexture() is not { } armsTex || armsTex.GetWidth() != 256 || armsTex.GetHeight() != 256)
                     throw new InvalidOperationException("RetailContent.LoadDrifterArmsTexture() failed.");
+                if (map17.ActorModel(map17.Slices[906], 0) is not { } npc906
+                    || rc.LoadSliceNpcMesh(map17, 906, npc906.DrawSection, npc906.SkeletonSection, npc906.MeshSection, npc906.AnimationSection, npc906.TextureIndex, 0f, npc906.TextureSlots) is not { } npc906Mesh
+                    || npc906Mesh.GetSurfaceCount() < 2)
+                    throw new InvalidOperationException($"Multi-surface blk[16] NPC slice 906 slot 0 expected >= 2 surfaces.");
                 if (rc.BattleOverlays is not { Headers.Count: 192 } || rc.LoadBattleOverlayCue(16) is not { Name: "batlo026.bin", TimelineFrames: 341 })
                     throw new InvalidOperationException($"RetailContent.BattleOverlays / LoadBattleOverlayCue(16) failed: {rc.LoadBattleOverlayCue(16)}.");
                 foreach (int ovBlock in new[] { Wild3SysArchive.GrainNoiseBlock, Wild3SysArchive.ToonRampBlock, Wild3SysArchive.SketchMaskBlock, Wild3SysArchive.HalftoneSketchBlock })
