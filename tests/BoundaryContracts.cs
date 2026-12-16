@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 using System;
+using System.IO;
 using System.Linq;
 using System.Reflection;
 using Godot;
@@ -48,6 +49,19 @@ public partial class BoundaryContracts : Node
                 {
                     if (f.FieldType == typeof(AudioStreamPlayer))
                         throw new InvalidOperationException($"{sceneType.Name}.{f.Name} uses raw AudioStreamPlayer instead of wol-engine AudioDirector.");
+                }
+            }
+            // Zero synthetic 3D VFX/prop/character primitives in game scenes (all models & VFX must come from the verified retail disc).
+            string scenesRoot = ProjectSettings.GlobalizePath("res://scenes");
+            if (Directory.Exists(scenesRoot))
+            {
+                string[] forbiddenPrimitives = ["new TorusMesh", "new SphereMesh", "new PrismMesh", "new BoxMesh", "new CapsuleMesh", "new PlaneMesh"];
+                foreach (string csFile in Directory.EnumerateFiles(scenesRoot, "*.cs", SearchOption.AllDirectories))
+                {
+                    string src = File.ReadAllText(csFile);
+                    foreach (string prim in forbiddenPrimitives)
+                        if (src.Contains(prim, StringComparison.Ordinal))
+                            throw new InvalidOperationException($"{Path.GetFileName(csFile)} instantiates forbidden synthetic primitive '{prim}'.");
                 }
             }
 
