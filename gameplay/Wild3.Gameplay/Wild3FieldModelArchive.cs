@@ -136,6 +136,89 @@ public sealed class Wild3FieldModelArchive
         return model.Parts.Count > 0 ? model : null;
     }
 
+    private readonly Dictionary<int, IReadOnlyList<Wild3StageCell>> _outWalkmeshCache = [];
+
+    /// <summary>
+    /// Decodes the retail <c>"215"</c> collision walkmesh cells from <c>STG/STGOUT.BIN</c> tile <paramref name="index"/>
+    /// (<c>sub[6]</c>, 256 tiles across Filgaia's 16×16 world grid, 40,960 triangles total).
+    /// </summary>
+    public IReadOnlyList<Wild3StageCell> DecodeOutTileWalkmesh(ReadOnlySpan<byte> stgOutBytes, int index)
+    {
+        if (index < 0 || index >= OutModels.Count) return [];
+        if (_outWalkmeshCache.TryGetValue(index, out IReadOnlyList<Wild3StageCell>? cached)) return cached;
+        Wild3FieldModelEntry entry = OutModels[index];
+        uint b6 = entry.SubBlocks[6];
+        if (b6 == 0 || b6 >= (uint)entry.ByteLength)
+        {
+            _outWalkmeshCache[index] = [];
+            return [];
+        }
+        int start = (int)entry.ByteOffset + (int)b6;
+        int len = entry.ByteLength - (int)b6;
+        if (start < 0 || len < 16 || start + len > stgOutBytes.Length)
+        {
+            _outWalkmeshCache[index] = [];
+            return [];
+        }
+        IReadOnlyList<Wild3StageCell> cells = [];
+        if (new Wild3PackedBlock(stgOutBytes.Slice(start, len).ToArray()).TryExpand(out byte[] expanded, out _) && expanded.Length >= 48)
+        {
+            try { cells = Wild3StageCell.Read(expanded); }
+            catch (InvalidDataException) { cells = []; }
+        }
+        _outWalkmeshCache[index] = cells;
+        return cells;
+    }
+
+    /// <summary>
+    /// Samples the retail Filgaia Overworld collision triangle terrain attribute word (<c>link.Kind</c>, read at
+    /// <c>SCUS_972.03 0x13B5F4</c> where <c>(attr &amp; 0x003C) &gt;&gt; 2</c> selects biome <c>0..7</c>) at PS2 world
+    /// coordinates (<paramref name="worldX"/>, <paramref name="worldZ"/>) in <c>0..25600</c>.
+    /// </summary>
+    public ushort SampleOverworldTerrainAttribute(ReadOnlySpan<byte> stgOutBytes, float worldX, float worldZ)
+    {
+        float wx = ((worldX % 25600f) + 25600f) % 25600f;
+        float wz = ((worldZ % 25600f) + 25600f) % 25600f;
+        int tx = Math.Clamp((int)(wx / 1600f), 0, 15);
+        int tz = Math.Clamp((int)(wz / 1600f), 0, 15);
+        IReadOnlyList<Wild3StageCell> cells = DecodeOutTileWalkmesh(stgOutBytes, tz * 16 + tx);
+        if (cells.Count == 0) return 0xFFFF;
+
+        ushort nearestKind = 0xFFFF;
+        float nearestDistSq = float.MaxValue;
+        for (int ci = 0; ci < cells.Count; ci++)
+        {
+            Wild3StageCell cell = cells[ci];
+            IReadOnlyList<Wild3MapVertex> places = cell.Places;
+            IReadOnlyList<Wild3StageLink> links = cell.Links;
+            for (int li = 0; li < links.Count; li++)
+            {
+                Wild3StageLink link = links[li];
+                if (link.Corners.Count < 3) continue;
+                int i0 = link.Corners[0], i1 = link.Corners[1], i2 = link.Corners[2];
+                if (i0 >= places.Count || i1 >= places.Count || i2 >= places.Count) continue;
+                Wild3MapVertex a = places[i0], b = places[i1], c = places[i2];
+                // 2D barycentric containment in PS2 (X, Z) plane
+                float d1 = (wx - b.X) * (a.Z - b.Z) - (a.X - b.X) * (wz - b.Z);
+                float d2 = (wx - c.X) * (b.Z - c.Z) - (b.X - c.X) * (wz - c.Z);
+                float d3 = (wx - a.X) * (c.Z - a.Z) - (c.X - a.X) * (wz - a.Z);
+                bool hasNeg = d1 < 0f || d2 < 0f || d3 < 0f;
+                bool hasPos = d1 > 0f || d2 > 0f || d3 > 0f;
+                if (!(hasNeg && hasPos))
+                    return link.Kind;
+                float cx = (a.X + b.X + c.X) * (1f / 3f);
+                float cz = (a.Z + b.Z + c.Z) * (1f / 3f);
+                float dSq = (wx - cx) * (wx - cx) + (wz - cz) * (wz - cz);
+                if (dSq < nearestDistSq)
+                {
+                    nearestDistSq = dSq;
+                    nearestKind = link.Kind;
+                }
+            }
+        }
+        return nearestKind;
+    }
+
     /// <summary>Decodes an LZSS-packed VIF/GIF mesh from <c>STG/STGOBJ.BIN</c> entry <paramref name="index"/>.</summary>
     public Wild3StageMesh? DecodeStageObjectMesh(ReadOnlySpan<byte> stgObjBytes, int index)
     {

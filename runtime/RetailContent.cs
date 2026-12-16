@@ -715,6 +715,43 @@ public partial class RetailContent : Node
         LoadBattleEffectArchiveTexture(BattleEffects, Wild3BattleEffectArchive.BattleEffectFile, textureIndex);
 
     private readonly Dictionary<int, Wild3BattleMap?> _battleMaps = [];
+    private readonly Dictionary<int, IReadOnlyList<Wild3StageTexture>> _battleMapTextures = [];
+
+    /// <summary>
+    /// Samples the retail Filgaia Overworld collision triangle terrain attribute word (<c>STG/STGOUT.BIN sub[6]</c>
+    /// <c>"215"</c> walkmesh, <c>SCUS_972.03 0x13B5F4</c>) at PS2 coordinates (<paramref name="worldX"/>,
+    /// <paramref name="worldZ"/>) in <c>0..25600</c>.
+    /// </summary>
+    public ushort SampleOverworldTerrainAttribute(float worldX, float worldZ)
+    {
+        if (FieldModels is not { } fm) return 0xFFFF;
+        if (_cachedStgOutBytes is null)
+        {
+            string outPath = Path.Combine(GlobalRoot, RetailInstallation.DiscFolder, Wild3FieldModelArchive.FieldOutFile);
+            if (!File.Exists(outPath)) return 0xFFFF;
+            _cachedStgOutBytes = File.ReadAllBytes(outPath);
+        }
+        return fm.SampleOverworldTerrainAttribute(_cachedStgOutBytes, worldX, worldZ);
+    }
+
+    /// <summary>
+    /// Reads only the 8bpp CSM1 textures of battle map <paramref name="map"/> from <c>BTL/BTLDMED.BIN</c> (used by
+    /// texture-only aerial arenas such as Lombardia Map 11 <c>batldrnv.bin</c>).
+    /// </summary>
+    public IReadOnlyList<Wild3StageTexture> LoadBattleMapTextures(int map)
+    {
+        if (_battleMapTextures.TryGetValue(map, out IReadOnlyList<Wild3StageTexture>? cached)) return cached;
+        IReadOnlyList<Wild3StageTexture> read = [];
+        string path = Path.Combine(GlobalRoot, RetailInstallation.DiscFolder, Wild3BattleMap.File);
+        if (Executable?.BattleMapSectors(map) is { } sectors && File.Exists(path))
+        {
+            using FileStream stream = File.OpenRead(path);
+            try { read = Wild3BattleMap.ReadTextures(stream, sectors); }
+            catch (InvalidDataException) { read = []; }
+        }
+        _battleMapTextures[map] = read;
+        return read;
+    }
 
     /// <summary>
     /// Reads battle map <paramref name="map"/> from <c>BTL/BTLDMED.BIN</c>, through the executable's sector table; null
@@ -1947,6 +1984,7 @@ public partial class RetailContent : Node
         _commandIcons.Clear();
         _battleCameraCache.Clear();
         _battleMaps.Clear();
+        _battleMapTextures.Clear();
         _sliceNpcMeshes.Clear();
         _sliceNpcFrames.Clear();
         _drifterStageAnimCache.Clear();
