@@ -127,6 +127,8 @@ public partial class TitleSequence : Control
     /// <summary>True while the cursor is on the Memory Cards' files rather than on the window's choices.</summary>
     public bool ChoosingFile { get; private set; }
     private PanelContainer? _savePanel;
+    private TextureRect? _savePanelTab;
+    private Label? _savePanelTabLabel;
     private Label? _savePanelLabel;
     private HBoxContainer? _prologueStrip;
     private readonly PanelContainer[] _prologueCards = new PanelContainer[4];
@@ -213,6 +215,8 @@ public partial class TitleSequence : Control
         SelectedPrologue = _content.World.NextUncompletedPrologue();
         _soundTestOpen = false;
         _prologueSelectOpen = true;
+        if (_savePanelTab is not null) _savePanelTab.Visible = true;
+        if (_savePanelTabLabel is not null) { _savePanelTabLabel.Text = "Prologue"; _savePanelTabLabel.Visible = true; }
         _savePanel.Visible = true;
         if (_menu is not null) _menu.Visible = false;
         RefreshPrologueSelect();
@@ -221,6 +225,8 @@ public partial class TitleSequence : Control
     public void ClosePrologueSelect()
     {
         _prologueSelectOpen = false;
+        if (_savePanelTab is not null) _savePanelTab.Visible = false;
+        if (_savePanelTabLabel is not null) _savePanelTabLabel.Visible = false;
         if (_savePanel is not null) _savePanel.Visible = false;
         if (_menu is not null) _menu.Visible = true;
     }
@@ -276,13 +282,13 @@ public partial class TitleSequence : Control
             bool cleared = (_content.World.CompletedPrologues & (1 << i)) != 0;
             if (_prologueCards[i].GetThemeStylebox("panel") is StyleBoxFlat csb)
             {
-                csb.BorderColor = selCard ? new Color(1.0f, 0.88f, 0.30f) : DrifterAccents[i];
-                csb.BgColor = selCard ? new Color(0.12f, 0.16f, 0.34f, 0.96f) : new Color(0.05f, 0.08f, 0.20f, 0.90f);
+                csb.BorderColor = selCard ? SlotInk : WindowEdge;
+                csb.BgColor = selCard ? new Color(0.66f, 0.58f, 0.36f, 0.98f) : WindowStripe;
             }
             if (_prologuePortraits[i].Texture is null && _content.LoadPortraitTile(i % 4) is { } portrait)
                 _prologuePortraits[i].Texture = portrait;
             _prologueCardLabels[i].Text = $"{(SelectedPrologue == i ? ">" : "")}{DrifterShortNames[i]}{(cleared ? "*" : "")}";
-            _prologueCardLabels[i].Modulate = selCard ? new Color(1.0f, 0.92f, 0.45f) : Colors.White;
+            _prologueCardLabels[i].Modulate = selCard ? SlotInk : WindowInk;
         }
         var lines = new List<string>
         {
@@ -313,6 +319,8 @@ public partial class TitleSequence : Control
         _prologueSelectOpen = false;
         _saveManagerStatus = "";
         if (_prologueStrip is not null) _prologueStrip.Visible = false;
+        if (_savePanelTab is not null) _savePanelTab.Visible = true;
+        if (_savePanelTabLabel is not null) { _savePanelTabLabel.Text = "Save"; _savePanelTabLabel.Visible = true; }
         _savePanel.Visible = true;
         if (_menu is not null) _menu.Visible = false;
         RefreshSaveManager();
@@ -322,6 +330,8 @@ public partial class TitleSequence : Control
     public void CloseSaveManager()
     {
         _soundTestOpen = false;
+        if (_savePanelTab is not null) _savePanelTab.Visible = false;
+        if (_savePanelTabLabel is not null) _savePanelTabLabel.Visible = false;
         if (_savePanel is not null) _savePanel.Visible = false;
         if (_menu is not null) _menu.Visible = true;
     }
@@ -333,7 +343,8 @@ public partial class TitleSequence : Control
         _soundTestOpen = true;
         _prologueSelectOpen = false;
         if (_prologueStrip is not null) _prologueStrip.Visible = false;
-        _prologueSelectOpen = false;
+        if (_savePanelTab is not null) _savePanelTab.Visible = true;
+        if (_savePanelTabLabel is not null) { _savePanelTabLabel.Text = "EX File"; _savePanelTabLabel.Visible = true; }
         _savePanel.Visible = true;
         if (_menu is not null) _menu.Visible = false;
         RefreshSoundTest();
@@ -343,6 +354,8 @@ public partial class TitleSequence : Control
     public void CloseSoundTest()
     {
         _soundTestOpen = false;
+        if (_savePanelTab is not null) _savePanelTab.Visible = false;
+        if (_savePanelTabLabel is not null) _savePanelTabLabel.Visible = false;
         if (_savePanel is not null) _savePanel.Visible = false;
         if (_menu is not null) _menu.Visible = true;
     }
@@ -822,8 +835,27 @@ public partial class TitleSequence : Control
         _newGameQuestion.AddChild(_answerCursor);
         _menu.AddChild(_newGameQuestion);
 
+        if (retailTabTex is not null)
+        {
+            _savePanelTab = new TextureRect
+            {
+                Name = "RetailSaveOverlayTab",
+                Texture = retailTabTex,
+                Position = new Vector2(36, 26),
+                Size = new Vector2(104, 28),
+                ExpandMode = TextureRect.ExpandModeEnum.IgnoreSize,
+                StretchMode = TextureRect.StretchModeEnum.Scale,
+                Visible = false,
+                MouseFilter = MouseFilterEnum.Ignore,
+            };
+            picture.AddChild(_savePanelTab);
+            _savePanelTabLabel = WindowLabel("Save", retailFont, new Vector2(44, 34), WindowLight);
+            _savePanelTabLabel.Visible = false;
+            picture.AddChild(_savePanelTabLabel);
+        }
         _savePanel = new PanelContainer
         {
+            Name = "RetailSaveOverlayPanel",
             Visible = false,
             OffsetLeft = 36,
             OffsetTop = 52,
@@ -831,9 +863,9 @@ public partial class TitleSequence : Control
             OffsetBottom = 418,
         };
         _savePanel.AddThemeStyleboxOverride("panel", CreateFrameStyle(
-            new Color(0.05f, 0.08f, 0.20f, 0.92f),
-            new Color(0.92f, 0.78f, 0.40f, 0.96f),
-            cornerRadius: 6, marginH: 14, marginV: 10));
+            WindowTan,
+            WindowEdge,
+            cornerRadius: 2, marginH: 14, marginV: 10));
         var saveVBox = new VBoxContainer { SizeFlagsVertical = Control.SizeFlags.ExpandFill, SizeFlagsHorizontal = Control.SizeFlags.ExpandFill };
         saveVBox.AddThemeConstantOverride("separation", 6);
         _prologueStrip = new HBoxContainer { Visible = false, SizeFlagsHorizontal = Control.SizeFlags.ExpandFill, CustomMinimumSize = new Vector2(0, 64) };
@@ -842,9 +874,9 @@ public partial class TitleSequence : Control
         {
             var card = new PanelContainer { SizeFlagsHorizontal = Control.SizeFlags.ExpandFill };
             card.AddThemeStyleboxOverride("panel", CreateFrameStyle(
-                new Color(0.05f, 0.08f, 0.20f, 0.90f),
-                new Color(0.92f, 0.78f, 0.40f, 0.96f),
-                marginH: 4, marginV: 4));
+                WindowStripe,
+                WindowEdge,
+                cornerRadius: 2, marginH: 4, marginV: 4));
             var row = new HBoxContainer();
             row.AddThemeConstantOverride("separation", 5);
             var tex = new TextureRect
@@ -874,7 +906,21 @@ public partial class TitleSequence : Control
         };
         if (slotFont is not null) _savePanelLabel.AddThemeFontOverride("font", slotFont);
         _savePanelLabel.AddThemeFontSizeOverride("font_size", 15);
+        _savePanelLabel.AddThemeColorOverride("font_color", WindowInk);
         saveVBox.AddChild(_savePanelLabel);
+        var saveBtnStrip = new HBoxContainer { Name = "RetailSaveButtonStrip", Alignment = BoxContainer.AlignmentMode.End, MouseFilter = MouseFilterEnum.Ignore };
+        saveBtnStrip.AddThemeConstantOverride("separation", 8);
+        foreach ((Wild3ButtonPrompt btn, string cap) in new[] { (Wild3ButtonPrompt.Circle, "Confirm"), (Wild3ButtonPrompt.Cross, "Back") })
+        {
+            if (_content.LoadButtonPromptTexture(btn) is { } btnTex)
+            {
+                saveBtnStrip.AddChild(new TextureRect { Texture = btnTex, CustomMinimumSize = new Vector2(36, 15), ExpandMode = TextureRect.ExpandModeEnum.IgnoreSize, StretchMode = TextureRect.StretchModeEnum.KeepAspectCentered, TextureFilter = TextureFilterEnum.Nearest, MouseFilter = MouseFilterEnum.Ignore });
+                var capLbl = WindowLabel(cap, slotFont ?? retailFont, Vector2.Zero, SlotInk);
+                capLbl.AddThemeFontSizeOverride("font_size", 13);
+                saveBtnStrip.AddChild(capLbl);
+            }
+        }
+        saveVBox.AddChild(saveBtnStrip);
         _savePanel.AddChild(saveVBox);
         picture.AddChild(_savePanel);
         Highlight();

@@ -69,6 +69,9 @@ public partial class TitleContracts : Node
             if (labels[0] != "Load" || labels[2] != "Setting") throw new InvalidOperationException("The screen does not show the disc's wording.");
             if (screen.FindChild("RetailLoadTab", true, false) is not TextureRect { Texture: ImageTexture loadTabTex } || loadTabTex.GetWidth() != Wild3SysArchive.WindowTabRect.Width)
                 throw new InvalidOperationException("Load window tab is not assembled from SYS/SYS.BIN block 2 WindowTabRect.");
+            if (screen.FindChild("RetailSaveOverlayTab", true, false) is not TextureRect { Texture: ImageTexture saveTabTex } || saveTabTex.GetWidth() != Wild3SysArchive.WindowTabRect.Width
+                || screen.FindChild("RetailSaveButtonStrip", true, false) is not HBoxContainer { } saveStrip || saveStrip.GetChildCount() < 4)
+                throw new InvalidOperationException("Title Save/SoundTest/Prologue overlay is missing retail SYS[2] WindowTabRect tab or 0x00331D90 DualShock 2 button strip.");
             if (screen.Selected != 0) throw new InvalidOperationException("The selection does not begin on the first item.");
             // As on the console, the title shows only its logo until Start; up and down do nothing yet.
             if (!screen.AwaitingStart) throw new InvalidOperationException("The title does not wait for Start.");
