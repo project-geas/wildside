@@ -184,9 +184,13 @@ public partial class RetailContent : Node
         OverworldAnimations = null;
         _cachedMap = null;
         _stageTextureMapCache.Clear();
+        _inlineUiIcons.Clear();
+        _buttonPrompts.Clear();
         _celSketchPass = null;
         _celSketchShader = null;
         _celSketchAlphaShader = null;
+        _inlineUiIcons.Clear();
+        _buttonPrompts.Clear();
         try
         {
             var installation = new RetailInstallation(GlobalRoot);
@@ -253,7 +257,12 @@ public partial class RetailContent : Node
             string guardFile = installation.InstalledFile(Wild3BattleEffectArchive.GuardianFile);
             if (File.Exists(guardFile)) { using FileStream fs = File.OpenRead(guardFile); GuardianEffects = new Wild3BattleEffectArchive(fs); }
             string vfxFile = installation.InstalledFile(Wild3BattleEffectArchive.BattleEffectFile);
-            if (File.Exists(vfxFile)) { using FileStream fs = File.OpenRead(vfxFile); BattleEffects = new Wild3BattleEffectArchive(fs); }
+            if (File.Exists(vfxFile))
+            {
+                using FileStream fs = File.OpenRead(vfxFile);
+                BattleEffects = new Wild3BattleEffectArchive(fs);
+                World.LombardiaStatsByLevel = BattleEffects.DecodeLevelScalingTable(fs);
+            }
             string ovrFile = installation.InstalledFile(Wild3BattleOverlayArchive.File);
             if (File.Exists(ovrFile)) { using FileStream fs = File.OpenRead(ovrFile); BattleOverlays = Wild3BattleOverlayArchive.Open(fs); }
             string dmepFile = installation.InstalledFile(Wild3BattleMapProgramArchive.File);
@@ -730,6 +739,44 @@ public partial class RetailContent : Node
     /// (<see cref="Wild3SysArchive.GrainNoiseBlock"/>, <see cref="Wild3SysArchive.ToonRampBlock"/>,
     /// <see cref="Wild3SysArchive.SketchMaskBlock"/>, <see cref="Wild3SysArchive.HalftoneSketchBlock"/>).
     /// </summary>
+    /// <summary>
+    /// Decodes and caches one retail 24×20 RGBA8 inline UI icon (<paramref name="iconIndex"/> in <c>0..327</c>) from
+    /// <c>SCUS_972.03 0x0030B690</c> paired with <c>SYS/SYS.BIN</c> palette 17.
+    /// </summary>
+    public ImageTexture? LoadInlineUiIconTexture(int iconIndex)
+    {
+        if (iconIndex < 0 || iconIndex >= Wild3Executable.InlineUiIconCount) return null;
+        if (_inlineUiIcons.TryGetValue(iconIndex, out ImageTexture? cached)) return cached;
+        ImageTexture? tex = null;
+        if (Executable is { } exe && SysArchive is { } sys
+            && exe.DecodeInlineUiIcon(sys, iconIndex) is { Length: > 0 } rgba)
+            tex = CreateRgbaTexture(Wild3Executable.InlineUiIconWidth, Wild3Executable.InlineUiIconHeight, rgba);
+        _inlineUiIcons[iconIndex] = tex;
+        return tex;
+    }
+
+    /// <summary>
+    /// Decodes and caches one retail 56×24 RGBA8 DualShock 2 button prompt (<paramref name="button"/>) from
+    /// <c>SCUS_972.03 0x00331D90</c> paired with <c>SYS/SYS.BIN</c> palette 22.
+    /// </summary>
+    public ImageTexture? LoadButtonPromptTexture(Wild3ButtonPrompt button) => LoadButtonPromptTexture((int)button);
+
+    /// <summary>
+    /// Decodes and caches one retail 56×24 RGBA8 DualShock 2 button prompt (<paramref name="promptIndex"/> in <c>0..70</c>)
+    /// from <c>SCUS_972.03 0x00331D90</c> paired with <c>SYS/SYS.BIN</c> palette 22.
+    /// </summary>
+    public ImageTexture? LoadButtonPromptTexture(int promptIndex)
+    {
+        if (promptIndex < 0 || promptIndex >= Wild3Executable.ButtonPromptCount) return null;
+        if (_buttonPrompts.TryGetValue(promptIndex, out ImageTexture? cached)) return cached;
+        ImageTexture? tex = null;
+        if (Executable is { } exe && SysArchive is { } sys
+            && exe.DecodeButtonPrompt(sys, promptIndex) is { Length: > 0 } rgba)
+            tex = CreateRgbaTexture(Wild3Executable.ButtonPromptWidth, Wild3Executable.ButtonPromptHeight, rgba);
+        _buttonPrompts[promptIndex] = tex;
+        return tex;
+    }
+
     public ImageTexture? LoadSystemOverlaySheet(int blockIndex)
     {
         if (_sysOverlaySheets.TryGetValue(blockIndex, out ImageTexture? cached)) return cached;
@@ -1144,6 +1191,8 @@ public partial class RetailContent : Node
     private ImageTexture? _battleGlowLightTex;
     private ImageTexture? _battleSkyIceTex;
     private readonly Dictionary<int, ImageTexture?> _sysOverlaySheets = [];
+    private readonly Dictionary<int, ImageTexture?> _inlineUiIcons = [];
+    private readonly Dictionary<int, ImageTexture?> _buttonPrompts = [];
     private Shader? _celSketchShader;
     private Shader? _celSketchAlphaShader;
     private ShaderMaterial? _celSketchPass;

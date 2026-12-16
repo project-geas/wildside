@@ -3591,6 +3591,16 @@ public partial class StageSceneContracts : Node
                 rc.World[201] = savedF201;
                 if (litBefore != 3 || litAfter != 4)
                     throw new InvalidOperationException($"Gob's Hideout Slice 8 Block 18 live torch fixtures expected 3 -> 4 on Flag[201], got {litBefore} -> {litAfter}.");
+                if (rc.LoadInlineUiIconTexture(1) is not { } uiIco || uiIco.GetWidth() != 24 || uiIco.GetHeight() != 20
+                    || rc.LoadButtonPromptTexture(Wild3ButtonPrompt.Circle) is not { } cirBtn || cirBtn.GetWidth() != 56 || cirBtn.GetHeight() != 24
+                    || rc.LoadButtonPromptTexture(Wild3ButtonPrompt.Start) is not { } stBtn || stBtn.GetWidth() != 56 || stBtn.GetHeight() != 24)
+                    throw new InvalidOperationException("RetailContent.LoadInlineUiIconTexture / LoadButtonPromptTexture failed.");
+                if (rc.World.LombardiaStatsByLevel.Count != 100
+                    || rc.World.LombardiaStatsByLevel[0].Hp != 150
+                    || rc.World.LombardiaStatsByLevel[99].Hp != 15000
+                    || rc.World.LombardiaStatsByLevel[99].Atp != 500
+                    || rc.World.ResolveLombardiaStats() is not { Hp: >= 150 })
+                    throw new InvalidOperationException($"Retail BTLANM Slot 191 LombardiaStatsByLevel mismatch: count={rc.World.LombardiaStatsByLevel.Count}.");
             }
 
             GD.Print("STAGE_SCENE_CONTRACTS_OK: the colour table, the stage containers, the world map and the field the game enters read from the installed disc");

@@ -550,6 +550,26 @@ public sealed class Wild3World(int valueCount)
     /// <summary>Each Drifter's statistics at each level from 1, from the executable (<c>0x4DBCC0</c>); empty when not read.</summary>
     public IReadOnlyList<IReadOnlyList<Wild3DrifterStats>> DrifterStatsByLevel { get; set; } = [];
 
+    /// <summary>Retail 100-level vehicle/Lombardia scaling table (<c>BTL/BTLANM.BIN</c> Slice 0 Slot 191, Lv 1..100).</summary>
+    public IReadOnlyList<Wild3LevelScalingRow> LombardiaStatsByLevel { get; set; } = [];
+
+    /// <summary>
+    /// Resolves Lombardia's retail aerial-combat stat row from <see cref="LombardiaStatsByLevel"/> for the party's
+    /// average Drifter level (<c>1..100</c>), or <c>null</c> when no disc scaling table is loaded.
+    /// </summary>
+    public Wild3LevelScalingRow? ResolveLombardiaStats()
+    {
+        if (LombardiaStatsByLevel.Count == 0) return null;
+        int avgLv = 1;
+        if (_party.Count > 0)
+        {
+            int sum = 0;
+            for (int i = 0; i < _party.Count; i++) sum += Math.Clamp(_party[i].Level, 1, Wild3PartyMember.MaxLevel);
+            avgLv = Math.Clamp(sum / _party.Count, 1, LombardiaStatsByLevel.Count);
+        }
+        return LombardiaStatsByLevel[avgLv - 1];
+    }
+
     /// <summary>A Drifter's statistics row for every level, or null when the table is not read.</summary>
     public IReadOnlyList<Wild3DrifterStats>? StatsFor(Wild3PartyMember member) =>
         member.Drifter >= 0 && member.Drifter < DrifterStatsByLevel.Count ? DrifterStatsByLevel[member.Drifter] : null;

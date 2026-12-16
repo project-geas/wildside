@@ -471,6 +471,32 @@ public sealed class Wild3Executable
     public const uint DrifterFacialTimelineAddress = 0x00389640;
     private readonly byte[][] _drifterFacialSheets;
 
+    /// <summary>
+    /// Retail inline 24×20 8bpp UI icon sprites (<c>SCUS_972.03 0x0030B690</c>, 328 × 480 bytes, rendered at
+    /// <c>0x00126848</c> with <c>SYS/SYS.BIN</c> palette 17 at GS VRAM <c>0x2318</c>).
+    /// </summary>
+    public const uint InlineUiIconsAddress = 0x0030B690;
+    public const int InlineUiIconWidth = 24;
+    public const int InlineUiIconHeight = 20;
+    public const int InlineUiIconBytes = InlineUiIconWidth * InlineUiIconHeight;
+    public const int InlineUiIconCount = 328;
+    public const int InlineUiIconPaletteIndex = 17;
+
+    /// <summary>
+    /// Retail 56×24 8bpp PS2 DualShock 2 button prompt sprites (<c>SCUS_972.03 0x00331D90</c>, 71 × 1,344 bytes,
+    /// rendered at <c>0x001269D8</c> with <c>SYS/SYS.BIN</c> palette 22 at GS VRAM <c>0x235C</c>):
+    /// <c>0=Triangle, 1=Square, 2=Circle, 3=Cross, 4=L1, 5=L2, 6=R1, 7=R2, 8=SELECT, 9=START</c>.
+    /// </summary>
+    public const uint ButtonPromptsAddress = 0x00331D90;
+    public const int ButtonPromptWidth = 56;
+    public const int ButtonPromptHeight = 24;
+    public const int ButtonPromptBytes = ButtonPromptWidth * ButtonPromptHeight;
+    public const int ButtonPromptCount = 71;
+    public const int ButtonPromptPaletteIndex = 22;
+
+    private readonly byte[] _inlineUiIcons;
+    private readonly byte[] _buttonPrompts;
+
     /// <summary>Shared 20-sequence Drifter facial expression timeline decoded from <see cref="DrifterFacialTimelineAddress"/>.</summary>
     public Wild3DynamicTextureSlot? DrifterFacialTimeline { get; }
 
@@ -503,6 +529,53 @@ public sealed class Wild3Executable
             rgba[d + 3] = (byte)Math.Min(255, sysArchive.PaletteBytes[p + 3] * 2);
         }
         return rgba;
+    }
+
+    /// <summary>
+    /// Decodes one 24×20 RGBA8 inline UI icon (<paramref name="iconIndex"/> in <c>0..327</c>) from
+    /// <c>SCUS_972.03 0x0030B690</c> paired with CSM1-unswizzled <c>SYS/SYS.BIN</c> palette 17.
+    /// </summary>
+    public byte[]? DecodeInlineUiIcon(Wild3SysArchive sysArchive, int iconIndex) =>
+        Decode8BppExeSprite(sysArchive, _inlineUiIcons, iconIndex, InlineUiIconCount, InlineUiIconBytes, InlineUiIconPaletteIndex);
+
+    /// <summary>
+    /// Decodes one 56×24 RGBA8 DualShock 2 button prompt (<paramref name="promptIndex"/> in <c>0..70</c>) from
+    /// <c>SCUS_972.03 0x00331D90</c> paired with CSM1-unswizzled <c>SYS/SYS.BIN</c> palette 22.
+    /// </summary>
+    public byte[]? DecodeButtonPrompt(Wild3SysArchive sysArchive, int promptIndex) =>
+        Decode8BppExeSprite(sysArchive, _buttonPrompts, promptIndex, ButtonPromptCount, ButtonPromptBytes, ButtonPromptPaletteIndex);
+
+    private static byte[]? Decode8BppExeSprite(Wild3SysArchive sysArchive, byte[] blob, int index, int count, int stride, int paletteIndex)
+    {
+        if (index < 0 || index >= count) return null;
+        int off = index * stride;
+        if (off + stride > blob.Length) return null;
+        int palBase = paletteIndex * 1024;
+        if (palBase + 1024 > sysArchive.PaletteBytes.Length) return null;
+
+        byte[] rgba = new byte[stride * 4];
+        for (int i = 0; i < stride; i++)
+        {
+            int ci = blob[off + i];
+            int blk = ci & 0x18;
+            int phys = blk == 0x08 ? ci + 8 : blk == 0x10 ? ci - 8 : ci;
+            int p = palBase + phys * 4;
+            int d = i * 4;
+            rgba[d] = sysArchive.PaletteBytes[p];
+            rgba[d + 1] = sysArchive.PaletteBytes[p + 1];
+            rgba[d + 2] = sysArchive.PaletteBytes[p + 2];
+            rgba[d + 3] = (byte)Math.Min(255, sysArchive.PaletteBytes[p + 3] * 2);
+        }
+        return rgba;
+    }
+
+    private static byte[] ReadExeBlob(byte[] bytes, uint va, int length)
+    {
+        int off = OffsetOf(va);
+        if (off < 0 || off + length > bytes.Length) return [];
+        byte[] copy = new byte[length];
+        Buffer.BlockCopy(bytes, off, copy, 0, length);
+        return copy;
     }
 
     /// <summary>Resolves the retail Slot 0 <c>SYS/SYS.BIN</c> footstep <c>SShd</c> SFX ID for <paramref name="surfaceKind"/> (<c>0..7</c>).</summary>
@@ -1168,6 +1241,8 @@ public sealed class Wild3Executable
         UiPaletteAnimChannels = uiPalAnimOff >= 0 && uiPalAnimOff < bytes.Length
             ? Wild3Map.ParsePaletteAnimChannels(bytes, uiPalAnimOff)
             : [];
+        _inlineUiIcons = ReadExeBlob(bytes, InlineUiIconsAddress, InlineUiIconCount * InlineUiIconBytes);
+        _buttonPrompts = ReadExeBlob(bytes, ButtonPromptsAddress, ButtonPromptCount * ButtonPromptBytes);
         _drifterFacialSheets = new byte[4][];
         int faceBaseOff = OffsetOf(DrifterFacialSheetsAddress);
         for (int d = 0; d < 4; d++)
@@ -1569,6 +1644,21 @@ public sealed class Wild3Executable
         }
         return stations;
     }
+}
+
+/// <summary>Retail PS2 DualShock 2 button prompt indices in <c>SCUS_972.03 0x00331D90</c> (<c>56×24</c> 8bpp, <c>SYS[0]</c> palette 22).</summary>
+public enum Wild3ButtonPrompt
+{
+    Triangle = 0,
+    Square = 1,
+    Circle = 2,
+    Cross = 3,
+    L1 = 4,
+    L2 = 5,
+    R1 = 6,
+    R2 = 7,
+    Select = 8,
+    Start = 9,
 }
 
 /// <summary>One cell of the retail PS2 battle command cross (<c>SCUS_972.03 0x002E9C90</c> / <c>0x002F0770</c>).</summary>
