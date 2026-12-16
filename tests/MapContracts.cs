@@ -537,6 +537,17 @@ public partial class MapContracts : Node
             Wild3StageTexture? s910Face = map.DecodeDynamicTextureSheet(map.Slices[910], 0, 0);
             if (s910Face is not { Width: 256, Height: 256 } || s910Face.Value.RgbaPixels.Length != 256 * 256 * 4)
                 throw new InvalidOperationException("Slice 910 Block 19 facial/dynamic texture sheet 0 failed to decode.");
+            Wild3DynamicTextureSlot s910Slot = map.DynamicTextureSlots(map.Slices[910])[0];
+            if (Wild3Map.SampleDynamicTextureTile(s910Slot, 0, 0) != 0
+                || Wild3Map.SampleDynamicTextureTile(s910Slot, 0, 1) != 1
+                || Wild3Map.SampleDynamicTextureTile(s910Slot, 0, 4) != 2
+                || Wild3Map.SampleDynamicTextureTile(s910Slot, 0, 7) != 1
+                || Wild3Map.SampleDynamicTextureTile(s910Slot, 0, 10) != 0
+                || Wild3Map.SampleDynamicTextureTile(s910Slot, 0, 152) != 1)
+                throw new InvalidOperationException("Slice 910 Block 19 seq[0] 60Hz eye-blink timeline mismatch.");
+            for (int t = 0; t < 16; t++)
+                if (map.DecodeDynamicTextureTile(map.Slices[910], 0, t, 0) is not { Length: 64 * 64 * 4 })
+                    throw new InvalidOperationException($"Slice 910 Block 19 64x64 tile {t} failed to decode.");
 
             GD.Print($"MAP_CONTRACTS_OK: {map.Slices.Count} map slices ({tintedSlices} char-tinted, {objectTintedSlices} obj-tinted, {screenTintedSlices} screen-tinted, {fogSlices} fog, {yawSlices} yaw-angled, {floorSlices} floor-numbered, {blk17ValidTracks} blk17-anims, {blk19Slots} blk19-sheets), the world map's {cells.Count} cells, {descriptors.Count} stage descriptors, {objects.Count} objects, {withCells} slices with cells and {withMesh} meshes read from the installed disc");
             GetTree().Quit(0);

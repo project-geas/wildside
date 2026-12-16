@@ -105,6 +105,21 @@ public partial class StageScene
     private readonly List<ScrollingPropState> _scrollingProps = [];
     private readonly List<(int Child, int Parent, int Slot)> _attachedActors = [];
     private readonly Dictionary<Node3D, Wild3ActorModel> _scriptNpcModels = [];
+
+    private sealed class ActiveFacialBlit
+    {
+        public required MeshInstance3D Mesh;
+        public required Wild3DynamicTextureSlot Slot;
+        public required Image?[] Tiles;
+        public required Image BaseImage;
+        public required Image WorkImage;
+        public required ImageTexture LiveTexture;
+        public int Sequence;
+        public int FrameCounter;
+        public int LastTile = -1;
+    }
+    private readonly List<ActiveFacialBlit> _actorFacialBlits = [];
+    public int ActiveFacialBlitCount => _actorFacialBlits.Count;
     private readonly Dictionary<int, Color> _actorLight = [];
 
     /// <summary>The level every character's own light is multiplied by (stage hook 2029, 2048 the plain level).</summary>
@@ -277,6 +292,7 @@ public partial class StageScene
         _scriptActorAnimId.Clear();
         _stageTextureMaterials.Clear();
         _scriptNpcModels.Clear();
+        _actorFacialBlits.Clear();
         _actorLight.Clear();
         _actorLevel = Colors.White;
         _litMaterials.Clear();
@@ -462,7 +478,57 @@ public partial class StageScene
         _field.AddChild(root);
         _scriptNpcFrames[root] = frames;
         _scriptNpcModels[root] = model;
+        AttachNpcFacialBlitter(actorId, npcMesh, model);
         return root;
+    }
+
+    private void AttachNpcFacialBlitter(int actorId, MeshInstance3D npcMesh, Wild3ActorModel model)
+    {
+        if (_map is null || _eventImage is null || StageSlice < 0 || StageSlice >= _map.Slices.Count) return;
+        if (actorId < 0 || actorId >= _eventImage.ActorDefinitions.Count) return;
+        short dynSlot = _eventImage.ActorDefinitions[actorId].DynamicTexSlot;
+        if (dynSlot < 0) return;
+        IReadOnlyList<Wild3DynamicTextureSlot> slots = _map.DynamicTextureSlots(_map.Slices[StageSlice]);
+        Wild3DynamicTextureSlot? found = null;
+        for (int i = 0; i < slots.Count; i++) if (slots[i].SlotIndex == dynSlot) { found = slots[i]; break; }
+        if (found is null || npcMesh.Mesh is not { } mesh || mesh.GetSurfaceCount() == 0) return;
+        StandardMaterial3D? srcMat = npcMesh.GetSurfaceOverrideMaterial(0) as StandardMaterial3D ?? mesh.SurfaceGetMaterial(0) as StandardMaterial3D;
+        if (srcMat?.AlbedoTexture?.GetImage() is not { } srcImg) return;
+        Image baseImg = (Image)srcImg.Duplicate();
+        if (baseImg.GetFormat() != Image.Format.Rgba8) baseImg.Convert(Image.Format.Rgba8);
+        if (baseImg.GetWidth() < 64 || baseImg.GetHeight() < 64) return;
+        Image?[] tiles = _content.LoadSliceDynamicTextureTiles(_map, StageSlice, dynSlot, Math.Max(0, model.TextureIndex));
+        if (tiles.Length == 0 || tiles[0] is null) return;
+        Image workImg = (Image)baseImg.Duplicate();
+        var liveTex = ImageTexture.CreateFromImage(workImg);
+        if (srcMat.Duplicate() is not StandardMaterial3D liveMat) return;
+        liveMat.AlbedoTexture = liveTex;
+        npcMesh.SetSurfaceOverrideMaterial(0, liveMat);
+        _actorFacialBlits.Add(new ActiveFacialBlit
+        {
+            Mesh = npcMesh,
+            Slot = found,
+            Tiles = tiles,
+            BaseImage = baseImg,
+            WorkImage = workImg,
+            LiveTexture = liveTex,
+            Sequence = 0,
+            FrameCounter = 0,
+        });
+    }
+
+    private void TickActorFacialBlits()
+    {
+        for (int i = _actorFacialBlits.Count - 1; i >= 0; i--)
+        {
+            ActiveFacialBlit fb = _actorFacialBlits[i];
+            if (!GodotObject.IsInstanceValid(fb.Mesh)) { _actorFacialBlits.RemoveAt(i); continue; }
+            ushort tile = Wild3Map.SampleDynamicTextureTile(fb.Slot, fb.Sequence, fb.FrameCounter++);
+            if (tile == fb.LastTile || tile >= fb.Tiles.Length || fb.Tiles[tile] is not { } tileImg) continue;
+            fb.LastTile = tile;
+            fb.WorkImage.BlitRect(tileImg, new Rect2I(0, 0, 64, 64), Vector2I.Zero);
+            fb.LiveTexture.Update(fb.WorkImage);
+        }
     }
 
     /// <summary>
@@ -1325,6 +1391,7 @@ public partial class StageScene
                 _vmHookTickAccum -= Ps2FrameSeconds;
                 float prevFocal = _eventVm.CameraFocalLength;
                 _eventVm.TickActiveHooks(_eventHost);
+                TickActorFacialBlits();
                 if (MathF.Abs(_eventVm.CameraFocalLength - prevFocal) > 1e-3f)
                 {
                     _fieldCameraFocal = _eventVm.CameraFocalLength;

@@ -741,6 +741,66 @@ public sealed class Wild3Map
         return new Wild3StageTexture(slotIndex, 256, 256, rgba);
     }
 
+    /// <summary>
+    /// Decodes one linear 64x64 8bpp facial/dynamic tile (<paramref name="tileIndex"/> in <c>0..15</c>, byte offset
+    /// <c>SheetOffset + tileIndex * 4096</c>, <c>SCUS_972.03 0x001E07C8..0x001E07D8</c>) from <c>STG/STGMAP.BIN</c>
+    /// block 19 into 64x64 RGBA8 bytes using the slice's CSM1-unswizzled block 21 palette.
+    /// </summary>
+    public byte[]? DecodeDynamicTextureTile(Wild3MapSlice slice, int slotIndex, int tileIndex, int paletteIndex = 0)
+    {
+        if (slice.Blocks.Count <= 21 || slotIndex < 0 || slotIndex >= 16 || tileIndex < 0 || tileIndex >= 16) return null;
+        IReadOnlyList<Wild3DynamicTextureSlot> slots = DynamicTextureSlots(slice);
+        Wild3DynamicTextureSlot? found = null;
+        for (int i = 0; i < slots.Count; i++) if (slots[i].SlotIndex == slotIndex) { found = slots[i]; break; }
+        if (found is null) return null;
+        byte[] b19 = Block(slice, 19);
+        byte[] palBlock = Block(slice, 21);
+        int srcOff = found.SheetOffset + tileIndex * 4096;
+        if (srcOff + 4096 > b19.Length || palBlock.Length < 1024) return null;
+        int palCount = palBlock.Length / 1024;
+        int palIdx = Math.Clamp(paletteIndex, 0, palCount - 1);
+        ReadOnlySpan<byte> pal = palBlock.AsSpan(palIdx * 1024, 1024);
+        byte[] rgba = new byte[64 * 64 * 4];
+        for (int p = 0; p < 4096; p++)
+        {
+            int ci = b19[srcOff + p];
+            int csm = (ci & 0xE7) | ((ci & 0x08) << 1) | ((ci & 0x10) >> 1);
+            int po = csm * 4;
+            int dst = p * 4;
+            rgba[dst] = pal[po];
+            rgba[dst + 1] = pal[po + 1];
+            rgba[dst + 2] = pal[po + 2];
+            rgba[dst + 3] = (byte)Math.Min(255, pal[po + 3] * 2);
+        }
+        return rgba;
+    }
+
+    /// <summary>
+    /// Samples the active 64x64 facial/dynamic tile index (<c>0..15</c>) for <paramref name="sequenceIndex"/>
+    /// at 60Hz frame <paramref name="elapsedFrames"/> per <c>SCUS_972.03 0x001E09E0..0x001E0B5C</c>:
+    /// sequence <c>0</c> loops indefinitely (eye-blink idle); sequences <c>&gt; 0</c> hold their final tile.
+    /// </summary>
+    public static ushort SampleDynamicTextureTile(Wild3DynamicTextureSlot slot, int sequenceIndex, int elapsedFrames)
+    {
+        if (slot.Sequences.Count == 0 || slot.Keyframes.Count == 0) return 0;
+        int si = Math.Clamp(sequenceIndex, 0, slot.Sequences.Count - 1);
+        Wild3DynamicTextureSequence seq = slot.Sequences[si];
+        if (seq.KeyframeCount == 0 || seq.StartKeyframe >= slot.Keyframes.Count) return 0;
+        int count = Math.Min((int)seq.KeyframeCount, slot.Keyframes.Count - seq.StartKeyframe);
+        int totalFrames = 0;
+        for (int i = 0; i < count; i++) totalFrames += Math.Max(1, (int)slot.Keyframes[seq.StartKeyframe + i].DurationFrames);
+        int f = Math.Max(0, elapsedFrames);
+        if (si == 0 && totalFrames > 0) f %= totalFrames;
+        int accum = 0;
+        for (int i = 0; i < count; i++)
+        {
+            Wild3DynamicTextureKeyframe kf = slot.Keyframes[seq.StartKeyframe + i];
+            accum += Math.Max(1, (int)kf.DurationFrames);
+            if (f < accum) return kf.TileIndex;
+        }
+        return slot.Keyframes[seq.StartKeyframe + count - 1].TileIndex;
+    }
+
     public Wild3StageEnvironment StageEnvironment(Wild3MapSlice slice)
     {
         if (slice.Blocks.Count <= 1) return Wild3StageEnvironment.Default;
