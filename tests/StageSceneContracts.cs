@@ -2000,6 +2000,25 @@ public partial class StageSceneContracts : Node
                 scene.HandleLocalStageHook(8, 0, 0, 0, 0, 0, 0);
                 scene.Load("d31.bin");
                 scene.HandleLocalStageHook(6, 0, 0, 0, 0, 0, 0);
+                // Wave 11 local stage hooks (66+ call sites: d39 #6 Millennium Puzzle clear, d34 #1/#19, d14 #12, d06 #1, d04 #10, d17 #17, d03 #33):
+                scene.Load("d06.bin");
+                scene.HandleLocalStageHook(1, 5, 0, 0, 0, 0, 0);
+                scene.Load("d04.bin");
+                scene.HandleLocalStageHook(10, 0, 0, 0, 0, 0, 0);
+                scene.Load("d03.bin");
+                scene.HandleLocalStageHook(33, 0, 0, 0, 0, 0, 0);
+                scene.Load("d14.bin");
+                overlayContent.World.ScriptRegisters[1] = 41;
+                scene.HandleLocalStageHook(12, 0, 0, 0, 0, 0, 0);
+                if (overlayContent.World.ScriptRegisters[1] != 42)
+                    throw new InvalidOperationException($"d14.bin hook 12 expected V[1] to increment 41->42, got {overlayContent.World.ScriptRegisters[1]}.");
+                scene.Load("d17.bin");
+                scene.HandleLocalStageHook(17, 0, 0, 0, 0, 0, 0);
+                scene.Load("d34.bin");
+                scene.HandleLocalStageHook(1, 1, 0, 0, 0, 0, 0);
+                scene.HandleLocalStageHook(19, 0, 0, 0, 0, 0, 0);
+                scene.Load("d39.bin", 439);
+                scene.HandleLocalStageHook(6, 0, 0, 0, 0, 0, 0);
                 // Verify live 60Hz Drifter facial blitter override survives ApplySliceCharacterLightTint & EX File Alternate Costumes.
                 scene.Load("t01.bin");
                 int keysBefore = overlayContent.World.ExFileKeys;
@@ -2522,6 +2541,10 @@ public partial class StageSceneContracts : Node
             battleScene.TriggerRetailActionVfx(117, Vector3.Zero);
             if (!battleScene.ActionVfx3DActive || battleScene.LastBattleEffectOdtIndex != 110)
                 throw new InvalidOperationException($"Expected TriggerRetailActionVfx(117) to activate ODT[110] 3D mesh, got active={battleScene.ActionVfx3DActive}, odt={battleScene.LastBattleEffectOdtIndex}.");
+            battleScene.TriggerRetailActionVfx(57, Vector3.Zero);
+            if (battleScene.LastBattleOverlayCue is not { Name: "batlo029.bin", UsesSpriteAnimBank: true, UsesCameraCue: true }
+                || battleScene.LastBattleOverlaySfxId == 0)
+                throw new InvalidOperationException($"Expected TriggerRetailActionVfx(57) to execute BTL/BTLOVR.BIN batlo029.bin SFX/camera/sprite cue, got cue={battleScene.LastBattleOverlayCue}, sfx=0x{battleScene.LastBattleOverlaySfxId:X}.");
             foreach (string arg in OS.GetCmdlineUserArgs())
             {
                 if (arg.StartsWith("--capture-summon=", StringComparison.Ordinal))

@@ -2552,6 +2552,10 @@ public partial class StageScene
                 // STG/STGEVTP.BIN d03.bin hook 27 (0x8b6fb0): read actor V[1] state halfword -> V[0].
                 WriteScriptRegister(0, _eventVm?.ActorAnimationId(a1) ?? 0);
             }
+            else if (hook == 33)
+            {
+                // STG/STGEVTP.BIN d03.bin hook 33 (0x1a3d50 / 0x1a3d60): verified retail NOP stub.
+            }
             else if (hook == 36)
             {
                 // STG/STGEVTP.BIN d03.bin hook 36 (0x8b9650): read 0x576690 -> V[26], reset 0x576690 = 1.
@@ -2603,7 +2607,12 @@ public partial class StageScene
         }
         if (stage == "d06.bin")
         {
-            if (hook == 5)
+            if (hook == 1)
+            {
+                // STG/STGEVTP.BIN d06.bin hook 1 (0x8b0ec0): set actor V[1] state halfword (198(actor)) = 10.
+                _eventVm?.SetActorAnimState(a1, 10);
+            }
+            else if (hook == 5)
             {
                 // STG/STGEVTP.BIN d06.bin hook 5 (0x8b1700): clear EventPauseFlag (0x668DD2 = 0).
                 _eventVm?.SetEventPauseFlag(false);
@@ -2777,7 +2786,12 @@ public partial class StageScene
         }
         if (stage == "d04.bin")
         {
-            if (hook == 11)
+            if (hook == 10)
+            {
+                // STG/STGEVTP.BIN d04.bin hook 10 (0x8b1c40 -> 0x230de0(5,-1,0)): dismiss active field tool & clear pause flag (0x668DE2=0).
+                _eventVm?.SetEventPauseFlag(false);
+            }
+            else if (hook == 11)
             {
                 // STG/STGEVTP.BIN d04.bin hook 11 (0x8b1fa0): Sacrificial Altar field puzzle state (0x6645A0) -> V[0] & ACC.
                 int st = _eventVm?.StageMotionParam ?? 0;
@@ -2957,6 +2971,11 @@ public partial class StageScene
                 // STG/STGEVTP.BIN d14.bin hook 11 (0x8b0f50): ClearFlag(58).
                 _content.World[58] = 0;
             }
+            else if (hook == 12)
+            {
+                // STG/STGEVTP.BIN d14.bin hook 12 (0x8b11a0 / 0x8b1200): frame counter incrementing V[1]++ (0x66B274).
+                WriteScriptRegister(1, ReadScriptRegister(1) + 1);
+            }
             return;
         }
         if (stage == "d17.bin")
@@ -2983,6 +3002,12 @@ public partial class StageScene
             {
                 // STG/STGEVTP.BIN d17.bin hook 12 (0x8b0140 -> 0x230dc0): clear stage countdown timer (0x664520 = 0).
                 _eventVm?.SetEventPauseFlag(false);
+            }
+            else if (hook == 17)
+            {
+                // STG/STGEVTP.BIN d17.bin hook 17 (0x8b6350 -> 0x182f88): face slice actor (638->104, 640->105, 643->106) toward player.
+                int faceActor = StageSlice switch { 643 => 106, 640 => 105, 638 => 104, _ => -1 };
+                if (faceActor >= 0) FaceActorTowardPlayer(faceActor, reverseToPlayer: false);
             }
             else if (hook == 19)
             {
@@ -3453,16 +3478,65 @@ public partial class StageScene
             }
             return;
         }
-        if (stage == "d34.bin" && hook == 7)
+        if (stage == "d34.bin")
         {
-            // STG/STGEVTP.BIN d34.bin hook 7 (0x8b1cb0): if player PS2 Y < -350.0 -> ACC=-1, else player state byte (328(player)) -> ACC.
-            int state = -1;
-            if (_field is not null && _field.Actors.TryGetValue("0", out Node3D? player))
+            if (hook == 1)
             {
-                float ps2Y = -player.Position.Y;
-                state = ps2Y < -350f ? -1 : PlayerFieldMotionStateByte();
+                // STG/STGEVTP.BIN d34.bin hook 1 (0x8b0080, 5 calls): if actor V[1] state (198(actor)) == 1, advance to 2.
+                if (_eventVm is not null && _eventVm.ActorAnimationId(a1) == 1)
+                    _eventVm.SetActorAnimState(a1, 2);
             }
-            _eventVm?.SetAccumulator(state);
+            else if (hook == 7)
+            {
+                // STG/STGEVTP.BIN d34.bin hook 7 (0x8b1cb0): if player PS2 Y < -350.0 -> ACC=-1, else player state byte (328(player)) -> ACC.
+                int state = -1;
+                if (_field is not null && _field.Actors.TryGetValue("0", out Node3D? player))
+                {
+                    float ps2Y = -player.Position.Y;
+                    state = ps2Y < -350f ? -1 : PlayerFieldMotionStateByte();
+                }
+                _eventVm?.SetAccumulator(state);
+            }
+            else if (hook == 19)
+            {
+                // STG/STGEVTP.BIN d34.bin hook 19 (0x8b5390, 13 calls): if active actor state == 1, play stage SFX 0x10042 and advance state to 2.
+                int activeActor = _eventVm?.CurrentEventIndex ?? 0;
+                if (_eventVm is not null && _eventVm.ActorAnimationId(activeActor) == 1)
+                {
+                    PlaySfxClip(_content.ResolveRetailSfxClip(0x00010042, _eventImage, _stagePrimarySfxBank, _stageSecondarySfxBank));
+                    _eventVm.SetActorAnimState(activeActor, 2);
+                }
+            }
+            return;
+        }
+        if (stage == "d39.bin" && hook == 6)
+        {
+            // STG/STGEVTP.BIN d39.bin hook 6 (0x8b1c40 / 0x8b1c90, 40 calls across all 20 Millennium Puzzle chambers):
+            // hide all placed puzzle crystal block actors offscreen (PS2 Y = -10000.0f).
+            if (ActivePuzzle is { IsRetailDiscLayout: true } puzzle && puzzle.ChamberSlice == StageSlice)
+            {
+                foreach (Wild3RetailPuzzleBlock initBlock in puzzle.InitialRetailBlocks)
+                {
+                    if (initBlock.ActorEntry >= 0 && _scriptActors.TryGetValue(initBlock.ActorEntry, out Node3D? bNode) && GodotObject.IsInstanceValid(bNode))
+                    {
+                        bNode.Visible = false;
+                        bNode.Position = new Vector3(bNode.Position.X, 10000f, bNode.Position.Z);
+                    }
+                }
+            }
+            if (_eventImage is { } d39Img)
+            {
+                foreach (var kv in _scriptActors)
+                {
+                    if (kv.Key >= 0 && kv.Key < d39Img.ActorDefinitions.Count
+                        && d39Img.ActorDefinitions[kv.Key].ModelSlot is >= 0 and <= 3
+                        && GodotObject.IsInstanceValid(kv.Value))
+                    {
+                        kv.Value.Visible = false;
+                        kv.Value.Position = new Vector3(kv.Value.Position.X, 10000f, kv.Value.Position.Z);
+                    }
+                }
+            }
             return;
         }
         if (stage == "d35.bin" && hook == 8)

@@ -6179,6 +6179,7 @@ public partial class StageScene : Node3D
     public override void _ExitTree()
     {
         ClearStagePaletteAnimations();
+        _audio?.DiscardSuspendedMusic();
         _audio?.StopMusic();
         _bustTextures.Clear();
     }

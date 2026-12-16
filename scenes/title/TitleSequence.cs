@@ -1524,6 +1524,7 @@ public partial class TitleSequence : Control
     public override void _ExitTree()
     {
         if (Movie is { } movie) ReleaseMovieAudio(movie);
+        _audio?.DiscardSuspendedMusic();
         _audio?.StopMusic();
     }
 }

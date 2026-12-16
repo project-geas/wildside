@@ -1475,6 +1475,8 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
     private MeshInstance3D? _actionVfxMesh3D;
     private ArrayMesh[] _activeActionVfxFrames = [];
     private float _actionVfxTimer;
+    private AudioStreamWav? _pendingOverlaySfxClip;
+    private float _pendingOverlaySfxDelay;
     private Sprite3D? _muzzleFlash3D;
     private float _muzzleFlashTimer;
     private Sprite3D? _partySpellAura3D;
@@ -2377,6 +2379,8 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
         _summonTimer = 0f;
         _actionVfxTimer = 0f;
         _activeActionVfxFrames = [];
+        _pendingOverlaySfxClip = null;
+        _pendingOverlaySfxDelay = 0f;
         if (_summonPillar3D is not null) _summonPillar3D.Visible = false;
         if (_actionVfxMesh3D is not null) _actionVfxMesh3D.Visible = false;
         _muzzleFlashTimer = 0f;
@@ -6046,6 +6050,15 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
             }
             if (_actionVfxTimer <= 0f) _actionVfxMesh3D.Visible = false;
         }
+        if (_pendingOverlaySfxDelay > 0f)
+        {
+            _pendingOverlaySfxDelay -= dt;
+            if (_pendingOverlaySfxDelay <= 0f && _pendingOverlaySfxClip is { } delayedClip)
+            {
+                _pendingOverlaySfxClip = null;
+                _audio?.PlaySound(delayedClip, volume: _content.EffectiveSfxVolumeLinear);
+            }
+        }
         if (_impactBurstTimer > 0f)
         {
             _impactBurstTimer -= dt;
@@ -6280,9 +6293,48 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
         LastBattleEffectOdtIndex = odtIndex;
         Wild3BattleOverlayCue? overlayCue = _content.LoadBattleOverlayCue(odtIndex);
         LastBattleOverlayCue = overlayCue;
+        LastBattleOverlaySfxId = 0;
+        LastBattleOverlayCameraCueApplied = false;
+        LastBattleOverlaySpriteCueApplied = false;
         float vfxDur = overlayCue is { TimelineFrames: > 0 }
             ? Math.Clamp(overlayCue.TimelineFrames / 300f, 0.55f, 1.35f)
             : 0.85f;
+
+        if (overlayCue is not null)
+        {
+            // Play embedded BTL/BTLOVR.BIN 0x001A0940 SFX cues natively through wol-engine AudioDirector
+            // (Slot 3 0x1000|track -> action's own BTLODT+BTLSE bank; Slot 1/2/0 -> LoadBattleSfxClip).
+            bool playedImmediate = false;
+            foreach (uint sid in overlayCue.SfxIds)
+            {
+                AudioStreamWav? cueClip = (sid & 0x1000u) != 0
+                    ? _content.LoadBattleActionSfxClip(actionId, track: (int)(sid & 0xFFu))
+                    : _content.LoadBattleSfxClip((int)(sid & 0xFFFFu));
+                if (cueClip is null) continue;
+                if (!playedImmediate)
+                {
+                    LastBattleOverlaySfxId = sid;
+                    // Avoid double-triggering track 0 if PlayActionSfx just started it for this action.
+                    if (!((sid & 0x10FFu) == 0x1000u && LastActionSfxId == actionId))
+                        _audio?.PlaySound(cueClip, volume: _content.EffectiveSfxVolumeLinear);
+                    playedImmediate = true;
+                }
+                else if (_pendingOverlaySfxClip is null)
+                {
+                    _pendingOverlaySfxClip = cueClip;
+                    _pendingOverlaySfxDelay = vfxDur * 0.45f;
+                    break;
+                }
+            }
+
+            // Apply STG/BTLKAR.BIN retail camera shot when the overlay drives a battle camera cue.
+            if (overlayCue.UsesCameraCue && _retailCameraShots.Count > 0 && _actionCamTimer <= 0.1f)
+            {
+                Wild3BattleCameraShot shot = _retailCameraShots[odtIndex % _retailCameraShots.Count];
+                ApplyRetailCameraShot(shot, targetPos, duration: vfxDur);
+                LastBattleOverlayCameraCueApplied = true;
+            }
+        }
 
         ImageTexture? vfxTex = _content.LoadBattleObjectEntryTexture(odtIndex, 0);
         if (vfxTex is not null)
@@ -6317,10 +6369,34 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
             _actionVfxMesh3D.Visible = true;
             _actionVfxTimer = vfxDur;
         }
+        else if (overlayCue is { UsesSpriteAnimBank: true }
+            && _impactFireballBank is not null
+            && _content.LoadBattleFireballSheet() is { } fbTex
+            && GodotObject.IsInstanceValid(_impactBurst3D))
+        {
+            _impactBurst3D.Texture = fbTex;
+            _impactBurst3D.RegionEnabled = true;
+            _impactBurst3D.PixelSize = 0.095f;
+            _impactBurst3D.Modulate = Colors.White;
+            _impactUsesFireballSheet = true;
+            _impactBurst3D.Position = targetPos + new Vector3(0f, 4.8f, 0f);
+            _impactBurst3D.Visible = true;
+            _impactBurstTimer = Math.Clamp(vfxDur * 0.7f, 0.45f, 0.95f);
+            LastBattleOverlaySpriteCueApplied = true;
+        }
     }
 
     /// <summary>The most recently triggered <c>BTL/BTLOVR.BIN</c> overlay cue metadata, if any.</summary>
     public Wild3BattleOverlayCue? LastBattleOverlayCue { get; private set; }
+
+    /// <summary>Most recently resolved embedded <c>0x001A0940</c> SFX ID from <c>BTL/BTLOVR.BIN</c>.</summary>
+    public uint LastBattleOverlaySfxId { get; private set; }
+
+    /// <summary>True when the most recent <c>BTL/BTLOVR.BIN</c> cue triggered a retail <c>STG/BTLKAR.BIN</c> camera shot.</summary>
+    public bool LastBattleOverlayCameraCueApplied { get; private set; }
+
+    /// <summary>True when the most recent <c>BTL/BTLOVR.BIN</c> cue triggered the <c>BTL/BTLANM.BIN</c> sprite-bank burst.</summary>
+    public bool LastBattleOverlaySpriteCueApplied { get; private set; }
 
     private static int DrifterMeshIndex(string name) => name switch
     {
