@@ -1973,6 +1973,33 @@ public partial class StageSceneContracts : Node
                 scene.HandleLocalStageHook(18, 1, 20, 0, 0, 0, 0);
                 scene.Load("d21.bin");
                 scene.HandleLocalStageHook(4, 0, 0, 0, 0, 0, 0);
+                // Wave 10 local stage hooks + d06.bin #4 shadow fix: d06 #4/#21/#23, d07 #4/#8, d40 #9 Abyss BGM 96/101, d25 #8, d31 #6, e04 #4.
+                scene.Load("d06.bin");
+                overlayContent.World.ScriptRegisters[0] = 99;
+                scene.HandleLocalStageHook(4, 0, 0, 0, 0, 0, 0);
+                if (overlayContent.World.ScriptRegisters[0] != 0)
+                    throw new InvalidOperationException($"d06.bin hook 4 (unshadowed) expected V[0]=0 indoors, got {overlayContent.World.ScriptRegisters[0]}.");
+                scene.HandleLocalStageHook(21, 1, 0, 0, 0, 0, 0);
+                scene.HandleLocalStageHook(23, 0, 0, 0, 0, 0, 0);
+                scene.Load("d07.bin");
+                overlayContent.World[51] = 1;
+                scene.HandleLocalStageHook(4, 0, 0, 0, 0, 0, 0);
+                overlayContent.World.ScriptRegisters[0] = 1;
+                scene.HandleLocalStageHook(8, 1, 0, 0, 0, 0, 0);
+                scene.Load("d40.bin");
+                overlayContent.World.ScriptRegisters[29] = 0;
+                scene.HandleLocalStageHook(9, 0, 0, 0, 0, 0, 0);
+                if (overlayContent.World.ScriptRegisters[Wild3World.StageBgmRegister] != 96)
+                    throw new InvalidOperationException($"d40.bin hook 9 expected Abyss BGM 96 when V[29]==0, got {overlayContent.World.ScriptRegisters[Wild3World.StageBgmRegister]}.");
+                overlayContent.World.ScriptRegisters[29] = 1;
+                scene.HandleLocalStageHook(9, 0, 0, 0, 0, 0, 0);
+                if (overlayContent.World.ScriptRegisters[Wild3World.StageBgmRegister] != 101)
+                    throw new InvalidOperationException($"d40.bin hook 9 expected Abyss BGM 101 when V[29]!=0, got {overlayContent.World.ScriptRegisters[Wild3World.StageBgmRegister]}.");
+                overlayContent.World.ScriptRegisters[29] = 0;
+                scene.Load("d25.bin");
+                scene.HandleLocalStageHook(8, 0, 0, 0, 0, 0, 0);
+                scene.Load("d31.bin");
+                scene.HandleLocalStageHook(6, 0, 0, 0, 0, 0, 0);
                 // Verify live 60Hz Drifter facial blitter override survives ApplySliceCharacterLightTint & EX File Alternate Costumes.
                 scene.Load("t01.bin");
                 int keysBefore = overlayContent.World.ExFileKeys;

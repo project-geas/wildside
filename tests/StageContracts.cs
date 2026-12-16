@@ -2103,6 +2103,42 @@ public partial class StageContracts : Node
                 if (!hookVm.HasActorFlagBit1(5) || hookVm.ActorExtraParam(5) != 77 || hookWorld.ScriptRegisters[0] != 42)
                     throw new InvalidOperationException($"Hooks 2165/2166/2176 mismatch: bit1={hookVm.HasActorFlagBit1(5)} param={hookVm.ActorExtraParam(5)} v0={hookWorld.ScriptRegisters[0]}.");
 
+                // 177/177 Global Hook Coverage (2001..2177): Hook 2065 bitwise register ALU (AND/OR/XOR), Hook 2089 shake stop, Hook 2035 4-Drifter tint reset, Hooks 2042/2044 player camera target lock, and timed cutscene hooks.
+                hookWorld.ScriptRegisters[20] = 0b1100_0101;
+                hookWorld.ScriptRegisters[21] = 0b1010_0011;
+                RunHook(2065, (1, 22), (2, 20), (3, 21), (4, 1)); // AND
+                if (hookWorld.ScriptRegisters[22] != (0b1100_0101 & 0b1010_0011))
+                    throw new InvalidOperationException($"Hook 2065 AND mismatch: got 0x{hookWorld.ScriptRegisters[22]:X}.");
+                RunHook(2065, (1, 22), (2, 20), (3, 21), (4, 2)); // OR
+                if (hookWorld.ScriptRegisters[22] != (0b1100_0101 | 0b1010_0011))
+                    throw new InvalidOperationException($"Hook 2065 OR mismatch: got 0x{hookWorld.ScriptRegisters[22]:X}.");
+                RunHook(2065, (1, 22), (2, 20), (3, 21), (4, 3)); // XOR
+                if (hookWorld.ScriptRegisters[22] != (0b1100_0101 ^ 0b1010_0011))
+                    throw new InvalidOperationException($"Hook 2065 XOR mismatch: got 0x{hookWorld.ScriptRegisters[22]:X}.");
+                hookVm.SetCameraShake(60, 10f);
+                RunHook(2089);
+                if (hookVm.CameraShakeFrames != 0)
+                    throw new InvalidOperationException($"Hook 2089 did not stop camera shake (frames={hookVm.CameraShakeFrames}).");
+                RunHook(2030, (1, 0), (2, 1024), (3, 1024), (4, 1024));
+                RunHook(2035);
+                if (hookVm.ActorTint(-100) != (4096, 4096, 4096))
+                    throw new InvalidOperationException($"Hook 2035 did not reset Drifter 0 tint to 4096 (got {hookVm.ActorTint(-100)}).");
+                hookVm.SetActorPosition(0, 320f, -10f, 540f);
+                RunHook(2042);
+                if (MathF.Abs(hookVm.CameraTarget.X - 320f) > 0.1f || MathF.Abs(hookVm.CameraTarget.Y - (-10f)) > 0.1f)
+                    throw new InvalidOperationException($"Hook 2042 camera target mismatch: {hookVm.CameraTarget}.");
+                RunHook(2044);
+                if (MathF.Abs(hookVm.CameraTarget.Y - (-80f)) > 0.1f)
+                    throw new InvalidOperationException($"Hook 2044 head-joint camera target mismatch: {hookVm.CameraTarget}.");
+                RunHook(2009, (1, 512), (2, 4));
+                RunHook(2014);
+                RunHook(2017);
+                RunHook(2025, (1, 33), (2, 44));
+                RunHook(2167, (1, 5), (2, 2048));
+                RunHook(2172);
+                RunHook(2107);
+                RunHook(2177);
+
                 // Regression: Hook 2087 normalizes thousandths (1200 -> 4915 in 12-bit 4096=1.0) preserving -1 axes; Hook 2070 updates (X,Y,Z) cleanly; Hook 2039 X-axis emits 3-axis PlaceActor(-1,-1,-1).
                 RunHook(2087, (1, 5), (2, 1200), (3, -1), (4, 950));
                 var sc2087 = hookVm.ActorScale(5);
