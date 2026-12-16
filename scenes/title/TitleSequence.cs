@@ -467,6 +467,14 @@ public partial class TitleSequence : Control
             string cur = i == _theaterCursor ? ">>" : "  ";
             lines.Add($"{cur} {i + 1,2}. {Path.GetFileName(TheaterMovies[i]),-11} {DescribeTheaterMovie(TheaterMovies[i])}");
         }
+        if (_content.Executable is { MenuHelps.Count: > 55 })
+        {
+            string fmvFile = Path.GetFileName(TheaterMovies[_theaterCursor]);
+            string movieHelp = fmvFile.StartsWith("END", StringComparison.OrdinalIgnoreCase)
+                ? _content.Executable.MenuHelps[55]
+                : _content.Executable.MenuHelps[54];
+            if (movieHelp.Length > 0) lines.Add(movieHelp);
+        }
         if (_exFileStatus.Length > 0) lines.Add(_exFileStatus);
         lines.Add("----------------------------------------");
         lines.Add("[L/R] BGM [O] Play [U/D] FMV [Sq] Watch [L1] Unlock [M] Mute [X] Back");

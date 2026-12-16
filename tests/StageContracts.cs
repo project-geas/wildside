@@ -2856,6 +2856,21 @@ public partial class StageContracts : Node
                 || accBattle.GetTurnOrder()[0].IsParty) // single-turn acceleration cleared after round so RFX-200 enemy leads next turn
                 throw new InvalidOperationException($"Retail Accelerator same-turn priority failed: fp={accWorld.Party[1].Fp} hp={accEnemy.Hp} log={string.Join(" | ", accLog)}");
 
+                        // Retail multi-target Gatling (SCUS_972.03 0x002EF610 / 0x00222980) & ExecuteQueuedRound PartyRetailGatling parity
+            var gatWorld = new Wild3World(0);
+            arcCatalog.EnsureDefaultParty(gatWorld);
+            var gatE0 = new Wild3Enemy("Gob A", 400, 8, 5, 5, 5, reflex: 5);
+            var gatE1 = new Wild3Enemy("Gob B", 400, 8, 5, 5, 5, reflex: 5);
+            var gatBattle = new Wild3Battle(0, gatWorld, [gatE0, gatE1], catalog: arcCatalog);
+            gatWorld.Party[0].Fp = 100;
+            gatWorld.Party[0].Bullets = 4;
+            int fpPerB = Wild3Battle.RetailGatlingFpPerBullet(0, gatWorld.Party[0].WeightLevel);
+            int splitDmg = gatBattle.PartyRetailGatlingTargets(0, [0, 1]);
+            if (splitDmg <= 0 || gatE0.Hp >= 400 || gatE1.Hp >= 400
+                || gatWorld.Party[0].Bullets != 2
+                || gatWorld.Party[0].Fp != 100 - 2 * fpPerB)
+                throw new InvalidOperationException($"PartyRetailGatlingTargets split-target failed: dmg={splitDmg} hp0={gatE0.Hp} hp1={gatE1.Hp} blt={gatWorld.Party[0].Bullets} fp={gatWorld.Party[0].Fp}.");
+
                         GD.Print($"STAGE_CONTRACTS_OK: {stages.Count} stage modules and the event data header read from the installed disc; "
                 + $"{scriptHeaders.Count} script headers and {programGroups.Count} programs; "
                 + $"{eventData.Images.Count} stage images; the first holds {worldScript.Instructions.Count} instructions and {eventImage.Records.Count} records, {withText} of them with the game's own text; "

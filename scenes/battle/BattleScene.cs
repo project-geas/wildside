@@ -659,6 +659,10 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
     public int ActiveCommandCrossIconIndex => ResolveCrossCellVisual(_crossLevel, _crossCell).IconIndex;
     /// <summary>Whether Jet's retail <c>Accelerator</c> follow-up cross (<c>SCUS_972.03 0x002EF660</c>) is currently active.</summary>
     public bool IsAcceleratorFollowUpActive => _acceleratorPending;
+    /// <summary>Number of shots queued so far in retail <c>GatlingTargetSelect</c> (<c>SCUS_972.03 0x002EF610</c>).</summary>
+    public int GatlingQueuedShotCount => _gatlingShotTargets.Count;
+    /// <summary>Maximum affordable bullets for the active <c>GatlingTargetSelect</c> session.</summary>
+    public int GatlingMaxShots => _gatlingMaxShots;
     public string ActiveBattleUiModeName => _uiMode.ToString();
 
     /// <summary>Returns the currently rendered enemy status/Analyze panel text.</summary>
@@ -686,6 +690,12 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
         int clampedLevel = Math.Clamp(level, 0, 1);
         int clampedCell = Math.Clamp(cell, 0, 4);
         int slot = CellToRetailTableSlot[clampedCell];
+        if (clampedLevel == 1 && _uiMode == BattleUiMode.GatlingTargetSelect
+            && _content?.Executable is { GatlingEndCommandCross.Count: Wild3Executable.SingleLevelCrossCellCount } gatExe)
+        {
+            Wild3CommandCrossCell gc = gatExe.GatlingEndCommandCross[slot];
+            return (new Vector2(gc.X, gc.Y), gc.IconIndex);
+        }
         if (clampedLevel == 1 && _acceleratorPending
             && _content?.Executable is { AcceleratorCommandCross.Count: Wild3Executable.SingleLevelCrossCellCount } accExe)
         {
@@ -1119,7 +1129,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
     private void RefreshTargetWindow()
     {
         if (_targetWindow is null || Battle is null || _content is null) return;
-        bool choosingEnemy = !IsExecutingRound && Battle.Outcome == Wild3BattleOutcome.Ongoing && _uiMode == BattleUiMode.TargetSelect;
+        bool choosingEnemy = !IsExecutingRound && Battle.Outcome == Wild3BattleOutcome.Ongoing && _uiMode is BattleUiMode.TargetSelect or BattleUiMode.GatlingTargetSelect;
         bool choosingAlly = !IsExecutingRound && Battle.Outcome == Wild3BattleOutcome.Ongoing && _uiMode == BattleUiMode.AllyTargetSelect;
         bool choosing = choosingEnemy || choosingAlly;
         _targetWindow.Visible = choosing;
@@ -2263,7 +2273,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
     private Vector3 _camCurLook = new(0f, 3.2f, -1f);
 
     // Retail WA3 Cross-Fire Sequence: continuous arena movement + sequential RFX execution + 4-way Cross Command UI.
-    private enum BattleUiMode { CrossWheel, ForceSubMenu, ArcanaSubMenu, ItemSubMenu, MediumSubMenu, FormationSubMenu, AutoBattleSubMenu, SandcraftShellSubMenu, StatusSubMenu, MysticItemSubMenu, ExtensionArcanaSubMenu, ElementSelectSubMenu, RoundConfirmSubMenu, TargetSelect, AllyTargetSelect }
+    private enum BattleUiMode { CrossWheel, ForceSubMenu, ArcanaSubMenu, ItemSubMenu, MediumSubMenu, FormationSubMenu, AutoBattleSubMenu, SandcraftShellSubMenu, StatusSubMenu, MysticItemSubMenu, ExtensionArcanaSubMenu, ElementSelectSubMenu, RoundConfirmSubMenu, TargetSelect, AllyTargetSelect, GatlingTargetSelect }
     private int _statusSubTab;
     private int _selectedAlly;
     private BattleUiMode _targetReturnMode = BattleUiMode.CrossWheel;
@@ -2276,8 +2286,10 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
     /// <summary>Currently highlighted party member index in <c>AllyTargetSelect</c>.</summary>
     public int SelectedAllyIndex => _selectedAlly;
     private bool _acceleratorPending;
+    private readonly List<int> _gatlingShotTargets = [];
+    private int _gatlingMaxShots;
     private bool IsListSubMenuMode() => _uiMode is BattleUiMode.ForceSubMenu or BattleUiMode.ArcanaSubMenu or BattleUiMode.ItemSubMenu or BattleUiMode.MediumSubMenu or BattleUiMode.FormationSubMenu or BattleUiMode.AutoBattleSubMenu or BattleUiMode.SandcraftShellSubMenu or BattleUiMode.StatusSubMenu or BattleUiMode.MysticItemSubMenu or BattleUiMode.ExtensionArcanaSubMenu or BattleUiMode.ElementSelectSubMenu or BattleUiMode.RoundConfirmSubMenu;
-    private readonly record struct BattleExecStep(bool IsParty, int ActorIndex, Wild3BattleCommandKind Kind, int TargetIndex, int Param, int Reflex, int AllyTargetIndex = -1, Wild3Element ElementOverride = Wild3Element.None, bool Accelerated = false);
+    private readonly record struct BattleExecStep(bool IsParty, int ActorIndex, Wild3BattleCommandKind Kind, int TargetIndex, int Param, int Reflex, int AllyTargetIndex = -1, Wild3Element ElementOverride = Wild3Element.None, bool Accelerated = false, IReadOnlyList<int>? GatlingTargets = null);
     private readonly record struct SubMenuEntry(string Label, Wild3BattleCommandKind Kind, int Param, bool NeedsEnemyTarget, string Hint, bool NeedsAllyTarget = false);
 
     private BattleUiMode _uiMode = BattleUiMode.CrossWheel;
@@ -3367,6 +3379,8 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
         _bulletTracerTimer = 0f;
         if (_bulletTracer3D is not null) _bulletTracer3D.Visible = false;
         _acceleratorPending = false;
+        _gatlingShotTargets.Clear();
+        _gatlingMaxShots = 0;
         _uiMode = BattleUiMode.CrossWheel;
         _crossDir = 0; _crossLevel = 0; _crossCell = 0; Array.Clear(_rememberedCrossCell);
         _subMenuItems.Clear();
@@ -4240,6 +4254,79 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
             return;
         }
 
+        if (_uiMode == BattleUiMode.GatlingTargetSelect)
+        {
+            if (@event.IsActionPressed("ps_left") || @event.IsActionPressed("ps_up"))
+            {
+                CycleTarget(-1);
+                PlayBattleUiSfx(Wild3Executable.BattleMenuTickSfxId);
+                RefreshInteractiveUi();
+                GetViewport().SetInputAsHandled();
+            }
+            else if (@event.IsActionPressed("ps_right") || @event.IsActionPressed("ps_down"))
+            {
+                CycleTarget(1);
+                PlayBattleUiSfx(Wild3Executable.BattleMenuTickSfxId);
+                RefreshInteractiveUi();
+                GetViewport().SetInputAsHandled();
+            }
+            else if (@event.IsActionPressed("ps_cross"))
+            {
+                PlayBattleUiSfx(Wild3Executable.UiCancelSfxId);
+                if (_gatlingShotTargets.Count > 0)
+                {
+                    _gatlingShotTargets.RemoveAt(_gatlingShotTargets.Count - 1);
+                    RefreshInteractiveUi();
+                }
+                else if (_activeMember >= 0 && _activeMember < _content.World.Party.Count)
+                {
+                    OpenForceSubMenu(_content.World.Party[_activeMember]);
+                }
+                else
+                {
+                    _uiMode = BattleUiMode.CrossWheel;
+                    RefreshInteractiveUi();
+                }
+                GetViewport().SetInputAsHandled();
+            }
+            else if (@event.IsActionPressed("ps_square") || @event.IsActionPressed("ps_start"))
+            {
+                // Retail SCUS_972.03 0x002EF610[1] (icon 23) / MenuHelps[34]: "End Gatling selection."
+                if (_gatlingShotTargets.Count > 0)
+                {
+                    int[] chosen = [.. _gatlingShotTargets];
+                    _gatlingShotTargets.Clear();
+                    PlayBattleUiSfx(Wild3Executable.UiConfirmSfxId);
+                    QueueInteractiveCommand(Wild3BattleCommandKind.Gatling, chosen[0], chosen.Length, gatlingTargets: chosen);
+                }
+                else
+                {
+                    _logLabel.Text = RetailMenuHelp(34, "End Gatling selection.");
+                    PlayBattleUiSfx(Wild3Executable.UiErrorSfxId);
+                }
+                GetViewport().SetInputAsHandled();
+            }
+            else if (@event.IsActionPressed("ps_circle"))
+            {
+                EnsureLivingTarget();
+                _gatlingShotTargets.Add(_selectedEnemy);
+                PlayBattleUiSfx(Wild3Executable.UiConfirmSfxId);
+                if (_gatlingShotTargets.Count >= _gatlingMaxShots)
+                {
+                    int[] chosen = [.. _gatlingShotTargets];
+                    _gatlingShotTargets.Clear();
+                    QueueInteractiveCommand(Wild3BattleCommandKind.Gatling, chosen[0], chosen.Length, gatlingTargets: chosen);
+                }
+                else
+                {
+                    _logLabel.Text = $"Gatling shot {_gatlingShotTargets.Count}/{_gatlingMaxShots} locked on {Battle.Enemies[_selectedEnemy].Name}. [Square] {RetailMenuHelp(34, "End Gatling selection.")}";
+                    RefreshInteractiveUi();
+                }
+                GetViewport().SetInputAsHandled();
+            }
+            return;
+        }
+
         if (_uiMode == BattleUiMode.TargetSelect)
         {
             if (@event.IsActionPressed("ps_left") || @event.IsActionPressed("ps_up"))
@@ -4581,10 +4668,22 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                         {
                             int dIdx = DrifterMeshIndex(fActor.Name);
                             int fpPer = Wild3Battle.RetailGatlingFpPerBullet(dIdx, fActor.WeightLevel);
-                            if (Wild3Battle.RetailGatlingShotCount(fActor.Fp, fActor.Bullets, dIdx, fActor.WeightLevel) <= 0)
+                            int maxShots = Wild3Battle.RetailGatlingShotCount(fActor.Fp, fActor.Bullets, dIdx, fActor.WeightLevel);
+                            if (maxShots <= 0)
                             {
                                 _logLabel.Text = $"{fActor.Name} needs {fpPer} FP per Gatling shot!";
                                 PlayBattleUiSfx(Wild3Executable.UiErrorSfxId);
+                                GetViewport().SetInputAsHandled();
+                                return;
+                            }
+                            if (maxShots > 1 || Battle.LivingEnemyCount > 1)
+                            {
+                                _gatlingShotTargets.Clear();
+                                _gatlingMaxShots = maxShots;
+                                _uiMode = BattleUiMode.GatlingTargetSelect;
+                                PlayBattleUiSfx(Wild3Executable.UiConfirmSfxId);
+                                _logLabel.Text = $"Select up to {maxShots} Gatling shots ({fpPer} FP/b). [Square] {RetailMenuHelp(34, "End Gatling selection.")}";
+                                RefreshInteractiveUi();
                                 GetViewport().SetInputAsHandled();
                                 return;
                             }
@@ -5454,7 +5553,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
         return true;
     }
 
-    internal void QueueInteractiveCommand(Wild3BattleCommandKind kind, int targetIndex, int param, int allyTargetIndex = -1, Wild3Element elementOverride = Wild3Element.None)
+    internal void QueueInteractiveCommand(Wild3BattleCommandKind kind, int targetIndex, int param, int allyTargetIndex = -1, Wild3Element elementOverride = Wild3Element.None, IReadOnlyList<int>? gatlingTargets = null)
     {
         if (Battle is not { Outcome: Wild3BattleOutcome.Ongoing }) return;
         EnsureLivingTarget();
@@ -5465,7 +5564,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
         {
             Wild3PartyMember cActor = _content.World.Party[_activeMember];
             int rfx = accelerated ? 999 : (_inertiaCancelReflex > 0 ? _inertiaCancelReflex : cActor.Rfx);
-            var replacement = new BattleExecStep(true, _activeMember, kind, target, param, rfx, allyTargetIndex, elementOverride, accelerated);
+            var replacement = new BattleExecStep(true, _activeMember, kind, target, param, rfx, allyTargetIndex, elementOverride, accelerated, gatlingTargets);
             var resumed = new List<BattleExecStep>(_inertiaResumeSteps) { replacement };
             resumed.Sort((a, b) => b.Reflex.CompareTo(a.Reflex));
             _inertiaResumeSteps.Clear();
@@ -5482,7 +5581,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
             return;
         }
         _queuedCommands.RemoveAll(c => c.MemberIndex == _activeMember);
-        _queuedCommands.Add(new Wild3QueuedCommand(_activeMember, kind, target, param, allyTargetIndex, elementOverride, accelerated));
+        _queuedCommands.Add(new Wild3QueuedCommand(_activeMember, kind, target, param, allyTargetIndex, elementOverride, accelerated, gatlingTargets));
         if (_crossLevel == 1 && _activeMember >= 0 && _activeMember < _rememberedCrossCell.Length)
             _rememberedCrossCell[_activeMember] = _crossCell;
 
@@ -5554,7 +5653,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                 if (queuedByMember.TryGetValue(actor.Index, out Wild3QueuedCommand q))
                 {
                     int effRfx = q.Accelerated ? 999 : actor.Reflex;
-                    steps.Add(new BattleExecStep(true, q.MemberIndex, q.Kind, q.TargetIndex, q.Param, effRfx, q.AllyTargetIndex, q.ElementOverride, q.Accelerated));
+                    steps.Add(new BattleExecStep(true, q.MemberIndex, q.Kind, q.TargetIndex, q.Param, effRfx, q.AllyTargetIndex, q.ElementOverride, q.Accelerated, q.GatlingTargets));
                 }
             }
             else
@@ -5824,7 +5923,9 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                 }
                 case Wild3BattleCommandKind.Gatling:
                 {
-                    int dmg = battle.PartyRetailGatling(step.ActorIndex, tgt, step.Param > 0 ? step.Param : null);
+                    int dmg = step.GatlingTargets is { Count: > 0 }
+                        ? battle.PartyRetailGatlingTargets(step.ActorIndex, step.GatlingTargets)
+                        : battle.PartyRetailGatling(step.ActorIndex, tgt, step.Param > 0 ? step.Param : null);
                     if (dmg > 0)
                     {
                         if (battle.LastFinestArtsTriggered)
@@ -6597,7 +6698,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
         if (_crossDown is not null) { _crossDown.Text = "▼Defend"; _crossDown.Modulate = _crossDir == 2 ? hi : dim; }
         if (_crossLeft is not null) { _crossLeft.Text = "◀Item"; _crossLeft.Modulate = _crossDir == 3 ? hi : dim; }
         if (_cmdPanel is not null) _cmdPanel.Visible = !IsExecutingRound && Battle.Outcome == Wild3BattleOutcome.Ongoing && _uiMode != BattleUiMode.CrossWheel;
-        if (_targetReticle3D is not null) _targetReticle3D.Visible = !IsExecutingRound && Battle.Outcome == Wild3BattleOutcome.Ongoing && _uiMode == BattleUiMode.TargetSelect;
+        if (_targetReticle3D is not null) _targetReticle3D.Visible = !IsExecutingRound && Battle.Outcome == Wild3BattleOutcome.Ongoing && _uiMode is BattleUiMode.TargetSelect or BattleUiMode.GatlingTargetSelect;
         RefreshTargetWindow();
         if (_enemyPanel is not null && Battle.Enemies.Count > 0)
         {
@@ -6644,6 +6745,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                 BattleUiMode.StatusSubMenu => $"STATUS: {(_content.Executable is { StatusSubTabLabels.Count: > 3 } ? _content.Executable.StatusSubTabLabels[_statusSubTab] : "Parameter").ToUpperInvariant()}{rangeSuffix}",
                 BattleUiMode.RoundConfirmSubMenu => "CONFIRM ROUND",
                 BattleUiMode.TargetSelect => "SELECT TARGET",
+                BattleUiMode.GatlingTargetSelect => $"GATLING ({_gatlingShotTargets.Count}/{_gatlingMaxShots} SHOTS)",
                 BattleUiMode.AllyTargetSelect => "SELECT ALLY",
                 _ => _acceleratorPending ? $"ACCELERATOR ({actor.Name})" : $"CROSS COMMAND ({actor.Name})",
             };
@@ -6710,6 +6812,27 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
             }
             if (_commandHintLabel is not null)
                 _commandHintLabel.Text = "Up/Down: Choose Ally   Circle: Confirm   Cross: Back";
+        }
+        else if (_uiMode == BattleUiMode.GatlingTargetSelect)
+        {
+            Wild3Enemy tgt = Battle.Enemies[Math.Clamp(_selectedEnemy, 0, Battle.Enemies.Count - 1)];
+            int dIdx = DrifterMeshIndex(actor.Name);
+            int fpPer = Wild3Battle.RetailGatlingFpPerBullet(dIdx, actor.WeightLevel);
+            string[] lines =
+            [
+                $"► {tgt.Name}  (Shot {_gatlingShotTargets.Count + 1} / {_gatlingMaxShots})",
+                $"  Queued: {_gatlingShotTargets.Count}b ({_gatlingShotTargets.Count * fpPer} FP)   Remaining: {_gatlingMaxShots - _gatlingShotTargets.Count}b",
+                $"  [O] Add Shot   [Sq] {RetailMenuHelp(34, "End Gatling selection.")}",
+                $"  [X] Undo Shot / Back",
+            ];
+            for (int i = 0; i < _commandLabels.Length; i++)
+            {
+                _commandLabels[i].Text = i < lines.Length ? lines[i] : "";
+                _commandLabels[i].Modulate = i == 0 ? subSel : subInk;
+                if (i < _commandIconRects.Length) _commandIconRects[i].Visible = false;
+            }
+            if (_commandHintLabel is not null)
+                _commandHintLabel.Text = RetailMenuHelp(34, "End Gatling selection.");
         }
         else if (_uiMode == BattleUiMode.TargetSelect)
         {
@@ -7450,7 +7573,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
             float topY = selMesh.Mesh is { } sm ? sm.GetAabb().Size.Y * selMesh.Scale.Y : 10.8f;
             _targetReticleBaseY = Math.Clamp(topY + 1.0f, 8.2f, 14.2f);
             _targetReticle3D.Position = new Vector3(ep.X, _targetReticleBaseY, ep.Z);
-            _targetReticle3D.Visible = _uiMode == BattleUiMode.TargetSelect;
+            _targetReticle3D.Visible = _uiMode is BattleUiMode.TargetSelect or BattleUiMode.GatlingTargetSelect;
         }
         else
         {
