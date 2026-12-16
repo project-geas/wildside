@@ -13,6 +13,42 @@ public readonly record struct Wild3FieldModelEntry(int Index, long ByteOffset, i
 public readonly record struct Wild3StageObjectEntry(int Index, int ByteOffset, int ByteLength);
 
 /// <summary>
+/// One retail Filgaia Overworld walkmesh sample decoded from <c>STG/STGOUT.BIN sub[6]</c> (<c>"215"</c>,
+/// 103,158 collision triangles across all 256 tiles) matching <c>SCUS_972.03 0x0013B5F4</c>,
+/// <c>0x0013A49C</c> (Sandcraft disembark <c>&amp; 0x0041</c>), <c>0x0013B108</c> (Lombardia landing <c>&amp; 0x0241</c>),
+/// and <c>0x00262770</c> (miasma/special overlay <c>&amp; 0x0400</c>).
+/// </summary>
+public readonly record struct Wild3OverworldTerrainSample(ushort Attribute, float Ps2Y, bool ExactHit)
+{
+    public static Wild3OverworldTerrainSample Missing => new(0xFFFF, 0f, false);
+    public bool Valid => Attribute != 0xFFFF;
+    /// <summary>Retail terrain biome index <c>0..7</c> (<c>(Attribute &amp; 0x003C) &gt;&gt; 2</c>).</summary>
+    public int Biome => Valid ? ((Attribute & 0x003C) >> 2) : -1;
+    /// <summary>True on the Sea of Sand (<c>Attribute &amp; 0x0040</c>, Sandcraft cruising surface).</summary>
+    public bool IsSeaOfSand => Valid && (Attribute & 0x0040) != 0;
+    /// <summary>True on steep cliffs, mountains, or impassable barriers (<c>Attribute &amp; 0x8003</c>).</summary>
+    public bool IsImpassable => !Valid || (Attribute & 0x8003) != 0;
+    /// <summary>True on special highland/miasma surfaces (<c>SCUS_972.03 0x00262770 &amp; 0x0400</c>).</summary>
+    public bool HasMiasmaFlag => Valid && (Attribute & 0x0400) != 0;
+    /// <summary>True when Drifters on Foot or Horse can traverse this surface (mainland, not Sea of Sand or cliff).</summary>
+    public bool CanWalkFootOrHorse => Valid && !IsImpassable && !IsSeaOfSand;
+    /// <summary>True when the Sandcraft can sail on this surface (Sea of Sand or shallow shore sandbar <c>0x0308</c>).</summary>
+    public bool CanSailSandcraft => Valid && !IsImpassable && (IsSeaOfSand || ((Attribute & 0x0200) != 0 && Biome == 2));
+    /// <summary>True when the Sandcraft can disembark Drifters onto adjacent land (<c>SCUS_972.03 0x0013A49C: (attr &amp; 0x41) == 0</c>).</summary>
+    public bool CanDisembarkSandcraft => Valid && (Attribute & 0x0041) == 0 && (Attribute & 0x8002) == 0;
+    /// <summary>True when Lombardia can land here (<c>SCUS_972.03 0x0013B108: (attr &amp; 0x0241) == 0</c> and non-cliff).</summary>
+    public bool CanLandLombardia => Valid && (Attribute & 0x0241) == 0 && (Attribute & 0x8002) == 0;
+    /// <summary>Returns whether <paramref name="transport"/> can traverse this Filgaia terrain sample.</summary>
+    public bool AllowsTransport(Wild3Transport transport) => transport switch
+    {
+        Wild3Transport.Foot or Wild3Transport.Horse => CanWalkFootOrHorse,
+        Wild3Transport.Sandcraft => CanSailSandcraft,
+        Wild3Transport.Lombardia => true,
+        _ => true,
+    };
+}
+
+/// <summary>
 /// Independent decoder for Wild Arms 3's field &amp; overworld model archives (<c>STG/STGOUT.BIN</c> and <c>STG/STGOBJ.BIN</c>).
 /// <list type="bullet">
 /// <item><c>STG/STGOUT.BIN</c> holds 256 sector-aligned (2048-byte) model containers whose 64-byte header lists up to 7
@@ -140,7 +176,7 @@ public sealed class Wild3FieldModelArchive
 
     /// <summary>
     /// Decodes the retail <c>"215"</c> collision walkmesh cells from <c>STG/STGOUT.BIN</c> tile <paramref name="index"/>
-    /// (<c>sub[6]</c>, 256 tiles across Filgaia's 16×16 world grid, 40,960 triangles total).
+    /// (<c>sub[6]</c>, 256 tiles across Filgaia's 16×16 world grid, 103,158 collision triangles total).
     /// </summary>
     public IReadOnlyList<Wild3StageCell> DecodeOutTileWalkmesh(ReadOnlySpan<byte> stgOutBytes, int index)
     {
@@ -163,7 +199,7 @@ public sealed class Wild3FieldModelArchive
         IReadOnlyList<Wild3StageCell> cells = [];
         if (new Wild3PackedBlock(stgOutBytes.Slice(start, len).ToArray()).TryExpand(out byte[] expanded, out _) && expanded.Length >= 48)
         {
-            try { cells = Wild3StageCell.Read(expanded); }
+            try { cells = Wild3StageCell.Read(expanded, skipEmptyCells: true); }
             catch (InvalidDataException) { cells = []; }
         }
         _outWalkmeshCache[index] = cells;
@@ -171,53 +207,78 @@ public sealed class Wild3FieldModelArchive
     }
 
     /// <summary>
-    /// Samples the retail Filgaia Overworld collision triangle terrain attribute word (<c>link.Kind</c>, read at
-    /// <c>SCUS_972.03 0x13B5F4</c> where <c>(attr &amp; 0x003C) &gt;&gt; 2</c> selects biome <c>0..7</c>) at PS2 world
-    /// coordinates (<paramref name="worldX"/>, <paramref name="worldZ"/>) in <c>0..25600</c>.
+    /// Samples the retail Filgaia Overworld <c>"215"</c> collision mesh (<c>STG/STGOUT.BIN sub[6]</c>, 103,158 triangles)
+    /// at PS2 world coordinates (<paramref name="worldX"/>, <paramref name="worldZ"/>) in <c>0..25600</c>, returning the
+    /// exact 16-bit surface attribute word (<c>SCUS_972.03 0x13B5F4</c>) and barycentric PS2 Y elevation.
     /// </summary>
-    public ushort SampleOverworldTerrainAttribute(ReadOnlySpan<byte> stgOutBytes, float worldX, float worldZ)
+    public Wild3OverworldTerrainSample SampleOverworldTerrain(ReadOnlySpan<byte> stgOutBytes, float worldX, float worldZ)
     {
         float wx = ((worldX % 25600f) + 25600f) % 25600f;
         float wz = ((worldZ % 25600f) + 25600f) % 25600f;
         int tx = Math.Clamp((int)(wx / 1600f), 0, 15);
         int tz = Math.Clamp((int)(wz / 1600f), 0, 15);
         IReadOnlyList<Wild3StageCell> cells = DecodeOutTileWalkmesh(stgOutBytes, tz * 16 + tx);
-        if (cells.Count == 0) return 0xFFFF;
+        if (cells.Count == 0) return Wild3OverworldTerrainSample.Missing;
 
-        ushort nearestKind = 0xFFFF;
+        bool foundExact = false;
+        ushort bestAttr = 0xFFFF;
+        float bestY = 0f;
         float nearestDistSq = float.MaxValue;
         for (int ci = 0; ci < cells.Count; ci++)
         {
             Wild3StageCell cell = cells[ci];
             IReadOnlyList<Wild3MapVertex> places = cell.Places;
-            IReadOnlyList<Wild3StageLink> links = cell.Links;
-            for (int li = 0; li < links.Count; li++)
+            IReadOnlyList<Wild3CollisionTriangle> tris = cell.CollisionTriangles;
+            for (int ti = 0; ti < tris.Count; ti++)
             {
-                Wild3StageLink link = links[li];
-                if (link.Corners.Count < 3) continue;
-                int i0 = link.Corners[0], i1 = link.Corners[1], i2 = link.Corners[2];
-                if (i0 >= places.Count || i1 >= places.Count || i2 >= places.Count) continue;
-                Wild3MapVertex a = places[i0], b = places[i1], c = places[i2];
-                // 2D barycentric containment in PS2 (X, Z) plane
-                float d1 = (wx - b.X) * (a.Z - b.Z) - (a.X - b.X) * (wz - b.Z);
-                float d2 = (wx - c.X) * (b.Z - c.Z) - (b.X - c.X) * (wz - c.Z);
-                float d3 = (wx - a.X) * (c.Z - a.Z) - (c.X - a.X) * (wz - a.Z);
-                bool hasNeg = d1 < 0f || d2 < 0f || d3 < 0f;
-                bool hasPos = d1 > 0f || d2 > 0f || d3 > 0f;
-                if (!(hasNeg && hasPos))
-                    return link.Kind;
-                float cx = (a.X + b.X + c.X) * (1f / 3f);
-                float cz = (a.Z + b.Z + c.Z) * (1f / 3f);
-                float dSq = (wx - cx) * (wx - cx) + (wz - cz) * (wz - cz);
-                if (dSq < nearestDistSq)
+                Wild3CollisionTriangle tri = tris[ti];
+                if (tri.I0 >= places.Count || tri.I1 >= places.Count || tri.I2 >= places.Count) continue;
+                Wild3MapVertex a = places[tri.I0], b = places[tri.I1], c = places[tri.I2];
+                float denom = (b.Z - c.Z) * (a.X - c.X) + (c.X - b.X) * (a.Z - c.Z);
+                if (MathF.Abs(denom) > 1e-4f)
                 {
-                    nearestDistSq = dSq;
-                    nearestKind = link.Kind;
+                    float inv = 1f / denom;
+                    float w0 = ((b.Z - c.Z) * (wx - c.X) + (c.X - b.X) * (wz - c.Z)) * inv;
+                    float w1 = ((c.Z - a.Z) * (wx - c.X) + (a.X - c.X) * (wz - c.Z)) * inv;
+                    float w2 = 1f - w0 - w1;
+                    if (w0 >= -0.001f && w1 >= -0.001f && w2 >= -0.001f)
+                    {
+                        float y = w0 * a.Y + w1 * b.Y + w2 * c.Y;
+                        // When overlapping triangles cover the same XZ (e.g. cliff edge over plain), prefer the non-impassable
+                        // or higher (more negative PS2 Y) ground surface cleanly.
+                        if (!foundExact || ((bestAttr & 0x8003) != 0 && (tri.Attribute & 0x8003) == 0) || y < bestY)
+                        {
+                            foundExact = true;
+                            bestAttr = tri.Attribute;
+                            bestY = y;
+                        }
+                        continue;
+                    }
+                }
+                if (!foundExact)
+                {
+                    float cx = (a.X + b.X + c.X) * (1f / 3f);
+                    float cz = (a.Z + b.Z + c.Z) * (1f / 3f);
+                    float dSq = (wx - cx) * (wx - cx) + (wz - cz) * (wz - cz);
+                    if (dSq < nearestDistSq)
+                    {
+                        nearestDistSq = dSq;
+                        bestAttr = tri.Attribute;
+                        bestY = (a.Y + b.Y + c.Y) * (1f / 3f);
+                    }
                 }
             }
         }
-        return nearestKind;
+        return bestAttr == 0xFFFF ? Wild3OverworldTerrainSample.Missing : new Wild3OverworldTerrainSample(bestAttr, bestY, foundExact);
     }
+
+    /// <summary>
+    /// Samples the retail Filgaia Overworld collision triangle terrain attribute word (read at
+    /// <c>SCUS_972.03 0x13B5F4</c> where <c>(attr &amp; 0x003C) &gt;&gt; 2</c> selects biome <c>0..7</c>) at PS2 world
+    /// coordinates (<paramref name="worldX"/>, <paramref name="worldZ"/>) in <c>0..25600</c>.
+    /// </summary>
+    public ushort SampleOverworldTerrainAttribute(ReadOnlySpan<byte> stgOutBytes, float worldX, float worldZ) =>
+        SampleOverworldTerrain(stgOutBytes, worldX, worldZ).Attribute;
 
     /// <summary>Decodes an LZSS-packed VIF/GIF mesh from <c>STG/STGOBJ.BIN</c> entry <paramref name="index"/>.</summary>
     public Wild3StageMesh? DecodeStageObjectMesh(ReadOnlySpan<byte> stgObjBytes, int index)

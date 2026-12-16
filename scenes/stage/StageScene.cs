@@ -226,6 +226,8 @@ public partial class StageScene : Node3D
     private Node3D? _overworldLandmarksRoot;
     private MeshInstance3D? _overworldTerrainNode;
     private Vector3 _overworldOrigin;
+    private float _overworldTerrainBaseY;
+    private bool _overworldBaseYInitialized;
     private int _overworldStreamTileX = int.MinValue;
     private int _overworldStreamTileZ = int.MinValue;
     public (int TileX, int TileZ) OverworldStreamTile => (_overworldStreamTileX, _overworldStreamTileZ);
@@ -1154,6 +1156,7 @@ public partial class StageScene : Node3D
             _overworldLandmarksRoot = null;
         }
         _overworldTerrainNode = null;
+        _overworldBaseYInitialized = false;
         _overworldStreamTileX = int.MinValue;
         _overworldStreamTileZ = int.MinValue;
         StageTitle = "";
@@ -1300,21 +1303,54 @@ public partial class StageScene : Node3D
         if (stageField is { } ground && ground.Mesh is { } mesh && mesh.TriangleCount > 0)
         {
             // The walk surface names the ground's corners and the triangles that join them.
+            // Filter out degenerate and non-manifold (>2 triangles per quantized edge) decorative mesh triangles
+            // before handing to wol-engine's FieldScene NavigationMesh so NavigationServer3D builds cleanly with 0 edge errors.
             var corners = new Godot.Collections.Array();
-            foreach (Wild3StageMesh.Corner corner in mesh.Corners)
-                corners.Add(new Godot.Collections.Array { corner.Place.X, corner.Place.Y, (-corner.Place.Z) });
+            var cornerKeys = new (int X, int Y, int Z)[mesh.Corners.Count];
+            var cornerPos = new Vector3[mesh.Corners.Count];
+            for (int ci = 0; ci < mesh.Corners.Count; ci++)
+            {
+                Wild3StageMesh.Corner corner = mesh.Corners[ci];
+                var v = new Vector3(corner.Place.X, corner.Place.Y, -corner.Place.Z);
+                cornerPos[ci] = v;
+                cornerKeys[ci] = ((int)MathF.Round(v.X * 4f), (int)MathF.Round(v.Y * 4f), (int)MathF.Round(v.Z * 4f));
+                corners.Add(new Godot.Collections.Array { v.X, v.Y, v.Z });
+            }
+            var edgeCounts = new Dictionary<((int, int, int), (int, int, int)), int>();
+            static ((int, int, int), (int, int, int)) CanonicalEdge((int, int, int) a, (int, int, int) b) =>
+                a.CompareTo(b) <= 0 ? (a, b) : (b, a);
             var triangles = new Godot.Collections.Array();
             for (int triangle = 0; triangle < mesh.TriangleCount; triangle++)
+            {
+                int i0 = mesh.Triangles[triangle * 3];
+                int i1 = mesh.Triangles[triangle * 3 + 2];
+                int i2 = mesh.Triangles[triangle * 3 + 1];
+                var k0 = cornerKeys[i0];
+                var k1 = cornerKeys[i1];
+                var k2 = cornerKeys[i2];
+                if (k0 == k1 || k1 == k2 || k2 == k0) continue;
+                if ((cornerPos[i1] - cornerPos[i0]).Cross(cornerPos[i2] - cornerPos[i0]).LengthSquared() < 1e-2f) continue;
+                var e0 = CanonicalEdge(k0, k1);
+                var e1 = CanonicalEdge(k1, k2);
+                var e2 = CanonicalEdge(k2, k0);
+                edgeCounts.TryGetValue(e0, out int c0);
+                edgeCounts.TryGetValue(e1, out int c1);
+                edgeCounts.TryGetValue(e2, out int c2);
+                if (c0 >= 2 || c1 >= 2 || c2 >= 2) continue;
+                edgeCounts[e0] = c0 + 1;
+                edgeCounts[e1] = c1 + 1;
+                edgeCounts[e2] = c2 + 1;
                 triangles.Add(new Godot.Collections.Dictionary
                 {
                     ["vertices"] = new Godot.Collections.Array
                     {
                         // negating Z turns each triangle over: its corners are named the other way round
-                        mesh.Triangles[triangle * 3],
-                        mesh.Triangles[triangle * 3 + 2],
-                        mesh.Triangles[triangle * 3 + 1],
+                        i0,
+                        i1,
+                        i2,
                     },
                 });
+            }
             // Walkmesh layer 0 starts with stageField.Mesh; for dynamic vehicle/train stages we also append the train roof deck below.
 
             // Real 3D stage geometry from STG/STGMAP.BIN with exact blk[0] global texture bindings, real PS2 UVs, and Y-up orientation.
@@ -2892,16 +2928,92 @@ public partial class StageScene : Node3D
     /// <summary>The level of the formation the "!" stands for, 0 with none.</summary>
     public int EncounterFormationLevel => _content.Executable?.FormationLevel(_encounterFormation) ?? 0;
 
+    private const float OverworldStartPs2X = 13600f;
+    private const float OverworldStartPs2Z = 8800f;
+    private const float OverworldSceneScale = 0.25f;
+
+    /// <summary>Maps a Godot scene position on the Filgaia Overworld to PS2 world coordinates (<c>0..25600</c>) aligned with the streamed <c>STG/STGOUT.BIN</c> tile <c>(8, 5)</c>.</summary>
+    public (float WorldX, float WorldZ) SceneToOverworldPs2Position(Vector3 scenePos)
+    {
+        float invScale = 1f / OverworldSceneScale;
+        float fx = ((OverworldStartPs2X + (scenePos.X - _overworldOrigin.X) * invScale) % 25600f + 25600f) % 25600f;
+        float fz = ((OverworldStartPs2Z + (scenePos.Z - _overworldOrigin.Z) * invScale) % 25600f + 25600f) % 25600f;
+        return (fx, fz);
+    }
+
     /// <summary>Current Filgaia Overworld PS2 coordinates (<c>0..25600</c>) mapped from the player's live field position.</summary>
     public (float WorldX, float WorldZ) CurrentOverworldPs2Position()
     {
         if (_field is not null && _field.Actors.TryGetValue("0", out Node3D? stepActor))
+            return SceneToOverworldPs2Position(stepActor.Position);
+        return (OverworldStartPs2X, OverworldStartPs2Z);
+    }
+
+    /// <summary>Samples the retail <c>STG/STGOUT.BIN</c> <c>"215"</c> collision walkmesh at the player's current Overworld position.</summary>
+    public Wild3OverworldTerrainSample CurrentOverworldTerrainSample
+    {
+        get
         {
-            float fx = ((12800f + (stepActor.Position.X - _overworldOrigin.X) * 4f) % 25600f + 25600f) % 25600f;
-            float fz = ((8000f + (stepActor.Position.Z - _overworldOrigin.Z) * 4f) % 25600f + 25600f) % 25600f;
-            return (fx, fz);
+            if (!InOverworld) return Wild3OverworldTerrainSample.Missing;
+            (float wx, float wz) = CurrentOverworldPs2Position();
+            return _content.SampleOverworldTerrain(wx, wz);
         }
-        return (12800f, 8000f);
+    }
+
+    /// <summary>
+    /// Resolves one Filgaia Overworld movement step against the retail <c>STG/STGOUT.BIN</c> <c>"215"</c> walkmesh
+    /// (103,158 triangles): enforces Foot/Horse mainland, Sandcraft Sea-of-Sand, and Lombardia flight rules
+    /// (<c>SCUS_972.03 0x0013A49C</c> / <c>0x0013B108</c> / <c>0x0013B5F4</c>) and grounds <c>Y</c> onto the real
+    /// barycentric 3D terrain elevation with smooth X/Z axis sliding.
+    /// </summary>
+    public bool TryResolveOverworldStep(Vector3 from, Vector3 to, out Vector3 resolved, out Wild3OverworldTerrainSample sample)
+    {
+        Wild3Transport transport = _content.World.ActiveTransport;
+        float GroundY(Wild3OverworldTerrainSample s, float fallbackY)
+        {
+            if (!s.Valid || !_overworldBaseYInitialized) return fallbackY;
+            float surfY = _overworldTerrainBaseY + (-s.Ps2Y) * OverworldSceneScale;
+            return transport == Wild3Transport.Lombardia
+                ? MathF.Max(surfY + 14f, _overworldOrigin.Y + 8f)
+                : surfY;
+        }
+        bool TryCandidate(Vector3 cand, out Vector3 okPos, out Wild3OverworldTerrainSample okSample)
+        {
+            (float cx, float cz) = SceneToOverworldPs2Position(cand);
+            okSample = _content.SampleOverworldTerrain(cx, cz);
+            if (!okSample.Valid)
+            {
+                okPos = cand;
+                return true;
+            }
+            if (!okSample.AllowsTransport(transport))
+            {
+                okPos = from;
+                return false;
+            }
+            okPos = new Vector3(cand.X, GroundY(okSample, cand.Y), cand.Z);
+            return true;
+        }
+        if (TryCandidate(to, out resolved, out sample)) return true;
+        if (TryCandidate(new Vector3(to.X, from.Y, from.Z), out resolved, out sample)) return true;
+        if (TryCandidate(new Vector3(from.X, from.Y, to.Z), out resolved, out sample)) return true;
+        (float fx, float fz) = SceneToOverworldPs2Position(from);
+        sample = _content.SampleOverworldTerrain(fx, fz);
+        resolved = from;
+        return false;
+    }
+
+    /// <summary>Returns whether the active transport can legally disembark/land at the current Overworld position (<c>SCUS_972.03 0x0013A49C</c> / <c>0x0013B108</c>).</summary>
+    public bool CanDisembarkOrLandAtCurrentOverworldPosition()
+    {
+        Wild3OverworldTerrainSample s = CurrentOverworldTerrainSample;
+        if (!s.Valid) return true;
+        return _content.World.ActiveTransport switch
+        {
+            Wild3Transport.Sandcraft => s.CanDisembarkSandcraft,
+            Wild3Transport.Lombardia => s.CanLandLombardia,
+            _ => true,
+        };
     }
 
     /// <summary>Active Slice 204 Block 4 Filgaia Overworld encounter region (<c>1..51</c>), or <c>-1</c> outside the Overworld.</summary>
@@ -3912,8 +4024,20 @@ public partial class StageScene : Node3D
         if (nearFloorYs.Count > 0) floorYs = nearFloorYs;
         float floorY = b.Position.Y;
         if (floorYs.Count > 0) { floorYs.Sort(); floorY = floorYs[floorYs.Count / 2]; }
-        const float sc = 0.25f;
-        Vector3 patchPos = new Vector3(_overworldOrigin.X + dtx * 400f - center.X * sc, playerPos.Y - floorY * sc - 0.8f, _overworldOrigin.Z + dtz * 400f - center.Z * sc);
+        const float sc = OverworldSceneScale;
+        if (!_overworldBaseYInitialized)
+        {
+            Wild3OverworldTerrainSample originSample = _content.SampleOverworldTerrain(OverworldStartPs2X, OverworldStartPs2Z);
+            float anchorTerrainY = originSample.Valid ? -originSample.Ps2Y : floorY;
+            _overworldTerrainBaseY = _overworldOrigin.Y - anchorTerrainY * sc;
+            _overworldBaseYInitialized = true;
+        }
+        float expectedCenterX = ((8 + dtx) * 1600f + 800f);
+        float expectedCenterZ = ((5 + dtz) * 1600f + 800f);
+        // Use exact tile-grid alignment when the 3x3 patch does not wrap across the 25600 edge, falling back to AABB center on wrap.
+        float alignX = MathF.Abs(center.X - expectedCenterX) < 1600f ? expectedCenterX : center.X;
+        float alignZ = MathF.Abs(center.Z - expectedCenterZ) < 1600f ? expectedCenterZ : center.Z;
+        Vector3 patchPos = new Vector3(_overworldOrigin.X + dtx * 400f - alignX * sc, _overworldTerrainBaseY - 0.4f, _overworldOrigin.Z + dtz * 400f - alignZ * sc);
         if (_overworldTerrainNode is null || !GodotObject.IsInstanceValid(_overworldTerrainNode))
         {
             _overworldTerrainNode = new MeshInstance3D
@@ -3941,6 +4065,7 @@ public partial class StageScene : Node3D
             _overworldLandmarksRoot.QueueFree();
         _overworldLandmarksRoot = new Node3D { Name = "OverworldLandmarks" };
         _overworldTerrainNode = null;
+        _overworldBaseYInitialized = false;
         _overworldStreamTileX = int.MinValue;
         _overworldStreamTileZ = int.MinValue;
         Vector3 origin = _field.Actors.TryGetValue("0", out Node3D? pNode) ? pNode.Position : Vector3.Zero;
@@ -4955,6 +5080,10 @@ public partial class StageScene : Node3D
                             next = new Vector3(playerNode.Position.X, fzY, next.Z);
                         else
                             next = playerNode.Position;
+                    }
+                    else if (InOverworld)
+                    {
+                        TryResolveOverworldStep(playerNode.Position, next, out next, out _);
                     }
                     else if (StageField is { HasExtent: true } sf)
                     {

@@ -17,25 +17,22 @@ namespace Wol.Games.Wild3;
 public readonly record struct Wild3StageLink(IReadOnlyList<byte> Corners, ushort Kind);
 
 /// <summary>
+/// One retail 8-byte collision triangle inside a <c>"215"</c> cell (<c>SCUS_972.03 0x0013B5F4</c> / <c>0x001D8DF0</c>):
+/// three 16-bit vertex indices into <see cref="Wild3StageCell.Places"/> followed by the 16-bit surface attribute word
+/// at <c>+6</c> (biome <c>(Attribute &amp; 0x003C) &gt;&gt; 2</c>, Sea of Sand <c>0x0040</c>, cliff/wall <c>0x8003</c>,
+/// unlandable <c>0x0200</c>, miasma/special <c>0x0400</c>).
+/// </summary>
+public readonly record struct Wild3CollisionTriangle(ushort I0, ushort I1, ushort I2, ushort Attribute);
+
+/// <summary>
 /// One cell of a stage's field: the corners the disc writes for it, what the disc marks each corner with, and the
 /// cell's own script.
 /// <para>
 /// The disc writes a stage's field as a run of cells. A cell names its corners by their places in the stage's own
-/// world, and after each place the disc writes a byte that says what the corner is and a byte that says what may be
-/// done at that corner. The cell's own script follows the corners, and it names the cell's corners by their order.
-/// <para>
-/// The script is a run of sixteen-bit words. A word below 0x0100 names a corner of the cell by its order, and a word
-/// of 0x0100 or more ends a record. Almost every record names three corners — the corners of one triangle of the
-/// cell — and a plain cell's records number as many as the triangles the cell declares. The word that ends a record
-/// is a kind and a flag of the disc's own: its high byte says what the record is and its low byte is one of the
-/// flags the disc writes at the corners of its cells. The disc's cell scripts hold thirty-one kinds of record, of
-/// which 0x0148 is the commonest; <see cref="Wild3StageRegion.ScanLinks"/> measures them over the disc's own
-/// stages.
-/// </para>
-/// <para>
-/// The cells are the disc's own collision grid: the corners are the points the player walks between and the flag on a
-/// corner is what the disc marks the corner with. Every corner of every cell on the disc is of the same kind; the
-/// flags differ from cell to cell.
+/// world, followed by <c>Align16(CornerCount)</c> per-vertex flag bytes and <c>Triangles</c> fixed 8-byte
+/// <see cref="Wild3CollisionTriangle"/> records (<c>I0, I1, I2, Attribute</c>). Across the entire retail disc, all
+/// 961 stage slices (<c>1,193,548</c> triangles) and all 256 Filgaia Overworld tiles (<c>103,158</c> triangles) obey
+/// this layout with zero bad indices.
 /// </para>
 /// </summary>
 public sealed class Wild3StageCell
@@ -45,6 +42,9 @@ public sealed class Wild3StageCell
 
     /// <summary>How many bytes the disc writes for one corner after its place: its kind and its flag.</summary>
     public const int CornerBytes = 2;
+
+    /// <summary>How many bytes one fixed collision triangle record takes in a <c>"215"</c> cell.</summary>
+    public const int TriangleRecordBytes = 8;
 
     /// <summary>How many bytes the head of the disc's own stage record takes before the table of the cells.</summary>
     private const int RecordHeadBytes = 48;
@@ -83,6 +83,12 @@ public sealed class Wild3StageCell
     public IReadOnlyList<Wild3StageLink> Links { get; }
 
     /// <summary>
+    /// Exact retail 8-byte collision triangles decoded from <c>at + 32 + CornerCount * 16 + Align16(CornerCount)</c>,
+    /// preserving all attributes including walkable mainland surfaces (<c>Attribute &lt; 0x0100</c>).
+    /// </summary>
+    public IReadOnlyList<Wild3CollisionTriangle> CollisionTriangles { get; }
+
+    /// <summary>
     /// The kinds of record the cell's own script holds: the word that ends them, how many of them there are and how
     /// many corners they name.
     /// </summary>
@@ -96,7 +102,8 @@ public sealed class Wild3StageCell
         IReadOnlyList<byte> kinds,
         IReadOnlyList<byte> flags,
         int triangles,
-        byte[] script)
+        byte[] script,
+        IReadOnlyList<Wild3CollisionTriangle> collisionTriangles)
     {
         Places = places;
         Kinds = kinds;
@@ -104,6 +111,7 @@ public sealed class Wild3StageCell
         Triangles = triangles;
         Script = script;
         Links = ReadLinks(script);
+        CollisionTriangles = collisionTriangles;
         LinkKinds = ReadLinkKinds(Links);
     }
 
@@ -156,7 +164,7 @@ public sealed class Wild3StageCell
     /// each of which opens with its own head and its corners.
     /// </para>
     /// </summary>
-    public static IReadOnlyList<Wild3StageCell> Read(byte[] expansion)
+    public static IReadOnlyList<Wild3StageCell> Read(byte[] expansion, bool skipEmptyCells = false)
     {
         var cells = new List<Wild3StageCell>();
         if (expansion.Length < RecordHeadBytes + 4) return cells;
@@ -178,7 +186,8 @@ public sealed class Wild3StageCell
             int corners = BinaryPrimitives.ReadUInt16LittleEndian(expansion.AsSpan(at + 16));
             int triangles = BinaryPrimitives.ReadUInt16LittleEndian(expansion.AsSpan(at + 18));
             int body = at + CellHeadBytes;
-            if (corners <= 0 || body + corners * (PlaceBytes + CornerBytes) > expansion.Length) break;
+            if (corners <= 0) { if (skipEmptyCells) continue; break; }
+            if (body + corners * (PlaceBytes + CornerBytes) > expansion.Length) break;
             var places = new List<Wild3MapVertex>(corners);
             for (int corner = 0; corner < corners; corner++)
             {
@@ -202,7 +211,25 @@ public sealed class Wild3StageCell
             if (end < script) end = script;
             var bytes = new byte[end - script];
             Array.Copy(expansion, script, bytes, 0, bytes.Length);
-            cells.Add(new Wild3StageCell(places, kinds, flags, triangles, bytes));
+
+            int vertexFlagsAligned = (corners + 15) & ~15;
+            int triStart = marks + vertexFlagsAligned;
+            var collisionTriangles = new List<Wild3CollisionTriangle>(Math.Max(0, triangles));
+            if (triangles > 0 && triStart + triangles * TriangleRecordBytes <= end)
+            {
+                for (int t = 0; t < triangles; t++)
+                {
+                    int p = triStart + t * TriangleRecordBytes;
+                    ushort i0 = BinaryPrimitives.ReadUInt16LittleEndian(expansion.AsSpan(p, 2));
+                    ushort i1 = BinaryPrimitives.ReadUInt16LittleEndian(expansion.AsSpan(p + 2, 2));
+                    ushort i2 = BinaryPrimitives.ReadUInt16LittleEndian(expansion.AsSpan(p + 4, 2));
+                    ushort attr = BinaryPrimitives.ReadUInt16LittleEndian(expansion.AsSpan(p + 6, 2));
+                    if (i0 < corners && i1 < corners && i2 < corners)
+                        collisionTriangles.Add(new Wild3CollisionTriangle(i0, i1, i2, attr));
+                }
+            }
+
+            cells.Add(new Wild3StageCell(places, kinds, flags, triangles, bytes, collisionTriangles));
         }
         return cells;
     }

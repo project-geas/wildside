@@ -2640,14 +2640,13 @@ public partial class StageContracts : Node
                     var cells = fm.DecodeOutTileWalkmesh(stgOutBytes, t);
                     if (cells.Count > 0) walkTiles++;
                     foreach (var cell in cells)
-                        foreach (var link in cell.Links)
-                            if (link.Corners.Count == 3) totalTris++;
+                        totalTris += cell.CollisionTriangles.Count;
                 }
-                if (walkTiles != 256 || totalTris != 40960)
-                    throw new InvalidOperationException($"STG/STGOUT.BIN '215' walkmesh expected 256 tiles / 40960 tris, got {walkTiles} / {totalTris}.");
+                if (walkTiles != 256 || totalTris != 103158)
+                    throw new InvalidOperationException($"STG/STGOUT.BIN '215' walkmesh expected 256 tiles / 103158 collision tris, got {walkTiles} / {totalTris}.");
                 ushort centerAttr = fm.SampleOverworldTerrainAttribute(stgOutBytes, 12800f, 8000f);
-                if (centerAttr == 0xFFFF || ((centerAttr & 0x003C) >> 2) >= 8)
-                    throw new InvalidOperationException($"SampleOverworldTerrainAttribute(12800, 8000) returned invalid attr 0x{centerAttr:X4}.");
+                if (centerAttr != 0x0010 || ((centerAttr & 0x003C) >> 2) != 4)
+                    throw new InvalidOperationException($"SampleOverworldTerrainAttribute(12800, 8000) returned unexpected attr 0x{centerAttr:X4}.");
             }
 
             // Retail SCUS_972.03 Battle Command Cross tables (0x002E9C90 Foot/Horse, 0x002F0770 Vehicle), 17 help strings (0x002E231C), and 13 notices (0x002E321C).

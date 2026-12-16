@@ -898,6 +898,34 @@ public partial class MapContracts : Node
                 }
             }
 
+            // Universal "215" collision triangles (Align16(nV) + nT*8) across all 256 STG/STGOUT.BIN tiles & key STG/STGMAP.BIN slices.
+            {
+                byte[] outBytes = File.ReadAllBytes(Path.Combine(root, "disc", Wild3FieldModelArchive.FieldOutFile));
+                byte[] objBytes = File.ReadAllBytes(Path.Combine(root, "disc", Wild3FieldModelArchive.FieldObjFile));
+                var fmArch = new Wild3FieldModelArchive(outBytes, objBytes);
+                int outColTris = 0;
+                for (int ti = 0; ti < fmArch.OutModels.Count; ti++)
+                {
+                    foreach (Wild3StageCell cell in fmArch.DecodeOutTileWalkmesh(outBytes, ti))
+                        outColTris += cell.CollisionTriangles.Count;
+                }
+                if (outColTris != 103158)
+                    throw new InvalidOperationException($"STG/STGOUT.BIN 256-tile 215 collision triangle count mismatch: got {outColTris}, expected 103158.");
+                Wild3OverworldTerrainSample baskar = fmArch.SampleOverworldTerrain(outBytes, 12995f, 10965f);
+                Wild3OverworldTerrainSample bootHill = fmArch.SampleOverworldTerrain(outBytes, 15718f, 564f);
+                Wild3OverworldTerrainSample jollyRoger = fmArch.SampleOverworldTerrain(outBytes, 15419f, 5451f);
+                Wild3OverworldTerrainSample westwood = fmArch.SampleOverworldTerrain(outBytes, 9636f, 7200f);
+                Wild3OverworldTerrainSample sunsetPeak = fmArch.SampleOverworldTerrain(outBytes, 7320f, 11390f);
+                Wild3OverworldTerrainSample seaOfSand = fmArch.SampleOverworldTerrain(outBytes, 4000f, 4000f);
+                if (!baskar.ExactHit || baskar.Attribute != 0x0010 || baskar.Biome != 4 || !baskar.CanWalkFootOrHorse || !baskar.CanLandLombardia
+                    || !bootHill.ExactHit || bootHill.Attribute != 0x0010 || bootHill.Biome != 4 || !bootHill.CanWalkFootOrHorse
+                    || !jollyRoger.ExactHit || jollyRoger.Attribute != 0x001C || jollyRoger.Biome != 7 || !jollyRoger.CanWalkFootOrHorse
+                    || !westwood.ExactHit || westwood.Attribute != 0x0010 || westwood.Biome != 4 || !westwood.CanWalkFootOrHorse
+                    || !sunsetPeak.ExactHit || sunsetPeak.Attribute != 0x010C || sunsetPeak.Biome != 3 || !sunsetPeak.CanWalkFootOrHorse
+                    || !seaOfSand.ExactHit || seaOfSand.Attribute != 0x0148 || !seaOfSand.IsSeaOfSand || seaOfSand.CanWalkFootOrHorse || !seaOfSand.CanSailSandcraft || seaOfSand.CanDisembarkSandcraft || seaOfSand.CanLandLombardia)
+                    throw new InvalidOperationException($"Filgaia Overworld 215 biome/traversability mismatch: baskar={baskar}, bootHill={bootHill}, jollyRoger={jollyRoger}, westwood={westwood}, sunset={sunsetPeak}, sand={seaOfSand}.");
+            }
+
             GD.Print($"MAP_CONTRACTS_OK: {map.Slices.Count} map slices ({tintedSlices} char-tinted, {objectTintedSlices} obj-tinted, {screenTintedSlices} screen-tinted, {fogSlices} fog, {yawSlices} yaw-angled, {floorSlices} floor-numbered, {blk17ValidTracks} blk17-anims, {blk18Slices} blk18-sprites, {blk19Slots} blk19-sheets, {blk20Slices} blk20-pal-anims), 44 horseback clips, 12 chest frames, 45 ui-shimmer ch, {decodedFaceTiles} drifter face tiles, the world map's {cells.Count} cells, {descriptors.Count} stage descriptors, {objects.Count} objects, {withCells} slices with cells and {withMesh} meshes read from the installed disc");
             GetTree().Quit(0);
         }

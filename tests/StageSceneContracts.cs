@@ -1363,6 +1363,28 @@ public partial class StageSceneContracts : Node
                 scene.StreamOverworldTerrainForPosition(owOriginPos);
                 if (scene.OverworldStreamTile != (8, 5))
                     throw new InvalidOperationException($"Overworld dynamic tile streaming did not return to tile (8,5) (got {scene.OverworldStreamTile}).");
+                // Live retail "215" Filgaia Overworld elevation grounding & Foot/Sandcraft/Lombardia traversability (SCUS_972.03 0x0013A49C / 0x0013B108).
+                if (!scene.CurrentOverworldTerrainSample.ExactHit || !scene.CurrentOverworldTerrainSample.CanWalkFootOrHorse)
+                    throw new InvalidOperationException($"Overworld spawn terrain sample invalid: {scene.CurrentOverworldTerrainSample}.");
+                var owContent = GetNode<Runtime.RetailContent>("/root/RetailContent");
+                Vector3 seaOfSandScenePos = owOriginPos + new Vector3((4000f - 13600f) * 0.25f, 0f, (4000f - 8800f) * 0.25f);
+                owContent.World.SetTransport(Wild3Transport.Foot);
+                if (!scene.TryResolveOverworldStep(owOriginPos, owOriginPos + new Vector3(4f, 0f, 0f), out Vector3 footMainlandPos, out Wild3OverworldTerrainSample footSample)
+                    || !footSample.CanWalkFootOrHorse)
+                    throw new InvalidOperationException($"Foot mainland Overworld step should succeed: {footSample}.");
+                if (scene.TryResolveOverworldStep(seaOfSandScenePos + new Vector3(-2f, 0f, 0f), seaOfSandScenePos, out _, out _))
+                    throw new InvalidOperationException("Foot Overworld movement must block stepping onto the Sea of Sand (0x0040).");
+                owContent.World.UnlockTransport(Wild3Transport.Sandcraft);
+                owContent.World.SetTransport(Wild3Transport.Sandcraft);
+                if (!scene.TryResolveOverworldStep(seaOfSandScenePos + new Vector3(-2f, 0f, 0f), seaOfSandScenePos, out _, out Wild3OverworldTerrainSample sandSample)
+                    || !sandSample.CanSailSandcraft || sandSample.CanDisembarkSandcraft)
+                    throw new InvalidOperationException($"Sandcraft must sail on Sea of Sand and refuse disembark there: {sandSample}.");
+                owContent.World.UnlockTransport(Wild3Transport.Lombardia);
+                owContent.World.SetTransport(Wild3Transport.Lombardia);
+                if (!scene.TryResolveOverworldStep(owOriginPos, seaOfSandScenePos, out Vector3 flyPos, out Wild3OverworldTerrainSample flySample)
+                    || flySample.CanLandLombardia || flyPos.Y <= owOriginPos.Y + 4f)
+                    throw new InvalidOperationException($"Lombardia must fly above Sea of Sand and refuse landing there: pos={flyPos}, sample={flySample}.");
+                owContent.World.SetTransport(Wild3Transport.Foot);
             }
             int visBefore = scene.VisibleOverworldLandmarks;
             scene.PingFilgaiaSearch();
@@ -3568,9 +3590,12 @@ public partial class StageSceneContracts : Node
                     || rc.LoadBattleMap(43) is null
                     || rc.LoadBattleMap(28) is null)
                     throw new InvalidOperationException("Expected retail BTL/BTLDMED.BIN Overworld maps (28 Foot, 43 Horse, 3 Sandcraft, 11 Lombardia sky).");
-                ushort owAttr = rc.SampleOverworldTerrainAttribute(12800f, 8000f);
-                if (owAttr == 0xFFFF)
-                    throw new InvalidOperationException("RetailContent.SampleOverworldTerrainAttribute returned 0xFFFF at Filgaia center.");
+                Wild3OverworldTerrainSample owCenter = rc.SampleOverworldTerrain(12800f, 8000f);
+                if (!owCenter.ExactHit || owCenter.Attribute != 0x0010 || owCenter.Biome != 4 || !owCenter.CanWalkFootOrHorse)
+                    throw new InvalidOperationException($"RetailContent.SampleOverworldTerrain mismatch at Filgaia (12800,8000): {owCenter}.");
+                Wild3OverworldTerrainSample owSand = rc.SampleOverworldTerrain(4000f, 4000f);
+                if (!owSand.ExactHit || !owSand.IsSeaOfSand || owSand.CanWalkFootOrHorse || !owSand.CanSailSandcraft || owSand.CanLandLombardia)
+                    throw new InvalidOperationException($"RetailContent.SampleOverworldTerrain mismatch on Sea of Sand (4000,4000): {owSand}.");
             }
 
             // Verify live StageScene Block 1 environment (PS2 GS FOGCOL, initial camera yaw, target Y, FLOOR:%03d, and VM Hook 2170 seeding).
