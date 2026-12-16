@@ -2710,6 +2710,19 @@ public sealed class Wild3World(int valueCount)
     /// when a Drifter holds <c>#59 Gun Hero</c> (Sheriff Star), any learned/slotted Personal Skill is boosted to its
     /// retail <c>MaxRank</c> from <c>0x004DDBF0</c>.
     /// </summary>
+    /// <summary>Returns all Personal Skills with rank &gt; 0 on <paramref name="memberIndex"/> along with their retail <c>0x004DDBF0</c> index (0..59, or -1).</summary>
+    public List<(Wild3PersonalSkill Skill, int Rank, int RecordIndex)> GetLearnedPersonalSkills(int memberIndex)
+    {
+        var learned = new List<(Wild3PersonalSkill, int, int)>();
+        if (memberIndex < 0 || memberIndex >= Party.Count) return learned;
+        foreach (Wild3PersonalSkill sk in Enum.GetValues<Wild3PersonalSkill>())
+        {
+            int rank = GetPersonalSkillRank(memberIndex, sk);
+            if (rank > 0) learned.Add((sk, rank, PersonalSkillRecordIndex(sk)));
+        }
+        return learned;
+    }
+
     public int GetEffectivePersonalSkillRank(int memberIndex, Wild3PersonalSkill skill, IReadOnlyList<Wild3PersonalSkillRecord>? personalSkills = null)
     {
         if (!TryGetPartyMember(memberIndex, out Wild3PartyMember m)) return 0;

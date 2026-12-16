@@ -297,7 +297,12 @@ public partial class TitleContracts : Node
             screen.OpenPrologueSelect();
             if (!screen.PrologueSelectOpen)
                 throw new InvalidOperationException("TitleSequence.OpenPrologueSelect did not open Prologue Select.");
-            screen.SelectPrologueIndex(1); // Jet Enduro -> d04.bin (D04 Doomed to Obscurity)
+            screen.SelectPrologueIndex(1); // Jet Enduro -> d04.bin (Boy Who Broke In)
+            if (!screen.SavePanelText.Contains("Girl in First Class", StringComparison.Ordinal)
+                || !screen.SavePanelText.Contains("Boy Who Broke In", StringComparison.Ordinal)
+                || !screen.SavePanelText.Contains("A Drifter Guardsman", StringComparison.Ordinal)
+                || !screen.SavePanelText.Contains("A Suspicious Intruder", StringComparison.Ordinal))
+                throw new InvalidOperationException($"TitleSequence Prologue Select did not surface retail 0x002E4E24 PrologueTitles: {screen.SavePanelText}");
             await Frames(2);
             foreach (string arg in OS.GetCmdlineUserArgs())
             {

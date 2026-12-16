@@ -261,7 +261,7 @@ public partial class StageScene
         _nameDefault = catalog is not null && _nameDrifter < catalog.PartyNames.Count ? catalog.PartyNames[_nameDrifter] : "";
         NameEntryText = _content.World.DrifterName(_nameDrifter) ?? _nameDefault;
         _nameCursor = Math.Max(0, Math.Min(NameEntryText.Length, Wild3World.MaxDrifterNameLength) - 1);
-        _namePromptLabel.Text = PrologueEpithets[_nameDrifter] + NamePrompt;
+        _namePromptLabel.Text = ResolveRetailPrologueTitle(_nameDrifter) + NamePrompt;
         byte[]? rgba = _eventImage?.DecodeBust(bust);
         _nameBust.Texture = rgba is null ? null
             : ImageTexture.CreateFromImage(Image.CreateFromData(Wild3EventImage.BustWidth, Wild3EventImage.BustHeight, false, Image.Format.Rgba8, rgba));

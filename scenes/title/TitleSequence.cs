@@ -151,6 +151,7 @@ public partial class TitleSequence : Control
     public bool SaveManagerOpen => _savePanel?.Visible == true && !_soundTestOpen && !_prologueSelectOpen;
     public bool SoundTestOpen => _savePanel?.Visible == true && _soundTestOpen;
     public bool PrologueSelectOpen => _savePanel?.Visible == true && _prologueSelectOpen;
+    public string SavePanelText => _savePanelLabel?.Text ?? "";
     public int SelectedPrologue { get; private set; }
 
     private static readonly (string Drifter, string Subtitle, string Stage, string Gear)[] PrologueChoices =
@@ -296,16 +297,22 @@ public partial class TitleSequence : Control
             "Choose whose story begins first on Filgaia:",
             "",
         };
+        string ResolvePrologueTitle(int idx, string fallback) =>
+            _content.Executable is { PrologueTitles: { } titles } && idx >= 0 && idx < titles.Count && titles[idx].Length > 0
+                ? titles[idx] : fallback;
         for (int i = 0; i < PrologueChoices.Length; i++)
         {
             var (drifter, sub, stage, gear) = PrologueChoices[i];
+            string retailTitle = i < 4 ? ResolvePrologueTitle(i, sub) : sub;
             string cursor = i == SelectedPrologue ? ">" : " ";
             string done = i < 4 && (_content.World.CompletedPrologues & (1 << i)) != 0 ? " [CLEAR]" : "";
-            lines.Add($"{cursor} {i + 1}. {drifter,-18} - {sub}{done}");
+            lines.Add($"{cursor} {i + 1}. {drifter,-18} - {retailTitle}{done}");
         }
-        var sel = PrologueChoices[Math.Clamp(SelectedPrologue, 0, PrologueChoices.Length - 1)];
+        int selIdx = Math.Clamp(SelectedPrologue, 0, PrologueChoices.Length - 1);
+        var sel = PrologueChoices[selIdx];
+        string selTitle = selIdx < 4 ? ResolvePrologueTitle(selIdx, sel.Subtitle) : sel.Subtitle;
         lines.Add("");
-        lines.Add($"Story: {sel.Subtitle}");
+        lines.Add($"Story: {selTitle} ({sel.Subtitle})");
         lines.Add($"Gear:  {sel.Gear}");
         lines.Add("");
         lines.Add("[Up/Down] Select  [Circle] Begin  [Cross] Back");

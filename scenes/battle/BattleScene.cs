@@ -691,20 +691,40 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
         return (pos, icon);
     }
 
-    /// <summary>Retail help string from SCUS_972.03 0x002E231C for the currently highlighted Command Cross cell.</summary>
+    /// <summary>Retail help string from SCUS_972.03 0x002E231C / 0x002E239C for the currently highlighted Command Cross cell (Foot, Horseback, Sandcraft, or Lombardia).</summary>
     public string ActiveCommandHelpText
     {
         get
         {
             if (_content?.Executable is { CommandCrossHelp.Count: >= 10 } exe)
             {
-                if (_crossLevel == 1 && _crossCell == 2
-                    && Battle is not ({ IsSandcraftBattle: true } or { IsLombardiaBattle: true })
-                    && _activeMember >= 0 && _activeMember < _content.World.Party.Count
-                    && _content.World.Party[_activeMember].HasCopiedEnemyPowers
-                    && exe.CommandCrossHelp.Count > 16 && exe.CommandCrossHelp[16].Length > 0)
-                    return exe.CommandCrossHelp[16];
-                int idx = Math.Clamp(_crossLevel, 0, 1) * 5 + CellToRetailTableSlot[Math.Clamp(_crossCell, 0, 4)];
+                int slot = CellToRetailTableSlot[Math.Clamp(_crossCell, 0, 4)];
+                if (_crossLevel == 1)
+                {
+                    if (Battle is { IsSandcraftBattle: true } && exe.MenuHelps.Count > 9 && exe.MenuHelps[5 + slot].Length > 0)
+                        return exe.MenuHelps[5 + slot];
+                    if (Battle is { IsLombardiaBattle: true } && exe.MenuHelps.Count > 42 && exe.MenuHelps[38 + slot].Length > 0)
+                        return exe.MenuHelps[38 + slot];
+                    if (_crossCell == 2
+                        && _activeMember >= 0 && _activeMember < _content.World.Party.Count
+                        && _content.World.Party[_activeMember].HasCopiedEnemyPowers
+                        && exe.CommandCrossHelp.Count > 16 && exe.CommandCrossHelp[16].Length > 0)
+                        return exe.CommandCrossHelp[16];
+                    if (Battle is { IsHorsebackBattle: true } && exe.MenuHelps.Count > 37)
+                    {
+                        string hb = slot switch
+                        {
+                            0 => exe.MenuHelps[33],
+                            1 => exe.CommandCrossHelp[6],
+                            2 => exe.MenuHelps[35],
+                            3 => exe.MenuHelps[36],
+                            4 => exe.MenuHelps[37],
+                            _ => "",
+                        };
+                        if (hb.Length > 0) return hb;
+                    }
+                }
+                int idx = Math.Clamp(_crossLevel, 0, 1) * 5 + slot;
                 if (idx >= 0 && idx < exe.CommandCrossHelp.Count && exe.CommandCrossHelp[idx].Length > 0)
                     return exe.CommandCrossHelp[idx];
             }
@@ -794,6 +814,14 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
     private string RetailAutoBattleHelp(int index, string fallback) =>
         _content?.Executable is { AutoBattleHelps: { } helps } && index >= 0 && index < helps.Count && helps[index].Length > 0
             ? helps[index] : fallback;
+
+    private string RetailMenuHelp(int index, string fallback) =>
+        _content?.Executable is { MenuHelps: { } helps } && index >= 0 && index < helps.Count && helps[index].Length > 0
+            ? helps[index] : fallback;
+
+    /// <summary>Retail help line from SCUS_972.03 0x002E239C[43..51] for the highlighted System Window row.</summary>
+    public string ActiveSystemHelpText =>
+        RetailMenuHelp(43 + Math.Clamp(_systemRow, 0, SystemRows.Length - 1), "");
 
     /// <summary>
     /// The cross's input driven by SCUS_972.03 0x002E9C90 / 0x002F0770:
@@ -986,6 +1014,11 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
             _systemMarks[row].Right.Texture = right ? chosen : other;
         }
         if (_systemChoice is not null) _systemChoice.Position = new Vector2(92f, 59f + _systemRow * 25f);
+        if (_systemWindow.Visible && _logLabel is not null)
+        {
+            string sysHelp = ActiveSystemHelpText;
+            if (sysHelp.Length > 0) _logLabel.Text = sysHelp;
+        }
     }
 
     /// <summary>Opens or closes the System window.</summary>
@@ -4658,34 +4691,39 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                 case 0:
                 {
                     int bestMystic = battle.SelectBestMysticItem();
-                    _subMenuItems.Add(new SubMenuEntry("Mystic [25 FP]", Wild3BattleCommandKind.Mystic, bestMystic >= 0 ? bestMystic : Wild3ItemIds.HealBerry, false, "Choose any item to amplify across all allies or enemies (25 FP)"));
+                    _subMenuItems.Add(new SubMenuEntry("Mystic [25 FP]", Wild3BattleCommandKind.Mystic, bestMystic >= 0 ? bestMystic : Wild3ItemIds.HealBerry, false,
+                        RetailMenuHelp(22, "Apply the effects of an item.")));
                     break;
                 }
                 case 1:
-                    _subMenuItems.Add(new SubMenuEntry("Accelerator [25 FP]", Wild3BattleCommandKind.Accelerator, 25, false, "Act first next round with boosted agility"));
+                    _subMenuItems.Add(new SubMenuEntry("Accelerator [25 FP]", Wild3BattleCommandKind.Accelerator, 25, false,
+                        RetailMenuHelp(23, "Perform the command selected at the start of the turn.")));
                     break;
                 case 2:
-                    _subMenuItems.Add(new SubMenuEntry($"Lock On [25 FP, {actor.Bullets}b]", Wild3BattleCommandKind.LockOn, 25, true, "Guaranteed 1.5x Critical ARM shot"));
+                    _subMenuItems.Add(new SubMenuEntry($"Lock On [25 FP, {actor.Bullets}b]", Wild3BattleCommandKind.LockOn, 25, true,
+                        RetailMenuHelp(24, "Doubles the power of your ARM and increases accuracy to 100%.")));
                     break;
                 case 3:
-                    _subMenuItems.Add(new SubMenuEntry("Extension [25 FP]", Wild3BattleCommandKind.Extension, 0, false, "Choose a Medium Arcana spell to cast across all targets (25+ FP)"));
+                    _subMenuItems.Add(new SubMenuEntry("Extension [25 FP]", Wild3BattleCommandKind.Extension, 0, false,
+                        RetailMenuHelp(25, "Expand the Arcana effects to multiple targets.")));
                     break;
             }
             int gatFpPer = Wild3Battle.RetailGatlingFpPerBullet(drifterIdx, actor.WeightLevel);
             int gatShots = Wild3Battle.RetailGatlingShotCount(actor.Fp, actor.Bullets, drifterIdx, actor.WeightLevel);
             string gatLabel = gatShots > 0 ? $"Gatling [{gatShots}b, {gatShots * gatFpPer} FP]" : $"Gatling [{gatFpPer} FP/b, {actor.Bullets}b]";
-            _subMenuItems.Add(new SubMenuEntry(gatLabel, Wild3BattleCommandKind.Gatling, gatShots, true, $"Unload up to {gatShots} ARM rounds ({gatFpPer} FP/shot; 100 FP empty clip chains Finest Arts)"));
-            _subMenuItems.Add(new SubMenuEntry("Full Guard [25 FP]", Wild3BattleCommandKind.FullGuard, 25, false, "Strongly mitigate both physical and magical attacks"));
+            _subMenuItems.Add(new SubMenuEntry(gatLabel, Wild3BattleCommandKind.Gatling, gatShots, true,
+                RetailMenuHelp(20, "Continuously perform Shoot (Attack).")));
+            _subMenuItems.Add(new SubMenuEntry("Full Guard [25 FP]", Wild3BattleCommandKind.FullGuard, 25, false,
+                RetailMenuHelp(9, "Reduce damage received.")));
             if (actor.Fp >= 1)
             {
+                string summonHint = RetailMenuHelp(21, "Summon guardian. Its power is relative to current FP.");
                 for (int slot = 0; slot < 3; slot++)
                 {
                     int mId = actor.GetMediumSlot(slot);
                     if (mId < 0) continue;
                     string gName = _content.Catalog is { } cat && mId < cat.GuardianNames.Count ? cat.GuardianNames[mId] : $"Guardian #{mId}";
-                    bool isHealSummon = Wild3Catalog.GuardianSummonActionId(mId) == 18;
-                    _subMenuItems.Add(new SubMenuEntry($"Summon {gName} [ALL FP]", Wild3BattleCommandKind.Summon, slot, false,
-                        isHealSummon ? "Heal, cure ailments, and revive fallen allies" : $"Invoke {gName} against all enemies"));
+                    _subMenuItems.Add(new SubMenuEntry($"Summon {gName} [ALL FP]", Wild3BattleCommandKind.Summon, slot, false, summonHint));
                 }
             }
             if (actor.Bullets == 0 && actor.Fp >= 100)
@@ -4783,14 +4821,17 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
             Wild3PartyMember m = _content.World.Party[i];
             int m0 = m.GetMediumSlot(0);
             string medName = m0 >= 0 && _content.Catalog is { } cat && m0 < cat.GuardianNames.Count ? cat.GuardianNames[m0] : "(None)";
-            _subMenuItems.Add(new SubMenuEntry($"{m.Name}: {medName}", Wild3BattleCommandKind.Guard, i, false, "Press Circle to cycle Guardian Medium on Slot 1 (no turn lost)"));
+            string medHint = m0 >= 0
+                ? RetailMenuHelp(0, "Equip Arcana and personal skill associated with the medium.")
+                : RetailMenuHelp(3, "A medium has not been invoked.");
+            _subMenuItems.Add(new SubMenuEntry($"{m.Name}: {medName}", Wild3BattleCommandKind.Guard, i, false, medHint));
         }
         for (int i = 0; i < _content.World.Party.Count; i++)
         {
             Wild3PartyMember m = _content.World.Party[i];
             if (!m.HasCopiedEnemyPowers) continue;
             _subMenuItems.Add(new SubMenuEntry($"Delete Enemy Power ({m.Name})", Wild3BattleCommandKind.Guard, -(i + 100), false,
-                "Cancel enemy powers and change command back to Arcana."));
+                RetailMenuHelp(14, "Cancel enemy powers and change command back to Arcana.")));
         }
         _subMenuIndex = Math.Clamp(_subMenuIndex, 0, Math.Max(0, _subMenuItems.Count - 1));
         _uiMode = BattleUiMode.MediumSubMenu;
@@ -4849,9 +4890,28 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
             }
             else if (_statusSubTab == 1) // Personal Skill
             {
-                string psText = m.FormatLearnedPersonalSkills();
-                _subMenuItems.Add(new SubMenuEntry($"{m.Name} — Personal Skills (PS Points: {m.PsPoints})", Wild3BattleCommandKind.Guard, 0, false, "Press Circle to cycle Status tabs"));
-                _subMenuItems.Add(new SubMenuEntry($"  {(string.IsNullOrEmpty(psText) ? "(No Personal Skills allocated)" : psText)}", Wild3BattleCommandKind.Guard, 0, false, "Allocated Personal Skills"));
+                List<(Wild3PersonalSkill Skill, int Rank, int RecordIndex)> learnedPs = _content.World.GetLearnedPersonalSkills(_activeMember);
+                _subMenuItems.Add(new SubMenuEntry($"{m.Name} — Personal Skills (PS Points: {m.PsPoints})", Wild3BattleCommandKind.Guard, 0, false,
+                    RetailMenuHelp(1, "Assign PS points to various skills associated with the medium.")));
+                if (learnedPs.Count == 0)
+                {
+                    _subMenuItems.Add(new SubMenuEntry("  (No Personal Skills allocated)", Wild3BattleCommandKind.Guard, 0, false,
+                        RetailMenuHelp(1, "Assign PS points to various skills associated with the medium.")));
+                }
+                else
+                {
+                    foreach (var (sk, rank, recIdx) in learnedPs)
+                    {
+                        string psName = recIdx >= 0 && _content.Catalog is { } catPs
+                            ? catPs.FormatPersonalSkillName(recIdx)
+                            : sk.ToString();
+                        string psDesc = recIdx >= 0 && _content.Catalog is { } catD
+                            ? catD.ResolvePersonalSkillDescription(recIdx)
+                            : "";
+                        string hint = psDesc.Length > 0 ? psDesc : RetailMenuHelp(1, "Assign PS points to various skills associated with the medium.");
+                        _subMenuItems.Add(new SubMenuEntry($"  {psName}  Lv{rank}", Wild3BattleCommandKind.Guard, 0, false, hint));
+                    }
+                }
             }
             else if (_statusSubTab == 2) // Arcana
             {
@@ -4869,7 +4929,11 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                     IReadOnlyList<Wild3ArcanaSpell> arcana = GetActiveMemberArcana();
                     _subMenuItems.Add(new SubMenuEntry($"{m.Name} — Arcana ({arcana.Count})", Wild3BattleCommandKind.Guard, 0, false, "Press Circle to cycle Status tabs"));
                     foreach (Wild3ArcanaSpell sp in arcana)
-                        _subMenuItems.Add(new SubMenuEntry($"  {sp.Name}  [{sp.FpCost} FP, {sp.Element}]", Wild3BattleCommandKind.Guard, 0, false, "Medium Arcana spell"));
+                    {
+                        string aDesc = _content.Catalog?.ResolveArcanaDescription(sp.Kind) ?? "";
+                        _subMenuItems.Add(new SubMenuEntry($"  {sp.Name}  [{sp.FpCost} FP, {sp.Element}]", Wild3BattleCommandKind.Guard, 0, false,
+                            aDesc.Length > 0 ? aDesc : $"{sp.Element} Arcana ({sp.FpCost} FP)"));
+                    }
                     if (arcana.Count == 0)
                         _subMenuItems.Add(new SubMenuEntry("  (No mediums invoked)", Wild3BattleCommandKind.Guard, 0, false, RetailBattleNotice(0, "No mediums invoked.")));
                 }
@@ -4893,19 +4957,21 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
         for (int i = 0; i < _content.World.Party.Count; i++)
         {
             Wild3PartyMember m = _content.World.Party[i];
+            string orderCharHint = RetailMenuHelp(31, "Change order of characters.");
             if (isSandcraft)
             {
                 string station = _content.World.GetSandcraftStationName(i);
-                _subMenuItems.Add(new SubMenuEntry($"{m.Name} [{station}]", Wild3BattleCommandKind.Guard, i, false, "Press Circle to rotate Sandcraft Crew Station (no turn lost)"));
+                _subMenuItems.Add(new SubMenuEntry($"{m.Name} [{station}]", Wild3BattleCommandKind.Guard, i, false, orderCharHint));
             }
             else
             {
                 string row = m.BackRow ? "BACK" : "FRONT";
-                _subMenuItems.Add(new SubMenuEntry($"{m.Name} [{row}]", Wild3BattleCommandKind.Guard, i, false, "Press Circle to toggle Front / Back Row (no turn lost)"));
+                _subMenuItems.Add(new SubMenuEntry($"{m.Name} [{row}]", Wild3BattleCommandKind.Guard, i, false, orderCharHint));
             }
         }
         string orderLabel = _content.World.BattleManualActionOrder ? "Manual" : "RFX Order";
-        _subMenuItems.Add(new SubMenuEntry($"Action: [{orderLabel}]", Wild3BattleCommandKind.Guard, -1, false, "Press Circle to toggle RFX Order / Manual turn sequence (no turn lost)"));
+        _subMenuItems.Add(new SubMenuEntry($"Action: [{orderLabel}]", Wild3BattleCommandKind.Guard, -1, false,
+            RetailMenuHelp(32, "Change turn order.")));
         _subMenuIndex = Math.Clamp(_subMenuIndex, 0, Math.Max(0, _subMenuItems.Count - 1));
         _uiMode = BattleUiMode.FormationSubMenu;
         RefreshInteractiveUi();
