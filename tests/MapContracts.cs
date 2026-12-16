@@ -477,7 +477,32 @@ public partial class MapContracts : Node
             if (angledEnv.InitialCameraYaw != 512 || angledEnv.FloorNumber != 1)
                 throw new InvalidOperationException($"Slice 101 Block 1 initial yaw/floor mismatch: {angledEnv}.");
 
-            GD.Print($"MAP_CONTRACTS_OK: {map.Slices.Count} map slices ({tintedSlices} char-tinted, {objectTintedSlices} obj-tinted, {screenTintedSlices} screen-tinted, {fogSlices} fog, {yawSlices} yaw-angled, {floorSlices} floor-numbered), the world map's {cells.Count} cells, {descriptors.Count} stage descriptors, {objects.Count} objects, {withCells} slices with cells and {withMesh} meshes read from the installed disc");
+            // Retail STG/STGMAP.BIN Block 17 (SCUS_972.03 0x00161394..0x0016145C): 7,125 valid 213/ANM Drifter story-cutscene tracks (slots 56+) across 201 slices.
+            int blk17Slices = 0, blk17ValidTracks = 0;
+            foreach (Wild3MapSlice s in map.Slices)
+            {
+                int sliceTotal = 0;
+                for (int d = 0; d < 4; d++)
+                {
+                    int c = map.SliceDrifterAnimCount(s, d);
+                    sliceTotal += c;
+                    for (int k = 0; k < c; k++)
+                        if (map.TryReadSliceDrifterAnim(s, d, Wild3Map.SliceCutsceneAnimBaseSlot + k, out _, out int fc) && fc > 0)
+                            blk17ValidTracks++;
+                }
+                if (sliceTotal > 0) blk17Slices++;
+            }
+            if (blk17Slices != 201 || blk17ValidTracks < 7125)
+                throw new InvalidOperationException($"STG/STGMAP.BIN Block 17 cutscene anims mismatch: slices={blk17Slices} valid={blk17ValidTracks} (expected 201 slices, >=7125 tracks).");
+            if (map.SliceDrifterAnimCount(map.Slices[906], 0) != 10
+                || map.SliceDrifterAnimCount(map.Slices[910], 0) != 15
+                || map.SliceDrifterAnimCount(map.Slices[910], 1) != 7
+                || map.SliceDrifterAnimCount(map.Slices[910], 2) != 7
+                || map.SliceDrifterAnimCount(map.Slices[910], 3) != 9
+                || !map.TryReadSliceDrifterAnim(map.Slices[906], 0, 56, out _, out int f906) || f906 != 120)
+                throw new InvalidOperationException("Opening train (slices 906/910) Block 17 Drifter animation counts/frame count mismatch.");
+
+            GD.Print($"MAP_CONTRACTS_OK: {map.Slices.Count} map slices ({tintedSlices} char-tinted, {objectTintedSlices} obj-tinted, {screenTintedSlices} screen-tinted, {fogSlices} fog, {yawSlices} yaw-angled, {floorSlices} floor-numbered, {blk17ValidTracks} blk17-anims), the world map's {cells.Count} cells, {descriptors.Count} stage descriptors, {objects.Count} objects, {withCells} slices with cells and {withMesh} meshes read from the installed disc");
             GetTree().Quit(0);
         }
         catch (Exception error)
