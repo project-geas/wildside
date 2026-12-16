@@ -6,6 +6,14 @@ using System.IO;
 
 namespace Wol.Games.Wild3;
 
+/// <summary>One retail 8896-byte (4 × 0x8B0 multi-form) battle profile from <c>BTL/BTLANM.BIN</c> Slice 0 slots <c>30..33</c>.</summary>
+public readonly record struct Wild3BattleDifficultyProfile(
+    int TierIndex,
+    ushort BaseHp,
+    ushort WeightA,
+    ushort WeightB,
+    int FormCount);
+
 /// <summary>One 20-byte row of the retail 100-level combat stat scaling table in <c>BTL/BTLANM.BIN</c> Slice 0 slot <c>191</c>.</summary>
 public readonly record struct Wild3LevelScalingRow(
     ushort Hp,
@@ -70,6 +78,10 @@ public sealed class Wild3BattleEffectArchive
     public const int BattleStatusIconsBankSlot = 199;
     public const int BattleGunsmokeBankSlot = 200;
     public const int BattleFirePillarBankSlot = 201;
+    public const int BattleGlowLightSlot = 3;
+    public const int BattleSkyIceSlot = 12;
+    public const int BattleDifficultyProfileStartSlot = 30;
+    public const int BattleDifficultyProfileCount = 4;
     public const int BattleLevelScalingSlot = 191;
 
     public Wild3BattleEffectArchive(Stream stream)
@@ -258,6 +270,23 @@ public sealed class Wild3BattleEffectArchive
             }
         }
         return (width, height, composite);
+    }
+
+    /// <summary>Decodes the 4 retail 8896-byte (4 × 0x8B0 multi-form) battle profile blocks in <c>BTL/BTLANM.BIN</c> Slice 0 slots <c>30..33</c>.</summary>
+    public IReadOnlyList<Wild3BattleDifficultyProfile> DecodeBattleDifficultyProfiles(Stream stream)
+    {
+        const int FormStride = 0x8B0;
+        var list = new List<Wild3BattleDifficultyProfile>(BattleDifficultyProfileCount);
+        for (int t = 0; t < BattleDifficultyProfileCount; t++)
+        {
+            byte[]? raw = ReadSlotBytes(stream, BattleDifficultyProfileStartSlot + t);
+            if (raw is null || raw.Length < FormStride) continue;
+            ushort baseHp = BinaryPrimitives.ReadUInt16LittleEndian(raw.AsSpan(0, 2));
+            ushort weightA = BinaryPrimitives.ReadUInt16LittleEndian(raw.AsSpan(24, 2));
+            ushort weightB = BinaryPrimitives.ReadUInt16LittleEndian(raw.AsSpan(26, 2));
+            list.Add(new Wild3BattleDifficultyProfile(t, baseHp, weightA, weightB, raw.Length / FormStride));
+        }
+        return list;
     }
 
     /// <summary>Decodes all 100 rows (Levels 1–100, 20 bytes/row) of the retail stat scaling table in <c>BTL/BTLANM.BIN</c> Slice 0 slot <c>191</c>.</summary>

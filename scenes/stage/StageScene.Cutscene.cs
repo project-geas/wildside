@@ -2515,16 +2515,23 @@ public partial class StageScene
             SyncFieldAvatarAppearance();
             return;
         }
-        if (stage == "d06.bin" && hook == 5)
+        if (stage == "d06.bin")
         {
-            // STG/STGEVTP.BIN d06.bin hook 5 (0x8b1700): clear EventPauseFlag (0x668DD2 = 0).
-            _eventVm?.SetEventPauseFlag(false);
-            return;
-        }
-        if (stage == "d06.bin" && hook == 31)
-        {
-            // STG/STGEVTP.BIN d06.bin hook 31 (0x8b79c0): if CurrentMapSlice == 49 -> V[25] = 0.
-            if (StageSlice == 49) WriteScriptRegister(25, 0);
+            if (hook == 5)
+            {
+                // STG/STGEVTP.BIN d06.bin hook 5 (0x8b1700): clear EventPauseFlag (0x668DD2 = 0).
+                _eventVm?.SetEventPauseFlag(false);
+            }
+            else if (hook == 19)
+            {
+                // STG/STGEVTP.BIN d06.bin hook 19 (0x8b3190 -> 0x12eb10..0x12ecb0): clear field camera shake & screen effects.
+                _eventVm?.SetCameraShake(0, 0f);
+            }
+            else if (hook == 31)
+            {
+                // STG/STGEVTP.BIN d06.bin hook 31 (0x8b79c0): if CurrentMapSlice == 49 -> V[25] = 0.
+                if (StageSlice == 49) WriteScriptRegister(25, 0);
+            }
             return;
         }
         if (stage == "d07.bin")
@@ -2704,11 +2711,19 @@ public partial class StageScene
             }
             return;
         }
-        if (stage == "d11.bin" && hook == 4)
+        if (stage == "d11.bin")
         {
-            // STG/STGEVTP.BIN d11.bin hook 4 (0x8b0680, 2 calls): player inside current actor box shifted by (V[2], V[3], V[4]) -> ACC.
-            int actorId = _eventVm?.CurrentEventIndex ?? -1;
-            _eventVm?.SetAccumulator(IsPlayerInsideShiftedActorBox(actorId, a2, a3, a4) ? 1 : 0);
+            if (hook == 4)
+            {
+                // STG/STGEVTP.BIN d11.bin hook 4 (0x8b0680, 2 calls): player inside current actor box shifted by (V[2], V[3], V[4]) -> ACC.
+                int actorId = _eventVm?.CurrentEventIndex ?? -1;
+                _eventVm?.SetAccumulator(IsPlayerInsideShiftedActorBox(actorId, a2, a3, a4) ? 1 : 0);
+            }
+            else if (hook == 11)
+            {
+                // STG/STGEVTP.BIN d11.bin hook 11 (0x8b1800 -> 0x172a90): restore stage room BGM / clear pause.
+                _eventVm?.SetEventPauseFlag(false);
+            }
             return;
         }
         if (stage == "d15.bin")
@@ -2756,6 +2771,11 @@ public partial class StageScene
             {
                 // STG/STGEVTP.BIN d16.bin hook 16 (0x8b2c70): confirm/action button bit (-29824(gp) & 0x800000) -> ACC.
                 _eventVm?.SetAccumulator(IsConfirmActionPressed() ? 1 : 0);
+            }
+            else if (hook == 18)
+            {
+                // STG/STGEVTP.BIN d16.bin hook 18 (0x8b2d10): enable visibility/active flag 0x02 on actor V[1].
+                HandleScriptActorVisible(a1, true);
             }
             return;
         }
@@ -2891,6 +2911,11 @@ public partial class StageScene
                 // STG/STGEVTP.BIN d18.bin hook 27 (0x8b7ab0): restore Gallows (3) into party slot 3.
                 _content.World.SetScriptPartySlot(3, 3);
             }
+            else if (hook == 29)
+            {
+                // STG/STGEVTP.BIN d18.bin hook 29 (0x8b7b50): enable visibility/active flag 0x02 on actor V[1].
+                HandleScriptActorVisible(a1, true);
+            }
             return;
         }
         if (stage == "d20.bin")
@@ -2951,6 +2976,11 @@ public partial class StageScene
             {
                 // STG/STGEVTP.BIN d20.bin hook 32 (0x8b58a0): player carrying block (328(player) == 42) -> ACC.
                 _eventVm?.SetAccumulator(PlayerFieldMotionStateByte() == 42 ? 1 : 0);
+            }
+            else if (hook == 34)
+            {
+                // STG/STGEVTP.BIN d20.bin hook 34 (0x8b5940): enable visibility/active flag 0x02 on actor V[1].
+                HandleScriptActorVisible(a1, true);
             }
             else if (hook == 39)
             {
@@ -3051,6 +3081,11 @@ public partial class StageScene
                 // STG/STGEVTP.BIN d24.bin hook 6: clear EventPauseFlag (0x668DD2 = 0).
                 _eventVm?.SetEventPauseFlag(false);
             }
+            else if (hook == 8)
+            {
+                // STG/STGEVTP.BIN d24.bin hook 8 (0x8b1380 -> 0x12eb10): start 100-frame, 10.0f field earthquake.
+                _eventVm?.SetCameraShake(100, 10f);
+            }
             else if (hook == 10)
             {
                 // STG/STGEVTP.BIN d24.bin hook 10 (0x8b1590): if CurrentMapSlice == 714 -> V[25] = 0.
@@ -3103,6 +3138,11 @@ public partial class StageScene
                 // STG/STGEVTP.BIN d28.bin hook 10 (0x8b33c0): player inside actor V[1] box shifted by (V[2], V[3], V[4]) -> V[0].
                 WriteScriptRegister(0, IsPlayerInsideShiftedActorBox(a1, a2, a3, a4) ? 1 : 0);
             }
+            else if (hook == 11)
+            {
+                // STG/STGEVTP.BIN d28.bin hook 11 (0x8b3570 -> 0x12eb10..0x12ecb0): clear field camera shake & screen effects.
+                _eventVm?.SetCameraShake(0, 0f);
+            }
             else if (hook == 18)
             {
                 // STG/STGEVTP.BIN d28.bin hook 18 (0x8b71c0): active dash/tool state (0x006647DC) -> V[0].
@@ -3135,11 +3175,21 @@ public partial class StageScene
                 // STG/STGEVTP.BIN d32.bin hooks 7 (0x8b1490) & 9 (0x8b2340): read actor V[1] state halfword -> V[9].
                 WriteScriptRegister(9, _eventVm?.ActorAnimationId(a1) ?? 0);
             }
+            else if (hook == 8)
+            {
+                // STG/STGEVTP.BIN d32.bin hook 8 (0x8b22e0): store (short)V[2] into actor V[1] state halfword (200(actor)).
+                _eventVm?.SetActorAnimState(a1, (short)a2);
+            }
             else if (hook == 10)
             {
                 // STG/STGEVTP.BIN d32.bin hook 10 (0x8b23b0): actor V[1] visibility flag 0x02 -> V[9].
                 bool vis = _scriptActors.TryGetValue(a1, out Node3D? node) && node.Visible;
                 WriteScriptRegister(9, vis ? 1 : 0);
+            }
+            else if (hook == 17)
+            {
+                // STG/STGEVTP.BIN d32.bin hook 17 (0x8b57e0 -> 0x12eb10..0x12ecb0): clear field camera shake & screen effects.
+                _eventVm?.SetCameraShake(0, 0f);
             }
             else if (hook == 18)
             {
@@ -3158,6 +3208,13 @@ public partial class StageScene
             {
                 // STG/STGEVTP.BIN d32.bin hook 21 (0x8b5e90, 16 calls): reset field camera/pause accumulators (0x12eb10..0x12ecb0) and player state (0x12cda0).
                 _eventVm?.SetEventPauseFlag(false);
+            }
+            else if (hook == 26)
+            {
+                // STG/STGEVTP.BIN d32.bin hook 26 (0x8b9e60): reset Y = 0 on 8 actors starting at actor 910 (910..917).
+                for (int aid = 910; aid < 918; aid++)
+                    if (_scriptActors.TryGetValue(aid, out Node3D? n910))
+                        n910.Position = new Vector3(n910.Position.X, 0f, n910.Position.Z);
             }
             else if (hook == 27)
             {
@@ -3183,6 +3240,11 @@ public partial class StageScene
                 // STG/STGEVTP.BIN d33.bin hook 2 (0x8b0100): clear field effect params V[28]=0, V[29]=0.
                 WriteScriptRegister(28, 0);
                 WriteScriptRegister(29, 0);
+            }
+            else if (hook == 9)
+            {
+                // STG/STGEVTP.BIN d33.bin hook 9 (0x8b07b0): activate actor 220 state word = 1.
+                _eventVm?.SetActorAnimState(220, 1);
             }
             else if (hook == 20)
             {

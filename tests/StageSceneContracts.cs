@@ -1916,6 +1916,11 @@ public partial class StageSceneContracts : Node
                 scene.HandleLocalStageHook(21, 0, 0, 0, 0, 0, 0);
                 if (overlayContent.World.ScriptRegisters[22] != 0)
                     throw new InvalidOperationException("d20.bin hook 21 did not consume and clear V[22]=0.");
+                scene.Load("d32.bin");
+                scene.HandleLocalStageHook(8, 5, 3, 0, 0, 0, 0);
+                scene.HandleLocalStageHook(7, 5, 0, 0, 0, 0, 0);
+                if (overlayContent.World.ScriptRegisters[9] != 3)
+                    throw new InvalidOperationException($"d32.bin hooks 8/7 actor state round-trip mismatch (got {overlayContent.World.ScriptRegisters[9]}).");
                 // Verify live 60Hz Drifter facial blitter override survives ApplySliceCharacterLightTint & EX File Alternate Costumes.
                 scene.Load("t01.bin");
                 int keysBefore = overlayContent.World.ExFileKeys;

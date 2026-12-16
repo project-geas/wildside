@@ -282,6 +282,27 @@ public sealed class Wild3SysArchive
     public byte[] DecodeDrifterArmsTextureRgba() => Decode8BppSheetRgba(11, 256, 10);
 
     /// <summary>
+    /// Retail 128×128 8bpp system overlay/sketch blocks in <c>SYS/SYS.BIN</c> (<c>0x4000</c> expanded each; blocks 4 and 6
+    /// are uploaded to GS VRAM as <c>PSMT8</c> at <c>SCUS_972.03 0x001606A4</c> and <c>0x001606D0</c>).
+    /// </summary>
+    public const int GrainNoiseBlock = 3;
+    public const int ToonRampBlock = 4;
+    public const int SketchMaskBlock = 5;
+    public const int HalftoneSketchBlock = 6;
+    public const int OverlaySheetSize = 128;
+
+    /// <summary>
+    /// Decodes one 128×128 retail system overlay/sketch sheet from <c>SYS/SYS.BIN</c> blocks <c>3..6</c> into RGBA8.
+    /// Uses the matching <c>SYS[0]</c> 256-colour palette (<c>paletteIndex</c>, defaulting to <c>blockIndex - 1</c>, i.e. palettes 2..5).
+    /// </summary>
+    public byte[] DecodeSystemOverlaySheetRgba(int blockIndex, int paletteIndex = -1)
+    {
+        if (blockIndex is < GrainNoiseBlock or > HalftoneSketchBlock) return [];
+        int pal = paletteIndex >= 0 ? paletteIndex : blockIndex - 1;
+        return Decode8BppSheetRgba(blockIndex, OverlaySheetSize, pal);
+    }
+
+    /// <summary>
     /// Renders one 60Hz animated RGBA frame of a 4bpp <c>SYS/SYS.BIN</c> UI sheet (such as block 2, width 512)
     /// using retail <c>SCUS_972.03 0x00403390</c> palette-cycling channels applied onto 256-color CLUT
     /// <paramref name="palette256Index"/> (1 = VRAM page 8964) and sub-palette <paramref name="subPalette"/> (8, 9, or 10).

@@ -728,6 +728,26 @@ public partial class MapContracts : Node
                     || lvlScaling[0].Hp != 150 || lvlScaling[0].Atp != 69 || lvlScaling[0].Eva != 69 || lvlScaling[0].ParamA != 1
                     || lvlScaling[99].Hp != 15000 || lvlScaling[99].Atp != 500 || lvlScaling[99].Eva != 250 || lvlScaling[99].ParamA != 100)
                     throw new InvalidOperationException($"BTL/BTLANM.BIN Slot 191 level scaling table mismatch (count={lvlScaling.Count}).");
+                var diffProfiles = btlEff.DecodeBattleDifficultyProfiles(btlStream);
+                if (diffProfiles.Count != 4
+                    || diffProfiles[0].BaseHp != 1000 || diffProfiles[0].WeightA != 100 || diffProfiles[0].WeightB != 40 || diffProfiles[0].FormCount != 4
+                    || diffProfiles[3].BaseHp != 1000 || diffProfiles[3].WeightA != 40 || diffProfiles[3].WeightB != 10 || diffProfiles[3].FormCount != 4)
+                    throw new InvalidOperationException($"BTL/BTLANM.BIN Slots 30..33 battle difficulty profile mismatch (count={diffProfiles.Count}).");
+                foreach (int sheetSlot in new[] { Wild3BattleEffectArchive.BattleGlowLightSlot, Wild3BattleEffectArchive.BattleSkyIceSlot })
+                {
+                    int entryIdx = -1;
+                    for (int ei = 0; ei < btlEff.Textures.Count; ei++)
+                        if (btlEff.Textures[ei].HeaderSlot == sheetSlot) { entryIdx = ei; break; }
+                    if (entryIdx < 0 || btlEff.DecodeTexture(btlStream, entryIdx) is not { Width: 256, Height: 256 })
+                        throw new InvalidOperationException($"BTL/BTLANM.BIN 8bpp VFX sheet slot {sheetSlot} failed to decode.");
+                }
+            }
+            // Complete 14/14 SYS/SYS.BIN decoding: 128x128 8bpp overlay/sketch sheets in blocks 3..6 (0x001606A4 / 0x001606D0).
+            foreach (int ovBlock in new[] { Wild3SysArchive.GrainNoiseBlock, Wild3SysArchive.ToonRampBlock, Wild3SysArchive.SketchMaskBlock, Wild3SysArchive.HalftoneSketchBlock })
+            {
+                byte[] ovRgba = sysArc.DecodeSystemOverlaySheetRgba(ovBlock);
+                if (ovRgba.Length != Wild3SysArchive.OverlaySheetSize * Wild3SysArchive.OverlaySheetSize * 4)
+                    throw new InvalidOperationException($"SYS/SYS.BIN block {ovBlock} overlay sheet length mismatch ({ovRgba.Length}).");
             }
 
             // Global 45-channel SCUS_972.03 0x00403390 UI shimmer animator (VRAM 8964 = SYS/SYS.BIN block 2 palette 1).
