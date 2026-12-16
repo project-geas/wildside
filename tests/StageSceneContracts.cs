@@ -3987,6 +3987,29 @@ public partial class StageSceneContracts : Node
                 if (uiTabScene.CycleCampCharacterSubTab() != 0)
                     throw new InvalidOperationException($"Camp Character Sub-Tab did not wrap back to 0, got {uiTabScene.CampCharacterSubTab}");
                 uiTabScene.ToggleCampMenu();
+                // Post-battle BGM resume: BattleScene._ExitTree() must NOT silence StageScene's resumed stage BGM on QueueFree().
+                var bgmAudio = GetNode<Wol.Engine.Audio.AudioDirector>("/root/AudioDirector");
+                if (rc.LoadBgmTrack(14, maxSeconds: 1) is { } fieldBgm14)
+                {
+                    rc.World.ScriptRegisters[Wild3World.StageBgmRegister] = 14;
+                    rc.World.ScriptRegisters[Wild3World.BattleBgmRegister] = 0;
+                    rc.World.ScriptRegisters[Wild3World.VictoryBgmRegister] = 0;
+                    rc.World[2036] = 0;
+                    bgmAudio.PlayMusic(fieldBgm14, "bgm:14", 0.5f);
+                    var ovBtl = uiTabScene.StartBattleOverlay([120]);
+                    await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+                    if (ovBtl.Battle is { } bOv)
+                    {
+                        foreach (var foe in bOv.Enemies) foe.Hp = 1;
+                        ovBtl.RoundQueueMode = false;
+                        for (int t = 0; t < 10 && bOv.Outcome == Wild3BattleOutcome.Ongoing; t++)
+                            ovBtl.ConfirmCommand();
+                        ovBtl.ConfirmCommand(); // Emit BattleFinished -> StageScene queues QueueFree() & resumes bgm:14
+                    }
+                    await Frames(4); // Ensure ovBtl.QueueFree() -> BattleScene._ExitTree() has fully executed!
+                    if (bgmAudio.MusicKey != "bgm:14")
+                        throw new InvalidOperationException($"BattleScene._ExitTree() clobbered resumed stage BGM! Expected 'bgm:14', got '{bgmAudio.MusicKey}'.");
+                }
                 RemoveChild(uiTabScene);
                 uiTabScene.Free();
                 rc.World.ActiveLeaderIndex = 0;

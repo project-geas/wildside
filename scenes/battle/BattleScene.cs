@@ -2285,6 +2285,8 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
     public int RetailArenaSlice { get; private set; } = -1;
 
     public event Action<Wild3BattleOutcome>? BattleFinished;
+    private string _ownedBattleBgmKey = "";
+    private bool _handedOffToStage;
     public Wild3Battle? Battle { get; private set; }
     public int SelectedCommand => _selectedCommand;
     /// <summary>Index of the currently selected Guardian Medium Arcana spell for the active Drifter.</summary>
@@ -3514,7 +3516,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
             RefreshView();
             return;
         }
-        if (Battle.Outcome != Wild3BattleOutcome.Ongoing) { BattleFinished?.Invoke(Battle.Outcome); return; }
+        if (Battle.Outcome != Wild3BattleOutcome.Ongoing) { _handedOffToStage = true; BattleFinished?.Invoke(Battle.Outcome); return; }
         Wild3Battle battle = Battle;
         EnsureLivingTarget();
         Wild3PartyMember actor = _content.World.Party[_activeMember];
@@ -4065,6 +4067,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                 {
                     SelectContinueChoice(false);
                     PlayBattleUiSfx(Wild3Executable.UiCancelSfxId);
+                    _handedOffToStage = true;
                     BattleFinished?.Invoke(Wild3BattleOutcome.Defeat);
                     GetViewport().SetInputAsHandled();
                     return;
@@ -7262,7 +7265,9 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
         _lastPlayedBgmTrack = trackIndex;
         _content.World.UnlockMusicBoxTrack(trackIndex);
         if (_content.LoadBgmTrack(trackIndex, maxSeconds: 0) is not { } bgm) return;
-        _audio?.PlayMusic(bgm, $"bgm:{trackIndex}", _content.EffectiveBgmVolumeLinear);
+        string key = $"bgm:{trackIndex}";
+        _ownedBattleBgmKey = key;
+        _audio?.PlayMusic(bgm, key, _content.EffectiveBgmVolumeLinear);
     }
 
     private static void SetBarFillColor(ProgressBar bar, Color color)
@@ -8063,7 +8068,13 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
     {
         ClearBattleArenaMotionState();
         DismissEncounterShatter();
-        _audio?.StopMusic();
+        _pendingOverlaySfxClip = null;
+        if (_audio is { } audio)
+        {
+            if (!_handedOffToStage && _ownedBattleBgmKey.Length > 0 && audio.MusicKey == _ownedBattleBgmKey)
+                audio.StopMusic();
+            for (int ch = 0; ch < 8; ch++) audio.StopSound(ch);
+        }
     }
 
     private void TriggerGuardianSummonFx(string guardianName, int mediumId, int dmg)
