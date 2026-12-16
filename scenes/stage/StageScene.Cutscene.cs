@@ -2318,6 +2318,16 @@ public partial class StageScene
                     player.Position = new Vector3(15017f, 0f, -5606f);
                 WriteScriptRegister(1, 1);
             }
+            else if (hook == 24)
+            {
+                // STG/STGEVTP.BIN outmap.bin hook 24 (0x8b6010): enable visibility/active bit 0x02 on Overworld actor V[1].
+                HandleScriptActorVisible(a1, true);
+            }
+            else if (hook == 26)
+            {
+                // STG/STGEVTP.BIN outmap.bin hook 26 (0x8b68e0): set (V[2]==1) or clear (V[2]!=1) bit 0x04 on Overworld actor V[1].
+                HandleScriptActorVisible(a1, a2 == 1);
+            }
             else if (hook == 12)
             {
                 // STG/STGEVTP.BIN outmap.bin hook 12 (0x8b3a70): set cutscene lock bit (0x00800000 on -29732(gp)).
@@ -2343,6 +2353,12 @@ public partial class StageScene
             {
                 // STG/STGEVTP.BIN outmap.bin hook 35 (0x8b7dc0 -> 0x172e70): current map slice -> V[0].
                 WriteScriptRegister(0, StageSlice);
+            }
+            else if (hook == 36)
+            {
+                // STG/STGEVTP.BIN outmap.bin hook 36 (0x8b7e70 -> 0x8b7df0): reposition Overworld actor V[1] to PS2 coords (V[2], V[3], V[4]).
+                if (ResolveOrSpawnScriptActor(a1) is { } movedActor)
+                    movedActor.Position = Ps2ToGodotPos(a2, a3, a4);
             }
             else if (hook == 40)
             {
@@ -2404,11 +2420,22 @@ public partial class StageScene
                 // STG/STGEVTP.BIN t03.bin hook 11 (0x8b1b80): Baskar Colony solo-Virginia party split/restore via Flag 623 & V[20..24].
                 ToggleSoloVirginiaTownSplit(623, clearFlagOnSave: true);
             }
+            else if (hook == 9)
+            {
+                // STG/STGEVTP.BIN t03.bin hook 9 (0x8b1ab0 -> 0x1b0aa0): clear shading/overlay flags on Baskar Colony cutscene prop slot 41.
+                _eventVm?.SetEventPauseFlag(false);
+            }
             else if (hook == 13)
             {
                 // STG/STGEVTP.BIN t03.bin hook 13 (0x8b1d80): Baskar Colony solo-Virginia party split/restore via Flag 626 & V[20..24].
                 ToggleSoloVirginiaTownSplit(626, clearFlagOnSave: true);
             }
+            return;
+        }
+        if (stage == "t10.bin" && hook == 7)
+        {
+            // STG/STGEVTP.BIN t10.bin hook 7 (0x8b0d00): mirror EventPauseFlag (0x668DD2 -> 0x668DD0).
+            WriteScriptRegister(0, (_eventVm?.EventPauseFlag ?? false) ? 1 : 0);
             return;
         }
         if (stage == "t04.bin")
@@ -2668,6 +2695,12 @@ public partial class StageScene
                 WriteScriptRegister(1, -1); WriteScriptRegister(2, 0); WriteScriptRegister(3, -80);
                 WriteScriptRegister(4, 0); WriteScriptRegister(5, 0x8000);
             }
+            else if (hook == 14)
+            {
+                // STG/STGEVTP.BIN d04.bin hook 14 (0x8b2840 -> 0x1ea2d0): sceVu0AddVector player position by PS2 (V[1], V[2], V[3]).
+                if (_field is not null && _field.Actors.TryGetValue("0", out Node3D? p))
+                    p.Position += Ps2ToGodotPos(a1, a2, a3);
+            }
             else if (hook == 17)
             {
                 // STG/STGEVTP.BIN d04.bin hook 17 (0x8b2bc0): Sacrificial Altar Flag 381 gate -> V[0].
@@ -2781,7 +2814,17 @@ public partial class StageScene
         }
         if (stage == "d13.bin")
         {
-            if (hook == 33)
+            if (hook == 18)
+            {
+                // STG/STGEVTP.BIN d13.bin hook 18 (0x8bb380): zero scale (+346=0) / hide party field models 0..3.
+                HandleScriptActorVisible(0, false);
+            }
+            else if (hook == 19)
+            {
+                // STG/STGEVTP.BIN d13.bin hook 19 (0x8bb3f0): restore full 1000‰ scale (+346=1000) / show party field models 0..3.
+                HandleScriptActorVisible(0, true);
+            }
+            else if (hook == 33)
             {
                 // STG/STGEVTP.BIN d13.bin hook 33 (0x8beb40): read 0x576690 -> V[20], reset 0x576690 = 1.
                 WriteScriptRegister(20, _eventVm?.BattleStageParam ?? 1);
@@ -3113,6 +3156,35 @@ public partial class StageScene
             WriteScriptRegister(5, PlayerFieldMotionStateByte() == 42 ? 1 : 0);
             return;
         }
+        if (stage == "d38.bin")
+        {
+            if (hook == 6)
+            {
+                // STG/STGEVTP.BIN d38.bin hook 6 (0x8b1ab0, Deus Ex Machina): drain all active party members to 1 HP & 0 VIT (344=1, 352=1, 414=0).
+                for (int pi = 0; pi < _content.World.Party.Count; pi++)
+                {
+                    Wild3PartyMember m = _content.World.Party[pi];
+                    m.Hp = 1;
+                    m.Vit = 0;
+                }
+            }
+            else if (hook == 7)
+            {
+                // STG/STGEVTP.BIN d38.bin hook 7 (0x8b1b20 -> 0x1439e0): restore normal opaque visibility on actors 110..113.
+                for (int aid = 110; aid < 114; aid++) HandleScriptActorVisible(aid, true);
+            }
+            else if (hook == 8)
+            {
+                // STG/STGEVTP.BIN d38.bin hook 8 (0x8b1ba0 -> 0x1439e0): restore normal opaque visibility on actors 268..272.
+                for (int aid = 268; aid < 273; aid++) HandleScriptActorVisible(aid, true);
+            }
+            else if (hook == 9)
+            {
+                // STG/STGEVTP.BIN d38.bin hook 9 (0x8b1c20 -> 0x1439e0): restore normal opaque visibility on actors 382..386.
+                for (int aid = 382; aid < 387; aid++) HandleScriptActorVisible(aid, true);
+            }
+            return;
+        }
         if (stage == "d26.bin" && hook == 4)
         {
             // STG/STGEVTP.BIN d26.bin hook 4: clear EventPauseFlag (0x668DD2 = 0).
@@ -3274,7 +3346,12 @@ public partial class StageScene
         }
         if (stage == "d37.bin")
         {
-            if (hook == 16)
+            if (hook == 6)
+            {
+                // STG/STGEVTP.BIN d37.bin hook 6 (0x8b17a0): set Nightmare Castle party model flag bit 0x10 on party slots 0..3.
+                HandleScriptActorVisible(0, true);
+            }
+            else if (hook == 16)
             {
                 // STG/STGEVTP.BIN d37.bin hook 16 (0x8b4f00): Nightmare Castle return spawn setup (5005, 0, 3780), stage 9, slice 902, BGM 102.
                 _eventVm?.SetSavedReturnPoint(5005f, 0f, 3780f, 0f);
@@ -3317,6 +3394,11 @@ public partial class StageScene
             {
                 // STG/STGEVTP.BIN d40.bin hook 13 (0x8b3ac0, Abyss): EventPauseFlag (0x664578 != 0) -> V[24].
                 WriteScriptRegister(24, (_eventVm?.EventPauseFlag ?? false) ? 1 : 0);
+            }
+            else if (hook == 14)
+            {
+                // STG/STGEVTP.BIN d40.bin hook 14 (0x8b3af0 -> 0x12eb10, Abyss): start 100-frame, 10.0f field earthquake.
+                _eventVm?.SetCameraShake(100, 10f);
             }
         }
     }

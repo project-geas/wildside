@@ -1921,6 +1921,27 @@ public partial class StageSceneContracts : Node
                 scene.HandleLocalStageHook(7, 5, 0, 0, 0, 0, 0);
                 if (overlayContent.World.ScriptRegisters[9] != 3)
                     throw new InvalidOperationException($"d32.bin hooks 8/7 actor state round-trip mismatch (got {overlayContent.World.ScriptRegisters[9]}).");
+                // Wave 8 local stage hooks: d38.bin #6 (Deus Ex Machina 1 HP / 0 VIT drain), #7..#9 (opaque actor ranges), d40.bin #14 (100f quake), outmap.bin #24/#26/#36 (visibility & reposition), d04.bin #14 (player offset), d13.bin #18/#19.
+                overlayContent.World.RestAtInn();
+                scene.Load("d38.bin");
+                scene.HandleLocalStageHook(6, 0, 0, 0, 0, 0, 0);
+                if (overlayContent.World.Party[0].Hp != 1 || overlayContent.World.Party[0].Vit != 0)
+                    throw new InvalidOperationException($"d38.bin hook 6 did not drain party to 1 HP / 0 VIT (hp={overlayContent.World.Party[0].Hp}, vit={overlayContent.World.Party[0].Vit}).");
+                overlayContent.World.RestAtInn();
+                scene.HandleLocalStageHook(7, 0, 0, 0, 0, 0, 0);
+                scene.HandleLocalStageHook(8, 0, 0, 0, 0, 0, 0);
+                scene.HandleLocalStageHook(9, 0, 0, 0, 0, 0, 0);
+                scene.Load("d40.bin");
+                scene.HandleLocalStageHook(14, 0, 0, 0, 0, 0, 0);
+                scene.Load("d04.bin");
+                scene.HandleLocalStageHook(14, 10, 0, 20, 0, 0, 0);
+                scene.Load("d13.bin");
+                scene.HandleLocalStageHook(18, 0, 0, 0, 0, 0, 0);
+                scene.HandleLocalStageHook(19, 0, 0, 0, 0, 0, 0);
+                scene.Load("outmap.bin");
+                scene.HandleLocalStageHook(24, 1, 0, 0, 0, 0, 0);
+                scene.HandleLocalStageHook(26, 1, 1, 0, 0, 0, 0);
+                scene.HandleLocalStageHook(36, 1, 1200, 0, 3400, 0, 0);
                 // Verify live 60Hz Drifter facial blitter override survives ApplySliceCharacterLightTint & EX File Alternate Costumes.
                 scene.Load("t01.bin");
                 int keysBefore = overlayContent.World.ExFileKeys;
@@ -2476,8 +2497,8 @@ public partial class StageSceneContracts : Node
                 throw new InvalidOperationException($"BattleScene missing retail BTLANM Slice 0 fireball bank ({battleScene.HasRetailFireballSpriteBank}) or 3D treasure chest ({battleScene.RetailBattleChestFrameCount}).");
             if (battleScene.ActiveBattleFacialBlitCount != 4)
                 throw new InvalidOperationException($"BattleScene expected 4 live 60Hz Drifter facial blitters, got {battleScene.ActiveBattleFacialBlitCount}.");
-            if (!battleScene.HasRetailStatusIconSheet || !battleScene.HasRetailGuardMuzzleSheet || !battleScene.HasRetailGunsmokeAndFirePillarVfx)
-                throw new InvalidOperationException($"BattleScene missing retail 4bpp VFX: statusIcons={battleScene.HasRetailStatusIconSheet}, guardMuzzle={battleScene.HasRetailGuardMuzzleSheet}, gunsmokeAndFirePillar={battleScene.HasRetailGunsmokeAndFirePillarVfx}.");
+            if (!battleScene.HasRetailStatusIconSheet || !battleScene.HasRetailGuardMuzzleSheet || !battleScene.HasRetailGunsmokeAndFirePillarVfx || !battleScene.HasRetailGlowAndIceVfx)
+                throw new InvalidOperationException($"BattleScene missing retail VFX: statusIcons={battleScene.HasRetailStatusIconSheet}, guardMuzzle={battleScene.HasRetailGuardMuzzleSheet}, gunsmokeAndFirePillar={battleScene.HasRetailGunsmokeAndFirePillarVfx}, glowAndIce={battleScene.HasRetailGlowAndIceVfx}.");
             if (content.SampleUiShimmerColor(0) == content.SampleUiShimmerColor(42))
                 throw new InvalidOperationException("RetailContent.SampleUiShimmerColor did not animate across the 96-frame 0x00403390 cycle.");
             content.World.SetTransport(Wild3Transport.Foot);
@@ -3305,6 +3326,11 @@ public partial class StageSceneContracts : Node
                     throw new InvalidOperationException("RetailContent.LoadSliceDynamicTextureTiles(910, 0) failed.");
                 if (rc.LoadDrifterArmsTexture() is not { } armsTex || armsTex.GetWidth() != 256 || armsTex.GetHeight() != 256)
                     throw new InvalidOperationException("RetailContent.LoadDrifterArmsTexture() failed.");
+                foreach (int ovBlock in new[] { Wild3SysArchive.GrainNoiseBlock, Wild3SysArchive.ToonRampBlock, Wild3SysArchive.SketchMaskBlock, Wild3SysArchive.HalftoneSketchBlock })
+                {
+                    if (rc.LoadSystemOverlaySheet(ovBlock) is not { } ovTex || ovTex.GetWidth() != Wild3SysArchive.OverlaySheetSize || ovTex.GetHeight() != Wild3SysArchive.OverlaySheetSize)
+                        throw new InvalidOperationException($"RetailContent.LoadSystemOverlaySheet({ovBlock}) failed.");
+                }
                 for (int d = 0; d < 4; d++)
                 {
                     if (rc.LoadDrifterHorseTexture(d) is not { } hTex || hTex.GetWidth() != 128 || hTex.GetHeight() != 128)
