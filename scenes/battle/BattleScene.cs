@@ -1394,6 +1394,36 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
 
     /// <summary>Frame count of the loaded retail 15-bone 3D Battle Treasure Chest (<c>BTL/BTLANM.BIN [186..190]</c>).</summary>
     public int RetailBattleChestFrameCount => _victoryChestFrames.Length;
+
+    private sealed class BattleDrifterFacialBlit
+    {
+        public int DrifterIndex;
+        public required MeshInstance3D Mesh;
+        public required Wild3DynamicTextureSlot Timeline;
+        public required Image?[] Tiles;
+        public required Image WorkImage;
+        public required ImageTexture LiveTexture;
+        public required StandardMaterial3D LiveMaterial;
+        public int Sequence;
+        public int FrameCounter;
+        public int LastTile = -1;
+        public int AppliedSurface = -1;
+    }
+
+    private readonly BattleDrifterFacialBlit?[] _battleFacialBlits = new BattleDrifterFacialBlit?[4];
+    private float _battleFacialTickAccum;
+
+    /// <summary>Number of active live 60Hz <c>SCUS_972.03 0x00349640</c> Drifter facial blitters in battle.</summary>
+    public int ActiveBattleFacialBlitCount
+    {
+        get
+        {
+            int n = 0;
+            for (int i = 0; i < _battleFacialBlits.Length; i++)
+                if (_battleFacialBlits[i] is not null) n++;
+            return n;
+        }
+    }
     private Node3D? _summonPillar3D;
     private MeshInstance3D? _guardianMesh3D;
     private Sprite3D? _summonEffectSprite3D;
@@ -2148,6 +2178,43 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
             });
             _partyRoot3D.AddChild(drifter);
             _partyDrifters3D.Add(drifter);
+            if (_content.Executable?.DrifterFacialTimeline is { } bTimeline
+                && drifter.GetNodeOrNull<MeshInstance3D>("RetailDrifterMesh") is { } bMi)
+            {
+                Image?[] bTiles = _content.LoadDrifterFacialTiles(i);
+                if (bTiles.Length > 0 && bTiles[0] is not null
+                    && _content.LoadDrifterTexture(i)?.GetImage() is { } bBaseImg)
+                {
+                    Image bWork = (Image)bBaseImg.Duplicate();
+                    if (bWork.GetFormat() != Image.Format.Rgba8) bWork.Convert(Image.Format.Rgba8);
+                    if (bWork.GetWidth() >= 64 && bWork.GetHeight() >= 64)
+                    {
+                        var bLiveTex = ImageTexture.CreateFromImage(bWork);
+                        var bLiveMat = new StandardMaterial3D
+                        {
+                            AlbedoTexture = bLiveTex,
+                            Roughness = 0.85f,
+                            Metallic = 0f,
+                            CullMode = BaseMaterial3D.CullModeEnum.Disabled,
+                            TextureFilter = BaseMaterial3D.TextureFilterEnum.Linear,
+                            Transparency = BaseMaterial3D.TransparencyEnum.AlphaScissor,
+                            AlphaScissorThreshold = 0.35f,
+                        };
+                        _battleFacialBlits[i] = new BattleDrifterFacialBlit
+                        {
+                            DrifterIndex = i,
+                            Mesh = bMi,
+                            Timeline = bTimeline,
+                            Tiles = bTiles,
+                            WorkImage = bWork,
+                            LiveTexture = bLiveTex,
+                            LiveMaterial = bLiveMat,
+                            Sequence = 0,
+                            FrameCounter = i * 37,
+                        };
+                    }
+                }
+            }
         }
     }
 
@@ -5702,6 +5769,46 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
         }
         if (_targetReticle3D is { Visible: true } reticle)
             reticle.Modulate = _content.SampleUiShimmerColor((int)(_reticleBobTime * 60f), subPalette: 8, colorOffset: 10);
+        _battleFacialTickAccum += dt;
+        if (_battleFacialTickAccum >= 1f / 60f)
+        {
+            int steps = Math.Min(4, (int)(_battleFacialTickAccum * 60f));
+            _battleFacialTickAccum -= steps / 60f;
+            for (int pi = 0; pi < _content.World.Party.Count && pi < 4; pi++)
+            {
+                int mIdx = Math.Clamp(DrifterMeshIndex(_content.World.Party[pi].Name), 0, 3);
+                if (_battleFacialBlits[mIdx] is not { } bfb || !GodotObject.IsInstanceValid(bfb.Mesh)) continue;
+                int bodySurface = ActiveBattleMountName == "BattleHorseback3D" ? 1 : 0;
+                if (bfb.Mesh.Mesh is { } curM && bodySurface < curM.GetSurfaceCount() && bfb.AppliedSurface != bodySurface)
+                {
+                    if (bfb.AppliedSurface >= 0 && bfb.AppliedSurface < curM.GetSurfaceCount())
+                        bfb.Mesh.SetSurfaceOverrideMaterial(bfb.AppliedSurface, null);
+                    bfb.Mesh.SetSurfaceOverrideMaterial(bodySurface, bfb.LiveMaterial);
+                    bfb.AppliedSurface = bodySurface;
+                }
+                Wild3PartyMember pm = _content.World.Party[pi];
+                int wantSeq = pm.Hp <= 0 ? 1
+                    : Battle?.Outcome == Wild3BattleOutcome.Victory ? 6
+                    : _drifterClipTimer[mIdx] > 0f && _drifterClip[mIdx] == Wild3DrifterBattleClip.Hurt ? 9
+                    : _drifterClipTimer[mIdx] > 0f && _drifterClip[mIdx] is Wild3DrifterBattleClip.Shoot or Wild3DrifterBattleClip.Arcana ? 5
+                    : pm.Hp * 4 <= pm.MaxHp ? 9
+                    : (CommandChoiceShown && _activeMember == pi ? 4 : 0);
+                if (wantSeq != bfb.Sequence)
+                {
+                    bfb.Sequence = wantSeq;
+                    bfb.FrameCounter = 0;
+                    bfb.LastTile = -1;
+                }
+                bfb.FrameCounter += steps;
+                ushort tile = Wild3Map.SampleDynamicTextureTile(bfb.Timeline, bfb.Sequence, bfb.FrameCounter);
+                if (tile != bfb.LastTile && tile < bfb.Tiles.Length && bfb.Tiles[tile] is { } tImg)
+                {
+                    bfb.LastTile = tile;
+                    bfb.WorkImage.BlitRect(tImg, new Rect2I(0, 0, 64, 64), Vector2I.Zero);
+                    bfb.LiveTexture.Update(bfb.WorkImage);
+                }
+            }
+        }
         if (_partyAuraTimer > 0f && _partySpellAura3D is not null)
         {
             _partyAuraTimer -= dt;

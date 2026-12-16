@@ -430,6 +430,8 @@ public partial class StageSceneContracts : Node
                     throw new InvalidOperationException($"Expected active Block 20 palette-cycling animations in d01.bin slice {ngScene.StageSlice}, got {ngScene.ActiveStagePaletteAnimCount}.");
                 if (ngScene.ActiveStageSpriteAnimCount < 1)
                     throw new InvalidOperationException($"Expected active Block 18 billboard sprite animation in d01.bin slice {ngScene.StageSlice}, got {ngScene.ActiveStageSpriteAnimCount}.");
+                if (ngScene.ActiveFacialBlitCount < 1)
+                    throw new InvalidOperationException($"Expected live 60Hz Drifter facial blitter active in d01.bin slice {ngScene.StageSlice}, got {ngScene.ActiveFacialBlitCount}.");
                 // room 7's cutscene ends with Virginia where its warp stood her, the north door (328, -70, 525), and the
                 // field's camera on her from above, as the longplay's field opens (577 s)
                 await Frames(20);
@@ -2436,6 +2438,8 @@ public partial class StageSceneContracts : Node
                 throw new InvalidOperationException($"Live BattleScene did not animate 3-surface BTLANM Slice 2 Horseback RetailDrifterMesh within two seconds (unique={seenBattleHorseMeshes.Count}).");
             if (!battleScene.HasRetailFireballSpriteBank || battleScene.RetailBattleChestFrameCount < 12)
                 throw new InvalidOperationException($"BattleScene missing retail BTLANM Slice 0 fireball bank ({battleScene.HasRetailFireballSpriteBank}) or 3D treasure chest ({battleScene.RetailBattleChestFrameCount}).");
+            if (battleScene.ActiveBattleFacialBlitCount != 4)
+                throw new InvalidOperationException($"BattleScene expected 4 live 60Hz Drifter facial blitters, got {battleScene.ActiveBattleFacialBlitCount}.");
             if (content.SampleUiShimmerColor(0) == content.SampleUiShimmerColor(42))
                 throw new InvalidOperationException("RetailContent.SampleUiShimmerColor did not animate across the 96-frame 0x00403390 cycle.");
             content.World.SetTransport(Wild3Transport.Foot);

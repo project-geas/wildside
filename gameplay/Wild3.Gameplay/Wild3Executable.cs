@@ -420,6 +420,51 @@ public sealed class Wild3Executable
     /// <summary>All 45 retail UI palette-cycling channels decoded from <see cref="UiPaletteAnimAddress"/>.</summary>
     public IReadOnlyList<Wild3PaletteAnimChannel> UiPaletteAnimChannels { get; }
 
+    /// <summary>
+    /// Retail 4-Drifter 64×64 8bpp facial expression &amp; eye-blink tile sheets (<c>SCUS_972.03 0x00349640..0x00389640</c>,
+    /// 4 × 65,536 bytes = 16 tiles per Drifter, blitted onto <c>(0,0,64,64)</c> of <c>SYS/SYS.BIN</c> blocks 7–10 by
+    /// <c>0x001E0810</c> / <c>0x001E06E0</c>) and their shared 20-sequence expression timeline (<c>0x00389640</c>).
+    /// </summary>
+    public const uint DrifterFacialSheetsAddress = 0x00349640;
+    public const int DrifterFacialSheetBytes = 0x10000;
+    public const int DrifterFacialTileCount = 16;
+    public const uint DrifterFacialTimelineAddress = 0x00389640;
+    private readonly byte[][] _drifterFacialSheets;
+
+    /// <summary>Shared 20-sequence Drifter facial expression timeline decoded from <see cref="DrifterFacialTimelineAddress"/>.</summary>
+    public Wild3DynamicTextureSlot? DrifterFacialTimeline { get; }
+
+    /// <summary>
+    /// Decodes one 64×64 RGBA8 facial expression tile (<paramref name="tileIndex"/> in <c>0..15</c>) for Drifter
+    /// <paramref name="drifterIndex"/> (<c>0=Virginia, 1=Jet, 2=Clive, 3=Gallows</c>) from <c>SCUS_972.03 0x00349640</c>
+    /// paired with that Drifter's CSM1-unswizzled <c>SYS/SYS.BIN</c> palette (<c>6 + drifterIndex</c>).
+    /// </summary>
+    public byte[]? DecodeDrifterFacialTile(Wild3SysArchive sysArchive, int drifterIndex, int tileIndex)
+    {
+        if (drifterIndex < 0 || drifterIndex >= _drifterFacialSheets.Length) return null;
+        if (tileIndex < 0 || tileIndex >= DrifterFacialTileCount) return null;
+        byte[] sheet = _drifterFacialSheets[drifterIndex];
+        int tileOff = tileIndex * 4096;
+        if (tileOff + 4096 > sheet.Length) return null;
+        int palBase = (6 + drifterIndex) * 1024;
+        if (palBase + 1024 > sysArchive.PaletteBytes.Length) return null;
+
+        byte[] rgba = new byte[64 * 64 * 4];
+        for (int i = 0; i < 4096; i++)
+        {
+            int ci = sheet[tileOff + i];
+            int blk = ci & 0x18;
+            int phys = blk == 0x08 ? ci + 8 : blk == 0x10 ? ci - 8 : ci;
+            int p = palBase + phys * 4;
+            int d = i * 4;
+            rgba[d] = sysArchive.PaletteBytes[p];
+            rgba[d + 1] = sysArchive.PaletteBytes[p + 1];
+            rgba[d + 2] = sysArchive.PaletteBytes[p + 2];
+            rgba[d + 3] = (byte)Math.Min(255, sysArchive.PaletteBytes[p + 3] * 2);
+        }
+        return rgba;
+    }
+
     /// <summary>Resolves the retail Slot 0 <c>SYS/SYS.BIN</c> footstep <c>SShd</c> SFX ID for <paramref name="surfaceKind"/> (<c>0..7</c>).</summary>
     public int ResolveSurfaceFootstepSfx(int surfaceKind, bool sprinting, int stepParity)
     {
@@ -1044,6 +1089,44 @@ public sealed class Wild3Executable
         UiPaletteAnimChannels = uiPalAnimOff >= 0 && uiPalAnimOff < bytes.Length
             ? Wild3Map.ParsePaletteAnimChannels(bytes, uiPalAnimOff)
             : [];
+        _drifterFacialSheets = new byte[4][];
+        int faceBaseOff = OffsetOf(DrifterFacialSheetsAddress);
+        for (int d = 0; d < 4; d++)
+        {
+            int off = faceBaseOff + d * DrifterFacialSheetBytes;
+            _drifterFacialSheets[d] = faceBaseOff >= 0 && off + DrifterFacialSheetBytes <= bytes.Length
+                ? bytes.AsSpan(off, DrifterFacialSheetBytes).ToArray()
+                : [];
+        }
+        int faceTlOff = OffsetOf(DrifterFacialTimelineAddress);
+        if (faceTlOff >= 0 && faceTlOff + 0x60 <= bytes.Length)
+        {
+            int seqOff = (int)BinaryPrimitives.ReadUInt32LittleEndian(bytes.AsSpan(faceTlOff, 4));
+            int keyOff = (int)BinaryPrimitives.ReadUInt32LittleEndian(bytes.AsSpan(faceTlOff + 4, 4));
+            if (seqOff == 0x10 && keyOff == 0x60 && faceTlOff + keyOff < bytes.Length)
+            {
+                var seqs = new Wild3DynamicTextureSequence[20];
+                int maxKf = 0;
+                for (int s = 0; s < 20; s++)
+                {
+                    int so = faceTlOff + seqOff + s * 4;
+                    ushort cnt = BinaryPrimitives.ReadUInt16LittleEndian(bytes.AsSpan(so, 2));
+                    ushort start = BinaryPrimitives.ReadUInt16LittleEndian(bytes.AsSpan(so + 2, 2));
+                    seqs[s] = new Wild3DynamicTextureSequence(cnt, start);
+                    if (start + cnt > maxKf) maxKf = start + cnt;
+                }
+                var kfs = new Wild3DynamicTextureKeyframe[maxKf];
+                for (int k = 0; k < maxKf; k++)
+                {
+                    int ko = faceTlOff + keyOff + k * 4;
+                    if (ko + 4 > bytes.Length) break;
+                    ushort dur = BinaryPrimitives.ReadUInt16LittleEndian(bytes.AsSpan(ko, 2));
+                    ushort tile = BinaryPrimitives.ReadUInt16LittleEndian(bytes.AsSpan(ko + 2, 2));
+                    kfs[k] = new Wild3DynamicTextureKeyframe(dur, tile);
+                }
+                DrifterFacialTimeline = new Wild3DynamicTextureSlot(-1, 0, seqs, kfs);
+            }
+        }
         int formations = OffsetOf(FormationTableAddress);
         if (formations < 0 || formations + FormationCount * FormationBytes > bytes.Length)
             throw new InvalidDataException("The executable is too small to hold the table of battle formations.");

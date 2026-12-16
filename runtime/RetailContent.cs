@@ -722,6 +722,26 @@ public partial class RetailContent : Node
         return new Color(r0 / 255f, g0 / 255f, b0 / 255f, 1f);
     }
 
+    /// <summary>
+    /// Decodes and caches all 16 retail 64×64 RGBA8 facial expression &amp; eye-blink tiles for Drifter
+    /// <paramref name="drifterIndex"/> (<c>0=Virginia, 1=Jet, 2=Clive, 3=Gallows</c>) from
+    /// <c>SCUS_972.03 0x00349640..0x00389640</c> paired with <c>SYS/SYS.BIN</c> palettes 6–9.
+    /// </summary>
+    public Image?[] LoadDrifterFacialTiles(int drifterIndex)
+    {
+        if (drifterIndex < 0 || drifterIndex > 3) return [];
+        if (_drifterFacialTiles[drifterIndex] is { } cached) return cached;
+        if (Executable is not { } exe || SysArchive is not { } sys) return [];
+        var tiles = new Image?[Wild3Executable.DrifterFacialTileCount];
+        for (int t = 0; t < Wild3Executable.DrifterFacialTileCount; t++)
+        {
+            if (exe.DecodeDrifterFacialTile(sys, drifterIndex, t) is { Length: 64 * 64 * 4 } rgba)
+                tiles[t] = Image.CreateFromData(64, 64, false, Image.Format.Rgba8, rgba);
+        }
+        _drifterFacialTiles[drifterIndex] = tiles;
+        return tiles;
+    }
+
     /// <summary>Loads one crisp 64×64 Drifter anime face portrait from <c>SYS/SYS.BIN</c> blocks 7–10 (palettes 6–9, CSM1-unswizzled).</summary>
     public AtlasTexture? LoadPortraitTile(int slot)
     {
@@ -991,6 +1011,7 @@ public partial class RetailContent : Node
     private readonly Dictionary<int, Wild3SpriteAnimBank?> _battleSpriteBanks = [];
     private readonly ImageTexture?[] _battleChestTex = new ImageTexture?[4];
     private ArrayMesh[]? _battleChestFrames;
+    private readonly Image?[]?[] _drifterFacialTiles = new Image?[]?[4];
     private readonly ArrayMesh[]?[] _monsterIdleFrames = new ArrayMesh[]?[512];
     private readonly ArrayMesh[]?[] _monsterAttackFrames = new ArrayMesh[]?[512];
     private readonly ArrayMesh[]?[] _monsterHurtFrames = new ArrayMesh[]?[512];
@@ -2315,6 +2336,7 @@ public partial class RetailContent : Node
         _battleSpriteBanks.Clear();
         Array.Clear(_battleChestTex);
         _battleChestFrames = null;
+        Array.Clear(_drifterFacialTiles);
         Array.Clear(_monsterIdleFrames);
         Array.Clear(_monsterAttackFrames);
         Array.Clear(_monsterHurtFrames);

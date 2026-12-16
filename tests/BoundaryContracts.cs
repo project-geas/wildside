@@ -2409,6 +2409,29 @@ public partial class BoundaryContracts : Node
                 if (vm253.ActorFacing(2) != 90 || vm253.WaitFrames != 1 || vm253.CurrentBgmId != 0)
                     throw new InvalidOperationException($"Phase 253 EventVM mismatch: facing={vm253.ActorFacing(2)}, wait={vm253.WaitFrames}, bgm={vm253.CurrentBgmId}.");
             }
+            // Op 0x1D (act_face, SCUS_972.03 0x00176A90): sets facial expression sequence (0..19) via SetActorExpression
+            // without corrupting actor yaw facing.
+            {
+                var vmFace = new Wild3EventVm();
+                var hostFace = new RecordingHost();
+                var mFace = vmFace.Create(hostFace);
+                // 0x11 place(actor=7, rotY=1024), 0x1D act_face(actor=-100, seq=5), 0x1D act_face(actor=7, seq=9), 0x00 ret
+                byte[] faceBytes = [
+                    0x11, 7, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x00, 0x04, 0, 0, 0, 0,
+                    0x1D, 0x9C, 0xFF, 5, 0,
+                    0x1D, 7, 0, 9, 0,
+                    0x00
+                ];
+                var progFace = new ScriptProgram(Wild3EventVm.Name, "op1d_face", 0, faceBytes, [0], 0);
+                mFace.Start(progFace, 0);
+                mFace.Run();
+                if (vmFace.ActorExpression(-100) != 5 || vmFace.ActorExpression(7) != 9
+                    || vmFace.ActorFacing(7) != 1024
+                    || hostFace.Expressions.Count != 2
+                    || hostFace.Expressions[0] != (-100, 5)
+                    || hostFace.Expressions[1] != (7, 9))
+                    throw new InvalidOperationException($"Op 0x1D facial expression mismatch: exp(-100)={vmFace.ActorExpression(-100)} exp(7)={vmFace.ActorExpression(7)} yaw(7)={vmFace.ActorFacing(7)}.");
+            }
 
             // Phase 254: OpenLockedChest Duplicator-loot & 99-cap atomicity + invalid chest rejection without burning Duplicator.
             {
@@ -4639,6 +4662,8 @@ public partial class BoundaryContracts : Node
         public System.Collections.Generic.List<WildArmsMessage> Messages { get; } = [];
         public System.Collections.Generic.List<WildArmsSound> Sounds { get; } = [];
         public int BattlesStarted { get; private set; }
+        public System.Collections.Generic.List<(int Actor, int Sequence)> Expressions { get; } = [];
+        public void SetActorExpression(int actor, int expressionSequence) => Expressions.Add((actor, expressionSequence));
         public void ShowMessage(in WildArmsMessage message) => Messages.Add(message);
         public void WaitForMessage() { }
         public void PlaySound(in WildArmsSound sound) => Sounds.Add(sound);

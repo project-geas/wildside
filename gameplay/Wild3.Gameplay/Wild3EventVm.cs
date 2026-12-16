@@ -70,6 +70,7 @@ public sealed class Wild3EventVm
     private readonly List<int> _argFrames = [];
     private readonly List<Wild3EventActorPlacement> _placedActors = [];
     private readonly int[] _actorFacings = new int[128];
+    private readonly Dictionary<int, int> _actorExpressions = [];
     private readonly int[] _actorAnims = new int[128];
     private readonly bool[] _actorVisible = new bool[128];
     private readonly bool[] _actorMoving = new bool[128];
@@ -487,8 +488,11 @@ public sealed class Wild3EventVm
     /// <summary>Current dialogue speaker ID set by opcode <c>0x03</c>, or -1 if closed.</summary>
     public short CurrentSpeakerId => _speakerId;
 
-    /// <summary>Returns the most recent facing direction recorded for <paramref name="actorId"/> by opcode <c>0x1B</c>.</summary>
+    /// <summary>Returns the most recent facing yaw recorded for <paramref name="actorId"/> by placement/stage hooks.</summary>
     public int ActorFacing(int actorId) => actorId >= 0 && actorId < _actorFacings.Length ? _actorFacings[actorId] : 0;
+
+    /// <summary>Returns the most recent facial expression sequence set for <paramref name="actorId"/> by opcode <c>0x1D</c> (<c>0x00176A90</c>).</summary>
+    public int ActorExpression(int actorId) => _actorExpressions.TryGetValue(actorId, out int seq) ? seq : 0;
 
     private static int ResolveHookActorSlot(int rawActorId) =>
         rawActorId == -1 ? 0
@@ -652,6 +656,7 @@ public sealed class Wild3EventVm
         LastScriptActionTargetCount = 0;
         MaxCallDepth = 0;
         Array.Clear(_actorFacings);
+        _actorExpressions.Clear();
         Array.Clear(_actorAnims);
         Array.Clear(_actorVisible);
         Array.Clear(_actorMoving);
@@ -3994,10 +3999,12 @@ public sealed class Wild3EventVm
 
     private void OpActorFace(ScriptContext context)
     {
+        // Retail SCUS_972.03 0x00176A90: sets the actor's animated 64x64 facial expression sequence (0..19),
+        // dispatching Drifters (actor <= 0) to 0x001E0810 (0x00349640..0x00389640) and NPCs to 0x001E08E0 (Block 19).
         short actor = context.Reader.ReadInt16();
-        short direction = context.Reader.ReadInt16();
-        if (actor >= 0 && actor < _actorFacings.Length) _actorFacings[actor] = direction;
-        context.Host.FaceActor(actor, direction);
+        short expressionSequence = context.Reader.ReadInt16();
+        _actorExpressions[actor] = expressionSequence;
+        context.Host.SetActorExpression(actor, expressionSequence);
     }
 
     private void OpScreenOverlay(ScriptContext context)

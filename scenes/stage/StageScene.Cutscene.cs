@@ -108,6 +108,7 @@ public partial class StageScene
 
     private sealed class ActiveFacialBlit
     {
+        public int ActorId;
         public required MeshInstance3D Mesh;
         public required Wild3DynamicTextureSlot Slot;
         public required Image?[] Tiles;
@@ -147,6 +148,16 @@ public partial class StageScene
 
     /// <summary>Number of live <c>STG/STGMAP.BIN</c> block 18 (<c>0x00161EE0</c>) billboard sprite animation banks active in the current room.</summary>
     public int ActiveStageSpriteAnimCount => _stageSpriteAnims.Count;
+
+    /// <summary>Returns the active facial expression sequence (<c>0..19</c>) currently driving <paramref name="actorId"/>, or <c>-1</c> if none.</summary>
+    public int CurrentActorFacialSequence(int actorId)
+    {
+        int key = actorId == -100 ? 0 : actorId;
+        for (int i = 0; i < _actorFacialBlits.Count; i++)
+            if (_actorFacialBlits[i].ActorId == key || _actorFacialBlits[i].ActorId == actorId)
+                return _actorFacialBlits[i].Sequence;
+        return -1;
+    }
 
     private void ClearStagePaletteAnimations()
     {
@@ -501,6 +512,7 @@ public partial class StageScene
         host.ActorTrackRequested += HandleScriptActorTrack;
         host.ActorLookRequested += HandleScriptActorLook;
         host.ActorFaceRequested += HandleScriptActorFace;
+        host.ActorExpressionRequested += HandleScriptActorExpression;
         host.ActorAttachRequested += HandleScriptActorAttach;
         host.ActorScaleRequested += HandleScriptActorScale;
         host.ActorTimedRotateRequested += HandleScriptActorTimedRotate;
@@ -556,6 +568,8 @@ public partial class StageScene
             if (_field.Actors.TryGetValue("0", out Node3D? p0))
             {
                 _scriptActors[actorId] = p0;
+                int leader = actorId == 0 ? ActiveDrifterIndex() : 0;
+                AttachDrifterFacialBlitter(0, leader, p0);
                 return p0;
             }
             return null;
@@ -565,6 +579,7 @@ public partial class StageScene
             int partyIndex = -(actorId + 100); // 1, 2, 3
             Node3D drifterNode = SpawnScriptPartyDrifter(partyIndex);
             _scriptActors[actorId] = drifterNode;
+            AttachDrifterFacialBlitter(actorId, partyIndex, drifterNode);
             return drifterNode;
         }
 
@@ -669,6 +684,7 @@ public partial class StageScene
         npcMesh.SetSurfaceOverrideMaterial(0, liveMat);
         _actorFacialBlits.Add(new ActiveFacialBlit
         {
+            ActorId = actorId,
             Mesh = npcMesh,
             Slot = found,
             Tiles = tiles,
@@ -678,6 +694,84 @@ public partial class StageScene
             Sequence = 0,
             FrameCounter = 0,
         });
+    }
+
+    private void AttachDrifterFacialBlitter(int actorId, int drifterIndex, Node3D root, bool replaceExisting = false)
+    {
+        if (_content.Executable?.DrifterFacialTimeline is not { } timeline) return;
+        MeshInstance3D? mi = root.GetNodeOrNull<MeshInstance3D>("DrifterAvatar/RetailDrifterMesh")
+            ?? root.GetNodeOrNull<MeshInstance3D>("RetailDrifterMesh");
+        if (mi is null) return;
+        for (int i = _actorFacialBlits.Count - 1; i >= 0; i--)
+        {
+            if (ReferenceEquals(_actorFacialBlits[i].Mesh, mi))
+            {
+                if (!replaceExisting) return;
+                _actorFacialBlits.RemoveAt(i);
+            }
+        }
+        Image?[] tiles = _content.LoadDrifterFacialTiles(drifterIndex);
+        if (tiles.Length == 0 || tiles[0] is null) return;
+        if (_content.LoadDrifterTexture(drifterIndex)?.GetImage() is not { } srcImg) return;
+        Image baseImg = (Image)srcImg.Duplicate();
+        if (baseImg.GetFormat() != Image.Format.Rgba8) baseImg.Convert(Image.Format.Rgba8);
+        if (baseImg.GetWidth() < 64 || baseImg.GetHeight() < 64) return;
+        Image workImg = (Image)baseImg.Duplicate();
+        var liveTex = ImageTexture.CreateFromImage(workImg);
+        var liveMat = new StandardMaterial3D
+        {
+            AlbedoTexture = liveTex,
+            Roughness = 0.85f,
+            Metallic = 0f,
+            CullMode = BaseMaterial3D.CullModeEnum.Disabled,
+            TextureFilter = BaseMaterial3D.TextureFilterEnum.Linear,
+            Transparency = BaseMaterial3D.TransparencyEnum.AlphaScissor,
+            AlphaScissorThreshold = 0.35f,
+        };
+        mi.SetSurfaceOverrideMaterial(0, liveMat);
+        _actorFacialBlits.Add(new ActiveFacialBlit
+        {
+            ActorId = actorId,
+            Mesh = mi,
+            Slot = timeline,
+            Tiles = tiles,
+            BaseImage = baseImg,
+            WorkImage = workImg,
+            LiveTexture = liveTex,
+            Sequence = 0,
+            FrameCounter = 0,
+        });
+    }
+
+    private void HandleScriptActorExpression(int actorId, int expressionSequence)
+    {
+        Node3D? node = ResolveOrSpawnScriptActor(actorId);
+        if (node is null) return;
+        int lookupId = actorId == -100 ? 0 : actorId;
+        int seq = Math.Clamp(expressionSequence, 0, 19);
+        for (int i = 0; i < _actorFacialBlits.Count; i++)
+        {
+            ActiveFacialBlit fb = _actorFacialBlits[i];
+            if (fb.ActorId == lookupId || fb.ActorId == actorId)
+            {
+                fb.Sequence = seq;
+                fb.FrameCounter = 0;
+                fb.LastTile = -1;
+                return;
+            }
+        }
+    }
+
+    private void TickIdleStageNpcAnimations()
+    {
+        if (_scriptActors.Count == 0 || _scriptNpcFrames.Count == 0) return;
+        foreach (KeyValuePair<int, Node3D> kv in _scriptActors)
+        {
+            if (_actorTracks.ContainsKey(kv.Key)) continue;
+            if (!GodotObject.IsInstanceValid(kv.Value) || !kv.Value.Visible) continue;
+            if (_scriptNpcFrames.ContainsKey(kv.Value))
+                UpdateScriptActorMeshAnimation(kv.Key, kv.Value, walking: false);
+        }
     }
 
     private void TickActorFacialBlits()
@@ -1374,7 +1468,9 @@ public partial class StageScene
         else if (node.GetNodeOrNull<MeshInstance3D>("NpcMesh") is { } npcMi && _scriptNpcFrames.TryGetValue(node, out ArrayMesh[]? frames))
         {
             // the script's "play animation" picks the model's clip: animation n is the model's section 2n past its first
-            int clip = _actorTracks.TryGetValue(actorId, out ActiveActorTrack? clipTrack) ? clipTrack.CurrentAnim : 0;
+            int clip = _actorTracks.TryGetValue(actorId, out ActiveActorTrack? clipTrack) && clipTrack.CurrentAnim > 0
+                ? clipTrack.CurrentAnim
+                : (_scriptActorAnimId.TryGetValue(actorId, out int sa) ? sa : (_eventVm?.ActorAnimationId(actorId) ?? 0));
             if (clip > 0 && _map is not null && _scriptNpcModels.TryGetValue(node, out Wild3ActorModel model)
                 && _content.LoadSliceNpcFrames(_map, StageSlice, model.DrawSection, model.SkeletonSection, model.MeshSection,
                     model.AnimationSection + 2 * clip, model.TextureIndex) is { Length: > 0 } clipFrames)
@@ -1557,6 +1653,7 @@ public partial class StageScene
                 TickActorFacialBlits();
                 TickStagePaletteAnimations();
                 TickStageSpriteAnimations();
+                TickIdleStageNpcAnimations();
                 if (MathF.Abs(_eventVm.CameraFocalLength - prevFocal) > 1e-3f)
                 {
                     _fieldCameraFocal = _eventVm.CameraFocalLength;
