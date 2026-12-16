@@ -4845,34 +4845,39 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
         _transportMount3D = null;
         ActiveBattleMountName = "None";
 
-        // Distinct Filgaia steeds per drifter: Virginia (chestnut), Jet (palomino), Clive (black), Gallows (dappled white).
-        Color[] steedCoats = [new(0.60f, 0.34f, 0.18f), new(0.82f, 0.64f, 0.32f), new(0.22f, 0.20f, 0.24f), new(0.84f, 0.84f, 0.86f)];
+        // Retail BTL/BTLANM.BIN Slice 2 integrated 189–219-bone Horseback Rider+Steed rigs (SCUS_972.03 0x002E8EE8,
+        // sector 992) with each Drifter's own BTLANM steed coat (0/18/21/24), SYS[7..10] body, and SYS[11] ARM weapons.
         for (int i = 0; i < _partyDrifters3D.Count; i++)
         {
             Node3D d = _partyDrifters3D[i];
             if (d.GetNodeOrNull<Node3D>("BattleHorse3D") is { } oldHorse) oldHorse.QueueFree();
-            if (transport != Wild3Transport.Horse) continue;
-            var horse = new Node3D { Name = "BattleHorse3D" };
-            ArrayMesh[] horseFrames = _content.LoadStgObjFrames(7);
-            if (horseFrames.Length > 0)
+            if (d.GetNodeOrNull<MeshInstance3D>("RetailDrifterMesh") is { } dMi)
             {
-                ArrayMesh hm = horseFrames[0];
-                Aabb hb = hm.GetAabb();
-                float hs = 5.4f / MathF.Max(1f, hb.Size.Y);
-                horse.AddChild(new MeshInstance3D
+                ArrayMesh? targetMesh = transport == Wild3Transport.Horse
+                    ? (_content.LoadDrifterHorsebackBattleClipFrames(i, Wild3DrifterBattleClip.Idle) is { Length: > 0 } hb ? hb[0] : _content.LoadDrifterMesh(i))
+                    : _content.LoadDrifterMesh(i);
+                if (targetMesh is not null)
                 {
-                    Name = "RiggedHorseMesh",
-                    Mesh = hm,
-                    Scale = new Vector3(hs, hs, hs),
-                    Position = new Vector3(-hb.GetCenter().X * hs, -hb.Position.Y * hs, -hb.GetCenter().Z * hs),
-                    MaterialOverride = CreateCelMaterial(steedCoats[i % steedCoats.Length], 0.22f),
-                });
+                    Aabb bounds = targetMesh.GetAabb();
+                    float sc = DiscModelScale;
+                    Vector3 center = bounds.GetCenter();
+                    dMi.Mesh = targetMesh;
+                    dMi.Scale = new Vector3(sc, sc, sc);
+                    dMi.Position = new Vector3(-center.X * sc, -bounds.Position.Y * sc, -center.Z * sc);
+                }
             }
-            d.AddChild(horse);
+            if (d.GetNodeOrNull<Sprite3D>("StatusHalo") is { } halo)
+            {
+                float footH = i switch { 0 => 8.2f, 1 => 8.7f, 2 => 9.2f, _ => 9.7f };
+                halo.Position = new Vector3(0f, (transport == Wild3Transport.Horse ? 14.5f : footH) + 1.35f, 0f);
+            }
         }
         if (transport == Wild3Transport.Horse)
         {
             ActiveBattleMountName = "BattleHorse3D";
+            _camCurEye = new Vector3(0f, 16.5f, PartyRing + 46f);
+            _camCurLook = new Vector3(0f, 5.0f, 0f);
+            AimArenaCamera(_camCurEye, _camCurLook);
             return;
         }
         if (transport is Wild3Transport.Sandcraft or Wild3Transport.Lombardia)
@@ -5397,22 +5402,16 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                 oneShot = true;
                 oneShotProg = Math.Clamp(1f - (_muzzleFlashTimer / 0.28f), 0f, 0.999f);
             }
-            ArrayMesh[] dFrames = _content.LoadDrifterBattleClipFrames(meshIdx, activeClip);
+            bool horseback = Battle?.IsHorsebackBattle ?? false;
+            ArrayMesh[] dFrames = horseback
+                ? _content.LoadDrifterHorsebackBattleClipFrames(meshIdx, activeClip, stationary: Battle is { Outcome: not Wild3BattleOutcome.Ongoing })
+                : _content.LoadDrifterBattleClipFrames(meshIdx, activeClip);
             if (dFrames.Length > 0 && dMi is not null)
             {
                 int dfi = oneShot
                     ? (int)(oneShotProg * dFrames.Length)
-                    : ((int)(_reticleBobTime * 8f) + i * 2) % dFrames.Length;
+                    : ((int)(_reticleBobTime * (horseback ? 10f : 8f)) + i * 2) % dFrames.Length;
                 if (!ReferenceEquals(dMi.Mesh, dFrames[dfi])) dMi.Mesh = dFrames[dfi];
-            }
-            if (_partyDrifters3D[meshIdx].GetNodeOrNull<MeshInstance3D>("BattleHorse3D/RiggedHorseMesh") is { } bhMi)
-            {
-                ArrayMesh[] bhFrames = _content.LoadStgObjFrames(7);
-                if (bhFrames.Length > 1)
-                {
-                    int bhfi = ((int)(_reticleBobTime * 10f) + i * 2) % bhFrames.Length;
-                    if (!ReferenceEquals(bhMi.Mesh, bhFrames[bhfi])) bhMi.Mesh = bhFrames[bhfi];
-                }
             }
 
         }
@@ -5686,8 +5685,11 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                 Vector3 ahead = new Vector3(field.X - chooser.X, 0f, field.Z - chooser.Z);
                 ahead = ahead.LengthSquared() > 0.01f ? ahead.Normalized() : new Vector3(0f, 0f, -1f);
                 Vector3 right = ahead.Cross(Vector3.Up).Normalized();
-                desiredEye = chooser - ahead * 24f + right * 4.9f + Vector3.Up * 7.2f;
-                desiredLook = desiredEye + ahead * 10f - Vector3.Up * 0.77f;
+                bool hbCam = Battle?.IsHorsebackBattle ?? false;
+                desiredEye = hbCam
+                    ? chooser - ahead * 42f + right * 6.8f + Vector3.Up * 11.4f
+                    : chooser - ahead * 24f + right * 4.9f + Vector3.Up * 7.2f;
+                desiredLook = desiredEye + ahead * 10f - Vector3.Up * (hbCam ? 1.15f : 0.77f);
             }
             if (_actionCamTimer > 0f)
             {

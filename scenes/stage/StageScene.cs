@@ -1247,6 +1247,7 @@ public partial class StageScene : Node3D
                 var img = Image.CreateFromData(st.Width, st.Height, false, Image.Format.Rgba8, st.RgbaPixels);
                 fieldTextures[$"stage_tex_{st.Index}"] = ImageTexture.CreateFromImage(img);
             }
+            AttachStagePaletteAnimations(StageSlice, fieldTextures);
             IReadOnlyList<Wild3StageTexture> ranked = _map.DecodeStageTextures(StageSlice, 1);
             if (ranked.Count > 0 && fieldTextures.ContainsKey($"stage_tex_{ranked[0].Index}"))
                 groundTexKey = $"stage_tex_{ranked[0].Index}";
@@ -2865,6 +2866,13 @@ public partial class StageScene : Node3D
         foreach (Node child in playerNode.GetChildren())
             if (child is Node3D n3 && child.Name != "DrifterAvatar" && child.Name != "FieldTransportMount3D" && child.Name != "FieldToolEffect3D")
                 n3.Visible = false;
+        if (_content.World.ActiveTransport == Wild3Transport.Horse
+            && playerNode.GetNodeOrNull<MeshInstance3D>("FieldTransportMount3D/RiggedMountMesh") is { } horseMountMi
+            && _content.LoadDrifterHorseTexture(idx) is { } leaderSteedTex)
+        {
+            if (horseMountMi.MaterialOverride is StandardMaterial3D existingSteedMat)
+                existingSteedMat.AlbedoTexture = leaderSteedTex;
+        }
         if (avatar.GetNodeOrNull<MeshInstance3D>("RetailDrifterMesh") is { } mi
             && _content.LoadDrifterMesh(idx) is { } drifterMesh)
         {
@@ -2949,12 +2957,24 @@ public partial class StageScene : Node3D
                 ArrayMesh hm = horseFrames[0];
                 Aabb hb = hm.GetAabb();
                 float hs = 22f / MathF.Max(1f, hb.Size.Y);
+                StandardMaterial3D? steedMat = _content.LoadDrifterHorseTexture(ActiveDrifterIndex()) is { } steedTex
+                    ? new StandardMaterial3D
+                    {
+                        AlbedoTexture = steedTex,
+                        DiffuseMode = BaseMaterial3D.DiffuseModeEnum.Lambert,
+                        SpecularMode = BaseMaterial3D.SpecularModeEnum.Disabled,
+                        CullMode = BaseMaterial3D.CullModeEnum.Disabled,
+                        TextureFilter = BaseMaterial3D.TextureFilterEnum.Linear,
+                        Roughness = 1.0f,
+                    }
+                    : null;
                 mount.AddChild(new MeshInstance3D
                 {
                     Name = "RiggedMountMesh",
                     Mesh = hm,
                     Scale = new Vector3(hs, hs, hs),
                     Position = new Vector3(-hb.GetCenter().X * hs, -hb.Position.Y * hs, -hb.GetCenter().Z * hs),
+                    MaterialOverride = steedMat,
                 });
             }
         }
@@ -6133,6 +6153,7 @@ public partial class StageScene : Node3D
 
     public override void _ExitTree()
     {
+        ClearStagePaletteAnimations();
         _audio?.StopMusic();
         _bustTextures.Clear();
     }

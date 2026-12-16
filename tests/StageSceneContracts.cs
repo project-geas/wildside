@@ -425,7 +425,9 @@ public partial class StageSceneContracts : Node
                 if (!nameEntered)
                     throw new InvalidOperationException("D50's script never opened Enter Name (subsystem 0) after the Character Selection, as retail does.");
                 await Frames(10);
-                GD.Print($"NEWGAME_SCRIPT_PROLOGUE: stage={ngScene.StageName} slice={ngScene.StageSlice} party={ngContent.World.Party.Count}");
+                GD.Print($"NEWGAME_SCRIPT_PROLOGUE: stage={ngScene.StageName} slice={ngScene.StageSlice} party={ngContent.World.Party.Count} palAnims={ngScene.ActiveStagePaletteAnimCount}");
+                if (ngScene.ActiveStagePaletteAnimCount < 1)
+                    throw new InvalidOperationException($"Expected active Block 20 palette-cycling animations in d01.bin slice {ngScene.StageSlice}, got {ngScene.ActiveStagePaletteAnimCount}.");
                 // room 7's cutscene ends with Virginia where its warp stood her, the north door (328, -70, 525), and the
                 // field's camera on her from above, as the longplay's field opens (577 s)
                 await Frames(20);
@@ -2413,23 +2415,23 @@ public partial class StageSceneContracts : Node
             }
             content.World.RestAtInn();
 
-            // Live Horseback battle mount animation audit (STG/STGOBJ.BIN RiggedHorseMesh)
+            // Live Horseback battle rig animation audit (BTL/BTLANM.BIN Slice 2 integrated 3-surface Steed+Body+ARMs mesh)
             content.World.UnlockTransport(Wild3Transport.Horse);
             content.World.SetTransport(Wild3Transport.Horse);
             battleScene.StartEncounter(120);
             var seenBattleHorseMeshes = new System.Collections.Generic.HashSet<Mesh>();
-            var battleHorseNode = battleScene.FindChild("RiggedHorseMesh", recursive: true, owned: false) as MeshInstance3D;
-            // the horse animates by time, not by frame: watch until a second frame shows, for up to two seconds
+            var battleHorseNode = battleScene.FindChild("RetailDrifterMesh", recursive: true, owned: false) as MeshInstance3D;
+            // the horseback rig animates by time, not by frame: watch until a second 3-surface frame shows, for up to two seconds
             var horseClock = System.Diagnostics.Stopwatch.StartNew();
             while (seenBattleHorseMeshes.Count < 2 && horseClock.ElapsedMilliseconds < 2000)
             {
                 await Frames(1);
-                if (battleHorseNode is { Visible: true, Mesh: not null })
+                if (battleHorseNode is { Visible: true, Mesh: not null } && battleHorseNode.Mesh.GetSurfaceCount() == 3)
                     seenBattleHorseMeshes.Add(battleHorseNode.Mesh);
             }
             GD.Print($"LIVE_HORSE_AUDIT: uniqueBattleHorseMeshes={seenBattleHorseMeshes.Count}");
             if (seenBattleHorseMeshes.Count < 2)
-                throw new InvalidOperationException($"Live BattleScene did not animate RiggedHorseMesh within two seconds (unique={seenBattleHorseMeshes.Count}).");
+                throw new InvalidOperationException($"Live BattleScene did not animate 3-surface BTLANM Slice 2 Horseback RetailDrifterMesh within two seconds (unique={seenBattleHorseMeshes.Count}).");
             content.World.SetTransport(Wild3Transport.Foot);
 
             // Battle Item command (index 9: Revive Fruit -> Heal Berry) contract.
@@ -2836,6 +2838,13 @@ public partial class StageSceneContracts : Node
             battleScene.StartEncounter(98);
             if (battleScene.ActiveBattleMountName != "BattleHorse3D")
                 throw new InvalidOperationException($"Expected BattleHorse3D, got {battleScene.ActiveBattleMountName}.");
+            if (_capture.Length != 0)
+            {
+                await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+                await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+                await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+                SaveScreen(Path.Combine(_capture, "horseback_battle.png"));
+            }
             content.World.UnlockTransport(Wild3Transport.Sandcraft);
             content.World.SetTransport(Wild3Transport.Sandcraft);
             battleScene.StartEncounter(98);
@@ -3242,6 +3251,19 @@ public partial class StageSceneContracts : Node
                 Image?[] blk19Tiles = rc.LoadSliceDynamicTextureTiles(map17, 910, 0, 0);
                 if (blk19Tiles.Length != 16 || blk19Tiles[0] is null || blk19Tiles[15] is null || blk19Tiles[0]!.GetWidth() != 64 || blk19Tiles[0]!.GetHeight() != 64)
                     throw new InvalidOperationException("RetailContent.LoadSliceDynamicTextureTiles(910, 0) failed.");
+                if (rc.LoadDrifterArmsTexture() is not { } armsTex || armsTex.GetWidth() != 256 || armsTex.GetHeight() != 256)
+                    throw new InvalidOperationException("RetailContent.LoadDrifterArmsTexture() failed.");
+                for (int d = 0; d < 4; d++)
+                {
+                    if (rc.LoadDrifterHorseTexture(d) is not { } hTex || hTex.GetWidth() != 128 || hTex.GetHeight() != 128)
+                        throw new InvalidOperationException($"RetailContent.LoadDrifterHorseTexture({d}) failed.");
+                    if (rc.LoadDrifterMesh(d) is not { } fm || fm.GetSurfaceCount() != 2)
+                        throw new InvalidOperationException($"Foot Drifter {d} expected 2 surfaces (Body+ARMs), got {rc.LoadDrifterMesh(d)?.GetSurfaceCount()}.");
+                    ArrayMesh[] hbIdle = rc.LoadDrifterHorsebackBattleClipFrames(d, Wild3DrifterBattleClip.Idle);
+                    ArrayMesh[] hbShoot = rc.LoadDrifterHorsebackBattleClipFrames(d, Wild3DrifterBattleClip.Shoot);
+                    if (hbIdle.Length < 4 || hbIdle[0].GetSurfaceCount() != 3 || hbShoot.Length < 4 || hbShoot[0].GetSurfaceCount() != 3)
+                        throw new InvalidOperationException($"Horseback Drifter {d} expected 3-surface (Steed+Body+ARMs) clips, got idle={hbIdle.Length}/{hbIdle.FirstOrDefault()?.GetSurfaceCount()} shoot={hbShoot.Length}/{hbShoot.FirstOrDefault()?.GetSurfaceCount()}.");
+                }
             }
 
             GD.Print("STAGE_SCENE_CONTRACTS_OK: the colour table, the stage containers, the world map and the field the game enters read from the installed disc");

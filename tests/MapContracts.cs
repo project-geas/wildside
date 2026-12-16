@@ -549,7 +549,89 @@ public partial class MapContracts : Node
                 if (map.DecodeDynamicTextureTile(map.Slices[910], 0, t, 0) is not { Length: 64 * 64 * 4 })
                     throw new InvalidOperationException($"Slice 910 Block 19 64x64 tile {t} failed to decode.");
 
-            GD.Print($"MAP_CONTRACTS_OK: {map.Slices.Count} map slices ({tintedSlices} char-tinted, {objectTintedSlices} obj-tinted, {screenTintedSlices} screen-tinted, {fogSlices} fog, {yawSlices} yaw-angled, {floorSlices} floor-numbered, {blk17ValidTracks} blk17-anims, {blk19Slots} blk19-sheets), the world map's {cells.Count} cells, {descriptors.Count} stage descriptors, {objects.Count} objects, {withCells} slices with cells and {withMesh} meshes read from the installed disc");
+            // Retail BTL/BTLANM.BIN sector table (SCUS_972.03 0x002E8EE8: Foot 0..801, Vehicle 801..992, Horseback 992..1874),
+            // 4 Drifter steed coats (HeaderSlots 0/18/21/24), SYS[11]+pal10 ARM weapons, and all 44 Horseback battle clips.
+            if (executable.BattleAnimSectors(0) != (0, 801)
+                || executable.BattleAnimSectors(1) != (801, 992)
+                || executable.BattleAnimSectors(2) != (992, 1874))
+                throw new InvalidOperationException("Retail 0x002E8EE8 BTL/BTLANM.BIN slice sector table mismatch.");
+            var sysArc = new Wild3SysArchive(File.ReadAllBytes(Path.Combine(root, "disc", Wild3SysArchive.File)));
+            if (sysArc.DecodeDrifterArmsTextureRgba().Length != 256 * 256 * 4)
+                throw new InvalidOperationException("SYS/SYS.BIN block 11 + palette 10 ARM weapon texture failed to decode.");
+            using (FileStream btlAnmFs = File.OpenRead(Path.Combine(root, "disc", Wild3BattleEffectArchive.BattleEffectFile)))
+            using (FileStream j00Fs = File.OpenRead(Path.Combine(root, "disc", "SYS", "J00.BIN")))
+            {
+                var btlEff = new Wild3BattleEffectArchive(btlAnmFs);
+                for (int d = 0; d < 4; d++)
+                {
+                    if (btlEff.DecodeDrifterHorseTexture(btlAnmFs, d) is not { Width: 128, Height: 128 } ht || ht.RgbaPixels.Length != 128 * 128 * 4)
+                        throw new InvalidOperationException($"BTL/BTLANM.BIN Drifter {d} steed texture failed to decode.");
+                }
+                if (Wild3MonsterArchive.MapFootToHorsebackBattleClip(Wild3DrifterBattleClip.Idle) != 0
+                    || Wild3MonsterArchive.MapFootToHorsebackBattleClip(Wild3DrifterBattleClip.Idle, stationary: true) != 1
+                    || Wild3MonsterArchive.MapFootToHorsebackBattleClip(Wild3DrifterBattleClip.Hurt) != 3
+                    || Wild3MonsterArchive.MapFootToHorsebackBattleClip(Wild3DrifterBattleClip.Shoot) != 4
+                    || Wild3MonsterArchive.MapFootToHorsebackBattleClip(Wild3DrifterBattleClip.Victory) != 6
+                    || Wild3MonsterArchive.MapFootToHorsebackBattleClip(Wild3DrifterBattleClip.Arcana) != 7
+                    || Wild3MonsterArchive.MapFootToHorsebackBattleClip(Wild3DrifterBattleClip.Ready) != 8
+                    || Wild3MonsterArchive.MapFootToHorsebackBattleClip(Wild3DrifterBattleClip.LowHp) != 9
+                    || Wild3MonsterArchive.MapFootToHorsebackBattleClip(Wild3DrifterBattleClip.Dodge) != 10)
+                    throw new InvalidOperationException("SCUS_972.03 0x004DB010 Foot->Horseback clip translation mismatch.");
+                int hbDecoded = 0;
+                for (int d = 0; d < 4; d++)
+                {
+                    Wild3MonsterMesh[] foot = Wild3MonsterArchive.DecodeDrifterBattleClip(j00Fs, btlAnmFs, d, Wild3DrifterBattleClip.Idle, sampleCount: 1);
+                    if (foot.Length == 0 || !foot[0].Vertices.Any(v => v.TextureSlot == 0) || !foot[0].Vertices.Any(v => v.TextureSlot == 1))
+                        throw new InvalidOperationException($"Foot Drifter {d} missing multi-material Body(0)+ARMs(1) texture slots.");
+                    for (int c = 0; c < 11; c++)
+                    {
+                        Wild3MonsterMesh[] hb = Wild3MonsterArchive.DecodeDrifterHorsebackBattleClip(executable, btlAnmFs, d, c, sampleCount: 1);
+                        if (hb.Length == 0 || hb[0].TriangleCount == 0)
+                            throw new InvalidOperationException($"Horseback Drifter {d} clip {c} failed to decode.");
+                        if (c == 0 && (!hb[0].Vertices.Any(v => v.TextureSlot == 0) || !hb[0].Vertices.Any(v => v.TextureSlot == 1) || !hb[0].Vertices.Any(v => v.TextureSlot == 2)))
+                            throw new InvalidOperationException($"Horseback Drifter {d} missing Steed(0)+Body(1)+ARMs(2) texture slots.");
+                        hbDecoded++;
+                    }
+                }
+                if (hbDecoded != 44)
+                    throw new InvalidOperationException($"Expected 44/44 Horseback clips, got {hbDecoded}.");
+            }
+
+            // Retail STG/STGMAP.BIN Block 20 live 60Hz stage palette-cycling animations (SCUS_972.03 0x00163050..0x0014C440):
+            // 951/962 slices with active texture bindings, 985 texture bindings, 20,135 channels, 222,759 keyframes.
+            int blk20Slices = 0, blk20Bindings = 0, blk20Channels = 0, blk20Kfs = 0;
+            foreach (Wild3MapSlice s in map.Slices)
+            {
+                IReadOnlyList<Wild3StagePaletteAnim> panims = map.StagePaletteAnimations(s);
+                if (panims.Count > 0) blk20Slices++;
+                blk20Bindings += panims.Count;
+                foreach (Wild3StagePaletteAnim pa in panims)
+                {
+                    blk20Channels += pa.Channels.Count;
+                    foreach (Wild3PaletteAnimChannel ch in pa.Channels)
+                        blk20Kfs += ch.Keyframes.Count;
+                }
+            }
+            if (blk20Slices != 951 || blk20Bindings != 985 || blk20Channels < 19000 || blk20Kfs < 200000)
+                throw new InvalidOperationException($"STG/STGMAP.BIN Block 20 mismatch: slices={blk20Slices} bindings={blk20Bindings} ch={blk20Channels} kfs={blk20Kfs}.");
+            // Verify Gob's Hideout room 7 (slice 7, tex 11) renders distinct animated RGBA frames at 60Hz.
+            IReadOnlyList<Wild3StagePaletteAnim> s7Anims = map.StagePaletteAnimations(map.Slices[7]);
+            if (s7Anims.Count != 1 || s7Anims[0].TextureIndex != 11
+                || !map.TryReadStageTextureIndexed(7, 11, out int s7W, out int s7H, out byte[] s7Raw, out byte[] s7Pal))
+                throw new InvalidOperationException("Slice 7 Block 20 palette-cycling texture 11 failed to decode.");
+            if (s7Anims[0].Channels.Count != 21 || s7Anims[0].Channels[0].ColorIndex != 2 || s7Anims[0].Channels[0].Keyframes.Count != 11)
+                throw new InvalidOperationException($"Slice 7 Block 20 header mismatch: ch={s7Anims[0].Channels.Count}.");
+            var sample0 = Wild3Map.SamplePaletteAnimChannel(s7Anims[0].Channels[0], 0);
+            var sample58 = Wild3Map.SamplePaletteAnimChannel(s7Anims[0].Channels[0], 58);
+            if (sample0 != (0, 0x80, 0x80, 0x80) || sample58 != (5, 0xF8, 0xF8, 0xF8))
+                throw new InvalidOperationException($"Slice 7 Block 20 glint timeline mismatch: f0={sample0} f58={sample58}.");
+            byte[] f0 = new byte[s7W * s7H * 4], f58 = new byte[s7W * s7H * 4];
+            Wild3Map.RenderStagePaletteAnimFrame(s7Raw, s7Pal, s7Anims[0], 0, f0);
+            Wild3Map.RenderStagePaletteAnimFrame(s7Raw, s7Pal, s7Anims[0], 58, f58);
+            if (f0.AsSpan().SequenceEqual(f58))
+                throw new InvalidOperationException("Slice 7 Block 20 palette-cycling frame 0 and peak frame 58 produced identical pixels.");
+
+            GD.Print($"MAP_CONTRACTS_OK: {map.Slices.Count} map slices ({tintedSlices} char-tinted, {objectTintedSlices} obj-tinted, {screenTintedSlices} screen-tinted, {fogSlices} fog, {yawSlices} yaw-angled, {floorSlices} floor-numbered, {blk17ValidTracks} blk17-anims, {blk19Slots} blk19-sheets, {blk20Slices} blk20-pal-anims), 44 horseback clips, the world map's {cells.Count} cells, {descriptors.Count} stage descriptors, {objects.Count} objects, {withCells} slices with cells and {withMesh} meshes read from the installed disc");
             GetTree().Quit(0);
         }
         catch (Exception error)

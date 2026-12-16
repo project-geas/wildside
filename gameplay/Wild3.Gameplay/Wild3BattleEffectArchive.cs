@@ -73,6 +73,25 @@ public sealed class Wild3BattleEffectArchive
         Textures = textures;
     }
 
+    /// <summary>
+    /// Retail <c>BTL/BTLANM.BIN</c> header slots for the 4 Drifters' individual 128×128 8bpp steed coats
+    /// (<c>SCUS_972.03 0x00166B98..0x00166D3C</c>: 0=Virginia snow-white, 18=Jet chestnut, 21=Clive dark bay w/ blaze, 24=Gallows blue-black).
+    /// </summary>
+    public static readonly int[] DrifterHorseHeaderSlots = [0, 18, 21, 24];
+
+    /// <summary>Decodes the retail 128×128 8bpp steed texture for Drifter <paramref name="drifterIndex"/> (0..3) from <c>BTL/BTLANM.BIN</c>.</summary>
+    public (int Width, int Height, byte[] RgbaPixels)? DecodeDrifterHorseTexture(Stream stream, int drifterIndex)
+    {
+        if (drifterIndex < 0 || drifterIndex >= DrifterHorseHeaderSlots.Length) return null;
+        int wantSlot = DrifterHorseHeaderSlots[drifterIndex];
+        for (int i = 0; i < Textures.Count; i++)
+        {
+            if (Textures[i].HeaderSlot == wantSlot)
+                return DecodeTexture(stream, i);
+        }
+        return null;
+    }
+
     /// <summary>Decodes 8bpp texture <paramref name="textureIndex"/> into RGBA8 pixels.</summary>
     public (int Width, int Height, byte[] RgbaPixels)? DecodeTexture(Stream stream, int textureIndex)
     {

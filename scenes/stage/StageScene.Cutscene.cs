@@ -118,7 +118,87 @@ public partial class StageScene
         public int FrameCounter;
         public int LastTile = -1;
     }
+    private sealed class ActiveStagePaletteAnim
+    {
+        public Wild3StagePaletteAnim Anim;
+        public int Width;
+        public int Height;
+        public byte[] RawIndices = [];
+        public byte[] BaseLogicalPalette = [];
+        public byte[] RgbaScratch = [];
+        public Image WorkImage = null!;
+        public ImageTexture LiveTexture = null!;
+        public int[] LastSteps = [];
+        public int FrameCounter;
+    }
+
     private readonly List<ActiveFacialBlit> _actorFacialBlits = [];
+    private readonly List<ActiveStagePaletteAnim> _stagePaletteAnims = [];
+
+    private void ClearStagePaletteAnimations() => _stagePaletteAnims.Clear();
+
+    private void AttachStagePaletteAnimations(int sliceIndex, Godot.Collections.Dictionary fieldTextures)
+    {
+        _stagePaletteAnims.Clear();
+        if (_map is null || sliceIndex < 0 || sliceIndex >= _map.Slices.Count) return;
+        IReadOnlyList<Wild3StagePaletteAnim> anims = _map.StagePaletteAnimations(_map.Slices[sliceIndex]);
+        if (anims.Count == 0) return;
+        foreach (Wild3StagePaletteAnim anim in anims)
+        {
+            string key = $"stage_tex_{anim.TextureIndex}";
+            if (!fieldTextures.TryGetValue(key, out Variant texVar) || texVar.AsGodotObject() is not ImageTexture liveTex)
+                continue;
+            if (!_map.TryReadStageTextureIndexed(sliceIndex, anim.TextureIndex, out int w, out int h, out byte[] raw, out byte[] basePal))
+                continue;
+            var scratch = new byte[w * h * 4];
+            Wild3Map.RenderStagePaletteAnimFrame(raw, basePal, anim, 0, scratch);
+            Image workImg = Image.CreateFromData(w, h, false, Image.Format.Rgba8, scratch);
+            liveTex.Update(workImg);
+            var lastSteps = new int[anim.Channels.Count];
+            for (int c = 0; c < anim.Channels.Count; c++)
+                lastSteps[c] = Wild3Map.SamplePaletteAnimChannel(anim.Channels[c], 0).StepIndex;
+            _stagePaletteAnims.Add(new ActiveStagePaletteAnim
+            {
+                Anim = anim,
+                Width = w,
+                Height = h,
+                RawIndices = raw,
+                BaseLogicalPalette = basePal,
+                RgbaScratch = scratch,
+                WorkImage = workImg,
+                LiveTexture = liveTex,
+                LastSteps = lastSteps,
+                FrameCounter = 0,
+            });
+        }
+    }
+
+    private void TickStagePaletteAnimations()
+    {
+        for (int i = _stagePaletteAnims.Count - 1; i >= 0; i--)
+        {
+            ActiveStagePaletteAnim pa = _stagePaletteAnims[i];
+            if (!GodotObject.IsInstanceValid(pa.LiveTexture)) { _stagePaletteAnims.RemoveAt(i); continue; }
+            int frame = ++pa.FrameCounter;
+            bool changed = false;
+            for (int c = 0; c < pa.Anim.Channels.Count; c++)
+            {
+                int step = Wild3Map.SamplePaletteAnimChannel(pa.Anim.Channels[c], frame).StepIndex;
+                if (step != pa.LastSteps[c])
+                {
+                    pa.LastSteps[c] = step;
+                    changed = true;
+                }
+            }
+            if (!changed) continue;
+            Wild3Map.RenderStagePaletteAnimFrame(pa.RawIndices, pa.BaseLogicalPalette, pa.Anim, frame, pa.RgbaScratch);
+            pa.WorkImage.SetData(pa.Width, pa.Height, false, Image.Format.Rgba8, pa.RgbaScratch);
+            pa.LiveTexture.Update(pa.WorkImage);
+        }
+    }
+
+    /// <summary>Number of live 60Hz <c>STG/STGMAP.BIN</c> block 20 stage palette-cycling textures active in the current room.</summary>
+    public int ActiveStagePaletteAnimCount => _stagePaletteAnims.Count;
     public int ActiveFacialBlitCount => _actorFacialBlits.Count;
     private readonly Dictionary<int, Color> _actorLight = [];
 
@@ -1392,6 +1472,7 @@ public partial class StageScene
                 float prevFocal = _eventVm.CameraFocalLength;
                 _eventVm.TickActiveHooks(_eventHost);
                 TickActorFacialBlits();
+                TickStagePaletteAnimations();
                 if (MathF.Abs(_eventVm.CameraFocalLength - prevFocal) > 1e-3f)
                 {
                     _fieldCameraFocal = _eventVm.CameraFocalLength;

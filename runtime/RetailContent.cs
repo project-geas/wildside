@@ -607,6 +607,38 @@ public partial class RetailContent : Node
         return rgba.Length >= 256 * 256 * 4 ? CreateRgbaTexture(256, 256, rgba) : null;
     }
 
+    /// <summary>
+    /// Decodes and caches the shared 256×256 retail 8bpp ARM weapon texture sheet (<c>SYS/SYS.BIN</c> block 11, palette 10)
+    /// used by <c>TextureSlot 1</c> on Foot Drifters and <c>TextureSlot 2</c> on Horseback Drifters.
+    /// </summary>
+    public ImageTexture? LoadDrifterArmsTexture()
+    {
+        if (_drifterArmsTex is not null) return _drifterArmsTex;
+        if (SysArchive is not { } sys) return null;
+        byte[] rgba = sys.DecodeDrifterArmsTextureRgba();
+        if (rgba.Length < 256 * 256 * 4) return null;
+        _drifterArmsTex = CreateRgbaTexture(256, 256, rgba);
+        return _drifterArmsTex;
+    }
+
+    /// <summary>
+    /// Decodes and caches Drifter <paramref name="drifterIndex"/>'s retail 128×128 8bpp steed coat texture from
+    /// <c>BTL/BTLANM.BIN</c> (<c>HeaderSlot 0/18/21/24</c>: Virginia snow-white, Jet chestnut, Clive dark bay w/ blaze, Gallows blue-black).
+    /// </summary>
+    public ImageTexture? LoadDrifterHorseTexture(int drifterIndex)
+    {
+        if (drifterIndex < 0 || drifterIndex > 3) return null;
+        if (_drifterHorseTex[drifterIndex] is { } cached) return cached;
+        if (BattleEffects is not { } eff) return null;
+        string path = Path.Combine(GlobalRoot, RetailInstallation.DiscFolder, Wild3BattleEffectArchive.BattleEffectFile);
+        if (!File.Exists(path)) return null;
+        using FileStream stream = File.OpenRead(path);
+        if (eff.DecodeDrifterHorseTexture(stream, drifterIndex) is not { } tex) return null;
+        ImageTexture imgTex = CreateRgbaTexture(tex.Width, tex.Height, tex.RgbaPixels);
+        _drifterHorseTex[drifterIndex] = imgTex;
+        return imgTex;
+    }
+
     /// <summary>Loads one crisp 64×64 Drifter anime face portrait from <c>SYS/SYS.BIN</c> blocks 7–10 (palettes 6–9, CSM1-unswizzled).</summary>
     public AtlasTexture? LoadPortraitTile(int slot)
     {
@@ -867,6 +899,11 @@ public partial class RetailContent : Node
     private readonly ArrayMesh[]?[] _drifterIdleFrames = new ArrayMesh[]?[4];
     private readonly ArrayMesh[]?[] _drifterRunFrames = new ArrayMesh[]?[4];
     private readonly ArrayMesh[]?[,] _drifterBattleClips = new ArrayMesh[]?[4, 18];
+    private readonly ArrayMesh[]?[,] _drifterHorsebackClips = new ArrayMesh[]?[4, 11];
+    private ImageTexture? _drifterArmsTex;
+    private StandardMaterial3D? _drifterArmsMat;
+    private readonly ImageTexture?[] _drifterHorseTex = new ImageTexture?[4];
+    private readonly StandardMaterial3D?[] _drifterHorseMat = new StandardMaterial3D?[4];
     private readonly ArrayMesh[]?[] _monsterIdleFrames = new ArrayMesh[]?[512];
     private readonly ArrayMesh[]?[] _monsterAttackFrames = new ArrayMesh[]?[512];
     private readonly ArrayMesh[]?[] _monsterHurtFrames = new ArrayMesh[]?[512];
@@ -908,38 +945,127 @@ public partial class RetailContent : Node
         return buf;
     }
 
-    private static ArrayMesh BuildDrifterArrayMesh(Wild3MonsterMesh m, Material? mat)
+    private StandardMaterial3D CreateDrifterSurfaceMaterial(Texture2D? texture) => new()
     {
-        var positions = new Vector3[m.Vertices.Length];
-        var normals = new Vector3[m.Vertices.Length];
-        var uvs = new Vector2[m.Vertices.Length];
-        for (int i = 0; i < m.Vertices.Length; i++)
+        AlbedoTexture = texture,
+        DiffuseMode = BaseMaterial3D.DiffuseModeEnum.Lambert,
+        SpecularMode = BaseMaterial3D.SpecularModeEnum.Disabled,
+        CullMode = BaseMaterial3D.CullModeEnum.Disabled,
+        Transparency = BaseMaterial3D.TransparencyEnum.Disabled,
+        TextureFilter = BaseMaterial3D.TextureFilterEnum.Linear,
+        Roughness = 1.0f,
+    };
+
+    private Material? LoadDrifterArmsMaterial() =>
+        _drifterArmsMat ??= (LoadDrifterArmsTexture() is { } tex ? CreateDrifterSurfaceMaterial(tex) : null);
+
+    private Material? LoadDrifterHorseMaterial(int drifterIndex)
+    {
+        if (drifterIndex < 0 || drifterIndex > 3) return null;
+        return _drifterHorseMat[drifterIndex] ??= (LoadDrifterHorseTexture(drifterIndex) is { } tex ? CreateDrifterSurfaceMaterial(tex) : null);
+    }
+
+    private Material?[] LoadDrifterFootMaterials(int drifterIndex, Material? bodyMat)
+    {
+        Material? armsMat = LoadDrifterArmsMaterial();
+        return armsMat is not null ? [bodyMat, armsMat] : [bodyMat];
+    }
+
+    private Material?[] LoadDrifterHorsebackMaterials(int drifterIndex, Material? bodyMat)
+    {
+        Material? horseMat = LoadDrifterHorseMaterial(drifterIndex) ?? bodyMat;
+        Material? armsMat = LoadDrifterArmsMaterial() ?? bodyMat;
+        return [horseMat, bodyMat, armsMat];
+    }
+
+    private static ArrayMesh BuildDrifterArrayMesh(Wild3MonsterMesh m, params Material?[] slotMaterials)
+    {
+        int maxSlot = 0;
+        if (slotMaterials.Length > 1)
         {
-            Wild3MonsterVertex v = m.Vertices[i];
-            positions[i] = new Vector3(v.X, v.Y, v.Z);
-            normals[i] = new Vector3(v.Nx, v.Ny, v.Nz);
-            uvs[i] = new Vector2(v.U, v.V);
+            for (int i = 0; i < m.Vertices.Length; i++)
+                if (m.Vertices[i].TextureSlot > maxSlot) maxSlot = m.Vertices[i].TextureSlot;
         }
-        var arrays = new Godot.Collections.Array();
-        arrays.Resize((int)Mesh.ArrayType.Max);
-        arrays[(int)Mesh.ArrayType.Vertex] = positions;
-        arrays[(int)Mesh.ArrayType.Normal] = normals;
-        arrays[(int)Mesh.ArrayType.TexUV] = uvs;
-        // The console lights a model by its corners' normals and draws both sides alike, so a triangle's winding never
-        // darkens it. Godot lights a triangle seen from behind with its normals reversed and takes counter-clockwise triangles as
-        // their front: every triangle is wound counter-clockwise about its corners' normals, so each is lit by the disc's normals.
-        int[] indices = (int[])m.Indices.Clone();
-        for (int t = 0; t + 2 < indices.Length; t += 3)
+
+        if (maxSlot == 0 || slotMaterials.Length <= 1)
         {
-            Vector3 a = positions[indices[t]], b = positions[indices[t + 1]], c = positions[indices[t + 2]];
-            Vector3 corners = normals[indices[t]] + normals[indices[t + 1]] + normals[indices[t + 2]];
-            if ((b - a).Cross(c - a).Dot(corners) < 0f) (indices[t + 1], indices[t + 2]) = (indices[t + 2], indices[t + 1]);
+            var positions = new Vector3[m.Vertices.Length];
+            var normals = new Vector3[m.Vertices.Length];
+            var uvs = new Vector2[m.Vertices.Length];
+            for (int i = 0; i < m.Vertices.Length; i++)
+            {
+                Wild3MonsterVertex v = m.Vertices[i];
+                positions[i] = new Vector3(v.X, v.Y, v.Z);
+                normals[i] = new Vector3(v.Nx, v.Ny, v.Nz);
+                uvs[i] = new Vector2(v.U, v.V);
+            }
+            var arrays = new Godot.Collections.Array();
+            arrays.Resize((int)Mesh.ArrayType.Max);
+            arrays[(int)Mesh.ArrayType.Vertex] = positions;
+            arrays[(int)Mesh.ArrayType.Normal] = normals;
+            arrays[(int)Mesh.ArrayType.TexUV] = uvs;
+            // The console lights a model by its corners' normals and draws both sides alike, so a triangle's winding never
+            // darkens it. Godot lights a triangle seen from behind with its normals reversed and takes counter-clockwise triangles as
+            // their front: every triangle is wound counter-clockwise about its corners' normals, so each is lit by the disc's normals.
+            int[] indices = (int[])m.Indices.Clone();
+            for (int t = 0; t + 2 < indices.Length; t += 3)
+            {
+                Vector3 a = positions[indices[t]], b = positions[indices[t + 1]], c = positions[indices[t + 2]];
+                Vector3 corners = normals[indices[t]] + normals[indices[t + 1]] + normals[indices[t + 2]];
+                if ((b - a).Cross(c - a).Dot(corners) < 0f) (indices[t + 1], indices[t + 2]) = (indices[t + 2], indices[t + 1]);
+            }
+            arrays[(int)Mesh.ArrayType.Index] = indices;
+            var am = new ArrayMesh();
+            am.AddSurfaceFromArrays(Mesh.PrimitiveType.Triangles, arrays);
+            if (slotMaterials.Length > 0 && slotMaterials[0] is { } mat0) am.SurfaceSetMaterial(0, mat0);
+            return am;
         }
-        arrays[(int)Mesh.ArrayType.Index] = indices;
-        var am = new ArrayMesh();
-        am.AddSurfaceFromArrays(Mesh.PrimitiveType.Triangles, arrays);
-        if (mat is not null) am.SurfaceSetMaterial(0, mat);
-        return am;
+
+        int bucketCount = Math.Min(maxSlot + 1, slotMaterials.Length);
+        var amMulti = new ArrayMesh();
+        for (int slot = 0; slot < bucketCount; slot++)
+        {
+            var remap = new int[m.Vertices.Length];
+            Array.Fill(remap, -1);
+            var sPos = new List<Vector3>();
+            var sNorm = new List<Vector3>();
+            var sUv = new List<Vector2>();
+            var sIdx = new List<int>();
+            for (int t = 0; t + 2 < m.Indices.Length; t += 3)
+            {
+                int i0 = m.Indices[t], i1 = m.Indices[t + 1], i2 = m.Indices[t + 2];
+                int triSlot = Math.Clamp(m.Vertices[i0].TextureSlot, 0, bucketCount - 1);
+                if (triSlot != slot) continue;
+                int AddVert(int vi)
+                {
+                    int mapped = remap[vi];
+                    if (mapped >= 0) return mapped;
+                    Wild3MonsterVertex v = m.Vertices[vi];
+                    mapped = sPos.Count;
+                    remap[vi] = mapped;
+                    sPos.Add(new Vector3(v.X, v.Y, v.Z));
+                    sNorm.Add(new Vector3(v.Nx, v.Ny, v.Nz));
+                    sUv.Add(new Vector2(v.U, v.V));
+                    return mapped;
+                }
+                int r0 = AddVert(i0), r1 = AddVert(i1), r2 = AddVert(i2);
+                Vector3 a = sPos[r0], b = sPos[r1], c = sPos[r2];
+                Vector3 corners = sNorm[r0] + sNorm[r1] + sNorm[r2];
+                if ((b - a).Cross(c - a).Dot(corners) < 0f) (r1, r2) = (r2, r1);
+                sIdx.Add(r0); sIdx.Add(r1); sIdx.Add(r2);
+            }
+            if (sIdx.Count == 0) continue;
+            var arrays = new Godot.Collections.Array();
+            arrays.Resize((int)Mesh.ArrayType.Max);
+            arrays[(int)Mesh.ArrayType.Vertex] = sPos.ToArray();
+            arrays[(int)Mesh.ArrayType.Normal] = sNorm.ToArray();
+            arrays[(int)Mesh.ArrayType.TexUV] = sUv.ToArray();
+            arrays[(int)Mesh.ArrayType.Index] = sIdx.ToArray();
+            int surfIdx = amMulti.GetSurfaceCount();
+            amMulti.AddSurfaceFromArrays(Mesh.PrimitiveType.Triangles, arrays);
+            if (slotMaterials[slot] is { } sm) amMulti.SurfaceSetMaterial(surfIdx, sm);
+        }
+        return amMulti;
     }
 
     public ArrayMesh? LoadDrifterMesh(int drifterIndex)
@@ -964,17 +1090,8 @@ public partial class RetailContent : Node
         }
         if (m is not { } resolved || resolved.Vertices.Length == 0 || resolved.Indices.Length == 0) return null;
 
-        var mat = new StandardMaterial3D
-        {
-            AlbedoTexture = LoadDrifterTexture(drifterIndex),
-            DiffuseMode = BaseMaterial3D.DiffuseModeEnum.Lambert,
-            SpecularMode = BaseMaterial3D.SpecularModeEnum.Disabled,
-            CullMode = BaseMaterial3D.CullModeEnum.Disabled,
-            Transparency = BaseMaterial3D.TransparencyEnum.Disabled,
-            TextureFilter = BaseMaterial3D.TextureFilterEnum.Linear,
-            Roughness = 1.0f,
-        };
-        ArrayMesh arrayMesh = BuildDrifterArrayMesh(resolved, mat);
+        StandardMaterial3D mat = CreateDrifterSurfaceMaterial(LoadDrifterTexture(drifterIndex));
+        ArrayMesh arrayMesh = BuildDrifterArrayMesh(resolved, LoadDrifterFootMaterials(drifterIndex, mat));
         _drifterMeshes[drifterIndex] = arrayMesh;
         return arrayMesh;
     }
@@ -1107,7 +1224,7 @@ public partial class RetailContent : Node
         if (_drifterWalkFrames[drifterIndex] is { } cached) return cached;
         ArrayMesh? idleMesh = LoadDrifterMesh(drifterIndex);
         if (idleMesh is null) return [];
-        Material? sharedMat = idleMesh.SurfaceGetMaterial(0);
+        Material?[] footMats = LoadDrifterFootMaterials(drifterIndex, idleMesh.SurfaceGetMaterial(0));
         var range = DrifterStgAnimRanges[drifterIndex];
         byte[]? walkAnim = ReadStageAnimSlice(range.WalkStart, range.WalkEnd);
         string j00Path = Path.Combine(GlobalRoot, RetailInstallation.DiscFolder, "SYS", "J00.BIN");
@@ -1122,7 +1239,7 @@ public partial class RetailContent : Node
             float sampleFrame = 1f + (f * (MaxFrame - 1f) / FrameCount);
             if (Wild3MonsterArchive.DecodeJ00DrifterModel(jStream, drifterIndex, walkAnim, sampleFrame) is not { } m || m.Vertices.Length == 0 || m.Indices.Length == 0)
                 continue;
-            frames.Add(BuildDrifterArrayMesh(m, sharedMat));
+            frames.Add(BuildDrifterArrayMesh(m, footMats));
         }
         ArrayMesh[] result = frames.Count > 0 ? frames.ToArray() : [idleMesh];
         _drifterWalkFrames[drifterIndex] = result;
@@ -1139,7 +1256,7 @@ public partial class RetailContent : Node
         if (_drifterIdleFrames[drifterIndex] is { } cached) return cached;
         ArrayMesh? baseMesh = LoadDrifterMesh(drifterIndex);
         if (baseMesh is null) return [];
-        Material? sharedMat = baseMesh.SurfaceGetMaterial(0);
+        Material?[] footMats = LoadDrifterFootMaterials(drifterIndex, baseMesh.SurfaceGetMaterial(0));
         var range = DrifterStgAnimRanges[drifterIndex];
         byte[]? idleAnim = ReadStageAnimSlice(range.IdleStart, range.IdleEnd);
         string j00Path = Path.Combine(GlobalRoot, RetailInstallation.DiscFolder, "SYS", "J00.BIN");
@@ -1154,7 +1271,7 @@ public partial class RetailContent : Node
             float sampleFrame = 1f + (f * (MaxFrame - 1f) / FrameCount);
             if (Wild3MonsterArchive.DecodeJ00DrifterModel(jStream, drifterIndex, idleAnim, sampleFrame) is not { } m || m.Vertices.Length == 0 || m.Indices.Length == 0)
                 continue;
-            frames.Add(BuildDrifterArrayMesh(m, sharedMat));
+            frames.Add(BuildDrifterArrayMesh(m, footMats));
         }
         ArrayMesh[] result = frames.Count > 0 ? frames.ToArray() : [baseMesh];
         _drifterIdleFrames[drifterIndex] = result;
@@ -1171,7 +1288,7 @@ public partial class RetailContent : Node
         if (_drifterRunFrames[drifterIndex] is { } cached) return cached;
         ArrayMesh? baseMesh = LoadDrifterMesh(drifterIndex);
         if (baseMesh is null) return [];
-        Material? sharedMat = baseMesh.SurfaceGetMaterial(0);
+        Material?[] footMats = LoadDrifterFootMaterials(drifterIndex, baseMesh.SurfaceGetMaterial(0));
         var range = DrifterStgAnimRanges[drifterIndex];
         byte[]? runAnim = ReadStageAnimSlice(range.RunStart, range.RunEnd);
         string j00Path = Path.Combine(GlobalRoot, RetailInstallation.DiscFolder, "SYS", "J00.BIN");
@@ -1186,7 +1303,7 @@ public partial class RetailContent : Node
             float sampleFrame = 1f + (f * (MaxFrame - 1f) / FrameCount);
             if (Wild3MonsterArchive.DecodeJ00DrifterModel(jStream, drifterIndex, runAnim, sampleFrame) is not { } m || m.Vertices.Length == 0 || m.Indices.Length == 0)
                 continue;
-            frames.Add(BuildDrifterArrayMesh(m, sharedMat));
+            frames.Add(BuildDrifterArrayMesh(m, footMats));
         }
         ArrayMesh[] result = frames.Count > 0 ? frames.ToArray() : LoadDrifterWalkFrames(drifterIndex);
         _drifterRunFrames[drifterIndex] = result;
@@ -1204,7 +1321,7 @@ public partial class RetailContent : Node
         if (_drifterBattleClips[drifterIndex, ci] is { } cached) return cached;
         ArrayMesh? baseMesh = LoadDrifterMesh(drifterIndex);
         if (baseMesh is null) return [];
-        Material? sharedMat = baseMesh.SurfaceGetMaterial(0);
+        Material?[] footMats = LoadDrifterFootMaterials(drifterIndex, baseMesh.SurfaceGetMaterial(0));
         string j00Path = Path.Combine(GlobalRoot, RetailInstallation.DiscFolder, "SYS", "J00.BIN");
         string btlAnmPath = Path.Combine(GlobalRoot, RetailInstallation.DiscFolder, "BTL", "BTLANM.BIN");
         if (!File.Exists(j00Path) || !File.Exists(btlAnmPath)) return LoadDrifterIdleFrames(drifterIndex);
@@ -1215,8 +1332,34 @@ public partial class RetailContent : Node
         if (decoded.Length == 0) return LoadDrifterIdleFrames(drifterIndex);
         var result = new ArrayMesh[decoded.Length];
         for (int i = 0; i < decoded.Length; i++)
-            result[i] = BuildDrifterArrayMesh(decoded[i], sharedMat);
+            result[i] = BuildDrifterArrayMesh(decoded[i], footMats);
         _drifterBattleClips[drifterIndex, ci] = result;
+        return result;
+    }
+
+    /// <summary>
+    /// Decodes and caches a smooth 8-frame integrated 189–219-bone Horseback battle animation clip for Drifter
+    /// <paramref name="drifterIndex"/> (0..3) from <c>BTL/BTLANM.BIN</c> Slice 2 (<c>SCUS_972.03 0x002E8EE8</c>,
+    /// sector 992, mapped via <c>0x004DB010</c>) textured across 3 surfaces: Steed, Body, and ARM weapons.
+    /// </summary>
+    public ArrayMesh[] LoadDrifterHorsebackBattleClipFrames(int drifterIndex, Wild3DrifterBattleClip clip, bool stationary = false)
+    {
+        if (drifterIndex < 0 || drifterIndex > 3 || Executable is not { } exe) return [];
+        int hbClip = Wild3MonsterArchive.MapFootToHorsebackBattleClip(clip, stationary);
+        if (_drifterHorsebackClips[drifterIndex, hbClip] is { } cached) return cached;
+        ArrayMesh? baseMesh = LoadDrifterMesh(drifterIndex);
+        if (baseMesh is null) return [];
+        string btlAnmPath = Path.Combine(GlobalRoot, RetailInstallation.DiscFolder, Wild3BattleEffectArchive.BattleEffectFile);
+        if (!File.Exists(btlAnmPath)) return LoadDrifterBattleClipFrames(drifterIndex, clip);
+
+        using FileStream aStream = File.OpenRead(btlAnmPath);
+        Wild3MonsterMesh[] decoded = Wild3MonsterArchive.DecodeDrifterHorsebackBattleClip(exe, aStream, drifterIndex, hbClip, sampleCount: 8);
+        if (decoded.Length == 0) return LoadDrifterBattleClipFrames(drifterIndex, clip);
+        Material?[] hbMats = LoadDrifterHorsebackMaterials(drifterIndex, baseMesh.SurfaceGetMaterial(0));
+        var result = new ArrayMesh[decoded.Length];
+        for (int i = 0; i < decoded.Length; i++)
+            result[i] = BuildDrifterArrayMesh(decoded[i], hbMats);
+        _drifterHorsebackClips[drifterIndex, hbClip] = result;
         return result;
     }
 
@@ -1423,7 +1566,7 @@ public partial class RetailContent : Node
         if (_drifterToolFrames[drifterIndex] is { } cached) return cached;
         ArrayMesh? baseMesh = LoadDrifterMesh(drifterIndex);
         if (baseMesh is null) return [];
-        Material? sharedMat = baseMesh.SurfaceGetMaterial(0);
+        Material?[] footMats = LoadDrifterFootMaterials(drifterIndex, baseMesh.SurfaceGetMaterial(0));
         var range = DrifterStgAnimRanges[drifterIndex];
         byte[]? toolAnim = ReadStageAnimSlice(range.ToolStart, range.ToolEnd);
         string j00Path = Path.Combine(GlobalRoot, RetailInstallation.DiscFolder, "SYS", "J00.BIN");
@@ -1438,7 +1581,7 @@ public partial class RetailContent : Node
             float sampleFrame = 1f + (f * (MaxFrame - 1f) / FrameCount);
             if (Wild3MonsterArchive.DecodeJ00DrifterModel(jStream, drifterIndex, toolAnim, sampleFrame) is not { } m || m.Vertices.Length == 0 || m.Indices.Length == 0)
                 continue;
-            frames.Add(BuildDrifterArrayMesh(m, sharedMat));
+            frames.Add(BuildDrifterArrayMesh(m, footMats));
         }
         ArrayMesh[] result = frames.Count > 0 ? frames.ToArray() : LoadDrifterIdleFrames(drifterIndex);
         _drifterToolFrames[drifterIndex] = result;
@@ -1478,7 +1621,7 @@ public partial class RetailContent : Node
             return fallback;
         }
 
-        Material? sharedMat = baseMesh.SurfaceGetMaterial(0);
+        Material?[] footMats = LoadDrifterFootMaterials(drifterIndex, baseMesh.SurfaceGetMaterial(0));
         int sampleCount = totalFrames <= 2 ? 1 : Math.Clamp(totalFrames / 6, 4, 10);
         var frames = new List<ArrayMesh>(sampleCount);
         using FileStream jStream = File.OpenRead(j00Path);
@@ -1488,7 +1631,7 @@ public partial class RetailContent : Node
             if (Wild3MonsterArchive.DecodeJ00DrifterModel(jStream, drifterIndex, packedAnim, sampleFrame) is not { } m
                 || m.Vertices.Length == 0 || m.Indices.Length == 0)
                 continue;
-            frames.Add(BuildDrifterArrayMesh(m, sharedMat));
+            frames.Add(BuildDrifterArrayMesh(m, footMats));
         }
         ArrayMesh[] result = frames.Count > 0 ? frames.ToArray() : LoadDrifterIdleFrames(drifterIndex);
         if (_drifterStageAnimCache.Count >= 96) _drifterStageAnimCache.Clear();
@@ -1548,7 +1691,7 @@ public partial class RetailContent : Node
             _drifterSliceAnimCache[(sliceIndex, drifterIndex, slot)] = fallback;
             return fallback;
         }
-        Material? sharedMat = baseMesh.SurfaceGetMaterial(0);
+        Material?[] footMats = LoadDrifterFootMaterials(drifterIndex, baseMesh.SurfaceGetMaterial(0));
         int sampleCount = totalFrames <= 2 ? 1 : Math.Clamp(totalFrames / 6, 4, 10);
         var frames = new List<ArrayMesh>(sampleCount);
         using FileStream jStream = File.OpenRead(j00Path);
@@ -1558,7 +1701,7 @@ public partial class RetailContent : Node
             if (Wild3MonsterArchive.DecodeJ00DrifterModel(jStream, drifterIndex, packedAnim, sampleFrame) is not { } m
                 || m.Vertices.Length == 0 || m.Indices.Length == 0)
                 continue;
-            frames.Add(BuildDrifterArrayMesh(m, sharedMat));
+            frames.Add(BuildDrifterArrayMesh(m, footMats));
         }
         ArrayMesh[] result = frames.Count > 0 ? frames.ToArray() : LoadDrifterIdleFrames(drifterIndex);
         if (_drifterSliceAnimCache.Count >= 96) _drifterSliceAnimCache.Clear();
@@ -1588,7 +1731,7 @@ public partial class RetailContent : Node
         if (!anims.TryReadPackedTrack(_cachedOutAnmBytes, pairIdx, out byte[] packedAnim, out int totalFrames))
             return LoadDrifterIdleFrames(drifterIndex);
 
-        Material? sharedMat = baseMesh.SurfaceGetMaterial(0);
+        Material?[] footMats = LoadDrifterFootMaterials(drifterIndex, baseMesh.SurfaceGetMaterial(0));
         int sampleCount = totalFrames <= 2 ? 1 : Math.Clamp(totalFrames / 6, 4, 10);
         var frames = new List<ArrayMesh>(sampleCount);
         using FileStream jStream = File.OpenRead(j00Path);
@@ -1598,7 +1741,7 @@ public partial class RetailContent : Node
             if (Wild3MonsterArchive.DecodeJ00DrifterModel(jStream, drifterIndex, packedAnim, sampleFrame) is not { } m
                 || m.Vertices.Length == 0 || m.Indices.Length == 0)
                 continue;
-            frames.Add(BuildDrifterArrayMesh(m, sharedMat));
+            frames.Add(BuildDrifterArrayMesh(m, footMats));
         }
         ArrayMesh[] result = frames.Count > 0 ? frames.ToArray() : LoadDrifterIdleFrames(drifterIndex);
         _drifterOverworldAnimCache[(drifterIndex, slot)] = result;
@@ -2076,6 +2219,11 @@ public partial class RetailContent : Node
         Array.Clear(_drifterIdleFrames);
         Array.Clear(_drifterRunFrames);
         Array.Clear(_drifterBattleClips);
+        Array.Clear(_drifterHorsebackClips);
+        _drifterArmsTex = null;
+        _drifterArmsMat = null;
+        Array.Clear(_drifterHorseTex);
+        Array.Clear(_drifterHorseMat);
         Array.Clear(_monsterIdleFrames);
         Array.Clear(_monsterAttackFrames);
         Array.Clear(_monsterHurtFrames);
