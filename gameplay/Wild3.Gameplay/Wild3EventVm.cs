@@ -144,12 +144,14 @@ public sealed class Wild3EventVm
         public float Value0;
         public float Value1;
         public float Value2;
+        public float Value3;
         public float Delta0;
         public float Delta1;
         public float Delta2;
         public float Target0;
         public float Target1;
         public float Target2;
+        public float Target3;
     }
     private readonly List<int> _trace = [];
     private readonly int[] _localItems = new int[Wild3Catalog.ItemCount];
@@ -219,6 +221,7 @@ public sealed class Wild3EventVm
 
     /// <summary>Most recent scene tint requested by opcodes <c>0x16</c> / <c>0x1F</c>, if any.</summary>
     public WildArmsSceneTint? LastSceneTint { get; private set; }
+    public WildArmsStageFog? LastStageFog { get; private set; }
 
     /// <summary>Most recent screen overlay requested by opcode <c>0x1E</c>, if any.</summary>
     public WildArmsScreenOverlay? ActiveScreenOverlay { get; private set; }
@@ -353,6 +356,18 @@ public sealed class Wild3EventVm
 
     /// <summary>Stage default fog/ambient color restored by hook <c>2170</c> (<c>0x00163FF0</c>).</summary>
     public (int Mode, int R, int G, int B, int Param) DefaultSceneAmbientColor { get; set; } = (0, 255, 255, 255, 0);
+
+    /// <summary>
+    /// Seeds the VM's default and active stage GS fog state from <c>STG/STGMAP.BIN</c> block 1 (<c>0x00163FF0</c>)
+    /// so hooks <c>2073</c> and <c>2170</c> interpolate from and restore the slice's exact retail fog.
+    /// </summary>
+    public void ConfigureStageEnvironment(in Wild3StageEnvironment env)
+    {
+        var state = (env.HasFog ? 1 : 0, env.FogR, env.FogG, env.FogB, env.FogDivisor);
+        DefaultSceneAmbientColor = state;
+        SceneAmbientColor = state;
+        _timedHooks.RemoveAll(t => t.Kind == TimedHookKind.SceneAmbientFade);
+    }
 
     /// <summary>Directional light vector interpolated by hook <c>2027</c> (<c>0x001A6CE0</c>).</summary>
     public (float X, float Y, float Z) LightDirection { get; private set; } = (0f, -1f, 0f);
@@ -627,6 +642,7 @@ public sealed class Wild3EventVm
         CurrentWindow = null;
         LastActorAnimation = null;
         LastSceneTint = null;
+        LastStageFog = null;
         ActiveScreenOverlay = null;
         LastScriptEffect = null;
         LastSubsystem = -1;
@@ -2063,20 +2079,20 @@ public sealed class Wild3EventVm
                 }
                 break;
             case 2073:
-                // SCUS_972.03 0x001aca80 / 0x001acc30 (21 calls / 21 stages): scene fog/ambient RGB (V[1]=mode, V[2..4]=RGB, V[5]=param, V[6]=frames).
+                // SCUS_972.03 0x001aca80 / 0x001acc30 (21 calls / 21 stages): PS2 GS FOGCOL & distance divisor (V[1]=enable, V[2..4]=RGB 0..255, V[5]=divisor, V[6]=frames).
                 {
                     _timedHooks.RemoveAll(t => t.Kind == TimedHookKind.SceneAmbientFade);
                     var cur = SceneAmbientColor;
-                    int nr = v2 == -1 ? cur.R : v2;
-                    int ng = v3 == -1 ? cur.G : v3;
-                    int nb = v4 == -1 ? cur.B : v4;
-                    int np = v5 == -1 ? cur.Param : v5;
+                    int nr = v2 == -1 ? cur.R : Math.Clamp(v2, 0, 255);
+                    int ng = v3 == -1 ? cur.G : Math.Clamp(v3, 0, 255);
+                    int nb = v4 == -1 ? cur.B : Math.Clamp(v4, 0, 255);
+                    int np = v5 == -1 ? cur.Param : Math.Max(0, v5);
                     if (v6 <= 0)
                     {
                         SceneAmbientColor = (v1, nr, ng, nb, np);
-                        var tint = new WildArmsSceneTint((short)nr, (short)ng, (short)nb, (short)nr, (short)ng, (short)nb, 0);
-                        LastSceneTint = tint;
-                        context.Host.SetSceneTint(tint);
+                        var fog = new WildArmsStageFog(v1 != 0 && np > 0, nr, ng, nb, np);
+                        LastStageFog = fog;
+                        context.Host.SetStageFog(fog);
                     }
                     else if (v1 != 0)
                     {
@@ -2091,9 +2107,11 @@ public sealed class Wild3EventVm
                             Value0 = cur.R,
                             Value1 = cur.G,
                             Value2 = cur.B,
+                            Value3 = cur.Param,
                             Target0 = nr,
                             Target1 = ng,
                             Target2 = nb,
+                            Target3 = np,
                             HoldFrames = np,
                         });
                     }
@@ -3098,13 +3116,14 @@ public sealed class Wild3EventVm
                     context.Variables[0] = GlobalStageStatusWord;
                 break;
             case 2170:
-                // SCUS_972.03 0x001c38a0 -> 0x00163ff0: restore stage default fog/ambient color.
+                // SCUS_972.03 0x001c38a0 -> 0x00163ff0: restore stage block 1 default PS2 GS fog.
+                _timedHooks.RemoveAll(t => t.Kind == TimedHookKind.SceneAmbientFade);
                 SceneAmbientColor = DefaultSceneAmbientColor;
                 {
                     var def = DefaultSceneAmbientColor;
-                    var tint = new WildArmsSceneTint((short)def.R, (short)def.G, (short)def.B, (short)def.R, (short)def.G, (short)def.B, 0);
-                    LastSceneTint = tint;
-                    context.Host.SetSceneTint(tint);
+                    var fog = new WildArmsStageFog(def.Mode != 0 && def.Param > 0, def.R, def.G, def.B, def.Param);
+                    LastStageFog = fog;
+                    context.Host.SetStageFog(fog);
                 }
                 break;
             // 2101 dresses an actor in another texture of the slice: Boot Hill's Hobgob Boss (72) shares the
@@ -3351,13 +3370,14 @@ public sealed class Wild3EventVm
                     t.ElapsedFrames++;
                     t.RemainingFrames--;
                     float frac = t.TotalFrames > 0 ? Math.Clamp(t.ElapsedFrames / (float)t.TotalFrames, 0f, 1f) : 1f;
-                    int r = (int)MathF.Round(t.Value0 + (t.Target0 - t.Value0) * frac);
-                    int g = (int)MathF.Round(t.Value1 + (t.Target1 - t.Value1) * frac);
-                    int b = (int)MathF.Round(t.Value2 + (t.Target2 - t.Value2) * frac);
-                    SceneAmbientColor = (t.Phase, r, g, b, t.HoldFrames);
-                    var tint = new WildArmsSceneTint((short)r, (short)g, (short)b, (short)r, (short)g, (short)b, 0);
-                    LastSceneTint = tint;
-                    host.SetSceneTint(tint);
+                    int r = Math.Clamp((int)MathF.Round(t.Value0 + (t.Target0 - t.Value0) * frac), 0, 255);
+                    int g = Math.Clamp((int)MathF.Round(t.Value1 + (t.Target1 - t.Value1) * frac), 0, 255);
+                    int b = Math.Clamp((int)MathF.Round(t.Value2 + (t.Target2 - t.Value2) * frac), 0, 255);
+                    int p = Math.Max(0, (int)MathF.Round(t.Value3 + (t.Target3 - t.Value3) * frac));
+                    SceneAmbientColor = (t.Phase, r, g, b, p);
+                    var fog = new WildArmsStageFog(t.Phase != 0 && p > 0, r, g, b, p);
+                    LastStageFog = fog;
+                    host.SetStageFog(fog);
                     if (t.RemainingFrames <= 0) done = true;
                     break;
                 }

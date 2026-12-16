@@ -2068,10 +2068,15 @@ public partial class StageContracts : Node
                 if (hookVm.ActorPosition(0) != (500f, 40f, 700f) || hookVm.ActorScale(5).X != 8192 || hookVm.PendingDelayedEventId != 99 || hookHost.GetGameValue(0x575) != 0 || hookVm.LightColor != (2048, 1024, 512))
                     throw new InvalidOperationException($"Wave 4 timed hooks mismatch: p0={hookVm.ActorPosition(0)} scale={hookVm.ActorScale(5)} delayed={hookVm.PendingDelayedEventId} flag575={hookHost.GetGameValue(0x575)} light={hookVm.LightColor}.");
                 hookVm.ClearPendingDelayedEvent();
-                hookVm.DefaultSceneAmbientColor = (1, 12, 34, 56, 7);
+                var bootHillFogEnv = new Wild3StageEnvironment(400, 1270, 1024, -80, 1f, 1f, 1f, 1f, 1f, 1f, 0, 0, 0, 212, 193, 184, 40, 0, 0, 0, 1);
+                hookVm.ConfigureStageEnvironment(bootHillFogEnv);
+                RunHook(2073, (1, 1), (2, 12), (3, 34), (4, 56), (5, 20), (6, 4));
+                for (int f = 0; f < 4; f++) hookVm.TickActiveHooks(hookHost);
+                if (hookVm.LastStageFog != new WildArmsStageFog(true, 12, 34, 56, 20))
+                    throw new InvalidOperationException($"Hook 2073 timed GS fog interpolation mismatch: {hookVm.LastStageFog}.");
                 RunHook(2170);
-                if (hookVm.SceneAmbientColor != (1, 12, 34, 56, 7))
-                    throw new InvalidOperationException($"Hook 2170 default fog restore mismatch: {hookVm.SceneAmbientColor}.");
+                if (hookVm.SceneAmbientColor != (1, 212, 193, 184, 40) || hookVm.LastStageFog != new WildArmsStageFog(true, 212, 193, 184, 40))
+                    throw new InvalidOperationException($"Hook 2170 Block 1 default fog restore mismatch: amb={hookVm.SceneAmbientColor} fog={hookVm.LastStageFog}.");
                 RunHook(2144, (1, 5));
                 if (!hookVm.StreamCueActive || hookVm.ActiveStreamCueId != 5)
                     throw new InvalidOperationException("Hook 2144 stream cue start failed.");

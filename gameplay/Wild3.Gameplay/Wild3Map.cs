@@ -244,6 +244,41 @@ public readonly record struct Wild3StageTexture(int Index, int Width, int Height
 /// </summary>
 public readonly record struct Wild3EncounterOpenings(int Normal, int EnemyFirst, int PartyFirst, int EnemyLast);
 
+/// <summary>
+/// Retail <c>STG/STGMAP.BIN</c> block 1 (<c>0x00663F50..0x00663F8E</c>, 64 bytes) stage slice environment header:
+/// walking camera (<c>hw[4..7]</c>), character/object light tints (<c>hw[9..14]</c>), whole-screen tint (<c>hw[19..21]</c>),
+/// PS2 GS <c>FOGCOL</c> RGB &amp; distance divisor (<c>hw[24..27]</c>, <c>0x00163FF0</c>), stage effect slot (<c>hw[28]</c>, <c>0x001849CC</c>),
+/// initial camera yaw (<c>hw[29]</c>, <c>0x0013CAB4</c>), surface/step SFX index (<c>hw[30]</c>, <c>0x00138BF0</c>), and room floor number
+/// (<c>hw[31]</c>, <c>FLOOR:%03d</c> at <c>0x002628B8</c>).
+/// </summary>
+public readonly record struct Wild3StageEnvironment(
+    int CameraPitch,
+    int CameraDistance,
+    int CameraFocal,
+    int CameraTargetOffsetY,
+    float CharacterTintR,
+    float CharacterTintG,
+    float CharacterTintB,
+    float ObjectTintR,
+    float ObjectTintG,
+    float ObjectTintB,
+    int ScreenTintR,
+    int ScreenTintG,
+    int ScreenTintB,
+    int FogR,
+    int FogG,
+    int FogB,
+    int FogDivisor,
+    int EffectId,
+    int InitialCameraYaw,
+    int SurfaceKind,
+    int FloorNumber)
+{
+    public static Wild3StageEnvironment Default => new(0, 0, 0, 0, 1f, 1f, 1f, 1f, 1f, 1f, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+    public bool HasCamera => CameraPitch > 0 && CameraDistance > 0 && CameraFocal > 0;
+    public bool HasFog => FogDivisor > 0;
+}
+
 public sealed record Wild3MapSlice(int Index, long Offset, long Length, IReadOnlyList<uint> Blocks);
 
 /// <summary>
@@ -517,15 +552,56 @@ public sealed class Wild3Map
     /// (512, 1024, 1024), d01's rooms among them; Boot Hill's saloon holds (267, 760, 1024). Null when the block is
     /// short or a number is not positive.
     /// </summary>
-    public (int Pitch, int Distance, int Focal)? FieldCamera(Wild3MapSlice slice)
+    /// <summary>
+    /// Decodes the complete 64-byte retail stage slice environment header from block 1 (<c>0x00663F50..0x00663F8E</c>):
+    /// walking camera, character/object light tints, whole-screen tint, PS2 GS <c>FOGCOL</c> RGB and distance divisor
+    /// (<c>0x00163FF0</c>), stage effect slot, initial camera yaw (<c>0x0013CAB4</c>), surface SFX kind (<c>0x00138BF0</c>),
+    /// and room floor number (<c>FLOOR:%03d</c> at <c>0x002628B8</c>).
+    /// </summary>
+    public Wild3StageEnvironment StageEnvironment(Wild3MapSlice slice)
     {
-        if (slice.Blocks.Count <= 1) return null;
+        if (slice.Blocks.Count <= 1) return Wild3StageEnvironment.Default;
         byte[] head = Block(slice, 1);
-        if (head.Length < 14) return null;
+        if (head.Length < 14) return Wild3StageEnvironment.Default;
+        static float TintChannel(ReadOnlySpan<byte> span)
+        {
+            short raw = BinaryPrimitives.ReadInt16LittleEndian(span);
+            if (raw == 4096) raw = 100;
+            return Math.Clamp(raw / 100f, 0f, 2f);
+        }
         int pitch = BinaryPrimitives.ReadInt16LittleEndian(head.AsSpan(8));
         int distance = BinaryPrimitives.ReadInt16LittleEndian(head.AsSpan(10));
         int focal = BinaryPrimitives.ReadInt16LittleEndian(head.AsSpan(12));
-        return pitch > 0 && distance > 0 && focal > 0 ? (pitch, distance, focal) : null;
+        int targetOffsetY = head.Length >= 16 ? BinaryPrimitives.ReadInt16LittleEndian(head.AsSpan(14)) : 0;
+        float cr = head.Length >= 24 ? TintChannel(head.AsSpan(18)) : 1f;
+        float cg = head.Length >= 24 ? TintChannel(head.AsSpan(20)) : 1f;
+        float cb = head.Length >= 24 ? TintChannel(head.AsSpan(22)) : 1f;
+        float or1 = head.Length >= 30 ? TintChannel(head.AsSpan(24)) : 1f;
+        float og1 = head.Length >= 30 ? TintChannel(head.AsSpan(26)) : 1f;
+        float ob1 = head.Length >= 30 ? TintChannel(head.AsSpan(28)) : 1f;
+        int sr = head.Length >= 44 ? BinaryPrimitives.ReadInt16LittleEndian(head.AsSpan(38)) : 0;
+        int sg = head.Length >= 44 ? BinaryPrimitives.ReadInt16LittleEndian(head.AsSpan(40)) : 0;
+        int sb = head.Length >= 44 ? BinaryPrimitives.ReadInt16LittleEndian(head.AsSpan(42)) : 0;
+        int fogR = head.Length >= 56 ? Math.Clamp((int)BinaryPrimitives.ReadInt16LittleEndian(head.AsSpan(48)), 0, 255) : 0;
+        int fogG = head.Length >= 56 ? Math.Clamp((int)BinaryPrimitives.ReadInt16LittleEndian(head.AsSpan(50)), 0, 255) : 0;
+        int fogB = head.Length >= 56 ? Math.Clamp((int)BinaryPrimitives.ReadInt16LittleEndian(head.AsSpan(52)), 0, 255) : 0;
+        int fogDiv = head.Length >= 56 ? Math.Max(0, (int)BinaryPrimitives.ReadInt16LittleEndian(head.AsSpan(54))) : 0;
+        int effectId = head.Length >= 58 ? BinaryPrimitives.ReadInt16LittleEndian(head.AsSpan(56)) : 0;
+        int initYaw = head.Length >= 60 ? BinaryPrimitives.ReadInt16LittleEndian(head.AsSpan(58)) : 0;
+        int surfaceKind = head.Length >= 62 ? BinaryPrimitives.ReadInt16LittleEndian(head.AsSpan(60)) : 0;
+        int floorNum = head.Length >= 64 ? BinaryPrimitives.ReadInt16LittleEndian(head.AsSpan(62)) : 0;
+        return new Wild3StageEnvironment(
+            pitch, distance, focal, targetOffsetY,
+            cr, cg, cb, or1, og1, ob1,
+            sr, sg, sb,
+            fogR, fogG, fogB, fogDiv,
+            effectId, initYaw, surfaceKind, floorNum);
+    }
+
+    public (int Pitch, int Distance, int Focal)? FieldCamera(Wild3MapSlice slice)
+    {
+        Wild3StageEnvironment env = StageEnvironment(slice);
+        return env.HasCamera ? (env.CameraPitch, env.CameraDistance, env.CameraFocal) : null;
     }
 
     /// <summary>
@@ -534,14 +610,22 @@ public sealed class Wild3Map
     /// channel by <c>100.0f</c> before writing it to the four Drifter actors. Returns <c>(1, 1, 1)</c> when block 1
     /// is short.
     /// </summary>
-    public (float R, float G, float B) CharacterLightTint(Wild3MapSlice slice) => ReadSliceLightTint(slice, 18);
+    public (float R, float G, float B) CharacterLightTint(Wild3MapSlice slice)
+    {
+        Wild3StageEnvironment env = StageEnvironment(slice);
+        return (env.CharacterTintR, env.CharacterTintG, env.CharacterTintB);
+    }
 
     /// <summary>
     /// The slice's NPC/object light tint, block 1's halfwords 12 to 14 (<c>0x663F68..0x663F6C</c>): the executable
     /// (<c>0x1C45B8..0x1C4674</c>) applies the same <c>4096 -&gt; 100</c>, <c>/ 100.0f</c> rule to non-Drifter actors.
     /// Returns <c>(1, 1, 1)</c> when block 1 is short.
     /// </summary>
-    public (float R, float G, float B) ObjectLightTint(Wild3MapSlice slice) => ReadSliceLightTint(slice, 24);
+    public (float R, float G, float B) ObjectLightTint(Wild3MapSlice slice)
+    {
+        Wild3StageEnvironment env = StageEnvironment(slice);
+        return (env.ObjectTintR, env.ObjectTintG, env.ObjectTintB);
+    }
 
     /// <summary>
     /// The slice's whole-screen tint RGB, block 1's halfwords 19 to 21 (<c>0x663F76..0x663F7A</c>): the executable
@@ -550,27 +634,8 @@ public sealed class Wild3Map
     /// </summary>
     public (int R, int G, int B) ScreenTint(Wild3MapSlice slice)
     {
-        if (slice.Blocks.Count <= 1) return (0, 0, 0);
-        byte[] head = Block(slice, 1);
-        if (head.Length < 44) return (0, 0, 0);
-        return (
-            BinaryPrimitives.ReadInt16LittleEndian(head.AsSpan(38)),
-            BinaryPrimitives.ReadInt16LittleEndian(head.AsSpan(40)),
-            BinaryPrimitives.ReadInt16LittleEndian(head.AsSpan(42)));
-    }
-
-    private (float R, float G, float B) ReadSliceLightTint(Wild3MapSlice slice, int byteOffset)
-    {
-        if (slice.Blocks.Count <= 1) return (1f, 1f, 1f);
-        byte[] head = Block(slice, 1);
-        if (head.Length < byteOffset + 6) return (1f, 1f, 1f);
-        static float Channel(ReadOnlySpan<byte> span)
-        {
-            short raw = BinaryPrimitives.ReadInt16LittleEndian(span);
-            if (raw == 4096) raw = 100;
-            return Math.Clamp(raw / 100f, 0f, 2f);
-        }
-        return (Channel(head.AsSpan(byteOffset)), Channel(head.AsSpan(byteOffset + 2)), Channel(head.AsSpan(byteOffset + 4)));
+        Wild3StageEnvironment env = StageEnvironment(slice);
+        return (env.ScreenTintR, env.ScreenTintG, env.ScreenTintB);
     }
 
     private const int EncounterHeaderBytes = 80;

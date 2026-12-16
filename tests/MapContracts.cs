@@ -449,7 +449,35 @@ public partial class MapContracts : Node
                     throw new InvalidOperationException($"STG/STGOBJ.BIN object {oi} collapsed to zero extent ({maxDim}).");
             }
 
-            GD.Print($"MAP_CONTRACTS_OK: {map.Slices.Count} map slices ({tintedSlices} char-tinted, {objectTintedSlices} obj-tinted, {screenTintedSlices} screen-tinted), the world map's {cells.Count} cells, {descriptors.Count} stage descriptors, {objects.Count} objects, {withCells} slices with cells and {withMesh} meshes read from the installed disc");
+            // Retail STG/STGMAP.BIN Block 1 (0x00663F50..0x00663F8E): GS fog, initial camera yaw, target Y, surface kind, floor number.
+            int fogSlices = 0, yawSlices = 0, surfaceSlices = 0, floorSlices = 0;
+            foreach (Wild3MapSlice s in map.Slices)
+            {
+                Wild3StageEnvironment env = map.StageEnvironment(s);
+                if (env.HasFog) fogSlices++;
+                if (env.InitialCameraYaw != 0) yawSlices++;
+                if (env.SurfaceKind != 0) surfaceSlices++;
+                if (env.FloorNumber != 0) floorSlices++;
+            }
+            if (fogSlices != 55 || yawSlices != 139 || surfaceSlices != 281 || floorSlices != 779)
+                throw new InvalidOperationException($"STG/STGMAP.BIN Block 1 counts mismatch: fog={fogSlices} yaw={yawSlices} surface={surfaceSlices} floor={floorSlices} (expected 55/139/281/779).");
+            Wild3StageEnvironment bootHillEnv = map.StageEnvironment(map.Slices[924]);
+            if (!bootHillEnv.HasFog || bootHillEnv.FogR != 212 || bootHillEnv.FogG != 193 || bootHillEnv.FogB != 184 || bootHillEnv.FogDivisor != 40 || bootHillEnv.CameraTargetOffsetY != -80 || bootHillEnv.FloorNumber != 1)
+                throw new InvalidOperationException($"Boot Hill (slice 924) Block 1 mismatch: {bootHillEnv}.");
+            Wild3StageEnvironment baskarEnv = map.StageEnvironment(map.Slices[931]);
+            if (!baskarEnv.HasFog || baskarEnv.FogR != 180 || baskarEnv.FogG != 200 || baskarEnv.FogB != 210 || baskarEnv.FogDivisor != 36)
+                throw new InvalidOperationException($"Baskar Colony (slice 931) Block 1 mismatch: {baskarEnv}.");
+            Wild3StageEnvironment overworldEnv = map.StageEnvironment(map.Slices[902]);
+            if (!overworldEnv.HasFog || overworldEnv.FogR != 255 || overworldEnv.FogG != 195 || overworldEnv.FogB != 126 || overworldEnv.FogDivisor != 58)
+                throw new InvalidOperationException($"Filgaia Dusk (slice 902) Block 1 mismatch: {overworldEnv}.");
+            Wild3StageEnvironment hideoutEnv = map.StageEnvironment(map.Slices[7]);
+            if (hideoutEnv.HasFog || hideoutEnv.FloorNumber != 13)
+                throw new InvalidOperationException($"Gob's Hideout (slice 7) Block 1 mismatch: {hideoutEnv}.");
+            Wild3StageEnvironment angledEnv = map.StageEnvironment(map.Slices[101]);
+            if (angledEnv.InitialCameraYaw != 512 || angledEnv.FloorNumber != 1)
+                throw new InvalidOperationException($"Slice 101 Block 1 initial yaw/floor mismatch: {angledEnv}.");
+
+            GD.Print($"MAP_CONTRACTS_OK: {map.Slices.Count} map slices ({tintedSlices} char-tinted, {objectTintedSlices} obj-tinted, {screenTintedSlices} screen-tinted, {fogSlices} fog, {yawSlices} yaw-angled, {floorSlices} floor-numbered), the world map's {cells.Count} cells, {descriptors.Count} stage descriptors, {objects.Count} objects, {withCells} slices with cells and {withMesh} meshes read from the installed disc");
             GetTree().Quit(0);
         }
         catch (Exception error)

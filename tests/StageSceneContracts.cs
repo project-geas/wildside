@@ -3196,6 +3196,26 @@ public partial class StageSceneContracts : Node
                     throw new InvalidOperationException("RetailContent.SampleOverworldTerrainAttribute returned 0xFFFF at Filgaia center.");
             }
 
+            // Verify live StageScene Block 1 environment (PS2 GS FOGCOL, initial camera yaw, target Y, FLOOR:%03d, and VM Hook 2170 seeding).
+            {
+                var envScene = GD.Load<PackedScene>(StageScene.Scene).Instantiate<StageScene>();
+                AddChild(envScene);
+                envScene.Load("t01.bin", overrideSlice: 924);
+                if (!envScene.StageFogEnabled || envScene.StageFogDivisor != 40 || MathF.Abs(envScene.StageFogColor.R - 212f / 255f) > 0.02f || envScene.EventVm?.DefaultSceneAmbientColor != (1, 212, 193, 184, 40))
+                    throw new InvalidOperationException($"Boot Hill (slice 924) live Block 1 fog mismatch: enabled={envScene.StageFogEnabled} div={envScene.StageFogDivisor} col={envScene.StageFogColor} vmDef={envScene.EventVm?.DefaultSceneAmbientColor}.");
+                envScene.Load("t03.bin", overrideSlice: 931);
+                if (!envScene.StageFogEnabled || envScene.StageFogDivisor != 36 || MathF.Abs(envScene.StageFogColor.B - 210f / 255f) > 0.02f)
+                    throw new InvalidOperationException($"Baskar Colony (slice 931) live Block 1 fog mismatch: enabled={envScene.StageFogEnabled} div={envScene.StageFogDivisor} col={envScene.StageFogColor}.");
+                envScene.Load("d01.bin", overrideSlice: 7);
+                if (envScene.StageFogEnabled || envScene.StageFloorNumber != 13 || envScene.CurrentStageEnvironment.CameraTargetOffsetY != -80)
+                    throw new InvalidOperationException($"Gob's Hideout (slice 7) live Block 1 mismatch: fog={envScene.StageFogEnabled} floor={envScene.StageFloorNumber} targetY={envScene.CurrentStageEnvironment.CameraTargetOffsetY}.");
+                envScene.Load("d01.bin", overrideSlice: 101);
+                if (envScene.CurrentStageEnvironment.InitialCameraYaw != 512 || envScene.StageFloorNumber != 1)
+                    throw new InvalidOperationException($"Slice 101 live Block 1 yaw/floor mismatch: yaw={envScene.CurrentStageEnvironment.InitialCameraYaw} floor={envScene.StageFloorNumber}.");
+                RemoveChild(envScene);
+                envScene.Free();
+            }
+
             GD.Print("STAGE_SCENE_CONTRACTS_OK: the colour table, the stage containers, the world map and the field the game enters read from the installed disc");
             GetTree().Quit(0);
         }

@@ -123,6 +123,7 @@ public sealed class Wild3Host : IWildArmsHost
     public event Action<WildArmsWindow>? WindowOpenRequested;
     public event Action<WildArmsActorAnimation>? ActorAnimationRequested;
     public event Action<WildArmsSceneTint>? SceneTintRequested;
+    public event Action<WildArmsStageFog>? StageFogRequested;
     public event Action<WildArmsScreenOverlay>? ScreenOverlayRequested;
     public event Action<WildArmsScriptEffect>? ScriptEffectRequested;
     public event Action<int>? SubsystemRequested;
@@ -276,6 +277,8 @@ public sealed class Wild3Host : IWildArmsHost
     public void PlayActorAnimation(in WildArmsActorAnimation animation) => ActorAnimationRequested?.Invoke(animation);
 
     public void SetSceneTint(in WildArmsSceneTint tint) => SceneTintRequested?.Invoke(tint);
+
+    public void SetStageFog(in WildArmsStageFog fog) => StageFogRequested?.Invoke(fog);
 
     public void SetScreenOverlay(in WildArmsScreenOverlay overlay) => ScreenOverlayRequested?.Invoke(overlay);
 
