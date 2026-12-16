@@ -220,8 +220,8 @@ the longplay's words carry that much ink (`New Game` sums 46065 of darkness over
 plain linear coverage, 32291).
 
 The panels sit in a frame with a light outline and light tan between them, and each carries a dotted dark line inside
-its left and bottom edges, as the longplay shows. The window is drawn by this game in the measured places and colours:
-the retail panel and icon pictures (the tab's outline, the bevelled cursor) are not assembled from `SYS/SYS.BIN` yet, .
+its left and bottom edges, as the longplay shows. The slanted `Load` tab is assembled directly from `SYS/SYS.BIN`
+block 2 (`WindowTabRect` `(64, 0, 64, 32)` in `SYS[0]` CLUT 8 second half).
 
 ## Captures
 

@@ -104,6 +104,81 @@ public sealed class Wild3SysArchive
     public static readonly (int X, int Y, int Width, int Height) ToolsWord = (280, 80, 62, 18);
 
     /// <summary>
+    /// Retail battle &amp; field floating callout bitmaps on <c>SYS/SYS.BIN</c> block 1 (<c>512</c>-wide 4bpp):
+    /// <c>MISS!</c>, <c>NO EFFECT!</c>, <c>BLOWN AWAY!</c>, <c>CONDITION GREEN!</c>, <c>FORCE LEVEL UP!</c>, and
+    /// <c>CANCELLED!!</c> (Migrant Encounter cancel).
+    /// </summary>
+    public static readonly (int X, int Y, int Width, int Height)
+        MissWord = (0, 168, 69, 24),
+        NoEffectWord = (72, 168, 142, 24),
+        BlownAwayWord = (216, 168, 128, 24),
+        ConditionGreenWord = (0, 208, 132, 16),
+        ForceLevelUpWord = (2, 224, 128, 16),
+        CancelledWord = (0, 240, 136, 16);
+
+    /// <summary>Retail <c>SYS[0]</c> 16-colour CLUT blocks for parchment text, battle heal/critical callouts, and window chrome.</summary>
+    public const int ParchmentGreenClut = 1, WindowChromeClut = 8, WindowCursorGreenClut = 9, ContinueBannerClut = 10, HealDigitClut = 14, CriticalDigitClut = 15;
+
+    /// <summary>
+    /// Retail UI chrome, ECN pyramid gauge, and Game Over <c>CONTINUE? / Yes / No</c> bitmaps on <c>SYS/SYS.BIN</c>
+    /// block 2 (<c>512</c>-wide 4bpp).
+    /// </summary>
+    public static readonly (int X, int Y, int Width, int Height)
+        ParchmentTileRect = (0, 0, 32, 32),
+        WindowTabRect = (64, 0, 64, 32),
+        BevelCursorRect = (128, 0, 34, 28),
+        EcnTriOutlineRect = (1, 217, 62, 62),
+        EcnTriFillRect = (65, 217, 62, 62),
+        EcnTriFullRect = (129, 217, 62, 62),
+        ContinueConRect = (256, 64, 128, 64),
+        ContinueTinRect = (384, 64, 128, 64),
+        ContinueUeRect = (256, 128, 128, 64),
+        ContinueYesRect = (256, 192, 105, 64),
+        ContinueNoRect = (384, 192, 83, 64);
+
+    /// <summary>Assembled <c>384×64</c> width/height of the retail <c>CONTINUE?</c> Game Over banner from <c>SYS[2]</c>.</summary>
+    public const int ContinueBannerWidth = 384, ContinueBannerHeight = 64;
+
+    /// <summary>
+    /// Emerald-green outlined palette for positive HP heal damage digits (<c>SYS[1]</c> row 128), preserving dark rim
+    /// contrast and transparent ground index 15 matching <see cref="DamageDigitPalette"/>.
+    /// </summary>
+    public static Color32[] DamageDigitHealPalette()
+    {
+        var p = new Color32[16];
+        for (int i = 0; i < 15; i++)
+        {
+            byte g = (byte)Math.Min(255, 64 + i * 14);
+            byte r = (byte)(i < 4 ? 8 : Math.Min(180, (i - 3) * 14));
+            byte b = (byte)(i < 4 ? 16 : Math.Min(160, 24 + (i - 3) * 12));
+            p[i] = new Color32(r, g, b, 255);
+        }
+        p[15] = new Color32(0, 0, 0, 0);
+        return p;
+    }
+
+    /// <summary>
+    /// Decodes and stitches the retail <c>384×64</c> <c>CONTINUE?</c> banner from <c>SYS/SYS.BIN</c> block 2
+    /// (<see cref="ContinueConRect"/> + <see cref="ContinueTinRect"/> + <see cref="ContinueUeRect"/>).
+    /// </summary>
+    public byte[] DecodeContinueBannerRgba(int clutBlock = ContinueBannerClut, bool secondHalf = true)
+    {
+        Color32[] pal = Clut16(clutBlock, secondHalf);
+        byte[] con = DecodeRectRgba(MarkBlock, MarkSheetWidth, ContinueConRect, pal);
+        byte[] tin = DecodeRectRgba(MarkBlock, MarkSheetWidth, ContinueTinRect, pal);
+        byte[] ue = DecodeRectRgba(MarkBlock, MarkSheetWidth, ContinueUeRect, pal);
+        var dst = new byte[ContinueBannerWidth * ContinueBannerHeight * 4];
+        const int partW = 128;
+        for (int y = 0; y < ContinueBannerHeight; y++)
+        {
+            Buffer.BlockCopy(con, y * partW * 4, dst, (y * ContinueBannerWidth) * 4, partW * 4);
+            Buffer.BlockCopy(tin, y * partW * 4, dst, (y * ContinueBannerWidth + partW) * 4, partW * 4);
+            Buffer.BlockCopy(ue, y * partW * 4, dst, (y * ContinueBannerWidth + partW * 2) * 4, partW * 4);
+        }
+        return dst;
+    }
+
+    /// <summary>
     /// One 16-colour palette out of block 0. The console keeps them as 256-colour tables whose rows of eight are
     /// interleaved: a block of 32 entries holds rows 0, 2, 1, 3 in that order, so the first 16 colours are rows 0 and
     /// 2 and the second 16 rows 1 and 3. Alpha is the console's (128 opaque), doubled.

@@ -1166,6 +1166,7 @@ public partial class StageScene : Node3D
         _encounterWarningActive = false;
         _encounterFormation = -1;
         _encounterWarningTimer = 0f;
+        _encounterCancelBannerTimer = 0f;
         _toolFeedback = "";
         _toolFeedbackTimer = 0f;
         RefreshEcnHud();
@@ -2213,6 +2214,18 @@ public partial class StageScene : Node3D
                 Position = new Vector3(0f, 100f + Wild3SysArchive.EncounterMark.Height * 0.5f, 0f),
             });
             avatar.AddChild(excl);
+            var cancelMark = new Sprite3D
+            {
+                Name = "EncounterCancelledMark",
+                Texture = _content.LoadSysPicture(Wild3SysArchive.CounterBlock, Wild3SysArchive.CounterSheetWidth, Wild3SysArchive.CancelledWord, Wild3SysArchive.HealDigitClut, false),
+                PixelSize = 0.9f,
+                Billboard = BaseMaterial3D.BillboardModeEnum.Enabled,
+                Shaded = false,
+                NoDepthTest = true,
+                Position = new Vector3(0f, 118f, 0f),
+                Visible = false,
+            };
+            avatar.AddChild(cancelMark);
             playerNode.AddChild(avatar);
         }
         SyncFieldAvatarAppearance();
@@ -3054,6 +3067,10 @@ public partial class StageScene : Node3D
         }
     }
 
+    private float _encounterCancelBannerTimer;
+    /// <summary>True while the retail <c>SYS[1]</c> <c>CANCELLED!!</c> Migrant Cancel sprite is displayed over the player.</summary>
+    public bool EncounterCancelBannerActive => _encounterCancelBannerTimer > 0f;
+
     /// <summary>Cancels the standing "!": free when green, the shortfall off the gauge when white, not when red.</summary>
     public bool TryCancelEncounter()
     {
@@ -3061,6 +3078,10 @@ public partial class StageScene : Node3D
         _encounterFormation = -1;
         _encounterWarningActive = false;
         _encounterWarningTimer = 0f;
+        _encounterCancelBannerTimer = 1.25f;
+        if (_field?.Actors.TryGetValue("0", out Node3D? p) == true
+            && p.GetNodeOrNull<Sprite3D>("DrifterAvatar/EncounterCancelledMark") is { } cm)
+            cm.Visible = true;
         RefreshEcnHud();
         return true;
     }
@@ -5233,6 +5254,14 @@ public partial class StageScene : Node3D
                 RefreshEcnHud();
                 StartRandomBattle();
             }
+        }
+        if (_encounterCancelBannerTimer > 0f)
+        {
+            _encounterCancelBannerTimer = MathF.Max(0f, _encounterCancelBannerTimer - (float)delta);
+            if (_encounterCancelBannerTimer <= 0f
+                && _field?.Actors.TryGetValue("0", out Node3D? pCancel) == true
+                && pCancel.GetNodeOrNull<Sprite3D>("DrifterAvatar/EncounterCancelledMark") is { } cmHide)
+                cmHide.Visible = false;
         }
         if (_acceleratorTimer > 0f) _acceleratorTimer = Math.Max(0f, _acceleratorTimer - (float)delta);
         if (_toolFeedbackTimer > 0f)

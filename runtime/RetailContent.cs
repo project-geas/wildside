@@ -187,7 +187,8 @@ public partial class RetailContent : Node
         _icons.Clear();
         _commandIcons.Clear();
         _buttonPrompts.Clear();
-        _buttonPrompts.Clear();
+        _sysPictures.Clear();
+        _continueBannerTex = null;
         _celSketchPass = null;
         _celSketchShader = null;
         _celSketchAlphaShader = null;
@@ -555,10 +556,25 @@ public partial class RetailContent : Node
         ImageTexture.CreateFromImage(Image.CreateFromData(width, height, false, Image.Format.Rgba8, rgba));
 
     /// <summary>A rectangle of a <c>SYS/SYS.BIN</c> sheet drawn in one of its 16-colour palettes.</summary>
+    private readonly Dictionary<(int Block, int SheetW, int X, int Y, int W, int H, int Clut, bool Half), ImageTexture> _sysPictures = [];
+    private ImageTexture? _continueBannerTex;
+
     public ImageTexture? LoadSysPicture(int blockIndex, int sheetWidth, (int X, int Y, int Width, int Height) rect, int clutBlock, bool secondHalf)
     {
         if (SysArchive is not { } sys) return null;
-        return LoadSysPicture(blockIndex, sheetWidth, rect, sys.Clut16(clutBlock, secondHalf));
+        var key = (blockIndex, sheetWidth, rect.X, rect.Y, rect.Width, rect.Height, clutBlock, secondHalf);
+        if (_sysPictures.TryGetValue(key, out ImageTexture? held)) return held;
+        ImageTexture? tex = LoadSysPicture(blockIndex, sheetWidth, rect, sys.Clut16(clutBlock, secondHalf));
+        if (tex is not null) _sysPictures[key] = tex;
+        return tex;
+    }
+
+    /// <summary>Cached retail <c>384×64</c> <c>CONTINUE?</c> Game Over banner stitched from <c>SYS/SYS.BIN</c> block 2.</summary>
+    public ImageTexture? LoadContinueBannerTexture()
+    {
+        if (_continueBannerTex is not null) return _continueBannerTex;
+        if (SysArchive is not { } sys) return null;
+        return _continueBannerTex = CreateRgbaTexture(Wild3SysArchive.ContinueBannerWidth, Wild3SysArchive.ContinueBannerHeight, sys.DecodeContinueBannerRgba());
     }
 
     private readonly Dictionary<int, ImageTexture> _icons = [];
@@ -2617,6 +2633,8 @@ void fragment() {
         _actionSfxCache.Clear();
         _icons.Clear();
         _commandIcons.Clear();
+        _sysPictures.Clear();
+        _continueBannerTex = null;
         _battleCameraCache.Clear();
         _battleMaps.Clear();
         _battleMapTextures.Clear();
