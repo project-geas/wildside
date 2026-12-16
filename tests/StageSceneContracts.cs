@@ -3307,6 +3307,24 @@ public partial class StageSceneContracts : Node
             battleScene._UnhandledInput(new InputEventAction { Action = "ps_circle", Pressed = true }); // Queue Extension spell 0 -> launches animated round!
             if (!battleScene.IsExecutingRound)
                 throw new InvalidOperationException("Queueing Gallows's Extension Arcana as 4th party member did not start animated round execution.");
+            // Interactive AllyTargetSelect for single-target Items (MiniCarrot) & Ally Arcana (Heal/Valiant)
+            content.World.SetItemCount(Wild3ItemIds.MiniCarrot, 2);
+            battleScene.StartEncounter(98, 98);
+            battleScene._UnhandledInput(new InputEventAction { Action = "ps_circle", Pressed = true }); // Level 1 Fight Cross
+            battleScene._UnhandledInput(new InputEventAction { Action = "ps_up", Pressed = true });     // Up = Item (cell 1)
+            battleScene._UnhandledInput(new InputEventAction { Action = "ps_circle", Pressed = true }); // Open ItemSubMenu (entry 0 = Heal Berry, NeedsAllyTarget=true)
+            if (battleScene.ActiveBattleUiModeName != "ItemSubMenu")
+                throw new InvalidOperationException($"Expected ItemSubMenu, got {battleScene.ActiveBattleUiModeName}.");
+            battleScene._UnhandledInput(new InputEventAction { Action = "ps_circle", Pressed = true }); // Enters AllyTargetSelect!
+            if (battleScene.ActiveBattleUiModeName != "AllyTargetSelect")
+                throw new InvalidOperationException($"Selecting single-target Heal Berry did not open AllyTargetSelect (got {battleScene.ActiveBattleUiModeName}).");
+            int ally0 = battleScene.SelectedAllyIndex;
+            battleScene._UnhandledInput(new InputEventAction { Action = "ps_down", Pressed = true });
+            if (battleScene.SelectedAllyIndex == ally0)
+                throw new InvalidOperationException("Down in AllyTargetSelect did not advance SelectedAllyIndex.");
+            battleScene._UnhandledInput(new InputEventAction { Action = "ps_cross", Pressed = true });  // Cross returns to ItemSubMenu
+            if (battleScene.ActiveBattleUiModeName != "ItemSubMenu")
+                throw new InvalidOperationException($"Cross in AllyTargetSelect should return to ItemSubMenu, got {battleScene.ActiveBattleUiModeName}.");
             // System Window live settings parity: BattleCommandFixed (direct jump vs Neutral center-return) & CursorMemory (per-Drifter cell recall).
             battleScene.StartEncounter(98, 98);
             content.World.BattleCommandFixed = true;
@@ -3961,7 +3979,7 @@ public partial class StageSceneContracts : Node
                 rc.World.GrantSandcraftShell(0, 2); // Fire elemental shell x2
                 if (uiTabScene.CycleCampStatusView() != 1 || !uiTabScene.CampMenuText.Contains("SANDCRAFT", StringComparison.Ordinal) || !uiTabScene.CampMenuText.Contains("Helmsman", StringComparison.Ordinal) || !uiTabScene.CampMenuText.Contains("Fire elemental shell x2", StringComparison.Ordinal))
                     throw new InvalidOperationException($"Camp Status View 1 (Sandcraft + Elemental Shells) mismatch: view={uiTabScene.CampStatusView}");
-                if (uiTabScene.CycleCampStatusView() != 2 || !uiTabScene.CampMenuText.Contains("LOMBARDIA", StringComparison.Ordinal) || !uiTabScene.CampMenuText.Contains("Dragon ARM", StringComparison.Ordinal))
+                if (uiTabScene.CycleCampStatusView() != 2 || !uiTabScene.CampMenuText.Contains("LOMBARDIA", StringComparison.Ordinal) || !uiTabScene.CampMenuText.Contains("Draconic Gun Blaster", StringComparison.Ordinal) || !uiTabScene.CampMenuText.Contains("BTLANM Slot 191", StringComparison.Ordinal))
                     throw new InvalidOperationException($"Camp Status View 2 (Lombardia) mismatch: view={uiTabScene.CampStatusView}");
                 if (uiTabScene.CycleCampStatusView() != 0)
                     throw new InvalidOperationException($"Camp Status View did not wrap back to Character (0), got {uiTabScene.CampStatusView}");
