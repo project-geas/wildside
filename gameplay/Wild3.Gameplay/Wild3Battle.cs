@@ -81,7 +81,7 @@ public readonly record struct Wild3VehicleActionOutcome(
     string Summary);
 
 /// <summary>One party member's queued command for an RFX-ordered battle round.</summary>
-public readonly record struct Wild3QueuedCommand(int MemberIndex, Wild3BattleCommandKind Kind, int TargetIndex = 0, int Param = 0);
+public readonly record struct Wild3QueuedCommand(int MemberIndex, Wild3BattleCommandKind Kind, int TargetIndex = 0, int Param = 0, int AllyTargetIndex = -1);
 
 /// <summary>Full retail stat &amp; affinity readout produced by <see cref="Wild3Battle.AnalyzeEnemy"/>.</summary>
 public readonly record struct Wild3EnemyAnalysis(
@@ -577,6 +577,8 @@ public sealed class Wild3Battle
     public bool LastAttackDefNull { get; private set; }
     /// <summary>True when the most recent empty-magazine shot triggered <c>#27 Auto-Reload</c> (<c>0x214650..0x214A18</c>).</summary>
     public bool LastAutoReloadTriggered { get; private set; }
+    /// <summary>True when the most recent ARM Gatling or Finest Arts action unleashed retail <c>#26 Finest Arts</c>.</summary>
+    public bool LastFinestArtsTriggered { get; private set; }
     /// <summary>True when the most recent <see cref="PartySummonGuardian"/> cast a party-healing summon (Raftina's Sacred Blood, Action #18).</summary>
     public bool LastSummonHealedParty { get; private set; }
     /// <summary>True when entering SOS activated <c>#33 SOS Support</c> (<c>0x219164..0x2191E0</c>).</summary>
@@ -869,7 +871,8 @@ public sealed class Wild3Battle
                         {
                             Wild3ArcanaSpell sp = spells[Math.Clamp(cmd.Param, 0, spells.Count - 1)];
                             bool ext = !sp.TargetsAlly && !sp.TargetsAllEnemies && LivingEnemyCount >= 2 && actor.Fp >= 50;
-                            Wild3ArcanaOutcome res = ExecuteArcanaSpell(turnActor.Index, sp, enemyTarget, extension: ext);
+                            int allyTarget = sp.TargetsAlly && cmd.AllyTargetIndex >= 0 && cmd.AllyTargetIndex < World.Party.Count ? cmd.AllyTargetIndex : -1;
+                            Wild3ArcanaOutcome res = ExecuteArcanaSpell(turnActor.Index, sp, enemyTarget, allyIndex: allyTarget, extension: ext);
                             if (res.Succeeded) roundLog.Add(res.Summary);
                         }
                         else if (enemyTarget >= 0)
@@ -917,8 +920,9 @@ public sealed class Wild3Battle
                         }
                         if (itemId is Wild3ItemIds.MiniCarrot or Wild3ItemIds.FullCarrot)
                         {
-                            if (PartyUseCarrot(turnActor.Index, itemId))
-                                roundLog.Add($"{actor.Name} used {iName}!");
+                            int cTarget = cmd.AllyTargetIndex >= 0 && cmd.AllyTargetIndex < World.Party.Count ? cmd.AllyTargetIndex : turnActor.Index;
+                            if (PartyUseCarrot(turnActor.Index, itemId, cTarget))
+                                roundLog.Add($"{actor.Name} used {iName} on {World.Party[cTarget].Name}!");
                             break;
                         }
                         if (itemId == Wild3ItemIds.LuckyCard)
@@ -942,7 +946,7 @@ public sealed class Wild3Battle
                         Wild3Status cureMask = Wild3World.ResolveStatusCureMask(itemId);
                         if (cureMask != Wild3Status.None && itemId != Wild3ItemIds.Ambrosia)
                         {
-                            int stAlly = cmd.TargetIndex >= 0 && cmd.TargetIndex < World.Party.Count ? cmd.TargetIndex : turnActor.Index;
+                            int stAlly = cmd.AllyTargetIndex >= 0 && cmd.AllyTargetIndex < World.Party.Count ? cmd.AllyTargetIndex : (cmd.TargetIndex >= 0 && cmd.TargetIndex < World.Party.Count ? cmd.TargetIndex : turnActor.Index);
                             if (World.Party[stAlly].Hp <= 0 || (World.Party[stAlly].Status & cureMask) == Wild3Status.None)
                             {
                                 for (int i = 0; i < World.Party.Count; i++)
@@ -965,6 +969,13 @@ public sealed class Wild3Battle
                             itemId = Wild3ItemIds.ReviveFruit;
                             iName = catalog is not null && itemId < catalog.ItemNames.Count ? catalog.ItemNames[itemId] : "Revive Fruit";
                             ally = fallen;
+                        }
+                        else if (cmd.AllyTargetIndex >= 0 && cmd.AllyTargetIndex < World.Party.Count)
+                        {
+                            if (itemId == Wild3ItemIds.ReviveFruit && World.Party[cmd.AllyTargetIndex].Hp <= 0)
+                                ally = cmd.AllyTargetIndex;
+                            else if (itemId != Wild3ItemIds.ReviveFruit && World.Party[cmd.AllyTargetIndex].Hp > 0)
+                                ally = cmd.AllyTargetIndex;
                         }
                         int healed = PartyUseItem(itemId, ally, turnActor.Index);
                         if (healed > 0)
@@ -2156,6 +2167,8 @@ public sealed class Wild3Battle
         _invisible.Remove(memberIndex);
         LastAttackDefNull = false;
         LastAutoReloadTriggered = false;
+        LastFinestArtsTriggered = false;
+        bool startedAtFullFp = actor.Fp >= 100;
         actor.Bullets -= shots;
         actor.Fp -= shots * fpPerBullet;
         int effAtk = actor.Attack + MediumBonus(actor).Atp + SandcraftAttackBonus(memberIndex) + LombardiaAtpBonus();
@@ -2186,6 +2199,15 @@ public sealed class Wild3Battle
             }
         }
         else totalDamage = ApplyEnemyDamage(target, totalDamage, wakeSleep: true);
+        // SCUS_972.03 0x002127B0..0x002128B4: 100 FP Gatling that empties the clip with #26 Finest Arts chains into Finest Arts!
+        if (startedAtFullFp && actor.Bullets == 0 && actor.FinestArtsRank > 0 && target.Alive)
+        {
+            LastFinestArtsTriggered = true;
+            actor.Fp = 0;
+            int faBase = RetailFinestArtsBaseDamage(effAtk, shotPower, actor.FinestArtsRank) * (80 + _random.Next(40)) / 100;
+            int faDmg = ApplyArmDamageModifiers(memberIndex, actor, Math.Max(1, faBase), hyper);
+            totalDamage += ApplyEnemyDamage(target, faDmg, wakeSleep: true);
+        }
         TotalDamageDealt += totalDamage;
         TryAutoReload(actor);
         target.LastAttackerMemberIndex = memberIndex;
@@ -3844,6 +3866,7 @@ public sealed class Wild3Battle
     {
         if (!TryResolvePartyAndEnemy(memberIndex, enemyIndex, out Wild3PartyMember actor, out Wild3Enemy target, 100) || actor.Bullets != 0) return 0;
         _invisible.Remove(memberIndex);
+        LastFinestArtsTriggered = true;
         actor.Fp = 0;
         int effAtk = actor.Attack + MediumBonus(actor).Atp;
         int atkPower = AttackPower + Math.Max(0, actor.AttackerRank);
@@ -4105,11 +4128,14 @@ public sealed class Wild3Battle
     /// on <paramref name="memberIndex"/>, routed through <c>AddFP</c> (<c>0x1FD920</c>) so <c>#38 FP Plus</c>,
     /// <c>#42 Restoration</c>, and <c>#41 Regeneration</c> apply identically to retail.
     /// </summary>
-    public bool PartyUseCarrot(int memberIndex, int itemId = Wild3ItemIds.FullCarrot)
+    public bool PartyUseCarrot(int memberIndex, int itemId = Wild3ItemIds.FullCarrot, int targetMember = -1)
     {
-        if ((itemId != Wild3ItemIds.FullCarrot && itemId != Wild3ItemIds.MiniCarrot) || !TryResolvePartyMember(memberIndex, out Wild3PartyMember actor) || actor.Fp >= 100) return false;
+        int targetIdx = targetMember >= 0 && targetMember < World.Party.Count ? targetMember : memberIndex;
+        if ((itemId != Wild3ItemIds.FullCarrot && itemId != Wild3ItemIds.MiniCarrot)
+            || !TryResolvePartyPair(memberIndex, targetIdx, out _, out Wild3PartyMember target)
+            || target.Fp >= 100) return false;
         if (!World.TryConsumeItem(itemId)) return false;
-        GainForcePoints(actor, itemId == Wild3ItemIds.FullCarrot ? 100 : 25);
+        GainForcePoints(target, itemId == Wild3ItemIds.FullCarrot ? 100 : 25);
         Turn++;
         return true;
     }

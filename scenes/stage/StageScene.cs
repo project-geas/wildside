@@ -3624,8 +3624,6 @@ public partial class StageScene : Node3D
         return cat;
     }
 
-    /// <summary>Clears copied Enemy Powers from the active Drifter in Field Camp Page 1 (retail <c>Delete Enemy Power</c>, <c>0x002E3608</c>).</summary>
-    /// <summary>Cycles the retail Camp Page 0 Item Sort priority (Consumables / Gear / Event Items, <c>0x002E358B..0x002E359C</c>).</summary>
     /// <summary>Cycles the retail Camp Page 0 Status sub-view (Character / Sandcraft / Lombardia, <c>SCUS_972.03 0x002E34F8..0x002E3500</c>).</summary>
     public int CycleCampStatusView()
     {
@@ -5011,9 +5009,25 @@ public partial class StageScene : Node3D
             else if (_campStatusView == 2)
             {
                 int lLv = _content.World.LombardiaLevel;
-                lines.Add($"LOMBARDIA  Dragon ARM Lv{lLv}  (Sky Cruiser)");
-                lines.Add($"  Attack Bonus: +{lLv * 35}   Defense Bonus: +{lLv * 25}   RFX Bonus: +{lLv * 12}   EVA Bonus: +{lLv * 6}");
-                lines.Add("  Dragon ARM Actions: Missile Might, Draconic Gunblaze, Dragon Breath, Full Guard");
+                Wild3LevelScalingRow? lRow = _content.World.ResolveLombardiaStats();
+                int avgLv = _content.World.Party.Count > 0 ? Math.Clamp((int)Math.Round(_content.World.Party.Average(p => p.Level)), 1, Wild3PartyMember.MaxLevel) : 1;
+                lines.Add($"LOMBARDIA  Dragon ARM Lv{lLv}  (Avg Party Lv{avgLv})");
+                if (lRow is { } lr)
+                {
+                    lines.Add($"  HP:{lr.Hp}   DEF:{lr.Dfp}   MGR:{lr.Mgr}   EVA:{lr.Eva}   (BTLANM Slot 191)");
+                    lines.Add($"  ATT:{lr.Atp} (Apply crew's attack)   PRY:{lr.Pry}   RFX:{lr.Rfx}   AIM:{lr.Aim}");
+                }
+                else
+                {
+                    lines.Add("  DEF/MGR/EVA scale with party level; ATT/MAG/RFX/AIM apply crew's parameters.");
+                }
+                var lActs = new List<string>();
+                for (int aid = 110; aid <= 117; aid++)
+                {
+                    string n = _content.Catalog is { SkillNames: { } sn } && aid < sn.Count && sn[aid].Length > 0 ? sn[aid] : $"Action #{aid}";
+                    lActs.Add(n);
+                }
+                lines.Add("  Dragon ARM Actions: " + string.Join(", ", lActs));
                 lines.Add("------------------------------------------------------------------------");
                 lines.Add("[V] Status View (Character/Sandcraft/Lombardia)");
             }

@@ -1040,11 +1040,13 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
     private void RefreshTargetWindow()
     {
         if (_targetWindow is null || Battle is null || _content is null) return;
-        bool choosing = !IsExecutingRound && Battle.Outcome == Wild3BattleOutcome.Ongoing && _uiMode == BattleUiMode.TargetSelect;
+        bool choosingEnemy = !IsExecutingRound && Battle.Outcome == Wild3BattleOutcome.Ongoing && _uiMode == BattleUiMode.TargetSelect;
+        bool choosingAlly = !IsExecutingRound && Battle.Outcome == Wild3BattleOutcome.Ongoing && _uiMode == BattleUiMode.AllyTargetSelect;
+        bool choosing = choosingEnemy || choosingAlly;
         _targetWindow.Visible = choosing;
-        if (_ammoTab is not null) _ammoTab.Visible = choosing;
-        if (_ammoTabRule is not null) _ammoTabRule.Visible = choosing;
-        if (_ammoLabel is not null) _ammoLabel.Visible = choosing;
+        if (_ammoTab is not null) _ammoTab.Visible = choosingEnemy;
+        if (_ammoTabRule is not null) _ammoTabRule.Visible = choosingEnemy;
+        if (_ammoLabel is not null) _ammoLabel.Visible = choosingEnemy;
         if (_activeMember >= 0 && _activeMember < _content.World.Party.Count && _ammoLabel is not null)
         {
             float shift = 640f / Math.Max(1, _content.World.Party.Count) * _activeMember;
@@ -1056,11 +1058,25 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
         }
         if (!choosing) return;
         int shown = 0, chosenRow = 0;
-        for (int i = 0; i < Battle.Enemies.Count && shown < _targetRows.Count; i++)
+        if (choosingAlly)
         {
-            if (!Battle.Enemies[i].Alive) continue;
-            if (i == _selectedEnemy) chosenRow = shown;
-            _targetRows[shown++].Text = Battle.Enemies[i].Name;
+            _selectedAlly = Math.Clamp(_selectedAlly, 0, Math.Max(0, _content.World.Party.Count - 1));
+            for (int i = 0; i < _content.World.Party.Count && shown < _targetRows.Count; i++)
+            {
+                Wild3PartyMember pm = _content.World.Party[i];
+                if (i == _selectedAlly) chosenRow = shown;
+                string hpTxt = pm.Hp <= 0 ? "KO" : $"{pm.Hp}/{pm.MaxHp}";
+                _targetRows[shown++].Text = $"{pm.Name} {hpTxt}";
+            }
+        }
+        else
+        {
+            for (int i = 0; i < Battle.Enemies.Count && shown < _targetRows.Count; i++)
+            {
+                if (!Battle.Enemies[i].Alive) continue;
+                if (i == _selectedEnemy) chosenRow = shown;
+                _targetRows[shown++].Text = Battle.Enemies[i].Name;
+            }
         }
         for (int r = shown; r < _targetRows.Count; r++) _targetRows[r].Text = "";
         if (_targetChoice is not null) _targetChoice.Position = new Vector2(480f, 337f + chosenRow * 18f);
@@ -2168,11 +2184,15 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
     private Vector3 _camCurLook = new(0f, 3.2f, -1f);
 
     // Retail WA3 Cross-Fire Sequence: continuous arena movement + sequential RFX execution + 4-way Cross Command UI.
-    private enum BattleUiMode { CrossWheel, ForceSubMenu, ArcanaSubMenu, ItemSubMenu, MediumSubMenu, FormationSubMenu, AutoBattleSubMenu, SandcraftShellSubMenu, StatusSubMenu, MysticItemSubMenu, ExtensionArcanaSubMenu, RoundConfirmSubMenu, TargetSelect }
+    private enum BattleUiMode { CrossWheel, ForceSubMenu, ArcanaSubMenu, ItemSubMenu, MediumSubMenu, FormationSubMenu, AutoBattleSubMenu, SandcraftShellSubMenu, StatusSubMenu, MysticItemSubMenu, ExtensionArcanaSubMenu, RoundConfirmSubMenu, TargetSelect, AllyTargetSelect }
     private int _statusSubTab;
+    private int _selectedAlly;
+    private BattleUiMode _targetReturnMode = BattleUiMode.CrossWheel;
+    /// <summary>Currently highlighted party member index in <c>AllyTargetSelect</c>.</summary>
+    public int SelectedAllyIndex => _selectedAlly;
     private bool IsListSubMenuMode() => _uiMode is BattleUiMode.ForceSubMenu or BattleUiMode.ArcanaSubMenu or BattleUiMode.ItemSubMenu or BattleUiMode.MediumSubMenu or BattleUiMode.FormationSubMenu or BattleUiMode.AutoBattleSubMenu or BattleUiMode.SandcraftShellSubMenu or BattleUiMode.StatusSubMenu or BattleUiMode.MysticItemSubMenu or BattleUiMode.ExtensionArcanaSubMenu or BattleUiMode.RoundConfirmSubMenu;
-    private readonly record struct BattleExecStep(bool IsParty, int ActorIndex, Wild3BattleCommandKind Kind, int TargetIndex, int Param, int Reflex);
-    private readonly record struct SubMenuEntry(string Label, Wild3BattleCommandKind Kind, int Param, bool NeedsEnemyTarget, string Hint);
+    private readonly record struct BattleExecStep(bool IsParty, int ActorIndex, Wild3BattleCommandKind Kind, int TargetIndex, int Param, int Reflex, int AllyTargetIndex = -1);
+    private readonly record struct SubMenuEntry(string Label, Wild3BattleCommandKind Kind, int Param, bool NeedsEnemyTarget, string Hint, bool NeedsAllyTarget = false);
 
     private BattleUiMode _uiMode = BattleUiMode.CrossWheel;
     private int _crossDir; // 0=Up(Shoot/Reload), 1=Right(Force/Arcana), 2=Down(Guard), 3=Left(Item)
@@ -2190,6 +2210,11 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
     private int _pendingParam;
 
     private readonly Queue<BattleExecStep> _execQueue = new();
+    private readonly List<BattleExecStep> _inertiaResumeSteps = [];
+    private int _inertiaCancelMember = -1;
+    private int _inertiaCancelReflex;
+    /// <summary>True while retail mid-round Inertia Cancel (<c>#30 Power Cancel</c>) is awaiting a replacement command.</summary>
+    public bool InertiaCancelActive => _inertiaCancelMember >= 0;
     private BattleExecStep? _execCurrent;
     private float _execElapsed;
     private bool _execImpactApplied;
@@ -3248,6 +3273,8 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
         _cfEnemyFloorOffset.Clear();
         _cfEnemyCenterOffset.Clear();
         _execQueue.Clear();
+        _inertiaResumeSteps.Clear();
+        _inertiaCancelMember = -1;
         _execCurrent = null;
         _execElapsed = 0f;
         _execImpactApplied = false;
@@ -3996,6 +4023,11 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                 PlayBattleUiSfx(Wild3Executable.UiCancelSfxId);
                 GetViewport().SetInputAsHandled();
             }
+            else if (@event.IsActionPressed("ps_triangle"))
+            {
+                TryInertiaCancelNextPartyStep();
+                GetViewport().SetInputAsHandled();
+            }
             return;
         }
         if (SystemWindowInput(@event)) { GetViewport().SetInputAsHandled(); return; }
@@ -4078,6 +4110,41 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
             {
                 PlayBattleUiSfx(Wild3Executable.UiConfirmSfxId);
                 ConfirmCommand();
+                GetViewport().SetInputAsHandled();
+            }
+            return;
+        }
+
+        if (_uiMode == BattleUiMode.AllyTargetSelect)
+        {
+            int pCount = Math.Max(1, _content.World.Party.Count);
+            if (@event.IsActionPressed("ps_left") || @event.IsActionPressed("ps_up"))
+            {
+                _selectedAlly = (_selectedAlly - 1 + pCount) % pCount;
+                PlayBattleUiSfx(Wild3Executable.BattleMenuTickSfxId);
+                RefreshInteractiveUi();
+                GetViewport().SetInputAsHandled();
+            }
+            else if (@event.IsActionPressed("ps_right") || @event.IsActionPressed("ps_down"))
+            {
+                _selectedAlly = (_selectedAlly + 1) % pCount;
+                PlayBattleUiSfx(Wild3Executable.BattleMenuTickSfxId);
+                RefreshInteractiveUi();
+                GetViewport().SetInputAsHandled();
+            }
+            else if (@event.IsActionPressed("ps_cross"))
+            {
+                PlayBattleUiSfx(Wild3Executable.UiCancelSfxId);
+                if (_targetReturnMode == BattleUiMode.ItemSubMenu) OpenItemSubMenu();
+                else if (_targetReturnMode == BattleUiMode.ArcanaSubMenu && _activeMember >= 0 && _activeMember < _content.World.Party.Count)
+                    OpenArcanaSubMenu(_content.World.Party[_activeMember]);
+                else { _uiMode = BattleUiMode.CrossWheel; RefreshInteractiveUi(); }
+                GetViewport().SetInputAsHandled();
+            }
+            else if (@event.IsActionPressed("ps_circle") || @event.IsActionPressed("ps_start"))
+            {
+                PlayBattleUiSfx(Wild3Executable.UiConfirmSfxId);
+                QueueInteractiveCommand(_pendingKind, _selectedEnemy, _pendingParam, _selectedAlly);
                 GetViewport().SetInputAsHandled();
             }
             return;
@@ -4363,6 +4430,18 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                             GetViewport().SetInputAsHandled();
                             return;
                         }
+                        if (entry.Kind == Wild3BattleCommandKind.Gatling)
+                        {
+                            int dIdx = DrifterMeshIndex(fActor.Name);
+                            int fpPer = Wild3Battle.RetailGatlingFpPerBullet(dIdx, fActor.WeightLevel);
+                            if (Wild3Battle.RetailGatlingShotCount(fActor.Fp, fActor.Bullets, dIdx, fActor.WeightLevel) <= 0)
+                            {
+                                _logLabel.Text = $"{fActor.Name} needs {fpPer} FP per Gatling shot!";
+                                PlayBattleUiSfx(Wild3Executable.UiErrorSfxId);
+                                GetViewport().SetInputAsHandled();
+                                return;
+                            }
+                        }
                     }
                     if (_uiMode == BattleUiMode.ExtensionArcanaSubMenu && Battle is { } extBtl
                         && _activeMember >= 0 && _activeMember < _content.World.Party.Count)
@@ -4381,16 +4460,28 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                             }
                         }
                     }
-                    if (entry.NeedsEnemyTarget && Battle.LivingEnemyCount > 1)
+                    if (entry.NeedsAllyTarget && _content.World.Party.Count > 1)
                     {
                         _pendingKind = entry.Kind;
                         _pendingParam = entry.Param;
+                        _targetReturnMode = _uiMode;
+                        _selectedAlly = ResolveDefaultAllyTarget(entry.Kind, entry.Param);
+                        _uiMode = BattleUiMode.AllyTargetSelect;
+                        PlayBattleUiSfx(Wild3Executable.UiConfirmSfxId);
+                        RefreshInteractiveUi();
+                    }
+                    else if (entry.NeedsEnemyTarget && Battle.LivingEnemyCount > 1)
+                    {
+                        _pendingKind = entry.Kind;
+                        _pendingParam = entry.Param;
+                        _targetReturnMode = _uiMode;
                         _uiMode = BattleUiMode.TargetSelect;
                         RefreshInteractiveUi();
                     }
                     else
                     {
-                        QueueInteractiveCommand(entry.Kind, _selectedEnemy, entry.Param);
+                        int defaultAlly = entry.NeedsAllyTarget ? ResolveDefaultAllyTarget(entry.Kind, entry.Param) : -1;
+                        QueueInteractiveCommand(entry.Kind, _selectedEnemy, entry.Param, defaultAlly);
                     }
                 }
                 else
@@ -4503,7 +4594,10 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                     _subMenuItems.Add(new SubMenuEntry("Extension [25 FP]", Wild3BattleCommandKind.Extension, 0, false, "Choose a Medium Arcana spell to cast across all targets (25+ FP)"));
                     break;
             }
-            _subMenuItems.Add(new SubMenuEntry($"Gatling [25+ FP, {actor.Bullets}b]", Wild3BattleCommandKind.Gatling, 0, true, "Unload multiple ARM rounds using Force Points"));
+            int gatFpPer = Wild3Battle.RetailGatlingFpPerBullet(drifterIdx, actor.WeightLevel);
+            int gatShots = Wild3Battle.RetailGatlingShotCount(actor.Fp, actor.Bullets, drifterIdx, actor.WeightLevel);
+            string gatLabel = gatShots > 0 ? $"Gatling [{gatShots}b, {gatShots * gatFpPer} FP]" : $"Gatling [{gatFpPer} FP/b, {actor.Bullets}b]";
+            _subMenuItems.Add(new SubMenuEntry(gatLabel, Wild3BattleCommandKind.Gatling, gatShots, true, $"Unload up to {gatShots} ARM rounds ({gatFpPer} FP/shot; 100 FP empty clip chains Finest Arts)"));
             _subMenuItems.Add(new SubMenuEntry("Full Guard [25 FP]", Wild3BattleCommandKind.FullGuard, 25, false, "Strongly mitigate both physical and magical attacks"));
             if (actor.Fp >= 1)
             {
@@ -4590,7 +4684,8 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                 for (int ai = 0; ai < arcana.Count; ai++)
                 {
                     Wild3ArcanaSpell sp = arcana[ai];
-                    _subMenuItems.Add(new SubMenuEntry($"{sp.Name} [{sp.FpCost} FP]", Wild3BattleCommandKind.MediumArcana, ai, !sp.TargetsAlly && !sp.TargetsAllEnemies, $"{sp.Element} Arcana ({sp.FpCost} FP)"));
+                    bool needsAlly = sp.TargetsAlly && sp.Kind is not (Wild3ArcanaKind.Protect or Wild3ArcanaKind.Shield or Wild3ArcanaKind.Escape or Wild3ArcanaKind.Reset);
+                    _subMenuItems.Add(new SubMenuEntry($"{sp.Name} [{sp.FpCost} FP]", Wild3BattleCommandKind.MediumArcana, ai, !sp.TargetsAlly && !sp.TargetsAllEnemies, $"{sp.Element} Arcana ({sp.FpCost} FP)", NeedsAllyTarget: needsAlly));
                 }
             }
         }
@@ -4790,47 +4885,109 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
         return true;
     }
 
-    private static readonly (int Id, string Name, bool NeedsEnemy, string Hint)[] RetailBattleItems =
+    private static readonly (int Id, string Name, bool NeedsEnemy, bool NeedsAlly, string Hint)[] RetailBattleItems =
     [
-        (Wild3ItemIds.HealBerry, "Heal Berry", false, "Restores 300 HP"),
-        (Wild3ItemIds.PotionBerry, "Potion Berry", false, "Restores 1000 HP"),
-        (Wild3ItemIds.MegaBerry, "Mega Berry", false, "Restores 3000 HP"),
-        (Wild3ItemIds.ReviveFruit, "Revive Fruit", false, "Revives a fallen ally (25% HP)"),
-        (Wild3ItemIds.Nectar, "Nectar", false, "Full HP, clears KO penalty & ailments"),
-        (Wild3ItemIds.Ambrosia, "Ambrosia", false, "Full HP, revives & cures entire party"),
-        (Wild3ItemIds.Antidote, "Antidote", false, "Cures Poison"),
-        (Wild3ItemIds.Medicine, "Medicine", false, "Cures Disease"),
-        (Wild3ItemIds.PixieDust, "Pixie Dust", false, "Cures Paralysis"),
-        (Wild3ItemIds.Pinwheel, "Pinwheel", false, "Cures Confusion"),
-        (Wild3ItemIds.ToyHammer, "Toy Hammer", false, "Cures Amnesia"),
-        (Wild3ItemIds.PeppyAcorn, "Peppy Acorn", false, "Cures Misery"),
-        (Wild3ItemIds.BreathMint, "Breath Mint", false, "Cures Sleep"),
-        (Wild3ItemIds.SeedPowder, "Seed Powder", false, "Cures Glass"),
-        (Wild3ItemIds.Magicleanser, "Magicleanser", false, "Cures Bronze"),
-        (Wild3ItemIds.HolyRoot, "Holy Root", false, "Cures all status ailments"),
-        (Wild3ItemIds.MiniCarrot, "Mini Carrot", false, "Restores 25 FP"),
-        (Wild3ItemIds.FullCarrot, "Full Carrot", false, "Fills FP to 100"),
-        (Wild3ItemIds.LuckyCard, "Lucky Card", false, "Doubles EXP earned on victory"),
-        (Wild3ItemIds.GellaCard, "Gella Card", false, "Doubles Gella earned on victory"),
-        (Wild3ItemIds.TeleportOrb, "Teleport Orb", false, "Guaranteed escape from non-boss battles"),
-        (98, "Earth Gem", true, "Deals Earth magic damage"),
-        (99, "Water Gem", true, "Deals Water magic damage"),
-        (100, "Fire Gem", true, "Deals Fire magic damage"),
-        (101, "Wind Gem", true, "Deals Wind magic damage"),
-        (102, "Thunder Gem", true, "Deals Thunder magic damage"),
-        (103, "Ice Gem", true, "Deals Ice magic damage"),
-        (104, "Light Gem", true, "Deals Light magic damage"),
-        (105, "Dark Gem", true, "Deals Dark magic damage"),
+        (Wild3ItemIds.HealBerry, "Heal Berry", false, true, "Restores 300 HP"),
+        (Wild3ItemIds.PotionBerry, "Potion Berry", false, true, "Restores 1000 HP"),
+        (Wild3ItemIds.MegaBerry, "Mega Berry", false, true, "Restores 3000 HP"),
+        (Wild3ItemIds.ReviveFruit, "Revive Fruit", false, true, "Revives a fallen ally (25% HP)"),
+        (Wild3ItemIds.Nectar, "Nectar", false, true, "Full HP, clears KO penalty & ailments"),
+        (Wild3ItemIds.Ambrosia, "Ambrosia", false, false, "Full HP, revives & cures entire party"),
+        (Wild3ItemIds.Antidote, "Antidote", false, true, "Cures Poison"),
+        (Wild3ItemIds.Medicine, "Medicine", false, true, "Cures Disease"),
+        (Wild3ItemIds.PixieDust, "Pixie Dust", false, true, "Cures Paralysis"),
+        (Wild3ItemIds.Pinwheel, "Pinwheel", false, true, "Cures Confusion"),
+        (Wild3ItemIds.ToyHammer, "Toy Hammer", false, true, "Cures Amnesia"),
+        (Wild3ItemIds.PeppyAcorn, "Peppy Acorn", false, true, "Cures Misery"),
+        (Wild3ItemIds.BreathMint, "Breath Mint", false, true, "Cures Sleep"),
+        (Wild3ItemIds.SeedPowder, "Seed Powder", false, true, "Cures Glass"),
+        (Wild3ItemIds.Magicleanser, "Magicleanser", false, true, "Cures Bronze"),
+        (Wild3ItemIds.HolyRoot, "Holy Root", false, true, "Cures all status ailments"),
+        (Wild3ItemIds.MiniCarrot, "Mini Carrot", false, true, "Restores 25 FP"),
+        (Wild3ItemIds.FullCarrot, "Full Carrot", false, true, "Fills FP to 100"),
+        (Wild3ItemIds.LuckyCard, "Lucky Card", false, false, "Doubles EXP earned on victory"),
+        (Wild3ItemIds.GellaCard, "Gella Card", false, false, "Doubles Gella earned on victory"),
+        (Wild3ItemIds.TeleportOrb, "Teleport Orb", false, false, "Guaranteed escape from non-boss battles"),
+        (98, "Earth Gem", true, false, "Deals Earth magic damage"),
+        (99, "Water Gem", true, false, "Deals Water magic damage"),
+        (100, "Fire Gem", true, false, "Deals Fire magic damage"),
+        (101, "Wind Gem", true, false, "Deals Wind magic damage"),
+        (102, "Thunder Gem", true, false, "Deals Thunder magic damage"),
+        (103, "Ice Gem", true, false, "Deals Ice magic damage"),
+        (104, "Light Gem", true, false, "Deals Light magic damage"),
+        (105, "Dark Gem", true, false, "Deals Dark magic damage"),
     ];
+
+    private int ResolveDefaultAllyTarget(Wild3BattleCommandKind kind, int param)
+    {
+        int fallback = Math.Clamp(_activeMember, 0, Math.Max(0, _content.World.Party.Count - 1));
+        if (_content.World.Party.Count == 0) return 0;
+        if (kind == Wild3BattleCommandKind.Item)
+        {
+            if (param == Wild3ItemIds.ReviveFruit)
+            {
+                for (int i = 0; i < _content.World.Party.Count; i++)
+                    if (_content.World.Party[i].Hp <= 0) return i;
+            }
+            Wild3Status mask = Wild3World.ResolveStatusCureMask(param);
+            if (mask != Wild3Status.None)
+            {
+                for (int i = 0; i < _content.World.Party.Count; i++)
+                    if (_content.World.Party[i].Hp > 0 && (_content.World.Party[i].Status & mask) != Wild3Status.None) return i;
+            }
+            if (Wild3Battle.RetailBerryHeal(param, 0) > 0)
+            {
+                int best = fallback;
+                float low = 2f;
+                for (int i = 0; i < _content.World.Party.Count; i++)
+                {
+                    Wild3PartyMember pm = _content.World.Party[i];
+                    if (pm.Hp > 0 && (float)pm.Hp / Math.Max(1, pm.MaxHp) < low) { low = (float)pm.Hp / Math.Max(1, pm.MaxHp); best = i; }
+                }
+                return best;
+            }
+            return fallback;
+        }
+        if (kind == Wild3BattleCommandKind.MediumArcana)
+        {
+            IReadOnlyList<Wild3ArcanaSpell> spells = GetActiveMemberArcana();
+            if (param >= 0 && param < spells.Count)
+            {
+                Wild3ArcanaKind ak = spells[param].Kind;
+                if (ak == Wild3ArcanaKind.Revive)
+                {
+                    for (int i = 0; i < _content.World.Party.Count; i++)
+                        if (_content.World.Party[i].Hp <= 0) return i;
+                }
+                else if (ak == Wild3ArcanaKind.Clearance)
+                {
+                    for (int i = 0; i < _content.World.Party.Count; i++)
+                        if (_content.World.Party[i].Hp > 0 && _content.World.Party[i].Status != Wild3Status.None) return i;
+                }
+                else if (ak == Wild3ArcanaKind.Heal)
+                {
+                    int best = fallback;
+                    float low = 2f;
+                    for (int i = 0; i < _content.World.Party.Count; i++)
+                    {
+                        Wild3PartyMember pm = _content.World.Party[i];
+                        if (pm.Hp > 0 && (float)pm.Hp / Math.Max(1, pm.MaxHp) < low) { low = (float)pm.Hp / Math.Max(1, pm.MaxHp); best = i; }
+                    }
+                    return best;
+                }
+            }
+        }
+        return fallback;
+    }
 
     private void OpenItemSubMenu()
     {
         _subMenuItems.Clear();
-        foreach (var (id, name, needsEnemy, hint) in RetailBattleItems)
+        foreach (var (id, name, needsEnemy, needsAlly, hint) in RetailBattleItems)
         {
             int qty = _content.World.GetItemCount(id);
             if (qty > 0)
-                _subMenuItems.Add(new SubMenuEntry($"{name} x{qty}", Wild3BattleCommandKind.Item, id, needsEnemy, hint));
+                _subMenuItems.Add(new SubMenuEntry($"{name} x{qty}", Wild3BattleCommandKind.Item, id, needsEnemy, hint, NeedsAllyTarget: needsAlly));
         }
         if (_subMenuItems.Count == 0)
             _subMenuItems.Add(new SubMenuEntry("(No usable items)", Wild3BattleCommandKind.Guard, 0, false, "Press Cross to go back"));
@@ -4842,7 +4999,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
     private bool OpenMysticItemSubMenu()
     {
         var entries = new List<SubMenuEntry>();
-        foreach (var (id, name, _, hint) in RetailBattleItems)
+        foreach (var (id, name, _, _, hint) in RetailBattleItems)
         {
             if (!Wild3Battle.IsMysticItem(id)) continue;
             int qty = _content.World.GetItemCount(id);
@@ -4876,13 +5033,93 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
         return true;
     }
 
-    internal void QueueInteractiveCommand(Wild3BattleCommandKind kind, int targetIndex, int param)
+    /// <summary>
+    /// Retail mid-round Inertia Cancel (<c>SCUS_972.03 0x0015584C..0x00156AE4</c>, <c>#30 Power Cancel</c>):
+    /// pauses the active round for the next pending party step, spends 25 FP (or 0 FP with <c>#30 Power Cancel</c>),
+    /// and re-opens the Fight Cross for that Drifter.
+    /// </summary>
+    public bool TryInertiaCancelNextPartyStep()
+    {
+        if (Battle is not { Outcome: Wild3BattleOutcome.Ongoing } battle || !IsExecutingRound) return false;
+        var pending = new List<BattleExecStep>();
+        if (_execCurrent is { } cur && !_execImpactApplied) pending.Add(cur);
+        while (_execQueue.Count > 0) pending.Add(_execQueue.Dequeue());
+
+        int cancelIdx = -1;
+        for (int i = 0; i < pending.Count; i++)
+        {
+            BattleExecStep st = pending[i];
+            if (st.IsParty && st.ActorIndex >= 0 && st.ActorIndex < _content.World.Party.Count && _content.World.Party[st.ActorIndex].Hp > 0)
+            {
+                cancelIdx = i;
+                break;
+            }
+        }
+        if (cancelIdx < 0)
+        {
+            foreach (BattleExecStep st in pending) _execQueue.Enqueue(st);
+            return false;
+        }
+        BattleExecStep targetStep = pending[cancelIdx];
+        if (!battle.PartyCancelCommand(targetStep.ActorIndex))
+        {
+            foreach (BattleExecStep st in pending) _execQueue.Enqueue(st);
+            Vector3 pPos = _cfPartyPos[Math.Clamp(DrifterMeshIndex(_content.World.Party[targetStep.ActorIndex].Name), 0, 3)];
+            ShowProjectedPopup("NEED 25 FP!", new Color(1f, 0.55f, 0.35f), pPos);
+            PlayBattleUiSfx(Wild3Executable.UiErrorSfxId);
+            _logLabel.Text = $"{_content.World.Party[targetStep.ActorIndex].Name} needs 25 FP for Inertia Cancel!";
+            return false;
+        }
+        pending.RemoveAt(cancelIdx);
+        _inertiaResumeSteps.Clear();
+        _inertiaResumeSteps.AddRange(pending);
+        _execQueue.Clear();
+        _execCurrent = null;
+        _execImpactApplied = false;
+        _inertiaCancelMember = targetStep.ActorIndex;
+        _inertiaCancelReflex = targetStep.Reflex;
+        _activeMember = targetStep.ActorIndex;
+        _crossLevel = 1;
+        _crossCell = ResolveFightCrossStartCell(_activeMember);
+        _crossDir = _crossCell switch { 1 => 3, 2 => 4, 4 => 1, 3 => 2, _ => 0 };
+        _uiMode = BattleUiMode.CrossWheel;
+        Wild3PartyMember cActor = _content.World.Party[_activeMember];
+        Vector3 cPos = _cfPartyPos[Math.Clamp(DrifterMeshIndex(cActor.Name), 0, 3)];
+        ShowProjectedPopup("INERTIA CANCEL!", new Color(0.55f, 0.92f, 1.0f), cPos);
+        PlayBattleUiSfx(Wild3Executable.UiCancelSfxId);
+        _logLabel.Text = $"Inertia Cancel! Re-enter {cActor.Name}'s command.";
+        RefreshView();
+        RefreshInteractiveUi();
+        return true;
+    }
+
+    internal void QueueInteractiveCommand(Wild3BattleCommandKind kind, int targetIndex, int param, int allyTargetIndex = -1)
     {
         if (Battle is not { Outcome: Wild3BattleOutcome.Ongoing }) return;
         EnsureLivingTarget();
         int target = targetIndex >= 0 ? targetIndex : _selectedEnemy;
+        if (_inertiaCancelMember >= 0 && _activeMember == _inertiaCancelMember)
+        {
+            Wild3PartyMember cActor = _content.World.Party[_activeMember];
+            int rfx = _inertiaCancelReflex > 0 ? _inertiaCancelReflex : cActor.Rfx;
+            var replacement = new BattleExecStep(true, _activeMember, kind, target, param, rfx, allyTargetIndex);
+            var resumed = new List<BattleExecStep>(_inertiaResumeSteps) { replacement };
+            resumed.Sort((a, b) => b.Reflex.CompareTo(a.Reflex));
+            _inertiaResumeSteps.Clear();
+            _inertiaCancelMember = -1;
+            _uiMode = BattleUiMode.CrossWheel;
+            _execQueue.Clear();
+            foreach (BattleExecStep st in resumed) _execQueue.Enqueue(st);
+            _execCurrent = null;
+            _execElapsed = 0f;
+            _execImpactApplied = false;
+            if (_crossWheelPanel is not null) _crossWheelPanel.Visible = false;
+            if (_cmdPanel is not null) _cmdPanel.Visible = false;
+            BeginNextExecStep();
+            return;
+        }
         _queuedCommands.RemoveAll(c => c.MemberIndex == _activeMember);
-        _queuedCommands.Add(new Wild3QueuedCommand(_activeMember, kind, target, param));
+        _queuedCommands.Add(new Wild3QueuedCommand(_activeMember, kind, target, param, allyTargetIndex));
         if (_crossLevel == 1 && _activeMember >= 0 && _activeMember < _rememberedCrossCell.Length)
             _rememberedCrossCell[_activeMember] = _crossCell;
 
@@ -4952,7 +5189,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
             if (actor.IsParty)
             {
                 if (queuedByMember.TryGetValue(actor.Index, out Wild3QueuedCommand q))
-                    steps.Add(new BattleExecStep(true, q.MemberIndex, q.Kind, q.TargetIndex, q.Param, actor.Reflex));
+                    steps.Add(new BattleExecStep(true, q.MemberIndex, q.Kind, q.TargetIndex, q.Param, actor.Reflex, q.AllyTargetIndex));
             }
             else
             {
@@ -5205,12 +5442,25 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                 }
                 case Wild3BattleCommandKind.Gatling:
                 {
-                    int dmg = battle.PartyGatling(step.ActorIndex, tgt);
-                    if (dmg > 0) TriggerEnemyHitFx(tgt, dmg, true, $"{actor.Name} unleashes Gatling on {battle.Enemies[tgt].Name} for {dmg}!");
+                    int dmg = battle.PartyRetailGatling(step.ActorIndex, tgt, step.Param > 0 ? step.Param : null);
+                    if (dmg > 0)
+                    {
+                        if (battle.LastFinestArtsTriggered)
+                        {
+                            ShowActionName("Finest Arts");
+                            TriggerFirePillarFx(tPos);
+                            TriggerEnemyHitFx(tgt, dmg, true, $"{actor.Name} unleashes Gatling -> FINEST ARTS on {battle.Enemies[tgt].Name} for {dmg}!");
+                        }
+                        else
+                        {
+                            TriggerEnemyHitFx(tgt, dmg, true, $"{actor.Name} unleashes Gatling on {battle.Enemies[tgt].Name} for {dmg}!");
+                        }
+                    }
                     else
                     {
-                        ShowProjectedPopup("NEED 25 FP!", new Color(1f, 0.55f, 0.35f), _cfPartyPos[Math.Clamp(DrifterMeshIndex(actor.Name), 0, 3)]);
-                        _logLabel.Text = $"{actor.Name} needs 25 FP and bullets for Gatling!";
+                        int fpPer = Wild3Battle.RetailGatlingFpPerBullet(DrifterMeshIndex(actor.Name), actor.WeightLevel);
+                        ShowProjectedPopup($"NEED {fpPer} FP!", new Color(1f, 0.55f, 0.35f), _cfPartyPos[Math.Clamp(DrifterMeshIndex(actor.Name), 0, 3)]);
+                        _logLabel.Text = $"{actor.Name} needs {fpPer} FP and bullets for Gatling!";
                     }
                     break;
                 }
@@ -5291,13 +5541,14 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                     }
                     Wild3ArcanaSpell spell = spells[Math.Clamp(step.Param, 0, spells.Count - 1)];
                     ShowActionName(spell.Name);
-                    int allyIdx = step.ActorIndex;
-                    if (spell.Kind == Wild3ArcanaKind.Revive)
+                    bool hasExplicitAlly = step.AllyTargetIndex >= 0 && step.AllyTargetIndex < _content.World.Party.Count;
+                    int allyIdx = spell.TargetsAlly && hasExplicitAlly ? step.AllyTargetIndex : step.ActorIndex;
+                    if (spell.Kind == Wild3ArcanaKind.Revive && _content.World.Party[allyIdx].Hp > 0)
                     {
                         for (int pi = 0; pi < _content.World.Party.Count; pi++)
                             if (_content.World.Party[pi].Hp <= 0) { allyIdx = pi; break; }
                     }
-                    else if (spell.Kind == Wild3ArcanaKind.Heal)
+                    else if (spell.Kind == Wild3ArcanaKind.Heal && (!hasExplicitAlly || _content.World.Party[allyIdx].Hp <= 0))
                     {
                         float lowRatio = 2f;
                         for (int pi = 0; pi < _content.World.Party.Count; pi++)
@@ -5306,7 +5557,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                             if (pm.Hp > 0 && (float)pm.Hp / pm.MaxHp < lowRatio) { lowRatio = (float)pm.Hp / pm.MaxHp; allyIdx = pi; }
                         }
                     }
-                    else if (spell.Kind == Wild3ArcanaKind.Clearance)
+                    else if (spell.Kind == Wild3ArcanaKind.Clearance && (_content.World.Party[allyIdx].Hp <= 0 || _content.World.Party[allyIdx].Status == Wild3Status.None))
                     {
                         for (int pi = 0; pi < _content.World.Party.Count; pi++)
                             if (_content.World.Party[pi].Hp > 0 && _content.World.Party[pi].Status != Wild3Status.None) { allyIdx = pi; break; }
@@ -5631,11 +5882,14 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                     }
                     else if (step.Param is Wild3ItemIds.MiniCarrot or Wild3ItemIds.FullCarrot)
                     {
-                        bool ok = battle.PartyUseCarrot(step.ActorIndex, step.Param);
+                        int cTarget = step.AllyTargetIndex >= 0 && step.AllyTargetIndex < _content.World.Party.Count ? step.AllyTargetIndex : step.ActorIndex;
+                        bool ok = battle.PartyUseCarrot(step.ActorIndex, step.Param, cTarget);
+                        Wild3PartyMember cMember = _content.World.Party[cTarget];
+                        Vector3 cPos = _cfPartyPos[Math.Clamp(DrifterMeshIndex(cMember.Name), 0, 3)];
                         string pop = ok ? (step.Param == Wild3ItemIds.FullCarrot ? "+100 FP!" : "+25 FP!") : "NO EFFECT!";
-                        ShowProjectedPopup(pop, new Color(1f, 0.85f, 0.35f), aPos);
+                        ShowProjectedPopup(pop, new Color(1f, 0.85f, 0.35f), cPos);
                         PlayBattleSfx(ok ? 1 : 0);
-                        _logLabel.Text = ok ? $"{actor.Name} restored Force Points!" : $"{actor.Name}'s FP is already full!";
+                        _logLabel.Text = ok ? $"{actor.Name} restored {cMember.Name}'s Force Points!" : $"{cMember.Name}'s FP is already full!";
                     }
                     else if (step.Param == Wild3ItemIds.LuckyCard)
                     {
@@ -5653,8 +5907,8 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                     }
                     else if (step.Param != Wild3ItemIds.Ambrosia && Wild3World.ResolveStatusCureMask(step.Param) is var cureMask && cureMask != Wild3Status.None)
                     {
-                        int stTarget = step.ActorIndex;
-                        if ((actor.Status & cureMask) == Wild3Status.None)
+                        int stTarget = step.AllyTargetIndex >= 0 && step.AllyTargetIndex < _content.World.Party.Count ? step.AllyTargetIndex : step.ActorIndex;
+                        if (_content.World.Party[stTarget].Hp <= 0 || (_content.World.Party[stTarget].Status & cureMask) == Wild3Status.None)
                         {
                             for (int pi = 0; pi < _content.World.Party.Count; pi++)
                                 if (_content.World.Party[pi].Hp > 0 && (_content.World.Party[pi].Status & cureMask) != Wild3Status.None)
@@ -5668,13 +5922,17 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                     }
                     else
                     {
-                        int healTarget = step.ActorIndex;
+                        bool hasHealAlly = step.AllyTargetIndex >= 0 && step.AllyTargetIndex < _content.World.Party.Count;
+                        int healTarget = hasHealAlly ? step.AllyTargetIndex : step.ActorIndex;
                         if (step.Param == Wild3ItemIds.ReviveFruit)
                         {
-                            for (int pi = 0; pi < _content.World.Party.Count; pi++)
-                                if (_content.World.Party[pi].Hp <= 0) { healTarget = pi; break; }
+                            if (_content.World.Party[healTarget].Hp > 0)
+                            {
+                                for (int pi = 0; pi < _content.World.Party.Count; pi++)
+                                    if (_content.World.Party[pi].Hp <= 0) { healTarget = pi; break; }
+                            }
                         }
-                        else
+                        else if (!hasHealAlly || _content.World.Party[healTarget].Hp <= 0)
                         {
                             float lowRatio = 2f;
                             for (int pi = 0; pi < _content.World.Party.Count; pi++)
@@ -5992,6 +6250,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                 BattleUiMode.StatusSubMenu => $"STATUS: {(_content.Executable is { StatusSubTabLabels.Count: > 3 } ? _content.Executable.StatusSubTabLabels[_statusSubTab] : "Parameter").ToUpperInvariant()}{rangeSuffix}",
                 BattleUiMode.RoundConfirmSubMenu => "CONFIRM ROUND",
                 BattleUiMode.TargetSelect => "SELECT TARGET",
+                BattleUiMode.AllyTargetSelect => "SELECT ALLY",
                 _ => $"CROSS COMMAND ({actor.Name})",
             };
         }
@@ -6036,6 +6295,26 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
             }
             if (_commandHintLabel is not null && _subMenuIndex < _subMenuItems.Count)
                 _commandHintLabel.Text = _subMenuItems[_subMenuIndex].Hint;
+        }
+        else if (_uiMode == BattleUiMode.AllyTargetSelect)
+        {
+            _selectedAlly = Math.Clamp(_selectedAlly, 0, Math.Max(0, _content.World.Party.Count - 1));
+            for (int i = 0; i < _commandLabels.Length; i++)
+            {
+                if (i < _content.World.Party.Count)
+                {
+                    Wild3PartyMember pm = _content.World.Party[i];
+                    bool sel = i == _selectedAlly;
+                    string hpTxt = pm.Hp <= 0 ? "KO" : $"HP {pm.Hp}/{pm.MaxHp}";
+                    string stTxt = pm.Status != Wild3Status.None ? $" [{pm.Status}]" : "";
+                    _commandLabels[i].Text = (sel ? "► " : "  ") + $"{pm.Name}  {hpTxt}  FP {pm.Fp}{stTxt}";
+                    _commandLabels[i].Modulate = sel ? subSel : subInk;
+                }
+                else _commandLabels[i].Text = "";
+                if (i < _commandIconRects.Length) _commandIconRects[i].Visible = false;
+            }
+            if (_commandHintLabel is not null)
+                _commandHintLabel.Text = "Up/Down: Choose Ally   Circle: Confirm   Cross: Back";
         }
         else if (_uiMode == BattleUiMode.TargetSelect)
         {
