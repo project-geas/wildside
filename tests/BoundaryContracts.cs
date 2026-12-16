@@ -55,7 +55,7 @@ public partial class BoundaryContracts : Node
             string scenesRoot = ProjectSettings.GlobalizePath("res://scenes");
             if (Directory.Exists(scenesRoot))
             {
-                string[] forbiddenPrimitives = ["new TorusMesh", "new SphereMesh", "new PrismMesh", "new BoxMesh", "new CapsuleMesh", "new PlaneMesh"];
+                string[] forbiddenPrimitives = ["new TorusMesh", "new SphereMesh", "new PrismMesh", "new BoxMesh", "new CapsuleMesh", "new PlaneMesh", "LoadSfxClip("];
                 foreach (string csFile in Directory.EnumerateFiles(scenesRoot, "*.cs", SearchOption.AllDirectories))
                 {
                     string src = File.ReadAllText(csFile);
@@ -4756,6 +4756,243 @@ public partial class BoundaryContracts : Node
                 bmEsc.ExecuteQueuedRound([new Wild3QueuedCommand(0, Wild3BattleCommandKind.Item, 0, Wild3ItemIds.TeleportOrb)]);
                 if (bmEsc.Outcome != Wild3BattleOutcome.Escaped || wm.GetItemCount(Wild3ItemIds.TeleportOrb) != 1)
                     throw new InvalidOperationException($"ExecuteQueuedRound Item(TeleportOrb) failed to escape: outcome={bmEsc.Outcome}.");
+            }
+
+            // Retail Per-Drifter Battle Results (LastBaseExp + LastBonusMultiplierPerMember + LastGainedExpPerMember),
+            // Formation Action Order (RFX Order vs Manual + SaveVersion 27 persistence), and Sandcraft Crew Stations.
+            {
+                var wf = new Wild3World(256);
+                wf.Party.Clear();
+                wf.Party.Add(new Wild3PartyMember("Virginia", 5, 300, 30, 15, 20, maxBullets: 8) { Rfx = 30, ExpBoostRank = 2 }); // x1.2 (+0.2x)
+                wf.Party.Add(new Wild3PartyMember("Jet", 5, 300, 30, 15, 20, maxBullets: 4) { Rfx = 70 }); // fastest RFX, x1.0
+                wf.Party.Add(new Wild3PartyMember("Clive", 5, 300, 30, 15, 20, maxBullets: 2) { Rfx = 15, Hp = 0 }); // KO'd -> x0.0, 0 EXP
+                wf.Party.Add(new Wild3PartyMember("Gallows", 5, 300, 30, 15, 20, maxBullets: 6) { Rfx = 25, Status = Wild3Status.Amnesia }); // Amnesia -> x0.0, 0 EXP
+
+                // Manual vs RFX Order turn sequence (preserving enemy RFX interleaving & Accelerator)
+                var eMid = new Wild3Enemy("Gob", 10, 10, 5, 20, 100, level: 5, reflex: 50, monsterId: 1);
+                var bOrder = new Wild3Battle(1, wf, [eMid]);
+                wf.BattleManualActionOrder = false;
+                var rfxOrd = bOrder.GetTurnOrder();
+                if (!rfxOrd[0].IsParty || rfxOrd[0].Index != 1 || rfxOrd[1].IsParty)
+                    throw new InvalidOperationException($"RFX Order expected Jet(70) then Enemy(50), got {rfxOrd[0].Name} then {rfxOrd[1].Name}.");
+                wf.BattleManualActionOrder = true;
+                var manOrd = bOrder.GetTurnOrder();
+                if (!manOrd[0].IsParty || manOrd[0].Index != 0 || manOrd[1].IsParty || !manOrd[2].IsParty || manOrd[2].Index != 1)
+                    throw new InvalidOperationException($"Manual Order expected Virginia -> Enemy -> Jet, got {string.Join(", ", manOrd.Select(a => a.Name))}.");
+
+                // Save round-trip preserves BattleManualActionOrder without breaking SaveVersion 27
+                byte[] savedBytes = wf.SaveToBytes();
+                var wf2 = new Wild3World(256);
+                wf2.LoadFromBytes(savedBytes);
+                if (!wf2.BattleManualActionOrder)
+                    throw new InvalidOperationException("Wild3World.BattleManualActionOrder did not survive save round-trip.");
+
+                // Sandcraft crew station rotation remains bijective and drives AvailableVehicleActions
+                wf.UnlockTransport(Wild3Transport.Sandcraft);
+                wf.SetTransport(Wild3Transport.Sandcraft);
+                var bSand = new Wild3Battle(2, wf, [new Wild3Enemy("Garpike", 50, 10, 5, 10, 50, 10, monsterId: 1)]);
+                if (wf.GetSandcraftStationName(0) != "Helmsman" || bSand.AvailableVehicleActions(0)[0] != 94)
+                    throw new InvalidOperationException("Default Sandcraft slot 0 should be Helmsman (94..96).");
+                wf.CycleSandcraftStation(0); // swaps Virginia -> Harpooner, Jet -> Helmsman
+                if (wf.GetSandcraftStationName(0) != "Harpooner" || wf.GetSandcraftStationName(1) != "Helmsman"
+                    || bSand.AvailableVehicleActions(0)[0] != 97 || bSand.AvailableVehicleActions(1)[0] != 94)
+                    throw new InvalidOperationException("CycleSandcraftStation did not swap stations and vehicle action lists cleanly.");
+
+                // Per-Drifter Battle Results (LastBaseExp, LastBonusMultiplierPerMember, LastGainedExpPerMember)
+                var eKill = new Wild3Enemy("Gob", 1, 10, 0, 10, 100, 20, monsterId: 1);
+                var bRes = new Wild3Battle(3, wf, [eKill]);
+                bRes.RecordPersonalSkillActivation(0, 22); // +0.1x for Virginia -> total x1.3 (1.0 + 0.2 ExpBoost + 0.1 PS)
+                bRes.PartyAttack(0, 0);
+                if (bRes.Outcome != Wild3BattleOutcome.Victory)
+                    throw new InvalidOperationException("Expected victory for per-Drifter Results contract.");
+                if (bRes.LastBaseExp != 100 || bRes.LastBonusMultiplierPerMember.Count != 4
+                    || Math.Abs(bRes.LastBonusMultiplierPerMember[0] - 1.3f) > 0.01f
+                    || Math.Abs(bRes.LastBonusMultiplierPerMember[1] - 1.0f) > 0.01f
+                    || Math.Abs(bRes.LastBonusMultiplierPerMember[2] - 0.0f) > 0.01f
+                    || Math.Abs(bRes.LastBonusMultiplierPerMember[3] - 0.0f) > 0.01f
+                    || bRes.LastGainedExpPerMember[0] != 130 || bRes.LastGainedExpPerMember[1] != 100
+                    || bRes.LastGainedExpPerMember[2] != 0 || bRes.LastGainedExpPerMember[3] != 0)
+                    throw new InvalidOperationException($"Per-Drifter Results mismatch: base={bRes.LastBaseExp} mults=[{string.Join(",", bRes.LastBonusMultiplierPerMember)}] exps=[{string.Join(",", bRes.LastGainedExpPerMember)}].");
+            }
+
+            // Retail Post-Battle Treasure Chest contract (SCUS_972.03 0x002319B0..0x00232904, 0x004DBA90):
+            // Disarm (#57), Booby (HP halve), Poison gas, Energy drain (VIT), Exploded (destroys loot), and Leave.
+            {
+                // 1) Guaranteed Disarm (Luck Best + DisarmRank 3 => threshold 7 >= max roll 7)
+                var wDisarm = new Wild3World(256);
+                wDisarm.Party.Clear();
+                wDisarm.Party.Add(new Wild3PartyMember("Virginia", 10, 400, 40, 20, 20) { Luck = Wild3Luck.Best, DisarmRank = 3 });
+                var eDrop1 = new Wild3Enemy("Gob", 1, 10, 0, 10, 10, dropItemId: Wild3ItemIds.HealBerry, dropRate: 100);
+                var bDisarm = new Wild3Battle(2, wDisarm, [eDrop1], randomSeed: 7, chestTrapId: 0, chestTrapRate: 100);
+                bDisarm.PartyAttack(0, 0);
+                if (!bDisarm.HasPendingBattleChest)
+                    throw new InvalidOperationException("Expected HasPendingBattleChest=true for 100% drop + 100% trap rate non-boss battle.");
+                Wild3BattleChestOutcome oDisarm = bDisarm.ResolveBattleChest(open: true);
+                if (!oDisarm.Opened || !oDisarm.Disarmed || oDisarm.AwardedItems.Count != 1 || wDisarm.Party[0].Hp != 400)
+                    throw new InvalidOperationException($"Disarmed battle chest failed: {oDisarm}.");
+
+                // 2) Leave forfeits dropped items cleanly
+                var wLeave = new Wild3World(256);
+                wLeave.Party.Clear();
+                wLeave.Party.Add(new Wild3PartyMember("Virginia", 10, 400, 40, 20, 20));
+                int berriesBefore = wLeave.GetItemCount(Wild3ItemIds.HealBerry);
+                var bLeave = new Wild3Battle(2, wLeave, [new Wild3Enemy("Gob", 1, 10, 0, 10, 10, dropItemId: Wild3ItemIds.HealBerry, dropRate: 100)], randomSeed: 3, chestTrapId: 0, chestTrapRate: 100);
+                bLeave.PartyAttack(0, 0);
+                Wild3BattleChestOutcome oLeave = bLeave.ResolveBattleChest(open: false);
+                if (oLeave.Opened || bLeave.DroppedItems.Count != 0 || wLeave.GetItemCount(Wild3ItemIds.HealBerry) != berriesBefore)
+                    throw new InvalidOperationException($"Leaving battle chest did not forfeit drops cleanly: {oLeave}.");
+
+                // 3) Exploded trap (trapId=11) halves HP and destroys dropped items when Disarm fails (Luck Worst, DisarmRank 0)
+                bool sawExploded = false;
+                for (int seed = 1; seed <= 30 && !sawExploded; seed++)
+                {
+                    var wExp = new Wild3World(256);
+                    wExp.Party.Clear();
+                    wExp.Party.Add(new Wild3PartyMember("Virginia", 10, 401, 40, 20, 20) { Luck = Wild3Luck.Worst, DisarmRank = 0 });
+                    int before = wExp.GetItemCount(Wild3ItemIds.HealBerry);
+                    var bExp = new Wild3Battle(2, wExp, [new Wild3Enemy("Gob", 1, 10, 0, 10, 10, dropItemId: Wild3ItemIds.HealBerry, dropRate: 100)], randomSeed: seed, chestTrapId: 11, chestTrapRate: 100);
+                    bExp.PartyAttack(0, 0);
+                    Wild3BattleChestOutcome oExp = bExp.ResolveBattleChest(open: true);
+                    if (!oExp.Disarmed)
+                    {
+                        if (!oExp.Exploded || oExp.DamageDealt != 200 || wExp.Party[0].Hp != 201 || bExp.DroppedItems.Count != 0 || wExp.GetItemCount(Wild3ItemIds.HealBerry) != before)
+                            throw new InvalidOperationException($"Exploded battle chest (trapId=11) contract failed: {oExp}, hp={wExp.Party[0].Hp}.");
+                        sawExploded = true;
+                    }
+                }
+                if (!sawExploded) throw new InvalidOperationException("Failed to exercise untrapped Exploded battle chest within 30 seeds.");
+
+                // 4) Poison gas (trapId=2) & Energy drain (trapId=10)
+                bool sawPoison = false, sawDrain = false;
+                for (int seed = 1; seed <= 30 && (!sawPoison || !sawDrain); seed++)
+                {
+                    if (!sawPoison)
+                    {
+                        var wp = new Wild3World(256); wp.Party.Clear();
+                        wp.Party.Add(new Wild3PartyMember("Virginia", 10, 400, 40, 20, 20) { Luck = Wild3Luck.Worst, DisarmRank = 0 });
+                        var bp = new Wild3Battle(2, wp, [new Wild3Enemy("Gob", 1, 10, 0, 10, 10, dropItemId: Wild3ItemIds.HealBerry, dropRate: 100)], randomSeed: seed, chestTrapId: 2, chestTrapRate: 100);
+                        bp.PartyAttack(0, 0);
+                        var op = bp.ResolveBattleChest(open: true);
+                        if (!op.Disarmed) { if (!op.InflictedStatus.HasFlag(Wild3Status.Poison) || !wp.Party[0].Status.HasFlag(Wild3Status.Poison)) throw new InvalidOperationException($"Poison gas trap failed: {op}."); sawPoison = true; }
+                    }
+                    if (!sawDrain)
+                    {
+                        var wd = new Wild3World(256); wd.Party.Clear();
+                        wd.Party.Add(new Wild3PartyMember("Virginia", 10, 400, 40, 20, 20) { Luck = Wild3Luck.Worst, DisarmRank = 0, Vit = 80 });
+                        var bd = new Wild3Battle(2, wd, [new Wild3Enemy("Gob", 1, 10, 0, 10, 10, dropItemId: Wild3ItemIds.HealBerry, dropRate: 100)], randomSeed: seed, chestTrapId: 10, chestTrapRate: 100);
+                        bd.PartyAttack(0, 0);
+                        var od = bd.ResolveBattleChest(open: true);
+                        if (!od.Disarmed) { if (od.VitDrained != 50 || wd.Party[0].Vit != 30) throw new InvalidOperationException($"Energy drain trap failed: {od}, vit={wd.Party[0].Vit}."); sawDrain = true; }
+                    }
+                }
+                if (!sawPoison || !sawDrain) throw new InvalidOperationException("Failed to exercise Poison/Energy drain battle chest traps.");
+            }
+
+            // Retail Auto Battle & Tactics (SCUS_972.03 0x002E3594..0x002E35AC): All-out Attack, Balanced Attack per-Drifter tactics, and Save v28 persistence.
+            {
+                var wAuto = new Wild3World(256);
+                wAuto.Party.Clear();
+                wAuto.Party.Add(new Wild3PartyMember("Virginia", 15, 600, 45, 25, 25) { Fp = 30, Bullets = 6, MaxBullets = 6 });
+                wAuto.Party.Add(new Wild3PartyMember("Jet", 15, 600, 50, 25, 28) { Fp = 0, Bullets = 0, MaxBullets = 4 });
+                wAuto.Party.Add(new Wild3PartyMember("Clive", 15, 600, 60, 30, 18) { Fp = 100, Bullets = 0, MaxBullets = 2 });
+                wAuto.Party.Add(new Wild3PartyMember("Gallows", 15, 600, 40, 25, 22) { Fp = 30, Bullets = 4, MaxBullets = 4 });
+                wAuto.Party[0].SetMediumSlot(0, 0); // Schturdark (Water/Heal)
+                wAuto.Party[3].SetMediumSlot(0, 1); // Moor Gault (Fire/Cremate)
+                wAuto.SetItemCount(Wild3ItemIds.HealBerry, 3);
+                wAuto.AutoBattleEnabled = true;
+                wAuto.AutoBattleMode = Wild3AutoBattleMode.AllOutAttack;
+                var eWeakFire = new Wild3Enemy("IceGolem", 10, 500, 10, 20, 15, weakElement: Wild3Element.Fire, resistElement: Wild3Element.Water);
+                var eLow = new Wild3Enemy("Gob", 5, 80, 5, 10, 10);
+                var bAuto = new Wild3Battle(2, wAuto, [eWeakFire, eLow], randomSeed: 7);
+                wAuto.Party[0].Fp = 30; wAuto.Party[1].Fp = 0; wAuto.Party[2].Fp = 100; wAuto.Party[3].Fp = 30;
+                var planAllOut = bAuto.PlanAutoBattleRound();
+                if (planAllOut.Count != 4
+                    || planAllOut[0] is not { Kind: Wild3BattleCommandKind.Attack, TargetIndex: 1 }
+                    || planAllOut[1] is not { Kind: Wild3BattleCommandKind.Reload }
+                    || planAllOut[2] is not { Kind: Wild3BattleCommandKind.FinestArts, TargetIndex: 1 }
+                    || planAllOut[3] is not { Kind: Wild3BattleCommandKind.Attack, TargetIndex: 1 })
+                    throw new InvalidOperationException($"All-out Attack Auto Battle plan mismatch: {string.Join(", ", planAllOut)}.");
+
+                wAuto.AutoBattleMode = Wild3AutoBattleMode.BalancedAttack;
+                wAuto.SetAutoBattleTactic(0, Wild3AutoBattleTactic.HealSupport);
+                wAuto.SetAutoBattleTactic(1, Wild3AutoBattleTactic.Guard);
+                wAuto.SetAutoBattleTactic(2, Wild3AutoBattleTactic.ForceAbility);
+                wAuto.SetAutoBattleTactic(3, Wild3AutoBattleTactic.Arcana);
+                wAuto.Party[1].Hp = 200; // < 65% HP triggers Virginia HealSupport
+                wAuto.Party[2].Bullets = 2; // Clive LockOn (25 FP, bullets >= 1)
+                var planBal = bAuto.PlanAutoBattleRound();
+                if (planBal.Count != 4
+                    || planBal[0].Kind is not (Wild3BattleCommandKind.MediumArcana or Wild3BattleCommandKind.Mystic or Wild3BattleCommandKind.Item)
+                    || planBal[1].Kind != Wild3BattleCommandKind.Guard
+                    || planBal[2].Kind != Wild3BattleCommandKind.LockOn
+                    || planBal[3] is not { Kind: Wild3BattleCommandKind.MediumArcana, TargetIndex: 0 })
+                    throw new InvalidOperationException($"Balanced Attack Auto Battle plan mismatch: {string.Join(", ", planBal)}.");
+
+                // ClearAutoBattleTactic (Delete) & Save v28 roundtrip
+                wAuto.CycleSandcraftStation(0);
+                byte[] save28 = wAuto.SaveToBytes();
+                var wLoaded28 = new Wild3World(256);
+                wLoaded28.LoadFromBytes(save28);
+                if (!wLoaded28.AutoBattleEnabled || wLoaded28.AutoBattleMode != Wild3AutoBattleMode.BalancedAttack
+                    || wLoaded28.GetAutoBattleTactic(0) != Wild3AutoBattleTactic.HealSupport
+                    || wLoaded28.GetAutoBattleTactic(3) != Wild3AutoBattleTactic.Arcana
+                    || wLoaded28.GetSandcraftStation(0) != wAuto.GetSandcraftStation(0))
+                    throw new InvalidOperationException("Save v28 Auto Battle / Sandcraft station roundtrip failed.");
+                wLoaded28.ClearAutoBattleTactic(3);
+                if (wLoaded28.GetAutoBattleTactic(3) != Wild3AutoBattleTactic.Shoot)
+                    throw new InvalidOperationException("ClearAutoBattleTactic (Delete) did not reset tactic to Shoot.");
+            }
+
+            // Retail Enemy Power (Copy Ability #58 persistence + Delete Enemy Power 0x002E3608) & 5-category Personal Skill Auto-Allocation (0x002E3610) + Save v29.
+            {
+                var wEp = new Wild3World(256);
+                wEp.Party.Clear();
+                wEp.Party.Add(new Wild3PartyMember("Virginia", 20, 800, 60, 40, 25) { Magic = 45, PsPoints = 5 });
+                wEp.Party[0].SetMediumSlot(0, 3); // Raftina
+                var eCopy = new Wild3Enemy("FireDrake", 1000, 20, 15, 10, 10, level: 15) { CopyAbilityRate = 100, ActionIds = [200, 201] };
+                var bEp = new Wild3Battle(2, wEp, [eCopy], randomSeed: 11);
+                wEp.Party[0].Fp = 100;
+                int copyDmg = bEp.PartyCopyAbilityArcana(0, 0, fpCost: 64);
+                if (copyDmg <= 0 || !wEp.Party[0].HasCopiedEnemyPowers || wEp.Party[0].CopiedEnemyPowerIds.Count != 2 || wEp.Party[0].CopiedEnemyPowerIds[0] != 200)
+                    throw new InvalidOperationException($"Copy Ability did not persist monster ActionIds: dmg={copyDmg}, count={wEp.Party[0].CopiedEnemyPowerIds.Count}.");
+                wEp.Party[0].Fp = 50;
+                int epDmg = bEp.PartyUseCopiedEnemyPower(0, 200, 0);
+                if (epDmg <= 0)
+                    throw new InvalidOperationException("PartyUseCopiedEnemyPower did not execute copied monster skill #200.");
+                wEp.Party[0].Status = Wild3Status.Amnesia;
+                if (bEp.PartyUseCopiedEnemyPower(0, 200, 0) != 0)
+                    throw new InvalidOperationException("Amnesia must block PartyUseCopiedEnemyPower.");
+                wEp.Party[0].Status = Wild3Status.None;
+
+                // 5-category Personal Skill Auto-Allocation
+                if (wEp.AutoAllocatePersonalSkill(0, Wild3PersonalSkillAutoCategory.Attack) != Wild3PersonalSkill.Attacker
+                    || wEp.AutoAllocatePersonalSkill(0, Wild3PersonalSkillAutoCategory.Defense) != Wild3PersonalSkill.Defender
+                    || wEp.AutoAllocatePersonalSkill(0, Wild3PersonalSkillAutoCategory.Elemental) != Wild3PersonalSkill.ElementalWard
+                    || wEp.AutoAllocatePersonalSkill(0, Wild3PersonalSkillAutoCategory.Status) != Wild3PersonalSkill.StatusLock)
+                    throw new InvalidOperationException("5-category Personal Skill Auto-Allocation did not prioritize expected category skills.");
+
+                wEp.PersonalSkillAutoCategory = Wild3PersonalSkillAutoCategory.Elemental;
+                byte[] save29 = wEp.SaveToBytes();
+                var wLoaded29 = new Wild3World(256);
+                wLoaded29.LoadFromBytes(save29);
+                if (wLoaded29.PersonalSkillAutoCategory != Wild3PersonalSkillAutoCategory.Elemental
+                    || !wLoaded29.Party[0].HasCopiedEnemyPowers
+                    || wLoaded29.Party[0].CopiedEnemyPowerIds.Count != 2
+                    || wLoaded29.Party[0].CopiedEnemyPowerIds[1] != 201)
+                    throw new InvalidOperationException("Save v29 Enemy Power / PersonalSkillAutoCategory roundtrip failed.");
+                wLoaded29.SetItemCount(Wild3ItemIds.HealBerry, 2);
+                wLoaded29.SetItemCount(Wild3ItemIds.Moonstone, 1);
+                wLoaded29.SetItemCount(Wild3ItemIds.DragonFossil, 3);
+                wLoaded29.ItemSortPriority = Wild3ItemCategory.Gear;
+                var sortedGear = wLoaded29.GetSortedHeldItemIds(256);
+                if (sortedGear.Count < 3 || sortedGear[0] != Wild3ItemIds.Moonstone)
+                    throw new InvalidOperationException($"ItemSortPriority=Gear did not prioritize Moonstone first (got {string.Join(",", sortedGear)}).");
+                wLoaded29.ItemSortPriority = Wild3ItemCategory.EventItems;
+                var sortedEv = wLoaded29.GetSortedHeldItemIds(256);
+                if (sortedEv[0] != Wild3ItemIds.DragonFossil)
+                    throw new InvalidOperationException($"ItemSortPriority=EventItems did not prioritize DragonFossil first (got {sortedEv[0]}).");
+                if (!wLoaded29.DeleteCopiedEnemyPowers(0) || wLoaded29.Party[0].HasCopiedEnemyPowers)
+                    throw new InvalidOperationException("DeleteCopiedEnemyPowers did not clear CopiedEnemyPowerIds.");
             }
 
             GD.Print("BOUNDARY_CONTRACTS_OK: the script libraries name no engine type; the interpreter runs, budgets, calls and faults with the script address; the scanner lists the opcodes a program uses");

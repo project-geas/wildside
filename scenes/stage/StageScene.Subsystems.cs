@@ -110,6 +110,7 @@ public partial class StageScene
 
         _subsystemPanel.Visible = true;
         EnsureMenuVisibleAboveFade(_subsystemPanel);
+        PlayRetailUiSfx(Wild3Executable.UiWindowOpenSfxId);
         RefreshSubsystemOverlay();
     }
 
@@ -143,6 +144,7 @@ public partial class StageScene
         _activeSubsystemId = -1;
         _subsystemOpenedByScript = false;
         _subsystemVitalizeFirst = -1;
+        PlayRetailUiSfx(cancelled ? Wild3Executable.UiCancelSfxId : Wild3Executable.UiConfirmSfxId);
     }
 
     /// <summary>Moves the primary selection cursor by <paramref name="delta"/> inside the active retail subsystem.</summary>
@@ -153,6 +155,7 @@ public partial class StageScene
         if (count <= 0) return 0;
         _subsystemSelection = ((_subsystemSelection + delta) % count + count) % count;
         _subsystemStatus = "";
+        PlayRetailUiSfx(Wild3Executable.UiCursorSfxId);
         RefreshSubsystemOverlay();
         return _subsystemSelection;
     }
@@ -217,7 +220,7 @@ public partial class StageScene
                 _subsystemStatus = harvested > 0
                     ? $"Harvested {harvested} item(s) from the Secret Garden!"
                     : "No ripe Secret Garden stock ready to harvest yet.";
-                if (harvested > 0) PlaySfxClip(_content.LoadSfxClip(7));
+                PlayRetailUiSfx(harvested > 0 ? Wild3Executable.ItemGetSfxId : Wild3Executable.UiErrorSfxId);
                 RefreshSubsystemOverlay();
                 return harvested > 0;
             }
@@ -236,7 +239,7 @@ public partial class StageScene
                 _subsystemStatus = refund > 0
                     ? $"Reset ARM customizations (+{refund}G refunded)!"
                     : "No ARM customizations to refund.";
-                if (refund > 0) PlaySfxClip(_content.LoadSfxClip(7));
+                PlayRetailUiSfx(refund > 0 ? Wild3Executable.UiConfirmSfxId : Wild3Executable.UiErrorSfxId);
                 RefreshSubsystemOverlay();
                 return refund > 0;
             }
@@ -275,7 +278,7 @@ public partial class StageScene
         _subsystemStatus = bred
             ? $"Cross-bred {cropName}! Harvest rate increased."
             : $"Cannot breed {cropName} (need 1 in inventory or already at 100%).";
-        if (bred) PlaySfxClip(_content.LoadSfxClip(7));
+        PlayRetailUiSfx(bred ? Wild3Executable.UiConfirmSfxId : Wild3Executable.UiErrorSfxId);
         RefreshSubsystemOverlay();
         return bred;
     }
@@ -326,7 +329,7 @@ public partial class StageScene
         _subsystemStatus = ok
             ? $"Planted {cropName} in Flower Bed #{_subsystemSelection + 1}!"
             : $"Could not plant {cropName} in Bed #{_subsystemSelection + 1} (need 1 seed in inventory).";
-        if (ok) PlaySfxClip(_content.LoadSfxClip(7));
+        PlayRetailUiSfx(ok ? Wild3Executable.UiConfirmSfxId : Wild3Executable.UiErrorSfxId);
         RefreshSubsystemOverlay();
         return ok;
     }
@@ -348,7 +351,7 @@ public partial class StageScene
             _content.SaveCampaign(slot);
             _campSaveSlot = slot;
             _subsystemStatus = $"Saved campaign to Memory Card Slot {slot + 1}!";
-            PlaySfxClip(_content.LoadSfxClip(7));
+            PlayRetailUiSfx(Wild3Executable.RecoverySaveSfxId);
             RefreshSubsystemOverlay();
             return true;
         }
@@ -356,7 +359,7 @@ public partial class StageScene
         _subsystemStatus = loaded
             ? $"Loaded campaign from Memory Card Slot {slot + 1}!"
             : $"Memory Card Slot {slot + 1} is empty.";
-        if (loaded) PlaySfxClip(_content.LoadSfxClip(7));
+        PlayRetailUiSfx(loaded ? Wild3Executable.UiConfirmSfxId : Wild3Executable.UiErrorSfxId);
         RefreshSubsystemOverlay();
         return loaded;
     }
@@ -371,7 +374,7 @@ public partial class StageScene
         _subsystemStatus = spent > 0
             ? $"Tuned {m.Name}'s ARM {stat} (-{spent}G, Lv{m.ArmUpgradeLevel}/15)!"
             : $"Cannot tune {m.Name}'s ARM {stat} (maxed or insufficient Gella).";
-        if (spent > 0) PlaySfxClip(_content.LoadSfxClip(7));
+        PlayRetailUiSfx(spent > 0 ? Wild3Executable.UiConfirmSfxId : Wild3Executable.UiErrorSfxId);
         RefreshSubsystemOverlay();
         return spent > 0;
     }
@@ -405,7 +408,7 @@ public partial class StageScene
             {
                 _content.World.SyncSandcraftPartStats(exe);
                 _subsystemStatus = $"Developed {part.Name} for {cost} Dragon Fossil(s)!";
-                PlaySfxClip(_content.LoadSfxClip(7));
+                PlayRetailUiSfx(Wild3Executable.UiConfirmSfxId);
                 RefreshSubsystemOverlay();
                 return true;
             }
@@ -418,7 +421,7 @@ public partial class StageScene
         {
             _content.World.SyncSandcraftPartStats(exe);
             _subsystemStatus = $"Equipped {part.Name} ({part.Category})!";
-            PlaySfxClip(_content.LoadSfxClip(7));
+            PlayRetailUiSfx(Wild3Executable.UiConfirmSfxId);
         }
         else
         {
@@ -447,7 +450,7 @@ public partial class StageScene
         {
             _subsystemVitalizeFirst = idx;
             _subsystemStatus = $"Selected {name}. Choose a second Medium to vitalize.";
-            PlaySfxClip(_content.LoadSfxClip(4));
+            PlayRetailUiSfx(Wild3Executable.UiCursorSfxId);
             RefreshSubsystemOverlay();
             return true;
         }
@@ -466,7 +469,7 @@ public partial class StageScene
             return false;
         }
         _subsystemCommitted = true;
-        PlaySfxClip(_content.LoadSfxClip(7));
+        PlayRetailUiSfx(Wild3Executable.ItemGetSfxId);
         _subsystemStatus = $"{VitalizeMediumName(first)} & {name} awakened to GOLD (+13 stat tier)!";
         CloseRetailSubsystem(cancelled: false);
         return true;
@@ -495,7 +498,7 @@ public partial class StageScene
         WriteScriptRegister(8, league.Fee);
         if (!_subsystemOpenedByScript) _content.World.Gella -= league.Fee;
         _subsystemCommitted = true;
-        PlaySfxClip(_content.LoadSfxClip(7));
+        PlayRetailUiSfx(Wild3Executable.UiConfirmSfxId);
         CloseRetailSubsystem(cancelled: false);
         return true;
     }
@@ -534,7 +537,7 @@ public partial class StageScene
         _content.World.CurrentTrainStation = _subsystemSelection;
         if (!_subsystemOpenedByScript) _content.World.Gella -= fare;
         _subsystemCommitted = true;
-        PlaySfxClip(_content.LoadSfxClip(7));
+        PlayRetailUiSfx(Wild3Executable.UiConfirmSfxId);
         CloseRetailSubsystem(cancelled: false);
         return true;
     }
@@ -553,7 +556,7 @@ public partial class StageScene
         _subsystemStatus = ok
             ? $"Unlocked EX File extra: {extra}!"
             : "Need at least 1 EX File Key to unlock.";
-        if (ok) PlaySfxClip(_content.LoadSfxClip(7));
+        PlayRetailUiSfx(ok ? Wild3Executable.ItemGetSfxId : Wild3Executable.UiErrorSfxId);
         RefreshSubsystemOverlay();
         return ok;
     }

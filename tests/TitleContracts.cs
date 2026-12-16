@@ -394,6 +394,19 @@ public partial class TitleContracts : Node
             if (rc265.CopySaveSlot(0, -1))
                 throw new InvalidOperationException("CopySaveSlot must reject aliased clamped slot indices (0 -> -1).");
 
+            // Retail SCUS_972.03 SYS[12] Title UI SFX routing (0x8001 Confirm, 0x8002 Cancel, 0x8004 Cursor, 0x8005 Window Open).
+            if (screen.LastTitleUiSfxId != Wild3Executable.UiConfirmSfxId)
+                throw new InvalidOperationException($"Title prior confirm expected UiConfirmSfxId (0x8001), got 0x{screen.LastTitleUiSfxId:X4}.");
+            screen._UnhandledInput(new InputEventAction { Action = "ps_select", Pressed = true });
+            if (screen.LastTitleUiSfxId != Wild3Executable.UiWindowOpenSfxId)
+                throw new InvalidOperationException($"Title Sound Test open expected UiWindowOpenSfxId (0x8005), got 0x{screen.LastTitleUiSfxId:X4}.");
+            screen._UnhandledInput(new InputEventAction { Action = "ps_right", Pressed = true });
+            if (screen.LastTitleUiSfxId != Wild3Executable.UiCursorSfxId)
+                throw new InvalidOperationException($"Title Sound Test cursor expected UiCursorSfxId (0x8004), got 0x{screen.LastTitleUiSfxId:X4}.");
+            screen._UnhandledInput(new InputEventAction { Action = "ps_cross", Pressed = true });
+            if (screen.LastTitleUiSfxId != Wild3Executable.UiCancelSfxId)
+                throw new InvalidOperationException($"Title Sound Test close expected UiCancelSfxId (0x8002), got 0x{screen.LastTitleUiSfxId:X4}.");
+
             screen.QueueFree();
             await Frames(2);
 

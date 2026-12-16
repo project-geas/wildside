@@ -1205,7 +1205,7 @@ public partial class TitleSequence : Control
             {
                 AnswerYes = !AnswerYes;
                 Highlight();
-                PlaySfx(4);
+                PlayTitleUiSfx(Wild3Executable.UiCursorSfxId);
             }
         }
         else if (ChoosingFile && _moveUp && SelectedSaveSlot < RetailContent.SaveFilesPerCard)
@@ -1213,13 +1213,13 @@ public partial class TitleSequence : Control
             // up from SLOT 1 goes back to the choices
             ChoosingFile = false;
             Highlight();
-            PlaySfx(4);
+            PlayTitleUiSfx(Wild3Executable.UiCursorSfxId);
         }
         else if (!ChoosingFile && _moveDown && _content.TitleScreen!.Items[_selected].Id == Wild3Title.Item.Load)
         {
             ChoosingFile = true;
             Highlight();
-            PlaySfx(4);
+            PlayTitleUiSfx(Wild3Executable.UiCursorSfxId);
         }
         else if (ChoosingFile)
         {
@@ -1232,20 +1232,20 @@ public partial class TitleSequence : Control
             {
                 SelectedSaveSlot = to;
                 Highlight();
-                PlaySfx(4);
+                PlayTitleUiSfx(Wild3Executable.UiCursorSfxId);
             }
         }
         else if (_moveBack && _selected > 0)
         {
             _selected--;
             Highlight();
-            PlaySfx(4);
+            PlayTitleUiSfx(Wild3Executable.UiCursorSfxId);
         }
         else if (_moveNext && _selected < count - 1)
         {
             _selected++;
             Highlight();
-            PlaySfx(4);
+            PlayTitleUiSfx(Wild3Executable.UiCursorSfxId);
         }
         _moveBack = _moveNext = _moveUp = _moveDown = false;
         if (!_confirm)
@@ -1260,7 +1260,7 @@ public partial class TitleSequence : Control
             return;
         }
         _confirm = false;
-        PlaySfx(7);
+        PlayTitleUiSfx(Wild3Executable.UiConfirmSfxId);
         if (_content.TitleScreen is not { } title) return;
         var item = title.Items[_selected];
         if (item.Id == Wild3Title.Item.Settings)
@@ -1293,7 +1293,7 @@ public partial class TitleSequence : Control
             }
             if (!_content.LoadCampaign(SelectedSaveSlot))
             {
-                PlaySfx(4);
+                PlayTitleUiSfx(Wild3Executable.UiCursorSfxId);
                 return;
             }
             _audio?.StopMusic();
@@ -1319,48 +1319,48 @@ public partial class TitleSequence : Control
         }
         if (PrologueSelectOpen)
         {
-            if (input.IsActionPressed("ps_up")) { SelectPrologueIndex(-1); PlaySfx(4); }
-            else if (input.IsActionPressed("ps_down")) { SelectPrologueIndex(1); PlaySfx(4); }
-            else if (input.IsActionPressed("ps_circle") || input.IsActionPressed("ps_start")) { PlaySfx(7); ConfirmPrologueSelection(); }
-            else if (input.IsActionPressed("ps_cross")) { ClosePrologueSelect(); PlaySfx(4); }
+            if (input.IsActionPressed("ps_up")) { SelectPrologueIndex(-1); PlayTitleUiSfx(Wild3Executable.UiCursorSfxId); }
+            else if (input.IsActionPressed("ps_down")) { SelectPrologueIndex(1); PlayTitleUiSfx(Wild3Executable.UiCursorSfxId); }
+            else if (input.IsActionPressed("ps_circle") || input.IsActionPressed("ps_start")) { PlayTitleUiSfx(Wild3Executable.UiConfirmSfxId); ConfirmPrologueSelection(); }
+            else if (input.IsActionPressed("ps_cross")) { ClosePrologueSelect(); PlayTitleUiSfx(Wild3Executable.UiCancelSfxId); }
             else return;
             GetViewport().SetInputAsHandled();
             return;
         }
         if (SoundTestOpen)
         {
-            if (input.IsActionPressed("ps_left")) { _soundTestCursor = (_soundTestCursor - 1 + Wild3BgmArchive.TrackCount) % Wild3BgmArchive.TrackCount; RefreshSoundTest(); PlaySfx(4); }
-            else if (input.IsActionPressed("ps_right")) { _soundTestCursor = (_soundTestCursor + 1) % Wild3BgmArchive.TrackCount; RefreshSoundTest(); PlaySfx(4); }
-            else if (input.IsActionPressed("ps_up")) { CycleTheaterMovie(-1); PlaySfx(4); }
-            else if (input.IsActionPressed("ps_down")) { CycleTheaterMovie(1); PlaySfx(4); }
+            if (input.IsActionPressed("ps_left")) { _soundTestCursor = (_soundTestCursor - 1 + Wild3BgmArchive.TrackCount) % Wild3BgmArchive.TrackCount; RefreshSoundTest(); PlayTitleUiSfx(Wild3Executable.UiCursorSfxId); }
+            else if (input.IsActionPressed("ps_right")) { _soundTestCursor = (_soundTestCursor + 1) % Wild3BgmArchive.TrackCount; RefreshSoundTest(); PlayTitleUiSfx(Wild3Executable.UiCursorSfxId); }
+            else if (input.IsActionPressed("ps_up")) { CycleTheaterMovie(-1); PlayTitleUiSfx(Wild3Executable.UiCursorSfxId); }
+            else if (input.IsActionPressed("ps_down")) { CycleTheaterMovie(1); PlayTitleUiSfx(Wild3Executable.UiCursorSfxId); }
             else if (input.IsActionPressed("ps_square")) { PlaySelectedTheaterMovie(); }
             else if (input.IsActionPressed("ps_circle") || input.IsActionPressed("ps_start")) { PlaySoundTestTrack(_soundTestCursor); RefreshSoundTest(); }
-            else if (input.IsActionPressed("ps_l1")) { UnlockNextExFileExtra(); PlaySfx(4); }
+            else if (input.IsActionPressed("ps_l1")) { UnlockNextExFileExtra(); PlayTitleUiSfx(Wild3Executable.UiCursorSfxId); }
             else if (input is InputEventKey { Pressed: true, Keycode: Key.M }) { ToggleAudioMute(); RefreshSoundTest(); }
-            else if (input.IsActionPressed("ps_cross") || input.IsActionPressed("ps_select")) { CloseSoundTest(); PlaySfx(4); }
+            else if (input.IsActionPressed("ps_cross") || input.IsActionPressed("ps_select")) { CloseSoundTest(); PlayTitleUiSfx(Wild3Executable.UiCancelSfxId); }
             else return;
             GetViewport().SetInputAsHandled();
             return;
         }
         if (SaveManagerOpen)
         {
-            if (input.IsActionPressed("ps_up")) { CycleSaveSlot(-1); PlaySfx(4); }
-            else if (input.IsActionPressed("ps_down")) { CycleSaveSlot(1); PlaySfx(4); }
+            if (input.IsActionPressed("ps_up")) { CycleSaveSlot(-1); PlayTitleUiSfx(Wild3Executable.UiCursorSfxId); }
+            else if (input.IsActionPressed("ps_down")) { CycleSaveSlot(1); PlayTitleUiSfx(Wild3Executable.UiCursorSfxId); }
             else if (input.IsActionPressed("ps_square"))
             {
                 CopySelectedSaveSlot();
-                PlaySfx(7);
+                PlayTitleUiSfx(Wild3Executable.UiConfirmSfxId);
             }
             else if (input.IsActionPressed("ps_triangle"))
             {
                 DeleteSelectedSaveSlot();
-                PlaySfx(4);
+                PlayTitleUiSfx(Wild3Executable.UiCursorSfxId);
             }
             else if (input.IsActionPressed("ps_circle") || input.IsActionPressed("ps_start"))
             {
                 if (_content.LoadCampaign(SelectedSaveSlot))
                 {
-                    PlaySfx(7);
+                    PlayTitleUiSfx(Wild3Executable.UiConfirmSfxId);
                     CloseSaveManager();
                     _audio?.StopMusic();
                     _ = GetNode<SceneManager>("/root/SceneManager").ChangeScene(StageScene.Scene);
@@ -1371,13 +1371,13 @@ public partial class TitleSequence : Control
                     _notice.Text = $"Saved campaign to Slot {SelectedSaveSlot + 1}.";
                     _notice.Visible = true;
                     RefreshSaveManager();
-                    PlaySfx(7);
+                    PlayTitleUiSfx(Wild3Executable.UiConfirmSfxId);
                 }
             }
             else if (input.IsActionPressed("ps_cross"))
             {
                 CloseSaveManager();
-                PlaySfx(4);
+                PlayTitleUiSfx(Wild3Executable.UiCursorSfxId);
             }
             else return;
             GetViewport().SetInputAsHandled();
@@ -1410,11 +1410,11 @@ public partial class TitleSequence : Control
         else if (input.IsActionPressed("ps_down")) _moveDown = true;
         else if (input.IsActionPressed("ps_left")) _moveBack = true;
         else if (input.IsActionPressed("ps_right")) _moveNext = true;
-        else if (AskingNewGame && input.IsActionPressed("ps_cross")) { _newGameQuestion!.Visible = false; PlaySfx(4); }
-        else if (ChoosingFile && input.IsActionPressed("ps_cross")) { ChoosingFile = false; Highlight(); PlaySfx(4); }
-        else if (ChoosingFile && input.IsActionPressed("ps_triangle")) { OpenSaveManager(); PlaySfx(7); }
+        else if (AskingNewGame && input.IsActionPressed("ps_cross")) { _newGameQuestion!.Visible = false; PlayTitleUiSfx(Wild3Executable.UiCancelSfxId); }
+        else if (ChoosingFile && input.IsActionPressed("ps_cross")) { ChoosingFile = false; Highlight(); PlayTitleUiSfx(Wild3Executable.UiCancelSfxId); }
+        else if (ChoosingFile && input.IsActionPressed("ps_triangle")) { OpenSaveManager(); PlayTitleUiSfx(Wild3Executable.UiWindowOpenSfxId); }
         else if (input is InputEventKey { Pressed: true, Keycode: Key.M }) { ToggleAudioMute(); }
-        else if (input.IsActionPressed("ps_select")) { OpenSoundTest(); PlaySfx(7); }
+        else if (input.IsActionPressed("ps_select")) { OpenSoundTest(); PlayTitleUiSfx(Wild3Executable.UiWindowOpenSfxId); }
         else if (input.IsActionPressed("ps_start") || input.IsActionPressed("ps_circle")) _confirm = true;
         else return;
         GetViewport().SetInputAsHandled();
@@ -1455,7 +1455,7 @@ public partial class TitleSequence : Control
         _startFrames = 0;
         _introFrames = IntroFrames + 1;
         if (_logo is not null) _logo.Scale = Vector2.One;
-        PlaySfx(7);
+        PlayTitleUiSfx(Wild3Executable.UiConfirmSfxId);
     }
 
     private static void ReleaseMovieAudio(MoviePlayer movie)
@@ -1593,9 +1593,14 @@ public partial class TitleSequence : Control
         Movie = player;
     }
 
-    private void PlaySfx(int clipIndex)
+    /// <summary>Most recent retail <c>SCUS_972.03 SYS[12]</c> Title UI SFX ID played (<c>0x8001..0x8005</c>).</summary>
+    public int LastTitleUiSfxId { get; private set; } = -1;
+
+    private void PlayTitleUiSfx(int retailSfxId)
     {
-        if (_content.LoadSfxClip(clipIndex) is not { } clip) return;
+        LastTitleUiSfxId = retailSfxId;
+        AudioStreamWav? clip = _content.ResolveRetailSfxClip(retailSfxId);
+        if (clip is null) return;
         _audio?.PlaySound(clip, volume: _content.EffectiveSfxVolumeLinear);
     }
 

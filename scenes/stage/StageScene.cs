@@ -2955,6 +2955,7 @@ public partial class StageScene : Node3D
     {
         if (_choiceAnswers == 0) return 0;
         _selectedChoice = ((_selectedChoice + delta) % _choiceAnswers + _choiceAnswers) % _choiceAnswers;
+        PlayRetailUiSfx(Wild3Executable.UiCursorSfxId);
         RefreshChoiceMenu();
         return _selectedChoice;
     }
@@ -2967,6 +2968,7 @@ public partial class StageScene : Node3D
         _choiceAnswers = 0;
         if (_choicePanel is not null) _choicePanel.Visible = false;
         if (_answerOutline is not null) _answerOutline.Visible = false;
+        PlayRetailUiSfx(Wild3Executable.UiConfirmSfxId);
         _eventVm?.AnswerChoice(answer);
         AdvanceEvent();
         return answer;
@@ -3185,6 +3187,7 @@ public partial class StageScene : Node3D
     public int CycleFieldLeader(int delta)
     {
         int leader = _content.World.CycleLeader(delta);
+        PlayRetailUiSfx(Wild3Executable.UiCursorSfxId);
         SyncFieldAvatarAppearance();
         RefreshEcnHud();
         return leader;
@@ -3411,13 +3414,22 @@ public partial class StageScene : Node3D
         string leader = idx >= 0 && idx < _content.World.Party.Count ? _content.World.Party[idx].Name : "Virginia";
         _toolFeedback = $"{leader} equipped {next} [{_content.World.GetActiveToolSlot(idx) + 1}/3]";
         _toolFeedbackTimer = 2.0f;
-        PlaySfxClip(_content.LoadSfxClip(0));
+        PlayRetailUiSfx(Wild3Executable.UiCursorSfxId);
         RefreshEcnHud();
         return next;
     }
 
     /// <summary>Most recent retail <c>SCUS_972.03 0x004D9EC0</c> Field Tool SFX ID played via <see cref="UseFieldTool"/>.</summary>
     public int LastFieldToolSfxId { get; private set; } = -1;
+
+    /// <summary>Most recent retail <c>SYS/SYS.BIN[12]</c> UI SFX ID (<c>0x8001..0x8011</c>) routed natively through <c>AudioDirector</c>.</summary>
+    public int LastUiSfxId { get; private set; } = -1;
+
+    private void PlayRetailUiSfx(int sfxId)
+    {
+        LastUiSfxId = sfxId;
+        PlaySfxClip(_content.ResolveRetailSfxClip(sfxId));
+    }
 
     /// <summary>Most recent spatial chest-scan readout produced by Jet's Detector (<see cref="Wild3Tool.Detector"/>).</summary>
     public string LastDetectorPingSummary { get; private set; } = "";
@@ -3499,8 +3511,7 @@ public partial class StageScene : Node3D
         int toolSfxId = Wild3Executable.ResolveFieldToolSfxId(retailToolId);
         LastFieldToolSfxId = toolSfxId;
         AudioStreamWav? toolClip = _content.ResolveRetailSfxClip(toolSfxId, _eventImage, _stagePrimarySfxBank, _stageSecondarySfxBank)
-            ?? _content.ResolveRetailSfxClip(0x4022, _eventImage, _stagePrimarySfxBank, _stageSecondarySfxBank)
-            ?? _content.LoadSfxClip(0);
+            ?? _content.ResolveRetailSfxClip(0x4022, _eventImage, _stagePrimarySfxBank, _stageSecondarySfxBank);
         PlaySfxClip(toolClip);
         RefreshEcnHud();
         return tool;
@@ -3513,7 +3524,8 @@ public partial class StageScene : Node3D
         _campPanel.Visible = !_campPanel.Visible;
         _audio?.FadeMusic(_campPanel.Visible ? _content.EffectiveBgmVolumeLinear * 0.5f : _content.EffectiveBgmVolumeLinear, ticks: 1);
         _audio?.AdvancePresentation();
-        if (!_campPanel.Visible) { _campStatus = ""; return; }
+        if (!_campPanel.Visible) { _campStatus = ""; PlayRetailUiSfx(Wild3Executable.UiCancelSfxId); return; }
+        PlayRetailUiSfx(Wild3Executable.UiWindowOpenSfxId);
         EnsureMenuVisibleAboveFade(_campPanel);
         if (_worldMapPanel is not null) _worldMapPanel.Visible = false;
         if (ShopOpen) CloseShop();
@@ -3529,6 +3541,7 @@ public partial class StageScene : Node3D
         int cost = _content.World.RetailInnCost();
         bool ok = _content.World.RestAtInn(cost);
         _campStatus = ok ? $"Rested at Inn ({cost}G)! HP, VIT, ARMs, and ECN restored." : $"Not enough Gella (need {cost}G).";
+        PlayRetailUiSfx(ok ? Wild3Executable.InnRestSfxId : Wild3Executable.UiErrorSfxId);
         RefreshCampMenu();
         return ok;
     }
@@ -3576,16 +3589,59 @@ public partial class StageScene : Node3D
         return -1;
     }
 
-    /// <summary>Spends 1 PS Point on the active drifter to rank up their lowest-ranked Personal Skill across all 13 skills.</summary>
+    /// <summary>Spends 1 PS Point on the active drifter using the active retail Auto-Allocation category (<c>Average / Attack / Defense / Elemental / Status</c>).</summary>
     public Wild3PersonalSkill? LearnNextCampPersonalSkill()
     {
         int idx = Math.Clamp(_content.World.ActiveLeaderIndex, 0, Math.Max(0, _content.World.Party.Count - 1));
-        Wild3PersonalSkill? learned = _content.World.LearnBalancedPersonalSkill(idx);
+        Wild3PersonalSkillAutoCategory cat = _content.World.PersonalSkillAutoCategory;
+        Wild3PersonalSkill? learned = _content.World.AutoAllocatePersonalSkill(idx, cat, _content.Executable?.PersonalSkills);
         _campStatus = learned is { } sk && idx < _content.World.Party.Count
-            ? $"{_content.World.Party[idx].Name} learned {sk} (Rank {_content.World.GetPersonalSkillRank(idx, sk)})!"
+            ? $"{_content.World.Party[idx].Name} [{cat}] learned {sk} (Rank {_content.World.GetPersonalSkillRank(idx, sk)})!"
             : "No PS Points available (level up in battle to earn PS).";
+        PlayRetailUiSfx(learned.HasValue ? Wild3Executable.UiConfirmSfxId : Wild3Executable.UiErrorSfxId);
         RefreshCampMenu();
         return learned;
+    }
+
+    /// <summary>Cycles the retail Personal Skill Auto-Allocation category (Average / Attack / Defense / Elemental / Status).</summary>
+    public Wild3PersonalSkillAutoCategory CycleCampPersonalSkillAutoCategory()
+    {
+        Wild3PersonalSkillAutoCategory cat = _content.World.CyclePersonalSkillAutoCategory();
+        int idx = (int)cat;
+        string label = _content.Executable is { PersonalSkillAutoLabels: { } lbl } && idx < lbl.Count && lbl[idx].Length > 0
+            ? lbl[idx] : cat.ToString();
+        _campStatus = $"PS Auto-Allocate preference set to {label}.";
+        PlayRetailUiSfx(Wild3Executable.UiCursorSfxId);
+        RefreshCampMenu();
+        return cat;
+    }
+
+    /// <summary>Clears copied Enemy Powers from the active Drifter in Field Camp Page 1 (retail <c>Delete Enemy Power</c>, <c>0x002E3608</c>).</summary>
+    /// <summary>Cycles the retail Camp Page 0 Item Sort priority (Consumables / Gear / Event Items, <c>0x002E358B..0x002E359C</c>).</summary>
+    public Wild3ItemCategory CycleCampItemSort()
+    {
+        Wild3ItemCategory next = _content.World.CycleItemSortPriority();
+        _campStatus = $"Items sorted by {next}.";
+        PlayRetailUiSfx(Wild3Executable.UiConfirmSfxId);
+        RefreshCampMenu();
+        return next;
+    }
+
+        public bool DeleteCampEnemyPowers()
+    {
+        int idx = Math.Clamp(_content.World.ActiveLeaderIndex, 0, Math.Max(0, _content.World.Party.Count - 1));
+        if (!_content.World.DeleteCopiedEnemyPowers(idx))
+        {
+            _campStatus = "No copied Enemy Powers to delete.";
+            PlayRetailUiSfx(Wild3Executable.UiErrorSfxId);
+            RefreshCampMenu();
+            return false;
+        }
+        string name = idx < _content.World.Party.Count ? _content.World.Party[idx].Name : "Drifter";
+        _campStatus = $"{name}: Enemy Power deleted (Arcana restored).";
+        PlayRetailUiSfx(Wild3Executable.UiCancelSfxId);
+        RefreshCampMenu();
+        return true;
     }
 
     public bool LearnCampPersonalSkill(Wild3PersonalSkill skill)
@@ -3721,9 +3777,11 @@ public partial class StageScene : Node3D
     /// <summary>Closes the interactive Shop overlay.</summary>
     public void CloseShop()
     {
+        bool wasOpen = _shopPanel is { Visible: true };
         if (_shopPanel is not null) _shopPanel.Visible = false;
         _activeShop = null;
         _shopStatus = "";
+        if (wasOpen) PlayRetailUiSfx(Wild3Executable.UiCancelSfxId);
     }
 
     /// <summary>Moves the Shop selection cursor by <paramref name="delta"/>.</summary>
@@ -3732,6 +3790,7 @@ public partial class StageScene : Node3D
         if (_activeShop is not { Stock.Count: > 0 } shop) return 0;
         _selectedShopIndex = ((_selectedShopIndex + delta) % shop.Stock.Count + shop.Stock.Count) % shop.Stock.Count;
         _shopStatus = "";
+        PlayRetailUiSfx(Wild3Executable.UiCursorSfxId);
         RefreshShopOverlay();
         return _selectedShopIndex;
     }
@@ -3744,6 +3803,7 @@ public partial class StageScene : Node3D
         bool full = !ok && _selectedShopIndex >= 0 && _selectedShopIndex < shop.Stock.Count
             && _content.World.GetItemCount(shop.Stock[_selectedShopIndex].ItemId) >= 99;
         _shopStatus = ok ? "Purchased! Thank you!" : (full ? "Inventory full (99/99)!" : "Not enough Gella!");
+        PlayRetailUiSfx(ok ? Wild3Executable.UiConfirmSfxId : Wild3Executable.UiErrorSfxId);
         RefreshShopOverlay();
         return ok;
     }
@@ -3757,6 +3817,7 @@ public partial class StageScene : Node3D
         bool full = !ok && _selectedShopIndex >= 0 && _selectedShopIndex < shop.Stock.Count
             && _content.World.GetItemCount(shop.Stock[_selectedShopIndex].ItemId) >= 99;
         _shopStatus = ok ? $"Purchased x{qty}! Thank you!" : (full ? "Inventory full (99/99)!" : "Not enough Gella!");
+        PlayRetailUiSfx(ok ? Wild3Executable.UiConfirmSfxId : Wild3Executable.UiErrorSfxId);
         RefreshShopOverlay();
         return ok ? qty : 0;
     }
@@ -3768,6 +3829,7 @@ public partial class StageScene : Node3D
         int itemId = shop.Stock[_selectedShopIndex].ItemId;
         int earned = shop.Sell(_content.World, itemId, 1, _content.Executable?.ItemRecords);
         _shopStatus = earned > 0 ? $"Sold for +{earned} Gella!" : "You do not hold any of that item to sell.";
+        PlayRetailUiSfx(earned > 0 ? Wild3Executable.UiConfirmSfxId : Wild3Executable.UiErrorSfxId);
         RefreshShopOverlay();
         return earned;
     }
@@ -3780,6 +3842,7 @@ public partial class StageScene : Node3D
         int qty = Math.Min(maxCount, _content.World.GetItemCount(itemId));
         int earned = qty > 0 ? shop.Sell(_content.World, itemId, qty, _content.Executable?.ItemRecords) : 0;
         _shopStatus = earned > 0 ? $"Sold x{qty} for +{earned} Gella!" : "You do not hold any of that item to sell.";
+        PlayRetailUiSfx(earned > 0 ? Wild3Executable.UiConfirmSfxId : Wild3Executable.UiErrorSfxId);
         RefreshShopOverlay();
         return earned;
     }
@@ -4015,6 +4078,7 @@ public partial class StageScene : Node3D
             _chapterCardTimer = 0f;
         }
         _worldMapPanel.Visible = open;
+        PlayRetailUiSfx(open ? Wild3Executable.UiWindowOpenSfxId : Wild3Executable.UiCancelSfxId);
         if (open) RefreshWorldMapOverlay();
         SyncOverworldLandmarks3D();
     }
@@ -4362,6 +4426,7 @@ public partial class StageScene : Node3D
                 _toolFeedbackTimer = 2.0f;
                 SpawnFieldToolEffect(Wild3Tool.Radar);
                 SyncOverworldLandmarks3D();
+                PlayRetailUiSfx(Wild3Executable.DiscoveryFanfareSfxId);
                 if (InOverworld && !CampMenuOpen && !WorldMapOpen && !ShopOpen)
                     ShowChapterTitleCard("LANDMARK DISCOVERED!", $"{found}  ({FormatLandmarkCoords(i)})  -  Approach to Enter", 2.6f);
                 RefreshEcnHud();
@@ -4522,7 +4587,7 @@ public partial class StageScene : Node3D
             return false;
         }
         _campStatus = $"{_content.World.Party[idx].Name} absorbed Growth Egg (+3 PS Points)!";
-        PlaySfxClip(_content.LoadSfxClip(1));
+        PlayRetailUiSfx(Wild3Executable.UiConfirmSfxId);
         RefreshCampMenu();
         return true;
     }
@@ -4564,6 +4629,7 @@ public partial class StageScene : Node3D
         _content.World.MapSlice = StageSlice >= 0 ? StageSlice : _content.World.MapSlice;
         _content.SaveCampaign(_campSaveSlot);
         _campStatus = $"Campaign saved to Slot {_campSaveSlot + 1}.";
+        PlayRetailUiSfx(Wild3Executable.RecoverySaveSfxId);
         RefreshCampMenu();
     }
 
@@ -4573,11 +4639,13 @@ public partial class StageScene : Node3D
         if (!_content.HasSaveInSlot(_campSaveSlot))
         {
             _campStatus = $"Slot {_campSaveSlot + 1} has no save data.";
+            PlayRetailUiSfx(Wild3Executable.UiErrorSfxId);
             RefreshCampMenu();
             return false;
         }
         bool loaded = _content.LoadCampaign(_campSaveSlot);
         _campStatus = loaded ? $"Loaded Slot {_campSaveSlot + 1}." : $"Failed to load Slot {_campSaveSlot + 1}.";
+        PlayRetailUiSfx(loaded ? Wild3Executable.UiConfirmSfxId : Wild3Executable.UiErrorSfxId);
         UpdateCompassHud();
         SyncScreenSaverVisibility();
         RefreshCampMenu();
@@ -4588,14 +4656,39 @@ public partial class StageScene : Node3D
     {
         _content.World.SoundMono = !_content.World.SoundMono;
         _campStatus = $"Sound set to {(_content.World.SoundMono ? "Mono" : "Stereo")}.";
+        PlayRetailUiSfx(Wild3Executable.UiConfirmSfxId);
         RefreshCampMenu();
         return _content.World.SoundMono;
+    }
+
+    /// <summary>Cycles the retail Auto Battle mode (Manual -&gt; All-out Attack -&gt; Balanced Attack) from Field Camp Page 3.</summary>
+    public Wild3AutoBattleMode CycleCampAutoBattleMode()
+    {
+        Wild3AutoBattleMode mode = _content.World.CycleAutoBattleMode();
+        string modeName = Wild3World.AutoBattleModeName(mode);
+        _campStatus = $"Auto Battle: {(_content.World.AutoBattleEnabled ? "ON" : "OFF")} ({modeName}).";
+        PlayRetailUiSfx(Wild3Executable.UiConfirmSfxId);
+        RefreshCampMenu();
+        return mode;
+    }
+
+    /// <summary>Cycles the active leader's individual Balanced Attack tactic from Field Camp Page 3.</summary>
+    public Wild3AutoBattleTactic CycleCampMemberTactic()
+    {
+        int idx = Math.Clamp(_content.World.ActiveLeaderIndex, 0, Math.Max(0, _content.World.Party.Count - 1));
+        Wild3AutoBattleTactic tactic = _content.World.CycleAutoBattleTactic(idx);
+        string name = idx < _content.World.Party.Count ? _content.World.Party[idx].Name : "Leader";
+        _campStatus = $"{name} Auto Battle tactic set to {Wild3World.AutoBattleTacticName(tactic)}.";
+        PlayRetailUiSfx(Wild3Executable.UiConfirmSfxId);
+        RefreshCampMenu();
+        return tactic;
     }
 
     public bool ToggleCampCompassOff()
     {
         _content.World.CompassOff = !_content.World.CompassOff;
         _campStatus = $"Compass set to {(_content.World.CompassOff ? "OFF" : "ON")}.";
+        PlayRetailUiSfx(Wild3Executable.UiConfirmSfxId);
         UpdateCompassHud();
         RefreshCampMenu();
         return _content.World.CompassOff;
@@ -4605,6 +4698,7 @@ public partial class StageScene : Node3D
     {
         _content.World.BattleCommandFixed = !_content.World.BattleCommandFixed;
         _campStatus = $"Battle Command set to {(_content.World.BattleCommandFixed ? "Fixed" : "Neutral")}.";
+        PlayRetailUiSfx(Wild3Executable.UiConfirmSfxId);
         RefreshCampMenu();
         return _content.World.BattleCommandFixed;
     }
@@ -4613,6 +4707,7 @@ public partial class StageScene : Node3D
     {
         _content.World.CursorMemory = !_content.World.CursorMemory;
         _campStatus = $"Cursor set to {(_content.World.CursorMemory ? "Memory" : "Return")}.";
+        PlayRetailUiSfx(Wild3Executable.UiConfirmSfxId);
         RefreshCampMenu();
         return _content.World.CursorMemory;
     }
@@ -4621,6 +4716,7 @@ public partial class StageScene : Node3D
     {
         _content.World.ScreenSaverOff = !_content.World.ScreenSaverOff;
         _campStatus = $"Screen Saver set to {(_content.World.ScreenSaverOff ? "OFF" : "ON")}.";
+        PlayRetailUiSfx(Wild3Executable.UiConfirmSfxId);
         SyncScreenSaverVisibility();
         RefreshCampMenu();
         return _content.World.ScreenSaverOff;
@@ -4849,12 +4945,16 @@ public partial class StageScene : Node3D
             if (_content.Catalog is { } catalog)
             {
                 var held = new List<string>();
-                for (int i = 0; i < catalog.ItemNames.Count; i++)
+                foreach (int i in _content.World.GetSortedHeldItemIds(catalog.ItemNames.Count, _content.Executable?.ItemRecords))
                 {
                     int qty = _content.World.GetItemCount(i);
                     if (qty > 0 && catalog.ItemNames[i].Length > 0) held.Add($"{catalog.ItemNames[i]} x{qty}");
                 }
-                if (held.Count > 0) { lines.Add("------------------------------------------------------------------------"); lines.Add("Items: " + string.Join(", ", held)); }
+                if (held.Count > 0)
+                {
+                    lines.Add("------------------------------------------------------------------------");
+                    lines.Add($"Items [Sort:{_content.World.ItemSortPriority} - S]: " + string.Join(", ", held));
+                }
             }
             lines.Add("------------------------------------------------------------------------");
             lines.Add($"[O] Heal  [R1] Boost  [Sel] Row  [L1] Swap  [L2] Reload  [R2] Tent  [D] Duplicator  [Sq] Inn({_content.World.RetailInnCost()}G)");
@@ -4876,9 +4976,19 @@ public partial class StageScene : Node3D
                 lines.Add($"         Mediums: [{m0}] [{m1}]{m2}  Gear:{gName}  PS:[{m.FormatLearnedPersonalSkills()}]");
                 if (i == _content.World.ActiveLeaderIndex)
                 {
-                    IReadOnlyList<Wild3ArcanaSpell> arcana = Wild3Catalog.ResolveMemberArcana(m);
-                    string arcList = arcana.Count == 0 ? "None" : string.Join(", ", arcana.Take(6).Select(a => a.Name)) + (arcana.Count > 6 ? $" (+{arcana.Count - 6})" : "");
-                    lines.Add($"         Arcana ({arcana.Count}): {arcList}");
+                    if (m.HasCopiedEnemyPowers)
+                    {
+                        string epList = string.Join(", ", m.CopiedEnemyPowerIds.Select(id =>
+                            _content.Catalog is { SkillNames: { } sn } && id >= 0 && id < sn.Count && sn[id].Length > 0 ? sn[id] : $"#{id}"));
+                        lines.Add($"         Enemy Power ({m.CopiedEnemyPowerIds.Count}): {epList}  ([E] Delete Enemy Power)");
+                    }
+                    else
+                    {
+                        IReadOnlyList<Wild3ArcanaSpell> arcana = Wild3Catalog.ResolveMemberArcana(m);
+                        string arcList = arcana.Count == 0 ? "None" : string.Join(", ", arcana.Take(6).Select(a => a.Name)) + (arcana.Count > 6 ? $" (+{arcana.Count - 6})" : "");
+                        lines.Add($"         Arcana ({arcana.Count}): {arcList}");
+                    }
+                    lines.Add($"         PS Auto: [{_content.World.PersonalSkillAutoCategory}] ([A] Cycle  [L1] Auto-Allocate)");
                 }
             }
             lines.Add("------------------------------------------------------------------------");
@@ -4946,6 +5056,10 @@ public partial class StageScene : Node3D
             string spdBar = "[" + new string('*', spd) + new string('-', 3 - spd) + "]";
             lines.Add($"Battle Speed: {spdBar} ({spd}/3)   Auto-Reload: [{(_content.World.AutoReload ? "ON" : "OFF")}]   Audio: [{(_content.AudioMuted ? "MUTED" : "ON")}]");
             lines.Add($"[1] Sound: {(_content.World.SoundMono ? "Mono" : "Stereo")}   [2] Compass: {(_content.World.CompassOff ? "OFF" : "ON")}   [3] Cmd: {(_content.World.BattleCommandFixed ? "Fixed" : "Neutral")}   [4] Cursor: {(_content.World.CursorMemory ? "Memory" : "Return")}   [5] Saver: {(_content.World.ScreenSaverOff ? "OFF" : "ON")}   [6] Load");
+            int leadSlot = Math.Clamp(_content.World.ActiveLeaderIndex, 0, Math.Max(0, _content.World.Party.Count - 1));
+            string leadName = leadSlot < _content.World.Party.Count ? _content.World.Party[leadSlot].Name : "Leader";
+            string autoTag = _content.World.AutoBattleEnabled ? "ON" : "OFF";
+            lines.Add($"[7] Auto Battle: {autoTag} ({Wild3World.AutoBattleModeName(_content.World.AutoBattleMode)})   [8] {leadName} Tactic: {Wild3World.AutoBattleTacticName(_content.World.GetAutoBattleTactic(leadSlot))}");
             lines.Add($"EX File Keys: {_content.World.ExFileKeys}   Unlocked ({_content.World.UnlockedExCount}/8): {_content.World.UnlockedExExtras}{(_content.World.StoryBeat == Wild3StoryBeat.GameCleared ? "   [NG+ READY]" : "")}");
             lines.Add($"Career: {_content.World.FormatCareerSummary()}");
             lines.Add("");
@@ -5483,7 +5597,7 @@ public partial class StageScene : Node3D
             {
                 Wild3PuzzleCell cell = puzzle.CellAt(_puzzleCursorX, _puzzleCursorY);
                 _puzzleGrabbed = !_puzzleGrabbed && cell is not (Wild3PuzzleCell.Empty or Wild3PuzzleCell.Wall);
-                PlaySfxClip(_content.LoadSfxClip(_puzzleGrabbed ? 7 : 4));
+                PlayRetailUiSfx(_puzzleGrabbed ? Wild3Executable.UiConfirmSfxId : Wild3Executable.UiCursorSfxId);
                 RefreshMillenniumPuzzleOverlay();
                 GetViewport().SetInputAsHandled();
                 return;
@@ -5536,7 +5650,7 @@ public partial class StageScene : Node3D
                 {
                     int g = _content.World.AppraiseDragonFossil();
                     _shopStatus = g > 0 ? $"Appraised Dragon Fossil for +{g}G!" : "No Dragon Fossils to appraise.";
-                    if (g > 0) PlaySfxClip(_content.LoadSfxClip(7));
+                    PlayRetailUiSfx(g > 0 ? Wild3Executable.UiConfirmSfxId : Wild3Executable.UiErrorSfxId);
                     RefreshShopOverlay();
                     GetViewport().SetInputAsHandled();
                     return;
@@ -5545,7 +5659,7 @@ public partial class StageScene : Node3D
                 {
                     bool ok = _content.World.TradeDragonFossilsForItem(2, Wild3ItemIds.Duplicator);
                     _shopStatus = ok ? "Traded 2 Dragon Fossils for 1 Duplicator!" : "Need 2 Dragon Fossils (and room for Duplicator).";
-                    if (ok) PlaySfxClip(_content.LoadSfxClip(7));
+                    PlayRetailUiSfx(ok ? Wild3Executable.ItemGetSfxId : Wild3Executable.UiErrorSfxId);
                     RefreshShopOverlay();
                     GetViewport().SetInputAsHandled();
                     return;
@@ -5663,7 +5777,13 @@ public partial class StageScene : Node3D
             if (_campPage is 0 or 1 && @event.IsActionPressed("ps_up")) { _content.World.CycleLeader(-1); RefreshCampMenu(); GetViewport().SetInputAsHandled(); return; }
             if (_campPage is 0 or 1 && @event.IsActionPressed("ps_down")) { _content.World.CycleLeader(1); RefreshCampMenu(); GetViewport().SetInputAsHandled(); return; }
             if (_campPage == 0 && @event.IsActionPressed("ps_select")) { ToggleCampBackRow(); GetViewport().SetInputAsHandled(); return; }
+            if (_campPage == 0 && @event is InputEventKey { Pressed: true, Echo: false, Keycode: Key.S }) { CycleCampItemSort(); GetViewport().SetInputAsHandled(); return; }
             if (_campPage == 1 && @event.IsActionPressed("ps_select")) { CycleCampTertiaryMedium(); GetViewport().SetInputAsHandled(); return; }
+            if (_campPage == 1 && @event is InputEventKey { Pressed: true, Echo: false } p1Key)
+            {
+                if (p1Key.Keycode == Key.A) { CycleCampPersonalSkillAutoCategory(); GetViewport().SetInputAsHandled(); return; }
+                if (p1Key.Keycode == Key.E) { DeleteCampEnemyPowers(); GetViewport().SetInputAsHandled(); return; }
+            }
             if (_campPage == 2 && @event.IsActionPressed("ps_select")) { CycleCampSandcraftWeapon(); GetViewport().SetInputAsHandled(); return; }
             if (_campPage == 2 && @event.IsActionPressed("ps_up")) { UpgradeCampTransport(); GetViewport().SetInputAsHandled(); return; }
             if (_campPage == 2 && @event.IsActionPressed("ps_down")) { UseCampRelicOrGrabBag(); GetViewport().SetInputAsHandled(); return; }
@@ -5677,6 +5797,8 @@ public partial class StageScene : Node3D
                 if (sysKey.Keycode == Key.Key4) { ToggleCampCursorMemory(); GetViewport().SetInputAsHandled(); return; }
                 if (sysKey.Keycode == Key.Key5) { ToggleCampScreenSaverOff(); GetViewport().SetInputAsHandled(); return; }
                 if (sysKey.Keycode == Key.Key6) { LoadFromCamp(); GetViewport().SetInputAsHandled(); return; }
+                if (sysKey.Keycode == Key.Key7) { CycleCampAutoBattleMode(); GetViewport().SetInputAsHandled(); return; }
+                if (sysKey.Keycode == Key.Key8) { CycleCampMemberTactic(); GetViewport().SetInputAsHandled(); return; }
             }
             if (_campPage == 3 && @event.IsActionPressed("ps_select")) { ReturnToTitle(); GetViewport().SetInputAsHandled(); return; }
             if (@event.IsActionPressed("ps_l1"))
@@ -5684,7 +5806,7 @@ public partial class StageScene : Node3D
                 if (_campPage == 0) SwapCampLeader();
                 else if (_campPage == 1) LearnNextCampPersonalSkill();
                 else if (_campPage == 2) TendCampGarden();
-                else if (_campPage == 3) { _content.World.AutoReload = !_content.World.AutoReload; RefreshCampMenu(); }
+                else if (_campPage == 3) { _content.World.AutoReload = !_content.World.AutoReload; PlayRetailUiSfx(Wild3Executable.UiConfirmSfxId); RefreshCampMenu(); }
                 else UpgradeCampArm();
                 GetViewport().SetInputAsHandled();
                 return;
@@ -5692,7 +5814,7 @@ public partial class StageScene : Node3D
             if (@event.IsActionPressed("ps_r1"))
             {
                 if (_campPage == 0) { UseCampBoostItem(); }
-                else if (_campPage == 3) { _content.World.BattleSpeed = (_content.World.BattleSpeed % 3) + 1; RefreshCampMenu(); }
+                else if (_campPage == 3) { _content.World.BattleSpeed = (_content.World.BattleSpeed % 3) + 1; PlayRetailUiSfx(Wild3Executable.UiConfirmSfxId); RefreshCampMenu(); }
                 else if (_campPage == 2) { CycleCampBestiary(1); }
                 else CycleCampMedium();
                 GetViewport().SetInputAsHandled();
@@ -5743,7 +5865,10 @@ public partial class StageScene : Node3D
                 if (_dialoguePanel is { Visible: true } && _dialogueLabel is { VisibleCharacters: >= 0 } && _dialogueLabel.VisibleCharacters < _dialogueLabel.Text.Length)
                     _dialogueLabel.VisibleCharacters = -1;
                 else if (_eventVm is { WaitingForMessage: true })
+                {
+                    PlayRetailUiSfx(Wild3Executable.UiConfirmSfxId);
                     AdvanceEvent();
+                }
                 GetViewport().SetInputAsHandled();
                 return;
             }
@@ -5755,7 +5880,10 @@ public partial class StageScene : Node3D
             if (_dialogueLabel is { VisibleCharacters: >= 0 } && _dialogueLabel.VisibleCharacters < _dialogueLabel.Text.Length)
                 _dialogueLabel.VisibleCharacters = -1;
             else
+            {
+                PlayRetailUiSfx(Wild3Executable.UiConfirmSfxId);
                 AdvanceEvent();
+            }
             GetViewport().SetInputAsHandled();
             return;
         }
@@ -5770,7 +5898,10 @@ public partial class StageScene : Node3D
             if (_dialogueLabel is { VisibleCharacters: >= 0 } && _dialogueLabel.VisibleCharacters < _dialogueLabel.Text.Length)
                 _dialogueLabel.VisibleCharacters = -1;
             else
+            {
+                PlayRetailUiSfx(Wild3Executable.UiConfirmSfxId);
                 AdvanceEvent();
+            }
             GetViewport().SetInputAsHandled();
             return;
         }
@@ -6209,11 +6340,11 @@ public partial class StageScene : Node3D
         if (puzzle.Solved)
         {
             puzzle.ClaimReward(_content.World);
-            PlaySfxClip(_content.LoadSfxClip(0x0B));
+            PlayRetailUiSfx(Wild3Executable.ItemGetSfxId);
         }
         else
         {
-            PlaySfxClip(_content.LoadSfxClip(clearedAny ? 7 : 4));
+            PlayRetailUiSfx(clearedAny ? Wild3Executable.UiConfirmSfxId : Wild3Executable.UiCursorSfxId);
         }
         if (PuzzleOverlayOpen) RefreshMillenniumPuzzleOverlay();
         return true;
@@ -6273,11 +6404,11 @@ public partial class StageScene : Node3D
                 if (puzzle.Solved)
                 {
                     puzzle.ClaimReward(_content.World);
-                    PlaySfxClip(_content.LoadSfxClip(0x0B));
+                    PlayRetailUiSfx(Wild3Executable.ItemGetSfxId);
                 }
                 else
                 {
-                    PlaySfxClip(_content.LoadSfxClip(4));
+                    PlayRetailUiSfx(Wild3Executable.UiCursorSfxId);
                 }
             }
             else
@@ -6337,7 +6468,7 @@ public partial class StageScene : Node3D
     public int UpgradeActiveDrifterArm(Wild3ArmStat stat)
     {
         int spent = _content.World.UpgradeArmStat(_content.World.ActiveLeaderIndex, stat, _content.Executable?.ArmTuneUpTable);
-        if (spent > 0) { PlaySfxClip(_content.LoadSfxClip(7)); RefreshCampMenu(); }
+        if (spent > 0) { PlayRetailUiSfx(Wild3Executable.UiConfirmSfxId); RefreshCampMenu(); } else PlayRetailUiSfx(Wild3Executable.UiErrorSfxId);
         return spent;
     }
 
@@ -6345,7 +6476,7 @@ public partial class StageScene : Node3D
     public int RefundActiveDrifterArm()
     {
         int refunded = _content.World.RefundArmUpgrades(_content.World.ActiveLeaderIndex);
-        if (refunded > 0) { PlaySfxClip(_content.LoadSfxClip(4)); RefreshCampMenu(); }
+        if (refunded > 0) { PlayRetailUiSfx(Wild3Executable.UiCancelSfxId); RefreshCampMenu(); } else PlayRetailUiSfx(Wild3Executable.UiErrorSfxId);
         return refunded;
     }
 
@@ -7073,6 +7204,7 @@ public partial class StageScene : Node3D
     {
         SelectedPrologueIndex = ((SelectedPrologueIndex + delta) % 4 + 4) % 4;
         if (_prologueSelectByScript) WriteScriptRegister(9, SelectedPrologueIndex);
+        PlayRetailUiSfx(Wild3Executable.UiCursorSfxId);
         RefreshPrologueSelect();
         return SelectedPrologueIndex;
     }
@@ -7090,6 +7222,7 @@ public partial class StageScene : Node3D
     {
         int choice = Math.Clamp(SelectedPrologueIndex, 0, 3);
         string stage = PrologueStages[choice];
+        PlayRetailUiSfx(Wild3Executable.UiConfirmSfxId);
         if (_prologueSelectByScript && ScriptCutsceneActive)
         {
             // the script takes the choice from here

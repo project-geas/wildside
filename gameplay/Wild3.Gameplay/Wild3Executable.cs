@@ -117,13 +117,30 @@ public readonly record struct Wild3MediumStatPercent(
 /// <c>0x2986FC..0x298734</c>): <c>+0x04</c> is the signed 32-bit Gella price (adjusted by <c>0x18CF00</c>, which
 /// caps at 9,999,999 and halves when item <c>0x9A</c> is held).
 /// </summary>
+/// <summary>Retail item sort category decoded from <c>SCUS_972.03 0x002E7A88</c> <see cref="Wild3ItemRecord.Flags0"/> (<c>0x14</c>=Consumables, <c>0x21</c>=Gear, <c>0x0A</c>=Event Items).</summary>
+public enum Wild3ItemCategory : byte
+{
+    Consumables = 0,
+    Gear = 1,
+    EventItems = 2,
+}
+
 public readonly record struct Wild3ItemRecord(
     byte Flags0,
     byte Flags1,
     ushort EffectId,
     int Price,
     uint Raw2,
-    uint Raw3);
+    uint Raw3)
+{
+    /// <summary>Retail Camp Item Sort category (<c>SCUS_972.03 0x002E358B..0x002E359C</c>) decoded from <see cref="Flags0"/>.</summary>
+    public Wild3ItemCategory Category => Flags0 switch
+    {
+        0x21 => Wild3ItemCategory.Gear,
+        0x0A => Wild3ItemCategory.EventItems,
+        _ => Wild3ItemCategory.Consumables,
+    };
+}
 
 /// <summary>
 /// One 4-byte Personal Skill record from <c>0x004DDBF0</c> (60 entries, read by <c>0x18ED30..0x18EDD4</c>):
@@ -355,6 +372,26 @@ public sealed class Wild3Executable
     public const uint BattleCommandNoticeAddress = 0x002E321C;
     public const int BattleCommandNoticeCount = 13;
 
+    /// <summary>Retail battle treasure-chest trap notice pointer table (<c>SCUS_972.03 0x002DE80C..0x002DE830</c>): 10 entries (triggered, disarmed, 6 trap names Booby..Energy drain, exploded, trap is set).</summary>
+    public const uint BattleChestNoticeAddress = 0x002DE80C;
+    public const int BattleChestNoticeCount = 10;
+
+    /// <summary>Retail battle treasure-chest prompt pointer table (<c>SCUS_972.03 0x002E35BC..0x002E35C4</c>): 3 entries ("You find a treasure chest.", "Open", "Leave").</summary>
+    public const uint BattleChestPromptAddress = 0x002E35BC;
+    public const int BattleChestPromptCount = 3;
+
+    /// <summary>Retail Auto Battle label pointer table (<c>SCUS_972.03 0x002E3594..0x002E35AC</c>): 7 entries (Auto Battle, Auto Battle ON/OFF, Manual, All-out Attack, Balanced Attack, Delete).</summary>
+    public const uint AutoBattleLabelAddress = 0x002E3594;
+    public const int AutoBattleLabelCount = 7;
+
+    /// <summary>Retail Auto Battle help pointer table (<c>SCUS_972.03 0x002E2404..0x002E2414</c>): 5 entries matching ON/OFF/Manual/All-out/Balanced.</summary>
+    public const uint AutoBattleHelpAddress = 0x002E2404;
+    public const int AutoBattleHelpCount = 5;
+
+    /// <summary>Retail Personal Skill Auto-Allocation category labels (<c>SCUS_972.03 0x002E3610..0x002E3620</c>): Average, Attack, Defense, Elemental, Status.</summary>
+    public const uint PersonalSkillAutoLabelAddress = 0x002E3610;
+    public const int PersonalSkillAutoLabelCount = 5;
+
     /// <summary>Decoded Foot/Horseback battle command cross cells (0..4 Encounter Cross, 5..9 Fight Cross) from <see cref="FootCommandCrossAddress"/>.</summary>
     public IReadOnlyList<Wild3CommandCrossCell> FootCommandCross { get; }
 
@@ -366,6 +403,30 @@ public sealed class Wild3Executable
 
     /// <summary>Decoded battle command notice strings from <see cref="BattleCommandNoticeAddress"/>.</summary>
     public IReadOnlyList<string> BattleCommandNotices { get; }
+
+    /// <summary>Decoded battle treasure-chest trap notice strings from <see cref="BattleChestNoticeAddress"/>.</summary>
+    public IReadOnlyList<string> BattleChestNotices { get; }
+
+    /// <summary>Decoded battle treasure-chest prompt strings ("You find a treasure chest.", "Open", "Leave") from <see cref="BattleChestPromptAddress"/>.</summary>
+    public IReadOnlyList<string> BattleChestPrompts { get; }
+
+    /// <summary>Decoded Auto Battle menu labels from <see cref="AutoBattleLabelAddress"/>.</summary>
+    public IReadOnlyList<string> AutoBattleLabels { get; }
+
+    /// <summary>Decoded Auto Battle menu help lines from <see cref="AutoBattleHelpAddress"/>.</summary>
+    public IReadOnlyList<string> AutoBattleHelps { get; }
+
+    /// <summary>Decoded Personal Skill auto-allocation category names from <see cref="PersonalSkillAutoLabelAddress"/>.</summary>
+    public IReadOnlyList<string> PersonalSkillAutoLabels { get; }
+
+    /// <summary>Returns the retail trap name from <see cref="BattleChestNotices"/> for <c>0x004DBA90</c> trap ID <paramref name="trapId"/> (0..10), or the exploded notice for 11.</summary>
+    public string FormatBattleChestTrapNotice(int trapId)
+    {
+        if (BattleChestNotices.Count < BattleChestNoticeCount) return "";
+        if (trapId == 11) return BattleChestNotices[8];
+        int nameIdx = 2 + Math.Clamp(trapId / 2, 0, 5);
+        return BattleChestNotices[nameIdx] + BattleChestNotices[0];
+    }
 
     private readonly byte[] _commandIcons;
 
@@ -585,6 +646,22 @@ public sealed class Wild3Executable
         bool second = (stepParity & 1) != 0;
         return sprinting ? (second ? row.RunSfxB : row.RunSfxA) : (second ? row.WalkSfxB : row.WalkSfxA);
     }
+
+    /// <summary>Retail <c>SYS/SYS.BIN[12]</c> Slot 0 UI SFX IDs verified directly from <c>SCUS_972.03</c> (<c>0x00227CE0..0x0028E248</c>).</summary>
+    public const int
+        UiConfirmSfxId = 0x8001,       // 0x227DB0 (0.57s)
+        UiCancelSfxId = 0x8002,        // 0x227E74 (0.21s)
+        UiErrorSfxId = 0x8003,         // 0x229584 (0.16s)
+        UiCursorSfxId = 0x8004,        // 0x227CE0 (0.06s)
+        UiWindowOpenSfxId = 0x8005,    // 0x11ACBC (0.25s)
+        DialogueAdvanceSfxId = 0x8006, // 0x1736D8 (0.16s)
+        DialogueConfirmSfxId = 0x8007, // 0x17378C (0.17s)
+        InnRestSfxId = 0x8009,         // 0x28E0D0 (2.22s)
+        RecoverySaveSfxId = 0x800A,    // 0x28E248 (1.67s)
+        ItemGetSfxId = 0x800B,         // 0x1B7D94 (0.57s)
+        DiscoveryFanfareSfxId = 0x800C,// 0x1B7D84 (1.67s)
+        LevelUpFanfareSfxId = 0x8010,  // 0x226298 (2.94s)
+        BattleMenuTickSfxId = 0x8011;  // 0x234780 (0.08s)
 
     /// <summary>Retail <c>SYS/SYS.BIN[12]</c> Slot 0 SFX ID for the field/overworld <c>[!]</c> encounter warning (<c>SCUS_972.03 0x001F8128</c>).</summary>
     public const int EncounterWarningSfxId = 0x800E;
@@ -1319,6 +1396,11 @@ public sealed class Wild3Executable
         VehicleCommandCross = ReadCommandCrossTable(bytes, VehicleCommandCrossAddress);
         CommandCrossHelp = ReadPointerStringTable(bytes, CommandCrossHelpAddress, CommandCrossHelpCount);
         BattleCommandNotices = ReadPointerStringTable(bytes, BattleCommandNoticeAddress, BattleCommandNoticeCount);
+        BattleChestNotices = ReadPointerStringTable(bytes, BattleChestNoticeAddress, BattleChestNoticeCount);
+        BattleChestPrompts = ReadPointerStringTable(bytes, BattleChestPromptAddress, BattleChestPromptCount);
+        AutoBattleLabels = ReadPointerStringTable(bytes, AutoBattleLabelAddress, AutoBattleLabelCount);
+        AutoBattleHelps = ReadPointerStringTable(bytes, AutoBattleHelpAddress, AutoBattleHelpCount);
+        PersonalSkillAutoLabels = ReadPointerStringTable(bytes, PersonalSkillAutoLabelAddress, PersonalSkillAutoLabelCount);
         StageChanges = Wild3StageSlots.ReadChanges(
             bytes.AsSpan(SegmentOffset, SegmentSize),
             LoadAddress,

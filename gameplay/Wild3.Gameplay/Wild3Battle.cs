@@ -54,7 +54,21 @@ public enum Wild3BattleCommandKind
     VehicleAction,
     Accelerator,
     FullGuard,
+    EnemyPower,
 }
+
+/// <summary>Result of opening or leaving a retail post-battle treasure chest (<c>SCUS_972.03 0x002319B0..0x00232904</c>, <c>0x004DBA90</c>).</summary>
+public readonly record struct Wild3BattleChestOutcome(
+    bool Opened,
+    bool HadTrap,
+    bool Disarmed,
+    int TrapId,
+    bool Exploded,
+    int DamageDealt,
+    Wild3Status InflictedStatus,
+    int VitDrained,
+    IReadOnlyList<int> AwardedItems,
+    string Notice);
 
 /// <summary>Result of executing a retail Sandcraft (<c>94..105</c>) or Lombardia (<c>110..117</c>) vehicle combat action.</summary>
 public readonly record struct Wild3VehicleActionOutcome(
@@ -482,11 +496,25 @@ public sealed class Wild3Battle
     /// <summary>Retail item IDs dropped by defeated enemies upon <see cref="Wild3BattleOutcome.Victory"/>.</summary>
     public IReadOnlyList<int> DroppedItems => _droppedItems;
 
-    /// <summary>Total base EXP awarded upon <see cref="Wild3BattleOutcome.Victory"/>.</summary>
+    /// <summary>Formation battle treasure chest trap ID (<c>0..11</c>, <see cref="Wild3Executable.FormationChestTrapMask"/>).</summary>
+    public int ChestTrapId { get; }
+    /// <summary>Formation battle treasure chest trap chance percentage (<c>0..175</c>, <see cref="Wild3Executable.FormationChestTrapRate"/>).</summary>
+    public int ChestTrapRate { get; }
+    /// <summary>True when a victorious non-boss battle spawned an unopened trapped treasure chest awaiting player Open/Leave input.</summary>
+    public bool HasPendingBattleChest { get; private set; }
+    /// <summary>Outcome of the most recent <see cref="ResolveBattleChest"/> decision, if any.</summary>
+    public Wild3BattleChestOutcome? LastBattleChestOutcome { get; private set; }
+
+    /// <summary>Total pre-multiplier base EXP displayed on Results Page 1 upon <see cref="Wild3BattleOutcome.Victory"/>.</summary>
+    public int LastBaseExp { get; private set; }
+    /// <summary>Leader EXP awarded upon <see cref="Wild3BattleOutcome.Victory"/>.</summary>
     public int LastGainedExp { get; private set; }
     private readonly List<int> _lastGainedExpPerMember = [];
+    private readonly List<float> _lastBonusMultiplierPerMember = [];
     /// <summary>Per-Drifter EXP awarded on the most recent battle victory (reflecting each Drifter's PS Bonus EXP, <c>#49 EXP Boost</c>, and Lucky Card, <c>0x233EDC..0x2341EC</c>).</summary>
     public IReadOnlyList<int> LastGainedExpPerMember => _lastGainedExpPerMember;
+    /// <summary>Per-Drifter EXP Bonus Rate multiplier displayed on Results Page 1 (<c>0.0f</c> if KO'd or Amnesiac, else <c>RetailExpMultiplierTenths / 10f</c>).</summary>
+    public IReadOnlyList<float> LastBonusMultiplierPerMember => _lastBonusMultiplierPerMember;
 
     private readonly Dictionary<int, int> _bonusTenthsPerMember = [];
     private readonly Dictionary<int, List<int>> _triggeredPsPerMember = [];
@@ -617,7 +645,7 @@ public sealed class Wild3Battle
     public Wild3ActionRecord? GetActionRecord(int actionId) =>
         actionId >= 0 && actionId < Actions.Count ? Actions[actionId] : null;
 
-    public Wild3Battle(int formationId, Wild3World world, IReadOnlyList<Wild3Enemy> enemies, int randomSeed = 0, bool? isBossBattle = null, Wild3EncounterInitiative initiative = Wild3EncounterInitiative.Normal, IReadOnlyList<Wild3ActionRecord>? actions = null, IReadOnlyList<Wild3MediumStatPercent>? mediumStatBonuses = null, Wild3Catalog? catalog = null)
+    public Wild3Battle(int formationId, Wild3World world, IReadOnlyList<Wild3Enemy> enemies, int randomSeed = 0, bool? isBossBattle = null, Wild3EncounterInitiative initiative = Wild3EncounterInitiative.Normal, IReadOnlyList<Wild3ActionRecord>? actions = null, IReadOnlyList<Wild3MediumStatPercent>? mediumStatBonuses = null, Wild3Catalog? catalog = null, int chestTrapId = 0, int chestTrapRate = 0)
     {
         FormationId = formationId;
         World = world;
@@ -625,6 +653,8 @@ public sealed class Wild3Battle
         Actions = actions ?? [];
         MediumStatBonuses = mediumStatBonuses ?? [];
         _catalog = catalog;
+        ChestTrapId = Math.Clamp(chestTrapId, 0, 11);
+        ChestTrapRate = Math.Max(0, chestTrapRate);
         IsHorsebackBattle = world.ActiveTransport == Wild3Transport.Horse;
         IsSandcraftBattle = world.ActiveTransport == Wild3Transport.Sandcraft;
         IsLombardiaBattle = world.ActiveTransport == Wild3Transport.Lombardia;
@@ -809,6 +839,17 @@ public sealed class Wild3Battle
                         if (PartyEscape(turnActor.Index)) roundLog.Add($"{actor.Name} led the party to escape!");
                         else roundLog.Add($"{actor.Name} couldn't escape!");
                         break;
+                    case Wild3BattleCommandKind.EnemyPower:
+                    {
+                        int epDmg = PartyUseCopiedEnemyPower(turnActor.Index, cmd.Param, enemyTarget);
+                        if (epDmg > 0)
+                        {
+                            string epName = catalog is not null && cmd.Param >= 0 && cmd.Param < catalog.SkillNames.Count && catalog.SkillNames[cmd.Param].Length > 0
+                                ? catalog.SkillNames[cmd.Param] : $"Enemy Power #{cmd.Param}";
+                            roundLog.Add($"{actor.Name} unleashed {epName} for {epDmg}!");
+                        }
+                        break;
+                    }
                     case Wild3BattleCommandKind.MediumArcana:
                     {
                         IReadOnlyList<Wild3ArcanaSpell> spells = Wild3Catalog.ResolveMemberArcana(actor);
@@ -1004,6 +1045,31 @@ public sealed class Wild3Battle
             }
             return b.Reflex.CompareTo(a.Reflex);
         });
+        // SCUS_972.03 0x002E58F1..0x002E590D: Formation Action = Manual orders non-accelerated living party
+        // members sequentially by party slot across the party's RFX turn slots while preserving enemy interleaving.
+        if (World.BattleManualActionOrder)
+        {
+            var manualSlotPositions = new List<int>(World.Party.Count);
+            var manualActors = new List<Wild3TurnActor>(World.Party.Count);
+            for (int idx = 0; idx < order.Count; idx++)
+            {
+                if (order[idx].IsParty && !_accelerated.Contains(order[idx].Index))
+                {
+                    manualSlotPositions.Add(idx);
+                    manualActors.Add(order[idx]);
+                }
+            }
+            if (manualActors.Count > 1)
+            {
+                manualActors.Sort((a, b) => a.Index.CompareTo(b.Index));
+                for (int k = 0; k < manualSlotPositions.Count; k++)
+                {
+                    int slotIdx = manualSlotPositions[k];
+                    Wild3TurnActor actor = manualActors[k];
+                    order[slotIdx] = new Wild3TurnActor(true, actor.Index, actor.Name, order[slotIdx].Reflex);
+                }
+            }
+        }
         return order;
     }
 
@@ -2425,7 +2491,7 @@ public sealed class Wild3Battle
     {
         if (IsSandcraftBattle)
         {
-            return (Math.Max(0, memberIndex) % 4) switch
+            return World.GetSandcraftStation(memberIndex) switch
             {
                 0 => [94, 95, 96],
                 1 => [97, 98, 99],
@@ -4564,15 +4630,19 @@ public sealed class Wild3Battle
         }
         int copiedPower = 3;
         Wild3Element copiedElem = Wild3Element.None;
+        var copiedIds = new List<int>(Wild3PartyMember.MaxCopiedEnemyPowers);
         foreach (int aid in target.ActionIds)
         {
-            if (GetActionRecord(aid) is { Power: > 0 } rec)
+            if (aid <= 0) continue;
+            if (!copiedIds.Contains(aid) && copiedIds.Count < Wild3PartyMember.MaxCopiedEnemyPowers)
+                copiedIds.Add(aid);
+            if (copiedPower == 3 && GetActionRecord(aid) is { Power: > 0 } rec)
             {
                 copiedPower = rec.Power;
                 copiedElem = PrimaryElementOf(rec.ElementBits);
-                break;
             }
         }
+        if (copiedIds.Count > 0) actor.SetCopiedEnemyPowers(copiedIds);
         int effMag = actor.SpellPower + MediumBonus(actor).Mag;
         int effMgr = target.MagicDefenseHalved ? target.MagicDefense / 2 : target.MagicDefense;
         int baseDmg = Math.Max(1, effMag * copiedPower - effMgr);
@@ -4582,6 +4652,54 @@ public sealed class Wild3Battle
         Turn++;
         EvaluateOutcome();
         return dmg;
+    }
+
+    /// <summary>
+    /// Casts a monster skill previously stored via <see cref="PartyCopyAbilityArcana"/> (<c>Enemy Power</c>,
+    /// <c>SCUS_972.03 0x002E3604</c>), spending its retail <c>0x00468950</c> FP cost and striking one or all enemies.
+    /// </summary>
+    public int PartyUseCopiedEnemyPower(int memberIndex, int actionId, int enemyIndex)
+    {
+        if (memberIndex < 0 || memberIndex >= World.Party.Count) return 0;
+        Wild3PartyMember actor = World.Party[memberIndex];
+        if (actor.Hp <= 0 || actor.Status.HasFlag(Wild3Status.Amnesia)) return 0;
+        bool hasAction = false;
+        foreach (int id in actor.CopiedEnemyPowerIds) if (id == actionId) { hasAction = true; break; }
+        if (!hasAction) return 0;
+        Wild3ActionRecord? rec = GetActionRecord(actionId);
+        int rawCost = rec?.FpMin ?? 12;
+        int effCost = ResolveArcanaCost(memberIndex, rawCost);
+        if (!TryResolvePartyAndEnemy(memberIndex, enemyIndex, out actor, out Wild3Enemy target, effCost)) return 0;
+        actor.Fp -= effCost;
+        int power = Math.Max(1, (int)(rec?.Power ?? 3));
+        Wild3Element elem = rec is { } r ? PrimaryElementOf(r.ElementBits) : Wild3Element.None;
+        bool hitsAll = rec?.TargetsAll ?? false;
+        int effMag = actor.SpellPower + MediumBonus(actor).Mag;
+        int totalDmg = 0;
+        if (hitsAll)
+        {
+            foreach (Wild3Enemy e in Enemies)
+            {
+                if (e.Hp <= 0) continue;
+                int effMgr = e.MagicDefenseHalved ? e.MagicDefense / 2 : e.MagicDefense;
+                int baseDmg = Math.Max(1, effMag * power - effMgr);
+                int hit = ApplyElementalHit(baseDmg, elem, e, actor.WeaknessRank);
+                e.Hp = Math.Max(0, e.Hp - hit);
+                totalDmg += hit;
+            }
+        }
+        else
+        {
+            int effMgr = target.MagicDefenseHalved ? target.MagicDefense / 2 : target.MagicDefense;
+            int baseDmg = Math.Max(1, effMag * power - effMgr);
+            int hit = ApplyElementalHit(baseDmg, elem, target, actor.WeaknessRank);
+            target.Hp = Math.Max(0, target.Hp - hit);
+            totalDmg = hit;
+        }
+        TotalDamageDealt += totalDmg;
+        Turn++;
+        EvaluateOutcome();
+        return totalDmg;
     }
 
     /// <summary>
@@ -5512,6 +5630,7 @@ public sealed class Wild3Battle
             }
             if (maxExpBoostRank > 0) _bonusTags.Add($"EXP Boost (+{maxExpBoostRank * 10}%)");
             int baseExp = totalExp * (World.GetItemCount(Wild3ItemIds.GrowthEgg) > 0 ? 2 : 1);
+            LastBaseExp = baseExp;
             LastGainedGella = finalGella;
             LastGainedExp = baseExp * RetailExpMultiplierTenths(leaderBonusTenths, 0, LuckyCardActive) / 10;
             BattleGrade = !anyKo && BonusMultiplier >= 1.5f ? 'S' : (!anyKo ? 'A' : (BonusMultiplier >= 1.25f ? 'B' : 'C'));
@@ -5530,6 +5649,7 @@ public sealed class Wild3Battle
             World.RechargeEncounterGauge(World.RetailPostBattleEcnRecharge());
             _hpVitBeforeRecovery.Clear();
             _lastGainedExpPerMember.Clear();
+            _lastBonusMultiplierPerMember.Clear();
             foreach (Wild3PartyMember member in World.Party) _hpVitBeforeRecovery.Add((member.Hp, member.Vit));
             for (int mi = 0; mi < World.Party.Count; mi++)
             {
@@ -5540,13 +5660,16 @@ public sealed class Wild3Battle
                     member.KoCount++;
                     member.Hp = 1;
                     _lastGainedExpPerMember.Add(0);
+                    _lastBonusMultiplierPerMember.Add(0.0f);
                     continue;
                 }
                 int beforeLevel = member.Level;
                 // SCUS_972.03 0x00233EDC..0x00234014 + 0x002341B4..0x002341EC: min(99, bonus + 10 + psRank(i, 49) + (luckyCard ? 10 : 0))
                 int multTenths = RetailExpMultiplierTenths(GetBonusTenths(mi), member.ExpBoostRank, LuckyCardActive);
-                int memberExp = member.Status.HasFlag(Wild3Status.Amnesia) ? 0 : baseExp * multTenths / 10;
+                bool amnesiac = member.Status.HasFlag(Wild3Status.Amnesia);
+                int memberExp = amnesiac ? 0 : baseExp * multTenths / 10;
                 _lastGainedExpPerMember.Add(memberExp);
+                _lastBonusMultiplierPerMember.Add(amnesiac ? 0.0f : multTenths / 10.0f);
                 // EXP is the running total; the disc's table gives the total each level takes, its last entry the most kept
                 IReadOnlyList<int> levels = World.ExperienceTable;
                 if (memberExp > 0)
@@ -5565,11 +5688,361 @@ public sealed class Wild3Battle
                 if (member.ClearMindRank > 0) member.Vit = Math.Min(100, member.Vit + member.ClearMindRank * 5);
             }
             ClearBattleOnlyStatuses();
+            if (!IsBossBattle && _droppedItems.Count > 0 && ChestTrapRate > 0 && _random.Next(100) < ChestTrapRate)
+                HasPendingBattleChest = true;
             return;
         }
         bool anyPartyAlive = false;
         foreach (Wild3PartyMember member in World.Party)
             if (member.Hp > 0) { anyPartyAlive = true; break; }
         if (!anyPartyAlive) Outcome = Wild3BattleOutcome.Defeat;
+    }
+
+    /// <summary>
+    /// Resolves a post-battle retail treasure chest prompt (<c>SCUS_972.03 0x002319B0..0x00232904</c>, <c>0x004DBA90</c>):
+    /// <paramref name="open"/>=<c>false</c> leaves the chest unopened (forfeiting dropped items); <c>true</c> rolls
+    /// <c>#57 Disarm</c> + Luck (<see cref="Wild3World.TryDisarmChestTrap"/>) and on failure triggers trap <see cref="ChestTrapId"/>
+    /// (<c>0..1</c> Booby HP halve, <c>2..3</c> Poison gas, <c>4..5</c> Amnesia gas, <c>6..7</c> Disease gas,
+    /// <c>8..9</c> Misery gas, <c>10</c> Energy drain VIT, <c>11</c> Exploded destroying chest loot).
+    /// </summary>
+    public Wild3BattleChestOutcome ResolveBattleChest(bool open, int openerMemberIndex = -1, Wild3Executable? executable = null)
+    {
+        HasPendingBattleChest = false;
+        if (!open)
+        {
+            foreach (int itemId in _droppedItems)
+                World.SetItemCount(itemId, Math.Max(0, World.GetItemCount(itemId) - 1));
+            _droppedItems.Clear();
+            string leaveText = executable is { BattleChestPrompts.Count: >= 3 } ? executable.BattleChestPrompts[2] : "Leave";
+            var left = new Wild3BattleChestOutcome(false, ChestTrapRate > 0, false, ChestTrapId, false, 0, Wild3Status.None, 0, [], $"Left the treasure chest ({leaveText}).");
+            LastBattleChestOutcome = left;
+            return left;
+        }
+
+        int opener = openerMemberIndex;
+        if (opener < 0 || opener >= World.Party.Count || World.Party[opener].Hp <= 0)
+        {
+            opener = 0;
+            int bestScore = -1;
+            for (int i = 0; i < World.Party.Count; i++)
+            {
+                Wild3PartyMember m = World.Party[i];
+                if (m.Hp <= 0) continue;
+                int score = Wild3World.RetailDisarmThreshold(m.DisarmRank, Math.Clamp((int)m.Luck + Math.Max(0, m.LuckBoostRank), 0, 4));
+                if (score > bestScore) { bestScore = score; opener = i; }
+            }
+        }
+
+        if (ChestTrapRate <= 0)
+        {
+            var safe = new Wild3BattleChestOutcome(true, false, false, ChestTrapId, false, 0, Wild3Status.None, 0, [.. _droppedItems], "Opened the treasure chest!");
+            LastBattleChestOutcome = safe;
+            return safe;
+        }
+
+        if (World.TryDisarmChestTrap(opener, _random))
+        {
+            string disarmNotice = executable is { BattleChestNotices.Count: >= 2 } ? executable.BattleChestNotices[1] : "Trap disarmed!";
+            var disarmed = new Wild3BattleChestOutcome(true, true, true, ChestTrapId, false, 0, Wild3Status.None, 0, [.. _droppedItems], disarmNotice);
+            LastBattleChestOutcome = disarmed;
+            return disarmed;
+        }
+
+        int totalDamage = 0;
+        int totalVitDrain = 0;
+        Wild3Status inflicted = Wild3Status.None;
+        bool exploded = false;
+        bool partyWide = (ChestTrapId & 1) != 0 || ChestTrapId >= 10;
+
+        bool TryApplyTrapStatus(int memberIdx, Wild3Status status)
+        {
+            Wild3PartyMember m = World.Party[memberIdx];
+            if (m.Hp <= 0 || m.StatusLockRank > 0) return false;
+            int ward = status switch
+            {
+                Wild3Status.Poison => m.PoisonWardRank,
+                Wild3Status.Amnesia => m.AmnesiaWardRank,
+                Wild3Status.Disease => m.DiseaseWardRank,
+                Wild3Status.Misery => m.MiseryWardRank,
+                _ => 0,
+            };
+            if (ward >= 4) return false;
+            m.Status |= status;
+            return true;
+        }
+
+        for (int i = 0; i < World.Party.Count; i++)
+        {
+            if (!partyWide && i != opener) continue;
+            Wild3PartyMember m = World.Party[i];
+            if (m.Hp <= 0) continue;
+            switch (ChestTrapId)
+            {
+                case 0:
+                case 1:
+                    totalDamage += World.ApplyChestTrapDamage(i);
+                    break;
+                case 2:
+                case 3:
+                    if (TryApplyTrapStatus(i, Wild3Status.Poison)) inflicted |= Wild3Status.Poison;
+                    break;
+                case 4:
+                case 5:
+                    if (TryApplyTrapStatus(i, Wild3Status.Amnesia)) inflicted |= Wild3Status.Amnesia;
+                    break;
+                case 6:
+                case 7:
+                    if (TryApplyTrapStatus(i, Wild3Status.Disease)) inflicted |= Wild3Status.Disease;
+                    break;
+                case 8:
+                case 9:
+                    if (TryApplyTrapStatus(i, Wild3Status.Misery)) inflicted |= Wild3Status.Misery;
+                    break;
+                case 10:
+                {
+                    int drain = Math.Min(m.Vit, 50);
+                    m.Vit -= drain;
+                    totalVitDrain += drain;
+                    break;
+                }
+                case 11:
+                    exploded = true;
+                    totalDamage += World.ApplyChestTrapDamage(i);
+                    break;
+            }
+        }
+        if (exploded)
+        {
+            foreach (int itemId in _droppedItems)
+                World.SetItemCount(itemId, Math.Max(0, World.GetItemCount(itemId) - 1));
+            _droppedItems.Clear();
+        }
+        string trapNotice = executable is not null && executable.BattleChestNotices.Count >= Wild3Executable.BattleChestNoticeCount
+            ? executable.FormatBattleChestTrapNotice(ChestTrapId)
+            : (exploded ? "The treasure chest exploded!" : "Trap triggered!");
+        var outcome = new Wild3BattleChestOutcome(true, true, false, ChestTrapId, exploded, totalDamage, inflicted, totalVitDrain, [.. _droppedItems], trapNotice);
+        LastBattleChestOutcome = outcome;
+        return outcome;
+    }
+
+    private static bool IsAutoOffensiveArcana(Wild3ArcanaKind kind) => kind is
+        Wild3ArcanaKind.Cremate or Wild3ArcanaKind.Refrigerate or Wild3ArcanaKind.Vortex or
+        Wild3ArcanaKind.Pressure or Wild3ArcanaKind.Spectre or Wild3ArcanaKind.DarkMatter or
+        Wild3ArcanaKind.Grav or Wild3ArcanaKind.Devastate or Wild3ArcanaKind.Requiem or
+        Wild3ArcanaKind.ArcImpulse or Wild3ArcanaKind.Exploder or Wild3ArcanaKind.Lifedrain or
+        Wild3ArcanaKind.DarkLuceid;
+
+    /// <summary>
+    /// Plans one full party round according to retail Wild Arms 3 Auto Battle settings
+    /// (<see cref="Wild3World.AutoBattleMode"/>: <c>All-out Attack</c> or <c>Balanced Attack</c> with per-Drifter
+    /// <see cref="Wild3AutoBattleTactic"/> preferences, <c>SCUS_972.03 0x002E3594..0x002E35AC</c>).
+    /// </summary>
+    public List<Wild3QueuedCommand> PlanAutoBattleRound()
+    {
+        var planned = new List<Wild3QueuedCommand>(World.Party.Count);
+        if (Outcome != Wild3BattleOutcome.Ongoing || LivingEnemyCount <= 0) return planned;
+
+        int defaultTarget = -1;
+        int lowestHp = int.MaxValue;
+        for (int e = 0; e < Enemies.Count; e++)
+        {
+            if (Enemies[e].Hp <= 0) continue;
+            if (Enemies[e].Hp < lowestHp)
+            {
+                lowestHp = Enemies[e].Hp;
+                defaultTarget = e;
+            }
+        }
+        if (defaultTarget < 0) return planned;
+
+        bool anyKo = false;
+        bool anyInjured = false;
+        bool anyAilment = false;
+        int mostInjuredAlly = -1;
+        float lowestRatio = 1.0f;
+        for (int p = 0; p < World.Party.Count; p++)
+        {
+            Wild3PartyMember pm = World.Party[p];
+            if (pm.Hp <= 0) { anyKo = true; continue; }
+            if (pm.Status != Wild3Status.None) anyAilment = true;
+            float ratio = pm.MaxHp > 0 ? (float)pm.Hp / pm.MaxHp : 1f;
+            if (ratio < 0.65f) anyInjured = true;
+            if (ratio < lowestRatio) { lowestRatio = ratio; mostInjuredAlly = p; }
+        }
+
+        Wild3QueuedCommand BasicShoot(int idx, Wild3PartyMember m)
+        {
+            if (IsSandcraftBattle || IsLombardiaBattle)
+            {
+                IReadOnlyList<int> veh = AvailableVehicleActions(idx);
+                foreach (int vAid in veh)
+                {
+                    if (vAid is 97 or 98 or 99 or 100 or 110 or 114)
+                    {
+                        int fpNeed = GetActionRecord(vAid)?.FpMin ?? 0;
+                        if (m.Fp >= fpNeed) return new Wild3QueuedCommand(idx, Wild3BattleCommandKind.VehicleAction, defaultTarget, vAid);
+                    }
+                }
+                return new Wild3QueuedCommand(idx, Wild3BattleCommandKind.Guard, 0, 0);
+            }
+            if (m.Bullets <= 0 && m.Fp >= 100)
+                return new Wild3QueuedCommand(idx, Wild3BattleCommandKind.FinestArts, defaultTarget, 0);
+            if (m.Bullets <= 0)
+                return new Wild3QueuedCommand(idx, Wild3BattleCommandKind.Reload, 0, 0);
+            return new Wild3QueuedCommand(idx, Wild3BattleCommandKind.Attack, defaultTarget, 0);
+        }
+
+        bool TryPickOffensiveArcana(Wild3PartyMember m, out int spellIndex, out int targetEnemy)
+        {
+            spellIndex = -1;
+            targetEnemy = defaultTarget;
+            if (m.Status.HasFlag(Wild3Status.Amnesia)) return false;
+            IReadOnlyList<Wild3ArcanaSpell> spells = Wild3Catalog.ResolveMemberArcana(m);
+            int bestScore = 0;
+            for (int si = 0; si < spells.Count; si++)
+            {
+                Wild3ArcanaSpell sp = spells[si];
+                if (sp.TargetsAlly || !IsAutoOffensiveArcana(sp.Kind) || m.Fp < sp.FpCost) continue;
+                for (int e = 0; e < Enemies.Count; e++)
+                {
+                    if (Enemies[e].Hp <= 0) continue;
+                    Wild3Affinity aff = sp.Element != Wild3Element.None ? Enemies[e].AffinityOf(sp.Element) : Wild3Affinity.Normal;
+                    if (aff is Wild3Affinity.Null or Wild3Affinity.Absorb) continue;
+                    int score = aff switch
+                    {
+                        Wild3Affinity.Weak => 100,
+                        Wild3Affinity.Normal => 45,
+                        Wild3Affinity.Resist => 12,
+                        _ => 0,
+                    };
+                    if (sp.TargetsAllEnemies && LivingEnemyCount > 1) score += 25;
+                    score += Math.Min(sp.FpCost, 32);
+                    if (score > bestScore)
+                    {
+                        bestScore = score;
+                        spellIndex = si;
+                        targetEnemy = e;
+                    }
+                }
+            }
+            return spellIndex >= 0;
+        }
+
+        for (int i = 0; i < World.Party.Count; i++)
+        {
+            Wild3PartyMember actor = World.Party[i];
+            if (actor.Hp <= 0) continue;
+
+            Wild3AutoBattleTactic tactic = World.AutoBattleMode == Wild3AutoBattleMode.AllOutAttack
+                ? Wild3AutoBattleTactic.Shoot
+                : World.GetAutoBattleTactic(i);
+
+            if (IsSandcraftBattle || IsLombardiaBattle)
+            {
+                planned.Add(tactic == Wild3AutoBattleTactic.Guard
+                    ? new Wild3QueuedCommand(i, Wild3BattleCommandKind.Guard, 0, 0)
+                    : BasicShoot(i, actor));
+                continue;
+            }
+
+            switch (tactic)
+            {
+                case Wild3AutoBattleTactic.Guard:
+                    planned.Add(new Wild3QueuedCommand(i, Wild3BattleCommandKind.Guard, 0, 0));
+                    break;
+
+                case Wild3AutoBattleTactic.Arcana:
+                    if (actor.HasCopiedEnemyPowers && !actor.Status.HasFlag(Wild3Status.Amnesia))
+                    {
+                        int chosenEp = -1;
+                        foreach (int epId in actor.CopiedEnemyPowerIds)
+                        {
+                            int fpNeed = ResolveArcanaCost(i, GetActionRecord(epId)?.FpMin ?? 12);
+                            if (actor.Fp >= fpNeed) { chosenEp = epId; break; }
+                        }
+                        planned.Add(chosenEp > 0
+                            ? new Wild3QueuedCommand(i, Wild3BattleCommandKind.EnemyPower, defaultTarget, chosenEp)
+                            : BasicShoot(i, actor));
+                    }
+                    else if (TryPickOffensiveArcana(actor, out int arcIdx, out int arcTarget))
+                        planned.Add(new Wild3QueuedCommand(i, Wild3BattleCommandKind.MediumArcana, arcTarget, arcIdx));
+                    else
+                        planned.Add(BasicShoot(i, actor));
+                    break;
+
+                case Wild3AutoBattleTactic.ForceAbility:
+                    if (actor.Bullets <= 0 && actor.Fp >= 100)
+                    {
+                        planned.Add(new Wild3QueuedCommand(i, Wild3BattleCommandKind.FinestArts, defaultTarget, 0));
+                    }
+                    else if (actor.Fp >= 25)
+                    {
+                        int drifterSlot = i % 4;
+                        if (drifterSlot == 0 && (anyKo || anyInjured) && SelectBestMysticItem() is >= 0 and var mItem)
+                            planned.Add(new Wild3QueuedCommand(i, Wild3BattleCommandKind.Mystic, 0, mItem));
+                        else if (drifterSlot == 2 && actor.Bullets >= 1)
+                            planned.Add(new Wild3QueuedCommand(i, Wild3BattleCommandKind.LockOn, defaultTarget, 25));
+                        else if (drifterSlot == 3 && TryPickOffensiveArcana(actor, out int extArc, out int extTarget))
+                            planned.Add(new Wild3QueuedCommand(i, Wild3BattleCommandKind.MediumArcana, extTarget, extArc));
+                        else if (actor.Bullets >= 2)
+                            planned.Add(new Wild3QueuedCommand(i, Wild3BattleCommandKind.Gatling, defaultTarget, 0));
+                        else if (drifterSlot == 1)
+                            planned.Add(new Wild3QueuedCommand(i, Wild3BattleCommandKind.Accelerator, 0, 25));
+                        else
+                            planned.Add(BasicShoot(i, actor));
+                    }
+                    else
+                    {
+                        planned.Add(BasicShoot(i, actor));
+                    }
+                    break;
+
+                case Wild3AutoBattleTactic.HealSupport:
+                {
+                    Wild3QueuedCommand? chosen = null;
+                    IReadOnlyList<Wild3ArcanaSpell> spells = actor.Status.HasFlag(Wild3Status.Amnesia)
+                        ? []
+                        : Wild3Catalog.ResolveMemberArcana(actor);
+                    if (anyKo)
+                    {
+                        for (int si = 0; si < spells.Count && chosen is null; si++)
+                            if (spells[si].Kind == Wild3ArcanaKind.Revive && actor.Fp >= spells[si].FpCost)
+                                chosen = new Wild3QueuedCommand(i, Wild3BattleCommandKind.MediumArcana, 0, si);
+                        if (chosen is null && World.GetItemCount(Wild3ItemIds.ReviveFruit) > 0)
+                            chosen = new Wild3QueuedCommand(i, Wild3BattleCommandKind.Item, 0, Wild3ItemIds.ReviveFruit);
+                        else if (chosen is null && World.GetItemCount(Wild3ItemIds.Ambrosia) > 0)
+                            chosen = new Wild3QueuedCommand(i, Wild3BattleCommandKind.Item, 0, Wild3ItemIds.Ambrosia);
+                    }
+                    if (chosen is null && anyInjured)
+                    {
+                        int healAlly = mostInjuredAlly >= 0 ? mostInjuredAlly : i;
+                        for (int si = 0; si < spells.Count && chosen is null; si++)
+                            if (spells[si].Kind == Wild3ArcanaKind.Heal && actor.Fp >= spells[si].FpCost)
+                                chosen = new Wild3QueuedCommand(i, Wild3BattleCommandKind.MediumArcana, healAlly, si);
+                        if (chosen is null && i == 0 && actor.Fp >= 25 && SelectBestMysticItem() is >= 0 and var mysticHeal)
+                            chosen = new Wild3QueuedCommand(i, Wild3BattleCommandKind.Mystic, 0, mysticHeal);
+                        else if (chosen is null && World.GetItemCount(Wild3ItemIds.HealBerry) > 0)
+                            chosen = new Wild3QueuedCommand(i, Wild3BattleCommandKind.Item, healAlly, Wild3ItemIds.HealBerry);
+                        else if (chosen is null && World.GetItemCount(Wild3ItemIds.PotionBerry) > 0)
+                            chosen = new Wild3QueuedCommand(i, Wild3BattleCommandKind.Item, healAlly, Wild3ItemIds.PotionBerry);
+                        else if (chosen is null && World.GetItemCount(Wild3ItemIds.MegaBerry) > 0)
+                            chosen = new Wild3QueuedCommand(i, Wild3BattleCommandKind.Item, healAlly, Wild3ItemIds.MegaBerry);
+                    }
+                    if (chosen is null && anyAilment)
+                    {
+                        for (int si = 0; si < spells.Count && chosen is null; si++)
+                            if (spells[si].Kind == Wild3ArcanaKind.Clearance && actor.Fp >= spells[si].FpCost)
+                                chosen = new Wild3QueuedCommand(i, Wild3BattleCommandKind.MediumArcana, i, si);
+                    }
+                    planned.Add(chosen ?? BasicShoot(i, actor));
+                    break;
+                }
+
+                default:
+                    planned.Add(BasicShoot(i, actor));
+                    break;
+            }
+        }
+        return planned;
     }
 }

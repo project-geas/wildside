@@ -3121,7 +3121,7 @@ public partial class StageSceneContracts : Node
                 battleScene.QueueInteractiveCommand(Wild3BattleCommandKind.Item, 0, Wild3ItemIds.TeleportOrb);
                 for (int m = 1; m < content.World.Party.Count; m++) battleScene.QueueInteractiveCommand(Wild3BattleCommandKind.Guard, 0, 0);
                 for (int f = 0; f < 420 && battleScene.Battle!.Outcome == Wild3BattleOutcome.Ongoing; f++) battleScene._Process(0.05);
-                if (battleScene.Battle!.Outcome != Wild3BattleOutcome.Escaped || battleScene.LastBattleUiSfxId != 0x8001)
+                if (battleScene.Battle!.Outcome != Wild3BattleOutcome.Escaped || battleScene.LastBattleUiSfxId != Wild3Executable.UiConfirmSfxId)
                     throw new InvalidOperationException($"BattleScene animated TeleportOrb failed: outcome={battleScene.Battle.Outcome}, uiSfx=0x{battleScene.LastBattleUiSfxId:X4}.");
                 // Restore high-HP boss battle for the Force Level Up polling check below.
                 battleScene.StartEncounter(360);
@@ -3190,7 +3190,7 @@ public partial class StageSceneContracts : Node
             // Boss formation 35 gates Level 0 Escape (cell 4); queueing member 0 advances to member 1 staying on Fight Cross (level 1).
             battleScene.StartEncounter(98, 98);
             if (!battleScene.IsCommandCellOffered(0, 1) || !battleScene.IsCommandCellOffered(0, 3) || !battleScene.IsCommandCellOffered(0, 4))
-                throw new InvalidOperationException("Full party normal battle did not offer Level 0 Medium, Formation, and Escape cells.");
+                throw new InvalidOperationException("Full party normal battle did not offer Level 0 Medium, Formation, and Auto Battle cells.");
             if (!battleScene.IsCommandCellOffered(1, 2))
                 throw new InvalidOperationException("Party member with equipped Medium did not offer Level 1 Arcana cell.");
             if (!battleScene.ActiveCommandHelpText.StartsWith("Get Ready:", StringComparison.Ordinal))
@@ -3221,9 +3221,45 @@ public partial class StageSceneContracts : Node
             battleScene._UnhandledInput(new InputEventAction { Action = "ps_circle", Pressed = true });
             if (battleScene.CommandCrossLevel != 1)
                 throw new InvalidOperationException($"Multi-Drifter queueing reset CommandCrossLevel to {battleScene.CommandCrossLevel} instead of staying on Fight Cross (1).");
+            // Level 0 cell 4 (Left) is retail Auto Battle (SCUS_972.03 0x002E9C90[1] / 0x002E2320), offered on both normal & boss battles.
             battleScene.StartEncounter(Wild3EncounterInitiative.Normal, 35, [102]);
-            if (battleScene.IsCommandCellOffered(0, 4))
-                throw new InvalidOperationException("Boss formation 35 did not dim/block Level 0 Escape cell.");
+            if (!battleScene.IsCommandCellOffered(0, 4) || battleScene.Battle!.CanEscape)
+                throw new InvalidOperationException("Boss formation 35 must offer Level 0 Auto Battle while still blocking Escape.");
+            battleScene._UnhandledInput(new InputEventAction { Action = "ps_left", Pressed = true });
+            if (battleScene.CommandCrossCell != 4 || !battleScene.ActiveCommandHelpText.StartsWith("Auto Battle:", StringComparison.Ordinal))
+                throw new InvalidOperationException($"Left on Encounter Cross did not highlight Auto Battle (cell={battleScene.CommandCrossCell}, help='{battleScene.ActiveCommandHelpText}').");
+            battleScene._UnhandledInput(new InputEventAction { Action = "ps_circle", Pressed = true });
+            if (battleScene.ActiveBattleUiModeName != "AutoBattleSubMenu")
+                throw new InvalidOperationException($"Circle on Level 0 Left did not open AutoBattleSubMenu (got {battleScene.ActiveBattleUiModeName}).");
+            battleScene._UnhandledInput(new InputEventAction { Action = "ps_down", Pressed = true }); // Mode row
+            battleScene._UnhandledInput(new InputEventAction { Action = "ps_circle", Pressed = true }); // All-out Attack
+            if (content.World.AutoBattleMode != Wild3AutoBattleMode.AllOutAttack)
+                throw new InvalidOperationException($"AutoBattleSubMenu Mode row did not switch to AllOutAttack (got {content.World.AutoBattleMode}).");
+            battleScene._UnhandledInput(new InputEventAction { Action = "ps_down", Pressed = true }); // Member 0 tactic
+            battleScene._UnhandledInput(new InputEventAction { Action = "ps_circle", Pressed = true }); // Shoot -> Guard
+            if (content.World.GetAutoBattleTactic(0) != Wild3AutoBattleTactic.Guard)
+                throw new InvalidOperationException($"AutoBattleSubMenu did not cycle Member 0 tactic to Guard (got {content.World.GetAutoBattleTactic(0)}).");
+            battleScene._UnhandledInput(new InputEventAction { Action = "ps_square", Pressed = true }); // Delete -> Shoot
+            if (content.World.GetAutoBattleTactic(0) != Wild3AutoBattleTactic.Shoot)
+                throw new InvalidOperationException("Square (Delete) in AutoBattleSubMenu did not reset tactic to Shoot.");
+            battleScene._UnhandledInput(new InputEventAction { Action = "ps_up", Pressed = true });
+            battleScene._UnhandledInput(new InputEventAction { Action = "ps_up", Pressed = true }); // Toggle row (Auto Battle OFF -> toggle ON)
+            content.World.AutoBattleEnabled = false;
+            battleScene._UnhandledInput(new InputEventAction { Action = "ps_circle", Pressed = true }); // Turn ON -> immediately starts Auto Battle round!
+            if (!content.World.AutoBattleEnabled || !battleScene.IsExecutingRound)
+                throw new InvalidOperationException("Activating Auto Battle ON did not immediately launch an Auto Battle round.");
+            battleScene._UnhandledInput(new InputEventAction { Action = "ps_cross", Pressed = true }); // Cross cancels Auto Battle during execution
+            if (content.World.AutoBattleEnabled)
+                throw new InvalidOperationException("Pressing Cross during Auto Battle execution did not cancel Auto Battle.");
+            content.World.AutoBattleMode = Wild3AutoBattleMode.Manual;
+            // BattleScene Fight Cross Right swaps to Enemy Powers (CommandCrossHelp[16]) while copied skills are held, and MediumSubMenu deletes them
+            content.World.Party[0].SetCopiedEnemyPowers([200]);
+            battleScene.StartEncounter(98, 98);
+            battleScene._UnhandledInput(new InputEventAction { Action = "ps_circle", Pressed = true }); // Level 1 Fight Cross
+            battleScene._UnhandledInput(new InputEventAction { Action = "ps_right", Pressed = true });  // Right cell (2)
+            if (!battleScene.ActiveCommandHelpText.StartsWith("Enemy Powers:", StringComparison.Ordinal))
+                throw new InvalidOperationException($"Expected Enemy Powers help text on Fight Cross Right when holding copied Enemy Power, got '{battleScene.ActiveCommandHelpText}'.");
+            content.World.DeleteCopiedEnemyPowers(0);
             // System Window live settings parity: BattleCommandFixed (direct jump vs Neutral center-return) & CursorMemory (per-Drifter cell recall).
             battleScene.StartEncounter(98, 98);
             content.World.BattleCommandFixed = true;
@@ -3815,11 +3851,28 @@ public partial class StageSceneContracts : Node
                     if (uiTabScene.FindChild(tabName, true, false) is not TextureRect { Texture: ImageTexture tTex } || tTex.GetWidth() != Wild3SysArchive.WindowTabRect.Width)
                         throw new InvalidOperationException($"StageScene retail SYS[2] slanted tab missing: {tabName}.");
                 }
+                foreach (int uiSfx in new[] { Wild3Executable.UiConfirmSfxId, Wild3Executable.UiCancelSfxId, Wild3Executable.UiErrorSfxId, Wild3Executable.UiCursorSfxId, Wild3Executable.UiWindowOpenSfxId, Wild3Executable.InnRestSfxId, Wild3Executable.RecoverySaveSfxId, Wild3Executable.DiscoveryFanfareSfxId, Wild3Executable.LevelUpFanfareSfxId })
+                {
+                    if (rc.ResolveRetailSfxClip(uiSfx) is null)
+                        throw new InvalidOperationException($"Retail SYS[12] UI SFX 0x{uiSfx:X4} did not decode.");
+                }
                 uiTabScene.OpenNameEntry(0, 0);
                 if (uiTabScene.FindChild("RetailNameEntryTab", true, false) is not TextureRect { Texture: ImageTexture neTex } || neTex.GetWidth() != Wild3SysArchive.WindowTabRect.Width
                     || uiTabScene.FindChild("NameEntryPrompts", true, false) is null)
                     throw new InvalidOperationException("Enter Name window did not build retail SYS[2] WindowTabRect or DualShock 2 prompt strip.");
+                uiTabScene.MoveNameEntry(1, 0);
+                if (uiTabScene.LastUiSfxId != Wild3Executable.UiCursorSfxId)
+                    throw new InvalidOperationException($"Enter Name cursor move did not route 0x8004 (got 0x{uiTabScene.LastUiSfxId:X4}).");
                 uiTabScene.ConfirmNameEntry();
+                if (uiTabScene.LastUiSfxId != Wild3Executable.UiConfirmSfxId)
+                    throw new InvalidOperationException($"Enter Name confirm did not route 0x8001 (got 0x{uiTabScene.LastUiSfxId:X4}).");
+                uiTabScene.OpenShop();
+                uiTabScene.SelectShopItem(1);
+                if (uiTabScene.LastUiSfxId != Wild3Executable.UiCursorSfxId)
+                    throw new InvalidOperationException($"Shop cursor did not route 0x8004 (got 0x{uiTabScene.LastUiSfxId:X4}).");
+                uiTabScene.CloseShop();
+                if (uiTabScene.LastUiSfxId != Wild3Executable.UiCancelSfxId)
+                    throw new InvalidOperationException($"Shop close did not route 0x8002 (got 0x{uiTabScene.LastUiSfxId:X4}).");
                 int jetIdx = -1;
                 for (int pi = 0; pi < rc.World.Party.Count; pi++)
                     if (string.Equals(rc.World.Party[pi].Name, "Jet", StringComparison.OrdinalIgnoreCase)) { jetIdx = pi; break; }
@@ -3829,9 +3882,112 @@ public partial class StageSceneContracts : Node
                 uiTabScene.UseFieldTool();
                 if (uiTabScene.LastFieldToolSfxId != 0x401C || !uiTabScene.LastDetectorPingSummary.StartsWith("Detector:", StringComparison.Ordinal))
                     throw new InvalidOperationException($"Jet Detector failed retail SFX/chest scan (tool={rc.World.ActiveTool}, leader={rc.World.ActiveLeaderIndex}): sfx=0x{uiTabScene.LastFieldToolSfxId:X4} summary='{uiTabScene.LastDetectorPingSummary}'.");
+                // Camp System toggles & leader cycle emit retail SYS[12] UI SFX (0x8001/0x8004)
+                uiTabScene.CycleFieldLeader(1);
+                if (uiTabScene.LastUiSfxId != Wild3Executable.UiCursorSfxId)
+                    throw new InvalidOperationException($"CycleFieldLeader expected UiCursorSfxId (0x8004), got 0x{uiTabScene.LastUiSfxId:X4}.");
+                uiTabScene.ToggleCampSoundMono();
+                if (uiTabScene.LastUiSfxId != Wild3Executable.UiConfirmSfxId)
+                    throw new InvalidOperationException($"ToggleCampSoundMono expected UiConfirmSfxId (0x8001), got 0x{uiTabScene.LastUiSfxId:X4}.");
+                uiTabScene.ToggleCampSoundMono(); // restore stereo
+                if (uiTabScene.CycleCampAutoBattleMode() != Wild3AutoBattleMode.AllOutAttack || !rc.World.AutoBattleEnabled || uiTabScene.LastUiSfxId != Wild3Executable.UiConfirmSfxId)
+                    throw new InvalidOperationException("StageScene.CycleCampAutoBattleMode did not activate AllOutAttack with UiConfirmSfxId.");
+                if (uiTabScene.CycleCampMemberTactic() != Wild3AutoBattleTactic.Guard)
+                    throw new InvalidOperationException("StageScene.CycleCampMemberTactic did not cycle leader tactic to Guard.");
+                rc.World.ClearAutoBattleTactic(rc.World.ActiveLeaderIndex);
+                rc.World.AutoBattleEnabled = false;
+                rc.World.AutoBattleMode = Wild3AutoBattleMode.Manual;
+                // Retail Enemy Power / Delete Enemy Power & PS Auto-Allocate category in Field Camp Page 1
+                rc.World.Party[rc.World.ActiveLeaderIndex].SetCopiedEnemyPowers([200]);
+                if (uiTabScene.CycleCampPersonalSkillAutoCategory() != Wild3PersonalSkillAutoCategory.Attack || uiTabScene.LastUiSfxId != Wild3Executable.UiCursorSfxId)
+                    throw new InvalidOperationException("CycleCampPersonalSkillAutoCategory did not advance to Attack with UiCursorSfxId.");
+                if (!uiTabScene.DeleteCampEnemyPowers() || rc.World.Party[rc.World.ActiveLeaderIndex].HasCopiedEnemyPowers)
+                    throw new InvalidOperationException("DeleteCampEnemyPowers did not clear copied Enemy Powers in Field Camp.");
+                rc.World.PersonalSkillAutoCategory = Wild3PersonalSkillAutoCategory.Average;
+                if (uiTabScene.CycleCampItemSort() != Wild3ItemCategory.Gear || uiTabScene.LastUiSfxId != Wild3Executable.UiConfirmSfxId)
+                    throw new InvalidOperationException("CycleCampItemSort did not switch to Gear with UiConfirmSfxId.");
+                rc.World.ItemSortPriority = Wild3ItemCategory.Consumables;
                 RemoveChild(uiTabScene);
                 uiTabScene.Free();
                 rc.World.ActiveLeaderIndex = 0;
+
+                // Live BattleScene: SystemWindowInput UI SFX, FormationSubMenu Manual/RFX Order toggle,
+                // per-Drifter Results Page 1 bonus rates, and Results Page 2 CONDITION GREEN! status guard.
+                var resBtl = GD.Load<PackedScene>(Scenes.Battle.BattleScene.Scene).Instantiate<Scenes.Battle.BattleScene>();
+                AddChild(resBtl);
+                await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+                if (rc.Catalog is { } resCat) rc.World.ConvergeFullParty(resCat);
+                rc.World.Party[0].ExpBoostRank = 3; // x1.3
+                rc.World.Party[1].ExpBoostRank = 0; // x1.0
+                rc.World.Party[1].Status = Wild3Status.Poison;
+                rc.World.BattleManualActionOrder = false;
+                resBtl.StartEncounter(1, -1);
+                await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+
+                // SystemWindowInput emits retail SYS[12] UI SFX on cursor, toggle, and close
+                resBtl.ToggleSystemWindow();
+                resBtl._UnhandledInput(new InputEventAction { Action = "ps_down", Pressed = true });
+                if (resBtl.LastBattleUiSfxId != Wild3Executable.UiCursorSfxId)
+                    throw new InvalidOperationException($"Battle SystemWindow ps_down expected 0x8004, got 0x{resBtl.LastBattleUiSfxId:X4}.");
+                resBtl._UnhandledInput(new InputEventAction { Action = "ps_circle", Pressed = true });
+                if (resBtl.LastBattleUiSfxId != Wild3Executable.UiConfirmSfxId)
+                    throw new InvalidOperationException($"Battle SystemWindow ps_circle expected 0x8001, got 0x{resBtl.LastBattleUiSfxId:X4}.");
+                resBtl._UnhandledInput(new InputEventAction { Action = "ps_circle", Pressed = true }); // restore
+                resBtl._UnhandledInput(new InputEventAction { Action = "ps_cross", Pressed = true });
+                if (resBtl.LastBattleUiSfxId != Wild3Executable.UiCancelSfxId || resBtl.SystemWindowOpen)
+                    throw new InvalidOperationException($"Battle SystemWindow ps_cross expected 0x8002 + closed, got 0x{resBtl.LastBattleUiSfxId:X4} open={resBtl.SystemWindowOpen}.");
+
+                // FormationSubMenu exposes Action: [RFX Order] -> toggles BattleManualActionOrder cleanly
+                resBtl._UnhandledInput(new InputEventAction { Action = "ps_down", Pressed = true }); // Level 0 cell 3 (Formation)
+                resBtl._UnhandledInput(new InputEventAction { Action = "ps_circle", Pressed = true });
+                for (int step = 0; step < rc.World.Party.Count; step++)
+                    resBtl._UnhandledInput(new InputEventAction { Action = "ps_down", Pressed = true });
+                resBtl._UnhandledInput(new InputEventAction { Action = "ps_circle", Pressed = true });
+                if (!rc.World.BattleManualActionOrder)
+                    throw new InvalidOperationException("FormationSubMenu Action Order row did not toggle BattleManualActionOrder to Manual.");
+                resBtl._UnhandledInput(new InputEventAction { Action = "ps_circle", Pressed = true }); // restore RFX Order
+                resBtl._UnhandledInput(new InputEventAction { Action = "ps_cross", Pressed = true });
+
+                // Force victory via live BattleScene.ConfirmCommand and verify Results Page 1 per-Drifter rates + Page 2 CONDITION GREEN! status guard
+                if (resBtl.Battle is { } liveResBtl)
+                {
+                    foreach (Wild3Enemy en in liveResBtl.Enemies) en.Hp = 1;
+                    resBtl.RoundQueueMode = false;
+                    for (int turn = 0; turn < 10 && liveResBtl.Outcome == Wild3BattleOutcome.Ongoing; turn++)
+                        resBtl.ConfirmCommand();
+                }
+                await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+                await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+                Label? rate0 = resBtl.FindChild("ResultsBonusRate0", true, false) as Label;
+                Label? rate1 = resBtl.FindChild("ResultsBonusRate1", true, false) as Label;
+                if (rate0 is null || rate1 is null || rate0.Text == rate1.Text)
+                    throw new InvalidOperationException($"Results Page 1 did not display distinct per-Drifter bonus rates: r0='{rate0?.Text}', r1='{rate1?.Text}'.");
+                // Advance to Results Page 2: Virginia (Status.None) shows ConditionGreen0, Jet (Poison) shows ConditionStatus1 (no ConditionGreen1)
+                resBtl._UnhandledInput(new InputEventAction { Action = "ps_circle", Pressed = true });
+                await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+                bool hasGreen0 = resBtl.FindChild("ConditionGreen0", true, false) is not null;
+                bool hasGreen1 = resBtl.FindChild("ConditionGreen1", true, false) is not null;
+                Label? status1 = resBtl.FindChild("ConditionStatus1", true, false) as Label;
+                if (!hasGreen0 || hasGreen1 || status1 is null || !status1.Text.Contains("POISON", StringComparison.Ordinal))
+                    throw new InvalidOperationException($"Results Page 2 CONDITION GREEN! status guard failed: green0={hasGreen0}, green1={hasGreen1}, status1='{status1?.Text}'.");
+                rc.World.Party[0].ExpBoostRank = 0;
+                rc.World.Party[1].Status = Wild3Status.None;
+                // Live BattleScene interactive Battle Treasure Chest prompt ("You find a treasure chest." / Open / Leave)
+                resBtl.OpenBattleChestPrompt();
+                await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+                Label? chestPromptLbl = resBtl.FindChild("BattleChestPromptLabel", true, false) as Label;
+                if (!resBtl.BattleChestPromptOpen || chestPromptLbl is null || !chestPromptLbl.Text.Contains("treasure chest", StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidOperationException($"BattleChestWindow did not open with retail prompt: open={resBtl.BattleChestPromptOpen} text='{chestPromptLbl?.Text}'.");
+                resBtl._UnhandledInput(new InputEventAction { Action = "ps_right", Pressed = true });
+                if (resBtl.BattleChestSelectedOpen || resBtl.LastBattleUiSfxId != Wild3Executable.UiCursorSfxId)
+                    throw new InvalidOperationException($"BattleChestWindow ps_right did not move cursor to Leave with UiCursorSfxId: open={resBtl.BattleChestSelectedOpen} sfx=0x{resBtl.LastBattleUiSfxId:X4}.");
+                resBtl._UnhandledInput(new InputEventAction { Action = "ps_left", Pressed = true });
+                resBtl._UnhandledInput(new InputEventAction { Action = "ps_circle", Pressed = true });
+                await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+                if (resBtl.BattleChestPromptOpen || resBtl.FindChild("ResultsWindow", true, false) is not Control)
+                    throw new InvalidOperationException("Resolving BattleChestWindow did not close chest prompt and open ResultsWindow.");
+                RemoveChild(resBtl);
+                resBtl.Free();
             }
 
             GD.Print("STAGE_SCENE_CONTRACTS_OK: the colour table, the stage containers, the world map and the field the game enters read from the installed disc");
