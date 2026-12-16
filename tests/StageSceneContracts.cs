@@ -4333,19 +4333,54 @@ public partial class StageSceneContracts : Node
                 RemoveChild(helpBtl);
                 helpBtl.Free();
 
-                // Verify Sandcraft & Lombardia Command Cross retail 0x002E239C[5..9] / [38..42] help text
+                // Verify Sandcraft (0x002F0680) & Lombardia (0x002F0770) Command Cross icons, Level 0 Medium sealing, retail help, and Level 1 sub-menu/direct dispatch
                 Wild3Transport prevRide = rcHelp.World.ActiveTransport;
                 rcHelp.World.UnlockTransport(Wild3Transport.Sandcraft);
                 rcHelp.World.UnlockTransport(Wild3Transport.Lombardia);
+                rcHelp.World.GrantSandcraftShell(0, 2);
                 rcHelp.World.SetTransport(Wild3Transport.Sandcraft);
                 var sandBtl = new Scenes.Battle.BattleScene();
                 AddChild(sandBtl);
                 sandBtl.StartEncounter(1, 1);
                 await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
-                sandBtl._UnhandledInput(new InputEventAction { Action = "ps_circle", Pressed = true }); // Level 0 -> Level 1 (Wait)
-                sandBtl._UnhandledInput(new InputEventAction { Action = "ps_right", Pressed = true });  // Right = Armament (slot 3 -> MenuHelps[8])
-                if (!sandBtl.ActiveCommandHelpText.Contains("Armament", StringComparison.Ordinal))
-                    throw new InvalidOperationException($"Sandcraft Command Cross did not surface retail 0x002E239C[8] help: {sandBtl.ActiveCommandHelpText}");
+                if (sandBtl.IsCommandCellOffered(0, 1))
+                    throw new InvalidOperationException("Sandcraft Level 0 Medium cell must be sealed.");
+                sandBtl._UnhandledInput(new InputEventAction { Action = "ps_up", Pressed = true }); // Denied -> "It's sealed!"
+                if (sandBtl.BattleLogText != "It's sealed!")
+                    throw new InvalidOperationException($"Sandcraft Level 0 Medium denial expected 'It's sealed!', got '{sandBtl.BattleLogText}'.");
+                sandBtl._UnhandledInput(new InputEventAction { Action = "ps_circle", Pressed = true }); // Level 0 -> Level 1 (Center = Wait, icon 25)
+                if (sandBtl.ActiveCommandCrossIconIndex != 25 || !sandBtl.ActiveCommandHelpText.Contains("Wait", StringComparison.Ordinal))
+                    throw new InvalidOperationException($"Sandcraft Center Wait mismatch: icon={sandBtl.ActiveCommandCrossIconIndex} help='{sandBtl.ActiveCommandHelpText}'.");
+                sandBtl._UnhandledInput(new InputEventAction { Action = "ps_up", Pressed = true }); // Top = Formation (icon 16)
+                if (sandBtl.ActiveCommandCrossIconIndex != 16)
+                    throw new InvalidOperationException($"Sandcraft Top Formation icon expected 16, got {sandBtl.ActiveCommandCrossIconIndex}.");
+                sandBtl._UnhandledInput(new InputEventAction { Action = "ps_circle", Pressed = true }); // Opens FormationSubMenu (not ItemSubMenu!)
+                if (sandBtl.ActiveBattleUiModeName != "FormationSubMenu")
+                    throw new InvalidOperationException($"Sandcraft Top expected FormationSubMenu, got {sandBtl.ActiveBattleUiModeName}.");
+                sandBtl._UnhandledInput(new InputEventAction { Action = "ps_cross", Pressed = true });
+                sandBtl._UnhandledInput(new InputEventAction { Action = "ps_right", Pressed = true }); // Right = Armament (icon 24, MenuHelps[8])
+                if (sandBtl.ActiveCommandCrossIconIndex != 24 || !sandBtl.ActiveCommandHelpText.Contains("Armament", StringComparison.Ordinal))
+                    throw new InvalidOperationException($"Sandcraft Command Cross did not surface retail 0x002E239C[8] / icon 24: icon={sandBtl.ActiveCommandCrossIconIndex} help={sandBtl.ActiveCommandHelpText}");
+                sandBtl._UnhandledInput(new InputEventAction { Action = "ps_circle", Pressed = true }); // Opens ARMAMENT sub-menu (2 station actions)
+                if (sandBtl.ActiveBattleUiModeName != "ArcanaSubMenu" || !sandBtl.SubMenuHeaderText.Contains("ARMAMENT", StringComparison.Ordinal) || sandBtl.SubMenuItemCount != 2)
+                    throw new InvalidOperationException($"Sandcraft Armament sub-menu mismatch: mode={sandBtl.ActiveBattleUiModeName} hdr='{sandBtl.SubMenuHeaderText}' count={sandBtl.SubMenuItemCount}.");
+                sandBtl._UnhandledInput(new InputEventAction { Action = "ps_cross", Pressed = true });
+                sandBtl._UnhandledInput(new InputEventAction { Action = "ps_left", Pressed = true }); // Neutral return -> Center
+                sandBtl._UnhandledInput(new InputEventAction { Action = "ps_left", Pressed = true }); // Left = Force Ability (icon 20)
+                if (sandBtl.ActiveCommandCrossIconIndex != 20)
+                    throw new InvalidOperationException($"Sandcraft Left Force icon expected 20, got {sandBtl.ActiveCommandCrossIconIndex}.");
+                sandBtl._UnhandledInput(new InputEventAction { Action = "ps_circle", Pressed = true }); // Station Force + Full Guard + Escape (3 items, no Foot Mystic/Gatling)
+                if (sandBtl.ActiveBattleUiModeName != "ForceSubMenu" || sandBtl.SubMenuItemCount != 3)
+                    throw new InvalidOperationException($"Sandcraft Force sub-menu mismatch (expected 3 vehicle-only items): mode={sandBtl.ActiveBattleUiModeName} count={sandBtl.SubMenuItemCount}.");
+                rcHelp.World.Party[0].Fp = 0;
+                sandBtl._UnhandledInput(new InputEventAction { Action = "ps_circle", Pressed = true }); // Rejects 25-FP Sandcraft Force at 0 FP
+                if (sandBtl.ActiveBattleUiModeName != "ForceSubMenu" || !sandBtl.BattleLogText.Contains("needs 25 FP", StringComparison.Ordinal))
+                    throw new InvalidOperationException($"Sandcraft Force FP gate failed: mode={sandBtl.ActiveBattleUiModeName} log='{sandBtl.BattleLogText}'.");
+                sandBtl._UnhandledInput(new InputEventAction { Action = "ps_cross", Pressed = true });
+                sandBtl._UnhandledInput(new InputEventAction { Action = "ps_right", Pressed = true }); // Neutral return to Center (Wait)
+                sandBtl._UnhandledInput(new InputEventAction { Action = "ps_circle", Pressed = true }); // Queues Wait for leader 0
+                if (sandBtl.QueuedCommandCount != 1)
+                    throw new InvalidOperationException($"Sandcraft Center Wait did not queue command: queued={sandBtl.QueuedCommandCount}.");
                 RemoveChild(sandBtl);
                 sandBtl.Free();
 
@@ -4354,10 +4389,31 @@ public partial class StageSceneContracts : Node
                 AddChild(lombBtl);
                 lombBtl.StartEncounter(1, 1);
                 await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
-                lombBtl._UnhandledInput(new InputEventAction { Action = "ps_circle", Pressed = true }); // Level 0 -> Level 1
-                lombBtl._UnhandledInput(new InputEventAction { Action = "ps_up", Pressed = true });     // Up = Missile Might (slot 0 -> MenuHelps[38])
-                if (!lombBtl.ActiveCommandHelpText.Contains("Missile Might", StringComparison.Ordinal))
-                    throw new InvalidOperationException($"Lombardia Command Cross did not surface retail 0x002E239C[38] help: {lombBtl.ActiveCommandHelpText}");
+                if (lombBtl.IsCommandCellOffered(0, 1))
+                    throw new InvalidOperationException("Lombardia Level 0 Medium cell must be sealed.");
+                lombBtl._UnhandledInput(new InputEventAction { Action = "ps_circle", Pressed = true }); // Level 0 -> Level 1 (Center = Attack Arm, icon 28)
+                if (lombBtl.ActiveCommandCrossIconIndex != 28 || !lombBtl.ActiveCommandHelpText.Contains("Attack Arm", StringComparison.Ordinal))
+                    throw new InvalidOperationException($"Lombardia Center Attack Arm mismatch: icon={lombBtl.ActiveCommandCrossIconIndex} help='{lombBtl.ActiveCommandHelpText}'.");
+                lombBtl._UnhandledInput(new InputEventAction { Action = "ps_up", Pressed = true });     // Up = Missile Might (icon 19, MenuHelps[38])
+                if (lombBtl.ActiveCommandCrossIconIndex != 19 || !lombBtl.ActiveCommandHelpText.Contains("Missile Might", StringComparison.Ordinal))
+                    throw new InvalidOperationException($"Lombardia Command Cross did not surface retail 0x002E239C[38] / icon 19: icon={lombBtl.ActiveCommandCrossIconIndex} help={lombBtl.ActiveCommandHelpText}");
+                lombBtl._UnhandledInput(new InputEventAction { Action = "ps_right", Pressed = true });  // Right = Dragon ARM (icon 26)
+                if (lombBtl.ActiveCommandCrossIconIndex != 26)
+                    throw new InvalidOperationException($"Lombardia Right Dragon ARM icon expected 26, got {lombBtl.ActiveCommandCrossIconIndex}.");
+                lombBtl._UnhandledInput(new InputEventAction { Action = "ps_circle", Pressed = true }); // Opens DRAGON ARM sub-menu (4 actions: 112/113/115/116)
+                if (lombBtl.ActiveBattleUiModeName != "ArcanaSubMenu" || !lombBtl.SubMenuHeaderText.Contains("DRAGON ARM", StringComparison.Ordinal) || lombBtl.SubMenuItemCount != 4)
+                    throw new InvalidOperationException($"Lombardia Dragon ARM sub-menu mismatch: mode={lombBtl.ActiveBattleUiModeName} hdr='{lombBtl.SubMenuHeaderText}' count={lombBtl.SubMenuItemCount}.");
+                lombBtl._UnhandledInput(new InputEventAction { Action = "ps_cross", Pressed = true });
+                lombBtl._UnhandledInput(new InputEventAction { Action = "ps_left", Pressed = true });   // Neutral -> Center
+                lombBtl._UnhandledInput(new InputEventAction { Action = "ps_left", Pressed = true });   // Left = Force Ability (icon 20)
+                lombBtl._UnhandledInput(new InputEventAction { Action = "ps_circle", Pressed = true }); // Opens Lombardia Force (117, 116, Full Guard, Escape = 4 items)
+                if (lombBtl.ActiveBattleUiModeName != "ForceSubMenu" || lombBtl.SubMenuItemCount != 4)
+                    throw new InvalidOperationException($"Lombardia Force sub-menu mismatch (expected 4 vehicle-only items): mode={lombBtl.ActiveBattleUiModeName} count={lombBtl.SubMenuItemCount}.");
+                lombBtl._UnhandledInput(new InputEventAction { Action = "ps_cross", Pressed = true });
+                lombBtl._UnhandledInput(new InputEventAction { Action = "ps_right", Pressed = true });  // Neutral -> Center (Attack Arm #110)
+                lombBtl._UnhandledInput(new InputEventAction { Action = "ps_circle", Pressed = true }); // Queues #110 Draconic Attack (or TargetSelect if >1 foe)
+                if (lombBtl.QueuedCommandCount != 1 && lombBtl.ActiveBattleUiModeName != "TargetSelect")
+                    throw new InvalidOperationException($"Lombardia Center Attack Arm failed: queued={lombBtl.QueuedCommandCount} mode={lombBtl.ActiveBattleUiModeName}.");
                 RemoveChild(lombBtl);
                 lombBtl.Free();
                 rcHelp.World.SetTransport(prevRide);

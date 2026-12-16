@@ -55,6 +55,7 @@ public enum Wild3BattleCommandKind
     Accelerator,
     FullGuard,
     EnemyPower,
+    Wait,
 }
 
 /// <summary>Result of opening or leaving a retail post-battle treasure chest (<c>SCUS_972.03 0x002319B0..0x00232904</c>, <c>0x004DBA90</c>).</summary>
@@ -741,6 +742,10 @@ public sealed class Wild3Battle
                     case Wild3BattleCommandKind.Focus:
                         if (PartyFocus(turnActor.Index))
                             roundLog.Add($"{actor.Name} focused Force (+35 FP).");
+                        break;
+                    case Wild3BattleCommandKind.Wait:
+                        if (PartyWait(turnActor.Index))
+                            roundLog.Add($"{actor.Name} waited to charge Force Points (+20 FP).");
                         break;
                     case Wild3BattleCommandKind.Arcana:
                     {
@@ -2560,6 +2565,40 @@ public sealed class Wild3Battle
         return [];
     }
 
+    /// <summary>Retail Sandcraft Armament sub-menu actions (<c>Right</c> cross cell, icon 24) for <paramref name="memberIndex"/>'s assigned station.</summary>
+    public IReadOnlyList<int> AvailableSandcraftArmamentActions(int memberIndex)
+    {
+        if (!IsSandcraftBattle) return [];
+        return World.GetSandcraftStation(memberIndex) switch
+        {
+            0 => [94, 95],
+            1 => [97, 98],
+            2 => [100, 101],
+            _ => [103, 104],
+        };
+    }
+
+    /// <summary>Retail Sandcraft 25-FP Force Ability (<c>Left</c> cross cell, icon 20) for <paramref name="memberIndex"/>'s assigned station (<c>96</c>/<c>99</c>/<c>102</c>/<c>105</c>).</summary>
+    public int AvailableSandcraftForceAction(int memberIndex)
+    {
+        if (!IsSandcraftBattle) return -1;
+        return World.GetSandcraftStation(memberIndex) switch
+        {
+            0 => 96,
+            1 => 99,
+            2 => 102,
+            _ => 105,
+        };
+    }
+
+    /// <summary>Retail Lombardia Dragon ARM support abilities (<c>Right</c> cross cell, icon 26: <c>112</c> Cerebral Matter, <c>113</c> Epidermal Shell, <c>115</c> Mighty Might, <c>116</c> Self-regeneration).</summary>
+    public IReadOnlyList<int> AvailableLombardiaDragonArmActions() =>
+        IsLombardiaBattle ? [112, 113, 115, 116] : [];
+
+    /// <summary>Retail Lombardia Force abilities (<c>Left</c> cross cell, icon 20: <c>117</c> Draconic Gun Blaster [ALL FP], <c>116</c> Self-regeneration [25 FP]).</summary>
+    public IReadOnlyList<int> AvailableLombardiaForceActions() =>
+        IsLombardiaBattle ? [117, 116] : [];
+
     /// <summary>
     /// Executes one of the 12 retail Sandcraft actions (<c>94..105</c>) or 8 Lombardia aerial actions (<c>110..117</c>)
     /// decoded from <c>SCUS_972.03 0x00468950</c> &amp; <c>0x002D9E10</c>.
@@ -3660,6 +3699,18 @@ public sealed class Wild3Battle
     {
         if (!TryResolvePartyMember(memberIndex, out Wild3PartyMember actor) || actor.Fp >= 100) return false;
         GainForcePoints(actor, 35);
+        Turn++;
+        return true;
+    }
+
+    /// <summary>
+    /// Retail Sandcraft <c>Wait</c> command (<c>SCUS_972.03 0x002F0680[2]</c>, <c>MenuHelps[7]</c>:
+    /// <c>"Wait: Charge FP while skipping crew member's turn."</c>): charges +20 FP without guarding or reloading personal ARMs.
+    /// </summary>
+    public bool PartyWait(int memberIndex)
+    {
+        if (!TryResolvePartyMember(memberIndex, out Wild3PartyMember actor)) return false;
+        GainForcePoints(actor, 20);
         Turn++;
         return true;
     }

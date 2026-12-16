@@ -2806,7 +2806,38 @@ public partial class StageContracts : Node
                 || arcCatalog.FormatPersonalSkillName(0) != "Poison Status Ward")
                 throw new InvalidOperationException($"Retail 0x002E5378 60-entry PersonalSkillDescriptions table mismatch: [0]={arcCatalog.PersonalSkillDescriptions.FirstOrDefault()}.");
 
-            GD.Print($"STAGE_CONTRACTS_OK: {stages.Count} stage modules and the event data header read from the installed disc; "
+            // Retail Sandcraft (0x002F0680), Gatling-end (0x002EF610), and Accelerator (0x002EF660) command-cross tables + Godot-free Wild3Battle.PartyWait & vehicle splits
+            if (executable.SandcraftCommandCross.Count != Wild3Executable.SingleLevelCrossCellCount
+                || executable.SandcraftCommandCross[0].IconIndex != 16 // Top: Formation
+                || executable.SandcraftCommandCross[1].IconIndex != 20 // Left: Force Ability
+                || executable.SandcraftCommandCross[2].IconIndex != 25 // Center: Wait
+                || executable.SandcraftCommandCross[3].IconIndex != 24 // Right: Armament
+                || executable.SandcraftCommandCross[4].IconIndex != 21 // Bottom: Guard
+                || executable.SandcraftCommandCross[0].Y != 176
+                || executable.GatlingEndCommandCross.Count != Wild3Executable.SingleLevelCrossCellCount
+                || executable.GatlingEndCommandCross[1].IconIndex != 23 // End Gatling selection
+                || executable.AcceleratorCommandCross.Count != Wild3Executable.SingleLevelCrossCellCount
+                || executable.AcceleratorCommandCross[1].DefaultEnabled
+                || executable.AcceleratorCommandCross[4].DefaultEnabled)
+                throw new InvalidOperationException($"Retail Sandcraft/Gatling/Accelerator Command Cross tables mismatch: sand={executable.SandcraftCommandCross.Count}.");
+
+            var vehWorld = new Wild3World(0);
+            arcCatalog.EnsureDefaultParty(vehWorld);
+            vehWorld.UnlockTransport(Wild3Transport.Sandcraft);
+            vehWorld.UnlockTransport(Wild3Transport.Lombardia);
+            vehWorld.SetTransport(Wild3Transport.Sandcraft);
+            var sandLogic = new Wild3Battle(0, vehWorld, [new Wild3Enemy("Sand Worm", 200, 10, 5, 10, 5, 5)], catalog: arcCatalog);
+            int fpBeforeWait = vehWorld.Party[0].Fp;
+            if (!sandLogic.PartyWait(0) || vehWorld.Party[0].Fp != Math.Min(100, fpBeforeWait + 20))
+                throw new InvalidOperationException($"Wild3Battle.PartyWait failed: before={fpBeforeWait} after={vehWorld.Party[0].Fp}.");
+            if (sandLogic.AvailableSandcraftArmamentActions(0).Count != 2 || sandLogic.AvailableSandcraftForceAction(0) != 96)
+                throw new InvalidOperationException($"Sandcraft Helmsman action split mismatch: arm={sandLogic.AvailableSandcraftArmamentActions(0).Count} force={sandLogic.AvailableSandcraftForceAction(0)}.");
+            vehWorld.SetTransport(Wild3Transport.Lombardia);
+            var lombLogic = new Wild3Battle(0, vehWorld, [new Wild3Enemy("Sky Wyvern", 200, 10, 5, 10, 5, 5)], catalog: arcCatalog);
+            if (lombLogic.AvailableLombardiaDragonArmActions().Count != 4 || lombLogic.AvailableLombardiaForceActions().Count != 2 || lombLogic.AvailableLombardiaForceActions()[0] != 117)
+                throw new InvalidOperationException($"Lombardia Dragon ARM / Force split mismatch: arm={lombLogic.AvailableLombardiaDragonArmActions().Count} force={lombLogic.AvailableLombardiaForceActions().Count}.");
+
+                        GD.Print($"STAGE_CONTRACTS_OK: {stages.Count} stage modules and the event data header read from the installed disc; "
                 + $"{scriptHeaders.Count} script headers and {programGroups.Count} programs; "
                 + $"{eventData.Images.Count} stage images; the first holds {worldScript.Instructions.Count} instructions and {eventImage.Records.Count} records, {withText} of them with the game's own text; "
                 + $"the disc's scripts use {scan.Usages.Count} opcodes of {Wild3Interpreter.OpcodeCount}; "
