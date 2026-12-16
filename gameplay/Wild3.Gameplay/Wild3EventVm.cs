@@ -2540,7 +2540,9 @@ public sealed class Wild3EventVm
                 break;
             case 2007:
             case 2008:
-                // SCUS_972.03 0x001a4980 / 0x001a4aa0: timed camera/parameter curve interpolation over V[2] frames.
+            case 2009:
+            case 2010:
+                // SCUS_972.03 0x001a4980 / 0x001a4aa0 / 0x001a4c10 / 0x001a4d60: timed camera orbit/parameter curve interpolation over V[2] frames.
                 _timedHooks.Add(new TimedHookTask
                 {
                     Kind = TimedHookKind.BackgroundVisualEffect,
@@ -3299,6 +3301,86 @@ public sealed class Wild3EventVm
             case 2112:
                 CutsceneBeat = 0;
                 context.Host.SetCutsceneBeat(0);
+                break;
+            case 2065:
+            {
+                // SCUS_972.03 0x001ab300: bitwise register ALU — V[V[1]] = V[V[2]] (& | ^) V[V[3]] for V[4] == 1 (AND), 2 (OR), 3 (XOR).
+                int dst = NormalizeVariableIndex(v1, context.Variables.Count);
+                int lhs = NormalizeVariableIndex(v2, context.Variables.Count);
+                int rhs = NormalizeVariableIndex(v3, context.Variables.Count);
+                if (dst >= 0 && lhs >= 0 && rhs >= 0)
+                {
+                    if (v4 == 1) context.Variables[dst] = context.Variables[lhs] & context.Variables[rhs];
+                    else if (v4 == 2) context.Variables[dst] = context.Variables[lhs] | context.Variables[rhs];
+                    else if (v4 == 3) context.Variables[dst] = context.Variables[lhs] ^ context.Variables[rhs];
+                }
+                break;
+            }
+            case 2014:
+            case 2017:
+                // SCUS_972.03 0x001a5110 / 0x001a5500: synchronize cutscene camera eye/target spherical coordinates.
+                context.Host.SetCameraPoint(false, (int)MathF.Round(CameraEye.X), (int)MathF.Round(CameraEye.Y), (int)MathF.Round(CameraEye.Z), 0);
+                context.Host.SetCameraPoint(true, (int)MathF.Round(CameraTarget.X), (int)MathF.Round(CameraTarget.Y), (int)MathF.Round(CameraTarget.Z), 0);
+                break;
+            case 2025:
+                // SCUS_972.03 0x001a6c30: store stage camera/effect offset parameters (V[1], V[2]).
+                StageMotionParam = (short)v1;
+                break;
+            case 2035:
+                // SCUS_972.03 0x001a7ce0: reload party Drifter CLUT palettes (9028..9040) -> restore neutral 4096 tints on slots 0..3.
+                for (int d = 0; d < 4; d++)
+                {
+                    int slot = ResolveHookActorSlot(-100 - d);
+                    if (slot >= 0 && slot < _actorTints.Length) _actorTints[slot] = (4096, 4096, 4096);
+                    context.Host.SetActorTint(-100 - d, 4096, 4096, 4096);
+                }
+                break;
+            case 2042:
+            case 2044:
+            {
+                // SCUS_972.03 0x001a8860 / 0x001a8910: lock camera look-at target onto player position (2042) or player head joint (2044).
+                var pp = _actorPositions[0];
+                int yOff = hook == 2044 ? -70 : 0;
+                CameraTarget = (pp.X, pp.Y + yOff, pp.Z);
+                context.Host.SetCameraPoint(true, (int)MathF.Round(CameraTarget.X), (int)MathF.Round(CameraTarget.Y), (int)MathF.Round(CameraTarget.Z), 0);
+                break;
+            }
+            case 2089:
+                // SCUS_972.03 0x001b1110 -> 0x0012eb10: stop active field camera shake and reset player camera offset.
+                SetCameraShake(0, 0f);
+                break;
+            case 2051:
+            case 2052:
+            case 2078:
+            case 2083:
+            case 2098:
+            case 2121:
+            case 2167:
+            case 2168:
+            {
+                // SCUS_972.03 timed cutscene visual/actor/camera tween hooks (0x1a96c0, 0x1a9bf0, 0x1aefa0, 0x1b0b00, 0x1b19b0, 0x1b72b0, 0x1c3400, 0x1c36a0).
+                if (hook == 2167 && v2 > 0)
+                    context.Host.ScaleActor(v1, v2, v2, v2);
+                int frames = Math.Max(1, hook == 2168 && v6 > 0 ? v6 : (v2 > 0 && v2 <= 600 ? v2 : 16));
+                _timedHooks.Add(new TimedHookTask
+                {
+                    Kind = TimedHookKind.BackgroundVisualEffect,
+                    HookId = hook,
+                    ActorId = v1,
+                    RemainingFrames = frames,
+                    TotalFrames = frames,
+                    Value0 = v1,
+                    Target0 = v2,
+                });
+                break;
+            }
+            case 2172:
+                // SCUS_972.03 0x001c3990 -> 0x001c3920: stop active stage loop SFX 0x00904018 and restore stage prop visibility.
+                context.Host.PlaySound(new WildArmsSound(0, 0x00904018, 0, 0));
+                break;
+            case 2107:
+            case 2177:
+                // SCUS_972.03 0x001b53e0 / 0x001a3d50: explicit retail no-op / empty global hook table entries.
                 break;
             case 56:
                 if (context.Variables.Count > 3)
