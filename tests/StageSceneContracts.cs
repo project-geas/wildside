@@ -3766,6 +3766,44 @@ public partial class StageSceneContracts : Node
                     || rc.World.LombardiaStatsByLevel[99].Atp != 500
                     || rc.World.ResolveLombardiaStats() is not { Hp: >= 150 })
                     throw new InvalidOperationException($"Retail BTLANM Slot 191 LombardiaStatsByLevel mismatch: count={rc.World.LombardiaStatsByLevel.Count}.");
+
+                // Retail SYS[2] slanted WindowTabRect tabs across field windows + Enter Name + SCUS_972.03 Encounter/Tool SFX & Detector ping
+                if (rc.ResolveRetailSfxClip(Wild3Executable.EncounterWarningSfxId) is null
+                    || rc.ResolveRetailSfxClip(Wild3Executable.EncounterCancelSfxId) is null)
+                    throw new InvalidOperationException("Retail Encounter Warning (0x800E) or Cancel (0x800F) SShd SFX clip did not decode.");
+                for (int tid = 0; tid < 12; tid++)
+                {
+                    int sfxId = Wild3Executable.ResolveFieldToolSfxId(tid);
+                    if (sfxId != 0x00010144 && rc.ResolveRetailSfxClip(sfxId) is null)
+                        throw new InvalidOperationException($"Retail Field Tool {tid} SFX 0x{sfxId:X4} did not decode from STG/STGSE.BIN[104].");
+                }
+                var uiTabScene = GD.Load<PackedScene>(StageScene.Scene).Instantiate<StageScene>();
+                AddChild(uiTabScene);
+                await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+                uiTabScene.Load("d01.bin", overrideSlice: 7);
+                await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+                foreach (string tabName in new[] { "RetailCampTab", "RetailShopTab", "RetailSubsystemTab", "RetailWorldMapTab", "RetailPuzzleTab" })
+                {
+                    if (uiTabScene.FindChild(tabName, true, false) is not TextureRect { Texture: ImageTexture tTex } || tTex.GetWidth() != Wild3SysArchive.WindowTabRect.Width)
+                        throw new InvalidOperationException($"StageScene retail SYS[2] slanted tab missing: {tabName}.");
+                }
+                uiTabScene.OpenNameEntry(0, 0);
+                if (uiTabScene.FindChild("RetailNameEntryTab", true, false) is not TextureRect { Texture: ImageTexture neTex } || neTex.GetWidth() != Wild3SysArchive.WindowTabRect.Width
+                    || uiTabScene.FindChild("NameEntryPrompts", true, false) is null)
+                    throw new InvalidOperationException("Enter Name window did not build retail SYS[2] WindowTabRect or DualShock 2 prompt strip.");
+                uiTabScene.ConfirmNameEntry();
+                int jetIdx = -1;
+                for (int pi = 0; pi < rc.World.Party.Count; pi++)
+                    if (string.Equals(rc.World.Party[pi].Name, "Jet", StringComparison.OrdinalIgnoreCase)) { jetIdx = pi; break; }
+                if (jetIdx < 0 && rc.Catalog is { } catTab) { rc.World.ConvergeFullParty(catTab); jetIdx = 1; }
+                rc.World.ActiveLeaderIndex = Math.Max(0, jetIdx);
+                for (int tries = 0; tries < 3 && rc.World.ActiveTool != Wild3Tool.Detector; tries++) rc.World.CycleActiveTool(1);
+                uiTabScene.UseFieldTool();
+                if (uiTabScene.LastFieldToolSfxId != 0x401C || !uiTabScene.LastDetectorPingSummary.StartsWith("Detector:", StringComparison.Ordinal))
+                    throw new InvalidOperationException($"Jet Detector failed retail SFX/chest scan (tool={rc.World.ActiveTool}, leader={rc.World.ActiveLeaderIndex}): sfx=0x{uiTabScene.LastFieldToolSfxId:X4} summary='{uiTabScene.LastDetectorPingSummary}'.");
+                RemoveChild(uiTabScene);
+                uiTabScene.Free();
+                rc.World.ActiveLeaderIndex = 0;
             }
 
             GD.Print("STAGE_SCENE_CONTRACTS_OK: the colour table, the stage containers, the world map and the field the game enters read from the installed disc");

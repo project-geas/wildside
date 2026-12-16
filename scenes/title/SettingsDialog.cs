@@ -24,6 +24,11 @@ public sealed partial class SettingsDialog : AcceptDialog
     private CheckButton? _muteToggle;
     private OptionButton? _battleSpeedOption;
     private CheckButton? _autoReloadToggle;
+    private CheckButton? _soundMonoToggle;
+    private CheckButton? _compassOffToggle;
+    private CheckButton? _battleCommandFixedToggle;
+    private CheckButton? _cursorMemoryToggle;
+    private CheckButton? _screenSaverOffToggle;
 
     public override void _Ready()
     {
@@ -104,6 +109,29 @@ public sealed partial class SettingsDialog : AcceptDialog
         };
         audioBox.AddChild(_autoReloadToggle);
 
+        audioBox.AddChild(new HSeparator());
+        audioBox.AddChild(new Label { Text = "Retail System Window Options" });
+
+        _soundMonoToggle = new CheckButton { Name = "SoundMonoToggle", Text = "Sound Output: Mono (Off = Stereo)" };
+        _soundMonoToggle.Toggled += pressed => { if (_content is not null) _content.World.SoundMono = pressed; };
+        audioBox.AddChild(_soundMonoToggle);
+
+        _compassOffToggle = new CheckButton { Name = "CompassOffToggle", Text = "Hide Field Compass HUD (Compass OFF)" };
+        _compassOffToggle.Toggled += pressed => { if (_content is not null) _content.World.CompassOff = pressed; };
+        audioBox.AddChild(_compassOffToggle);
+
+        _battleCommandFixedToggle = new CheckButton { Name = "BattleCommandFixedToggle", Text = "Battle Command Cross: Fixed (Direct Cardinal Jump)" };
+        _battleCommandFixedToggle.Toggled += pressed => { if (_content is not null) _content.World.BattleCommandFixed = pressed; };
+        audioBox.AddChild(_battleCommandFixedToggle);
+
+        _cursorMemoryToggle = new CheckButton { Name = "CursorMemoryToggle", Text = "Battle Cursor Memory (Remember Last Command)" };
+        _cursorMemoryToggle.Toggled += pressed => { if (_content is not null) _content.World.CursorMemory = pressed; };
+        audioBox.AddChild(_cursorMemoryToggle);
+
+        _screenSaverOffToggle = new CheckButton { Name = "ScreenSaverOffToggle", Text = "Disable 300s Idle Screen Saver" };
+        _screenSaverOffToggle.Toggled += pressed => { if (_content is not null) _content.World.ScreenSaverOff = pressed; };
+        audioBox.AddChild(_screenSaverOffToggle);
+
         var resetBtn = new Button { Text = "Reset Audio & Gameplay Defaults", SizeFlagsHorizontal = Control.SizeFlags.ShrinkBegin };
         resetBtn.Pressed += ResetAudioGameplayDefaults;
         audioBox.AddChild(resetBtn);
@@ -129,6 +157,11 @@ public sealed partial class SettingsDialog : AcceptDialog
         _content.AudioMuted = false;
         _content.World.BattleSpeed = 2;
         _content.World.AutoReload = false;
+        _content.World.SoundMono = false;
+        _content.World.CompassOff = false;
+        _content.World.BattleCommandFixed = false;
+        _content.World.CursorMemory = false;
+        _content.World.ScreenSaverOff = false;
         if (GetParent() is TitleSequence ts) ts.SyncAudioVolumes();
         RefreshAudioGameplay();
     }
@@ -150,6 +183,11 @@ public sealed partial class SettingsDialog : AcceptDialog
         if (_muteToggle is not null) _muteToggle.SetPressedNoSignal(_content.AudioMuted);
         if (_battleSpeedOption is not null) _battleSpeedOption.Select(Math.Clamp(_content.World.BattleSpeed - 1, 0, 2));
         if (_autoReloadToggle is not null) _autoReloadToggle.SetPressedNoSignal(_content.World.AutoReload);
+        if (_soundMonoToggle is not null) _soundMonoToggle.SetPressedNoSignal(_content.World.SoundMono);
+        if (_compassOffToggle is not null) _compassOffToggle.SetPressedNoSignal(_content.World.CompassOff);
+        if (_battleCommandFixedToggle is not null) _battleCommandFixedToggle.SetPressedNoSignal(_content.World.BattleCommandFixed);
+        if (_cursorMemoryToggle is not null) _cursorMemoryToggle.SetPressedNoSignal(_content.World.CursorMemory);
+        if (_screenSaverOffToggle is not null) _screenSaverOffToggle.SetPressedNoSignal(_content.World.ScreenSaverOff);
     }
 
     /// <summary>Opens the window with the current values, the fullscreen choice focused.</summary>

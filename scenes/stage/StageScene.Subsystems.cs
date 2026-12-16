@@ -589,6 +589,19 @@ public partial class StageScene
     private void RefreshSubsystemOverlay()
     {
         if (_subsystemLabel is null || !SubsystemOverlayOpen) return;
+        if (_subsystemTabLabel is not null) _subsystemTabLabel.Text = _activeSubsystemId switch
+        {
+            1 => "Secret Garden",
+            2 => _subsystemMode == 0 ? "Save Data" : "Load Data",
+            4 => "Music Box",
+            5 => "ARM Meister",
+            6 => "Sandcraft",
+            7 => "Guardian Lord",
+            8 => "Gunner's Heaven",
+            9 => "Train Network",
+            10 => "EX File",
+            _ => "System",
+        };
         var lines = new List<string>(24);
         switch (_activeSubsystemId)
         {
