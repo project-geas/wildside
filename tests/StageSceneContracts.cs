@@ -2472,7 +2472,14 @@ public partial class StageSceneContracts : Node
             battleScene.StartEncounter(98, 120);
             if (battleScene.Battle is null || battleScene.Battle.Enemies.Count != 2)
                 throw new InvalidOperationException("BattleScene did not spawn multi-enemy formation (Gob + Critter).");
+            if (battleScene.HasVisibleEnemyStatusHalo(0))
+                throw new InvalidOperationException("Healthy enemy must not show 3D EnemyStatusHalo.");
+            battleScene.Battle.Enemies[0].Status |= Wild3Status.Poison;
             battleScene.CycleTarget(1);
+            if (!battleScene.HasVisibleEnemyStatusHalo(0))
+                throw new InvalidOperationException("Afflicted enemy did not show retail BTL/BTLANM.BIN Slot 9 3D EnemyStatusHalo.");
+            battleScene.Battle.Enemies[0].Status = Wild3Status.None;
+            battleScene.CycleTarget(0);
             if (battleScene.SelectedEnemy != 1)
                 throw new InvalidOperationException($"BattleScene.CycleTarget did not switch to enemy 1 (got {battleScene.SelectedEnemy}).");
             if (battleScene.AnalyzeSelectedEnemy() is not { Name: "Critter", MaxHp: 190 })
@@ -3098,6 +3105,27 @@ public partial class StageSceneContracts : Node
                     throw new InvalidOperationException($"BattleScene animated MiniCarrot failed: fp={p2.Fp}, qty={content.World.GetItemCount(Wild3ItemIds.MiniCarrot)}.");
                 if (content.World.GetItemCount(100) != 1 || battleScene.Battle.Enemies[0].Hp >= enemyHpBefore)
                     throw new InvalidOperationException($"BattleScene animated Fire Gem (#100) failed: qty={content.World.GetItemCount(100)}, hp={battleScene.Battle.Enemies[0].Hp}/{enemyHpBefore}.");
+
+                // Live Ambrosia revives fallen allies (regression: must not be intercepted by ResolveStatusCureMask) and TeleportOrb escapes non-boss encounters with retail SYS[12] Battle UI SFX.
+                p1.Hp = 0;
+                p0.Status = Wild3Status.Poison | Wild3Status.Amnesia;
+                content.World.SetItemCount(Wild3ItemIds.Ambrosia, 1);
+                content.World.SetItemCount(Wild3ItemIds.TeleportOrb, 1);
+                battleScene.QueueInteractiveCommand(Wild3BattleCommandKind.Item, 0, Wild3ItemIds.Ambrosia);
+                battleScene.QueueInteractiveCommand(Wild3BattleCommandKind.Guard, 0, 0);
+                battleScene.QueueInteractiveCommand(Wild3BattleCommandKind.Guard, 0, 0);
+                for (int f = 0; f < 420 && battleScene.IsExecutingRound; f++) battleScene._Process(0.05);
+                if (p1.Hp != p1.MaxHp || p0.Status != Wild3Status.None || content.World.GetItemCount(Wild3ItemIds.Ambrosia) != 0)
+                    throw new InvalidOperationException($"BattleScene animated Ambrosia failed to revive/cure party: p1Hp={p1.Hp}/{p1.MaxHp}, p0St={p0.Status}.");
+                battleScene.StartEncounter(98); // Non-boss Gob
+                battleScene.QueueInteractiveCommand(Wild3BattleCommandKind.Item, 0, Wild3ItemIds.TeleportOrb);
+                for (int m = 1; m < content.World.Party.Count; m++) battleScene.QueueInteractiveCommand(Wild3BattleCommandKind.Guard, 0, 0);
+                for (int f = 0; f < 420 && battleScene.Battle!.Outcome == Wild3BattleOutcome.Ongoing; f++) battleScene._Process(0.05);
+                if (battleScene.Battle!.Outcome != Wild3BattleOutcome.Escaped || battleScene.LastBattleUiSfxId != 0x8001)
+                    throw new InvalidOperationException($"BattleScene animated TeleportOrb failed: outcome={battleScene.Battle.Outcome}, uiSfx=0x{battleScene.LastBattleUiSfxId:X4}.");
+                // Restore high-HP boss battle for the Force Level Up polling check below.
+                battleScene.StartEncounter(360);
+                battleScene.Battle!.Enemies[0].Hp = Math.Max(battleScene.Battle.Enemies[0].Hp, 50000);
 
                 // Live _Process FP/ForceLevel polling must surface FORCE LEVEL UP ! for ~1.3s when crossing a 25-FP boundary.
                 p3.Fp = 10;

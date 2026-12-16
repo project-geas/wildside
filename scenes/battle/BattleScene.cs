@@ -787,15 +787,15 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
             if (IsCommandCellOffered(_crossLevel, next))
             {
                 _crossCell = next;
-                PlayBattleSfx(0);
+                PlayBattleUiSfx(0x8011);
             }
             else if (_crossLevel == 1 && next == 2 && _activeMember >= 0 && _activeMember < _content.World.Party.Count)
             {
                 Wild3PartyMember act = _content.World.Party[_activeMember];
-                _logLabel.Text = act.Status == Wild3Status.Amnesia
+                _logLabel.Text = act.Status.HasFlag(Wild3Status.Amnesia)
                     ? RetailBattleNotice(3, "Arcana is sealed!")
                     : RetailBattleNotice(0, "No mediums invoked.");
-                PlayBattleSfx(0);
+                PlayBattleUiSfx(0x8003);
             }
             if (_crossLevel == 1) _crossDir = _crossCell switch { 1 => 3, 2 => 4, 4 => 1, 3 => 2, _ => 0 };
             RefreshInteractiveUi();
@@ -804,7 +804,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
         if (@event.IsActionPressed("ps_cross") && _crossLevel == 1 && _queuedCommands.Count == 0)
         {
             _crossLevel = 0; _crossCell = 0; _crossDir = 0;
-            PlayBattleSfx(0);
+            PlayBattleUiSfx(0x8002);
             RefreshInteractiveUi();
             return true;
         }
@@ -816,15 +816,15 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                     _crossLevel = 1;
                     _crossCell = ResolveFightCrossStartCell(_activeMember);
                     _crossDir = _crossCell switch { 1 => 3, 2 => 4, 4 => 1, 3 => 2, _ => 0 };
-                    PlayBattleSfx(0);
+                    PlayBattleUiSfx(0x8001);
                     RefreshInteractiveUi();
                     break;
-                case 1: OpenMediumSubMenu(); break;
-                case 2: ToggleSystemWindow(); break;
-                case 3: OpenFormationSubMenu(); break;
+                case 1: PlayBattleUiSfx(0x8005); OpenMediumSubMenu(); break;
+                case 2: PlayBattleUiSfx(0x8005); ToggleSystemWindow(); break;
+                case 3: PlayBattleUiSfx(0x8005); OpenFormationSubMenu(); break;
                 case 4:
-                    if (Battle is { IsBossBattle: true }) _logLabel.Text = "Cannot escape from this battle!";
-                    else QueueInteractiveCommand(Wild3BattleCommandKind.Escape, 0, 0);
+                    if (Battle is { IsBossBattle: true }) { _logLabel.Text = "Cannot escape from this battle!"; PlayBattleUiSfx(0x8003); }
+                    else { PlayBattleUiSfx(0x8001); QueueInteractiveCommand(Wild3BattleCommandKind.Escape, 0, 0); }
                     break;
             }
             return true;
@@ -1214,6 +1214,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
         Text("Results", 73f, 31f, 90f, StatusLight, false, 18);
         if (page == 1)
         {
+            if (battle.LeveledUpMembers.Count > 0) PlayBattleUiSfx(0x8010);
             Box(65f, 44f, 277f, 108f);
             Box(65f, 113f, 277f, 241f);
             Box(283f, 44f, 515f, 241f);
@@ -1666,6 +1667,8 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
     private readonly List<Wild3MonsterAnimClip> _enemyAnimClip = [];
     private readonly List<float> _enemyAnimTimer = [];
     private readonly List<Label3D> _enemyLabels3D = [];
+    private readonly List<Sprite3D> _enemyStatusHalos3D = [];
+    private readonly List<float> _enemyHaloHeights = [];
     private readonly List<Node3D> _partyDrifters3D = [];
     private readonly Wild3DrifterBattleClip[] _drifterClip = [Wild3DrifterBattleClip.Idle, Wild3DrifterBattleClip.Idle, Wild3DrifterBattleClip.Idle, Wild3DrifterBattleClip.Idle];
     private readonly float[] _drifterClipTimer = new float[4];
@@ -1761,8 +1764,9 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
         Texture2D? wordTex = upper switch
         {
             "MISS!" or "MISS" => _missWordTex,
-            "NO EFFECT!" or "NO EFFECT" or "IMMUNE!" or "IMMUNE" => _noEffectWordTex,
-            "BLOWN AWAY!" or "AWAY!" or "FLED!" => _blownAwayWordTex,
+            "NO EFFECT!" or "NO EFFECT" or "IMMUNE!" or "IMMUNE" or "CAN'T ESCAPE!" or "STEAL FAILED" => _noEffectWordTex,
+            "BLOWN AWAY!" or "AWAY!" or "FLED!" or "ESCAPED!" => _blownAwayWordTex,
+            "CONDITION GREEN!" or "CONDITION GREEN" or "CURED!" or "MYSTIC CURE ALL!" => _conditionGreenWordTex,
             _ => null,
         };
         if (_damageWordSprite is not null)
@@ -2044,6 +2048,8 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
     private Label? _crossDown;
     private Label? _crossLeft;
     public bool CrossCommandWheelVisible => _commandCross?.Visible ?? false;
+    public bool HasVisibleEnemyStatusHalo(int enemyIndex) =>
+        enemyIndex >= 0 && enemyIndex < _enemyStatusHalos3D.Count && _enemyStatusHalos3D[enemyIndex].Visible;
     private int _selectedCommand;
     private int _selectedArcanaIndex;
     private int _selectedForceArtIndex;
@@ -3058,6 +3064,10 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
         }
         foreach (Label3D oldL in _enemyLabels3D) oldL.QueueFree();
         _enemyLabels3D.Clear();
+        foreach (Sprite3D oldH in _enemyStatusHalos3D) oldH.QueueFree();
+        _enemyStatusHalos3D.Clear();
+        _enemyHaloHeights.Clear();
+        ImageTexture? enemyStatusSheetTex = _content.LoadBattleStatusIconSheet();
         bool any3D = false;
         for (int i = 0; i < monsterIds.Length; i++)
         {
@@ -3116,6 +3126,23 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
             };
             _enemyRoot3D.AddChild(eLbl);
             _enemyLabels3D.Add(eLbl);
+            float haloY = mesh3D is not null ? Math.Clamp(mesh3D.GetAabb().Size.Y * DiscModelScale + 1.4f, 6.0f, 18.0f) : 9.0f;
+            var eHalo = new Sprite3D
+            {
+                Name = $"EnemyStatusHalo{i}",
+                Texture = enemyStatusSheetTex ?? _content.LoadSysMark(Wild3SysArchive.EncounterMark, Colors.White),
+                RegionEnabled = enemyStatusSheetTex is not null,
+                RegionRect = new Rect2(0, 0, 64, 64),
+                PixelSize = enemyStatusSheetTex is not null ? 0.042f : 0.012f,
+                Position = new Vector3(baseEPos.X, haloY, baseEPos.Z),
+                Billboard = BaseMaterial3D.BillboardModeEnum.Enabled,
+                Shaded = false,
+                Transparent = true,
+                Visible = false,
+            };
+            _enemyRoot3D.AddChild(eHalo);
+            _enemyStatusHalos3D.Add(eHalo);
+            _enemyHaloHeights.Add(haloY);
         }
         _enemySprite.Texture = _content.LoadMonsterTexture(monsterIds[0]);
         _enemySprite.Visible = !any3D;
@@ -3750,6 +3777,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
             if (Battle.Outcome == Wild3BattleOutcome.Victory && _resultsPage == 1
                 && (@event.IsActionPressed("ps_circle") || @event.IsActionPressed("ps_cross") || @event.IsActionPressed("ps_start")))
             {
+                PlayBattleUiSfx(0x8001);
                 ShowResultsPage(2);
                 GetViewport().SetInputAsHandled();
                 return;
@@ -3759,20 +3787,21 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                 if (@event.IsActionPressed("ps_left") || @event.IsActionPressed("ps_up"))
                 {
                     SelectContinueChoice(true);
-                    PlayBattleSfx(0);
+                    PlayBattleUiSfx(0x8004);
                     GetViewport().SetInputAsHandled();
                     return;
                 }
                 if (@event.IsActionPressed("ps_right") || @event.IsActionPressed("ps_down"))
                 {
                     SelectContinueChoice(false);
-                    PlayBattleSfx(0);
+                    PlayBattleUiSfx(0x8004);
                     GetViewport().SetInputAsHandled();
                     return;
                 }
                 if (@event.IsActionPressed("ps_cross"))
                 {
                     SelectContinueChoice(false);
+                    PlayBattleUiSfx(0x8002);
                     BattleFinished?.Invoke(Wild3BattleOutcome.Defeat);
                     GetViewport().SetInputAsHandled();
                     return;
@@ -3781,6 +3810,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
             if (@event.IsActionPressed("ps_circle") || @event.IsActionPressed("ps_start")
                 || (Battle.Outcome == Wild3BattleOutcome.Victory && @event.IsActionPressed("ps_cross")))
             {
+                PlayBattleUiSfx(0x8001);
                 ConfirmCommand();
                 GetViewport().SetInputAsHandled();
             }
@@ -3792,25 +3822,27 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
             if (@event.IsActionPressed("ps_left") || @event.IsActionPressed("ps_up"))
             {
                 CycleTarget(-1);
-                PlayBattleSfx(0);
+                PlayBattleUiSfx(0x8011);
                 RefreshInteractiveUi();
                 GetViewport().SetInputAsHandled();
             }
             else if (@event.IsActionPressed("ps_right") || @event.IsActionPressed("ps_down"))
             {
                 CycleTarget(1);
-                PlayBattleSfx(0);
+                PlayBattleUiSfx(0x8011);
                 RefreshInteractiveUi();
                 GetViewport().SetInputAsHandled();
             }
             else if (@event.IsActionPressed("ps_cross"))
             {
                 _uiMode = BattleUiMode.CrossWheel;
+                PlayBattleUiSfx(0x8002);
                 RefreshInteractiveUi();
                 GetViewport().SetInputAsHandled();
             }
             else if (@event.IsActionPressed("ps_circle") || @event.IsActionPressed("ps_start"))
             {
+                PlayBattleUiSfx(0x8001);
                 QueueInteractiveCommand(_pendingKind, _selectedEnemy, _pendingParam);
                 GetViewport().SetInputAsHandled();
             }
@@ -3822,21 +3854,21 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
             if (@event.IsActionPressed("ps_up"))
             {
                 if (_subMenuItems.Count > 0) _subMenuIndex = (_subMenuIndex - 1 + _subMenuItems.Count) % _subMenuItems.Count;
-                PlayBattleSfx(0);
+                PlayBattleUiSfx(0x8004);
                 RefreshInteractiveUi();
                 GetViewport().SetInputAsHandled();
             }
             else if (@event.IsActionPressed("ps_down"))
             {
                 if (_subMenuItems.Count > 0) _subMenuIndex = (_subMenuIndex + 1) % _subMenuItems.Count;
-                PlayBattleSfx(0);
+                PlayBattleUiSfx(0x8004);
                 RefreshInteractiveUi();
                 GetViewport().SetInputAsHandled();
             }
             else if (@event.IsActionPressed("ps_cross"))
             {
                 _uiMode = BattleUiMode.CrossWheel;
-                PlayBattleSfx(0);
+                PlayBattleUiSfx(0x8002);
                 RefreshInteractiveUi();
                 GetViewport().SetInputAsHandled();
             }
@@ -3847,7 +3879,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                     int targetMember = _subMenuItems[_subMenuIndex].Param;
                     RotateBattleMediumSlot(targetMember);
                     OpenMediumSubMenu();
-                    PlayBattleSfx(0);
+                    PlayBattleUiSfx(0x8001);
                 }
                 else if (_uiMode == BattleUiMode.FormationSubMenu && _subMenuItems.Count > 0)
                 {
@@ -3855,7 +3887,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                     if (_content.World.ToggleBackRow(targetMember))
                         _logLabel.Text = $"{_content.World.Party[targetMember].Name} moved to {(_content.World.Party[targetMember].BackRow ? "Back" : "Front")} Row.";
                     OpenFormationSubMenu();
-                    PlayBattleSfx(0);
+                    PlayBattleUiSfx(0x8001);
                     RefreshView();
                 }
                 else if (_subMenuItems.Count > 0)
@@ -4033,9 +4065,10 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                     _subMenuItems.Add(new SubMenuEntry($"{vName}{fpTag}", Wild3BattleCommandKind.VehicleAction, vAid, needsEnemy, vName));
                 }
             }
-            else if (actor.Status == Wild3Status.Amnesia)
+            else if (actor.Status.HasFlag(Wild3Status.Amnesia))
             {
                 _logLabel.Text = RetailBattleNotice(3, "Arcana is sealed!");
+                PlayBattleUiSfx(0x8003);
                 return;
             }
             else
@@ -4114,11 +4147,11 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
             (Wild3ItemIds.Ambrosia, "Ambrosia", false, "Full HP, revives & cures entire party"),
             (Wild3ItemIds.Antidote, "Antidote", false, "Cures Poison"),
             (Wild3ItemIds.Medicine, "Medicine", false, "Cures Disease"),
-            (Wild3ItemIds.PixieDust, "Pixie Dust", false, "Cures Amnesia"),
+            (Wild3ItemIds.PixieDust, "Pixie Dust", false, "Cures Paralysis"),
             (Wild3ItemIds.Pinwheel, "Pinwheel", false, "Cures Confusion"),
-            (Wild3ItemIds.ToyHammer, "Toy Hammer", false, "Cures Misery"),
-            (Wild3ItemIds.PeppyAcorn, "Peppy Acorn", false, "Cures Sleep"),
-            (Wild3ItemIds.BreathMint, "Breath Mint", false, "Cures Paralysis"),
+            (Wild3ItemIds.ToyHammer, "Toy Hammer", false, "Cures Amnesia"),
+            (Wild3ItemIds.PeppyAcorn, "Peppy Acorn", false, "Cures Misery"),
+            (Wild3ItemIds.BreathMint, "Breath Mint", false, "Cures Sleep"),
             (Wild3ItemIds.SeedPowder, "Seed Powder", false, "Cures Glass"),
             (Wild3ItemIds.Magicleanser, "Magicleanser", false, "Cures Bronze"),
             (Wild3ItemIds.HolyRoot, "Holy Root", false, "Cures all status ailments"),
@@ -4126,6 +4159,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
             (Wild3ItemIds.FullCarrot, "Full Carrot", false, "Fills FP to 100"),
             (Wild3ItemIds.LuckyCard, "Lucky Card", false, "Doubles EXP earned on victory"),
             (Wild3ItemIds.GellaCard, "Gella Card", false, "Doubles Gella earned on victory"),
+            (Wild3ItemIds.TeleportOrb, "Teleport Orb", false, "Guaranteed escape from non-boss battles"),
             (98, "Earth Gem", true, "Deals Earth magic damage"),
             (99, "Water Gem", true, "Deals Water magic damage"),
             (100, "Fire Gem", true, "Deals Fire magic damage"),
@@ -4734,22 +4768,32 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                 case Wild3BattleCommandKind.Item:
                 {
                     Vector3 aPos = _cfPartyPos[Math.Clamp(DrifterMeshIndex(actor.Name), 0, 3)];
-                    if (step.Param is >= 98 and <= 105)
+                    Wild3Element gemElem = Wild3Battle.ResolveElementalGemElement(step.Param);
+                    if (gemElem != Wild3Element.None)
                     {
                         int gemDmg = battle.PartyUseElementalGem(step.ActorIndex, step.Param, tgt);
-                        if (gemDmg > 0) TriggerEnemyHitFx(tgt, gemDmg, battle.LastElementalAffinity == Wild3Affinity.Weak, $"{actor.Name} used an Elemental Gem for {gemDmg}!");
+                        if (gemElem == Wild3Element.Fire) TriggerFirePillarFx(tPos);
+                        else TriggerElementalSheetFx(gemElem, isHeal: false, tPos);
+                        if (gemDmg > 0) TriggerEnemyHitFx(tgt, gemDmg, battle.LastElementalAffinity == Wild3Affinity.Weak, $"{actor.Name} threw a {gemElem} Gem for {gemDmg}!");
                         else
                         {
-                            string affTxt = battle.LastElementalAffinity == Wild3Affinity.Absorb ? "ABSORBED!" : "IMMUNE!";
+                            string affTxt = battle.LastElementalAffinity == Wild3Affinity.Absorb ? "ABSORBED!" : "NO EFFECT!";
                             ShowProjectedPopup(affTxt, new Color(0.65f, 0.72f, 0.85f), tPos);
                             PlayBattleSfx(0);
-                            _logLabel.Text = $"{actor.Name}'s Elemental Gem was {affTxt}";
+                            _logLabel.Text = $"{actor.Name}'s {gemElem} Gem was {affTxt}";
                         }
+                    }
+                    else if (step.Param == Wild3ItemIds.TeleportOrb)
+                    {
+                        bool escaped = battle.PartyEscapeWithTeleportOrb();
+                        ShowProjectedPopup(escaped ? "BLOWN AWAY!" : "NO EFFECT!", escaped ? new Color(0.55f, 0.90f, 1f) : new Color(1f, 0.45f, 0.35f), aPos);
+                        PlayBattleUiSfx(escaped ? 0x8001 : 0x8003);
+                        _logLabel.Text = escaped ? $"{actor.Name} escaped with Teleport Orb!" : "Teleport Orb had no effect!";
                     }
                     else if (step.Param is Wild3ItemIds.MiniCarrot or Wild3ItemIds.FullCarrot)
                     {
                         bool ok = battle.PartyUseCarrot(step.ActorIndex, step.Param);
-                        string pop = ok ? (step.Param == Wild3ItemIds.FullCarrot ? "+100 FP!" : "+25 FP!") : "FP FULL!";
+                        string pop = ok ? (step.Param == Wild3ItemIds.FullCarrot ? "+100 FP!" : "+25 FP!") : "NO EFFECT!";
                         ShowProjectedPopup(pop, new Color(1f, 0.85f, 0.35f), aPos);
                         PlayBattleSfx(ok ? 1 : 0);
                         _logLabel.Text = ok ? $"{actor.Name} restored Force Points!" : $"{actor.Name}'s FP is already full!";
@@ -4757,21 +4801,21 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                     else if (step.Param == Wild3ItemIds.LuckyCard)
                     {
                         bool ok = battle.PartyUseLuckyCard(step.ActorIndex);
-                        ShowProjectedPopup(ok ? "LUCKY CARD! 2x EXP" : "ALREADY ACTIVE", new Color(1f, 0.90f, 0.32f), aPos);
+                        ShowProjectedPopup(ok ? "LUCKY CARD! 2x EXP" : "NO EFFECT!", new Color(1f, 0.90f, 0.32f), aPos);
                         PlayBattleSfx(ok ? 1 : 0);
                         _logLabel.Text = ok ? $"{actor.Name} used a Lucky Card (2x EXP)!" : "Lucky Card is already active!";
                     }
                     else if (step.Param == Wild3ItemIds.GellaCard)
                     {
                         bool ok = battle.PartyUseGellaCard(step.ActorIndex);
-                        ShowProjectedPopup(ok ? "GELLA CARD! 2x GELLA" : "ALREADY ACTIVE", new Color(1f, 0.90f, 0.32f), aPos);
+                        ShowProjectedPopup(ok ? "GELLA CARD! 2x GELLA" : "NO EFFECT!", new Color(1f, 0.90f, 0.32f), aPos);
                         PlayBattleSfx(ok ? 1 : 0);
                         _logLabel.Text = ok ? $"{actor.Name} used a Gella Card (2x Gella)!" : "Gella Card is already active!";
                     }
-                    else if (Wild3World.ResolveStatusCureMask(step.Param) is var cureMask && cureMask != Wild3Status.None)
+                    else if (step.Param != Wild3ItemIds.Ambrosia && Wild3World.ResolveStatusCureMask(step.Param) is var cureMask && cureMask != Wild3Status.None)
                     {
                         int stTarget = step.ActorIndex;
-                        if (!actor.Status.HasFlag(cureMask) && (actor.Status & cureMask) == Wild3Status.None)
+                        if ((actor.Status & cureMask) == Wild3Status.None)
                         {
                             for (int pi = 0; pi < _content.World.Party.Count; pi++)
                                 if (_content.World.Party[pi].Hp > 0 && (_content.World.Party[pi].Status & cureMask) != Wild3Status.None)
@@ -4779,7 +4823,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                         }
                         bool cured = battle.PartyCureStatusItem(step.Param, stTarget);
                         Vector3 stPos = _cfPartyPos[Math.Clamp(DrifterMeshIndex(_content.World.Party[stTarget].Name), 0, 3)];
-                        ShowProjectedPopup(cured ? "CURED!" : "NO EFFECT", new Color(0.45f, 0.95f, 0.92f), stPos);
+                        ShowProjectedPopup(cured ? "CONDITION GREEN!" : "NO EFFECT!", new Color(0.45f, 0.95f, 0.92f), stPos);
                         PlayBattleSfx(cured ? 1 : 0);
                         _logLabel.Text = cured ? $"{actor.Name} cured {_content.World.Party[stTarget].Name}!" : $"{actor.Name}'s remedy had no effect.";
                     }
@@ -5712,6 +5756,30 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
         {
             Wild3Enemy enemy = battle.Enemies[i];
             if (i < _enemyMeshes3D.Count) _enemyMeshes3D[i].Visible = enemy.Alive || (i < _enemyAnimTimer.Count && _enemyAnimTimer[i] > 0f && _enemyAnimClip[i] == Wild3MonsterAnimClip.Death);
+            if (i < _enemyStatusHalos3D.Count)
+            {
+                Sprite3D eHalo = _enemyStatusHalos3D[i];
+                Wild3Status eSt = enemy.Status & ~Wild3Status.Fallen;
+                eHalo.Visible = enemy.Alive && eSt != Wild3Status.None && battle.Outcome == Wild3BattleOutcome.Ongoing && _summonTimer <= 0f;
+                if (eHalo.Visible)
+                {
+                    if (_statusIconBank is { } sBank && eHalo.RegionEnabled)
+                    {
+                        int seq = Wild3BattleEffectArchive.ResolveStatusIconSequence(eSt);
+                        (bool vis, _, IReadOnlyList<Wild3SpriteAnimQuad> quads) = sBank.SampleFrame(seq, 0);
+                        if (vis && quads.Count > 0)
+                        {
+                            Wild3SpriteAnimQuad q = quads[0];
+                            eHalo.RegionRect = new Rect2(q.U0, q.V0, Math.Max(1, q.U1 - q.U0), Math.Max(1, q.V1 - q.V0));
+                        }
+                        eHalo.Modulate = Colors.White;
+                    }
+                    else
+                    {
+                        eHalo.Modulate = new Color(0.92f, 0.86f, 1.0f, 0.88f);
+                    }
+                }
+            }
             int ePctInt = enemy.Alive ? (int)MathF.Ceiling(100f * enemy.Hp / Math.Max(1, enemy.MaxHp)) : 0;
             if (i < _enemyLabels3D.Count)
             {
@@ -6382,6 +6450,20 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
         return label;
     }
 
+    /// <summary>Most recent retail <c>SCUS_972.03 SYS[12]</c> Battle UI SFX ID played (<c>0x8001..0x8011</c>).</summary>
+    public int LastBattleUiSfxId { get; private set; } = -1;
+
+    private void PlayBattleUiSfx(int retailSfxId)
+    {
+        LastBattleUiSfxId = retailSfxId;
+        if (_content?.ResolveRetailSfxClip(retailSfxId) is { } clip)
+        {
+            _audio?.PlaySound(clip, volume: _content.EffectiveSfxVolumeLinear);
+            return;
+        }
+        PlayBattleSfx(0);
+    }
+
     private void PlayBattleSfx(int clipIndex)
     {
         if (_content.LoadBattleSfxClip(clipIndex) is not { } clip) return;
@@ -6719,6 +6801,11 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                 _enemyMeshes3D[ei].Position = new Vector3(_cfEnemyPos[ei].X + cOff.X, fOff, _cfEnemyPos[ei].Z + cOff.Z);
                 if (ei < _enemyLabels3D.Count)
                     _enemyLabels3D[ei].Position = new Vector3(_cfEnemyPos[ei].X, 1.4f, _cfEnemyPos[ei].Z + 4.5f);
+                if (ei < _enemyStatusHalos3D.Count)
+                {
+                    float hy = ei < _enemyHaloHeights.Count ? _enemyHaloHeights[ei] : 9.0f;
+                    _enemyStatusHalos3D[ei].Position = new Vector3(_cfEnemyPos[ei].X, hy + MathF.Sin(_reticleBobTime * 3.8f + ei) * 0.25f, _cfEnemyPos[ei].Z);
+                }
                 if (ei == _selectedEnemy)
                 {
                     if (_targetReticle3D is { Visible: true })
