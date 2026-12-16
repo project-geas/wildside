@@ -163,7 +163,7 @@ gamescope --backend headless -w 1280 -h 720 -W 1280 -H 720 -- \
 - **Retail bitmap font (`gameplay/Wild3.Gameplay/Wild3Font.cs`)**: The executable (`SCUS_972.03`) holds the 4-bit anti-aliased glyph bitmaps directly in-image at `0x00477950` (24x24, 288 bytes/glyph, Style 0), `0x0048F6B0` (Style 1/2), `0x004A7410` (Style 3), `0x004BF170` (16x16, 128 bytes/glyph, Style 4), and `0x004C9AF0` (Style 5), indexed by the 11-group table at `0x002B3490` with proportional `(sbyte leftBearing, byte advance)` metrics at `0x002B3876`. `RetailContent.CreateGodotFont()` builds a Godot `FontFile` directly from these bitmaps and metrics.
 - **`SYS/SYS.BIN` & `STG/STGOBJ.BIN`**: Pointer-table archives based at `0x01D00000` whose texture/UI blocks decompress with the same LZSS ring expander (`Wild3PackedBlock.Expand()`).
 - **Title art & logo**: Drawn from the attract stage (`STG/STGMAP.BIN` slice 904, Pictures 1-3: the gold Wild Arms 3 logo, 768x256 across three 256x256 sheets; Picture 0: the legal lines).
-- **Title music (`gameplay/Wild3.Gameplay/Wild3BgmArchive.cs`)**: `SCUS_972.03` holds the 126-track sector table for `BGM/WA3BGM.DAT` at `0x002D2800` (2048-byte stereo-interleaved PS2 SPU2 ADPCM at 48 kHz).
+- **Title music & EX File Music Box (`gameplay/Wild3.Gameplay/Wild3BgmArchive.cs`)**: `SCUS_972.03` holds the 126-track sector table for `BGM/WA3BGM.DAT` at `0x002D2800` (2048-byte stereo-interleaved PS2 SPU2 ADPCM at 48 kHz, indexed 1-to-1 by track ID `0..125`), plus the 60-entry EX File Music Box track ID table at `0x002F10D0` and Shift-JIS label pointer table at `0x002E6894` (starting at entry 0 = Track `7` `"TITLE"`, 74.9s; unlocked via `Flag[3968 + trackId] = 1` at `0x001A0600`/`0x001A0664`).
 
 ## Retail Title Extras & Memory Card Slots
 

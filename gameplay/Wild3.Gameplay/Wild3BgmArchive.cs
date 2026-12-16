@@ -3,6 +3,7 @@ using System;
 using System.Buffers.Binary;
 using System.Collections.Generic;
 using System.IO;
+using System.Text;
 
 namespace Wol.Games.Wild3;
 
@@ -10,9 +11,6 @@ namespace Wol.Games.Wild3;
 /// <param name="Index">Zero-based track index (0..125).</param>
 /// <param name="SectorOffset">Start sector (2048-byte sectors) inside <c>BGM/WA3BGM.DAT</c>.</param>
 /// <param name="SectorCount">Length in 2048-byte sectors.</param>
-/// <summary>Decoded stereo 16-bit PCM track with detected SPU-ADPCM loop sample bounds.</summary>
-public readonly record struct Wild3BgmDecoded(byte[] Pcm16Stereo, int LoopStartSample, int LoopEndSample, int SampleRate);
-
 public readonly record struct Wild3BgmTrack(int Index, uint SectorOffset, uint SectorCount)
 {
     /// <summary>Start byte offset in <c>BGM/WA3BGM.DAT</c>.</summary>
@@ -22,9 +20,19 @@ public readonly record struct Wild3BgmTrack(int Index, uint SectorOffset, uint S
     public long ByteLength => (long)SectorCount * Wild3BgmArchive.SectorBytes;
 }
 
+/// <summary>One entry of the retail EX File Music Box (<c>SCUS_972.03 0x002F10D0</c> track ID + <c>0x002E6894</c> label).</summary>
+/// <param name="Index">Zero-based Music Box order (0..59).</param>
+/// <param name="TrackId">Track index inside <c>BGM/WA3BGM.DAT</c> (0..125).</param>
+/// <param name="RetailLabel">ASCII-normalized label decoded from <c>SCUS_972.03</c> (e.g. <c>TITLE</c>, <c>FIELD_01</c>, <c>BATTLE_01</c>).</param>
+public readonly record struct Wild3MusicBoxEntry(int Index, int TrackId, string RetailLabel);
+
+/// <summary>Decoded stereo 16-bit PCM track with detected SPU-ADPCM loop sample bounds.</summary>
+public readonly record struct Wild3BgmDecoded(byte[] Pcm16Stereo, int LoopStartSample, int LoopEndSample, int SampleRate);
+
 /// <summary>
-/// Wild Arms 3's streaming music archive (<c>BGM/WA3BGM.DAT</c>): 126 stereo PS2 SPU2 ADPCM tracks indexed by
-/// the sector table at <c>0x002D2800</c> in <c>SCUS_972.03</c>, interleaved in 2048-byte (<c>0x800</c>) blocks per channel.
+/// Wild Arms 3's streaming music archive (<c>BGM/WA3BGM.DAT</c>): 126 stereo PS2 SPU2 ADPCM tracks indexed 1-to-1 by
+/// the sector table at <c>0x002D2800</c> in <c>SCUS_972.03</c>, interleaved in 2048-byte (<c>0x800</c>) blocks per channel,
+/// together with the 60-entry retail EX File Music Box table (<c>0x002F10D0</c> / <c>0x002E6894</c>).
 /// </summary>
 public sealed class Wild3BgmArchive
 {
@@ -34,8 +42,53 @@ public sealed class Wild3BgmArchive
     /// <summary>Virtual address of the 126-entry sector table in <c>SCUS_972.03</c>.</summary>
     public const uint SectorTableAddress = 0x002D2800;
 
+    /// <summary>Virtual address of the 60-entry <c>int16</c> Music Box track list (<c>-1</c>-terminated) in <c>SCUS_972.03</c>.</summary>
+    public const uint MusicBoxTableAddress = 0x002F10D0;
+
+    /// <summary>Virtual address of the 60-entry <c>uint32</c> Shift-JIS label pointer table for the Music Box in <c>SCUS_972.03</c>.</summary>
+    public const uint MusicBoxTitleTableAddress = 0x002E6894;
+
+    /// <summary>Base game flag set by <c>PlayBgm</c> (<c>SCUS_972.03 0x001A0600</c>/<c>0x001A0664</c>): <c>Flag[3968 + trackId] = 1</c>.</summary>
+    public const int MusicBoxUnlockFlagBase = 3968;
+
     /// <summary>Number of tracks in <c>BGM/WA3BGM.DAT</c>.</summary>
     public const int TrackCount = 126;
+
+    /// <summary>Retail Title Screen BGM (<c>0x002F10D0[0]</c>, <c>TITLE</c>, 74.9s).</summary>
+    public const int TitleTrack = 7;
+
+    /// <summary>Retail Filgaia Overworld on-foot BGM (<c>SCUS_972.03 0x00139F9C</c>/<c>0x0013A740</c>, <c>FIELD_01</c>).</summary>
+    public const int OverworldFootTrack = 9;
+
+    /// <summary>Retail Filgaia Overworld horseback BGM (<c>SCUS_972.03 0x001397C4</c>, <c>FIELD_03</c>).</summary>
+    public const int OverworldHorseTrack = 10;
+
+    /// <summary>Retail Filgaia Overworld Sandcraft BGM (<c>FIELD_03</c>).</summary>
+    public const int OverworldSandcraftTrack = 10;
+
+    /// <summary>Retail Filgaia Overworld Lombardia flight BGM (<c>SCUS_972.03 0x0013A220</c>, <c>FIELD_02</c>).</summary>
+    public const int OverworldLombardiaTrack = 58;
+
+    /// <summary>Retail default normal battle BGM (<c>SCUS_972.03 0x0016582C</c>, <c>BATTLE_01</c>).</summary>
+    public const int NormalBattleTrack = 85;
+
+    /// <summary>Retail ambush / pinched battle BGM (<c>SCUS_972.03 0x00165838</c>, <c>BATTLE_02</c>).</summary>
+    public const int AmbushBattleTrack = 84;
+
+    /// <summary>Retail boss &amp; Gunner's Heaven battle BGM (<c>SCUS_972.03 0x001657C8</c>/<c>0x00165814</c>, <c>BATTLE_03</c>).</summary>
+    public const int BossBattleTrack = 83;
+
+    /// <summary>Retail Sandcraft battle BGM (<c>SCUS_972.03 0x001657B4</c>, <c>BATTLE_07</c>).</summary>
+    public const int SandcraftBattleTrack = 75;
+
+    /// <summary>Retail Lombardia aerial battle BGM (<c>0x002F10D0[30]</c>, <c>BATTLE_08</c>).</summary>
+    public const int LombardiaBattleTrack = 76;
+
+    /// <summary>Retail battle victory fanfare BGM (<c>SCUS_972.03 0x0023465C</c>/<c>0x00234E24</c>, <c>BATTLE_10</c>).</summary>
+    public const int VictoryTrack = 28;
+
+    /// <summary>Retail party-defeat / Game Over BGM (<c>SCUS_972.03 0x0018A08C</c>, <c>BATTLE_11</c>).</summary>
+    public const int DefeatTrack = 29;
 
     /// <summary>Bytes per CD/DVD sector and per channel interleave block.</summary>
     public const int SectorBytes = 2048;
@@ -52,6 +105,11 @@ public sealed class Wild3BgmArchive
     /// <summary>All 126 tracks indexed by <c>SCUS_972.03</c>.</summary>
     public IReadOnlyList<Wild3BgmTrack> Tracks { get; }
 
+    /// <summary>All 60 retail EX File Music Box entries decoded from <c>SCUS_972.03 0x002F10D0</c> / <c>0x002E6894</c>.</summary>
+    public IReadOnlyList<Wild3MusicBoxEntry> MusicBoxEntries { get; }
+
+    private readonly Dictionary<int, string> _musicBoxLabels = [];
+
     public Wild3BgmArchive(byte[] executable, long archiveByteLength)
     {
         int tableOff = (int)(SectorTableAddress - Wild3Executable.LoadAddress + Wild3Executable.SegmentOffset);
@@ -67,12 +125,92 @@ public sealed class Wild3BgmArchive
             tracks[i] = new Wild3BgmTrack(i, start, count);
         }
         Tracks = tracks;
+        MusicBoxEntries = ReadMusicBoxEntries(executable, _musicBoxLabels);
     }
 
+    /// <summary>Returns the retail EX File Music Box label (e.g. <c>TITLE</c>, <c>FIELD_01</c>, <c>BATTLE_01</c>) for <paramref name="trackIndex"/>, or null if not listed.</summary>
+    public string? MusicBoxLabel(int trackIndex) =>
+        _musicBoxLabels.TryGetValue(trackIndex, out string? label) ? label : null;
+
     /// <summary>
-    /// Decodes up to <paramref name="maxSeconds"/> of track <paramref name="trackIndex"/> from
-    /// <paramref name="bgmStream"/> into 16-bit signed interleaved stereo PCM bytes.
+    /// Resolves the retail multi-form Final Boss (Beatrice) battle phase BGM (<c>SCUS_972.03 0x0029B780..0x0029B83C</c>),
+    /// or <c>-1</c> if <paramref name="formId"/> does not trigger a phase music change.
     /// </summary>
+    public static int BeatricePhaseTrack(int formId) => formId switch
+    {
+        120 => 69,
+        122 => 70,
+        124 => 71,
+        126 => 72,
+        128 => 67,
+        _ => -1,
+    };
+
+    private static IReadOnlyList<Wild3MusicBoxEntry> ReadMusicBoxEntries(byte[] executable, Dictionary<int, string> labels)
+    {
+        int idBase = (int)(MusicBoxTableAddress - Wild3Executable.LoadAddress + Wild3Executable.SegmentOffset);
+        int ptrBase = (int)(MusicBoxTitleTableAddress - Wild3Executable.LoadAddress + Wild3Executable.SegmentOffset);
+        if (idBase < 0 || ptrBase < 0 || idBase + 2 > executable.Length) return [];
+
+        var list = new List<Wild3MusicBoxEntry>(64);
+        for (int i = 0; i < 128; i++)
+        {
+            int idOff = idBase + i * 2;
+            if (idOff + 2 > executable.Length) break;
+            short trackId = BinaryPrimitives.ReadInt16LittleEndian(executable.AsSpan(idOff, 2));
+            if (trackId < 0) break;
+
+            string label = $"TRACK_{trackId:D3}";
+            int ptrOff = ptrBase + i * 4;
+            if (ptrOff + 4 <= executable.Length)
+            {
+                uint strVa = BinaryPrimitives.ReadUInt32LittleEndian(executable.AsSpan(ptrOff, 4));
+                if (strVa >= Wild3Executable.LoadAddress)
+                {
+                    int strOff = (int)(strVa - Wild3Executable.LoadAddress + Wild3Executable.SegmentOffset);
+                    if (strOff >= 0 && strOff < executable.Length)
+                    {
+                        string decoded = DecodeRetailSjisLabel(executable, strOff);
+                        if (decoded.Length > 0) label = decoded;
+                    }
+                }
+            }
+            list.Add(new Wild3MusicBoxEntry(i, trackId, label));
+            labels.TryAdd(trackId, label);
+        }
+        return list;
+    }
+
+    private static string DecodeRetailSjisLabel(byte[] data, int offset)
+    {
+        var sb = new StringBuilder(24);
+        int i = offset;
+        while (i < data.Length && data[i] != 0 && sb.Length < 64)
+        {
+            byte b0 = data[i++];
+            if (b0 < 0x80)
+            {
+                sb.Append((char)b0);
+                continue;
+            }
+            if (i >= data.Length) break;
+            byte b1 = data[i++];
+            if (b0 == 0x82 && b1 >= 0x4F && b1 <= 0x58)
+                sb.Append((char)('0' + (b1 - 0x4F)));
+            else if (b0 == 0x82 && b1 >= 0x60 && b1 <= 0x79)
+                sb.Append((char)('A' + (b1 - 0x60)));
+            else if (b0 == 0x82 && b1 >= 0x81 && b1 <= 0x9A)
+                sb.Append((char)('a' + (b1 - 0x81)));
+            else if (b0 == 0x81 && b1 == 0x51)
+                sb.Append('_');
+            else if (b0 == 0x81 && b1 == 0x40)
+                sb.Append(' ');
+            else if (b0 == 0x81 && b1 == 0x5B)
+                sb.Append('-');
+        }
+        return sb.ToString().Trim();
+    }
+
     /// <summary>Returns the exact duration in seconds of track <paramref name="trackIndex"/> from its stereo ADPCM sector count.</summary>
     public double TrackLengthSeconds(int trackIndex)
     {
@@ -89,6 +227,10 @@ public sealed class Wild3BgmArchive
         return total;
     }
 
+    /// <summary>
+    /// Decodes up to <paramref name="maxSeconds"/> of track <paramref name="trackIndex"/> from
+    /// <paramref name="bgmStream"/> into 16-bit signed interleaved stereo PCM bytes.
+    /// </summary>
     public byte[] DecodeTrackPcm16(Stream bgmStream, int trackIndex, int maxSeconds = 15) =>
         DecodeTrackWithLoop(bgmStream, trackIndex, maxSeconds).Pcm16Stereo;
 

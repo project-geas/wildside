@@ -581,6 +581,20 @@ public sealed class Wild3EventVm
             Wild3StageActorDef def = image.ActorDefinitions[eventIndex];
             _currentEventFlag0 = def.Flag0;
             _currentEventFlag1 = def.Flag1;
+            // Retail chest payload dispatch (SCUS_972.03 0x00178458..0x001784CC & 0x002255F0..0x00225650):
+            // ContactFlags bit 0x20 or Flags bit 0x80 populates Flag[2001]=1, V[126] (item ID or negative Gella), and V[3] (stack count).
+            if (def.IsChest)
+            {
+                if (_world is not null && 2001 < _world.ValueCount) _world[2001] = 1;
+                if (machine.Variables.Count > 126)
+                    machine.Variables[126] = def.ChestPayload < 0 ? def.ChestPayload : (def.ChestPayload & 0xFF);
+                if (machine.Variables.Count > 3 && def.ChestPayload >= 0)
+                    machine.Variables[3] = def.ChestPayload >> 8;
+            }
+            else if (_world is not null && 2001 < _world.ValueCount)
+            {
+                _world[2001] = 0;
+            }
         }
         machine.BeforeFetch = WrapLoopBeforeFetch;
         ScriptProgram program = image.ToEventProgram(name);
@@ -3910,28 +3924,51 @@ public sealed class Wild3EventVm
 
     private void OpPlayBgm(ScriptContext context)
     {
-        byte trackId = context.Reader.ReadByte();
-        ushort flags = context.Reader.ReadUInt16();
-        int fadeParam = (flags & 0xFF) > 0 ? Math.Clamp(flags & 0xFF, 0, 63) : 0;
-        if (trackId == 0)
+        // SCUS_972.03 0x001768A0..0x00176934 + 0x001A0480..0x001A0674:
+        // 3 operand bytes form 24-bit command word: b0 | (b1 << 8) | (b2 << 16).
+        // b0 == 0xFF reloads V[110]; (cmd & 0x00020000) != 0 records V[110] without playing;
+        // (cmd & 0x00EC0000) == 0 stores cmd into V[110]; b2 flags 0x80/0x08 stop and 0x40/0x20 fade out.
+        byte b0 = context.Reader.ReadByte();
+        byte b1 = context.Reader.ReadByte();
+        byte b2 = context.Reader.ReadByte();
+        int cmd = b0 | (b1 << 8) | (b2 << 16);
+        if (b0 == 0xFF)
         {
-            if (CurrentBgmId > 0) _previousBgmId = CurrentBgmId;
-            CurrentBgmId = 0;
-            context.Host.StopSound(new WildArmsSound(1, 0, 0, fadeParam));
+            int saved = Wild3World.StageBgmRegister < context.Variables.Count
+                ? context.Variables[Wild3World.StageBgmRegister]
+                : 0;
+            if (saved > 0) cmd = saved;
+            else if (_previousBgmId > 0) cmd = _previousBgmId;
         }
-        else if (trackId == 0xFF)
+
+        if ((cmd & 0x00020000) == 0 && cmd != 0xFF)
         {
-            if (_previousBgmId > 0)
+            int trackId = cmd & 0xFF;
+            bool isStop = (cmd & 0x00880000) != 0;
+            bool isFastFade = (cmd & 0x00400000) != 0;
+            bool isSlowFade = (cmd & 0x00200000) != 0;
+            if (isStop || isFastFade || isSlowFade || trackId == 0)
             {
-                CurrentBgmId = _previousBgmId;
-                context.Host.PlaySound(new WildArmsSound(1, _previousBgmId, 127, fadeParam));
+                if (CurrentBgmId > 0) _previousBgmId = CurrentBgmId;
+                CurrentBgmId = 0;
+                int fadeTicks = isFastFade ? 30 : isSlowFade ? 60 : (b1 > 0 ? Math.Clamp((int)b1, 0, 63) : 0);
+                context.Host.StopSound(new WildArmsSound(1, 0, 0, fadeTicks));
+            }
+            else if (trackId < Wild3BgmArchive.TrackCount)
+            {
+                if (CurrentBgmId > 0) _previousBgmId = CurrentBgmId;
+                CurrentBgmId = trackId;
+                _world?.UnlockMusicBoxTrack(trackId);
+                context.Host.PlaySound(new WildArmsSound(1, trackId, 127, b1 > 0 ? Math.Clamp((int)b1, 0, 63) : 0));
             }
         }
-        else
+
+        if ((cmd & 0x00EC0000) == 0 && (cmd & 0xFF) != 0 && (cmd & 0xFF) != 0xFF)
         {
-            if (CurrentBgmId > 0) _previousBgmId = CurrentBgmId;
-            CurrentBgmId = trackId;
-            context.Host.PlaySound(new WildArmsSound(1, trackId, 127, fadeParam));
+            if (Wild3World.StageBgmRegister < context.Variables.Count)
+                context.Variables[Wild3World.StageBgmRegister] = cmd;
+            if (_world is not null && Wild3World.StageBgmRegister < _world.ScriptRegisters.Count)
+                _world.ScriptRegisters[Wild3World.StageBgmRegister] = cmd;
         }
     }
 

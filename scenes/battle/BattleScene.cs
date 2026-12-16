@@ -1409,6 +1409,19 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
     private int _activeMember;
     private AudioDirector? _audio;
     private int _currentBgmTrack = -1;
+    private int _lastPlayedBgmTrack = -1;
+
+    /// <summary>Active battle combat BGM track ID (restored on Gimel Coin retry), or -1 if preserving stage BGM (<c>V[111] == 255</c>).</summary>
+    public int CurrentBgmTrack => _currentBgmTrack;
+
+    /// <summary>Most recent BGM track ID played by this battle scene (battle, phase shift, victory, or defeat), or -1 if unchanged.</summary>
+    public int LastPlayedBgmTrack => _lastPlayedBgmTrack;
+
+    /// <summary>Most recent monster ID whose per-monster <c>BTL/BTLMON.BIN</c> <c>SShd</c> SFX clip played, or -1 if none.</summary>
+    public int LastMonsterSfxId { get; private set; } = -1;
+
+    /// <summary>Most recent action ID whose per-action <c>BTL/BTLODT.BIN</c> + <c>BTL/BTLSE.BIN</c> <c>SShd</c> SFX clip played, or -1 if none.</summary>
+    public int LastActionSfxId { get; private set; } = -1;
     private Node3D? _retailArenaNode;
     private CommandExecutor<Wild3Battle, Wild3BattleRoundAction>? _combatExecutor;
     private IReadOnlyList<string> _lastExecutedRoundLog = [];
@@ -2240,7 +2253,12 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
         _retailCameraShots = _content.LoadBattleCameraShots(monsterIds[0]);
         _retailCameraShotIndex = 0;
         _queuedCommands.Clear();
-        PlayBgmTrack(Battle.IsBossBattle ? 12 : 10);
+        int currentStageTrack = -1;
+        if (_audio is { MusicKey: string key } && key.StartsWith("bgm:", StringComparison.Ordinal) && int.TryParse(key.AsSpan(4), out int parsedTrack))
+            currentStageTrack = parsedTrack;
+        int battleTrack = _content.World.ResolveBattleBgm(Battle, currentStageTrack);
+        _currentBgmTrack = battleTrack;
+        if (battleTrack >= 0) PlayBgmTrack(battleTrack, updateCombatTrack: true);
         string initTag = Battle.Initiative switch
         {
             Wild3EncounterInitiative.Preemptive => "PREEMPTIVE STRIKE! ",
@@ -2353,7 +2371,11 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
     private string FormatVictoryText(string actionText)
     {
         if (Battle is not { } battle) return actionText;
-        PlayBgmTrack(11);
+        int victoryTrack = _content.World.ResolveVictoryBgm();
+        if (victoryTrack >= 0)
+            PlayBgmTrack(victoryTrack, updateCombatTrack: false);
+        else if (victoryTrack == -1)
+            _audio?.StopMusic();
         var lines = new List<string>
         {
             $"{actionText} VICTORY! [Grade {battle.BattleGrade}]",
@@ -2563,7 +2585,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                             ? (res.Magnitude > 0 ? $"+{res.Magnitude} {spell.Name.ToUpperInvariant()}" : spell.Name.ToUpperInvariant())
                             : (res.Magnitude > 0 ? $"-{res.Magnitude} {spell.Name.ToUpperInvariant()}" : spell.Name.ToUpperInvariant());
                         ShowDamagePopup(popText, popCol);
-                        PlayBattleSfx(1);
+                        PlayActionSfx(Wild3Catalog.ArcanaActionId(spell.Kind), fallbackBattleSfx: 0x2006);
                         if (battle.Outcome == Wild3BattleOutcome.Victory) _logLabel.Text = FormatVictoryText(res.Summary);
                         else { EnsureLivingTarget(); CounterAttack(res.Summary); AdvanceMember(); }
                     }
@@ -2676,6 +2698,8 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
         }
         if (retDmg > 0 && !battle.LastAttackEvaded && _content is not null && _activeMember >= 0 && _activeMember < _content.World.Party.Count)
         {
+            if (battle.LastEnemyActionId < 0 || !PlayActionSfx(battle.LastEnemyActionId, fallbackBattleSfx: -1))
+                PlayMonsterSfx(battle.Enemies[attacker].MonsterId, slot: 0, fallbackBattleSfx: 2);
             int hIdx = DrifterMeshIndex(_content.World.Party[_activeMember].Name);
             if (_drifterClipTimer[hIdx] > 0.05f)
             {
@@ -2692,7 +2716,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
         string poisonText = poisonDmg > 0 ? $" (Poison -{poisonDmg})" : "";
         if (battle.Outcome == Wild3BattleOutcome.Defeat)
         {
-            _audio?.StopMusic();
+            PlayBgmTrack(Wild3BgmArchive.DefeatTrack, updateCombatTrack: false);
             int coins = _content?.World.GetItemCount(Wild3ItemIds.GimelCoin) ?? 0;
             _logLabel.Text = coins > 0 ? $"DEFEAT! Press Circle to retry with Gimel Coin ({coins} left)." : "DEFEAT! Press Circle to exit.";
         }
@@ -3420,20 +3444,22 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                     Wild3ArcanaOutcome res = battle.ExecuteArcanaSpell(step.ActorIndex, spell, tgt, allyIndex: allyIdx);
                     if (res.Succeeded)
                     {
+                        int arcanaActionId = Wild3Catalog.ArcanaActionId(spell.Kind);
                         if (res.IsHeal)
                         {
                             string healPop = res.Magnitude > 0 ? $"+{res.Magnitude} HP" : spell.Name.ToUpperInvariant();
                             ShowProjectedPopup(healPop, new Color(0.35f, 0.96f, 0.55f), _cfPartyPos[Math.Clamp(DrifterMeshIndex(_content.World.Party[allyIdx].Name), 0, 3)]);
-                            PlayBattleSfx(1);
+                            PlayActionSfx(arcanaActionId, fallbackBattleSfx: 0x2006);
                         }
                         else if (res.Magnitude > 0)
                         {
+                            PlayActionSfx(arcanaActionId, fallbackBattleSfx: 0x2006);
                             TriggerEnemyHitFx(tgt, res.Magnitude, battle.LastElementalAffinity == Wild3Affinity.Weak, res.Summary);
                         }
                         else
                         {
                             ShowProjectedPopup(spell.Name.ToUpperInvariant(), new Color(0.55f, 0.88f, 1f), tPos);
-                            PlayBattleSfx(1);
+                            PlayActionSfx(arcanaActionId, fallbackBattleSfx: 0x2006);
                         }
                         _logLabel.Text = res.Summary;
                     }
@@ -3727,7 +3753,14 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
             else if (dmg > 0)
             {
                 ShowProjectedPopup($"-{dmg}", new Color(1.0f, 0.36f, 0.28f), vPos);
-                PlayBattleSfx(2);
+                if (battle.LastEnemyActionId >= 0 && PlayActionSfx(battle.LastEnemyActionId, fallbackBattleSfx: -1))
+                {
+                    // Played exact per-action BTLODT/BTLSE SShd SFX.
+                }
+                else
+                {
+                    PlayMonsterSfx(en.MonsterId, slot: 0, fallbackBattleSfx: 2);
+                }
                 if (vMeshIdx >= 0 && vMeshIdx < 4)
                 {
                     _drifterClip[vMeshIdx] = Wild3DrifterBattleClip.Hurt;
@@ -3762,7 +3795,16 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
             Vector3 sPos = battle.LastTransformedEnemyIndex < _cfEnemyPos.Count ? _cfEnemyPos[battle.LastTransformedEnemyIndex] : new Vector3(0f, 0f, EnemyLine);
             ShowProjectedPopup($"FORM {battle.LastTransformedFormIndex + 1}!", new Color(1f, 0.85f, 0.28f), sPos);
             ShowActionName($"{shifted.Name}: FORM {battle.LastTransformedFormIndex + 1}!");
-            PlayBattleSfx(2);
+            PlayMonsterSfx(shifted.MonsterId, slot: 2, fallbackBattleSfx: 2);
+            int phaseTrack = Wild3BgmArchive.BeatricePhaseTrack(shifted.MonsterId);
+            if (phaseTrack < 0 && shifted.Name.Contains("Beatrice", StringComparison.OrdinalIgnoreCase))
+                phaseTrack = Wild3BgmArchive.BeatricePhaseTrack(120 + battle.LastTransformedFormIndex * 2);
+            if (phaseTrack >= 0)
+            {
+                if (Wild3World.BattleBgmRegister < _content.World.ScriptRegisters.Count)
+                    _content.World.ScriptRegisters[Wild3World.BattleBgmRegister] = phaseTrack;
+                PlayBgmTrack(phaseTrack, updateCombatTrack: true);
+            }
             if (_impactBurst3D is not null)
             {
                 _impactBurst3D.Position = sPos + new Vector3(0f, 5.2f, 0f);
@@ -3779,7 +3821,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
         if (Battle is not { } battle || enemyIdx < 0 || enemyIdx >= battle.Enemies.Count) return;
         Vector3 ePos = enemyIdx < _cfEnemyPos.Count ? _cfEnemyPos[enemyIdx] : new Vector3(0f, 0f, EnemyLine);
         ShowProjectedPopup(critical ? $"CRIT {dmg}!" : $"{dmg}", critical ? new Color(1f, 0.88f, 0.22f) : new Color(1f, 0.96f, 0.78f), ePos);
-        PlayBattleSfx(critical ? 2 : 1);
+        PlayMonsterSfx(battle.Enemies[enemyIdx].MonsterId, slot: 1, fallbackBattleSfx: critical ? 2 : 1);
         if (_impactBurst3D is not null)
         {
             _impactBurst3D.Position = ePos + new Vector3(0f, 4.8f, 0f);
@@ -4106,7 +4148,10 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
             if (battle.Outcome == Wild3BattleOutcome.Victory)
                 _logLabel.Text = FormatVictoryText(summary);
             else if (battle.Outcome == Wild3BattleOutcome.Defeat)
+            {
+                PlayBgmTrack(Wild3BgmArchive.DefeatTrack, updateCombatTrack: false);
                 _logLabel.Text = $"{summary} Party defeated...";
+            }
             else
                 _logLabel.Text = string.Join("  ", log.Count > 2 ? [log[^2], log[^1]] : log);
             RefreshView();
@@ -5001,9 +5046,11 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
         new(0.45f, 0.72f, 0.96f), new(0.38f, 0.88f, 0.62f),
     ];
 
-    private void PlayBgmTrack(int trackIndex)
+    private void PlayBgmTrack(int trackIndex, bool updateCombatTrack = true)
     {
-        _currentBgmTrack = trackIndex;
+        if (updateCombatTrack) _currentBgmTrack = trackIndex;
+        _lastPlayedBgmTrack = trackIndex;
+        _content.World.UnlockMusicBoxTrack(trackIndex);
         if (_content.LoadBgmTrack(trackIndex, maxSeconds: 0) is not { } bgm) return;
         _audio?.PlayMusic(bgm, $"bgm:{trackIndex}", _content.EffectiveBgmVolumeLinear);
     }
@@ -5062,6 +5109,32 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
     {
         if (_content.LoadBattleSfxClip(clipIndex) is not { } clip) return;
         _audio?.PlaySound(clip, volume: _content.EffectiveSfxVolumeLinear);
+    }
+
+    /// <summary>Plays the monster's own retail <c>BTL/BTLMON.BIN</c> + <c>BTL/BTLSE.BIN</c> <c>SShd</c> SFX clip, falling back to <paramref name="fallbackBattleSfx"/>.</summary>
+    public bool PlayMonsterSfx(int monsterId, int slot = 0, int fallbackBattleSfx = 0)
+    {
+        if (monsterId >= 0 && _content.LoadMonsterSfxClip(monsterId, slot) is { } clip)
+        {
+            LastMonsterSfxId = monsterId;
+            _audio?.PlaySound(clip, volume: _content.EffectiveSfxVolumeLinear);
+            return true;
+        }
+        if (fallbackBattleSfx >= 0) PlayBattleSfx(fallbackBattleSfx);
+        return false;
+    }
+
+    /// <summary>Plays an action's own retail <c>BTL/BTLODT.BIN</c> + <c>BTL/BTLSE.BIN</c> <c>SShd</c> SFX clip, falling back to <paramref name="fallbackBattleSfx"/>.</summary>
+    public bool PlayActionSfx(int actionId, int fallbackBattleSfx = 0x2006)
+    {
+        if (actionId >= 0 && _content.LoadBattleActionSfxClip(actionId) is { } clip)
+        {
+            LastActionSfxId = actionId;
+            _audio?.PlaySound(clip, volume: _content.EffectiveSfxVolumeLinear);
+            return true;
+        }
+        if (fallbackBattleSfx >= 0) PlayBattleSfx(fallbackBattleSfx);
+        return false;
     }
 
     public override void _Process(double delta)

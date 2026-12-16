@@ -2199,7 +2199,7 @@ public partial class StageContracts : Node
             {
                 byte[] sysBytes = File.ReadAllBytes(Path.Combine(root, "disc", Wild3SfxBank.File));
                 var sysBank = new Wild3SfxBank(sysBytes);
-                if (!sysBank.HasSshd || sysBank.Tracks.Count != 126 || sysBank.ToneCount != 168 || sysBank.CountValidBdToneOffsets() != 168)
+                if (!sysBank.HasSshd || sysBank.Tracks.Count != 127 || sysBank.ToneCount != 168 || sysBank.CountValidBdToneOffsets() != 168)
                     throw new InvalidOperationException($"SYS/SYS.BIN SShd mismatch: has={sysBank.HasSshd}, tracks={sysBank.Tracks.Count}, tones={sysBank.ToneCount}, valid={sysBank.CountValidBdToneOffsets()}.");
                 byte[] itemFanfare = sysBank.DecodeTrackPcm16(0x0B);
                 byte[] keyItemFanfare = sysBank.DecodeTrackPcm16(0x0C);
@@ -2211,7 +2211,7 @@ public partial class StageContracts : Node
                     program, Wild3SfxBank.StageSfxTableAddress, Wild3SfxBank.StageSfxBankCount,
                     stgSe, stgSe.Length, Wild3SfxBank.FieldSharedBankIndex, Wild3SfxBank.FieldSharedSshdAddress)
                     ?? throw new InvalidOperationException("Failed to load STG/STGSE.BIN[104] with SCUS_972.03 0x0044BA3C SShd.");
-                if (!fieldShared.HasSshd || fieldShared.Tracks.Count != 72 || fieldShared.ToneCount != 97 || fieldShared.CountValidBdToneOffsets() != 97)
+                if (!fieldShared.HasSshd || fieldShared.Tracks.Count != 73 || fieldShared.ToneCount != 97 || fieldShared.CountValidBdToneOffsets() != 97)
                     throw new InvalidOperationException($"Field shared SShd mismatch: tracks={fieldShared.Tracks.Count}, tones={fieldShared.ToneCount}, valid={fieldShared.CountValidBdToneOffsets()}.");
                 if (fieldShared.DecodeTrackPcm16(0x08).Length == 0 || fieldShared.DecodeTrackPcm16(0x41).Length == 0)
                     throw new InvalidOperationException("Field shared SShd tracks 0x4008 (quake) / 0x4041 (shatter) produced empty PCM.");
@@ -2225,9 +2225,9 @@ public partial class StageContracts : Node
                     program, Wild3SfxBank.BattleSfxTableAddress, Wild3SfxBank.BattleSfxBankCount,
                     btlSe, btlSe.Length, Wild3SfxBank.BattleMagicBankIndex, Wild3SfxBank.BattleMagicSshdAddress)
                     ?? throw new InvalidOperationException("Failed to load BTL/BTLSE.BIN[4] with SCUS_972.03 0x0044DA1C SShd.");
-                if (btlCore.Tracks.Count != 45 || btlCore.ToneCount != 112 || btlCore.CountValidBdToneOffsets() != 112)
+                if (btlCore.Tracks.Count != 46 || btlCore.ToneCount != 112 || btlCore.CountValidBdToneOffsets() != 112)
                     throw new InvalidOperationException($"Battle core SShd mismatch: tracks={btlCore.Tracks.Count}, tones={btlCore.ToneCount}, valid={btlCore.CountValidBdToneOffsets()}.");
-                if (btlMagic.Tracks.Count != 24 || btlMagic.ToneCount != 44 || btlMagic.CountValidBdToneOffsets() != 44)
+                if (btlMagic.Tracks.Count != 25 || btlMagic.ToneCount != 44 || btlMagic.CountValidBdToneOffsets() != 44)
                     throw new InvalidOperationException($"Battle magic SShd mismatch: tracks={btlMagic.Tracks.Count}, tones={btlMagic.ToneCount}, valid={btlMagic.CountValidBdToneOffsets()}.");
                 if (btlCore.DecodeTrackPcm16(0).Length == 0 || btlMagic.DecodeTrackPcm16(7).Length == 0)
                     throw new InvalidOperationException("Battle core/magic SShd synthesis produced empty PCM.");
@@ -2257,9 +2257,204 @@ public partial class StageContracts : Node
                     throw new InvalidOperationException($"Expected >=130 disc-wide stage SShd+STGSE banks with 100% valid BD tone offsets, got {stageSshdBanks}.");
             }
 
+            // Retail 422-chest trigger contract (SCUS_972.03 0x00178458: Header[1] +0x10 -> V[126], V[3], Flag[2001]) & all 20 retail Millennium Puzzles (d39.bin slices 438..477).
+            {
+                int totalChests = 0, itemChests = 0, gellaChests = 0;
+                foreach (Wild3EventImage img in eventData.Images)
+                {
+                    foreach (Wild3StageActorDef def in img.ActorDefinitions)
+                    {
+                        if (!def.IsChest) continue;
+                        totalChests++;
+                        if (def.ChestPayload >= 0) itemChests++;
+                        else gellaChests++;
+                    }
+                }
+                if (totalChests < 400 || itemChests < 350 || gellaChests < 40)
+                    throw new InvalidOperationException($"Disc-wide chest count mismatch: total={totalChests}, item={itemChests}, gella={gellaChests}.");
+
+                var cat = new Wild3Catalog(program);
+                void VerifyChest(int stgIdx, int evId, int expectedItemId, int expectedItemDelta, int expectedGellaDelta)
+                {
+                    Wild3EventImage img = eventData.Images[stgIdx];
+                    Wild3StageActorDef def = img.ActorDefinitions[evId];
+                    var w = new Wild3World(8192) { ExperienceTable = executable.ExperienceTable };
+                    if (def.Flag0 >= 0) w[def.Flag0] = 1;
+                    int beforeItem = expectedItemId >= 0 ? w.GetItemCount(expectedItemId) : 0;
+                    int beforeGella = w.Gella;
+                    var vm = new Wild3EventVm(w, catalog: cat, itemRecords: executable.ItemRecords);
+                    var host = new PrologueProbeHost(w, _ => { });
+                    ScriptMachine m = vm.Create(host, 512, 2048);
+                    vm.Start(m, img, evId, $"stg{stgIdx}");
+                    m.Variables[Wild3EventVm.TriggerToolRegister] = Wild3EventVm.TriggerInteractionAction;
+                    for (int step = 0; step < 60; step++)
+                    {
+                        vm.TickActiveHooks(host);
+                        if (m.Status == ScriptStatus.Waiting) vm.ClearWait();
+                        m.Run();
+                    }
+                    if (expectedItemId >= 0 && w.GetItemCount(expectedItemId) - beforeItem != expectedItemDelta)
+                        throw new InvalidOperationException($"Chest stg{stgIdx} ev{evId} expected item #{expectedItemId} +{expectedItemDelta}, got +{w.GetItemCount(expectedItemId) - beforeItem}.");
+                    if (expectedGellaDelta > 0 && w.Gella - beforeGella != expectedGellaDelta)
+                        throw new InvalidOperationException($"Chest stg{stgIdx} ev{evId} expected +{expectedGellaDelta}G, got +{w.Gella - beforeGella}G.");
+                    if (def.Flag1 >= 0 && w[def.Flag1] == 0)
+                        throw new InvalidOperationException($"Chest stg{stgIdx} ev{evId} did not set opened flag {def.Flag1}.");
+                }
+
+                VerifyChest(14, 221, -1, 0, 400);    // d01.bin: 400 Gella
+                VerifyChest(14, 242, 0x89, 1, 0);    // d01.bin: Wolf Idol
+                VerifyChest(15, 54, 0x03, 2, 0);     // d02.bin: 2x Revive Fruit (multi-quantity payload 0x0203)
+                VerifyChest(51, 666, 0x45, 1, 0);    // d39.bin Puzzle #1: Cait's Boots
+                VerifyChest(51, 704, 0x39, 1, 0);    // d39.bin Puzzle #20: Gunstar Sign
+
+                var puzzleMap = new Wild3Map(Path.Combine(root, "disc", Wild3Map.File), executable);
+                Wild3EventImage d39Img = eventData.Images[Wild3MillenniumPuzzle.RetailStageIndex];
+                int totalPuzzleBlocks = 0;
+                for (int p = 0; p < Wild3MillenniumPuzzle.PuzzleCount; p++)
+                {
+                    Wild3MillenniumPuzzle pz = Wild3MillenniumPuzzle.FromRetailDisc(p, puzzleMap, d39Img, cat);
+                    if (!pz.IsRetailDiscLayout || pz.RemainingBlocks <= 0 || pz.RewardItemId < 0)
+                        throw new InvalidOperationException($"Retail Millennium Puzzle #{p + 1} failed disc decode.");
+                    totalPuzzleBlocks += pz.RemainingBlocks;
+                    if (p == 0 && (pz.RemainingBlocks != 36 || pz.RewardItemName != "Cait's Boots"))
+                        throw new InvalidOperationException($"Millennium Puzzle #1 mismatch: blocks={pz.RemainingBlocks}, reward={pz.RewardItemName}.");
+                    if (p == 19 && (pz.RemainingBlocks != 16 || pz.RewardItemName != "Gunstar Sign"))
+                        throw new InvalidOperationException($"Millennium Puzzle #20 mismatch: blocks={pz.RemainingBlocks}, reward={pz.RewardItemName}.");
+                }
+                if (totalPuzzleBlocks != 489)
+                    throw new InvalidOperationException($"Expected 489 retail colored blocks across all 20 Millennium Puzzles, got {totalPuzzleBlocks}.");
+            }
+
             // Retail Event VM Hooks & Subsystems: verify SCUS_972.03 ItemRecords Flags1 key-item bit (0x40, read by Hook 2129 at 0x1B7D50).
             if ((executable.ItemRecords[0].Flags1 & 0x40) != 0 || (executable.ItemRecords[95].Flags1 & 0x40) == 0)
                 throw new InvalidOperationException("SCUS_972.03 item table key-item bit (Flags1 & 0x40) mismatch for Heal Berry (0) vs Migrant Seal (95).");
+
+            // Retail BGM routing (SCUS_972.03 0x001768A0, 0x001A0480, 0x00165740, 0x00164B30, 0x00139790, 0x00234628, 0x0029B780).
+            {
+                var bgmWorld = new Wild3World(Wild3World.RetailFlagCount);
+                if (bgmWorld.ResolveOverworldBgm(Wild3Transport.Foot) != 9
+                    || bgmWorld.ResolveOverworldBgm(Wild3Transport.Horse) != 10
+                    || bgmWorld.ResolveOverworldBgm(Wild3Transport.Sandcraft) != 10
+                    || bgmWorld.ResolveOverworldBgm(Wild3Transport.Lombardia) != 58)
+                    throw new InvalidOperationException("ResolveOverworldBgm did not return retail tracks 9/10/10/58.");
+                bgmWorld[Wild3World.OverworldLateStateBgmFlag] = 1;
+                if (bgmWorld.ResolveOverworldBgm(Wild3Transport.Foot) != -1)
+                    throw new InvalidOperationException("Flag[128]=1 without Flag[2474]=1 must suppress Overworld BGM.");
+                bgmWorld[Wild3World.OverworldBgmOverrideFlag] = 1;
+                if (bgmWorld.ResolveOverworldBgm(Wild3Transport.Lombardia) != 58)
+                    throw new InvalidOperationException("Flag[2474]=1 must restore Overworld BGM selection.");
+
+                var dummyEnemy = new Wild3Enemy("Gob", 1, 100, 10, 5, 10, 10, 0, 0, 10, 10);
+                var normalBattle = new Wild3Battle(0, bgmWorld, [dummyEnemy], isBossBattle: false, initiative: Wild3EncounterInitiative.Normal);
+                var ambushBattle = new Wild3Battle(0, bgmWorld, [dummyEnemy], isBossBattle: false, initiative: Wild3EncounterInitiative.Ambush);
+                var bossBattle = new Wild3Battle(0, bgmWorld, [dummyEnemy], isBossBattle: true);
+                if (bgmWorld.ResolveBattleBgm(normalBattle) != 85
+                    || bgmWorld.ResolveBattleBgm(ambushBattle) != 84
+                    || bgmWorld.ResolveBattleBgm(bossBattle) != 83)
+                    throw new InvalidOperationException("ResolveBattleBgm default tracks did not match retail 85/84/83.");
+                bgmWorld.UnlockTransport(Wild3Transport.Sandcraft);
+                bgmWorld.SetTransport(Wild3Transport.Sandcraft);
+                var scBattle = new Wild3Battle(0, bgmWorld, [dummyEnemy], isBossBattle: false);
+                bgmWorld.UnlockTransport(Wild3Transport.Lombardia);
+                bgmWorld.SetTransport(Wild3Transport.Lombardia);
+                var lombBattle = new Wild3Battle(0, bgmWorld, [dummyEnemy], isBossBattle: false);
+                bgmWorld.SetTransport(Wild3Transport.Foot);
+                if (bgmWorld.ResolveBattleBgm(scBattle) != 75 || bgmWorld.ResolveBattleBgm(lombBattle) != 76)
+                    throw new InvalidOperationException("ResolveBattleBgm vehicle tracks did not match retail 75/76.");
+                bgmWorld.ScriptRegisters[Wild3World.BattleBgmRegister] = 82;
+                if (bgmWorld.ResolveBattleBgm(normalBattle) != 82)
+                    throw new InvalidOperationException("V[111] battle BGM override failed.");
+                bgmWorld.ScriptRegisters[Wild3World.BattleBgmRegister] = 255;
+                if (bgmWorld.ResolveBattleBgm(normalBattle, currentPlayingTrack: 24) != -1
+                    || bgmWorld.ScriptRegisters[Wild3World.BattleBgmRegister] != 24)
+                    throw new InvalidOperationException("V[111]==255 must keep current stage BGM (-1) and record current track.");
+                bgmWorld.ScriptRegisters[Wild3World.BattleBgmRegister] = 0;
+
+                if (bgmWorld.ResolveVictoryBgm() != 28)
+                    throw new InvalidOperationException("Default victory BGM must be retail track 28.");
+                bgmWorld.ScriptRegisters[Wild3World.VictoryBgmRegister] = 254;
+                if (bgmWorld.ResolveVictoryBgm() != -2)
+                    throw new InvalidOperationException("V[109]==254 must keep current BGM (-2).");
+                bgmWorld.ScriptRegisters[Wild3World.VictoryBgmRegister] = 255;
+                if (bgmWorld.ResolveVictoryBgm() != -1)
+                    throw new InvalidOperationException("V[109]==255 must stop BGM silently (-1).");
+                if (Wild3BgmArchive.BeatricePhaseTrack(120) != 69 || Wild3BgmArchive.BeatricePhaseTrack(122) != 70
+                    || Wild3BgmArchive.BeatricePhaseTrack(124) != 71 || Wild3BgmArchive.BeatricePhaseTrack(126) != 72
+                    || Wild3BgmArchive.BeatricePhaseTrack(128) != 67)
+                    throw new InvalidOperationException("Beatrice phase BGM table did not match SCUS_972.03 0x0029B780..0x0029B83C.");
+
+                // Op 0x1B (OpPlayBgm): play track 24 -> V[110]=24 & Flag[3968+24]=1; fast fade (b2=0x40) -> StopSound(pan=30) keeping V[110]; 0xFF -> reloads V[110]=24; b2=0x02 -> records V[110] silently.
+                byte[] bgmScript =
+                [
+                    0x1B, 24, 0x00, 0x00,
+                    0x1B, 0x00, 0x00, 0x40,
+                    0x1B, 0xFF, 0x00, 0x00,
+                    0x1B, 26, 0x00, 0x02,
+                    0x02,
+                ];
+                var bgmHost = new Wild3Host(bgmWorld, null, null, null, [], []);
+                var bgmVm = new Wild3EventVm(world: bgmWorld);
+                ScriptMachine bgmMach = bgmVm.Create(bgmHost);
+                bgmMach.Start(new ScriptProgram("bgm_test", "event", 0, bgmScript, [0], 0), 0);
+                bgmMach.Run();
+                if (!bgmWorld.IsMusicBoxTrackUnlocked(24))
+                    throw new InvalidOperationException("OpPlayBgm(24) did not set Flag[3968+24].");
+                if (bgmHost.PlayedSounds.Count != 2 || bgmHost.PlayedSounds[0].Sound != 24 || bgmHost.PlayedSounds[1].Sound != 24)
+                    throw new InvalidOperationException($"OpPlayBgm expected 2 plays of track 24 (initial + 0xFF restore), got {bgmHost.PlayedSounds.Count}.");
+                if (bgmHost.StoppedSounds.Count != 1 || bgmHost.StoppedSounds[0].Bank != 1 || bgmHost.StoppedSounds[0].Pan != 30)
+                    throw new InvalidOperationException("OpPlayBgm fast fade-out (b2=0x40) did not emit StopSound(bank=1, pan=30).");
+                if (bgmWorld.ScriptRegisters[Wild3World.StageBgmRegister] != 0x02001A)
+                    throw new InvalidOperationException($"OpPlayBgm silent-store (b2=0x02) wrote V[110]=0x{bgmWorld.ScriptRegisters[Wild3World.StageBgmRegister]:X}, expected 0x02001A.");
+
+                // Post-battle stage BGM restore (SCUS_972.03 0x00164B30..0x00164B84).
+                bgmWorld[Wild3World.BattleStartedFlag] = 1;
+                bgmWorld[Wild3World.StageBgmRestoreSuppressFlag] = 1;
+                if (bgmWorld.ConsumeStageBgmRestoreAfterBattle() != -1 || bgmWorld[Wild3World.StageBgmRestoreSuppressFlag] != 0 || bgmWorld[Wild3World.BattleStartedFlag] != 0)
+                    throw new InvalidOperationException("Flag[2036]=1 must suppress stage BGM restore and clear Flag[2036] & Flag[2043].");
+                bgmWorld.ScriptRegisters[Wild3World.StageBgmRegister] = 24;
+                if (bgmWorld.ConsumeStageBgmRestoreAfterBattle() != 24)
+                    throw new InvalidOperationException("ConsumeStageBgmRestoreAfterBattle must return V[110]=24 when unsuppressed.");
+            }
+
+            // Retail per-monster (BTL/BTLMON.BIN sub[0..3] + sub[7]+324..330 -> BTL/BTLSE.BIN) & per-action (BTL/BTLODT.BIN + BTL/BTLSE.BIN) SShd SFX banks.
+            {
+                string monSfxPath = Path.Combine(root, "disc", Wild3MonsterArchive.File);
+                string odtSfxPath = Path.Combine(root, "disc", Wild3BattleArenaArchive.BattleObjectFile);
+                string btlSeSfxPath = Path.Combine(root, "disc", Wild3SfxBank.BattleSfxFile);
+                using FileStream monFs = File.OpenRead(monSfxPath);
+                using FileStream odtFs = File.OpenRead(odtSfxPath);
+                using FileStream seFs = File.OpenRead(btlSeSfxPath);
+                var monArc = new Wild3MonsterArchive(program, monFs.Length);
+                int totalMonBanks = 0;
+                for (int mid = 0; mid < Wild3MonsterArchive.EntryCount; mid++)
+                    totalMonBanks += monArc.ReadSfxBankRefs(monFs, mid).Count;
+                if (totalMonBanks != 825)
+                    throw new InvalidOperationException($"Expected 825 retail monster SShd banks across 440 monsters, got {totalMonBanks}.");
+
+                // Synthesize Monster 10 slot 0 (BTLSE[89]) and Monster 360 Beatrice slot 2 (BTLSE[88]) to non-empty 16-bit PCM.
+                Wild3SfxBank mon10Bank = monArc.LoadSfxBank(monFs, seFs, seFs.Length, program, 10, 0)
+                    ?? throw new InvalidOperationException("Failed to load Monster 10 slot 0 SShd bank.");
+                byte[] mon10Pcm = mon10Bank.DecodeTrackPcm16(0);
+                if (!mon10Bank.HasSshd || mon10Pcm.Length < 2000)
+                    throw new InvalidOperationException($"Monster 10 slot 0 SShd synthesized only {mon10Pcm.Length} bytes.");
+                Wild3SfxBank mon360Bank = monArc.LoadSfxBank(monFs, seFs, seFs.Length, program, 360, 2)
+                    ?? throw new InvalidOperationException("Failed to load Monster 360 (Beatrice) slot 2 SShd bank.");
+                byte[] mon360Pcm = mon360Bank.DecodeTrackPcm16(0);
+                if (!mon360Bank.HasSshd || mon360Pcm.Length < 2000)
+                    throw new InvalidOperationException($"Monster 360 slot 2 SShd synthesized only {mon360Pcm.Length} bytes.");
+
+                // ActionRecord 25 (Arcana): EffectId=40 -> BTLODT[0], SfxBankId=7 -> BTLSE[7], live SShd PCM.
+                Wild3ActionRecord act25 = executable.Action(25)
+                    ?? throw new InvalidOperationException("Missing ActionRecord 25.");
+                if (act25.BattleEffectOdtIndex != 0 || act25.SfxBankId != 7)
+                    throw new InvalidOperationException($"ActionRecord 25 expected ODT=0 SE=7, got ODT={act25.BattleEffectOdtIndex} SE={act25.SfxBankId}.");
+                Wild3SfxBank act25Bank = Wild3BattleArenaArchive.LoadBattleEffectSfxBank(
+                    program, odtFs, odtFs.Length, seFs, seFs.Length, act25.BattleEffectOdtIndex, act25.SfxBankId)
+                    ?? throw new InvalidOperationException("Failed to load ActionRecord 25 BTLODT[0]+BTLSE[7] SShd bank.");
+                byte[] act25Pcm = act25Bank.DecodeTrackPcm16(0);
+                if (!act25Bank.HasSshd || act25Pcm.Length < 2000)
+                    throw new InvalidOperationException($"ActionRecord 25 SShd synthesized only {act25Pcm.Length} bytes.");
+            }
 
             GD.Print($"STAGE_CONTRACTS_OK: {stages.Count} stage modules and the event data header read from the installed disc; "
                 + $"{scriptHeaders.Count} script headers and {programGroups.Count} programs; "

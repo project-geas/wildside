@@ -369,18 +369,29 @@ public partial class TitleSequence : Control
         return true;
     }
 
-    private static string DescribeBgmTrack(int track) => track switch
+    private string DescribeBgmTrack(int track)
     {
-        1 => "Advanced Wind (Title)",
-        3 => "Filgaia Overworld",
-        5 => "Galloping Across Filgaia (Horse)",
-        6 => "Sandcraft Voyage",
-        7 => "Wings of Lombardia",
-        10 => "Gunmetal Action (Battle)",
-        12 => "Fate Breaker (Boss Battle)",
-        15 => "Victory Fanfare",
-        _ => $"BGM Archive Track #{track:D3}",
-    };
+        string? discLabel = _content?.Bgm?.MusicBoxLabel(track);
+        string desc = track switch
+        {
+            1 => "Advanced Wind (Opening Theme)",
+            Wild3BgmArchive.TitleTrack => "Western Wind (Title)",
+            Wild3BgmArchive.OverworldFootTrack => "Filgaia Overworld (Foot)",
+            Wild3BgmArchive.OverworldHorseTrack => "Crossing Over the Plains (Horse / Sandcraft)",
+            Wild3BgmArchive.OverworldLombardiaTrack => "Wings of Lombardia (Flight)",
+            Wild3BgmArchive.NormalBattleTrack => "Gunmetal Action (Normal Battle)",
+            Wild3BgmArchive.AmbushBattleTrack => "Ambush / Pinched Battle",
+            Wild3BgmArchive.BossBattleTrack => "Fate Breaker (Boss Battle)",
+            Wild3BgmArchive.SandcraftBattleTrack => "Sandcraft Battle",
+            Wild3BgmArchive.LombardiaBattleTrack => "Lombardia Aerial Battle",
+            Wild3BgmArchive.VictoryTrack => "Victory Fanfare",
+            Wild3BgmArchive.DefeatTrack => "Defeat / Game Over",
+            _ => discLabel ?? $"BGM Archive Track #{track:D3}",
+        };
+        return discLabel is not null && !string.Equals(discLabel, desc, StringComparison.Ordinal)
+            ? $"{discLabel} - {desc}"
+            : desc;
+    }
 
     private static string DescribeTheaterMovie(string file) => Path.GetFileName(file).ToUpperInvariant() switch
     {
@@ -412,7 +423,7 @@ public partial class TitleSequence : Control
     {
         if (_savePanelLabel is null || _content is null) return;
         double dur = _content.GetBgmTrackDuration(_soundTestCursor);
-        string playing = CurrentSoundTestTrack >= 0 ? $"#{CurrentSoundTestTrack:D3}" : "#001";
+        string playing = CurrentSoundTestTrack >= 0 ? $"#{CurrentSoundTestTrack:D3}" : $"#{Wild3BgmArchive.TitleTrack:D3}";
         string mute = _content.AudioMuted ? "MUTED" : "ON";
         var lines = new List<string>
         {
@@ -857,9 +868,12 @@ public partial class TitleSequence : Control
         picture.AddChild(_savePanel);
         Highlight();
 
-        // Start retail title BGM from BGM/WA3BGM.DAT when available via wol-engine AudioDirector.
-        if (_content.LoadBgmTrack(1, maxSeconds: 0) is { } bgmStream)
-            _audio?.PlayMusic(bgmStream, "bgm:1", _content.EffectiveBgmVolumeLinear);
+        // Start retail title BGM (SCUS_972.03 0x002F10D0[0] = Track 7, TITLE) via wol-engine AudioDirector.
+        if (_content.LoadBgmTrack(Wild3BgmArchive.TitleTrack, maxSeconds: 0) is { } bgmStream)
+        {
+            _content.World.UnlockMusicBoxTrack(Wild3BgmArchive.TitleTrack);
+            _audio?.PlayMusic(bgmStream, $"bgm:{Wild3BgmArchive.TitleTrack}", _content.EffectiveBgmVolumeLinear);
+        }
     }
 
     /// <summary>The background's shader: the four colours the disc names, blended across the picture.</summary>
@@ -1412,8 +1426,11 @@ public partial class TitleSequence : Control
             return;
         }
         if (_audio is { MusicSuspended: true }) _audio.ResumeMusic();
-        else if (_content.LoadBgmTrack(1, maxSeconds: 0) is { } bgmStream)
-            _audio?.PlayMusic(bgmStream, "bgm:1", _content.EffectiveBgmVolumeLinear);
+        else if (_content.LoadBgmTrack(Wild3BgmArchive.TitleTrack, maxSeconds: 0) is { } bgmStream)
+        {
+            _content.World.UnlockMusicBoxTrack(Wild3BgmArchive.TitleTrack);
+            _audio?.PlayMusic(bgmStream, $"bgm:{Wild3BgmArchive.TitleTrack}", _content.EffectiveBgmVolumeLinear);
+        }
     }
 
     private void BeginBootCards()
@@ -1457,8 +1474,11 @@ public partial class TitleSequence : Control
         _titlePicture.Visible = true;
         _introFrames = 0;
         _blinkFrames = 0;
-        if (_audio is not null && string.IsNullOrEmpty(_audio.MusicKey) && _content.LoadBgmTrack(1, maxSeconds: 0) is { } bgmStream)
-            _audio.PlayMusic(bgmStream, "bgm:1", _content.EffectiveBgmVolumeLinear);
+        if (_audio is not null && string.IsNullOrEmpty(_audio.MusicKey) && _content.LoadBgmTrack(Wild3BgmArchive.TitleTrack, maxSeconds: 0) is { } bgmStream)
+        {
+            _content.World.UnlockMusicBoxTrack(Wild3BgmArchive.TitleTrack);
+            _audio.PlayMusic(bgmStream, $"bgm:{Wild3BgmArchive.TitleTrack}", _content.EffectiveBgmVolumeLinear);
+        }
         StepIntro();
     }
 

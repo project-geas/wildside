@@ -159,6 +159,7 @@ public sealed class Wild3Host : IWildArmsHost
         _playedSounds.Add(sound);
         if (sound.Bank == 1)
         {
+            _world.UnlockMusicBoxTrack(sound.Sound);
             BgmRequested?.Invoke(sound.Sound);
             if (_audio is { } bgmAudio && _bgmLoader?.Invoke(sound.Sound) is { } bgmStream)
                 bgmAudio.PlayMusic(bgmStream, $"bgm:{sound.Sound}", _bgmVolume?.Invoke() ?? 1f);
@@ -183,7 +184,10 @@ public sealed class Wild3Host : IWildArmsHost
         if (_audio is not { } audio) return;
         if (sound.Bank == 1)
         {
-            audio.StopMusic();
+            if (sound.Pan > 0)
+                audio.FadeMusic(0f, ticks: sound.Pan);
+            else
+                audio.StopMusic();
             return;
         }
         int number = sound.Bank * 1000 + sound.Sound;

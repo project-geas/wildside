@@ -962,8 +962,8 @@ public partial class StageSceneContracts : Node
             scene.CycleFieldLeader(-1); // Virginia
 
             scene.OpenMillenniumPuzzleOverlay(1);
-            if (!scene.PuzzleOverlayOpen || scene.ActivePuzzle is not { PuzzleIndex: 1 })
-                throw new InvalidOperationException("OpenMillenniumPuzzleOverlay failed.");
+            if (!scene.PuzzleOverlayOpen || scene.ActivePuzzle is not { PuzzleIndex: 1, IsRetailDiscLayout: true, RemainingBlocks: 32, RewardItemName: "LVL Apple" })
+                throw new InvalidOperationException($"OpenMillenniumPuzzleOverlay(1) retail disc mismatch: {scene.ActivePuzzle?.RemainingBlocks} / {scene.ActivePuzzle?.RewardItemName}.");
             scene.CloseMillenniumPuzzleOverlay();
             if (scene.PuzzleOverlayOpen)
                 throw new InvalidOperationException("CloseMillenniumPuzzleOverlay failed.");
@@ -3014,6 +3014,60 @@ public partial class StageSceneContracts : Node
                 || content.ResolveRetailSfxClip(0x4000, inBattle: true) is null
                 || content.ResolveRetailSfxClip(0x2007, inBattle: true) is null)
                 throw new InvalidOperationException("RetailContent.ResolveRetailSfxClip failed across one of the 4 retail PS2 SFX slots.");
+
+            // Retail Millennium Puzzle live overlay & live d01.bin chest execution (V[125]=10 + ChestPayload V[126]/V[3]/Flag[2001]).
+            {
+                var chestScene = new StageScene();
+                AddChild(chestScene);
+                await Frames(1);
+                Wild3MillenniumPuzzle retailPz = chestScene.OpenMillenniumPuzzleOverlay(0);
+                if (!retailPz.IsRetailDiscLayout || retailPz.RemainingBlocks != 36 || retailPz.RewardItemName != "Cait's Boots")
+                    throw new InvalidOperationException($"StageScene retail Millennium Puzzle #1 mismatch: retail={retailPz.IsRetailDiscLayout}, blocks={retailPz.RemainingBlocks}, reward={retailPz.RewardItemName}.");
+                chestScene.CloseMillenniumPuzzleOverlay();
+
+                chestScene.Load("d01.bin", 7);
+                content.World[228] = 0;
+                int gellaBeforeChest = content.World.Gella;
+                chestScene.RunEvent(221, Wild3EventVm.TriggerInteractionAction);
+                for (int step = 0; step < 45; step++) { chestScene._Process(1.0 / 60.0); chestScene.AdvanceEvent(); }
+                if (content.World.Gella - gellaBeforeChest != 400 || content.World[228] == 0)
+                    throw new InvalidOperationException($"Live d01.bin chest ev[221] failed: gellaDelta={content.World.Gella - gellaBeforeChest}, flag228={content.World[228]}.");
+                chestScene.QueueFree();
+                await Frames(1);
+            }
+
+            // Live BattleScene retail BGM routing (SCUS_972.03 0x00165740, 0x00234628, 0x0018A08C): tracks 85/83/28 and V[109]/V[111].
+            {
+                var rcBgm = GetNode<Runtime.RetailContent>("/root/RetailContent");
+                int prevV109 = rcBgm.World.ScriptRegisters[Wild3World.VictoryBgmRegister];
+                int prevV111 = rcBgm.World.ScriptRegisters[Wild3World.BattleBgmRegister];
+                rcBgm.World.ScriptRegisters[Wild3World.VictoryBgmRegister] = 0;
+                rcBgm.World.ScriptRegisters[Wild3World.BattleBgmRegister] = 0;
+                var bgmBattle = GD.Load<PackedScene>(Scenes.Battle.BattleScene.Scene).Instantiate<Scenes.Battle.BattleScene>();
+                AddChild(bgmBattle);
+                await Frames(1);
+                bgmBattle.StartEncounter(Wild3EncounterInitiative.Normal, 0, [0]);
+                if (bgmBattle.CurrentBgmTrack != Wild3BgmArchive.NormalBattleTrack)
+                    throw new InvalidOperationException($"Normal battle played track {bgmBattle.CurrentBgmTrack}, expected retail {Wild3BgmArchive.NormalBattleTrack}.");
+                bgmBattle.StartEncounter(Wild3EncounterInitiative.Normal, 35, [360]); // Retail boss formation 35 (FormationIsBoss)
+                if (bgmBattle.CurrentBgmTrack != Wild3BgmArchive.BossBattleTrack)
+                    throw new InvalidOperationException($"Boss battle played track {bgmBattle.CurrentBgmTrack}, expected retail {Wild3BgmArchive.BossBattleTrack}.");
+                rcBgm.World.ScriptRegisters[Wild3World.BattleBgmRegister] = 82;
+                bgmBattle.StartEncounter(Wild3EncounterInitiative.Normal, 0, [0]);
+                if (bgmBattle.CurrentBgmTrack != 82)
+                    throw new InvalidOperationException($"V[111]=82 battle override played track {bgmBattle.CurrentBgmTrack}, expected 82.");
+                // Live per-monster (Monster 10 & Beatrice 360) and per-action (Arcana Action 25) SShd SFX synthesis in BattleScene.
+                if (!bgmBattle.PlayMonsterSfx(10, slot: 0, fallbackBattleSfx: -1) || bgmBattle.LastMonsterSfxId != 10)
+                    throw new InvalidOperationException("BattleScene.PlayMonsterSfx failed for retail Monster 10 (BTLMON+BTLSE[89]).");
+                if (!bgmBattle.PlayMonsterSfx(360, slot: 2, fallbackBattleSfx: -1) || bgmBattle.LastMonsterSfxId != 360)
+                    throw new InvalidOperationException("BattleScene.PlayMonsterSfx failed for retail Monster 360 Beatrice (BTLMON+BTLSE[88]).");
+                if (!bgmBattle.PlayActionSfx(25, fallbackBattleSfx: -1) || bgmBattle.LastActionSfxId != 25)
+                    throw new InvalidOperationException("BattleScene.PlayActionSfx failed for retail Arcana Action 25 (BTLODT[0]+BTLSE[7]).");
+                bgmBattle.QueueFree();
+                await Frames(1);
+                rcBgm.World.ScriptRegisters[Wild3World.VictoryBgmRegister] = prevV109;
+                rcBgm.World.ScriptRegisters[Wild3World.BattleBgmRegister] = prevV111;
+            }
 
             GD.Print("STAGE_SCENE_CONTRACTS_OK: the colour table, the stage containers, the world map and the field the game enters read from the installed disc");
             GetTree().Quit(0);

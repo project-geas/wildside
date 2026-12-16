@@ -231,6 +231,30 @@ public partial class TitleContracts : Node
                 for (int i = 0; i < pcm.Length; i++) if (pcm[i] != 0) { anySignal = true; break; }
                 if (!anySignal) throw new InvalidOperationException("BGM track 1 decoded pure silence.");
             }
+            // Retail EX File Music Box table (SCUS_972.03 0x002F10D0 / 0x002E6894): 60 tracks starting with Track 7 ("TITLE").
+            if (bgm.MusicBoxEntries.Count != 60)
+                throw new InvalidOperationException($"Wild3BgmArchive MusicBoxEntries read {bgm.MusicBoxEntries.Count}, expected 60.");
+            if (bgm.MusicBoxEntries[0].TrackId != Wild3BgmArchive.TitleTrack || bgm.MusicBoxEntries[0].RetailLabel != "TITLE")
+                throw new InvalidOperationException($"MusicBox[0] was ({bgm.MusicBoxEntries[0].TrackId}, '{bgm.MusicBoxEntries[0].RetailLabel}'), expected (7, 'TITLE').");
+            if (bgm.MusicBoxLabel(Wild3BgmArchive.OverworldFootTrack) != "FIELD_01"
+                || bgm.MusicBoxLabel(Wild3BgmArchive.OverworldLombardiaTrack) != "FIELD_02"
+                || bgm.MusicBoxLabel(Wild3BgmArchive.OverworldHorseTrack) != "FIELD_03"
+                || bgm.MusicBoxLabel(Wild3BgmArchive.NormalBattleTrack) != "BATTLE_01"
+                || bgm.MusicBoxLabel(Wild3BgmArchive.AmbushBattleTrack) != "BATTLE_02"
+                || bgm.MusicBoxLabel(Wild3BgmArchive.BossBattleTrack) != "BATTLE_03"
+                || bgm.MusicBoxLabel(Wild3BgmArchive.SandcraftBattleTrack) != "BATTLE_07"
+                || bgm.MusicBoxLabel(Wild3BgmArchive.LombardiaBattleTrack) != "BATTLE_08"
+                || bgm.MusicBoxLabel(Wild3BgmArchive.VictoryTrack) != "BATTLE_10"
+                || bgm.MusicBoxLabel(Wild3BgmArchive.DefeatTrack) != "BATTLE_11")
+                throw new InvalidOperationException("MusicBoxLabel did not match SCUS_972.03 0x002F10D0/0x002E6894 retail BGM mapping.");
+            using (FileStream titleBgmStream = File.OpenRead(content.BgmPath))
+            {
+                byte[] titlePcm = bgm.DecodeTrackPcm16(titleBgmStream, Wild3BgmArchive.TitleTrack, maxSeconds: 1);
+                if (titlePcm.Length < 48000 * 4)
+                    throw new InvalidOperationException($"Retail Title BGM track {Wild3BgmArchive.TitleTrack} decoded fewer than 1s of stereo PCM.");
+            }
+            if (!content.World.IsMusicBoxTrackUnlocked(Wild3BgmArchive.TitleTrack))
+                throw new InvalidOperationException($"TitleSequence did not unlock Music Box Flag[{Wild3World.MusicBoxUnlockFlagBase + Wild3BgmArchive.TitleTrack}] for Title Track 7.");
 
             var sfxBank = content.SfxBank ?? throw new InvalidOperationException("Wild3SfxBank did not load from SYS/SYS.BIN.");
             if (sfxBank.Clips.Count != 37)

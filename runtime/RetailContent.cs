@@ -167,6 +167,8 @@ public partial class RetailContent : Node
         BattleSfxBank = null;
         BattleMagicSfxBank = null;
         _sfxTrackCache.Clear();
+        _monsterSfxCache.Clear();
+        _actionSfxCache.Clear();
         Monsters = null;
         FieldModels = null;
         BattleArenas = null;
@@ -1444,9 +1446,75 @@ public partial class RetailContent : Node
         return DecodeSfxTrack(defaultBank, track);
     }
 
+    private readonly Dictionary<(int MonsterId, int Slot, int Track), AudioStreamWav?> _monsterSfxCache = [];
+    private readonly Dictionary<(int ActionId, int Track), AudioStreamWav?> _actionSfxCache = [];
+
     /// <summary>Decodes one battle sound effect track from <c>BTL/BTLSE.BIN</c> core (<c>0x4000</c>) or magic (<c>0x2000</c>) bank.</summary>
     public AudioStreamWav? LoadBattleSfxClip(int sfxOrTrackId) =>
         ResolveRetailSfxClip(sfxOrTrackId, inBattle: true);
+
+    /// <summary>
+    /// Decodes a per-monster retail battle SFX clip from <c>BTL/BTLMON.BIN</c> (<c>sub[0..3]</c> <c>SShd</c>) paired
+    /// with its exact <c>BTL/BTLSE.BIN</c> ADPCM body (<c>sub[7] + 324..330</c>, <c>SCUS_972.03 0x0016B0FC..0x0016B42C</c>).
+    /// </summary>
+    public AudioStreamWav? LoadMonsterSfxClip(int monsterId, int slot = 0, int track = 0)
+    {
+        var key = (monsterId, slot, track);
+        if (_monsterSfxCache.TryGetValue(key, out AudioStreamWav? cached)) return cached;
+        AudioStreamWav? wav = null;
+        if (Monsters is { } monsters && LoadExecutableBytes() is { } exe)
+        {
+            string monPath = Path.Combine(GlobalRoot, RetailInstallation.DiscFolder, Wild3MonsterArchive.File);
+            string sePath = Path.Combine(GlobalRoot, RetailInstallation.DiscFolder, Wild3SfxBank.BattleSfxFile);
+            if (File.Exists(monPath) && File.Exists(sePath))
+            {
+                using FileStream monStream = File.OpenRead(monPath);
+                using FileStream seStream = File.OpenRead(sePath);
+                if (monsters.LoadSfxBank(monStream, seStream, seStream.Length, exe, monsterId, slot) is { } bank)
+                    wav = DecodeFirstNonEmptyTrack(bank, track);
+            }
+        }
+        _monsterSfxCache[key] = wav;
+        return wav;
+    }
+
+    /// <summary>
+    /// Decodes a per-action retail battle SFX clip (Arcana spells, Force abilities, monster skills) from
+    /// <c>BTL/BTLODT.BIN</c> (<c>ActionRecord.BattleEffectOdtIndex</c>, <c>0x002E95F0</c>) paired with
+    /// <c>BTL/BTLSE.BIN[ActionRecord.SfxBankId]</c> (<c>SCUS_972.03 0x0016C6E8</c>).
+    /// </summary>
+    public AudioStreamWav? LoadBattleActionSfxClip(int actionId, int track = 0)
+    {
+        var key = (actionId, track);
+        if (_actionSfxCache.TryGetValue(key, out AudioStreamWav? cached)) return cached;
+        AudioStreamWav? wav = null;
+        if (Executable?.Action(actionId) is { BattleEffectOdtIndex: >= 0, SfxBankId: > 0 } act && LoadExecutableBytes() is { } exe)
+        {
+            string odtPath = Path.Combine(GlobalRoot, RetailInstallation.DiscFolder, Wild3BattleArenaArchive.BattleObjectFile);
+            string sePath = Path.Combine(GlobalRoot, RetailInstallation.DiscFolder, Wild3SfxBank.BattleSfxFile);
+            if (File.Exists(odtPath) && File.Exists(sePath))
+            {
+                using FileStream odtStream = File.OpenRead(odtPath);
+                using FileStream seStream = File.OpenRead(sePath);
+                if (Wild3BattleArenaArchive.LoadBattleEffectSfxBank(exe, odtStream, odtStream.Length, seStream, seStream.Length, act.BattleEffectOdtIndex, act.SfxBankId) is { } bank)
+                    wav = DecodeFirstNonEmptyTrack(bank, track);
+            }
+        }
+        _actionSfxCache[key] = wav;
+        return wav;
+    }
+
+    private AudioStreamWav? DecodeFirstNonEmptyTrack(Wild3SfxBank bank, int preferredTrack)
+    {
+        if (DecodeSfxTrack(bank, preferredTrack) is { } preferred) return preferred;
+        int count = bank.HasSshd ? bank.Tracks.Count : bank.Clips.Count;
+        for (int i = 0; i < count; i++)
+        {
+            if (i == preferredTrack) continue;
+            if (DecodeSfxTrack(bank, i) is { } found) return found;
+        }
+        return null;
+    }
 
     /// <summary>Decodes one system UI/fanfare sound effect track from <c>SYS/SYS.BIN</c> block 12 <c>SShd</c>.</summary>
     public AudioStreamWav? LoadSfxClip(int trackIndex) =>
@@ -1680,6 +1748,8 @@ public partial class RetailContent : Node
         _cachedMap = null;
         _bgmCache.Clear();
         _sfxTrackCache.Clear();
+        _monsterSfxCache.Clear();
+        _actionSfxCache.Clear();
         _icons.Clear();
         _commandIcons.Clear();
         _battleCameraCache.Clear();
