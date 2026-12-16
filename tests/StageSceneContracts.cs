@@ -3630,6 +3630,10 @@ public partial class StageSceneContracts : Node
                 Wild3StageSurfaceSample baskarSurf = Wild3StageField.SampleCollisionCells(envScene.ActiveSliceCollisionCells, 2753.3f, 746.7f, 0f);
                 if (!baskarSurf.Hit || baskarSurf.Attribute != 0x0018 || baskarSurf.SurfaceOverride != 6 || baskarSurf.ResolveFootstepSurfaceKind(envScene.CurrentStageEnvironment.SurfaceKind) != 5)
                     throw new InvalidOperationException($"Baskar Colony 215 surface override mismatch: {baskarSurf}.");
+                envScene.Load("d01.bin", overrideSlice: 11);
+                Wild3StageSurfaceSample d01Platform = Wild3StageField.SampleCollisionCells(envScene.ActiveSliceCollisionCells, 400f, -100f, 35f);
+                if (!d01Platform.Hit || !d01Platform.HasPlatformFlag || MathF.Abs(d01Platform.FloorY - 35f) > 1f)
+                    throw new InvalidOperationException($"d01 slice 11 0x4000 walkable floor quad mismatch: {d01Platform}.");
                 envScene.Load("d01.bin", overrideSlice: 7);
                 if (envScene.StageFogEnabled || envScene.StageFloorNumber != 13 || envScene.CurrentStageEnvironment.CameraTargetOffsetY != -80)
                     throw new InvalidOperationException($"Gob's Hideout (slice 7) live Block 1 mismatch: fog={envScene.StageFogEnabled} floor={envScene.StageFloorNumber} targetY={envScene.CurrentStageEnvironment.CameraTargetOffsetY}.");

@@ -29,8 +29,8 @@ public readonly record struct Wild3StageSurfaceSample(ushort Attribute, float Fl
     public static Wild3StageSurfaceSample Miss => new(0, 0f, false);
     /// <summary>Per-triangle footstep surface override (<c>0</c> = stage default, <c>1..7</c> = row <c>SurfaceOverride - 1</c>).</summary>
     public int SurfaceOverride => Hit ? ((Attribute & 0x001C) >> 2) : 0;
-    public bool IsWall => Hit && (Attribute & 0x4000) != 0;
-    public bool IsPit => Hit && (Attribute & 0x2000) != 0;
+    /// <summary>True when the floor quad carries the retail <c>0x4000</c> platform/shadow mask (<c>SCUS_972.03 0x001D8D70</c>).</summary>
+    public bool HasPlatformFlag => Hit && (Attribute & 0x4000) != 0;
     /// <summary>Resolves the active <c>SCUS_972.03 0x002F2520</c> footstep surface index (<c>0..7</c>).</summary>
     public int ResolveFootstepSurfaceKind(int stageDefaultSurfaceKind) =>
         Hit && SurfaceOverride > 0 ? SurfaceOverride - 1 : stageDefaultSurfaceKind;
@@ -142,8 +142,7 @@ public sealed class Wild3StageField
 
     /// <summary>
     /// Samples the stage's retail <c>"215"</c> collision triangles (<c>STG/STGMAP.BIN</c>, Godot <c>(X, -Y, -Z)</c>
-    /// space) at (<paramref name="godotX"/>, <paramref name="godotZ"/>), skipping vertical walls (<c>0x4000</c>) and
-    /// pits (<c>0x2000</c>) and returning the walkable surface closest to <paramref name="refY"/> within
+    /// space) at (<paramref name="godotX"/>, <paramref name="godotZ"/>), skipping vertical wall triangles (<c>|n.Y| &lt; 0.55</c>) while preserving flat <c>0x4000</c>/<c>0x2000</c> floor quads and returning the walkable surface closest to <paramref name="refY"/> within
     /// <paramref name="maxDeltaY"/>.
     /// </summary>
     public Wild3StageSurfaceSample SampleCollisionSurface(float godotX, float godotZ, float refY, float maxDeltaY = 48f) =>
@@ -151,8 +150,7 @@ public sealed class Wild3StageField
 
     /// <summary>
     /// Samples a list of decoded <c>"215"</c> collision cells in Godot <c>(X, -Y, -Z)</c> space at
-    /// (<paramref name="godotX"/>, <paramref name="godotZ"/>), skipping vertical walls (<c>0x4000</c>) and pits
-    /// (<c>0x2000</c>) and returning the walkable surface closest to <paramref name="refY"/> within
+    /// (<paramref name="godotX"/>, <paramref name="godotZ"/>), skipping vertical wall triangles (<c>|n.Y| &lt; 0.55</c>) while preserving flat <c>0x4000</c>/<c>0x2000</c> floor quads and returning the walkable surface closest to <paramref name="refY"/> within
     /// <paramref name="maxDeltaY"/>.
     /// </summary>
     public static Wild3StageSurfaceSample SampleCollisionCells(IReadOnlyList<Wild3StageCell> cells, float godotX, float godotZ, float refY, float maxDeltaY = 48f)
@@ -170,12 +168,19 @@ public sealed class Wild3StageField
             for (int ti = 0; ti < tris.Count; ti++)
             {
                 Wild3CollisionTriangle tri = tris[ti];
-                if ((tri.Attribute & 0x6000) != 0) continue;
                 if (tri.I0 >= places.Count || tri.I1 >= places.Count || tri.I2 >= places.Count) continue;
                 Wild3MapVertex pa = places[tri.I0], pb = places[tri.I1], pc = places[tri.I2];
                 float ax = pa.X, ay = -pa.Y, az = -pa.Z;
                 float bx = pb.X, by = -pb.Y, bz = -pb.Z;
                 float cx = pc.X, cy = -pc.Y, cz = -pc.Z;
+                float ux = bx - ax, uy = by - ay, uz = bz - az;
+                float vx = cx - ax, vy = cy - ay, vz = cz - az;
+                float nx = uy * vz - uz * vy;
+                float ny = uz * vx - ux * vz;
+                float nz = ux * vy - uy * vx;
+                float nLenSq = nx * nx + ny * ny + nz * nz;
+                // Skip vertical wall triangles (e.g. attr 0x0003 walls); preserve flat walkable floors including 0x4000/0x2000 quads.
+                if (nLenSq < 1e-6f || ny * ny < 0.3025f * nLenSq) continue;
                 float minX = MathF.Min(ax, MathF.Min(bx, cx)) - 1f;
                 float maxX = MathF.Max(ax, MathF.Max(bx, cx)) + 1f;
                 if (godotX < minX || godotX > maxX) continue;
