@@ -1327,12 +1327,8 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
 
     /// <summary>Name of the active 3D transport platform mounted in the battle arena (<c>None</c>, <c>BattleHorse3D</c>, <c>BattleSandcraft3D</c>, or <c>BattleLombardia3D</c>).</summary>
     public string ActiveBattleMountName { get; private set; } = "None";
-    private MeshInstance3D _activePartyRing3D = null!;
-    private MeshInstance3D _targetReticle3D = null!;
+    private Sprite3D _targetReticle3D = null!;
     private float _targetReticleBaseY = 12.8f;
-    private MeshInstance3D _enemyTargetRing3D = null!;
-    private MeshInstance3D _activeDrifterRing3D = null!;
-    private MeshInstance3D _activeDrifterChevron3D = null!;
     private Label _damagePopupLabel = null!;
     private HBoxContainer? _damageDigits;
     private Texture2D? _damageDigitSheet;
@@ -1623,56 +1619,17 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
         _arenaSubViewport.AddChild(_partyRoot3D);
         BuildPartyDrifters3D();
 
-        _targetReticle3D = new MeshInstance3D
+        _targetReticle3D = new Sprite3D
         {
-            Mesh = new CylinderMesh { TopRadius = 0.9f, BottomRadius = 0.04f, Height = 1.6f },
-            MaterialOverride = CreateEmissiveMaterial(new Color(1.0f, 0.86f, 0.22f), new Color(1.0f, 0.78f, 0.15f), 1.4f, unshaded: false),
+            Name = "RetailTargetMark3D",
+            Texture = _content.LoadSysMark(Wild3SysArchive.ChoiceMark, new Color(1.0f, 0.88f, 0.24f)) ?? _content.LoadBattleEffectTexture(0),
+            PixelSize = 0.085f,
+            Billboard = BaseMaterial3D.BillboardModeEnum.Enabled,
+            Shaded = false,
+            Transparent = true,
             Visible = false,
         };
         _arenaSubViewport.AddChild(_targetReticle3D);
-        _enemyTargetRing3D = new MeshInstance3D
-        {
-            Name = "EnemyTargetRing3D",
-            Mesh = new TorusMesh { InnerRadius = 3.2f, OuterRadius = 3.9f },
-            Position = new Vector3(0f, 0.22f, EnemyLine),
-            Visible = false,
-            MaterialOverride = CreateEmissiveMaterial(new Color(1.0f, 0.44f, 0.18f), new Color(1.0f, 0.36f, 0.12f), 1.8f),
-        };
-        _arenaSubViewport.AddChild(_enemyTargetRing3D);
-        _activeDrifterRing3D = new MeshInstance3D
-        {
-            Name = "ActiveDrifterRing3D",
-            Mesh = new TorusMesh { InnerRadius = 2.1f, OuterRadius = 2.8f },
-            Position = new Vector3(-12f, 0.22f, 13f),
-            Visible = false,
-            MaterialOverride = CreateEmissiveMaterial(new Color(1.0f, 0.88f, 0.26f), new Color(1.0f, 0.82f, 0.18f), 1.9f),
-        };
-        _arenaSubViewport.AddChild(_activeDrifterRing3D);
-        _activeDrifterChevron3D = new MeshInstance3D
-        {
-            Name = "ActiveDrifterChevron3D",
-            Mesh = new PrismMesh { Size = new Vector3(1.8f, 2.2f, 0.45f) },
-            Position = new Vector3(-12f, 9.2f, 13f),
-            RotationDegrees = new Vector3(180f, 0f, 0f),
-            Visible = false,
-            MaterialOverride = new StandardMaterial3D
-            {
-                AlbedoTexture = _content.LoadBattleEffectTexture(0),
-                AlbedoColor = new Color(0.32f, 0.92f, 1.0f),
-                EmissionEnabled = true,
-                Emission = new Color(0.24f, 0.85f, 1.0f),
-                EmissionEnergyMultiplier = 1.9f,
-                ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded,
-            },
-        };
-        _arenaSubViewport.AddChild(_activeDrifterChevron3D);
-        _activePartyRing3D = new MeshInstance3D
-        {
-            Mesh = new TorusMesh { InnerRadius = 1.9f, OuterRadius = 2.4f },
-            MaterialOverride = CreateEmissiveMaterial(new Color(0.32f, 0.88f, 1.0f), new Color(0.24f, 0.78f, 1.0f), 1.3f, unshaded: false),
-            Visible = false,
-        };
-        _arenaSubViewport.AddChild(_activePartyRing3D);
         ImageTexture? defaultOdtVfxTex = _content.LoadBattleObjectEntryTexture(0, 0) ?? _content.LoadBattleEffectTexture(0);
         ImageTexture? defaultAnmVfxTex = _content.LoadBattleEffectTexture(0) ?? defaultOdtVfxTex;
         _impactBurst3D = new Sprite3D
@@ -2141,13 +2098,16 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                 });
             }
 
-            drifter.AddChild(new MeshInstance3D
+            drifter.AddChild(new Sprite3D
             {
                 Name = "StatusHalo",
-                Mesh = new TorusMesh { InnerRadius = 1.05f, OuterRadius = 1.18f },
-                Position = new Vector3(0f, targetHeight + 1.15f, 0f),
+                Texture = _content.LoadBattleEffectTexture(0) ?? _content.LoadSysMark(Wild3SysArchive.EncounterMark, Colors.White),
+                PixelSize = 0.012f,
+                Position = new Vector3(0f, targetHeight + 1.35f, 0f),
+                Billboard = BaseMaterial3D.BillboardModeEnum.Enabled,
+                Shaded = false,
+                Transparent = true,
                 Visible = false,
-                MaterialOverride = CreateEmissiveMaterial(new Color(0.62f, 0.96f, 0.24f, 0.72f), new Color(0.55f, 0.92f, 0.20f), 1.4f, alpha: true),
             });
             _partyRoot3D.AddChild(drifter);
             _partyDrifters3D.Add(drifter);
@@ -4717,27 +4677,10 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
             _targetReticleBaseY = Math.Clamp(topY + 1.0f, 8.2f, 14.2f);
             _targetReticle3D.Position = new Vector3(ep.X, _targetReticleBaseY, ep.Z);
             _targetReticle3D.Visible = _uiMode == BattleUiMode.TargetSelect;
-            _enemyTargetRing3D.Position = new Vector3(ep.X, 0.22f, ep.Z);
-            _enemyTargetRing3D.Visible = false && true;
         }
         else
         {
             _targetReticle3D.Visible = false;
-            _enemyTargetRing3D.Visible = false && false;
-        }
-        // Update 3D party drifter poses: KO'd drifters visibly lie down on the desert floor.
-        if (_activeMember >= 0 && _activeMember < _partyDrifters3D.Count && _activeMember < battle.World.Party.Count && battle.World.Party[_activeMember].Hp > 0 && battle.Outcome == Wild3BattleOutcome.Ongoing)
-        {
-            Vector3 dp = _partyDrifters3D[_activeMember].Position;
-            _activeDrifterRing3D.Position = new Vector3(dp.X, 0.22f, dp.Z);
-            _activeDrifterRing3D.Visible = false && false;
-            _activeDrifterChevron3D.Position = new Vector3(dp.X, 9.2f, dp.Z);
-            _activeDrifterChevron3D.Visible = false && false;
-        }
-        else
-        {
-            _activeDrifterRing3D.Visible = false && false;
-            _activeDrifterChevron3D.Visible = false && false;
         }
         foreach (Node3D dn in _partyDrifters3D) dn.Visible = false;
         int pCount = battle.World.Party.Count;
@@ -4749,11 +4692,11 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
             bool ko = pm.Hp <= 0;
             Node3D d = _partyDrifters3D[meshIdx];
             d.Visible = true;
-            if (d.GetNodeOrNull<MeshInstance3D>("StatusHalo") is { } halo)
+            if (d.GetNodeOrNull<Sprite3D>("StatusHalo") is { } halo)
             {
                 Wild3Status st = pm.Status & ~Wild3Status.Fallen;
                 halo.Visible = !ko && st != Wild3Status.None && battle.Outcome == Wild3BattleOutcome.Ongoing && _summonTimer <= 0f;
-                if (halo.Visible && halo.MaterialOverride is StandardMaterial3D hm)
+                if (halo.Visible)
                 {
                     Color sc = st.HasFlag(Wild3Status.Poison) ? new Color(0.58f, 0.96f, 0.24f)
                         : st.HasFlag(Wild3Status.Disease) ? new Color(0.96f, 0.56f, 0.16f)
@@ -4762,26 +4705,11 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                         : st.HasFlag(Wild3Status.Sleep) ? new Color(0.48f, 0.66f, 1.0f)
                         : st.HasFlag(Wild3Status.Confusion) ? new Color(0.96f, 0.34f, 0.88f)
                         : new Color(0.82f, 0.62f, 1.0f);
-                    hm.AlbedoColor = new Color(sc.R, sc.G, sc.B, 0.72f);
-                    hm.Emission = sc;
+                    halo.Modulate = new Color(sc.R, sc.G, sc.B, 0.88f);
                 }
             }
             d.Position = PartyStartPlace(i, pCount) + new Vector3(0f, ko ? 1.1f : 0f, 0f);
             d.RotationDegrees = ko ? new Vector3(0f, 0f, 88f) : Vector3.Zero;
-        }
-        if (battle.Outcome == Wild3BattleOutcome.Ongoing && _activeMember >= 0 && _activeMember < pCount && battle.World.Party[_activeMember].Hp > 0)
-        {
-            int actMeshIdx = DrifterMeshIndex(battle.World.Party[_activeMember].Name);
-            if (actMeshIdx >= 0 && actMeshIdx < _partyDrifters3D.Count)
-            {
-                Vector3 dp = _partyDrifters3D[actMeshIdx].Position;
-                _activePartyRing3D.Position = new Vector3(dp.X, 0.25f, dp.Z);
-                _activePartyRing3D.Visible = false && true;
-            }
-        }
-        else
-        {
-            _activePartyRing3D.Visible = false && false;
         }
         if (_outcomeBanner is not null && _outcomeBannerLabel is not null)
         {
@@ -5318,24 +5246,8 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
         _reticleBobTime += dt;
         if (_targetReticle3D is { Visible: true })
         {
-            _targetReticle3D.RotateY(dt * 2.4f);
             Vector3 rp = _targetReticle3D.Position;
             _targetReticle3D.Position = new Vector3(rp.X, _targetReticleBaseY + MathF.Sin(_reticleBobTime * 5.0f) * 0.7f, rp.Z);
-        }
-        if (_activeDrifterRing3D is { Visible: true })
-        {
-            float pulse = 1.0f + MathF.Sin(_reticleBobTime * 4.5f) * 0.08f;
-            _activeDrifterRing3D.Scale = new Vector3(pulse, 1f, pulse);
-        }
-        if (_activeDrifterChevron3D is { Visible: true } && _activeMember >= 0 && _activeMember < _content.World.Party.Count)
-        {
-            int chevIdx = DrifterMeshIndex(_content.World.Party[_activeMember].Name);
-            if (chevIdx >= 0 && chevIdx < _partyDrifters3D.Count)
-            {
-                Vector3 dp = _partyDrifters3D[chevIdx].Position;
-                _activeDrifterChevron3D.Position = new Vector3(dp.X, 9.4f + MathF.Sin(_reticleBobTime * 5.2f) * 0.45f, dp.Z);
-                _activeDrifterChevron3D.RotateY(dt * 3.0f);
-            }
         }
         if (_transportMount3D is { } tMount && tMount.GetNodeOrNull<MeshInstance3D>("RetailTransportMesh") is { } tMi)
         {
@@ -5490,10 +5402,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                     if (!ReferenceEquals(bhMi.Mesh, bhFrames[bhfi])) bhMi.Mesh = bhFrames[bhfi];
                 }
             }
-            if (i == _activeMember && _activePartyRing3D is { Visible: true })
-                _activePartyRing3D.Position = new Vector3(_partyDrifters3D[meshIdx].Position.X, 0.25f, _partyDrifters3D[meshIdx].Position.Z);
-            if (i == _activeMember && _activeDrifterRing3D is { Visible: true })
-                _activeDrifterRing3D.Position = new Vector3(_partyDrifters3D[meshIdx].Position.X, 0.22f, _partyDrifters3D[meshIdx].Position.Z);
+
         }
         for (int ei = 0; ei < _enemyMeshes3D.Count; ei++)
         {
@@ -5564,8 +5473,6 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                 {
                     if (_targetReticle3D is { Visible: true })
                         _targetReticle3D.Position = new Vector3(_cfEnemyPos[ei].X, _targetReticle3D.Position.Y, _cfEnemyPos[ei].Z);
-                    if (_enemyTargetRing3D is { Visible: true })
-                        _enemyTargetRing3D.Position = new Vector3(_cfEnemyPos[ei].X, 0.22f, _cfEnemyPos[ei].Z);
                 }
                 if (_impactBurstTimer > 0f && ei == _selectedEnemy)
                 {
