@@ -5098,15 +5098,7 @@ public partial class StageScene : Node3D
                     }
                     else if (_hasStaticRoomBounds)
                     {
-                        float curY = playerNode.Position.Y;
-                        if (TrySampleRoomFloorY(next.X, next.Z, curY, out float fy))
-                            next.Y = fy;
-                        else if (TrySampleRoomFloorY(next.X, playerNode.Position.Z, curY, out float fxY))
-                            next = new Vector3(next.X, fxY, playerNode.Position.Z);
-                        else if (TrySampleRoomFloorY(playerNode.Position.X, next.Z, curY, out float fzY))
-                            next = new Vector3(playerNode.Position.X, fzY, next.Z);
-                        else
-                            next = playerNode.Position;
+                        TryResolveRoomStep(playerNode.Position, next, out next);
                     }
                     else if (InOverworld)
                     {
@@ -7045,14 +7037,48 @@ public partial class StageScene : Node3D
         return fallbackSlice;
     }
 
+    /// <summary>
+    /// Resolves an indoor/town field step against the active slice's retail <c>"215"</c> vertical walls
+    /// (<c>0x0003</c>), non-walkable hazards (<c>0x0040</c>), and walkable floor height, sliding cleanly along X or Z.
+    /// </summary>
+    public bool TryResolveRoomStep(Vector3 from, Vector3 target, out Vector3 resolved)
+    {
+        float curY = from.Y;
+        if (!Wild3StageField.IsStepBlockedByWall(ActiveSliceCollisionCells, from.X, from.Z, target.X, target.Z, curY)
+            && TrySampleRoomFloorY(target.X, target.Z, curY, out float fy))
+        {
+            resolved = new Vector3(target.X, fy, target.Z);
+            return true;
+        }
+        if (!Wild3StageField.IsStepBlockedByWall(ActiveSliceCollisionCells, from.X, from.Z, target.X, from.Z, curY)
+            && TrySampleRoomFloorY(target.X, from.Z, curY, out float fxY))
+        {
+            resolved = new Vector3(target.X, fxY, from.Z);
+            return true;
+        }
+        if (!Wild3StageField.IsStepBlockedByWall(ActiveSliceCollisionCells, from.X, from.Z, from.X, target.Z, curY)
+            && TrySampleRoomFloorY(from.X, target.Z, curY, out float fzY))
+        {
+            resolved = new Vector3(from.X, fzY, target.Z);
+            return true;
+        }
+        resolved = from;
+        return false;
+    }
+
     private bool TrySampleRoomFloorY(float x, float z, float refY, out float floorY)
     {
         floorY = refY;
-        if (ActiveSliceCollisionCells.Count > 0
-            && Wild3StageField.SampleCollisionCells(ActiveSliceCollisionCells, x, z, refY, maxDeltaY: 34f) is { Hit: true } colHit)
+        if (ActiveSliceCollisionCells.Count > 0)
         {
-            floorY = colHit.FloorY;
-            return true;
+            Wild3StageSurfaceSample colHit = Wild3StageField.SampleCollisionCells(ActiveSliceCollisionCells, x, z, refY, maxDeltaY: 34f);
+            if (colHit.Hit)
+            {
+                floorY = colHit.FloorY;
+                return true;
+            }
+            if (colHit.Blocked)
+                return false;
         }
         if (_roomFloorTris.Count == 0) return true;
         float bestDiff = float.MaxValue;

@@ -3630,6 +3630,21 @@ public partial class StageSceneContracts : Node
                 Wild3StageSurfaceSample baskarSurf = Wild3StageField.SampleCollisionCells(envScene.ActiveSliceCollisionCells, 2753.3f, 746.7f, 0f);
                 if (!baskarSurf.Hit || baskarSurf.Attribute != 0x0018 || baskarSurf.SurfaceOverride != 6 || baskarSurf.ResolveFootstepSurfaceKind(envScene.CurrentStageEnvironment.SurfaceKind) != 5)
                     throw new InvalidOperationException($"Baskar Colony 215 surface override mismatch: {baskarSurf}.");
+                // Baskar Colony vertical 0x0003 cliff wall blocks crossing steps while open street steps pass.
+                if (!Wild3StageField.IsStepBlockedByWall(envScene.ActiveSliceCollisionCells, 2600f, 50f, 2780f, 50f, 0f))
+                    throw new InvalidOperationException("Baskar Colony 215 vertical 0x0003 cliff wall failed to block crossing step.");
+                if (Wild3StageField.IsStepBlockedByWall(envScene.ActiveSliceCollisionCells, 2753.3f, 746.7f, 2763.3f, 746.7f, 0f))
+                    throw new InvalidOperationException("Baskar Colony open walkable street step was falsely blocked by wall check.");
+                // Jolly Roger (slice 944): 0x0040 Sea of Sand hazard is blocked on foot (SCUS_972.03 0x001EE134), while 0x000C wooden dock is walkable.
+                envScene.Load("t02.bin", overrideSlice: 944);
+                Wild3StageSurfaceSample jrSand = Wild3StageField.SampleCollisionCells(envScene.ActiveSliceCollisionCells, 512.07f, -48.53f, -94.39f);
+                if (jrSand.Hit || !jrSand.Blocked || !jrSand.IsHazardSurface)
+                    throw new InvalidOperationException($"Jolly Roger 0x0040 Sea of Sand should be blocked on foot, got {jrSand}.");
+                if (envScene.TryResolveRoomStep(new Vector3(512.07f, -94.39f, -48.53f), new Vector3(512.07f, -94.39f, -48.53f), out _))
+                    throw new InvalidOperationException("Jolly Roger TryResolveRoomStep should reject 0x0040 Sea of Sand.");
+                Wild3StageSurfaceSample jrDock = Wild3StageField.SampleCollisionCells(envScene.ActiveSliceCollisionCells, 2508.33f, -824.32f, 218.75f);
+                if (!jrDock.Hit || jrDock.Blocked || jrDock.SurfaceOverride != 3)
+                    throw new InvalidOperationException($"Jolly Roger 0x000C wooden dock should be walkable with override 3, got {jrDock}.");
                 envScene.Load("d01.bin", overrideSlice: 11);
                 Wild3StageSurfaceSample d01Platform = Wild3StageField.SampleCollisionCells(envScene.ActiveSliceCollisionCells, 400f, -100f, 35f);
                 if (!d01Platform.Hit || !d01Platform.HasPlatformFlag || MathF.Abs(d01Platform.FloorY - 35f) > 1f)
