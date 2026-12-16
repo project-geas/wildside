@@ -2504,6 +2504,18 @@ public partial class StageContracts : Node
                 if (validTracks != 178)
                     throw new InvalidOperationException($"STG/STGANM.BIN expected 178 valid 213/ANM tracks, got {validTracks}.");
             }
+            {
+                byte[] outAnmBytes = File.ReadAllBytes(Path.Combine(root, "disc", Wild3AnimationArchive.OverworldAnimFile));
+                var outArch = new Wild3AnimationArchive(outAnmBytes.AsSpan(0, 1024), outAnmBytes.LongLength);
+                if (outArch.Pairs.Count != 32)
+                    throw new InvalidOperationException($"STG/OUTANM.BIN expected 32 pairs, got {outArch.Pairs.Count}.");
+                int validOut = 0;
+                for (int pi = 0; pi < outArch.Pairs.Count; pi++)
+                    if (outArch.TryReadPackedTrack(outAnmBytes, pi, out byte[] p, out int fc) && p.Length > 0 && fc > 0)
+                        validOut++;
+                if (validOut != 32)
+                    throw new InvalidOperationException($"STG/OUTANM.BIN expected 32/32 valid tracks, got {validOut}.");
+            }
 
             GD.Print($"STAGE_CONTRACTS_OK: {stages.Count} stage modules and the event data header read from the installed disc; "
                 + $"{scriptHeaders.Count} script headers and {programGroups.Count} programs; "

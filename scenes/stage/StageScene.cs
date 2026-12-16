@@ -4650,7 +4650,9 @@ public partial class StageScene : Node3D
                         _walkAnimTime += (float)delta;
                         int leaderIdx = ActiveDrifterIndex();
                         bool sprinting = Input.IsActionPressed("ps_square") || Input.IsKeyPressed(Key.Shift);
-                        ArrayMesh[] moveFrames = sprinting ? _content.LoadDrifterRunFrames(leaderIdx) : _content.LoadDrifterWalkFrames(leaderIdx);
+                        ArrayMesh[] moveFrames = InOverworld
+                            ? _content.LoadDrifterOverworldAnimFrames(leaderIdx, sprinting ? 4 : 1)
+                            : (sprinting ? _content.LoadDrifterRunFrames(leaderIdx) : _content.LoadDrifterWalkFrames(leaderIdx));
                         if (moveFrames.Length > 0 && walkAvatar.GetNodeOrNull<MeshInstance3D>("RetailDrifterMesh") is { } walkMi)
                         {
                             int fi = (int)(_walkAnimTime * (sprinting ? 18f : 14f)) % moveFrames.Length;
@@ -4672,12 +4674,17 @@ public partial class StageScene : Node3D
                 if (_toolAnimTimer > 0f && _content.World.ActiveTransport == Wild3Transport.Foot)
                 {
                     _toolAnimTimer -= (float)delta;
-                    frames = _content.LoadDrifterToolFrames(leaderIdx);
+                    frames = InOverworld ? _content.LoadDrifterOverworldAnimFrames(leaderIdx, 5) : _content.LoadDrifterToolFrames(leaderIdx);
                     fps = 14f;
+                }
+                else if (InOverworld && _content.World.ActiveTransport != Wild3Transport.Foot)
+                {
+                    frames = _content.LoadDrifterOverworldAnimFrames(leaderIdx, _content.World.ActiveTransport == Wild3Transport.Horse ? 6 : 7);
+                    fps = 6f;
                 }
                 else
                 {
-                    frames = _content.LoadDrifterIdleFrames(leaderIdx);
+                    frames = InOverworld ? _content.LoadDrifterOverworldAnimFrames(leaderIdx, 0) : _content.LoadDrifterIdleFrames(leaderIdx);
                     fps = 6f;
                 }
                 if (frames.Length > 0 && idleAvatar.GetNodeOrNull<MeshInstance3D>("RetailDrifterMesh") is { } idleMi)

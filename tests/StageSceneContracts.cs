@@ -3158,6 +3158,9 @@ public partial class StageSceneContracts : Node
                 ArrayMesh[] animClip = rc.LoadDrifterStageAnimFrames(dIdx, 9);
                 if (animClip.Length < 4 || animClip[0].GetSurfaceCount() == 0)
                     throw new InvalidOperationException($"LoadDrifterStageAnimFrames({dIdx}, 9) returned {animClip.Length} frames.");
+                ArrayMesh[] owClip = rc.LoadDrifterOverworldAnimFrames(dIdx, 6);
+                if (owClip.Length < 4 || owClip[0].GetSurfaceCount() == 0)
+                    throw new InvalidOperationException($"LoadDrifterOverworldAnimFrames({dIdx}, 6) returned {owClip.Length} frames.");
             }
 
             GD.Print("STAGE_SCENE_CONTRACTS_OK: the colour table, the stage containers, the world map and the field the game enters read from the installed disc");

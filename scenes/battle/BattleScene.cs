@@ -1326,6 +1326,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
     private float _summonTimer;
     public bool SummonFxActive => _summonTimer > 0f;
     private float _actionCamTimer;
+    private float _actionCamFov = 38f;
     private Vector3 _actionCamEye = new(0f, 18f, 44f);
     private Vector3 _actionCamLook = new(0f, 3.5f, -4f);
     private Vector3 _camCurEye = new(0f, 15.5f, 36f);
@@ -4143,11 +4144,32 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
         return dmg;
     }
 
-    /// <summary>Advances to the next retail <c>STG/BTLKAR.BIN</c> battle camera shot for this encounter.</summary>
+    /// <summary>Currently selected retail <c>STG/BTLKAR.BIN</c> camera rail shot for this encounter, if any.</summary>
+    public Wild3BattleCameraShot? ActiveRetailCameraShot =>
+        _retailCameraShots.Count > 0 ? _retailCameraShots[_retailCameraShotIndex % _retailCameraShots.Count] : null;
+
+    private void ApplyRetailCameraShot(Wild3BattleCameraShot shot, Vector3 focusCenter, float duration = 1.15f)
+    {
+        const float ps2Scale = 0.28f;
+        float eyeX = Math.Clamp(shot.EyeX * ps2Scale, -36f, 36f);
+        float eyeY = Math.Clamp(MathF.Abs(shot.EyeY) * ps2Scale + 4.5f, 5.5f, 28f);
+        float eyeZ = Math.Clamp(-shot.EyeZ * ps2Scale, 14f, 46f);
+        float tgtX = focusCenter.X + Math.Clamp(shot.TargetX * ps2Scale * 0.25f, -8f, 8f);
+        float tgtY = Math.Clamp(focusCenter.Y + 3.2f, 2.0f, 10.0f);
+        float tgtZ = focusCenter.Z;
+        _actionCamEye = new Vector3(eyeX, eyeY, eyeZ);
+        _actionCamLook = new Vector3(tgtX, tgtY, tgtZ);
+        _actionCamFov = Math.Clamp(shot.FovDegrees, 28f, 56f);
+        _actionCamTimer = duration;
+    }
+
+    /// <summary>Advances to the next retail <c>STG/BTLKAR.BIN</c> battle camera shot for this encounter and aims the battle camera along it.</summary>
     public int CycleRetailCameraShot()
     {
         if (_retailCameraShots.Count == 0) return 0;
         _retailCameraShotIndex = (_retailCameraShotIndex + 1) % _retailCameraShots.Count;
+        Vector3 focus = _selectedEnemy >= 0 && _selectedEnemy < _cfEnemyPos.Count ? _cfEnemyPos[_selectedEnemy] : new Vector3(0f, 0f, EnemyLine);
+        ApplyRetailCameraShot(_retailCameraShots[_retailCameraShotIndex], focus, duration: 2.2f);
         return _retailCameraShotIndex;
     }
 
@@ -4943,12 +4965,19 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
         }
             if (text.StartsWith("-", StringComparison.Ordinal))
             {
-                float side = (_activeMember % 2 == 0) ? -9f : 9f;
-                _actionCamEye = new Vector3(ep.X + side, 13.5f, 34f);
-                _actionCamLook = new Vector3(ep.X, 4.5f, ep.Z);
-                _actionCamTimer = 0.85f;
-        if (_retailCameraShots.Count > 0)
-            _retailCameraShotIndex = (_retailCameraShotIndex + 1) % _retailCameraShots.Count;
+                if (_retailCameraShots.Count > 0)
+                {
+                    _retailCameraShotIndex = (_retailCameraShotIndex + 1) % _retailCameraShots.Count;
+                    ApplyRetailCameraShot(_retailCameraShots[_retailCameraShotIndex], ep, duration: 0.90f);
+                }
+                else
+                {
+                    float side = (_activeMember % 2 == 0) ? -9f : 9f;
+                    _actionCamEye = new Vector3(ep.X + side, 13.5f, 34f);
+                    _actionCamLook = new Vector3(ep.X, 4.5f, ep.Z);
+                    _actionCamFov = 38f;
+                    _actionCamTimer = 0.85f;
+                }
             }
         }
     }
@@ -5666,7 +5695,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                 _actionCamTimer = Math.Max(0f, _actionCamTimer - dt);
                 desiredEye = _actionCamEye;
                 desiredLook = _actionCamLook;
-                targetFov = 38f;
+                targetFov = _actionCamFov;
             }
             float camLerp = Math.Clamp(dt * (_actionCamTimer > 0f ? 6.5f : 3.2f), 0f, 1f);
             _camCurEye = _camCurEye.Lerp(desiredEye, camLerp);

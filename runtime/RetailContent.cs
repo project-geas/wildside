@@ -839,6 +839,8 @@ public partial class RetailContent : Node
     private readonly ArrayMesh[]?[] _drifterToolFrames = new ArrayMesh[]?[4];
     private readonly Dictionary<(int Drifter, int AnimId), ArrayMesh[]> _drifterStageAnimCache = [];
     private byte[]? _cachedStgAnmBytes;
+    private readonly Dictionary<(int Drifter, int AnimSlot), ArrayMesh[]> _drifterOverworldAnimCache = [];
+    private byte[]? _cachedOutAnmBytes;
     private readonly ArrayMesh[]?[] _stgObjFrames = new ArrayMesh[]?[15];
 
     /// <summary>
@@ -1377,6 +1379,45 @@ public partial class RetailContent : Node
     }
 
     /// <summary>
+    /// Decodes any of the 32 retail Planet Filgaia Overworld Drifter animations (<c>animSlot</c> in <c>0..7</c>,
+    /// 8-slot stride per Drifter: 0=Idle, 1=Walk, 2=Slow, 3=Action, 4=Run, 5=Tool/Radar, 6..7=Mount) from
+    /// <c>SYS/J00.BIN</c> driven by <c>STG/OUTANM.BIN</c>.
+    /// </summary>
+    public ArrayMesh[] LoadDrifterOverworldAnimFrames(int drifterIndex, int animSlot)
+    {
+        if (drifterIndex < 0 || drifterIndex > 3) return [];
+        int slot = Math.Clamp(animSlot, 0, Wild3AnimationArchive.OverworldTrackStride - 1);
+        if (_drifterOverworldAnimCache.TryGetValue((drifterIndex, slot), out ArrayMesh[]? cached)) return cached;
+
+        ArrayMesh? baseMesh = LoadDrifterMesh(drifterIndex);
+        if (baseMesh is null || OverworldAnimations is not { } anims) return LoadDrifterIdleFrames(drifterIndex);
+        string animPath = Path.Combine(GlobalRoot, RetailInstallation.DiscFolder, Wild3AnimationArchive.OverworldAnimFile);
+        string j00Path = Path.Combine(GlobalRoot, RetailInstallation.DiscFolder, "SYS", "J00.BIN");
+        if (!File.Exists(animPath) || !File.Exists(j00Path)) return LoadDrifterIdleFrames(drifterIndex);
+        _cachedOutAnmBytes ??= File.ReadAllBytes(animPath);
+
+        int pairIdx = drifterIndex * Wild3AnimationArchive.OverworldTrackStride + slot;
+        if (!anims.TryReadPackedTrack(_cachedOutAnmBytes, pairIdx, out byte[] packedAnim, out int totalFrames))
+            return LoadDrifterIdleFrames(drifterIndex);
+
+        Material? sharedMat = baseMesh.SurfaceGetMaterial(0);
+        int sampleCount = totalFrames <= 2 ? 1 : Math.Clamp(totalFrames / 6, 4, 10);
+        var frames = new List<ArrayMesh>(sampleCount);
+        using FileStream jStream = File.OpenRead(j00Path);
+        for (int f = 0; f < sampleCount; f++)
+        {
+            float sampleFrame = sampleCount > 1 ? 1f + (f * (totalFrames - 1f) / sampleCount) : 0f;
+            if (Wild3MonsterArchive.DecodeJ00DrifterModel(jStream, drifterIndex, packedAnim, sampleFrame) is not { } m
+                || m.Vertices.Length == 0 || m.Indices.Length == 0)
+                continue;
+            frames.Add(BuildDrifterArrayMesh(m, sharedMat));
+        }
+        ArrayMesh[] result = frames.Count > 0 ? frames.ToArray() : LoadDrifterIdleFrames(drifterIndex);
+        _drifterOverworldAnimCache[(drifterIndex, slot)] = result;
+        return result;
+    }
+
+    /// <summary>
     /// Decodes an 8-frame retail skeletal animation for one of the 15 rigged objects in <c>STG/STGOBJ.BIN</c>
     /// (entries 7..11 hold the 18–23 bone rigged mounts and field objects).
     /// </summary>
@@ -1834,6 +1875,8 @@ public partial class RetailContent : Node
         _sliceNpcFrames.Clear();
         _drifterStageAnimCache.Clear();
         _cachedStgAnmBytes = null;
+        _drifterOverworldAnimCache.Clear();
+        _cachedOutAnmBytes = null;
         _sliceTextures.Clear();
         _meshJoints.Clear();
         _virginiaSeatedMesh = null;
