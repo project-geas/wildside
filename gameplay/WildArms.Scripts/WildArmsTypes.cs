@@ -99,6 +99,9 @@ public readonly record struct WildArmsActorAnimation(int Actor, int AnimationId,
 /// <summary>A scene ambient tint / color scale transition requested by opcodes <c>0x16</c> / <c>0x1F</c> (4096 = 1.0).</summary>
 public readonly record struct WildArmsSceneTint(int FromR, int FromG, int FromB, int ToR, int ToG, int ToB, int DurationOrSpeed);
 
+/// <summary>A stage distance-fog state (0..255 RGB and distance divisor) set by retail stage hooks or map headers.</summary>
+public readonly record struct WildArmsStageFog(bool Enabled, int R, int G, int B, int DistanceDivisor);
+
 /// <summary>A screen-space blur/tint overlay requested by opcode <c>0x1E</c>.</summary>
 public readonly record struct WildArmsScreenOverlay(int Alpha, int X, int Y, int Width, int Height);
 

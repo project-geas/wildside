@@ -905,6 +905,21 @@ public partial class StageScene : Node3D
     /// <summary>The map slice the stage stands in, or -1 when the retail's own code does not say.</summary>
     public int StageSlice { get; private set; } = -1;
 
+    /// <summary>Retail <c>STG/STGMAP.BIN</c> block 1 (<c>0x00663F50..0x00663F8E</c>) environment header for the active slice.</summary>
+    public Wild3StageEnvironment CurrentStageEnvironment { get; private set; } = Wild3StageEnvironment.Default;
+
+    /// <summary>Retail dungeon room floor number (<c>FLOOR:%03d</c>, block 1 <c>hw[31]</c>) for the active slice.</summary>
+    public int StageFloorNumber => CurrentStageEnvironment.FloorNumber;
+
+    /// <summary>Whether PS2 GS distance fog (<c>0x004E7AD0</c>) is currently active on this stage.</summary>
+    public bool StageFogEnabled { get; private set; }
+
+    /// <summary>Current PS2 GS <c>FOGCOL</c> RGB (<c>0x004E7AE0..0x004E7AE8</c>) applied to this stage.</summary>
+    public Color StageFogColor { get; private set; } = Colors.Black;
+
+    /// <summary>Current PS2 GS fog distance divisor (<c>0x004E7AD4</c>) applied to this stage.</summary>
+    public int StageFogDivisor { get; private set; }
+
     /// <summary>The cells of the stage's own area, as the disc's map holds them.</summary>
     public int AreaCells { get; private set; }
 
@@ -1079,6 +1094,10 @@ public partial class StageScene : Node3D
         StageTitle = "";
         StageTag = "";
         StageSlice = -1;
+        CurrentStageEnvironment = Wild3StageEnvironment.Default;
+        StageFogEnabled = false;
+        StageFogColor = Colors.Black;
+        StageFogDivisor = 0;
         AreaCells = 0;
         FieldMesh = null;
         AreaMeshes = [];
@@ -1155,6 +1174,7 @@ public partial class StageScene : Node3D
         if (_map is { } map && StageSlice >= 0 && StageSlice < map.Slices.Count)
         {
             area = map.Slices[StageSlice];
+            CurrentStageEnvironment = map.StageEnvironment(area);
             AreaCells = map.Cells(area).Count;
             AreaMeshes = map.Meshes(area);
             AreaProps = map.Props(area);
@@ -1765,14 +1785,14 @@ public partial class StageScene : Node3D
                 _field.SetCameraGeometry(115f, 44f, 0.35f, 34f);
             if (_field.Camera is { } stageCam)
                 stageCam.Far = 25000f;
-            // the slice's own walking camera (block 1) stands until a script's hook 2021 changes it: d01's room 7 opens
-            // its field from 45 degrees up and 1024 away (512, 1024, 1024), as the longplay does at 577 s
-            if (_map is { } camMap && StageSlice >= 0 && StageSlice < camMap.Slices.Count && camMap.FieldCamera(camMap.Slices[StageSlice]) is { } ownCamera)
+            // the slice's own walking camera (block 1 hw[4..7] + hw[29] initial yaw at 0x0013CAB4) stands until a
+            // script's hook 2021 changes it: d01's room 7 opens from 45 degrees up and 1024 away (512, 1024, 1024).
+            if (CurrentStageEnvironment.HasCamera)
             {
-                _fieldCameraPitch = ownCamera.Pitch * Ps2RotToRad;
-                _fieldCameraDistance = ownCamera.Distance;
-                _fieldCameraFocal = ownCamera.Focal;
-                _fieldCameraYaw = _fieldCameraDefaultYaw = 0f;
+                _fieldCameraPitch = CurrentStageEnvironment.CameraPitch * Ps2RotToRad;
+                _fieldCameraDistance = CurrentStageEnvironment.CameraDistance;
+                _fieldCameraFocal = CurrentStageEnvironment.CameraFocal;
+                _fieldCameraYaw = _fieldCameraDefaultYaw = -CurrentStageEnvironment.InitialCameraYaw * Ps2RotToRad;
                 _fieldCameraTurnLeft = 0f;
                 ApplyFieldCamera();
             }
@@ -1781,7 +1801,10 @@ public partial class StageScene : Node3D
             Vector3 initialEye = standPos + _field.CameraOffset + new Vector3(0f, _hasStaticRoomBounds ? 28f : 0f, 0f);
             if (_hasStaticRoomBounds && _fieldCameraPitch is null && _roomMaxZ > _roomMinZ + 40f)
                 initialEye.Z = Math.Clamp(initialEye.Z, _roomMinZ + 12f, _roomMaxZ - 12f);
-            Vector3 initialTarget = standPos + new Vector3(0f, (_isDynamicVehicleStage || _hasStaticRoomBounds) ? 56f : 0.5f, 0f);
+            float targetY = CurrentStageEnvironment.CameraTargetOffsetY != 0
+                ? Math.Clamp(-CurrentStageEnvironment.CameraTargetOffsetY, 20f, 160f)
+                : ((_isDynamicVehicleStage || _hasStaticRoomBounds) ? 56f : 0.5f);
+            Vector3 initialTarget = standPos + new Vector3(0f, targetY, 0f);
             _field.SetCameraView(initialEye, initialTarget);
             if (_field.Camera is { } initialCam && initialEye.DistanceSquaredTo(initialTarget) > 0.0001f)
                 initialCam.LookAtFromPosition(initialEye, initialTarget, Vector3.Up);
@@ -1974,14 +1997,19 @@ public partial class StageScene : Node3D
             stageEnv.BackgroundMode = _hasStaticRoomBounds && !InOverworld ? Godot.Environment.BGMode.Color : Godot.Environment.BGMode.Sky;
             stageEnv.BackgroundColor = Colors.Black;
             stageEnv.AmbientLightSource = Godot.Environment.AmbientSource.Sky;
-            stageEnv.FogEnabled = _isDynamicVehicleStage && !_scriptCutsceneMode;
-            if (_isDynamicVehicleStage)
+            if (!InOverworld && CurrentStageEnvironment.HasFog)
             {
-                stageEnv.FogMode = Godot.Environment.FogModeEnum.Exponential;
-                stageEnv.FogLightColor = new Color(0.74f, 0.42f, 0.24f);
-                stageEnv.FogLightEnergy = 0.9f;
-                stageEnv.FogDensity = 0.00018f;
-                stageEnv.FogSkyAffect = 0.25f;
+                ApplyStageFog(true, CurrentStageEnvironment.FogR, CurrentStageEnvironment.FogG, CurrentStageEnvironment.FogB, CurrentStageEnvironment.FogDivisor);
+                if (!_hasStaticRoomBounds)
+                {
+                    Color fogCol = StageFogColor;
+                    skyMat.SkyHorizonColor = skyMat.SkyHorizonColor.Lerp(fogCol, 0.55f);
+                    skyMat.GroundHorizonColor = skyMat.GroundHorizonColor.Lerp(fogCol, 0.55f);
+                }
+            }
+            else
+            {
+                ApplyStageFog(false, 0, 0, 0, 0);
             }
         }
 
@@ -2838,8 +2866,10 @@ public partial class StageScene : Node3D
     private void ApplySliceCharacterLightTint(MeshInstance3D mi, bool isObject = false)
     {
         if (mi.Mesh is not { } mesh) return;
-        (float r, float g, float b) = !InOverworld && _map is { } m && StageSlice >= 0 && StageSlice < m.Slices.Count
-            ? (isObject ? m.ObjectLightTint(m.Slices[StageSlice]) : m.CharacterLightTint(m.Slices[StageSlice]))
+        (float r, float g, float b) = !InOverworld
+            ? (isObject
+                ? (CurrentStageEnvironment.ObjectTintR, CurrentStageEnvironment.ObjectTintG, CurrentStageEnvironment.ObjectTintB)
+                : (CurrentStageEnvironment.CharacterTintR, CurrentStageEnvironment.CharacterTintG, CurrentStageEnvironment.CharacterTintB))
             : (1f, 1f, 1f);
         bool neutral = MathF.Abs(r - 1f) < 0.001f && MathF.Abs(g - 1f) < 0.001f && MathF.Abs(b - 1f) < 0.001f;
         int surfCount = mesh.GetSurfaceCount();
@@ -4384,10 +4414,28 @@ public partial class StageScene : Node3D
         RefreshEcnHud();
     }
 
+    private void ApplyStageFog(bool enabled, int r, int g, int b, int distanceDivisor)
+    {
+        bool active = enabled && distanceDivisor > 0;
+        Color fogColor = new(Math.Clamp(r / 255f, 0f, 1f), Math.Clamp(g / 255f, 0f, 1f), Math.Clamp(b / 255f, 0f, 1f));
+        StageFogEnabled = active;
+        StageFogColor = active ? fogColor : Colors.Black;
+        StageFogDivisor = active ? distanceDivisor : 0;
+        if (_field?.GetNodeOrNull<WorldEnvironment>("FilgaiaSky")?.Environment is not { } env) return;
+        env.FogEnabled = active;
+        if (!active) return;
+        env.FogMode = Godot.Environment.FogModeEnum.Exponential;
+        env.FogLightColor = fogColor;
+        env.FogLightEnergy = 1.0f;
+        env.FogDensity = Math.Clamp(0.0072f / Math.Max(1, distanceDivisor), 0.00008f, 0.00035f);
+        env.FogSkyAffect = 0.25f;
+    }
+
     private string RunStageEvent(Wild3EventVm vm, Wild3EventImage stage, string stageName)
     {
         _eventVm = vm;
         _eventImage = stage;
+        vm.ConfigureStageEnvironment(CurrentStageEnvironment);
         StandRoomObjects();
         InitLiveMillenniumPuzzleChamber();
         if (stage.EventEntries.Count == 0) return "The stage holds no event scripts.";
@@ -5282,6 +5330,7 @@ public partial class StageScene : Node3D
         // a script that goes on in the new room stands the room's own objects as a new stage's first script does
         if (sameStageScriptWarp)
         {
+            _eventVm?.ConfigureStageEnvironment(CurrentStageEnvironment);
             StandRoomObjects();
             InitLiveMillenniumPuzzleChamber();
         }

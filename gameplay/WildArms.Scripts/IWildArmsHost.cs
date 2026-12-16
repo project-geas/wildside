@@ -115,6 +115,9 @@ public interface IWildArmsHost
     /// <summary>Applies a scene ambient tint / lighting scale (<c>0x16</c> / <c>0x1F</c>).</summary>
     void SetSceneTint(in WildArmsSceneTint tint) { }
 
+    /// <summary>Applies stage distance fog RGB (0..255) and distance divisor.</summary>
+    void SetStageFog(in WildArmsStageFog fog) { }
+
     /// <summary>Applies a screen-space motion-blur/tint overlay (<c>0x1E</c>).</summary>
     void SetScreenOverlay(in WildArmsScreenOverlay overlay) { }
 

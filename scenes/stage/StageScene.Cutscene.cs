@@ -340,6 +340,7 @@ public partial class StageScene
         host.LetterboxRequested += HandleScriptLetterbox;
         host.ActorAnimationRequested += HandleScriptActorAnimation;
         host.SceneTintRequested += HandleScriptSceneTint;
+        host.StageFogRequested += HandleScriptStageFog;
         host.ScreenOverlayRequested += HandleScriptScreenOverlay;
         host.PartyRosterRequested += HandleScriptPartyRoster;
         host.WindowOpenRequested += HandleScriptWindowOpen;
@@ -1452,9 +1453,12 @@ public partial class StageScene
             float maxC = MathF.Max(0.01f, MathF.Max(r, MathF.Max(g, b)));
             env.AmbientLightColor = new Color(Math.Clamp(r / maxC, 0.25f, 1f), Math.Clamp(g / maxC, 0.25f, 1f), Math.Clamp(b / maxC, 0.25f, 1f));
             env.AmbientLightEnergy = Math.Clamp(avg, 0.35f, 1.35f);
-            if (env.FogEnabled)
-                env.FogLightColor = new Color(Math.Clamp(r, 0f, 1f), Math.Clamp(g, 0f, 1f), Math.Clamp(b, 0f, 1f));
         }
+    }
+
+    private void HandleScriptStageFog(WildArmsStageFog fog)
+    {
+        ApplyStageFog(fog.Enabled, fog.R, fog.G, fog.B, fog.DistanceDivisor);
     }
 
     private void HandleScriptScreenOverlay(WildArmsScreenOverlay overlay)
