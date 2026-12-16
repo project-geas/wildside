@@ -655,6 +655,8 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
 
     public int CommandCrossLevel => _crossLevel;
     public int CommandCrossCell => _crossCell;
+    /// <summary>Retail <c>SCUS_972.03 0x00301690</c> command icon index of the currently highlighted Command Cross cell.</summary>
+    public int ActiveCommandCrossIconIndex => ResolveCrossCellVisual(_crossLevel, _crossCell).IconIndex;
     public string ActiveBattleUiModeName => _uiMode.ToString();
 
     /// <summary>Returns the currently rendered enemy status/Analyze panel text.</summary>
@@ -679,7 +681,14 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
     {
         int clampedLevel = Math.Clamp(level, 0, 1);
         int clampedCell = Math.Clamp(cell, 0, 4);
-        int tableIdx = clampedLevel * 5 + CellToRetailTableSlot[clampedCell];
+        int slot = CellToRetailTableSlot[clampedCell];
+        if (clampedLevel == 1 && Battle is { IsSandcraftBattle: true }
+            && _content?.Executable is { SandcraftCommandCross.Count: Wild3Executable.SingleLevelCrossCellCount } sandExe)
+        {
+            Wild3CommandCrossCell sc = sandExe.SandcraftCommandCross[slot];
+            return (new Vector2(sc.X, sc.Y), sc.IconIndex);
+        }
+        int tableIdx = clampedLevel * 5 + slot;
         IReadOnlyList<Wild3CommandCrossCell> table = ActiveRetailCrossTable();
         Vector2 pos = tableIdx < table.Count ? new Vector2(table[tableIdx].X, table[tableIdx].Y) : CommandCellAt[clampedCell];
         int icon = tableIdx < table.Count ? table[tableIdx].IconIndex : CommandCrossIcons[clampedLevel][clampedCell];
@@ -736,19 +745,19 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
     public bool IsCommandCellOffered(int level, int cell)
     {
         if (Battle is null || _content is null) return level == 0 ? cell is 0 or 2 or 4 : cell != 2;
+        bool isVehicle = Battle.IsSandcraftBattle || Battle.IsLombardiaBattle;
         if (level == 0)
         {
             return cell switch
             {
                 0 => true,
-                1 => _content.World.CountEquippedMediums() > 0,
+                1 => !isVehicle && _content.World.CountEquippedMediums() > 0,
                 2 => true,
                 3 => _content.World.Party.Count > 1,
                 4 => true,
                 _ => false,
             };
         }
-        bool isVehicle = Battle.IsSandcraftBattle || Battle.IsLombardiaBattle;
         if (cell == 2)
         {
             if (isVehicle) return true;
@@ -839,6 +848,14 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
             {
                 _crossCell = next;
                 PlayBattleUiSfx(Wild3Executable.BattleMenuTickSfxId);
+            }
+            else if (_crossLevel == 0 && next == 1)
+            {
+                bool veh = Battle is { IsSandcraftBattle: true } or { IsLombardiaBattle: true };
+                _logLabel.Text = veh
+                    ? RetailBattleNotice(12, "It's sealed!")
+                    : RetailBattleNotice(0, "No mediums invoked.");
+                PlayBattleUiSfx(Wild3Executable.UiErrorSfxId);
             }
             else if (_crossLevel == 0 && next == 3)
             {
@@ -4270,6 +4287,11 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                     else
                         OpenArcanaSubMenu(_content.World.Party[_activeMember]);
                 }
+                else if (_uiMode == BattleUiMode.SandcraftShellSubMenu
+                    && _activeMember >= 0 && _activeMember < _content.World.Party.Count)
+                {
+                    OpenArcanaSubMenu(_content.World.Party[_activeMember]);
+                }
                 else if (_uiMode is BattleUiMode.MysticItemSubMenu or BattleUiMode.ExtensionArcanaSubMenu
                     && _activeMember >= 0 && _activeMember < _content.World.Party.Count)
                 {
@@ -4412,20 +4434,33 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                 else if (_subMenuItems.Count > 0)
                 {
                     SubMenuEntry entry = _subMenuItems[_subMenuIndex];
-                    if (entry.Kind == Wild3BattleCommandKind.VehicleAction && entry.Param == 101 && Battle is { IsSandcraftBattle: true })
+                    if (entry.Kind == Wild3BattleCommandKind.VehicleAction && Battle is { } vehBtl
+                        && _activeMember >= 0 && _activeMember < _content.World.Party.Count)
                     {
-                        if (!_content.World.HasAnySandcraftShell)
+                        Wild3PartyMember vActor = _content.World.Party[_activeMember];
+                        int vReqFp = entry.Param == 117 ? 1 : (vehBtl.GetActionRecord(entry.Param)?.FpMin ?? 0);
+                        if (vActor.Fp < vReqFp)
                         {
-                            _logLabel.Text = RetailBattleNotice(1, "No elements available.");
+                            _logLabel.Text = $"{vActor.Name} needs {vReqFp} FP for {entry.Label}!";
                             PlayBattleUiSfx(Wild3Executable.UiErrorSfxId);
+                            GetViewport().SetInputAsHandled();
+                            return;
                         }
-                        else
+                        if (entry.Param == 101 && vehBtl.IsSandcraftBattle)
                         {
-                            PlayBattleUiSfx(Wild3Executable.UiWindowOpenSfxId);
-                            OpenSandcraftShellSubMenu();
+                            if (!_content.World.HasAnySandcraftShell)
+                            {
+                                _logLabel.Text = RetailBattleNotice(1, "No elements available.");
+                                PlayBattleUiSfx(Wild3Executable.UiErrorSfxId);
+                            }
+                            else
+                            {
+                                PlayBattleUiSfx(Wild3Executable.UiWindowOpenSfxId);
+                                OpenSandcraftShellSubMenu();
+                            }
+                            GetViewport().SetInputAsHandled();
+                            return;
                         }
-                        GetViewport().SetInputAsHandled();
-                        return;
                     }
                     if (_uiMode == BattleUiMode.ForceSubMenu
                         && entry.Kind == Wild3BattleCommandKind.Steal
@@ -4620,7 +4655,65 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
         else if (@event.IsActionPressed("ps_circle") || @event.IsActionPressed("ps_start"))
         {
             Wild3PartyMember actor = _content.World.Party[_activeMember];
-            if (_crossDir == 0)
+            if (Battle.IsSandcraftBattle)
+            {
+                // SCUS_972.03 0x002F0680 (Sandcraft Level 1): Center Wait (25), Left Force (20), Bottom Guard (21), Top Formation (16), Right Armament (24)
+                switch (_crossDir)
+                {
+                    case 0:
+                        QueueInteractiveCommand(Wild3BattleCommandKind.Wait, 0, 0);
+                        break;
+                    case 1:
+                        OpenForceSubMenu(actor);
+                        break;
+                    case 2:
+                        QueueInteractiveCommand(Wild3BattleCommandKind.Guard, 0, 0);
+                        break;
+                    case 3:
+                        PlayBattleUiSfx(Wild3Executable.UiWindowOpenSfxId);
+                        OpenFormationSubMenu();
+                        break;
+                    case 4:
+                        OpenArcanaSubMenu(actor);
+                        break;
+                }
+            }
+            else if (Battle.IsLombardiaBattle)
+            {
+                // SCUS_972.03 0x002F07C0 (Lombardia Level 1): Center Attack Arm #110 (28), Left Force (20), Bottom Defend #111 (21), Top Missile Might #114 (19), Right Dragon ARM (26)
+                switch (_crossDir)
+                {
+                    case 0:
+                    case 3:
+                    {
+                        int lombAction = _crossDir == 3 ? 114 : 110;
+                        if (Battle.LivingEnemyCount > 1)
+                        {
+                            _pendingKind = Wild3BattleCommandKind.VehicleAction;
+                            _pendingParam = lombAction;
+                            _targetReturnMode = BattleUiMode.CrossWheel;
+                            _uiMode = BattleUiMode.TargetSelect;
+                            PlayBattleUiSfx(Wild3Executable.UiConfirmSfxId);
+                            RefreshInteractiveUi();
+                        }
+                        else
+                        {
+                            QueueInteractiveCommand(Wild3BattleCommandKind.VehicleAction, _selectedEnemy, lombAction);
+                        }
+                        break;
+                    }
+                    case 1:
+                        OpenForceSubMenu(actor);
+                        break;
+                    case 2:
+                        QueueInteractiveCommand(Wild3BattleCommandKind.VehicleAction, 0, 111);
+                        break;
+                    case 4:
+                        OpenArcanaSubMenu(actor);
+                        break;
+                }
+            }
+            else if (_crossDir == 0)
             {
                 if (actor.Bullets <= 0 && actor.Fp >= 100)
                 {
@@ -4685,65 +4778,87 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
         _subMenuItems.Clear();
         if (Battle is { } battle)
         {
-            int drifterIdx = DrifterMeshIndex(actor.Name);
-            switch (drifterIdx)
+            if (battle.IsSandcraftBattle)
             {
-                case 0:
+                int forceAid = battle.AvailableSandcraftForceAction(_activeMember);
+                if (forceAid >= 0)
                 {
-                    int bestMystic = battle.SelectBestMysticItem();
-                    _subMenuItems.Add(new SubMenuEntry("Mystic [25 FP]", Wild3BattleCommandKind.Mystic, bestMystic >= 0 ? bestMystic : Wild3ItemIds.HealBerry, false,
-                        RetailMenuHelp(22, "Apply the effects of an item.")));
-                    break;
+                    string vName = _content.Catalog is { SkillNames: { } vSn } && forceAid < vSn.Count && vSn[forceAid].Length > 0
+                        ? vSn[forceAid] : $"Vehicle Action #{forceAid}";
+                    int vFp = battle.GetActionRecord(forceAid)?.FpMin ?? 25;
+                    bool needsEnemy = forceAid is 96 or 99;
+                    _subMenuItems.Add(new SubMenuEntry($"{vName} [{vFp} FP]", Wild3BattleCommandKind.VehicleAction, forceAid, needsEnemy, vName));
                 }
-                case 1:
-                    _subMenuItems.Add(new SubMenuEntry("Accelerator [25 FP]", Wild3BattleCommandKind.Accelerator, 25, false,
-                        RetailMenuHelp(23, "Perform the command selected at the start of the turn.")));
-                    break;
-                case 2:
-                    _subMenuItems.Add(new SubMenuEntry($"Lock On [25 FP, {actor.Bullets}b]", Wild3BattleCommandKind.LockOn, 25, true,
-                        RetailMenuHelp(24, "Doubles the power of your ARM and increases accuracy to 100%.")));
-                    break;
-                case 3:
-                    _subMenuItems.Add(new SubMenuEntry("Extension [25 FP]", Wild3BattleCommandKind.Extension, 0, false,
-                        RetailMenuHelp(25, "Expand the Arcana effects to multiple targets.")));
-                    break;
+                _subMenuItems.Add(new SubMenuEntry("Full Guard [25 FP]", Wild3BattleCommandKind.FullGuard, 25, false,
+                    RetailMenuHelp(9, "Reduce damage received.")));
+                if (!battle.IsBossBattle)
+                    _subMenuItems.Add(new SubMenuEntry("Escape", Wild3BattleCommandKind.Escape, 0, false, "Attempt to flee from battle"));
             }
-            int gatFpPer = Wild3Battle.RetailGatlingFpPerBullet(drifterIdx, actor.WeightLevel);
-            int gatShots = Wild3Battle.RetailGatlingShotCount(actor.Fp, actor.Bullets, drifterIdx, actor.WeightLevel);
-            string gatLabel = gatShots > 0 ? $"Gatling [{gatShots}b, {gatShots * gatFpPer} FP]" : $"Gatling [{gatFpPer} FP/b, {actor.Bullets}b]";
-            _subMenuItems.Add(new SubMenuEntry(gatLabel, Wild3BattleCommandKind.Gatling, gatShots, true,
-                RetailMenuHelp(20, "Continuously perform Shoot (Attack).")));
-            _subMenuItems.Add(new SubMenuEntry("Full Guard [25 FP]", Wild3BattleCommandKind.FullGuard, 25, false,
-                RetailMenuHelp(9, "Reduce damage received.")));
-            if (actor.Fp >= 1)
+            else if (battle.IsLombardiaBattle)
             {
-                string summonHint = RetailMenuHelp(21, "Summon guardian. Its power is relative to current FP.");
-                for (int slot = 0; slot < 3; slot++)
+                foreach (int vAid in battle.AvailableLombardiaForceActions())
                 {
-                    int mId = actor.GetMediumSlot(slot);
-                    if (mId < 0) continue;
-                    string gName = _content.Catalog is { } cat && mId < cat.GuardianNames.Count ? cat.GuardianNames[mId] : $"Guardian #{mId}";
-                    _subMenuItems.Add(new SubMenuEntry($"Summon {gName} [ALL FP]", Wild3BattleCommandKind.Summon, slot, false, summonHint));
+                    string vName = _content.Catalog is { SkillNames: { } vSn } && vAid < vSn.Count && vSn[vAid].Length > 0
+                        ? vSn[vAid] : $"Vehicle Action #{vAid}";
+                    int vFp = battle.GetActionRecord(vAid)?.FpMin ?? 0;
+                    string fpTag = vAid == 117 ? " [ALL FP]" : (vFp > 0 ? $" [{vFp} FP]" : "");
+                    _subMenuItems.Add(new SubMenuEntry($"{vName}{fpTag}", Wild3BattleCommandKind.VehicleAction, vAid, false, vName));
                 }
+                _subMenuItems.Add(new SubMenuEntry("Full Guard [25 FP]", Wild3BattleCommandKind.FullGuard, 25, false,
+                    RetailMenuHelp(42, "Reduce damage received by defending.")));
+                if (!battle.IsBossBattle)
+                    _subMenuItems.Add(new SubMenuEntry("Escape", Wild3BattleCommandKind.Escape, 0, false, "Attempt to flee from battle"));
             }
-            if (actor.Bullets == 0 && actor.Fp >= 100)
-                _subMenuItems.Add(new SubMenuEntry("Finest Arts [100 FP]", Wild3BattleCommandKind.FinestArts, 0, true, "Unleash empty-clip 100 FP finisher"));
-            IReadOnlyList<int> vehActions = battle.AvailableVehicleActions(_activeMember);
-            foreach (int vAid in vehActions)
+            else
             {
-                string vName = _content.Catalog is { SkillNames: { } vSn } && vAid < vSn.Count && vSn[vAid].Length > 0
-                    ? vSn[vAid] : $"Vehicle Action #{vAid}";
-                Wild3ActionRecord? vRec = battle.GetActionRecord(vAid);
-                int vFp = vRec?.FpMin ?? 0;
-                bool needsEnemy = vAid is 97 or 98 or 99 or 100 or 110 or 114;
-                string fpTag = vAid == 117 ? " [ALL FP]" : (vFp > 0 ? $" [{vFp} FP]" : "");
-                string prefix = battle.IsSandcraftBattle ? "Sandcraft: " : "Lombardia: ";
-                _subMenuItems.Add(new SubMenuEntry($"{prefix}{vName}{fpTag}", Wild3BattleCommandKind.VehicleAction, vAid, needsEnemy, vName));
+                int drifterIdx = DrifterMeshIndex(actor.Name);
+                switch (drifterIdx)
+                {
+                    case 0:
+                    {
+                        int bestMystic = battle.SelectBestMysticItem();
+                        _subMenuItems.Add(new SubMenuEntry("Mystic [25 FP]", Wild3BattleCommandKind.Mystic, bestMystic >= 0 ? bestMystic : Wild3ItemIds.HealBerry, false,
+                            RetailMenuHelp(22, "Apply the effects of an item.")));
+                        break;
+                    }
+                    case 1:
+                        _subMenuItems.Add(new SubMenuEntry("Accelerator [25 FP]", Wild3BattleCommandKind.Accelerator, 25, false,
+                            RetailMenuHelp(23, "Perform the command selected at the start of the turn.")));
+                        break;
+                    case 2:
+                        _subMenuItems.Add(new SubMenuEntry($"Lock On [25 FP, {actor.Bullets}b]", Wild3BattleCommandKind.LockOn, 25, true,
+                            RetailMenuHelp(24, "Doubles the power of your ARM and increases accuracy to 100%.")));
+                        break;
+                    case 3:
+                        _subMenuItems.Add(new SubMenuEntry("Extension [25 FP]", Wild3BattleCommandKind.Extension, 0, false,
+                            RetailMenuHelp(25, "Expand the Arcana effects to multiple targets.")));
+                        break;
+                }
+                int gatFpPer = Wild3Battle.RetailGatlingFpPerBullet(drifterIdx, actor.WeightLevel);
+                int gatShots = Wild3Battle.RetailGatlingShotCount(actor.Fp, actor.Bullets, drifterIdx, actor.WeightLevel);
+                string gatLabel = gatShots > 0 ? $"Gatling [{gatShots}b, {gatShots * gatFpPer} FP]" : $"Gatling [{gatFpPer} FP/b, {actor.Bullets}b]";
+                _subMenuItems.Add(new SubMenuEntry(gatLabel, Wild3BattleCommandKind.Gatling, gatShots, true,
+                    RetailMenuHelp(20, "Continuously perform Shoot (Attack).")));
+                _subMenuItems.Add(new SubMenuEntry("Full Guard [25 FP]", Wild3BattleCommandKind.FullGuard, 25, false,
+                    RetailMenuHelp(9, "Reduce damage received.")));
+                if (actor.Fp >= 1)
+                {
+                    string summonHint = RetailMenuHelp(21, "Summon guardian. Its power is relative to current FP.");
+                    for (int slot = 0; slot < 3; slot++)
+                    {
+                        int mId = actor.GetMediumSlot(slot);
+                        if (mId < 0) continue;
+                        string gName = _content.Catalog is { } cat && mId < cat.GuardianNames.Count ? cat.GuardianNames[mId] : $"Guardian #{mId}";
+                        _subMenuItems.Add(new SubMenuEntry($"Summon {gName} [ALL FP]", Wild3BattleCommandKind.Summon, slot, false, summonHint));
+                    }
+                }
+                if (actor.Bullets == 0 && actor.Fp >= 100)
+                    _subMenuItems.Add(new SubMenuEntry("Finest Arts [100 FP]", Wild3BattleCommandKind.FinestArts, 0, true, "Unleash empty-clip 100 FP finisher"));
+                _subMenuItems.Add(new SubMenuEntry("Steal", Wild3BattleCommandKind.Steal, 0, true, "Attempt to steal an item from an enemy (+10 FP)"));
+                _subMenuItems.Add(new SubMenuEntry("Reload ARM", Wild3BattleCommandKind.Reload, 0, false, $"Refill ARM chamber ({actor.Bullets}/{actor.MaxBullets})"));
+                if (!battle.IsBossBattle)
+                    _subMenuItems.Add(new SubMenuEntry("Escape", Wild3BattleCommandKind.Escape, 0, false, "Attempt to flee from battle"));
             }
-            _subMenuItems.Add(new SubMenuEntry("Steal", Wild3BattleCommandKind.Steal, 0, true, "Attempt to steal an item from an enemy (+10 FP)"));
-            _subMenuItems.Add(new SubMenuEntry("Reload ARM", Wild3BattleCommandKind.Reload, 0, false, $"Refill ARM chamber ({actor.Bullets}/{actor.MaxBullets})"));
-            if (!battle.IsBossBattle)
-                _subMenuItems.Add(new SubMenuEntry("Escape", Wild3BattleCommandKind.Escape, 0, false, "Attempt to flee from battle"));
         }
         _subMenuIndex = 0;
         _uiMode = BattleUiMode.ForceSubMenu;
@@ -4755,17 +4870,29 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
         _subMenuItems.Clear();
         if (Battle is { } battle)
         {
-            if (battle.IsSandcraftBattle || battle.IsLombardiaBattle)
+            if (battle.IsSandcraftBattle)
             {
-                foreach (int vAid in battle.AvailableVehicleActions(_activeMember))
+                foreach (int vAid in battle.AvailableSandcraftArmamentActions(_activeMember))
                 {
                     string vName = _content.Catalog is { SkillNames: { } vSn } && vAid < vSn.Count && vSn[vAid].Length > 0
                         ? vSn[vAid] : $"Vehicle Action #{vAid}";
                     Wild3ActionRecord? vRec = battle.GetActionRecord(vAid);
                     int vFp = vRec?.FpMin ?? 0;
-                    bool needsEnemy = vAid is 97 or 98 or 99 or 100 or 110 or 114;
-                    string fpTag = vAid == 117 ? " [ALL FP]" : (vFp > 0 ? $" [{vFp} FP]" : "");
+                    bool needsEnemy = vAid is 97 or 98 or 100;
+                    string fpTag = vFp > 0 ? $" [{vFp} FP]" : "";
                     _subMenuItems.Add(new SubMenuEntry($"{vName}{fpTag}", Wild3BattleCommandKind.VehicleAction, vAid, needsEnemy, vName));
+                }
+            }
+            else if (battle.IsLombardiaBattle)
+            {
+                foreach (int vAid in battle.AvailableLombardiaDragonArmActions())
+                {
+                    string vName = _content.Catalog is { SkillNames: { } vSn } && vAid < vSn.Count && vSn[vAid].Length > 0
+                        ? vSn[vAid] : $"Vehicle Action #{vAid}";
+                    Wild3ActionRecord? vRec = battle.GetActionRecord(vAid);
+                    int vFp = vRec?.FpMin ?? 0;
+                    string fpTag = vFp > 0 ? $" [{vFp} FP]" : "";
+                    _subMenuItems.Add(new SubMenuEntry($"{vName}{fpTag}", Wild3BattleCommandKind.VehicleAction, vAid, false, vName));
                 }
             }
             else if (actor.Status.HasFlag(Wild3Status.Amnesia))
@@ -5477,6 +5604,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                     : $"{actor.Name} — Mystic!",
                 Wild3BattleCommandKind.Steal => $"{actor.Name} — Steal",
                 Wild3BattleCommandKind.Focus => $"{actor.Name} — Focus",
+                Wild3BattleCommandKind.Wait => $"{actor.Name} — Wait",
                 Wild3BattleCommandKind.Extension => GetMemberArcana(step.ActorIndex) is { Count: > 0 } extSp && step.Param >= 0 && step.Param < extSp.Count
                     ? $"{actor.Name} — Extension {extSp[step.Param].Name}!"
                     : $"{actor.Name} — Extension!",
@@ -5514,7 +5642,8 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                     Wild3BattleCommandKind.Gatling => Wild3DrifterBattleClip.Gatling,
                     Wild3BattleCommandKind.MediumArcana or Wild3BattleCommandKind.Extension or Wild3BattleCommandKind.Summon or Wild3BattleCommandKind.Mystic => Wild3DrifterBattleClip.Arcana,
                     Wild3BattleCommandKind.Reload => Wild3DrifterBattleClip.Reload,
-                    Wild3BattleCommandKind.Guard or Wild3BattleCommandKind.FullGuard => Wild3DrifterBattleClip.Guard,
+                    Wild3BattleCommandKind.Guard or Wild3BattleCommandKind.FullGuard or Wild3BattleCommandKind.Wait => Wild3DrifterBattleClip.Guard,
+                    Wild3BattleCommandKind.VehicleAction when step.Param == 111 => Wild3DrifterBattleClip.Guard,
                     Wild3BattleCommandKind.Item => Wild3DrifterBattleClip.Item,
                     _ => Wild3DrifterBattleClip.Shoot,
                 };
@@ -5838,10 +5967,12 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                 case Wild3BattleCommandKind.VehicleAction:
                 {
                     Wild3VehicleActionOutcome vRes = battle.ExecuteVehicleAction(step.ActorIndex, step.Param, tgt);
+                    ShowActionName(vRes.Name);
                     if (vRes.Succeeded)
                     {
                         PlayActionSfx(step.Param, fallbackBattleSfx: 0x2006);
                         Vector3 vehVfxPos = vRes.IsHeal || vRes.Magnitude <= 0 ? _cfPartyPos[Math.Clamp(DrifterMeshIndex(actor.Name), 0, 3)] : tPos;
+                        if (step.Param == 111) TriggerGuardShieldFx(vehVfxPos);
                         TriggerRetailActionVfx(step.Param, vehVfxPos);
                         if (!vRes.IsHeal && step.Param is 100 or 101 or 102 or 114 or 117) TriggerFirePillarFx(vehVfxPos);
                         if (vRes.IsHeal)
@@ -5912,9 +6043,16 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                 }
                 case Wild3BattleCommandKind.Focus:
                     battle.PartyFocus(step.ActorIndex);
-                    ShowProjectedPopup("FOCUS +25 FP", new Color(0.55f, 0.88f, 1f), _cfPartyPos[Math.Clamp(DrifterMeshIndex(actor.Name), 0, 3)]);
+                    ShowProjectedPopup("FOCUS +35 FP", new Color(0.55f, 0.88f, 1f), _cfPartyPos[Math.Clamp(DrifterMeshIndex(actor.Name), 0, 3)]);
                     PlayBattleSfx(0);
-                    _logLabel.Text = $"{actor.Name} focuses (+25 FP)!";
+                    _logLabel.Text = $"{actor.Name} focuses (+35 FP)!";
+                    break;
+                case Wild3BattleCommandKind.Wait:
+                    ShowActionName("Wait");
+                    battle.PartyWait(step.ActorIndex);
+                    ShowProjectedPopup("WAIT +20 FP", new Color(0.55f, 0.88f, 1f), _cfPartyPos[Math.Clamp(DrifterMeshIndex(actor.Name), 0, 3)]);
+                    PlayBattleSfx(0);
+                    _logLabel.Text = $"{actor.Name} waits to charge Force Points (+20 FP)!";
                     break;
                 case Wild3BattleCommandKind.Steal:
                 {
@@ -6020,7 +6158,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                 {
                     battle.PartyGuard(step.ActorIndex);
                     Vector3 gPos = _cfPartyPos[Math.Clamp(DrifterMeshIndex(actor.Name), 0, 3)];
-                    ShowProjectedPopup("DEFEND +RELOAD", new Color(0.55f, 0.88f, 1f), gPos);
+                    ShowProjectedPopup(battle.IsSandcraftBattle || battle.IsLombardiaBattle ? "GUARD +20 FP" : "DEFEND +RELOAD", new Color(0.55f, 0.88f, 1f), gPos);
                     TriggerGuardShieldFx(gPos);
                     PlayBattleSfx(0);
                     _logLabel.Text = $"{actor.Name} defends and raises Force Points!";
@@ -6410,7 +6548,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
             _cmdHeaderLabel.Text = _uiMode switch
             {
                 BattleUiMode.ForceSubMenu => $"FORCE ABILITY{rangeSuffix}",
-                BattleUiMode.ArcanaSubMenu => $"{(actor.HasCopiedEnemyPowers ? "ENEMY POWER" : "ARCANA")}{rangeSuffix}",
+                BattleUiMode.ArcanaSubMenu => $"{(Battle is { IsSandcraftBattle: true } ? "ARMAMENT" : Battle is { IsLombardiaBattle: true } ? "DRAGON ARM" : actor.HasCopiedEnemyPowers ? "ENEMY POWER" : "ARCANA")}{rangeSuffix}",
                 BattleUiMode.ItemSubMenu => $"ITEMS{rangeSuffix}",
                 BattleUiMode.MysticItemSubMenu => $"MYSTIC ITEM [25 FP]{rangeSuffix}",
                 BattleUiMode.ExtensionArcanaSubMenu => $"EXTENSION ARCANA{rangeSuffix}",

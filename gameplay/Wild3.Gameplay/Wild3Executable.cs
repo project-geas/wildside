@@ -360,9 +360,15 @@ public sealed class Wild3Executable
 
     /// <summary>Retail battle command cross layout table (<c>SCUS_972.03 0x002E9C90</c>): 10 entries of 16 bytes (0..4 Encounter Cross, 5..9 Fight Cross).</summary>
     public const uint FootCommandCrossAddress = 0x002E9C90;
-    /// <summary>Retail vehicle (Sandcraft/Lombardia) battle command cross table (<c>SCUS_972.03 0x002F0770</c>): 10 entries of 16 bytes.</summary>
+    /// <summary>Retail Lombardia battle command cross table (<c>SCUS_972.03 0x002F0770</c>, referenced at <c>0x0025C148</c>): 10 entries of 16 bytes (0..4 Encounter Cross, 5..9 Missile Might/Force/Attack Arm/Dragon ARM/Guard).</summary>
     public const uint VehicleCommandCrossAddress = 0x002F0770;
-    public const int CommandCrossCellCount = 10, CommandCrossCellBytes = 16;
+    /// <summary>Retail Sandcraft Level 1 battle command cross table (<c>SCUS_972.03 0x002F0680</c>, referenced at <c>0x00259A4C</c>): 5 entries of 16 bytes (Formation/Force/Wait/Armament/Guard).</summary>
+    public const uint SandcraftCommandCrossAddress = 0x002F0680;
+    /// <summary>Retail Gatling follow-up command cross table (<c>SCUS_972.03 0x002EF610</c>, referenced at <c>0x00223C1C</c>): 5 entries of 16 bytes (Left=23 End Gatling selection).</summary>
+    public const uint GatlingEndCommandCrossAddress = 0x002EF610;
+    /// <summary>Retail Accelerator command cross table (<c>SCUS_972.03 0x002EF660</c>, referenced at <c>0x00223C94</c>): 5 entries of 16 bytes (Force &amp; Guard disabled).</summary>
+    public const uint AcceleratorCommandCrossAddress = 0x002EF660;
+    public const int CommandCrossCellCount = 10, SingleLevelCrossCellCount = 5, CommandCrossCellBytes = 16;
 
     /// <summary>Retail command cross help pointer table (<c>SCUS_972.03 0x002E231C</c>): 0..4 Encounter Cross, 5..9 Fight Cross, 10..16 Camp Cross.</summary>
     public const uint CommandCrossHelpAddress = 0x002E231C;
@@ -419,8 +425,17 @@ public sealed class Wild3Executable
     /// <summary>Decoded Foot/Horseback battle command cross cells (0..4 Encounter Cross, 5..9 Fight Cross) from <see cref="FootCommandCrossAddress"/>.</summary>
     public IReadOnlyList<Wild3CommandCrossCell> FootCommandCross { get; }
 
-    /// <summary>Decoded Sandcraft/Lombardia vehicle battle command cross cells from <see cref="VehicleCommandCrossAddress"/>.</summary>
+    /// <summary>Decoded Lombardia battle command cross cells (0..4 Encounter Cross, 5..9 Fight Cross) from <see cref="VehicleCommandCrossAddress"/>.</summary>
     public IReadOnlyList<Wild3CommandCrossCell> VehicleCommandCross { get; }
+
+    /// <summary>Decoded Sandcraft Level 1 battle command cross cells (Formation/Force/Wait/Armament/Guard) from <see cref="SandcraftCommandCrossAddress"/>.</summary>
+    public IReadOnlyList<Wild3CommandCrossCell> SandcraftCommandCross { get; }
+
+    /// <summary>Decoded Gatling follow-up command cross cells from <see cref="GatlingEndCommandCrossAddress"/>.</summary>
+    public IReadOnlyList<Wild3CommandCrossCell> GatlingEndCommandCross { get; }
+
+    /// <summary>Decoded Accelerator restricted command cross cells from <see cref="AcceleratorCommandCrossAddress"/>.</summary>
+    public IReadOnlyList<Wild3CommandCrossCell> AcceleratorCommandCross { get; }
 
     /// <summary>Decoded command cross help strings (inline color codes stripped) from <see cref="CommandCrossHelpAddress"/>.</summary>
     public IReadOnlyList<string> CommandCrossHelp { get; }
@@ -1441,6 +1456,9 @@ public sealed class Wild3Executable
         RetailBlackMarketIds = ReadTerminatedItemIds(bytes, RetailBlackMarketTableAddress);
         FootCommandCross = ReadCommandCrossTable(bytes, FootCommandCrossAddress);
         VehicleCommandCross = ReadCommandCrossTable(bytes, VehicleCommandCrossAddress);
+        SandcraftCommandCross = ReadCommandCrossTable(bytes, SandcraftCommandCrossAddress, SingleLevelCrossCellCount);
+        GatlingEndCommandCross = ReadCommandCrossTable(bytes, GatlingEndCommandCrossAddress, SingleLevelCrossCellCount);
+        AcceleratorCommandCross = ReadCommandCrossTable(bytes, AcceleratorCommandCrossAddress, SingleLevelCrossCellCount);
         CommandCrossHelp = ReadPointerStringTable(bytes, CommandCrossHelpAddress, CommandCrossHelpCount);
         BattleCommandNotices = ReadPointerStringTable(bytes, BattleCommandNoticeAddress, BattleCommandNoticeCount);
         BattleChestNotices = ReadPointerStringTable(bytes, BattleChestNoticeAddress, BattleChestNoticeCount);
@@ -1471,12 +1489,12 @@ public sealed class Wild3Executable
         return Wild3StageSlot.None;
     }
 
-    private static Wild3CommandCrossCell[] ReadCommandCrossTable(byte[] bytes, uint address)
+    private static Wild3CommandCrossCell[] ReadCommandCrossTable(byte[] bytes, uint address, int count = CommandCrossCellCount)
     {
         int offset = OffsetOf(address);
-        if (offset < 0 || offset + CommandCrossCellCount * CommandCrossCellBytes > bytes.Length) return [];
-        var cells = new Wild3CommandCrossCell[CommandCrossCellCount];
-        for (int i = 0; i < CommandCrossCellCount; i++)
+        if (offset < 0 || count <= 0 || offset + count * CommandCrossCellBytes > bytes.Length) return [];
+        var cells = new Wild3CommandCrossCell[count];
+        for (int i = 0; i < count; i++)
         {
             ReadOnlySpan<byte> rec = bytes.AsSpan(offset + i * CommandCrossCellBytes, CommandCrossCellBytes);
             int x = BinaryPrimitives.ReadUInt16LittleEndian(rec);
