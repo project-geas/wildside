@@ -1069,6 +1069,8 @@ public partial class StageSceneContracts : Node
                 throw new InvalidOperationException($"Room 9's formation is level {hideoutLevel}; the hideout's are 2 and 3.");
             if (!scene.TryCancelEncounter() || scene.EncounterWarningActive)
                 throw new InvalidOperationException("StageScene.TryCancelEncounter did not clear encounter warning.");
+            if (!scene.EncounterCancelBannerActive)
+                throw new InvalidOperationException("StageScene.TryCancelEncounter did not activate retail SYS[1] CANCELLED!! sprite.");
             if (rc.World.EncounterGauge != ecnBefore - (hideoutLevel - rc.World.MigrantLevel))
                 throw new InvalidOperationException($"A white cancel left the gauge at {rc.World.EncounterGauge} from {ecnBefore}; it spends the shortfall.");
             // a Migrant Level at the formation's own level cancels green, for nothing
@@ -2701,6 +2703,8 @@ public partial class StageSceneContracts : Node
                 throw new InvalidOperationException($"BattleScene expected 4 live 60Hz Drifter facial blitters, got {battleScene.ActiveBattleFacialBlitCount}.");
             if (!battleScene.HasRetailStatusIconSheet || !battleScene.HasRetailGuardMuzzleSheet || !battleScene.HasRetailGunsmokeAndFirePillarVfx || !battleScene.HasRetailGlowAndIceVfx)
                 throw new InvalidOperationException($"BattleScene missing retail VFX: statusIcons={battleScene.HasRetailStatusIconSheet}, guardMuzzle={battleScene.HasRetailGuardMuzzleSheet}, gunsmokeAndFirePillar={battleScene.HasRetailGunsmokeAndFirePillarVfx}, glowAndIce={battleScene.HasRetailGlowAndIceVfx}.");
+            if (!battleScene.HasRetailSysCalloutSprites)
+                throw new InvalidOperationException("BattleScene missing retail SYS/SYS.BIN block 1/2 callout sprites (MISS!/NO EFFECT!/BLOWN AWAY!/FORCE LEVEL UP!/CONDITION GREEN!/CONTINUE?).");
             if (content.SampleUiShimmerColor(0) == content.SampleUiShimmerColor(42))
                 throw new InvalidOperationException("RetailContent.SampleUiShimmerColor did not animate across the 96-frame 0x00403390 cycle.");
             content.World.SetTransport(Wild3Transport.Foot);

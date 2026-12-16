@@ -67,6 +67,8 @@ public partial class TitleContracts : Node
             var labels = new List<string>(screen.Labels);
             if (labels.Count != 3) throw new InvalidOperationException($"The screen shows {labels.Count} choices, not 3.");
             if (labels[0] != "Load" || labels[2] != "Setting") throw new InvalidOperationException("The screen does not show the disc's wording.");
+            if (screen.FindChild("RetailLoadTab", true, false) is not TextureRect { Texture: ImageTexture loadTabTex } || loadTabTex.GetWidth() != Wild3SysArchive.WindowTabRect.Width)
+                throw new InvalidOperationException("Load window tab is not assembled from SYS/SYS.BIN block 2 WindowTabRect.");
             if (screen.Selected != 0) throw new InvalidOperationException("The selection does not begin on the first item.");
             // As on the console, the title shows only its logo until Start; up and down do nothing yet.
             if (!screen.AwaitingStart) throw new InvalidOperationException("The title does not wait for Start.");

@@ -713,20 +713,30 @@ public partial class TitleSequence : Control
         string loadWord = title.Items[0].Label;
         string noSaveWord = words?.Require("No Wild Arms 3 save data detected.") ?? "";
 
-        // the tab, the choices' panel, the cards' panel and the description pane
-        var tab = new Polygon2D
+        // the tab, assembled from SYS/SYS.BIN block 2 (64,0 64x32 in CLUT 8 second half) with exact retail bevel & slant
+        ImageTexture? retailTabTex = _content.LoadSysPicture(Wild3SysArchive.MarkBlock, Wild3SysArchive.MarkSheetWidth, Wild3SysArchive.WindowTabRect, Wild3SysArchive.WindowChromeClut, true);
+        if (retailTabTex is not null)
         {
-            Polygon = [new(10, 47), new(10, 24), new(14, 20), new(68, 20), new(90, 44), new(90, 47)],
-            Color = WindowEdge,
-        };
-        _menu.AddChild(tab);
-        // the light outline the longplay shows round the tab, joining the window's own
-        _menu.AddChild(new Line2D
+            _menu.AddChild(new TextureRect
+            {
+                Name = "RetailLoadTab",
+                Texture = retailTabTex,
+                Position = new Vector2(8, 19),
+                Size = new Vector2(86, 28),
+                ExpandMode = TextureRect.ExpandModeEnum.IgnoreSize,
+                StretchMode = TextureRect.StretchModeEnum.Scale,
+                MouseFilter = MouseFilterEnum.Ignore,
+            });
+        }
+        else
         {
-            Points = [new(8.5f, 45), new(8.5f, 23.5f), new(13.5f, 18.5f), new(68.5f, 18.5f), new(93, 45)],
-            Width = 1,
-            DefaultColor = WindowLight,
-        });
+            var tab = new Polygon2D
+            {
+                Polygon = [new(10, 47), new(10, 24), new(14, 20), new(68, 20), new(90, 44), new(90, 47)],
+                Color = WindowEdge,
+            };
+            _menu.AddChild(tab);
+        }
         _menu.AddChild(WindowLabel(loadWord, retailFont, new Vector2(16, 29), WindowLight));
         // the window's frame behind its panels: a light outline, and light tan between the panels
         var windowFrame = new Panel { Position = new Vector2(8, 45), Size = new Vector2(624, 358), MouseFilter = MouseFilterEnum.Ignore };
