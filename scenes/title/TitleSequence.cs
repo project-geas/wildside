@@ -1599,7 +1599,7 @@ public partial class TitleSequence : Control
     private void PlayTitleUiSfx(int retailSfxId)
     {
         LastTitleUiSfxId = retailSfxId;
-        AudioStreamWav? clip = _content.ResolveRetailSfxClip(retailSfxId) ?? _content.LoadSfxClip(retailSfxId & 0xFF);
+        AudioStreamWav? clip = _content.ResolveRetailSfxClip(retailSfxId);
         if (clip is null) return;
         _audio?.PlaySound(clip, volume: _content.EffectiveSfxVolumeLinear);
     }

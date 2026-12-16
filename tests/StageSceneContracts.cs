@@ -3846,9 +3846,81 @@ public partial class StageSceneContracts : Node
                 uiTabScene.UseFieldTool();
                 if (uiTabScene.LastFieldToolSfxId != 0x401C || !uiTabScene.LastDetectorPingSummary.StartsWith("Detector:", StringComparison.Ordinal))
                     throw new InvalidOperationException($"Jet Detector failed retail SFX/chest scan (tool={rc.World.ActiveTool}, leader={rc.World.ActiveLeaderIndex}): sfx=0x{uiTabScene.LastFieldToolSfxId:X4} summary='{uiTabScene.LastDetectorPingSummary}'.");
+                // Camp System toggles & leader cycle emit retail SYS[12] UI SFX (0x8001/0x8004)
+                uiTabScene.CycleFieldLeader(1);
+                if (uiTabScene.LastUiSfxId != Wild3Executable.UiCursorSfxId)
+                    throw new InvalidOperationException($"CycleFieldLeader expected UiCursorSfxId (0x8004), got 0x{uiTabScene.LastUiSfxId:X4}.");
+                uiTabScene.ToggleCampSoundMono();
+                if (uiTabScene.LastUiSfxId != Wild3Executable.UiConfirmSfxId)
+                    throw new InvalidOperationException($"ToggleCampSoundMono expected UiConfirmSfxId (0x8001), got 0x{uiTabScene.LastUiSfxId:X4}.");
+                uiTabScene.ToggleCampSoundMono(); // restore stereo
                 RemoveChild(uiTabScene);
                 uiTabScene.Free();
                 rc.World.ActiveLeaderIndex = 0;
+
+                // Live BattleScene: SystemWindowInput UI SFX, FormationSubMenu Manual/RFX Order toggle,
+                // per-Drifter Results Page 1 bonus rates, and Results Page 2 CONDITION GREEN! status guard.
+                var resBtl = GD.Load<PackedScene>(Scenes.Battle.BattleScene.Scene).Instantiate<Scenes.Battle.BattleScene>();
+                AddChild(resBtl);
+                await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+                if (rc.Catalog is { } resCat) rc.World.ConvergeFullParty(resCat);
+                rc.World.Party[0].ExpBoostRank = 3; // x1.3
+                rc.World.Party[1].ExpBoostRank = 0; // x1.0
+                rc.World.Party[1].Status = Wild3Status.Poison;
+                rc.World.BattleManualActionOrder = false;
+                resBtl.StartEncounter(1, -1);
+                await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+
+                // SystemWindowInput emits retail SYS[12] UI SFX on cursor, toggle, and close
+                resBtl.ToggleSystemWindow();
+                resBtl._UnhandledInput(new InputEventAction { Action = "ps_down", Pressed = true });
+                if (resBtl.LastBattleUiSfxId != Wild3Executable.UiCursorSfxId)
+                    throw new InvalidOperationException($"Battle SystemWindow ps_down expected 0x8004, got 0x{resBtl.LastBattleUiSfxId:X4}.");
+                resBtl._UnhandledInput(new InputEventAction { Action = "ps_circle", Pressed = true });
+                if (resBtl.LastBattleUiSfxId != Wild3Executable.UiConfirmSfxId)
+                    throw new InvalidOperationException($"Battle SystemWindow ps_circle expected 0x8001, got 0x{resBtl.LastBattleUiSfxId:X4}.");
+                resBtl._UnhandledInput(new InputEventAction { Action = "ps_circle", Pressed = true }); // restore
+                resBtl._UnhandledInput(new InputEventAction { Action = "ps_cross", Pressed = true });
+                if (resBtl.LastBattleUiSfxId != Wild3Executable.UiCancelSfxId || resBtl.SystemWindowOpen)
+                    throw new InvalidOperationException($"Battle SystemWindow ps_cross expected 0x8002 + closed, got 0x{resBtl.LastBattleUiSfxId:X4} open={resBtl.SystemWindowOpen}.");
+
+                // FormationSubMenu exposes Action: [RFX Order] -> toggles BattleManualActionOrder cleanly
+                resBtl._UnhandledInput(new InputEventAction { Action = "ps_down", Pressed = true }); // Level 0 cell 3 (Formation)
+                resBtl._UnhandledInput(new InputEventAction { Action = "ps_circle", Pressed = true });
+                for (int step = 0; step < rc.World.Party.Count; step++)
+                    resBtl._UnhandledInput(new InputEventAction { Action = "ps_down", Pressed = true });
+                resBtl._UnhandledInput(new InputEventAction { Action = "ps_circle", Pressed = true });
+                if (!rc.World.BattleManualActionOrder)
+                    throw new InvalidOperationException("FormationSubMenu Action Order row did not toggle BattleManualActionOrder to Manual.");
+                resBtl._UnhandledInput(new InputEventAction { Action = "ps_circle", Pressed = true }); // restore RFX Order
+                resBtl._UnhandledInput(new InputEventAction { Action = "ps_cross", Pressed = true });
+
+                // Force victory via live BattleScene.ConfirmCommand and verify Results Page 1 per-Drifter rates + Page 2 CONDITION GREEN! status guard
+                if (resBtl.Battle is { } liveResBtl)
+                {
+                    foreach (Wild3Enemy en in liveResBtl.Enemies) en.Hp = 1;
+                    resBtl.RoundQueueMode = false;
+                    for (int turn = 0; turn < 10 && liveResBtl.Outcome == Wild3BattleOutcome.Ongoing; turn++)
+                        resBtl.ConfirmCommand();
+                }
+                await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+                await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+                Label? rate0 = resBtl.FindChild("ResultsBonusRate0", true, false) as Label;
+                Label? rate1 = resBtl.FindChild("ResultsBonusRate1", true, false) as Label;
+                if (rate0 is null || rate1 is null || rate0.Text == rate1.Text)
+                    throw new InvalidOperationException($"Results Page 1 did not display distinct per-Drifter bonus rates: r0='{rate0?.Text}', r1='{rate1?.Text}'.");
+                // Advance to Results Page 2: Virginia (Status.None) shows ConditionGreen0, Jet (Poison) shows ConditionStatus1 (no ConditionGreen1)
+                resBtl._UnhandledInput(new InputEventAction { Action = "ps_circle", Pressed = true });
+                await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+                bool hasGreen0 = resBtl.FindChild("ConditionGreen0", true, false) is not null;
+                bool hasGreen1 = resBtl.FindChild("ConditionGreen1", true, false) is not null;
+                Label? status1 = resBtl.FindChild("ConditionStatus1", true, false) as Label;
+                if (!hasGreen0 || hasGreen1 || status1 is null || !status1.Text.Contains("POISON", StringComparison.Ordinal))
+                    throw new InvalidOperationException($"Results Page 2 CONDITION GREEN! status guard failed: green0={hasGreen0}, green1={hasGreen1}, status1='{status1?.Text}'.");
+                rc.World.Party[0].ExpBoostRank = 0;
+                rc.World.Party[1].Status = Wild3Status.None;
+                RemoveChild(resBtl);
+                resBtl.Free();
             }
 
             GD.Print("STAGE_SCENE_CONTRACTS_OK: the colour table, the stage containers, the world map and the field the game enters read from the installed disc");

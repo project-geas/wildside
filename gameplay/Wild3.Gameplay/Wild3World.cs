@@ -2977,6 +2977,45 @@ public sealed class Wild3World(int valueCount)
     public bool ScreenSaverOff { get; set; }
 
     /// <summary>
+    /// Retail Battle Formation Action Order (<c>SCUS_972.03 0x002E58F1..0x002E590D</c>):
+    /// <c>false</c> = <c>RFX Order</c> (default), <c>true</c> = <c>Manual</c> party roster order.
+    /// </summary>
+    public bool BattleManualActionOrder { get; set; }
+
+    /// <summary>Retail Sandcraft crew station titles (<c>SCUS_972.03 0x002E581C..0x002E583E</c>).</summary>
+    public static readonly string[] SandcraftStationNames = ["Helmsman", "Harpooner", "Gunner", "Deckmate"];
+    private readonly int[] _sandcraftCrewStations = [0, 1, 2, 3];
+
+    /// <summary>Returns the retail Sandcraft crew station (<c>0=Helmsman, 1=Harpooner, 2=Gunner, 3=Deckmate</c>) assigned to party slot <paramref name="memberIndex"/>.</summary>
+    public int GetSandcraftStation(int memberIndex) =>
+        memberIndex is >= 0 and < 4 ? _sandcraftCrewStations[memberIndex] : Math.Max(0, memberIndex) % 4;
+
+    /// <summary>Returns the retail Sandcraft crew station name for party slot <paramref name="memberIndex"/>.</summary>
+    public string GetSandcraftStationName(int memberIndex) =>
+        SandcraftStationNames[Math.Clamp(GetSandcraftStation(memberIndex), 0, SandcraftStationNames.Length - 1)];
+
+    /// <summary>
+    /// Rotates party slot <paramref name="memberIndex"/> to the next Sandcraft crew station, swapping cleanly
+    /// with the current holder so all four stations remain uniquely assigned.
+    /// </summary>
+    public int CycleSandcraftStation(int memberIndex)
+    {
+        if (memberIndex is < 0 or >= 4) return 0;
+        int current = _sandcraftCrewStations[memberIndex];
+        int next = (current + 1) % 4;
+        for (int i = 0; i < 4; i++)
+        {
+            if (i != memberIndex && _sandcraftCrewStations[i] == next)
+            {
+                _sandcraftCrewStations[i] = current;
+                break;
+            }
+        }
+        _sandcraftCrewStations[memberIndex] = next;
+        return next;
+    }
+
+    /// <summary>
     /// The Drifters' tool slots, three each, as retail keeps them in each member's record (0x664A30 plus 0xB0 a member,
     /// halfwords from +6): a slot holds the disc's tool number (the executable's names at 0x2D6478: Tindercrest,
     /// Galecrest, Changecrest, Boomerang, Radar, Radical Sneakers, Bomb, Mighty Gloves, Grappling Hook, Freezer Doll,
@@ -3568,7 +3607,8 @@ public sealed class Wild3World(int valueCount)
         SandcraftWeapon = Wild3SandcraftWeapon.Cannon;
         OpenedDoors = 0;
         BattleSpeed = 2;
-        ControllerCustomize = SoundMono = CompassOff = BattleCommandFixed = CursorMemory = ScreenCustomize = ScreenSaverOff = false;
+        ControllerCustomize = SoundMono = CompassOff = BattleCommandFixed = CursorMemory = ScreenCustomize = ScreenSaverOff = BattleManualActionOrder = false;
+        for (int i = 0; i < 4; i++) _sandcraftCrewStations[i] = i;
         Array.Fill(_toolSlots, (short)-1);
         AutoReload = false;
         StoryBeat = Wild3StoryBeat.RunawayExpressIntro;
@@ -3742,7 +3782,7 @@ public sealed class Wild3World(int valueCount)
         writer.Write(AlternateCostumesActive);
         for (int i = 0; i < DrifterCount; i++) writer.Write(_drifterNames[i] ?? "");
         writer.Write((byte)((ControllerCustomize ? 1 : 0) | (SoundMono ? 2 : 0) | (CompassOff ? 4 : 0) | (BattleCommandFixed ? 8 : 0)
-            | (CursorMemory ? 16 : 0) | (ScreenCustomize ? 32 : 0) | (ScreenSaverOff ? 64 : 0)));
+            | (CursorMemory ? 16 : 0) | (ScreenCustomize ? 32 : 0) | (ScreenSaverOff ? 64 : 0) | (BattleManualActionOrder ? 128 : 0)));
         foreach (short tool in _toolSlots) writer.Write(tool);
         writer.Write(_sandcraftOwnedParts.Length);
         writer.Write(_sandcraftOwnedParts);
@@ -4028,7 +4068,7 @@ public sealed class Wild3World(int valueCount)
             byte system = reader.ReadByte();
             ControllerCustomize = (system & 1) != 0; SoundMono = (system & 2) != 0; CompassOff = (system & 4) != 0;
             BattleCommandFixed = (system & 8) != 0; CursorMemory = (system & 16) != 0; ScreenCustomize = (system & 32) != 0;
-            ScreenSaverOff = (system & 64) != 0;
+            ScreenSaverOff = (system & 64) != 0; BattleManualActionOrder = (system & 128) != 0;
         }
         if (version >= 18)
             for (int i = 0; i < _toolSlots.Length; i++)

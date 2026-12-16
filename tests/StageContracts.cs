@@ -2724,6 +2724,12 @@ public partial class StageContracts : Node
                 }
             }
 
+                        if (executable.BattleChestPrompts.Count != Wild3Executable.BattleChestPromptCount
+                || !executable.BattleChestPrompts[0].Contains("treasure chest", StringComparison.OrdinalIgnoreCase)
+                || executable.BattleChestNotices.Count != Wild3Executable.BattleChestNoticeCount
+                || string.IsNullOrWhiteSpace(executable.FormatBattleChestTrapNotice(0)))
+                throw new InvalidOperationException($"BattleChestPrompts/Notices decode mismatch: prompts={executable.BattleChestPrompts.Count} notices={executable.BattleChestNotices.Count}.");
+
             GD.Print($"STAGE_CONTRACTS_OK: {stages.Count} stage modules and the event data header read from the installed disc; "
                 + $"{scriptHeaders.Count} script headers and {programGroups.Count} programs; "
                 + $"{eventData.Images.Count} stage images; the first holds {worldScript.Instructions.Count} instructions and {eventImage.Records.Count} records, {withText} of them with the game's own text; "

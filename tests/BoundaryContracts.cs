@@ -55,7 +55,7 @@ public partial class BoundaryContracts : Node
             string scenesRoot = ProjectSettings.GlobalizePath("res://scenes");
             if (Directory.Exists(scenesRoot))
             {
-                string[] forbiddenPrimitives = ["new TorusMesh", "new SphereMesh", "new PrismMesh", "new BoxMesh", "new CapsuleMesh", "new PlaneMesh"];
+                string[] forbiddenPrimitives = ["new TorusMesh", "new SphereMesh", "new PrismMesh", "new BoxMesh", "new CapsuleMesh", "new PlaneMesh", "LoadSfxClip("];
                 foreach (string csFile in Directory.EnumerateFiles(scenesRoot, "*.cs", SearchOption.AllDirectories))
                 {
                     string src = File.ReadAllText(csFile);
@@ -4756,6 +4756,63 @@ public partial class BoundaryContracts : Node
                 bmEsc.ExecuteQueuedRound([new Wild3QueuedCommand(0, Wild3BattleCommandKind.Item, 0, Wild3ItemIds.TeleportOrb)]);
                 if (bmEsc.Outcome != Wild3BattleOutcome.Escaped || wm.GetItemCount(Wild3ItemIds.TeleportOrb) != 1)
                     throw new InvalidOperationException($"ExecuteQueuedRound Item(TeleportOrb) failed to escape: outcome={bmEsc.Outcome}.");
+            }
+
+            // Retail Per-Drifter Battle Results (LastBaseExp + LastBonusMultiplierPerMember + LastGainedExpPerMember),
+            // Formation Action Order (RFX Order vs Manual + SaveVersion 27 persistence), and Sandcraft Crew Stations.
+            {
+                var wf = new Wild3World(256);
+                wf.Party.Clear();
+                wf.Party.Add(new Wild3PartyMember("Virginia", 5, 300, 30, 15, 20, maxBullets: 8) { Rfx = 30, ExpBoostRank = 2 }); // x1.2 (+0.2x)
+                wf.Party.Add(new Wild3PartyMember("Jet", 5, 300, 30, 15, 20, maxBullets: 4) { Rfx = 70 }); // fastest RFX, x1.0
+                wf.Party.Add(new Wild3PartyMember("Clive", 5, 300, 30, 15, 20, maxBullets: 2) { Rfx = 15, Hp = 0 }); // KO'd -> x0.0, 0 EXP
+                wf.Party.Add(new Wild3PartyMember("Gallows", 5, 300, 30, 15, 20, maxBullets: 6) { Rfx = 25, Status = Wild3Status.Amnesia }); // Amnesia -> x0.0, 0 EXP
+
+                // Manual vs RFX Order turn sequence (preserving enemy RFX interleaving & Accelerator)
+                var eMid = new Wild3Enemy("Gob", 10, 10, 5, 20, 100, level: 5, reflex: 50, monsterId: 1);
+                var bOrder = new Wild3Battle(1, wf, [eMid]);
+                wf.BattleManualActionOrder = false;
+                var rfxOrd = bOrder.GetTurnOrder();
+                if (!rfxOrd[0].IsParty || rfxOrd[0].Index != 1 || rfxOrd[1].IsParty)
+                    throw new InvalidOperationException($"RFX Order expected Jet(70) then Enemy(50), got {rfxOrd[0].Name} then {rfxOrd[1].Name}.");
+                wf.BattleManualActionOrder = true;
+                var manOrd = bOrder.GetTurnOrder();
+                if (!manOrd[0].IsParty || manOrd[0].Index != 0 || manOrd[1].IsParty || !manOrd[2].IsParty || manOrd[2].Index != 1)
+                    throw new InvalidOperationException($"Manual Order expected Virginia -> Enemy -> Jet, got {string.Join(", ", manOrd.Select(a => a.Name))}.");
+
+                // Save round-trip preserves BattleManualActionOrder without breaking SaveVersion 27
+                byte[] savedBytes = wf.SaveToBytes();
+                var wf2 = new Wild3World(256);
+                wf2.LoadFromBytes(savedBytes);
+                if (!wf2.BattleManualActionOrder)
+                    throw new InvalidOperationException("Wild3World.BattleManualActionOrder did not survive save round-trip.");
+
+                // Sandcraft crew station rotation remains bijective and drives AvailableVehicleActions
+                wf.UnlockTransport(Wild3Transport.Sandcraft);
+                wf.SetTransport(Wild3Transport.Sandcraft);
+                var bSand = new Wild3Battle(2, wf, [new Wild3Enemy("Garpike", 50, 10, 5, 10, 50, 10, monsterId: 1)]);
+                if (wf.GetSandcraftStationName(0) != "Helmsman" || bSand.AvailableVehicleActions(0)[0] != 94)
+                    throw new InvalidOperationException("Default Sandcraft slot 0 should be Helmsman (94..96).");
+                wf.CycleSandcraftStation(0); // swaps Virginia -> Harpooner, Jet -> Helmsman
+                if (wf.GetSandcraftStationName(0) != "Harpooner" || wf.GetSandcraftStationName(1) != "Helmsman"
+                    || bSand.AvailableVehicleActions(0)[0] != 97 || bSand.AvailableVehicleActions(1)[0] != 94)
+                    throw new InvalidOperationException("CycleSandcraftStation did not swap stations and vehicle action lists cleanly.");
+
+                // Per-Drifter Battle Results (LastBaseExp, LastBonusMultiplierPerMember, LastGainedExpPerMember)
+                var eKill = new Wild3Enemy("Gob", 1, 10, 0, 10, 100, 20, monsterId: 1);
+                var bRes = new Wild3Battle(3, wf, [eKill]);
+                bRes.RecordPersonalSkillActivation(0, 22); // +0.1x for Virginia -> total x1.3 (1.0 + 0.2 ExpBoost + 0.1 PS)
+                bRes.PartyAttack(0, 0);
+                if (bRes.Outcome != Wild3BattleOutcome.Victory)
+                    throw new InvalidOperationException("Expected victory for per-Drifter Results contract.");
+                if (bRes.LastBaseExp != 100 || bRes.LastBonusMultiplierPerMember.Count != 4
+                    || Math.Abs(bRes.LastBonusMultiplierPerMember[0] - 1.3f) > 0.01f
+                    || Math.Abs(bRes.LastBonusMultiplierPerMember[1] - 1.0f) > 0.01f
+                    || Math.Abs(bRes.LastBonusMultiplierPerMember[2] - 0.0f) > 0.01f
+                    || Math.Abs(bRes.LastBonusMultiplierPerMember[3] - 0.0f) > 0.01f
+                    || bRes.LastGainedExpPerMember[0] != 130 || bRes.LastGainedExpPerMember[1] != 100
+                    || bRes.LastGainedExpPerMember[2] != 0 || bRes.LastGainedExpPerMember[3] != 0)
+                    throw new InvalidOperationException($"Per-Drifter Results mismatch: base={bRes.LastBaseExp} mults=[{string.Join(",", bRes.LastBonusMultiplierPerMember)}] exps=[{string.Join(",", bRes.LastGainedExpPerMember)}].");
             }
 
             GD.Print("BOUNDARY_CONTRACTS_OK: the script libraries name no engine type; the interpreter runs, budgets, calls and faults with the script address; the scanner lists the opcodes a program uses");

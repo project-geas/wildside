@@ -482,11 +482,16 @@ public sealed class Wild3Battle
     /// <summary>Retail item IDs dropped by defeated enemies upon <see cref="Wild3BattleOutcome.Victory"/>.</summary>
     public IReadOnlyList<int> DroppedItems => _droppedItems;
 
-    /// <summary>Total base EXP awarded upon <see cref="Wild3BattleOutcome.Victory"/>.</summary>
+    /// <summary>Total pre-multiplier base EXP displayed on Results Page 1 upon <see cref="Wild3BattleOutcome.Victory"/>.</summary>
+    public int LastBaseExp { get; private set; }
+    /// <summary>Leader EXP awarded upon <see cref="Wild3BattleOutcome.Victory"/>.</summary>
     public int LastGainedExp { get; private set; }
     private readonly List<int> _lastGainedExpPerMember = [];
+    private readonly List<float> _lastBonusMultiplierPerMember = [];
     /// <summary>Per-Drifter EXP awarded on the most recent battle victory (reflecting each Drifter's PS Bonus EXP, <c>#49 EXP Boost</c>, and Lucky Card, <c>0x233EDC..0x2341EC</c>).</summary>
     public IReadOnlyList<int> LastGainedExpPerMember => _lastGainedExpPerMember;
+    /// <summary>Per-Drifter EXP Bonus Rate multiplier displayed on Results Page 1 (<c>0.0f</c> if KO'd or Amnesiac, else <c>RetailExpMultiplierTenths / 10f</c>).</summary>
+    public IReadOnlyList<float> LastBonusMultiplierPerMember => _lastBonusMultiplierPerMember;
 
     private readonly Dictionary<int, int> _bonusTenthsPerMember = [];
     private readonly Dictionary<int, List<int>> _triggeredPsPerMember = [];
@@ -1004,6 +1009,31 @@ public sealed class Wild3Battle
             }
             return b.Reflex.CompareTo(a.Reflex);
         });
+        // SCUS_972.03 0x002E58F1..0x002E590D: Formation Action = Manual orders non-accelerated living party
+        // members sequentially by party slot across the party's RFX turn slots while preserving enemy interleaving.
+        if (World.BattleManualActionOrder)
+        {
+            var manualSlotPositions = new List<int>(World.Party.Count);
+            var manualActors = new List<Wild3TurnActor>(World.Party.Count);
+            for (int idx = 0; idx < order.Count; idx++)
+            {
+                if (order[idx].IsParty && !_accelerated.Contains(order[idx].Index))
+                {
+                    manualSlotPositions.Add(idx);
+                    manualActors.Add(order[idx]);
+                }
+            }
+            if (manualActors.Count > 1)
+            {
+                manualActors.Sort((a, b) => a.Index.CompareTo(b.Index));
+                for (int k = 0; k < manualSlotPositions.Count; k++)
+                {
+                    int slotIdx = manualSlotPositions[k];
+                    Wild3TurnActor actor = manualActors[k];
+                    order[slotIdx] = new Wild3TurnActor(true, actor.Index, actor.Name, order[slotIdx].Reflex);
+                }
+            }
+        }
         return order;
     }
 
@@ -2425,7 +2455,7 @@ public sealed class Wild3Battle
     {
         if (IsSandcraftBattle)
         {
-            return (Math.Max(0, memberIndex) % 4) switch
+            return World.GetSandcraftStation(memberIndex) switch
             {
                 0 => [94, 95, 96],
                 1 => [97, 98, 99],
@@ -5512,6 +5542,7 @@ public sealed class Wild3Battle
             }
             if (maxExpBoostRank > 0) _bonusTags.Add($"EXP Boost (+{maxExpBoostRank * 10}%)");
             int baseExp = totalExp * (World.GetItemCount(Wild3ItemIds.GrowthEgg) > 0 ? 2 : 1);
+            LastBaseExp = baseExp;
             LastGainedGella = finalGella;
             LastGainedExp = baseExp * RetailExpMultiplierTenths(leaderBonusTenths, 0, LuckyCardActive) / 10;
             BattleGrade = !anyKo && BonusMultiplier >= 1.5f ? 'S' : (!anyKo ? 'A' : (BonusMultiplier >= 1.25f ? 'B' : 'C'));
@@ -5530,6 +5561,7 @@ public sealed class Wild3Battle
             World.RechargeEncounterGauge(World.RetailPostBattleEcnRecharge());
             _hpVitBeforeRecovery.Clear();
             _lastGainedExpPerMember.Clear();
+            _lastBonusMultiplierPerMember.Clear();
             foreach (Wild3PartyMember member in World.Party) _hpVitBeforeRecovery.Add((member.Hp, member.Vit));
             for (int mi = 0; mi < World.Party.Count; mi++)
             {
@@ -5540,13 +5572,16 @@ public sealed class Wild3Battle
                     member.KoCount++;
                     member.Hp = 1;
                     _lastGainedExpPerMember.Add(0);
+                    _lastBonusMultiplierPerMember.Add(0.0f);
                     continue;
                 }
                 int beforeLevel = member.Level;
                 // SCUS_972.03 0x00233EDC..0x00234014 + 0x002341B4..0x002341EC: min(99, bonus + 10 + psRank(i, 49) + (luckyCard ? 10 : 0))
                 int multTenths = RetailExpMultiplierTenths(GetBonusTenths(mi), member.ExpBoostRank, LuckyCardActive);
-                int memberExp = member.Status.HasFlag(Wild3Status.Amnesia) ? 0 : baseExp * multTenths / 10;
+                bool amnesiac = member.Status.HasFlag(Wild3Status.Amnesia);
+                int memberExp = amnesiac ? 0 : baseExp * multTenths / 10;
                 _lastGainedExpPerMember.Add(memberExp);
+                _lastBonusMultiplierPerMember.Add(amnesiac ? 0.0f : multTenths / 10.0f);
                 // EXP is the running total; the disc's table gives the total each level takes, its last entry the most kept
                 IReadOnlyList<int> levels = World.ExperienceTable;
                 if (memberExp > 0)

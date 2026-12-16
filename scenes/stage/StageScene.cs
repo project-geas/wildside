@@ -2955,6 +2955,7 @@ public partial class StageScene : Node3D
     {
         if (_choiceAnswers == 0) return 0;
         _selectedChoice = ((_selectedChoice + delta) % _choiceAnswers + _choiceAnswers) % _choiceAnswers;
+        PlayRetailUiSfx(Wild3Executable.UiCursorSfxId);
         RefreshChoiceMenu();
         return _selectedChoice;
     }
@@ -2967,6 +2968,7 @@ public partial class StageScene : Node3D
         _choiceAnswers = 0;
         if (_choicePanel is not null) _choicePanel.Visible = false;
         if (_answerOutline is not null) _answerOutline.Visible = false;
+        PlayRetailUiSfx(Wild3Executable.UiConfirmSfxId);
         _eventVm?.AnswerChoice(answer);
         AdvanceEvent();
         return answer;
@@ -3185,6 +3187,7 @@ public partial class StageScene : Node3D
     public int CycleFieldLeader(int delta)
     {
         int leader = _content.World.CycleLeader(delta);
+        PlayRetailUiSfx(Wild3Executable.UiCursorSfxId);
         SyncFieldAvatarAppearance();
         RefreshEcnHud();
         return leader;
@@ -3508,8 +3511,7 @@ public partial class StageScene : Node3D
         int toolSfxId = Wild3Executable.ResolveFieldToolSfxId(retailToolId);
         LastFieldToolSfxId = toolSfxId;
         AudioStreamWav? toolClip = _content.ResolveRetailSfxClip(toolSfxId, _eventImage, _stagePrimarySfxBank, _stageSecondarySfxBank)
-            ?? _content.ResolveRetailSfxClip(0x4022, _eventImage, _stagePrimarySfxBank, _stageSecondarySfxBank)
-            ?? _content.LoadSfxClip(0);
+            ?? _content.ResolveRetailSfxClip(0x4022, _eventImage, _stagePrimarySfxBank, _stageSecondarySfxBank);
         PlaySfxClip(toolClip);
         RefreshEcnHud();
         return tool;
@@ -4584,6 +4586,7 @@ public partial class StageScene : Node3D
         _content.World.MapSlice = StageSlice >= 0 ? StageSlice : _content.World.MapSlice;
         _content.SaveCampaign(_campSaveSlot);
         _campStatus = $"Campaign saved to Slot {_campSaveSlot + 1}.";
+        PlayRetailUiSfx(Wild3Executable.RecoverySaveSfxId);
         RefreshCampMenu();
     }
 
@@ -4593,11 +4596,13 @@ public partial class StageScene : Node3D
         if (!_content.HasSaveInSlot(_campSaveSlot))
         {
             _campStatus = $"Slot {_campSaveSlot + 1} has no save data.";
+            PlayRetailUiSfx(Wild3Executable.UiErrorSfxId);
             RefreshCampMenu();
             return false;
         }
         bool loaded = _content.LoadCampaign(_campSaveSlot);
         _campStatus = loaded ? $"Loaded Slot {_campSaveSlot + 1}." : $"Failed to load Slot {_campSaveSlot + 1}.";
+        PlayRetailUiSfx(loaded ? Wild3Executable.UiConfirmSfxId : Wild3Executable.UiErrorSfxId);
         UpdateCompassHud();
         SyncScreenSaverVisibility();
         RefreshCampMenu();
@@ -4608,6 +4613,7 @@ public partial class StageScene : Node3D
     {
         _content.World.SoundMono = !_content.World.SoundMono;
         _campStatus = $"Sound set to {(_content.World.SoundMono ? "Mono" : "Stereo")}.";
+        PlayRetailUiSfx(Wild3Executable.UiConfirmSfxId);
         RefreshCampMenu();
         return _content.World.SoundMono;
     }
@@ -4616,6 +4622,7 @@ public partial class StageScene : Node3D
     {
         _content.World.CompassOff = !_content.World.CompassOff;
         _campStatus = $"Compass set to {(_content.World.CompassOff ? "OFF" : "ON")}.";
+        PlayRetailUiSfx(Wild3Executable.UiConfirmSfxId);
         UpdateCompassHud();
         RefreshCampMenu();
         return _content.World.CompassOff;
@@ -4625,6 +4632,7 @@ public partial class StageScene : Node3D
     {
         _content.World.BattleCommandFixed = !_content.World.BattleCommandFixed;
         _campStatus = $"Battle Command set to {(_content.World.BattleCommandFixed ? "Fixed" : "Neutral")}.";
+        PlayRetailUiSfx(Wild3Executable.UiConfirmSfxId);
         RefreshCampMenu();
         return _content.World.BattleCommandFixed;
     }
@@ -4633,6 +4641,7 @@ public partial class StageScene : Node3D
     {
         _content.World.CursorMemory = !_content.World.CursorMemory;
         _campStatus = $"Cursor set to {(_content.World.CursorMemory ? "Memory" : "Return")}.";
+        PlayRetailUiSfx(Wild3Executable.UiConfirmSfxId);
         RefreshCampMenu();
         return _content.World.CursorMemory;
     }
@@ -4641,6 +4650,7 @@ public partial class StageScene : Node3D
     {
         _content.World.ScreenSaverOff = !_content.World.ScreenSaverOff;
         _campStatus = $"Screen Saver set to {(_content.World.ScreenSaverOff ? "OFF" : "ON")}.";
+        PlayRetailUiSfx(Wild3Executable.UiConfirmSfxId);
         SyncScreenSaverVisibility();
         RefreshCampMenu();
         return _content.World.ScreenSaverOff;
@@ -5704,7 +5714,7 @@ public partial class StageScene : Node3D
                 if (_campPage == 0) SwapCampLeader();
                 else if (_campPage == 1) LearnNextCampPersonalSkill();
                 else if (_campPage == 2) TendCampGarden();
-                else if (_campPage == 3) { _content.World.AutoReload = !_content.World.AutoReload; RefreshCampMenu(); }
+                else if (_campPage == 3) { _content.World.AutoReload = !_content.World.AutoReload; PlayRetailUiSfx(Wild3Executable.UiConfirmSfxId); RefreshCampMenu(); }
                 else UpgradeCampArm();
                 GetViewport().SetInputAsHandled();
                 return;
@@ -5712,7 +5722,7 @@ public partial class StageScene : Node3D
             if (@event.IsActionPressed("ps_r1"))
             {
                 if (_campPage == 0) { UseCampBoostItem(); }
-                else if (_campPage == 3) { _content.World.BattleSpeed = (_content.World.BattleSpeed % 3) + 1; RefreshCampMenu(); }
+                else if (_campPage == 3) { _content.World.BattleSpeed = (_content.World.BattleSpeed % 3) + 1; PlayRetailUiSfx(Wild3Executable.UiConfirmSfxId); RefreshCampMenu(); }
                 else if (_campPage == 2) { CycleCampBestiary(1); }
                 else CycleCampMedium();
                 GetViewport().SetInputAsHandled();
@@ -5763,7 +5773,10 @@ public partial class StageScene : Node3D
                 if (_dialoguePanel is { Visible: true } && _dialogueLabel is { VisibleCharacters: >= 0 } && _dialogueLabel.VisibleCharacters < _dialogueLabel.Text.Length)
                     _dialogueLabel.VisibleCharacters = -1;
                 else if (_eventVm is { WaitingForMessage: true })
+                {
+                    PlayRetailUiSfx(Wild3Executable.UiConfirmSfxId);
                     AdvanceEvent();
+                }
                 GetViewport().SetInputAsHandled();
                 return;
             }
@@ -5775,7 +5788,10 @@ public partial class StageScene : Node3D
             if (_dialogueLabel is { VisibleCharacters: >= 0 } && _dialogueLabel.VisibleCharacters < _dialogueLabel.Text.Length)
                 _dialogueLabel.VisibleCharacters = -1;
             else
+            {
+                PlayRetailUiSfx(Wild3Executable.UiConfirmSfxId);
                 AdvanceEvent();
+            }
             GetViewport().SetInputAsHandled();
             return;
         }
@@ -5790,7 +5806,10 @@ public partial class StageScene : Node3D
             if (_dialogueLabel is { VisibleCharacters: >= 0 } && _dialogueLabel.VisibleCharacters < _dialogueLabel.Text.Length)
                 _dialogueLabel.VisibleCharacters = -1;
             else
+            {
+                PlayRetailUiSfx(Wild3Executable.UiConfirmSfxId);
                 AdvanceEvent();
+            }
             GetViewport().SetInputAsHandled();
             return;
         }
@@ -7093,6 +7112,7 @@ public partial class StageScene : Node3D
     {
         SelectedPrologueIndex = ((SelectedPrologueIndex + delta) % 4 + 4) % 4;
         if (_prologueSelectByScript) WriteScriptRegister(9, SelectedPrologueIndex);
+        PlayRetailUiSfx(Wild3Executable.UiCursorSfxId);
         RefreshPrologueSelect();
         return SelectedPrologueIndex;
     }
@@ -7110,6 +7130,7 @@ public partial class StageScene : Node3D
     {
         int choice = Math.Clamp(SelectedPrologueIndex, 0, 3);
         string stage = PrologueStages[choice];
+        PlayRetailUiSfx(Wild3Executable.UiConfirmSfxId);
         if (_prologueSelectByScript && ScriptCutsceneActive)
         {
             // the script takes the choice from here

@@ -973,12 +973,37 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
     private bool SystemWindowInput(InputEvent @event)
     {
         if (!SystemWindowOpen) return false;
-        if (@event.IsActionPressed("ps_up")) _systemRow = _systemRow <= 1 ? SystemRows.Length - 1 : _systemRow - 1;
-        else if (@event.IsActionPressed("ps_down")) _systemRow = _systemRow >= SystemRows.Length - 1 ? 1 : _systemRow + 1;
-        else if (@event.IsActionPressed("ps_left")) SetSystemRight(_systemRow, false);
-        else if (@event.IsActionPressed("ps_right")) SetSystemRight(_systemRow, true);
-        else if (@event.IsActionPressed("ps_circle")) SetSystemRight(_systemRow, !SystemRight(_systemRow));
-        else if (@event.IsActionPressed("ps_cross") || @event.IsActionPressed("ps_select")) { ToggleSystemWindow(); return true; }
+        if (@event.IsActionPressed("ps_up"))
+        {
+            _systemRow = _systemRow <= 1 ? SystemRows.Length - 1 : _systemRow - 1;
+            PlayBattleUiSfx(Wild3Executable.UiCursorSfxId);
+        }
+        else if (@event.IsActionPressed("ps_down"))
+        {
+            _systemRow = _systemRow >= SystemRows.Length - 1 ? 1 : _systemRow + 1;
+            PlayBattleUiSfx(Wild3Executable.UiCursorSfxId);
+        }
+        else if (@event.IsActionPressed("ps_left"))
+        {
+            SetSystemRight(_systemRow, false);
+            PlayBattleUiSfx(Wild3Executable.UiConfirmSfxId);
+        }
+        else if (@event.IsActionPressed("ps_right"))
+        {
+            SetSystemRight(_systemRow, true);
+            PlayBattleUiSfx(Wild3Executable.UiConfirmSfxId);
+        }
+        else if (@event.IsActionPressed("ps_circle"))
+        {
+            SetSystemRight(_systemRow, !SystemRight(_systemRow));
+            PlayBattleUiSfx(Wild3Executable.UiConfirmSfxId);
+        }
+        else if (@event.IsActionPressed("ps_cross") || @event.IsActionPressed("ps_select"))
+        {
+            PlayBattleUiSfx(Wild3Executable.UiCancelSfxId);
+            ToggleSystemWindow();
+            return true;
+        }
         else return true;
         RefreshSystemWindow();
         return true;
@@ -1221,14 +1246,18 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
             Box(65f, 247f, 515f, 285f);
             Text("EXP", 80f, 65f, 80f, green, false, 18);
             Text("Gella", 80f, 87f, 80f, green, false, 18);
-            Text(battle.LastGainedExp.ToString(CultureInfo.InvariantCulture), 180f, 65f, 85f, StatusInk, true, 15, HorizontalAlignment.Right);
+            Text(battle.LastBaseExp.ToString(CultureInfo.InvariantCulture), 180f, 65f, 85f, StatusInk, true, 15, HorizontalAlignment.Right);
             Text(battle.LastGainedGella.ToString(CultureInfo.InvariantCulture), 180f, 87f, 85f, StatusInk, true, 15, HorizontalAlignment.Right);
             Text("EXP BONUS RATE", 80f, 136f, 190f, green, true, 15);
-            string rate = "x " + battle.BonusMultiplier.ToString("0.0", CultureInfo.InvariantCulture);
             for (int i = 0; i < _content.World.Party.Count && i < 4; i++)
             {
+                float memberMult = i < battle.LastBonusMultiplierPerMember.Count
+                    ? battle.LastBonusMultiplierPerMember[i]
+                    : battle.BonusMultiplier;
+                string rate = "x " + memberMult.ToString("0.0", CultureInfo.InvariantCulture);
                 Text(_content.World.Party[i].Name, 80f, 158f + i * 21f, 120f, StatusInk, false, 17);
-                Text(rate, 180f, 158f + i * 21f, 85f, StatusInk, true, 15, HorizontalAlignment.Right);
+                Label rateLabel = Text(rate, 180f, 158f + i * 21f, 85f, StatusInk, true, 15, HorizontalAlignment.Right);
+                rateLabel.Name = $"ResultsBonusRate{i}";
             }
             Text("Items", 296f, 67f, 100f, green, false, 17);
             int row = 0;
@@ -1313,7 +1342,8 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                 Text("EXP", x, y0 + 105f, 60f, green, true, 15);
                 // the total, then what the battle still has to give, counted across a point a frame: Virginia's first
                 // reads "0+ 2" as the page opens and "2+ 0" a frame on, her NXT falling 7 to 5 (10:17)
-                int expGain = battle.LastGainedExp, expTotal = m.Experience, nxtNow = m.ExpToNextLevel(_content.World.ExperienceTable);
+                int expGain = i < battle.LastGainedExpPerMember.Count ? battle.LastGainedExpPerMember[i] : battle.LastGainedExp;
+                int expTotal = m.Experience, nxtNow = m.ExpToNextLevel(_content.World.ExperienceTable);
                 Label expSoFar = Text("", x + 60f, y0 + 105f, 80f, StatusInk, true, 15, HorizontalAlignment.Right);
                 Label expLeft = Text("", x + 140f, y0 + 105f, 83f, StatusInk, true, 15, HorizontalAlignment.Right);
                 Text("NXT", x, y0 + 126f, 60f, green, true, 15);
@@ -1333,7 +1363,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                 if (expGain > 0) root.CreateTween().TweenMethod(Callable.From<int>(CountExp), 0, expGain, expGain / ResultsCountPerSecond).SetDelay(1f / 60f);
                 if (battle.LeveledUpMembers.Contains(m.Name))
                     Text("LEVEL UP!", x + 135f, y0 + 126f, 100f, Color.Color8(170, 52, 0), true, 14, HorizontalAlignment.Right);
-                if (m.Hp > 0)
+                if (m.Hp > 0 && m.Status == Wild3Status.None)
                 {
                     if (_conditionGreenWordTex is not null)
                     {
@@ -1352,6 +1382,11 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                     {
                         Text("CONDITION GREEN!", x, y0 + 147f, 230f, green, true, 15);
                     }
+                }
+                else if (m.Hp > 0 && m.Status != Wild3Status.None)
+                {
+                    Label statusNotice = Text($"STATUS: {m.Status.ToString().ToUpperInvariant()}", x, y0 + 147f, 230f, Color.Color8(165, 32, 24), true, 14);
+                    statusNotice.Name = $"ConditionStatus{i}";
                 }
             }
             Box(65f, 390f, 575f, 431f);
@@ -3883,9 +3918,21 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                 }
                 else if (_uiMode == BattleUiMode.FormationSubMenu && _subMenuItems.Count > 0)
                 {
-                    int targetMember = _subMenuItems[_subMenuIndex].Param;
-                    if (_content.World.ToggleBackRow(targetMember))
-                        _logLabel.Text = $"{_content.World.Party[targetMember].Name} moved to {(_content.World.Party[targetMember].BackRow ? "Back" : "Front")} Row.";
+                    int targetParam = _subMenuItems[_subMenuIndex].Param;
+                    if (targetParam == -1)
+                    {
+                        _content.World.BattleManualActionOrder = !_content.World.BattleManualActionOrder;
+                        _logLabel.Text = $"Battle Action Order set to {(_content.World.BattleManualActionOrder ? "Manual" : "RFX Order")}.";
+                    }
+                    else if (Battle is { IsSandcraftBattle: true })
+                    {
+                        _content.World.CycleSandcraftStation(targetParam);
+                        _logLabel.Text = $"{_content.World.Party[targetParam].Name} assigned to {_content.World.GetSandcraftStationName(targetParam)}.";
+                    }
+                    else if (_content.World.ToggleBackRow(targetParam))
+                    {
+                        _logLabel.Text = $"{_content.World.Party[targetParam].Name} moved to {(_content.World.Party[targetParam].BackRow ? "Back" : "Front")} Row.";
+                    }
                     OpenFormationSubMenu();
                     PlayBattleUiSfx(Wild3Executable.UiConfirmSfxId);
                     RefreshView();
@@ -4123,12 +4170,23 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
     private void OpenFormationSubMenu()
     {
         _subMenuItems.Clear();
+        bool isSandcraft = Battle is { IsSandcraftBattle: true };
         for (int i = 0; i < _content.World.Party.Count; i++)
         {
             Wild3PartyMember m = _content.World.Party[i];
-            string row = m.BackRow ? "BACK" : "FRONT";
-            _subMenuItems.Add(new SubMenuEntry($"{m.Name} [{row}]", Wild3BattleCommandKind.Guard, i, false, "Press Circle to toggle Front / Back Row (no turn lost)"));
+            if (isSandcraft)
+            {
+                string station = _content.World.GetSandcraftStationName(i);
+                _subMenuItems.Add(new SubMenuEntry($"{m.Name} [{station}]", Wild3BattleCommandKind.Guard, i, false, "Press Circle to rotate Sandcraft Crew Station (no turn lost)"));
+            }
+            else
+            {
+                string row = m.BackRow ? "BACK" : "FRONT";
+                _subMenuItems.Add(new SubMenuEntry($"{m.Name} [{row}]", Wild3BattleCommandKind.Guard, i, false, "Press Circle to toggle Front / Back Row (no turn lost)"));
+            }
         }
+        string orderLabel = _content.World.BattleManualActionOrder ? "Manual" : "RFX Order";
+        _subMenuItems.Add(new SubMenuEntry($"Action: [{orderLabel}]", Wild3BattleCommandKind.Guard, -1, false, "Press Circle to toggle RFX Order / Manual turn sequence (no turn lost)"));
         _subMenuIndex = Math.Clamp(_subMenuIndex, 0, Math.Max(0, _subMenuItems.Count - 1));
         _uiMode = BattleUiMode.FormationSubMenu;
         RefreshInteractiveUi();

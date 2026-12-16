@@ -355,6 +355,14 @@ public sealed class Wild3Executable
     public const uint BattleCommandNoticeAddress = 0x002E321C;
     public const int BattleCommandNoticeCount = 13;
 
+    /// <summary>Retail battle treasure-chest trap notice pointer table (<c>SCUS_972.03 0x002DE80C..0x002DE830</c>): 10 entries (triggered, disarmed, 6 trap names Booby..Energy drain, exploded, trap is set).</summary>
+    public const uint BattleChestNoticeAddress = 0x002DE80C;
+    public const int BattleChestNoticeCount = 10;
+
+    /// <summary>Retail battle treasure-chest prompt pointer table (<c>SCUS_972.03 0x002E35BC..0x002E35C4</c>): 3 entries ("You find a treasure chest.", "Open", "Leave").</summary>
+    public const uint BattleChestPromptAddress = 0x002E35BC;
+    public const int BattleChestPromptCount = 3;
+
     /// <summary>Decoded Foot/Horseback battle command cross cells (0..4 Encounter Cross, 5..9 Fight Cross) from <see cref="FootCommandCrossAddress"/>.</summary>
     public IReadOnlyList<Wild3CommandCrossCell> FootCommandCross { get; }
 
@@ -366,6 +374,21 @@ public sealed class Wild3Executable
 
     /// <summary>Decoded battle command notice strings from <see cref="BattleCommandNoticeAddress"/>.</summary>
     public IReadOnlyList<string> BattleCommandNotices { get; }
+
+    /// <summary>Decoded battle treasure-chest trap notice strings from <see cref="BattleChestNoticeAddress"/>.</summary>
+    public IReadOnlyList<string> BattleChestNotices { get; }
+
+    /// <summary>Decoded battle treasure-chest prompt strings ("You find a treasure chest.", "Open", "Leave") from <see cref="BattleChestPromptAddress"/>.</summary>
+    public IReadOnlyList<string> BattleChestPrompts { get; }
+
+    /// <summary>Returns the retail trap name from <see cref="BattleChestNotices"/> for <c>0x004DBA90</c> trap ID <paramref name="trapId"/> (0..10), or the exploded notice for 11.</summary>
+    public string FormatBattleChestTrapNotice(int trapId)
+    {
+        if (BattleChestNotices.Count < BattleChestNoticeCount) return "";
+        if (trapId == 11) return BattleChestNotices[8];
+        int nameIdx = 2 + Math.Clamp(trapId / 2, 0, 5);
+        return BattleChestNotices[nameIdx] + BattleChestNotices[0];
+    }
 
     private readonly byte[] _commandIcons;
 
@@ -1335,6 +1358,8 @@ public sealed class Wild3Executable
         VehicleCommandCross = ReadCommandCrossTable(bytes, VehicleCommandCrossAddress);
         CommandCrossHelp = ReadPointerStringTable(bytes, CommandCrossHelpAddress, CommandCrossHelpCount);
         BattleCommandNotices = ReadPointerStringTable(bytes, BattleCommandNoticeAddress, BattleCommandNoticeCount);
+        BattleChestNotices = ReadPointerStringTable(bytes, BattleChestNoticeAddress, BattleChestNoticeCount);
+        BattleChestPrompts = ReadPointerStringTable(bytes, BattleChestPromptAddress, BattleChestPromptCount);
         StageChanges = Wild3StageSlots.ReadChanges(
             bytes.AsSpan(SegmentOffset, SegmentSize),
             LoadAddress,
