@@ -254,16 +254,28 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
         foreach (Node child in _arenaSubViewport.GetChildren())
             if (child is WorldEnvironment || child.Name == "ArenaFloor" || child.Name == "BattleMap") child.QueueFree();
         ActiveBattleMapId = mapId;
-        _arenaSubViewport.AddChild(new WorldEnvironment
+        Wild3BattleMapEnvironment mapEnv = map.Environment;
+        Color bgColor = Color.Color8(mapEnv.BackgroundR, mapEnv.BackgroundG, mapEnv.BackgroundB);
+        Color fogColor = Color.Color8(mapEnv.FogR, mapEnv.FogG, mapEnv.FogB);
+        bool hasBrightSky = mapEnv.SkyMode != 0 && (mapEnv.BackgroundR > 0 || mapEnv.BackgroundG > 0 || mapEnv.BackgroundB > 0);
+        var godotEnv = new Godot.Environment
         {
-            Environment = new Godot.Environment
-            {
-                BackgroundMode = Godot.Environment.BGMode.Color,
-                BackgroundColor = Colors.Black,
-                AmbientLightSource = Godot.Environment.AmbientSource.Color,
-                AmbientLightColor = new Color(0.55f, 0.55f, 0.55f),
-            },
-        });
+            BackgroundMode = Godot.Environment.BGMode.Color,
+            BackgroundColor = hasBrightSky ? bgColor : Colors.Black,
+            AmbientLightSource = Godot.Environment.AmbientSource.Color,
+            AmbientLightColor = mapEnv.AmbientR > 0 || mapEnv.AmbientG > 0 || mapEnv.AmbientB > 0
+                ? new Color(
+                    Math.Clamp(0.45f + mapEnv.AmbientR / 255f * 0.45f, 0.45f, 0.90f),
+                    Math.Clamp(0.45f + mapEnv.AmbientG / 255f * 0.45f, 0.45f, 0.90f),
+                    Math.Clamp(0.45f + mapEnv.AmbientB / 255f * 0.45f, 0.45f, 0.90f))
+                : new Color(0.55f, 0.55f, 0.55f),
+            FogEnabled = mapEnv.FogEnabled && hasBrightSky,
+            FogLightColor = fogColor,
+            FogDepthBegin = MathF.Max(20f, mapEnv.FogStart * 0.1f),
+            FogDepthEnd = MathF.Max(120f, mapEnv.FogEnd * 0.1f),
+            FogDensity = 0.0025f,
+        };
+        _arenaSubViewport.AddChild(new WorldEnvironment { Environment = godotEnv });
         var shader = new Shader { Code = BattleMapShader };
         Shader? additiveShader = null;
         var pictures = new ImageTexture?[map.Textures.Count];
