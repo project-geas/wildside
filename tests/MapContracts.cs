@@ -742,6 +742,27 @@ public partial class MapContracts : Node
                         throw new InvalidOperationException($"BTL/BTLANM.BIN 8bpp VFX sheet slot {sheetSlot} failed to decode.");
                 }
             }
+            // Complete 35/35 retail DVD archive decoding: BTL/BTLOVR.BIN (192 x 0x20000 MWo3 battle-effect overlays at 0x01980000).
+            string ovrPath = Path.Combine(root, "disc", Wild3BattleOverlayArchive.File);
+            using (FileStream ovrStream = File.OpenRead(ovrPath))
+            {
+                Wild3BattleOverlayArchive ovr = Wild3BattleOverlayArchive.Open(ovrStream);
+                if (ovr.Headers.Count != 192
+                    || ovr.Headers[0].Name != "batlo010.bin" || ovr.Headers[0].Kind != 94
+                    || ovr.Headers[16].Name != "batlo026.bin" || ovr.Headers[191].Name != "batlo000.bin" || ovr.Headers[191].Kind != 84)
+                    throw new InvalidOperationException($"BTL/BTLOVR.BIN header mismatch: count={ovr.Headers.Count}, [0]={ovr.Headers[0].Name}, [191]={ovr.Headers[191].Name}.");
+                int timedCount = 0, sfxCount = 0, spriteBankCount = 0;
+                for (int oi = 0; oi < ovr.Headers.Count; oi++)
+                {
+                    Wild3BattleOverlayCue cue = ovr.ReadCue(ovrStream, oi)
+                        ?? throw new InvalidOperationException($"BTL/BTLOVR.BIN ReadCue({oi}) returned null.");
+                    if (cue.TimelineFrames > 0) timedCount++;
+                    if (cue.SfxIds.Count > 0) sfxCount++;
+                    if (cue.UsesSpriteAnimBank) spriteBankCount++;
+                }
+                if (timedCount < 140 || sfxCount < 120 || spriteBankCount < 70)
+                    throw new InvalidOperationException($"BTL/BTLOVR.BIN cue audit too low: timed={timedCount}, sfx={sfxCount}, spriteBank={spriteBankCount}.");
+            }
             // Complete 14/14 SYS/SYS.BIN decoding: 128x128 8bpp overlay/sketch sheets in blocks 3..6 (0x001606A4 / 0x001606D0).
             foreach (int ovBlock in new[] { Wild3SysArchive.GrainNoiseBlock, Wild3SysArchive.ToonRampBlock, Wild3SysArchive.SketchMaskBlock, Wild3SysArchive.HalftoneSketchBlock })
             {

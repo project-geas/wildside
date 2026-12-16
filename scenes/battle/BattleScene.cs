@@ -6278,6 +6278,11 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
         int odtIndex = _content.ResolveActionBattleEffectOdtIndex(actionId);
         if (odtIndex < 0) return;
         LastBattleEffectOdtIndex = odtIndex;
+        Wild3BattleOverlayCue? overlayCue = _content.LoadBattleOverlayCue(odtIndex);
+        LastBattleOverlayCue = overlayCue;
+        float vfxDur = overlayCue is { TimelineFrames: > 0 }
+            ? Math.Clamp(overlayCue.TimelineFrames / 300f, 0.55f, 1.35f)
+            : 0.85f;
 
         ImageTexture? vfxTex = _content.LoadBattleObjectEntryTexture(odtIndex, 0);
         if (vfxTex is not null)
@@ -6310,9 +6315,12 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
             _actionVfxMesh3D.Scale = new Vector3(scale, scale, scale);
             _actionVfxMesh3D.Position = new Vector3(targetPos.X - b.GetCenter().X * scale, MathF.Max(0.5f, -b.Position.Y * scale), targetPos.Z - b.GetCenter().Z * scale);
             _actionVfxMesh3D.Visible = true;
-            _actionVfxTimer = 0.85f;
+            _actionVfxTimer = vfxDur;
         }
     }
+
+    /// <summary>The most recently triggered <c>BTL/BTLOVR.BIN</c> overlay cue metadata, if any.</summary>
+    public Wild3BattleOverlayCue? LastBattleOverlayCue { get; private set; }
 
     private static int DrifterMeshIndex(string name) => name switch
     {

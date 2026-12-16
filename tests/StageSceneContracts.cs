@@ -3384,6 +3384,8 @@ public partial class StageSceneContracts : Node
                     throw new InvalidOperationException("RetailContent.LoadSliceDynamicTextureTiles(910, 0) failed.");
                 if (rc.LoadDrifterArmsTexture() is not { } armsTex || armsTex.GetWidth() != 256 || armsTex.GetHeight() != 256)
                     throw new InvalidOperationException("RetailContent.LoadDrifterArmsTexture() failed.");
+                if (rc.BattleOverlays is not { Headers.Count: 192 } || rc.LoadBattleOverlayCue(16) is not { Name: "batlo026.bin", TimelineFrames: 341 })
+                    throw new InvalidOperationException($"RetailContent.BattleOverlays / LoadBattleOverlayCue(16) failed: {rc.LoadBattleOverlayCue(16)}.");
                 foreach (int ovBlock in new[] { Wild3SysArchive.GrainNoiseBlock, Wild3SysArchive.ToonRampBlock, Wild3SysArchive.SketchMaskBlock, Wild3SysArchive.HalftoneSketchBlock })
                 {
                     if (rc.LoadSystemOverlaySheet(ovBlock) is not { } ovTex || ovTex.GetWidth() != Wild3SysArchive.OverlaySheetSize || ovTex.GetHeight() != Wild3SysArchive.OverlaySheetSize)

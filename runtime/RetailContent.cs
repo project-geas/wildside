@@ -71,6 +71,7 @@ public partial class RetailContent : Node
     public Wild3BattleArenaArchive? BattleArenas { get; private set; }
     public Wild3BattleEffectArchive? GuardianEffects { get; private set; }
     public Wild3BattleEffectArchive? BattleEffects { get; private set; }
+    public Wild3BattleOverlayArchive? BattleOverlays { get; private set; }
     public Wild3AnimationArchive? StageAnimations { get; private set; }
     public Wild3AnimationArchive? OverworldAnimations { get; private set; }
 
@@ -174,6 +175,8 @@ public partial class RetailContent : Node
         BattleArenas = null;
         GuardianEffects = null;
         BattleEffects = null;
+        BattleOverlays = null;
+        _battleOverlayCueCache.Clear();
         StageAnimations = null;
         OverworldAnimations = null;
         _cachedMap = null;
@@ -245,6 +248,8 @@ public partial class RetailContent : Node
             if (File.Exists(guardFile)) { using FileStream fs = File.OpenRead(guardFile); GuardianEffects = new Wild3BattleEffectArchive(fs); }
             string vfxFile = installation.InstalledFile(Wild3BattleEffectArchive.BattleEffectFile);
             if (File.Exists(vfxFile)) { using FileStream fs = File.OpenRead(vfxFile); BattleEffects = new Wild3BattleEffectArchive(fs); }
+            string ovrFile = installation.InstalledFile(Wild3BattleOverlayArchive.File);
+            if (File.Exists(ovrFile)) { using FileStream fs = File.OpenRead(ovrFile); BattleOverlays = Wild3BattleOverlayArchive.Open(fs); }
             string stgAnmFile = installation.InstalledFile(Wild3AnimationArchive.StageAnimFile);
             if (File.Exists(stgAnmFile))
             {
@@ -739,6 +744,20 @@ public partial class RetailContent : Node
             : null;
     }
 
+    /// <summary>Reads and caches the retail 60Hz timing/SFX cue metadata for battle-effect overlay slot <paramref name="odtIndex"/> (<c>0..191</c>) from <c>BTL/BTLOVR.BIN</c>.</summary>
+    public Wild3BattleOverlayCue? LoadBattleOverlayCue(int odtIndex)
+    {
+        if (odtIndex < 0 || odtIndex >= Wild3BattleOverlayArchive.Count) return null;
+        if (_battleOverlayCueCache.TryGetValue(odtIndex, out Wild3BattleOverlayCue? cached)) return cached;
+        if (BattleOverlays is not { } ovr) return null;
+        string path = Path.Combine(GlobalRoot, RetailInstallation.DiscFolder, Wild3BattleOverlayArchive.File);
+        if (!File.Exists(path)) return null;
+        using FileStream stream = File.OpenRead(path);
+        Wild3BattleOverlayCue? cue = ovr.ReadCue(stream, odtIndex);
+        _battleOverlayCueCache[odtIndex] = cue;
+        return cue;
+    }
+
     /// <summary>Loads one shared retail battle VFX billboard sprite animation bank from <c>BTL/BTLANM.BIN</c> Slice 0 (<c>[197..201, 204]</c>).</summary>
     public Wild3SpriteAnimBank? LoadBattleSpriteAnimBank(int slot)
     {
@@ -1100,6 +1119,7 @@ public partial class RetailContent : Node
     private ImageTexture? _battleSkyIceTex;
     private readonly Dictionary<int, ImageTexture?> _sysOverlaySheets = [];
     private readonly Dictionary<int, Wild3SpriteAnimBank?> _battleSpriteBanks = [];
+    private readonly Dictionary<int, Wild3BattleOverlayCue?> _battleOverlayCueCache = [];
     private readonly ImageTexture?[] _battleChestTex = new ImageTexture?[4];
     private ArrayMesh[]? _battleChestFrames;
     private readonly Image?[]?[] _drifterFacialTiles = new Image?[]?[4];
@@ -2432,6 +2452,7 @@ public partial class RetailContent : Node
         _battleSkyIceTex = null;
         _sysOverlaySheets.Clear();
         _battleSpriteBanks.Clear();
+        _battleOverlayCueCache.Clear();
         Array.Clear(_battleChestTex);
         _battleChestFrames = null;
         Array.Clear(_drifterFacialTiles);
