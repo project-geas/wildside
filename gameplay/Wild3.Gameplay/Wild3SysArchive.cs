@@ -281,6 +281,71 @@ public sealed class Wild3SysArchive
     /// </summary>
     public byte[] DecodeDrifterArmsTextureRgba() => Decode8BppSheetRgba(11, 256, 10);
 
+    /// <summary>
+    /// Renders one 60Hz animated RGBA frame of a 4bpp <c>SYS/SYS.BIN</c> UI sheet (such as block 2, width 512)
+    /// using retail <c>SCUS_972.03 0x00403390</c> palette-cycling channels applied onto 256-color CLUT
+    /// <paramref name="palette256Index"/> (1 = VRAM page 8964) and sub-palette <paramref name="subPalette"/> (8, 9, or 10).
+    /// </summary>
+    public byte[] RenderUiSheetPaletteAnimFrame(
+        int blockIndex,
+        int width,
+        int palette256Index,
+        int subPalette,
+        IReadOnlyList<Wild3PaletteAnimChannel> channels,
+        int frameIndex)
+    {
+        Wild3SysBlock? found = null;
+        foreach (Wild3SysBlock b in ExpandedBlocks)
+            if (b.Index == blockIndex) { found = b; break; }
+        if (found is not { } block || width <= 0) return [];
+        int pal256Base = palette256Index * 1024;
+        if (pal256Base < 0 || pal256Base + 1024 > PaletteBytes.Length) return [];
+
+        Span<byte> subRgba = stackalloc byte[16 * 4];
+        int subBaseColor = Math.Clamp(subPalette, 0, 15) * 16;
+        for (int c = 0; c < 16; c++)
+        {
+            int ci = subBaseColor + c;
+            int blk = ci & 0x18;
+            int phys = blk == 0x08 ? ci + 8 : blk == 0x10 ? ci - 8 : ci;
+            int src = pal256Base + phys * 4;
+            subRgba[c * 4] = PaletteBytes[src];
+            subRgba[c * 4 + 1] = PaletteBytes[src + 1];
+            subRgba[c * 4 + 2] = PaletteBytes[src + 2];
+            subRgba[c * 4 + 3] = (byte)Math.Min(255, PaletteBytes[src + 3] * 2);
+        }
+
+        for (int i = 0; i < channels.Count; i++)
+        {
+            Wild3PaletteAnimChannel ch = channels[i];
+            int rel = ch.ColorIndex - subBaseColor;
+            if (rel < 0 || rel >= 16) continue;
+            (_, byte r, byte g, byte b) = Wild3Map.SamplePaletteAnimChannel(ch, frameIndex);
+            subRgba[rel * 4] = r;
+            subRgba[rel * 4 + 1] = g;
+            subRgba[rel * 4 + 2] = b;
+        }
+
+        int pixelCount = block.Expanded.Length * 2;
+        byte[] rgba = new byte[pixelCount * 4];
+        for (int i = 0; i < block.Expanded.Length; i++)
+        {
+            byte packed = block.Expanded[i];
+            int lo = packed & 0x0F;
+            int hi = packed >> 4;
+            int d0 = i * 8;
+            rgba[d0] = subRgba[lo * 4];
+            rgba[d0 + 1] = subRgba[lo * 4 + 1];
+            rgba[d0 + 2] = subRgba[lo * 4 + 2];
+            rgba[d0 + 3] = subRgba[lo * 4 + 3];
+            rgba[d0 + 4] = subRgba[hi * 4];
+            rgba[d0 + 5] = subRgba[hi * 4 + 1];
+            rgba[d0 + 6] = subRgba[hi * 4 + 2];
+            rgba[d0 + 7] = subRgba[hi * 4 + 3];
+        }
+        return rgba;
+    }
+
     /// <summary>Reads one RGBA8888 colour from palette <paramref name="paletteIndex"/> (16 colours/palette, PS2 alpha x2).</summary>
     public (byte R, byte G, byte B, byte A) ReadPaletteColorRgba(int paletteIndex, int colorIndex)
     {

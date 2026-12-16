@@ -1384,6 +1384,16 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
     public int BattleCamera { get; private set; }
     private Sprite3D _impactBurst3D = null!;
     private float _impactBurstTimer;
+    private Wild3SpriteAnimBank? _impactFireballBank;
+    private bool _impactUsesFireballSheet;
+    private MeshInstance3D? _victoryChestMesh3D;
+    private ArrayMesh[] _victoryChestFrames = [];
+
+    /// <summary>True when the retail <c>BTL/BTLANM.BIN</c> Slice 0 16-frame fireball sprite bank (<c>[202..204]</c>) is loaded.</summary>
+    public bool HasRetailFireballSpriteBank => _impactFireballBank is { Quads.Count: >= 16 };
+
+    /// <summary>Frame count of the loaded retail 15-bone 3D Battle Treasure Chest (<c>BTL/BTLANM.BIN [186..190]</c>).</summary>
+    public int RetailBattleChestFrameCount => _victoryChestFrames.Length;
     private Node3D? _summonPillar3D;
     private MeshInstance3D? _guardianMesh3D;
     private Sprite3D? _summonEffectSprite3D;
@@ -1644,20 +1654,35 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
         _arenaSubViewport.AddChild(_targetReticle3D);
         ImageTexture? defaultOdtVfxTex = _content.LoadBattleObjectEntryTexture(0, 0) ?? _content.LoadBattleEffectTexture(0);
         ImageTexture? defaultAnmVfxTex = _content.LoadBattleEffectTexture(0) ?? defaultOdtVfxTex;
+        ImageTexture? fireballSheetTex = _content.LoadBattleFireballSheet();
+        _impactFireballBank = _content.LoadBattleSpriteAnimBank(Wild3BattleEffectArchive.BattleFireballSpriteBankSlot);
+        _impactUsesFireballSheet = fireballSheetTex is not null && _impactFireballBank is { Quads.Count: > 0 };
         _impactBurst3D = new Sprite3D
         {
             Name = "RetailImpactVfx3D",
-            Texture = defaultOdtVfxTex,
-            PixelSize = 0.032f,
+            Texture = _impactUsesFireballSheet ? fireballSheetTex : defaultOdtVfxTex,
+            RegionEnabled = _impactUsesFireballSheet,
+            RegionRect = new Rect2(0, 0, 64, 64),
+            PixelSize = _impactUsesFireballSheet ? 0.095f : 0.032f,
             Billboard = BaseMaterial3D.BillboardModeEnum.Enabled,
             Shaded = false,
             Transparent = true,
-            Modulate = new Color(1.0f, 0.90f, 0.42f, 0.90f),
+            Modulate = _impactUsesFireballSheet ? Colors.White : new Color(1.0f, 0.90f, 0.42f, 0.90f),
             Visible = false,
         };
         _arenaSubViewport.AddChild(_impactBurst3D);
         _actionVfxMesh3D = new MeshInstance3D { Name = "RetailActionVfxMesh3D", Visible = false };
         _arenaSubViewport.AddChild(_actionVfxMesh3D);
+        _victoryChestFrames = _content.LoadBattleTreasureChestFrames();
+        _victoryChestMesh3D = new MeshInstance3D
+        {
+            Name = "RetailBattleChest3D",
+            Mesh = _victoryChestFrames.Length > 0 ? _victoryChestFrames[0] : null,
+            Position = new Vector3(0f, 0f, PartyRing - 6.5f),
+            Scale = new Vector3(0.028f, 0.028f, 0.028f),
+            Visible = false,
+        };
+        _arenaSubViewport.AddChild(_victoryChestMesh3D);
         _summonPillar3D = new Node3D { Name = "GuardianSummonPillar", Visible = false, Position = new Vector3(0f, 0f, EnemyLine) };
         _summonEffectSprite3D = new Sprite3D
         {
@@ -2173,6 +2198,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
         if (_partySpellAura3D is not null) _partySpellAura3D.Visible = false;
         if (_muzzleFlash3D is not null) _muzzleFlash3D.Visible = false;
         if (_impactBurst3D is not null) _impactBurst3D.Visible = false;
+        if (_victoryChestMesh3D is not null) _victoryChestMesh3D.Visible = false;
         if (_content.LoadStageAnimationTrack(0) is { FrameCount: > 0 } anmTrack)
             _idleAnimCycleSeconds = Math.Clamp(anmTrack.FrameCount / 30f, 0.6f, 4.0f);
         SyncTransportBattleMounts(Battle.World.ActiveTransport);
@@ -3911,6 +3937,14 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
         PlayMonsterSfx(battle.Enemies[enemyIdx].MonsterId, slot: 1, fallbackBattleSfx: critical ? 2 : 1);
         if (_impactBurst3D is not null)
         {
+            if (_impactFireballBank is not null && _content?.LoadBattleFireballSheet() is { } fbTex)
+            {
+                _impactBurst3D.Texture = fbTex;
+                _impactBurst3D.RegionEnabled = true;
+                _impactBurst3D.PixelSize = 0.095f;
+                _impactBurst3D.Modulate = Colors.White;
+                _impactUsesFireballSheet = true;
+            }
             _impactBurst3D.Position = ePos + new Vector3(0f, 4.8f, 0f);
             _impactBurst3D.Visible = true;
             _impactBurstTimer = 0.45f;
@@ -5319,6 +5353,14 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                     int vfi = ((int)(_reticleBobTime * 8f) + i) % vicFrames.Length;
                     if (!ReferenceEquals(dMi.Mesh, vicFrames[vfi])) dMi.Mesh = vicFrames[vfi];
                 }
+                if (_victoryChestMesh3D is not null && _victoryChestFrames.Length > 0
+                    && (Battle.DroppedItems.Count > 0 || Battle.LastGainedGella > 0))
+                {
+                    _victoryChestMesh3D.Visible = true;
+                    int cfi = Math.Min(_victoryChestFrames.Length - 1, (int)(_reticleBobTime * 10f) % _victoryChestFrames.Length);
+                    if (!ReferenceEquals(_victoryChestMesh3D.Mesh, _victoryChestFrames[cfi]))
+                        _victoryChestMesh3D.Mesh = _victoryChestFrames[cfi];
+                }
                 continue;
             }
             bool isRunningCf = false;
@@ -5640,10 +5682,26 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
         if (_impactBurstTimer > 0f)
         {
             _impactBurstTimer -= dt;
-            float s = 1.0f + (0.45f - Math.Max(0f, _impactBurstTimer)) * 1.8f;
-            if (_impactBurst3D is not null) _impactBurst3D.Scale = new Vector3(s, s, s);
+            float elapsed = 0.45f - Math.Max(0f, _impactBurstTimer);
+            float s = _impactUsesFireballSheet ? 1.1f + elapsed * 0.8f : 1.0f + elapsed * 1.8f;
+            if (_impactBurst3D is not null)
+            {
+                _impactBurst3D.Scale = new Vector3(s, s, s);
+                if (_impactUsesFireballSheet && _impactFireballBank is { } fbBank)
+                {
+                    int spriteTick = Math.Max(0, (int)(elapsed * 60f));
+                    (bool vis, _, IReadOnlyList<Wild3SpriteAnimQuad> quads) = fbBank.SampleFrame(0, spriteTick);
+                    if (vis && quads.Count > 0)
+                    {
+                        Wild3SpriteAnimQuad q = quads[0];
+                        _impactBurst3D.RegionRect = new Rect2(q.U0, q.V0, Math.Max(1, q.U1 - q.U0), Math.Max(1, q.V1 - q.V0));
+                    }
+                }
+            }
             if (_impactBurstTimer <= 0f && _impactBurst3D is not null) _impactBurst3D.Visible = false;
         }
+        if (_targetReticle3D is { Visible: true } reticle)
+            reticle.Modulate = _content.SampleUiShimmerColor((int)(_reticleBobTime * 60f), subPalette: 8, colorOffset: 10);
         if (_partyAuraTimer > 0f && _partySpellAura3D is not null)
         {
             _partyAuraTimer -= dt;
@@ -5819,6 +5877,9 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
         {
             if (GodotObject.IsInstanceValid(_impactBurst3D))
             {
+                _impactUsesFireballSheet = false;
+                _impactBurst3D.RegionEnabled = false;
+                _impactBurst3D.PixelSize = 0.032f;
                 _impactBurst3D.Texture = vfxTex;
                 _impactBurst3D.Position = targetPos + new Vector3(0f, 4.5f, 0f);
                 _impactBurst3D.Scale = Vector3.One;

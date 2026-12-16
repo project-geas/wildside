@@ -27,15 +27,27 @@ public sealed class Wild3BattleEffectArchive
     public const string BattleEffectFile = "BTL/BTLANM.BIN";
     public const uint BaseAddress = 0x01D00000;
 
+    private readonly int[] _offsets;
+    private readonly long _totalLength;
+
     /// <summary>Total pointer-table entries found in the archive header.</summary>
     public int EntryCount { get; }
 
     /// <summary>All valid 8bpp LZSS-packed texture triplets discovered in the archive.</summary>
     public IReadOnlyList<Wild3BattleTextureEntry> Textures { get; }
 
+    /// <summary>Retail <c>BTL/BTLANM.BIN</c> Slice 0 slots holding the 6 shared battle VFX billboard sprite animation banks (<c>0x0017BA30</c>).</summary>
+    public static readonly int[] BattleSpriteAnimBankSlots = [197, 198, 199, 200, 201, 204];
+
+    /// <summary>Retail <c>BTL/BTLANM.BIN</c> Slice 0 16-frame 256×256 8bpp fireball/explosion palette (202) and LZSS pixel sheet (203).</summary>
+    public const int BattleFireballPaletteSlot = 202;
+    public const int BattleFireballPixelSlot = 203;
+    public const int BattleFireballSpriteBankSlot = 204;
+
     public Wild3BattleEffectArchive(Stream stream)
     {
         long totalLength = stream.Length;
+        _totalLength = totalLength;
         byte[] header = new byte[(int)Math.Min(4096, totalLength)];
         stream.Seek(0, SeekOrigin.Begin);
         int headerRead = ReadExact(stream, header);
@@ -50,7 +62,8 @@ public sealed class Wild3BattleEffectArchive
             offsets.Add((int)rel);
         }
 
-        EntryCount = offsets.Count;
+        _offsets = offsets.ToArray();
+        EntryCount = _offsets.Length;
         var textures = new List<Wild3BattleTextureEntry>();
         byte[] dimBuf = new byte[16];
         for (int i = 0; i + 2 < offsets.Count; i++)
@@ -90,6 +103,69 @@ public sealed class Wild3BattleEffectArchive
                 return DecodeTexture(stream, i);
         }
         return null;
+    }
+
+    /// <summary>Reads the raw bytes of pointer-table slot <paramref name="slot"/> from <paramref name="stream"/>.</summary>
+    public byte[]? ReadSlotBytes(Stream stream, int slot)
+    {
+        if (slot < 0 || slot >= _offsets.Length) return null;
+        int start = _offsets[slot];
+        int end = slot + 1 < _offsets.Length ? _offsets[slot + 1] : (int)Math.Min(_totalLength, int.MaxValue);
+        int len = end - start;
+        if (len <= 0) return null;
+        byte[] buf = new byte[len];
+        stream.Seek(start, SeekOrigin.Begin);
+        int read = ReadExact(stream, buf);
+        return read == len ? buf : buf[..read];
+    }
+
+    /// <summary>
+    /// Decodes one of the 4 retail 64×64 8bpp 3D Battle Treasure Chest textures (<paramref name="partIndex"/> in <c>0..3</c>:
+    /// 0=side wood, 1=lid wood, 2=front gold clasp, 3=framed panel) from <c>BTL/BTLANM.BIN</c> Slice 0 slots <c>[178..185]</c>
+    /// (<c>SCUS_972.03 0x001673D4..0x001674A8</c>).
+    /// </summary>
+    public (int Width, int Height, byte[] RgbaPixels)? DecodeBattleChestTexture(Stream stream, int partIndex)
+    {
+        if (partIndex < 0 || partIndex > 3) return null;
+        return DecodePaletteAndPackedSheet(stream, 178 + partIndex * 2, 179 + partIndex * 2, 64, 64);
+    }
+
+    /// <summary>
+    /// Decodes the retail 256×256 16-frame 4×4 fireball/explosion 8bpp sprite sheet from <c>BTL/BTLANM.BIN</c> Slice 0
+    /// slots <c>202</c> (CLUT) and <c>203</c> (LZSS pixels), paired with billboard sprite bank slot <c>204</c>.
+    /// </summary>
+    public (int Width, int Height, byte[] RgbaPixels)? DecodeBattleFireballSheet(Stream stream) =>
+        DecodePaletteAndPackedSheet(stream, BattleFireballPaletteSlot, BattleFireballPixelSlot, 256, 256);
+
+    /// <summary>
+    /// Decodes one shared retail battle VFX billboard sprite animation bank from <c>BTL/BTLANM.BIN</c> Slice 0
+    /// (<see cref="BattleSpriteAnimBankSlots"/>: <c>197, 198, 199, 200, 201, 204</c>).
+    /// </summary>
+    public Wild3SpriteAnimBank? DecodeBattleSpriteAnimBank(Stream stream, int slot) =>
+        ReadSlotBytes(stream, slot) is { Length: >= 16 } raw ? Wild3SpriteAnimBank.Parse(raw) : null;
+
+    private (int Width, int Height, byte[] RgbaPixels)? DecodePaletteAndPackedSheet(Stream stream, int palSlot, int pixSlot, int width, int height)
+    {
+        byte[]? palette = ReadSlotBytes(stream, palSlot);
+        byte[]? packed = ReadSlotBytes(stream, pixSlot);
+        if (palette is null || palette.Length < 1024 || packed is null || packed.Length < 8) return null;
+        byte[] indices = new Wild3PackedBlock(packed).Expand();
+        int pixelCount = width * height;
+        if (indices.Length < pixelCount) return null;
+
+        byte[] rgba = new byte[pixelCount * 4];
+        for (int i = 0; i < pixelCount; i++)
+        {
+            int ci = indices[i];
+            int blk = ci & 0x18;
+            int p = (blk == 0x08 ? ci + 8 : blk == 0x10 ? ci - 8 : ci) * 4;
+            int d = i * 4;
+            rgba[d] = palette[p];
+            rgba[d + 1] = palette[p + 1];
+            rgba[d + 2] = palette[p + 2];
+            rgba[d + 3] = (byte)Math.Min(255, palette[p + 3] * 2);
+        }
+        return (width, height, rgba);
     }
 
     /// <summary>Decodes 8bpp texture <paramref name="textureIndex"/> into RGBA8 pixels.</summary>

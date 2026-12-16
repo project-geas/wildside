@@ -297,6 +297,168 @@ public readonly record struct Wild3StagePaletteAnim(
     int AnimId,
     IReadOnlyList<Wild3PaletteAnimChannel> Channels);
 
+/// <summary>One 32-byte 3D billboard sprite quad inside Wild Arms 3's <c>0x0017BA30</c>/<c>0x0017BA70</c> sprite animation format (used by <c>STG/STGMAP.BIN</c> block 18 and <c>BTL/BTLANM.BIN</c> Slice 0 VFX).</summary>
+public readonly record struct Wild3SpriteAnimQuad(
+    uint Flags,
+    int OffsetX,
+    int OffsetY,
+    short U0,
+    short U1,
+    short V0,
+    short V1,
+    float ScaleX,
+    float ScaleY,
+    float ZBias);
+
+/// <summary>One quad-group slice inside a <see cref="Wild3SpriteAnimBank"/>.</summary>
+public readonly record struct Wild3SpriteAnimGroup(ushort QuadCount, ushort FirstQuad);
+
+/// <summary>One timed keyframe inside a <see cref="Wild3SpriteAnimBank"/> (<c>Flags &amp; 0x80</c> = invisible, <c>Flags &amp; 0x7F == 1</c> = hold, <c>2</c> = loop).</summary>
+public readonly record struct Wild3SpriteAnimKey(byte Flags, byte DurationFrames, ushort GroupIndex);
+
+/// <summary>One sequence header inside a <see cref="Wild3SpriteAnimBank"/>.</summary>
+public readonly record struct Wild3SpriteAnimSequence(ushort KeyCount, ushort StartKey);
+
+/// <summary>
+/// One parsed billboard sprite animation bank (<c>SCUS_972.03 0x0017BA30..0x0017C1F0</c>) from either
+/// <c>STG/STGMAP.BIN</c> block 18 (<c>0x00161EE0</c>, 344/962 slices) or <c>BTL/BTLANM.BIN</c> Slice 0 (<c>[197..201, 204]</c>).
+/// </summary>
+public sealed record Wild3SpriteAnimBank(
+    IReadOnlyList<Wild3SpriteAnimSequence> Sequences,
+    IReadOnlyList<Wild3SpriteAnimKey> Keys,
+    IReadOnlyList<Wild3SpriteAnimGroup> Groups,
+    IReadOnlyList<Wild3SpriteAnimQuad> Quads)
+{
+    /// <summary>Maximum U coordinate referenced by any quad in this bank.</summary>
+    public int MaxU
+    {
+        get
+        {
+            int m = 0;
+            foreach (Wild3SpriteAnimQuad q in Quads) m = Math.Max(m, Math.Max((int)q.U0, (int)q.U1));
+            return m;
+        }
+    }
+
+    /// <summary>Maximum V coordinate referenced by any quad in this bank.</summary>
+    public int MaxV
+    {
+        get
+        {
+            int m = 0;
+            foreach (Wild3SpriteAnimQuad q in Quads) m = Math.Max(m, Math.Max((int)q.V0, (int)q.V1));
+            return m;
+        }
+    }
+
+    /// <summary>Parses a single 4-section (<c>h0..h3</c>) billboard sprite animation bank from <paramref name="data"/>.</summary>
+    public static Wild3SpriteAnimBank? Parse(ReadOnlySpan<byte> data)
+    {
+        if (data.Length < 16) return null;
+        int h0 = (int)BinaryPrimitives.ReadUInt32LittleEndian(data[0..4]);
+        int h1 = (int)BinaryPrimitives.ReadUInt32LittleEndian(data[4..8]);
+        int h2 = (int)BinaryPrimitives.ReadUInt32LittleEndian(data[8..12]);
+        int h3 = (int)BinaryPrimitives.ReadUInt32LittleEndian(data[12..16]);
+        if (h0 < 16 || h1 < h0 || h2 < h1 || h3 < h2 || h3 > data.Length) return null;
+
+        int seqCount = (h1 - h0) / 4;
+        int keyCount = (h2 - h1) / 4;
+        int grpCount = (h3 - h2) / 4;
+        int quadCount = (data.Length - h3) / 32;
+        if (seqCount <= 0 || keyCount <= 0 || grpCount <= 0 || quadCount <= 0) return null;
+
+        var seqs = new Wild3SpriteAnimSequence[seqCount];
+        for (int i = 0; i < seqCount; i++)
+        {
+            int o = h0 + i * 4;
+            seqs[i] = new Wild3SpriteAnimSequence(
+                BinaryPrimitives.ReadUInt16LittleEndian(data.Slice(o, 2)),
+                BinaryPrimitives.ReadUInt16LittleEndian(data.Slice(o + 2, 2)));
+        }
+        var keys = new Wild3SpriteAnimKey[keyCount];
+        for (int i = 0; i < keyCount; i++)
+        {
+            int o = h1 + i * 4;
+            keys[i] = new Wild3SpriteAnimKey(
+                data[o],
+                data[o + 1],
+                BinaryPrimitives.ReadUInt16LittleEndian(data.Slice(o + 2, 2)));
+        }
+        var grps = new Wild3SpriteAnimGroup[grpCount];
+        for (int i = 0; i < grpCount; i++)
+        {
+            int o = h2 + i * 4;
+            grps[i] = new Wild3SpriteAnimGroup(
+                BinaryPrimitives.ReadUInt16LittleEndian(data.Slice(o, 2)),
+                BinaryPrimitives.ReadUInt16LittleEndian(data.Slice(o + 2, 2)));
+        }
+        var quads = new Wild3SpriteAnimQuad[quadCount];
+        for (int i = 0; i < quadCount; i++)
+        {
+            int o = h3 + i * 32;
+            quads[i] = new Wild3SpriteAnimQuad(
+                BinaryPrimitives.ReadUInt32LittleEndian(data.Slice(o, 4)),
+                BinaryPrimitives.ReadInt32LittleEndian(data.Slice(o + 4, 4)),
+                BinaryPrimitives.ReadInt32LittleEndian(data.Slice(o + 8, 4)),
+                BinaryPrimitives.ReadInt16LittleEndian(data.Slice(o + 12, 2)),
+                BinaryPrimitives.ReadInt16LittleEndian(data.Slice(o + 14, 2)),
+                BinaryPrimitives.ReadInt16LittleEndian(data.Slice(o + 16, 2)),
+                BinaryPrimitives.ReadInt16LittleEndian(data.Slice(o + 18, 2)),
+                BinaryPrimitives.ReadSingleLittleEndian(data.Slice(o + 20, 4)),
+                BinaryPrimitives.ReadSingleLittleEndian(data.Slice(o + 24, 4)),
+                BinaryPrimitives.ReadSingleLittleEndian(data.Slice(o + 28, 4)));
+        }
+        return new Wild3SpriteAnimBank(seqs, keys, grps, quads);
+    }
+
+    /// <summary>
+    /// Samples the active billboard quad(s) for sequence <paramref name="sequenceIndex"/> at 60Hz tick
+    /// <paramref name="frameIndex"/> per <c>SCUS_972.03 0x0017BAF0..0x0017C100</c>.
+    /// </summary>
+    public (bool Visible, int KeyIndex, IReadOnlyList<Wild3SpriteAnimQuad> ActiveQuads) SampleFrame(int sequenceIndex, int frameIndex)
+    {
+        if (sequenceIndex < 0 || sequenceIndex >= Sequences.Count) return (false, -1, []);
+        Wild3SpriteAnimSequence seq = Sequences[sequenceIndex];
+        int start = seq.StartKey;
+        int count = Math.Min((int)seq.KeyCount, Keys.Count - start);
+        if (count <= 0) return (false, -1, []);
+
+        int totalDur = 0;
+        bool holdsAtEnd = false;
+        for (int i = 0; i < count; i++)
+        {
+            Wild3SpriteAnimKey k = Keys[start + i];
+            totalDur += Math.Max(1, (int)k.DurationFrames);
+            if ((k.Flags & 0x7F) == 1) holdsAtEnd = true;
+        }
+        if (totalDur <= 0) totalDur = count;
+
+        int t = holdsAtEnd ? Math.Clamp(frameIndex, 0, totalDur - 1) : ((frameIndex % totalDur) + totalDur) % totalDur;
+        int chosenIdx = start + count - 1;
+        for (int i = 0; i < count; i++)
+        {
+            int dur = Math.Max(1, (int)Keys[start + i].DurationFrames);
+            if (t < dur)
+            {
+                chosenIdx = start + i;
+                break;
+            }
+            t -= dur;
+        }
+
+        Wild3SpriteAnimKey key = Keys[chosenIdx];
+        if ((key.Flags & 0x80) != 0 || key.GroupIndex >= Groups.Count)
+            return (false, chosenIdx - start, []);
+        Wild3SpriteAnimGroup grp = Groups[key.GroupIndex];
+        int qStart = grp.FirstQuad;
+        int qCount = Math.Min((int)grp.QuadCount, Quads.Count - qStart);
+        if (qCount <= 0) return (false, chosenIdx - start, []);
+        var active = new Wild3SpriteAnimQuad[qCount];
+        for (int i = 0; i < qCount; i++) active[i] = Quads[qStart + i];
+        return (true, chosenIdx - start, active);
+    }
+}
+
 /// <summary>One timed keyframe inside a <c>STG/STGMAP.BIN</c> block 19 (<c>0x001E08E0</c>) facial/dynamic texture sequence.</summary>
 public readonly record struct Wild3DynamicTextureKeyframe(ushort DurationFrames, ushort TileIndex);
 
@@ -1781,37 +1943,120 @@ public sealed class Wild3Map
             if (animId < 1 || animId > entryOffsets.Count) continue;
             if (!parsedCache.TryGetValue(animId, out IReadOnlyList<Wild3PaletteAnimChannel>? channels))
             {
-                int pos = entryOffsets[animId - 1];
-                int chCount = Math.Min(48, (int)b20[pos++]);
-                var list = new List<Wild3PaletteAnimChannel>(chCount);
-                for (int c = 0; c < chCount; c++)
-                {
-                    if (pos + 2 > b20.Length) break;
-                    byte colorIndex = b20[pos];
-                    int stepCount = b20[pos + 1];
-                    pos += 2;
-                    if (stepCount <= 0 || pos + stepCount * 4 > b20.Length) break;
-                    var kfs = new Wild3PaletteAnimKeyframe[stepCount];
-                    int totalFrames = 0;
-                    for (int k = 0; k < stepCount; k++)
-                    {
-                        byte dur = b20[pos];
-                        byte r = b20[pos + 1];
-                        byte g = b20[pos + 2];
-                        byte b = b20[pos + 3];
-                        pos += 4;
-                        kfs[k] = new Wild3PaletteAnimKeyframe(dur, r, g, b);
-                        totalFrames += Math.Max(1, (int)dur);
-                    }
-                    list.Add(new Wild3PaletteAnimChannel(colorIndex, kfs, totalFrames));
-                }
-                channels = list;
+                channels = ParsePaletteAnimChannels(b20, entryOffsets[animId - 1]);
                 parsedCache[animId] = channels;
             }
             if (channels.Count > 0)
                 result.Add(new Wild3StagePaletteAnim(texIdx, animId, channels));
         }
         return result;
+    }
+
+    /// <summary>
+    /// Parses a retail <c>0x0014C090</c> palette-cycling animation stream (up to 48 channels of <c>(colorIndex, stepCount,
+    /// [dur, r, g, b]...)</c>) shared by <c>STG/STGMAP.BIN</c> block 20 and <c>SCUS_972.03 0x00403390</c> (<c>SYS[2]</c> UI shimmer).
+    /// </summary>
+    public static IReadOnlyList<Wild3PaletteAnimChannel> ParsePaletteAnimChannels(ReadOnlySpan<byte> data, int offset = 0)
+    {
+        if (offset < 0 || offset >= data.Length) return [];
+        int pos = offset;
+        int chCount = Math.Min(48, (int)data[pos++]);
+        var list = new List<Wild3PaletteAnimChannel>(chCount);
+        for (int c = 0; c < chCount; c++)
+        {
+            if (pos + 2 > data.Length) break;
+            byte colorIndex = data[pos];
+            int stepCount = data[pos + 1];
+            pos += 2;
+            if (stepCount <= 0 || pos + stepCount * 4 > data.Length) break;
+            var kfs = new Wild3PaletteAnimKeyframe[stepCount];
+            int totalFrames = 0;
+            for (int k = 0; k < stepCount; k++)
+            {
+                byte dur = data[pos];
+                byte r = data[pos + 1];
+                byte g = data[pos + 2];
+                byte b = data[pos + 3];
+                pos += 4;
+                kfs[k] = new Wild3PaletteAnimKeyframe(dur, r, g, b);
+                totalFrames += Math.Max(1, (int)dur);
+            }
+            list.Add(new Wild3PaletteAnimChannel(colorIndex, kfs, totalFrames));
+        }
+        return list;
+    }
+
+    /// <summary>
+    /// Decodes all 3D billboard sprite animation banks stored in <c>STG/STGMAP.BIN</c> block 18 (<c>SCUS_972.03 0x00161EE0</c>,
+    /// 344/962 slices — torch flames, steam clouds, magic runes, waterfall mist, and stage VFX), completing all 22/22 blocks of <c>STG/STGMAP.BIN</c>.
+    /// </summary>
+    public IReadOnlyList<Wild3SpriteAnimBank> StageSpriteAnimBanks(Wild3MapSlice slice)
+    {
+        if (slice.Blocks.Count <= 19) return [];
+        byte[] b18 = Block(slice, 18);
+        if (b18.Length < 16) return [];
+        int first = (int)BinaryPrimitives.ReadUInt32LittleEndian(b18.AsSpan(0, 4));
+        if (first < 4 || first > b18.Length || (first & 3) != 0) return [];
+
+        var offs = new List<int>(first / 4);
+        for (int i = 0; i < first; i += 4)
+        {
+            int o = (int)BinaryPrimitives.ReadUInt32LittleEndian(b18.AsSpan(i, 4));
+            if (o > 0 && o < b18.Length) offs.Add(o);
+        }
+        if (offs.Count == 0) return [];
+
+        var banks = new List<Wild3SpriteAnimBank>(offs.Count);
+        for (int i = 0; i < offs.Count; i++)
+        {
+            int start = offs[i];
+            int end = i + 1 < offs.Count ? offs[i + 1] : b18.Length;
+            if (end <= start) continue;
+            if (Wild3SpriteAnimBank.Parse(b18.AsSpan(start, end - start)) is { } bank)
+                banks.Add(bank);
+        }
+        return banks;
+    }
+
+    /// <summary>
+    /// Resolves the stage texture index in <paramref name="slice"/> whose unmapped effect sheet dimensions match
+    /// <paramref name="bank"/>'s billboard quad UV bounds (e.g. Slice 7 tex 14 &amp; Slice 8 tex 10 64×64 torch flames).
+    /// </summary>
+    public int ResolveStageSpriteTextureIndex(Wild3MapSlice slice, Wild3SpriteAnimBank bank)
+    {
+        if (slice.Blocks.Count <= 22) return -1;
+        byte[] b0 = Block(slice, 0);
+        if (b0.Length < 3136 + 32) return -1;
+
+        var usedByModels = new HashSet<int>();
+        for (int row = 0; row < 64; row++)
+        {
+            int rStart = 64 + row * 48;
+            if (rStart + 48 > b0.Length) break;
+            for (int c = 0; c < 48; c++)
+            {
+                byte v = b0[rStart + c];
+                if (v != 0xFF) usedByModels.Add(v);
+            }
+        }
+
+        int texCount = Math.Min(64, slice.Blocks.Count - 22);
+        int needU = Math.Max(16, bank.MaxU);
+        int needV = Math.Max(16, bank.MaxV);
+        int bestExact = -1;
+        int bestFit = -1;
+        for (int ti = 0; ti < texCount; ti++)
+        {
+            if (usedByModels.Contains(ti)) continue;
+            int descOff = 3136 + ti * 32;
+            if (descOff + 14 > b0.Length) break;
+            int w = BinaryPrimitives.ReadUInt16LittleEndian(b0.AsSpan(descOff + 10, 2));
+            int h = BinaryPrimitives.ReadUInt16LittleEndian(b0.AsSpan(descOff + 12, 2));
+            if (w < needU || h < needV || w > 512 || h > 512) continue;
+            if (w == needU && h == needV && bestExact < 0) bestExact = ti;
+            if (bestFit < 0) bestFit = ti;
+        }
+        return bestExact >= 0 ? bestExact : bestFit;
     }
 
     /// <summary>

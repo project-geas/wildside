@@ -409,6 +409,17 @@ public sealed class Wild3Executable
     /// <summary>All 8 retail surface footstep <c>SShd</c> SFX rows (<c>0x8012..0x8079</c>) decoded from <c>0x002F2520</c>.</summary>
     public IReadOnlyList<Wild3SurfaceFootstepSfx> SurfaceFootsteps { get; }
 
+    /// <summary>
+    /// Global 45-channel retail UI palette-cycling animation table (<c>SCUS_972.03 0x00403390</c>, registered onto
+    /// VRAM page <c>8964</c> = <c>SYS/SYS.BIN</c> block 2 palette 1 at <c>0x0016313C..0x00163148</c>).
+    /// Animates 3×15 colors (indices <c>129..143</c>, <c>145..159</c>, <c>161..175</c>) over 96 frames for shimmering UI chrome.
+    /// </summary>
+    public const uint UiPaletteAnimAddress = 0x00403390;
+    public const int UiPaletteAnimVramPage = 8964;
+
+    /// <summary>All 45 retail UI palette-cycling channels decoded from <see cref="UiPaletteAnimAddress"/>.</summary>
+    public IReadOnlyList<Wild3PaletteAnimChannel> UiPaletteAnimChannels { get; }
+
     /// <summary>Resolves the retail Slot 0 <c>SYS/SYS.BIN</c> footstep <c>SShd</c> SFX ID for <paramref name="surfaceKind"/> (<c>0..7</c>).</summary>
     public int ResolveSurfaceFootstepSfx(int surfaceKind, bool sprinting, int stepParity)
     {
@@ -1029,6 +1040,10 @@ public sealed class Wild3Executable
             }
         }
         SurfaceFootsteps = surfSteps;
+        int uiPalAnimOff = OffsetOf(UiPaletteAnimAddress);
+        UiPaletteAnimChannels = uiPalAnimOff >= 0 && uiPalAnimOff < bytes.Length
+            ? Wild3Map.ParsePaletteAnimChannels(bytes, uiPalAnimOff)
+            : [];
         int formations = OffsetOf(FormationTableAddress);
         if (formations < 0 || formations + FormationCount * FormationBytes > bytes.Length)
             throw new InvalidDataException("The executable is too small to hold the table of battle formations.");

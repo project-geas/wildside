@@ -1741,6 +1741,87 @@ public sealed class Wild3MonsterArchive
         DecodeDrifterHorsebackBattleClip(executable, btlAnmStream, drifterIndex, MapFootToHorsebackBattleClip(clip, stationary), sampleCount);
 
     /// <summary>
+    /// Decodes <paramref name="sampleCount"/> skeletal animation frames of the retail 15-bone, 61-frame 3D animated
+    /// Battle Treasure Chest from <c>BTL/BTLANM.BIN</c> Slice 0 slots <c>[186..190]</c> (<c>SCUS_972.03 0x001674AC..0x00167790</c>).
+    /// Texture slots are normalized to <c>0</c> (wooden chest body, slot <c>178+179</c>) and <c>1</c> (front gold clasp, slot <c>182+183</c>).
+    /// </summary>
+    public static Wild3MonsterMesh[] DecodeBattleTreasureChestClip(Stream btlAnmStream, int sampleCount = 12)
+    {
+        const uint AnmBase = 0x01D00000;
+        const int NeedSlots = 192;
+        if (btlAnmStream.Length < NeedSlots * 4) return [];
+
+        byte[] hdr = new byte[NeedSlots * 4];
+        btlAnmStream.Seek(0, SeekOrigin.Begin);
+        int hr = 0;
+        while (hr < hdr.Length)
+        {
+            int n = btlAnmStream.Read(hdr, hr, hdr.Length - hr);
+            if (n <= 0) return [];
+            hr += n;
+        }
+        int ReadSlotOff(int slot) =>
+            (int)(BinaryPrimitives.ReadUInt32LittleEndian(hdr.AsSpan(slot * 4, 4)) - AnmBase);
+
+        int drawOff = ReadSlotOff(186);
+        int skelOff = ReadSlotOff(187);
+        int meshOff = ReadSlotOff(188);
+        int anmOff = ReadSlotOff(189);
+        int anmEnd = ReadSlotOff(190);
+        if (drawOff <= 0 || skelOff <= drawOff || meshOff <= skelOff || anmOff <= meshOff || anmEnd <= anmOff || anmEnd > btlAnmStream.Length)
+            return [];
+
+        byte[] buf = new byte[anmEnd - drawOff];
+        btlAnmStream.Seek(drawOff, SeekOrigin.Begin);
+        int br = 0;
+        while (br < buf.Length)
+        {
+            int n = btlAnmStream.Read(buf, br, buf.Length - br);
+            if (n <= 0) break;
+            br += n;
+        }
+        if (br < buf.Length) return [];
+
+        int pDraw = 0;
+        int pSkel = skelOff - drawOff;
+        int pMesh = meshOff - drawOff;
+        int pAnm = anmOff - drawOff;
+        int meshPackedLen = pAnm - pMesh;
+        int anmLen = buf.Length - pAnm;
+
+        byte[] packedMesh = new byte[meshPackedLen];
+        Buffer.BlockCopy(buf, pMesh, packedMesh, 0, meshPackedLen);
+        byte[] mesh = new Wild3PackedBlock(packedMesh).Expand();
+
+        Dictionary<int, int> drawMap = ParseDrawBoneMap(buf, pDraw, pSkel, mesh);
+        List<(int Start, int End, int TextureSlot)> rawRanges = ParseDrawTextureRanges(buf, pDraw, pSkel, mesh);
+        int minSlot = int.MaxValue;
+        foreach (var r in rawRanges) if (r.TextureSlot < minSlot) minSlot = r.TextureSlot;
+        var texRanges = new List<(int Start, int End, int TextureSlot)>(rawRanges.Count);
+        foreach (var r in rawRanges)
+            texRanges.Add((r.Start, r.End, minSlot < int.MaxValue ? r.TextureSlot - minSlot : r.TextureSlot));
+
+        int skelLen = pMesh - pSkel;
+        byte[] combo = new byte[skelLen + anmLen];
+        Buffer.BlockCopy(buf, pSkel, combo, 0, skelLen);
+        Buffer.BlockCopy(buf, pAnm, combo, skelLen, anmLen);
+
+        int animFrames = (anmLen >= 16 && buf[pAnm] == (byte)'2' && buf[pAnm + 1] == (byte)'1' && buf[pAnm + 2] == (byte)'3')
+            ? BinaryPrimitives.ReadUInt16LittleEndian(buf.AsSpan(pAnm + 6, 2))
+            : 1;
+        int count = animFrames > 2 ? Math.Clamp(sampleCount, 1, 24) : 1;
+        var frames = new List<Wild3MonsterMesh>(count);
+        for (int f = 0; f < count; f++)
+        {
+            float sf = count > 1 ? 1f + (f * (animFrames - 1f) / count) : 0f;
+            Matrix4x4[]? worldBones = ComputeRestPoseBones(combo, combo.Length, 0, skelLen, skelLen, combo.Length, invertPelvisFrame: false, sampleFrame: sf);
+            if (DecodeVifMesh(186, mesh, worldBones, drawMap, texRanges) is { Vertices.Length: > 0, Indices.Length: > 0 } decoded)
+                frames.Add(decoded);
+        }
+        return frames.ToArray();
+    }
+
+    /// <summary>
     /// Decodes <paramref name="sampleCount"/> skeletal animation frames for any 3D <c>216</c>/<c>213</c> battle effect
     /// or Guardian Summon entry (<paramref name="odtEntryIndex"/> in <c>0..191</c>, indexed by
     /// <see cref="Wild3Executable.BattleObjectTableAddress"/> <c>0x002E95F0</c>) from <c>BTL/BTLODT.BIN</c>.
