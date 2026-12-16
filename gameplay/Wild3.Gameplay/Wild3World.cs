@@ -920,6 +920,9 @@ public sealed class Wild3World(int valueCount)
         _ => 1.0f,
     };
 
+    /// <summary>Returns whether <paramref name="transport"/> has been unlocked for Filgaia traversal.</summary>
+    public bool IsTransportUnlocked(Wild3Transport transport) => transport is >= Wild3Transport.Foot and <= Wild3Transport.Lombardia && (UnlockedTransports & (1 << (int)transport)) != 0;
+
     /// <summary>Unlocks <paramref name="transport"/> for Filgaia traversal.</summary>
     public void UnlockTransport(Wild3Transport transport)
     {

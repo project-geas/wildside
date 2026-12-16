@@ -657,6 +657,9 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
     public int CommandCrossCell => _crossCell;
     public string ActiveBattleUiModeName => _uiMode.ToString();
 
+    /// <summary>Returns the currently rendered enemy status/Analyze panel text.</summary>
+    public string EnemyPanelText => _enemyLabel?.Text ?? "";
+
     private IReadOnlyList<Wild3CommandCrossCell> ActiveRetailCrossTable()
     {
         if (_content?.Executable is not { } exe) return [];
@@ -6236,7 +6239,19 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
             string mark = i == _selectedEnemy && enemy.Alive ? ">" : " ";
             string state = enemy.Alive ? $"HP {enemy.Hp}/{enemy.MaxHp} ({ePctInt}%)" : "DEFEATED";
             string bossTag = battle.IsBossBattle ? "[BOSS] " : "";
-            string scan = enemy.Analyzed ? $" [Weak:{enemy.WeakElement}]" : "";
+            string scan = "";
+            if (enemy.Analyzed)
+            {
+                string affSum = enemy.FormatAffinitySummary();
+                scan = affSum.Length > 0 ? $" [{affSum}]" : $" [Weak:{enemy.WeakElement}]";
+                if (battle.AnalyzeEnemy(i) is { } an)
+                {
+                    string dropName = an.DropItemId >= 0 && _content.Catalog is { } cD && an.DropItemId < cD.ItemNames.Count && cD.ItemNames[an.DropItemId].Length > 0 ? cD.ItemNames[an.DropItemId] : "";
+                    string stealName = an.StealItemId >= 0 && _content.Catalog is { } cS && an.StealItemId < cS.ItemNames.Count && cS.ItemNames[an.StealItemId].Length > 0 ? cS.ItemNames[an.StealItemId] : "";
+                    if (dropName.Length > 0) scan += $" Drop:{dropName}";
+                    if (stealName.Length > 0) scan += $" Steal:{stealName}";
+                }
+            }
             scan += battle.FormatEnemyStateTags(i);
             eLines.Add($"{mark}{bossTag}{enemy.Name} Lv{enemy.Level}  {state}{scan}");
         }

@@ -856,6 +856,7 @@ public partial class StageScene : Node3D
     private Vector3? _lastPlayerPos;
     private float _encounterWarningTimer;
     private int _campPage;
+    private int _campStatusView; // 0=Character, 1=Sandcraft, 2=Lombardia (SCUS_972.03 0x002E34F8..0x002E3500)
     private int _campSaveSlot;
     private int _campBestiaryCursor;
 
@@ -871,6 +872,10 @@ public partial class StageScene : Node3D
 
     /// <summary>Active Camp Menu page (0=Status, 1=ARM &amp; Mediums, 2=Garden &amp; Quests, 3=System &amp; Save).</summary>
     public int CampPage => _campPage;
+    /// <summary>Active retail Status sub-view on Camp Page 0 (0=Character, 1=Sandcraft, 2=Lombardia).</summary>
+    public int CampStatusView => _campStatusView;
+    /// <summary>Rendered Camp Menu text (used by headless contracts).</summary>
+    public string CampMenuText => _campLabel?.Text ?? "";
 
     /// <summary>True when the interactive Town Shop overlay is open.</summary>
     public bool ShopOpen => _shopPanel is { Visible: true };
@@ -3618,7 +3623,26 @@ public partial class StageScene : Node3D
 
     /// <summary>Clears copied Enemy Powers from the active Drifter in Field Camp Page 1 (retail <c>Delete Enemy Power</c>, <c>0x002E3608</c>).</summary>
     /// <summary>Cycles the retail Camp Page 0 Item Sort priority (Consumables / Gear / Event Items, <c>0x002E358B..0x002E359C</c>).</summary>
-    public Wild3ItemCategory CycleCampItemSort()
+    /// <summary>Cycles the retail Camp Page 0 Status sub-view (Character / Sandcraft / Lombardia, <c>SCUS_972.03 0x002E34F8..0x002E3500</c>).</summary>
+    public int CycleCampStatusView()
+    {
+        bool hasSand = _content.World.IsTransportUnlocked(Wild3Transport.Sandcraft);
+        bool hasLomb = _content.World.IsTransportUnlocked(Wild3Transport.Lombardia);
+        int next = _campStatusView;
+        for (int tries = 0; tries < 3; tries++)
+        {
+            next = (next + 1) % 3;
+            if (next == 0 || (next == 1 && hasSand) || (next == 2 && hasLomb)) break;
+        }
+        _campStatusView = next;
+        string viewName = next switch { 1 => "Sandcraft", 2 => "Lombardia", _ => "Character" };
+        _campStatus = $"Status View: {viewName}.";
+        PlayRetailUiSfx(Wild3Executable.UiCursorSfxId);
+        RefreshCampMenu();
+        return _campStatusView;
+    }
+
+        public Wild3ItemCategory CycleCampItemSort()
     {
         Wild3ItemCategory next = _content.World.CycleItemSortPriority();
         _campStatus = $"Items sorted by {next}.";
@@ -4929,8 +4953,44 @@ public partial class StageScene : Node3D
             $"({(_content.World.CurrentChapter == 0 ? "Prologue" : $"Ch.{_content.World.CurrentChapter}")}) {(StageTitle.Length > 0 ? StageTitle : StageName)}{(StageFloorNumber > 0 ? $" [FLOOR:{StageFloorNumber:D3}]" : "")}   Gella:{_content.World.Gella}G  Chests:{_content.World.OpenedChestCount}  Migrant Lv{_content.World.MigrantLevel}  ECN:{_content.World.EncounterGauge}/10  TIME {TimeSpan.FromSeconds(_content.World.PlayTimeSeconds).ToString(@"hh\:mm\:ss")}",
             "------------------------------------------------------------------------",
         };
-        if (_campPage == 0) // STATUS & ITEMS
+        if (_campPage == 0) // STATUS & ITEMS (Character / Sandcraft / Lombardia)
         {
+            if (_campStatusView == 1 && !_content.World.IsTransportUnlocked(Wild3Transport.Sandcraft)) _campStatusView = 0;
+            if (_campStatusView == 2 && !_content.World.IsTransportUnlocked(Wild3Transport.Lombardia)) _campStatusView = 0;
+            string vBar = $"{(_campStatusView == 0 ? "[Character]" : " Character ")}  "
+                + $"{(_content.World.IsTransportUnlocked(Wild3Transport.Sandcraft) ? (_campStatusView == 1 ? "[Sandcraft]" : " Sandcraft ") : " (Sandcraft locked) ")}  "
+                + $"{(_content.World.IsTransportUnlocked(Wild3Transport.Lombardia) ? (_campStatusView == 2 ? "[Lombardia]" : " Lombardia ") : " (Lombardia locked) ")}   [V]";
+            lines.Add(vBar);
+            if (_campStatusView == 1 && _content.Executable is { SandcraftParts.Count: >= 32 } scExe)
+            {
+                var load = _content.World.ComputeSandcraftLoad(scExe);
+                var cannon = scExe.SandcraftParts[Math.Clamp(_content.World.EquippedSandcraftCannon, 0, 7)];
+                var harpoon = scExe.SandcraftParts[Math.Clamp(_content.World.EquippedSandcraftHarpoon, 8, 15)];
+                var frame = scExe.SandcraftParts[Math.Clamp(_content.World.EquippedSandcraftFrame, 16, 23)];
+                var engine = scExe.SandcraftParts[Math.Clamp(_content.World.EquippedSandcraftEngine, 24, 31)];
+                lines.Add($"SANDCRAFT  Weapon:{_content.World.SandcraftWeapon}  Cannon Lv{_content.World.SandcraftCannonLevel}  Hull Lv{_content.World.SandcraftHullLevel}");
+                lines.Add($"  Cannon:  {cannon.Name,-18} SHT:{cannon.Sht,3}  HIT:{cannon.Hit,3}  WGT:{cannon.Weight}");
+                lines.Add($"  Harpoon: {harpoon.Name,-18} SHT:{harpoon.Sht,3}  HIT:{harpoon.Hit,3}  WGT:{harpoon.Weight}");
+                lines.Add($"  Frame:   {frame.Name,-18} DEF:{frame.Defense,3}  MGR:{frame.MagicDefense,3}  WGT:{frame.Weight}");
+                lines.Add($"  Engine:  {engine.Name,-18} Output:{engine.EngineOutput}  Payload:{load.TotalWeight}/{load.EngineOutput}{(load.Overweight ? $" [OVERWEIGHT -{_content.World.SandcraftOverweightHpPenalty(scExe)} HP]" : " [OK]")}");
+                var crew = new List<string>();
+                for (int i = 0; i < _content.World.Party.Count; i++)
+                    crew.Add($"{_content.World.Party[i].Name}:{_content.World.GetSandcraftStationName(i)}");
+                lines.Add("  Crew Stations: " + string.Join("  ", crew));
+                lines.Add("------------------------------------------------------------------------");
+                lines.Add("[V] Status View (Character/Sandcraft/Lombardia)");
+            }
+            else if (_campStatusView == 2)
+            {
+                int lLv = _content.World.LombardiaLevel;
+                lines.Add($"LOMBARDIA  Dragon ARM Lv{lLv}  (Sky Cruiser)");
+                lines.Add($"  Attack Bonus: +{lLv * 35}   Defense Bonus: +{lLv * 25}   RFX Bonus: +{lLv * 12}   EVA Bonus: +{lLv * 6}");
+                lines.Add("  Dragon ARM Actions: Missile Might, Draconic Gunblaze, Dragon Breath, Full Guard");
+                lines.Add("------------------------------------------------------------------------");
+                lines.Add("[V] Status View (Character/Sandcraft/Lombardia)");
+            }
+            else
+            {
             for (int i = 0; i < _content.World.Party.Count; i++)
             {
                 Wild3PartyMember m = _content.World.Party[i];
@@ -4957,7 +5017,8 @@ public partial class StageScene : Node3D
                 }
             }
             lines.Add("------------------------------------------------------------------------");
-            lines.Add($"[O] Heal  [R1] Boost  [Sel] Row  [L1] Swap  [L2] Reload  [R2] Tent  [D] Duplicator  [Sq] Inn({_content.World.RetailInnCost()}G)");
+            lines.Add($"[O] Heal  [R1] Boost  [Sel] Row  [L1] Swap  [L2] Reload  [R2] Tent  [D] Duplicator  [S] Sort  [V] Vehicle  [Sq] Inn({_content.World.RetailInnCost()}G)");
+            }
         }
         else if (_campPage == 1) // ARM & GUARDIAN MEDIUMS
         {
@@ -5778,6 +5839,7 @@ public partial class StageScene : Node3D
             if (_campPage is 0 or 1 && @event.IsActionPressed("ps_down")) { _content.World.CycleLeader(1); RefreshCampMenu(); GetViewport().SetInputAsHandled(); return; }
             if (_campPage == 0 && @event.IsActionPressed("ps_select")) { ToggleCampBackRow(); GetViewport().SetInputAsHandled(); return; }
             if (_campPage == 0 && @event is InputEventKey { Pressed: true, Echo: false, Keycode: Key.S }) { CycleCampItemSort(); GetViewport().SetInputAsHandled(); return; }
+            if (_campPage == 0 && @event is InputEventKey { Pressed: true, Echo: false, Keycode: Key.V }) { CycleCampStatusView(); GetViewport().SetInputAsHandled(); return; }
             if (_campPage == 1 && @event.IsActionPressed("ps_select")) { CycleCampTertiaryMedium(); GetViewport().SetInputAsHandled(); return; }
             if (_campPage == 1 && @event is InputEventKey { Pressed: true, Echo: false } p1Key)
             {

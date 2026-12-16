@@ -3260,6 +3260,18 @@ public partial class StageSceneContracts : Node
             if (!battleScene.ActiveCommandHelpText.StartsWith("Enemy Powers:", StringComparison.Ordinal))
                 throw new InvalidOperationException($"Expected Enemy Powers help text on Fight Cross Right when holding copied Enemy Power, got '{battleScene.ActiveCommandHelpText}'.");
             content.World.DeleteCopiedEnemyPowers(0);
+            // BattleScene Analyze readout displays full multi-element affinity summary when Analyzed
+            battleScene.StartEncounter(98, 98);
+            battleScene.Battle!.Enemies[0].Analyzed = true;
+            battleScene.Battle!.Enemies[0].SetElementAffinity(Wild3Element.Fire, Wild3Affinity.Weak);
+            battleScene.Battle!.Enemies[0].SetElementAffinity(Wild3Element.Ice, Wild3Affinity.Absorb);
+            battleScene._UnhandledInput(new InputEventAction { Action = "ps_down", Pressed = true });
+            battleScene._UnhandledInput(new InputEventAction { Action = "ps_circle", Pressed = true });
+            battleScene._UnhandledInput(new InputEventAction { Action = "ps_circle", Pressed = true }); // toggles Formation -> calls RefreshView()
+            battleScene._UnhandledInput(new InputEventAction { Action = "ps_circle", Pressed = true });
+            battleScene._UnhandledInput(new InputEventAction { Action = "ps_cross", Pressed = true });
+            if (!battleScene.EnemyPanelText.Contains("Fire", StringComparison.Ordinal) || !battleScene.EnemyPanelText.Contains("Ice", StringComparison.Ordinal))
+                throw new InvalidOperationException($"BattleScene Analyzed enemy panel did not include multi-element affinities: '{battleScene.EnemyPanelText}'.");
             // System Window live settings parity: BattleCommandFixed (direct jump vs Neutral center-return) & CursorMemory (per-Drifter cell recall).
             battleScene.StartEncounter(98, 98);
             content.World.BattleCommandFixed = true;
@@ -3907,6 +3919,17 @@ public partial class StageSceneContracts : Node
                 if (uiTabScene.CycleCampItemSort() != Wild3ItemCategory.Gear || uiTabScene.LastUiSfxId != Wild3Executable.UiConfirmSfxId)
                     throw new InvalidOperationException("CycleCampItemSort did not switch to Gear with UiConfirmSfxId.");
                 rc.World.ItemSortPriority = Wild3ItemCategory.Consumables;
+                // Retail Camp Page 0 Status sub-views (Character / Sandcraft / Lombardia, SCUS_972.03 0x002E34F8..0x002E3500)
+                rc.World.UnlockTransport(Wild3Transport.Sandcraft);
+                rc.World.UnlockTransport(Wild3Transport.Lombardia);
+                uiTabScene.OpenCampMenuOnPage(0);
+                if (uiTabScene.CycleCampStatusView() != 1 || !uiTabScene.CampMenuText.Contains("SANDCRAFT", StringComparison.Ordinal) || !uiTabScene.CampMenuText.Contains("Helmsman", StringComparison.Ordinal))
+                    throw new InvalidOperationException($"Camp Status View 1 (Sandcraft) mismatch: view={uiTabScene.CampStatusView}");
+                if (uiTabScene.CycleCampStatusView() != 2 || !uiTabScene.CampMenuText.Contains("LOMBARDIA", StringComparison.Ordinal) || !uiTabScene.CampMenuText.Contains("Dragon ARM", StringComparison.Ordinal))
+                    throw new InvalidOperationException($"Camp Status View 2 (Lombardia) mismatch: view={uiTabScene.CampStatusView}");
+                if (uiTabScene.CycleCampStatusView() != 0)
+                    throw new InvalidOperationException($"Camp Status View did not wrap back to Character (0), got {uiTabScene.CampStatusView}");
+                uiTabScene.ToggleCampMenu();
                 RemoveChild(uiTabScene);
                 uiTabScene.Free();
                 rc.World.ActiveLeaderIndex = 0;
