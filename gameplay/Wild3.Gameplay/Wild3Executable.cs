@@ -327,7 +327,7 @@ public sealed class Wild3Executable
     /// (14, 15); the item icons follow.
     /// </summary>
     public const uint IconSheetAddress = 0x0030B690;
-    public const int IconWidth = 24, IconHeight = 20, IconCount = 245;
+    public const int IconWidth = 24, IconHeight = 20, IconCount = 328;
 
     private readonly byte[] _icons;
 
@@ -494,7 +494,6 @@ public sealed class Wild3Executable
     public const int ButtonPromptCount = 71;
     public const int ButtonPromptPaletteIndex = 22;
 
-    private readonly byte[] _inlineUiIcons;
     private readonly byte[] _buttonPrompts;
 
     /// <summary>Shared 20-sequence Drifter facial expression timeline decoded from <see cref="DrifterFacialTimelineAddress"/>.</summary>
@@ -536,7 +535,7 @@ public sealed class Wild3Executable
     /// <c>SCUS_972.03 0x0030B690</c> paired with CSM1-unswizzled <c>SYS/SYS.BIN</c> palette 17.
     /// </summary>
     public byte[]? DecodeInlineUiIcon(Wild3SysArchive sysArchive, int iconIndex) =>
-        Decode8BppExeSprite(sysArchive, _inlineUiIcons, iconIndex, InlineUiIconCount, InlineUiIconBytes, InlineUiIconPaletteIndex);
+        Decode8BppExeSprite(sysArchive, _icons, iconIndex, InlineUiIconCount, InlineUiIconBytes, InlineUiIconPaletteIndex);
 
     /// <summary>
     /// Decodes one 56×24 RGBA8 DualShock 2 button prompt (<paramref name="promptIndex"/> in <c>0..70</c>) from
@@ -1241,7 +1240,6 @@ public sealed class Wild3Executable
         UiPaletteAnimChannels = uiPalAnimOff >= 0 && uiPalAnimOff < bytes.Length
             ? Wild3Map.ParsePaletteAnimChannels(bytes, uiPalAnimOff)
             : [];
-        _inlineUiIcons = ReadExeBlob(bytes, InlineUiIconsAddress, InlineUiIconCount * InlineUiIconBytes);
         _buttonPrompts = ReadExeBlob(bytes, ButtonPromptsAddress, ButtonPromptCount * ButtonPromptBytes);
         _drifterFacialSheets = new byte[4][];
         int faceBaseOff = OffsetOf(DrifterFacialSheetsAddress);

@@ -852,7 +852,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
     /// The System window as the longplay opens it on Virginia's turn (915 to 939 s): a tan window from (81, 48) to
     /// (557, 300) under a "System" tab at its top right, nine rows 25 apart from y 70, the label at x 117, the two choices'
     /// boxes at x 287 and 430 with their words beside them; the chosen box is green, the other grey, and the row the
-    /// cursor is on is ringed. Load is greyed in battle. The rows' and the tab's icons are not yet found on the disc.
+    /// cursor is on is ringed. Load is greyed in battle. The tab and row icons come from SCUS_972.03 0x0030B690.
     /// </summary>
     private void BuildSystemWindow(Image stripes)
     {
@@ -1243,7 +1243,10 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                 }
             // no item: the longplay's list reads "Nothing" (1402 s), in the item names' column
             if (row == 0) Text("Nothing", 296f, 98f, 150f, StatusInk, false, 17);
-            Text("⊗", 366f, 266f, 22f, Color.Color8(60, 60, 70), false, 20);
+            if (_content.LoadButtonPromptTexture(Wild3ButtonPrompt.Circle) is { } nextBtnTex)
+                root.AddChild(new TextureRect { Name = "ResultsCirclePrompt", Texture = nextBtnTex, Position = new Vector2(356f, 258f), Size = new Vector2(38f, 16f), ExpandMode = TextureRect.ExpandModeEnum.IgnoreSize, StretchMode = TextureRect.StretchModeEnum.KeepAspectCentered, TextureFilter = TextureFilterEnum.Nearest, MouseFilter = MouseFilterEnum.Ignore });
+            else
+                Text("⊗", 366f, 266f, 22f, Color.Color8(60, 60, 70), false, 20);
             Text("NEXT PAGE", 400f, 266f, 110f, green, true, 15);
         }
         else
@@ -1327,6 +1330,8 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                 }
                 CountExp(0);
                 if (expGain > 0) root.CreateTween().TweenMethod(Callable.From<int>(CountExp), 0, expGain, expGain / ResultsCountPerSecond).SetDelay(1f / 60f);
+                if (battle.LeveledUpMembers.Contains(m.Name))
+                    Text("LEVEL UP!", x + 135f, y0 + 126f, 100f, Color.Color8(170, 52, 0), true, 14, HorizontalAlignment.Right);
                 if (m.Hp > 0) Text("CONDITION GREEN!", x, y0 + 147f, 230f, green, true, 15);
             }
             Box(65f, 390f, 575f, 431f);
@@ -1342,7 +1347,10 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
             }
             CountGella(0);
             if (gellaGain > 0) root.CreateTween().TweenMethod(Callable.From<int>(CountGella), 0, gellaGain, gellaGain / ResultsCountPerSecond).SetDelay(1f / 60f);
-            Text("⊗", 477f, 411f, 22f, Color.Color8(60, 60, 70), false, 20);
+            if (_content.LoadButtonPromptTexture(Wild3ButtonPrompt.Circle) is { } exitBtnTex)
+                root.AddChild(new TextureRect { Name = "ResultsCirclePrompt", Texture = exitBtnTex, Position = new Vector2(468f, 403f), Size = new Vector2(38f, 16f), ExpandMode = TextureRect.ExpandModeEnum.IgnoreSize, StretchMode = TextureRect.StretchModeEnum.KeepAspectCentered, TextureFilter = TextureFilterEnum.Nearest, MouseFilter = MouseFilterEnum.Ignore });
+            else
+                Text("⊗", 477f, 411f, 22f, Color.Color8(60, 60, 70), false, 20);
             Text("EXIT", 512f, 411f, 60f, green, true, 15);
         }
         _statusLayer.AddChild(_resultsWindow = root);
@@ -1800,6 +1808,14 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
     private int _crossDir; // 0=Up(Shoot/Reload), 1=Right(Force/Arcana), 2=Down(Guard), 3=Left(Item)
     private readonly List<SubMenuEntry> _subMenuItems = [];
     private int _subMenuIndex;
+    private int _subMenuScrollOffset;
+
+    /// <summary>Selected entry index inside the active Battle sub-menu (Items, Arcana, Force, Medium, Formation).</summary>
+    public int SubMenuIndex => _subMenuIndex;
+    /// <summary>First visible entry index in the scrolling Battle sub-menu window.</summary>
+    public int SubMenuScrollOffset => _subMenuScrollOffset;
+    /// <summary>Total entries currently offered by the active Battle sub-menu.</summary>
+    public int SubMenuItemCount => _subMenuItems.Count;
     private Wild3BattleCommandKind _pendingKind = Wild3BattleCommandKind.Attack;
     private int _pendingParam;
 
@@ -1853,6 +1869,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
         "0 FP - Use single-target item",
     ];
     private Label[] _commandLabels = Array.Empty<Label>();
+    private TextureRect[] _commandIconRects = Array.Empty<TextureRect>();
     private Label? _commandHintLabel;
     private PanelContainer? _crossWheelPanel;
     private PanelContainer? _cmdPanel;
@@ -2407,41 +2424,66 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
         _crossWheelPanel.AddChild(crossLayer);
         AddChild(_crossWheelPanel);
 
-        _cmdPanel = CreateAnchoredPanel(0.69f, 0.72f, 0.985f, 0.985f);
+        _cmdPanel = CreateAnchoredPanel(0.64f, 0.70f, 0.985f, 0.985f);
+        _cmdPanel.AddThemeStyleboxOverride("panel", new StyleBoxFlat
+        {
+            BgColor = StatusTan,
+            BorderColor = StatusEdge,
+            BorderWidthLeft = 2, BorderWidthTop = 2, BorderWidthRight = 2, BorderWidthBottom = 2,
+            ContentMarginLeft = 10, ContentMarginTop = 6, ContentMarginRight = 10, ContentMarginBottom = 6,
+        });
         PanelContainer cmdPanel = _cmdPanel;
         var cmdBox = new VBoxContainer { MouseFilter = MouseFilterEnum.Ignore };
         cmdBox.AddThemeConstantOverride("separation", 3);
         var cmdHdrRow = new HBoxContainer { MouseFilter = MouseFilterEnum.Ignore };
         cmdHdrRow.AddThemeConstantOverride("separation", 4);
-        Label cmdHdr = _cmdHeaderLabel = MakeLabel(font, 12);
+        Label cmdHdr = _cmdHeaderLabel = MakeLabel(font, 13);
         cmdHdr.SizeFlagsHorizontal = SizeFlags.ExpandFill;
-        cmdHdr.Modulate = new Color(0.96f, 0.82f, 0.38f);
-        cmdHdr.Text = "CROSS COMMAND   [D-Pad] Pick  [Circle] OK";
+        cmdHdr.Modulate = Color.Color8(6, 61, 1);
+        cmdHdr.Text = "CROSS COMMAND";
         cmdHdrRow.AddChild(cmdHdr);
         if (_content?.LoadButtonPromptTexture(Wild3ButtonPrompt.Circle) is { } okBtnTex)
-            cmdHdrRow.AddChild(new TextureRect { Texture = okBtnTex, CustomMinimumSize = new Vector2(28, 12), ExpandMode = TextureRect.ExpandModeEnum.IgnoreSize, StretchMode = TextureRect.StretchModeEnum.KeepAspectCentered, TextureFilter = TextureFilterEnum.Nearest, MouseFilter = MouseFilterEnum.Ignore });
+            cmdHdrRow.AddChild(new TextureRect { Texture = okBtnTex, CustomMinimumSize = new Vector2(30, 13), ExpandMode = TextureRect.ExpandModeEnum.IgnoreSize, StretchMode = TextureRect.StretchModeEnum.KeepAspectCentered, TextureFilter = TextureFilterEnum.Nearest, MouseFilter = MouseFilterEnum.Ignore });
         if (_content?.LoadButtonPromptTexture(Wild3ButtonPrompt.Cross) is { } backBtnTex)
-            cmdHdrRow.AddChild(new TextureRect { Texture = backBtnTex, CustomMinimumSize = new Vector2(28, 12), ExpandMode = TextureRect.ExpandModeEnum.IgnoreSize, StretchMode = TextureRect.StretchModeEnum.KeepAspectCentered, TextureFilter = TextureFilterEnum.Nearest, MouseFilter = MouseFilterEnum.Ignore });
+            cmdHdrRow.AddChild(new TextureRect { Texture = backBtnTex, CustomMinimumSize = new Vector2(30, 13), ExpandMode = TextureRect.ExpandModeEnum.IgnoreSize, StretchMode = TextureRect.StretchModeEnum.KeepAspectCentered, TextureFilter = TextureFilterEnum.Nearest, MouseFilter = MouseFilterEnum.Ignore });
         cmdBox.AddChild(cmdHdrRow);
         var cmdGrid = new GridContainer { Columns = 2, SizeFlagsVertical = SizeFlags.ExpandFill, MouseFilter = MouseFilterEnum.Ignore };
         cmdGrid.AddThemeConstantOverride("h_separation", 8);
         cmdGrid.AddThemeConstantOverride("v_separation", 2);
         _commandLabels = new Label[CommandNames.Length];
+        _commandIconRects = new TextureRect[CommandNames.Length];
+        var cmdRows = new HBoxContainer[CommandNames.Length];
         int half = (CommandNames.Length + 1) / 2;
         for (int i = 0; i < CommandNames.Length; i++)
         {
+            var entryRow = new HBoxContainer { SizeFlagsHorizontal = SizeFlags.ExpandFill, MouseFilter = MouseFilterEnum.Ignore };
+            entryRow.AddThemeConstantOverride("separation", 3);
+            var ico = new TextureRect
+            {
+                CustomMinimumSize = new Vector2(18, 15),
+                ExpandMode = TextureRect.ExpandModeEnum.IgnoreSize,
+                StretchMode = TextureRect.StretchModeEnum.KeepAspectCentered,
+                TextureFilter = TextureFilterEnum.Nearest,
+                Visible = false,
+                MouseFilter = MouseFilterEnum.Ignore,
+            };
             Label cmd = MakeLabel(font, 14);
             cmd.SizeFlagsHorizontal = SizeFlags.ExpandFill;
             cmd.Text = " " + CommandNames[i];
+            cmd.Modulate = StatusInk;
+            entryRow.AddChild(ico);
+            entryRow.AddChild(cmd);
+            _commandIconRects[i] = ico;
             _commandLabels[i] = cmd;
+            cmdRows[i] = entryRow;
         }
         // Populate in column-major visual order so Up/Down moves vertically down each column!
         for (int row = 0; row < half; row++)
         {
-            cmdGrid.AddChild(_commandLabels[row]);
+            cmdGrid.AddChild(cmdRows[row]);
             int rightIdx = row + half;
             if (rightIdx < CommandNames.Length)
-                cmdGrid.AddChild(_commandLabels[rightIdx]);
+                cmdGrid.AddChild(cmdRows[rightIdx]);
             else
                 cmdGrid.AddChild(new Control { MouseFilter = MouseFilterEnum.Ignore });
         }
@@ -2449,7 +2491,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
         _commandHintLabel = MakeLabel(font, 12);
         _commandHintLabel.AutowrapMode = TextServer.AutowrapMode.Off;
         _commandHintLabel.TextOverrunBehavior = TextServer.OverrunBehavior.TrimEllipsis;
-        _commandHintLabel.Modulate = new Color(0.84f, 0.92f, 1.0f);
+        _commandHintLabel.Modulate = StatusInk;
         _commandHintLabel.Text = CommandHints[0];
         cmdBox.AddChild(_commandHintLabel);
         cmdPanel.AddChild(cmdBox);
@@ -2747,6 +2789,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
         _crossDir = 0; _crossLevel = 0; _crossCell = 0; Array.Clear(_rememberedCrossCell);
         _subMenuItems.Clear();
         _subMenuIndex = 0;
+        _subMenuScrollOffset = 0;
         int initPCount = _content.World.Party.Count;
         for (int pi = 0; pi < initPCount; pi++)
         {
@@ -4733,6 +4776,8 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
         Wild3PartyMember actor = _content.World.Party[_activeMember];
         Color hi = new(1.0f, 0.94f, 0.36f);
         Color dim = new(0.82f, 0.86f, 0.94f);
+        Color subSel = Color.Color8(6, 61, 1);
+        Color subInk = StatusInk;
         if (_crossUp is not null) { _crossUp.Text = actor.Bullets <= 0 ? "▲Reload" : "▲Shoot"; _crossUp.Modulate = _crossDir == 0 ? hi : dim; }
         if (_crossRight is not null) { _crossRight.Text = "▶Force"; _crossRight.Modulate = _crossDir == 1 ? hi : dim; }
         if (_crossDown is not null) { _crossDown.Text = "▼Defend"; _crossDown.Modulate = _crossDir == 2 ? hi : dim; }
@@ -4747,32 +4792,72 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
             if (_enemyHpBar is not null) _enemyHpBar.Visible = curE.Analyzed;
         }
 
+        int pageCap = Math.Max(1, _commandLabels.Length);
+        if (_uiMode is BattleUiMode.ForceSubMenu or BattleUiMode.ArcanaSubMenu or BattleUiMode.ItemSubMenu or BattleUiMode.MediumSubMenu or BattleUiMode.FormationSubMenu)
+        {
+            if (_subMenuItems.Count <= pageCap)
+                _subMenuScrollOffset = 0;
+            else
+            {
+                _subMenuIndex = Math.Clamp(_subMenuIndex, 0, _subMenuItems.Count - 1);
+                if (_subMenuIndex < _subMenuScrollOffset) _subMenuScrollOffset = _subMenuIndex;
+                else if (_subMenuIndex >= _subMenuScrollOffset + pageCap) _subMenuScrollOffset = _subMenuIndex - pageCap + 1;
+                _subMenuScrollOffset = Math.Clamp(_subMenuScrollOffset, 0, Math.Max(0, _subMenuItems.Count - pageCap));
+            }
+        }
+        else
+        {
+            _subMenuScrollOffset = 0;
+        }
+
         if (_cmdHeaderLabel is not null)
         {
+            string rangeSuffix = _subMenuItems.Count > pageCap
+                && _uiMode is BattleUiMode.ForceSubMenu or BattleUiMode.ArcanaSubMenu or BattleUiMode.ItemSubMenu or BattleUiMode.MediumSubMenu or BattleUiMode.FormationSubMenu
+                ? $" ({_subMenuScrollOffset + 1}-{Math.Min(_subMenuItems.Count, _subMenuScrollOffset + pageCap)}/{_subMenuItems.Count})"
+                : "";
             _cmdHeaderLabel.Text = _uiMode switch
             {
-                BattleUiMode.ForceSubMenu => "FORCE ABILITY   [Up/Down] [Circle] OK  [Cross] Back",
-                BattleUiMode.ArcanaSubMenu => "ARCANA   [Up/Down] [Circle] Cast  [Cross] Back",
-                BattleUiMode.ItemSubMenu => "ITEMS   [Up/Down] [Circle] Use  [Cross] Back",
-                BattleUiMode.MediumSubMenu => "MEDIUM   [Up/Down] [Circle] Swap  [Cross] Back",
-                BattleUiMode.FormationSubMenu => "FORMATION   [Up/Down] [Circle] Row  [Cross] Back",
-                BattleUiMode.TargetSelect => "SELECT TARGET   [Left/Right] Aim  [Circle] Fire!",
-                _ => $"CROSS COMMAND ({actor.Name})   [D-Pad] [Circle] OK",
+                BattleUiMode.ForceSubMenu => $"FORCE ABILITY{rangeSuffix}",
+                BattleUiMode.ArcanaSubMenu => $"ARCANA{rangeSuffix}",
+                BattleUiMode.ItemSubMenu => $"ITEMS{rangeSuffix}",
+                BattleUiMode.MediumSubMenu => $"MEDIUM{rangeSuffix}",
+                BattleUiMode.FormationSubMenu => $"FORMATION{rangeSuffix}",
+                BattleUiMode.TargetSelect => "SELECT TARGET",
+                _ => $"CROSS COMMAND ({actor.Name})",
             };
         }
         if (_uiMode is BattleUiMode.ForceSubMenu or BattleUiMode.ArcanaSubMenu or BattleUiMode.ItemSubMenu or BattleUiMode.MediumSubMenu or BattleUiMode.FormationSubMenu)
         {
             for (int i = 0; i < _commandLabels.Length; i++)
             {
-                if (i < _subMenuItems.Count)
+                int entryIdx = _subMenuScrollOffset + i;
+                if (entryIdx < _subMenuItems.Count)
                 {
-                    bool sel = i == _subMenuIndex;
-                    _commandLabels[i].Text = (sel ? "► " : "  ") + _subMenuItems[i].Label;
-                    _commandLabels[i].Modulate = sel ? hi : dim;
+                    SubMenuEntry entry = _subMenuItems[entryIdx];
+                    bool sel = entryIdx == _subMenuIndex;
+                    _commandLabels[i].Text = (sel ? "► " : "  ") + entry.Label;
+                    _commandLabels[i].Modulate = sel ? subSel : subInk;
+                    if (i < _commandIconRects.Length)
+                    {
+                        int iconId = _uiMode switch
+                        {
+                            BattleUiMode.ItemSubMenu when entry.Kind == Wild3BattleCommandKind.Item => ItemIconBase + entry.Param,
+                            BattleUiMode.ArcanaSubMenu => 0,
+                            BattleUiMode.ForceSubMenu => 0,
+                            BattleUiMode.MediumSubMenu => 15,
+                            BattleUiMode.FormationSubMenu => 7,
+                            _ => -1,
+                        };
+                        Texture2D? tex = iconId >= 0 ? _content.LoadInterfaceIcon(iconId) : null;
+                        _commandIconRects[i].Texture = tex;
+                        _commandIconRects[i].Visible = tex is not null;
+                    }
                 }
                 else
                 {
                     _commandLabels[i].Text = "";
+                    if (i < _commandIconRects.Length) _commandIconRects[i].Visible = false;
                 }
             }
             if (_commandHintLabel is not null && _subMenuIndex < _subMenuItems.Count)
@@ -4792,7 +4877,8 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
             for (int i = 0; i < _commandLabels.Length; i++)
             {
                 _commandLabels[i].Text = i < lines.Length ? lines[i] : "";
-                _commandLabels[i].Modulate = i == 0 ? hi : dim;
+                _commandLabels[i].Modulate = i == 0 ? subSel : subInk;
+                if (i < _commandIconRects.Length) _commandIconRects[i].Visible = false;
             }
             if (_commandHintLabel is not null)
                 _commandHintLabel.Text = tgt.Analyzed ? tgt.FormatAffinitySummary() : "";
@@ -4813,7 +4899,8 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
             for (int i = 0; i < _commandLabels.Length; i++)
             {
                 _commandLabels[i].Text = i < lines.Length ? lines[i] : "";
-                _commandLabels[i].Modulate = i == _crossDir ? hi : dim;
+                _commandLabels[i].Modulate = i == _crossDir ? subSel : subInk;
+                if (i < _commandIconRects.Length) _commandIconRects[i].Visible = false;
             }
             if (_commandHintLabel is not null)
             {

@@ -858,6 +858,14 @@ public partial class StageScene : Node3D
     /// <summary>Whether the in-game Camp Menu overlay is currently open.</summary>
     public bool CampMenuOpen => _campPanel?.Visible == true;
     private ColorRect? _fadeRect;
+    private ColorRect? _screenSaverRect;
+    private float _idleSeconds;
+
+    /// <summary>Retail PS2 idle screen-saver threshold in seconds (5 minutes) when <see cref="Wild3World.ScreenSaverOff"/> is false.</summary>
+    public const float ScreenSaverIdleSeconds = 300f;
+
+    /// <summary>Whether the retail idle screen-saver dimmer is currently active.</summary>
+    public bool ScreenSaverActive => _screenSaverRect is { Visible: true };
 
     /// <summary>The live 36-opcode event VM running on this stage.</summary>
     public Wild3EventVm? EventVm => _eventVm;
@@ -2389,6 +2397,16 @@ public partial class StageScene : Node3D
             MouseFilter = Control.MouseFilterEnum.Ignore,
         };
         AddChild(_fadeRect);
+        _screenSaverRect = new ColorRect
+        {
+            Name = "ScreenSaverDimmer",
+            Color = new Color(0f, 0f, 0f, 0.55f),
+            AnchorLeft = 0f, AnchorTop = 0f, AnchorRight = 1f, AnchorBottom = 1f,
+            Visible = false,
+            ZIndex = 90,
+            MouseFilter = Control.MouseFilterEnum.Ignore,
+        };
+        AddChild(_screenSaverRect);
 
         _campPanel = CreateWindowPanel(0.08f, 0.08f, 0.92f, 0.88f);
         var campVBox = new VBoxContainer { SizeFlagsVertical = Control.SizeFlags.ExpandFill, SizeFlagsHorizontal = Control.SizeFlags.ExpandFill };
@@ -4209,6 +4227,90 @@ public partial class StageScene : Node3D
         RefreshCampMenu();
     }
 
+    /// <summary>Loads the currently highlighted Memory Card slot from Field Camp (retail System -> Load, offered outside battle).</summary>
+    public bool LoadFromCamp()
+    {
+        if (!_content.HasSaveInSlot(_campSaveSlot))
+        {
+            _campStatus = $"Slot {_campSaveSlot + 1} has no save data.";
+            RefreshCampMenu();
+            return false;
+        }
+        bool loaded = _content.LoadCampaign(_campSaveSlot);
+        _campStatus = loaded ? $"Loaded Slot {_campSaveSlot + 1}." : $"Failed to load Slot {_campSaveSlot + 1}.";
+        UpdateCompassHud();
+        SyncScreenSaverVisibility();
+        RefreshCampMenu();
+        return loaded;
+    }
+
+    public bool ToggleCampSoundMono()
+    {
+        _content.World.SoundMono = !_content.World.SoundMono;
+        _campStatus = $"Sound set to {(_content.World.SoundMono ? "Mono" : "Stereo")}.";
+        RefreshCampMenu();
+        return _content.World.SoundMono;
+    }
+
+    public bool ToggleCampCompassOff()
+    {
+        _content.World.CompassOff = !_content.World.CompassOff;
+        _campStatus = $"Compass set to {(_content.World.CompassOff ? "OFF" : "ON")}.";
+        UpdateCompassHud();
+        RefreshCampMenu();
+        return _content.World.CompassOff;
+    }
+
+    public bool ToggleCampBattleCommandFixed()
+    {
+        _content.World.BattleCommandFixed = !_content.World.BattleCommandFixed;
+        _campStatus = $"Battle Command set to {(_content.World.BattleCommandFixed ? "Fixed" : "Neutral")}.";
+        RefreshCampMenu();
+        return _content.World.BattleCommandFixed;
+    }
+
+    public bool ToggleCampCursorMemory()
+    {
+        _content.World.CursorMemory = !_content.World.CursorMemory;
+        _campStatus = $"Cursor set to {(_content.World.CursorMemory ? "Memory" : "Return")}.";
+        RefreshCampMenu();
+        return _content.World.CursorMemory;
+    }
+
+    public bool ToggleCampScreenSaverOff()
+    {
+        _content.World.ScreenSaverOff = !_content.World.ScreenSaverOff;
+        _campStatus = $"Screen Saver set to {(_content.World.ScreenSaverOff ? "OFF" : "ON")}.";
+        SyncScreenSaverVisibility();
+        RefreshCampMenu();
+        return _content.World.ScreenSaverOff;
+    }
+
+    /// <summary>Advances the field idle screen-saver clock by <paramref name="seconds"/> and updates dimmer visibility.</summary>
+    public void StepScreenSaver(float seconds)
+    {
+        if (_content.World.ScreenSaverOff || BattleOverlayOpen || ScriptCutsceneActive || EndingMoviePlaying)
+        {
+            _idleSeconds = 0f;
+            SyncScreenSaverVisibility();
+            return;
+        }
+        _idleSeconds = Math.Max(0f, _idleSeconds + Math.Max(0f, seconds));
+        SyncScreenSaverVisibility();
+    }
+
+    private void ResetIdleScreenSaver()
+    {
+        _idleSeconds = 0f;
+        SyncScreenSaverVisibility();
+    }
+
+    private void SyncScreenSaverVisibility()
+    {
+        if (_screenSaverRect is null) return;
+        _screenSaverRect.Visible = !_content.World.ScreenSaverOff && _idleSeconds >= ScreenSaverIdleSeconds;
+    }
+
     /// <summary>Stops field audio and returns cleanly to the Title Screen.</summary>
     public void ReturnToTitle()
     {
@@ -4496,6 +4598,7 @@ public partial class StageScene : Node3D
             int spd = Math.Clamp(_content.World.BattleSpeed, 1, 3);
             string spdBar = "[" + new string('*', spd) + new string('-', 3 - spd) + "]";
             lines.Add($"Battle Speed: {spdBar} ({spd}/3)   Auto-Reload: [{(_content.World.AutoReload ? "ON" : "OFF")}]   Audio: [{(_content.AudioMuted ? "MUTED" : "ON")}]");
+            lines.Add($"[1] Sound: {(_content.World.SoundMono ? "Mono" : "Stereo")}   [2] Compass: {(_content.World.CompassOff ? "OFF" : "ON")}   [3] Cmd: {(_content.World.BattleCommandFixed ? "Fixed" : "Neutral")}   [4] Cursor: {(_content.World.CursorMemory ? "Memory" : "Return")}   [5] Saver: {(_content.World.ScreenSaverOff ? "OFF" : "ON")}   [6] Load");
             lines.Add($"EX File Keys: {_content.World.ExFileKeys}   Unlocked ({_content.World.UnlockedExCount}/8): {_content.World.UnlockedExExtras}{(_content.World.StoryBeat == Wild3StoryBeat.GameCleared ? "   [NG+ READY]" : "")}");
             lines.Add($"Career: {_content.World.FormatCareerSummary()}");
             lines.Add("");
@@ -4649,6 +4752,7 @@ public partial class StageScene : Node3D
 
     public override void _Process(double delta)
     {
+        StepScreenSaver((float)delta);
         if (!ScriptCutsceneActive && _stageFadeAlpha > 0f && _fadeRect is not null)
         {
             _stageFadeAlpha = Math.Max(0f, _stageFadeAlpha - (float)delta * 3.5f);
@@ -4988,6 +5092,7 @@ public partial class StageScene : Node3D
 
     public override void _UnhandledInput(InputEvent @event)
     {
+        if (@event.IsPressed()) ResetIdleScreenSaver();
         if (BattleOverlayOpen) return;
         if (EndingMoviePlaying)
         {
@@ -5213,6 +5318,15 @@ public partial class StageScene : Node3D
             if (_campPage == 2 && @event.IsActionPressed("ps_down")) { UseCampRelicOrGrabBag(); GetViewport().SetInputAsHandled(); return; }
             if (_campPage == 3 && @event.IsActionPressed("ps_up")) { CycleCampSaveSlot(-1); GetViewport().SetInputAsHandled(); return; }
             if (_campPage == 3 && @event.IsActionPressed("ps_down")) { CycleCampSaveSlot(1); GetViewport().SetInputAsHandled(); return; }
+            if (_campPage == 3 && @event is InputEventKey { Pressed: true, Echo: false } sysKey)
+            {
+                if (sysKey.Keycode == Key.Key1) { ToggleCampSoundMono(); GetViewport().SetInputAsHandled(); return; }
+                if (sysKey.Keycode == Key.Key2) { ToggleCampCompassOff(); GetViewport().SetInputAsHandled(); return; }
+                if (sysKey.Keycode == Key.Key3) { ToggleCampBattleCommandFixed(); GetViewport().SetInputAsHandled(); return; }
+                if (sysKey.Keycode == Key.Key4) { ToggleCampCursorMemory(); GetViewport().SetInputAsHandled(); return; }
+                if (sysKey.Keycode == Key.Key5) { ToggleCampScreenSaverOff(); GetViewport().SetInputAsHandled(); return; }
+                if (sysKey.Keycode == Key.Key6) { LoadFromCamp(); GetViewport().SetInputAsHandled(); return; }
+            }
             if (_campPage == 3 && @event.IsActionPressed("ps_select")) { ReturnToTitle(); GetViewport().SetInputAsHandled(); return; }
             if (@event.IsActionPressed("ps_l1"))
             {
@@ -6328,7 +6442,7 @@ public partial class StageScene : Node3D
         string heading = CompassDirs[(int)MathF.Floor((deg + 22.5f) / 45f) % 8];
 
         if (_compassPanel is not null)
-            _compassPanel.Visible = InOverworld && !ScriptCutsceneActive && !PrologueSelectOpen;
+            _compassPanel.Visible = InOverworld && !overlayActive && !_content.World.CompassOff;
         if (InOverworld)
         {
             int found = 0;

@@ -2092,11 +2092,36 @@ public partial class StageSceneContracts : Node
                 scene.ToggleCampCostumes(); // restore off
                 if (overlayContent.World.AlternateCostumesActive)
                     throw new InvalidOperationException("StageScene.ToggleCampCostumes did not toggle EX File Alternate Costumes back off.");
-                overlayContent.World.CompassOff = true;
-                scene.Load("t01.bin");
-                if (scene.CompassHudVisible)
-                    throw new InvalidOperationException("StageScene kept Compass HUD visible when Wild3World.CompassOff was true.");
                 overlayContent.World.CompassOff = false;
+                scene.EnterFilgaiaOverworld();
+                if (!scene.CompassHudVisible)
+                    throw new InvalidOperationException("StageScene did not show Overworld Compass HUD when CompassOff=false.");
+                if (!scene.ToggleCampCompassOff() || scene.CompassHudVisible)
+                    throw new InvalidOperationException("StageScene.ToggleCampCompassOff did not hide Overworld Compass HUD when CompassOff=true.");
+                if (scene.ToggleCampCompassOff() || !scene.CompassHudVisible)
+                    throw new InvalidOperationException("StageScene.ToggleCampCompassOff did not restore Overworld Compass HUD visibility.");
+                if (!scene.ToggleCampSoundMono() || !overlayContent.World.SoundMono)
+                    throw new InvalidOperationException("StageScene.ToggleCampSoundMono did not toggle SoundMono.");
+                scene.ToggleCampSoundMono();
+                if (!scene.ToggleCampBattleCommandFixed() || !overlayContent.World.BattleCommandFixed)
+                    throw new InvalidOperationException("StageScene.ToggleCampBattleCommandFixed did not toggle BattleCommandFixed.");
+                scene.ToggleCampBattleCommandFixed();
+                if (!scene.ToggleCampCursorMemory() || !overlayContent.World.CursorMemory)
+                    throw new InvalidOperationException("StageScene.ToggleCampCursorMemory did not toggle CursorMemory.");
+                scene.ToggleCampCursorMemory();
+                // Retail Screen Saver idle dimmer: activates at 300s when ScreenSaverOff==false, clears when toggled OFF or on input.
+                overlayContent.World.ScreenSaverOff = false;
+                scene.StepScreenSaver(StageScene.ScreenSaverIdleSeconds + 5f);
+                if (!scene.ScreenSaverActive)
+                    throw new InvalidOperationException("StageScene idle Screen Saver did not activate after 300s when ScreenSaverOff=false.");
+                if (!scene.ToggleCampScreenSaverOff() || scene.ScreenSaverActive)
+                    throw new InvalidOperationException("StageScene.ToggleCampScreenSaverOff did not dismiss active Screen Saver.");
+                scene.ToggleCampScreenSaverOff();
+                // Field Camp System -> Load contract (enabled outside battle).
+                scene.SaveFromCamp();
+                if (!scene.LoadFromCamp())
+                    throw new InvalidOperationException("StageScene.LoadFromCamp failed to reload a freshly saved Memory Card slot.");
+                scene.Load("t01.bin");
                 _ = keysBefore;
             }
             // Phase 69: Retail Chapter Intermission anime FMV (BGM/STOP01.PSS) playback & clean StopActiveMovie() contract
@@ -3139,6 +3164,29 @@ public partial class StageSceneContracts : Node
                 throw new InvalidOperationException($"CursorMemory=true did not recall member 0's Guard cell (3), got {battleScene.CommandCrossCell}.");
             content.World.BattleCommandFixed = false;
             content.World.CursorMemory = false;
+            // Unified 328-icon 0x0030B690 cache & Battle sub-menu scrolling (>10 items) contract.
+            if (Wild3Executable.IconCount != 328
+                || !ReferenceEquals(content.LoadInterfaceIcon(64), content.LoadInlineUiIconTexture(64))
+                || content.LoadInterfaceIcon(327) is null)
+                throw new InvalidOperationException("RetailContent 0x0030B690 328-icon cache is not unified or truncated below 328.");
+            int[] manyItems = [
+                Wild3ItemIds.HealBerry, Wild3ItemIds.PotionBerry, Wild3ItemIds.MegaBerry, Wild3ItemIds.ReviveFruit,
+                Wild3ItemIds.Nectar, Wild3ItemIds.Ambrosia, Wild3ItemIds.Antidote, Wild3ItemIds.Medicine,
+                Wild3ItemIds.PixieDust, Wild3ItemIds.Pinwheel, Wild3ItemIds.ToyHammer, Wild3ItemIds.PeppyAcorn,
+                Wild3ItemIds.BreathMint, Wild3ItemIds.SeedPowder
+            ];
+            foreach (int iid in manyItems) content.World.SetItemCount(iid, Math.Max(1, content.World.GetItemCount(iid)));
+            battleScene.StartEncounter(98, 98);
+            battleScene._UnhandledInput(new InputEventAction { Action = "ps_circle", Pressed = true }); // Level 1 Fight Cross
+            battleScene._UnhandledInput(new InputEventAction { Action = "ps_up", Pressed = true });     // Item cell (1)
+            battleScene._UnhandledInput(new InputEventAction { Action = "ps_circle", Pressed = true }); // Open ItemSubMenu (>=14 items)
+            if (battleScene.SubMenuItemCount < 14)
+                throw new InvalidOperationException($"BattleScene ItemSubMenu expected >=14 items, got {battleScene.SubMenuItemCount}.");
+            for (int down = 0; down < 11; down++)
+                battleScene._UnhandledInput(new InputEventAction { Action = "ps_down", Pressed = true });
+            if (battleScene.SubMenuIndex != 11 || battleScene.SubMenuScrollOffset < 2)
+                throw new InvalidOperationException($"BattleScene ItemSubMenu scrolling failed: idx={battleScene.SubMenuIndex} scroll={battleScene.SubMenuScrollOffset}.");
+            battleScene._UnhandledInput(new InputEventAction { Action = "ps_cross", Pressed = true });
 
             // Phase 300: BattleScene Force Arts suite (Pierce Shot, Scatter Shot, Transfer FP, Hyper, Replay, Valiant, Double Command).
             battleScene.StartEncounter(8, 98);
