@@ -158,6 +158,23 @@ public sealed class Wild3SysArchive
     }
 
     /// <summary>
+    /// Golden-amber outlined palette for critical and weakness-exploit damage digits (<c>SYS[1]</c> row 128),
+    /// matching retail Wild Arms 3's high-contrast critical numbers with transparent ground index 15.
+    /// </summary>
+    public static Color32[] DamageDigitCriticalPalette()
+    {
+        var p = new Color32[16];
+        for (int i = 1; i < DamageDigitGround; i++)
+        {
+            byte r = (byte)(i < 4 ? 24 : Math.Min(255, 110 + (i - 3) * 14));
+            byte g = (byte)(i < 4 ? 12 : Math.Min(232, 64 + (i - 3) * 16));
+            byte b = (byte)(i < 4 ? 0 : Math.Min(96, (i - 3) * 8));
+            p[i] = new Color32(r, g, b, 255);
+        }
+        return p;
+    }
+
+    /// <summary>
     /// Decodes and stitches the retail <c>384×64</c> <c>CONTINUE?</c> banner from <c>SYS/SYS.BIN</c> block 2
     /// (<see cref="ContinueConRect"/> + <see cref="ContinueTinRect"/> + <see cref="ContinueUeRect"/>).
     /// </summary>

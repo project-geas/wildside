@@ -1683,36 +1683,85 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
     private Label _damagePopupLabel = null!;
     private HBoxContainer? _damageDigits;
     private TextureRect? _damageWordSprite;
+    private Label? _damageSubTagLabel;
     private Texture2D? _damageDigitSheet;
     private Texture2D? _damageHealDigitSheet;
+    private Texture2D? _damageCritDigitSheet;
     private Texture2D? _missWordTex;
     private Texture2D? _noEffectWordTex;
     private Texture2D? _blownAwayWordTex;
     private Texture2D? _forceLevelUpWordTex;
     private Texture2D? _conditionGreenWordTex;
     private Texture2D? _continueBannerTex;
+    private Texture2D? _continueYesTex;
+    private Texture2D? _continueNoTex;
+    private Texture2D? _bevelCursorTex;
     private TextureRect? _outcomeContinueSprite;
+    private HBoxContainer? _outcomeContinueChoices;
+    private TextureRect? _continueYesSprite;
+    private TextureRect? _continueNoSprite;
+    private TextureRect? _continueYesCursor;
+    private TextureRect? _continueNoCursor;
+    private Wild3BattleOutcome _lastRefreshedOutcome = Wild3BattleOutcome.Ongoing;
 
     /// <summary>
     /// True when all retail <c>SYS/SYS.BIN</c> block 1 battle callout bitmaps (<c>MISS!</c>, <c>NO EFFECT!</c>,
-    /// <c>BLOWN AWAY!</c>, <c>FORCE LEVEL UP!</c>, <c>CONDITION GREEN!</c>) and the block 2 <c>CONTINUE?</c> banner are loaded.
+    /// <c>BLOWN AWAY!</c>, <c>FORCE LEVEL UP!</c>, <c>CONDITION GREEN!</c>) and block 2 <c>CONTINUE? / Yes / No</c>
+    /// sprites + beveled cursor are loaded.
     /// </summary>
     public bool HasRetailSysCalloutSprites =>
         _missWordTex is not null && _noEffectWordTex is not null && _blownAwayWordTex is not null
         && _forceLevelUpWordTex is not null && _conditionGreenWordTex is not null && _continueBannerTex is not null;
 
+    /// <summary>True when the retail <c>SYS[2]</c> Defeat <c>Yes</c>/<c>No</c> choice sprites and beveled cursor are loaded.</summary>
+    public bool HasRetailContinueChoices =>
+        _continueYesTex is not null && _continueNoTex is not null && _bevelCursorTex is not null && _damageCritDigitSheet is not null;
+
+    /// <summary>Selected choice on the retail Defeat <c>CONTINUE?</c> prompt (<c>true</c> = <c>Yes</c>/Gimel Coin retry, <c>false</c> = <c>No</c>/Title).</summary>
+    public bool ContinueSelectedYes { get; private set; } = true;
+
+    /// <summary>True when the active floating damage popup is rendered with retail <c>SYS[1]</c> bitmap digits.</summary>
+    public bool DamageDigitsVisible => _damageDigits is { Visible: true };
+
+    /// <summary>True when the last bitmap damage popup used the golden critical/weakness palette.</summary>
+    public bool DamageDigitIsCritical { get; private set; }
+
+    /// <summary>True when the last bitmap damage popup used the emerald heal palette.</summary>
+    public bool DamageDigitIsHeal { get; private set; }
+
+    /// <summary>Selects <c>Yes</c> or <c>No</c> on the retail Defeat <c>CONTINUE?</c> prompt.</summary>
+    public void SelectContinueChoice(bool retryYes)
+    {
+        ContinueSelectedYes = retryYes;
+        UpdateContinueChoiceVisuals();
+    }
+
+    private void UpdateContinueChoiceVisuals()
+    {
+        int coins = _content?.World.GetItemCount(Wild3ItemIds.GimelCoin) ?? 0;
+        if (_continueYesCursor is not null) _continueYesCursor.Visible = ContinueSelectedYes;
+        if (_continueNoCursor is not null) _continueNoCursor.Visible = !ContinueSelectedYes;
+        if (_continueYesSprite is not null)
+            _continueYesSprite.Modulate = coins <= 0
+                ? new Color(0.55f, 0.50f, 0.45f, 0.65f)
+                : (ContinueSelectedYes ? Colors.White : new Color(0.75f, 0.72f, 0.65f, 0.85f));
+        if (_continueNoSprite is not null)
+            _continueNoSprite.Modulate = !ContinueSelectedYes ? Colors.White : new Color(0.75f, 0.72f, 0.65f, 0.85f);
+    }
+
     /// <summary>
-    /// Writes a hit's number in the retail <c>SYS[1]</c> damage/heal digits or renders the retail <c>SYS[1]</c>
+    /// Writes a hit's number in the retail <c>SYS[1]</c> damage/critical/heal digits or renders the retail <c>SYS[1]</c>
     /// bitmap callout (<c>MISS!</c>, <c>NO EFFECT!</c>, <c>BLOWN AWAY!</c>) over the target.
     /// </summary>
     private void SetDamageDigits(string text)
     {
         if (_damageDigits is null) return;
         string trimmed = text.Trim();
-        Texture2D? wordTex = trimmed.ToUpperInvariant() switch
+        string upper = trimmed.ToUpperInvariant();
+        Texture2D? wordTex = upper switch
         {
             "MISS!" or "MISS" => _missWordTex,
-            "NO EFFECT!" or "NO EFFECT" => _noEffectWordTex,
+            "NO EFFECT!" or "NO EFFECT" or "IMMUNE!" or "IMMUNE" => _noEffectWordTex,
             "BLOWN AWAY!" or "AWAY!" or "FLED!" => _blownAwayWordTex,
             _ => null,
         };
@@ -1721,12 +1770,63 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
             _damageWordSprite.Texture = wordTex;
             _damageWordSprite.Visible = wordTex is not null;
         }
-        bool isHeal = trimmed.StartsWith('+');
-        string number = trimmed.TrimStart('-', '+');
-        Texture2D? activeDigitSheet = isHeal && _damageHealDigitSheet is not null ? _damageHealDigitSheet : _damageDigitSheet;
-        bool digits = wordTex is null && activeDigitSheet is not null && number.Length is > 0 and <= 6 && number.All(char.IsAsciiDigit);
+        // Extract the numeric damage/heal payload even when wrapped with retail callouts like "CRIT 42!", "-45 WEAK!", or "+120 HP".
+        string number = "";
+        int numStart = -1, numEnd = -1;
+        bool skipNumeric = upper.Contains(" FP") || upper.Contains("2X ") || upper.Contains("EXP") || upper.Contains("GELLA");
+        if (wordTex is null && !skipNumeric)
+        {
+            for (int i = 0; i < trimmed.Length; i++)
+            {
+                if (!char.IsAsciiDigit(trimmed[i])) continue;
+                int j = i;
+                while (j < trimmed.Length && char.IsAsciiDigit(trimmed[j])) j++;
+                string cand = trimmed[i..j];
+                if (cand.Length is > 0 and <= 6)
+                {
+                    number = cand;
+                    numStart = i;
+                    numEnd = j;
+                    break;
+                }
+            }
+        }
+        bool isHeal = number.Length > 0 && (trimmed.Contains('+') || upper.Contains("REVIVE") || upper.Contains("AMBROSIA")
+            || (upper.Contains("HP") && !trimmed.StartsWith('-')));
+        bool isCrit = number.Length > 0 && !isHeal && (upper.Contains("CRIT") || upper.Contains("WEAK")
+            || upper.Contains("FINEST") || upper.Contains("GUNBLAZE"));
+        Texture2D? activeDigitSheet = isHeal && _damageHealDigitSheet is not null
+            ? _damageHealDigitSheet
+            : (isCrit && _damageCritDigitSheet is not null ? _damageCritDigitSheet : _damageDigitSheet);
+        bool digits = wordTex is null && activeDigitSheet is not null && number.Length is > 0 and <= 6;
+        DamageDigitIsHeal = digits && isHeal;
+        DamageDigitIsCritical = digits && isCrit;
         _damageDigits.Visible = digits;
         _damagePopupLabel.SelfModulate = (digits || wordTex is not null) ? Colors.Transparent : Colors.White;
+        if (_damageSubTagLabel is not null)
+        {
+            if (digits)
+            {
+                string before = numStart > 0 ? trimmed[..numStart].Trim('-', '+', ' ') : "";
+                string after = numEnd >= 0 && numEnd < trimmed.Length ? trimmed[numEnd..].Trim() : "";
+                string tag = (before + " " + after).Trim();
+                string tagUpper = tag.ToUpperInvariant();
+                if (tagUpper is "" or "!" or "HP" or "HP!")
+                    _damageSubTagLabel.Visible = false;
+                else
+                {
+                    _damageSubTagLabel.Text = tag;
+                    _damageSubTagLabel.Modulate = isHeal
+                        ? new Color(0.45f, 1f, 0.58f)
+                        : (isCrit ? new Color(1f, 0.90f, 0.30f) : new Color(1f, 0.94f, 0.80f));
+                    _damageSubTagLabel.Visible = true;
+                }
+            }
+            else
+            {
+                _damageSubTagLabel.Visible = false;
+            }
+        }
         if (!digits) return;
         while (_damageDigits.GetChildCount() < number.Length)
             _damageDigits.AddChild(new TextureRect { ExpandMode = TextureRect.ExpandModeEnum.IgnoreSize, StretchMode = TextureRect.StretchModeEnum.Scale, CustomMinimumSize = new Vector2(36f, 50f), SizeFlagsVertical = Control.SizeFlags.ShrinkCenter, MouseFilter = MouseFilterEnum.Ignore });
@@ -2291,6 +2391,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
         var enemyBox = new VBoxContainer { MouseFilter = MouseFilterEnum.Ignore };
         enemyBox.AddThemeConstantOverride("separation", 4);
         _enemyLabel = MakeLabel(font, 16);
+        _enemyLabel.Modulate = StatusInk;
         _enemyLabel.SizeFlagsVertical = SizeFlags.ExpandFill;
         _enemyHpBar = new ProgressBar { CustomMinimumSize = new Vector2(0, 11), SizeFlagsHorizontal = SizeFlags.ExpandFill, MaxValue = 100, Value = 100, ShowPercentage = false };
         _enemyHpBar.AddThemeStyleboxOverride("background", MakeBarBg());
@@ -2303,6 +2404,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
         PanelContainer logPanel = _logPanel = CreateAnchoredPanel(0.42f, 0.02f, 0.985f, 0.14f);
         logPanel.Visible = false;
         _logLabel = MakeLabel(font, 16);
+        _logLabel.Modulate = StatusInk;
         logPanel.AddChild(_logLabel);
         AddChild(logPanel);
 
@@ -2321,8 +2423,8 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
         };
         var pFrameStyle = new StyleBoxFlat
         {
-            BgColor = new Color(0.06f, 0.08f, 0.16f, 0.95f),
-            BorderColor = new Color(0.95f, 0.42f, 0.52f),
+            BgColor = StatusStripe,
+            BorderColor = StatusEdge,
             BorderWidthLeft = 2, BorderWidthRight = 2, BorderWidthTop = 2, BorderWidthBottom = 2,
             ContentMarginLeft = 3, ContentMarginRight = 3, ContentMarginTop = 3, ContentMarginBottom = 3,
         };
@@ -2446,8 +2548,8 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
             lbl.VerticalAlignment = VerticalAlignment.Center;
             lbl.SizeFlagsHorizontal = SizeFlags.ExpandFill;
             lbl.SizeFlagsVertical = SizeFlags.ExpandFill;
-            lbl.AddThemeColorOverride("font_outline_color", new Color(0.04f, 0.04f, 0.08f));
-            lbl.AddThemeConstantOverride("outline_size", 3);
+            lbl.AddThemeColorOverride("font_outline_color", Color.Color8(230, 214, 160));
+            lbl.AddThemeConstantOverride("outline_size", 1);
             lbl.Text = text;
             return lbl;
         }
@@ -2462,8 +2564,8 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
         var medallion = new PanelContainer { CustomMinimumSize = new Vector2(36, 36), MouseFilter = MouseFilterEnum.Ignore };
         medallion.AddThemeStyleboxOverride("panel", new StyleBoxFlat
         {
-            BgColor = new Color(0.06f, 0.09f, 0.22f, 0.96f),
-            BorderColor = new Color(0.98f, 0.84f, 0.36f, 0.95f),
+            BgColor = StatusStripe,
+            BorderColor = StatusEdge,
             BorderWidthLeft = 2,
             BorderWidthTop = 2,
             BorderWidthRight = 2,
@@ -2622,20 +2724,38 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
         };
         _damageWordSprite.SetAnchorsPreset(LayoutPreset.FullRect);
         _damagePopupLabel.AddChild(_damageWordSprite);
+        _damageSubTagLabel = MakeLabel(font, 15);
+        _damageSubTagLabel.Name = "DamageSubTagLabel";
+        _damageSubTagLabel.AnchorLeft = 0f;
+        _damageSubTagLabel.AnchorRight = 1f;
+        _damageSubTagLabel.AnchorTop = 0.82f;
+        _damageSubTagLabel.AnchorBottom = 1.18f;
+        _damageSubTagLabel.HorizontalAlignment = HorizontalAlignment.Center;
+        _damageSubTagLabel.VerticalAlignment = VerticalAlignment.Top;
+        _damageSubTagLabel.AddThemeColorOverride("font_outline_color", Colors.Black);
+        _damageSubTagLabel.AddThemeConstantOverride("outline_size", 5);
+        _damageSubTagLabel.Visible = false;
+        _damagePopupLabel.AddChild(_damageSubTagLabel);
         _damageDigitSheet = _content?.LoadSysPicture(Wild3SysArchive.CounterBlock, Wild3SysArchive.CounterSheetWidth,
             (Wild3SysArchive.DamageDigitX, Wild3SysArchive.DamageDigitY, Wild3SysArchive.DamageDigitCell * 10, Wild3SysArchive.DamageDigitCell),
             Wild3SysArchive.DamageDigitPalette());
         _damageHealDigitSheet = _content?.LoadSysPicture(Wild3SysArchive.CounterBlock, Wild3SysArchive.CounterSheetWidth,
             (Wild3SysArchive.DamageDigitX, Wild3SysArchive.DamageDigitY, Wild3SysArchive.DamageDigitCell * 10, Wild3SysArchive.DamageDigitCell),
             Wild3SysArchive.DamageDigitHealPalette());
+        _damageCritDigitSheet = _content?.LoadSysPicture(Wild3SysArchive.CounterBlock, Wild3SysArchive.CounterSheetWidth,
+            (Wild3SysArchive.DamageDigitX, Wild3SysArchive.DamageDigitY, Wild3SysArchive.DamageDigitCell * 10, Wild3SysArchive.DamageDigitCell),
+            Wild3SysArchive.DamageDigitCriticalPalette());
         _missWordTex = _content?.LoadSysPicture(Wild3SysArchive.CounterBlock, Wild3SysArchive.CounterSheetWidth, Wild3SysArchive.MissWord, Wild3SysArchive.CounterWordClut, false);
         _noEffectWordTex = _content?.LoadSysPicture(Wild3SysArchive.CounterBlock, Wild3SysArchive.CounterSheetWidth, Wild3SysArchive.NoEffectWord, Wild3SysArchive.CounterWordClut, false);
         _blownAwayWordTex = _content?.LoadSysPicture(Wild3SysArchive.CounterBlock, Wild3SysArchive.CounterSheetWidth, Wild3SysArchive.BlownAwayWord, Wild3SysArchive.CounterWordClut, false);
         _forceLevelUpWordTex = _content?.LoadSysPicture(Wild3SysArchive.CounterBlock, Wild3SysArchive.CounterSheetWidth, Wild3SysArchive.ForceLevelUpWord, Wild3SysArchive.ParchmentGreenClut, false);
         _conditionGreenWordTex = _content?.LoadSysPicture(Wild3SysArchive.CounterBlock, Wild3SysArchive.CounterSheetWidth, Wild3SysArchive.ConditionGreenWord, Wild3SysArchive.ParchmentGreenClut, false);
         _continueBannerTex = _content?.LoadContinueBannerTexture();
+        _continueYesTex = _content?.LoadSysPicture(Wild3SysArchive.MarkBlock, Wild3SysArchive.MarkSheetWidth, Wild3SysArchive.ContinueYesRect, Wild3SysArchive.ContinueBannerClut, true);
+        _continueNoTex = _content?.LoadSysPicture(Wild3SysArchive.MarkBlock, Wild3SysArchive.MarkSheetWidth, Wild3SysArchive.ContinueNoRect, Wild3SysArchive.ContinueBannerClut, true);
+        _bevelCursorTex = _content?.LoadSysPicture(Wild3SysArchive.MarkBlock, Wild3SysArchive.MarkSheetWidth, Wild3SysArchive.BevelCursorRect, Wild3SysArchive.WindowCursorGreenClut, false);
 
-        _outcomeBanner = CreateAnchoredPanel(0.18f, 0.25f, 0.82f, 0.56f);
+        _outcomeBanner = CreateAnchoredPanel(0.18f, 0.22f, 0.82f, 0.62f);
         _outcomeBanner.Visible = false;
         var outcomeBox = new VBoxContainer
         {
@@ -2657,10 +2777,49 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
             Visible = false,
         };
         outcomeBox.AddChild(_outcomeContinueSprite);
+        _outcomeContinueChoices = new HBoxContainer
+        {
+            Name = "ContinueChoiceRow",
+            Alignment = BoxContainer.AlignmentMode.Center,
+            SizeFlagsHorizontal = SizeFlags.ExpandFill,
+            MouseFilter = MouseFilterEnum.Ignore,
+            Visible = false,
+        };
+        _outcomeContinueChoices.AddThemeConstantOverride("separation", 28);
+        HBoxContainer MakeContinueChoice(string name, Texture2D? spriteTex, float width, out TextureRect cursorRect, out TextureRect spriteRect)
+        {
+            var box = new HBoxContainer { Alignment = BoxContainer.AlignmentMode.Center, MouseFilter = MouseFilterEnum.Ignore };
+            box.AddThemeConstantOverride("separation", 4);
+            cursorRect = new TextureRect
+            {
+                Name = name + "Cursor",
+                Texture = _bevelCursorTex,
+                CustomMinimumSize = new Vector2(28f, 24f),
+                ExpandMode = TextureRect.ExpandModeEnum.IgnoreSize,
+                StretchMode = TextureRect.StretchModeEnum.KeepAspectCentered,
+                SizeFlagsVertical = SizeFlags.ShrinkCenter,
+                MouseFilter = MouseFilterEnum.Ignore,
+            };
+            spriteRect = new TextureRect
+            {
+                Name = name + "Sprite",
+                Texture = spriteTex,
+                CustomMinimumSize = new Vector2(width, 44f),
+                ExpandMode = TextureRect.ExpandModeEnum.IgnoreSize,
+                StretchMode = TextureRect.StretchModeEnum.KeepAspectCentered,
+                MouseFilter = MouseFilterEnum.Ignore,
+            };
+            box.AddChild(cursorRect);
+            box.AddChild(spriteRect);
+            return box;
+        }
+        _outcomeContinueChoices.AddChild(MakeContinueChoice("ContinueYes", _continueYesTex, 76f, out _continueYesCursor, out _continueYesSprite));
+        _outcomeContinueChoices.AddChild(MakeContinueChoice("ContinueNo", _continueNoTex, 62f, out _continueNoCursor, out _continueNoSprite));
+        outcomeBox.AddChild(_outcomeContinueChoices);
         _outcomeHeading = MakeLabel(font, 24);
         _outcomeHeading.HorizontalAlignment = HorizontalAlignment.Center;
-        _outcomeHeading.AddThemeColorOverride("font_outline_color", new Color(0.05f, 0.03f, 0.02f));
-        _outcomeHeading.AddThemeConstantOverride("outline_size", 4);
+        _outcomeHeading.AddThemeColorOverride("font_outline_color", Color.Color8(245, 232, 184));
+        _outcomeHeading.AddThemeConstantOverride("outline_size", 2);
         outcomeBox.AddChild(_outcomeHeading);
 
         _outcomeDivider = new ColorRect
@@ -3106,7 +3265,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
     public void ConfirmCommand()
     {
         if (Battle is null) return;
-        if (Battle.Outcome == Wild3BattleOutcome.Defeat && Battle.RetryWithGimelCoin())
+        if (Battle.Outcome == Wild3BattleOutcome.Defeat && ContinueSelectedYes && Battle.RetryWithGimelCoin())
         {
             DismissEncounterShatter();
             DismissResultsWindow();
@@ -3594,6 +3753,30 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                 ShowResultsPage(2);
                 GetViewport().SetInputAsHandled();
                 return;
+            }
+            if (Battle.Outcome == Wild3BattleOutcome.Defeat)
+            {
+                if (@event.IsActionPressed("ps_left") || @event.IsActionPressed("ps_up"))
+                {
+                    SelectContinueChoice(true);
+                    PlayBattleSfx(0);
+                    GetViewport().SetInputAsHandled();
+                    return;
+                }
+                if (@event.IsActionPressed("ps_right") || @event.IsActionPressed("ps_down"))
+                {
+                    SelectContinueChoice(false);
+                    PlayBattleSfx(0);
+                    GetViewport().SetInputAsHandled();
+                    return;
+                }
+                if (@event.IsActionPressed("ps_cross"))
+                {
+                    SelectContinueChoice(false);
+                    BattleFinished?.Invoke(Wild3BattleOutcome.Defeat);
+                    GetViewport().SetInputAsHandled();
+                    return;
+                }
             }
             if (@event.IsActionPressed("ps_circle") || @event.IsActionPressed("ps_start")
                 || (Battle.Outcome == Wild3BattleOutcome.Victory && @event.IsActionPressed("ps_cross")))
@@ -4871,8 +5054,8 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
     {
         if (Battle is null || _activeMember < 0 || _activeMember >= _content.World.Party.Count) return;
         Wild3PartyMember actor = _content.World.Party[_activeMember];
-        Color hi = new(1.0f, 0.94f, 0.36f);
-        Color dim = new(0.82f, 0.86f, 0.94f);
+        Color hi = Color.Color8(6, 61, 1);
+        Color dim = StatusInk;
         Color subSel = Color.Color8(6, 61, 1);
         Color subInk = StatusInk;
         if (_crossUp is not null) { _crossUp.Text = actor.Bullets <= 0 ? "▲Reload" : "▲Shoot"; _crossUp.Modulate = _crossDir == 0 ? hi : dim; }
@@ -5759,27 +5942,35 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
             {
                 _outcomeBanner.Visible = true;
                 if (_outcomeContinueSprite is not null) _outcomeContinueSprite.Visible = false;
-                ApplyOutcomeAccent(new Color(0.45f, 0.88f, 1.0f));
+                if (_outcomeContinueChoices is not null) _outcomeContinueChoices.Visible = false;
+                ApplyOutcomeAccent(Color.Color8(6, 61, 1));
                 if (_outcomeHeading is not null) _outcomeHeading.Text = "ESCAPED SAFELY!";
-                _outcomeBannerLabel.Modulate = new Color(0.92f, 0.96f, 1.0f);
+                _outcomeBannerLabel.Modulate = StatusInk;
                 _outcomeBannerLabel.Text = $"The party slipped away from battle.\n{battle.FormatCombatSummary()}";
-                if (_outcomeFooterLabel is not null) _outcomeFooterLabel.Text = "[Circle] Return to Field";
+                if (_outcomeFooterLabel is not null) { _outcomeFooterLabel.Modulate = Color.Color8(6, 61, 1); _outcomeFooterLabel.Text = "[Circle] Return to Field"; }
             }
             else if (battle.Outcome == Wild3BattleOutcome.Defeat)
             {
                 int coins = _content?.World.GetItemCount(Wild3ItemIds.GimelCoin) ?? 0;
+                if (_lastRefreshedOutcome != Wild3BattleOutcome.Defeat)
+                    ContinueSelectedYes = coins > 0;
                 _outcomeBanner.Visible = true;
                 if (_outcomeContinueSprite is not null) _outcomeContinueSprite.Visible = _continueBannerTex is not null;
-                ApplyOutcomeAccent(new Color(1.0f, 0.36f, 0.30f));
+                if (_outcomeContinueChoices is not null) _outcomeContinueChoices.Visible = _continueYesTex is not null && _continueNoTex is not null;
+                UpdateContinueChoiceVisuals();
+                ApplyOutcomeAccent(Color.Color8(138, 24, 18));
                 if (_outcomeHeading is not null) _outcomeHeading.Text = "PARTY FALLEN - DEFEAT!";
-                _outcomeBannerLabel.Modulate = new Color(1.0f, 0.84f, 0.80f);
+                _outcomeBannerLabel.Modulate = StatusInk;
                 _outcomeBannerLabel.Text = (coins > 0
                     ? $"Gimel Coins Remaining: {coins}"
                     : "No Gimel Coins remaining.") + $"\n{battle.FormatCombatSummary()}";
                 if (_outcomeFooterLabel is not null)
+                {
+                    _outcomeFooterLabel.Modulate = StatusInk;
                     _outcomeFooterLabel.Text = coins > 0
-                        ? "[Circle] Retry with Gimel Coin   [Cross] Return to Title"
+                        ? "[Left/Right] Yes / No   [Circle] Confirm   [Cross] Title"
                         : "[Circle] Return to Title";
+                }
                 if (_arenaSkyMat is not null)
                 {
                     _arenaSkyMat.SkyTopColor = new Color(0.12f, 0.03f, 0.05f);
@@ -5792,7 +5983,9 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
             {
                 _outcomeBanner.Visible = false;
                 if (_outcomeContinueSprite is not null) _outcomeContinueSprite.Visible = false;
+                if (_outcomeContinueChoices is not null) _outcomeContinueChoices.Visible = false;
             }
+            _lastRefreshedOutcome = battle.Outcome;
         }
         Color cmdTint = battle.Outcome == Wild3BattleOutcome.Ongoing ? Colors.White : new Color(1f, 1f, 1f, 0.42f);
         bool ongoing = battle.Outcome == Wild3BattleOutcome.Ongoing;
@@ -6159,16 +6352,16 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
         };
         panel.AddThemeStyleboxOverride("panel", new StyleBoxFlat
         {
-            BgColor = new Color(0.05f, 0.10f, 0.22f, 0.84f),
-            BorderColor = new Color(0.90f, 0.76f, 0.38f, 0.95f),
+            BgColor = StatusTan,
+            BorderColor = StatusEdge,
             BorderWidthLeft = 2,
             BorderWidthTop = 2,
             BorderWidthRight = 2,
             BorderWidthBottom = 2,
-            CornerRadiusTopLeft = 4,
-            CornerRadiusTopRight = 4,
-            CornerRadiusBottomLeft = 4,
-            CornerRadiusBottomRight = 4,
+            CornerRadiusTopLeft = 2,
+            CornerRadiusTopRight = 2,
+            CornerRadiusBottomLeft = 2,
+            CornerRadiusBottomRight = 2,
             ContentMarginLeft = 10,
             ContentMarginTop = 6,
             ContentMarginRight = 10,

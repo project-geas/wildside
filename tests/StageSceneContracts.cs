@@ -2703,8 +2703,26 @@ public partial class StageSceneContracts : Node
                 throw new InvalidOperationException($"BattleScene expected 4 live 60Hz Drifter facial blitters, got {battleScene.ActiveBattleFacialBlitCount}.");
             if (!battleScene.HasRetailStatusIconSheet || !battleScene.HasRetailGuardMuzzleSheet || !battleScene.HasRetailGunsmokeAndFirePillarVfx || !battleScene.HasRetailGlowAndIceVfx)
                 throw new InvalidOperationException($"BattleScene missing retail VFX: statusIcons={battleScene.HasRetailStatusIconSheet}, guardMuzzle={battleScene.HasRetailGuardMuzzleSheet}, gunsmokeAndFirePillar={battleScene.HasRetailGunsmokeAndFirePillarVfx}, glowAndIce={battleScene.HasRetailGlowAndIceVfx}.");
-            if (!battleScene.HasRetailSysCalloutSprites)
-                throw new InvalidOperationException("BattleScene missing retail SYS/SYS.BIN block 1/2 callout sprites (MISS!/NO EFFECT!/BLOWN AWAY!/FORCE LEVEL UP!/CONDITION GREEN!/CONTINUE?).");
+            if (!battleScene.HasRetailSysCalloutSprites || !battleScene.HasRetailContinueChoices)
+                throw new InvalidOperationException("BattleScene missing retail SYS/SYS.BIN block 1/2 callout sprites (MISS!/NO EFFECT!/BLOWN AWAY!/FORCE LEVEL UP!/CONDITION GREEN!/CONTINUE? Yes/No + BevelCursor + CritDigits).");
+            battleScene.ShowDamagePopup("CRIT 42!", new Color(1f, 0.88f, 0.22f));
+            if (!battleScene.DamageDigitsVisible || !battleScene.DamageDigitIsCritical || battleScene.DamageDigitIsHeal)
+                throw new InvalidOperationException("BattleScene.ShowDamagePopup('CRIT 42!') did not render retail SYS[1] golden critical bitmap digits.");
+            battleScene.ShowDamagePopup("-55 WEAK!", new Color(1f, 0.96f, 0.72f));
+            if (!battleScene.DamageDigitsVisible || !battleScene.DamageDigitIsCritical)
+                throw new InvalidOperationException("BattleScene.ShowDamagePopup('-55 WEAK!') did not render retail SYS[1] golden weakness bitmap digits.");
+            battleScene.ShowDamagePopup("+120 HP", new Color(0.32f, 0.95f, 0.45f));
+            if (!battleScene.DamageDigitsVisible || !battleScene.DamageDigitIsHeal || battleScene.DamageDigitIsCritical)
+                throw new InvalidOperationException("BattleScene.ShowDamagePopup('+120 HP') did not render retail SYS[1] emerald heal bitmap digits.");
+            battleScene.ShowDamagePopup("NO EFFECT", new Color(0.70f, 0.76f, 0.88f));
+            if (battleScene.DamageDigitsVisible)
+                throw new InvalidOperationException("BattleScene.ShowDamagePopup('NO EFFECT') should display bitmap word sprite, not numeric digits.");
+            battleScene.SelectContinueChoice(false);
+            if (battleScene.ContinueSelectedYes)
+                throw new InvalidOperationException("BattleScene.SelectContinueChoice(false) did not move Defeat CONTINUE? selection to No.");
+            battleScene.SelectContinueChoice(true);
+            if (!battleScene.ContinueSelectedYes)
+                throw new InvalidOperationException("BattleScene.SelectContinueChoice(true) did not move Defeat CONTINUE? selection to Yes.");
             if (content.SampleUiShimmerColor(0) == content.SampleUiShimmerColor(42))
                 throw new InvalidOperationException("RetailContent.SampleUiShimmerColor did not animate across the 96-frame 0x00403390 cycle.");
             content.World.SetTransport(Wild3Transport.Foot);

@@ -2441,8 +2441,8 @@ public partial class StageScene : Node3D
         };
         var cpStyle = new StyleBoxFlat
         {
-            BgColor = new Color(0.06f, 0.08f, 0.16f, 0.95f),
-            BorderColor = new Color(0.95f, 0.42f, 0.52f),
+            BgColor = ParchmentCardBg,
+            BorderColor = ParchmentEdge,
             BorderWidthLeft = 2, BorderWidthRight = 2, BorderWidthTop = 2, BorderWidthBottom = 2,
             ContentMarginLeft = 2, ContentMarginRight = 2, ContentMarginTop = 2, ContentMarginBottom = 2,
         };
