@@ -56,6 +56,19 @@ public enum Wild3BattleCommandKind
     FullGuard,
 }
 
+/// <summary>Result of opening or leaving a retail post-battle treasure chest (<c>SCUS_972.03 0x002319B0..0x00232904</c>, <c>0x004DBA90</c>).</summary>
+public readonly record struct Wild3BattleChestOutcome(
+    bool Opened,
+    bool HadTrap,
+    bool Disarmed,
+    int TrapId,
+    bool Exploded,
+    int DamageDealt,
+    Wild3Status InflictedStatus,
+    int VitDrained,
+    IReadOnlyList<int> AwardedItems,
+    string Notice);
+
 /// <summary>Result of executing a retail Sandcraft (<c>94..105</c>) or Lombardia (<c>110..117</c>) vehicle combat action.</summary>
 public readonly record struct Wild3VehicleActionOutcome(
     bool Succeeded,
@@ -482,6 +495,15 @@ public sealed class Wild3Battle
     /// <summary>Retail item IDs dropped by defeated enemies upon <see cref="Wild3BattleOutcome.Victory"/>.</summary>
     public IReadOnlyList<int> DroppedItems => _droppedItems;
 
+    /// <summary>Formation battle treasure chest trap ID (<c>0..11</c>, <see cref="Wild3Executable.FormationChestTrapMask"/>).</summary>
+    public int ChestTrapId { get; }
+    /// <summary>Formation battle treasure chest trap chance percentage (<c>0..175</c>, <see cref="Wild3Executable.FormationChestTrapRate"/>).</summary>
+    public int ChestTrapRate { get; }
+    /// <summary>True when a victorious non-boss battle spawned an unopened trapped treasure chest awaiting player Open/Leave input.</summary>
+    public bool HasPendingBattleChest { get; private set; }
+    /// <summary>Outcome of the most recent <see cref="ResolveBattleChest"/> decision, if any.</summary>
+    public Wild3BattleChestOutcome? LastBattleChestOutcome { get; private set; }
+
     /// <summary>Total pre-multiplier base EXP displayed on Results Page 1 upon <see cref="Wild3BattleOutcome.Victory"/>.</summary>
     public int LastBaseExp { get; private set; }
     /// <summary>Leader EXP awarded upon <see cref="Wild3BattleOutcome.Victory"/>.</summary>
@@ -622,7 +644,7 @@ public sealed class Wild3Battle
     public Wild3ActionRecord? GetActionRecord(int actionId) =>
         actionId >= 0 && actionId < Actions.Count ? Actions[actionId] : null;
 
-    public Wild3Battle(int formationId, Wild3World world, IReadOnlyList<Wild3Enemy> enemies, int randomSeed = 0, bool? isBossBattle = null, Wild3EncounterInitiative initiative = Wild3EncounterInitiative.Normal, IReadOnlyList<Wild3ActionRecord>? actions = null, IReadOnlyList<Wild3MediumStatPercent>? mediumStatBonuses = null, Wild3Catalog? catalog = null)
+    public Wild3Battle(int formationId, Wild3World world, IReadOnlyList<Wild3Enemy> enemies, int randomSeed = 0, bool? isBossBattle = null, Wild3EncounterInitiative initiative = Wild3EncounterInitiative.Normal, IReadOnlyList<Wild3ActionRecord>? actions = null, IReadOnlyList<Wild3MediumStatPercent>? mediumStatBonuses = null, Wild3Catalog? catalog = null, int chestTrapId = 0, int chestTrapRate = 0)
     {
         FormationId = formationId;
         World = world;
@@ -630,6 +652,8 @@ public sealed class Wild3Battle
         Actions = actions ?? [];
         MediumStatBonuses = mediumStatBonuses ?? [];
         _catalog = catalog;
+        ChestTrapId = Math.Clamp(chestTrapId, 0, 11);
+        ChestTrapRate = Math.Max(0, chestTrapRate);
         IsHorsebackBattle = world.ActiveTransport == Wild3Transport.Horse;
         IsSandcraftBattle = world.ActiveTransport == Wild3Transport.Sandcraft;
         IsLombardiaBattle = world.ActiveTransport == Wild3Transport.Lombardia;
@@ -5600,11 +5624,140 @@ public sealed class Wild3Battle
                 if (member.ClearMindRank > 0) member.Vit = Math.Min(100, member.Vit + member.ClearMindRank * 5);
             }
             ClearBattleOnlyStatuses();
+            if (!IsBossBattle && _droppedItems.Count > 0 && ChestTrapRate > 0 && _random.Next(100) < ChestTrapRate)
+                HasPendingBattleChest = true;
             return;
         }
         bool anyPartyAlive = false;
         foreach (Wild3PartyMember member in World.Party)
             if (member.Hp > 0) { anyPartyAlive = true; break; }
         if (!anyPartyAlive) Outcome = Wild3BattleOutcome.Defeat;
+    }
+
+    /// <summary>
+    /// Resolves a post-battle retail treasure chest prompt (<c>SCUS_972.03 0x002319B0..0x00232904</c>, <c>0x004DBA90</c>):
+    /// <paramref name="open"/>=<c>false</c> leaves the chest unopened (forfeiting dropped items); <c>true</c> rolls
+    /// <c>#57 Disarm</c> + Luck (<see cref="Wild3World.TryDisarmChestTrap"/>) and on failure triggers trap <see cref="ChestTrapId"/>
+    /// (<c>0..1</c> Booby HP halve, <c>2..3</c> Poison gas, <c>4..5</c> Amnesia gas, <c>6..7</c> Disease gas,
+    /// <c>8..9</c> Misery gas, <c>10</c> Energy drain VIT, <c>11</c> Exploded destroying chest loot).
+    /// </summary>
+    public Wild3BattleChestOutcome ResolveBattleChest(bool open, int openerMemberIndex = -1, Wild3Executable? executable = null)
+    {
+        HasPendingBattleChest = false;
+        if (!open)
+        {
+            foreach (int itemId in _droppedItems)
+                World.SetItemCount(itemId, Math.Max(0, World.GetItemCount(itemId) - 1));
+            _droppedItems.Clear();
+            string leaveText = executable is { BattleChestPrompts.Count: >= 3 } ? executable.BattleChestPrompts[2] : "Leave";
+            var left = new Wild3BattleChestOutcome(false, ChestTrapRate > 0, false, ChestTrapId, false, 0, Wild3Status.None, 0, [], $"Left the treasure chest ({leaveText}).");
+            LastBattleChestOutcome = left;
+            return left;
+        }
+
+        int opener = openerMemberIndex;
+        if (opener < 0 || opener >= World.Party.Count || World.Party[opener].Hp <= 0)
+        {
+            opener = 0;
+            int bestScore = -1;
+            for (int i = 0; i < World.Party.Count; i++)
+            {
+                Wild3PartyMember m = World.Party[i];
+                if (m.Hp <= 0) continue;
+                int score = Wild3World.RetailDisarmThreshold(m.DisarmRank, Math.Clamp((int)m.Luck + Math.Max(0, m.LuckBoostRank), 0, 4));
+                if (score > bestScore) { bestScore = score; opener = i; }
+            }
+        }
+
+        if (ChestTrapRate <= 0)
+        {
+            var safe = new Wild3BattleChestOutcome(true, false, false, ChestTrapId, false, 0, Wild3Status.None, 0, [.. _droppedItems], "Opened the treasure chest!");
+            LastBattleChestOutcome = safe;
+            return safe;
+        }
+
+        if (World.TryDisarmChestTrap(opener, _random))
+        {
+            string disarmNotice = executable is { BattleChestNotices.Count: >= 2 } ? executable.BattleChestNotices[1] : "Trap disarmed!";
+            var disarmed = new Wild3BattleChestOutcome(true, true, true, ChestTrapId, false, 0, Wild3Status.None, 0, [.. _droppedItems], disarmNotice);
+            LastBattleChestOutcome = disarmed;
+            return disarmed;
+        }
+
+        int totalDamage = 0;
+        int totalVitDrain = 0;
+        Wild3Status inflicted = Wild3Status.None;
+        bool exploded = false;
+        bool partyWide = (ChestTrapId & 1) != 0 || ChestTrapId >= 10;
+
+        bool TryApplyTrapStatus(int memberIdx, Wild3Status status)
+        {
+            Wild3PartyMember m = World.Party[memberIdx];
+            if (m.Hp <= 0 || m.StatusLockRank > 0) return false;
+            int ward = status switch
+            {
+                Wild3Status.Poison => m.PoisonWardRank,
+                Wild3Status.Amnesia => m.AmnesiaWardRank,
+                Wild3Status.Disease => m.DiseaseWardRank,
+                Wild3Status.Misery => m.MiseryWardRank,
+                _ => 0,
+            };
+            if (ward >= 4) return false;
+            m.Status |= status;
+            return true;
+        }
+
+        for (int i = 0; i < World.Party.Count; i++)
+        {
+            if (!partyWide && i != opener) continue;
+            Wild3PartyMember m = World.Party[i];
+            if (m.Hp <= 0) continue;
+            switch (ChestTrapId)
+            {
+                case 0:
+                case 1:
+                    totalDamage += World.ApplyChestTrapDamage(i);
+                    break;
+                case 2:
+                case 3:
+                    if (TryApplyTrapStatus(i, Wild3Status.Poison)) inflicted |= Wild3Status.Poison;
+                    break;
+                case 4:
+                case 5:
+                    if (TryApplyTrapStatus(i, Wild3Status.Amnesia)) inflicted |= Wild3Status.Amnesia;
+                    break;
+                case 6:
+                case 7:
+                    if (TryApplyTrapStatus(i, Wild3Status.Disease)) inflicted |= Wild3Status.Disease;
+                    break;
+                case 8:
+                case 9:
+                    if (TryApplyTrapStatus(i, Wild3Status.Misery)) inflicted |= Wild3Status.Misery;
+                    break;
+                case 10:
+                {
+                    int drain = Math.Min(m.Vit, 50);
+                    m.Vit -= drain;
+                    totalVitDrain += drain;
+                    break;
+                }
+                case 11:
+                    exploded = true;
+                    totalDamage += World.ApplyChestTrapDamage(i);
+                    break;
+            }
+        }
+        if (exploded)
+        {
+            foreach (int itemId in _droppedItems)
+                World.SetItemCount(itemId, Math.Max(0, World.GetItemCount(itemId) - 1));
+            _droppedItems.Clear();
+        }
+        string trapNotice = executable is not null && executable.BattleChestNotices.Count >= Wild3Executable.BattleChestNoticeCount
+            ? executable.FormatBattleChestTrapNotice(ChestTrapId)
+            : (exploded ? "The treasure chest exploded!" : "Trap triggered!");
+        var outcome = new Wild3BattleChestOutcome(true, true, false, ChestTrapId, exploded, totalDamage, inflicted, totalVitDrain, [.. _droppedItems], trapNotice);
+        LastBattleChestOutcome = outcome;
+        return outcome;
     }
 }

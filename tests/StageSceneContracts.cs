@@ -3919,6 +3919,20 @@ public partial class StageSceneContracts : Node
                     throw new InvalidOperationException($"Results Page 2 CONDITION GREEN! status guard failed: green0={hasGreen0}, green1={hasGreen1}, status1='{status1?.Text}'.");
                 rc.World.Party[0].ExpBoostRank = 0;
                 rc.World.Party[1].Status = Wild3Status.None;
+                // Live BattleScene interactive Battle Treasure Chest prompt ("You find a treasure chest." / Open / Leave)
+                resBtl.OpenBattleChestPrompt();
+                await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+                Label? chestPromptLbl = resBtl.FindChild("BattleChestPromptLabel", true, false) as Label;
+                if (!resBtl.BattleChestPromptOpen || chestPromptLbl is null || !chestPromptLbl.Text.Contains("treasure chest", StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidOperationException($"BattleChestWindow did not open with retail prompt: open={resBtl.BattleChestPromptOpen} text='{chestPromptLbl?.Text}'.");
+                resBtl._UnhandledInput(new InputEventAction { Action = "ps_right", Pressed = true });
+                if (resBtl.BattleChestSelectedOpen || resBtl.LastBattleUiSfxId != Wild3Executable.UiCursorSfxId)
+                    throw new InvalidOperationException($"BattleChestWindow ps_right did not move cursor to Leave with UiCursorSfxId: open={resBtl.BattleChestSelectedOpen} sfx=0x{resBtl.LastBattleUiSfxId:X4}.");
+                resBtl._UnhandledInput(new InputEventAction { Action = "ps_left", Pressed = true });
+                resBtl._UnhandledInput(new InputEventAction { Action = "ps_circle", Pressed = true });
+                await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+                if (resBtl.BattleChestPromptOpen || resBtl.FindChild("ResultsWindow", true, false) is not Control)
+                    throw new InvalidOperationException("Resolving BattleChestWindow did not close chest prompt and open ResultsWindow.");
                 RemoveChild(resBtl);
                 resBtl.Free();
             }

@@ -4815,6 +4815,79 @@ public partial class BoundaryContracts : Node
                     throw new InvalidOperationException($"Per-Drifter Results mismatch: base={bRes.LastBaseExp} mults=[{string.Join(",", bRes.LastBonusMultiplierPerMember)}] exps=[{string.Join(",", bRes.LastGainedExpPerMember)}].");
             }
 
+            // Retail Post-Battle Treasure Chest contract (SCUS_972.03 0x002319B0..0x00232904, 0x004DBA90):
+            // Disarm (#57), Booby (HP halve), Poison gas, Energy drain (VIT), Exploded (destroys loot), and Leave.
+            {
+                // 1) Guaranteed Disarm (Luck Best + DisarmRank 3 => threshold 7 >= max roll 7)
+                var wDisarm = new Wild3World(256);
+                wDisarm.Party.Clear();
+                wDisarm.Party.Add(new Wild3PartyMember("Virginia", 10, 400, 40, 20, 20) { Luck = Wild3Luck.Best, DisarmRank = 3 });
+                var eDrop1 = new Wild3Enemy("Gob", 1, 10, 0, 10, 10, dropItemId: Wild3ItemIds.HealBerry, dropRate: 100);
+                var bDisarm = new Wild3Battle(2, wDisarm, [eDrop1], randomSeed: 7, chestTrapId: 0, chestTrapRate: 100);
+                bDisarm.PartyAttack(0, 0);
+                if (!bDisarm.HasPendingBattleChest)
+                    throw new InvalidOperationException("Expected HasPendingBattleChest=true for 100% drop + 100% trap rate non-boss battle.");
+                Wild3BattleChestOutcome oDisarm = bDisarm.ResolveBattleChest(open: true);
+                if (!oDisarm.Opened || !oDisarm.Disarmed || oDisarm.AwardedItems.Count != 1 || wDisarm.Party[0].Hp != 400)
+                    throw new InvalidOperationException($"Disarmed battle chest failed: {oDisarm}.");
+
+                // 2) Leave forfeits dropped items cleanly
+                var wLeave = new Wild3World(256);
+                wLeave.Party.Clear();
+                wLeave.Party.Add(new Wild3PartyMember("Virginia", 10, 400, 40, 20, 20));
+                int berriesBefore = wLeave.GetItemCount(Wild3ItemIds.HealBerry);
+                var bLeave = new Wild3Battle(2, wLeave, [new Wild3Enemy("Gob", 1, 10, 0, 10, 10, dropItemId: Wild3ItemIds.HealBerry, dropRate: 100)], randomSeed: 3, chestTrapId: 0, chestTrapRate: 100);
+                bLeave.PartyAttack(0, 0);
+                Wild3BattleChestOutcome oLeave = bLeave.ResolveBattleChest(open: false);
+                if (oLeave.Opened || bLeave.DroppedItems.Count != 0 || wLeave.GetItemCount(Wild3ItemIds.HealBerry) != berriesBefore)
+                    throw new InvalidOperationException($"Leaving battle chest did not forfeit drops cleanly: {oLeave}.");
+
+                // 3) Exploded trap (trapId=11) halves HP and destroys dropped items when Disarm fails (Luck Worst, DisarmRank 0)
+                bool sawExploded = false;
+                for (int seed = 1; seed <= 30 && !sawExploded; seed++)
+                {
+                    var wExp = new Wild3World(256);
+                    wExp.Party.Clear();
+                    wExp.Party.Add(new Wild3PartyMember("Virginia", 10, 401, 40, 20, 20) { Luck = Wild3Luck.Worst, DisarmRank = 0 });
+                    int before = wExp.GetItemCount(Wild3ItemIds.HealBerry);
+                    var bExp = new Wild3Battle(2, wExp, [new Wild3Enemy("Gob", 1, 10, 0, 10, 10, dropItemId: Wild3ItemIds.HealBerry, dropRate: 100)], randomSeed: seed, chestTrapId: 11, chestTrapRate: 100);
+                    bExp.PartyAttack(0, 0);
+                    Wild3BattleChestOutcome oExp = bExp.ResolveBattleChest(open: true);
+                    if (!oExp.Disarmed)
+                    {
+                        if (!oExp.Exploded || oExp.DamageDealt != 200 || wExp.Party[0].Hp != 201 || bExp.DroppedItems.Count != 0 || wExp.GetItemCount(Wild3ItemIds.HealBerry) != before)
+                            throw new InvalidOperationException($"Exploded battle chest (trapId=11) contract failed: {oExp}, hp={wExp.Party[0].Hp}.");
+                        sawExploded = true;
+                    }
+                }
+                if (!sawExploded) throw new InvalidOperationException("Failed to exercise untrapped Exploded battle chest within 30 seeds.");
+
+                // 4) Poison gas (trapId=2) & Energy drain (trapId=10)
+                bool sawPoison = false, sawDrain = false;
+                for (int seed = 1; seed <= 30 && (!sawPoison || !sawDrain); seed++)
+                {
+                    if (!sawPoison)
+                    {
+                        var wp = new Wild3World(256); wp.Party.Clear();
+                        wp.Party.Add(new Wild3PartyMember("Virginia", 10, 400, 40, 20, 20) { Luck = Wild3Luck.Worst, DisarmRank = 0 });
+                        var bp = new Wild3Battle(2, wp, [new Wild3Enemy("Gob", 1, 10, 0, 10, 10, dropItemId: Wild3ItemIds.HealBerry, dropRate: 100)], randomSeed: seed, chestTrapId: 2, chestTrapRate: 100);
+                        bp.PartyAttack(0, 0);
+                        var op = bp.ResolveBattleChest(open: true);
+                        if (!op.Disarmed) { if (!op.InflictedStatus.HasFlag(Wild3Status.Poison) || !wp.Party[0].Status.HasFlag(Wild3Status.Poison)) throw new InvalidOperationException($"Poison gas trap failed: {op}."); sawPoison = true; }
+                    }
+                    if (!sawDrain)
+                    {
+                        var wd = new Wild3World(256); wd.Party.Clear();
+                        wd.Party.Add(new Wild3PartyMember("Virginia", 10, 400, 40, 20, 20) { Luck = Wild3Luck.Worst, DisarmRank = 0, Vit = 80 });
+                        var bd = new Wild3Battle(2, wd, [new Wild3Enemy("Gob", 1, 10, 0, 10, 10, dropItemId: Wild3ItemIds.HealBerry, dropRate: 100)], randomSeed: seed, chestTrapId: 10, chestTrapRate: 100);
+                        bd.PartyAttack(0, 0);
+                        var od = bd.ResolveBattleChest(open: true);
+                        if (!od.Disarmed) { if (od.VitDrained != 50 || wd.Party[0].Vit != 30) throw new InvalidOperationException($"Energy drain trap failed: {od}, vit={wd.Party[0].Vit}."); sawDrain = true; }
+                    }
+                }
+                if (!sawPoison || !sawDrain) throw new InvalidOperationException("Failed to exercise Poison/Energy drain battle chest traps.");
+            }
+
             GD.Print("BOUNDARY_CONTRACTS_OK: the script libraries name no engine type; the interpreter runs, budgets, calls and faults with the script address; the scanner lists the opcodes a program uses");
             GetTree().Quit(0);
         }

@@ -1186,8 +1186,135 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
     /// <summary>Where the items' icons begin among the interface's icons: item n is icon 64 + n (the draw at 0x126840).</summary>
     private const int ItemIconBase = 64;
 
+    private Control? _battleChestWindow;
+    private TextureRect? _chestOpenCursor;
+    private TextureRect? _chestLeaveCursor;
+    private bool _battleChestSelectedOpen = true;
+
+    /// <summary>True while the retail post-battle treasure chest prompt ("You find a treasure chest." / Open / Leave) is displayed.</summary>
+    public bool BattleChestPromptOpen => _battleChestWindow is { Visible: true };
+    /// <summary>Selected choice on the retail Battle Treasure Chest prompt (<c>true</c> = <c>Open</c>, <c>false</c> = <c>Leave</c>).</summary>
+    public bool BattleChestSelectedOpen => _battleChestSelectedOpen;
+
+    private void DismissBattleChestWindow()
+    {
+        if (_battleChestWindow is not null && GodotObject.IsInstanceValid(_battleChestWindow))
+        {
+            _battleChestWindow.GetParent()?.RemoveChild(_battleChestWindow);
+            _battleChestWindow.QueueFree();
+        }
+        _battleChestWindow = null;
+        _chestOpenCursor = null;
+        _chestLeaveCursor = null;
+    }
+
+    /// <summary>Opens the retail post-battle treasure chest prompt (<c>SCUS_972.03 0x002E35BC</c>) above the 3D Battle Treasure Chest.</summary>
+    public void OpenBattleChestPrompt()
+    {
+        if (_statusLayer is null || _content is null || Battle is null) return;
+        DismissEncounterShatter();
+        DismissResultsWindow();
+        DismissBattleChestWindow();
+        _battleChestSelectedOpen = true;
+        if (_victoryChestMesh3D is not null && _victoryChestFrames.Length > 0)
+        {
+            _victoryChestMesh3D.Visible = true;
+            _victoryChestMesh3D.Mesh = _victoryChestFrames[0];
+        }
+        string promptText = _content.Executable is { BattleChestPrompts.Count: >= 3 }
+            ? _content.Executable.BattleChestPrompts[0] : "You find a treasure chest.";
+        string openText = _content.Executable is { BattleChestPrompts.Count: >= 3 }
+            ? _content.Executable.BattleChestPrompts[1] : "Open";
+        string leaveText = _content.Executable is { BattleChestPrompts.Count: >= 3 }
+            ? _content.Executable.BattleChestPrompts[2] : "Leave";
+        FontFile? face = _content.CreateGodotFont(Wild3FontFace.Main24);
+
+        var root = new Control { Name = "BattleChestWindow", Size = new Vector2(640f, 448f), MouseFilter = MouseFilterEnum.Ignore, ZIndex = 8 };
+        var box = new Panel { Position = new Vector2(140f, 252f), Size = new Vector2(360f, 128f), MouseFilter = MouseFilterEnum.Ignore };
+        box.AddThemeStyleboxOverride("panel", new StyleBoxFlat
+        {
+            BgColor = StatusTan, BorderColor = StatusEdge,
+            BorderWidthLeft = 2, BorderWidthTop = 2, BorderWidthRight = 2, BorderWidthBottom = 2,
+        });
+        if (_resultsStripes is not null)
+            box.AddChild(new TextureRect
+            {
+                Texture = ImageTexture.CreateFromImage(_resultsStripes), StretchMode = TextureRect.StretchModeEnum.Tile,
+                Position = new Vector2(2f, 2f), Size = new Vector2(356f, 124f), MouseFilter = MouseFilterEnum.Ignore,
+            });
+        box.AddChild(new ColorRect { Color = StatusEdge, Position = new Vector2(2f, 2f), Size = new Vector2(356f, 4f), MouseFilter = MouseFilterEnum.Ignore });
+        root.AddChild(box);
+
+        Label ChestText(string text, float x, float y, float w, Color col, int sz = 18)
+        {
+            var l = new Label { Text = text, Position = new Vector2(x, y), Size = new Vector2(w, sz + 8f), MouseFilter = MouseFilterEnum.Ignore };
+            if (face is not null) l.AddThemeFontOverride("font", face);
+            l.AddThemeFontSizeOverride("font_size", sz);
+            l.AddThemeColorOverride("font_color", col);
+            root.AddChild(l);
+            return l;
+        }
+        Label titleLbl = ChestText(promptText, 160f, 266f, 320f, StatusInk, 19);
+        titleLbl.Name = "BattleChestPromptLabel";
+        ChestText(openText, 212f, 304f, 120f, Color.Color8(3, 63, 0), 19);
+        ChestText(leaveText, 368f, 304f, 120f, StatusInk, 19);
+
+        if (_bevelCursorTex is not null)
+        {
+            _chestOpenCursor = new TextureRect { Name = "ChestOpenCursor", Texture = _bevelCursorTex, Position = new Vector2(184f, 306f), Size = new Vector2(20f, 20f), ExpandMode = TextureRect.ExpandModeEnum.IgnoreSize, StretchMode = TextureRect.StretchModeEnum.KeepAspectCentered, MouseFilter = MouseFilterEnum.Ignore };
+            _chestLeaveCursor = new TextureRect { Name = "ChestLeaveCursor", Texture = _bevelCursorTex, Position = new Vector2(340f, 306f), Size = new Vector2(20f, 20f), ExpandMode = TextureRect.ExpandModeEnum.IgnoreSize, StretchMode = TextureRect.StretchModeEnum.KeepAspectCentered, MouseFilter = MouseFilterEnum.Ignore };
+            root.AddChild(_chestOpenCursor);
+            root.AddChild(_chestLeaveCursor);
+        }
+        if (_content.LoadButtonPromptTexture(Wild3ButtonPrompt.Circle) is { } circTex)
+            root.AddChild(new TextureRect { Texture = circTex, Position = new Vector2(160f, 348f), Size = new Vector2(38f, 16f), ExpandMode = TextureRect.ExpandModeEnum.IgnoreSize, StretchMode = TextureRect.StretchModeEnum.KeepAspectCentered, TextureFilter = TextureFilterEnum.Nearest, MouseFilter = MouseFilterEnum.Ignore });
+        ChestText("Select", 204f, 344f, 120f, Color.Color8(3, 63, 0), 15);
+
+        _statusLayer.AddChild(root);
+        _battleChestWindow = root;
+        UpdateBattleChestCursorVisuals();
+        PlayBattleUiSfx(Wild3Executable.UiWindowOpenSfxId);
+    }
+
+    private void UpdateBattleChestCursorVisuals()
+    {
+        if (_chestOpenCursor is not null) _chestOpenCursor.Visible = _battleChestSelectedOpen;
+        if (_chestLeaveCursor is not null) _chestLeaveCursor.Visible = !_battleChestSelectedOpen;
+    }
+
+    /// <summary>Executes Open or Leave on the active retail Battle Treasure Chest and transitions cleanly into Battle Results.</summary>
+    public Wild3BattleChestOutcome? ResolveInteractiveBattleChest(bool open)
+    {
+        if (Battle is not { } battle) return null;
+        Wild3BattleChestOutcome outcome = battle.ResolveBattleChest(open, -1, _content.Executable);
+        DismissBattleChestWindow();
+        if (!open)
+        {
+            PlayBattleUiSfx(Wild3Executable.UiCancelSfxId);
+        }
+        else if (!outcome.HadTrap || outcome.Disarmed)
+        {
+            PlayBattleUiSfx(Wild3Executable.ItemGetSfxId);
+        }
+        else
+        {
+            PlayBattleUiSfx(Wild3Executable.UiErrorSfxId);
+            if (_victoryChestMesh3D is not null && _impactBurst3D is not null)
+            {
+                _impactBurst3D.Position = _victoryChestMesh3D.Position + new Vector3(0f, 3.0f, 0f);
+                _impactBurst3D.Visible = true;
+                _impactBurstTimer = 0.55f;
+            }
+        }
+        _logLabel.Text = outcome.Notice;
+        ShowResultsPage(1);
+        RefreshView();
+        return outcome;
+    }
+
     private void DismissResultsWindow()
     {
+        DismissBattleChestWindow();
         if (_resultsWindow is not null && GodotObject.IsInstanceValid(_resultsWindow))
         {
             _resultsWindow.GetParent()?.RemoveChild(_resultsWindow);
@@ -1273,6 +1400,12 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                 }
             // no item: the longplay's list reads "Nothing" (1402 s), in the item names' column
             if (row == 0) Text("Nothing", 296f, 98f, 150f, StatusInk, false, 17);
+            if (battle.LastBattleChestOutcome is { Notice.Length: > 0 } chestOutcome)
+            {
+                Color chestCol = !chestOutcome.Opened || !chestOutcome.HadTrap || chestOutcome.Disarmed ? green : Color.Color8(165, 32, 24);
+                Label chestLbl = Text(chestOutcome.Notice, 80f, 266f, 270f, chestCol, true, 14);
+                chestLbl.Name = "ResultsChestNotice";
+            }
             if (_content.LoadButtonPromptTexture(Wild3ButtonPrompt.Circle) is { } nextBtnTex)
                 root.AddChild(new TextureRect { Name = "ResultsCirclePrompt", Texture = nextBtnTex, Position = new Vector2(356f, 258f), Size = new Vector2(38f, 16f), ExpandMode = TextureRect.ExpandModeEnum.IgnoreSize, StretchMode = TextureRect.StretchModeEnum.KeepAspectCentered, TextureFilter = TextureFilterEnum.Nearest, MouseFilter = MouseFilterEnum.Ignore });
             else
@@ -3007,7 +3140,11 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
         bool? formationBoss = formationId is { } fid && _content.Executable is { } fExe
             ? fExe.FormationIsBoss(fid) || fExe.FormationEscapeBlocked(fid)
             : null;
-        Battle = new Wild3Battle(formationId ?? monsterIds[0], _content.World, enemies, isBossBattle: formationBoss, initiative: initiative, actions: _content.Executable?.Actions, mediumStatBonuses: _content.Executable?.MediumStatBonuses, catalog: _content.Catalog);
+        int chestTrapId = formationId is { } fidTrap && _content.Executable is { } fExeTrap
+            ? fExeTrap.FormationChestTrapMask(fidTrap) : 0;
+        int chestTrapRate = formationId is { } fidRate && _content.Executable is { } fExeRate
+            ? fExeRate.FormationChestTrapRate(fidRate) : 0;
+        Battle = new Wild3Battle(formationId ?? monsterIds[0], _content.World, enemies, isBossBattle: formationBoss, initiative: initiative, actions: _content.Executable?.Actions, mediumStatBonuses: _content.Executable?.MediumStatBonuses, catalog: _content.Catalog, chestTrapId: chestTrapId, chestTrapRate: chestTrapRate);
         BattleCamera = formationId is { } idForCamera ? _content.Executable?.FormationCamera(idForCamera) ?? 0 : 0;
         _battleCameraTurn = 0f;
         _activeMember = 0;
@@ -3809,6 +3946,38 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
         }
         if (Battle.Outcome != Wild3BattleOutcome.Ongoing)
         {
+            if (Battle.Outcome == Wild3BattleOutcome.Victory && BattleChestPromptOpen)
+            {
+                if (@event.IsActionPressed("ps_left") || @event.IsActionPressed("ps_up"))
+                {
+                    _battleChestSelectedOpen = true;
+                    UpdateBattleChestCursorVisuals();
+                    PlayBattleUiSfx(Wild3Executable.UiCursorSfxId);
+                    GetViewport().SetInputAsHandled();
+                    return;
+                }
+                if (@event.IsActionPressed("ps_right") || @event.IsActionPressed("ps_down"))
+                {
+                    _battleChestSelectedOpen = false;
+                    UpdateBattleChestCursorVisuals();
+                    PlayBattleUiSfx(Wild3Executable.UiCursorSfxId);
+                    GetViewport().SetInputAsHandled();
+                    return;
+                }
+                if (@event.IsActionPressed("ps_circle") || @event.IsActionPressed("ps_start"))
+                {
+                    ResolveInteractiveBattleChest(_battleChestSelectedOpen);
+                    GetViewport().SetInputAsHandled();
+                    return;
+                }
+                if (@event.IsActionPressed("ps_cross"))
+                {
+                    ResolveInteractiveBattleChest(false);
+                    GetViewport().SetInputAsHandled();
+                    return;
+                }
+                return;
+            }
             if (Battle.Outcome == Wild3BattleOutcome.Victory && _resultsPage == 1
                 && (@event.IsActionPressed("ps_circle") || @event.IsActionPressed("ps_cross") || @event.IsActionPressed("ps_start")))
             {
@@ -6028,9 +6197,15 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
             }
             if (battle.Outcome == Wild3BattleOutcome.Victory)
             {
-                // retail ends a won battle in its Results window, not a banner
+                // retail ends a won battle with a trapped-chest prompt (when spawned) before the Results window
                 _outcomeBanner.Visible = false;
-                if (_resultsPage == 0) ShowResultsPage(1);
+                if (_resultsPage == 0 && !BattleChestPromptOpen)
+                {
+                    if (RoundQueueMode && battle.HasPendingBattleChest)
+                        OpenBattleChestPrompt();
+                    else
+                        ShowResultsPage(1);
+                }
                 ApplyOutcomeAccent(new Color(1.0f, 0.88f, 0.38f));
                 if (_outcomeHeading is not null) _outcomeHeading.Text = $"VICTORY!   [Grade {battle.BattleGrade}]";
                 _outcomeBannerLabel.Modulate = new Color(0.95f, 0.96f, 1.0f);
