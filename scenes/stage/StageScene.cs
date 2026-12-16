@@ -206,6 +206,9 @@ public partial class StageScene : Node3D
                     mat.Transparency = BaseMaterial3D.TransparencyEnum.AlphaScissor;
                     mat.AlphaScissorThreshold = 0.25f;
                 }
+                if (!_stageTextureMaterials.TryGetValue(part.TextureIndex, out List<StandardMaterial3D>? matList))
+                    _stageTextureMaterials[part.TextureIndex] = matList = [];
+                matList.Add(mat);
             }
             am.SurfaceSetMaterial(surfIdx++, mat);
         }

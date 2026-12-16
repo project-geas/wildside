@@ -185,7 +185,7 @@ public sealed class Wild3PackedBlock
     {
         expanded = [];
         consumedBytes = 0;
-        if (ExpandedSize == 0 || Stored.Length <= SizeBytes) return false;
+        if (ExpandedSize == 0 || ExpandedSize > 16 * 1024 * 1024 || Stored.Length <= SizeBytes) return false;
         byte[] ring = new byte[WindowBytes];
         byte[] expansion = new byte[ExpandedSize];
         int source = SizeBytes;

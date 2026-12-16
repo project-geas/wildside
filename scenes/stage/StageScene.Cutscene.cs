@@ -99,6 +99,8 @@ public partial class StageScene
     private readonly Dictionary<int, Node3D> _scriptActors = new();
     // each script NPC's animation frames, decoded from the model its definition's slot names
     private readonly Dictionary<Node3D, ArrayMesh[]> _scriptNpcFrames = new();
+    private readonly Dictionary<int, int> _scriptActorAnimId = new();
+    private readonly Dictionary<int, List<StandardMaterial3D>> _stageTextureMaterials = new();
     private readonly Dictionary<int, ActiveActorTrack> _actorTracks = new();
     private readonly List<ScrollingPropState> _scrollingProps = [];
     private readonly List<(int Child, int Parent, int Slot)> _attachedActors = [];
@@ -272,6 +274,8 @@ public partial class StageScene
         }
         _scriptActors.Clear();
         _scriptNpcFrames.Clear();
+        _scriptActorAnimId.Clear();
+        _stageTextureMaterials.Clear();
         _scriptNpcModels.Clear();
         _actorLight.Clear();
         _actorLevel = Colors.White;
@@ -1120,13 +1124,21 @@ public partial class StageScene
                 }
                 return;
             }
+            int clip = _actorTracks.TryGetValue(actorId, out ActiveActorTrack? dTrack) && dTrack.CurrentAnim > 0
+                ? dTrack.CurrentAnim
+                : (_scriptActorAnimId.TryGetValue(actorId, out int sa) ? sa : (_eventVm?.ActorAnimationId(actorId) ?? 0));
             ArrayMesh[] frames = walking
                 ? _content.LoadDrifterWalkFrames(partyIndex)
-                : _content.LoadDrifterIdleFrames(partyIndex);
+                : (clip > 0 ? _content.LoadDrifterStageAnimFrames(partyIndex, clip) : _content.LoadDrifterIdleFrames(partyIndex));
             if (frames.Length > 0)
             {
-                int idx = (int)(_cutsceneClock * (walking ? 12f : 6f)) % frames.Length;
-                if (!ReferenceEquals(mi.Mesh, frames[idx])) mi.Mesh = frames[idx];
+                int idx = (int)(_cutsceneClock * (walking ? 12f : (clip > 0 ? 8f : 6f))) % frames.Length;
+                if (!ReferenceEquals(mi.Mesh, frames[idx]))
+                {
+                    mi.Mesh = frames[idx];
+                    Color own = _actorLight.TryGetValue(actorId, out Color held) ? held : Colors.White;
+                    if (own * _actorLevel != Colors.White) LightActor(node, own * _actorLevel);
+                }
             }
         }
         else if (node.GetNodeOrNull<MeshInstance3D>("NpcMesh") is { } npcMi && _scriptNpcFrames.TryGetValue(node, out ArrayMesh[]? frames))
@@ -1327,6 +1339,17 @@ public partial class StageScene
                 ticks++;
             }
             if (_vmHookTickAccum > Ps2FrameSeconds * 4f) _vmHookTickAccum = 0f;
+            if (_stageTextureMaterials.Count > 0)
+            {
+                foreach (KeyValuePair<int, List<StandardMaterial3D>> kv in _stageTextureMaterials)
+                {
+                    (short u, short v) = _eventVm.TextureUvOffset(kv.Key);
+                    if (u == 0 && v == 0) continue;
+                    var offset = new Vector3(u / 4096f, v / 4096f, 0f);
+                    foreach (StandardMaterial3D mat in kv.Value)
+                        if (GodotObject.IsInstanceValid(mat)) mat.Uv1Offset = offset;
+                }
+            }
         }
 
         // Tick camera keyframe track (hook 2082) or apply field-mode camera quake (hook 2037).
@@ -1412,7 +1435,9 @@ public partial class StageScene
     {
         Node3D? node = ResolveOrSpawnScriptActor(anim.Actor);
         if (node is null) return;
-        bool walking = (anim.AnimationId & 0xFF) is 1 or 2;
+        int clip = anim.AnimationId & 0xFF;
+        _scriptActorAnimId[anim.Actor] = clip;
+        bool walking = clip == 1;
         UpdateScriptActorMeshAnimation(anim.Actor, node, walking);
     }
 

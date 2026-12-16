@@ -837,6 +837,8 @@ public partial class RetailContent : Node
     private readonly ArrayMesh[]?[] _monsterSpecialFrames = new ArrayMesh[]?[512];
     private readonly ArrayMesh[]?[] _guardianSummonFrames = new ArrayMesh[]?[12];
     private readonly ArrayMesh[]?[] _drifterToolFrames = new ArrayMesh[]?[4];
+    private readonly Dictionary<(int Drifter, int AnimId), ArrayMesh[]> _drifterStageAnimCache = [];
+    private byte[]? _cachedStgAnmBytes;
     private readonly ArrayMesh[]?[] _stgObjFrames = new ArrayMesh[]?[15];
 
     /// <summary>
@@ -1327,6 +1329,54 @@ public partial class RetailContent : Node
     }
 
     /// <summary>
+    /// Decodes any of the 178 retail field/cutscene Drifter animations (<c>animId</c> in <c>0..46</c>, 47-slot stride
+    /// per Drifter) from <c>SYS/J00.BIN</c> driven by <c>STG/STGANM.BIN</c> (<c>Op 0x15</c> / <c>Hook 2096</c>).
+    /// </summary>
+    public ArrayMesh[] LoadDrifterStageAnimFrames(int drifterIndex, int animId)
+    {
+        if (drifterIndex < 0 || drifterIndex > 3) return [];
+        int slot = animId & 0xFF;
+        if (slot == 0) return LoadDrifterIdleFrames(drifterIndex);
+        if (slot == 1) return LoadDrifterWalkFrames(drifterIndex);
+        if (slot == 4) return LoadDrifterRunFrames(drifterIndex);
+        if (slot == 5) return LoadDrifterToolFrames(drifterIndex);
+        if (slot < 0 || slot >= Wild3AnimationArchive.DrifterTrackStride) return LoadDrifterIdleFrames(drifterIndex);
+        if (_drifterStageAnimCache.TryGetValue((drifterIndex, slot), out ArrayMesh[]? cached)) return cached;
+
+        ArrayMesh? baseMesh = LoadDrifterMesh(drifterIndex);
+        if (baseMesh is null || StageAnimations is not { } anims) return [];
+        string animPath = Path.Combine(GlobalRoot, RetailInstallation.DiscFolder, Wild3AnimationArchive.StageAnimFile);
+        string j00Path = Path.Combine(GlobalRoot, RetailInstallation.DiscFolder, "SYS", "J00.BIN");
+        if (!File.Exists(animPath) || !File.Exists(j00Path)) return LoadDrifterIdleFrames(drifterIndex);
+        _cachedStgAnmBytes ??= File.ReadAllBytes(animPath);
+
+        int pairIdx = drifterIndex * Wild3AnimationArchive.DrifterTrackStride + slot;
+        if (!anims.TryReadPackedTrack(_cachedStgAnmBytes, pairIdx, out byte[] packedAnim, out int totalFrames))
+        {
+            ArrayMesh[] fallback = LoadDrifterIdleFrames(drifterIndex);
+            _drifterStageAnimCache[(drifterIndex, slot)] = fallback;
+            return fallback;
+        }
+
+        Material? sharedMat = baseMesh.SurfaceGetMaterial(0);
+        int sampleCount = totalFrames <= 2 ? 1 : Math.Clamp(totalFrames / 6, 4, 10);
+        var frames = new List<ArrayMesh>(sampleCount);
+        using FileStream jStream = File.OpenRead(j00Path);
+        for (int f = 0; f < sampleCount; f++)
+        {
+            float sampleFrame = sampleCount > 1 ? 1f + (f * (totalFrames - 1f) / sampleCount) : 0f;
+            if (Wild3MonsterArchive.DecodeJ00DrifterModel(jStream, drifterIndex, packedAnim, sampleFrame) is not { } m
+                || m.Vertices.Length == 0 || m.Indices.Length == 0)
+                continue;
+            frames.Add(BuildDrifterArrayMesh(m, sharedMat));
+        }
+        ArrayMesh[] result = frames.Count > 0 ? frames.ToArray() : LoadDrifterIdleFrames(drifterIndex);
+        if (_drifterStageAnimCache.Count >= 96) _drifterStageAnimCache.Clear();
+        _drifterStageAnimCache[(drifterIndex, slot)] = result;
+        return result;
+    }
+
+    /// <summary>
     /// Decodes an 8-frame retail skeletal animation for one of the 15 rigged objects in <c>STG/STGOBJ.BIN</c>
     /// (entries 7..11 hold the 18–23 bone rigged mounts and field objects).
     /// </summary>
@@ -1782,6 +1832,8 @@ public partial class RetailContent : Node
         _battleMaps.Clear();
         _sliceNpcMeshes.Clear();
         _sliceNpcFrames.Clear();
+        _drifterStageAnimCache.Clear();
+        _cachedStgAnmBytes = null;
         _sliceTextures.Clear();
         _meshJoints.Clear();
         _virginiaSeatedMesh = null;
