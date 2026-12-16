@@ -680,6 +680,54 @@ public partial class RetailContent : Node
     public ImageTexture? LoadBattleFirePillarSheet() =>
         _battleFirePillarTex ??= Load4BppBattleEffectSheet(Wild3BattleEffectArchive.BattleFirePillarSlot);
 
+    /// <summary>Loads the retail 256×256 8bpp Battle Glow / Light Aura sheet (<c>BTL/BTLANM.BIN</c> Slice 0 Slot <c>3</c>).</summary>
+    public ImageTexture? LoadBattleGlowLightSheet() =>
+        _battleGlowLightTex ??= Load8BppBattleEffectSheet(Wild3BattleEffectArchive.BattleGlowLightSlot, luminanceAlpha: true);
+
+    /// <summary>Loads the retail 256×256 8bpp Battle Sky / Ice / Water VFX sheet (<c>BTL/BTLANM.BIN</c> Slice 0 Slot <c>12</c>).</summary>
+    public ImageTexture? LoadBattleSkyIceSheet() =>
+        _battleSkyIceTex ??= Load8BppBattleEffectSheet(Wild3BattleEffectArchive.BattleSkyIceSlot, luminanceAlpha: true);
+
+    private ImageTexture? Load8BppBattleEffectSheet(int headerSlot, bool luminanceAlpha)
+    {
+        if (BattleEffects is not { } eff) return null;
+        int entryIdx = -1;
+        for (int i = 0; i < eff.Textures.Count; i++)
+            if (eff.Textures[i].HeaderSlot == headerSlot) { entryIdx = i; break; }
+        if (entryIdx < 0) return null;
+        string path = Path.Combine(GlobalRoot, RetailInstallation.DiscFolder, Wild3BattleEffectArchive.BattleEffectFile);
+        if (!File.Exists(path)) return null;
+        using FileStream stream = File.OpenRead(path);
+        if (eff.DecodeTexture(stream, entryIdx) is not { } tex) return null;
+        byte[] rgba = tex.RgbaPixels;
+        if (luminanceAlpha)
+        {
+            rgba = (byte[])rgba.Clone();
+            for (int i = 0; i < rgba.Length; i += 4)
+            {
+                int luma = Math.Max(rgba[i], Math.Max(rgba[i + 1], rgba[i + 2]));
+                rgba[i + 3] = (byte)Math.Clamp(luma * 3 / 2, 0, 255);
+            }
+        }
+        return CreateRgbaTexture(tex.Width, tex.Height, rgba);
+    }
+
+    /// <summary>
+    /// Loads one of the four 128×128 8bpp system overlay/sketch sheets from <c>SYS/SYS.BIN</c>
+    /// (<see cref="Wild3SysArchive.GrainNoiseBlock"/>, <see cref="Wild3SysArchive.ToonRampBlock"/>,
+    /// <see cref="Wild3SysArchive.SketchMaskBlock"/>, <see cref="Wild3SysArchive.HalftoneSketchBlock"/>).
+    /// </summary>
+    public ImageTexture? LoadSystemOverlaySheet(int blockIndex)
+    {
+        if (_sysOverlaySheets.TryGetValue(blockIndex, out ImageTexture? cached)) return cached;
+        if (SysArchive is not { } sys) return null;
+        if (blockIndex < Wild3SysArchive.GrainNoiseBlock || blockIndex > Wild3SysArchive.HalftoneSketchBlock) return null;
+        byte[] rgba = sys.DecodeSystemOverlaySheetRgba(blockIndex);
+        ImageTexture tex = CreateRgbaTexture(Wild3SysArchive.OverlaySheetSize, Wild3SysArchive.OverlaySheetSize, rgba);
+        _sysOverlaySheets[blockIndex] = tex;
+        return tex;
+    }
+
     private ImageTexture? Load4BppBattleEffectSheet(int headerSlot)
     {
         if (BattleEffects is not { } eff) return null;
@@ -1048,6 +1096,9 @@ public partial class RetailContent : Node
     private ImageTexture? _battleGuardMuzzleTex;
     private ImageTexture? _battleGunsmokeTex;
     private ImageTexture? _battleFirePillarTex;
+    private ImageTexture? _battleGlowLightTex;
+    private ImageTexture? _battleSkyIceTex;
+    private readonly Dictionary<int, ImageTexture?> _sysOverlaySheets = [];
     private readonly Dictionary<int, Wild3SpriteAnimBank?> _battleSpriteBanks = [];
     private readonly ImageTexture?[] _battleChestTex = new ImageTexture?[4];
     private ArrayMesh[]? _battleChestFrames;
@@ -2377,6 +2428,9 @@ public partial class RetailContent : Node
         _battleGuardMuzzleTex = null;
         _battleGunsmokeTex = null;
         _battleFirePillarTex = null;
+        _battleGlowLightTex = null;
+        _battleSkyIceTex = null;
+        _sysOverlaySheets.Clear();
         _battleSpriteBanks.Clear();
         Array.Clear(_battleChestTex);
         _battleChestFrames = null;

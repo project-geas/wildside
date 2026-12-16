@@ -1410,6 +1410,16 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
         _gunsmokeBank is { Quads.Count: >= 16 } && _firePillarBank is { Quads.Count: >= 8 }
         && _content?.LoadBattleGunsmokeSheet() is not null && _content?.LoadBattleFirePillarSheet() is not null;
 
+    private Sprite3D? _glowLight3D;
+    private float _glowLightTimer;
+    private Sprite3D? _skyIce3D;
+    private float _skyIceTimer;
+
+    /// <summary>True when both 256×256 8bpp <c>BTL/BTLANM.BIN</c> Slice 0 sheets (<c>Slot 3</c> Glow/Light and <c>Slot 12</c> Sky/Ice) are wired into 3D battle VFX.</summary>
+    public bool HasRetailGlowAndIceVfx =>
+        _glowLight3D is not null && _skyIce3D is not null
+        && _content?.LoadBattleGlowLightSheet() is not null && _content?.LoadBattleSkyIceSheet() is not null;
+
     /// <summary>True if any party member's status column is currently flashing the <c>FORCE LEVEL UP !</c> banner.</summary>
     public bool AnyForceLevelUpBannerVisible
     {
@@ -1841,6 +1851,32 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
             Visible = false,
         };
         _arenaSubViewport.AddChild(_firePillar3D);
+        ImageTexture? glowLightTex = _content.LoadBattleGlowLightSheet();
+        _glowLight3D = new Sprite3D
+        {
+            Name = "RetailBattleGlowLight3D",
+            Texture = glowLightTex ?? defaultAnmVfxTex,
+            PixelSize = 0.045f,
+            Billboard = BaseMaterial3D.BillboardModeEnum.Enabled,
+            Shaded = false,
+            Transparent = true,
+            Modulate = new Color(1.0f, 0.96f, 0.72f, 0.92f),
+            Visible = false,
+        };
+        _arenaSubViewport.AddChild(_glowLight3D);
+        ImageTexture? skyIceTex = _content.LoadBattleSkyIceSheet();
+        _skyIce3D = new Sprite3D
+        {
+            Name = "RetailBattleSkyIce3D",
+            Texture = skyIceTex ?? defaultAnmVfxTex,
+            PixelSize = 0.045f,
+            Billboard = BaseMaterial3D.BillboardModeEnum.Enabled,
+            Shaded = false,
+            Transparent = true,
+            Modulate = new Color(0.76f, 0.94f, 1.0f, 0.92f),
+            Visible = false,
+        };
+        _arenaSubViewport.AddChild(_skyIce3D);
         _partySpellAura3D = new Sprite3D
         {
             Name = "PartySpellAura3D",
@@ -2355,6 +2391,10 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
         if (_guardShield3D is not null) _guardShield3D.Visible = false;
         if (_gunsmoke3D is not null) _gunsmoke3D.Visible = false;
         if (_firePillar3D is not null) _firePillar3D.Visible = false;
+        if (_glowLight3D is not null) _glowLight3D.Visible = false;
+        if (_skyIce3D is not null) _skyIce3D.Visible = false;
+        _glowLightTimer = 0f;
+        _skyIceTimer = 0f;
         for (int fi = 0; fi < _statusForce.Count && fi < _content.World.Party.Count; fi++)
         {
             _statusForce[fi].Level = _content.World.Party[fi].ForceLevel;
@@ -2772,7 +2812,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                     string affTag = battle.LastElementalAffinity == Wild3Affinity.Weak ? " WEAK!" : battle.LastElementalAffinity == Wild3Affinity.Resist ? " RESIST" : "";
                     ShowDamagePopup($"-{sumDmg} {gName.ToUpperInvariant()}{affTag}", new Color(1f, 0.98f, 0.75f));
                     TriggerGuardianSummonFx(gName, medId, sumDmg);
-                    if (medId == 1) TriggerFirePillarFx(_selectedEnemy >= 0 && _selectedEnemy < _enemyMeshes3D.Count ? _enemyMeshes3D[_selectedEnemy].Position : new Vector3(0f, 0f, EnemyLine));
+                    TriggerElementalSheetFx(Wild3Catalog.GuardianElement(medId), isHeal: false, _selectedEnemy >= 0 && _selectedEnemy < _enemyMeshes3D.Count ? _enemyMeshes3D[_selectedEnemy].Position : new Vector3(0f, 0f, EnemyLine));
                     PlayBattleSfx(0x2007);
                     string sumLog = $"{actor.Name} summons {gName} for {sumDmg}{affTag}!";
                     if (battle.Outcome == Wild3BattleOutcome.Victory) _logLabel.Text = FormatVictoryText(sumLog);
@@ -2816,7 +2856,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                             ? _cfPartyPos[Math.Clamp(DrifterMeshIndex(actor.Name), 0, 3)]
                             : (_selectedEnemy >= 0 && _selectedEnemy < _enemyMeshes3D.Count ? _enemyMeshes3D[_selectedEnemy].Position : new Vector3(0f, 0f, EnemyLine));
                         TriggerRetailActionVfx(immediateArcId, immediateVfxPos);
-                        if (!res.IsHeal && spell.Element == Wild3Element.Fire) TriggerFirePillarFx(immediateVfxPos);
+                        TriggerElementalSheetFx(spell.Element, res.IsHeal, immediateVfxPos);
                         if (battle.Outcome == Wild3BattleOutcome.Victory) _logLabel.Text = FormatVictoryText(res.Summary);
                         else { EnsureLivingTarget(); CounterAttack(res.Summary); AdvanceMember(); }
                     }
@@ -3699,12 +3739,13 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                             ShowProjectedPopup(healPop, new Color(0.35f, 0.96f, 0.55f), healPos);
                             PlayActionSfx(arcanaActionId, fallbackBattleSfx: 0x2006);
                             TriggerRetailActionVfx(arcanaActionId, healPos);
+                            TriggerElementalSheetFx(spell.Element, isHeal: true, healPos);
                         }
                         else if (res.Magnitude > 0)
                         {
                             PlayActionSfx(arcanaActionId, fallbackBattleSfx: 0x2006);
                             TriggerRetailActionVfx(arcanaActionId, tPos);
-                            if (spell.Element == Wild3Element.Fire) TriggerFirePillarFx(tPos);
+                            TriggerElementalSheetFx(spell.Element, isHeal: false, tPos);
                             TriggerEnemyHitFx(tgt, res.Magnitude, battle.LastElementalAffinity == Wild3Affinity.Weak, res.Summary);
                         }
                         else
@@ -3735,7 +3776,9 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                         TriggerGuardianSummonFx(gName, Math.Max(0, mId), battle.LastSummonHealedParty ? 0 : dmg);
                         if (battle.LastSummonHealedParty)
                         {
-                            ShowProjectedPopup($"+{dmg} HP ({gName.ToUpperInvariant()})", new Color(0.35f, 0.96f, 0.55f), _cfPartyPos[Math.Clamp(DrifterMeshIndex(actor.Name), 0, 3)]);
+                            Vector3 healPartyPos = _cfPartyPos[Math.Clamp(DrifterMeshIndex(actor.Name), 0, 3)];
+                            ShowProjectedPopup($"+{dmg} HP ({gName.ToUpperInvariant()})", new Color(0.35f, 0.96f, 0.55f), healPartyPos);
+                            TriggerGlowLightFx(healPartyPos, new Color(0.55f, 1.0f, 0.68f, 0.92f));
                             PlayBattleSfx(1);
                             _logLabel.Text = $"{actor.Name} summons {gName} (+{dmg} total party HP)!";
                         }
@@ -3749,7 +3792,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                         else
                         {
                             string summary = $"{actor.Name} summons {gName} for {dmg}!";
-                            if (mId == 1) TriggerFirePillarFx(tPos);
+                            TriggerElementalSheetFx(Wild3Catalog.GuardianElement(mId), isHeal: false, tPos);
                             if (dmg > 0) TriggerEnemyHitFx(tgt, dmg, true, summary);
                             else _logLabel.Text = summary;
                         }
@@ -4132,6 +4175,36 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
         _firePillar3D.Position = worldPos + new Vector3(0f, 5.5f, 0f);
         _firePillar3D.Visible = true;
         _firePillarTimer = 0.55f;
+    }
+
+    private void TriggerGlowLightFx(Vector3 worldPos, Color? tint = null)
+    {
+        if (_glowLight3D is null) return;
+        _glowLight3D.Position = worldPos + new Vector3(0f, 4.6f, 0f);
+        _glowLight3D.Modulate = tint ?? new Color(1.0f, 0.96f, 0.72f, 0.92f);
+        _glowLight3D.Scale = new Vector3(0.75f, 0.75f, 0.75f);
+        _glowLight3D.Visible = true;
+        _glowLightTimer = 0.55f;
+    }
+
+    private void TriggerSkyIceFx(Vector3 worldPos, Color? tint = null)
+    {
+        if (_skyIce3D is null) return;
+        _skyIce3D.Position = worldPos + new Vector3(0f, 4.8f, 0f);
+        _skyIce3D.Modulate = tint ?? new Color(0.76f, 0.94f, 1.0f, 0.92f);
+        _skyIce3D.Scale = new Vector3(0.75f, 0.75f, 0.75f);
+        _skyIce3D.Visible = true;
+        _skyIceTimer = 0.55f;
+    }
+
+    private void TriggerElementalSheetFx(Wild3Element element, bool isHeal, Vector3 worldPos)
+    {
+        if (isHeal || element == Wild3Element.Light)
+            TriggerGlowLightFx(worldPos, isHeal ? new Color(0.55f, 1.0f, 0.68f, 0.92f) : new Color(1.0f, 0.96f, 0.72f, 0.92f));
+        else if (element == Wild3Element.Fire)
+            TriggerFirePillarFx(worldPos);
+        else if (element is Wild3Element.Ice or Wild3Element.Water or Wild3Element.Wind)
+            TriggerSkyIceFx(worldPos, element == Wild3Element.Wind ? new Color(0.72f, 1.0f, 0.88f, 0.92f) : new Color(0.74f, 0.92f, 1.0f, 0.92f));
     }
 
     private void TriggerEnemyHitFx(int enemyIdx, int dmg, bool critical, string summary)
@@ -5941,6 +6014,26 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                     _firePillar3D.RegionRect = new Rect2(fq[0].U0, fq[0].V0, Math.Max(1, fq[0].U1 - fq[0].U0), Math.Max(1, fq[0].V1 - fq[0].V0));
             }
             if (_firePillarTimer <= 0f) _firePillar3D.Visible = false;
+        }
+        if (_glowLightTimer > 0f && _glowLight3D is not null)
+        {
+            _glowLightTimer -= dt;
+            float p = 1f - Math.Clamp(_glowLightTimer / 0.55f, 0f, 1f);
+            float sc = 0.75f + p * 0.65f;
+            _glowLight3D.Scale = new Vector3(sc, sc, sc);
+            Color c = _glowLight3D.Modulate;
+            _glowLight3D.Modulate = new Color(c.R, c.G, c.B, Math.Clamp((1f - p) * 1.15f, 0f, 0.95f));
+            if (_glowLightTimer <= 0f) _glowLight3D.Visible = false;
+        }
+        if (_skyIceTimer > 0f && _skyIce3D is not null)
+        {
+            _skyIceTimer -= dt;
+            float p = 1f - Math.Clamp(_skyIceTimer / 0.55f, 0f, 1f);
+            float sc = 0.75f + p * 0.65f;
+            _skyIce3D.Scale = new Vector3(sc, sc, sc);
+            Color c = _skyIce3D.Modulate;
+            _skyIce3D.Modulate = new Color(c.R, c.G, c.B, Math.Clamp((1f - p) * 1.15f, 0f, 0.95f));
+            if (_skyIceTimer <= 0f) _skyIce3D.Visible = false;
         }
         if (_actionVfxTimer > 0f && _actionVfxMesh3D is not null)
         {
