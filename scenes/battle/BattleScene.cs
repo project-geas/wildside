@@ -1395,6 +1395,31 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
 
     /// <summary>True when the retail 4bpp Guard Shield / Muzzle Flash / Tracer sheet (<c>BTL/BTLANM.BIN</c> Slot <c>6</c> + Bank <c>[198]</c>) is loaded.</summary>
     public bool HasRetailGuardMuzzleSheet => _guardMuzzleBank is { Sequences.Count: >= 6 } && _content?.LoadBattleGuardMuzzleSheet() is not null;
+
+    private Sprite3D? _guardShield3D;
+    private float _guardShieldTimer;
+    private Sprite3D? _gunsmoke3D;
+    private float _gunsmokeTimer;
+    private Wild3SpriteAnimBank? _gunsmokeBank;
+    private Sprite3D? _firePillar3D;
+    private float _firePillarTimer;
+    private Wild3SpriteAnimBank? _firePillarBank;
+
+    /// <summary>True when both the 16-frame Gunsmoke (<c>Slot 15/Bank [200]</c>) and 8-frame Blazing Fire Pillar (<c>Slot 27/Bank [201]</c>) VFX banks are loaded.</summary>
+    public bool HasRetailGunsmokeAndFirePillarVfx =>
+        _gunsmokeBank is { Quads.Count: >= 16 } && _firePillarBank is { Quads.Count: >= 8 }
+        && _content?.LoadBattleGunsmokeSheet() is not null && _content?.LoadBattleFirePillarSheet() is not null;
+
+    /// <summary>True if any party member's status column is currently flashing the <c>FORCE LEVEL UP !</c> banner.</summary>
+    public bool AnyForceLevelUpBannerVisible
+    {
+        get
+        {
+            for (int i = 0; i < _statusForce.Count; i++)
+                if (_statusForce[i].ShowFor > 0f) return true;
+            return false;
+        }
+    }
     private MeshInstance3D? _victoryChestMesh3D;
     private ArrayMesh[] _victoryChestFrames = [];
 
@@ -1772,6 +1797,50 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
             Visible = false,
         };
         _arenaSubViewport.AddChild(_bulletTracer3D);
+        _guardShield3D = new Sprite3D
+        {
+            Name = "RetailGuardShield3D",
+            Texture = guardMuzzleTex ?? defaultAnmVfxTex,
+            RegionEnabled = guardMuzzleTex is not null,
+            RegionRect = new Rect2(0, 96, 24, 32),
+            PixelSize = 0.14f,
+            Billboard = BaseMaterial3D.BillboardModeEnum.Enabled,
+            Shaded = false,
+            Transparent = true,
+            Modulate = new Color(0.68f, 0.92f, 1.0f, 0.92f),
+            Visible = false,
+        };
+        _arenaSubViewport.AddChild(_guardShield3D);
+        _gunsmokeBank = _content.LoadBattleSpriteAnimBank(Wild3BattleEffectArchive.BattleGunsmokeBankSlot);
+        ImageTexture? gunsmokeTex = _content.LoadBattleGunsmokeSheet();
+        _gunsmoke3D = new Sprite3D
+        {
+            Name = "RetailGunsmoke3D",
+            Texture = gunsmokeTex ?? defaultAnmVfxTex,
+            RegionEnabled = gunsmokeTex is not null,
+            RegionRect = new Rect2(0, 0, 64, 64),
+            PixelSize = 0.085f,
+            Billboard = BaseMaterial3D.BillboardModeEnum.Enabled,
+            Shaded = false,
+            Transparent = true,
+            Visible = false,
+        };
+        _arenaSubViewport.AddChild(_gunsmoke3D);
+        _firePillarBank = _content.LoadBattleSpriteAnimBank(Wild3BattleEffectArchive.BattleFirePillarBankSlot);
+        ImageTexture? firePillarTex = _content.LoadBattleFirePillarSheet();
+        _firePillar3D = new Sprite3D
+        {
+            Name = "RetailFirePillar3D",
+            Texture = firePillarTex ?? defaultOdtVfxTex,
+            RegionEnabled = firePillarTex is not null,
+            RegionRect = new Rect2(0, 0, 64, 128),
+            PixelSize = 0.095f,
+            Billboard = BaseMaterial3D.BillboardModeEnum.Enabled,
+            Shaded = false,
+            Transparent = true,
+            Visible = false,
+        };
+        _arenaSubViewport.AddChild(_firePillar3D);
         _partySpellAura3D = new Sprite3D
         {
             Name = "PartySpellAura3D",
@@ -2286,6 +2355,19 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
         if (_muzzleFlash3D is not null) _muzzleFlash3D.Visible = false;
         if (_impactBurst3D is not null) _impactBurst3D.Visible = false;
         if (_victoryChestMesh3D is not null) _victoryChestMesh3D.Visible = false;
+        _guardShieldTimer = 0f;
+        _gunsmokeTimer = 0f;
+        _firePillarTimer = 0f;
+        if (_guardShield3D is not null) _guardShield3D.Visible = false;
+        if (_gunsmoke3D is not null) _gunsmoke3D.Visible = false;
+        if (_firePillar3D is not null) _firePillar3D.Visible = false;
+        for (int fi = 0; fi < _statusForce.Count && fi < _content.World.Party.Count; fi++)
+        {
+            _statusForce[fi].Level = _content.World.Party[fi].ForceLevel;
+            _statusForce[fi].ShowFor = 0f;
+            _statusForce[fi].Row.Visible = true;
+            _statusForce[fi].Message.Visible = false;
+        }
         if (_content.LoadStageAnimationTrack(0) is { FrameCount: > 0 } anmTrack)
             _idleAnimCycleSeconds = Math.Clamp(anmTrack.FrameCount / 30f, 0.6f, 4.0f);
         SyncTransportBattleMounts(Battle.World.ActiveTransport);
@@ -2618,6 +2700,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                 if ((battle.HasChargedEnemy || (actor.Hp * 10 <= actor.MaxHp * 4 && actor.Fp >= 25)) && battle.PartyFullGuard(_activeMember))
                 {
                     ShowDamagePopup("FULL GUARD!", new Color(0.45f, 0.94f, 1f));
+                    TriggerGuardShieldFx(_cfPartyPos[Math.Clamp(DrifterMeshIndex(actor.Name), 0, 3)]);
                     PlayBattleSfx(1);
                     CounterAttack($"{actor.Name} activates Full Guard (75% dmg reduction)!");
                 }
@@ -2625,6 +2708,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                 {
                     battle.PartyGuard(_activeMember);
                     ShowDamagePopup("DEFEND +RELOAD", new Color(0.55f, 0.88f, 1f));
+                    TriggerGuardShieldFx(_cfPartyPos[Math.Clamp(DrifterMeshIndex(actor.Name), 0, 3)]);
                     CounterAttack($"{actor.Name} guards (+20 FP)!");
                 }
                 AdvanceMember();
@@ -2694,6 +2778,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                     string affTag = battle.LastElementalAffinity == Wild3Affinity.Weak ? " WEAK!" : battle.LastElementalAffinity == Wild3Affinity.Resist ? " RESIST" : "";
                     ShowDamagePopup($"-{sumDmg} {gName.ToUpperInvariant()}{affTag}", new Color(1f, 0.98f, 0.75f));
                     TriggerGuardianSummonFx(gName, medId, sumDmg);
+                    if (medId == 1) TriggerFirePillarFx(_selectedEnemy >= 0 && _selectedEnemy < _enemyMeshes3D.Count ? _enemyMeshes3D[_selectedEnemy].Position : new Vector3(0f, 0f, EnemyLine));
                     PlayBattleSfx(0x2007);
                     string sumLog = $"{actor.Name} summons {gName} for {sumDmg}{affTag}!";
                     if (battle.Outcome == Wild3BattleOutcome.Victory) _logLabel.Text = FormatVictoryText(sumLog);
@@ -2737,6 +2822,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                             ? _cfPartyPos[Math.Clamp(DrifterMeshIndex(actor.Name), 0, 3)]
                             : (_selectedEnemy >= 0 && _selectedEnemy < _enemyMeshes3D.Count ? _enemyMeshes3D[_selectedEnemy].Position : new Vector3(0f, 0f, EnemyLine));
                         TriggerRetailActionVfx(immediateArcId, immediateVfxPos);
+                        if (!res.IsHeal && spell.Element == Wild3Element.Fire) TriggerFirePillarFx(immediateVfxPos);
                         if (battle.Outcome == Wild3BattleOutcome.Victory) _logLabel.Text = FormatVictoryText(res.Summary);
                         else { EnsureLivingTarget(); CounterAttack(res.Summary); AdvanceMember(); }
                     }
@@ -3468,7 +3554,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                 _drifterClipDuration[meshIdx] = 0.72f;
                 _drifterClipTimer[meshIdx] = 0.72f;
             }
-            if (step.Kind == Wild3BattleCommandKind.Attack || step.Kind == Wild3BattleCommandKind.Gatling || step.Kind == Wild3BattleCommandKind.FinestArts)
+            if (step.Kind is Wild3BattleCommandKind.Attack or Wild3BattleCommandKind.Gatling or Wild3BattleCommandKind.LockOn or Wild3BattleCommandKind.FinestArts)
             {
                 if (_muzzleFlash3D is not null)
                 {
@@ -3476,6 +3562,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                     _muzzleFlash3D.Visible = true;
                     _muzzleFlashTimer = 0.28f;
                 }
+                TriggerGunsmokeFx(aPos + dir * 2.8f + new Vector3(0f, 4.2f, 0f));
                 _bulletTracerFrom = aPos + dir * 2.2f + new Vector3(0f, 4.4f, 0f);
                 _bulletTracerTo = tPos + new Vector3(0f, 4.6f, 0f);
                 _bulletTracerTimer = step.Kind == Wild3BattleCommandKind.Gatling ? 0.42f : 0.22f;
@@ -3623,6 +3710,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                         {
                             PlayActionSfx(arcanaActionId, fallbackBattleSfx: 0x2006);
                             TriggerRetailActionVfx(arcanaActionId, tPos);
+                            if (spell.Element == Wild3Element.Fire) TriggerFirePillarFx(tPos);
                             TriggerEnemyHitFx(tgt, res.Magnitude, battle.LastElementalAffinity == Wild3Affinity.Weak, res.Summary);
                         }
                         else
@@ -3667,6 +3755,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                         else
                         {
                             string summary = $"{actor.Name} summons {gName} for {dmg}!";
+                            if (mId == 1) TriggerFirePillarFx(tPos);
                             if (dmg > 0) TriggerEnemyHitFx(tgt, dmg, true, summary);
                             else _logLabel.Text = summary;
                         }
@@ -3681,7 +3770,11 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                 case Wild3BattleCommandKind.FinestArts:
                 {
                     int dmg = battle.PartyFinestArts(step.ActorIndex, tgt);
-                    if (dmg > 0) TriggerEnemyHitFx(tgt, dmg, true, $"{actor.Name} unleashes FINEST ARTS for {dmg}!");
+                    if (dmg > 0)
+                    {
+                        TriggerFirePillarFx(tPos);
+                        TriggerEnemyHitFx(tgt, dmg, true, $"{actor.Name} unleashes FINEST ARTS for {dmg}!");
+                    }
                     break;
                 }
                 case Wild3BattleCommandKind.DraconicGunblaze:
@@ -3691,6 +3784,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                     {
                         PlayActionSfx(117, fallbackBattleSfx: 0x2007);
                         TriggerRetailActionVfx(117, tPos);
+                        TriggerFirePillarFx(tPos);
                         TriggerEnemyHitFx(tgt, dmg, true, $"{actor.Name} unleashes DRACONIC GUNBLAZE for {dmg}!");
                     }
                     else
@@ -3708,6 +3802,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                         PlayActionSfx(step.Param, fallbackBattleSfx: 0x2006);
                         Vector3 vehVfxPos = vRes.IsHeal || vRes.Magnitude <= 0 ? _cfPartyPos[Math.Clamp(DrifterMeshIndex(actor.Name), 0, 3)] : tPos;
                         TriggerRetailActionVfx(step.Param, vehVfxPos);
+                        if (!vRes.IsHeal && step.Param is 100 or 101 or 102 or 114 or 117) TriggerFirePillarFx(vehVfxPos);
                         if (vRes.IsHeal)
                             ShowProjectedPopup($"+{vRes.Magnitude} HP", new Color(0.35f, 0.96f, 0.55f), _cfPartyPos[Math.Clamp(DrifterMeshIndex(actor.Name), 0, 3)]);
                         else if (vRes.Magnitude > 0)
@@ -3797,11 +3892,15 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                     _logLabel.Text = $"{actor.Name} reloads ARM ({actor.Bullets}/{actor.MaxBullets})!";
                     break;
                 case Wild3BattleCommandKind.Guard:
+                {
                     battle.PartyGuard(step.ActorIndex);
-                    ShowProjectedPopup("DEFEND +RELOAD", new Color(0.55f, 0.88f, 1f), _cfPartyPos[Math.Clamp(DrifterMeshIndex(actor.Name), 0, 3)]);
+                    Vector3 gPos = _cfPartyPos[Math.Clamp(DrifterMeshIndex(actor.Name), 0, 3)];
+                    ShowProjectedPopup("DEFEND +RELOAD", new Color(0.55f, 0.88f, 1f), gPos);
+                    TriggerGuardShieldFx(gPos);
                     PlayBattleSfx(0);
                     _logLabel.Text = $"{actor.Name} defends and raises Force Points!";
                     break;
+                }
                 case Wild3BattleCommandKind.Item:
                 {
                     Vector3 aPos = _cfPartyPos[Math.Clamp(DrifterMeshIndex(actor.Name), 0, 3)];
@@ -3881,6 +3980,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                 case Wild3BattleCommandKind.Escape:
                 {
                     Vector3 escapePosition = _partyDrifters3D[DrifterMeshIndex(actor.Name)].Position;
+                    TriggerGunsmokeFx(escapePosition + new Vector3(0f, 2.5f, 0f));
                     if (battle.PartyEscape(step.ActorIndex))
                     {
                         ShowProjectedPopup("ESCAPED!", new Color(0.55f, 0.90f, 1f), escapePosition);
@@ -4014,6 +4114,30 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
             battle.ClearLastTransformation();
         }
         RefreshView();
+    }
+
+    private void TriggerGuardShieldFx(Vector3 worldPos)
+    {
+        if (_guardShield3D is null) return;
+        _guardShield3D.Position = worldPos + new Vector3(0f, 4.2f, -2.2f);
+        _guardShield3D.Visible = true;
+        _guardShieldTimer = 0.55f;
+    }
+
+    private void TriggerGunsmokeFx(Vector3 worldPos)
+    {
+        if (_gunsmoke3D is null) return;
+        _gunsmoke3D.Position = worldPos;
+        _gunsmoke3D.Visible = true;
+        _gunsmokeTimer = 0.45f;
+    }
+
+    private void TriggerFirePillarFx(Vector3 worldPos)
+    {
+        if (_firePillar3D is null) return;
+        _firePillar3D.Position = worldPos + new Vector3(0f, 5.5f, 0f);
+        _firePillar3D.Visible = true;
+        _firePillarTimer = 0.55f;
     }
 
     private void TriggerEnemyHitFx(int enemyIdx, int dmg, bool critical, string summary)
@@ -5768,6 +5892,42 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                     _muzzleFlash3D.RegionRect = new Rect2(mq[0].U0, mq[0].V0, Math.Max(1, mq[0].U1 - mq[0].U0), Math.Max(1, mq[0].V1 - mq[0].V0));
             }
             if (_muzzleFlashTimer <= 0f) _muzzleFlash3D.Visible = false;
+        }
+        if (_guardShieldTimer > 0f && _guardShield3D is not null)
+        {
+            _guardShieldTimer -= dt;
+            if (_guardMuzzleBank is { } gmShield)
+            {
+                int tick = Math.Max(0, (int)((0.55f - Math.Max(0f, _guardShieldTimer)) * 60f));
+                (bool vis, _, IReadOnlyList<Wild3SpriteAnimQuad> sq) = gmShield.SampleFrame(1, tick);
+                if (vis && sq.Count > 0)
+                    _guardShield3D.RegionRect = new Rect2(sq[0].U0, sq[0].V0, Math.Max(1, sq[0].U1 - sq[0].U0), Math.Max(1, sq[0].V1 - sq[0].V0));
+            }
+            if (_guardShieldTimer <= 0f) _guardShield3D.Visible = false;
+        }
+        if (_gunsmokeTimer > 0f && _gunsmoke3D is not null)
+        {
+            _gunsmokeTimer -= dt;
+            if (_gunsmokeBank is { } gsBank)
+            {
+                int tick = Math.Max(0, (int)((0.45f - Math.Max(0f, _gunsmokeTimer)) * 36f));
+                (bool vis, _, IReadOnlyList<Wild3SpriteAnimQuad> gq) = gsBank.SampleFrame(0, tick);
+                if (vis && gq.Count > 0)
+                    _gunsmoke3D.RegionRect = new Rect2(gq[0].U0, gq[0].V0, Math.Max(1, gq[0].U1 - gq[0].U0), Math.Max(1, gq[0].V1 - gq[0].V0));
+            }
+            if (_gunsmokeTimer <= 0f) _gunsmoke3D.Visible = false;
+        }
+        if (_firePillarTimer > 0f && _firePillar3D is not null)
+        {
+            _firePillarTimer -= dt;
+            if (_firePillarBank is { } fpBank)
+            {
+                int tick = Math.Max(0, (int)((0.55f - Math.Max(0f, _firePillarTimer)) * 28f));
+                (bool vis, _, IReadOnlyList<Wild3SpriteAnimQuad> fq) = fpBank.SampleFrame(0, tick);
+                if (vis && fq.Count > 0)
+                    _firePillar3D.RegionRect = new Rect2(fq[0].U0, fq[0].V0, Math.Max(1, fq[0].U1 - fq[0].U0), Math.Max(1, fq[0].V1 - fq[0].V0));
+            }
+            if (_firePillarTimer <= 0f) _firePillar3D.Visible = false;
         }
         if (_actionVfxTimer > 0f && _actionVfxMesh3D is not null)
         {
