@@ -23,6 +23,8 @@ public sealed class Wild3AnimationArchive
     public const uint BaseAddress = 0x01D00000;
     /// <summary>Retail track stride per playable Drifter in <c>STG/STGANM.BIN</c> (4 Drifters x 47 slots = 188 pairs).</summary>
     public const int DrifterTrackStride = 47;
+    /// <summary>Retail track stride per playable Drifter in <c>STG/OUTANM.BIN</c> (4 Drifters x 8 slots = 32 pairs).</summary>
+    public const int OverworldTrackStride = 8;
 
     /// <summary>All paired animation blocks indexed from the archive's PS2 pointer table.</summary>
     public IReadOnlyList<Wild3AnimationPair> Pairs { get; }
