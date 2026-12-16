@@ -2696,9 +2696,33 @@ public partial class StageScene : Node3D
 
     /// <summary>The formation the standing "!" will fight, drawn when it rises as retail draws it; -1 with none.</summary>
     private int _encounterFormation = -1;
+    private Wild3EncounterInitiative _encounterInitiative = Wild3EncounterInitiative.Normal;
 
     /// <summary>The level of the formation the "!" stands for, 0 with none.</summary>
     public int EncounterFormationLevel => _content.Executable?.FormationLevel(_encounterFormation) ?? 0;
+
+    /// <summary>Current Filgaia Overworld PS2 coordinates (<c>0..25600</c>) mapped from the player's live field position.</summary>
+    public (float WorldX, float WorldZ) CurrentOverworldPs2Position()
+    {
+        if (_field is not null && _field.Actors.TryGetValue("0", out Node3D? stepActor))
+        {
+            float fx = ((12800f + (stepActor.Position.X - _overworldOrigin.X) * 4f) % 25600f + 25600f) % 25600f;
+            float fz = ((8000f + (stepActor.Position.Z - _overworldOrigin.Z) * 4f) % 25600f + 25600f) % 25600f;
+            return (fx, fz);
+        }
+        return (12800f, 8000f);
+    }
+
+    /// <summary>Active Slice 204 Block 4 Filgaia Overworld encounter region (<c>1..51</c>), or <c>-1</c> outside the Overworld.</summary>
+    public int ActiveOverworldEncounterRegion
+    {
+        get
+        {
+            if (!InOverworld || _map is null) return -1;
+            (float fx, float fz) = CurrentOverworldPs2Position();
+            return _map.ResolveOverworldEncounterRegion(fx, fz, _content.World.ActiveTransport);
+        }
+    }
 
     /// <summary>Cancels the standing "!": free when green, the shortfall off the gauge when white, not when red.</summary>
     public bool TryCancelEncounter()
@@ -2715,8 +2739,8 @@ public partial class StageScene : Node3D
     /// Counts one frame of the player's own movement towards a random battle, as the executable does (0x1F7E40 to
     /// 0x1F8030): a gauge fills by 10 a frame (the executable's amount for an actor whose movement state is 1, taken as
     /// the field's run), and each time it passes the slice's threshold it starts again at 90, one more pass is counted,
-    /// and the [!] warning comes when a number drawn below the slice's odds falls under the count. The count starts
-    /// again after a battle. Outside a slice with a rate (the world map) a pass every 400 is taken with odds of 100.
+    /// and the [!] warning comes when a number drawn below the slice's odds falls under the count. In the Filgaia
+    /// Overworld, Slice 204 Block 4 supplies the rate (500, 100), 301 convex quad regions, and transport/flag rules.
     /// </summary>
     public bool RecordFieldStep(float distance)
     {
@@ -2725,12 +2749,13 @@ public partial class StageScene : Node3D
         Wild3MapSlice? slice = !InOverworld && _map is { } encMap && StageSlice >= 0 && StageSlice < encMap.Slices.Count ? encMap.Slices[StageSlice] : null;
         if (slice is not null && _map!.EncounterArea(slice) <= 1)
             return _encounterWarningActive;
-        (int threshold, int odds) = slice is not null && _map!.EncounterRate(slice) is { Threshold: > 0, Odds: > 0 } rate ? rate : (400, 100);
+        (int threshold, int odds) = InOverworld
+            ? (_map?.OverworldEncounterRate() is { Threshold: > 0, Odds: > 0 } owRate ? owRate : (500, 100))
+            : (slice is not null && _map!.EncounterRate(slice) is { Threshold: > 0, Odds: > 0 } rate ? rate : (400, 100));
         _content.World.TotalSteps += (long)Math.Max(1f, distance);
         if (InOverworld && _field is not null && _field.Actors.TryGetValue("0", out Node3D? stepActor))
         {
-            float fx = ((12800f + (stepActor.Position.X - _overworldOrigin.X) * 4f) % 25600f + 25600f) % 25600f;
-            float fz = ((8000f + (stepActor.Position.Z - _overworldOrigin.Z) * 4f) % 25600f + 25600f) % 25600f;
+            (float fx, float fz) = CurrentOverworldPs2Position();
             _content.World.MarkOverworldPositionExplored(fx, fz);
             StreamOverworldTerrainForPosition(stepActor.Position);
         }
@@ -2741,10 +2766,16 @@ public partial class StageScene : Node3D
         _encounterPasses++;
         if (_encounterRandom.Next(odds) < _encounterPasses)
         {
-            _encounterFormation = DrawEncounterFormation();
-            _encounterWarningActive = true;
-            _encounterWarningTimer = 2.5f;
-            RefreshEcnHud();
+            Wild3EncounterInitiative rolledInit = RollEncounterInitiative();
+            int drawn = DrawEncounterFormation(rolledInit);
+            if (drawn >= 0)
+            {
+                _encounterInitiative = rolledInit;
+                _encounterFormation = drawn;
+                _encounterWarningActive = true;
+                _encounterWarningTimer = 2.5f;
+                RefreshEcnHud();
+            }
         }
         return _encounterWarningActive;
     }
@@ -5324,16 +5355,36 @@ public partial class StageScene : Node3D
 
     private void StartRandomBattle()
     {
+        Wild3EncounterInitiative init = _encounterFormation >= 0 ? _encounterInitiative : RollEncounterInitiative();
         int[] monsters = StageEncounterFormation(out int formation);
         if (monsters.Length > 0)
-            StartBattleOverlay(RollEncounterInitiative(), monsters, formation, -1);
+            StartBattleOverlay(init, monsters, formation, -1);
     }
 
-    /// <summary>One of the slice's formations, drawn evenly; -1 where the slice names none.</summary>
-    private int DrawEncounterFormation()
+    /// <summary>
+    /// Draws one retail formation ID for the active field slice or Filgaia Overworld quad/transport
+    /// (<c>SCUS_972.03 0x001F6D90</c> / <c>0x001F7520</c>); <c>-1</c> when encounter-free.
+    /// </summary>
+    private int DrawEncounterFormation(Wild3EncounterInitiative initiative = Wild3EncounterInitiative.Normal)
     {
-        if (_map is not { } map || StageSlice < 0 || StageSlice >= map.Slices.Count) return -1;
-        IReadOnlyList<int> formations = map.EncounterFormations(map.Slices[StageSlice]);
+        if (_map is not { } map) return -1;
+        if (InOverworld)
+        {
+            (float fx, float fz) = CurrentOverworldPs2Position();
+            (_, _, IReadOnlyList<int> owPool) = map.ResolveOverworldEncounterPool(
+                fx, fz, _content.World.ActiveTransport, _content.World, initiative, _encounterRandom);
+            return owPool.Count == 0 ? -1 : owPool[_encounterRandom.Next(owPool.Count)];
+        }
+        if (StageSlice < 0 || StageSlice >= map.Slices.Count) return -1;
+        int groupIndex = 0;
+        if (string.Equals(StageName, "d40.bin", StringComparison.OrdinalIgnoreCase))
+        {
+            int floor = Math.Clamp(_content.World.AbyssFloorsCleared + 1, 1, 100);
+            groupIndex = floor < 11 ? 0 : (floor < 31 ? 1 : (floor < 61 ? 2 : 3));
+        }
+        if (map.EncounterGroup(map.Slices[StageSlice], groupIndex) is { } group)
+            return group.DrawFormation(initiative, _encounterRandom);
+        IReadOnlyList<int> formations = map.EncounterFormations(map.Slices[StageSlice], groupIndex);
         return formations.Count == 0 ? -1 : formations[_encounterRandom.Next(formations.Count)];
     }
 
@@ -5345,10 +5396,25 @@ public partial class StageScene : Node3D
     /// </summary>
     public Wild3EncounterInitiative RollEncounterInitiative()
     {
-        if (_map is not { } map || StageSlice < 0 || StageSlice >= map.Slices.Count) return Wild3EncounterInitiative.Normal;
-        if (map.EncounterOpenings(map.Slices[StageSlice]) is not { } weights) return Wild3EncounterInitiative.Normal;
+        if (_map is not { } map) return Wild3EncounterInitiative.Normal;
+        Wild3EncounterOpenings? weights;
+        if (InOverworld)
+        {
+            (float fx, float fz) = CurrentOverworldPs2Position();
+            int reg = map.ResolveOverworldEncounterRegion(fx, fz, _content.World.ActiveTransport);
+            weights = map.OverworldEncounterGroup(reg)?.Openings;
+        }
+        else if (StageSlice >= 0 && StageSlice < map.Slices.Count)
+        {
+            weights = map.EncounterOpenings(map.Slices[StageSlice]);
+        }
+        else
+        {
+            weights = null;
+        }
+        if (weights is not { } w) return Wild3EncounterInitiative.Normal;
         return Wild3Battle.RollEncounterInitiative(
-            weights.Normal, weights.EnemyFirst, weights.PartyFirst, weights.EnemyLast,
+            w.Normal, w.EnemyFirst, w.PartyFirst, w.EnemyLast,
             _content.World.Party, _encounterRandom);
     }
 
@@ -5666,8 +5732,13 @@ public partial class StageScene : Node3D
         if (formationId < 0 && _map is not null && abyssSlice < _map.Slices.Count)
         {
             int tier = clamped < 10 ? 0 : (clamped < 30 ? 1 : (clamped < 60 ? 2 : 3));
-            IReadOnlyList<int> pool = _map.EncounterFormations(_map.Slices[abyssSlice], tier);
-            if (pool.Count > 0) formationId = pool[clamped % pool.Count];
+            if (_map.EncounterGroup(_map.Slices[abyssSlice], tier) is { } group)
+                formationId = group.DrawFormation(Wild3EncounterInitiative.Normal, _encounterRandom);
+            if (formationId < 0)
+            {
+                IReadOnlyList<int> pool = _map.EncounterFormations(_map.Slices[abyssSlice], tier);
+                if (pool.Count > 0) formationId = pool[clamped % pool.Count];
+            }
         }
         int[] monsterIds;
         if (formationId >= 0 && _content.Executable is { } exe && exe.FormationMonsters(formationId) is { Count: > 0 } retailMons)
