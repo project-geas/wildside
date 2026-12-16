@@ -3212,6 +3212,12 @@ public partial class StageSceneContracts : Node
                 envScene.Load("d01.bin", overrideSlice: 101);
                 if (envScene.CurrentStageEnvironment.InitialCameraYaw != 512 || envScene.StageFloorNumber != 1)
                     throw new InvalidOperationException($"Slice 101 live Block 1 yaw/floor mismatch: yaw={envScene.CurrentStageEnvironment.InitialCameraYaw} floor={envScene.StageFloorNumber}.");
+                envScene.Load("d01.bin", overrideSlice: 14);
+                int woodStep0 = envScene.TriggerFieldFootstep(sprinting: false);
+                int woodStep1 = envScene.TriggerFieldFootstep(sprinting: false);
+                int woodRun = envScene.TriggerFieldFootstep(sprinting: true);
+                if (envScene.CurrentStageEnvironment.SurfaceKind != 2 || woodStep0 != 0x8014 || woodStep1 != 0x802E || woodRun != 0x801C)
+                    throw new InvalidOperationException($"Slice 14 surface=2 footstep SFX mismatch: surf={envScene.CurrentStageEnvironment.SurfaceKind} s0=0x{woodStep0:X4} s1=0x{woodStep1:X4} run=0x{woodRun:X4}.");
                 RemoveChild(envScene);
                 envScene.Free();
             }

@@ -920,6 +920,28 @@ public partial class StageScene : Node3D
     /// <summary>Current PS2 GS fog distance divisor (<c>0x004E7AD4</c>) applied to this stage.</summary>
     public int StageFogDivisor { get; private set; }
 
+    /// <summary>Most recent retail <c>0x002F2520</c> surface footstep <c>SShd</c> SFX ID played while walking/sprinting on foot.</summary>
+    public int LastFootstepSfxId { get; private set; }
+    private float _footstepTimer;
+    private int _footstepParity;
+
+    /// <summary>
+    /// Plays the active stage's retail <c>SCUS_972.03 0x002F2520</c> surface footstep <c>SShd</c> SFX (indexed by
+    /// <c>STG/STGMAP.BIN</c> block 1 <c>hw[30]</c>, or surface 1 sand on Filgaia Overworld) through <c>AudioDirector</c>.
+    /// </summary>
+    public int TriggerFieldFootstep(bool sprinting)
+    {
+        if (_content.Executable is not { SurfaceFootsteps.Count: > 0 } exe) return 0;
+        int surface = InOverworld ? 1 : CurrentStageEnvironment.SurfaceKind;
+        int sfxId = exe.ResolveSurfaceFootstepSfx(surface, sprinting, _footstepParity++);
+        if (sfxId > 0)
+        {
+            LastFootstepSfxId = sfxId;
+            PlaySfxClip(_content.ResolveRetailSfxClip(sfxId, _eventImage, _stagePrimarySfxBank, _stageSecondarySfxBank));
+        }
+        return sfxId;
+    }
+
     /// <summary>The cells of the stage's own area, as the disc's map holds them.</summary>
     public int AreaCells { get; private set; }
 
@@ -4708,6 +4730,12 @@ public partial class StageScene : Node3D
                         }
                         walkAvatar.Position = Vector3.Zero;
                         walkAvatar.RotationDegrees = Vector3.Zero;
+                        _footstepTimer -= (float)delta;
+                        if (_footstepTimer <= 0f)
+                        {
+                            TriggerFieldFootstep(sprinting);
+                            _footstepTimer = sprinting ? 0.24f : 0.36f;
+                        }
                     }
                 }
             }
