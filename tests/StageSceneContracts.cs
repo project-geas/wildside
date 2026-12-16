@@ -2019,6 +2019,43 @@ public partial class StageSceneContracts : Node
                 scene.HandleLocalStageHook(19, 0, 0, 0, 0, 0, 0);
                 scene.Load("d39.bin", 439);
                 scene.HandleLocalStageHook(6, 0, 0, 0, 0, 0, 0);
+                // Wave 12 local stage hooks (d09 #10/#13, d04 #7/#8 BGM 111, d20 #10, d33 #11, d05a #13, outmap #14/#16 -> 88.7% reachable call sites):
+                scene.Load("d04.bin");
+                overlayContent.World[384] = 0;
+                scene.HandleLocalStageHook(7, 0, 0, 0, 0, 0, 0);
+                scene.HandleLocalStageHook(8, 1, 0, 0, 0, 0, 0);
+                if (overlayContent.World.ScriptRegisters[Wild3World.StageBgmRegister] != 111)
+                    throw new InvalidOperationException($"d04.bin hook 8 expected BGM 111 when V[1]!=0 & Flag[384]==0, got {overlayContent.World.ScriptRegisters[Wild3World.StageBgmRegister]}.");
+                scene.Load("d09.bin");
+                scene.HandleLocalStageHook(13, 1, 0, 0, 0, 0, 0);
+                scene.HandleLocalStageHook(10, 0, 0, 0, 0, 0, 0);
+                scene.Load("d20.bin");
+                overlayContent.World.ScriptRegisters[9] = 99;
+                scene.HandleLocalStageHook(10, 0, 0, 0, 0, 0, 0);
+                if (overlayContent.World.ScriptRegisters[9] is not (0 or 1))
+                    throw new InvalidOperationException($"d20.bin hook 10 expected V[9] in {{0,1}}, got {overlayContent.World.ScriptRegisters[9]}.");
+                scene.Load("d33.bin");
+                overlayContent.World.ScriptRegisters[29] = 1;
+                scene.HandleLocalStageHook(11, 0, 0, 0, 0, 0, 0);
+                scene.Load("d05a.bin");
+                scene.HandleLocalStageHook(13, 0, 0, 0, 0, 0, 0);
+                scene.Load("t09.bin");
+                overlayContent.World.ScriptRegisters[0] = 0;
+                scene.HandleLocalStageHook(7, 0, 0, 0, 0, 0, 0);
+                if (overlayContent.World.ScriptRegisters[0] != 1)
+                    throw new InvalidOperationException($"t09.bin hook 7 expected V[0]=1, got {overlayContent.World.ScriptRegisters[0]}.");
+                scene.Load("d09.bin");
+                overlayContent.World[84] = 0;
+                overlayContent.World.ScriptRegisters[20] = 7;
+                scene.HandleLocalStageHook(3, 0, 0, 0, 0, 0, 0);
+                if (overlayContent.World.ScriptRegisters[20] != 0)
+                    throw new InvalidOperationException($"d09.bin hook 3 expected V[20]=0 when Flag[84]==0, got {overlayContent.World.ScriptRegisters[20]}.");
+                scene.HandleLocalStageHook(32, 1, 0, 0, 0, 0, 0);
+                scene.Load("d20.bin");
+                overlayContent.World.ScriptRegisters[20] = -1;
+                scene.HandleLocalStageHook(13, 0, 0, 0, 0, 0, 0);
+                if (overlayContent.World.ScriptRegisters[20] != 0)
+                    throw new InvalidOperationException($"d20.bin hook 13 expected V[20]=0 after -1 reset, got {overlayContent.World.ScriptRegisters[20]}.");
                 // Verify live 60Hz Drifter facial blitter override survives ApplySliceCharacterLightTint & EX File Alternate Costumes.
                 scene.Load("t01.bin");
                 int keysBefore = overlayContent.World.ExFileKeys;

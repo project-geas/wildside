@@ -2270,9 +2270,19 @@ public partial class StageScene
                 // STG/STGEVTP.BIN outmap.bin hook 11 (0x8b3430 / 0x8b3a30): Filgaia Overworld cutscene reposition by V[0] (10..17, 56); V[1]=1 when ready.
                 WriteScriptRegister(1, 1);
             }
+            else if (hook == 14)
+            {
+                // STG/STGEVTP.BIN outmap.bin hook 14 (0x8b3fc0 / 0x8b4030): Overworld 90-frame ambient cutscene emitter init.
+                _eventVm?.SetAccumulator(0);
+            }
             else if (hook == 15)
             {
                 // STG/STGEVTP.BIN outmap.bin hook 15 (0x8b4d10): Filgaia Overworld cutscene camera orbit sync.
+                _eventVm?.SetAccumulator(0);
+            }
+            else if (hook == 16)
+            {
+                // STG/STGEVTP.BIN outmap.bin hook 16 (0x8b5810 / 0x8b58b0): Overworld ambient landmark smoke emitter around (5521, -50, 3953).
                 _eventVm?.SetAccumulator(0);
             }
             else if (hook == 17)
@@ -2443,10 +2453,18 @@ public partial class StageScene
             }
             return;
         }
-        if (stage == "t09.bin" && hook == 3)
+        if (stage == "t09.bin")
         {
-            // STG/STGEVTP.BIN t09.bin hook 3 (0x8b02d0): mark stage task state flag 2(v1)=1.
-            _eventVm?.SetEventPauseFlag(false);
+            if (hook == 3)
+            {
+                // STG/STGEVTP.BIN t09.bin hook 3 (0x8b02d0): mark stage task state flag 2(v1)=1.
+                _eventVm?.SetEventPauseFlag(false);
+            }
+            else if (hook == 7)
+            {
+                // STG/STGEVTP.BIN t09.bin hook 7 (0x8b1140 / 0x8b1270): Gunner's Heaven / dock sync -> V[0] = 1 when ready.
+                WriteScriptRegister(0, 1);
+            }
             return;
         }
         if (stage == "t99.bin")
@@ -2569,6 +2587,11 @@ public partial class StageScene
             }
             return;
         }
+        if (stage == "d05a.bin" && hook == 13)
+        {
+            // STG/STGEVTP.BIN d05a.bin hook 13 (0x00000000 / 0x00000000): verified null hook table slot.
+            return;
+        }
         if ((stage == "d05b.bin" && hook == 18) || (stage == "d05c.bin" && hook == 8))
         {
             // STG/STGEVTP.BIN d05b:18 (0x8b4b10) & d05c:8 (0x8b1eb0): Convergence Train frame counter V[10]++.
@@ -2666,7 +2689,12 @@ public partial class StageScene
         }
         if (stage == "d09.bin")
         {
-            if (hook is 2 or 19)
+            if (hook == 3)
+            {
+                // STG/STGEVTP.BIN d09.bin hook 3 (0x8b05e0 / 0x8b0640): if Flag[84]==0, clear puzzle register V[20]=0.
+                if (_content.World[84] == 0) WriteScriptRegister(20, 0);
+            }
+            else if (hook is 2 or 19)
             {
                 // STG/STGEVTP.BIN d09.bin hooks 2 (0x8b05a0 -> 0x12ee30) & 19 (0x8b05c0 -> 0x12eb10): clear field camera shake/effects.
                 _eventVm?.SetCameraShake(0, 0f);
@@ -2687,6 +2715,26 @@ public partial class StageScene
                 // STG/STGEVTP.BIN d09.bin hook 23 (0x8b7b80): toggle V[29] (0 <-> 1).
                 WriteScriptRegister(29, ReadScriptRegister(29) == 0 ? 1 : 0);
             }
+            else if (hook == 10)
+            {
+                // STG/STGEVTP.BIN d09.bin hook 10 (0x8b1960 / 0x8b1060): fade out over 32 frames and hide actor V[20].
+                HandleScriptActorVisible(ReadScriptRegister(20), false);
+            }
+            else if (hook == 13)
+            {
+                // STG/STGEVTP.BIN d09.bin hook 13 (0x8b2150, 14 calls): if V[1]==0 activate current actor (state=1),
+                // else dismiss active field tool (0x230de0(5,-1,0)) and clear pause flag (0x668DE2=0).
+                if (a1 == 0)
+                {
+                    int activeActor = _eventVm?.CurrentEventIndex ?? 0;
+                    if (_eventVm is not null && _eventVm.ActorAnimationId(activeActor) == 0)
+                        _eventVm.SetActorAnimState(activeActor, 1);
+                }
+                else
+                {
+                    _eventVm?.SetEventPauseFlag(false);
+                }
+            }
             else if (hook == 27)
             {
                 // STG/STGEVTP.BIN d09.bin hook 27 (0x8b8840): clear V[20..27] = 0.
@@ -2697,6 +2745,11 @@ public partial class StageScene
                 // STG/STGEVTP.BIN d09.bin hook 31 (0x8ba940): if Flag[2652]==0 && Flag[629]==0 -> Flag[85]=1.
                 if (_content.World[2652] == 0 && _content.World[629] == 0)
                     _content.World[85] = 1;
+            }
+            else if (hook == 32)
+            {
+                // STG/STGEVTP.BIN d09.bin hook 32 (0x8ba980 / 0x8baa70 -> 0x182f88): turn actor V[1] to face player.
+                FaceActorTowardPlayer(a1, reverseToPlayer: false);
             }
             return;
         }
@@ -2786,7 +2839,36 @@ public partial class StageScene
         }
         if (stage == "d04.bin")
         {
-            if (hook == 10)
+            if (hook == 7)
+            {
+                // STG/STGEVTP.BIN d04.bin hook 7 (0x8b0e10): activate Dissection Facility actor if idle.
+                int activeActor = _eventVm?.CurrentEventIndex ?? 0;
+                if (_eventVm is not null && _eventVm.ActorAnimationId(activeActor) == 0)
+                    _eventVm.SetActorAnimState(activeActor, 1);
+            }
+            else if (hook == 8)
+            {
+                // STG/STGEVTP.BIN d04.bin hook 8 (0x8b1460, 2 calls): if V[1]==0 activate current actor,
+                // else dismiss field tool, clear pause flag, and if Flag[384]==0 switch BGM to track 111.
+                if (a1 == 0)
+                {
+                    int activeActor = _eventVm?.CurrentEventIndex ?? 0;
+                    if (_eventVm is not null && _eventVm.ActorAnimationId(activeActor) == 0)
+                        _eventVm.SetActorAnimState(activeActor, 1);
+                }
+                else
+                {
+                    _eventVm?.SetEventPauseFlag(false);
+                    if (_content.World[384] == 0)
+                    {
+                        WriteScriptRegister(Wild3World.StageBgmRegister, 111);
+                        _content.World.UnlockMusicBoxTrack(111);
+                        if (_audio is not null && _content.LoadBgmTrack(111, maxSeconds: 0) is { } d04Bgm)
+                            _audio.PlayMusic(d04Bgm, "bgm:111", _content.EffectiveBgmVolumeLinear);
+                    }
+                }
+            }
+            else if (hook == 10)
             {
                 // STG/STGEVTP.BIN d04.bin hook 10 (0x8b1c40 -> 0x230de0(5,-1,0)): dismiss active field tool & clear pause flag (0x668DE2=0).
                 _eventVm?.SetEventPauseFlag(false);
@@ -3085,10 +3167,26 @@ public partial class StageScene
                 // STG/STGEVTP.BIN d20.bin hook 8 (0x8b0b10 -> 0x230de0): start stage timer (5, -1, 1).
                 _eventVm?.SetEventPauseFlag(false);
             }
+            else if (hook == 10)
+            {
+                // STG/STGEVTP.BIN d20.bin hook 10 (0x8b0dc0): V[9]=1 if EventPauseFlag==1 and player XZ is inside actor 70's trigger box, else 0.
+                bool inside = _eventVm is { EventPauseFlag: true } && IsPlayerInsideShiftedActorBox(70, 0, 0, 0);
+                WriteScriptRegister(9, inside ? 1 : 0);
+            }
             else if (hook == 12)
             {
                 // STG/STGEVTP.BIN d20.bin hook 12 (0x8b0fc0 -> 0x12ee30): clear field camera shake & screen effects.
                 _eventVm?.SetCameraShake(0, 0f);
+            }
+            else if (hook == 13)
+            {
+                // STG/STGEVTP.BIN d20.bin hook 13 (0x8b0fe0 / 0x8b1140): if V[20]==-1 play stage SFX 0x100A0, clear V[20]=0 & puzzle buffer.
+                if (ReadScriptRegister(20) == -1)
+                {
+                    PlaySfxClip(_content.ResolveRetailSfxClip(0x000100A0, _eventImage, _stagePrimarySfxBank, _stageSecondarySfxBank));
+                    WriteScriptRegister(20, 0);
+                    _d20SequenceBuffer.Clear();
+                }
             }
             else if (hook == 16)
             {
@@ -3458,6 +3556,13 @@ public partial class StageScene
             {
                 // STG/STGEVTP.BIN d33.bin hook 1 (-> 0x12ee30): clear field camera shake & screen effects.
                 _eventVm?.SetCameraShake(0, 0f);
+            }
+            else if (hook == 11)
+            {
+                // STG/STGEVTP.BIN d33.bin hook 11 (0x8b1cb0): if actor V[29] state (198(actor)) == 0, initialize to 1.
+                int aid29 = ReadScriptRegister(29);
+                if (_eventVm is not null && _eventVm.ActorAnimationId(aid29) == 0)
+                    _eventVm.SetActorAnimState(aid29, 1);
             }
             else if (hook == 2)
             {
