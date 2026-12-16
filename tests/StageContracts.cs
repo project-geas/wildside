@@ -2871,6 +2871,14 @@ public partial class StageContracts : Node
                 || gatWorld.Party[0].Fp != 100 - 2 * fpPerB)
                 throw new InvalidOperationException($"PartyRetailGatlingTargets split-target failed: dmg={splitDmg} hp0={gatE0.Hp} hp1={gatE1.Hp} blt={gatWorld.Party[0].Bullets} fp={gatWorld.Party[0].Fp}.");
 
+                        // Retail Filgaia World Map category labels (SCUS_972.03 0x002E367C..0x002E3688)
+            if (executable.WorldMapCategoryLabels.Count != Wild3Executable.WorldMapCategoryLabelCount
+                || executable.WorldMapCategoryLabels[0] != "Town"
+                || executable.WorldMapCategoryLabels[1] != "Dungeon"
+                || executable.WorldMapCategoryLabels[2] != "Millennium Puzzle"
+                || executable.WorldMapCategoryLabels[3] != "Telepath Tower")
+                throw new InvalidOperationException($"Retail 0x002E367C WorldMapCategoryLabels mismatch: [{string.Join(", ", executable.WorldMapCategoryLabels)}].");
+
                         GD.Print($"STAGE_CONTRACTS_OK: {stages.Count} stage modules and the event data header read from the installed disc; "
                 + $"{scriptHeaders.Count} script headers and {programGroups.Count} programs; "
                 + $"{eventData.Images.Count} stage images; the first holds {worldScript.Instructions.Count} instructions and {eventImage.Records.Count} records, {withText} of them with the game's own text; "

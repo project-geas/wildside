@@ -422,6 +422,10 @@ public sealed class Wild3Executable
     public const uint PrologueTitleAddress = 0x002E4E24;
     public const int PrologueTitleCount = 4;
 
+    /// <summary>Retail Filgaia World Map location category labels (<c>SCUS_972.03 0x002E367C..0x002E3688</c>): Town, Dungeon, Millennium Puzzle, Telepath Tower.</summary>
+    public const uint WorldMapCategoryLabelAddress = 0x002E367C;
+    public const int WorldMapCategoryLabelCount = 4;
+
     /// <summary>Decoded Foot/Horseback battle command cross cells (0..4 Encounter Cross, 5..9 Fight Cross) from <see cref="FootCommandCrossAddress"/>.</summary>
     public IReadOnlyList<Wild3CommandCrossCell> FootCommandCross { get; }
 
@@ -475,6 +479,9 @@ public sealed class Wild3Executable
 
     /// <summary>Decoded 4-Drifter Prologue titles from <see cref="PrologueTitleAddress"/>.</summary>
     public IReadOnlyList<string> PrologueTitles { get; }
+
+    /// <summary>Decoded Filgaia World Map category labels (Town, Dungeon, Millennium Puzzle, Telepath Tower) from <see cref="WorldMapCategoryLabelAddress"/>.</summary>
+    public IReadOnlyList<string> WorldMapCategoryLabels { get; }
 
     /// <summary>Returns the retail trap name from <see cref="BattleChestNotices"/> for <c>0x004DBA90</c> trap ID <paramref name="trapId"/> (0..10), or the exploded notice for 11.</summary>
     public string FormatBattleChestTrapNotice(int trapId)
@@ -1472,6 +1479,7 @@ public sealed class Wild3Executable
         RoundConfirmLabels = ReadPointerStringTable(bytes, RoundConfirmLabelAddress, RoundConfirmLabelCount);
         MenuHelps = ReadPointerStringTable(bytes, MenuHelpAddress, MenuHelpCount);
         PrologueTitles = ReadPointerStringTable(bytes, PrologueTitleAddress, PrologueTitleCount);
+        WorldMapCategoryLabels = ReadPointerStringTable(bytes, WorldMapCategoryLabelAddress, WorldMapCategoryLabelCount);
         StageChanges = Wild3StageSlots.ReadChanges(
             bytes.AsSpan(SegmentOffset, SegmentSize),
             LoadAddress,

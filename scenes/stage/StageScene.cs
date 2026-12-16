@@ -4226,7 +4226,12 @@ public partial class StageScene : Node3D
                 if (_content.World.IsWorldMapEntryDiscovered(pin.Entry)) { wmFound++; catFound[ci]++; }
                 if (_content.World.IsWorldMapEntryCleared(pin.Entry)) wmCleared++;
             }
-            lines.Add($"Filgaia Directory: {wmFound}/{allPins.Count} Found, {wmCleared} Cleared  [Towns:{catFound[0]}/{catTotal[0]} Dung:{catFound[1]}/{catTotal[1]} Puz:{catFound[2]}/{catTotal[2]} Twr:{catFound[3]}/{catTotal[3]}]");
+            IReadOnlyList<string>? catLabels = _content.Executable?.WorldMapCategoryLabels;
+            string lTown = catLabels is { Count: > 0 } && catLabels[0].Length > 0 ? catLabels[0] : "Town";
+            string lDung = catLabels is { Count: > 1 } && catLabels[1].Length > 0 ? catLabels[1] : "Dungeon";
+            string lPuz = catLabels is { Count: > 2 } && catLabels[2].Length > 0 ? catLabels[2] : "Millennium Puzzle";
+            string lTwr = catLabels is { Count: > 3 } && catLabels[3].Length > 0 ? catLabels[3] : "Telepath Tower";
+            lines.Add($"Filgaia Directory: {wmFound}/{allPins.Count} Found, {wmCleared} Cleared  [{lTown}:{catFound[0]}/{catTotal[0]} {lDung}:{catFound[1]}/{catTotal[1]} {lPuz}:{catFound[2]}/{catTotal[2]} {lTwr}:{catFound[3]}/{catTotal[3]}]");
         }
         else if (_content.Executable is { WorldMapDirectory.Count: > 0 } wmExe)
         {
@@ -5325,7 +5330,9 @@ public partial class StageScene : Node3D
                 }
             }
             lines.Add("");
-            string l2Tag = _content.World.StoryBeat == Wild3StoryBeat.GameCleared ? "[L2] NG+" : "[L2] EX Unlock";
+            if (_content.World.StoryBeat == Wild3StoryBeat.GameCleared)
+                lines.Add(RetailMenuHelp(56, "New Game EX: Start a New Game with current level and Gella."));
+            string l2Tag = _content.World.StoryBeat == Wild3StoryBeat.GameCleared ? "[L2] New Game EX" : "[L2] EX Unlock";
             lines.Add($"[O] Save  [L1] AutoReload  [R1] Speed  {l2Tag}  [R2] Theater  [Sq] Shop  [Sel] Title");
         }
         if (_campStatus.Length > 0) lines.Add(_campStatus);
