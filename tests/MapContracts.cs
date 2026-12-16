@@ -701,6 +701,28 @@ public partial class MapContracts : Node
                 }
                 if (!chestMoved)
                     throw new InvalidOperationException("Battle Treasure Chest [186..190] did not animate between frame 0 and frame 6.");
+                // Retail 256x256 4bpp battle VFX sheets (Slots 6, 9, 15, 27) & composite colored 3D Status Icons (Slot 9 + Bank [199]).
+                foreach (int vfxSlot in new[] { Wild3BattleEffectArchive.BattleGuardMuzzleSlot, Wild3BattleEffectArchive.BattleStatusIconsSlot, Wild3BattleEffectArchive.BattleGunsmokeSlot, Wild3BattleEffectArchive.BattleFirePillarSlot })
+                {
+                    if (btlEff.Decode4BppBattleSheet(btlStream, vfxSlot, 0) is not { Width: 256, Height: 256 } sheet || sheet.RgbaPixels.Length != 256 * 256 * 4)
+                        throw new InvalidOperationException($"BTL/BTLANM.BIN 4bpp VFX sheet slot {vfxSlot} failed to decode.");
+                }
+                var statusSheet = btlEff.DecodeBattleStatusIconSheet(btlStream)
+                    ?? throw new InvalidOperationException("BTL/BTLANM.BIN composite Status Icon sheet (Slot 9 + Bank [199]) failed to decode.");
+                if (Wild3BattleEffectArchive.ResolveStatusIconSequence(Wild3Status.Confusion) != 0
+                    || Wild3BattleEffectArchive.ResolveStatusIconSequence(Wild3Status.Disease) != 1
+                    || Wild3BattleEffectArchive.ResolveStatusIconSequence(Wild3Status.Glass) != 2
+                    || Wild3BattleEffectArchive.ResolveStatusIconSequence(Wild3Status.Sleep) != 3
+                    || Wild3BattleEffectArchive.ResolveStatusIconSequence(Wild3Status.Amnesia) != 4
+                    || Wild3BattleEffectArchive.ResolveStatusIconSequence(Wild3Status.Paralysis) != 5
+                    || Wild3BattleEffectArchive.ResolveStatusIconSequence(Wild3Status.Poison) != 6)
+                    throw new InvalidOperationException("Retail Status Icon Bank [199] sequence mapping mismatch.");
+                bool hasColoredStatus = false;
+                for (int pi = 0; pi < statusSheet.RgbaPixels.Length; pi += 4)
+                    if (statusSheet.RgbaPixels[pi + 3] > 200 && (statusSheet.RgbaPixels[pi] != statusSheet.RgbaPixels[pi + 1] || statusSheet.RgbaPixels[pi] != statusSheet.RgbaPixels[pi + 2]))
+                    { hasColoredStatus = true; break; }
+                if (!hasColoredStatus)
+                    throw new InvalidOperationException("Composite Status Icon sheet had no colored non-grayscale pixels.");
             }
 
             // Global 45-channel SCUS_972.03 0x00403390 UI shimmer animator (VRAM 8964 = SYS/SYS.BIN block 2 palette 1).

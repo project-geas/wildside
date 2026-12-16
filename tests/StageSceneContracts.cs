@@ -2440,6 +2440,8 @@ public partial class StageSceneContracts : Node
                 throw new InvalidOperationException($"BattleScene missing retail BTLANM Slice 0 fireball bank ({battleScene.HasRetailFireballSpriteBank}) or 3D treasure chest ({battleScene.RetailBattleChestFrameCount}).");
             if (battleScene.ActiveBattleFacialBlitCount != 4)
                 throw new InvalidOperationException($"BattleScene expected 4 live 60Hz Drifter facial blitters, got {battleScene.ActiveBattleFacialBlitCount}.");
+            if (!battleScene.HasRetailStatusIconSheet || !battleScene.HasRetailGuardMuzzleSheet)
+                throw new InvalidOperationException($"BattleScene missing retail 4bpp Status Icons ({battleScene.HasRetailStatusIconSheet}) or Guard/Muzzle sheet ({battleScene.HasRetailGuardMuzzleSheet}).");
             if (content.SampleUiShimmerColor(0) == content.SampleUiShimmerColor(42))
                 throw new InvalidOperationException("RetailContent.SampleUiShimmerColor did not animate across the 96-frame 0x00403390 cycle.");
             content.World.SetTransport(Wild3Transport.Foot);

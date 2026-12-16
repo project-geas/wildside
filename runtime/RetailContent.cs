@@ -655,6 +655,42 @@ public partial class RetailContent : Node
         return _battleFireballTex;
     }
 
+    /// <summary>Loads the retail composite colored 256×256 overhead Battle Status Icons sheet (<c>BTL/BTLANM.BIN</c> Slot <c>9</c> + Bank <c>[199]</c>).</summary>
+    public ImageTexture? LoadBattleStatusIconSheet()
+    {
+        if (_battleStatusIconTex is not null) return _battleStatusIconTex;
+        if (BattleEffects is not { } eff) return null;
+        string path = Path.Combine(GlobalRoot, RetailInstallation.DiscFolder, Wild3BattleEffectArchive.BattleEffectFile);
+        if (!File.Exists(path)) return null;
+        using FileStream stream = File.OpenRead(path);
+        if (eff.DecodeBattleStatusIconSheet(stream) is not { } tex) return null;
+        _battleStatusIconTex = CreateRgbaTexture(tex.Width, tex.Height, tex.RgbaPixels);
+        return _battleStatusIconTex;
+    }
+
+    /// <summary>Loads the retail 256×256 4bpp Guard Shield / Muzzle Flash / Bullet Tracer sheet (<c>BTL/BTLANM.BIN</c> Slot <c>6</c> + Bank <c>[198]</c>).</summary>
+    public ImageTexture? LoadBattleGuardMuzzleSheet() =>
+        _battleGuardMuzzleTex ??= Load4BppBattleEffectSheet(Wild3BattleEffectArchive.BattleGuardMuzzleSlot);
+
+    /// <summary>Loads the retail 256×256 4bpp 16-frame Gunsmoke / Dust sheet (<c>BTL/BTLANM.BIN</c> Slot <c>15</c> + Bank <c>[200]</c>).</summary>
+    public ImageTexture? LoadBattleGunsmokeSheet() =>
+        _battleGunsmokeTex ??= Load4BppBattleEffectSheet(Wild3BattleEffectArchive.BattleGunsmokeSlot);
+
+    /// <summary>Loads the retail 256×256 4bpp 8-frame Blazing Fire Pillar sheet (<c>BTL/BTLANM.BIN</c> Slot <c>27</c> + Bank <c>[201]</c>).</summary>
+    public ImageTexture? LoadBattleFirePillarSheet() =>
+        _battleFirePillarTex ??= Load4BppBattleEffectSheet(Wild3BattleEffectArchive.BattleFirePillarSlot);
+
+    private ImageTexture? Load4BppBattleEffectSheet(int headerSlot)
+    {
+        if (BattleEffects is not { } eff) return null;
+        string path = Path.Combine(GlobalRoot, RetailInstallation.DiscFolder, Wild3BattleEffectArchive.BattleEffectFile);
+        if (!File.Exists(path)) return null;
+        using FileStream stream = File.OpenRead(path);
+        return eff.Decode4BppBattleSheet(stream, headerSlot, 0) is { } tex
+            ? CreateRgbaTexture(tex.Width, tex.Height, tex.RgbaPixels)
+            : null;
+    }
+
     /// <summary>Loads one shared retail battle VFX billboard sprite animation bank from <c>BTL/BTLANM.BIN</c> Slice 0 (<c>[197..201, 204]</c>).</summary>
     public Wild3SpriteAnimBank? LoadBattleSpriteAnimBank(int slot)
     {
@@ -1008,6 +1044,10 @@ public partial class RetailContent : Node
     private readonly ImageTexture?[] _drifterHorseTex = new ImageTexture?[4];
     private readonly StandardMaterial3D?[] _drifterHorseMat = new StandardMaterial3D?[4];
     private ImageTexture? _battleFireballTex;
+    private ImageTexture? _battleStatusIconTex;
+    private ImageTexture? _battleGuardMuzzleTex;
+    private ImageTexture? _battleGunsmokeTex;
+    private ImageTexture? _battleFirePillarTex;
     private readonly Dictionary<int, Wild3SpriteAnimBank?> _battleSpriteBanks = [];
     private readonly ImageTexture?[] _battleChestTex = new ImageTexture?[4];
     private ArrayMesh[]? _battleChestFrames;
@@ -2333,6 +2373,10 @@ public partial class RetailContent : Node
         Array.Clear(_drifterHorseTex);
         Array.Clear(_drifterHorseMat);
         _battleFireballTex = null;
+        _battleStatusIconTex = null;
+        _battleGuardMuzzleTex = null;
+        _battleGunsmokeTex = null;
+        _battleFirePillarTex = null;
         _battleSpriteBanks.Clear();
         Array.Clear(_battleChestTex);
         _battleChestFrames = null;
