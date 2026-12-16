@@ -433,6 +433,17 @@ public sealed class Wild3Executable
             : OverworldFootBattleMaps[biome];
     }
 
+    /// <summary>Sector table for the 3 battle animation archives in <c>BTL/BTLANM.BIN</c> (0=Foot, 1=Vehicle, 2=Horseback; <c>SCUS_972.03 0x00166194</c>).</summary>
+    public const uint BattleAnimTableAddress = 0x002E8EE8;
+    public const int BattleAnimSliceCount = 3;
+
+    private readonly int[] _battleAnimSectors;
+
+    /// <summary>The sectors <c>BTL/BTLANM.BIN</c> slice <paramref name="slice"/> (0=Foot, 1=Vehicle, 2=Horseback) occupies.</summary>
+    public (int First, int End)? BattleAnimSectors(int slice) =>
+        slice >= 0 && slice < BattleAnimSliceCount && _battleAnimSectors[slice + 1] > _battleAnimSectors[slice]
+            ? (_battleAnimSectors[slice], _battleAnimSectors[slice + 1]) : null;
+
     private readonly int[] _battleMapSectors;
 
     /// <summary>The sectors battle map <paramref name="map"/> takes in <c>BTL/BTLDMED.BIN</c>, or null past the table.</summary>
@@ -976,6 +987,12 @@ public sealed class Wild3Executable
         _battleObjectSectors = new int[BattleObjectCount];
         for (int obj = 0; obj < BattleObjectCount; obj++)
             _battleObjectSectors[obj] = BinaryPrimitives.ReadInt32LittleEndian(bytes.AsSpan(battleObjects + obj * 4));
+        int battleAnims = OffsetOf(BattleAnimTableAddress);
+        if (battleAnims < 0 || battleAnims + (BattleAnimSliceCount + 1) * 4 > bytes.Length)
+            throw new InvalidDataException("The executable holds no battle animation slice table.");
+        _battleAnimSectors = new int[BattleAnimSliceCount + 1];
+        for (int s = 0; s <= BattleAnimSliceCount; s++)
+            _battleAnimSectors[s] = BinaryPrimitives.ReadInt32LittleEndian(bytes.AsSpan(battleAnims + s * 4));
         int battleMaps = OffsetOf(BattleMapTableAddress);
         if (battleMaps < 0 || battleMaps + (BattleMapCount + 1) * 4 > bytes.Length)
             throw new InvalidDataException("The executable holds no battle map table.");

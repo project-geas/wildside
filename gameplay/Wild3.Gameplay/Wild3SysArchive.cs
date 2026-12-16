@@ -275,6 +275,12 @@ public sealed class Wild3SysArchive
         return Decode8BppSheetRgba(7 + idx, 256, 6 + idx);
     }
 
+    /// <summary>
+    /// Decodes the shared 256×256 retail 8bpp ARM weapon texture sheet (Virginia's twin revolvers, Jet's semi-auto,
+    /// Clive's sniper rifle, Gallows's shotgun) from <c>SYS/SYS.BIN</c> block 11 / palette 10 (<c>SCUS_972.03 0x00160858</c>).
+    /// </summary>
+    public byte[] DecodeDrifterArmsTextureRgba() => Decode8BppSheetRgba(11, 256, 10);
+
     /// <summary>Reads one RGBA8888 colour from palette <paramref name="paletteIndex"/> (16 colours/palette, PS2 alpha x2).</summary>
     public (byte R, byte G, byte B, byte A) ReadPaletteColorRgba(int paletteIndex, int colorIndex)
     {

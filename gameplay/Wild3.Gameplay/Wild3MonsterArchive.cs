@@ -93,7 +93,8 @@ public readonly record struct Wild3MonsterVertex(
     float X, float Y, float Z,
     float Nx, float Ny, float Nz,
     float U, float V,
-    int BoneIndex);
+    int BoneIndex,
+    int TextureSlot = 0);
 
 /// <summary>Decoded 3D triangle mesh for a retail Wild Arms 3 monster from <c>BTL/BTLMON.BIN</c> sub-block 14.</summary>
 public readonly record struct Wild3MonsterMesh(
@@ -999,7 +1000,58 @@ public sealed class Wild3MonsterArchive
         return map;
     }
 
-    private static Wild3MonsterMesh? DecodeVifMesh(int id, byte[] mesh, Matrix4x4[]? worldBones, Dictionary<int, int> drawMap)
+    /// <summary>
+    /// Parses per-material byte ranges and 6-bit texture slot indices (<c>matEntry[+12] &amp; 0x3F</c>) from a PS2 model draw table
+    /// (<c>SCUS_972.03 0x00166E9C</c>): e.g. <c>0=Body, 1=ARMs</c> on foot (<c>SYS/J00.BIN</c>) and <c>0=Steed, 1=Body, 2=ARMs</c> on horseback.
+    /// </summary>
+    private static List<(int Start, int End, int TextureSlot)> ParseDrawTextureRanges(byte[] data, int p12, int p13, byte[] mesh)
+    {
+        var ranges = new List<(int Start, int End, int TextureSlot)>();
+        if (p12 < 0 || p13 <= p12 + 16) return ranges;
+        int len = p13 - p12;
+        for (int h = 0; h + 4 <= len && h < 0x80; h += 4)
+        {
+            int secOff = (int)BinaryPrimitives.ReadUInt32LittleEndian(data.AsSpan(p12 + h, 4));
+            if (secOff == 0) break;
+            if (secOff < 0 || secOff + 0x14 > len) continue;
+            int meshSecOff = (h + 4 <= mesh.Length)
+                ? (int)BinaryPrimitives.ReadUInt32LittleEndian(mesh.AsSpan(h, 4))
+                : 0;
+            if (meshSecOff < 0 || meshSecOff >= mesh.Length) continue;
+            int matCount = (int)BinaryPrimitives.ReadUInt32LittleEndian(data.AsSpan(p12 + secOff + 12, 4));
+            int matOff = (int)BinaryPrimitives.ReadUInt32LittleEndian(data.AsSpan(p12 + secOff + 16, 4));
+            if (matCount <= 0 || matCount > 64 || matOff < 0x20) continue;
+            int matBase = p12 + secOff + matOff;
+            for (int m = 0; m < matCount && matBase + (m + 1) * 16 <= p13; m++)
+            {
+                int relStart = (int)BinaryPrimitives.ReadUInt32LittleEndian(data.AsSpan(matBase + m * 16 + 4, 4));
+                int byteLen = (int)BinaryPrimitives.ReadUInt32LittleEndian(data.AsSpan(matBase + m * 16 + 8, 4));
+                int texSlot = data[matBase + m * 16 + 12] & 0x3F;
+                if (relStart >= 0 && byteLen > 0)
+                    ranges.Add((meshSecOff + relStart, meshSecOff + relStart + byteLen, texSlot));
+            }
+        }
+        return ranges;
+    }
+
+    private static int ResolveTextureSlot(List<(int Start, int End, int TextureSlot)>? ranges, int meshOffset)
+    {
+        if (ranges is null || ranges.Count == 0) return 0;
+        for (int i = 0; i < ranges.Count; i++)
+        {
+            var r = ranges[i];
+            if (meshOffset >= r.Start && meshOffset < r.End)
+                return r.TextureSlot;
+        }
+        return 0;
+    }
+
+    private static Wild3MonsterMesh? DecodeVifMesh(
+        int id,
+        byte[] mesh,
+        Matrix4x4[]? worldBones,
+        Dictionary<int, int> drawMap,
+        List<(int Start, int End, int TextureSlot)>? texRanges = null)
     {
         if (mesh.Length < 32) return null;
         int streamStart = (int)BinaryPrimitives.ReadUInt32LittleEndian(mesh.AsSpan(0, 4));
@@ -1089,7 +1141,8 @@ public sealed class Wild3MonsterArchive
                             {
                                 y = -y; ny = -ny; z = -z; nz = -nz;
                             }
-                            vertices.Add(new Wild3MonsterVertex(x, y, z, nx, ny, nz, u, tv, vBone));
+                            int texSlot = ResolveTextureSlot(texRanges, blockBase);
+                            vertices.Add(new Wild3MonsterVertex(x, y, z, nx, ny, nz, u, tv, vBone, texSlot));
                         }
                         for (int t = 0; t < nloop - 2; t++)
                         {
@@ -1350,7 +1403,8 @@ public sealed class Wild3MonsterArchive
         Buffer.BlockCopy(animPacked, 0, combo, skelLen, animPacked.Length);
         Matrix4x4[]? worldBones = ComputeRestPoseBones(combo, combo.Length, 0, skelLen, skelLen, combo.Length, invertPelvisFrame: false, sampleFrame: sampleFrame);
         Dictionary<int, int> drawMap = ParseDrawBoneMap(buf, p12, p13, mesh);
-        return DecodeVifMesh(drifterIndex, mesh, worldBones, drawMap);
+        List<(int Start, int End, int TextureSlot)> texRanges = ParseDrawTextureRanges(buf, p12, p13, mesh);
+        return DecodeVifMesh(drifterIndex, mesh, worldBones, drawMap, texRanges);
     }
 
     /// <summary>
@@ -1553,6 +1607,138 @@ public sealed class Wild3MonsterArchive
         }
         return frames.ToArray();
     }
+
+    /// <summary>
+    /// Retail <c>SCUS_972.03 0x00191810</c> / jump table <c>0x004DB010</c> translation from foot battle clip (<c>0..17</c>)
+    /// to <c>BTL/BTLANM.BIN</c> Slice 2 Horseback battle clip (<c>0..10</c>).
+    /// </summary>
+    public static int MapFootToHorsebackBattleClip(Wild3DrifterBattleClip clip, bool stationary = false) => (int)clip switch
+    {
+        0 or 1 => stationary ? 1 : 0, // Gallop (0) or stationary stand (1 when 0x2000 set)
+        2 or 3 or 4 or 5 => 3,        // Hurt / Guard / Item / Reload
+        6 or 7 or 8 or 9 => 4,        // Shoot / Gatling / Special
+        10 => 5,
+        11 or 12 or 15 => 6,          // KO / Victory
+        13 => 7,                      // Arcana
+        14 => 10,                     // Dodge
+        16 => 9,                      // Low HP
+        17 => 8,                      // Ready
+        _ => 0,
+    };
+
+    /// <summary>
+    /// Decodes <paramref name="sampleCount"/> skeletal frames for Drifter <paramref name="drifterIndex"/> (0..3) mounted
+    /// on their integrated 189–219-bone steed rig from <c>BTL/BTLANM.BIN</c> Slice 2 (<c>SCUS_972.03 0x002E8EE8</c>,
+    /// sector 992, models at slots <c>34..45</c> and 11 clips/Drifter at slots <c>46..133</c>).
+    /// Vertices carry <c>TextureSlot 0=Steed, 1=Body, 2=ARMs</c>.
+    /// </summary>
+    public static Wild3MonsterMesh[] DecodeDrifterHorsebackBattleClip(
+        Wild3Executable executable,
+        Stream btlAnmStream,
+        int drifterIndex,
+        int horsebackClipIndex,
+        int sampleCount = 8)
+    {
+        if (drifterIndex < 0 || drifterIndex > 3) return [];
+        if (executable.BattleAnimSectors(2) is not { } sec) return [];
+        long sliceBase = (long)sec.First * 2048L;
+        long sliceEnd = Math.Min(btlAnmStream.Length, (long)sec.End * 2048L);
+        int sliceLen = (int)(sliceEnd - sliceBase);
+        if (sliceLen < 148 * 4) return [];
+
+        const uint AnmBase = 0x01D00000;
+        var hdr = new byte[148 * 4];
+        btlAnmStream.Seek(sliceBase, SeekOrigin.Begin);
+        int hr = 0;
+        while (hr < hdr.Length)
+        {
+            int n = btlAnmStream.Read(hdr, hr, hdr.Length - hr);
+            if (n <= 0) return [];
+            hr += n;
+        }
+
+        int ReadSlotOff(int slot) =>
+            (int)(BinaryPrimitives.ReadUInt32LittleEndian(hdr.AsSpan(slot * 4, 4)) - AnmBase);
+
+        int mBaseSlot = 34 + drifterIndex * 3;
+        int drawOff = ReadSlotOff(mBaseSlot);
+        int skelOff = ReadSlotOff(mBaseSlot + 1);
+        int meshOff = ReadSlotOff(mBaseSlot + 2);
+        int meshEnd = ReadSlotOff(mBaseSlot + 3);
+        if (drawOff <= 0 || skelOff <= drawOff || meshOff <= skelOff || meshEnd <= meshOff || meshEnd > sliceLen)
+            return [];
+
+        int clipIdx = Math.Clamp(horsebackClipIndex, 0, 10);
+        int animSlot = 46 + (drifterIndex * 11 + clipIdx) * 2;
+        int a0 = ReadSlotOff(animSlot);
+        int a1 = ReadSlotOff(animSlot + 1);
+        if (a0 <= 0 || a1 <= a0 + 16 || a1 > sliceLen) return [];
+
+        var modelBuf = new byte[meshEnd - drawOff];
+        btlAnmStream.Seek(sliceBase + drawOff, SeekOrigin.Begin);
+        int mr = 0;
+        while (mr < modelBuf.Length)
+        {
+            int n = btlAnmStream.Read(modelBuf, mr, modelBuf.Length - mr);
+            if (n <= 0) break;
+            mr += n;
+        }
+        if (mr < (meshOff - drawOff) + 16) return [];
+
+        var animPacked = new byte[a1 - a0];
+        btlAnmStream.Seek(sliceBase + a0, SeekOrigin.Begin);
+        int ar = 0;
+        while (ar < animPacked.Length)
+        {
+            int n = btlAnmStream.Read(animPacked, ar, animPacked.Length - ar);
+            if (n <= 0) break;
+            ar += n;
+        }
+        if (ar < animPacked.Length) return [];
+
+        byte[] anm = (animPacked.Length >= 16 && animPacked[0] == (byte)'2' && animPacked[1] == (byte)'1' && animPacked[2] == (byte)'3')
+            ? animPacked
+            : new Wild3PackedBlock(animPacked).Expand();
+        int animFrames = (anm.Length >= 16 && anm[0] == (byte)'2' && anm[1] == (byte)'1' && anm[2] == (byte)'3')
+            ? BinaryPrimitives.ReadUInt16LittleEndian(anm.AsSpan(6, 2))
+            : 1;
+
+        int p12 = 0;
+        int p13 = skelOff - drawOff;
+        int p14 = meshOff - drawOff;
+        int skelLen = p14 - p13;
+
+        var packedMesh = new byte[mr - p14];
+        Buffer.BlockCopy(modelBuf, p14, packedMesh, 0, packedMesh.Length);
+        byte[] mesh = new Wild3PackedBlock(packedMesh).Expand();
+        Dictionary<int, int> drawMap = ParseDrawBoneMap(modelBuf, p12, p13, mesh);
+        List<(int Start, int End, int TextureSlot)> texRanges = ParseDrawTextureRanges(modelBuf, p12, p13, mesh);
+
+        var combo = new byte[skelLen + animPacked.Length];
+        Buffer.BlockCopy(modelBuf, p13, combo, 0, skelLen);
+        Buffer.BlockCopy(animPacked, 0, combo, skelLen, animPacked.Length);
+
+        int count = animFrames > 2 ? Math.Clamp(sampleCount, 1, 16) : 1;
+        var frames = new List<Wild3MonsterMesh>(count);
+        for (int f = 0; f < count; f++)
+        {
+            float sf = count > 1 ? 1f + (f * (animFrames - 1f) / count) : 0f;
+            Matrix4x4[]? worldBones = ComputeRestPoseBones(combo, combo.Length, 0, skelLen, skelLen, combo.Length, invertPelvisFrame: false, sampleFrame: sf);
+            if (DecodeVifMesh(drifterIndex, mesh, worldBones, drawMap, texRanges) is { Vertices.Length: > 0, Indices.Length: > 0 } decoded)
+                frames.Add(decoded);
+        }
+        return frames.ToArray();
+    }
+
+    /// <summary>Decodes a Horseback battle clip for Drifter <paramref name="drifterIndex"/> mapped via <see cref="MapFootToHorsebackBattleClip"/>.</summary>
+    public static Wild3MonsterMesh[] DecodeDrifterHorsebackBattleClip(
+        Wild3Executable executable,
+        Stream btlAnmStream,
+        int drifterIndex,
+        Wild3DrifterBattleClip clip,
+        bool stationary = false,
+        int sampleCount = 8) =>
+        DecodeDrifterHorsebackBattleClip(executable, btlAnmStream, drifterIndex, MapFootToHorsebackBattleClip(clip, stationary), sampleCount);
 
     /// <summary>
     /// Decodes <paramref name="sampleCount"/> skeletal animation frames for any 3D <c>216</c>/<c>213</c> battle effect
