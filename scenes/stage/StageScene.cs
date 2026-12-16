@@ -886,6 +886,9 @@ public partial class StageScene : Node3D
     private int _shownMessageCount;
     private AudioDirector? _audio;
     private PanelContainer? _campPanel;
+    private Label? _campTabLabel;
+    private Label? _shopTabLabel;
+    private Label? _subsystemTabLabel;
     private Label? _campLabel;
     private readonly PanelContainer[] _campCards = new PanelContainer[4];
     private readonly TextureRect[] _campCardPortraits = new TextureRect[4];
@@ -2520,9 +2523,45 @@ public partial class StageScene : Node3D
         };
         AddChild(_screenSaverRect);
 
+        Control BuildRetailWindowTab(string nodeName, string caption, out Label titleLabel)
+        {
+            var tabHolder = new Control
+            {
+                CustomMinimumSize = new Vector2(180f, 26f),
+                SizeFlagsHorizontal = Control.SizeFlags.ShrinkBegin,
+                MouseFilter = Control.MouseFilterEnum.Ignore,
+            };
+            ImageTexture? tabTex = _content.LoadSysPicture(Wild3SysArchive.MarkBlock, Wild3SysArchive.MarkSheetWidth, Wild3SysArchive.WindowTabRect, Wild3SysArchive.WindowChromeClut, true);
+            if (tabTex is not null)
+            {
+                tabHolder.AddChild(new TextureRect
+                {
+                    Name = nodeName,
+                    Texture = tabTex,
+                    Position = Vector2.Zero,
+                    Size = new Vector2(180f, 26f),
+                    ExpandMode = TextureRect.ExpandModeEnum.IgnoreSize,
+                    StretchMode = TextureRect.StretchModeEnum.Scale,
+                    MouseFilter = Control.MouseFilterEnum.Ignore,
+                });
+            }
+            titleLabel = new Label
+            {
+                Text = caption,
+                Position = new Vector2(12f, 3f),
+                Size = new Vector2(150f, 22f),
+                MouseFilter = Control.MouseFilterEnum.Ignore,
+            };
+            ApplyFont(titleLabel, _content.CreateGodotFont(Wild3FontFace.Compact16) ?? font, 15);
+            titleLabel.AddThemeColorOverride("font_color", DialogueLight);
+            tabHolder.AddChild(titleLabel);
+            return tabHolder;
+        }
+
         _campPanel = CreateWindowPanel(0.08f, 0.08f, 0.92f, 0.88f);
         var campVBox = new VBoxContainer { SizeFlagsVertical = Control.SizeFlags.ExpandFill, SizeFlagsHorizontal = Control.SizeFlags.ExpandFill };
-        campVBox.AddThemeConstantOverride("separation", 8);
+        campVBox.AddThemeConstantOverride("separation", 6);
+        campVBox.AddChild(BuildRetailWindowTab("RetailCampTab", "Camp - Items", out _campTabLabel));
         var portraitStrip = new HBoxContainer { SizeFlagsHorizontal = Control.SizeFlags.ExpandFill, CustomMinimumSize = new Vector2(0, 74) };
         portraitStrip.AddThemeConstantOverride("separation", 8);
         for (int i = 0; i < 4; i++)
@@ -2611,6 +2650,7 @@ public partial class StageScene : Node3D
         _shopPanel = CreateWindowPanel(0.10f, 0.10f, 0.90f, 0.86f);
         var shopVBox = new VBoxContainer { SizeFlagsHorizontal = Control.SizeFlags.ExpandFill, SizeFlagsVertical = Control.SizeFlags.ExpandFill };
         shopVBox.AddThemeConstantOverride("separation", 6);
+        shopVBox.AddChild(BuildRetailWindowTab("RetailShopTab", "Town Shop", out _shopTabLabel));
         _shopLabel = CreateOverlayLabel(font, 17);
         shopVBox.AddChild(_shopLabel);
         shopVBox.AddChild(BuildRetailButtonStrip(
@@ -2625,6 +2665,7 @@ public partial class StageScene : Node3D
         _subsystemPanel = CreateWindowPanel(0.08f, 0.08f, 0.92f, 0.88f);
         var subVBox = new VBoxContainer { SizeFlagsHorizontal = Control.SizeFlags.ExpandFill, SizeFlagsVertical = Control.SizeFlags.ExpandFill };
         subVBox.AddThemeConstantOverride("separation", 6);
+        subVBox.AddChild(BuildRetailWindowTab("RetailSubsystemTab", "System", out _subsystemTabLabel));
         _subsystemLabel = CreateOverlayLabel(font, 16);
         subVBox.AddChild(_subsystemLabel);
         subVBox.AddChild(BuildRetailButtonStrip(
@@ -2638,7 +2679,8 @@ public partial class StageScene : Node3D
 
         _worldMapPanel = CreateWindowPanel(0.08f, 0.10f, 0.92f, 0.84f);
         var wmVBox = new VBoxContainer { SizeFlagsHorizontal = Control.SizeFlags.ExpandFill, SizeFlagsVertical = Control.SizeFlags.ExpandFill };
-        wmVBox.AddThemeConstantOverride("separation", 8);
+        wmVBox.AddThemeConstantOverride("separation", 6);
+        wmVBox.AddChild(BuildRetailWindowTab("RetailWorldMapTab", "World Map", out _));
         var wmBarRow = new HBoxContainer { SizeFlagsHorizontal = Control.SizeFlags.ExpandFill };
         wmBarRow.AddThemeConstantOverride("separation", 8);
         static StyleBoxFlat MakeWmBarBg() => new()
@@ -2725,6 +2767,7 @@ public partial class StageScene : Node3D
         _puzzlePanel = CreateWindowPanel(0.20f, 0.14f, 0.80f, 0.82f);
         var puzVBox = new VBoxContainer { SizeFlagsHorizontal = Control.SizeFlags.ExpandFill, SizeFlagsVertical = Control.SizeFlags.ExpandFill };
         puzVBox.AddThemeConstantOverride("separation", 6);
+        puzVBox.AddChild(BuildRetailWindowTab("RetailPuzzleTab", "Millennium Puzzle", out _));
         _puzzleLabel = CreateOverlayLabel(font, 17);
         puzVBox.AddChild(_puzzleLabel);
         puzVBox.AddChild(BuildRetailButtonStrip(
@@ -3071,6 +3114,9 @@ public partial class StageScene : Node3D
     /// <summary>True while the retail <c>SYS[1]</c> <c>CANCELLED!!</c> Migrant Cancel sprite is displayed over the player.</summary>
     public bool EncounterCancelBannerActive => _encounterCancelBannerTimer > 0f;
 
+    /// <summary>Most recent retail encounter warning (<c>0x800E</c>) or cancel (<c>0x800F</c>) SFX ID routed via <c>AudioDirector</c>.</summary>
+    public int LastEncounterSfxId { get; private set; } = -1;
+
     /// <summary>Cancels the standing "!": free when green, the shortfall off the gauge when white, not when red.</summary>
     public bool TryCancelEncounter()
     {
@@ -3079,6 +3125,8 @@ public partial class StageScene : Node3D
         _encounterWarningActive = false;
         _encounterWarningTimer = 0f;
         _encounterCancelBannerTimer = 1.25f;
+        LastEncounterSfxId = Wild3Executable.EncounterCancelSfxId;
+        PlaySfxClip(_content.ResolveRetailSfxClip(Wild3Executable.EncounterCancelSfxId));
         if (_field?.Actors.TryGetValue("0", out Node3D? p) == true
             && p.GetNodeOrNull<Sprite3D>("DrifterAvatar/EncounterCancelledMark") is { } cm)
             cm.Visible = true;
@@ -3125,6 +3173,8 @@ public partial class StageScene : Node3D
                 _encounterFormation = drawn;
                 _encounterWarningActive = true;
                 _encounterWarningTimer = 2.5f;
+                LastEncounterSfxId = Wild3Executable.EncounterWarningSfxId;
+                PlaySfxClip(_content.ResolveRetailSfxClip(Wild3Executable.EncounterWarningSfxId));
                 RefreshEcnHud();
             }
         }
@@ -3366,10 +3416,17 @@ public partial class StageScene : Node3D
         return next;
     }
 
+    /// <summary>Most recent retail <c>SCUS_972.03 0x004D9EC0</c> Field Tool SFX ID played via <see cref="UseFieldTool"/>.</summary>
+    public int LastFieldToolSfxId { get; private set; } = -1;
+
+    /// <summary>Most recent spatial chest-scan readout produced by Jet's Detector (<see cref="Wild3Tool.Detector"/>).</summary>
+    public string LastDetectorPingSummary { get; private set; } = "";
+
     /// <summary>Uses the active lead character's equipped Wild Arms 3 field Tool (all 12 retail Drifter Tools).</summary>
     public Wild3Tool UseFieldTool()
     {
         Wild3Tool tool = _content.World.ActiveTool;
+        int retailToolId = Wild3World.ToRetailToolId(tool);
         int idx = _content.World.ActiveLeaderIndex;
         string leader = idx >= 0 && idx < _content.World.Party.Count ? _content.World.Party[idx].Name : "Virginia";
         _toolFeedback = tool switch
@@ -3388,22 +3445,63 @@ public partial class StageScene : Node3D
             Wild3Tool.KramerDolls => $"{leader} chimes Kramer Dolls!",
             _ => $"{leader} scans with Radar!",
         };
+        if (tool == Wild3Tool.Detector && _eventImage is { } detImg && _field is not null && _field.Actors.TryGetValue("0", out Node3D? detPlayer))
+        {
+            float px = detPlayer.Position.X, pz = -detPlayer.Position.Z;
+            int roomUnopened = 0;
+            float bestDistSq = float.MaxValue;
+            float bestDx = 0f, bestDz = 0f;
+            foreach (Wild3EventPoint pt in _eventPoints)
+            {
+                if (pt.Entry <= 0 || pt.Entry >= detImg.ActorDefinitions.Count) continue;
+                Wild3StageActorDef def = detImg.ActorDefinitions[pt.Entry];
+                if (!def.IsChest) continue;
+                if (def.Flag1 >= 0 && def.Flag1 < _content.World.ValueCount && _content.World[def.Flag1] != 0) continue;
+                roomUnopened++;
+                float dx = pt.X - px, dz = pt.Z - pz;
+                float d2 = dx * dx + dz * dz;
+                if (d2 < bestDistSq) { bestDistSq = d2; bestDx = dx; bestDz = dz; }
+            }
+            if (roomUnopened > 0)
+            {
+                string[] dirs = ["E", "NE", "N", "NW", "W", "SW", "S", "SE"];
+                int oct = ((int)MathF.Round(MathF.Atan2(-bestDz, bestDx) / (MathF.PI / 4f)) % 8 + 8) % 8;
+                int dist = (int)MathF.Round(MathF.Sqrt(bestDistSq));
+                LastDetectorPingSummary = $"Detector: {roomUnopened} chest(s) here — nearest {dist}u {dirs[oct]}!";
+            }
+            else
+            {
+                LastDetectorPingSummary = $"Detector: no unopened chests in this area ({318 - _content.World.OpenedChestCount} across Filgaia).";
+            }
+            _toolFeedback = LastDetectorPingSummary;
+        }
         if (tool == Wild3Tool.Accelerator) _acceleratorTimer = 5.0f;
         if (StageSlice >= 0) _content.World.DiscoverLocation(StageSlice % 64);
         LastFieldToolHitEntry = -1;
         if (!InOverworld && !FieldEventRunning && tool != Wild3Tool.Radar)
         {
-            int retailToolId = Wild3World.ToRetailToolId(tool);
-            if (FindToolTargetPoint(retailToolId) is { } hit)
+            int dispatchAction = retailToolId;
+            Wild3EventPoint? hit = FindToolTargetPoint(retailToolId);
+            if (hit is null && tool == Wild3Tool.MightyGloves)
             {
-                LastFieldToolHitEntry = hit.Entry;
-                RunEvent(hit.Entry, retailToolId);
-                _toolFeedback += $" [Hit #{hit.Entry}]";
+                hit = FindToolTargetPoint(100);
+                if (hit is not null) dispatchAction = 100;
+            }
+            if (hit is { } target)
+            {
+                LastFieldToolHitEntry = target.Entry;
+                RunEvent(target.Entry, dispatchAction);
+                _toolFeedback += $" [Hit #{target.Entry}]";
             }
         }
         _toolFeedbackTimer = 2.0f;
         SpawnFieldToolEffect(tool);
-        PlaySfxClip(_content.LoadSfxClip(0));
+        int toolSfxId = Wild3Executable.ResolveFieldToolSfxId(retailToolId);
+        LastFieldToolSfxId = toolSfxId;
+        AudioStreamWav? toolClip = _content.ResolveRetailSfxClip(toolSfxId, _eventImage, _stagePrimarySfxBank, _stageSecondarySfxBank)
+            ?? _content.ResolveRetailSfxClip(0x4022, _eventImage, _stagePrimarySfxBank, _stageSecondarySfxBank)
+            ?? _content.LoadSfxClip(0);
+        PlaySfxClip(toolClip);
         RefreshEcnHud();
         return tool;
     }
@@ -3689,6 +3787,7 @@ public partial class StageScene : Node3D
     private void RefreshShopOverlay()
     {
         if (_shopLabel is null || _activeShop is not { } shop || _content.Catalog is not { } catalog) return;
+        if (_shopTabLabel is not null) _shopTabLabel.Text = ShopNames[Math.Clamp(_shopKind, 0, ShopNames.Length - 1)];
         var listings = shop.DescribeStock(catalog);
         string tabs = string.Join("  ", ShopNames.Select((n, idx) => idx == _shopKind ? $">>{n}<<" : n));
         string shopTitle = ShopNames[_shopKind].ToUpperInvariant();
@@ -4693,6 +4792,13 @@ public partial class StageScene : Node3D
     private void RefreshCampMenu()
     {
         if (_campLabel is null) return;
+        if (_campTabLabel is not null) _campTabLabel.Text = _campPage switch
+        {
+            0 => "Items & Status",
+            1 => "ARMs & Medium",
+            2 => "Garden & Quests",
+            _ => "System & Data",
+        };
         for (int i = 0; i < 4; i++)
         {
             if (_campCards[i] is null) continue;

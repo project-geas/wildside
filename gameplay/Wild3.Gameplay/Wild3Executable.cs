@@ -586,6 +586,33 @@ public sealed class Wild3Executable
         return sprinting ? (second ? row.RunSfxB : row.RunSfxA) : (second ? row.WalkSfxB : row.WalkSfxA);
     }
 
+    /// <summary>Retail <c>SYS/SYS.BIN[12]</c> Slot 0 SFX ID for the field/overworld <c>[!]</c> encounter warning (<c>SCUS_972.03 0x001F8128</c>).</summary>
+    public const int EncounterWarningSfxId = 0x800E;
+
+    /// <summary>Retail <c>SYS/SYS.BIN[12]</c> Slot 0 SFX ID for Migrant Encounter <c>CANCELLED!!</c> (<c>SCUS_972.03 0x001F82F0</c>).</summary>
+    public const int EncounterCancelSfxId = 0x800F;
+
+    /// <summary>
+    /// Resolves the exact retail <c>SCUS_972.03 0x004D9EC0</c> (<c>0x00133E30..0x00138A14</c>) <c>STG/STGSE.BIN[104]</c>
+    /// (<c>0x40xx</c>) or indirect stage (<c>0x00010144</c>) SFX ID for retail Field Tool <paramref name="retailToolId"/> (<c>0..11</c>).
+    /// </summary>
+    public static int ResolveFieldToolSfxId(int retailToolId) => retailToolId switch
+    {
+        0 => 0x4013,      // Tindercrest (0x133e30)
+        1 => 0x4048,      // Galecrest (0x138874 / 0x1341e0 0x4014)
+        2 => 0x4011,      // Changecrest (0x134500)
+        3 => 0x4019,      // Boomerang (0x135054)
+        4 => 0x401C,      // Radar / Detector (0x1350f0)
+        5 => 0x401D,      // Radical Sneakers / Accelerator (0x1352a0)
+        6 => 0x4021,      // Bomb place (0x135cf0; blast 0x4020)
+        7 => 0x00010144,  // Mighty Gloves lift/throw (0x138a14, fallback 0x4022)
+        8 => 0x4022,      // Grappling Hook / Lighter (0x136190)
+        9 => 0x4029,      // Freezer Doll (0x137400)
+        10 => 0x4047,     // Steady Doll (0x137400)
+        11 => 0x4045,     // Kramer Dolls (0x137da0)
+        _ => 0x401C,
+    };
+
     /// <summary>
     /// Resolves the exact retail <c>BTL/BTLDMED.BIN</c> battle map ID for a Filgaia Overworld encounter per
     /// <c>SCUS_972.03 0x001F7AA4..0x001F7BC8</c> given <paramref name="transport"/> and the walkmesh collision

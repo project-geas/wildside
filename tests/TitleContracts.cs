@@ -363,9 +363,34 @@ public partial class TitleContracts : Node
             rc265.AudioMuted = true;
             rc265.World.BattleSpeed = 3;
             rc265.World.AutoReload = true;
+            rc265.World.SoundMono = true;
+            rc265.World.CompassOff = true;
+            rc265.World.BattleCommandFixed = true;
+            rc265.World.CursorMemory = true;
+            rc265.World.ScreenSaverOff = true;
+            screen.Settings.Open();
+            screen.Settings.SelectTab(2);
+            foreach (string toggleName in new[] { "SoundMonoToggle", "CompassOffToggle", "BattleCommandFixedToggle", "CursorMemoryToggle", "ScreenSaverOffToggle" })
+            {
+                if (screen.Settings.FindChild(toggleName, true, false) is not CheckButton cb || !cb.ButtonPressed)
+                    throw new InvalidOperationException($"SettingsDialog retail System toggle {toggleName} missing or not synced.");
+            }
             screen.Settings.ResetAudioGameplayDefaults();
-            if (rc265.BgmVolumeDb != -6f || rc265.SfxVolumeDb != -4f || rc265.AudioMuted || rc265.World.BattleSpeed != 2 || rc265.World.AutoReload)
+            if (rc265.BgmVolumeDb != -6f || rc265.SfxVolumeDb != -4f || rc265.AudioMuted || rc265.World.BattleSpeed != 2 || rc265.World.AutoReload
+                || rc265.World.SoundMono || rc265.World.CompassOff || rc265.World.BattleCommandFixed || rc265.World.CursorMemory || rc265.World.ScreenSaverOff)
                 throw new InvalidOperationException("SettingsDialog.ResetAudioGameplayDefaults did not restore retail defaults.");
+            screen.Settings.Hide();
+            foreach (string pss in Runtime.RetailContent.OpeningMovieFiles)
+            {
+                string titleDesc = TitleSequence.DescribeTheaterMovie(pss);
+                if (titleDesc.StartsWith("Opening Variant", StringComparison.Ordinal))
+                    throw new InvalidOperationException($"TitleSequence.DescribeTheaterMovie fell back to generic label for {pss}: {titleDesc}");
+            }
+            int savedChap = rc265.World.CurrentChapter;
+            rc265.World.CurrentChapter = 3;
+            if (screen.ResolveBootOpeningChapter() < 3)
+                throw new InvalidOperationException($"TitleSequence.ResolveBootOpeningChapter did not reflect CurrentChapter=3 (got {screen.ResolveBootOpeningChapter()}).");
+            rc265.World.CurrentChapter = savedChap;
             if (rc265.CopySaveSlot(0, -1))
                 throw new InvalidOperationException("CopySaveSlot must reject aliased clamped slot indices (0 -> -1).");
 

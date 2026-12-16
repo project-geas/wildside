@@ -406,12 +406,17 @@ public partial class TitleSequence : Control
             : desc;
     }
 
-    private static string DescribeTheaterMovie(string file) => Path.GetFileName(file).ToUpperInvariant() switch
+    /// <summary>Retail display title for each of the 13 <c>BGM/*.PSS</c> anime FMVs on the US disc.</summary>
+    public static string DescribeTheaterMovie(string file) => Path.GetFileName(file).ToUpperInvariant() switch
     {
-        "OPEN01.PSS" => "Opening Anime - Prologue (Ch.1)",
-        "OPEN02.PSS" => "Opening Anime - Chapter 2",
-        "OPEN03.PSS" => "Opening Anime - Chapter 3",
-        "OPEN04.PSS" => "Opening Anime - Chapter 4",
+        "OPEN01.PSS" => "Opening Anime I - Prologue (Advanced Wind)",
+        "OPEN02.PSS" => "Opening Anime II - Chapter 1: Filgaia",
+        "OPEN03.PSS" => "Opening Anime III - Chapter 2: Prophets",
+        "OPEN05.PSS" => "Opening Anime IV - Chapter 2: Sandcraft",
+        "OPEN07.PSS" => "Opening Anime V - Chapter 3: Siegfried",
+        "OPEN09.PSS" => "Opening Anime VI - Chapter 3: Dragon Fossils",
+        "OPEN10.PSS" => "Opening Anime VII - Chapter 4: Filgaia Reborn",
+        "OPEN12.PSS" => "Opening Anime VIII - Finale: Beatrice",
         "STOP01.PSS" => "Intermission I - Virginia",
         "STOP02.PSS" => "Intermission II - Jet",
         "STOP03.PSS" => "Intermission III - Clive",
@@ -1559,11 +1564,31 @@ public partial class TitleSequence : Control
         _ = GetNode<SceneManager>("/root/SceneManager").ChangeScene(StageScene.Scene);
     }
 
+    /// <summary>File name of the retail <c>OPENxx.PSS</c> anime opening currently or most recently started.</summary>
+    public string ActiveOpeningMovieFileName { get; private set; } = "OPEN01.PSS";
+
+    /// <summary>
+    /// Resolves the retail chapter index (<c>0..7</c>) for the evolving boot/attract opening anime (<c>OPEN01..12.PSS</c>)
+    /// by checking active campaign progress and all 30 Memory Card save slots, matching retail PS2 Wild Arms 3.
+    /// </summary>
+    public int ResolveBootOpeningChapter()
+    {
+        int best = _content.World.CurrentChapter;
+        for (int slot = 0; slot < RetailContent.SaveSlotCount; slot++)
+        {
+            if (_content.ReadSaveSlotSummary(slot) is { } summary)
+                best = Math.Max(best, summary.GameCleared ? RetailContent.OpeningMovieFiles.Length - 1 : summary.Chapter);
+        }
+        return Math.Clamp(best, 0, RetailContent.OpeningMovieFiles.Length - 1);
+    }
+
     private void StartOpeningMovie()
     {
+        string moviePath = _content.ResolveOpeningMovie(ResolveBootOpeningChapter());
+        ActiveOpeningMovieFileName = Path.GetFileName(moviePath);
         var player = new MoviePlayer { Name = "Opening Movie" };
         AddChild(player);
-        player.Start(PS2Movie.Open(_content.ResolveOpeningMovie(_content.World.CurrentChapter)));
+        player.Start(PS2Movie.Open(moviePath));
         _audio?.SuspendMusic();
         Movie = player;
     }

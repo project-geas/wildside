@@ -129,12 +129,29 @@ public partial class StageScene
             ZIndex = 11,
             MouseFilter = Control.MouseFilterEnum.Ignore,
         };
-        _nameEntryPanel.AddChild(new Polygon2D
+        ImageTexture? retailTabTex = _content.LoadSysPicture(Wild3SysArchive.MarkBlock, Wild3SysArchive.MarkSheetWidth, Wild3SysArchive.WindowTabRect, Wild3SysArchive.WindowChromeClut, true);
+        if (retailTabTex is not null)
         {
-            Polygon = [new(34f, 36f), new(34f, 13f), new(38f, 10f), new(150f, 10f), new(176f, 36f)],
-            Color = DialogueEdge,
-        });
-        var tab = new Label { Text = "Enter Name", Position = new Vector2(40f, 11f), MouseFilter = Control.MouseFilterEnum.Ignore };
+            _nameEntryPanel.AddChild(new TextureRect
+            {
+                Name = "RetailNameEntryTab",
+                Texture = retailTabTex,
+                Position = new Vector2(32f, 9f),
+                Size = new Vector2(146f, 27f),
+                ExpandMode = TextureRect.ExpandModeEnum.IgnoreSize,
+                StretchMode = TextureRect.StretchModeEnum.Scale,
+                MouseFilter = Control.MouseFilterEnum.Ignore,
+            });
+        }
+        else
+        {
+            _nameEntryPanel.AddChild(new Polygon2D
+            {
+                Polygon = [new(34f, 36f), new(34f, 13f), new(38f, 10f), new(150f, 10f), new(176f, 36f)],
+                Color = DialogueEdge,
+            });
+        }
+        var tab = new Label { Text = "Enter Name", Position = new Vector2(42f, 12f), MouseFilter = Control.MouseFilterEnum.Ignore };
         ApplyFont(tab, _content.CreateGodotFont(Wild3FontFace.Compact16), 16);
         tab.AddThemeColorOverride("font_color", DialogueLight);
         _nameEntryPanel.AddChild(tab);
@@ -190,6 +207,41 @@ public partial class StageScene
             _nameItems.Add(new NameEntryItem('\0', b, new Rect2(box.Position + new Vector2(10f, 10f), box.Size - new Vector2(20f, 16f))));
             _nameEntryPanel.AddChild(NameLabel(text, box.Position + new Vector2(0f, 4f), box.Size - new Vector2(0f, 4f), 18));
         }
+        var promptStrip = new HBoxContainer
+        {
+            Name = "NameEntryPrompts",
+            Position = new Vector2(36f, 405f),
+            Size = new Vector2(232f, 22f),
+            MouseFilter = Control.MouseFilterEnum.Ignore,
+        };
+        promptStrip.AddThemeConstantOverride("separation", 6);
+        FontFile? compactFont = _content.CreateGodotFont(Wild3FontFace.Compact16);
+        foreach ((Wild3ButtonPrompt btn, string cap) in new[]
+        {
+            (Wild3ButtonPrompt.Circle, "Set"),
+            (Wild3ButtonPrompt.Cross, "Del"),
+            (Wild3ButtonPrompt.Start, "OK"),
+        })
+        {
+            if (_content.LoadButtonPromptTexture(btn) is { } bTex)
+            {
+                promptStrip.AddChild(new TextureRect
+                {
+                    Texture = bTex,
+                    CustomMinimumSize = new Vector2(28f, 14f),
+                    ExpandMode = TextureRect.ExpandModeEnum.IgnoreSize,
+                    StretchMode = TextureRect.StretchModeEnum.KeepAspectCentered,
+                    TextureFilter = CanvasItem.TextureFilterEnum.Nearest,
+                    MouseFilter = Control.MouseFilterEnum.Ignore,
+                });
+            }
+            var lbl = new Label { Text = cap, MouseFilter = Control.MouseFilterEnum.Ignore };
+            ApplyFont(lbl, compactFont, 13);
+            lbl.AddThemeColorOverride("font_color", DialogueLight);
+            promptStrip.AddChild(lbl);
+        }
+        _nameEntryPanel.AddChild(promptStrip);
+
         // the cursor is drawn over the letters and the buttons
         _nameItemBox = CursorBox();
         _nameEntryPanel.AddChild(_nameItemBox);
