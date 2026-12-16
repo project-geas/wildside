@@ -3121,7 +3121,7 @@ public partial class StageSceneContracts : Node
                 battleScene.QueueInteractiveCommand(Wild3BattleCommandKind.Item, 0, Wild3ItemIds.TeleportOrb);
                 for (int m = 1; m < content.World.Party.Count; m++) battleScene.QueueInteractiveCommand(Wild3BattleCommandKind.Guard, 0, 0);
                 for (int f = 0; f < 420 && battleScene.Battle!.Outcome == Wild3BattleOutcome.Ongoing; f++) battleScene._Process(0.05);
-                if (battleScene.Battle!.Outcome != Wild3BattleOutcome.Escaped || battleScene.LastBattleUiSfxId != 0x8001)
+                if (battleScene.Battle!.Outcome != Wild3BattleOutcome.Escaped || battleScene.LastBattleUiSfxId != Wild3Executable.UiConfirmSfxId)
                     throw new InvalidOperationException($"BattleScene animated TeleportOrb failed: outcome={battleScene.Battle.Outcome}, uiSfx=0x{battleScene.LastBattleUiSfxId:X4}.");
                 // Restore high-HP boss battle for the Force Level Up polling check below.
                 battleScene.StartEncounter(360);

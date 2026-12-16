@@ -787,7 +787,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
             if (IsCommandCellOffered(_crossLevel, next))
             {
                 _crossCell = next;
-                PlayBattleUiSfx(0x8011);
+                PlayBattleUiSfx(Wild3Executable.BattleMenuTickSfxId);
             }
             else if (_crossLevel == 1 && next == 2 && _activeMember >= 0 && _activeMember < _content.World.Party.Count)
             {
@@ -795,7 +795,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                 _logLabel.Text = act.Status.HasFlag(Wild3Status.Amnesia)
                     ? RetailBattleNotice(3, "Arcana is sealed!")
                     : RetailBattleNotice(0, "No mediums invoked.");
-                PlayBattleUiSfx(0x8003);
+                PlayBattleUiSfx(Wild3Executable.UiErrorSfxId);
             }
             if (_crossLevel == 1) _crossDir = _crossCell switch { 1 => 3, 2 => 4, 4 => 1, 3 => 2, _ => 0 };
             RefreshInteractiveUi();
@@ -804,7 +804,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
         if (@event.IsActionPressed("ps_cross") && _crossLevel == 1 && _queuedCommands.Count == 0)
         {
             _crossLevel = 0; _crossCell = 0; _crossDir = 0;
-            PlayBattleUiSfx(0x8002);
+            PlayBattleUiSfx(Wild3Executable.UiCancelSfxId);
             RefreshInteractiveUi();
             return true;
         }
@@ -816,15 +816,15 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                     _crossLevel = 1;
                     _crossCell = ResolveFightCrossStartCell(_activeMember);
                     _crossDir = _crossCell switch { 1 => 3, 2 => 4, 4 => 1, 3 => 2, _ => 0 };
-                    PlayBattleUiSfx(0x8001);
+                    PlayBattleUiSfx(Wild3Executable.UiConfirmSfxId);
                     RefreshInteractiveUi();
                     break;
-                case 1: PlayBattleUiSfx(0x8005); OpenMediumSubMenu(); break;
-                case 2: PlayBattleUiSfx(0x8005); ToggleSystemWindow(); break;
-                case 3: PlayBattleUiSfx(0x8005); OpenFormationSubMenu(); break;
+                case 1: PlayBattleUiSfx(Wild3Executable.UiWindowOpenSfxId); OpenMediumSubMenu(); break;
+                case 2: PlayBattleUiSfx(Wild3Executable.UiWindowOpenSfxId); ToggleSystemWindow(); break;
+                case 3: PlayBattleUiSfx(Wild3Executable.UiWindowOpenSfxId); OpenFormationSubMenu(); break;
                 case 4:
-                    if (Battle is { IsBossBattle: true }) { _logLabel.Text = "Cannot escape from this battle!"; PlayBattleUiSfx(0x8003); }
-                    else { PlayBattleUiSfx(0x8001); QueueInteractiveCommand(Wild3BattleCommandKind.Escape, 0, 0); }
+                    if (Battle is { IsBossBattle: true }) { _logLabel.Text = "Cannot escape from this battle!"; PlayBattleUiSfx(Wild3Executable.UiErrorSfxId); }
+                    else { PlayBattleUiSfx(Wild3Executable.UiConfirmSfxId); QueueInteractiveCommand(Wild3BattleCommandKind.Escape, 0, 0); }
                     break;
             }
             return true;
@@ -1214,7 +1214,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
         Text("Results", 73f, 31f, 90f, StatusLight, false, 18);
         if (page == 1)
         {
-            if (battle.LeveledUpMembers.Count > 0) PlayBattleUiSfx(0x8010);
+            if (battle.LeveledUpMembers.Count > 0) PlayBattleUiSfx(Wild3Executable.LevelUpFanfareSfxId);
             Box(65f, 44f, 277f, 108f);
             Box(65f, 113f, 277f, 241f);
             Box(283f, 44f, 515f, 241f);
@@ -3777,7 +3777,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
             if (Battle.Outcome == Wild3BattleOutcome.Victory && _resultsPage == 1
                 && (@event.IsActionPressed("ps_circle") || @event.IsActionPressed("ps_cross") || @event.IsActionPressed("ps_start")))
             {
-                PlayBattleUiSfx(0x8001);
+                PlayBattleUiSfx(Wild3Executable.UiConfirmSfxId);
                 ShowResultsPage(2);
                 GetViewport().SetInputAsHandled();
                 return;
@@ -3787,21 +3787,21 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                 if (@event.IsActionPressed("ps_left") || @event.IsActionPressed("ps_up"))
                 {
                     SelectContinueChoice(true);
-                    PlayBattleUiSfx(0x8004);
+                    PlayBattleUiSfx(Wild3Executable.UiCursorSfxId);
                     GetViewport().SetInputAsHandled();
                     return;
                 }
                 if (@event.IsActionPressed("ps_right") || @event.IsActionPressed("ps_down"))
                 {
                     SelectContinueChoice(false);
-                    PlayBattleUiSfx(0x8004);
+                    PlayBattleUiSfx(Wild3Executable.UiCursorSfxId);
                     GetViewport().SetInputAsHandled();
                     return;
                 }
                 if (@event.IsActionPressed("ps_cross"))
                 {
                     SelectContinueChoice(false);
-                    PlayBattleUiSfx(0x8002);
+                    PlayBattleUiSfx(Wild3Executable.UiCancelSfxId);
                     BattleFinished?.Invoke(Wild3BattleOutcome.Defeat);
                     GetViewport().SetInputAsHandled();
                     return;
@@ -3810,7 +3810,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
             if (@event.IsActionPressed("ps_circle") || @event.IsActionPressed("ps_start")
                 || (Battle.Outcome == Wild3BattleOutcome.Victory && @event.IsActionPressed("ps_cross")))
             {
-                PlayBattleUiSfx(0x8001);
+                PlayBattleUiSfx(Wild3Executable.UiConfirmSfxId);
                 ConfirmCommand();
                 GetViewport().SetInputAsHandled();
             }
@@ -3822,27 +3822,27 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
             if (@event.IsActionPressed("ps_left") || @event.IsActionPressed("ps_up"))
             {
                 CycleTarget(-1);
-                PlayBattleUiSfx(0x8011);
+                PlayBattleUiSfx(Wild3Executable.BattleMenuTickSfxId);
                 RefreshInteractiveUi();
                 GetViewport().SetInputAsHandled();
             }
             else if (@event.IsActionPressed("ps_right") || @event.IsActionPressed("ps_down"))
             {
                 CycleTarget(1);
-                PlayBattleUiSfx(0x8011);
+                PlayBattleUiSfx(Wild3Executable.BattleMenuTickSfxId);
                 RefreshInteractiveUi();
                 GetViewport().SetInputAsHandled();
             }
             else if (@event.IsActionPressed("ps_cross"))
             {
                 _uiMode = BattleUiMode.CrossWheel;
-                PlayBattleUiSfx(0x8002);
+                PlayBattleUiSfx(Wild3Executable.UiCancelSfxId);
                 RefreshInteractiveUi();
                 GetViewport().SetInputAsHandled();
             }
             else if (@event.IsActionPressed("ps_circle") || @event.IsActionPressed("ps_start"))
             {
-                PlayBattleUiSfx(0x8001);
+                PlayBattleUiSfx(Wild3Executable.UiConfirmSfxId);
                 QueueInteractiveCommand(_pendingKind, _selectedEnemy, _pendingParam);
                 GetViewport().SetInputAsHandled();
             }
@@ -3854,21 +3854,21 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
             if (@event.IsActionPressed("ps_up"))
             {
                 if (_subMenuItems.Count > 0) _subMenuIndex = (_subMenuIndex - 1 + _subMenuItems.Count) % _subMenuItems.Count;
-                PlayBattleUiSfx(0x8004);
+                PlayBattleUiSfx(Wild3Executable.UiCursorSfxId);
                 RefreshInteractiveUi();
                 GetViewport().SetInputAsHandled();
             }
             else if (@event.IsActionPressed("ps_down"))
             {
                 if (_subMenuItems.Count > 0) _subMenuIndex = (_subMenuIndex + 1) % _subMenuItems.Count;
-                PlayBattleUiSfx(0x8004);
+                PlayBattleUiSfx(Wild3Executable.UiCursorSfxId);
                 RefreshInteractiveUi();
                 GetViewport().SetInputAsHandled();
             }
             else if (@event.IsActionPressed("ps_cross"))
             {
                 _uiMode = BattleUiMode.CrossWheel;
-                PlayBattleUiSfx(0x8002);
+                PlayBattleUiSfx(Wild3Executable.UiCancelSfxId);
                 RefreshInteractiveUi();
                 GetViewport().SetInputAsHandled();
             }
@@ -3879,7 +3879,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                     int targetMember = _subMenuItems[_subMenuIndex].Param;
                     RotateBattleMediumSlot(targetMember);
                     OpenMediumSubMenu();
-                    PlayBattleUiSfx(0x8001);
+                    PlayBattleUiSfx(Wild3Executable.UiConfirmSfxId);
                 }
                 else if (_uiMode == BattleUiMode.FormationSubMenu && _subMenuItems.Count > 0)
                 {
@@ -3887,7 +3887,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                     if (_content.World.ToggleBackRow(targetMember))
                         _logLabel.Text = $"{_content.World.Party[targetMember].Name} moved to {(_content.World.Party[targetMember].BackRow ? "Back" : "Front")} Row.";
                     OpenFormationSubMenu();
-                    PlayBattleUiSfx(0x8001);
+                    PlayBattleUiSfx(Wild3Executable.UiConfirmSfxId);
                     RefreshView();
                 }
                 else if (_subMenuItems.Count > 0)
@@ -4068,7 +4068,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
             else if (actor.Status.HasFlag(Wild3Status.Amnesia))
             {
                 _logLabel.Text = RetailBattleNotice(3, "Arcana is sealed!");
-                PlayBattleUiSfx(0x8003);
+                PlayBattleUiSfx(Wild3Executable.UiErrorSfxId);
                 return;
             }
             else
@@ -4787,7 +4787,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                     {
                         bool escaped = battle.PartyEscapeWithTeleportOrb();
                         ShowProjectedPopup(escaped ? "BLOWN AWAY!" : "NO EFFECT!", escaped ? new Color(0.55f, 0.90f, 1f) : new Color(1f, 0.45f, 0.35f), aPos);
-                        PlayBattleUiSfx(escaped ? 0x8001 : 0x8003);
+                        PlayBattleUiSfx(escaped ? Wild3Executable.UiConfirmSfxId : Wild3Executable.UiErrorSfxId);
                         _logLabel.Text = escaped ? $"{actor.Name} escaped with Teleport Orb!" : "Teleport Orb had no effect!";
                     }
                     else if (step.Param is Wild3ItemIds.MiniCarrot or Wild3ItemIds.FullCarrot)

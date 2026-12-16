@@ -3411,7 +3411,7 @@ public partial class StageScene : Node3D
         string leader = idx >= 0 && idx < _content.World.Party.Count ? _content.World.Party[idx].Name : "Virginia";
         _toolFeedback = $"{leader} equipped {next} [{_content.World.GetActiveToolSlot(idx) + 1}/3]";
         _toolFeedbackTimer = 2.0f;
-        PlaySfxClip(_content.LoadSfxClip(0));
+        PlayRetailUiSfx(Wild3Executable.UiCursorSfxId);
         RefreshEcnHud();
         return next;
     }
@@ -4542,7 +4542,7 @@ public partial class StageScene : Node3D
             return false;
         }
         _campStatus = $"{_content.World.Party[idx].Name} absorbed Growth Egg (+3 PS Points)!";
-        PlaySfxClip(_content.LoadSfxClip(1));
+        PlayRetailUiSfx(Wild3Executable.UiConfirmSfxId);
         RefreshCampMenu();
         return true;
     }
@@ -5503,7 +5503,7 @@ public partial class StageScene : Node3D
             {
                 Wild3PuzzleCell cell = puzzle.CellAt(_puzzleCursorX, _puzzleCursorY);
                 _puzzleGrabbed = !_puzzleGrabbed && cell is not (Wild3PuzzleCell.Empty or Wild3PuzzleCell.Wall);
-                PlaySfxClip(_content.LoadSfxClip(_puzzleGrabbed ? 7 : 4));
+                PlayRetailUiSfx(_puzzleGrabbed ? Wild3Executable.UiConfirmSfxId : Wild3Executable.UiCursorSfxId);
                 RefreshMillenniumPuzzleOverlay();
                 GetViewport().SetInputAsHandled();
                 return;
@@ -5556,7 +5556,7 @@ public partial class StageScene : Node3D
                 {
                     int g = _content.World.AppraiseDragonFossil();
                     _shopStatus = g > 0 ? $"Appraised Dragon Fossil for +{g}G!" : "No Dragon Fossils to appraise.";
-                    if (g > 0) PlaySfxClip(_content.LoadSfxClip(7));
+                    PlayRetailUiSfx(g > 0 ? Wild3Executable.UiConfirmSfxId : Wild3Executable.UiErrorSfxId);
                     RefreshShopOverlay();
                     GetViewport().SetInputAsHandled();
                     return;
@@ -5565,7 +5565,7 @@ public partial class StageScene : Node3D
                 {
                     bool ok = _content.World.TradeDragonFossilsForItem(2, Wild3ItemIds.Duplicator);
                     _shopStatus = ok ? "Traded 2 Dragon Fossils for 1 Duplicator!" : "Need 2 Dragon Fossils (and room for Duplicator).";
-                    if (ok) PlaySfxClip(_content.LoadSfxClip(7));
+                    PlayRetailUiSfx(ok ? Wild3Executable.ItemGetSfxId : Wild3Executable.UiErrorSfxId);
                     RefreshShopOverlay();
                     GetViewport().SetInputAsHandled();
                     return;
@@ -6229,11 +6229,11 @@ public partial class StageScene : Node3D
         if (puzzle.Solved)
         {
             puzzle.ClaimReward(_content.World);
-            PlaySfxClip(_content.LoadSfxClip(0x0B));
+            PlayRetailUiSfx(Wild3Executable.ItemGetSfxId);
         }
         else
         {
-            PlaySfxClip(_content.LoadSfxClip(clearedAny ? 7 : 4));
+            PlayRetailUiSfx(clearedAny ? Wild3Executable.UiConfirmSfxId : Wild3Executable.UiCursorSfxId);
         }
         if (PuzzleOverlayOpen) RefreshMillenniumPuzzleOverlay();
         return true;
@@ -6293,11 +6293,11 @@ public partial class StageScene : Node3D
                 if (puzzle.Solved)
                 {
                     puzzle.ClaimReward(_content.World);
-                    PlaySfxClip(_content.LoadSfxClip(0x0B));
+                    PlayRetailUiSfx(Wild3Executable.ItemGetSfxId);
                 }
                 else
                 {
-                    PlaySfxClip(_content.LoadSfxClip(4));
+                    PlayRetailUiSfx(Wild3Executable.UiCursorSfxId);
                 }
             }
             else
@@ -6357,7 +6357,7 @@ public partial class StageScene : Node3D
     public int UpgradeActiveDrifterArm(Wild3ArmStat stat)
     {
         int spent = _content.World.UpgradeArmStat(_content.World.ActiveLeaderIndex, stat, _content.Executable?.ArmTuneUpTable);
-        if (spent > 0) { PlaySfxClip(_content.LoadSfxClip(7)); RefreshCampMenu(); }
+        if (spent > 0) { PlayRetailUiSfx(Wild3Executable.UiConfirmSfxId); RefreshCampMenu(); } else PlayRetailUiSfx(Wild3Executable.UiErrorSfxId);
         return spent;
     }
 
@@ -6365,7 +6365,7 @@ public partial class StageScene : Node3D
     public int RefundActiveDrifterArm()
     {
         int refunded = _content.World.RefundArmUpgrades(_content.World.ActiveLeaderIndex);
-        if (refunded > 0) { PlaySfxClip(_content.LoadSfxClip(4)); RefreshCampMenu(); }
+        if (refunded > 0) { PlayRetailUiSfx(Wild3Executable.UiCancelSfxId); RefreshCampMenu(); } else PlayRetailUiSfx(Wild3Executable.UiErrorSfxId);
         return refunded;
     }
 
