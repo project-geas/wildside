@@ -3069,6 +3069,89 @@ public partial class StageSceneContracts : Node
                 rcBgm.World.ScriptRegisters[Wild3World.BattleBgmRegister] = prevV111;
             }
 
+            // Live 3D d39.bin Millennium Puzzle chamber gameplay (slice 439 = Puzzle #1): 3D block spawning, push, match/despawn sync.
+            {
+                var puzScene = GD.Load<PackedScene>(StageScene.Scene).Instantiate<StageScene>();
+                AddChild(puzScene);
+                await Frames(1);
+                puzScene.Load("d39.bin", overrideSlice: Wild3MillenniumPuzzle.FirstChamberSlice);
+                await Frames(2);
+                Wild3MillenniumPuzzle livePuz = puzScene.ActivePuzzle
+                    ?? throw new InvalidOperationException("Loading d39.bin chamber slice 439 did not initialize ActivePuzzle.");
+                if (!livePuz.IsRetailDiscLayout || livePuz.PuzzleIndex != 0 || livePuz.RemainingBlocks != 36)
+                    throw new InvalidOperationException($"d39.bin slice 439 expected Puzzle #1 with 36 retail blocks, got idx={livePuz.PuzzleIndex} rem={livePuz.RemainingBlocks}.");
+                int visibleBefore = puzScene.SyncMillenniumPuzzleBlocks3D();
+                if (visibleBefore != 36)
+                    throw new InvalidOperationException($"Expected 36 visible 3D block actors in d39.bin slice 439, got {visibleBefore}.");
+
+                // Find a pushable retail block, stand 1 cell away, and push it in 3D via PushNearestPuzzleBlock3D!
+                bool pushed3D = false;
+                var liveBlocks = livePuz.GetLiveBlocks();
+                var fieldNode = puzScene.GetNode<Wol.Engine.World.FieldScene>("Field");
+                if (fieldNode.Actors.TryGetValue("0", out Node3D? puzPlayer) && puzPlayer is not null)
+                {
+                    foreach (Wild3RetailPuzzleBlock b in liveBlocks)
+                    {
+                        foreach (var (dx, dy) in new (int, int)[] { (1, 0), (-1, 0), (0, 1), (0, -1) })
+                        {
+                            if (livePuz.CellAt(b.Col + dx, b.Row + dy) == Wild3PuzzleCell.Empty)
+                            {
+                                (int px, int py, int pz) = livePuz.CellToPs2(b.Col - dx, b.Row - dy, 0);
+                                puzPlayer.Position = new Vector3(px, -py, -pz);
+                                if (puzScene.PushNearestPuzzleBlock3D())
+                                {
+                                    pushed3D = true;
+                                    break;
+                                }
+                            }
+                        }
+                        if (pushed3D) break;
+                    }
+                }
+                if (!pushed3D || livePuz.Moves < 1)
+                    throw new InvalidOperationException("PushNearestPuzzleBlock3D did not push any 3D block in d39.bin slice 439.");
+                int visibleAfter = puzScene.SyncMillenniumPuzzleBlocks3D();
+                if (visibleAfter != livePuz.RemainingBlocks)
+                    throw new InvalidOperationException($"3D visible block count ({visibleAfter}) diverged from ActivePuzzle.RemainingBlocks ({livePuz.RemainingBlocks}).");
+                puzScene.QueueFree();
+                await Frames(2);
+            }
+
+            // Live Filgaia Overworld Foot / Sandcraft / Lombardia Slice 204 quad encounter verification.
+            {
+                var owEncScene = GD.Load<PackedScene>(StageScene.Scene).Instantiate<StageScene>();
+                AddChild(owEncScene);
+                owEncScene.Load("outmap.bin", 902);
+                await Frames(4);
+                owEncScene.EnterFilgaiaOverworld();
+                await Frames(2);
+                rc.World.SetTransport(Wild3Transport.Foot);
+                int footReg = owEncScene.ActiveOverworldEncounterRegion;
+                int[] footMons = owEncScene.StageEncounterFormation();
+                if (footReg < 1 || footReg > 36 || footMons.Length == 0)
+                    throw new InvalidOperationException($"Overworld Foot expected region 1..36 and non-empty formation, got reg={footReg} mons={footMons.Length}.");
+                rc.World.UnlockTransport(Wild3Transport.Sandcraft);
+                rc.World.SetTransport(Wild3Transport.Sandcraft);
+                int scReg = owEncScene.ActiveOverworldEncounterRegion;
+                int[] scMons = owEncScene.StageEncounterFormation();
+                if (scReg < 37 || scReg > 50 || scMons.Length == 0)
+                    throw new InvalidOperationException($"Overworld Sandcraft expected region 37..50 and non-empty formation, got reg={scReg} mons={scMons.Length}.");
+                rc.World.UnlockTransport(Wild3Transport.Lombardia);
+                rc.World.SetTransport(Wild3Transport.Lombardia);
+                int saved2877 = rc.World[2877], saved124 = rc.World[124], saved2445 = rc.World[2445], saved2449 = rc.World[2449], saved2450 = rc.World[2450];
+                rc.World[2877] = 0; rc.World[2445] = 0; rc.World[2449] = 0;
+                if (owEncScene.StageEncounterFormation().Length != 0)
+                    throw new InvalidOperationException("Overworld Lombardia without sky-boss flags must be encounter-free.");
+                rc.World[2877] = 1; rc.World[124] = 0;
+                int[] wyvernMons = owEncScene.StageEncounterFormation();
+                if (wyvernMons.Length != 1 || wyvernMons[0] != 358)
+                    throw new InvalidOperationException($"Overworld Lombardia with Flag[2877] expected Wyvern (#358), got [{string.Join(",", wyvernMons)}].");
+                rc.World[2877] = saved2877; rc.World[124] = saved124; rc.World[2445] = saved2445; rc.World[2449] = saved2449; rc.World[2450] = saved2450;
+                rc.World.SetTransport(Wild3Transport.Foot);
+                owEncScene.QueueFree();
+                await Frames(2);
+            }
+
             GD.Print("STAGE_SCENE_CONTRACTS_OK: the colour table, the stage containers, the world map and the field the game enters read from the installed disc");
             GetTree().Quit(0);
         }

@@ -359,6 +359,71 @@ public readonly record struct Wild3ActorModel(int DrawSection, int SkeletonSecti
 public readonly record struct Wild3WorldMapPin(Wild3WorldMapEntry Entry, string Name, short X, short Y, short Z, short Heading, Wild3EventWarp? EntryWarp = null, int BattleFormationId = -1, int BattleArenaId = -1);
 
 /// <summary>
+/// One 18-byte convex quad encounter zone in <c>STG/STGMAP.BIN</c> Slice 204 Block 4 (<c>SCUS_972.03 0x001F7450</c>).
+/// Quads <c>0..252</c> cover Foot/Horse Filgaia regions (<c>1..36</c>); quads <c>253..300</c> cover Sea of Sand
+/// Sandcraft regions (<c>37..50</c>).
+/// </summary>
+public readonly record struct Wild3OverworldEncounterQuad(
+    short X0, short Z0, short X1, short Z1, short X2, short Z2, short X3, short Z3, short RegionId)
+{
+    /// <summary>Point-in-convex-quad test matching <c>SCUS_972.03 0x001988F0</c>.</summary>
+    public bool Contains(float x, float z)
+    {
+        float c0 = (X1 - X0) * (z - Z0) - (Z1 - Z0) * (x - X0);
+        float c1 = (X2 - X1) * (z - Z1) - (Z2 - Z1) * (x - X1);
+        float c2 = (X3 - X2) * (z - Z2) - (Z3 - Z2) * (x - X2);
+        float c3 = (X0 - X3) * (z - Z3) - (Z0 - Z3) * (x - X3);
+        bool hasPos = c0 > 0f || c1 > 0f || c2 > 0f || c3 > 0f;
+        bool hasNeg = c0 < 0f || c1 < 0f || c2 < 0f || c3 < 0f;
+        return !(hasPos && hasNeg);
+    }
+}
+
+/// <summary>
+/// One decoded Block 4 encounter group (<c>SCUS_972.03 0x001F6D90</c>): opening weights, alternate-list weights
+/// (<c>hdr[4..7]</c>), and all five <c>-1</c>-terminated formation lists (<c>L0..L4</c>).
+/// </summary>
+public sealed record Wild3EncounterGroup(
+    Wild3EncounterOpenings Openings,
+    short AltWeight0,
+    short AltWeight1,
+    short AltWeight2,
+    short AltWeight3,
+    IReadOnlyList<int>[] Lists)
+{
+    /// <summary>Selects the formation list for <paramref name="initiative"/> per <c>SCUS_972.03 0x001F7650..0x001F76A8</c>.</summary>
+    public IReadOnlyList<int> SelectList(Wild3EncounterInitiative initiative, Random rng)
+    {
+        int openingSlot = initiative switch
+        {
+            Wild3EncounterInitiative.Ambush => 1,
+            Wild3EncounterInitiative.Preemptive => 2,
+            _ => 0,
+        };
+        int altWeight = openingSlot switch
+        {
+            0 => AltWeight0,
+            1 => AltWeight1,
+            2 => AltWeight2,
+            _ => AltWeight3,
+        };
+        int listIndex = 0;
+        if (altWeight > 0 && rng.Next(100) >= 100 - altWeight)
+            listIndex = openingSlot == 0 ? 4 : openingSlot;
+        if (listIndex >= 0 && listIndex < Lists.Length && Lists[listIndex].Count > 0)
+            return Lists[listIndex];
+        return Lists.Length > 0 ? Lists[0] : [];
+    }
+
+    /// <summary>Draws one formation ID from this group using retail <c>L0..L4</c> list weighting, or <c>-1</c> if empty.</summary>
+    public int DrawFormation(Wild3EncounterInitiative initiative, Random rng)
+    {
+        IReadOnlyList<int> pool = SelectList(initiative, rng);
+        return pool.Count == 0 ? -1 : pool[rng.Next(pool.Count)];
+    }
+}
+
+/// <summary>
 /// The disc's map file, read the way the retail game reads it: as the image it loads at <see cref="Base"/>, cut into
 /// the slices the retail executable's own table names.
 /// <para>
@@ -584,6 +649,179 @@ public sealed class Wild3Map
     {
         ReadOnlySpan<byte> table = FieldEncounterBlock(slice);
         return table.IsEmpty ? -1 : BinaryPrimitives.ReadInt16LittleEndian(table[64..]);
+    }
+
+    /// <summary>Header size of Slice 204 Block 4 (64 uint32 pointers + 16-byte settings header = <c>0x110</c>).</summary>
+    public const int OverworldEncounterHeaderBytes = 0x110;
+
+    /// <summary>First quad index in Slice 204 Block 4 belonging to Sea of Sand Sandcraft zones (<c>SCUS_972.03 0x001F7560</c>).</summary>
+    public const int OverworldSandcraftQuadStart = 253;
+
+    /// <summary>Region slot used by <c>SCUS_972.03 0x001F754C</c> while flying Lombardia.</summary>
+    public const int OverworldLombardiaRegion = 51;
+
+    private Wild3OverworldEncounterQuad[]? _cachedOverworldQuads;
+    private byte[]? _cachedOverworldEncounterBlock;
+
+    private ReadOnlySpan<byte> OverworldEncounterBlock()
+    {
+        if (_cachedOverworldEncounterBlock is not null) return _cachedOverworldEncounterBlock;
+        if (WorldMapPinSliceIndex >= Slices.Count) return [];
+        Wild3MapSlice slice = Slices[WorldMapPinSliceIndex];
+        if (slice.Blocks.Count <= 4) return [];
+        byte[] block = Block(slice, 4);
+        if (block.Length < OverworldEncounterHeaderBytes + EncounterGroupHeaderBytes
+            || BinaryPrimitives.ReadUInt32LittleEndian(block) != OverworldEncounterHeaderBytes)
+            return [];
+        _cachedOverworldEncounterBlock = block;
+        return block;
+    }
+
+    private static Wild3EncounterGroup? ParseEncounterGroup(ReadOnlySpan<byte> block, int groupOffset)
+    {
+        if (groupOffset < 0 || groupOffset + EncounterGroupHeaderBytes > block.Length) return null;
+        var openings = new Wild3EncounterOpenings(
+            BinaryPrimitives.ReadInt16LittleEndian(block[groupOffset..]),
+            BinaryPrimitives.ReadInt16LittleEndian(block[(groupOffset + 2)..]),
+            BinaryPrimitives.ReadInt16LittleEndian(block[(groupOffset + 4)..]),
+            BinaryPrimitives.ReadInt16LittleEndian(block[(groupOffset + 6)..]));
+        short w0 = BinaryPrimitives.ReadInt16LittleEndian(block[(groupOffset + 8)..]);
+        short w1 = BinaryPrimitives.ReadInt16LittleEndian(block[(groupOffset + 10)..]);
+        short w2 = BinaryPrimitives.ReadInt16LittleEndian(block[(groupOffset + 12)..]);
+        short w3 = BinaryPrimitives.ReadInt16LittleEndian(block[(groupOffset + 14)..]);
+        var lists = new IReadOnlyList<int>[5];
+        int at = groupOffset + EncounterGroupHeaderBytes;
+        for (int li = 0; li < 5; li++)
+        {
+            var list = new List<int>();
+            while (at + 2 <= block.Length)
+            {
+                short f = BinaryPrimitives.ReadInt16LittleEndian(block[at..]);
+                at += 2;
+                if (f == -1) break;
+                if (f >= 0 && f < Wild3Executable.FormationCount)
+                    list.Add(f);
+            }
+            lists[li] = list;
+        }
+        return new Wild3EncounterGroup(openings, w0, w1, w2, w3, lists);
+    }
+
+    /// <summary>Decodes one regular dungeon/field encounter group with all five <c>L0..L4</c> lists (<c>0x001F6D90</c>).</summary>
+    public Wild3EncounterGroup? EncounterGroup(Wild3MapSlice slice, int groupIndex = 0)
+    {
+        ReadOnlySpan<byte> block = FieldEncounterBlock(slice);
+        if (block.IsEmpty || groupIndex < 0 || groupIndex >= 16) return null;
+        int groupOffset = (int)BinaryPrimitives.ReadUInt32LittleEndian(block[(groupIndex * 4)..]);
+        return groupOffset >= EncounterHeaderBytes ? ParseEncounterGroup(block, groupOffset) : null;
+    }
+
+    /// <summary>Retail Filgaia Overworld encounter rate from Slice 204 Block 4 settings (<c>500, 100</c>).</summary>
+    public (int Threshold, int Odds)? OverworldEncounterRate()
+    {
+        ReadOnlySpan<byte> block = OverworldEncounterBlock();
+        if (block.IsEmpty) return null;
+        return (
+            BinaryPrimitives.ReadInt16LittleEndian(block[(OverworldEncounterHeaderBytes - 14)..]),
+            BinaryPrimitives.ReadInt16LittleEndian(block[(OverworldEncounterHeaderBytes - 12)..]));
+    }
+
+    /// <summary>Decodes all 301 Filgaia Overworld encounter quad polygons from Slice 204 Block 4 (<c>0x001F7450</c>).</summary>
+    public IReadOnlyList<Wild3OverworldEncounterQuad> OverworldEncounterQuads()
+    {
+        if (_cachedOverworldQuads is not null) return _cachedOverworldQuads;
+        ReadOnlySpan<byte> block = OverworldEncounterBlock();
+        if (block.IsEmpty) return [];
+        int start = (int)BinaryPrimitives.ReadUInt32LittleEndian(block);
+        int end = (int)BinaryPrimitives.ReadUInt32LittleEndian(block[4..]);
+        if (start != OverworldEncounterHeaderBytes || end <= start || end > block.Length) return [];
+        var quads = new List<Wild3OverworldEncounterQuad>((end - start) / 18);
+        for (int off = start; off + 18 <= end; off += 18)
+        {
+            short x0 = BinaryPrimitives.ReadInt16LittleEndian(block[off..]);
+            short z0 = BinaryPrimitives.ReadInt16LittleEndian(block[(off + 2)..]);
+            short x1 = BinaryPrimitives.ReadInt16LittleEndian(block[(off + 4)..]);
+            short z1 = BinaryPrimitives.ReadInt16LittleEndian(block[(off + 6)..]);
+            short x2 = BinaryPrimitives.ReadInt16LittleEndian(block[(off + 8)..]);
+            short z2 = BinaryPrimitives.ReadInt16LittleEndian(block[(off + 10)..]);
+            short x3 = BinaryPrimitives.ReadInt16LittleEndian(block[(off + 12)..]);
+            short z3 = BinaryPrimitives.ReadInt16LittleEndian(block[(off + 14)..]);
+            short reg = BinaryPrimitives.ReadInt16LittleEndian(block[(off + 16)..]);
+            if (x0 == -1 && z0 == -1) break;
+            quads.Add(new Wild3OverworldEncounterQuad(x0, z0, x1, z1, x2, z2, x3, z3, reg));
+        }
+        _cachedOverworldQuads = quads.ToArray();
+        return _cachedOverworldQuads;
+    }
+
+    /// <summary>
+    /// Resolves the retail Filgaia Overworld encounter region (<c>1..51</c>) at PS2 world coordinates
+    /// (<c>0..25600</c>) for <paramref name="transport"/> per <c>SCUS_972.03 0x001F7520</c> / <c>0x001F7450</c>.
+    /// </summary>
+    public int ResolveOverworldEncounterRegion(float worldX, float worldZ, Wild3Transport transport)
+    {
+        if (transport == Wild3Transport.Lombardia) return OverworldLombardiaRegion;
+        IReadOnlyList<Wild3OverworldEncounterQuad> quads = OverworldEncounterQuads();
+        if (quads.Count == 0) return -1;
+        int start = transport == Wild3Transport.Sandcraft ? OverworldSandcraftQuadStart : 0;
+        for (int i = start; i < quads.Count; i++)
+            if (quads[i].Contains(worldX, worldZ))
+                return quads[i].RegionId;
+        return transport == Wild3Transport.Sandcraft ? 50 : 36;
+    }
+
+    /// <summary>Reads Filgaia Overworld encounter group <paramref name="regionId"/> (<c>1..51</c>) from Slice 204 Block 4.</summary>
+    public Wild3EncounterGroup? OverworldEncounterGroup(int regionId)
+    {
+        ReadOnlySpan<byte> block = OverworldEncounterBlock();
+        if (block.IsEmpty || regionId < 1 || regionId >= 60) return null;
+        int groupOffset = (int)BinaryPrimitives.ReadUInt32LittleEndian(block[(regionId * 4)..]);
+        return groupOffset >= OverworldEncounterHeaderBytes ? ParseEncounterGroup(block, groupOffset) : null;
+    }
+
+    /// <summary>
+    /// Resolves the complete retail Filgaia Overworld encounter pool at (<paramref name="worldX"/>, <paramref name="worldZ"/>)
+    /// for <paramref name="transport"/>, applying all dynamic <c>SCUS_972.03 0x001F76C8..0x001F7A20</c> story-flag
+    /// injections (Lombardia Wyvern #156 / Sky UFO #155 / Mothership #154, Sandcraft UFO #157, Foot/Horse Creeping/Silent
+    /// Chaos #929..932 &amp; Dune Canyon Diobarg #63).
+    /// </summary>
+    public (int RegionId, Wild3EncounterOpenings Openings, IReadOnlyList<int> Formations) ResolveOverworldEncounterPool(
+        float worldX, float worldZ, Wild3Transport transport, Wild3World world, Wild3EncounterInitiative initiative, Random rng)
+    {
+        int regionId = ResolveOverworldEncounterRegion(worldX, worldZ, transport);
+        Wild3EncounterGroup? group = OverworldEncounterGroup(regionId);
+        Wild3EncounterOpenings openings = group?.Openings ?? new Wild3EncounterOpenings(100, 0, 0, 0);
+        var pool = new List<int>();
+        if (group is not null)
+        {
+            IReadOnlyList<int> baseList = group.SelectList(initiative, rng);
+            for (int i = 0; i < baseList.Count; i++) pool.Add(baseList[i]);
+        }
+
+        if (transport == Wild3Transport.Lombardia)
+        {
+            if (world[2877] != 0 && world[124] == 0) pool.Add(156);   // Wyvern
+            if (world[2445] != 0 && world[2450] == 0) pool.Add(155);  // Sky UFO
+            if (world[2449] != 0 && world[2450] == 0) pool.Add(154);  // Mothership
+        }
+        else if (transport == Wild3Transport.Sandcraft)
+        {
+            if (world[2444] != 0 && world[2450] == 0) pool.Add(157);  // Sea of Sand UFO
+        }
+        else
+        {
+            if (world[2450] != 0 && regionId == 31)
+            {
+                pool.Add(929); pool.Add(930); pool.Add(931); pool.Add(932);
+            }
+            else
+            {
+                if (world[2446] != 0 && world[2450] == 0 && regionId == 31) pool.Add(932);
+                if (world[2443] != 0 && world[2450] == 0) { pool.Add(929); pool.Add(930); pool.Add(931); }
+            }
+            if (world[2579] != 0 && world[2578] == 0 && regionId == 8) pool.Add(63); // Diobarg
+        }
+        return (regionId, openings, pool);
     }
 
     /// <summary>The slice's event points (block 2), each with its box from block 3.</summary>

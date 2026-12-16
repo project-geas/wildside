@@ -2696,9 +2696,33 @@ public partial class StageScene : Node3D
 
     /// <summary>The formation the standing "!" will fight, drawn when it rises as retail draws it; -1 with none.</summary>
     private int _encounterFormation = -1;
+    private Wild3EncounterInitiative _encounterInitiative = Wild3EncounterInitiative.Normal;
 
     /// <summary>The level of the formation the "!" stands for, 0 with none.</summary>
     public int EncounterFormationLevel => _content.Executable?.FormationLevel(_encounterFormation) ?? 0;
+
+    /// <summary>Current Filgaia Overworld PS2 coordinates (<c>0..25600</c>) mapped from the player's live field position.</summary>
+    public (float WorldX, float WorldZ) CurrentOverworldPs2Position()
+    {
+        if (_field is not null && _field.Actors.TryGetValue("0", out Node3D? stepActor))
+        {
+            float fx = ((12800f + (stepActor.Position.X - _overworldOrigin.X) * 4f) % 25600f + 25600f) % 25600f;
+            float fz = ((8000f + (stepActor.Position.Z - _overworldOrigin.Z) * 4f) % 25600f + 25600f) % 25600f;
+            return (fx, fz);
+        }
+        return (12800f, 8000f);
+    }
+
+    /// <summary>Active Slice 204 Block 4 Filgaia Overworld encounter region (<c>1..51</c>), or <c>-1</c> outside the Overworld.</summary>
+    public int ActiveOverworldEncounterRegion
+    {
+        get
+        {
+            if (!InOverworld || _map is null) return -1;
+            (float fx, float fz) = CurrentOverworldPs2Position();
+            return _map.ResolveOverworldEncounterRegion(fx, fz, _content.World.ActiveTransport);
+        }
+    }
 
     /// <summary>Cancels the standing "!": free when green, the shortfall off the gauge when white, not when red.</summary>
     public bool TryCancelEncounter()
@@ -2715,8 +2739,8 @@ public partial class StageScene : Node3D
     /// Counts one frame of the player's own movement towards a random battle, as the executable does (0x1F7E40 to
     /// 0x1F8030): a gauge fills by 10 a frame (the executable's amount for an actor whose movement state is 1, taken as
     /// the field's run), and each time it passes the slice's threshold it starts again at 90, one more pass is counted,
-    /// and the [!] warning comes when a number drawn below the slice's odds falls under the count. The count starts
-    /// again after a battle. Outside a slice with a rate (the world map) a pass every 400 is taken with odds of 100.
+    /// and the [!] warning comes when a number drawn below the slice's odds falls under the count. In the Filgaia
+    /// Overworld, Slice 204 Block 4 supplies the rate (500, 100), 301 convex quad regions, and transport/flag rules.
     /// </summary>
     public bool RecordFieldStep(float distance)
     {
@@ -2725,12 +2749,13 @@ public partial class StageScene : Node3D
         Wild3MapSlice? slice = !InOverworld && _map is { } encMap && StageSlice >= 0 && StageSlice < encMap.Slices.Count ? encMap.Slices[StageSlice] : null;
         if (slice is not null && _map!.EncounterArea(slice) <= 1)
             return _encounterWarningActive;
-        (int threshold, int odds) = slice is not null && _map!.EncounterRate(slice) is { Threshold: > 0, Odds: > 0 } rate ? rate : (400, 100);
+        (int threshold, int odds) = InOverworld
+            ? (_map?.OverworldEncounterRate() is { Threshold: > 0, Odds: > 0 } owRate ? owRate : (500, 100))
+            : (slice is not null && _map!.EncounterRate(slice) is { Threshold: > 0, Odds: > 0 } rate ? rate : (400, 100));
         _content.World.TotalSteps += (long)Math.Max(1f, distance);
         if (InOverworld && _field is not null && _field.Actors.TryGetValue("0", out Node3D? stepActor))
         {
-            float fx = ((12800f + (stepActor.Position.X - _overworldOrigin.X) * 4f) % 25600f + 25600f) % 25600f;
-            float fz = ((8000f + (stepActor.Position.Z - _overworldOrigin.Z) * 4f) % 25600f + 25600f) % 25600f;
+            (float fx, float fz) = CurrentOverworldPs2Position();
             _content.World.MarkOverworldPositionExplored(fx, fz);
             StreamOverworldTerrainForPosition(stepActor.Position);
         }
@@ -2741,10 +2766,16 @@ public partial class StageScene : Node3D
         _encounterPasses++;
         if (_encounterRandom.Next(odds) < _encounterPasses)
         {
-            _encounterFormation = DrawEncounterFormation();
-            _encounterWarningActive = true;
-            _encounterWarningTimer = 2.5f;
-            RefreshEcnHud();
+            Wild3EncounterInitiative rolledInit = RollEncounterInitiative();
+            int drawn = DrawEncounterFormation(rolledInit);
+            if (drawn >= 0)
+            {
+                _encounterInitiative = rolledInit;
+                _encounterFormation = drawn;
+                _encounterWarningActive = true;
+                _encounterWarningTimer = 2.5f;
+                RefreshEcnHud();
+            }
         }
         return _encounterWarningActive;
     }
@@ -4375,6 +4406,7 @@ public partial class StageScene : Node3D
         _eventVm = vm;
         _eventImage = stage;
         StandRoomObjects();
+        InitLiveMillenniumPuzzleChamber();
         if (stage.EventEntries.Count == 0) return "The stage holds no event scripts.";
         RunEvent(0);
         string warp = vm.PendingWarp is { } w ? $" Requested warp to stage {w.StageModule} slice {w.MapSlice}." : "";
@@ -4829,7 +4861,7 @@ public partial class StageScene : Node3D
                 GetViewport().SetInputAsHandled();
                 return;
             }
-            if (@event.IsActionPressed("ps_square")) { puzzle.Reset(); _puzzleGrabbed = false; RefreshMillenniumPuzzleOverlay(); GetViewport().SetInputAsHandled(); return; }
+            if (@event.IsActionPressed("ps_square")) { puzzle.Reset(); _puzzleGrabbed = false; SyncMillenniumPuzzleBlocks3D(); RefreshMillenniumPuzzleOverlay(); GetViewport().SetInputAsHandled(); return; }
             if (@event.IsActionPressed("ps_l1")) { OpenMillenniumPuzzleOverlay((puzzle.PuzzleIndex + Wild3MillenniumPuzzle.PuzzleCount - 1) % Wild3MillenniumPuzzle.PuzzleCount); GetViewport().SetInputAsHandled(); return; }
             if (@event.IsActionPressed("ps_r1")) { OpenMillenniumPuzzleOverlay((puzzle.PuzzleIndex + 1) % Wild3MillenniumPuzzle.PuzzleCount); GetViewport().SetInputAsHandled(); return; }
             if (@event.IsActionPressed("ps_circle"))
@@ -5166,7 +5198,7 @@ public partial class StageScene : Node3D
             return;
         }
         if (@event.IsActionPressed("ps_circle") && _field.Actors.TryGetValue("0", out Node3D? walker)
-            && StartTouchedEvent(walker.Position, true))
+            && (PushNearestPuzzleBlock3D() || StartTouchedEvent(walker.Position, true)))
             GetViewport().SetInputAsHandled();
     }
 
@@ -5253,7 +5285,11 @@ public partial class StageScene : Node3D
         int fadesBefore = _scriptFadeCount;
         Load(targetStage, targetSlice, preserveLiveEvent: sameStageScriptWarp);
         // a script that goes on in the new room stands the room's own objects as a new stage's first script does
-        if (sameStageScriptWarp) StandRoomObjects();
+        if (sameStageScriptWarp)
+        {
+            StandRoomObjects();
+            InitLiveMillenniumPuzzleChamber();
+        }
         // the player stands where the warp says, whether the script goes on in the new room or not: the prologue's
         // last warp in d01 puts Virginia by room 8's east door (735, -69, 175), where the longplay's field opens
         if (_field.Actors.ContainsKey("0") && (warp.X, warp.Y, warp.Z) != (-1, -1, -1))
@@ -5319,16 +5355,36 @@ public partial class StageScene : Node3D
 
     private void StartRandomBattle()
     {
+        Wild3EncounterInitiative init = _encounterFormation >= 0 ? _encounterInitiative : RollEncounterInitiative();
         int[] monsters = StageEncounterFormation(out int formation);
         if (monsters.Length > 0)
-            StartBattleOverlay(RollEncounterInitiative(), monsters, formation, -1);
+            StartBattleOverlay(init, monsters, formation, -1);
     }
 
-    /// <summary>One of the slice's formations, drawn evenly; -1 where the slice names none.</summary>
-    private int DrawEncounterFormation()
+    /// <summary>
+    /// Draws one retail formation ID for the active field slice or Filgaia Overworld quad/transport
+    /// (<c>SCUS_972.03 0x001F6D90</c> / <c>0x001F7520</c>); <c>-1</c> when encounter-free.
+    /// </summary>
+    private int DrawEncounterFormation(Wild3EncounterInitiative initiative = Wild3EncounterInitiative.Normal)
     {
-        if (_map is not { } map || StageSlice < 0 || StageSlice >= map.Slices.Count) return -1;
-        IReadOnlyList<int> formations = map.EncounterFormations(map.Slices[StageSlice]);
+        if (_map is not { } map) return -1;
+        if (InOverworld)
+        {
+            (float fx, float fz) = CurrentOverworldPs2Position();
+            (_, _, IReadOnlyList<int> owPool) = map.ResolveOverworldEncounterPool(
+                fx, fz, _content.World.ActiveTransport, _content.World, initiative, _encounterRandom);
+            return owPool.Count == 0 ? -1 : owPool[_encounterRandom.Next(owPool.Count)];
+        }
+        if (StageSlice < 0 || StageSlice >= map.Slices.Count) return -1;
+        int groupIndex = 0;
+        if (string.Equals(StageName, "d40.bin", StringComparison.OrdinalIgnoreCase))
+        {
+            int floor = Math.Clamp(_content.World.AbyssFloorsCleared + 1, 1, 100);
+            groupIndex = floor < 11 ? 0 : (floor < 31 ? 1 : (floor < 61 ? 2 : 3));
+        }
+        if (map.EncounterGroup(map.Slices[StageSlice], groupIndex) is { } group)
+            return group.DrawFormation(initiative, _encounterRandom);
+        IReadOnlyList<int> formations = map.EncounterFormations(map.Slices[StageSlice], groupIndex);
         return formations.Count == 0 ? -1 : formations[_encounterRandom.Next(formations.Count)];
     }
 
@@ -5340,10 +5396,25 @@ public partial class StageScene : Node3D
     /// </summary>
     public Wild3EncounterInitiative RollEncounterInitiative()
     {
-        if (_map is not { } map || StageSlice < 0 || StageSlice >= map.Slices.Count) return Wild3EncounterInitiative.Normal;
-        if (map.EncounterOpenings(map.Slices[StageSlice]) is not { } weights) return Wild3EncounterInitiative.Normal;
+        if (_map is not { } map) return Wild3EncounterInitiative.Normal;
+        Wild3EncounterOpenings? weights;
+        if (InOverworld)
+        {
+            (float fx, float fz) = CurrentOverworldPs2Position();
+            int reg = map.ResolveOverworldEncounterRegion(fx, fz, _content.World.ActiveTransport);
+            weights = map.OverworldEncounterGroup(reg)?.Openings;
+        }
+        else if (StageSlice >= 0 && StageSlice < map.Slices.Count)
+        {
+            weights = map.EncounterOpenings(map.Slices[StageSlice]);
+        }
+        else
+        {
+            weights = null;
+        }
+        if (weights is not { } w) return Wild3EncounterInitiative.Normal;
         return Wild3Battle.RollEncounterInitiative(
-            weights.Normal, weights.EnemyFirst, weights.PartyFirst, weights.EnemyLast,
+            w.Normal, w.EnemyFirst, w.PartyFirst, w.EnemyLast,
             _content.World.Party, _encounterRandom);
     }
 
@@ -5444,6 +5515,72 @@ public partial class StageScene : Node3D
     /// <summary>Currently active Filgaia Millennium Puzzle chamber, if any.</summary>
     public Wild3MillenniumPuzzle? ActivePuzzle { get; private set; }
 
+    /// <summary>Automatically activates live 3D Millennium Puzzle block state whenever entering one of the 20 retail <c>d39.bin</c> chamber slices (<c>439..477</c>).</summary>
+    private void InitLiveMillenniumPuzzleChamber()
+    {
+        int puzzleIndex = Wild3MillenniumPuzzle.ChamberSliceToPuzzleIndex(StageSlice);
+        if (puzzleIndex < 0 || _map is null || _eventImage is null) return;
+        ActivePuzzle = Wild3MillenniumPuzzle.FromRetailDisc(puzzleIndex, _map, _eventImage, _content.Catalog);
+        SyncMillenniumPuzzleBlocks3D();
+    }
+
+    /// <summary>
+    /// Synchronizes all 3D colored block actors (<c>_scriptActors[entry]</c>) in the current <c>d39.bin</c> Millennium
+    /// Puzzle chamber with <see cref="ActivePuzzle"/>'s live grid positions, 3D stack layers, and cleared-block visibility.
+    /// </summary>
+    public int SyncMillenniumPuzzleBlocks3D()
+    {
+        if (ActivePuzzle is not { IsRetailDiscLayout: true } puzzle || puzzle.ChamberSlice != StageSlice) return 0;
+        var liveByEntry = new Dictionary<int, Wild3RetailPuzzleBlock>(puzzle.RemainingBlocks);
+        foreach (Wild3RetailPuzzleBlock b in puzzle.GetLiveBlocks())
+            if (b.ActorEntry >= 0) liveByEntry[b.ActorEntry] = b;
+
+        int visibleCount = 0;
+        foreach (Wild3RetailPuzzleBlock initBlock in puzzle.InitialRetailBlocks)
+        {
+            if (initBlock.ActorEntry < 0 || !_scriptActors.TryGetValue(initBlock.ActorEntry, out Node3D? node) || !GodotObject.IsInstanceValid(node))
+                continue;
+            if (liveByEntry.TryGetValue(initBlock.ActorEntry, out Wild3RetailPuzzleBlock live))
+            {
+                (int px, int py, int pz) = puzzle.CellToPs2(live.Col, live.Row, live.Layer);
+                node.Visible = true;
+                node.Position = Ps2ToGodotPos(px, py, pz);
+                visibleCount++;
+            }
+            else
+            {
+                node.Visible = false;
+            }
+        }
+        return visibleCount;
+    }
+
+    /// <summary>
+    /// Pushes the nearest reachable 3D colored crystal block in the active <c>d39.bin</c> Millennium Puzzle chamber away
+    /// from the player, updating 3D actor transforms, resolving gravity/color matches, and claiming completion flags on clear.
+    /// </summary>
+    public bool PushNearestPuzzleBlock3D()
+    {
+        if (ActivePuzzle is not { IsRetailDiscLayout: true, Solved: false } puzzle || puzzle.ChamberSlice != StageSlice)
+            return false;
+        if (!_field.Actors.TryGetValue("0", out Node3D? walker)) return false;
+        float ps2X = walker.Position.X;
+        float ps2Z = -walker.Position.Z;
+        if (!puzzle.TryPushAtPs2Position(ps2X, ps2Z, out _, out bool clearedAny)) return false;
+        SyncMillenniumPuzzleBlocks3D();
+        if (puzzle.Solved)
+        {
+            puzzle.ClaimReward(_content.World);
+            PlaySfxClip(_content.LoadSfxClip(0x0B));
+        }
+        else
+        {
+            PlaySfxClip(_content.LoadSfxClip(clearedAny ? 7 : 4));
+        }
+        if (PuzzleOverlayOpen) RefreshMillenniumPuzzleOverlay();
+        return true;
+    }
+
     /// <summary>Opens Filgaia Millennium Puzzle <paramref name="puzzleIndex"/> (0..19) decoded from retail <c>d39.bin</c> + <c>STG/STGMAP.BIN</c>.</summary>
     public Wild3MillenniumPuzzle StartMillenniumPuzzle(int puzzleIndex)
     {
@@ -5494,6 +5631,7 @@ public partial class StageScene : Node3D
                 _puzzleCursorX = Math.Clamp(_puzzleCursorX + dx, 0, puzzle.Width - 1);
                 _puzzleCursorY = Math.Clamp(_puzzleCursorY + dy, 0, puzzle.Height - 1);
                 _puzzleGrabbed = puzzle.CellAt(_puzzleCursorX, _puzzleCursorY) is not (Wild3PuzzleCell.Empty or Wild3PuzzleCell.Wall);
+                SyncMillenniumPuzzleBlocks3D();
                 if (puzzle.Solved)
                 {
                     puzzle.ClaimReward(_content.World);
@@ -5594,8 +5732,13 @@ public partial class StageScene : Node3D
         if (formationId < 0 && _map is not null && abyssSlice < _map.Slices.Count)
         {
             int tier = clamped < 10 ? 0 : (clamped < 30 ? 1 : (clamped < 60 ? 2 : 3));
-            IReadOnlyList<int> pool = _map.EncounterFormations(_map.Slices[abyssSlice], tier);
-            if (pool.Count > 0) formationId = pool[clamped % pool.Count];
+            if (_map.EncounterGroup(_map.Slices[abyssSlice], tier) is { } group)
+                formationId = group.DrawFormation(Wild3EncounterInitiative.Normal, _encounterRandom);
+            if (formationId < 0)
+            {
+                IReadOnlyList<int> pool = _map.EncounterFormations(_map.Slices[abyssSlice], tier);
+                if (pool.Count > 0) formationId = pool[clamped % pool.Count];
+            }
         }
         int[] monsterIds;
         if (formationId >= 0 && _content.Executable is { } exe && exe.FormationMonsters(formationId) is { Count: > 0 } retailMons)

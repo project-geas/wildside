@@ -396,6 +396,41 @@ public partial class MapContracts : Node
             if (outTilesDecoded != 256 || outParts < 1300 || outTris < 110000)
                 throw new InvalidOperationException($"STG/STGOUT.BIN expected 256/256 Filgaia tiles (>=1300 parts, >=110000 tris), got {outTilesDecoded} tiles / {outParts} parts / {outTris} tris.");
 
+            // Retail Filgaia Overworld 301-quad encounter system (Slice 204 Block 4, SCUS_972.03 0x1F7450/0x1F7520) + 5-list L0..L4 Abyss groups.
+            if (map.OverworldEncounterRate() != (500, 100))
+                throw new InvalidOperationException($"Slice 204 OverworldEncounterRate expected (500,100), got {map.OverworldEncounterRate()}.");
+            IReadOnlyList<Wild3OverworldEncounterQuad> owQuads = map.OverworldEncounterQuads();
+            if (owQuads.Count != 301 || owQuads[252].RegionId != 36 || owQuads[253].RegionId != 37 || owQuads[300].RegionId != 50)
+                throw new InvalidOperationException($"Slice 204 OverworldEncounterQuads mismatch: count={owQuads.Count}.");
+            if (map.ResolveOverworldEncounterRegion(12995f, 10965f, Wild3Transport.Foot) != 1)
+                throw new InvalidOperationException("Baskar Colony Foot encounter region expected 1 (Balloon).");
+            if (map.ResolveOverworldEncounterRegion(14555f, 6818f, Wild3Transport.Foot) != 2)
+                throw new InvalidOperationException("Midland Station Foot encounter region expected 2 (Gob).");
+            if (map.ResolveOverworldEncounterRegion(15419f, 5451f, Wild3Transport.Sandcraft) != 37)
+                throw new InvalidOperationException("Jolly Roger Sandcraft encounter region expected 37 (Garpike).");
+            if (map.ResolveOverworldEncounterRegion(15718f, 564f, Wild3Transport.Sandcraft) != 49)
+                throw new InvalidOperationException("North Sea Sandcraft encounter region expected 49 (Dune King).");
+            var owWorld = new Wild3World(8192);
+            var owRng = new Random(7);
+            (_, _, IReadOnlyList<int> lomClear) = map.ResolveOverworldEncounterPool(12800f, 8000f, Wild3Transport.Lombardia, owWorld, Wild3EncounterInitiative.Normal, owRng);
+            if (lomClear.Count != 0)
+                throw new InvalidOperationException($"Lombardia flight without sky-boss flags expected 0 encounters, got {lomClear.Count}.");
+            owWorld[2877] = 1; owWorld[2445] = 1; owWorld[2449] = 1;
+            (_, _, IReadOnlyList<int> lomBosses) = map.ResolveOverworldEncounterPool(12800f, 8000f, Wild3Transport.Lombardia, owWorld, Wild3EncounterInitiative.Normal, owRng);
+            if (!lomBosses.Contains(156) || !lomBosses.Contains(155) || !lomBosses.Contains(154))
+                throw new InvalidOperationException("Lombardia sky-boss flags must inject Wyvern (#156), Sky UFO (#155), and Mothership (#154).");
+            owWorld[2444] = 1;
+            (_, _, IReadOnlyList<int> scPool) = map.ResolveOverworldEncounterPool(15419f, 5451f, Wild3Transport.Sandcraft, owWorld, Wild3EncounterInitiative.Normal, owRng);
+            if (!scPool.Contains(1000) || !scPool.Contains(157))
+                throw new InvalidOperationException("Sandcraft Jolly Roger pool with Flag[2444] must include Garpike (#1000) and Sea UFO (#157).");
+            owWorld[2579] = 1;
+            (_, _, IReadOnlyList<int> dunePool) = map.ResolveOverworldEncounterPool(19560f, 9580f, Wild3Transport.Foot, owWorld, Wild3EncounterInitiative.Normal, owRng);
+            if (!dunePool.Contains(63))
+                throw new InvalidOperationException("Dune Canyon Foot pool with Flag[2579] must include Diobarg (#63).");
+            Wild3EncounterGroup? abyssG1 = map.EncounterGroup(map.Slices[262], 1);
+            if (abyssG1 is null || abyssG1.AltWeight0 != 50 || abyssG1.Lists[4].Count != 41)
+                throw new InvalidOperationException("Abyss Slice 262 group 1 expected AltWeight0=50 and 41 L4 formations.");
+
             GD.Print($"MAP_CONTRACTS_OK: {map.Slices.Count} map slices ({tintedSlices} char-tinted, {objectTintedSlices} obj-tinted, {screenTintedSlices} screen-tinted), the world map's {cells.Count} cells, {descriptors.Count} stage descriptors, {objects.Count} objects, {withCells} slices with cells and {withMesh} meshes read from the installed disc");
             GetTree().Quit(0);
         }

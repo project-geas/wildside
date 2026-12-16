@@ -16,7 +16,7 @@ public enum Wild3PuzzleCell : byte
 }
 
 /// <summary>One retail 3D block placement decoded from <c>STG/STGMAP.BIN</c> (<c>d39.bin</c> slices 439..477).</summary>
-public readonly record struct Wild3RetailPuzzleBlock(int Col, int Row, int Layer, Wild3PuzzleCell Color);
+public readonly record struct Wild3RetailPuzzleBlock(int Col, int Row, int Layer, Wild3PuzzleCell Color, int ActorEntry = -1);
 
 /// <summary>
 /// Godot-free state machine for Wild Arms 3's 20 Filgaia Millennium Puzzles (<c>d39.bin</c> Stage 51,
@@ -35,7 +35,9 @@ public sealed class Wild3MillenniumPuzzle
     public const int FirstChestFlag = 521;
     public const int BlockStride = 70;
 
-    private readonly List<Wild3PuzzleCell>[,] _stacks;
+    private readonly record struct StackSlot(Wild3PuzzleCell Color, int ActorEntry);
+
+    private readonly List<StackSlot>[,] _stacks;
     private readonly IReadOnlyList<Wild3RetailPuzzleBlock>? _retailBlocks;
 
     /// <summary>Zero-based Filgaia Millennium Puzzle index (0..19).</summary>
@@ -47,8 +49,20 @@ public sealed class Wild3MillenniumPuzzle
     /// <summary>Grid height in cells (exact retail chamber depth when loaded from disc, or 6 standalone).</summary>
     public int Height { get; }
 
+    /// <summary>PS2 world X coordinate of grid column 0.</summary>
+    public int OriginX { get; }
+
+    /// <summary>PS2 world Y coordinate of floor layer 0 (PS2 Y points downward; higher layers subtract <see cref="BlockStride"/>).</summary>
+    public int FloorY { get; }
+
+    /// <summary>PS2 world Z coordinate of grid row 0.</summary>
+    public int OriginZ { get; }
+
     /// <summary>Whether this chamber was decoded directly from the retail disc (<c>d39.bin</c> + <c>STG/STGMAP.BIN</c>).</summary>
     public bool IsRetailDiscLayout => _retailBlocks is not null;
+
+    /// <summary>Initial retail disc block placements for this chamber (including <see cref="Wild3RetailPuzzleBlock.ActorEntry"/> IDs).</summary>
+    public IReadOnlyList<Wild3RetailPuzzleBlock> InitialRetailBlocks => _retailBlocks ?? [];
 
     /// <summary>Retail <c>STG/STGMAP.BIN</c> entrance room slice (<c>438, 440, ..., 476</c>).</summary>
     public int EntranceSlice => FirstEntranceSlice + PuzzleIndex * 2;
@@ -83,6 +97,14 @@ public sealed class Wild3MillenniumPuzzle
     /// <summary>Number of colored blocks currently remaining in the chamber (across all height layers).</summary>
     public int RemainingBlocks { get; private set; }
 
+    /// <summary>Maps a retail <c>d39.bin</c> chamber slice (<c>439, 441, ..., 477</c>) to puzzle index <c>0..19</c>, or <c>-1</c>.</summary>
+    public static int ChamberSliceToPuzzleIndex(int slice)
+    {
+        if (slice < FirstChamberSlice || slice >= FirstChamberSlice + PuzzleCount * 2) return -1;
+        int offset = slice - FirstChamberSlice;
+        return (offset & 1) == 0 ? offset / 2 : -1;
+    }
+
     public Wild3MillenniumPuzzle(int puzzleIndex)
     {
         PuzzleIndex = Math.Clamp(puzzleIndex, 0, PuzzleCount - 1);
@@ -99,6 +121,9 @@ public sealed class Wild3MillenniumPuzzle
         int puzzleIndex,
         int width,
         int height,
+        int originX,
+        int floorY,
+        int originZ,
         IReadOnlyList<Wild3RetailPuzzleBlock> retailBlocks,
         int rewardItemId,
         int rewardItemCount,
@@ -107,6 +132,9 @@ public sealed class Wild3MillenniumPuzzle
         PuzzleIndex = Math.Clamp(puzzleIndex, 0, PuzzleCount - 1);
         Width = Math.Max(1, width);
         Height = Math.Max(1, height);
+        OriginX = originX;
+        FloorY = floorY;
+        OriginZ = originZ;
         _retailBlocks = retailBlocks;
         RewardItemId = rewardItemId;
         RewardItemCount = Math.Max(1, rewardItemCount);
@@ -115,10 +143,14 @@ public sealed class Wild3MillenniumPuzzle
         Reset();
     }
 
+    /// <summary>Converts a chamber grid coordinate (<paramref name="col"/>, <paramref name="row"/>, <paramref name="layer"/>) to exact PS2 world coordinates.</summary>
+    public (int X, int Y, int Z) CellToPs2(int col, int row, int layer) =>
+        (OriginX + col * BlockStride, FloorY - layer * BlockStride, OriginZ + row * BlockStride);
+
     /// <summary>
     /// Decodes Millennium Puzzle <paramref name="puzzleIndex"/> (<c>0..19</c>) directly from <c>STG/STGMAP.BIN</c>
     /// chamber slice <c>439 + puzzleIndex * 2</c> and <c>STG/STGEVTD.BIN</c> Stage 51 (<c>d39.bin</c>), including all
-    /// retail block coordinates, 3D stack heights, colors (<c>ModelSlot 0..3</c>), and chest reward item.
+    /// retail block coordinates, 3D stack heights, actor entry IDs, colors (<c>ModelSlot 0..3</c>), and chest reward item.
     /// </summary>
     public static Wild3MillenniumPuzzle FromRetailDisc(
         int puzzleIndex,
@@ -132,7 +164,7 @@ public sealed class Wild3MillenniumPuzzle
             return new Wild3MillenniumPuzzle(idx);
 
         IReadOnlyList<Wild3EventPoint> points = map.EventPoints(map.Slices[chamberSlice]);
-        var rawBlocks = new List<(int X, int Y, int Z, Wild3PuzzleCell Color)>();
+        var rawBlocks = new List<(int X, int Y, int Z, Wild3PuzzleCell Color, int Entry)>();
         int minX = int.MaxValue, maxX = int.MinValue;
         int minZ = int.MaxValue, maxZ = int.MinValue;
         int maxY = int.MinValue; // PS2 Y is downward (more negative = higher layer)
@@ -150,7 +182,7 @@ public sealed class Wild3MillenniumPuzzle
                 _ => Wild3PuzzleCell.Empty,
             };
             if (color == Wild3PuzzleCell.Empty) continue;
-            rawBlocks.Add((pt.X, pt.Y, pt.Z, color));
+            rawBlocks.Add((pt.X, pt.Y, pt.Z, color, pt.Entry));
             if (pt.X < minX) minX = pt.X;
             if (pt.X > maxX) maxX = pt.X;
             if (pt.Z < minZ) minZ = pt.Z;
@@ -164,13 +196,15 @@ public sealed class Wild3MillenniumPuzzle
         // Add 1 cell of walkable perimeter around the retail block bounds so outer blocks can be pushed freely.
         int cols = (maxX - minX) / BlockStride + 3;
         int rows = (maxZ - minZ) / BlockStride + 3;
+        int originX = minX - BlockStride;
+        int originZ = minZ - BlockStride;
         var blocks = new List<Wild3RetailPuzzleBlock>(rawBlocks.Count);
-        foreach (var (x, y, z, color) in rawBlocks)
+        foreach (var (x, y, z, color, entry) in rawBlocks)
         {
-            int col = (x - minX) / BlockStride + 1;
-            int row = (z - minZ) / BlockStride + 1;
+            int col = (x - originX) / BlockStride;
+            int row = (z - originZ) / BlockStride;
             int layer = Math.Max(0, (maxY - y) / BlockStride);
-            blocks.Add(new Wild3RetailPuzzleBlock(col, row, layer, color));
+            blocks.Add(new Wild3RetailPuzzleBlock(col, row, layer, color, entry));
         }
         // Sort bottom-to-top so stacks push in exact ascending height order.
         blocks.Sort((a, b) => a.Layer.CompareTo(b.Layer));
@@ -193,12 +227,12 @@ public sealed class Wild3MillenniumPuzzle
             }
         }
 
-        return new Wild3MillenniumPuzzle(idx, cols, rows, blocks, rewardItemId, rewardCount, rewardName);
+        return new Wild3MillenniumPuzzle(idx, cols, rows, originX, maxY, originZ, blocks, rewardItemId, rewardCount, rewardName);
     }
 
-    private static List<Wild3PuzzleCell>[,] CreateGrid(int w, int h)
+    private static List<StackSlot>[,] CreateGrid(int w, int h)
     {
-        var g = new List<Wild3PuzzleCell>[w, h];
+        var g = new List<StackSlot>[w, h];
         for (int x = 0; x < w; x++)
             for (int y = 0; y < h; y++)
                 g[x, y] = [];
@@ -209,16 +243,80 @@ public sealed class Wild3MillenniumPuzzle
     public Wild3PuzzleCell CellAt(int x, int y)
     {
         if (x < 0 || x >= Width || y < 0 || y >= Height) return Wild3PuzzleCell.Wall;
-        List<Wild3PuzzleCell> stack = _stacks[x, y];
-        return stack.Count > 0 ? stack[^1] : Wild3PuzzleCell.Empty;
+        List<StackSlot> stack = _stacks[x, y];
+        return stack.Count > 0 ? stack[^1].Color : Wild3PuzzleCell.Empty;
     }
 
     /// <summary>Number of stacked blocks at (<paramref name="x"/>, <paramref name="y"/>) (0 when empty or wall).</summary>
     public int StackHeightAt(int x, int y)
     {
         if (x < 0 || x >= Width || y < 0 || y >= Height) return 0;
-        List<Wild3PuzzleCell> stack = _stacks[x, y];
-        return stack.Count > 0 && stack[0] != Wild3PuzzleCell.Wall ? stack.Count : 0;
+        List<StackSlot> stack = _stacks[x, y];
+        return stack.Count > 0 && stack[0].Color != Wild3PuzzleCell.Wall ? stack.Count : 0;
+    }
+
+    /// <summary>Returns every currently surviving block's grid cell, height layer, color, and retail actor entry ID.</summary>
+    public IReadOnlyList<Wild3RetailPuzzleBlock> GetLiveBlocks()
+    {
+        var list = new List<Wild3RetailPuzzleBlock>(RemainingBlocks);
+        for (int x = 0; x < Width; x++)
+        {
+            for (int y = 0; y < Height; y++)
+            {
+                List<StackSlot> stack = _stacks[x, y];
+                for (int layer = 0; layer < stack.Count; layer++)
+                {
+                    if (stack[layer].Color is Wild3PuzzleCell.Empty or Wild3PuzzleCell.Wall) continue;
+                    list.Add(new Wild3RetailPuzzleBlock(x, y, layer, stack[layer].Color, stack[layer].ActorEntry));
+                }
+            }
+        }
+        return list;
+    }
+
+    /// <summary>
+    /// Attempts to push the closest reachable colored block to PS2 player position (<paramref name="playerX"/>, <paramref name="playerZ"/>)
+    /// one orthogonal grid cell away from the player.
+    /// </summary>
+    public bool TryPushAtPs2Position(float playerX, float playerZ, out int pushedActorEntry, out bool clearedAny, float maxReach = 135f)
+    {
+        pushedActorEntry = -1;
+        clearedAny = false;
+        if (Solved || !IsRetailDiscLayout) return false;
+
+        int bestX = -1, bestY = -1;
+        float bestDistSq = maxReach * maxReach;
+        for (int x = 0; x < Width; x++)
+        {
+            for (int y = 0; y < Height; y++)
+            {
+                List<StackSlot> stack = _stacks[x, y];
+                if (stack.Count == 0 || stack[^1].Color is Wild3PuzzleCell.Empty or Wild3PuzzleCell.Wall) continue;
+                (int bx, _, int bz) = CellToPs2(x, y, 0);
+                float ddx = bx - playerX;
+                float ddz = bz - playerZ;
+                float distSq = ddx * ddx + ddz * ddz;
+                if (distSq < bestDistSq)
+                {
+                    bestDistSq = distSq;
+                    bestX = x;
+                    bestY = y;
+                }
+            }
+        }
+        if (bestX < 0) return false;
+
+        (int targetX, _, int targetZ) = CellToPs2(bestX, bestY, 0);
+        float rx = targetX - playerX;
+        float rz = targetZ - playerZ;
+        int dx = MathF.Abs(rx) >= MathF.Abs(rz) ? (rx >= 0f ? 1 : -1) : 0;
+        int dy = dx == 0 ? (rz >= 0f ? 1 : -1) : 0;
+        int beforeCount = RemainingBlocks;
+        int entry = _stacks[bestX, bestY][^1].ActorEntry;
+        if (!PushBlock(bestX, bestY, dx, dy)) return false;
+        pushedActorEntry = entry;
+        clearedAny = RemainingBlocks < beforeCount;
+        return true;
     }
 
     /// <summary>Resets the chamber to its initial layout for <see cref="PuzzleIndex"/>.</summary>
@@ -237,7 +335,7 @@ public sealed class Wild3MillenniumPuzzle
             foreach (Wild3RetailPuzzleBlock b in _retailBlocks)
             {
                 if (b.Col >= 0 && b.Col < Width && b.Row >= 0 && b.Row < Height)
-                    _stacks[b.Col, b.Row].Add(b.Color);
+                    _stacks[b.Col, b.Row].Add(new StackSlot(b.Color, b.ActorEntry));
             }
         }
         else
@@ -251,13 +349,13 @@ public sealed class Wild3MillenniumPuzzle
                 int colA = 1;
                 int colB = GridSize - 2;
                 if (_stacks[colA, row].Count > 0) row = (row + 1) % (GridSize - 2) + 1;
-                _stacks[colA, row].Add(colors[c]);
-                _stacks[colB, row].Add(colors[c]);
+                _stacks[colA, row].Add(new StackSlot(colors[c], -1));
+                _stacks[colB, row].Add(new StackSlot(colors[c], -1));
             }
             if (PuzzleIndex >= 5)
-                _stacks[GridSize / 2, 0].Add(Wild3PuzzleCell.Wall);
+                _stacks[GridSize / 2, 0].Add(new StackSlot(Wild3PuzzleCell.Wall, -1));
             if (PuzzleIndex >= 12)
-                _stacks[GridSize / 2, GridSize - 1].Add(Wild3PuzzleCell.Wall);
+                _stacks[GridSize / 2, GridSize - 1].Add(new StackSlot(Wild3PuzzleCell.Wall, -1));
         }
 
         RemainingBlocks = CountColoredBlocks();
@@ -279,19 +377,20 @@ public sealed class Wild3MillenniumPuzzle
     public bool PushBlock(int x, int y, int dx, int dy)
     {
         if (Solved || Math.Abs(dx) + Math.Abs(dy) != 1) return false;
-        Wild3PuzzleCell block = CellAt(x, y);
-        if (block is Wild3PuzzleCell.Empty or Wild3PuzzleCell.Wall) return false;
+        Wild3PuzzleCell blockColor = CellAt(x, y);
+        if (blockColor is Wild3PuzzleCell.Empty or Wild3PuzzleCell.Wall) return false;
         int nx = x + dx;
         int ny = y + dy;
         if (nx < 0 || nx >= Width || ny < 0 || ny >= Height) return false;
-        List<Wild3PuzzleCell> dst = _stacks[nx, ny];
-        List<Wild3PuzzleCell> src = _stacks[x, y];
-        if (dst.Count > 0 && dst[0] == Wild3PuzzleCell.Wall) return false;
+        List<StackSlot> dst = _stacks[nx, ny];
+        List<StackSlot> src = _stacks[x, y];
+        if (dst.Count > 0 && dst[0].Color == Wild3PuzzleCell.Wall) return false;
         // Can push onto an empty cell or a lower stack (gravity drop), never uphill onto an equal/taller stack.
         if (dst.Count >= src.Count) return false;
 
+        StackSlot moved = src[^1];
         src.RemoveAt(src.Count - 1);
-        dst.Add(block);
+        dst.Add(moved);
         Moves++;
         ResolveMatches();
         RemainingBlocks = CountColoredBlocks();
@@ -342,7 +441,7 @@ public sealed class Wild3MillenniumPuzzle
                     for (int y = 0; y < Height; y++)
                     {
                         if (visited[x, y] || _stacks[x, y].Count <= layer) continue;
-                        Wild3PuzzleCell color = _stacks[x, y][layer];
+                        Wild3PuzzleCell color = _stacks[x, y][layer].Color;
                         if (color is Wild3PuzzleCell.Empty or Wild3PuzzleCell.Wall) continue;
 
                         var group = new List<(int X, int Y)>();
@@ -357,7 +456,7 @@ public sealed class Wild3MillenniumPuzzle
                                 int nx = cur.X + dx;
                                 int ny = cur.Y + dy;
                                 if (nx < 0 || nx >= Width || ny < 0 || ny >= Height) continue;
-                                if (visited[nx, ny] || _stacks[nx, ny].Count <= layer || _stacks[nx, ny][layer] != color) continue;
+                                if (visited[nx, ny] || _stacks[nx, ny].Count <= layer || _stacks[nx, ny][layer].Color != color) continue;
                                 visited[nx, ny] = true;
                                 queue.Enqueue((nx, ny));
                             }
@@ -388,8 +487,8 @@ public sealed class Wild3MillenniumPuzzle
         int count = 0;
         for (int x = 0; x < Width; x++)
             for (int y = 0; y < Height; y++)
-                foreach (Wild3PuzzleCell c in _stacks[x, y])
-                    if (c is not (Wild3PuzzleCell.Empty or Wild3PuzzleCell.Wall)) count++;
+                foreach (StackSlot slot in _stacks[x, y])
+                    if (slot.Color is not (Wild3PuzzleCell.Empty or Wild3PuzzleCell.Wall)) count++;
         return count;
     }
 }

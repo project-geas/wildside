@@ -3052,8 +3052,18 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
             }
             if (actor.Bullets == 0 && actor.Fp >= 100)
                 _subMenuItems.Add(new SubMenuEntry("Finest Arts [100 FP]", Wild3BattleCommandKind.FinestArts, 0, true, "Unleash empty-clip 100 FP finisher"));
-            if (battle.IsLombardiaBattle && actor.Fp >= 100)
-                _subMenuItems.Add(new SubMenuEntry("Draconic Gunblaze [100 FP]", Wild3BattleCommandKind.DraconicGunblaze, 0, false, "Unleash Lombardia's aerial finisher"));
+            IReadOnlyList<int> vehActions = battle.AvailableVehicleActions(_activeMember);
+            foreach (int vAid in vehActions)
+            {
+                string vName = _content.Catalog is { SkillNames: { } vSn } && vAid < vSn.Count && vSn[vAid].Length > 0
+                    ? vSn[vAid] : $"Vehicle Action #{vAid}";
+                Wild3ActionRecord? vRec = battle.GetActionRecord(vAid);
+                int vFp = vRec?.FpMin ?? 0;
+                bool needsEnemy = vAid is 97 or 98 or 99 or 100 or 110 or 114;
+                string fpTag = vAid == 117 ? " [ALL FP]" : (vFp > 0 ? $" [{vFp} FP]" : "");
+                string prefix = battle.IsSandcraftBattle ? "Sandcraft: " : "Lombardia: ";
+                _subMenuItems.Add(new SubMenuEntry($"{prefix}{vName}{fpTag}", Wild3BattleCommandKind.VehicleAction, vAid, needsEnemy, vName));
+            }
             int bestMystic = battle.SelectBestMysticItem();
             _subMenuItems.Add(new SubMenuEntry("Mystic [25 FP]", Wild3BattleCommandKind.Mystic, bestMystic >= 0 ? bestMystic : Wild3ItemIds.HealBerry, false, "Amplify a berry, revive, or remedy across the whole party"));
             _subMenuItems.Add(new SubMenuEntry("Steal", Wild3BattleCommandKind.Steal, 0, true, "Attempt to steal an item from an enemy (+10 FP)"));
@@ -3266,6 +3276,9 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                 Wild3BattleCommandKind.Focus => $"{actor.Name} — Focus",
                 Wild3BattleCommandKind.Extension => $"{actor.Name} — Extension!",
                 Wild3BattleCommandKind.DraconicGunblaze => $"{actor.Name} — Draconic Gunblaze!",
+                Wild3BattleCommandKind.VehicleAction => _content.Catalog is { SkillNames: { } vsn } && step.Param >= 0 && step.Param < vsn.Count && vsn[step.Param].Length > 0
+                    ? $"{actor.Name} — {vsn[step.Param]}"
+                    : $"{actor.Name} — Vehicle Action",
                 Wild3BattleCommandKind.Reload => $"{actor.Name} — Reload ARM",
                 Wild3BattleCommandKind.Guard => $"{actor.Name} — Defend",
                 Wild3BattleCommandKind.Item => $"{actor.Name} — Item",
@@ -3517,11 +3530,36 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                 case Wild3BattleCommandKind.DraconicGunblaze:
                 {
                     int dmg = battle.PartyDraconicGunblaze(step.ActorIndex);
-                    if (dmg > 0) TriggerEnemyHitFx(tgt, dmg, true, $"{actor.Name} unleashes DRACONIC GUNBLAZE for {dmg}!");
+                    if (dmg > 0)
+                    {
+                        PlayActionSfx(117, fallbackBattleSfx: 0x2007);
+                        TriggerEnemyHitFx(tgt, dmg, true, $"{actor.Name} unleashes DRACONIC GUNBLAZE for {dmg}!");
+                    }
                     else
                     {
                         ShowProjectedPopup("NEED 100 FP!", new Color(1f, 0.55f, 0.35f), _cfPartyPos[Math.Clamp(DrifterMeshIndex(actor.Name), 0, 3)]);
                         _logLabel.Text = $"{actor.Name} needs 100 FP for Draconic Gunblaze!";
+                    }
+                    break;
+                }
+                case Wild3BattleCommandKind.VehicleAction:
+                {
+                    Wild3VehicleActionOutcome vRes = battle.ExecuteVehicleAction(step.ActorIndex, step.Param, tgt);
+                    if (vRes.Succeeded)
+                    {
+                        PlayActionSfx(step.Param, fallbackBattleSfx: 0x2006);
+                        if (vRes.IsHeal)
+                            ShowProjectedPopup($"+{vRes.Magnitude} HP", new Color(0.35f, 0.96f, 0.55f), _cfPartyPos[Math.Clamp(DrifterMeshIndex(actor.Name), 0, 3)]);
+                        else if (vRes.Magnitude > 0)
+                            TriggerEnemyHitFx(tgt, vRes.Magnitude, step.Param is 99 or 102 or 117, vRes.Summary);
+                        else
+                            ShowProjectedPopup(vRes.Name.ToUpperInvariant(), new Color(0.45f, 0.92f, 1.0f), _cfPartyPos[Math.Clamp(DrifterMeshIndex(actor.Name), 0, 3)]);
+                        _logLabel.Text = vRes.Summary;
+                    }
+                    else
+                    {
+                        ShowProjectedPopup("NEED FP!", new Color(1f, 0.55f, 0.35f), _cfPartyPos[Math.Clamp(DrifterMeshIndex(actor.Name), 0, 3)]);
+                        _logLabel.Text = vRes.Summary;
                     }
                     break;
                 }
@@ -4097,7 +4135,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
             return 0;
         }
         ShowDamagePopup($"-{dmg} DRACONIC GUNBLAZE!", new Color(1f, 0.62f, 0.18f));
-        PlayBattleSfx(1);
+        PlayActionSfx(117, fallbackBattleSfx: 0x2007);
         string msg = $"Lombardia unleashes Draconic Gunblaze across all foes for {dmg}!";
         if (battle.Outcome == Wild3BattleOutcome.Victory) _logLabel.Text = FormatVictoryText(msg);
         else { EnsureLivingTarget(); CounterAttack(msg); AdvanceMember(); }
