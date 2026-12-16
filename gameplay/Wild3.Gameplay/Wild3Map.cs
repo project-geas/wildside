@@ -279,6 +279,23 @@ public readonly record struct Wild3StageEnvironment(
     public bool HasFog => FogDivisor > 0;
 }
 
+/// <summary>One timed keyframe inside a <c>STG/STGMAP.BIN</c> block 19 (<c>0x001E08E0</c>) facial/dynamic texture sequence.</summary>
+public readonly record struct Wild3DynamicTextureKeyframe(ushort DurationFrames, ushort TileIndex);
+
+/// <summary>One expression/blink sequence (<c>0..19</c>) inside a <c>STG/STGMAP.BIN</c> block 19 descriptor.</summary>
+public readonly record struct Wild3DynamicTextureSequence(ushort KeyframeCount, ushort StartKeyframe);
+
+/// <summary>
+/// One retail <c>STG/STGMAP.BIN</c> block 19 (<c>SCUS_972.03 0x001C448C..0x001E0998</c>) actor dynamic/facial texture slot
+/// bound via <see cref="Wild3StageActorDef.DynamicTexSlot"/> (<c>+0x1C</c>): 20 expression/blink sequences, timed tile
+/// keyframes, and a paired 256x256 (65,536-byte) 8bpp pixel sheet.
+/// </summary>
+public sealed record Wild3DynamicTextureSlot(
+    int SlotIndex,
+    int SheetOffset,
+    IReadOnlyList<Wild3DynamicTextureSequence> Sequences,
+    IReadOnlyList<Wild3DynamicTextureKeyframe> Keyframes);
+
 public sealed record Wild3MapSlice(int Index, long Offset, long Length, IReadOnlyList<uint> Blocks);
 
 /// <summary>
@@ -643,6 +660,85 @@ public sealed class Wild3Map
             }
         }
         return false;
+    }
+
+    /// <summary>
+    /// Decodes all retail facial/dynamic texture animation slots in <c>STG/STGMAP.BIN</c> block 19
+    /// (<c>SCUS_972.03 0x001C448C..0x001E0998</c>, 136 slices / 369 slots across the disc). Each slot pairs a
+    /// 20-sequence descriptor (<c>blk19[slot * 4]</c>) with a 256x256 8bpp texture sheet (<c>blk19[64 + slot * 4]</c>).
+    /// </summary>
+    public IReadOnlyList<Wild3DynamicTextureSlot> DynamicTextureSlots(Wild3MapSlice slice)
+    {
+        if (slice.Blocks.Count <= 19) return [];
+        byte[] b19 = Block(slice, 19);
+        if (b19.Length < 80) return [];
+        var result = new List<Wild3DynamicTextureSlot>();
+        for (int slot = 0; slot < 16; slot++)
+        {
+            int dOffPos = slot * 4;
+            int tOffPos = 64 + slot * 4;
+            if (tOffPos + 4 > b19.Length) break;
+            int dOff = (int)BinaryPrimitives.ReadUInt32LittleEndian(b19.AsSpan(dOffPos, 4));
+            int tOff = (int)BinaryPrimitives.ReadUInt32LittleEndian(b19.AsSpan(tOffPos, 4));
+            if (dOff <= 0 || dOff + 16 > b19.Length || tOff <= 0 || tOff + 65536 > b19.Length) continue;
+            int seqRel = (int)BinaryPrimitives.ReadUInt32LittleEndian(b19.AsSpan(dOff, 4));
+            int kfRel = (int)BinaryPrimitives.ReadUInt32LittleEndian(b19.AsSpan(dOff + 4, 4));
+            if (seqRel != 0x10 || kfRel <= seqRel || dOff + kfRel > b19.Length) continue;
+            int seqCount = (kfRel - seqRel) / 4;
+            var seqs = new Wild3DynamicTextureSequence[seqCount];
+            int maxKf = 0;
+            for (int si = 0; si < seqCount; si++)
+            {
+                ushort cnt = BinaryPrimitives.ReadUInt16LittleEndian(b19.AsSpan(dOff + seqRel + si * 4, 2));
+                ushort start = BinaryPrimitives.ReadUInt16LittleEndian(b19.AsSpan(dOff + seqRel + si * 4 + 2, 2));
+                seqs[si] = new Wild3DynamicTextureSequence(cnt, start);
+                if (start + cnt > maxKf) maxKf = start + cnt;
+            }
+            int availKf = Math.Max(0, (b19.Length - (dOff + kfRel)) / 4);
+            int kfCount = Math.Min(maxKf, availKf);
+            var kfs = new Wild3DynamicTextureKeyframe[kfCount];
+            for (int ki = 0; ki < kfCount; ki++)
+            {
+                ushort dur = BinaryPrimitives.ReadUInt16LittleEndian(b19.AsSpan(dOff + kfRel + ki * 4, 2));
+                ushort tile = BinaryPrimitives.ReadUInt16LittleEndian(b19.AsSpan(dOff + kfRel + ki * 4 + 2, 2));
+                kfs[ki] = new Wild3DynamicTextureKeyframe(dur, tile);
+            }
+            result.Add(new Wild3DynamicTextureSlot(slot, tOff, seqs, kfs));
+        }
+        return result;
+    }
+
+    /// <summary>
+    /// Decodes a <c>STG/STGMAP.BIN</c> block 19 256x256 8bpp dynamic/facial texture sheet into RGBA8 pixels using
+    /// the slice's CSM1-unswizzled palette <paramref name="paletteIndex"/> from block 21.
+    /// </summary>
+    public Wild3StageTexture? DecodeDynamicTextureSheet(Wild3MapSlice slice, int slotIndex, int paletteIndex = 0)
+    {
+        if (slice.Blocks.Count <= 21 || slotIndex < 0 || slotIndex >= 16) return null;
+        IReadOnlyList<Wild3DynamicTextureSlot> slots = DynamicTextureSlots(slice);
+        Wild3DynamicTextureSlot? found = null;
+        for (int i = 0; i < slots.Count; i++) if (slots[i].SlotIndex == slotIndex) { found = slots[i]; break; }
+        if (found is null) return null;
+        byte[] b19 = Block(slice, 19);
+        byte[] palBlock = Block(slice, 21);
+        if (found.SheetOffset + 65536 > b19.Length || palBlock.Length < 1024) return null;
+        int palCount = palBlock.Length / 1024;
+        int palIdx = Math.Clamp(paletteIndex, 0, palCount - 1);
+        ReadOnlySpan<byte> pal = palBlock.AsSpan(palIdx * 1024, 1024);
+        byte[] rgba = new byte[256 * 256 * 4];
+        for (int p = 0; p < 65536; p++)
+        {
+            int ci = b19[found.SheetOffset + p];
+            // PS2 CSM1 CLUT unswizzle: swap bits 3 and 4 of palette index (blocks of 8). 
+            int csm = (ci & 0xE7) | ((ci & 0x08) << 1) | ((ci & 0x10) >> 1);
+            int po = csm * 4;
+            int dst = p * 4;
+            rgba[dst] = pal[po];
+            rgba[dst + 1] = pal[po + 1];
+            rgba[dst + 2] = pal[po + 2];
+            rgba[dst + 3] = (byte)Math.Min(255, pal[po + 3] * 2);
+        }
+        return new Wild3StageTexture(slotIndex, 256, 256, rgba);
     }
 
     public Wild3StageEnvironment StageEnvironment(Wild3MapSlice slice)

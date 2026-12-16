@@ -1499,6 +1499,18 @@ public partial class RetailContent : Node
     /// Decodes a slice-local Drifter story-cutscene animation (<c>animId &gt;= 56</c>) from <c>STG/STGMAP.BIN</c>
     /// block 17 (<c>SCUS_972.03 0x00161394..0x0016145C</c>) skinned onto <c>SYS/J00.BIN</c>.
     /// </summary>
+    /// <summary>
+    /// Decodes a 256x256 RGBA facial/dynamic texture sheet from <c>STG/STGMAP.BIN</c> block 19 (<c>0x001C448C</c>)
+    /// paired with the slice's block 21 CSM1 palette.
+    /// </summary>
+    public ImageTexture? LoadSliceDynamicTextureSheet(Wild3Map map, int sliceIndex, int slotIndex, int paletteIndex = 0)
+    {
+        if (sliceIndex < 0 || sliceIndex >= map.Slices.Count) return null;
+        Wild3StageTexture? sheet = map.DecodeDynamicTextureSheet(map.Slices[sliceIndex], slotIndex, paletteIndex);
+        if (sheet is not { } tex) return null;
+        return ImageTexture.CreateFromImage(Image.CreateFromData(tex.Width, tex.Height, false, Image.Format.Rgba8, tex.RgbaPixels));
+    }
+
     public ArrayMesh[] LoadDrifterSliceAnimFrames(Wild3Map map, int sliceIndex, int drifterIndex, int animId)
     {
         if (drifterIndex < 0 || drifterIndex > 3 || sliceIndex < 0 || sliceIndex >= map.Slices.Count) return [];

@@ -52,7 +52,8 @@ public readonly record struct Wild3StageActorDef(
     short EventFlags = 0,
     short Flag0 = -1,
     short Flag1 = -1,
-    short ChestPayload = 0)
+    short ChestPayload = 0,
+    short DynamicTexSlot = -1)
 {
     /// <summary>The object's event starts as soon as the player touches it (+0x14 bit 0), as a door's does.</summary>
     public bool StartsOnContact => (EventFlags & 1) != 0;
@@ -944,7 +945,8 @@ public sealed class Wild3EventImage
             short chestPayload = BinaryPrimitives.ReadInt16LittleEndian(file.Slice(at + 16, 2));
             short contactFlags = BinaryPrimitives.ReadInt16LittleEndian(file.Slice(at + 18, 2));
             short eventFlags = BinaryPrimitives.ReadInt16LittleEndian(file.Slice(at + 20, 2));
-            defs.Add(new Wild3StageActorDef(i, modelSlot, flags, subFlags, contactFlags, eventFlags, flag0, flag1, chestPayload));
+            short dynamicTexSlot = BinaryPrimitives.ReadInt16LittleEndian(file.Slice(at + 28, 2));
+            defs.Add(new Wild3StageActorDef(i, modelSlot, flags, subFlags, contactFlags, eventFlags, flag0, flag1, chestPayload, dynamicTexSlot));
         }
         return defs;
     }

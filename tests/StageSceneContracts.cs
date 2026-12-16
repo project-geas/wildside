@@ -3236,6 +3236,9 @@ public partial class StageSceneContracts : Node
                 ArrayMesh[] cabinClip = rc.LoadDrifterStageAnimFrames(0, Wild3Map.SliceCutsceneAnimBaseSlot, map17, 906);
                 if (cabinClip.Length < 4 || ReferenceEquals(cabinClip, rc.LoadDrifterIdleFrames(0)))
                     throw new InvalidOperationException($"Slice 906 Block 17 slot 56 failed for Virginia: frames={cabinClip.Length}.");
+                ImageTexture? blk19Tex = rc.LoadSliceDynamicTextureSheet(map17, 910, 0, 0);
+                if (blk19Tex is null || blk19Tex.GetWidth() != 256 || blk19Tex.GetHeight() != 256)
+                    throw new InvalidOperationException("RetailContent.LoadSliceDynamicTextureSheet(910, 0) failed.");
             }
 
             GD.Print("STAGE_SCENE_CONTRACTS_OK: the colour table, the stage containers, the world map and the field the game enters read from the installed disc");
