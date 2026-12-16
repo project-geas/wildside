@@ -5760,4 +5760,213 @@ public sealed class Wild3Battle
         LastBattleChestOutcome = outcome;
         return outcome;
     }
+
+    private static bool IsAutoOffensiveArcana(Wild3ArcanaKind kind) => kind is
+        Wild3ArcanaKind.Cremate or Wild3ArcanaKind.Refrigerate or Wild3ArcanaKind.Vortex or
+        Wild3ArcanaKind.Pressure or Wild3ArcanaKind.Spectre or Wild3ArcanaKind.DarkMatter or
+        Wild3ArcanaKind.Grav or Wild3ArcanaKind.Devastate or Wild3ArcanaKind.Requiem or
+        Wild3ArcanaKind.ArcImpulse or Wild3ArcanaKind.Exploder or Wild3ArcanaKind.Lifedrain or
+        Wild3ArcanaKind.DarkLuceid;
+
+    /// <summary>
+    /// Plans one full party round according to retail Wild Arms 3 Auto Battle settings
+    /// (<see cref="Wild3World.AutoBattleMode"/>: <c>All-out Attack</c> or <c>Balanced Attack</c> with per-Drifter
+    /// <see cref="Wild3AutoBattleTactic"/> preferences, <c>SCUS_972.03 0x002E3594..0x002E35AC</c>).
+    /// </summary>
+    public List<Wild3QueuedCommand> PlanAutoBattleRound()
+    {
+        var planned = new List<Wild3QueuedCommand>(World.Party.Count);
+        if (Outcome != Wild3BattleOutcome.Ongoing || LivingEnemyCount <= 0) return planned;
+
+        int defaultTarget = -1;
+        int lowestHp = int.MaxValue;
+        for (int e = 0; e < Enemies.Count; e++)
+        {
+            if (Enemies[e].Hp <= 0) continue;
+            if (Enemies[e].Hp < lowestHp)
+            {
+                lowestHp = Enemies[e].Hp;
+                defaultTarget = e;
+            }
+        }
+        if (defaultTarget < 0) return planned;
+
+        bool anyKo = false;
+        bool anyInjured = false;
+        bool anyAilment = false;
+        int mostInjuredAlly = -1;
+        float lowestRatio = 1.0f;
+        for (int p = 0; p < World.Party.Count; p++)
+        {
+            Wild3PartyMember pm = World.Party[p];
+            if (pm.Hp <= 0) { anyKo = true; continue; }
+            if (pm.Status != Wild3Status.None) anyAilment = true;
+            float ratio = pm.MaxHp > 0 ? (float)pm.Hp / pm.MaxHp : 1f;
+            if (ratio < 0.65f) anyInjured = true;
+            if (ratio < lowestRatio) { lowestRatio = ratio; mostInjuredAlly = p; }
+        }
+
+        Wild3QueuedCommand BasicShoot(int idx, Wild3PartyMember m)
+        {
+            if (IsSandcraftBattle || IsLombardiaBattle)
+            {
+                IReadOnlyList<int> veh = AvailableVehicleActions(idx);
+                foreach (int vAid in veh)
+                {
+                    if (vAid is 97 or 98 or 99 or 100 or 110 or 114)
+                    {
+                        int fpNeed = GetActionRecord(vAid)?.FpMin ?? 0;
+                        if (m.Fp >= fpNeed) return new Wild3QueuedCommand(idx, Wild3BattleCommandKind.VehicleAction, defaultTarget, vAid);
+                    }
+                }
+                return new Wild3QueuedCommand(idx, Wild3BattleCommandKind.Guard, 0, 0);
+            }
+            if (m.Bullets <= 0 && m.Fp >= 100)
+                return new Wild3QueuedCommand(idx, Wild3BattleCommandKind.FinestArts, defaultTarget, 0);
+            if (m.Bullets <= 0)
+                return new Wild3QueuedCommand(idx, Wild3BattleCommandKind.Reload, 0, 0);
+            return new Wild3QueuedCommand(idx, Wild3BattleCommandKind.Attack, defaultTarget, 0);
+        }
+
+        bool TryPickOffensiveArcana(Wild3PartyMember m, out int spellIndex, out int targetEnemy)
+        {
+            spellIndex = -1;
+            targetEnemy = defaultTarget;
+            if (m.Status.HasFlag(Wild3Status.Amnesia)) return false;
+            IReadOnlyList<Wild3ArcanaSpell> spells = Wild3Catalog.ResolveMemberArcana(m);
+            int bestScore = 0;
+            for (int si = 0; si < spells.Count; si++)
+            {
+                Wild3ArcanaSpell sp = spells[si];
+                if (sp.TargetsAlly || !IsAutoOffensiveArcana(sp.Kind) || m.Fp < sp.FpCost) continue;
+                for (int e = 0; e < Enemies.Count; e++)
+                {
+                    if (Enemies[e].Hp <= 0) continue;
+                    Wild3Affinity aff = sp.Element != Wild3Element.None ? Enemies[e].AffinityOf(sp.Element) : Wild3Affinity.Normal;
+                    if (aff is Wild3Affinity.Null or Wild3Affinity.Absorb) continue;
+                    int score = aff switch
+                    {
+                        Wild3Affinity.Weak => 100,
+                        Wild3Affinity.Normal => 45,
+                        Wild3Affinity.Resist => 12,
+                        _ => 0,
+                    };
+                    if (sp.TargetsAllEnemies && LivingEnemyCount > 1) score += 25;
+                    score += Math.Min(sp.FpCost, 32);
+                    if (score > bestScore)
+                    {
+                        bestScore = score;
+                        spellIndex = si;
+                        targetEnemy = e;
+                    }
+                }
+            }
+            return spellIndex >= 0;
+        }
+
+        for (int i = 0; i < World.Party.Count; i++)
+        {
+            Wild3PartyMember actor = World.Party[i];
+            if (actor.Hp <= 0) continue;
+
+            Wild3AutoBattleTactic tactic = World.AutoBattleMode == Wild3AutoBattleMode.AllOutAttack
+                ? Wild3AutoBattleTactic.Shoot
+                : World.GetAutoBattleTactic(i);
+
+            if (IsSandcraftBattle || IsLombardiaBattle)
+            {
+                planned.Add(tactic == Wild3AutoBattleTactic.Guard
+                    ? new Wild3QueuedCommand(i, Wild3BattleCommandKind.Guard, 0, 0)
+                    : BasicShoot(i, actor));
+                continue;
+            }
+
+            switch (tactic)
+            {
+                case Wild3AutoBattleTactic.Guard:
+                    planned.Add(new Wild3QueuedCommand(i, Wild3BattleCommandKind.Guard, 0, 0));
+                    break;
+
+                case Wild3AutoBattleTactic.Arcana:
+                    if (TryPickOffensiveArcana(actor, out int arcIdx, out int arcTarget))
+                        planned.Add(new Wild3QueuedCommand(i, Wild3BattleCommandKind.MediumArcana, arcTarget, arcIdx));
+                    else
+                        planned.Add(BasicShoot(i, actor));
+                    break;
+
+                case Wild3AutoBattleTactic.ForceAbility:
+                    if (actor.Bullets <= 0 && actor.Fp >= 100)
+                    {
+                        planned.Add(new Wild3QueuedCommand(i, Wild3BattleCommandKind.FinestArts, defaultTarget, 0));
+                    }
+                    else if (actor.Fp >= 25)
+                    {
+                        int drifterSlot = i % 4;
+                        if (drifterSlot == 0 && (anyKo || anyInjured) && SelectBestMysticItem() is >= 0 and var mItem)
+                            planned.Add(new Wild3QueuedCommand(i, Wild3BattleCommandKind.Mystic, 0, mItem));
+                        else if (drifterSlot == 2 && actor.Bullets >= 1)
+                            planned.Add(new Wild3QueuedCommand(i, Wild3BattleCommandKind.LockOn, defaultTarget, 25));
+                        else if (drifterSlot == 3 && TryPickOffensiveArcana(actor, out int extArc, out int extTarget))
+                            planned.Add(new Wild3QueuedCommand(i, Wild3BattleCommandKind.MediumArcana, extTarget, extArc));
+                        else if (actor.Bullets >= 2)
+                            planned.Add(new Wild3QueuedCommand(i, Wild3BattleCommandKind.Gatling, defaultTarget, 0));
+                        else if (drifterSlot == 1)
+                            planned.Add(new Wild3QueuedCommand(i, Wild3BattleCommandKind.Accelerator, 0, 25));
+                        else
+                            planned.Add(BasicShoot(i, actor));
+                    }
+                    else
+                    {
+                        planned.Add(BasicShoot(i, actor));
+                    }
+                    break;
+
+                case Wild3AutoBattleTactic.HealSupport:
+                {
+                    Wild3QueuedCommand? chosen = null;
+                    IReadOnlyList<Wild3ArcanaSpell> spells = actor.Status.HasFlag(Wild3Status.Amnesia)
+                        ? []
+                        : Wild3Catalog.ResolveMemberArcana(actor);
+                    if (anyKo)
+                    {
+                        for (int si = 0; si < spells.Count && chosen is null; si++)
+                            if (spells[si].Kind == Wild3ArcanaKind.Revive && actor.Fp >= spells[si].FpCost)
+                                chosen = new Wild3QueuedCommand(i, Wild3BattleCommandKind.MediumArcana, 0, si);
+                        if (chosen is null && World.GetItemCount(Wild3ItemIds.ReviveFruit) > 0)
+                            chosen = new Wild3QueuedCommand(i, Wild3BattleCommandKind.Item, 0, Wild3ItemIds.ReviveFruit);
+                        else if (chosen is null && World.GetItemCount(Wild3ItemIds.Ambrosia) > 0)
+                            chosen = new Wild3QueuedCommand(i, Wild3BattleCommandKind.Item, 0, Wild3ItemIds.Ambrosia);
+                    }
+                    if (chosen is null && anyInjured)
+                    {
+                        int healAlly = mostInjuredAlly >= 0 ? mostInjuredAlly : i;
+                        for (int si = 0; si < spells.Count && chosen is null; si++)
+                            if (spells[si].Kind == Wild3ArcanaKind.Heal && actor.Fp >= spells[si].FpCost)
+                                chosen = new Wild3QueuedCommand(i, Wild3BattleCommandKind.MediumArcana, healAlly, si);
+                        if (chosen is null && i == 0 && actor.Fp >= 25 && SelectBestMysticItem() is >= 0 and var mysticHeal)
+                            chosen = new Wild3QueuedCommand(i, Wild3BattleCommandKind.Mystic, 0, mysticHeal);
+                        else if (chosen is null && World.GetItemCount(Wild3ItemIds.HealBerry) > 0)
+                            chosen = new Wild3QueuedCommand(i, Wild3BattleCommandKind.Item, healAlly, Wild3ItemIds.HealBerry);
+                        else if (chosen is null && World.GetItemCount(Wild3ItemIds.PotionBerry) > 0)
+                            chosen = new Wild3QueuedCommand(i, Wild3BattleCommandKind.Item, healAlly, Wild3ItemIds.PotionBerry);
+                        else if (chosen is null && World.GetItemCount(Wild3ItemIds.MegaBerry) > 0)
+                            chosen = new Wild3QueuedCommand(i, Wild3BattleCommandKind.Item, healAlly, Wild3ItemIds.MegaBerry);
+                    }
+                    if (chosen is null && anyAilment)
+                    {
+                        for (int si = 0; si < spells.Count && chosen is null; si++)
+                            if (spells[si].Kind == Wild3ArcanaKind.Clearance && actor.Fp >= spells[si].FpCost)
+                                chosen = new Wild3QueuedCommand(i, Wild3BattleCommandKind.MediumArcana, i, si);
+                    }
+                    planned.Add(chosen ?? BasicShoot(i, actor));
+                    break;
+                }
+
+                default:
+                    planned.Add(BasicShoot(i, actor));
+                    break;
+            }
+        }
+        return planned;
+    }
 }

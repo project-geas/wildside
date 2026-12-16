@@ -4618,6 +4618,29 @@ public partial class StageScene : Node3D
         return _content.World.SoundMono;
     }
 
+    /// <summary>Cycles the retail Auto Battle mode (Manual -&gt; All-out Attack -&gt; Balanced Attack) from Field Camp Page 3.</summary>
+    public Wild3AutoBattleMode CycleCampAutoBattleMode()
+    {
+        Wild3AutoBattleMode mode = _content.World.CycleAutoBattleMode();
+        string modeName = Wild3World.AutoBattleModeName(mode);
+        _campStatus = $"Auto Battle: {(_content.World.AutoBattleEnabled ? "ON" : "OFF")} ({modeName}).";
+        PlayRetailUiSfx(Wild3Executable.UiConfirmSfxId);
+        RefreshCampMenu();
+        return mode;
+    }
+
+    /// <summary>Cycles the active leader's individual Balanced Attack tactic from Field Camp Page 3.</summary>
+    public Wild3AutoBattleTactic CycleCampMemberTactic()
+    {
+        int idx = Math.Clamp(_content.World.ActiveLeaderIndex, 0, Math.Max(0, _content.World.Party.Count - 1));
+        Wild3AutoBattleTactic tactic = _content.World.CycleAutoBattleTactic(idx);
+        string name = idx < _content.World.Party.Count ? _content.World.Party[idx].Name : "Leader";
+        _campStatus = $"{name} Auto Battle tactic set to {Wild3World.AutoBattleTacticName(tactic)}.";
+        PlayRetailUiSfx(Wild3Executable.UiConfirmSfxId);
+        RefreshCampMenu();
+        return tactic;
+    }
+
     public bool ToggleCampCompassOff()
     {
         _content.World.CompassOff = !_content.World.CompassOff;
@@ -4976,6 +4999,10 @@ public partial class StageScene : Node3D
             string spdBar = "[" + new string('*', spd) + new string('-', 3 - spd) + "]";
             lines.Add($"Battle Speed: {spdBar} ({spd}/3)   Auto-Reload: [{(_content.World.AutoReload ? "ON" : "OFF")}]   Audio: [{(_content.AudioMuted ? "MUTED" : "ON")}]");
             lines.Add($"[1] Sound: {(_content.World.SoundMono ? "Mono" : "Stereo")}   [2] Compass: {(_content.World.CompassOff ? "OFF" : "ON")}   [3] Cmd: {(_content.World.BattleCommandFixed ? "Fixed" : "Neutral")}   [4] Cursor: {(_content.World.CursorMemory ? "Memory" : "Return")}   [5] Saver: {(_content.World.ScreenSaverOff ? "OFF" : "ON")}   [6] Load");
+            int leadSlot = Math.Clamp(_content.World.ActiveLeaderIndex, 0, Math.Max(0, _content.World.Party.Count - 1));
+            string leadName = leadSlot < _content.World.Party.Count ? _content.World.Party[leadSlot].Name : "Leader";
+            string autoTag = _content.World.AutoBattleEnabled ? "ON" : "OFF";
+            lines.Add($"[7] Auto Battle: {autoTag} ({Wild3World.AutoBattleModeName(_content.World.AutoBattleMode)})   [8] {leadName} Tactic: {Wild3World.AutoBattleTacticName(_content.World.GetAutoBattleTactic(leadSlot))}");
             lines.Add($"EX File Keys: {_content.World.ExFileKeys}   Unlocked ({_content.World.UnlockedExCount}/8): {_content.World.UnlockedExExtras}{(_content.World.StoryBeat == Wild3StoryBeat.GameCleared ? "   [NG+ READY]" : "")}");
             lines.Add($"Career: {_content.World.FormatCareerSummary()}");
             lines.Add("");
@@ -5707,6 +5734,8 @@ public partial class StageScene : Node3D
                 if (sysKey.Keycode == Key.Key4) { ToggleCampCursorMemory(); GetViewport().SetInputAsHandled(); return; }
                 if (sysKey.Keycode == Key.Key5) { ToggleCampScreenSaverOff(); GetViewport().SetInputAsHandled(); return; }
                 if (sysKey.Keycode == Key.Key6) { LoadFromCamp(); GetViewport().SetInputAsHandled(); return; }
+                if (sysKey.Keycode == Key.Key7) { CycleCampAutoBattleMode(); GetViewport().SetInputAsHandled(); return; }
+                if (sysKey.Keycode == Key.Key8) { CycleCampMemberTactic(); GetViewport().SetInputAsHandled(); return; }
             }
             if (_campPage == 3 && @event.IsActionPressed("ps_select")) { ReturnToTitle(); GetViewport().SetInputAsHandled(); return; }
             if (@event.IsActionPressed("ps_l1"))

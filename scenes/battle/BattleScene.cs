@@ -709,7 +709,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                 1 => _content.World.CountEquippedMediums() > 0,
                 2 => true,
                 3 => _content.World.Party.Count > 1,
-                4 => !Battle.IsBossBattle,
+                4 => true,
                 _ => false,
             };
         }
@@ -772,9 +772,17 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
         _content?.Executable is { BattleCommandNotices: { } notices } && index >= 0 && index < notices.Count && notices[index].Length > 0
             ? notices[index] : fallback;
 
+    private string RetailAutoBattleLabel(int index, string fallback) =>
+        _content?.Executable is { AutoBattleLabels: { } labels } && index >= 0 && index < labels.Count && labels[index].Length > 0
+            ? labels[index] : fallback;
+
+    private string RetailAutoBattleHelp(int index, string fallback) =>
+        _content?.Executable is { AutoBattleHelps: { } helps } && index >= 0 && index < helps.Count && helps[index].Length > 0
+            ? helps[index] : fallback;
+
     /// <summary>
     /// The cross's input driven by SCUS_972.03 0x002E9C90 / 0x002F0770:
-    /// Level 0 (Encounter Cross): Center Get Ready, Up Medium, Right System, Down Formation, Left Escape.
+    /// Level 0 (Encounter Cross): Center Get Ready, Up Medium, Right System, Down Formation, Left Auto Battle.
     /// Level 1 (Fight Cross): Center Shoot/Reload, Up Item, Right Arcana, Down Guard, Left Force Ability.
     /// </summary>
     private bool CommandCrossInput(InputEvent @event)
@@ -823,8 +831,8 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                 case 2: PlayBattleUiSfx(Wild3Executable.UiWindowOpenSfxId); ToggleSystemWindow(); break;
                 case 3: PlayBattleUiSfx(Wild3Executable.UiWindowOpenSfxId); OpenFormationSubMenu(); break;
                 case 4:
-                    if (Battle is { IsBossBattle: true }) { _logLabel.Text = "Cannot escape from this battle!"; PlayBattleUiSfx(Wild3Executable.UiErrorSfxId); }
-                    else { PlayBattleUiSfx(Wild3Executable.UiConfirmSfxId); QueueInteractiveCommand(Wild3BattleCommandKind.Escape, 0, 0); }
+                    PlayBattleUiSfx(Wild3Executable.UiWindowOpenSfxId);
+                    OpenAutoBattleSubMenu();
                     break;
             }
             return true;
@@ -2138,7 +2146,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
     private Vector3 _camCurLook = new(0f, 3.2f, -1f);
 
     // Retail WA3 Cross-Fire Sequence: continuous arena movement + sequential RFX execution + 4-way Cross Command UI.
-    private enum BattleUiMode { CrossWheel, ForceSubMenu, ArcanaSubMenu, ItemSubMenu, MediumSubMenu, FormationSubMenu, TargetSelect }
+    private enum BattleUiMode { CrossWheel, ForceSubMenu, ArcanaSubMenu, ItemSubMenu, MediumSubMenu, FormationSubMenu, AutoBattleSubMenu, TargetSelect }
     private readonly record struct BattleExecStep(bool IsParty, int ActorIndex, Wild3BattleCommandKind Kind, int TargetIndex, int Param, int Reflex);
     private readonly record struct SubMenuEntry(string Label, Wild3BattleCommandKind Kind, int Param, bool NeedsEnemyTarget, string Hint);
 
@@ -3936,7 +3944,17 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
             return;
         }
         if (Battle is null) return;
-        if (IsExecutingRound) return;
+        if (IsExecutingRound)
+        {
+            if (_content.World.IsAutoBattleActive && @event.IsActionPressed("ps_cross"))
+            {
+                _content.World.AutoBattleEnabled = false;
+                _logLabel.Text = RetailAutoBattleHelp(1, "Cancel Auto Battle setting.");
+                PlayBattleUiSfx(Wild3Executable.UiCancelSfxId);
+                GetViewport().SetInputAsHandled();
+            }
+            return;
+        }
         if (SystemWindowInput(@event)) { GetViewport().SetInputAsHandled(); return; }
         if (Battle.Outcome == Wild3BattleOutcome.Ongoing && @event.IsActionPressed("ps_select"))
         {
@@ -4053,7 +4071,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
             return;
         }
 
-        if (_uiMode is BattleUiMode.ForceSubMenu or BattleUiMode.ArcanaSubMenu or BattleUiMode.ItemSubMenu or BattleUiMode.MediumSubMenu or BattleUiMode.FormationSubMenu)
+        if (_uiMode is BattleUiMode.ForceSubMenu or BattleUiMode.ArcanaSubMenu or BattleUiMode.ItemSubMenu or BattleUiMode.MediumSubMenu or BattleUiMode.FormationSubMenu or BattleUiMode.AutoBattleSubMenu)
         {
             if (@event.IsActionPressed("ps_up"))
             {
@@ -4067,6 +4085,18 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                 if (_subMenuItems.Count > 0) _subMenuIndex = (_subMenuIndex + 1) % _subMenuItems.Count;
                 PlayBattleUiSfx(Wild3Executable.UiCursorSfxId);
                 RefreshInteractiveUi();
+                GetViewport().SetInputAsHandled();
+            }
+            else if (_uiMode == BattleUiMode.AutoBattleSubMenu && @event.IsActionPressed("ps_square") && _subMenuItems.Count > 0)
+            {
+                int slotParam = _subMenuItems[_subMenuIndex].Param;
+                if (slotParam >= 0 && slotParam < _content.World.Party.Count)
+                {
+                    _content.World.ClearAutoBattleTactic(slotParam);
+                    _logLabel.Text = $"{_content.World.Party[slotParam].Name}: {RetailAutoBattleLabel(6, "Delete")} (reset to Shoot).";
+                    PlayBattleUiSfx(Wild3Executable.UiCancelSfxId);
+                    OpenAutoBattleSubMenu();
+                }
                 GetViewport().SetInputAsHandled();
             }
             else if (@event.IsActionPressed("ps_cross"))
@@ -4104,6 +4134,51 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                     }
                     OpenFormationSubMenu();
                     PlayBattleUiSfx(Wild3Executable.UiConfirmSfxId);
+                    RefreshView();
+                }
+                else if (_uiMode == BattleUiMode.AutoBattleSubMenu && _subMenuItems.Count > 0)
+                {
+                    int targetParam = _subMenuItems[_subMenuIndex].Param;
+                    if (targetParam == -1)
+                    {
+                        if (_content.World.AutoBattleEnabled)
+                        {
+                            _content.World.AutoBattleEnabled = false;
+                            _logLabel.Text = RetailAutoBattleHelp(1, "Cancel Auto Battle setting.");
+                            PlayBattleUiSfx(Wild3Executable.UiCancelSfxId);
+                            OpenAutoBattleSubMenu();
+                        }
+                        else
+                        {
+                            if (_content.World.AutoBattleMode == Wild3AutoBattleMode.Manual)
+                                _content.World.AutoBattleMode = Wild3AutoBattleMode.AllOutAttack;
+                            _content.World.AutoBattleEnabled = true;
+                            _logLabel.Text = RetailAutoBattleHelp(0, "Activate Auto Battle setting.");
+                            PlayBattleUiSfx(Wild3Executable.UiConfirmSfxId);
+                            _uiMode = BattleUiMode.CrossWheel;
+                            TryStartAutoBattleRound();
+                        }
+                    }
+                    else if (targetParam == -2)
+                    {
+                        Wild3AutoBattleMode nextMode = _content.World.CycleAutoBattleMode();
+                        int helpIdx = nextMode switch
+                        {
+                            Wild3AutoBattleMode.AllOutAttack => 3,
+                            Wild3AutoBattleMode.BalancedAttack => 4,
+                            _ => 2,
+                        };
+                        _logLabel.Text = RetailAutoBattleHelp(helpIdx, Wild3World.AutoBattleModeName(nextMode));
+                        PlayBattleUiSfx(Wild3Executable.UiConfirmSfxId);
+                        OpenAutoBattleSubMenu();
+                    }
+                    else if (targetParam >= 0 && targetParam < _content.World.Party.Count)
+                    {
+                        Wild3AutoBattleTactic nextTactic = _content.World.CycleAutoBattleTactic(targetParam);
+                        _logLabel.Text = $"{_content.World.Party[targetParam].Name} tactic: {Wild3World.AutoBattleTacticName(nextTactic)}";
+                        PlayBattleUiSfx(Wild3Executable.UiConfirmSfxId);
+                        OpenAutoBattleSubMenu();
+                    }
                     RefreshView();
                 }
                 else if (_subMenuItems.Count > 0)
@@ -4361,6 +4436,61 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
         RefreshInteractiveUi();
     }
 
+    private void OpenAutoBattleSubMenu()
+    {
+        _subMenuItems.Clear();
+        bool on = _content.World.AutoBattleEnabled;
+        string toggleLabel = on
+            ? RetailAutoBattleLabel(2, "Auto Battle OFF")
+            : RetailAutoBattleLabel(1, "Auto Battle ON");
+        string toggleHint = on
+            ? RetailAutoBattleHelp(1, "Cancel Auto Battle setting.")
+            : RetailAutoBattleHelp(0, "Activate Auto Battle setting.");
+        _subMenuItems.Add(new SubMenuEntry(toggleLabel, Wild3BattleCommandKind.Guard, -1, false, toggleHint));
+
+        Wild3AutoBattleMode mode = _content.World.AutoBattleMode;
+        string modeLabel = mode switch
+        {
+            Wild3AutoBattleMode.AllOutAttack => RetailAutoBattleLabel(4, "All-out Attack"),
+            Wild3AutoBattleMode.BalancedAttack => RetailAutoBattleLabel(5, "Balanced Attack"),
+            _ => RetailAutoBattleLabel(3, "Manual"),
+        };
+        string modeHint = mode switch
+        {
+            Wild3AutoBattleMode.AllOutAttack => RetailAutoBattleHelp(3, "Constantly Shoot/Attack."),
+            Wild3AutoBattleMode.BalancedAttack => RetailAutoBattleHelp(4, "Act according to individual character settings."),
+            _ => RetailAutoBattleHelp(2, "Set to manual control."),
+        };
+        _subMenuItems.Add(new SubMenuEntry($"Mode: [{modeLabel}]", Wild3BattleCommandKind.Guard, -2, false, modeHint));
+
+        for (int i = 0; i < _content.World.Party.Count; i++)
+        {
+            Wild3PartyMember m = _content.World.Party[i];
+            string tName = Wild3World.AutoBattleTacticName(_content.World.GetAutoBattleTactic(i));
+            string delLabel = RetailAutoBattleLabel(6, "Delete");
+            _subMenuItems.Add(new SubMenuEntry($"{m.Name}: [{tName}]", Wild3BattleCommandKind.Guard, i, false,
+                $"Circle: cycle tactic  |  Square: {delLabel} (reset to Shoot)"));
+        }
+        _subMenuIndex = Math.Clamp(_subMenuIndex, 0, Math.Max(0, _subMenuItems.Count - 1));
+        _uiMode = BattleUiMode.AutoBattleSubMenu;
+        RefreshInteractiveUi();
+    }
+
+    /// <summary>Plans and launches an Auto Battle round immediately when <see cref="Wild3World.IsAutoBattleActive"/> is set.</summary>
+    public bool TryStartAutoBattleRound()
+    {
+        if (Battle is not { Outcome: Wild3BattleOutcome.Ongoing } battle || IsExecutingRound) return false;
+        if (!_content.World.IsAutoBattleActive) return false;
+        List<Wild3QueuedCommand> planned = battle.PlanAutoBattleRound();
+        if (planned.Count == 0) return false;
+        _queuedCommands.Clear();
+        _queuedCommands.AddRange(planned);
+        _uiMode = BattleUiMode.CrossWheel;
+        _logLabel.Text = $"{RetailAutoBattleLabel(0, "Auto Battle")}: {Wild3World.AutoBattleModeName(_content.World.AutoBattleMode)} (press Cross to cancel).";
+        StartAnimatedRoundExecution();
+        return true;
+    }
+
     private void OpenItemSubMenu()
     {
         _subMenuItems.Clear();
@@ -4532,6 +4662,12 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                 if (_crossWheelPanel is not null) _crossWheelPanel.Visible = true;
                 if (_cmdPanel is not null) _cmdPanel.Visible = true;
                 _logLabel.Text = $"{_content.World.Party[_activeMember].Name}'s turn — choose a Cross Command.";
+                if (_content.World.IsAutoBattleActive)
+                {
+                    RefreshView();
+                    TryStartAutoBattleRound();
+                    return;
+                }
             }
         }
         RefreshView();
@@ -5344,7 +5480,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
         }
 
         int pageCap = Math.Max(1, _commandLabels.Length);
-        if (_uiMode is BattleUiMode.ForceSubMenu or BattleUiMode.ArcanaSubMenu or BattleUiMode.ItemSubMenu or BattleUiMode.MediumSubMenu or BattleUiMode.FormationSubMenu)
+        if (_uiMode is BattleUiMode.ForceSubMenu or BattleUiMode.ArcanaSubMenu or BattleUiMode.ItemSubMenu or BattleUiMode.MediumSubMenu or BattleUiMode.FormationSubMenu or BattleUiMode.AutoBattleSubMenu)
         {
             if (_subMenuItems.Count <= pageCap)
                 _subMenuScrollOffset = 0;
@@ -5364,7 +5500,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
         if (_cmdHeaderLabel is not null)
         {
             string rangeSuffix = _subMenuItems.Count > pageCap
-                && _uiMode is BattleUiMode.ForceSubMenu or BattleUiMode.ArcanaSubMenu or BattleUiMode.ItemSubMenu or BattleUiMode.MediumSubMenu or BattleUiMode.FormationSubMenu
+                && _uiMode is BattleUiMode.ForceSubMenu or BattleUiMode.ArcanaSubMenu or BattleUiMode.ItemSubMenu or BattleUiMode.MediumSubMenu or BattleUiMode.FormationSubMenu or BattleUiMode.AutoBattleSubMenu
                 ? $" ({_subMenuScrollOffset + 1}-{Math.Min(_subMenuItems.Count, _subMenuScrollOffset + pageCap)}/{_subMenuItems.Count})"
                 : "";
             _cmdHeaderLabel.Text = _uiMode switch
@@ -5374,11 +5510,12 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                 BattleUiMode.ItemSubMenu => $"ITEMS{rangeSuffix}",
                 BattleUiMode.MediumSubMenu => $"MEDIUM{rangeSuffix}",
                 BattleUiMode.FormationSubMenu => $"FORMATION{rangeSuffix}",
+                BattleUiMode.AutoBattleSubMenu => $"{RetailAutoBattleLabel(0, "AUTO BATTLE").ToUpperInvariant()}{rangeSuffix}",
                 BattleUiMode.TargetSelect => "SELECT TARGET",
                 _ => $"CROSS COMMAND ({actor.Name})",
             };
         }
-        if (_uiMode is BattleUiMode.ForceSubMenu or BattleUiMode.ArcanaSubMenu or BattleUiMode.ItemSubMenu or BattleUiMode.MediumSubMenu or BattleUiMode.FormationSubMenu)
+        if (_uiMode is BattleUiMode.ForceSubMenu or BattleUiMode.ArcanaSubMenu or BattleUiMode.ItemSubMenu or BattleUiMode.MediumSubMenu or BattleUiMode.FormationSubMenu or BattleUiMode.AutoBattleSubMenu)
         {
             for (int i = 0; i < _commandLabels.Length; i++)
             {
@@ -5398,6 +5535,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                             BattleUiMode.ForceSubMenu => 0,
                             BattleUiMode.MediumSubMenu => 15,
                             BattleUiMode.FormationSubMenu => 7,
+                            BattleUiMode.AutoBattleSubMenu => 7,
                             _ => -1,
                         };
                         Texture2D? tex = iconId >= 0 ? _content.LoadInterfaceIcon(iconId) : null;

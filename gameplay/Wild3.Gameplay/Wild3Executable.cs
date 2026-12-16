@@ -363,6 +363,18 @@ public sealed class Wild3Executable
     public const uint BattleChestPromptAddress = 0x002E35BC;
     public const int BattleChestPromptCount = 3;
 
+    /// <summary>Retail Auto Battle label pointer table (<c>SCUS_972.03 0x002E3594..0x002E35AC</c>): 7 entries (Auto Battle, Auto Battle ON/OFF, Manual, All-out Attack, Balanced Attack, Delete).</summary>
+    public const uint AutoBattleLabelAddress = 0x002E3594;
+    public const int AutoBattleLabelCount = 7;
+
+    /// <summary>Retail Auto Battle help pointer table (<c>SCUS_972.03 0x002E2404..0x002E2414</c>): 5 entries matching ON/OFF/Manual/All-out/Balanced.</summary>
+    public const uint AutoBattleHelpAddress = 0x002E2404;
+    public const int AutoBattleHelpCount = 5;
+
+    /// <summary>Retail Personal Skill Auto-Allocation category labels (<c>SCUS_972.03 0x002E3610..0x002E3620</c>): Average, Attack, Defense, Elemental, Status.</summary>
+    public const uint PersonalSkillAutoLabelAddress = 0x002E3610;
+    public const int PersonalSkillAutoLabelCount = 5;
+
     /// <summary>Decoded Foot/Horseback battle command cross cells (0..4 Encounter Cross, 5..9 Fight Cross) from <see cref="FootCommandCrossAddress"/>.</summary>
     public IReadOnlyList<Wild3CommandCrossCell> FootCommandCross { get; }
 
@@ -380,6 +392,15 @@ public sealed class Wild3Executable
 
     /// <summary>Decoded battle treasure-chest prompt strings ("You find a treasure chest.", "Open", "Leave") from <see cref="BattleChestPromptAddress"/>.</summary>
     public IReadOnlyList<string> BattleChestPrompts { get; }
+
+    /// <summary>Decoded Auto Battle menu labels from <see cref="AutoBattleLabelAddress"/>.</summary>
+    public IReadOnlyList<string> AutoBattleLabels { get; }
+
+    /// <summary>Decoded Auto Battle menu help lines from <see cref="AutoBattleHelpAddress"/>.</summary>
+    public IReadOnlyList<string> AutoBattleHelps { get; }
+
+    /// <summary>Decoded Personal Skill auto-allocation category names from <see cref="PersonalSkillAutoLabelAddress"/>.</summary>
+    public IReadOnlyList<string> PersonalSkillAutoLabels { get; }
 
     /// <summary>Returns the retail trap name from <see cref="BattleChestNotices"/> for <c>0x004DBA90</c> trap ID <paramref name="trapId"/> (0..10), or the exploded notice for 11.</summary>
     public string FormatBattleChestTrapNotice(int trapId)
@@ -1360,6 +1381,9 @@ public sealed class Wild3Executable
         BattleCommandNotices = ReadPointerStringTable(bytes, BattleCommandNoticeAddress, BattleCommandNoticeCount);
         BattleChestNotices = ReadPointerStringTable(bytes, BattleChestNoticeAddress, BattleChestNoticeCount);
         BattleChestPrompts = ReadPointerStringTable(bytes, BattleChestPromptAddress, BattleChestPromptCount);
+        AutoBattleLabels = ReadPointerStringTable(bytes, AutoBattleLabelAddress, AutoBattleLabelCount);
+        AutoBattleHelps = ReadPointerStringTable(bytes, AutoBattleHelpAddress, AutoBattleHelpCount);
+        PersonalSkillAutoLabels = ReadPointerStringTable(bytes, PersonalSkillAutoLabelAddress, PersonalSkillAutoLabelCount);
         StageChanges = Wild3StageSlots.ReadChanges(
             bytes.AsSpan(SegmentOffset, SegmentSize),
             LoadAddress,

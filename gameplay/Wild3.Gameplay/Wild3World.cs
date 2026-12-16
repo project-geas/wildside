@@ -533,10 +533,28 @@ public sealed class Wild3PartyMember(string name, int level, int maxHp, int maxM
 /// Wild Arms 3's campaign state: the values the game's scripts read and write (flags and counters), the party
 /// roster, Gella, and the active stage/slice. It is the single authoritative mutable state on the game thread.
 /// </summary>
+/// <summary>Retail Auto Battle global preference (<c>SCUS_972.03 0x002E35A0..0x002E35A8</c>).</summary>
+public enum Wild3AutoBattleMode : byte
+{
+    Manual = 0,
+    AllOutAttack = 1,
+    BalancedAttack = 2,
+}
+
+/// <summary>Per-Drifter individual preference executed under <see cref="Wild3AutoBattleMode.BalancedAttack"/>.</summary>
+public enum Wild3AutoBattleTactic : byte
+{
+    Shoot = 0,
+    Guard = 1,
+    Arcana = 2,
+    ForceAbility = 3,
+    HealSupport = 4,
+}
+
 public sealed class Wild3World(int valueCount)
 {
     private const uint SaveMagic = 0x33415753; // "SWA3"
-    private const int SaveVersion = 27;
+    private const int SaveVersion = 28;
 
     /// <summary>Retail event-flag bit capacity in <c>SCUS_972.03</c> (<c>0x171970</c>/<c>0x171A60</c>: 8,192 flags, 4096..5447 story progress).</summary>
     public const int RetailFlagCount = 8192;
@@ -3015,6 +3033,73 @@ public sealed class Wild3World(int valueCount)
         return next;
     }
 
+    /// <summary>Retail Auto Battle master toggle (<c>SCUS_972.03 0x002E3598..0x002E359C</c>: Auto Battle ON / OFF).</summary>
+    public bool AutoBattleEnabled { get; set; }
+
+    /// <summary>Retail Auto Battle global mode (<c>SCUS_972.03 0x002E35A0..0x002E35A8</c>: Manual, All-out Attack, Balanced Attack).</summary>
+    public Wild3AutoBattleMode AutoBattleMode { get; set; } = Wild3AutoBattleMode.Manual;
+
+    /// <summary>Whether Auto Battle will automatically plan and execute party rounds.</summary>
+    public bool IsAutoBattleActive => AutoBattleEnabled && AutoBattleMode != Wild3AutoBattleMode.Manual;
+
+    private readonly Wild3AutoBattleTactic[] _autoBattleTactics =
+    [
+        Wild3AutoBattleTactic.Shoot, Wild3AutoBattleTactic.Shoot, Wild3AutoBattleTactic.Shoot, Wild3AutoBattleTactic.Shoot,
+    ];
+
+    /// <summary>Returns party slot <paramref name="memberIndex"/>'s individual Balanced Attack tactic.</summary>
+    public Wild3AutoBattleTactic GetAutoBattleTactic(int memberIndex) =>
+        memberIndex is >= 0 and < 4 ? _autoBattleTactics[memberIndex] : Wild3AutoBattleTactic.Shoot;
+
+    /// <summary>Sets party slot <paramref name="memberIndex"/>'s individual Balanced Attack tactic.</summary>
+    public void SetAutoBattleTactic(int memberIndex, Wild3AutoBattleTactic tactic)
+    {
+        if (memberIndex is >= 0 and < 4)
+            _autoBattleTactics[memberIndex] = tactic;
+    }
+
+    /// <summary>Cycles party slot <paramref name="memberIndex"/>'s individual Balanced Attack tactic.</summary>
+    public Wild3AutoBattleTactic CycleAutoBattleTactic(int memberIndex)
+    {
+        if (memberIndex is < 0 or >= 4) return Wild3AutoBattleTactic.Shoot;
+        var next = (Wild3AutoBattleTactic)(((int)_autoBattleTactics[memberIndex] + 1) % 5);
+        _autoBattleTactics[memberIndex] = next;
+        return next;
+    }
+
+    /// <summary>Clears party slot <paramref name="memberIndex"/>'s individual tactic back to Shoot (retail Delete, <c>0x002E35AC</c>).</summary>
+    public void ClearAutoBattleTactic(int memberIndex)
+    {
+        if (memberIndex is >= 0 and < 4)
+            _autoBattleTactics[memberIndex] = Wild3AutoBattleTactic.Shoot;
+    }
+
+    /// <summary>Cycles <see cref="AutoBattleMode"/> (Manual -&gt; All-out Attack -&gt; Balanced Attack -&gt; Manual) and syncs <see cref="AutoBattleEnabled"/>.</summary>
+    public Wild3AutoBattleMode CycleAutoBattleMode()
+    {
+        AutoBattleMode = (Wild3AutoBattleMode)(((int)AutoBattleMode + 1) % 3);
+        AutoBattleEnabled = AutoBattleMode != Wild3AutoBattleMode.Manual;
+        return AutoBattleMode;
+    }
+
+    /// <summary>Returns the retail display name for <see cref="AutoBattleMode"/>.</summary>
+    public static string AutoBattleModeName(Wild3AutoBattleMode mode) => mode switch
+    {
+        Wild3AutoBattleMode.AllOutAttack => "All-out Attack",
+        Wild3AutoBattleMode.BalancedAttack => "Balanced Attack",
+        _ => "Manual",
+    };
+
+    /// <summary>Returns the display name for an individual <see cref="Wild3AutoBattleTactic"/>.</summary>
+    public static string AutoBattleTacticName(Wild3AutoBattleTactic tactic) => tactic switch
+    {
+        Wild3AutoBattleTactic.Guard => "Guard",
+        Wild3AutoBattleTactic.Arcana => "Arcana",
+        Wild3AutoBattleTactic.ForceAbility => "Force Ability",
+        Wild3AutoBattleTactic.HealSupport => "Heal / Support",
+        _ => "Shoot",
+    };
+
     /// <summary>
     /// The Drifters' tool slots, three each, as retail keeps them in each member's record (0x664A30 plus 0xB0 a member,
     /// halfwords from +6): a slot holds the disc's tool number (the executable's names at 0x2D6478: Tindercrest,
@@ -3608,6 +3693,9 @@ public sealed class Wild3World(int valueCount)
         OpenedDoors = 0;
         BattleSpeed = 2;
         ControllerCustomize = SoundMono = CompassOff = BattleCommandFixed = CursorMemory = ScreenCustomize = ScreenSaverOff = BattleManualActionOrder = false;
+        AutoBattleEnabled = false;
+        AutoBattleMode = Wild3AutoBattleMode.Manual;
+        for (int i = 0; i < 4; i++) { _autoBattleTactics[i] = Wild3AutoBattleTactic.Shoot; _sandcraftCrewStations[i] = i; }
         for (int i = 0; i < 4; i++) _sandcraftCrewStations[i] = i;
         Array.Fill(_toolSlots, (short)-1);
         AutoReload = false;
@@ -3808,6 +3896,10 @@ public sealed class Wild3World(int valueCount)
         for (int i = 0; i < 4; i++)
             writer.Write(_scriptPartySlots[i]);
         writer.Write(_scriptLeaderDrifterId);
+        writer.Write(AutoBattleEnabled);
+        writer.Write((byte)AutoBattleMode);
+        for (int i = 0; i < 4; i++) writer.Write((byte)_autoBattleTactics[i]);
+        for (int i = 0; i < 4; i++) writer.Write((byte)_sandcraftCrewStations[i]);
         writer.Flush();
         byte[] body = stream.ToArray();
         uint checksum = ComputeFnv1a(body);
@@ -4115,6 +4207,15 @@ public sealed class Wild3World(int valueCount)
             for (int i = 0; i < 4; i++)
                 _scriptPartySlots[i] = Math.Clamp(reader.ReadInt32(), -1, DrifterCount - 1);
             _scriptLeaderDrifterId = Math.Clamp(reader.ReadInt32(), -1, DrifterCount - 1);
+        }
+        if (version >= 28 && stream.Position + 10 <= stream.Length)
+        {
+            AutoBattleEnabled = reader.ReadBoolean();
+            AutoBattleMode = (Wild3AutoBattleMode)Math.Clamp((int)reader.ReadByte(), 0, 2);
+            for (int i = 0; i < 4; i++)
+                _autoBattleTactics[i] = (Wild3AutoBattleTactic)Math.Clamp((int)reader.ReadByte(), 0, 4);
+            for (int i = 0; i < 4; i++)
+                _sandcraftCrewStations[i] = Math.Clamp((int)reader.ReadByte(), 0, 3);
         }
     }
 

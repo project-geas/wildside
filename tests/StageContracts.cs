@@ -2730,6 +2730,22 @@ public partial class StageContracts : Node
                 || string.IsNullOrWhiteSpace(executable.FormatBattleChestTrapNotice(0)))
                 throw new InvalidOperationException($"BattleChestPrompts/Notices decode mismatch: prompts={executable.BattleChestPrompts.Count} notices={executable.BattleChestNotices.Count}.");
 
+            if (executable.AutoBattleLabels.Count != Wild3Executable.AutoBattleLabelCount
+                || executable.AutoBattleLabels[0] != "Auto Battle"
+                || executable.AutoBattleLabels[1] != "Auto Battle ON"
+                || executable.AutoBattleLabels[2] != "Auto Battle OFF"
+                || executable.AutoBattleLabels[3] != "Manual"
+                || executable.AutoBattleLabels[4] != "All-out Attack"
+                || executable.AutoBattleLabels[5] != "Balanced Attack"
+                || executable.AutoBattleLabels[6] != "Delete"
+                || executable.AutoBattleHelps.Count != Wild3Executable.AutoBattleHelpCount
+                || executable.AutoBattleHelps[0] != "Activate Auto Battle setting."
+                || executable.AutoBattleHelps[4] != "Act according to individual character settings."
+                || executable.PersonalSkillAutoLabels.Count != Wild3Executable.PersonalSkillAutoLabelCount
+                || executable.PersonalSkillAutoLabels[0] != "Average"
+                || executable.PersonalSkillAutoLabels[4] != "Status")
+                throw new InvalidOperationException("Retail Auto Battle / PS Auto-Allocate executable string tables (0x002E3594 / 0x002E2404 / 0x002E3610) failed.");
+
             GD.Print($"STAGE_CONTRACTS_OK: {stages.Count} stage modules and the event data header read from the installed disc; "
                 + $"{scriptHeaders.Count} script headers and {programGroups.Count} programs; "
                 + $"{eventData.Images.Count} stage images; the first holds {worldScript.Instructions.Count} instructions and {eventImage.Records.Count} records, {withText} of them with the game's own text; "

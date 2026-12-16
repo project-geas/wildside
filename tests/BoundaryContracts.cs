@@ -4888,6 +4888,61 @@ public partial class BoundaryContracts : Node
                 if (!sawPoison || !sawDrain) throw new InvalidOperationException("Failed to exercise Poison/Energy drain battle chest traps.");
             }
 
+            // Retail Auto Battle & Tactics (SCUS_972.03 0x002E3594..0x002E35AC): All-out Attack, Balanced Attack per-Drifter tactics, and Save v28 persistence.
+            {
+                var wAuto = new Wild3World(256);
+                wAuto.Party.Clear();
+                wAuto.Party.Add(new Wild3PartyMember("Virginia", 15, 600, 45, 25, 25) { Fp = 30, Bullets = 6, MaxBullets = 6 });
+                wAuto.Party.Add(new Wild3PartyMember("Jet", 15, 600, 50, 25, 28) { Fp = 0, Bullets = 0, MaxBullets = 4 });
+                wAuto.Party.Add(new Wild3PartyMember("Clive", 15, 600, 60, 30, 18) { Fp = 100, Bullets = 0, MaxBullets = 2 });
+                wAuto.Party.Add(new Wild3PartyMember("Gallows", 15, 600, 40, 25, 22) { Fp = 30, Bullets = 4, MaxBullets = 4 });
+                wAuto.Party[0].SetMediumSlot(0, 0); // Schturdark (Water/Heal)
+                wAuto.Party[3].SetMediumSlot(0, 1); // Moor Gault (Fire/Cremate)
+                wAuto.SetItemCount(Wild3ItemIds.HealBerry, 3);
+                wAuto.AutoBattleEnabled = true;
+                wAuto.AutoBattleMode = Wild3AutoBattleMode.AllOutAttack;
+                var eWeakFire = new Wild3Enemy("IceGolem", 10, 500, 10, 20, 15, weakElement: Wild3Element.Fire, resistElement: Wild3Element.Water);
+                var eLow = new Wild3Enemy("Gob", 5, 80, 5, 10, 10);
+                var bAuto = new Wild3Battle(2, wAuto, [eWeakFire, eLow], randomSeed: 7);
+                wAuto.Party[0].Fp = 30; wAuto.Party[1].Fp = 0; wAuto.Party[2].Fp = 100; wAuto.Party[3].Fp = 30;
+                var planAllOut = bAuto.PlanAutoBattleRound();
+                if (planAllOut.Count != 4
+                    || planAllOut[0] is not { Kind: Wild3BattleCommandKind.Attack, TargetIndex: 1 }
+                    || planAllOut[1] is not { Kind: Wild3BattleCommandKind.Reload }
+                    || planAllOut[2] is not { Kind: Wild3BattleCommandKind.FinestArts, TargetIndex: 1 }
+                    || planAllOut[3] is not { Kind: Wild3BattleCommandKind.Attack, TargetIndex: 1 })
+                    throw new InvalidOperationException($"All-out Attack Auto Battle plan mismatch: {string.Join(", ", planAllOut)}.");
+
+                wAuto.AutoBattleMode = Wild3AutoBattleMode.BalancedAttack;
+                wAuto.SetAutoBattleTactic(0, Wild3AutoBattleTactic.HealSupport);
+                wAuto.SetAutoBattleTactic(1, Wild3AutoBattleTactic.Guard);
+                wAuto.SetAutoBattleTactic(2, Wild3AutoBattleTactic.ForceAbility);
+                wAuto.SetAutoBattleTactic(3, Wild3AutoBattleTactic.Arcana);
+                wAuto.Party[1].Hp = 200; // < 65% HP triggers Virginia HealSupport
+                wAuto.Party[2].Bullets = 2; // Clive LockOn (25 FP, bullets >= 1)
+                var planBal = bAuto.PlanAutoBattleRound();
+                if (planBal.Count != 4
+                    || planBal[0].Kind is not (Wild3BattleCommandKind.MediumArcana or Wild3BattleCommandKind.Mystic or Wild3BattleCommandKind.Item)
+                    || planBal[1].Kind != Wild3BattleCommandKind.Guard
+                    || planBal[2].Kind != Wild3BattleCommandKind.LockOn
+                    || planBal[3] is not { Kind: Wild3BattleCommandKind.MediumArcana, TargetIndex: 0 })
+                    throw new InvalidOperationException($"Balanced Attack Auto Battle plan mismatch: {string.Join(", ", planBal)}.");
+
+                // ClearAutoBattleTactic (Delete) & Save v28 roundtrip
+                wAuto.CycleSandcraftStation(0);
+                byte[] save28 = wAuto.SaveToBytes();
+                var wLoaded28 = new Wild3World(256);
+                wLoaded28.LoadFromBytes(save28);
+                if (!wLoaded28.AutoBattleEnabled || wLoaded28.AutoBattleMode != Wild3AutoBattleMode.BalancedAttack
+                    || wLoaded28.GetAutoBattleTactic(0) != Wild3AutoBattleTactic.HealSupport
+                    || wLoaded28.GetAutoBattleTactic(3) != Wild3AutoBattleTactic.Arcana
+                    || wLoaded28.GetSandcraftStation(0) != wAuto.GetSandcraftStation(0))
+                    throw new InvalidOperationException("Save v28 Auto Battle / Sandcraft station roundtrip failed.");
+                wLoaded28.ClearAutoBattleTactic(3);
+                if (wLoaded28.GetAutoBattleTactic(3) != Wild3AutoBattleTactic.Shoot)
+                    throw new InvalidOperationException("ClearAutoBattleTactic (Delete) did not reset tactic to Shoot.");
+            }
+
             GD.Print("BOUNDARY_CONTRACTS_OK: the script libraries name no engine type; the interpreter runs, budgets, calls and faults with the script address; the scanner lists the opcodes a program uses");
             GetTree().Quit(0);
         }
