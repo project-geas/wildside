@@ -519,7 +519,37 @@ public partial class MapContracts : Node
                 }
             }
 
-            GD.Print($"MAP_CONTRACTS_OK: {map.Slices.Count} map slices ({tintedSlices} char-tinted, {objectTintedSlices} obj-tinted, {screenTintedSlices} screen-tinted, {fogSlices} fog, {yawSlices} yaw-angled, {floorSlices} floor-numbered, {blk17ValidTracks} blk17-anims), the world map's {cells.Count} cells, {descriptors.Count} stage descriptors, {objects.Count} objects, {withCells} slices with cells and {withMesh} meshes read from the installed disc");
+            // Retail STG/STGMAP.BIN Block 19 (SCUS_972.03 0x001C448C..0x001E0998): 136 slices, 369 (20-seq desc + 256x256 sheet) slots, 24,823 keyframes.
+            int blk19Slices = 0, blk19Slots = 0, blk19Seqs = 0, blk19Kfs = 0;
+            foreach (Wild3MapSlice s in map.Slices)
+            {
+                IReadOnlyList<Wild3DynamicTextureSlot> dSlots = map.DynamicTextureSlots(s);
+                if (dSlots.Count > 0) blk19Slices++;
+                blk19Slots += dSlots.Count;
+                foreach (Wild3DynamicTextureSlot ds in dSlots)
+                {
+                    blk19Seqs += ds.Sequences.Count;
+                    blk19Kfs += ds.Keyframes.Count;
+                }
+            }
+            if (blk19Slices != 136 || blk19Slots != 369 || blk19Seqs != 7380 || blk19Kfs != 24823)
+                throw new InvalidOperationException($"STG/STGMAP.BIN Block 19 mismatch: slices={blk19Slices} slots={blk19Slots} seqs={blk19Seqs} kfs={blk19Kfs} (expected 136/369/7380/24823).");
+            Wild3StageTexture? s910Face = map.DecodeDynamicTextureSheet(map.Slices[910], 0, 0);
+            if (s910Face is not { Width: 256, Height: 256 } || s910Face.Value.RgbaPixels.Length != 256 * 256 * 4)
+                throw new InvalidOperationException("Slice 910 Block 19 facial/dynamic texture sheet 0 failed to decode.");
+            Wild3DynamicTextureSlot s910Slot = map.DynamicTextureSlots(map.Slices[910])[0];
+            if (Wild3Map.SampleDynamicTextureTile(s910Slot, 0, 0) != 0
+                || Wild3Map.SampleDynamicTextureTile(s910Slot, 0, 1) != 1
+                || Wild3Map.SampleDynamicTextureTile(s910Slot, 0, 4) != 2
+                || Wild3Map.SampleDynamicTextureTile(s910Slot, 0, 7) != 1
+                || Wild3Map.SampleDynamicTextureTile(s910Slot, 0, 10) != 0
+                || Wild3Map.SampleDynamicTextureTile(s910Slot, 0, 152) != 1)
+                throw new InvalidOperationException("Slice 910 Block 19 seq[0] 60Hz eye-blink timeline mismatch.");
+            for (int t = 0; t < 16; t++)
+                if (map.DecodeDynamicTextureTile(map.Slices[910], 0, t, 0) is not { Length: 64 * 64 * 4 })
+                    throw new InvalidOperationException($"Slice 910 Block 19 64x64 tile {t} failed to decode.");
+
+            GD.Print($"MAP_CONTRACTS_OK: {map.Slices.Count} map slices ({tintedSlices} char-tinted, {objectTintedSlices} obj-tinted, {screenTintedSlices} screen-tinted, {fogSlices} fog, {yawSlices} yaw-angled, {floorSlices} floor-numbered, {blk17ValidTracks} blk17-anims, {blk19Slots} blk19-sheets), the world map's {cells.Count} cells, {descriptors.Count} stage descriptors, {objects.Count} objects, {withCells} slices with cells and {withMesh} meshes read from the installed disc");
             GetTree().Quit(0);
         }
         catch (Exception error)

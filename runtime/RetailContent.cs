@@ -876,6 +876,7 @@ public partial class RetailContent : Node
     private readonly ArrayMesh[]?[] _drifterToolFrames = new ArrayMesh[]?[4];
     private readonly Dictionary<(int Drifter, int AnimId), ArrayMesh[]> _drifterStageAnimCache = [];
     private readonly Dictionary<(int Slice, int Drifter, int AnimId), ArrayMesh[]> _drifterSliceAnimCache = [];
+    private readonly Dictionary<(int Slice, int Slot, int Pal), Image?[]> _dynamicTileCache = [];
     private byte[]? _cachedStgAnmBytes;
     private readonly Dictionary<(int Drifter, int AnimSlot), ArrayMesh[]> _drifterOverworldAnimCache = [];
     private byte[]? _cachedOutAnmBytes;
@@ -1499,6 +1500,39 @@ public partial class RetailContent : Node
     /// Decodes a slice-local Drifter story-cutscene animation (<c>animId &gt;= 56</c>) from <c>STG/STGMAP.BIN</c>
     /// block 17 (<c>SCUS_972.03 0x00161394..0x0016145C</c>) skinned onto <c>SYS/J00.BIN</c>.
     /// </summary>
+    /// <summary>
+    /// Decodes a 256x256 RGBA facial/dynamic texture sheet from <c>STG/STGMAP.BIN</c> block 19 (<c>0x001C448C</c>)
+    /// paired with the slice's block 21 CSM1 palette.
+    /// </summary>
+    public ImageTexture? LoadSliceDynamicTextureSheet(Wild3Map map, int sliceIndex, int slotIndex, int paletteIndex = 0)
+    {
+        if (sliceIndex < 0 || sliceIndex >= map.Slices.Count) return null;
+        Wild3StageTexture? sheet = map.DecodeDynamicTextureSheet(map.Slices[sliceIndex], slotIndex, paletteIndex);
+        if (sheet is not { } tex) return null;
+        return ImageTexture.CreateFromImage(Image.CreateFromData(tex.Width, tex.Height, false, Image.Format.Rgba8, tex.RgbaPixels));
+    }
+
+    /// <summary>
+    /// Decodes and caches all 16 linear 64x64 RGBA facial/dynamic tiles (<c>0x001E06E0</c>) from <c>STG/STGMAP.BIN</c>
+    /// block 19 slot <paramref name="slotIndex"/> using the slice's block 21 CSM1 palette.
+    /// </summary>
+    public Image?[] LoadSliceDynamicTextureTiles(Wild3Map map, int sliceIndex, int slotIndex, int paletteIndex = 0)
+    {
+        if (sliceIndex < 0 || sliceIndex >= map.Slices.Count || slotIndex < 0 || slotIndex >= 16) return [];
+        var key = (sliceIndex, slotIndex, paletteIndex);
+        if (_dynamicTileCache.TryGetValue(key, out Image?[]? cached)) return cached;
+        var tiles = new Image?[16];
+        Wild3MapSlice slice = map.Slices[sliceIndex];
+        for (int t = 0; t < 16; t++)
+        {
+            if (map.DecodeDynamicTextureTile(slice, slotIndex, t, paletteIndex) is { Length: 64 * 64 * 4 } rgba)
+                tiles[t] = Image.CreateFromData(64, 64, false, Image.Format.Rgba8, rgba);
+        }
+        if (_dynamicTileCache.Count >= 64) _dynamicTileCache.Clear();
+        _dynamicTileCache[key] = tiles;
+        return tiles;
+    }
+
     public ArrayMesh[] LoadDrifterSliceAnimFrames(Wild3Map map, int sliceIndex, int drifterIndex, int animId)
     {
         if (drifterIndex < 0 || drifterIndex > 3 || sliceIndex < 0 || sliceIndex >= map.Slices.Count) return [];
@@ -2030,6 +2064,7 @@ public partial class RetailContent : Node
         _sliceNpcFrames.Clear();
         _drifterStageAnimCache.Clear();
         _drifterSliceAnimCache.Clear();
+        _dynamicTileCache.Clear();
         _cachedStgAnmBytes = null;
         _drifterOverworldAnimCache.Clear();
         _cachedOutAnmBytes = null;
