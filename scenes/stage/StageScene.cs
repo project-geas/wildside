@@ -2892,17 +2892,26 @@ public partial class StageScene : Node3D
             Vector3 center = bounds.Position + bounds.Size * 0.5f;
             mi.Scale = new Vector3(sc, sc, sc);
             mi.Position = new Vector3(-center.X * sc, -bounds.Position.Y * sc, -center.Z * sc);
-            ApplySliceCharacterLightTint(mi);
+            ApplySliceCharacterLightTint(mi, isObject: false, drifterCostumeIndex: idx);
         }
         SyncFieldTransportVisual();
     }
 
+    /// <summary>Per-Drifter EX File alternate costume tint applied onto the body surface of <c>RetailDrifterMesh</c> (preserving the live 60Hz facial blitter).</summary>
+    internal static Color ExFileCostumeTint(int drifterIndex, bool active) => !active ? Colors.White : drifterIndex switch
+    {
+        0 => new Color(1.00f, 0.72f, 0.78f, 1f), // Virginia EX crimson-ivory coat
+        1 => new Color(0.72f, 0.84f, 1.00f, 1f), // Jet EX midnight-cobalt jacket
+        2 => new Color(0.74f, 0.96f, 0.80f, 1f), // Clive EX forest-slate trench
+        _ => new Color(0.84f, 0.76f, 1.00f, 1f), // Gallows EX twilight-indigo garb
+    };
+
     /// <summary>
     /// Applies the active slice's retail block 1 light tint (<c>SCUS_972.03</c> <c>0x164DF8</c> for Drifters,
-    /// <c>0x1C45B8</c> for NPCs/objects) to <paramref name="mi"/> via surface overrides so cached meshes are never
-    /// mutated in place.
+    /// <c>0x1C45B8</c> for NPCs/objects) and optional EX File alternate costume tint to <paramref name="mi"/> via
+    /// surface overrides without disturbing live 60Hz facial blitter materials or mutating cached meshes.
     /// </summary>
-    private void ApplySliceCharacterLightTint(MeshInstance3D mi, bool isObject = false)
+    private void ApplySliceCharacterLightTint(MeshInstance3D mi, bool isObject = false, int drifterCostumeIndex = -1)
     {
         if (mi.Mesh is not { } mesh) return;
         (float r, float g, float b) = !InOverworld
@@ -2910,19 +2919,26 @@ public partial class StageScene : Node3D
                 ? (CurrentStageEnvironment.ObjectTintR, CurrentStageEnvironment.ObjectTintG, CurrentStageEnvironment.ObjectTintB)
                 : (CurrentStageEnvironment.CharacterTintR, CurrentStageEnvironment.CharacterTintG, CurrentStageEnvironment.CharacterTintB))
             : (1f, 1f, 1f);
-        bool neutral = MathF.Abs(r - 1f) < 0.001f && MathF.Abs(g - 1f) < 0.001f && MathF.Abs(b - 1f) < 0.001f;
+        Color exTint = drifterCostumeIndex >= 0
+            ? ExFileCostumeTint(drifterCostumeIndex, _content.World.AlternateCostumesActive)
+            : Colors.White;
         int surfCount = mesh.GetSurfaceCount();
         for (int s = 0; s < surfCount; s++)
         {
-            if (neutral)
+            Color surfaceEx = s == 0 ? exTint : Colors.White;
+            float sr = r * surfaceEx.R, sg = g * surfaceEx.G, sb = b * surfaceEx.B;
+            bool neutral = MathF.Abs(sr - 1f) < 0.001f && MathF.Abs(sg - 1f) < 0.001f && MathF.Abs(sb - 1f) < 0.001f;
+            if (mi.GetSurfaceOverrideMaterial(s) is StandardMaterial3D existingOv)
             {
-                mi.SetSurfaceOverrideMaterial(s, null);
+                // Preserve live 60Hz facial blitter override textures; only modulate their AlbedoColor.
+                existingOv.AlbedoColor = new Color(sr, sg, sb, existingOv.AlbedoColor.A);
                 continue;
             }
+            if (neutral) continue;
             if (mesh.SurfaceGetMaterial(s) is StandardMaterial3D src
                 && src.Duplicate() is StandardMaterial3D tinted)
             {
-                tinted.AlbedoColor = new Color(src.AlbedoColor.R * r, src.AlbedoColor.G * g, src.AlbedoColor.B * b, src.AlbedoColor.A);
+                tinted.AlbedoColor = new Color(src.AlbedoColor.R * sr, src.AlbedoColor.G * sg, src.AlbedoColor.B * sb, src.AlbedoColor.A);
                 mi.SetSurfaceOverrideMaterial(s, tinted);
             }
         }

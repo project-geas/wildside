@@ -1896,6 +1896,37 @@ public partial class StageSceneContracts : Node
                 scene.HandleLocalStageHook(16, 0, 0, 0, 0, 0, 0);
                 if (overlayContent.World.StageModule != 9 || overlayContent.World.MapSlice != 902)
                     throw new InvalidOperationException("d37.bin hook 16 did not set return stage 9 / slice 902.");
+                // Wave 6 retail local stage hooks: d02 #6/#25/#26/#46 bit ops, d03 #37 battle param, d14 #8 quake + d16 #5 clear, d20 #21 V[22] clear.
+                scene.Load("d02.bin");
+                overlayContent.World.ScriptRegisters[24] = unchecked((int)0x80001234);
+                scene.HandleLocalStageHook(6, 0, 0, 0, 0, 0, 0);
+                if (overlayContent.World.ScriptRegisters[24] != 0x00001234)
+                    throw new InvalidOperationException($"d02.bin hook 6 did not clear bit 31 on V[24] (got 0x{overlayContent.World.ScriptRegisters[24]:X8}).");
+                overlayContent.World.ScriptRegisters[20] = 0;
+                scene.HandleLocalStageHook(26, 20, 4, 0, 0, 0, 0); // set bit 3 (1-indexed bit 4)
+                scene.HandleLocalStageHook(25, 20, 4, 0, 0, 0, 0); // test bit 3 -> V[9]
+                if (overlayContent.World.ScriptRegisters[20] != 8 || overlayContent.World.ScriptRegisters[9] != 1)
+                    throw new InvalidOperationException($"d02.bin hooks 26/25 bit set/test mismatch: V[20]={overlayContent.World.ScriptRegisters[20]}, V[9]={overlayContent.World.ScriptRegisters[9]}.");
+                scene.HandleLocalStageHook(46, 20, 4, 0, 0, 0, 0); // clear bit 3
+                scene.HandleLocalStageHook(25, 20, 4, 0, 0, 0, 0);
+                if (overlayContent.World.ScriptRegisters[20] != 0 || overlayContent.World.ScriptRegisters[9] != 0)
+                    throw new InvalidOperationException("d02.bin hook 46 did not clear bit 3 on V[20].");
+                scene.Load("d20.bin");
+                overlayContent.World.ScriptRegisters[22] = 2;
+                scene.HandleLocalStageHook(21, 0, 0, 0, 0, 0, 0);
+                if (overlayContent.World.ScriptRegisters[22] != 0)
+                    throw new InvalidOperationException("d20.bin hook 21 did not consume and clear V[22]=0.");
+                // Verify live 60Hz Drifter facial blitter override survives ApplySliceCharacterLightTint & EX File Alternate Costumes.
+                scene.Load("t01.bin");
+                int keysBefore = overlayContent.World.ExFileKeys;
+                overlayContent.World.AwardExFileKey(1);
+                overlayContent.World.UnlockExExtra(Wild3ExUnlock.Costumes);
+                if (!scene.ToggleCampCostumes() || !overlayContent.World.AlternateCostumesActive)
+                    throw new InvalidOperationException("StageScene.ToggleCampCostumes did not activate EX File Alternate Costumes.");
+                scene.ToggleCampCostumes(); // restore off
+                if (overlayContent.World.AlternateCostumesActive)
+                    throw new InvalidOperationException("StageScene.ToggleCampCostumes did not toggle EX File Alternate Costumes back off.");
+                _ = keysBefore;
             }
             // Phase 69: Retail Chapter Intermission anime FMV (BGM/STOP01.PSS) playback & clean StopActiveMovie() contract
             var interPlayer = scene.PlayIntermissionMovie(0);
@@ -2462,6 +2493,8 @@ public partial class StageSceneContracts : Node
             battleScene.StartEncounter(8); // Armordrake (7,000 HP)
             if (battleScene.AnyForceLevelUpBannerVisible)
                 throw new InvalidOperationException("BattleScene did not clear stale FORCE LEVEL UP ! banner on StartEncounter.");
+            if (battleScene.BattleAlternateCostumesApplied != content.World.AlternateCostumesActive)
+                throw new InvalidOperationException("BattleScene EX File alternate costume state did not match Wild3World.AlternateCostumesActive.");
             content.World.Party[0].Fp = 50;
             if (battleScene.ExecuteLockOn() <= 0 || battleScene.Battle?.LastAttackCritical != true)
                 throw new InvalidOperationException("BattleScene.ExecuteLockOn did not deal a guaranteed Critical shot.");

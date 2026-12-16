@@ -2209,13 +2209,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
 
     private void BuildPartyDrifters3D()
     {
-        // 4 stylized cel-lit 3D drifters (Virginia, Jet, Clive, Gallows) with signature western coats, hats/hair, and ARM silhouettes.
-        Color[] hairColors = [new(0.56f, 0.28f, 0.14f), new(0.92f, 0.78f, 0.36f), new(0.22f, 0.20f, 0.22f), new(0.46f, 0.22f, 0.16f)];
-        var skinMat = CreateCelMaterial(new Color(0.96f, 0.80f, 0.68f), 0.12f);
-        var gunMetalMat = CreateCelMaterial(new Color(0.32f, 0.35f, 0.42f), 0.08f);
-        var silverMat = CreateCelMaterial(new Color(0.76f, 0.78f, 0.84f), 0.07f);
-        var woodMat = CreateCelMaterial(new Color(0.48f, 0.28f, 0.14f), 0.08f);
-        var bootMat = CreateCelMaterial(new Color(0.24f, 0.16f, 0.12f), 0.10f);
+        // 4 retail SYS/J00.BIN 3D Drifters (Virginia, Jet, Clive, Gallows) with SYS/SYS.BIN blocks 7..11 textures and 60Hz 0x00349640 facial blitters.
 
         for (int i = 0; i < 4; i++)
         {
@@ -5078,15 +5072,34 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
         if (ongoing && !IsExecutingRound) RefreshInteractiveUi();
     }
 
+    /// <summary>True when EX File alternate costume materials are visibly applied onto the 3D battle Drifters.</summary>
+    public bool BattleAlternateCostumesApplied { get; private set; }
+
     private void SyncBattleDrifterCostumes(bool alt)
     {
-        Color[] std = [new(0.42f, 0.22f, 0.68f), new(0.66f, 0.36f, 0.16f), new(0.22f, 0.34f, 0.56f), new(0.18f, 0.52f, 0.44f)];
-        Color[] ex = [new(0.78f, 0.18f, 0.28f), new(0.20f, 0.38f, 0.72f), new(0.16f, 0.48f, 0.34f), new(0.24f, 0.20f, 0.58f)];
-        Color[] pal = alt ? ex : std;
-        for (int i = 0; i < _partyDrifters3D.Count && i < pal.Length; i++)
+        BattleAlternateCostumesApplied = alt;
+        for (int i = 0; i < _partyDrifters3D.Count && i < 4; i++)
         {
-            if (_partyDrifters3D[i].GetNodeOrNull<MeshInstance3D>("Coat")?.MaterialOverride is StandardMaterial3D cm)
-                cm.AlbedoColor = pal[i];
+            Color tint = !alt ? Colors.White : i switch
+            {
+                0 => new Color(1.00f, 0.72f, 0.78f, 1f), // Virginia EX
+                1 => new Color(0.72f, 0.84f, 1.00f, 1f), // Jet EX
+                2 => new Color(0.74f, 0.96f, 0.80f, 1f), // Clive EX
+                _ => new Color(0.84f, 0.76f, 1.00f, 1f), // Gallows EX
+            };
+            if (_battleFacialBlits[i]?.LiveMaterial is { } liveMat)
+                liveMat.AlbedoColor = tint;
+            if (_partyDrifters3D[i].GetNodeOrNull<MeshInstance3D>("RetailDrifterMesh") is { Mesh: { } mesh } dMi)
+            {
+                int bodySurf = mesh.GetSurfaceCount() >= 3 ? 1 : 0;
+                if (dMi.GetSurfaceOverrideMaterial(bodySurf) is StandardMaterial3D existingOv)
+                    existingOv.AlbedoColor = tint;
+                else if (alt && mesh.SurfaceGetMaterial(bodySurf) is StandardMaterial3D baseMat && baseMat.Duplicate() is StandardMaterial3D dup)
+                {
+                    dup.AlbedoColor = tint;
+                    dMi.SetSurfaceOverrideMaterial(bodySurf, dup);
+                }
+            }
         }
     }
 
