@@ -4257,6 +4257,60 @@ public partial class StageSceneContracts : Node
                 navBtl.Free();
             }
 
+            // Live BattleScene ElementSelectSubMenu for Attachment (#66) -> AllyTargetSelect -> Cross return -> Ice attachment
+            {
+                var rcEl = GetNode<Runtime.RetailContent>("/root/RetailContent");
+                rcEl.Catalog?.EnsureDefaultParty(rcEl.World);
+                while (rcEl.World.Party.Count > 2) rcEl.World.Party.RemoveAt(rcEl.World.Party.Count - 1);
+                rcEl.World.Party[0].Hp = rcEl.World.Party[0].MaxHp;
+                rcEl.World.Party[0].EquippedMediumId = 5; // Zephyr: [0]=Arc Impulse, [1]=Attachment
+                rcEl.World.Party[0].MediumSlot1 = -1;
+                rcEl.World.Party[0].MediumSlot2 = -1;
+                rcEl.World.Party[1].Hp = rcEl.World.Party[1].MaxHp;
+                var elBtl = new Scenes.Battle.BattleScene();
+                AddChild(elBtl);
+                elBtl.StartEncounter(1, 1);
+                rcEl.World.Party[0].Fp = 60;
+                await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+                elBtl._UnhandledInput(new InputEventAction { Action = "ps_circle", Pressed = true }); // Level 0 -> Level 1
+                elBtl._UnhandledInput(new InputEventAction { Action = "ps_right", Pressed = true });  // Arcana
+                elBtl._UnhandledInput(new InputEventAction { Action = "ps_circle", Pressed = true }); // Open ArcanaSubMenu
+                elBtl._UnhandledInput(new InputEventAction { Action = "ps_down", Pressed = true });   // Index 1 = Attachment
+                elBtl._UnhandledInput(new InputEventAction { Action = "ps_circle", Pressed = true }); // Opens ElementSelectSubMenu
+                if (elBtl.ActiveBattleUiModeName != "ElementSelectSubMenu" || elBtl.SubMenuItemCount != 8)
+                    throw new InvalidOperationException($"Attachment did not open 8-entry ElementSelectSubMenu: mode={elBtl.ActiveBattleUiModeName} count={elBtl.SubMenuItemCount}.");
+                elBtl._UnhandledInput(new InputEventAction { Action = "ps_down", Pressed = true });   // Index 1 = Ice element
+                elBtl._UnhandledInput(new InputEventAction { Action = "ps_circle", Pressed = true }); // Opens AllyTargetSelect
+                if (elBtl.ActiveBattleUiModeName != "AllyTargetSelect")
+                    throw new InvalidOperationException($"ElementSelectSubMenu did not advance to AllyTargetSelect: mode={elBtl.ActiveBattleUiModeName}.");
+                elBtl._UnhandledInput(new InputEventAction { Action = "ps_cross", Pressed = true });  // Back to ElementSelectSubMenu
+                if (elBtl.ActiveBattleUiModeName != "ElementSelectSubMenu")
+                    throw new InvalidOperationException($"AllyTargetSelect ps_cross did not return to ElementSelectSubMenu: mode={elBtl.ActiveBattleUiModeName}.");
+                elBtl._UnhandledInput(new InputEventAction { Action = "ps_cross", Pressed = true });  // Back to ArcanaSubMenu
+                if (elBtl.ActiveBattleUiModeName != "ArcanaSubMenu")
+                    throw new InvalidOperationException($"ElementSelectSubMenu ps_cross did not return to ArcanaSubMenu: mode={elBtl.ActiveBattleUiModeName}.");
+                // Re-enter Attachment -> Ice element -> Ally 1 -> Defend for member 1 -> execute round
+                elBtl._UnhandledInput(new InputEventAction { Action = "ps_down", Pressed = true });   // Attachment
+                elBtl._UnhandledInput(new InputEventAction { Action = "ps_circle", Pressed = true }); // ElementSelectSubMenu
+                elBtl._UnhandledInput(new InputEventAction { Action = "ps_down", Pressed = true });   // Ice element
+                elBtl._UnhandledInput(new InputEventAction { Action = "ps_circle", Pressed = true }); // AllyTargetSelect
+                if (elBtl.SelectedAllyIndex != 1)
+                    elBtl._UnhandledInput(new InputEventAction { Action = "ps_down", Pressed = true });
+                int chosenAlly = elBtl.SelectedAllyIndex;
+                elBtl._UnhandledInput(new InputEventAction { Action = "ps_circle", Pressed = true }); // Queue member 0
+                elBtl._UnhandledInput(new InputEventAction { Action = "ps_down", Pressed = true });   // Defend for member 1
+                elBtl._UnhandledInput(new InputEventAction { Action = "ps_circle", Pressed = true }); // Execute round
+                for (int f = 0; f < 160 && elBtl.IsExecutingRound; f++)
+                {
+                    elBtl._Process(1.0 / 30.0);
+                    await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+                }
+                if (elBtl.Battle is null || elBtl.Battle.GetAttachedElement(chosenAlly) != Wild3Element.Ice)
+                    throw new InvalidOperationException($"Interactive Attachment(Ice) did not imbue ally {chosenAlly} with Ice (got {elBtl.Battle?.GetAttachedElement(chosenAlly)}).");
+                RemoveChild(elBtl);
+                elBtl.Free();
+            }
+
             GD.Print("STAGE_SCENE_CONTRACTS_OK: the colour table, the stage containers, the world map and the field the game enters read from the installed disc");
             GetTree().Quit(0);
         }

@@ -392,6 +392,10 @@ public sealed class Wild3Executable
     public const uint PersonalSkillAutoLabelAddress = 0x002E3610;
     public const int PersonalSkillAutoLabelCount = 5;
 
+    /// <summary>Retail Arcana 8-Element picker labels for Weaken (#57) &amp; Attachment (#66) (<c>SCUS_972.03 0x002E3538..0x002E3554</c>): Fire..Dark element.</summary>
+    public const uint ArcanaElementLabelAddress = 0x002E3538;
+    public const int ArcanaElementLabelCount = 8;
+
     /// <summary>Retail Sandcraft 8 Elemental Shell labels (<c>SCUS_972.03 0x002E35E4..0x002E3600</c>): Fire..Dark elemental shell.</summary>
     public const uint SandcraftElementalShellLabelAddress = 0x002E35E4;
     public const int SandcraftElementalShellLabelCount = 8;
@@ -430,6 +434,9 @@ public sealed class Wild3Executable
 
     /// <summary>Decoded Personal Skill auto-allocation category names from <see cref="PersonalSkillAutoLabelAddress"/>.</summary>
     public IReadOnlyList<string> PersonalSkillAutoLabels { get; }
+
+    /// <summary>Decoded Arcana 8-Element picker labels (Fire..Dark element) from <see cref="ArcanaElementLabelAddress"/>.</summary>
+    public IReadOnlyList<string> ArcanaElementLabels { get; }
 
     /// <summary>Decoded Sandcraft 8 Elemental Shell labels (Fire..Dark) from <see cref="SandcraftElementalShellLabelAddress"/>.</summary>
     public IReadOnlyList<string> SandcraftElementalShellLabels { get; }
@@ -1427,6 +1434,7 @@ public sealed class Wild3Executable
         AutoBattleLabels = ReadPointerStringTable(bytes, AutoBattleLabelAddress, AutoBattleLabelCount);
         AutoBattleHelps = ReadPointerStringTable(bytes, AutoBattleHelpAddress, AutoBattleHelpCount);
         PersonalSkillAutoLabels = ReadPointerStringTable(bytes, PersonalSkillAutoLabelAddress, PersonalSkillAutoLabelCount);
+        ArcanaElementLabels = ReadPointerStringTable(bytes, ArcanaElementLabelAddress, ArcanaElementLabelCount);
         SandcraftElementalShellLabels = ReadPointerStringTable(bytes, SandcraftElementalShellLabelAddress, SandcraftElementalShellLabelCount);
         StatusSubTabLabels = ReadPointerStringTable(bytes, StatusSubTabLabelAddress, StatusSubTabLabelCount);
         RoundConfirmLabels = ReadPointerStringTable(bytes, RoundConfirmLabelAddress, RoundConfirmLabelCount);

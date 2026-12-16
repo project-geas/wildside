@@ -81,7 +81,7 @@ public readonly record struct Wild3VehicleActionOutcome(
     string Summary);
 
 /// <summary>One party member's queued command for an RFX-ordered battle round.</summary>
-public readonly record struct Wild3QueuedCommand(int MemberIndex, Wild3BattleCommandKind Kind, int TargetIndex = 0, int Param = 0, int AllyTargetIndex = -1);
+public readonly record struct Wild3QueuedCommand(int MemberIndex, Wild3BattleCommandKind Kind, int TargetIndex = 0, int Param = 0, int AllyTargetIndex = -1, Wild3Element ElementOverride = Wild3Element.None);
 
 /// <summary>Full retail stat &amp; affinity readout produced by <see cref="Wild3Battle.AnalyzeEnemy"/>.</summary>
 public readonly record struct Wild3EnemyAnalysis(
@@ -768,7 +768,9 @@ public sealed class Wild3Battle
                         IReadOnlyList<Wild3ArcanaSpell> spells = Wild3Catalog.ResolveMemberArcana(actor);
                         if (spells.Count > 0 && cmd.Param >= 0 && cmd.Param < spells.Count)
                         {
-                            Wild3ArcanaOutcome res = ExecuteArcanaSpell(turnActor.Index, spells[cmd.Param], enemyTarget, extension: true);
+                            Wild3ArcanaSpell extSp = spells[cmd.Param];
+                            if (cmd.ElementOverride != Wild3Element.None) extSp = extSp with { Element = cmd.ElementOverride };
+                            Wild3ArcanaOutcome res = ExecuteArcanaSpell(turnActor.Index, extSp, enemyTarget, extension: true);
                             if (res.Succeeded) roundLog.Add(res.Summary);
                         }
                         else
@@ -870,6 +872,7 @@ public sealed class Wild3Battle
                         if (spells.Count > 0)
                         {
                             Wild3ArcanaSpell sp = spells[Math.Clamp(cmd.Param, 0, spells.Count - 1)];
+                            if (cmd.ElementOverride != Wild3Element.None) sp = sp with { Element = cmd.ElementOverride };
                             bool ext = !sp.TargetsAlly && !sp.TargetsAllEnemies && sp.Kind != Wild3ArcanaKind.Reset && LivingEnemyCount >= 2 && actor.Fp >= 50;
                             int allyTarget = sp.TargetsAlly && cmd.AllyTargetIndex >= 0 && cmd.AllyTargetIndex < World.Party.Count ? cmd.AllyTargetIndex : -1;
                             Wild3ArcanaOutcome res = ExecuteArcanaSpell(turnActor.Index, sp, enemyTarget, allyIndex: allyTarget, extension: ext);
@@ -4856,6 +4859,13 @@ public sealed class Wild3Battle
         _statusLockBuff.Clear();
         _barrierHp.Clear();
         _luckDelta.Clear();
+        _attachedElement.Clear();
+        _elementNullBoostTurns.Clear();
+        _elementAbsorbBoostTurns.Clear();
+        _synchronizedEnemyToAlly.Clear();
+        _invisible.Clear();
+        _inspired.Clear();
+        _fullGuarding.Clear();
         foreach (Wild3Enemy e in Enemies)
         {
             e.DefenseHalved = false;

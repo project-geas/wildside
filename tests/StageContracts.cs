@@ -2773,6 +2773,12 @@ public partial class StageContracts : Node
                 || !executable.FieldToolDescriptions[11].Contains("attracts monsters", StringComparison.OrdinalIgnoreCase))
                 throw new InvalidOperationException("Retail 0x002D6534 12-entry FieldToolDescriptions table mismatch.");
 
+            if (executable.ArcanaElementLabels.Count != Wild3Executable.ArcanaElementLabelCount
+                || executable.ArcanaElementLabels[0] != "Fire element"
+                || executable.ArcanaElementLabels[5] != "Thunder element"
+                || executable.ArcanaElementLabels[7] != "Dark element")
+                throw new InvalidOperationException("Retail 0x002E3538 8-entry ArcanaElementLabels table mismatch.");
+
             GD.Print($"STAGE_CONTRACTS_OK: {stages.Count} stage modules and the event data header read from the installed disc; "
                 + $"{scriptHeaders.Count} script headers and {programGroups.Count} programs; "
                 + $"{eventData.Images.Count} stage images; the first holds {worldScript.Instructions.Count} instructions and {eventImage.Records.Count} records, {withText} of them with the game's own text; "

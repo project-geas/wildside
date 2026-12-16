@@ -5201,6 +5201,30 @@ public partial class BoundaryContracts : Node
                     throw new InvalidOperationException("Grudiev Decelerate Arcana must set TargetsAllEnemies=true.");
             }
 
+            // Retail Weaken/Attachment ElementOverride via ExecuteQueuedRound (single + Extension) and PartyResetArcana full cleanup
+            {
+                var wEl = new Wild3World(16);
+                wEl.Party.Add(wEl.NewDrifter("Virginia", 0));
+                wEl.Party.Add(wEl.NewDrifter("Gallows", 3));
+                wEl.Party[0].EquippedMediumId = 3; // Raftina: [0]=Weaken
+                wEl.Party[1].EquippedMediumId = 5; // Zephyr: [1]=Attachment
+                var foeEl = new Wild3Enemy("Elemental Test", 300, 10, 5, 10, 10) { WeakenRate = 100 };
+                var bEl = new Wild3Battle(0, wEl, [foeEl], randomSeed: 7);
+                wEl.Party[0].Fp = 100;
+                wEl.Party[1].Fp = 100;
+                bEl.ExecuteQueuedRound([
+                    new Wild3QueuedCommand(0, Wild3BattleCommandKind.MediumArcana, TargetIndex: 0, Param: 0, ElementOverride: Wild3Element.Ice),
+                    new Wild3QueuedCommand(1, Wild3BattleCommandKind.Extension, TargetIndex: 0, Param: 1, ElementOverride: Wild3Element.Light),
+                ]);
+                if (foeEl.AffinityOf(Wild3Element.Ice) != Wild3Affinity.Weak || foeEl.AffinityOf(Wild3Element.Fire) == Wild3Affinity.Weak)
+                    throw new InvalidOperationException($"Weaken ElementOverride(Ice) did not force Ice weakness: Ice={foeEl.AffinityOf(Wild3Element.Ice)} Fire={foeEl.AffinityOf(Wild3Element.Fire)}.");
+                if (bEl.GetAttachedElement(0) != Wild3Element.Light || bEl.GetAttachedElement(1) != Wild3Element.Light)
+                    throw new InvalidOperationException($"Extension Attachment ElementOverride(Light) did not imbue all allies: p0={bEl.GetAttachedElement(0)} p1={bEl.GetAttachedElement(1)}.");
+                wEl.Party[0].Fp = 100;
+                if (!bEl.PartyResetArcana(0, 100) || bEl.GetAttachedElement(0) != Wild3Element.None || bEl.GetAttachedElement(1) != Wild3Element.None)
+                    throw new InvalidOperationException("PartyResetArcana did not clear attached elements on allies.");
+            }
+
             GD.Print("BOUNDARY_CONTRACTS_OK: the script libraries name no engine type; the interpreter runs, budgets, calls and faults with the script address; the scanner lists the opcodes a program uses");
             GetTree().Quit(0);
         }
