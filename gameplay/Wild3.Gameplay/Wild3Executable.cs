@@ -205,6 +205,20 @@ public readonly record struct Wild3TrainStationRecord(
     int WorldZ,
     IReadOnlyList<int> Fares);
 
+/// <summary>
+/// Retail PS2 GS battle-map <c>FOGCOL</c> preset decoded directly from <c>SCUS_972.03 0x00170E70</c> and its
+/// 72-entry jump table at <c>0x004D9F70</c> (<c>0x004E7AD0..0x004E7AE8</c>: enable, divisor, R, G, B).
+/// </summary>
+public readonly record struct Wild3BattleMapFog(
+    bool Enabled,
+    byte R,
+    byte G,
+    byte B,
+    int Divisor)
+{
+    public static readonly Wild3BattleMapFog Disabled = new(false, 0, 0, 0, 0);
+}
+
 public sealed class Wild3Executable
 {
     /// <summary>The file the executable is read from, relative to the installation root.</summary>
@@ -506,6 +520,27 @@ public sealed class Wild3Executable
     public (int First, int End)? BattleMapSectors(int map) =>
         map >= 0 && map < BattleMapCount && _battleMapSectors[map + 1] > _battleMapSectors[map]
             ? (_battleMapSectors[map], _battleMapSectors[map + 1]) : null;
+
+    /// <summary>Retail 77-entry battle-map init/tick routine pointer table (<c>SCUS_972.03 0x002B2B50</c>).</summary>
+    public const uint BattleMapRoutineTableAddress = 0x002B2B50;
+
+    /// <summary>Retail 72-entry battle-map GS fog preset jump table (<c>SCUS_972.03 0x004D9F70</c>, handler <c>0x00170E70</c>).</summary>
+    public const uint BattleMapFogJumpTableAddress = 0x004D9F70;
+    public const int BattleMapFogPresetCount = 72;
+
+    private readonly (uint Init, uint Tick)[] _battleMapRoutines;
+    private readonly Wild3BattleMapFog[] _battleMapFogs;
+
+    /// <summary>The retail (<c>Init</c>, <c>Tick</c>) routine addresses from <c>0x002B2B50</c> for battle map <paramref name="map"/> (<c>0..76</c>).</summary>
+    public (uint Init, uint Tick) BattleMapRoutines(int map) =>
+        map >= 0 && map < _battleMapRoutines.Length ? _battleMapRoutines[map] : (0u, 0u);
+
+    /// <summary>
+    /// The retail PS2 GS <c>FOGCOL</c> preset from <c>0x00170E70</c> / <c>0x004D9F70</c> for battle map
+    /// <paramref name="map"/> (<c>0..71</c>), or <see cref="Wild3BattleMapFog.Disabled"/> when fog is off.
+    /// </summary>
+    public Wild3BattleMapFog BattleMapFog(int map) =>
+        map >= 0 && map < _battleMapFogs.Length ? _battleMapFogs[map] : Wild3BattleMapFog.Disabled;
 
     public const uint FormationTableAddress = 0x0044E350;
     public const int FormationBytes = 26, FormationCount = 4096, FormationKinds = 6;
@@ -1055,6 +1090,24 @@ public sealed class Wild3Executable
         _battleMapSectors = new int[BattleMapCount + 1];
         for (int map = 0; map <= BattleMapCount; map++)
             _battleMapSectors[map] = BinaryPrimitives.ReadInt32LittleEndian(bytes.AsSpan(battleMaps + map * 4));
+        _battleMapRoutines = new (uint Init, uint Tick)[BattleMapCount];
+        int battleRoutinesOff = OffsetOf(BattleMapRoutineTableAddress);
+        if (battleRoutinesOff >= 0 && battleRoutinesOff + BattleMapCount * 8 <= bytes.Length)
+        {
+            for (int map = 0; map < BattleMapCount; map++)
+            {
+                _battleMapRoutines[map] = (
+                    BinaryPrimitives.ReadUInt32LittleEndian(bytes.AsSpan(battleRoutinesOff + map * 8, 4)),
+                    BinaryPrimitives.ReadUInt32LittleEndian(bytes.AsSpan(battleRoutinesOff + map * 8 + 4, 4)));
+            }
+        }
+        _battleMapFogs = new Wild3BattleMapFog[BattleMapFogPresetCount];
+        int fogJumpOff = OffsetOf(BattleMapFogJumpTableAddress);
+        if (fogJumpOff >= 0 && fogJumpOff + BattleMapFogPresetCount * 4 <= bytes.Length)
+        {
+            for (int map = 0; map < BattleMapFogPresetCount; map++)
+                _battleMapFogs[map] = DecodeBattleMapFogCase(bytes, BinaryPrimitives.ReadUInt32LittleEndian(bytes.AsSpan(fogJumpOff + map * 4, 4)));
+        }
         int footMapsOff = OffsetOf(OverworldFootBattleMapTableAddress);
         int horseMapsOff = OffsetOf(OverworldHorseBattleMapTableAddress);
         var footMaps = new int[OverworldBiomeMapCount];
@@ -1157,6 +1210,57 @@ public sealed class Wild3Executable
     public ReadOnlySpan<byte> Bytes => _bytes;
 
     /// <summary>The file offset an address of the loaded segment lies at, or -1 when it lies outside it.</summary>
+    private static Wild3BattleMapFog DecodeBattleMapFogCase(byte[] bytes, uint targetAddress)
+    {
+        const uint fogEpilogueAddress = 0x00171374u;
+        if (targetAddress < 0x00170E70u || targetAddress >= fogEpilogueAddress) return Wild3BattleMapFog.Disabled;
+        int off = OffsetOf(targetAddress);
+        if (off < 0) return Wild3BattleMapFog.Disabled;
+
+        Span<int> regs = stackalloc int[32];
+        regs.Clear();
+        regs[8] = -1; // t0 initialized to -1 at 0x00170E80
+
+        static void ExecMipsReg(uint word, Span<int> r)
+        {
+            uint op = (word >> 26) & 0x3Fu;
+            int rs = (int)((word >> 21) & 0x1Fu);
+            int rt = (int)((word >> 16) & 0x1Fu);
+            int rd = (int)((word >> 11) & 0x1Fu);
+            int imm = (int)(word & 0xFFFFu);
+            int simm = imm < 0x8000 ? imm : imm - 0x10000;
+            if (op == 9u && rt != 0) r[rt] = r[rs] + simm;              // addiu
+            else if (op == 13u && rt != 0) r[rt] = r[rs] | imm;         // ori
+            else if (op == 28u && (word & 0x3Fu) == 0x28u && rd != 0)   // R5900 MMI por
+                r[rd] = r[rs] | r[rt];
+            else if (op == 0u && (word & 0x3Fu) == 0x21u && rd != 0)    // addu
+                r[rd] = r[rs] + r[rt];
+        }
+
+        for (int step = 0; step < 12 && off + (step + 1) * 4 <= bytes.Length; step++)
+        {
+            uint pc = targetAddress + (uint)(step * 4);
+            if (pc >= fogEpilogueAddress) break;
+            uint w = BinaryPrimitives.ReadUInt32LittleEndian(bytes.AsSpan(off + step * 4, 4));
+            uint op = (w >> 26) & 0x3Fu;
+            if (op == 4u && ((w >> 21) & 0x1Fu) == 0u && ((w >> 16) & 0x1Fu) == 0u) // b epilogue
+            {
+                if (off + (step + 2) * 4 <= bytes.Length)
+                    ExecMipsReg(BinaryPrimitives.ReadUInt32LittleEndian(bytes.AsSpan(off + (step + 1) * 4, 4)), regs);
+                break;
+            }
+            ExecMipsReg(w, regs);
+        }
+
+        if (regs[8] < 0) return Wild3BattleMapFog.Disabled;
+        return new Wild3BattleMapFog(
+            true,
+            (byte)Math.Clamp(regs[5], 0, 255),
+            (byte)Math.Clamp(regs[6], 0, 255),
+            (byte)Math.Clamp(regs[7], 0, 255),
+            regs[8]);
+    }
+
     public static int OffsetOf(uint address) =>
         address < LoadAddress || address >= LoadAddress + SegmentSize ? -1 : SegmentOffset + (int)(address - LoadAddress);
 

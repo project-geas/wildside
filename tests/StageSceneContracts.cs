@@ -3140,6 +3140,40 @@ public partial class StageSceneContracts : Node
             Shader? additive = surfaces[additivePart]?.Shader;
             if (additive is null || surfaces.Where((_, index) => index != additivePart).Any(material => material?.Shader == additive))
                 throw new InvalidOperationException("Battle map 4 drew its additive part with the opaque shader.");
+            // Verify live multi-model BattleScene.FightOnMap, 0x00170E70 GS fog, BTL/BTLDMEP.BIN program modes, and embedded Wild3SpriteAnimBank torches.
+            if (content.LoadBattleMap(6) is not { } gobHall)
+                throw new InvalidOperationException("Gob's Hideout battle map 6 failed to load.");
+            battleScene.FightOnMap(gobHall, 6);
+            await Frames(3);
+            if (battleScene.ActiveBattleMapProgramKind != Wild3BattleMapProgramArchive.KindAmbientSprites
+                || battleScene.ActiveBattleMapFogEnabled
+                || battleScene.ActiveBattleMapModelCount != 1
+                || battleScene.ActiveBattleMapSpriteCount != 4)
+                throw new InvalidOperationException($"Battle map 6 live arena mismatch: kind={battleScene.ActiveBattleMapProgramKind}, fog={battleScene.ActiveBattleMapFogEnabled}, models={battleScene.ActiveBattleMapModelCount}, sprites={battleScene.ActiveBattleMapSpriteCount}.");
+            if (content.LoadBattleMap(3) is not { } sandSea)
+                throw new InvalidOperationException("Sandcraft Sea of Sand battle map 3 failed to load.");
+            battleScene.FightOnMap(sandSea, 3);
+            await Frames(2);
+            if (battleScene.ActiveBattleMapProgramKind != Wild3BattleMapProgramArchive.KindSandcraftSea
+                || battleScene.ActiveBattleMapFogEnabled
+                || battleScene.ActiveBattleMapModelCount != 1)
+                throw new InvalidOperationException($"Sandcraft battle map 3 live arena mismatch: kind={battleScene.ActiveBattleMapProgramKind}, fog={battleScene.ActiveBattleMapFogEnabled}, models={battleScene.ActiveBattleMapModelCount}.");
+            if (content.LoadBattleMap(43) is not { } horsePrairie)
+                throw new InvalidOperationException("Horseback Prairie battle map 43 failed to load.");
+            battleScene.FightOnMap(horsePrairie, 43);
+            await Frames(3);
+            if (battleScene.ActiveBattleMapProgramKind != Wild3BattleMapProgramArchive.KindHorsebackChase
+                || !battleScene.ActiveBattleMapFogEnabled
+                || battleScene.ActiveBattleMapModelCount != 6)
+                throw new InvalidOperationException($"Horseback battle map 43 live arena mismatch: kind={battleScene.ActiveBattleMapProgramKind}, fog={battleScene.ActiveBattleMapFogEnabled}, models={battleScene.ActiveBattleMapModelCount}.");
+            if (content.LoadBattleMap(1) is not { } trainArena)
+                throw new InvalidOperationException("Train battle map 1 failed to load.");
+            battleScene.FightOnMap(trainArena, 1);
+            await Frames(2);
+            if (battleScene.ActiveBattleMapProgramKind != Wild3BattleMapProgramArchive.KindTrainChase
+                || !battleScene.ActiveBattleMapFogEnabled
+                || battleScene.ActiveBattleMapModelCount != 6)
+                throw new InvalidOperationException($"Train battle map 1 live arena mismatch: kind={battleScene.ActiveBattleMapProgramKind}, fog={battleScene.ActiveBattleMapFogEnabled}, models={battleScene.ActiveBattleMapModelCount}.");
             battleScene.QueueFree();
             await Frames(2);
 

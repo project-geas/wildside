@@ -72,6 +72,7 @@ public partial class RetailContent : Node
     public Wild3BattleEffectArchive? GuardianEffects { get; private set; }
     public Wild3BattleEffectArchive? BattleEffects { get; private set; }
     public Wild3BattleOverlayArchive? BattleOverlays { get; private set; }
+    public Wild3BattleMapProgramArchive? BattleMapPrograms { get; private set; }
     public Wild3AnimationArchive? StageAnimations { get; private set; }
     public Wild3AnimationArchive? OverworldAnimations { get; private set; }
 
@@ -177,6 +178,8 @@ public partial class RetailContent : Node
         BattleEffects = null;
         BattleOverlays = null;
         _battleOverlayCueCache.Clear();
+        BattleMapPrograms = null;
+        _battleMapProgramInfoCache.Clear();
         StageAnimations = null;
         OverworldAnimations = null;
         _cachedMap = null;
@@ -250,6 +253,8 @@ public partial class RetailContent : Node
             if (File.Exists(vfxFile)) { using FileStream fs = File.OpenRead(vfxFile); BattleEffects = new Wild3BattleEffectArchive(fs); }
             string ovrFile = installation.InstalledFile(Wild3BattleOverlayArchive.File);
             if (File.Exists(ovrFile)) { using FileStream fs = File.OpenRead(ovrFile); BattleOverlays = Wild3BattleOverlayArchive.Open(fs); }
+            string dmepFile = installation.InstalledFile(Wild3BattleMapProgramArchive.File);
+            if (File.Exists(dmepFile)) { using FileStream fs = File.OpenRead(dmepFile); BattleMapPrograms = Wild3BattleMapProgramArchive.Open(fs); }
             string stgAnmFile = installation.InstalledFile(Wild3AnimationArchive.StageAnimFile);
             if (File.Exists(stgAnmFile))
             {
@@ -758,6 +763,24 @@ public partial class RetailContent : Node
         return cue;
     }
 
+    /// <summary>Reads and caches the retail <c>BTL/BTLDMEP.BIN</c> program metadata for battle map <paramref name="mapId"/> (<c>0..76</c>).</summary>
+    public Wild3BattleMapProgramInfo? LoadBattleMapProgram(int mapId)
+    {
+        if (mapId < 0 || mapId >= Wild3BattleMapProgramArchive.Count) return null;
+        if (_battleMapProgramInfoCache.TryGetValue(mapId, out Wild3BattleMapProgramInfo? cached)) return cached;
+        if (BattleMapPrograms is not { } archive) return null;
+        string path = Path.Combine(GlobalRoot, RetailInstallation.DiscFolder, Wild3BattleMapProgramArchive.File);
+        if (!File.Exists(path)) return null;
+        using FileStream stream = File.OpenRead(path);
+        Wild3BattleMapProgramInfo info = archive.ReadInfo(stream, mapId, Executable);
+        _battleMapProgramInfoCache[mapId] = info;
+        return info;
+    }
+
+    /// <summary>Returns the retail <c>SCUS_972.03 0x00170E70</c> GS <c>FOGCOL</c> preset for battle map <paramref name="mapId"/> (<c>0..71</c>).</summary>
+    public Wild3BattleMapFog LoadBattleMapFog(int mapId) =>
+        Executable?.BattleMapFog(mapId) ?? Wild3BattleMapFog.Disabled;
+
     /// <summary>Loads one shared retail battle VFX billboard sprite animation bank from <c>BTL/BTLANM.BIN</c> Slice 0 (<c>[197..201, 204]</c>).</summary>
     public Wild3SpriteAnimBank? LoadBattleSpriteAnimBank(int slot)
     {
@@ -1120,6 +1143,7 @@ public partial class RetailContent : Node
     private readonly Dictionary<int, ImageTexture?> _sysOverlaySheets = [];
     private readonly Dictionary<int, Wild3SpriteAnimBank?> _battleSpriteBanks = [];
     private readonly Dictionary<int, Wild3BattleOverlayCue?> _battleOverlayCueCache = [];
+    private readonly Dictionary<int, Wild3BattleMapProgramInfo?> _battleMapProgramInfoCache = [];
     private readonly ImageTexture?[] _battleChestTex = new ImageTexture?[4];
     private ArrayMesh[]? _battleChestFrames;
     private readonly Image?[]?[] _drifterFacialTiles = new Image?[]?[4];
@@ -2453,6 +2477,7 @@ public partial class RetailContent : Node
         _sysOverlaySheets.Clear();
         _battleSpriteBanks.Clear();
         _battleOverlayCueCache.Clear();
+        _battleMapProgramInfoCache.Clear();
         Array.Clear(_battleChestTex);
         _battleChestFrames = null;
         Array.Clear(_drifterFacialTiles);

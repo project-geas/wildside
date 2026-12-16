@@ -69,20 +69,47 @@ public sealed class Wild3BattleMap
     public const int SectorBytes = 2048;
     private const int TextureHeaderBytes = 16, PaletteBytes = 1024;
 
+    private static readonly Wild3StageModel EmptyModel = new(false, []);
+
     /// <summary>The map's textures, in the order its model's materials number them.</summary>
     public IReadOnlyList<Wild3StageTexture> Textures { get; }
 
-    /// <summary>The map's model, its parts each naming one of <see cref="Textures"/>.</summary>
-    public Wild3StageModel Model { get; }
+    /// <summary>The map's primary arena model (<see cref="Models"/>[0]), or empty on texture/sprite-only aerial maps (Map 11).</summary>
+    public Wild3StageModel Model => Models.Count > 0 ? Models[0] : EmptyModel;
+
+    /// <summary>All 3D <c>216</c> models in this battle map in retail disc order (1 on standard arenas, 2–6 on Train, Sandcraft, Horseback, and multi-layer arenas).</summary>
+    public IReadOnlyList<Wild3StageModel> Models { get; }
+
+    /// <summary>All embedded billboard <see cref="Wild3SpriteAnimBank"/> blocks in this battle map (torches on 18 <c>batld04</c> arenas, clouds on Lombardia Map 11, ambient VFX on Map 52).</summary>
+    public IReadOnlyList<Wild3SpriteAnimBank> SpriteAnimBanks { get; }
 
     /// <summary>Retail 80-byte block 0 environment settings (sky RGB, fog RGB/range, ambient RGB).</summary>
     public Wild3BattleMapEnvironment Environment { get; }
 
-    private Wild3BattleMap(IReadOnlyList<Wild3StageTexture> textures, Wild3StageModel model, Wild3BattleMapEnvironment environment)
+    private Wild3BattleMap(
+        IReadOnlyList<Wild3StageTexture> textures,
+        IReadOnlyList<Wild3StageModel> models,
+        IReadOnlyList<Wild3SpriteAnimBank> spriteAnimBanks,
+        Wild3BattleMapEnvironment environment)
     {
         Textures = textures;
-        Model = model;
+        Models = models;
+        SpriteAnimBanks = spriteAnimBanks;
         Environment = environment;
+    }
+
+    /// <summary>Resolves the <see cref="Textures"/> index holding <paramref name="bank"/>'s UV sprite sheet.</summary>
+    public int ResolveSpriteBankTextureIndex(Wild3SpriteAnimBank bank)
+    {
+        if (Textures.Count == 0) return -1;
+        int maxU = bank.MaxU;
+        int maxV = bank.MaxV;
+        for (int i = Textures.Count - 1; i >= 0; i--)
+        {
+            Wild3StageTexture t = Textures[i];
+            if (t.Width >= maxU && t.Height >= maxV) return i;
+        }
+        return Textures.Count - 1;
     }
 
     /// <summary>Reads the map the sectors <paramref name="sectors"/> of <paramref name="btlDmed"/> hold.</summary>
@@ -201,20 +228,68 @@ public sealed class Wild3BattleMap
             next += 3;
         }
 
-        // the model is the last packed mesh, its draw header the block before it
-        for (int block = starts.Count - 1; block > next; block--)
+        // Decode all '216\0' models in forward order (preserving primary arena at Models[0] alongside
+        // secondary road/train/sky layers) plus all embedded Wild3SpriteAnimBank blocks (torches, clouds).
+        var models = new List<Wild3StageModel>();
+        var spriteBanks = new List<Wild3SpriteAnimBank>();
+        for (int block = next; block < starts.Count; block++)
+        {
+            int len = Length(block);
+            if (len < 4) continue;
+            ReadOnlySpan<byte> span = stretch.AsSpan(starts[block], len);
+            if (block + 3 < starts.Count && span[0] == (byte)'2' && span[1] == (byte)'1' && span[2] == (byte)'6' && span[3] == 0)
+            {
+                byte[] stored = Bytes(block + 3);
+                if (stored.Length > Wild3PackedBlock.SizeBytes)
+                {
+                    uint expanded = BinaryPrimitives.ReadUInt32LittleEndian(stored);
+                    if (expanded >= 64 && expanded <= 8_000_000 && (expanded & 0xFu) == 0 && new Wild3PackedBlock(stored).TryExpand(out byte[] mesh, out _))
+                    {
+                        uint firstSection = BinaryPrimitives.ReadUInt32LittleEndian(mesh);
+                        if (firstSection >= 4 && firstSection < (uint)mesh.Length && (firstSection & 3u) == 0)
+                        {
+                            Wild3StageModel model = Wild3Map.ReadModelWithMaterials(Bytes(block + 2), mesh, [], 0, isStaticRoom: true);
+                            if (model.Parts.Count > 0) models.Add(model);
+                        }
+                    }
+                }
+                block += 3;
+                continue;
+            }
+            if (len >= 48)
+            {
+                uint h0 = BinaryPrimitives.ReadUInt32LittleEndian(span[0..4]);
+                uint h1 = BinaryPrimitives.ReadUInt32LittleEndian(span[4..8]);
+                uint h2 = BinaryPrimitives.ReadUInt32LittleEndian(span[8..12]);
+                uint h3 = BinaryPrimitives.ReadUInt32LittleEndian(span[12..16]);
+                if (h0 == 16u && h1 > h0 && h2 > h1 && h3 > h2 && h3 <= (uint)len
+                    && ((h1 - h0) & 3u) == 0 && ((h2 - h1) & 3u) == 0 && ((h3 - h2) & 3u) == 0
+                    && Wild3SpriteAnimBank.Parse(span) is { } bank
+                    && bank.MaxU <= 1024 && bank.MaxV <= 1024)
+                {
+                    spriteBanks.Add(bank);
+                }
+            }
+        }
+        if (models.Count > 0 || spriteBanks.Count > 0)
+            return new Wild3BattleMap(textures, models, spriteBanks, environment);
+
+        // Fallback scan for any packed mesh not preceded by a '216\0' skeleton block.
+        for (int block = next + 1; block < starts.Count; block++)
         {
             byte[] stored = Bytes(block);
             if (stored.Length <= Wild3PackedBlock.SizeBytes) continue;
             uint expanded = BinaryPrimitives.ReadUInt32LittleEndian(stored);
             if (expanded < 64 || expanded > 8_000_000 || (expanded & 0xFu) != 0) continue;
-            byte[] mesh;
-            try { mesh = new Wild3PackedBlock(stored).Expand(); }
-            catch (InvalidDataException) { continue; }
+            if (!new Wild3PackedBlock(stored).TryExpand(out byte[] mesh, out _)) continue;
             uint firstSection = BinaryPrimitives.ReadUInt32LittleEndian(mesh);
             if (firstSection < 4 || firstSection >= (uint)mesh.Length || (firstSection & 3u) != 0) continue;
             Wild3StageModel model = Wild3Map.ReadModelWithMaterials(Bytes(block - 1), mesh, [], 0, isStaticRoom: true);
-            if (model.Parts.Count > 0) return new Wild3BattleMap(textures, model, environment);
+            if (model.Parts.Count > 0)
+            {
+                models.Add(model);
+                return new Wild3BattleMap(textures, models, spriteBanks, environment);
+            }
         }
         throw new InvalidDataException("The battle map holds no model.");
     }

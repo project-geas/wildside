@@ -243,47 +243,60 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
     /// <summary>Retail <c>BTL/BTLDMED.BIN</c> battle map ID currently active on this arena (<c>0..76</c>), or <c>-1</c>.</summary>
     public int ActiveBattleMapId { get; private set; } = -1;
 
-    public void FightOnMap(Wild3BattleMap map, int mapId = -1)
+    /// <summary>Number of retail <c>216</c> battle-map models rendered on the active arena.</summary>
+    public int ActiveBattleMapModelCount { get; private set; }
+
+    /// <summary>Whether retail PS2 GS battle-map fog (<c>SCUS_972.03 0x00170E70</c> or Block 0) is active on the arena.</summary>
+    public bool ActiveBattleMapFogEnabled { get; private set; }
+
+    /// <summary>Retail <c>BTL/BTLDMEP.BIN</c> <c>MWo3</c> module kind (<c>245..257</c>) active on this arena, or <c>0</c>.</summary>
+    public uint ActiveBattleMapProgramKind { get; private set; }
+
+    /// <summary>Number of live 60Hz animated <see cref="Wild3SpriteAnimBank"/> billboards spawned on the active arena.</summary>
+    public int ActiveBattleMapSpriteCount { get; private set; }
+
+    private readonly List<(Node3D Node, float BeltLengthZ)> _scrollingBattleArenaStrips = [];
+    private readonly List<(Sprite3D Sprite, Wild3SpriteAnimBank Bank, int SequenceIndex, int FrameOffset)> _battleArenaSprites = [];
+    private float _battleArenaAnimAccum;
+
+    private void ClearBattleArenaMotionState()
     {
-        if (_arenaSubViewport is null || _battleRoot is not null) return;
-        if (_retailArenaNode is not null && GodotObject.IsInstanceValid(_retailArenaNode))
+        _scrollingBattleArenaStrips.Clear();
+        _battleArenaSprites.Clear();
+        _battleArenaAnimAccum = 0f;
+        ActiveBattleMapModelCount = 0;
+        ActiveBattleMapFogEnabled = false;
+        ActiveBattleMapProgramKind = 0u;
+        ActiveBattleMapSpriteCount = 0;
+    }
+
+    private static (float SpanX, float SpanZ) MeasureBattleModelXzSpan(Wild3StageModel model)
+    {
+        float minX = float.MaxValue, maxX = float.MinValue, minZ = float.MaxValue, maxZ = float.MinValue;
+        bool any = false;
+        foreach (Wild3StageModelPart part in model.Parts)
         {
-            _retailArenaNode.QueueFree();
-            _retailArenaNode = null;
+            foreach (Wild3StageMesh.Corner c in part.Mesh.Corners)
+            {
+                if (c.Place.X < minX) minX = c.Place.X;
+                if (c.Place.X > maxX) maxX = c.Place.X;
+                if (c.Place.Z < minZ) minZ = c.Place.Z;
+                if (c.Place.Z > maxZ) maxZ = c.Place.Z;
+                any = true;
+            }
         }
-        foreach (Node child in _arenaSubViewport.GetChildren())
-            if (child is WorldEnvironment || child.Name == "ArenaFloor" || child.Name == "BattleMap") child.QueueFree();
-        ActiveBattleMapId = mapId;
-        Wild3BattleMapEnvironment mapEnv = map.Environment;
-        Color bgColor = Color.Color8(mapEnv.BackgroundR, mapEnv.BackgroundG, mapEnv.BackgroundB);
-        Color fogColor = Color.Color8(mapEnv.FogR, mapEnv.FogG, mapEnv.FogB);
-        bool hasBrightSky = mapEnv.SkyMode != 0 && (mapEnv.BackgroundR > 0 || mapEnv.BackgroundG > 0 || mapEnv.BackgroundB > 0);
-        var godotEnv = new Godot.Environment
-        {
-            BackgroundMode = Godot.Environment.BGMode.Color,
-            BackgroundColor = hasBrightSky ? bgColor : Colors.Black,
-            AmbientLightSource = Godot.Environment.AmbientSource.Color,
-            AmbientLightColor = mapEnv.AmbientR > 0 || mapEnv.AmbientG > 0 || mapEnv.AmbientB > 0
-                ? new Color(
-                    Math.Clamp(0.45f + mapEnv.AmbientR / 255f * 0.45f, 0.45f, 0.90f),
-                    Math.Clamp(0.45f + mapEnv.AmbientG / 255f * 0.45f, 0.45f, 0.90f),
-                    Math.Clamp(0.45f + mapEnv.AmbientB / 255f * 0.45f, 0.45f, 0.90f))
-                : new Color(0.55f, 0.55f, 0.55f),
-            FogEnabled = mapEnv.FogEnabled && hasBrightSky,
-            FogLightColor = fogColor,
-            FogDepthBegin = MathF.Max(20f, mapEnv.FogStart * 0.1f),
-            FogDepthEnd = MathF.Max(120f, mapEnv.FogEnd * 0.1f),
-            FogDensity = 0.0025f,
-        };
-        _arenaSubViewport.AddChild(new WorldEnvironment { Environment = godotEnv });
-        var shader = new Shader { Code = BattleMapShader };
-        Shader? additiveShader = null;
-        var pictures = new ImageTexture?[map.Textures.Count];
-        foreach (Wild3StageTexture texture in map.Textures)
-            pictures[texture.Index] = ImageTexture.CreateFromImage(Image.CreateFromData(texture.Width, texture.Height, false, Image.Format.Rgba8, texture.RgbaPixels));
-        const float scale = 0.1f;
-        var root = new Node3D { Name = "BattleMap" };
-        foreach (Wild3StageModelPart part in map.Model.Parts)
+        return any ? (maxX - minX, maxZ - minZ) : (0f, 0f);
+    }
+
+    private static void AddBattleMapModelParts(
+        Node3D target,
+        Wild3StageModel model,
+        ImageTexture?[] pictures,
+        Shader shader,
+        ref Shader? additiveShader,
+        float scale)
+    {
+        foreach (Wild3StageModelPart part in model.Parts)
         {
             Wild3StageMesh mesh = part.Mesh;
             var tool = new SurfaceTool();
@@ -305,8 +318,187 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
             };
             if (part.TextureIndex >= 0 && part.TextureIndex < pictures.Length && pictures[part.TextureIndex] is { } picture)
                 material.SetShaderParameter("picture", picture);
-            root.AddChild(new MeshInstance3D { Mesh = tool.Commit(), MaterialOverride = material });
+            target.AddChild(new MeshInstance3D { Mesh = tool.Commit(), MaterialOverride = material });
         }
+    }
+
+    private static Node3D BuildBattleMapModelNode(
+        Wild3StageModel model,
+        ImageTexture?[] pictures,
+        Shader shader,
+        ref Shader? additiveShader,
+        float scale,
+        string name)
+    {
+        var holder = new Node3D { Name = name };
+        AddBattleMapModelParts(holder, model, pictures, shader, ref additiveShader, scale);
+        return holder;
+    }
+
+    public void FightOnMap(Wild3BattleMap map, int mapId = -1)
+    {
+        if (_arenaSubViewport is null || _battleRoot is not null) return;
+        if (_retailArenaNode is not null && GodotObject.IsInstanceValid(_retailArenaNode))
+        {
+            _retailArenaNode.QueueFree();
+            _retailArenaNode = null;
+        }
+        foreach (Node child in _arenaSubViewport.GetChildren())
+            if (child is WorldEnvironment || child.Name == "ArenaFloor" || child.Name == "BattleMap") child.QueueFree();
+        ClearBattleArenaMotionState();
+        ActiveBattleMapId = mapId;
+        Wild3BattleMapProgramInfo? program = mapId >= 0 ? _content.LoadBattleMapProgram(mapId) : null;
+        ActiveBattleMapProgramKind = program?.Kind ?? 0u;
+
+        Wild3BattleMapEnvironment mapEnv = map.Environment;
+        Color bgColor = Color.Color8(mapEnv.BackgroundR, mapEnv.BackgroundG, mapEnv.BackgroundB);
+        bool hasBrightSky = mapEnv.SkyMode != 0 && (mapEnv.BackgroundR > 0 || mapEnv.BackgroundG > 0 || mapEnv.BackgroundB > 0);
+
+        // Apply the retail SCUS_972.03 0x00170E70 / 0x004D9F70 PS2 GS FOGCOL preset for maps 0..71,
+        // falling back to BTL/BTLDMED.BIN Block 0 only when mapId is outside the 72-map jump table.
+        bool useRetailFogTable = mapId >= 0 && mapId < Wild3Executable.BattleMapFogPresetCount && _content.Executable is not null;
+        Wild3BattleMapFog retailFog = useRetailFogTable ? _content.LoadBattleMapFog(mapId) : Wild3BattleMapFog.Disabled;
+        bool fogEnabled = useRetailFogTable ? retailFog.Enabled : (mapEnv.FogEnabled && hasBrightSky);
+        Color fogColor = useRetailFogTable
+            ? Color.Color8(retailFog.R, retailFog.G, retailFog.B)
+            : Color.Color8(mapEnv.FogR, mapEnv.FogG, mapEnv.FogB);
+        float fogBegin = useRetailFogTable
+            ? Math.Clamp((160f + (120f - retailFog.Divisor) * 2.2f) * 0.18f, 18f, 60f)
+            : MathF.Max(20f, mapEnv.FogStart * 0.1f);
+        float fogEnd = useRetailFogTable
+            ? Math.Clamp(160f + (120f - retailFog.Divisor) * 2.2f, 110f, 340f)
+            : MathF.Max(120f, mapEnv.FogEnd * 0.1f);
+        float fogDensity = useRetailFogTable
+            ? Math.Clamp(retailFog.Divisor / 18000f, 0.0012f, 0.0060f)
+            : 0.0025f;
+
+        var godotEnv = new Godot.Environment
+        {
+            BackgroundMode = Godot.Environment.BGMode.Color,
+            BackgroundColor = hasBrightSky ? bgColor : (fogEnabled ? fogColor.Darkened(0.45f) : Colors.Black),
+            AmbientLightSource = Godot.Environment.AmbientSource.Color,
+            AmbientLightColor = mapEnv.AmbientR > 0 || mapEnv.AmbientG > 0 || mapEnv.AmbientB > 0
+                ? new Color(
+                    Math.Clamp(0.45f + mapEnv.AmbientR / 255f * 0.45f, 0.45f, 0.90f),
+                    Math.Clamp(0.45f + mapEnv.AmbientG / 255f * 0.45f, 0.45f, 0.90f),
+                    Math.Clamp(0.45f + mapEnv.AmbientB / 255f * 0.45f, 0.45f, 0.90f))
+                : new Color(0.55f, 0.55f, 0.55f),
+            FogEnabled = fogEnabled,
+            FogLightColor = fogColor,
+            FogDepthBegin = fogBegin,
+            FogDepthEnd = fogEnd,
+            FogDensity = fogDensity,
+        };
+        ActiveBattleMapFogEnabled = fogEnabled;
+        _arenaSubViewport.AddChild(new WorldEnvironment { Environment = godotEnv });
+        var shader = new Shader { Code = BattleMapShader };
+        Shader? additiveShader = null;
+        var pictures = new ImageTexture?[map.Textures.Count];
+        foreach (Wild3StageTexture texture in map.Textures)
+            pictures[texture.Index] = ImageTexture.CreateFromImage(Image.CreateFromData(texture.Width, texture.Height, false, Image.Format.Rgba8, texture.RgbaPixels));
+        const float scale = 0.1f;
+        var root = new Node3D { Name = "BattleMap" };
+
+        int renderedModels = 0;
+        if (map.Models.Count > 0)
+        {
+            AddBattleMapModelParts(root, map.Models[0], pictures, shader, ref additiveShader, scale);
+            renderedModels = 1;
+            if (program is { IsHorsebackChase: true } && map.Models.Count >= 6)
+            {
+                // batldhse.bin (kind 248, Maps 43/44/45/66): Model 0 is the desert horizon bowl and Models 1..5 are
+                // five 1,680-unit PS2 road/canyon strips tiled contiguously along Z and scrolled at 60Hz.
+                int stripCount = map.Models.Count - 1;
+                const float stripStepZ = 168f;
+                float beltLenZ = stripCount * stripStepZ;
+                for (int m = 1; m < map.Models.Count; m++)
+                {
+                    Node3D strip = BuildBattleMapModelNode(map.Models[m], pictures, shader, ref additiveShader, scale, $"HorseStrip_{m}");
+                    strip.Position = new Vector3(0f, 0f, (m - 1 - stripCount / 2) * stripStepZ);
+                    root.AddChild(strip);
+                    _scrollingBattleArenaStrips.Add((strip, beltLenZ));
+                    renderedModels++;
+                }
+            }
+            else if (program is { IsTrainChase: true } && map.Models.Count >= 2)
+            {
+                // batld05.bin (kind 252, Map 1): Model 0 is the canyon cliff backdrop and Models 1..5 are train cars.
+                int carCount = map.Models.Count - 1;
+                const float carStepX = 155f;
+                for (int m = 1; m < map.Models.Count; m++)
+                {
+                    Node3D car = BuildBattleMapModelNode(map.Models[m], pictures, shader, ref additiveShader, scale, $"TrainCar_{m}");
+                    car.Position = new Vector3((m - 1 - carCount / 2) * carStepX, 0f, 0f);
+                    root.AddChild(car);
+                    renderedModels++;
+                }
+            }
+            else
+            {
+                // Standard & multi-layer arenas (Maps 0, 33, 76): render additional large environment layers while
+                // keeping detached tiny projectile/wake sub-models (e.g. Sandcraft cannon shell) off the origin.
+                for (int m = 1; m < map.Models.Count; m++)
+                {
+                    (float spanX, float spanZ) = MeasureBattleModelXzSpan(map.Models[m]);
+                    if (MathF.Max(spanX, spanZ) < 400f) continue;
+                    root.AddChild(BuildBattleMapModelNode(map.Models[m], pictures, shader, ref additiveShader, scale, $"BattleMapModel_{m}"));
+                    renderedModels++;
+                }
+            }
+        }
+        ActiveBattleMapModelCount = renderedModels;
+
+        // Spawn live 60Hz animated billboard sprites from embedded Wild3SpriteAnimBank blocks
+        // (e.g. flickering wall torches on all 18 batld04.bin dungeon arenas including Gob's Hideout Map 6).
+        if (map.SpriteAnimBanks.Count > 0 && (program?.UsesSpriteAnimBank == true || map.Models.Count == 0))
+        {
+            ReadOnlySpan<Vector3> sconceOffsets =
+            [
+                new Vector3(-52f, 22f, -42f),
+                new Vector3(52f, 22f, -42f),
+                new Vector3(-52f, 22f, 42f),
+                new Vector3(52f, 22f, 42f),
+            ];
+            for (int b = 0; b < map.SpriteAnimBanks.Count; b++)
+            {
+                Wild3SpriteAnimBank bank = map.SpriteAnimBanks[b];
+                int texIdx = map.ResolveSpriteBankTextureIndex(bank);
+                if (texIdx < 0 || texIdx >= pictures.Length || pictures[texIdx] is not { } sheet) continue;
+                var (_, _, quads) = bank.SampleFrame(0, 0);
+                if (quads.Count == 0) continue;
+                Wild3SpriteAnimQuad q0 = quads[0];
+                Rect2 region = new(
+                    MathF.Min(q0.U0, q0.U1),
+                    MathF.Min(q0.V0, q0.V1),
+                    MathF.Max(1f, MathF.Abs(q0.U1 - q0.U0)),
+                    MathF.Max(1f, MathF.Abs(q0.V1 - q0.V0)));
+                int instances = map.Models.Count > 0 ? sconceOffsets.Length : 1;
+                for (int s = 0; s < instances; s++)
+                {
+                    Vector3 pos = map.Models.Count > 0
+                        ? sconceOffsets[s]
+                        : new Vector3((b - 1.5f) * 36f, -10f - b * 4f, -35f);
+                    var sp = new Sprite3D
+                    {
+                        Name = $"BattleArenaSprite_{b}_{s}",
+                        Texture = sheet,
+                        RegionEnabled = true,
+                        RegionRect = region,
+                        Billboard = BaseMaterial3D.BillboardModeEnum.Enabled,
+                        PixelSize = map.Models.Count > 0 ? 0.16f : 0.45f,
+                        Position = pos,
+                        Shaded = false,
+                        Transparent = true,
+                        DoubleSided = true,
+                        Modulate = new Color(1.0f, 0.96f, 0.88f, 0.92f),
+                    };
+                    root.AddChild(sp);
+                    _battleArenaSprites.Add((sp, bank, 0, s * 7));
+                }
+            }
+        }
+        ActiveBattleMapSpriteCount = _battleArenaSprites.Count;
+
         _arenaSubViewport.AddChild(root);
         HasRetailArenaGeometry = true;
         AimArenaCamera(new Vector3(0f, 16.5f, PartyRing + 32.5f), new Vector3(0f, -1.0f, PartyRing - 10.5f));
@@ -326,7 +518,9 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
         }
         foreach (Node child in _arenaSubViewport.GetChildren())
             if (child is WorldEnvironment || child.Name == "ArenaFloor" || child.Name == "BattleMap") child.QueueFree();
+        ClearBattleArenaMotionState();
         ActiveBattleMapId = mapId;
+        ActiveBattleMapProgramKind = _content.LoadBattleMapProgram(mapId)?.Kind ?? Wild3BattleMapProgramArchive.KindAerialSky;
 
         ImageTexture skyTex = ImageTexture.CreateFromImage(Image.CreateFromData(skyTextures[0].Width, skyTextures[0].Height, false, Image.Format.Rgba8, skyTextures[0].RgbaPixels));
         _arenaSubViewport.AddChild(new WorldEnvironment
@@ -5603,6 +5797,41 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
         }
         float dt = (float)delta * (_content.World.BattleSpeed switch { 1 => 0.75f, 3 => 1.45f, _ => 1.0f });
         _reticleBobTime += dt;
+        if (_scrollingBattleArenaStrips.Count > 0)
+        {
+            const float scrollSpeed = 110f;
+            for (int i = 0; i < _scrollingBattleArenaStrips.Count; i++)
+            {
+                var (strip, beltLen) = _scrollingBattleArenaStrips[i];
+                if (!GodotObject.IsInstanceValid(strip)) continue;
+                Vector3 sp = strip.Position;
+                sp.Z += scrollSpeed * (float)delta;
+                float halfBelt = beltLen * 0.5f;
+                if (sp.Z > halfBelt) sp.Z -= beltLen;
+                strip.Position = sp;
+            }
+        }
+        if (_battleArenaSprites.Count > 0)
+        {
+            _battleArenaAnimAccum += (float)delta;
+            int tick = (int)(_battleArenaAnimAccum * 60f);
+            for (int i = 0; i < _battleArenaSprites.Count; i++)
+            {
+                var (sp, bank, seq, offset) = _battleArenaSprites[i];
+                if (!GodotObject.IsInstanceValid(sp)) continue;
+                var (vis, _, quads) = bank.SampleFrame(seq, tick + offset);
+                sp.Visible = vis && quads.Count > 0;
+                if (sp.Visible)
+                {
+                    Wild3SpriteAnimQuad q = quads[0];
+                    sp.RegionRect = new Rect2(
+                        MathF.Min(q.U0, q.U1),
+                        MathF.Min(q.V0, q.V1),
+                        MathF.Max(1f, MathF.Abs(q.U1 - q.U0)),
+                        MathF.Max(1f, MathF.Abs(q.V1 - q.V0)));
+                }
+            }
+        }
         if (_targetReticle3D is { Visible: true })
         {
             Vector3 rp = _targetReticle3D.Position;
@@ -6220,6 +6449,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
 
     public override void _ExitTree()
     {
+        ClearBattleArenaMotionState();
         DismissEncounterShatter();
         _audio?.StopMusic();
     }
