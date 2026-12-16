@@ -541,6 +541,7 @@ public partial class TitleSequence : Control
     {
         if (trackIndex < 0 || trackIndex >= Wild3BgmArchive.TrackCount) return false;
         if (_content.LoadBgmTrack(trackIndex, maxSeconds: 0) is not { } stream) return false;
+        _audio?.StopMusic();
         _audio?.PlayMusic(stream, $"bgm:{trackIndex}", _content.EffectiveBgmVolumeLinear);
         CurrentSoundTestTrack = trackIndex;
         if (_slotLabel is not null)
