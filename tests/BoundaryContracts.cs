@@ -4706,6 +4706,58 @@ public partial class BoundaryContracts : Node
                     throw new InvalidOperationException("Physical hit on Glass-afflicted enemy with 100% effective FallenRate did not shatter it.");
             }
 
+            // Retail ExecuteQueuedRound Item/Mystic parity (Gems, Carrots, Cards, Ambrosia, Remedies, TeleportOrb) & PartyMystic AoE Gems/Carrots.
+            {
+                var wm = new Wild3World(32);
+                wm.Party.Add(new Wild3PartyMember("Virginia", 20, 400, 0, 60, 10) { Fp = 100 });
+                wm.Party.Add(new Wild3PartyMember("Jet", 20, 400, 0, 40, 10) { Fp = 20 });
+                wm.Party[0].Status = Wild3Status.Poison;
+                wm.Party[1].Hp = 0;
+                wm.SetItemCount(Wild3ItemIds.Antidote, 2);
+                wm.SetItemCount(Wild3ItemIds.MiniCarrot, 3);
+                wm.SetItemCount(Wild3ItemIds.LuckyCard, 2);
+                wm.SetItemCount(Wild3ItemIds.GellaCard, 2);
+                wm.SetItemCount(Wild3ItemIds.Ambrosia, 2);
+                wm.SetItemCount(Wild3ItemIds.TeleportOrb, 2);
+                wm.SetItemCount(100, 2); // Fire Gem
+                var e1 = new Wild3Enemy("Gob A", 40, 10, 5, 10, 10, magicDefense: 0);
+                var e2 = new Wild3Enemy("Gob B", 40, 10, 5, 10, 10, magicDefense: 0);
+                e1.SetElementAffinity(Wild3Element.Fire, Wild3Affinity.Weak);
+                e2.SetElementAffinity(Wild3Element.Fire, Wild3Affinity.Weak);
+                var bm = new Wild3Battle(1, wm, [e1, e2]);
+                // ExecuteQueuedRound Item: Antidote cures Poison on member 0
+                bm.ExecuteQueuedRound([new Wild3QueuedCommand(0, Wild3BattleCommandKind.Item, 0, Wild3ItemIds.Antidote)]);
+                if (wm.Party[0].Status.HasFlag(Wild3Status.Poison) || wm.GetItemCount(Wild3ItemIds.Antidote) != 1)
+                    throw new InvalidOperationException("ExecuteQueuedRound Item(Antidote) failed to cure Poison.");
+                // ExecuteQueuedRound Item: Ambrosia revives Jet + heals full party
+                bm.ExecuteQueuedRound([new Wild3QueuedCommand(0, Wild3BattleCommandKind.Item, 0, Wild3ItemIds.Ambrosia)]);
+                if (wm.Party[1].Hp != wm.Party[1].MaxHp || wm.GetItemCount(Wild3ItemIds.Ambrosia) != 1)
+                    throw new InvalidOperationException("ExecuteQueuedRound Item(Ambrosia) failed to revive fallen ally.");
+                // ExecuteQueuedRound Item: LuckyCard & GellaCard
+                bm.ExecuteQueuedRound([
+                    new Wild3QueuedCommand(0, Wild3BattleCommandKind.Item, 0, Wild3ItemIds.LuckyCard),
+                    new Wild3QueuedCommand(1, Wild3BattleCommandKind.Item, 0, Wild3ItemIds.GellaCard),
+                ]);
+                if (!bm.LuckyCardActive || !bm.GellaCardActive)
+                    throw new InvalidOperationException("ExecuteQueuedRound Item(LuckyCard/GellaCard) did not activate multipliers.");
+                // PartyMystic MiniCarrot boosts FP across all living allies
+                wm.Party[0].Fp = 50; wm.Party[1].Fp = 10;
+                int mysticFp = bm.PartyMystic(0, Wild3ItemIds.MiniCarrot, 25);
+                if (mysticFp < 50 || wm.Party[1].Fp < 35)
+                    throw new InvalidOperationException($"PartyMystic(MiniCarrot) failed to boost party FP: gained={mysticFp}, jetFp={wm.Party[1].Fp}.");
+                // PartyMystic Fire Gem hits all living enemies and triggers Victory
+                wm.Party[0].Fp = 50;
+                int mysticGemDmg = bm.PartyMystic(0, 100, 25);
+                if (mysticGemDmg <= 0 || bm.Outcome != Wild3BattleOutcome.Victory)
+                    throw new InvalidOperationException($"PartyMystic(Fire Gem) expected AoE Victory, got dmg={mysticGemDmg}, outcome={bm.Outcome}.");
+                // ExecuteQueuedRound Item: TeleportOrb escapes non-boss battle
+                var e3 = new Wild3Enemy("Gob C", 100, 10, 5, 10, 10);
+                var bmEsc = new Wild3Battle(2, wm, [e3]);
+                bmEsc.ExecuteQueuedRound([new Wild3QueuedCommand(0, Wild3BattleCommandKind.Item, 0, Wild3ItemIds.TeleportOrb)]);
+                if (bmEsc.Outcome != Wild3BattleOutcome.Escaped || wm.GetItemCount(Wild3ItemIds.TeleportOrb) != 1)
+                    throw new InvalidOperationException($"ExecuteQueuedRound Item(TeleportOrb) failed to escape: outcome={bmEsc.Outcome}.");
+            }
+
             GD.Print("BOUNDARY_CONTRACTS_OK: the script libraries name no engine type; the interpreter runs, budgets, calls and faults with the script address; the scanner lists the opcodes a program uses");
             GetTree().Quit(0);
         }

@@ -828,18 +828,8 @@ public sealed class Wild3Battle
                     }
                     case Wild3BattleCommandKind.Mystic:
                     {
-                        int itemId = cmd.Param > 0 ? cmd.Param : Wild3ItemIds.HealBerry;
-                        if (cmd.Param <= 0)
-                        {
-                            bool anyFallen = false, anyStatus = false;
-                            for (int i = 0; i < World.Party.Count; i++)
-                            {
-                                if (World.Party[i].Hp <= 0) anyFallen = true;
-                                else if (World.Party[i].Status != Wild3Status.None) anyStatus = true;
-                            }
-                            if (anyFallen && World.GetItemCount(Wild3ItemIds.ReviveFruit) > 0) itemId = Wild3ItemIds.ReviveFruit;
-                            else if (anyStatus && World.GetItemCount(Wild3ItemIds.Nectar) > 0) itemId = Wild3ItemIds.Nectar;
-                        }
+                        int itemId = cmd.Param > 0 ? cmd.Param : SelectBestMysticItem();
+                        if (itemId < 0) itemId = Wild3ItemIds.HealBerry;
                         int effect = PartyMystic(turnActor.Index, itemId, 25);
                         if (effect > 0)
                         {
@@ -854,7 +844,7 @@ public sealed class Wild3Battle
                         int stolenId = PartySteal(turnActor.Index, enemyTarget);
                         if (stolenId >= 0)
                         {
-                            string iName = catalog is not null && stolenId < catalog.ItemNames.Count ? catalog.ItemNames[stolenId] : $"Item #{stolenId}";
+                            string iName = catalog is not null && stolenId >= 0 && stolenId < catalog.ItemNames.Count ? catalog.ItemNames[stolenId] : $"Item #{stolenId}";
                             roundLog.Add($"{actor.Name} stole {iName} from {Enemies[enemyTarget].Name}!");
                         }
                         break;
@@ -862,6 +852,53 @@ public sealed class Wild3Battle
                     case Wild3BattleCommandKind.Item:
                     {
                         int itemId = cmd.Param > 0 ? cmd.Param : Wild3ItemIds.HealBerry;
+                        string iName = catalog is not null && itemId >= 0 && itemId < catalog.ItemNames.Count ? catalog.ItemNames[itemId] : $"Item #{itemId}";
+                        if (ResolveElementalGemElement(itemId) != Wild3Element.None)
+                        {
+                            if (enemyTarget >= 0)
+                            {
+                                int gemDmg = PartyUseElementalGem(turnActor.Index, itemId, enemyTarget);
+                                if (gemDmg > 0) roundLog.Add($"{actor.Name} threw {iName} at {Enemies[enemyTarget].Name} for {gemDmg}!");
+                            }
+                            break;
+                        }
+                        if (itemId is Wild3ItemIds.MiniCarrot or Wild3ItemIds.FullCarrot)
+                        {
+                            if (PartyUseCarrot(turnActor.Index, itemId))
+                                roundLog.Add($"{actor.Name} used {iName}!");
+                            break;
+                        }
+                        if (itemId == Wild3ItemIds.LuckyCard)
+                        {
+                            if (PartyUseLuckyCard(turnActor.Index))
+                                roundLog.Add($"{actor.Name} used {iName} (2x EXP)!");
+                            break;
+                        }
+                        if (itemId == Wild3ItemIds.GellaCard)
+                        {
+                            if (PartyUseGellaCard(turnActor.Index))
+                                roundLog.Add($"{actor.Name} used {iName} (2x Gella)!");
+                            break;
+                        }
+                        if (itemId == Wild3ItemIds.TeleportOrb)
+                        {
+                            if (PartyEscapeWithTeleportOrb())
+                                roundLog.Add($"{actor.Name} used {iName} to escape!");
+                            break;
+                        }
+                        Wild3Status cureMask = Wild3World.ResolveStatusCureMask(itemId);
+                        if (cureMask != Wild3Status.None && itemId != Wild3ItemIds.Ambrosia)
+                        {
+                            int stAlly = cmd.TargetIndex >= 0 && cmd.TargetIndex < World.Party.Count ? cmd.TargetIndex : turnActor.Index;
+                            if (World.Party[stAlly].Hp <= 0 || (World.Party[stAlly].Status & cureMask) == Wild3Status.None)
+                            {
+                                for (int i = 0; i < World.Party.Count; i++)
+                                    if (World.Party[i].Hp > 0 && (World.Party[i].Status & cureMask) != Wild3Status.None) { stAlly = i; break; }
+                            }
+                            if (PartyCureStatusItem(itemId, stAlly))
+                                roundLog.Add($"{actor.Name} used {iName} on {World.Party[stAlly].Name}!");
+                            break;
+                        }
                         int ally = turnActor.Index;
                         int fallen = -1;
                         for (int i = 0; i < World.Party.Count; i++)
@@ -873,16 +910,15 @@ public sealed class Wild3Battle
                         if (cmd.Param <= 0 && fallen >= 0 && World.GetItemCount(Wild3ItemIds.ReviveFruit) > 0)
                         {
                             itemId = Wild3ItemIds.ReviveFruit;
+                            iName = catalog is not null && itemId < catalog.ItemNames.Count ? catalog.ItemNames[itemId] : "Revive Fruit";
                             ally = fallen;
                         }
                         int healed = PartyUseItem(itemId, ally, turnActor.Index);
                         if (healed > 0)
-                        {
-                            string iName = catalog is not null && itemId >= 0 && itemId < catalog.ItemNames.Count ? catalog.ItemNames[itemId] : $"Item #{itemId}";
                             roundLog.Add($"{actor.Name} used {iName} on {World.Party[ally].Name} (+{healed} HP)!");
-                        }
                         break;
-                    }                    case Wild3BattleCommandKind.DraconicGunblaze:
+                    }
+                    case Wild3BattleCommandKind.DraconicGunblaze:
                     {
                         int dmg = PartyDraconicGunblaze(turnActor.Index, cmd.Param > 0 ? cmd.Param : 50);
                         if (dmg > 0) roundLog.Add($"Lombardia unleashed {skillLabel("Draconic Gunblaze")} across all foes for {dmg}!");
@@ -2132,6 +2168,82 @@ public sealed class Wild3Battle
                 revivedHp += m.Hp;
             }
             Turn++; return revivedHp;
+        }
+        Wild3Element gemElem = ResolveElementalGemElement(itemId);
+        if (gemElem != Wild3Element.None)
+        {
+            if (LivingEnemyCount <= 0) return 0;
+            actor.Fp -= fpCost;
+            World.SetItemCount(itemId, qty - 1);
+            int effMag = actor.SpellPower + MediumBonus(actor).Mag;
+            int totalDamage = 0;
+            for (int i = 0; i < Enemies.Count; i++)
+            {
+                Wild3Enemy enemy = Enemies[i];
+                if (!enemy.Alive) continue;
+                int effMdf = enemy.MagicDefenseHalved ? enemy.MagicDefense / 2 : enemy.MagicDefense;
+                int baseDmg = RetailElementalGemDamage(effMag, effMdf);
+                int dmg = ApplyElementalHit(baseDmg, gemElem, enemy, actor.WeaknessRank);
+                if (!enemy.Alive)
+                {
+                    ushort killBits = ElementBitsOf(gemElem);
+                    if (killBits != 0) _elementalKillBits[i] = killBits;
+                }
+                totalDamage += dmg;
+            }
+            TotalDamageDealt += totalDamage;
+            Turn++;
+            EvaluateOutcome();
+            return totalDamage;
+        }
+        if (itemId is Wild3ItemIds.MiniCarrot or Wild3ItemIds.FullCarrot)
+        {
+            int boost = itemId == Wild3ItemIds.FullCarrot ? 100 : 25;
+            bool anyNeedFp = false;
+            foreach (Wild3PartyMember m in World.Party) if (m.Hp > 0 && m.Fp < 100) { anyNeedFp = true; break; }
+            if (!anyNeedFp) return 0;
+            actor.Fp -= fpCost;
+            World.SetItemCount(itemId, qty - 1);
+            int gained = 0;
+            foreach (Wild3PartyMember m in World.Party)
+            {
+                if (m.Hp <= 0) continue;
+                int before = m.Fp;
+                GainForcePoints(m, boost);
+                gained += m.Fp - before;
+            }
+            Turn++; return gained;
+        }
+        if (itemId == Wild3ItemIds.LuckyCard)
+        {
+            if (LuckyCardActive) return 0;
+            actor.Fp -= fpCost;
+            World.SetItemCount(itemId, qty - 1);
+            LuckyCardActive = true;
+            Turn++; return 1;
+        }
+        if (itemId == Wild3ItemIds.GellaCard)
+        {
+            if (GellaCardActive) return 0;
+            actor.Fp -= fpCost;
+            World.SetItemCount(itemId, qty - 1);
+            GellaCardActive = true;
+            Turn++; return 1;
+        }
+        if (itemId == Wild3ItemIds.Ambrosia)
+        {
+            actor.Fp -= fpCost;
+            World.SetItemCount(itemId, qty - 1);
+            int total = 0;
+            foreach (Wild3PartyMember m in World.Party)
+            {
+                int before = m.Hp;
+                m.KoCount = 0;
+                m.Hp = m.MaxHp;
+                m.Status = Wild3Status.None;
+                total += m.Hp - before;
+            }
+            Turn++; return Math.Max(1, total);
         }
         Wild3Status cureMask = Wild3World.ResolveStatusCureMask(itemId);
         if (cureMask != Wild3Status.None)
@@ -3678,20 +3790,23 @@ public sealed class Wild3Battle
     /// <c>SCUS_972.03</c> Actions #168..#175, Case 16 <c>0x002113E0..0x00211428</c>):
     /// deals <c>max(0, caster.MAG * 2 - target.MGR)</c> scaled by elemental affinity.
     /// </summary>
+    /// <summary>Maps retail Elemental Gem item IDs (<c>98..105</c>) to their <see cref="Wild3Element"/>.</summary>
+    public static Wild3Element ResolveElementalGemElement(int itemId) => itemId switch
+    {
+        98 => Wild3Element.Earth,    // Earth Gem (98)
+        99 => Wild3Element.Water,    // Water Gem (99)
+        100 => Wild3Element.Fire,    // Fire Gem (100)
+        101 => Wild3Element.Wind,    // Wind Gem (101)
+        102 => Wild3Element.Thunder, // Thunder Gem (102)
+        103 => Wild3Element.Ice,     // Ice Gem (103)
+        104 => Wild3Element.Light,   // Light Gem (104)
+        105 => Wild3Element.Dark,    // Dark Gem (105)
+        _ => Wild3Element.None,
+    };
+
     public int PartyUseElementalGem(int memberIndex, int itemId, int enemyIndex)
     {
-        Wild3Element elem = itemId switch
-        {
-            98 => Wild3Element.Earth,    // Earth Gem (98)
-            99 => Wild3Element.Water,    // Water Gem (99)
-            100 => Wild3Element.Fire,    // Fire Gem (100)
-            101 => Wild3Element.Wind,    // Wind Gem (101)
-            102 => Wild3Element.Thunder, // Thunder Gem (102)
-            103 => Wild3Element.Ice,     // Ice Gem (103)
-            104 => Wild3Element.Light,   // Light Gem (104)
-            105 => Wild3Element.Dark,    // Dark Gem (105)
-            _ => Wild3Element.None,
-        };
+        Wild3Element elem = ResolveElementalGemElement(itemId);
         if (elem == Wild3Element.None) return 0;
         if (!TryResolvePartyAndEnemy(memberIndex, enemyIndex, out Wild3PartyMember actor, out Wild3Enemy target)) return 0;
         if (!World.TryConsumeItem(itemId)) return 0;
@@ -3699,6 +3814,11 @@ public sealed class Wild3Battle
         int effMdf = target.MagicDefenseHalved ? target.MagicDefense / 2 : target.MagicDefense;
         int baseDmg = RetailElementalGemDamage(effMag, effMdf);
         int damage = ApplyElementalHit(baseDmg, elem, target, actor.WeaknessRank);
+        if (!target.Alive)
+        {
+            ushort killBits = ElementBitsOf(elem);
+            if (killBits != 0) _elementalKillBits[enemyIndex] = killBits;
+        }
         TotalDamageDealt += damage;
         Turn++;
         EvaluateOutcome();
