@@ -723,6 +723,11 @@ public partial class MapContracts : Node
                     { hasColoredStatus = true; break; }
                 if (!hasColoredStatus)
                     throw new InvalidOperationException("Composite Status Icon sheet had no colored non-grayscale pixels.");
+                var lvlScaling = btlEff.DecodeLevelScalingTable(btlStream);
+                if (lvlScaling.Count != 100
+                    || lvlScaling[0].Hp != 150 || lvlScaling[0].Atp != 69 || lvlScaling[0].Eva != 69 || lvlScaling[0].ParamA != 1
+                    || lvlScaling[99].Hp != 15000 || lvlScaling[99].Atp != 500 || lvlScaling[99].Eva != 250 || lvlScaling[99].ParamA != 100)
+                    throw new InvalidOperationException($"BTL/BTLANM.BIN Slot 191 level scaling table mismatch (count={lvlScaling.Count}).");
             }
 
             // Global 45-channel SCUS_972.03 0x00403390 UI shimmer animator (VRAM 8964 = SYS/SYS.BIN block 2 palette 1).

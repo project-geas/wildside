@@ -2440,8 +2440,8 @@ public partial class StageSceneContracts : Node
                 throw new InvalidOperationException($"BattleScene missing retail BTLANM Slice 0 fireball bank ({battleScene.HasRetailFireballSpriteBank}) or 3D treasure chest ({battleScene.RetailBattleChestFrameCount}).");
             if (battleScene.ActiveBattleFacialBlitCount != 4)
                 throw new InvalidOperationException($"BattleScene expected 4 live 60Hz Drifter facial blitters, got {battleScene.ActiveBattleFacialBlitCount}.");
-            if (!battleScene.HasRetailStatusIconSheet || !battleScene.HasRetailGuardMuzzleSheet)
-                throw new InvalidOperationException($"BattleScene missing retail 4bpp Status Icons ({battleScene.HasRetailStatusIconSheet}) or Guard/Muzzle sheet ({battleScene.HasRetailGuardMuzzleSheet}).");
+            if (!battleScene.HasRetailStatusIconSheet || !battleScene.HasRetailGuardMuzzleSheet || !battleScene.HasRetailGunsmokeAndFirePillarVfx)
+                throw new InvalidOperationException($"BattleScene missing retail 4bpp VFX: statusIcons={battleScene.HasRetailStatusIconSheet}, guardMuzzle={battleScene.HasRetailGuardMuzzleSheet}, gunsmokeAndFirePillar={battleScene.HasRetailGunsmokeAndFirePillarVfx}.");
             if (content.SampleUiShimmerColor(0) == content.SampleUiShimmerColor(42))
                 throw new InvalidOperationException("RetailContent.SampleUiShimmerColor did not animate across the 96-frame 0x00403390 cycle.");
             content.World.SetTransport(Wild3Transport.Foot);
@@ -2457,9 +2457,11 @@ public partial class StageSceneContracts : Node
                 throw new InvalidOperationException("BattleScene Item command did not revive fallen ally with Revive Fruit.");
             content.World.RestAtInn();
 
-            // Battle Force Ability Lock On (guaranteed 1.5x CRIT) + Revive Arcana + Full Carrot contract.
+            // Battle Force Ability Lock On (guaranteed 1.5x CRIT) + Revive Arcana + Full Carrot + Force Level Up banner reset contract.
             content.World.RestAtInn();
             battleScene.StartEncounter(8); // Armordrake (7,000 HP)
+            if (battleScene.AnyForceLevelUpBannerVisible)
+                throw new InvalidOperationException("BattleScene did not clear stale FORCE LEVEL UP ! banner on StartEncounter.");
             content.World.Party[0].Fp = 50;
             if (battleScene.ExecuteLockOn() <= 0 || battleScene.Battle?.LastAttackCritical != true)
                 throw new InvalidOperationException("BattleScene.ExecuteLockOn did not deal a guaranteed Critical shot.");

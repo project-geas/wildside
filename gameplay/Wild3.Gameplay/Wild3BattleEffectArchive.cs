@@ -6,6 +6,19 @@ using System.IO;
 
 namespace Wol.Games.Wild3;
 
+/// <summary>One 20-byte row of the retail 100-level combat stat scaling table in <c>BTL/BTLANM.BIN</c> Slice 0 slot <c>191</c>.</summary>
+public readonly record struct Wild3LevelScalingRow(
+    ushort Hp,
+    ushort Atp,
+    ushort Dfp,
+    ushort Mgr,
+    ushort Rfx,
+    ushort Pry,
+    ushort Aim,
+    ushort Eva,
+    ushort ParamA,
+    ushort ParamB);
+
 /// <summary>One 8bpp LZSS-packed texture triplet indexed inside <c>BTL/BTLDMED.BIN</c> or <c>BTL/BTLANM.BIN</c>.</summary>
 public readonly record struct Wild3BattleTextureEntry(
     int HeaderSlot,
@@ -57,6 +70,7 @@ public sealed class Wild3BattleEffectArchive
     public const int BattleStatusIconsBankSlot = 199;
     public const int BattleGunsmokeBankSlot = 200;
     public const int BattleFirePillarBankSlot = 201;
+    public const int BattleLevelScalingSlot = 191;
 
     public Wild3BattleEffectArchive(Stream stream)
     {
@@ -244,6 +258,31 @@ public sealed class Wild3BattleEffectArchive
             }
         }
         return (width, height, composite);
+    }
+
+    /// <summary>Decodes all 100 rows (Levels 1–100, 20 bytes/row) of the retail stat scaling table in <c>BTL/BTLANM.BIN</c> Slice 0 slot <c>191</c>.</summary>
+    public IReadOnlyList<Wild3LevelScalingRow> DecodeLevelScalingTable(Stream stream)
+    {
+        byte[]? raw = ReadSlotBytes(stream, BattleLevelScalingSlot);
+        if (raw is null || raw.Length < 20) return [];
+        int count = raw.Length / 20;
+        var rows = new Wild3LevelScalingRow[count];
+        for (int i = 0; i < count; i++)
+        {
+            int o = i * 20;
+            rows[i] = new Wild3LevelScalingRow(
+                BinaryPrimitives.ReadUInt16LittleEndian(raw.AsSpan(o, 2)),
+                BinaryPrimitives.ReadUInt16LittleEndian(raw.AsSpan(o + 2, 2)),
+                BinaryPrimitives.ReadUInt16LittleEndian(raw.AsSpan(o + 4, 2)),
+                BinaryPrimitives.ReadUInt16LittleEndian(raw.AsSpan(o + 6, 2)),
+                BinaryPrimitives.ReadUInt16LittleEndian(raw.AsSpan(o + 8, 2)),
+                BinaryPrimitives.ReadUInt16LittleEndian(raw.AsSpan(o + 10, 2)),
+                BinaryPrimitives.ReadUInt16LittleEndian(raw.AsSpan(o + 12, 2)),
+                BinaryPrimitives.ReadUInt16LittleEndian(raw.AsSpan(o + 14, 2)),
+                BinaryPrimitives.ReadUInt16LittleEndian(raw.AsSpan(o + 16, 2)),
+                BinaryPrimitives.ReadUInt16LittleEndian(raw.AsSpan(o + 18, 2)));
+        }
+        return rows;
     }
 
     /// <summary>Maps a <see cref="Wild3Status"/> ailment flag to its retail <c>BTL/BTLANM.BIN</c> bank <c>[199]</c> icon sequence (<c>0..6</c>).</summary>

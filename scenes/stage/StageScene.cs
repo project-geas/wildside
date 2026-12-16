@@ -1580,14 +1580,14 @@ public partial class StageScene : Node3D
                                 Math.Clamp(pt.Colour.X / 128f, 0f, 2f),
                                 Math.Clamp(pt.Colour.Y / 128f, 0f, 2f),
                                 Math.Clamp(pt.Colour.Z / 128f, 0f, 2f),
-                                1f,
+                                part.IsAdditive ? Math.Clamp(pt.Colour.W / 128f, 0f, 1f) : 1f,
                             });
                         }
                     }
                     string texKey = $"stage_tex_{part.TextureIndex}";
                     if (!fieldTextures.ContainsKey(texKey)) texKey = groundTexKey;
                     if (wallModel && !sectionGroups.ContainsKey(part.Section)) sectionGroups[part.Section] = new Godot.Collections.Array();
-                    (wallModel ? sectionGroups[part.Section] : groups).Add(new Godot.Collections.Dictionary
+                    var groupDict = new Godot.Collections.Dictionary
                     {
                         ["vertices"] = pVerts,
                         ["uv"] = pUvs,
@@ -1595,7 +1595,13 @@ public partial class StageScene : Node3D
                         ["texture"] = texKey,
                         // an additive material lights what is behind it and hides nothing
                         ["blend"] = part.IsAdditive ? "add" : "opaque",
-                    });
+                    };
+                    if (part.IsAdditive)
+                    {
+                        // PS2 additive doorway light shafts carry sRGB 64/128 corners; converting via sRGB avoids 3.5x linear overbrightening.
+                        groupDict["vertex_color_srgb"] = true;
+                    }
+                    (wallModel ? sectionGroups[part.Section] : groups).Add(groupDict);
                 }
                 if (wallModel)
                 {
