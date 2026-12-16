@@ -19,6 +19,27 @@ namespace Wol.Games.Wild3;
 /// itself is in the region's own mesh, which is read by <see cref="Wild3StageMesh"/>.
 /// </para>
 /// </summary>
+/// <summary>
+/// One indoor stage <c>"215"</c> collision floor sample (<c>SCUS_972.03 0x00138BD0..0x00138C28</c> / <c>0x001D8DF0</c>).
+/// When <see cref="SurfaceOverride"/> (<c>(Attribute &amp; 0x001C) &gt;&gt; 2</c>) is non-zero, retail resolves footsteps
+/// from <c>SurfaceOverride - 1</c> in <c>0x002F2520</c>; otherwise it falls back to the stage's Block 1 <c>hw[30]</c>.
+/// </summary>
+public readonly record struct Wild3StageSurfaceSample(ushort Attribute, float FloorY, bool Hit, bool Blocked = false)
+{
+    public static Wild3StageSurfaceSample Miss => new(0, 0f, false, false);
+    /// <summary>Per-triangle footstep surface override (<c>0</c> = stage default, <c>1..7</c> = row <c>SurfaceOverride - 1</c>).</summary>
+    public int SurfaceOverride => Hit ? ((Attribute & 0x001C) >> 2) : 0;
+    /// <summary>True when the floor quad carries the retail <c>0x4000</c> platform/shadow mask (<c>SCUS_972.03 0x001D8D70</c>).</summary>
+    public bool HasPlatformFlag => Hit && (Attribute & 0x4000) != 0;
+    /// <summary>True when the <c>"215"</c> triangle carries the retail <c>0x0040</c> Sea-of-Sand/water hazard bit (<c>SCUS_972.03 0x001EE134</c>).</summary>
+    public bool IsHazardSurface => (Attribute & 0x0040) != 0;
+    /// <summary>True when the <c>"215"</c> triangle carries the retail <c>0x0003</c> blocking wall/cliff mask.</summary>
+    public bool IsBlockingAttribute => (Attribute & 0x0003) == 3;
+    /// <summary>Resolves the active <c>SCUS_972.03 0x002F2520</c> footstep surface index (<c>0..7</c>).</summary>
+    public int ResolveFootstepSurfaceKind(int stageDefaultSurfaceKind) =>
+        Hit && SurfaceOverride > 0 ? SurfaceOverride - 1 : stageDefaultSurfaceKind;
+}
+
 public sealed class Wild3StageField
 {
     /// <summary>How many numbers the disc writes in a field's own numbers.</summary>
@@ -55,7 +76,7 @@ public sealed class Wild3StageField
             cells.AddRange(Wild3MapCell.Read(block));
         MapCells = cells;
         Mesh = region.Mesh is { } packed ? Wild3StageMesh.Read(packed.Expand()) : null;
-        Cells = region.Script is { } script ? Wild3StageCell.Read(script.Expand()) : [];
+        Cells = region.Script is { } script ? Wild3StageCell.Read(script.Expand(), skipEmptyCells: true) : [];
     }
 
     /// <summary>The mesh the disc packs the field's own ground in, read out of the region's own mesh.</summary>
@@ -122,4 +143,159 @@ public sealed class Wild3StageField
             return ground.Count > 0 ? ground[0] : null;
         }
     }
+
+    /// <summary>
+    /// Samples the stage's retail <c>"215"</c> collision triangles (<c>STG/STGMAP.BIN</c>, Godot <c>(X, -Y, -Z)</c>
+    /// space) at (<paramref name="godotX"/>, <paramref name="godotZ"/>), skipping vertical wall triangles (<c>|n.Y| &lt; 0.55</c>) while preserving flat <c>0x4000</c>/<c>0x2000</c> floor quads and returning the walkable surface closest to <paramref name="refY"/> within
+    /// <paramref name="maxDeltaY"/>.
+    /// </summary>
+    public Wild3StageSurfaceSample SampleCollisionSurface(float godotX, float godotZ, float refY, float maxDeltaY = 48f) =>
+        SampleCollisionCells(Cells, godotX, godotZ, refY, maxDeltaY);
+
+    /// <summary>
+    /// Samples a list of decoded <c>"215"</c> collision cells in Godot <c>(X, -Y, -Z)</c> space at
+    /// (<paramref name="godotX"/>, <paramref name="godotZ"/>), skipping vertical wall triangles (<c>|n.Y| &lt; 0.55</c>) while preserving flat <c>0x4000</c>/<c>0x2000</c> floor quads and returning the walkable surface closest to <paramref name="refY"/> within
+    /// <paramref name="maxDeltaY"/>.
+    /// </summary>
+    public static Wild3StageSurfaceSample SampleCollisionCells(IReadOnlyList<Wild3StageCell> cells, float godotX, float godotZ, float refY, float maxDeltaY = 48f)
+    {
+        if (cells.Count == 0) return Wild3StageSurfaceSample.Miss;
+        float bestDiff = float.MaxValue;
+        ushort bestAttr = 0;
+        float bestY = refY;
+        bool found = false;
+        float bestBlockedDiff = float.MaxValue;
+        ushort blockedAttr = 0;
+        float blockedY = refY;
+        bool blocked = false;
+        for (int ci = 0; ci < cells.Count; ci++)
+        {
+            Wild3StageCell cell = cells[ci];
+            IReadOnlyList<Wild3MapVertex> places = cell.Places;
+            IReadOnlyList<Wild3CollisionTriangle> tris = cell.CollisionTriangles;
+            for (int ti = 0; ti < tris.Count; ti++)
+            {
+                Wild3CollisionTriangle tri = tris[ti];
+                if (tri.I0 >= places.Count || tri.I1 >= places.Count || tri.I2 >= places.Count) continue;
+                Wild3MapVertex pa = places[tri.I0], pb = places[tri.I1], pc = places[tri.I2];
+                float ax = pa.X, ay = -pa.Y, az = -pa.Z;
+                float bx = pb.X, by = -pb.Y, bz = -pb.Z;
+                float cx = pc.X, cy = -pc.Y, cz = -pc.Z;
+                float ux = bx - ax, uy = by - ay, uz = bz - az;
+                float vx = cx - ax, vy = cy - ay, vz = cz - az;
+                float nx = uy * vz - uz * vy;
+                float ny = uz * vx - ux * vz;
+                float nz = ux * vy - uy * vx;
+                float nLenSq = nx * nx + ny * ny + nz * nz;
+                // Skip vertical wall triangles (tested by IsStepBlockedByWall); preserve flat walkable floors including 0x4000/0x2000 quads.
+                if (nLenSq < 1e-6f || ny * ny < 0.3025f * nLenSq) continue;
+                float minX = MathF.Min(ax, MathF.Min(bx, cx)) - 1f;
+                float maxX = MathF.Max(ax, MathF.Max(bx, cx)) + 1f;
+                if (godotX < minX || godotX > maxX) continue;
+                float minZ = MathF.Min(az, MathF.Min(bz, cz)) - 1f;
+                float maxZ = MathF.Max(az, MathF.Max(bz, cz)) + 1f;
+                if (godotZ < minZ || godotZ > maxZ) continue;
+                float denom = (bz - cz) * (ax - cx) + (cx - bx) * (az - cz);
+                if (MathF.Abs(denom) < 1e-4f) continue;
+                float inv = 1f / denom;
+                float w0 = ((bz - cz) * (godotX - cx) + (cx - bx) * (godotZ - cz)) * inv;
+                float w1 = ((cz - az) * (godotX - cx) + (ax - cx) * (godotZ - cz)) * inv;
+                float w2 = 1f - w0 - w1;
+                if (w0 < -0.02f || w1 < -0.02f || w2 < -0.02f) continue;
+                float y = w0 * ay + w1 * by + w2 * cy;
+                float diff = MathF.Abs(y - refY);
+                if (diff > maxDeltaY) continue;
+                // SCUS_972.03 0x001EE134 skips 0x0040 (Sea of Sand / water hazard) for on-foot walking, and (attr & 3) == 3 marks blocking caps/cliffs.
+                bool isBlockedTri = (tri.Attribute & 0x0040) != 0 || (tri.Attribute & 0x0003) == 3;
+                if (!isBlockedTri)
+                {
+                    if (diff < bestDiff)
+                    {
+                        bestDiff = diff;
+                        bestAttr = tri.Attribute;
+                        bestY = y;
+                        found = true;
+                    }
+                }
+                else if (diff < bestBlockedDiff)
+                {
+                    bestBlockedDiff = diff;
+                    blockedAttr = tri.Attribute;
+                    blockedY = y;
+                    blocked = true;
+                }
+            }
+        }
+        if (found) return new Wild3StageSurfaceSample(bestAttr, bestY, Hit: true, Blocked: false);
+        if (blocked) return new Wild3StageSurfaceSample(blockedAttr, blockedY, Hit: false, Blocked: true);
+        return Wild3StageSurfaceSample.Miss;
+    }
+
+    /// <summary>
+    /// Tests whether a horizontal step from (<paramref name="fromX"/>, <paramref name="fromZ"/>) to
+    /// (<paramref name="toX"/>, <paramref name="toZ"/>) at elevation <paramref name="refY"/> crosses any vertical
+    /// <c>"215"</c> blocking wall triangle (<c>(Attribute &amp; 0x0003) == 3</c>, <c>|n.Y| &lt; 0.55</c>) overlapping
+    /// the actor's vertical span <c>[refY + 8, refY + actorHeight]</c>.
+    /// </summary>
+    public static bool IsStepBlockedByWall(IReadOnlyList<Wild3StageCell> cells, float fromX, float fromZ, float toX, float toZ, float refY, float actorHeight = 64f)
+    {
+        if (cells.Count == 0) return false;
+        float segMinX = MathF.Min(fromX, toX) - 2f;
+        float segMaxX = MathF.Max(fromX, toX) + 2f;
+        float segMinZ = MathF.Min(fromZ, toZ) - 2f;
+        float segMaxZ = MathF.Max(fromZ, toZ) + 2f;
+        float yLo = refY + 8f;
+        float yHi = refY + actorHeight;
+        for (int ci = 0; ci < cells.Count; ci++)
+        {
+            Wild3StageCell cell = cells[ci];
+            IReadOnlyList<Wild3MapVertex> places = cell.Places;
+            IReadOnlyList<Wild3CollisionTriangle> tris = cell.CollisionTriangles;
+            for (int ti = 0; ti < tris.Count; ti++)
+            {
+                Wild3CollisionTriangle tri = tris[ti];
+                if ((tri.Attribute & 0x0003) != 3) continue;
+                if (tri.I0 >= places.Count || tri.I1 >= places.Count || tri.I2 >= places.Count) continue;
+                Wild3MapVertex pa = places[tri.I0], pb = places[tri.I1], pc = places[tri.I2];
+                float ax = pa.X, ay = -pa.Y, az = -pa.Z;
+                float bx = pb.X, by = -pb.Y, bz = -pb.Z;
+                float cx = pc.X, cy = -pc.Y, cz = -pc.Z;
+                float maxY = MathF.Max(ay, MathF.Max(by, cy));
+                if (maxY < yLo) continue;
+                float minY = MathF.Min(ay, MathF.Min(by, cy));
+                if (minY > yHi) continue;
+                float minX = MathF.Min(ax, MathF.Min(bx, cx));
+                float maxX = MathF.Max(ax, MathF.Max(bx, cx));
+                if (segMaxX < minX || segMinX > maxX) continue;
+                float minZ = MathF.Min(az, MathF.Min(bz, cz));
+                float maxZ = MathF.Max(az, MathF.Max(bz, cz));
+                if (segMaxZ < minZ || segMinZ > maxZ) continue;
+                float ux = bx - ax, uy = by - ay, uz = bz - az;
+                float vx = cx - ax, vy = cy - ay, vz = cz - az;
+                float nx = uy * vz - uz * vy;
+                float ny = uz * vx - ux * vz;
+                float nz = ux * vy - uy * vx;
+                float nLenSq = nx * nx + ny * ny + nz * nz;
+                if (nLenSq < 1e-6f || ny * ny >= 0.3025f * nLenSq) continue;
+                if (SegmentsIntersect2D(fromX, fromZ, toX, toZ, ax, az, bx, bz)
+                    || SegmentsIntersect2D(fromX, fromZ, toX, toZ, bx, bz, cx, cz)
+                    || SegmentsIntersect2D(fromX, fromZ, toX, toZ, cx, cz, ax, az))
+                    return true;
+            }
+        }
+        return false;
+    }
+
+    private static bool SegmentsIntersect2D(float p1x, float p1z, float p2x, float p2z, float q1x, float q1z, float q2x, float q2z)
+    {
+        float d1 = Cross2D(q2x - q1x, q2z - q1z, p1x - q1x, p1z - q1z);
+        float d2 = Cross2D(q2x - q1x, q2z - q1z, p2x - q1x, p2z - q1z);
+        float d3 = Cross2D(p2x - p1x, p2z - p1z, q1x - p1x, q1z - p1z);
+        float d4 = Cross2D(p2x - p1x, p2z - p1z, q2x - p1x, q2z - p1z);
+        if (((d1 > 0f && d2 < 0f) || (d1 < 0f && d2 > 0f)) && ((d3 > 0f && d4 < 0f) || (d3 < 0f && d4 > 0f)))
+            return true;
+        return false;
+    }
+
+    private static float Cross2D(float ax, float az, float bx, float bz) => ax * bz - az * bx;
 }
