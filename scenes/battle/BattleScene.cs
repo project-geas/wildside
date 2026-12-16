@@ -240,11 +240,20 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
     /// encounter came in. The map is written in the field's units, ten times the battle's own, standing up as the
     /// field stands its rooms up (x, -y, -z), its middle the battle's middle; the stand-in floor, rocks and sky go.
     /// </summary>
-    public void FightOnMap(Wild3BattleMap map)
+    /// <summary>Retail <c>BTL/BTLDMED.BIN</c> battle map ID currently active on this arena (<c>0..76</c>), or <c>-1</c>.</summary>
+    public int ActiveBattleMapId { get; private set; } = -1;
+
+    public void FightOnMap(Wild3BattleMap map, int mapId = -1)
     {
         if (_arenaSubViewport is null || _battleRoot is not null) return;
+        if (_retailArenaNode is not null && GodotObject.IsInstanceValid(_retailArenaNode))
+        {
+            _retailArenaNode.QueueFree();
+            _retailArenaNode = null;
+        }
         foreach (Node child in _arenaSubViewport.GetChildren())
-            if (child is WorldEnvironment || child.Name == "ArenaFloor") child.QueueFree();
+            if (child is WorldEnvironment || child.Name == "ArenaFloor" || child.Name == "BattleMap") child.QueueFree();
+        ActiveBattleMapId = mapId;
         _arenaSubViewport.AddChild(new WorldEnvironment
         {
             Environment = new Godot.Environment
@@ -285,6 +294,57 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
             if (part.TextureIndex >= 0 && part.TextureIndex < pictures.Length && pictures[part.TextureIndex] is { } picture)
                 material.SetShaderParameter("picture", picture);
             root.AddChild(new MeshInstance3D { Mesh = tool.Commit(), MaterialOverride = material });
+        }
+        _arenaSubViewport.AddChild(root);
+        HasRetailArenaGeometry = true;
+        AimArenaCamera(new Vector3(0f, 16.5f, PartyRing + 32.5f), new Vector3(0f, -1.0f, PartyRing - 10.5f));
+    }
+
+    /// <summary>
+    /// Renders a texture-only retail aerial sky arena from <c>BTL/BTLDMED.BIN</c> (Lombardia Map 11
+    /// <c>batldrnv.bin</c>, 5 CSM1 sky/cloud sheets), clearing any ground floor mesh.
+    /// </summary>
+    public void FightInAerialSky(IReadOnlyList<Wild3StageTexture> skyTextures, int mapId = Wild3Executable.LombardiaBattleMapId)
+    {
+        if (_arenaSubViewport is null || _battleRoot is not null || skyTextures.Count == 0) return;
+        if (_retailArenaNode is not null && GodotObject.IsInstanceValid(_retailArenaNode))
+        {
+            _retailArenaNode.QueueFree();
+            _retailArenaNode = null;
+        }
+        foreach (Node child in _arenaSubViewport.GetChildren())
+            if (child is WorldEnvironment || child.Name == "ArenaFloor" || child.Name == "BattleMap") child.QueueFree();
+        ActiveBattleMapId = mapId;
+
+        ImageTexture skyTex = ImageTexture.CreateFromImage(Image.CreateFromData(skyTextures[0].Width, skyTextures[0].Height, false, Image.Format.Rgba8, skyTextures[0].RgbaPixels));
+        _arenaSubViewport.AddChild(new WorldEnvironment
+        {
+            Environment = new Godot.Environment
+            {
+                BackgroundMode = Godot.Environment.BGMode.Sky,
+                Sky = new Sky { SkyMaterial = new PanoramaSkyMaterial { Panorama = skyTex } },
+                AmbientLightSource = Godot.Environment.AmbientSource.Color,
+                AmbientLightColor = new Color(0.75f, 0.85f, 0.98f),
+            },
+        });
+        var root = new Node3D { Name = "BattleMap" };
+        for (int i = 1; i < skyTextures.Count && i <= 4; i++)
+        {
+            Wild3StageTexture ct = skyTextures[i];
+            ImageTexture cloudTex = ImageTexture.CreateFromImage(Image.CreateFromData(ct.Width, ct.Height, false, Image.Format.Rgba8, ct.RgbaPixels));
+            float ang = (i - 1) * MathF.PI * 0.5f + 0.4f;
+            root.AddChild(new Sprite3D
+            {
+                Name = $"AerialCloudLayer_{i}",
+                Texture = cloudTex,
+                Axis = Vector3.Axis.Y,
+                PixelSize = 0.65f,
+                Position = new Vector3(MathF.Cos(ang) * 42f, -14f - i * 3.5f, MathF.Sin(ang) * 42f),
+                Shaded = false,
+                Transparent = true,
+                DoubleSided = true,
+                Modulate = new Color(1f, 1f, 1f, 0.85f),
+            });
         }
         _arenaSubViewport.AddChild(root);
         HasRetailArenaGeometry = true;

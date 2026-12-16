@@ -2550,6 +2550,58 @@ public partial class StageContracts : Node
                 if (meshEntries != 65)
                     throw new InvalidOperationException($"BTL/BTLODT.BIN expected 65 3D 216/213 model entries, got {meshEntries}.");
             }
+            {
+                // Verify retail Overworld battle map tables (SCUS_972.03 0x002EF490 Foot / 0x002EF4A0 Horse),
+                // all 76/77 3D BTL/BTLDMED.BIN maps + Map 11 batldrnv.bin 5 sky sheets, and all 256 STG/STGOUT.BIN '215' walkmeshes.
+                int[] expectedFoot = [28, 29, 30, 31, 32, 41, 42, 65];
+                int[] expectedHorse = [43, 45, 45, 45, 44, 44, 44, 66];
+                for (int b = 0; b < 8; b++)
+                {
+                    if (executable.OverworldFootBattleMaps[b] != expectedFoot[b] || executable.OverworldHorseBattleMaps[b] != expectedHorse[b])
+                        throw new InvalidOperationException($"Overworld battle map table mismatch at biome {b}.");
+                }
+                if (executable.ResolveOverworldBattleMap(Wild3Transport.Lombardia, 0) != 11
+                    || executable.ResolveOverworldBattleMap(Wild3Transport.Sandcraft, 0) != 3
+                    || executable.ResolveOverworldBattleMap(Wild3Transport.Horse, 0x0008) != 45
+                    || executable.ResolveOverworldBattleMap(Wild3Transport.Foot, 0x0014) != 41)
+                    throw new InvalidOperationException("ResolveOverworldBattleMap did not match SCUS_972.03 0x001F7AA4..0x001F7BC8.");
+                using FileStream dmed = File.OpenRead(Path.Combine(root, "disc", Wild3BattleMap.File));
+                int decodedMaps = 0;
+                for (int m = 0; m < Wild3Executable.BattleMapCount; m++)
+                {
+                    if (executable.BattleMapSectors(m) is not { } sec) continue;
+                    if (m == Wild3Executable.LombardiaBattleMapId)
+                    {
+                        var skyTex = Wild3BattleMap.ReadTextures(dmed, sec);
+                        if (skyTex.Count != 5)
+                            throw new InvalidOperationException($"Lombardia Map 11 (batldrnv.bin) expected 5 sky/cloud sheets, got {skyTex.Count}.");
+                    }
+                    else
+                    {
+                        Wild3BattleMap bm = Wild3BattleMap.Read(dmed, sec);
+                        if (bm.Model.Parts.Count > 0) decodedMaps++;
+                    }
+                }
+                if (decodedMaps != 76)
+                    throw new InvalidOperationException($"BTL/BTLDMED.BIN expected 76/76 3D battle maps (+ Map 11 sky), got {decodedMaps}.");
+                byte[] stgOutBytes = File.ReadAllBytes(Path.Combine(root, "disc", Wild3FieldModelArchive.FieldOutFile));
+                byte[] stgObjBytes = File.ReadAllBytes(Path.Combine(root, "disc", Wild3FieldModelArchive.FieldObjFile));
+                var fm = new Wild3FieldModelArchive(stgOutBytes, stgObjBytes);
+                int walkTiles = 0, totalTris = 0;
+                for (int t = 0; t < fm.OutModels.Count; t++)
+                {
+                    var cells = fm.DecodeOutTileWalkmesh(stgOutBytes, t);
+                    if (cells.Count > 0) walkTiles++;
+                    foreach (var cell in cells)
+                        foreach (var link in cell.Links)
+                            if (link.Corners.Count == 3) totalTris++;
+                }
+                if (walkTiles != 256 || totalTris != 40960)
+                    throw new InvalidOperationException($"STG/STGOUT.BIN '215' walkmesh expected 256 tiles / 40960 tris, got {walkTiles} / {totalTris}.");
+                ushort centerAttr = fm.SampleOverworldTerrainAttribute(stgOutBytes, 12800f, 8000f);
+                if (centerAttr == 0xFFFF || ((centerAttr & 0x003C) >> 2) >= 8)
+                    throw new InvalidOperationException($"SampleOverworldTerrainAttribute(12800, 8000) returned invalid attr 0x{centerAttr:X4}.");
+            }
 
             GD.Print($"STAGE_CONTRACTS_OK: {stages.Count} stage modules and the event data header read from the installed disc; "
                 + $"{scriptHeaders.Count} script headers and {programGroups.Count} programs; "

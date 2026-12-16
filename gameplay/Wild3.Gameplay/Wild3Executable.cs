@@ -382,6 +382,34 @@ public sealed class Wild3Executable
     public const uint BattleMapTableAddress = 0x002E98F0;
     public const int BattleMapCount = 77;
 
+    /// <summary>Retail Overworld battle map IDs per Filgaia terrain biome (<c>(attr &amp; 0x3C) &gt;&gt; 2</c>, 8 entries) on Foot (<c>0x002EF490</c>) and Horseback (<c>0x002EF4A0</c>), read by <c>0x001F7AA4..0x001F7BC8</c>.</summary>
+    public const uint OverworldFootBattleMapTableAddress = 0x002EF490;
+    public const uint OverworldHorseBattleMapTableAddress = 0x002EF4A0;
+    public const int OverworldBiomeMapCount = 8;
+    public const int SandcraftBattleMapId = 3;   // batldsnd.bin
+    public const int LombardiaBattleMapId = 11;  // batldrnv.bin
+
+    /// <summary>8-entry retail Filgaia Foot battle map table (<c>0x002EF490</c>: <c>[28, 29, 30, 31, 32, 41, 42, 65]</c>).</summary>
+    public IReadOnlyList<int> OverworldFootBattleMaps { get; }
+
+    /// <summary>8-entry retail Filgaia Horseback battle map table (<c>0x002EF4A0</c>: <c>[43, 45, 45, 45, 44, 44, 44, 66]</c>).</summary>
+    public IReadOnlyList<int> OverworldHorseBattleMaps { get; }
+
+    /// <summary>
+    /// Resolves the exact retail <c>BTL/BTLDMED.BIN</c> battle map ID for a Filgaia Overworld encounter per
+    /// <c>SCUS_972.03 0x001F7AA4..0x001F7BC8</c> given <paramref name="transport"/> and the walkmesh collision
+    /// triangle's terrain attribute word <paramref name="terrainAttr"/> (<c>0xFFFF</c> if unknown).
+    /// </summary>
+    public int ResolveOverworldBattleMap(Wild3Transport transport, ushort terrainAttr = 0xFFFF)
+    {
+        if (transport == Wild3Transport.Lombardia) return LombardiaBattleMapId;
+        if (transport == Wild3Transport.Sandcraft) return SandcraftBattleMapId;
+        int biome = terrainAttr == 0xFFFF ? 0 : Math.Clamp((terrainAttr & 0x003C) >> 2, 0, OverworldBiomeMapCount - 1);
+        return transport == Wild3Transport.Horse
+            ? OverworldHorseBattleMaps[biome]
+            : OverworldFootBattleMaps[biome];
+    }
+
     private readonly int[] _battleMapSectors;
 
     /// <summary>The sectors battle map <paramref name="map"/> takes in <c>BTL/BTLDMED.BIN</c>, or null past the table.</summary>
@@ -931,6 +959,21 @@ public sealed class Wild3Executable
         _battleMapSectors = new int[BattleMapCount + 1];
         for (int map = 0; map <= BattleMapCount; map++)
             _battleMapSectors[map] = BinaryPrimitives.ReadInt32LittleEndian(bytes.AsSpan(battleMaps + map * 4));
+        int footMapsOff = OffsetOf(OverworldFootBattleMapTableAddress);
+        int horseMapsOff = OffsetOf(OverworldHorseBattleMapTableAddress);
+        var footMaps = new int[OverworldBiomeMapCount];
+        var horseMaps = new int[OverworldBiomeMapCount];
+        for (int b = 0; b < OverworldBiomeMapCount; b++)
+        {
+            footMaps[b] = footMapsOff >= 0 && footMapsOff + (b + 1) * 2 <= bytes.Length
+                ? BinaryPrimitives.ReadInt16LittleEndian(bytes.AsSpan(footMapsOff + b * 2, 2))
+                : 28;
+            horseMaps[b] = horseMapsOff >= 0 && horseMapsOff + (b + 1) * 2 <= bytes.Length
+                ? BinaryPrimitives.ReadInt16LittleEndian(bytes.AsSpan(horseMapsOff + b * 2, 2))
+                : 43;
+        }
+        OverworldFootBattleMaps = footMaps;
+        OverworldHorseBattleMaps = horseMaps;
         int formations = OffsetOf(FormationTableAddress);
         if (formations < 0 || formations + FormationCount * FormationBytes > bytes.Length)
             throw new InvalidDataException("The executable is too small to hold the table of battle formations.");

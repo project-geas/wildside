@@ -3186,6 +3186,14 @@ public partial class StageSceneContracts : Node
                 ArrayMesh[] arcanaVfx = rc.LoadBattleObjectVfxFrames(2, sampleCount: 4);
                 if (gunblazeVfx.Length == 0 || arcanaVfx.Length == 0)
                     throw new InvalidOperationException($"Expected 3D BTLODT VFX meshes for ODT[110] ({gunblazeVfx.Length}) and ODT[2] ({arcanaVfx.Length}).");
+                if (rc.LoadBattleMapTextures(Wild3Executable.LombardiaBattleMapId).Count != 5
+                    || rc.LoadBattleMap(Wild3Executable.SandcraftBattleMapId) is null
+                    || rc.LoadBattleMap(43) is null
+                    || rc.LoadBattleMap(28) is null)
+                    throw new InvalidOperationException("Expected retail BTL/BTLDMED.BIN Overworld maps (28 Foot, 43 Horse, 3 Sandcraft, 11 Lombardia sky).");
+                ushort owAttr = rc.SampleOverworldTerrainAttribute(12800f, 8000f);
+                if (owAttr == 0xFFFF)
+                    throw new InvalidOperationException("RetailContent.SampleOverworldTerrainAttribute returned 0xFFFF at Filgaia center.");
             }
 
             GD.Print("STAGE_SCENE_CONTRACTS_OK: the colour table, the stage containers, the world map and the field the game enters read from the installed disc");

@@ -5880,10 +5880,18 @@ public partial class StageScene : Node3D
         var hiddenActors = new List<Node3D>();
         // retail draws the battle on the battle map its arena number names: a script's own, or the room's (block 4's
         // first setting, 6 across Gob's Hideout) for a random battle and a script's 9998
-        if (arena is < 0 or Wild3EventVm.RoomBattleMap or Wild3EventVm.RandomBattleMap && _map is { } arenaMap && StageSlice >= 0 && StageSlice < arenaMap.Slices.Count)
+        if (InOverworld && arena is < 0 or Wild3EventVm.RoomBattleMap or Wild3EventVm.RandomBattleMap && _content.Executable is { } owExe)
+        {
+            (float owX, float owZ) = CurrentOverworldPs2Position();
+            ushort terrainAttr = _content.SampleOverworldTerrainAttribute(owX, owZ);
+            arena = owExe.ResolveOverworldBattleMap(_content.World.ActiveTransport, terrainAttr);
+        }
+        else if (arena is < 0 or Wild3EventVm.RoomBattleMap or Wild3EventVm.RandomBattleMap && _map is { } arenaMap && StageSlice >= 0 && StageSlice < arenaMap.Slices.Count)
             arena = arenaMap.EncounterArea(arenaMap.Slices[StageSlice]);
-        if (!InOverworld && arena >= 0 && _content.LoadBattleMap(arena) is { } battleMap)
-            battle.FightOnMap(battleMap);
+        if (arena == Wild3Executable.LombardiaBattleMapId && _content.LoadBattleMapTextures(arena) is { Count: > 0 } aerialSky)
+            battle.FightInAerialSky(aerialSky, arena);
+        else if (arena >= 0 && _content.LoadBattleMap(arena) is { } battleMap)
+            battle.FightOnMap(battleMap, arena);
         else if (!InOverworld && _field.Camera is { } fieldCamera && _field.Actors.TryGetValue("0", out Node3D? standing))
         {
             // the fight stands where the player was, the camera towards the room's middle so that it stays inside
