@@ -120,7 +120,9 @@ public sealed class Wild3BattleArenaArchive
         byte[] rgba = new byte[256 * 256 * 4];
         for (int i = 0; i < 65536; i++)
         {
-            int p = indices[i] * 4;
+            int ci = indices[i];
+            int blk = ci & 0x18;
+            int p = (blk == 0x08 ? ci + 8 : blk == 0x10 ? ci - 8 : ci) * 4;
             int d = i * 4;
             rgba[d] = palette[p];
             rgba[d + 1] = palette[p + 1];
@@ -193,6 +195,120 @@ public sealed class Wild3BattleArenaArchive
             read += n;
         }
         return read >= 8 ? new Wild3PackedBlock(read == buf.Length ? buf : buf[..read]).Expand() : null;
+    }
+
+    /// <summary>
+    /// Reads the raw sector-aligned entry bytes for <paramref name="odtEntryIndex"/> (<c>0..191</c>) from
+    /// <c>BTL/BTLODT.BIN</c> using <see cref="Wild3Executable.BattleObjectSectors"/> (<c>0x002E95F0</c>).
+    /// </summary>
+    public static byte[]? ReadBattleObjectEntry(
+        Wild3Executable executable,
+        Stream btlOdtStream,
+        long btlOdtLength,
+        int odtEntryIndex)
+    {
+        if (executable.BattleObjectSectors(odtEntryIndex, btlOdtLength) is not { } sec) return null;
+        int entryBytes = (sec.End - sec.First) * SectorBytes;
+        if (entryBytes < 64) return null;
+        byte[] entry = new byte[entryBytes];
+        btlOdtStream.Seek((long)sec.First * SectorBytes, SeekOrigin.Begin);
+        int read = 0;
+        while (read < entry.Length)
+        {
+            int n = btlOdtStream.Read(entry, read, entry.Length - read);
+            if (n <= 0) break;
+            read += n;
+        }
+        return read >= 64 ? (read == entry.Length ? entry : entry[..read]) : null;
+    }
+
+    /// <summary>
+    /// Parses the <c>0x01D00000</c>-based sub-block offset table at the start of a <c>BTL/BTLODT.BIN</c> entry.
+    /// </summary>
+    public static int[] ParseBattleObjectSubBlocks(ReadOnlySpan<byte> entry)
+    {
+        if (entry.Length < 16) return [];
+        uint first = BinaryPrimitives.ReadUInt32LittleEndian(entry[..4]);
+        if ((first & 0xFFFF0000u) != BattleObjectBaseAddress) return [];
+        int headerBytes = (int)(first - BattleObjectBaseAddress);
+        int maxSlots = Math.Min(256, headerBytes / 4);
+        var offsets = new List<int>(maxSlots);
+        for (int k = 0; k < maxSlots; k++)
+        {
+            uint ptr = BinaryPrimitives.ReadUInt32LittleEndian(entry.Slice(k * 4, 4));
+            if (ptr < BattleObjectBaseAddress) break;
+            int rel = (int)(ptr - BattleObjectBaseAddress);
+            if (rel > entry.Length) break;
+            offsets.Add(rel);
+        }
+        return offsets.ToArray();
+    }
+
+    /// <summary>
+    /// Decodes 8bpp CSM1-unswizzled texture <paramref name="textureIndex"/> (default <c>0</c>, the primary sheet)
+    /// directly from <c>BTL/BTLODT.BIN</c> entry <paramref name="odtEntryIndex"/> (<c>0..191</c>). Covers all 570
+    /// retail textures across 189/192 battle effect and Guardian Summon packages (including 512×512 Guardian sheets).
+    /// </summary>
+    public static (int Width, int Height, byte[] RgbaPixels)? DecodeBattleObjectEntryTexture(
+        Wild3Executable executable,
+        Stream btlOdtStream,
+        long btlOdtLength,
+        int odtEntryIndex,
+        int textureIndex = 0)
+    {
+        if (textureIndex < 0) return null;
+        if (ReadBattleObjectEntry(executable, btlOdtStream, btlOdtLength, odtEntryIndex) is not { } data) return null;
+        return DecodeBattleObjectEntryTexture(data, textureIndex);
+    }
+
+    /// <summary>Decodes 8bpp CSM1-unswizzled texture <paramref name="textureIndex"/> from an already-read <c>BTL/BTLODT.BIN</c> entry.</summary>
+    public static (int Width, int Height, byte[] RgbaPixels)? DecodeBattleObjectEntryTexture(
+        ReadOnlySpan<byte> data,
+        int textureIndex = 0)
+    {
+        if (textureIndex < 0) return null;
+        int[] offs = ParseBattleObjectSubBlocks(data);
+        int found = 0;
+        for (int k = 0; k + 2 < offs.Length; k++)
+        {
+            int o0 = offs[k], o1 = offs[k + 1], o2 = offs[k + 2];
+            int o3 = k + 3 < offs.Length ? offs[k + 3] : data.Length;
+            if (o1 - o0 != 16 || o2 - o1 != 1024 || o3 <= o2 || o3 > data.Length) continue;
+            uint wRaw = BinaryPrimitives.ReadUInt32LittleEndian(data.Slice(o0, 4));
+            uint hRaw = BinaryPrimitives.ReadUInt32LittleEndian(data.Slice(o0 + 4, 4));
+            uint bpp = BinaryPrimitives.ReadUInt32LittleEndian(data.Slice(o0 + 12, 4));
+            int width = (int)(wRaw > 1024 ? wRaw >> 16 : wRaw);
+            int height = (int)(hRaw > 1024 ? hRaw >> 16 : hRaw);
+            if (bpp != 8 || width is < 16 or > 512 || height is < 16 or > 512) continue;
+
+            if (found != textureIndex) { found++; continue; }
+
+            ReadOnlySpan<byte> palette = data.Slice(o1, 1024);
+            ReadOnlySpan<byte> rawPix = data.Slice(o2, o3 - o2);
+            int pixelCount = width * height;
+            ReadOnlySpan<byte> indices = rawPix;
+            if (rawPix.Length < pixelCount)
+            {
+                if (!new Wild3PackedBlock(rawPix.ToArray()).TryExpand(out byte[] expanded, out _) || expanded.Length < pixelCount)
+                    return null;
+                indices = expanded;
+            }
+
+            byte[] rgba = new byte[pixelCount * 4];
+            for (int i = 0; i < pixelCount; i++)
+            {
+                int ci = indices[i];
+                int blk = ci & 0x18;
+                int p = (blk == 0x08 ? ci + 8 : blk == 0x10 ? ci - 8 : ci) * 4;
+                int d = i * 4;
+                rgba[d] = palette[p];
+                rgba[d + 1] = palette[p + 1];
+                rgba[d + 2] = palette[p + 2];
+                rgba[d + 3] = (byte)Math.Min(255, palette[p + 3] * 2);
+            }
+            return (width, height, rgba);
+        }
+        return null;
     }
 
     /// <summary>

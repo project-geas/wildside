@@ -95,7 +95,9 @@ public sealed class Wild3BattleEffectArchive
         byte[] rgba = new byte[pixelCount * 4];
         for (int i = 0; i < pixelCount; i++)
         {
-            int p = indices[i] * 4;
+            int ci = indices[i];
+            int blk = ci & 0x18;
+            int p = (blk == 0x08 ? ci + 8 : blk == 0x10 ? ci - 8 : ci) * 4;
             int d = i * 4;
             rgba[d] = palette[p];
             rgba[d + 1] = palette[p + 1];

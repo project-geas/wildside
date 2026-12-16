@@ -1314,17 +1314,25 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
 
     /// <summary>The executable's battle camera this battle uses, as its formation names it; entry 0 by default.</summary>
     public int BattleCamera { get; private set; }
-    private MeshInstance3D _impactBurst3D = null!;
+    private Sprite3D _impactBurst3D = null!;
     private float _impactBurstTimer;
     private Node3D? _summonPillar3D;
     private MeshInstance3D? _guardianMesh3D;
+    private Sprite3D? _summonEffectSprite3D;
     private ArrayMesh[] _activeGuardianFrames = [];
-    private MeshInstance3D? _muzzleFlash3D;
+    private MeshInstance3D? _actionVfxMesh3D;
+    private ArrayMesh[] _activeActionVfxFrames = [];
+    private float _actionVfxTimer;
+    private Sprite3D? _muzzleFlash3D;
     private float _muzzleFlashTimer;
-    private MeshInstance3D? _partySpellAura3D;
+    private Sprite3D? _partySpellAura3D;
     private float _partyAuraTimer;
     private float _summonTimer;
     public bool SummonFxActive => _summonTimer > 0f;
+    public bool ActionVfx3DActive => _actionVfxTimer > 0f && _activeActionVfxFrames.Length > 0;
+    public int LastBattleEffectOdtIndex { get; private set; } = -1;
+    public int LastGuardianSummonOdtIndex { get; private set; } = -1;
+    public int ActiveMemberIndex => _activeMember;
     private float _actionCamTimer;
     private float _actionCamFov = 38f;
     private Vector3 _actionCamEye = new(0f, 18f, 44f);
@@ -1362,7 +1370,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
     private readonly List<float> _cfEnemyFloorOffset = [];
     private readonly List<Vector3> _cfEnemyCenterOffset = [];
     private readonly Random _cfRng = new();
-    private MeshInstance3D? _bulletTracer3D;
+    private Sprite3D? _bulletTracer3D;
     private float _bulletTracerTimer;
     private Vector3 _bulletTracerFrom;
     private Vector3 _bulletTracerTo;
@@ -1605,87 +1613,76 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
             Visible = false,
         };
         _arenaSubViewport.AddChild(_activePartyRing3D);
-        _impactBurst3D = new MeshInstance3D
+        ImageTexture? defaultOdtVfxTex = _content.LoadBattleObjectEntryTexture(0, 0) ?? _content.LoadBattleEffectTexture(0);
+        ImageTexture? defaultAnmVfxTex = _content.LoadBattleEffectTexture(0) ?? defaultOdtVfxTex;
+        _impactBurst3D = new Sprite3D
         {
-            Mesh = new SphereMesh { Radius = 3.2f },
-            MaterialOverride = new StandardMaterial3D
-            {
-                AlbedoTexture = _content.LoadGuardianTexture(0),
-                AlbedoColor = new Color(1.0f, 0.86f, 0.32f, 0.85f),
-                EmissionEnabled = true,
-                Emission = new Color(1.0f, 0.72f, 0.22f),
-                EmissionEnergyMultiplier = 2.2f,
-                ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded,
-                Transparency = BaseMaterial3D.TransparencyEnum.Alpha,
-            },
+            Name = "RetailImpactVfx3D",
+            Texture = defaultOdtVfxTex,
+            PixelSize = 0.032f,
+            Billboard = BaseMaterial3D.BillboardModeEnum.Enabled,
+            Shaded = false,
+            Transparent = true,
+            Modulate = new Color(1.0f, 0.90f, 0.42f, 0.90f),
             Visible = false,
         };
         _arenaSubViewport.AddChild(_impactBurst3D);
+        _actionVfxMesh3D = new MeshInstance3D { Name = "RetailActionVfxMesh3D", Visible = false };
+        _arenaSubViewport.AddChild(_actionVfxMesh3D);
         _summonPillar3D = new Node3D { Name = "GuardianSummonPillar", Visible = false, Position = new Vector3(0f, 0f, EnemyLine) };
-        var beamMat = CreateEmissiveMaterial(new Color(0.35f, 0.85f, 1.0f, 0.28f), new Color(0.35f, 0.85f, 1.0f), 1.8f, alpha: true, doubleSided: true);
-        _summonPillar3D.AddChild(new MeshInstance3D
+        _summonEffectSprite3D = new Sprite3D
         {
-            Name = "Beam",
-            Mesh = new CylinderMesh { TopRadius = 2.2f, BottomRadius = 3.2f, Height = 24f },
-            Position = new Vector3(0f, 12f, 0f),
-            MaterialOverride = beamMat,
-        });
-        _summonPillar3D.AddChild(new MeshInstance3D
-        {
-            Name = "CoreBeam",
-            Mesh = new CylinderMesh { TopRadius = 0.7f, BottomRadius = 1.1f, Height = 26f },
-            Position = new Vector3(0f, 13f, 0f),
-            MaterialOverride = CreateEmissiveMaterial(new Color(1.0f, 0.98f, 0.92f, 0.42f), new Color(1.0f, 0.98f, 0.92f), 2.2f, alpha: true),
-        });
-        _summonPillar3D.AddChild(new MeshInstance3D
-        {
-            Name = "Halo",
-            Mesh = new TorusMesh { InnerRadius = 7.5f, OuterRadius = 9.0f },
-            Position = new Vector3(0f, 10f, 0f),
-            RotationDegrees = new Vector3(22f, 0f, -14f),
-            MaterialOverride = beamMat,
-        });
-        _summonPillar3D.AddChild(new MeshInstance3D
-        {
-            Name = "UpperHalo",
-            Mesh = new TorusMesh { InnerRadius = 5.5f, OuterRadius = 6.8f },
-            Position = new Vector3(0f, 17f, 0f),
-            RotationDegrees = new Vector3(-24f, 0f, 16f),
-            MaterialOverride = beamMat,
-        });
-        _summonPillar3D.AddChild(new MeshInstance3D
-        {
-            Name = "LowerSigil",
-            Mesh = new TorusMesh { InnerRadius = 11.0f, OuterRadius = 12.6f },
-            Position = new Vector3(0f, 0.45f, 0f),
-            MaterialOverride = beamMat,
-        });
+            Name = "GuardianSigilVfx3D",
+            Texture = defaultOdtVfxTex,
+            Axis = Vector3.Axis.Y,
+            PixelSize = 0.095f,
+            Position = new Vector3(0f, 0.35f, 0f),
+            Shaded = false,
+            Transparent = true,
+            DoubleSided = true,
+            Modulate = new Color(0.65f, 0.90f, 1.0f, 0.72f),
+        };
+        _summonPillar3D.AddChild(_summonEffectSprite3D);
         _guardianMesh3D = new MeshInstance3D { Name = "GuardianModel3D", Visible = false };
         _summonPillar3D.AddChild(_guardianMesh3D);
         _arenaSubViewport.AddChild(_summonPillar3D);
-        _muzzleFlash3D = new MeshInstance3D
+        _muzzleFlash3D = new Sprite3D
         {
             Name = "ArmMuzzleFlash3D",
+            Texture = defaultAnmVfxTex,
+            PixelSize = 0.014f,
+            Billboard = BaseMaterial3D.BillboardModeEnum.Enabled,
+            Shaded = false,
+            Transparent = true,
+            Modulate = new Color(1.0f, 0.94f, 0.52f, 0.92f),
             Visible = false,
-            Mesh = new SphereMesh { Radius = 0.55f, Height = 1.1f },
-            MaterialOverride = CreateEmissiveMaterial(new Color(1.0f, 0.94f, 0.45f, 0.92f), new Color(1.0f, 0.85f, 0.25f), 3.0f, alpha: true),
         };
         _arenaSubViewport.AddChild(_muzzleFlash3D);
-        _bulletTracer3D = new MeshInstance3D
+        _bulletTracer3D = new Sprite3D
         {
             Name = "ArmBulletTracer3D",
+            Texture = defaultAnmVfxTex,
+            Axis = Vector3.Axis.Y,
+            PixelSize = 0.008f,
+            Shaded = false,
+            Transparent = true,
+            DoubleSided = true,
+            Modulate = new Color(1.0f, 0.96f, 0.58f, 0.92f),
             Visible = false,
-            Mesh = new BoxMesh { Size = new Vector3(0.24f, 0.24f, 1.0f) },
-            MaterialOverride = CreateEmissiveMaterial(new Color(1.0f, 0.96f, 0.58f, 0.96f), new Color(1.0f, 0.86f, 0.28f), 3.6f, alpha: true),
         };
         _arenaSubViewport.AddChild(_bulletTracer3D);
-        _partySpellAura3D = new MeshInstance3D
+        _partySpellAura3D = new Sprite3D
         {
             Name = "PartySpellAura3D",
-            Visible = false,
-            Mesh = new TorusMesh { InnerRadius = 3.6f, OuterRadius = 4.1f },
+            Texture = _content.LoadBattleObjectEntryTexture(16, 0) ?? defaultOdtVfxTex,
+            Axis = Vector3.Axis.Y,
+            PixelSize = 0.036f,
             Position = new Vector3(0f, 0.35f, 12.5f),
-            MaterialOverride = CreateEmissiveMaterial(new Color(0.32f, 0.95f, 0.55f, 0.45f), new Color(0.28f, 0.90f, 0.52f), 1.4f, alpha: true),
+            Shaded = false,
+            Transparent = true,
+            DoubleSided = true,
+            Modulate = new Color(0.45f, 0.96f, 0.65f, 0.72f),
+            Visible = false,
         };
         _arenaSubViewport.AddChild(_partySpellAura3D);
 
@@ -2135,7 +2132,10 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
         if (_outcomeBanner is not null) _outcomeBanner.Visible = false;
         _impactBurstTimer = 0f;
         _summonTimer = 0f;
+        _actionVfxTimer = 0f;
+        _activeActionVfxFrames = [];
         if (_summonPillar3D is not null) _summonPillar3D.Visible = false;
+        if (_actionVfxMesh3D is not null) _actionVfxMesh3D.Visible = false;
         _muzzleFlashTimer = 0f;
         _partyAuraTimer = 0f;
         if (_partySpellAura3D is not null) _partySpellAura3D.Visible = false;
@@ -2586,7 +2586,12 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                             ? (res.Magnitude > 0 ? $"+{res.Magnitude} {spell.Name.ToUpperInvariant()}" : spell.Name.ToUpperInvariant())
                             : (res.Magnitude > 0 ? $"-{res.Magnitude} {spell.Name.ToUpperInvariant()}" : spell.Name.ToUpperInvariant());
                         ShowDamagePopup(popText, popCol);
-                        PlayActionSfx(Wild3Catalog.ArcanaActionId(spell.Kind), fallbackBattleSfx: 0x2006);
+                        int immediateArcId = Wild3Catalog.ArcanaActionId(spell.Kind);
+                        PlayActionSfx(immediateArcId, fallbackBattleSfx: 0x2006);
+                        Vector3 immediateVfxPos = res.IsHeal && _activeMember < _cfPartyPos.Length
+                            ? _cfPartyPos[Math.Clamp(DrifterMeshIndex(actor.Name), 0, 3)]
+                            : (_selectedEnemy >= 0 && _selectedEnemy < _enemyMeshes3D.Count ? _enemyMeshes3D[_selectedEnemy].Position : new Vector3(0f, 0f, EnemyLine));
+                        TriggerRetailActionVfx(immediateArcId, immediateVfxPos);
                         if (battle.Outcome == Wild3BattleOutcome.Victory) _logLabel.Text = FormatVictoryText(res.Summary);
                         else { EnsureLivingTarget(); CounterAttack(res.Summary); AdvanceMember(); }
                     }
@@ -2699,9 +2704,11 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
         }
         if (retDmg > 0 && !battle.LastAttackEvaded && _content is not null && _activeMember >= 0 && _activeMember < _content.World.Party.Count)
         {
+            int hIdx = DrifterMeshIndex(_content.World.Party[_activeMember].Name);
             if (battle.LastEnemyActionId < 0 || !PlayActionSfx(battle.LastEnemyActionId, fallbackBattleSfx: -1))
                 PlayMonsterSfx(battle.Enemies[attacker].MonsterId, slot: 0, fallbackBattleSfx: 2);
-            int hIdx = DrifterMeshIndex(_content.World.Party[_activeMember].Name);
+            if (battle.LastEnemyActionId >= 0)
+                TriggerRetailActionVfx(battle.LastEnemyActionId, _cfPartyPos[Math.Clamp(hIdx, 0, 3)]);
             if (_drifterClipTimer[hIdx] > 0.05f)
             {
                 _drifterQueuedClip[hIdx] = Wild3DrifterBattleClip.Hurt;
@@ -3461,19 +3468,23 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                         int arcanaActionId = Wild3Catalog.ArcanaActionId(spell.Kind);
                         if (res.IsHeal)
                         {
+                            Vector3 healPos = _cfPartyPos[Math.Clamp(DrifterMeshIndex(_content.World.Party[allyIdx].Name), 0, 3)];
                             string healPop = res.Magnitude > 0 ? $"+{res.Magnitude} HP" : spell.Name.ToUpperInvariant();
-                            ShowProjectedPopup(healPop, new Color(0.35f, 0.96f, 0.55f), _cfPartyPos[Math.Clamp(DrifterMeshIndex(_content.World.Party[allyIdx].Name), 0, 3)]);
+                            ShowProjectedPopup(healPop, new Color(0.35f, 0.96f, 0.55f), healPos);
                             PlayActionSfx(arcanaActionId, fallbackBattleSfx: 0x2006);
+                            TriggerRetailActionVfx(arcanaActionId, healPos);
                         }
                         else if (res.Magnitude > 0)
                         {
                             PlayActionSfx(arcanaActionId, fallbackBattleSfx: 0x2006);
+                            TriggerRetailActionVfx(arcanaActionId, tPos);
                             TriggerEnemyHitFx(tgt, res.Magnitude, battle.LastElementalAffinity == Wild3Affinity.Weak, res.Summary);
                         }
                         else
                         {
                             ShowProjectedPopup(spell.Name.ToUpperInvariant(), new Color(0.55f, 0.88f, 1f), tPos);
                             PlayActionSfx(arcanaActionId, fallbackBattleSfx: 0x2006);
+                            TriggerRetailActionVfx(arcanaActionId, tPos);
                         }
                         _logLabel.Text = res.Summary;
                     }
@@ -3534,6 +3545,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                     if (dmg > 0)
                     {
                         PlayActionSfx(117, fallbackBattleSfx: 0x2007);
+                        TriggerRetailActionVfx(117, tPos);
                         TriggerEnemyHitFx(tgt, dmg, true, $"{actor.Name} unleashes DRACONIC GUNBLAZE for {dmg}!");
                     }
                     else
@@ -3549,6 +3561,8 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                     if (vRes.Succeeded)
                     {
                         PlayActionSfx(step.Param, fallbackBattleSfx: 0x2006);
+                        Vector3 vehVfxPos = vRes.IsHeal || vRes.Magnitude <= 0 ? _cfPartyPos[Math.Clamp(DrifterMeshIndex(actor.Name), 0, 3)] : tPos;
+                        TriggerRetailActionVfx(step.Param, vehVfxPos);
                         if (vRes.IsHeal)
                             ShowProjectedPopup($"+{vRes.Magnitude} HP", new Color(0.35f, 0.96f, 0.55f), _cfPartyPos[Math.Clamp(DrifterMeshIndex(actor.Name), 0, 3)]);
                         else if (vRes.Magnitude > 0)
@@ -3792,6 +3806,8 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
             else if (dmg > 0)
             {
                 ShowProjectedPopup($"-{dmg}", new Color(1.0f, 0.36f, 0.28f), vPos);
+                if (battle.LastEnemyActionId >= 0)
+                    TriggerRetailActionVfx(battle.LastEnemyActionId, vPos);
                 if (battle.LastEnemyActionId >= 0 && PlayActionSfx(battle.LastEnemyActionId, fallbackBattleSfx: -1))
                 {
                     // Played exact per-action BTLODT/BTLSE SShd SFX.
@@ -4137,6 +4153,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
         }
         ShowDamagePopup($"-{dmg} DRACONIC GUNBLAZE!", new Color(1f, 0.62f, 0.18f));
         PlayActionSfx(117, fallbackBattleSfx: 0x2007);
+        TriggerRetailActionVfx(117, _selectedEnemy >= 0 && _selectedEnemy < _enemyMeshes3D.Count ? _enemyMeshes3D[_selectedEnemy].Position : new Vector3(0f, 0f, EnemyLine));
         string msg = $"Lombardia unleashes Draconic Gunblaze across all foes for {dmg}!";
         if (battle.Outcome == Wild3BattleOutcome.Victory) _logLabel.Text = FormatVictoryText(msg);
         else { EnsureLivingTarget(); CounterAttack(msg); AdvanceMember(); }
@@ -4921,12 +4938,8 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
         }
         if (_partySpellAura3D is not null && !text.StartsWith("-", StringComparison.Ordinal))
         {
-            if (_partySpellAura3D.MaterialOverride is StandardMaterial3D am)
-            {
-                am.AlbedoColor = new Color(color.R, color.G, color.B, 0.30f);
-                am.Emission = color;
-            }
-            _partySpellAura3D.Scale = new Vector3(0.85f, 0.6f, 0.85f);
+            _partySpellAura3D.Modulate = new Color(color.R, color.G, color.B, 0.72f);
+            _partySpellAura3D.Scale = new Vector3(0.85f, 0.85f, 0.85f);
             _partySpellAura3D.Visible = true;
             _partyAuraTimer = 0.65f;
         }
@@ -4936,11 +4949,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
             Vector3 ep = _enemyMeshes3D[_selectedEnemy].Position;
             _impactBurst3D.Position = new Vector3(ep.X, 6.5f, -9f);
             _impactBurst3D.Scale = new Vector3(1f, 1f, 1f);
-            if (_impactBurst3D.MaterialOverride is StandardMaterial3D bm)
-            {
-                bm.AlbedoColor = new Color(color.R, color.G, color.B, 0.85f);
-                bm.Emission = color;
-            }
+            _impactBurst3D.Modulate = new Color(color.R, color.G, color.B, 0.90f);
             _impactBurst3D.Visible = true;
             _impactBurstTimer = 0.45f;
         if (_selectedEnemy >= 0 && _selectedEnemy < _enemyAnimClip.Count)
@@ -5639,10 +5648,21 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
             _muzzleFlash3D.Scale = new Vector3(1.2f * ms, 1.2f * ms, 1.8f * ms);
             if (_muzzleFlashTimer <= 0f) _muzzleFlash3D.Visible = false;
         }
+        if (_actionVfxTimer > 0f && _actionVfxMesh3D is not null)
+        {
+            _actionVfxTimer -= dt;
+            if (_activeActionVfxFrames.Length > 1)
+            {
+                int vfi = (int)(_reticleBobTime * 10f) % _activeActionVfxFrames.Length;
+                if (!ReferenceEquals(_actionVfxMesh3D.Mesh, _activeActionVfxFrames[vfi]))
+                    _actionVfxMesh3D.Mesh = _activeActionVfxFrames[vfi];
+            }
+            if (_actionVfxTimer <= 0f) _actionVfxMesh3D.Visible = false;
+        }
         if (_impactBurstTimer > 0f)
         {
             _impactBurstTimer -= dt;
-            float s = 1.0f + (0.45f - Math.Max(0f, _impactBurstTimer)) * 3.0f;
+            float s = 1.0f + (0.45f - Math.Max(0f, _impactBurstTimer)) * 1.8f;
             if (_impactBurst3D is not null) _impactBurst3D.Scale = new Vector3(s, s, s);
             if (_impactBurstTimer <= 0f && _impactBurst3D is not null) _impactBurst3D.Visible = false;
         }
@@ -5756,18 +5776,25 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
             4 => new Color(1.0f, 0.95f, 0.58f),
             _ => new Color(0.76f, 0.46f, 1.0f),
         };
+        int mediumSlot = ((mediumId % 12) + 12) % 12;
+        int summonOdt = _content.Executable?.GuardianSummonOdtIndex(mediumSlot) ?? -1;
+        LastGuardianSummonOdtIndex = summonOdt;
+        if (summonOdt >= 0) LastBattleEffectOdtIndex = summonOdt;
         if (_summonPillar3D is not null)
         {
             Vector3 ep = _selectedEnemy >= 0 && _selectedEnemy < _enemyMeshes3D.Count
                 ? _enemyMeshes3D[_selectedEnemy].Position
                 : new Vector3(0f, 0f, EnemyLine);
             _summonPillar3D.Position = new Vector3(ep.X, 0f, ep.Z);
-            if (_summonPillar3D.GetNodeOrNull<MeshInstance3D>("Beam")?.MaterialOverride is StandardMaterial3D bm)
+            if (_summonEffectSprite3D is not null)
             {
-                bm.AlbedoColor = new Color(col.R, col.G, col.B, 0.72f);
-                bm.Emission = col;
+                ImageTexture? sigilTex = summonOdt >= 0
+                    ? (_content.LoadBattleObjectEntryTexture(summonOdt, 1) ?? _content.LoadBattleObjectEntryTexture(summonOdt, 0))
+                    : null;
+                if (sigilTex is not null) _summonEffectSprite3D.Texture = sigilTex;
+                _summonEffectSprite3D.Modulate = new Color(col.R, col.G, col.B, 0.78f);
             }
-            _activeGuardianFrames = _content.LoadGuardianSummonFrames(Math.Abs(guardianName.GetHashCode()) % 12);
+            _activeGuardianFrames = _content.LoadGuardianSummonFrames(mediumSlot);
             if (_guardianMesh3D is not null && _activeGuardianFrames.Length > 0)
             {
                 ArrayMesh gm = _activeGuardianFrames[0];
@@ -5793,6 +5820,49 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
         _actionCamEye = new Vector3(16f, 11f, PartyRing + 19.5f);
         _actionCamLook = new Vector3(0f, 9f, EnemyLine);
         _actionCamTimer = 1.15f;
+    }
+
+    /// <summary>
+    /// Plays the exact retail <c>BTL/BTLODT.BIN</c> visual effect for battle action <paramref name="actionId"/>
+    /// (<c>SCUS_972.03 0x00468950</c> -> <c>BattleEffectOdtIndex</c>): animates its 3D <c>216</c>/<c>213</c> mesh
+    /// when present (65 retail 3D effects) and swaps the impact/aura sprites to its 8bpp CSM1 VFX sheet (189 entries).
+    /// </summary>
+    public void TriggerRetailActionVfx(int actionId, Vector3 targetPos)
+    {
+        int odtIndex = _content.ResolveActionBattleEffectOdtIndex(actionId);
+        if (odtIndex < 0) return;
+        LastBattleEffectOdtIndex = odtIndex;
+
+        ImageTexture? vfxTex = _content.LoadBattleObjectEntryTexture(odtIndex, 0);
+        if (vfxTex is not null)
+        {
+            if (GodotObject.IsInstanceValid(_impactBurst3D))
+            {
+                _impactBurst3D.Texture = vfxTex;
+                _impactBurst3D.Position = targetPos + new Vector3(0f, 4.5f, 0f);
+                _impactBurst3D.Scale = Vector3.One;
+                _impactBurst3D.Modulate = new Color(1.0f, 0.96f, 0.85f, 0.92f);
+                _impactBurst3D.Visible = true;
+                _impactBurstTimer = 0.45f;
+            }
+            if (GodotObject.IsInstanceValid(_partySpellAura3D))
+                _partySpellAura3D!.Texture = vfxTex;
+        }
+
+        ArrayMesh[] frames = _content.LoadBattleObjectVfxFrames(odtIndex, sampleCount: 6);
+        if (frames.Length > 0 && GodotObject.IsInstanceValid(_actionVfxMesh3D))
+        {
+            _activeActionVfxFrames = frames;
+            ArrayMesh m0 = frames[0];
+            Aabb b = m0.GetAabb();
+            float h = MathF.Max(1f, MathF.Max(b.Size.Y, MathF.Max(b.Size.X, b.Size.Z) * 0.7f));
+            float scale = 11f / h;
+            _actionVfxMesh3D.Mesh = m0;
+            _actionVfxMesh3D.Scale = new Vector3(scale, scale, scale);
+            _actionVfxMesh3D.Position = new Vector3(targetPos.X - b.GetCenter().X * scale, MathF.Max(0.5f, -b.Position.Y * scale), targetPos.Z - b.GetCenter().Z * scale);
+            _actionVfxMesh3D.Visible = true;
+            _actionVfxTimer = 0.85f;
+        }
     }
 
     private static int DrifterMeshIndex(string name) => name switch
