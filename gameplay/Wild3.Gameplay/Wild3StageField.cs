@@ -19,6 +19,23 @@ namespace Wol.Games.Wild3;
 /// itself is in the region's own mesh, which is read by <see cref="Wild3StageMesh"/>.
 /// </para>
 /// </summary>
+/// <summary>
+/// One indoor stage <c>"215"</c> collision floor sample (<c>SCUS_972.03 0x00138BD0..0x00138C28</c> / <c>0x001D8DF0</c>).
+/// When <see cref="SurfaceOverride"/> (<c>(Attribute &amp; 0x001C) &gt;&gt; 2</c>) is non-zero, retail resolves footsteps
+/// from <c>SurfaceOverride - 1</c> in <c>0x002F2520</c>; otherwise it falls back to the stage's Block 1 <c>hw[30]</c>.
+/// </summary>
+public readonly record struct Wild3StageSurfaceSample(ushort Attribute, float FloorY, bool Hit)
+{
+    public static Wild3StageSurfaceSample Miss => new(0, 0f, false);
+    /// <summary>Per-triangle footstep surface override (<c>0</c> = stage default, <c>1..7</c> = row <c>SurfaceOverride - 1</c>).</summary>
+    public int SurfaceOverride => Hit ? ((Attribute & 0x001C) >> 2) : 0;
+    public bool IsWall => Hit && (Attribute & 0x4000) != 0;
+    public bool IsPit => Hit && (Attribute & 0x2000) != 0;
+    /// <summary>Resolves the active <c>SCUS_972.03 0x002F2520</c> footstep surface index (<c>0..7</c>).</summary>
+    public int ResolveFootstepSurfaceKind(int stageDefaultSurfaceKind) =>
+        Hit && SurfaceOverride > 0 ? SurfaceOverride - 1 : stageDefaultSurfaceKind;
+}
+
 public sealed class Wild3StageField
 {
     /// <summary>How many numbers the disc writes in a field's own numbers.</summary>
@@ -55,7 +72,7 @@ public sealed class Wild3StageField
             cells.AddRange(Wild3MapCell.Read(block));
         MapCells = cells;
         Mesh = region.Mesh is { } packed ? Wild3StageMesh.Read(packed.Expand()) : null;
-        Cells = region.Script is { } script ? Wild3StageCell.Read(script.Expand()) : [];
+        Cells = region.Script is { } script ? Wild3StageCell.Read(script.Expand(), skipEmptyCells: true) : [];
     }
 
     /// <summary>The mesh the disc packs the field's own ground in, read out of the region's own mesh.</summary>
@@ -121,5 +138,68 @@ public sealed class Wild3StageField
             IReadOnlyList<Wild3MapVertex> ground = Ground;
             return ground.Count > 0 ? ground[0] : null;
         }
+    }
+
+    /// <summary>
+    /// Samples the stage's retail <c>"215"</c> collision triangles (<c>STG/STGMAP.BIN</c>, Godot <c>(X, -Y, -Z)</c>
+    /// space) at (<paramref name="godotX"/>, <paramref name="godotZ"/>), skipping vertical walls (<c>0x4000</c>) and
+    /// pits (<c>0x2000</c>) and returning the walkable surface closest to <paramref name="refY"/> within
+    /// <paramref name="maxDeltaY"/>.
+    /// </summary>
+    public Wild3StageSurfaceSample SampleCollisionSurface(float godotX, float godotZ, float refY, float maxDeltaY = 48f) =>
+        SampleCollisionCells(Cells, godotX, godotZ, refY, maxDeltaY);
+
+    /// <summary>
+    /// Samples a list of decoded <c>"215"</c> collision cells in Godot <c>(X, -Y, -Z)</c> space at
+    /// (<paramref name="godotX"/>, <paramref name="godotZ"/>), skipping vertical walls (<c>0x4000</c>) and pits
+    /// (<c>0x2000</c>) and returning the walkable surface closest to <paramref name="refY"/> within
+    /// <paramref name="maxDeltaY"/>.
+    /// </summary>
+    public static Wild3StageSurfaceSample SampleCollisionCells(IReadOnlyList<Wild3StageCell> cells, float godotX, float godotZ, float refY, float maxDeltaY = 48f)
+    {
+        if (cells.Count == 0) return Wild3StageSurfaceSample.Miss;
+        float bestDiff = float.MaxValue;
+        ushort bestAttr = 0;
+        float bestY = refY;
+        bool found = false;
+        for (int ci = 0; ci < cells.Count; ci++)
+        {
+            Wild3StageCell cell = cells[ci];
+            IReadOnlyList<Wild3MapVertex> places = cell.Places;
+            IReadOnlyList<Wild3CollisionTriangle> tris = cell.CollisionTriangles;
+            for (int ti = 0; ti < tris.Count; ti++)
+            {
+                Wild3CollisionTriangle tri = tris[ti];
+                if ((tri.Attribute & 0x6000) != 0) continue;
+                if (tri.I0 >= places.Count || tri.I1 >= places.Count || tri.I2 >= places.Count) continue;
+                Wild3MapVertex pa = places[tri.I0], pb = places[tri.I1], pc = places[tri.I2];
+                float ax = pa.X, ay = -pa.Y, az = -pa.Z;
+                float bx = pb.X, by = -pb.Y, bz = -pb.Z;
+                float cx = pc.X, cy = -pc.Y, cz = -pc.Z;
+                float minX = MathF.Min(ax, MathF.Min(bx, cx)) - 1f;
+                float maxX = MathF.Max(ax, MathF.Max(bx, cx)) + 1f;
+                if (godotX < minX || godotX > maxX) continue;
+                float minZ = MathF.Min(az, MathF.Min(bz, cz)) - 1f;
+                float maxZ = MathF.Max(az, MathF.Max(bz, cz)) + 1f;
+                if (godotZ < minZ || godotZ > maxZ) continue;
+                float denom = (bz - cz) * (ax - cx) + (cx - bx) * (az - cz);
+                if (MathF.Abs(denom) < 1e-4f) continue;
+                float inv = 1f / denom;
+                float w0 = ((bz - cz) * (godotX - cx) + (cx - bx) * (godotZ - cz)) * inv;
+                float w1 = ((cz - az) * (godotX - cx) + (ax - cx) * (godotZ - cz)) * inv;
+                float w2 = 1f - w0 - w1;
+                if (w0 < -0.02f || w1 < -0.02f || w2 < -0.02f) continue;
+                float y = w0 * ay + w1 * by + w2 * cy;
+                float diff = MathF.Abs(y - refY);
+                if (diff <= maxDeltaY && diff < bestDiff)
+                {
+                    bestDiff = diff;
+                    bestAttr = tri.Attribute;
+                    bestY = y;
+                    found = true;
+                }
+            }
+        }
+        return found ? new Wild3StageSurfaceSample(bestAttr, bestY, true) : Wild3StageSurfaceSample.Miss;
     }
 }

@@ -3605,9 +3605,31 @@ public partial class StageSceneContracts : Node
                 envScene.Load("t01.bin", overrideSlice: 924);
                 if (!envScene.StageFogEnabled || envScene.StageFogDivisor != 40 || MathF.Abs(envScene.StageFogColor.R - 212f / 255f) > 0.02f || envScene.EventVm?.DefaultSceneAmbientColor != (1, 212, 193, 184, 40))
                     throw new InvalidOperationException($"Boot Hill (slice 924) live Block 1 fog mismatch: enabled={envScene.StageFogEnabled} div={envScene.StageFogDivisor} col={envScene.StageFogColor} vmDef={envScene.EventVm?.DefaultSceneAmbientColor}.");
+                // Retail "215" per-triangle footstep surface override (SCUS_972.03 0x00138BD0..0x00138C28) on Boot Hill boardwalk (attr=0x000C -> surf 3 -> row 2) vs default dirt (hw[30]=0).
+                if (envScene.ActiveSliceCollisionCells.Count == 0)
+                    throw new InvalidOperationException("Boot Hill ActiveSliceCollisionCells missing.");
+                Wild3StageSurfaceSample bhBoardwalk = Wild3StageField.SampleCollisionCells(envScene.ActiveSliceCollisionCells, 2889f, -1227.2f, 8.8f);
+                if (!bhBoardwalk.Hit || bhBoardwalk.Attribute != 0x000C || bhBoardwalk.SurfaceOverride != 3 || bhBoardwalk.ResolveFootstepSurfaceKind(envScene.CurrentStageEnvironment.SurfaceKind) != 2)
+                    throw new InvalidOperationException($"Boot Hill 215 boardwalk surface override mismatch: {bhBoardwalk}.");
+                if (envScene.Field?.Actors.TryGetValue("0", out Node3D? bhActor) == true)
+                {
+                    var envRc = GetNode<Runtime.RetailContent>("/root/RetailContent");
+                    bhActor.Position = new Vector3(2889f, bhBoardwalk.FloorY, -1227.2f);
+                    int overrideKind = envScene.ResolveActiveFootstepSurfaceKind();
+                    int overrideSfx = envScene.TriggerFieldFootstep(sprinting: false);
+                    int expA = envRc.Executable!.ResolveSurfaceFootstepSfx(2, false, 0);
+                    int expB = envRc.Executable!.ResolveSurfaceFootstepSfx(2, false, 1);
+                    if (overrideKind != 2 || (overrideSfx != expA && overrideSfx != expB))
+                        throw new InvalidOperationException($"Boot Hill boardwalk live footstep SFX mismatch: kind={overrideKind}, sfx=0x{overrideSfx:X4} (expected 0x{expA:X4}/0x{expB:X4}).");
+                }
                 envScene.Load("t03.bin", overrideSlice: 931);
                 if (!envScene.StageFogEnabled || envScene.StageFogDivisor != 36 || MathF.Abs(envScene.StageFogColor.B - 210f / 255f) > 0.02f)
                     throw new InvalidOperationException($"Baskar Colony (slice 931) live Block 1 fog mismatch: enabled={envScene.StageFogEnabled} div={envScene.StageFogDivisor} col={envScene.StageFogColor}.");
+                if (envScene.ActiveSliceCollisionCells.Count == 0)
+                    throw new InvalidOperationException("Baskar Colony ActiveSliceCollisionCells missing.");
+                Wild3StageSurfaceSample baskarSurf = Wild3StageField.SampleCollisionCells(envScene.ActiveSliceCollisionCells, 2753.3f, 746.7f, 0f);
+                if (!baskarSurf.Hit || baskarSurf.Attribute != 0x0018 || baskarSurf.SurfaceOverride != 6 || baskarSurf.ResolveFootstepSurfaceKind(envScene.CurrentStageEnvironment.SurfaceKind) != 5)
+                    throw new InvalidOperationException($"Baskar Colony 215 surface override mismatch: {baskarSurf}.");
                 envScene.Load("d01.bin", overrideSlice: 7);
                 if (envScene.StageFogEnabled || envScene.StageFloorNumber != 13 || envScene.CurrentStageEnvironment.CameraTargetOffsetY != -80)
                     throw new InvalidOperationException($"Gob's Hideout (slice 7) live Block 1 mismatch: fog={envScene.StageFogEnabled} floor={envScene.StageFloorNumber} targetY={envScene.CurrentStageEnvironment.CameraTargetOffsetY}.");

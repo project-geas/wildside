@@ -987,6 +987,31 @@ public sealed class Wild3Map
         return slot.Keyframes[seq.StartKeyframe + count - 1].TileIndex;
     }
 
+    /// <summary>
+    /// Decodes the active slice's own <c>"215"</c> collision walkmesh cells (<c>961/962</c> slices, <c>1,193,213</c>
+    /// collision triangles) with exact <see cref="Wild3StageCell.CollisionTriangles"/> and surface override attributes.
+    /// </summary>
+    public IReadOnlyList<Wild3StageCell> ReadSliceCollisionCells(Wild3MapSlice slice)
+    {
+        int limit = Math.Min(22, slice.Blocks.Count);
+        for (int bi = 0; bi < limit; bi++)
+        {
+            byte[] blk = Block(slice, bi);
+            if (blk.Length < 8) continue;
+            var packed = new Wild3PackedBlock(blk);
+            if (packed.TryExpand(out byte[] expanded, out _)
+                && expanded.Length >= 52
+                && expanded[0] == (byte)'2' && expanded[1] == (byte)'1' && expanded[2] == (byte)'5' && expanded[3] == 0)
+            {
+                return Wild3StageCell.Read(expanded, skipEmptyCells: true);
+            }
+        }
+        return [];
+    }
+
+    public IReadOnlyList<Wild3StageCell> ReadSliceCollisionCells(int sliceIndex) =>
+        sliceIndex >= 0 && sliceIndex < Slices.Count ? ReadSliceCollisionCells(Slices[sliceIndex]) : [];
+
     public Wild3StageEnvironment StageEnvironment(Wild3MapSlice slice)
     {
         if (slice.Blocks.Count <= 1) return Wild3StageEnvironment.Default;

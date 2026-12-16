@@ -971,13 +971,33 @@ public partial class StageScene : Node3D
     private int _footstepParity;
 
     /// <summary>
+    /// Resolves the active retail <c>SCUS_972.03 0x002F2520</c> footstep surface kind (<c>0..7</c>) matching
+    /// <c>0x00138BD0..0x00138C28</c>: per-triangle <c>"215"</c> surface override <c>SurfaceOverride - 1</c> when
+    /// standing on an overridden floor triangle (e.g. wooden boardwalks/stone steps), otherwise Block 1 <c>hw[30]</c>
+    /// (or surface <c>1</c> sand on Filgaia Overworld).
+    /// </summary>
+    public int ResolveActiveFootstepSurfaceKind()
+    {
+        if (InOverworld) return 1;
+        int stageDefault = CurrentStageEnvironment.SurfaceKind;
+        if (_field is not null && _field.Actors.TryGetValue("0", out Node3D? pNode))
+        {
+            Wild3StageSurfaceSample sample = ActiveSliceCollisionCells.Count > 0
+                ? Wild3StageField.SampleCollisionCells(ActiveSliceCollisionCells, pNode.Position.X, pNode.Position.Z, pNode.Position.Y)
+                : (StageField?.SampleCollisionSurface(pNode.Position.X, pNode.Position.Z, pNode.Position.Y) ?? Wild3StageSurfaceSample.Miss);
+            return sample.ResolveFootstepSurfaceKind(stageDefault);
+        }
+        return stageDefault;
+    }
+
+    /// <summary>
     /// Plays the active stage's retail <c>SCUS_972.03 0x002F2520</c> surface footstep <c>SShd</c> SFX (indexed by
-    /// <c>STG/STGMAP.BIN</c> block 1 <c>hw[30]</c>, or surface 1 sand on Filgaia Overworld) through <c>AudioDirector</c>.
+    /// per-triangle <c>"215"</c> override or <c>STG/STGMAP.BIN</c> block 1 <c>hw[30]</c>) through <c>AudioDirector</c>.
     /// </summary>
     public int TriggerFieldFootstep(bool sprinting)
     {
         if (_content.Executable is not { SurfaceFootsteps.Count: > 0 } exe) return 0;
-        int surface = InOverworld ? 1 : CurrentStageEnvironment.SurfaceKind;
+        int surface = ResolveActiveFootstepSurfaceKind();
         int sfxId = exe.ResolveSurfaceFootstepSfx(surface, sprinting, _footstepParity++);
         if (sfxId > 0)
         {
@@ -1010,6 +1030,8 @@ public partial class StageScene : Node3D
 
     /// <summary>The stage's own field: the ground the disc gives the stage and the places the disc names in it.</summary>
     public Wild3StageField? StageField { get; private set; }
+    /// <summary>Active slice's own <c>"215"</c> collision walkmesh cells decoded from <c>STG/STGMAP.BIN</c>.</summary>
+    public IReadOnlyList<Wild3StageCell> ActiveSliceCollisionCells { get; private set; } = [];
 
     /// <summary>
     /// The picture of the player character the disc holds for the stage: the stage's own picture
@@ -1166,12 +1188,14 @@ public partial class StageScene : Node3D
         StageFogEnabled = false;
         StageFogColor = Colors.Black;
         StageFogDivisor = 0;
+        _footstepParity = 0;
         AreaCells = 0;
         FieldMesh = null;
         AreaMeshes = [];
         AreaProps = [];
         AreaPropPlacements = [];
         StageField = null;
+        ActiveSliceCollisionCells = [];
         if (_content.Interpreter is not { } interpreter)
         {
             _notice.Text = _content.Failure;
@@ -1262,6 +1286,9 @@ public partial class StageScene : Node3D
             stageField = new Wild3StageField(region);
         }
         StageField = stageField;
+        ActiveSliceCollisionCells = !InOverworld && _map is { } colMap && StageSlice >= 0
+            ? colMap.ReadSliceCollisionCells(StageSlice)
+            : [];
 
         // The stage's own pictures: the disc holds the picture of the player character among
         // them, and the stage shows it as the player's own picture.
@@ -7021,6 +7048,12 @@ public partial class StageScene : Node3D
     private bool TrySampleRoomFloorY(float x, float z, float refY, out float floorY)
     {
         floorY = refY;
+        if (ActiveSliceCollisionCells.Count > 0
+            && Wild3StageField.SampleCollisionCells(ActiveSliceCollisionCells, x, z, refY, maxDeltaY: 34f) is { Hit: true } colHit)
+        {
+            floorY = colHit.FloorY;
+            return true;
+        }
         if (_roomFloorTris.Count == 0) return true;
         float bestDiff = float.MaxValue;
         bool found = false;
