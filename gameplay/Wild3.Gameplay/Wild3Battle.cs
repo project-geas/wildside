@@ -51,7 +51,18 @@ public enum Wild3BattleCommandKind
     Steal,
     Item,
     DraconicGunblaze,
+    VehicleAction,
 }
+
+/// <summary>Result of executing a retail Sandcraft (<c>94..105</c>) or Lombardia (<c>110..117</c>) vehicle combat action.</summary>
+public readonly record struct Wild3VehicleActionOutcome(
+    bool Succeeded,
+    int ActionId,
+    string Name,
+    int Magnitude,
+    bool IsHeal,
+    bool IsBuff,
+    string Summary);
 
 /// <summary>One party member's queued command for an RFX-ordered battle round.</summary>
 public readonly record struct Wild3QueuedCommand(int MemberIndex, Wild3BattleCommandKind Kind, int TargetIndex = 0, int Param = 0);
@@ -310,6 +321,8 @@ public sealed class Wild3Battle
     private readonly Dictionary<int, int> _synchronizedEnemyToAlly = [];
     private readonly HashSet<int> _fledEnemies = [];
     private readonly HashSet<int> _luckyShotKills = [];
+    private bool _sandcraftElementalAmmoCharged;
+    private bool _sandcraftHarpoonAnchored;
     private readonly Dictionary<int, ushort> _elementalKillBits = [];
 
     /// <summary>
@@ -817,6 +830,12 @@ public sealed class Wild3Battle
                     {
                         int dmg = PartyDraconicGunblaze(turnActor.Index, cmd.Param > 0 ? cmd.Param : 50);
                         if (dmg > 0) roundLog.Add($"Lombardia unleashed {skillLabel("Draconic Gunblaze")} across all foes for {dmg}!");
+                        break;
+                    }
+                    case Wild3BattleCommandKind.VehicleAction:
+                    {
+                        Wild3VehicleActionOutcome vRes = ExecuteVehicleAction(turnActor.Index, cmd.Param, enemyTarget);
+                        if (vRes.Succeeded) roundLog.Add(vRes.Summary);
                         break;
                     }
                 }
@@ -2219,6 +2238,238 @@ public sealed class Wild3Battle
     /// </summary>
 
     /// <summary>Unleashes Lombardia's signature aerial <c>Draconic Gunblaze</c> (50 FP) across all living enemies during <see cref="IsLombardiaBattle"/>.</summary>
+    /// <summary>
+    /// Returns the retail <c>SCUS_972.03 0x00468950</c> vehicle combat action IDs available to <paramref name="memberIndex"/>:
+    /// Sandcraft crew station actions (<c>94..96</c> Helm, <c>97..99</c> Harpoon, <c>100..102</c> Main Cannon,
+    /// <c>103..105</c> Support/Engineer) or Lombardia aerial actions (<c>110..117</c>).
+    /// </summary>
+    public IReadOnlyList<int> AvailableVehicleActions(int memberIndex)
+    {
+        if (IsSandcraftBattle)
+        {
+            return (Math.Max(0, memberIndex) % 4) switch
+            {
+                0 => [94, 95, 96],
+                1 => [97, 98, 99],
+                2 => [100, 101, 102],
+                _ => [103, 104, 105],
+            };
+        }
+        if (IsLombardiaBattle)
+            return [110, 111, 112, 113, 114, 115, 116, 117];
+        return [];
+    }
+
+    /// <summary>
+    /// Executes one of the 12 retail Sandcraft actions (<c>94..105</c>) or 8 Lombardia aerial actions (<c>110..117</c>)
+    /// decoded from <c>SCUS_972.03 0x00468950</c> &amp; <c>0x002D9E10</c>.
+    /// </summary>
+    public Wild3VehicleActionOutcome ExecuteVehicleAction(int memberIndex, int actionId, int enemyIndex = 0)
+    {
+        if (memberIndex < 0 || memberIndex >= World.Party.Count)
+            return new Wild3VehicleActionOutcome(false, actionId, $"Action #{actionId}", 0, false, false, "Invalid crew member.");
+        bool isSandcraftAct = actionId is >= 94 and <= 105;
+        bool isLombardiaAct = actionId is >= 110 and <= 117;
+        if ((isSandcraftAct && !IsSandcraftBattle) || (isLombardiaAct && !IsLombardiaBattle) || (!isSandcraftAct && !isLombardiaAct))
+            return new Wild3VehicleActionOutcome(false, actionId, $"Action #{actionId}", 0, false, false, "Vehicle action unavailable.");
+
+        Wild3PartyMember actor = World.Party[memberIndex];
+        Wild3ActionRecord? rec = GetActionRecord(actionId);
+        int fpCost = rec?.FpMin ?? 0;
+        if (actionId == 117) fpCost = Math.Max(1, actor.Fp);
+        string name = _catalog is { SkillNames: { } sn } && actionId < sn.Count && sn[actionId].Length > 0
+            ? sn[actionId]
+            : $"Action #{actionId}";
+        if (!TryResolvePartyMember(memberIndex, out _, fpCost))
+            return new Wild3VehicleActionOutcome(false, actionId, name, 0, false, false, $"{actor.Name} needs {fpCost} FP for {name}!");
+
+        int targetIdx = enemyIndex >= 0 && enemyIndex < _enemies.Count && _enemies[enemyIndex].Alive
+            ? enemyIndex
+            : FirstLivingEnemyIndex();
+
+        switch (actionId)
+        {
+            // Sandcraft Helm (94..96)
+            case 94:
+                actor.Fp -= fpCost;
+                for (int i = 0; i < World.Party.Count; i++) if (World.Party[i].Hp > 0) _hasted.Add(i);
+                Turn++;
+                return new Wild3VehicleActionOutcome(true, actionId, name, 0, false, true, $"{actor.Name} maneuvers the Sandcraft — crew speed boosted!");
+            case 95:
+                actor.Fp -= fpCost;
+                foreach (Wild3Enemy e in _enemies) if (e.Alive) e.AttackHalved = true;
+                Turn++;
+                return new Wild3VehicleActionOutcome(true, actionId, name, 0, false, true, $"{actor.Name} fires Flash Bomb — enemy offense weakened!");
+            case 96:
+            {
+                actor.Fp -= fpCost;
+                for (int i = 0; i < World.Party.Count; i++) if (World.Party[i].Hp > 0) _hyper.Add(i);
+                int dmg = DealVehicleDamage(memberIndex, targetIdx, 1.4f, SandcraftAttackBonus(memberIndex), allEnemies: false, actionId);
+                return new Wild3VehicleActionOutcome(true, actionId, name, dmg, false, false, $"{actor.Name} executes Feint & Pursue for {dmg} (crew ATK up)!");
+            }
+            // Sandcraft Harpoon (97..99)
+            case 97:
+            {
+                actor.Fp -= fpCost;
+                _sandcraftHarpoonAnchored = true;
+                int dmg = DealVehicleDamage(memberIndex, targetIdx, 1.3f, SandcraftAttackBonus(memberIndex), allEnemies: false, actionId);
+                if (targetIdx >= 0 && _enemies[targetIdx].Alive) _enemies[targetIdx].SpeedHalved = true;
+                return new Wild3VehicleActionOutcome(true, actionId, name, dmg, false, false, $"{actor.Name} fires Harpoon for {dmg} and anchors target!");
+            }
+            case 98:
+            {
+                actor.Fp -= fpCost;
+                float mult = _sandcraftHarpoonAnchored ? 1.8f : 1.1f;
+                _sandcraftHarpoonAnchored = false;
+                int dmg = DealVehicleDamage(memberIndex, targetIdx, mult, SandcraftAttackBonus(memberIndex), allEnemies: false, actionId);
+                if (targetIdx >= 0 && _enemies[targetIdx].Alive) _enemies[targetIdx].DefenseHalved = true;
+                return new Wild3VehicleActionOutcome(true, actionId, name, dmg, false, false, $"{actor.Name} retracts Harpoon for {dmg} (enemy DEF down)!");
+            }
+            case 99:
+            {
+                actor.Fp -= fpCost;
+                int dmg = DealVehicleDamage(memberIndex, targetIdx, 2.2f, SandcraftAttackBonus(memberIndex), allEnemies: false, actionId);
+                if (targetIdx >= 0 && _enemies[targetIdx].Alive) _enemies[targetIdx].DefenseHalved = true;
+                return new Wild3VehicleActionOutcome(true, actionId, name, dmg, false, false, $"{actor.Name} unleashes Harpoon Barrage for {dmg}!");
+            }
+            // Sandcraft Main Cannon (100..102)
+            case 100:
+            {
+                actor.Fp -= fpCost;
+                float mult = _sandcraftElementalAmmoCharged ? 2.4f : 1.6f;
+                _sandcraftElementalAmmoCharged = false;
+                int dmg = DealVehicleDamage(memberIndex, targetIdx, mult, SandcraftAttackBonus(memberIndex), allEnemies: false, actionId);
+                return new Wild3VehicleActionOutcome(true, actionId, name, dmg, false, false, $"{actor.Name} fires Main Gun for {dmg}!");
+            }
+            case 101:
+                actor.Fp -= fpCost;
+                _sandcraftElementalAmmoCharged = true;
+                Turn++;
+                return new Wild3VehicleActionOutcome(true, actionId, name, 0, false, true, $"{actor.Name} loads Elemental Ammo (next cannon 1.5x power)!");
+            case 102:
+            {
+                actor.Fp -= fpCost;
+                float mult = _sandcraftElementalAmmoCharged ? 2.6f : 1.9f;
+                _sandcraftElementalAmmoCharged = false;
+                int dmg = DealVehicleDamage(memberIndex, targetIdx, mult, SandcraftAttackBonus(memberIndex), allEnemies: true, actionId);
+                return new Wild3VehicleActionOutcome(true, actionId, name, dmg, false, false, $"{actor.Name} fires Full Salvo across all foes for {dmg}!");
+            }
+            // Sandcraft Engineer / Support (103..105)
+            case 103:
+                actor.Fp -= fpCost;
+                foreach (Wild3PartyMember m in World.Party) if (m.Hp > 0) m.Bullets = m.MaxBullets;
+                Turn++;
+                return new Wild3VehicleActionOutcome(true, actionId, name, 0, false, true, $"{actor.Name} reloads all Sandcraft ammunition!");
+            case 104:
+                actor.Fp -= fpCost;
+                PartyProtected = true;
+                for (int i = 0; i < World.Party.Count; i++) if (World.Party[i].Hp > 0) _hasted.Add(i);
+                Turn++;
+                return new Wild3VehicleActionOutcome(true, actionId, name, 0, false, true, $"{actor.Name} assists piloting (Protect + Haste)!");
+            case 105:
+            {
+                actor.Fp -= fpCost;
+                int totalHeal = 0;
+                int bonus = SandcraftDefenseBonus(memberIndex);
+                foreach (Wild3PartyMember m in World.Party)
+                {
+                    if (m.Hp <= 0) continue;
+                    int heal = Math.Max(1, m.MaxHp * 40 / 100 + bonus);
+                    int before = m.Hp;
+                    m.Hp = Math.Min(m.MaxHp, m.Hp + heal);
+                    totalHeal += m.Hp - before;
+                }
+                Turn++;
+                return new Wild3VehicleActionOutcome(true, actionId, name, totalHeal, true, false, $"{actor.Name} repairs the Sandcraft (+{totalHeal} HP)!");
+            }
+            // Lombardia Aerial Actions (110..117)
+            case 110:
+            {
+                actor.Fp = Math.Min(100, actor.Fp + 12);
+                int dmg = DealVehicleDamage(memberIndex, targetIdx, 1.5f, World.LombardiaLevel * 12, allEnemies: false, actionId);
+                return new Wild3VehicleActionOutcome(true, actionId, name, dmg, false, false, $"Lombardia strikes with {name} for {dmg}!");
+            }
+            case 111:
+                PartyGuard(memberIndex);
+                return new Wild3VehicleActionOutcome(true, actionId, name, 0, false, true, $"Lombardia defends (+20 FP)!");
+            case 112:
+                actor.Fp -= fpCost;
+                PartyShielded = true;
+                Turn++;
+                return new Wild3VehicleActionOutcome(true, actionId, name, 0, false, true, $"Lombardia activates {name} (Magic Defense UP)!");
+            case 113:
+                actor.Fp -= fpCost;
+                PartyProtected = true;
+                Turn++;
+                return new Wild3VehicleActionOutcome(true, actionId, name, 0, false, true, $"Lombardia activates {name} (Physical Defense UP)!");
+            case 114:
+            {
+                actor.Fp = Math.Min(100, actor.Fp + 8);
+                int dmg = DealVehicleDamage(memberIndex, targetIdx, 2.0f, World.LombardiaLevel * 16, allEnemies: false, actionId);
+                return new Wild3VehicleActionOutcome(true, actionId, name, dmg, false, false, $"Lombardia launches {name} for {dmg}!");
+            }
+            case 115:
+                actor.Fp -= fpCost;
+                for (int i = 0; i < World.Party.Count; i++) if (World.Party[i].Hp > 0) _hyper.Add(i);
+                Turn++;
+                return new Wild3VehicleActionOutcome(true, actionId, name, 0, false, true, $"Lombardia roars {name} (Attack UP)!");
+            case 116:
+            {
+                actor.Fp -= fpCost;
+                int totalHeal = 0;
+                foreach (Wild3PartyMember m in World.Party)
+                {
+                    if (m.Hp <= 0) continue;
+                    int heal = Math.Max(1, m.MaxHp * 35 / 100 + World.LombardiaLevel * 15);
+                    int before = m.Hp;
+                    m.Hp = Math.Min(m.MaxHp, m.Hp + heal);
+                    totalHeal += m.Hp - before;
+                }
+                Turn++;
+                return new Wild3VehicleActionOutcome(true, actionId, name, totalHeal, true, false, $"Lombardia casts {name} (+{totalHeal} HP)!");
+            }
+            case 117:
+            {
+                int dmg = PartyDraconicGunblaze(memberIndex, fpCost);
+                return new Wild3VehicleActionOutcome(dmg > 0, actionId, name, dmg, false, false,
+                    dmg > 0 ? $"Lombardia unleashes {name} ({fpCost} FP) for {dmg}!" : $"{actor.Name} needs FP for {name}!");
+            }
+        }
+        return new Wild3VehicleActionOutcome(false, actionId, name, 0, false, false, "Unsupported vehicle action.");
+    }
+
+    private int DealVehicleDamage(int memberIndex, int targetIdx, float multiplier, int vehicleBonus, bool allEnemies, int actionId)
+    {
+        Wild3PartyMember actor = World.Party[memberIndex];
+        Wild3MediumBonus med = MediumBonus(actor);
+        int baseAtk = actor.Attack + actor.Level * 2 + med.Atp + vehicleBonus + 20;
+        int total = 0;
+        for (int ei = 0; ei < _enemies.Count; ei++)
+        {
+            if (!_enemies[ei].Alive) continue;
+            if (!allEnemies && ei != targetIdx) continue;
+            Wild3Enemy enemy = _enemies[ei];
+            int effDef = (enemy.DefenseHalved ? enemy.Defense / 2 : enemy.Defense) / 2;
+            int raw = Math.Max(1, (int)MathF.Round((baseAtk * AttackPower - effDef) * multiplier));
+            int dmg = Math.Max(1, raw * (85 + _random.Next(31)) / 100);
+            enemy.Hp = Math.Max(0, enemy.Hp - dmg);
+            total += dmg;
+            enemy.LastAttackerMemberIndex = memberIndex;
+        }
+        TotalDamageDealt += total;
+        ClearLastEnemyCounter();
+        for (int ei = 0; ei < _enemies.Count; ei++)
+        {
+            if (!_enemies[ei].Alive) continue;
+            if (!allEnemies && ei != targetIdx) continue;
+            if (TryTriggerEnemyCounter(ei, memberIndex, incomingCategory: 0, Wild3Element.None, incomingActionId: actionId, hitLanded: total > 0) > 0 || LastEnemyCounterActionId >= 0)
+                break;
+        }
+        Turn++;
+        EvaluateOutcome();
+        return total;
+    }
+
     public int PartyDraconicGunblaze(int memberIndex, int fpCost = 50)
     {
         if (!IsLombardiaBattle || !TryResolvePartyMember(memberIndex, out Wild3PartyMember actor, fpCost)) return 0;

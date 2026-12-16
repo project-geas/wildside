@@ -2456,6 +2456,39 @@ public partial class StageContracts : Node
                     throw new InvalidOperationException($"ActionRecord 25 SShd synthesized only {act25Pcm.Length} bytes.");
             }
 
+            // Retail Sandcraft (94..105) & Lombardia (110..117) vehicle combat actions (SCUS_972.03 0x00468950 & 0x002D9E10).
+            {
+                var vWorld = new Wild3World(Wild3World.RetailFlagCount);
+                arcCatalog.EnsureDefaultParty(vWorld);
+                foreach (Wild3PartyMember pm in vWorld.Party) { pm.Fp = 100; pm.Hp = Math.Max(1, pm.MaxHp / 2); }
+                vWorld.UnlockTransport(Wild3Transport.Sandcraft);
+                vWorld.SetTransport(Wild3Transport.Sandcraft);
+                var scFoe = new Wild3Enemy("Sand Worm", 5000, 30, 10, 100, 100, level: 20);
+                var scBtl = new Wild3Battle(0, vWorld, [scFoe], actions: executable.Actions, catalog: arcCatalog);
+                foreach (Wild3PartyMember pm in vWorld.Party) pm.Fp = 100;
+                if (scBtl.AvailableVehicleActions(0).Count != 3 || scBtl.AvailableVehicleActions(2)[0] != 100 || scBtl.AvailableVehicleActions(3)[2] != 105)
+                    throw new InvalidOperationException("Sandcraft crew station action sets did not match retail 94..105.");
+                Wild3VehicleActionOutcome charge = scBtl.ExecuteVehicleAction(2, 101, 0); // Prepare elemental ammo
+                Wild3VehicleActionOutcome cannon = scBtl.ExecuteVehicleAction(2, 100, 0); // Fire main gun (1.5x charged)
+                Wild3VehicleActionOutcome repair = scBtl.ExecuteVehicleAction(3, 105, 0); // Repair craft
+                if (!charge.Succeeded || !cannon.Succeeded || cannon.Magnitude <= 0 || !repair.Succeeded || repair.Magnitude <= 0)
+                    throw new InvalidOperationException($"Sandcraft vehicle combat actions failed: charge={charge.Succeeded}, cannon={cannon.Magnitude}, repair={repair.Magnitude}.");
+
+                vWorld.UnlockTransport(Wild3Transport.Lombardia);
+                vWorld.SetTransport(Wild3Transport.Lombardia);
+                foreach (Wild3PartyMember pm in vWorld.Party) pm.Fp = 100;
+                var skyFoe = new Wild3Enemy("Sky Dragon", 8000, 40, 15, 200, 200, level: 35);
+                var skyBtl = new Wild3Battle(0, vWorld, [skyFoe], actions: executable.Actions, catalog: arcCatalog);
+                foreach (Wild3PartyMember pm in vWorld.Party) pm.Fp = 100;
+                if (skyBtl.AvailableVehicleActions(0).Count != 8 || skyBtl.AvailableVehicleActions(0)[0] != 110 || skyBtl.AvailableVehicleActions(0)[^1] != 117)
+                    throw new InvalidOperationException("Lombardia aerial action set did not match retail 110..117.");
+                Wild3VehicleActionOutcome shell = skyBtl.ExecuteVehicleAction(0, 113, 0);   // Epidermal Shell
+                Wild3VehicleActionOutcome missile = skyBtl.ExecuteVehicleAction(0, 114, 0); // Missile Might
+                Wild3VehicleActionOutcome blaster = skyBtl.ExecuteVehicleAction(0, 117, 0); // Draconic Gun Blaster
+                if (!shell.Succeeded || !skyBtl.PartyProtected || !missile.Succeeded || missile.Magnitude <= 0 || !blaster.Succeeded || blaster.Magnitude <= 0)
+                    throw new InvalidOperationException($"Lombardia aerial actions failed: shell={shell.Succeeded}, missile={missile.Magnitude}, blaster={blaster.Magnitude}.");
+            }
+
             GD.Print($"STAGE_CONTRACTS_OK: {stages.Count} stage modules and the event data header read from the installed disc; "
                 + $"{scriptHeaders.Count} script headers and {programGroups.Count} programs; "
                 + $"{eventData.Images.Count} stage images; the first holds {worldScript.Instructions.Count} instructions and {eventImage.Records.Count} records, {withText} of them with the game's own text; "
