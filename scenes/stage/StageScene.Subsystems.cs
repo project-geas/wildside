@@ -230,6 +230,7 @@ public partial class StageScene
             case 4:
                 _audio?.StopMusic();
                 _subsystemStatus = "Stopped BGM playback.";
+                PlayRetailUiSfx(Wild3Executable.UiCancelSfxId);
                 RefreshSubsystemOverlay();
                 return true;
             case 5:
@@ -251,6 +252,7 @@ public partial class StageScene
                 {
                     _subsystemVitalizeFirst = -1;
                     _subsystemStatus = "Cleared first Medium selection.";
+                    PlayRetailUiSfx(Wild3Executable.UiCancelSfxId);
                     RefreshSubsystemOverlay();
                     return true;
                 }
@@ -392,6 +394,7 @@ public partial class StageScene
             return true;
         }
         _subsystemStatus = $"BGM Track #{trackId:D2} unavailable in current environment.";
+        PlayRetailUiSfx(Wild3Executable.UiErrorSfxId);
         RefreshSubsystemOverlay();
         return false;
     }
@@ -404,7 +407,7 @@ public partial class StageScene
         if (_subsystemMode == 0)
         {
             int cost = _content.World.BuySandcraftPart(exe, part.Id);
-            if (cost >= 0)
+            if (cost > 0)
             {
                 _content.World.SyncSandcraftPartStats(exe);
                 _subsystemStatus = $"Developed {part.Name} for {cost} Dragon Fossil(s)!";
@@ -412,9 +415,31 @@ public partial class StageScene
                 RefreshSubsystemOverlay();
                 return true;
             }
-            _subsystemStatus = $"Cannot develop {part.Name} (need {part.DragonFossilCost} Dragon Fossils).";
+            bool alreadyOwned = part.Id < 32 && _content.World.GetSandcraftPartCount(part.Id) > 0;
+            _subsystemStatus = alreadyOwned
+                ? $"{part.Name} is already developed."
+                : $"Cannot develop {part.Name} (need {part.DragonFossilCost} Dragon Fossils).";
+            PlayRetailUiSfx(Wild3Executable.UiErrorSfxId);
             RefreshSubsystemOverlay();
             return false;
+        }
+        if (part.Category == Wild3SandcraftCategory.ElementalShell && part.Id is >= 32 and < 40)
+        {
+            int shellIdx = part.Id - 32;
+            if (_content.World.GetSandcraftShellCount(shellIdx) <= 0)
+            {
+                _subsystemStatus = $"{part.Name} is not yet developed (switch to Parts Research).";
+                PlayRetailUiSfx(Wild3Executable.UiErrorSfxId);
+                RefreshSubsystemOverlay();
+                return false;
+            }
+            _content.World.SelectSandcraftShell(shellIdx);
+            string sLabel = exe.SandcraftElementalShellLabels.Count > shellIdx && exe.SandcraftElementalShellLabels[shellIdx].Length > 0
+                ? exe.SandcraftElementalShellLabels[shellIdx] : part.Name;
+            _subsystemStatus = $"Selected {sLabel} for Main Cannon!";
+            PlayRetailUiSfx(Wild3Executable.UiConfirmSfxId);
+            RefreshSubsystemOverlay();
+            return true;
         }
         bool equipped = _content.World.EquipSandcraftPart(exe, part.Id, rejectOverweight: true);
         if (equipped)
@@ -431,6 +456,7 @@ public partial class StageScene
                 : over
                     ? $"Overweight! Load {w}/{eng} exceeds Engine Output."
                     : $"Cannot equip {part.Name}.";
+            PlayRetailUiSfx(Wild3Executable.UiErrorSfxId);
         }
         RefreshSubsystemOverlay();
         return equipped;
@@ -443,6 +469,7 @@ public partial class StageScene
         if (_content.World.IsMediumGolden(idx))
         {
             _subsystemStatus = $"{name} is already awakened to Gold.";
+            PlayRetailUiSfx(Wild3Executable.UiErrorSfxId);
             RefreshSubsystemOverlay();
             return false;
         }
@@ -465,6 +492,7 @@ public partial class StageScene
         if (!_content.World.TryVitalizeMediumPair(first, idx))
         {
             _subsystemStatus = "Cannot vitalize that Medium pair.";
+            PlayRetailUiSfx(Wild3Executable.UiErrorSfxId);
             RefreshSubsystemOverlay();
             return false;
         }
@@ -483,12 +511,14 @@ public partial class StageScene
         if (!league.Unlocked)
         {
             _subsystemStatus = $"{league.Name} is locked (requires Flag {league.UnlockFlag}).";
+            PlayRetailUiSfx(Wild3Executable.UiErrorSfxId);
             RefreshSubsystemOverlay();
             return false;
         }
         if (!league.CanAfford)
         {
             _subsystemStatus = $"Not enough Gella for {league.Name} (need {league.Fee}G).";
+            PlayRetailUiSfx(Wild3Executable.UiErrorSfxId);
             RefreshSubsystemOverlay();
             return false;
         }
@@ -511,6 +541,7 @@ public partial class StageScene
         if (_subsystemSelection == _subsystemTrainOrigin)
         {
             _subsystemStatus = "You are already at this station.";
+            PlayRetailUiSfx(Wild3Executable.UiErrorSfxId);
             RefreshSubsystemOverlay();
             return false;
         }
@@ -518,6 +549,7 @@ public partial class StageScene
         if (!_content.World.IsTrainStationUnlocked(exe, _subsystemSelection))
         {
             _subsystemStatus = $"{dest.Name} is not yet unlocked.";
+            PlayRetailUiSfx(Wild3Executable.UiErrorSfxId);
             RefreshSubsystemOverlay();
             return false;
         }
@@ -526,6 +558,7 @@ public partial class StageScene
         if (fare <= 0 || _content.World.Gella < fare)
         {
             _subsystemStatus = $"Not enough Gella for {dest.Name} (need {fare}G).";
+            PlayRetailUiSfx(Wild3Executable.UiErrorSfxId);
             RefreshSubsystemOverlay();
             return false;
         }
@@ -549,6 +582,7 @@ public partial class StageScene
         if (_content.World.UnlockedExExtras.HasFlag(extra))
         {
             _subsystemStatus = $"{extra} is already unlocked.";
+            PlayRetailUiSfx(Wild3Executable.UiErrorSfxId);
             RefreshSubsystemOverlay();
             return false;
         }
@@ -696,7 +730,7 @@ public partial class StageScene
                     }
                 }
                 lines.Add("");
-                lines.Add("[Up/Dn] Stat  [Lt/Rt] Drifter  [O] Tune Up  [Sq] Refund All  [Tri] Exit");
+                lines.Add("[Up/Dn] Stat  [Lt/Rt] Drifter  [O] Tune Up  [Sq] Initialize Upgrade  [Tri] Exit");
                 break;
             }
 
@@ -735,7 +769,8 @@ public partial class StageScene
                         string mark = i == _subsystemSelection ? ">" : " ";
                         int owned = _content.World.GetSandcraftPartCount(p.Id);
                         bool eq = _content.World.GetEquippedSandcraftPart(p.Category) == p.Id;
-                        string tag = eq ? "[EQ]" : (owned > 0 ? $"x{owned}" : " -- ");
+                        bool activeShell = p.Category == Wild3SandcraftCategory.ElementalShell && owned > 0 && p.Id - 32 == _content.World.SelectedSandcraftShellIndex;
+                        string tag = eq ? "[EQ]" : (activeShell ? $"*x{owned}" : (owned > 0 ? $"x{owned}" : " -- "));
                         lines.Add($"{mark} {p.Name,-22} {p.Category,-10} {tag,-4} Cost:{p.DragonFossilCost,2}F  WGT:{p.Weight,3}  OUT:{p.EngineOutput,3}");
                     }
                     if (_subsystemSelection >= 0 && _subsystemSelection < exe.SandcraftParts.Count)

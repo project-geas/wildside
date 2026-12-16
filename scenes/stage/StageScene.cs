@@ -6776,7 +6776,13 @@ public partial class StageScene : Node3D
         _encounterPasses = 0;
         RefreshEcnHud();
         int btlBgmReg = _content.World.ScriptRegisters[Wild3World.BattleBgmRegister];
-        if (btlBgmReg == 0 || (btlBgmReg & 0xFF) != 255) _audio?.SuspendMusic();
+        _suspendedStageBgmTrack = -1;
+        if (btlBgmReg == 0 || (btlBgmReg & 0xFF) != 255)
+        {
+            if (_audio is { MusicKey: { Length: > 4 } mk } && mk.StartsWith("bgm:", StringComparison.Ordinal) && int.TryParse(mk.AsSpan(4), out int curTrk))
+                _suspendedStageBgmTrack = curTrk;
+            _audio?.SuspendMusic();
+        }
         if (_compassPanel is not null) _compassPanel.Visible = false;
         if (_ecnLabel is not null) _ecnLabel.Visible = false;
         // the field's last picture, which the battle opens by shattering (skip dummy texture fetch in headless mode)
@@ -6955,22 +6961,27 @@ public partial class StageScene : Node3D
         return changes;
     }
 
+    private int _suspendedStageBgmTrack = -1;
+
     private void ResumeStageMusicAfterBattle()
     {
         // SCUS_972.03 0x00164B30..0x00164B84: clear Flag[2043], honor Flag[2036] suppress, and restore V[110] stage BGM.
+        int suspendedTrack = _suspendedStageBgmTrack;
+        _suspendedStageBgmTrack = -1;
         int restoreTrack = _content.World.ConsumeStageBgmRestoreAfterBattle();
         if (restoreTrack < 0)
         {
             _audio?.DiscardSuspendedMusic();
+            if (_audio is { } a && a.MusicKey == $"bgm:{Wild3BgmArchive.VictoryTrack}")
+                a.StopMusic();
             return;
         }
         if (restoreTrack > 0)
         {
             _content.World.UnlockMusicBoxTrack(restoreTrack);
-            if (_audio is { MusicSuspended: true } && _audio.MusicKey == $"bgm:{restoreTrack}")
+            if (_audio is { MusicSuspended: true } && suspendedTrack == restoreTrack)
             {
-                _audio.ResumeMusic();
-                _audio.FadeMusic(_content.EffectiveBgmVolumeLinear, ticks: 1);
+                _audio.ResumeMusic(_content.EffectiveBgmVolumeLinear, ticks: 1);
                 _audio.AdvancePresentation();
                 return;
             }
@@ -6983,8 +6994,7 @@ public partial class StageScene : Node3D
         }
         if (_audio is { MusicSuspended: true })
         {
-            _audio.ResumeMusic();
-            _audio.FadeMusic(_content.EffectiveBgmVolumeLinear, ticks: 1);
+            _audio.ResumeMusic(_content.EffectiveBgmVolumeLinear, ticks: 1);
             _audio.AdvancePresentation();
         }
     }
