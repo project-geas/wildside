@@ -2578,6 +2578,29 @@ public partial class StageScene
             SyncFieldAvatarAppearance();
             return;
         }
+        if ((stage == "d06.bin" && hook == 4) || (stage == "d11.bin" && hook == 6)
+            || (stage == "d15.bin" && hook == 7) || (stage == "d23.bin" && hook == 19)
+            || (stage == "d25.bin" && hook == 5) || (stage == "d26.bin" && hook == 3))
+        {
+            // STG/STGEVTP.BIN shared carry/mount state query (0x00664590 == 1 || 2) -> V[0].
+            bool mounted = InOverworld && _content.World.ActiveTransport != Wild3Transport.Foot;
+            WriteScriptRegister(0, mounted ? 1 : 0);
+            return;
+        }
+        if ((stage == "d06.bin" && hook == 21) || (stage == "d16.bin" && hook == 17)
+            || (stage == "d18.bin" && hook == 28) || (stage == "d20.bin" && hook == 33))
+        {
+            // STG/STGEVTP.BIN shared hide/disable actor V[1] (d06:21 0x8b3d20, d16:17 0x8b2c90, d18:28 0x8b7ad0, d20:33 0x8b58c0).
+            HandleScriptActorVisible(a1, false);
+            return;
+        }
+        if ((stage == "d07.bin" && hook == 8) || (stage == "d26.bin" && hook == 10)
+            || (stage == "d33.bin" && hook == 19) || (stage == "e04.bin" && hook == 4))
+        {
+            // STG/STGEVTP.BIN shared toggle actor V[0] flag 0x4000 by V[1] != 0 (d07:8 0x8b13c0, d26:10 0x8b2b50, d33:19 0x8b3e00, e04:4 0x8b1270).
+            HandleScriptActorVisible(ReadScriptRegister(0), a1 != 0);
+            return;
+        }
         if (stage == "d06.bin")
         {
             if (hook == 5)
@@ -2590,6 +2613,11 @@ public partial class StageScene
                 // STG/STGEVTP.BIN d06.bin hook 19 (0x8b3190 -> 0x12eb10..0x12ecb0): clear field camera shake & screen effects.
                 _eventVm?.SetCameraShake(0, 0f);
             }
+            else if (hook == 23)
+            {
+                // STG/STGEVTP.BIN d06.bin hook 23 (0x8b3e60 -> 0x163e90): clear all 256 stage actor active flags (+124=0).
+                _eventVm?.SetEventPauseFlag(false);
+            }
             else if (hook == 31)
             {
                 // STG/STGEVTP.BIN d06.bin hook 31 (0x8b79c0): if CurrentMapSlice == 49 -> V[25] = 0.
@@ -2599,7 +2627,15 @@ public partial class StageScene
         }
         if (stage == "d07.bin")
         {
-            if (hook == 5)
+            if (hook == 4)
+            {
+                // STG/STGEVTP.BIN d07.bin hook 4 (0x8b0c70): if Flag[51]!=0 position actor 111 at PS2 Y=-210.0f, else hide at -5000.0f.
+                bool open51 = _content.World[51] != 0;
+                HandleScriptActorVisible(111, open51);
+                if (open51 && _scriptActors.TryGetValue(111, out Node3D? actor111))
+                    actor111.Position = new Vector3(actor111.Position.X, 210f, actor111.Position.Z);
+            }
+            else if (hook == 5)
             {
                 // STG/STGEVTP.BIN d07.bin hook 5 (0x8b0cf0): player PS2 Y < 700.0 -> ACC (1 if below 700, else 0).
                 bool below = _field is not null && _field.Actors.TryGetValue("0", out Node3D? p) && -p.Position.Y < 700f;
@@ -2771,15 +2807,6 @@ public partial class StageScene
                 bool leftOrCancel = Input.IsActionPressed("ps_left") || Input.IsActionPressed("ui_left");
                 _eventVm?.SetAccumulator(leftOrCancel ? 1 : 0);
             }
-            return;
-        }
-        if ((stage == "d06.bin" && hook == 4) || (stage == "d11.bin" && hook == 6)
-            || (stage == "d15.bin" && hook == 7) || (stage == "d23.bin" && hook == 19)
-            || (stage == "d25.bin" && hook == 5) || (stage == "d26.bin" && hook == 3))
-        {
-            // STG/STGEVTP.BIN shared carry/mount state query (0x00664590 == 1 || 2) -> V[0].
-            bool mounted = InOverworld && _content.World.ActiveTransport != Wild3Transport.Foot;
-            WriteScriptRegister(0, mounted ? 1 : 0);
             return;
         }
         if (stage == "d12.bin")
@@ -3222,6 +3249,19 @@ public partial class StageScene
                 // STG/STGEVTP.BIN d25.bin hook 7 (0x8b2560): player movement state byte (328(player)) -> ACC.
                 _eventVm?.SetAccumulator(PlayerFieldMotionStateByte());
             }
+            else if (hook == 8)
+            {
+                // STG/STGEVTP.BIN d25.bin hook 8 (0x8b2570 -> 0x12eb10..0x12ecb0): clear field camera shake & screen effects.
+                _eventVm?.SetCameraShake(0, 0f);
+                _eventVm?.SetEventPauseFlag(false);
+            }
+            return;
+        }
+        if (stage == "d31.bin" && hook == 6)
+        {
+            // STG/STGEVTP.BIN d31.bin hook 6 (0x8b13c0 -> 0x12eb10..0x12ecb0): clear field camera shake & screen effects.
+            _eventVm?.SetCameraShake(0, 0f);
+            _eventVm?.SetEventPauseFlag(false);
             return;
         }
         if (stage == "d19.bin" && hook == 14)
@@ -3464,6 +3504,15 @@ public partial class StageScene
                 // STG/STGEVTP.BIN d40.bin hook 3: ground Abyss actor 121 to Y = 0.0f.
                 if (_scriptActors.TryGetValue(121, out Node3D? actor121))
                     actor121.Position = new Vector3(actor121.Position.X, 0f, actor121.Position.Z);
+            }
+            else if (hook == 9)
+            {
+                // STG/STGEVTP.BIN d40.bin hook 9 (0x8b02b0 -> 0x1774a0): Abyss BGM selector (101 boss/deep when V[29]!=0, else 96).
+                int bgmTrack = ReadScriptRegister(29) != 0 ? 101 : 96;
+                WriteScriptRegister(Wild3World.StageBgmRegister, bgmTrack);
+                _content.World.UnlockMusicBoxTrack(bgmTrack);
+                if (_audio is not null && _content.LoadBgmTrack(bgmTrack, maxSeconds: 0) is { } abyssBgm)
+                    _audio.PlayMusic(abyssBgm, $"bgm:{bgmTrack}", _content.EffectiveBgmVolumeLinear);
             }
             else if (hook == 11)
             {
