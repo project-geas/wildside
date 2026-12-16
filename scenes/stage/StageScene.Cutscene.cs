@@ -2291,6 +2291,12 @@ public partial class StageScene
                 WriteScriptRegister(37, _encounterRandom.Next(14400) + 5600);
                 WriteScriptRegister(38, _encounterRandom.Next(14400) + 5600);
             }
+            else if (hook == 21)
+            {
+                // STG/STGEVTP.BIN outmap.bin hook 21 (0x8b5ba0): reposition wandering Overworld actor 50 XZ to (V[37], V[38]).
+                if (ResolveOrSpawnScriptActor(50) is { } wanderer)
+                    wanderer.Position = new Vector3(ReadScriptRegister(37), wanderer.Position.Y, -ReadScriptRegister(38));
+            }
             else if (hook == 22)
             {
                 // STG/STGEVTP.BIN outmap.bin hook 22 (0x8b5c30): 17 Filgaia warp coordinates by CurrentMapSlice -> V[117..119].
@@ -2430,6 +2436,30 @@ public partial class StageScene
                 // STG/STGEVTP.BIN t03.bin hook 13 (0x8b1d80): Baskar Colony solo-Virginia party split/restore via Flag 626 & V[20..24].
                 ToggleSoloVirginiaTownSplit(626, clearFlagOnSave: true);
             }
+            else if (hook == 15)
+            {
+                // STG/STGEVTP.BIN t03.bin hook 15 (0x8b2550 -> 0x182f88): turn active talking Baskar NPC to face player.
+                FaceActorTowardPlayer(a1, reverseToPlayer: false);
+            }
+            return;
+        }
+        if (stage == "t09.bin" && hook == 3)
+        {
+            // STG/STGEVTP.BIN t09.bin hook 3 (0x8b02d0): mark stage task state flag 2(v1)=1.
+            _eventVm?.SetEventPauseFlag(false);
+            return;
+        }
+        if (stage == "t99.bin")
+        {
+            if (hook == 4)
+            {
+                // STG/STGEVTP.BIN t99.bin hook 4 (0x8b0af0): toggle bit 31 (0x80000000) on -29732(gp).
+                if (_eventVm is not null) _eventVm.CutsceneLockFlag = !_eventVm.CutsceneLockFlag;
+            }
+            else if (hook == 14)
+            {
+                // STG/STGEVTP.BIN t99.bin hook 14 (0x8b21b0): explicit retail no-op (jr ra; nop).
+            }
             return;
         }
         if (stage == "t10.bin" && hook == 7)
@@ -2488,7 +2518,13 @@ public partial class StageScene
         }
         if (stage == "d03.bin")
         {
-            if (hook == 10)
+            if (hook == 1)
+            {
+                // STG/STGEVTP.BIN d03.bin hook 1 (0x8b0590): reposition Shrine of Repose actor V[1] to PS2 (V[2], V[3], V[4]).
+                if (ResolveOrSpawnScriptActor(a1) is { } shrineActor)
+                    shrineActor.Position = Ps2ToGodotPos(a2, a3, a4);
+            }
+            else if (hook == 10)
             {
                 // STG/STGEVTP.BIN d03.bin hook 10 (0x8b32e0, 13 calls): Shrine of Repose crystal state update + chime SFX 0x4027.
                 _eventVm?.SetActorAnimState(a1, a2);
@@ -2641,6 +2677,13 @@ public partial class StageScene
                 WriteScriptRegister(0, res);
                 _eventVm?.SetAccumulator(res);
             }
+            else if (hook == 18)
+            {
+                // STG/STGEVTP.BIN d01.bin hook 18 (0x8b1fb0): offset Gob's Hideout actor V[1] PS2 Y by V[2] * 0.05f (-30424(gp) = 0x3d4ccccd).
+                int targetId = a1 == -1 ? StageSlice : a1;
+                if (_scriptActors.TryGetValue(targetId, out Node3D? actor))
+                    actor.Position = new Vector3(actor.Position.X, actor.Position.Y - a2 * 0.05f, actor.Position.Z);
+            }
             return;
         }
         if (stage == "d02.bin")
@@ -2654,6 +2697,22 @@ public partial class StageScene
             {
                 // STG/STGEVTP.BIN d02.bin hook 6 (0x8b67c0): clear bit 31 on V[24] (V[24] &= 0x7FFFFFFF).
                 WriteScriptRegister(24, ReadScriptRegister(24) & 0x7FFFFFFF);
+            }
+            else if (hook == 7)
+            {
+                // STG/STGEVTP.BIN d02.bin hook 7 (0x8b67e0 -> 0x182f88): turn active talking Temple of Memory actor to face player.
+                FaceActorTowardPlayer(a1, reverseToPlayer: false);
+            }
+            else if (hook == 9)
+            {
+                // STG/STGEVTP.BIN d02.bin hook 9 (0x8b6a50, Clive's Prologue): clear Clive's cutscene ailment & restore Clive HP to MaxHp (drifter 2: +348 -> +344).
+                foreach (Wild3PartyMember m in _content.World.Party)
+                    if (m.Drifter == 2) { m.Hp = m.MaxHp; break; }
+            }
+            else if (hook == 42)
+            {
+                // STG/STGEVTP.BIN d02.bin hook 42 (0x8b4340, Clive's Prologue): set Clive's cutscene ailment nibble (drifter 2 +361 |= 0x0F).
+                _eventVm?.SetStageMotionParam(0x0F);
             }
             else if (hook == 23)
             {
@@ -3005,10 +3064,20 @@ public partial class StageScene
                     _eventVm.SetActorAnimState(a1, _eventVm.ActorAnimationId(a1) == 0 ? 1 : 0);
                 }
             }
+            else if (hook == 28)
+            {
+                // STG/STGEVTP.BIN d20.bin hook 28 (0x8b5810): explicit retail no-op (jr ra; lw v0, -29720(gp)).
+            }
             else if (hook == 29)
             {
                 // STG/STGEVTP.BIN d20.bin hook 29 (0x8b5820): confirm/action button bit (-29824(gp) & 0x800000) -> ACC.
                 _eventVm?.SetAccumulator(IsConfirmActionPressed() ? 1 : 0);
+            }
+            else if (hook == 30)
+            {
+                // STG/STGEVTP.BIN d20.bin hook 30 (0x8b5840): clear Virginia's cutscene ailment & restore Virginia VIT to 100 (drifter 0 +414 = 100).
+                foreach (Wild3PartyMember m in _content.World.Party)
+                    if (m.Drifter == 0) { m.Vit = 100; break; }
             }
             else if (hook == 31)
             {
@@ -3024,6 +3093,11 @@ public partial class StageScene
             {
                 // STG/STGEVTP.BIN d20.bin hook 34 (0x8b5940): enable visibility/active flag 0x02 on actor V[1].
                 HandleScriptActorVisible(a1, true);
+            }
+            else if (hook == 35)
+            {
+                // STG/STGEVTP.BIN d20.bin hook 35 (0x8b59c0): set stage fade ramp state (0x664660=99, 0x664662=128).
+                _eventVm?.SetStageMotionParam(99);
             }
             else if (hook == 39)
             {
@@ -3148,6 +3222,19 @@ public partial class StageScene
                 // STG/STGEVTP.BIN d25.bin hook 7 (0x8b2560): player movement state byte (328(player)) -> ACC.
                 _eventVm?.SetAccumulator(PlayerFieldMotionStateByte());
             }
+            return;
+        }
+        if (stage == "d19.bin" && hook == 14)
+        {
+            // STG/STGEVTP.BIN d19.bin hook 14 (0x8b38c0): set Virginia's cutscene ailment nibble=1 & drain Virginia VIT to 0 (drifter 0 +414 = 0).
+            foreach (Wild3PartyMember m in _content.World.Party)
+                if (m.Drifter == 0) { m.Vit = 0; break; }
+            return;
+        }
+        if (stage == "d21.bin" && hook == 4)
+        {
+            // STG/STGEVTP.BIN d21.bin hook 4 (0x8b09c0): set camera/water-plane Y offset -80.0f relative to player PS2 Y.
+            _eventVm?.SetStageMotionParam(-80);
             return;
         }
         if ((stage == "d19.bin" && hook == 15) || (stage == "d35.bin" && hook == 9) || (stage == "d38.bin" && hook == 10))
