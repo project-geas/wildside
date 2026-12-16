@@ -1268,32 +1268,108 @@ public partial class RetailContent : Node
         return result;
     }
 
+    private readonly Dictionary<int, ArrayMesh[]> _battleOdtVfxFrames = [];
+    private readonly Dictionary<(int OdtIndex, int TextureIndex), ImageTexture?> _battleOdtVfxTextures = [];
+
     /// <summary>
-    /// Decodes a smooth 8-frame retail 3D skeletal summon animation for Guardian <paramref name="guardianIndex"/> (0..11)
-    /// from <c>BTL/BTLODT.BIN</c>.
+    /// Resolves a retail battle action ID (<c>0..1023</c> in <c>SCUS_972.03 0x00468950</c>) to its
+    /// <c>BTL/BTLODT.BIN</c> effect archive index (<c>0..191</c>), or <c>-1</c> if none.
     /// </summary>
-    public ArrayMesh[] LoadGuardianSummonFrames(int guardianIndex)
+    public int ResolveActionBattleEffectOdtIndex(int actionId) =>
+        Executable is { } exe && actionId >= 0 && actionId < exe.Actions.Count
+            ? exe.Actions[actionId].BattleEffectOdtIndex
+            : -1;
+
+    /// <summary>
+    /// Decodes 8bpp CSM1-unswizzled texture <paramref name="textureIndex"/> from <c>BTL/BTLODT.BIN</c> entry
+    /// <paramref name="odtEntryIndex"/> (<c>0..191</c>, indexed by <c>SCUS_972.03 0x002E95F0</c>).
+    /// </summary>
+    public ImageTexture? LoadBattleObjectEntryTexture(int odtEntryIndex, int textureIndex = 0)
     {
-        int gi = ((guardianIndex % 12) + 12) % 12;
-        if (_guardianSummonFrames[gi] is { } cached) return cached;
-        string odtPath = Path.Combine(GlobalRoot, RetailInstallation.DiscFolder, "BTL", "BTLODT.BIN");
+        if (odtEntryIndex < 0 || odtEntryIndex >= Wild3Executable.BattleObjectCount || textureIndex < 0) return null;
+        var key = (odtEntryIndex, textureIndex);
+        if (_battleOdtVfxTextures.TryGetValue(key, out ImageTexture? cached)) return cached;
+        ImageTexture? tex = null;
+        if (Executable is { } exe)
+        {
+            string odtPath = Path.Combine(GlobalRoot, RetailInstallation.DiscFolder, Wild3BattleArenaArchive.BattleObjectFile);
+            if (File.Exists(odtPath))
+            {
+                using FileStream stream = File.OpenRead(odtPath);
+                if (Wild3BattleArenaArchive.DecodeBattleObjectEntryTexture(exe, stream, stream.Length, odtEntryIndex, textureIndex) is { } dec)
+                    tex = ImageTexture.CreateFromImage(Image.CreateFromData(dec.Width, dec.Height, false, Image.Format.Rgba8, dec.RgbaPixels));
+            }
+        }
+        _battleOdtVfxTextures[key] = tex;
+        return tex;
+    }
+
+    /// <summary>
+    /// Decodes a smooth retail 3D <c>216</c>/<c>213</c> battle effect or Guardian Summon animation for
+    /// <c>BTL/BTLODT.BIN</c> entry <paramref name="odtEntryIndex"/> (<c>0..191</c>), textured with that entry's own
+    /// primary 8bpp CSM1 sheet (512×512 for Guardians, 256×256 for Arcana/Missile/Gunblaze/boss effects).
+    /// </summary>
+    public ArrayMesh[] LoadBattleObjectVfxFrames(int odtEntryIndex, int sampleCount = 8)
+    {
+        if (odtEntryIndex < 0 || odtEntryIndex >= Wild3Executable.BattleObjectCount) return [];
+        if (_battleOdtVfxFrames.TryGetValue(odtEntryIndex, out ArrayMesh[]? cached)) return cached;
+        if (Executable is not { } exe) return [];
+        string odtPath = Path.Combine(GlobalRoot, RetailInstallation.DiscFolder, Wild3BattleArenaArchive.BattleObjectFile);
         if (!File.Exists(odtPath)) return [];
-        using FileStream stream = File.OpenRead(odtPath);
-        Wild3MonsterMesh[] decoded = Wild3MonsterArchive.DecodeGuardianAnimation(stream, gi, sampleCount: 8);
-        if (decoded.Length == 0) return [];
+        byte[]? entryBytes;
+        using (FileStream stream = File.OpenRead(odtPath))
+            entryBytes = Wild3BattleArenaArchive.ReadBattleObjectEntry(exe, stream, stream.Length, odtEntryIndex);
+        if (entryBytes is null)
+        {
+            _battleOdtVfxFrames[odtEntryIndex] = [];
+            return [];
+        }
+        Wild3MonsterMesh[] decoded = Wild3MonsterArchive.DecodeBattleObjectAnimation(entryBytes, odtEntryIndex, sampleCount);
+        if (decoded.Length == 0)
+        {
+            _battleOdtVfxFrames[odtEntryIndex] = [];
+            return [];
+        }
+        ImageTexture? entryTex = null;
+        var texKey = (odtEntryIndex, 0);
+        if (!_battleOdtVfxTextures.TryGetValue(texKey, out entryTex))
+        {
+            if (Wild3BattleArenaArchive.DecodeBattleObjectEntryTexture(entryBytes, 0) is { } dec)
+                entryTex = ImageTexture.CreateFromImage(Image.CreateFromData(dec.Width, dec.Height, false, Image.Format.Rgba8, dec.RgbaPixels));
+            _battleOdtVfxTextures[texKey] = entryTex;
+        }
+        bool isGuardian = odtEntryIndex is >= 60 and <= 71;
         var mat = new StandardMaterial3D
         {
-            AlbedoTexture = LoadGuardianTexture(gi),
+            AlbedoTexture = entryTex ?? LoadBattleObjectTexture(0),
             DiffuseMode = BaseMaterial3D.DiffuseModeEnum.Toon,
             CullMode = BaseMaterial3D.CullModeEnum.Disabled,
-            Transparency = BaseMaterial3D.TransparencyEnum.AlphaScissor,
+            Transparency = isGuardian ? BaseMaterial3D.TransparencyEnum.AlphaScissor : BaseMaterial3D.TransparencyEnum.Alpha,
             AlphaScissorThreshold = 0.25f,
+            ShadingMode = isGuardian ? BaseMaterial3D.ShadingModeEnum.PerPixel : BaseMaterial3D.ShadingModeEnum.Unshaded,
+            BlendMode = isGuardian ? BaseMaterial3D.BlendModeEnum.Mix : BaseMaterial3D.BlendModeEnum.Add,
             TextureFilter = BaseMaterial3D.TextureFilterEnum.Linear,
             Roughness = 0.78f,
         };
         var result = new ArrayMesh[decoded.Length];
         for (int i = 0; i < decoded.Length; i++)
             result[i] = BuildDrifterArrayMesh(decoded[i], mat);
+        _battleOdtVfxFrames[odtEntryIndex] = result;
+        return result;
+    }
+
+    /// <summary>
+    /// Decodes a smooth 8-frame retail 3D skeletal summon animation for Guardian Medium <paramref name="guardianIndex"/>
+    /// (<c>0..11</c>) from its exact <c>BTL/BTLODT.BIN</c> entry (<c>60..71</c>) via
+    /// <see cref="Wild3Executable.GuardianSummonOdtIndex"/>, textured with its own 512×512 8bpp CSM1 sheet.
+    /// </summary>
+    public ArrayMesh[] LoadGuardianSummonFrames(int guardianIndex)
+    {
+        int gi = ((guardianIndex % 12) + 12) % 12;
+        if (_guardianSummonFrames[gi] is { } cached) return cached;
+        if (Executable is not { } exe) return [];
+        int odtIndex = exe.GuardianSummonOdtIndex(gi);
+        ArrayMesh[] result = odtIndex >= 0 ? LoadBattleObjectVfxFrames(odtIndex, sampleCount: 8) : [];
         _guardianSummonFrames[gi] = result;
         return result;
     }
@@ -1890,6 +1966,8 @@ public partial class RetailContent : Node
         Array.Clear(_monsterHurtFrames);
         Array.Clear(_monsterDeathFrames);
         Array.Clear(_monsterSpecialFrames);
+        _battleOdtVfxFrames.Clear();
+        _battleOdtVfxTextures.Clear();
         Array.Clear(_guardianSummonFrames);
         Array.Clear(_drifterToolFrames);
         Array.Clear(_stgObjFrames);

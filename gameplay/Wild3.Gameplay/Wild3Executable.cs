@@ -349,6 +349,36 @@ public sealed class Wild3Executable
     /// The battle maps' sector table: the first sector of each of the 77 battle maps in <c>BTL/BTLDMED.BIN</c>, then the
     /// sector the last one ends at. The executable (0x167E10) loads a battle's map by its arena number through it.
     /// </summary>
+    /// <summary>
+    /// The battle effect / object sector table: the first 2048-byte sector of each of the 192 entries in
+    /// <c>BTL/BTLODT.BIN</c>, located directly before <see cref="BattleMapTableAddress"/>.
+    /// </summary>
+    public const uint BattleObjectTableAddress = 0x002E95F0;
+    public const int BattleObjectCount = 192;
+
+    private readonly int[] _battleObjectSectors;
+
+    /// <summary>The sectors battle effect entry <paramref name="odtIndex"/> (<c>0..191</c>) takes in <c>BTL/BTLODT.BIN</c>.</summary>
+    public (int First, int End)? BattleObjectSectors(int odtIndex, long fileLength)
+    {
+        if (odtIndex < 0 || odtIndex >= BattleObjectCount) return null;
+        int totalSectors = (int)(fileLength / 2048);
+        int first = _battleObjectSectors[odtIndex];
+        int end = odtIndex + 1 < BattleObjectCount ? _battleObjectSectors[odtIndex + 1] : totalSectors;
+        return end > first && end <= totalSectors ? (first, end) : null;
+    }
+
+    /// <summary>
+    /// Resolves Guardian Medium <paramref name="mediumId"/> (<c>0..11</c>) to its retail <c>BTL/BTLODT.BIN</c>
+    /// summon archive index (<c>60..71</c>) via <see cref="Wild3Catalog.GuardianSummonActionId"/> and
+    /// <see cref="Wild3ActionRecord.BattleEffectOdtIndex"/>.
+    /// </summary>
+    public int GuardianSummonOdtIndex(int mediumId)
+    {
+        int actionId = Wild3Catalog.GuardianSummonActionId(mediumId);
+        return actionId >= 0 && actionId < Actions.Count ? Actions[actionId].BattleEffectOdtIndex : -1;
+    }
+
     public const uint BattleMapTableAddress = 0x002E98F0;
     public const int BattleMapCount = 77;
 
@@ -889,6 +919,12 @@ public sealed class Wild3Executable
         if (commandIcons < 0 || commandIcons + CommandIconCount * CommandIconSize * CommandIconSize > bytes.Length)
             throw new InvalidDataException("The executable is too small to hold the battle's command icons.");
         _commandIcons = bytes.AsSpan(commandIcons, CommandIconCount * CommandIconSize * CommandIconSize).ToArray();
+        int battleObjects = OffsetOf(BattleObjectTableAddress);
+        if (battleObjects < 0 || battleObjects + BattleObjectCount * 4 > bytes.Length)
+            throw new InvalidDataException("The executable holds no battle object sector table.");
+        _battleObjectSectors = new int[BattleObjectCount];
+        for (int obj = 0; obj < BattleObjectCount; obj++)
+            _battleObjectSectors[obj] = BinaryPrimitives.ReadInt32LittleEndian(bytes.AsSpan(battleObjects + obj * 4));
         int battleMaps = OffsetOf(BattleMapTableAddress);
         if (battleMaps < 0 || battleMaps + (BattleMapCount + 1) * 4 > bytes.Length)
             throw new InvalidDataException("The executable holds no battle map table.");

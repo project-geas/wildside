@@ -2516,6 +2516,40 @@ public partial class StageContracts : Node
                 if (validOut != 32)
                     throw new InvalidOperationException($"STG/OUTANM.BIN expected 32/32 valid tracks, got {validOut}.");
             }
+            {
+                // Verify all 12 Guardian Mediums (0..11) map 1-to-1 to ODT[60..71] via SCUS_972.03 0x002E95F0,
+                // all 189 texture-bearing BTL/BTLODT.BIN entries decode with CSM1 unswizzle, and all 65 3D 216/213 entries decode.
+                var guardianOdts = new HashSet<int>();
+                for (int m = 0; m < 12; m++)
+                {
+                    int odt = executable.GuardianSummonOdtIndex(m);
+                    if (odt < 60 || odt > 71 || !guardianOdts.Add(odt))
+                        throw new InvalidOperationException($"Guardian Medium {m} resolved to invalid/duplicate BTLODT index {odt}.");
+                }
+                if (executable.GuardianSummonOdtIndex(8) != 69)
+                    throw new InvalidOperationException($"Grudiev (Medium 8) expected ODT[69], got {executable.GuardianSummonOdtIndex(8)}.");
+                string odtPath = Path.Combine(root, "disc", Wild3BattleArenaArchive.BattleObjectFile);
+                using FileStream odtStream = File.OpenRead(odtPath);
+                int texEntries = 0, meshEntries = 0;
+                for (int i = 0; i < Wild3Executable.BattleObjectCount; i++)
+                {
+                    byte[]? raw = Wild3BattleArenaArchive.ReadBattleObjectEntry(executable, odtStream, odtStream.Length, i);
+                    if (raw is null) continue;
+                    if (Wild3BattleArenaArchive.DecodeBattleObjectEntryTexture(raw, 0) is { Width: >= 16, Height: >= 16, RgbaPixels.Length: > 0 } t0)
+                    {
+                        texEntries++;
+                        if (i >= 60 && i <= 71 && i != 66 && (t0.Width != 512 || t0.Height != 512))
+                            throw new InvalidOperationException($"Guardian ODT[{i}] expected 512x512 sheet, got {t0.Width}x{t0.Height}.");
+                    }
+                    Wild3MonsterMesh[] frames = Wild3MonsterArchive.DecodeBattleObjectAnimation(raw, i, sampleCount: 2);
+                    if (frames.Length > 0 && frames[0].Vertices.Length > 0 && frames[0].Indices.Length > 0)
+                        meshEntries++;
+                }
+                if (texEntries != 189)
+                    throw new InvalidOperationException($"BTL/BTLODT.BIN expected 189 texture-bearing entries, got {texEntries}.");
+                if (meshEntries != 65)
+                    throw new InvalidOperationException($"BTL/BTLODT.BIN expected 65 3D 216/213 model entries, got {meshEntries}.");
+            }
 
             GD.Print($"STAGE_CONTRACTS_OK: {stages.Count} stage modules and the event data header read from the installed disc; "
                 + $"{scriptHeaders.Count} script headers and {programGroups.Count} programs; "

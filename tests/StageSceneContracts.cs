@@ -2379,6 +2379,8 @@ public partial class StageSceneContracts : Node
             }
             // Guardian Summon is available below 100 FP and still plays the 3D cut-in.
             foreach (var pm in content.World.Party) pm.Fp = 43;
+            int summoningMember = Math.Clamp(battleScene.ActiveMemberIndex, 0, content.World.Party.Count - 1);
+            int expectedSummonOdt = content.Executable!.GuardianSummonOdtIndex(Math.Max(0, content.World.Party[summoningMember].GetMediumSlot(0)));
             battleScene.SelectCommand(3); // Summon
             battleScene.ConfirmCommand();
             if (!battleScene.SummonFxActive)
@@ -2394,6 +2396,11 @@ public partial class StageSceneContracts : Node
             GD.Print($"LIVE_SUMMON_AUDIT: uniqueGuardianMeshes={seenGuardianMeshes.Count}");
             if (seenGuardianMeshes.Count < 2)
                 throw new InvalidOperationException($"Live BattleScene did not animate GuardianModel3D across 12 frames (unique={seenGuardianMeshes.Count}).");
+            if (battleScene.LastGuardianSummonOdtIndex != expectedSummonOdt)
+                throw new InvalidOperationException($"Guardian Summon expected ODT[{expectedSummonOdt}], got ODT[{battleScene.LastGuardianSummonOdtIndex}].");
+            battleScene.TriggerRetailActionVfx(117, Vector3.Zero);
+            if (!battleScene.ActionVfx3DActive || battleScene.LastBattleEffectOdtIndex != 110)
+                throw new InvalidOperationException($"Expected TriggerRetailActionVfx(117) to activate ODT[110] 3D mesh, got active={battleScene.ActionVfx3DActive}, odt={battleScene.LastBattleEffectOdtIndex}.");
             foreach (string arg in OS.GetCmdlineUserArgs())
             {
                 if (arg.StartsWith("--capture-summon=", StringComparison.Ordinal))
@@ -3161,6 +3168,24 @@ public partial class StageSceneContracts : Node
                 ArrayMesh[] owClip = rc.LoadDrifterOverworldAnimFrames(dIdx, 6);
                 if (owClip.Length < 4 || owClip[0].GetSurfaceCount() == 0)
                     throw new InvalidOperationException($"LoadDrifterOverworldAnimFrames({dIdx}, 6) returned {owClip.Length} frames.");
+            }
+            {
+                // Retail BTL/BTLODT.BIN 3D VFX & exact Guardian Summon texture parity (ODT[60..71], Arcana ODT[2], Gunblaze ODT[110]).
+                for (int gi = 0; gi < 12; gi++)
+                {
+                    ArrayMesh[] gFrames = rc.LoadGuardianSummonFrames(gi);
+                    if (gFrames.Length < 2 || gFrames[0].GetSurfaceCount() == 0)
+                        throw new InvalidOperationException($"LoadGuardianSummonFrames({gi}) returned {gFrames.Length} frames.");
+                    if (gFrames[0].SurfaceGetMaterial(0) is not StandardMaterial3D gMat || gMat.AlbedoTexture is null)
+                        throw new InvalidOperationException($"Guardian {gi} is missing its BTL/BTLODT.BIN CSM1 texture.");
+                    int expectedDim = gi == 9 ? 256 : 512;
+                    if (gMat.AlbedoTexture.GetWidth() != expectedDim || gMat.AlbedoTexture.GetHeight() != expectedDim)
+                        throw new InvalidOperationException($"Guardian {gi} texture expected {expectedDim}x{expectedDim}, got {gMat.AlbedoTexture.GetWidth()}x{gMat.AlbedoTexture.GetHeight()}.");
+                }
+                ArrayMesh[] gunblazeVfx = rc.LoadBattleObjectVfxFrames(110, sampleCount: 4);
+                ArrayMesh[] arcanaVfx = rc.LoadBattleObjectVfxFrames(2, sampleCount: 4);
+                if (gunblazeVfx.Length == 0 || arcanaVfx.Length == 0)
+                    throw new InvalidOperationException($"Expected 3D BTLODT VFX meshes for ODT[110] ({gunblazeVfx.Length}) and ODT[2] ({arcanaVfx.Length}).");
             }
 
             GD.Print("STAGE_SCENE_CONTRACTS_OK: the colour table, the stage containers, the world map and the field the game enters read from the installed disc");
