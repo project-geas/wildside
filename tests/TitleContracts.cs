@@ -449,7 +449,41 @@ public partial class TitleContracts : Node
                 await Frames(2);
             }
 
-            GD.Print("TITLE_CONTRACTS_OK: the startup logo, the menu's wording and the settings window read from the installed disc");
+            // Retail New Game EX (SCUS_972.03 0x002E239C[56]) from TitleSequence Save Manager
+            {
+                var exTitle = new TitleSequence();
+                AddChild(exTitle);
+                await Frames(2);
+                int exSlot = Runtime.RetailContent.SaveSlotCount - 1;
+                content.DeleteSaveSlot(exSlot);
+                exTitle.CycleSaveSlot(-1); // 0 -> SaveSlotCount - 1
+                if (exTitle.StartNewGameExFromSelectedSlot(transitionScene: false)
+                    || exTitle.LastTitleUiSfxId != Wild3Executable.UiErrorSfxId)
+                    throw new InvalidOperationException($"Empty slot New Game EX should fail with UiErrorSfxId (got 0x{exTitle.LastTitleUiSfxId:X4}).");
+
+                content.Catalog?.EnsureDefaultParty(content.World);
+                content.World.Party[0].Level = 42;
+                content.World.Gella = 12345;
+                content.World.AdvanceStoryBeat(Wild3StoryBeat.GameCleared);
+                content.SaveCampaign(exSlot);
+                content.World.Party[0].Level = 1;
+                content.World.Gella = 0;
+
+                exTitle.OpenSaveManager();
+                if (!exTitle.StartNewGameExFromSelectedSlot(transitionScene: false)
+                    || exTitle.LastTitleUiSfxId != Wild3Executable.UiConfirmSfxId
+                    || content.World.Party[0].Level != 42
+                    || content.World.Gella != 12345
+                    || content.World.StoryBeat != Wild3StoryBeat.RunawayExpressIntro
+                    || content.World.CurrentChapter != 0)
+                    throw new InvalidOperationException($"New Game EX carryover failed: lv={content.World.Party[0].Level} gella={content.World.Gella} beat={content.World.StoryBeat} sfx=0x{exTitle.LastTitleUiSfxId:X4}.");
+                content.DeleteSaveSlot(exSlot);
+                exTitle.CloseSaveManager();
+                RemoveChild(exTitle);
+                exTitle.Free();
+            }
+
+                        GD.Print("TITLE_CONTRACTS_OK: the startup logo, the menu's wording and the settings window read from the installed disc");
             GetTree().Quit(0);
         }
         catch (Exception error)

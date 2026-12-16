@@ -514,6 +514,8 @@ public partial class TitleSequence : Control
             string ngBadge = sel.GameCleared ? "  [NG+ CLEAR]" : "";
             lines.Add($"Selected Slot {SelectedSaveSlot + 1}: {sel.LeaderName} (Lv{sel.LeaderLevel}) - {chName}{ngBadge}");
             lines.Add($"Filgaia: {meter} {sel.CompletionPercent.ToString("0.0", CultureInfo.InvariantCulture)}%  Stage #{sel.StageModule:D2}  Bestiary:{sel.DefeatedMonsters}/440  EX:{sel.ExFileKeys}");
+            if (sel.GameCleared && _content.Executable is { MenuHelps.Count: > 56 } && _content.Executable.MenuHelps[56].Length > 0)
+                lines.Add(_content.Executable.MenuHelps[56]);
         }
         else
         {
@@ -522,7 +524,8 @@ public partial class TitleSequence : Control
         }
         if (_saveManagerStatus.Length > 0) lines.Add(_saveManagerStatus);
         lines.Add("----------------------------------------");
-        lines.Add("[U/D] Slot  [O] Load  [Sq] Copy  [Tri] Del  [X] Back");
+        string exPrompt = selectedInfo is { GameCleared: true } ? "  [L1] New Game EX" : "";
+        lines.Add($"[U/D] Slot  [O] Load{exPrompt}  [Sq] Copy  [Tri] Del  [X] Back");
         _savePanelLabel.Text = string.Join("\n", lines);
     }
 
@@ -537,6 +540,43 @@ public partial class TitleSequence : Control
         Highlight();
         if (SaveManagerOpen) RefreshSaveManager();
         return copied;
+    }
+
+    /// <summary>
+    /// Starts retail <c>New Game EX</c> (<c>SCUS_972.03 0x002E239C[56]</c>: carry over current party Level, Gella,
+    /// EX File Keys, and Bestiary while restarting story progression) from a <c>[CLEAR*]</c> Memory Card slot.
+    /// </summary>
+    public bool StartNewGameExFromSelectedSlot(bool transitionScene = true)
+    {
+        if (_content is null) return false;
+        if (_content.ReadSaveSlotSummary(SelectedSaveSlot) is not { GameCleared: true })
+        {
+            _saveManagerStatus = "Select a [CLEAR*] slot to start New Game EX.";
+            PlayTitleUiSfx(Wild3Executable.UiErrorSfxId);
+            if (SaveManagerOpen) RefreshSaveManager();
+            return false;
+        }
+        if (!_content.LoadCampaign(SelectedSaveSlot))
+        {
+            _saveManagerStatus = $"Could not load Slot {SelectedSaveSlot + 1}.";
+            PlayTitleUiSfx(Wild3Executable.UiErrorSfxId);
+            if (SaveManagerOpen) RefreshSaveManager();
+            return false;
+        }
+        _content.World.StartNewGamePlus();
+        _saveManagerStatus = "New Game EX started! Level, Gella, Bestiary & EX Keys carried over.";
+        PlayTitleUiSfx(Wild3Executable.UiConfirmSfxId);
+        if (transitionScene)
+        {
+            CloseSaveManager();
+            _audio?.StopMusic();
+            _ = GetNode<SceneManager>("/root/SceneManager").ChangeScene(StageScene.Scene);
+        }
+        else if (SaveManagerOpen)
+        {
+            RefreshSaveManager();
+        }
+        return true;
     }
 
     /// <summary>Deletes the currently selected Memory Card save slot and refreshes the slot preview.</summary>
@@ -1361,15 +1401,19 @@ public partial class TitleSequence : Control
         {
             if (input.IsActionPressed("ps_up")) { CycleSaveSlot(-1); PlayTitleUiSfx(Wild3Executable.UiCursorSfxId); }
             else if (input.IsActionPressed("ps_down")) { CycleSaveSlot(1); PlayTitleUiSfx(Wild3Executable.UiCursorSfxId); }
+            else if (input.IsActionPressed("ps_l1"))
+            {
+                StartNewGameExFromSelectedSlot();
+            }
             else if (input.IsActionPressed("ps_square"))
             {
-                CopySelectedSaveSlot();
-                PlayTitleUiSfx(Wild3Executable.UiConfirmSfxId);
+                bool copied = CopySelectedSaveSlot();
+                PlayTitleUiSfx(copied ? Wild3Executable.UiConfirmSfxId : Wild3Executable.UiErrorSfxId);
             }
             else if (input.IsActionPressed("ps_triangle"))
             {
-                DeleteSelectedSaveSlot();
-                PlayTitleUiSfx(Wild3Executable.UiCursorSfxId);
+                bool deleted = DeleteSelectedSaveSlot();
+                PlayTitleUiSfx(deleted ? Wild3Executable.UiCursorSfxId : Wild3Executable.UiErrorSfxId);
             }
             else if (input.IsActionPressed("ps_circle") || input.IsActionPressed("ps_start"))
             {
