@@ -408,6 +408,14 @@ public sealed class Wild3Executable
     public const uint RoundConfirmLabelAddress = 0x002E35DC;
     public const int RoundConfirmLabelCount = 2;
 
+    /// <summary>Retail Field/Battle/Force/Vehicle/System/EX-File help pointer table (<c>SCUS_972.03 0x002E239C</c>): 57 entries.</summary>
+    public const uint MenuHelpAddress = 0x002E239C;
+    public const int MenuHelpCount = 57;
+
+    /// <summary>Retail 4-Drifter Prologue title pointer table (<c>SCUS_972.03 0x002E4E24</c>): Girl in First Class, Boy Who Broke In, A Drifter Guardsman, A Suspicious Intruder.</summary>
+    public const uint PrologueTitleAddress = 0x002E4E24;
+    public const int PrologueTitleCount = 4;
+
     /// <summary>Decoded Foot/Horseback battle command cross cells (0..4 Encounter Cross, 5..9 Fight Cross) from <see cref="FootCommandCrossAddress"/>.</summary>
     public IReadOnlyList<Wild3CommandCrossCell> FootCommandCross { get; }
 
@@ -446,6 +454,12 @@ public sealed class Wild3Executable
 
     /// <summary>Decoded Battle Round Confirmation labels (Confirm, Redo) from <see cref="RoundConfirmLabelAddress"/>.</summary>
     public IReadOnlyList<string> RoundConfirmLabels { get; }
+
+    /// <summary>Decoded 57-entry Field/Battle/Force/Vehicle/System/EX-File help lines from <see cref="MenuHelpAddress"/>.</summary>
+    public IReadOnlyList<string> MenuHelps { get; }
+
+    /// <summary>Decoded 4-Drifter Prologue titles from <see cref="PrologueTitleAddress"/>.</summary>
+    public IReadOnlyList<string> PrologueTitles { get; }
 
     /// <summary>Returns the retail trap name from <see cref="BattleChestNotices"/> for <c>0x004DBA90</c> trap ID <paramref name="trapId"/> (0..10), or the exploded notice for 11.</summary>
     public string FormatBattleChestTrapNotice(int trapId)
@@ -1438,6 +1452,8 @@ public sealed class Wild3Executable
         SandcraftElementalShellLabels = ReadPointerStringTable(bytes, SandcraftElementalShellLabelAddress, SandcraftElementalShellLabelCount);
         StatusSubTabLabels = ReadPointerStringTable(bytes, StatusSubTabLabelAddress, StatusSubTabLabelCount);
         RoundConfirmLabels = ReadPointerStringTable(bytes, RoundConfirmLabelAddress, RoundConfirmLabelCount);
+        MenuHelps = ReadPointerStringTable(bytes, MenuHelpAddress, MenuHelpCount);
+        PrologueTitles = ReadPointerStringTable(bytes, PrologueTitleAddress, PrologueTitleCount);
         StageChanges = Wild3StageSlots.ReadChanges(
             bytes.AsSpan(SegmentOffset, SegmentSize),
             LoadAddress,
@@ -1488,6 +1504,7 @@ public sealed class Wild3Executable
             {
                 byte b = bytes[k];
                 if (b == 0x16) { k++; continue; }
+                if (b == (byte)'\\' && k + 1 < bytes.Length && (bytes[k + 1] == (byte)'(' || bytes[k + 1] == (byte)')')) continue;
                 if (b >= 0x20 && b < 0x7F) sb.Append((char)b);
             }
             result[i] = sb.ToString();

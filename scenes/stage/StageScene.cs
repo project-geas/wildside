@@ -520,6 +520,15 @@ public partial class StageScene : Node3D
     /// </summary>
     private static readonly int[] PrologueDifficulty = [1, 2, 3, 2];
     private static readonly string[] PrologueEpithets = ["Girl in First Class", "Boy Who Broke In", "A Drifter Guardsman", "A Suspicious Intruder"];
+
+    private string ResolveRetailPrologueTitle(int index) =>
+        _content.Executable is { PrologueTitles: { } titles } && index >= 0 && index < titles.Count && titles[index].Length > 0
+            ? titles[index]
+            : (index >= 0 && index < PrologueEpithets.Length ? PrologueEpithets[index] : "");
+
+    private string RetailMenuHelp(int index, string fallback) =>
+        _content.Executable is { MenuHelps: { } helps } && index >= 0 && index < helps.Count && helps[index].Length > 0
+            ? helps[index] : fallback;
     public bool PrologueSelectOpen => _prologuePanel is { Visible: true } && !_prologueTaken;
 
     // the choice is taken but the heading stays over the dark scene through Enter Name, as the longplay shows
@@ -5085,10 +5094,29 @@ public partial class StageScene : Node3D
                     string m0 = _content.Catalog?.GuardianSummary(m.EquippedMediumId) ?? "-";
                     string m1 = m.MediumSlot1 >= 0 ? (_content.Catalog?.GuardianSummary(m.MediumSlot1) ?? "-") : "-";
                     string m2 = m.MediumSlot2 >= 0 ? (_content.Catalog?.GuardianSummary(m.MediumSlot2) ?? "-") : "-";
-                    lines.Add($"{m.Name} Lv{m.Level}  PS Points remaining: {m.PsPoints}   Auto: [{_content.World.PersonalSkillAutoCategory}]");
+                    string psAutoHelp = RetailMenuHelp(15 + (int)_content.World.PersonalSkillAutoCategory, "Activate all personal skills evenly.");
+                    lines.Add($"{m.Name} Lv{m.Level}  PS Points remaining: {m.PsPoints}   Auto: [{_content.World.PersonalSkillAutoCategory}] - {psAutoHelp}");
                     lines.Add($"  Mediums: [{m0}] [{m1}] [{m2}]");
-                    string psSummary = m.FormatLearnedPersonalSkills();
-                    lines.Add($"  Learned: {(string.IsNullOrEmpty(psSummary) ? "None" : psSummary)}");
+                    List<(Wild3PersonalSkill Skill, int Rank, int RecordIndex)> learnedPs = _content.World.GetLearnedPersonalSkills(li);
+                    if (learnedPs.Count == 0)
+                    {
+                        lines.Add($"  Learned: None  ({RetailMenuHelp(1, "Assign PS points to various skills associated with the medium.")})");
+                    }
+                    else
+                    {
+                        foreach (var (sk, rank, recIdx) in learnedPs.Take(8))
+                        {
+                            string psName = recIdx >= 0 && _content.Catalog is { } catPs
+                                ? catPs.FormatPersonalSkillName(recIdx)
+                                : sk.ToString();
+                            string psDesc = recIdx >= 0 && _content.Catalog is { } catD
+                                ? catD.ResolvePersonalSkillDescription(recIdx)
+                                : "";
+                            lines.Add($"  {psName,-18} Lv{rank}{(psDesc.Length > 0 ? $" - {psDesc}" : "")}");
+                        }
+                        if (learnedPs.Count > 8)
+                            lines.Add($"  ... (+{learnedPs.Count - 8} more Personal Skills)");
+                    }
                 }
                 else if (_campCharSubTab == 2) // Arcana / Enemy Powers
                 {
@@ -5197,7 +5225,8 @@ public partial class StageScene : Node3D
                         string arcList = arcana.Count == 0 ? "None" : string.Join(", ", arcana.Take(6).Select(a => a.Name)) + (arcana.Count > 6 ? $" (+{arcana.Count - 6})" : "");
                         lines.Add($"         Arcana ({arcana.Count}): {arcList}");
                     }
-                    lines.Add($"         PS Auto: [{_content.World.PersonalSkillAutoCategory}] ([A] Cycle  [L1] Auto-Allocate)");
+                    string psAutoHelp = RetailMenuHelp(15 + (int)_content.World.PersonalSkillAutoCategory, "Activate all personal skills evenly.");
+                    lines.Add($"         PS Auto: [{_content.World.PersonalSkillAutoCategory}] - {psAutoHelp} ([A] Cycle  [L1] Auto-Allocate)");
                 }
             }
             lines.Add("------------------------------------------------------------------------");
@@ -7437,7 +7466,7 @@ public partial class StageScene : Node3D
         if (_prologueLabel is null || _prologuePanel is null) return;
         LayOverPicture(_prologuePanel);
         int stars = PrologueDifficulty[SelectedPrologueIndex];
-        _prologueLabel.Text = $"{PrologueEpithets[SelectedPrologueIndex]}: Difficulty {new string('\u2605', stars)}{new string('\u2606', 3 - stars)}";
+        _prologueLabel.Text = $"{ResolveRetailPrologueTitle(SelectedPrologueIndex)}: Difficulty {new string('\u2605', stars)}{new string('\u2606', 3 - stars)}";
     }
 
     /// <summary>Starts the selected Drifter's solo prologue dungeon (D01 Virginia, D04 Jet, D02 Clive, D03 Gallows).</summary>

@@ -2779,6 +2779,33 @@ public partial class StageContracts : Node
                 || executable.ArcanaElementLabels[7] != "Dark element")
                 throw new InvalidOperationException("Retail 0x002E3538 8-entry ArcanaElementLabels table mismatch.");
 
+            if (executable.MenuHelps.Count != Wild3Executable.MenuHelpCount
+                || executable.MenuHelps[0] != "Equip Arcana and personal skill associated with the medium."
+                || executable.MenuHelps[8] != "Armament: Fire main gun of the Sandcraft."
+                || executable.MenuHelps[20] != "Continuously perform Shoot (Attack)."
+                || executable.MenuHelps[24] != "Doubles the power of your ARM and increases accuracy to 100%."
+                || executable.MenuHelps[38] != "Missile Might: Fire a volley of bio missiles."
+                || executable.MenuHelps[43] != "Read save data from Memory Card (PS2)."
+                || !executable.MenuHelps[56].Contains("New Game EX", StringComparison.Ordinal))
+                throw new InvalidOperationException($"Retail 0x002E239C 57-entry MenuHelps table mismatch: count={executable.MenuHelps.Count}.");
+
+            if (executable.PrologueTitles.Count != Wild3Executable.PrologueTitleCount
+                || executable.PrologueTitles[0] != "Girl in First Class"
+                || executable.PrologueTitles[1] != "Boy Who Broke In"
+                || executable.PrologueTitles[2] != "A Drifter Guardsman"
+                || executable.PrologueTitles[3] != "A Suspicious Intruder")
+                throw new InvalidOperationException("Retail 0x002E4E24 4-entry PrologueTitles table mismatch.");
+
+            if (arcCatalog.PersonalSkillDescriptions.Count != Wild3Catalog.PersonalSkillNameCount
+                || arcCatalog.PersonalSkillDescriptions[0] != "Resistance to poison."
+                || arcCatalog.PersonalSkillDescriptions[13] != "Resistance to elemental fire attacks."
+                || arcCatalog.PersonalSkillDescriptions[30] != "Reduces the Inertia Cancel cost to zero."
+                || arcCatalog.PersonalSkillDescriptions[53] != "Allows you to avoid Ambush and Danger."
+                || arcCatalog.PersonalSkillDescriptions[59] != "Activates all personal skills in possession."
+                || arcCatalog.ResolvePersonalSkillDescription(Wild3PersonalSkill.PowerCancel) != "Reduces the Inertia Cancel cost to zero."
+                || arcCatalog.FormatPersonalSkillName(0) != "Poison Status Ward")
+                throw new InvalidOperationException($"Retail 0x002E5378 60-entry PersonalSkillDescriptions table mismatch: [0]={arcCatalog.PersonalSkillDescriptions.FirstOrDefault()}.");
+
             GD.Print($"STAGE_CONTRACTS_OK: {stages.Count} stage modules and the event data header read from the installed disc; "
                 + $"{scriptHeaders.Count} script headers and {programGroups.Count} programs; "
                 + $"{eventData.Images.Count} stage images; the first holds {worldScript.Instructions.Count} instructions and {eventImage.Records.Count} records, {withText} of them with the game's own text; "

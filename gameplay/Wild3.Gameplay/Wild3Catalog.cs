@@ -116,6 +116,7 @@ public sealed class Wild3Catalog
     public const int ArcanaNameCount = 48;
 
     public const uint PersonalSkillNameTableAddress = 0x002E4F94;
+    public const uint PersonalSkillDescTableAddress = 0x002E5378;
     public const int PersonalSkillNameCount = 60;
 
     /// <summary>The 4 playable party member names from <c>0x002D43F8</c>.</summary>
@@ -151,6 +152,9 @@ public sealed class Wild3Catalog
     /// <summary>All 60 retail Personal Skill names from <c>0x002E4F94</c> (60 Status Ward .. Gun Hero), aligned 1-to-1 with <c>0x004DDBF0</c>.</summary>
     public IReadOnlyList<string> PersonalSkillNames { get; }
 
+    /// <summary>All 60 retail Personal Skill help descriptions from <c>0x002E5378</c>, aligned 1-to-1 with <see cref="PersonalSkillNames"/>.</summary>
+    public IReadOnlyList<string> PersonalSkillDescriptions { get; }
+
     public Wild3Catalog(byte[] executable)
     {
         PartyNames = ReadFixedStrideStrings(executable, PartyNameTableAddress, PartyCount, PartyNameStride);
@@ -164,6 +168,10 @@ public sealed class Wild3Catalog
         ArcanaNames = ReadFixedStrideStrings(executable, ArcanaNameTableAddress, ArcanaNameCount, ArcanaNameStride);
         ArcanaDescriptions = ReadPointerStringTable(executable, ArcanaDescTableAddress, ArcanaNameCount);
         PersonalSkillNames = ReadPointerStringTable(executable, PersonalSkillNameTableAddress, PersonalSkillNameCount);
+        IReadOnlyList<string> rawPsDescs = ReadPointerStringTable(executable, PersonalSkillDescTableAddress, PersonalSkillNameCount);
+        var cleanPsDescs = new string[rawPsDescs.Count];
+        for (int i = 0; i < rawPsDescs.Count; i++) cleanPsDescs[i] = CleanRetailInlineTags(rawPsDescs[i]);
+        PersonalSkillDescriptions = cleanPsDescs;
     }
 
     /// <summary>Finds the first retail item ID matching <paramref name="name"/> (case-insensitive), or -1.</summary>
@@ -177,6 +185,48 @@ public sealed class Wild3Catalog
     {
         int idx = ArcanaActionId(kind) - 25;
         return idx >= 0 && idx < ArcanaDescriptions.Count ? ArcanaDescriptions[idx] : "";
+    }
+
+    /// <summary>Returns the cleaned retail Personal Skill description from <see cref="PersonalSkillDescriptions"/> (<c>0x002E5378</c>) for retail index <paramref name="psIndex"/> (<c>0..59</c>).</summary>
+    public string ResolvePersonalSkillDescription(int psIndex) =>
+        psIndex >= 0 && psIndex < PersonalSkillDescriptions.Count ? PersonalSkillDescriptions[psIndex] : "";
+
+    /// <summary>Returns the cleaned retail Personal Skill description from <see cref="PersonalSkillDescriptions"/> (<c>0x002E5378</c>) for <paramref name="skill"/>.</summary>
+    public string ResolvePersonalSkillDescription(Wild3PersonalSkill skill) =>
+        ResolvePersonalSkillDescription(Wild3World.PersonalSkillRecordIndex(skill));
+
+    /// <summary>Formats a retail Personal Skill display name from <see cref="PersonalSkillNames"/> (<c>0x002E4F94</c>), stripping inline icon escapes and highlight braces.</summary>
+    public string FormatPersonalSkillName(int psIndex)
+    {
+        if (psIndex < 0 || psIndex >= PersonalSkillNames.Count) return "";
+        string cleaned = CleanRetailInlineTags(PersonalSkillNames[psIndex]);
+        if (psIndex < 10)
+        {
+            if (cleaned.Length >= 3 && char.IsAsciiDigit(cleaned[0]) && char.IsAsciiDigit(cleaned[1]) && cleaned[2] == ' ')
+                cleaned = cleaned[3..].TrimStart();
+            if (cleaned.Equals("Status Ward", StringComparison.OrdinalIgnoreCase))
+            {
+                ReadOnlySpan<string> statusLabels = ["Poison", "Disease", "Paralysis", "Confusion", "Amnesia", "Misery", "Sleep", "Glass", "Bronze", "Fallen"];
+                return $"{statusLabels[psIndex]} Status Ward";
+            }
+        }
+        return cleaned;
+    }
+
+    private static string CleanRetailInlineTags(string raw)
+    {
+        if (string.IsNullOrEmpty(raw)) return "";
+        var sb = new StringBuilder(raw.Length);
+        for (int i = 0; i < raw.Length; i++)
+        {
+            char c = raw[i];
+            if (c == '\x0b' && i + 2 < raw.Length) { i += 2; continue; }
+            if (c == '\x16' && i + 1 < raw.Length) { i++; continue; }
+            if (c == '\\' && i + 1 < raw.Length && (raw[i + 1] == '(' || raw[i + 1] == ')')) continue;
+            if (c == '{' || c == '}') continue;
+            if (c >= ' ') sb.Append(c);
+        }
+        return sb.ToString().Trim();
     }
 
     /// <summary>Returns the canonical retail skill name from <see cref="SkillNames"/> matching <paramref name="name"/>, or <paramref name="name"/> if absent.</summary>

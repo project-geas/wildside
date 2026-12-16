@@ -4311,6 +4311,58 @@ public partial class StageSceneContracts : Node
                 elBtl.Free();
             }
 
+            // Live BattleScene retail 0x002E239C MenuHelps (Sandcraft/Lombardia Command Cross & System Window) + 0x002E5378 PS descriptions in Status Tab 1
+            {
+                var rcHelp = GetNode<Runtime.RetailContent>("/root/RetailContent");
+                rcHelp.Catalog?.EnsureDefaultParty(rcHelp.World);
+                rcHelp.World.Party[0].PowerCancelRank = 1;
+                rcHelp.World.Party[0].PoisonWardRank = 2;
+                var helpBtl = new Scenes.Battle.BattleScene();
+                AddChild(helpBtl);
+                helpBtl.StartEncounter(1, 1);
+                await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+                helpBtl.ToggleSystemWindow();
+                if (helpBtl.ActiveSystemHelpText != "Customize controller settings."
+                    || helpBtl.BattleLogText != "Customize controller settings.")
+                    throw new InvalidOperationException($"BattleScene System Window did not surface retail 0x002E239C help: sys={helpBtl.ActiveSystemHelpText}, log={helpBtl.BattleLogText}.");
+                helpBtl.ToggleSystemWindow();
+                helpBtl.OpenStatusSubMenu();
+                helpBtl._UnhandledInput(new InputEventAction { Action = "ps_circle", Pressed = true }); // Tab 0 -> Tab 1 (Personal Skill)
+                if (helpBtl.StatusSubTabIndex != 1 || helpBtl.SubMenuItemCount < 3)
+                    throw new InvalidOperationException($"BattleScene Status Tab 1 did not list learned Personal Skills: tab={helpBtl.StatusSubTabIndex} count={helpBtl.SubMenuItemCount}.");
+                RemoveChild(helpBtl);
+                helpBtl.Free();
+
+                // Verify Sandcraft & Lombardia Command Cross retail 0x002E239C[5..9] / [38..42] help text
+                Wild3Transport prevRide = rcHelp.World.ActiveTransport;
+                rcHelp.World.UnlockTransport(Wild3Transport.Sandcraft);
+                rcHelp.World.UnlockTransport(Wild3Transport.Lombardia);
+                rcHelp.World.SetTransport(Wild3Transport.Sandcraft);
+                var sandBtl = new Scenes.Battle.BattleScene();
+                AddChild(sandBtl);
+                sandBtl.StartEncounter(1, 1);
+                await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+                sandBtl._UnhandledInput(new InputEventAction { Action = "ps_circle", Pressed = true }); // Level 0 -> Level 1 (Wait)
+                sandBtl._UnhandledInput(new InputEventAction { Action = "ps_right", Pressed = true });  // Right = Armament (slot 3 -> MenuHelps[8])
+                if (!sandBtl.ActiveCommandHelpText.Contains("Armament", StringComparison.Ordinal))
+                    throw new InvalidOperationException($"Sandcraft Command Cross did not surface retail 0x002E239C[8] help: {sandBtl.ActiveCommandHelpText}");
+                RemoveChild(sandBtl);
+                sandBtl.Free();
+
+                rcHelp.World.SetTransport(Wild3Transport.Lombardia);
+                var lombBtl = new Scenes.Battle.BattleScene();
+                AddChild(lombBtl);
+                lombBtl.StartEncounter(1, 1);
+                await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+                lombBtl._UnhandledInput(new InputEventAction { Action = "ps_circle", Pressed = true }); // Level 0 -> Level 1
+                lombBtl._UnhandledInput(new InputEventAction { Action = "ps_up", Pressed = true });     // Up = Missile Might (slot 0 -> MenuHelps[38])
+                if (!lombBtl.ActiveCommandHelpText.Contains("Missile Might", StringComparison.Ordinal))
+                    throw new InvalidOperationException($"Lombardia Command Cross did not surface retail 0x002E239C[38] help: {lombBtl.ActiveCommandHelpText}");
+                RemoveChild(lombBtl);
+                lombBtl.Free();
+                rcHelp.World.SetTransport(prevRide);
+            }
+
             GD.Print("STAGE_SCENE_CONTRACTS_OK: the colour table, the stage containers, the world map and the field the game enters read from the installed disc");
             GetTree().Quit(0);
         }
