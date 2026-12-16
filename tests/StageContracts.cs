@@ -2751,6 +2751,17 @@ public partial class StageContracts : Node
                 || executable.ItemRecords[Wild3ItemIds.DragonFossil].Category != Wild3ItemCategory.EventItems)
                 throw new InvalidOperationException("Retail 0x002E7A88 Flags0 item sort categories (Consumables/Gear/EventItems) mismatch.");
 
+            if (executable.SandcraftElementalShellLabels.Count != Wild3Executable.SandcraftElementalShellLabelCount
+                || executable.SandcraftElementalShellLabels[0] != "Fire elemental shell"
+                || executable.SandcraftElementalShellLabels[7] != "Dark elemental shell"
+                || executable.StatusSubTabLabels.Count != Wild3Executable.StatusSubTabLabelCount
+                || executable.StatusSubTabLabels[0] != "Parameter"
+                || executable.StatusSubTabLabels[3] != "ARM Specs"
+                || executable.RoundConfirmLabels.Count != Wild3Executable.RoundConfirmLabelCount
+                || executable.RoundConfirmLabels[0] != "Confirm"
+                || executable.RoundConfirmLabels[1] != "Redo")
+                throw new InvalidOperationException("Retail 0x002E35E4 / 0x002E3504 / 0x002E35DC Sandcraft shells / Status tabs / Round Confirm string tables mismatch.");
+
             GD.Print($"STAGE_CONTRACTS_OK: {stages.Count} stage modules and the event data header read from the installed disc; "
                 + $"{scriptHeaders.Count} script headers and {programGroups.Count} programs; "
                 + $"{eventData.Images.Count} stage images; the first holds {worldScript.Instructions.Count} instructions and {eventImage.Records.Count} records, {withText} of them with the game's own text; "

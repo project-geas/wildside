@@ -365,6 +365,8 @@ public sealed class Wild3Battle
     private readonly HashSet<int> _fledEnemies = [];
     private readonly HashSet<int> _luckyShotKills = [];
     private bool _sandcraftElementalAmmoCharged;
+    /// <summary>Elemental affinity loaded into the Sandcraft Main Cannon via Action #101 (<c>Prepare elemental ammo.</c>).</summary>
+    public Wild3Element SandcraftLoadedElement { get; private set; }
     private bool _sandcraftHarpoonAnchored;
     private readonly Dictionary<int, ushort> _elementalKillBits = [];
 
@@ -2581,22 +2583,42 @@ public sealed class Wild3Battle
             {
                 actor.Fp -= fpCost;
                 float mult = _sandcraftElementalAmmoCharged ? 2.4f : 1.6f;
+                Wild3Element shellElem = SandcraftLoadedElement;
                 _sandcraftElementalAmmoCharged = false;
-                int dmg = DealVehicleDamage(memberIndex, targetIdx, mult, SandcraftAttackBonus(memberIndex), allEnemies: false, actionId);
-                return new Wild3VehicleActionOutcome(true, actionId, name, dmg, false, false, $"{actor.Name} fires Main Gun for {dmg}!");
+                SandcraftLoadedElement = Wild3Element.None;
+                int dmg = DealVehicleDamage(memberIndex, targetIdx, mult, SandcraftAttackBonus(memberIndex), allEnemies: false, actionId, shellElem);
+                string elemTag = shellElem != Wild3Element.None ? $" ({shellElem} shell)" : "";
+                return new Wild3VehicleActionOutcome(true, actionId, name, dmg, false, false, $"{actor.Name} fires Main Gun{elemTag} for {dmg}!");
             }
             case 101:
+            {
                 actor.Fp -= fpCost;
+                int shellIdx = World.GetSandcraftShellCount(World.SelectedSandcraftShellIndex) > 0
+                    ? World.SelectedSandcraftShellIndex
+                    : World.FirstOwnedSandcraftShellIndex();
                 _sandcraftElementalAmmoCharged = true;
+                if (shellIdx >= 0 && World.TryConsumeSandcraftShell(shellIdx))
+                {
+                    World.SelectSandcraftShell(shellIdx);
+                    SandcraftLoadedElement = Wild3World.SandcraftShellElement(shellIdx);
+                    Turn++;
+                    return new Wild3VehicleActionOutcome(true, actionId, name, 0, false, true,
+                        $"{actor.Name} loads {SandcraftLoadedElement} elemental shell (next cannon 1.5x {SandcraftLoadedElement} power)!");
+                }
+                SandcraftLoadedElement = Wild3Element.None;
                 Turn++;
                 return new Wild3VehicleActionOutcome(true, actionId, name, 0, false, true, $"{actor.Name} loads Elemental Ammo (next cannon 1.5x power)!");
+            }
             case 102:
             {
                 actor.Fp -= fpCost;
                 float mult = _sandcraftElementalAmmoCharged ? 2.6f : 1.9f;
+                Wild3Element shellElem = SandcraftLoadedElement;
                 _sandcraftElementalAmmoCharged = false;
-                int dmg = DealVehicleDamage(memberIndex, targetIdx, mult, SandcraftAttackBonus(memberIndex), allEnemies: true, actionId);
-                return new Wild3VehicleActionOutcome(true, actionId, name, dmg, false, false, $"{actor.Name} fires Full Salvo across all foes for {dmg}!");
+                SandcraftLoadedElement = Wild3Element.None;
+                int dmg = DealVehicleDamage(memberIndex, targetIdx, mult, SandcraftAttackBonus(memberIndex), allEnemies: true, actionId, shellElem);
+                string elemTag = shellElem != Wild3Element.None ? $" ({shellElem} shell)" : "";
+                return new Wild3VehicleActionOutcome(true, actionId, name, dmg, false, false, $"{actor.Name} fires Full Salvo{elemTag} across all foes for {dmg}!");
             }
             // Sandcraft Engineer / Support (103..105)
             case 103:
@@ -2682,7 +2704,35 @@ public sealed class Wild3Battle
         return new Wild3VehicleActionOutcome(false, actionId, name, 0, false, false, "Unsupported vehicle action.");
     }
 
-    private int DealVehicleDamage(int memberIndex, int targetIdx, float multiplier, int vehicleBonus, bool allEnemies, int actionId)
+    /// <summary>
+    /// Retail explicit Sandcraft Elemental Shell loader (<c>SCUS_972.03 0x002E35E4..0x002E3600</c>, Action #101):
+    /// consumes 1 owned shell (<paramref name="elementIndex"/> 0..7 = Fire..Dark) and sets <see cref="SandcraftLoadedElement"/>,
+    /// or returns retail <c>BattleCommandNotices[1]</c> (<c>"No elements available."</c>) when none are owned.
+    /// </summary>
+    public Wild3VehicleActionOutcome PrepareSandcraftElementalShell(int memberIndex, int elementIndex, Wild3Executable? executable = null)
+    {
+        string noElemNotice = executable is { BattleCommandNotices.Count: > 1 } && executable.BattleCommandNotices[1].Length > 0
+            ? executable.BattleCommandNotices[1] : "No elements available.";
+        if (!IsSandcraftBattle || memberIndex < 0 || memberIndex >= World.Party.Count)
+            return new Wild3VehicleActionOutcome(false, 101, "Prepare elemental ammo.", 0, false, false, noElemNotice);
+        if (elementIndex is < 0 or >= 8 || World.GetSandcraftShellCount(elementIndex) <= 0)
+            return new Wild3VehicleActionOutcome(false, 101, "Prepare elemental ammo.", 0, false, false, noElemNotice);
+        Wild3ActionRecord? rec = GetActionRecord(101);
+        int fpCost = rec?.FpMin ?? 0;
+        if (!TryResolvePartyMember(memberIndex, out Wild3PartyMember actor, fpCost))
+            return new Wild3VehicleActionOutcome(false, 101, "Prepare elemental ammo.", 0, false, false, $"{actor.Name} needs {fpCost} FP!");
+        actor.Fp -= fpCost;
+        World.TryConsumeSandcraftShell(elementIndex);
+        World.SelectSandcraftShell(elementIndex);
+        _sandcraftElementalAmmoCharged = true;
+        SandcraftLoadedElement = Wild3World.SandcraftShellElement(elementIndex);
+        string shellLabel = executable is { SandcraftElementalShellLabels.Count: > 7 } && executable.SandcraftElementalShellLabels[elementIndex].Length > 0
+            ? executable.SandcraftElementalShellLabels[elementIndex] : $"{SandcraftLoadedElement} elemental shell";
+        Turn++;
+        return new Wild3VehicleActionOutcome(true, 101, shellLabel, 0, false, true, $"{actor.Name} loads {shellLabel}!");
+    }
+
+    private int DealVehicleDamage(int memberIndex, int targetIdx, float multiplier, int vehicleBonus, bool allEnemies, int actionId, Wild3Element element = Wild3Element.None)
     {
         Wild3PartyMember actor = World.Party[memberIndex];
         Wild3MediumBonus med = MediumBonus(actor);
@@ -2696,8 +2746,15 @@ public sealed class Wild3Battle
             int effDef = (enemy.DefenseHalved ? enemy.Defense / 2 : enemy.Defense) / 2;
             int raw = Math.Max(1, (int)MathF.Round((baseAtk * AttackPower - effDef) * multiplier));
             int dmg = Math.Max(1, raw * (85 + _random.Next(31)) / 100);
-            enemy.Hp = Math.Max(0, enemy.Hp - dmg);
-            total += dmg;
+            int dealt = element != Wild3Element.None
+                ? ApplyElementalHit(dmg, element, enemy, actor.WeaknessRank, wakeSleep: true)
+                : ApplyEnemyDamage(enemy, dmg, wakeSleep: true);
+            total += dealt;
+            if (!enemy.Alive && element != Wild3Element.None)
+            {
+                ushort killBits = ElementBitsOf(element);
+                if (killBits != 0) _elementalKillBits[ei] = killBits;
+            }
             enemy.LastAttackerMemberIndex = memberIndex;
         }
         TotalDamageDealt += total;
@@ -2706,7 +2763,7 @@ public sealed class Wild3Battle
         {
             if (!_enemies[ei].Alive) continue;
             if (!allEnemies && ei != targetIdx) continue;
-            if (TryTriggerEnemyCounter(ei, memberIndex, incomingCategory: 0, Wild3Element.None, incomingActionId: actionId, hitLanded: total > 0) > 0 || LastEnemyCounterActionId >= 0)
+            if (TryTriggerEnemyCounter(ei, memberIndex, incomingCategory: 0, element, incomingActionId: actionId, hitLanded: total > 0) > 0 || LastEnemyCounterActionId >= 0)
                 break;
         }
         Turn++;
@@ -2726,8 +2783,7 @@ public sealed class Wild3Battle
             if (!enemy.Alive) continue;
             int effDef = (enemy.DefenseHalved ? enemy.Defense / 2 : enemy.Defense) / 2;
             int dmg = Math.Max(0, power * AttackPower - effDef) * (80 + _random.Next(40)) / 100;
-            enemy.Hp = Math.Max(0, enemy.Hp - dmg);
-            total += dmg;
+            total += ApplyEnemyDamage(enemy, dmg, wakeSleep: true);
         }
         TotalDamageDealt += total;
         _log.Add($"Lombardia unleashes Draconic Gunblaze across all foes for {total}");
@@ -4647,7 +4703,11 @@ public sealed class Wild3Battle
         int effMgr = target.MagicDefenseHalved ? target.MagicDefense / 2 : target.MagicDefense;
         int baseDmg = Math.Max(1, effMag * copiedPower - effMgr);
         int dmg = ApplyElementalHit(baseDmg, copiedElem, target, actor.WeaknessRank);
-        target.Hp = Math.Max(0, target.Hp - dmg);
+        if (!target.Alive && copiedElem != Wild3Element.None)
+        {
+            ushort killBits = ElementBitsOf(copiedElem);
+            if (killBits != 0) _elementalKillBits[enemyIndex] = killBits;
+        }
         TotalDamageDealt += dmg;
         Turn++;
         EvaluateOutcome();
@@ -4678,13 +4738,18 @@ public sealed class Wild3Battle
         int totalDmg = 0;
         if (hitsAll)
         {
-            foreach (Wild3Enemy e in Enemies)
+            for (int ei = 0; ei < Enemies.Count; ei++)
             {
+                Wild3Enemy e = Enemies[ei];
                 if (e.Hp <= 0) continue;
                 int effMgr = e.MagicDefenseHalved ? e.MagicDefense / 2 : e.MagicDefense;
                 int baseDmg = Math.Max(1, effMag * power - effMgr);
                 int hit = ApplyElementalHit(baseDmg, elem, e, actor.WeaknessRank);
-                e.Hp = Math.Max(0, e.Hp - hit);
+                if (!e.Alive && elem != Wild3Element.None)
+                {
+                    ushort killBits = ElementBitsOf(elem);
+                    if (killBits != 0) _elementalKillBits[ei] = killBits;
+                }
                 totalDmg += hit;
             }
         }
@@ -4693,7 +4758,11 @@ public sealed class Wild3Battle
             int effMgr = target.MagicDefenseHalved ? target.MagicDefense / 2 : target.MagicDefense;
             int baseDmg = Math.Max(1, effMag * power - effMgr);
             int hit = ApplyElementalHit(baseDmg, elem, target, actor.WeaknessRank);
-            target.Hp = Math.Max(0, target.Hp - hit);
+            if (!target.Alive && elem != Wild3Element.None)
+            {
+                ushort killBits = ElementBitsOf(elem);
+                if (killBits != 0) _elementalKillBits[enemyIndex] = killBits;
+            }
             totalDmg = hit;
         }
         TotalDamageDealt += totalDmg;
@@ -5114,7 +5183,7 @@ public sealed class Wild3Battle
         if (_inspired.Contains(memberIndex)) effAtk = effAtk * 3 / 2;
         if (_hyper.Remove(memberIndex)) effAtk *= 2;
         int share = Math.Max(1, effAtk * (3 + Math.Max(0, a.AttackerRank)) / alive);
-        foreach (Wild3Enemy e in Enemies) { if (!e.Alive) continue; e.Hp = Math.Max(0, e.Hp - share); total += share; }
+        foreach (Wild3Enemy e in Enemies) { if (!e.Alive) continue; total += ApplyEnemyDamage(e, share, wakeSleep: true); }
         TotalDamageDealt += total; Turn++; EvaluateOutcome(); return total;
     }
 

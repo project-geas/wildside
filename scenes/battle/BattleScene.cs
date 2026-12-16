@@ -659,6 +659,12 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
 
     /// <summary>Returns the currently rendered enemy status/Analyze panel text.</summary>
     public string EnemyPanelText => _enemyLabel?.Text ?? "";
+    /// <summary>Returns the current battle status/notice log text.</summary>
+    public string BattleLogText => _logLabel?.Text ?? "";
+    /// <summary>Returns the active battle sub-menu header text.</summary>
+    public string SubMenuHeaderText => _cmdHeaderLabel?.Text ?? "";
+    /// <summary>Active Character Status sub-tab index (0=Parameter, 1=Personal Skill, 2=Arcana, 3=ARM Specs).</summary>
+    public int StatusSubTabIndex => _statusSubTab;
 
     private IReadOnlyList<Wild3CommandCrossCell> ActiveRetailCrossTable()
     {
@@ -805,6 +811,11 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
             {
                 _crossCell = next;
                 PlayBattleUiSfx(Wild3Executable.BattleMenuTickSfxId);
+            }
+            else if (_crossLevel == 0 && next == 3)
+            {
+                _logLabel.Text = RetailBattleNotice(8, "No comrade in sight!");
+                PlayBattleUiSfx(Wild3Executable.UiErrorSfxId);
             }
             else if (_crossLevel == 1 && next == 2 && _activeMember >= 0 && _activeMember < _content.World.Party.Count)
             {
@@ -2155,7 +2166,8 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
     private Vector3 _camCurLook = new(0f, 3.2f, -1f);
 
     // Retail WA3 Cross-Fire Sequence: continuous arena movement + sequential RFX execution + 4-way Cross Command UI.
-    private enum BattleUiMode { CrossWheel, ForceSubMenu, ArcanaSubMenu, ItemSubMenu, MediumSubMenu, FormationSubMenu, AutoBattleSubMenu, TargetSelect }
+    private enum BattleUiMode { CrossWheel, ForceSubMenu, ArcanaSubMenu, ItemSubMenu, MediumSubMenu, FormationSubMenu, AutoBattleSubMenu, SandcraftShellSubMenu, StatusSubMenu, TargetSelect }
+    private int _statusSubTab;
     private readonly record struct BattleExecStep(bool IsParty, int ActorIndex, Wild3BattleCommandKind Kind, int TargetIndex, int Param, int Reflex);
     private readonly record struct SubMenuEntry(string Label, Wild3BattleCommandKind Kind, int Param, bool NeedsEnemyTarget, string Hint);
 
@@ -3946,6 +3958,22 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
             GetViewport().SetInputAsHandled();
             return;
         }
+        if (@event is InputEventKey { Pressed: true, Echo: false, Keycode: Key.K } && !IsExecutingRound && Battle is { Outcome: Wild3BattleOutcome.Ongoing } && !SystemWindowOpen && !BattleChestPromptOpen)
+        {
+            if (_uiMode == BattleUiMode.StatusSubMenu)
+            {
+                _uiMode = BattleUiMode.CrossWheel;
+                PlayBattleUiSfx(Wild3Executable.UiCancelSfxId);
+                RefreshInteractiveUi();
+            }
+            else
+            {
+                PlayBattleUiSfx(Wild3Executable.UiWindowOpenSfxId);
+                OpenStatusSubMenu();
+            }
+            GetViewport().SetInputAsHandled();
+            return;
+        }
         if (@event is InputEventKey { Pressed: true, Keycode: Key.C })
         {
             CycleRetailCameraShot();
@@ -4080,7 +4108,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
             return;
         }
 
-        if (_uiMode is BattleUiMode.ForceSubMenu or BattleUiMode.ArcanaSubMenu or BattleUiMode.ItemSubMenu or BattleUiMode.MediumSubMenu or BattleUiMode.FormationSubMenu or BattleUiMode.AutoBattleSubMenu)
+        if (_uiMode is BattleUiMode.ForceSubMenu or BattleUiMode.ArcanaSubMenu or BattleUiMode.ItemSubMenu or BattleUiMode.MediumSubMenu or BattleUiMode.FormationSubMenu or BattleUiMode.AutoBattleSubMenu or BattleUiMode.SandcraftShellSubMenu or BattleUiMode.StatusSubMenu)
         {
             if (@event.IsActionPressed("ps_up"))
             {
@@ -4199,9 +4227,44 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                     }
                     RefreshView();
                 }
+                else if (_uiMode == BattleUiMode.StatusSubMenu)
+                {
+                    _statusSubTab = (_statusSubTab + 1) % Wild3Executable.StatusSubTabLabelCount;
+                    PlayBattleUiSfx(Wild3Executable.UiCursorSfxId);
+                    OpenStatusSubMenu();
+                }
+                else if (_uiMode == BattleUiMode.SandcraftShellSubMenu && _subMenuItems.Count > 0)
+                {
+                    int shellIdx = _subMenuItems[_subMenuIndex].Param;
+                    if (_content.World.GetSandcraftShellCount(shellIdx) <= 0)
+                    {
+                        _logLabel.Text = RetailBattleNotice(1, "No elements available.");
+                        PlayBattleUiSfx(Wild3Executable.UiErrorSfxId);
+                    }
+                    else
+                    {
+                        _content.World.SelectSandcraftShell(shellIdx);
+                        QueueInteractiveCommand(Wild3BattleCommandKind.VehicleAction, _selectedEnemy, 101);
+                    }
+                }
                 else if (_subMenuItems.Count > 0)
                 {
                     SubMenuEntry entry = _subMenuItems[_subMenuIndex];
+                    if (entry.Kind == Wild3BattleCommandKind.VehicleAction && entry.Param == 101 && Battle is { IsSandcraftBattle: true })
+                    {
+                        if (!_content.World.HasAnySandcraftShell)
+                        {
+                            _logLabel.Text = RetailBattleNotice(1, "No elements available.");
+                            PlayBattleUiSfx(Wild3Executable.UiErrorSfxId);
+                        }
+                        else
+                        {
+                            PlayBattleUiSfx(Wild3Executable.UiWindowOpenSfxId);
+                            OpenSandcraftShellSubMenu();
+                        }
+                        GetViewport().SetInputAsHandled();
+                        return;
+                    }
                     if (_uiMode == BattleUiMode.ForceSubMenu
                         && entry.Kind is Wild3BattleCommandKind.Gatling or Wild3BattleCommandKind.LockOn
                         && _activeMember >= 0 && _activeMember < _content.World.Party.Count
@@ -4464,6 +4527,81 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
             string gName = _content.Catalog!.GuardianNames[next];
             _logLabel.Text = $"{_content.World.Party[memberIndex].Name} invoked {gName}!";
         }
+    }
+
+    /// <summary>Opens the retail Sandcraft 8 Elemental Shell selector (<c>SCUS_972.03 0x002E35E4..0x002E3600</c>).</summary>
+    public void OpenSandcraftShellSubMenu()
+    {
+        _subMenuItems.Clear();
+        int firstOwned = -1;
+        for (int i = 0; i < Wild3Executable.SandcraftElementalShellLabelCount; i++)
+        {
+            string label = _content.Executable is { SandcraftElementalShellLabels.Count: > 7 } && _content.Executable.SandcraftElementalShellLabels[i].Length > 0
+                ? _content.Executable.SandcraftElementalShellLabels[i]
+                : $"{Wild3World.SandcraftShellElement(i)} elemental shell";
+            int count = _content.World.GetSandcraftShellCount(i);
+            if (firstOwned < 0 && count > 0) firstOwned = i;
+            _subMenuItems.Add(new SubMenuEntry($"{label}  x{count}", Wild3BattleCommandKind.VehicleAction, i, false,
+                count > 0 ? $"Load {label} into Main Cannon ({count} remaining)" : RetailBattleNotice(1, "No elements available.")));
+        }
+        _subMenuIndex = firstOwned >= 0 ? firstOwned : 0;
+        _uiMode = BattleUiMode.SandcraftShellSubMenu;
+        RefreshInteractiveUi();
+    }
+
+    /// <summary>Opens the retail in-battle Character Status view (<c>SCUS_972.03 0x002E3504..0x002E3528</c>: Parameter, Personal Skill, Arcana, ARM Specs) without losing a turn.</summary>
+    public void OpenStatusSubMenu()
+    {
+        _subMenuItems.Clear();
+        if (_activeMember >= 0 && _activeMember < _content.World.Party.Count)
+        {
+            Wild3PartyMember m = _content.World.Party[_activeMember];
+            if (_statusSubTab == 0) // Parameter
+            {
+                _subMenuItems.Add(new SubMenuEntry($"{m.Name}  Lv{m.Level}  HP {m.Hp}/{m.MaxHp}  VIT {m.Vit}%", Wild3BattleCommandKind.Guard, 0, false, "Press Circle to cycle Status tabs (Parameter / Personal Skill / Arcana / ARM Specs)"));
+                _subMenuItems.Add(new SubMenuEntry($"FP {m.Fp}/100  Row: {(m.BackRow ? "BACK" : "FRONT")}  Luck: {m.Luck}", Wild3BattleCommandKind.Guard, 0, false, "Parameter overview"));
+                _subMenuItems.Add(new SubMenuEntry($"ATT {m.Attack}  DEF {m.Defense}  MAG {m.SpellPower}  MGR {m.SpellDefense}", Wild3BattleCommandKind.Guard, 0, false, "Offensive & defensive parameters"));
+                _subMenuItems.Add(new SubMenuEntry($"RFX {m.Rfx}  AIM {m.Aim}  EVA {m.Eva}  ARM {m.Bullets}/{m.MaxBullets}", Wild3BattleCommandKind.Guard, 0, false, "Speed, accuracy, evasion & chamber"));
+                if (m.Status != Wild3Status.None)
+                    _subMenuItems.Add(new SubMenuEntry($"Status: {m.Status}", Wild3BattleCommandKind.Guard, 0, false, "Active status conditions"));
+            }
+            else if (_statusSubTab == 1) // Personal Skill
+            {
+                string psText = m.FormatLearnedPersonalSkills();
+                _subMenuItems.Add(new SubMenuEntry($"{m.Name} — Personal Skills (PS Points: {m.PsPoints})", Wild3BattleCommandKind.Guard, 0, false, "Press Circle to cycle Status tabs"));
+                _subMenuItems.Add(new SubMenuEntry($"  {(string.IsNullOrEmpty(psText) ? "(No Personal Skills allocated)" : psText)}", Wild3BattleCommandKind.Guard, 0, false, "Allocated Personal Skills"));
+            }
+            else if (_statusSubTab == 2) // Arcana
+            {
+                if (m.HasCopiedEnemyPowers)
+                {
+                    _subMenuItems.Add(new SubMenuEntry($"{m.Name} — Enemy Powers ({m.CopiedEnemyPowerIds.Count})", Wild3BattleCommandKind.Guard, 0, false, "Copied monster skills"));
+                    foreach (int epId in m.CopiedEnemyPowerIds)
+                    {
+                        string epName = _content.Catalog is { SkillNames: { } sn } && epId >= 0 && epId < sn.Count && sn[epId].Length > 0 ? sn[epId] : $"Enemy Power #{epId}";
+                        _subMenuItems.Add(new SubMenuEntry($"  {epName}", Wild3BattleCommandKind.Guard, 0, false, "Copied Enemy Power"));
+                    }
+                }
+                else
+                {
+                    IReadOnlyList<Wild3ArcanaSpell> arcana = GetActiveMemberArcana();
+                    _subMenuItems.Add(new SubMenuEntry($"{m.Name} — Arcana ({arcana.Count})", Wild3BattleCommandKind.Guard, 0, false, "Press Circle to cycle Status tabs"));
+                    foreach (Wild3ArcanaSpell sp in arcana)
+                        _subMenuItems.Add(new SubMenuEntry($"  {sp.Name}  [{sp.FpCost} FP, {sp.Element}]", Wild3BattleCommandKind.Guard, 0, false, "Medium Arcana spell"));
+                    if (arcana.Count == 0)
+                        _subMenuItems.Add(new SubMenuEntry("  (No mediums invoked)", Wild3BattleCommandKind.Guard, 0, false, RetailBattleNotice(0, "No mediums invoked.")));
+                }
+            }
+            else // ARM Specs
+            {
+                _subMenuItems.Add(new SubMenuEntry($"{m.Name} — {m.ArmName} (Pwr:{m.ArmPowerRating})", Wild3BattleCommandKind.Guard, 0, false, "Press Circle to cycle Status tabs"));
+                _subMenuItems.Add(new SubMenuEntry($"  ATT Bonus: +{m.ArmPower} (SHT Lv{m.ShotLevel})  AIM Bonus: +{m.ArmAim} (HIT Lv{m.HitLevel})", Wild3BattleCommandKind.Guard, 0, false, "ARM shot & accuracy specs"));
+                _subMenuItems.Add(new SubMenuEntry($"  Bullets: {m.Bullets}/{m.MaxBullets} (BLT Lv{m.BulletLevel})  Weight: Lv{m.WeightLevel}  Critical: Lv{m.CritLevel}  ({m.ArmUpgradeLevel}/15)", Wild3BattleCommandKind.Guard, 0, false, "ARM chamber, weight & critical specs"));
+            }
+        }
+        _subMenuIndex = 0;
+        _uiMode = BattleUiMode.StatusSubMenu;
+        RefreshInteractiveUi();
     }
 
     private void OpenFormationSubMenu()
@@ -5559,7 +5697,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
         }
 
         int pageCap = Math.Max(1, _commandLabels.Length);
-        if (_uiMode is BattleUiMode.ForceSubMenu or BattleUiMode.ArcanaSubMenu or BattleUiMode.ItemSubMenu or BattleUiMode.MediumSubMenu or BattleUiMode.FormationSubMenu or BattleUiMode.AutoBattleSubMenu)
+        if (_uiMode is BattleUiMode.ForceSubMenu or BattleUiMode.ArcanaSubMenu or BattleUiMode.ItemSubMenu or BattleUiMode.MediumSubMenu or BattleUiMode.FormationSubMenu or BattleUiMode.AutoBattleSubMenu or BattleUiMode.SandcraftShellSubMenu or BattleUiMode.StatusSubMenu)
         {
             if (_subMenuItems.Count <= pageCap)
                 _subMenuScrollOffset = 0;
@@ -5579,7 +5717,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
         if (_cmdHeaderLabel is not null)
         {
             string rangeSuffix = _subMenuItems.Count > pageCap
-                && _uiMode is BattleUiMode.ForceSubMenu or BattleUiMode.ArcanaSubMenu or BattleUiMode.ItemSubMenu or BattleUiMode.MediumSubMenu or BattleUiMode.FormationSubMenu or BattleUiMode.AutoBattleSubMenu
+                && _uiMode is BattleUiMode.ForceSubMenu or BattleUiMode.ArcanaSubMenu or BattleUiMode.ItemSubMenu or BattleUiMode.MediumSubMenu or BattleUiMode.FormationSubMenu or BattleUiMode.AutoBattleSubMenu or BattleUiMode.SandcraftShellSubMenu or BattleUiMode.StatusSubMenu
                 ? $" ({_subMenuScrollOffset + 1}-{Math.Min(_subMenuItems.Count, _subMenuScrollOffset + pageCap)}/{_subMenuItems.Count})"
                 : "";
             _cmdHeaderLabel.Text = _uiMode switch
@@ -5590,11 +5728,13 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                 BattleUiMode.MediumSubMenu => $"MEDIUM{rangeSuffix}",
                 BattleUiMode.FormationSubMenu => $"FORMATION{rangeSuffix}",
                 BattleUiMode.AutoBattleSubMenu => $"{RetailAutoBattleLabel(0, "AUTO BATTLE").ToUpperInvariant()}{rangeSuffix}",
+                BattleUiMode.SandcraftShellSubMenu => $"ELEMENTAL SHELLS{rangeSuffix}",
+                BattleUiMode.StatusSubMenu => $"STATUS: {(_content.Executable is { StatusSubTabLabels.Count: > 3 } ? _content.Executable.StatusSubTabLabels[_statusSubTab] : "Parameter").ToUpperInvariant()}{rangeSuffix}",
                 BattleUiMode.TargetSelect => "SELECT TARGET",
                 _ => $"CROSS COMMAND ({actor.Name})",
             };
         }
-        if (_uiMode is BattleUiMode.ForceSubMenu or BattleUiMode.ArcanaSubMenu or BattleUiMode.ItemSubMenu or BattleUiMode.MediumSubMenu or BattleUiMode.FormationSubMenu or BattleUiMode.AutoBattleSubMenu)
+        if (_uiMode is BattleUiMode.ForceSubMenu or BattleUiMode.ArcanaSubMenu or BattleUiMode.ItemSubMenu or BattleUiMode.MediumSubMenu or BattleUiMode.FormationSubMenu or BattleUiMode.AutoBattleSubMenu or BattleUiMode.SandcraftShellSubMenu or BattleUiMode.StatusSubMenu)
         {
             for (int i = 0; i < _commandLabels.Length; i++)
             {
@@ -5615,6 +5755,8 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                             BattleUiMode.MediumSubMenu => 15,
                             BattleUiMode.FormationSubMenu => 7,
                             BattleUiMode.AutoBattleSubMenu => 7,
+                            BattleUiMode.SandcraftShellSubMenu => 0,
+                            BattleUiMode.StatusSubMenu => 7,
                             _ => -1,
                         };
                         Texture2D? tex = iconId >= 0 ? _content.LoadInterfaceIcon(iconId) : null;
@@ -6263,7 +6405,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
             for (int t = 0; t < take; t++) names[t] = order[t].Name;
             eLines.Add($"Turn: {string.Join(" > ", names)}");
             string bonusTag = $"Bonus x{battle.BonusMultiplier.ToString("0.0", CultureInfo.InvariantCulture)}";
-            string buffs = (battle.IsHorsebackBattle ? (battle.World.HorseStaminaLevel > 0 ? $"[HORSEBACK Lv{battle.World.HorseStaminaLevel}] " : "[HORSEBACK] ") : "") + (battle.IsSandcraftBattle ? $"[SANDCRAFT:{battle.World.SandcraftWeapon} C{battle.World.SandcraftCannonLevel}/H{battle.World.SandcraftHullLevel}] " : "") + (battle.IsLombardiaBattle ? $"[LOMBARDIA Lv{battle.World.LombardiaLevel} SKY] " : "") + (battle.PartyProtected ? "[PROTECT] " : "") + (battle.PartyShielded ? "[SHIELD]" : "");
+            string buffs = (battle.IsHorsebackBattle ? (battle.World.HorseStaminaLevel > 0 ? $"[HORSEBACK Lv{battle.World.HorseStaminaLevel}] " : "[HORSEBACK] ") : "") + (battle.IsSandcraftBattle ? $"[SANDCRAFT:{battle.World.SandcraftWeapon} C{battle.World.SandcraftCannonLevel}/H{battle.World.SandcraftHullLevel}{(battle.SandcraftLoadedElement != Wild3Element.None ? $" SHELL:{battle.SandcraftLoadedElement}" : "")}] " : "") + (battle.IsLombardiaBattle ? $"[LOMBARDIA Lv{battle.World.LombardiaLevel} SKY] " : "") + (battle.PartyProtected ? "[PROTECT] " : "") + (battle.PartyShielded ? "[SHIELD]" : "");
             eLines.Add(buffs.Length > 0 ? $"{bonusTag}  {buffs.TrimEnd()}" : bonusTag);
             if (_selectedEnemy >= 0 && _selectedEnemy < battle.Enemies.Count)
             {

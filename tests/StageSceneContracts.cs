@@ -3923,12 +3923,22 @@ public partial class StageSceneContracts : Node
                 rc.World.UnlockTransport(Wild3Transport.Sandcraft);
                 rc.World.UnlockTransport(Wild3Transport.Lombardia);
                 uiTabScene.OpenCampMenuOnPage(0);
-                if (uiTabScene.CycleCampStatusView() != 1 || !uiTabScene.CampMenuText.Contains("SANDCRAFT", StringComparison.Ordinal) || !uiTabScene.CampMenuText.Contains("Helmsman", StringComparison.Ordinal))
-                    throw new InvalidOperationException($"Camp Status View 1 (Sandcraft) mismatch: view={uiTabScene.CampStatusView}");
+                rc.World.GrantSandcraftShell(0, 2); // Fire elemental shell x2
+                if (uiTabScene.CycleCampStatusView() != 1 || !uiTabScene.CampMenuText.Contains("SANDCRAFT", StringComparison.Ordinal) || !uiTabScene.CampMenuText.Contains("Helmsman", StringComparison.Ordinal) || !uiTabScene.CampMenuText.Contains("Fire elemental shell x2", StringComparison.Ordinal))
+                    throw new InvalidOperationException($"Camp Status View 1 (Sandcraft + Elemental Shells) mismatch: view={uiTabScene.CampStatusView}");
                 if (uiTabScene.CycleCampStatusView() != 2 || !uiTabScene.CampMenuText.Contains("LOMBARDIA", StringComparison.Ordinal) || !uiTabScene.CampMenuText.Contains("Dragon ARM", StringComparison.Ordinal))
                     throw new InvalidOperationException($"Camp Status View 2 (Lombardia) mismatch: view={uiTabScene.CampStatusView}");
                 if (uiTabScene.CycleCampStatusView() != 0)
                     throw new InvalidOperationException($"Camp Status View did not wrap back to Character (0), got {uiTabScene.CampStatusView}");
+                // Camp Page 0 Character Status 4 retail sub-tabs (0x002E3504..0x002E3510: Parameter / Personal Skill / Arcana / ARM Specs)
+                if (uiTabScene.CycleCampCharacterSubTab() != 1 || !uiTabScene.CampMenuText.Contains("PS Points remaining", StringComparison.Ordinal))
+                    throw new InvalidOperationException($"Camp Character Sub-Tab 1 (Personal Skill) mismatch: tab={uiTabScene.CampCharacterSubTab}");
+                if (uiTabScene.CycleCampCharacterSubTab() != 2 || !uiTabScene.CampMenuText.Contains("Arcana", StringComparison.Ordinal))
+                    throw new InvalidOperationException($"Camp Character Sub-Tab 2 (Arcana) mismatch: tab={uiTabScene.CampCharacterSubTab}");
+                if (uiTabScene.CycleCampCharacterSubTab() != 3 || !uiTabScene.CampMenuText.Contains("ARM Specs", StringComparison.Ordinal) || !uiTabScene.CampMenuText.Contains("ATT Bonus", StringComparison.Ordinal))
+                    throw new InvalidOperationException($"Camp Character Sub-Tab 3 (ARM Specs) mismatch: tab={uiTabScene.CampCharacterSubTab}");
+                if (uiTabScene.CycleCampCharacterSubTab() != 0)
+                    throw new InvalidOperationException($"Camp Character Sub-Tab did not wrap back to 0, got {uiTabScene.CampCharacterSubTab}");
                 uiTabScene.ToggleCampMenu();
                 RemoveChild(uiTabScene);
                 uiTabScene.Free();
@@ -3955,6 +3965,40 @@ public partial class StageSceneContracts : Node
                 resBtl._UnhandledInput(new InputEventAction { Action = "ps_circle", Pressed = true });
                 if (resBtl.LastBattleUiSfxId != Wild3Executable.UiConfirmSfxId)
                     throw new InvalidOperationException($"Battle SystemWindow ps_circle expected 0x8001, got 0x{resBtl.LastBattleUiSfxId:X4}.");
+                resBtl.ToggleSystemWindow(); // close System Window back to CrossWheel
+                // In-battle StatusSubMenu cycles all 4 retail Status tabs (0x002E3504) without losing a turn
+                resBtl.OpenStatusSubMenu();
+                if (!resBtl.SubMenuHeaderText.Contains("PARAMETER", StringComparison.Ordinal))
+                    throw new InvalidOperationException($"BattleScene StatusSubMenu expected PARAMETER header, got '{resBtl.SubMenuHeaderText}'.");
+                resBtl._UnhandledInput(new InputEventAction { Action = "ps_circle", Pressed = true });
+                if (!resBtl.SubMenuHeaderText.Contains("PERSONAL SKILL", StringComparison.Ordinal))
+                    throw new InvalidOperationException($"BattleScene StatusSubMenu cycle 1 expected PERSONAL SKILL, got '{resBtl.SubMenuHeaderText}'.");
+                resBtl._UnhandledInput(new InputEventAction { Action = "ps_circle", Pressed = true });
+                if (!resBtl.SubMenuHeaderText.Contains("ARCANA", StringComparison.Ordinal))
+                    throw new InvalidOperationException($"BattleScene StatusSubMenu cycle 2 expected ARCANA, got '{resBtl.SubMenuHeaderText}'.");
+                resBtl._UnhandledInput(new InputEventAction { Action = "ps_circle", Pressed = true });
+                if (!resBtl.SubMenuHeaderText.Contains("ARM SPECS", StringComparison.Ordinal))
+                    throw new InvalidOperationException($"BattleScene StatusSubMenu cycle 3 expected ARM SPECS, got '{resBtl.SubMenuHeaderText}'.");
+                resBtl._UnhandledInput(new InputEventAction { Action = "ps_cross", Pressed = true });
+                // SandcraftShellSubMenu displays 8 retail Elemental Shells and emits BattleCommandNotices[1] on unowned x0 shell
+                resBtl.OpenSandcraftShellSubMenu();
+                if (resBtl.SubMenuItemCount != Wild3Executable.SandcraftElementalShellLabelCount || !resBtl.SubMenuHeaderText.Contains("ELEMENTAL SHELLS", StringComparison.Ordinal))
+                    throw new InvalidOperationException($"BattleScene SandcraftShellSubMenu mismatch: count={resBtl.SubMenuItemCount} hdr='{resBtl.SubMenuHeaderText}'.");
+                resBtl._UnhandledInput(new InputEventAction { Action = "ps_down", Pressed = true }); // Ice elemental shell (x0)
+                resBtl._UnhandledInput(new InputEventAction { Action = "ps_circle", Pressed = true });
+                if (!resBtl.BattleLogText.Contains("No elements available", StringComparison.Ordinal))
+                    throw new InvalidOperationException($"BattleScene unowned Sandcraft shell expected 'No elements available.', got '{resBtl.BattleLogText}'.");
+                resBtl._UnhandledInput(new InputEventAction { Action = "ps_cross", Pressed = true });
+                // Solo-party Encounter Cross Down displays retail BattleCommandNotices[8] ("No comrade in sight!")
+                var savedPartyRest = rc.World.Party.Skip(1).ToList();
+                while (rc.World.Party.Count > 1) rc.World.Party.RemoveAt(rc.World.Party.Count - 1);
+                resBtl.StartEncounter(1, -1);
+                resBtl._UnhandledInput(new InputEventAction { Action = "ps_down", Pressed = true });
+                if (!resBtl.BattleLogText.Contains("No comrade in sight", StringComparison.Ordinal))
+                    throw new InvalidOperationException($"Solo-party Formation cell expected 'No comrade in sight!', got '{resBtl.BattleLogText}'.");
+                foreach (var pmRestore in savedPartyRest) rc.World.Party.Add(pmRestore);
+                resBtl.StartEncounter(1, -1);
+                resBtl.ToggleSystemWindow(); // re-open for subsequent SystemWindow close assertion
                 resBtl._UnhandledInput(new InputEventAction { Action = "ps_circle", Pressed = true }); // restore
                 resBtl._UnhandledInput(new InputEventAction { Action = "ps_cross", Pressed = true });
                 if (resBtl.LastBattleUiSfxId != Wild3Executable.UiCancelSfxId || resBtl.SystemWindowOpen)

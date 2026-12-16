@@ -4993,6 +4993,63 @@ public partial class BoundaryContracts : Node
                     throw new InvalidOperationException($"ItemSortPriority=EventItems did not prioritize DragonFossil first (got {sortedEv[0]}).");
                 if (!wLoaded29.DeleteCopiedEnemyPowers(0) || wLoaded29.Party[0].HasCopiedEnemyPowers)
                     throw new InvalidOperationException("DeleteCopiedEnemyPowers did not clear CopiedEnemyPowerIds.");
+
+                // Copy Ability & Enemy Power subtract enemy HP exactly once (no ApplyElementalHit double subtraction).
+                var wCopy = new Wild3World(16);
+                wCopy.Party.Add(new Wild3PartyMember("Virginia", 20, 400, 100, 45, 20, 8) { Magic = 45, Fp = 100 });
+                var copyFoe = new Wild3Enemy("Golem", 5000, 20, 10, 50, 50, level: 10) { CopyAbilityRate = 100, ActionIds = [215] };
+                var bCopy = new Wild3Battle(0, wCopy, [copyFoe], randomSeed: 7);
+                wCopy.Party[0].Fp = 100;
+                int beforeCopyHp = copyFoe.Hp;
+                int copyOnceDmg = bCopy.PartyCopyAbilityArcana(0, 0, fpCost: 16);
+                if (copyOnceDmg <= 0 || beforeCopyHp - copyFoe.Hp != copyOnceDmg)
+                    throw new InvalidOperationException($"PartyCopyAbilityArcana HP delta mismatch: dmg={copyOnceDmg}, delta={beforeCopyHp - copyFoe.Hp}.");
+                int beforeEpHp = copyFoe.Hp;
+                int epOnceDmg = bCopy.PartyUseCopiedEnemyPower(0, 215, 0);
+                if (epOnceDmg <= 0 || beforeEpHp - copyFoe.Hp != epOnceDmg)
+                    throw new InvalidOperationException($"PartyUseCopiedEnemyPower HP delta mismatch: dmg={epOnceDmg}, delta={beforeEpHp - copyFoe.Hp}.");
+
+                // Sandcraft Elemental Shells: PrepareSandcraftElementalShell gates empty inventory with "No elements available.",
+                // consumes 1 owned shell, sets SandcraftLoadedElement, and applies BTLMON elemental weakness + ApplyEnemyDamage (Glass 2x + Sleep wake).
+                var wShell = new Wild3World(16);
+                wShell.Party.Add(new Wild3PartyMember("Virginia", 25, 600, 100, 55, 25, 8) { Fp = 100 });
+                wShell.Party.Add(new Wild3PartyMember("Jet", 25, 600, 100, 55, 25, 6) { Fp = 100 });
+                wShell.Party.Add(new Wild3PartyMember("Clive", 25, 600, 100, 55, 25, 2) { Fp = 100 });
+                wShell.Party.Add(new Wild3PartyMember("Gallows", 25, 600, 100, 55, 25, 4) { Fp = 100 });
+                wShell.UnlockTransport(Wild3Transport.Sandcraft);
+                wShell.SetTransport(Wild3Transport.Sandcraft);
+                var fireWeakFoe = new Wild3Enemy("Sand Golem", 9000, 20, 10, 50, 50, level: 15, weakElement: Wild3Element.Fire);
+                fireWeakFoe.Asleep = true;
+                var bShell = new Wild3Battle(0, wShell, [fireWeakFoe], randomSeed: 11);
+                foreach (var pm in wShell.Party) pm.Fp = 100;
+                var emptyLoad = bShell.PrepareSandcraftElementalShell(2, 0);
+                if (emptyLoad.Succeeded || !emptyLoad.Summary.Contains("No elements available", StringComparison.Ordinal))
+                    throw new InvalidOperationException($"PrepareSandcraftElementalShell with 0 shells should fail with 'No elements available.', got: {emptyLoad.Summary}");
+                wShell.GrantSandcraftShell(0, 2); // 2 Fire elemental shells
+                var fireLoad = bShell.PrepareSandcraftElementalShell(2, 0);
+                if (!fireLoad.Succeeded || bShell.SandcraftLoadedElement != Wild3Element.Fire || wShell.GetSandcraftShellCount(0) != 1)
+                    throw new InvalidOperationException($"PrepareSandcraftElementalShell Fire failed: ok={fireLoad.Succeeded} elem={bShell.SandcraftLoadedElement} left={wShell.GetSandcraftShellCount(0)}");
+                int hpBeforeFireCannon = fireWeakFoe.Hp;
+                var fireShot = bShell.ExecuteVehicleAction(2, 100, 0);
+                if (!fireShot.Succeeded || fireShot.Magnitude <= 0 || bShell.LastElementalAffinity != Wild3Affinity.Weak || bShell.SandcraftLoadedElement != Wild3Element.None || fireWeakFoe.Asleep || hpBeforeFireCannon - fireWeakFoe.Hp != fireShot.Magnitude)
+                    throw new InvalidOperationException($"Sandcraft Fire shell Main Gun failed: dmg={fireShot.Magnitude} aff={bShell.LastElementalAffinity} loaded={bShell.SandcraftLoadedElement} asleep={fireWeakFoe.Asleep}");
+
+                // PartyScatterShot & PartyDraconicGunblaze route through ApplyEnemyDamage (waking Sleep and honoring Glass 2x).
+                var wGun = new Wild3World(16);
+                wGun.Party.Add(new Wild3PartyMember("Virginia", 25, 600, 100, 40, 20, 8) { Fp = 100 });
+                wGun.UnlockTransport(Wild3Transport.Lombardia);
+                wGun.SetTransport(Wild3Transport.Lombardia);
+                var sleepFoe = new Wild3Enemy("Sky Drake", 5000, 20, 10, 50, 50, level: 15);
+                sleepFoe.Asleep = true;
+                var bGun = new Wild3Battle(0, wGun, [sleepFoe], randomSeed: 3);
+                wGun.Party[0].Fp = 100;
+                int gbDmg = bGun.PartyDraconicGunblaze(0, fpCost: 50);
+                if (gbDmg <= 0 || sleepFoe.Asleep)
+                    throw new InvalidOperationException($"PartyDraconicGunblaze failed to route through ApplyEnemyDamage (dmg={gbDmg}, asleep={sleepFoe.Asleep}).");
+                sleepFoe.Asleep = true;
+                int scDmg = bGun.PartyScatterShot(0, fpCost: 25);
+                if (scDmg <= 0 || sleepFoe.Asleep)
+                    throw new InvalidOperationException($"PartyScatterShot failed to route through ApplyEnemyDamage (dmg={scDmg}, asleep={sleepFoe.Asleep}).");
             }
 
             GD.Print("BOUNDARY_CONTRACTS_OK: the script libraries name no engine type; the interpreter runs, budgets, calls and faults with the script address; the scanner lists the opcodes a program uses");

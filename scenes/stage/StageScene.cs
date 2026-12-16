@@ -857,6 +857,7 @@ public partial class StageScene : Node3D
     private float _encounterWarningTimer;
     private int _campPage;
     private int _campStatusView; // 0=Character, 1=Sandcraft, 2=Lombardia (SCUS_972.03 0x002E34F8..0x002E3500)
+    private int _campCharSubTab; // 0=Parameter, 1=Personal Skill, 2=Arcana, 3=ARM Specs (SCUS_972.03 0x002E3504..0x002E3510)
     private int _campSaveSlot;
     private int _campBestiaryCursor;
 
@@ -874,6 +875,8 @@ public partial class StageScene : Node3D
     public int CampPage => _campPage;
     /// <summary>Active retail Status sub-view on Camp Page 0 (0=Character, 1=Sandcraft, 2=Lombardia).</summary>
     public int CampStatusView => _campStatusView;
+    /// <summary>Active retail Character Status sub-tab on Camp Page 0 (0=Parameter, 1=Personal Skill, 2=Arcana, 3=ARM Specs).</summary>
+    public int CampCharacterSubTab => _campCharSubTab;
     /// <summary>Rendered Camp Menu text (used by headless contracts).</summary>
     public string CampMenuText => _campLabel?.Text ?? "";
 
@@ -3642,6 +3645,20 @@ public partial class StageScene : Node3D
         return _campStatusView;
     }
 
+    /// <summary>Cycles the retail Camp Page 0 Character Status sub-tab (Parameter / Personal Skill / Arcana / ARM Specs, <c>SCUS_972.03 0x002E3504..0x002E3510</c>).</summary>
+    public int CycleCampCharacterSubTab()
+    {
+        _campStatusView = 0;
+        _campCharSubTab = (_campCharSubTab + 1) % Wild3Executable.StatusSubTabLabelCount;
+        string tabName = _content.Executable is { StatusSubTabLabels.Count: > 3 }
+            ? _content.Executable.StatusSubTabLabels[_campCharSubTab]
+            : _campCharSubTab switch { 1 => "Personal Skill", 2 => "Arcana", 3 => "ARM Specs", _ => "Parameter" };
+        _campStatus = $"Character Status: {tabName}.";
+        PlayRetailUiSfx(Wild3Executable.UiCursorSfxId);
+        RefreshCampMenu();
+        return _campCharSubTab;
+    }
+
         public Wild3ItemCategory CycleCampItemSort()
     {
         Wild3ItemCategory next = _content.World.CycleItemSortPriority();
@@ -4977,6 +4994,17 @@ public partial class StageScene : Node3D
                 for (int i = 0; i < _content.World.Party.Count; i++)
                     crew.Add($"{_content.World.Party[i].Name}:{_content.World.GetSandcraftStationName(i)}");
                 lines.Add("  Crew Stations: " + string.Join("  ", crew));
+                var shells = new List<string>();
+                for (int si = 0; si < Wild3Executable.SandcraftElementalShellLabelCount; si++)
+                {
+                    int cnt = _content.World.GetSandcraftShellCount(si);
+                    if (cnt <= 0) continue;
+                    string sLabel = scExe.SandcraftElementalShellLabels.Count > si && scExe.SandcraftElementalShellLabels[si].Length > 0
+                        ? scExe.SandcraftElementalShellLabels[si]
+                        : $"{Wild3World.SandcraftShellElement(si)} shell";
+                    shells.Add($"{(si == _content.World.SelectedSandcraftShellIndex ? "*" : "")}{sLabel} x{cnt}");
+                }
+                lines.Add("  Elemental Shells: " + (shells.Count > 0 ? string.Join(", ", shells) : "None"));
                 lines.Add("------------------------------------------------------------------------");
                 lines.Add("[V] Status View (Character/Sandcraft/Lombardia)");
             }
@@ -4988,6 +5016,62 @@ public partial class StageScene : Node3D
                 lines.Add("  Dragon ARM Actions: Missile Might, Draconic Gunblaze, Dragon Breath, Full Guard");
                 lines.Add("------------------------------------------------------------------------");
                 lines.Add("[V] Status View (Character/Sandcraft/Lombardia)");
+            }
+            else if (_campCharSubTab != 0 && _content.World.Party.Count > 0)
+            {
+                int li = Math.Clamp(_content.World.ActiveLeaderIndex, 0, _content.World.Party.Count - 1);
+                Wild3PartyMember m = _content.World.Party[li];
+                IReadOnlyList<string>? tabLabels = _content.Executable?.StatusSubTabLabels;
+                string Tab(int idx, string fb) => tabLabels is { Count: > 3 } && tabLabels[idx].Length > 0 ? tabLabels[idx] : fb;
+                string cBar = string.Join("  ", new[]
+                {
+                    _campCharSubTab == 0 ? $"[{Tab(0, "Parameter")}]" : Tab(0, "Parameter"),
+                    _campCharSubTab == 1 ? $"[{Tab(1, "Personal Skill")}]" : Tab(1, "Personal Skill"),
+                    _campCharSubTab == 2 ? $"[{Tab(2, "Arcana")}]" : Tab(2, "Arcana"),
+                    _campCharSubTab == 3 ? $"[{Tab(3, "ARM Specs")}]" : Tab(3, "ARM Specs"),
+                });
+                lines.Add($"{cBar}   [T]");
+                if (_campCharSubTab == 1) // Personal Skill
+                {
+                    string m0 = _content.Catalog?.GuardianSummary(m.EquippedMediumId) ?? "-";
+                    string m1 = m.MediumSlot1 >= 0 ? (_content.Catalog?.GuardianSummary(m.MediumSlot1) ?? "-") : "-";
+                    string m2 = m.MediumSlot2 >= 0 ? (_content.Catalog?.GuardianSummary(m.MediumSlot2) ?? "-") : "-";
+                    lines.Add($"{m.Name} Lv{m.Level}  PS Points remaining: {m.PsPoints}   Auto: [{_content.World.PersonalSkillAutoCategory}]");
+                    lines.Add($"  Mediums: [{m0}] [{m1}] [{m2}]");
+                    string psSummary = m.FormatLearnedPersonalSkills();
+                    lines.Add($"  Learned: {(string.IsNullOrEmpty(psSummary) ? "None" : psSummary)}");
+                }
+                else if (_campCharSubTab == 2) // Arcana / Enemy Powers
+                {
+                    if (m.HasCopiedEnemyPowers)
+                    {
+                        lines.Add($"{m.Name} — Enemy Power ({m.CopiedEnemyPowerIds.Count}):");
+                        foreach (int epId in m.CopiedEnemyPowerIds)
+                        {
+                            string epName = _content.Catalog is { SkillNames: { } sn } && epId >= 0 && epId < sn.Count && sn[epId].Length > 0 ? sn[epId] : $"Enemy Power #{epId}";
+                            lines.Add($"  {epName}");
+                        }
+                    }
+                    else
+                    {
+                        IReadOnlyList<Wild3ArcanaSpell> arcana = Wild3Catalog.ResolveMemberArcana(m);
+                        lines.Add($"{m.Name} — Arcana ({arcana.Count}):");
+                        if (arcana.Count == 0)
+                            lines.Add("  No mediums invoked.");
+                        else
+                            foreach (Wild3ArcanaSpell sp in arcana.Take(8))
+                                lines.Add($"  {sp.Name,-18} FP Required:{sp.FpCost,3}  ({sp.Element})");
+                    }
+                }
+                else // ARM Specs
+                {
+                    lines.Add($"{m.Name} — ARM Specs: {m.ArmName}  (Upgrades: {m.ArmUpgradeLevel}/15, Power:{m.ArmPowerRating})");
+                    lines.Add($"  ATT Bonus: +{m.ArmPower} (SHT Lv{m.ShotLevel})   AIM Bonus: +{m.ArmAim} (HIT Lv{m.HitLevel})");
+                    lines.Add($"  Bullets: {m.Bullets}/{m.MaxBullets} (BLT Lv{m.BulletLevel})   Weight: Lv{m.WeightLevel}   Critical: Lv{m.CritLevel}");
+                    lines.Add($"  Base Params: ATT {m.Attack}  DEF {m.Defense}  MAG {m.SpellPower}  MGR {m.SpellDefense}  RFX {m.Rfx}  AIM {m.Aim}  EVA {m.Eva}");
+                }
+                lines.Add("------------------------------------------------------------------------");
+                lines.Add("[U/D] Drifter  [T] Status Tab (Parameter/Personal Skill/Arcana/ARM Specs)  [V] Vehicle");
             }
             else
             {
@@ -5017,7 +5101,7 @@ public partial class StageScene : Node3D
                 }
             }
             lines.Add("------------------------------------------------------------------------");
-            lines.Add($"[O] Heal  [R1] Boost  [Sel] Row  [L1] Swap  [L2] Reload  [R2] Tent  [D] Duplicator  [S] Sort  [V] Vehicle  [Sq] Inn({_content.World.RetailInnCost()}G)");
+            lines.Add($"[O] Heal  [R1] Boost  [Sel] Row  [L1] Swap  [L2] Reload  [R2] Tent  [D] Duplicator  [S] Sort  [T] Tab  [V] Vehicle  [Sq] Inn({_content.World.RetailInnCost()}G)");
             }
         }
         else if (_campPage == 1) // ARM & GUARDIAN MEDIUMS
@@ -5840,6 +5924,7 @@ public partial class StageScene : Node3D
             if (_campPage == 0 && @event.IsActionPressed("ps_select")) { ToggleCampBackRow(); GetViewport().SetInputAsHandled(); return; }
             if (_campPage == 0 && @event is InputEventKey { Pressed: true, Echo: false, Keycode: Key.S }) { CycleCampItemSort(); GetViewport().SetInputAsHandled(); return; }
             if (_campPage == 0 && @event is InputEventKey { Pressed: true, Echo: false, Keycode: Key.V }) { CycleCampStatusView(); GetViewport().SetInputAsHandled(); return; }
+            if (_campPage == 0 && @event is InputEventKey { Pressed: true, Echo: false, Keycode: Key.T }) { CycleCampCharacterSubTab(); GetViewport().SetInputAsHandled(); return; }
             if (_campPage == 1 && @event.IsActionPressed("ps_select")) { CycleCampTertiaryMedium(); GetViewport().SetInputAsHandled(); return; }
             if (_campPage == 1 && @event is InputEventKey { Pressed: true, Echo: false } p1Key)
             {

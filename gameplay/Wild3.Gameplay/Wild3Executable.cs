@@ -392,6 +392,18 @@ public sealed class Wild3Executable
     public const uint PersonalSkillAutoLabelAddress = 0x002E3610;
     public const int PersonalSkillAutoLabelCount = 5;
 
+    /// <summary>Retail Sandcraft 8 Elemental Shell labels (<c>SCUS_972.03 0x002E35E4..0x002E3600</c>): Fire..Dark elemental shell.</summary>
+    public const uint SandcraftElementalShellLabelAddress = 0x002E35E4;
+    public const int SandcraftElementalShellLabelCount = 8;
+
+    /// <summary>Retail Character Status sub-tab labels (<c>SCUS_972.03 0x002E3504..0x002E3510</c>): Parameter, Personal Skill, Arcana, ARM Specs.</summary>
+    public const uint StatusSubTabLabelAddress = 0x002E3504;
+    public const int StatusSubTabLabelCount = 4;
+
+    /// <summary>Retail Battle Round Confirmation labels (<c>SCUS_972.03 0x002E35DC..0x002E35E0</c>): Confirm, Redo.</summary>
+    public const uint RoundConfirmLabelAddress = 0x002E35DC;
+    public const int RoundConfirmLabelCount = 2;
+
     /// <summary>Decoded Foot/Horseback battle command cross cells (0..4 Encounter Cross, 5..9 Fight Cross) from <see cref="FootCommandCrossAddress"/>.</summary>
     public IReadOnlyList<Wild3CommandCrossCell> FootCommandCross { get; }
 
@@ -418,6 +430,15 @@ public sealed class Wild3Executable
 
     /// <summary>Decoded Personal Skill auto-allocation category names from <see cref="PersonalSkillAutoLabelAddress"/>.</summary>
     public IReadOnlyList<string> PersonalSkillAutoLabels { get; }
+
+    /// <summary>Decoded Sandcraft 8 Elemental Shell labels (Fire..Dark) from <see cref="SandcraftElementalShellLabelAddress"/>.</summary>
+    public IReadOnlyList<string> SandcraftElementalShellLabels { get; }
+
+    /// <summary>Decoded Character Status sub-tab labels (Parameter, Personal Skill, Arcana, ARM Specs) from <see cref="StatusSubTabLabelAddress"/>.</summary>
+    public IReadOnlyList<string> StatusSubTabLabels { get; }
+
+    /// <summary>Decoded Battle Round Confirmation labels (Confirm, Redo) from <see cref="RoundConfirmLabelAddress"/>.</summary>
+    public IReadOnlyList<string> RoundConfirmLabels { get; }
 
     /// <summary>Returns the retail trap name from <see cref="BattleChestNotices"/> for <c>0x004DBA90</c> trap ID <paramref name="trapId"/> (0..10), or the exploded notice for 11.</summary>
     public string FormatBattleChestTrapNotice(int trapId)
@@ -1401,6 +1422,9 @@ public sealed class Wild3Executable
         AutoBattleLabels = ReadPointerStringTable(bytes, AutoBattleLabelAddress, AutoBattleLabelCount);
         AutoBattleHelps = ReadPointerStringTable(bytes, AutoBattleHelpAddress, AutoBattleHelpCount);
         PersonalSkillAutoLabels = ReadPointerStringTable(bytes, PersonalSkillAutoLabelAddress, PersonalSkillAutoLabelCount);
+        SandcraftElementalShellLabels = ReadPointerStringTable(bytes, SandcraftElementalShellLabelAddress, SandcraftElementalShellLabelCount);
+        StatusSubTabLabels = ReadPointerStringTable(bytes, StatusSubTabLabelAddress, StatusSubTabLabelCount);
+        RoundConfirmLabels = ReadPointerStringTable(bytes, RoundConfirmLabelAddress, RoundConfirmLabelCount);
         StageChanges = Wild3StageSlots.ReadChanges(
             bytes.AsSpan(SegmentOffset, SegmentSize),
             LoadAddress,
