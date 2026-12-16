@@ -2184,14 +2184,20 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
     private Vector3 _camCurLook = new(0f, 3.2f, -1f);
 
     // Retail WA3 Cross-Fire Sequence: continuous arena movement + sequential RFX execution + 4-way Cross Command UI.
-    private enum BattleUiMode { CrossWheel, ForceSubMenu, ArcanaSubMenu, ItemSubMenu, MediumSubMenu, FormationSubMenu, AutoBattleSubMenu, SandcraftShellSubMenu, StatusSubMenu, MysticItemSubMenu, ExtensionArcanaSubMenu, RoundConfirmSubMenu, TargetSelect, AllyTargetSelect }
+    private enum BattleUiMode { CrossWheel, ForceSubMenu, ArcanaSubMenu, ItemSubMenu, MediumSubMenu, FormationSubMenu, AutoBattleSubMenu, SandcraftShellSubMenu, StatusSubMenu, MysticItemSubMenu, ExtensionArcanaSubMenu, ElementSelectSubMenu, RoundConfirmSubMenu, TargetSelect, AllyTargetSelect }
     private int _statusSubTab;
     private int _selectedAlly;
     private BattleUiMode _targetReturnMode = BattleUiMode.CrossWheel;
+    private BattleUiMode _elementReturnMode = BattleUiMode.ArcanaSubMenu;
+    private Wild3BattleCommandKind _elementPendingKind = Wild3BattleCommandKind.MediumArcana;
+    private int _elementPendingSpellIndex;
+    private bool _elementPendingNeedsEnemy;
+    private bool _elementPendingNeedsAlly;
+    private Wild3Element _pendingElement = Wild3Element.None;
     /// <summary>Currently highlighted party member index in <c>AllyTargetSelect</c>.</summary>
     public int SelectedAllyIndex => _selectedAlly;
-    private bool IsListSubMenuMode() => _uiMode is BattleUiMode.ForceSubMenu or BattleUiMode.ArcanaSubMenu or BattleUiMode.ItemSubMenu or BattleUiMode.MediumSubMenu or BattleUiMode.FormationSubMenu or BattleUiMode.AutoBattleSubMenu or BattleUiMode.SandcraftShellSubMenu or BattleUiMode.StatusSubMenu or BattleUiMode.MysticItemSubMenu or BattleUiMode.ExtensionArcanaSubMenu or BattleUiMode.RoundConfirmSubMenu;
-    private readonly record struct BattleExecStep(bool IsParty, int ActorIndex, Wild3BattleCommandKind Kind, int TargetIndex, int Param, int Reflex, int AllyTargetIndex = -1);
+    private bool IsListSubMenuMode() => _uiMode is BattleUiMode.ForceSubMenu or BattleUiMode.ArcanaSubMenu or BattleUiMode.ItemSubMenu or BattleUiMode.MediumSubMenu or BattleUiMode.FormationSubMenu or BattleUiMode.AutoBattleSubMenu or BattleUiMode.SandcraftShellSubMenu or BattleUiMode.StatusSubMenu or BattleUiMode.MysticItemSubMenu or BattleUiMode.ExtensionArcanaSubMenu or BattleUiMode.ElementSelectSubMenu or BattleUiMode.RoundConfirmSubMenu;
+    private readonly record struct BattleExecStep(bool IsParty, int ActorIndex, Wild3BattleCommandKind Kind, int TargetIndex, int Param, int Reflex, int AllyTargetIndex = -1, Wild3Element ElementOverride = Wild3Element.None);
     private readonly record struct SubMenuEntry(string Label, Wild3BattleCommandKind Kind, int Param, bool NeedsEnemyTarget, string Hint, bool NeedsAllyTarget = false);
 
     private BattleUiMode _uiMode = BattleUiMode.CrossWheel;
@@ -3702,7 +3708,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                 if (spells.Count > 0)
                 {
                     Wild3ArcanaSpell spell = spells[Math.Clamp(_selectedArcanaIndex, 0, spells.Count - 1)];
-                    bool useExt = !spell.TargetsAlly && !spell.TargetsAllEnemies && battle.LivingEnemyCount >= 2 && actor.Fp >= 50;
+                    bool useExt = !spell.TargetsAlly && !spell.TargetsAllEnemies && spell.Kind != Wild3ArcanaKind.Reset && battle.LivingEnemyCount >= 2 && actor.Fp >= 50;
                     Wild3ArcanaOutcome res = battle.ExecuteArcanaSpell(_activeMember, spell, _selectedEnemy, extension: useExt);
                     if (!res.Succeeded)
                     {
@@ -4136,6 +4142,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
             {
                 PlayBattleUiSfx(Wild3Executable.UiCancelSfxId);
                 if (_targetReturnMode == BattleUiMode.ItemSubMenu) OpenItemSubMenu();
+                else if (_targetReturnMode == BattleUiMode.ElementSelectSubMenu) OpenArcanaElementSubMenu(_elementPendingKind, _elementPendingSpellIndex, _elementPendingNeedsEnemy, _elementPendingNeedsAlly, _elementReturnMode);
                 else if (_targetReturnMode == BattleUiMode.ArcanaSubMenu && _activeMember >= 0 && _activeMember < _content.World.Party.Count)
                     OpenArcanaSubMenu(_content.World.Party[_activeMember]);
                 else { _uiMode = BattleUiMode.CrossWheel; RefreshInteractiveUi(); }
@@ -4144,7 +4151,9 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
             else if (@event.IsActionPressed("ps_circle") || @event.IsActionPressed("ps_start"))
             {
                 PlayBattleUiSfx(Wild3Executable.UiConfirmSfxId);
-                QueueInteractiveCommand(_pendingKind, _selectedEnemy, _pendingParam, _selectedAlly);
+                Wild3Element elem = _pendingElement;
+                _pendingElement = Wild3Element.None;
+                QueueInteractiveCommand(_pendingKind, _selectedEnemy, _pendingParam, _selectedAlly, elem);
                 GetViewport().SetInputAsHandled();
             }
             return;
@@ -4168,17 +4177,22 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
             }
             else if (@event.IsActionPressed("ps_cross"))
             {
-                bool wasConfirm = _uiMode == BattleUiMode.RoundConfirmSubMenu;
-                _uiMode = BattleUiMode.CrossWheel;
-                if (wasConfirm) UndoQueuedCommand();
                 PlayBattleUiSfx(Wild3Executable.UiCancelSfxId);
-                RefreshInteractiveUi();
+                if (_targetReturnMode == BattleUiMode.ItemSubMenu) OpenItemSubMenu();
+                else if (_targetReturnMode == BattleUiMode.ElementSelectSubMenu) OpenArcanaElementSubMenu(_elementPendingKind, _elementPendingSpellIndex, _elementPendingNeedsEnemy, _elementPendingNeedsAlly, _elementReturnMode);
+                else if (_targetReturnMode == BattleUiMode.ArcanaSubMenu && _activeMember >= 0 && _activeMember < _content.World.Party.Count)
+                    OpenArcanaSubMenu(_content.World.Party[_activeMember]);
+                else if (_targetReturnMode == BattleUiMode.ForceSubMenu && _activeMember >= 0 && _activeMember < _content.World.Party.Count)
+                    OpenForceSubMenu(_content.World.Party[_activeMember]);
+                else { _uiMode = BattleUiMode.CrossWheel; RefreshInteractiveUi(); }
                 GetViewport().SetInputAsHandled();
             }
             else if (@event.IsActionPressed("ps_circle") || @event.IsActionPressed("ps_start"))
             {
                 PlayBattleUiSfx(Wild3Executable.UiConfirmSfxId);
-                QueueInteractiveCommand(_pendingKind, _selectedEnemy, _pendingParam);
+                Wild3Element elem = _pendingElement;
+                _pendingElement = Wild3Element.None;
+                QueueInteractiveCommand(_pendingKind, _selectedEnemy, _pendingParam, -1, elem);
                 GetViewport().SetInputAsHandled();
             }
             return;
@@ -4215,10 +4229,24 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
             else if (@event.IsActionPressed("ps_cross"))
             {
                 PlayBattleUiSfx(Wild3Executable.UiCancelSfxId);
-                if (_uiMode is BattleUiMode.MysticItemSubMenu or BattleUiMode.ExtensionArcanaSubMenu
+                if (_uiMode == BattleUiMode.ElementSelectSubMenu && _activeMember >= 0 && _activeMember < _content.World.Party.Count)
+                {
+                    _pendingElement = Wild3Element.None;
+                    if (_elementReturnMode == BattleUiMode.ExtensionArcanaSubMenu)
+                        OpenExtensionArcanaSubMenu(_content.World.Party[_activeMember]);
+                    else
+                        OpenArcanaSubMenu(_content.World.Party[_activeMember]);
+                }
+                else if (_uiMode is BattleUiMode.MysticItemSubMenu or BattleUiMode.ExtensionArcanaSubMenu
                     && _activeMember >= 0 && _activeMember < _content.World.Party.Count)
                 {
                     OpenForceSubMenu(_content.World.Party[_activeMember]);
+                }
+                else if (_uiMode == BattleUiMode.RoundConfirmSubMenu)
+                {
+                    _uiMode = BattleUiMode.CrossWheel;
+                    UndoQueuedCommand();
+                    RefreshInteractiveUi();
                 }
                 else
                 {
@@ -4460,6 +4488,53 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                             }
                         }
                     }
+                    if (_uiMode == BattleUiMode.ElementSelectSubMenu)
+                    {
+                        Wild3Element chosenElem = Wild3World.SandcraftShellElement(entry.Param);
+                        _pendingElement = chosenElem;
+                        if (_elementPendingNeedsAlly && _content.World.Party.Count > 1)
+                        {
+                            _pendingKind = _elementPendingKind;
+                            _pendingParam = _elementPendingSpellIndex;
+                            _targetReturnMode = BattleUiMode.ElementSelectSubMenu;
+                            _selectedAlly = ResolveDefaultAllyTarget(_elementPendingKind, _elementPendingSpellIndex);
+                            _uiMode = BattleUiMode.AllyTargetSelect;
+                            PlayBattleUiSfx(Wild3Executable.UiConfirmSfxId);
+                            RefreshInteractiveUi();
+                        }
+                        else if (_elementPendingNeedsEnemy && Battle.LivingEnemyCount > 1)
+                        {
+                            _pendingKind = _elementPendingKind;
+                            _pendingParam = _elementPendingSpellIndex;
+                            _targetReturnMode = BattleUiMode.ElementSelectSubMenu;
+                            _uiMode = BattleUiMode.TargetSelect;
+                            PlayBattleUiSfx(Wild3Executable.UiConfirmSfxId);
+                            RefreshInteractiveUi();
+                        }
+                        else
+                        {
+                            int defaultAlly = _elementPendingNeedsAlly ? ResolveDefaultAllyTarget(_elementPendingKind, _elementPendingSpellIndex) : -1;
+                            _pendingElement = Wild3Element.None;
+                            PlayBattleUiSfx(Wild3Executable.UiConfirmSfxId);
+                            QueueInteractiveCommand(_elementPendingKind, _selectedEnemy, _elementPendingSpellIndex, defaultAlly, chosenElem);
+                        }
+                        GetViewport().SetInputAsHandled();
+                        return;
+                    }
+                    if (_uiMode is BattleUiMode.ArcanaSubMenu or BattleUiMode.ExtensionArcanaSubMenu
+                        && entry.Kind is Wild3BattleCommandKind.MediumArcana or Wild3BattleCommandKind.Extension)
+                    {
+                        IReadOnlyList<Wild3ArcanaSpell> chkSpells = GetActiveMemberArcana();
+                        if (entry.Param >= 0 && entry.Param < chkSpells.Count
+                            && chkSpells[entry.Param].Kind is Wild3ArcanaKind.Weaken or Wild3ArcanaKind.Attachment)
+                        {
+                            OpenArcanaElementSubMenu(entry.Kind, entry.Param, entry.NeedsEnemyTarget, entry.NeedsAllyTarget, _uiMode);
+                            PlayBattleUiSfx(Wild3Executable.UiWindowOpenSfxId);
+                            GetViewport().SetInputAsHandled();
+                            return;
+                        }
+                    }
+                    _pendingElement = Wild3Element.None;
                     if (entry.NeedsAllyTarget && _content.World.Party.Count > 1)
                     {
                         _pendingKind = entry.Kind;
@@ -4520,6 +4595,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                     {
                         _pendingKind = Wild3BattleCommandKind.FinestArts;
                         _pendingParam = 0;
+                        _targetReturnMode = BattleUiMode.CrossWheel;
                         _uiMode = BattleUiMode.TargetSelect;
                         RefreshInteractiveUi();
                     }
@@ -4536,6 +4612,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                 {
                     _pendingKind = Wild3BattleCommandKind.Attack;
                     _pendingParam = 0;
+                    _targetReturnMode = BattleUiMode.CrossWheel;
                     _uiMode = BattleUiMode.TargetSelect;
                     RefreshInteractiveUi();
                 }
@@ -4679,13 +4756,17 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                 if (arcana.Count == 0)
                 {
                     _logLabel.Text = RetailBattleNotice(0, "No mediums invoked.");
+                    PlayBattleUiSfx(Wild3Executable.UiErrorSfxId);
                     return;
                 }
                 for (int ai = 0; ai < arcana.Count; ai++)
                 {
                     Wild3ArcanaSpell sp = arcana[ai];
                     bool needsAlly = sp.TargetsAlly && sp.Kind is not (Wild3ArcanaKind.Protect or Wild3ArcanaKind.Shield or Wild3ArcanaKind.Escape or Wild3ArcanaKind.Reset);
-                    _subMenuItems.Add(new SubMenuEntry($"{sp.Name} [{sp.FpCost} FP]", Wild3BattleCommandKind.MediumArcana, ai, !sp.TargetsAlly && !sp.TargetsAllEnemies, $"{sp.Element} Arcana ({sp.FpCost} FP)", NeedsAllyTarget: needsAlly));
+                    bool needsEnemy = !sp.TargetsAlly && !sp.TargetsAllEnemies && sp.Kind != Wild3ArcanaKind.Reset;
+                    string desc = _content.Catalog?.ResolveArcanaDescription(sp.Kind) ?? "";
+                    string hint = desc.Length > 0 ? desc : $"{sp.Element} Arcana ({sp.FpCost} FP)";
+                    _subMenuItems.Add(new SubMenuEntry($"{sp.Name} [{sp.FpCost} FP]", Wild3BattleCommandKind.MediumArcana, ai, needsEnemy, hint, NeedsAllyTarget: needsAlly));
                 }
             }
         }
@@ -5025,12 +5106,34 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
             Wild3ArcanaSpell sp = arcana[ai];
             int extFp = Battle is { } btl ? btl.ResolveExtensionArcanaCost(_activeMember, sp) : (Wild3Battle.ExtensionForceFpCost + sp.FpCost);
             string scope = sp.TargetsAlly ? "All Allies" : "All Foes";
-            _subMenuItems.Add(new SubMenuEntry($"{sp.Name} [{extFp} FP]", Wild3BattleCommandKind.Extension, ai, false, $"Extension ({scope}, {extFp} FP): {sp.Element} Arcana"));
+            string desc = _content.Catalog?.ResolveArcanaDescription(sp.Kind) ?? "";
+            string detail = desc.Length > 0 ? desc : $"{sp.Element} Arcana";
+            _subMenuItems.Add(new SubMenuEntry($"{sp.Name} [{extFp} FP]", Wild3BattleCommandKind.Extension, ai, false, $"Extension ({scope}, {extFp} FP): {detail}"));
         }
         _subMenuIndex = 0;
         _uiMode = BattleUiMode.ExtensionArcanaSubMenu;
         RefreshInteractiveUi();
         return true;
+    }
+
+    private void OpenArcanaElementSubMenu(Wild3BattleCommandKind kind, int spellIndex, bool needsEnemy, bool needsAlly, BattleUiMode returnMode)
+    {
+        _elementPendingKind = kind;
+        _elementPendingSpellIndex = spellIndex;
+        _elementPendingNeedsEnemy = needsEnemy;
+        _elementPendingNeedsAlly = needsAlly;
+        _elementReturnMode = returnMode;
+        _subMenuItems.Clear();
+        IReadOnlyList<string>? labels = _content.Executable?.ArcanaElementLabels;
+        for (int ei = 0; ei < Wild3Executable.ArcanaElementLabelCount; ei++)
+        {
+            Wild3Element elem = Wild3World.SandcraftShellElement(ei);
+            string label = labels is { Count: > 7 } && labels[ei].Length > 0 ? labels[ei] : $"{elem} element";
+            _subMenuItems.Add(new SubMenuEntry(label, kind, ei, false, $"Choose {label} ({(needsAlly ? "imbue ally ARM" : "force enemy weakness")})"));
+        }
+        _subMenuIndex = 0;
+        _uiMode = BattleUiMode.ElementSelectSubMenu;
+        RefreshInteractiveUi();
     }
 
     /// <summary>
@@ -5093,7 +5196,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
         return true;
     }
 
-    internal void QueueInteractiveCommand(Wild3BattleCommandKind kind, int targetIndex, int param, int allyTargetIndex = -1)
+    internal void QueueInteractiveCommand(Wild3BattleCommandKind kind, int targetIndex, int param, int allyTargetIndex = -1, Wild3Element elementOverride = Wild3Element.None)
     {
         if (Battle is not { Outcome: Wild3BattleOutcome.Ongoing }) return;
         EnsureLivingTarget();
@@ -5102,7 +5205,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
         {
             Wild3PartyMember cActor = _content.World.Party[_activeMember];
             int rfx = _inertiaCancelReflex > 0 ? _inertiaCancelReflex : cActor.Rfx;
-            var replacement = new BattleExecStep(true, _activeMember, kind, target, param, rfx, allyTargetIndex);
+            var replacement = new BattleExecStep(true, _activeMember, kind, target, param, rfx, allyTargetIndex, elementOverride);
             var resumed = new List<BattleExecStep>(_inertiaResumeSteps) { replacement };
             resumed.Sort((a, b) => b.Reflex.CompareTo(a.Reflex));
             _inertiaResumeSteps.Clear();
@@ -5119,7 +5222,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
             return;
         }
         _queuedCommands.RemoveAll(c => c.MemberIndex == _activeMember);
-        _queuedCommands.Add(new Wild3QueuedCommand(_activeMember, kind, target, param, allyTargetIndex));
+        _queuedCommands.Add(new Wild3QueuedCommand(_activeMember, kind, target, param, allyTargetIndex, elementOverride));
         if (_crossLevel == 1 && _activeMember >= 0 && _activeMember < _rememberedCrossCell.Length)
             _rememberedCrossCell[_activeMember] = _crossCell;
 
@@ -5189,7 +5292,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
             if (actor.IsParty)
             {
                 if (queuedByMember.TryGetValue(actor.Index, out Wild3QueuedCommand q))
-                    steps.Add(new BattleExecStep(true, q.MemberIndex, q.Kind, q.TargetIndex, q.Param, actor.Reflex, q.AllyTargetIndex));
+                    steps.Add(new BattleExecStep(true, q.MemberIndex, q.Kind, q.TargetIndex, q.Param, actor.Reflex, q.AllyTargetIndex, q.ElementOverride));
             }
             else
             {
@@ -5540,6 +5643,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                         break;
                     }
                     Wild3ArcanaSpell spell = spells[Math.Clamp(step.Param, 0, spells.Count - 1)];
+                    if (step.ElementOverride != Wild3Element.None) spell = spell with { Element = step.ElementOverride };
                     ShowActionName(spell.Name);
                     bool hasExplicitAlly = step.AllyTargetIndex >= 0 && step.AllyTargetIndex < _content.World.Party.Count;
                     int allyIdx = spell.TargetsAlly && hasExplicitAlly ? step.AllyTargetIndex : step.ActorIndex;
@@ -5696,6 +5800,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                     if (extSpells.Count > 0 && step.Param >= 0 && step.Param < extSpells.Count)
                     {
                         Wild3ArcanaSpell spell = extSpells[step.Param];
+                        if (step.ElementOverride != Wild3Element.None) spell = spell with { Element = step.ElementOverride };
                         ShowActionName($"Extension {spell.Name}");
                         Wild3ArcanaOutcome res = battle.ExecuteArcanaSpell(step.ActorIndex, spell, tgt, allyIndex: step.ActorIndex, extension: true);
                         if (res.Succeeded)
@@ -6243,6 +6348,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                 BattleUiMode.ItemSubMenu => $"ITEMS{rangeSuffix}",
                 BattleUiMode.MysticItemSubMenu => $"MYSTIC ITEM [25 FP]{rangeSuffix}",
                 BattleUiMode.ExtensionArcanaSubMenu => $"EXTENSION ARCANA{rangeSuffix}",
+                BattleUiMode.ElementSelectSubMenu => $"SELECT ELEMENT{rangeSuffix}",
                 BattleUiMode.MediumSubMenu => $"MEDIUM{rangeSuffix}",
                 BattleUiMode.FormationSubMenu => $"FORMATION{rangeSuffix}",
                 BattleUiMode.AutoBattleSubMenu => $"{RetailAutoBattleLabel(0, "AUTO BATTLE").ToUpperInvariant()}{rangeSuffix}",
@@ -6273,6 +6379,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                             BattleUiMode.MysticItemSubMenu when entry.Kind == Wild3BattleCommandKind.Mystic => ItemIconBase + entry.Param,
                             BattleUiMode.ArcanaSubMenu => 0,
                             BattleUiMode.ExtensionArcanaSubMenu => 0,
+                            BattleUiMode.ElementSelectSubMenu => 0,
                             BattleUiMode.ForceSubMenu => 0,
                             BattleUiMode.MediumSubMenu => 15,
                             BattleUiMode.FormationSubMenu => 7,
@@ -7478,7 +7585,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                 {
                     int si = Math.Clamp(_selectedArcanaIndex, 0, activeArcana.Count - 1);
                     Wild3ArcanaSpell sp = activeArcana[si];
-                    bool ext = !sp.TargetsAlly && !sp.TargetsAllEnemies && active is { Fp: >= 50 } && (Battle?.LivingEnemyCount ?? 0) >= 2;
+                    bool ext = !sp.TargetsAlly && !sp.TargetsAllEnemies && sp.Kind != Wild3ArcanaKind.Reset && active is { Fp: >= 50 } && (Battle?.LivingEnemyCount ?? 0) >= 2;
                     _commandHintLabel.Text = ext
                         ? $"Arcana [{si + 1}/{activeArcana.Count}]: Extension {sp.Name} (50 FP, All Foes)  [[ / ]] Switch"
                         : $"Arcana [{si + 1}/{activeArcana.Count}]: {sp.Name} ({sp.FpCost} FP, {sp.Element})  [[ / ]] Switch";

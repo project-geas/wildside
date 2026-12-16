@@ -111,6 +111,7 @@ public sealed class Wild3Catalog
     public const int MediumNameCount = 11;
 
     public const uint ArcanaNameTableAddress = 0x002D5320;
+    public const uint ArcanaDescTableAddress = 0x002D5A40;
     public const int ArcanaNameStride = 19;
     public const int ArcanaNameCount = 48;
 
@@ -144,6 +145,9 @@ public sealed class Wild3Catalog
     /// <summary>The 48 retail Arcana names from <c>0x002D5320</c> (19-byte stride: Petrify, Shield, Protect, ...).</summary>
     public IReadOnlyList<string> ArcanaNames { get; }
 
+    /// <summary>The 48 retail Arcana help descriptions from <c>0x002D5A40</c>, aligned 1-to-1 with <see cref="ArcanaNames"/>.</summary>
+    public IReadOnlyList<string> ArcanaDescriptions { get; }
+
     /// <summary>All 60 retail Personal Skill names from <c>0x002E4F94</c> (60 Status Ward .. Gun Hero), aligned 1-to-1 with <c>0x004DDBF0</c>.</summary>
     public IReadOnlyList<string> PersonalSkillNames { get; }
 
@@ -158,6 +162,7 @@ public sealed class Wild3Catalog
         GuardianNames = ReadContiguousNullTerminated(executable, GuardianNameAddress, GuardianCount);
         MediumNames = ReadContiguousNullTerminated(executable, MediumNameAddress, MediumNameCount);
         ArcanaNames = ReadFixedStrideStrings(executable, ArcanaNameTableAddress, ArcanaNameCount, ArcanaNameStride);
+        ArcanaDescriptions = ReadPointerStringTable(executable, ArcanaDescTableAddress, ArcanaNameCount);
         PersonalSkillNames = ReadPointerStringTable(executable, PersonalSkillNameTableAddress, PersonalSkillNameCount);
     }
 
@@ -166,6 +171,13 @@ public sealed class Wild3Catalog
 
     /// <summary>Finds the first retail monster ID matching <paramref name="name"/> (case-insensitive), or -1.</summary>
     public int FindMonsterId(string name) => FindByName(MonsterNames, name);
+
+    /// <summary>Returns the retail Arcana description from <see cref="ArcanaDescriptions"/> for <paramref name="kind"/>, or empty when unavailable.</summary>
+    public string ResolveArcanaDescription(Wild3ArcanaKind kind)
+    {
+        int idx = ArcanaActionId(kind) - 25;
+        return idx >= 0 && idx < ArcanaDescriptions.Count ? ArcanaDescriptions[idx] : "";
+    }
 
     /// <summary>Returns the canonical retail skill name from <see cref="SkillNames"/> matching <paramref name="name"/>, or <paramref name="name"/> if absent.</summary>
     public string ResolveSkillName(string name)
@@ -507,7 +519,7 @@ public sealed class Wild3Catalog
             new(Wild3ArcanaKind.Petrify, "Petrify", 10, Wild3Element.Earth, false),
             new(Wild3ArcanaKind.Shield, "Shield", 8, Wild3Element.None, true),
             new(Wild3ArcanaKind.Protect, "Protect", 8, Wild3Element.None, true),
-            new(Wild3ArcanaKind.Decelerate, "Decelerate", 8, Wild3Element.None, false),
+            new(Wild3ArcanaKind.Decelerate, "Decelerate", 8, Wild3Element.None, false, TargetsAllEnemies: true),
         ],
         // 9: Nidhogg / Dan Dairam (#53..#56)
         9 =>

@@ -589,7 +589,7 @@ public enum Wild3AutoBattleTactic : byte
 public sealed class Wild3World(int valueCount)
 {
     private const uint SaveMagic = 0x33415753; // "SWA3"
-    private const int SaveVersion = 29;
+    private const int SaveVersion = 30;
 
     /// <summary>Retail event-flag bit capacity in <c>SCUS_972.03</c> (<c>0x171970</c>/<c>0x171A60</c>: 8,192 flags, 4096..5447 story progress).</summary>
     public const int RetailFlagCount = 8192;
@@ -3874,6 +3874,7 @@ public sealed class Wild3World(int valueCount)
         EquippedSandcraftFrame = 16;
         EquippedSandcraftEngine = 24;
         SelectedSandcraftShellIndex = 0;
+        ItemSortPriority = Wild3ItemCategory.Consumables;
         HasRetailSandcraftParts = false;
         SandcraftCannonSht = SandcraftCannonHit = SandcraftHarpoonSht = SandcraftHarpoonHit = SandcraftFrameDef = SandcraftFrameMgr = 0;
         CurrentTrainStation = -1;
@@ -4110,6 +4111,8 @@ public sealed class Wild3World(int valueCount)
             foreach (int epId in pm.CopiedEnemyPowerIds)
                 writer.Write(epId);
         }
+        writer.Write((byte)Math.Clamp(SelectedSandcraftShellIndex, 0, 7));
+        writer.Write((byte)Math.Clamp((int)ItemSortPriority, 0, 2));
         writer.Flush();
         byte[] body = stream.ToArray();
         uint checksum = ComputeFnv1a(body);
@@ -4438,6 +4441,11 @@ public sealed class Wild3World(int valueCount)
                 for (int k = 0; k < epCount; k++) ids.Add(reader.ReadInt32());
                 if (pIdx < Party.Count) Party[pIdx].SetCopiedEnemyPowers(ids);
             }
+        }
+        if (version >= 30 && stream.Position + 2 <= stream.Length)
+        {
+            SelectedSandcraftShellIndex = Math.Clamp((int)reader.ReadByte(), 0, 7);
+            ItemSortPriority = (Wild3ItemCategory)Math.Clamp((int)reader.ReadByte(), 0, 2);
         }
     }
 
