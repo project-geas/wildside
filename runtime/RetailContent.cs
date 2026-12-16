@@ -655,6 +655,42 @@ public partial class RetailContent : Node
         return _battleFireballTex;
     }
 
+    /// <summary>Loads the retail composite colored 256×256 overhead Battle Status Icons sheet (<c>BTL/BTLANM.BIN</c> Slot <c>9</c> + Bank <c>[199]</c>).</summary>
+    public ImageTexture? LoadBattleStatusIconSheet()
+    {
+        if (_battleStatusIconTex is not null) return _battleStatusIconTex;
+        if (BattleEffects is not { } eff) return null;
+        string path = Path.Combine(GlobalRoot, RetailInstallation.DiscFolder, Wild3BattleEffectArchive.BattleEffectFile);
+        if (!File.Exists(path)) return null;
+        using FileStream stream = File.OpenRead(path);
+        if (eff.DecodeBattleStatusIconSheet(stream) is not { } tex) return null;
+        _battleStatusIconTex = CreateRgbaTexture(tex.Width, tex.Height, tex.RgbaPixels);
+        return _battleStatusIconTex;
+    }
+
+    /// <summary>Loads the retail 256×256 4bpp Guard Shield / Muzzle Flash / Bullet Tracer sheet (<c>BTL/BTLANM.BIN</c> Slot <c>6</c> + Bank <c>[198]</c>).</summary>
+    public ImageTexture? LoadBattleGuardMuzzleSheet() =>
+        _battleGuardMuzzleTex ??= Load4BppBattleEffectSheet(Wild3BattleEffectArchive.BattleGuardMuzzleSlot);
+
+    /// <summary>Loads the retail 256×256 4bpp 16-frame Gunsmoke / Dust sheet (<c>BTL/BTLANM.BIN</c> Slot <c>15</c> + Bank <c>[200]</c>).</summary>
+    public ImageTexture? LoadBattleGunsmokeSheet() =>
+        _battleGunsmokeTex ??= Load4BppBattleEffectSheet(Wild3BattleEffectArchive.BattleGunsmokeSlot);
+
+    /// <summary>Loads the retail 256×256 4bpp 8-frame Blazing Fire Pillar sheet (<c>BTL/BTLANM.BIN</c> Slot <c>27</c> + Bank <c>[201]</c>).</summary>
+    public ImageTexture? LoadBattleFirePillarSheet() =>
+        _battleFirePillarTex ??= Load4BppBattleEffectSheet(Wild3BattleEffectArchive.BattleFirePillarSlot);
+
+    private ImageTexture? Load4BppBattleEffectSheet(int headerSlot)
+    {
+        if (BattleEffects is not { } eff) return null;
+        string path = Path.Combine(GlobalRoot, RetailInstallation.DiscFolder, Wild3BattleEffectArchive.BattleEffectFile);
+        if (!File.Exists(path)) return null;
+        using FileStream stream = File.OpenRead(path);
+        return eff.Decode4BppBattleSheet(stream, headerSlot, 0) is { } tex
+            ? CreateRgbaTexture(tex.Width, tex.Height, tex.RgbaPixels)
+            : null;
+    }
+
     /// <summary>Loads one shared retail battle VFX billboard sprite animation bank from <c>BTL/BTLANM.BIN</c> Slice 0 (<c>[197..201, 204]</c>).</summary>
     public Wild3SpriteAnimBank? LoadBattleSpriteAnimBank(int slot)
     {
@@ -720,6 +756,26 @@ public partial class RetailContent : Node
         }
         (_, byte r0, byte g0, byte b0) = Wild3Map.SamplePaletteAnimChannel(exe.UiPaletteAnimChannels[0], frameIndex);
         return new Color(r0 / 255f, g0 / 255f, b0 / 255f, 1f);
+    }
+
+    /// <summary>
+    /// Decodes and caches all 16 retail 64×64 RGBA8 facial expression &amp; eye-blink tiles for Drifter
+    /// <paramref name="drifterIndex"/> (<c>0=Virginia, 1=Jet, 2=Clive, 3=Gallows</c>) from
+    /// <c>SCUS_972.03 0x00349640..0x00389640</c> paired with <c>SYS/SYS.BIN</c> palettes 6–9.
+    /// </summary>
+    public Image?[] LoadDrifterFacialTiles(int drifterIndex)
+    {
+        if (drifterIndex < 0 || drifterIndex > 3) return [];
+        if (_drifterFacialTiles[drifterIndex] is { } cached) return cached;
+        if (Executable is not { } exe || SysArchive is not { } sys) return [];
+        var tiles = new Image?[Wild3Executable.DrifterFacialTileCount];
+        for (int t = 0; t < Wild3Executable.DrifterFacialTileCount; t++)
+        {
+            if (exe.DecodeDrifterFacialTile(sys, drifterIndex, t) is { Length: 64 * 64 * 4 } rgba)
+                tiles[t] = Image.CreateFromData(64, 64, false, Image.Format.Rgba8, rgba);
+        }
+        _drifterFacialTiles[drifterIndex] = tiles;
+        return tiles;
     }
 
     /// <summary>Loads one crisp 64×64 Drifter anime face portrait from <c>SYS/SYS.BIN</c> blocks 7–10 (palettes 6–9, CSM1-unswizzled).</summary>
@@ -988,9 +1044,14 @@ public partial class RetailContent : Node
     private readonly ImageTexture?[] _drifterHorseTex = new ImageTexture?[4];
     private readonly StandardMaterial3D?[] _drifterHorseMat = new StandardMaterial3D?[4];
     private ImageTexture? _battleFireballTex;
+    private ImageTexture? _battleStatusIconTex;
+    private ImageTexture? _battleGuardMuzzleTex;
+    private ImageTexture? _battleGunsmokeTex;
+    private ImageTexture? _battleFirePillarTex;
     private readonly Dictionary<int, Wild3SpriteAnimBank?> _battleSpriteBanks = [];
     private readonly ImageTexture?[] _battleChestTex = new ImageTexture?[4];
     private ArrayMesh[]? _battleChestFrames;
+    private readonly Image?[]?[] _drifterFacialTiles = new Image?[]?[4];
     private readonly ArrayMesh[]?[] _monsterIdleFrames = new ArrayMesh[]?[512];
     private readonly ArrayMesh[]?[] _monsterAttackFrames = new ArrayMesh[]?[512];
     private readonly ArrayMesh[]?[] _monsterHurtFrames = new ArrayMesh[]?[512];
@@ -2312,9 +2373,14 @@ public partial class RetailContent : Node
         Array.Clear(_drifterHorseTex);
         Array.Clear(_drifterHorseMat);
         _battleFireballTex = null;
+        _battleStatusIconTex = null;
+        _battleGuardMuzzleTex = null;
+        _battleGunsmokeTex = null;
+        _battleFirePillarTex = null;
         _battleSpriteBanks.Clear();
         Array.Clear(_battleChestTex);
         _battleChestFrames = null;
+        Array.Clear(_drifterFacialTiles);
         Array.Clear(_monsterIdleFrames);
         Array.Clear(_monsterAttackFrames);
         Array.Clear(_monsterHurtFrames);

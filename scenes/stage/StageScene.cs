@@ -2879,6 +2879,8 @@ public partial class StageScene : Node3D
         {
             mi.Mesh = null;
             mi.Mesh = drifterMesh;
+            if (avatar.GetParent() is Node3D pRoot)
+                AttachDrifterFacialBlitter(0, idx, pRoot, replaceExisting: true);
             Aabb bounds = drifterMesh.GetAabb();
             float sc = InOverworld ? 0.50f : 1.0f;
             Vector3 center = bounds.Position + bounds.Size * 0.5f;

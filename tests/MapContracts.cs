@@ -701,6 +701,28 @@ public partial class MapContracts : Node
                 }
                 if (!chestMoved)
                     throw new InvalidOperationException("Battle Treasure Chest [186..190] did not animate between frame 0 and frame 6.");
+                // Retail 256x256 4bpp battle VFX sheets (Slots 6, 9, 15, 27) & composite colored 3D Status Icons (Slot 9 + Bank [199]).
+                foreach (int vfxSlot in new[] { Wild3BattleEffectArchive.BattleGuardMuzzleSlot, Wild3BattleEffectArchive.BattleStatusIconsSlot, Wild3BattleEffectArchive.BattleGunsmokeSlot, Wild3BattleEffectArchive.BattleFirePillarSlot })
+                {
+                    if (btlEff.Decode4BppBattleSheet(btlStream, vfxSlot, 0) is not { Width: 256, Height: 256 } sheet || sheet.RgbaPixels.Length != 256 * 256 * 4)
+                        throw new InvalidOperationException($"BTL/BTLANM.BIN 4bpp VFX sheet slot {vfxSlot} failed to decode.");
+                }
+                var statusSheet = btlEff.DecodeBattleStatusIconSheet(btlStream)
+                    ?? throw new InvalidOperationException("BTL/BTLANM.BIN composite Status Icon sheet (Slot 9 + Bank [199]) failed to decode.");
+                if (Wild3BattleEffectArchive.ResolveStatusIconSequence(Wild3Status.Confusion) != 0
+                    || Wild3BattleEffectArchive.ResolveStatusIconSequence(Wild3Status.Disease) != 1
+                    || Wild3BattleEffectArchive.ResolveStatusIconSequence(Wild3Status.Glass) != 2
+                    || Wild3BattleEffectArchive.ResolveStatusIconSequence(Wild3Status.Sleep) != 3
+                    || Wild3BattleEffectArchive.ResolveStatusIconSequence(Wild3Status.Amnesia) != 4
+                    || Wild3BattleEffectArchive.ResolveStatusIconSequence(Wild3Status.Paralysis) != 5
+                    || Wild3BattleEffectArchive.ResolveStatusIconSequence(Wild3Status.Poison) != 6)
+                    throw new InvalidOperationException("Retail Status Icon Bank [199] sequence mapping mismatch.");
+                bool hasColoredStatus = false;
+                for (int pi = 0; pi < statusSheet.RgbaPixels.Length; pi += 4)
+                    if (statusSheet.RgbaPixels[pi + 3] > 200 && (statusSheet.RgbaPixels[pi] != statusSheet.RgbaPixels[pi + 1] || statusSheet.RgbaPixels[pi] != statusSheet.RgbaPixels[pi + 2]))
+                    { hasColoredStatus = true; break; }
+                if (!hasColoredStatus)
+                    throw new InvalidOperationException("Composite Status Icon sheet had no colored non-grayscale pixels.");
             }
 
             // Global 45-channel SCUS_972.03 0x00403390 UI shimmer animator (VRAM 8964 = SYS/SYS.BIN block 2 palette 1).
@@ -715,7 +737,38 @@ public partial class MapContracts : Node
             if (uiF0.Length != 512 * 280 * 4 || uiF0.AsSpan().SequenceEqual(uiF48))
                 throw new InvalidOperationException("SYS[2] 0x00403390 animated UI sheet frame 0 and peak frame 48 failed to diverge.");
 
-            GD.Print($"MAP_CONTRACTS_OK: {map.Slices.Count} map slices ({tintedSlices} char-tinted, {objectTintedSlices} obj-tinted, {screenTintedSlices} screen-tinted, {fogSlices} fog, {yawSlices} yaw-angled, {floorSlices} floor-numbered, {blk17ValidTracks} blk17-anims, {blk18Slices} blk18-sprites, {blk19Slots} blk19-sheets, {blk20Slices} blk20-pal-anims), 44 horseback clips, 12 chest frames, 45 ui-shimmer ch, the world map's {cells.Count} cells, {descriptors.Count} stage descriptors, {objects.Count} objects, {withCells} slices with cells and {withMesh} meshes read from the installed disc");
+            // Retail 4-Drifter 64x64 anime facial expression sheets (SCUS_972.03 0x00349640..0x00389640) & 20-seq timeline (0x00389640).
+            Wild3DynamicTextureSlot drifterFaceTl = executable.DrifterFacialTimeline
+                ?? throw new InvalidOperationException("SCUS_972.03 0x00389640 Drifter facial timeline missing.");
+            if (drifterFaceTl.Sequences.Count != 20
+                || Wild3Map.SampleDynamicTextureTile(drifterFaceTl, 0, 0) != 0
+                || Wild3Map.SampleDynamicTextureTile(drifterFaceTl, 0, 1) != 1
+                || Wild3Map.SampleDynamicTextureTile(drifterFaceTl, 0, 4) != 2
+                || Wild3Map.SampleDynamicTextureTile(drifterFaceTl, 0, 7) != 1
+                || Wild3Map.SampleDynamicTextureTile(drifterFaceTl, 0, 10) != 0
+                || Wild3Map.SampleDynamicTextureTile(drifterFaceTl, 0, 211) != 1
+                || Wild3Map.SampleDynamicTextureTile(drifterFaceTl, 5, 10) != 4
+                || Wild3Map.SampleDynamicTextureTile(drifterFaceTl, 6, 10) != 10
+                || Wild3Map.SampleDynamicTextureTile(drifterFaceTl, 9, 10) != 9)
+                throw new InvalidOperationException("SCUS_972.03 0x00389640 Drifter facial expression timeline mismatch.");
+            int decodedFaceTiles = 0;
+            for (int d = 0; d < 4; d++)
+            {
+                byte[]? t0 = executable.DecodeDrifterFacialTile(sysArc, d, 0);
+                byte[]? t2 = executable.DecodeDrifterFacialTile(sysArc, d, 2);
+                byte[]? t4 = executable.DecodeDrifterFacialTile(sysArc, d, 4);
+                if (t0 is not { Length: 64 * 64 * 4 } || t2 is not { Length: 64 * 64 * 4 } || t4 is not { Length: 64 * 64 * 4 }
+                    || t0.AsSpan().SequenceEqual(t2) || t0.AsSpan().SequenceEqual(t4))
+                    throw new InvalidOperationException($"Drifter {d} 0x00349640 facial tiles failed to diverge across blink/shout.");
+                for (int t = 0; t < Wild3Executable.DrifterFacialTileCount; t++)
+                {
+                    if (executable.DecodeDrifterFacialTile(sysArc, d, t) is not { Length: 64 * 64 * 4 })
+                        throw new InvalidOperationException($"Drifter {d} facial tile {t} failed to decode.");
+                    decodedFaceTiles++;
+                }
+            }
+
+            GD.Print($"MAP_CONTRACTS_OK: {map.Slices.Count} map slices ({tintedSlices} char-tinted, {objectTintedSlices} obj-tinted, {screenTintedSlices} screen-tinted, {fogSlices} fog, {yawSlices} yaw-angled, {floorSlices} floor-numbered, {blk17ValidTracks} blk17-anims, {blk18Slices} blk18-sprites, {blk19Slots} blk19-sheets, {blk20Slices} blk20-pal-anims), 44 horseback clips, 12 chest frames, 45 ui-shimmer ch, {decodedFaceTiles} drifter face tiles, the world map's {cells.Count} cells, {descriptors.Count} stage descriptors, {objects.Count} objects, {withCells} slices with cells and {withMesh} meshes read from the installed disc");
             GetTree().Quit(0);
         }
         catch (Exception error)

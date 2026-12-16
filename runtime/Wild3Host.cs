@@ -99,6 +99,7 @@ public sealed class Wild3Host : IWildArmsHost
     /// <summary>Raised when a running event script moves an actor, allowing the active scene to animate smooth walking instead of teleporting.</summary>
     public event Action<int, WildArmsMove>? ActorMoveRequested;
     public event Action<int, int>? ActorFaceRequested;
+    public event Action<int, int>? ActorExpressionRequested;
     public event Action<int, bool>? ActorVisibilityRequested;
     public event Action<WildArmsActorPlacement>? ActorPlaceRequested;
     public event Action<WildArmsActorTrack>? ActorTrackRequested;
@@ -223,6 +224,8 @@ public sealed class Wild3Host : IWildArmsHost
         if (_field is { } field && actor >= 0 && actor < _actors.Length)
             field.TurnActor(_actors[actor], direction * Mathf.Pi / 180f, 0);
     }
+
+    public void SetActorExpression(int actor, int expressionSequence) => ActorExpressionRequested?.Invoke(actor, expressionSequence);
 
     public void SetActorVisible(int actor, bool visible) => ActorVisibilityRequested?.Invoke(actor, visible);
 

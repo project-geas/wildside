@@ -46,6 +46,9 @@ public interface IWildArmsHost
     /// <summary>Turns an actor to face <paramref name="direction"/>.</summary>
     void FaceActor(int actor, int direction);
 
+    /// <summary>Sets an actor's animated facial expression sequence (<c>Op 0x1D</c>, <c>SCUS_972.03 0x00176A90</c>).</summary>
+    void SetActorExpression(int actor, int expressionSequence) { }
+
     /// <summary>Shows or hides an actor in the active scene.</summary>
     void SetActorVisible(int actor, bool visible) { }
 
