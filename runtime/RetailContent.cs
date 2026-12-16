@@ -1339,9 +1339,14 @@ public partial class RetailContent : Node
         _cachedStgObjBytes ??= File.ReadAllBytes(objPath);
         Wild3MonsterMesh[] decoded = Wild3MonsterArchive.DecodeStgObjAnimation(_cachedStgObjBytes, objectIndex, sampleCount: 8);
         if (decoded.Length == 0) return [];
+        // STG/STGOBJ.BIN holds two 256x256 8bpp shared field-object sheets (sheet 0: horses/dolls/props, sheet 1: tools/effects).
+        int sheetIdx = objectIndex is >= 7 and <= 12 ? 0 : 1;
+        int palIdx = objectIndex is >= 7 and <= 9 ? 13 : (objectIndex is 11 or 12 ? 14 : 15);
+        ImageTexture? stgTex = LoadStageObjectTexture(sheetIdx, palIdx);
         var mat = new StandardMaterial3D
         {
-            AlbedoColor = new Color(0.68f, 0.52f, 0.34f),
+            AlbedoColor = stgTex is not null ? Colors.White : new Color(0.68f, 0.52f, 0.34f),
+            AlbedoTexture = stgTex,
             DiffuseMode = BaseMaterial3D.DiffuseModeEnum.Toon,
             CullMode = BaseMaterial3D.CullModeEnum.Disabled,
             Roughness = 0.82f,
@@ -1352,6 +1357,27 @@ public partial class RetailContent : Node
         _stgObjFrames[objectIndex] = result;
         return result;
     }
+
+    /// <summary>Maps each retail Wild Arms 3 Field Tool to its shared 3D mesh entry (<c>0..14</c>) in <c>STG/STGOBJ.BIN</c>.</summary>
+    public static int FieldToolStgObjIndex(Wild3Tool tool) => tool switch
+    {
+        Wild3Tool.Tindercrest => 0,
+        Wild3Tool.GaleCrest => 1,
+        Wild3Tool.ChangeCrest => 2,
+        Wild3Tool.Boomerang => 3,
+        Wild3Tool.Bombs => 4,
+        Wild3Tool.Freezer => 5,
+        Wild3Tool.Lighter => 6,
+        Wild3Tool.Accelerator => 10,
+        Wild3Tool.Detector => 10,
+        Wild3Tool.SteadyDoll => 11,
+        Wild3Tool.KramerDolls => 12,
+        Wild3Tool.MightyGloves => 13,
+        _ => 14, // Radar search ring
+    };
+
+    /// <summary>Decodes the retail <c>STG/STGOBJ.BIN</c> 3D mesh frames for Field Tool <paramref name="tool"/>.</summary>
+    public ArrayMesh[] LoadFieldToolFrames(Wild3Tool tool) => LoadStgObjFrames(FieldToolStgObjIndex(tool));
 
     private byte[]? _cachedExeBytes;
 

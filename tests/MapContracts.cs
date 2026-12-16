@@ -431,6 +431,24 @@ public partial class MapContracts : Node
             if (abyssG1 is null || abyssG1.AltWeight0 != 50 || abyssG1.Lists[4].Count != 41)
                 throw new InvalidOperationException("Abyss Slice 262 group 1 expected AltWeight0=50 and 41 L4 formations.");
 
+            // Verify all 15/15 shared field objects in STG/STGOBJ.BIN (tools, dolls, horses, crate, radar) decode with non-zero 3D extents.
+            for (int oi = 0; oi < 15; oi++)
+            {
+                Wild3MonsterMesh[] objFrames = Wild3MonsterArchive.DecodeStgObjAnimation(stgObjBytes, oi, sampleCount: 4);
+                if (objFrames.Length == 0 || objFrames[0].Vertices.Length == 0 || objFrames[0].Indices.Length == 0)
+                    throw new InvalidOperationException($"STG/STGOBJ.BIN object {oi} failed to decode.");
+                float minX = float.MaxValue, maxX = float.MinValue, minY = float.MaxValue, maxY = float.MinValue, minZ = float.MaxValue, maxZ = float.MinValue;
+                foreach (Wild3MonsterVertex v in objFrames[0].Vertices)
+                {
+                    if (v.X < minX) minX = v.X; if (v.X > maxX) maxX = v.X;
+                    if (v.Y < minY) minY = v.Y; if (v.Y > maxY) maxY = v.Y;
+                    if (v.Z < minZ) minZ = v.Z; if (v.Z > maxZ) maxZ = v.Z;
+                }
+                float maxDim = MathF.Max(maxX - minX, MathF.Max(maxY - minY, maxZ - minZ));
+                if (maxDim <= 0.1f)
+                    throw new InvalidOperationException($"STG/STGOBJ.BIN object {oi} collapsed to zero extent ({maxDim}).");
+            }
+
             GD.Print($"MAP_CONTRACTS_OK: {map.Slices.Count} map slices ({tintedSlices} char-tinted, {objectTintedSlices} obj-tinted, {screenTintedSlices} screen-tinted), the world map's {cells.Count} cells, {descriptors.Count} stage descriptors, {objects.Count} objects, {withCells} slices with cells and {withMesh} meshes read from the installed disc");
             GetTree().Quit(0);
         }

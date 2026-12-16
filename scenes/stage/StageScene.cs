@@ -422,6 +422,8 @@ public partial class StageScene : Node3D
     private string _toolFeedback = "";
     private float _toolFeedbackTimer;
     private MeshInstance3D? _toolEffect3D;
+    private ArrayMesh[]? _toolEffectFrames;
+    private float _toolEffectBaseScale = 1f;
     private Wild3Tool _toolEffectKind;
     private float _acceleratorTimer;
 
@@ -2928,60 +2930,38 @@ public partial class StageScene : Node3D
         _toolAnimTimer = 0.60f;
         if (!_field.Actors.TryGetValue("0", out Node3D? playerNode)) return;
         if (_toolEffect3D is not null && GodotObject.IsInstanceValid(_toolEffect3D)) _toolEffect3D.QueueFree();
+        _toolEffect3D = null;
+        _toolEffectFrames = null;
         _toolEffectKind = tool;
-        (Mesh mesh, Color col, Vector3 pos) = tool switch
+        ArrayMesh[] frames = _content.LoadFieldToolFrames(tool);
+        if (frames.Length == 0) return;
+        (float targetSize, Vector3 pos) = tool switch
         {
-            Wild3Tool.Tindercrest => ((Mesh)new SphereMesh { Radius = 7f }, new Color(1.0f, 0.52f, 0.14f), new Vector3(0f, 16f, -24f)),
-            Wild3Tool.Boomerang => (new TorusMesh { InnerRadius = 5f, OuterRadius = 8f }, new Color(0.28f, 0.88f, 1.0f), new Vector3(0f, 16f, -26f)),
-            Wild3Tool.Bombs => (new SphereMesh { Radius = 7.5f }, new Color(0.95f, 0.22f, 0.20f), new Vector3(0f, 10f, -22f)),
-            Wild3Tool.Freezer => (new PrismMesh { Size = new Vector3(12f, 18f, 12f) }, new Color(0.55f, 0.90f, 1.0f), new Vector3(0f, 16f, -24f)),
-            Wild3Tool.GaleCrest => (new TorusMesh { InnerRadius = 7f, OuterRadius = 11f }, new Color(0.32f, 0.96f, 0.58f), new Vector3(0f, 16f, -26f)),
-            Wild3Tool.ChangeCrest => (new PrismMesh { Size = new Vector3(10f, 16f, 10f) }, new Color(0.82f, 0.44f, 1.0f), new Vector3(0f, 18f, -24f)),
-            Wild3Tool.Accelerator => (new TorusMesh { InnerRadius = 12f, OuterRadius = 15f }, new Color(1.0f, 0.86f, 0.24f), new Vector3(0f, 12f, 0f)),
-            Wild3Tool.Detector => (new TorusMesh { InnerRadius = 16f, OuterRadius = 20f }, new Color(0.24f, 0.94f, 0.96f), new Vector3(0f, 6f, 0f)),
-            Wild3Tool.MightyGloves => (new BoxMesh { Size = new Vector3(12f, 10f, 12f) }, new Color(0.92f, 0.62f, 0.26f), new Vector3(0f, 14f, -22f)),
-            Wild3Tool.Lighter => (new SphereMesh { Radius = 5.5f }, new Color(1.0f, 0.68f, 0.18f), new Vector3(0f, 16f, -20f)),
-            Wild3Tool.SteadyDoll => (new SphereMesh { Radius = 6.5f }, new Color(1.0f, 0.92f, 0.36f), new Vector3(0f, 20f, -20f)),
-            Wild3Tool.KramerDolls => (new TorusMesh { InnerRadius = 10f, OuterRadius = 13f }, new Color(0.96f, 0.42f, 0.86f), new Vector3(0f, 18f, -18f)),
-            _ => (new TorusMesh { InnerRadius = 22f, OuterRadius = 26f }, new Color(1.0f, 0.88f, 0.28f), new Vector3(0f, 4f, 0f)),
+            Wild3Tool.Tindercrest => (18f, new Vector3(0f, 16f, -24f)),
+            Wild3Tool.Boomerang => (22f, new Vector3(0f, 16f, -26f)),
+            Wild3Tool.Bombs => (16f, new Vector3(0f, 10f, -22f)),
+            Wild3Tool.Freezer => (18f, new Vector3(0f, 16f, -24f)),
+            Wild3Tool.GaleCrest => (20f, new Vector3(0f, 16f, -26f)),
+            Wild3Tool.ChangeCrest => (18f, new Vector3(0f, 18f, -24f)),
+            Wild3Tool.Accelerator => (24f, new Vector3(0f, 12f, 0f)),
+            Wild3Tool.Detector => (26f, new Vector3(0f, 6f, 0f)),
+            Wild3Tool.MightyGloves => (18f, new Vector3(0f, 14f, -22f)),
+            Wild3Tool.Lighter => (16f, new Vector3(0f, 16f, -20f)),
+            Wild3Tool.SteadyDoll => (22f, new Vector3(0f, 2f, -22f)),
+            Wild3Tool.KramerDolls => (22f, new Vector3(0f, 2f, -20f)),
+            _ => (46f, new Vector3(0f, 4f, 0f)),
         };
-        static StandardMaterial3D MakeGlow(Color c, float energy = 2.0f) => new()
-        {
-            AlbedoColor = c,
-            EmissionEnabled = true,
-            Emission = c,
-            EmissionEnergyMultiplier = energy,
-            ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded,
-        };
+        Aabb b = frames[0].GetAabb();
+        float maxDim = MathF.Max(1f, MathF.Max(b.Size.X, MathF.Max(b.Size.Y, b.Size.Z)));
+        _toolEffectBaseScale = targetSize / maxDim;
+        _toolEffectFrames = frames;
         _toolEffect3D = new MeshInstance3D
         {
             Name = "FieldToolEffect3D",
-            Mesh = mesh,
+            Mesh = frames[0],
             Position = pos,
-            MaterialOverride = MakeGlow(col, 1.8f),
+            Scale = new Vector3(_toolEffectBaseScale, _toolEffectBaseScale, _toolEffectBaseScale),
         };
-        if (tool == Wild3Tool.Boomerang)
-        {
-            var bladeMat = MakeGlow(new Color(1.0f, 0.88f, 0.34f), 2.2f);
-            _toolEffect3D.AddChild(new MeshInstance3D { Mesh = new BoxMesh { Size = new Vector3(16f, 1.8f, 3.2f) }, RotationDegrees = new Vector3(0f, 25f, 0f), MaterialOverride = bladeMat });
-            _toolEffect3D.AddChild(new MeshInstance3D { Mesh = new BoxMesh { Size = new Vector3(3.2f, 1.8f, 16f) }, RotationDegrees = new Vector3(0f, 25f, 0f), MaterialOverride = bladeMat });
-        }
-        else if (tool == Wild3Tool.Tindercrest)
-        {
-            _toolEffect3D.AddChild(new MeshInstance3D { Mesh = new TorusMesh { InnerRadius = 8f, OuterRadius = 10.5f }, RotationDegrees = new Vector3(24f, 0f, 0f), MaterialOverride = MakeGlow(new Color(1.0f, 0.90f, 0.35f), 2.4f) });
-        }
-        else if (tool == Wild3Tool.Bombs)
-        {
-            _toolEffect3D.AddChild(new MeshInstance3D { Mesh = new SphereMesh { Radius = 3.2f }, Position = new Vector3(0f, 8.5f, 0f), MaterialOverride = MakeGlow(new Color(1.0f, 0.88f, 0.25f), 2.8f) });
-        }
-        else if (tool == Wild3Tool.Freezer)
-        {
-            _toolEffect3D.AddChild(new MeshInstance3D { Mesh = new TorusMesh { InnerRadius = 9f, OuterRadius = 11.5f }, MaterialOverride = MakeGlow(new Color(0.80f, 0.96f, 1.0f), 2.2f) });
-        }
-        else
-        {
-            _toolEffect3D.AddChild(new MeshInstance3D { Mesh = new TorusMesh { InnerRadius = 14f, OuterRadius = 16.5f }, MaterialOverride = MakeGlow(new Color(1.0f, 0.96f, 0.65f), 2.2f) });
-        }
         playerNode.AddChild(_toolEffect3D);
     }
 
@@ -4766,10 +4746,15 @@ public partial class StageScene : Node3D
             _toolFeedbackTimer -= (float)delta;
             if (_toolEffect3D is not null && GodotObject.IsInstanceValid(_toolEffect3D))
             {
+                if (_toolEffectFrames is { Length: > 1 } toolFrames)
+                {
+                    int fi = (int)((2.0f - Math.Max(0f, _toolFeedbackTimer)) * 12f) % toolFrames.Length;
+                    _toolEffect3D.Mesh = toolFrames[fi];
+                }
                 if (_toolEffectKind == Wild3Tool.Radar)
                 {
-                    float s = 1f + (2.0f - Math.Max(0f, _toolFeedbackTimer)) * 1.4f;
-                    _toolEffect3D.Scale = new Vector3(s, 1f, s);
+                    float s = _toolEffectBaseScale * (1f + (2.0f - Math.Max(0f, _toolFeedbackTimer)) * 1.4f);
+                    _toolEffect3D.Scale = new Vector3(s, _toolEffectBaseScale, s);
                 }
                 else
                 {
