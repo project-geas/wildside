@@ -1248,6 +1248,7 @@ public partial class StageScene : Node3D
                 fieldTextures[$"stage_tex_{st.Index}"] = ImageTexture.CreateFromImage(img);
             }
             AttachStagePaletteAnimations(StageSlice, fieldTextures);
+            AttachStageSpriteAnimations(StageSlice, fieldTextures);
             IReadOnlyList<Wild3StageTexture> ranked = _map.DecodeStageTextures(StageSlice, 1);
             if (ranked.Count > 0 && fieldTextures.ContainsKey($"stage_tex_{ranked[0].Index}"))
                 groundTexKey = $"stage_tex_{ranked[0].Index}";

@@ -132,10 +132,93 @@ public partial class StageScene
         public int FrameCounter;
     }
 
+    private sealed class ActiveStageSpriteAnim
+    {
+        public Wild3SpriteAnimBank Bank = null!;
+        public int TextureIndex;
+        public Sprite3D? Billboard;
+        public int FrameCounter;
+        public int LastKeyIndex = -1;
+    }
+
     private readonly List<ActiveFacialBlit> _actorFacialBlits = [];
     private readonly List<ActiveStagePaletteAnim> _stagePaletteAnims = [];
+    private readonly List<ActiveStageSpriteAnim> _stageSpriteAnims = [];
 
-    private void ClearStagePaletteAnimations() => _stagePaletteAnims.Clear();
+    /// <summary>Number of live <c>STG/STGMAP.BIN</c> block 18 (<c>0x00161EE0</c>) billboard sprite animation banks active in the current room.</summary>
+    public int ActiveStageSpriteAnimCount => _stageSpriteAnims.Count;
+
+    private void ClearStagePaletteAnimations()
+    {
+        _stagePaletteAnims.Clear();
+        foreach (ActiveStageSpriteAnim sa in _stageSpriteAnims)
+            if (sa.Billboard is not null && GodotObject.IsInstanceValid(sa.Billboard))
+                sa.Billboard.QueueFree();
+        _stageSpriteAnims.Clear();
+    }
+
+    private void AttachStageSpriteAnimations(int sliceIndex, Godot.Collections.Dictionary fieldTextures)
+    {
+        foreach (ActiveStageSpriteAnim sa in _stageSpriteAnims)
+            if (sa.Billboard is not null && GodotObject.IsInstanceValid(sa.Billboard))
+                sa.Billboard.QueueFree();
+        _stageSpriteAnims.Clear();
+        if (_map is null || sliceIndex < 0 || sliceIndex >= _map.Slices.Count) return;
+        Wild3MapSlice slice = _map.Slices[sliceIndex];
+        IReadOnlyList<Wild3SpriteAnimBank> banks = _map.StageSpriteAnimBanks(slice);
+        if (banks.Count == 0) return;
+        foreach (Wild3SpriteAnimBank bank in banks)
+        {
+            int texIdx = _map.ResolveStageSpriteTextureIndex(slice, bank);
+            Sprite3D? billboard = null;
+            if (texIdx >= 0 && fieldTextures.TryGetValue($"stage_tex_{texIdx}", out Variant tv) && tv.AsGodotObject() is ImageTexture tex)
+            {
+                (bool vis, _, IReadOnlyList<Wild3SpriteAnimQuad> q0) = bank.SampleFrame(0, 0);
+                Rect2 rect = q0.Count > 0
+                    ? new Rect2(q0[0].U0, q0[0].V0, Math.Max(1, q0[0].U1 - q0[0].U0), Math.Max(1, q0[0].V1 - q0[0].V0))
+                    : new Rect2(0, 0, tex.GetWidth(), tex.GetHeight());
+                billboard = new Sprite3D
+                {
+                    Name = $"StageBlk18Sprite_{_stageSpriteAnims.Count}",
+                    Texture = tex,
+                    RegionEnabled = true,
+                    RegionRect = rect,
+                    PixelSize = 0.025f,
+                    Billboard = BaseMaterial3D.BillboardModeEnum.Enabled,
+                    Shaded = false,
+                    Transparent = true,
+                    Visible = false, // activated when placed by stage hook / torch fixture
+                };
+                if (_field is not null && GodotObject.IsInstanceValid(_field))
+                    _field.AddChild(billboard);
+            }
+            _stageSpriteAnims.Add(new ActiveStageSpriteAnim
+            {
+                Bank = bank,
+                TextureIndex = texIdx,
+                Billboard = billboard,
+                FrameCounter = 0,
+                LastKeyIndex = -1,
+            });
+        }
+    }
+
+    private void TickStageSpriteAnimations()
+    {
+        for (int i = _stageSpriteAnims.Count - 1; i >= 0; i--)
+        {
+            ActiveStageSpriteAnim sa = _stageSpriteAnims[i];
+            int frame = ++sa.FrameCounter;
+            (bool vis, int keyIdx, IReadOnlyList<Wild3SpriteAnimQuad> quads) = sa.Bank.SampleFrame(0, frame);
+            if (keyIdx == sa.LastKeyIndex) continue;
+            sa.LastKeyIndex = keyIdx;
+            if (sa.Billboard is { } bb && GodotObject.IsInstanceValid(bb) && vis && quads.Count > 0)
+            {
+                Wild3SpriteAnimQuad q = quads[0];
+                bb.RegionRect = new Rect2(q.U0, q.V0, Math.Max(1, q.U1 - q.U0), Math.Max(1, q.V1 - q.V0));
+            }
+        }
+    }
 
     private void AttachStagePaletteAnimations(int sliceIndex, Godot.Collections.Dictionary fieldTextures)
     {
@@ -1473,6 +1556,7 @@ public partial class StageScene
                 _eventVm.TickActiveHooks(_eventHost);
                 TickActorFacialBlits();
                 TickStagePaletteAnimations();
+                TickStageSpriteAnimations();
                 if (MathF.Abs(_eventVm.CameraFocalLength - prevFocal) > 1e-3f)
                 {
                     _fieldCameraFocal = _eventVm.CameraFocalLength;

@@ -639,6 +639,89 @@ public partial class RetailContent : Node
         return imgTex;
     }
 
+    /// <summary>
+    /// Loads the retail 256×256 16-frame 4×4 fireball/explosion 8bpp sprite sheet from <c>BTL/BTLANM.BIN</c> Slice 0
+    /// slots <c>202</c> (CLUT) + <c>203</c> (LZSS pixels), paired with billboard sprite bank slot <c>204</c>.
+    /// </summary>
+    public ImageTexture? LoadBattleFireballSheet()
+    {
+        if (_battleFireballTex is not null) return _battleFireballTex;
+        if (BattleEffects is not { } eff) return null;
+        string path = Path.Combine(GlobalRoot, RetailInstallation.DiscFolder, Wild3BattleEffectArchive.BattleEffectFile);
+        if (!File.Exists(path)) return null;
+        using FileStream stream = File.OpenRead(path);
+        if (eff.DecodeBattleFireballSheet(stream) is not { } tex) return null;
+        _battleFireballTex = CreateRgbaTexture(tex.Width, tex.Height, tex.RgbaPixels);
+        return _battleFireballTex;
+    }
+
+    /// <summary>Loads one shared retail battle VFX billboard sprite animation bank from <c>BTL/BTLANM.BIN</c> Slice 0 (<c>[197..201, 204]</c>).</summary>
+    public Wild3SpriteAnimBank? LoadBattleSpriteAnimBank(int slot)
+    {
+        if (_battleSpriteBanks.TryGetValue(slot, out Wild3SpriteAnimBank? cached)) return cached;
+        if (BattleEffects is not { } eff) return null;
+        string path = Path.Combine(GlobalRoot, RetailInstallation.DiscFolder, Wild3BattleEffectArchive.BattleEffectFile);
+        if (!File.Exists(path)) return null;
+        using FileStream stream = File.OpenRead(path);
+        Wild3SpriteAnimBank? bank = eff.DecodeBattleSpriteAnimBank(stream, slot);
+        _battleSpriteBanks[slot] = bank;
+        return bank;
+    }
+
+    /// <summary>
+    /// Loads the 4 retail 64×64 8bpp Battle Treasure Chest textures (<c>BTL/BTLANM.BIN</c> Slice 0 <c>[178..185]</c>)
+    /// and builds all skeletal animation frames of the 15-bone, 61-frame 2-surface 3D Battle Treasure Chest (<c>[186..190]</c>).
+    /// </summary>
+    public ArrayMesh[] LoadBattleTreasureChestFrames()
+    {
+        if (_battleChestFrames is not null) return _battleChestFrames;
+        if (BattleEffects is not { } eff) return [];
+        string path = Path.Combine(GlobalRoot, RetailInstallation.DiscFolder, Wild3BattleEffectArchive.BattleEffectFile);
+        if (!File.Exists(path)) return [];
+        using FileStream stream = File.OpenRead(path);
+
+        StandardMaterial3D? bodyMat = null;
+        StandardMaterial3D? frontMat = null;
+        if (eff.DecodeBattleChestTexture(stream, 0) is { } t0)
+        {
+            _battleChestTex[0] = CreateRgbaTexture(t0.Width, t0.Height, t0.RgbaPixels);
+            bodyMat = CreateDrifterSurfaceMaterial(_battleChestTex[0]);
+        }
+        if (eff.DecodeBattleChestTexture(stream, 2) is { } t2)
+        {
+            _battleChestTex[2] = CreateRgbaTexture(t2.Width, t2.Height, t2.RgbaPixels);
+            frontMat = CreateDrifterSurfaceMaterial(_battleChestTex[2]);
+        }
+        Wild3MonsterMesh[] decoded = Wild3MonsterArchive.DecodeBattleTreasureChestClip(stream, sampleCount: 12);
+        if (decoded.Length == 0) { _battleChestFrames = []; return []; }
+        var frames = new ArrayMesh[decoded.Length];
+        for (int i = 0; i < decoded.Length; i++)
+            frames[i] = BuildDrifterArrayMesh(decoded[i], bodyMat, frontMat ?? bodyMat);
+        _battleChestFrames = frames;
+        return frames;
+    }
+
+    /// <summary>
+    /// Samples one live 60Hz pulsing UI accent color directly from <c>SCUS_972.03 0x00403390</c> (45-channel
+    /// <c>SYS/SYS.BIN</c> block 2 palette-cycling table, 96-frame cycle).
+    /// </summary>
+    public Color SampleUiShimmerColor(int frameIndex, int subPalette = 8, int colorOffset = 10)
+    {
+        if (Executable is not { UiPaletteAnimChannels.Count: > 0 } exe)
+            return new Color(0.55f, 0.85f, 0.96f);
+        int targetColor = Math.Clamp(subPalette, 8, 10) * 16 + Math.Clamp(colorOffset, 1, 15);
+        foreach (Wild3PaletteAnimChannel ch in exe.UiPaletteAnimChannels)
+        {
+            if (ch.ColorIndex == targetColor)
+            {
+                (_, byte r, byte g, byte b) = Wild3Map.SamplePaletteAnimChannel(ch, frameIndex);
+                return new Color(r / 255f, g / 255f, b / 255f, 1f);
+            }
+        }
+        (_, byte r0, byte g0, byte b0) = Wild3Map.SamplePaletteAnimChannel(exe.UiPaletteAnimChannels[0], frameIndex);
+        return new Color(r0 / 255f, g0 / 255f, b0 / 255f, 1f);
+    }
+
     /// <summary>Loads one crisp 64×64 Drifter anime face portrait from <c>SYS/SYS.BIN</c> blocks 7–10 (palettes 6–9, CSM1-unswizzled).</summary>
     public AtlasTexture? LoadPortraitTile(int slot)
     {
@@ -904,6 +987,10 @@ public partial class RetailContent : Node
     private StandardMaterial3D? _drifterArmsMat;
     private readonly ImageTexture?[] _drifterHorseTex = new ImageTexture?[4];
     private readonly StandardMaterial3D?[] _drifterHorseMat = new StandardMaterial3D?[4];
+    private ImageTexture? _battleFireballTex;
+    private readonly Dictionary<int, Wild3SpriteAnimBank?> _battleSpriteBanks = [];
+    private readonly ImageTexture?[] _battleChestTex = new ImageTexture?[4];
+    private ArrayMesh[]? _battleChestFrames;
     private readonly ArrayMesh[]?[] _monsterIdleFrames = new ArrayMesh[]?[512];
     private readonly ArrayMesh[]?[] _monsterAttackFrames = new ArrayMesh[]?[512];
     private readonly ArrayMesh[]?[] _monsterHurtFrames = new ArrayMesh[]?[512];
@@ -2224,6 +2311,10 @@ public partial class RetailContent : Node
         _drifterArmsMat = null;
         Array.Clear(_drifterHorseTex);
         Array.Clear(_drifterHorseMat);
+        _battleFireballTex = null;
+        _battleSpriteBanks.Clear();
+        Array.Clear(_battleChestTex);
+        _battleChestFrames = null;
         Array.Clear(_monsterIdleFrames);
         Array.Clear(_monsterAttackFrames);
         Array.Clear(_monsterHurtFrames);

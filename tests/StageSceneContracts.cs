@@ -425,9 +425,11 @@ public partial class StageSceneContracts : Node
                 if (!nameEntered)
                     throw new InvalidOperationException("D50's script never opened Enter Name (subsystem 0) after the Character Selection, as retail does.");
                 await Frames(10);
-                GD.Print($"NEWGAME_SCRIPT_PROLOGUE: stage={ngScene.StageName} slice={ngScene.StageSlice} party={ngContent.World.Party.Count} palAnims={ngScene.ActiveStagePaletteAnimCount}");
+                GD.Print($"NEWGAME_SCRIPT_PROLOGUE: stage={ngScene.StageName} slice={ngScene.StageSlice} party={ngContent.World.Party.Count} palAnims={ngScene.ActiveStagePaletteAnimCount} spriteAnims={ngScene.ActiveStageSpriteAnimCount}");
                 if (ngScene.ActiveStagePaletteAnimCount < 1)
                     throw new InvalidOperationException($"Expected active Block 20 palette-cycling animations in d01.bin slice {ngScene.StageSlice}, got {ngScene.ActiveStagePaletteAnimCount}.");
+                if (ngScene.ActiveStageSpriteAnimCount < 1)
+                    throw new InvalidOperationException($"Expected active Block 18 billboard sprite animation in d01.bin slice {ngScene.StageSlice}, got {ngScene.ActiveStageSpriteAnimCount}.");
                 // room 7's cutscene ends with Virginia where its warp stood her, the north door (328, -70, 525), and the
                 // field's camera on her from above, as the longplay's field opens (577 s)
                 await Frames(20);
@@ -2429,9 +2431,13 @@ public partial class StageSceneContracts : Node
                 if (battleHorseNode is { Visible: true, Mesh: not null } && battleHorseNode.Mesh.GetSurfaceCount() == 3)
                     seenBattleHorseMeshes.Add(battleHorseNode.Mesh);
             }
-            GD.Print($"LIVE_HORSE_AUDIT: uniqueBattleHorseMeshes={seenBattleHorseMeshes.Count}");
+            GD.Print($"LIVE_HORSE_AUDIT: uniqueBattleHorseMeshes={seenBattleHorseMeshes.Count} fireballBank={battleScene.HasRetailFireballSpriteBank} chestFrames={battleScene.RetailBattleChestFrameCount}");
             if (seenBattleHorseMeshes.Count < 2)
                 throw new InvalidOperationException($"Live BattleScene did not animate 3-surface BTLANM Slice 2 Horseback RetailDrifterMesh within two seconds (unique={seenBattleHorseMeshes.Count}).");
+            if (!battleScene.HasRetailFireballSpriteBank || battleScene.RetailBattleChestFrameCount < 12)
+                throw new InvalidOperationException($"BattleScene missing retail BTLANM Slice 0 fireball bank ({battleScene.HasRetailFireballSpriteBank}) or 3D treasure chest ({battleScene.RetailBattleChestFrameCount}).");
+            if (content.SampleUiShimmerColor(0) == content.SampleUiShimmerColor(42))
+                throw new InvalidOperationException("RetailContent.SampleUiShimmerColor did not animate across the 96-frame 0x00403390 cycle.");
             content.World.SetTransport(Wild3Transport.Foot);
 
             // Battle Item command (index 9: Revive Fruit -> Heal Berry) contract.

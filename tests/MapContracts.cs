@@ -631,7 +631,91 @@ public partial class MapContracts : Node
             if (f0.AsSpan().SequenceEqual(f58))
                 throw new InvalidOperationException("Slice 7 Block 20 palette-cycling frame 0 and peak frame 58 produced identical pixels.");
 
-            GD.Print($"MAP_CONTRACTS_OK: {map.Slices.Count} map slices ({tintedSlices} char-tinted, {objectTintedSlices} obj-tinted, {screenTintedSlices} screen-tinted, {fogSlices} fog, {yawSlices} yaw-angled, {floorSlices} floor-numbered, {blk17ValidTracks} blk17-anims, {blk19Slots} blk19-sheets, {blk20Slices} blk20-pal-anims), 44 horseback clips, the world map's {cells.Count} cells, {descriptors.Count} stage descriptors, {objects.Count} objects, {withCells} slices with cells and {withMesh} meshes read from the installed disc");
+            // Retail STG/STGMAP.BIN Block 18 billboard sprite animation banks (SCUS_972.03 0x00161EE0 / 0x0017BA30..0x0017C1F0):
+            // completes 22/22 blocks of STG/STGMAP.BIN (344/962 slices, 374 banks, 567 sequences, 8,831 quads).
+            int blk18Slices = 0, blk18Banks = 0, blk18Seqs = 0, blk18Quads = 0;
+            foreach (Wild3MapSlice s in map.Slices)
+            {
+                IReadOnlyList<Wild3SpriteAnimBank> banks = map.StageSpriteAnimBanks(s);
+                if (banks.Count > 0) blk18Slices++;
+                blk18Banks += banks.Count;
+                foreach (Wild3SpriteAnimBank b in banks)
+                {
+                    blk18Seqs += b.Sequences.Count;
+                    blk18Quads += b.Quads.Count;
+                }
+            }
+            if (blk18Slices < 340 || blk18Banks < 370 || blk18Seqs < 560 || blk18Quads < 8800)
+                throw new InvalidOperationException($"STG/STGMAP.BIN Block 18 mismatch: slices={blk18Slices} banks={blk18Banks} seqs={blk18Seqs} quads={blk18Quads}.");
+            IReadOnlyList<Wild3SpriteAnimBank> s7Sprites = map.StageSpriteAnimBanks(map.Slices[7]);
+            if (s7Sprites.Count != 1 || s7Sprites[0].Quads.Count != 2)
+                throw new InvalidOperationException($"Slice 7 Block 18 torch flame mismatch: banks={s7Sprites.Count}.");
+            var sp0 = s7Sprites[0].SampleFrame(0, 0);
+            var sp2 = s7Sprites[0].SampleFrame(0, 2);
+            if (!sp0.Visible || !sp2.Visible || sp0.ActiveQuads[0].U0 != 0 || sp2.ActiveQuads[0].U0 != 32)
+                throw new InvalidOperationException($"Slice 7 Block 18 sampling mismatch: f0={sp0.ActiveQuads[0].U0} f2={sp2.ActiveQuads[0].U0}.");
+            int s7FlameTex = map.ResolveStageSpriteTextureIndex(map.Slices[7], s7Sprites[0]);
+            IReadOnlyList<Wild3SpriteAnimBank> s8Sprites = map.StageSpriteAnimBanks(map.Slices[8]);
+            int s8FlameTex = s8Sprites.Count > 0 ? map.ResolveStageSpriteTextureIndex(map.Slices[8], s8Sprites[0]) : -1;
+            if (s7FlameTex != 14 || s8FlameTex != 10)
+                throw new InvalidOperationException($"Block 18 torch texture resolution mismatch: slice7={s7FlameTex} (expected 14), slice8={s8FlameTex} (expected 10).");
+
+            // Retail BTL/BTLANM.BIN Slice 0 shared battle VFX sprite banks ([197..201, 204]), 16-frame 256x256 Fireball sheet ([202..203]),
+            // and 15-bone 61-frame 2-surface 3D Battle Treasure Chest ([178..190], SCUS_972.03 0x001673D4..0x00167790).
+            string btlAnmFilePath = Path.Combine(root, "disc", Wild3BattleEffectArchive.BattleEffectFile);
+            if (File.Exists(btlAnmFilePath))
+            {
+                using FileStream btlStream = File.OpenRead(btlAnmFilePath);
+                var btlEff = new Wild3BattleEffectArchive(btlStream);
+                foreach (int slot in Wild3BattleEffectArchive.BattleSpriteAnimBankSlots)
+                {
+                    if (btlEff.DecodeBattleSpriteAnimBank(btlStream, slot) is not { Quads.Count: > 0 })
+                        throw new InvalidOperationException($"BTL/BTLANM.BIN Slice 0 sprite anim bank slot {slot} failed to decode.");
+                }
+                Wild3SpriteAnimBank fbBank = btlEff.DecodeBattleSpriteAnimBank(btlStream, Wild3BattleEffectArchive.BattleFireballSpriteBankSlot)
+                    ?? throw new InvalidOperationException("BTL/BTLANM.BIN fireball sprite bank [204] missing.");
+                if (fbBank.Quads.Count != 16 || fbBank.Keys.Count != 17)
+                    throw new InvalidOperationException($"Fireball sprite bank [204] mismatch: quads={fbBank.Quads.Count} keys={fbBank.Keys.Count}.");
+                var fbTex = btlEff.DecodeBattleFireballSheet(btlStream)
+                    ?? throw new InvalidOperationException("BTL/BTLANM.BIN fireball texture [202..203] failed to decode.");
+                if (fbTex.Width != 256 || fbTex.Height != 256 || fbTex.RgbaPixels.Length != 256 * 256 * 4)
+                    throw new InvalidOperationException($"Fireball sheet dimensions mismatch: {fbTex.Width}x{fbTex.Height}.");
+                for (int p = 0; p < 4; p++)
+                {
+                    var ct = btlEff.DecodeBattleChestTexture(btlStream, p)
+                        ?? throw new InvalidOperationException($"Battle chest texture part {p} failed to decode.");
+                    if (ct.Width != 64 || ct.Height != 64)
+                        throw new InvalidOperationException($"Battle chest texture part {p} size mismatch: {ct.Width}x{ct.Height}.");
+                }
+                Wild3MonsterMesh[] chestFrames = Wild3MonsterArchive.DecodeBattleTreasureChestClip(btlStream, 12);
+                if (chestFrames.Length != 12 || chestFrames[0].TriangleCount == 0
+                    || !chestFrames[0].Vertices.Any(v => v.TextureSlot == 0)
+                    || !chestFrames[0].Vertices.Any(v => v.TextureSlot == 1))
+                    throw new InvalidOperationException($"Battle Treasure Chest [186..190] decode mismatch: frames={chestFrames.Length}.");
+                bool chestMoved = false;
+                for (int vi = 0; vi < Math.Min(chestFrames[0].Vertices.Length, chestFrames[6].Vertices.Length); vi++)
+                {
+                    var a = chestFrames[0].Vertices[vi];
+                    var b = chestFrames[6].Vertices[vi];
+                    if (MathF.Abs(a.X - b.X) + MathF.Abs(a.Y - b.Y) + MathF.Abs(a.Z - b.Z) > 0.5f) { chestMoved = true; break; }
+                }
+                if (!chestMoved)
+                    throw new InvalidOperationException("Battle Treasure Chest [186..190] did not animate between frame 0 and frame 6.");
+            }
+
+            // Global 45-channel SCUS_972.03 0x00403390 UI shimmer animator (VRAM 8964 = SYS/SYS.BIN block 2 palette 1).
+            if (executable.UiPaletteAnimChannels.Count != 45)
+                throw new InvalidOperationException($"Expected 45 UI palette anim channels at 0x00403390, got {executable.UiPaletteAnimChannels.Count}.");
+            var uiS0 = Wild3Map.SamplePaletteAnimChannel(executable.UiPaletteAnimChannels[0], 0);
+            var uiS42 = Wild3Map.SamplePaletteAnimChannel(executable.UiPaletteAnimChannels[0], 42);
+            if (uiS0 != (0, 0x00, 0x63, 0x7C) || uiS42 != (42, 0xF8, 0xF8, 0xF8))
+                throw new InvalidOperationException($"UI shimmer 0x00403390 curve mismatch: f0={uiS0} f42={uiS42}.");
+            byte[] uiF0 = sysArc.RenderUiSheetPaletteAnimFrame(2, 512, 1, 8, executable.UiPaletteAnimChannels, 0);
+            byte[] uiF48 = sysArc.RenderUiSheetPaletteAnimFrame(2, 512, 1, 8, executable.UiPaletteAnimChannels, 42);
+            if (uiF0.Length != 512 * 280 * 4 || uiF0.AsSpan().SequenceEqual(uiF48))
+                throw new InvalidOperationException("SYS[2] 0x00403390 animated UI sheet frame 0 and peak frame 48 failed to diverge.");
+
+            GD.Print($"MAP_CONTRACTS_OK: {map.Slices.Count} map slices ({tintedSlices} char-tinted, {objectTintedSlices} obj-tinted, {screenTintedSlices} screen-tinted, {fogSlices} fog, {yawSlices} yaw-angled, {floorSlices} floor-numbered, {blk17ValidTracks} blk17-anims, {blk18Slices} blk18-sprites, {blk19Slots} blk19-sheets, {blk20Slices} blk20-pal-anims), 44 horseback clips, 12 chest frames, 45 ui-shimmer ch, the world map's {cells.Count} cells, {descriptors.Count} stage descriptors, {objects.Count} objects, {withCells} slices with cells and {withMesh} meshes read from the installed disc");
             GetTree().Quit(0);
         }
         catch (Exception error)
