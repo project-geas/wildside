@@ -502,6 +502,23 @@ public partial class MapContracts : Node
                 || !map.TryReadSliceDrifterAnim(map.Slices[906], 0, 56, out _, out int f906) || f906 != 120)
                 throw new InvalidOperationException("Opening train (slices 906/910) Block 17 Drifter animation counts/frame count mismatch.");
 
+            // Retail 8-surface footstep SShd SFX table (SCUS_972.03 0x002F2520) verified against SYS/SYS.BIN SShd tracks.
+            if (executable.SurfaceFootsteps.Count != Wild3Executable.SurfaceFootstepCount
+                || executable.SurfaceFootsteps[0] != new Wild3SurfaceFootstepSfx(0x8012, 0x8024, 0x801A, 0x804C)
+                || executable.SurfaceFootsteps[2] != new Wild3SurfaceFootstepSfx(0x8014, 0x802E, 0x801C, 0x802E)
+                || executable.SurfaceFootsteps[7] != new Wild3SurfaceFootstepSfx(0x8022, 0x8074, 0x8023, 0x8079))
+                throw new InvalidOperationException("Retail 0x002F2520 surface footstep SFX table mismatch.");
+            var sysSfxBank = new Wild3SfxBank(File.ReadAllBytes(Path.Combine(root, "disc", Wild3SfxBank.File)));
+            foreach (Wild3SurfaceFootstepSfx row in executable.SurfaceFootsteps)
+            {
+                foreach (int sfxId in new[] { row.WalkSfxA, row.WalkSfxB, row.RunSfxA, row.RunSfxB })
+                {
+                    byte[] pcm = sysSfxBank.DecodeTrackPcm16(sfxId & 0x0FFF);
+                    if (pcm.Length == 0)
+                        throw new InvalidOperationException($"Footstep SShd SFX 0x{sfxId:X4} produced empty PCM16.");
+                }
+            }
+
             GD.Print($"MAP_CONTRACTS_OK: {map.Slices.Count} map slices ({tintedSlices} char-tinted, {objectTintedSlices} obj-tinted, {screenTintedSlices} screen-tinted, {fogSlices} fog, {yawSlices} yaw-angled, {floorSlices} floor-numbered, {blk17ValidTracks} blk17-anims), the world map's {cells.Count} cells, {descriptors.Count} stage descriptors, {objects.Count} objects, {withCells} slices with cells and {withMesh} meshes read from the installed disc");
             GetTree().Quit(0);
         }

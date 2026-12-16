@@ -166,6 +166,12 @@ public readonly record struct Wild3SandcraftPartRecord(
     short MagicDefense,
     short EngineOutput);
 
+/// <summary>
+/// One surface row of retail Slot 0 <c>SYS/SYS.BIN</c> <c>SShd</c> footstep SFX IDs from <c>SCUS_972.03 0x002F2520</c>
+/// (8 surfaces indexed by <c>STG/STGMAP.BIN</c> block 1 <c>hw[30]</c> at <c>0x00138BF0</c>).
+/// </summary>
+public readonly record struct Wild3SurfaceFootstepSfx(int WalkSfxA, int WalkSfxB, int RunSfxA, int RunSfxB);
+
 /// <summary>Retail Filgaia World Map directory category (<c>SCUS_972.03 0x002F0860</c>, separated by <c>-1</c> markers).</summary>
 public enum Wild3WorldMapCategory
 {
@@ -394,6 +400,23 @@ public sealed class Wild3Executable
 
     /// <summary>8-entry retail Filgaia Horseback battle map table (<c>0x002EF4A0</c>: <c>[43, 45, 45, 45, 44, 44, 44, 66]</c>).</summary>
     public IReadOnlyList<int> OverworldHorseBattleMaps { get; }
+
+    /// <summary>Retail 8-surface field footstep <c>SShd</c> SFX table (<c>0x002F2520</c>, stride 128 bytes, read by <c>0x00138BF0</c>).</summary>
+    public const uint SurfaceFootstepTableAddress = 0x002F2520;
+    public const int SurfaceFootstepCount = 8;
+    public const int SurfaceFootstepStride = 128;
+
+    /// <summary>All 8 retail surface footstep <c>SShd</c> SFX rows (<c>0x8012..0x8079</c>) decoded from <c>0x002F2520</c>.</summary>
+    public IReadOnlyList<Wild3SurfaceFootstepSfx> SurfaceFootsteps { get; }
+
+    /// <summary>Resolves the retail Slot 0 <c>SYS/SYS.BIN</c> footstep <c>SShd</c> SFX ID for <paramref name="surfaceKind"/> (<c>0..7</c>).</summary>
+    public int ResolveSurfaceFootstepSfx(int surfaceKind, bool sprinting, int stepParity)
+    {
+        int idx = Math.Clamp(surfaceKind, 0, SurfaceFootsteps.Count - 1);
+        Wild3SurfaceFootstepSfx row = SurfaceFootsteps[idx];
+        bool second = (stepParity & 1) != 0;
+        return sprinting ? (second ? row.RunSfxB : row.RunSfxA) : (second ? row.WalkSfxB : row.WalkSfxA);
+    }
 
     /// <summary>
     /// Resolves the exact retail <c>BTL/BTLDMED.BIN</c> battle map ID for a Filgaia Overworld encounter per
@@ -974,6 +997,21 @@ public sealed class Wild3Executable
         }
         OverworldFootBattleMaps = footMaps;
         OverworldHorseBattleMaps = horseMaps;
+        int surfOff = OffsetOf(SurfaceFootstepTableAddress);
+        var surfSteps = new Wild3SurfaceFootstepSfx[SurfaceFootstepCount];
+        for (int s = 0; s < SurfaceFootstepCount; s++)
+        {
+            int rowOff = surfOff + s * SurfaceFootstepStride;
+            if (surfOff >= 0 && rowOff + 5 * 16 <= bytes.Length)
+            {
+                surfSteps[s] = new Wild3SurfaceFootstepSfx(
+                    BinaryPrimitives.ReadUInt16LittleEndian(bytes.AsSpan(rowOff + 1 * 16 + 8, 2)),
+                    BinaryPrimitives.ReadUInt16LittleEndian(bytes.AsSpan(rowOff + 2 * 16 + 8, 2)),
+                    BinaryPrimitives.ReadUInt16LittleEndian(bytes.AsSpan(rowOff + 3 * 16 + 8, 2)),
+                    BinaryPrimitives.ReadUInt16LittleEndian(bytes.AsSpan(rowOff + 4 * 16 + 8, 2)));
+            }
+        }
+        SurfaceFootsteps = surfSteps;
         int formations = OffsetOf(FormationTableAddress);
         if (formations < 0 || formations + FormationCount * FormationBytes > bytes.Length)
             throw new InvalidDataException("The executable is too small to hold the table of battle formations.");
