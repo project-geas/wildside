@@ -2092,6 +2092,11 @@ public partial class StageSceneContracts : Node
                 scene.ToggleCampCostumes(); // restore off
                 if (overlayContent.World.AlternateCostumesActive)
                     throw new InvalidOperationException("StageScene.ToggleCampCostumes did not toggle EX File Alternate Costumes back off.");
+                overlayContent.World.CompassOff = true;
+                scene.Load("t01.bin");
+                if (scene.CompassHudVisible)
+                    throw new InvalidOperationException("StageScene kept Compass HUD visible when Wild3World.CompassOff was true.");
+                overlayContent.World.CompassOff = false;
                 _ = keysBefore;
             }
             // Phase 69: Retail Chapter Intermission anime FMV (BGM/STOP01.PSS) playback & clean StopActiveMovie() contract
@@ -3116,6 +3121,24 @@ public partial class StageSceneContracts : Node
             battleScene.StartEncounter(Wild3EncounterInitiative.Normal, 35, [102]);
             if (battleScene.IsCommandCellOffered(0, 4))
                 throw new InvalidOperationException("Boss formation 35 did not dim/block Level 0 Escape cell.");
+            // System Window live settings parity: BattleCommandFixed (direct jump vs Neutral center-return) & CursorMemory (per-Drifter cell recall).
+            battleScene.StartEncounter(98, 98);
+            content.World.BattleCommandFixed = true;
+            content.World.CursorMemory = true;
+            battleScene._UnhandledInput(new InputEventAction { Action = "ps_circle", Pressed = true }); // Level 1 Fight Cross
+            battleScene._UnhandledInput(new InputEventAction { Action = "ps_down", Pressed = true });   // Guard (cell 3)
+            battleScene._UnhandledInput(new InputEventAction { Action = "ps_up", Pressed = true });     // Fixed jumps directly to Item (cell 1), skipping center 0
+            if (battleScene.CommandCrossCell != 1)
+                throw new InvalidOperationException($"BattleCommandFixed=true did not jump directly from Down (3) to Up (1), got cell {battleScene.CommandCrossCell}.");
+            battleScene._UnhandledInput(new InputEventAction { Action = "ps_down", Pressed = true });   // Guard (cell 3)
+            battleScene._UnhandledInput(new InputEventAction { Action = "ps_circle", Pressed = true }); // Queue member 0 Guard -> remembers cell 3
+            battleScene._UnhandledInput(new InputEventAction { Action = "ps_cross", Pressed = true });  // Undo back to member 0
+            battleScene._UnhandledInput(new InputEventAction { Action = "ps_cross", Pressed = true });  // Back to Level 0
+            battleScene._UnhandledInput(new InputEventAction { Action = "ps_circle", Pressed = true }); // Re-enter Level 1 -> CursorMemory recalls cell 3!
+            if (battleScene.CommandCrossCell != 3)
+                throw new InvalidOperationException($"CursorMemory=true did not recall member 0's Guard cell (3), got {battleScene.CommandCrossCell}.");
+            content.World.BattleCommandFixed = false;
+            content.World.CursorMemory = false;
 
             // Phase 300: BattleScene Force Arts suite (Pierce Shot, Scatter Shot, Transfer FP, Hyper, Replay, Valiant, Double Command).
             battleScene.StartEncounter(8, 98);

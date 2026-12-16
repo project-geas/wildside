@@ -175,7 +175,7 @@ public sealed class Wild3Host : IWildArmsHost
             {
                 float baseVol = _sfxVolume?.Invoke() ?? 1f;
                 float scale = sound.Volume > 0 ? Math.Clamp(sound.Volume / 127f, 0f, 1f) : 1f;
-                audio.PlaySound(clip, volume: baseVol * scale, pan: Math.Clamp(sound.Pan / 63f, -1f, 1f));
+                audio.PlaySound(clip, volume: baseVol * scale, pan: _world.SoundMono ? 0f : Math.Clamp(sound.Pan / 63f, -1f, 1f));
             }
         }
     }
