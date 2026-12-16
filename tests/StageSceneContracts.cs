@@ -1942,6 +1942,37 @@ public partial class StageSceneContracts : Node
                 scene.HandleLocalStageHook(24, 1, 0, 0, 0, 0, 0);
                 scene.HandleLocalStageHook(26, 1, 1, 0, 0, 0, 0);
                 scene.HandleLocalStageHook(36, 1, 1200, 0, 3400, 0, 0);
+                // Wave 9 local stage hooks: d02 #9 Clive HP restore, d19 #14 / d20 #30 Virginia VIT drain & restore, outmap #20/#21 wanderer 50, d03 #1, d01 #18, t03 #15, t99 #4.
+                scene.HandleLocalStageHook(20, 0, 0, 0, 0, 0, 0);
+                scene.HandleLocalStageHook(21, 0, 0, 0, 0, 0, 0);
+                scene.Load("d02.bin");
+                Wild3PartyMember? cliveMember = overlayContent.World.Party.FirstOrDefault(m => m.Drifter == 2);
+                if (cliveMember is not null)
+                {
+                    cliveMember.Hp = 1;
+                    scene.HandleLocalStageHook(42, 0, 0, 0, 0, 0, 0);
+                    scene.HandleLocalStageHook(9, 0, 0, 0, 0, 0, 0);
+                    if (cliveMember.Hp != cliveMember.MaxHp)
+                        throw new InvalidOperationException($"d02.bin hook 9 did not restore Clive HP to MaxHp ({cliveMember.Hp}/{cliveMember.MaxHp}).");
+                }
+                scene.HandleLocalStageHook(7, 1, 0, 0, 0, 0, 0);
+                scene.Load("d19.bin");
+                scene.HandleLocalStageHook(14, 0, 0, 0, 0, 0, 0);
+                Wild3PartyMember? virginiaMember = overlayContent.World.Party.FirstOrDefault(m => m.Drifter == 0);
+                if (virginiaMember is not null && virginiaMember.Vit != 0)
+                    throw new InvalidOperationException($"d19.bin hook 14 did not drain Virginia VIT to 0 (got {virginiaMember.Vit}).");
+                scene.Load("d20.bin");
+                scene.HandleLocalStageHook(30, 0, 0, 0, 0, 0, 0);
+                if (virginiaMember is not null && virginiaMember.Vit != 100)
+                    throw new InvalidOperationException($"d20.bin hook 30 did not restore Virginia VIT to 100 (got {virginiaMember.Vit}).");
+                scene.HandleLocalStageHook(28, 0, 0, 0, 0, 0, 0);
+                scene.HandleLocalStageHook(35, 0, 0, 0, 0, 0, 0);
+                scene.Load("d03.bin");
+                scene.HandleLocalStageHook(1, 1, 100, 0, 200, 0, 0);
+                scene.Load("d01.bin");
+                scene.HandleLocalStageHook(18, 1, 20, 0, 0, 0, 0);
+                scene.Load("d21.bin");
+                scene.HandleLocalStageHook(4, 0, 0, 0, 0, 0, 0);
                 // Verify live 60Hz Drifter facial blitter override survives ApplySliceCharacterLightTint & EX File Alternate Costumes.
                 scene.Load("t01.bin");
                 int keysBefore = overlayContent.World.ExFileKeys;
