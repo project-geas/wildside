@@ -2762,6 +2762,17 @@ public partial class StageContracts : Node
                 || executable.RoundConfirmLabels[1] != "Redo")
                 throw new InvalidOperationException("Retail 0x002E35E4 / 0x002E3504 / 0x002E35DC Sandcraft shells / Status tabs / Round Confirm string tables mismatch.");
 
+            if (arcCatalog.ArcanaDescriptions.Count != Wild3Catalog.ArcanaNameCount
+                || !arcCatalog.ArcanaDescriptions[0].Contains("petrifies", StringComparison.OrdinalIgnoreCase)
+                || !arcCatalog.ResolveArcanaDescription(Wild3ArcanaKind.Replay).Contains("Repeat the previous command", StringComparison.OrdinalIgnoreCase)
+                || !arcCatalog.ResolveArcanaDescription(Wild3ArcanaKind.Curse).Contains("deadly curse", StringComparison.OrdinalIgnoreCase))
+                throw new InvalidOperationException("Retail 0x002D5A40 48-entry ArcanaDescriptions table mismatch.");
+
+            if (executable.FieldToolDescriptions.Count != Wild3Executable.FieldToolCount
+                || !executable.FieldToolDescriptions[0].Contains("ignites the target", StringComparison.OrdinalIgnoreCase)
+                || !executable.FieldToolDescriptions[11].Contains("attracts monsters", StringComparison.OrdinalIgnoreCase))
+                throw new InvalidOperationException("Retail 0x002D6534 12-entry FieldToolDescriptions table mismatch.");
+
             GD.Print($"STAGE_CONTRACTS_OK: {stages.Count} stage modules and the event data header read from the installed disc; "
                 + $"{scriptHeaders.Count} script headers and {programGroups.Count} programs; "
                 + $"{eventData.Images.Count} stage images; the first holds {worldScript.Instructions.Count} instructions and {eventImage.Records.Count} records, {withText} of them with the game's own text; "

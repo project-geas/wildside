@@ -907,12 +907,16 @@ public sealed class Wild3Executable
     public const uint FilgaiaLocationTableAddress = 0x002D7158;
     public const int FilgaiaLocationCount = 102;
     public const uint FieldToolNameTableAddress = 0x002D6478;
+    public const uint FieldToolDescTableAddress = 0x002D6534;
     public const int FieldToolCount = 12;
     public const uint WorldMapDirectoryAddress = 0x002F0860;
     public const int WorldMapDirectoryEntryBytes = 8;
 
     /// <summary>All 12 retail Field Tool names decoded from <c>SCUS_972.03 0x002D6478</c> (Virginia 0..2, Jet 3..5, Clive 6..8, Gallows 9..11).</summary>
     public IReadOnlyList<string> FieldToolNames { get; }
+
+    /// <summary>All 12 retail Field Tool descriptions decoded from <c>SCUS_972.03 0x002D6534</c>, aligned 1-to-1 with <see cref="FieldToolNames"/>.</summary>
+    public IReadOnlyList<string> FieldToolDescriptions { get; }
 
     /// <summary>All 88 retail Filgaia World Map locations decoded from <c>SCUS_972.03 0x002F0860</c> across 4 categories.</summary>
     public IReadOnlyList<Wild3WorldMapEntry> WorldMapDirectory { get; }
@@ -1273,6 +1277,7 @@ public sealed class Wild3Executable
         SandcraftParts = ReadSandcraftParts(bytes);
         FilgaiaLocations = ReadPointerStringTable(bytes, FilgaiaLocationTableAddress, FilgaiaLocationCount, "Filgaia locations");
         FieldToolNames = ReadPointerStringTable(bytes, FieldToolNameTableAddress, FieldToolCount, "field tool names");
+        FieldToolDescriptions = ReadPointerStringTable(bytes, FieldToolDescTableAddress, FieldToolCount, "field tool descriptions");
         WorldMapDirectory = ReadWorldMapDirectory(bytes, FilgaiaLocations);
         TrainStations = ReadTrainStations(bytes, FilgaiaLocations);
         int sgTable = OffsetOf(SecretGardenThresholdTableAddress);

@@ -5181,6 +5181,26 @@ public partial class BoundaryContracts : Node
                     throw new InvalidOperationException($"100 FP Gatling -> Finest Arts chain failed: triggered={bFa.LastFinestArtsTriggered}, blt={wFa.Party[0].Bullets}, fp={wFa.Party[0].Fp}, dmg={faChainDmg}.");
             }
 
+            // Wild3World v30 save/load parity (SelectedSandcraftShellIndex + ItemSortPriority) & Decelerate TargetsAllEnemies
+            {
+                var wSave = new Wild3World(16);
+                wSave.GrantSandcraftShell(5, 3);
+                wSave.SelectSandcraftShell(5);
+                wSave.ItemSortPriority = Wild3ItemCategory.Gear;
+                byte[] payload = wSave.SaveToBytes();
+                var wLoad = new Wild3World(16);
+                wLoad.LoadFromBytes(payload);
+                if (wLoad.SelectedSandcraftShellIndex != 5 || wLoad.ItemSortPriority != Wild3ItemCategory.Gear)
+                    throw new InvalidOperationException($"v30 save/load did not preserve SandcraftShell/ItemSortPriority: shell={wLoad.SelectedSandcraftShellIndex} sort={wLoad.ItemSortPriority}.");
+                wLoad.Clear();
+                if (wLoad.SelectedSandcraftShellIndex != 0 || wLoad.ItemSortPriority != Wild3ItemCategory.Consumables)
+                    throw new InvalidOperationException("Wild3World.Clear() did not reset SelectedSandcraftShellIndex and ItemSortPriority.");
+                var grd = Wild3Catalog.ResolveMediumArcana(8);
+                Wild3ArcanaSpell decel = grd.First(sp => sp.Kind == Wild3ArcanaKind.Decelerate);
+                if (!decel.TargetsAllEnemies)
+                    throw new InvalidOperationException("Grudiev Decelerate Arcana must set TargetsAllEnemies=true.");
+            }
+
             GD.Print("BOUNDARY_CONTRACTS_OK: the script libraries name no engine type; the interpreter runs, budgets, calls and faults with the script address; the scanner lists the opcodes a program uses");
             GetTree().Quit(0);
         }

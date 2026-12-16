@@ -4176,6 +4176,87 @@ public partial class StageSceneContracts : Node
                 resBtl.Free();
             }
 
+            // BattleScene RoundConfirm Cross-cancel, TargetSelect sub-menu return, retail ArcanaDescriptions & Camp Formation/SFX/Save-Sync
+            {
+                var rcNav = GetNode<Runtime.RetailContent>("/root/RetailContent");
+                // 3a. Save/load syncs HasRetailSandcraftParts + preserves SelectedSandcraftShellIndex & ItemSortPriority
+                rcNav.World.UnlockTransport(Wild3Transport.Sandcraft);
+                rcNav.World.GrantSandcraftShell(2, 4);
+                rcNav.World.SelectSandcraftShell(2);
+                rcNav.World.ItemSortPriority = Wild3ItemCategory.EventItems;
+                rcNav.AutoSave();
+                rcNav.World.Clear();
+                if (!rcNav.LoadAutoSave() || !rcNav.World.HasRetailSandcraftParts || rcNav.World.SelectedSandcraftShellIndex != 2 || rcNav.World.ItemSortPriority != Wild3ItemCategory.EventItems)
+                    throw new InvalidOperationException($"RetailContent.LoadAutoSave failed to restore Sandcraft stats/shell/sort: parts={rcNav.World.HasRetailSandcraftParts} shell={rcNav.World.SelectedSandcraftShellIndex} sort={rcNav.World.ItemSortPriority}.");
+
+                // 3b. Camp Formation Action Turn, Sandcraft Station & retail SYS[12] UI SFX
+                rcNav.Catalog?.EnsureDefaultParty(rcNav.World);
+                var formStage = GD.Load<PackedScene>("res://scenes/stage/stage.tscn").Instantiate<Scenes.Stage.StageScene>();
+                AddChild(formStage);
+                await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+                bool prevOrder = rcNav.World.BattleManualActionOrder;
+                bool nextOrder = formStage.ToggleCampActionOrder();
+                if (nextOrder == prevOrder || formStage.LastUiSfxId != Wild3Executable.UiConfirmSfxId)
+                    throw new InvalidOperationException($"StageScene.ToggleCampActionOrder failed: next={nextOrder} sfx=0x{formStage.LastUiSfxId:X4}.");
+                formStage.ToggleCampActionOrder();
+                string stBefore = rcNav.World.GetSandcraftStationName(rcNav.World.ActiveLeaderIndex);
+                string stAfter = formStage.CycleCampSandcraftStation();
+                if (stAfter == stBefore || formStage.LastUiSfxId != Wild3Executable.UiConfirmSfxId)
+                    throw new InvalidOperationException($"StageScene.CycleCampSandcraftStation failed: before={stBefore} after={stAfter} sfx=0x{formStage.LastUiSfxId:X4}.");
+                formStage.SwapCampLeader();
+                if (formStage.LastUiSfxId != Wild3Executable.UiConfirmSfxId)
+                    throw new InvalidOperationException($"StageScene.SwapCampLeader did not emit UiConfirmSfxId: 0x{formStage.LastUiSfxId:X4}.");
+                formStage.ToggleCampBackRow();
+                if (formStage.LastUiSfxId != Wild3Executable.UiConfirmSfxId)
+                    throw new InvalidOperationException($"StageScene.ToggleCampBackRow did not emit UiConfirmSfxId: 0x{formStage.LastUiSfxId:X4}.");
+                formStage.ToggleCampBackRow();
+                RemoveChild(formStage);
+                formStage.Free();
+
+                // 3c. BattleScene RoundConfirm ps_cross undo + TargetSelect return to ArcanaSubMenu + Arcana error SFX
+                var navBtl = new Scenes.Battle.BattleScene { RequireRoundConfirm = true };
+                AddChild(navBtl);
+                rcNav.World.Party[0].Hp = rcNav.World.Party[0].MaxHp;
+                rcNav.World.Party[0].Fp = 50;
+                rcNav.World.Party[0].EquippedMediumId = -1;
+                rcNav.World.Party[0].MediumSlot1 = -1;
+                rcNav.World.Party[0].MediumSlot2 = -1;
+                rcNav.World.Party[1].Hp = rcNav.World.Party[1].MaxHp;
+                while (rcNav.World.Party.Count > 2) rcNav.World.Party.RemoveAt(rcNav.World.Party.Count - 1);
+                navBtl.StartEncounter(1, 1);
+                await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+                // Attempt Arcana with no mediums on Fight Cross -> must emit UiErrorSfxId and stay on CrossWheel
+                navBtl._UnhandledInput(new InputEventAction { Action = "ps_circle", Pressed = true }); // Level 0 Fight -> Level 1
+                navBtl._UnhandledInput(new InputEventAction { Action = "ps_right", Pressed = true });  // Arcana cell rejected (no mediums)
+                if (navBtl.LastBattleUiSfxId != Wild3Executable.UiErrorSfxId || navBtl.ActiveBattleUiModeName != "CrossWheel")
+                    throw new InvalidOperationException($"Fight Cross Arcana with no mediums did not emit UiErrorSfxId: sfx=0x{navBtl.LastBattleUiSfxId:X4} mode={navBtl.ActiveBattleUiModeName}.");
+                // Equip Schturdark (Pressure needs enemy target on 2-enemy battle), move to Arcana cell, open ArcanaSubMenu, enter TargetSelect, press Cross -> must return to ArcanaSubMenu
+                rcNav.World.Party[0].EquippedMediumId = 0;
+                navBtl._UnhandledInput(new InputEventAction { Action = "ps_right", Pressed = true });  // Now Arcana cell is offered
+                navBtl._UnhandledInput(new InputEventAction { Action = "ps_circle", Pressed = true }); // Opens ArcanaSubMenu (index 0 = Pressure)
+                if (navBtl.ActiveBattleUiModeName != "ArcanaSubMenu")
+                    throw new InvalidOperationException($"Expected ArcanaSubMenu after equipping Schturdark, got {navBtl.ActiveBattleUiModeName}.");
+                navBtl._UnhandledInput(new InputEventAction { Action = "ps_circle", Pressed = true }); // Enters TargetSelect (2 enemies)
+                if (navBtl.ActiveBattleUiModeName != "TargetSelect")
+                    throw new InvalidOperationException($"Expected TargetSelect for single-target Pressure on 2 enemies, got {navBtl.ActiveBattleUiModeName}.");
+                navBtl._UnhandledInput(new InputEventAction { Action = "ps_cross", Pressed = true });  // Must return to ArcanaSubMenu, not CrossWheel
+                if (navBtl.ActiveBattleUiModeName != "ArcanaSubMenu")
+                    throw new InvalidOperationException($"TargetSelect ps_cross did not return to ArcanaSubMenu (got {navBtl.ActiveBattleUiModeName}).");
+                // Queue both Drifters to reach RoundConfirmSubMenu, press ps_cross -> must undo last queued command
+                navBtl._UnhandledInput(new InputEventAction { Action = "ps_cross", Pressed = true });  // Back to CrossWheel
+                navBtl._UnhandledInput(new InputEventAction { Action = "ps_down", Pressed = true });   // Defend
+                navBtl._UnhandledInput(new InputEventAction { Action = "ps_circle", Pressed = true }); // Queue member 0
+                navBtl._UnhandledInput(new InputEventAction { Action = "ps_down", Pressed = true });   // Defend for member 1
+                navBtl._UnhandledInput(new InputEventAction { Action = "ps_circle", Pressed = true }); // Opens RoundConfirmSubMenu
+                if (navBtl.ActiveBattleUiModeName != "RoundConfirmSubMenu")
+                    throw new InvalidOperationException($"Expected RoundConfirmSubMenu after queueing all Drifters, got {navBtl.ActiveBattleUiModeName}.");
+                navBtl._UnhandledInput(new InputEventAction { Action = "ps_cross", Pressed = true });  // Cancel RoundConfirm -> undo member 1
+                if (navBtl.ActiveBattleUiModeName != "CrossWheel" || navBtl.ActiveMemberIndex != 1)
+                    throw new InvalidOperationException($"RoundConfirmSubMenu ps_cross did not undo last queued command: mode={navBtl.ActiveBattleUiModeName} active={navBtl.ActiveMemberIndex}.");
+                RemoveChild(navBtl);
+                navBtl.Free();
+            }
+
             GD.Print("STAGE_SCENE_CONTRACTS_OK: the colour table, the stage containers, the world map and the field the game enters read from the installed disc");
             GetTree().Quit(0);
         }

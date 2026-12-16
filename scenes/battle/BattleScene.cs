@@ -3702,7 +3702,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                 if (spells.Count > 0)
                 {
                     Wild3ArcanaSpell spell = spells[Math.Clamp(_selectedArcanaIndex, 0, spells.Count - 1)];
-                    bool useExt = !spell.TargetsAlly && !spell.TargetsAllEnemies && battle.LivingEnemyCount >= 2 && actor.Fp >= 50;
+                    bool useExt = !spell.TargetsAlly && !spell.TargetsAllEnemies && spell.Kind != Wild3ArcanaKind.Reset && battle.LivingEnemyCount >= 2 && actor.Fp >= 50;
                     Wild3ArcanaOutcome res = battle.ExecuteArcanaSpell(_activeMember, spell, _selectedEnemy, extension: useExt);
                     if (!res.Succeeded)
                     {
@@ -4168,11 +4168,13 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
             }
             else if (@event.IsActionPressed("ps_cross"))
             {
-                bool wasConfirm = _uiMode == BattleUiMode.RoundConfirmSubMenu;
-                _uiMode = BattleUiMode.CrossWheel;
-                if (wasConfirm) UndoQueuedCommand();
                 PlayBattleUiSfx(Wild3Executable.UiCancelSfxId);
-                RefreshInteractiveUi();
+                if (_targetReturnMode == BattleUiMode.ItemSubMenu) OpenItemSubMenu();
+                else if (_targetReturnMode == BattleUiMode.ArcanaSubMenu && _activeMember >= 0 && _activeMember < _content.World.Party.Count)
+                    OpenArcanaSubMenu(_content.World.Party[_activeMember]);
+                else if (_targetReturnMode == BattleUiMode.ForceSubMenu && _activeMember >= 0 && _activeMember < _content.World.Party.Count)
+                    OpenForceSubMenu(_content.World.Party[_activeMember]);
+                else { _uiMode = BattleUiMode.CrossWheel; RefreshInteractiveUi(); }
                 GetViewport().SetInputAsHandled();
             }
             else if (@event.IsActionPressed("ps_circle") || @event.IsActionPressed("ps_start"))
@@ -4219,6 +4221,12 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                     && _activeMember >= 0 && _activeMember < _content.World.Party.Count)
                 {
                     OpenForceSubMenu(_content.World.Party[_activeMember]);
+                }
+                else if (_uiMode == BattleUiMode.RoundConfirmSubMenu)
+                {
+                    _uiMode = BattleUiMode.CrossWheel;
+                    UndoQueuedCommand();
+                    RefreshInteractiveUi();
                 }
                 else
                 {
@@ -4520,6 +4528,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                     {
                         _pendingKind = Wild3BattleCommandKind.FinestArts;
                         _pendingParam = 0;
+                        _targetReturnMode = BattleUiMode.CrossWheel;
                         _uiMode = BattleUiMode.TargetSelect;
                         RefreshInteractiveUi();
                     }
@@ -4536,6 +4545,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                 {
                     _pendingKind = Wild3BattleCommandKind.Attack;
                     _pendingParam = 0;
+                    _targetReturnMode = BattleUiMode.CrossWheel;
                     _uiMode = BattleUiMode.TargetSelect;
                     RefreshInteractiveUi();
                 }
@@ -4679,13 +4689,17 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                 if (arcana.Count == 0)
                 {
                     _logLabel.Text = RetailBattleNotice(0, "No mediums invoked.");
+                    PlayBattleUiSfx(Wild3Executable.UiErrorSfxId);
                     return;
                 }
                 for (int ai = 0; ai < arcana.Count; ai++)
                 {
                     Wild3ArcanaSpell sp = arcana[ai];
                     bool needsAlly = sp.TargetsAlly && sp.Kind is not (Wild3ArcanaKind.Protect or Wild3ArcanaKind.Shield or Wild3ArcanaKind.Escape or Wild3ArcanaKind.Reset);
-                    _subMenuItems.Add(new SubMenuEntry($"{sp.Name} [{sp.FpCost} FP]", Wild3BattleCommandKind.MediumArcana, ai, !sp.TargetsAlly && !sp.TargetsAllEnemies, $"{sp.Element} Arcana ({sp.FpCost} FP)", NeedsAllyTarget: needsAlly));
+                    bool needsEnemy = !sp.TargetsAlly && !sp.TargetsAllEnemies && sp.Kind != Wild3ArcanaKind.Reset;
+                    string desc = _content.Catalog?.ResolveArcanaDescription(sp.Kind) ?? "";
+                    string hint = desc.Length > 0 ? desc : $"{sp.Element} Arcana ({sp.FpCost} FP)";
+                    _subMenuItems.Add(new SubMenuEntry($"{sp.Name} [{sp.FpCost} FP]", Wild3BattleCommandKind.MediumArcana, ai, needsEnemy, hint, NeedsAllyTarget: needsAlly));
                 }
             }
         }
@@ -5025,7 +5039,9 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
             Wild3ArcanaSpell sp = arcana[ai];
             int extFp = Battle is { } btl ? btl.ResolveExtensionArcanaCost(_activeMember, sp) : (Wild3Battle.ExtensionForceFpCost + sp.FpCost);
             string scope = sp.TargetsAlly ? "All Allies" : "All Foes";
-            _subMenuItems.Add(new SubMenuEntry($"{sp.Name} [{extFp} FP]", Wild3BattleCommandKind.Extension, ai, false, $"Extension ({scope}, {extFp} FP): {sp.Element} Arcana"));
+            string desc = _content.Catalog?.ResolveArcanaDescription(sp.Kind) ?? "";
+            string detail = desc.Length > 0 ? desc : $"{sp.Element} Arcana";
+            _subMenuItems.Add(new SubMenuEntry($"{sp.Name} [{extFp} FP]", Wild3BattleCommandKind.Extension, ai, false, $"Extension ({scope}, {extFp} FP): {detail}"));
         }
         _subMenuIndex = 0;
         _uiMode = BattleUiMode.ExtensionArcanaSubMenu;
@@ -7478,7 +7494,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                 {
                     int si = Math.Clamp(_selectedArcanaIndex, 0, activeArcana.Count - 1);
                     Wild3ArcanaSpell sp = activeArcana[si];
-                    bool ext = !sp.TargetsAlly && !sp.TargetsAllEnemies && active is { Fp: >= 50 } && (Battle?.LivingEnemyCount ?? 0) >= 2;
+                    bool ext = !sp.TargetsAlly && !sp.TargetsAllEnemies && sp.Kind != Wild3ArcanaKind.Reset && active is { Fp: >= 50 } && (Battle?.LivingEnemyCount ?? 0) >= 2;
                     _commandHintLabel.Text = ext
                         ? $"Arcana [{si + 1}/{activeArcana.Count}]: Extension {sp.Name} (50 FP, All Foes)  [[ / ]] Switch"
                         : $"Arcana [{si + 1}/{activeArcana.Count}]: {sp.Name} ({sp.FpCost} FP, {sp.Element})  [[ / ]] Switch";

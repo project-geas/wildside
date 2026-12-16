@@ -870,7 +870,7 @@ public sealed class Wild3Battle
                         if (spells.Count > 0)
                         {
                             Wild3ArcanaSpell sp = spells[Math.Clamp(cmd.Param, 0, spells.Count - 1)];
-                            bool ext = !sp.TargetsAlly && !sp.TargetsAllEnemies && LivingEnemyCount >= 2 && actor.Fp >= 50;
+                            bool ext = !sp.TargetsAlly && !sp.TargetsAllEnemies && sp.Kind != Wild3ArcanaKind.Reset && LivingEnemyCount >= 2 && actor.Fp >= 50;
                             int allyTarget = sp.TargetsAlly && cmd.AllyTargetIndex >= 0 && cmd.AllyTargetIndex < World.Party.Count ? cmd.AllyTargetIndex : -1;
                             Wild3ArcanaOutcome res = ExecuteArcanaSpell(turnActor.Index, sp, enemyTarget, allyIndex: allyTarget, extension: ext);
                             if (res.Succeeded) roundLog.Add(res.Summary);

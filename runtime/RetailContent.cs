@@ -450,6 +450,7 @@ public partial class RetailContent : Node
         try
         {
             World.LoadFromBytes(File.ReadAllBytes(path));
+            if (Executable is { } exe) World.SyncSandcraftPartStats(exe);
             return true;
         }
         catch (Exception ex) when (ex is InvalidDataException or IOException)
@@ -513,6 +514,7 @@ public partial class RetailContent : Node
         try
         {
             World.LoadFromBytes(File.ReadAllBytes(AutoSavePath));
+            if (Executable is { } exe) World.SyncSandcraftPartStats(exe);
             return true;
         }
         catch (Exception ex) when (ex is InvalidDataException or IOException)

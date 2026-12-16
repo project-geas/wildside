@@ -3559,8 +3559,39 @@ public partial class StageScene : Node3D
     {
         bool ok = _content.World.SwapPartyMembers(0, 1);
         _campStatus = ok ? $"Formation updated: {_content.World.Party[0].Name} now leads!" : "Need at least 2 party members.";
+        PlayRetailUiSfx(ok ? Wild3Executable.UiConfirmSfxId : Wild3Executable.UiErrorSfxId);
         RefreshCampMenu();
         return ok;
+    }
+
+    /// <summary>Toggles retail Battle Action Order (<c>RFX Order</c> / <c>Manual</c>, <c>SCUS_972.03 0x1E59FC..0x1E5A03</c>) from Camp Formation.</summary>
+    public bool ToggleCampActionOrder()
+    {
+        _content.World.BattleManualActionOrder = !_content.World.BattleManualActionOrder;
+        string mode = _content.World.BattleManualActionOrder ? "Manual" : "RFX Order";
+        _campStatus = $"Action Turn order set to {mode}.";
+        PlayRetailUiSfx(Wild3Executable.UiConfirmSfxId);
+        RefreshCampMenu();
+        return _content.World.BattleManualActionOrder;
+    }
+
+    /// <summary>Cycles the active leader's retail Sandcraft Crew Station (<c>Helmsman/Harpooner/Gunner/Deckmate</c>) from Camp.</summary>
+    public string CycleCampSandcraftStation()
+    {
+        if (!_content.World.IsTransportUnlocked(Wild3Transport.Sandcraft) || _content.World.Party.Count == 0)
+        {
+            _campStatus = "Sandcraft is not yet unlocked.";
+            PlayRetailUiSfx(Wild3Executable.UiErrorSfxId);
+            RefreshCampMenu();
+            return "";
+        }
+        int idx = Math.Clamp(_content.World.ActiveLeaderIndex, 0, _content.World.Party.Count - 1);
+        _content.World.CycleSandcraftStation(idx);
+        string station = _content.World.GetSandcraftStationName(idx);
+        _campStatus = $"{_content.World.Party[idx].Name} assigned to {station}.";
+        PlayRetailUiSfx(Wild3Executable.UiConfirmSfxId);
+        RefreshCampMenu();
+        return station;
     }
 
     /// <summary>Toggles Front/Back Row formation for the active leader from Camp Page 0.</summary>
@@ -3570,6 +3601,7 @@ public partial class StageScene : Node3D
         if (idx >= _content.World.Party.Count) return false;
         bool back = _content.World.ToggleBackRow(idx);
         _campStatus = $"{_content.World.Party[idx].Name} moved to {(back ? "Back" : "Front")} Row.";
+        PlayRetailUiSfx(Wild3Executable.UiConfirmSfxId);
         RefreshCampMenu();
         return back;
     }
@@ -3583,16 +3615,19 @@ public partial class StageScene : Node3D
         if (_content.World.UseLvlApple(idx))
         {
             _campStatus = $"LVL Apple used: {m.Name} reached Lv{m.Level}!";
+            PlayRetailUiSfx(Wild3Executable.UiConfirmSfxId);
             RefreshCampMenu();
             return Wild3ItemIds.LvlApple;
         }
         if (_content.World.UseTinyFlower(idx))
         {
             _campStatus = $"Tiny Flower used: {m.Name}'s Luck rose to {m.Luck}!";
+            PlayRetailUiSfx(Wild3Executable.UiConfirmSfxId);
             RefreshCampMenu();
             return Wild3ItemIds.TinyFlower;
         }
         _campStatus = "No usable LVL Apple or Tiny Flower for " + m.Name + ".";
+        PlayRetailUiSfx(Wild3Executable.UiErrorSfxId);
         RefreshCampMenu();
         return -1;
     }
@@ -5004,7 +5039,7 @@ public partial class StageScene : Node3D
                 }
                 lines.Add("  Elemental Shells: " + (shells.Count > 0 ? string.Join(", ", shells) : "None"));
                 lines.Add("------------------------------------------------------------------------");
-                lines.Add("[V] Status View (Character/Sandcraft/Lombardia)");
+                lines.Add("[U/D] Drifter  [C] Cycle Crew Station  [V] Status View (Character/Sandcraft/Lombardia)");
             }
             else if (_campStatusView == 2)
             {
@@ -5074,7 +5109,11 @@ public partial class StageScene : Node3D
                             lines.Add("  No mediums invoked.");
                         else
                             foreach (Wild3ArcanaSpell sp in arcana.Take(8))
-                                lines.Add($"  {sp.Name,-18} FP Required:{sp.FpCost,3}  ({sp.Element})");
+                            {
+                                string aDesc = _content.Catalog?.ResolveArcanaDescription(sp.Kind) ?? "";
+                                string descTag = aDesc.Length > 0 ? $"  - {aDesc}" : $"  ({sp.Element})";
+                                lines.Add($"  {sp.Name,-16} FP:{sp.FpCost,3}{descTag}");
+                            }
                     }
                 }
                 else // ARM Specs
@@ -5114,8 +5153,19 @@ public partial class StageScene : Node3D
                     lines.Add($"Items [Sort:{_content.World.ItemSortPriority} - S]: " + string.Join(", ", held));
                 }
             }
+            if (_content.World.Party.Count > 0)
+            {
+                Wild3Tool curTool = _content.World.ActiveTool;
+                int retailToolId = _content.World.ActiveDrifterRetailToolId;
+                string toolName = _content.Executable is { FieldToolNames.Count: > 0 } && retailToolId >= 0 && retailToolId < _content.Executable.FieldToolNames.Count
+                    ? _content.Executable.FieldToolNames[retailToolId] : curTool.ToString();
+                string toolDesc = _content.Executable is { FieldToolDescriptions.Count: > 0 } && retailToolId >= 0 && retailToolId < _content.Executable.FieldToolDescriptions.Count
+                    ? _content.Executable.FieldToolDescriptions[retailToolId] : "";
+                string orderTag = _content.World.BattleManualActionOrder ? "Manual" : "RFX Order";
+                lines.Add($"Tool: {toolName}{(toolDesc.Length > 0 ? $" - {toolDesc}" : "")}   |   Action Turn: {orderTag} [F]");
+            }
             lines.Add("------------------------------------------------------------------------");
-            lines.Add($"[O] Heal  [R1] Boost  [Sel] Row  [L1] Swap  [L2] Reload  [R2] Tent  [D] Duplicator  [S] Sort  [T] Tab  [V] Vehicle  [Sq] Inn({_content.World.RetailInnCost()}G)");
+            lines.Add($"[O] Heal  [R1] Boost  [Sel] Row  [L1] Swap  [F] Order  [L2] Reload  [R2] Tent  [D] Duplicator  [S] Sort  [T] Tab  [V] Vehicle  [Sq] Inn({_content.World.RetailInnCost()}G)");
             }
         }
         else if (_campPage == 1) // ARM & GUARDIAN MEDIUMS
@@ -5933,12 +5983,14 @@ public partial class StageScene : Node3D
                 GetViewport().SetInputAsHandled();
                 return;
             }
-            if (_campPage is 0 or 1 && @event.IsActionPressed("ps_up")) { _content.World.CycleLeader(-1); RefreshCampMenu(); GetViewport().SetInputAsHandled(); return; }
-            if (_campPage is 0 or 1 && @event.IsActionPressed("ps_down")) { _content.World.CycleLeader(1); RefreshCampMenu(); GetViewport().SetInputAsHandled(); return; }
+            if (_campPage is 0 or 1 && @event.IsActionPressed("ps_up")) { _content.World.CycleLeader(-1); PlayRetailUiSfx(Wild3Executable.UiCursorSfxId); RefreshCampMenu(); GetViewport().SetInputAsHandled(); return; }
+            if (_campPage is 0 or 1 && @event.IsActionPressed("ps_down")) { _content.World.CycleLeader(1); PlayRetailUiSfx(Wild3Executable.UiCursorSfxId); RefreshCampMenu(); GetViewport().SetInputAsHandled(); return; }
             if (_campPage == 0 && @event.IsActionPressed("ps_select")) { ToggleCampBackRow(); GetViewport().SetInputAsHandled(); return; }
             if (_campPage == 0 && @event is InputEventKey { Pressed: true, Echo: false, Keycode: Key.S }) { CycleCampItemSort(); GetViewport().SetInputAsHandled(); return; }
             if (_campPage == 0 && @event is InputEventKey { Pressed: true, Echo: false, Keycode: Key.V }) { CycleCampStatusView(); GetViewport().SetInputAsHandled(); return; }
             if (_campPage == 0 && @event is InputEventKey { Pressed: true, Echo: false, Keycode: Key.T }) { CycleCampCharacterSubTab(); GetViewport().SetInputAsHandled(); return; }
+            if (_campPage == 0 && @event is InputEventKey { Pressed: true, Echo: false, Keycode: Key.F }) { ToggleCampActionOrder(); GetViewport().SetInputAsHandled(); return; }
+            if (_campPage == 0 && @event is InputEventKey { Pressed: true, Echo: false, Keycode: Key.C }) { CycleCampSandcraftStation(); GetViewport().SetInputAsHandled(); return; }
             if (_campPage == 1 && @event.IsActionPressed("ps_select")) { CycleCampTertiaryMedium(); GetViewport().SetInputAsHandled(); return; }
             if (_campPage == 1 && @event is InputEventKey { Pressed: true, Echo: false } p1Key)
             {
