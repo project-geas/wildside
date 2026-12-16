@@ -82,7 +82,7 @@ public readonly record struct Wild3VehicleActionOutcome(
     string Summary);
 
 /// <summary>One party member's queued command for an RFX-ordered battle round.</summary>
-public readonly record struct Wild3QueuedCommand(int MemberIndex, Wild3BattleCommandKind Kind, int TargetIndex = 0, int Param = 0, int AllyTargetIndex = -1, Wild3Element ElementOverride = Wild3Element.None);
+public readonly record struct Wild3QueuedCommand(int MemberIndex, Wild3BattleCommandKind Kind, int TargetIndex = 0, int Param = 0, int AllyTargetIndex = -1, Wild3Element ElementOverride = Wild3Element.None, bool Accelerated = false);
 
 /// <summary>Full retail stat &amp; affinity readout produced by <see cref="Wild3Battle.AnalyzeEnemy"/>.</summary>
 public readonly record struct Wild3EnemyAnalysis(
@@ -696,10 +696,19 @@ public sealed class Wild3Battle
         if (Outcome != Wild3BattleOutcome.Ongoing) return roundLog;
 
         var queued = new Wild3QueuedCommand?[World.Party.Count];
+        var roundAccelerated = new HashSet<int>();
         foreach (Wild3QueuedCommand cmd in partyCommands)
         {
             if (cmd.MemberIndex >= 0 && cmd.MemberIndex < queued.Length)
+            {
                 queued[cmd.MemberIndex] = cmd;
+                if (cmd.Accelerated && cmd.Kind != Wild3BattleCommandKind.Accelerator
+                    && TryResolvePartyMember(cmd.MemberIndex, out _, 25)
+                    && _accelerated.Add(cmd.MemberIndex))
+                {
+                    roundAccelerated.Add(cmd.MemberIndex);
+                }
+            }
         }
 
         IReadOnlyList<Wild3TurnActor> order = GetTurnOrder();
@@ -713,6 +722,11 @@ public sealed class Wild3Battle
                     ?? new Wild3QueuedCommand(turnActor.Index, Wild3BattleCommandKind.Attack, FirstLivingEnemyIndex());
                 int enemyTarget = ResolveLivingEnemyTarget(cmd.TargetIndex);
                 string skillLabel(string fallback) => catalog is not null ? catalog.ResolveSkillName(fallback) : fallback;
+                if (cmd.Accelerated && cmd.Kind != Wild3BattleCommandKind.Accelerator && roundAccelerated.Contains(turnActor.Index))
+                {
+                    if (TryConsumeAcceleratorCost(turnActor.Index, 25))
+                        roundLog.Add($"{actor.Name} activated {skillLabel("Accelerator")}!");
+                }
 
                 switch (cmd.Kind)
                 {
@@ -1016,6 +1030,7 @@ public sealed class Wild3Battle
             }
         }
 
+        foreach (int accIdx in roundAccelerated) _accelerated.Remove(accIdx);
         if (Outcome == Wild3BattleOutcome.Ongoing)
         {
             for (int i = 0; i < World.Party.Count; i++)
@@ -4201,6 +4216,14 @@ public sealed class Wild3Battle
         actor.Fp -= fpCost;
         _accelerated.Add(memberIndex);
         Turn++;
+        return true;
+    }
+
+    /// <summary>Spends Jet's 25-FP Accelerator cost for an <see cref="Wild3QueuedCommand.Accelerated"/> same-turn follow-up action (<c>SCUS_972.03 0x002EF660</c>).</summary>
+    public bool TryConsumeAcceleratorCost(int memberIndex, int fpCost = 25)
+    {
+        if (!TryResolvePartyMember(memberIndex, out Wild3PartyMember actor, fpCost)) return false;
+        actor.Fp -= fpCost;
         return true;
     }
 

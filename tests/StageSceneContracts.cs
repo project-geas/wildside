@@ -4417,6 +4417,50 @@ public partial class StageSceneContracts : Node
                 RemoveChild(lombBtl);
                 lombBtl.Free();
                 rcHelp.World.SetTransport(prevRide);
+
+                // Verify Jet retail Accelerator follow-up cross (0x002EF660: Force/Guard disabled, Cross returns to ForceSubMenu, 25 FP gate)
+                // and retail 0x002DFB88 Item descriptions in BattleScene ItemSubMenu.
+                rcHelp.World.SetTransport(Wild3Transport.Foot);
+                rcHelp.World.SetItemCount(Wild3ItemIds.HealBerry, 2);
+                var accBtl = new Scenes.Battle.BattleScene();
+                AddChild(accBtl);
+                accBtl.StartEncounter(1, 1);
+                await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+                foreach (var pm in rcHelp.World.Party) pm.Hp = pm.MaxHp;
+                accBtl._UnhandledInput(new InputEventAction { Action = "ps_circle", Pressed = true }); // Level 0 -> Level 1
+                accBtl._UnhandledInput(new InputEventAction { Action = "ps_up", Pressed = true });     // Up = Item
+                accBtl._UnhandledInput(new InputEventAction { Action = "ps_circle", Pressed = true }); // Open ItemSubMenu
+                string retailBerryDesc = rcHelp.Catalog!.FormatItemDescription(Wild3ItemIds.HealBerry);
+                if (accBtl.ActiveBattleUiModeName != "ItemSubMenu" || retailBerryDesc.Length == 0 || accBtl.ActiveSubMenuHintText != retailBerryDesc)
+                    throw new InvalidOperationException($"BattleScene ItemSubMenu did not surface retail 0x002DFB88 description: got='{accBtl.ActiveSubMenuHintText}' expected='{retailBerryDesc}'.");
+                accBtl._UnhandledInput(new InputEventAction { Action = "ps_cross", Pressed = true });  // Back to CrossWheel
+                accBtl._UnhandledInput(new InputEventAction { Action = "ps_down", Pressed = true });   // Neutral -> Center
+                for (int guardSkip = 0; guardSkip < 4 && rcHelp.World.Party[accBtl.ActiveMemberIndex].Name != "Jet"; guardSkip++)
+                {
+                    accBtl._UnhandledInput(new InputEventAction { Action = "ps_down", Pressed = true });   // Down = Guard
+                    accBtl._UnhandledInput(new InputEventAction { Action = "ps_circle", Pressed = true }); // Queue Guard -> advance to next member
+                }
+                int jetSlot = accBtl.ActiveMemberIndex;
+                if (rcHelp.World.Party[jetSlot].Name != "Jet")
+                    throw new InvalidOperationException($"Expected Jet active for Accelerator test, got {rcHelp.World.Party[jetSlot].Name}.");
+                rcHelp.World.Party[jetSlot].Fp = 0;
+                accBtl._UnhandledInput(new InputEventAction { Action = "ps_left", Pressed = true });   // Left = Force Ability
+                accBtl._UnhandledInput(new InputEventAction { Action = "ps_circle", Pressed = true }); // Open Jet ForceSubMenu (row 0 = Accelerator [25 FP])
+                accBtl._UnhandledInput(new InputEventAction { Action = "ps_circle", Pressed = true }); // Denied at 0 FP
+                if (accBtl.IsAcceleratorFollowUpActive || !accBtl.BattleLogText.Contains("needs 25 FP for Accelerator", StringComparison.Ordinal))
+                    throw new InvalidOperationException($"Jet Accelerator 0-FP denial failed: active={accBtl.IsAcceleratorFollowUpActive} log='{accBtl.BattleLogText}'.");
+                rcHelp.World.Party[jetSlot].Fp = 50;
+                accBtl._UnhandledInput(new InputEventAction { Action = "ps_circle", Pressed = true }); // Enter Accelerator follow-up Cross (0x002EF660)
+                if (!accBtl.IsAcceleratorFollowUpActive || accBtl.ActiveBattleUiModeName != "CrossWheel"
+                    || !accBtl.SubMenuHeaderText.Contains("ACCELERATOR", StringComparison.Ordinal)
+                    || accBtl.IsCommandCellOffered(1, 3) || accBtl.IsCommandCellOffered(1, 4)
+                    || !accBtl.IsCommandCellOffered(1, 0) || !accBtl.IsCommandCellOffered(1, 1))
+                    throw new InvalidOperationException($"Jet Accelerator 0x002EF660 cross gating mismatch: active={accBtl.IsAcceleratorFollowUpActive} mode={accBtl.ActiveBattleUiModeName} hdr='{accBtl.SubMenuHeaderText}'.");
+                accBtl._UnhandledInput(new InputEventAction { Action = "ps_cross", Pressed = true });  // Cancel Accelerator -> back to ForceSubMenu
+                if (accBtl.IsAcceleratorFollowUpActive || accBtl.ActiveBattleUiModeName != "ForceSubMenu")
+                    throw new InvalidOperationException($"Jet Accelerator Cross cancel failed: active={accBtl.IsAcceleratorFollowUpActive} mode={accBtl.ActiveBattleUiModeName}.");
+                RemoveChild(accBtl);
+                accBtl.Free();
             }
 
             GD.Print("STAGE_SCENE_CONTRACTS_OK: the colour table, the stage containers, the world map and the field the game enters read from the installed disc");

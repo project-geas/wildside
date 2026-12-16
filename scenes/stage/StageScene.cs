@@ -5170,15 +5170,23 @@ public partial class StageScene : Node3D
             if (_content.Catalog is { } catalog)
             {
                 var held = new List<string>();
+                int firstItemId = -1;
                 foreach (int i in _content.World.GetSortedHeldItemIds(catalog.ItemNames.Count, _content.Executable?.ItemRecords))
                 {
                     int qty = _content.World.GetItemCount(i);
-                    if (qty > 0 && catalog.ItemNames[i].Length > 0) held.Add($"{catalog.ItemNames[i]} x{qty}");
+                    if (qty > 0 && catalog.ItemNames[i].Length > 0)
+                    {
+                        if (firstItemId < 0) firstItemId = i;
+                        held.Add($"{catalog.ItemNames[i]} x{qty}");
+                    }
                 }
                 if (held.Count > 0)
                 {
                     lines.Add("------------------------------------------------------------------------");
                     lines.Add($"Items [Sort:{_content.World.ItemSortPriority} - S]: " + string.Join(", ", held));
+                    string itemDesc = catalog.FormatItemDescription(firstItemId);
+                    if (itemDesc.Length > 0)
+                        lines.Add($"  {catalog.ItemNames[firstItemId]}: {itemDesc}");
                 }
             }
             if (_content.World.Party.Count > 0)

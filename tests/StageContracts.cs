@@ -2837,6 +2837,25 @@ public partial class StageContracts : Node
             if (lombLogic.AvailableLombardiaDragonArmActions().Count != 4 || lombLogic.AvailableLombardiaForceActions().Count != 2 || lombLogic.AvailableLombardiaForceActions()[0] != 117)
                 throw new InvalidOperationException($"Lombardia Dragon ARM / Force split mismatch: arm={lombLogic.AvailableLombardiaDragonArmActions().Count} force={lombLogic.AvailableLombardiaForceActions().Count}.");
 
+                        // Retail Accelerator same-turn first-action priority (SCUS_972.03 0x002EF660 / MenuHelps[23]):
+            // slow Drifter (RFX 1) with Accelerated=true acts BEFORE a fast enemy (RFX 200), spends 25 FP, and executes follow-up Attack on the same turn.
+            var accWorld = new Wild3World(0);
+            arcCatalog.EnsureDefaultParty(accWorld);
+            accWorld.Party[1].Rfx = 1;
+            var accEnemy = new Wild3Enemy("Fast Foe", 500, 10, 5, 5, 5, reflex: 200);
+            var accBattle = new Wild3Battle(0, accWorld, [accEnemy], catalog: arcCatalog);
+            accWorld.Party[1].Fp = 50;
+            accWorld.Party[1].Bullets = accWorld.Party[1].MaxBullets;
+            IReadOnlyList<string> accLog = accBattle.ExecuteQueuedRound(
+                [new Wild3QueuedCommand(1, Wild3BattleCommandKind.Attack, 0, 0, Accelerated: true)], arcCatalog);
+            if (accWorld.Party[1].Fp > 40 // spent 25 FP (50 -> 25 + attack FP gain)
+                || accLog.Count < 2
+                || !accLog[0].Contains("Accelerator", StringComparison.Ordinal)
+                || !accLog[1].Contains(accWorld.Party[1].Name, StringComparison.Ordinal)
+                || accEnemy.Hp >= 500
+                || accBattle.GetTurnOrder()[0].IsParty) // single-turn acceleration cleared after round so RFX-200 enemy leads next turn
+                throw new InvalidOperationException($"Retail Accelerator same-turn priority failed: fp={accWorld.Party[1].Fp} hp={accEnemy.Hp} log={string.Join(" | ", accLog)}");
+
                         GD.Print($"STAGE_CONTRACTS_OK: {stages.Count} stage modules and the event data header read from the installed disc; "
                 + $"{scriptHeaders.Count} script headers and {programGroups.Count} programs; "
                 + $"{eventData.Images.Count} stage images; the first holds {worldScript.Instructions.Count} instructions and {eventImage.Records.Count} records, {withText} of them with the game's own text; "

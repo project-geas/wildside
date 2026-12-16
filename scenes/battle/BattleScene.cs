@@ -657,6 +657,8 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
     public int CommandCrossCell => _crossCell;
     /// <summary>Retail <c>SCUS_972.03 0x00301690</c> command icon index of the currently highlighted Command Cross cell.</summary>
     public int ActiveCommandCrossIconIndex => ResolveCrossCellVisual(_crossLevel, _crossCell).IconIndex;
+    /// <summary>Whether Jet's retail <c>Accelerator</c> follow-up cross (<c>SCUS_972.03 0x002EF660</c>) is currently active.</summary>
+    public bool IsAcceleratorFollowUpActive => _acceleratorPending;
     public string ActiveBattleUiModeName => _uiMode.ToString();
 
     /// <summary>Returns the currently rendered enemy status/Analyze panel text.</summary>
@@ -665,6 +667,8 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
     public string BattleLogText => _logLabel?.Text ?? "";
     /// <summary>Returns the active battle sub-menu header text.</summary>
     public string SubMenuHeaderText => _cmdHeaderLabel?.Text ?? "";
+    /// <summary>Retail help/description hint of the currently highlighted battle sub-menu row.</summary>
+    public string ActiveSubMenuHintText => _subMenuIndex >= 0 && _subMenuIndex < _subMenuItems.Count ? _subMenuItems[_subMenuIndex].Hint : "";
     /// <summary>Active Character Status sub-tab index (0=Parameter, 1=Personal Skill, 2=Arcana, 3=ARM Specs).</summary>
     public int StatusSubTabIndex => _statusSubTab;
 
@@ -682,6 +686,16 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
         int clampedLevel = Math.Clamp(level, 0, 1);
         int clampedCell = Math.Clamp(cell, 0, 4);
         int slot = CellToRetailTableSlot[clampedCell];
+        if (clampedLevel == 1 && _acceleratorPending
+            && _content?.Executable is { AcceleratorCommandCross.Count: Wild3Executable.SingleLevelCrossCellCount } accExe)
+        {
+            Wild3CommandCrossCell ac = accExe.AcceleratorCommandCross[slot];
+            int accIcon = clampedCell == 0 && _content is not null
+                && _activeMember >= 0 && _activeMember < _content.World.Party.Count
+                && _content.World.Party[_activeMember].Bullets <= 0
+                ? ReloadCommandIcon : ac.IconIndex;
+            return (new Vector2(ac.X, ac.Y), accIcon);
+        }
         if (clampedLevel == 1 && Battle is { IsSandcraftBattle: true }
             && _content?.Executable is { SandcraftCommandCross.Count: Wild3Executable.SingleLevelCrossCellCount } sandExe)
         {
@@ -758,6 +772,8 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                 _ => false,
             };
         }
+        if (_acceleratorPending && cell is 3 or 4)
+            return false; // SCUS_972.03 0x002EF660: Accelerator follow-up disables Force (slot 1 / cell 4) and Guard (slot 4 / cell 3)
         if (cell == 2)
         {
             if (isVehicle) return true;
@@ -862,6 +878,11 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                 _logLabel.Text = RetailBattleNotice(8, "No comrade in sight!");
                 PlayBattleUiSfx(Wild3Executable.UiErrorSfxId);
             }
+            else if (_crossLevel == 1 && _acceleratorPending && next is 3 or 4)
+            {
+                _logLabel.Text = RetailMenuHelp(23, "Perform the command selected at the start of the turn.");
+                PlayBattleUiSfx(Wild3Executable.UiErrorSfxId);
+            }
             else if (_crossLevel == 1 && next == 2 && _activeMember >= 0 && _activeMember < _content.World.Party.Count)
             {
                 Wild3PartyMember act = _content.World.Party[_activeMember];
@@ -872,6 +893,14 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
             }
             if (_crossLevel == 1) _crossDir = _crossCell switch { 1 => 3, 2 => 4, 4 => 1, 3 => 2, _ => 0 };
             RefreshInteractiveUi();
+            return true;
+        }
+        if (@event.IsActionPressed("ps_cross") && _crossLevel == 1 && _acceleratorPending
+            && _activeMember >= 0 && _activeMember < _content.World.Party.Count)
+        {
+            _acceleratorPending = false;
+            PlayBattleUiSfx(Wild3Executable.UiCancelSfxId);
+            OpenForceSubMenu(_content.World.Party[_activeMember]);
             return true;
         }
         if (@event.IsActionPressed("ps_cross") && _crossLevel == 1 && _queuedCommands.Count == 0)
@@ -2246,8 +2275,9 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
     private Wild3Element _pendingElement = Wild3Element.None;
     /// <summary>Currently highlighted party member index in <c>AllyTargetSelect</c>.</summary>
     public int SelectedAllyIndex => _selectedAlly;
+    private bool _acceleratorPending;
     private bool IsListSubMenuMode() => _uiMode is BattleUiMode.ForceSubMenu or BattleUiMode.ArcanaSubMenu or BattleUiMode.ItemSubMenu or BattleUiMode.MediumSubMenu or BattleUiMode.FormationSubMenu or BattleUiMode.AutoBattleSubMenu or BattleUiMode.SandcraftShellSubMenu or BattleUiMode.StatusSubMenu or BattleUiMode.MysticItemSubMenu or BattleUiMode.ExtensionArcanaSubMenu or BattleUiMode.ElementSelectSubMenu or BattleUiMode.RoundConfirmSubMenu;
-    private readonly record struct BattleExecStep(bool IsParty, int ActorIndex, Wild3BattleCommandKind Kind, int TargetIndex, int Param, int Reflex, int AllyTargetIndex = -1, Wild3Element ElementOverride = Wild3Element.None);
+    private readonly record struct BattleExecStep(bool IsParty, int ActorIndex, Wild3BattleCommandKind Kind, int TargetIndex, int Param, int Reflex, int AllyTargetIndex = -1, Wild3Element ElementOverride = Wild3Element.None, bool Accelerated = false);
     private readonly record struct SubMenuEntry(string Label, Wild3BattleCommandKind Kind, int Param, bool NeedsEnemyTarget, string Hint, bool NeedsAllyTarget = false);
 
     private BattleUiMode _uiMode = BattleUiMode.CrossWheel;
@@ -3336,6 +3366,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
         _execImpactApplied = false;
         _bulletTracerTimer = 0f;
         if (_bulletTracer3D is not null) _bulletTracer3D.Visible = false;
+        _acceleratorPending = false;
         _uiMode = BattleUiMode.CrossWheel;
         _crossDir = 0; _crossLevel = 0; _crossCell = 0; Array.Clear(_rememberedCrossCell);
         _subMenuItems.Clear();
@@ -4474,6 +4505,26 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                     if (_uiMode == BattleUiMode.ForceSubMenu && _activeMember >= 0 && _activeMember < _content.World.Party.Count)
                     {
                         Wild3PartyMember fActor = _content.World.Party[_activeMember];
+                        if (entry.Kind == Wild3BattleCommandKind.Accelerator)
+                        {
+                            if (fActor.Fp < 25)
+                            {
+                                _logLabel.Text = $"{fActor.Name} needs 25 FP for Accelerator!";
+                                PlayBattleUiSfx(Wild3Executable.UiErrorSfxId);
+                                GetViewport().SetInputAsHandled();
+                                return;
+                            }
+                            _acceleratorPending = true;
+                            _uiMode = BattleUiMode.CrossWheel;
+                            _crossLevel = 1;
+                            _crossCell = 0;
+                            _crossDir = 0;
+                            PlayBattleUiSfx(Wild3Executable.UiConfirmSfxId);
+                            _logLabel.Text = $"{fActor.Name} Accelerator: {RetailMenuHelp(23, "Perform the command selected at the start of the turn.")}";
+                            RefreshInteractiveUi();
+                            GetViewport().SetInputAsHandled();
+                            return;
+                        }
                         if (entry.Kind == Wild3BattleCommandKind.Mystic)
                         {
                             if (fActor.Fp < 25)
@@ -5254,6 +5305,14 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
         return fallback;
     }
 
+    private (string Name, string Desc) ResolveRetailBattleItemText(int itemId, string fallbackName, string fallbackHint)
+    {
+        string itemName = _content.Catalog is { ItemNames: { } names } && itemId >= 0 && itemId < names.Count && names[itemId].Length > 0
+            ? names[itemId] : fallbackName;
+        string retailDesc = _content.Catalog?.FormatItemDescription(itemId) ?? "";
+        return (itemName, retailDesc.Length > 0 ? retailDesc : fallbackHint);
+    }
+
     private void OpenItemSubMenu()
     {
         _subMenuItems.Clear();
@@ -5261,7 +5320,10 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
         {
             int qty = _content.World.GetItemCount(id);
             if (qty > 0)
-                _subMenuItems.Add(new SubMenuEntry($"{name} x{qty}", Wild3BattleCommandKind.Item, id, needsEnemy, hint, NeedsAllyTarget: needsAlly));
+            {
+                (string rName, string rDesc) = ResolveRetailBattleItemText(id, name, hint);
+                _subMenuItems.Add(new SubMenuEntry($"{rName} x{qty}", Wild3BattleCommandKind.Item, id, needsEnemy, rDesc, NeedsAllyTarget: needsAlly));
+            }
         }
         if (_subMenuItems.Count == 0)
             _subMenuItems.Add(new SubMenuEntry("(No usable items)", Wild3BattleCommandKind.Guard, 0, false, "Press Cross to go back"));
@@ -5278,7 +5340,10 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
             if (!Wild3Battle.IsMysticItem(id)) continue;
             int qty = _content.World.GetItemCount(id);
             if (qty > 0)
-                entries.Add(new SubMenuEntry($"{name} x{qty}", Wild3BattleCommandKind.Mystic, id, false, $"Mystic (25 FP, All): {hint}"));
+            {
+                (string rName, string rDesc) = ResolveRetailBattleItemText(id, name, hint);
+                entries.Add(new SubMenuEntry($"{rName} x{qty}", Wild3BattleCommandKind.Mystic, id, false, $"Mystic (25 FP, All): {rDesc}"));
+            }
         }
         if (entries.Count == 0) return false;
         _subMenuItems.Clear();
@@ -5394,11 +5459,13 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
         if (Battle is not { Outcome: Wild3BattleOutcome.Ongoing }) return;
         EnsureLivingTarget();
         int target = targetIndex >= 0 ? targetIndex : _selectedEnemy;
+        bool accelerated = _acceleratorPending && kind != Wild3BattleCommandKind.Accelerator;
+        _acceleratorPending = false;
         if (_inertiaCancelMember >= 0 && _activeMember == _inertiaCancelMember)
         {
             Wild3PartyMember cActor = _content.World.Party[_activeMember];
-            int rfx = _inertiaCancelReflex > 0 ? _inertiaCancelReflex : cActor.Rfx;
-            var replacement = new BattleExecStep(true, _activeMember, kind, target, param, rfx, allyTargetIndex, elementOverride);
+            int rfx = accelerated ? 999 : (_inertiaCancelReflex > 0 ? _inertiaCancelReflex : cActor.Rfx);
+            var replacement = new BattleExecStep(true, _activeMember, kind, target, param, rfx, allyTargetIndex, elementOverride, accelerated);
             var resumed = new List<BattleExecStep>(_inertiaResumeSteps) { replacement };
             resumed.Sort((a, b) => b.Reflex.CompareTo(a.Reflex));
             _inertiaResumeSteps.Clear();
@@ -5415,7 +5482,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
             return;
         }
         _queuedCommands.RemoveAll(c => c.MemberIndex == _activeMember);
-        _queuedCommands.Add(new Wild3QueuedCommand(_activeMember, kind, target, param, allyTargetIndex, elementOverride));
+        _queuedCommands.Add(new Wild3QueuedCommand(_activeMember, kind, target, param, allyTargetIndex, elementOverride, accelerated));
         if (_crossLevel == 1 && _activeMember >= 0 && _activeMember < _rememberedCrossCell.Length)
             _rememberedCrossCell[_activeMember] = _crossCell;
 
@@ -5485,12 +5552,23 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
             if (actor.IsParty)
             {
                 if (queuedByMember.TryGetValue(actor.Index, out Wild3QueuedCommand q))
-                    steps.Add(new BattleExecStep(true, q.MemberIndex, q.Kind, q.TargetIndex, q.Param, actor.Reflex, q.AllyTargetIndex, q.ElementOverride));
+                {
+                    int effRfx = q.Accelerated ? 999 : actor.Reflex;
+                    steps.Add(new BattleExecStep(true, q.MemberIndex, q.Kind, q.TargetIndex, q.Param, effRfx, q.AllyTargetIndex, q.ElementOverride, q.Accelerated));
+                }
             }
             else
             {
                 steps.Add(new BattleExecStep(false, actor.Index, Wild3BattleCommandKind.Attack, 0, 0, actor.Reflex));
             }
+        }
+        // SCUS_972.03 0x002EF660: Accelerated same-turn actions execute at the very start of the turn before all other actors.
+        if (steps.Exists(s => s.Accelerated))
+        {
+            var accelFirst = new List<BattleExecStep>(steps.Count);
+            foreach (BattleExecStep st in steps) if (st.Accelerated) accelFirst.Add(st);
+            foreach (BattleExecStep st in steps) if (!st.Accelerated) accelFirst.Add(st);
+            steps = accelFirst;
         }
         _queuedCommands.Clear();
         _execQueue.Clear();
@@ -5721,6 +5799,12 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
             if (tgt < 0 || tgt >= battle.Enemies.Count || !battle.Enemies[tgt].Alive)
                 tgt = FirstLivingEnemyIndex();
             Vector3 tPos = tgt >= 0 && tgt < _cfEnemyPos.Count ? _cfEnemyPos[tgt] : new Vector3(0f, 0f, EnemyLine);
+            if (step.Accelerated && step.Kind != Wild3BattleCommandKind.Accelerator && battle.TryConsumeAcceleratorCost(step.ActorIndex, 25))
+            {
+                Vector3 accPos = _cfPartyPos[Math.Clamp(DrifterMeshIndex(actor.Name), 0, 3)];
+                TriggerGlowLightFx(accPos, new Color(1.0f, 0.92f, 0.35f, 0.92f));
+                ShowActionName("Accelerator");
+            }
             switch (step.Kind)
             {
                 case Wild3BattleCommandKind.Attack:
@@ -6561,7 +6645,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                 BattleUiMode.RoundConfirmSubMenu => "CONFIRM ROUND",
                 BattleUiMode.TargetSelect => "SELECT TARGET",
                 BattleUiMode.AllyTargetSelect => "SELECT ALLY",
-                _ => $"CROSS COMMAND ({actor.Name})",
+                _ => _acceleratorPending ? $"ACCELERATOR ({actor.Name})" : $"CROSS COMMAND ({actor.Name})",
             };
         }
         if (IsListSubMenuMode())
@@ -6713,6 +6797,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
     public bool UndoQueuedCommand()
     {
         if (_queuedCommands.Count == 0) return false;
+        _acceleratorPending = false;
         Wild3QueuedCommand last = _queuedCommands[^1];
         _queuedCommands.RemoveAt(_queuedCommands.Count - 1);
         _activeMember = last.MemberIndex;
