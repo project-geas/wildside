@@ -2580,6 +2580,12 @@ public partial class StageContracts : Node
                     {
                         Wild3BattleMap bm = Wild3BattleMap.Read(dmed, sec);
                         if (bm.Model.Parts.Count > 0) decodedMaps++;
+                        if (m == 6 && (bm.Environment.SkyMode != 0 || bm.Environment.BackgroundR != 0 || bm.Environment.BackgroundB != 0))
+                            throw new InvalidOperationException($"Map 6 (Gob's Hideout) expected dark indoor block 0, got {bm.Environment}.");
+                        if (m == 28 && (bm.Environment.SkyMode != 1 || !bm.Environment.FogEnabled || bm.Environment.BackgroundR != 96 || bm.Environment.BackgroundG != 150 || bm.Environment.BackgroundB != 160))
+                            throw new InvalidOperationException($"Map 28 (Filgaia desert) expected sunlit sky (96,150,160)+fog, got {bm.Environment}.");
+                        if (m == 3 && (bm.Environment.SkyMode != 2 || bm.Environment.BackgroundB != 160))
+                            throw new InvalidOperationException($"Map 3 (Sandcraft Sea of Sand) expected SkyMode=2 cobalt sky, got {bm.Environment}.");
                     }
                 }
                 if (decodedMaps != 76)

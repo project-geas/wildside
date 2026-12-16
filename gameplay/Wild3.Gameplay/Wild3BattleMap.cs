@@ -18,6 +18,50 @@ namespace Wol.Games.Wild3;
 /// first battle shows it (10:02).
 /// </para>
 /// </summary>
+/// <summary>
+/// Retail 80-byte battle arena environment descriptor read from block 0 of every <c>BTL/BTLDMED.BIN</c> map
+/// (sky/environment mode, background RGB, horizon fog toggle/range/RGB, and ambient RGB).
+/// </summary>
+public readonly record struct Wild3BattleMapEnvironment(
+    int MapId,
+    int SkyMode,
+    bool FogEnabled,
+    int FogStart,
+    int FogEnd,
+    byte BackgroundR,
+    byte BackgroundG,
+    byte BackgroundB,
+    byte FogR,
+    byte FogG,
+    byte FogB,
+    byte AmbientR,
+    byte AmbientG,
+    byte AmbientB)
+{
+    public static readonly Wild3BattleMapEnvironment Default = new(0, 0, false, 400, 2000, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+
+    public static Wild3BattleMapEnvironment Read(ReadOnlySpan<byte> block0)
+    {
+        if (block0.Length < 34) return Default;
+        static byte ClampChannel(ReadOnlySpan<byte> b, int off) => (byte)Math.Clamp((int)BinaryPrimitives.ReadUInt16LittleEndian(b.Slice(off, 2)), 0, 255);
+        return new Wild3BattleMapEnvironment(
+            MapId: BinaryPrimitives.ReadUInt16LittleEndian(block0[0..2]),
+            SkyMode: BinaryPrimitives.ReadUInt16LittleEndian(block0[2..4]),
+            FogEnabled: BinaryPrimitives.ReadUInt16LittleEndian(block0[4..6]) != 0,
+            FogStart: BinaryPrimitives.ReadUInt16LittleEndian(block0[10..12]),
+            FogEnd: BinaryPrimitives.ReadUInt16LittleEndian(block0[14..16]),
+            BackgroundR: ClampChannel(block0, 16),
+            BackgroundG: ClampChannel(block0, 18),
+            BackgroundB: ClampChannel(block0, 20),
+            FogR: ClampChannel(block0, 22),
+            FogG: ClampChannel(block0, 24),
+            FogB: ClampChannel(block0, 26),
+            AmbientR: ClampChannel(block0, 28),
+            AmbientG: ClampChannel(block0, 30),
+            AmbientB: ClampChannel(block0, 32));
+    }
+}
+
 public sealed class Wild3BattleMap
 {
     public const string File = "BTL/BTLDMED.BIN";
@@ -31,10 +75,14 @@ public sealed class Wild3BattleMap
     /// <summary>The map's model, its parts each naming one of <see cref="Textures"/>.</summary>
     public Wild3StageModel Model { get; }
 
-    private Wild3BattleMap(IReadOnlyList<Wild3StageTexture> textures, Wild3StageModel model)
+    /// <summary>Retail 80-byte block 0 environment settings (sky RGB, fog RGB/range, ambient RGB).</summary>
+    public Wild3BattleMapEnvironment Environment { get; }
+
+    private Wild3BattleMap(IReadOnlyList<Wild3StageTexture> textures, Wild3StageModel model, Wild3BattleMapEnvironment environment)
     {
         Textures = textures;
         Model = model;
+        Environment = environment;
     }
 
     /// <summary>Reads the map the sectors <paramref name="sectors"/> of <paramref name="btlDmed"/> hold.</summary>
@@ -121,6 +169,9 @@ public sealed class Wild3BattleMap
         int Length(int block) => (block + 1 < starts.Count ? starts[block + 1] : stretch.Length) - starts[block];
         byte[] Bytes(int block) => stretch.AsSpan(starts[block], Length(block)).ToArray();
 
+        Wild3BattleMapEnvironment environment = starts.Count > 0 && Length(0) >= 34
+            ? Wild3BattleMapEnvironment.Read(stretch.AsSpan(starts[0], Length(0)))
+            : Wild3BattleMapEnvironment.Default;
         var textures = new List<Wild3StageTexture>();
         int next = 1;
         while (next + 2 < starts.Count && Length(next) == TextureHeaderBytes && Length(next + 1) == PaletteBytes)
@@ -163,7 +214,7 @@ public sealed class Wild3BattleMap
             uint firstSection = BinaryPrimitives.ReadUInt32LittleEndian(mesh);
             if (firstSection < 4 || firstSection >= (uint)mesh.Length || (firstSection & 3u) != 0) continue;
             Wild3StageModel model = Wild3Map.ReadModelWithMaterials(Bytes(block - 1), mesh, [], 0, isStaticRoom: true);
-            if (model.Parts.Count > 0) return new Wild3BattleMap(textures, model);
+            if (model.Parts.Count > 0) return new Wild3BattleMap(textures, model, environment);
         }
         throw new InvalidDataException("The battle map holds no model.");
     }
