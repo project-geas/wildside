@@ -1115,7 +1115,10 @@ public partial class StageScene
             MeshInstance3D? mi = node.GetNodeOrNull<MeshInstance3D>("DrifterAvatar/RetailDrifterMesh")
                 ?? node.GetNodeOrNull<MeshInstance3D>("RetailDrifterMesh");
             if (mi is null) return;
-            if (!walking && partyIndex == 0 && StageSlice == 906 && _map is not null
+            int clip = _actorTracks.TryGetValue(actorId, out ActiveActorTrack? dTrack) && dTrack.CurrentAnim > 0
+                ? dTrack.CurrentAnim
+                : (_scriptActorAnimId.TryGetValue(actorId, out int sa) ? sa : (_eventVm?.ActorAnimationId(actorId) ?? 0));
+            if (!walking && clip == 0 && partyIndex == 0 && StageSlice == 906 && _map is not null
                 && _content.LoadVirginiaSeatedMesh(_map) is { } seatedMesh)
             {
                 if (!ReferenceEquals(mi.Mesh, seatedMesh))
@@ -1125,12 +1128,9 @@ public partial class StageScene
                 }
                 return;
             }
-            int clip = _actorTracks.TryGetValue(actorId, out ActiveActorTrack? dTrack) && dTrack.CurrentAnim > 0
-                ? dTrack.CurrentAnim
-                : (_scriptActorAnimId.TryGetValue(actorId, out int sa) ? sa : (_eventVm?.ActorAnimationId(actorId) ?? 0));
             ArrayMesh[] frames = walking
                 ? _content.LoadDrifterWalkFrames(partyIndex)
-                : (clip > 0 ? _content.LoadDrifterStageAnimFrames(partyIndex, clip) : _content.LoadDrifterIdleFrames(partyIndex));
+                : (clip > 0 ? _content.LoadDrifterStageAnimFrames(partyIndex, clip, _map, StageSlice) : _content.LoadDrifterIdleFrames(partyIndex));
             if (frames.Length > 0)
             {
                 int idx = (int)(_cutsceneClock * (walking ? 12f : (clip > 0 ? 8f : 6f))) % frames.Length;

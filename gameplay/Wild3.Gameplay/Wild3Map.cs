@@ -487,6 +487,12 @@ public sealed class Wild3Map
     /// <summary>The third and fifth words of every cell's header.</summary>
     public const uint CellHeaderStride = 32;
 
+    /// <summary>
+    /// Base animation slot index for slice-local Drifter cutscene animations in <c>STG/STGMAP.BIN</c> block 17
+    /// (<c>SCUS_972.03 0x001613C0</c>: <c>2016 / 36 = 56</c>). Slots <c>0..46</c> come from <c>STG/STGANM.BIN</c>.
+    /// </summary>
+    public const int SliceCutsceneAnimBaseSlot = 56;
+
     /// <summary>How many bytes of a block's table are read.</summary>
     private const int TableBytes = 4096;
 
@@ -558,6 +564,87 @@ public sealed class Wild3Map
     /// (<c>0x00163FF0</c>), stage effect slot, initial camera yaw (<c>0x0013CAB4</c>), surface SFX kind (<c>0x00138BF0</c>),
     /// and room floor number (<c>FLOOR:%03d</c> at <c>0x002628B8</c>).
     /// </summary>
+    /// <summary>
+    /// Returns the number of slice-local Drifter cutscene animations in <c>STG/STGMAP.BIN</c> block 17
+    /// (<c>SCUS_972.03 0x00161394..0x0016145C</c>) for <paramref name="drifterIndex"/> (<c>0..3</c>: Virginia, Jet, Clive, Gallows).
+    /// Block 17 stores 4 zero-terminated lists of <c>(animOffset, metaOffset)</c> pairs loaded into slots <c>56 + k</c>.
+    /// </summary>
+    public int SliceDrifterAnimCount(Wild3MapSlice slice, int drifterIndex)
+    {
+        if (drifterIndex < 0 || drifterIndex > 3 || slice.Blocks.Count <= 17) return 0;
+        byte[] b17 = Block(slice, 17);
+        if (b17.Length <= 32) return 0;
+        int idx = 0;
+        for (int d = 0; d <= drifterIndex; d++)
+        {
+            int count = 0;
+            while ((idx + 1) * 4 <= b17.Length)
+            {
+                uint o0 = BinaryPrimitives.ReadUInt32LittleEndian(b17.AsSpan(idx * 4, 4));
+                if (o0 == 0)
+                {
+                    idx++;
+                    break;
+                }
+                if ((idx + 2) * 4 > b17.Length) break;
+                uint o1 = BinaryPrimitives.ReadUInt32LittleEndian(b17.AsSpan((idx + 1) * 4, 4));
+                idx += 2;
+                if (o0 > 0 && o1 > o0 && o1 <= (uint)b17.Length) count++;
+            }
+            if (d == drifterIndex) return count;
+        }
+        return 0;
+    }
+
+    /// <summary>
+    /// Reads the raw packed <c>213/ANM</c> cutscene animation track and frame count for <paramref name="drifterIndex"/>
+    /// (<c>0..3</c>) at retail slot <paramref name="animId"/> (<c>&gt;= 56</c>) from <c>STG/STGMAP.BIN</c> block 17
+    /// (<c>SCUS_972.03 0x00161394..0x0016145C</c>).
+    /// </summary>
+    public bool TryReadSliceDrifterAnim(Wild3MapSlice slice, int drifterIndex, int animId, out byte[] packedAnim, out int frameCount)
+    {
+        packedAnim = [];
+        frameCount = 0;
+        int localIndex = animId - SliceCutsceneAnimBaseSlot;
+        if (drifterIndex < 0 || drifterIndex > 3 || localIndex < 0 || slice.Blocks.Count <= 17) return false;
+        byte[] b17 = Block(slice, 17);
+        if (b17.Length <= 32) return false;
+        int idx = 0;
+        for (int d = 0; d <= drifterIndex; d++)
+        {
+            int k = 0;
+            while ((idx + 1) * 4 <= b17.Length)
+            {
+                uint o0 = BinaryPrimitives.ReadUInt32LittleEndian(b17.AsSpan(idx * 4, 4));
+                if (o0 == 0)
+                {
+                    idx++;
+                    break;
+                }
+                if ((idx + 2) * 4 > b17.Length) return false;
+                uint o1 = BinaryPrimitives.ReadUInt32LittleEndian(b17.AsSpan((idx + 1) * 4, 4));
+                idx += 2;
+                if (o0 == 0 || o1 <= o0 || o1 > (uint)b17.Length) continue;
+                if (d == drifterIndex && k == localIndex)
+                {
+                    int len = (int)(o1 - o0);
+                    if (len < 24) return false;
+                    byte[] raw = b17.AsSpan((int)o0, len).ToArray();
+                    var block = new Wild3PackedBlock(raw);
+                    if (!block.TryExpand(out byte[] unpacked, out _)) return false;
+                    if (unpacked.Length < 16 || unpacked[0] != (byte)'2' || unpacked[1] != (byte)'1' || unpacked[2] != (byte)'3'
+                        || unpacked[9] != (byte)'A' || unpacked[10] != (byte)'N' || unpacked[11] != (byte)'M')
+                        return false;
+                    frameCount = Math.Max(1, (int)BinaryPrimitives.ReadUInt16LittleEndian(unpacked.AsSpan(6, 2)));
+                    packedAnim = raw;
+                    return true;
+                }
+                k++;
+            }
+        }
+        return false;
+    }
+
     public Wild3StageEnvironment StageEnvironment(Wild3MapSlice slice)
     {
         if (slice.Blocks.Count <= 1) return Wild3StageEnvironment.Default;

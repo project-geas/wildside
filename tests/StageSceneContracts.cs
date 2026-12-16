@@ -3216,6 +3216,22 @@ public partial class StageSceneContracts : Node
                 envScene.Free();
             }
 
+            // Verify RetailContent decodes slice-local STG/STGMAP.BIN Block 17 Drifter story-cutscene animations (slots 56+) on SYS/J00.BIN.
+            {
+                var map17 = new Wild3Map(Path.Combine(root, "disc", Wild3Map.File), rc.Executable!);
+                for (int d = 0; d < 4; d++)
+                {
+                    ArrayMesh[] standoffClip = rc.LoadDrifterStageAnimFrames(d, Wild3Map.SliceCutsceneAnimBaseSlot, map17, 910);
+                    if (standoffClip.Length < 4 || standoffClip[0].GetSurfaceCount() == 0)
+                        throw new InvalidOperationException($"Slice 910 Block 17 slot 56 failed for Drifter {d}: frames={standoffClip.Length}.");
+                    if (ReferenceEquals(standoffClip, rc.LoadDrifterIdleFrames(d)))
+                        throw new InvalidOperationException($"Slice 910 Block 17 slot 56 fell back to Idle for Drifter {d}.");
+                }
+                ArrayMesh[] cabinClip = rc.LoadDrifterStageAnimFrames(0, Wild3Map.SliceCutsceneAnimBaseSlot, map17, 906);
+                if (cabinClip.Length < 4 || ReferenceEquals(cabinClip, rc.LoadDrifterIdleFrames(0)))
+                    throw new InvalidOperationException($"Slice 906 Block 17 slot 56 failed for Virginia: frames={cabinClip.Length}.");
+            }
+
             GD.Print("STAGE_SCENE_CONTRACTS_OK: the colour table, the stage containers, the world map and the field the game enters read from the installed disc");
             GetTree().Quit(0);
         }
