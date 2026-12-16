@@ -4980,6 +4980,17 @@ public partial class BoundaryContracts : Node
                     || wLoaded29.Party[0].CopiedEnemyPowerIds.Count != 2
                     || wLoaded29.Party[0].CopiedEnemyPowerIds[1] != 201)
                     throw new InvalidOperationException("Save v29 Enemy Power / PersonalSkillAutoCategory roundtrip failed.");
+                wLoaded29.SetItemCount(Wild3ItemIds.HealBerry, 2);
+                wLoaded29.SetItemCount(Wild3ItemIds.Moonstone, 1);
+                wLoaded29.SetItemCount(Wild3ItemIds.DragonFossil, 3);
+                wLoaded29.ItemSortPriority = Wild3ItemCategory.Gear;
+                var sortedGear = wLoaded29.GetSortedHeldItemIds(256);
+                if (sortedGear.Count < 3 || sortedGear[0] != Wild3ItemIds.Moonstone)
+                    throw new InvalidOperationException($"ItemSortPriority=Gear did not prioritize Moonstone first (got {string.Join(",", sortedGear)}).");
+                wLoaded29.ItemSortPriority = Wild3ItemCategory.EventItems;
+                var sortedEv = wLoaded29.GetSortedHeldItemIds(256);
+                if (sortedEv[0] != Wild3ItemIds.DragonFossil)
+                    throw new InvalidOperationException($"ItemSortPriority=EventItems did not prioritize DragonFossil first (got {sortedEv[0]}).");
                 if (!wLoaded29.DeleteCopiedEnemyPowers(0) || wLoaded29.Party[0].HasCopiedEnemyPowers)
                     throw new InvalidOperationException("DeleteCopiedEnemyPowers did not clear CopiedEnemyPowerIds.");
             }

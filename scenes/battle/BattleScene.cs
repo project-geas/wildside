@@ -4199,6 +4199,16 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                 else if (_subMenuItems.Count > 0)
                 {
                     SubMenuEntry entry = _subMenuItems[_subMenuIndex];
+                    if (_uiMode == BattleUiMode.ForceSubMenu
+                        && entry.Kind is Wild3BattleCommandKind.Gatling or Wild3BattleCommandKind.LockOn
+                        && _activeMember >= 0 && _activeMember < _content.World.Party.Count
+                        && _content.World.Party[_activeMember].Bullets <= 0)
+                    {
+                        _logLabel.Text = RetailBattleNotice(9, "You need to reload!");
+                        PlayBattleUiSfx(Wild3Executable.UiErrorSfxId);
+                        GetViewport().SetInputAsHandled();
+                        return;
+                    }
                     if (entry.NeedsEnemyTarget && Battle.LivingEnemyCount > 1)
                     {
                         _pendingKind = entry.Kind;
@@ -4293,6 +4303,12 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
 
     private void OpenForceSubMenu(Wild3PartyMember actor)
     {
+        if (actor.Status.HasFlag(Wild3Status.Misery))
+        {
+            _logLabel.Text = RetailBattleNotice(2, "Heartbroken...");
+            PlayBattleUiSfx(Wild3Executable.UiErrorSfxId);
+            return;
+        }
         _subMenuItems.Clear();
         if (Battle is { } battle)
         {

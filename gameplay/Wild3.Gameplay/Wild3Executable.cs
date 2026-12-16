@@ -117,13 +117,30 @@ public readonly record struct Wild3MediumStatPercent(
 /// <c>0x2986FC..0x298734</c>): <c>+0x04</c> is the signed 32-bit Gella price (adjusted by <c>0x18CF00</c>, which
 /// caps at 9,999,999 and halves when item <c>0x9A</c> is held).
 /// </summary>
+/// <summary>Retail item sort category decoded from <c>SCUS_972.03 0x002E7A88</c> <see cref="Wild3ItemRecord.Flags0"/> (<c>0x14</c>=Consumables, <c>0x21</c>=Gear, <c>0x0A</c>=Event Items).</summary>
+public enum Wild3ItemCategory : byte
+{
+    Consumables = 0,
+    Gear = 1,
+    EventItems = 2,
+}
+
 public readonly record struct Wild3ItemRecord(
     byte Flags0,
     byte Flags1,
     ushort EffectId,
     int Price,
     uint Raw2,
-    uint Raw3);
+    uint Raw3)
+{
+    /// <summary>Retail Camp Item Sort category (<c>SCUS_972.03 0x002E358B..0x002E359C</c>) decoded from <see cref="Flags0"/>.</summary>
+    public Wild3ItemCategory Category => Flags0 switch
+    {
+        0x21 => Wild3ItemCategory.Gear,
+        0x0A => Wild3ItemCategory.EventItems,
+        _ => Wild3ItemCategory.Consumables,
+    };
+}
 
 /// <summary>
 /// One 4-byte Personal Skill record from <c>0x004DDBF0</c> (60 entries, read by <c>0x18ED30..0x18EDD4</c>):

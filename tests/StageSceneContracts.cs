@@ -3904,6 +3904,9 @@ public partial class StageSceneContracts : Node
                 if (!uiTabScene.DeleteCampEnemyPowers() || rc.World.Party[rc.World.ActiveLeaderIndex].HasCopiedEnemyPowers)
                     throw new InvalidOperationException("DeleteCampEnemyPowers did not clear copied Enemy Powers in Field Camp.");
                 rc.World.PersonalSkillAutoCategory = Wild3PersonalSkillAutoCategory.Average;
+                if (uiTabScene.CycleCampItemSort() != Wild3ItemCategory.Gear || uiTabScene.LastUiSfxId != Wild3Executable.UiConfirmSfxId)
+                    throw new InvalidOperationException("CycleCampItemSort did not switch to Gear with UiConfirmSfxId.");
+                rc.World.ItemSortPriority = Wild3ItemCategory.Consumables;
                 RemoveChild(uiTabScene);
                 uiTabScene.Free();
                 rc.World.ActiveLeaderIndex = 0;

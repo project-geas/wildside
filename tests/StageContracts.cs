@@ -2746,6 +2746,11 @@ public partial class StageContracts : Node
                 || executable.PersonalSkillAutoLabels[4] != "Status")
                 throw new InvalidOperationException("Retail Auto Battle / PS Auto-Allocate executable string tables (0x002E3594 / 0x002E2404 / 0x002E3610) failed.");
 
+            if (executable.ItemRecords[Wild3ItemIds.HealBerry].Category != Wild3ItemCategory.Consumables
+                || executable.ItemRecords[Wild3ItemIds.Moonstone].Category != Wild3ItemCategory.Gear
+                || executable.ItemRecords[Wild3ItemIds.DragonFossil].Category != Wild3ItemCategory.EventItems)
+                throw new InvalidOperationException("Retail 0x002E7A88 Flags0 item sort categories (Consumables/Gear/EventItems) mismatch.");
+
             GD.Print($"STAGE_CONTRACTS_OK: {stages.Count} stage modules and the event data header read from the installed disc; "
                 + $"{scriptHeaders.Count} script headers and {programGroups.Count} programs; "
                 + $"{eventData.Images.Count} stage images; the first holds {worldScript.Instructions.Count} instructions and {eventImage.Records.Count} records, {withText} of them with the game's own text; "

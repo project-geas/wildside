@@ -3617,7 +3617,17 @@ public partial class StageScene : Node3D
     }
 
     /// <summary>Clears copied Enemy Powers from the active Drifter in Field Camp Page 1 (retail <c>Delete Enemy Power</c>, <c>0x002E3608</c>).</summary>
-    public bool DeleteCampEnemyPowers()
+    /// <summary>Cycles the retail Camp Page 0 Item Sort priority (Consumables / Gear / Event Items, <c>0x002E358B..0x002E359C</c>).</summary>
+    public Wild3ItemCategory CycleCampItemSort()
+    {
+        Wild3ItemCategory next = _content.World.CycleItemSortPriority();
+        _campStatus = $"Items sorted by {next}.";
+        PlayRetailUiSfx(Wild3Executable.UiConfirmSfxId);
+        RefreshCampMenu();
+        return next;
+    }
+
+        public bool DeleteCampEnemyPowers()
     {
         int idx = Math.Clamp(_content.World.ActiveLeaderIndex, 0, Math.Max(0, _content.World.Party.Count - 1));
         if (!_content.World.DeleteCopiedEnemyPowers(idx))
@@ -4935,12 +4945,16 @@ public partial class StageScene : Node3D
             if (_content.Catalog is { } catalog)
             {
                 var held = new List<string>();
-                for (int i = 0; i < catalog.ItemNames.Count; i++)
+                foreach (int i in _content.World.GetSortedHeldItemIds(catalog.ItemNames.Count, _content.Executable?.ItemRecords))
                 {
                     int qty = _content.World.GetItemCount(i);
                     if (qty > 0 && catalog.ItemNames[i].Length > 0) held.Add($"{catalog.ItemNames[i]} x{qty}");
                 }
-                if (held.Count > 0) { lines.Add("------------------------------------------------------------------------"); lines.Add("Items: " + string.Join(", ", held)); }
+                if (held.Count > 0)
+                {
+                    lines.Add("------------------------------------------------------------------------");
+                    lines.Add($"Items [Sort:{_content.World.ItemSortPriority} - S]: " + string.Join(", ", held));
+                }
             }
             lines.Add("------------------------------------------------------------------------");
             lines.Add($"[O] Heal  [R1] Boost  [Sel] Row  [L1] Swap  [L2] Reload  [R2] Tent  [D] Duplicator  [Sq] Inn({_content.World.RetailInnCost()}G)");
@@ -5763,6 +5777,7 @@ public partial class StageScene : Node3D
             if (_campPage is 0 or 1 && @event.IsActionPressed("ps_up")) { _content.World.CycleLeader(-1); RefreshCampMenu(); GetViewport().SetInputAsHandled(); return; }
             if (_campPage is 0 or 1 && @event.IsActionPressed("ps_down")) { _content.World.CycleLeader(1); RefreshCampMenu(); GetViewport().SetInputAsHandled(); return; }
             if (_campPage == 0 && @event.IsActionPressed("ps_select")) { ToggleCampBackRow(); GetViewport().SetInputAsHandled(); return; }
+            if (_campPage == 0 && @event is InputEventKey { Pressed: true, Echo: false, Keycode: Key.S }) { CycleCampItemSort(); GetViewport().SetInputAsHandled(); return; }
             if (_campPage == 1 && @event.IsActionPressed("ps_select")) { CycleCampTertiaryMedium(); GetViewport().SetInputAsHandled(); return; }
             if (_campPage == 1 && @event is InputEventKey { Pressed: true, Echo: false } p1Key)
             {

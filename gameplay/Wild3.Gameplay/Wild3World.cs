@@ -2712,6 +2712,22 @@ public sealed class Wild3World(int valueCount)
         if (!TryGetPartyMember(memberIndex, out Wild3PartyMember m) || m.PsPoints <= 0) return null;
         if (category == Wild3PersonalSkillAutoCategory.Average)
             return LearnBalancedPersonalSkill(memberIndex);
+        if (personalSkills is { Count: >= 60 })
+        {
+            Wild3PersonalSkill? discBest = null;
+            int discMin = int.MaxValue;
+            foreach (Wild3PersonalSkill sk in Enum.GetValues<Wild3PersonalSkill>())
+            {
+                int recIdx = PersonalSkillRecordIndex(sk);
+                if (recIdx < 0 || recIdx >= personalSkills.Count) continue;
+                if (personalSkills[recIdx].Category != (byte)category) continue;
+                int r = GetPersonalSkillRank(memberIndex, sk);
+                if (r >= personalSkills[recIdx].MaxRank) continue;
+                if (r < discMin) { discMin = r; discBest = sk; }
+            }
+            if (discBest is { } picked && LearnPersonalSkill(memberIndex, picked, personalSkills))
+                return picked;
+        }
         ReadOnlySpan<Wild3PersonalSkill> order = category switch
         {
             Wild3PersonalSkillAutoCategory.Attack => [
@@ -2748,6 +2764,44 @@ public sealed class Wild3World(int valueCount)
         if (!TryGetPartyMember(memberIndex, out Wild3PartyMember m) || !m.HasCopiedEnemyPowers) return false;
         m.ClearCopiedEnemyPowers();
         return true;
+    }
+
+    /// <summary>Active retail Camp Item Sort priority (<c>SCUS_972.03 0x002E358B..0x002E359C</c>: Consumables, Gear, Event Items).</summary>
+    public Wild3ItemCategory ItemSortPriority { get; set; } = Wild3ItemCategory.Consumables;
+
+    /// <summary>Cycles <see cref="ItemSortPriority"/> (Consumables -&gt; Gear -&gt; Event Items -&gt; Consumables).</summary>
+    public Wild3ItemCategory CycleItemSortPriority()
+    {
+        ItemSortPriority = (Wild3ItemCategory)(((int)ItemSortPriority + 1) % 3);
+        return ItemSortPriority;
+    }
+
+    /// <summary>Classifies an item ID using retail <see cref="Wild3Executable.ItemRecords"/> (<c>0x002E7A88</c> <c>Flags0</c>), with range fallback when records are absent.</summary>
+    public static Wild3ItemCategory ClassifyItemCategory(int itemId, IReadOnlyList<Wild3ItemRecord>? itemRecords = null)
+    {
+        if (itemRecords is not null && itemId >= 0 && itemId < itemRecords.Count)
+            return itemRecords[itemId].Category;
+        if (itemId is >= 37 and <= 91) return Wild3ItemCategory.Gear;
+        if (itemId >= 128) return Wild3ItemCategory.EventItems;
+        return Wild3ItemCategory.Consumables;
+    }
+
+    /// <summary>Returns all held item IDs ordered by retail <see cref="ItemSortPriority"/> first, then remaining categories in ID order.</summary>
+    public List<int> GetSortedHeldItemIds(int maxItemCount, IReadOnlyList<Wild3ItemRecord>? itemRecords = null)
+    {
+        var held = new List<int>();
+        for (int i = 0; i < maxItemCount; i++)
+            if (GetItemCount(i) > 0) held.Add(i);
+        held.Sort((a, b) =>
+        {
+            Wild3ItemCategory ca = ClassifyItemCategory(a, itemRecords);
+            Wild3ItemCategory cb = ClassifyItemCategory(b, itemRecords);
+            int pa = ca == ItemSortPriority ? 0 : (1 + (int)ca);
+            int pb = cb == ItemSortPriority ? 0 : (1 + (int)cb);
+            int cmp = pa.CompareTo(pb);
+            return cmp != 0 ? cmp : a.CompareTo(b);
+        });
+        return held;
     }
 
     /// <summary>Spends 1 PS Point on <paramref name="memberIndex"/> to rank up <paramref name="skill"/>.</summary>
