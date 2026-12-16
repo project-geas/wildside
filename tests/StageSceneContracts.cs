@@ -2472,7 +2472,14 @@ public partial class StageSceneContracts : Node
             battleScene.StartEncounter(98, 120);
             if (battleScene.Battle is null || battleScene.Battle.Enemies.Count != 2)
                 throw new InvalidOperationException("BattleScene did not spawn multi-enemy formation (Gob + Critter).");
+            if (battleScene.HasVisibleEnemyStatusHalo(0))
+                throw new InvalidOperationException("Healthy enemy must not show 3D EnemyStatusHalo.");
+            battleScene.Battle.Enemies[0].Status |= Wild3Status.Poison;
             battleScene.CycleTarget(1);
+            if (!battleScene.HasVisibleEnemyStatusHalo(0))
+                throw new InvalidOperationException("Afflicted enemy did not show retail BTL/BTLANM.BIN Slot 9 3D EnemyStatusHalo.");
+            battleScene.Battle.Enemies[0].Status = Wild3Status.None;
+            battleScene.CycleTarget(0);
             if (battleScene.SelectedEnemy != 1)
                 throw new InvalidOperationException($"BattleScene.CycleTarget did not switch to enemy 1 (got {battleScene.SelectedEnemy}).");
             if (battleScene.AnalyzeSelectedEnemy() is not { Name: "Critter", MaxHp: 190 })

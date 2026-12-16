@@ -1666,6 +1666,8 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
     private readonly List<Wild3MonsterAnimClip> _enemyAnimClip = [];
     private readonly List<float> _enemyAnimTimer = [];
     private readonly List<Label3D> _enemyLabels3D = [];
+    private readonly List<Sprite3D> _enemyStatusHalos3D = [];
+    private readonly List<float> _enemyHaloHeights = [];
     private readonly List<Node3D> _partyDrifters3D = [];
     private readonly Wild3DrifterBattleClip[] _drifterClip = [Wild3DrifterBattleClip.Idle, Wild3DrifterBattleClip.Idle, Wild3DrifterBattleClip.Idle, Wild3DrifterBattleClip.Idle];
     private readonly float[] _drifterClipTimer = new float[4];
@@ -2044,6 +2046,8 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
     private Label? _crossDown;
     private Label? _crossLeft;
     public bool CrossCommandWheelVisible => _commandCross?.Visible ?? false;
+    public bool HasVisibleEnemyStatusHalo(int enemyIndex) =>
+        enemyIndex >= 0 && enemyIndex < _enemyStatusHalos3D.Count && _enemyStatusHalos3D[enemyIndex].Visible;
     private int _selectedCommand;
     private int _selectedArcanaIndex;
     private int _selectedForceArtIndex;
@@ -3058,6 +3062,10 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
         }
         foreach (Label3D oldL in _enemyLabels3D) oldL.QueueFree();
         _enemyLabels3D.Clear();
+        foreach (Sprite3D oldH in _enemyStatusHalos3D) oldH.QueueFree();
+        _enemyStatusHalos3D.Clear();
+        _enemyHaloHeights.Clear();
+        ImageTexture? enemyStatusSheetTex = _content.LoadBattleStatusIconSheet();
         bool any3D = false;
         for (int i = 0; i < monsterIds.Length; i++)
         {
@@ -3116,6 +3124,23 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
             };
             _enemyRoot3D.AddChild(eLbl);
             _enemyLabels3D.Add(eLbl);
+            float haloY = mesh3D is not null ? Math.Clamp(mesh3D.GetAabb().Size.Y * DiscModelScale + 1.4f, 6.0f, 18.0f) : 9.0f;
+            var eHalo = new Sprite3D
+            {
+                Name = $"EnemyStatusHalo{i}",
+                Texture = enemyStatusSheetTex ?? _content.LoadSysMark(Wild3SysArchive.EncounterMark, Colors.White),
+                RegionEnabled = enemyStatusSheetTex is not null,
+                RegionRect = new Rect2(0, 0, 64, 64),
+                PixelSize = enemyStatusSheetTex is not null ? 0.042f : 0.012f,
+                Position = new Vector3(baseEPos.X, haloY, baseEPos.Z),
+                Billboard = BaseMaterial3D.BillboardModeEnum.Enabled,
+                Shaded = false,
+                Transparent = true,
+                Visible = false,
+            };
+            _enemyRoot3D.AddChild(eHalo);
+            _enemyStatusHalos3D.Add(eHalo);
+            _enemyHaloHeights.Add(haloY);
         }
         _enemySprite.Texture = _content.LoadMonsterTexture(monsterIds[0]);
         _enemySprite.Visible = !any3D;
@@ -5712,6 +5737,30 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
         {
             Wild3Enemy enemy = battle.Enemies[i];
             if (i < _enemyMeshes3D.Count) _enemyMeshes3D[i].Visible = enemy.Alive || (i < _enemyAnimTimer.Count && _enemyAnimTimer[i] > 0f && _enemyAnimClip[i] == Wild3MonsterAnimClip.Death);
+            if (i < _enemyStatusHalos3D.Count)
+            {
+                Sprite3D eHalo = _enemyStatusHalos3D[i];
+                Wild3Status eSt = enemy.Status & ~Wild3Status.Fallen;
+                eHalo.Visible = enemy.Alive && eSt != Wild3Status.None && battle.Outcome == Wild3BattleOutcome.Ongoing && _summonTimer <= 0f;
+                if (eHalo.Visible)
+                {
+                    if (_statusIconBank is { } sBank && eHalo.RegionEnabled)
+                    {
+                        int seq = Wild3BattleEffectArchive.ResolveStatusIconSequence(eSt);
+                        (bool vis, _, IReadOnlyList<Wild3SpriteAnimQuad> quads) = sBank.SampleFrame(seq, 0);
+                        if (vis && quads.Count > 0)
+                        {
+                            Wild3SpriteAnimQuad q = quads[0];
+                            eHalo.RegionRect = new Rect2(q.U0, q.V0, Math.Max(1, q.U1 - q.U0), Math.Max(1, q.V1 - q.V0));
+                        }
+                        eHalo.Modulate = Colors.White;
+                    }
+                    else
+                    {
+                        eHalo.Modulate = new Color(0.92f, 0.86f, 1.0f, 0.88f);
+                    }
+                }
+            }
             int ePctInt = enemy.Alive ? (int)MathF.Ceiling(100f * enemy.Hp / Math.Max(1, enemy.MaxHp)) : 0;
             if (i < _enemyLabels3D.Count)
             {
@@ -6719,6 +6768,11 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                 _enemyMeshes3D[ei].Position = new Vector3(_cfEnemyPos[ei].X + cOff.X, fOff, _cfEnemyPos[ei].Z + cOff.Z);
                 if (ei < _enemyLabels3D.Count)
                     _enemyLabels3D[ei].Position = new Vector3(_cfEnemyPos[ei].X, 1.4f, _cfEnemyPos[ei].Z + 4.5f);
+                if (ei < _enemyStatusHalos3D.Count)
+                {
+                    float hy = ei < _enemyHaloHeights.Count ? _enemyHaloHeights[ei] : 9.0f;
+                    _enemyStatusHalos3D[ei].Position = new Vector3(_cfEnemyPos[ei].X, hy + MathF.Sin(_reticleBobTime * 3.8f + ei) * 0.25f, _cfEnemyPos[ei].Z);
+                }
                 if (ei == _selectedEnemy)
                 {
                     if (_targetReticle3D is { Visible: true })

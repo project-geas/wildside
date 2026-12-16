@@ -4627,6 +4627,85 @@ public partial class BoundaryContracts : Node
                     throw new InvalidOperationException($"Save v27 script party roster round-trip failed: {loaded27.GetScriptPartyRoster()}.");
             }
 
+            // Retail BTL/BTLMON.BIN sub-block 7 enemy vulnerability rates (PickpocketRate, FallenRate, AimDownRate, EvaDownRate,
+            // and all 9 status ailment rates + Curse doubling) and live incapacitated/Disease/Poison/Glass combat rules.
+            {
+                var wv = new Wild3World(32);
+                wv.Party.Add(new Wild3PartyMember("Virginia", 20, 400, 0, 30, 10) { Aim = 100, Fp = 100 });
+                var immuneFoe = new Wild3Enemy("Iron Guard", 400, 20, 5, 10, 10, eva: 50, stealItemId: Wild3ItemIds.HealBerry, stealRate: 100)
+                {
+                    PickpocketRate = 0,
+                    FallenRate = 0,
+                    AimDownRate = 0,
+                    EvaDownRate = 0,
+                    PoisonRate = 0,
+                    DiseaseRate = 0,
+                    ParalysisRate = 0,
+                    GlassRate = 0,
+                };
+                var vulnFoe = new Wild3Enemy("Soft Slime", 320, 20, 5, 10, 10, eva: 80, stealItemId: Wild3ItemIds.HealBerry, stealRate: 100)
+                {
+                    PickpocketRate = 100,
+                    FallenRate = 50,
+                    AimDownRate = 100,
+                    EvaDownRate = 100,
+                    PoisonRate = 100,
+                    DiseaseRate = 100,
+                    SleepRate = 100,
+                    ParalysisRate = 100,
+                    GlassRate = 100,
+                    AmnesiaRate = 100,
+                };
+                var bv = new Wild3Battle(1, wv, [immuneFoe, vulnFoe]);
+                if (bv.PartySteal(0, 0) != -1 || immuneFoe.Stolen)
+                    throw new InvalidOperationException("PickpocketRate == 0 must block stealing (SCUS_972.03 0x0020E4AC).");
+                if (bv.PartySteal(0, 1) != Wild3ItemIds.HealBerry || !vulnFoe.Stolen)
+                    throw new InvalidOperationException("PickpocketRate == 100 failed to steal from vulnerable enemy.");
+                if (Wild3Battle.RetailVanishChance(100, immuneFoe, isBoss: false) != 0)
+                    throw new InvalidOperationException("FallenRate == 0 must yield 0% Vanish chance (SCUS_972.03 0x002099DC).");
+                if (Wild3Battle.RetailVanishChance(100, vulnFoe, isBoss: false) != 50)
+                    throw new InvalidOperationException($"FallenRate == 50 expected 50% Vanish chance, got {Wild3Battle.RetailVanishChance(100, vulnFoe, false)}.");
+                vulnFoe.Cursed = true;
+                if (Wild3Battle.RetailVanishChance(100, vulnFoe, isBoss: false) != 100)
+                    throw new InvalidOperationException("Curse must double non-zero FallenRate (50% -> 100%) on Vanish.");
+                if (bv.PartyAimDownArcana(0, 0) || immuneFoe.AimHalved || !bv.PartyAimDownArcana(0, 1) || !vulnFoe.AimHalved)
+                    throw new InvalidOperationException("PartyAimDownArcana did not honor BTLMON.BIN AimDownRate.");
+                if (bv.PartyEvaDownArcana(0, 0) || immuneFoe.EvaHalved || !bv.PartyEvaDownArcana(0, 1) || !vulnFoe.EvaHalved)
+                    throw new InvalidOperationException("PartyEvaDownArcana did not honor BTLMON.BIN EvaDownRate.");
+                if (bv.TryInflictEnemyStatus(0, Wild3Status.Poison) || bv.TryInflictEnemyStatus(0, Wild3Status.Disease) || bv.TryInflictEnemyStatus(0, Wild3Status.Paralysis))
+                    throw new InvalidOperationException("TryInflictEnemyStatus must respect 0% BTLMON.BIN status rates.");
+                if (!bv.TryInflictEnemyStatus(1, Wild3Status.Sleep) || !vulnFoe.Asleep)
+                    throw new InvalidOperationException("TryInflictEnemyStatus(Sleep) failed to sync Wild3Enemy.Asleep.");
+                int hpBeforeSleepTurn = wv.Party[0].Hp;
+                if (bv.EnemyTakeTurn(1, 0) != 0 || wv.Party[0].Hp != hpBeforeSleepTurn)
+                    throw new InvalidOperationException("Sleeping enemy did not skip its turn in EnemyTakeTurn.");
+                if (!bv.TryInflictEnemyStatus(1, Wild3Status.Poison) || !bv.TryInflictEnemyStatus(1, Wild3Status.Disease))
+                    throw new InvalidOperationException("TryInflictEnemyStatus(Poison/Disease) failed on 100%-vulnerable enemy.");
+                int hpBeforePoison = vulnFoe.Hp;
+                bv.EnemyTakeTurn(1, 0);
+                int expectedPoisonDiseaseTick = Wild3Battle.RetailPoisonTickDamage(vulnFoe.MaxHp, hasDisease: true);
+                if (hpBeforePoison - vulnFoe.Hp != expectedPoisonDiseaseTick)
+                    throw new InvalidOperationException($"Poison+Disease enemy end-of-turn tick expected {expectedPoisonDiseaseTick}, got {hpBeforePoison - vulnFoe.Hp}.");
+                if (bv.EnemyRegenerate(1, 20) != 0)
+                    throw new InvalidOperationException("Diseased enemy must not heal via EnemyRegenerate.");
+                Wild3MonsterAiContext aiCtx = bv.BuildMonsterAiContext(1);
+                if (aiCtx.SelfHasStatusId?.Invoke(1) != true || aiCtx.SelfHasStatusId?.Invoke(2) != true || aiCtx.SelfHasStatusId?.Invoke(3) != true || aiCtx.AllyHasStatusId?.Invoke(2) != true)
+                    throw new InvalidOperationException("BuildMonsterAiContext SelfHasStatusId/AllyHasStatusId must report all retail enemy status IDs (Disease=1, Poison=2, Sleep=3).");
+                vulnFoe.SetElementAffinity(Wild3Element.Fire, Wild3Affinity.Absorb);
+                int hpBeforeAbsorb = vulnFoe.Hp;
+                bv.PartyArcana(0, 1, fpCost: 0, element: Wild3Element.Fire);
+                if (vulnFoe.Hp > hpBeforeAbsorb)
+                    throw new InvalidOperationException("Diseased enemy must not heal from elemental Absorb.");
+                string tags = bv.FormatEnemyStateTags(1);
+                if (!tags.Contains("[AIM-]") || !tags.Contains("[EVA-]") || !tags.Contains("[CURSE]") || !tags.Contains("[SLP]") || !tags.Contains("[PSN]") || !tags.Contains("[DIS]"))
+                    throw new InvalidOperationException($"FormatEnemyStateTags missing active enemy debuff/status tags: '{tags}'.");
+                if (!bv.TryInflictEnemyStatus(1, Wild3Status.Glass))
+                    throw new InvalidOperationException("TryInflictEnemyStatus(Glass) failed on 100%-vulnerable enemy.");
+                bv.PartyAttack(0, 1);
+                if (vulnFoe.Alive)
+                    throw new InvalidOperationException("Physical hit on Glass-afflicted enemy with 100% effective FallenRate did not shatter it.");
+            }
+
             GD.Print("BOUNDARY_CONTRACTS_OK: the script libraries name no engine type; the interpreter runs, budgets, calls and faults with the script address; the scanner lists the opcodes a program uses");
             GetTree().Quit(0);
         }
