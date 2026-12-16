@@ -279,6 +279,24 @@ public readonly record struct Wild3StageEnvironment(
     public bool HasFog => FogDivisor > 0;
 }
 
+/// <summary>One timed RGB keyframe inside a <c>STG/STGMAP.BIN</c> block 20 (<c>SCUS_972.03 0x0014C000..0x0014C440</c>) palette-cycling channel.</summary>
+public readonly record struct Wild3PaletteAnimKeyframe(byte DurationFrames, byte R, byte G, byte B);
+
+/// <summary>One animated logical palette color channel (<c>0..255</c>) inside a <c>STG/STGMAP.BIN</c> block 20 entry.</summary>
+public readonly record struct Wild3PaletteAnimChannel(
+    byte ColorIndex,
+    IReadOnlyList<Wild3PaletteAnimKeyframe> Keyframes,
+    int TotalFrames);
+
+/// <summary>
+/// One active stage texture palette-cycling binding decoded from <c>STG/STGMAP.BIN</c> block 0 (<c>0x005CE950</c>)
+/// and block 20 (<c>SCUS_972.03 0x00163050..0x00163114</c>).
+/// </summary>
+public readonly record struct Wild3StagePaletteAnim(
+    int TextureIndex,
+    int AnimId,
+    IReadOnlyList<Wild3PaletteAnimChannel> Channels);
+
 /// <summary>One timed keyframe inside a <c>STG/STGMAP.BIN</c> block 19 (<c>0x001E08E0</c>) facial/dynamic texture sequence.</summary>
 public readonly record struct Wild3DynamicTextureKeyframe(ushort DurationFrames, ushort TileIndex);
 
@@ -1725,6 +1743,184 @@ public sealed class Wild3Map
             for (int i = 0; i < scored.Count && result.Count < maxTextures; i++)
                 result.Add(scored[i].Tex);
         return result;
+    }
+
+    /// <summary>
+    /// Decodes all active stage palette-cycling animations in <paramref name="slice"/> from block 0
+    /// (<c>b0[0..63]</c> plus <c>b0[160] != 0xFF</c> default binding at <c>SCUS_972.03 0x0016308C</c>) and
+    /// block 20 (<c>0x0014C090..0x0014C158</c>, up to 48 channels per animated texture across 951/962 slices).
+    /// </summary>
+    public IReadOnlyList<Wild3StagePaletteAnim> StagePaletteAnimations(Wild3MapSlice slice)
+    {
+        if (slice.Blocks.Count <= 21) return [];
+        byte[] b0 = Block(slice, 0);
+        byte[] b20 = Block(slice, 20);
+        if (b0.Length < 164 || b20.Length < 16) return [];
+
+        int firstOff = (int)BinaryPrimitives.ReadUInt32LittleEndian(b20.AsSpan(0, 4));
+        if (firstOff < 4 || firstOff > b20.Length || (firstOff & 3) != 0) return [];
+        var entryOffsets = new List<int>(firstOff / 4);
+        for (int i = 0; i < firstOff; i += 4)
+        {
+            int o = (int)BinaryPrimitives.ReadUInt32LittleEndian(b20.AsSpan(i, 4));
+            if (o == 0) break;
+            if (o > 0 && o < b20.Length) entryOffsets.Add(o);
+        }
+        if (entryOffsets.Count == 0) return [];
+
+        Span<byte> animIds = stackalloc byte[64];
+        b0.AsSpan(0, 64).CopyTo(animIds);
+        if (b0[160] != 0xFF && b0[160] < 64)
+            animIds[b0[160]] = 1;
+
+        var parsedCache = new Dictionary<int, IReadOnlyList<Wild3PaletteAnimChannel>>();
+        var result = new List<Wild3StagePaletteAnim>();
+        for (int texIdx = 0; texIdx < 64; texIdx++)
+        {
+            int animId = animIds[texIdx];
+            if (animId < 1 || animId > entryOffsets.Count) continue;
+            if (!parsedCache.TryGetValue(animId, out IReadOnlyList<Wild3PaletteAnimChannel>? channels))
+            {
+                int pos = entryOffsets[animId - 1];
+                int chCount = Math.Min(48, (int)b20[pos++]);
+                var list = new List<Wild3PaletteAnimChannel>(chCount);
+                for (int c = 0; c < chCount; c++)
+                {
+                    if (pos + 2 > b20.Length) break;
+                    byte colorIndex = b20[pos];
+                    int stepCount = b20[pos + 1];
+                    pos += 2;
+                    if (stepCount <= 0 || pos + stepCount * 4 > b20.Length) break;
+                    var kfs = new Wild3PaletteAnimKeyframe[stepCount];
+                    int totalFrames = 0;
+                    for (int k = 0; k < stepCount; k++)
+                    {
+                        byte dur = b20[pos];
+                        byte r = b20[pos + 1];
+                        byte g = b20[pos + 2];
+                        byte b = b20[pos + 3];
+                        pos += 4;
+                        kfs[k] = new Wild3PaletteAnimKeyframe(dur, r, g, b);
+                        totalFrames += Math.Max(1, (int)dur);
+                    }
+                    list.Add(new Wild3PaletteAnimChannel(colorIndex, kfs, totalFrames));
+                }
+                channels = list;
+                parsedCache[animId] = channels;
+            }
+            if (channels.Count > 0)
+                result.Add(new Wild3StagePaletteAnim(texIdx, animId, channels));
+        }
+        return result;
+    }
+
+    /// <summary>
+    /// Samples the active keyframe index and RGB color of a <c>STG/STGMAP.BIN</c> block 20 palette channel at 60Hz
+    /// tick <paramref name="frameIndex"/> (<c>SCUS_972.03 0x0014C000</c>).
+    /// </summary>
+    public static (int StepIndex, byte R, byte G, byte B) SamplePaletteAnimChannel(Wild3PaletteAnimChannel channel, int frameIndex)
+    {
+        if (channel.Keyframes.Count == 0) return (0, 0, 0, 0);
+        int period = Math.Max(1, channel.TotalFrames);
+        int t = ((frameIndex % period) + period) % period;
+        for (int i = 0; i < channel.Keyframes.Count; i++)
+        {
+            Wild3PaletteAnimKeyframe kf = channel.Keyframes[i];
+            int dur = Math.Max(1, (int)kf.DurationFrames);
+            if (t < dur) return (i, kf.R, kf.G, kf.B);
+            t -= dur;
+        }
+        Wild3PaletteAnimKeyframe last = channel.Keyframes[^1];
+        return (channel.Keyframes.Count - 1, last.R, last.G, last.B);
+    }
+
+    /// <summary>
+    /// Reads one raw 8bpp indexed stage texture and its CSM1-unswizzled logical 256-color RGBA palette from
+    /// <c>STG/STGMAP.BIN</c> slice <paramref name="sliceIndex"/> for live 60Hz block 20 palette-cycling updates.
+    /// </summary>
+    public bool TryReadStageTextureIndexed(
+        int sliceIndex,
+        int textureIndex,
+        out int width,
+        out int height,
+        out byte[] rawIndices,
+        out byte[] logicalPaletteRgba)
+    {
+        width = 0; height = 0; rawIndices = []; logicalPaletteRgba = [];
+        if (sliceIndex < 0 || sliceIndex >= Slices.Count || textureIndex < 0) return false;
+        Wild3MapSlice slice = Slices[sliceIndex];
+        int texCount = slice.Blocks.Count - 22;
+        if (textureIndex >= texCount) return false;
+
+        long palOff = OffsetOf(slice, slice.Blocks[21]);
+        long palLen = BlockLength(slice, 21);
+        int palCount = (int)(palLen / 1024);
+        if (palOff < 0 || palCount <= 0) return false;
+
+        using var reader = new FileStream(Path, FileMode.Open, FileAccess.Read, FileShare.Read);
+        long tOff = OffsetOf(slice, slice.Blocks[22 + textureIndex]);
+        long tLen = BlockLength(slice, 22 + textureIndex);
+        if (!TryReadStageTexturePixels(reader, tOff, tLen, isLastBlock: textureIndex == texCount - 1, out width, out height, out rawIndices))
+            return false;
+
+        byte[] rawPal = new byte[1024];
+        reader.Seek(palOff + (long)(textureIndex % palCount) * 1024L, SeekOrigin.Begin);
+        int pr = 0;
+        while (pr < 1024)
+        {
+            int n = reader.Read(rawPal, pr, 1024 - pr);
+            if (n <= 0) break;
+            pr += n;
+        }
+        if (pr < 1024) return false;
+
+        logicalPaletteRgba = new byte[1024];
+        for (int ci = 0; ci < 256; ci++)
+        {
+            int srcCi = ci;
+            int blk = srcCi & 0x18;
+            if (blk == 0x08) srcCi += 8;
+            else if (blk == 0x10) srcCi -= 8;
+            logicalPaletteRgba[ci * 4] = rawPal[srcCi * 4];
+            logicalPaletteRgba[ci * 4 + 1] = rawPal[srcCi * 4 + 1];
+            logicalPaletteRgba[ci * 4 + 2] = rawPal[srcCi * 4 + 2];
+            logicalPaletteRgba[ci * 4 + 3] = 255;
+        }
+        return true;
+    }
+
+    /// <summary>
+    /// Applies block 20 palette-cycling channels at 60Hz <paramref name="frameIndex"/> onto a logical 256-color palette
+    /// and writes RGBA8 pixels into <paramref name="destinationRgba"/> (<c>SCUS_972.03 0x0014C3D0..0x0014C414</c>).
+    /// </summary>
+    public static void RenderStagePaletteAnimFrame(
+        ReadOnlySpan<byte> rawIndices,
+        ReadOnlySpan<byte> baseLogicalPaletteRgba,
+        Wild3StagePaletteAnim anim,
+        int frameIndex,
+        Span<byte> destinationRgba)
+    {
+        Span<byte> pal = stackalloc byte[1024];
+        baseLogicalPaletteRgba[..1024].CopyTo(pal);
+        for (int c = 0; c < anim.Channels.Count; c++)
+        {
+            Wild3PaletteAnimChannel ch = anim.Channels[c];
+            (_, byte r, byte g, byte b) = SamplePaletteAnimChannel(ch, frameIndex);
+            int p = ch.ColorIndex * 4;
+            pal[p] = r;
+            pal[p + 1] = g;
+            pal[p + 2] = b;
+        }
+        int count = Math.Min(rawIndices.Length, destinationRgba.Length / 4);
+        for (int i = 0; i < count; i++)
+        {
+            int p = rawIndices[i] * 4;
+            int dst = i * 4;
+            destinationRgba[dst] = pal[p];
+            destinationRgba[dst + 1] = pal[p + 1];
+            destinationRgba[dst + 2] = pal[p + 2];
+            destinationRgba[dst + 3] = pal[p + 3];
+        }
     }
 
     /// <summary>

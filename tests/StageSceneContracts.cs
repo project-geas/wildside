@@ -425,7 +425,9 @@ public partial class StageSceneContracts : Node
                 if (!nameEntered)
                     throw new InvalidOperationException("D50's script never opened Enter Name (subsystem 0) after the Character Selection, as retail does.");
                 await Frames(10);
-                GD.Print($"NEWGAME_SCRIPT_PROLOGUE: stage={ngScene.StageName} slice={ngScene.StageSlice} party={ngContent.World.Party.Count}");
+                GD.Print($"NEWGAME_SCRIPT_PROLOGUE: stage={ngScene.StageName} slice={ngScene.StageSlice} party={ngContent.World.Party.Count} palAnims={ngScene.ActiveStagePaletteAnimCount}");
+                if (ngScene.ActiveStagePaletteAnimCount < 1)
+                    throw new InvalidOperationException($"Expected active Block 20 palette-cycling animations in d01.bin slice {ngScene.StageSlice}, got {ngScene.ActiveStagePaletteAnimCount}.");
                 // room 7's cutscene ends with Virginia where its warp stood her, the north door (328, -70, 525), and the
                 // field's camera on her from above, as the longplay's field opens (577 s)
                 await Frames(20);

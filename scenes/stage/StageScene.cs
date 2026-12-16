@@ -1247,6 +1247,7 @@ public partial class StageScene : Node3D
                 var img = Image.CreateFromData(st.Width, st.Height, false, Image.Format.Rgba8, st.RgbaPixels);
                 fieldTextures[$"stage_tex_{st.Index}"] = ImageTexture.CreateFromImage(img);
             }
+            AttachStagePaletteAnimations(StageSlice, fieldTextures);
             IReadOnlyList<Wild3StageTexture> ranked = _map.DecodeStageTextures(StageSlice, 1);
             if (ranked.Count > 0 && fieldTextures.ContainsKey($"stage_tex_{ranked[0].Index}"))
                 groundTexKey = $"stage_tex_{ranked[0].Index}";
@@ -6152,6 +6153,7 @@ public partial class StageScene : Node3D
 
     public override void _ExitTree()
     {
+        ClearStagePaletteAnimations();
         _audio?.StopMusic();
         _bustTextures.Clear();
     }

@@ -597,7 +597,41 @@ public partial class MapContracts : Node
                     throw new InvalidOperationException($"Expected 44/44 Horseback clips, got {hbDecoded}.");
             }
 
-            GD.Print($"MAP_CONTRACTS_OK: {map.Slices.Count} map slices ({tintedSlices} char-tinted, {objectTintedSlices} obj-tinted, {screenTintedSlices} screen-tinted, {fogSlices} fog, {yawSlices} yaw-angled, {floorSlices} floor-numbered, {blk17ValidTracks} blk17-anims, {blk19Slots} blk19-sheets), 44 horseback clips, the world map's {cells.Count} cells, {descriptors.Count} stage descriptors, {objects.Count} objects, {withCells} slices with cells and {withMesh} meshes read from the installed disc");
+            // Retail STG/STGMAP.BIN Block 20 live 60Hz stage palette-cycling animations (SCUS_972.03 0x00163050..0x0014C440):
+            // 951/962 slices with active texture bindings, 985 texture bindings, 20,135 channels, 222,759 keyframes.
+            int blk20Slices = 0, blk20Bindings = 0, blk20Channels = 0, blk20Kfs = 0;
+            foreach (Wild3MapSlice s in map.Slices)
+            {
+                IReadOnlyList<Wild3StagePaletteAnim> panims = map.StagePaletteAnimations(s);
+                if (panims.Count > 0) blk20Slices++;
+                blk20Bindings += panims.Count;
+                foreach (Wild3StagePaletteAnim pa in panims)
+                {
+                    blk20Channels += pa.Channels.Count;
+                    foreach (Wild3PaletteAnimChannel ch in pa.Channels)
+                        blk20Kfs += ch.Keyframes.Count;
+                }
+            }
+            if (blk20Slices != 951 || blk20Bindings != 985 || blk20Channels < 19000 || blk20Kfs < 200000)
+                throw new InvalidOperationException($"STG/STGMAP.BIN Block 20 mismatch: slices={blk20Slices} bindings={blk20Bindings} ch={blk20Channels} kfs={blk20Kfs}.");
+            // Verify Gob's Hideout room 7 (slice 7, tex 11) renders distinct animated RGBA frames at 60Hz.
+            IReadOnlyList<Wild3StagePaletteAnim> s7Anims = map.StagePaletteAnimations(map.Slices[7]);
+            if (s7Anims.Count != 1 || s7Anims[0].TextureIndex != 11
+                || !map.TryReadStageTextureIndexed(7, 11, out int s7W, out int s7H, out byte[] s7Raw, out byte[] s7Pal))
+                throw new InvalidOperationException("Slice 7 Block 20 palette-cycling texture 11 failed to decode.");
+            if (s7Anims[0].Channels.Count != 21 || s7Anims[0].Channels[0].ColorIndex != 2 || s7Anims[0].Channels[0].Keyframes.Count != 11)
+                throw new InvalidOperationException($"Slice 7 Block 20 header mismatch: ch={s7Anims[0].Channels.Count}.");
+            var sample0 = Wild3Map.SamplePaletteAnimChannel(s7Anims[0].Channels[0], 0);
+            var sample58 = Wild3Map.SamplePaletteAnimChannel(s7Anims[0].Channels[0], 58);
+            if (sample0 != (0, 0x80, 0x80, 0x80) || sample58 != (5, 0xF8, 0xF8, 0xF8))
+                throw new InvalidOperationException($"Slice 7 Block 20 glint timeline mismatch: f0={sample0} f58={sample58}.");
+            byte[] f0 = new byte[s7W * s7H * 4], f58 = new byte[s7W * s7H * 4];
+            Wild3Map.RenderStagePaletteAnimFrame(s7Raw, s7Pal, s7Anims[0], 0, f0);
+            Wild3Map.RenderStagePaletteAnimFrame(s7Raw, s7Pal, s7Anims[0], 58, f58);
+            if (f0.AsSpan().SequenceEqual(f58))
+                throw new InvalidOperationException("Slice 7 Block 20 palette-cycling frame 0 and peak frame 58 produced identical pixels.");
+
+            GD.Print($"MAP_CONTRACTS_OK: {map.Slices.Count} map slices ({tintedSlices} char-tinted, {objectTintedSlices} obj-tinted, {screenTintedSlices} screen-tinted, {fogSlices} fog, {yawSlices} yaw-angled, {floorSlices} floor-numbered, {blk17ValidTracks} blk17-anims, {blk19Slots} blk19-sheets, {blk20Slices} blk20-pal-anims), 44 horseback clips, the world map's {cells.Count} cells, {descriptors.Count} stage descriptors, {objects.Count} objects, {withCells} slices with cells and {withMesh} meshes read from the installed disc");
             GetTree().Quit(0);
         }
         catch (Exception error)
