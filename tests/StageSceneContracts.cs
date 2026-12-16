@@ -3272,6 +3272,41 @@ public partial class StageSceneContracts : Node
             battleScene._UnhandledInput(new InputEventAction { Action = "ps_cross", Pressed = true });
             if (!battleScene.EnemyPanelText.Contains("Fire", StringComparison.Ordinal) || !battleScene.EnemyPanelText.Contains("Ice", StringComparison.Ordinal))
                 throw new InvalidOperationException($"BattleScene Analyzed enemy panel did not include multi-element affinities: '{battleScene.EnemyPanelText}'.");
+            // Interactive BattleScene MysticItemSubMenu (Virginia) & ExtensionArcanaSubMenu (Gallows):
+            content.World.SetItemCount(Wild3ItemIds.HealBerry, 3);
+            content.World.SetItemCount(Wild3ItemIds.LuckyCard, 2);
+            content.World.EquipMediumSlot(3, 0, 0);
+            battleScene.StartEncounter(98, 98);
+            content.World.Party[0].Fp = 60;
+            content.World.Party[3].Fp = 80;
+            battleScene._UnhandledInput(new InputEventAction { Action = "ps_circle", Pressed = true }); // Level 1 Fight Cross
+            battleScene._UnhandledInput(new InputEventAction { Action = "ps_left", Pressed = true });   // Left = Force (cell 4)
+            battleScene._UnhandledInput(new InputEventAction { Action = "ps_circle", Pressed = true }); // Open ForceSubMenu (entry 0 = Mystic for Virginia)
+            if (battleScene.ActiveBattleUiModeName != "ForceSubMenu")
+                throw new InvalidOperationException($"Expected ForceSubMenu for Virginia, got {battleScene.ActiveBattleUiModeName}.");
+            battleScene._UnhandledInput(new InputEventAction { Action = "ps_circle", Pressed = true }); // Mystic -> MysticItemSubMenu
+            if (battleScene.ActiveBattleUiModeName != "MysticItemSubMenu" || battleScene.SubMenuItemCount < 2)
+                throw new InvalidOperationException($"Expected MysticItemSubMenu with >=2 items for Virginia, got mode={battleScene.ActiveBattleUiModeName}, count={battleScene.SubMenuItemCount}.");
+            battleScene._UnhandledInput(new InputEventAction { Action = "ps_cross", Pressed = true });  // Cross returns to ForceSubMenu
+            if (battleScene.ActiveBattleUiModeName != "ForceSubMenu")
+                throw new InvalidOperationException($"Cross in MysticItemSubMenu should return to ForceSubMenu, got {battleScene.ActiveBattleUiModeName}.");
+            battleScene._UnhandledInput(new InputEventAction { Action = "ps_circle", Pressed = true }); // Re-enter MysticItemSubMenu
+            battleScene._UnhandledInput(new InputEventAction { Action = "ps_circle", Pressed = true }); // Queue Mystic item for Virginia
+            // Advance Jet (1) and Clive (2) with Defend so Gallows (3) is active, then open ExtensionArcanaSubMenu
+            battleScene.QueueInteractiveCommand(Wild3BattleCommandKind.Guard, 0, 0); // Jet
+            battleScene.QueueInteractiveCommand(Wild3BattleCommandKind.Guard, 0, 0); // Clive
+            battleScene._UnhandledInput(new InputEventAction { Action = "ps_left", Pressed = true });   // Left = Force for Gallows
+            battleScene._UnhandledInput(new InputEventAction { Action = "ps_circle", Pressed = true }); // ForceSubMenu (entry 0 = Extension for Gallows)
+            battleScene._UnhandledInput(new InputEventAction { Action = "ps_circle", Pressed = true }); // Extension -> ExtensionArcanaSubMenu
+            if (battleScene.ActiveBattleUiModeName != "ExtensionArcanaSubMenu" || battleScene.SubMenuItemCount < 1)
+                throw new InvalidOperationException($"Expected ExtensionArcanaSubMenu for Gallows, got mode={battleScene.ActiveBattleUiModeName}, count={battleScene.SubMenuItemCount}.");
+            battleScene._UnhandledInput(new InputEventAction { Action = "ps_cross", Pressed = true });  // Cross returns to ForceSubMenu
+            if (battleScene.ActiveBattleUiModeName != "ForceSubMenu")
+                throw new InvalidOperationException($"Cross in ExtensionArcanaSubMenu should return to ForceSubMenu, got {battleScene.ActiveBattleUiModeName}.");
+            battleScene._UnhandledInput(new InputEventAction { Action = "ps_circle", Pressed = true }); // Re-enter ExtensionArcanaSubMenu
+            battleScene._UnhandledInput(new InputEventAction { Action = "ps_circle", Pressed = true }); // Queue Extension spell 0 -> launches animated round!
+            if (!battleScene.IsExecutingRound)
+                throw new InvalidOperationException("Queueing Gallows's Extension Arcana as 4th party member did not start animated round execution.");
             // System Window live settings parity: BattleCommandFixed (direct jump vs Neutral center-return) & CursorMemory (per-Drifter cell recall).
             battleScene.StartEncounter(98, 98);
             content.World.BattleCommandFixed = true;

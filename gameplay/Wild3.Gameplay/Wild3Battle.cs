@@ -348,6 +348,7 @@ public sealed class Wild3Battle
     private readonly HashSet<int> _accelerated = [];
     private readonly HashSet<int> _hasted = [];
     private readonly HashSet<int> _hyper = [];
+    public bool IsMemberHyper(int memberIndex) => _hyper.Contains(memberIndex);
     private readonly HashSet<int> _fullGuarding = [];
     private readonly HashSet<int> _inspired = [];
     private readonly HashSet<int> _reflecting = [];
@@ -762,8 +763,17 @@ public sealed class Wild3Battle
                     }
                     case Wild3BattleCommandKind.Extension:
                     {
-                        int dmg = PartyExtension(turnActor.Index, cmd.Param > 0 ? cmd.Param : 25);
-                        if (dmg > 0) roundLog.Add($"{actor.Name} cast {skillLabel("Extension")} for {dmg} total damage!");
+                        IReadOnlyList<Wild3ArcanaSpell> spells = Wild3Catalog.ResolveMemberArcana(actor);
+                        if (spells.Count > 0 && cmd.Param >= 0 && cmd.Param < spells.Count)
+                        {
+                            Wild3ArcanaOutcome res = ExecuteArcanaSpell(turnActor.Index, spells[cmd.Param], enemyTarget, extension: true);
+                            if (res.Succeeded) roundLog.Add(res.Summary);
+                        }
+                        else
+                        {
+                            int dmg = PartyExtension(turnActor.Index, cmd.Param > 0 ? cmd.Param : ExtensionForceFpCost);
+                            if (dmg > 0) roundLog.Add($"{actor.Name} cast {skillLabel("Extension")} for {dmg} total damage!");
+                        }
                         break;
                     }
                     case Wild3BattleCommandKind.Accelerator:
@@ -2214,7 +2224,26 @@ public sealed class Wild3Battle
         return -1;
     }
 
-    /// <summary>Wild Arms 3 Force Ability — Mystic: spends 25 FP and 1 healing berry, Revive Fruit, or status remedy to affect the entire party.</summary>
+    /// <summary>Retail Force Level 1 FP cost for Gallows's <c>Extension</c> (<c>SCUS_972.03 0x002E4B3F</c>).</summary>
+    public const int ExtensionForceFpCost = 25;
+
+    /// <summary>Returns whether <paramref name="itemId"/> is a retail Mystic-compatible battle item (berries, Revive Fruit, Ambrosia, Carrots, Lucky/Gella Cards, status remedies, or Elemental Gems).</summary>
+    public static bool IsMysticItem(int itemId) =>
+        itemId is Wild3ItemIds.ReviveFruit or Wild3ItemIds.MiniCarrot or Wild3ItemIds.FullCarrot
+            or Wild3ItemIds.LuckyCard or Wild3ItemIds.GellaCard or Wild3ItemIds.Ambrosia
+        || ResolveElementalGemElement(itemId) != Wild3Element.None
+        || Wild3World.ResolveStatusCureMask(itemId) != Wild3Status.None
+        || RetailBerryHeal(itemId, 0) > 0;
+
+    /// <summary>Computes the retail FP cost for casting <paramref name="spell"/> under Gallows's <c>Extension</c> Force Ability (<c>25 + ResolveArcanaCost</c>).</summary>
+    public int ResolveExtensionArcanaCost(int memberIndex, Wild3ArcanaSpell spell)
+    {
+        Wild3ActionRecord? retailAction = GetActionRecord(Wild3Catalog.ArcanaActionId(spell.Kind));
+        int baseFp = retailAction is { FpMin: > 0 } ? retailAction.Value.FpMin : spell.FpCost;
+        return ExtensionForceFpCost + ResolveArcanaCost(memberIndex, baseFp);
+    }
+
+    /// <summary>Wild Arms 3 Force Ability — Mystic: spends 25 FP and 1 healing berry, Revive Fruit, Ambrosia, Carrot, Lucky/Gella Card, status remedy, or Elemental Gem across all targets.</summary>
     public int PartyMystic(int memberIndex, int itemId = 0, int fpCost = 25)
     {
         if (!TryResolvePartyMember(memberIndex, out Wild3PartyMember actor, fpCost)) return 0;
@@ -2341,7 +2370,7 @@ public sealed class Wild3Battle
         {
             if (member.Hp <= 0) continue;
             if (member.Status.HasFlag(Wild3Status.Disease) && itemId != Wild3ItemIds.Nectar) continue;
-            if (itemId == Wild3ItemIds.Nectar) member.Status = Wild3Status.None;
+            if (itemId == Wild3ItemIds.Nectar) { member.Status = Wild3Status.None; member.KoCount = 0; }
             int before = member.Hp;
             member.Hp = Math.Min(member.MaxHp, member.Hp + heal);
             totalHealed += member.Hp - before;
@@ -4838,9 +4867,15 @@ public sealed class Wild3Battle
             return best;
         }
 
+        if (actor.Status.HasFlag(Wild3Status.Amnesia))
+            return new Wild3ArcanaOutcome(false, 0, spell.TargetsAlly, $"{actor.Name} cannot cast Arcana while afflicted with Amnesia!");
+
         Wild3ActionRecord? retailAction = GetActionRecord(Wild3Catalog.ArcanaActionId(spell.Kind));
         int fpCost = retailAction is { FpMin: > 0 } ? retailAction.Value.FpMin : spell.FpCost;
         int spellPower = retailAction is { Power: > 0 } ? retailAction.Value.Power : ArcanaPower;
+
+        if (extension)
+            return ExecuteExtendedArcanaSpell(memberIndex, spell, enemyIndex, fpCost, spellPower);
 
         switch (spell.Kind)
         {
@@ -4853,9 +4888,7 @@ public sealed class Wild3Battle
             case Wild3ArcanaKind.Spectre:
             case Wild3ArcanaKind.DarkMatter:
             {
-                int dmg = extension && LivingEnemyCount >= 2 && actor.Fp >= 50
-                    ? PartyExtension(memberIndex, 50)
-                    : PartyArcana(memberIndex, enemyIndex, fpCost, spell.Element, spellPower);
+                int dmg = PartyArcana(memberIndex, enemyIndex, fpCost, spell.Element, spellPower);
                 if (dmg <= 0 && LastElementalAffinity is Wild3Affinity.Null or Wild3Affinity.Absorb)
                 {
                     string aff = LastElementalAffinity == Wild3Affinity.Absorb ? "ABSORBED!" : "IMMUNE!";
@@ -5076,9 +5109,12 @@ public sealed class Wild3Battle
                     : new Wild3ArcanaOutcome(false, 0, true, $"{spell.Name} unavailable (active or needs {fpCost} FP)!");
             }
             case Wild3ArcanaKind.Hyper:
-                return PartyHyper(memberIndex, fpCost)
-                    ? new Wild3ArcanaOutcome(true, 0, true, $"{actor.Name} casts {spell.Name} (ATT 2x)!")
+            {
+                int target = allyIndex >= 0 && allyIndex < World.Party.Count ? allyIndex : memberIndex;
+                return PartyHyper(memberIndex, target, fpCost)
+                    ? new Wild3ArcanaOutcome(true, 0, true, $"{actor.Name} casts {spell.Name} on {World.Party[target].Name} (ATT 2x)!")
                     : new Wild3ArcanaOutcome(false, 0, true, $"{spell.Name} unavailable (active or needs {fpCost} FP)!");
+            }
             case Wild3ArcanaKind.ArcImpulse:
             {
                 int dmg = PartyArcImpulse(memberIndex, enemyIndex, fpCost);
@@ -5131,6 +5167,255 @@ public sealed class Wild3Battle
         }
     }
 
+    private Wild3ArcanaOutcome ExecuteExtendedArcanaSpell(int memberIndex, Wild3ArcanaSpell spell, int enemyIndex, int fpCost, int spellPower)
+    {
+        Wild3PartyMember actor = World.Party[memberIndex];
+        if (actor.Status.HasFlag(Wild3Status.Misery))
+            return new Wild3ArcanaOutcome(false, 0, spell.TargetsAlly, $"{actor.Name} cannot use Extension while afflicted with Misery!");
+        int totalExtCost = ExtensionForceFpCost + ResolveArcanaCost(memberIndex, fpCost);
+        if (!TryResolvePartyMember(memberIndex, out _, totalExtCost))
+            return new Wild3ArcanaOutcome(false, 0, spell.TargetsAlly, $"{actor.Name} needs {totalExtCost} FP for Extension {spell.Name} (has {actor.Fp} FP)!");
+
+        int turnBefore = Turn;
+        switch (spell.Kind)
+        {
+            case Wild3ArcanaKind.Cremate:
+            case Wild3ArcanaKind.Refrigerate:
+            case Wild3ArcanaKind.Vortex:
+            case Wild3ArcanaKind.Pressure:
+            case Wild3ArcanaKind.Petrify:
+            case Wild3ArcanaKind.Inspire:
+            case Wild3ArcanaKind.Spectre:
+            case Wild3ArcanaKind.DarkMatter:
+            {
+                if (LivingEnemyCount <= 0)
+                    return new Wild3ArcanaOutcome(false, 0, false, $"No targets for Extension {spell.Name}.");
+                int totalDmg = 0;
+                int hits = 0;
+                Wild3Affinity bestAff = Wild3Affinity.Normal;
+                for (int ei = 0; ei < Enemies.Count; ei++)
+                {
+                    if (!Enemies[ei].Alive || Outcome != Wild3BattleOutcome.Ongoing) continue;
+                    int d = PartyArcana(memberIndex, ei, fpCost: 0, element: spell.Element, power: spellPower);
+                    totalDmg += d;
+                    hits++;
+                    if (LastElementalAffinity == Wild3Affinity.Weak) bestAff = Wild3Affinity.Weak;
+                    else if (bestAff == Wild3Affinity.Normal && LastElementalAffinity != Wild3Affinity.Normal) bestAff = LastElementalAffinity;
+                }
+                if (hits == 0)
+                    return new Wild3ArcanaOutcome(false, 0, false, $"No targets for Extension {spell.Name}.");
+                actor.Fp -= totalExtCost;
+                Turn = turnBefore + 1;
+                LastElementalAffinity = bestAff;
+                if (totalDmg <= 0 && bestAff is Wild3Affinity.Null or Wild3Affinity.Absorb)
+                {
+                    string aff = bestAff == Wild3Affinity.Absorb ? "ABSORBED!" : "IMMUNE!";
+                    return new Wild3ArcanaOutcome(true, 0, false, $"{actor.Name}'s Extension {spell.Name} was {aff}");
+                }
+                string affTag = bestAff == Wild3Affinity.Weak ? " WEAK!" : bestAff == Wild3Affinity.Resist ? " RESIST" : "";
+                return new Wild3ArcanaOutcome(true, totalDmg, false, $"{actor.Name} casts Extension {spell.Name} ({spell.Element}) for {totalDmg}{affTag}!");
+            }
+            case Wild3ArcanaKind.Heal:
+            {
+                int totalHealed = 0;
+                for (int i = 0; i < World.Party.Count; i++)
+                    totalHealed += PartyHealArcana(memberIndex, i, fpCost: 0);
+                if (totalHealed <= 0)
+                    return new Wild3ArcanaOutcome(false, 0, true, $"Extension {spell.Name} has no injured allies to heal!");
+                actor.Fp -= totalExtCost;
+                Turn = turnBefore + 1;
+                return new Wild3ArcanaOutcome(true, totalHealed, true, $"{actor.Name} casts Extension {spell.Name} on all allies (+{totalHealed} total HP)!");
+            }
+            case Wild3ArcanaKind.Revive:
+            {
+                int revived = 0, totalHp = 0;
+                for (int i = 0; i < World.Party.Count; i++)
+                {
+                    if (PartyReviveArcana(memberIndex, i, fpCost: 0)) { revived++; totalHp += World.Party[i].Hp; }
+                }
+                if (revived <= 0)
+                    return new Wild3ArcanaOutcome(false, 0, true, $"Extension {spell.Name} needs a fallen ally!");
+                actor.Fp -= totalExtCost;
+                Turn = turnBefore + 1;
+                return new Wild3ArcanaOutcome(true, totalHp, true, $"{actor.Name} casts Extension {spell.Name} (revived {revived} allies)!");
+            }
+            case Wild3ArcanaKind.Clearance:
+            {
+                int cured = 0;
+                for (int i = 0; i < World.Party.Count; i++)
+                    if (PartyRemedyArcana(memberIndex, i, fpCost: 0)) cured++;
+                if (cured <= 0)
+                    return new Wild3ArcanaOutcome(false, 0, true, $"Extension {spell.Name} needs an afflicted ally!");
+                actor.Fp -= totalExtCost;
+                Turn = turnBefore + 1;
+                return new Wild3ArcanaOutcome(true, cured, true, $"{actor.Name} casts Extension {spell.Name} (cured {cured} allies)!");
+            }
+            case Wild3ArcanaKind.Protect:
+            case Wild3ArcanaKind.Shield:
+            {
+                bool ok = spell.Kind == Wild3ArcanaKind.Protect
+                    ? PartyProtectArcana(memberIndex, fpCost: 0)
+                    : PartyShieldArcana(memberIndex, fpCost: 0);
+                if (!ok)
+                    return new Wild3ArcanaOutcome(false, 0, true, $"Extension {spell.Name} unavailable (already active)!");
+                actor.Fp -= totalExtCost;
+                Turn = turnBefore + 1;
+                string tag = spell.Kind == Wild3ArcanaKind.Protect ? "Party DFP Up" : "Party MGR Up";
+                return new Wild3ArcanaOutcome(true, 0, true, $"{actor.Name} casts Extension {spell.Name} ({tag})!");
+            }
+            case Wild3ArcanaKind.Quicken:
+            case Wild3ArcanaKind.Reflect:
+            case Wild3ArcanaKind.Valiant:
+            case Wild3ArcanaKind.Turbulence:
+            case Wild3ArcanaKind.Lucky:
+            case Wild3ArcanaKind.StatusLock:
+            case Wild3ArcanaKind.Distortion:
+            case Wild3ArcanaKind.Hyper:
+            case Wild3ArcanaKind.Attachment:
+            case Wild3ArcanaKind.Permanence:
+            {
+                int applied = 0;
+                int totalBarrier = 0;
+                Wild3Element attElem = spell.Element != Wild3Element.None ? spell.Element : Wild3Element.Fire;
+                for (int i = 0; i < World.Party.Count; i++)
+                {
+                    bool ok = spell.Kind switch
+                    {
+                        Wild3ArcanaKind.Quicken => PartyQuickArcana(memberIndex, i, fpCost: 0),
+                        Wild3ArcanaKind.Reflect => PartyReflectArcana(memberIndex, i, fpCost: 0),
+                        Wild3ArcanaKind.Valiant => PartyValiantBuffArcana(memberIndex, i, fpCost: 0),
+                        Wild3ArcanaKind.Turbulence => PartyTurbulenceArcana(memberIndex, i, fpCost: 0),
+                        Wild3ArcanaKind.Lucky => PartyLuckUpArcana(memberIndex, i, fpCost: 0),
+                        Wild3ArcanaKind.StatusLock => PartyStatusLockArcana(memberIndex, i, fpCost: 0),
+                        Wild3ArcanaKind.Distortion => PartyDistortionArcana(memberIndex, i, fpCost: 0),
+                        Wild3ArcanaKind.Hyper => PartyHyper(memberIndex, i, fpCost: 0),
+                        Wild3ArcanaKind.Attachment => PartyAttachmentArcana(memberIndex, i, attElem, fpCost: 0),
+                        Wild3ArcanaKind.Permanence => PartyPermanenceArcana(memberIndex, i, fpCost: 0),
+                        _ => false,
+                    };
+                    if (ok)
+                    {
+                        applied++;
+                        if (spell.Kind == Wild3ArcanaKind.Distortion) totalBarrier += GetBarrierHp(i);
+                    }
+                }
+                if (applied <= 0)
+                    return new Wild3ArcanaOutcome(false, 0, true, $"Extension {spell.Name} unavailable (already active)!");
+                actor.Fp -= totalExtCost;
+                Turn = turnBefore + 1;
+                return new Wild3ArcanaOutcome(true, totalBarrier, true, $"{actor.Name} casts Extension {spell.Name} on all allies ({applied})!");
+            }
+            case Wild3ArcanaKind.Analyze:
+            {
+                int analyzed = 0;
+                for (int ei = 0; ei < Enemies.Count; ei++)
+                {
+                    if (!Enemies[ei].Alive) continue;
+                    if (AnalyzeEnemy(ei) is not null) analyzed++;
+                }
+                if (analyzed <= 0)
+                    return new Wild3ArcanaOutcome(false, 0, false, $"No targets for Extension {spell.Name}.");
+                actor.Fp -= totalExtCost;
+                Turn = turnBefore + 1;
+                return new Wild3ArcanaOutcome(true, 0, false, $"{actor.Name} casts Extension {spell.Name} (analyzed {analyzed} foes)!");
+            }
+            case Wild3ArcanaKind.Fragile:
+            case Wild3ArcanaKind.FeebleMind:
+            case Wild3ArcanaKind.Slow:
+            case Wild3ArcanaKind.Eraser:
+            case Wild3ArcanaKind.Sleep:
+            case Wild3ArcanaKind.Vanish:
+            case Wild3ArcanaKind.Weaken:
+            case Wild3ArcanaKind.Requiem:
+            case Wild3ArcanaKind.Curse:
+            {
+                int applied = 0;
+                Wild3Element weakElem = spell.Element != Wild3Element.None ? spell.Element : Wild3Element.Fire;
+                for (int ei = 0; ei < Enemies.Count; ei++)
+                {
+                    if (!Enemies[ei].Alive || Outcome != Wild3BattleOutcome.Ongoing) continue;
+                    bool ok = spell.Kind switch
+                    {
+                        Wild3ArcanaKind.Fragile => PartyFragileArcana(memberIndex, ei, fpCost: 0),
+                        Wild3ArcanaKind.FeebleMind => PartyFeebleMindArcana(memberIndex, ei, fpCost: 0),
+                        Wild3ArcanaKind.Slow => PartySlowArcana(memberIndex, ei, fpCost: 0),
+                        Wild3ArcanaKind.Eraser => PartyDispelArcana(memberIndex, ei, fpCost: 0),
+                        Wild3ArcanaKind.Sleep => PartySleepArcana(memberIndex, ei, fpCost: 0),
+                        Wild3ArcanaKind.Vanish => PartyVanishArcana(memberIndex, ei, fpCost: 0),
+                        Wild3ArcanaKind.Weaken => PartyWeakenArcana(memberIndex, ei, weakElem, fpCost: 0),
+                        Wild3ArcanaKind.Requiem => PartyRequiemArcana(memberIndex, ei, fpCost: 0),
+                        Wild3ArcanaKind.Curse => PartyCurseArcana(memberIndex, ei, fpCost: 0),
+                        _ => false,
+                    };
+                    if (ok) applied++;
+                }
+                if (applied <= 0)
+                    return new Wild3ArcanaOutcome(false, 0, false, $"Extension {spell.Name} had no effect!");
+                actor.Fp -= totalExtCost;
+                Turn = turnBefore + 1;
+                return new Wild3ArcanaOutcome(true, 0, false, $"{actor.Name} casts Extension {spell.Name} on {applied} foes!");
+            }
+            case Wild3ArcanaKind.Devastate:
+            case Wild3ArcanaKind.Grav:
+            case Wild3ArcanaKind.Randomizer:
+            case Wild3ArcanaKind.Familiar:
+            case Wild3ArcanaKind.Magnarize:
+            case Wild3ArcanaKind.ArcImpulse:
+            case Wild3ArcanaKind.Exploder:
+            case Wild3ArcanaKind.Lifedrain:
+            case Wild3ArcanaKind.DarkLuceid:
+            {
+                int totalDmg = 0;
+                int hits = 0;
+                for (int ei = 0; ei < Enemies.Count; ei++)
+                {
+                    if (!Enemies[ei].Alive || Outcome != Wild3BattleOutcome.Ongoing) continue;
+                    int d = spell.Kind switch
+                    {
+                        Wild3ArcanaKind.Devastate => PartyDevastateArcana(memberIndex, ei, fpCost: 0),
+                        Wild3ArcanaKind.Grav => PartyGravity(memberIndex, ei, fpCost: 0),
+                        Wild3ArcanaKind.Randomizer => PartyRandomizerArcana(memberIndex, ei, fpCost: 0),
+                        Wild3ArcanaKind.Familiar => PartyFamiliarArcana(memberIndex, ei, fpCost: 0),
+                        Wild3ArcanaKind.Magnarize => PartyMagnarizeArcana(memberIndex, ei, fpCost: 0),
+                        Wild3ArcanaKind.ArcImpulse => PartyArcImpulse(memberIndex, ei, fpCost: 0),
+                        Wild3ArcanaKind.Exploder => PartyExploder(memberIndex, ei, fpCost: 0),
+                        Wild3ArcanaKind.Lifedrain => PartyLifeDrain(memberIndex, ei, fpCost: 0),
+                        Wild3ArcanaKind.DarkLuceid => PartyDarkLuceid(memberIndex, ei, fpCost: 0),
+                        _ => 0,
+                    };
+                    if (d > 0 || LastElementalAffinity is Wild3Affinity.Null or Wild3Affinity.Absorb)
+                    {
+                        totalDmg += d;
+                        hits++;
+                    }
+                }
+                if (hits == 0)
+                    return new Wild3ArcanaOutcome(false, 0, false, $"Extension {spell.Name} had no effect!");
+                actor.Fp -= totalExtCost;
+                Turn = turnBefore + 1;
+                return new Wild3ArcanaOutcome(true, totalDmg, false, $"{actor.Name} casts Extension {spell.Name} for {totalDmg} total damage!");
+            }
+            case Wild3ArcanaKind.Decelerate:
+            {
+                if (!PartyDecelerateArcana(memberIndex, fpCost: 0))
+                    return new Wild3ArcanaOutcome(false, 0, false, $"Extension {spell.Name} unavailable!");
+                actor.Fp -= totalExtCost;
+                Turn = turnBefore + 1;
+                return new Wild3ArcanaOutcome(true, 0, false, $"{actor.Name} casts Extension {spell.Name} (All Foes RFX Halved)!");
+            }
+            case Wild3ArcanaKind.Reset:
+            {
+                if (!PartyResetArcana(memberIndex, fpCost: 0))
+                    return new Wild3ArcanaOutcome(false, 0, false, $"Extension {spell.Name} unavailable!");
+                actor.Fp -= totalExtCost;
+                Turn = turnBefore + 1;
+                return new Wild3ArcanaOutcome(true, 0, false, $"{actor.Name} casts Extension {spell.Name}!");
+            }
+            default:
+                return ExecuteArcanaSpell(memberIndex, spell, enemyIndex, allyIndex: memberIndex, extension: false);
+        }
+    }
+
     public bool PartyCureStatusItem(int itemId, int targetMember)
     {
         if (Outcome != Wild3BattleOutcome.Ongoing || targetMember < 0 || targetMember >= World.Party.Count) return false;
@@ -5166,10 +5451,17 @@ public sealed class Wild3Battle
     }
 
     // ---- Advanced Force, ARM Shot & Support Actions ----
-    public bool PartyHyper(int memberIndex, int fpCost = 48)
+    public bool PartyHyper(int memberIndex, int fpCost = 48) => PartyHyper(memberIndex, memberIndex, fpCost);
+
+    public bool PartyHyper(int memberIndex, int targetMember, int fpCost = 48)
     {
-        if (_hyper.Contains(memberIndex) || !TryResolvePartyMember(memberIndex, out Wild3PartyMember a, fpCost)) return false;
-        a.Fp -= fpCost; _hyper.Add(memberIndex); Turn++; return true;
+        int effCost = ResolveArcanaCost(memberIndex, fpCost);
+        if (_hyper.Contains(targetMember) || !TryResolvePartyPair(memberIndex, targetMember, out Wild3PartyMember a, out _, effCost)) return false;
+        a.Fp -= effCost;
+        _valiantBuff.Remove(targetMember);
+        _hyper.Add(targetMember);
+        Turn++;
+        return true;
     }
 
     public int PartyDivide(int memberIndex, int fpCost = 25)
