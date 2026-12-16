@@ -5052,6 +5052,99 @@ public partial class BoundaryContracts : Node
                     throw new InvalidOperationException($"PartyScatterShot failed to route through ApplyEnemyDamage (dmg={scDmg}, asleep={sleepFoe.Asleep}).");
             }
 
+            // Retail Gallows Extension Arcana (25 FP + spell cost across all allies/foes), IsMysticItem, PartyHyper(target), & Nectar KO reset.
+            {
+                if (!Wild3Battle.IsMysticItem(Wild3ItemIds.HealBerry)
+                    || !Wild3Battle.IsMysticItem(Wild3ItemIds.LuckyCard)
+                    || !Wild3Battle.IsMysticItem(Wild3ItemIds.GellaCard)
+                    || !Wild3Battle.IsMysticItem(Wild3ItemIds.MiniCarrot)
+                    || !Wild3Battle.IsMysticItem(100)
+                    || Wild3Battle.IsMysticItem(Wild3ItemIds.TeleportOrb))
+                    throw new InvalidOperationException("Wild3Battle.IsMysticItem classification mismatch.");
+
+                var wExt = new Wild3World(256);
+                wExt.Party.Clear();
+                wExt.Party.Add(new Wild3PartyMember("Virginia", 20, 600, 45, 25, 45, maxBullets: 8) { Hp = 200, Fp = 100 });
+                wExt.Party.Add(new Wild3PartyMember("Jet", 20, 600, 45, 25, 35, maxBullets: 4) { Hp = 0, KoCount = 2, Fp = 40 });
+                wExt.Party.Add(new Wild3PartyMember("Clive", 20, 600, 55, 25, 35, maxBullets: 2) { Hp = 0, KoCount = 1, Fp = 40 });
+                wExt.Party.Add(new Wild3PartyMember("Gallows", 20, 600, 40, 25, 65, maxBullets: 6) { Hp = 250, Fp = 100 });
+                wExt.EquipMediumSlot(3, 0, 0); // Fiery Rage (Cremate)
+                wExt.EquipMediumSlot(3, 1, 1); // Water Wasp (Heal/Refrigerate)
+                var eF1 = new Wild3Enemy("Ice Slime A", 500, 20, 10, 10, 10, level: 10);
+                var eF2 = new Wild3Enemy("Ice Slime B", 500, 20, 10, 10, 10, level: 10);
+                eF1.SetElementAffinity(Wild3Element.Fire, Wild3Affinity.Weak);
+                eF2.SetElementAffinity(Wild3Element.Fire, Wild3Affinity.Weak);
+                var bExt = new Wild3Battle(10, wExt, [eF1, eF2]);
+                wExt.Party[3].Fp = 100;
+
+                // Extension + Revive revives BOTH fallen allies (Jet & Clive) for 25 + 8 = 33 FP
+                var revSpell = new Wild3ArcanaSpell(Wild3ArcanaKind.Revive, "Revive", 8, Wild3Element.Light, TargetsAlly: true, TargetsAllEnemies: false);
+                var revOut = bExt.ExecuteArcanaSpell(3, revSpell, 0, extension: true);
+                if (!revOut.Succeeded || wExt.Party[1].Hp <= 0 || wExt.Party[2].Hp <= 0 || wExt.Party[3].Fp != 67)
+                    throw new InvalidOperationException($"Extension Revive failed: ok={revOut.Succeeded}, jetHp={wExt.Party[1].Hp}, cliveHp={wExt.Party[2].Hp}, fp={wExt.Party[3].Fp}");
+
+                // Extension + Heal heals ALL 4 injured allies in one cast
+                int hpSumBefore = wExt.Party.Sum(p => p.Hp);
+                var healSpell = new Wild3ArcanaSpell(Wild3ArcanaKind.Heal, "Heal", 8, Wild3Element.Water, TargetsAlly: true, TargetsAllEnemies: false);
+                var healOut = bExt.ExecuteArcanaSpell(3, healSpell, 0, extension: true);
+                if (!healOut.Succeeded || wExt.Party.Sum(p => p.Hp) <= hpSumBefore || wExt.Party[0].Hp <= 200 || wExt.Party[3].Hp <= 250)
+                    throw new InvalidOperationException($"Extension Heal did not heal whole party: ok={healOut.Succeeded}, mag={healOut.Magnitude}");
+
+                // Extension + Hyper buffs all 4 living allies and clears Valiant
+                wExt.Party[3].Fp = 100;
+                var hyperSpell = new Wild3ArcanaSpell(Wild3ArcanaKind.Hyper, "Hyper", 24, Wild3Element.Fire, TargetsAlly: true, TargetsAllEnemies: false);
+                var hyperOut = bExt.ExecuteArcanaSpell(3, hyperSpell, 0, extension: true);
+                if (!hyperOut.Succeeded || !bExt.IsMemberHyper(0) || !bExt.IsMemberHyper(1) || !bExt.IsMemberHyper(2) || !bExt.IsMemberHyper(3))
+                    throw new InvalidOperationException($"Extension Hyper did not buff all 4 allies: {hyperOut.Summary}");
+
+                // Extension + Analyze scans ALL living enemies
+                wExt.Party[3].Fp = 100;
+                var anSpell = new Wild3ArcanaSpell(Wild3ArcanaKind.Analyze, "Analyze", 4, Wild3Element.None, TargetsAlly: false, TargetsAllEnemies: false);
+                var anOut = bExt.ExecuteArcanaSpell(3, anSpell, 0, extension: true);
+                if (!anOut.Succeeded || !eF1.Analyzed || !eF2.Analyzed)
+                    throw new InvalidOperationException($"Extension Analyze did not scan both enemies: {anOut.Summary}");
+
+                // Extension + Fragile halves DFP on BOTH living enemies
+                wExt.Party[3].Fp = 100;
+                var fragSpell = new Wild3ArcanaSpell(Wild3ArcanaKind.Fragile, "Fragile", 6, Wild3Element.Earth, TargetsAlly: false, TargetsAllEnemies: false);
+                var fragOut = bExt.ExecuteArcanaSpell(3, fragSpell, 0, extension: true);
+                if (!fragOut.Succeeded || !eF1.DefenseHalved || !eF2.DefenseHalved)
+                    throw new InvalidOperationException($"Extension Fragile did not debuff both enemies: {fragOut.Summary}");
+
+                // Extension + Cremate uses Fire element (WEAK!) against BOTH living enemies and spends 25+8=33 FP
+                wExt.Party[3].Fp = 100;
+                int e1HpBefore = eF1.Hp, e2HpBefore = eF2.Hp;
+                var cremSpell = new Wild3ArcanaSpell(Wild3ArcanaKind.Cremate, "Cremate", 8, Wild3Element.Fire, TargetsAlly: false, TargetsAllEnemies: false);
+                var cremOut = bExt.ExecuteArcanaSpell(3, cremSpell, 0, extension: true);
+                if (!cremOut.Succeeded || eF1.Hp >= e1HpBefore || eF2.Hp >= e2HpBefore || bExt.LastElementalAffinity != Wild3Affinity.Weak || wExt.Party[3].Fp != 67)
+                    throw new InvalidOperationException($"Extension Cremate mismatch: ok={cremOut.Succeeded}, e1={eF1.Hp}/{e1HpBefore}, e2={eF2.Hp}/{e2HpBefore}, aff={bExt.LastElementalAffinity}, fp={wExt.Party[3].Fp}");
+
+                // ExecuteQueuedRound(Extension, param: 0) routes to Gallows's equipped spell 0 (Cremate)
+                wExt.Party[3].Fp = 100;
+                int e1BeforeQ = eF1.Hp, e2BeforeQ = eF2.Hp;
+                var extLog = bExt.ExecuteQueuedRound([new Wild3QueuedCommand(3, Wild3BattleCommandKind.Extension, 0, 0)]);
+                if (eF1.Hp >= e1BeforeQ || eF2.Hp >= e2BeforeQ || !extLog.Any(l => l.Contains("Extension", StringComparison.Ordinal)))
+                    throw new InvalidOperationException($"ExecuteQueuedRound(Extension) did not hit both enemies via equipped Arcana: log={string.Join("; ", extLog)}");
+
+                // Misery blocks Extension & Amnesia blocks Arcana
+                wExt.Party[3].Status = Wild3Status.Misery;
+                wExt.Party[3].Fp = 100;
+                if (bExt.ExecuteArcanaSpell(3, cremSpell, 0, extension: true).Succeeded)
+                    throw new InvalidOperationException("Misery must block Extension.");
+                wExt.Party[3].Status = Wild3Status.Amnesia;
+                if (bExt.ExecuteArcanaSpell(3, cremSpell, 0, extension: false).Succeeded)
+                    throw new InvalidOperationException("Amnesia must block Arcana.");
+                wExt.Party[3].Status = Wild3Status.None;
+
+                // PartyMystic(Nectar) clears KoCount across all living allies
+                wExt.SetItemCount(Wild3ItemIds.Nectar, 2);
+                wExt.Party[0].Fp = 100;
+                wExt.Party[1].KoCount = 3;
+                wExt.Party[1].Hp = 100;
+                if (bExt.PartyMystic(0, Wild3ItemIds.Nectar, 25) <= 0 || wExt.Party[1].KoCount != 0)
+                    throw new InvalidOperationException($"PartyMystic(Nectar) did not clear KoCount (got {wExt.Party[1].KoCount}).");
+            }
+
             GD.Print("BOUNDARY_CONTRACTS_OK: the script libraries name no engine type; the interpreter runs, budgets, calls and faults with the script address; the scanner lists the opcodes a program uses");
             GetTree().Quit(0);
         }
