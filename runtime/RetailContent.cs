@@ -184,13 +184,13 @@ public partial class RetailContent : Node
         OverworldAnimations = null;
         _cachedMap = null;
         _stageTextureMapCache.Clear();
-        _inlineUiIcons.Clear();
+        _icons.Clear();
+        _commandIcons.Clear();
+        _buttonPrompts.Clear();
         _buttonPrompts.Clear();
         _celSketchPass = null;
         _celSketchShader = null;
         _celSketchAlphaShader = null;
-        _inlineUiIcons.Clear();
-        _buttonPrompts.Clear();
         try
         {
             var installation = new RetailInstallation(GlobalRoot);
@@ -743,17 +743,7 @@ public partial class RetailContent : Node
     /// Decodes and caches one retail 24×20 RGBA8 inline UI icon (<paramref name="iconIndex"/> in <c>0..327</c>) from
     /// <c>SCUS_972.03 0x0030B690</c> paired with <c>SYS/SYS.BIN</c> palette 17.
     /// </summary>
-    public ImageTexture? LoadInlineUiIconTexture(int iconIndex)
-    {
-        if (iconIndex < 0 || iconIndex >= Wild3Executable.InlineUiIconCount) return null;
-        if (_inlineUiIcons.TryGetValue(iconIndex, out ImageTexture? cached)) return cached;
-        ImageTexture? tex = null;
-        if (Executable is { } exe && SysArchive is { } sys
-            && exe.DecodeInlineUiIcon(sys, iconIndex) is { Length: > 0 } rgba)
-            tex = CreateRgbaTexture(Wild3Executable.InlineUiIconWidth, Wild3Executable.InlineUiIconHeight, rgba);
-        _inlineUiIcons[iconIndex] = tex;
-        return tex;
-    }
+    public ImageTexture? LoadInlineUiIconTexture(int iconIndex) => LoadInterfaceIcon(iconIndex);
 
     /// <summary>
     /// Decodes and caches one retail 56×24 RGBA8 DualShock 2 button prompt (<paramref name="button"/>) from
@@ -1191,7 +1181,6 @@ public partial class RetailContent : Node
     private ImageTexture? _battleGlowLightTex;
     private ImageTexture? _battleSkyIceTex;
     private readonly Dictionary<int, ImageTexture?> _sysOverlaySheets = [];
-    private readonly Dictionary<int, ImageTexture?> _inlineUiIcons = [];
     private readonly Dictionary<int, ImageTexture?> _buttonPrompts = [];
     private Shader? _celSketchShader;
     private Shader? _celSketchAlphaShader;
