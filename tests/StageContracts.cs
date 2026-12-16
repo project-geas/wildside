@@ -2489,6 +2489,22 @@ public partial class StageContracts : Node
                     throw new InvalidOperationException($"Lombardia aerial actions failed: shell={shell.Succeeded}, missile={missile.Magnitude}, blaster={blaster.Magnitude}.");
             }
 
+            // Verify all 178/188 retail STG/STGANM.BIN Drifter field/cutscene tracks decode cleanly (47-slot stride, 10 sentinels skipped safely).
+            {
+                byte[] stgAnmBytes = File.ReadAllBytes(Path.Combine(root, "disc", Wild3AnimationArchive.StageAnimFile));
+                var animArch = new Wild3AnimationArchive(stgAnmBytes.AsSpan(0, 4096), stgAnmBytes.LongLength);
+                if (animArch.Pairs.Count != 188)
+                    throw new InvalidOperationException($"STG/STGANM.BIN expected 188 pairs, got {animArch.Pairs.Count}.");
+                int validTracks = 0;
+                for (int pi = 0; pi < animArch.Pairs.Count; pi++)
+                {
+                    if (animArch.TryReadPackedTrack(stgAnmBytes, pi, out byte[] packed, out int fc) && packed.Length > 0 && fc > 0)
+                        validTracks++;
+                }
+                if (validTracks != 178)
+                    throw new InvalidOperationException($"STG/STGANM.BIN expected 178 valid 213/ANM tracks, got {validTracks}.");
+            }
+
             GD.Print($"STAGE_CONTRACTS_OK: {stages.Count} stage modules and the event data header read from the installed disc; "
                 + $"{scriptHeaders.Count} script headers and {programGroups.Count} programs; "
                 + $"{eventData.Images.Count} stage images; the first holds {worldScript.Instructions.Count} instructions and {eventImage.Records.Count} records, {withText} of them with the game's own text; "

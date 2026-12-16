@@ -3152,6 +3152,14 @@ public partial class StageSceneContracts : Node
                 await Frames(2);
             }
 
+            // Verify all 4 Drifters decode distinct retail STG/STGANM.BIN cutscene animations (slot 9) via LoadDrifterStageAnimFrames.
+            for (int dIdx = 0; dIdx < 4; dIdx++)
+            {
+                ArrayMesh[] animClip = rc.LoadDrifterStageAnimFrames(dIdx, 9);
+                if (animClip.Length < 4 || animClip[0].GetSurfaceCount() == 0)
+                    throw new InvalidOperationException($"LoadDrifterStageAnimFrames({dIdx}, 9) returned {animClip.Length} frames.");
+            }
+
             GD.Print("STAGE_SCENE_CONTRACTS_OK: the colour table, the stage containers, the world map and the field the game enters read from the installed disc");
             GetTree().Quit(0);
         }

@@ -21,6 +21,8 @@ public sealed class Wild3AnimationArchive
     public const string StageAnimFile = "STG/STGANM.BIN";
     public const string OverworldAnimFile = "STG/OUTANM.BIN";
     public const uint BaseAddress = 0x01D00000;
+    /// <summary>Retail track stride per playable Drifter in <c>STG/STGANM.BIN</c> (4 Drifters x 47 slots = 188 pairs).</summary>
+    public const int DrifterTrackStride = 47;
 
     /// <summary>All paired animation blocks indexed from the archive's PS2 pointer table.</summary>
     public IReadOnlyList<Wild3AnimationPair> Pairs { get; }
@@ -67,11 +69,33 @@ public sealed class Wild3AnimationArchive
         }
         if (read < 8) return null;
 
-        byte[] unpacked = new Wild3PackedBlock(read == packed.Length ? packed : packed[..read]).Expand();
+        var block = new Wild3PackedBlock(read == packed.Length ? packed : packed[..read]);
+        if (!block.TryExpand(out byte[] unpacked, out _)) return null;
         bool hasAnm = unpacked.Length >= 16
             && unpacked[0] == (byte)'2' && unpacked[1] == (byte)'1' && unpacked[2] == (byte)'3'
             && unpacked[9] == (byte)'A' && unpacked[10] == (byte)'N' && unpacked[11] == (byte)'M';
         int frameCount = unpacked.Length >= 8 ? BinaryPrimitives.ReadUInt16LittleEndian(unpacked.AsSpan(6, 2)) : 0;
         return new Wild3AnimationTrack(pairIndex, unpacked.Length, frameCount, hasAnm);
+    }
+
+    /// <summary>
+    /// Reads the raw packed <c>213/ANM</c> payload and frame count for <paramref name="pairIndex"/> from an in-memory
+    /// archive buffer, returning <c>false</c> for unused 16-byte sentinel slots (<c>46</c>, <c>89..93</c>, <c>137..140</c>).
+    /// </summary>
+    public bool TryReadPackedTrack(ReadOnlySpan<byte> archiveBytes, int pairIndex, out byte[] packedAnim, out int frameCount)
+    {
+        packedAnim = [];
+        frameCount = 0;
+        if (pairIndex < 0 || pairIndex >= Pairs.Count) return false;
+        Wild3AnimationPair pair = Pairs[pairIndex];
+        if (pair.AnimLength < 24 || pair.AnimOffset < 0 || pair.AnimOffset + pair.AnimLength > archiveBytes.Length) return false;
+        byte[] raw = archiveBytes.Slice(pair.AnimOffset, pair.AnimLength).ToArray();
+        var block = new Wild3PackedBlock(raw);
+        if (!block.TryExpand(out byte[] unpacked, out _)) return false;
+        if (unpacked.Length < 16 || unpacked[0] != (byte)'2' || unpacked[1] != (byte)'1' || unpacked[2] != (byte)'3')
+            return false;
+        frameCount = Math.Max(1, (int)BinaryPrimitives.ReadUInt16LittleEndian(unpacked.AsSpan(6, 2)));
+        packedAnim = raw;
+        return true;
     }
 }
