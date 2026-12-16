@@ -2208,6 +2208,11 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
     private int _pendingParam;
 
     private readonly Queue<BattleExecStep> _execQueue = new();
+    private readonly List<BattleExecStep> _inertiaResumeSteps = [];
+    private int _inertiaCancelMember = -1;
+    private int _inertiaCancelReflex;
+    /// <summary>True while retail mid-round Inertia Cancel (<c>#30 Power Cancel</c>) is awaiting a replacement command.</summary>
+    public bool InertiaCancelActive => _inertiaCancelMember >= 0;
     private BattleExecStep? _execCurrent;
     private float _execElapsed;
     private bool _execImpactApplied;
@@ -3264,6 +3269,8 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
         _cfEnemyFloorOffset.Clear();
         _cfEnemyCenterOffset.Clear();
         _execQueue.Clear();
+        _inertiaResumeSteps.Clear();
+        _inertiaCancelMember = -1;
         _execCurrent = null;
         _execElapsed = 0f;
         _execImpactApplied = false;
@@ -4012,6 +4019,11 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                 PlayBattleUiSfx(Wild3Executable.UiCancelSfxId);
                 GetViewport().SetInputAsHandled();
             }
+            else if (@event.IsActionPressed("ps_triangle"))
+            {
+                TryInertiaCancelNextPartyStep();
+                GetViewport().SetInputAsHandled();
+            }
             return;
         }
         if (SystemWindowInput(@event)) { GetViewport().SetInputAsHandled(); return; }
@@ -4385,6 +4397,18 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                             GetViewport().SetInputAsHandled();
                             return;
                         }
+                        if (entry.Kind == Wild3BattleCommandKind.Gatling)
+                        {
+                            int dIdx = DrifterMeshIndex(fActor.Name);
+                            int fpPer = Wild3Battle.RetailGatlingFpPerBullet(dIdx, fActor.WeightLevel);
+                            if (Wild3Battle.RetailGatlingShotCount(fActor.Fp, fActor.Bullets, dIdx, fActor.WeightLevel) <= 0)
+                            {
+                                _logLabel.Text = $"{fActor.Name} needs {fpPer} FP per Gatling shot!";
+                                PlayBattleUiSfx(Wild3Executable.UiErrorSfxId);
+                                GetViewport().SetInputAsHandled();
+                                return;
+                            }
+                        }
                     }
                     if (_uiMode == BattleUiMode.ExtensionArcanaSubMenu && Battle is { } extBtl
                         && _activeMember >= 0 && _activeMember < _content.World.Party.Count)
@@ -4537,7 +4561,10 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                     _subMenuItems.Add(new SubMenuEntry("Extension [25 FP]", Wild3BattleCommandKind.Extension, 0, false, "Choose a Medium Arcana spell to cast across all targets (25+ FP)"));
                     break;
             }
-            _subMenuItems.Add(new SubMenuEntry($"Gatling [25+ FP, {actor.Bullets}b]", Wild3BattleCommandKind.Gatling, 0, true, "Unload multiple ARM rounds using Force Points"));
+            int gatFpPer = Wild3Battle.RetailGatlingFpPerBullet(drifterIdx, actor.WeightLevel);
+            int gatShots = Wild3Battle.RetailGatlingShotCount(actor.Fp, actor.Bullets, drifterIdx, actor.WeightLevel);
+            string gatLabel = gatShots > 0 ? $"Gatling [{gatShots}b, {gatShots * gatFpPer} FP]" : $"Gatling [{gatFpPer} FP/b, {actor.Bullets}b]";
+            _subMenuItems.Add(new SubMenuEntry(gatLabel, Wild3BattleCommandKind.Gatling, gatShots, true, $"Unload up to {gatShots} ARM rounds ({gatFpPer} FP/shot; 100 FP empty clip chains Finest Arts)"));
             _subMenuItems.Add(new SubMenuEntry("Full Guard [25 FP]", Wild3BattleCommandKind.FullGuard, 25, false, "Strongly mitigate both physical and magical attacks"));
             if (actor.Fp >= 1)
             {
@@ -4973,11 +5000,91 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
         return true;
     }
 
+    /// <summary>
+    /// Retail mid-round Inertia Cancel (<c>SCUS_972.03 0x0015584C..0x00156AE4</c>, <c>#30 Power Cancel</c>):
+    /// pauses the active round for the next pending party step, spends 25 FP (or 0 FP with <c>#30 Power Cancel</c>),
+    /// and re-opens the Fight Cross for that Drifter.
+    /// </summary>
+    public bool TryInertiaCancelNextPartyStep()
+    {
+        if (Battle is not { Outcome: Wild3BattleOutcome.Ongoing } battle || !IsExecutingRound) return false;
+        var pending = new List<BattleExecStep>();
+        if (_execCurrent is { } cur && !_execImpactApplied) pending.Add(cur);
+        while (_execQueue.Count > 0) pending.Add(_execQueue.Dequeue());
+
+        int cancelIdx = -1;
+        for (int i = 0; i < pending.Count; i++)
+        {
+            BattleExecStep st = pending[i];
+            if (st.IsParty && st.ActorIndex >= 0 && st.ActorIndex < _content.World.Party.Count && _content.World.Party[st.ActorIndex].Hp > 0)
+            {
+                cancelIdx = i;
+                break;
+            }
+        }
+        if (cancelIdx < 0)
+        {
+            foreach (BattleExecStep st in pending) _execQueue.Enqueue(st);
+            return false;
+        }
+        BattleExecStep targetStep = pending[cancelIdx];
+        if (!battle.PartyCancelCommand(targetStep.ActorIndex))
+        {
+            foreach (BattleExecStep st in pending) _execQueue.Enqueue(st);
+            Vector3 pPos = _cfPartyPos[Math.Clamp(DrifterMeshIndex(_content.World.Party[targetStep.ActorIndex].Name), 0, 3)];
+            ShowProjectedPopup("NEED 25 FP!", new Color(1f, 0.55f, 0.35f), pPos);
+            PlayBattleUiSfx(Wild3Executable.UiErrorSfxId);
+            _logLabel.Text = $"{_content.World.Party[targetStep.ActorIndex].Name} needs 25 FP for Inertia Cancel!";
+            return false;
+        }
+        pending.RemoveAt(cancelIdx);
+        _inertiaResumeSteps.Clear();
+        _inertiaResumeSteps.AddRange(pending);
+        _execQueue.Clear();
+        _execCurrent = null;
+        _execImpactApplied = false;
+        _inertiaCancelMember = targetStep.ActorIndex;
+        _inertiaCancelReflex = targetStep.Reflex;
+        _activeMember = targetStep.ActorIndex;
+        _crossLevel = 1;
+        _crossCell = ResolveFightCrossStartCell(_activeMember);
+        _crossDir = _crossCell switch { 1 => 3, 2 => 4, 4 => 1, 3 => 2, _ => 0 };
+        _uiMode = BattleUiMode.CrossWheel;
+        Wild3PartyMember cActor = _content.World.Party[_activeMember];
+        Vector3 cPos = _cfPartyPos[Math.Clamp(DrifterMeshIndex(cActor.Name), 0, 3)];
+        ShowProjectedPopup("INERTIA CANCEL!", new Color(0.55f, 0.92f, 1.0f), cPos);
+        PlayBattleUiSfx(Wild3Executable.UiCancelSfxId);
+        _logLabel.Text = $"Inertia Cancel! Re-enter {cActor.Name}'s command.";
+        RefreshView();
+        RefreshInteractiveUi();
+        return true;
+    }
+
     internal void QueueInteractiveCommand(Wild3BattleCommandKind kind, int targetIndex, int param, int allyTargetIndex = -1)
     {
         if (Battle is not { Outcome: Wild3BattleOutcome.Ongoing }) return;
         EnsureLivingTarget();
         int target = targetIndex >= 0 ? targetIndex : _selectedEnemy;
+        if (_inertiaCancelMember >= 0 && _activeMember == _inertiaCancelMember)
+        {
+            Wild3PartyMember cActor = _content.World.Party[_activeMember];
+            int rfx = _inertiaCancelReflex > 0 ? _inertiaCancelReflex : cActor.Rfx;
+            var replacement = new BattleExecStep(true, _activeMember, kind, target, param, rfx, allyTargetIndex);
+            var resumed = new List<BattleExecStep>(_inertiaResumeSteps) { replacement };
+            resumed.Sort((a, b) => b.Reflex.CompareTo(a.Reflex));
+            _inertiaResumeSteps.Clear();
+            _inertiaCancelMember = -1;
+            _uiMode = BattleUiMode.CrossWheel;
+            _execQueue.Clear();
+            foreach (BattleExecStep st in resumed) _execQueue.Enqueue(st);
+            _execCurrent = null;
+            _execElapsed = 0f;
+            _execImpactApplied = false;
+            if (_crossWheelPanel is not null) _crossWheelPanel.Visible = false;
+            if (_cmdPanel is not null) _cmdPanel.Visible = false;
+            BeginNextExecStep();
+            return;
+        }
         _queuedCommands.RemoveAll(c => c.MemberIndex == _activeMember);
         _queuedCommands.Add(new Wild3QueuedCommand(_activeMember, kind, target, param, allyTargetIndex));
         if (_crossLevel == 1 && _activeMember >= 0 && _activeMember < _rememberedCrossCell.Length)
@@ -5274,12 +5381,25 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                 }
                 case Wild3BattleCommandKind.Gatling:
                 {
-                    int dmg = battle.PartyGatling(step.ActorIndex, tgt);
-                    if (dmg > 0) TriggerEnemyHitFx(tgt, dmg, true, $"{actor.Name} unleashes Gatling on {battle.Enemies[tgt].Name} for {dmg}!");
+                    int dmg = battle.PartyRetailGatling(step.ActorIndex, tgt, step.Param > 0 ? step.Param : null);
+                    if (dmg > 0)
+                    {
+                        if (battle.LastFinestArtsTriggered)
+                        {
+                            ShowActionName("Finest Arts");
+                            TriggerFirePillarFx(tPos);
+                            TriggerEnemyHitFx(tgt, dmg, true, $"{actor.Name} unleashes Gatling -> FINEST ARTS on {battle.Enemies[tgt].Name} for {dmg}!");
+                        }
+                        else
+                        {
+                            TriggerEnemyHitFx(tgt, dmg, true, $"{actor.Name} unleashes Gatling on {battle.Enemies[tgt].Name} for {dmg}!");
+                        }
+                    }
                     else
                     {
-                        ShowProjectedPopup("NEED 25 FP!", new Color(1f, 0.55f, 0.35f), _cfPartyPos[Math.Clamp(DrifterMeshIndex(actor.Name), 0, 3)]);
-                        _logLabel.Text = $"{actor.Name} needs 25 FP and bullets for Gatling!";
+                        int fpPer = Wild3Battle.RetailGatlingFpPerBullet(DrifterMeshIndex(actor.Name), actor.WeightLevel);
+                        ShowProjectedPopup($"NEED {fpPer} FP!", new Color(1f, 0.55f, 0.35f), _cfPartyPos[Math.Clamp(DrifterMeshIndex(actor.Name), 0, 3)]);
+                        _logLabel.Text = $"{actor.Name} needs {fpPer} FP and bullets for Gatling!";
                     }
                     break;
                 }

@@ -577,6 +577,8 @@ public sealed class Wild3Battle
     public bool LastAttackDefNull { get; private set; }
     /// <summary>True when the most recent empty-magazine shot triggered <c>#27 Auto-Reload</c> (<c>0x214650..0x214A18</c>).</summary>
     public bool LastAutoReloadTriggered { get; private set; }
+    /// <summary>True when the most recent ARM Gatling or Finest Arts action unleashed retail <c>#26 Finest Arts</c>.</summary>
+    public bool LastFinestArtsTriggered { get; private set; }
     /// <summary>True when the most recent <see cref="PartySummonGuardian"/> cast a party-healing summon (Raftina's Sacred Blood, Action #18).</summary>
     public bool LastSummonHealedParty { get; private set; }
     /// <summary>True when entering SOS activated <c>#33 SOS Support</c> (<c>0x219164..0x2191E0</c>).</summary>
@@ -2165,6 +2167,8 @@ public sealed class Wild3Battle
         _invisible.Remove(memberIndex);
         LastAttackDefNull = false;
         LastAutoReloadTriggered = false;
+        LastFinestArtsTriggered = false;
+        bool startedAtFullFp = actor.Fp >= 100;
         actor.Bullets -= shots;
         actor.Fp -= shots * fpPerBullet;
         int effAtk = actor.Attack + MediumBonus(actor).Atp + SandcraftAttackBonus(memberIndex) + LombardiaAtpBonus();
@@ -2195,6 +2199,15 @@ public sealed class Wild3Battle
             }
         }
         else totalDamage = ApplyEnemyDamage(target, totalDamage, wakeSleep: true);
+        // SCUS_972.03 0x002127B0..0x002128B4: 100 FP Gatling that empties the clip with #26 Finest Arts chains into Finest Arts!
+        if (startedAtFullFp && actor.Bullets == 0 && actor.FinestArtsRank > 0 && target.Alive)
+        {
+            LastFinestArtsTriggered = true;
+            actor.Fp = 0;
+            int faBase = RetailFinestArtsBaseDamage(effAtk, shotPower, actor.FinestArtsRank) * (80 + _random.Next(40)) / 100;
+            int faDmg = ApplyArmDamageModifiers(memberIndex, actor, Math.Max(1, faBase), hyper);
+            totalDamage += ApplyEnemyDamage(target, faDmg, wakeSleep: true);
+        }
         TotalDamageDealt += totalDamage;
         TryAutoReload(actor);
         target.LastAttackerMemberIndex = memberIndex;
@@ -3852,6 +3865,7 @@ public sealed class Wild3Battle
     {
         if (!TryResolvePartyAndEnemy(memberIndex, enemyIndex, out Wild3PartyMember actor, out Wild3Enemy target, 100) || actor.Bullets != 0) return 0;
         _invisible.Remove(memberIndex);
+        LastFinestArtsTriggered = true;
         actor.Fp = 0;
         int effAtk = actor.Attack + MediumBonus(actor).Atp;
         int atkPower = AttackPower + Math.Max(0, actor.AttackerRank);

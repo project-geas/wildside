@@ -3325,6 +3325,25 @@ public partial class StageSceneContracts : Node
             battleScene._UnhandledInput(new InputEventAction { Action = "ps_cross", Pressed = true });  // Cross returns to ItemSubMenu
             if (battleScene.ActiveBattleUiModeName != "ItemSubMenu")
                 throw new InvalidOperationException($"Cross in AllyTargetSelect should return to ItemSubMenu, got {battleScene.ActiveBattleUiModeName}.");
+            // Live retail Inertia Cancel (#30 Power Cancel, ps_triangle during round execution):
+            battleScene.StartEncounter(98, 98);
+            content.World.Party[0].PowerCancelRank = 1;
+            content.World.Party[0].Fp = 10; // < 25 FP, succeeds only because PowerCancelRank > 0!
+            content.World.Party[1].PowerCancelRank = 0;
+            content.World.Party[1].Fp = 40;
+            battleScene.QueueInteractiveCommand(Wild3BattleCommandKind.Guard, 0, 0);
+            battleScene.QueueInteractiveCommand(Wild3BattleCommandKind.Guard, 0, 0);
+            battleScene.QueueInteractiveCommand(Wild3BattleCommandKind.Guard, 0, 0);
+            battleScene.QueueInteractiveCommand(Wild3BattleCommandKind.Guard, 0, 0);
+            if (!battleScene.IsExecutingRound)
+                throw new InvalidOperationException("Expected IsExecutingRound before Inertia Cancel check.");
+            battleScene._UnhandledInput(new InputEventAction { Action = "ps_triangle", Pressed = true });
+            if (!battleScene.InertiaCancelActive || battleScene.IsExecutingRound)
+                throw new InvalidOperationException($"Inertia Cancel (ps_triangle) did not pause round execution (active={battleScene.InertiaCancelActive}, exec={battleScene.IsExecutingRound}).");
+            battleScene.QueueInteractiveCommand(Wild3BattleCommandKind.Guard, 0, 0); // Re-queue replacement -> resumes round!
+            if (battleScene.InertiaCancelActive || !battleScene.IsExecutingRound)
+                throw new InvalidOperationException("Re-queueing replacement command after Inertia Cancel did not resume round execution.");
+            content.World.Party[0].PowerCancelRank = 0;
             // System Window live settings parity: BattleCommandFixed (direct jump vs Neutral center-return) & CursorMemory (per-Drifter cell recall).
             battleScene.StartEncounter(98, 98);
             content.World.BattleCommandFixed = true;
