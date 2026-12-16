@@ -4539,6 +4539,29 @@ public partial class StageSceneContracts : Node
                     || !exScene.SubsystemBodyText.Contains("Number of game overs: 1", StringComparison.Ordinal))
                     throw new InvalidOperationException($"EX File overlay missing retail 0x002E4258 lifetime counters: {exScene.SubsystemBodyText}");
                 exScene.CloseRetailSubsystem(cancelled: true);
+
+                // Verify live Camp Page 1 Medium Gear attach [G] & remove [U] and Music Box playback modes (0x002E4168)
+                rcVeh.World.EquipMediumSlot(0, 0, 0);
+                rcVeh.World.ActiveLeaderIndex = 0;
+                rcVeh.World.SetItemCount(60, 1); // Lion Shield -> #25 Defender
+                exScene.OpenCampMenuOnPage(1);
+                if (exScene.AttachHeldGearToLeaderMedium(60) != 25
+                    || !exScene.CampMenuText.Contains("Lion Shield", StringComparison.Ordinal)
+                    || rcVeh.World.GetPersonalSkillRank(0, Wild3PersonalSkill.Defender) < 1)
+                    throw new InvalidOperationException($"Camp Page 1 AttachHeldGearToLeaderMedium failed: {exScene.CampMenuText}");
+                if (exScene.RemoveGearFromLeaderMedium() != 60 || rcVeh.World.GetItemCount(60) != 1)
+                    throw new InvalidOperationException("Camp Page 1 RemoveGearFromLeaderMedium failed to return Lion Shield.");
+                exScene.ToggleCampMenu();
+
+                exScene.OpenRetailSubsystem(4); // Rolling Stone Music Box
+                if (!exScene.SubsystemBodyText.Contains("Single Tune", StringComparison.Ordinal))
+                    throw new InvalidOperationException($"Music Box missing Single Tune mode label: {exScene.SubsystemBodyText}");
+                if (exScene.CycleSubsystemSubMode(1) != 1 || !exScene.SubsystemBodyText.Contains("Continuous", StringComparison.Ordinal))
+                    throw new InvalidOperationException($"Music Box Continuous mode mismatch: {exScene.SubsystemBodyText}");
+                if (exScene.CycleSubsystemSubMode(1) != 2 || !exScene.SubsystemBodyText.Contains("Random", StringComparison.Ordinal))
+                    throw new InvalidOperationException($"Music Box Random mode mismatch: {exScene.SubsystemBodyText}");
+                exScene.CloseRetailSubsystem(cancelled: true);
+
                 RemoveChild(exScene);
                 exScene.Free();
             }

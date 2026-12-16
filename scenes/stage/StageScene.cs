@@ -4544,6 +4544,87 @@ public partial class StageScene : Node3D
         return next;
     }
 
+    /// <summary>
+    /// Attaches a held retail Gear item (<c>37..91</c>, <c>SCUS_972.03 0x002E7A88</c>) from inventory onto the active
+    /// leader's primary Guardian Medium, granting its retail Personal Skill (<c>MenuHelps[2]</c>).
+    /// </summary>
+    public int AttachHeldGearToLeaderMedium(int specificGearId = -1)
+    {
+        if (_content.World.Party.Count == 0 || _content.Executable is not { } exe) return -1;
+        int leader = Math.Clamp(_content.World.ActiveLeaderIndex, 0, _content.World.Party.Count - 1);
+        Wild3PartyMember m = _content.World.Party[leader];
+        int medId = m.EquippedMediumId;
+        if (medId < 0)
+        {
+            _campStatus = RetailMenuHelp(3, "A medium has not been invoked.");
+            PlayRetailUiSfx(Wild3Executable.UiErrorSfxId);
+            RefreshCampMenu();
+            return -1;
+        }
+        int gearId = specificGearId;
+        if (gearId < 0)
+        {
+            for (int id = 37; id <= 91; id++)
+                if (_content.World.GetItemCount(id) > 0 && exe.ResolveGearPersonalSkillId(id) >= 0)
+                { gearId = id; break; }
+        }
+        if (gearId < 0)
+        {
+            _campStatus = "No Gear items in inventory to attach.";
+            PlayRetailUiSfx(Wild3Executable.UiErrorSfxId);
+            RefreshCampMenu();
+            return -1;
+        }
+        int psId = _content.World.AttachGearToMedium(medId, gearId, exe);
+        if (psId < 0)
+        {
+            _campStatus = "Cannot attach Gear (slots full or max rank reached).";
+            PlayRetailUiSfx(Wild3Executable.UiErrorSfxId);
+            RefreshCampMenu();
+            return -1;
+        }
+        string medName = _content.Catalog is { } c && medId < c.GuardianNames.Count ? c.GuardianNames[medId] : $"Medium #{medId}";
+        string gName = _content.Catalog is { } cg && gearId < cg.ItemNames.Count && cg.ItemNames[gearId].Length > 0 ? cg.ItemNames[gearId] : $"Gear #{gearId}";
+        string psName = _content.Catalog?.FormatPersonalSkillName(psId) ?? $"PS #{psId}";
+        _campStatus = $"Attached {gName} ({psName}) to {medName}! {RetailMenuHelp(2, "Attach a new personal skill to the medium.")}";
+        PlayRetailUiSfx(Wild3Executable.UiConfirmSfxId);
+        RefreshCampMenu();
+        return psId;
+    }
+
+    /// <summary>
+    /// Removes the last attached retail Gear from the active leader's primary Guardian Medium and returns it to
+    /// inventory (<c>MenuHelps[5]</c>: "Remove gear from medium.").
+    /// </summary>
+    public int RemoveGearFromLeaderMedium()
+    {
+        if (_content.World.Party.Count == 0) return -1;
+        int leader = Math.Clamp(_content.World.ActiveLeaderIndex, 0, _content.World.Party.Count - 1);
+        int medId = _content.World.Party[leader].EquippedMediumId;
+        if (medId < 0)
+        {
+            _campStatus = RetailMenuHelp(3, "A medium has not been invoked.");
+            PlayRetailUiSfx(Wild3Executable.UiErrorSfxId);
+            RefreshCampMenu();
+            return -1;
+        }
+        IReadOnlyList<Wild3MediumGearEntry> attached = _content.World.GetMediumAttachedGears(medId);
+        if (attached.Count == 0)
+        {
+            _campStatus = "No Gear attached to this Medium.";
+            PlayRetailUiSfx(Wild3Executable.UiErrorSfxId);
+            RefreshCampMenu();
+            return -1;
+        }
+        int removed = _content.World.RemoveGearFromMedium(medId, attached.Count - 1);
+        string medName = _content.Catalog is { } c && medId < c.GuardianNames.Count ? c.GuardianNames[medId] : $"Medium #{medId}";
+        string gName = _content.Catalog is { } cg && removed >= 0 && removed < cg.ItemNames.Count && cg.ItemNames[removed].Length > 0 ? cg.ItemNames[removed] : $"Gear #{removed}";
+        _campStatus = $"Removed {gName} from {medName}. {RetailMenuHelp(5, "Remove gear from medium.")}";
+        PlayRetailUiSfx(Wild3Executable.UiCancelSfxId);
+        RefreshCampMenu();
+        return removed;
+    }
+
     /// <summary>Refunds ARM tuning Gella invested on the active leader (Wild Arms 3 ARM Meister refund).</summary>
     public int RefundCampArm()
     {
@@ -5237,6 +5318,19 @@ public partial class StageScene : Node3D
                         IReadOnlyList<Wild3ArcanaSpell> arcana = Wild3Catalog.ResolveMemberArcana(m);
                         string arcList = arcana.Count == 0 ? "None" : string.Join(", ", arcana.Take(6).Select(a => a.Name)) + (arcana.Count > 6 ? $" (+{arcana.Count - 6})" : "");
                         lines.Add($"         Arcana ({arcana.Count}): {arcList}");
+                    }
+                    if (m.EquippedMediumId >= 0)
+                    {
+                        IReadOnlyList<Wild3MediumGearEntry> mg = _content.World.GetMediumAttachedGears(m.EquippedMediumId);
+                        string mgStr = mg.Count == 0
+                            ? "None"
+                            : string.Join(", ", mg.Select(e =>
+                            {
+                                string gn = _content.Catalog is { } gc && e.GearItemId < gc.ItemNames.Count && gc.ItemNames[e.GearItemId].Length > 0 ? gc.ItemNames[e.GearItemId] : $"Gear #{e.GearItemId}";
+                                string pn = _content.Catalog?.FormatPersonalSkillName(e.PersonalSkillId) ?? $"PS #{e.PersonalSkillId}";
+                                return $"{gn} ({pn})";
+                            }));
+                        lines.Add($"         Medium Gear ({mg.Count}/{Wild3World.MaxGearSlotsPerMedium}): {mgStr}  ([G] Attach  [U] Remove)");
                     }
                     string psAutoHelp = RetailMenuHelp(15 + (int)_content.World.PersonalSkillAutoCategory, "Activate all personal skills evenly.");
                     lines.Add($"         PS Auto: [{_content.World.PersonalSkillAutoCategory}] - {psAutoHelp} ([A] Cycle  [L1] Auto-Allocate)");
@@ -6044,6 +6138,8 @@ public partial class StageScene : Node3D
             {
                 if (p1Key.Keycode == Key.A) { CycleCampPersonalSkillAutoCategory(); GetViewport().SetInputAsHandled(); return; }
                 if (p1Key.Keycode == Key.E) { DeleteCampEnemyPowers(); GetViewport().SetInputAsHandled(); return; }
+                if (p1Key.Keycode == Key.G) { AttachHeldGearToLeaderMedium(); GetViewport().SetInputAsHandled(); return; }
+                if (p1Key.Keycode == Key.U) { RemoveGearFromLeaderMedium(); GetViewport().SetInputAsHandled(); return; }
             }
             if (_campPage == 2 && @event.IsActionPressed("ps_select")) { CycleCampSandcraftWeapon(); GetViewport().SetInputAsHandled(); return; }
             if (_campPage == 2 && @event.IsActionPressed("ps_up")) { UpgradeCampTransport(); GetViewport().SetInputAsHandled(); return; }
