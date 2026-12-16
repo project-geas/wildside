@@ -5143,6 +5143,21 @@ public partial class BoundaryContracts : Node
                 wExt.Party[1].Hp = 100;
                 if (bExt.PartyMystic(0, Wild3ItemIds.Nectar, 25) <= 0 || wExt.Party[1].KoCount != 0)
                     throw new InvalidOperationException($"PartyMystic(Nectar) did not clear KoCount (got {wExt.Party[1].KoCount}).");
+
+                // PartyUseCarrot & ExecuteQueuedRound(Item/MediumArcana) honor explicit ally target index
+                wExt.SetItemCount(Wild3ItemIds.MiniCarrot, 3);
+                wExt.SetItemCount(Wild3ItemIds.HealBerry, 3);
+                wExt.Party[0].Fp = 50;
+                wExt.Party[2].Fp = 10;
+                wExt.Party[2].Hp = 100;
+                wExt.Party[1].Hp = 50; // lower HP than Clive, to verify explicit TargetIndex=2 is honored!
+                bExt.ExecuteQueuedRound([new Wild3QueuedCommand(0, Wild3BattleCommandKind.Item, 0, Wild3ItemIds.MiniCarrot, AllyTargetIndex: 2)]);
+                if (wExt.Party[2].Fp < 35 || wExt.GetItemCount(Wild3ItemIds.MiniCarrot) != 2)
+                    throw new InvalidOperationException($"ExecuteQueuedRound(Item:MiniCarrot, target:2) expected Clive FP>=35 & qty=2, got fp={wExt.Party[2].Fp}, qty={wExt.GetItemCount(Wild3ItemIds.MiniCarrot)}.");
+                int cliveBeforeHeal = wExt.Party[2].Hp;
+                bExt.ExecuteQueuedRound([new Wild3QueuedCommand(0, Wild3BattleCommandKind.Item, 0, Wild3ItemIds.HealBerry, AllyTargetIndex: 2)]);
+                if (wExt.Party[2].Hp <= cliveBeforeHeal)
+                    throw new InvalidOperationException($"ExecuteQueuedRound(Item:HealBerry, target:2) did not heal Clive (hp={wExt.Party[2].Hp}).");
             }
 
             GD.Print("BOUNDARY_CONTRACTS_OK: the script libraries name no engine type; the interpreter runs, budgets, calls and faults with the script address; the scanner lists the opcodes a program uses");
