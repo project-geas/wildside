@@ -3069,6 +3069,54 @@ public partial class StageSceneContracts : Node
                 rcBgm.World.ScriptRegisters[Wild3World.BattleBgmRegister] = prevV111;
             }
 
+            // Live 3D d39.bin Millennium Puzzle chamber gameplay (slice 439 = Puzzle #1): 3D block spawning, push, match/despawn sync.
+            {
+                var puzScene = GD.Load<PackedScene>(StageScene.Scene).Instantiate<StageScene>();
+                AddChild(puzScene);
+                await Frames(1);
+                puzScene.Load("d39.bin", overrideSlice: Wild3MillenniumPuzzle.FirstChamberSlice);
+                await Frames(2);
+                Wild3MillenniumPuzzle livePuz = puzScene.ActivePuzzle
+                    ?? throw new InvalidOperationException("Loading d39.bin chamber slice 439 did not initialize ActivePuzzle.");
+                if (!livePuz.IsRetailDiscLayout || livePuz.PuzzleIndex != 0 || livePuz.RemainingBlocks != 36)
+                    throw new InvalidOperationException($"d39.bin slice 439 expected Puzzle #1 with 36 retail blocks, got idx={livePuz.PuzzleIndex} rem={livePuz.RemainingBlocks}.");
+                int visibleBefore = puzScene.SyncMillenniumPuzzleBlocks3D();
+                if (visibleBefore != 36)
+                    throw new InvalidOperationException($"Expected 36 visible 3D block actors in d39.bin slice 439, got {visibleBefore}.");
+
+                // Find a pushable retail block, stand 1 cell away, and push it in 3D via PushNearestPuzzleBlock3D!
+                bool pushed3D = false;
+                var liveBlocks = livePuz.GetLiveBlocks();
+                var fieldNode = puzScene.GetNode<Wol.Engine.World.FieldScene>("Field");
+                if (fieldNode.Actors.TryGetValue("0", out Node3D? puzPlayer) && puzPlayer is not null)
+                {
+                    foreach (Wild3RetailPuzzleBlock b in liveBlocks)
+                    {
+                        foreach (var (dx, dy) in new (int, int)[] { (1, 0), (-1, 0), (0, 1), (0, -1) })
+                        {
+                            if (livePuz.CellAt(b.Col + dx, b.Row + dy) == Wild3PuzzleCell.Empty)
+                            {
+                                (int px, int py, int pz) = livePuz.CellToPs2(b.Col - dx, b.Row - dy, 0);
+                                puzPlayer.Position = new Vector3(px, -py, -pz);
+                                if (puzScene.PushNearestPuzzleBlock3D())
+                                {
+                                    pushed3D = true;
+                                    break;
+                                }
+                            }
+                        }
+                        if (pushed3D) break;
+                    }
+                }
+                if (!pushed3D || livePuz.Moves < 1)
+                    throw new InvalidOperationException("PushNearestPuzzleBlock3D did not push any 3D block in d39.bin slice 439.");
+                int visibleAfter = puzScene.SyncMillenniumPuzzleBlocks3D();
+                if (visibleAfter != livePuz.RemainingBlocks)
+                    throw new InvalidOperationException($"3D visible block count ({visibleAfter}) diverged from ActivePuzzle.RemainingBlocks ({livePuz.RemainingBlocks}).");
+                puzScene.QueueFree();
+                await Frames(2);
+            }
+
             GD.Print("STAGE_SCENE_CONTRACTS_OK: the colour table, the stage containers, the world map and the field the game enters read from the installed disc");
             GetTree().Quit(0);
         }

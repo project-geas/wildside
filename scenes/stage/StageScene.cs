@@ -4375,6 +4375,7 @@ public partial class StageScene : Node3D
         _eventVm = vm;
         _eventImage = stage;
         StandRoomObjects();
+        InitLiveMillenniumPuzzleChamber();
         if (stage.EventEntries.Count == 0) return "The stage holds no event scripts.";
         RunEvent(0);
         string warp = vm.PendingWarp is { } w ? $" Requested warp to stage {w.StageModule} slice {w.MapSlice}." : "";
@@ -4829,7 +4830,7 @@ public partial class StageScene : Node3D
                 GetViewport().SetInputAsHandled();
                 return;
             }
-            if (@event.IsActionPressed("ps_square")) { puzzle.Reset(); _puzzleGrabbed = false; RefreshMillenniumPuzzleOverlay(); GetViewport().SetInputAsHandled(); return; }
+            if (@event.IsActionPressed("ps_square")) { puzzle.Reset(); _puzzleGrabbed = false; SyncMillenniumPuzzleBlocks3D(); RefreshMillenniumPuzzleOverlay(); GetViewport().SetInputAsHandled(); return; }
             if (@event.IsActionPressed("ps_l1")) { OpenMillenniumPuzzleOverlay((puzzle.PuzzleIndex + Wild3MillenniumPuzzle.PuzzleCount - 1) % Wild3MillenniumPuzzle.PuzzleCount); GetViewport().SetInputAsHandled(); return; }
             if (@event.IsActionPressed("ps_r1")) { OpenMillenniumPuzzleOverlay((puzzle.PuzzleIndex + 1) % Wild3MillenniumPuzzle.PuzzleCount); GetViewport().SetInputAsHandled(); return; }
             if (@event.IsActionPressed("ps_circle"))
@@ -5166,7 +5167,7 @@ public partial class StageScene : Node3D
             return;
         }
         if (@event.IsActionPressed("ps_circle") && _field.Actors.TryGetValue("0", out Node3D? walker)
-            && StartTouchedEvent(walker.Position, true))
+            && (PushNearestPuzzleBlock3D() || StartTouchedEvent(walker.Position, true)))
             GetViewport().SetInputAsHandled();
     }
 
@@ -5253,7 +5254,11 @@ public partial class StageScene : Node3D
         int fadesBefore = _scriptFadeCount;
         Load(targetStage, targetSlice, preserveLiveEvent: sameStageScriptWarp);
         // a script that goes on in the new room stands the room's own objects as a new stage's first script does
-        if (sameStageScriptWarp) StandRoomObjects();
+        if (sameStageScriptWarp)
+        {
+            StandRoomObjects();
+            InitLiveMillenniumPuzzleChamber();
+        }
         // the player stands where the warp says, whether the script goes on in the new room or not: the prologue's
         // last warp in d01 puts Virginia by room 8's east door (735, -69, 175), where the longplay's field opens
         if (_field.Actors.ContainsKey("0") && (warp.X, warp.Y, warp.Z) != (-1, -1, -1))
@@ -5444,6 +5449,72 @@ public partial class StageScene : Node3D
     /// <summary>Currently active Filgaia Millennium Puzzle chamber, if any.</summary>
     public Wild3MillenniumPuzzle? ActivePuzzle { get; private set; }
 
+    /// <summary>Automatically activates live 3D Millennium Puzzle block state whenever entering one of the 20 retail <c>d39.bin</c> chamber slices (<c>439..477</c>).</summary>
+    private void InitLiveMillenniumPuzzleChamber()
+    {
+        int puzzleIndex = Wild3MillenniumPuzzle.ChamberSliceToPuzzleIndex(StageSlice);
+        if (puzzleIndex < 0 || _map is null || _eventImage is null) return;
+        ActivePuzzle = Wild3MillenniumPuzzle.FromRetailDisc(puzzleIndex, _map, _eventImage, _content.Catalog);
+        SyncMillenniumPuzzleBlocks3D();
+    }
+
+    /// <summary>
+    /// Synchronizes all 3D colored block actors (<c>_scriptActors[entry]</c>) in the current <c>d39.bin</c> Millennium
+    /// Puzzle chamber with <see cref="ActivePuzzle"/>'s live grid positions, 3D stack layers, and cleared-block visibility.
+    /// </summary>
+    public int SyncMillenniumPuzzleBlocks3D()
+    {
+        if (ActivePuzzle is not { IsRetailDiscLayout: true } puzzle || puzzle.ChamberSlice != StageSlice) return 0;
+        var liveByEntry = new Dictionary<int, Wild3RetailPuzzleBlock>(puzzle.RemainingBlocks);
+        foreach (Wild3RetailPuzzleBlock b in puzzle.GetLiveBlocks())
+            if (b.ActorEntry >= 0) liveByEntry[b.ActorEntry] = b;
+
+        int visibleCount = 0;
+        foreach (Wild3RetailPuzzleBlock initBlock in puzzle.InitialRetailBlocks)
+        {
+            if (initBlock.ActorEntry < 0 || !_scriptActors.TryGetValue(initBlock.ActorEntry, out Node3D? node) || !GodotObject.IsInstanceValid(node))
+                continue;
+            if (liveByEntry.TryGetValue(initBlock.ActorEntry, out Wild3RetailPuzzleBlock live))
+            {
+                (int px, int py, int pz) = puzzle.CellToPs2(live.Col, live.Row, live.Layer);
+                node.Visible = true;
+                node.Position = Ps2ToGodotPos(px, py, pz);
+                visibleCount++;
+            }
+            else
+            {
+                node.Visible = false;
+            }
+        }
+        return visibleCount;
+    }
+
+    /// <summary>
+    /// Pushes the nearest reachable 3D colored crystal block in the active <c>d39.bin</c> Millennium Puzzle chamber away
+    /// from the player, updating 3D actor transforms, resolving gravity/color matches, and claiming completion flags on clear.
+    /// </summary>
+    public bool PushNearestPuzzleBlock3D()
+    {
+        if (ActivePuzzle is not { IsRetailDiscLayout: true, Solved: false } puzzle || puzzle.ChamberSlice != StageSlice)
+            return false;
+        if (!_field.Actors.TryGetValue("0", out Node3D? walker)) return false;
+        float ps2X = walker.Position.X;
+        float ps2Z = -walker.Position.Z;
+        if (!puzzle.TryPushAtPs2Position(ps2X, ps2Z, out _, out bool clearedAny)) return false;
+        SyncMillenniumPuzzleBlocks3D();
+        if (puzzle.Solved)
+        {
+            puzzle.ClaimReward(_content.World);
+            PlaySfxClip(_content.LoadSfxClip(0x0B));
+        }
+        else
+        {
+            PlaySfxClip(_content.LoadSfxClip(clearedAny ? 7 : 4));
+        }
+        if (PuzzleOverlayOpen) RefreshMillenniumPuzzleOverlay();
+        return true;
+    }
+
     /// <summary>Opens Filgaia Millennium Puzzle <paramref name="puzzleIndex"/> (0..19) decoded from retail <c>d39.bin</c> + <c>STG/STGMAP.BIN</c>.</summary>
     public Wild3MillenniumPuzzle StartMillenniumPuzzle(int puzzleIndex)
     {
@@ -5494,6 +5565,7 @@ public partial class StageScene : Node3D
                 _puzzleCursorX = Math.Clamp(_puzzleCursorX + dx, 0, puzzle.Width - 1);
                 _puzzleCursorY = Math.Clamp(_puzzleCursorY + dy, 0, puzzle.Height - 1);
                 _puzzleGrabbed = puzzle.CellAt(_puzzleCursorX, _puzzleCursorY) is not (Wild3PuzzleCell.Empty or Wild3PuzzleCell.Wall);
+                SyncMillenniumPuzzleBlocks3D();
                 if (puzzle.Solved)
                 {
                     puzzle.ClaimReward(_content.World);
