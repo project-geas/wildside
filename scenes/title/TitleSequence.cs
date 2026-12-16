@@ -868,12 +868,6 @@ public partial class TitleSequence : Control
         picture.AddChild(_savePanel);
         Highlight();
 
-        // Start retail title BGM (SCUS_972.03 0x002F10D0[0] = Track 7, TITLE) via wol-engine AudioDirector.
-        if (_content.LoadBgmTrack(Wild3BgmArchive.TitleTrack, maxSeconds: 0) is { } bgmStream)
-        {
-            _content.World.UnlockMusicBoxTrack(Wild3BgmArchive.TitleTrack);
-            _audio?.PlayMusic(bgmStream, $"bgm:{Wild3BgmArchive.TitleTrack}", _content.EffectiveBgmVolumeLinear);
-        }
     }
 
     /// <summary>The background's shader: the four colours the disc names, blended across the picture.</summary>
@@ -1406,8 +1400,10 @@ public partial class TitleSequence : Control
     {
         if (movie.GetNodeOrNull<AudioStreamPlayer>("Sound") is { } sound)
         {
+            AudioStream? stream = sound.Stream;
             sound.Stop();
             sound.Stream = null;
+            stream?.Dispose();
         }
     }
 
@@ -1524,7 +1520,11 @@ public partial class TitleSequence : Control
     public override void _ExitTree()
     {
         if (Movie is { } movie) ReleaseMovieAudio(movie);
-        _audio?.DiscardSuspendedMusic();
-        _audio?.StopMusic();
+        if (_audio is { } audio)
+        {
+            audio.DiscardSuspendedMusic();
+            audio.StopMusic();
+            for (int ch = 0; ch < 8; ch++) audio.StopSound(ch);
+        }
     }
 }

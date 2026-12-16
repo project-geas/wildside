@@ -2650,6 +2650,41 @@ public partial class StageContracts : Node
                     throw new InvalidOperationException($"SampleOverworldTerrainAttribute(12800, 8000) returned invalid attr 0x{centerAttr:X4}.");
             }
 
+            // Retail SCUS_972.03 Battle Command Cross tables (0x002E9C90 Foot/Horse, 0x002F0770 Vehicle), 17 help strings (0x002E231C), and 13 notices (0x002E321C).
+            if (executable.FootCommandCross.Count != Wild3Executable.CommandCrossCellCount
+                || executable.FootCommandCross[0].X != 304 || executable.FootCommandCross[0].Y != 136 || executable.FootCommandCross[0].IconIndex != 12
+                || executable.FootCommandCross[2].X != 304 || executable.FootCommandCross[2].Y != 168 || executable.FootCommandCross[2].IconIndex != 14
+                || executable.FootCommandCross[8].X != 336 || executable.FootCommandCross[8].Y != 168 || executable.FootCommandCross[8].IconIndex != 18)
+                throw new InvalidOperationException("SCUS_972.03 0x002E9C90 FootCommandCross table mismatch.");
+            if (executable.VehicleCommandCross.Count != Wild3Executable.CommandCrossCellCount
+                || executable.VehicleCommandCross[7].IconIndex != 28 || executable.VehicleCommandCross[8].IconIndex != 26)
+                throw new InvalidOperationException("SCUS_972.03 0x002F0770 VehicleCommandCross table mismatch.");
+            if (executable.CommandCrossHelp.Count != Wild3Executable.CommandCrossHelpCount
+                || !executable.CommandCrossHelp[0].StartsWith("Medium:", StringComparison.Ordinal)
+                || !executable.CommandCrossHelp[8].StartsWith("Arcana:", StringComparison.Ordinal))
+                throw new InvalidOperationException($"SCUS_972.03 0x002E231C CommandCrossHelp mismatch: {string.Join(" | ", executable.CommandCrossHelp.Take(10))}");
+            if (executable.BattleCommandNotices.Count != Wild3Executable.BattleCommandNoticeCount
+                || executable.BattleCommandNotices[0] != "No mediums invoked."
+                || executable.BattleCommandNotices[3] != "Arcana is sealed!"
+                || executable.BattleCommandNotices[9] != "You need to reload!")
+                throw new InvalidOperationException($"SCUS_972.03 0x002E321C BattleCommandNotices mismatch: {string.Join(" | ", executable.BattleCommandNotices)}");
+            {
+                var cmdWorld = new Wild3World(Wild3World.RetailFlagCount);
+                var cmdCat = new Wild3Catalog(program);
+                cmdWorld.ConvergeFullParty(cmdCat);
+                var cmdEnemy = new Wild3Enemy("Gob", 200, 15, 5, 10, 10, monsterId: 98);
+                var cmdBtl = new Wild3Battle(18, cmdWorld, [cmdEnemy], randomSeed: 7, catalog: cmdCat);
+                cmdWorld.Party[1].Fp = 50;
+                cmdWorld.Party[0].Fp = 50;
+                IReadOnlyList<string> cmdLog = cmdBtl.ExecuteQueuedRound([
+                    new Wild3QueuedCommand(1, Wild3BattleCommandKind.Accelerator, 0, 25),
+                    new Wild3QueuedCommand(0, Wild3BattleCommandKind.FullGuard, 0, 25),
+                ]);
+                if (!cmdLog.Any(l => l.Contains("Accelerator", StringComparison.Ordinal))
+                    || !cmdLog.Any(l => l.Contains("Full Guard", StringComparison.Ordinal)))
+                    throw new InvalidOperationException($"Queued Accelerator/FullGuard did not execute: {string.Join(" / ", cmdLog)}");
+            }
+
             GD.Print($"STAGE_CONTRACTS_OK: {stages.Count} stage modules and the event data header read from the installed disc; "
                 + $"{scriptHeaders.Count} script headers and {programGroups.Count} programs; "
                 + $"{eventData.Images.Count} stage images; the first holds {worldScript.Instructions.Count} instructions and {eventImage.Records.Count} records, {withText} of them with the game's own text; "

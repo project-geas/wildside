@@ -52,6 +52,8 @@ public enum Wild3BattleCommandKind
     Item,
     DraconicGunblaze,
     VehicleAction,
+    Accelerator,
+    FullGuard,
 }
 
 /// <summary>Result of executing a retail Sandcraft (<c>94..105</c>) or Lombardia (<c>110..117</c>) vehicle combat action.</summary>
@@ -688,6 +690,18 @@ public sealed class Wild3Battle
                     {
                         int dmg = PartyExtension(turnActor.Index, cmd.Param > 0 ? cmd.Param : 25);
                         if (dmg > 0) roundLog.Add($"{actor.Name} cast {skillLabel("Extension")} for {dmg} total damage!");
+                        break;
+                    }
+                    case Wild3BattleCommandKind.Accelerator:
+                    {
+                        if (PartyAccelerator(turnActor.Index, cmd.Param > 0 ? cmd.Param : 25))
+                            roundLog.Add($"{actor.Name} activated {skillLabel("Accelerator")}!");
+                        break;
+                    }
+                    case Wild3BattleCommandKind.FullGuard:
+                    {
+                        if (PartyFullGuard(turnActor.Index))
+                            roundLog.Add($"{actor.Name} raised Full Guard!");
                         break;
                     }
                     case Wild3BattleCommandKind.FinestArts:

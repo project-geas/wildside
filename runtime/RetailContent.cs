@@ -2437,9 +2437,13 @@ public partial class RetailContent : Node
         _overworldLandmarkMeshCache.Clear();
         _stageTextureMapCache.Clear();
         _cachedMap = null;
+        foreach (AudioStreamWav wav in _bgmCache.Values) wav.Dispose();
         _bgmCache.Clear();
+        foreach (AudioStreamWav? wav in _sfxTrackCache.Values) wav?.Dispose();
         _sfxTrackCache.Clear();
+        foreach (AudioStreamWav? wav in _monsterSfxCache.Values) wav?.Dispose();
         _monsterSfxCache.Clear();
+        foreach (AudioStreamWav? wav in _actionSfxCache.Values) wav?.Dispose();
         _actionSfxCache.Clear();
         _icons.Clear();
         _commandIcons.Clear();

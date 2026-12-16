@@ -341,6 +341,32 @@ public sealed class Wild3Executable
     public const uint CommandIconAddress = 0x00301690;
     public const int CommandIconSize = 32, CommandIconCount = 40;
 
+    /// <summary>Retail battle command cross layout table (<c>SCUS_972.03 0x002E9C90</c>): 10 entries of 16 bytes (0..4 Encounter Cross, 5..9 Fight Cross).</summary>
+    public const uint FootCommandCrossAddress = 0x002E9C90;
+    /// <summary>Retail vehicle (Sandcraft/Lombardia) battle command cross table (<c>SCUS_972.03 0x002F0770</c>): 10 entries of 16 bytes.</summary>
+    public const uint VehicleCommandCrossAddress = 0x002F0770;
+    public const int CommandCrossCellCount = 10, CommandCrossCellBytes = 16;
+
+    /// <summary>Retail command cross help pointer table (<c>SCUS_972.03 0x002E231C</c>): 0..4 Encounter Cross, 5..9 Fight Cross, 10..16 Camp Cross.</summary>
+    public const uint CommandCrossHelpAddress = 0x002E231C;
+    public const int CommandCrossHelpCount = 17;
+
+    /// <summary>Retail battle command notice pointer table (<c>SCUS_972.03 0x002E321C</c>): 13 status/denial lines (e.g. No mediums invoked., Arcana is sealed!, You need to reload!).</summary>
+    public const uint BattleCommandNoticeAddress = 0x002E321C;
+    public const int BattleCommandNoticeCount = 13;
+
+    /// <summary>Decoded Foot/Horseback battle command cross cells (0..4 Encounter Cross, 5..9 Fight Cross) from <see cref="FootCommandCrossAddress"/>.</summary>
+    public IReadOnlyList<Wild3CommandCrossCell> FootCommandCross { get; }
+
+    /// <summary>Decoded Sandcraft/Lombardia vehicle battle command cross cells from <see cref="VehicleCommandCrossAddress"/>.</summary>
+    public IReadOnlyList<Wild3CommandCrossCell> VehicleCommandCross { get; }
+
+    /// <summary>Decoded command cross help strings (inline color codes stripped) from <see cref="CommandCrossHelpAddress"/>.</summary>
+    public IReadOnlyList<string> CommandCrossHelp { get; }
+
+    /// <summary>Decoded battle command notice strings from <see cref="BattleCommandNoticeAddress"/>.</summary>
+    public IReadOnlyList<string> BattleCommandNotices { get; }
+
     private readonly byte[] _commandIcons;
 
     /// <summary>One command icon's palette indexes, row by row, or none when there is no such icon.</summary>
@@ -1189,6 +1215,10 @@ public sealed class Wild3Executable
         ScriptMovies = ReadScriptMovies(bytes);
         RetailItemShopIds = ReadTerminatedItemIds(bytes, RetailItemShopTableAddress);
         RetailBlackMarketIds = ReadTerminatedItemIds(bytes, RetailBlackMarketTableAddress);
+        FootCommandCross = ReadCommandCrossTable(bytes, FootCommandCrossAddress);
+        VehicleCommandCross = ReadCommandCrossTable(bytes, VehicleCommandCrossAddress);
+        CommandCrossHelp = ReadPointerStringTable(bytes, CommandCrossHelpAddress, CommandCrossHelpCount);
+        BattleCommandNotices = ReadPointerStringTable(bytes, BattleCommandNoticeAddress, BattleCommandNoticeCount);
         StageChanges = Wild3StageSlots.ReadChanges(
             bytes.AsSpan(SegmentOffset, SegmentSize),
             LoadAddress,
@@ -1204,6 +1234,46 @@ public sealed class Wild3Executable
         foreach (Wild3StageChange change in changes)
             if (change.ModuleAddress == NewGameStageModuleAddress) return change.Slot;
         return Wild3StageSlot.None;
+    }
+
+    private static Wild3CommandCrossCell[] ReadCommandCrossTable(byte[] bytes, uint address)
+    {
+        int offset = OffsetOf(address);
+        if (offset < 0 || offset + CommandCrossCellCount * CommandCrossCellBytes > bytes.Length) return [];
+        var cells = new Wild3CommandCrossCell[CommandCrossCellCount];
+        for (int i = 0; i < CommandCrossCellCount; i++)
+        {
+            ReadOnlySpan<byte> rec = bytes.AsSpan(offset + i * CommandCrossCellBytes, CommandCrossCellBytes);
+            int x = BinaryPrimitives.ReadUInt16LittleEndian(rec);
+            int y = BinaryPrimitives.ReadUInt16LittleEndian(rec[2..]);
+            int icon = BinaryPrimitives.ReadUInt16LittleEndian(rec[8..]);
+            ushort flags = BinaryPrimitives.ReadUInt16LittleEndian(rec[10..]);
+            bool enabled = BinaryPrimitives.ReadUInt32LittleEndian(rec[12..]) != 0;
+            cells[i] = new Wild3CommandCrossCell(x, y, icon, flags, enabled);
+        }
+        return cells;
+    }
+
+    private static string[] ReadPointerStringTable(byte[] bytes, uint tableAddress, int count)
+    {
+        int table = OffsetOf(tableAddress);
+        if (table < 0 || table + count * 4 > bytes.Length) return [];
+        var result = new string[count];
+        for (int i = 0; i < count; i++)
+        {
+            uint ptr = BinaryPrimitives.ReadUInt32LittleEndian(bytes.AsSpan(table + i * 4, 4));
+            int off = OffsetOf(ptr);
+            if (off < 0) { result[i] = ""; continue; }
+            var sb = new StringBuilder();
+            for (int k = off; k < bytes.Length && bytes[k] != 0; k++)
+            {
+                byte b = bytes[k];
+                if (b == 0x16) { k++; continue; }
+                if (b >= 0x20 && b < 0x7F) sb.Append((char)b);
+            }
+            result[i] = sb.ToString();
+        }
+        return result;
     }
 
     /// <summary>The executable's bytes.</summary>
@@ -1500,3 +1570,6 @@ public sealed class Wild3Executable
         return stations;
     }
 }
+
+/// <summary>One cell of the retail PS2 battle command cross (<c>SCUS_972.03 0x002E9C90</c> / <c>0x002F0770</c>).</summary>
+public readonly record struct Wild3CommandCrossCell(int X, int Y, int IconIndex, ushort Flags, bool DefaultEnabled);

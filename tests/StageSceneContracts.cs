@@ -3077,6 +3077,46 @@ public partial class StageSceneContracts : Node
             if (battleScene.ActiveBattleMountName != "None")
                 throw new InvalidOperationException($"Expected None on Foot, got {battleScene.ActiveBattleMountName}.");
 
+            // Retail Battle Command Cross (SCUS_972.03 0x002E9C90 / 0x002F0770 / 0x002E231C / 0x002E321C):
+            // Full 4-Drifter party with Mediums offers Level 0 Medium (cell 1) & Formation (cell 3) and Level 1 Arcana (cell 2);
+            // Boss formation 35 gates Level 0 Escape (cell 4); queueing member 0 advances to member 1 staying on Fight Cross (level 1).
+            battleScene.StartEncounter(98, 98);
+            if (!battleScene.IsCommandCellOffered(0, 1) || !battleScene.IsCommandCellOffered(0, 3) || !battleScene.IsCommandCellOffered(0, 4))
+                throw new InvalidOperationException("Full party normal battle did not offer Level 0 Medium, Formation, and Escape cells.");
+            if (!battleScene.IsCommandCellOffered(1, 2))
+                throw new InvalidOperationException("Party member with equipped Medium did not offer Level 1 Arcana cell.");
+            if (!battleScene.ActiveCommandHelpText.StartsWith("Get Ready:", StringComparison.Ordinal))
+                throw new InvalidOperationException($"Expected retail Get Ready help text on Level 0 center, got '{battleScene.ActiveCommandHelpText}'.");
+            battleScene._UnhandledInput(new InputEventAction { Action = "ps_down", Pressed = true });
+            battleScene._UnhandledInput(new InputEventAction { Action = "ps_circle", Pressed = true });
+            if (battleScene.ActiveBattleUiModeName != "FormationSubMenu")
+                throw new InvalidOperationException($"Expected FormationSubMenu, got {battleScene.ActiveBattleUiModeName}.");
+            bool wasBack = content.World.Party[0].BackRow;
+            battleScene._UnhandledInput(new InputEventAction { Action = "ps_circle", Pressed = true });
+            if (content.World.Party[0].BackRow == wasBack)
+                throw new InvalidOperationException("Battle FormationSubMenu did not toggle BackRow.");
+            battleScene._UnhandledInput(new InputEventAction { Action = "ps_circle", Pressed = true });
+            battleScene._UnhandledInput(new InputEventAction { Action = "ps_cross", Pressed = true });
+            battleScene._UnhandledInput(new InputEventAction { Action = "ps_up", Pressed = true });
+            battleScene._UnhandledInput(new InputEventAction { Action = "ps_circle", Pressed = true });
+            if (battleScene.CommandCrossLevel != 1)
+                throw new InvalidOperationException("Circle on Get Ready did not open Fight Cross (level 1).");
+            battleScene._UnhandledInput(new InputEventAction { Action = "ps_right", Pressed = true });
+            if (battleScene.CommandCrossCell != 2 || !battleScene.ActiveCommandHelpText.StartsWith("Arcana:", StringComparison.Ordinal))
+                throw new InvalidOperationException($"Right on Fight Cross did not select Arcana cell (cell={battleScene.CommandCrossCell}, help='{battleScene.ActiveCommandHelpText}').");
+            battleScene._UnhandledInput(new InputEventAction { Action = "ps_circle", Pressed = true });
+            if (battleScene.ActiveBattleUiModeName != "ArcanaSubMenu")
+                throw new InvalidOperationException($"Circle on Fight Cross Arcana cell did not open ArcanaSubMenu (got {battleScene.ActiveBattleUiModeName}).");
+            battleScene._UnhandledInput(new InputEventAction { Action = "ps_cross", Pressed = true });
+            battleScene._UnhandledInput(new InputEventAction { Action = "ps_left", Pressed = true });
+            battleScene._UnhandledInput(new InputEventAction { Action = "ps_down", Pressed = true });
+            battleScene._UnhandledInput(new InputEventAction { Action = "ps_circle", Pressed = true });
+            if (battleScene.CommandCrossLevel != 1)
+                throw new InvalidOperationException($"Multi-Drifter queueing reset CommandCrossLevel to {battleScene.CommandCrossLevel} instead of staying on Fight Cross (1).");
+            battleScene.StartEncounter(Wild3EncounterInitiative.Normal, 35, [102]);
+            if (battleScene.IsCommandCellOffered(0, 4))
+                throw new InvalidOperationException("Boss formation 35 did not dim/block Level 0 Escape cell.");
+
             // Phase 300: BattleScene Force Arts suite (Pierce Shot, Scatter Shot, Transfer FP, Hyper, Replay, Valiant, Double Command).
             battleScene.StartEncounter(8, 98);
             foreach (var pm in content.World.Party) { pm.Fp = 100; pm.Bullets = pm.MaxBullets; }
