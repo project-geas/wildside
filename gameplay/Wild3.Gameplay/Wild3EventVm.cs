@@ -335,8 +335,15 @@ public sealed class Wild3EventVm
     /// <summary>Remaining camera quake frames started by hook <c>2037</c> (<c>0x001A8200</c>).</summary>
     public int CameraShakeFrames { get; private set; }
 
-    /// <summary>Camera quake intensity started by hook <c>2037</c>.</summary>
+    /// <summary>Camera quake intensity started by hook <c>2037</c> or stage quake hooks.</summary>
     public float CameraShakeIntensity { get; private set; }
+
+    /// <summary>Starts or stops field camera shake (<c>SCUS_972.03 0x0012EB10</c> / <c>0x0012EE30</c> / <c>d14:8</c>).</summary>
+    public void SetCameraShake(int frames, float intensity = 10f)
+    {
+        CameraShakeFrames = Math.Max(0, frames);
+        CameraShakeIntensity = frames > 0 ? Math.Max(0.5f, intensity) : 0f;
+    }
 
     /// <summary>Scene fog/ambient RGB state controlled by hook <c>2073</c> (<c>0x001ACA80</c>).</summary>
     public (int Mode, int R, int G, int B, int Param) SceneAmbientColor { get; private set; } = (0, 255, 255, 255, 0);
