@@ -2000,6 +2000,88 @@ public partial class StageSceneContracts : Node
                 scene.HandleLocalStageHook(8, 0, 0, 0, 0, 0, 0);
                 scene.Load("d31.bin");
                 scene.HandleLocalStageHook(6, 0, 0, 0, 0, 0, 0);
+                // Wave 11 local stage hooks (66+ call sites: d39 #6 Millennium Puzzle clear, d34 #1/#19, d14 #12, d06 #1, d04 #10, d17 #17, d03 #33):
+                scene.Load("d06.bin");
+                scene.HandleLocalStageHook(1, 5, 0, 0, 0, 0, 0);
+                scene.Load("d04.bin");
+                scene.HandleLocalStageHook(10, 0, 0, 0, 0, 0, 0);
+                scene.Load("d03.bin");
+                scene.HandleLocalStageHook(33, 0, 0, 0, 0, 0, 0);
+                scene.Load("d14.bin");
+                overlayContent.World.ScriptRegisters[1] = 41;
+                scene.HandleLocalStageHook(12, 0, 0, 0, 0, 0, 0);
+                if (overlayContent.World.ScriptRegisters[1] != 42)
+                    throw new InvalidOperationException($"d14.bin hook 12 expected V[1] to increment 41->42, got {overlayContent.World.ScriptRegisters[1]}.");
+                scene.Load("d17.bin");
+                scene.HandleLocalStageHook(17, 0, 0, 0, 0, 0, 0);
+                scene.Load("d34.bin");
+                scene.HandleLocalStageHook(1, 1, 0, 0, 0, 0, 0);
+                scene.HandleLocalStageHook(19, 0, 0, 0, 0, 0, 0);
+                scene.Load("d39.bin", 439);
+                scene.HandleLocalStageHook(6, 0, 0, 0, 0, 0, 0);
+                // Wave 12 local stage hooks (d09 #10/#13, d04 #7/#8 BGM 111, d20 #10, d33 #11, d05a #13, outmap #14/#16 -> 88.7% reachable call sites):
+                scene.Load("d04.bin");
+                overlayContent.World[384] = 0;
+                scene.HandleLocalStageHook(7, 0, 0, 0, 0, 0, 0);
+                scene.HandleLocalStageHook(8, 1, 0, 0, 0, 0, 0);
+                if (overlayContent.World.ScriptRegisters[Wild3World.StageBgmRegister] != 111)
+                    throw new InvalidOperationException($"d04.bin hook 8 expected BGM 111 when V[1]!=0 & Flag[384]==0, got {overlayContent.World.ScriptRegisters[Wild3World.StageBgmRegister]}.");
+                scene.Load("d09.bin");
+                scene.HandleLocalStageHook(13, 1, 0, 0, 0, 0, 0);
+                scene.HandleLocalStageHook(10, 0, 0, 0, 0, 0, 0);
+                scene.Load("d20.bin");
+                overlayContent.World.ScriptRegisters[9] = 99;
+                scene.HandleLocalStageHook(10, 0, 0, 0, 0, 0, 0);
+                if (overlayContent.World.ScriptRegisters[9] is not (0 or 1))
+                    throw new InvalidOperationException($"d20.bin hook 10 expected V[9] in {{0,1}}, got {overlayContent.World.ScriptRegisters[9]}.");
+                scene.Load("d33.bin");
+                overlayContent.World.ScriptRegisters[29] = 1;
+                scene.HandleLocalStageHook(11, 0, 0, 0, 0, 0, 0);
+                scene.Load("d05a.bin");
+                scene.HandleLocalStageHook(13, 0, 0, 0, 0, 0, 0);
+                scene.Load("t09.bin");
+                overlayContent.World.ScriptRegisters[0] = 0;
+                scene.HandleLocalStageHook(7, 0, 0, 0, 0, 0, 0);
+                if (overlayContent.World.ScriptRegisters[0] != 1)
+                    throw new InvalidOperationException($"t09.bin hook 7 expected V[0]=1, got {overlayContent.World.ScriptRegisters[0]}.");
+                scene.Load("d09.bin");
+                overlayContent.World[84] = 0;
+                overlayContent.World.ScriptRegisters[20] = 7;
+                scene.HandleLocalStageHook(3, 0, 0, 0, 0, 0, 0);
+                if (overlayContent.World.ScriptRegisters[20] != 0)
+                    throw new InvalidOperationException($"d09.bin hook 3 expected V[20]=0 when Flag[84]==0, got {overlayContent.World.ScriptRegisters[20]}.");
+                scene.HandleLocalStageHook(32, 1, 0, 0, 0, 0, 0);
+                scene.Load("d20.bin");
+                overlayContent.World.ScriptRegisters[20] = -1;
+                scene.HandleLocalStageHook(13, 0, 0, 0, 0, 0, 0);
+                if (overlayContent.World.ScriptRegisters[20] != 0)
+                    throw new InvalidOperationException($"d20.bin hook 13 expected V[20]=0 after -1 reset, got {overlayContent.World.ScriptRegisters[20]}.");
+                // Wave 13 local stage hooks (final 17 reachable hooks -> 100% 74/74 reachable local stage hooks, 221/221 call sites):
+                scene.HandleLocalStageHook(1, 1, 0, 0, 0, 0, 0);
+                scene.HandleLocalStageHook(17, 1, 0, 0, 0, 0, 0);
+                scene.HandleLocalStageHook(24, 1, 0, 0, 0, 0, 0);
+                scene.Load("d13.bin");
+                scene.HandleLocalStageHook(31, 0, 0, 0, 0, 0, 0);
+                scene.Load("d30.bin");
+                scene.HandleLocalStageHook(8, 1, 0, 0, 0, 0, 0);
+                scene.HandleLocalStageHook(9, 1, 0, 0, 0, 0, 0);
+                scene.HandleLocalStageHook(10, 1, 0, 0, 0, 0, 0);
+                scene.Load("d28.bin");
+                scene.HandleLocalStageHook(1, 1, 0, 0, 0, 0, 0);
+                scene.HandleLocalStageHook(3, 0, 0, 0, 0, 0, 0);
+                scene.Load("d16.bin");
+                scene.HandleLocalStageHook(11, 0, 0, 0, 0, 0, 0);
+                scene.Load("t02.bin");
+                scene.HandleLocalStageHook(17, 0, 0, 0, 0, 0, 0);
+                scene.Load("d03.bin");
+                scene.HandleLocalStageHook(13, 1, 10, 0, 0, 0, 0);
+                scene.Load("d09.bin");
+                scene.HandleLocalStageHook(15, 1, 0, 0, 0, 0, 0);
+                scene.HandleLocalStageHook(17, 1, 0, 0, 0, 0, 0);
+                scene.HandleLocalStageHook(18, 1, 0, 0, 0, 0, 0);
+                scene.Load("t09.bin");
+                scene.HandleLocalStageHook(11, 0, 0, 0, 0, 0, 0);
+                scene.HandleLocalStageHook(12, 0, 0, 0, 0, 0, 0);
                 // Verify live 60Hz Drifter facial blitter override survives ApplySliceCharacterLightTint & EX File Alternate Costumes.
                 scene.Load("t01.bin");
                 int keysBefore = overlayContent.World.ExFileKeys;
@@ -2522,6 +2604,10 @@ public partial class StageSceneContracts : Node
             battleScene.TriggerRetailActionVfx(117, Vector3.Zero);
             if (!battleScene.ActionVfx3DActive || battleScene.LastBattleEffectOdtIndex != 110)
                 throw new InvalidOperationException($"Expected TriggerRetailActionVfx(117) to activate ODT[110] 3D mesh, got active={battleScene.ActionVfx3DActive}, odt={battleScene.LastBattleEffectOdtIndex}.");
+            battleScene.TriggerRetailActionVfx(57, Vector3.Zero);
+            if (battleScene.LastBattleOverlayCue is not { Name: "batlo029.bin", UsesSpriteAnimBank: true, UsesCameraCue: true }
+                || battleScene.LastBattleOverlaySfxId == 0)
+                throw new InvalidOperationException($"Expected TriggerRetailActionVfx(57) to execute BTL/BTLOVR.BIN batlo029.bin SFX/camera/sprite cue, got cue={battleScene.LastBattleOverlayCue}, sfx=0x{battleScene.LastBattleOverlaySfxId:X}.");
             foreach (string arg in OS.GetCmdlineUserArgs())
             {
                 if (arg.StartsWith("--capture-summon=", StringComparison.Ordinal))
@@ -2991,6 +3077,46 @@ public partial class StageSceneContracts : Node
             if (battleScene.ActiveBattleMountName != "None")
                 throw new InvalidOperationException($"Expected None on Foot, got {battleScene.ActiveBattleMountName}.");
 
+            // Retail Battle Command Cross (SCUS_972.03 0x002E9C90 / 0x002F0770 / 0x002E231C / 0x002E321C):
+            // Full 4-Drifter party with Mediums offers Level 0 Medium (cell 1) & Formation (cell 3) and Level 1 Arcana (cell 2);
+            // Boss formation 35 gates Level 0 Escape (cell 4); queueing member 0 advances to member 1 staying on Fight Cross (level 1).
+            battleScene.StartEncounter(98, 98);
+            if (!battleScene.IsCommandCellOffered(0, 1) || !battleScene.IsCommandCellOffered(0, 3) || !battleScene.IsCommandCellOffered(0, 4))
+                throw new InvalidOperationException("Full party normal battle did not offer Level 0 Medium, Formation, and Escape cells.");
+            if (!battleScene.IsCommandCellOffered(1, 2))
+                throw new InvalidOperationException("Party member with equipped Medium did not offer Level 1 Arcana cell.");
+            if (!battleScene.ActiveCommandHelpText.StartsWith("Get Ready:", StringComparison.Ordinal))
+                throw new InvalidOperationException($"Expected retail Get Ready help text on Level 0 center, got '{battleScene.ActiveCommandHelpText}'.");
+            battleScene._UnhandledInput(new InputEventAction { Action = "ps_down", Pressed = true });
+            battleScene._UnhandledInput(new InputEventAction { Action = "ps_circle", Pressed = true });
+            if (battleScene.ActiveBattleUiModeName != "FormationSubMenu")
+                throw new InvalidOperationException($"Expected FormationSubMenu, got {battleScene.ActiveBattleUiModeName}.");
+            bool wasBack = content.World.Party[0].BackRow;
+            battleScene._UnhandledInput(new InputEventAction { Action = "ps_circle", Pressed = true });
+            if (content.World.Party[0].BackRow == wasBack)
+                throw new InvalidOperationException("Battle FormationSubMenu did not toggle BackRow.");
+            battleScene._UnhandledInput(new InputEventAction { Action = "ps_circle", Pressed = true });
+            battleScene._UnhandledInput(new InputEventAction { Action = "ps_cross", Pressed = true });
+            battleScene._UnhandledInput(new InputEventAction { Action = "ps_up", Pressed = true });
+            battleScene._UnhandledInput(new InputEventAction { Action = "ps_circle", Pressed = true });
+            if (battleScene.CommandCrossLevel != 1)
+                throw new InvalidOperationException("Circle on Get Ready did not open Fight Cross (level 1).");
+            battleScene._UnhandledInput(new InputEventAction { Action = "ps_right", Pressed = true });
+            if (battleScene.CommandCrossCell != 2 || !battleScene.ActiveCommandHelpText.StartsWith("Arcana:", StringComparison.Ordinal))
+                throw new InvalidOperationException($"Right on Fight Cross did not select Arcana cell (cell={battleScene.CommandCrossCell}, help='{battleScene.ActiveCommandHelpText}').");
+            battleScene._UnhandledInput(new InputEventAction { Action = "ps_circle", Pressed = true });
+            if (battleScene.ActiveBattleUiModeName != "ArcanaSubMenu")
+                throw new InvalidOperationException($"Circle on Fight Cross Arcana cell did not open ArcanaSubMenu (got {battleScene.ActiveBattleUiModeName}).");
+            battleScene._UnhandledInput(new InputEventAction { Action = "ps_cross", Pressed = true });
+            battleScene._UnhandledInput(new InputEventAction { Action = "ps_left", Pressed = true });
+            battleScene._UnhandledInput(new InputEventAction { Action = "ps_down", Pressed = true });
+            battleScene._UnhandledInput(new InputEventAction { Action = "ps_circle", Pressed = true });
+            if (battleScene.CommandCrossLevel != 1)
+                throw new InvalidOperationException($"Multi-Drifter queueing reset CommandCrossLevel to {battleScene.CommandCrossLevel} instead of staying on Fight Cross (1).");
+            battleScene.StartEncounter(Wild3EncounterInitiative.Normal, 35, [102]);
+            if (battleScene.IsCommandCellOffered(0, 4))
+                throw new InvalidOperationException("Boss formation 35 did not dim/block Level 0 Escape cell.");
+
             // Phase 300: BattleScene Force Arts suite (Pierce Shot, Scatter Shot, Transfer FP, Hyper, Replay, Valiant, Double Command).
             battleScene.StartEncounter(8, 98);
             foreach (var pm in content.World.Party) { pm.Fp = 100; pm.Bullets = pm.MaxBullets; }
@@ -3054,6 +3180,40 @@ public partial class StageSceneContracts : Node
             Shader? additive = surfaces[additivePart]?.Shader;
             if (additive is null || surfaces.Where((_, index) => index != additivePart).Any(material => material?.Shader == additive))
                 throw new InvalidOperationException("Battle map 4 drew its additive part with the opaque shader.");
+            // Verify live multi-model BattleScene.FightOnMap, 0x00170E70 GS fog, BTL/BTLDMEP.BIN program modes, and embedded Wild3SpriteAnimBank torches.
+            if (content.LoadBattleMap(6) is not { } gobHall)
+                throw new InvalidOperationException("Gob's Hideout battle map 6 failed to load.");
+            battleScene.FightOnMap(gobHall, 6);
+            await Frames(3);
+            if (battleScene.ActiveBattleMapProgramKind != Wild3BattleMapProgramArchive.KindAmbientSprites
+                || battleScene.ActiveBattleMapFogEnabled
+                || battleScene.ActiveBattleMapModelCount != 1
+                || battleScene.ActiveBattleMapSpriteCount != 4)
+                throw new InvalidOperationException($"Battle map 6 live arena mismatch: kind={battleScene.ActiveBattleMapProgramKind}, fog={battleScene.ActiveBattleMapFogEnabled}, models={battleScene.ActiveBattleMapModelCount}, sprites={battleScene.ActiveBattleMapSpriteCount}.");
+            if (content.LoadBattleMap(3) is not { } sandSea)
+                throw new InvalidOperationException("Sandcraft Sea of Sand battle map 3 failed to load.");
+            battleScene.FightOnMap(sandSea, 3);
+            await Frames(2);
+            if (battleScene.ActiveBattleMapProgramKind != Wild3BattleMapProgramArchive.KindSandcraftSea
+                || battleScene.ActiveBattleMapFogEnabled
+                || battleScene.ActiveBattleMapModelCount != 1)
+                throw new InvalidOperationException($"Sandcraft battle map 3 live arena mismatch: kind={battleScene.ActiveBattleMapProgramKind}, fog={battleScene.ActiveBattleMapFogEnabled}, models={battleScene.ActiveBattleMapModelCount}.");
+            if (content.LoadBattleMap(43) is not { } horsePrairie)
+                throw new InvalidOperationException("Horseback Prairie battle map 43 failed to load.");
+            battleScene.FightOnMap(horsePrairie, 43);
+            await Frames(3);
+            if (battleScene.ActiveBattleMapProgramKind != Wild3BattleMapProgramArchive.KindHorsebackChase
+                || !battleScene.ActiveBattleMapFogEnabled
+                || battleScene.ActiveBattleMapModelCount != 6)
+                throw new InvalidOperationException($"Horseback battle map 43 live arena mismatch: kind={battleScene.ActiveBattleMapProgramKind}, fog={battleScene.ActiveBattleMapFogEnabled}, models={battleScene.ActiveBattleMapModelCount}.");
+            if (content.LoadBattleMap(1) is not { } trainArena)
+                throw new InvalidOperationException("Train battle map 1 failed to load.");
+            battleScene.FightOnMap(trainArena, 1);
+            await Frames(2);
+            if (battleScene.ActiveBattleMapProgramKind != Wild3BattleMapProgramArchive.KindTrainChase
+                || !battleScene.ActiveBattleMapFogEnabled
+                || battleScene.ActiveBattleMapModelCount != 6)
+                throw new InvalidOperationException($"Train battle map 1 live arena mismatch: kind={battleScene.ActiveBattleMapProgramKind}, fog={battleScene.ActiveBattleMapFogEnabled}, models={battleScene.ActiveBattleMapModelCount}.");
             battleScene.QueueFree();
             await Frames(2);
 
@@ -3384,6 +3544,8 @@ public partial class StageSceneContracts : Node
                     throw new InvalidOperationException("RetailContent.LoadSliceDynamicTextureTiles(910, 0) failed.");
                 if (rc.LoadDrifterArmsTexture() is not { } armsTex || armsTex.GetWidth() != 256 || armsTex.GetHeight() != 256)
                     throw new InvalidOperationException("RetailContent.LoadDrifterArmsTexture() failed.");
+                if (rc.BattleOverlays is not { Headers.Count: 192 } || rc.LoadBattleOverlayCue(16) is not { Name: "batlo026.bin", TimelineFrames: 341 })
+                    throw new InvalidOperationException($"RetailContent.BattleOverlays / LoadBattleOverlayCue(16) failed: {rc.LoadBattleOverlayCue(16)}.");
                 foreach (int ovBlock in new[] { Wild3SysArchive.GrainNoiseBlock, Wild3SysArchive.ToonRampBlock, Wild3SysArchive.SketchMaskBlock, Wild3SysArchive.HalftoneSketchBlock })
                 {
                     if (rc.LoadSystemOverlaySheet(ovBlock) is not { } ovTex || ovTex.GetWidth() != Wild3SysArchive.OverlaySheetSize || ovTex.GetHeight() != Wild3SysArchive.OverlaySheetSize)

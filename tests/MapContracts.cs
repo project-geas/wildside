@@ -742,6 +742,104 @@ public partial class MapContracts : Node
                         throw new InvalidOperationException($"BTL/BTLANM.BIN 8bpp VFX sheet slot {sheetSlot} failed to decode.");
                 }
             }
+            // Complete 35/35 retail DVD archive decoding: BTL/BTLOVR.BIN (192 x 0x20000 MWo3 battle-effect overlays at 0x01980000).
+            string ovrPath = Path.Combine(root, "disc", Wild3BattleOverlayArchive.File);
+            using (FileStream ovrStream = File.OpenRead(ovrPath))
+            {
+                Wild3BattleOverlayArchive ovr = Wild3BattleOverlayArchive.Open(ovrStream);
+                if (ovr.Headers.Count != 192
+                    || ovr.Headers[0].Name != "batlo010.bin" || ovr.Headers[0].Kind != 94
+                    || ovr.Headers[16].Name != "batlo026.bin" || ovr.Headers[191].Name != "batlo000.bin" || ovr.Headers[191].Kind != 84)
+                    throw new InvalidOperationException($"BTL/BTLOVR.BIN header mismatch: count={ovr.Headers.Count}, [0]={ovr.Headers[0].Name}, [191]={ovr.Headers[191].Name}.");
+                int timedCount = 0, sfxCount = 0, spriteBankCount = 0;
+                for (int oi = 0; oi < ovr.Headers.Count; oi++)
+                {
+                    Wild3BattleOverlayCue cue = ovr.ReadCue(ovrStream, oi)
+                        ?? throw new InvalidOperationException($"BTL/BTLOVR.BIN ReadCue({oi}) returned null.");
+                    if (cue.TimelineFrames > 0) timedCount++;
+                    if (cue.SfxIds.Count > 0) sfxCount++;
+                    if (cue.UsesSpriteAnimBank) spriteBankCount++;
+                }
+                if (timedCount < 140 || sfxCount < 120 || spriteBankCount < 70)
+                    throw new InvalidOperationException($"BTL/BTLOVR.BIN cue audit too low: timed={timedCount}, sfx={sfxCount}, spriteBank={spriteBankCount}.");
+            }
+            // Complete 77/77 BTL/BTLDMEP.BIN battle-map programs, 72/72 SCUS_972.03 0x00170E70 GS fog presets,
+            // and 77/77 multi-model + embedded Wild3SpriteAnimBank BTL/BTLDMED.BIN battle arenas.
+            string dmepPath = Path.Combine(root, "disc", Wild3BattleMapProgramArchive.File);
+            using (FileStream dmepStream = File.OpenRead(dmepPath))
+            {
+                Wild3BattleMapProgramArchive dmep = Wild3BattleMapProgramArchive.Open(dmepStream);
+                if (dmep.Headers.Count != Wild3Executable.BattleMapCount)
+                    throw new InvalidOperationException($"BTL/BTLDMEP.BIN expected 77 headers, got {dmep.Headers.Count}.");
+                var distinctKinds = new System.Collections.Generic.HashSet<uint>();
+                int spriteProgCount = 0;
+                for (int mi = 0; mi < Wild3Executable.BattleMapCount; mi++)
+                {
+                    Wild3BattleMapProgramInfo info = dmep.ReadInfo(dmepStream, mi, executable);
+                    distinctKinds.Add(info.Kind);
+                    if (info.UsesSpriteAnimBank) spriteProgCount++;
+                }
+                if (distinctKinds.Count != 10 || spriteProgCount < 25)
+                    throw new InvalidOperationException($"BTL/BTLDMEP.BIN audit mismatch: kinds={distinctKinds.Count}, spriteProgs={spriteProgCount}.");
+                Wild3BattleMapProgramInfo info1 = dmep.ReadInfo(dmepStream, 1, executable);
+                Wild3BattleMapProgramInfo info3 = dmep.ReadInfo(dmepStream, 3, executable);
+                Wild3BattleMapProgramInfo info6 = dmep.ReadInfo(dmepStream, 6, executable);
+                Wild3BattleMapProgramInfo info11 = dmep.ReadInfo(dmepStream, 11, executable);
+                Wild3BattleMapProgramInfo info43 = dmep.ReadInfo(dmepStream, 43, executable);
+                if (!info1.IsTrainChase || info1.Name != "batld05.bin"
+                    || !info3.IsSandcraftSea || info3.Name != "batldsnd.bin"
+                    || info6.Kind != Wild3BattleMapProgramArchive.KindAmbientSprites || !info6.UsesSpriteAnimBank || !info6.CallsFogSwitch
+                    || !info11.IsAerialSky || info11.Name != "batldrnv.bin"
+                    || !info43.IsHorsebackChase || info43.Name != "batldhse.bin")
+                    throw new InvalidOperationException($"BTL/BTLDMEP.BIN spotlight info mismatch: m1={info1}, m3={info3}, m6={info6}, m11={info11}, m43={info43}.");
+            }
+            int foggedMaps = 0;
+            for (int mi = 0; mi < Wild3Executable.BattleMapFogPresetCount; mi++)
+                if (executable.BattleMapFog(mi).Enabled) foggedMaps++;
+            Wild3BattleMapFog fog1 = executable.BattleMapFog(1);
+            Wild3BattleMapFog fog6 = executable.BattleMapFog(6);
+            Wild3BattleMapFog fog28 = executable.BattleMapFog(28);
+            Wild3BattleMapFog fog43 = executable.BattleMapFog(43);
+            Wild3BattleMapFog fog62 = executable.BattleMapFog(62);
+            Wild3BattleMapFog fog63 = executable.BattleMapFog(63);
+            if (foggedMaps != 62
+                || fog1 != new Wild3BattleMapFog(true, 0, 18, 32, 36)
+                || fog6.Enabled
+                || fog28 != new Wild3BattleMapFog(true, 152, 174, 190, 38)
+                || fog43 != new Wild3BattleMapFog(true, 228, 198, 154, 42)
+                || fog62 != new Wild3BattleMapFog(true, 254, 172, 234, 52)
+                || fog63 != new Wild3BattleMapFog(true, 8, 72, 152, 106))
+                throw new InvalidOperationException($"SCUS_972.03 0x00170E70 battle fog preset mismatch: fogged={foggedMaps}, f1={fog1}, f6={fog6}, f28={fog28}, f43={fog43}, f62={fog62}, f63={fog63}.");
+
+            string dmedPath = Path.Combine(root, "disc", Wild3BattleMap.File);
+            using (FileStream dmedStream = File.OpenRead(dmedPath))
+            {
+                int multiModelMaps = 0, spriteBankMaps = 0;
+                for (int mi = 0; mi < Wild3Executable.BattleMapCount; mi++)
+                {
+                    (int First, int End) sec = executable.BattleMapSectors(mi)
+                        ?? throw new InvalidOperationException($"Missing battle map sectors for map {mi}.");
+                    Wild3BattleMap bmap = Wild3BattleMap.Read(dmedStream, sec);
+                    if (bmap.Models.Count > 1) multiModelMaps++;
+                    if (bmap.SpriteAnimBanks.Count > 0) spriteBankMaps++;
+                    if (mi == 1 && bmap.Models.Count != 6)
+                        throw new InvalidOperationException($"Train battle map 1 expected 6 models, got {bmap.Models.Count}.");
+                    if (mi == 3 && (bmap.Models.Count != 3 || bmap.Model.Parts.Sum(p => p.Mesh.TriangleCount) < 1000))
+                        throw new InvalidOperationException($"Sandcraft battle map 3 primary Sea of Sand arena mismatch (models={bmap.Models.Count}, tris={bmap.Model.Parts.Sum(p => p.Mesh.TriangleCount)}).");
+                    if (mi == 6 && (bmap.SpriteAnimBanks.Count != 1 || bmap.ResolveSpriteBankTextureIndex(bmap.SpriteAnimBanks[0]) != 15))
+                        throw new InvalidOperationException($"Gob's Hideout map 6 expected 1 torch sprite bank on tex 15 (banks={bmap.SpriteAnimBanks.Count}).");
+                    if (mi == 11 && (bmap.Textures.Count != 5 || bmap.SpriteAnimBanks.Count != 4))
+                        throw new InvalidOperationException($"Lombardia map 11 expected 5 sky textures + 4 cloud sprite banks, got tex={bmap.Textures.Count}, banks={bmap.SpriteAnimBanks.Count}.");
+                    if (mi == 14 && (bmap.Models.Count != 2 || bmap.Model.Parts.Sum(p => p.Mesh.TriangleCount) < 1500))
+                        throw new InvalidOperationException($"Dungeon map 14 primary arena mismatch (models={bmap.Models.Count}, tris={bmap.Model.Parts.Sum(p => p.Mesh.TriangleCount)}).");
+                    if (mi == 43 && bmap.Models.Count != 6)
+                        throw new InvalidOperationException($"Horseback map 43 expected 6 models (horizon + 5 road strips), got {bmap.Models.Count}.");
+                    if (mi == 53 && (bmap.Models.Count != 2 || bmap.Model.Parts.Sum(p => p.Mesh.TriangleCount) < 2000))
+                        throw new InvalidOperationException($"Boss map 53 primary arena mismatch (models={bmap.Models.Count}, tris={bmap.Model.Parts.Sum(p => p.Mesh.TriangleCount)}).");
+                }
+                if (multiModelMaps != 13 || spriteBankMaps != 20)
+                    throw new InvalidOperationException($"BTL/BTLDMED.BIN 77-map audit mismatch: multiModelMaps={multiModelMaps} (expected 13), spriteBankMaps={spriteBankMaps} (expected 20).");
+            }
             // Complete 14/14 SYS/SYS.BIN decoding: 128x128 8bpp overlay/sketch sheets in blocks 3..6 (0x001606A4 / 0x001606D0).
             foreach (int ovBlock in new[] { Wild3SysArchive.GrainNoiseBlock, Wild3SysArchive.ToonRampBlock, Wild3SysArchive.SketchMaskBlock, Wild3SysArchive.HalftoneSketchBlock })
             {

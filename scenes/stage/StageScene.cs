@@ -4680,6 +4680,7 @@ public partial class StageScene : Node3D
         {
             if (endMovie.Finished)
             {
+                ReleaseMovieAudio(endMovie);
                 if (endMovie.GetParent() is ColorRect bg) bg.QueueFree();
                 else endMovie.QueueFree();
                 EndingMovie = null;
@@ -5601,8 +5602,21 @@ public partial class StageScene : Node3D
         StartFullscreenMovie(_content.ResolveIntermissionMovie(index), "IntermissionMovieBackdrop", $"Intermission Movie {index + 1}", isEnding: false);
 
     /// <summary>Stops any active full-screen FMV overlay and resumes stage BGM.</summary>
+    private static void ReleaseMovieAudio(MoviePlayer movie)
+    {
+        if (movie.GetNodeOrNull<AudioStreamPlayer>("Sound") is { } sound)
+        {
+            AudioStream? stream = sound.Stream;
+            sound.Stop();
+            sound.Stream = null;
+            stream?.Dispose();
+        }
+    }
+
     public void StopActiveMovie()
     {
+        if (EndingMovie is { } activeMovie && GodotObject.IsInstanceValid(activeMovie))
+            ReleaseMovieAudio(activeMovie);
         if (_movieBackdrop is not null && GodotObject.IsInstanceValid(_movieBackdrop))
             _movieBackdrop.QueueFree();
         _movieBackdrop = null;
@@ -6179,7 +6193,14 @@ public partial class StageScene : Node3D
     public override void _ExitTree()
     {
         ClearStagePaletteAnimations();
-        _audio?.StopMusic();
+        if (EndingMovie is { } activeMovie && GodotObject.IsInstanceValid(activeMovie))
+            ReleaseMovieAudio(activeMovie);
+        if (_audio is { } audio)
+        {
+            audio.DiscardSuspendedMusic();
+            audio.StopMusic();
+            for (int ch = 0; ch < 8; ch++) audio.StopSound(ch);
+        }
         _bustTextures.Clear();
     }
 
