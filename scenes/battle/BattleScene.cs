@@ -1849,6 +1849,8 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
 
     /// <summary>When true, <see cref="ConfirmCommand"/> stages each Drifter's command until all living party members are queued, then resolves an RFX-interleaved round.</summary>
     public bool RoundQueueMode { get; set; }
+    /// <summary>When true, queuing the final living Drifter's command opens the retail Confirm / Redo prompt (<c>SCUS_972.03 0x002E35DC..0x002E35E0</c>) before executing the round.</summary>
+    public bool RequireRoundConfirm { get; set; }
     /// <summary>Commands currently staged in <see cref="RoundQueueMode"/>.</summary>
     public IReadOnlyList<Wild3QueuedCommand> QueuedCommands => _queuedCommands;
     private ProceduralSkyMaterial? _arenaSkyMat;
@@ -2166,9 +2168,9 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
     private Vector3 _camCurLook = new(0f, 3.2f, -1f);
 
     // Retail WA3 Cross-Fire Sequence: continuous arena movement + sequential RFX execution + 4-way Cross Command UI.
-    private enum BattleUiMode { CrossWheel, ForceSubMenu, ArcanaSubMenu, ItemSubMenu, MediumSubMenu, FormationSubMenu, AutoBattleSubMenu, SandcraftShellSubMenu, StatusSubMenu, MysticItemSubMenu, ExtensionArcanaSubMenu, TargetSelect }
+    private enum BattleUiMode { CrossWheel, ForceSubMenu, ArcanaSubMenu, ItemSubMenu, MediumSubMenu, FormationSubMenu, AutoBattleSubMenu, SandcraftShellSubMenu, StatusSubMenu, MysticItemSubMenu, ExtensionArcanaSubMenu, RoundConfirmSubMenu, TargetSelect }
     private int _statusSubTab;
-    private bool IsListSubMenuMode() => _uiMode is BattleUiMode.ForceSubMenu or BattleUiMode.ArcanaSubMenu or BattleUiMode.ItemSubMenu or BattleUiMode.MediumSubMenu or BattleUiMode.FormationSubMenu or BattleUiMode.AutoBattleSubMenu or BattleUiMode.SandcraftShellSubMenu or BattleUiMode.StatusSubMenu or BattleUiMode.MysticItemSubMenu or BattleUiMode.ExtensionArcanaSubMenu;
+    private bool IsListSubMenuMode() => _uiMode is BattleUiMode.ForceSubMenu or BattleUiMode.ArcanaSubMenu or BattleUiMode.ItemSubMenu or BattleUiMode.MediumSubMenu or BattleUiMode.FormationSubMenu or BattleUiMode.AutoBattleSubMenu or BattleUiMode.SandcraftShellSubMenu or BattleUiMode.StatusSubMenu or BattleUiMode.MysticItemSubMenu or BattleUiMode.ExtensionArcanaSubMenu or BattleUiMode.RoundConfirmSubMenu;
     private readonly record struct BattleExecStep(bool IsParty, int ActorIndex, Wild3BattleCommandKind Kind, int TargetIndex, int Param, int Reflex);
     private readonly record struct SubMenuEntry(string Label, Wild3BattleCommandKind Kind, int Param, bool NeedsEnemyTarget, string Hint);
 
@@ -4096,7 +4098,9 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
             }
             else if (@event.IsActionPressed("ps_cross"))
             {
+                bool wasConfirm = _uiMode == BattleUiMode.RoundConfirmSubMenu;
                 _uiMode = BattleUiMode.CrossWheel;
+                if (wasConfirm) UndoQueuedCommand();
                 PlayBattleUiSfx(Wild3Executable.UiCancelSfxId);
                 RefreshInteractiveUi();
                 GetViewport().SetInputAsHandled();
@@ -4237,6 +4241,23 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                     }
                     RefreshView();
                 }
+                else if (_uiMode == BattleUiMode.RoundConfirmSubMenu && _subMenuItems.Count > 0)
+                {
+                    int choice = _subMenuItems[_subMenuIndex].Param;
+                    if (choice == 0)
+                    {
+                        PlayBattleUiSfx(Wild3Executable.UiConfirmSfxId);
+                        _uiMode = BattleUiMode.CrossWheel;
+                        StartAnimatedRoundExecution();
+                    }
+                    else
+                    {
+                        PlayBattleUiSfx(Wild3Executable.UiCancelSfxId);
+                        _uiMode = BattleUiMode.CrossWheel;
+                        UndoQueuedCommand();
+                        RefreshInteractiveUi();
+                    }
+                }
                 else if (_uiMode == BattleUiMode.StatusSubMenu)
                 {
                     _statusSubTab = (_statusSubTab + 1) % Wild3Executable.StatusSubTabLabelCount;
@@ -4272,6 +4293,15 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                             PlayBattleUiSfx(Wild3Executable.UiWindowOpenSfxId);
                             OpenSandcraftShellSubMenu();
                         }
+                        GetViewport().SetInputAsHandled();
+                        return;
+                    }
+                    if (_uiMode == BattleUiMode.ForceSubMenu
+                        && entry.Kind == Wild3BattleCommandKind.Steal
+                        && Battle is { IsHorsebackBattle: true })
+                    {
+                        _logLabel.Text = RetailBattleNotice(6, "Melee attacks are not possible from horseback!");
+                        PlayBattleUiSfx(Wild3Executable.UiErrorSfxId);
                         GetViewport().SetInputAsHandled();
                         return;
                     }
@@ -4874,7 +4904,35 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
             RefreshInteractiveUi();
             return;
         }
+        if (RequireRoundConfirm && _queuedCommands.Count > 0)
+        {
+            OpenRoundConfirmSubMenu();
+            return;
+        }
         StartAnimatedRoundExecution();
+    }
+
+    /// <summary>Opens the retail Battle Round Confirmation prompt (<c>SCUS_972.03 0x002E35DC..0x002E35E0</c>: Confirm / Redo).</summary>
+    public void OpenRoundConfirmSubMenu()
+    {
+        _subMenuItems.Clear();
+        string confirmLabel = _content.Executable is { RoundConfirmLabels.Count: >= 2 } && _content.Executable.RoundConfirmLabels[0].Length > 0
+            ? _content.Executable.RoundConfirmLabels[0] : "Confirm";
+        string redoLabel = _content.Executable is { RoundConfirmLabels.Count: >= 2 } && _content.Executable.RoundConfirmLabels[1].Length > 0
+            ? _content.Executable.RoundConfirmLabels[1] : "Redo";
+        var summary = new List<string>();
+        foreach (Wild3QueuedCommand q in _queuedCommands)
+        {
+            string who = q.MemberIndex >= 0 && q.MemberIndex < _content.World.Party.Count ? _content.World.Party[q.MemberIndex].Name : $"#{q.MemberIndex}";
+            summary.Add($"{who}:{q.Kind}");
+        }
+        string plan = summary.Count > 0 ? string.Join(", ", summary) : "Execute queued actions";
+        _subMenuItems.Add(new SubMenuEntry(confirmLabel, Wild3BattleCommandKind.Guard, 0, false, $"Execute round ({plan})"));
+        _subMenuItems.Add(new SubMenuEntry(redoLabel, Wild3BattleCommandKind.Guard, 1, false, "Undo last Drifter's command and re-select"));
+        _subMenuIndex = 0;
+        _uiMode = BattleUiMode.RoundConfirmSubMenu;
+        _logLabel.Text = $"{confirmLabel} / {redoLabel}: {plan}";
+        RefreshInteractiveUi();
     }
 
     private void StartAnimatedRoundExecution()
@@ -5929,6 +5987,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                 BattleUiMode.AutoBattleSubMenu => $"{RetailAutoBattleLabel(0, "AUTO BATTLE").ToUpperInvariant()}{rangeSuffix}",
                 BattleUiMode.SandcraftShellSubMenu => $"ELEMENTAL SHELLS{rangeSuffix}",
                 BattleUiMode.StatusSubMenu => $"STATUS: {(_content.Executable is { StatusSubTabLabels.Count: > 3 } ? _content.Executable.StatusSubTabLabels[_statusSubTab] : "Parameter").ToUpperInvariant()}{rangeSuffix}",
+                BattleUiMode.RoundConfirmSubMenu => "CONFIRM ROUND",
                 BattleUiMode.TargetSelect => "SELECT TARGET",
                 _ => $"CROSS COMMAND ({actor.Name})",
             };
@@ -5958,6 +6017,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                             BattleUiMode.AutoBattleSubMenu => 7,
                             BattleUiMode.SandcraftShellSubMenu => 0,
                             BattleUiMode.StatusSubMenu => 7,
+                            BattleUiMode.RoundConfirmSubMenu => 7,
                             _ => -1,
                         };
                         Texture2D? tex = iconId >= 0 ? _content.LoadInterfaceIcon(iconId) : null;

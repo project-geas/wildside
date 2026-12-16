@@ -1538,9 +1538,21 @@ public partial class StageSceneContracts : Node
             scene.SelectSubsystemEntry(1); // part 1
             if (!scene.ConfirmSubsystemEntry() || overlayContent.World.GetSandcraftPartCount(1) <= 0)
                 throw new InvalidOperationException("Sandcraft Parts Research did not develop Part #1.");
+            // Sandcraft Parts Research rejects purchase with 0 Dragon Fossils (cost > 0 guard) and plays UiErrorSfxId
+            int savedFossils = overlayContent.World.GetItemCount(Wild3ItemIds.DragonFossil);
+            overlayContent.World.SetItemCount(Wild3ItemIds.DragonFossil, 0);
+            scene.SelectSubsystemEntry(1); // part 2
+            if (scene.ConfirmSubsystemEntry() || overlayContent.World.GetSandcraftPartCount(2) != 0 || scene.LastUiSfxId != Wild3Executable.UiErrorSfxId)
+                throw new InvalidOperationException($"Sandcraft Parts Research must reject purchase with 0 Dragon Fossils and emit 0x8003 (sfx=0x{scene.LastUiSfxId:X4}).");
+            overlayContent.World.SetItemCount(Wild3ItemIds.DragonFossil, savedFossils);
+            // Sandcraft Dock Equip mode selects owned Elemental Shells (32..39)
+            overlayContent.World.GrantSandcraftShell(2, 1); // Earth elemental shell (part 34)
             scene.CycleSubsystemSubMode(1); // Equip mode
             if (scene.SubsystemModeIndex != 1)
                 throw new InvalidOperationException("Sandcraft sub-mode did not switch to Equip.");
+            scene.SelectSubsystemEntry(34 - scene.SubsystemSelectionIndex);
+            if (!scene.ConfirmSubsystemEntry() || overlayContent.World.SelectedSandcraftShellIndex != 2 || !scene.SubsystemStatus.Contains("Earth elemental shell", StringComparison.Ordinal))
+                throw new InvalidOperationException($"Sandcraft Dock Equip did not select Earth elemental shell: idx={overlayContent.World.SelectedSandcraftShellIndex} status='{scene.SubsystemStatus}'.");
             scene.CloseRetailSubsystem(cancelled: true);
 
             // Subsystem 7 (Guardian Lord Medium Vitalize): pick Medium 1 & Medium 2 -> flags 1977 & 1978 set, V[1]=99 (Stage 16 0xD5744).
@@ -4032,6 +4044,18 @@ public partial class StageSceneContracts : Node
                 if (!resBtl.BattleLogText.Contains("No comrade in sight", StringComparison.Ordinal))
                     throw new InvalidOperationException($"Solo-party Formation cell expected 'No comrade in sight!', got '{resBtl.BattleLogText}'.");
                 foreach (var pmRestore in savedPartyRest) rc.World.Party.Add(pmRestore);
+                // BattleScene RequireRoundConfirm opens Confirm / Redo prompt (0x002E35DC) and Redo undoes last queued command
+                resBtl.StartEncounter(1, -1);
+                resBtl.RequireRoundConfirm = true;
+                for (int qi = 0; qi < rc.World.Party.Count; qi++)
+                    resBtl.QueueInteractiveCommand(Wild3BattleCommandKind.Guard, 0, 0);
+                if (resBtl.ActiveBattleUiModeName != "RoundConfirmSubMenu" || resBtl.SubMenuHeaderText != "CONFIRM ROUND")
+                    throw new InvalidOperationException($"RequireRoundConfirm did not open RoundConfirmSubMenu: mode={resBtl.ActiveBattleUiModeName} hdr='{resBtl.SubMenuHeaderText}'.");
+                resBtl._UnhandledInput(new InputEventAction { Action = "ps_down", Pressed = true }); // Redo
+                resBtl._UnhandledInput(new InputEventAction { Action = "ps_circle", Pressed = true });
+                if (resBtl.ActiveBattleUiModeName != "CrossWheel" || resBtl.QueuedCommandCount != rc.World.Party.Count - 1)
+                    throw new InvalidOperationException($"RoundConfirm Redo failed: mode={resBtl.ActiveBattleUiModeName} queued={resBtl.QueuedCommandCount}.");
+                resBtl.RequireRoundConfirm = false;
                 resBtl.StartEncounter(1, -1);
                 resBtl.ToggleSystemWindow(); // re-open for subsequent SystemWindow close assertion
                 resBtl._UnhandledInput(new InputEventAction { Action = "ps_circle", Pressed = true }); // restore

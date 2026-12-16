@@ -2861,6 +2861,7 @@ public sealed class Wild3Battle
 
     public int PartySteal(int memberIndex, int enemyIndex)
     {
+        if (IsHorsebackBattle) return -1;
         if (!TryResolvePartyAndEnemy(memberIndex, enemyIndex, out Wild3PartyMember actor, out Wild3Enemy target)) return -1;
         GainForcePoints(actor, 10);
         Turn++;

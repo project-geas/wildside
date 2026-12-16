@@ -5050,6 +5050,16 @@ public partial class BoundaryContracts : Node
                 int scDmg = bGun.PartyScatterShot(0, fpCost: 25);
                 if (scDmg <= 0 || sleepFoe.Asleep)
                     throw new InvalidOperationException($"PartyScatterShot failed to route through ApplyEnemyDamage (dmg={scDmg}, asleep={sleepFoe.Asleep}).");
+
+                // Horseback battles block melee PartySteal (SCUS_972.03 BattleCommandNotices[6]).
+                var wHorse = new Wild3World(16);
+                wHorse.Party.Add(new Wild3PartyMember("Virginia", 20, 400, 100, 40, 20, 8));
+                wHorse.UnlockTransport(Wild3Transport.Horse);
+                wHorse.SetTransport(Wild3Transport.Horse);
+                var hFoe = new Wild3Enemy("Bandit", 500, 20, 10, 50, 50, level: 10, stealItemId: Wild3ItemIds.HealBerry) { PickpocketRate = 100 };
+                var bHorse = new Wild3Battle(0, wHorse, [hFoe], randomSeed: 5);
+                if (bHorse.PartySteal(0, 0) != -1 || hFoe.Stolen)
+                    throw new InvalidOperationException("Horseback PartySteal should be blocked (melee attacks not possible from horseback).");
             }
 
             // Retail Gallows Extension Arcana (25 FP + spell cost across all allies/foes), IsMysticItem, PartyHyper(target), & Nectar KO reset.
