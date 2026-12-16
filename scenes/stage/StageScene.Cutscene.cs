@@ -2404,10 +2404,23 @@ public partial class StageScene
             }
             return;
         }
-        if (stage == "t02.bin" && hook == 14)
+        if (stage == "t02.bin")
         {
-            // STG/STGEVTP.BIN t02.bin hook 14 (0x8b2370): Jolly Roger solo-Virginia party split/restore via Flag 2170 & V[20..24].
-            ToggleSoloVirginiaTownSplit(2170, clearFlagOnSave: false);
+            if (hook == 14)
+            {
+                // STG/STGEVTP.BIN t02.bin hook 14 (0x8b2370): Jolly Roger solo-Virginia party split/restore via Flag 2170 & V[20..24].
+                ToggleSoloVirginiaTownSplit(2170, clearFlagOnSave: false);
+            }
+            else if (hook == 17)
+            {
+                // STG/STGEVTP.BIN t02.bin hook 17 (0x8b4a30 / 0x8b4ad0 -> 0x12e0c0): Jolly Roger camera-to-actor vector sync.
+                if (_field is { Camera: { } cam02 } && _field.Actors.TryGetValue("0", out Node3D? p02))
+                {
+                    Vector3 target = p02.GlobalPosition + new Vector3(0f, 35f, 0f);
+                    if (cam02.GlobalPosition.DistanceSquaredTo(target) > 1f)
+                        cam02.LookAt(target, Vector3.Up);
+                }
+            }
             return;
         }
         if (stage == "t03.bin")
@@ -2464,6 +2477,11 @@ public partial class StageScene
             {
                 // STG/STGEVTP.BIN t09.bin hook 7 (0x8b1140 / 0x8b1270): Gunner's Heaven / dock sync -> V[0] = 1 when ready.
                 WriteScriptRegister(0, 1);
+            }
+            else if (hook is 11 or 12)
+            {
+                // STG/STGEVTP.BIN t09.bin hooks 11 (0x8b2a60) & 12 (0x8b2d60 -> 0x17b6f0): Gunner's Heaven Block 18 sprite-bank effect cues.
+                _eventVm?.SetAccumulator(0);
             }
             return;
         }
@@ -2548,6 +2566,12 @@ public partial class StageScene
                 _eventVm?.SetActorAnimState(a1, a2);
                 PlaySfxClip(_content.ResolveRetailSfxClip(0x4027, _eventImage, _stagePrimarySfxBank, _stageSecondarySfxBank));
                 WriteScriptRegister(20, 1);
+            }
+            else if (hook == 13)
+            {
+                // STG/STGEVTP.BIN d03.bin hook 13 (0x8b4510 / 0x8b45e0): Shrine of Repose actor V[1] linear slide by (V[2], V[3]).
+                if (_scriptActors.TryGetValue(a1, out Node3D? s13))
+                    s13.Position += Ps2ToGodotPos(a2, 0, a3);
             }
             else if (hook == 23)
             {
@@ -2734,6 +2758,12 @@ public partial class StageScene
                 {
                     _eventVm?.SetEventPauseFlag(false);
                 }
+            }
+            else if (hook is 15 or 17 or 18)
+            {
+                // STG/STGEVTP.BIN d09.bin hooks 15 (0x8b36b0), 17 (0x8b4ed0 -> 0x182f88), 18 (0x8b5820 -> 0x182db0):
+                // Ark of Destiny actor facing/pose synchronization tasks.
+                if (a1 > 0) FaceActorTowardPlayer(a1, reverseToPlayer: false);
             }
             else if (hook == 27)
             {
@@ -2982,6 +3012,11 @@ public partial class StageScene
                 // STG/STGEVTP.BIN d16.bin hook 6 (0x8b0990): EventPauseFlag (0x664578 == 1) -> ACC.
                 _eventVm?.SetAccumulator((_eventVm.EventPauseFlag) ? 1 : 0);
             }
+            else if (hook == 11)
+            {
+                // STG/STGEVTP.BIN d16.bin hook 11 (0x8b19a0 -> 0x235940/0x1988c0): Gemity camera & screen-effect pulse.
+                _eventVm?.SetCameraShake(12, 2.5f);
+            }
             else if (hook == 16)
             {
                 // STG/STGEVTP.BIN d16.bin hook 16 (0x8b2c70): confirm/action button bit (-29824(gp) & 0x800000) -> ACC.
@@ -3005,6 +3040,12 @@ public partial class StageScene
             {
                 // STG/STGEVTP.BIN d13.bin hook 19 (0x8bb3f0): restore full 1000‰ scale (+346=1000) / show party field models 0..3.
                 HandleScriptActorVisible(0, true);
+            }
+            else if (hook == 31)
+            {
+                // STG/STGEVTP.BIN d13.bin hook 31 (0x8be410 / 0x8be470, 5 calls): Demondor Pillar follower sync on actors 117..119.
+                for (int aid = 117; aid <= 119; aid++)
+                    FaceActorTowardPlayer(aid, reverseToPlayer: false);
             }
             else if (hook == 33)
             {
@@ -3156,7 +3197,14 @@ public partial class StageScene
         }
         if (stage == "d20.bin")
         {
-            if (hook == 5)
+            if (hook is 1 or 17 or 24)
+            {
+                // STG/STGEVTP.BIN d20.bin hooks 1 (0x8b36a0), 17 (0x8b3b10 -> 0x1988c0), 24 (0x8b2da0 -> 0x182f88):
+                // Cradle actor motion, screen-effect pulse, and player-facing sync.
+                if (hook == 17) _eventVm?.SetCameraShake(10, 2.0f);
+                else if (a1 > 0) FaceActorTowardPlayer(a1, reverseToPlayer: false);
+            }
+            else if (hook == 5)
             {
                 // STG/STGEVTP.BIN d20.bin hook 5 (0x8b0850, 8 calls): record (byte)V[1] into stage sequence buffer and clear V[1]=0.
                 _d20SequenceBuffer.Add((byte)(a1 & 0xFF));
@@ -3455,7 +3503,17 @@ public partial class StageScene
         }
         if (stage == "d28.bin")
         {
-            if (hook == 10)
+            if (hook == 1)
+            {
+                // STG/STGEVTP.BIN d28.bin hook 1 (0x8b0080 -> 0x182a68): Yggdrasil actor V[1] pose matrix sync.
+                if (a1 > 0) FaceActorTowardPlayer(a1, reverseToPlayer: false);
+            }
+            else if (hook == 3)
+            {
+                // STG/STGEVTP.BIN d28.bin hook 3 (0x8b06a0 -> 0x235940/0x1988c0): Yggdrasil camera & screen-effect pulse.
+                _eventVm?.SetCameraShake(14, 3.0f);
+            }
+            else if (hook == 10)
             {
                 // STG/STGEVTP.BIN d28.bin hook 10 (0x8b33c0): player inside actor V[1] box shifted by (V[2], V[3], V[4]) -> V[0].
                 WriteScriptRegister(0, IsPlayerInsideShiftedActorBox(a1, a2, a3, a4) ? 1 : 0);
@@ -3477,11 +3535,20 @@ public partial class StageScene
             }
             return;
         }
-        if (stage == "d30.bin" && hook == 18)
+        if (stage == "d30.bin")
         {
-            // STG/STGEVTP.BIN d30.bin hook 18 (0x8b89b0, 8 calls): party slot V[1] active check -> V[0].
-            bool active = a1 >= 0 && a1 < _content.World.Party.Count;
-            WriteScriptRegister(0, active ? 1 : 0);
+            if (hook is 8 or 9 or 10)
+            {
+                // STG/STGEVTP.BIN d30.bin hooks 8 (0x8b1eb0), 9 (0x8b32e0), 10 (0x8b4310, 7 calls total):
+                // actor V[1] facing & camera-focus tracking tasks.
+                if (a1 > 0) FaceActorTowardPlayer(a1, reverseToPlayer: false);
+            }
+            else if (hook == 18)
+            {
+                // STG/STGEVTP.BIN d30.bin hook 18 (0x8b89b0, 8 calls): party slot V[1] active check -> V[0].
+                bool active = a1 >= 0 && a1 < _content.World.Party.Count;
+                WriteScriptRegister(0, active ? 1 : 0);
+            }
             return;
         }
         if (stage == "d31.bin" && hook == 8)

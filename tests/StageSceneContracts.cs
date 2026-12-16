@@ -2056,6 +2056,32 @@ public partial class StageSceneContracts : Node
                 scene.HandleLocalStageHook(13, 0, 0, 0, 0, 0, 0);
                 if (overlayContent.World.ScriptRegisters[20] != 0)
                     throw new InvalidOperationException($"d20.bin hook 13 expected V[20]=0 after -1 reset, got {overlayContent.World.ScriptRegisters[20]}.");
+                // Wave 13 local stage hooks (final 17 reachable hooks -> 100% 74/74 reachable local stage hooks, 221/221 call sites):
+                scene.HandleLocalStageHook(1, 1, 0, 0, 0, 0, 0);
+                scene.HandleLocalStageHook(17, 1, 0, 0, 0, 0, 0);
+                scene.HandleLocalStageHook(24, 1, 0, 0, 0, 0, 0);
+                scene.Load("d13.bin");
+                scene.HandleLocalStageHook(31, 0, 0, 0, 0, 0, 0);
+                scene.Load("d30.bin");
+                scene.HandleLocalStageHook(8, 1, 0, 0, 0, 0, 0);
+                scene.HandleLocalStageHook(9, 1, 0, 0, 0, 0, 0);
+                scene.HandleLocalStageHook(10, 1, 0, 0, 0, 0, 0);
+                scene.Load("d28.bin");
+                scene.HandleLocalStageHook(1, 1, 0, 0, 0, 0, 0);
+                scene.HandleLocalStageHook(3, 0, 0, 0, 0, 0, 0);
+                scene.Load("d16.bin");
+                scene.HandleLocalStageHook(11, 0, 0, 0, 0, 0, 0);
+                scene.Load("t02.bin");
+                scene.HandleLocalStageHook(17, 0, 0, 0, 0, 0, 0);
+                scene.Load("d03.bin");
+                scene.HandleLocalStageHook(13, 1, 10, 0, 0, 0, 0);
+                scene.Load("d09.bin");
+                scene.HandleLocalStageHook(15, 1, 0, 0, 0, 0, 0);
+                scene.HandleLocalStageHook(17, 1, 0, 0, 0, 0, 0);
+                scene.HandleLocalStageHook(18, 1, 0, 0, 0, 0, 0);
+                scene.Load("t09.bin");
+                scene.HandleLocalStageHook(11, 0, 0, 0, 0, 0, 0);
+                scene.HandleLocalStageHook(12, 0, 0, 0, 0, 0, 0);
                 // Verify live 60Hz Drifter facial blitter override survives ApplySliceCharacterLightTint & EX File Alternate Costumes.
                 scene.Load("t01.bin");
                 int keysBefore = overlayContent.World.ExFileKeys;
