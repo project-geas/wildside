@@ -1248,7 +1248,6 @@ public partial class StageScene : Node3D
                 fieldTextures[$"stage_tex_{st.Index}"] = ImageTexture.CreateFromImage(img);
             }
             AttachStagePaletteAnimations(StageSlice, fieldTextures);
-            AttachStageSpriteAnimations(StageSlice, fieldTextures);
             IReadOnlyList<Wild3StageTexture> ranked = _map.DecodeStageTextures(StageSlice, 1);
             if (ranked.Count > 0 && fieldTextures.ContainsKey($"stage_tex_{ranked[0].Index}"))
                 groundTexKey = $"stage_tex_{ranked[0].Index}";
@@ -1792,6 +1791,7 @@ public partial class StageScene : Node3D
             _notice.Text = $"Wild Arms 3 could not open the stage {Stage.Name}.";
             return;
         }
+        AttachStageSpriteAnimations(StageSlice, fieldTextures);
         if (walkmeshes.Count > 0 && _field.AttachPlayer("0", _field.WalkmeshLayers[0]) != Error.Ok)
         {
             _notice.Text = $"Wild Arms 3 could not put the player on the stage {Stage.Name}.";
@@ -2438,15 +2438,57 @@ public partial class StageScene : Node3D
             _campCardLabels[i] = pLabel;
             _campCardHpBars[i] = hpBar;
         }
+        HBoxContainer BuildRetailButtonStrip(params (Wild3ButtonPrompt Button, string Caption)[] hints)
+        {
+            var bar = new HBoxContainer { MouseFilter = Control.MouseFilterEnum.Ignore };
+            bar.AddThemeConstantOverride("separation", 10);
+            foreach ((Wild3ButtonPrompt btn, string caption) in hints)
+            {
+                if (_content.LoadButtonPromptTexture(btn) is { } bTex)
+                {
+                    bar.AddChild(new TextureRect
+                    {
+                        Texture = bTex,
+                        CustomMinimumSize = new Vector2(36, 16),
+                        ExpandMode = TextureRect.ExpandModeEnum.IgnoreSize,
+                        StretchMode = TextureRect.StretchModeEnum.KeepAspectCentered,
+                        TextureFilter = CanvasItem.TextureFilterEnum.Nearest,
+                        MouseFilter = Control.MouseFilterEnum.Ignore,
+                    });
+                }
+                Label lbl = CreateOverlayLabel(font, 13);
+                lbl.Text = caption;
+                lbl.SizeFlagsHorizontal = Control.SizeFlags.ShrinkBegin;
+                lbl.Modulate = new Color(0.96f, 0.88f, 0.62f);
+                bar.AddChild(lbl);
+            }
+            return bar;
+        }
+
         campVBox.AddChild(portraitStrip);
         _campLabel = CreateOverlayLabel(font, 16);
         campVBox.AddChild(_campLabel);
+        campVBox.AddChild(BuildRetailButtonStrip(
+            (Wild3ButtonPrompt.Circle, "Confirm"),
+            (Wild3ButtonPrompt.Cross, "Back"),
+            (Wild3ButtonPrompt.L1, "Prev"),
+            (Wild3ButtonPrompt.R1, "Next"),
+            (Wild3ButtonPrompt.Triangle, "Close")));
         _campPanel.AddChild(campVBox);
         AddChild(_campPanel);
 
         _shopPanel = CreateWindowPanel(0.10f, 0.10f, 0.90f, 0.86f);
+        var shopVBox = new VBoxContainer { SizeFlagsHorizontal = Control.SizeFlags.ExpandFill, SizeFlagsVertical = Control.SizeFlags.ExpandFill };
+        shopVBox.AddThemeConstantOverride("separation", 6);
         _shopLabel = CreateOverlayLabel(font, 17);
-        _shopPanel.AddChild(_shopLabel);
+        shopVBox.AddChild(_shopLabel);
+        shopVBox.AddChild(BuildRetailButtonStrip(
+            (Wild3ButtonPrompt.Circle, "Buy"),
+            (Wild3ButtonPrompt.Square, "Sell"),
+            (Wild3ButtonPrompt.R1, "Buy x5"),
+            (Wild3ButtonPrompt.L1, "Sell x5"),
+            (Wild3ButtonPrompt.Triangle, "Close")));
+        _shopPanel.AddChild(shopVBox);
         AddChild(_shopPanel);
 
         _subsystemPanel = CreateWindowPanel(0.08f, 0.08f, 0.92f, 0.88f);

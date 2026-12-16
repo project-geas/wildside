@@ -114,6 +114,7 @@ public sealed class Wild3StageModule
             Count);
         Addresses = ReadAddresses(Image.Span.Slice((int)Header.DataStart + DataHeadWords * 4, (int)Header.DataSize), Header.Base);
         Names = ReadNames(Image.Span.Slice((int)Header.DataStart + DataHeadWords * 4, (int)Header.DataSize));
+        Block18ActorBehaviors = ReadBlock18ActorBehaviors(Image.Span, Header);
     }
 
     /// <summary>
@@ -216,6 +217,84 @@ public sealed class Wild3StageModule
     /// </para>
     /// </summary>
     public IReadOnlyList<Wild3StageChange> StageChanges { get; }
+
+    /// <summary>
+    /// Maps each stage-local actor <see cref="Wild3StageActorDef.BehaviorId"/> (<c>&gt;= 257</c>) whose
+    /// <c>MWo3</c> init or update handler binds a <c>STG/STGMAP.BIN</c> Block 18 sprite-animation bank
+    /// (<c>jal 0x00161EE0(bankIndex)</c>) to that bank index (<c>0..</c>).
+    /// </summary>
+    public IReadOnlyDictionary<int, int> Block18ActorBehaviors { get; }
+
+    private static IReadOnlyDictionary<int, int> ReadBlock18ActorBehaviors(ReadOnlySpan<byte> image, Wild3ModuleHeader header)
+    {
+        // Every code-bearing MWo3 stage module locates its 8-byte (Init, Update) actor behavior pair table
+        // via: sll r3,r2,3 (0x000218C0); lui r2,hi; addiu r2,r2,lo; addu r2,r2,r3 (0x00431021); lw r2,0(r2) (0x8C420000).
+        int codeEnd = Math.Min((int)header.DataStart + 0x100, image.Length - 20);
+        uint tableVa = 0;
+        for (int off = CodeOffset; off <= codeEnd; off += 4)
+        {
+            uint w0 = BinaryPrimitives.ReadUInt32LittleEndian(image[off..]);
+            if (w0 != 0x000218C0) continue;
+            uint w1 = BinaryPrimitives.ReadUInt32LittleEndian(image[(off + 4)..]);
+            uint w2 = BinaryPrimitives.ReadUInt32LittleEndian(image[(off + 8)..]);
+            uint w3 = BinaryPrimitives.ReadUInt32LittleEndian(image[(off + 12)..]);
+            uint w4 = BinaryPrimitives.ReadUInt32LittleEndian(image[(off + 16)..]);
+            if ((w1 >> 16) == 0x3C02 && (w2 >> 16) == 0x2442 && w3 == 0x00431021 && w4 == 0x8C420000)
+            {
+                int hi = (int)(w1 & 0xFFFF);
+                short lo = unchecked((short)(w2 & 0xFFFF));
+                tableVa = unchecked((uint)((hi << 16) + lo));
+                break;
+            }
+        }
+        if (tableVa < header.Base) return new Dictionary<int, int>();
+
+        var result = new Dictionary<int, int>();
+        int tableOff = (int)(tableVa - header.Base);
+        int tableLimit = Math.Min((int)header.DataStart + (int)header.DataSize + DataHeadWords * 4 + 0x40, image.Length - 8);
+        int pairIndex = 0;
+        for (int p = tableOff; p <= tableLimit; p += 8, pairIndex++)
+        {
+            uint initVa = BinaryPrimitives.ReadUInt32LittleEndian(image[p..]);
+            uint updateVa = BinaryPrimitives.ReadUInt32LittleEndian(image[(p + 4)..]);
+            if (initVa < Wild3Executable.LoadAddress || initVa >= header.Base + ModuleSize ||
+                updateVa < Wild3Executable.LoadAddress || updateVa >= header.Base + ModuleSize)
+                break;
+            int bankIdx = FindBlock18BankInFunction(image, header, initVa);
+            if (bankIdx < 0) bankIdx = FindBlock18BankInFunction(image, header, updateVa);
+            if (bankIdx >= 0) result[257 + pairIndex] = bankIdx;
+        }
+        return result;
+    }
+
+    private static int FindBlock18BankInFunction(ReadOnlySpan<byte> image, Wild3ModuleHeader header, uint fnVa)
+    {
+        if (fnVa < header.Base + CodeOffset || fnVa >= header.Base + header.DataStart) return -1;
+        int fnOff = (int)(fnVa - header.Base);
+        int limit = Math.Min((int)header.DataStart, image.Length - 8);
+        for (int k = 0; k < 320; k++)
+        {
+            int cur = fnOff + k * 4;
+            if (cur + 8 > limit) break;
+            uint ins = BinaryPrimitives.ReadUInt32LittleEndian(image[cur..]);
+            if (ins == 0x0C0587B8) // jal 0x00161EE0 (Block 18 sprite-anim bank getter)
+            {
+                // Inspect delay slot (+1) and preceding up to 10 instructions for $a0 ($4) bank index.
+                for (int d = 1; d >= -10; d--)
+                {
+                    if (d == 0) continue;
+                    int at = cur + d * 4;
+                    if (at < fnOff || at + 4 > limit) continue;
+                    uint w = BinaryPrimitives.ReadUInt32LittleEndian(image[at..]);
+                    if ((w >> 16) == 0x2404) return (int)(w & 0xFFFF); // addiu $a0, $zero, imm
+                    if (w is 0x70002628 or 0x00002021 or 0x00002025 or 0x0000202D) return 0; // $a0 = 0
+                }
+                return 0;
+            }
+            if (ins == 0x03E00008 && k > 2) break; // jr $ra
+        }
+        return -1;
+    }
 
     /// <summary>Reads the stage module at <paramref name="index"/> of the retail file.</summary>
     public static Wild3StageModule Read(ReadOnlyMemory<byte> file, int index)

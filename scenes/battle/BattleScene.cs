@@ -2397,10 +2397,18 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
         PanelContainer cmdPanel = _cmdPanel;
         var cmdBox = new VBoxContainer { MouseFilter = MouseFilterEnum.Ignore };
         cmdBox.AddThemeConstantOverride("separation", 3);
+        var cmdHdrRow = new HBoxContainer { MouseFilter = MouseFilterEnum.Ignore };
+        cmdHdrRow.AddThemeConstantOverride("separation", 4);
         Label cmdHdr = _cmdHeaderLabel = MakeLabel(font, 12);
+        cmdHdr.SizeFlagsHorizontal = SizeFlags.ExpandFill;
         cmdHdr.Modulate = new Color(0.96f, 0.82f, 0.38f);
         cmdHdr.Text = "CROSS COMMAND   [D-Pad] Pick  [Circle] OK";
-        cmdBox.AddChild(cmdHdr);
+        cmdHdrRow.AddChild(cmdHdr);
+        if (_content?.LoadButtonPromptTexture(Wild3ButtonPrompt.Circle) is { } okBtnTex)
+            cmdHdrRow.AddChild(new TextureRect { Texture = okBtnTex, CustomMinimumSize = new Vector2(28, 12), ExpandMode = TextureRect.ExpandModeEnum.IgnoreSize, StretchMode = TextureRect.StretchModeEnum.KeepAspectCentered, TextureFilter = TextureFilterEnum.Nearest, MouseFilter = MouseFilterEnum.Ignore });
+        if (_content?.LoadButtonPromptTexture(Wild3ButtonPrompt.Cross) is { } backBtnTex)
+            cmdHdrRow.AddChild(new TextureRect { Texture = backBtnTex, CustomMinimumSize = new Vector2(28, 12), ExpandMode = TextureRect.ExpandModeEnum.IgnoreSize, StretchMode = TextureRect.StretchModeEnum.KeepAspectCentered, TextureFilter = TextureFilterEnum.Nearest, MouseFilter = MouseFilterEnum.Ignore });
+        cmdBox.AddChild(cmdHdrRow);
         var cmdGrid = new GridContainer { Columns = 2, SizeFlagsVertical = SizeFlags.ExpandFill, MouseFilter = MouseFilterEnum.Ignore };
         cmdGrid.AddThemeConstantOverride("h_separation", 8);
         cmdGrid.AddThemeConstantOverride("v_separation", 2);

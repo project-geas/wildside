@@ -3544,6 +3544,10 @@ public partial class StageSceneContracts : Node
                     throw new InvalidOperationException("RetailContent.LoadSliceDynamicTextureTiles(910, 0) failed.");
                 if (rc.LoadDrifterArmsTexture() is not { } armsTex || armsTex.GetWidth() != 256 || armsTex.GetHeight() != 256)
                     throw new InvalidOperationException("RetailContent.LoadDrifterArmsTexture() failed.");
+                if (map17.ActorModel(map17.Slices[906], 0) is not { } npc906
+                    || rc.LoadSliceNpcMesh(map17, 906, npc906.DrawSection, npc906.SkeletonSection, npc906.MeshSection, npc906.AnimationSection, npc906.TextureIndex, 0f, npc906.TextureSlots) is not { } npc906Mesh
+                    || npc906Mesh.GetSurfaceCount() < 2)
+                    throw new InvalidOperationException($"Multi-surface blk[16] NPC slice 906 slot 0 expected >= 2 surfaces.");
                 if (rc.BattleOverlays is not { Headers.Count: 192 } || rc.LoadBattleOverlayCue(16) is not { Name: "batlo026.bin", TimelineFrames: 341 })
                     throw new InvalidOperationException($"RetailContent.BattleOverlays / LoadBattleOverlayCue(16) failed: {rc.LoadBattleOverlayCue(16)}.");
                 foreach (int ovBlock in new[] { Wild3SysArchive.GrainNoiseBlock, Wild3SysArchive.ToonRampBlock, Wild3SysArchive.SketchMaskBlock, Wild3SysArchive.HalftoneSketchBlock })
@@ -3557,11 +3561,46 @@ public partial class StageSceneContracts : Node
                         throw new InvalidOperationException($"RetailContent.LoadDrifterHorseTexture({d}) failed.");
                     if (rc.LoadDrifterMesh(d) is not { } fm || fm.GetSurfaceCount() != 2)
                         throw new InvalidOperationException($"Foot Drifter {d} expected 2 surfaces (Body+ARMs), got {rc.LoadDrifterMesh(d)?.GetSurfaceCount()}.");
+                    if (fm.SurfaceGetMaterial(0) is not StandardMaterial3D drifterMat || drifterMat.NextPass is not ShaderMaterial)
+                        throw new InvalidOperationException($"Foot Drifter {d} surface 0 is missing retail SYS[4/6] cel-sketch NextPass.");
                     ArrayMesh[] hbIdle = rc.LoadDrifterHorsebackBattleClipFrames(d, Wild3DrifterBattleClip.Idle);
                     ArrayMesh[] hbShoot = rc.LoadDrifterHorsebackBattleClipFrames(d, Wild3DrifterBattleClip.Shoot);
                     if (hbIdle.Length < 4 || hbIdle[0].GetSurfaceCount() != 3 || hbShoot.Length < 4 || hbShoot[0].GetSurfaceCount() != 3)
                         throw new InvalidOperationException($"Horseback Drifter {d} expected 3-surface (Steed+Body+ARMs) clips, got idle={hbIdle.Length}/{hbIdle.FirstOrDefault()?.GetSurfaceCount()} shoot={hbShoot.Length}/{hbShoot.FirstOrDefault()?.GetSurfaceCount()}.");
                 }
+                if (!rc.HasRetailCelSketchShader
+                    || npc906Mesh.SurfaceGetMaterial(0) is not StandardMaterial3D npcMat0 || npcMat0.NextPass is not ShaderMaterial
+                    || rc.LoadMonsterMesh(98) is not { } gobMesh || gobMesh.SurfaceGetMaterial(0) is not StandardMaterial3D gobMat || gobMat.NextPass is not ShaderMaterial)
+                    throw new InvalidOperationException("Retail SYS[4/6] cel-sketch NextPass missing on NPC or Monster mesh.");
+
+                // Live Block 18 stage sprite fixtures: Gob's Hideout Room 8 spawns 3 burning torches (67, 68, 70) and
+                // ignites the 4th Tindercrest brazier (69) live when Flag[201] is set.
+                int savedF201 = rc.World[201];
+                rc.World[201] = 0;
+                var torchScene = GD.Load<PackedScene>(StageScene.Scene).Instantiate<StageScene>();
+                AddChild(torchScene);
+                torchScene.Load("d01.bin", overrideSlice: 8);
+                await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+                int litBefore = torchScene.ActiveVisibleStageSpriteFixtureCount;
+                rc.World[201] = 1;
+                await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+                await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+                int litAfter = torchScene.ActiveVisibleStageSpriteFixtureCount;
+                RemoveChild(torchScene);
+                torchScene.Free();
+                rc.World[201] = savedF201;
+                if (litBefore != 3 || litAfter != 4)
+                    throw new InvalidOperationException($"Gob's Hideout Slice 8 Block 18 live torch fixtures expected 3 -> 4 on Flag[201], got {litBefore} -> {litAfter}.");
+                if (rc.LoadInlineUiIconTexture(1) is not { } uiIco || uiIco.GetWidth() != 24 || uiIco.GetHeight() != 20
+                    || rc.LoadButtonPromptTexture(Wild3ButtonPrompt.Circle) is not { } cirBtn || cirBtn.GetWidth() != 56 || cirBtn.GetHeight() != 24
+                    || rc.LoadButtonPromptTexture(Wild3ButtonPrompt.Start) is not { } stBtn || stBtn.GetWidth() != 56 || stBtn.GetHeight() != 24)
+                    throw new InvalidOperationException("RetailContent.LoadInlineUiIconTexture / LoadButtonPromptTexture failed.");
+                if (rc.World.LombardiaStatsByLevel.Count != 100
+                    || rc.World.LombardiaStatsByLevel[0].Hp != 150
+                    || rc.World.LombardiaStatsByLevel[99].Hp != 15000
+                    || rc.World.LombardiaStatsByLevel[99].Atp != 500
+                    || rc.World.ResolveLombardiaStats() is not { Hp: >= 150 })
+                    throw new InvalidOperationException($"Retail BTLANM Slot 191 LombardiaStatsByLevel mismatch: count={rc.World.LombardiaStatsByLevel.Count}.");
             }
 
             GD.Print("STAGE_SCENE_CONTRACTS_OK: the colour table, the stage containers, the world map and the field the game enters read from the installed disc");

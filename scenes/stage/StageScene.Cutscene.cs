@@ -140,14 +140,33 @@ public partial class StageScene
         public Sprite3D? Billboard;
         public int FrameCounter;
         public int LastKeyIndex = -1;
+        public bool IsPlacedFixture;
+        public int ActorId = -1;
+        public short Flag0 = -1;
+        public short Flag1 = -1;
+        public Vector3 BasePosition;
+        public float PixelSize = 0.65f;
     }
 
     private readonly List<ActiveFacialBlit> _actorFacialBlits = [];
     private readonly List<ActiveStagePaletteAnim> _stagePaletteAnims = [];
     private readonly List<ActiveStageSpriteAnim> _stageSpriteAnims = [];
 
-    /// <summary>Number of live <c>STG/STGMAP.BIN</c> block 18 (<c>0x00161EE0</c>) billboard sprite animation banks active in the current room.</summary>
+    /// <summary>Number of live <c>STG/STGMAP.BIN</c> block 18 (<c>0x00161EE0</c>) billboard sprite animation banks/fixtures active in the current room.</summary>
     public int ActiveStageSpriteAnimCount => _stageSpriteAnims.Count;
+
+    /// <summary>Number of placed, visible <c>STG/STGMAP.BIN</c> block 18 3D stage sprite fixtures (torches, flames, braziers, sparkles) in the current room.</summary>
+    public int ActiveVisibleStageSpriteFixtureCount
+    {
+        get
+        {
+            int n = 0;
+            for (int i = 0; i < _stageSpriteAnims.Count; i++)
+                if (_stageSpriteAnims[i].IsPlacedFixture && _stageSpriteAnims[i].Billboard is { Visible: true } bb && GodotObject.IsInstanceValid(bb))
+                    n++;
+            return n;
+        }
+    }
 
     /// <summary>Returns the active facial expression sequence (<c>0..19</c>) currently driving <paramref name="actorId"/>, or <c>-1</c> if none.</summary>
     public int CurrentActorFacialSequence(int actorId)
@@ -168,7 +187,19 @@ public partial class StageScene
         _stageSpriteAnims.Clear();
     }
 
-    private void AttachStageSpriteAnimations(int sliceIndex, Godot.Collections.Dictionary fieldTextures)
+    private bool EvaluateStageSpriteFixtureFlags(short flag0, short flag1)
+    {
+        if (_content is null) return true;
+        Wild3World world = _content.World;
+        bool has0 = flag0 >= 0 && flag0 < world.ValueCount;
+        bool has1 = flag1 >= 0 && flag1 < world.ValueCount;
+        if (has0 && has1 && flag0 == flag1) return world[flag0] != 0;
+        if (has0 && world[flag0] == 0) return false;
+        if (has1 && world[flag1] != 0) return false;
+        return true;
+    }
+
+    private void AttachStageSpriteAnimations(int sliceIndex, Godot.Collections.Dictionary? fieldTextures = null)
     {
         foreach (ActiveStageSpriteAnim sa in _stageSpriteAnims)
             if (sa.Billboard is not null && GodotObject.IsInstanceValid(sa.Billboard))
@@ -178,39 +209,109 @@ public partial class StageScene
         Wild3MapSlice slice = _map.Slices[sliceIndex];
         IReadOnlyList<Wild3SpriteAnimBank> banks = _map.StageSpriteAnimBanks(slice);
         if (banks.Count == 0) return;
-        foreach (Wild3SpriteAnimBank bank in banks)
+
+        ImageTexture? ResolveTex(int texIdx)
         {
-            int texIdx = _map.ResolveStageSpriteTextureIndex(slice, bank);
-            Sprite3D? billboard = null;
-            if (texIdx >= 0 && fieldTextures.TryGetValue($"stage_tex_{texIdx}", out Variant tv) && tv.AsGodotObject() is ImageTexture tex)
+            if (texIdx < 0) return null;
+            if (fieldTextures is not null && fieldTextures.TryGetValue($"stage_tex_{texIdx}", out Variant tv) && tv.AsGodotObject() is ImageTexture ft)
+                return ft;
+            return _content?.LoadSliceTexture(_map, sliceIndex, texIdx);
+        }
+
+        // Data-driven retail placement: match every room EventPoint whose Header[1] BehaviorId (+0x08) invokes
+        // Block 18 (jal 0x00161EE0) in the active stage's MWo3 actor-behavior table (e.g. torches, flames, sparkles).
+        int placedCount = 0;
+        if (_eventImage is { } img && Stage is { Block18ActorBehaviors.Count: > 0 } stageMod && _eventPoints.Count > 0)
+        {
+            foreach (Wild3EventPoint point in _eventPoints)
             {
+                if (point.Entry < 0 || point.Entry >= img.ActorDefinitions.Count) continue;
+                Wild3StageActorDef def = img.ActorDefinitions[point.Entry];
+                if (!stageMod.Block18ActorBehaviors.TryGetValue(def.BehaviorId, out int bankIdx)) continue;
+                if (bankIdx < 0 || bankIdx >= banks.Count) bankIdx = 0;
+                Wild3SpriteAnimBank bank = banks[bankIdx];
+                int texIdx = _map.ResolveStageSpriteTextureIndex(slice, bank);
+                ImageTexture? tex = ResolveTex(texIdx);
+                if (tex is null) continue;
+                const float pixelSize = 0.65f;
                 (bool vis, _, IReadOnlyList<Wild3SpriteAnimQuad> q0) = bank.SampleFrame(0, 0);
                 Rect2 rect = q0.Count > 0
                     ? new Rect2(q0[0].U0, q0[0].V0, Math.Max(1, q0[0].U1 - q0[0].U0), Math.Max(1, q0[0].V1 - q0[0].V0))
                     : new Rect2(0, 0, tex.GetWidth(), tex.GetHeight());
-                billboard = new Sprite3D
+                Vector3 basePos = Ps2ToGodotPos(point.X, point.Y, point.Z);
+                float liftY = q0.Count > 0 ? (-q0[0].OffsetY - rect.Size.Y * 0.5f) * pixelSize : rect.Size.Y * 0.5f * pixelSize;
+                bool activeNow = vis && EvaluateStageSpriteFixtureFlags(def.Flag0, def.Flag1);
+                var billboard = new Sprite3D
                 {
-                    Name = $"StageBlk18Sprite_{_stageSpriteAnims.Count}",
+                    Name = $"StageBlk18Fixture_{point.Entry}_b{bankIdx}",
                     Texture = tex,
                     RegionEnabled = true,
                     RegionRect = rect,
-                    PixelSize = 0.025f,
+                    PixelSize = pixelSize,
                     Billboard = BaseMaterial3D.BillboardModeEnum.Enabled,
                     Shaded = false,
                     Transparent = true,
-                    Visible = false, // activated when placed by stage hook / torch fixture
+                    DoubleSided = true,
+                    Position = basePos + new Vector3(0f, liftY, 0f),
+                    Visible = activeNow,
                 };
                 if (_field is not null && GodotObject.IsInstanceValid(_field))
                     _field.AddChild(billboard);
+                _stageSpriteAnims.Add(new ActiveStageSpriteAnim
+                {
+                    Bank = bank,
+                    TextureIndex = texIdx,
+                    Billboard = billboard,
+                    FrameCounter = (point.Entry * 7) % 31, // subtle phase stagger across wall torches
+                    LastKeyIndex = -1,
+                    IsPlacedFixture = true,
+                    ActorId = point.Entry,
+                    Flag0 = def.Flag0,
+                    Flag1 = def.Flag1,
+                    BasePosition = basePos,
+                    PixelSize = pixelSize,
+                });
+                placedCount++;
             }
-            _stageSpriteAnims.Add(new ActiveStageSpriteAnim
+        }
+
+        // Preserve one standby ticker entry per slice bank when no EventPoint fixtures matched yet.
+        if (placedCount == 0)
+        {
+            foreach (Wild3SpriteAnimBank bank in banks)
             {
-                Bank = bank,
-                TextureIndex = texIdx,
-                Billboard = billboard,
-                FrameCounter = 0,
-                LastKeyIndex = -1,
-            });
+                int texIdx = _map.ResolveStageSpriteTextureIndex(slice, bank);
+                Sprite3D? billboard = null;
+                if (ResolveTex(texIdx) is { } tex)
+                {
+                    (_, _, IReadOnlyList<Wild3SpriteAnimQuad> q0) = bank.SampleFrame(0, 0);
+                    Rect2 rect = q0.Count > 0
+                        ? new Rect2(q0[0].U0, q0[0].V0, Math.Max(1, q0[0].U1 - q0[0].U0), Math.Max(1, q0[0].V1 - q0[0].V0))
+                        : new Rect2(0, 0, tex.GetWidth(), tex.GetHeight());
+                    billboard = new Sprite3D
+                    {
+                        Name = $"StageBlk18Sprite_{_stageSpriteAnims.Count}",
+                        Texture = tex,
+                        RegionEnabled = true,
+                        RegionRect = rect,
+                        PixelSize = 0.65f,
+                        Billboard = BaseMaterial3D.BillboardModeEnum.Enabled,
+                        Shaded = false,
+                        Transparent = true,
+                        Visible = false,
+                    };
+                    if (_field is not null && GodotObject.IsInstanceValid(_field))
+                        _field.AddChild(billboard);
+                }
+                _stageSpriteAnims.Add(new ActiveStageSpriteAnim
+                {
+                    Bank = bank,
+                    TextureIndex = texIdx,
+                    Billboard = billboard,
+                    FrameCounter = 0,
+                    LastKeyIndex = -1,
+                });
+            }
         }
     }
 
@@ -221,12 +322,29 @@ public partial class StageScene
             ActiveStageSpriteAnim sa = _stageSpriteAnims[i];
             int frame = ++sa.FrameCounter;
             (bool vis, int keyIdx, IReadOnlyList<Wild3SpriteAnimQuad> quads) = sa.Bank.SampleFrame(0, frame);
-            if (keyIdx == sa.LastKeyIndex) continue;
-            sa.LastKeyIndex = keyIdx;
-            if (sa.Billboard is { } bb && GodotObject.IsInstanceValid(bb) && vis && quads.Count > 0)
+            if (sa.Billboard is { } bb && GodotObject.IsInstanceValid(bb))
             {
-                Wild3SpriteAnimQuad q = quads[0];
-                bb.RegionRect = new Rect2(q.U0, q.V0, Math.Max(1, q.U1 - q.U0), Math.Max(1, q.V1 - q.V0));
+                if (sa.IsPlacedFixture)
+                    bb.Visible = vis && quads.Count > 0 && EvaluateStageSpriteFixtureFlags(sa.Flag0, sa.Flag1);
+                if (keyIdx != sa.LastKeyIndex)
+                {
+                    sa.LastKeyIndex = keyIdx;
+                    if (vis && quads.Count > 0)
+                    {
+                        Wild3SpriteAnimQuad q = quads[0];
+                        float h = Math.Max(1, q.V1 - q.V0);
+                        bb.RegionRect = new Rect2(q.U0, q.V0, Math.Max(1, q.U1 - q.U0), h);
+                        if (sa.IsPlacedFixture)
+                        {
+                            float liftY = (-q.OffsetY - h * 0.5f) * sa.PixelSize;
+                            bb.Position = sa.BasePosition + new Vector3(0f, liftY, 0f);
+                        }
+                    }
+                }
+            }
+            else
+            {
+                sa.LastKeyIndex = keyIdx;
             }
         }
     }
@@ -470,7 +588,7 @@ public partial class StageScene
         _actorLight.Clear();
         _actorLevel = Colors.White;
         _litMaterials.Clear();
-        if (_field?.Actors.TryGetValue("0", out Node3D? playerLit) == true)
+        if (_field is not null && GodotObject.IsInstanceValid(_field) && _field.Actors.TryGetValue("0", out Node3D? playerLit) && GodotObject.IsInstanceValid(playerLit))
             foreach (Node child in playerLit.FindChildren("*", "MeshInstance3D", true, false))
                 if (child is MeshInstance3D mi) mi.MaterialOverride = null;
         _actorTracks.Clear();
@@ -639,7 +757,7 @@ public partial class StageScene
     {
         if (_map is null || _field is null || StageSlice < 0 || StageSlice >= _map.Slices.Count) return null;
         if (_map.ActorModel(_map.Slices[StageSlice], modelSlot) is not { } model) return null;
-        ArrayMesh[] frames = _content.LoadSliceNpcFrames(_map, StageSlice, model.DrawSection, model.SkeletonSection, model.MeshSection, model.AnimationSection, model.TextureIndex);
+        ArrayMesh[] frames = _content.LoadSliceNpcFrames(_map, StageSlice, model.DrawSection, model.SkeletonSection, model.MeshSection, model.AnimationSection, model.TextureIndex, model.TextureSlots);
         if (frames.Length == 0) return null;
         Aabb nb = frames[0].GetAabb();
         if (nb.Size.Y < 1f) return null;
@@ -807,6 +925,7 @@ public partial class StageScene
             node.Position = Ps2ToGodotPos(point.X, point.Y, point.Z);
             node.Rotation = Ps2ToGodotRot(0, point.Heading, 0);
         }
+        AttachStageSpriteAnimations(StageSlice);
     }
 
     private Node3D? SpawnScriptStageProp(int actorId, short modelSlot)
@@ -1473,7 +1592,7 @@ public partial class StageScene
                 : (_scriptActorAnimId.TryGetValue(actorId, out int sa) ? sa : (_eventVm?.ActorAnimationId(actorId) ?? 0));
             if (clip > 0 && _map is not null && _scriptNpcModels.TryGetValue(node, out Wild3ActorModel model)
                 && _content.LoadSliceNpcFrames(_map, StageSlice, model.DrawSection, model.SkeletonSection, model.MeshSection,
-                    model.AnimationSection + 2 * clip, model.TextureIndex) is { Length: > 0 } clipFrames)
+                    model.AnimationSection + 2 * clip, model.TextureIndex, model.TextureSlots) is { Length: > 0 } clipFrames)
                 frames = clipFrames;
             if (frames.Length > 1)
             {

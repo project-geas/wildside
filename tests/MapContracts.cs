@@ -840,6 +840,13 @@ public partial class MapContracts : Node
                 if (multiModelMaps != 13 || spriteBankMaps != 20)
                     throw new InvalidOperationException($"BTL/BTLDMED.BIN 77-map audit mismatch: multiModelMaps={multiModelMaps} (expected 13), spriteBankMaps={spriteBankMaps} (expected 20).");
             }
+            // Multi-surface STG/STGMAP.BIN blk[16] rigged NPC texture remap (blk[0] 0x30-byte rows + draw-table TextureSlots).
+            if (map.ActorModel(map.Slices[906], 0) is not { TextureSlots: { Count: 5 } slots906 } || slots906[0] != 16 || slots906[4] != 20)
+                throw new InvalidOperationException($"Slice 906 slot 0 expected 5 blk[0] texture slots [16..20].");
+            if (map.ActorModel(map.Slices[910], 5) is not { TextureSlots: { Count: 2 } slots910 } || slots910[0] != 14 || slots910[1] != 15)
+                throw new InvalidOperationException($"Slice 910 slot 5 expected 2 blk[0] texture slots [14, 15].");
+            if (map.ActorModel(map.Slices[924], 5) is not { TextureSlots: { Count: 5 } slots924 } || slots924[0] != 23 || slots924[4] != 22)
+                throw new InvalidOperationException($"Boot Hill slice 924 slot 5 expected 5 blk[0] texture slots [23,24,25,26,22].");
             // Complete 14/14 SYS/SYS.BIN decoding: 128x128 8bpp overlay/sketch sheets in blocks 3..6 (0x001606A4 / 0x001606D0).
             foreach (int ovBlock in new[] { Wild3SysArchive.GrainNoiseBlock, Wild3SysArchive.ToonRampBlock, Wild3SysArchive.SketchMaskBlock, Wild3SysArchive.HalftoneSketchBlock })
             {

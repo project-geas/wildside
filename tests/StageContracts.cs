@@ -2685,6 +2685,46 @@ public partial class StageContracts : Node
                     throw new InvalidOperationException($"Queued Accelerator/FullGuard did not execute: {string.Join(" / ", cmdLog)}");
             }
 
+            // Universal MWo3 Block 18 actor-behavior table & Header[1] +0x08 BehaviorId contract across all 78 stages.
+            {
+                int totalBlk18Behaviors = 0;
+                foreach (Wild3StageModule sm in stages) totalBlk18Behaviors += sm.Block18ActorBehaviors.Count;
+                Wild3StageModule d01Mod = stages[14];
+                if (totalBlk18Behaviors < 40
+                    || !d01Mod.Block18ActorBehaviors.TryGetValue(258, out int b258) || b258 != 0
+                    || !d01Mod.Block18ActorBehaviors.TryGetValue(265, out int b265) || b265 != 1
+                    || !d01Mod.Block18ActorBehaviors.TryGetValue(292, out int b292) || b292 != 1)
+                    throw new InvalidOperationException($"Block18ActorBehaviors mismatch: total={totalBlk18Behaviors}, d01 count={d01Mod.Block18ActorBehaviors.Count}.");
+                Wild3EventImage d01Img = eventData.Images[14];
+                if (d01Img.ActorDefinitions[67].BehaviorId != 258 || d01Img.ActorDefinitions[68].BehaviorId != 258
+                    || d01Img.ActorDefinitions[69].BehaviorId != 292 || d01Img.ActorDefinitions[70].BehaviorId != 292)
+                    throw new InvalidOperationException($"d01.bin torch BehaviorId mismatch: 67={d01Img.ActorDefinitions[67].BehaviorId}, 69={d01Img.ActorDefinitions[69].BehaviorId}.");
+            }
+
+            // Retail SCUS_972.03 0x0030B690 (24x20 UI icons, pal 17) & 0x00331D90 (56x24 DualShock 2 button prompts, pal 22).
+            {
+                var sysArc = new Wild3SysArchive(File.ReadAllBytes(Path.Combine(root, "disc", Wild3SysArchive.File)));
+                int nonBlankIcons = 0;
+                for (int i = 0; i < Wild3Executable.InlineUiIconCount; i++)
+                {
+                    byte[]? rgba = executable.DecodeInlineUiIcon(sysArc, i);
+                    if (rgba is null || rgba.Length != Wild3Executable.InlineUiIconBytes * 4)
+                        throw new InvalidOperationException($"DecodeInlineUiIcon({i}) failed.");
+                    for (int k = 3; k < rgba.Length; k += 4) if (rgba[k] > 0) { nonBlankIcons++; break; }
+                }
+                if (nonBlankIcons < 250)
+                    throw new InvalidOperationException($"Expected >= 250 non-blank 0x0030B690 UI icons, got {nonBlankIcons}.");
+                foreach (Wild3ButtonPrompt btn in new[] { Wild3ButtonPrompt.Triangle, Wild3ButtonPrompt.Square, Wild3ButtonPrompt.Circle, Wild3ButtonPrompt.Cross, Wild3ButtonPrompt.L1, Wild3ButtonPrompt.R1, Wild3ButtonPrompt.Start })
+                {
+                    byte[]? bRgba = executable.DecodeButtonPrompt(sysArc, (int)btn);
+                    if (bRgba is null || bRgba.Length != Wild3Executable.ButtonPromptBytes * 4 || bRgba[3] != 0)
+                        throw new InvalidOperationException($"DecodeButtonPrompt({btn}) invalid size or corner alpha.");
+                    bool hasOpaque = false;
+                    for (int k = 3; k < bRgba.Length; k += 4) if (bRgba[k] > 128) { hasOpaque = true; break; }
+                    if (!hasOpaque) throw new InvalidOperationException($"DecodeButtonPrompt({btn}) produced blank sprite.");
+                }
+            }
+
             GD.Print($"STAGE_CONTRACTS_OK: {stages.Count} stage modules and the event data header read from the installed disc; "
                 + $"{scriptHeaders.Count} script headers and {programGroups.Count} programs; "
                 + $"{eventData.Images.Count} stage images; the first holds {worldScript.Instructions.Count} instructions and {eventImage.Records.Count} records, {withText} of them with the game's own text; "
