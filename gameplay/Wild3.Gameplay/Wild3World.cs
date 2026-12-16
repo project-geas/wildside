@@ -920,6 +920,9 @@ public sealed class Wild3World(int valueCount)
         _ => 1.0f,
     };
 
+    /// <summary>Returns whether <paramref name="transport"/> has been unlocked for Filgaia traversal.</summary>
+    public bool IsTransportUnlocked(Wild3Transport transport) => transport is >= Wild3Transport.Foot and <= Wild3Transport.Lombardia && (UnlockedTransports & (1 << (int)transport)) != 0;
+
     /// <summary>Unlocks <paramref name="transport"/> for Filgaia traversal.</summary>
     public void UnlockTransport(Wild3Transport transport)
     {
@@ -1684,6 +1687,54 @@ public sealed class Wild3World(int valueCount)
         }
         SyncSandcraftPartStats(executable);
         return true;
+    }
+
+    /// <summary>Selected Sandcraft Elemental Shell index (<c>0..7</c> = Fire, Ice, Earth, Wind, Water, Thunder, Light, Dark; <c>0x002E35E4..0x002E3600</c>).</summary>
+    public int SelectedSandcraftShellIndex { get; private set; }
+
+    /// <summary>Maps retail Sandcraft Elemental Shell index (<c>0..7</c> = Fire..Dark) to <see cref="Wild3Element"/>.</summary>
+    public static Wild3Element SandcraftShellElement(int elementIndex) => elementIndex switch
+    {
+        0 => Wild3Element.Fire,
+        1 => Wild3Element.Ice,
+        2 => Wild3Element.Earth,
+        3 => Wild3Element.Wind,
+        4 => Wild3Element.Water,
+        5 => Wild3Element.Thunder,
+        6 => Wild3Element.Light,
+        7 => Wild3Element.Dark,
+        _ => Wild3Element.None,
+    };
+
+    /// <summary>Returns the owned quantity of Sandcraft Elemental Shell <paramref name="elementIndex"/> (<c>0..7</c>, parts <c>32..39</c>).</summary>
+    public int GetSandcraftShellCount(int elementIndex) =>
+        elementIndex is >= 0 and < 8 ? _sandcraftOwnedParts[32 + elementIndex] : 0;
+
+    /// <summary>True when at least one Sandcraft Elemental Shell (<c>32..39</c>) is in inventory.</summary>
+    public bool HasAnySandcraftShell => FirstOwnedSandcraftShellIndex() >= 0;
+
+    /// <summary>Returns the first owned Elemental Shell index (<c>0..7</c>), or <c>-1</c> if none are owned.</summary>
+    public int FirstOwnedSandcraftShellIndex()
+    {
+        for (int i = 0; i < 8; i++)
+            if (_sandcraftOwnedParts[32 + i] > 0) return i;
+        return -1;
+    }
+
+    /// <summary>Selects active Sandcraft Elemental Shell index (<c>0..7</c>) for Gunner's <c>Prepare elemental ammo</c>.</summary>
+    public bool SelectSandcraftShell(int elementIndex)
+    {
+        if (elementIndex is < 0 or >= 8) return false;
+        SelectedSandcraftShellIndex = elementIndex;
+        return true;
+    }
+
+    /// <summary>Adds <paramref name="count"/> shells to Sandcraft Elemental Shell <paramref name="elementIndex"/> (<c>0..7</c>, capped at 99).</summary>
+    public void GrantSandcraftShell(int elementIndex, int count)
+    {
+        if (elementIndex is < 0 or >= 8 || count <= 0) return;
+        int partId = 32 + elementIndex;
+        _sandcraftOwnedParts[partId] = (byte)Math.Min(99, _sandcraftOwnedParts[partId] + count);
     }
 
     /// <summary>Consumes one Sandcraft Elemental Shell (<paramref name="elementIndex"/> 0..7 = Fire..Dark, parts 32..39).</summary>
@@ -3822,6 +3873,7 @@ public sealed class Wild3World(int valueCount)
         EquippedSandcraftHarpoon = 8;
         EquippedSandcraftFrame = 16;
         EquippedSandcraftEngine = 24;
+        SelectedSandcraftShellIndex = 0;
         HasRetailSandcraftParts = false;
         SandcraftCannonSht = SandcraftCannonHit = SandcraftHarpoonSht = SandcraftHarpoonHit = SandcraftFrameDef = SandcraftFrameMgr = 0;
         CurrentTrainStation = -1;
