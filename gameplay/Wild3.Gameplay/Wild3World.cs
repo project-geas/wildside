@@ -48,6 +48,12 @@ public static class Wild3ItemIds
     public const int NameTag = 35;
     public const int SonarKit = 36;
     public const int ArkScepter = 128;
+    public const int BlackPass = 129;
+    public const int LastLetter = 150;
+    public const int OldTerminal = 152;
+    public const int GoldLicense = 154;
+    public const int Adventure1 = 155;
+    public const int Adventure11 = 165;
     public const int Moonstone = 37;
     public const int WeatherVane = 85;
     public const int SheriffStar = 91;
@@ -3927,6 +3933,10 @@ public sealed class Wild3World(int valueCount)
     public bool HasItemScope => GetItemCount(Wild3ItemIds.ItemScope) > 0;
     /// <summary>True when the party holds retail <c>#36 Sonar Kit</c> (<c>0x002DFB88</c>: displays undiscovered symbols/items within Map Scope range).</summary>
     public bool HasSonarKit => GetItemCount(Wild3ItemIds.SonarKit) > 0;
+    /// <summary>True when the party holds retail <c>#129 Black Pass</c> (<c>0x002DFB88</c>: Black Market membership card).</summary>
+    public bool HasBlackPass => GetItemCount(Wild3ItemIds.BlackPass) > 0;
+    /// <summary>True when the party holds retail <c>#154 Gold License</c> (<c>0x002DFB88</c>: 50% off all shop/service guilds).</summary>
+    public bool HasGoldLicense => GetItemCount(Wild3ItemIds.GoldLicense) > 0;
 
     /// <summary>Most recent Filgaia Train Station warped to via <see cref="UseWarpStar"/> (<c>-1</c> if none).</summary>
     public int LastWarpStarStationId { get; private set; } = -1;

@@ -643,6 +643,26 @@ public sealed class Wild3Battle
     public bool LastBattleResetTriggered { get; private set; }
     /// <summary>Number of end-of-turn <c>#54 Replay</c> (<c>buff=0x1000</c>) command echoes executed in the most recent round.</summary>
     public int LastReplayEchoCount { get; private set; }
+    /// <summary>Status flags most recently mirrored onto a <c>#62 Synchronizer</c>-bound enemy (<c>SCUS_972.03 0x0020E308</c>).</summary>
+    public Wild3Status LastSynchronizedMirroredStatus { get; private set; }
+
+    private int EffectiveBattleMaxHp(Wild3PartyMember member) =>
+        World.GetItemCount(Wild3ItemIds.CorpseRing) > 0 ? 1 : member.MaxHp;
+
+    private void SyncStatusToBoundEnemies(int memberIndex, Wild3Status status)
+    {
+        Wild3Status nonKo = status & ~Wild3Status.Fallen;
+        if (nonKo == Wild3Status.None || _synchronizedEnemyToAlly.Count == 0) return;
+        foreach (KeyValuePair<int, int> kv in _synchronizedEnemyToAlly)
+        {
+            if (kv.Value != memberIndex) continue;
+            if (kv.Key >= 0 && kv.Key < Enemies.Count && Enemies[kv.Key].Alive)
+            {
+                Enemies[kv.Key].Status |= nonKo;
+                LastSynchronizedMirroredStatus |= nonKo;
+            }
+        }
+    }
 
     /// <summary>Full battle round count (1 round per 4 actions).</summary>
     public int Round => 1 + Turn / 4;
@@ -1071,8 +1091,10 @@ public sealed class Wild3Battle
             if ((e.ExpReward == 0 && e.GellaReward == 0 && e.MaxHp >= 1000) || e.MaxHp >= 999999) { detectedBoss = true; break; }
         IsBossBattle = isBossBattle ?? detectedBoss;
         Initiative = initiative;
+        bool hasCorpseRing = world.GetItemCount(Wild3ItemIds.CorpseRing) > 0;
         foreach (Wild3PartyMember member in world.Party)
         {
+            if (hasCorpseRing && member.Hp > 1) member.Hp = 1;
             int startFp = member.Level + member.FpAdvanceRank * 5;
             if (initiative == Wild3EncounterInitiative.Preemptive) startFp += 25;
             else if (initiative is Wild3EncounterInitiative.Ambush or Wild3EncounterInitiative.Surrounded) startFp /= 2;
@@ -3247,7 +3269,7 @@ public sealed class Wild3Battle
                 int heal = RetailSacredBloodHeal(m.MaxHp, spent, fallen, effMag, summonPower, roll);
                 if (heal <= 0) continue;
                 int before = Math.Max(0, m.Hp);
-                m.Hp = Math.Min(m.MaxHp, before + heal);
+                m.Hp = Math.Min(EffectiveBattleMaxHp(m), before + heal);
                 if (fallen) m.Status = Wild3Status.None;
                 totalHealed += m.Hp - before;
             }
@@ -4692,7 +4714,7 @@ public sealed class Wild3Battle
                         pm.Hp = 0;
                         pm.Status |= Wild3Status.Fallen;
                         _hasted.Remove(t); _hyper.Remove(t); _valiantBuff.Remove(t); _reflecting.Remove(t);
-                        _turbulence.Remove(t); _permanence.Remove(t); _statusLockBuff.Remove(t); _barrierHp.Remove(t);
+                        _turbulence.Remove(t); _permanence.Remove(t); _replaying.Remove(t); _statusLockBuff.Remove(t); _barrierHp.Remove(t);
                         _attachedElement.Remove(t); _luckDelta.Remove(t); _elementNullBoostTurns.Remove(t); _elementAbsorbBoostTurns.Remove(t);
                         _partyFragile.Remove(t); _partyFeebleMind.Remove(t); _partyEvaHalved.Remove(t); _partySlowed.Remove(t);
                         LastEnemyInflictedStatus |= Wild3Status.Fallen;
@@ -6159,14 +6181,15 @@ public sealed class Wild3Battle
     {
         int effCost = ResolveArcanaCost(memberIndex, fpCost);
         if (!TryResolvePartyPair(memberIndex, targetMember, out Wild3PartyMember actor, out Wild3PartyMember target, effCost)) return 0;
-        if (target.Hp >= target.MaxHp || target.Status.HasFlag(Wild3Status.Disease)) return 0;
+        int maxHp = EffectiveBattleMaxHp(target);
+        if (target.Hp >= maxHp || target.Status.HasFlag(Wild3Status.Disease)) return 0;
         actor.Fp -= effCost;
         int mag = Math.Max(1, actor.Magic + MediumBonus(actor).Mag);
         int roll = 80 + _random.Next(40);
         int heal = Math.Max(1, ((mag * 3) / 2) * roll / 100);
         if (actor.SorceryRank > 0) heal = heal * (100 + actor.SorceryRank * 15) / 100;
         int before = target.Hp;
-        target.Hp = Math.Min(target.MaxHp, target.Hp + heal);
+        target.Hp = Math.Min(maxHp, target.Hp + heal);
         Turn++;
         return target.Hp - before;
     }
@@ -6266,6 +6289,7 @@ public sealed class Wild3Battle
         if (susceptibility <= 0) return false;
         if (susceptibility < 100 && _random.Next(100) >= susceptibility) return false;
         target.Status |= status;
+        SyncStatusToBoundEnemies(memberIndex, status);
         Turn++;
         return true;
     }
@@ -6905,6 +6929,9 @@ public sealed class Wild3Battle
             return false;
         }
         _synchronizedEnemyToAlly[enemyIndex] = memberIndex;
+        LastSynchronizedMirroredStatus = Wild3Status.None;
+        if ((a.Status & ~Wild3Status.Fallen) != Wild3Status.None)
+            SyncStatusToBoundEnemies(memberIndex, a.Status);
         Turn++;
         return true;
     }

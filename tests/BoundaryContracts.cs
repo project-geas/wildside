@@ -6591,6 +6591,30 @@ public partial class BoundaryContracts : Node
                     throw new InvalidOperationException($"#56 Reset did not restart battle cleanly: reset={bRep.LastBattleResetTriggered} foeHp={repFoe.Hp} turn={bRep.Turn} round={bRep.BattleRoundCount} bullets={wRep.Party[0].Bullets}.");
             }
 
+            // Retail #62 Synchronizer live status mirroring & #146 Corpse Ring battle-start / heal MaxHP=1 clamping.
+            {
+                var wSync = new Wild3World(64);
+                wSync.Party.Add(new Wild3PartyMember("Virginia", 25, 2000, 60, 20, 60, 6) { Fp = 100 });
+                var syncEnemy = new Wild3Enemy("SyncFoe", 5000, 50, 10, 10, 10) { SynchronizerRate = 100 };
+                var bSync = new Wild3Battle(5, wSync, [syncEnemy], randomSeed: 62);
+                wSync.Party[0].Fp = 100;
+                if (!bSync.PartySynchronizerArcana(0, 0, 48) || bSync.GetSynchronizedAlly(0) != 0)
+                    throw new InvalidOperationException("#62 Synchronizer did not bind enemy 0 to ally 0.");
+                if (!bSync.EnemyInflictStatus(0, 0, Wild3Status.Poison) || !syncEnemy.Status.HasFlag(Wild3Status.Poison) || !bSync.LastSynchronizedMirroredStatus.HasFlag(Wild3Status.Poison))
+                    throw new InvalidOperationException($"#62 Synchronizer did not mirror Poison to bound enemy: status={syncEnemy.Status}.");
+
+                var wCr = new Wild3World(64);
+                wCr.SetItemCount(Wild3ItemIds.CorpseRing, 1);
+                wCr.Party.Add(new Wild3PartyMember("Jet", 25, 2000, 60, 20, 60, 6) { Hp = 1500, Fp = 100 });
+                var bCr = new Wild3Battle(6, wCr, [new Wild3Enemy("Dummy", 2000, 10, 10, 10, 10)], randomSeed: 146);
+                if (wCr.Party[0].Hp != 1)
+                    throw new InvalidOperationException($"#146 Corpse Ring must clamp living HP to 1 at battle start: hp={wCr.Party[0].Hp}.");
+                wCr.Party[0].Fp = 50;
+                bCr.PartyHealArcana(0, 0, 12);
+                if (wCr.Party[0].Hp != 1)
+                    throw new InvalidOperationException($"#146 Corpse Ring must clamp PartyHealArcana to 1 HP: hp={wCr.Party[0].Hp}.");
+            }
+
             GD.Print("BOUNDARY_CONTRACTS_OK: the script libraries name no engine type; the interpreter runs, budgets, calls and faults with the script address; the scanner lists the opcodes a program uses");
             GetTree().Quit(0);
         }
