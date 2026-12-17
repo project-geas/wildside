@@ -6889,6 +6889,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
             int vMeshIdx = DrifterMeshIndex(victim.Name);
             Vector3 vPos = vMeshIdx >= 0 && vMeshIdx < 4 ? _cfPartyPos[vMeshIdx] : new Vector3(0f, 0f, 8f);
             Vector3 ePos = step.ActorIndex < _cfEnemyPos.Count ? _cfEnemyPos[step.ActorIndex] : new Vector3(0f, 0f, EnemyLine);
+            int prevVictimHp = victim.Hp;
             int dmg = battle.EnemyTakeTurn(step.ActorIndex, step.TargetIndex);
             string actionBanner = !string.IsNullOrEmpty(battle.LastEnemyActionName)
                 ? battle.LastEnemyActionName
@@ -6896,9 +6897,12 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
             if (actionBanner.Length > 0) ShowActionName(actionBanner);
             if (battle.LastAttackBlocked)
             {
-                ShowProjectedPopup("ARCANA BLOCKER!", new Color(0.45f, 0.94f, 1.0f), vPos);
+                bool isArcanaBlk = battle.LastAttackBlockedByArcana;
+                string blkName = isArcanaBlk ? "Arcana Blocker" : "ATT Blocker";
+                TriggerGuardShieldFx(vPos);
+                ShowProjectedPopup(isArcanaBlk ? "ARCANA BLOCKER!" : "ATT BLOCKER!", new Color(0.45f, 0.94f, 1.0f), vPos);
                 PlayBattleSfx(0);
-                _logLabel.Text = $"{victim.Name} blocked {en.Name}'s magic with Arcana Blocker!";
+                _logLabel.Text = $"{victim.Name} blocked {en.Name}'s {(isArcanaBlk ? "magic" : "attack")} with {blkName}!";
             }
             else if (battle.LastReflectedDamage > 0)
             {
@@ -6942,20 +6946,43 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                     _impactBurst3D.Visible = true;
                     _impactBurstTimer = 0.38f;
                 }
+                string hitSummary = battle.LastCounterDamage > 0
+                    ? $"{en.Name} hits {victim.Name} for {dmg}! (COUNTER -{battle.LastCounterDamage}!)"
+                    : $"{en.Name} hits {victim.Name} for {dmg}!";
                 if (battle.LastCounterDamage > 0)
-                {
                     ShowProjectedPopup($"COUNTER -{battle.LastCounterDamage}!", new Color(1.0f, 0.86f, 0.30f), ePos);
-                    _logLabel.Text = $"{en.Name} hits {victim.Name} for {dmg}! (COUNTER -{battle.LastCounterDamage}!)";
-                }
-                else
+                if (battle.LastDefenderCoverIndex >= 0 && battle.LastDefenderCoverIndex < _content.World.Party.Count)
                 {
-                    _logLabel.Text = $"{en.Name} hits {victim.Name} for {dmg}!";
+                    Wild3PartyMember coverAlly = _content.World.Party[battle.LastDefenderCoverIndex];
+                    TriggerGuardShieldFx(vPos);
+                    hitSummary = $"{coverAlly.Name} covers {victim.Name}! {hitSummary}";
                 }
+                if (battle.LastAttackResurrected)
+                {
+                    TriggerGlowLightFx(vPos, new Color(1.0f, 0.94f, 0.45f, 0.92f));
+                    ShowProjectedPopup("RESURRECTION!", new Color(0.35f, 0.96f, 0.55f), vPos);
+                    hitSummary += $" {victim.Name}{RetailBattleStatEffectMessage(24, " revitalized!")}";
+                }
+                else if (battle.LastSosSupportTriggered)
+                {
+                    TriggerGuardShieldFx(vPos);
+                    hitSummary += $" {RetailBattleCombatMessage(35, "Your comrades come to the rescue!")}";
+                }
+                else if (prevVictimHp * 4 > victim.MaxHp && victim.Hp > 0 && victim.Hp * 4 <= victim.MaxHp)
+                {
+                    hitSummary += $" {victim.Name}{RetailBattleCombatMessage(2, " is in danger!")}";
+                }
+                _logLabel.Text = hitSummary;
             }
             else if (en.Charged)
             {
                 ShowProjectedPopup("CHARGING!", new Color(1.0f, 0.72f, 0.28f), ePos);
                 _logLabel.Text = $"{en.Name} gathers dark energy!";
+            }
+            else if ((en.Status & (Wild3Status.Sleep | Wild3Status.Paralysis | Wild3Status.Glass | Wild3Status.Bronze)) != 0)
+            {
+                ShowProjectedPopup("CANCELLED!", new Color(0.85f, 0.75f, 0.35f), ePos);
+                _logLabel.Text = $"{en.Name}{RetailBattleCombatMessage(54, "'s action is cancelled!")}";
             }
         }
         if (battle.LastTransformedEnemyIndex >= 0 && battle.LastTransformedEnemyIndex < battle.Enemies.Count)

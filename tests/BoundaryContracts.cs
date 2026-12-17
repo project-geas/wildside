@@ -5382,6 +5382,15 @@ public partial class BoundaryContracts : Node
                 var pG = new Wild3PartyMember("Gallows", 1, 100, 30, 24, 14, 6);
                 if (pV.ArmName != "Rapier Ez" || pG.ArmName != "Coyote M17F Mod")
                     throw new InvalidOperationException($"Retail default ARM names mismatch: V={pV.ArmName} G={pG.ArmName}.");
+
+                // Verify LastAttackBlockedByArcana distinguishes #44 Arcana Blocker from #24 ATT Blocker
+                var wBlk = new Wild3World(16);
+                wBlk.Party.Add(new Wild3PartyMember("Virginia", 10, 500, 30, 30, 20, 6) { ArcanaBlockerRank = 4 });
+                var bBlk = new Wild3Battle(1, wBlk, [new Wild3Enemy("Gob", 200, 30, 10, 5, 10, magic: 40, monsterId: 98)], randomSeed: 1);
+                wBlk.Party[0].Fp = 100;
+                bBlk.EnemyMagicAttack(0, 0);
+                if (!bBlk.LastAttackBlocked || !bBlk.LastAttackBlockedByArcana)
+                    throw new InvalidOperationException($"Arcana Blocker did not set LastAttackBlockedByArcana: blk={bBlk.LastAttackBlocked} arc={bBlk.LastAttackBlockedByArcana}");
             }
 
             GD.Print("BOUNDARY_CONTRACTS_OK: the script libraries name no engine type; the interpreter runs, budgets, calls and faults with the script address; the scanner lists the opcodes a program uses");
