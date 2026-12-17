@@ -3778,6 +3778,37 @@ public sealed class Wild3World(int valueCount)
     /// <summary>Count of unlocked retail EX File extras (0..8).</summary>
     public int UnlockedExCount => System.Numerics.BitOperations.PopCount((uint)UnlockedExExtras & 0xFFu);
 
+    /// <summary>Formats a single EX File extra using retail <c>SCUS_972.03 0x002E4258</c> labels when available.</summary>
+    public static string FormatExExtraLabel(Wild3ExUnlock extra, Wild3Executable? executable = null) => extra switch
+    {
+        Wild3ExUnlock.SoundTest => "Sound Test (Music Box)",
+        Wild3ExUnlock.MonsterEncyclopedia => "Monster Encyclopedia",
+        Wild3ExUnlock.ArtGallery => "Art Gallery",
+        Wild3ExUnlock.EventTheater => "Event Theater",
+        Wild3ExUnlock.MiniGames => "Mini-Games",
+        Wild3ExUnlock.ExtraBosses => "Extra Bosses",
+        Wild3ExUnlock.NewGamePlus => executable is { ExFileLabels.Count: > 9 } && executable.ExFileLabels[9].Length > 0
+            ? executable.ExFileLabels[9] : "New Game EX",
+        Wild3ExUnlock.Costumes => "Alternate Costumes",
+        _ => "None",
+    };
+
+    /// <summary>Formats all currently unlocked EX File extras as a readable retail comma-separated summary.</summary>
+    public string FormatUnlockedExExtras(Wild3Executable? executable = null)
+    {
+        if (UnlockedExExtras == Wild3ExUnlock.None) return "None";
+        Wild3ExUnlock[] order =
+        [
+            Wild3ExUnlock.SoundTest, Wild3ExUnlock.MonsterEncyclopedia, Wild3ExUnlock.ArtGallery,
+            Wild3ExUnlock.EventTheater, Wild3ExUnlock.MiniGames, Wild3ExUnlock.ExtraBosses,
+            Wild3ExUnlock.NewGamePlus, Wild3ExUnlock.Costumes,
+        ];
+        var parts = new List<string>(8);
+        foreach (Wild3ExUnlock flag in order)
+            if (UnlockedExExtras.HasFlag(flag)) parts.Add(FormatExExtraLabel(flag, executable));
+        return parts.Count > 0 ? string.Join(", ", parts) : "None";
+    }
+
     /// <summary>Spends 1 EX File Key to unlock <paramref name="extra"/> in the EX File menu.</summary>
     public bool UnlockExExtra(Wild3ExUnlock extra)
     {

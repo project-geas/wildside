@@ -31,6 +31,11 @@ public sealed partial class SettingsDialog : AcceptDialog
     private CheckButton? _screenSaverOffToggle;
     private CheckButton? _controllerCustomizeToggle;
     private CheckButton? _screenCustomizeToggle;
+    private CheckButton? _manualActionOrderToggle;
+    private HSlider? _screenOffsetXSlider;
+    private Label? _screenOffsetXLabel;
+    private HSlider? _screenOffsetYSlider;
+    private Label? _screenOffsetYLabel;
 
     public override void _Ready()
     {
@@ -142,6 +147,19 @@ public sealed partial class SettingsDialog : AcceptDialog
         _screenCustomizeToggle.Toggled += pressed => { if (_content is not null) _content.World.ScreenCustomize = pressed; };
         audioBox.AddChild(_screenCustomizeToggle);
 
+        (_screenOffsetXSlider, _screenOffsetXLabel) = AddOffsetRow(audioBox, "ScreenOffsetXSlider", "Screen X Offset (px):", v =>
+        {
+            if (_content is not null) { _content.World.ScreenOffsetX = v; _content.World.ScreenCustomize = _content.World.ScreenOffsetX != 0 || _content.World.ScreenOffsetY != 0; _screenCustomizeToggle?.SetPressedNoSignal(_content.World.ScreenCustomize); }
+        });
+        (_screenOffsetYSlider, _screenOffsetYLabel) = AddOffsetRow(audioBox, "ScreenOffsetYSlider", "Screen Y Offset (px):", v =>
+        {
+            if (_content is not null) { _content.World.ScreenOffsetY = v; _content.World.ScreenCustomize = _content.World.ScreenOffsetX != 0 || _content.World.ScreenOffsetY != 0; _screenCustomizeToggle?.SetPressedNoSignal(_content.World.ScreenCustomize); }
+        });
+
+        _manualActionOrderToggle = new CheckButton { Name = "ManualActionOrderToggle", Text = "Formation Action Turn: Manual (Off = RFX Order)" };
+        _manualActionOrderToggle.Toggled += pressed => { if (_content is not null) _content.World.BattleManualActionOrder = pressed; };
+        audioBox.AddChild(_manualActionOrderToggle);
+
         var resetBtn = new Button { Text = "Reset Audio & Gameplay Defaults", SizeFlagsHorizontal = Control.SizeFlags.ShrinkBegin };
         resetBtn.Pressed += ResetAudioGameplayDefaults;
         audioBox.AddChild(resetBtn);
@@ -174,6 +192,8 @@ public sealed partial class SettingsDialog : AcceptDialog
         _content.World.ScreenSaverOff = false;
         _content.World.ControllerCustomize = false;
         _content.World.ScreenCustomize = false;
+        _content.World.BattleManualActionOrder = false;
+        _content.World.ResetManualActionOrder();
         _content.World.ResetControllerBindingsToDefault();
         _content.World.ResetScreenOffsetToDefault();
         if (GetParent() is TitleSequence ts) ts.SyncAudioVolumes();
@@ -204,6 +224,29 @@ public sealed partial class SettingsDialog : AcceptDialog
         if (_screenSaverOffToggle is not null) _screenSaverOffToggle.SetPressedNoSignal(_content.World.ScreenSaverOff);
         if (_controllerCustomizeToggle is not null) _controllerCustomizeToggle.SetPressedNoSignal(_content.World.ControllerCustomize);
         if (_screenCustomizeToggle is not null) _screenCustomizeToggle.SetPressedNoSignal(_content.World.ScreenCustomize);
+        if (_manualActionOrderToggle is not null) _manualActionOrderToggle.SetPressedNoSignal(_content.World.BattleManualActionOrder);
+        if (_screenOffsetXSlider is not null) _screenOffsetXSlider.SetValueNoSignal(_content.World.ScreenOffsetX);
+        if (_screenOffsetXLabel is not null) _screenOffsetXLabel.Text = $"{_content.World.ScreenOffsetX:+0;-0;0} px";
+        if (_screenOffsetYSlider is not null) _screenOffsetYSlider.SetValueNoSignal(_content.World.ScreenOffsetY);
+        if (_screenOffsetYLabel is not null) _screenOffsetYLabel.Text = $"{_content.World.ScreenOffsetY:+0;-0;0} px";
+    }
+
+    private static (HSlider Slider, Label ValueLabel) AddOffsetRow(VBoxContainer parent, string sliderName, string labelText, Action<int> onChanged)
+    {
+        var row = new HBoxContainer();
+        row.AddChild(new Label { Text = labelText, CustomMinimumSize = new Vector2(180, 0) });
+        var slider = new HSlider { Name = sliderName, MinValue = -Wild3World.MaxScreenOffset, MaxValue = Wild3World.MaxScreenOffset, Step = 2, SizeFlagsHorizontal = Control.SizeFlags.ExpandFill };
+        var valueLabel = new Label { CustomMinimumSize = new Vector2(72, 0), HorizontalAlignment = HorizontalAlignment.Right };
+        slider.ValueChanged += value =>
+        {
+            int iv = (int)Math.Round(value);
+            onChanged(iv);
+            valueLabel.Text = $"{iv:+0;-0;0} px";
+        };
+        row.AddChild(slider);
+        row.AddChild(valueLabel);
+        parent.AddChild(row);
+        return (slider, valueLabel);
     }
 
     /// <summary>Opens the window with the current values, the fullscreen choice focused.</summary>

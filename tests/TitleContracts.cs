@@ -377,16 +377,23 @@ public partial class TitleContracts : Node
             rc265.World.BattleCommandFixed = true;
             rc265.World.CursorMemory = true;
             rc265.World.ScreenSaverOff = true;
+            rc265.World.BattleManualActionOrder = true;
+            rc265.World.ScreenOffsetX = 8;
+            rc265.World.ScreenOffsetY = -6;
             screen.Settings.Open();
             screen.Settings.SelectTab(2);
-            foreach (string toggleName in new[] { "SoundMonoToggle", "CompassOffToggle", "BattleCommandFixedToggle", "CursorMemoryToggle", "ScreenSaverOffToggle" })
+            foreach (string toggleName in new[] { "SoundMonoToggle", "CompassOffToggle", "BattleCommandFixedToggle", "CursorMemoryToggle", "ScreenSaverOffToggle", "ManualActionOrderToggle" })
             {
                 if (screen.Settings.FindChild(toggleName, true, false) is not CheckButton cb || !cb.ButtonPressed)
                     throw new InvalidOperationException($"SettingsDialog retail System toggle {toggleName} missing or not synced.");
             }
+            if (screen.Settings.FindChild("ScreenOffsetXSlider", true, false) is not HSlider sx || Math.Abs(sx.Value - 8) > 0.01
+                || screen.Settings.FindChild("ScreenOffsetYSlider", true, false) is not HSlider sy || Math.Abs(sy.Value - (-6)) > 0.01)
+                throw new InvalidOperationException("SettingsDialog ScreenOffsetX/Y sliders missing or not synced.");
             screen.Settings.ResetAudioGameplayDefaults();
             if (rc265.BgmVolumeDb != -6f || rc265.SfxVolumeDb != -4f || rc265.AudioMuted || rc265.World.BattleSpeed != 2 || rc265.World.AutoReload
-                || rc265.World.SoundMono || rc265.World.CompassOff || rc265.World.BattleCommandFixed || rc265.World.CursorMemory || rc265.World.ScreenSaverOff)
+                || rc265.World.SoundMono || rc265.World.CompassOff || rc265.World.BattleCommandFixed || rc265.World.CursorMemory || rc265.World.ScreenSaverOff
+                || rc265.World.BattleManualActionOrder || rc265.World.ScreenOffsetX != 0 || rc265.World.ScreenOffsetY != 0)
                 throw new InvalidOperationException("SettingsDialog.ResetAudioGameplayDefaults did not restore retail defaults.");
             screen.Settings.Hide();
             foreach (string pss in Runtime.RetailContent.OpeningMovieFiles)

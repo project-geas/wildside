@@ -438,7 +438,7 @@ public partial class TitleSequence : Control
         if (_content is null) return Wild3ExUnlock.None;
         Wild3ExUnlock unlocked = _content.World.UnlockNextExExtra();
         _exFileStatus = unlocked != Wild3ExUnlock.None
-            ? $"Unlocked {unlocked}! ({_content.World.UnlockedExCount}/8)"
+            ? $"Unlocked {Wild3World.FormatExExtraLabel(unlocked, _content.Executable)}! ({_content.World.UnlockedExCount}/8)"
             : (_content.World.UnlockedExCount >= 8 ? "All 8 EX File extras unlocked!" : "Need 1 EX File Key to unlock.");
         RefreshSoundTest();
         return unlocked;
@@ -453,7 +453,7 @@ public partial class TitleSequence : Control
         var lines = new List<string>
         {
             $"=== EX FILE SOUND TEST & ANIME THEATER ===   EX Keys: {_content.World.ExFileKeys}",
-            $"Unlocked ({_content.World.UnlockedExCount}/8): {_content.World.UnlockedExExtras}",
+            $"Unlocked ({_content.World.UnlockedExCount}/8): {_content.World.FormatUnlockedExExtras(_content.Executable)}",
             "----------------------------------------",
             $">> BGM #{_soundTestCursor:D3}/{Wild3BgmArchive.TrackCount - 1:D3}: {DescribeBgmTrack(_soundTestCursor)} ({TimeSpan.FromSeconds(dur).ToString(@"mm\:ss")})",
             $"   Playing: {playing}  Audio: [{mute}]",
@@ -465,7 +465,7 @@ public partial class TitleSequence : Control
         for (int i = start; i < end; i++)
         {
             string cur = i == _theaterCursor ? ">>" : "  ";
-            lines.Add($"{cur} {i + 1,2}. {Path.GetFileName(TheaterMovies[i]),-11} {DescribeTheaterMovie(TheaterMovies[i])}");
+            lines.Add($"{cur} {i + 1,2}. {DescribeTheaterMovie(TheaterMovies[i])}");
         }
         if (_content.Executable is { MenuHelps.Count: > 55 })
         {
@@ -1401,7 +1401,7 @@ public partial class TitleSequence : Control
             else if (input.IsActionPressed("ps_down")) { CycleTheaterMovie(1); PlayTitleUiSfx(Wild3Executable.UiCursorSfxId); }
             else if (input.IsActionPressed("ps_square")) { PlaySelectedTheaterMovie(); }
             else if (input.IsActionPressed("ps_circle") || input.IsActionPressed("ps_start")) { PlaySoundTestTrack(_soundTestCursor); RefreshSoundTest(); }
-            else if (input.IsActionPressed("ps_l1")) { UnlockNextExFileExtra(); PlayTitleUiSfx(Wild3Executable.UiCursorSfxId); }
+            else if (input.IsActionPressed("ps_l1")) { Wild3ExUnlock ul = UnlockNextExFileExtra(); PlayTitleUiSfx(ul != Wild3ExUnlock.None ? Wild3Executable.UiConfirmSfxId : Wild3Executable.UiErrorSfxId); }
             else if (input is InputEventKey { Pressed: true, Keycode: Key.M }) { ToggleAudioMute(); RefreshSoundTest(); }
             else if (input.IsActionPressed("ps_cross") || input.IsActionPressed("ps_select")) { CloseSoundTest(); PlayTitleUiSfx(Wild3Executable.UiCancelSfxId); }
             else return;
@@ -1424,7 +1424,7 @@ public partial class TitleSequence : Control
             else if (input.IsActionPressed("ps_triangle"))
             {
                 bool deleted = DeleteSelectedSaveSlot();
-                PlayTitleUiSfx(deleted ? Wild3Executable.UiCursorSfxId : Wild3Executable.UiErrorSfxId);
+                PlayTitleUiSfx(deleted ? Wild3Executable.UiConfirmSfxId : Wild3Executable.UiErrorSfxId);
             }
             else if (input.IsActionPressed("ps_circle") || input.IsActionPressed("ps_start"))
             {
@@ -1447,7 +1447,7 @@ public partial class TitleSequence : Control
             else if (input.IsActionPressed("ps_cross"))
             {
                 CloseSaveManager();
-                PlayTitleUiSfx(Wild3Executable.UiCursorSfxId);
+                PlayTitleUiSfx(Wild3Executable.UiCancelSfxId);
             }
             else return;
             GetViewport().SetInputAsHandled();

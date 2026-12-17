@@ -711,19 +711,7 @@ public partial class StageScene
         return true;
     }
 
-    private string FormatExExtraLabel(Wild3ExUnlock extra) => extra switch
-    {
-        Wild3ExUnlock.SoundTest => "Sound Test (Music Box)",
-        Wild3ExUnlock.MonsterEncyclopedia => "Monster Encyclopedia",
-        Wild3ExUnlock.ArtGallery => "Art Gallery",
-        Wild3ExUnlock.EventTheater => "Event Theater",
-        Wild3ExUnlock.MiniGames => "Mini-Games",
-        Wild3ExUnlock.ExtraBosses => "Extra Bosses",
-        Wild3ExUnlock.NewGamePlus => _content.Executable is { ExFileLabels.Count: > 9 } && _content.Executable.ExFileLabels[9].Length > 0
-            ? _content.Executable.ExFileLabels[9] : "New Game EX",
-        Wild3ExUnlock.Costumes => "Alternate Costumes",
-        _ => extra.ToString(),
-    };
+    private string FormatExExtraLabel(Wild3ExUnlock extra) => Wild3World.FormatExExtraLabel(extra, _content.Executable);
 
     private bool ConfirmExFileUnlock()
     {
