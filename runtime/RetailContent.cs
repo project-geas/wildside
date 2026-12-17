@@ -2624,6 +2624,12 @@ void fragment() {
 
     public override void _ExitTree()
     {
+        if (GetNodeOrNull<Wol.Engine.Audio.AudioDirector>("/root/AudioDirector") is { } audio)
+        {
+            audio.DiscardSuspendedMusic();
+            audio.StopMusic();
+            for (int ch = 0; ch < 8; ch++) audio.StopSound(ch);
+        }
         _stageArenaMeshCache.Clear();
         _overworldLandmarkMeshCache.Clear();
         _stageTextureMapCache.Clear();

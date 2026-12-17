@@ -6873,6 +6873,56 @@ public partial class BoundaryContracts : Node
                     throw new InvalidOperationException("#781 Switched elemental weakness! must shift Black Chameleon's weakness.");
             }
 
+            // Retail #515 Arcana Disaster (8 elemental strikes), #399 Eject, #420 Earthquake (Scope=0xF both-sides), and #240 Bright Blast (0x0400 Paralysis cure).
+            {
+                var wSpec = new Wild3World(64);
+                wSpec.Party.Add(new Wild3PartyMember("Virginia", 60, 4000, 120, 80, 60, 6) { Drifter = 0, Hp = 4000 });
+                wSpec.Party.Add(new Wild3PartyMember("Jet", 60, 4000, 120, 80, 60, 6) { Drifter = 1, Hp = 4000 });
+                var acts = new Wild3ActionRecord[600];
+                acts[240] = new Wild3ActionRecord(0x0040, 0, 0, 3, Flags0: 0, Flags1: 0, Kind: 2, NameId: 240, SpecialFormula: 0, ActionSubKind: 1, BuffBits: 0, DebuffBits: 0, StatusBits: 0x0400, SpecialStatusBits: 0, TargetScope: 1, SfxBankId: 0);
+                acts[399] = new Wild3ActionRecord(0x0000, 0, 0, 0, Flags0: 0, Flags1: 0, Kind: 2, NameId: 399, SpecialFormula: 0, ActionSubKind: 2, BuffBits: 0, DebuffBits: 0, StatusBits: 0, SpecialStatusBits: 0, TargetScope: 15, SfxBankId: 0);
+                acts[420] = new Wild3ActionRecord(0x0004, 0, 0, 2, Flags0: 0, Flags1: 0, Kind: 2, NameId: 420, SpecialFormula: 0, ActionSubKind: 0, BuffBits: 0, DebuffBits: 0, StatusBits: 0, SpecialStatusBits: 0, TargetScope: 15, SfxBankId: 0);
+                acts[515] = new Wild3ActionRecord(0x0000, 0, 0, 4, Flags0: 0, Flags1: 0, Kind: 1, NameId: 515, SpecialFormula: 0, ActionSubKind: 6, BuffBits: 0, DebuffBits: 0, StatusBits: 0, SpecialStatusBits: 0, TargetScope: 1, SfxBankId: 0);
+                if (!acts[515].IsMagicAttack)
+                    throw new InvalidOperationException("#515 Arcana Disaster (ActionSubKind=6, Kind=1) must report IsMagicAttack=true.");
+                if (acts[240].CureStatusMask != Wild3Status.Paralysis)
+                    throw new InvalidOperationException($"#240 Bright Blast (StatusBits=0x0400) must decode CureStatusMask=Paralysis, got {acts[240].CureStatusMask}.");
+
+                static Wild3MonsterAiRule UseAct(int actId) => new(0, actId, 100, Wild3MonsterAiCondition.None, 0, 0, Wild3MonsterCounterKind.None, 0, 0);
+
+                // #515 Arcana Disaster: 8 consecutive elemental strikes
+                var nega = new Wild3Enemy("Nega Filgaia", 9999, 120, 40, 120, 20, monsterId: 383, magic: 160) { AiRules = [UseAct(515)] };
+                var bDis = new Wild3Battle(128, wSpec, [nega], randomSeed: 3, actions: acts);
+                int disDmg = bDis.EnemyTakeTurn(0, 0);
+                if (bDis.LastArcanaDisasterHitCount != 8 || disDmg <= 0)
+                    throw new InvalidOperationException($"#515 Arcana Disaster must land 8 elemental strikes with >0 damage: hits={bDis.LastArcanaDisasterHitCount} dmg={disDmg}.");
+
+                // #420 Earthquake (Scope=0xF): hits party AND other grounded enemy, skips airborne enemy
+                var triffid = new Wild3Enemy("Triffid", 1000, 140, 20, 40, 10, monsterId: 73) { AiRules = [UseAct(420)] };
+                var grounded = new Wild3Enemy("Gob", 1000, 40, 20, 40, 10, monsterId: 2);
+                var flying = new Wild3Enemy("Floating", 1000, 40, 20, 40, 10, monsterId: 406) { Airborne = true };
+                var bEq = new Wild3Battle(0, wSpec, [triffid, grounded, flying], randomSeed: 5, actions: acts);
+                bEq.EnemyTakeTurn(0, 0);
+                if (bEq.LastEnemyFriendlyFireDamage <= 0 || grounded.Hp >= 1000 || flying.Hp != 1000)
+                    throw new InvalidOperationException($"#420 Earthquake (Scope=0xF) must damage grounded enemies and skip airborne ones: ff={bEq.LastEnemyFriendlyFireDamage} gHp={grounded.Hp} fHp={flying.Hp}.");
+
+                // #240 Bright Blast (0x0400): cures Paralysis on hit
+                wSpec.Party[0].Hp = 4000;
+                wSpec.Party[0].Status = Wild3Status.Paralysis;
+                var fairy = new Wild3Enemy("Fairylight", 800, 40, 20, 100, 10, monsterId: 107, magic: 100) { AiRules = [UseAct(240)] };
+                var bBright = new Wild3Battle(0, wSpec, [fairy], randomSeed: 9, actions: acts);
+                bBright.EnemyTakeTurn(0, 0);
+                if (wSpec.Party[0].Status.HasFlag(Wild3Status.Paralysis) || bBright.LastEnemyCuredPartyStatus != Wild3Status.Paralysis)
+                    throw new InvalidOperationException($"#240 Bright Blast must cure Paralysis on hit: status={wSpec.Party[0].Status} cured={bBright.LastEnemyCuredPartyStatus}.");
+
+                // #399 Eject (Vacuumon / Voidra): forcibly ejects party out of battle
+                var vacuumon = new Wild3Enemy("Vacuumon", 800, 40, 20, 40, 10, monsterId: 228) { AiRules = [UseAct(399)] };
+                var bEject = new Wild3Battle(0, wSpec, [vacuumon], randomSeed: 11, actions: acts);
+                bEject.EnemyTakeTurn(0, 0);
+                if (!bEject.LastEnemyEjectedParty || bEject.Outcome != Wild3BattleOutcome.Escaped)
+                    throw new InvalidOperationException($"#399 Eject must set LastEnemyEjectedParty=true and Outcome=Escaped: ejected={bEject.LastEnemyEjectedParty} outcome={bEject.Outcome}.");
+            }
+
             GD.Print("BOUNDARY_CONTRACTS_OK: the script libraries name no engine type; the interpreter runs, budgets, calls and faults with the script address; the scanner lists the opcodes a program uses");
             GetTree().Quit(0);
         }

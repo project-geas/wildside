@@ -7263,9 +7263,16 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                     _impactBurst3D.Visible = true;
                     _impactBurstTimer = 0.38f;
                 }
-                string hitSummary = battle.LastCounterDamage > 0
-                    ? $"{en.Name} hits {victim.Name} for {dmg}! (COUNTER -{battle.LastCounterDamage}!)"
-                    : $"{en.Name} hits {victim.Name} for {dmg}!";
+                string hitSummary = battle.LastArcanaDisasterHitCount > 0
+                    ? $"{en.Name} unleashes {(string.IsNullOrEmpty(battle.LastEnemyActionName) ? "Arcana Disaster" : battle.LastEnemyActionName)} ({battle.LastArcanaDisasterHitCount} elemental strikes, {dmg} total)!"
+                    : battle.LastCounterDamage > 0
+                        ? $"{en.Name} hits {victim.Name} for {dmg}! (COUNTER -{battle.LastCounterDamage}!)"
+                        : $"{en.Name} hits {victim.Name} for {dmg}!";
+                if (battle.LastArcanaDisasterHitCount > 0)
+                {
+                    TriggerGlowLightFx(vPos, new Color(0.95f, 0.45f, 1.0f, 0.92f));
+                    ShowProjectedPopup("ARCANA DISASTER!", new Color(1.0f, 0.55f, 0.95f), vPos);
+                }
                 if (battle.LastCounterDamage > 0)
                     ShowProjectedPopup($"COUNTER -{battle.LastCounterDamage}!", new Color(1.0f, 0.86f, 0.30f), ePos);
                 if (battle.LastDefenderCoverIndex >= 0 && battle.LastDefenderCoverIndex < _content.World.Party.Count)
@@ -7301,12 +7308,23 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                     hitSummary += battle.LastEnemyInflictedStatus.HasFlag(Wild3Status.Amnesia)
                         ? $" {victim.Name}{RetailBattleCombatMessage(15, "'s ability is sealed away!")}"
                         : $" ({battle.LastEnemyInflictedStatus})";
+                if (battle.LastEnemyFriendlyFireDamage > 0)
+                    hitSummary += $" (Quake hit enemies for {battle.LastEnemyFriendlyFireDamage}!)";
+                if (battle.LastEnemyCuredPartyStatus != Wild3Status.None)
+                    hitSummary += $" (Cured {battle.LastEnemyCuredPartyStatus}!)";
                 if (battle.LastEnemyFled)
                 {
                     ShowProjectedPopup("ESCAPED!", new Color(0.85f, 0.85f, 0.95f), ePos);
                     hitSummary += $" {en.Name}{RetailBattleCombatMessage(13, " escapes!")}";
                 }
                 _logLabel.Text = hitSummary;
+            }
+            else if (battle.LastEnemyEjectedParty)
+            {
+                TriggerGlowLightFx(vPos, new Color(0.75f, 0.45f, 1.0f, 0.92f));
+                ShowProjectedPopup("EJECTED!", new Color(0.85f, 0.55f, 1.0f), vPos);
+                PlayBattleSfx(1);
+                _logLabel.Text = $"{en.Name} casts {(string.IsNullOrEmpty(battle.LastEnemyActionName) ? "Eject" : battle.LastEnemyActionName)}! The party is ejected from the area!";
             }
             else if (battle.LastEnemyStolenItemId >= 0)
             {
@@ -8665,9 +8683,11 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                 if (_outcomeContinueSprite is not null) _outcomeContinueSprite.Visible = false;
                 if (_outcomeContinueChoices is not null) _outcomeContinueChoices.Visible = false;
                 ApplyOutcomeAccent(Color.Color8(6, 61, 1));
-                if (_outcomeHeading is not null) _outcomeHeading.Text = "ESCAPED SAFELY!";
+                if (_outcomeHeading is not null) _outcomeHeading.Text = battle.LastEnemyEjectedParty ? "EJECTED FROM BATTLE!" : "ESCAPED SAFELY!";
                 _outcomeBannerLabel.Modulate = StatusInk;
-                _outcomeBannerLabel.Text = $"The party slipped away from battle.\n{battle.FormatCombatSummary()}";
+                _outcomeBannerLabel.Text = battle.LastEnemyEjectedParty
+                    ? $"The party was ejected back to the dungeon entrance.\n{battle.FormatCombatSummary()}"
+                    : $"The party slipped away from battle.\n{battle.FormatCombatSummary()}";
                 if (_outcomeFooterLabel is not null) { _outcomeFooterLabel.Modulate = Color.Color8(6, 61, 1); _outcomeFooterLabel.Text = "[Circle] Return to Field"; }
             }
             else if (battle.Outcome == Wild3BattleOutcome.Defeat)

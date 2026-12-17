@@ -715,8 +715,63 @@ public sealed class Wild3Catalog
     {
         int end = offset;
         int limit = Math.Min(elf.Length, offset + maxLen);
-        while (end < limit && elf[end] != 0) end++;
-        return Encoding.Latin1.GetString(elf, offset, end - offset).Trim();
+        bool hasHigh = false;
+        while (end < limit && elf[end] != 0)
+        {
+            if (elf[end] >= 0x80) hasHigh = true;
+            end++;
+        }
+        if (!hasHigh)
+            return Encoding.Latin1.GetString(elf, offset, end - offset).Trim();
+        var sb = new StringBuilder(end - offset);
+        for (int i = offset; i < end; i++)
+        {
+            byte b = elf[i];
+            if (b < 0x80) { sb.Append((char)b); continue; }
+            if (i + 1 < end && ((b >= 0x81 && b <= 0x9F) || (b >= 0xE0 && b <= 0xFC)))
+            {
+                byte c = elf[++i];
+                sb.Append(DecodeShiftJisPair(b, c));
+                continue;
+            }
+            sb.Append((char)b);
+        }
+        return sb.ToString().Trim();
+    }
+
+    private static char DecodeShiftJisPair(byte b1, byte b2)
+    {
+        if (b1 == 0x81)
+        {
+            return b2 switch
+            {
+                0x40 => ' ',
+                0x45 => '・', // ・
+                0x51 => '＿', // ＿
+                0x55 => 'ゞ', // ゞ
+                0x69 => '（', // （
+                0x6A => '）', // ）
+                0x83 => '＜', // ＜
+                0x84 => '＞', // ＞
+                0x97 => '＠', // ＠
+                0xA0 => '□', // □
+                0xA4 => '▽', // ▽
+                _ => '?',
+            };
+        }
+        if (b1 == 0x82)
+        {
+            if (b2 >= 0x4F && b2 <= 0x58) return (char)('０' + (b2 - 0x4F));
+            if (b2 >= 0x60 && b2 <= 0x79) return (char)('Ａ' + (b2 - 0x60));
+            if (b2 >= 0x81 && b2 <= 0x9A) return (char)('ａ' + (b2 - 0x81));
+            if (b2 >= 0x9F && b2 <= 0xF1) return (char)('ぁ' + (b2 - 0x9F));
+        }
+        if (b1 == 0x83)
+        {
+            if (b2 >= 0x40 && b2 <= 0x7E) return (char)('ァ' + (b2 - 0x40));
+            if (b2 >= 0x80 && b2 <= 0x96) return (char)('ム' + (b2 - 0x80));
+        }
+        return '?';
     }
 
     private static int FileOffset(uint virtualAddress) =>

@@ -901,6 +901,14 @@ public sealed class Wild3Battle
     private int _negaFilgaiaCycle;
     /// <summary>True when Action #418 (<c>Fortress of the Gods</c>) triggered malfunction restriction below 25% HP.</summary>
     public bool LastFortressRestricted { get; private set; }
+    /// <summary>True when <c>#399 Eject</c> (<c>M#228 Vacuumon</c> / <c>M#230 Voidra</c>) forcibly ejected the party out of battle to the dungeon entrance.</summary>
+    public bool LastEnemyEjectedParty { get; private set; }
+    /// <summary>Number of elemental Arcana strikes landed by <c>#515 Arcana Disaster</c> (<c>M#383 Nega Filgaia</c>) on the most recent enemy turn (0..8).</summary>
+    public int LastArcanaDisasterHitCount { get; private set; }
+    /// <summary>Total friendly-fire damage dealt to other grounded enemies by battlefield-wide <c>TargetScope == 0xF</c> attacks (e.g. <c>#420 Earthquake</c>).</summary>
+    public int LastEnemyFriendlyFireDamage { get; private set; }
+    /// <summary>Status ailments cured on hit by an enemy action carrying even <c>StatusBits</c> (e.g. <c>#240 Bright Blast</c> curing Paralysis <c>0x0400</c>).</summary>
+    public Wild3Status LastEnemyCuredPartyStatus { get; private set; }
     /// <summary>Retail monster ID of Leprechaun (<c>0x79</c>), which seals Arcana &amp; Enemy Power while alive (<c>SCUS_972.03 0x00198BA0</c>).</summary>
     public const int LeprechaunMonsterId = 121;
     /// <summary>Retail monster ID of Gremlin (<c>0x7A</c>), which jams party ARMs while alive (<c>SCUS_972.03 0x00198AE0</c>).</summary>
@@ -1072,6 +1080,10 @@ public sealed class Wild3Battle
         LastKirlianBusterTriggered = false;
         LastCombinedEnemyCount = 0;
         LastEqualizedTargetHealedHp = 0;
+        LastEnemyEjectedParty = false;
+        LastArcanaDisasterHitCount = 0;
+        LastEnemyFriendlyFireDamage = 0;
+        LastEnemyCuredPartyStatus = Wild3Status.None;
     }
     public Wild3Affinity LastElementalAffinity { get; private set; } = Wild3Affinity.Normal;
     /// <summary>Retail action ID selected by the most recent <see cref="EnemyTakeTurn"/> (-1 if none).</summary>
@@ -1644,6 +1656,8 @@ public sealed class Wild3Battle
                 }
                 else if (LastEnemyStolenGella > 0)
                     roundLog.Add($"{LastEnemyStolenGella} Gella were stolen!" + (LastEnemyFled ? $" {enemy.Name} escapes!" : ""));
+                else if (LastEnemyEjectedParty)
+                    roundLog.Add($"{enemy.Name} casts {LastEnemyActionName}! The party is ejected from battle!");
                 else if (LastEnemyFled)
                     roundLog.Add($"{enemy.Name} escapes!");
                 else if (LastEnemyHealedHp > 0)
@@ -4517,6 +4531,21 @@ public sealed class Wild3Battle
             return 0;
         }
 
+        // Retail #399 Eject (M#228 Vacuumon / M#230 Voidra, TargetScope=15): forcibly ejects the party out of battle to the dungeon entrance.
+        if (LastEnemyActionId == 399)
+        {
+            LastAttackEvaded = false;
+            LastAttackBlocked = false;
+            LastAttackBlockedByArcana = false;
+            LastCounterDamage = 0;
+            LastReflectedDamage = 0;
+            LastEnemyEjectedParty = true;
+            Outcome = Wild3BattleOutcome.Escaped;
+            _log.Add($"{actor.Name} casts {(string.IsNullOrEmpty(LastEnemyActionName) ? "Eject" : LastEnemyActionName)}! The party is ejected from battle!");
+            Turn++;
+            return 0;
+        }
+
         // Build target list: all living party members when TargetScope is AoE (3, 5, 0xF), else single target.
         var targets = new List<int>(World.Party.Count);
         if (rec.TargetsAll)
@@ -4740,6 +4769,33 @@ public sealed class Wild3Battle
             handledSpecialFormula = false;
         }
 
+        if (!handledSpecialFormula && LastEnemyActionId == 515 && !actor.Status.HasFlag(Wild3Status.Amnesia))
+        {
+            // Retail M#383 Nega Filgaia Form 6 #515 Arcana Disaster (ActionSubKind=6, Kind=1, Pow=4):
+            // casts all 8 elemental attack Arcana (Earth..Dark) consecutively on random living party members.
+            handledSpecialFormula = true;
+            Wild3Element[] allElements =
+            [
+                Wild3Element.Earth, Wild3Element.Water, Wild3Element.Ice, Wild3Element.Fire,
+                Wild3Element.Wind, Wild3Element.Thunder, Wild3Element.Light, Wild3Element.Dark,
+            ];
+            int disasterPow = Math.Max(1, (int)rec.Power);
+            int strikes = 0;
+            foreach (Wild3Element strikeElem in allElements)
+            {
+                if (!actor.Alive || Outcome != Wild3BattleOutcome.Ongoing) break;
+                var living = new List<int>(World.Party.Count);
+                for (int i = 0; i < World.Party.Count; i++)
+                    if (World.Party[i].Hp > 0) living.Add(i);
+                if (living.Count == 0) break;
+                int picked = living[_random.Next(living.Count)];
+                totalDamage += EnemyMagicAttack(enemyIndex, picked, disasterPow, strikeElem);
+                strikes++;
+            }
+            LastArcanaDisasterHitCount = strikes;
+            _log.Add($"{actor.Name} unleashes {(string.IsNullOrEmpty(LastEnemyActionName) ? "Arcana Disaster" : LastEnemyActionName)} ({strikes} elemental strikes)!");
+        }
+
         if (!handledSpecialFormula)
         {
             int effectivePower = rec.Power;
@@ -4774,6 +4830,37 @@ public sealed class Wild3Battle
                     int before = actor.Hp;
                     actor.Hp = Math.Min(actor.MaxHp, actor.Hp + totalDamage);
                     LastEnemyHealedHp = actor.Hp - before;
+                }
+                // Retail TargetScope == 0xF battlefield-wide attacks (e.g. #420 Earthquake, Earth AoE):
+                // also strike all other living grounded enemies on the field, respecting their elemental affinities.
+                if (rec.TargetScope == 0xF && actor.Alive && Outcome == Wild3BattleOutcome.Ongoing)
+                {
+                    int ffTotal = 0;
+                    int rawBase = Math.Max(1, (isMagic ? actor.EffectiveMagic : (actor.AttackHalved ? actor.Attack / 2 : actor.Attack)) * Math.Max(1, effectivePower));
+                    for (int ei = 0; ei < Enemies.Count; ei++)
+                    {
+                        if (ei == enemyIndex) continue;
+                        Wild3Enemy other = Enemies[ei];
+                        if (!other.Alive || other.Airborne || other.ScriptedInvulnerable) continue;
+                        Wild3Affinity aff = elem != Wild3Element.None ? other.Affinities.Of(elem) : Wild3Affinity.Normal;
+                        if (aff == Wild3Affinity.Null) continue;
+                        int def = isMagic ? other.EffectiveMagicDefense : other.EffectiveDefense;
+                        int dmg = Math.Max(1, rawBase - def / 2);
+                        if (aff == Wild3Affinity.Weak) dmg *= 2;
+                        else if (aff == Wild3Affinity.Resist) dmg = Math.Max(1, dmg / 2);
+                        if (aff == Wild3Affinity.Absorb)
+                        {
+                            if (!other.Status.HasFlag(Wild3Status.Disease))
+                                other.Hp = Math.Min(other.MaxHp, other.Hp + dmg);
+                        }
+                        else
+                        {
+                            other.Hp = Math.Max(0, other.Hp - dmg);
+                            ffTotal += dmg;
+                            if (!other.Alive) ProcessRetailOnEnemyDeathHooks();
+                        }
+                    }
+                    LastEnemyFriendlyFireDamage = ffTotal;
                 }
             }
         }
@@ -4885,6 +4972,25 @@ public sealed class Wild3Battle
                 if (rec.TargetsAll || LastEnemyActionId == 772) { PartyProtected = false; PartyShielded = false; }
                 LastEnemyErasedPartyBuffs = true;
             }
+        }
+
+        // Retail even StatusBits cure mask on hit (e.g. #240 Bright Blast carrying 0x0400 Paralysis cure).
+        Wild3Status cureMask = rec.CureStatusMask & ~Wild3Status.Fallen;
+        if (cureMask != Wild3Status.None && actor.Alive && Outcome == Wild3BattleOutcome.Ongoing)
+        {
+            Wild3Status curedAny = Wild3Status.None;
+            foreach (int t in targets)
+            {
+                if (t < 0 || t >= World.Party.Count || World.Party[t].Hp <= 0) continue;
+                Wild3PartyMember pm = World.Party[t];
+                Wild3Status hitCured = pm.Status & cureMask;
+                if (hitCured != Wild3Status.None)
+                {
+                    pm.Status &= ~hitCured;
+                    curedAny |= hitCured;
+                }
+            }
+            LastEnemyCuredPartyStatus = curedAny;
         }
 
         // Apply retail status ailments (+0x14 / +0x16), gated by Status Wards, Status Lock, and Gear immunity.

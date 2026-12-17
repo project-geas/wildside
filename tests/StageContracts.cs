@@ -3341,6 +3341,13 @@ public partial class StageContracts : Node
                     throw new InvalidOperationException($"Retail SCUS_972.03 Mystic item counts mismatch: mystic={retailMysticCount} reusable={retailReusableCount}.");
             }
 
+            // Retail SCUS_972.03 Shift-JIS kaomoji skill names (#383/#384/#385/#690) and #240/#515 action flags.
+            if (arcCatalog.SkillNames[383] != "（＞＿＜）" || arcCatalog.SkillNames[384] != "（＠▽＠）ノ"
+                || arcCatalog.SkillNames[385] != "（＠□＠）ゞ" || arcCatalog.SkillNames[690] != "ｍ＿（・・）＿ｍ")
+                throw new InvalidOperationException($"Shift-JIS kaomoji skill names mismatch: 383='{arcCatalog.SkillNames[383]}' 384='{arcCatalog.SkillNames[384]}' 385='{arcCatalog.SkillNames[385]}' 690='{arcCatalog.SkillNames[690]}'.");
+            if (!executable.Actions[515].IsMagicAttack || executable.Actions[240].CureStatusMask != Wild3Status.Paralysis)
+                throw new InvalidOperationException($"Retail #515/#240 action flags mismatch: 515.Magic={executable.Actions[515].IsMagicAttack} 240.Cure={executable.Actions[240].CureStatusMask}.");
+
                                     GD.Print($"STAGE_CONTRACTS_OK: {stages.Count} stage modules and the event data header read from the installed disc; "
                 + $"{scriptHeaders.Count} script headers and {programGroups.Count} programs; "
                 + $"{eventData.Images.Count} stage images; the first holds {worldScript.Instructions.Count} instructions and {eventImage.Records.Count} records, {withText} of them with the game's own text; "
