@@ -5179,6 +5179,34 @@ public partial class StageSceneContracts : Node
                             throw new InvalidOperationException($"Live BTLMON Troll #133 end-of-round Restoration failed: count={liveEor.Count} hp={liveTroll.Enemies[0].Hp}/{beforeTrollHp}");
                     }
                 }
+                    // Live BTL/BTLMON.BIN Formation 66 (Asgard covers Melody with Auto Defender) & Tiamat (#309) 7-seal Final Disaster
+                    qBattle.StartEncounter(Wild3EncounterInitiative.Normal, Wild3Battle.AsgardMelodyFormationId, 344, 326);
+                    if (qBattle.Battle is { Enemies.Count: 2 } liveAsgBtl)
+                    {
+                        rcVeh.World.Party[0].Bullets = Math.Max(1, rcVeh.World.Party[0].Bullets);
+                        int melBefore = liveAsgBtl.Enemies[1].Hp;
+                        int asgBefore = liveAsgBtl.Enemies[0].Hp;
+                        int covDmg = liveAsgBtl.PartyAttack(0, 1);
+                        if (covDmg <= 0 || liveAsgBtl.LastEnemyCoverInterceptorIndex != 0 || liveAsgBtl.LastEnemyCoverSkillName != "Auto Defender"
+                            || liveAsgBtl.Enemies[1].Hp != melBefore || liveAsgBtl.Enemies[0].Hp >= asgBefore)
+                            throw new InvalidOperationException($"Live Formation 66 Asgard cover failed: dmg={covDmg} cov={liveAsgBtl.LastEnemyCoverInterceptorIndex} skill={liveAsgBtl.LastEnemyCoverSkillName}");
+                    }
+                    int[] savedSeals = new int[Wild3Battle.TiamatSealCount];
+                    for (int s = 0; s < Wild3Battle.TiamatSealCount; s++)
+                    {
+                        savedSeals[s] = rcVeh.World[Wild3Battle.TiamatSealFlagBase + s];
+                        rcVeh.World[Wild3Battle.TiamatSealFlagBase + s] = s < 5 ? 1 : 0;
+                    }
+                    qBattle.StartEncounter(Wild3Battle.TiamatMonsterId);
+                    if (qBattle.Battle is { Enemies.Count: > 0 } liveTiaBtl)
+                    {
+                        rcVeh.World.Party[0].Hp = Math.Max(rcVeh.World.Party[0].Hp, 5000);
+                        liveTiaBtl.EnemyTakeTurn(0, 0);
+                        if (liveTiaBtl.LastTiamatFinalDisasterHits != 2)
+                            throw new InvalidOperationException($"Live BTLMON Tiamat #309 with 5/7 seals expected 2 Final Disaster hits, got {liveTiaBtl.LastTiamatFinalDisasterHits}.");
+                    }
+                    for (int s = 0; s < Wild3Battle.TiamatSealCount; s++)
+                        rcVeh.World[Wild3Battle.TiamatSealFlagBase + s] = savedSeals[s];
                 qBattle.QueueFree();
 
                 RemoveChild(exScene);

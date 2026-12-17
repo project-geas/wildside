@@ -5757,6 +5757,88 @@ public partial class BoundaryContracts : Node
                     throw new InvalidOperationException($"Chameleon Man did not fire #441 Backstab on BattleCounter[0]==1: act={bCham.LastEnemyActionId} c0={bCham.GetBattleCounter(0)}");
             }
 
+            // Retail SCUS_972.03 0x00249218..0x00249FA4: Formation-scripted boss cover interception (F#47/66/89/126/127) & Tiamat (#309) 7-seal Final Disaster (Flag[891..897])
+            {
+                var wCov = new Wild3World(1024);
+                wCov.Party.Add(new Wild3PartyMember("Virginia", 25, 2000, 100, 90, 40, maxBullets: 6) { Bullets = 6 });
+                // 1. Formation 66 (Asgard [0] covers Melody [1] with #682 Auto Defender)
+                var asg = new Wild3Enemy("Asgard", 800, 40, 10, 10, 10, 10, monsterId: 344 );
+                var mel = new Wild3Enemy("Melody", 800, 40, 10, 10, 10, 10, monsterId: 326 );
+                var b66 = new Wild3Battle(Wild3Battle.AsgardMelodyFormationId, wCov, [asg, mel], randomSeed: 3);
+                int d66 = b66.PartyAttack(0, 1);
+                if (d66 <= 0 || b66.LastEnemyCoverInterceptorIndex != 0 || b66.LastEnemyCoverActionId != Wild3Battle.AutoDefenderCoverActionId
+                    || asg.Hp >= asg.MaxHp || mel.Hp != mel.MaxHp)
+                    throw new InvalidOperationException($"Formation 66 Asgard Auto Defender cover failed: dmg={d66} cov={b66.LastEnemyCoverInterceptorIndex} asgHp={asg.Hp} melHp={mel.Hp}");
+                asg.Status = Wild3Status.Paralysis;
+                int d66Bypass = b66.PartyAttack(0, 1);
+                if (d66Bypass <= 0 || b66.LastEnemyCoverInterceptorIndex != -1 || mel.Hp >= mel.MaxHp)
+                    throw new InvalidOperationException("Formation 66 paralyzed Asgard should not intercept attack on Melody.");
+
+                // 2. Formation 47 (Romero [0] / Dario [2] cover Janus [1] with #681 Oops, sorry!)
+                var rom = new Wild3Enemy("Romero", 600, 30, 10, 10, 10, 10, monsterId: 353 );
+                var jan = new Wild3Enemy("Janus", 600, 30, 10, 10, 10, 10, monsterId: 333 );
+                var dar = new Wild3Enemy("Dario", 600, 30, 10, 10, 10, 10, monsterId: 350 );
+                var b47 = new Wild3Battle(Wild3Battle.JanusGangCoverFormationId, wCov, [rom, jan, dar], randomSeed: 5);
+                int d47 = b47.PartyAttack(0, 1);
+                if (d47 <= 0 || b47.LastEnemyCoverActionId != Wild3Battle.OopsSorryCoverActionId
+                    || (b47.LastEnemyCoverInterceptorIndex != 0 && b47.LastEnemyCoverInterceptorIndex != 2)
+                    || jan.Hp != jan.MaxHp)
+                    throw new InvalidOperationException($"Formation 47 Janus cover failed: cov={b47.LastEnemyCoverInterceptorIndex} janHp={jan.Hp}");
+
+                // 3. Formation 89 (Sadas [1] covers Sadas Jr. [0] with #683)
+                var sjr = new Wild3Enemy("Sadas Jr.", 600, 30, 10, 10, 10, 10, monsterId: 294 );
+                var sad = new Wild3Enemy("Sadas", 600, 30, 10, 10, 10, 10, monsterId: 295 );
+                var b89 = new Wild3Battle(Wild3Battle.SadasPairFormationId, wCov, [sjr, sad], randomSeed: 7);
+                int d89 = b89.PartyArcana(0, 0, 10);
+                if (d89 <= 0 || b89.LastEnemyCoverInterceptorIndex != 1 || b89.LastEnemyCoverActionId != Wild3Battle.SadasCoverActionId
+                    || sjr.Hp != sjr.MaxHp || sad.Hp >= sad.MaxHp)
+                    throw new InvalidOperationException($"Formation 89 Sadas cover failed: cov={b89.LastEnemyCoverInterceptorIndex} sjrHp={sjr.Hp} sadHp={sad.Hp}");
+
+                // 4. Formation 126 (Spirit Servant [0/2] covers Nega Filgaia [1] with #684 Sacrifice)
+                var ss0 = new Wild3Enemy("Spirit Servant", 600, 30, 10, 10, 10, 10, monsterId: 387 );
+                var nf1 = new Wild3Enemy("Nega Filgaia", 600, 30, 10, 10, 10, 10, monsterId: 385 );
+                var ss2 = new Wild3Enemy("Spirit Servant", 600, 30, 10, 10, 10, 10, monsterId: 387 );
+                var b126 = new Wild3Battle(Wild3Battle.NegaFilgaiaServantFormationId, wCov, [ss0, nf1, ss2], randomSeed: 11);
+                int d126 = b126.PartyAttack(0, 1);
+                if (d126 <= 0 || b126.LastEnemyCoverActionId != Wild3Battle.SacrificeCoverActionId || nf1.Hp != nf1.MaxHp)
+                    throw new InvalidOperationException($"Formation 126 Sacrifice cover failed: cov={b126.LastEnemyCoverInterceptorIndex} nfHp={nf1.Hp}");
+
+                // 5. Tiamat (#309) 7-seal Final Disaster (Flag[891..897])
+                var tiaActs = new Wild3ActionRecord[600];
+                tiaActs[1] = new Wild3ActionRecord(0, 1, 0, 0, 0, 1, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+                for (int aid = 572; aid <= 578; aid++)
+                    tiaActs[aid] = new Wild3ActionRecord(1, (ushort)aid, 0, 0, 0, 1, 0, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+                var tiamat = new Wild3Enemy("Tiamat", 9000, 50, 20, 10, 10, 10, monsterId: Wild3Battle.TiamatMonsterId)
+                {
+                    AiRules =
+                    [
+                        new Wild3MonsterAiRule(0, 573, 100, Wild3MonsterAiCondition.DeathOrScripted, 0, 0, Wild3MonsterCounterKind.OnPhysical, 0, 0),
+                        new Wild3MonsterAiRule(1, 574, 100, Wild3MonsterAiCondition.DeathOrScripted, 0, 0, Wild3MonsterCounterKind.OnPhysical, 0, 0),
+                        new Wild3MonsterAiRule(2, 576, 100, Wild3MonsterAiCondition.DeathOrScripted, 0, 0, Wild3MonsterCounterKind.OnPhysical, 0, 0),
+                        new Wild3MonsterAiRule(3, 577, 100, Wild3MonsterAiCondition.DeathOrScripted, 0, 0, Wild3MonsterCounterKind.OnPhysical, 0, 0),
+                        new Wild3MonsterAiRule(4, 575, 100, Wild3MonsterAiCondition.DeathOrScripted, 0, 0, Wild3MonsterCounterKind.OnPhysical, 0, 0),
+                        new Wild3MonsterAiRule(5, 572, 100, Wild3MonsterAiCondition.DeathOrScripted, 0, 0, Wild3MonsterCounterKind.OnPhysical, 0, 0),
+                        new Wild3MonsterAiRule(6, 578, 100, Wild3MonsterAiCondition.DeathOrScripted, 0, 0, Wild3MonsterCounterKind.OnPhysical, 0, 0),
+                        new Wild3MonsterAiRule(7, 1, 100, Wild3MonsterAiCondition.None, 0, 0, Wild3MonsterCounterKind.OnPhysical, 0, 0),
+                    ],
+                };
+                wCov.Party[0].Hp = 2000;
+                var bTia = new Wild3Battle(1, wCov, [tiamat], randomSeed: 13, actions: tiaActs);
+                bTia.EnemyTakeTurn(0, 0);
+                if (bTia.LastTiamatFinalDisasterHits != 7)
+                    throw new InvalidOperationException($"Tiamat with 0 seals expected 7 Final Disaster strikes, got {bTia.LastTiamatFinalDisasterHits}.");
+                wCov.Party[0].Hp = 2000;
+                for (int s = 0; s < 5; s++) wCov[Wild3Battle.TiamatSealFlagBase + s] = 1;
+                bTia.EnemyTakeTurn(0, 0);
+                if (bTia.LastTiamatFinalDisasterHits != 2)
+                    throw new InvalidOperationException($"Tiamat with 5 seals expected 2 Final Disaster strikes, got {bTia.LastTiamatFinalDisasterHits}.");
+                wCov.Party[0].Hp = 2000;
+                for (int s = 0; s < 7; s++) wCov[Wild3Battle.TiamatSealFlagBase + s] = 1;
+                bTia.EnemyTakeTurn(0, 0);
+                if (bTia.LastTiamatFinalDisasterHits != 0 || bTia.LastEnemyActionId != 1)
+                    throw new InvalidOperationException($"Tiamat with 7 seals should fall back to Attack #1: hits={bTia.LastTiamatFinalDisasterHits} act={bTia.LastEnemyActionId}");
+            }
+
                         GD.Print("BOUNDARY_CONTRACTS_OK: the script libraries name no engine type; the interpreter runs, budgets, calls and faults with the script address; the scanner lists the opcodes a program uses");
             GetTree().Quit(0);
         }
