@@ -5168,6 +5168,16 @@ public partial class StageSceneContracts : Node
                     qBattle.StartEncounter(Wild3EncounterInitiative.Normal, Wild3Battle.BuerFormationId, 198);
                     if (!qBattle.BattleLogText.Contains("Buer is frightened by the light streaming from the entrance!", StringComparison.Ordinal))
                         throw new InvalidOperationException($"Live Buer formation 81 did not emit retail entrance-light notice: {qBattle.BattleLogText}");
+                    // Live Troll (#133) end-of-round Restoration from decoded BTL/BTLMON.BIN DeathOrScripted AI rule
+                    qBattle.StartEncounter(133);
+                    if (qBattle.Battle is { Enemies.Count: > 0 } liveTroll)
+                    {
+                        liveTroll.Enemies[0].Hp = Math.Max(1, liveTroll.Enemies[0].MaxHp / 2);
+                        int beforeTrollHp = liveTroll.Enemies[0].Hp;
+                        var liveEor = liveTroll.ExecuteEndOfRoundMonsterMechanics();
+                        if (liveEor.Count != 1 || liveEor[0].ActionId != 556 || liveTroll.Enemies[0].Hp <= beforeTrollHp)
+                            throw new InvalidOperationException($"Live BTLMON Troll #133 end-of-round Restoration failed: count={liveEor.Count} hp={liveTroll.Enemies[0].Hp}/{beforeTrollHp}");
+                    }
                 }
                 qBattle.QueueFree();
 

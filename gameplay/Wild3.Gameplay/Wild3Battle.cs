@@ -86,6 +86,15 @@ public readonly record struct Wild3BattleChestOutcome(
     IReadOnlyList<int> AwardedItems,
     string Notice);
 
+/// <summary>Retail end-of-round monster regeneration (<c>Troll</c>/<c>Hyperion</c>/<c>Afro</c>) or per-member <c>Nega Filgaia</c> <c>Count Counter</c> event (<c>SCUS_972.03 0x0024A140..0x0024A250</c>).</summary>
+public readonly record struct Wild3EndOfRoundMonsterEvent(
+    int EnemyIndex,
+    int TargetMemberIndex,
+    int ActionId,
+    string ActionName,
+    int Damage,
+    int HealedHp);
+
 /// <summary>Result of executing a retail Sandcraft (<c>94..105</c>) or Lombardia (<c>110..117</c>) vehicle combat action.</summary>
 public readonly record struct Wild3VehicleActionOutcome(
     bool Succeeded,
@@ -737,6 +746,15 @@ public sealed class Wild3Battle
     public const int TatzelwurmFormationId = 34;
     /// <summary>Retail formation ID of Buer (<c>0x51</c>), displaying entrance-light intimidation on start (<c>SCUS_972.03 0x0024A2C0</c>).</summary>
     public const int BuerFormationId = 81;
+    /// <summary>Retail monster ID of Tatzelwurm (<c>0x18</c>), using <c>BattleCounter[1] == 5</c> for <c>#202 Recovery</c>.</summary>
+    public const int TatzelwurmMonsterId = 24;
+    /// <summary>Retail monster ID of Chameleon Man (<c>0x69</c>), toggling <c>BattleCounter[0]</c> for <c>#441 Backstab</c>.</summary>
+    public const int ChameleonManMonsterId = 105;
+    /// <summary>Retail monster ID of Slickster (<c>0x148</c>), toggling <c>BattleCounter[0]</c> across AI phases.</summary>
+    public const int SlicksterMonsterId = 328;
+    /// <summary>Retail monster IDs of Nega Filgaia split halves (<c>0x179</c>/<c>0x17A</c>), retaliating via <c>BattleCounter[0..7]</c> (<c>0x0024A1B4</c>).</summary>
+    public const int NegaFilgaiaHalfAMonsterId = 377;
+    public const int NegaFilgaiaHalfBMonsterId = 378;
     /// <summary>True while any living Gremlin (<c>#122</c>) jams party ARM commands (<c>SCUS_972.03 0x00198AE0</c>, <c>BattleCommandNotices[5]</c>).</summary>
     public bool IsArmJammed
     {
@@ -1366,6 +1384,17 @@ public sealed class Wild3Battle
         }
 
         foreach (int accIdx in roundAccelerated) _accelerated.Remove(accIdx);
+        if (Outcome == Wild3BattleOutcome.Ongoing)
+        {
+            foreach (Wild3EndOfRoundMonsterEvent ev in ExecuteEndOfRoundMonsterMechanics())
+            {
+                string eName = ev.EnemyIndex >= 0 && ev.EnemyIndex < Enemies.Count ? Enemies[ev.EnemyIndex].Name : "Enemy";
+                if (ev.HealedHp > 0)
+                    roundLog.Add($"{eName} used {ev.ActionName} (+{ev.HealedHp} HP)!");
+                else if (ev.TargetMemberIndex >= 0 && ev.TargetMemberIndex < World.Party.Count)
+                    roundLog.Add($"{eName} retaliated with {ev.ActionName} on {World.Party[ev.TargetMemberIndex].Name} for {ev.Damage}!");
+            }
+        }
         if (Outcome == Wild3BattleOutcome.Ongoing)
         {
             for (int i = 0; i < World.Party.Count; i++)
@@ -2255,6 +2284,12 @@ public sealed class Wild3Battle
         {
             target.HitsTakenCount++;
             if (FormationId == TatzelwurmFormationId) _tatzelwurmDamageTaken += damage;
+            if (target.MonsterId is NegaFilgaiaHalfAMonsterId or NegaFilgaiaHalfBMonsterId
+                && target.LastAttackerMemberIndex is >= 0 and < 4)
+            {
+                int baseSlot = (target.MonsterId - NegaFilgaiaHalfAMonsterId) * 4;
+                IncrementBattleCounter(baseSlot + target.LastAttackerMemberIndex);
+            }
         }
         if (target.Alive && damage > 0 && target.Status.HasFlag(Wild3Status.Glass))
         {
@@ -4449,6 +4484,94 @@ public sealed class Wild3Battle
     /// Evaluates retail monster counter-attack rules (<c>SCUS_972.03 0x0021C190..0x0021C8F0</c>) after a party action
     /// hits or misses <paramref name="enemyIndex"/>, executing the triggered counter skill without advancing <see cref="Turn"/>.
     /// </summary>
+    private void AdvanceRetailBattleCountersAfterEnemyTurn(Wild3Enemy actor)
+    {
+        if (actor.MonsterId == TatzelwurmMonsterId || FormationId == TatzelwurmFormationId)
+            SetBattleCounter(1, LastEnemyActionId == 202 ? 0 : GetBattleCounter(1) + 1);
+        else if (actor.MonsterId is ChameleonManMonsterId or SlicksterMonsterId)
+            SetBattleCounter(0, GetBattleCounter(0) == 0 ? 1 : 0);
+    }
+
+    /// <summary>
+    /// Executes retail end-of-round monster mechanics (<c>SCUS_972.03 0x0024A140..0x0024A250</c>):
+    /// <list type="bullet">
+    /// <item>Data-driven <see cref="Wild3MonsterAiCondition.DeathOrScripted"/> non-counter self-regeneration
+    /// (<c>#133 Troll</c> / <c>#134 Hyperion</c> <c>#556 Restoration</c>, <c>#369 Afro</c> <c>#352 Healing Factor</c>).</item>
+    /// <item><c>Nega Filgaia</c> (<c>#377</c>/<c>#378</c>) per-member <c>BattleCounter[0..7]</c> retaliation with
+    /// <c>#505 Count Counter</c> (<c>SF = 31</c>).</item>
+    /// </list>
+    /// </summary>
+    public IReadOnlyList<Wild3EndOfRoundMonsterEvent> ExecuteEndOfRoundMonsterMechanics()
+    {
+        if (Outcome != Wild3BattleOutcome.Ongoing) return [];
+        var events = new List<Wild3EndOfRoundMonsterEvent>();
+        int savedTurn = Turn;
+        for (int ei = 0; ei < Enemies.Count; ei++)
+        {
+            if (Outcome != Wild3BattleOutcome.Ongoing) break;
+            Wild3Enemy enemy = Enemies[ei];
+            if (!enemy.Alive || enemy.Asleep
+                || (enemy.Status & (Wild3Status.Paralysis | Wild3Status.Glass | Wild3Status.Bronze)) != Wild3Status.None)
+                continue;
+
+            // 1. End-of-round regeneration from BTLMON.BIN DeathOrScripted non-counter heal rules (Troll/Hyperion #556, Afro #352).
+            if (enemy.Hp < enemy.MaxHp && !enemy.Status.HasFlag(Wild3Status.Disease) && enemy.AiRules.Count > 0)
+            {
+                foreach (Wild3MonsterAiRule rule in enemy.AiRules)
+                {
+                    if (rule.Condition != Wild3MonsterAiCondition.DeathOrScripted
+                        || rule.CounterKind != Wild3MonsterCounterKind.None
+                        || rule.ActionId <= 0)
+                        continue;
+                    if (GetActionRecord(rule.ActionId) is not { } rec
+                        || (!rec.IsHeal && rec.SpecialFormula is not (10 or 14 or 17 or 28 or 29)))
+                        continue;
+                    ClearLastEnemyTurnEffects();
+                    LastEnemyActionId = rule.ActionId;
+                    LastEnemyActionName = ResolveEnemySlotName(enemy, rule.SlotIndex, rule.ActionId);
+                    ExecuteRetailEnemyAction(ei, 0, rec);
+                    Turn = savedTurn;
+                    if (LastEnemyHealedHp > 0)
+                        events.Add(new Wild3EndOfRoundMonsterEvent(ei, -1, rule.ActionId, LastEnemyActionName, 0, LastEnemyHealedHp));
+                    break;
+                }
+            }
+
+            // 2. Nega Filgaia (#377/#378, 0x0024A1B4..0x0024A220): per-party-member BattleCounter[0..7] -> #505 Count Counter (SF=31).
+            if (enemy.MonsterId is NegaFilgaiaHalfAMonsterId or NegaFilgaiaHalfBMonsterId)
+            {
+                int baseSlot = (enemy.MonsterId - NegaFilgaiaHalfAMonsterId) * 4;
+                Wild3ActionRecord ccRec = GetActionRecord(505)
+                    ?? new Wild3ActionRecord(0, 0, 0, 2, 0x01, 0x00, 0, 0, SpecialFormula: 31, TargetScope: 1);
+                string ccName = _catalog is { SkillNames.Count: > 505 } && _catalog.SkillNames[505].Length > 0
+                    ? _catalog.SkillNames[505] : "Count Counter";
+                int savedHits = enemy.HitsTakenCount;
+                try
+                {
+                    for (int m = 0; m < World.Party.Count && m < 4; m++)
+                    {
+                        int hits = GetBattleCounter(baseSlot + m);
+                        if (hits <= 0) continue;
+                        SetBattleCounter(baseSlot + m, 0);
+                        if (World.Party[m].Hp <= 0 || Outcome != Wild3BattleOutcome.Ongoing) continue;
+                        ClearLastEnemyTurnEffects();
+                        enemy.HitsTakenCount = hits;
+                        LastEnemyActionId = 505;
+                        LastEnemyActionName = ccName;
+                        int dmg = ExecuteRetailEnemyAction(ei, m, ccRec);
+                        Turn = savedTurn;
+                        events.Add(new Wild3EndOfRoundMonsterEvent(ei, m, 505, ccName, dmg, 0));
+                    }
+                }
+                finally
+                {
+                    enemy.HitsTakenCount = savedHits;
+                }
+            }
+        }
+        return events;
+    }
+
     private int TryTriggerEnemyCounter(int enemyIndex, int attackerMemberIndex, int incomingCategory, Wild3Element element, int incomingActionId, bool hitLanded)
     {
         if (_inEnemyCounter || Outcome != Wild3BattleOutcome.Ongoing) return 0;
@@ -4565,7 +4688,11 @@ public sealed class Wild3Battle
                 LastEnemyActionId = rule.ActionId;
                 LastEnemyActionName = ResolveEnemySlotName(actor, rule.SlotIndex, rule.ActionId);
                 if (GetActionRecord(rule.ActionId) is { } rec)
-                    return ExecuteRetailEnemyAction(enemyIndex, memberIndex, rec);
+                {
+                    int dealt = ExecuteRetailEnemyAction(enemyIndex, memberIndex, rec);
+                    AdvanceRetailBattleCountersAfterEnemyTurn(actor);
+                    return dealt;
+                }
             }
         }
         if (actor.ActionIds.Count > 0 && Actions.Count > 0)
@@ -4576,7 +4703,11 @@ public sealed class Wild3Battle
             LastEnemyActionId = actionId;
             if (slot < actor.Actions.Count) LastEnemyActionName = actor.Actions[slot];
             if (GetActionRecord(actionId) is { } rec)
-                return ExecuteRetailEnemyAction(enemyIndex, memberIndex, rec);
+            {
+                int dealt = ExecuteRetailEnemyAction(enemyIndex, memberIndex, rec);
+                AdvanceRetailBattleCountersAfterEnemyTurn(actor);
+                return dealt;
+            }
         }
         if (IsBossBattle && actor.Enraged)
         {
@@ -4652,6 +4783,7 @@ public sealed class Wild3Battle
         if (IsArcanaSealed) return 0;
         int effCost = ResolveArcanaCost(memberIndex, fpCost);
         if (!TryResolvePartyAndEnemy(memberIndex, enemyIndex, out Wild3PartyMember actor, out Wild3Enemy target, effCost)) return 0;
+        target.LastAttackerMemberIndex = memberIndex;
         actor.Fp -= effCost;
         LastElementalAffinity = Wild3Affinity.Normal;
         LastAttackDefNull = false;
@@ -4797,6 +4929,7 @@ public sealed class Wild3Battle
     public int PartyLockOn(int memberIndex, int enemyIndex, int fpCost = 25)
     {
         if (IsArmJammed || !TryResolvePartyAndEnemy(memberIndex, enemyIndex, out Wild3PartyMember actor, out Wild3Enemy target, fpCost) || actor.Bullets <= 0) return 0;
+        target.LastAttackerMemberIndex = memberIndex;
         actor.Bullets--;
         actor.Fp -= fpCost;
         int effAtk = actor.Attack + MediumBonus(actor).Atp + SandcraftAttackBonus(memberIndex) + LombardiaAtpBonus();
@@ -4950,6 +5083,7 @@ public sealed class Wild3Battle
     public int PartyFinestArts(int memberIndex, int enemyIndex)
     {
         if (IsArmJammed || !TryResolvePartyAndEnemy(memberIndex, enemyIndex, out Wild3PartyMember actor, out Wild3Enemy target, 100) || actor.Bullets != 0) return 0;
+        target.LastAttackerMemberIndex = memberIndex;
         _invisible.Remove(memberIndex);
         LastFinestArtsTriggered = true;
         actor.Fp = 0;
@@ -5888,6 +6022,7 @@ public sealed class Wild3Battle
         int rawCost = rec?.FpMin ?? 12;
         int effCost = ResolveArcanaCost(memberIndex, rawCost);
         if (!TryResolvePartyAndEnemy(memberIndex, enemyIndex, out actor, out Wild3Enemy target, effCost)) return 0;
+        target.LastAttackerMemberIndex = memberIndex;
         actor.Fp -= effCost;
         int power = Math.Max(1, (int)(rec?.Power ?? 3));
         Wild3Element elem = rec is { } r ? PrimaryElementOf(r.ElementBits) : Wild3Element.None;

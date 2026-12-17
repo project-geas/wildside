@@ -6157,10 +6157,38 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
         _execCurrent = null;
         if (battle.Outcome == Wild3BattleOutcome.Ongoing)
         {
+            string eorNotice = "";
+            foreach (Wild3EndOfRoundMonsterEvent eor in battle.ExecuteEndOfRoundMonsterMechanics())
+            {
+                string eName = eor.EnemyIndex >= 0 && eor.EnemyIndex < battle.Enemies.Count ? battle.Enemies[eor.EnemyIndex].Name : "Enemy";
+                Vector3 ePos = eor.EnemyIndex >= 0 && eor.EnemyIndex < _cfEnemyPos.Count ? _cfEnemyPos[eor.EnemyIndex] : new Vector3(0f, 0f, EnemyLine);
+                if (eor.HealedHp > 0)
+                {
+                    ShowActionName(eor.ActionName);
+                    ShowProjectedPopup($"+{eor.HealedHp} HP", new Color(0.35f, 0.96f, 0.55f), ePos);
+                    TriggerGlowLightFx(ePos, new Color(0.45f, 1.0f, 0.62f, 0.90f));
+                    eorNotice = $"{eName} used {eor.ActionName} (+{eor.HealedHp} HP)!";
+                }
+                else if (eor.TargetMemberIndex >= 0 && eor.TargetMemberIndex < _content.World.Party.Count)
+                {
+                    Wild3PartyMember victim = _content.World.Party[eor.TargetMemberIndex];
+                    int vIdx = DrifterMeshIndex(victim.Name);
+                    Vector3 vPos = _cfPartyPos[Math.Clamp(vIdx, 0, _cfPartyPos.Length - 1)];
+                    ShowActionName(eor.ActionName);
+                    ShowProjectedPopup(eor.Damage > 0 ? $"-{eor.Damage}" : "0", new Color(1.0f, 0.42f, 0.32f), vPos);
+                    TriggerRetailActionVfx(eor.ActionId, vPos);
+                    eorNotice = $"{eName} retaliated with {eor.ActionName} on {victim.Name} for {eor.Damage}!";
+                }
+            }
             for (int pi = 0; pi < _content.World.Party.Count; pi++)
                 if (_content.World.Party[pi].Hp > 0)
                     battle.ApplyEndOfTurnStatus(pi);
-            if (battle.Outcome == Wild3BattleOutcome.Ongoing)
+            if (battle.Outcome == Wild3BattleOutcome.Defeat)
+            {
+                PlayBgmTrack(Wild3BgmArchive.DefeatTrack, updateCombatTrack: false);
+                _logLabel.Text = eorNotice.Length > 0 ? eorNotice : "DEFEAT!";
+            }
+            else if (battle.Outcome == Wild3BattleOutcome.Ongoing)
             {
                 for (int pi = 0; pi < _content.World.Party.Count; pi++)
                     if (_content.World.Party[pi].Hp > 0) { _activeMember = pi; break; }
@@ -6168,7 +6196,9 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                 _crossDir = 0; _crossLevel = 0; _crossCell = 0;
                 if (_crossWheelPanel is not null) _crossWheelPanel.Visible = true;
                 if (_cmdPanel is not null) _cmdPanel.Visible = true;
-                _logLabel.Text = $"{_content.World.Party[_activeMember].Name}'s turn — choose a Cross Command.";
+                _logLabel.Text = eorNotice.Length > 0
+                    ? eorNotice
+                    : $"{_content.World.Party[_activeMember].Name}'s turn — choose a Cross Command.";
                 if (_content.World.IsAutoBattleActive)
                 {
                     RefreshView();

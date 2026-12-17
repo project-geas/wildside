@@ -5680,6 +5680,83 @@ public partial class BoundaryContracts : Node
                     throw new InvalidOperationException("Formation 81 Buer did not report IsBuerEntranceLightEncounter.");
             }
 
+                        // Retail end-of-round monster regeneration (Troll/Hyperion #556, Afro #352), Nega Filgaia (#377/#378) per-member
+            // Count Counter retaliation (0x0024A1B4), and live BattleCounter AI progression (Tatzelwurm, Chameleon Man, Slickster).
+            {
+                var eorActs = new Wild3ActionRecord[600];
+                eorActs[202] = new Wild3ActionRecord(0, 0, 0, 0, 0x01, 0x00, 0, 0, SpecialFormula: 17, TargetScope: 6); // Recovery
+                eorActs[352] = new Wild3ActionRecord(0, 0, 0, 3, 0x01, 0x00, 0, 0, SpecialFormula: 10, TargetScope: 0); // Healing Factor
+                eorActs[358] = new Wild3ActionRecord(0, 0, 0, 3, 0x00, 0x00, 0, 0, SpecialFormula: 0, TargetScope: 1);  // Eliminate Scanner
+                eorActs[360] = new Wild3ActionRecord(0, 0, 0, 0, 0x00, 0x00, 0, 0, SpecialFormula: 0, ActionSubKind: 2, TargetScope: 1);
+                eorActs[441] = new Wild3ActionRecord(0, 0, 0, 2, 0x00, 0x00, 0, 0, SpecialFormula: 0, TargetScope: 1);  // Backstab
+                eorActs[505] = new Wild3ActionRecord(0, 0, 0, 2, 0x01, 0x00, 0, 0, SpecialFormula: 31, TargetScope: 1); // Count Counter
+                eorActs[556] = new Wild3ActionRecord(0, 0, 0, 5, 0x02, 0x00, 0, 0, SpecialFormula: 0, TargetScope: 6);  // Restoration
+
+                // Troll (#133) end-of-round Restoration via DeathOrScripted non-counter AI rule (blocked by Disease)
+                var wEor = new Wild3World(256);
+                wEor.Party.Add(new Wild3PartyMember("Virginia", 15, 2000, 50, 20, 20, 6) { Fp = 50, Bullets = 6 });
+                var troll = new Wild3Enemy("Troll", 1000, 30, 10, 50, 50, magic: 40, monsterId: 133)
+                {
+                    Hp = 500,
+                    AiRules = [new Wild3MonsterAiRule(0, 556, 100, Wild3MonsterAiCondition.DeathOrScripted, 0, 0, Wild3MonsterCounterKind.None, 0, 0)],
+                };
+                var bTroll = new Wild3Battle(1, wEor, [troll], randomSeed: 5, actions: eorActs);
+                var trollEvs = bTroll.ExecuteEndOfRoundMonsterMechanics();
+                if (trollEvs.Count != 1 || trollEvs[0].ActionId != 556 || trollEvs[0].HealedHp <= 0 || troll.Hp <= 500)
+                    throw new InvalidOperationException($"Troll end-of-round Restoration failed: count={trollEvs.Count} hp={troll.Hp}");
+                troll.Hp = 500;
+                troll.Status |= Wild3Status.Disease;
+                if (bTroll.ExecuteEndOfRoundMonsterMechanics().Count != 0 || troll.Hp != 500)
+                    throw new InvalidOperationException("Disease did not block Troll end-of-round Restoration.");
+
+                // Nega Filgaia (#377) per-member hit tracking into BattleCounter[0..3] & end-of-round #505 Count Counter
+                var nega = new Wild3Enemy("Nega Filgaia", 5000, 40, 10, 100, 100, magic: 50, magicDefense: 10, reflex: 20, aim: 99, eva: 0, monsterId: Wild3Battle.NegaFilgaiaHalfAMonsterId);
+                var bNega = new Wild3Battle(121, wEor, [nega], randomSeed: 5, actions: eorActs);
+                bNega.PartyAttack(0, 0);
+                bNega.PartyAttack(0, 0);
+                if (bNega.GetBattleCounter(0) != 2)
+                    throw new InvalidOperationException($"Nega Filgaia #377 did not record 2 hits in BattleCounter[0]: got {bNega.GetBattleCounter(0)}");
+                int vHpBeforeCc = wEor.Party[0].Hp;
+                var negaEvs = bNega.ExecuteEndOfRoundMonsterMechanics();
+                if (negaEvs.Count != 1 || negaEvs[0].ActionId != 505 || negaEvs[0].Damage <= 0 || wEor.Party[0].Hp >= vHpBeforeCc || bNega.GetBattleCounter(0) != 0)
+                    throw new InvalidOperationException($"Nega Filgaia end-of-round Count Counter failed: cnt={negaEvs.Count} hp={wEor.Party[0].Hp}/{vHpBeforeCc} c0={bNega.GetBattleCounter(0)}");
+
+                // Tatzelwurm (#24, Formation 34): BattleCounter[1] increments 0->5 -> fires #202 Recovery (SF=17 cumulative damage heal) & resets to 0
+                var tatz = new Wild3Enemy("Tatzelwurm", 2000, 20, 10, 100, 100, magic: 20, monsterId: Wild3Battle.TatzelwurmMonsterId)
+                {
+                    AiRules =
+                    [
+                        new Wild3MonsterAiRule(0, 202, 100, Wild3MonsterAiCondition.BattleCounterEquals, 1, 5, Wild3MonsterCounterKind.None, 0, 0),
+                        new Wild3MonsterAiRule(1, 360, 100, Wild3MonsterAiCondition.None, 0, 0, Wild3MonsterCounterKind.None, 0, 0),
+                    ],
+                };
+                var bTatz = new Wild3Battle(Wild3Battle.TatzelwurmFormationId, wEor, [tatz], randomSeed: 5, actions: eorActs);
+                int tatzHit = bTatz.PartyAttack(0, 0);
+                for (int t = 0; t < 5; t++) bTatz.EnemyTakeTurn(0, 0);
+                if (bTatz.GetBattleCounter(1) != 5)
+                    throw new InvalidOperationException($"Tatzelwurm BattleCounter[1] expected 5 after 5 turns, got {bTatz.GetBattleCounter(1)}");
+                int hpBeforeRec = tatz.Hp;
+                bTatz.EnemyTakeTurn(0, 0);
+                if (bTatz.LastEnemyActionId != 202 || tatz.Hp != Math.Min(tatz.MaxHp, hpBeforeRec + tatzHit) || bTatz.GetBattleCounter(1) != 0)
+                    throw new InvalidOperationException($"Tatzelwurm turn-6 Recovery failed: act={bTatz.LastEnemyActionId} hp={tatz.Hp} c1={bTatz.GetBattleCounter(1)}");
+
+                // Chameleon Man (#105): BattleCounter[0] toggles 0 -> 1 -> fires #441 Backstab -> toggles back to 0
+                var cham = new Wild3Enemy("Chameleon Man", 500, 20, 10, 50, 50, monsterId: Wild3Battle.ChameleonManMonsterId)
+                {
+                    AiRules =
+                    [
+                        new Wild3MonsterAiRule(0, 441, 100, Wild3MonsterAiCondition.BattleCounterEquals, 0, 1, Wild3MonsterCounterKind.None, 0, 0),
+                        new Wild3MonsterAiRule(1, 360, 100, Wild3MonsterAiCondition.None, 0, 0, Wild3MonsterCounterKind.None, 0, 0),
+                    ],
+                };
+                var bCham = new Wild3Battle(1, wEor, [cham], randomSeed: 5, actions: eorActs);
+                bCham.EnemyTakeTurn(0, 0);
+                if (bCham.GetBattleCounter(0) != 1) throw new InvalidOperationException("Chameleon Man did not toggle BattleCounter[0] to 1.");
+                bCham.EnemyTakeTurn(0, 0);
+                if (bCham.LastEnemyActionId != 441 || bCham.GetBattleCounter(0) != 0)
+                    throw new InvalidOperationException($"Chameleon Man did not fire #441 Backstab on BattleCounter[0]==1: act={bCham.LastEnemyActionId} c0={bCham.GetBattleCounter(0)}");
+            }
+
                         GD.Print("BOUNDARY_CONTRACTS_OK: the script libraries name no engine type; the interpreter runs, budgets, calls and faults with the script address; the scanner lists the opcodes a program uses");
             GetTree().Quit(0);
         }
