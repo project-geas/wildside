@@ -47,8 +47,8 @@ public readonly record struct Wild3ActionRecord(
 {
     /// <summary>Retail <c>BTL/BTLODT.BIN</c> effect archive index (<c>NameId - 40</c>, <c>SCUS_972.03 0x001772AC</c>), or <c>-1</c> if none.</summary>
     public int BattleEffectOdtIndex => NameId >= 40 && NameId - 40 < Wild3BattleArenaArchive.BattleObjectSectorCount ? NameId - 40 : -1;
-    /// <summary>True when this action uses magic damage (<c>+0x0A == 1</c>, or mock <c>Kind == 1</c> when <c>ActionSubKind == 0</c>).</summary>
-    public bool IsMagicAttack => ActionSubKind == 1 || (ActionSubKind == 0 && Kind == 1);
+    /// <summary>True when this action uses magic damage (<c>+0x0A == 1</c>, or <c>Kind == 1</c> with <c>ActionSubKind</c> 0 or 6 such as <c>#515 Arcana Disaster</c>).</summary>
+    public bool IsMagicAttack => ActionSubKind == 1 || (ActionSubKind is 0 or 6 && Kind == 1);
 
     /// <summary>True when <see cref="TargetScope"/> (<c>+0x1E</c>) targets an entire side (3, 4, 5, 7, or 0xF).</summary>
     public bool TargetsAll => TargetScope is 3 or 4 or 5 or 7 or 0xF;
@@ -104,6 +104,30 @@ public readonly record struct Wild3ActionRecord(
             if ((StatusBits & 0x8000) != 0) s |= Wild3Status.Confusion;
             if ((SpecialStatusBits & 0x0002) != 0) s |= Wild3Status.Fallen;
             if ((SpecialStatusBits & 0x0008) != 0) s |= Wild3Status.Bronze;
+            return s;
+        }
+    }
+
+    /// <summary>
+    /// Decodes the exact retail status ailment cure mask from <see cref="StatusBits"/> (<c>+0x14</c> even bits)
+    /// and <see cref="SpecialStatusBits"/> (<c>+0x16</c> bits 0/2) in <c>SCUS_972.03 0x00468950</c>
+    /// (e.g. <c>#46 Clearance</c>, <c>#155..#165</c> remedies, <c>#240 Bright Blast</c> curing Paralysis <c>0x0400</c>).
+    /// </summary>
+    public Wild3Status CureStatusMask
+    {
+        get
+        {
+            Wild3Status s = Wild3Status.None;
+            if ((StatusBits & 0x0001) != 0) s |= Wild3Status.Amnesia;
+            if ((StatusBits & 0x0004) != 0) s |= Wild3Status.Disease;
+            if ((StatusBits & 0x0010) != 0) s |= Wild3Status.Poison;
+            if ((StatusBits & 0x0040) != 0) s |= Wild3Status.Sleep;
+            if ((StatusBits & 0x0100) != 0) s |= Wild3Status.Misery;
+            if ((StatusBits & 0x0400) != 0) s |= Wild3Status.Paralysis;
+            if ((StatusBits & 0x1000) != 0) s |= Wild3Status.Glass;
+            if ((StatusBits & 0x4000) != 0) s |= Wild3Status.Confusion;
+            if ((SpecialStatusBits & 0x0001) != 0) s |= Wild3Status.Fallen;
+            if ((SpecialStatusBits & 0x0004) != 0) s |= Wild3Status.Bronze;
             return s;
         }
     }

@@ -9022,6 +9022,12 @@ public partial class StageScene : Node3D
                 ReturnToTitle();
                 return;
             }
+            if (outcome == Wild3BattleOutcome.Escaped && battle.Battle is { LastEnemyEjectedParty: true } && !InOverworld && !string.IsNullOrEmpty(StageName))
+            {
+                ResumeStageMusicAfterBattle();
+                Load(StageName);
+                return;
+            }
             if (outcome == Wild3BattleOutcome.Victory)
             {
                 if (Array.IndexOf(monsterIds, 360) >= 0)
