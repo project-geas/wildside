@@ -6764,6 +6764,26 @@ public partial class BoundaryContracts : Node
                 bMy.PartyAttack(0, 0);
                 if (bMy.Outcome != Wild3BattleOutcome.Victory || wMy.GetItemCount(Wild3ItemIds.Bone) != beforeBone + 1)
                     throw new InvalidOperationException($"F#93 Zaverga Zein defeat must guarantee #153 Bone spoil: outcome={bMy.Outcome} bones={wMy.GetItemCount(Wild3ItemIds.Bone)}.");
+                // Retail SCUS_972.03 0x005BEC68 LastBattleRoundCount (1-round & 2-round victory) and Gunner's Heaven arena party backup/restore (t10.bin #1..#4).
+                if (wMy.LastBattleRoundCount != 1)
+                    throw new InvalidOperationException($"1-round victory must record LastBattleRoundCount=1, got {wMy.LastBattleRoundCount}.");
+                var bTwo = new Wild3Battle(0, wMy, [new Wild3Enemy("Gob", 2000, 10, 0, 10, 0, monsterId: 1)], randomSeed: 7);
+                bTwo.ExecuteEndOfRoundMonsterMechanics();
+                bTwo.Enemies[0].Hp = 1;
+                bTwo.PartyAttack(0, 0);
+                if (bTwo.Outcome != Wild3BattleOutcome.Victory || wMy.LastBattleRoundCount != 2)
+                    throw new InvalidOperationException($"2-round victory must record LastBattleRoundCount=2, got {wMy.LastBattleRoundCount}.");
+                wMy.Party[0].Hp = 777;
+                wMy.Party[0].Fp = 45;
+                wMy.Party[0].Status = Wild3Status.Poison;
+                wMy.BackupPartyForArena();
+                wMy.Party[0].Hp = 10;
+                wMy.Party[0].Fp = 99;
+                wMy.Party[0].Status = Wild3Status.Bronze;
+                if (!wMy.RestorePartyFromArena() || wMy.Party[0].Hp != 777 || wMy.Party[0].Fp != 45 || wMy.Party[0].Status != Wild3Status.Poison)
+                    throw new InvalidOperationException("Wild3World.RestorePartyFromArena did not restore snapshotted Gunner's Heaven party state.");
+                if (wMy.RestorePartyFromArena())
+                    throw new InvalidOperationException("Wild3World.RestorePartyFromArena must clear snapshot after restore.");
             }
 
             GD.Print("BOUNDARY_CONTRACTS_OK: the script libraries name no engine type; the interpreter runs, budgets, calls and faults with the script address; the scanner lists the opcodes a program uses");
