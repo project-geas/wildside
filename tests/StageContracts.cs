@@ -3438,6 +3438,37 @@ public partial class StageContracts : Node
                 }
             }
 
+            // Retail BTL/BTLMON.BIN +0xAA..+0xBA innate battle-start buffs (0x0016FAB4..0x0016FC94) & +0xE0 float32 model scales (0x0021ECBC).
+            {
+                string monPathSb = Path.Combine(root, "disc", Wild3MonsterArchive.File);
+                using FileStream monFsSb = File.OpenRead(monPathSb);
+                var monArchSb = new Wild3MonsterArchive(program, monFsSb.Length);
+                Wild3MonsterStats m8 = monArchSb.DecodeFormStats(monFsSb, 8, 0)!.Value;     // Armordrake (DEF+)
+                Wild3MonsterStats m105 = monArchSb.DecodeFormStats(monFsSb, 105, 0)!.Value; // Chameleon Man (MGR+ & StatusLock)
+                Wild3MonsterStats m164 = monArchSb.DecodeFormStats(monFsSb, 164, 0)!.Value; // Baphomet (MAG+, Reflect, StatusLock)
+                Wild3MonsterStats m173 = monArchSb.DecodeFormStats(monFsSb, 173, 0)!.Value; // Helterskelter (RFX+)
+                Wild3MonsterStats m341 = monArchSb.DecodeFormStats(monFsSb, 341, 0)!.Value; // Janus (all 8 start buffs)
+                Wild3MonsterStats m12 = monArchSb.DecodeFormStats(monFsSb, 12, 0)!.Value;   // Scale 3.00
+                Wild3MonsterStats m18 = monArchSb.DecodeFormStats(monFsSb, 18, 0)!.Value;   // Scale 0.60
+                Wild3MonsterStats m24 = monArchSb.DecodeFormStats(monFsSb, 24, 0)!.Value;   // Tatzelwurm Scale 1.25
+                if (m8.StartBuffs != Wild3MonsterStartBuffs.DefenseUp
+                    || m105.StartBuffs != (Wild3MonsterStartBuffs.MagicDefenseUp | Wild3MonsterStartBuffs.StatusLock)
+                    || m164.StartBuffs != (Wild3MonsterStartBuffs.MagicUp | Wild3MonsterStartBuffs.Reflect | Wild3MonsterStartBuffs.StatusLock)
+                    || m173.StartBuffs != Wild3MonsterStartBuffs.SpeedUp
+                    || m341.StartBuffs != (Wild3MonsterStartBuffs.AttackUp | Wild3MonsterStartBuffs.DefenseUp | Wild3MonsterStartBuffs.MagicUp
+                        | Wild3MonsterStartBuffs.MagicDefenseUp | Wild3MonsterStartBuffs.EvaUp | Wild3MonsterStartBuffs.SpeedUp
+                        | Wild3MonsterStartBuffs.Reflect | Wild3MonsterStartBuffs.StatusLock))
+                {
+                    throw new InvalidOperationException(
+                        $"BTLMON.BIN +0xAA..+0xBA StartBuffs mismatch: M8={m8.StartBuffs} M105={m105.StartBuffs} M164={m164.StartBuffs} M173={m173.StartBuffs} M341={m341.StartBuffs}");
+                }
+                if (MathF.Abs(m12.ModelScale - 3.0f) > 0.01f || MathF.Abs(m18.ModelScale - 0.6f) > 0.01f || MathF.Abs(m24.ModelScale - 1.25f) > 0.01f)
+                {
+                    throw new InvalidOperationException(
+                        $"BTLMON.BIN +0xE0 ModelScale mismatch: M12={m12.ModelScale} M18={m18.ModelScale} M24={m24.ModelScale}");
+                }
+            }
+
                                     GD.Print($"STAGE_CONTRACTS_OK: {stages.Count} stage modules and the event data header read from the installed disc; "
                 + $"{scriptHeaders.Count} script headers and {programGroups.Count} programs; "
                 + $"{eventData.Images.Count} stage images; the first holds {worldScript.Instructions.Count} instructions and {eventImage.Records.Count} records, {withText} of them with the game's own text; "

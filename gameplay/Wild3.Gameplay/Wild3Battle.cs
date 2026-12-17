@@ -260,7 +260,10 @@ public sealed class Wild3Enemy(
         ResistElement = f.ResistElement;
         _affinityOverrides?.Clear();
         TraitFlags = f.TraitFlags;
+        StartBuffs = f.StartBuffs;
+        ModelScale = f.ModelScale;
         ClearAllBuffs();
+        ApplyStartBuffs();
         ActionIds = f.Actions ?? [];
         AiRules = f.AiRules ?? [];
         if (catalog is not null)
@@ -402,6 +405,12 @@ public sealed class Wild3Enemy(
     public bool AimBoosted { get; set; }
     /// <summary>True while protected by retail enemy Reflect (<c>BuffBits &amp; 0x0080</c>, e.g. Action #775 Reflect / #259 Arcana Disposal).</summary>
     public bool Reflecting { get; set; }
+    /// <summary>True while protected by retail enemy Status Lock (<c>BuffBits &amp; 0x0100</c> / <c>BTLMON +0xBA</c>, combatant buff slot 9 = <c>4025</c>: blocks all statuses except Fallen).</summary>
+    public bool StatusLocked { get; set; }
+    /// <summary>Retail <c>BTL/BTLMON.BIN</c> sub-block 7 <c>+0xAA..+0xBA</c> innate battle-start buffs (<c>SCUS_972.03 0x0016FAB4..0x0016FC94</c>).</summary>
+    public Wild3MonsterStartBuffs StartBuffs { get; set; }
+    /// <summary>Retail <c>BTL/BTLMON.BIN</c> sub-block 7 <c>+0xE0</c> float32 3D monster model scale (<c>SCUS_972.03 0x0021ECBC / 0x002418C8</c>).</summary>
+    public float ModelScale { get; set; } = 1f;
     public bool Charged { get; set; }
     public bool Countering { get; set; }
     /// <summary>True while airborne during <c>F#88 Lombardia</c> or <c>#753 Float</c> (<c>SCUS_972.03 0x0024A608..0x0024A6A8</c>, bit <c>0x2000</c>).</summary>
@@ -428,7 +437,7 @@ public sealed class Wild3Enemy(
     public int ActiveBoostTurns50 { get; set; }
     /// <summary>Remaining rounds of retail Elemental Active +100% damage boost (<c>SCUS_972.03 0x002136B8 / 0x00213C1C</c>, combatant byte <c>+9981</c>).</summary>
     public int ActiveBoostTurns100 { get; set; }
-    public bool HasAnyActiveBuff => Charged || Countering || DefenseBoosted || MagicBoosted || MagicDefenseBoosted || EvaBoosted || SpeedBoosted || AimBoosted || Reflecting || ActiveBoostTurns50 > 0 || ActiveBoostTurns100 > 0;
+    public bool HasAnyActiveBuff => Charged || Countering || DefenseBoosted || MagicBoosted || MagicDefenseBoosted || EvaBoosted || SpeedBoosted || AimBoosted || Reflecting || StatusLocked || ActiveBoostTurns50 > 0 || ActiveBoostTurns100 > 0;
     public void ClearAllBuffs()
     {
         Charged = false;
@@ -440,8 +449,23 @@ public sealed class Wild3Enemy(
         SpeedBoosted = false;
         AimBoosted = false;
         Reflecting = HasInnateReflect;
+        StatusLocked = false;
         ActiveBoostTurns50 = 0;
         ActiveBoostTurns100 = 0;
+    }
+
+    /// <summary>Applies retail <c>BTL/BTLMON.BIN +0xAA..+0xBA</c> battle-start innate buffs (<c>SCUS_972.03 0x0016FAB4..0x0016FC94</c>).</summary>
+    public void ApplyStartBuffs()
+    {
+        if (StartBuffs == Wild3MonsterStartBuffs.None) return;
+        if (StartBuffs.HasFlag(Wild3MonsterStartBuffs.AttackUp)) Charged = true;
+        if (StartBuffs.HasFlag(Wild3MonsterStartBuffs.DefenseUp)) DefenseBoosted = true;
+        if (StartBuffs.HasFlag(Wild3MonsterStartBuffs.MagicUp)) MagicBoosted = true;
+        if (StartBuffs.HasFlag(Wild3MonsterStartBuffs.MagicDefenseUp)) MagicDefenseBoosted = true;
+        if (StartBuffs.HasFlag(Wild3MonsterStartBuffs.EvaUp)) EvaBoosted = true;
+        if (StartBuffs.HasFlag(Wild3MonsterStartBuffs.SpeedUp)) SpeedBoosted = true;
+        if (StartBuffs.HasFlag(Wild3MonsterStartBuffs.Reflect)) Reflecting = true;
+        if (StartBuffs.HasFlag(Wild3MonsterStartBuffs.StatusLock)) StatusLocked = true;
     }
 
     /// <summary>Mirrors target Drifter combat stats onto this enemy (<c>#580 Install Data</c>, <c>M#135 Doppelganger</c>).</summary>
@@ -1089,7 +1113,7 @@ public sealed class Wild3Battle
         foreach (KeyValuePair<int, int> kv in _synchronizedEnemyToAlly)
         {
             if (kv.Value != memberIndex) continue;
-            if (kv.Key >= 0 && kv.Key < Enemies.Count && Enemies[kv.Key].Alive)
+            if (kv.Key >= 0 && kv.Key < Enemies.Count && Enemies[kv.Key].Alive && !Enemies[kv.Key].StatusLocked)
             {
                 Enemies[kv.Key].Status |= nonKo;
                 LastSynchronizedMirroredStatus |= nonKo;
@@ -1647,9 +1671,12 @@ public sealed class Wild3Battle
             nf.SetElementAffinity(Wild3Element.Dark, Wild3Affinity.Resist);
             nf.SetElementAffinity(Wild3Element.Water, Wild3Affinity.Resist);
         }
-        // SCUS_972.03 0x0016FC9C..0x0016FCB8: monsters with BTLMON.BIN +0xA8 bit 0 begin battle with permanent InnateReflect.
+        // SCUS_972.03 0x0016FAB4..0x0016FCB8: apply BTLMON.BIN +0xAA..+0xBA innate start buffs and +0xA8 bit 0 permanent InnateReflect.
         foreach (Wild3Enemy en in Enemies)
+        {
+            en.ApplyStartBuffs();
             if (en.HasInnateReflect) en.Reflecting = true;
+        }
         // SCUS_972.03 0x0024A770..0x0024A79C: F#1101 Siegfried begins with scripted invulnerability (bit 0x04) until end of round 4.
         if (FormationId == SiegfriedStoryFormationId && Enemies.Count > 0)
             Enemies[0].ScriptedInvulnerable = true;
@@ -5288,6 +5315,7 @@ public sealed class Wild3Battle
                     if ((rec.BuffBits & 0x0010) != 0) { ally.EvaBoosted = true; ally.EvaHalved = false; }
                     if ((rec.BuffBits & 0x0020) != 0) { ally.SpeedBoosted = true; ally.SpeedHalved = false; }
                     if ((rec.BuffBits & 0x0080) != 0) ally.Reflecting = true;
+                    if ((rec.BuffBits & 0x0100) != 0) ally.StatusLocked = true;
                     if ((rec.BuffBits & 0x4000) != 0) { ally.AimBoosted = true; ally.AimHalved = false; }
                 }
                 LastEnemyAppliedBuffBits = rec.BuffBits;
@@ -6057,20 +6085,119 @@ public sealed class Wild3Battle
                 foreach (Wild3PartyMember pm in World.Party)
                     if (pm.Hp > 0 && pm.Status.HasFlag(flag)) return true;
                 return false;
+            },
+            FindAllyInHpRange: (a, b) =>
+            {
+                int lo = Math.Min(a, b), hi = Math.Max(a, b);
+                for (int i = 0; i < Enemies.Count; i++)
+                {
+                    if (!Enemies[i].Alive) continue;
+                    int pct = Math.Clamp(Enemies[i].Hp * 100 / Math.Max(1, Enemies[i].MaxHp), 0, 100);
+                    if (pct >= lo && pct <= hi) return i;
+                }
+                return -1;
+            },
+            FindPartyInHpRange: (a, b) =>
+            {
+                int lo = Math.Min(a, b), hi = Math.Max(a, b);
+                for (int i = 0; i < World.Party.Count; i++)
+                {
+                    if (World.Party[i].Hp <= 0) continue;
+                    int pct = Math.Clamp(World.Party[i].Hp * 100 / Math.Max(1, World.Party[i].MaxHp), 0, 100);
+                    if (pct >= lo && pct <= hi) return i;
+                }
+                return -1;
+            },
+            FindAllyWithBuff: () =>
+            {
+                for (int i = 0; i < Enemies.Count; i++)
+                    if (Enemies[i].Alive && Enemies[i].HasAnyActiveBuff) return i;
+                return -1;
+            },
+            FindAllyWithDebuff: () =>
+            {
+                for (int i = 0; i < Enemies.Count; i++)
+                    if (Enemies[i].Alive && EnemyHasDebuff(Enemies[i])) return i;
+                return -1;
+            },
+            FindAllyWithSpecialStatus: () =>
+            {
+                for (int i = 0; i < Enemies.Count; i++)
+                    if (Enemies[i].Alive && EnemyHasSpecialStatus(Enemies[i])) return i;
+                return -1;
+            },
+            FindAllyWithStatusId: id =>
+            {
+                Wild3Status flag = RetailStatusIdToFlag(id);
+                if (flag == Wild3Status.None) return -1;
+                for (int i = 0; i < Enemies.Count; i++)
+                    if (Enemies[i].Alive && Enemies[i].Status.HasFlag(flag)) return i;
+                return -1;
+            },
+            FindAllyByMonsterId: mid =>
+            {
+                for (int i = 0; i < Enemies.Count; i++)
+                    if (Enemies[i].Alive && Enemies[i].MonsterId == mid) return i;
+                return -1;
+            },
+            FindPartyWithBuff: () =>
+            {
+                for (int i = 0; i < World.Party.Count; i++)
+                    if (World.Party[i].Hp > 0 && PartyMemberHasBuff(i)) return i;
+                return -1;
+            },
+            FindPartyWithBuffId: id =>
+            {
+                for (int i = 0; i < World.Party.Count; i++)
+                    if (World.Party[i].Hp > 0 && PartyMemberHasSpecificBuffId(i, id)) return i;
+                return -1;
+            },
+            FindPartyWithDebuff: () =>
+            {
+                for (int i = 0; i < World.Party.Count; i++)
+                    if (World.Party[i].Hp > 0 && PartyMemberHasDebuff(i)) return i;
+                return -1;
+            },
+            FindPartyWithDebuffId: id =>
+            {
+                for (int i = 0; i < World.Party.Count; i++)
+                    if (World.Party[i].Hp > 0 && PartyMemberHasSpecificDebuffId(i, id)) return i;
+                return -1;
+            },
+            FindPartyWithSpecialStatus: () =>
+            {
+                for (int i = 0; i < World.Party.Count; i++)
+                    if (World.Party[i].Hp > 0 && World.Party[i].Status != Wild3Status.None) return i;
+                return -1;
+            },
+            FindPartyWithStatusId: id =>
+            {
+                Wild3Status flag = RetailStatusIdToFlag(id);
+                if (flag == Wild3Status.None) return -1;
+                for (int i = 0; i < World.Party.Count; i++)
+                    if (World.Party[i].Hp > 0 && World.Party[i].Status.HasFlag(flag)) return i;
+                return -1;
             });
     }
 
-    // SCUS_972.03 0x0021A0E0..0x0021A478: per-combatant buff array (-24288(at), 0..14).
+    private bool PartyMemberHasDebuff(int idx) =>
+        (_luckDelta.TryGetValue(idx, out int ld) && ld < 0)
+        || _partyFragile.Contains(idx) || _partyFeebleMind.Contains(idx)
+        || _partyEvaHalved.Contains(idx) || _partySlowed.Contains(idx);
+
+    // SCUS_972.03 0x0020A5BC..0x0020AA34 & 0x0021A0E0..0x0021A478: exact per-combatant buff array (4016..4030, slots 0..14).
     private static bool EnemyHasSpecificBuffId(Wild3Enemy e, int buffId) => buffId switch
     {
         0 => e.Charged,
         1 => e.DefenseBoosted,
         2 => e.MagicBoosted || e.Charged,
-        14 => e.AimBoosted,
         3 => e.MagicDefenseBoosted,
         4 => e.EvaBoosted,
         5 => e.SpeedBoosted,
-        6 => e.Reflecting,
+        6 => e.AimBoosted,
+        8 => e.Reflecting,
+        9 => e.StatusLocked,
+        14 => e.AimBoosted,
         _ => false,
     };
 
@@ -6088,6 +6215,7 @@ public sealed class Wild3Battle
         _ => false,
     };
 
+    // SCUS_972.03 0x0020A5BC..0x0020AA34 & 0x0021A0E0..0x0021A478: exact per-combatant buff array (4016..4030, slots 0..14).
     private bool PartyMemberHasSpecificBuffId(int idx, int buffId) => buffId switch
     {
         0 => _hyper.Contains(idx) || _valiantBuff.Contains(idx),
@@ -6096,11 +6224,14 @@ public sealed class Wild3Battle
         3 => PartyProtected,
         4 => _turbulence.Contains(idx),
         5 => _hasted.Contains(idx),
-        6 => _reflecting.Contains(idx),
-        7 => _statusLockBuff.Contains(idx),
-        8 => _barrierHp.TryGetValue(idx, out int bp) && bp > 0,
-        9 => _permanence.Contains(idx),
-        10 => _luckDelta.TryGetValue(idx, out int ld) && ld > 0,
+        7 => _luckDelta.TryGetValue(idx, out int ld) && ld > 0,
+        8 => _reflecting.Contains(idx),
+        9 => _statusLockBuff.Contains(idx),
+        10 => _invisible.Contains(idx),
+        11 => _permanence.Contains(idx),
+        12 => _replaying.Contains(idx),
+        13 => _barrierHp.TryGetValue(idx, out int bp) && bp > 0,
+        14 => _valiantBuff.Contains(idx),
         _ => false,
     };
 
@@ -6561,7 +6692,8 @@ public sealed class Wild3Battle
         if (_inEnemyCounter || Outcome != Wild3BattleOutcome.Ongoing) return 0;
         if (enemyIndex < 0 || enemyIndex >= Enemies.Count) return 0;
         Wild3Enemy enemy = Enemies[enemyIndex];
-        if (!enemy.Alive || enemy.Asleep || (enemy.Status & (Wild3Status.Paralysis | Wild3Status.Glass)) != Wild3Status.None || enemy.IsFullyBronzed || Actions.Count == 0) return 0;
+        // SCUS_972.03 0x0021C30C..0x0021C3AC: Sleep (+4051), Paralysis (+4053), Confusion (+4054), Glass (+4055), and Bronze stage 5 (+4057) block monster counters.
+        if (!enemy.Alive || enemy.Asleep || (enemy.Status & (Wild3Status.Paralysis | Wild3Status.Confusion | Wild3Status.Glass)) != Wild3Status.None || enemy.IsFullyBronzed || Actions.Count == 0) return 0;
         if (attackerMemberIndex < 0 || attackerMemberIndex >= World.Party.Count || World.Party[attackerMemberIndex].Hp <= 0) return 0;
 
         // SCUS_972.03 0x0021CC60..0x0021CE74: Final Boss M#389 Nega Filgaia immediately counters any elemental hit
@@ -6910,8 +7042,16 @@ public sealed class Wild3Battle
         if (actor.AiRules.Count > 0 && Actions.Count > 0)
         {
             Wild3MonsterAiContext ctx = BuildMonsterAiContext(enemyIndex);
-            int ruleIdx = Wild3MonsterArchive.SelectNormalTurnSlot(actor.AiRules, ctx, _random.Next);
+            int ruleIdx = Wild3MonsterArchive.SelectNormalTurnSlot(actor.AiRules, ctx, _random.Next, out int matchedPartyIdx, out int matchedAllyIdx);
             ruleIdx = ApplyPostAiSelectBossOverride(enemyIndex, ruleIdx, out int allyEnemyTargetOverride);
+            // SCUS_972.03 0x0021BB60..0x0021BC28: direct single-target actions onto the exact -0x7028(gp) combatant matched by the AI condition.
+            if (matchedPartyIdx >= 0 && matchedPartyIdx < World.Party.Count && World.Party[matchedPartyIdx].Hp > 0)
+            {
+                memberIndex = matchedPartyIdx;
+                actor.LastTargetMemberIndex = memberIndex;
+            }
+            if (allyEnemyTargetOverride < 0 && matchedAllyIdx >= 0 && matchedAllyIdx < Enemies.Count && Enemies[matchedAllyIdx].Alive)
+                allyEnemyTargetOverride = matchedAllyIdx;
             if (ruleIdx >= 0 && ruleIdx < actor.AiRules.Count)
             {
                 Wild3MonsterAiRule rule = actor.AiRules[ruleIdx];
@@ -7834,9 +7974,18 @@ public sealed class Wild3Battle
     /// Attempts to inflict retail status ailment <paramref name="status"/> on <paramref name="enemyIndex"/>,
     /// gated by its <c>BTL/BTLMON.BIN</c> sub-block 7 rate (<c>+0x78..+0x8C</c>, doubled by <c>Curse</c>).
     /// </summary>
+    /// <summary>True when the most recent <see cref="TryInflictEnemyStatus"/> was blocked by retail enemy <c>Status Lock</c> (<c>BTLMON +0xBA</c> / <c>BuffBits &amp; 0x0100</c>).</summary>
+    public bool LastEnemyStatusBlockedByLock { get; private set; }
+
     public bool TryInflictEnemyStatus(int enemyIndex, Wild3Status status)
     {
+        LastEnemyStatusBlockedByLock = false;
         if (status == Wild3Status.None || !TryResolveEnemy(enemyIndex, out Wild3Enemy e)) return false;
+        if (status != Wild3Status.Fallen && e.StatusLocked)
+        {
+            LastEnemyStatusBlockedByLock = true;
+            return false;
+        }
         int rate = e.EffectiveStatusVulnerability(status);
         if (rate <= 0 || (rate < 100 && _random.Next(100) >= rate)) return false;
         if (status == Wild3Status.Fallen)
@@ -7928,6 +8077,13 @@ public sealed class Wild3Battle
         int effCost = ResolveArcanaCost(memberIndex, fpCost);
         if (!TryResolvePartyAndEnemy(memberIndex, enemyIndex, out Wild3PartyMember a, out Wild3Enemy e, effCost) || e.Asleep) return false;
         a.Fp -= effCost;
+        LastEnemyStatusBlockedByLock = false;
+        if (e.StatusLocked)
+        {
+            LastEnemyStatusBlockedByLock = true;
+            Turn++;
+            return false;
+        }
         int rate = e.EffectiveVulnerability(e.SleepRate);
         if (rate <= 0 || _random.Next(100) >= rate)
         {
@@ -7935,6 +8091,7 @@ public sealed class Wild3Battle
             return false;
         }
         e.Asleep = true;
+        e.SleepTurns = RetailTemporaryStatusDuration(2);
         Turn++;
         return true;
     }
@@ -9546,6 +9703,7 @@ public sealed class Wild3Battle
         else if (e.Enraged) sb.Append(" [ENRAGED]");
         if (e.Countering) sb.Append(" [COUNTER]");
         if (e.Reflecting) sb.Append(" [REFLECT]");
+        if (e.StatusLocked) sb.Append(" [STATUS LOCK]");
         if (e.IsPhysicalImmune) sb.Append(" [PHYS IMMUNE]");
         if (e.IsMagicImmune) sb.Append(" [MAG IMMUNE]");
         if (e.DefenseBoosted) sb.Append(" [DEF+]");

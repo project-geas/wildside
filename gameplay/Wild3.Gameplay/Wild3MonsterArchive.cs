@@ -74,6 +74,33 @@ public enum Wild3MonsterTraits : byte
     UndeadBody = 0x20,
 }
 
+/// <summary>
+/// Retail battle-start innate monster buffs decoded from <c>BTL/BTLMON.BIN</c> sub-block 7 <c>+0xAA..+0xBA</c>
+/// (<c>SCUS_972.03 0x0016FAB4..0x0016FC94</c>: fields equal to <c>100</c> roll <c>0x00206A80</c> duration into
+/// combatant buff slots <c>4016..4025</c>; <c>+0xB2</c> is intentionally skipped as in retail).
+/// </summary>
+[Flags]
+public enum Wild3MonsterStartBuffs : ushort
+{
+    None = 0,
+    /// <summary><c>+0xAA == 100</c> -&gt; buff slot 0 (<c>4016</c>, ATT+): Black Box, Wendigo, Janus.</summary>
+    AttackUp = 1 << 0,
+    /// <summary><c>+0xAC == 100</c> -&gt; buff slot 1 (<c>4017</c>, DEF+): Armordrake, Janus.</summary>
+    DefenseUp = 1 << 1,
+    /// <summary><c>+0xAE == 100</c> -&gt; buff slot 2 (<c>4018</c>, MAG+): Baphomet, Janus.</summary>
+    MagicUp = 1 << 2,
+    /// <summary><c>+0xB0 == 100</c> -&gt; buff slot 3 (<c>4019</c>, MGR+): Chameleon Man, Delphin, Janus.</summary>
+    MagicDefenseUp = 1 << 3,
+    /// <summary><c>+0xB4 == 100</c> -&gt; buff slot 4 (<c>4020</c>, EVA+): Janus.</summary>
+    EvaUp = 1 << 4,
+    /// <summary><c>+0xB6 == 100</c> -&gt; buff slot 5 (<c>4021</c>, RFX+): Helterskelter, Gasher Skeleton, Janus.</summary>
+    SpeedUp = 1 << 5,
+    /// <summary><c>+0xB8 == 100</c> -&gt; buff slot 8 (<c>4024</c>, Reflect): Baphomet, Janus.</summary>
+    Reflect = 1 << 6,
+    /// <summary><c>+0xBA == 100</c> -&gt; buff slot 9 (<c>4025</c>, Status Lock): Chameleon Man, Black Box, Baphomet, Janus.</summary>
+    StatusLock = 1 << 7,
+}
+
 /// <summary>Explicit per-element retail affinities for a monster (zero dictionaries).</summary>
 public readonly record struct Wild3ElementAffinities(
     Wild3Affinity Fire = Wild3Affinity.Normal,
@@ -327,7 +354,20 @@ public readonly record struct Wild3MonsterAiContext(
     Func<int, bool>? AllyHasStatusId = null,
     Func<int, bool>? PartyHasBuffId = null,
     Func<int, bool>? PartyHasDebuffId = null,
-    Func<int, bool>? PartyHasStatusId = null);
+    Func<int, bool>? PartyHasStatusId = null,
+    Func<int, int, int>? FindAllyInHpRange = null,
+    Func<int, int, int>? FindPartyInHpRange = null,
+    Func<int>? FindAllyWithBuff = null,
+    Func<int>? FindAllyWithDebuff = null,
+    Func<int>? FindAllyWithSpecialStatus = null,
+    Func<int, int>? FindAllyWithStatusId = null,
+    Func<int, int>? FindAllyByMonsterId = null,
+    Func<int>? FindPartyWithBuff = null,
+    Func<int, int>? FindPartyWithBuffId = null,
+    Func<int>? FindPartyWithDebuff = null,
+    Func<int, int>? FindPartyWithDebuffId = null,
+    Func<int>? FindPartyWithSpecialStatus = null,
+    Func<int, int>? FindPartyWithStatusId = null);
 
 /// <summary>
 /// Decoded retail monster stats from sub-block 7 (8,896 bytes) of a <c>BTL/BTLMON.BIN</c> monster entry:
@@ -387,7 +427,9 @@ public readonly record struct Wild3MonsterStats(
     int MiseryRate = 100,
     Wild3MonsterAiRule[]? AiRules = null,
     int FormIndex = 0,
-    Wild3MonsterTraits TraitFlags = Wild3MonsterTraits.None);
+    Wild3MonsterTraits TraitFlags = Wild3MonsterTraits.None,
+    Wild3MonsterStartBuffs StartBuffs = Wild3MonsterStartBuffs.None,
+    float ModelScale = 1f);
 
 /// <summary>
 /// Wild Arms 3's battle monster archive (<c>BTL/BTLMON.BIN</c>): 440 monster entries indexed by the sector table at
@@ -643,6 +685,27 @@ public sealed class Wild3MonsterArchive
         // SCUS_972.03 0x0014972C / 0x0016FC9C / 0x00204B64 / 0x0020CDD4 / 0x00213E5C / 0x002140F8:
         // BTLMON.BIN sub-block 7 byte +0xA8 combat trait bitfield (InnateReflect/MagicImmune/PhysicalGuard/PhysicalImmune/Armored/UndeadBody).
         var traitFlags = s.Length > 0xA8 ? (Wild3MonsterTraits)s[0xA8] : Wild3MonsterTraits.None;
+        // SCUS_972.03 0x0016FAB4..0x0016FC94: BTLMON.BIN sub-block 7 +0xAA..+0xBA == 100 innate battle-start buffs (+0xB2 skipped in retail).
+        Wild3MonsterStartBuffs startBuffs = Wild3MonsterStartBuffs.None;
+        if (s.Length >= 0xBC)
+        {
+            if (BinaryPrimitives.ReadInt16LittleEndian(s.Slice(0xAA, 2)) == 100) startBuffs |= Wild3MonsterStartBuffs.AttackUp;
+            if (BinaryPrimitives.ReadInt16LittleEndian(s.Slice(0xAC, 2)) == 100) startBuffs |= Wild3MonsterStartBuffs.DefenseUp;
+            if (BinaryPrimitives.ReadInt16LittleEndian(s.Slice(0xAE, 2)) == 100) startBuffs |= Wild3MonsterStartBuffs.MagicUp;
+            if (BinaryPrimitives.ReadInt16LittleEndian(s.Slice(0xB0, 2)) == 100) startBuffs |= Wild3MonsterStartBuffs.MagicDefenseUp;
+            if (BinaryPrimitives.ReadInt16LittleEndian(s.Slice(0xB4, 2)) == 100) startBuffs |= Wild3MonsterStartBuffs.EvaUp;
+            if (BinaryPrimitives.ReadInt16LittleEndian(s.Slice(0xB6, 2)) == 100) startBuffs |= Wild3MonsterStartBuffs.SpeedUp;
+            if (BinaryPrimitives.ReadInt16LittleEndian(s.Slice(0xB8, 2)) == 100) startBuffs |= Wild3MonsterStartBuffs.Reflect;
+            if (BinaryPrimitives.ReadInt16LittleEndian(s.Slice(0xBA, 2)) == 100) startBuffs |= Wild3MonsterStartBuffs.StatusLock;
+        }
+        // SCUS_972.03 0x0021ECBC / 0x0021FC7C / 0x002418C8: BTLMON.BIN sub-block 7 float32 +0xE0 retail 3D model scale (0.40..8.00).
+        float modelScale = 1f;
+        if (s.Length >= 0xE4)
+        {
+            float rawScale = BitConverter.Int32BitsToSingle(BinaryPrimitives.ReadInt32LittleEndian(s.Slice(0xE0, 4)));
+            if (float.IsFinite(rawScale) && rawScale > 0.05f && rawScale <= 20f)
+                modelScale = rawScale;
+        }
 
         return new Wild3MonsterStats(
             monsterId, hp, exp, gella, Math.Max(1, level), atp, dfp, mag, mgr, aim, eva, rfx,
@@ -654,7 +717,7 @@ public sealed class Wild3MonsterArchive
             undeadRate, eraserRate, gravRate, weakenRate, copyAbilityRate, syncRate, exploderRate, pickpocketRate, fallenRate,
             attDownRate, defDownRate, magDownRate, mgrDownRate, aimDownRate, evaDownRate, rfxDownRate,
             diseaseRate, poisonRate, sleepRate, paralysisRate, confusionRate, glassRate, bronzeRate, amnesiaRate, miseryRate,
-            aiRules.ToArray(), formIndex, traitFlags);
+            aiRules.ToArray(), formIndex, traitFlags, startBuffs, modelScale);
     }
 
     /// <summary>
@@ -666,8 +729,23 @@ public sealed class Wild3MonsterArchive
     public static int SelectNormalTurnSlot(
         IReadOnlyList<Wild3MonsterAiRule> rules,
         in Wild3MonsterAiContext ctx,
-        Func<int, int> nextRand)
+        Func<int, int> nextRand) =>
+        SelectNormalTurnSlot(rules, ctx, nextRand, out _, out _);
+
+    /// <summary>
+    /// Evaluates the retail monster normal-turn AI rule loop (<c>SCUS_972.03 0x0021B150..0x0021BBD0</c>) and also
+    /// returns the specific matched party member (<paramref name="matchedPartyIndex"/>, <c>0..3</c>) or matched enemy
+    /// ally (<paramref name="matchedAllyIndex"/>) written to <c>-0x7028(gp)</c> by the triggering condition.
+    /// </summary>
+    public static int SelectNormalTurnSlot(
+        IReadOnlyList<Wild3MonsterAiRule> rules,
+        in Wild3MonsterAiContext ctx,
+        Func<int, int> nextRand,
+        out int matchedPartyIndex,
+        out int matchedAllyIndex)
     {
+        matchedPartyIndex = -1;
+        matchedAllyIndex = -1;
         if (rules.Count == 0) return -1;
         static bool InRange(int val, int a, int b) => a <= b ? (val >= a && val <= b) : (val >= b && val <= a);
         static bool AnyInRange(IReadOnlyList<int>? list, int a, int b)
@@ -678,51 +756,147 @@ public sealed class Wild3MonsterArchive
             return false;
         }
 
-        static bool EvalCondition(Wild3MonsterAiCondition cond, int p1, int p2, in Wild3MonsterAiContext ctx, Func<int, int> nextRand) => cond switch
+        static bool EvalCondition(
+            Wild3MonsterAiCondition cond, int p1, int p2, in Wild3MonsterAiContext ctx, Func<int, int> nextRand,
+            ref int partyMatch, ref int allyMatch)
         {
-            Wild3MonsterAiCondition.BattleTurnEquals => ctx.BattleTurn == p1,
-            Wild3MonsterAiCondition.BattleTurnModuloEquals => p1 != 0 && (ctx.BattleTurn % p1) == p2,
-            Wild3MonsterAiCondition.SelfHpPercentRange => InRange(ctx.SelfHpPercent, p1, p2),
-            Wild3MonsterAiCondition.AllyHpPercentRange => AnyInRange(ctx.AllyHpPercents, p1, p2),
-            Wild3MonsterAiCondition.PartyHpPercentRange => AnyInRange(ctx.PartyHpPercents, p1, p2),
-            Wild3MonsterAiCondition.AllyKoCount => InRange(ctx.KoAllies, p1, p2),
-            Wild3MonsterAiCondition.PartyKoCount => InRange(ctx.KoParty, p1, p2),
-            Wild3MonsterAiCondition.AliveAlliesMax => InRange(ctx.AliveAllies, 0, p1),
-            Wild3MonsterAiCondition.AlivePartyMax => InRange(ctx.AliveParty, 0, p1),
-            Wild3MonsterAiCondition.SelfHasDebuff => ctx.SelfHasDebuff,
-            Wild3MonsterAiCondition.AllyHasDebuff => ctx.AllyHasDebuff,
-            Wild3MonsterAiCondition.PartyHasDebuff => ctx.PartyHasDebuff,
-            Wild3MonsterAiCondition.BattleTurnAtMost => ctx.BattleTurn <= p1,
-            Wild3MonsterAiCondition.BattleTurnAtLeast => ctx.BattleTurn >= p1,
-            Wild3MonsterAiCondition.BattleCounterEquals => (ctx.ReadBattleCounter?.Invoke(p1) ?? 0) == p2,
-            Wild3MonsterAiCondition.BattleCounterDivisible => p2 != 0 && (ctx.ReadBattleCounter?.Invoke(p1) ?? 0) is > 0 and var c && (c % p2) == 0,
-            Wild3MonsterAiCondition.BattleCounterAtLeast => (ctx.ReadBattleCounter?.Invoke(p1) ?? 0) >= p2,
-            Wild3MonsterAiCondition.BattleCounterAtMost => (ctx.ReadBattleCounter?.Invoke(p1) ?? 0) <= p2,
-            Wild3MonsterAiCondition.AliveAlliesAtLeast => InRange(ctx.AliveAllies, p1, 12),
-            Wild3MonsterAiCondition.SelfHasSpecificBuff => ctx.SelfHasBuffId?.Invoke(p1) ?? ctx.SelfHasBuff,
-            Wild3MonsterAiCondition.SelfHasSpecificDebuff => ctx.SelfHasDebuffId?.Invoke(p1) ?? ctx.SelfHasDebuff,
-            Wild3MonsterAiCondition.SelfHasSpecificStatus => ctx.SelfHasStatusId?.Invoke(p1) ?? ctx.SelfHasSpecialStatus,
-            Wild3MonsterAiCondition.SelfHasStatusConditionChance => ctx.SelfHasStatusCondition && nextRand(100) < p1,
-            Wild3MonsterAiCondition.AllyMonsterIdAlive => ctx.AliveAllyMonsterIds is { } ids && ContainsValue(ids, p1),
-            Wild3MonsterAiCondition.PartyHasSpecificBuff => ctx.PartyHasBuffId?.Invoke(p1) ?? ctx.PartyHasBuff,
-            Wild3MonsterAiCondition.PartyHasSpecificDebuff => ctx.PartyHasDebuffId?.Invoke(p1) ?? ctx.PartyHasDebuff,
-            Wild3MonsterAiCondition.PartyHasSpecificStatus => ctx.PartyHasStatusId?.Invoke(p1) ?? ctx.PartyHasSpecialStatus,
-            Wild3MonsterAiCondition.AlivePartyInRange => InRange(ctx.AliveParty, p1, p2),
-            Wild3MonsterAiCondition.AllAliveEnemiesSameMonsterId => ctx.AliveAllyMonsterIds is { Count: > 0 } allIds && AllEqual(allIds, ctx.SelfMonsterId),
-            Wild3MonsterAiCondition.SelfHasBuff => ctx.SelfHasBuff,
-            Wild3MonsterAiCondition.AllyHasBuff => ctx.AllyHasBuff,
-            Wild3MonsterAiCondition.PartyHasBuff => ctx.PartyHasBuff,
-            Wild3MonsterAiCondition.SelfHasSpecialStatus => ctx.SelfHasSpecialStatus,
-            Wild3MonsterAiCondition.AllyHasSpecialStatus => ctx.AllyHasSpecialStatus,
-            Wild3MonsterAiCondition.PartyHasSpecialStatus => ctx.PartyHasSpecialStatus,
-            Wild3MonsterAiCondition.HasLastTarget => ctx.HasLastTarget,
-            Wild3MonsterAiCondition.HasLastAttacker => ctx.HasLastAttacker,
-            Wild3MonsterAiCondition.PartyLacksSpecialStatus => !ctx.PartyHasSpecialStatus,
-            Wild3MonsterAiCondition.BattleFlagBit0Clear => !ctx.BattleFlagBit0Set,
-            Wild3MonsterAiCondition.AllyHasStatusId => ctx.AllyHasStatusId?.Invoke(p1) ?? ctx.AllyHasDebuff,
-            Wild3MonsterAiCondition.PartyHasStatusId => ctx.PartyHasStatusId?.Invoke(p1) ?? ctx.PartyHasDebuff,
-            _ => false,
-        };
+            switch (cond)
+            {
+                case Wild3MonsterAiCondition.BattleTurnEquals: return ctx.BattleTurn == p1;
+                case Wild3MonsterAiCondition.BattleTurnModuloEquals: return p1 != 0 && (ctx.BattleTurn % p1) == p2;
+                case Wild3MonsterAiCondition.SelfHpPercentRange: return InRange(ctx.SelfHpPercent, p1, p2);
+                case Wild3MonsterAiCondition.AllyHpPercentRange:
+                    if (ctx.FindAllyInHpRange is not null)
+                    {
+                        int idx = ctx.FindAllyInHpRange(p1, p2);
+                        if (idx >= 0) { allyMatch = idx; return true; }
+                        return false;
+                    }
+                    return AnyInRange(ctx.AllyHpPercents, p1, p2);
+                case Wild3MonsterAiCondition.PartyHpPercentRange:
+                    if (ctx.FindPartyInHpRange is not null)
+                    {
+                        int idx = ctx.FindPartyInHpRange(p1, p2);
+                        if (idx >= 0) { partyMatch = idx; return true; }
+                        return false;
+                    }
+                    return AnyInRange(ctx.PartyHpPercents, p1, p2);
+                case Wild3MonsterAiCondition.AllyKoCount: return InRange(ctx.KoAllies, p1, p2);
+                case Wild3MonsterAiCondition.PartyKoCount: return InRange(ctx.KoParty, p1, p2);
+                case Wild3MonsterAiCondition.AliveAlliesMax: return InRange(ctx.AliveAllies, 0, p1);
+                case Wild3MonsterAiCondition.AlivePartyMax: return InRange(ctx.AliveParty, 0, p1);
+                case Wild3MonsterAiCondition.SelfHasDebuff: return ctx.SelfHasDebuff;
+                case Wild3MonsterAiCondition.AllyHasDebuff:
+                    if (ctx.FindAllyWithDebuff is not null)
+                    {
+                        int idx = ctx.FindAllyWithDebuff();
+                        if (idx >= 0) { allyMatch = idx; return true; }
+                        return false;
+                    }
+                    return ctx.AllyHasDebuff;
+                case Wild3MonsterAiCondition.PartyHasDebuff:
+                    if (ctx.FindPartyWithDebuff is not null)
+                    {
+                        int idx = ctx.FindPartyWithDebuff();
+                        if (idx >= 0) { partyMatch = idx; return true; }
+                        return false;
+                    }
+                    return ctx.PartyHasDebuff;
+                case Wild3MonsterAiCondition.BattleTurnAtMost: return ctx.BattleTurn <= p1;
+                case Wild3MonsterAiCondition.BattleTurnAtLeast: return ctx.BattleTurn >= p1;
+                case Wild3MonsterAiCondition.BattleCounterEquals: return (ctx.ReadBattleCounter?.Invoke(p1) ?? 0) == p2;
+                case Wild3MonsterAiCondition.BattleCounterDivisible: return p2 != 0 && (ctx.ReadBattleCounter?.Invoke(p1) ?? 0) is > 0 and var c && (c % p2) == 0;
+                case Wild3MonsterAiCondition.BattleCounterAtLeast: return (ctx.ReadBattleCounter?.Invoke(p1) ?? 0) >= p2;
+                case Wild3MonsterAiCondition.BattleCounterAtMost: return (ctx.ReadBattleCounter?.Invoke(p1) ?? 0) <= p2;
+                case Wild3MonsterAiCondition.AliveAlliesAtLeast: return InRange(ctx.AliveAllies, p1, 12);
+                case Wild3MonsterAiCondition.SelfHasSpecificBuff: return ctx.SelfHasBuffId?.Invoke(p1) ?? ctx.SelfHasBuff;
+                case Wild3MonsterAiCondition.SelfHasSpecificDebuff: return ctx.SelfHasDebuffId?.Invoke(p1) ?? ctx.SelfHasDebuff;
+                case Wild3MonsterAiCondition.SelfHasSpecificStatus: return ctx.SelfHasStatusId?.Invoke(p1) ?? ctx.SelfHasSpecialStatus;
+                case Wild3MonsterAiCondition.SelfHasStatusConditionChance: return ctx.SelfHasStatusCondition && nextRand(100) < p1;
+                case Wild3MonsterAiCondition.AllyMonsterIdAlive:
+                    if (ctx.FindAllyByMonsterId is not null)
+                    {
+                        int idx = ctx.FindAllyByMonsterId(p1);
+                        if (idx >= 0) { allyMatch = idx; return true; }
+                        return false;
+                    }
+                    return ctx.AliveAllyMonsterIds is { } ids && ContainsValue(ids, p1);
+                case Wild3MonsterAiCondition.PartyHasSpecificBuff:
+                    if (ctx.FindPartyWithBuffId is not null)
+                    {
+                        int idx = ctx.FindPartyWithBuffId(p1);
+                        if (idx >= 0) { partyMatch = idx; return true; }
+                        return false;
+                    }
+                    return ctx.PartyHasBuffId?.Invoke(p1) ?? ctx.PartyHasBuff;
+                case Wild3MonsterAiCondition.PartyHasSpecificDebuff:
+                    if (ctx.FindPartyWithDebuffId is not null)
+                    {
+                        int idx = ctx.FindPartyWithDebuffId(p1);
+                        if (idx >= 0) { partyMatch = idx; return true; }
+                        return false;
+                    }
+                    return ctx.PartyHasDebuffId?.Invoke(p1) ?? ctx.PartyHasDebuff;
+                case Wild3MonsterAiCondition.PartyHasSpecificStatus:
+                case Wild3MonsterAiCondition.PartyHasStatusId:
+                    if (ctx.FindPartyWithStatusId is not null)
+                    {
+                        int idx = ctx.FindPartyWithStatusId(p1);
+                        if (idx >= 0) { partyMatch = idx; return true; }
+                        return false;
+                    }
+                    return ctx.PartyHasStatusId?.Invoke(p1) ?? (cond == Wild3MonsterAiCondition.PartyHasSpecificStatus ? ctx.PartyHasSpecialStatus : ctx.PartyHasDebuff);
+                case Wild3MonsterAiCondition.AlivePartyInRange: return InRange(ctx.AliveParty, p1, p2);
+                case Wild3MonsterAiCondition.AllAliveEnemiesSameMonsterId: return ctx.AliveAllyMonsterIds is { Count: > 0 } allIds && AllEqual(allIds, ctx.SelfMonsterId);
+                case Wild3MonsterAiCondition.SelfHasBuff: return ctx.SelfHasBuff;
+                case Wild3MonsterAiCondition.AllyHasBuff:
+                    if (ctx.FindAllyWithBuff is not null)
+                    {
+                        int idx = ctx.FindAllyWithBuff();
+                        if (idx >= 0) { allyMatch = idx; return true; }
+                        return false;
+                    }
+                    return ctx.AllyHasBuff;
+                case Wild3MonsterAiCondition.PartyHasBuff:
+                    if (ctx.FindPartyWithBuff is not null)
+                    {
+                        int idx = ctx.FindPartyWithBuff();
+                        if (idx >= 0) { partyMatch = idx; return true; }
+                        return false;
+                    }
+                    return ctx.PartyHasBuff;
+                case Wild3MonsterAiCondition.SelfHasSpecialStatus: return ctx.SelfHasSpecialStatus;
+                case Wild3MonsterAiCondition.AllyHasSpecialStatus:
+                    if (ctx.FindAllyWithSpecialStatus is not null)
+                    {
+                        int idx = ctx.FindAllyWithSpecialStatus();
+                        if (idx >= 0) { allyMatch = idx; return true; }
+                        return false;
+                    }
+                    return ctx.AllyHasSpecialStatus;
+                case Wild3MonsterAiCondition.PartyHasSpecialStatus:
+                    if (ctx.FindPartyWithSpecialStatus is not null)
+                    {
+                        int idx = ctx.FindPartyWithSpecialStatus();
+                        if (idx >= 0) { partyMatch = idx; return true; }
+                        return false;
+                    }
+                    return ctx.PartyHasSpecialStatus;
+                case Wild3MonsterAiCondition.HasLastTarget: return ctx.HasLastTarget;
+                case Wild3MonsterAiCondition.HasLastAttacker: return ctx.HasLastAttacker;
+                case Wild3MonsterAiCondition.PartyLacksSpecialStatus: return !ctx.PartyHasSpecialStatus;
+                case Wild3MonsterAiCondition.BattleFlagBit0Clear: return !ctx.BattleFlagBit0Set;
+                case Wild3MonsterAiCondition.AllyHasStatusId:
+                    if (ctx.FindAllyWithStatusId is not null)
+                    {
+                        int idx = ctx.FindAllyWithStatusId(p1);
+                        if (idx >= 0) { allyMatch = idx; return true; }
+                        return false;
+                    }
+                    return ctx.AllyHasStatusId?.Invoke(p1) ?? ctx.AllyHasDebuff;
+                default: return false;
+            }
+        }
 
         // Pass 1: priority-ordered conditional rules (SCUS_972.03 0x0021B198..0x0021B924), evaluating both primary (+0x02) and secondary (+0x0A) turn conditions.
         for (int i = 0; i < rules.Count; i++)
@@ -738,12 +912,18 @@ public sealed class Wild3MonsterArchive
             if (rule.ProbabilityPercent < nextRand(100))
                 continue;
 
+            int pMatch = -1, aMatch = -1;
             bool matched = true;
             if (hasPrimary)
-                matched = EvalCondition(rule.Condition, rule.Param1, rule.Param2, ctx, nextRand);
+                matched = EvalCondition(rule.Condition, rule.Param1, rule.Param2, ctx, nextRand, ref pMatch, ref aMatch);
             if (matched && hasSecondary)
-                matched = EvalCondition(rule.SecondaryCondition, rule.CounterChance, rule.CounterParam2, ctx, nextRand);
-            if (matched) return i;
+                matched = EvalCondition(rule.SecondaryCondition, rule.CounterChance, rule.CounterParam2, ctx, nextRand, ref pMatch, ref aMatch);
+            if (matched)
+            {
+                matchedPartyIndex = pMatch;
+                matchedAllyIndex = aMatch;
+                return i;
+            }
         }
 
         // Pass 2: fallback random draw across Condition == 0 slots (SCUS_972.03 0x0021B9BC..0x0021BA14).

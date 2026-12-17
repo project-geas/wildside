@@ -3774,8 +3774,9 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
             {
                 mi.Mesh = mesh3D;
                 Aabb bounds = mesh3D.GetAabb();
-                // at the disc's own size, as the Drifters are: a Gob (84 high) stands a little under Virginia (99)
-                float scale = DiscModelScale;
+                // SCUS_972.03 0x0021ECBC / 0x002418C8: multiply DiscModelScale by retail BTLMON.BIN +0xE0 float32 scale (clamped to keep arena framing clean).
+                float retailScale = Math.Clamp(enemies[i].ModelScale, 0.45f, 2.25f);
+                float scale = DiscModelScale * retailScale;
                 mi.Scale = new Vector3(scale, scale, scale);
                 Vector3 center = bounds.Position + bounds.Size * 0.5f;
                 float floorOffset = -bounds.Position.Y * scale;
@@ -3814,7 +3815,8 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
             };
             _enemyRoot3D.AddChild(eLbl);
             _enemyLabels3D.Add(eLbl);
-            float haloY = mesh3D is not null ? Math.Clamp(mesh3D.GetAabb().Size.Y * DiscModelScale + 1.4f, 6.0f, 18.0f) : 9.0f;
+            float enemyHaloScale = DiscModelScale * Math.Clamp(enemies[i].ModelScale, 0.45f, 2.25f);
+            float haloY = mesh3D is not null ? Math.Clamp(mesh3D.GetAabb().Size.Y * enemyHaloScale + 1.4f, 6.0f, 22.0f) : 9.0f;
             var eHalo = new Sprite3D
             {
                 Name = $"EnemyStatusHalo{i}",
