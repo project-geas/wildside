@@ -954,17 +954,17 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
             Wild3ArcanaKind.Distortion => RetailBattleStatEffectMessage(28, res.Summary, Math.Max(1, res.Magnitude).ToString(), allyName),
             Wild3ArcanaKind.Eraser => RetailBattleStatEffectMessage(29, res.Summary, enemyName),
             Wild3ArcanaKind.Hyper => $"{allyName}{RetailBattleBarrierMessage(0, " doubled ATT damage!")}",
-            Wild3ArcanaKind.Inspire => $"{allyName}{RetailBattleBarrierMessage(1, " doubled MAG damage!")}",
-            Wild3ArcanaKind.Protect => $"{allyName}{RetailBattleBarrierMessage(2, " is shielded by a barrier that reduces ATT damage!")}",
-            Wild3ArcanaKind.Shield => $"{allyName}{RetailBattleBarrierMessage(3, " is shielded by a barrier that reduces MAG damage!")}",
-            Wild3ArcanaKind.Familiar => $"{allyName}{RetailBattleCombatMessage(37, "'s action repeats after each turn!")}",
+            Wild3ArcanaKind.Shield => $"{allyName}{RetailBattleBarrierMessage(2, " is shielded by a barrier that reduces ATT damage!")}",
+            Wild3ArcanaKind.Protect => $"{allyName}{RetailBattleBarrierMessage(3, " is shielded by a barrier that reduces MAG damage!")}",
+            Wild3ArcanaKind.Replay => $"{allyName}{RetailBattleCombatMessage(37, "'s action repeats after each turn!")}",
+            Wild3ArcanaKind.Randomizer => Battle is { LastRandomizerArcanaSummary.Length: > 0 } ? Battle.LastRandomizerArcanaSummary : res.Summary,
             Wild3ArcanaKind.CopyAbility => RetailBattleCombatMessage(38, res.Summary, enemyName),
             Wild3ArcanaKind.Synchronizer => $"{allyName}{RetailBattleCombatMessage(39, " and status synchronized!")}",
             Wild3ArcanaKind.Exploder => RetailBattleCombatMessage(40, res.Summary, actor.Name),
             Wild3ArcanaKind.Valiant => $"{allyName}{RetailBattleCombatMessage(41, "'s ATT boosted by difference between current and max HP!")}",
             Wild3ArcanaKind.Attachment => RetailBattleCombatMessage(42, res.Summary, FormatRetailElementName(spell.Element), allyName),
             Wild3ArcanaKind.Weaken => $"{FormatRetailElementName(spell.Element)}{RetailBattleCombatMessage(44, " elemental weakness added!")}",
-            Wild3ArcanaKind.Reset => $"{actor.Name} casts {spell.Name}: all stats{RetailBattleCombatMessage(47, " returned to normal!")}",
+            Wild3ArcanaKind.Reset => $"{actor.Name} casts {spell.Name}: battle restarted from Round 1!",
             _ => res.Summary,
         };
     }
@@ -6775,15 +6775,18 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                         {
                             101 when battle.SandcraftLoadedElement != Wild3Element.None =>
                                 $"{FormatRetailElementName(battle.SandcraftLoadedElement)}{RetailBattleCombatMessage(43, " elemental properties added!")}",
-                            112 => $"Lombardia{RetailBattleBarrierMessage(3, " is shielded by a barrier that reduces MAG damage!")}",
-                            113 => $"Lombardia{RetailBattleBarrierMessage(2, " is shielded by a barrier that reduces ATT damage!")}",
-                            115 => $"Lombardia{RetailBattleBarrierMessage(1, " doubled MAG damage!")}",
+                            112 => $"Lombardia's {RetailBattleStatEffectMessage(5, "RFX")} & {RetailBattleStatEffectMessage(4, "EVA")} {RetailBattleStatEffectMessage(15, "increased")}!",
+                            113 => $"Lombardia{RetailBattleBarrierMessage(2, " is shielded by a barrier that reduces ATT damage!")} {RetailBattleBarrierMessage(3, "Reduces MAG damage!").Trim()}",
+                            115 => $"Lombardia{RetailBattleBarrierMessage(0, " doubled ATT damage!")} {RetailBattleBarrierMessage(1, "Doubled MAG damage!").Trim()}",
                             _ => vRes.Summary,
                         };
                     }
                     else
                     {
-                        ShowProjectedPopup(RetailBattleCombatMessage(16, "Insufficient FP!"), new Color(1f, 0.55f, 0.35f), _cfPartyPos[Math.Clamp(DrifterMeshIndex(actor.Name), 0, 3)]);
+                        string vFailPop = vRes.Summary.Contains("No bullets", StringComparison.OrdinalIgnoreCase)
+                            ? RetailBattleCombatMessage(24, "No bullets!")
+                            : RetailBattleCombatMessage(16, "Insufficient FP!");
+                        ShowProjectedPopup(vFailPop, new Color(1f, 0.55f, 0.35f), _cfPartyPos[Math.Clamp(DrifterMeshIndex(actor.Name), 0, 3)]);
                         _logLabel.Text = vRes.Summary;
                     }
                     break;
@@ -8366,7 +8369,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
             for (int t = 0; t < take; t++) names[t] = order[t].Name;
             eLines.Add($"Turn: {string.Join(" > ", names)}");
             string bonusTag = $"Bonus x{battle.BonusMultiplier.ToString("0.0", CultureInfo.InvariantCulture)}";
-            string buffs = battle.FormatFieldZoneTag() + (battle.IsHorsebackBattle ? (battle.World.HorseStaminaLevel > 0 ? $"[HORSEBACK Lv{battle.World.HorseStaminaLevel}] " : "[HORSEBACK] ") : "") + (battle.IsSandcraftBattle ? $"[SANDCRAFT:{battle.World.SandcraftWeapon} C{battle.World.SandcraftCannonLevel}/H{battle.World.SandcraftHullLevel}{(battle.SandcraftLoadedElement != Wild3Element.None ? $" SHELL:{battle.SandcraftLoadedElement}" : "")}] " : "") + (battle.IsLombardiaBattle ? $"[LOMBARDIA Lv{battle.World.LombardiaLevel} SKY] " : "") + (battle.PartyProtected ? "[PROTECT] " : "") + (battle.PartyShielded ? "[SHIELD]" : "");
+            string buffs = battle.FormatFieldZoneTag() + (battle.IsHorsebackBattle ? (battle.World.HorseStaminaLevel > 0 ? $"[HORSEBACK Lv{battle.World.HorseStaminaLevel}] " : "[HORSEBACK] ") : "") + (battle.IsSandcraftBattle ? $"[SANDCRAFT:{battle.World.SandcraftWeapon} C{battle.World.SandcraftCannonLevel}/H{battle.World.SandcraftHullLevel} AMMO:{battle.SandcraftAmmo}/{battle.SandcraftMaxAmmo}{(battle.SandcraftLoadedElement != Wild3Element.None ? $" SHELL:{battle.SandcraftLoadedElement}" : "")}] " : "") + (battle.IsLombardiaBattle ? $"[LOMBARDIA Lv{battle.World.LombardiaLevel} SKY] " : "") + (battle.PartyProtected ? "[PROTECT] " : "") + (battle.PartyShielded ? "[SHIELD]" : "");
             eLines.Add(buffs.Length > 0 ? $"{bonusTag}  {buffs.TrimEnd()}" : bonusTag);
             if (_selectedEnemy >= 0 && _selectedEnemy < battle.Enemies.Count)
             {
