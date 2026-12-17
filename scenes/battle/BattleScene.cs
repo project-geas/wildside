@@ -2296,7 +2296,20 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
     private StandardMaterial3D? _arenaOrbMat;
     private StandardMaterial3D? _arenaOrbHaloMat;
     private readonly List<MeshInstance3D> _enemyMeshes3D = [];
+    private Node3D? _enemyShadowsRoot3D;
+    private readonly List<MeshInstance3D?> _enemyShadows3D = [];
     private readonly List<int> _enemyMonsterIds = [];
+    /// <summary>Count of active retail <c>BTL/BTLMON.BIN +0xF0 ShadowRadius</c> enemy ground shadow quads in the arena.</summary>
+    public int ActiveEnemyShadowCount
+    {
+        get
+        {
+            int count = 0;
+            foreach (MeshInstance3D? sh in _enemyShadows3D)
+                if (sh is not null && GodotObject.IsInstanceValid(sh) && sh.Visible) count++;
+            return count;
+        }
+    }
     private readonly List<ArrayMesh[]> _enemyAnimFrames = [];
     private readonly List<Wild3MonsterAnimClip> _enemyAnimClip = [];
     private readonly List<int> _enemyAnimIdOverride = [];
@@ -2890,6 +2903,8 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
 
         _enemyRoot3D = new Node3D { Name = "Enemies3D" };
         _arenaSubViewport.AddChild(_enemyRoot3D);
+        _enemyShadowsRoot3D = new Node3D { Name = "EnemyShadows3D" };
+        _arenaSubViewport.AddChild(_enemyShadowsRoot3D);
         _partyRoot3D = new Node3D { Name = "Party3D" };
         _arenaSubViewport.AddChild(_partyRoot3D);
         BuildPartyDrifters3D();
@@ -3581,6 +3596,13 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                     Position = new Vector3(-cx * sc, -bounds.Position.Y * sc, -cz * sc),
                     RotationDegrees = Vector3.Zero,
                 });
+                drifter.AddChild(new MeshInstance3D
+                {
+                    Name = "DrifterGroundShadow",
+                    Mesh = new QuadMesh { Size = new Vector2(3.6f, 3.6f), Orientation = PlaneMesh.OrientationEnum.Y },
+                    Position = new Vector3(0f, 0.08f, 0f),
+                    MaterialOverride = _content.GetSoftShadowMaterial(),
+                });
             }
 
             ImageTexture? statusSheetTex = _content.LoadBattleStatusIconSheet();
@@ -3724,6 +3746,8 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
         // Clear previous 3D enemy meshes and mount every enemy in this formation side-by-side!
         foreach (MeshInstance3D old in _enemyMeshes3D) old.QueueFree();
         _enemyMeshes3D.Clear();
+        foreach (MeshInstance3D? oldSh in _enemyShadows3D) oldSh?.QueueFree();
+        _enemyShadows3D.Clear();
         _enemyMonsterIds.Clear();
         _enemyAnimFrames.Clear();
         _enemyAnimClip.Clear();
@@ -3823,6 +3847,28 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
             }
             _enemyRoot3D.AddChild(mi);
             _enemyMeshes3D.Add(mi);
+            // SCUS_972.03 0x0014B8BC: BTL/BTLMON.BIN +0xF0 ShadowRadius (380/440 monsters, 30..100+ PS2 units; 0 omits ground shadow).
+            float rawShadowRad = enemies[i].ShadowRadius > 0f
+                ? enemies[i].ShadowRadius
+                : (enemies[i].BehaviorFlags == Wild3MonsterBehaviorFlags.None ? 40f : 0f);
+            if (rawShadowRad > 0f && _enemyShadowsRoot3D is not null)
+            {
+                float diam = Math.Clamp(rawShadowRad * DiscModelScale * 2.0f, 3.0f, 24.0f);
+                var shMesh = new MeshInstance3D
+                {
+                    Name = $"EnemyShadow_{i}",
+                    Mesh = new QuadMesh { Size = new Vector2(diam, diam), Orientation = PlaneMesh.OrientationEnum.Y },
+                    Position = new Vector3(baseEPos.X, 0.08f, baseEPos.Z),
+                    MaterialOverride = _content.GetSoftShadowMaterial(),
+                    Visible = mi.Visible,
+                };
+                _enemyShadowsRoot3D.AddChild(shMesh);
+                _enemyShadows3D.Add(shMesh);
+            }
+            else
+            {
+                _enemyShadows3D.Add(null);
+            }
             var eLbl = new Label3D
             {
                 Text = enemies[i].Name,
@@ -8671,7 +8717,10 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                 bool holdDefeatPose = !enemy.Alive
                     && enemy.BehaviorFlags.HasFlag(Wild3MonsterBehaviorFlags.BossDefeatPose)
                     && !enemy.BehaviorFlags.HasFlag(Wild3MonsterBehaviorFlags.BossDeathDissolve);
-                _enemyMeshes3D[i].Visible = enemy.Alive || holdDefeatPose || (i < _enemyAnimTimer.Count && _enemyAnimTimer[i] > 0f && _enemyAnimClip[i] == Wild3MonsterAnimClip.Death);
+                bool eVis = enemy.Alive || holdDefeatPose || (i < _enemyAnimTimer.Count && _enemyAnimTimer[i] > 0f && _enemyAnimClip[i] == Wild3MonsterAnimClip.Death);
+                _enemyMeshes3D[i].Visible = eVis;
+                if (i < _enemyShadows3D.Count && _enemyShadows3D[i] is { } dSh && GodotObject.IsInstanceValid(dSh))
+                    dSh.Visible = eVis;
                 if (enemy.Alive) _enemyMeshes3D[i].Transparency = EnemyBaseTransparency(i);
             }
             if (i < _enemyStatusHalos3D.Count)
@@ -9801,6 +9850,14 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                 float fOff = ei < _cfEnemyFloorOffset.Count ? _cfEnemyFloorOffset[ei] : 0f;
                 float airY = EnemyElevationY(ei);
                 _enemyMeshes3D[ei].Position = new Vector3(_cfEnemyPos[ei].X + cOff.X, fOff + airY, _cfEnemyPos[ei].Z + cOff.Z);
+                if (ei < _enemyShadows3D.Count && _enemyShadows3D[ei] is { } eSh && GodotObject.IsInstanceValid(eSh))
+                {
+                    float hoverShrink = 1f / (1f + MathF.Max(0f, airY) * 0.06f);
+                    eSh.Position = new Vector3(_cfEnemyPos[ei].X, 0.08f, _cfEnemyPos[ei].Z);
+                    eSh.Scale = new Vector3(hoverShrink, 1f, hoverShrink);
+                    eSh.Visible = _enemyMeshes3D[ei].Visible;
+                    eSh.Transparency = _enemyMeshes3D[ei].Transparency;
+                }
                 if (Battle.Enemies[ei].BehaviorFlags.HasFlag(Wild3MonsterBehaviorFlags.Spectral))
                 {
                     float baseTrans = EnemyBaseTransparency(ei);

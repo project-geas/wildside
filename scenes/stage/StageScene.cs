@@ -88,35 +88,10 @@ public partial class StageScene : Node3D
     private float _transportAnimTime;
     private float _walkAnimTime;
     private float _toolAnimTimer;
-    private StandardMaterial3D? _softShadowMat;
     private ArrayMesh? _retailChestBaseMesh;
     private ArrayMesh? _retailChestLidMesh;
 
-    private StandardMaterial3D GetSoftShadowMaterial()
-    {
-        if (_softShadowMat is not null) return _softShadowMat;
-        var grad = new Gradient();
-        grad.Offsets = [0.0f, 0.48f, 1.0f];
-        grad.Colors = [new Color(0.02f, 0.02f, 0.04f, 0.48f), new Color(0.02f, 0.02f, 0.04f, 0.22f), new Color(0.02f, 0.02f, 0.04f, 0.0f)];
-        var tex = new GradientTexture2D
-        {
-            Gradient = grad,
-            Width = 64,
-            Height = 64,
-            Fill = GradientTexture2D.FillEnum.Radial,
-            FillFrom = new Vector2(0.5f, 0.5f),
-            FillTo = new Vector2(0.5f, 0.0f),
-        };
-        _softShadowMat = new StandardMaterial3D
-        {
-            AlbedoTexture = tex,
-            Transparency = BaseMaterial3D.TransparencyEnum.Alpha,
-            ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded,
-            CullMode = BaseMaterial3D.CullModeEnum.Disabled,
-            NoDepthTest = false,
-        };
-        return _softShadowMat;
-    }
+    private StandardMaterial3D GetSoftShadowMaterial() => _content.GetSoftShadowMaterial();
 
     private ArrayMesh? BuildRetailMapPropMesh(int sliceIndex, int modelIndex)
     {

@@ -5362,7 +5362,8 @@ public sealed class Wild3Battle
                         },
                         // SF = 29 (0x211D60, #442/#510/#521): full Max HP heal for all living allies
                         29 => ally.MaxHp,
-                        10 => Math.Max(1, ally.MaxHp / 5),
+                        // SF = 10 (SCUS_972.03 0x00210CBC, #250/#352): fixed 300 HP berry heal
+                        10 => 300,
                         _ => Math.Max(1, actor.Magic * Math.Max(2, (int)rec.Power)),
                     };
                     if (rec.SpecialFormula == 14 && !ally.Alive)
@@ -5606,10 +5607,10 @@ public sealed class Wild3Battle
                 LastEnemyHealedHp = actor.Hp - before;
             }
         }
-        else if (rec.SpecialFormula is 21 or 22 or 25 or 31 or 32)
+        else if (rec.SpecialFormula is 21 or 22 or 25 or 31)
         {
             // Stat-scaled retail SpecialFormulas (0x21163C Leyline Cannon, 0x211808 Rotten Breath/Barrier Storm,
-            // 0x2119F8 Devour, 0x211E2C Count Counter, 0x211EE4 HP Robber/Bloodsucker/Yummy!/Gooey/Live Absorption).
+            // 0x2119F8 Devour, 0x211E2C Count Counter).
             LastAttackEvaded = false;
             LastAttackBlocked = false;
             LastAttackBlockedByArcana = false;
@@ -5634,8 +5635,6 @@ public sealed class Wild3Battle
                     22 => Math.Max(0, actor.Magic * Math.Max(1, (int)rec.Power) - effMDef) * Math.Max(1, actor.Hp) / Math.Max(1, actor.MaxHp) * variance / 100,
                     // SF = 25 (0x2119F8, #495 Devour): ((ATT * Power - DEF) + (MaxHp - Hp)) * (80..119)%
                     25 => Math.Max(0, (actor.Attack * Math.Max(1, (int)rec.Power) - effDef) + Math.Max(0, actor.MaxHp - actor.Hp)) * variance / 100,
-                    // SF = 32 (0x211EE4, #353/#479/#657/#704/#707): exact attacker missing HP (MaxHp - Hp), drained via Flags0 & 0x80
-                    32 => Math.Max(0, actor.MaxHp - actor.Hp),
                     // SF = 31 (0x211E2C, #505 Count Counter): (MAG * Power - MGR) * HitsTaken * (80..119)%
                     _ => Math.Max(0, actor.Magic * Math.Max(1, (int)rec.Power) - effMDef) * Math.Max(1, actor.HitsTakenCount) * variance / 100,
                 };

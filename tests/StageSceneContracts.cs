@@ -2730,6 +2730,8 @@ public partial class StageSceneContracts : Node
             await Frames(1);
             if (!battleScene.CrossCommandWheelVisible)
                 throw new InvalidOperationException("BattleScene 4-direction Cross-Command Wheel must be visible.");
+            if (battleScene.ActiveEnemyShadowCount < 1)
+                throw new InvalidOperationException($"BattleScene must spawn retail BTLMON +0xF0 ShadowRadius ground shadow for Critter (got {battleScene.ActiveEnemyShadowCount}).");
             foreach (string arg in OS.GetCmdlineUserArgs())
             {
                 if (arg.StartsWith("--capture-battle=", StringComparison.Ordinal))
