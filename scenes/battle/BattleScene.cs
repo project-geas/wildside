@@ -2299,6 +2299,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
     private readonly List<int> _enemyMonsterIds = [];
     private readonly List<ArrayMesh[]> _enemyAnimFrames = [];
     private readonly List<Wild3MonsterAnimClip> _enemyAnimClip = [];
+    private readonly List<int> _enemyAnimIdOverride = [];
     private readonly List<float> _enemyAnimTimer = [];
     private readonly List<Label3D> _enemyLabels3D = [];
     private readonly List<Sprite3D> _enemyStatusHalos3D = [];
@@ -3726,6 +3727,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
         _enemyMonsterIds.Clear();
         _enemyAnimFrames.Clear();
         _enemyAnimClip.Clear();
+        _enemyAnimIdOverride.Clear();
         for (int di = 0; di < 4; di++)
         {
             _drifterClip[di] = Wild3DrifterBattleClip.Idle;
@@ -3781,6 +3783,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
             ArrayMesh[] monFrames = _content.LoadMonsterIdleFrames(monsterIds[i]);
             _enemyAnimFrames.Add(monFrames);
             _enemyAnimClip.Add(Wild3MonsterAnimClip.Idle);
+            _enemyAnimIdOverride.Add(-1);
             _enemyAnimTimer.Add(0f);
             ArrayMesh? mesh3D = monFrames.Length > 0 ? monFrames[0] : _content.LoadMonsterMesh(monsterIds[i]);
             Vector3 baseEPos = EnemyStartPlace(i, monsterIds.Length);
@@ -4318,12 +4321,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
         if (attacker < 0) { _logLabel.Text = prefix; return; }
         int retDmg = battle.EnemyTakeTurn(attacker, _activeMember);
         if (attacker < _enemyAnimClip.Count && battle.Enemies[attacker].Alive)
-        {
-            _enemyAnimClip[attacker] = (battle.IsBossBattle && ((int)_reticleBobTime & 1) == 1)
-                ? Wild3MonsterAnimClip.Special
-                : Wild3MonsterAnimClip.Attack;
-            _enemyAnimTimer[attacker] = 0.55f;
-        }
+            StartEnemyActionAnim(attacker, battle.LastEnemyActionAnimId, 0.55f);
         if (retDmg > 0 && !battle.LastAttackEvaded && _content is not null && _activeMember >= 0 && _activeMember < _content.World.Party.Count)
         {
             int hIdx = DrifterMeshIndex(_content.World.Party[_activeMember]);
@@ -6534,7 +6532,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                 }
                 TriggerGunsmokeFx(aPos + dir * 2.8f + new Vector3(0f, 4.2f, 0f));
                 _bulletTracerFrom = aPos + dir * 2.2f + new Vector3(0f, 4.4f, 0f);
-                _bulletTracerTo = tPos + new Vector3(0f, 4.6f, 0f);
+                _bulletTracerTo = tPos + new Vector3(0f, EnemyHitCenterY(step.TargetIndex), 0f);
                 _bulletTracerTimer = step.Kind == Wild3BattleCommandKind.Gatling ? 0.42f : 0.22f;
                 if (_bulletTracer3D is not null) _bulletTracer3D.Visible = true;
             }
@@ -6576,10 +6574,8 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
 
             if (step.ActorIndex < _enemyAnimClip.Count)
             {
-                _enemyAnimClip[step.ActorIndex] = battle.IsBossBattle && ((int)_reticleBobTime & 1) == 1
-                    ? Wild3MonsterAnimClip.Special
-                    : Wild3MonsterAnimClip.Attack;
-                _enemyAnimTimer[step.ActorIndex] = 0.60f;
+                int previewAnimId = en.AiRules.Count > 0 && en.AiRules[0].AnimId > 0 ? en.AiRules[0].AnimId : -1;
+                StartEnemyActionAnim(step.ActorIndex, previewAnimId, 0.60f);
             }
         }
     }
@@ -7422,6 +7418,15 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
             Vector3 ePos = step.ActorIndex < _cfEnemyPos.Count ? _cfEnemyPos[step.ActorIndex] : new Vector3(0f, 0f, EnemyLine);
             int prevVictimHp = victim.Hp;
             int dmg = battle.EnemyTakeTurn(step.ActorIndex, step.TargetIndex);
+            if (step.ActorIndex < _enemyAnimClip.Count && en.Alive)
+                StartEnemyActionAnim(step.ActorIndex, battle.LastEnemyActionAnimId, 0.60f);
+            // SCUS_972.03 0x0014AE3C: BTLMON ActionSlot +0x16 ApproachMode 1/2 lunges melee attackers toward victim; 0 casts in place.
+            if (battle.LastEnemyActionApproachMode is 1 or 2 && en.Alive && step.ActorIndex < _cfEnemyPos.Count && step.ActorIndex < _cfEnemyGoal.Count)
+            {
+                Vector3 homePos = _cfEnemyPos[step.ActorIndex];
+                _cfEnemyPos[step.ActorIndex] = homePos.Lerp(vPos, 0.52f);
+                _cfEnemyGoal[step.ActorIndex] = homePos;
+            }
             string actionBanner = !string.IsNullOrEmpty(battle.LastEnemyActionName)
                 ? battle.LastEnemyActionName
                 : (en.Actions.Count > 0 ? en.Actions[0] : "");
@@ -7810,14 +7815,14 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                 _impactBurst3D.Modulate = Colors.White;
                 _impactUsesFireballSheet = true;
             }
-            _impactBurst3D.Position = ePos + new Vector3(0f, 4.8f, 0f);
+            _impactBurst3D.Position = ePos + new Vector3(0f, EnemyHitCenterY(enemyIdx), 0f);
             _impactBurst3D.Visible = true;
             _impactBurstTimer = 0.45f;
         }
         if (enemyIdx < _enemyAnimClip.Count)
         {
             if (!battle.Enemies[enemyIdx].Alive) StartEnemyDeathAnim(enemyIdx);
-            else { _enemyAnimClip[enemyIdx] = Wild3MonsterAnimClip.Hurt; _enemyAnimTimer[enemyIdx] = 0.45f; }
+            else { _enemyAnimClip[enemyIdx] = Wild3MonsterAnimClip.Hurt; if (enemyIdx < _enemyAnimIdOverride.Count) _enemyAnimIdOverride[enemyIdx] = -1; _enemyAnimTimer[enemyIdx] = 0.45f; }
         }
         var bossDeathEffects = battle.DrainBossDeathEffects();
         if (bossDeathEffects.Count > 0)
@@ -9162,7 +9167,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
         {
             bool died = Battle is not null && _selectedEnemy < Battle.Enemies.Count && !Battle.Enemies[_selectedEnemy].Alive;
             if (died) StartEnemyDeathAnim(_selectedEnemy);
-            else { _enemyAnimClip[_selectedEnemy] = Wild3MonsterAnimClip.Hurt; _enemyAnimTimer[_selectedEnemy] = 0.45f; }
+            else { _enemyAnimClip[_selectedEnemy] = Wild3MonsterAnimClip.Hurt; if (_selectedEnemy < _enemyAnimIdOverride.Count) _enemyAnimIdOverride[_selectedEnemy] = -1; _enemyAnimTimer[_selectedEnemy] = 0.45f; }
         }
         if (Battle is { Outcome: Wild3BattleOutcome.Ongoing })
         {
@@ -9170,10 +9175,8 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
             {
                 if (ei != _selectedEnemy && Battle.Enemies[ei].Alive && _enemyAnimTimer[ei] <= 0f)
                 {
-                    _enemyAnimClip[ei] = (Battle.IsBossBattle && ((int)_reticleBobTime & 1) == 1)
-                        ? Wild3MonsterAnimClip.Special
-                        : Wild3MonsterAnimClip.Attack;
-                    _enemyAnimTimer[ei] = 0.55f;
+                    int aid = Battle.Enemies[ei].AiRules.Count > 0 && Battle.Enemies[ei].AiRules[0].AnimId > 0 ? Battle.Enemies[ei].AiRules[0].AnimId : -1;
+                    StartEnemyActionAnim(ei, aid, 0.55f);
                     break;
                 }
             }
@@ -9684,14 +9687,67 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
         {
             if (!_enemyMeshes3D[ei].Visible) continue;
             ArrayMesh[] ef = ei < _enemyAnimFrames.Count ? _enemyAnimFrames[ei] : [];
+            bool enemyWalking = false;
+            if (ei < _cfEnemyPos.Count && Battle?.Outcome == Wild3BattleOutcome.Ongoing && ei < Battle.Enemies.Count && Battle.Enemies[ei].Alive)
+            {
+                bool eBusy = (ei < _enemyAnimTimer.Count && _enemyAnimTimer[ei] > 0f)
+                    || (_execCurrent is { IsParty: false } ecE && ecE.ActorIndex == ei);
+                if (!eBusy)
+                {
+                    Wild3Enemy cfEnemy = Battle.Enemies[ei];
+                    // SCUS_972.03 0x001F5A18 (+0xDC 0x0004 CanRoam) & 0x00192E8C (+0xE4 MoveSpeed): stationary monsters hold ground.
+                    bool canRoam = (cfEnemy.BehaviorFlags == Wild3MonsterBehaviorFlags.None || cfEnemy.BehaviorFlags.HasFlag(Wild3MonsterBehaviorFlags.CanRoam))
+                        && cfEnemy.MoveSpeed > 0f;
+                    // SCUS_972.03 0x0014B1DC (+0xDC 0x0010 TracksTargetFacing): fixed-facing monsters keep their arena orientation.
+                    bool tracksFacing = cfEnemy.BehaviorFlags == Wild3MonsterBehaviorFlags.None
+                        || cfEnemy.BehaviorFlags.HasFlag(Wild3MonsterBehaviorFlags.TracksTargetFacing);
+                    Vector3 toEGoal = _cfEnemyGoal[ei] - _cfEnemyPos[ei];
+                    toEGoal.Y = 0f;
+                    float eDist = toEGoal.Length();
+                    if (eDist > 0.8f && (canRoam || eDist > 2.5f))
+                    {
+                        // SCUS_972.03 0x001F50B0 (LargeBody 0.5x) & 0x00192E8C (+0xE4 MoveSpeed / 80.0f).
+                        float speedScale = cfEnemy.MoveSpeed > 0f ? Math.Clamp(cfEnemy.MoveSpeed / 80f, 0.25f, 2.5f) : 1f;
+                        float moveSpeed = (cfEnemy.BehaviorFlags.HasFlag(Wild3MonsterBehaviorFlags.LargeBody) ? 2.9f : 5.8f) * speedScale;
+                        float eStep = MathF.Min(eDist, dt * moveSpeed);
+                        _cfEnemyPos[ei] += (toEGoal / eDist) * eStep;
+                        if (tracksFacing)
+                            _cfEnemyYaw[ei] = Mathf.LerpAngle(_cfEnemyYaw[ei], MathF.Atan2(-toEGoal.X, -toEGoal.Z), Math.Clamp(dt * 6f, 0f, 1f));
+                        enemyWalking = true;
+                    }
+                    else
+                    {
+                        if (!canRoam) _cfEnemyGoal[ei] = _cfEnemyPos[ei];
+                        if (tracksFacing && firstLivingMesh >= 0)
+                        {
+                            Vector3 toParty = _partyDrifters3D[firstLivingMesh].Position - _cfEnemyPos[ei];
+                            toParty.Y = 0f;
+                            if (toParty.LengthSquared() > 0.01f)
+                                _cfEnemyYaw[ei] = Mathf.LerpAngle(_cfEnemyYaw[ei], MathF.Atan2(-toParty.X, -toParty.Z), Math.Clamp(dt * 5f, 0f, 1f));
+                        }
+                        if (canRoam)
+                        {
+                            _cfEnemyWait[ei] -= dt;
+                            if (_cfEnemyWait[ei] <= 0f)
+                            {
+                                _cfEnemyWait[ei] = 1.4f + _cfRng.NextSingle() * 1.8f;
+                                _cfEnemyGoal[ei] = new Vector3(-15f + _cfRng.NextSingle() * 30f, 0f, EnemyLine - 5f + _cfRng.NextSingle() * 11f);
+                            }
+                        }
+                    }
+                }
+            }
             if (ei < _enemyAnimTimer.Count && _enemyAnimTimer[ei] > 0f)
             {
                 _enemyAnimTimer[ei] -= dt;
                 Wild3MonsterAnimClip clip = _enemyAnimClip[ei];
-                ArrayMesh[] clipFrames = ei < _enemyMonsterIds.Count ? _content.LoadMonsterClipFrames(_enemyMonsterIds[ei], clip) : [];
+                int overrideAnimId = ei < _enemyAnimIdOverride.Count ? _enemyAnimIdOverride[ei] : -1;
+                ArrayMesh[] clipFrames = ei < _enemyMonsterIds.Count
+                    ? (overrideAnimId >= 0 ? _content.LoadMonsterAnimIdFrames(_enemyMonsterIds[ei], overrideAnimId) : _content.LoadMonsterClipFrames(_enemyMonsterIds[ei], clip))
+                    : [];
                 float dur = clip == Wild3MonsterAnimClip.Death
                     ? EnemyDeathDuration(ei)
-                    : (clip == Wild3MonsterAnimClip.Attack ? 0.55f : 0.45f);
+                    : (clip == Wild3MonsterAnimClip.Attack ? 0.60f : 0.45f);
                 float prog = Math.Clamp(1f - (_enemyAnimTimer[ei] / dur), 0f, 0.999f);
                 if (clipFrames.Length > 0)
                 {
@@ -9721,6 +9777,17 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                         if (!holdPose) _enemyMeshes3D[ei].Visible = false;
                     }
                     _enemyAnimClip[ei] = Wild3MonsterAnimClip.Idle;
+                    if (ei < _enemyAnimIdOverride.Count) _enemyAnimIdOverride[ei] = -1;
+                }
+            }
+            else if (enemyWalking && ei < _enemyMonsterIds.Count)
+            {
+                ArrayMesh[] moveFrames = _content.LoadMonsterClipFrames(_enemyMonsterIds[ei], Wild3MonsterAnimClip.Move);
+                ArrayMesh[] activeWalk = moveFrames.Length > 1 ? moveFrames : ef;
+                if (activeWalk.Length > 1)
+                {
+                    int wfi = ((int)(_reticleBobTime * 11f) + ei * 3) % activeWalk.Length;
+                    if (!ReferenceEquals(_enemyMeshes3D[ei].Mesh, activeWalk[wfi])) _enemyMeshes3D[ei].Mesh = activeWalk[wfi];
                 }
             }
             else if (ef.Length > 1)
@@ -9730,38 +9797,6 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
             }
             if (ei < _cfEnemyPos.Count && Battle?.Outcome == Wild3BattleOutcome.Ongoing && ei < Battle.Enemies.Count && Battle.Enemies[ei].Alive)
             {
-                bool eBusy = (ei < _enemyAnimTimer.Count && _enemyAnimTimer[ei] > 0f)
-                    || (_execCurrent is { IsParty: false } ecE && ecE.ActorIndex == ei);
-                if (!eBusy)
-                {
-                    Vector3 toEGoal = _cfEnemyGoal[ei] - _cfEnemyPos[ei];
-                    toEGoal.Y = 0f;
-                    float eDist = toEGoal.Length();
-                    if (eDist > 0.8f)
-                    {
-                        // SCUS_972.03 0x001F50B0: LargeBody (0x0080) monsters divide cross-fire movement step by 2.0f.
-                        float moveSpeed = Battle.Enemies[ei].BehaviorFlags.HasFlag(Wild3MonsterBehaviorFlags.LargeBody) ? 2.9f : 5.8f;
-                        float eStep = MathF.Min(eDist, dt * moveSpeed);
-                        _cfEnemyPos[ei] += (toEGoal / eDist) * eStep;
-                        _cfEnemyYaw[ei] = Mathf.LerpAngle(_cfEnemyYaw[ei], MathF.Atan2(-toEGoal.X, -toEGoal.Z), Math.Clamp(dt * 6f, 0f, 1f));
-                    }
-                    else
-                    {
-                        if (firstLivingMesh >= 0)
-                        {
-                            Vector3 toParty = _partyDrifters3D[firstLivingMesh].Position - _cfEnemyPos[ei];
-                            toParty.Y = 0f;
-                            if (toParty.LengthSquared() > 0.01f)
-                                _cfEnemyYaw[ei] = Mathf.LerpAngle(_cfEnemyYaw[ei], MathF.Atan2(-toParty.X, -toParty.Z), Math.Clamp(dt * 5f, 0f, 1f));
-                        }
-                        _cfEnemyWait[ei] -= dt;
-                        if (_cfEnemyWait[ei] <= 0f)
-                        {
-                            _cfEnemyWait[ei] = 1.4f + _cfRng.NextSingle() * 1.8f;
-                            _cfEnemyGoal[ei] = new Vector3(-15f + _cfRng.NextSingle() * 30f, 0f, EnemyLine - 5f + _cfRng.NextSingle() * 11f);
-                        }
-                    }
-                }
                 Vector3 cOff = ei < _cfEnemyCenterOffset.Count ? _cfEnemyCenterOffset[ei] : Vector3.Zero;
                 float fOff = ei < _cfEnemyFloorOffset.Count ? _cfEnemyFloorOffset[ei] : 0f;
                 float airY = EnemyElevationY(ei);
@@ -10279,10 +10314,36 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
         return 0.65f;
     }
 
+    private float EnemyHitCenterY(int enemyIdx)
+    {
+        if (Battle is not null && enemyIdx >= 0 && enemyIdx < Battle.Enemies.Count && Battle.Enemies[enemyIdx].HitAnchorY > 0f)
+            return Math.Clamp(Battle.Enemies[enemyIdx].HitAnchorY * DiscModelScale, 2.2f, 22.0f);
+        return 4.6f;
+    }
+
+    private void StartEnemyActionAnim(int enemyIdx, int animIdOverride = -1, float duration = 0.60f)
+    {
+        if (enemyIdx < 0 || enemyIdx >= _enemyAnimClip.Count) return;
+        _enemyAnimClip[enemyIdx] = Wild3MonsterAnimClip.Attack;
+        if (enemyIdx < _enemyAnimIdOverride.Count)
+            _enemyAnimIdOverride[enemyIdx] = animIdOverride >= 0 ? animIdOverride : -1;
+        _enemyAnimTimer[enemyIdx] = duration;
+    }
+
     private void StartEnemyDeathAnim(int enemyIdx)
     {
         if (enemyIdx < 0 || enemyIdx >= _enemyAnimClip.Count) return;
         _enemyAnimClip[enemyIdx] = Wild3MonsterAnimClip.Death;
+        if (enemyIdx < _enemyAnimIdOverride.Count)
+        {
+            // SCUS_972.03 0x00200D7C / 0x0024A994: BossDeathDissolve monsters with BTLMON +0x138 play their dedicated boss death track.
+            int bossAnim = (Battle is not null && enemyIdx < Battle.Enemies.Count
+                && Battle.Enemies[enemyIdx].BehaviorFlags.HasFlag(Wild3MonsterBehaviorFlags.BossDeathDissolve)
+                && Battle.Enemies[enemyIdx].BossDeathAnimId > 0)
+                ? Battle.Enemies[enemyIdx].BossDeathAnimId
+                : -1;
+            _enemyAnimIdOverride[enemyIdx] = bossAnim;
+        }
         _enemyAnimTimer[enemyIdx] = EnemyDeathDuration(enemyIdx);
         if (Battle is not null && enemyIdx < Battle.Enemies.Count
             && Battle.Enemies[enemyIdx].BehaviorFlags.HasFlag(Wild3MonsterBehaviorFlags.BossDeathDissolve))

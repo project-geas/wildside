@@ -1312,11 +1312,7 @@ void fragment() {
     private readonly ImageTexture?[] _battleChestTex = new ImageTexture?[4];
     private ArrayMesh[]? _battleChestFrames;
     private readonly Image?[]?[] _drifterFacialTiles = new Image?[]?[4];
-    private readonly ArrayMesh[]?[] _monsterIdleFrames = new ArrayMesh[]?[512];
-    private readonly ArrayMesh[]?[] _monsterAttackFrames = new ArrayMesh[]?[512];
-    private readonly ArrayMesh[]?[] _monsterHurtFrames = new ArrayMesh[]?[512];
-    private readonly ArrayMesh[]?[] _monsterDeathFrames = new ArrayMesh[]?[512];
-    private readonly ArrayMesh[]?[] _monsterSpecialFrames = new ArrayMesh[]?[512];
+    private readonly Dictionary<(int MonsterId, int AnimId), ArrayMesh[]> _monsterAnimIdFrames = [];
     private readonly ArrayMesh[]?[] _guardianSummonFrames = new ArrayMesh[]?[12];
     private readonly ArrayMesh[]?[] _drifterToolFrames = new ArrayMesh[]?[4];
     private readonly Dictionary<(int Drifter, int AnimId), ArrayMesh[]> _drifterStageAnimCache = [];
@@ -1854,30 +1850,31 @@ void fragment() {
     /// Decodes a smooth 8-frame retail skeletal animation cycle for any monster or boss in <c>BTL/BTLMON.BIN</c>
     /// for the requested <paramref name="clip"/> (Idle, Hurt, Death, Attack), sharing one cel-shaded material.
     /// </summary>
-    public ArrayMesh[] LoadMonsterClipFrames(int monsterId, Wild3MonsterAnimClip clip)
+    public ArrayMesh[] LoadMonsterClipFrames(int monsterId, Wild3MonsterAnimClip clip) =>
+        LoadMonsterAnimIdFrames(monsterId, (int)clip / 2);
+
+    /// <summary>
+    /// Decodes an 8-frame skeletal animation cycle for <paramref name="monsterId"/> at exact retail
+    /// <c>BTL/BTLMON.BIN</c> animation track <paramref name="animId"/> (<c>sub[15 + animId * 2]</c>:
+    /// <c>0=Idle</c>, <c>1=Move</c>, <c>9=Hurt</c>, <c>10=Death</c>, <c>11..17=ActionSlot +0x1C</c>, <c>+0x138=BossDeath</c>),
+    /// sharing one cel-shaded material and unified cache across all clips.
+    /// </summary>
+    public ArrayMesh[] LoadMonsterAnimIdFrames(int monsterId, int animId)
     {
-        ArrayMesh[]?[] cache = clip switch
-        {
-            Wild3MonsterAnimClip.Attack => _monsterAttackFrames,
-            Wild3MonsterAnimClip.Hurt => _monsterHurtFrames,
-            Wild3MonsterAnimClip.Death => _monsterDeathFrames,
-            Wild3MonsterAnimClip.Special => _monsterSpecialFrames,
-            _ => _monsterIdleFrames,
-        };
-        if (monsterId >= 0 && monsterId < cache.Length && cache[monsterId] is { } cached)
-            return cached;
+        if (monsterId < 0 || animId < 0) return [];
+        var key = (monsterId, animId);
+        if (_monsterAnimIdFrames.TryGetValue(key, out ArrayMesh[]? cached)) return cached;
         if (Monsters is not { } monsters || !File.Exists(MonsterPath)) return [];
         using FileStream stream = File.OpenRead(MonsterPath);
-        Wild3MonsterMesh[] decoded = monsters.DecodeMeshAnimation(stream, monsterId, clipIndex: (int)clip, sampleCount: 8);
+        Wild3MonsterMesh[] decoded = monsters.DecodeMeshAnimation(stream, monsterId, clipIndex: animId * 2, sampleCount: 8);
         if (decoded.Length == 0) return [];
-        Material? sharedMat = (monsterId >= 0 && monsterId < _monsterIdleFrames.Length && _monsterIdleFrames[monsterId] is { Length: > 0 } idleArr)
+        Material? sharedMat = (_monsterAnimIdFrames.TryGetValue((monsterId, 0), out ArrayMesh[]? idleArr) && idleArr is { Length: > 0 })
             ? idleArr[0].SurfaceGetMaterial(0)
             : CreateMonsterSurfaceMaterial(LoadMonsterTexture(monsterId));
         var result = new ArrayMesh[decoded.Length];
         for (int i = 0; i < decoded.Length; i++)
             result[i] = BuildDrifterArrayMesh(decoded[i], sharedMat);
-        if (monsterId >= 0 && monsterId < cache.Length)
-            cache[monsterId] = result;
+        _monsterAnimIdFrames[key] = result;
         return result;
     }
 
@@ -2687,11 +2684,7 @@ void fragment() {
         Array.Clear(_battleChestTex);
         _battleChestFrames = null;
         Array.Clear(_drifterFacialTiles);
-        Array.Clear(_monsterIdleFrames);
-        Array.Clear(_monsterAttackFrames);
-        Array.Clear(_monsterHurtFrames);
-        Array.Clear(_monsterDeathFrames);
-        Array.Clear(_monsterSpecialFrames);
+        _monsterAnimIdFrames.Clear();
         _battleOdtVfxFrames.Clear();
         _battleOdtVfxTextures.Clear();
         Array.Clear(_guardianSummonFrames);

@@ -3523,6 +3523,47 @@ public partial class StageContracts : Node
                 }
                 if (MathF.Abs(oh8 - 230f) > 0.1f || MathF.Abs(oh341 - 110f) > 0.1f || MathF.Abs(oh389 - 360f) > 0.1f)
                     throw new InvalidOperationException($"BTLMON.BIN +0xFC OverheadAnchorY mismatch: M8={oh8} M341={oh341} M389={oh389}.");
+                // Retail BTL/BTLMON.BIN +0xDC CanRoam/TracksTargetFacing, +0xE4 MoveSpeed, +0x100 HitAnchorY, +0x138 BossDeathAnimId,
+                // ActionSlot +0x16/+0x1C/+0x38/+0x3C, and unclamped sub[15 + animId * 2] skeletal attack/hurt/death animation decoding.
+                Wild3MonsterStats st7 = monArchOh.DecodeFormStats(monFsOh, 7, 0)!.Value;
+                Wild3MonsterStats st9 = monArchOh.DecodeFormStats(monFsOh, 9, 0)!.Value;
+                Wild3MonsterStats st11 = monArchOh.DecodeFormStats(monFsOh, 11, 0)!.Value;
+                Wild3MonsterStats st24 = monArchOh.DecodeFormStats(monFsOh, 24, 0)!.Value;
+                Wild3MonsterStats st234 = monArchOh.DecodeFormStats(monFsOh, 234, 0)!.Value;
+                Wild3MonsterStats st253 = monArchOh.DecodeFormStats(monFsOh, 253, 0)!.Value;
+                Wild3MonsterStats st341 = monArchOh.DecodeFormStats(monFsOh, 341, 0)!.Value;
+                if (!st8r.BehaviorFlags.HasFlag(Wild3MonsterBehaviorFlags.CanRoam)
+                    || !st8r.BehaviorFlags.HasFlag(Wild3MonsterBehaviorFlags.TracksTargetFacing)
+                    || st11.BehaviorFlags.HasFlag(Wild3MonsterBehaviorFlags.CanRoam)
+                    || st234.BehaviorFlags.HasFlag(Wild3MonsterBehaviorFlags.CanRoam)
+                    || st234.BehaviorFlags.HasFlag(Wild3MonsterBehaviorFlags.TracksTargetFacing)
+                    || st253.BehaviorFlags.HasFlag(Wild3MonsterBehaviorFlags.TracksTargetFacing))
+                {
+                    throw new InvalidOperationException($"BTLMON.BIN +0xDC CanRoam/TracksTargetFacing mismatch: M8={st8r.BehaviorFlags} M11={st11.BehaviorFlags} M234={st234.BehaviorFlags} M253={st253.BehaviorFlags}");
+                }
+                if (MathF.Abs(st7.MoveSpeed - 0f) > 0.1f || MathF.Abs(st8r.MoveSpeed - 80f) > 0.1f
+                    || MathF.Abs(st8r.HitAnchorY - 60f) > 0.1f || st310r.BossDeathAnimId != 20)
+                {
+                    throw new InvalidOperationException($"BTLMON.BIN +0xE4/+0x100/+0x138 mismatch: M7.Speed={st7.MoveSpeed} M8.Speed={st8r.MoveSpeed} M8.HitY={st8r.HitAnchorY} M310.BossDeath={st310r.BossDeathAnimId}");
+                }
+                if (st9.AiRules is not { Length: >= 3 }
+                    || st9.AiRules[0].ApproachMode != 1 || st9.AiRules[0].AnimId != 11
+                    || st9.AiRules[1].ApproachMode != 0 || st9.AiRules[1].AnimId != 12
+                    || st9.AiRules[2].ApproachMode != 0 || st9.AiRules[2].AnimId != 13
+                    || st341.AiRules is not { Length: >= 3 } || st341.AiRules[0].AnimId != 12 || st341.AiRules[2].AnimId != 14
+                    || st24.AiRules is not { Length: >= 1 } || st24.AiRules[0].AimBonusPercent != 1
+                    || st11.AiRules is not { Length: >= 2 } || st11.AiRules[1].StatusChancePercent != 100
+                    || st253.AiRules is not { Length: >= 1 } || st253.AiRules[0].StatusChancePercent != 0)
+                {
+                    throw new InvalidOperationException($"BTLMON.BIN ActionSlot +0x16/+0x1C/+0x38/+0x3C mismatch on M9/M341/M24/M11/M253.");
+                }
+                Wild3MonsterMesh[] m9Hurt = monArchOh.DecodeMeshAnimation(monFsOh, 9, clipIndex: (int)Wild3MonsterAnimClip.Hurt, sampleCount: 4);
+                Wild3MonsterMesh[] m9Death = monArchOh.DecodeMeshAnimation(monFsOh, 9, clipIndex: (int)Wild3MonsterAnimClip.Death, sampleCount: 4);
+                Wild3MonsterMesh[] m9Bite = monArchOh.DecodeMeshAnimation(monFsOh, 9, clipIndex: 11 * 2, sampleCount: 4);
+                Wild3MonsterMesh[] m9Breath = monArchOh.DecodeMeshAnimation(monFsOh, 9, clipIndex: 12 * 2, sampleCount: 4);
+                Wild3MonsterMesh[] m9Volcannon = monArchOh.DecodeMeshAnimation(monFsOh, 9, clipIndex: 13 * 2, sampleCount: 4);
+                if (m9Hurt.Length == 0 || m9Death.Length == 0 || m9Bite.Length == 0 || m9Breath.Length == 0 || m9Volcannon.Length == 0)
+                    throw new InvalidOperationException($"Unclamped BTLMON.BIN sub[33..41] animation decode failed for M9 Pyrodrake.");
             }
 
                                     GD.Print($"STAGE_CONTRACTS_OK: {stages.Count} stage modules and the event data header read from the installed disc; "

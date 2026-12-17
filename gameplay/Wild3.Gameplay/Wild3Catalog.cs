@@ -420,6 +420,9 @@ public sealed class Wild3Catalog
                 SpectralAlpha = s.SpectralAlpha,
                 BodyRadius = s.BodyRadius,
                 ShadowRadius = s.ShadowRadius,
+                MoveSpeed = s.MoveSpeed,
+                HitAnchorY = s.HitAnchorY,
+                BossDeathAnimId = s.BossDeathAnimId,
                 Reflecting = s.TraitFlags.HasFlag(Wild3MonsterTraits.InnateReflect) || s.StartBuffs.HasFlag(Wild3MonsterStartBuffs.Reflect),
             };
         int tier = 1 + (id / 32);

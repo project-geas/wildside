@@ -7716,6 +7716,64 @@ public partial class BoundaryContracts : Node
                     throw new InvalidOperationException($"Water Zone must boost copied Water Enemy Power #230 (+50%): zone={bZ.ActiveFieldZone} before={beforeZoneDmg} after={inZoneDmg}");
             }
 
+            // Retail BTL/BTLMON.BIN ActionSlot (+0x16 ApproachMode, +0x1C AnimId, +0x38 AimBonusPercent, +0x3C StatusChancePercent) combat contracts.
+            {
+                var asWorld = new Wild3World(256);
+                asWorld.Party.Add(asWorld.NewDrifter("Virginia", 0));
+                asWorld.Party[0].Hp = 1000;
+                asWorld.Party[0].MaxHp = 1000;
+                asWorld.Party[0].Eva = 400; // High EVA so base AIM=40 rarely hits, whereas +500% AIM bonus reliably hits.
+                var asActs = new Wild3ActionRecord[300];
+                // Action #282: physical strike with Poison infliction (StatusBits=0x0020)
+                asActs[282] = new Wild3ActionRecord(0, 0, 0, 2, 0, 0, 0, 0, 0, ActionSubKind: 0, StatusBits: 0x0020, TargetScope: 1);
+
+                // StatusChancePercent == 0 (+0x3C = 0) must suppress non-Fallen status infliction, while AnimId/ApproachMode are reported.
+                var zeroStatusFoe = new Wild3Enemy("ZeroStatusFoe", 500, 40, 10, 0, 0, monsterId: 253, aim: 400)
+                {
+                    AiRules = [new Wild3MonsterAiRule(0, 282, 100, Wild3MonsterAiCondition.None, 0, 0, Wild3MonsterCounterKind.None, 0, 0, ApproachMode: 1, AnimId: 12, AimBonusPercent: 0, StatusChancePercent: 0)],
+                };
+                var bZeroSt = new Wild3Battle(1, asWorld, [zeroStatusFoe], randomSeed: 7, actions: asActs);
+                for (int k = 0; k < 5; k++)
+                {
+                    asWorld.Party[0].Hp = 1000;
+                    asWorld.Party[0].Status = Wild3Status.None;
+                    bZeroSt.EnemyTakeTurn(0, 0);
+                    if (bZeroSt.LastEnemyActionAnimId != 12 || bZeroSt.LastEnemyActionApproachMode != 1)
+                        throw new InvalidOperationException($"Expected LastEnemyActionAnimId=12 & ApproachMode=1, got ({bZeroSt.LastEnemyActionAnimId}, {bZeroSt.LastEnemyActionApproachMode}).");
+                    if (asWorld.Party[0].Status != Wild3Status.None)
+                        throw new InvalidOperationException($"ActionSlot +0x3C StatusChancePercent=0 must not inflict Poison (got {asWorld.Party[0].Status}).");
+                }
+
+                // StatusChancePercent == 100 (+0x3C = 100) must deterministically inflict Poison when unwarded.
+                var fullStatusFoe = new Wild3Enemy("FullStatusFoe", 500, 40, 10, 0, 0, monsterId: 11, aim: 400)
+                {
+                    AiRules = [new Wild3MonsterAiRule(0, 282, 100, Wild3MonsterAiCondition.None, 0, 0, Wild3MonsterCounterKind.None, 0, 0, ApproachMode: 0, AnimId: 13, AimBonusPercent: 0, StatusChancePercent: 100)],
+                };
+                asWorld.Party[0].Status = Wild3Status.None;
+                var bFullSt = new Wild3Battle(1, asWorld, [fullStatusFoe], randomSeed: 7, actions: asActs);
+                bFullSt.EnemyTakeTurn(0, 0);
+                if (!asWorld.Party[0].Status.HasFlag(Wild3Status.Poison) || bFullSt.LastEnemyActionAnimId != 13 || bFullSt.LastEnemyActionApproachMode != 0)
+                    throw new InvalidOperationException($"ActionSlot +0x3C StatusChancePercent=100 failed: status={asWorld.Party[0].Status} anim={bFullSt.LastEnemyActionAnimId} app={bFullSt.LastEnemyActionApproachMode}.");
+
+                // ActionSlot +0x38 AimBonusPercent (+500%) must boost physical hit rate against high-EVA Drifter.
+                asWorld.Party[0].Status = Wild3Status.None;
+                asWorld.Party[0].Eva = 400;
+                var lowAimFoe = new Wild3Enemy("AimFoe", 500, 60, 10, 0, 0, monsterId: 24, aim: 40);
+                var bAimBase = new Wild3Battle(1, asWorld, [lowAimFoe], randomSeed: 123, actions: asActs);
+                int hitsBase = 0, hitsBoosted = 0;
+                for (int k = 0; k < 40; k++)
+                {
+                    asWorld.Party[0].Hp = 1000;
+                    bAimBase.EnemyAttack(0, 0, actionPower: 2, aimBonusPercent: 0);
+                    if (!bAimBase.LastAttackEvaded) hitsBase++;
+                    asWorld.Party[0].Hp = 1000;
+                    bAimBase.EnemyAttack(0, 0, actionPower: 2, aimBonusPercent: 500);
+                    if (!bAimBase.LastAttackEvaded) hitsBoosted++;
+                }
+                if (hitsBoosted <= hitsBase + 10)
+                    throw new InvalidOperationException($"ActionSlot +0x38 AimBonusPercent=+500% must significantly raise hit rate: base={hitsBase}/40 boosted={hitsBoosted}/40.");
+            }
+
             GD.Print("BOUNDARY_CONTRACTS_OK: the script libraries name no engine type; the interpreter runs, budgets, calls and faults with the script address; the scanner lists the opcodes a program uses");
             GetTree().Quit(0);
         }

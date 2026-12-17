@@ -267,6 +267,9 @@ public sealed class Wild3Enemy(
         SpectralAlpha = f.SpectralAlpha;
         BodyRadius = f.BodyRadius;
         ShadowRadius = f.ShadowRadius;
+        MoveSpeed = f.MoveSpeed;
+        HitAnchorY = f.HitAnchorY;
+        BossDeathAnimId = f.BossDeathAnimId;
         ClearAllBuffs();
         ApplyStartBuffs();
         ActionIds = f.Actions ?? [];
@@ -426,6 +429,12 @@ public sealed class Wild3Enemy(
     public float BodyRadius { get; set; }
     /// <summary>Retail <c>BTL/BTLMON.BIN</c> sub-block 7 <c>+0xF0</c> ground shadow/reticle radius in PS2 units (<c>30..100+</c>, or <c>0</c> when absent).</summary>
     public float ShadowRadius { get; set; }
+    /// <summary>Retail <c>BTL/BTLMON.BIN</c> sub-block 7 <c>+0xE4</c> Cross-Fire movement speed (<c>SCUS_972.03 0x00192E8C</c>: <c>0</c> stationary, <c>80</c> standard, <c>320</c> fast).</summary>
+    public float MoveSpeed { get; set; } = 80f;
+    /// <summary>Retail <c>BTL/BTLMON.BIN</c> sub-block 7 <c>+0x100</c> body-center hit/VFX anchor height in PS2 units (<c>5..200</c>, or <c>0</c> when absent).</summary>
+    public float HitAnchorY { get; set; }
+    /// <summary>Retail <c>BTL/BTLMON.BIN</c> sub-block 7 <c>+0x138</c> dedicated boss death animation track (<c>SCUS_972.03 0x00200D7C / 0x0024A994</c>, <c>0</c> when standard death clip <c>10</c>).</summary>
+    public short BossDeathAnimId { get; set; }
     public bool Charged { get; set; }
     public bool Countering { get; set; }
     /// <summary>True while airborne during <c>F#88 Lombardia</c> or <c>#753 Float</c> (<c>SCUS_972.03 0x0024A608..0x0024A6A8</c>, bit <c>0x2000</c>).</summary>
@@ -1405,6 +1414,28 @@ public sealed class Wild3Battle
     public bool IsBuerEntranceLightEncounter => FormationId == BuerFormationId;
     /// <summary>True when the most recent enemy turn executed a <c>Flags0 &amp; 0x40</c> non-damaging telegraph/idle action.</summary>
     public bool LastEnemyMessageOnly { get; private set; }
+    /// <summary>Retail <c>BTL/BTLMON.BIN</c> <c>ActionSlot +0x1C</c> animation track ID (<c>11..17</c> -&gt; <c>sub[15 + AnimId * 2]</c>, <c>SCUS_972.03 0x001FA2F8</c>) for the most recent enemy action, or <c>-1</c>.</summary>
+    public int LastEnemyActionAnimId { get; private set; } = -1;
+    /// <summary>Retail <c>BTL/BTLMON.BIN</c> <c>ActionSlot +0x16</c> attack approach mode (<c>SCUS_972.03 0x0014AE3C</c>: <c>0</c>=ranged/in-place, <c>1</c>=melee run-up, <c>2</c>=melee leap, <c>3</c>=special).</summary>
+    public int LastEnemyActionApproachMode { get; private set; }
+
+    /// <summary>Resolves the matching retail <c>BTL/BTLMON.BIN</c> <see cref="Wild3MonsterAiRule"/> for <paramref name="actor"/> by slot index or action ID.</summary>
+    public static Wild3MonsterAiRule? ResolveEnemyActionRule(Wild3Enemy actor, int slotIndex, int actionId)
+    {
+        if (slotIndex >= 0)
+        {
+            for (int i = 0; i < actor.AiRules.Count; i++)
+                if (actor.AiRules[i].SlotIndex == slotIndex && (actionId < 0 || actor.AiRules[i].ActionId == actionId))
+                    return actor.AiRules[i];
+        }
+        if (actionId > 0)
+        {
+            for (int i = 0; i < actor.AiRules.Count; i++)
+                if (actor.AiRules[i].ActionId == actionId)
+                    return actor.AiRules[i];
+        }
+        return null;
+    }
     /// <summary>True when <c>SF = 34</c> (<c>#466 Kirlian Buster</c>, <c>0x0020F5B4</c>) reduced a party member's effective Max HP.</summary>
     public bool LastKirlianBusterTriggered { get; private set; }
     /// <summary>Number of enemies combined by <c>SF = 30</c> (<c>#503 Combine Together</c>, <c>0x0020F180</c>) on the most recent turn.</summary>
@@ -1498,6 +1529,8 @@ public sealed class Wild3Battle
         LastNegaFilgaiaElementGroup = -1;
         LastFortressRestricted = false;
         LastEnemyMessageOnly = false;
+        LastEnemyActionAnimId = -1;
+        LastEnemyActionApproachMode = 0;
         LastKirlianBusterTriggered = false;
         LastCombinedEnemyCount = 0;
         LastEqualizedTargetHealedHp = 0;
@@ -4899,7 +4932,7 @@ public sealed class Wild3Battle
     }
 
     /// <summary>Executes one enemy's physical attack against <paramref name="memberIndex"/>, granting the target +10 FP on hit.</summary>
-    public int EnemyAttack(int enemyIndex, int memberIndex, int? actionPower = null)
+    public int EnemyAttack(int enemyIndex, int memberIndex, int? actionPower = null, int aimBonusPercent = 0)
     {
         if (Outcome != Wild3BattleOutcome.Ongoing) return 0;
         if (enemyIndex < 0 || enemyIndex >= Enemies.Count) return 0;
@@ -4954,6 +4987,8 @@ public sealed class Wild3Battle
             if (_partyEvaHalved.Contains(memberIndex)) totalEva /= 2;
             bool evaded;
             int effActorAim = actor.EffectiveAim;
+            // SCUS_972.03 0x00204358..0x00204408: BTLMON ActionSlot +0x38 multiplies monster AIM by (100 + AimBonusPercent) / 100.
+            if (aimBonusPercent != 0) effActorAim += effActorAim * aimBonusPercent / 100;
             if (IsSandcraftBattle || IsLombardiaBattle)
             {
                 // SCUS_972.03 0x00214DF8..0x00214EC0: Sandcraft/Lombardia hit test rand() % 1000 < 900 + AIM - EVA
@@ -5201,9 +5236,15 @@ public sealed class Wild3Battle
     /// single vs all-party scope (<c>+0x1E</c>), status infliction (<c>+0x14/+0x16</c>), drain (<c>Flags0 &amp; 0x80</c>),
     /// enemy self-buffs/healing, and party debuffs.
     /// </summary>
-    private int ExecuteRetailEnemyAction(int enemyIndex, int memberIndex, Wild3ActionRecord rec, int allyEnemyTargetOverride = -1)
+    private int ExecuteRetailEnemyAction(int enemyIndex, int memberIndex, Wild3ActionRecord rec, int allyEnemyTargetOverride = -1, Wild3MonsterAiRule? actionRule = null)
     {
         Wild3Enemy actor = Enemies[enemyIndex];
+        Wild3MonsterAiRule? resolvedRule = actionRule ?? ResolveEnemyActionRule(actor, _lastEnemySlotIndex, LastEnemyActionId);
+        if (resolvedRule is { } ar)
+        {
+            LastEnemyActionAnimId = ar.AnimId > 0 ? ar.AnimId : -1;
+            LastEnemyActionApproachMode = ar.ApproachMode;
+        }
         Wild3Element elem = PrimaryElementOf(rec.ElementBits);
         Wild3Status inflictMask = rec.InflictStatusMask;
 
@@ -5720,7 +5761,7 @@ public sealed class Wild3Battle
                     if (wasCharged) actor.Charged = true;
                     int dealt = isMagic
                         ? EnemyMagicAttack(enemyIndex, t, effectivePower, elem)
-                        : EnemyAttack(enemyIndex, t, effectivePower);
+                        : EnemyAttack(enemyIndex, t, effectivePower, resolvedRule?.AimBonusPercent ?? 0);
                     totalDamage += dealt;
                 }
                 if (wasCharged) actor.Charged = false;
@@ -5927,9 +5968,16 @@ public sealed class Wild3Battle
                     }
                     continue;
                 }
+                // SCUS_972.03 0x0020B260..0x0020B2FC: BTLMON ActionSlot +0x3C gates enemy status infliction (0..100%).
+                int slotStatusChance = resolvedRule is { } sr ? Math.Clamp((int)sr.StatusChancePercent, 0, 100) : 100;
+                if (slotStatusChance <= 0) continue;
                 foreach (Wild3Status st in allStatuses)
-                    if (inflictMask.HasFlag(st) && EnemyInflictStatus(enemyIndex, t, st))
+                {
+                    if (!inflictMask.HasFlag(st)) continue;
+                    if (slotStatusChance < 100 && _random.Next(100) >= slotStatusChance) continue;
+                    if (EnemyInflictStatus(enemyIndex, t, st))
                         LastEnemyInflictedStatus |= st;
+                }
             }
         }
 
@@ -7115,7 +7163,7 @@ public sealed class Wild3Battle
                         _lastTiamatDisasterActionIds.Add(fdRule.ActionId);
                         LastEnemyActionId = fdRule.ActionId;
                         LastEnemyActionName = ResolveEnemySlotName(actor, fdRule.SlotIndex, fdRule.ActionId);
-                        totalTiamatDmg += ExecuteRetailEnemyAction(enemyIndex, memberIndex, fdRec);
+                        totalTiamatDmg += ExecuteRetailEnemyAction(enemyIndex, memberIndex, fdRec, actionRule: fdRule);
                         Turn = savedTurn;
                     }
                     if (_lastTiamatDisasterActionIds.Count > 0)
@@ -7133,7 +7181,7 @@ public sealed class Wild3Battle
                 LastEnemyActionName = ResolveEnemySlotName(actor, rule.SlotIndex, rule.ActionId);
                 if (GetActionRecord(rule.ActionId) is { } rec)
                 {
-                    int dealt = ExecuteRetailEnemyAction(enemyIndex, memberIndex, rec, allyEnemyTargetOverride);
+                    int dealt = ExecuteRetailEnemyAction(enemyIndex, memberIndex, rec, allyEnemyTargetOverride, rule);
                     AdvanceRetailBattleCountersAfterEnemyTurn(actor);
                     return dealt;
                 }
