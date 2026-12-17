@@ -5308,6 +5308,26 @@ public partial class BoundaryContracts : Node
                     throw new InvalidOperationException($"UseItemOutOfBattle Gear equip failed: {gearOut}");
                 if (wSysReload.HasCustomControllerBindings || wSysReload.ScreenOffsetX != 0 || wSysReload.ScreenOffsetY != 0)
                     throw new InvalidOperationException("Wild3World.Clear() did not reset ControllerCustomize/AdjustScreen.");
+
+                // Save v35 retail Camp Item Move (0x002E3390[2]) custom bag ordering
+                wSysReload.SetItemCount(Wild3ItemIds.HealBerry, 2);
+                wSysReload.SetItemCount(Wild3ItemIds.PotionBerry, 2);
+                wSysReload.SetItemCount(Wild3ItemIds.ReviveFruit, 2);
+                var beforeMove = wSysReload.GetSortedHeldItemIds(256);
+                if (beforeMove.Count < 3 || !wSysReload.MoveHeldItem(0, 2, 256) || !wSysReload.HasCustomItemOrder)
+                    throw new InvalidOperationException("MoveHeldItem did not swap held item order.");
+                var afterMove = wSysReload.GetSortedHeldItemIds(256);
+                if (afterMove[0] != beforeMove[2] || afterMove[2] != beforeMove[0])
+                    throw new InvalidOperationException($"MoveHeldItem order mismatch: expected [{beforeMove[2]}, ..., {beforeMove[0]}], got [{afterMove[0]}, ..., {afterMove[2]}].");
+                byte[] v35Bytes = wSysReload.SaveToBytes();
+                var wMoveReload = new Wild3World(256);
+                wMoveReload.LoadFromBytes(v35Bytes);
+                var reloadedMove = wMoveReload.GetSortedHeldItemIds(256);
+                if (!wMoveReload.HasCustomItemOrder || reloadedMove[0] != beforeMove[2] || reloadedMove[2] != beforeMove[0])
+                    throw new InvalidOperationException("Save v35 did not persist custom Camp Item Move order.");
+                wMoveReload.CycleItemSortPriority();
+                if (wMoveReload.HasCustomItemOrder)
+                    throw new InvalidOperationException("CycleItemSortPriority did not reset custom Move order.");
             }
 
             GD.Print("BOUNDARY_CONTRACTS_OK: the script libraries name no engine type; the interpreter runs, budgets, calls and faults with the script address; the scanner lists the opcodes a program uses");
