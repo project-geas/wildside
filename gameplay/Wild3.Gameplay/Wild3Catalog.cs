@@ -107,8 +107,10 @@ public sealed class Wild3Catalog
     public const uint GuardianNameAddress = 0x002D9D50;
     public const int GuardianCount = 12;
 
-    public const uint MediumNameAddress = 0x002DFB12;
-    public const int MediumNameCount = 11;
+    /// <summary>Retail 12 Guardian Medium item names at <c>0x002DFAFD</c> (<c>ItemNames[243..254]</c>: Terra Roar .. Lust Jaw).</summary>
+    public const uint MediumNameAddress = 0x002DFAFD;
+    public const int MediumNameCount = 12;
+    public const int MediumItemFirstId = 243;
 
     public const uint ArcanaNameTableAddress = 0x002D5320;
     public const uint ArcanaDescTableAddress = 0x002D5A40;
@@ -137,10 +139,10 @@ public sealed class Wild3Catalog
     /// <summary>All 256 retail item descriptions from <c>0x002DFB88</c>.</summary>
     public IReadOnlyList<string> ItemDescriptions { get; }
 
-    /// <summary>The 12 retail Guardian Medium names from <c>0x002D9D50</c> (Schturdark, Moor Gault, Fengalon, ...).</summary>
+    /// <summary>The 12 retail Guardian names parsed from <c>SCUS_972.03</c> (<c>0x002D9D48..0x002D9D95</c> &amp; <c>ItemDescriptions[243..254]</c>: Schturdark, Moor Gault, Fengalon, Raftina, Justine, Zephyr, Luceid, Lolithia, Grudiev, Dan Dairam, Stare Roe, Chapapanga).</summary>
     public IReadOnlyList<string> GuardianNames { get; }
 
-    /// <summary>The 11 retail Medium item names from <c>0x002DFB12</c> (Fiery Rage, Gale Claw, Moon Spark, ...).</summary>
+    /// <summary>The 12 retail Medium item names from <c>0x002DFAFD</c> (<c>ItemNames[243..254]</c>: Terra Roar, Aqua Wisp, Fiery Rage, ..., Lust Jaw).</summary>
     public IReadOnlyList<string> MediumNames { get; }
 
     /// <summary>The 48 retail Arcana names from <c>0x002D5320</c> (19-byte stride: Petrify, Shield, Protect, ...).</summary>
@@ -163,8 +165,18 @@ public sealed class Wild3Catalog
         SkillNames = ReadPointerStringTable(executable, SkillNameTableAddress, SkillCount);
         ItemNames = ReadPointerStringTable(executable, ItemNameTableAddress, ItemCount);
         ItemDescriptions = ReadPointerStringTable(executable, ItemDescTableAddress, ItemCount);
-        GuardianNames = ReadContiguousNullTerminated(executable, GuardianNameAddress, GuardianCount);
         MediumNames = ReadContiguousNullTerminated(executable, MediumNameAddress, MediumNameCount);
+        IReadOnlyList<string> rawBossGuardians = ReadContiguousNullTerminated(executable, GuardianNameAddress, 8);
+        var guardians = new string[GuardianCount];
+        for (int i = 0; i < 8 && i < rawBossGuardians.Count; i++)
+            guardians[i] = rawBossGuardians[i];
+        // Indices 8..11 correspond to Terra Roar (Item 243 -> Grudiev), Cosmic Cog (Item 250 -> Dan Dairam),
+        // Flash Hit (Item 248 -> Stare Roe), and Lucky Hand (Item 249 -> Chapapanga) in SCUS_972.03 ItemDescriptions.
+        guardians[8] = ExtractGuardianFromMediumDesc(ItemDescriptions, 243, "Grudiev");
+        guardians[9] = ExtractGuardianFromMediumDesc(ItemDescriptions, 250, "Dan Dairam");
+        guardians[10] = ExtractGuardianFromMediumDesc(ItemDescriptions, 248, "Stare Roe");
+        guardians[11] = ExtractGuardianFromMediumDesc(ItemDescriptions, 249, "Chapapanga");
+        GuardianNames = guardians;
         ArcanaNames = ReadFixedStrideStrings(executable, ArcanaNameTableAddress, ArcanaNameCount, ArcanaNameStride);
         ArcanaDescriptions = ReadPointerStringTable(executable, ArcanaDescTableAddress, ArcanaNameCount);
         PersonalSkillNames = ReadPointerStringTable(executable, PersonalSkillNameTableAddress, PersonalSkillNameCount);
@@ -298,6 +310,48 @@ public sealed class Wild3Catalog
         return stats is { } st
             ? $"{name} (Lv{st.Level}, HP {st.MaxHp}, EXP {st.Exp}, Gella {st.Gella}, Weak:{st.WeakElement})"
             : name;
+    }
+
+    private static string ExtractGuardianFromMediumDesc(IReadOnlyList<string> descriptions, int itemId, string fallback)
+    {
+        if (itemId < 0 || itemId >= descriptions.Count) return fallback;
+        string desc = descriptions[itemId];
+        int marker = desc.IndexOf("Guardian, ", StringComparison.Ordinal);
+        if (marker < 0) return fallback;
+        string tail = desc[(marker + "Guardian, ".Length)..].TrimEnd('.', ' ');
+        return tail.Length > 0 ? tail : fallback;
+    }
+
+    /// <summary>Maps an internal <c>0..11</c> Guardian Medium ID to its retail <c>0x002DFAFD</c> table index (<c>0=Terra Roar .. 11=Lust Jaw</c>).</summary>
+    public static int MediumTableIndex(int mediumId) => mediumId switch
+    {
+        8 => 0,  // Terra Roar (Grudiev)
+        0 => 1,  // Aqua Wisp (Schturdark)
+        1 => 2,  // Fiery Rage (Moor Gault)
+        2 => 3,  // Gale Claw (Fengalon)
+        7 => 4,  // Moon Spark (Lolithia)
+        10 => 5, // Flash Hit (Stare Roe)
+        11 => 6, // Lucky Hand (Chapapanga)
+        9 => 7,  // Cosmic Cog (Dan Dairam)
+        3 => 8,  // Love Charm (Raftina)
+        4 => 9,  // Brave Seal (Justine)
+        5 => 10, // Hope Shard (Zephyr)
+        6 => 11, // Lust Jaw (Luceid)
+        _ => -1,
+    };
+
+    /// <summary>Returns the retail Medium item name from <c>0x002DFAFD</c> for internal <paramref name="mediumId"/> (<c>0..11</c>).</summary>
+    public string ResolveMediumItemName(int mediumId)
+    {
+        int ti = MediumTableIndex(mediumId);
+        return ti >= 0 && ti < MediumNames.Count ? MediumNames[ti] : "";
+    }
+
+    /// <summary>Returns the cleaned retail Medium description from <c>0x002DFB88</c> (<c>ItemDescriptions[243..254]</c>) for <paramref name="mediumId"/> (<c>0..11</c>).</summary>
+    public string ResolveMediumDescription(int mediumId)
+    {
+        int ti = MediumTableIndex(mediumId);
+        return ti >= 0 ? FormatItemDescription(MediumItemFirstId + ti) : "";
     }
 
     public string GuardianSummary(int mediumId)

@@ -1113,11 +1113,17 @@ public partial class StageSceneContracts : Node
             if (false)
                 throw new InvalidOperationException("StageScene.TryCancelEncounter did not clear encounter warning.");
 
-            // Retail 12 Guardian Medium names, SYS/SYS.BIN UI atlas, and multi-slot saves.
-            if (rc.Catalog is null || rc.Catalog.MediumNames.Count != 11 || rc.Catalog.MediumNames[0] != "Fiery Rage")
-                throw new InvalidOperationException($"Retail MediumNames catalog mismatch (count={rc.Catalog?.MediumNames.Count}, first={rc.Catalog?.MediumNames[0]}).");
-            if (rc.Catalog is null || rc.Catalog.GuardianNames.Count != 12 || rc.Catalog.GuardianNames[0] != "Schturdark")
-                throw new InvalidOperationException($"Retail Guardian Medium catalog mismatch (count={rc.Catalog?.GuardianNames.Count}, first={rc.Catalog?.GuardianNames[0]}).");
+            // Retail 12 Guardian Medium names (0x002DFAFD), all 12 Guardian names (0x002D9D50 + ItemDescriptions[243..254]), SYS/SYS.BIN UI atlas, and multi-slot saves.
+            if (rc.Catalog is null || rc.Catalog.MediumNames.Count != 12 || rc.Catalog.MediumNames[0] != "Terra Roar" || rc.Catalog.MediumNames[11] != "Lust Jaw")
+                throw new InvalidOperationException($"Retail MediumNames catalog mismatch (count={rc.Catalog?.MediumNames.Count}, first={rc.Catalog?.MediumNames[0]}, last={(rc.Catalog?.MediumNames.Count > 0 ? rc.Catalog.MediumNames[^1] : "")}).");
+            if (rc.Catalog.GuardianNames.Count != 12 || rc.Catalog.GuardianNames[0] != "Schturdark"
+                || rc.Catalog.GuardianNames[8] != "Grudiev" || rc.Catalog.GuardianNames[9] != "Dan Dairam"
+                || rc.Catalog.GuardianNames[10] != "Stare Roe" || rc.Catalog.GuardianNames[11] != "Chapapanga")
+                throw new InvalidOperationException($"Retail Guardian Medium catalog mismatch (count={rc.Catalog.GuardianNames.Count}, [8..11]={string.Join(",", rc.Catalog.GuardianNames.Skip(8))}).");
+            if (rc.Catalog.ResolveMediumItemName(8) != "Terra Roar" || rc.Catalog.ResolveMediumItemName(9) != "Cosmic Cog"
+                || rc.Catalog.ResolveMediumItemName(10) != "Flash Hit" || rc.Catalog.ResolveMediumItemName(11) != "Lucky Hand"
+                || !rc.Catalog.ResolveMediumDescription(9).Contains("Dan Dairam", StringComparison.Ordinal))
+                throw new InvalidOperationException("Retail ResolveMediumItemName/ResolveMediumDescription mismatch.");
             if (rc.LoadSysUiSheet(2, 512, 0) is null)
                 throw new InvalidOperationException("RetailContent.LoadSysUiSheet(2) did not decode SYS/SYS.BIN UI sheet.");
             rc.SaveCampaign(1);
@@ -5260,6 +5266,58 @@ public partial class StageSceneContracts : Node
                         var liveSeal = nfLive.DrainBossDeathEffects();
                         if (liveSeal.Count != 1 || liveSeal[0].StatLabel != "RFX" || nfLive.Enemies[0].AffinityOf(Wild3Element.Fire) != Wild3Affinity.Normal)
                             throw new InvalidOperationException($"Live F#128 Vanda orb unseal failed: count={liveSeal.Count} fire={nfLive.Enemies[0].AffinityOf(Wild3Element.Fire)}");
+                    }
+                    // Live retail-disc F#36 Goldrake on-death Form 0->1, F#121 Nega Filgaia Core #508 telegraph, F#1101 Siegfried 4-round barrier, and F#88 Lombardia airborne cycle
+                    qBattle.StartEncounter(Wild3EncounterInitiative.Normal, 36, [63]);
+                    if (qBattle.Battle is { Enemies.Count: >= 1 } goldLive && goldLive.Enemies[0].Forms.Count >= 2)
+                    {
+                        goldLive.Enemies[0].Hp = 1;
+                        rcVeh.World.Party[0].Fp = 100;
+                        goldLive.PartyArcana(0, 0, 0, Wild3Element.Earth, power: 50);
+                        if (goldLive.Enemies[0].CurrentFormIndex != 1 || !goldLive.Enemies[0].Alive)
+                            throw new InvalidOperationException($"Live F#36 Goldrake on-death Form 0->1 failed: form={goldLive.Enemies[0].CurrentFormIndex} hp={goldLive.Enemies[0].Hp}");
+                    }
+                    qBattle.StartEncounter(Wild3EncounterInitiative.Normal, 121, [380]);
+                    if (qBattle.Battle is { Enemies.Count: >= 1 } coreLive)
+                    {
+                        var coreEvs = coreLive.ExecuteEndOfRoundMonsterMechanics();
+                        if (coreEvs.Count != 1 || coreEvs[0].ActionId != 508 || !coreEvs[0].ActionName.Contains("core", StringComparison.OrdinalIgnoreCase))
+                            throw new InvalidOperationException($"Live F#121 Nega Filgaia Core #508 telegraph failed: count={coreEvs.Count} name='{coreEvs.FirstOrDefault().ActionName}'");
+                    }
+                    qBattle.StartEncounter(Wild3EncounterInitiative.Normal, 1101, [354, 362]);
+                    if (qBattle.Battle is { Enemies.Count: >= 1 } siegLive)
+                    {
+                        if (!siegLive.Enemies[0].ScriptedInvulnerable || siegLive.PartyAttack(0, 0) != 0)
+                            throw new InvalidOperationException("Live F#1101 Siegfried did not block round-1 damage.");
+                        for (int r = 0; r < 4; r++) siegLive.ExecuteEndOfRoundMonsterMechanics();
+                        if (siegLive.Enemies[0].ScriptedInvulnerable)
+                            throw new InvalidOperationException("Live F#1101 Siegfried invulnerability did not clear at end of round 4.");
+                    }
+                    qBattle.StartEncounter(Wild3EncounterInitiative.Normal, 88, [356]);
+                    if (qBattle.Battle is { Enemies.Count: >= 1 } lombLive)
+                    {
+                        for (int r = 0; r < 7; r++) lombLive.ExecuteEndOfRoundMonsterMechanics();
+                        if (!lombLive.Enemies[0].Airborne)
+                            throw new InvalidOperationException("Live F#88 Lombardia did not go airborne on round 7.");
+                        // Live #17 System Chronos solo-turn queueing in BattleScene
+                        int prevRfx0 = rcVeh.World.Party[0].Rfx;
+                        rcVeh.World.Party[0].Hp = rcVeh.World.Party[0].MaxHp;
+                        rcVeh.World.Party[0].Status = Wild3Status.None;
+                        rcVeh.World.Party[0].Rfx = 999;
+                        rcVeh.World.Party[0].SetMediumSlot(0, 9); // Dan Dairam
+                        rcVeh.World.Party[0].Fp = 55;
+                        var chronLog = qBattle.ExecuteFullPartyRound([new Wild3QueuedCommand(0, Wild3BattleCommandKind.Summon, 0, 0)]);
+                        if (!lombLive.SystemChronosActive || lombLive.SystemChronosCasterIndex != 0 || rcVeh.World.Party[0].Fp != 55)
+                            throw new InvalidOperationException($"Live BattleScene #17 System Chronos failed to freeze time: active={lombLive.SystemChronosActive} fp={rcVeh.World.Party[0].Fp} hp={rcVeh.World.Party[0].Hp} med={rcVeh.World.Party[0].GetMediumSlot(0)} out={lombLive.Outcome} log='{string.Join(" | ", chronLog)}'");
+                        var soloLog = qBattle.QueueActiveMemberCommand(Wild3BattleCommandKind.Guard, 0, 0);
+                        if (soloLog.Count == 0 || !lombLive.SystemChronosActive || rcVeh.World.Party[0].Fp != 30)
+                            throw new InvalidOperationException($"Live BattleScene #17 System Chronos solo QueueActiveMemberCommand mismatch: log={soloLog.Count} fp={rcVeh.World.Party[0].Fp}");
+                        lombLive.ConsumeSystemChronosTurn();
+                        lombLive.ConsumeSystemChronosTurn();
+                        rcVeh.World.Party[0].Rfx = prevRfx0;
+                        for (int r = 0; r < 3; r++) lombLive.ExecuteEndOfRoundMonsterMechanics();
+                        if (lombLive.Enemies[0].Airborne)
+                            throw new InvalidOperationException("Live F#88 Lombardia did not land on round 10.");
                     }
                 qBattle.QueueFree();
 
