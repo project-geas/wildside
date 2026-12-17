@@ -46,6 +46,10 @@ public enum Wild3Affinity : byte
     Weak = 2,
     Null = 3,
     Absorb = 4,
+    /// <summary>Retail bit <c>0x10</c> (<c>SCUS_972.03 0x00201450</c> case 5): deals 0 damage and activates <c>+50%</c> outgoing damage (<c>9980(s0)</c>) for 3..6 turns.</summary>
+    Active50 = 5,
+    /// <summary>Retail bit <c>0x20</c> (<c>SCUS_972.03 0x00201450</c> case 6): deals 0 damage and activates <c>+100%</c> outgoing damage (<c>9981(s0)</c>) for 3..6 turns.</summary>
+    Active100 = 6,
 }
 
 /// <summary>Explicit per-element retail affinities for a monster (zero dictionaries).</summary>
@@ -92,6 +96,7 @@ public readonly record struct Wild3ElementAffinities(
         var res = new List<string>();
         var nul = new List<string>();
         var abs = new List<string>();
+        var act = new List<string>();
         ReadOnlySpan<Wild3Element> elems = [Wild3Element.Fire, Wild3Element.Ice, Wild3Element.Earth, Wild3Element.Wind, Wild3Element.Water, Wild3Element.Thunder, Wild3Element.Light, Wild3Element.Dark];
         foreach (Wild3Element e in elems)
         {
@@ -101,12 +106,15 @@ public readonly record struct Wild3ElementAffinities(
                 case Wild3Affinity.Resist: res.Add(ElemName(e)); break;
                 case Wild3Affinity.Null: nul.Add(ElemName(e)); break;
                 case Wild3Affinity.Absorb: abs.Add(ElemName(e)); break;
+                case Wild3Affinity.Active50:
+                case Wild3Affinity.Active100: act.Add(ElemName(e)); break;
             }
         }
-        var parts = new List<string>(4);
+        var parts = new List<string>(5);
         if (weak.Count > 0) parts.Add($"{Lbl(2, "Weakness")}:{string.Join(",", weak)}");
         if (res.Count > 0) parts.Add($"{Lbl(0, "Halved")}:{string.Join(",", res)}");
         if (nul.Count > 0) parts.Add($"{Lbl(1, "Resistant")}:{string.Join(",", nul)}");
+        if (act.Count > 0) parts.Add($"{Lbl(3, "Active")}:{string.Join(",", act)}");
         if (abs.Count > 0) parts.Add($"{Lbl(4, "Absorbed")}:{string.Join(",", abs)}");
         return string.Join("  ", parts);
     }
@@ -551,7 +559,8 @@ public sealed class Wild3MonsterArchive
         // each element's value is a set of bits, which the executable (0x201450) tests in this order: 32 and 16 (no
         // damage, with an effect), 8 absorb, 4 null, 2 resist, 1 weak
         static Wild3Affinity ToAffinity(ushort raw) =>
-            (raw & 0x30) != 0 ? Wild3Affinity.Null
+            (raw & 0x20) != 0 ? Wild3Affinity.Active100
+            : (raw & 0x10) != 0 ? Wild3Affinity.Active50
             : (raw & 8) != 0 ? Wild3Affinity.Absorb
             : (raw & 4) != 0 ? Wild3Affinity.Null
             : (raw & 2) != 0 ? Wild3Affinity.Resist
@@ -578,7 +587,7 @@ public sealed class Wild3MonsterArchive
         {
             Wild3Affinity a = aff.Of(elem);
             if (a == Wild3Affinity.Weak && weak == Wild3Element.None) weak = elem;
-            else if (a is Wild3Affinity.Resist or Wild3Affinity.Null or Wild3Affinity.Absorb && resist == Wild3Element.None) resist = elem;
+            else if (a is Wild3Affinity.Resist or Wild3Affinity.Null or Wild3Affinity.Absorb or Wild3Affinity.Active50 or Wild3Affinity.Active100 && resist == Wild3Element.None) resist = elem;
         }
 
         // SCUS_972.03 0x002082E4..0x00208638 & 0x0020B900: BTLMON.BIN sub-block 7 +0x66..+0x86 vulnerability table (0..100%)

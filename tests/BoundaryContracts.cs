@@ -7214,6 +7214,139 @@ public partial class BoundaryContracts : Node
                     throw new InvalidOperationException("Linear-corridor battle (BattleModeFlags & 0x1) must suppress post-battle treasure chest spawns.");
             }
 
+            // Retail Elemental Active affinity (BTLMON.BIN +0x48..+0x56 bits 0x10 Active50 +50% & 0x20 Active100 +100%, SCUS_972.03 0x00201450 / 0x00213670 / 0x00213BE8).
+            {
+                var aw = new Wild3World(256);
+                aw.Party.Clear();
+                aw.Party.Add(new Wild3PartyMember("Virginia", 20, 9999, 60, 10, 40) { Fp = 50 });
+                var eAct = new Wild3Enemy("Elemental", 5000, 120, 20, 0, 0, magic: 120, affinities: new Wild3ElementAffinities(Fire: Wild3Affinity.Active50, Thunder: Wild3Affinity.Active100));
+                var bAct = new Wild3Battle(10, aw, [eAct], randomSeed: 42);
+                int basePhys = bAct.EnemyAttack(0, 0);
+                aw.Party[0].Hp = 9999;
+
+                aw.Party[0].Fp = 100;
+                int hit50 = bAct.PartyArcana(0, 0, 25, Wild3Element.Fire);
+                if (hit50 != 0 || bAct.LastElementalAffinity != Wild3Affinity.Active50 || eAct.ActiveBoostTurns50 is < 3 or > 6 || !bAct.FormatEnemyStateTags(0).Contains("[ACTIVE+50%]", StringComparison.Ordinal))
+                    throw new InvalidOperationException($"Active50 hit mismatch: dmg={hit50} aff={bAct.LastElementalAffinity} turns={eAct.ActiveBoostTurns50} tags={bAct.FormatEnemyStateTags(0)}");
+                string retAff = eAct.FormatRetailAffinitySummary(["Halved", "Resistant", "Weakness", "Active", "Absorbed", "Earth", "Water", "Wind", "Fire", "Thunder", "Ice", "Light", "Dark"]);
+                if (!retAff.Contains("Active:Fire,Thunder", StringComparison.Ordinal))
+                    throw new InvalidOperationException($"FormatRetailAffinitySummary must group Active50/Active100 under Active: {retAff}");
+
+                // Active50 (+50%) and Active100 (+100%) boost outgoing enemy damage; ClearAllBuffs clears both.
+                var bBase = new Wild3Battle(10, aw, [new Wild3Enemy("E0", 5000, 120, 20, 0, 0, magic: 120)], randomSeed: 77);
+                var b50 = new Wild3Battle(10, aw, [new Wild3Enemy("E50", 5000, 120, 20, 0, 0, magic: 120) { ActiveBoostTurns50 = 3 }], randomSeed: 77);
+                var b100 = new Wild3Battle(10, aw, [new Wild3Enemy("E100", 5000, 120, 20, 0, 0, magic: 120) { ActiveBoostTurns100 = 3 }], randomSeed: 77);
+                aw.Party[0].Hp = 9999; aw.Party[0].Fp = 0; int d0 = bBase.EnemyMagicAttack(0, 0);
+                aw.Party[0].Hp = 9999; aw.Party[0].Fp = 0; int d50 = b50.EnemyMagicAttack(0, 0);
+                aw.Party[0].Hp = 9999; aw.Party[0].Fp = 0; int d100 = b100.EnemyMagicAttack(0, 0);
+                if (d0 <= 0 || d50 != d0 + d0 / 2 || d100 != d0 * 2)
+                    throw new InvalidOperationException($"Active50/Active100 damage scaling mismatch: d0={d0} d50={d50} d100={d100}");
+
+                aw.Party[0].Fp = 100;
+                int hit100 = bAct.PartyArcana(0, 0, 25, Wild3Element.Thunder);
+                if (hit100 != 0 || bAct.LastElementalAffinity != Wild3Affinity.Active100 || eAct.ActiveBoostTurns100 is < 3 or > 6 || !bAct.FormatEnemyStateTags(0).Contains("[ACTIVE+100%]", StringComparison.Ordinal))
+                    throw new InvalidOperationException($"Active100 hit mismatch: dmg={hit100} aff={bAct.LastElementalAffinity} turns={eAct.ActiveBoostTurns100}");
+                int t100Before = eAct.ActiveBoostTurns100;
+                bAct.TickEndOfRoundStatusDurations();
+                if (eAct.ActiveBoostTurns100 != t100Before - 1)
+                    throw new InvalidOperationException("TickEndOfRoundStatusDurations must decrement ActiveBoostTurns100.");
+                eAct.ClearAllBuffs();
+                if (eAct.ActiveBoostTurns50 != 0 || eAct.ActiveBoostTurns100 != 0 || eAct.HasAnyActiveBuff)
+                    throw new InvalidOperationException("ClearAllBuffs must clear ActiveBoostTurns50 and ActiveBoostTurns100.");
+            }
+
+            // Retail SCUS_972.03 battle status-ailment lifecycle: #10 Inoculation vs #11 Focus polarity (0x002065B8..0x002067E0),
+            // 5-stage Bronze countdown & stage-5 damage immunity / party Defeat (0x0020B784 / 0x00205A78 / 0x00200990 / 0x00210024),
+            // 0x00206B90 temporary status durations & natural recovery, 0x00154650 incapacitated turn-skip, and 0x00153F80 Confusion override.
+            {
+                var wi = new Wild3World(16);
+                wi.Party.Add(new Wild3PartyMember("Virginia", 20, 500, 80, 20, 40, 6) { Bullets = 6 });
+                wi.Party.Add(new Wild3PartyMember("Jet", 20, 500, 80, 20, 40, 6) { Bullets = 6 });
+                wi.Party[0].InoculationRank = 4;
+                wi.Party[1].FocusRank = 4;
+                var bi = new Wild3Battle(1, wi, [new Wild3Enemy("StatusTester", 5000, 40, 10, 0, 0)], randomSeed: 7);
+                if (bi.EnemyInflictStatus(0, 0, Wild3Status.Poison) || bi.EnemyInflictStatus(0, 0, Wild3Status.Disease)
+                    || bi.EnemyInflictStatus(0, 0, Wild3Status.Amnesia) || bi.EnemyInflictStatus(0, 0, Wild3Status.Misery))
+                    throw new InvalidOperationException("Inoculation rank 4 must block all 4 lingering statuses (Poison/Disease/Amnesia/Misery).");
+                if (!bi.EnemyInflictStatus(0, 0, Wild3Status.Sleep))
+                    throw new InvalidOperationException("Inoculation must not block battle-only Sleep (covered by #11 Focus).");
+                if (bi.EnemyInflictStatus(0, 1, Wild3Status.Sleep) || bi.EnemyInflictStatus(0, 1, Wild3Status.Paralysis)
+                    || bi.EnemyInflictStatus(0, 1, Wild3Status.Confusion) || bi.EnemyInflictStatus(0, 1, Wild3Status.Glass)
+                    || bi.EnemyInflictStatus(0, 1, Wild3Status.Bronze))
+                    throw new InvalidOperationException("Focus rank 4 must block all battle-only statuses (Sleep/Paralysis/Confusion/Glass/Bronze).");
+                if (!bi.EnemyInflictStatus(0, 1, Wild3Status.Amnesia))
+                    throw new InvalidOperationException("Focus must not block lingering Amnesia (covered by #10 Inoculation).");
+
+                var wb = new Wild3World(16);
+                wb.Party.Add(new Wild3PartyMember("Virginia", 20, 1000, 80, 0, 40, 6) { Bullets = 6 });
+                var bb = new Wild3Battle(1, wb, [new Wild3Enemy("Basilisk", 5000, 120, 10, 0, 0)], randomSeed: 3);
+                if (!bb.EnemyInflictStatus(0, 0, Wild3Status.Bronze) || bb.GetPartyBronzeStage(0) != 1 || bb.PartyBronzeCountdown(0) != 4
+                    || bb.IsPartyFullyBronzed(0) || !bb.CanPartyMemberAct(0))
+                    throw new InvalidOperationException($"Initial Bronze infliction must start at stage 1 (countdown 4, actionable): st={bb.GetPartyBronzeStage(0)} cd={bb.PartyBronzeCountdown(0)}.");
+                int stage1Dmg = bb.EnemyAttack(0, 0);
+                if (stage1Dmg <= 0)
+                    throw new InvalidOperationException($"Bronze stage 1 must still take damage before full petrification (got {stage1Dmg}).");
+                for (int round = 2; round <= 4; round++)
+                {
+                    bb.TickEndOfRoundStatusDurations();
+                    if (bb.GetPartyBronzeStage(0) != round || !bb.LastBronzeCountdownTicked || bb.Outcome != Wild3BattleOutcome.Ongoing)
+                        throw new InvalidOperationException($"Bronze countdown tick expected stage {round} and Ongoing, got stage={bb.GetPartyBronzeStage(0)} outcome={bb.Outcome}.");
+                }
+                bb.TickEndOfRoundStatusDurations();
+                if (bb.GetPartyBronzeStage(0) != 5 || !bb.IsPartyFullyBronzed(0) || bb.CanPartyMemberAct(0) || bb.Outcome != Wild3BattleOutcome.Defeat)
+                    throw new InvalidOperationException($"Bronze stage 5 on sole party member must trigger Defeat: stage={bb.GetPartyBronzeStage(0)} outcome={bb.Outcome}.");
+
+                var wb2 = new Wild3World(16);
+                wb2.Party.Add(new Wild3PartyMember("Virginia", 20, 1000, 80, 10, 40, 6) { Bullets = 6 });
+                wb2.Party.Add(new Wild3PartyMember("Jet", 20, 1000, 80, 10, 40, 6) { Bullets = 6 });
+                var bb2 = new Wild3Battle(1, wb2, [new Wild3Enemy("Basilisk", 5000, 150, 10, 0, 0)], randomSeed: 5);
+                for (int k = 0; k < 5; k++) bb2.EnemyInflictStatus(0, 0, Wild3Status.Bronze);
+                if (!bb2.IsPartyFullyBronzed(0) || bb2.Outcome != Wild3BattleOutcome.Ongoing)
+                    throw new InvalidOperationException("Bronze stage 5 on 1 of 2 living members must keep battle Ongoing.");
+                int dmgOnBronze5 = bb2.EnemyAttack(0, 0);
+                int magOnBronze5 = bb2.EnemyMagicAttack(0, 0, element: Wild3Element.Fire);
+                if (dmgOnBronze5 != 0 || magOnBronze5 != 0)
+                    throw new InvalidOperationException($"Fully Bronzed (stage 5) party member must take 0 damage, got phys={dmgOnBronze5} mag={magOnBronze5}.");
+                if (!bb2.TryInflictEnemyStatus(0, Wild3Status.Bronze) || bb2.Enemies[0].BronzeStage != 1 || !bb2.FormatEnemyStateTags(0).Contains("[BRZ:4]", StringComparison.Ordinal))
+                    throw new InvalidOperationException($"Enemy Bronze stage 1 must show [BRZ:4], got '{bb2.FormatEnemyStateTags(0)}'.");
+                for (int t = 0; t < 4; t++) bb2.TickEndOfRoundStatusDurations();
+                if (!bb2.Enemies[0].IsFullyBronzed || bb2.PartyAttack(1, 0) != 0)
+                    throw new InvalidOperationException("Fully Bronzed (stage 5) enemy must be immune to incoming damage.");
+
+                var wt = new Wild3World(16);
+                wt.Party.Add(new Wild3PartyMember("Virginia", 20, 1000, 80, 10, 40, 6) { Bullets = 6 });
+                wt.Party.Add(new Wild3PartyMember("Jet", 20, 1000, 80, 10, 40, 6) { Bullets = 6 });
+                var bt = new Wild3Battle(1, wt, [new Wild3Enemy("SandDummy", 5000, 5, 0, 0, 0)], randomSeed: 11);
+                if (!bt.EnemyInflictStatus(0, 0, Wild3Status.Glass) || bt.CanPartyMemberAct(0))
+                    throw new InvalidOperationException("Glassed Drifter must not be able to act.");
+                int bulletsBeforeSkip = wt.Party[0].Bullets;
+                var skipLog = bt.ExecuteQueuedRound([new Wild3QueuedCommand(0, Wild3BattleCommandKind.Attack, 0), new Wild3QueuedCommand(1, Wild3BattleCommandKind.Guard, 0)]);
+                if (wt.Party[0].Bullets != bulletsBeforeSkip || !skipLog.Any(l => l.Contains("cannot act", StringComparison.Ordinal)))
+                    throw new InvalidOperationException($"ExecuteQueuedRound must skip Glassed Drifter without spending bullets: log={string.Join(" | ", skipLog)}");
+                if (!wt.Party[0].Status.HasFlag(Wild3Status.Glass))
+                    throw new InvalidOperationException("Glass should remain active after only 1 end-of-round tick.");
+                bt.TickEndOfRoundStatusDurations();
+                if (wt.Party[0].Status.HasFlag(Wild3Status.Glass) || !bt.CanPartyMemberAct(0))
+                    throw new InvalidOperationException("Glass must recover naturally after 2 end-of-round ticks.");
+
+                if (!bt.EnemyInflictStatus(0, 0, Wild3Status.Sleep))
+                    throw new InvalidOperationException("EnemyInflictStatus(Sleep) failed.");
+                bool wokeNaturally = false;
+                for (int r = 1; r <= 6; r++)
+                {
+                    bt.TickEndOfRoundStatusDurations();
+                    if (!wt.Party[0].Status.HasFlag(Wild3Status.Sleep)) { wokeNaturally = true; break; }
+                }
+                if (!wokeNaturally)
+                    throw new InvalidOperationException("Sleep must recover naturally within 3..6 rounds.");
+
+                if (!bt.EnemyInflictStatus(0, 1, Wild3Status.Confusion))
+                    throw new InvalidOperationException("EnemyInflictStatus(Confusion) failed.");
+                Wild3ConfusedTurnResult confRes = bt.ExecuteConfusedPartyTurn(1);
+                if (!confRes.Executed || !confRes.Summary.Contains("(Confused)", StringComparison.Ordinal))
+                    throw new InvalidOperationException($"ExecuteConfusedPartyTurn did not run retail Confusion action: {confRes}");
+            }
+
             GD.Print("BOUNDARY_CONTRACTS_OK: the script libraries name no engine type; the interpreter runs, budgets, calls and faults with the script address; the scanner lists the opcodes a program uses");
             GetTree().Quit(0);
         }

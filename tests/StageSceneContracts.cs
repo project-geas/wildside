@@ -5552,6 +5552,23 @@ public partial class StageSceneContracts : Node
                 qBattle.StartEncounter(Wild3EncounterInitiative.Normal, 32, [351, 331, 348]);
                 if (qBattle.Battle is null || !qBattle.Battle.IsLinearCorridorBattle || !qBattle.SkipsBattleTransition)
                     throw new InvalidOperationException("BattleScene F#32 Opening Train must set IsLinearCorridorBattle=true and SkipsBattleTransition=true.");
+                // Live BattleScene retail status-ailment lifecycle & Elemental Active affinity checks.
+                rcVeh.World.Party[0].Hp = rcVeh.World.Party[0].MaxHp = 500;
+                rcVeh.World.Party[1].Hp = rcVeh.World.Party[1].MaxHp = 500;
+                rcVeh.World.Party[0].Status = Wild3Status.None;
+                rcVeh.World.Party[1].Status = Wild3Status.None;
+                qBattle.StartEncounter(Wild3EncounterInitiative.Normal, 10, [10]);
+                await Frames(1);
+                if (qBattle.Battle is not { } stBtl || stBtl.Enemies.Count == 0 || stBtl.Enemies[0].AffinityOf(Wild3Element.Thunder) != Wild3Affinity.Active100)
+                    throw new InvalidOperationException("BattleScene M#10 must decode retail Thunder Active100 affinity.");
+                stBtl.EnemyInflictStatus(0, 0, Wild3Status.Bronze);
+                if (stBtl.PartyBronzeCountdown(0) != 4 || !stBtl.CanPartyMemberAct(0))
+                    throw new InvalidOperationException("Live BattleScene Bronze stage 1 must remain actionable with countdown 4.");
+                stBtl.EnemyInflictStatus(0, 1, Wild3Status.Sleep);
+                if (stBtl.CanPartyMemberAct(1))
+                    throw new InvalidOperationException("Sleeping party member must not be actionable in BattleScene.");
+                rcVeh.World.Party[0].Status = Wild3Status.None;
+                rcVeh.World.Party[1].Status = Wild3Status.None;
                 qBattle.QueueFree();
 
                 RemoveChild(exScene);

@@ -4132,9 +4132,9 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                     CounterAttack($"{actor.Name} summons {gName} (+{sumDmg} total party HP)!");
                     AdvanceMember();
                 }
-                else if (sumDmg <= 0 && battle.LastElementalAffinity is Wild3Affinity.Null or Wild3Affinity.Absorb)
+                else if (sumDmg <= 0 && battle.LastElementalAffinity is Wild3Affinity.Null or Wild3Affinity.Absorb or Wild3Affinity.Active50 or Wild3Affinity.Active100)
                 {
-                    string affTxt = battle.LastElementalAffinity == Wild3Affinity.Absorb ? "ABSORBED!" : "IMMUNE!";
+                    string affTxt = battle.LastElementalAffinity == Wild3Affinity.Absorb ? "ABSORBED!" : battle.LastElementalAffinity is Wild3Affinity.Active50 or Wild3Affinity.Active100 ? "ACTIVE!" : "IMMUNE!";
                     ShowDamagePopup($"{gName.ToUpperInvariant()} {affTxt}", new Color(0.65f, 0.72f, 0.85f));
                     TriggerGuardianSummonFx(gName, medId, 0);
                     PlayBattleSfx(0);
@@ -4201,9 +4201,9 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                 int arcDmg = useExtension
                     ? battle.PartyExtension(_activeMember, 50)
                     : battle.PartyArcana(_activeMember, _selectedEnemy, 25);
-                if (arcDmg <= 0 && battle.LastElementalAffinity is Wild3Affinity.Null or Wild3Affinity.Absorb)
+                if (arcDmg <= 0 && battle.LastElementalAffinity is Wild3Affinity.Null or Wild3Affinity.Absorb or Wild3Affinity.Active50 or Wild3Affinity.Active100)
                 {
-                    string affTxt = battle.LastElementalAffinity == Wild3Affinity.Absorb ? "ABSORBED!" : "IMMUNE!";
+                    string affTxt = battle.LastElementalAffinity == Wild3Affinity.Absorb ? "ABSORBED!" : battle.LastElementalAffinity is Wild3Affinity.Active50 or Wild3Affinity.Active100 ? "ACTIVE!" : "IMMUNE!";
                     ShowDamagePopup(affTxt, new Color(0.65f, 0.72f, 0.85f));
                     PlayBattleSfx(0);
                     CounterAttack($"{actor.Name}'s Arcana was {affTxt}");
@@ -6851,9 +6851,9 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                             PlayBattleSfx(1);
                             _logLabel.Text = $"{actor.Name} summons {gName} (+{dmg} total party HP)!";
                         }
-                        else if (dmg <= 0 && battle.LastElementalAffinity is Wild3Affinity.Null or Wild3Affinity.Absorb)
+                        else if (dmg <= 0 && battle.LastElementalAffinity is Wild3Affinity.Null or Wild3Affinity.Absorb or Wild3Affinity.Active50 or Wild3Affinity.Active100)
                         {
-                            string affTxt = battle.LastElementalAffinity == Wild3Affinity.Absorb ? "ABSORBED!" : "IMMUNE!";
+                            string affTxt = battle.LastElementalAffinity == Wild3Affinity.Absorb ? "ABSORBED!" : battle.LastElementalAffinity is Wild3Affinity.Active50 or Wild3Affinity.Active100 ? "ACTIVE!" : "IMMUNE!";
                             ShowProjectedPopup($"{gName.ToUpperInvariant()} {affTxt}", new Color(0.65f, 0.72f, 0.85f), tPos);
                             PlayBattleSfx(0);
                             _logLabel.Text = $"{actor.Name} summons {gName} — {affTxt}";
@@ -7046,9 +7046,10 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                         if (amt > 0) TriggerEnemyHitFx(tgt, amt, battle.LastElementalAffinity == Wild3Affinity.Weak, $"{actor.Name} invokes Mystic {itemLabel} for {amt} total damage!");
                         else
                         {
-                            string affTxt = battle.LastElementalAffinity == Wild3Affinity.Absorb ? "ABSORBED!" : "NO EFFECT!";
-                            ShowProjectedPopup(affTxt, new Color(0.65f, 0.72f, 0.85f), tPos);
-                            _logLabel.Text = $"{actor.Name}'s Mystic {itemLabel} — {affTxt}";
+                            bool isAct = battle.LastElementalAffinity is Wild3Affinity.Active50 or Wild3Affinity.Active100;
+                            string affTxt = battle.LastElementalAffinity == Wild3Affinity.Absorb ? "ABSORBED!" : isAct ? "ACTIVE!" : "NO EFFECT!";
+                            ShowProjectedPopup(affTxt, isAct ? new Color(1f, 0.72f, 0.25f) : new Color(0.65f, 0.72f, 0.85f), tPos);
+                            _logLabel.Text = isAct && tgt >= 0 && tgt < battle.Enemies.Count ? $"{battle.Enemies[tgt].Name}{RetailBattleCombatMessage(19, "'s ability surged!")}" : $"{actor.Name}'s Mystic {itemLabel} — {affTxt}";
                         }
                     }
                     else if (amt <= 0)
@@ -7171,10 +7172,11 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                         if (gemDmg > 0) TriggerEnemyHitFx(tgt, gemDmg, battle.LastElementalAffinity == Wild3Affinity.Weak, $"{actor.Name} threw a {gemElem} Gem for {gemDmg}!");
                         else
                         {
-                            string affTxt = battle.LastElementalAffinity == Wild3Affinity.Absorb ? "ABSORBED!" : "NO EFFECT!";
-                            ShowProjectedPopup(affTxt, new Color(0.65f, 0.72f, 0.85f), tPos);
+                            bool isAct = battle.LastElementalAffinity is Wild3Affinity.Active50 or Wild3Affinity.Active100;
+                            string affTxt = battle.LastElementalAffinity == Wild3Affinity.Absorb ? "ABSORBED!" : isAct ? "ACTIVE!" : "NO EFFECT!";
+                            ShowProjectedPopup(affTxt, isAct ? new Color(1f, 0.72f, 0.25f) : new Color(0.65f, 0.72f, 0.85f), tPos);
                             PlayBattleSfx(0);
-                            _logLabel.Text = $"{actor.Name}'s {gemElem} Gem was {affTxt}";
+                            _logLabel.Text = isAct && tgt >= 0 && tgt < battle.Enemies.Count ? $"{battle.Enemies[tgt].Name}{RetailBattleCombatMessage(19, "'s ability surged!")}" : $"{actor.Name}'s {gemElem} Gem was {affTxt}";
                         }
                     }
                     else if (step.Param == Wild3ItemIds.TeleportOrb)

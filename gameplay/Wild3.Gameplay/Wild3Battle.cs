@@ -317,6 +317,7 @@ public sealed class Wild3Enemy(
         var res = new List<string>();
         var nul = new List<string>();
         var abs = new List<string>();
+        var act = new List<string>();
         ReadOnlySpan<Wild3Element> elems = [Wild3Element.Fire, Wild3Element.Ice, Wild3Element.Earth, Wild3Element.Wind, Wild3Element.Water, Wild3Element.Thunder, Wild3Element.Light, Wild3Element.Dark];
         foreach (Wild3Element e in elems)
         {
@@ -326,12 +327,15 @@ public sealed class Wild3Enemy(
                 case Wild3Affinity.Resist: res.Add(e.ToString()); break;
                 case Wild3Affinity.Null: nul.Add(e.ToString()); break;
                 case Wild3Affinity.Absorb: abs.Add(e.ToString()); break;
+                case Wild3Affinity.Active50:
+                case Wild3Affinity.Active100: act.Add(e.ToString()); break;
             }
         }
         var parts = new List<string>();
         if (weak.Count > 0) parts.Add("W:" + string.Join(",", weak));
         if (res.Count > 0) parts.Add("R:" + string.Join(",", res));
         if (nul.Count > 0) parts.Add("N:" + string.Join(",", nul));
+        if (act.Count > 0) parts.Add("A+:" + string.Join(",", act));
         if (abs.Count > 0) parts.Add("A:" + string.Join(",", abs));
         return string.Join("  ", parts);
     }
@@ -356,6 +360,7 @@ public sealed class Wild3Enemy(
         var res = new List<string>();
         var nul = new List<string>();
         var abs = new List<string>();
+        var act = new List<string>();
         ReadOnlySpan<Wild3Element> elems = [Wild3Element.Fire, Wild3Element.Ice, Wild3Element.Earth, Wild3Element.Wind, Wild3Element.Water, Wild3Element.Thunder, Wild3Element.Light, Wild3Element.Dark];
         foreach (Wild3Element e in elems)
         {
@@ -365,12 +370,15 @@ public sealed class Wild3Enemy(
                 case Wild3Affinity.Resist: res.Add(ElemName(e)); break;
                 case Wild3Affinity.Null: nul.Add(ElemName(e)); break;
                 case Wild3Affinity.Absorb: abs.Add(ElemName(e)); break;
+                case Wild3Affinity.Active50:
+                case Wild3Affinity.Active100: act.Add(ElemName(e)); break;
             }
         }
-        var parts = new List<string>(4);
+        var parts = new List<string>(5);
         if (weak.Count > 0) parts.Add($"{Lbl(2, "Weakness")}:{string.Join(",", weak)}");
         if (res.Count > 0) parts.Add($"{Lbl(0, "Halved")}:{string.Join(",", res)}");
         if (nul.Count > 0) parts.Add($"{Lbl(1, "Resistant")}:{string.Join(",", nul)}");
+        if (act.Count > 0) parts.Add($"{Lbl(3, "Active")}:{string.Join(",", act)}");
         if (abs.Count > 0) parts.Add($"{Lbl(4, "Absorbed")}:{string.Join(",", abs)}");
         return string.Join("  ", parts);
     }
@@ -405,7 +413,11 @@ public sealed class Wild3Enemy(
     public int EffectiveAim => AimHalved ? Aim / 2 : (AimBoosted ? Aim * 3 / 2 : Aim);
     public int EffectiveEva => Airborne ? 999 : (EvaHalved ? Eva / 2 : (EvaBoosted ? Eva * 2 : Eva));
     public int EffectiveReflex => SpeedHalved ? Reflex / 2 : (SpeedBoosted ? Reflex * 3 / 2 : Reflex);
-    public bool HasAnyActiveBuff => Charged || Countering || DefenseBoosted || MagicBoosted || MagicDefenseBoosted || EvaBoosted || SpeedBoosted || AimBoosted || Reflecting;
+    /// <summary>Remaining rounds of retail Elemental Active +50% damage boost (<c>SCUS_972.03 0x00213688 / 0x00213BE8</c>, combatant byte <c>+9980</c>).</summary>
+    public int ActiveBoostTurns50 { get; set; }
+    /// <summary>Remaining rounds of retail Elemental Active +100% damage boost (<c>SCUS_972.03 0x002136B8 / 0x00213C1C</c>, combatant byte <c>+9981</c>).</summary>
+    public int ActiveBoostTurns100 { get; set; }
+    public bool HasAnyActiveBuff => Charged || Countering || DefenseBoosted || MagicBoosted || MagicDefenseBoosted || EvaBoosted || SpeedBoosted || AimBoosted || Reflecting || ActiveBoostTurns50 > 0 || ActiveBoostTurns100 > 0;
     public void ClearAllBuffs()
     {
         Charged = false;
@@ -417,6 +429,8 @@ public sealed class Wild3Enemy(
         SpeedBoosted = false;
         AimBoosted = false;
         Reflecting = false;
+        ActiveBoostTurns50 = 0;
+        ActiveBoostTurns100 = 0;
     }
 
     /// <summary>Mirrors target Drifter combat stats onto this enemy (<c>#580 Install Data</c>, <c>M#135 Doppelganger</c>).</summary>
@@ -907,6 +921,8 @@ public sealed class Wild3Battle
             { e.Status &= ~Wild3Status.Sleep; events.Add($"{e.Name} woke up!"); }
             if (e.Status.HasFlag(Wild3Status.Glass) && e.GlassTurns > 0 && --e.GlassTurns <= 0)
             { e.Status &= ~Wild3Status.Glass; events.Add($"{e.Name} recovered from Glass!"); }
+            if (e.ActiveBoostTurns50 > 0) e.ActiveBoostTurns50--;
+            if (e.ActiveBoostTurns100 > 0) e.ActiveBoostTurns100--;
             if (e.Status.HasFlag(Wild3Status.Bronze) && e.BronzeStage is >= 1 and < 5)
             {
                 e.BronzeStage = Math.Min(5, e.BronzeStage + 1);
@@ -2577,6 +2593,8 @@ public sealed class Wild3Battle
         {
             score += target.AffinityOf(e) switch
             {
+                Wild3Affinity.Active100 => 4,
+                Wild3Affinity.Active50 => 3,
                 Wild3Affinity.Absorb => 3,
                 Wild3Affinity.Null => 3,
                 Wild3Affinity.Resist => 2,
@@ -2630,6 +2648,8 @@ public sealed class Wild3Battle
                 case Wild3Affinity.Weak: chance += 10; break;
                 case Wild3Affinity.Resist:
                 case Wild3Affinity.Null:
+                case Wild3Affinity.Active50:
+                case Wild3Affinity.Active100:
                 case Wild3Affinity.Absorb: chance -= 5; break;
             }
         }
@@ -3340,6 +3360,26 @@ public sealed class Wild3Battle
         return PartyHealEnemy(memberIndex, enemyIndex, amount, fpCost: 0, isRevive: itemId is Wild3ItemIds.ReviveFruit or Wild3ItemIds.Ambrosia);
     }
 
+    /// <summary>Retail Elemental Active duration roll (<c>SCUS_972.03 0x00206A80</c>): 3..6 turns based on Luck tier (default neutral tier 2).</summary>
+    private int RollRetailActiveBoostTurns(int luckTier = 2)
+    {
+        int shift = luckTier - 2;
+        if (_random.Next(10) < 2 - shift) return 3;
+        if (_random.Next(10) < 4 - shift) return 4;
+        if (_random.Next(10) < 6 - shift) return 5;
+        return 6;
+    }
+
+    /// <summary>Applies retail Elemental Active +50% (<c>+9980</c>) and +100% (<c>+9981</c>) outgoing damage bonuses (<c>SCUS_972.03 0x00213BE8..0x00213C2C</c>, <c>0x00216844..0x00216890</c>).</summary>
+    private static int ApplyEnemyActiveBoost(Wild3Enemy actor, int baseDamage)
+    {
+        if (baseDamage <= 0) return baseDamage;
+        int bonus = 0;
+        if (actor.ActiveBoostTurns50 > 0) bonus += baseDamage / 2;
+        if (actor.ActiveBoostTurns100 > 0) bonus += baseDamage;
+        return baseDamage + bonus;
+    }
+
     private int ApplyElementalHit(int baseDamage, Wild3Element element, Wild3Enemy target, int weaknessRank = 0, bool wakeSleep = false, bool isMagic = true)
     {
         if (target.ScriptedInvulnerable || target.Airborne) return 0;
@@ -3356,6 +3396,16 @@ public sealed class Wild3Battle
             case Wild3Affinity.Null:
                 ApplyRetailBossPerHitOnEnemy(enemyIdx, target, 0, isMagic, element);
                 return 0;
+            case Wild3Affinity.Active50:
+            case Wild3Affinity.Active100:
+            {
+                int turns = RollRetailActiveBoostTurns();
+                if (aff == Wild3Affinity.Active100) target.ActiveBoostTurns100 = turns;
+                else target.ActiveBoostTurns50 = turns;
+                _log.Add($"{target.Name}'s ability surged!");
+                ApplyRetailBossPerHitOnEnemy(enemyIdx, target, 0, isMagic, element);
+                return 0;
+            }
             case Wild3Affinity.Absorb:
             {
                 if (!target.Status.HasFlag(Wild3Status.Disease))
@@ -4095,6 +4145,8 @@ public sealed class Wild3Battle
                     Wild3Affinity.Resist => 0,
                     Wild3Affinity.Null => -2,
                     Wild3Affinity.Absorb => -3,
+                    Wild3Affinity.Active50 => -3,
+                    Wild3Affinity.Active100 => -4,
                     _ => 0,
                 };
             }
@@ -4259,7 +4311,7 @@ public sealed class Wild3Battle
         {
             Wild3Affinity aff = target.AffinityOf(el);
             if (aff == Wild3Affinity.Weak) chance += 10;
-            else if (aff is Wild3Affinity.Resist or Wild3Affinity.Null or Wild3Affinity.Absorb) chance -= 5;
+            else if (aff is Wild3Affinity.Resist or Wild3Affinity.Null or Wild3Affinity.Absorb or Wild3Affinity.Active50 or Wild3Affinity.Active100) chance -= 5;
         }
         return Math.Clamp(chance, 0, 100);
     }
@@ -4827,6 +4879,7 @@ public sealed class Wild3Battle
         int mPhys = (PartyShielded ? 12 : 16) - (guarding || fullGuard ? 4 : 0);
         int atkPower = actionPower is > 0 ? actionPower.Value : AttackPower;
         int damage = Math.Max(0, atk * atkPower * mPhys / 16 - effDef) * (80 + _random.Next(40)) / 100;
+        damage = ApplyEnemyActiveBoost(actor, damage);
         // SCUS_972.03 0x0021327C..0x002132B8: incoming damage reduced by 100 / (100 + target.FP)
         damage = RetailFpDamageReduction(damage, target.Fp);
         if (target.BackRow) damage = Math.Max(0, damage * 3 / 4);
@@ -4946,6 +4999,7 @@ public sealed class Wild3Battle
         int mMag = (PartyProtected ? 12 : 16) - (guarding || fullGuard ? 4 : 0);
         int magPower = actionPower is > 0 ? actionPower.Value : ArcanaPower;
         int damage = Math.Max(0, (power * magPower * mMag / 16 - effMgr) * 3 / 4) * (80 + _random.Next(40)) / 100;
+        damage = ApplyEnemyActiveBoost(actor, damage);
         if (ZoneBoostsElement(element)) damage = damage * 3 / 2;
         // SCUS_972.03 0x0021327C..0x002132B8: incoming damage reduced by 100 / (100 + target.FP)
         damage = RetailFpDamageReduction(damage, target.Fp);
@@ -5562,6 +5616,13 @@ public sealed class Wild3Battle
                         if (!other.Alive || other.Airborne || other.ScriptedInvulnerable) continue;
                         Wild3Affinity aff = elem != Wild3Element.None ? other.Affinities.Of(elem) : Wild3Affinity.Normal;
                         if (aff == Wild3Affinity.Null) continue;
+                        if (aff is Wild3Affinity.Active50 or Wild3Affinity.Active100)
+                        {
+                            int turns = RollRetailActiveBoostTurns();
+                            if (aff == Wild3Affinity.Active100) other.ActiveBoostTurns100 = turns;
+                            else other.ActiveBoostTurns50 = turns;
+                            continue;
+                        }
                         int def = isMagic ? other.EffectiveMagicDefense : other.EffectiveDefense;
                         int dmg = Math.Max(1, rawBase - def / 2);
                         if (aff == Wild3Affinity.Weak) dmg *= 2;
@@ -7503,6 +7564,7 @@ public sealed class Wild3Battle
             bool guarding = !fullGuard && _guarding.Remove(i);
             int mPhys = (PartyShielded ? 12 : 16) - (guarding || fullGuard ? 4 : 0);
             int dmg = Math.Max(0, atk * AttackPower * mPhys / 16 - effDef) * 3 / 4 * (80 + _random.Next(40)) / 100;
+            dmg = ApplyEnemyActiveBoost(actor, dmg);
             dmg = RetailFpDamageReduction(dmg, target.Fp);
             if (target.BackRow) dmg = Math.Max(0, dmg * 3 / 4);
             if (target.Status.HasFlag(Wild3Status.Glass)) dmg *= 2;
@@ -8525,9 +8587,9 @@ public sealed class Wild3Battle
             case Wild3ArcanaKind.DarkMatter:
             {
                 int dmg = PartyArcana(memberIndex, enemyIndex, fpCost, spell.Element, spellPower);
-                if (dmg <= 0 && LastElementalAffinity is Wild3Affinity.Null or Wild3Affinity.Absorb)
+                if (dmg <= 0 && LastElementalAffinity is Wild3Affinity.Null or Wild3Affinity.Absorb or Wild3Affinity.Active50 or Wild3Affinity.Active100)
                 {
-                    string aff = LastElementalAffinity == Wild3Affinity.Absorb ? "ABSORBED!" : "IMMUNE!";
+                    string aff = LastElementalAffinity == Wild3Affinity.Absorb ? "ABSORBED!" : LastElementalAffinity is Wild3Affinity.Active50 or Wild3Affinity.Active100 ? "ACTIVE!" : "IMMUNE!";
                     return new Wild3ArcanaOutcome(true, 0, false, $"{actor.Name}'s {spell.Name} was {aff}");
                 }
                 if (LastPartyArcanaReflectedDamage > 0)
@@ -8667,7 +8729,7 @@ public sealed class Wild3Battle
             {
                 int dmg = PartyRandomizerArcana(memberIndex, enemyIndex, fpCost);
                 string rSum = LastRandomizerArcanaSummary.Length > 0 ? LastRandomizerArcanaSummary : $"{actor.Name} casts {spell.Name} for {dmg}!";
-                return dmg > 0 || LastRandomizerArcanaKind.HasValue || LastElementalAffinity is Wild3Affinity.Null or Wild3Affinity.Absorb
+                return dmg > 0 || LastRandomizerArcanaKind.HasValue || LastElementalAffinity is Wild3Affinity.Null or Wild3Affinity.Absorb or Wild3Affinity.Active50 or Wild3Affinity.Active100
                     ? new Wild3ArcanaOutcome(true, dmg, false, rSum)
                     : new Wild3ArcanaOutcome(false, 0, false, $"{actor.Name} needs {fpCost} FP for {spell.Name}!");
             }
@@ -8846,9 +8908,9 @@ public sealed class Wild3Battle
                 actor.Fp -= totalExtCost;
                 Turn = turnBefore + 1;
                 LastElementalAffinity = bestAff;
-                if (totalDmg <= 0 && bestAff is Wild3Affinity.Null or Wild3Affinity.Absorb)
+                if (totalDmg <= 0 && bestAff is Wild3Affinity.Null or Wild3Affinity.Absorb or Wild3Affinity.Active50 or Wild3Affinity.Active100)
                 {
-                    string aff = bestAff == Wild3Affinity.Absorb ? "ABSORBED!" : "IMMUNE!";
+                    string aff = bestAff == Wild3Affinity.Absorb ? "ABSORBED!" : bestAff is Wild3Affinity.Active50 or Wild3Affinity.Active100 ? "ACTIVE!" : "IMMUNE!";
                     return new Wild3ArcanaOutcome(true, 0, false, $"{actor.Name}'s Extension {spell.Name} was {aff}");
                 }
                 string affTag = bestAff == Wild3Affinity.Weak ? " WEAK!" : bestAff == Wild3Affinity.Resist ? " RESIST" : "";
@@ -9024,7 +9086,7 @@ public sealed class Wild3Battle
                         Wild3ArcanaKind.DarkLuceid => PartyDarkLuceid(memberIndex, ei, fpCost: 0),
                         _ => 0,
                     };
-                    if (d > 0 || LastElementalAffinity is Wild3Affinity.Null or Wild3Affinity.Absorb)
+                    if (d > 0 || LastElementalAffinity is Wild3Affinity.Null or Wild3Affinity.Absorb or Wild3Affinity.Active50 or Wild3Affinity.Active100)
                     {
                         totalDmg += d;
                         hits++;
@@ -9364,6 +9426,8 @@ public sealed class Wild3Battle
         Wild3Enemy e = Enemies[enemyIndex];
         if (!e.Alive) return "";
         System.Text.StringBuilder sb = new();
+        if (e.ActiveBoostTurns100 > 0) sb.Append(" [ACTIVE+100%]");
+        else if (e.ActiveBoostTurns50 > 0) sb.Append(" [ACTIVE+50%]");
         if (e.Charged) sb.Append(" [CHARGED!]");
         else if (e.Enraged) sb.Append(" [ENRAGED]");
         if (e.Countering) sb.Append(" [COUNTER]");
@@ -10181,7 +10245,7 @@ public sealed class Wild3Battle
                 {
                     if (Enemies[e].Hp <= 0) continue;
                     Wild3Affinity aff = sp.Element != Wild3Element.None ? Enemies[e].AffinityOf(sp.Element) : Wild3Affinity.Normal;
-                    if (aff is Wild3Affinity.Null or Wild3Affinity.Absorb) continue;
+                    if (aff is Wild3Affinity.Null or Wild3Affinity.Absorb or Wild3Affinity.Active50 or Wild3Affinity.Active100) continue;
                     int score = aff switch
                     {
                         Wild3Affinity.Weak => 100,
