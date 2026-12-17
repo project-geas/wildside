@@ -870,6 +870,46 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
         return desc.Length > 0 ? desc : fallback;
     }
 
+    private string RetailBattleStatEffectMessage(int index, string fallback, params string[] args)
+    {
+        if (_content?.Executable is { } exe)
+        {
+            string msg = exe.FormatBattleStatEffectMessage(index, args);
+            if (msg.Length > 0) return msg;
+        }
+        return fallback;
+    }
+
+    private string RetailBattleBarrierMessage(int index, string fallback) =>
+        _content?.Executable is { BattleBarrierMessages: { } msgs } && index >= 0 && index < msgs.Count && msgs[index].Length > 0
+            ? msgs[index] : fallback;
+
+    private string FormatRetailArcanaSummary(Wild3PartyMember actor, Wild3ArcanaSpell spell, Wild3ArcanaOutcome res, int enemyIndex, int allyIndex)
+    {
+        if (!res.Succeeded) return res.Summary;
+        string allyName = allyIndex >= 0 && allyIndex < _content.World.Party.Count ? _content.World.Party[allyIndex].Name : actor.Name;
+        string enemyName = Battle is { } b && enemyIndex >= 0 && enemyIndex < b.Enemies.Count ? b.Enemies[enemyIndex].Name : "Enemy";
+        return spell.Kind switch
+        {
+            Wild3ArcanaKind.Curse => RetailBattleStatEffectMessage(8, res.Summary),
+            Wild3ArcanaKind.StatusLock => $"{allyName}{RetailBattleStatEffectMessage(26, ": Nullifies all status ailments except {fallen}!")}",
+            Wild3ArcanaKind.Permanence => RetailBattleStatEffectMessage(27, res.Summary, allyName),
+            Wild3ArcanaKind.Distortion => RetailBattleStatEffectMessage(28, res.Summary, Math.Max(1, res.Magnitude).ToString(), allyName),
+            Wild3ArcanaKind.Eraser => RetailBattleStatEffectMessage(29, res.Summary, enemyName),
+            Wild3ArcanaKind.Hyper => $"{allyName}{RetailBattleBarrierMessage(0, " doubled ATT damage!")}",
+            Wild3ArcanaKind.Protect => $"{allyName}{RetailBattleBarrierMessage(2, " is shielded by a barrier that reduces ATT damage!")}",
+            Wild3ArcanaKind.Shield => $"{allyName}{RetailBattleBarrierMessage(3, " is shielded by a barrier that reduces MAG damage!")}",
+            Wild3ArcanaKind.Familiar => $"{allyName}{RetailBattleCombatMessage(37, "'s action repeats after each turn!")}",
+            Wild3ArcanaKind.CopyAbility => RetailBattleCombatMessage(38, res.Summary, enemyName),
+            Wild3ArcanaKind.Synchronizer => $"{allyName}{RetailBattleCombatMessage(39, " and status synchronized!")}",
+            Wild3ArcanaKind.Exploder => RetailBattleCombatMessage(40, res.Summary, actor.Name),
+            Wild3ArcanaKind.Valiant => $"{allyName}{RetailBattleCombatMessage(41, "'s ATT boosted by difference between current and max HP!")}",
+            Wild3ArcanaKind.Attachment => RetailBattleCombatMessage(42, res.Summary, spell.Element.ToString(), allyName),
+            Wild3ArcanaKind.Weaken => $"{spell.Element}{RetailBattleCombatMessage(44, " elemental weakness added!")}",
+            _ => res.Summary,
+        };
+    }
+
     /// <summary>Retail help line from SCUS_972.03 0x002E239C[43..51] for the highlighted System Window row.</summary>
     public string ActiveSystemHelpText =>
         RetailMenuHelp(43 + Math.Clamp(_systemRow, 0, SystemRows.Length - 1), "");
@@ -1036,12 +1076,19 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
             bool offered = row > 0;
             TextureRect rowIcon = Icon(row == 0 ? 13 : 4 + row, new Vector2(96f, 60f + row * 25f));
             if (!offered) rowIcon.Modulate = new Color(1f, 1f, 1f, 0.45f);
-            Text(SystemRows[row].Label, offered ? StatusInk : new Color(StatusInk, 0.35f), new Vector2(117f, y), 168f);
+            var sysLbls = _content.Executable?.SystemSettingLabels;
+            int triple = (row - 1) * 3;
+            bool hasRetailTriple = offered && sysLbls is not null && triple + 2 < sysLbls.Count
+                && sysLbls[triple].Length > 0 && sysLbls[triple + 1].Length > 0 && sysLbls[triple + 2].Length > 0;
+            string rowLabel = hasRetailTriple ? sysLbls![triple] : SystemRows[row].Label;
+            string leftLabel = hasRetailTriple ? sysLbls![triple + 1] : SystemRows[row].Left;
+            string rightLabel = hasRetailTriple ? sysLbls![triple + 2] : SystemRows[row].Right;
+            Text(rowLabel, offered ? StatusInk : new Color(StatusInk, 0.35f), new Vector2(117f, y), 168f);
             if (!offered) { _systemMarks.Add((null!, null!)); continue; }
             // each choice's box is an icon of its own: 15 green when taken, 14 grey when not
             _systemMarks.Add((Icon(14, new Vector2(284f, 60f + row * 25f)), Icon(14, new Vector2(428f, 60f + row * 25f))));
-            Text(SystemRows[row].Left, StatusInk, new Vector2(304f, y), 120f);
-            Text(SystemRows[row].Right, StatusInk, new Vector2(448f, y), 100f);
+            Text(leftLabel, StatusInk, new Vector2(304f, y), 120f);
+            Text(rightLabel, StatusInk, new Vector2(448f, y), 100f);
         }
         _statusLayer.AddChild(_systemWindow);
         RefreshSystemWindow();
@@ -2292,6 +2339,9 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
     private enum BattleUiMode { CrossWheel, ForceSubMenu, ArcanaSubMenu, ItemSubMenu, MediumSubMenu, FormationSubMenu, AutoBattleSubMenu, SandcraftShellSubMenu, StatusSubMenu, MysticItemSubMenu, ExtensionArcanaSubMenu, ElementSelectSubMenu, RoundConfirmSubMenu, TargetSelect, AllyTargetSelect, GatlingTargetSelect }
     private int _statusSubTab;
     private int _selectedAlly;
+    private int _mediumEditSlot;
+    /// <summary>Currently edited Guardian Medium slot (0..2) in <c>MediumSubMenu</c>.</summary>
+    public int ActiveMediumEditSlot => _mediumEditSlot;
     private BattleUiMode _targetReturnMode = BattleUiMode.CrossWheel;
     private BattleUiMode _elementReturnMode = BattleUiMode.ArcanaSubMenu;
     private Wild3BattleCommandKind _elementPendingKind = Wild3BattleCommandKind.MediumArcana;
@@ -4407,6 +4457,36 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                 RefreshInteractiveUi();
                 GetViewport().SetInputAsHandled();
             }
+            else if (_uiMode == BattleUiMode.MediumSubMenu && (@event.IsActionPressed("ps_left") || @event.IsActionPressed("ps_right")))
+            {
+                int delta = @event.IsActionPressed("ps_right") ? 1 : -1;
+                _mediumEditSlot = (_mediumEditSlot + delta + 3) % 3;
+                PlayBattleUiSfx(Wild3Executable.UiCursorSfxId);
+                OpenMediumSubMenu();
+                GetViewport().SetInputAsHandled();
+            }
+            else if (_uiMode == BattleUiMode.MediumSubMenu && @event.IsActionPressed("ps_square") && _subMenuItems.Count > 0)
+            {
+                int targetMember = _subMenuItems[_subMenuIndex].Param;
+                if (targetMember >= 0 && targetMember < _content.World.Party.Count)
+                {
+                    int curMed = _content.World.Party[targetMember].GetMediumSlot(_mediumEditSlot);
+                    if (curMed >= 0)
+                    {
+                        string medName = _content.Catalog is { } mc && curMed < mc.GuardianNames.Count ? mc.GuardianNames[curMed] : $"Medium #{curMed}";
+                        _content.World.EquipMediumSlot(targetMember, _mediumEditSlot, -1);
+                        _logLabel.Text = $"{_content.World.Party[targetMember].Name} released {medName} (Slot {_mediumEditSlot + 1}).";
+                        PlayBattleUiSfx(Wild3Executable.UiCancelSfxId);
+                    }
+                    else
+                    {
+                        _logLabel.Text = RetailMenuHelp(3, "A medium has not been invoked.");
+                        PlayBattleUiSfx(Wild3Executable.UiErrorSfxId);
+                    }
+                    OpenMediumSubMenu();
+                }
+                GetViewport().SetInputAsHandled();
+            }
             else if (_uiMode == BattleUiMode.AutoBattleSubMenu && @event.IsActionPressed("ps_square") && _subMenuItems.Count > 0)
             {
                 int slotParam = _subMenuItems[_subMenuIndex].Param;
@@ -4466,7 +4546,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                     }
                     else
                     {
-                        RotateBattleMediumSlot(targetMember);
+                        RotateBattleMediumSlot(targetMember, _mediumEditSlot);
                     }
                     OpenMediumSubMenu();
                     PlayBattleUiSfx(Wild3Executable.UiConfirmSfxId);
@@ -5118,15 +5198,28 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
     private void OpenMediumSubMenu()
     {
         _subMenuItems.Clear();
+        int editSlot = Math.Clamp(_mediumEditSlot, 0, 2);
         for (int i = 0; i < _content.World.Party.Count; i++)
         {
             Wild3PartyMember m = _content.World.Party[i];
-            int m0 = m.GetMediumSlot(0);
-            string medName = m0 >= 0 && _content.Catalog is { } cat && m0 < cat.GuardianNames.Count ? cat.GuardianNames[m0] : "(None)";
-            string medHint = m0 >= 0
+            var slotTags = new string[3];
+            int totalGears = 0;
+            for (int sl = 0; sl < 3; sl++)
+            {
+                int mId = m.GetMediumSlot(sl);
+                string gn = mId >= 0 && _content.Catalog is { } cat && mId < cat.GuardianNames.Count ? cat.GuardianNames[mId] : "-";
+                if (mId >= 0) totalGears += _content.World.GetMediumAttachedGears(mId).Count;
+                slotTags[sl] = sl == editSlot ? $"[*{gn}]" : $"[{gn}]";
+            }
+            int activeMed = m.GetMediumSlot(editSlot);
+            string baseHint = activeMed >= 0
                 ? RetailMenuHelp(0, "Equip Arcana and personal skill associated with the medium.")
                 : RetailMenuHelp(3, "A medium has not been invoked.");
-            _subMenuItems.Add(new SubMenuEntry($"{m.Name}: {medName}", Wild3BattleCommandKind.Guard, i, false, medHint));
+            string gearTag = totalGears > 0 ? $"  ({totalGears} Gear)" : "";
+            _subMenuItems.Add(new SubMenuEntry(
+                $"{m.Name}: {slotTags[0]} {slotTags[1]} {slotTags[2]}{gearTag}",
+                Wild3BattleCommandKind.Guard, i, false,
+                $"{baseHint}  [Lt/Rt] Slot {editSlot + 1}/3  [O] Invoke  [Sq] Release"));
         }
         for (int i = 0; i < _content.World.Party.Count; i++)
         {
@@ -5140,17 +5233,27 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
         RefreshInteractiveUi();
     }
 
-    private void RotateBattleMediumSlot(int memberIndex)
+    private void RotateBattleMediumSlot(int memberIndex, int slot = 0)
     {
         if (memberIndex < 0 || memberIndex >= _content.World.Party.Count) return;
-        int count = _content.Catalog?.GuardianNames.Count ?? 0;
+        int count = Math.Min(_content.Catalog?.GuardianNames.Count ?? 0, 12);
         if (count <= 0) return;
-        int cur = _content.World.Party[memberIndex].GetMediumSlot(0);
-        int next = (cur + 1) % Math.Min(count, 12);
-        if (_content.World.EquipMediumSlot(memberIndex, 0, next))
+        int clampedSlot = Math.Clamp(slot, 0, 2);
+        Wild3PartyMember m = _content.World.Party[memberIndex];
+        int cur = m.GetMediumSlot(clampedSlot);
+        int next = cur;
+        for (int step = 1; step <= count; step++)
+        {
+            int cand = (cur + step) % count;
+            bool heldElsewhereBySelf = false;
+            for (int other = 0; other < 3; other++)
+                if (other != clampedSlot && m.GetMediumSlot(other) == cand) { heldElsewhereBySelf = true; break; }
+            if (!heldElsewhereBySelf) { next = cand; break; }
+        }
+        if (_content.World.EquipMediumSlot(memberIndex, clampedSlot, next))
         {
             string gName = _content.Catalog!.GuardianNames[next];
-            _logLabel.Text = $"{_content.World.Party[memberIndex].Name} invoked {gName}!";
+            _logLabel.Text = $"{m.Name} invoked {gName} (Slot {clampedSlot + 1})!";
         }
     }
 
@@ -6100,11 +6203,11 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                             PlayActionSfx(arcanaActionId, fallbackBattleSfx: 0x2006);
                             TriggerRetailActionVfx(arcanaActionId, tPos);
                         }
-                        _logLabel.Text = res.Summary;
+                        _logLabel.Text = FormatRetailArcanaSummary(actor, spell, res, tgt, allyIdx);
                     }
                     else
                     {
-                        ShowProjectedPopup("LOW FP!", new Color(1f, 0.55f, 0.35f), _cfPartyPos[Math.Clamp(DrifterMeshIndex(actor.Name), 0, 3)]);
+                        ShowProjectedPopup(RetailBattleCombatMessage(16, "Insufficient FP!"), new Color(1f, 0.55f, 0.35f), _cfPartyPos[Math.Clamp(DrifterMeshIndex(actor.Name), 0, 3)]);
                         _logLabel.Text = res.Summary;
                     }
                     break;
@@ -6234,7 +6337,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                             {
                                 ShowProjectedPopup($"EXT {spell.Name.ToUpperInvariant()}", new Color(0.55f, 0.88f, 1f), tPos);
                             }
-                            _logLabel.Text = res.Summary;
+                            _logLabel.Text = FormatRetailArcanaSummary(actor, spell, res, tgt, step.ActorIndex);
                         }
                         else
                         {

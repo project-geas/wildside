@@ -446,6 +446,18 @@ public sealed class Wild3Executable
     public const uint MusicBoxPlayModeLabelAddress = 0x002E4168;
     public const int MusicBoxPlayModeLabelCount = 3;
 
+    /// <summary>Retail System Window setting labels &amp; choices (<c>SCUS_972.03 0x002E36BC</c>): 9 triples (Controller..Loading, 27 entries).</summary>
+    public const uint SystemSettingLabelAddress = 0x002E36BC;
+    public const int SystemSettingLabelCount = 27;
+
+    /// <summary>Retail Battle stat/buff/Arcana effect messages (<c>SCUS_972.03 0x002DE720</c>): 30 entries (ATT..LCK, Curse, Revitalized, Status Lock, Permanence, Distortion, Eraser).</summary>
+    public const uint BattleStatEffectMessageAddress = 0x002DE720;
+    public const int BattleStatEffectMessageCount = 30;
+
+    /// <summary>Retail Battle damage-doubler &amp; barrier messages (<c>SCUS_972.03 0x002DE8AC</c>): 4 entries (doubled ATT/MAG, ATT/MAG barrier).</summary>
+    public const uint BattleBarrierMessageAddress = 0x002DE8AC;
+    public const int BattleBarrierMessageCount = 4;
+
     /// <summary>Decoded Foot/Horseback battle command cross cells (0..4 Encounter Cross, 5..9 Fight Cross) from <see cref="FootCommandCrossAddress"/>.</summary>
     public IReadOnlyList<Wild3CommandCrossCell> FootCommandCross { get; }
 
@@ -517,6 +529,30 @@ public sealed class Wild3Executable
 
     /// <summary>Decoded 3-entry Rolling Stone Music Box playback mode labels (Single Tune, Continuous, Random) from <see cref="MusicBoxPlayModeLabelAddress"/>.</summary>
     public IReadOnlyList<string> MusicBoxPlayModeLabels { get; }
+
+    /// <summary>Decoded 27-entry System Window setting labels &amp; option pairs from <see cref="SystemSettingLabelAddress"/>.</summary>
+    public IReadOnlyList<string> SystemSettingLabels { get; }
+
+    /// <summary>Decoded 30-entry Battle stat/buff/Arcana effect messages from <see cref="BattleStatEffectMessageAddress"/>.</summary>
+    public IReadOnlyList<string> BattleStatEffectMessages { get; }
+
+    /// <summary>Decoded 4-entry Battle ATT/MAG doubler &amp; barrier messages from <see cref="BattleBarrierMessageAddress"/>.</summary>
+    public IReadOnlyList<string> BattleBarrierMessages { get; }
+
+    /// <summary>Formats retail stat/Arcana effect message <paramref name="index"/> from <see cref="BattleStatEffectMessages"/>, substituting <c>%%</c> tokens with <paramref name="args"/>.</summary>
+    public string FormatBattleStatEffectMessage(int index, params string[] args)
+    {
+        if (index < 0 || index >= BattleStatEffectMessages.Count) return "";
+        string msg = BattleStatEffectMessages[index];
+        if (args.Length == 0 || !msg.Contains("%%", StringComparison.Ordinal)) return msg;
+        foreach (string arg in args)
+        {
+            int pos = msg.IndexOf("%%", StringComparison.Ordinal);
+            if (pos < 0) break;
+            msg = string.Concat(msg.AsSpan(0, pos), arg, msg.AsSpan(pos + 2));
+        }
+        return msg;
+    }
 
     /// <summary>
     /// Resolves a retail Gear item ID (<c>37..91</c>, <see cref="Wild3ItemCategory.Gear"/> in <c>0x002E7A88</c>) to its
@@ -1568,6 +1604,9 @@ public sealed class Wild3Executable
         BattleCombatMessages = ReadPointerStringTable(bytes, BattleCombatMessageAddress, BattleCombatMessageCount);
         ExFileLabels = ReadPointerStringTable(bytes, ExFileLabelAddress, ExFileLabelCount);
         MusicBoxPlayModeLabels = ReadPointerStringTable(bytes, MusicBoxPlayModeLabelAddress, MusicBoxPlayModeLabelCount);
+        SystemSettingLabels = ReadPointerStringTable(bytes, SystemSettingLabelAddress, SystemSettingLabelCount);
+        BattleStatEffectMessages = ReadPointerStringTable(bytes, BattleStatEffectMessageAddress, BattleStatEffectMessageCount);
+        BattleBarrierMessages = ReadPointerStringTable(bytes, BattleBarrierMessageAddress, BattleBarrierMessageCount);
         StageChanges = Wild3StageSlots.ReadChanges(
             bytes.AsSpan(SegmentOffset, SegmentSize),
             LoadAddress,

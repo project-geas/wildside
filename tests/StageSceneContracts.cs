@@ -4523,6 +4523,31 @@ public partial class StageSceneContracts : Node
                     throw new InvalidOperationException($"Defeat exit did not increment GameOverCount: before={preGameOvers} after={rcVeh.World.GameOverCount}.");
                 RemoveChild(defBtl);
                 defBtl.Free();
+
+                // Verify live 3-slot BattleScene MediumSubMenu: Left/Right slot selection, Circle Invoke on Slot 2 without clobbering Slot 1, and Square Release
+                foreach (var pm in rcVeh.World.Party) pm.Hp = pm.MaxHp;
+                rcVeh.World.EquipMediumSlot(0, 0, 0);
+                rcVeh.World.EquipMediumSlot(0, 1, -1);
+                var medBtl = new Scenes.Battle.BattleScene();
+                AddChild(medBtl);
+                medBtl.StartEncounter(Wild3EncounterInitiative.Normal, 98);
+                await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+                medBtl._UnhandledInput(new InputEventAction { Action = "ps_up", Pressed = true });     // Level 0 Up = Medium
+                medBtl._UnhandledInput(new InputEventAction { Action = "ps_circle", Pressed = true }); // Open MediumSubMenu
+                if (medBtl.ActiveBattleUiModeName != "MediumSubMenu" || medBtl.ActiveMediumEditSlot != 0)
+                    throw new InvalidOperationException($"MediumSubMenu open mismatch: mode={medBtl.ActiveBattleUiModeName} slot={medBtl.ActiveMediumEditSlot}.");
+                medBtl._UnhandledInput(new InputEventAction { Action = "ps_right", Pressed = true });  // Switch edit slot to Slot 2 (index 1)
+                if (medBtl.ActiveMediumEditSlot != 1)
+                    throw new InvalidOperationException($"MediumSubMenu Right did not select Slot 2: slot={medBtl.ActiveMediumEditSlot}.");
+                medBtl._UnhandledInput(new InputEventAction { Action = "ps_circle", Pressed = true }); // Invoke Medium into Slot 2 (must skip Slot 1 medium 0)
+                int invokedSlot1 = rcVeh.World.Party[0].GetMediumSlot(1);
+                if (rcVeh.World.Party[0].GetMediumSlot(0) != 0 || invokedSlot1 < 0 || invokedSlot1 == 0)
+                    throw new InvalidOperationException($"MediumSubMenu Slot 2 Invoke failed: s0={rcVeh.World.Party[0].GetMediumSlot(0)} s1={invokedSlot1}.");
+                medBtl._UnhandledInput(new InputEventAction { Action = "ps_square", Pressed = true }); // Release Slot 2
+                if (rcVeh.World.Party[0].GetMediumSlot(1) != -1 || !medBtl.BattleLogText.Contains("released", StringComparison.Ordinal))
+                    throw new InvalidOperationException($"MediumSubMenu Square Release failed: s1={rcVeh.World.Party[0].GetMediumSlot(1)} log={medBtl.BattleLogText}.");
+                RemoveChild(medBtl);
+                medBtl.Free();
                 rcVeh.World.SetTransport(prevVehRide);
                 foreach (var pm in rcVeh.World.Party) pm.Hp = pm.MaxHp;
 
