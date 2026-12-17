@@ -415,6 +415,7 @@ public sealed class Wild3Catalog
                 TraitFlags = s.TraitFlags,
                 StartBuffs = s.StartBuffs,
                 ModelScale = s.ModelScale,
+                OverheadAnchorY = s.OverheadAnchorY,
                 Reflecting = s.TraitFlags.HasFlag(Wild3MonsterTraits.InnateReflect) || s.StartBuffs.HasFlag(Wild3MonsterStartBuffs.Reflect),
             };
         int tier = 1 + (id / 32);

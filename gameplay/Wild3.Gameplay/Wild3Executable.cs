@@ -56,7 +56,9 @@ public readonly record struct Wild3ActionRecord(
     ushort SpecialStatusBits = 0,
     ushort TargetScope = 1,
     short SfxBankId = -1,
-    short DescriptionIndex = 0)
+    short DescriptionIndex = 0,
+    ushort ZoneId = 0,
+    bool UsesDramaticOverlay = false)
 {
     /// <summary>Retail <c>BTL/BTLODT.BIN</c> effect archive index (<c>NameId - 40</c>, <c>SCUS_972.03 0x001772AC</c>), or <c>-1</c> if none.</summary>
     public int BattleEffectOdtIndex => NameId >= 40 && NameId - 40 < Wild3BattleArenaArchive.BattleObjectSectorCount ? NameId - 40 : -1;
@@ -68,6 +70,12 @@ public readonly record struct Wild3ActionRecord(
 
     /// <summary>True when <see cref="TargetScope"/> (<c>+0x1E</c>) targets the caster or the caster's allies (0, 2, 4, 6, 7).</summary>
     public bool TargetsSelfOrAllies => TargetScope is 0 or 2 or 4 or 6 or 7;
+
+    /// <summary>True when <see cref="TargetScope"/> (<c>+0x1E</c>) targets a single ally (<c>0</c>).</summary>
+    public bool TargetsSingleAlly => TargetScope == 0;
+
+    /// <summary>True when <see cref="TargetScope"/> (<c>+0x1E</c>) targets all allies (<c>2</c> or <c>6</c> or <c>7</c>).</summary>
+    public bool TargetsAllAllies => TargetScope is 2 or 6 or 7;
 
     /// <summary>True when retail <c>Flags0</c> bit 1 (<c>0x02</c>) or <c>ActionSubKind == 5</c> marks an HP healing action.</summary>
     public bool IsHeal => (Flags0 & 0x02) != 0 || ActionSubKind == 5;
@@ -1674,7 +1682,9 @@ public sealed class Wild3Executable
                 BinaryPrimitives.ReadUInt16LittleEndian(rec[22..]),
                 BinaryPrimitives.ReadUInt16LittleEndian(rec[30..]),
                 BinaryPrimitives.ReadInt16LittleEndian(rec[44..]),
-                BinaryPrimitives.ReadInt16LittleEndian(rec[46..]));
+                BinaryPrimitives.ReadInt16LittleEndian(rec[46..]),
+                BinaryPrimitives.ReadUInt16LittleEndian(rec[48..]),
+                BinaryPrimitives.ReadUInt16LittleEndian(rec[42..]) != 0);
         }
         Actions = actionList;
         int angleTable = OffsetOf(BattleAngleTableAddress);

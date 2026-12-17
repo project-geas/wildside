@@ -5659,6 +5659,25 @@ public partial class StageSceneContracts : Node
                     throw new InvalidOperationException("Sleeping party member must not be actionable in BattleScene.");
                 rcVeh.World.Party[0].Status = Wild3Status.None;
                 rcVeh.World.Party[1].Status = Wild3Status.None;
+                // Live BattleScene Copied Enemy Power ally-targeting (#31 Heal -> AllyTargetSelect) & group buff (#757 Shield).
+                rcVeh.World.Party[0].Status = Wild3Status.None;
+                rcVeh.World.Party[1].Status = Wild3Status.None;
+                rcVeh.World.Party[0].Fp = 100;
+                rcVeh.World.Party[1].Hp = Math.Max(1, rcVeh.World.Party[1].MaxHp / 2);
+                rcVeh.World.Party[0].SetCopiedEnemyPowers([31, 757]);
+                qBattle.OpenArcanaSubMenu(rcVeh.World.Party[0]);
+                qBattle._UnhandledInput(new InputEventAction { Action = "ps_circle", Pressed = true }); // #31 Heal (TargetScope == 0 -> AllyTargetSelect)
+                if (qBattle.ActiveBattleUiModeName != "AllyTargetSelect")
+                    throw new InvalidOperationException($"Copied #31 Heal must open AllyTargetSelect, got {qBattle.ActiveBattleUiModeName}.");
+                int jetHpBeforeEp = rcVeh.World.Party[1].Hp;
+                stBtl.PartyUseCopiedEnemyPower(0, 31, 0, allyTargetIndex: 1);
+                if (!stBtl.LastCopiedPowerSucceeded || rcVeh.World.Party[1].Hp <= jetHpBeforeEp)
+                    throw new InvalidOperationException("Live BattleScene copied #31 Heal failed to heal Jet.");
+                rcVeh.World.Party[0].Fp = 100;
+                stBtl.PartyUseCopiedEnemyPower(0, 757, 0);
+                if (!stBtl.LastCopiedPowerSucceeded || !stBtl.PartyShielded)
+                    throw new InvalidOperationException("Live BattleScene copied #757 Shield (Group) failed to raise PartyShielded.");
+                rcVeh.World.Party[0].ClearCopiedEnemyPowers();
                 qBattle.QueueFree();
 
                 RemoveChild(exScene);

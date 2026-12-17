@@ -7556,6 +7556,134 @@ public partial class BoundaryContracts : Node
                     throw new InvalidOperationException($"Confused enemy must never counter-attack (0x0021C33C), got counterDmg={bConf.LastCounterDamage}.");
             }
 
+            // Retail SF=32 missing-HP drain (SCUS_972.03 0x00211EE4), full 98-skill Copy Ability Enemy Power parity
+            // (heals/buffs/debuffs/Eraser/Grav/statuses/SF=32), data-driven ActionRecord.ZoneId (+0x30), & 2-pass AI loop (0x0021B92C).
+            {
+                var epW = new Wild3World(256);
+                epW.Party.Clear();
+                epW.Party.Add(new Wild3PartyMember("Virginia", 25, 1000, 120, 20, 80) { Fp = 100, Bullets = 8, MaxBullets = 8, Magic = 60 });
+                epW.Party.Add(new Wild3PartyMember("Jet", 25, 1000, 120, 20, 80) { Hp = 500, Fp = 100, Bullets = 8, MaxBullets = 8, Magic = 40 });
+
+                var acts = new Wild3ActionRecord[800];
+                // #31 Heal (single ally), #762 Heal (all allies)
+                acts[31] = new Wild3ActionRecord(0, 12, 12, 1, Flags0: 0x02, Flags1: 0, Kind: 1, NameId: 0, SpecialFormula: 0, ActionSubKind: 5, TargetScope: 0, DescriptionIndex: 6);
+                acts[762] = new Wild3ActionRecord(0, 36, 36, 2, Flags0: 0x02, Flags1: 0, Kind: 1, NameId: 0, SpecialFormula: 0, ActionSubKind: 5, TargetScope: 2, DescriptionIndex: 83);
+                // #26 Shield, #757 Shield (Group: Kind=0, BuffBits=0x0001), #27 Protect, #64 Hyper
+                acts[26] = new Wild3ActionRecord(0, 8, 8, 0, 0, 0, Kind: 1, NameId: 0, SpecialFormula: 0, ActionSubKind: 7, BuffBits: 0x0002, TargetScope: 0, DescriptionIndex: 1);
+                acts[757] = new Wild3ActionRecord(0, 24, 24, 0, 0, 0, Kind: 0, NameId: 0, SpecialFormula: 0, ActionSubKind: 7, BuffBits: 0x0001, TargetScope: 2, DescriptionIndex: 78);
+                acts[64] = new Wild3ActionRecord(0, 48, 48, 0, 0, 0, Kind: 1, NameId: 0, SpecialFormula: 0, ActionSubKind: 7, BuffBits: 0x0001, TargetScope: 0, DescriptionIndex: 21);
+                // #35 Fragile (debuff), #43 Eraser (dispel), #44 Grav (SF=3), #281 Numb Light (Amnesia 0x0002), #42 Sleep (0x0080)
+                acts[35] = new Wild3ActionRecord(0, 6, 6, 0, 0, 0, Kind: 1, NameId: 0, SpecialFormula: 0, ActionSubKind: 3, DebuffBits: 0x0002, TargetScope: 1, DescriptionIndex: 9);
+                acts[43] = new Wild3ActionRecord(0, 24, 24, 0, 0, 0, Kind: 1, NameId: 0, SpecialFormula: 0, ActionSubKind: 7, TargetScope: 1, DescriptionIndex: 16);
+                acts[44] = new Wild3ActionRecord(0, 16, 16, 0, Flags0: 0x01, Flags1: 0x01, Kind: 1, NameId: 0, SpecialFormula: 3, ActionSubKind: 1, TargetScope: 1, DescriptionIndex: 17);
+                acts[281] = new Wild3ActionRecord(0, 0, 0, 0, 0, 0, Kind: 2, NameId: 0, SpecialFormula: 0, ActionSubKind: 3, StatusBits: 0x0002, TargetScope: 1, DescriptionIndex: 43);
+                acts[42] = new Wild3ActionRecord(0, 32, 32, 0, 0, 0, Kind: 1, NameId: 0, SpecialFormula: 0, ActionSubKind: 3, StatusBits: 0x0080, TargetScope: 1, DescriptionIndex: 15);
+                // #240 Bright Blast (Light damage + Paralysis cure 0x0400)
+                acts[240] = new Wild3ActionRecord(0x40, 16, 16, 3, 0, 0, Kind: 2, NameId: 0, SpecialFormula: 0, ActionSubKind: 1, StatusBits: 0x0400, TargetScope: 1, DescriptionIndex: 36);
+                // #353 HP Robber (SF=32 missing-HP drain, Flags0=0x81)
+                acts[353] = new Wild3ActionRecord(0, 0, 0, 0, Flags0: 0x81, Flags1: 0, Kind: 2, NameId: 0, SpecialFormula: 32, ActionSubKind: 0, TargetScope: 1);
+                // Synthetic action with ZoneId=12 (AntiArcanaZone) on a non-404 ID to prove +0x30 data-driven resolution
+                acts[790] = new Wild3ActionRecord(0, 0, 0, 0, 0, Flags1: 0x20, Kind: 2, NameId: 0, SpecialFormula: 0, ActionSubKind: 2, TargetScope: 6, ZoneId: 12);
+                // Non-copyable plain bite (#209, DescriptionIndex == 0)
+                acts[209] = new Wild3ActionRecord(0, 0, 0, 2, 0, 0, Kind: 0, NameId: 0, SpecialFormula: 0, ActionSubKind: 0, TargetScope: 1, DescriptionIndex: 0);
+
+                // 1) SF=32 missing-HP drain (SCUS_972.03 0x00211EE4)
+                var leech = new Wild3Enemy("Vampire", 1000, 40, 10, 10, 10, monsterId: 120)
+                {
+                    Hp = 650,
+                    AiRules = [new Wild3MonsterAiRule(0, 353, 100, Wild3MonsterAiCondition.BattleTurnAtLeast, 0, 0, Wild3MonsterCounterKind.None, 0, 0)],
+                };
+                var bSf32 = new Wild3Battle(18, epW, [leech], randomSeed: 3, actions: acts);
+                int sf32Dmg = bSf32.EnemyTakeTurn(0, 0);
+                if (sf32Dmg != 350 || epW.Party[0].Hp != 650 || leech.Hp != 1000 || bSf32.LastEnemyHealedHp != 350)
+                    throw new InvalidOperationException($"SF=32 (#353 HP Robber) must deal exact missing HP 350 and drain +350: dmg={sf32Dmg} vHp={epW.Party[0].Hp} eHp={leech.Hp} heal={bSf32.LastEnemyHealedHp}");
+
+                // 2) Data-driven ActionRecord.ZoneId (+0x30) activates AntiArcanaZone on arbitrary action ID #790
+                var zoner = new Wild3Enemy("Zoner", 1000, 40, 10, 10, 10, monsterId: 121)
+                {
+                    AiRules = [new Wild3MonsterAiRule(0, 790, 100, Wild3MonsterAiCondition.BattleTurnAtLeast, 0, 0, Wild3MonsterCounterKind.None, 0, 0)],
+                };
+                var bZone = new Wild3Battle(18, epW, [zoner], randomSeed: 5, actions: acts);
+                bZone.EnemyTakeTurn(0, 0);
+                if (bZone.ActiveFieldZone != Wild3BattleFieldZone.AntiArcanaZone)
+                    throw new InvalidOperationException($"ActionRecord.ZoneId=12 must activate AntiArcanaZone regardless of action ID, got {bZone.ActiveFieldZone}.");
+
+                // 3) Copy Ability prioritizes retail DescriptionIndex > 0 skills over non-copyable plain attacks (#209)
+                epW.Party[0].Hp = 1000; epW.Party[0].Fp = 100;
+                epW.Party[1].Hp = 500;
+                var copyTarget = new Wild3Enemy("Mimic", 2000, 30, 10, 0, 0, monsterId: 122)
+                {
+                    ActionIds = [209, 31, 757, 35, 43, 44, 281, 42],
+                    DefenseBoosted = true,
+                    Status = Wild3Status.Paralysis,
+                };
+                var bEpFull = new Wild3Battle(18, epW, [copyTarget], randomSeed: 7, actions: acts);
+                bEpFull.PartyCopyAbilityArcana(0, 0, fpCost: 10);
+                if (epW.Party[0].CopiedEnemyPowerIds.Contains(209) || !epW.Party[0].CopiedEnemyPowerIds.Contains(31))
+                    throw new InvalidOperationException($"Copy Ability must prioritize DescriptionIndex>0 retail copyables over #209: [{string.Join(",", epW.Party[0].CopiedEnemyPowerIds)}]");
+
+                // Execute copied #31 Heal on Jet (ally 1), #757 Shield (Group), #64 Hyper, #35 Fragile, #43 Eraser, #44 Grav, #281 Amnesia, #42 Sleep, #240 Bright Blast
+                epW.Party[0].SetCopiedEnemyPowers([31, 757, 64, 43]);
+                epW.Party[0].Fp = 100;
+                bEpFull.PartyUseCopiedEnemyPower(0, 31, 0, allyTargetIndex: 1);
+                if (!bEpFull.LastCopiedPowerSucceeded || bEpFull.LastCopiedPowerHealedHp <= 0 || epW.Party[1].Hp <= 500)
+                    throw new InvalidOperationException($"Copied #31 Heal failed to heal Jet: ok={bEpFull.LastCopiedPowerSucceeded} healed={bEpFull.LastCopiedPowerHealedHp} jetHp={epW.Party[1].Hp}");
+
+                epW.Party[0].Fp = 100;
+                bEpFull.PartyUseCopiedEnemyPower(0, 757, 0);
+                if (!bEpFull.LastCopiedPowerSucceeded || !bEpFull.PartyShielded)
+                    throw new InvalidOperationException("Copied #757 Shield (Group) must set PartyShielded.");
+
+                epW.Party[0].Fp = 100;
+                bEpFull.PartyUseCopiedEnemyPower(0, 64, 0, allyTargetIndex: 0);
+                if (!bEpFull.LastCopiedPowerSucceeded || !bEpFull.BuildMonsterAiContext(0).PartyHasBuffId!(0))
+                    throw new InvalidOperationException("Copied #64 Hyper must apply Hyper buff to target ally.");
+
+                epW.Party[0].Fp = 100;
+                bEpFull.PartyUseCopiedEnemyPower(0, 43, 0);
+                if (!bEpFull.LastCopiedPowerSucceeded || copyTarget.DefenseBoosted)
+                    throw new InvalidOperationException("Copied #43 Eraser must strip enemy temporary buffs.");
+
+                epW.Party[0].SetCopiedEnemyPowers([35, 44, 281, 42]);
+                epW.Party[0].Fp = 100;
+                bEpFull.PartyUseCopiedEnemyPower(0, 35, 0);
+                if (!bEpFull.LastCopiedPowerSucceeded || !copyTarget.DefenseHalved)
+                    throw new InvalidOperationException("Copied #35 Fragile must inflict DefenseHalved.");
+
+                epW.Party[0].Fp = 100;
+                int beforeGrav = copyTarget.Hp;
+                int gravHit = bEpFull.PartyUseCopiedEnemyPower(0, 44, 0);
+                if (gravHit != beforeGrav / 2 || copyTarget.Hp != beforeGrav - gravHit)
+                    throw new InvalidOperationException($"Copied #44 Grav must halve enemy HP: hit={gravHit} before={beforeGrav} after={copyTarget.Hp}");
+
+                epW.Party[0].Fp = 100;
+                bEpFull.PartyUseCopiedEnemyPower(0, 281, 0);
+                if (!bEpFull.LastCopiedPowerSucceeded || !copyTarget.Status.HasFlag(Wild3Status.Amnesia))
+                    throw new InvalidOperationException("Copied #281 Numb Light must inflict Amnesia (StatusBits 0x0002).");
+
+                epW.Party[0].Fp = 100;
+                bEpFull.PartyUseCopiedEnemyPower(0, 42, 0);
+                if (!bEpFull.LastCopiedPowerSucceeded || !copyTarget.Asleep)
+                    throw new InvalidOperationException("Copied #42 Sleep must put enemy to sleep.");
+
+                epW.Party[0].SetCopiedEnemyPowers([240]);
+                epW.Party[0].Fp = 100;
+                int bbDmg = bEpFull.PartyUseCopiedEnemyPower(0, 240, 0);
+                if (bbDmg <= 0 || copyTarget.Status.HasFlag(Wild3Status.Paralysis))
+                    throw new InvalidOperationException("Copied #240 Bright Blast must deal Light damage and cure Paralysis (CureStatusMask).");
+
+                // 4) Retail 2-pass conditional AI loop (SCUS_972.03 0x0021B92C): Pass 0 fails prob roll (90 > 50), Pass 1 succeeds (10 <= 50).
+                var aiRules2Pass = new Wild3MonsterAiRule[]
+                {
+                    new(0, 209, 50, Wild3MonsterAiCondition.BattleTurnAtLeast, 0, 0, Wild3MonsterCounterKind.None, 0, 0),
+                    new(1, 210, 100, Wild3MonsterAiCondition.None, 0, 0, Wild3MonsterCounterKind.None, 0, 0),
+                };
+                int rollCall = 0;
+                int pickedSlot = Wild3MonsterArchive.SelectNormalTurnSlot(aiRules2Pass, new Wild3MonsterAiContext(BattleTurn: 1, SelfHpPercent: 100, SelfMonsterId: 0, AliveAllies: 1, KoAllies: 0, AliveParty: 2, KoParty: 0), max => rollCall++ == 0 ? 90 : 10);
+                if (pickedSlot != 0)
+                    throw new InvalidOperationException($"SelectNormalTurnSlot must retry conditional loop on Pass 1 (0x0021B92C) before Pass 2 fallback; got slot {pickedSlot}.");
+            }
+
             GD.Print("BOUNDARY_CONTRACTS_OK: the script libraries name no engine type; the interpreter runs, budgets, calls and faults with the script address; the scanner lists the opcodes a program uses");
             GetTree().Quit(0);
         }

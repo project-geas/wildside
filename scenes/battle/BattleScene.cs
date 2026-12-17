@@ -2627,6 +2627,8 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
             if (_pendingParam >= 0 && _pendingParam < spells.Count)
                 return spells[_pendingParam].Kind is Wild3ArcanaKind.Heal or Wild3ArcanaKind.Revive;
         }
+        if (_pendingKind == Wild3BattleCommandKind.EnemyPower && Battle?.GetActionRecord(_pendingParam) is { IsHeal: true, TargetsSingleAlly: true })
+            return true;
         if (_pendingKind == Wild3BattleCommandKind.Item)
             return _pendingParam is Wild3ItemIds.HealBerry or Wild3ItemIds.MegaBerry or Wild3ItemIds.PotionBerry
                 or Wild3ItemIds.ReviveFruit or Wild3ItemIds.Ambrosia;
@@ -3816,7 +3818,9 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
             _enemyRoot3D.AddChild(eLbl);
             _enemyLabels3D.Add(eLbl);
             float enemyHaloScale = DiscModelScale * Math.Clamp(enemies[i].ModelScale, 0.45f, 2.25f);
-            float haloY = mesh3D is not null ? Math.Clamp(mesh3D.GetAabb().Size.Y * enemyHaloScale + 1.4f, 6.0f, 22.0f) : 9.0f;
+            float haloY = enemies[i].OverheadAnchorY > 0f
+                ? Math.Clamp(enemies[i].OverheadAnchorY * DiscModelScale, 6.0f, 36.0f)
+                : (mesh3D is not null ? Math.Clamp(mesh3D.GetAabb().Size.Y * enemyHaloScale + 1.4f, 6.0f, 22.0f) : 9.0f);
             var eHalo = new Sprite3D
             {
                 Name = $"EnemyStatusHalo{i}",
@@ -5193,7 +5197,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                         }
                     }
                     _pendingElement = Wild3Element.None;
-                    if (entry.NeedsAllyTarget && (_content.World.Party.Count > 1 || entry.Kind is Wild3BattleCommandKind.MediumArcana or Wild3BattleCommandKind.Item))
+                    if (entry.NeedsAllyTarget && (_content.World.Party.Count > 1 || entry.Kind is Wild3BattleCommandKind.MediumArcana or Wild3BattleCommandKind.Item or Wild3BattleCommandKind.EnemyPower))
                     {
                         _pendingKind = entry.Kind;
                         _pendingParam = entry.Param;
@@ -5520,12 +5524,13 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                         ? sn[epId] : $"Enemy Power #{epId}";
                     Wild3ActionRecord? epRec = battle.GetActionRecord(epId);
                     int fpCost = epRec?.FpMin ?? 12;
-                    bool needsTarget = !(epRec?.TargetsAll ?? false);
+                    bool needsAlly = epRec is { TargetsSingleAlly: true };
+                    bool needsTarget = epRec is null || (!epRec.Value.TargetsSelfOrAllies && !epRec.Value.TargetsAll);
                     string epDesc = _content.Executable?.ResolveActionDescription(epId) ?? "";
                     string fpReqLbl = _content.Executable is { CampItemMenuLabels.Count: > 8 } && _content.Executable.CampItemMenuLabels[8].Length > 0
                         ? _content.Executable.CampItemMenuLabels[8] : "FP Required";
                     string hint = epDesc.Length > 0 ? epDesc : $"{fpReqLbl}: {fpCost}";
-                    _subMenuItems.Add(new SubMenuEntry($"{epName} [{fpCost} FP]", Wild3BattleCommandKind.EnemyPower, epId, needsTarget, hint));
+                    _subMenuItems.Add(new SubMenuEntry($"{epName} [{fpCost} FP]", Wild3BattleCommandKind.EnemyPower, epId, needsTarget, hint, NeedsAllyTarget: needsAlly));
                 }
             }
             else
@@ -6713,7 +6718,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                     string epName = _content.Catalog is { SkillNames: { } epSn } && step.Param >= 0 && step.Param < epSn.Count && epSn[step.Param].Length > 0
                         ? epSn[step.Param] : $"Enemy Power #{step.Param}";
                     ShowActionName(epName);
-                    int epDmg = battle.PartyUseCopiedEnemyPower(step.ActorIndex, step.Param, tgt);
+                    int epDmg = battle.PartyUseCopiedEnemyPower(step.ActorIndex, step.Param, tgt, step.AllyTargetIndex);
                     if (epDmg > 0)
                     {
                         string epLog = battle.LastDrainBackfireDamage > 0
@@ -6728,6 +6733,25 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                             ShowProjectedPopup($"-{battle.LastDrainBackfireDamage}", new Color(1.0f, 0.32f, 0.28f), casterPos);
                         }
                         _logLabel.Text = epLog;
+                    }
+                    else if (battle.LastCopiedPowerHealedHp > 0)
+                    {
+                        int allySlot = step.AllyTargetIndex >= 0 && step.AllyTargetIndex < _content.World.Party.Count ? step.AllyTargetIndex : step.ActorIndex;
+                        Vector3 allyPos = _cfPartyPos[Math.Clamp(DrifterMeshIndex(_content.World.Party[allySlot]), 0, 3)];
+                        PlayActionSfx(step.Param, fallbackBattleSfx: 0x2004);
+                        TriggerRetailActionVfx(step.Param, allyPos);
+                        ShowProjectedPopup($"+{battle.LastCopiedPowerHealedHp}", new Color(0.45f, 1.0f, 0.55f), allyPos);
+                        _logLabel.Text = battle.LastCopiedPowerSummary.Length > 0 ? battle.LastCopiedPowerSummary : $"{actor.Name} restored {battle.LastCopiedPowerHealedHp} HP with {epName}!";
+                    }
+                    else if (battle.LastCopiedPowerSucceeded)
+                    {
+                        bool targetsAlly = battle.GetActionRecord(step.Param) is { TargetsSelfOrAllies: true };
+                        int allySlot = step.AllyTargetIndex >= 0 && step.AllyTargetIndex < _content.World.Party.Count ? step.AllyTargetIndex : step.ActorIndex;
+                        Vector3 fxPos = targetsAlly ? _cfPartyPos[Math.Clamp(DrifterMeshIndex(_content.World.Party[allySlot]), 0, 3)] : tPos;
+                        PlayActionSfx(step.Param, fallbackBattleSfx: 0x2006);
+                        TriggerRetailActionVfx(step.Param, fxPos);
+                        ShowProjectedPopup(targetsAlly ? "BUFF!" : "EFFECT!", targetsAlly ? new Color(0.55f, 0.90f, 1.0f) : new Color(0.95f, 0.75f, 1.0f), fxPos);
+                        _logLabel.Text = battle.LastCopiedPowerSummary.Length > 0 ? battle.LastCopiedPowerSummary : $"{actor.Name} used {epName}!";
                     }
                     else if (battle.LastAttackNullifiedByTrait)
                     {
