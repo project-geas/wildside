@@ -4836,6 +4836,31 @@ public partial class StageSceneContracts : Node
                 if (refundedPs <= 0)
                     throw new InvalidOperationException("Camp Manual PS Reset did not refund spent PS Points.");
                 exScene.CloseCampManualPersonalSkills();
+
+                // Interactive Camp Page 1 3-Slot Guardian Medium Manager (0x002E3448 Invoke/Release & 0x004DD5C0 stat bonuses)
+                exScene.OpenCampMediumManager();
+                if (!exScene.CampMediumMenuOpen
+                    || !exScene.CampMenuText.Contains("MEDIUM (Invoke / Release)", StringComparison.Ordinal)
+                    || !exScene.CampMenuText.Contains("%", StringComparison.Ordinal))
+                    throw new InvalidOperationException($"Camp Medium Manager sub-screen failed: {exScene.CampMenuText}");
+                exScene.CycleCampMediumSlot(1); // slot 1 (2nd slot)
+                exScene.MoveCampMediumCursor(2);
+                int chosenMed = exScene.CampMediumCursor;
+                if (!exScene.InvokeSelectedCampMedium() || rcVeh.World.Party[0].GetMediumSlot(1) != chosenMed)
+                    throw new InvalidOperationException($"Camp Medium Manager Invoke failed: slot1={rcVeh.World.Party[0].GetMediumSlot(1)} expected={chosenMed}.");
+                if (!exScene.ReleaseCampMediumSlot() || rcVeh.World.Party[0].GetMediumSlot(1) != -1)
+                    throw new InvalidOperationException($"Camp Medium Manager Release failed: slot1={rcVeh.World.Party[0].GetMediumSlot(1)}.");
+                exScene.CloseCampMediumManager();
+
+                // Verify Camp Page 0 Key.T reaches CycleCampCharacterSubTab (no longer shadowed by Teleport Orb)
+                exScene.OpenCampMenuOnPage(0);
+                int tabBeforeT = exScene.CampCharacterSubTab;
+                exScene._UnhandledInput(new InputEventKey { Keycode = Key.T, Pressed = true });
+                if (exScene.CampCharacterSubTab == tabBeforeT)
+                    throw new InvalidOperationException("Camp Page 0 Key.T did not cycle Character Status sub-tab (shadowed input regression).");
+                exScene._UnhandledInput(new InputEventKey { Keycode = Key.T, Pressed = true });
+                exScene._UnhandledInput(new InputEventKey { Keycode = Key.T, Pressed = true });
+                exScene._UnhandledInput(new InputEventKey { Keycode = Key.T, Pressed = true });
                 exScene.ToggleCampMenu();
 
                 // Interactive Camp Page 0 Item Inventory (0x002E3390 / 0x002DFB88)

@@ -5328,6 +5328,12 @@ public partial class BoundaryContracts : Node
                 wMoveReload.CycleItemSortPriority();
                 if (wMoveReload.HasCustomItemOrder)
                     throw new InvalidOperationException("CycleItemSortPriority did not reset custom Move order.");
+
+                var affStruct = new Wild3ElementAffinities(Fire: Wild3Affinity.Weak, Water: Wild3Affinity.Absorb, Ice: Wild3Affinity.Resist, Dark: Wild3Affinity.Null);
+                string affStr = affStruct.FormatRetailSummary(null);
+                if (!affStr.Contains("Weakness:Fire", StringComparison.Ordinal) || !affStr.Contains("Halved:Ice", StringComparison.Ordinal)
+                    || !affStr.Contains("Resistant:Dark", StringComparison.Ordinal) || !affStr.Contains("Absorbed:Water", StringComparison.Ordinal))
+                    throw new InvalidOperationException($"Wild3ElementAffinities.FormatRetailSummary mismatch: {affStr}");
             }
 
             GD.Print("BOUNDARY_CONTRACTS_OK: the script libraries name no engine type; the interpreter runs, budgets, calls and faults with the script address; the scanner lists the opcodes a program uses");
