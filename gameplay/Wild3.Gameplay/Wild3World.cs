@@ -113,6 +113,15 @@ public readonly record struct Wild3Gear(int ItemId, string Name, int BonusDefens
 /// <summary>One retail Gear item (<c>37..91</c>, <c>SCUS_972.03 0x002E7A88</c>) attached to a Guardian Medium, granting Personal Skill <see cref="PersonalSkillId"/> (<c>0..59</c>).</summary>
 public readonly record struct Wild3MediumGearEntry(int GearItemId, int PersonalSkillId);
 
+/// <summary>One retail Personal Skill allocation option (<c>SCUS_972.03 0x004DDBF0</c>) for Camp Manual PS allocation.</summary>
+public readonly record struct Wild3PersonalSkillOption(
+    Wild3PersonalSkill Skill,
+    int RecordIndex,
+    int Rank,
+    int MaxRank,
+    int PsCost,
+    byte Category);
+
 /// <summary>Retail Secret Garden crop state (<c>SCUS_972.03 0x00668D44</c>, 8 varieties x 12 bytes).</summary>
 public readonly record struct Wild3GardenCropState(
     int CropIndex,
@@ -2864,6 +2873,37 @@ public sealed class Wild3World(int valueCount)
     /// retail <c>MaxRank</c> from <c>0x004DDBF0</c>.
     /// </summary>
     /// <summary>Returns all Personal Skills with rank &gt; 0 on <paramref name="memberIndex"/> along with their retail <c>0x004DDBF0</c> index (0..59, or -1).</summary>
+    /// <summary>
+    /// Returns all mapped retail Personal Skills (<c>SCUS_972.03 0x004DDBF0</c>, 0..59) ordered by retail record index
+    /// with live current rank, max rank, PS point cost, and Auto-Allocate category for Camp Manual allocation.
+    /// </summary>
+    public List<Wild3PersonalSkillOption> GetAvailablePersonalSkills(
+        int memberIndex,
+        IReadOnlyList<Wild3PersonalSkillRecord>? personalSkills = null)
+    {
+        var list = new List<Wild3PersonalSkillOption>();
+        if (!TryGetPartyMember(memberIndex, out _)) return list;
+        foreach (Wild3PersonalSkill sk in Enum.GetValues<Wild3PersonalSkill>())
+        {
+            int recIdx = PersonalSkillRecordIndex(sk);
+            if (recIdx < 0) continue;
+            int rank = GetPersonalSkillRank(memberIndex, sk);
+            int maxRank = 5;
+            int cost = 1;
+            byte cat = 0;
+            if (personalSkills is not null && recIdx < personalSkills.Count)
+            {
+                Wild3PersonalSkillRecord rec = personalSkills[recIdx];
+                maxRank = Math.Max(1, (int)rec.MaxRank);
+                cost = Math.Max(1, (int)rec.PsCost);
+                cat = rec.Category;
+            }
+            list.Add(new Wild3PersonalSkillOption(sk, recIdx, rank, maxRank, cost, cat));
+        }
+        list.Sort((a, b) => a.RecordIndex.CompareTo(b.RecordIndex));
+        return list;
+    }
+
     public List<(Wild3PersonalSkill Skill, int Rank, int RecordIndex)> GetLearnedPersonalSkills(int memberIndex)
     {
         var learned = new List<(Wild3PersonalSkill, int, int)>();

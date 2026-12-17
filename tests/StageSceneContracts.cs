@@ -4792,6 +4792,21 @@ public partial class StageSceneContracts : Node
                 exScene.ApplyFieldScreenOffset();
                 exScene.ToggleCampMenu();
 
+                // Interactive Camp Page 1 Manual Personal Skill Allocation (0x002E3578 / 0x004DDBF0) + Reset
+                rcVeh.World.Party[0].PsPoints = 10;
+                exScene.OpenCampManualPersonalSkills();
+                if (!exScene.CampManualPsOpen
+                    || !exScene.CampMenuText.Contains("Points required:", StringComparison.Ordinal)
+                    || !exScene.CampMenuText.Contains("Points remaining:", StringComparison.Ordinal))
+                    throw new InvalidOperationException($"Camp Manual PS sub-screen failed: {exScene.CampMenuText}");
+                if (!exScene.AllocateSelectedManualPersonalSkill() || rcVeh.World.Party[0].PsPoints >= 10)
+                    throw new InvalidOperationException("Camp Manual PS allocation did not spend PS Points.");
+                int refundedPs = exScene.RespecCampPersonalSkills();
+                if (refundedPs <= 0)
+                    throw new InvalidOperationException("Camp Manual PS Reset did not refund spent PS Points.");
+                exScene.CloseCampManualPersonalSkills();
+                exScene.ToggleCampMenu();
+
                 RemoveChild(exScene);
                 exScene.Free();
             }

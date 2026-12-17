@@ -5287,6 +5287,16 @@ public partial class BoundaryContracts : Node
                     throw new InvalidOperationException("Save v34 ControllerCustomize/AdjustScreen round-trip mismatch.");
 
                 wSysReload.Clear();
+                wSysReload.Party.Add(new Wild3PartyMember("Virginia", 10, 400, 30, 20, 20) { PsPoints = 5 });
+                var psOpts = wSysReload.GetAvailablePersonalSkills(0);
+                if (psOpts.Count < 40 || psOpts[0].RecordIndex != 0)
+                    throw new InvalidOperationException($"GetAvailablePersonalSkills mismatch: count={psOpts.Count}");
+                var eAn = new Wild3Enemy("Gob", 200, 10, 10, 10, 10,
+                    affinities: new Wild3ElementAffinities(Wild3Affinity.Weak, Wild3Affinity.Absorb, Wild3Affinity.Normal, Wild3Affinity.Resist, Wild3Affinity.Normal, Wild3Affinity.Null));
+                string anSum = eAn.FormatRetailAffinitySummary(["Halved", "Resistant", "Weakness", "Active", "Absorbed", "Earth", "Water", "Wind", "Fire", "Thunder", "Ice", "Light", "Dark"]);
+                if (!anSum.Contains("Weakness:Fire", StringComparison.Ordinal) || !anSum.Contains("Halved:Earth", StringComparison.Ordinal)
+                    || !anSum.Contains("Resistant:Dark", StringComparison.Ordinal) || !anSum.Contains("Absorbed:Water", StringComparison.Ordinal))
+                    throw new InvalidOperationException($"FormatRetailAffinitySummary mismatch: {anSum}");
                 if (wSysReload.HasCustomControllerBindings || wSysReload.ScreenOffsetX != 0 || wSysReload.ScreenOffsetY != 0)
                     throw new InvalidOperationException("Wild3World.Clear() did not reset ControllerCustomize/AdjustScreen.");
             }

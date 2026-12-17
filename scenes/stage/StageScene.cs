@@ -870,6 +870,8 @@ public partial class StageScene : Node3D
     private int _campSaveSlot;
     private int _campSystemSubMode; // 0=Main System/Saves, 1=ControllerCustomize (0x002E3624), 2=AdjustScreen (0x002E3664)
     private int _campSystemSubCursor;
+    private bool _campManualPsOpen;
+    private int _campManualPsCursor;
     private byte[]? _draftControllerBindings;
     private bool _draftControllerCustomize;
     private int _draftScreenOffsetX;
@@ -3551,6 +3553,7 @@ public partial class StageScene : Node3D
         _audio?.FadeMusic(_campPanel.Visible ? _content.EffectiveBgmVolumeLinear * 0.5f : _content.EffectiveBgmVolumeLinear, ticks: 1);
         _audio?.AdvancePresentation();
         _campSystemSubMode = 0;
+        _campManualPsOpen = false;
         if (!_campPanel.Visible) { _campStatus = ""; PlayRetailUiSfx(Wild3Executable.UiCancelSfxId); return; }
         ApplyFieldScreenOffset();
         PlayRetailUiSfx(Wild3Executable.UiWindowOpenSfxId);
@@ -3805,6 +3808,7 @@ public partial class StageScene : Node3D
     public int CycleCampPage(int delta)
     {
         _campSystemSubMode = 0;
+        _campManualPsOpen = false;
         _campPage = ((_campPage + delta) % 4 + 4) % 4;
         _campStatus = "";
         RefreshCampMenu();
@@ -4767,6 +4771,62 @@ public partial class StageScene : Node3D
         return true;
     }
 
+    /// <summary>True while Camp Page 1's retail Manual Personal Skill allocation sub-screen (<c>SCUS_972.03 0x002E3578 / 0x004DDBF0</c>) is open.</summary>
+    public bool CampManualPsOpen => CampMenuOpen && _campPage == 1 && _campManualPsOpen;
+
+    /// <summary>Current highlighted Personal Skill row in Camp Page 1 Manual Personal Skill allocation.</summary>
+    public int CampManualPsCursor => _campManualPsCursor;
+
+    /// <summary>Opens the retail Manual Personal Skill allocation sub-screen (<c>0x002E3578</c>) on Camp Page 1.</summary>
+    public void OpenCampManualPersonalSkills()
+    {
+        if (!CampMenuOpen) OpenCampMenuOnPage(1);
+        else _campPage = 1;
+        _campManualPsOpen = true;
+        _campManualPsCursor = 0;
+        _campStatus = RetailMenuHelp(1, "Assign PS points to various skills associated with the medium.");
+        PlayRetailUiSfx(Wild3Executable.UiWindowOpenSfxId);
+        RefreshCampMenu();
+    }
+
+    /// <summary>Closes Camp Page 1's Manual Personal Skill allocation sub-screen.</summary>
+    public void CloseCampManualPersonalSkills()
+    {
+        _campManualPsOpen = false;
+        PlayRetailUiSfx(Wild3Executable.UiCancelSfxId);
+        RefreshCampMenu();
+    }
+
+    /// <summary>Moves the cursor inside Camp Page 1's Manual Personal Skill allocation list.</summary>
+    public int MoveCampManualPsCursor(int delta)
+    {
+        int li = Math.Clamp(_content.World.ActiveLeaderIndex, 0, Math.Max(0, _content.World.Party.Count - 1));
+        List<Wild3PersonalSkillOption> opts = _content.World.GetAvailablePersonalSkills(li, _content.Executable?.PersonalSkills);
+        if (opts.Count == 0) return 0;
+        _campManualPsCursor = (_campManualPsCursor + delta + opts.Count) % opts.Count;
+        PlayRetailUiSfx(Wild3Executable.UiCursorSfxId);
+        RefreshCampMenu();
+        return _campManualPsCursor;
+    }
+
+    /// <summary>Spends PS Points to manually allocate the selected Personal Skill on the active leader (<c>SCUS_972.03 0x004DDBF0</c>).</summary>
+    public bool AllocateSelectedManualPersonalSkill()
+    {
+        int li = Math.Clamp(_content.World.ActiveLeaderIndex, 0, Math.Max(0, _content.World.Party.Count - 1));
+        if (li >= _content.World.Party.Count) return false;
+        List<Wild3PersonalSkillOption> opts = _content.World.GetAvailablePersonalSkills(li, _content.Executable?.PersonalSkills);
+        if (opts.Count == 0) return false;
+        Wild3PersonalSkillOption opt = opts[Math.Clamp(_campManualPsCursor, 0, opts.Count - 1)];
+        string psName = _content.Catalog?.FormatPersonalSkillName(opt.RecordIndex) ?? opt.Skill.ToString();
+        bool ok = _content.World.LearnPersonalSkill(li, opt.Skill, _content.Executable?.PersonalSkills);
+        _campStatus = ok
+            ? $"{_content.World.Party[li].Name} learned {psName} Lv{_content.World.GetPersonalSkillRank(li, opt.Skill)} (-{opt.PsCost} PS)!"
+            : $"Cannot allocate {psName} (need {opt.PsCost} PS, rank {opt.Rank}/{opt.MaxRank}).";
+        PlayRetailUiSfx(ok ? Wild3Executable.UiConfirmSfxId : Wild3Executable.UiErrorSfxId);
+        RefreshCampMenu();
+        return ok;
+    }
+
     /// <summary>Resets all Personal Skill ranks on the active drifter, refunding all spent PS Points.</summary>
     public int RespecCampPersonalSkills()
     {
@@ -4776,6 +4836,7 @@ public partial class StageScene : Node3D
         _campStatus = refunded > 0
             ? $"Respecced {_content.World.Party[idx].Name}'s Personal Skills: +{refunded} PS Points refunded!"
             : $"{_content.World.Party[idx].Name} has no Personal Skills to respec.";
+        PlayRetailUiSfx(refunded > 0 ? Wild3Executable.UiConfirmSfxId : Wild3Executable.UiErrorSfxId);
         RefreshCampMenu();
         return refunded;
     }
@@ -5424,10 +5485,13 @@ public partial class StageScene : Node3D
                 Wild3LevelScalingRow? lRow = _content.World.ResolveLombardiaStats();
                 int avgLv = _content.World.Party.Count > 0 ? Math.Clamp((int)Math.Round(_content.World.Party.Average(p => p.Level)), 1, Wild3PartyMember.MaxLevel) : 1;
                 lines.Add($"LOMBARDIA  Dragon ARM Lv{lLv}  (Avg Party Lv{avgLv})");
+                var lTop = _content.Executable?.LombardiaAndTopMenuLabels;
+                string LTop(int idx, string fb) => lTop is not null && idx < lTop.Count && lTop[idx].Length > 0 ? lTop[idx] : fb;
                 if (lRow is { } lr)
                 {
-                    lines.Add($"  HP:{lr.Hp}   DEF:{lr.Dfp}   MGR:{lr.Mgr}   EVA:{lr.Eva}");
-                    lines.Add($"  ATT:{lr.Atp} (Apply crew's attack)   PRY:{lr.Pry}   RFX:{lr.Rfx}   AIM:{lr.Aim}");
+                    lines.Add($"  HP:{lr.Hp}   DEF:{lr.Dfp} {LTop(16, "(Defend)")}   MGR:{lr.Mgr} {LTop(18, "(Resistance)")}   EVA:{lr.Eva} {LTop(21, "(Evasion)")}");
+                    lines.Add($"  ATT:{lr.Atp} {LTop(15, "(Apply crew's attack.)")}   MAG {LTop(17, "(Apply crew's magic.)")}");
+                    lines.Add($"  RFX:{lr.Rfx} {LTop(19, "(Apply crew's reaction.)")}   AIM:{lr.Aim} {LTop(20, "(Apply crew's accuracy.)")}");
                 }
                 else
                 {
@@ -5494,7 +5558,9 @@ public partial class StageScene : Node3D
                 {
                     if (m.HasCopiedEnemyPowers)
                     {
-                        lines.Add($"{m.Name} — Enemy Power ({m.CopiedEnemyPowerIds.Count}):");
+                        string epLbl = _content.Executable is { EnemyPowerLabels.Count: > 0 } && _content.Executable.EnemyPowerLabels[0].Length > 0
+                            ? _content.Executable.EnemyPowerLabels[0] : "Enemy Power";
+                        lines.Add($"{m.Name} — {epLbl} ({m.CopiedEnemyPowerIds.Count}):");
                         foreach (int epId in m.CopiedEnemyPowerIds)
                         {
                             string epName = _content.Catalog is { SkillNames: { } sn } && epId >= 0 && epId < sn.Count && sn[epId].Length > 0 ? sn[epId] : $"Enemy Power #{epId}";
@@ -5584,6 +5650,36 @@ public partial class StageScene : Node3D
             lines.Add($"[O] Heal  [R1] Boost  [Sel] Row  [L1] Swap  [F] Order  [L2] Reload  [R2] Tent  [D] Duplicator  [S] Sort  [T] Tab  [V] Vehicle  [Sq] Inn({_content.World.RetailInnCost()}G)");
             }
         }
+        else if (_campPage == 1 && _campManualPsOpen && _content.World.Party.Count > 0) // MANUAL PERSONAL SKILL ALLOCATION (0x002E3578 / 0x004DDBF0)
+        {
+            int li = Math.Clamp(_content.World.ActiveLeaderIndex, 0, _content.World.Party.Count - 1);
+            Wild3PartyMember m = _content.World.Party[li];
+            var psLbls = _content.Executable?.PersonalSkillMenuLabels;
+            string Ps(int idx, string fb) => psLbls is not null && idx < psLbls.Count && psLbls[idx].Length > 0 ? psLbls[idx] : fb;
+            List<Wild3PersonalSkillOption> opts = _content.World.GetAvailablePersonalSkills(li, _content.Executable?.PersonalSkills);
+            _campManualPsCursor = opts.Count > 0 ? Math.Clamp(_campManualPsCursor, 0, opts.Count - 1) : 0;
+            lines.Add($"=== {m.Name.ToUpperInvariant()} — {Ps(0, "PS points").ToUpperInvariant()} ({Ps(2, "Manual")}) ===");
+            lines.Add($"{Ps(6, "Points remaining:")} {m.PsPoints}   |   {Ps(3, "Auto")}: {_content.World.PersonalSkillAutoCategory}   |   [K] {Ps(4, "Reset")}");
+            lines.Add("");
+            int start = Math.Clamp(_campManualPsCursor - 4, 0, Math.Max(0, opts.Count - 10));
+            int end = Math.Min(opts.Count, start + 10);
+            for (int r = start; r < end; r++)
+            {
+                Wild3PersonalSkillOption o = opts[r];
+                string mark = r == _campManualPsCursor ? ">>" : "  ";
+                string nm = _content.Catalog?.FormatPersonalSkillName(o.RecordIndex) ?? o.Skill.ToString();
+                string rankTag = o.Rank >= o.MaxRank ? "MAX" : $"{o.Rank}{Ps(1, "/")}{o.MaxRank}";
+                lines.Add($"{mark} {nm,-20} Lv {rankTag,-5}  {Ps(5, "Points required:")} {o.PsCost}");
+            }
+            if (opts.Count > 0)
+            {
+                Wild3PersonalSkillOption sel = opts[_campManualPsCursor];
+                string desc = _content.Catalog?.ResolvePersonalSkillDescription(sel.RecordIndex) ?? "";
+                lines.Add("------------------------------------------------------------------------");
+                if (desc.Length > 0) lines.Add(desc);
+            }
+            lines.Add($"[U/D] Select  [O] Allocate  [L1] {Ps(3, "Auto")}  [K] {Ps(4, "Reset")}  [X] Back");
+        }
         else if (_campPage == 1) // ARM & GUARDIAN MEDIUMS
         {
             for (int i = 0; i < _content.World.Party.Count; i++)
@@ -5634,7 +5730,7 @@ public partial class StageScene : Node3D
                 }
             }
             lines.Add("------------------------------------------------------------------------");
-            lines.Add("[U/D] Drifter  [O] Upgrade  [1-4] SHT/HIT/BLT/WGT  [R/R2] Refund  [R1/Sq/Sel] Med  [L2] Gear  [L1] PS");
+            lines.Add("[U/D] Drifter  [O] Upgrade  [1-4] SHT/HIT/BLT/WGT  [R/R2] Refund  [R1/Sq/Sel] Med  [P] Manual PS  [K] Reset PS  [L1] Auto PS");
         }
         else if (_campPage == 2) // SECRET GARDEN & SIDE-QUESTS
         {
@@ -6373,6 +6469,17 @@ public partial class StageScene : Node3D
         }
         if (_campPanel is { Visible: true })
         {
+            if (_campPage == 1 && _campManualPsOpen)
+            {
+                if (@event.IsActionPressed("ps_cross")) { CloseCampManualPersonalSkills(); GetViewport().SetInputAsHandled(); return; }
+                if (@event.IsActionPressed("ps_up")) { MoveCampManualPsCursor(-1); GetViewport().SetInputAsHandled(); return; }
+                if (@event.IsActionPressed("ps_down")) { MoveCampManualPsCursor(1); GetViewport().SetInputAsHandled(); return; }
+                if (@event.IsActionPressed("ps_circle")) { AllocateSelectedManualPersonalSkill(); GetViewport().SetInputAsHandled(); return; }
+                if (@event.IsActionPressed("ps_l1")) { LearnNextCampPersonalSkill(); GetViewport().SetInputAsHandled(); return; }
+                if (@event is InputEventKey { Pressed: true, Echo: false, Keycode: Key.K }) { RespecCampPersonalSkills(); GetViewport().SetInputAsHandled(); return; }
+                GetViewport().SetInputAsHandled();
+                return;
+            }
             if (_campPage == 3 && _campSystemSubMode != 0)
             {
                 if (@event.IsActionPressed("ps_cross")) { CancelCampSystemSubScreen(); GetViewport().SetInputAsHandled(); return; }
@@ -6500,6 +6607,8 @@ public partial class StageScene : Node3D
                 if (p1Key.Keycode == Key.E) { DeleteCampEnemyPowers(); GetViewport().SetInputAsHandled(); return; }
                 if (p1Key.Keycode == Key.G) { AttachHeldGearToLeaderMedium(); GetViewport().SetInputAsHandled(); return; }
                 if (p1Key.Keycode == Key.U) { RemoveGearFromLeaderMedium(); GetViewport().SetInputAsHandled(); return; }
+                if (p1Key.Keycode == Key.P) { OpenCampManualPersonalSkills(); GetViewport().SetInputAsHandled(); return; }
+                if (p1Key.Keycode == Key.K) { RespecCampPersonalSkills(); GetViewport().SetInputAsHandled(); return; }
             }
             if (_campPage == 2 && @event.IsActionPressed("ps_select")) { CycleCampSandcraftWeapon(); GetViewport().SetInputAsHandled(); return; }
             if (_campPage == 2 && @event.IsActionPressed("ps_up")) { UpgradeCampTransport(); GetViewport().SetInputAsHandled(); return; }

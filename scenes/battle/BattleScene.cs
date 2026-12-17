@@ -5245,7 +5245,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
             _subMenuItems.Add(new SubMenuEntry(
                 $"{m.Name}: {slotTags[0]} {slotTags[1]} {slotTags[2]}{gearTag}",
                 Wild3BattleCommandKind.Guard, i, false,
-                $"{baseHint}  [Lt/Rt] Slot {editSlot + 1}/3  [O] Invoke  [Sq] Release"));
+                $"{baseHint}  [Lt/Rt] Slot {editSlot + 1}/3  [O] {(_content.Executable is { AnalyzeAndMediumLabels.Count: > 17 } && _content.Executable.AnalyzeAndMediumLabels[17].Length > 0 ? _content.Executable.AnalyzeAndMediumLabels[17] : "Invoke")}  [Sq] {(_content.Executable is { AnalyzeAndMediumLabels.Count: > 29 } && _content.Executable.AnalyzeAndMediumLabels[29].Length > 0 ? _content.Executable.AnalyzeAndMediumLabels[29] : "Release")}"));
         }
         for (int i = 0; i < _content.World.Party.Count; i++)
         {
@@ -5351,7 +5351,9 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
             {
                 if (m.HasCopiedEnemyPowers)
                 {
-                    _subMenuItems.Add(new SubMenuEntry($"{m.Name} — Enemy Powers ({m.CopiedEnemyPowerIds.Count})", Wild3BattleCommandKind.Guard, 0, false, "Copied monster skills"));
+                    string epLbl = _content.Executable is { EnemyPowerLabels.Count: > 0 } && _content.Executable.EnemyPowerLabels[0].Length > 0
+                        ? _content.Executable.EnemyPowerLabels[0] : "Enemy Power";
+                    _subMenuItems.Add(new SubMenuEntry($"{m.Name} — {epLbl} ({m.CopiedEnemyPowerIds.Count})", Wild3BattleCommandKind.Guard, 0, false, "Copied monster skills"));
                     foreach (int epId in m.CopiedEnemyPowerIds)
                     {
                         string epName = _content.Catalog is { SkillNames: { } sn } && epId >= 0 && epId < sn.Count && sn[epId].Length > 0 ? sn[epId] : $"Enemy Power #{epId}";
@@ -7024,7 +7026,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                 if (i < _commandIconRects.Length) _commandIconRects[i].Visible = false;
             }
             if (_commandHintLabel is not null)
-                _commandHintLabel.Text = tgt.Analyzed ? tgt.FormatAffinitySummary() : "";
+                _commandHintLabel.Text = tgt.Analyzed ? tgt.FormatRetailAffinitySummary(_content.Executable?.AnalyzeAndMediumLabels) : "";
         }
         else
         {
@@ -7618,7 +7620,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
             string scan = "";
             if (enemy.Analyzed)
             {
-                string affSum = enemy.FormatAffinitySummary();
+                string affSum = enemy.FormatRetailAffinitySummary(_content.Executable?.AnalyzeAndMediumLabels);
                 scan = affSum.Length > 0 ? $" [{affSum}]" : $" [Weak:{enemy.WeakElement}]";
                 if (battle.AnalyzeEnemy(i) is { } an)
                 {
@@ -7646,7 +7648,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                 Wild3Enemy sel = battle.Enemies[_selectedEnemy];
                 if (sel.Analyzed)
                 {
-                    string aff = sel.FormatAffinitySummary();
+                    string aff = sel.FormatRetailAffinitySummary(_content.Executable?.AnalyzeAndMediumLabels);
                     string stealName = !sel.Stolen && sel.StealItemId >= 0 && _content.Catalog is { } cSt && sel.StealItemId < cSt.ItemNames.Count && cSt.ItemNames[sel.StealItemId].Length > 0 ? cSt.ItemNames[sel.StealItemId] : "";
                     string stealTag = !sel.Stolen && sel.StealItemId >= 0 ? (stealName.Length > 0 ? $" [STEAL:{stealName}]" : " [STEAL]") : "";
                     if (aff.Length > 0 || stealTag.Length > 0) eLines.Add((aff + stealTag).Trim());

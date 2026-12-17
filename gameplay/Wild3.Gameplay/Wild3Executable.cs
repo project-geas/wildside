@@ -510,6 +510,18 @@ public sealed class Wild3Executable
     public const uint ForceAbilityMenuLabelAddress = 0x002E33B8;
     public const int ForceAbilityMenuLabelCount = 3;
 
+    /// <summary>Retail Lombardia Parameter &amp; Top Menu labels (<c>SCUS_972.03 0x002E33C8</c>): 24 entries (Gatling..Action, incl. Apply crew's attack/magic/reaction/accuracy).</summary>
+    public const uint LombardiaAndTopMenuLabelAddress = 0x002E33C8;
+    public const int LombardiaAndTopMenuLabelCount = 24;
+
+    /// <summary>Retail Analyze Affinity, Element, Medium &amp; Force labels (<c>SCUS_972.03 0x002E3448</c>): 35 entries (Halved..Extension).</summary>
+    public const uint AnalyzeAndMediumLabelAddress = 0x002E3448;
+    public const int AnalyzeAndMediumLabelCount = 35;
+
+    /// <summary>Retail Enemy Power &amp; Guard labels (<c>SCUS_972.03 0x002E3604</c>): 3 entries (Enemy Power, Delete Enemy Power, Guard).</summary>
+    public const uint EnemyPowerLabelAddress = 0x002E3604;
+    public const int EnemyPowerLabelCount = 3;
+
     /// <summary>Decoded Foot/Horseback battle command cross cells (0..4 Encounter Cross, 5..9 Fight Cross) from <see cref="FootCommandCrossAddress"/>.</summary>
     public IReadOnlyList<Wild3CommandCrossCell> FootCommandCross { get; }
 
@@ -629,6 +641,15 @@ public sealed class Wild3Executable
 
     /// <summary>Decoded 3-entry Force Ability Menu labels from <see cref="ForceAbilityMenuLabelAddress"/>.</summary>
     public IReadOnlyList<string> ForceAbilityMenuLabels { get; }
+
+    /// <summary>Decoded 24-entry Lombardia Parameter &amp; Top Menu labels from <see cref="LombardiaAndTopMenuLabelAddress"/>.</summary>
+    public IReadOnlyList<string> LombardiaAndTopMenuLabels { get; }
+
+    /// <summary>Decoded 35-entry Analyze Affinity, Element, Medium &amp; Force labels from <see cref="AnalyzeAndMediumLabelAddress"/>.</summary>
+    public IReadOnlyList<string> AnalyzeAndMediumLabels { get; }
+
+    /// <summary>Decoded 3-entry Enemy Power &amp; Guard labels from <see cref="EnemyPowerLabelAddress"/>.</summary>
+    public IReadOnlyList<string> EnemyPowerLabels { get; }
 
     /// <summary>Formats retail stat/Arcana effect message <paramref name="index"/> from <see cref="BattleStatEffectMessages"/>, substituting <c>%%</c> tokens with <paramref name="args"/>.</summary>
     public string FormatBattleStatEffectMessage(int index, params string[] args)
@@ -1711,6 +1732,9 @@ public sealed class Wild3Executable
         ResultsAndStatusLabels = ReadPointerStringTable(bytes, ResultsAndStatusLabelAddress, ResultsAndStatusLabelCount);
         CampItemMenuLabels = ReadPointerStringTable(bytes, CampItemMenuLabelAddress, CampItemMenuLabelCount);
         ForceAbilityMenuLabels = ReadPointerStringTable(bytes, ForceAbilityMenuLabelAddress, ForceAbilityMenuLabelCount);
+        LombardiaAndTopMenuLabels = ReadPointerStringTable(bytes, LombardiaAndTopMenuLabelAddress, LombardiaAndTopMenuLabelCount);
+        AnalyzeAndMediumLabels = ReadPointerStringTable(bytes, AnalyzeAndMediumLabelAddress, AnalyzeAndMediumLabelCount);
+        EnemyPowerLabels = ReadPointerStringTable(bytes, EnemyPowerLabelAddress, EnemyPowerLabelCount);
         StageChanges = Wild3StageSlots.ReadChanges(
             bytes.AsSpan(SegmentOffset, SegmentSize),
             LoadAddress,
