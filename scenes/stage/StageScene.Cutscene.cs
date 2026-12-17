@@ -1795,6 +1795,8 @@ public partial class StageScene
             {
                 _vmHookTickAccum -= Ps2FrameSeconds;
                 float prevFocal = _eventVm.CameraFocalLength;
+                (float X, float Y, float Z) prevLightDir = _eventVm.LightDirection;
+                (int R, int G, int B) prevLightColor = _eventVm.LightColor;
                 _eventVm.TickActiveHooks(_eventHost);
                 TickActorFacialBlits();
                 TickStagePaletteAnimations();
@@ -1804,6 +1806,29 @@ public partial class StageScene
                 {
                     _fieldCameraFocal = _eventVm.CameraFocalLength;
                     if (!_cameraTrack.Active) ApplyFieldCamera();
+                }
+                // SCUS_972.03 0x001A6CE0 (Hook 2027) & 0x001A6ED0 (Hook 2028): apply interpolated directional sunlight vector & RGB onto FilgaiaStageSun.
+                if ((_eventVm.LightDirection != prevLightDir || _eventVm.LightColor != prevLightColor)
+                    && _field?.GetNodeOrNull<DirectionalLight3D>("FilgaiaStageSun") is { } stageSun)
+                {
+                    if (_eventVm.LightDirection != prevLightDir)
+                    {
+                        var ldir = new Vector3(_eventVm.LightDirection.X, -_eventVm.LightDirection.Y, -_eventVm.LightDirection.Z);
+                        if (ldir.LengthSquared() > 1e-4f)
+                        {
+                            Vector3 norm = ldir.Normalized();
+                            Vector3 up = MathF.Abs(norm.Y) > 0.95f ? Vector3.Forward : Vector3.Up;
+                            stageSun.LookAtFromPosition(Vector3.Zero, norm, up);
+                        }
+                    }
+                    if (_eventVm.LightColor != prevLightColor)
+                    {
+                        float lr = Math.Clamp(_eventVm.LightColor.R / 4096f, 0.05f, 1.5f);
+                        float lg = Math.Clamp(_eventVm.LightColor.G / 4096f, 0.05f, 1.5f);
+                        float lb = Math.Clamp(_eventVm.LightColor.B / 4096f, 0.05f, 1.5f);
+                        stageSun.LightColor = new Color(Math.Min(1f, lr), Math.Min(1f, lg), Math.Min(1f, lb));
+                        stageSun.LightEnergy = Math.Clamp((lr + lg + lb) / 3f * 1.1f, 0.15f, 1.8f);
+                    }
                 }
                 if (_eventVm.PendingDelayedEventId >= 0)
                 {
