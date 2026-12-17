@@ -3059,6 +3059,36 @@ public partial class StageContracts : Node
                     throw new InvalidOperationException("Wild3EventVm.CompareImageStrings did not match written password buffer against d13.bin 'Guiding Word'.");
             }
 
+            // Retail Memory Card (0x002E40DC/0x002E4234), Personal Skill Menu (0x002E3578), and Formation Menu (0x002E35B0) labels.
+            if (executable.MemoryCardLabels.Count != Wild3Executable.MemoryCardLabelCount
+                || executable.MemoryCardLabels[0] != "Save"
+                || executable.MemoryCardLabels[1] != "Load"
+                || executable.MemoryCardLabels[3] != "Save Data Management"
+                || executable.MemoryCardLabels[13] != "Save complete."
+                || executable.MemoryCardLabels[16] != "Load complete."
+                || executable.MemoryCardLabels[19] != "Start a new game?")
+                throw new InvalidOperationException($"Retail 0x002E40DC MemoryCardLabels mismatch: count={executable.MemoryCardLabels.Count}.");
+
+            if (executable.MemoryCardManageLabels.Count != Wild3Executable.MemoryCardManageLabelCount
+                || executable.MemoryCardManageLabels[0] != "Please select a process."
+                || executable.MemoryCardManageLabels[1] != "Copy"
+                || executable.MemoryCardManageLabels[2] != "Delete")
+                throw new InvalidOperationException($"Retail 0x002E4234 MemoryCardManageLabels mismatch: count={executable.MemoryCardManageLabels.Count}.");
+
+            if (executable.PersonalSkillMenuLabels.Count != Wild3Executable.PersonalSkillMenuLabelCount
+                || executable.PersonalSkillMenuLabels[0] != "PS points"
+                || executable.PersonalSkillMenuLabels[2] != "Manual"
+                || executable.PersonalSkillMenuLabels[3] != "Auto"
+                || executable.PersonalSkillMenuLabels[4] != "Reset"
+                || executable.PersonalSkillMenuLabels[6] != "Points remaining:")
+                throw new InvalidOperationException($"Retail 0x002E3578 PersonalSkillMenuLabels mismatch: count={executable.PersonalSkillMenuLabels.Count}.");
+
+            if (executable.FormationMenuLabels.Count != Wild3Executable.FormationMenuLabelCount
+                || executable.FormationMenuLabels[0] != "Formation"
+                || executable.FormationMenuLabels[1] != "Switch"
+                || executable.FormationMenuLabels[2] != "Action Turn")
+                throw new InvalidOperationException($"Retail 0x002E35B0 FormationMenuLabels mismatch: count={executable.FormationMenuLabels.Count}.");
+
                         GD.Print($"STAGE_CONTRACTS_OK: {stages.Count} stage modules and the event data header read from the installed disc; "
                 + $"{scriptHeaders.Count} script headers and {programGroups.Count} programs; "
                 + $"{eventData.Images.Count} stage images; the first holds {worldScript.Instructions.Count} instructions and {eventImage.Records.Count} records, {withText} of them with the game's own text; "

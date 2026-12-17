@@ -4301,8 +4301,8 @@ public partial class StageScene
                 OpenRetailSubsystem(2, fromScript: true);
                 break;
             case 3:
-                // Town Item Shop (V[2]==0, 0x00298690) vs Black Market (V[2]==1, 0x002989D0) per SCUS_972.03 0x00298CB0.
-                OpenShopKind(ReadScriptRegister(2) == 1 ? 1 : 0);
+                // Town Item Shop (V[2]==0, 0x00298690) vs Black Market (V[2]==1, 0x002989D0), V[1] 0=Buy / 1=Sell, V[60..63] voiced prompts.
+                OpenShopKind(ReadScriptRegister(2) == 1 ? 1 : 0, sellMode: ReadScriptRegister(1) == 1, captureScriptPrompts: true);
                 break;
             case 4:
                 // Rolling Stone Music Box / Sound Test (0x27761C): dedicated retail BGM jukebox overlay.

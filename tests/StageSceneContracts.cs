@@ -4693,6 +4693,36 @@ public partial class StageSceneContracts : Node
                 }
                 exScene.CloseRetailSubsystem(cancelled: true);
 
+                // Verify per-town V[60..69] voiced prompts on OpSubsystem 3 (Shop Buy/Sell V[1]) & OpSubsystem 5 (ARM Meister) + retail Memory Card labels.
+                if (exScene.EventVm is { } v60Vm && rcVeh.Interpreter is { } v60Interp)
+                {
+                    v60Vm.Start(v60Vm.Create(new Runtime.Wild3Host(rcVeh.World, null, null, null, [], [])), v60Interp.EventData.ImageAt(1), 0, "t01");
+                    // t01.bin ARM Meister voiced lines: V[61]=0x7AA480.. (use known 0x7AA534='@Thanks!' & 0x7AA573='@Here you go!')
+                    rcVeh.World.ScriptRegisters[66] = 0x7AA534; // @Thanks!
+                    rcVeh.World.ScriptRegisters[69] = 0x7AA573; // @Here you go!
+                    rcVeh.World.Gella = 50000;
+                    exScene.OpenRetailSubsystem(5, fromScript: true);
+                    if (!exScene.ConfirmSubsystemEntry() || !exScene.SubsystemStatus.Contains("Thanks!", StringComparison.Ordinal))
+                        throw new InvalidOperationException($"ARM Meister did not surface t01.bin V[66] voiced 'Thanks!': '{exScene.SubsystemStatus}'.");
+                    if (!exScene.SecondarySubsystemAction() || !exScene.SubsystemStatus.Contains("Here you go!", StringComparison.Ordinal))
+                        throw new InvalidOperationException($"ARM Meister reset did not surface t01.bin V[69] voiced 'Here you go!': '{exScene.SubsystemStatus}'.");
+                    exScene.CloseRetailSubsystem(cancelled: true);
+
+                    // t01.bin Shop Sell mode (V[1]=1, V[61]=0x7A0365='@What would you like to sell?')
+                    rcVeh.World.ScriptRegisters[61] = 0x7A0365;
+                    exScene.OpenShopKind(0, sellMode: true, captureScriptPrompts: true);
+                    if (!exScene.ShopSellMode
+                        || !exScene.ShopOverlayText.Contains("Sell Item", StringComparison.Ordinal)
+                        || !exScene.ShopOverlayText.Contains("What would you like to sell?", StringComparison.Ordinal))
+                        throw new InvalidOperationException($"OpSubsystem 3 Sell mode / V[61] voiced prompt mismatch: {exScene.ShopOverlayText}");
+                    exScene.CloseShop();
+                }
+
+                exScene.OpenRetailSubsystem(2); // Memory Card retail 0x002E40DC labels
+                if (!exScene.SubsystemBodyText.Contains("SAVE DATA MANAGEMENT", StringComparison.Ordinal))
+                    throw new InvalidOperationException($"Memory Card overlay missing retail 0x002E40DC Save Data Management header: {exScene.SubsystemBodyText}");
+                exScene.CloseRetailSubsystem(cancelled: true);
+
                 RemoveChild(exScene);
                 exScene.Free();
             }

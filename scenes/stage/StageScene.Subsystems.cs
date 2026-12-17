@@ -54,6 +54,15 @@ public partial class StageScene
     private bool _musicBoxPlaying;
     private float _musicBoxElapsed;
     private float _musicBoxDuration;
+    private readonly string[] _scriptVoicePrompts = new string[10];
+
+    private string RetailMemCardLabel(int index, string fallback) =>
+        _content.Executable is { MemoryCardLabels: { } labels } && index >= 0 && index < labels.Count && labels[index].Length > 0
+            ? labels[index] : fallback;
+
+    private string ScriptVoiceOr(int slot, string fallback) =>
+        slot >= 0 && slot < _scriptVoicePrompts.Length && _scriptVoicePrompts[slot].Length > 0
+            ? _scriptVoicePrompts[slot] : fallback;
 
     private string RetailGardenLabel(int index, string fallback) =>
         _content.Executable is { NameEntryAndGardenLabels: { } labels } && index >= 0 && index < labels.Count && labels[index].Length > 0
@@ -106,7 +115,13 @@ public partial class StageScene
         _subsystemSelection = 0;
         _subsystemCropSelection = 0;
         _subsystemVitalizeFirst = -1;
-        _subsystemStatus = "";
+        Array.Clear(_scriptVoicePrompts);
+        if (fromScript && subsystemId is 5 or 10)
+            for (int vi = 0; vi < _scriptVoicePrompts.Length; vi++)
+                _scriptVoicePrompts[vi] = ReadScriptVoiceString(60 + vi);
+        _subsystemStatus = fromScript && subsystemId == 5 && _scriptVoicePrompts[1].Length > 0
+            ? _scriptVoicePrompts[1]
+            : "";
         _subsystemMode = subsystemId switch
         {
             2 => ReadScriptRegister(1) == 1 ? 1 : 0, // 0=Save, 1=Load
@@ -265,8 +280,8 @@ public partial class StageScene
                 int slot = Math.Clamp(_subsystemMode, 0, Math.Max(0, _content.World.Party.Count - 1));
                 int refund = _content.World.RefundArmUpgrades(slot);
                 _subsystemStatus = refund > 0
-                    ? $"Reset ARM customizations (+{refund}G refunded)!"
-                    : "No ARM customizations to refund.";
+                    ? $"{ScriptVoiceOr(9, "Reset ARM customizations")} (+{refund}G refunded)"
+                    : ScriptVoiceOr(4, "No ARM customizations to refund.");
                 PlayRetailUiSfx(refund > 0 ? Wild3Executable.UiConfirmSfxId : Wild3Executable.UiErrorSfxId);
                 RefreshSubsystemOverlay();
                 return refund > 0;
@@ -416,15 +431,15 @@ public partial class StageScene
         {
             _content.SaveCampaign(slot);
             _campSaveSlot = slot;
-            _subsystemStatus = $"Saved campaign to Memory Card Slot {slot + 1}!";
+            _subsystemStatus = $"{RetailMemCardLabel(13, "Save complete.")} (Slot {slot + 1})";
             PlayRetailUiSfx(Wild3Executable.RecoverySaveSfxId);
             RefreshSubsystemOverlay();
             return true;
         }
         bool loaded = _content.LoadCampaign(slot);
         _subsystemStatus = loaded
-            ? $"Loaded campaign from Memory Card Slot {slot + 1}!"
-            : $"Memory Card Slot {slot + 1} is empty.";
+            ? $"{RetailMemCardLabel(16, "Load complete.")} (Slot {slot + 1})"
+            : $"{RetailMemCardLabel(17, "Load failed.")} (Slot {slot + 1} is empty)";
         PlayRetailUiSfx(loaded ? Wild3Executable.UiConfirmSfxId : Wild3Executable.UiErrorSfxId);
         RefreshSubsystemOverlay();
         return loaded;
@@ -438,8 +453,8 @@ public partial class StageScene
         int spent = _content.World.UpgradeArmStat(memberSlot, stat, _content.Executable?.ArmTuneUpTable);
         Wild3PartyMember m = _content.World.Party[memberSlot];
         _subsystemStatus = spent > 0
-            ? $"Tuned {m.Name}'s ARM {stat} (-{spent}G, Lv{m.ArmUpgradeLevel}/15)!"
-            : $"Cannot tune {m.Name}'s ARM {stat} (maxed or insufficient Gella).";
+            ? $"{ScriptVoiceOr(6, $"Tuned {m.Name}'s ARM {stat}")} (-{spent}G, Lv{m.ArmUpgradeLevel}/15)"
+            : ScriptVoiceOr(2, $"Cannot tune {m.Name}'s ARM {stat} (maxed or insufficient Gella).");
         PlayRetailUiSfx(spent > 0 ? Wild3Executable.UiConfirmSfxId : Wild3Executable.UiErrorSfxId);
         RefreshSubsystemOverlay();
         return spent > 0;
@@ -811,8 +826,9 @@ public partial class StageScene
 
             case 2:
             {
-                string modeTag = _subsystemMode == 0 ? "SAVE DATA" : "LOAD DATA";
-                lines.Add($"=== MEMORY CARD (PS2): {modeTag} ===   Slot {_subsystemSelection + 1}/{RetailContent.SaveSlotCount}");
+                string modeTag = _subsystemMode == 0 ? RetailMemCardLabel(0, "Save") : RetailMemCardLabel(1, "Load");
+                string mgrTitle = RetailMemCardLabel(3, "Save Data Management");
+                lines.Add($"=== {mgrTitle.ToUpperInvariant()} ({modeTag}) ===   Slot {_subsystemSelection + 1}/{RetailContent.SaveSlotCount}");
                 lines.Add("");
                 int firstSlot = Math.Clamp(_subsystemSelection - 3, 0, Math.Max(0, RetailContent.SaveSlotCount - 8));
                 int endSlot = Math.Min(RetailContent.SaveSlotCount, firstSlot + 8);
