@@ -42,7 +42,8 @@ public readonly record struct Wild3ActionRecord(
     ushort StatusBits = 0,
     ushort SpecialStatusBits = 0,
     ushort TargetScope = 1,
-    short SfxBankId = -1)
+    short SfxBankId = -1,
+    short DescriptionIndex = 0)
 {
     /// <summary>Retail <c>BTL/BTLODT.BIN</c> effect archive index (<c>NameId - 40</c>, <c>SCUS_972.03 0x001772AC</c>), or <c>-1</c> if none.</summary>
     public int BattleEffectOdtIndex => NameId >= 40 && NameId - 40 < Wild3BattleArenaArchive.BattleObjectSectorCount ? NameId - 40 : -1;
@@ -522,6 +523,22 @@ public sealed class Wild3Executable
     public const uint EnemyPowerLabelAddress = 0x002E3604;
     public const int EnemyPowerLabelCount = 3;
 
+    /// <summary>Retail Copied Enemy Power &amp; Enemy Arcana description table (<c>SCUS_972.03 0x002DD210</c>, indexed by <see cref="Wild3ActionRecord.DescriptionIndex"/> at <c>+0x2E</c> via <c>0x001E9128</c>): 99 entries.</summary>
+    public const uint EnemyPowerDescriptionAddress = 0x002DD210;
+    public const int EnemyPowerDescriptionCount = 99;
+
+    /// <summary>Retail 5-tier Luck rating labels (<c>SCUS_972.03 0x002EFE00..0x002EFE10</c>): WORST, BAD, NORMAL, GOOD, BEST.</summary>
+    public const uint LuckRatingLabelAddress = 0x002EFE00;
+    public const int LuckRatingLabelCount = 5;
+
+    /// <summary>Retail Sandcraft Payload/Weight/Load labels (<c>SCUS_972.03 0x002E36A8..0x002E36B0</c>): 3 entries.</summary>
+    public const uint SandcraftLoadLabelAddress = 0x002E36A8;
+    public const int SandcraftLoadLabelCount = 3;
+
+    /// <summary>Retail Character Parameter subtitle labels (<c>SCUS_972.03 0x002E3728..0x002E374C</c>): 10 entries ((Defense)..(Accuracy)).</summary>
+    public const uint ParameterSubtitleLabelAddress = 0x002E3728;
+    public const int ParameterSubtitleLabelCount = 10;
+
     /// <summary>Decoded Foot/Horseback battle command cross cells (0..4 Encounter Cross, 5..9 Fight Cross) from <see cref="FootCommandCrossAddress"/>.</summary>
     public IReadOnlyList<Wild3CommandCrossCell> FootCommandCross { get; }
 
@@ -650,6 +667,37 @@ public sealed class Wild3Executable
 
     /// <summary>Decoded 3-entry Enemy Power &amp; Guard labels from <see cref="EnemyPowerLabelAddress"/>.</summary>
     public IReadOnlyList<string> EnemyPowerLabels { get; }
+
+    /// <summary>Decoded 99-entry Copied Enemy Power &amp; Enemy Arcana descriptions from <see cref="EnemyPowerDescriptionAddress"/>.</summary>
+    public IReadOnlyList<string> EnemyPowerDescriptions { get; }
+
+    /// <summary>Decoded 5-tier retail Luck rating labels (<c>WORST</c>..<c>BEST</c>) from <see cref="LuckRatingLabelAddress"/>.</summary>
+    public IReadOnlyList<string> LuckRatingLabels { get; }
+
+    /// <summary>Decoded 3-entry Sandcraft Payload/(Weight)/Load labels from <see cref="SandcraftLoadLabelAddress"/>.</summary>
+    public IReadOnlyList<string> SandcraftLoadLabels { get; }
+
+    /// <summary>Decoded 10-entry Character Parameter subtitle labels (<c>(Defense)</c>..<c>(Accuracy)</c>) from <see cref="ParameterSubtitleLabelAddress"/>.</summary>
+    public IReadOnlyList<string> ParameterSubtitleLabels { get; }
+
+    /// <summary>Resolves the retail <c>SCUS_972.03 0x002DD210</c> description for battle action <paramref name="actionId"/> via <see cref="Wild3ActionRecord.DescriptionIndex"/> (<c>+0x2E</c>).</summary>
+    public string ResolveActionDescription(int actionId)
+    {
+        if (actionId < 0 || actionId >= Actions.Count) return "";
+        short idx = Actions[actionId].DescriptionIndex;
+        if (idx > 0 && idx < EnemyPowerDescriptions.Count) return EnemyPowerDescriptions[idx];
+        if (idx == 0 && actionId == 25 && EnemyPowerDescriptions.Count > 0) return EnemyPowerDescriptions[0];
+        return "";
+    }
+
+    /// <summary>Formats <paramref name="luck"/> using the retail <c>SCUS_972.03 0x002EFE00</c> rating label (<c>WORST</c>..<c>BEST</c>).</summary>
+    public string FormatLuckRating(Wild3Luck luck)
+    {
+        int idx = Math.Clamp((int)luck, 0, LuckRatingLabelCount - 1);
+        return idx < LuckRatingLabels.Count && LuckRatingLabels[idx].Length > 0
+            ? LuckRatingLabels[idx]
+            : luck.ToString().ToUpperInvariant();
+    }
 
     /// <summary>Formats retail stat/Arcana effect message <paramref name="index"/> from <see cref="BattleStatEffectMessages"/>, substituting <c>%%</c> tokens with <paramref name="args"/>.</summary>
     public string FormatBattleStatEffectMessage(int index, params string[] args)
@@ -1456,7 +1504,8 @@ public sealed class Wild3Executable
                 BinaryPrimitives.ReadUInt16LittleEndian(rec[20..]),
                 BinaryPrimitives.ReadUInt16LittleEndian(rec[22..]),
                 BinaryPrimitives.ReadUInt16LittleEndian(rec[30..]),
-                BinaryPrimitives.ReadInt16LittleEndian(rec[44..]));
+                BinaryPrimitives.ReadInt16LittleEndian(rec[44..]),
+                BinaryPrimitives.ReadInt16LittleEndian(rec[46..]));
         }
         Actions = actionList;
         int angleTable = OffsetOf(BattleAngleTableAddress);
@@ -1735,6 +1784,10 @@ public sealed class Wild3Executable
         LombardiaAndTopMenuLabels = ReadPointerStringTable(bytes, LombardiaAndTopMenuLabelAddress, LombardiaAndTopMenuLabelCount);
         AnalyzeAndMediumLabels = ReadPointerStringTable(bytes, AnalyzeAndMediumLabelAddress, AnalyzeAndMediumLabelCount);
         EnemyPowerLabels = ReadPointerStringTable(bytes, EnemyPowerLabelAddress, EnemyPowerLabelCount);
+        EnemyPowerDescriptions = ReadPointerStringTable(bytes, EnemyPowerDescriptionAddress, EnemyPowerDescriptionCount);
+        LuckRatingLabels = ReadPointerStringTable(bytes, LuckRatingLabelAddress, LuckRatingLabelCount);
+        SandcraftLoadLabels = ReadPointerStringTable(bytes, SandcraftLoadLabelAddress, SandcraftLoadLabelCount);
+        ParameterSubtitleLabels = ReadPointerStringTable(bytes, ParameterSubtitleLabelAddress, ParameterSubtitleLabelCount);
         StageChanges = Wild3StageSlots.ReadChanges(
             bytes.AsSpan(SegmentOffset, SegmentSize),
             LoadAddress,

@@ -3145,6 +3145,31 @@ public partial class StageContracts : Node
                 || executable.EnemyPowerLabels[2] != "Guard")
                 throw new InvalidOperationException($"Retail 0x002E3604 EnemyPowerLabels mismatch: count={executable.EnemyPowerLabels.Count}.");
 
+            // Retail SCUS_972.03 0x002DD210 Copied Enemy Power descriptions (+0x2E DescriptionIndex), 0x002EFE00 Luck ratings, 0x002E36A8 Sandcraft load labels, & 0x002E3728 Parameter subtitles
+            if (executable.EnemyPowerDescriptions.Count != Wild3Executable.EnemyPowerDescriptionCount
+                || executable.ResolveActionDescription(0).Length != 0
+                || executable.ResolveActionDescription(25) != "Instantly petrifies target, inflicting earth damage."
+                || executable.ResolveActionDescription(203) != "A scorching fire breath attack."
+                || executable.ResolveActionDescription(228) != "Hurls a blazing core of heat at the target."
+                || executable.ResolveActionDescription(768) != "Enhances evasion with a veil of turbulent air. Group.")
+                throw new InvalidOperationException($"EnemyPowerDescriptions (0x002DD210) mismatch: count={executable.EnemyPowerDescriptions.Count} a203='{executable.ResolveActionDescription(203)}'.");
+            if (executable.LuckRatingLabels.Count != Wild3Executable.LuckRatingLabelCount
+                || executable.FormatLuckRating(Wild3Luck.Worst) != "WORST"
+                || executable.FormatLuckRating(Wild3Luck.Normal) != "NORMAL"
+                || executable.FormatLuckRating(Wild3Luck.Best) != "BEST")
+                throw new InvalidOperationException($"LuckRatingLabels (0x002EFE00) mismatch: {string.Join(", ", executable.LuckRatingLabels)}.");
+            if (executable.SandcraftLoadLabels.Count != Wild3Executable.SandcraftLoadLabelCount
+                || executable.SandcraftLoadLabels[0] != "Payload"
+                || executable.SandcraftLoadLabels[1] != "(Weight)"
+                || executable.SandcraftLoadLabels[2] != "Load")
+                throw new InvalidOperationException($"SandcraftLoadLabels (0x002E36A8) mismatch: {string.Join(", ", executable.SandcraftLoadLabels)}.");
+            if (executable.ParameterSubtitleLabels.Count != Wild3Executable.ParameterSubtitleLabelCount
+                || executable.ParameterSubtitleLabels[0] != "(Defense)"
+                || executable.ParameterSubtitleLabels[7] != "(Luck)"
+                || executable.ParameterSubtitleLabels[8] != "(Attack)"
+                || executable.ParameterSubtitleLabels[9] != "(Accuracy)")
+                throw new InvalidOperationException($"ParameterSubtitleLabels (0x002E3728) mismatch: {string.Join(", ", executable.ParameterSubtitleLabels)}.");
+
                         GD.Print($"STAGE_CONTRACTS_OK: {stages.Count} stage modules and the event data header read from the installed disc; "
                 + $"{scriptHeaders.Count} script headers and {programGroups.Count} programs; "
                 + $"{eventData.Images.Count} stage images; the first holds {worldScript.Instructions.Count} instructions and {eventImage.Records.Count} records, {withText} of them with the game's own text; "

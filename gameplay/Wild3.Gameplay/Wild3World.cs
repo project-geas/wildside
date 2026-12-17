@@ -616,7 +616,7 @@ public enum Wild3AutoBattleTactic : byte
 public sealed class Wild3World(int valueCount)
 {
     private const uint SaveMagic = 0x33415753; // "SWA3"
-    private const int SaveVersion = 34;
+    private const int SaveVersion = 35;
 
     /// <summary>Retail event-flag bit capacity in <c>SCUS_972.03</c> (<c>0x171970</c>/<c>0x171A60</c>: 8,192 flags, 4096..5447 story progress).</summary>
     public const int RetailFlagCount = 8192;
@@ -3026,11 +3026,29 @@ public sealed class Wild3World(int valueCount)
     /// <summary>Active retail Camp Item Sort priority (<c>SCUS_972.03 0x002E358B..0x002E359C</c>: Consumables, Gear, Event Items).</summary>
     public Wild3ItemCategory ItemSortPriority { get; set; } = Wild3ItemCategory.Consumables;
 
-    /// <summary>Cycles <see cref="ItemSortPriority"/> (Consumables -&gt; Gear -&gt; Event Items -&gt; Consumables).</summary>
+    private readonly List<int> _customItemOrder = [];
+
+    /// <summary>True when the player has customized item bag order via retail Camp <c>Move</c> (<c>0x002E3390[2]</c>).</summary>
+    public bool HasCustomItemOrder => _customItemOrder.Count > 0;
+
+    /// <summary>Cycles <see cref="ItemSortPriority"/> (Consumables -&gt; Gear -&gt; Event Items -&gt; Consumables) and resets custom <c>Move</c> order.</summary>
     public Wild3ItemCategory CycleItemSortPriority()
     {
         ItemSortPriority = (Wild3ItemCategory)(((int)ItemSortPriority + 1) % 3);
+        _customItemOrder.Clear();
         return ItemSortPriority;
+    }
+
+    /// <summary>Swaps two held item positions in the player's inventory order (retail Camp <c>Move</c>, <c>SCUS_972.03 0x002E3390[2]</c>).</summary>
+    public bool MoveHeldItem(int fromIndex, int toIndex, int maxItemCount, IReadOnlyList<Wild3ItemRecord>? itemRecords = null)
+    {
+        List<int> held = GetSortedHeldItemIds(maxItemCount, itemRecords);
+        if (fromIndex < 0 || fromIndex >= held.Count || toIndex < 0 || toIndex >= held.Count || fromIndex == toIndex)
+            return false;
+        (held[fromIndex], held[toIndex]) = (held[toIndex], held[fromIndex]);
+        _customItemOrder.Clear();
+        _customItemOrder.AddRange(held);
+        return true;
     }
 
     /// <summary>Classifies an item ID using retail <see cref="Wild3Executable.ItemRecords"/> (<c>0x002E7A88</c> <c>Flags0</c>), with range fallback when records are absent.</summary>
@@ -3043,13 +3061,23 @@ public sealed class Wild3World(int valueCount)
         return Wild3ItemCategory.Consumables;
     }
 
-    /// <summary>Returns all held item IDs ordered by retail <see cref="ItemSortPriority"/> first, then remaining categories in ID order.</summary>
+    /// <summary>Returns all held item IDs ordered by custom <c>Move</c> slot order (if set) or retail <see cref="ItemSortPriority"/> first, then remaining categories in ID order.</summary>
     public List<int> GetSortedHeldItemIds(int maxItemCount, IReadOnlyList<Wild3ItemRecord>? itemRecords = null)
     {
         var held = new List<int>();
+        var remaining = new List<int>();
+        var seen = new HashSet<int>();
+        if (_customItemOrder.Count > 0)
+        {
+            foreach (int id in _customItemOrder)
+            {
+                if (id >= 0 && id < maxItemCount && GetItemCount(id) > 0 && seen.Add(id))
+                    held.Add(id);
+            }
+        }
         for (int i = 0; i < maxItemCount; i++)
-            if (GetItemCount(i) > 0) held.Add(i);
-        held.Sort((a, b) =>
+            if (GetItemCount(i) > 0 && seen.Add(i)) remaining.Add(i);
+        remaining.Sort((a, b) =>
         {
             Wild3ItemCategory ca = ClassifyItemCategory(a, itemRecords);
             Wild3ItemCategory cb = ClassifyItemCategory(b, itemRecords);
@@ -3058,6 +3086,7 @@ public sealed class Wild3World(int valueCount)
             int cmp = pa.CompareTo(pb);
             return cmp != 0 ? cmp : a.CompareTo(b);
         });
+        held.AddRange(remaining);
         return held;
     }
 
@@ -4384,6 +4413,7 @@ public sealed class Wild3World(int valueCount)
         _hasScriptPartySlots = false;
         _scriptLeaderDrifterId = -1;
         foreach (List<Wild3MediumGearEntry> list in _mediumAttachedGears) list.Clear();
+        _customItemOrder.Clear();
         ActiveTransport = Wild3Transport.Foot;
         UnlockedTransports = 1;
     }
@@ -4615,6 +4645,8 @@ public sealed class Wild3World(int valueCount)
         writer.Write(_controllerBindings);
         writer.Write((sbyte)Math.Clamp(_screenOffsetX, -MaxScreenOffset, MaxScreenOffset));
         writer.Write((sbyte)Math.Clamp(_screenOffsetY, -MaxScreenOffset, MaxScreenOffset));
+        writer.Write((ushort)_customItemOrder.Count);
+        foreach (int id in _customItemOrder) writer.Write((ushort)Math.Clamp(id, 0, ushort.MaxValue));
         writer.Flush();
         byte[] body = stream.ToArray();
         uint checksum = ComputeFnv1a(body);
@@ -4999,6 +5031,16 @@ public sealed class Wild3World(int valueCount)
             if (!SetControllerBindings(savedBindings)) ResetControllerBindingsToDefault();
             ScreenOffsetX = reader.ReadSByte();
             ScreenOffsetY = reader.ReadSByte();
+        }
+        _customItemOrder.Clear();
+        if (version >= 35 && stream.Position + 2 <= bodyEnd)
+        {
+            int ordCount = reader.ReadUInt16();
+            for (int oi = 0; oi < ordCount && stream.Position + 2 <= bodyEnd; oi++)
+            {
+                int id = reader.ReadUInt16();
+                if (!_customItemOrder.Contains(id)) _customItemOrder.Add(id);
+            }
         }
     }
 

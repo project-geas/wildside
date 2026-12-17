@@ -1013,6 +1013,15 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
     /// <summary>True while Battle System Window's interactive retail Adjust Screen (<c>0x002E3664</c>) editor is active.</summary>
     public bool SystemAdjustScreenOpen => SystemWindowOpen && _systemAdjustScreenOpen;
 
+    private bool _systemControllerCustomizeOpen;
+    private int _systemControllerCursor;
+    private readonly byte[] _battleDraftControllerMap = new byte[Wild3World.ControllerActionCount];
+    private bool _battleDraftControllerCustom;
+    /// <summary>True while Battle System Window's interactive retail Controller Customize (<c>0x002E3624</c>) editor is active.</summary>
+    public bool SystemControllerCustomizeOpen => SystemWindowOpen && _systemControllerCustomizeOpen;
+    /// <summary>Current highlighted row (<c>0..13</c>) inside Battle System Window's Controller Customize editor.</summary>
+    public int SystemControllerCursor => _systemControllerCursor;
+
     /// <summary>The System window's rows: its label and its two choices (Load, the first, is not offered in battle).</summary>
     private static readonly (string Label, string Left, string Right)[] SystemRows =
     [
@@ -1151,6 +1160,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
         if (_systemWindow is null) return;
         _systemWindow.Visible = !_systemWindow.Visible;
         _systemAdjustScreenOpen = false;
+        _systemControllerCustomizeOpen = false;
         if (_systemWindow.Visible) { _systemRow = 1; RefreshSystemWindow(); }
         RefreshInteractiveUi();
     }
@@ -1159,6 +1169,93 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
     private bool SystemWindowInput(InputEvent @event)
     {
         if (!SystemWindowOpen) return false;
+        if (_systemControllerCustomizeOpen)
+        {
+            var lbls = _content.Executable?.ControllerCustomizeLabels;
+            string Lbl(int idx, string fb) => lbls is not null && idx < lbls.Count && lbls[idx].Length > 0 ? lbls[idx] : fb;
+            const int rowCount = Wild3Executable.ControllerCustomizeLabelCount; // 14: 0..9 actions, 10 Default, 11 Saved, 12 Save&Quit, 13 Quit w/o Saving
+            if (@event.IsActionPressed("ps_up"))
+            {
+                _systemControllerCursor = (_systemControllerCursor - 1 + rowCount) % rowCount;
+                PlayBattleUiSfx(Wild3Executable.UiCursorSfxId);
+            }
+            else if (@event.IsActionPressed("ps_down"))
+            {
+                _systemControllerCursor = (_systemControllerCursor + 1) % rowCount;
+                PlayBattleUiSfx(Wild3Executable.UiCursorSfxId);
+            }
+            else if ((@event.IsActionPressed("ps_left") || @event.IsActionPressed("ps_right")) && _systemControllerCursor < Wild3World.ControllerActionCount)
+            {
+                int delta = @event.IsActionPressed("ps_left") ? -1 : 1;
+                Wild3ControllerAction act = (Wild3ControllerAction)_systemControllerCursor;
+                int curBtn = _content.World.GetConfiguredControllerButton(act);
+                int nextBtn = (curBtn + delta + Wild3World.ControllerActionCount) % Wild3World.ControllerActionCount;
+                _content.World.SwapControllerBinding(act, nextBtn);
+                PlayBattleUiSfx(Wild3Executable.UiCursorSfxId);
+            }
+            else if (@event.IsActionPressed("ps_circle"))
+            {
+                if (_systemControllerCursor < Wild3World.ControllerActionCount)
+                {
+                    Wild3ControllerAction act = (Wild3ControllerAction)_systemControllerCursor;
+                    int nextBtn = (_content.World.GetConfiguredControllerButton(act) + 1) % Wild3World.ControllerActionCount;
+                    _content.World.SwapControllerBinding(act, nextBtn);
+                    PlayBattleUiSfx(Wild3Executable.UiConfirmSfxId);
+                }
+                else if (_systemControllerCursor == 10) // Default Position
+                {
+                    _content.World.ResetControllerBindingsToDefault();
+                    PlayBattleUiSfx(Wild3Executable.UiConfirmSfxId);
+                }
+                else if (_systemControllerCursor == 11) // Saved Position
+                {
+                    _content.World.SetControllerBindings(_battleDraftControllerMap);
+                    PlayBattleUiSfx(Wild3Executable.UiConfirmSfxId);
+                }
+                else if (_systemControllerCursor == 12) // Save and Quit
+                {
+                    _content.World.ControllerCustomize = true;
+                    _systemControllerCustomizeOpen = false;
+                    PlayBattleUiSfx(Wild3Executable.UiConfirmSfxId);
+                    RefreshSystemWindow();
+                    if (_logLabel is not null) _logLabel.Text = Lbl(12, "Save and Quit");
+                    return true;
+                }
+                else // 13: Quit w/o Saving
+                {
+                    _content.World.SetControllerBindings(_battleDraftControllerMap);
+                    _content.World.ControllerCustomize = _battleDraftControllerCustom;
+                    _systemControllerCustomizeOpen = false;
+                    PlayBattleUiSfx(Wild3Executable.UiCancelSfxId);
+                    RefreshSystemWindow();
+                    if (_logLabel is not null) _logLabel.Text = Lbl(13, "Quit w/o Saving");
+                    return true;
+                }
+            }
+            else if (@event.IsActionPressed("ps_cross") || @event.IsActionPressed("ps_select"))
+            {
+                _content.World.SetControllerBindings(_battleDraftControllerMap);
+                _content.World.ControllerCustomize = _battleDraftControllerCustom;
+                _systemControllerCustomizeOpen = false;
+                PlayBattleUiSfx(Wild3Executable.UiCancelSfxId);
+                RefreshSystemWindow();
+                if (_logLabel is not null) _logLabel.Text = Lbl(13, "Quit w/o Saving");
+                return true;
+            }
+            if (_logLabel is not null)
+            {
+                if (_systemControllerCursor < Wild3World.ControllerActionCount)
+                {
+                    Wild3ControllerAction act = (Wild3ControllerAction)_systemControllerCursor;
+                    _logLabel.Text = $"{Lbl(_systemControllerCursor, act.ToString())}: {_content.World.GetConfiguredControllerButtonName(act)} ([U/D] Row  [L/R] Remap  [O] Next  [X] {Lbl(13, "Quit w/o Saving")})";
+                }
+                else
+                {
+                    _logLabel.Text = $">> {Lbl(_systemControllerCursor, "Option")} << ([O] Confirm  [X] {Lbl(13, "Quit w/o Saving")})";
+                }
+            }
+            return true;
+        }
         if (_systemAdjustScreenOpen)
         {
             var lbls = _content.Executable?.AdjustScreenLabels;
@@ -1223,12 +1320,16 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
         {
             if (_systemRow == 1)
             {
+                for (int bi = 0; bi < Wild3World.ControllerActionCount; bi++)
+                    _battleDraftControllerMap[bi] = (byte)_content.World.GetConfiguredControllerButton((Wild3ControllerAction)bi);
+                _battleDraftControllerCustom = _content.World.ControllerCustomize;
+                _systemControllerCustomizeOpen = true;
+                _systemControllerCursor = 0;
                 _content.World.ControllerCustomize = true;
                 var lbls = _content.Executable?.ControllerCustomizeLabels;
                 string act0 = lbls is { Count: > 0 } && lbls[0].Length > 0 ? lbls[0] : "Menu";
-                string act1 = lbls is { Count: > 1 } && lbls[1].Length > 0 ? lbls[1] : "Use Tools";
                 if (_logLabel is not null)
-                    _logLabel.Text = $"{act0}: {_content.World.GetConfiguredControllerButtonName(Wild3ControllerAction.Menu)} | {act1}: {_content.World.GetConfiguredControllerButtonName(Wild3ControllerAction.UseTools)}";
+                    _logLabel.Text = $"{act0}: {_content.World.GetConfiguredControllerButtonName(Wild3ControllerAction.Menu)} ([U/D] Row  [L/R] Remap  [X] Quit w/o Saving)";
                 PlayBattleUiSfx(Wild3Executable.UiWindowOpenSfxId);
             }
             else
@@ -5238,7 +5339,11 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                     Wild3ActionRecord? epRec = battle.GetActionRecord(epId);
                     int fpCost = epRec?.FpMin ?? 12;
                     bool needsTarget = !(epRec?.TargetsAll ?? false);
-                    _subMenuItems.Add(new SubMenuEntry($"{epName} [{fpCost} FP]", Wild3BattleCommandKind.EnemyPower, epId, needsTarget, $"Copied Enemy Power ({fpCost} FP)"));
+                    string epDesc = _content.Executable?.ResolveActionDescription(epId) ?? "";
+                    string fpReqLbl = _content.Executable is { CampItemMenuLabels.Count: > 8 } && _content.Executable.CampItemMenuLabels[8].Length > 0
+                        ? _content.Executable.CampItemMenuLabels[8] : "FP Required";
+                    string hint = epDesc.Length > 0 ? epDesc : $"{fpReqLbl}: {fpCost}";
+                    _subMenuItems.Add(new SubMenuEntry($"{epName} [{fpCost} FP]", Wild3BattleCommandKind.EnemyPower, epId, needsTarget, hint));
                 }
             }
             else
@@ -5357,10 +5462,13 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
             Wild3PartyMember m = _content.World.Party[_activeMember];
             if (_statusSubTab == 0) // Parameter
             {
+                string luckLbl = _content.Executable?.FormatLuckRating(m.Luck) ?? m.Luck.ToString().ToUpperInvariant();
+                var pSub = _content.Executable?.ParameterSubtitleLabels;
+                string PSub(int idx, string fb) => pSub is not null && idx < pSub.Count && pSub[idx].Length > 0 ? pSub[idx] : fb;
                 _subMenuItems.Add(new SubMenuEntry($"{m.Name}  Lv{m.Level}  HP {m.Hp}/{m.MaxHp}  VIT {m.Vit}%", Wild3BattleCommandKind.Guard, 0, false, "Press Circle to cycle Status tabs (Parameter / Personal Skill / Arcana / ARM Specs)"));
-                _subMenuItems.Add(new SubMenuEntry($"FP {m.Fp}/100  Row: {(m.BackRow ? "BACK" : "FRONT")}  Luck: {m.Luck}", Wild3BattleCommandKind.Guard, 0, false, "Parameter overview"));
-                _subMenuItems.Add(new SubMenuEntry($"ATT {m.Attack}  DEF {m.Defense}  MAG {m.SpellPower}  MGR {m.SpellDefense}", Wild3BattleCommandKind.Guard, 0, false, "Offensive & defensive parameters"));
-                _subMenuItems.Add(new SubMenuEntry($"RFX {m.Rfx}  AIM {m.Aim}  EVA {m.Eva}  ARM {m.Bullets}/{m.MaxBullets}", Wild3BattleCommandKind.Guard, 0, false, "Speed, accuracy, evasion & chamber"));
+                _subMenuItems.Add(new SubMenuEntry($"FP {m.Fp}/100  Row: {(m.BackRow ? "BACK" : "FRONT")}  LCK {PSub(7, "(Luck)")}: {luckLbl}", Wild3BattleCommandKind.Guard, 0, false, $"LCK {PSub(7, "(Luck)")}: {luckLbl}"));
+                _subMenuItems.Add(new SubMenuEntry($"ATT {m.Attack}  DEF {m.Defense}  MAG {m.SpellPower}  MGR {m.SpellDefense}", Wild3BattleCommandKind.Guard, 0, false, $"{PSub(8, "(Attack)")} / {PSub(0, "(Defense)")} / {PSub(1, "(Magic)")} / {PSub(2, "(Resistance)")}"));
+                _subMenuItems.Add(new SubMenuEntry($"RFX {m.Rfx}  AIM {m.Aim}  EVA {m.Eva}  ARM {m.Bullets}/{m.MaxBullets}", Wild3BattleCommandKind.Guard, 0, false, $"{PSub(4, "(Reflex)")} / {PSub(9, "(Accuracy)")} / {PSub(3, "(Evasion)")}"));
                 if (m.Status != Wild3Status.None)
                     _subMenuItems.Add(new SubMenuEntry($"Status: {m.Status}", Wild3BattleCommandKind.Guard, 0, false, "Active status conditions"));
             }
@@ -5402,7 +5510,8 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                     foreach (int epId in m.CopiedEnemyPowerIds)
                     {
                         string epName = _content.Catalog is { SkillNames: { } sn } && epId >= 0 && epId < sn.Count && sn[epId].Length > 0 ? sn[epId] : $"Enemy Power #{epId}";
-                        _subMenuItems.Add(new SubMenuEntry($"  {epName}", Wild3BattleCommandKind.Guard, 0, false, "Copied Enemy Power"));
+                        string epDesc = _content.Executable?.ResolveActionDescription(epId) ?? "";
+                        _subMenuItems.Add(new SubMenuEntry($"  {epName}", Wild3BattleCommandKind.Guard, 0, false, epDesc.Length > 0 ? epDesc : epLbl));
                     }
                 }
                 else
@@ -5620,10 +5729,22 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
         return (itemName, retailDesc.Length > 0 ? retailDesc : fallbackHint);
     }
 
+    private IEnumerable<(int Id, string Name, bool NeedsEnemy, bool NeedsAlly, string Hint)> OrderedRetailBattleItems()
+    {
+        if (!_content.World.HasCustomItemOrder) return RetailBattleItems;
+        int maxCount = _content.Catalog?.ItemNames.Count ?? 256;
+        List<int> order = _content.World.GetSortedHeldItemIds(maxCount, _content.Executable?.ItemRecords);
+        return RetailBattleItems.OrderBy(item =>
+        {
+            int idx = order.IndexOf(item.Id);
+            return idx >= 0 ? idx : int.MaxValue;
+        });
+    }
+
     private void OpenItemSubMenu()
     {
         _subMenuItems.Clear();
-        foreach (var (id, name, needsEnemy, needsAlly, hint) in RetailBattleItems)
+        foreach (var (id, name, needsEnemy, needsAlly, hint) in OrderedRetailBattleItems())
         {
             int qty = _content.World.GetItemCount(id);
             if (qty > 0)
@@ -5642,7 +5763,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
     private bool OpenMysticItemSubMenu()
     {
         var entries = new List<SubMenuEntry>();
-        foreach (var (id, name, _, _, hint) in RetailBattleItems)
+        foreach (var (id, name, _, _, hint) in OrderedRetailBattleItems())
         {
             if (!Wild3Battle.IsMysticItem(id)) continue;
             int qty = _content.World.GetItemCount(id);

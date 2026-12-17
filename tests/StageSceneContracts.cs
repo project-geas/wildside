@@ -4325,11 +4325,42 @@ public partial class StageSceneContracts : Node
                 if (helpBtl.ActiveSystemHelpText != "Customize controller settings."
                     || helpBtl.BattleLogText != "Customize controller settings.")
                     throw new InvalidOperationException($"BattleScene System Window did not surface retail 0x002E239C help: sys={helpBtl.ActiveSystemHelpText}, log={helpBtl.BattleLogText}.");
+                // Live interactive Battle System Window Controller Customize (SCUS_972.03 0x002E3624)
+                int prevMenuBtn = rcHelp.World.GetConfiguredControllerButton(Wild3ControllerAction.Menu);
+                bool prevCtrlCustom = rcHelp.World.ControllerCustomize;
+                helpBtl._UnhandledInput(new InputEventAction { Action = "ps_square", Pressed = true });
+                if (!helpBtl.SystemControllerCustomizeOpen || helpBtl.SystemControllerCursor != 0)
+                    throw new InvalidOperationException($"Battle SystemWindow Row 1 ps_square did not open Controller Customize: open={helpBtl.SystemControllerCustomizeOpen} cur={helpBtl.SystemControllerCursor}.");
+                helpBtl._UnhandledInput(new InputEventAction { Action = "ps_right", Pressed = true });
+                int remappedMenuBtn = rcHelp.World.GetConfiguredControllerButton(Wild3ControllerAction.Menu);
+                if (remappedMenuBtn == prevMenuBtn)
+                    throw new InvalidOperationException("Battle Controller Customize ps_right did not remap Menu button.");
+                helpBtl._UnhandledInput(new InputEventAction { Action = "ps_cross", Pressed = true }); // Quit w/o Saving reverts
+                if (helpBtl.SystemControllerCustomizeOpen || rcHelp.World.GetConfiguredControllerButton(Wild3ControllerAction.Menu) != prevMenuBtn)
+                    throw new InvalidOperationException("Battle Controller Customize Quit w/o Saving did not revert Menu button.");
+                helpBtl._UnhandledInput(new InputEventAction { Action = "ps_square", Pressed = true });
+                helpBtl._UnhandledInput(new InputEventAction { Action = "ps_right", Pressed = true });
+                for (int rStep = 0; rStep < 12; rStep++) helpBtl._UnhandledInput(new InputEventAction { Action = "ps_down", Pressed = true }); // row 12 = Save and Quit
+                helpBtl._UnhandledInput(new InputEventAction { Action = "ps_circle", Pressed = true });
+                if (helpBtl.SystemControllerCustomizeOpen || rcHelp.World.GetConfiguredControllerButton(Wild3ControllerAction.Menu) != remappedMenuBtn || !rcHelp.World.ControllerCustomize)
+                    throw new InvalidOperationException("Battle Controller Customize Save and Quit did not persist remapped button.");
+                rcHelp.World.ResetControllerBindingsToDefault();
+                rcHelp.World.ControllerCustomize = prevCtrlCustom;
                 helpBtl.ToggleSystemWindow();
+                // Retail 0x002EFE00 Luck rating + 0x002E3728 Parameter subtitle + 0x002DD210 Copied Enemy Power description in Battle Status
+                rcHelp.World.Party[0].SetCopiedEnemyPowers([203]);
                 helpBtl.OpenStatusSubMenu();
+                helpBtl._UnhandledInput(new InputEventAction { Action = "ps_down", Pressed = true }); // Row 1 = FP / Row / LCK (Luck): NORMAL
+                if (!helpBtl.ActiveSubMenuHintText.Contains("(Luck):", StringComparison.Ordinal) || !helpBtl.ActiveSubMenuHintText.Contains("NORMAL", StringComparison.Ordinal))
+                    throw new InvalidOperationException($"BattleScene Status Tab 0 missing retail Luck/subtitle: '{helpBtl.ActiveSubMenuHintText}'.");
                 helpBtl._UnhandledInput(new InputEventAction { Action = "ps_circle", Pressed = true }); // Tab 0 -> Tab 1 (Personal Skill)
                 if (helpBtl.StatusSubTabIndex != 1 || helpBtl.SubMenuItemCount < 3)
                     throw new InvalidOperationException($"BattleScene Status Tab 1 did not list learned Personal Skills: tab={helpBtl.StatusSubTabIndex} count={helpBtl.SubMenuItemCount}.");
+                helpBtl._UnhandledInput(new InputEventAction { Action = "ps_circle", Pressed = true }); // Tab 1 -> Tab 2 (Enemy Power)
+                helpBtl._UnhandledInput(new InputEventAction { Action = "ps_down", Pressed = true }); // Highlight copied Baking Breath (#203)
+                if (!helpBtl.ActiveSubMenuHintText.Contains("A scorching fire breath attack.", StringComparison.Ordinal))
+                    throw new InvalidOperationException($"BattleScene Status Tab 2 missing retail 0x002DD210 Enemy Power description: '{helpBtl.ActiveSubMenuHintText}'.");
+                rcHelp.World.Party[0].ClearCopiedEnemyPowers();
                 RemoveChild(helpBtl);
                 helpBtl.Free();
 
@@ -4814,15 +4845,40 @@ public partial class StageSceneContracts : Node
                 rcVeh.World.SetItemCount(Wild3ItemIds.HealBerry, 3);
                 rcVeh.World.Party[0].Hp = Math.Max(1, rcVeh.World.Party[0].MaxHp - 50);
                 exScene.OpenCampItemInventory();
+                rcVeh.World.SetItemCount(Wild3ItemIds.PotionBerry, 2);
                 if (!exScene.CampItemMenuOpen
-                    || !exScene.CampMenuText.Contains("ITEM (Use / Sort:", StringComparison.Ordinal)
+                    || !exScene.CampMenuText.Contains("ITEM (Use / Move / Sort:", StringComparison.Ordinal)
                     || !exScene.CampMenuText.Contains("Heal Berry", StringComparison.Ordinal))
                     throw new InvalidOperationException($"Camp Item Inventory sub-screen failed: {exScene.CampMenuText}");
+                // Retail Camp Item Move (SCUS_972.03 0x002E3390[2]) grabs slot 0, swaps with slot 1, and resets on Sort
+                if (!exScene.ToggleOrCommitCampItemMove() || exScene.CampItemMoveSource != 0)
+                    throw new InvalidOperationException($"Camp Item Move failed to grab slot 0: src={exScene.CampItemMoveSource}.");
+                exScene.MoveCampItemCursor(1);
+                if (!exScene.ToggleOrCommitCampItemMove() || exScene.CampItemMoveSource != -1 || !rcVeh.World.HasCustomItemOrder)
+                    throw new InvalidOperationException($"Camp Item Move failed to commit swap: custom={rcVeh.World.HasCustomItemOrder}.");
+                if (!exScene.CampMenuText.Contains("Move (Custom)", StringComparison.Ordinal))
+                    throw new InvalidOperationException($"Camp Item Inventory header did not show Move (Custom): {exScene.CampMenuText}");
+                exScene.CycleCampItemSort(); // Sort restores category order
+                exScene.CycleCampItemSort();
+                exScene.CycleCampItemSort(); // back to Consumables (item 0 Heal Berry first)
+                exScene.MoveCampItemCursor(-exScene.CampItemMenuCursor);
                 int hpBeforeItem = rcVeh.World.Party[0].Hp;
-                // Advance cursor if another lower-ID item precedes HealBerry (item 0 is first in Consumables)
                 if (!exScene.UseSelectedCampItem() || rcVeh.World.Party[0].Hp <= hpBeforeItem)
                     throw new InvalidOperationException($"Camp Item Inventory UseSelectedCampItem did not heal active leader: {exScene.CampMenuText}");
                 exScene.CloseCampItemInventory();
+                // Verify retail 0x002DD210 Copied Enemy Power description, 0x002EFE00 Luck rating, & 0x002E36A8 Sandcraft Payload labels in Camp
+                rcVeh.World.Party[0].SetCopiedEnemyPowers([203]);
+                exScene.CycleCampCharacterSubTab(); // 0 -> 1
+                exScene.CycleCampCharacterSubTab(); // 1 -> 2 (Arcana / Enemy Power)
+                if (!exScene.CampMenuText.Contains("A scorching fire breath attack.", StringComparison.Ordinal)
+                    || !exScene.CampMenuText.Contains("FP Required:", StringComparison.Ordinal))
+                    throw new InvalidOperationException($"Camp Status Tab 2 missing retail 0x002DD210 Enemy Power description: {exScene.CampMenuText}");
+                exScene.CycleCampCharacterSubTab(); // 2 -> 3 (ARM Specs + 0x002E3728 Parameter subtitles + 0x002EFE00 Luck)
+                if (!exScene.CampMenuText.Contains("(Defense):", StringComparison.Ordinal)
+                    || !exScene.CampMenuText.Contains("(Luck):", StringComparison.Ordinal))
+                    throw new InvalidOperationException($"Camp Status Tab 3 missing retail 0x002E3728 Parameter subtitles: {exScene.CampMenuText}");
+                exScene.CycleCampCharacterSubTab(); // 3 -> 0
+                rcVeh.World.Party[0].ClearCopiedEnemyPowers();
                 exScene.ToggleCampMenu();
 
                 RemoveChild(exScene);
