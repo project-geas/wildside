@@ -616,7 +616,7 @@ public enum Wild3AutoBattleTactic : byte
 public sealed class Wild3World(int valueCount)
 {
     private const uint SaveMagic = 0x33415753; // "SWA3"
-    private const int SaveVersion = 35;
+    private const int SaveVersion = 36;
 
     /// <summary>Retail event-flag bit capacity in <c>SCUS_972.03</c> (<c>0x171970</c>/<c>0x171A60</c>: 8,192 flags, 4096..5447 story progress).</summary>
     public const int RetailFlagCount = 8192;
@@ -3571,6 +3571,50 @@ public sealed class Wild3World(int valueCount)
     /// </summary>
     public bool BattleManualActionOrder { get; set; }
 
+    private readonly int[] _manualActionOrder = [0, 1, 2, 3];
+
+    /// <summary>Returns the retail manual battle action turn rank (<c>0</c> = 1st .. <c>3</c> = 4th) assigned to party slot <paramref name="memberIndex"/>.</summary>
+    public int GetManualActionRank(int memberIndex) =>
+        memberIndex is >= 0 and < 4 ? _manualActionOrder[memberIndex] : Math.Max(0, memberIndex) % 4;
+
+    /// <summary>
+    /// Assigns manual action turn rank <paramref name="targetRank"/> (<c>0..3</c>) to party slot <paramref name="memberIndex"/>,
+    /// swapping cleanly with the current holder so all four ranks remain uniquely assigned.
+    /// </summary>
+    public int SetManualActionRank(int memberIndex, int targetRank)
+    {
+        if (memberIndex is < 0 or >= 4) return 0;
+        int rank = ((targetRank % 4) + 4) % 4;
+        int current = _manualActionOrder[memberIndex];
+        if (current == rank) return rank;
+        for (int i = 0; i < 4; i++)
+        {
+            if (i != memberIndex && _manualActionOrder[i] == rank)
+            {
+                _manualActionOrder[i] = current;
+                break;
+            }
+        }
+        _manualActionOrder[memberIndex] = rank;
+        return rank;
+    }
+
+    /// <summary>Rotates party slot <paramref name="memberIndex"/>'s manual action turn rank by <paramref name="delta"/> while preserving uniqueness across the active party.</summary>
+    public int CycleManualActionRank(int memberIndex, int delta = 1)
+    {
+        if (memberIndex is < 0 or >= 4) return 0;
+        int count = Math.Clamp(_party.Count, 2, 4);
+        int current = _manualActionOrder[memberIndex];
+        int next = ((current + delta) % count + count) % count;
+        return SetManualActionRank(memberIndex, next);
+    }
+
+    /// <summary>Resets manual battle action turn ranks to default party slot order (<c>0, 1, 2, 3</c>).</summary>
+    public void ResetManualActionOrder()
+    {
+        for (int i = 0; i < 4; i++) _manualActionOrder[i] = i;
+    }
+
     /// <summary>Retail Sandcraft crew station titles (<c>SCUS_972.03 0x002E581C..0x002E583E</c>).</summary>
     public static readonly string[] SandcraftStationNames = ["Helmsman", "Harpooner", "Gunner", "Deckmate"];
     private readonly int[] _sandcraftCrewStations = [0, 1, 2, 3];
@@ -4393,9 +4437,8 @@ public sealed class Wild3World(int valueCount)
         ResetScreenOffsetToDefault();
         AutoBattleEnabled = false;
         AutoBattleMode = Wild3AutoBattleMode.Manual;
-        for (int i = 0; i < 4; i++) { _autoBattleTactics[i] = Wild3AutoBattleTactic.Shoot; _sandcraftCrewStations[i] = i; }
+        for (int i = 0; i < 4; i++) { _autoBattleTactics[i] = Wild3AutoBattleTactic.Shoot; _sandcraftCrewStations[i] = i; _manualActionOrder[i] = i; }
         PersonalSkillAutoCategory = Wild3PersonalSkillAutoCategory.Average;
-        for (int i = 0; i < 4; i++) _sandcraftCrewStations[i] = i;
         Array.Fill(_toolSlots, (short)-1);
         AutoReload = false;
         StoryBeat = Wild3StoryBeat.RunawayExpressIntro;
@@ -4647,6 +4690,7 @@ public sealed class Wild3World(int valueCount)
         writer.Write((sbyte)Math.Clamp(_screenOffsetY, -MaxScreenOffset, MaxScreenOffset));
         writer.Write((ushort)_customItemOrder.Count);
         foreach (int id in _customItemOrder) writer.Write((ushort)Math.Clamp(id, 0, ushort.MaxValue));
+        for (int i = 0; i < 4; i++) writer.Write((byte)_manualActionOrder[i]);
         writer.Flush();
         byte[] body = stream.ToArray();
         uint checksum = ComputeFnv1a(body);
@@ -5041,6 +5085,20 @@ public sealed class Wild3World(int valueCount)
                 int id = reader.ReadUInt16();
                 if (!_customItemOrder.Contains(id)) _customItemOrder.Add(id);
             }
+        }
+        ResetManualActionOrder();
+        if (version >= 36 && stream.Position + 4 <= bodyEnd)
+        {
+            byte[] savedOrder = reader.ReadBytes(4);
+            int seen = 0;
+            bool valid = true;
+            for (int i = 0; i < 4; i++)
+            {
+                if (savedOrder[i] >= 4 || (seen & (1 << savedOrder[i])) != 0) { valid = false; break; }
+                seen |= 1 << savedOrder[i];
+            }
+            if (valid)
+                for (int i = 0; i < 4; i++) _manualActionOrder[i] = savedOrder[i];
         }
     }
 

@@ -4913,9 +4913,61 @@ public partial class StageSceneContracts : Node
                 exScene.CycleCampItemSort(); // back to Consumables (item 0 Heal Berry first)
                 exScene.MoveCampItemCursor(-exScene.CampItemMenuCursor);
                 int hpBeforeItem = rcVeh.World.Party[0].Hp;
+                if (!exScene.CampMenuText.Contains("Apply the effects of the selected item.", StringComparison.Ordinal))
+                    throw new InvalidOperationException($"Camp Item Inventory missing retail 0x002E2360[0] help: {exScene.CampMenuText}");
                 if (!exScene.UseSelectedCampItem() || rcVeh.World.Party[0].Hp <= hpBeforeItem)
                     throw new InvalidOperationException($"Camp Item Inventory UseSelectedCampItem did not heal active leader: {exScene.CampMenuText}");
                 exScene.CloseCampItemInventory();
+
+                // Interactive Camp Page 0 Formation Manager (0x002E35B0 / 0x002E4288 / 0x002E2360[9])
+                rcVeh.World.UnlockTransport(Wild3Transport.Sandcraft);
+                exScene.OpenCampFormationManager();
+                if (!exScene.CampFormationOpen || exScene.LastUiSfxId != Wild3Executable.UiWindowOpenSfxId
+                    || !exScene.CampMenuText.Contains("FORMATION", StringComparison.OrdinalIgnoreCase)
+                    || !exScene.CampMenuText.Contains("Action Turn", StringComparison.Ordinal))
+                    throw new InvalidOperationException($"OpenCampFormationManager did not render retail Formation UI: {exScene.CampMenuText}");
+                exScene.ConfirmCampFormationAction(); // row 0 toggles Action Turn -> Manual
+                if (!rcVeh.World.BattleManualActionOrder)
+                    throw new InvalidOperationException("Camp Formation row 0 confirm did not toggle Action Turn to Manual.");
+                exScene.MoveCampFormationCursor(1); // row 1 = Virginia
+                bool wasBackForm = rcVeh.World.Party[0].BackRow;
+                exScene.ConfirmCampFormationAction();
+                if (rcVeh.World.Party[0].BackRow == wasBackForm)
+                    throw new InvalidOperationException("Camp Formation Drifter confirm did not toggle Front/Back Row.");
+                int prevRankForm = rcVeh.World.GetManualActionRank(0);
+                int nextRankForm = exScene.CycleCampFormationOrder(1);
+                if (nextRankForm == prevRankForm || exScene.LastUiSfxId != Wild3Executable.UiConfirmSfxId)
+                    throw new InvalidOperationException($"CycleCampFormationOrder did not rotate bijective rank: {prevRankForm}->{nextRankForm}");
+                string prevStForm = rcVeh.World.GetSandcraftStationName(0);
+                string nextStForm = exScene.CycleCampFormationSandcraftStation();
+                if (nextStForm.Length == 0 || nextStForm == prevStForm || !exScene.CampMenuText.Contains("Change configuration of Sandcraft.", StringComparison.Ordinal))
+                    throw new InvalidOperationException($"CycleCampFormationSandcraftStation failed: {prevStForm}->{nextStForm}");
+                exScene.CloseCampFormationManager();
+                if (exScene.CampFormationOpen || exScene.LastUiSfxId != Wild3Executable.UiCancelSfxId)
+                    throw new InvalidOperationException("CloseCampFormationManager did not close cleanly.");
+
+                // Interactive Camp Page 3 System Window (0x002E36BC / MenuHelps[43..51]) + return from Controller Customize / Adjust Screen
+                exScene.OpenCampSystemMenu();
+                if (!exScene.CampSystemMenuOpen || exScene.LastUiSfxId != Wild3Executable.UiWindowOpenSfxId
+                    || !exScene.CampMenuText.Contains("SYSTEM WINDOW", StringComparison.Ordinal)
+                    || !exScene.CampMenuText.Contains("Read save data from Memory Card", StringComparison.Ordinal))
+                    throw new InvalidOperationException($"OpenCampSystemMenu did not render retail System Window: {exScene.CampMenuText}");
+                exScene.MoveCampSystemMenuCursor(1); // row 1 = Controller
+                exScene.ConfirmCampSystemMenuRow(); // opens Controller Customize and remembers return-to-System-Window
+                if (!exScene.CampControllerCustomizeOpen)
+                    throw new InvalidOperationException("Camp System Window row 1 did not open Controller Customize.");
+                exScene.CancelCampSystemSubScreen();
+                if (!exScene.CampSystemMenuOpen)
+                    throw new InvalidOperationException("Cancelling Controller Customize opened from System Window did not return to System Window.");
+                exScene.MoveCampSystemMenuCursor(3); // row 4 = Battle Speed (Normal/Turbo)
+                exScene.ToggleCampSystemMenuRow(right: true);
+                if (rcVeh.World.BattleSpeed != 3 || !exScene.CampMenuText.Contains("[Turbo]", StringComparison.Ordinal))
+                    throw new InvalidOperationException($"Camp System Window Battle Speed toggle failed: spd={rcVeh.World.BattleSpeed}");
+                exScene.ToggleCampSystemMenuRow(right: false);
+                exScene.CloseCampSystemMenu();
+                if (exScene.CampSystemMenuOpen || exScene.LastUiSfxId != Wild3Executable.UiCancelSfxId)
+                    throw new InvalidOperationException("CloseCampSystemMenu did not close cleanly.");
+                exScene.OpenCampMenuOnPage(0);
                 // Verify retail 0x002DD210 Copied Enemy Power description, 0x002EFE00 Luck rating, & 0x002E36A8 Sandcraft Payload labels in Camp
                 rcVeh.World.Party[0].SetCopiedEnemyPowers([203]);
                 exScene.CycleCampCharacterSubTab(); // 0 -> 1

@@ -3170,6 +3170,16 @@ public partial class StageContracts : Node
                 || executable.ParameterSubtitleLabels[9] != "(Accuracy)")
                 throw new InvalidOperationException($"ParameterSubtitleLabels (0x002E3728) mismatch: {string.Join(", ", executable.ParameterSubtitleLabels)}.");
 
+            if (executable.CampItemMenuHelps.Count != Wild3Executable.CampItemMenuHelpCount
+                || executable.CampItemMenuHelps[0] != "Apply the effects of the selected item."
+                || executable.CampItemMenuHelps[1] != "Manually rearrange items yourself."
+                || executable.CampItemMenuHelps[2] != "Automatically rearrange items."
+                || !executable.CampItemMenuHelps[3].Contains("consumable", StringComparison.OrdinalIgnoreCase)
+                || !executable.CampItemMenuHelps[4].Contains("gear", StringComparison.OrdinalIgnoreCase)
+                || !executable.CampItemMenuHelps[5].Contains("key items", StringComparison.OrdinalIgnoreCase)
+                || executable.CampItemMenuHelps[9] != "Change configuration of Sandcraft.")
+                throw new InvalidOperationException($"CampItemMenuHelps (0x002E2360) mismatch: {string.Join(" | ", executable.CampItemMenuHelps)}.");
+
                         GD.Print($"STAGE_CONTRACTS_OK: {stages.Count} stage modules and the event data header read from the installed disc; "
                 + $"{scriptHeaders.Count} script headers and {programGroups.Count} programs; "
                 + $"{eventData.Images.Count} stage images; the first holds {worldScript.Instructions.Count} instructions and {eventImage.Records.Count} records, {withText} of them with the game's own text; "

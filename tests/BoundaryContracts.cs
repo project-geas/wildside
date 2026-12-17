@@ -5334,6 +5334,29 @@ public partial class BoundaryContracts : Node
                 if (!affStr.Contains("Weakness:Fire", StringComparison.Ordinal) || !affStr.Contains("Halved:Ice", StringComparison.Ordinal)
                     || !affStr.Contains("Resistant:Dark", StringComparison.Ordinal) || !affStr.Contains("Absorbed:Water", StringComparison.Ordinal))
                     throw new InvalidOperationException($"Wild3ElementAffinities.FormatRetailSummary mismatch: {affStr}");
+
+                // Retail bijective Manual Action Order permutation (Save v36) & Wild3Battle.GetTurnOrder()
+                var wOrd = new Wild3World(256);
+                wOrd.Party.Add(new Wild3PartyMember("Virginia", 10, 300, 40, 20, 20, maxBullets: 8) { Rfx = 40 });
+                wOrd.Party.Add(new Wild3PartyMember("Jet", 10, 300, 40, 20, 20, maxBullets: 4) { Rfx = 60 });
+                wOrd.Party.Add(new Wild3PartyMember("Clive", 10, 300, 40, 20, 20, maxBullets: 2) { Rfx = 20 });
+                wOrd.Party.Add(new Wild3PartyMember("Gallows", 10, 300, 40, 20, 20, maxBullets: 6) { Rfx = 10 });
+                wOrd.BattleManualActionOrder = true;
+                wOrd.SetManualActionRank(3, 0); // Gallows 1st, Virginia swapped to 4th
+                wOrd.SetManualActionRank(2, 1); // Clive 2nd, Jet swapped to 3rd
+                if (wOrd.GetManualActionRank(3) != 0 || wOrd.GetManualActionRank(2) != 1
+                    || wOrd.GetManualActionRank(1) != 2 || wOrd.GetManualActionRank(0) != 3)
+                    throw new InvalidOperationException($"Bijective ManualActionOrder mismatch: [{wOrd.GetManualActionRank(0)},{wOrd.GetManualActionRank(1)},{wOrd.GetManualActionRank(2)},{wOrd.GetManualActionRank(3)}].");
+                byte[] v36Bytes = wOrd.SaveToBytes();
+                var wOrdReload = new Wild3World(256);
+                wOrdReload.LoadFromBytes(v36Bytes);
+                if (!wOrdReload.BattleManualActionOrder || wOrdReload.GetManualActionRank(3) != 0 || wOrdReload.GetManualActionRank(2) != 1
+                    || wOrdReload.GetManualActionRank(1) != 2 || wOrdReload.GetManualActionRank(0) != 3)
+                    throw new InvalidOperationException("Save v36 did not persist bijective ManualActionOrder.");
+                var bOrd = new Wild3Battle(1, wOrdReload, [new Wild3Enemy("Gob", 10, 10, 5, 20, 50, level: 1, reflex: 5, monsterId: 1)]);
+                var partyTurnSlots = bOrd.GetTurnOrder().Where(t => t.IsParty).Select(t => t.Index).ToArray();
+                if (partyTurnSlots.Length != 4 || partyTurnSlots[0] != 3 || partyTurnSlots[1] != 2 || partyTurnSlots[2] != 1 || partyTurnSlots[3] != 0)
+                    throw new InvalidOperationException($"ManualActionOrder turn order mismatch: expected [3,2,1,0], got [{string.Join(",", partyTurnSlots)}].");
             }
 
             GD.Print("BOUNDARY_CONTRACTS_OK: the script libraries name no engine type; the interpreter runs, budgets, calls and faults with the script address; the scanner lists the opcodes a program uses");
