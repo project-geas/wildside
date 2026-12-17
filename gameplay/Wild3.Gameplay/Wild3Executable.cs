@@ -26,6 +26,19 @@ public readonly record struct Wild3DrifterStats(int MaxHp, int Attack, int Defen
 /// One 60-byte battle action record from the executable's table at <c>0x00468950</c> (1,024 entries, ending at the
 /// bitmap font at <c>0x00477950</c>; pointer at <c>0x5B99F0</c>, set by <c>0x16CC30</c>).
 /// </summary>
+/// <summary>
+/// Retail battle combat mode packed in the top 3 bits of formation byte <c>+9</c> (<c>(b[9] >> 5) &amp; 7</c>,
+/// <c>SCUS_972.03 0x001656A0</c>): forces Sandcraft (<c>1</c>), Lombardia (<c>2</c>), or Horseback (<c>3</c>)
+/// combat regardless of field transport (e.g. scripted bosses <c>F#63</c>, <c>F#82/83</c>, <c>F#99/103</c>, <c>F#154..157</c>).
+/// </summary>
+public enum Wild3FormationCombatMode
+{
+    Foot = 0,
+    Sandcraft = 1,
+    Lombardia = 2,
+    Horseback = 3,
+}
+
 public readonly record struct Wild3ActionRecord(
     ushort ElementBits,
     ushort FpMin,
@@ -1319,6 +1332,48 @@ public sealed class Wild3Executable
         if (formation < 0 || formation >= FormationCount) return 0;
         return ((_formations[formation * FormationBytes + 7] >> 5) & 7) * 25;
     }
+
+    /// <summary>
+    /// Retail battle combat mode (<c>SCUS_972.03 0x001656A0</c>): top 3 bits of formation byte <c>+9</c>
+    /// (<c>0=Foot</c>, <c>1=Sandcraft</c>, <c>2=Lombardia</c>, <c>3=Horseback</c>).
+    /// </summary>
+    public Wild3FormationCombatMode FormationCombatMode(int formation)
+    {
+        if (formation < 0 || formation >= FormationCount) return Wild3FormationCombatMode.Foot;
+        int raw = (_formations[formation * FormationBytes + 9] >> 5) & 7;
+        return raw is >= 1 and <= 3 ? (Wild3FormationCombatMode)raw : Wild3FormationCombatMode.Foot;
+    }
+
+    /// <summary>
+    /// Whether the formation sets retail <c>BattleModeFlags |= 0x1</c> (<c>SCUS_972.03 0x0016561C</c>, bit 0 of
+    /// <c>(b[11] &gt;&gt; 5)</c>: <c>F#32</c> Opening Train, <c>F#33</c>, <c>F#37</c>, <c>F#99</c>), using fixed
+    /// corridor spacing and suppressing post-battle treasure chest spawns (<c>0x00233624</c>).
+    /// </summary>
+    public bool FormationLinearCorridor(int formation) =>
+        formation >= 0 && formation < FormationCount && (((_formations[formation * FormationBytes + 11] >> 5) & 1) != 0);
+
+    /// <summary>
+    /// Whether the formation sets retail <c>*(short*)0x00576E4C = 255</c> (<c>SCUS_972.03 0x00165600</c>, bit 1 of
+    /// <c>(b[11] &gt;&gt; 5)</c>: <c>F#32</c> Opening Train, <c>F#1100</c>, <c>F#1101</c>, <c>F#1102</c>), skipping
+    /// the standard shatter battle transition (<c>0x00277150</c>).
+    /// </summary>
+    public bool FormationSkipsBattleTransition(int formation) =>
+        formation >= 0 && formation < FormationCount && (((_formations[formation * FormationBytes + 11] >> 5) & 2) != 0);
+
+    /// <summary>
+    /// Whether the formation is blocked during mounted Horseback Filgaia encounters (<c>SCUS_972.03 0x001F7A8C</c>,
+    /// bit 0 of <c>(b[13] &gt;&gt; 5)</c>: 25 formations <c>F#727..F#996</c>) and replaced by slot 0 of the encounter pool.
+    /// </summary>
+    public bool FormationBlockedOnHorseback(int formation) =>
+        formation >= 0 && formation < FormationCount && (((_formations[formation * FormationBytes + 13] >> 5) & 1) != 0);
+
+    /// <summary>
+    /// Applies the retail Filgaia Overworld mounted-Horseback encounter filter (<c>SCUS_972.03 0x001F7A40..0x001F7AA8</c>):
+    /// when riding a <see cref="Wild3Transport.Horse"/> and <paramref name="drawnFormation"/> has
+    /// <see cref="FormationBlockedOnHorseback"/> set, substitutes <paramref name="slot0Formation"/>.
+    /// </summary>
+    public int ResolveOverworldDrawnFormation(int drawnFormation, int slot0Formation, Wild3Transport transport) =>
+        transport == Wild3Transport.Horse && FormationBlockedOnHorseback(drawnFormation) ? slot0Formation : drawnFormation;
     public const int DrifterArmBytes = 320;
     public const uint ArmTuneUpTableAddress = 0x004DD690;
     public const int ArmTuneUpLevels = 16;

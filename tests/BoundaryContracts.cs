@@ -6764,6 +6764,26 @@ public partial class BoundaryContracts : Node
                 bMy.PartyAttack(0, 0);
                 if (bMy.Outcome != Wild3BattleOutcome.Victory || wMy.GetItemCount(Wild3ItemIds.Bone) != beforeBone + 1)
                     throw new InvalidOperationException($"F#93 Zaverga Zein defeat must guarantee #153 Bone spoil: outcome={bMy.Outcome} bones={wMy.GetItemCount(Wild3ItemIds.Bone)}.");
+                // Retail SCUS_972.03 0x005BEC68 LastBattleRoundCount (1-round & 2-round victory) and Gunner's Heaven arena party backup/restore (t10.bin #1..#4).
+                if (wMy.LastBattleRoundCount != 1)
+                    throw new InvalidOperationException($"1-round victory must record LastBattleRoundCount=1, got {wMy.LastBattleRoundCount}.");
+                var bTwo = new Wild3Battle(0, wMy, [new Wild3Enemy("Gob", 2000, 10, 0, 10, 0, monsterId: 1)], randomSeed: 7);
+                bTwo.ExecuteEndOfRoundMonsterMechanics();
+                bTwo.Enemies[0].Hp = 1;
+                bTwo.PartyAttack(0, 0);
+                if (bTwo.Outcome != Wild3BattleOutcome.Victory || wMy.LastBattleRoundCount != 2)
+                    throw new InvalidOperationException($"2-round victory must record LastBattleRoundCount=2, got {wMy.LastBattleRoundCount}.");
+                wMy.Party[0].Hp = 777;
+                wMy.Party[0].Fp = 45;
+                wMy.Party[0].Status = Wild3Status.Poison;
+                wMy.BackupPartyForArena();
+                wMy.Party[0].Hp = 10;
+                wMy.Party[0].Fp = 99;
+                wMy.Party[0].Status = Wild3Status.Bronze;
+                if (!wMy.RestorePartyFromArena() || wMy.Party[0].Hp != 777 || wMy.Party[0].Fp != 45 || wMy.Party[0].Status != Wild3Status.Poison)
+                    throw new InvalidOperationException("Wild3World.RestorePartyFromArena did not restore snapshotted Gunner's Heaven party state.");
+                if (wMy.RestorePartyFromArena())
+                    throw new InvalidOperationException("Wild3World.RestorePartyFromArena must clear snapshot after restore.");
             }
 
             // Retail out-of-battle Medium-Gear GreenThumb healing, Nectar/Ambrosia KoCount cleanup, RightHalf+LeftHalf->TapedPhoto, and custom-name ResolveDrifterSlot.
@@ -7010,6 +7030,19 @@ public partial class BoundaryContracts : Node
                 if (olivier.Alive || bOliv.Outcome != Wild3BattleOutcome.Victory)
                     throw new InvalidOperationException($"F#64 Olivier 8th feed did not self-destruct: hp={olivier.Hp} outcome={bOliv.Outcome}");
 
+                // 3b) Retail Undead heal-damage reversal & Revive Fruit instant KO (BTLMON.BIN +0x66 UndeadRate, 0x00210B80)
+                var wUnd = MakeGimmickWorld();
+                wUnd.SetItemCount(Wild3ItemIds.HealBerry, 2);
+                wUnd.SetItemCount(Wild3ItemIds.ReviveFruit, 1);
+                var zombie = new Wild3Enemy("Skeleton", 2000, 30, 10, 0, 0, monsterId: 172) { UndeadRate = 100 };
+                var bUnd = new Wild3Battle(0, wUnd, [zombie], randomSeed: 1, actions: gActs);
+                int undBerry = bUnd.PartyUseHealItemOnEnemy(0, Wild3ItemIds.HealBerry, 0);
+                if (undBerry >= 0 || !bUnd.LastHealEnemyReversedUndead || zombie.Hp != 1500 || wUnd.GetItemCount(Wild3ItemIds.HealBerry) != 1)
+                    throw new InvalidOperationException($"Undead HealBerry reversal failed: res={undBerry} rev={bUnd.LastHealEnemyReversedUndead} hp={zombie.Hp}");
+                int undRev = bUnd.PartyUseHealItemOnEnemy(0, Wild3ItemIds.ReviveFruit, 0);
+                if (undRev >= 0 || zombie.Alive || wUnd.GetItemCount(Wild3ItemIds.ReviveFruit) != 0)
+                    throw new InvalidOperationException($"Undead ReviveFruit instant-KO failed: res={undRev} hp={zombie.Hp}");
+
                 // 4) F#71 Asgard: Thunder weakness/crit hit shatters barrier (c0=1) & restores DEF/MGR.
                 var asg71 = new Wild3Enemy("Asgard", 6000, 60, 999, 100, 100, magicDefense: 999, weakElement: Wild3Element.Thunder, monsterId: 345);
                 var bAsg71 = new Wild3Battle(71, MakeGimmickWorld(), [asg71], randomSeed: 1, actions: gActs);
@@ -7155,6 +7188,30 @@ public partial class BoundaryContracts : Node
                 b46c.PartyAttack(0, 0);
                 if (b46c.LastEnemyCounterEnemyIndex != 1)
                     throw new InvalidOperationException($"F#46 Romero slot-2 counter should redirect to Janus (index 1), got {b46c.LastEnemyCounterEnemyIndex}");
+            }
+
+            // Retail SCUS_972.03 0x0044E350 FormationCombatMode (+9>>5) & FormationLinearCorridor (+11>>5 bit 0) parity.
+            {
+                var fw = new Wild3World(256);
+                fw.Party.Clear();
+                fw.Party.Add(new Wild3PartyMember("Virginia", 10, 500, 80, 40, 40));
+                fw.SetTransport(Wild3Transport.Foot);
+                var bSand = new Wild3Battle(82, fw, [new Wild3Enemy("SandBoss", 500, 20, 10, 0, 0)], formationCombatMode: Wild3FormationCombatMode.Sandcraft);
+                if (!bSand.IsSandcraftBattle || bSand.IsLombardiaBattle || bSand.IsHorsebackBattle || bSand.EffectiveBattleTransport != Wild3Transport.Sandcraft)
+                    throw new InvalidOperationException("FormationCombatMode.Sandcraft must force Sandcraft combat even when field ActiveTransport is Foot.");
+                var bLomb = new Wild3Battle(99, fw, [new Wild3Enemy("SkyBoss", 500, 20, 10, 0, 0)], formationCombatMode: Wild3FormationCombatMode.Lombardia);
+                if (!bLomb.IsLombardiaBattle || bLomb.IsSandcraftBattle || bLomb.IsHorsebackBattle || bLomb.EffectiveBattleTransport != Wild3Transport.Lombardia)
+                    throw new InvalidOperationException("FormationCombatMode.Lombardia must force Lombardia aerial combat even when field ActiveTransport is Foot.");
+                var bHorse = new Wild3Battle(63, fw, [new Wild3Enemy("Diobarg", 500, 20, 10, 0, 0)], formationCombatMode: Wild3FormationCombatMode.Horseback);
+                if (!bHorse.IsHorsebackBattle || bHorse.IsSandcraftBattle || bHorse.IsLombardiaBattle || bHorse.EffectiveBattleTransport != Wild3Transport.Horse)
+                    throw new InvalidOperationException("FormationCombatMode.Horseback must force Horseback combat even when field ActiveTransport is Foot.");
+
+                // Linear-corridor battles (SCUS_972.03 0x0016561C / 0x00233624, e.g. F#32 Opening Train) must never spawn post-battle treasure chests.
+                var linEnemy = new Wild3Enemy("Bandit", 1, 10, 0, 10, 10, dropItemId: Wild3ItemIds.HealBerry, dropRate: 100);
+                var bLin = new Wild3Battle(32, fw, [linEnemy], isBossBattle: false, chestTrapId: 1, chestTrapRate: 100, isLinearCorridorBattle: true);
+                bLin.PartyAttack(0, 0);
+                if (bLin.Outcome != Wild3BattleOutcome.Victory || bLin.HasPendingBattleChest)
+                    throw new InvalidOperationException("Linear-corridor battle (BattleModeFlags & 0x1) must suppress post-battle treasure chest spawns.");
             }
 
             GD.Print("BOUNDARY_CONTRACTS_OK: the script libraries name no engine type; the interpreter runs, budgets, calls and faults with the script address; the scanner lists the opcodes a program uses");

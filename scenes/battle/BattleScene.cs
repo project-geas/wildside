@@ -2485,6 +2485,8 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
 
     /// <summary>The executable's battle camera this battle uses, as its formation names it; entry 0 by default.</summary>
     public int BattleCamera { get; private set; }
+    /// <summary>Whether the active formation skips the standard shatter transition (<c>SCUS_972.03 0x00165600</c>).</summary>
+    public bool SkipsBattleTransition { get; private set; }
     private Sprite3D _impactBurst3D = null!;
     private float _impactBurstTimer;
     private Wild3SpriteAnimBank? _impactFireballBank;
@@ -2613,6 +2615,23 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
     private Wild3Element _pendingElement = Wild3Element.None;
     /// <summary>Currently highlighted party member index in <c>AllyTargetSelect</c>.</summary>
     public int SelectedAllyIndex => _selectedAlly;
+    private bool _allyTargetSideEnemies;
+    /// <summary>True when <c>AllyTargetSelect</c> has been toggled (<c>L1</c>/<c>R1</c>) to target enemies (for <c>F#64 Olivier</c> feeding or Undead heal-damage reversal).</summary>
+    public bool AllyTargetSideEnemies => _allyTargetSideEnemies;
+    private bool CanCrossTargetEnemyInAllySelect()
+    {
+        if (_pendingKind == Wild3BattleCommandKind.HealArcana) return true;
+        if (_pendingKind == Wild3BattleCommandKind.MediumArcana)
+        {
+            IReadOnlyList<Wild3ArcanaSpell> spells = GetActiveMemberArcana();
+            if (_pendingParam >= 0 && _pendingParam < spells.Count)
+                return spells[_pendingParam].Kind is Wild3ArcanaKind.Heal or Wild3ArcanaKind.Revive;
+        }
+        if (_pendingKind == Wild3BattleCommandKind.Item)
+            return _pendingParam is Wild3ItemIds.HealBerry or Wild3ItemIds.MegaBerry or Wild3ItemIds.PotionBerry
+                or Wild3ItemIds.ReviveFruit or Wild3ItemIds.Ambrosia;
+        return false;
+    }
     private bool _acceleratorPending;
     private readonly List<int> _gatlingShotTargets = [];
     private int _gatlingMaxShots;
@@ -3630,7 +3649,13 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
             ? fExeTrap.FormationChestTrapMask(fidTrap) : 0;
         int chestTrapRate = formationId is { } fidRate && _content.Executable is { } fExeRate
             ? fExeRate.FormationChestTrapRate(fidRate) : 0;
-        Battle = new Wild3Battle(formationId ?? monsterIds[0], _content.World, enemies, isBossBattle: formationBoss, initiative: initiative, actions: _content.Executable?.Actions, mediumStatBonuses: _content.Executable?.MediumStatBonuses, catalog: _content.Catalog, chestTrapId: chestTrapId, chestTrapRate: chestTrapRate);
+        Wild3FormationCombatMode combatMode = formationId is { } fidMode && _content.Executable is { } fExeMode
+            ? fExeMode.FormationCombatMode(fidMode) : Wild3FormationCombatMode.Foot;
+        bool isLinearCorridor = formationId is { } fidLin && _content.Executable is { } fExeLin
+            && fExeLin.FormationLinearCorridor(fidLin);
+        SkipsBattleTransition = formationId is { } fidSkip && _content.Executable is { } fExeSkip
+            && fExeSkip.FormationSkipsBattleTransition(fidSkip);
+        Battle = new Wild3Battle(formationId ?? monsterIds[0], _content.World, enemies, isBossBattle: formationBoss, initiative: initiative, actions: _content.Executable?.Actions, mediumStatBonuses: _content.Executable?.MediumStatBonuses, catalog: _content.Catalog, chestTrapId: chestTrapId, chestTrapRate: chestTrapRate, formationCombatMode: combatMode, isLinearCorridorBattle: isLinearCorridor);
         BattleCamera = formationId is { } idForCamera ? _content.Executable?.FormationCamera(idForCamera) ?? 0 : 0;
         _battleCameraTurn = 0f;
         _activeMember = 0;
@@ -3675,7 +3700,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
         }
         if (_content.LoadStageAnimationTrack(0) is { FrameCount: > 0 } anmTrack)
             _idleAnimCycleSeconds = Math.Clamp(anmTrack.FrameCount / 30f, 0.6f, 4.0f);
-        SyncTransportBattleMounts(Battle.World.ActiveTransport);
+        SyncTransportBattleMounts(Battle.EffectiveBattleTransport);
         SyncBattleDrifterCostumes(_content.World.AlternateCostumesActive);
 
         // Clear previous 3D enemy meshes and mount every enemy in this formation side-by-side!
@@ -4559,22 +4584,33 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
         if (_uiMode == BattleUiMode.AllyTargetSelect)
         {
             int pCount = Math.Max(1, _content.World.Party.Count);
-            if (@event.IsActionPressed("ps_left") || @event.IsActionPressed("ps_up"))
+            if ((@event.IsActionPressed("ps_l1") || @event.IsActionPressed("ps_r1")) && CanCrossTargetEnemyInAllySelect())
             {
-                _selectedAlly = (_selectedAlly - 1 + pCount) % pCount;
+                _allyTargetSideEnemies = !_allyTargetSideEnemies;
+                if (_allyTargetSideEnemies) EnsureLivingTarget();
+                PlayBattleUiSfx(Wild3Executable.BattleMenuTickSfxId);
+                RefreshInteractiveUi();
+                GetViewport().SetInputAsHandled();
+            }
+            else if (@event.IsActionPressed("ps_left") || @event.IsActionPressed("ps_up"))
+            {
+                if (_allyTargetSideEnemies) CycleTarget(-1);
+                else _selectedAlly = (_selectedAlly - 1 + pCount) % pCount;
                 PlayBattleUiSfx(Wild3Executable.BattleMenuTickSfxId);
                 RefreshInteractiveUi();
                 GetViewport().SetInputAsHandled();
             }
             else if (@event.IsActionPressed("ps_right") || @event.IsActionPressed("ps_down"))
             {
-                _selectedAlly = (_selectedAlly + 1) % pCount;
+                if (_allyTargetSideEnemies) CycleTarget(1);
+                else _selectedAlly = (_selectedAlly + 1) % pCount;
                 PlayBattleUiSfx(Wild3Executable.BattleMenuTickSfxId);
                 RefreshInteractiveUi();
                 GetViewport().SetInputAsHandled();
             }
             else if (@event.IsActionPressed("ps_cross"))
             {
+                _allyTargetSideEnemies = false;
                 PlayBattleUiSfx(Wild3Executable.UiCancelSfxId);
                 if (_targetReturnMode == BattleUiMode.ItemSubMenu) OpenItemSubMenu();
                 else if (_targetReturnMode == BattleUiMode.ElementSelectSubMenu) OpenArcanaElementSubMenu(_elementPendingKind, _elementPendingSpellIndex, _elementPendingNeedsEnemy, _elementPendingNeedsAlly, _elementReturnMode);
@@ -4588,7 +4624,9 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                 PlayBattleUiSfx(Wild3Executable.UiConfirmSfxId);
                 Wild3Element elem = _pendingElement;
                 _pendingElement = Wild3Element.None;
-                QueueInteractiveCommand(_pendingKind, _selectedEnemy, _pendingParam, _selectedAlly, elem);
+                int allyArg = _allyTargetSideEnemies ? -2 : _selectedAlly;
+                _allyTargetSideEnemies = false;
+                QueueInteractiveCommand(_pendingKind, _selectedEnemy, _pendingParam, allyArg, elem);
                 GetViewport().SetInputAsHandled();
             }
             return;
@@ -5153,11 +5191,12 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                         }
                     }
                     _pendingElement = Wild3Element.None;
-                    if (entry.NeedsAllyTarget && _content.World.Party.Count > 1)
+                    if (entry.NeedsAllyTarget && (_content.World.Party.Count > 1 || entry.Kind is Wild3BattleCommandKind.MediumArcana or Wild3BattleCommandKind.Item))
                     {
                         _pendingKind = entry.Kind;
                         _pendingParam = entry.Param;
                         _targetReturnMode = _uiMode;
+                        _allyTargetSideEnemies = false;
                         _selectedAlly = ResolveDefaultAllyTarget(entry.Kind, entry.Param);
                         _uiMode = BattleUiMode.AllyTargetSelect;
                         PlayBattleUiSfx(Wild3Executable.UiConfirmSfxId);
@@ -6115,7 +6154,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
         {
             for (int i = 0; i < _content.World.Party.Count; i++)
             {
-                if (_content.World.Party[i].Hp <= 0) continue;
+                if (Battle is { } btlCan ? !btlCan.CanPartyMemberAct(i) : _content.World.Party[i].Hp <= 0) continue;
                 livingCount++;
                 if (nextUnqueued < 0 && !_queuedCommands.Exists(c => c.MemberIndex == i))
                     nextUnqueued = i;
@@ -6245,6 +6284,19 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
             {
                 if (next.ActorIndex < 0 || next.ActorIndex >= _content.World.Party.Count || _content.World.Party[next.ActorIndex].Hp <= 0)
                     continue;
+                // SCUS_972.03 0x00154650..0x00154754: Sleep, Paralysis, Glass, and full Bronze (stage 5) skip the Drifter's turn.
+                if (!battle.CanPartyMemberAct(next.ActorIndex))
+                {
+                    Wild3PartyMember skipped = _content.World.Party[next.ActorIndex];
+                    Vector3 sPos = _cfPartyPos[Math.Clamp(DrifterMeshIndex(skipped), 0, _cfPartyPos.Length - 1)];
+                    string tag = battle.IsPartyFullyBronzed(next.ActorIndex) ? "BRONZE!"
+                        : skipped.Status.HasFlag(Wild3Status.Glass) ? "GLASS!"
+                        : skipped.Status.HasFlag(Wild3Status.Paralysis) ? "PARALYZED!"
+                        : "ASLEEP!";
+                    ShowProjectedPopup(tag, new Color(0.85f, 0.75f, 0.35f), sPos);
+                    _logLabel.Text = $"{skipped.Name} cannot act ({tag})!";
+                    continue;
+                }
                 int tgt = next.TargetIndex;
                 if (tgt < 0 || tgt >= battle.Enemies.Count || !battle.Enemies[tgt].Alive)
                     tgt = FirstLivingEnemyIndex();
@@ -6321,6 +6373,14 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
             for (int pi = 0; pi < _content.World.Party.Count; pi++)
                 if (_content.World.Party[pi].Hp > 0)
                     battle.ApplyEndOfTurnStatus(pi);
+            if (!battle.SystemChronosActive && battle.Outcome == Wild3BattleOutcome.Ongoing)
+            {
+                IReadOnlyList<string> statusTicks = battle.TickEndOfRoundStatusDurations();
+                if (battle.LastBronzeCountdownTicked)
+                    PlayBattleUiSfx(Wild3Battle.RetailBronzeCountdownTickSfxId);
+                if (statusTicks.Count > 0 && eorNotice.Length == 0)
+                    eorNotice = statusTicks[0];
+            }
             if (battle.Outcome == Wild3BattleOutcome.Defeat)
             {
                 PlayBgmTrack(Wild3BgmArchive.DefeatTrack, updateCombatTrack: false);
@@ -6328,11 +6388,20 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
             }
             else if (battle.Outcome == Wild3BattleOutcome.Ongoing)
             {
-                if (battle.SystemChronosActive && battle.SystemChronosCasterIndex >= 0 && battle.SystemChronosCasterIndex < _content.World.Party.Count && _content.World.Party[battle.SystemChronosCasterIndex].Hp > 0)
-                    _activeMember = battle.SystemChronosCasterIndex;
+                int actionable = -1;
+                if (battle.SystemChronosActive && battle.SystemChronosCasterIndex >= 0 && battle.SystemChronosCasterIndex < _content.World.Party.Count && battle.CanPartyMemberAct(battle.SystemChronosCasterIndex))
+                    actionable = battle.SystemChronosCasterIndex;
                 else
                     for (int pi = 0; pi < _content.World.Party.Count; pi++)
-                        if (_content.World.Party[pi].Hp > 0) { _activeMember = pi; break; }
+                        if (battle.CanPartyMemberAct(pi)) { actionable = pi; break; }
+                if (actionable < 0)
+                {
+                    // All living party members are currently Sleeping/Paralyzed/Glassed: auto-advance enemy/recovery round.
+                    RefreshView();
+                    StartAnimatedRoundExecution();
+                    return;
+                }
+                _activeMember = actionable;
                 _uiMode = BattleUiMode.CrossWheel;
                 _crossDir = 0; _crossLevel = 0; _crossCell = 0;
                 if (_crossWheelPanel is not null) _crossWheelPanel.Visible = true;
@@ -6507,6 +6576,29 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                 TriggerGlowLightFx(accPos, new Color(1.0f, 0.92f, 0.35f, 0.92f));
                 ShowActionName("Accelerator");
             }
+            // SCUS_972.03 0x00157170 / 0x00153F80: Confused Drifters execute random ally/enemy attacks or retail Arcana.
+            if (actor.Status.HasFlag(Wild3Status.Confusion))
+            {
+                Wild3ConfusedTurnResult conf = battle.ExecuteConfusedPartyTurn(step.ActorIndex, _content.Catalog);
+                if (conf.Executed)
+                {
+                    ShowActionName(conf.UsedArcana ? $"{conf.ActionName} (Confused)" : "Confused!");
+                    if (conf.TargetedAlly && conf.TargetIndex >= 0 && conf.TargetIndex < _content.World.Party.Count)
+                    {
+                        int aMesh = DrifterMeshIndex(_content.World.Party[conf.TargetIndex]);
+                        Vector3 aPos = _cfPartyPos[Math.Clamp(aMesh, 0, _cfPartyPos.Length - 1)];
+                        bool isHeal = conf.ActionName.Contains("Heal", StringComparison.OrdinalIgnoreCase);
+                        ShowProjectedPopup(conf.Amount > 0 ? (isHeal ? $"+{conf.Amount} HP" : $"-{conf.Amount}") : conf.ActionName.ToUpperInvariant(),
+                            isHeal ? new Color(0.35f, 0.98f, 0.55f) : new Color(1.0f, 0.42f, 0.32f), aPos);
+                    }
+                    else if (!conf.TargetedAlly && conf.TargetIndex >= 0 && conf.TargetIndex < battle.Enemies.Count)
+                    {
+                        TriggerEnemyHitFx(conf.TargetIndex, conf.Amount, battle.LastAttackCritical, conf.Summary);
+                    }
+                    _logLabel.Text = conf.Summary;
+                    return;
+                }
+            }
             switch (step.Kind)
             {
                 case Wild3BattleCommandKind.Attack:
@@ -6635,6 +6727,19 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                     Wild3ArcanaSpell spell = spells[Math.Clamp(step.Param, 0, spells.Count - 1)];
                     if (step.ElementOverride != Wild3Element.None) spell = spell with { Element = step.ElementOverride };
                     ShowActionName(spell.Name);
+                    if (step.AllyTargetIndex == -2 && spell.Kind is Wild3ArcanaKind.Heal or Wild3ArcanaKind.Revive)
+                    {
+                        int hRes = battle.PartyHealArcanaOnEnemy(step.ActorIndex, tgt, spell.FpCost, isRevive: spell.Kind == Wild3ArcanaKind.Revive);
+                        if (hRes < 0)
+                            TriggerEnemyHitFx(tgt, -hRes, true, $"{actor.Name}'s {spell.Name} struck Undead {battle.Enemies[tgt].Name} for {-hRes}!");
+                        else
+                        {
+                            ShowProjectedPopup(hRes > 0 ? $"+{hRes} HP" : "HEALED", new Color(0.35f, 0.96f, 0.55f), tPos);
+                            PlayActionSfx(Wild3Catalog.ArcanaActionId(spell.Kind), fallbackBattleSfx: 0x2006);
+                            _logLabel.Text = $"{actor.Name} cast {spell.Name} on {battle.Enemies[tgt].Name} (+{hRes} HP)!";
+                        }
+                        break;
+                    }
                     bool hasExplicitAlly = step.AllyTargetIndex >= 0 && step.AllyTargetIndex < _content.World.Party.Count;
                     int allyIdx = spell.TargetsAlly && hasExplicitAlly ? step.AllyTargetIndex : step.ActorIndex;
                     if (spell.Kind == Wild3ArcanaKind.Revive && _content.World.Party[allyIdx].Hp > 0)
@@ -7151,10 +7256,25 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                                 if (pm.Hp > 0 && (float)pm.Hp / pm.MaxHp < lowRatio) { lowRatio = (float)pm.Hp / pm.MaxHp; healTarget = pi; }
                             }
                         }
-                        int amt = battle.PartyUseItem(step.Param, healTarget, step.ActorIndex);
-                        ShowProjectedPopup(amt > 0 ? $"+{amt}" : "NO EFFECT", new Color(0.35f, 0.96f, 0.55f), _cfPartyPos[Math.Clamp(DrifterMeshIndex(_content.World.Party[healTarget]), 0, 3)]);
-                        PlayBattleSfx(amt > 0 ? 1 : 0);
-                        _logLabel.Text = amt > 0 ? $"{actor.Name} healed {_content.World.Party[healTarget].Name} for +{amt} HP!" : $"{actor.Name}'s item had no effect.";
+                        if (step.AllyTargetIndex == -2)
+                        {
+                            int amtEn = battle.PartyUseHealItemOnEnemy(step.ActorIndex, step.Param, tgt);
+                            if (amtEn < 0)
+                                TriggerEnemyHitFx(tgt, -amtEn, true, $"{actor.Name}'s item struck Undead {battle.Enemies[tgt].Name} for {-amtEn}!");
+                            else
+                            {
+                                ShowProjectedPopup(amtEn > 0 ? $"+{amtEn}" : "HEALED", new Color(0.35f, 0.96f, 0.55f), tPos);
+                                PlayBattleSfx(1);
+                                _logLabel.Text = $"{actor.Name} used item on {battle.Enemies[tgt].Name} (+{amtEn} HP)!";
+                            }
+                        }
+                        else
+                        {
+                            int amt = battle.PartyUseItem(step.Param, healTarget, step.ActorIndex);
+                            ShowProjectedPopup(amt > 0 ? $"+{amt}" : "NO EFFECT", new Color(0.35f, 0.96f, 0.55f), _cfPartyPos[Math.Clamp(DrifterMeshIndex(_content.World.Party[healTarget]), 0, 3)]);
+                            PlayBattleSfx(amt > 0 ? 1 : 0);
+                            _logLabel.Text = amt > 0 ? $"{actor.Name} healed {_content.World.Party[healTarget].Name} for +{amt} HP!" : $"{actor.Name}'s item had no effect.";
+                        }
                     }
                     break;
                 }
@@ -7462,7 +7582,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                 ShowProjectedPopup("CHARGING!", new Color(1.0f, 0.72f, 0.28f), ePos);
                 _logLabel.Text = $"{en.Name}{RetailBattleCombatMessage(19, "'s ability surged!")}";
             }
-            else if ((en.Status & (Wild3Status.Sleep | Wild3Status.Paralysis | Wild3Status.Glass | Wild3Status.Bronze)) != 0)
+            else if ((en.Status & (Wild3Status.Sleep | Wild3Status.Paralysis | Wild3Status.Glass)) != 0 || en.IsFullyBronzed)
             {
                 ShowProjectedPopup("CANCELLED!", new Color(0.85f, 0.75f, 0.35f), ePos);
                 _logLabel.Text = $"{en.Name}{RetailBattleCombatMessage(54, "'s action is cancelled!")}";
@@ -7759,23 +7879,47 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
         }
         else if (_uiMode == BattleUiMode.AllyTargetSelect)
         {
-            _selectedAlly = Math.Clamp(_selectedAlly, 0, Math.Max(0, _content.World.Party.Count - 1));
-            for (int i = 0; i < _commandLabels.Length; i++)
+            if (_allyTargetSideEnemies)
             {
-                if (i < _content.World.Party.Count)
+                EnsureLivingTarget();
+                for (int i = 0; i < _commandLabels.Length; i++)
                 {
-                    Wild3PartyMember pm = _content.World.Party[i];
-                    bool sel = i == _selectedAlly;
-                    string hpTxt = pm.Hp <= 0 ? "KO" : $"HP {pm.Hp}/{pm.MaxHp}";
-                    string stTxt = pm.Status != Wild3Status.None ? $" [{pm.Status}]" : "";
-                    _commandLabels[i].Text = (sel ? "► " : "  ") + $"{pm.Name}  {hpTxt}  FP {pm.Fp}{stTxt}";
-                    _commandLabels[i].Modulate = sel ? subSel : subInk;
+                    if (i < Battle.Enemies.Count)
+                    {
+                        Wild3Enemy en = Battle.Enemies[i];
+                        bool sel = i == _selectedEnemy;
+                        string state = !en.Alive ? " [KO]" : (en.Analyzed ? $" HP {en.Hp}/{en.MaxHp}" : "");
+                        _commandLabels[i].Text = (sel ? "► " : "  ") + $"{en.Name}{state}";
+                        _commandLabels[i].Modulate = !en.Alive ? new Color(0.55f, 0.50f, 0.45f) : (sel ? subSel : subInk);
+                    }
+                    else _commandLabels[i].Text = "";
+                    if (i < _commandIconRects.Length) _commandIconRects[i].Visible = false;
                 }
-                else _commandLabels[i].Text = "";
-                if (i < _commandIconRects.Length) _commandIconRects[i].Visible = false;
+                if (_commandHintLabel is not null)
+                    _commandHintLabel.Text = "Up/Down: Choose Enemy   L1/R1: Party   Circle: Confirm   Cross: Back";
             }
-            if (_commandHintLabel is not null)
-                _commandHintLabel.Text = "Up/Down: Choose Ally   Circle: Confirm   Cross: Back";
+            else
+            {
+                _selectedAlly = Math.Clamp(_selectedAlly, 0, Math.Max(0, _content.World.Party.Count - 1));
+                for (int i = 0; i < _commandLabels.Length; i++)
+                {
+                    if (i < _content.World.Party.Count)
+                    {
+                        Wild3PartyMember pm = _content.World.Party[i];
+                        bool sel = i == _selectedAlly;
+                        string hpTxt = pm.Hp <= 0 ? "KO" : $"HP {pm.Hp}/{pm.MaxHp}";
+                        string stTxt = pm.Status != Wild3Status.None ? $" [{pm.Status}]" : "";
+                        _commandLabels[i].Text = (sel ? "► " : "  ") + $"{pm.Name}  {hpTxt}  FP {pm.Fp}{stTxt}";
+                        _commandLabels[i].Modulate = sel ? subSel : subInk;
+                    }
+                    else _commandLabels[i].Text = "";
+                    if (i < _commandIconRects.Length) _commandIconRects[i].Visible = false;
+                }
+                if (_commandHintLabel is not null)
+                    _commandHintLabel.Text = CanCrossTargetEnemyInAllySelect()
+                        ? "Up/Down: Choose Ally   L1/R1: Enemies   Circle: Confirm   Cross: Back"
+                        : "Up/Down: Choose Ally   Circle: Confirm   Cross: Back";
+            }
         }
         else if (_uiMode == BattleUiMode.GatlingTargetSelect)
         {
@@ -8509,7 +8653,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
         {
             Wild3PartyMember m = _content.World.Party[i];
             string marker = i == _activeMember ? ">" : " ";
-            pLines.Add($"{marker}{m.Name,-8} HP {m.Hp,3}/{m.MaxHp,-3} FP {m.Fp,3}(L{m.ForceLevel}) VIT {m.Vit,3}% BLT {m.Bullets}/{m.MaxBullets}{FormatStatusBadges(m)}{battle.FormatMemberBuffTags(i)}");
+            pLines.Add($"{marker}{m.Name,-8} HP {m.Hp,3}/{m.MaxHp,-3} FP {m.Fp,3}(L{m.ForceLevel}) VIT {m.Vit,3}% BLT {m.Bullets}/{m.MaxBullets}{FormatStatusBadges(m, battle, i)}{battle.FormatMemberBuffTags(i)}");
         }
         _partyLabel.Text = string.Join("\n", pLines);
         RefreshStatusWindow();
@@ -8949,10 +9093,10 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
         }
     }
 
-    private static string FormatStatusBadges(Wild3PartyMember m)
+    private static string FormatStatusBadges(Wild3PartyMember m, Wild3Battle? battle = null, int memberIndex = -1)
     {
         if (m.Hp <= 0) return " [KO]";
-        if (m.Status == Wild3Status.None) return "";
+        if (m.Status == Wild3Status.None && !m.BackRow) return "";
         string b = "";
         if (m.Status.HasFlag(Wild3Status.Poison)) b += " [PSN]";
         if (m.Status.HasFlag(Wild3Status.Paralysis)) b += " [PAR]";
@@ -8962,6 +9106,11 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
         if (m.Status.HasFlag(Wild3Status.Amnesia)) b += " [AMN]";
         if (m.Status.HasFlag(Wild3Status.Misery)) b += " [MIS]";
         if (m.Status.HasFlag(Wild3Status.Glass)) b += " [GLS]";
+        if (m.Status.HasFlag(Wild3Status.Bronze))
+        {
+            int cd = battle is not null && memberIndex >= 0 ? battle.PartyBronzeCountdown(memberIndex) : 0;
+            b += cd > 0 ? $" [BRZ:{cd}]" : " [BRZ]";
+        }
         if (m.BackRow) b += " [BACK]";
         return b;
     }

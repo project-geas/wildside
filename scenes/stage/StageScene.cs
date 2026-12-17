@@ -8429,7 +8429,11 @@ public partial class StageScene : Node3D
             (float fx, float fz) = CurrentOverworldPs2Position();
             (_, _, IReadOnlyList<int> owPool) = map.ResolveOverworldEncounterPool(
                 fx, fz, _content.World.ActiveTransport, _content.World, initiative, _encounterRandom);
-            return owPool.Count == 0 ? -1 : owPool[_encounterRandom.Next(owPool.Count)];
+            if (owPool.Count == 0) return -1;
+            int drawn = owPool[_encounterRandom.Next(owPool.Count)];
+            return _content.Executable is { } owDrawExe
+                ? owDrawExe.ResolveOverworldDrawnFormation(drawn, owPool[0], _content.World.ActiveTransport)
+                : drawn;
         }
         if (StageSlice < 0 || StageSlice >= map.Slices.Count) return -1;
         int groupIndex = 0;
@@ -8964,14 +8968,30 @@ public partial class StageScene : Node3D
         var hiddenActors = new List<Node3D>();
         // retail draws the battle on the battle map its arena number names: a script's own, or the room's (block 4's
         // first setting, 6 across Gob's Hideout) for a random battle and a script's 9998
-        if (InOverworld && arena is < 0 or Wild3EventVm.RoomBattleMap or Wild3EventVm.RandomBattleMap && _content.Executable is { } owExe)
+        if (arena is < 0 or Wild3EventVm.RoomBattleMap or Wild3EventVm.RandomBattleMap && _content.Executable is { } modeExe)
         {
-            (float owX, float owZ) = CurrentOverworldPs2Position();
-            ushort terrainAttr = _content.SampleOverworldTerrainAttribute(owX, owZ);
-            arena = owExe.ResolveOverworldBattleMap(_content.World.ActiveTransport, terrainAttr);
+            Wild3FormationCombatMode mode = formationId is { } modeFid ? modeExe.FormationCombatMode(modeFid) : Wild3FormationCombatMode.Foot;
+            if (mode == Wild3FormationCombatMode.Sandcraft)
+                arena = Wild3Executable.SandcraftBattleMapId;
+            else if (mode == Wild3FormationCombatMode.Lombardia)
+                arena = Wild3Executable.LombardiaBattleMapId;
+            else if (mode == Wild3FormationCombatMode.Horseback)
+            {
+                (float owX, float owZ) = CurrentOverworldPs2Position();
+                ushort terrainAttr = InOverworld ? _content.SampleOverworldTerrainAttribute(owX, owZ) : (ushort)0;
+                arena = modeExe.ResolveOverworldBattleMap(Wild3Transport.Horse, terrainAttr);
+            }
+            else if (InOverworld)
+            {
+                (float owX, float owZ) = CurrentOverworldPs2Position();
+                ushort terrainAttr = _content.SampleOverworldTerrainAttribute(owX, owZ);
+                arena = modeExe.ResolveOverworldBattleMap(_content.World.ActiveTransport, terrainAttr);
+            }
+            else if (_map is { } arenaMap && StageSlice >= 0 && StageSlice < arenaMap.Slices.Count)
+                arena = arenaMap.EncounterArea(arenaMap.Slices[StageSlice]);
         }
-        else if (arena is < 0 or Wild3EventVm.RoomBattleMap or Wild3EventVm.RandomBattleMap && _map is { } arenaMap && StageSlice >= 0 && StageSlice < arenaMap.Slices.Count)
-            arena = arenaMap.EncounterArea(arenaMap.Slices[StageSlice]);
+        else if (arena is < 0 or Wild3EventVm.RoomBattleMap or Wild3EventVm.RandomBattleMap && _map is { } fallbackArenaMap && StageSlice >= 0 && StageSlice < fallbackArenaMap.Slices.Count)
+            arena = fallbackArenaMap.EncounterArea(fallbackArenaMap.Slices[StageSlice]);
         if (arena == Wild3Executable.LombardiaBattleMapId && _content.LoadBattleMapTextures(arena) is { Count: > 0 } aerialSky)
             battle.FightInAerialSky(aerialSky, arena);
         else if (arena >= 0 && _content.LoadBattleMap(arena) is { } battleMap)
@@ -8988,7 +9008,7 @@ public partial class StageScene : Node3D
             foreach (Node3D actor in _scriptActors.Values)
                 if (actor.Visible) { actor.Visible = false; hiddenActors.Add(actor); }
         }
-        if (fieldPicture is not null) battle.ShatterFrom(fieldPicture, shatterFocus);
+        if (fieldPicture is not null && !battle.SkipsBattleTransition) battle.ShatterFrom(fieldPicture, shatterFocus);
         // the battle is a screen of its own: a script that fades the field to black before it (Gob's Hideout's ambush)
         // leaves the field's fade for its own fade back in once the battle is over
         if (_fadeRect is not null) _fadeRect.Visible = false;

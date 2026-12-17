@@ -3365,6 +3365,31 @@ public partial class StageContracts : Node
                     throw new InvalidOperationException("M#178 Remnant #443 and M#179 Dust Man #444 must decode IsDeathReactionRule=true.");
             }
 
+            // Retail SCUS_972.03 0x0044E350 FormationTable (+9>>5 combat mode, +11>>5 corridor/transition flags, +13>>5 Horseback filter).
+            {
+                if (executable.FormationCombatMode(18) != Wild3FormationCombatMode.Foot)
+                    throw new InvalidOperationException($"F#18 must be Foot combat mode, got {executable.FormationCombatMode(18)}.");
+                if (executable.FormationCombatMode(82) != Wild3FormationCombatMode.Sandcraft
+                    || executable.FormationCombatMode(157) != Wild3FormationCombatMode.Sandcraft
+                    || executable.FormationCombatMode(1000) != Wild3FormationCombatMode.Sandcraft)
+                    throw new InvalidOperationException("F#82, F#157, and F#1000 must decode FormationCombatMode.Sandcraft (+9>>5 == 1).");
+                if (executable.FormationCombatMode(99) != Wild3FormationCombatMode.Lombardia
+                    || executable.FormationCombatMode(154) != Wild3FormationCombatMode.Lombardia
+                    || executable.FormationCombatMode(1027) != Wild3FormationCombatMode.Lombardia)
+                    throw new InvalidOperationException("F#99, F#154, and F#1027 must decode FormationCombatMode.Lombardia (+9>>5 == 2).");
+                if (executable.FormationCombatMode(63) != Wild3FormationCombatMode.Horseback)
+                    throw new InvalidOperationException("F#63 Diobarg must decode FormationCombatMode.Horseback (+9>>5 == 3).");
+                if (!executable.FormationLinearCorridor(32) || !executable.FormationLinearCorridor(33) || !executable.FormationLinearCorridor(37) || !executable.FormationLinearCorridor(99) || executable.FormationLinearCorridor(18))
+                    throw new InvalidOperationException("FormationLinearCorridor (+11>>5 bit 0) must match F#32/33/37/99 and be false on F#18.");
+                if (!executable.FormationSkipsBattleTransition(32) || !executable.FormationSkipsBattleTransition(1100) || !executable.FormationSkipsBattleTransition(1101) || executable.FormationSkipsBattleTransition(18))
+                    throw new InvalidOperationException("FormationSkipsBattleTransition (+11>>5 bit 1) must match F#32/1100/1101 and be false on F#18.");
+                if (!executable.FormationBlockedOnHorseback(727) || !executable.FormationBlockedOnHorseback(924) || executable.FormationBlockedOnHorseback(18))
+                    throw new InvalidOperationException("FormationBlockedOnHorseback (+13>>5 bit 0) must match F#727/924 and be false on F#18.");
+                if (executable.ResolveOverworldDrawnFormation(727, 700, Wild3Transport.Horse) != 700
+                    || executable.ResolveOverworldDrawnFormation(727, 700, Wild3Transport.Foot) != 727)
+                    throw new InvalidOperationException("ResolveOverworldDrawnFormation must substitute slot 0 only when riding Horse on blocked formations.");
+            }
+
                                     GD.Print($"STAGE_CONTRACTS_OK: {stages.Count} stage modules and the event data header read from the installed disc; "
                 + $"{scriptHeaders.Count} script headers and {programGroups.Count} programs; "
                 + $"{eventData.Images.Count} stage images; the first holds {worldScript.Instructions.Count} instructions and {eventImage.Records.Count} records, {withText} of them with the game's own text; "
