@@ -7190,6 +7190,107 @@ public partial class BoundaryContracts : Node
                     throw new InvalidOperationException($"F#46 Romero slot-2 counter should redirect to Janus (index 1), got {b46c.LastEnemyCounterEnemyIndex}");
             }
 
+            // Retail SCUS_972.03 battle status-ailment lifecycle: #10 Inoculation vs #11 Focus polarity (0x002065B8..0x002067E0),
+            // 5-stage Bronze countdown & stage-5 damage immunity / party Defeat (0x0020B784 / 0x00205A78 / 0x00200990 / 0x00210024),
+            // 0x00206B90 temporary status durations & natural recovery, 0x00154650 incapacitated turn-skip, and 0x00153F80 Confusion override.
+            {
+                // 1) #10 Inoculation protects Poison/Disease/Amnesia/Misery (lingering); #11 Focus protects Sleep/Paralysis/Confusion/Glass/Bronze/Fallen (battle-only).
+                var wi = new Wild3World(16);
+                wi.Party.Add(new Wild3PartyMember("Virginia", 20, 500, 80, 20, 40, 6) { Bullets = 6 });
+                wi.Party.Add(new Wild3PartyMember("Jet", 20, 500, 80, 20, 40, 6) { Bullets = 6 });
+                wi.Party[0].InoculationRank = 4;
+                wi.Party[1].FocusRank = 4;
+                var bi = new Wild3Battle(1, wi, [new Wild3Enemy("StatusTester", 5000, 40, 10, 0, 0)], randomSeed: 7);
+                if (bi.EnemyInflictStatus(0, 0, Wild3Status.Poison) || bi.EnemyInflictStatus(0, 0, Wild3Status.Disease)
+                    || bi.EnemyInflictStatus(0, 0, Wild3Status.Amnesia) || bi.EnemyInflictStatus(0, 0, Wild3Status.Misery))
+                    throw new InvalidOperationException("Inoculation rank 4 must block all 4 lingering statuses (Poison/Disease/Amnesia/Misery).");
+                if (!bi.EnemyInflictStatus(0, 0, Wild3Status.Sleep))
+                    throw new InvalidOperationException("Inoculation must not block battle-only Sleep (covered by #11 Focus).");
+                if (bi.EnemyInflictStatus(0, 1, Wild3Status.Sleep) || bi.EnemyInflictStatus(0, 1, Wild3Status.Paralysis)
+                    || bi.EnemyInflictStatus(0, 1, Wild3Status.Confusion) || bi.EnemyInflictStatus(0, 1, Wild3Status.Glass)
+                    || bi.EnemyInflictStatus(0, 1, Wild3Status.Bronze))
+                    throw new InvalidOperationException("Focus rank 4 must block all battle-only statuses (Sleep/Paralysis/Confusion/Glass/Bronze).");
+                if (!bi.EnemyInflictStatus(0, 1, Wild3Status.Amnesia))
+                    throw new InvalidOperationException("Focus must not block lingering Amnesia (covered by #10 Inoculation).");
+
+                // 2) 5-stage Bronze countdown (1..4 -> 5), stage-5 damage immunity (0x00210024), and full-party Bronze Defeat (0x00200990).
+                var wb = new Wild3World(16);
+                wb.Party.Add(new Wild3PartyMember("Virginia", 20, 1000, 80, 0, 40, 6) { Bullets = 6 });
+                var bb = new Wild3Battle(1, wb, [new Wild3Enemy("Basilisk", 5000, 120, 10, 0, 0)], randomSeed: 3);
+                if (!bb.EnemyInflictStatus(0, 0, Wild3Status.Bronze) || bb.GetPartyBronzeStage(0) != 1 || bb.PartyBronzeCountdown(0) != 4
+                    || bb.IsPartyFullyBronzed(0) || !bb.CanPartyMemberAct(0))
+                    throw new InvalidOperationException($"Initial Bronze infliction must start at stage 1 (countdown 4, actionable): st={bb.GetPartyBronzeStage(0)} cd={bb.PartyBronzeCountdown(0)}.");
+                // Stage 1..4 still takes damage and ticks down each round until stage 5 triggers full Bronze + Defeat.
+                int stage1Dmg = bb.EnemyAttack(0, 0);
+                if (stage1Dmg <= 0)
+                    throw new InvalidOperationException($"Bronze stage 1 must still take damage before full petrification (got {stage1Dmg}).");
+                for (int round = 2; round <= 4; round++)
+                {
+                    bb.TickEndOfRoundStatusDurations();
+                    if (bb.GetPartyBronzeStage(0) != round || !bb.LastBronzeCountdownTicked || bb.Outcome != Wild3BattleOutcome.Ongoing)
+                        throw new InvalidOperationException($"Bronze countdown tick expected stage {round} and Ongoing, got stage={bb.GetPartyBronzeStage(0)} outcome={bb.Outcome}.");
+                }
+                bb.TickEndOfRoundStatusDurations(); // stage 4 -> 5 -> sole member Bronzed -> Defeat!
+                if (bb.GetPartyBronzeStage(0) != 5 || !bb.IsPartyFullyBronzed(0) || bb.CanPartyMemberAct(0) || bb.Outcome != Wild3BattleOutcome.Defeat)
+                    throw new InvalidOperationException($"Bronze stage 5 on sole party member must trigger Defeat: stage={bb.GetPartyBronzeStage(0)} outcome={bb.Outcome}.");
+
+                // Two-member party: member 0 reaches stage 5 (immune to EnemyAttack/EnemyMagicAttack, cannot act), member 1 stays standing -> Ongoing.
+                var wb2 = new Wild3World(16);
+                wb2.Party.Add(new Wild3PartyMember("Virginia", 20, 1000, 80, 10, 40, 6) { Bullets = 6 });
+                wb2.Party.Add(new Wild3PartyMember("Jet", 20, 1000, 80, 10, 40, 6) { Bullets = 6 });
+                var bb2 = new Wild3Battle(1, wb2, [new Wild3Enemy("Basilisk", 5000, 150, 10, 0, 0)], randomSeed: 5);
+                for (int k = 0; k < 5; k++) bb2.EnemyInflictStatus(0, 0, Wild3Status.Bronze);
+                if (!bb2.IsPartyFullyBronzed(0) || bb2.Outcome != Wild3BattleOutcome.Ongoing)
+                    throw new InvalidOperationException("Bronze stage 5 on 1 of 2 living members must keep battle Ongoing.");
+                int dmgOnBronze5 = bb2.EnemyAttack(0, 0);
+                int magOnBronze5 = bb2.EnemyMagicAttack(0, 0, element: Wild3Element.Fire);
+                if (dmgOnBronze5 != 0 || magOnBronze5 != 0)
+                    throw new InvalidOperationException($"Fully Bronzed (stage 5) party member must take 0 damage (NO EFFECT), got phys={dmgOnBronze5} mag={magOnBronze5}.");
+                // Enemy 5-stage Bronze countdown & stage-5 damage immunity
+                if (!bb2.TryInflictEnemyStatus(0, Wild3Status.Bronze) || bb2.Enemies[0].BronzeStage != 1 || !bb2.FormatEnemyStateTags(0).Contains("[BRZ:4]", StringComparison.Ordinal))
+                    throw new InvalidOperationException($"Enemy Bronze stage 1 must show [BRZ:4], got '{bb2.FormatEnemyStateTags(0)}'.");
+                for (int t = 0; t < 4; t++) bb2.TickEndOfRoundStatusDurations();
+                if (!bb2.Enemies[0].IsFullyBronzed || bb2.PartyAttack(1, 0) != 0)
+                    throw new InvalidOperationException("Fully Bronzed (stage 5) enemy must be immune to incoming damage.");
+
+                // 3) Temporary status durations (Glass = 2 rounds, Sleep = 3..6 rounds) & natural recovery + incapacitated turn-skip + Confusion override.
+                var wt = new Wild3World(16);
+                wt.Party.Add(new Wild3PartyMember("Virginia", 20, 1000, 80, 10, 40, 6) { Bullets = 6 });
+                wt.Party.Add(new Wild3PartyMember("Jet", 20, 1000, 80, 10, 40, 6) { Bullets = 6 });
+                var bt = new Wild3Battle(1, wt, [new Wild3Enemy("SandDummy", 5000, 5, 0, 0, 0)], randomSeed: 11);
+                if (!bt.EnemyInflictStatus(0, 0, Wild3Status.Glass) || bt.CanPartyMemberAct(0))
+                    throw new InvalidOperationException("Glassed Drifter must not be able to act.");
+                int bulletsBeforeSkip = wt.Party[0].Bullets;
+                var skipLog = bt.ExecuteQueuedRound([new Wild3QueuedCommand(0, Wild3BattleCommandKind.Attack, 0), new Wild3QueuedCommand(1, Wild3BattleCommandKind.Guard, 0)]);
+                if (wt.Party[0].Bullets != bulletsBeforeSkip || !skipLog.Any(l => l.Contains("cannot act", StringComparison.Ordinal)))
+                    throw new InvalidOperationException($"ExecuteQueuedRound must skip Glassed Drifter without spending bullets: log={string.Join(" | ", skipLog)}");
+                // Glass lasts exactly 2 end-of-round ticks (1 already ticked in ExecuteQueuedRound -> 1 more recovers).
+                if (!wt.Party[0].Status.HasFlag(Wild3Status.Glass))
+                    throw new InvalidOperationException("Glass should remain active after only 1 end-of-round tick.");
+                bt.TickEndOfRoundStatusDurations();
+                if (wt.Party[0].Status.HasFlag(Wild3Status.Glass) || !bt.CanPartyMemberAct(0))
+                    throw new InvalidOperationException("Glass must recover naturally after 2 end-of-round ticks (0x0020B714 / 0x00205A58).");
+
+                // Sleep natural recovery within 3..6 rounds (0x00206B90)
+                if (!bt.EnemyInflictStatus(0, 0, Wild3Status.Sleep))
+                    throw new InvalidOperationException("EnemyInflictStatus(Sleep) failed.");
+                bool wokeNaturally = false;
+                for (int r = 1; r <= 6; r++)
+                {
+                    bt.TickEndOfRoundStatusDurations();
+                    if (!wt.Party[0].Status.HasFlag(Wild3Status.Sleep)) { wokeNaturally = true; break; }
+                }
+                if (!wokeNaturally)
+                    throw new InvalidOperationException("Sleep must recover naturally within 3..6 rounds (0x00206B90).");
+
+                // Confusion override (0x00153F80 / 0x002B4B50) executes uncontrolled ally or enemy attack/Arcana
+                if (!bt.EnemyInflictStatus(0, 1, Wild3Status.Confusion))
+                    throw new InvalidOperationException("EnemyInflictStatus(Confusion) failed.");
+                Wild3ConfusedTurnResult confRes = bt.ExecuteConfusedPartyTurn(1);
+                if (!confRes.Executed || !confRes.Summary.Contains("(Confused)", StringComparison.Ordinal))
+                    throw new InvalidOperationException($"ExecuteConfusedPartyTurn did not run retail Confusion action: {confRes}");
+            }
+
             GD.Print("BOUNDARY_CONTRACTS_OK: the script libraries name no engine type; the interpreter runs, budgets, calls and faults with the script address; the scanner lists the opcodes a program uses");
             GetTree().Quit(0);
         }

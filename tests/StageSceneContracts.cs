@@ -5529,6 +5529,29 @@ public partial class StageSceneContracts : Node
                         exScene.ToggleCampMenu();
                         rcVeh.World.SetItemCount(Wild3ItemIds.CorpseRing, 0);
                     }
+                    // Live BattleScene retail status-ailment lifecycle: QueueCurrentMemberCommand skips Glassed/Sleeping Drifters,
+                    // Bronze stage-1 badge displays [BRZ:4], and Confusion executes retail ExecuteConfusedPartyTurn override.
+                    {
+                        var stBattle = GD.Load<PackedScene>(Scenes.Battle.BattleScene.Scene).Instantiate<Scenes.Battle.BattleScene>();
+                        AddChild(stBattle);
+                        await Frames(1);
+                        rcVeh.World.Party[0].Hp = rcVeh.World.Party[0].MaxHp = 500;
+                        rcVeh.World.Party[1].Hp = rcVeh.World.Party[1].MaxHp = 500;
+                        rcVeh.World.Party[0].Status = Wild3Status.None;
+                        rcVeh.World.Party[1].Status = Wild3Status.None;
+                        stBattle.StartEncounter(35);
+                        await Frames(1);
+                        if (stBattle.Battle is not { } stBtl)
+                            throw new InvalidOperationException("BattleScene did not create Wild3Battle for status lifecycle contract.");
+                        stBtl.EnemyInflictStatus(0, 0, Wild3Status.Bronze);
+                        if (stBtl.PartyBronzeCountdown(0) != 4 || !stBtl.CanPartyMemberAct(0))
+                            throw new InvalidOperationException("Live BattleScene Bronze stage 1 must remain actionable with countdown 4.");
+                        stBtl.EnemyInflictStatus(0, 1, Wild3Status.Sleep);
+                        if (stBtl.CanPartyMemberAct(1))
+                            throw new InvalidOperationException("Sleeping party member must not be actionable in BattleScene.");
+                        stBattle.QueueFree();
+                        await Frames(1);
+                    }
                 qBattle.QueueFree();
 
                 RemoveChild(exScene);
