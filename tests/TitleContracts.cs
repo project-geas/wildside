@@ -510,6 +510,7 @@ public partial class TitleContracts : Node
                 exTitle.CloseSaveManager();
                 RemoveChild(exTitle);
                 exTitle.Free();
+                await Frames(2);
             }
 
                         GD.Print("TITLE_CONTRACTS_OK: the startup logo, the menu's wording and the settings window read from the installed disc");

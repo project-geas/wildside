@@ -39,7 +39,11 @@ public static class Wild3ItemIds
     public const int Duplicator = 26;
     public const int ExodusOrb = 27;
     public const int TeleportOrb = 28;
+    public const int Tracker = 29;
+    public const int MapScope = 30;
     public const int GrowthEgg = 34;
+    public const int NameTag = 35;
+    public const int ArkScepter = 128;
     public const int Moonstone = 37;
     public const int WeatherVane = 85;
     public const int SheriffStar = 91;
@@ -3916,6 +3920,27 @@ public sealed class Wild3World(int valueCount)
             return false;
         m.PsPoints += 3;
         return true;
+    }
+
+    /// <summary>
+    /// Validates/consumes a field save coin (<c>SCUS_972.03 0x002DFB88[24..25]</c>):
+    /// <see cref="Wild3ItemIds.RelicCoin"/> allows infinite saves anywhere without consumption;
+    /// <see cref="Wild3ItemIds.GimelCoin"/> consumes 1 coin to save anywhere.
+    /// </summary>
+    public bool UseFieldSaveCoin(bool relicCoin)
+    {
+        if (relicCoin) return GetItemCount(Wild3ItemIds.RelicCoin) > 0;
+        return TryConsumeItem(Wild3ItemIds.GimelCoin);
+    }
+
+    /// <summary>
+    /// Formats the retail <see cref="Wild3ItemIds.Tracker"/> (<c>Item #29</c>, <c>0x002DFB88[29]</c>:
+    /// <c>"Checks previously travelled routes."</c>) route and exploration readout.
+    /// </summary>
+    public string FormatTrackerRouteSummary()
+    {
+        TimeSpan t = TimeSpan.FromSeconds(PlayTimeSeconds);
+        return $"Tracker: Filgaia {WorldMapExplorationPercent}% ({ExploredWorldMapCellCount}/4096 cells) · {DiscoveredLandmarkCount}/8 landmarks · {OpenedChestCount}/318 chests · {t.ToString(@"hh\:mm\:ss")}";
     }
 
     /// <summary>Exchanges 1 retail Relic Coin (item 25) at the Black Box for 1,000 Gella.</summary>
