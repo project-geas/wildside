@@ -2890,15 +2890,43 @@ public sealed class Wild3Battle
         }
     }
 
+    /// <summary>True when the most recent <see cref="PartyHealEnemy"/> reversed into Undead damage or instant KO (<c>BTLMON.BIN +0x66 UndeadRate</c>).</summary>
+    public bool LastHealEnemyReversedUndead { get; private set; }
+
     /// <summary>
-    /// Heals enemy <paramref name="enemyIndex"/> by <paramref name="healAmount"/> (<c>SCUS_972.03 0x00245E6C</c>
-    /// supports feeding <c>F#64 Olivier</c> 8 times to trigger his <c>-999,999</c> overfeed self-destruct).
+    /// Applies a healing spell or item to enemy <paramref name="enemyIndex"/>: heals living enemies (and feeds
+    /// <c>F#64 Olivier</c> up to his 8-heal <c>-999,999</c> overfeed self-destruct, <c>SCUS_972.03 0x00245E6C</c>),
+    /// or deals Undead heal-reversal damage / instant KO when <see cref="Wild3Enemy.UndeadRate"/> &gt; 0
+    /// (<c>SCUS_972.03 0x00210B80</c>). Returns positive HP healed, or negative damage dealt on Undead reversal.
     /// </summary>
-    public int PartyHealEnemy(int memberIndex, int enemyIndex, int healAmount, int fpCost = 0)
+    public int PartyHealEnemy(int memberIndex, int enemyIndex, int healAmount, int fpCost = 0, bool isRevive = false)
     {
+        LastHealEnemyReversedUndead = false;
         if (!TryResolvePartyAndEnemy(memberIndex, enemyIndex, out Wild3PartyMember actor, out Wild3Enemy target, fpCost)) return 0;
         actor.Fp = Math.Max(0, actor.Fp - fpCost);
         int amount = Math.Max(1, healAmount);
+        if (target.UndeadRate > 0)
+        {
+            LastHealEnemyReversedUndead = true;
+            if (isRevive)
+            {
+                int rate = target.EffectiveVulnerability(target.UndeadRate);
+                if (rate > 0 && (rate >= 100 || _random.Next(100) < rate))
+                {
+                    int hpWas = target.Hp;
+                    target.Hp = 0;
+                    _log.Add($"{actor.Name}'s revive purified Undead {target.Name}!");
+                    Turn++;
+                    EvaluateOutcome();
+                    return -Math.Max(1, hpWas);
+                }
+            }
+            int dmg = ApplyEnemyDamage(target, amount, wakeSleep: true, isMagic: true);
+            _log.Add($"{actor.Name}'s heal damaged Undead {target.Name} for {dmg}!");
+            Turn++;
+            EvaluateOutcome();
+            return -dmg;
+        }
         int actual = target.Status.HasFlag(Wild3Status.Disease) ? 0 : Math.Min(amount, Math.Max(0, target.MaxHp - target.Hp));
         target.Hp += actual;
         if (FormationId == 64 && enemyIndex == 0)
@@ -2918,6 +2946,34 @@ public sealed class Wild3Battle
         Turn++;
         EvaluateOutcome();
         return actual;
+    }
+
+    /// <summary>Casts <c>Heal</c> or <c>Revive</c> Arcana cross-side onto enemy <paramref name="enemyIndex"/> (Olivier feed / Undead reversal).</summary>
+    public int PartyHealArcanaOnEnemy(int memberIndex, int enemyIndex, int fpCost = 12, bool isRevive = false)
+    {
+        int effCost = ResolveArcanaCost(memberIndex, fpCost);
+        if (!TryResolvePartyAndEnemy(memberIndex, enemyIndex, out Wild3PartyMember actor, out _, effCost)) return 0;
+        int amount = isRevive ? Math.Max(100, actor.Magic * 4 + 40) : Math.Max(40, actor.Magic * 4 + 40);
+        return PartyHealEnemy(memberIndex, enemyIndex, amount, effCost, isRevive);
+    }
+
+    /// <summary>Uses a retail healing/revive item (<c>Heal Berry</c>, <c>Mega Berry</c>, <c>Potion Berry</c>, <c>Revive Fruit</c>, <c>Ambrosia</c>) cross-side onto enemy <paramref name="enemyIndex"/>.</summary>
+    public int PartyUseHealItemOnEnemy(int memberIndex, int itemId, int enemyIndex)
+    {
+        int qty = World.GetItemCount(itemId);
+        if (qty <= 0) return 0;
+        int amount = itemId switch
+        {
+            Wild3ItemIds.HealBerry => 500,
+            Wild3ItemIds.MegaBerry => 2000,
+            Wild3ItemIds.PotionBerry or Wild3ItemIds.Ambrosia => 9999,
+            Wild3ItemIds.ReviveFruit => 500,
+            _ => 0,
+        };
+        if (amount <= 0) return 0;
+        if (!TryResolvePartyAndEnemy(memberIndex, enemyIndex, out _, out _)) return 0;
+        World.SetItemCount(itemId, qty - 1);
+        return PartyHealEnemy(memberIndex, enemyIndex, amount, fpCost: 0, isRevive: itemId is Wild3ItemIds.ReviveFruit or Wild3ItemIds.Ambrosia);
     }
 
     private int ApplyElementalHit(int baseDamage, Wild3Element element, Wild3Enemy target, int weaknessRank = 0, bool wakeSleep = false, bool isMagic = true)
@@ -5824,6 +5880,7 @@ public sealed class Wild3Battle
         }
         // 3. Retail end-of-round boss & monster state transitions (SCUS_972.03 0x0024A05C & 0x0024A360..0x0024A930).
         BattleRoundCount++;
+        World.LastBattleRoundCount = BattleRoundCount;
         if (Outcome == Wild3BattleOutcome.Ongoing)
         {
             switch (FormationId)
@@ -9358,6 +9415,7 @@ public sealed class Wild3Battle
         if (!anyEnemyAlive)
         {
             Outcome = Wild3BattleOutcome.Victory;
+            World.LastBattleRoundCount = Math.Max(1, BattleRoundCount + 1);
             int totalGella = 0;
             int totalExp = 0;
             for (int ei = 0; ei < Enemies.Count; ei++)

@@ -6764,6 +6764,26 @@ public partial class BoundaryContracts : Node
                 bMy.PartyAttack(0, 0);
                 if (bMy.Outcome != Wild3BattleOutcome.Victory || wMy.GetItemCount(Wild3ItemIds.Bone) != beforeBone + 1)
                     throw new InvalidOperationException($"F#93 Zaverga Zein defeat must guarantee #153 Bone spoil: outcome={bMy.Outcome} bones={wMy.GetItemCount(Wild3ItemIds.Bone)}.");
+                // Retail SCUS_972.03 0x005BEC68 LastBattleRoundCount (1-round & 2-round victory) and Gunner's Heaven arena party backup/restore (t10.bin #1..#4).
+                if (wMy.LastBattleRoundCount != 1)
+                    throw new InvalidOperationException($"1-round victory must record LastBattleRoundCount=1, got {wMy.LastBattleRoundCount}.");
+                var bTwo = new Wild3Battle(0, wMy, [new Wild3Enemy("Gob", 2000, 10, 0, 10, 0, monsterId: 1)], randomSeed: 7);
+                bTwo.ExecuteEndOfRoundMonsterMechanics();
+                bTwo.Enemies[0].Hp = 1;
+                bTwo.PartyAttack(0, 0);
+                if (bTwo.Outcome != Wild3BattleOutcome.Victory || wMy.LastBattleRoundCount != 2)
+                    throw new InvalidOperationException($"2-round victory must record LastBattleRoundCount=2, got {wMy.LastBattleRoundCount}.");
+                wMy.Party[0].Hp = 777;
+                wMy.Party[0].Fp = 45;
+                wMy.Party[0].Status = Wild3Status.Poison;
+                wMy.BackupPartyForArena();
+                wMy.Party[0].Hp = 10;
+                wMy.Party[0].Fp = 99;
+                wMy.Party[0].Status = Wild3Status.Bronze;
+                if (!wMy.RestorePartyFromArena() || wMy.Party[0].Hp != 777 || wMy.Party[0].Fp != 45 || wMy.Party[0].Status != Wild3Status.Poison)
+                    throw new InvalidOperationException("Wild3World.RestorePartyFromArena did not restore snapshotted Gunner's Heaven party state.");
+                if (wMy.RestorePartyFromArena())
+                    throw new InvalidOperationException("Wild3World.RestorePartyFromArena must clear snapshot after restore.");
             }
 
             // Retail out-of-battle Medium-Gear GreenThumb healing, Nectar/Ambrosia KoCount cleanup, RightHalf+LeftHalf->TapedPhoto, and custom-name ResolveDrifterSlot.
@@ -7009,6 +7029,19 @@ public partial class BoundaryContracts : Node
                 bOliv.PartyHealEnemy(0, 0, 100);
                 if (olivier.Alive || bOliv.Outcome != Wild3BattleOutcome.Victory)
                     throw new InvalidOperationException($"F#64 Olivier 8th feed did not self-destruct: hp={olivier.Hp} outcome={bOliv.Outcome}");
+
+                // 3b) Retail Undead heal-damage reversal & Revive Fruit instant KO (BTLMON.BIN +0x66 UndeadRate, 0x00210B80)
+                var wUnd = MakeGimmickWorld();
+                wUnd.SetItemCount(Wild3ItemIds.HealBerry, 2);
+                wUnd.SetItemCount(Wild3ItemIds.ReviveFruit, 1);
+                var zombie = new Wild3Enemy("Skeleton", 2000, 30, 10, 0, 0, monsterId: 172) { UndeadRate = 100 };
+                var bUnd = new Wild3Battle(0, wUnd, [zombie], randomSeed: 1, actions: gActs);
+                int undBerry = bUnd.PartyUseHealItemOnEnemy(0, Wild3ItemIds.HealBerry, 0);
+                if (undBerry >= 0 || !bUnd.LastHealEnemyReversedUndead || zombie.Hp != 1500 || wUnd.GetItemCount(Wild3ItemIds.HealBerry) != 1)
+                    throw new InvalidOperationException($"Undead HealBerry reversal failed: res={undBerry} rev={bUnd.LastHealEnemyReversedUndead} hp={zombie.Hp}");
+                int undRev = bUnd.PartyUseHealItemOnEnemy(0, Wild3ItemIds.ReviveFruit, 0);
+                if (undRev >= 0 || zombie.Alive || wUnd.GetItemCount(Wild3ItemIds.ReviveFruit) != 0)
+                    throw new InvalidOperationException($"Undead ReviveFruit instant-KO failed: res={undRev} hp={zombie.Hp}");
 
                 // 4) F#71 Asgard: Thunder weakness/crit hit shatters barrier (c0=1) & restores DEF/MGR.
                 var asg71 = new Wild3Enemy("Asgard", 6000, 60, 999, 100, 100, magicDefense: 999, weakElement: Wild3Element.Thunder, monsterId: 345);
