@@ -72,6 +72,14 @@ public readonly record struct Wild3ActionRecord(
     public bool StealsItem => (Flags1 & 0x04) != 0;
     /// <summary>True when retail <c>Flags1</c> bit 3 (<c>0x08</c>) steals Gella from the party.</summary>
     public bool StealsGella => (Flags1 & 0x08) != 0;
+    /// <summary>True when retail <c>Flags0</c> bit 5 (<c>0x20</c>) marks an enemy guard/cover stance (e.g. #337 Scale Guard).</summary>
+    public bool IsEnemyGuardStance => (Flags0 & 0x20) != 0;
+    /// <summary>True when retail <c>Flags1</c> bit 1 (<c>0x02</c>) marks a multi-enemy combination attack (#248/#610/#720).</summary>
+    public bool IsMultiEnemyCombo => (Flags1 & 0x02) != 0;
+    /// <summary>True when retail <c>Flags1</c> bit 4 (<c>0x10</c>) marks an enrage or party-wide drain action (#444/#662).</summary>
+    public bool IsEnrageOrPartyDrain => (Flags1 & 0x10) != 0;
+    /// <summary>True when retail <c>Flags1</c> bit 5 (<c>0x20</c>) activates a battle-wide elemental or stat field zone.</summary>
+    public bool IsBattleFieldZone => (Flags1 & 0x20) != 0;
     /// <summary>True when retail <c>Flags1</c> bit 6 (<c>0x40</c>) shifts enemy elemental weakness or combat mode.</summary>
     public bool ShiftsWeaknessOrMode => (Flags1 & 0x40) != 0;
 

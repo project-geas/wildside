@@ -3234,6 +3234,10 @@ public partial class StageContracts : Node
                 if (discBattle.LastEnemyStolenItemId != 0 || !discBattle.LastEnemyFled)
                     throw new InvalidOperationException("Disc Action #346 Steals and escapes did not steal item and flee.");
             }
+            if (!executable.Actions[365].IsBattleFieldZone || !executable.Actions[404].IsBattleFieldZone || !executable.Actions[497].IsBattleFieldZone
+                || !executable.Actions[621].IsBattleFieldZone || !executable.Actions[248].IsMultiEnemyCombo || !executable.Actions[337].IsEnemyGuardStance
+                || !executable.Actions[662].IsEnrageOrPartyDrain)
+                throw new InvalidOperationException("Retail SCUS_972.03 Battle Field Zone / Multi-Enemy Combo / Guard Stance / Enrage flags mismatch.");
 
                         GD.Print($"STAGE_CONTRACTS_OK: {stages.Count} stage modules and the event data header read from the installed disc; "
                 + $"{scriptHeaders.Count} script headers and {programGroups.Count} programs; "

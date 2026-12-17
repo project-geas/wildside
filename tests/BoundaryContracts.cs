@@ -5471,8 +5471,8 @@ public partial class BoundaryContracts : Node
                 if (bMat.LastEnemyDrainedExp <= 0 || wMat.Party[0].Experience >= 500)
                     throw new InvalidOperationException("Enemy EXP drain (#443) did not drain EXP.");
                 bMat.ExecuteEnemyAction(0, 0, 781);
-                if (bMat.LastEnemyShiftedWeakness == Wild3Element.None || e1.WeakElement == Wild3Element.Fire)
-                    throw new InvalidOperationException("Enemy weakness shift (#781) did not shift WeakElement.");
+                if (bMat.LastEnemyShiftedWeakness == Wild3Element.None || bMat.LastEnemyGainedResistance != Wild3Element.Fire || e1.AffinityOf(Wild3Element.Fire) != Wild3Affinity.Resist || e1.WeakElement == Wild3Element.Fire)
+                    throw new InvalidOperationException("Enemy weakness shift (#781) did not shift WeakElement and grant resistance to previous weakness.");
 
                 // Gella Steal (#496) & Item Steal + Escape (#346)
                 bMat.ExecuteEnemyAction(1, 0, 496);
@@ -5481,6 +5481,51 @@ public partial class BoundaryContracts : Node
                 bMat.ExecuteEnemyAction(1, 0, 346);
                 if (bMat.LastEnemyStolenItemId != 0 || !bMat.LastEnemyFled || e2.Alive || wMat.GetItemCount(0) != 2)
                     throw new InvalidOperationException($"Enemy Steals and Escapes (#346) failed: item={bMat.LastEnemyStolenItemId} fled={bMat.LastEnemyFled} alive={e2.Alive}");
+
+                // Battle Field Zones (#366 Flaming Zone, #404 Anti-Arcana Zone, #497 Defense Field), #337 Scale Guard, #418 Fortress of the Gods, #504 Nega Filgaia, #662 Angry
+                acts[337] = new Wild3ActionRecord(0, 0, 0, 0, Flags0: 0x21, Flags1: 0x00, Kind: 2, NameId: 0, SpecialFormula: 27, ActionSubKind: 2, TargetScope: 6);
+                acts[366] = new Wild3ActionRecord(0, 0, 0, 0, Flags0: 0x00, Flags1: 0x20, Kind: 2, NameId: 0, SpecialFormula: 0, ActionSubKind: 2, TargetScope: 15);
+                acts[404] = new Wild3ActionRecord(0, 0, 0, 0, Flags0: 0x00, Flags1: 0x20, Kind: 2, NameId: 0, SpecialFormula: 0, ActionSubKind: 2, TargetScope: 6);
+                acts[418] = new Wild3ActionRecord(0, 0, 0, 0, Flags0: 0x01, Flags1: 0x00, Kind: 2, NameId: 0, SpecialFormula: 0, ActionSubKind: 2, TargetScope: 6);
+                acts[497] = new Wild3ActionRecord(0, 0, 0, 0, Flags0: 0x00, Flags1: 0x20, Kind: 2, NameId: 0, SpecialFormula: 0, ActionSubKind: 2, TargetScope: 6);
+                acts[504] = new Wild3ActionRecord(0, 0, 0, 0, Flags0: 0x00, Flags1: 0x00, Kind: 2, NameId: 0, SpecialFormula: 0, ActionSubKind: 2, TargetScope: 1);
+                acts[662] = new Wild3ActionRecord(0, 0, 0, 0, Flags0: 0x00, Flags1: 0x10, Kind: 0, NameId: 0, SpecialFormula: 0, ActionSubKind: 0, TargetScope: 1);
+                if (!acts[366].IsBattleFieldZone || !acts[404].IsBattleFieldZone || !acts[337].IsEnemyGuardStance || !acts[662].IsEnrageOrPartyDrain)
+                    throw new InvalidOperationException("Wild3ActionRecord zone/stance/enrage flags mismatch.");
+
+                var wZone = new Wild3World(256);
+                wZone.Party.Add(new Wild3PartyMember("Virginia", 15, 400, 40, 20, 20, 6) { Fp = 100 });
+                var eZone = new Wild3Enemy("Boss", 400, 30, 15, 50, 25, magic: 30, magicDefense: 10, reflex: 20);
+                var bZone = new Wild3Battle(1, wZone, [eZone], randomSeed: 7, actions: acts);
+                bZone.ExecuteEnemyAction(0, 0, 404);
+                if (bZone.ActiveFieldZone != Wild3BattleFieldZone.AntiArcanaZone)
+                    throw new InvalidOperationException("Action #404 did not activate AntiArcanaZone.");
+                var sealedRes = bZone.ExecuteArcanaSpell(0, new Wild3ArcanaSpell(Wild3ArcanaKind.Cremate, "Cremate", 10, Wild3Element.Fire, false), 0);
+                if (sealedRes.Succeeded || !sealedRes.Summary.Contains("Arcana is sealed!", StringComparison.Ordinal))
+                    throw new InvalidOperationException($"AntiArcanaZone did not seal Cremate: ok={sealedRes.Succeeded} msg={sealedRes.Summary}");
+                // Reset (#56) clears AntiArcanaZone
+                wZone.Party[0].Fp = 100;
+                var resetZone = bZone.ExecuteArcanaSpell(0, new Wild3ArcanaSpell(Wild3ArcanaKind.Reset, "Reset", 100, Wild3Element.None, false), 0);
+                if (!resetZone.Succeeded || bZone.ActiveFieldZone != Wild3BattleFieldZone.None)
+                    throw new InvalidOperationException("Reset Arcana did not clear ActiveFieldZone.");
+                bZone.ExecuteEnemyAction(0, 0, 366);
+                if (bZone.ActiveFieldZone != Wild3BattleFieldZone.FlamingZone)
+                    throw new InvalidOperationException("Action #366 did not activate FlamingZone.");
+                bZone.ExecuteEnemyAction(0, 0, 497);
+                if (bZone.ActiveFieldZone != Wild3BattleFieldZone.DefenseField || !eZone.DefenseBoosted
+                    || !bZone.FormatFieldZoneTag().Contains("DEFENSE FIELD", StringComparison.Ordinal)
+                    || !bZone.FormatEnemyStateTags(0).Contains("[DEF+]", StringComparison.Ordinal))
+                    throw new InvalidOperationException("Action #497 did not activate DefenseField & [DEF+] HUD badges.");
+                bZone.ExecuteEnemyAction(0, 0, 504);
+                if (bZone.LastNegaFilgaiaElementGroup != 0 || eZone.WeakElement != Wild3Element.Ice)
+                    throw new InvalidOperationException($"Action #504 Nega Filgaia cycle 0 failed: grp={bZone.LastNegaFilgaiaElementGroup} weak={eZone.WeakElement}");
+                eZone.Hp = 50; // <= 25% MaxHp triggers malfunction restriction on #418
+                bZone.ExecuteEnemyAction(0, 0, 418);
+                if (!bZone.LastFortressRestricted)
+                    throw new InvalidOperationException("Action #418 below 25% HP did not set LastFortressRestricted.");
+                bZone.ExecuteEnemyAction(0, 0, 662);
+                if (!eZone.Charged)
+                    throw new InvalidOperationException("Action #662 Angry did not charge enemy.");
             }
 
             GD.Print("BOUNDARY_CONTRACTS_OK: the script libraries name no engine type; the interpreter runs, budgets, calls and faults with the script address; the scanner lists the opcodes a program uses");
