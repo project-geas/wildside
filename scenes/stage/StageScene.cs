@@ -4673,6 +4673,17 @@ public partial class StageScene : Node3D
                 return found;
             }
         }
+        if (_content.World.HasItemScope)
+        {
+            _content.World.SetItemCount(Wild3ItemIds.HealBerry, _content.World.GetItemCount(Wild3ItemIds.HealBerry) + 1);
+            _campStatus = "ITEM SCOPE PING: Found hidden Heal Berry on Filgaia!";
+            _toolFeedback = _campStatus;
+            _toolFeedbackTimer = 2.0f;
+            SpawnFieldToolEffect(Wild3Tool.Radar);
+            PlayRetailUiSfx(Wild3Executable.DiscoveryFanfareSfxId);
+            RefreshEcnHud();
+            return "Heal Berry";
+        }
         _campStatus = "RADAR PING: All Filgaia landmarks discovered.";
         RefreshEcnHud();
         return "";
@@ -4984,6 +4995,13 @@ public partial class StageScene : Node3D
         if (itemId == Wild3ItemIds.Duplicator) return UseCampDuplicator();
         if (itemId == Wild3ItemIds.ExodusOrb) return UseCampExodusOrb();
         if (itemId == Wild3ItemIds.TeleportOrb) return UseCampTeleportOrb();
+        if (itemId == Wild3ItemIds.CallWhistle) return UseCampCallWhistle();
+        if (itemId == Wild3ItemIds.WarpStar) return UseCampWarpStar();
+        if (itemId == Wild3ItemIds.WorldScreen)
+        {
+            if (!WorldMapOpen) ToggleWorldMap();
+            return true;
+        }
         int li = Math.Clamp(_content.World.ActiveLeaderIndex, 0, Math.Max(0, _content.World.Party.Count - 1));
         bool ok = _content.World.UseItemOutOfBattle(itemId, li, out string msg);
         _campStatus = msg;
@@ -5448,6 +5466,60 @@ public partial class StageScene : Node3D
         PlayRetailUiSfx(refunded > 0 ? Wild3Executable.UiConfirmSfxId : Wild3Executable.UiErrorSfxId);
         RefreshCampMenu();
         return refunded;
+    }
+
+    /// <summary>Uses a held retail <c>#32 Call Whistle</c> on the Filgaia Overworld to summon &amp; mount Horse.</summary>
+    public bool UseCampCallWhistle()
+    {
+        if (!InOverworld)
+        {
+            _campStatus = "Call Whistle can only be used on the Filgaia Overworld.";
+            PlayRetailUiSfx(Wild3Executable.UiErrorSfxId);
+            RefreshCampMenu();
+            return false;
+        }
+        if (!_content.World.UseCallWhistle())
+        {
+            _campStatus = _content.World.ActiveTransport == Wild3Transport.Horse
+                ? "Already riding Horse."
+                : "Cannot use Call Whistle (need Call Whistle and unlocked Horse).";
+            PlayRetailUiSfx(Wild3Executable.UiErrorSfxId);
+            RefreshCampMenu();
+            return false;
+        }
+        PlayRetailUiSfx(Wild3Executable.UiConfirmSfxId);
+        _campStatus = "Call Whistle sounded! Mounted Horse!";
+        if (_campPanel is not null) _campPanel.Visible = false;
+        RefreshEcnHud();
+        return true;
+    }
+
+    /// <summary>Uses a held retail <c>#106 Warp Star</c> to fast-travel to unlocked Filgaia Train Station <paramref name="stationIndex"/>.</summary>
+    public bool UseCampWarpStar(int stationIndex = -1)
+    {
+        if (_content.Executable is not { TrainStations.Count: > 0 } exe) return false;
+        int dest = stationIndex;
+        if (dest < 0)
+        {
+            for (int s = 0; s < Math.Min(5, exe.TrainStations.Count); s++)
+                if (_content.World.IsTrainStationUnlocked(exe, s)) { dest = s; break; }
+        }
+        if (dest < 0 || !_content.World.UseWarpStar(exe, dest, out Wild3TrainStationRecord station))
+        {
+            _campStatus = "No Warp Star held or no Train Station unlocked.";
+            PlayRetailUiSfx(Wild3Executable.UiErrorSfxId);
+            RefreshCampMenu();
+            return false;
+        }
+        PlayRetailUiSfx(Wild3Executable.UiConfirmSfxId);
+        _campStatus = $"Warp Star activated! Warping to {station.Name}...";
+        if (_campPanel is not null) _campPanel.Visible = false;
+        if (!InOverworld && _content.Interpreter is { Stages.Count: > 0 } interp)
+            Load(interp.Stages[0].Name, 0);
+        if (_field is not null && _field.Actors.TryGetValue("0", out Node3D? player))
+            player.Position = new Vector3(station.WorldX, player.Position.Y, station.WorldZ);
+        RefreshEcnHud();
+        return true;
     }
 
     /// <summary>Uses a held Teleport Orb (item 28) to fast-travel directly to a Filgaia stage module.</summary>
@@ -9011,8 +9083,34 @@ public partial class StageScene : Node3D
                     }
                 }
             }
+            string sonarLine = "";
+            if (_content.World.HasSonarKit)
+            {
+                float bestHiddenDist = float.MaxValue;
+                string hiddenBearing = "";
+                for (int li = 0; li < FilgaiaLandmarks.Length; li++)
+                {
+                    if (_content.World.IsLocationDiscovered(li)) continue;
+                    if (_overworldLandmarksRoot?.GetNodeOrNull<Node3D>($"Landmark_{li}") is { } hlm)
+                    {
+                        float d = pPos.DistanceTo(hlm.Position);
+                        if (d < bestHiddenDist)
+                        {
+                            bestHiddenDist = d;
+                            Vector3 delta = hlm.Position - pPos;
+                            float bearDeg = (MathF.Atan2(delta.X, -delta.Z) * (180f / MathF.PI) % 360f + 360f) % 360f;
+                            hiddenBearing = CompassDirs[(int)MathF.Floor((bearDeg + 22.5f) / 45f) % 8];
+                        }
+                    }
+                }
+                if (bestHiddenDist < float.MaxValue)
+                    sonarLine = $"  Sonar: Hidden [{hiddenBearing} {(int)bestHiddenDist}m]";
+            }
+            string scopeTag = _content.World.HasMapScope ? $"  ({(int)pPos.X},{(int)pPos.Z})" : "";
+            string trackerTag = _content.World.HasTracker ? $"  Route:{_content.World.ExploredWorldMapCellCount}" : "";
+            string itemScopeTag = _content.World.HasItemScope ? "  [ItemScope]" : "";
             string mountTag = _content.World.ActiveTransport != Wild3Transport.Foot ? $" ({_content.World.ActiveTransport})" : "";
-            _compassLabel.Text = $"[{heading}] FILGAIA{mountTag}  Landmarks {found}/{FilgaiaLandmarks.Length}\nNearest: {nearest}";
+            _compassLabel.Text = $"[{heading}] FILGAIA{mountTag}  Landmarks {found}/{FilgaiaLandmarks.Length}{scopeTag}{trackerTag}{itemScopeTag}\nNearest: {nearest}{sonarLine}";
         }
         else
         {

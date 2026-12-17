@@ -39,7 +39,14 @@ public static class Wild3ItemIds
     public const int Duplicator = 26;
     public const int ExodusOrb = 27;
     public const int TeleportOrb = 28;
+    public const int Tracker = 29;
+    public const int MapScope = 30;
+    public const int WorldScreen = 31;
+    public const int CallWhistle = 32;
+    public const int ItemScope = 33;
     public const int GrowthEgg = 34;
+    public const int NameTag = 35;
+    public const int SonarKit = 36;
     public const int Moonstone = 37;
     public const int WeatherVane = 85;
     public const int SheriffStar = 91;
@@ -3909,6 +3916,53 @@ public sealed class Wild3World(int valueCount)
         return true;
     }
 
+    /// <summary>True when the party holds retail <c>#29 Tracker</c> (<c>0x002DFB88</c>: tracks travelled Overworld routes).</summary>
+    public bool HasTracker => GetItemCount(Wild3ItemIds.Tracker) > 0;
+    /// <summary>True when the party holds retail <c>#30 Map Scope</c> (<c>0x002DFB88</c>: projects Overworld coordinates/mini-map).</summary>
+    public bool HasMapScope => GetItemCount(Wild3ItemIds.MapScope) > 0;
+    /// <summary>True when the party holds retail <c>#31 World Screen</c> (<c>0x002DFB88</c>: displays the entire Filgaia world map).</summary>
+    public bool HasWorldScreen => GetItemCount(Wild3ItemIds.WorldScreen) > 0;
+    /// <summary>True when the party holds retail <c>#33 Item Scope</c> (<c>0x002DFB88</c>: adds field item search to Search Radar).</summary>
+    public bool HasItemScope => GetItemCount(Wild3ItemIds.ItemScope) > 0;
+    /// <summary>True when the party holds retail <c>#36 Sonar Kit</c> (<c>0x002DFB88</c>: displays undiscovered symbols/items within Map Scope range).</summary>
+    public bool HasSonarKit => GetItemCount(Wild3ItemIds.SonarKit) > 0;
+
+    /// <summary>Most recent Filgaia Train Station warped to via <see cref="UseWarpStar"/> (<c>-1</c> if none).</summary>
+    public int LastWarpStarStationId { get; private set; } = -1;
+    /// <summary>Retail Filgaia Overworld coordinates of the most recent <see cref="UseWarpStar"/> destination.</summary>
+    public (int WorldX, int WorldZ) LastWarpStarWorldCoords { get; private set; }
+
+    /// <summary>
+    /// Consumes 1 retail <c>#32 Call Whistle</c> (<c>0x002DFB88</c>: "Call a horse from anywhere with this whistle. Consumable.")
+    /// when Horse transport is unlocked, immediately mounting <see cref="Wild3Transport.Horse"/>.
+    /// </summary>
+    public bool UseCallWhistle()
+    {
+        if (!IsTransportUnlocked(Wild3Transport.Horse) || ActiveTransport == Wild3Transport.Horse) return false;
+        if (!TryConsumeItem(Wild3ItemIds.CallWhistle)) return false;
+        ActiveTransport = Wild3Transport.Horse;
+        return true;
+    }
+
+    /// <summary>
+    /// Consumes 1 retail <c>#106 Warp Star</c> (<c>0x002DFB88</c>: "Warps user to previously visited station. Consumable.")
+    /// to fast-travel to unlocked Filgaia Train Station <paramref name="stationIndex"/> (<c>0..4</c>).
+    /// </summary>
+    public bool UseWarpStar(Wild3Executable executable, int stationIndex, out Wild3TrainStationRecord destination)
+    {
+        destination = default;
+        if (executable is null || stationIndex < 0 || stationIndex >= Math.Min(5, executable.TrainStations.Count))
+            return false;
+        if (!IsTrainStationUnlocked(executable, stationIndex) || !TryConsumeItem(Wild3ItemIds.WarpStar))
+            return false;
+        destination = executable.TrainStations[stationIndex];
+        StageModule = 0;
+        MapSlice = 0;
+        LastWarpStarStationId = stationIndex;
+        LastWarpStarWorldCoords = (destination.WorldX, destination.WorldZ);
+        return true;
+    }
+
     /// <summary>Uses a retail Growth Egg (item 34) on a living Drifter to grant +3 Personal Skill Points.</summary>
     public bool UseGrowthEgg(int memberIndex)
     {
@@ -4247,6 +4301,10 @@ public sealed class Wild3World(int valueCount)
             case Wild3ItemIds.TinyFlower:
                 if (hasMember && UseTinyFlower(memberIndex)) { outcome = $"{who}'s Luck rose to {m.Luck}!"; return true; }
                 outcome = $"{who}'s Luck is already Best.";
+                return false;
+            case Wild3ItemIds.CallWhistle:
+                if (UseCallWhistle()) { outcome = "Call Whistle sounded! Mounted Horse!"; return true; }
+                outcome = ActiveTransport == Wild3Transport.Horse ? "Already riding Horse." : "Horse is not yet unlocked.";
                 return false;
             case Wild3ItemIds.GrowthEgg:
                 if (hasMember && UseGrowthEgg(memberIndex)) { outcome = $"{who} gained +3 PS Points (Total: {m.PsPoints})!"; return true; }

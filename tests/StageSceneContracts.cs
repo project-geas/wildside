@@ -5319,6 +5319,28 @@ public partial class StageSceneContracts : Node
                         if (lombLive.Enemies[0].Airborne)
                             throw new InvalidOperationException("Live F#88 Lombardia did not land on round 10.");
                     }
+                    // Live StageScene Explorer items (#32 Call Whistle, #106 Warp Star, #33 Item Scope, #29 Tracker, #30 Map Scope, #36 Sonar Kit)
+                    if (rcVeh.Executable is { TrainStations.Count: > 0 } exeWs)
+                    {
+                        int stFlag = exeWs.TrainStations[0].UnlockFlag;
+                        int prevStFlag = rcVeh.World[stFlag];
+                        rcVeh.World[stFlag] = 1;
+                        rcVeh.World.SetItemCount(Wild3ItemIds.WarpStar, 1);
+                        if (!exScene.UseCampWarpStar(0) || rcVeh.World.LastWarpStarStationId != 0 || rcVeh.World.GetItemCount(Wild3ItemIds.WarpStar) != 0)
+                            throw new InvalidOperationException($"Live UseCampWarpStar(0) failed: last={rcVeh.World.LastWarpStarStationId} qty={rcVeh.World.GetItemCount(Wild3ItemIds.WarpStar)}");
+                        rcVeh.World[stFlag] = prevStFlag;
+                        rcVeh.World.UnlockTransport(Wild3Transport.Horse);
+                        rcVeh.World.SetTransport(Wild3Transport.Foot);
+                        rcVeh.World.SetItemCount(Wild3ItemIds.CallWhistle, 1);
+                        if (!exScene.UseCampCallWhistle() || rcVeh.World.ActiveTransport != Wild3Transport.Horse)
+                            throw new InvalidOperationException($"Live UseCampCallWhistle failed: transport={rcVeh.World.ActiveTransport}");
+                        rcVeh.World.SetTransport(Wild3Transport.Foot);
+                        rcVeh.World.SetItemCount(Wild3ItemIds.MapScope, 1);
+                        rcVeh.World.SetItemCount(Wild3ItemIds.Tracker, 1);
+                        rcVeh.World.SetItemCount(Wild3ItemIds.SonarKit, 1);
+                        rcVeh.World.SetItemCount(Wild3ItemIds.ItemScope, 1);
+                        exScene.PingFilgaiaSearch();
+                    }
                 qBattle.QueueFree();
 
                 RemoveChild(exScene);
