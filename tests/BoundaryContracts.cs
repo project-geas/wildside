@@ -5225,6 +5225,32 @@ public partial class BoundaryContracts : Node
                     throw new InvalidOperationException("PartyResetArcana did not clear attached elements on allies.");
             }
 
+            // Save v31 EX File lifetime counters (SaveCount / ContinueCount / GameOverCount) & Gimel Coin ContinueCount increment.
+            {
+                var wCnt = new Wild3World(256);
+                wCnt.Party.Add(wCnt.NewDrifter("Virginia", 0));
+                wCnt.SaveCount = 7;
+                wCnt.ContinueCount = 2;
+                wCnt.GameOverCount = 1;
+                wCnt.SetItemCount(Wild3ItemIds.GimelCoin, 1);
+                var bCnt = new Wild3Battle(1, wCnt, [new Wild3Enemy("Gob", 200, 999, 10, 5, 5)], randomSeed: 3);
+                wCnt.Party[0].Hp = 1;
+                bCnt.EnemyTakeTurn(0, 0);
+                if (bCnt.Outcome != Wild3BattleOutcome.Defeat || !bCnt.RetryWithGimelCoin() || wCnt.ContinueCount != 3)
+                    throw new InvalidOperationException($"RetryWithGimelCoin ContinueCount failed: outcome={bCnt.Outcome} cont={wCnt.ContinueCount}.");
+                byte[] savedV31 = wCnt.SaveToBytes();
+                var wReload = new Wild3World(256);
+                wReload.LoadFromBytes(savedV31);
+                if (wReload.SaveCount != 7 || wReload.ContinueCount != 3 || wReload.GameOverCount != 1)
+                    throw new InvalidOperationException($"Save v31 EX File counters round-trip mismatch: sv={wReload.SaveCount} ct={wReload.ContinueCount} go={wReload.GameOverCount}.");
+                wReload.StartNewGamePlus();
+                if (wReload.SaveCount != 7 || wReload.ContinueCount != 3 || wReload.GameOverCount != 1)
+                    throw new InvalidOperationException($"StartNewGamePlus must preserve EX File lifetime counters: sv={wReload.SaveCount} ct={wReload.ContinueCount} go={wReload.GameOverCount}.");
+                wReload.Clear();
+                if (wReload.SaveCount != 0 || wReload.ContinueCount != 0 || wReload.GameOverCount != 0)
+                    throw new InvalidOperationException("World.Clear() did not clear EX File lifetime counters.");
+            }
+
             GD.Print("BOUNDARY_CONTRACTS_OK: the script libraries name no engine type; the interpreter runs, budgets, calls and faults with the script address; the scanner lists the opcodes a program uses");
             GetTree().Quit(0);
         }

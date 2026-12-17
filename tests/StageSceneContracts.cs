@@ -4010,7 +4010,7 @@ public partial class StageSceneContracts : Node
                 rc.World.GrantSandcraftShell(0, 2); // Fire elemental shell x2
                 if (uiTabScene.CycleCampStatusView() != 1 || !uiTabScene.CampMenuText.Contains("SANDCRAFT", StringComparison.Ordinal) || !uiTabScene.CampMenuText.Contains("Helmsman", StringComparison.Ordinal) || !uiTabScene.CampMenuText.Contains("Fire elemental shell x2", StringComparison.Ordinal))
                     throw new InvalidOperationException($"Camp Status View 1 (Sandcraft + Elemental Shells) mismatch: view={uiTabScene.CampStatusView}");
-                if (uiTabScene.CycleCampStatusView() != 2 || !uiTabScene.CampMenuText.Contains("LOMBARDIA", StringComparison.Ordinal) || !uiTabScene.CampMenuText.Contains("Draconic Gun Blaster", StringComparison.Ordinal) || !uiTabScene.CampMenuText.Contains("BTLANM Slot 191", StringComparison.Ordinal))
+                if (uiTabScene.CycleCampStatusView() != 2 || !uiTabScene.CampMenuText.Contains("LOMBARDIA", StringComparison.Ordinal) || !uiTabScene.CampMenuText.Contains("Draconic Gun Blaster", StringComparison.Ordinal) || !uiTabScene.CampMenuText.Contains("bio-missiles", StringComparison.Ordinal))
                     throw new InvalidOperationException($"Camp Status View 2 (Lombardia) mismatch: view={uiTabScene.CampStatusView}");
                 if (uiTabScene.CycleCampStatusView() != 0)
                     throw new InvalidOperationException($"Camp Status View did not wrap back to Character (0), got {uiTabScene.CampStatusView}");
@@ -4481,6 +4481,66 @@ public partial class StageSceneContracts : Node
                     throw new InvalidOperationException($"GatlingTargetSelect End selection failed: mode={accBtl.ActiveBattleUiModeName} q={accBtl.QueuedCommandCount} exec={accBtl.IsExecutingRound}.");
                 RemoveChild(accBtl);
                 accBtl.Free();
+            }
+
+            // Retail Sandcraft/Lombardia action descriptions, 0x002DE7A8 combat messages (Preemptive/Escape), Defeat GameOverCount, & EX File lifetime counters.
+            {
+                var rcVeh = GetNode<Runtime.RetailContent>("/root/RetailContent");
+                Wild3Transport prevVehRide = rcVeh.World.ActiveTransport;
+                int preGameOvers = rcVeh.World.GameOverCount;
+                rcVeh.World.UnlockTransport(Wild3Transport.Lombardia);
+                rcVeh.World.SetTransport(Wild3Transport.Lombardia);
+                var lombBtl = new Scenes.Battle.BattleScene();
+                AddChild(lombBtl);
+                lombBtl.StartEncounter(Wild3EncounterInitiative.Preemptive, 1, 1);
+                await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+                if (!lombBtl.BattleLogText.Contains("Preemptive strike!", StringComparison.Ordinal))
+                    throw new InvalidOperationException($"Expected retail 0x002DE7A8[0] Preemptive strike! in battle log, got: {lombBtl.BattleLogText}");
+                // Navigate Lombardia Level 0 -> Fight -> Dragon ARM (Right) and verify 0x002D7C30 retail description
+                lombBtl._UnhandledInput(new InputEventAction { Action = "ps_circle", Pressed = true }); // Level 0 -> Level 1
+                lombBtl._UnhandledInput(new InputEventAction { Action = "ps_right", Pressed = true });  // Right = Dragon ARM
+                lombBtl._UnhandledInput(new InputEventAction { Action = "ps_circle", Pressed = true }); // Open Dragon ARM sub-menu
+                if (!lombBtl.ActiveSubMenuHintText.Contains("Engage alert systems", StringComparison.Ordinal))
+                    throw new InvalidOperationException($"Expected retail 0x002D7C30 Lombardia Dragon ARM description, got: {lombBtl.ActiveSubMenuHintText}");
+                RemoveChild(lombBtl);
+                lombBtl.Free();
+                // Verify Defeat without Gimel Coin on a Foot battle increments GameOverCount exactly once
+                rcVeh.World.SetTransport(Wild3Transport.Foot);
+                var defBtl = new Scenes.Battle.BattleScene();
+                AddChild(defBtl);
+                defBtl.StartEncounter(Wild3EncounterInitiative.Normal, 397);
+                await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+                rcVeh.World.SetItemCount(Wild3ItemIds.GimelCoin, 0);
+                for (int pi = 1; pi < rcVeh.World.Party.Count; pi++) rcVeh.World.Party[pi].Hp = 0;
+                rcVeh.World.Party[0].Hp = 1;
+                for (int tries = 0; tries < 12 && defBtl.Battle!.Outcome == Wild3BattleOutcome.Ongoing; tries++)
+                    defBtl.Battle!.EnemyTakeTurn(0, 0);
+                if (defBtl.Battle!.Outcome != Wild3BattleOutcome.Defeat)
+                    throw new InvalidOperationException($"Expected Foot Defeat outcome for GameOverCount check, got {defBtl.Battle!.Outcome}.");
+                defBtl.SelectContinueChoice(false);
+                defBtl.ConfirmCommand();
+                if (rcVeh.World.GameOverCount != preGameOvers + 1)
+                    throw new InvalidOperationException($"Defeat exit did not increment GameOverCount: before={preGameOvers} after={rcVeh.World.GameOverCount}.");
+                RemoveChild(defBtl);
+                defBtl.Free();
+                rcVeh.World.SetTransport(prevVehRide);
+                foreach (var pm in rcVeh.World.Party) pm.Hp = pm.MaxHp;
+
+                // Verify EX File overlay renders retail 0x002E4258 lifetime counters
+                var exScene = new StageScene();
+                AddChild(exScene);
+                await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+                rcVeh.World.SaveCount = 4;
+                rcVeh.World.ContinueCount = 2;
+                rcVeh.World.GameOverCount = 1;
+                exScene.OpenRetailSubsystem(10);
+                if (!exScene.SubsystemBodyText.Contains("Number of saves: 4", StringComparison.Ordinal)
+                    || !exScene.SubsystemBodyText.Contains("Number of continues: 2", StringComparison.Ordinal)
+                    || !exScene.SubsystemBodyText.Contains("Number of game overs: 1", StringComparison.Ordinal))
+                    throw new InvalidOperationException($"EX File overlay missing retail 0x002E4258 lifetime counters: {exScene.SubsystemBodyText}");
+                exScene.CloseRetailSubsystem(cancelled: true);
+                RemoveChild(exScene);
+                exScene.Free();
             }
 
             GD.Print("STAGE_SCENE_CONTRACTS_OK: the colour table, the stage containers, the world map and the field the game enters read from the installed disc");

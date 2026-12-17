@@ -3967,6 +3967,7 @@ public sealed class Wild3Battle
         int coins = World.GetItemCount(Wild3ItemIds.GimelCoin);
         if (coins <= 0) return false;
         World.SetItemCount(Wild3ItemIds.GimelCoin, coins - 1);
+        World.ContinueCount++;
         foreach (Wild3PartyMember member in World.Party)
         {
             member.Hp = member.MaxHp;
