@@ -909,6 +909,12 @@ public sealed class Wild3Battle
     public int LastEnemyFriendlyFireDamage { get; private set; }
     /// <summary>Status ailments cured on hit by an enemy action carrying even <c>StatusBits</c> (e.g. <c>#240 Bright Blast</c> curing Paralysis <c>0x0400</c>).</summary>
     public Wild3Status LastEnemyCuredPartyStatus { get; private set; }
+    /// <summary>Name of the most recent on-death enemy final attack triggered during <see cref="ProcessRetailOnEnemyDeathHooks"/> (e.g. <c>#443 Don't forget me!</c> / <c>#444 Don't forget us!</c>).</summary>
+    public string LastEnemyDeathReactionName { get; private set; } = "";
+    /// <summary>Total EXP drained by the most recent on-death enemy final attack (<c>#443</c> / <c>#444</c>).</summary>
+    public int LastEnemyDeathDrainedExp { get; private set; }
+    /// <summary>Clears the one-shot on-death reaction banner fields after presentation.</summary>
+    public void ClearLastEnemyDeathReaction() { LastEnemyDeathReactionName = ""; LastEnemyDeathDrainedExp = 0; }
     /// <summary>Retail monster ID of Leprechaun (<c>0x79</c>), which seals Arcana &amp; Enemy Power while alive (<c>SCUS_972.03 0x00198BA0</c>).</summary>
     public const int LeprechaunMonsterId = 121;
     /// <summary>Retail monster ID of Gremlin (<c>0x7A</c>), which jams party ARMs while alive (<c>SCUS_972.03 0x00198AE0</c>).</summary>
@@ -1084,6 +1090,8 @@ public sealed class Wild3Battle
         LastArcanaDisasterHitCount = 0;
         LastEnemyFriendlyFireDamage = 0;
         LastEnemyCuredPartyStatus = Wild3Status.None;
+        LastEnemyDeathReactionName = "";
+        LastEnemyDeathDrainedExp = 0;
     }
     public Wild3Affinity LastElementalAffinity { get; private set; } = Wild3Affinity.Normal;
     /// <summary>Retail action ID selected by the most recent <see cref="EnemyTakeTurn"/> (-1 if none).</summary>
@@ -8728,6 +8736,48 @@ public sealed class Wild3Battle
         {
             if (Enemies[ei].Alive || !_processedDeadEnemies.Add(ei)) continue;
             Wild3Enemy dead = Enemies[ei];
+            // Data-driven BTLMON.BIN on-death final attacks (Condition == 23 with Secondary 22/23: M#178 Remnant #443, M#179 Dust Man #444).
+            if (dead.AiRules is { Count: > 0 } deathRules)
+            {
+                for (int ri = 0; ri < deathRules.Count; ri++)
+                {
+                    Wild3MonsterAiRule dr = deathRules[ri];
+                    if (!dr.IsDeathReactionRule) continue;
+                    if (dr.ActionId == 443)
+                    {
+                        int killerIdx = dead.LastAttackerMemberIndex >= 0 && dead.LastAttackerMemberIndex < World.Party.Count && World.Party[dead.LastAttackerMemberIndex].Hp > 0
+                            ? dead.LastAttackerMemberIndex : -1;
+                        if (killerIdx < 0)
+                            for (int pi = 0; pi < World.Party.Count; pi++)
+                                if (World.Party[pi].Hp > 0) { killerIdx = pi; break; }
+                        if (killerIdx >= 0)
+                        {
+                            Wild3PartyMember victim = World.Party[killerIdx];
+                            int drained = Math.Min(victim.Experience, Math.Max(10, victim.Experience / 20));
+                            victim.Experience -= drained;
+                            LastEnemyDrainedExp += drained;
+                            LastEnemyDeathDrainedExp += drained;
+                            LastEnemyDeathReactionName = _catalog is { SkillNames.Count: > 443 } && _catalog.SkillNames[443].Length > 0 ? _catalog.SkillNames[443] : "Don't forget me!";
+                            _log.Add($"{dead.Name}: {LastEnemyDeathReactionName} {victim.Name}'s EXP decreased by {drained}!");
+                        }
+                    }
+                    else if (dr.ActionId == 444)
+                    {
+                        int totalDrained = 0;
+                        foreach (Wild3PartyMember pm in World.Party)
+                        {
+                            if (pm.Hp <= 0) continue;
+                            int drained = Math.Min(pm.Experience, Math.Max(10, pm.Experience / 20));
+                            pm.Experience -= drained;
+                            totalDrained += drained;
+                        }
+                        LastEnemyDrainedExp += totalDrained;
+                        LastEnemyDeathDrainedExp += totalDrained;
+                        LastEnemyDeathReactionName = _catalog is { SkillNames.Count: > 444 } && _catalog.SkillNames[444].Length > 0 ? _catalog.SkillNames[444] : "Don't forget us!";
+                        _log.Add($"{dead.Name}: {LastEnemyDeathReactionName} Party EXP decreased by {totalDrained}!");
+                    }
+                }
+            }
             switch (FormationId)
             {
                 case 32 or 46 when ei == 1:

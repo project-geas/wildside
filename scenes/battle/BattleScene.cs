@@ -7609,6 +7609,13 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
             string resLost = RetailBattleCombatMessage(53, $"Loses resistance to {grpName} element.", grpName);
             summary = $"{statNorm} {resLost}";
         }
+        if (battle.LastEnemyDeathDrainedExp > 0 && !string.IsNullOrEmpty(battle.LastEnemyDeathReactionName))
+        {
+            Vector3 deadPos = enemyIdx >= 0 && enemyIdx < _cfEnemyPos.Count ? _cfEnemyPos[enemyIdx] : new Vector3(0f, 0f, EnemyLine);
+            ShowProjectedPopup($"-{battle.LastEnemyDeathDrainedExp} EXP!", new Color(0.95f, 0.45f, 0.78f), deadPos);
+            summary += $" {battle.LastEnemyDeathReactionName} (-{battle.LastEnemyDeathDrainedExp} EXP!)";
+            battle.ClearLastEnemyDeathReaction();
+        }
         _logLabel.Text = summary;
     }
 

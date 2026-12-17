@@ -6923,6 +6923,43 @@ public partial class BoundaryContracts : Node
                     throw new InvalidOperationException($"#399 Eject must set LastEnemyEjectedParty=true and Outcome=Escaped: ejected={bEject.LastEnemyEjectedParty} outcome={bEject.Outcome}.");
             }
 
+            // Retail BTLMON.BIN secondary normal-turn AI conditions (+0x0A: Amon Eraser/Feeble Mind, Janus Trinity, Todd Healing Factor) and on-death EXP-drain final attacks (M#178 Remnant #443, M#179 Dust Man #444).
+            {
+                var amonRules = new Wild3MonsterAiRule[]
+                {
+                    new(0, 1, 100, Wild3MonsterAiCondition.None, 0, 0, Wild3MonsterCounterKind.OnPhysical, 0, 0),
+                    new(1, 43, 100, Wild3MonsterAiCondition.None, 0, 0, (Wild3MonsterCounterKind)Wild3MonsterAiCondition.PartyHasBuff, 0, 0),
+                };
+                if (!amonRules[1].HasSecondaryTurnCondition || amonRules[1].IsNormalRandomPool)
+                    throw new InvalidOperationException("Secondary-condition AI rule (PartyHasBuff at +0x0A) must not enter IsNormalRandomPool.");
+                var ctxNoBuff = new Wild3MonsterAiContext(BattleTurn: 1, SelfHpPercent: 100, SelfMonsterId: 156, AliveAllies: 1, AliveParty: 1);
+                var ctxBuff = ctxNoBuff with { PartyHasBuff = true };
+                if (Wild3MonsterArchive.SelectNormalTurnSlot(amonRules, ctxNoBuff, _ => 0) != 0)
+                    throw new InvalidOperationException("Amon Eraser with SecondaryCondition=PartyHasBuff must not fire when party has no buffs.");
+                if (Wild3MonsterArchive.SelectNormalTurnSlot(amonRules, ctxBuff, _ => 0) != 1)
+                    throw new InvalidOperationException("Amon Eraser with SecondaryCondition=PartyHasBuff must fire in Pass 1 when party has a buff.");
+
+                var wDeath = new Wild3World(64);
+                wDeath.Party.Add(new Wild3PartyMember("Virginia", 20, 1000, 500, 40, 60, 6) { Drifter = 0, Hp = 1000, Experience = 5000 });
+                wDeath.Party.Add(new Wild3PartyMember("Jet", 20, 1000, 500, 40, 60, 6) { Drifter = 1, Hp = 1000, Experience = 5000 });
+                var rem = new Wild3Enemy("Remnant", 10, 10, 1, 10, 10, monsterId: 178)
+                {
+                    AiRules = [new(1, 443, 100, Wild3MonsterAiCondition.CounterOnly, 0, 0, (Wild3MonsterCounterKind)23, 0, 0)],
+                };
+                var dust = new Wild3Enemy("Dust Man", 10, 10, 1, 10, 10, monsterId: 179)
+                {
+                    AiRules = [new(1, 444, 100, Wild3MonsterAiCondition.CounterOnly, 0, 0, (Wild3MonsterCounterKind)22, 0, 0)],
+                };
+                var bDeath = new Wild3Battle(0, wDeath, [rem, dust], randomSeed: 1);
+                bDeath.PartyAttack(0, 0);
+                if (wDeath.Party[0].Experience >= 5000 || wDeath.Party[1].Experience != 5000 || bDeath.LastEnemyDeathDrainedExp <= 0)
+                    throw new InvalidOperationException($"M#178 Remnant #443 must drain killer EXP on death: p0={wDeath.Party[0].Experience} p1={wDeath.Party[1].Experience}.");
+                int p0AfterRem = wDeath.Party[0].Experience;
+                bDeath.PartyAttack(0, 1);
+                if (wDeath.Party[0].Experience >= p0AfterRem || wDeath.Party[1].Experience >= 5000)
+                    throw new InvalidOperationException($"M#179 Dust Man #444 must drain party EXP on death: p0={wDeath.Party[0].Experience} p1={wDeath.Party[1].Experience}.");
+            }
+
             GD.Print("BOUNDARY_CONTRACTS_OK: the script libraries name no engine type; the interpreter runs, budgets, calls and faults with the script address; the scanner lists the opcodes a program uses");
             GetTree().Quit(0);
         }

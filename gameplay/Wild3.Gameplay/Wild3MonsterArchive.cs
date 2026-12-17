@@ -235,13 +235,26 @@ public readonly record struct Wild3MonsterAiRule(
     short CounterChance,
     short CounterParam2)
 {
-    /// <summary>True when this slot belongs to the normal unconditional random turn pool (<c>Condition == 0</c>).</summary>
-    public bool IsNormalRandomPool => ActionId > 0 && Condition == Wild3MonsterAiCondition.None;
+    /// <summary>Secondary normal-turn AI condition stored in sub-block 8 <c>+0x0A</c> when <c>1..63</c> (otherwise <see cref="Wild3MonsterAiCondition.None"/>).</summary>
+    public Wild3MonsterAiCondition SecondaryCondition =>
+        (short)CounterKind is > 0 and < 64 ? (Wild3MonsterAiCondition)(short)CounterKind : Wild3MonsterAiCondition.None;
+
+    /// <summary>True when <see cref="SecondaryCondition"/> carries an active normal-turn AI condition (e.g. Amon <c>PartyHasBuff</c>, Janus <c>AliveAlliesAtLeast</c>, Todd <c>AllyHpPercentRange</c>).</summary>
+    public bool HasSecondaryTurnCondition => SecondaryCondition is > Wild3MonsterAiCondition.None
+        and not (Wild3MonsterAiCondition.DeathOrScripted or Wild3MonsterAiCondition.CounterOnly or Wild3MonsterAiCondition.ReservedSkip);
+
+    /// <summary>True when this slot belongs to the normal unconditional random turn pool (<c>Condition == 0</c> and no active secondary condition).</summary>
+    public bool IsNormalRandomPool => ActionId > 0 && Condition == Wild3MonsterAiCondition.None && !HasSecondaryTurnCondition;
 
     /// <summary>True when retail skips this slot during normal turn selection (<c>Condition 22/23/44</c>).</summary>
     public bool IsReactionOnly => Condition is Wild3MonsterAiCondition.DeathOrScripted
         or Wild3MonsterAiCondition.CounterOnly
         or Wild3MonsterAiCondition.ReservedSkip;
+
+    /// <summary>True when this slot is a retail on-death / scripted reaction rule (<c>Condition == CounterOnly</c> with secondary <c>22</c> or <c>23</c>).</summary>
+    public bool IsDeathReactionRule => ActionId > 0
+        && Condition == Wild3MonsterAiCondition.CounterOnly
+        && SecondaryCondition is Wild3MonsterAiCondition.DeathOrScripted or Wild3MonsterAiCondition.CounterOnly;
 
     /// <summary>True when this slot carries an active retail counter-attack trigger (<c>64..71</c>).</summary>
     public bool HasCounterRule => ActionId > 0
@@ -630,62 +643,71 @@ public sealed class Wild3MonsterArchive
             return false;
         }
 
-        // Pass 1: priority-ordered conditional rules (SCUS_972.03 0x0021B198..0x0021B924).
+        static bool EvalCondition(Wild3MonsterAiCondition cond, int p1, int p2, in Wild3MonsterAiContext ctx, Func<int, int> nextRand) => cond switch
+        {
+            Wild3MonsterAiCondition.BattleTurnEquals => ctx.BattleTurn == p1,
+            Wild3MonsterAiCondition.BattleTurnModuloEquals => p1 != 0 && (ctx.BattleTurn % p1) == p2,
+            Wild3MonsterAiCondition.SelfHpPercentRange => InRange(ctx.SelfHpPercent, p1, p2),
+            Wild3MonsterAiCondition.AllyHpPercentRange => AnyInRange(ctx.AllyHpPercents, p1, p2),
+            Wild3MonsterAiCondition.PartyHpPercentRange => AnyInRange(ctx.PartyHpPercents, p1, p2),
+            Wild3MonsterAiCondition.AllyKoCount => InRange(ctx.KoAllies, p1, p2),
+            Wild3MonsterAiCondition.PartyKoCount => InRange(ctx.KoParty, p1, p2),
+            Wild3MonsterAiCondition.AliveAlliesMax => InRange(ctx.AliveAllies, 0, p1),
+            Wild3MonsterAiCondition.AlivePartyMax => InRange(ctx.AliveParty, 0, p1),
+            Wild3MonsterAiCondition.SelfHasDebuff => ctx.SelfHasDebuff,
+            Wild3MonsterAiCondition.AllyHasDebuff => ctx.AllyHasDebuff,
+            Wild3MonsterAiCondition.PartyHasDebuff => ctx.PartyHasDebuff,
+            Wild3MonsterAiCondition.BattleTurnAtMost => ctx.BattleTurn <= p1,
+            Wild3MonsterAiCondition.BattleTurnAtLeast => ctx.BattleTurn >= p1,
+            Wild3MonsterAiCondition.BattleCounterEquals => (ctx.ReadBattleCounter?.Invoke(p1) ?? 0) == p2,
+            Wild3MonsterAiCondition.BattleCounterDivisible => p2 != 0 && (ctx.ReadBattleCounter?.Invoke(p1) ?? 0) is > 0 and var c && (c % p2) == 0,
+            Wild3MonsterAiCondition.BattleCounterAtLeast => (ctx.ReadBattleCounter?.Invoke(p1) ?? 0) >= p2,
+            Wild3MonsterAiCondition.BattleCounterAtMost => (ctx.ReadBattleCounter?.Invoke(p1) ?? 0) <= p2,
+            Wild3MonsterAiCondition.AliveAlliesAtLeast => InRange(ctx.AliveAllies, p1, 12),
+            Wild3MonsterAiCondition.SelfHasSpecificBuff => ctx.SelfHasBuffId?.Invoke(p1) ?? ctx.SelfHasBuff,
+            Wild3MonsterAiCondition.SelfHasSpecificDebuff => ctx.SelfHasDebuffId?.Invoke(p1) ?? ctx.SelfHasDebuff,
+            Wild3MonsterAiCondition.SelfHasSpecificStatus => ctx.SelfHasStatusId?.Invoke(p1) ?? ctx.SelfHasSpecialStatus,
+            Wild3MonsterAiCondition.SelfHasStatusConditionChance => ctx.SelfHasStatusCondition && nextRand(100) < p1,
+            Wild3MonsterAiCondition.AllyMonsterIdAlive => ctx.AliveAllyMonsterIds is { } ids && ContainsValue(ids, p1),
+            Wild3MonsterAiCondition.PartyHasSpecificBuff => ctx.PartyHasBuffId?.Invoke(p1) ?? ctx.PartyHasBuff,
+            Wild3MonsterAiCondition.PartyHasSpecificDebuff => ctx.PartyHasDebuffId?.Invoke(p1) ?? ctx.PartyHasDebuff,
+            Wild3MonsterAiCondition.PartyHasSpecificStatus => ctx.PartyHasStatusId?.Invoke(p1) ?? ctx.PartyHasSpecialStatus,
+            Wild3MonsterAiCondition.AlivePartyInRange => InRange(ctx.AliveParty, p1, p2),
+            Wild3MonsterAiCondition.AllAliveEnemiesSameMonsterId => ctx.AliveAllyMonsterIds is { Count: > 0 } allIds && AllEqual(allIds, ctx.SelfMonsterId),
+            Wild3MonsterAiCondition.SelfHasBuff => ctx.SelfHasBuff,
+            Wild3MonsterAiCondition.AllyHasBuff => ctx.AllyHasBuff,
+            Wild3MonsterAiCondition.PartyHasBuff => ctx.PartyHasBuff,
+            Wild3MonsterAiCondition.SelfHasSpecialStatus => ctx.SelfHasSpecialStatus,
+            Wild3MonsterAiCondition.AllyHasSpecialStatus => ctx.AllyHasSpecialStatus,
+            Wild3MonsterAiCondition.PartyHasSpecialStatus => ctx.PartyHasSpecialStatus,
+            Wild3MonsterAiCondition.HasLastTarget => ctx.HasLastTarget,
+            Wild3MonsterAiCondition.HasLastAttacker => ctx.HasLastAttacker,
+            Wild3MonsterAiCondition.PartyLacksSpecialStatus => !ctx.PartyHasSpecialStatus,
+            Wild3MonsterAiCondition.BattleFlagBit0Clear => !ctx.BattleFlagBit0Set,
+            Wild3MonsterAiCondition.AllyHasStatusId => ctx.AllyHasStatusId?.Invoke(p1) ?? ctx.AllyHasDebuff,
+            Wild3MonsterAiCondition.PartyHasStatusId => ctx.PartyHasStatusId?.Invoke(p1) ?? ctx.PartyHasDebuff,
+            _ => false,
+        };
+
+        // Pass 1: priority-ordered conditional rules (SCUS_972.03 0x0021B198..0x0021B924), evaluating both primary (+0x02) and secondary (+0x0A) turn conditions.
         for (int i = 0; i < rules.Count; i++)
         {
             Wild3MonsterAiRule rule = rules[i];
-            if (rule.ActionId <= 0 || rule.Condition == Wild3MonsterAiCondition.None || rule.IsReactionOnly)
+            if (rule.ActionId <= 0 || rule.IsReactionOnly)
+                continue;
+            bool hasPrimary = rule.Condition != Wild3MonsterAiCondition.None;
+            bool hasSecondary = rule.HasSecondaryTurnCondition;
+            if (!hasPrimary && !hasSecondary)
                 continue;
             // 0x0021B1D8: slt v0, prob, (rand % 100); bne -> skip
             if (rule.ProbabilityPercent < nextRand(100))
                 continue;
 
-            int p1 = rule.Param1, p2 = rule.Param2;
-            bool matched = rule.Condition switch
-            {
-                Wild3MonsterAiCondition.BattleTurnEquals => ctx.BattleTurn == p1,
-                Wild3MonsterAiCondition.BattleTurnModuloEquals => p1 != 0 && (ctx.BattleTurn % p1) == p2,
-                Wild3MonsterAiCondition.SelfHpPercentRange => InRange(ctx.SelfHpPercent, p1, p2),
-                Wild3MonsterAiCondition.AllyHpPercentRange => AnyInRange(ctx.AllyHpPercents, p1, p2),
-                Wild3MonsterAiCondition.PartyHpPercentRange => AnyInRange(ctx.PartyHpPercents, p1, p2),
-                Wild3MonsterAiCondition.AllyKoCount => InRange(ctx.KoAllies, p1, p2),
-                Wild3MonsterAiCondition.PartyKoCount => InRange(ctx.KoParty, p1, p2),
-                Wild3MonsterAiCondition.AliveAlliesMax => InRange(ctx.AliveAllies, 0, p1),
-                Wild3MonsterAiCondition.AlivePartyMax => InRange(ctx.AliveParty, 0, p1),
-                Wild3MonsterAiCondition.SelfHasDebuff => ctx.SelfHasDebuff,
-                Wild3MonsterAiCondition.AllyHasDebuff => ctx.AllyHasDebuff,
-                Wild3MonsterAiCondition.PartyHasDebuff => ctx.PartyHasDebuff,
-                Wild3MonsterAiCondition.BattleTurnAtMost => ctx.BattleTurn <= p1,
-                Wild3MonsterAiCondition.BattleTurnAtLeast => ctx.BattleTurn >= p1,
-                Wild3MonsterAiCondition.BattleCounterEquals => (ctx.ReadBattleCounter?.Invoke(p1) ?? 0) == p2,
-                Wild3MonsterAiCondition.BattleCounterDivisible => p2 != 0 && (ctx.ReadBattleCounter?.Invoke(p1) ?? 0) is > 0 and var c && (c % p2) == 0,
-                Wild3MonsterAiCondition.BattleCounterAtLeast => (ctx.ReadBattleCounter?.Invoke(p1) ?? 0) >= p2,
-                Wild3MonsterAiCondition.BattleCounterAtMost => (ctx.ReadBattleCounter?.Invoke(p1) ?? 0) <= p2,
-                Wild3MonsterAiCondition.AliveAlliesAtLeast => InRange(ctx.AliveAllies, p1, 12),
-                Wild3MonsterAiCondition.SelfHasSpecificBuff => ctx.SelfHasBuffId?.Invoke(p1) ?? ctx.SelfHasBuff,
-                Wild3MonsterAiCondition.SelfHasSpecificDebuff => ctx.SelfHasDebuffId?.Invoke(p1) ?? ctx.SelfHasDebuff,
-                Wild3MonsterAiCondition.SelfHasSpecificStatus => ctx.SelfHasStatusId?.Invoke(p1) ?? ctx.SelfHasSpecialStatus,
-                Wild3MonsterAiCondition.SelfHasStatusConditionChance => ctx.SelfHasStatusCondition && nextRand(100) < p1,
-                Wild3MonsterAiCondition.AllyMonsterIdAlive => ctx.AliveAllyMonsterIds is { } ids && ContainsValue(ids, p1),
-                Wild3MonsterAiCondition.PartyHasSpecificBuff => ctx.PartyHasBuffId?.Invoke(p1) ?? ctx.PartyHasBuff,
-                Wild3MonsterAiCondition.PartyHasSpecificDebuff => ctx.PartyHasDebuffId?.Invoke(p1) ?? ctx.PartyHasDebuff,
-                Wild3MonsterAiCondition.PartyHasSpecificStatus => ctx.PartyHasStatusId?.Invoke(p1) ?? ctx.PartyHasSpecialStatus,
-                Wild3MonsterAiCondition.AlivePartyInRange => InRange(ctx.AliveParty, p1, p2),
-                Wild3MonsterAiCondition.AllAliveEnemiesSameMonsterId => ctx.AliveAllyMonsterIds is { Count: > 0 } allIds && AllEqual(allIds, ctx.SelfMonsterId),
-                Wild3MonsterAiCondition.SelfHasBuff => ctx.SelfHasBuff,
-                Wild3MonsterAiCondition.AllyHasBuff => ctx.AllyHasBuff,
-                Wild3MonsterAiCondition.PartyHasBuff => ctx.PartyHasBuff,
-                Wild3MonsterAiCondition.SelfHasSpecialStatus => ctx.SelfHasSpecialStatus,
-                Wild3MonsterAiCondition.AllyHasSpecialStatus => ctx.AllyHasSpecialStatus,
-                Wild3MonsterAiCondition.PartyHasSpecialStatus => ctx.PartyHasSpecialStatus,
-                Wild3MonsterAiCondition.HasLastTarget => ctx.HasLastTarget,
-                Wild3MonsterAiCondition.HasLastAttacker => ctx.HasLastAttacker,
-                Wild3MonsterAiCondition.PartyLacksSpecialStatus => !ctx.PartyHasSpecialStatus,
-                Wild3MonsterAiCondition.BattleFlagBit0Clear => !ctx.BattleFlagBit0Set,
-                Wild3MonsterAiCondition.AllyHasStatusId => ctx.AllyHasStatusId?.Invoke(p1) ?? ctx.AllyHasDebuff,
-                Wild3MonsterAiCondition.PartyHasStatusId => ctx.PartyHasStatusId?.Invoke(p1) ?? ctx.PartyHasDebuff,
-                _ => false,
-            };
+            bool matched = true;
+            if (hasPrimary)
+                matched = EvalCondition(rule.Condition, rule.Param1, rule.Param2, ctx, nextRand);
+            if (matched && hasSecondary)
+                matched = EvalCondition(rule.SecondaryCondition, rule.CounterChance, rule.CounterParam2, ctx, nextRand);
             if (matched) return i;
         }
 

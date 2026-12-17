@@ -3348,6 +3348,23 @@ public partial class StageContracts : Node
             if (!executable.Actions[515].IsMagicAttack || executable.Actions[240].CureStatusMask != Wild3Status.Paralysis)
                 throw new InvalidOperationException($"Retail #515/#240 action flags mismatch: 515.Magic={executable.Actions[515].IsMagicAttack} 240.Cure={executable.Actions[240].CureStatusMask}.");
 
+            // Retail BTL/BTLMON.BIN secondary normal-turn conditions (+0x0A) & on-death EXP-drain rules.
+            using (FileStream monFs2 = System.IO.File.OpenRead(Path.Combine(root, "disc", Wild3MonsterArchive.File)))
+            {
+                var monArch2 = new Wild3MonsterArchive(program, monFs2.Length);
+                Wild3MonsterStats amon = monArch2.DecodeFormStats(monFs2, 156, 0)!.Value;
+                if (amon.AiRules is not { } amonR || !amonR.Any(r => r.ActionId == 43 && r.HasSecondaryTurnCondition && r.SecondaryCondition == Wild3MonsterAiCondition.PartyHasBuff))
+                    throw new InvalidOperationException("M#156 Amon #43 Eraser must decode SecondaryCondition=PartyHasBuff.");
+                Wild3MonsterStats janus333 = monArch2.DecodeFormStats(monFs2, 333, 0)!.Value;
+                if (janus333.AiRules is not { } janR || !janR.Any(r => r.ActionId == 249 && r.HasSecondaryTurnCondition && r.SecondaryCondition == Wild3MonsterAiCondition.AliveAlliesAtLeast))
+                    throw new InvalidOperationException("M#333 Janus #249 Trinity must decode SecondaryCondition=AliveAlliesAtLeast.");
+                Wild3MonsterStats rem178 = monArch2.DecodeFormStats(monFs2, 178, 0)!.Value;
+                Wild3MonsterStats dust179 = monArch2.DecodeFormStats(monFs2, 179, 0)!.Value;
+                if (rem178.AiRules is not { } remR || !remR.Any(r => r.ActionId == 443 && r.IsDeathReactionRule)
+                    || dust179.AiRules is not { } dustR || !dustR.Any(r => r.ActionId == 444 && r.IsDeathReactionRule))
+                    throw new InvalidOperationException("M#178 Remnant #443 and M#179 Dust Man #444 must decode IsDeathReactionRule=true.");
+            }
+
                                     GD.Print($"STAGE_CONTRACTS_OK: {stages.Count} stage modules and the event data header read from the installed disc; "
                 + $"{scriptHeaders.Count} script headers and {programGroups.Count} programs; "
                 + $"{eventData.Images.Count} stage images; the first holds {worldScript.Instructions.Count} instructions and {eventImage.Records.Count} records, {withText} of them with the game's own text; "
