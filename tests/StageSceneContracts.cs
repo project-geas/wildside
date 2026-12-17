@@ -2709,7 +2709,8 @@ public partial class StageSceneContracts : Node
             battleScene.SelectCommand(7); // Guard
             battleScene.ConfirmCommand();
             ArrayMesh[] expectedGuard = content.LoadDrifterBattleClipFrames(0, Wild3DrifterBattleClip.Guard);
-            ArrayMesh[] expectedMonAtk = content.LoadMonsterClipFrames(120, Wild3MonsterAnimClip.Attack);
+            int expectedMonAnimId = battleScene.Battle is { LastEnemyActionAnimId: > 0 } bMon ? bMon.LastEnemyActionAnimId : (int)Wild3MonsterAnimClip.Attack / 2;
+            ArrayMesh[] expectedMonAtk = content.LoadMonsterAnimIdFrames(120, expectedMonAnimId);
             bool sawGuardMesh = false;
             bool sawMonAtkMesh = false;
             for (int gf = 0; gf < 10; gf++)

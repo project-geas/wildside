@@ -28,14 +28,20 @@ public enum Wild3DrifterBattleClip : int
     Ready = 17,
 }
 
+/// <summary>
+/// Retail <c>BTL/BTLMON.BIN</c> even-stride animation sub-block offsets from <c>sub[15]</c> (<c>animId * 2</c>),
+/// verified against <c>SCUS_972.03 0x00191930</c> / <c>0x004DB060</c> / <c>0x001FA2F8</c>:
+/// <c>0=Idle</c>, <c>1=Move</c>, <c>2=Run</c>, <c>9=Hurt</c>, <c>10=Death</c>, <c>11+=ActionSlot +0x1C</c>.
+/// </summary>
 public enum Wild3MonsterAnimClip : int
 {
     Idle = 0,
     Move = 2,
-    Hurt = 4,
-    Death = 6,
-    Attack = 8,
-    Special = 10,
+    Run = 4,
+    Hurt = 18,
+    Death = 20,
+    Attack = 22,
+    Special = 24,
 }
 
 /// <summary>A monster's affinity for one element, decoded from the bits of <c>BTL/BTLMON.BIN</c> sub-block 7 (<c>+0x48..+0x56</c>).</summary>
@@ -113,6 +119,10 @@ public enum Wild3MonsterBehaviorFlags : ushort
     Hovering = 0x0001,
     /// <summary><c>0x0002</c> (<c>0x0016FCC4</c>): 35 story/humanoid bosses with dedicated defeat pose (Janus, Leehalt, Hecto-eye Titan, Heimdal Gazzo).</summary>
     BossDefeatPose = 0x0002,
+    /// <summary><c>0x0004</c> (<c>0x001F5A18</c>): 403/440 monsters able to roam in Cross-Fire; the 37 stationary monsters omit this bit.</summary>
+    CanRoam = 0x0004,
+    /// <summary><c>0x0010</c> (<c>0x0014B1DC</c>): 429/440 monsters that turn to face targets; the 11 fixed-facing monsters omit this bit.</summary>
+    TracksTargetFacing = 0x0010,
     /// <summary><c>0x0020</c> (<c>0x00200D30 / 0x0024A980</c>): 73 story/optional bosses with boss dissolve finish (Balal Quo Naga, Bad News, Janus, Jasna).</summary>
     BossDeathDissolve = 0x0020,
     /// <summary><c>0x0080</c> (<c>0x001F50B0</c>): 49 large/giant monsters with 2x camera/spacing radius (Armordrake, Pyrodrake, Thunderdrake, Cyclops, Gigantes, Unknown).</summary>
@@ -310,7 +320,11 @@ public readonly record struct Wild3MonsterAiRule(
     short Param2,
     Wild3MonsterCounterKind CounterKind,
     short CounterChance,
-    short CounterParam2)
+    short CounterParam2,
+    ushort ApproachMode = 0,
+    ushort AnimId = 0,
+    short AimBonusPercent = 0,
+    short StatusChancePercent = 75)
 {
     /// <summary>Secondary normal-turn AI condition stored in sub-block 8 <c>+0x0A</c> when <c>1..63</c> (otherwise <see cref="Wild3MonsterAiCondition.None"/>).</summary>
     public Wild3MonsterAiCondition SecondaryCondition =>
@@ -454,7 +468,10 @@ public readonly record struct Wild3MonsterStats(
     Wild3MonsterBehaviorFlags BehaviorFlags = Wild3MonsterBehaviorFlags.None,
     float SpectralAlpha = 1f,
     float BodyRadius = 0f,
-    float ShadowRadius = 0f);
+    float ShadowRadius = 0f,
+    float MoveSpeed = 80f,
+    float HitAnchorY = 0f,
+    short BossDeathAnimId = 0);
 
 /// <summary>
 /// Wild Arms 3's battle monster archive (<c>BTL/BTLMON.BIN</c>): 440 monster entries indexed by the sector table at
@@ -623,11 +640,17 @@ public sealed class Wild3MonsterArchive
         var aiRules = new List<Wild3MonsterAiRule>(FormActionSlots);
         for (int slot = 0; slot < FormActionSlots; slot++)
         {
-            int at = formBase + ActionSlotBase + slot * ActionStride + ActionIdSlotOffset;
+            int slotBase = formBase + ActionSlotBase + slot * ActionStride;
+            int at = slotBase + ActionIdSlotOffset;
             if (at + 2 > read || at + 2 > formBase + FormBytes) break;
             int action = BinaryPrimitives.ReadUInt16LittleEndian(data.AsSpan(at, 2));
             if (action == 0) break;
             actions.Add(action);
+            // SCUS_972.03 0x0014AE3C (+0x16 approach), 0x001FA2F8 (+0x1C animId), 0x00204358 (+0x38 AIM bonus %), 0x0020B260 (+0x3C status chance %).
+            ushort approachMode = slotBase + 0x18 <= read ? BinaryPrimitives.ReadUInt16LittleEndian(data.AsSpan(slotBase + 0x16, 2)) : (ushort)0;
+            ushort animId = slotBase + 0x1E <= read ? BinaryPrimitives.ReadUInt16LittleEndian(data.AsSpan(slotBase + 0x1C, 2)) : (ushort)0;
+            short aimBonus = slotBase + 0x3A <= read ? BinaryPrimitives.ReadInt16LittleEndian(data.AsSpan(slotBase + 0x38, 2)) : (short)0;
+            short statusChance = slotBase + 0x3E <= read ? BinaryPrimitives.ReadInt16LittleEndian(data.AsSpan(slotBase + 0x3C, 2)) : (short)75;
             if (hasAi)
             {
                 ReadOnlySpan<byte> r = data.AsSpan(aiFormBase + slot * AiRuleBytes, AiRuleBytes);
@@ -638,11 +661,11 @@ public sealed class Wild3MonsterArchive
                 var counterKind = (Wild3MonsterCounterKind)BinaryPrimitives.ReadInt16LittleEndian(r.Slice(10, 2));
                 short counterChance = BinaryPrimitives.ReadInt16LittleEndian(r.Slice(12, 2));
                 short counterParam2 = BinaryPrimitives.ReadInt16LittleEndian(r.Slice(14, 2));
-                aiRules.Add(new Wild3MonsterAiRule(slot, action, prob, cond, p1, p2, counterKind, counterChance, counterParam2));
+                aiRules.Add(new Wild3MonsterAiRule(slot, action, prob, cond, p1, p2, counterKind, counterChance, counterParam2, approachMode, animId, aimBonus, statusChance));
             }
             else
             {
-                aiRules.Add(new Wild3MonsterAiRule(slot, action, 100, Wild3MonsterAiCondition.None, 0, 0, Wild3MonsterCounterKind.None, 0, 0));
+                aiRules.Add(new Wild3MonsterAiRule(slot, action, 100, Wild3MonsterAiCondition.None, 0, 0, Wild3MonsterCounterKind.None, 0, 0, approachMode, animId, aimBonus, statusChance));
             }
         }
 
@@ -741,6 +764,14 @@ public sealed class Wild3MonsterArchive
             float rawShadow = BitConverter.Int32BitsToSingle(BinaryPrimitives.ReadInt32LittleEndian(s.Slice(0xF0, 4)));
             if (float.IsFinite(rawShadow) && rawShadow >= 5f && rawShadow <= 500f) shadowRadius = rawShadow;
         }
+        // SCUS_972.03 0x00192E8C: BTLMON.BIN sub-block 7 float32 +0xE4 Cross-Fire movement speed (0.0 stationary, 80.0 standard, 320.0 fast).
+        float moveSpeed = 80f;
+        if (s.Length >= 0xE8)
+        {
+            float rawSpeed = BitConverter.Int32BitsToSingle(BinaryPrimitives.ReadInt32LittleEndian(s.Slice(0xE4, 4)));
+            if (float.IsFinite(rawSpeed) && rawSpeed >= 0f && rawSpeed <= 1000f)
+                moveSpeed = rawSpeed;
+        }
         // BTLMON.BIN sub-block 7 float32 +0xFC: PS2 Y-down overhead target/status anchor height (-110..-360 -> 110..360 PS2 units).
         float overheadAnchorY = 0f;
         if (s.Length >= 0x100)
@@ -749,9 +780,19 @@ public sealed class Wild3MonsterArchive
             if (float.IsFinite(rawAnchorY) && rawAnchorY <= -20f && rawAnchorY >= -600f)
                 overheadAnchorY = -rawAnchorY;
         }
-        // SCUS_972.03 0x001A2E30 / 0x0016FCC4 / 0x00200D30 / 0x001F50B0 / 0x001DB564: BTLMON.BIN sub-block 7 u16 +0xDC monster behavior flags.
+        // BTLMON.BIN sub-block 7 float32 +0x100: PS2 Y-down body-center impact/hit VFX anchor height (-5..-200 -> 5..200 PS2 units, 221 monsters).
+        float hitAnchorY = 0f;
+        if (s.Length >= 0x104)
+        {
+            float rawHitY = BitConverter.Int32BitsToSingle(BinaryPrimitives.ReadInt32LittleEndian(s.Slice(0x100, 4)));
+            if (float.IsFinite(rawHitY) && rawHitY <= -5f && rawHitY >= -600f)
+                hitAnchorY = -rawHitY;
+        }
+        // SCUS_972.03 0x00200D7C / 0x0024A994: BTLMON.BIN sub-block 7 s16 +0x138 dedicated boss death animation track (72 bosses).
+        short bossDeathAnimId = s.Length >= 0x13A ? BinaryPrimitives.ReadInt16LittleEndian(s.Slice(0x138, 2)) : (short)0;
+        // SCUS_972.03 0x001A2E30 / 0x0016FCC4 / 0x001F5A18 / 0x0014B1DC / 0x00200D30 / 0x001F50B0 / 0x001DB564: BTLMON.BIN sub-block 7 u16 +0xDC monster behavior flags.
         var behaviorFlags = s.Length >= 0xDE
-            ? (Wild3MonsterBehaviorFlags)(BinaryPrimitives.ReadUInt16LittleEndian(s.Slice(0xDC, 2)) & 0x02A3)
+            ? (Wild3MonsterBehaviorFlags)(BinaryPrimitives.ReadUInt16LittleEndian(s.Slice(0xDC, 2)) & 0x02B7)
             : Wild3MonsterBehaviorFlags.None;
         // SCUS_972.03 0x001DB564..0x001DB5E4: Spectral (0x0200) monsters compute PS2 GS alpha = ((s16[+0x14E] - 11) * 5 * 256) / 100 (0..128 -> 0..1).
         float spectralAlpha = 1f;
@@ -772,7 +813,8 @@ public sealed class Wild3MonsterArchive
             undeadRate, eraserRate, gravRate, weakenRate, copyAbilityRate, syncRate, exploderRate, pickpocketRate, fallenRate,
             attDownRate, defDownRate, magDownRate, mgrDownRate, aimDownRate, evaDownRate, rfxDownRate,
             diseaseRate, poisonRate, sleepRate, paralysisRate, confusionRate, glassRate, bronzeRate, amnesiaRate, miseryRate,
-            aiRules.ToArray(), formIndex, traitFlags, startBuffs, modelScale, overheadAnchorY, behaviorFlags, spectralAlpha, bodyRadius, shadowRadius);
+            aiRules.ToArray(), formIndex, traitFlags, startBuffs, modelScale, overheadAnchorY, behaviorFlags, spectralAlpha, bodyRadius, shadowRadius,
+            moveSpeed, hitAnchorY, bossDeathAnimId);
     }
 
     /// <summary>
@@ -1536,7 +1578,10 @@ public sealed class Wild3MonsterArchive
         int p15 = (int)(BinaryPrimitives.ReadUInt32LittleEndian(data.AsSpan(15 * 4, 4)) - ArchiveBase);
         if (p14 <= 0 || p15 <= p14 || p15 > read) return [];
 
-        int slot = Math.Clamp(15 + clipIndex, 15, 30);
+        int p0 = (int)(BinaryPrimitives.ReadUInt32LittleEndian(data.AsSpan(0, 4)) - ArchiveBase);
+        int ptrCount = p0 >= 64 && p0 <= 512 && (p0 & 3) == 0 ? p0 / 4 : 32;
+        int maxSlot = Math.Max(15, ptrCount - 2);
+        int slot = Math.Clamp(15 + clipIndex, 15, maxSlot);
         int pAnim0 = (int)(BinaryPrimitives.ReadUInt32LittleEndian(data.AsSpan(slot * 4, 4)) - ArchiveBase);
         int pAnim1 = (int)(BinaryPrimitives.ReadUInt32LittleEndian(data.AsSpan((slot + 1) * 4, 4)) - ArchiveBase);
         if (pAnim0 < p15 || pAnim1 <= pAnim0 + 16 || pAnim1 > read)
@@ -1566,7 +1611,7 @@ public sealed class Wild3MonsterArchive
         int animFrames = ProbeAnimFrames(data, read, pAnim0, pAnim1);
         if (animFrames <= 2)
         {
-            for (int candSlot = 15; candSlot <= 29; candSlot += 2)
+            for (int candSlot = 15; candSlot <= Math.Min(maxSlot, 55); candSlot += 2)
             {
                 if ((candSlot + 2) * 4 > read) break;
                 int c0 = (int)(BinaryPrimitives.ReadUInt32LittleEndian(data.AsSpan(candSlot * 4, 4)) - ArchiveBase);
