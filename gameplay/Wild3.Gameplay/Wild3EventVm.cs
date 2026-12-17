@@ -601,6 +601,7 @@ public sealed class Wild3EventVm
     {
         ResetExecutionState();
         _currentImage = image;
+        _imageStringBuffers.Clear();
         CurrentEventIndex = eventIndex;
         if (eventIndex >= 0 && eventIndex < image.ActorDefinitions.Count)
         {
@@ -1074,8 +1075,31 @@ public sealed class Wild3EventVm
     /// Compares two null-terminated byte strings in the active stage event image at PS2 virtual addresses
     /// <paramref name="addrA"/> and <paramref name="addrB"/>, matching <c>SCUS_972.03 0x284DE8</c> (<c>strcmp</c>, used by <c>d33.bin</c> hook 20).
     /// </summary>
+    private readonly Dictionary<int, string> _imageStringBuffers = new();
+
+    /// <summary>Reads a NUL-terminated ASCII/Latin-1 string from the active stage event image at <paramref name="addr"/>, honoring runtime buffers written by <c>OpSubsystem 0</c> (<c>V[1]=3</c>).</summary>
+    public string ReadImageString(int addr)
+    {
+        if (_imageStringBuffers.TryGetValue(addr, out string? buffered)) return buffered;
+        if (_currentImage is null) return "";
+        ReadOnlySpan<byte> bytes = _currentImage.EventBytes.Span;
+        int off = addr - (int)Wild3EventImage.AddressBase;
+        if (off < 0 || off >= bytes.Length) return "";
+        int end = off;
+        while (end < bytes.Length && end - off < 256 && bytes[end] != 0) end++;
+        return Encoding.Latin1.GetString(bytes.Slice(off, end - off));
+    }
+
+    /// <summary>Writes a runtime string into the stage event image buffer at <paramref name="addr"/> (matching <c>SCUS_972.03 0x002296B8</c> password writeback).</summary>
+    public void WriteImageString(int addr, string value)
+    {
+        _imageStringBuffers[addr] = value ?? "";
+    }
+
     public int CompareImageStrings(int addrA, int addrB)
     {
+        if (_imageStringBuffers.ContainsKey(addrA) || _imageStringBuffers.ContainsKey(addrB))
+            return string.CompareOrdinal(ReadImageString(addrA), ReadImageString(addrB));
         if (_currentImage is null) return addrA.CompareTo(addrB);
         ReadOnlySpan<byte> bytes = _currentImage.EventBytes.Span;
         int offA = addrA - (int)Wild3EventImage.AddressBase;
@@ -4191,7 +4215,7 @@ public sealed class Wild3EventVm
             number = number * 10 + (text[at] - (byte)'0');
             at++;
         }
-        return _catalog?.ResolveSpeakerName(Wild3Catalog.PeopleNameBase + number) ?? "";
+        return _world?.NpcName(number) ?? _catalog?.ResolveSpeakerName(Wild3Catalog.PeopleNameBase + number) ?? "";
     }
 
     private string DecodeEventText(ScriptContext context, ReadOnlySpan<byte> text, out string? inlineSpeaker, out int autoAdvanceFrames, out int bust, out int choice, out List<int>? pageHolds)

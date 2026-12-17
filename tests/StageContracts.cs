@@ -2986,6 +2986,79 @@ public partial class StageContracts : Node
                 || executable.ExFileLabels[5] != "Number of game overs: ")
                 throw new InvalidOperationException($"Retail 0x002E4258 ExFileLabels mismatch: [{string.Join(", ", executable.ExFileLabels)}].");
 
+            // Retail Enter Name/Password/Arcana & Secret Garden (0x002E408C), Medium/Gunner/Train (0x002E41F8), and Sandcraft Dock (0x002E4280) labels.
+            if (executable.NameEntryAndGardenLabels.Count != Wild3Executable.NameEntryAndGardenLabelCount
+                || executable.NameEntryAndGardenLabels[0] != "Enter Name"
+                || executable.NameEntryAndGardenLabels[8] != ": Please enter a name."
+                || executable.NameEntryAndGardenLabels[9] != "Please enter a password."
+                || executable.NameEntryAndGardenLabels[10] != "Enter Password"
+                || executable.NameEntryAndGardenLabels[11] != "Gardening"
+                || executable.NameEntryAndGardenLabels[12] != "Sow"
+                || executable.NameEntryAndGardenLabels[13] != "Breeding"
+                || executable.NameEntryAndGardenLabels[14] != "Harvest"
+                || executable.NameEntryAndGardenLabels[18] != "Enter Arcana"
+                || executable.NameEntryAndGardenLabels[19] != "Please enter the Arcana name.")
+                throw new InvalidOperationException($"Retail 0x002E408C NameEntryAndGardenLabels mismatch: count={executable.NameEntryAndGardenLabels.Count}.");
+
+            if (executable.MediumGunnerTrainLabels.Count != Wild3Executable.MediumGunnerTrainLabelCount
+                || executable.MediumGunnerTrainLabels[0] != "Select Medium"
+                || executable.MediumGunnerTrainLabels[3] != "Entry"
+                || executable.MediumGunnerTrainLabels[4] != "Novice League"
+                || executable.MediumGunnerTrainLabels[5] != "Journeyman League"
+                || executable.MediumGunnerTrainLabels[6] != "Master League"
+                || executable.MediumGunnerTrainLabels[7] != "Here"
+                || executable.MediumGunnerTrainLabels[8] != "Fee")
+                throw new InvalidOperationException($"Retail 0x002E41F8 MediumGunnerTrainLabels mismatch: count={executable.MediumGunnerTrainLabels.Count}.");
+
+            if (executable.SandcraftDockLabels.Count != Wild3Executable.SandcraftDockLabelCount
+                || executable.SandcraftDockLabels[0] != "Parts Research"
+                || executable.SandcraftDockLabels[2] != "Repair Ship"
+                || executable.SandcraftDockLabels[3] != "Helmsman"
+                || executable.SandcraftDockLabels[6] != "Deckmate"
+                || executable.SandcraftDockLabels[7] != "Required"
+                || executable.SandcraftDockLabels[8] != "Developed")
+                throw new InvalidOperationException($"Retail 0x002E4280 SandcraftDockLabels mismatch: count={executable.SandcraftDockLabels.Count}.");
+
+            // Retail OpSubsystem 0 custom NPC Name Tag (#35), Arcana Rename, SaveVersion 33 persistence, & Wild3EventVm string buffer parity.
+            {
+                var cat33 = new Wild3Catalog(program);
+                var w33 = new Wild3World(256);
+                cat33.EnsureDefaultParty(w33);
+                w33.SetItemCount(Wild3World.NameTagItemId, 2);
+                if (!w33.NameNpc(cat33, 2, "Toby", consumeNameTag: true)
+                    || w33.NpcName(2) != "Toby"
+                    || w33.GetItemCount(Wild3World.NameTagItemId) != 1)
+                    throw new InvalidOperationException("Wild3World.NameNpc failed to rename Tony or consume Name Tag #35.");
+                // Re-saving same name must not consume another Name Tag (SCUS_972.03 0x00229630).
+                if (!w33.NameNpc(cat33, 2, "Toby", consumeNameTag: true)
+                    || w33.GetItemCount(Wild3World.NameTagItemId) != 1)
+                    throw new InvalidOperationException("Wild3World.NameNpc consumed Name Tag even though name was unchanged.");
+                if (!w33.NameArcana(0, "Stone Gaze") || w33.ArcanaName(0) != "Stone Gaze")
+                    throw new InvalidOperationException("Wild3World.NameArcana failed for Arcana 0 (Petrify).");
+                w33.EquipMediumSlot(0, 0, 8); // Grudiev teaches Petrify (Arcana 0)
+                IReadOnlyList<Wild3ArcanaSpell> renamedSpells = Wild3Catalog.ResolveMemberArcana(w33.Party[0], w33);
+                if (!renamedSpells.Any(sp => sp.Kind == Wild3ArcanaKind.Petrify && sp.Name == "Stone Gaze"))
+                    throw new InvalidOperationException("Wild3Catalog.ResolveMemberArcana did not apply custom Arcana name 'Stone Gaze'.");
+
+                byte[] v33Bytes = w33.SaveToBytes();
+                var w33Reload = new Wild3World(256);
+                w33Reload.LoadFromBytes(v33Bytes);
+                if (w33Reload.NpcName(2) != "Toby" || w33Reload.ArcanaName(0) != "Stone Gaze")
+                    throw new InvalidOperationException($"SaveVersion 33 failed to round-trip custom NPC/Arcana names: npc={w33Reload.NpcName(2)} arc={w33Reload.ArcanaName(0)}.");
+
+                // Verify d13.bin password string read & runtime WriteImageString/CompareImageStrings parity ('Guiding Word' at 0x7D20F4).
+                Wild3EventImage d13Img = eventData.ImageAt(26);
+                var pwVm = new Wild3EventVm(w33, catalog: cat33);
+                ScriptMachine pwMach = pwVm.Create(new PrologueProbeHost(w33, _ => { }));
+                pwVm.Start(pwMach, d13Img, 0, "d13");
+                string retailPw = pwVm.ReadImageString(0x7D20F4).Trim();
+                if (retailPw != "Guiding Word")
+                    throw new InvalidOperationException($"d13.bin retail password at 0x7D20F4 mismatch: got '{retailPw}'.");
+                pwVm.WriteImageString(0x7D20E4, "Guiding Word");
+                if (pwVm.CompareImageStrings(0x7D20E4, 0x7D20F4) != 0)
+                    throw new InvalidOperationException("Wild3EventVm.CompareImageStrings did not match written password buffer against d13.bin 'Guiding Word'.");
+            }
+
                         GD.Print($"STAGE_CONTRACTS_OK: {stages.Count} stage modules and the event data header read from the installed disc; "
                 + $"{scriptHeaders.Count} script headers and {programGroups.Count} programs; "
                 + $"{eventData.Images.Count} stage images; the first holds {worldScript.Instructions.Count} instructions and {eventImage.Records.Count} records, {withText} of them with the game's own text; "

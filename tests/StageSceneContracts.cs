@@ -4618,6 +4618,81 @@ public partial class StageSceneContracts : Node
                     throw new InvalidOperationException($"Gear Shop missing retail 0x002E4130 Buy Item or Personal Skill readout: {exScene.ShopOverlayText}");
                 exScene.CloseShop();
 
+                // Verify 4-mode OpSubsystem 0 (SCUS_972.03 0x00228DE8..0x002296FC): NPC Name Tag, Arcana Rename, & Story Dungeon Password (with Space + ACC=0/1).
+                rcVeh.World.SetItemCount(Wild3World.NameTagItemId, 2);
+                exScene.OpenNameEntryMode(1, 2, -1); // V[1]=1 NPC Name Tag for Tony (id 2)
+                if (!exScene.NameEntryOpen || exScene.NameEntryMode != 1 || exScene.NameEntryMaxLength != 9
+                    || exScene.NameEntryTabText != "Enter Name"
+                    || !exScene.NameEntryPrompt.Contains("Tony", StringComparison.Ordinal))
+                    throw new InvalidOperationException($"OpSubsystem 0 V[1]=1 NPC Name Tag setup mismatch: tab={exScene.NameEntryTabText} prompt={exScene.NameEntryPrompt} max={exScene.NameEntryMaxLength}.");
+                while (exScene.NameEntryText.Length > 0) exScene.EraseNameEntry();
+                foreach (char ch in "Toby") exScene.TypeNameEntry(ch);
+                exScene.ConfirmNameEntry();
+                if (exScene.NameEntryOpen || rcVeh.World.NpcName(2) != "Toby" || rcVeh.World.GetItemCount(Wild3World.NameTagItemId) != 1)
+                    throw new InvalidOperationException($"OpSubsystem 0 V[1]=1 NPC Name Tag commit failed: npc={rcVeh.World.NpcName(2)} tags={rcVeh.World.GetItemCount(Wild3World.NameTagItemId)}.");
+
+                exScene.OpenNameEntryMode(2, 0, -1); // V[1]=2 Arcana Rename (0=Petrify)
+                if (!exScene.NameEntryOpen || exScene.NameEntryMode != 2 || exScene.NameEntryMaxLength != 12
+                    || exScene.NameEntryTabText != "Enter Arcana"
+                    || exScene.NameEntryPrompt != "Please enter the Arcana name.")
+                    throw new InvalidOperationException($"OpSubsystem 0 V[1]=2 Arcana Rename setup mismatch: tab={exScene.NameEntryTabText} prompt={exScene.NameEntryPrompt}.");
+                while (exScene.NameEntryText.Length > 0) exScene.EraseNameEntry();
+                foreach (char ch in "Stone Gaze") exScene.TypeNameEntry(ch);
+                exScene.ConfirmNameEntry();
+                if (exScene.NameEntryOpen || rcVeh.World.ArcanaName(0) != "Stone Gaze")
+                    throw new InvalidOperationException($"OpSubsystem 0 V[1]=2 Arcana Rename commit failed: arc={rcVeh.World.ArcanaName(0)}.");
+
+                // Load d13.bin password ('Guiding Word' at 0x7D20F4 -> dest 0x7D20E4) and verify mismatch ACC=1, exact match with Space ACC=0, and Cancel ACC=1.
+                if (exScene.EventVm is { } pwVm && rcVeh.Interpreter is { } pwInterp)
+                {
+                    pwVm.Start(pwVm.Create(new Runtime.Wild3Host(rcVeh.World, null, null, null, [], [])), pwInterp.EventData.ImageAt(26), 0, "d13");
+                    exScene.OpenNameEntryMode(3, 0x7D20E4, 0x7D20F4);
+                    if (!exScene.NameEntryOpen || exScene.NameEntryMode != 3 || exScene.NameEntryMaxLength != 15
+                        || exScene.NameEntryTabText != "Enter Password"
+                        || exScene.NameEntryPrompt != "Please enter a password.")
+                        throw new InvalidOperationException($"OpSubsystem 0 V[1]=3 Password setup mismatch: tab={exScene.NameEntryTabText} prompt={exScene.NameEntryPrompt}.");
+                    foreach (char ch in "Wrong") exScene.TypeNameEntry(ch);
+                    exScene.ConfirmNameEntry();
+                    if (pwVm.Accumulator != 1)
+                        throw new InvalidOperationException($"OpSubsystem 0 V[1]=3 wrong password expected ACC=1, got {pwVm.Accumulator}.");
+
+                    exScene.OpenNameEntryMode(3, 0x7D20E4, 0x7D20F4);
+                    foreach (char ch in "Guiding Word") exScene.TypeNameEntry(ch);
+                    exScene.ConfirmNameEntry();
+                    if (pwVm.Accumulator != 0 || pwVm.ReadImageString(0x7D20E4) != "Guiding Word")
+                        throw new InvalidOperationException($"OpSubsystem 0 V[1]=3 exact 'Guiding Word' password failed: acc={pwVm.Accumulator} buf='{pwVm.ReadImageString(0x7D20E4)}'.");
+
+                    exScene.OpenNameEntryMode(3, 0x7D20E4, 0x7D20F4);
+                    exScene.CancelNameEntry();
+                    if (exScene.NameEntryOpen || pwVm.Accumulator != 1)
+                        throw new InvalidOperationException($"OpSubsystem 0 V[1]=3 cancel should set ACC=1 (got {pwVm.Accumulator}).");
+                }
+
+                // Verify Sandcraft Dock (case 6) retail 0x002E4280 labels, Repair Ship [L1], & Select Crew [R1], plus Music Box Continuous/Random auto-advance.
+                rcVeh.World.Party[0].Hp = Math.Max(1, rcVeh.World.Party[0].MaxHp - 20);
+                exScene.OpenRetailSubsystem(6);
+                if (!exScene.SubsystemBodyText.Contains("PARTS RESEARCH", StringComparison.Ordinal)
+                    || !exScene.SubsystemBodyText.Contains("Repair Ship", StringComparison.Ordinal)
+                    || !exScene.SubsystemBodyText.Contains("Select Crew", StringComparison.Ordinal))
+                    throw new InvalidOperationException($"Sandcraft Dock missing retail 0x002E4280 labels: {exScene.SubsystemBodyText}");
+                if (!exScene.TertiarySubsystemAction(advanceCycle: false) || rcVeh.World.Party[0].Hp != rcVeh.World.Party[0].MaxHp)
+                    throw new InvalidOperationException("Sandcraft Dock Repair Ship [L1] did not restore hull HP to 100%.");
+                if (exScene.TertiarySubsystemAction(advanceCycle: false))
+                    throw new InvalidOperationException("Sandcraft Dock Repair Ship [L1] should reject when hull is already 100%.");
+                if (!exScene.TertiarySubsystemAction(advanceCycle: true) || !exScene.SubsystemStatus.Contains("Select Crew", StringComparison.Ordinal))
+                    throw new InvalidOperationException($"Sandcraft Dock Select Crew [R1] failed: {exScene.SubsystemStatus}");
+                exScene.CloseRetailSubsystem(cancelled: true);
+
+                exScene.OpenRetailSubsystem(4); // Music Box Continuous auto-advance
+                exScene.CycleSubsystemSubMode(1); // Continuous
+                if (exScene.ConfirmSubsystemEntry())
+                {
+                    int startTrack = exScene.SubsystemSelectionIndex;
+                    if (!exScene.TickMusicBoxPlayback(9999f) || exScene.SubsystemSelectionIndex != (startTrack + 1) % Wild3BgmArchive.TrackCount)
+                        throw new InvalidOperationException($"Music Box Continuous auto-advance failed: start={startTrack} now={exScene.SubsystemSelectionIndex}.");
+                }
+                exScene.CloseRetailSubsystem(cancelled: true);
+
                 RemoveChild(exScene);
                 exScene.Free();
             }

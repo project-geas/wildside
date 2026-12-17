@@ -462,6 +462,18 @@ public sealed class Wild3Executable
     public const uint ShopAndServiceLabelAddress = 0x002E4130;
     public const int ShopAndServiceLabelCount = 30;
 
+    /// <summary>Retail Enter Name / Password / Arcana &amp; Secret Garden UI labels (<c>SCUS_972.03 0x002E408C</c>): 20 entries (Enter Name..Please enter the Arcana name.).</summary>
+    public const uint NameEntryAndGardenLabelAddress = 0x002E408C;
+    public const int NameEntryAndGardenLabelCount = 20;
+
+    /// <summary>Retail Guardian Lord Medium Vitalize, Gunner's Heaven, &amp; Train Network UI labels (<c>SCUS_972.03 0x002E41F8</c>): 9 entries (Select Medium..Fee).</summary>
+    public const uint MediumGunnerTrainLabelAddress = 0x002E41F8;
+    public const int MediumGunnerTrainLabelCount = 9;
+
+    /// <summary>Retail Sandcraft Dock extra UI labels (<c>SCUS_972.03 0x002E4280</c>): 9 entries (Parts Research, Repair Ship, Helmsman..Deckmate, Required, Developed).</summary>
+    public const uint SandcraftDockLabelAddress = 0x002E4280;
+    public const int SandcraftDockLabelCount = 9;
+
     /// <summary>Decoded Foot/Horseback battle command cross cells (0..4 Encounter Cross, 5..9 Fight Cross) from <see cref="FootCommandCrossAddress"/>.</summary>
     public IReadOnlyList<Wild3CommandCrossCell> FootCommandCross { get; }
 
@@ -545,6 +557,15 @@ public sealed class Wild3Executable
 
     /// <summary>Decoded 30-entry Shop, ARM Meister, Music Box, and Sandcraft Dock UI labels from <see cref="ShopAndServiceLabelAddress"/>.</summary>
     public IReadOnlyList<string> ShopAndServiceLabels { get; }
+
+    /// <summary>Decoded 20-entry Enter Name / Password / Arcana &amp; Secret Garden UI labels from <see cref="NameEntryAndGardenLabelAddress"/>.</summary>
+    public IReadOnlyList<string> NameEntryAndGardenLabels { get; }
+
+    /// <summary>Decoded 9-entry Medium Vitalize, Gunner's Heaven, &amp; Train Network UI labels from <see cref="MediumGunnerTrainLabelAddress"/>.</summary>
+    public IReadOnlyList<string> MediumGunnerTrainLabels { get; }
+
+    /// <summary>Decoded 9-entry Sandcraft Dock extra UI labels from <see cref="SandcraftDockLabelAddress"/>.</summary>
+    public IReadOnlyList<string> SandcraftDockLabels { get; }
 
     /// <summary>Formats retail stat/Arcana effect message <paramref name="index"/> from <see cref="BattleStatEffectMessages"/>, substituting <c>%%</c> tokens with <paramref name="args"/>.</summary>
     public string FormatBattleStatEffectMessage(int index, params string[] args)
@@ -1615,6 +1636,9 @@ public sealed class Wild3Executable
         BattleStatEffectMessages = ReadPointerStringTable(bytes, BattleStatEffectMessageAddress, BattleStatEffectMessageCount);
         BattleBarrierMessages = ReadPointerStringTable(bytes, BattleBarrierMessageAddress, BattleBarrierMessageCount);
         ShopAndServiceLabels = ReadPointerStringTable(bytes, ShopAndServiceLabelAddress, ShopAndServiceLabelCount);
+        NameEntryAndGardenLabels = ReadPointerStringTable(bytes, NameEntryAndGardenLabelAddress, NameEntryAndGardenLabelCount);
+        MediumGunnerTrainLabels = ReadPointerStringTable(bytes, MediumGunnerTrainLabelAddress, MediumGunnerTrainLabelCount);
+        SandcraftDockLabels = ReadPointerStringTable(bytes, SandcraftDockLabelAddress, SandcraftDockLabelCount);
         StageChanges = Wild3StageSlots.ReadChanges(
             bytes.AsSpan(SegmentOffset, SegmentSize),
             LoadAddress,

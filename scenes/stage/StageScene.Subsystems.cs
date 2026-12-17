@@ -51,6 +51,21 @@ public partial class StageScene
     private bool _subsystemOpenedByScript;
     private bool _subsystemCommitted;
     private string _subsystemStatus = "";
+    private bool _musicBoxPlaying;
+    private float _musicBoxElapsed;
+    private float _musicBoxDuration;
+
+    private string RetailGardenLabel(int index, string fallback) =>
+        _content.Executable is { NameEntryAndGardenLabels: { } labels } && index >= 0 && index < labels.Count && labels[index].Length > 0
+            ? labels[index] : fallback;
+
+    private string RetailMgtLabel(int index, string fallback) =>
+        _content.Executable is { MediumGunnerTrainLabels: { } labels } && index >= 0 && index < labels.Count && labels[index].Length > 0
+            ? labels[index] : fallback;
+
+    private string RetailSandcraftDockLabel(int index, string fallback) =>
+        _content.Executable is { SandcraftDockLabels: { } labels } && index >= 0 && index < labels.Count && labels[index].Length > 0
+            ? labels[index] : fallback;
 
     /// <summary>True while a dedicated retail <c>OpSubsystem</c> overlay (1, 4, 6, 7, 8, 9, or 10) is visible.</summary>
     public bool SubsystemOverlayOpen => _subsystemPanel is { Visible: true };
@@ -144,6 +159,9 @@ public partial class StageScene
         _activeSubsystemId = -1;
         _subsystemOpenedByScript = false;
         _subsystemVitalizeFirst = -1;
+        _musicBoxPlaying = false;
+        _musicBoxElapsed = 0f;
+        _musicBoxDuration = 0f;
         PlayRetailUiSfx(cancelled ? Wild3Executable.UiCancelSfxId : Wild3Executable.UiConfirmSfxId);
     }
 
@@ -236,6 +254,8 @@ public partial class StageScene
                 return true;
             case 4:
                 _audio?.StopMusic();
+                _musicBoxPlaying = false;
+                _musicBoxElapsed = 0f;
                 _subsystemStatus = "Stopped BGM playback.";
                 PlayRetailUiSfx(Wild3Executable.UiCancelSfxId);
                 RefreshSubsystemOverlay();
@@ -269,10 +289,47 @@ public partial class StageScene
         }
     }
 
-    /// <summary>Executes the tertiary action (<c>L1</c>/<c>R1</c>: Secret Garden breed crop or advance growth cycle).</summary>
+    /// <summary>Executes the tertiary action (<c>L1</c>/<c>R1</c>: Secret Garden breed/grow, or Sandcraft Dock Repair Ship / Select Crew).</summary>
     public bool TertiarySubsystemAction(bool advanceCycle = false)
     {
-        if (!SubsystemOverlayOpen || _activeSubsystemId != 1) return false;
+        if (!SubsystemOverlayOpen) return false;
+        if (_activeSubsystemId == 6)
+        {
+            if (advanceCycle)
+            {
+                if (_content.World.Party.Count == 0) return false;
+                int leader = Math.Clamp(_content.World.ActiveLeaderIndex, 0, _content.World.Party.Count - 1);
+                int nextStation = _content.World.CycleSandcraftStation(leader);
+                string crewLbl = _content.Executable is { ShopAndServiceLabels.Count: > 20 } ? _content.Executable.ShopAndServiceLabels[20] : "Select Crew";
+                string stName = RetailSandcraftDockLabel(3 + Math.Clamp(nextStation, 0, 3), Wild3World.SandcraftStationNames[Math.Clamp(nextStation, 0, 3)]);
+                _subsystemStatus = $"{crewLbl}: {_content.World.Party[leader].Name} -> {stName}.";
+                PlayRetailUiSfx(Wild3Executable.UiConfirmSfxId);
+                RefreshSubsystemOverlay();
+                return true;
+            }
+            string repairLbl = RetailSandcraftDockLabel(2, "Repair Ship");
+            int healed = 0;
+            foreach (Wild3PartyMember m in _content.World.Party)
+            {
+                if (m.Hp < m.MaxHp)
+                {
+                    healed += m.MaxHp - m.Hp;
+                    m.Hp = m.MaxHp;
+                }
+            }
+            if (healed <= 0)
+            {
+                _subsystemStatus = $"{repairLbl}: Sandcraft hull is already at 100%.";
+                PlayRetailUiSfx(Wild3Executable.UiErrorSfxId);
+                RefreshSubsystemOverlay();
+                return false;
+            }
+            _subsystemStatus = $"{repairLbl}: Sandcraft repaired to 100% (+{healed} HP)!";
+            PlayRetailUiSfx(Wild3Executable.RecoverySaveSfxId);
+            RefreshSubsystemOverlay();
+            return true;
+        }
+        if (_activeSubsystemId != 1) return false;
         if (advanceCycle)
         {
             int ready = _content.World.AdvanceRetailGarden(1);
@@ -396,27 +453,45 @@ public partial class StageScene
         return idx switch { 1 => "Continuous", 2 => "Random", _ => "Single Tune" };
     }
 
-    private bool ConfirmMusicBoxPlay()
+    private bool ConfirmMusicBoxPlay() => PlayMusicBoxTrack(_subsystemSelection, applyRandomStep: _subsystemMode == 2);
+
+    private bool PlayMusicBoxTrack(int requestedTrack, bool applyRandomStep)
     {
-        int trackId = Math.Clamp(_subsystemSelection, 0, Wild3BgmArchive.TrackCount - 1);
-        if (_subsystemMode == 2 && Wild3BgmArchive.TrackCount > 1)
-        {
+        int trackId = ((requestedTrack % Wild3BgmArchive.TrackCount) + Wild3BgmArchive.TrackCount) % Wild3BgmArchive.TrackCount;
+        if (applyRandomStep && Wild3BgmArchive.TrackCount > 1)
             trackId = (trackId + 13) % Wild3BgmArchive.TrackCount;
-            _subsystemSelection = trackId;
-        }
+        _subsystemSelection = trackId;
         if (_content.LoadBgmTrack(trackId, maxSeconds: 0) is { } stream && _audio is not null)
         {
             _content.World.UnlockMusicBoxTrack(trackId);
             _audio.PlayMusic(stream, $"bgm:{trackId}", _content.EffectiveBgmVolumeLinear);
+            _musicBoxPlaying = true;
+            _musicBoxElapsed = 0f;
+            _musicBoxDuration = (float)Math.Max(1.0, _content.GetBgmTrackDuration(trackId));
             string label = _content.Bgm?.MusicBoxLabel(trackId) is { } mb ? $" ({mb})" : "";
             _subsystemStatus = $"[{MusicBoxPlayModeLabel(_subsystemMode)}] Playing Retail BGM #{trackId:D3}{label}...";
             RefreshSubsystemOverlay();
             return true;
         }
+        _musicBoxPlaying = false;
         _subsystemStatus = $"BGM Track #{trackId:D2} unavailable in current environment.";
         PlayRetailUiSfx(Wild3Executable.UiErrorSfxId);
         RefreshSubsystemOverlay();
         return false;
+    }
+
+    /// <summary>Advances Rolling Stone Music Box playback in <c>Continuous</c> (<c>mode 1</c>) or <c>Random</c> (<c>mode 2</c>) when the current track completes.</summary>
+    public bool TickMusicBoxPlayback(float deltaSeconds)
+    {
+        if (!SubsystemOverlayOpen || _activeSubsystemId != 4 || !_musicBoxPlaying || _subsystemMode == 0)
+            return false;
+        _musicBoxElapsed += Math.Max(0f, deltaSeconds);
+        bool finished = _musicBoxElapsed >= _musicBoxDuration || (_audio is not null && string.IsNullOrEmpty(_audio.MusicKey));
+        if (!finished) return false;
+        int nextTrack = _subsystemMode == 1
+            ? (_subsystemSelection + 1) % Wild3BgmArchive.TrackCount
+            : (_subsystemSelection + 13) % Wild3BgmArchive.TrackCount;
+        return PlayMusicBoxTrack(nextTrack, applyRandomStep: false);
     }
 
     private bool ConfirmSandcraftAction()
@@ -696,15 +771,15 @@ public partial class StageScene
         if (_subsystemLabel is null || !SubsystemOverlayOpen) return;
         if (_subsystemTabLabel is not null) _subsystemTabLabel.Text = _activeSubsystemId switch
         {
-            1 => "Secret Garden",
+            1 => RetailGardenLabel(11, "Gardening"),
             2 => _subsystemMode == 0 ? "Save Data" : "Load Data",
             4 => "Music Box",
             5 => "ARM Meister",
-            6 => "Sandcraft",
-            7 => "Guardian Lord",
+            6 => _subsystemMode == 0 ? RetailSandcraftDockLabel(0, "Parts Research") : (_content.Executable is { ShopAndServiceLabels.Count: > 18 } ? _content.Executable.ShopAndServiceLabels[18] : "Setting"),
+            7 => RetailMgtLabel(0, "Select Medium"),
             8 => "Gunner's Heaven",
             9 => "Train Network",
-            10 => "EX File",
+            10 => _content.Executable is { ExFileLabels.Count: > 0 } ? _content.Executable.ExFileLabels[0] : "EX File",
             _ => "System",
         };
         var lines = new List<string>(24);
@@ -731,7 +806,7 @@ public partial class StageScene
                     }
                 }
                 lines.Add("");
-                lines.Add("[Up/Dn] Bed  [Lt/Rt] Seed  [O] Sow  [Sq] Harvest  [L1] Breed  [R1] Grow  [Tri] Exit");
+                lines.Add($"[Up/Dn] Bed  [Lt/Rt] Seed  [O] {RetailGardenLabel(12, "Sow")}  [Sq] {RetailGardenLabel(14, "Harvest")}  [L1] {RetailGardenLabel(13, "Breeding")}  [R1] Grow  [Tri] Exit");
                 break;
 
             case 2:
@@ -823,18 +898,26 @@ public partial class StageScene
 
             case 6:
             {
-                string partsLbl = _content.Executable is { ShopAndServiceLabels.Count: > 19 } ? _content.Executable.ShopAndServiceLabels[17] : "Parts";
-                string settingLbl = _content.Executable is { ShopAndServiceLabels.Count: > 19 } ? _content.Executable.ShopAndServiceLabels[18] : "Setting";
-                string modeLabel = _subsystemMode == 0 ? $"{partsLbl.ToUpperInvariant()} RESEARCH" : $"{settingLbl.ToUpperInvariant()} & LOADOUT";
+                string researchLbl = RetailSandcraftDockLabel(0, "Parts Research");
+                string repairLbl = RetailSandcraftDockLabel(2, "Repair Ship");
+                string settingLbl = _content.Executable is { ShopAndServiceLabels.Count: > 20 } ? _content.Executable.ShopAndServiceLabels[18] : "Setting";
+                string equipLbl = _content.Executable is { ShopAndServiceLabels.Count: > 20 } ? _content.Executable.ShopAndServiceLabels[19] : "Change Equipment";
+                string crewLbl = _content.Executable is { ShopAndServiceLabels.Count: > 20 } ? _content.Executable.ShopAndServiceLabels[20] : "Select Crew";
+                string reqLbl = RetailSandcraftDockLabel(7, "Required");
+                string devLbl = RetailSandcraftDockLabel(8, "Developed");
+                string modeLabel = _subsystemMode == 0 ? researchLbl.ToUpperInvariant() : $"{settingLbl.ToUpperInvariant()} ({equipLbl})";
                 int fossils = _content.World.GetItemCount(Wild3ItemIds.DragonFossil);
-                lines.Add($"=== SANDCRAFT: {modeLabel} ===   Dragon Fossils: {fossils}");
+                int curHp = 0, maxHp = 0;
+                foreach (Wild3PartyMember pm in _content.World.Party) { curHp += pm.Hp; maxHp += pm.MaxHp; }
+                int hullPct = maxHp > 0 ? Math.Clamp(curHp * 100 / maxHp, 0, 100) : 100;
+                lines.Add($"=== SANDCRAFT: {modeLabel} ===   Dragon Fossils: {fossils}   Hull: {hullPct}%");
                 if (_content.Executable is { } exe)
                 {
                     var (weight, engOut, overweight) = _content.World.ComputeSandcraftLoad(exe);
                     lines.Add($"Load: {weight}/{engOut}{(overweight ? " [OVERWEIGHT]" : "")}   SHT:{_content.World.SandcraftCannonSht} HIT:{_content.World.SandcraftCannonHit} DEF:{_content.World.SandcraftFrameDef} MGR:{_content.World.SandcraftFrameMgr}");
                     lines.Add("");
                     int sStart = Math.Max(0, _subsystemSelection - 5);
-                    int sEnd = Math.Min(exe.SandcraftParts.Count, sStart + 11);
+                    int sEnd = Math.Min(exe.SandcraftParts.Count, sStart + 10);
                     for (int i = sStart; i < sEnd; i++)
                     {
                         Wild3SandcraftPartRecord p = exe.SandcraftParts[i];
@@ -842,13 +925,13 @@ public partial class StageScene
                         int owned = _content.World.GetSandcraftPartCount(p.Id);
                         bool eq = _content.World.GetEquippedSandcraftPart(p.Category) == p.Id;
                         bool activeShell = p.Category == Wild3SandcraftCategory.ElementalShell && owned > 0 && p.Id - 32 == _content.World.SelectedSandcraftShellIndex;
-                        string tag = eq ? "[EQ]" : (activeShell ? $"*x{owned}" : (owned > 0 ? $"x{owned}" : " -- "));
-                        lines.Add($"{mark} {p.Name,-22} {p.Category,-10} {tag,-4} Cost:{p.DragonFossilCost,2}F  WGT:{p.Weight,3}  OUT:{p.EngineOutput,3}");
+                        string tag = eq ? "[EQ]" : (activeShell ? $"*x{owned}" : (owned > 0 ? (p.Id < 32 ? $"[{devLbl}]" : $"x{owned}") : " -- "));
+                        lines.Add($"{mark} {p.Name,-22} {p.Category,-10} {tag,-11} {reqLbl}:{p.DragonFossilCost,2}F  WGT:{p.Weight,3}  OUT:{p.EngineOutput,3}");
                     }
                     if (_subsystemSelection >= 0 && _subsystemSelection < exe.SandcraftParts.Count)
                         lines.Add($"Info: {exe.SandcraftParts[_subsystemSelection].Description}");
                 }
-                lines.Add("[Up/Dn] Part  [Lt/Rt/Sq] Mode  [O] Develop / Equip  [Tri] Exit");
+                lines.Add($"[Up/Dn] Part  [Lt/Rt/Sq] Mode  [O] Develop/Equip  [L1] {repairLbl}  [R1] {crewLbl}  [Tri] Exit");
                 break;
             }
 
@@ -864,7 +947,7 @@ public partial class StageScene
                     lines.Add($"{mark} {VitalizeMediumName(i),-16} {state}");
                 }
                 lines.Add("");
-                lines.Add("[Up/Dn] Medium  [O] Select / Confirm Pair  [Sq] Clear  [Tri] Exit");
+                lines.Add($"[Up/Dn] Medium  [O] {RetailMgtLabel(1, "Select")} / {RetailMgtLabel(2, "Confirm")}  [Sq] Clear  [Tri] Exit");
                 break;
 
             case 8:
@@ -878,10 +961,11 @@ public partial class StageScene
                     Wild3GunnerLeague lg = leagues[i];
                     string mark = i == _subsystemSelection ? ">" : " ";
                     string avail = !lg.Unlocked ? "[LOCKED]" : (lg.CanAfford ? "[OPEN]" : "[LOW GELLA]");
-                    lines.Add($"{mark} {lg.Name,-20} Fee: {lg.Fee,5}G   {avail}");
+                    string lgName = RetailMgtLabel(4 + i, lg.Name);
+                    lines.Add($"{mark} {lgName,-20} {RetailMgtLabel(8, "Fee")}: {lg.Fee,5}G   {avail}");
                 }
                 lines.Add("");
-                lines.Add("[Up/Dn] League  [O] Enter Division  [Tri] Cancel");
+                lines.Add($"[Up/Dn] League  [O] {RetailMgtLabel(3, "Entry")}  [Tri] Cancel");
                 break;
             }
 
@@ -892,7 +976,9 @@ public partial class StageScene
                     string hereName = _subsystemTrainOrigin >= 0 && _subsystemTrainOrigin < trExe.TrainStations.Count
                         ? trExe.TrainStations[_subsystemTrainOrigin].Name
                         : $"Station #{_subsystemTrainOrigin}";
-                    lines.Add($"Here: {hereName}");
+                    string hereLbl = RetailMgtLabel(7, "Here");
+                    string feeLbl = RetailMgtLabel(8, "Fee");
+                    lines.Add($"{hereLbl}: {hereName}");
                     lines.Add("");
                     bool hasDiscount = _content.World.GetItemCount(154) > 0;
                     int limit = Math.Min(5, trExe.TrainStations.Count);
@@ -902,13 +988,13 @@ public partial class StageScene
                         string mark = i == _subsystemSelection ? ">" : " ";
                         if (i == _subsystemTrainOrigin)
                         {
-                            lines.Add($"{mark} {st.Name,-26} [Here]");
+                            lines.Add($"{mark} {st.Name,-26} [{hereLbl}]");
                         }
                         else
                         {
                             bool unlocked = _content.World.IsTrainStationUnlocked(trExe, i);
                             int fare = trExe.TrainFare(_subsystemTrainOrigin, i, hasDiscount);
-                            string status = !unlocked ? "[LOCKED]" : (_content.World.Gella >= fare ? $"Fee: {fare,4}G" : $"Fee: {fare,4}G (Need Gella)");
+                            string status = !unlocked ? "[LOCKED]" : (_content.World.Gella >= fare ? $"{feeLbl}: {fare,4}G" : $"{feeLbl}: {fare,4}G (Need Gella)");
                             lines.Add($"{mark} {st.Name,-26} {status}");
                         }
                     }

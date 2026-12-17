@@ -598,8 +598,8 @@ public sealed class Wild3Catalog
         _ => [],
     };
 
-    /// <summary>Returns the deduplicated Arcana spell list unlocked by all 3 Guardian Medium slots equipped on <paramref name="member"/>.</summary>
-    public static IReadOnlyList<Wild3ArcanaSpell> ResolveMemberArcana(Wild3PartyMember member)
+    /// <summary>Returns the deduplicated Arcana spell list unlocked by all 3 Guardian Medium slots equipped on <paramref name="member"/>, applying any custom Arcana names from <paramref name="world"/>.</summary>
+    public static IReadOnlyList<Wild3ArcanaSpell> ResolveMemberArcana(Wild3PartyMember member, Wild3World? world = null)
     {
         var spells = new List<Wild3ArcanaSpell>();
         var seen = new HashSet<Wild3ArcanaKind>();
@@ -608,7 +608,11 @@ public sealed class Wild3Catalog
             int mediumId = member.GetMediumSlot(slot);
             if (mediumId < 0) continue;
             foreach (Wild3ArcanaSpell spell in ResolveMediumArcana(mediumId))
-                if (seen.Add(spell.Kind)) spells.Add(spell);
+            {
+                if (!seen.Add(spell.Kind)) continue;
+                string displayName = world is not null ? world.ResolveArcanaDisplayName(spell.Kind, spell.Name) : spell.Name;
+                spells.Add(displayName == spell.Name ? spell : spell with { Name = displayName });
+            }
         }
         return spells;
     }
