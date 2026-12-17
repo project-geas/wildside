@@ -490,6 +490,18 @@ public sealed class Wild3Executable
     public const uint FormationMenuLabelAddress = 0x002E35B0;
     public const int FormationMenuLabelCount = 3;
 
+    /// <summary>Retail Controller Customize labels (<c>SCUS_972.03 0x002E3624</c>): 14 entries (Menu, Use Tools..Quit w/o Saving).</summary>
+    public const uint ControllerCustomizeLabelAddress = 0x002E3624;
+    public const int ControllerCustomizeLabelCount = 14;
+
+    /// <summary>Retail Screen Adjust labels (<c>SCUS_972.03 0x002E3664</c>): 5 entries (Adjust Screen..Quit w/o Saving).</summary>
+    public const uint AdjustScreenLabelAddress = 0x002E3664;
+    public const int AdjustScreenLabelCount = 5;
+
+    /// <summary>Retail Results, Status, &amp; ARM Spec labels (<c>SCUS_972.03 0x002E34D4</c>): 22 entries (Results..Critical).</summary>
+    public const uint ResultsAndStatusLabelAddress = 0x002E34D4;
+    public const int ResultsAndStatusLabelCount = 22;
+
     /// <summary>Decoded Foot/Horseback battle command cross cells (0..4 Encounter Cross, 5..9 Fight Cross) from <see cref="FootCommandCrossAddress"/>.</summary>
     public IReadOnlyList<Wild3CommandCrossCell> FootCommandCross { get; }
 
@@ -594,6 +606,15 @@ public sealed class Wild3Executable
 
     /// <summary>Decoded 3-entry Formation menu labels from <see cref="FormationMenuLabelAddress"/>.</summary>
     public IReadOnlyList<string> FormationMenuLabels { get; }
+
+    /// <summary>Decoded 14-entry Controller Customize labels from <see cref="ControllerCustomizeLabelAddress"/>.</summary>
+    public IReadOnlyList<string> ControllerCustomizeLabels { get; }
+
+    /// <summary>Decoded 5-entry Screen Adjust labels from <see cref="AdjustScreenLabelAddress"/>.</summary>
+    public IReadOnlyList<string> AdjustScreenLabels { get; }
+
+    /// <summary>Decoded 22-entry Results, Status, &amp; ARM Spec labels from <see cref="ResultsAndStatusLabelAddress"/>.</summary>
+    public IReadOnlyList<string> ResultsAndStatusLabels { get; }
 
     /// <summary>Formats retail stat/Arcana effect message <paramref name="index"/> from <see cref="BattleStatEffectMessages"/>, substituting <c>%%</c> tokens with <paramref name="args"/>.</summary>
     public string FormatBattleStatEffectMessage(int index, params string[] args)
@@ -1671,6 +1692,9 @@ public sealed class Wild3Executable
         MemoryCardManageLabels = ReadPointerStringTable(bytes, MemoryCardManageLabelAddress, MemoryCardManageLabelCount);
         PersonalSkillMenuLabels = ReadPointerStringTable(bytes, PersonalSkillMenuLabelAddress, PersonalSkillMenuLabelCount);
         FormationMenuLabels = ReadPointerStringTable(bytes, FormationMenuLabelAddress, FormationMenuLabelCount);
+        ControllerCustomizeLabels = ReadPointerStringTable(bytes, ControllerCustomizeLabelAddress, ControllerCustomizeLabelCount);
+        AdjustScreenLabels = ReadPointerStringTable(bytes, AdjustScreenLabelAddress, AdjustScreenLabelCount);
+        ResultsAndStatusLabels = ReadPointerStringTable(bytes, ResultsAndStatusLabelAddress, ResultsAndStatusLabelCount);
         StageChanges = Wild3StageSlots.ReadChanges(
             bytes.AsSpan(SegmentOffset, SegmentSize),
             LoadAddress,

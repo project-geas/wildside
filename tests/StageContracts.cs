@@ -3089,6 +3089,27 @@ public partial class StageContracts : Node
                 || executable.FormationMenuLabels[2] != "Action Turn")
                 throw new InvalidOperationException($"Retail 0x002E35B0 FormationMenuLabels mismatch: count={executable.FormationMenuLabels.Count}.");
 
+            if (executable.ControllerCustomizeLabels.Count != Wild3Executable.ControllerCustomizeLabelCount
+                || executable.ControllerCustomizeLabels[0] != "Menu"
+                || executable.ControllerCustomizeLabels[1] != "Use Tools"
+                || executable.ControllerCustomizeLabels[12] != "Save and Quit"
+                || executable.ControllerCustomizeLabels[13] != "Quit w/o Saving")
+                throw new InvalidOperationException($"Retail 0x002E3624 ControllerCustomizeLabels mismatch: count={executable.ControllerCustomizeLabels.Count}.");
+
+            if (executable.AdjustScreenLabels.Count != Wild3Executable.AdjustScreenLabelCount
+                || executable.AdjustScreenLabels[0] != "Adjust Screen"
+                || executable.AdjustScreenLabels[1] != "Default Position"
+                || executable.AdjustScreenLabels[4] != "Quit w/o Saving")
+                throw new InvalidOperationException($"Retail 0x002E3664 AdjustScreenLabels mismatch: count={executable.AdjustScreenLabels.Count}.");
+
+            if (executable.ResultsAndStatusLabels.Count != Wild3Executable.ResultsAndStatusLabelCount
+                || executable.ResultsAndStatusLabels[0] != "Results"
+                || executable.ResultsAndStatusLabels[6] != "Nothing"
+                || executable.ResultsAndStatusLabels[15] != "ARM Specs"
+                || executable.ResultsAndStatusLabels[16] != "FP Required"
+                || executable.ResultsAndStatusLabels[21] != "(Critical)")
+                throw new InvalidOperationException($"Retail 0x002E34D4 ResultsAndStatusLabels mismatch: count={executable.ResultsAndStatusLabels.Count}.");
+
                         GD.Print($"STAGE_CONTRACTS_OK: {stages.Count} stage modules and the event data header read from the installed disc; "
                 + $"{scriptHeaders.Count} script headers and {programGroups.Count} programs; "
                 + $"{eventData.Images.Count} stage images; the first holds {worldScript.Instructions.Count} instructions and {eventImage.Records.Count} records, {withText} of them with the game's own text; "

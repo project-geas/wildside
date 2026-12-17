@@ -29,6 +29,8 @@ public sealed partial class SettingsDialog : AcceptDialog
     private CheckButton? _battleCommandFixedToggle;
     private CheckButton? _cursorMemoryToggle;
     private CheckButton? _screenSaverOffToggle;
+    private CheckButton? _controllerCustomizeToggle;
+    private CheckButton? _screenCustomizeToggle;
 
     public override void _Ready()
     {
@@ -132,6 +134,14 @@ public sealed partial class SettingsDialog : AcceptDialog
         _screenSaverOffToggle.Toggled += pressed => { if (_content is not null) _content.World.ScreenSaverOff = pressed; };
         audioBox.AddChild(_screenSaverOffToggle);
 
+        _controllerCustomizeToggle = new CheckButton { Name = "ControllerCustomizeToggle", Text = "Controller: Customize (Off = Normal)" };
+        _controllerCustomizeToggle.Toggled += pressed => { if (_content is not null) _content.World.ControllerCustomize = pressed; };
+        audioBox.AddChild(_controllerCustomizeToggle);
+
+        _screenCustomizeToggle = new CheckButton { Name = "ScreenCustomizeToggle", Text = "Adjust Screen: Customize (Off = Normal)" };
+        _screenCustomizeToggle.Toggled += pressed => { if (_content is not null) _content.World.ScreenCustomize = pressed; };
+        audioBox.AddChild(_screenCustomizeToggle);
+
         var resetBtn = new Button { Text = "Reset Audio & Gameplay Defaults", SizeFlagsHorizontal = Control.SizeFlags.ShrinkBegin };
         resetBtn.Pressed += ResetAudioGameplayDefaults;
         audioBox.AddChild(resetBtn);
@@ -162,6 +172,8 @@ public sealed partial class SettingsDialog : AcceptDialog
         _content.World.BattleCommandFixed = false;
         _content.World.CursorMemory = false;
         _content.World.ScreenSaverOff = false;
+        _content.World.ControllerCustomize = false;
+        _content.World.ScreenCustomize = false;
         if (GetParent() is TitleSequence ts) ts.SyncAudioVolumes();
         RefreshAudioGameplay();
     }
@@ -188,6 +200,8 @@ public sealed partial class SettingsDialog : AcceptDialog
         if (_battleCommandFixedToggle is not null) _battleCommandFixedToggle.SetPressedNoSignal(_content.World.BattleCommandFixed);
         if (_cursorMemoryToggle is not null) _cursorMemoryToggle.SetPressedNoSignal(_content.World.CursorMemory);
         if (_screenSaverOffToggle is not null) _screenSaverOffToggle.SetPressedNoSignal(_content.World.ScreenSaverOff);
+        if (_controllerCustomizeToggle is not null) _controllerCustomizeToggle.SetPressedNoSignal(_content.World.ControllerCustomize);
+        if (_screenCustomizeToggle is not null) _screenCustomizeToggle.SetPressedNoSignal(_content.World.ScreenCustomize);
     }
 
     /// <summary>Opens the window with the current values, the fullscreen choice focused.</summary>
