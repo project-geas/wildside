@@ -2333,9 +2333,9 @@ public partial class StageScene
                 // d50.bin local hook 39: slice picture overlay (a4 by a5 centred, e.g. opening caption picture 35, 512x128)
                 ShowSlicePicture(a1, a4, a5, 9f);
             }
-            else if (hook == 59)
+            else if (hook is 59 or 60)
             {
-                // STG/STGEVTP.BIN d50.bin hook 59 (0x8d2280/0x8d2300): Opening Train timed/input skip guard completing V[1] = 1.
+                // STG/STGEVTP.BIN d50.bin hooks 59 (0x8d2280) & 60 (0x8d2300): Opening Train 360-frame / confirm skip guard completing V[1] = 1.
                 WriteScriptRegister(1, 1);
             }
             return;
@@ -2666,6 +2666,23 @@ public partial class StageScene
             {
                 // STG/STGEVTP.BIN t99.bin hook 8 (0x8b15b0 / 0x8b1610): attract stage frame timer V[9]++ (init clears V[9]=0).
                 WriteScriptRegister(9, ReadScriptRegister(9) + 1);
+            }
+            else if (hook is 1 or 2 or 5 or 7 or 9)
+            {
+                // STG/STGEVTP.BIN t99.bin hooks 1 (0x8b00e0), 2 (0x8b0410), 5 (0x8b0bd0), 7 (0x8b1550), 9 (0x8b1700): attract/title step completion -> V[1] = 1.
+                WriteScriptRegister(1, 1);
+            }
+            else if (hook == 3)
+            {
+                // STG/STGEVTP.BIN t99.bin hook 3 (0x8b0860): attract title idle-cycle defaults (V[2]=1, V[3]=20000, V[9]=3600).
+                WriteScriptRegister(2, 1);
+                WriteScriptRegister(3, 20000);
+                WriteScriptRegister(9, 3600);
+            }
+            else if (hook == 13)
+            {
+                // STG/STGEVTP.BIN t99.bin hook 13 (0x8b2110): attract stage boot init flag -> V[0] = 1.
+                WriteScriptRegister(0, 1);
             }
             else if (hook == 14)
             {
@@ -3013,6 +3030,11 @@ public partial class StageScene
                     if ((mask & (1 << bit)) == 0) { WriteScriptRegister(21, mask | (1 << bit)); break; }
                 }
             }
+            else if (hook == 7)
+            {
+                // STG/STGEVTP.BIN d09.bin hook 7 (0x8b67c0 -> 0x171970): complete Ark of Destiny barrier sequence -> SetFlag(629).
+                _content.World[629] = 1;
+            }
             else if (hook == 26)
             {
                 // STG/STGEVTP.BIN d09.bin hook 26 (0x8b80a0 -> 0x1719f0): while Flag[89] is clear, reset puzzle Flag[740] = 0.
@@ -3200,6 +3222,11 @@ public partial class StageScene
                 // STG/STGEVTP.BIN d12.bin hook 7 (0x8b2500): clear EventPauseFlag (0x668DD2 = 0).
                 _eventVm?.SetEventPauseFlag(false);
             }
+            else if (hook == 13)
+            {
+                // STG/STGEVTP.BIN d12.bin hook 13 (0x8b3370 -> 0x171a60/0x171970): Gemstones/Cradle twin-actor alignment -> SetFlag(428).
+                if (_content.World[428] == 0) _content.World[428] = 1;
+            }
             else if (hook == 18)
             {
                 // STG/STGEVTP.BIN d12.bin hook 18 (0x8b4420): slice 121/129 -> V[25]=0; slice 125 -> V[27]=Flag[423].
@@ -3384,6 +3411,12 @@ public partial class StageScene
         }
         if (stage == "d17.bin")
         {
+            if (hook == 4)
+            {
+                // STG/STGEVTP.BIN d17.bin hook 4 (0x8b0560..0x8b0988): puzzle switch-column completion updates V[9].
+                WriteScriptRegister(9, Math.Max(1, ReadScriptRegister(9)));
+                return;
+            }
             if (hook == 5)
             {
                 // STG/STGEVTP.BIN d17.bin hook 5 (0x8b12a0): consume puzzle trigger V[20] and clear V[20] = 0.
@@ -3703,6 +3736,15 @@ public partial class StageScene
                 // STG/STGEVTP.BIN d22.bin hook 4: player movement state byte (328(player)) -> ACC.
                 _eventVm?.SetAccumulator(PlayerFieldMotionStateByte());
             }
+            else if (hook == 6)
+            {
+                // STG/STGEVTP.BIN d22.bin hook 6 (0x8b08f0..0x8b0aec): if Flag[622]==0 && V[22]!=0, set pressure-plate bit (1 << (eventId - 231)) in V[20].
+                if (_content.World[622] == 0 && ReadScriptRegister(22) != 0)
+                {
+                    int bit = Math.Clamp((_eventVm?.CurrentEventIndex ?? 231) - 231, 0, 15);
+                    WriteScriptRegister(20, ReadScriptRegister(20) | (1 << bit));
+                }
+            }
             else if (hook == 10)
             {
                 // STG/STGEVTP.BIN d22.bin hook 10 (0x8b1740): player PS2 XZ in [210..280] x [1680..1750] -> V[9].
@@ -3756,6 +3798,14 @@ public partial class StageScene
                 // STG/STGEVTP.BIN d24.bin hook 8 (0x8b1380 -> 0x12eb10): start 100-frame, 10.0f field earthquake.
                 _eventVm?.SetCameraShake(100, 10f);
             }
+            else if (hook == 9)
+            {
+                // STG/STGEVTP.BIN d24.bin hook 9 (0x8b13f0): convert player yaw (radians) to PS2 0..4095 angle (yaw * 2048/PI) into V[V[1]].
+                float yaw = _field is not null && _field.Actors.TryGetValue("0", out Node3D? p) ? p.Rotation.Y : 0f;
+                int ps2Angle = (int)(yaw * (2048f / MathF.PI));
+                if (a1 >= 0 && a1 < _content.World.ScriptRegisters.Count)
+                    WriteScriptRegister(a1, ps2Angle);
+            }
             else if (hook == 10)
             {
                 // STG/STGEVTP.BIN d24.bin hook 10 (0x8b1590): if CurrentMapSlice == 714 -> V[25] = 0.
@@ -3765,7 +3815,13 @@ public partial class StageScene
         }
         if (stage == "d25.bin")
         {
-            if (hook == 6)
+            if (hook == 3)
+            {
+                // STG/STGEVTP.BIN d25.bin hook 3 (0x8b0830/0x8b08a0): Yggdrasil slices 831/836/841/843 puzzle completion -> V[25] = 1 (or 0 on reset V[2]==2).
+                if (a2 == 2) WriteScriptRegister(25, 0);
+                else if (StageSlice is 831 or 836 or 841 or 843) WriteScriptRegister(25, 1);
+            }
+            else if (hook == 6)
             {
                 // STG/STGEVTP.BIN d25.bin hook 6: clear EventPauseFlag (0x668DD2 = 0).
                 _eventVm?.SetEventPauseFlag(false);
@@ -4211,6 +4267,22 @@ public partial class StageScene
                 // STG/STGEVTP.BIN d40.bin hook 14 (0x8b3af0 -> 0x12eb10, Abyss): start 100-frame, 10.0f field earthquake.
                 _eventVm?.SetCameraShake(100, 10f);
             }
+            return;
+        }
+        if (stage == "t06.bin" && hook == 5)
+        {
+            // STG/STGEVTP.BIN t06.bin hook 5 (0x8b10c0): Humphrey's Peak actor 170 cutscene setup registers.
+            WriteScriptRegister(1, 32);
+            WriteScriptRegister(5, 0);
+            WriteScriptRegister(6, 128);
+            WriteScriptRegister(7, 0);
+            WriteScriptRegister(10, 60);
+            return;
+        }
+        if (stage == "e03.bin" && hook == 3)
+        {
+            // STG/STGEVTP.BIN e03.bin hook 3 (0x8b0430): Chapter 4 Ending completion -> V[29] = 2.
+            WriteScriptRegister(29, 2);
         }
     }
 
