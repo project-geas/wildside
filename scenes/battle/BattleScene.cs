@@ -5784,6 +5784,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
         (Wild3ItemIds.SeedPowder, "Seed Powder", false, true, "Cures Glass"),
         (Wild3ItemIds.Magicleanser, "Magicleanser", false, true, "Cures Bronze"),
         (Wild3ItemIds.HolyRoot, "Holy Root", false, true, "Cures all status ailments"),
+        (Wild3ItemIds.TinyFlower, "Tiny Flower", false, true, "Raises ally Luck by one level"),
         (Wild3ItemIds.MiniCarrot, "Mini Carrot", false, true, "Restores 25 FP"),
         (Wild3ItemIds.FullCarrot, "Full Carrot", false, true, "Fills FP to 100"),
         (Wild3ItemIds.LuckyCard, "Lucky Card", false, false, "Doubles EXP earned on victory"),
@@ -5815,6 +5816,17 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
             {
                 for (int i = 0; i < _content.World.Party.Count; i++)
                     if (_content.World.Party[i].Hp > 0 && (_content.World.Party[i].Status & mask) != Wild3Status.None) return i;
+            }
+            if (param == Wild3ItemIds.TinyFlower)
+            {
+                int best = fallback;
+                int lowestLuck = int.MaxValue;
+                for (int i = 0; i < _content.World.Party.Count; i++)
+                {
+                    Wild3PartyMember pm = _content.World.Party[i];
+                    if (pm.Hp > 0 && (int)pm.Luck < lowestLuck) { lowestLuck = (int)pm.Luck; best = i; }
+                }
+                return best;
             }
             if (Wild3Battle.RetailBerryHeal(param, 0) > 0)
             {
@@ -6886,6 +6898,13 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                         ShowProjectedPopup("NO EFFECT!", new Color(1f, 0.55f, 0.35f), aPos);
                         _logLabel.Text = $"{actor.Name} needs 25 FP and a valid Mystic target!";
                     }
+                    else if (mysticItem == Wild3ItemIds.TinyFlower)
+                    {
+                        ShowProjectedPopup("PARTY LUCK UP!", new Color(1f, 0.92f, 0.45f), aPos);
+                        TriggerGlowLightFx(aPos, new Color(1f, 0.92f, 0.45f, 0.92f));
+                        PlayBattleSfx(1);
+                        _logLabel.Text = $"{actor.Name} invokes Mystic Tiny Flower — {RetailBattleStatEffectMessage(22, "LCK increased by one level.")}";
+                    }
                     else if (mysticItem == Wild3ItemIds.Ambrosia)
                     {
                         TriggerGlowLightFx(aPos, new Color(0.55f, 1.0f, 0.68f, 0.92f));
@@ -6977,6 +6996,17 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                         ShowProjectedPopup(escaped ? "BLOWN AWAY!" : "NO EFFECT!", escaped ? new Color(0.55f, 0.90f, 1f) : new Color(1f, 0.45f, 0.35f), aPos);
                         PlayBattleUiSfx(escaped ? Wild3Executable.UiConfirmSfxId : Wild3Executable.UiErrorSfxId);
                         _logLabel.Text = escaped ? $"{actor.Name} escaped with Teleport Orb!" : "Teleport Orb had no effect!";
+                    }
+                    else if (step.Param == Wild3ItemIds.TinyFlower)
+                    {
+                        int lTarget = step.AllyTargetIndex >= 0 && step.AllyTargetIndex < _content.World.Party.Count ? step.AllyTargetIndex : step.ActorIndex;
+                        bool ok = battle.PartyUseTinyFlower(step.ActorIndex, lTarget);
+                        Wild3PartyMember lMember = _content.World.Party[lTarget];
+                        Vector3 lPos = _cfPartyPos[Math.Clamp(DrifterMeshIndex(lMember.Name), 0, 3)];
+                        ShowProjectedPopup(ok ? $"LUCK: {lMember.Luck.ToString().ToUpperInvariant()}!" : "NO EFFECT!", new Color(1f, 0.92f, 0.45f), lPos);
+                        if (ok) TriggerGlowLightFx(lPos, new Color(1f, 0.92f, 0.45f, 0.92f));
+                        PlayBattleSfx(ok ? 1 : 0);
+                        _logLabel.Text = ok ? $"{lMember.Name}'s {RetailBattleStatEffectMessage(22, "LCK increased by one level.")}" : $"{lMember.Name}'s Luck is already Best!";
                     }
                     else if (step.Param is Wild3ItemIds.MiniCarrot or Wild3ItemIds.FullCarrot)
                     {

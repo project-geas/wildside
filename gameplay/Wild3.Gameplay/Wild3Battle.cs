@@ -1364,6 +1364,13 @@ public sealed class Wild3Battle
                             }
                             break;
                         }
+                        if (itemId == Wild3ItemIds.TinyFlower)
+                        {
+                            int lTarget = cmd.AllyTargetIndex >= 0 && cmd.AllyTargetIndex < World.Party.Count ? cmd.AllyTargetIndex : turnActor.Index;
+                            if (PartyUseTinyFlower(turnActor.Index, lTarget))
+                                roundLog.Add($"{actor.Name} used {iName} on {World.Party[lTarget].Name} (Luck: {World.Party[lTarget].Luck})!");
+                            break;
+                        }
                         if (itemId is Wild3ItemIds.MiniCarrot or Wild3ItemIds.FullCarrot)
                         {
                             int cTarget = cmd.AllyTargetIndex >= 0 && cmd.AllyTargetIndex < World.Party.Count ? cmd.AllyTargetIndex : turnActor.Index;
@@ -2898,7 +2905,7 @@ public sealed class Wild3Battle
 
     /// <summary>Returns whether <paramref name="itemId"/> is a retail Mystic-compatible battle item (berries, Revive Fruit, Ambrosia, Carrots, Lucky/Gella Cards, status remedies, or Elemental Gems).</summary>
     public static bool IsMysticItem(int itemId) =>
-        itemId is Wild3ItemIds.ReviveFruit or Wild3ItemIds.MiniCarrot or Wild3ItemIds.FullCarrot
+        itemId is Wild3ItemIds.ReviveFruit or Wild3ItemIds.TinyFlower or Wild3ItemIds.MiniCarrot or Wild3ItemIds.FullCarrot
             or Wild3ItemIds.LuckyCard or Wild3ItemIds.GellaCard or Wild3ItemIds.Ambrosia
         || ResolveElementalGemElement(itemId) != Wild3Element.None
         || Wild3World.ResolveStatusCureMask(itemId) != Wild3Status.None
@@ -2961,6 +2968,17 @@ public sealed class Wild3Battle
             Turn++;
             EvaluateOutcome();
             return totalDamage;
+        }
+        if (itemId == Wild3ItemIds.TinyFlower)
+        {
+            int boosted = 0;
+            foreach (Wild3PartyMember m in World.Party) if (m.Hp > 0 && m.Luck < Wild3Luck.Best) boosted++;
+            if (boosted == 0) return 0;
+            actor.Fp -= fpCost;
+            World.SetItemCount(itemId, qty - 1);
+            foreach (Wild3PartyMember m in World.Party)
+                if (m.Hp > 0 && m.Luck < Wild3Luck.Best) m.Luck = (Wild3Luck)((int)m.Luck + 1);
+            Turn++; return boosted;
         }
         if (itemId is Wild3ItemIds.MiniCarrot or Wild3ItemIds.FullCarrot)
         {
@@ -6220,6 +6238,21 @@ public sealed class Wild3Battle
         Turn++;
         EvaluateOutcome();
         return totalDamage;
+    }
+
+    /// <summary>
+    /// Uses a retail <c>#16 Tiny Flower</c> (<c>0x002DFB88</c>) in battle on living ally <paramref name="targetMember"/>,
+    /// raising their Luck rating by one tier up to <see cref="Wild3Luck.Best"/>.
+    /// </summary>
+    public bool PartyUseTinyFlower(int memberIndex, int targetMember = -1)
+    {
+        int targetIdx = targetMember >= 0 && targetMember < World.Party.Count ? targetMember : memberIndex;
+        if (!TryResolvePartyPair(memberIndex, targetIdx, out _, out Wild3PartyMember target)
+            || target.Luck >= Wild3Luck.Best) return false;
+        if (!World.TryConsumeItem(Wild3ItemIds.TinyFlower)) return false;
+        target.Luck = (Wild3Luck)((int)target.Luck + 1);
+        Turn++;
+        return true;
     }
 
     /// <summary>

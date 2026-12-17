@@ -1022,6 +1022,31 @@ public partial class StageScene : Node3D
 
     /// <summary>Current PS2 GS fog distance divisor (<c>0x004E7AD4</c>) applied to this stage.</summary>
     public int StageFogDivisor { get; private set; }
+    /// <summary>Current stage Block 1 whole-screen tint (<c>SCUS_972.03 0x0016499C -> 0x006690D0..0x006690D8</c>).</summary>
+    public Color ActiveStageScreenTint { get; private set; } = new(0f, 0f, 0f, 0f);
+
+    private void ApplyStageBlock1ScreenTint(Wild3StageEnvironment env)
+    {
+        bool active = env.ScreenTintR != 0 || env.ScreenTintG != 0 || env.ScreenTintB != 0;
+        if (!active)
+        {
+            ActiveStageScreenTint = new Color(0f, 0f, 0f, 0f);
+            if (_screenOverlayRect is not null && !ScriptCutsceneActive) _screenOverlayRect.Visible = false;
+            return;
+        }
+        float r = Math.Clamp(env.ScreenTintR / 255f, 0f, 1f);
+        float g = Math.Clamp(env.ScreenTintG / 255f, 0f, 1f);
+        float b = Math.Clamp(env.ScreenTintB / 255f, 0f, 1f);
+        float a = Math.Clamp(MathF.Max(r, MathF.Max(g, b)) * 0.35f, 0.08f, 0.38f);
+        ActiveStageScreenTint = new Color(r, g, b, a);
+        EnsureCutsceneOverlays();
+        if (_screenOverlayRect is not null)
+        {
+            _screenOverlayRect.Color = ActiveStageScreenTint;
+            _screenOverlayRect.Visible = true;
+            KeepCutsceneOverlaysBelowMenus();
+        }
+    }
 
     /// <summary>Most recent retail <c>0x002F2520</c> surface footstep <c>SShd</c> SFX ID played while walking/sprinting on foot.</summary>
     public int LastFootstepSfxId { get; private set; }
@@ -2207,6 +2232,7 @@ public partial class StageScene : Node3D
             {
                 ApplyStageFog(false, 0, 0, 0, 0);
             }
+            ApplyStageBlock1ScreenTint(CurrentStageEnvironment);
         }
 
         DirectionalLight3D? stageSun = _field.GetNodeOrNull<DirectionalLight3D>("FilgaiaStageSun");
@@ -3498,42 +3524,90 @@ public partial class StageScene : Node3D
         PlaySfxClip(_content.ResolveRetailSfxClip(sfxId));
     }
 
-    /// <summary>Most recent spatial chest-scan readout produced by Jet's Detector (<see cref="Wild3Tool.Detector"/>).</summary>
+    /// <summary>Most recent spatial chest-scan readout produced by Jet's Radar (<see cref="Wild3Tool.Detector"/>, <c>0x002D6478[4]</c>).</summary>
     public string LastDetectorPingSummary { get; private set; } = "";
 
-    /// <summary>Uses the active lead character's equipped Wild Arms 3 field Tool (all 12 retail Drifter Tools).</summary>
+    /// <summary>Most recent feedback line produced by <see cref="UseFieldTool"/>.</summary>
+    public string LastToolFeedback => _toolFeedback;
+
+    /// <summary>True when the most recent <see cref="UseFieldTool"/> call with Gallows's Kramer Dolls attracted a random encounter.</summary>
+    public bool LastKramerDollsAttractedEncounter { get; private set; }
+
+    /// <summary>Finds a remote non-walk interactable actor along the player's facing ray for Gallows's Steady Doll (<c>0x002D6478[10]</c>).</summary>
+    private Wild3EventPoint? FindSteadyDollRemoteTarget()
+    {
+        if (_eventImage is not { } image || _eventPoints.Count == 0 || _field is null || !_field.Actors.TryGetValue("0", out Node3D? player))
+            return null;
+        float px = player.Position.X, pz = -player.Position.Z;
+        float yaw = player.Rotation.Y;
+        float fx = MathF.Sin(yaw), fz = -MathF.Cos(yaw);
+        Wild3EventPoint? best = null;
+        float bestDist = float.MaxValue;
+        foreach (Wild3EventPoint pt in _eventPoints)
+        {
+            if (pt.Entry <= 0 || pt.Entry >= image.EventEntries.Count || pt.Entry >= image.ActorDefinitions.Count) continue;
+            Wild3StageActorDef def = image.ActorDefinitions[pt.Entry];
+            if (def.StartsOnContact) continue;
+            if (!pt.IsHitByRay(px, pz, fx, fz, 500f, 110f, out float distSq)) continue;
+            if (distSq < bestDist) { bestDist = distSq; best = pt; }
+        }
+        return best;
+    }
+
+    /// <summary>Triggers an immediate retail random encounter warning via Gallows's Kramer Dolls (<c>0x002D6478[11]</c>: "The band's boisterous performance attracts monsters.").</summary>
+    private bool TriggerKramerDollsEncounter()
+    {
+        if (FieldEventRunning || _encounterWarningActive) return false;
+        Wild3EncounterInitiative rolledInit = RollEncounterInitiative();
+        int drawn = DrawEncounterFormation(rolledInit);
+        if (drawn < 0) return false;
+        _encounterInitiative = rolledInit;
+        _encounterFormation = drawn;
+        _encounterWarningActive = true;
+        _encounterWarningTimer = 2.5f;
+        LastEncounterSfxId = Wild3Executable.EncounterWarningSfxId;
+        PlaySfxClip(_content.ResolveRetailSfxClip(Wild3Executable.EncounterWarningSfxId));
+        return true;
+    }
+
+    /// <summary>Uses the active lead character's equipped Wild Arms 3 field Tool (all 12 retail Drifter Tools from <c>SCUS_972.03 0x002D6478</c>).</summary>
     public Wild3Tool UseFieldTool()
     {
         Wild3Tool tool = _content.World.ActiveTool;
         int retailToolId = Wild3World.ToRetailToolId(tool);
+        string toolName = Wild3World.ResolveRetailToolName(tool, _content.Executable);
         int idx = _content.World.ActiveLeaderIndex;
         string leader = idx >= 0 && idx < _content.World.Party.Count ? _content.World.Party[idx].Name : "Virginia";
-        _toolFeedback = tool switch
+        LastKramerDollsAttractedEncounter = false;
+        _toolFeedback = retailToolId switch
         {
-            Wild3Tool.Tindercrest => $"{leader} ignites Tindercrest!",
-            Wild3Tool.GaleCrest => $"{leader} unleashes Gale Crest!",
-            Wild3Tool.ChangeCrest => $"{leader} activates Change Crest!",
-            Wild3Tool.Boomerang => $"{leader} throws Boomerang!",
-            Wild3Tool.Accelerator => $"{leader} engages Accelerator (1.8x Speed)!",
-            Wild3Tool.Detector => $"{leader} pulses Detector ({318 - _content.World.OpenedChestCount} Filgaia chests unopened)!",
-            Wild3Tool.Bombs => $"{leader} places Bombs!",
-            Wild3Tool.MightyGloves => $"{leader} braces Mighty Gloves!",
-            Wild3Tool.Lighter => $"{leader} sparks Lighter!",
-            Wild3Tool.Freezer => $"{leader} casts Freezer!",
-            Wild3Tool.SteadyDoll => $"{leader} douses with Steady Doll ({_content.World.DiscoveredLandmarkCount}/8 landmarks)!",
-            Wild3Tool.KramerDolls => $"{leader} chimes Kramer Dolls!",
-            _ => $"{leader} scans with Radar!",
+            0 => $"{leader} throws {toolName}!",
+            1 => $"{leader} dashes with {toolName}!",
+            2 => $"{leader} channels {toolName}!",
+            3 => $"{leader} throws {toolName}!",
+            4 => $"{leader} pulses {toolName} ({318 - _content.World.OpenedChestCount} Filgaia chests unopened)!",
+            5 => $"{leader} dashes with {toolName}!",
+            6 => $"{leader} places a {toolName}!",
+            7 => $"{leader} braces {toolName}!",
+            8 => $"{leader} fires {toolName}!",
+            9 => $"{leader} casts {toolName}!",
+            10 => $"{leader} deploys {toolName}!",
+            11 => $"{leader} plays {toolName}!",
+            _ => $"{leader} uses {toolName}!",
         };
-        if (tool == Wild3Tool.Detector && _eventImage is { } detImg && _field is not null && _field.Actors.TryGetValue("0", out Node3D? detPlayer))
+        if ((tool == Wild3Tool.Detector || tool == Wild3Tool.Radar) && _eventImage is { } detImg && _field is not null && _field.Actors.TryGetValue("0", out Node3D? detPlayer))
         {
             float px = detPlayer.Position.X, pz = -detPlayer.Position.Z;
             int roomUnopened = 0;
+            int roomHiddenLocks = 0;
             float bestDistSq = float.MaxValue;
             float bestDx = 0f, bestDz = 0f;
             foreach (Wild3EventPoint pt in _eventPoints)
             {
                 if (pt.Entry <= 0 || pt.Entry >= detImg.ActorDefinitions.Count) continue;
                 Wild3StageActorDef def = detImg.ActorDefinitions[pt.Entry];
+                if (def.AcceptsKeyItem && !(def.Flag1 >= 0 && def.Flag1 < _content.World.ValueCount && _content.World[def.Flag1] != 0))
+                    roomHiddenLocks++;
                 if (!def.IsChest) continue;
                 if (def.Flag1 >= 0 && def.Flag1 < _content.World.ValueCount && _content.World[def.Flag1] != 0) continue;
                 roomUnopened++;
@@ -3546,18 +3620,39 @@ public partial class StageScene : Node3D
                 string[] dirs = ["E", "NE", "N", "NW", "W", "SW", "S", "SE"];
                 int oct = ((int)MathF.Round(MathF.Atan2(-bestDz, bestDx) / (MathF.PI / 4f)) % 8 + 8) % 8;
                 int dist = (int)MathF.Round(MathF.Sqrt(bestDistSq));
-                LastDetectorPingSummary = $"Detector: {roomUnopened} chest(s) here — nearest {dist}u {dirs[oct]}!";
+                string lockNote = roomHiddenLocks > 0 ? $" · {roomHiddenLocks} sealed target(s)" : "";
+                LastDetectorPingSummary = $"{toolName}: {roomUnopened} chest(s) here — nearest {dist}u {dirs[oct]}!{lockNote}";
+            }
+            else if (roomHiddenLocks > 0)
+            {
+                LastDetectorPingSummary = $"{toolName}: {roomHiddenLocks} sealed target(s) detected here ({318 - _content.World.OpenedChestCount} chests across Filgaia).";
             }
             else
             {
-                LastDetectorPingSummary = $"Detector: no unopened chests in this area ({318 - _content.World.OpenedChestCount} across Filgaia).";
+                LastDetectorPingSummary = $"{toolName}: no unopened chests in this area ({318 - _content.World.OpenedChestCount} across Filgaia).";
             }
             _toolFeedback = LastDetectorPingSummary;
         }
-        if (tool == Wild3Tool.Accelerator) _acceleratorTimer = 5.0f;
+        if (tool == Wild3Tool.Accelerator)
+        {
+            _acceleratorTimer = 5.0f;
+            if (!FieldEventRunning && _field is not null && _field.Actors.TryGetValue("0", out Node3D? dashPlayer))
+            {
+                float yaw = dashPlayer.Rotation.Y;
+                Vector3 fwd = new(MathF.Sin(yaw), 0f, MathF.Cos(yaw));
+                Vector3 cand = dashPlayer.Position + fwd * 65f;
+                if (_hasStaticRoomBounds) TryResolveRoomStep(dashPlayer.Position, cand, out cand);
+                else if (InOverworld) TryResolveOverworldStep(dashPlayer.Position, cand, out cand, out _);
+                dashPlayer.Position = cand;
+            }
+        }
+        else if (tool == Wild3Tool.GaleCrest)
+        {
+            _acceleratorTimer = MathF.Max(_acceleratorTimer, 2.5f);
+        }
         if (StageSlice >= 0) _content.World.DiscoverLocation(StageSlice % 64);
         LastFieldToolHitEntry = -1;
-        if (!InOverworld && !FieldEventRunning && tool != Wild3Tool.Radar)
+        if (!InOverworld && !FieldEventRunning && tool != Wild3Tool.Radar && tool != Wild3Tool.Detector)
         {
             int dispatchAction = retailToolId;
             Wild3EventPoint? hit = FindToolTargetPoint(retailToolId);
@@ -3566,12 +3661,31 @@ public partial class StageScene : Node3D
                 hit = FindToolTargetPoint(100);
                 if (hit is not null) dispatchAction = 100;
             }
+            if (hit is null && tool == Wild3Tool.SteadyDoll)
+            {
+                hit = FindSteadyDollRemoteTarget();
+                if (hit is not null) dispatchAction = Wild3EventVm.TriggerInteractionAction;
+            }
             if (hit is { } target)
             {
                 LastFieldToolHitEntry = target.Entry;
+                int sliceBefore = StageSlice;
                 RunEvent(target.Entry, dispatchAction);
+                // Grappling Hook (#8, EventFlags & 0x0010): zip player toward the struck anchor if the script did not warp rooms.
+                if (retailToolId == 8 && StageSlice == sliceBefore && _field is not null && _field.Actors.TryGetValue("0", out Node3D? grapPlayer))
+                {
+                    Vector3 anchor = new(target.X, grapPlayer.Position.Y, -target.Z);
+                    if (_hasStaticRoomBounds) TryResolveRoomStep(grapPlayer.Position, anchor, out anchor);
+                    grapPlayer.Position = anchor;
+                }
                 _toolFeedback += $" [Hit #{target.Entry}]";
             }
+        }
+        // SCUS_972.03 0x002D6534[11]: Kramer Dolls attracts monsters when no sonic-wave event was triggered.
+        if (tool == Wild3Tool.KramerDolls && LastFieldToolHitEntry < 0 && TriggerKramerDollsEncounter())
+        {
+            LastKramerDollsAttractedEncounter = true;
+            _toolFeedback = $"{leader} plays {toolName} — monsters are drawn to the music!";
         }
         _toolFeedbackTimer = 2.0f;
         SpawnFieldToolEffect(tool);
@@ -4673,6 +4787,17 @@ public partial class StageScene : Node3D
                 return found;
             }
         }
+        if (_content.World.HasItemScope)
+        {
+            _content.World.SetItemCount(Wild3ItemIds.HealBerry, _content.World.GetItemCount(Wild3ItemIds.HealBerry) + 1);
+            _campStatus = "ITEM SCOPE PING: Found hidden Heal Berry on Filgaia!";
+            _toolFeedback = _campStatus;
+            _toolFeedbackTimer = 2.0f;
+            SpawnFieldToolEffect(Wild3Tool.Radar);
+            PlayRetailUiSfx(Wild3Executable.DiscoveryFanfareSfxId);
+            RefreshEcnHud();
+            return "Heal Berry";
+        }
         _campStatus = "RADAR PING: All Filgaia landmarks discovered.";
         RefreshEcnHud();
         return "";
@@ -4982,14 +5107,60 @@ public partial class StageScene : Node3D
         }
         int itemId = held[Math.Clamp(_campItemMenuCursor, 0, held.Count - 1)];
         if (itemId == Wild3ItemIds.Duplicator) return UseCampDuplicator();
+        if (itemId == Wild3ItemIds.GimelCoin) return UseCampSaveCoin(relicCoin: false);
+        if (itemId == Wild3ItemIds.RelicCoin) return UseCampSaveCoin(relicCoin: true);
         if (itemId == Wild3ItemIds.ExodusOrb) return UseCampExodusOrb();
         if (itemId == Wild3ItemIds.TeleportOrb) return UseCampTeleportOrb();
+        if (itemId == Wild3ItemIds.CallWhistle) return UseCampCallWhistle();
+        if (itemId == Wild3ItemIds.WarpStar) return UseCampWarpStar();
+        if (itemId == Wild3ItemIds.Tracker)
+        {
+            _campStatus = _content.World.FormatTrackerRouteSummary();
+            PlayRetailUiSfx(Wild3Executable.UiConfirmSfxId);
+            RefreshCampMenu();
+            return true;
+        }
+        if (itemId == Wild3ItemIds.WorldScreen || itemId == Wild3ItemIds.MapScope)
+        {
+            PlayRetailUiSfx(Wild3Executable.UiConfirmSfxId);
+            if (!WorldMapOpen) ToggleWorldMap();
+            return true;
+        }
         int li = Math.Clamp(_content.World.ActiveLeaderIndex, 0, Math.Max(0, _content.World.Party.Count - 1));
         bool ok = _content.World.UseItemOutOfBattle(itemId, li, out string msg);
+        if (!ok && !InOverworld && !FieldEventRunning && FindKeyItemTargetPoint() is not null)
+        {
+            if (CampMenuOpen) ToggleCampMenu();
+            if (UseFieldKeyItem(itemId))
+            {
+                PlayRetailUiSfx(Wild3Executable.UiConfirmSfxId);
+                return true;
+            }
+        }
         _campStatus = msg;
         PlayRetailUiSfx(ok ? Wild3Executable.UiConfirmSfxId : Wild3Executable.UiErrorSfxId);
         RefreshCampMenu();
         return ok;
+    }
+
+    /// <summary>Uses a retail Gimel Coin (#24, consumable) or Relic Coin (#25, infinite) from Field Camp to save anywhere (<c>SCUS_972.03 0x002DFB88[24..25]</c>).</summary>
+    public bool UseCampSaveCoin(bool relicCoin)
+    {
+        if (!_content.World.UseFieldSaveCoin(relicCoin))
+        {
+            _campStatus = relicCoin ? "No Relic Coin held." : "No Gimel Coin held.";
+            PlayRetailUiSfx(Wild3Executable.UiErrorSfxId);
+            RefreshCampMenu();
+            return false;
+        }
+        _content.World.StageModule = Stage?.Index ?? _content.World.StageModule;
+        _content.World.MapSlice = StageSlice >= 0 ? StageSlice : _content.World.MapSlice;
+        _content.SaveCampaign(_campSaveSlot);
+        string coinName = relicCoin ? "Relic Coin" : "Gimel Coin";
+        _campStatus = $"{coinName}: Campaign saved to Slot {_campSaveSlot + 1}!";
+        PlayRetailUiSfx(Wild3Executable.RecoverySaveSfxId);
+        RefreshCampMenu();
+        return true;
     }
 
     /// <summary>True while Camp Page 0's interactive retail Formation Manager (<c>SCUS_972.03 0x002E35B0 / 0x002E4288</c>) is open.</summary>
@@ -5450,6 +5621,60 @@ public partial class StageScene : Node3D
         return refunded;
     }
 
+    /// <summary>Uses a held retail <c>#32 Call Whistle</c> on the Filgaia Overworld to summon &amp; mount Horse.</summary>
+    public bool UseCampCallWhistle()
+    {
+        if (!InOverworld)
+        {
+            _campStatus = "Call Whistle can only be used on the Filgaia Overworld.";
+            PlayRetailUiSfx(Wild3Executable.UiErrorSfxId);
+            RefreshCampMenu();
+            return false;
+        }
+        if (!_content.World.UseCallWhistle())
+        {
+            _campStatus = _content.World.ActiveTransport == Wild3Transport.Horse
+                ? "Already riding Horse."
+                : "Cannot use Call Whistle (need Call Whistle and unlocked Horse).";
+            PlayRetailUiSfx(Wild3Executable.UiErrorSfxId);
+            RefreshCampMenu();
+            return false;
+        }
+        PlayRetailUiSfx(Wild3Executable.UiConfirmSfxId);
+        _campStatus = "Call Whistle sounded! Mounted Horse!";
+        if (_campPanel is not null) _campPanel.Visible = false;
+        RefreshEcnHud();
+        return true;
+    }
+
+    /// <summary>Uses a held retail <c>#106 Warp Star</c> to fast-travel to unlocked Filgaia Train Station <paramref name="stationIndex"/>.</summary>
+    public bool UseCampWarpStar(int stationIndex = -1)
+    {
+        if (_content.Executable is not { TrainStations.Count: > 0 } exe) return false;
+        int dest = stationIndex;
+        if (dest < 0)
+        {
+            for (int s = 0; s < Math.Min(5, exe.TrainStations.Count); s++)
+                if (_content.World.IsTrainStationUnlocked(exe, s)) { dest = s; break; }
+        }
+        if (dest < 0 || !_content.World.UseWarpStar(exe, dest, out Wild3TrainStationRecord station))
+        {
+            _campStatus = "No Warp Star held or no Train Station unlocked.";
+            PlayRetailUiSfx(Wild3Executable.UiErrorSfxId);
+            RefreshCampMenu();
+            return false;
+        }
+        PlayRetailUiSfx(Wild3Executable.UiConfirmSfxId);
+        _campStatus = $"Warp Star activated! Warping to {station.Name}...";
+        if (_campPanel is not null) _campPanel.Visible = false;
+        if (!InOverworld && _content.Interpreter is { Stages.Count: > 0 } interp)
+            Load(interp.Stages[0].Name, 0);
+        if (_field is not null && _field.Actors.TryGetValue("0", out Node3D? player))
+            player.Position = new Vector3(station.WorldX, player.Position.Y, station.WorldZ);
+        RefreshEcnHud();
+        return true;
+    }
+
     /// <summary>Uses a held Teleport Orb (item 28) to fast-travel directly to a Filgaia stage module.</summary>
     public bool UseCampTeleportOrb(int stageModuleIndex = 1)
     {
@@ -5463,7 +5688,10 @@ public partial class StageScene : Node3D
             return false;
         }
         PlayRetailUiSfx(Wild3Executable.UiConfirmSfxId);
-        _campStatus = $"Teleport Orb activated! Warping to {interp.Stages[clamped].Name}...";
+        string destName = interp.Stages[clamped].Name;
+        if (_content.StageTitles is { } tpTitles && tpTitles.TryGet(Wild3StageTitle.IdOf(destName), out string retailDest))
+            destName = retailDest;
+        _campStatus = $"Teleport Orb activated! Warping to {destName}...";
         if (_campPanel is not null) _campPanel.Visible = false;
         Load(interp.Stages[clamped].Name, 0);
         return true;
@@ -5514,7 +5742,7 @@ public partial class StageScene : Node3D
     {
         Wild3ExUnlock unlocked = _content.World.UnlockNextExExtra();
         _campStatus = unlocked != Wild3ExUnlock.None
-            ? $"EX File Unlocked: {unlocked} ({_content.World.UnlockedExCount}/8)!"
+            ? $"EX File Unlocked: {Wild3World.FormatExExtraLabel(unlocked, _content.Executable)} ({_content.World.UnlockedExCount}/8)!"
             : (_content.World.UnlockedExCount >= 8 ? "All 8 EX File extras are already unlocked!" : "Earn an EX File Key to unlock extras!");
         PlayRetailUiSfx(unlocked != Wild3ExUnlock.None ? Wild3Executable.UiConfirmSfxId : Wild3Executable.UiErrorSfxId);
         RefreshCampMenu();
@@ -7212,7 +7440,7 @@ public partial class StageScene : Node3D
                     }
                     bool sprintOnFoot = _content.World.ActiveTransport == Wild3Transport.Foot
                         && (Input.IsActionPressed("ps_square") || Input.IsKeyPressed(Key.Shift));
-                    float speed = 90f * _content.World.TransportSpeedMultiplier * (sprintOnFoot ? 1.45f : 1f);
+                    float speed = 90f * _content.World.TransportSpeedMultiplier * (sprintOnFoot ? 1.45f : 1f) * (_acceleratorTimer > 0f ? 1.8f : 1f);
                     Vector3 next = playerNode.Position + dir * speed * (float)delta;
                     if (_isDynamicVehicleStage)
                     {
@@ -9011,8 +9239,34 @@ public partial class StageScene : Node3D
                     }
                 }
             }
+            string sonarLine = "";
+            if (_content.World.HasSonarKit)
+            {
+                float bestHiddenDist = float.MaxValue;
+                string hiddenBearing = "";
+                for (int li = 0; li < FilgaiaLandmarks.Length; li++)
+                {
+                    if (_content.World.IsLocationDiscovered(li)) continue;
+                    if (_overworldLandmarksRoot?.GetNodeOrNull<Node3D>($"Landmark_{li}") is { } hlm)
+                    {
+                        float d = pPos.DistanceTo(hlm.Position);
+                        if (d < bestHiddenDist)
+                        {
+                            bestHiddenDist = d;
+                            Vector3 delta = hlm.Position - pPos;
+                            float bearDeg = (MathF.Atan2(delta.X, -delta.Z) * (180f / MathF.PI) % 360f + 360f) % 360f;
+                            hiddenBearing = CompassDirs[(int)MathF.Floor((bearDeg + 22.5f) / 45f) % 8];
+                        }
+                    }
+                }
+                if (bestHiddenDist < float.MaxValue)
+                    sonarLine = $"  Sonar: Hidden [{hiddenBearing} {(int)bestHiddenDist}m]";
+            }
+            string scopeTag = _content.World.HasMapScope ? $"  ({(int)pPos.X},{(int)pPos.Z})" : "";
+            string trackerTag = _content.World.HasTracker ? $"  Route:{_content.World.ExploredWorldMapCellCount}" : "";
+            string itemScopeTag = _content.World.HasItemScope ? "  [ItemScope]" : "";
             string mountTag = _content.World.ActiveTransport != Wild3Transport.Foot ? $" ({_content.World.ActiveTransport})" : "";
-            _compassLabel.Text = $"[{heading}] FILGAIA{mountTag}  Landmarks {found}/{FilgaiaLandmarks.Length}\nNearest: {nearest}";
+            _compassLabel.Text = $"[{heading}] FILGAIA{mountTag}  Landmarks {found}/{FilgaiaLandmarks.Length}{scopeTag}{trackerTag}{itemScopeTag}\nNearest: {nearest}{sonarLine}";
         }
         else
         {

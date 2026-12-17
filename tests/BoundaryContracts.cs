@@ -6435,6 +6435,60 @@ public partial class BoundaryContracts : Node
                     throw new InvalidOperationException($"#16 Lucky Shot should deal non-elemental damage to Light-Absorb enemy: dmg={luckyDmg} hp={lightAbsorbEnemy.Hp}");
             }
 
+            // Retail Explorer Key Items (#29..#33, #36, #106) & Battle/Mystic #16 Tiny Flower.
+            {
+                var wExp = new Wild3World(256);
+                wExp.Party.Add(new Wild3PartyMember("Virginia", 20, 1200, 60, 30, 50, 6) { Luck = Wild3Luck.Normal, Fp = 50 });
+                wExp.Party.Add(new Wild3PartyMember("Jet", 20, 1200, 60, 30, 50, 6) { Luck = Wild3Luck.Bad, Fp = 50 });
+                wExp.SetItemCount(Wild3ItemIds.Tracker, 1);
+                wExp.SetItemCount(Wild3ItemIds.MapScope, 1);
+                wExp.SetItemCount(Wild3ItemIds.WorldScreen, 1);
+                wExp.SetItemCount(Wild3ItemIds.ItemScope, 1);
+                wExp.SetItemCount(Wild3ItemIds.SonarKit, 1);
+                if (!wExp.HasTracker || !wExp.HasMapScope || !wExp.HasWorldScreen || !wExp.HasItemScope || !wExp.HasSonarKit)
+                    throw new InvalidOperationException("Explorer key item flags did not reflect inventory.");
+                wExp.SetItemCount(Wild3ItemIds.CallWhistle, 1);
+                if (wExp.UseCallWhistle())
+                    throw new InvalidOperationException("Call Whistle must fail when Horse is not unlocked.");
+                wExp.UnlockTransport(Wild3Transport.Horse);
+                if (!wExp.UseCallWhistle() || wExp.ActiveTransport != Wild3Transport.Horse || wExp.GetItemCount(Wild3ItemIds.CallWhistle) != 0)
+                    throw new InvalidOperationException("Call Whistle did not mount Horse and consume 1 whistle.");
+
+                // Battle #16 Tiny Flower single-target and Mystic party-wide Luck boost
+                wExp.SetItemCount(Wild3ItemIds.TinyFlower, 2);
+                var bTf = new Wild3Battle(1, wExp, [new Wild3Enemy("Dummy", 2000, 10, 10, 0, 0)], randomSeed: 16);
+                wExp.Party[0].Fp = 50;
+                if (!Wild3Battle.IsMysticItem(Wild3ItemIds.TinyFlower))
+                    throw new InvalidOperationException("TinyFlower must be a valid Mystic item.");
+                if (!bTf.PartyUseTinyFlower(0, 1) || wExp.Party[1].Luck != Wild3Luck.Normal || wExp.GetItemCount(Wild3ItemIds.TinyFlower) != 1)
+                    throw new InvalidOperationException($"PartyUseTinyFlower failed: luck={wExp.Party[1].Luck} qty={wExp.GetItemCount(Wild3ItemIds.TinyFlower)}");
+                int boosted = bTf.PartyMystic(0, Wild3ItemIds.TinyFlower);
+                if (boosted != 2 || wExp.Party[0].Luck != Wild3Luck.Good || wExp.Party[1].Luck != Wild3Luck.Good || wExp.GetItemCount(Wild3ItemIds.TinyFlower) != 0)
+                    throw new InvalidOperationException($"Mystic TinyFlower failed: boosted={boosted} l0={wExp.Party[0].Luck} l1={wExp.Party[1].Luck}");
+            }
+
+
+            // Retail Field Item IDs (Tracker #29, Map Scope #30, Name Tag #35, Ark Scepter #128), Gimel/Relic Coin field saves, & Tracker route readout.
+            {
+                if (Wild3ItemIds.Tracker != 29 || Wild3ItemIds.MapScope != 30 || Wild3ItemIds.NameTag != 35 || Wild3ItemIds.ArkScepter != 128)
+                    throw new InvalidOperationException("Retail Wild3ItemIds constants mismatch.");
+                var wFld = new Wild3World(256);
+                if (wFld.UseFieldSaveCoin(relicCoin: false) || wFld.UseFieldSaveCoin(relicCoin: true))
+                    throw new InvalidOperationException("UseFieldSaveCoin must fail when no coin is held.");
+                wFld.SetItemCount(Wild3ItemIds.GimelCoin, 2);
+                if (!wFld.UseFieldSaveCoin(relicCoin: false) || wFld.GetItemCount(Wild3ItemIds.GimelCoin) != 1)
+                    throw new InvalidOperationException("Gimel Coin field save must consume 1 coin.");
+                wFld.SetItemCount(Wild3ItemIds.RelicCoin, 1);
+                if (!wFld.UseFieldSaveCoin(relicCoin: true) || !wFld.UseFieldSaveCoin(relicCoin: true) || wFld.GetItemCount(Wild3ItemIds.RelicCoin) != 1)
+                    throw new InvalidOperationException("Relic Coin field save must be reusable without consumption.");
+                wFld.MarkWorldMapCellExplored(0);
+                wFld.MarkWorldMapCellExplored(1);
+                string tr = wFld.FormatTrackerRouteSummary();
+                if (!tr.Contains("Tracker: Filgaia", StringComparison.Ordinal) || !tr.Contains("2/4096", StringComparison.Ordinal))
+                    throw new InvalidOperationException($"FormatTrackerRouteSummary mismatch: '{tr}'.");
+            }
+
+
             GD.Print("BOUNDARY_CONTRACTS_OK: the script libraries name no engine type; the interpreter runs, budgets, calls and faults with the script address; the scanner lists the opcodes a program uses");
             GetTree().Quit(0);
         }

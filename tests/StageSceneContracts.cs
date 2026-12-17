@@ -3997,7 +3997,7 @@ public partial class StageSceneContracts : Node
                 rc.World.ActiveLeaderIndex = Math.Max(0, jetIdx);
                 for (int tries = 0; tries < 3 && rc.World.ActiveTool != Wild3Tool.Detector; tries++) rc.World.CycleActiveTool(1);
                 uiTabScene.UseFieldTool();
-                if (uiTabScene.LastFieldToolSfxId != 0x401C || !uiTabScene.LastDetectorPingSummary.StartsWith("Detector:", StringComparison.Ordinal))
+                if (uiTabScene.LastFieldToolSfxId != 0x401C || !uiTabScene.LastDetectorPingSummary.StartsWith("Radar:", StringComparison.Ordinal))
                     throw new InvalidOperationException($"Jet Detector failed retail SFX/chest scan (tool={rc.World.ActiveTool}, leader={rc.World.ActiveLeaderIndex}): sfx=0x{uiTabScene.LastFieldToolSfxId:X4} summary='{uiTabScene.LastDetectorPingSummary}'.");
                 // Camp System toggles & leader cycle emit retail SYS[12] UI SFX (0x8001/0x8004)
                 uiTabScene.CycleFieldLeader(1);
@@ -4938,7 +4938,61 @@ public partial class StageSceneContracts : Node
                     throw new InvalidOperationException($"Camp Item Inventory missing retail 0x002E2360[0] help: {exScene.CampMenuText}");
                 if (!exScene.UseSelectedCampItem() || rcVeh.World.Party[0].Hp <= hpBeforeItem)
                     throw new InvalidOperationException($"Camp Item Inventory UseSelectedCampItem did not heal active leader: {exScene.CampMenuText}");
-                exScene.CloseCampItemInventory();
+
+                // Retail Field Save Coins (Gimel Coin #24 consumable, Relic Coin #25 infinite), Tracker (#29), and Map Scope (#30)
+                rcVeh.World.SetItemCount(Wild3ItemIds.GimelCoin, 2);
+                int savesBefore = rcVeh.World.SaveCount;
+                if (!exScene.UseCampSaveCoin(relicCoin: false) || rcVeh.World.GetItemCount(Wild3ItemIds.GimelCoin) != 1
+                    || rcVeh.World.SaveCount != savesBefore + 1 || exScene.LastUiSfxId != Wild3Executable.RecoverySaveSfxId)
+                    throw new InvalidOperationException($"Gimel Coin field save failed: count={rcVeh.World.GetItemCount(Wild3ItemIds.GimelCoin)} saves={rcVeh.World.SaveCount} sfx=0x{exScene.LastUiSfxId:X4}");
+                rcVeh.World.SetItemCount(Wild3ItemIds.RelicCoin, 1);
+                if (!exScene.UseCampSaveCoin(relicCoin: true) || rcVeh.World.GetItemCount(Wild3ItemIds.RelicCoin) != 1
+                    || rcVeh.World.SaveCount != savesBefore + 2)
+                    throw new InvalidOperationException($"Relic Coin infinite field save failed: count={rcVeh.World.GetItemCount(Wild3ItemIds.RelicCoin)} saves={rcVeh.World.SaveCount}");
+                // UseSelectedCampItem -> Tracker (#29) and Map Scope (#30)
+                rcVeh.World.SetItemCount(Wild3ItemIds.Tracker, 1);
+                rcVeh.World.SetItemCount(Wild3ItemIds.MapScope, 1);
+                var heldCheck = rcVeh.World.GetSortedHeldItemIds(rcVeh.Catalog?.ItemNames.Count ?? 256, rcVeh.Executable?.ItemRecords);
+                int trIdx = heldCheck.IndexOf(Wild3ItemIds.Tracker);
+                if (trIdx >= 0)
+                {
+                    exScene.MoveCampItemCursor(trIdx - exScene.CampItemMenuCursor);
+                    if (!exScene.UseSelectedCampItem() || !exScene.CampMenuText.Contains("Tracker: Filgaia", StringComparison.Ordinal))
+                        throw new InvalidOperationException($"UseSelectedCampItem(Tracker) did not show route summary: {exScene.CampMenuText}");
+                }
+                int msIdx = heldCheck.IndexOf(Wild3ItemIds.MapScope);
+                if (msIdx >= 0)
+                {
+                    exScene.MoveCampItemCursor(msIdx - exScene.CampItemMenuCursor);
+                    if (!exScene.UseSelectedCampItem() || !exScene.WorldMapOpen)
+                        throw new InvalidOperationException("UseSelectedCampItem(Map Scope) did not open Filgaia World Map.");
+                    exScene.ToggleWorldMap();
+                }
+                if (exScene.CampMenuOpen) exScene.CloseCampItemInventory();
+
+                // Retail 12 Field Tool names & mechanics: Grappling Hook (zero "Lighter"), Radical Sneakers, Steady Doll, & Kramer Dolls encounter attraction
+                exScene.Load("d01.bin", 8);
+                if (rcVeh.Catalog is { } toolCat && rcVeh.World.Party.Count < 4) rcVeh.World.ConvergeFullParty(toolCat);
+                rcVeh.World.SetActiveLeaderByDrifterId(2, false); // Clive
+                rcVeh.World.SetActiveToolSlot(2, 2); // Grappling Hook (#8)
+                exScene.UseFieldTool();
+                if (!exScene.LastToolFeedback.Contains("Grappling Hook", StringComparison.Ordinal) || exScene.LastToolFeedback.Contains("Lighter", StringComparison.Ordinal))
+                    throw new InvalidOperationException($"Clive Grappling Hook feedback mismatch: '{exScene.LastToolFeedback}'");
+                rcVeh.World.SetActiveLeaderByDrifterId(1, false); // Jet
+                rcVeh.World.SetActiveToolSlot(1, 1); // Radical Sneakers (#5)
+                exScene.UseFieldTool();
+                if (!exScene.AcceleratorActive || !exScene.LastToolFeedback.Contains("Radical Sneakers", StringComparison.Ordinal))
+                    throw new InvalidOperationException($"Jet Radical Sneakers feedback/burst mismatch: active={exScene.AcceleratorActive} fb='{exScene.LastToolFeedback}'");
+                rcVeh.World.SetActiveLeaderByDrifterId(3, false); // Gallows
+                rcVeh.World.SetActiveToolSlot(3, 1); // Steady Doll (#10)
+                exScene.UseFieldTool();
+                if (!exScene.LastToolFeedback.Contains("Steady Doll", StringComparison.Ordinal) || exScene.LastToolFeedback.Contains("landmarks", StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidOperationException($"Gallows Steady Doll feedback mismatch: '{exScene.LastToolFeedback}'");
+                rcVeh.World.SetActiveToolSlot(3, 2); // Kramer Dolls (#11)
+                exScene.UseFieldTool();
+                if (!exScene.LastKramerDollsAttractedEncounter || !exScene.EncounterWarningActive || exScene.LastEncounterSfxId != Wild3Executable.EncounterWarningSfxId)
+                    throw new InvalidOperationException($"Gallows Kramer Dolls did not attract a live random encounter in d01.bin: attracted={exScene.LastKramerDollsAttractedEncounter} warn={exScene.EncounterWarningActive} sfx=0x{exScene.LastEncounterSfxId:X4}");
+                rcVeh.World.SetActiveLeaderByDrifterId(0, false);
 
                 // Interactive Camp Page 0 Formation Manager (0x002E35B0 / 0x002E4288 / 0x002E2360[9])
                 rcVeh.World.UnlockTransport(Wild3Transport.Sandcraft);
@@ -5318,6 +5372,28 @@ public partial class StageSceneContracts : Node
                         for (int r = 0; r < 3; r++) lombLive.ExecuteEndOfRoundMonsterMechanics();
                         if (lombLive.Enemies[0].Airborne)
                             throw new InvalidOperationException("Live F#88 Lombardia did not land on round 10.");
+                    }
+                    // Live StageScene Explorer items (#32 Call Whistle, #106 Warp Star, #33 Item Scope, #29 Tracker, #30 Map Scope, #36 Sonar Kit)
+                    if (rcVeh.Executable is { TrainStations.Count: > 0 } exeWs)
+                    {
+                        int stFlag = exeWs.TrainStations[0].UnlockFlag;
+                        int prevStFlag = rcVeh.World[stFlag];
+                        rcVeh.World[stFlag] = 1;
+                        rcVeh.World.SetItemCount(Wild3ItemIds.WarpStar, 1);
+                        if (!exScene.UseCampWarpStar(0) || rcVeh.World.LastWarpStarStationId != 0 || rcVeh.World.GetItemCount(Wild3ItemIds.WarpStar) != 0)
+                            throw new InvalidOperationException($"Live UseCampWarpStar(0) failed: last={rcVeh.World.LastWarpStarStationId} qty={rcVeh.World.GetItemCount(Wild3ItemIds.WarpStar)}");
+                        rcVeh.World[stFlag] = prevStFlag;
+                        rcVeh.World.UnlockTransport(Wild3Transport.Horse);
+                        rcVeh.World.SetTransport(Wild3Transport.Foot);
+                        rcVeh.World.SetItemCount(Wild3ItemIds.CallWhistle, 1);
+                        if (!exScene.UseCampCallWhistle() || rcVeh.World.ActiveTransport != Wild3Transport.Horse)
+                            throw new InvalidOperationException($"Live UseCampCallWhistle failed: transport={rcVeh.World.ActiveTransport}");
+                        rcVeh.World.SetTransport(Wild3Transport.Foot);
+                        rcVeh.World.SetItemCount(Wild3ItemIds.MapScope, 1);
+                        rcVeh.World.SetItemCount(Wild3ItemIds.Tracker, 1);
+                        rcVeh.World.SetItemCount(Wild3ItemIds.SonarKit, 1);
+                        rcVeh.World.SetItemCount(Wild3ItemIds.ItemScope, 1);
+                        exScene.PingFilgaiaSearch();
                     }
                 qBattle.QueueFree();
 
