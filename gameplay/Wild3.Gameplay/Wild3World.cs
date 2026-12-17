@@ -3965,10 +3965,20 @@ public sealed class Wild3World(int valueCount)
     /// <summary>Returns the currently selected tool slot (0..2) for Drifter <paramref name="memberIndex"/>.</summary>
     public int GetActiveToolSlot(int memberIndex) => _activeToolSlots[Math.Clamp(memberIndex, 0, 3)];
 
+    /// <summary>Equips tool slot <paramref name="toolSlot"/> (<c>0..2</c>) for Drifter <paramref name="drifterIndex"/> (<c>0..3</c>).</summary>
+    public Wild3Tool SetActiveToolSlot(int drifterIndex, int toolSlot)
+    {
+        int idx = Math.Clamp(drifterIndex, 0, 3);
+        int slot = ((toolSlot % 3) + 3) % 3;
+        _activeToolSlots[idx] = slot;
+        return ResolveMemberTools(idx)[slot];
+    }
+
     /// <summary>Cycles the active lead Drifter's equipped field Tool across their 3 retail Tools.</summary>
     public Wild3Tool CycleActiveTool(int delta = 1)
     {
-        int idx = Math.Clamp(ActiveLeaderIndex, 0, 3);
+        int drifter = ActiveLeaderDrifterId;
+        int idx = drifter is >= 0 and < 4 ? drifter : Math.Clamp(ActiveLeaderIndex, 0, 3);
         _activeToolSlots[idx] = ((_activeToolSlots[idx] + delta) % 3 + 3) % 3;
         return ActiveTool;
     }

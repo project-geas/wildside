@@ -5251,7 +5251,9 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                     string vName = _content.Catalog is { SkillNames: { } vSn } && vAid < vSn.Count && vSn[vAid].Length > 0
                         ? vSn[vAid] : $"Vehicle Action #{vAid}";
                     int vFp = battle.GetActionRecord(vAid)?.FpMin ?? 0;
-                    string fpTag = vAid == 117 ? " [ALL FP]" : (vFp > 0 ? $" [{vFp} FP]" : "");
+                    string fpCostLbl = _content.Executable is { ForceAbilityMenuLabels.Count: > 2 } && _content.Executable.ForceAbilityMenuLabels[1].Length > 0 ? _content.Executable.ForceAbilityMenuLabels[1] : "FP Cost";
+                    string fpAllLbl = _content.Executable is { ForceAbilityMenuLabels.Count: > 2 } && _content.Executable.ForceAbilityMenuLabels[2].Length > 0 ? _content.Executable.ForceAbilityMenuLabels[2] : "All";
+                    string fpTag = vAid == 117 ? $" [{fpCostLbl}: {fpAllLbl}]" : (vFp > 0 ? $" [{vFp} FP]" : "");
                     _subMenuItems.Add(new SubMenuEntry($"{vName}{fpTag}", Wild3BattleCommandKind.VehicleAction, vAid, false, RetailVehicleActionDescription(vAid, vName)));
                 }
                 _subMenuItems.Add(new SubMenuEntry("Full Guard [25 FP]", Wild3BattleCommandKind.FullGuard, 25, false,
@@ -5299,7 +5301,9 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                         int mId = actor.GetMediumSlot(slot);
                         if (mId < 0) continue;
                         string gName = _content.Catalog is { } cat && mId < cat.GuardianNames.Count ? cat.GuardianNames[mId] : $"Guardian #{mId}";
-                        _subMenuItems.Add(new SubMenuEntry($"Summon {gName} [ALL FP]", Wild3BattleCommandKind.Summon, slot, false, summonHint));
+                        string sFpCostLbl = _content.Executable is { ForceAbilityMenuLabels.Count: > 2 } && _content.Executable.ForceAbilityMenuLabels[1].Length > 0 ? _content.Executable.ForceAbilityMenuLabels[1] : "FP Cost";
+                        string sFpAllLbl = _content.Executable is { ForceAbilityMenuLabels.Count: > 2 } && _content.Executable.ForceAbilityMenuLabels[2].Length > 0 ? _content.Executable.ForceAbilityMenuLabels[2] : "All";
+                        _subMenuItems.Add(new SubMenuEntry($"Summon {gName} [{sFpCostLbl}: {sFpAllLbl}]", Wild3BattleCommandKind.Summon, slot, false, summonHint));
                     }
                 }
                 if (actor.Bullets == 0 && actor.Fp >= 100)

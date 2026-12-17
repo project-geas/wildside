@@ -890,6 +890,8 @@ public partial class StageScene : Node3D
     private int _campItemMoveSource = -1;
     private bool _campFormationOpen;
     private int _campFormationCursor;
+    private bool _campForceToolsOpen;
+    private int _campForceToolsCursor;
     private byte[]? _draftControllerBindings;
     private bool _draftControllerCustomize;
     private int _draftScreenOffsetX;
@@ -3579,6 +3581,7 @@ public partial class StageScene : Node3D
         _campItemMenuOpen = false;
         _campItemMoveSource = -1;
         _campFormationOpen = false;
+        _campForceToolsOpen = false;
         if (!_campPanel.Visible) { _campStatus = ""; PlayRetailUiSfx(Wild3Executable.UiCancelSfxId); return; }
         ApplyFieldScreenOffset();
         PlayRetailUiSfx(Wild3Executable.UiWindowOpenSfxId);
@@ -3774,6 +3777,7 @@ public partial class StageScene : Node3D
         int idx = Math.Clamp(_content.World.ActiveLeaderIndex, 0, Math.Max(0, _content.World.Party.Count - 1));
         bool ok = _content.World.LearnPersonalSkill(idx, skill, _content.Executable?.PersonalSkills);
         _campStatus = ok ? $"Learned Personal Skill: {skill}!" : "No PS Points available.";
+        PlayRetailUiSfx(ok ? Wild3Executable.UiConfirmSfxId : Wild3Executable.UiErrorSfxId);
         RefreshCampMenu();
         return ok;
     }
@@ -3786,6 +3790,7 @@ public partial class StageScene : Node3D
         if (harvested > 0)
         {
             _campStatus = $"Harvested {harvested} Secret Garden plot(s) (x{yield} each)!";
+            PlayRetailUiSfx(Wild3Executable.UiConfirmSfxId);
             RefreshCampMenu();
             return harvested;
         }
@@ -3797,11 +3802,13 @@ public partial class StageScene : Node3D
             {
                 string seedName = _content.Catalog is { } c && plantedId < c.ItemNames.Count ? c.ItemNames[plantedId] : $"Item #{plantedId}";
                 _campStatus = $"Planted {seedName} in Secret Garden Plot {plot + 1}!";
+                PlayRetailUiSfx(Wild3Executable.UiConfirmSfxId);
                 RefreshCampMenu();
                 return 0;
             }
         }
         _campStatus = "No mature Garden plots ready (press [L1] to tend/grow).";
+        PlayRetailUiSfx(Wild3Executable.UiErrorSfxId);
         RefreshCampMenu();
         return 0;
     }
@@ -3812,6 +3819,7 @@ public partial class StageScene : Node3D
         if (_content.World.UseSeedPowder())
         {
             _campStatus = $"Used Seed Powder! {_content.World.ReadyGardenPlots} Secret Garden plot(s) READY to harvest!";
+            PlayRetailUiSfx(Wild3Executable.UiConfirmSfxId);
             RefreshCampMenu();
             return;
         }
@@ -3820,7 +3828,15 @@ public partial class StageScene : Node3D
         _campStatus = _content.World.ReadyGardenPlots > 0
             ? $"Tended Secret Garden ({_content.World.ReadyGardenPlots} plot(s) READY to harvest)!"
             : "Tended Secret Garden (growth +1).";
+        PlayRetailUiSfx(Wild3Executable.UiConfirmSfxId);
         RefreshCampMenu();
+    }
+
+    /// <summary>Opens the full interactive retail 8-Bed / 8-Crop Secret Garden (<c>OpSubsystem 1</c>) directly from Camp Page 2.</summary>
+    public void OpenCampRetailSecretGarden()
+    {
+        if (CampMenuOpen) ToggleCampMenu();
+        OpenRetailSubsystem(1, fromScript: false);
     }
 
     /// <summary>Opens the Camp Menu directly on <paramref name="page"/> (0=Status, 1=ARM &amp; Mediums, 2=Garden &amp; Quests, 3=System &amp; Save).</summary>
@@ -3844,8 +3860,10 @@ public partial class StageScene : Node3D
         _campItemMenuOpen = false;
         _campItemMoveSource = -1;
         _campFormationOpen = false;
+        _campForceToolsOpen = false;
         _campPage = ((_campPage + delta) % 4 + 4) % 4;
         _campStatus = "";
+        PlayRetailUiSfx(Wild3Executable.UiCursorSfxId);
         RefreshCampMenu();
         return _campPage;
     }
@@ -4638,6 +4656,7 @@ public partial class StageScene : Node3D
         Wild3Gear gear = Wild3World.ResolveGear(next);
         string summary = _content.World.FormatGearSummary(next);
         _campStatus = $"{_content.World.Party[leader].Name} equipped {gear.Name}{(summary.Length > 0 ? " " + summary : "")}.";
+        PlayRetailUiSfx(Wild3Executable.UiConfirmSfxId);
         RefreshCampMenu();
         return next;
     }
@@ -4784,6 +4803,7 @@ public partial class StageScene : Node3D
     {
         bool ok = _content.World.UseCampTent();
         _campStatus = ok ? "Camp Tent: Full party HP, VIT & ARMs restored!" : "Need a Holy Root or Heal Berry for Camp Tent.";
+        PlayRetailUiSfx(ok ? Wild3Executable.InnRestSfxId : Wild3Executable.UiErrorSfxId);
         RefreshCampMenu();
         return ok;
     }
@@ -4794,11 +4814,13 @@ public partial class StageScene : Node3D
         if (!_content.World.ToggleAlternateCostumes())
         {
             _campStatus = "Unlock Costumes in the EX File (Title Screen) first.";
+            PlayRetailUiSfx(Wild3Executable.UiErrorSfxId);
             RefreshCampMenu();
             return false;
         }
         SyncFieldAvatarAppearance();
         _campStatus = _content.World.AlternateCostumesActive ? "EX File Alternate Costumes: ON!" : "EX File Alternate Costumes: OFF.";
+        PlayRetailUiSfx(Wild3Executable.UiConfirmSfxId);
         RefreshCampMenu();
         return true;
     }
@@ -4809,9 +4831,11 @@ public partial class StageScene : Node3D
         if (_content.World.ExFileKeys <= 0)
         {
             _campStatus = "Earn at least 1 EX File Key to unlock New Game+!";
+            PlayRetailUiSfx(Wild3Executable.UiErrorSfxId);
             RefreshCampMenu();
             return false;
         }
+        PlayRetailUiSfx(Wild3Executable.UiConfirmSfxId);
         _content.World.StartNewGamePlus();
         _campStatus = "EX File New Game+ started! Bestiary, Gella & EX Keys carried over.";
         Load(NewGameStageName());
@@ -4833,6 +4857,7 @@ public partial class StageScene : Node3D
         if (!CampMenuOpen) OpenCampMenuOnPage(0);
         else _campPage = 0;
         _campFormationOpen = false;
+        _campForceToolsOpen = false;
         _campItemMenuOpen = true;
         _campItemMenuCursor = 0;
         _campItemMoveSource = -1;
@@ -4944,6 +4969,7 @@ public partial class StageScene : Node3D
         else _campPage = 0;
         _campItemMenuOpen = false;
         _campItemMoveSource = -1;
+        _campForceToolsOpen = false;
         _campFormationOpen = true;
         _campFormationCursor = 0;
         _campStatus = RetailMenuHelp(32, "Change turn order.");
@@ -5030,6 +5056,59 @@ public partial class StageScene : Node3D
         PlayRetailUiSfx(Wild3Executable.UiConfirmSfxId);
         RefreshCampMenu();
         return stName;
+    }
+
+    /// <summary>True while Camp Page 0's interactive retail Force Ability &amp; Field Tools browser (<c>SCUS_972.03 0x002E33B8 / 0x002D6534</c>) is open.</summary>
+    public bool CampForceToolsOpen => CampMenuOpen && _campPage == 0 && _campForceToolsOpen;
+
+    /// <summary>Current highlighted Field Tool slot (<c>0..2</c>) inside Camp Page 0's Force Ability &amp; Field Tools browser.</summary>
+    public int CampForceToolsCursor => _campForceToolsCursor;
+
+    /// <summary>Opens the retail interactive Camp Force Ability &amp; Field Tools browser (<c>0x002E33B8 / 0x002D6534</c>) on Camp Page 0.</summary>
+    public void OpenCampForceToolsViewer()
+    {
+        if (!CampMenuOpen) OpenCampMenuOnPage(0);
+        else _campPage = 0;
+        _campItemMenuOpen = false;
+        _campItemMoveSource = -1;
+        _campFormationOpen = false;
+        _campForceToolsOpen = true;
+        int drifter = _content.World.ActiveLeaderDrifterId;
+        int dIdx = drifter is >= 0 and < 4 ? drifter : Math.Clamp(_content.World.ActiveLeaderIndex, 0, 3);
+        _campForceToolsCursor = _content.World.GetActiveToolSlot(dIdx);
+        _campStatus = RetailMenuHelp(20, "Continuously perform Shoot (Attack).");
+        PlayRetailUiSfx(Wild3Executable.UiWindowOpenSfxId);
+        RefreshCampMenu();
+    }
+
+    /// <summary>Closes Camp Page 0's Force Ability &amp; Field Tools browser.</summary>
+    public void CloseCampForceToolsViewer()
+    {
+        _campForceToolsOpen = false;
+        PlayRetailUiSfx(Wild3Executable.UiCancelSfxId);
+        RefreshCampMenu();
+    }
+
+    /// <summary>Moves the tool cursor (<c>0..2</c>) inside Camp Page 0's Force Ability &amp; Field Tools browser.</summary>
+    public int MoveCampForceToolsCursor(int delta)
+    {
+        _campForceToolsCursor = ((_campForceToolsCursor + delta) % 3 + 3) % 3;
+        PlayRetailUiSfx(Wild3Executable.UiCursorSfxId);
+        RefreshCampMenu();
+        return _campForceToolsCursor;
+    }
+
+    /// <summary>Equips the currently highlighted Field Tool (<c>0..2</c>) onto the active Drifter.</summary>
+    public Wild3Tool EquipSelectedCampTool()
+    {
+        int drifter = _content.World.ActiveLeaderDrifterId;
+        int dIdx = drifter is >= 0 and < 4 ? drifter : Math.Clamp(_content.World.ActiveLeaderIndex, 0, 3);
+        Wild3Tool equipped = _content.World.SetActiveToolSlot(dIdx, _campForceToolsCursor);
+        string tName = Wild3World.ResolveRetailToolName(equipped, _content.Executable);
+        _campStatus = $"Equipped Tool: {tName}.";
+        PlayRetailUiSfx(Wild3Executable.UiConfirmSfxId);
+        RefreshCampMenu();
+        return equipped;
     }
 
     /// <summary>True while Camp Page 1's retail 3-Slot Guardian Medium Manager (<c>SCUS_972.03 0x002E3448 / 0x004DD5C0</c>) is open.</summary>
@@ -5964,6 +6043,7 @@ public partial class StageScene : Node3D
         _content.World.EquipMedium(idx, next);
         string gName = _content.Catalog is { } c && next < c.GuardianNames.Count ? c.GuardianNames[next] : $"Medium #{next}";
         _campStatus = $"{_content.World.Party[idx].Name} equipped {gName}{fromTag}!";
+        PlayRetailUiSfx(Wild3Executable.UiConfirmSfxId);
         RefreshCampMenu();
         return next;
     }
@@ -5980,6 +6060,7 @@ public partial class StageScene : Node3D
         _content.World.EquipMediumSlot(idx, 1, next);
         string gName = next >= 0 && _content.Catalog is { } c && next < c.GuardianNames.Count ? c.GuardianNames[next] : "None";
         _campStatus = $"{_content.World.Party[idx].Name} Slot 2 Medium: {gName}{fromTag}!";
+        PlayRetailUiSfx(Wild3Executable.UiConfirmSfxId);
         RefreshCampMenu();
         return next;
     }
@@ -5996,6 +6077,7 @@ public partial class StageScene : Node3D
         _content.World.EquipMediumSlot(idx, 2, next);
         string gName = next >= 0 && _content.Catalog is { } c && next < c.GuardianNames.Count ? c.GuardianNames[next] : "None";
         _campStatus = $"{_content.World.Party[idx].Name} Slot 3 Medium: {gName}{fromTag}!";
+        PlayRetailUiSfx(Wild3Executable.UiConfirmSfxId);
         RefreshCampMenu();
         return next;
     }
@@ -6005,6 +6087,7 @@ public partial class StageScene : Node3D
     {
         Wild3SandcraftWeapon weapon = _content.World.CycleSandcraftWeapon();
         _campStatus = $"Sandcraft weapon loadout: {weapon}!";
+        PlayRetailUiSfx(Wild3Executable.UiConfirmSfxId);
         RefreshCampMenu();
         return weapon;
     }
@@ -6015,22 +6098,26 @@ public partial class StageScene : Node3D
         if (_content.World.ExchangeRelicCoin())
         {
             _campStatus = $"Exchanged 1 Relic Coin for 1,000G! (Gella: {_content.World.Gella}G)";
+            PlayRetailUiSfx(Wild3Executable.UiConfirmSfxId);
             RefreshCampMenu();
             return Wild3ItemIds.RelicCoin;
         }
         if (_content.World.OpenGrabBag(big: true))
         {
             _campStatus = $"Opened Big Grab Bag! (Gella: {_content.World.Gella}G)";
+            PlayRetailUiSfx(Wild3Executable.UiConfirmSfxId);
             RefreshCampMenu();
             return Wild3ItemIds.BigGrabBag;
         }
         if (_content.World.OpenGrabBag(big: false))
         {
             _campStatus = $"Opened Grab Bag! (Gella: {_content.World.Gella}G)";
+            PlayRetailUiSfx(Wild3Executable.UiConfirmSfxId);
             RefreshCampMenu();
             return Wild3ItemIds.GrabBag;
         }
         _campStatus = "No Relic Coin or Grab Bag to open.";
+        PlayRetailUiSfx(Wild3Executable.UiErrorSfxId);
         RefreshCampMenu();
         return -1;
     }
@@ -6040,6 +6127,7 @@ public partial class StageScene : Node3D
         if (_content.World.ActiveTransport == Wild3Transport.Foot)
         {
             _campStatus = "Select Horse, Sandcraft, or Lombardia ([Square] Ride) to upgrade!";
+            PlayRetailUiSfx(Wild3Executable.UiErrorSfxId);
             RefreshCampMenu();
             return 0;
         }
@@ -6047,6 +6135,7 @@ public partial class StageScene : Node3D
         _campStatus = cost > 0
             ? $"Upgraded {_content.World.ActiveTransportUpgradeSummary()} (-{cost}G)!"
             : $"{_content.World.ActiveTransport} is maxed or needs more Gella!";
+        PlayRetailUiSfx(cost > 0 ? Wild3Executable.UiConfirmSfxId : Wild3Executable.UiErrorSfxId);
         RefreshCampMenu();
         return cost;
     }
@@ -6059,6 +6148,7 @@ public partial class StageScene : Node3D
         _campStatus = spent > 0 && idx < _content.World.Party.Count
             ? $"Upgraded {_content.World.Party[idx].Name}'s ARM (-{spent} Gella, Lv{_content.World.Party[idx].ArmUpgradeLevel})!"
             : "Not enough Gella to upgrade ARM.";
+        PlayRetailUiSfx(spent > 0 ? Wild3Executable.UiConfirmSfxId : Wild3Executable.UiErrorSfxId);
         RefreshCampMenu();
         return spent;
     }
@@ -6156,6 +6246,46 @@ public partial class StageScene : Node3D
                 : RetailCampItemHelp(0, "Apply the effects of the selected item.");
             lines.Add($"  {itemCtxHelp}");
             lines.Add($"[U/D] Select  [O] {Ci(1, "Use")}  [Sq/M] {Ci(2, "Move")}  [L1/R1] Target Drifter  [S] {Ci(3, "Sort")}  [X] Back");
+        }
+        else if (_campPage == 0 && _campForceToolsOpen && _content.World.Party.Count > 0) // INTERACTIVE FORCE ABILITY & FIELD TOOLS (0x002E33B8 / 0x002D6534)
+        {
+            int li = Math.Clamp(_content.World.ActiveLeaderIndex, 0, _content.World.Party.Count - 1);
+            Wild3PartyMember m = _content.World.Party[li];
+            int dIdx = m.Drifter is >= 0 and < 4 ? m.Drifter : Math.Clamp(li, 0, 3);
+            var faLbls = _content.Executable?.ForceAbilityMenuLabels;
+            string Fa(int i, string fb) => faLbls is not null && i < faLbls.Count && faLbls[i].Length > 0 ? faLbls[i] : fb;
+            var anLbls = _content.Executable?.AnalyzeAndMediumLabels;
+            string An(int i, string fb) => anLbls is not null && i < anLbls.Count && anLbls[i].Length > 0 ? anLbls[i] : fb;
+            string personalForce = dIdx switch
+            {
+                0 => $"{An(31, "Mystic"),-14} {Fa(1, "FP Cost")}: 25    — {RetailMenuHelp(22, "Apply the effects of an item.")}",
+                1 => $"{An(32, "Accelerator"),-14} {Fa(1, "FP Cost")}: 25    — {RetailMenuHelp(23, "Perform the command selected at the start of the turn.")}",
+                2 => $"{An(33, "Lock On"),-14} {Fa(1, "FP Cost")}: 25    — {RetailMenuHelp(24, "Doubles the power of your ARM and increases accuracy to 100%.")}",
+                _ => $"{An(34, "Extension"),-14} {Fa(1, "FP Cost")}: 25    — {RetailMenuHelp(25, "Expand the Arcana effects to multiple targets.")}",
+            };
+            int gatFpPer = Wild3Battle.RetailGatlingFpPerBullet(dIdx, m.WeightLevel);
+            lines.Add($"=== {m.Name.ToUpperInvariant()} — {Fa(0, "Force Ability").ToUpperInvariant()} & FIELD TOOLS ===");
+            lines.Add($"  Lv1 {personalForce}");
+            lines.Add($"  Lv2 {"Gatling",-14} {Fa(1, "FP Cost")}: {gatFpPer}/b  — {RetailMenuHelp(20, "Continuously perform Shoot (Attack).")}");
+            lines.Add($"  Lv2 {"Full Guard",-14} {Fa(1, "FP Cost")}: 25    — {RetailMenuHelp(9, "Reduce damage received.")}");
+            string sumName = m.EquippedMediumId >= 0 && _content.Catalog is { } sc && m.EquippedMediumId < sc.GuardianNames.Count ? sc.GuardianNames[m.EquippedMediumId] : "Guardian";
+            lines.Add($"  Lv3 {$"Summon ({sumName})",-14} {Fa(1, "FP Cost")}: {Fa(2, "All"),-5} — {RetailMenuHelp(21, "Summon guardian. Its power is relative to current FP.")}");
+            lines.Add($"  Lv4 {"Finest Arts",-14} {Fa(1, "FP Cost")}: 100   — Empty-clip 100 FP ARM finisher.");
+            lines.Add("------------------------------------------------------------------------");
+            IReadOnlyList<Wild3Tool> tools = Wild3World.ResolveMemberTools(dIdx);
+            int activeSlot = _content.World.GetActiveToolSlot(dIdx);
+            for (int t = 0; t < tools.Count; t++)
+            {
+                string mark = t == _campForceToolsCursor ? ">>" : "  ";
+                int rId = Wild3World.ToRetailToolId(tools[t]);
+                string tName = Wild3World.ResolveRetailToolName(tools[t], _content.Executable);
+                string tDesc = _content.Executable is { FieldToolDescriptions.Count: > 0 } && rId >= 0 && rId < _content.Executable.FieldToolDescriptions.Count
+                    ? _content.Executable.FieldToolDescriptions[rId] : "";
+                string eqTag = t == activeSlot ? "[ACTIVE]" : "        ";
+                lines.Add($"{mark} {tName,-18} {eqTag}  {tDesc}");
+            }
+            lines.Add("------------------------------------------------------------------------");
+            lines.Add("[U/D] Select Tool  [O] Equip Tool  [L1/R1] Drifter  [X] Back");
         }
         else if (_campPage == 0 && _campFormationOpen) // INTERACTIVE RETAIL FORMATION MANAGER (0x002E35B0 / 0x002E4288)
         {
@@ -6405,7 +6535,7 @@ public partial class StageScene : Node3D
                 lines.Add($"Tool: {toolName}{(toolDesc.Length > 0 ? $" - {toolDesc}" : "")}   |   Action Turn: {orderTag} [F]");
             }
             lines.Add("------------------------------------------------------------------------");
-            lines.Add($"[O] Heal  [I] Item Bag  [F] Formation  [R1] Boost  [Sel] Row  [L1] Swap  [L2] Reload  [R2] Tent  [D] Dup  [S] Sort  [T] Tab  [V] Veh  [Sq] Inn({_content.World.RetailInnCost()}G)");
+            lines.Add($"[O] Heal  [I] Bag  [F] Form  [A] Force/Tools  [R1] Boost  [Sel] Row  [L1] Swap  [L2] Reload  [R2] Tent  [S] Sort  [T] Tab  [V] Veh  [Sq] Inn({_content.World.RetailInnCost()}G)");
             }
         }
         else if (_campPage == 1 && _campMediumMenuOpen && _content.World.Party.Count > 0) // INTERACTIVE 3-SLOT GUARDIAN MEDIUM MANAGER (0x002E3448 / 0x004DD5C0)
@@ -6680,7 +6810,7 @@ public partial class StageScene : Node3D
                 lines.Add("Bestiary: Defeat monsters in battle to record entries (0/440).");
             }
             lines.Add("------------------------------------------------------------------------");
-            lines.Add("[O] Garden  [L1] Tend  [R1] Bestiary  [L2] Bounty  [R2] Seal  [Sq] Ride  [A] Abyss  [P] Puzzle");
+            lines.Add("[O] Garden  [G] 8-Bed Garden  [L1] Tend  [R1] Bestiary  [B] Browse  [L2] Bounty  [R2] Seal  [Sq] Ride  [A] Abyss  [P] Puzzle");
         }
         else if (_campSystemSubMode == 1) // CONTROLLER CUSTOMIZE (SCUS_972.03 0x002E3624)
         {
@@ -7395,6 +7525,17 @@ public partial class StageScene : Node3D
         }
         if (_campPanel is { Visible: true })
         {
+            if (_campPage == 0 && _campForceToolsOpen)
+            {
+                if (@event.IsActionPressed("ps_cross")) { CloseCampForceToolsViewer(); GetViewport().SetInputAsHandled(); return; }
+                if (@event.IsActionPressed("ps_up")) { MoveCampForceToolsCursor(-1); GetViewport().SetInputAsHandled(); return; }
+                if (@event.IsActionPressed("ps_down")) { MoveCampForceToolsCursor(1); GetViewport().SetInputAsHandled(); return; }
+                if (@event.IsActionPressed("ps_circle")) { EquipSelectedCampTool(); GetViewport().SetInputAsHandled(); return; }
+                if (@event.IsActionPressed("ps_l1")) { _content.World.CycleLeader(-1); PlayRetailUiSfx(Wild3Executable.UiCursorSfxId); RefreshCampMenu(); GetViewport().SetInputAsHandled(); return; }
+                if (@event.IsActionPressed("ps_r1")) { _content.World.CycleLeader(1); PlayRetailUiSfx(Wild3Executable.UiCursorSfxId); RefreshCampMenu(); GetViewport().SetInputAsHandled(); return; }
+                GetViewport().SetInputAsHandled();
+                return;
+            }
             if (_campPage == 0 && _campFormationOpen)
             {
                 if (@event.IsActionPressed("ps_cross")) { CloseCampFormationManager(); GetViewport().SetInputAsHandled(); return; }
@@ -7583,6 +7724,12 @@ public partial class StageScene : Node3D
                     GetViewport().SetInputAsHandled();
                     return;
                 }
+                if (questKey.Keycode == Key.G)
+                {
+                    OpenCampRetailSecretGarden();
+                    GetViewport().SetInputAsHandled();
+                    return;
+                }
                 if (questKey.Keycode == Key.X)
                 {
                     ToggleCampMenu();
@@ -7625,6 +7772,7 @@ public partial class StageScene : Node3D
             if (_campPage == 0 && @event is InputEventKey { Pressed: true, Echo: false, Keycode: Key.V }) { CycleCampStatusView(); GetViewport().SetInputAsHandled(); return; }
             if (_campPage == 0 && @event is InputEventKey { Pressed: true, Echo: false, Keycode: Key.T }) { CycleCampCharacterSubTab(); GetViewport().SetInputAsHandled(); return; }
             if (_campPage == 0 && @event is InputEventKey { Pressed: true, Echo: false, Keycode: Key.F }) { OpenCampFormationManager(); GetViewport().SetInputAsHandled(); return; }
+            if (_campPage == 0 && @event is InputEventKey { Pressed: true, Echo: false, Keycode: Key.A }) { OpenCampForceToolsViewer(); GetViewport().SetInputAsHandled(); return; }
             if (_campPage == 0 && @event is InputEventKey { Pressed: true, Echo: false, Keycode: Key.C }) { CycleCampSandcraftStation(); GetViewport().SetInputAsHandled(); return; }
             if (_campPage == 1 && @event.IsActionPressed("ps_select")) { CycleCampTertiaryMedium(); GetViewport().SetInputAsHandled(); return; }
             if (_campPage == 1 && @event is InputEventKey { Pressed: true, Echo: false } p1Key)

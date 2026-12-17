@@ -5357,6 +5357,17 @@ public partial class BoundaryContracts : Node
                 var partyTurnSlots = bOrd.GetTurnOrder().Where(t => t.IsParty).Select(t => t.Index).ToArray();
                 if (partyTurnSlots.Length != 4 || partyTurnSlots[0] != 3 || partyTurnSlots[1] != 2 || partyTurnSlots[2] != 1 || partyTurnSlots[3] != 0)
                     throw new InvalidOperationException($"ManualActionOrder turn order mismatch: expected [3,2,1,0], got [{string.Join(",", partyTurnSlots)}].");
+
+                // Solo-prologue Drifter tool indexing (Jet solo in slot 0 has Drifter == 1) & SetActiveToolSlot
+                var wSoloJet = new Wild3World(256);
+                wSoloJet.Party.Add(new Wild3PartyMember("Jet", 1, 100, 10, 10, 10) { Drifter = 1 });
+                wSoloJet.ActiveLeaderIndex = 0;
+                if (wSoloJet.ActiveTool != Wild3Tool.Boomerang)
+                    throw new InvalidOperationException($"Solo Jet default tool should be Boomerang, got {wSoloJet.ActiveTool}.");
+                if (wSoloJet.CycleActiveTool(1) != Wild3Tool.Accelerator || wSoloJet.GetActiveToolSlot(1) != 1 || wSoloJet.GetActiveToolSlot(0) != 0)
+                    throw new InvalidOperationException($"Solo Jet CycleActiveTool did not advance drifter 1 slot: tool={wSoloJet.ActiveTool} s0={wSoloJet.GetActiveToolSlot(0)} s1={wSoloJet.GetActiveToolSlot(1)}.");
+                if (wSoloJet.SetActiveToolSlot(1, 2) != Wild3Tool.Detector || wSoloJet.ActiveTool != Wild3Tool.Detector)
+                    throw new InvalidOperationException($"SetActiveToolSlot(1, 2) did not equip Detector: got {wSoloJet.ActiveTool}.");
             }
 
             GD.Print("BOUNDARY_CONTRACTS_OK: the script libraries name no engine type; the interpreter runs, budgets, calls and faults with the script address; the scanner lists the opcodes a program uses");
