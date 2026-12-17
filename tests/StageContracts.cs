@@ -3180,6 +3180,26 @@ public partial class StageContracts : Node
                 || executable.CampItemMenuHelps[9] != "Change configuration of Sandcraft.")
                 throw new InvalidOperationException($"CampItemMenuHelps (0x002E2360) mismatch: {string.Join(" | ", executable.CampItemMenuHelps)}.");
 
+            if (executable.ArmWeaponNames.Count != Wild3Executable.ArmWeaponNameCount
+                || executable.ArmWeaponNames[0] != "Rapier Ez"
+                || executable.ArmWeaponNames[1] != "Airget-lamh B/V2"
+                || executable.ArmWeaponNames[2] != "Gungnir HAG35"
+                || executable.ArmWeaponNames[3] != "Coyote M17F Mod"
+                || executable.ArmWeaponNames[4] != "Bantorain 93R")
+                throw new InvalidOperationException($"ArmWeaponNames (0x002D6774) mismatch: {string.Join(", ", executable.ArmWeaponNames)}.");
+
+            if (executable.CoreStatLabels.Count != Wild3Executable.CoreStatLabelCount
+                || executable.CoreStatLabels[0] != "ATT"
+                || executable.CoreStatLabels[6] != "EVA")
+                throw new InvalidOperationException($"CoreStatLabels (0x002E9B50) mismatch: {string.Join(", ", executable.CoreStatLabels)}.");
+
+            if (executable.ParameterStatLabels.Count != Wild3Executable.ParameterStatLabelCount
+                || executable.ParameterStatLabels[0] != "DEF"
+                || executable.ParameterStatLabels[7] != "LCK"
+                || executable.ParameterStatLabels[8] != "ATT"
+                || executable.ParameterStatLabels[9] != "AIM")
+                throw new InvalidOperationException($"ParameterStatLabels (0x002E9B70) mismatch: {string.Join(", ", executable.ParameterStatLabels)}.");
+
                         GD.Print($"STAGE_CONTRACTS_OK: {stages.Count} stage modules and the event data header read from the installed disc; "
                 + $"{scriptHeaders.Count} script headers and {programGroups.Count} programs; "
                 + $"{eventData.Images.Count} stage images; the first holds {worldScript.Instructions.Count} instructions and {eventImage.Records.Count} records, {withText} of them with the game's own text; "

@@ -543,6 +543,18 @@ public sealed class Wild3Executable
     public const uint CampItemMenuHelpAddress = 0x002E2360;
     public const int CampItemMenuHelpCount = 10;
 
+    /// <summary>Retail Drifter ARM weapon names (<c>SCUS_972.03 0x002D6774..0x002D6784</c>): 5 entries (Rapier Ez, Airget-lamh B/V2, Gungnir HAG35, Coyote M17F Mod, Bantorain 93R).</summary>
+    public const uint ArmWeaponNameAddress = 0x002D6774;
+    public const int ArmWeaponNameCount = 5;
+
+    /// <summary>Retail 7-entry core Drifter/Medium stat labels (<c>SCUS_972.03 0x002E9B50..0x002E9B68</c>): ATT, DEF, MAG, MGR, RFX, AIM, EVA.</summary>
+    public const uint CoreStatLabelAddress = 0x002E9B50;
+    public const int CoreStatLabelCount = 7;
+
+    /// <summary>Retail 10-entry Character Parameter stat labels (<c>SCUS_972.03 0x002E9B70..0x002E9B94</c>): DEF, MAG, MGR, EVA, RFX, SHT, HIT, LCK, ATT, AIM (paired 1-to-1 with <see cref="ParameterSubtitleLabelAddress"/>).</summary>
+    public const uint ParameterStatLabelAddress = 0x002E9B70;
+    public const int ParameterStatLabelCount = 10;
+
     /// <summary>Decoded Foot/Horseback battle command cross cells (0..4 Encounter Cross, 5..9 Fight Cross) from <see cref="FootCommandCrossAddress"/>.</summary>
     public IReadOnlyList<Wild3CommandCrossCell> FootCommandCross { get; }
 
@@ -686,6 +698,15 @@ public sealed class Wild3Executable
 
     /// <summary>Decoded 10-entry Camp Item &amp; Sandcraft Formation help strings from <see cref="CampItemMenuHelpAddress"/>.</summary>
     public IReadOnlyList<string> CampItemMenuHelps { get; }
+
+    /// <summary>Decoded 5-entry retail ARM weapon names (<c>Rapier Ez</c>..<c>Bantorain 93R</c>) from <see cref="ArmWeaponNameAddress"/>.</summary>
+    public IReadOnlyList<string> ArmWeaponNames { get; }
+
+    /// <summary>Decoded 7-entry core stat labels (<c>ATT</c>..<c>EVA</c>) from <see cref="CoreStatLabelAddress"/>.</summary>
+    public IReadOnlyList<string> CoreStatLabels { get; }
+
+    /// <summary>Decoded 10-entry parameter stat labels (<c>DEF</c>..<c>AIM</c>) paired with <see cref="ParameterSubtitleLabels"/> from <see cref="ParameterStatLabelAddress"/>.</summary>
+    public IReadOnlyList<string> ParameterStatLabels { get; }
 
     /// <summary>Resolves the retail <c>SCUS_972.03 0x002DD210</c> description for battle action <paramref name="actionId"/> via <see cref="Wild3ActionRecord.DescriptionIndex"/> (<c>+0x2E</c>).</summary>
     public string ResolveActionDescription(int actionId)
@@ -1796,6 +1817,9 @@ public sealed class Wild3Executable
         SandcraftLoadLabels = ReadPointerStringTable(bytes, SandcraftLoadLabelAddress, SandcraftLoadLabelCount);
         ParameterSubtitleLabels = ReadPointerStringTable(bytes, ParameterSubtitleLabelAddress, ParameterSubtitleLabelCount);
         CampItemMenuHelps = ReadPointerStringTable(bytes, CampItemMenuHelpAddress, CampItemMenuHelpCount);
+        ArmWeaponNames = ReadPointerStringTable(bytes, ArmWeaponNameAddress, ArmWeaponNameCount);
+        CoreStatLabels = ReadPointerStringTable(bytes, CoreStatLabelAddress, CoreStatLabelCount);
+        ParameterStatLabels = ReadPointerStringTable(bytes, ParameterStatLabelAddress, ParameterStatLabelCount);
         StageChanges = Wild3StageSlots.ReadChanges(
             bytes.AsSpan(SegmentOffset, SegmentSize),
             LoadAddress,

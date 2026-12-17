@@ -481,6 +481,24 @@ public partial class TitleContracts : Node
                 content.World.Gella = 0;
 
                 exTitle.OpenSaveManager();
+                if (exTitle.SavePanelText.Contains("Stage #", StringComparison.Ordinal))
+                    throw new InvalidOperationException($"TitleSequence Save Manager leaked raw Stage # ID: {exTitle.SavePanelText}");
+                exTitle.OpenPrologueSelect();
+                if (!exTitle.SavePanelText.Contains("Rapier Ez", StringComparison.Ordinal))
+                    throw new InvalidOperationException($"TitleSequence Prologue Select missing retail 0x002D6774 ARM name Rapier Ez: {exTitle.SavePanelText}");
+                exTitle.OpenSaveManager();
+                exTitle.Settings.Open();
+                if (exTitle.Settings.LastSettingsUiSfxId != Wild3Executable.UiWindowOpenSfxId)
+                    throw new InvalidOperationException($"SettingsDialog.Open did not play UiWindowOpenSfxId (got 0x{exTitle.Settings.LastSettingsUiSfxId:X4}).");
+                exTitle.Settings.SelectTab(2);
+                if (exTitle.Settings.LastSettingsUiSfxId != Wild3Executable.UiCursorSfxId)
+                    throw new InvalidOperationException($"SettingsDialog.SelectTab did not play UiCursorSfxId (got 0x{exTitle.Settings.LastSettingsUiSfxId:X4}).");
+                exTitle.Settings.ResetAudioGameplayDefaults();
+                if (exTitle.Settings.LastSettingsUiSfxId != Wild3Executable.UiConfirmSfxId)
+                    throw new InvalidOperationException($"SettingsDialog.ResetAudioGameplayDefaults did not play UiConfirmSfxId (got 0x{exTitle.Settings.LastSettingsUiSfxId:X4}).");
+                exTitle.Settings.Hide();
+                if (exTitle.Settings.LastSettingsUiSfxId != Wild3Executable.UiCancelSfxId)
+                    throw new InvalidOperationException($"SettingsDialog.Hide did not play UiCancelSfxId (got 0x{exTitle.Settings.LastSettingsUiSfxId:X4}).");
                 if (!exTitle.StartNewGameExFromSelectedSlot(transitionScene: false)
                     || exTitle.LastTitleUiSfxId != Wild3Executable.UiConfirmSfxId
                     || content.World.Party[0].Level != 42

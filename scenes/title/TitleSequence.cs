@@ -156,10 +156,10 @@ public partial class TitleSequence : Control
 
     private static readonly (string Drifter, string Subtitle, string Stage, string Gear)[] PrologueChoices =
     [
-        ("Virginia Maxwell", "Gob's Hideout", "d01.bin", "Twin Shooters / Tindercrest"),
-        ("Jet Enduro",       "Doomed to Obscurity", "d04.bin", "Assault Rifle / Boomerang"),
-        ("Clive Winslett",   "Den of Miasma", "d02.bin", "Sniper Rifle / Bombs"),
-        ("Gallows Carradine","Fallen Sanctuary", "d03.bin", "Shotgun / Freezer"),
+        ("Virginia Maxwell", "Gob's Hideout", "d01.bin", "Rapier Ez / Tindercrest"),
+        ("Jet Enduro",       "Doomed to Obscurity", "d04.bin", "Airget-lamh B/V2 / Boomerang"),
+        ("Clive Winslett",   "Den of Miasma", "d02.bin", "Gungnir HAG35 / Bombs"),
+        ("Gallows Carradine","Fallen Sanctuary", "d03.bin", "Coyote M17F Mod / Freezer"),
         ("Runaway Express",  "Fateful Encounter", "d50.bin", "All 4 Drifters"),
     ];
     private AudioDirector? _audio;
@@ -312,8 +312,16 @@ public partial class TitleSequence : Control
         var sel = PrologueChoices[selIdx];
         string selTitle = selIdx < 4 ? ResolvePrologueTitle(selIdx, sel.Subtitle) : sel.Subtitle;
         lines.Add("");
+        string selGear = sel.Gear;
+        if (selIdx < 4 && _content.Executable is { } pExe)
+        {
+            string arm = selIdx < pExe.ArmWeaponNames.Count && pExe.ArmWeaponNames[selIdx].Length > 0 ? pExe.ArmWeaponNames[selIdx] : "";
+            int toolIdx = selIdx * 3;
+            string tool = toolIdx < pExe.FieldToolNames.Count && pExe.FieldToolNames[toolIdx].Length > 0 ? pExe.FieldToolNames[toolIdx] : "";
+            if (arm.Length > 0 && tool.Length > 0) selGear = $"{arm} / {tool}";
+        }
         lines.Add($"Story: {selTitle} ({sel.Subtitle})");
-        lines.Add($"Gear:  {sel.Gear}");
+        lines.Add($"Gear:  {selGear}");
         lines.Add("");
         lines.Add("[Up/Down] Select  [Circle] Begin  [Cross] Back");
         _savePanelLabel.Text = string.Join("\n", lines);
@@ -516,7 +524,14 @@ public partial class TitleSequence : Control
             string chName = sel.Chapter == 0 ? "Prologue" : $"Chapter {sel.Chapter}";
             string ngBadge = sel.GameCleared ? "  [NG+ CLEAR]" : "";
             lines.Add($"Selected Slot {SelectedSaveSlot + 1}: {sel.LeaderName} (Lv{sel.LeaderLevel}) - {chName}{ngBadge}");
-            lines.Add($"Filgaia: {meter} {sel.CompletionPercent.ToString("0.0", CultureInfo.InvariantCulture)}%  Stage #{sel.StageModule:D2}  Bestiary:{sel.DefeatedMonsters}/440  EX:{sel.ExFileKeys}");
+            string locTitle = "Filgaia";
+            if (_content.Interpreter is { Stages: { } stList }
+                && sel.StageModule >= 0 && sel.StageModule < stList.Count
+                && _content.StageTitles is { } sTitles
+                && sTitles.TryGet(Wild3StageTitle.IdOf(stList[sel.StageModule].Name), out string stTitle)
+                && stTitle.Length > 0)
+                locTitle = stTitle;
+            lines.Add($"Filgaia: {meter} {sel.CompletionPercent.ToString("0.0", CultureInfo.InvariantCulture)}%  {locTitle}  Bestiary:{sel.DefeatedMonsters}/440  EX:{sel.ExFileKeys}");
             if (sel.GameCleared && _content.Executable is { MenuHelps.Count: > 56 } && _content.Executable.MenuHelps[56].Length > 0)
                 lines.Add(_content.Executable.MenuHelps[56]);
         }
