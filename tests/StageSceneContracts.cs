@@ -5051,6 +5051,35 @@ public partial class StageSceneContracts : Node
                 qBattle.UndoQueuedCommand();
                 if (!qBattle.BattleLogText.Contains("Full Guard", StringComparison.Ordinal) || qBattle.BattleLogText.Contains("FullGuard", StringComparison.Ordinal))
                     throw new InvalidOperationException($"UndoQueuedCommand leaked raw enum FullGuard: {qBattle.BattleLogText}");
+                // Verify retail 0x002DE7A8/0x002DE720/0x002DE8AC battle combat messages (No bullets!, ARM not loaded!, Insufficient FP!)
+                rcVeh.World.Party[0].Bullets = 0;
+                rcVeh.World.Party[0].Fp = 50;
+                qBattle.RoundQueueMode = false;
+                var lockLog = qBattle.ExecuteFullPartyRound([
+                    new Wild3QueuedCommand(0, Wild3BattleCommandKind.LockOn, 0, 25),
+                    new Wild3QueuedCommand(1, Wild3BattleCommandKind.Guard),
+                    new Wild3QueuedCommand(2, Wild3BattleCommandKind.Guard),
+                    new Wild3QueuedCommand(3, Wild3BattleCommandKind.Guard),
+                ]);
+                if (!string.Join(" | ", lockLog).Contains("ARM not loaded!", StringComparison.Ordinal))
+                    throw new InvalidOperationException($"Empty-clip Lock On did not emit retail ARM not loaded!: {string.Join(" | ", lockLog)}");
+                var gatLog = qBattle.ExecuteFullPartyRound([
+                    new Wild3QueuedCommand(0, Wild3BattleCommandKind.Gatling, 0, 0),
+                    new Wild3QueuedCommand(1, Wild3BattleCommandKind.Guard),
+                    new Wild3QueuedCommand(2, Wild3BattleCommandKind.Guard),
+                    new Wild3QueuedCommand(3, Wild3BattleCommandKind.Guard),
+                ]);
+                if (!string.Join(" | ", gatLog).Contains("No bullets!", StringComparison.Ordinal))
+                    throw new InvalidOperationException($"Empty-clip Gatling did not emit retail No bullets!: {string.Join(" | ", gatLog)}");
+                rcVeh.World.Party[0].Fp = 0;
+                var fgLog = qBattle.ExecuteFullPartyRound([
+                    new Wild3QueuedCommand(0, Wild3BattleCommandKind.Accelerator, 0, 99),
+                    new Wild3QueuedCommand(1, Wild3BattleCommandKind.Guard),
+                    new Wild3QueuedCommand(2, Wild3BattleCommandKind.Guard),
+                    new Wild3QueuedCommand(3, Wild3BattleCommandKind.Guard),
+                ]);
+                if (!string.Join(" | ", fgLog).Contains("Insufficient FP!", StringComparison.Ordinal))
+                    throw new InvalidOperationException($"0-FP Full Guard did not emit retail Insufficient FP!: {string.Join(" | ", fgLog)}");
                 qBattle.QueueFree();
 
                 RemoveChild(exScene);

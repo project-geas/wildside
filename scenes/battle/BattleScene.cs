@@ -886,17 +886,30 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
 
     private string FormatRetailArcanaSummary(Wild3PartyMember actor, Wild3ArcanaSpell spell, Wild3ArcanaOutcome res, int enemyIndex, int allyIndex)
     {
-        if (!res.Succeeded) return res.Summary;
         string allyName = allyIndex >= 0 && allyIndex < _content.World.Party.Count ? _content.World.Party[allyIndex].Name : actor.Name;
         string enemyName = Battle is { } b && enemyIndex >= 0 && enemyIndex < b.Enemies.Count ? b.Enemies[enemyIndex].Name : "Enemy";
+        if (!res.Succeeded)
+        {
+            if (spell.Kind == Wild3ArcanaKind.CopyAbility && !res.Summary.Contains("FP", StringComparison.OrdinalIgnoreCase))
+                return $"{enemyName}{RetailBattleCombatMessage(60, " has no enemy power you can acquire!")}";
+            return res.Summary;
+        }
+        string Stat(int idx, string fb) => RetailBattleStatEffectMessage(idx, fb);
         return spell.Kind switch
         {
+            Wild3ArcanaKind.Fragile => $"{enemyName}'s {Stat(1, "DEF")} {Stat(16, "decreased")}{Stat(17, " by 50%.")}",
+            Wild3ArcanaKind.FeebleMind => $"{enemyName}'s {Stat(3, "MGR")} {Stat(16, "decreased")}{Stat(17, " by 50%.")}",
+            Wild3ArcanaKind.Slow or Wild3ArcanaKind.Decelerate => $"{enemyName}'s {Stat(5, "RFX")} {Stat(16, "decreased")}{Stat(17, " by 50%.")}",
+            Wild3ArcanaKind.Quicken => $"{allyName}'s {Stat(5, "RFX")} {Stat(15, "increased")}{Stat(17, " by 50%.")}",
+            Wild3ArcanaKind.Lucky => $"{allyName}'s {Stat(7, "LCK")} {Stat(15, "increased")}{Stat(19, " by one level.")}",
+            Wild3ArcanaKind.Revive => $"{allyName}{Stat(24, " revitalized!")}",
             Wild3ArcanaKind.Curse => RetailBattleStatEffectMessage(8, res.Summary),
             Wild3ArcanaKind.StatusLock => $"{allyName}{RetailBattleStatEffectMessage(26, ": Nullifies all status ailments except {fallen}!")}",
             Wild3ArcanaKind.Permanence => RetailBattleStatEffectMessage(27, res.Summary, allyName),
             Wild3ArcanaKind.Distortion => RetailBattleStatEffectMessage(28, res.Summary, Math.Max(1, res.Magnitude).ToString(), allyName),
             Wild3ArcanaKind.Eraser => RetailBattleStatEffectMessage(29, res.Summary, enemyName),
             Wild3ArcanaKind.Hyper => $"{allyName}{RetailBattleBarrierMessage(0, " doubled ATT damage!")}",
+            Wild3ArcanaKind.Inspire => $"{allyName}{RetailBattleBarrierMessage(1, " doubled MAG damage!")}",
             Wild3ArcanaKind.Protect => $"{allyName}{RetailBattleBarrierMessage(2, " is shielded by a barrier that reduces ATT damage!")}",
             Wild3ArcanaKind.Shield => $"{allyName}{RetailBattleBarrierMessage(3, " is shielded by a barrier that reduces MAG damage!")}",
             Wild3ArcanaKind.Familiar => $"{allyName}{RetailBattleCombatMessage(37, "'s action repeats after each turn!")}",
@@ -906,6 +919,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
             Wild3ArcanaKind.Valiant => $"{allyName}{RetailBattleCombatMessage(41, "'s ATT boosted by difference between current and max HP!")}",
             Wild3ArcanaKind.Attachment => RetailBattleCombatMessage(42, res.Summary, FormatRetailElementName(spell.Element), allyName),
             Wild3ArcanaKind.Weaken => $"{FormatRetailElementName(spell.Element)}{RetailBattleCombatMessage(44, " elemental weakness added!")}",
+            Wild3ArcanaKind.Reset => $"{actor.Name} casts {spell.Name}: all stats{RetailBattleCombatMessage(47, " returned to normal!")}",
             _ => res.Summary,
         };
     }
@@ -5237,7 +5251,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                         ? vSn[forceAid] : $"Vehicle Action #{forceAid}";
                     int vFp = battle.GetActionRecord(forceAid)?.FpMin ?? 25;
                     bool needsEnemy = forceAid is 96 or 99;
-                    _subMenuItems.Add(new SubMenuEntry($"{vName} [{vFp} FP]", Wild3BattleCommandKind.VehicleAction, forceAid, needsEnemy, vName));
+                    _subMenuItems.Add(new SubMenuEntry($"{vName} [{vFp} FP]", Wild3BattleCommandKind.VehicleAction, forceAid, needsEnemy, RetailVehicleActionDescription(forceAid, vName)));
                 }
                 _subMenuItems.Add(new SubMenuEntry("Full Guard [25 FP]", Wild3BattleCommandKind.FullGuard, 25, false,
                     RetailMenuHelp(9, "Reduce damage received.")));
@@ -5307,7 +5321,10 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                     }
                 }
                 if (actor.Bullets == 0 && actor.Fp >= 100)
-                    _subMenuItems.Add(new SubMenuEntry("Finest Arts [100 FP]", Wild3BattleCommandKind.FinestArts, 0, true, "Unleash empty-clip 100 FP finisher"));
+                {
+                    string faDesc = _content.Catalog?.ResolvePersonalSkillDescription(26) ?? "";
+                    _subMenuItems.Add(new SubMenuEntry("Finest Arts [100 FP]", Wild3BattleCommandKind.FinestArts, 0, true, faDesc.Length > 0 ? faDesc : "Unleash empty-clip 100 FP finisher"));
+                }
                 _subMenuItems.Add(new SubMenuEntry("Steal", Wild3BattleCommandKind.Steal, 0, true, "Attempt to steal an item from an enemy (+10 FP)"));
                 _subMenuItems.Add(new SubMenuEntry("Reload ARM", Wild3BattleCommandKind.Reload, 0, false, $"Refill ARM chamber ({actor.Bullets}/{actor.MaxBullets})"));
                 if (!battle.IsBossBattle)
@@ -6301,9 +6318,11 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                     }
                     else
                     {
-                        int fpPer = Wild3Battle.RetailGatlingFpPerBullet(DrifterMeshIndex(actor.Name), actor.WeightLevel);
-                        ShowProjectedPopup($"NEED {fpPer} FP!", new Color(1f, 0.55f, 0.35f), _cfPartyPos[Math.Clamp(DrifterMeshIndex(actor.Name), 0, 3)]);
-                        _logLabel.Text = $"{actor.Name} needs {fpPer} FP and bullets for Gatling!";
+                        string failMsg = actor.Bullets <= 0
+                            ? RetailBattleCombatMessage(24, "No bullets!")
+                            : RetailBattleCombatMessage(16, "Insufficient FP!");
+                        ShowProjectedPopup(failMsg, new Color(1f, 0.55f, 0.35f), _cfPartyPos[Math.Clamp(DrifterMeshIndex(actor.Name), 0, 3)]);
+                        _logLabel.Text = $"{actor.Name}: {failMsg}";
                     }
                     break;
                 }
@@ -6313,8 +6332,11 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                     if (dmg > 0) TriggerEnemyHitFx(tgt, dmg, true, $"{actor.Name} locks on to {battle.Enemies[tgt].Name} for {dmg}!");
                     else
                     {
-                        ShowProjectedPopup("NEED 25 FP!", new Color(1f, 0.55f, 0.35f), _cfPartyPos[Math.Clamp(DrifterMeshIndex(actor.Name), 0, 3)]);
-                        _logLabel.Text = $"{actor.Name} needs 25 FP and bullets for Lock On!";
+                        string failMsg = actor.Bullets <= 0
+                            ? RetailBattleCombatMessage(59, "ARM not loaded!")
+                            : RetailBattleCombatMessage(16, "Insufficient FP!");
+                        ShowProjectedPopup(failMsg, new Color(1f, 0.55f, 0.35f), _cfPartyPos[Math.Clamp(DrifterMeshIndex(actor.Name), 0, 3)]);
+                        _logLabel.Text = $"{actor.Name}: {failMsg}";
                     }
                     break;
                 }
@@ -6330,8 +6352,9 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                     }
                     else
                     {
-                        ShowProjectedPopup("NEED 25 FP!", new Color(1f, 0.55f, 0.35f), pPos);
-                        _logLabel.Text = $"{actor.Name} needs 25 FP for Accelerator!";
+                        string failMsg = RetailBattleCombatMessage(16, "Insufficient FP!");
+                        ShowProjectedPopup(failMsg, new Color(1f, 0.55f, 0.35f), pPos);
+                        _logLabel.Text = $"{actor.Name}: {failMsg}";
                     }
                     break;
                 }
@@ -6347,8 +6370,9 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                     }
                     else
                     {
-                        ShowProjectedPopup("NEED 25 FP!", new Color(1f, 0.55f, 0.35f), pPos);
-                        _logLabel.Text = $"{actor.Name} needs 25 FP for Full Guard!";
+                        string failMsg = RetailBattleCombatMessage(16, "Insufficient FP!");
+                        ShowProjectedPopup(failMsg, new Color(1f, 0.55f, 0.35f), pPos);
+                        _logLabel.Text = $"{actor.Name}: {failMsg}";
                     }
                     break;
                 }
@@ -6436,8 +6460,12 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                     }
                     else
                     {
-                        ShowProjectedPopup(RetailBattleCombatMessage(16, "Insufficient FP!"), new Color(1f, 0.55f, 0.35f), _cfPartyPos[Math.Clamp(DrifterMeshIndex(actor.Name), 0, 3)]);
-                        _logLabel.Text = res.Summary;
+                        string arcFail = FormatRetailArcanaSummary(actor, spell, res, tgt, allyIdx);
+                        string popFail = res.Summary.Contains("FP", StringComparison.OrdinalIgnoreCase)
+                            ? RetailBattleCombatMessage(16, "Insufficient FP!")
+                            : "NO EFFECT!";
+                        ShowProjectedPopup(popFail, new Color(1f, 0.55f, 0.35f), _cfPartyPos[Math.Clamp(DrifterMeshIndex(actor.Name), 0, 3)]);
+                        _logLabel.Text = arcFail;
                     }
                     break;
                 }
@@ -6500,12 +6528,14 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                         PlayActionSfx(117, fallbackBattleSfx: 0x2007);
                         TriggerRetailActionVfx(117, tPos);
                         TriggerFirePillarFx(tPos);
-                        TriggerEnemyHitFx(tgt, dmg, true, $"{actor.Name} unleashes DRACONIC GUNBLAZE for {dmg}!");
+                        string dgName = _content.Catalog is { SkillNames: { } dgSn } && 117 < dgSn.Count && dgSn[117].Length > 0 ? dgSn[117] : "Draconic Gun Blaster";
+                        TriggerEnemyHitFx(tgt, dmg, true, $"{actor.Name} unleashes {dgName} for {dmg}!");
                     }
                     else
                     {
-                        ShowProjectedPopup("NEED 100 FP!", new Color(1f, 0.55f, 0.35f), _cfPartyPos[Math.Clamp(DrifterMeshIndex(actor.Name), 0, 3)]);
-                        _logLabel.Text = $"{actor.Name} needs 100 FP for Draconic Gunblaze!";
+                        string failMsg = RetailBattleCombatMessage(16, "Insufficient FP!");
+                        ShowProjectedPopup(failMsg, new Color(1f, 0.55f, 0.35f), _cfPartyPos[Math.Clamp(DrifterMeshIndex(actor.Name), 0, 3)]);
+                        _logLabel.Text = $"{actor.Name}: {failMsg}";
                     }
                     break;
                 }
@@ -6526,11 +6556,17 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                             TriggerEnemyHitFx(tgt, vRes.Magnitude, step.Param is 99 or 102 or 117, vRes.Summary);
                         else
                             ShowProjectedPopup(vRes.Name.ToUpperInvariant(), new Color(0.45f, 0.92f, 1.0f), _cfPartyPos[Math.Clamp(DrifterMeshIndex(actor.Name), 0, 3)]);
-                        _logLabel.Text = vRes.Summary;
+                        _logLabel.Text = step.Param switch
+                        {
+                            112 => $"Lombardia{RetailBattleBarrierMessage(3, " is shielded by a barrier that reduces MAG damage!")}",
+                            113 => $"Lombardia{RetailBattleBarrierMessage(2, " is shielded by a barrier that reduces ATT damage!")}",
+                            115 => $"Lombardia{RetailBattleBarrierMessage(1, " doubled MAG damage!")}",
+                            _ => vRes.Summary,
+                        };
                     }
                     else
                     {
-                        ShowProjectedPopup("NEED FP!", new Color(1f, 0.55f, 0.35f), _cfPartyPos[Math.Clamp(DrifterMeshIndex(actor.Name), 0, 3)]);
+                        ShowProjectedPopup(RetailBattleCombatMessage(16, "Insufficient FP!"), new Color(1f, 0.55f, 0.35f), _cfPartyPos[Math.Clamp(DrifterMeshIndex(actor.Name), 0, 3)]);
                         _logLabel.Text = vRes.Summary;
                     }
                     break;

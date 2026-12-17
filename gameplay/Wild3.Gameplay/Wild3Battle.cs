@@ -818,6 +818,10 @@ public sealed class Wild3Battle
                             string suffix = LastFinestArtsTriggered ? " -> FINEST ARTS" : "";
                             roundLog.Add($"{actor.Name} unleashed {skillLabel("Gatling")}{suffix} for {dmg}!");
                         }
+                        else
+                        {
+                            roundLog.Add(actor.Bullets <= 0 ? $"{actor.Name}: No bullets!" : $"{actor.Name}: Insufficient FP!");
+                        }
                         break;
                     }
                     case Wild3BattleCommandKind.LockOn:
@@ -825,6 +829,7 @@ public sealed class Wild3Battle
                         if (enemyTarget < 0) break;
                         int dmg = PartyLockOn(turnActor.Index, enemyTarget, cmd.Param > 0 ? cmd.Param : 25);
                         if (dmg > 0) roundLog.Add($"{actor.Name} used {skillLabel("Lock On")} on {Enemies[enemyTarget].Name} for {dmg}!");
+                        else roundLog.Add(actor.Bullets <= 0 ? $"{actor.Name}: ARM not loaded!" : $"{actor.Name}: Insufficient FP!");
                         break;
                     }
                     case Wild3BattleCommandKind.Extension:
@@ -848,12 +853,16 @@ public sealed class Wild3Battle
                     {
                         if (PartyAccelerator(turnActor.Index, cmd.Param > 0 ? cmd.Param : 25))
                             roundLog.Add($"{actor.Name} activated {skillLabel("Accelerator")}!");
+                        else
+                            roundLog.Add($"{actor.Name}: Insufficient FP!");
                         break;
                     }
                     case Wild3BattleCommandKind.FullGuard:
                     {
                         if (PartyFullGuard(turnActor.Index))
                             roundLog.Add($"{actor.Name} raised Full Guard!");
+                        else
+                            roundLog.Add($"{actor.Name}: Insufficient FP!");
                         break;
                     }
                     case Wild3BattleCommandKind.FinestArts:
@@ -1052,7 +1061,8 @@ public sealed class Wild3Battle
                     case Wild3BattleCommandKind.DraconicGunblaze:
                     {
                         int dmg = PartyDraconicGunblaze(turnActor.Index, cmd.Param > 0 ? cmd.Param : 50);
-                        if (dmg > 0) roundLog.Add($"Lombardia unleashed {skillLabel("Draconic Gunblaze")} across all foes for {dmg}!");
+                        if (dmg > 0) roundLog.Add($"Lombardia unleashed {skillLabel("Draconic Gun Blaster")} across all foes for {dmg}!");
+                        else roundLog.Add($"{actor.Name}: Insufficient FP!");
                         break;
                     }
                     case Wild3BattleCommandKind.VehicleAction:
