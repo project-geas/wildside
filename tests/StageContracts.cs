@@ -2917,7 +2917,7 @@ public partial class StageContracts : Node
                 || executable.ResolveGearPersonalSkillId(Wild3ItemIds.SheriffStar) != 59) // Sheriff Star -> #59 Gun Hero
                 throw new InvalidOperationException($"Retail 55-Gear resolution mismatch: resolved={gearResolved}.");
             {
-                var wGear = new Wild3World(256);
+                var wGear = new Wild3World(256) { PersonalSkillRecords = executable.PersonalSkills };
                 wGear.Party.Add(wGear.NewDrifter("Virginia", 0));
                 wGear.Party.Add(wGear.NewDrifter("Jet", 1));
                 wGear.EquipMediumSlot(0, 0, 0); // Virginia invokes Schturdark
@@ -2934,6 +2934,9 @@ public partial class StageContracts : Node
                     || wGear.GetPersonalSkillRank(0, Wild3PersonalSkill.Defender) != 1
                     || wGear.GetEffectivePersonalSkillRank(0, Wild3PersonalSkill.PoisonWard, executable.PersonalSkills) < 4)
                     throw new InvalidOperationException("Attached Medium Gears did not grant PoisonWard/Defender + Sheriff Star Gun Hero boost to invoking Drifter.");
+                var bGear = new Wild3Battle(0, wGear, [new Wild3Enemy("Viper", 500, 30, 10, 30, 10)], randomSeed: 37);
+                if (bGear.EnemyInflictStatus(0, 0, Wild3Status.Poison))
+                    throw new InvalidOperationException("Live Wild3Battle did not apply disc Moonstone + Sheriff Star Poison immunity.");
                 // Swapping Schturdark from Virginia to Jet transfers all attached Gear PS dynamically!
                 wGear.EquipMediumSlot(1, 0, 0);
                 if (wGear.GetPersonalSkillRank(0, Wild3PersonalSkill.Defender) != 0

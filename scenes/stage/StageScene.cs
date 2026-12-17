@@ -6961,7 +6961,7 @@ public partial class StageScene : Node3D
                 string armCostTag = nextArmCost > 0 ? $"Lv{m.ArmUpgradeLevel}/15 ({nextArmCost}G)" : "Lv15 MAX";
                 lines.Add($"{lead}{m.Name,-8} {m.ArmName,-13} ATP {m.Attack,3} [{pips}] {armCostTag} Pwr:{m.ArmPowerRating} PS:{m.PsPoints}");
                 string gName = Wild3World.ResolveGear(m.EquippedGearId).Name;
-                lines.Add($"         Mediums: [{m0}] [{m1}]{m2}  Gear:{gName}  PS:[{m.FormatLearnedPersonalSkills()}]");
+                lines.Add($"         Mediums: [{m0}] [{m1}]{m2}  Gear:{gName}  PS:[{_content.World.FormatEffectivePersonalSkills(i)}]");
                 if (i == _content.World.ActiveLeaderIndex)
                 {
                     if (m.HasCopiedEnemyPowers)
@@ -8467,7 +8467,7 @@ public partial class StageScene : Node3D
         if (weights is not { } w) return Wild3EncounterInitiative.Normal;
         return Wild3Battle.RollEncounterInitiative(
             w.Normal, w.EnemyFirst, w.PartyFirst, w.EnemyLast,
-            _content.World.Party, _encounterRandom);
+            _content.World.Party, _encounterRandom, _content.World);
     }
 
     private ColorRect? _movieBackdrop;

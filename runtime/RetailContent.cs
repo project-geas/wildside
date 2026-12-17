@@ -209,6 +209,7 @@ public partial class RetailContent : Node
             RetailFont = new Wild3Font(executable);
             Catalog = new Wild3Catalog(executable);
             World.ExperienceTable = Executable.ExperienceTable;
+            World.PersonalSkillRecords = Executable.PersonalSkills;
             World.DrifterStatsByLevel = Executable.DrifterStatsByLevel;
             World.DrifterStartLevels = Executable.DrifterStartLevels;
             World.DrifterArmLoads = Executable.DrifterArmLoads;
