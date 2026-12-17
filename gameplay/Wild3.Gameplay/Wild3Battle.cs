@@ -609,6 +609,8 @@ public sealed class Wild3Battle
     public int LastFamiliarHits { get; private set; }
     /// <summary>True when the most recent enemy attack was nullified by <c>#24 ATT Blocker</c> or <c>#44 Arcana Blocker</c>.</summary>
     public bool LastAttackBlocked { get; private set; }
+    /// <summary>True when <see cref="LastAttackBlocked"/> was triggered by <c>#44 Arcana Blocker</c> (false for <c>#24 ATT Blocker</c>).</summary>
+    public bool LastAttackBlockedByArcana { get; private set; }
     /// <summary>True when the most recent KO triggered <c>#29 Resurrection</c> (<c>0x1FEEE0..0x1FF138</c>).</summary>
     public bool LastAttackResurrected { get; private set; }
     /// <summary>Party index of the ally who intercepted via <c>#25 Defender</c> (<c>0x14CFC0..0x14D078</c>) on the most recent hit, or -1.</summary>
@@ -3107,7 +3109,9 @@ public sealed class Wild3Battle
         Wild3Enemy actor = Enemies[enemyIndex];
         LastAttackEvaded = false;
         LastAttackBlocked = false;
+        LastAttackBlockedByArcana = false;
         LastAttackResurrected = false;
+        LastSosSupportTriggered = false;
         LastDefenderCoverIndex = -1;
         LastCounterDamage = 0;
         LastReflectedDamage = 0;
@@ -3267,13 +3271,16 @@ public sealed class Wild3Battle
         if (!actor.Alive || target.Hp <= 0) return 0;
         LastAttackEvaded = false;
         LastAttackBlocked = false;
+        LastAttackBlockedByArcana = false;
         LastAttackResurrected = false;
+        LastSosSupportTriggered = false;
         LastCounterDamage = 0;
         LastReflectedDamage = 0;
         // SCUS_972.03 0x00203C98..0x00203D5C: #44 Arcana Blocker nullifies enemy magic at FP >= 125 - 25 * rank
         if (RetailArcanaBlockerTriggers(target.Fp, target.ArcanaBlockerRank))
         {
             LastAttackBlocked = true;
+            LastAttackBlockedByArcana = true;
             GainForcePoints(target, 1);
             _log.Add($"{target.Name} blocked {actor.Name}'s magic with Arcana Blocker!");
             Turn++;
