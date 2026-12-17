@@ -4723,6 +4723,21 @@ public partial class StageSceneContracts : Node
                     throw new InvalidOperationException($"Memory Card overlay missing retail 0x002E40DC Save Data Management header: {exScene.SubsystemBodyText}");
                 exScene.CloseRetailSubsystem(cancelled: true);
 
+                exScene.OpenCampMenuOnPage(3);
+                bool prevCtrl = rcVeh.World.ControllerCustomize;
+                bool prevScr = rcVeh.World.ScreenCustomize;
+                rcVeh.World.ControllerCustomize = false;
+                rcVeh.World.ScreenCustomize = false;
+                if (!exScene.ToggleCampControllerCustomize() || !rcVeh.World.ControllerCustomize
+                    || !exScene.CampMenuText.Contains("[9] Controller: Customize", StringComparison.Ordinal))
+                    throw new InvalidOperationException($"Camp Page 3 ToggleCampControllerCustomize failed: {exScene.CampMenuText}");
+                if (!exScene.ToggleCampScreenCustomize() || !rcVeh.World.ScreenCustomize
+                    || !exScene.CampMenuText.Contains("[0] Screen: Customize", StringComparison.Ordinal))
+                    throw new InvalidOperationException($"Camp Page 3 ToggleCampScreenCustomize failed: {exScene.CampMenuText}");
+                rcVeh.World.ControllerCustomize = prevCtrl;
+                rcVeh.World.ScreenCustomize = prevScr;
+                exScene.ToggleCampMenu();
+
                 RemoveChild(exScene);
                 exScene.Free();
             }

@@ -4932,6 +4932,32 @@ public partial class StageScene : Node3D
         return _content.World.ScreenSaverOff;
     }
 
+    public bool ToggleCampControllerCustomize()
+    {
+        _content.World.ControllerCustomize = !_content.World.ControllerCustomize;
+        string lbl = _content.Executable is { SystemSettingLabels.Count: > 2 } ? _content.Executable.SystemSettingLabels[0] : "Controller";
+        string val = _content.Executable is { SystemSettingLabels.Count: > 2 }
+            ? _content.Executable.SystemSettingLabels[_content.World.ControllerCustomize ? 2 : 1]
+            : (_content.World.ControllerCustomize ? "Customize" : "Normal");
+        _campStatus = $"{lbl} set to {val}.";
+        PlayRetailUiSfx(Wild3Executable.UiConfirmSfxId);
+        RefreshCampMenu();
+        return _content.World.ControllerCustomize;
+    }
+
+    public bool ToggleCampScreenCustomize()
+    {
+        _content.World.ScreenCustomize = !_content.World.ScreenCustomize;
+        string lbl = _content.Executable is { SystemSettingLabels.Count: > 20 } ? _content.Executable.SystemSettingLabels[18] : "Screen";
+        string val = _content.Executable is { SystemSettingLabels.Count: > 20 }
+            ? _content.Executable.SystemSettingLabels[_content.World.ScreenCustomize ? 20 : 19]
+            : (_content.World.ScreenCustomize ? "Customize" : "Normal");
+        _campStatus = $"{lbl} set to {val}.";
+        PlayRetailUiSfx(Wild3Executable.UiConfirmSfxId);
+        RefreshCampMenu();
+        return _content.World.ScreenCustomize;
+    }
+
     /// <summary>Advances the field idle screen-saver clock by <paramref name="seconds"/> and updates dimmer visibility.</summary>
     public void StepScreenSaver(float seconds)
     {
@@ -5446,6 +5472,9 @@ public partial class StageScene : Node3D
             string leadName = leadSlot < _content.World.Party.Count ? _content.World.Party[leadSlot].Name : "Leader";
             string autoTag = _content.World.AutoBattleEnabled ? "ON" : "OFF";
             lines.Add($"[7] Auto Battle: {autoTag} ({Wild3World.AutoBattleModeName(_content.World.AutoBattleMode)})   [8] {leadName} Tactic: {Wild3World.AutoBattleTacticName(_content.World.GetAutoBattleTactic(leadSlot))}");
+            string ctrlTag = _content.World.ControllerCustomize ? "Customize" : "Normal";
+            string scrTag = _content.World.ScreenCustomize ? "Customize" : "Normal";
+            lines.Add($"[9] Controller: {ctrlTag}   [0] Screen: {scrTag}");
             lines.Add($"EX File Keys: {_content.World.ExFileKeys}   Unlocked ({_content.World.UnlockedExCount}/8): {_content.World.UnlockedExExtras}{(_content.World.StoryBeat == Wild3StoryBeat.GameCleared ? "   [NG+ READY]" : "")}");
             string svLbl = _content.Executable is { ExFileLabels.Count: > 5 } ? _content.Executable.ExFileLabels[3] : "Number of saves: ";
             string ctLbl = _content.Executable is { ExFileLabels.Count: > 5 } ? _content.Executable.ExFileLabels[4] : "Number of continues: ";
@@ -6198,6 +6227,8 @@ public partial class StageScene : Node3D
                 if (sysKey.Keycode == Key.Key6) { LoadFromCamp(); GetViewport().SetInputAsHandled(); return; }
                 if (sysKey.Keycode == Key.Key7) { CycleCampAutoBattleMode(); GetViewport().SetInputAsHandled(); return; }
                 if (sysKey.Keycode == Key.Key8) { CycleCampMemberTactic(); GetViewport().SetInputAsHandled(); return; }
+                if (sysKey.Keycode == Key.Key9) { ToggleCampControllerCustomize(); GetViewport().SetInputAsHandled(); return; }
+                if (sysKey.Keycode == Key.Key0) { ToggleCampScreenCustomize(); GetViewport().SetInputAsHandled(); return; }
             }
             if (_campPage == 3 && @event.IsActionPressed("ps_select")) { ReturnToTitle(); GetViewport().SetInputAsHandled(); return; }
             if (@event.IsActionPressed("ps_l1"))
