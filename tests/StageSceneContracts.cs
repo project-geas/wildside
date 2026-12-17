@@ -4967,6 +4967,28 @@ public partial class StageSceneContracts : Node
                 exScene.CloseCampSystemMenu();
                 if (exScene.CampSystemMenuOpen || exScene.LastUiSfxId != Wild3Executable.UiCancelSfxId)
                     throw new InvalidOperationException("CloseCampSystemMenu did not close cleanly.");
+
+                // Interactive Camp Page 0 Force Ability & Field Tools Browser (0x002E33B8 / 0x002D6534)
+                exScene.OpenCampForceToolsViewer();
+                if (!exScene.CampForceToolsOpen || exScene.LastUiSfxId != Wild3Executable.UiWindowOpenSfxId
+                    || !exScene.CampMenuText.Contains("FORCE ABILITY", StringComparison.OrdinalIgnoreCase)
+                    || !exScene.CampMenuText.Contains("FP Cost", StringComparison.Ordinal)
+                    || !exScene.CampMenuText.Contains("All", StringComparison.Ordinal)
+                    || !exScene.CampMenuText.Contains("Tindercrest", StringComparison.Ordinal))
+                    throw new InvalidOperationException($"OpenCampForceToolsViewer missing retail 0x002E33B8/0x002D6534 text: {exScene.CampMenuText}");
+                exScene.MoveCampForceToolsCursor(1);
+                Wild3Tool equippedCampTool = exScene.EquipSelectedCampTool();
+                if (equippedCampTool != Wild3Tool.GaleCrest || exScene.LastUiSfxId != Wild3Executable.UiConfirmSfxId)
+                    throw new InvalidOperationException($"EquipSelectedCampTool expected GaleCrest + UiConfirmSfxId, got {equippedCampTool} / 0x{exScene.LastUiSfxId:X4}.");
+                exScene.CloseCampForceToolsViewer();
+                if (exScene.CampForceToolsOpen || exScene.LastUiSfxId != Wild3Executable.UiCancelSfxId)
+                    throw new InvalidOperationException("CloseCampForceToolsViewer did not close cleanly.");
+
+                // Camp Page 2 direct 8-Bed Secret Garden (OpSubsystem 1) & Camp UI SFX verification
+                exScene.OpenCampRetailSecretGarden();
+                if (!exScene.SubsystemOverlayOpen || exScene.ActiveSubsystemId != 1)
+                    throw new InvalidOperationException($"OpenCampRetailSecretGarden did not open OpSubsystem 1: open={exScene.SubsystemOverlayOpen} id={exScene.ActiveSubsystemId}.");
+                exScene.CloseRetailSubsystem();
                 exScene.OpenCampMenuOnPage(0);
                 // Verify retail 0x002DD210 Copied Enemy Power description, 0x002EFE00 Luck rating, & 0x002E36A8 Sandcraft Payload labels in Camp
                 rcVeh.World.Party[0].SetCopiedEnemyPowers([203]);
