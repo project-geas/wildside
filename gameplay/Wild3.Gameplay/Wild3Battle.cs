@@ -263,6 +263,8 @@ public sealed class Wild3Enemy(
         StartBuffs = f.StartBuffs;
         ModelScale = f.ModelScale;
         OverheadAnchorY = f.OverheadAnchorY;
+        BehaviorFlags = f.BehaviorFlags;
+        SpectralAlpha = f.SpectralAlpha;
         ClearAllBuffs();
         ApplyStartBuffs();
         ActionIds = f.Actions ?? [];
@@ -414,6 +416,10 @@ public sealed class Wild3Enemy(
     public float ModelScale { get; set; } = 1f;
     /// <summary>Retail <c>BTL/BTLMON.BIN</c> sub-block 7 <c>+0xFC</c> overhead status/target anchor height in PS2 units (<c>110..360</c>, or <c>0</c> when absent).</summary>
     public float OverheadAnchorY { get; set; }
+    /// <summary>Retail <c>BTL/BTLMON.BIN</c> sub-block 7 <c>+0xDC</c> behavior flags (<c>Hovering/BossDefeatPose/BossDeathDissolve/LargeBody/Spectral</c>).</summary>
+    public Wild3MonsterBehaviorFlags BehaviorFlags { get; set; }
+    /// <summary>Retail <c>BTL/BTLMON.BIN</c> sub-block 7 <c>+0x14E</c> PS2 GS alpha opacity for <c>Spectral (0x0200)</c> monsters (<c>0.50..0.70</c>, or <c>1.0</c> for opaque monsters).</summary>
+    public float SpectralAlpha { get; set; } = 1f;
     public bool Charged { get; set; }
     public bool Countering { get; set; }
     /// <summary>True while airborne during <c>F#88 Lombardia</c> or <c>#753 Float</c> (<c>SCUS_972.03 0x0024A608..0x0024A6A8</c>, bit <c>0x2000</c>).</summary>
@@ -8602,6 +8608,8 @@ public sealed class Wild3Battle
         LastCopiedPowerSummary = "";
         LastAttackNullifiedByTrait = false;
         LastDrainBackfireDamage = 0;
+        LastPartyArcanaReflectedDamage = 0;
+        LastAttackDefNull = false;
         if (memberIndex < 0 || memberIndex >= World.Party.Count) return 0;
         Wild3PartyMember actor = World.Party[memberIndex];
         if (actor.Hp <= 0 || IsHeartbroken(actor) || actor.Status.HasFlag(Wild3Status.Amnesia) || IsArcanaSealed) return 0;
@@ -8781,13 +8789,18 @@ public sealed class Wild3Battle
             return gravTotal;
         }
 
-        // 7. Damaging Enemy Powers (elemental/non-elemental magic, SF=32 missing-HP drain, DrainsHp, CureStatusMask #240 Bright Blast).
-        int power = Math.Max(1, (int)(rec?.Power ?? 3));
+        // 7. Damaging Enemy Powers (elemental/non-elemental magic, SF=32 missing-HP drain, DrainsHp, CureStatusMask #240 Bright Blast,
+        // ZoneBoostsElement, Necronomicon, Sorcery, SOS Power Boost, DEF Null, Enemy Reflect bounce, & boss per-hit gimmicks).
+        int basePower = Math.Max(1, (int)(rec?.Power ?? 3));
         Wild3Element elem = rec is { } r ? PrimaryElementOf(r.ElementBits) : Wild3Element.None;
         bool isMagicEp = rec?.IsMagicAttack ?? true;
+        int power = isMagicEp ? basePower + Math.Max(0, SkillRank(actor, Wild3PersonalSkill.Necronomicon)) : basePower;
         bool drainsHp = rec?.DrainsHp ?? false;
         bool isSf32 = rec is { SpecialFormula: 32 };
         int effMag = actor.SpellPower + MediumBonus(actor).Mag;
+        int dmgSorceryRank = SkillRank(actor, Wild3PersonalSkill.Sorcery);
+        int sosPowRank = actor.IsInSos ? SkillRank(actor, Wild3PersonalSkill.SosPowerBoost) : 0;
+        bool defNull = !isSf32 && TryRollDefNull(actor);
         int totalDmg = 0;
         foreach (int ei in enemyIndices)
         {
@@ -8801,8 +8814,30 @@ public sealed class Wild3Battle
             }
             else
             {
-                int effMgr = isMagicEp ? e.EffectiveMagicDefense : e.EffectiveDefense;
+                int effMgr = defNull ? 0 : (isMagicEp ? e.EffectiveMagicDefense : e.EffectiveDefense);
                 int baseDmg = Math.Max(1, effMag * power - effMgr);
+                if (isMagicEp)
+                {
+                    if (ZoneBoostsElement(elem)) baseDmg = baseDmg * 3 / 2;
+                    if (sosPowRank > 0) baseDmg += RetailSosPowerBonus(baseDmg, sosPowRank);
+                    if (dmgSorceryRank > 0) baseDmg = baseDmg * (100 + dmgSorceryRank * 15) / 100;
+                    if (!hitsAll && e.Reflecting)
+                    {
+                        // SCUS_972.03 0x0016FC9C: InnateReflect (+0xA8 & 0x01) is permanent; temporary Reflect is consumed on bounce.
+                        if (!e.HasInnateReflect) e.Reflecting = false;
+                        int bounced = AbsorbWithBarrier(memberIndex, Math.Max(1, baseDmg));
+                        actor.Hp = Math.Max(0, actor.Hp - bounced);
+                        if (actor.Hp <= 0)
+                        {
+                            actor.Status |= Wild3Status.Fallen;
+                            TryResurrectOnKo(actor);
+                        }
+                        LastPartyArcanaReflectedDamage += bounced;
+                        TotalDamageTaken += bounced;
+                        LastCopiedPowerSummary = $"{e.Name} reflected Enemy Power back at {actor.Name} for {bounced}!";
+                        continue;
+                    }
+                }
                 hit = ApplyElementalHit(baseDmg, elem, e, SkillRank(actor, Wild3PersonalSkill.Weakness), wakeSleep: true, isMagic: isMagicEp);
             }
             if (drainsHp && hit > 0) ApplyPartyHpDrain(memberIndex, e, hit, hit);
@@ -8810,6 +8845,7 @@ public sealed class Wild3Battle
                 e.Status &= ~rCure.CureStatusMask;
             if (rec is { } rInf && rInf.InflictStatusMask != Wild3Status.None && e.Alive)
                 ApplyStatusMaskToEnemy(ei, rInf.InflictStatusMask);
+            ApplyRetailBossPerHitOnEnemy(ei, e, hit, isMagic: isMagicEp, elem);
             if (!e.Alive && elem != Wild3Element.None)
             {
                 ushort killBits = ElementBitsOf(elem);

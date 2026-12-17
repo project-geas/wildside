@@ -101,6 +101,26 @@ public enum Wild3MonsterStartBuffs : ushort
     StatusLock = 1 << 7,
 }
 
+/// <summary>
+/// Retail monster presentation and behavior flags decoded from <c>BTL/BTLMON.BIN</c> sub-block 7 <c>+0xDC</c>
+/// (<c>SCUS_972.03 0x001A2E30</c>, <c>0x0016FCC4</c>, <c>0x00200D30</c>, <c>0x001F50B0</c>, <c>0x001DB564</c>).
+/// </summary>
+[Flags]
+public enum Wild3MonsterBehaviorFlags : ushort
+{
+    None = 0,
+    /// <summary><c>0x0001</c> (<c>0x001A2E30</c>): 22 hovering/floating monsters (Fairylight, Kesaran Pasaran, Blue Book, Zaverga Zein, Balloonga).</summary>
+    Hovering = 0x0001,
+    /// <summary><c>0x0002</c> (<c>0x0016FCC4</c>): 35 story/humanoid bosses with dedicated defeat pose (Janus, Leehalt, Hecto-eye Titan, Heimdal Gazzo).</summary>
+    BossDefeatPose = 0x0002,
+    /// <summary><c>0x0020</c> (<c>0x00200D30 / 0x0024A980</c>): 73 story/optional bosses with boss dissolve finish (Balal Quo Naga, Bad News, Janus, Jasna).</summary>
+    BossDeathDissolve = 0x0020,
+    /// <summary><c>0x0080</c> (<c>0x001F50B0</c>): 49 large/giant monsters with 2x camera/spacing radius (Armordrake, Pyrodrake, Thunderdrake, Cyclops, Gigantes, Unknown).</summary>
+    LargeBody = 0x0080,
+    /// <summary><c>0x0200</c>: 7 spectral/phasing monsters (Unknown, Hidden, Forbidden, Nebiros, Kobold, Spriggan, Pantagruel).</summary>
+    Spectral = 0x0200,
+}
+
 /// <summary>Explicit per-element retail affinities for a monster (zero dictionaries).</summary>
 public readonly record struct Wild3ElementAffinities(
     Wild3Affinity Fire = Wild3Affinity.Normal,
@@ -430,7 +450,9 @@ public readonly record struct Wild3MonsterStats(
     Wild3MonsterTraits TraitFlags = Wild3MonsterTraits.None,
     Wild3MonsterStartBuffs StartBuffs = Wild3MonsterStartBuffs.None,
     float ModelScale = 1f,
-    float OverheadAnchorY = 0f);
+    float OverheadAnchorY = 0f,
+    Wild3MonsterBehaviorFlags BehaviorFlags = Wild3MonsterBehaviorFlags.None,
+    float SpectralAlpha = 1f);
 
 /// <summary>
 /// Wild Arms 3's battle monster archive (<c>BTL/BTLMON.BIN</c>): 440 monster entries indexed by the sector table at
@@ -715,6 +737,18 @@ public sealed class Wild3MonsterArchive
             if (float.IsFinite(rawAnchorY) && rawAnchorY <= -20f && rawAnchorY >= -600f)
                 overheadAnchorY = -rawAnchorY;
         }
+        // SCUS_972.03 0x001A2E30 / 0x0016FCC4 / 0x00200D30 / 0x001F50B0 / 0x001DB564: BTLMON.BIN sub-block 7 u16 +0xDC monster behavior flags.
+        var behaviorFlags = s.Length >= 0xDE
+            ? (Wild3MonsterBehaviorFlags)(BinaryPrimitives.ReadUInt16LittleEndian(s.Slice(0xDC, 2)) & 0x02A3)
+            : Wild3MonsterBehaviorFlags.None;
+        // SCUS_972.03 0x001DB564..0x001DB5E4: Spectral (0x0200) monsters compute PS2 GS alpha = ((s16[+0x14E] - 11) * 5 * 256) / 100 (0..128 -> 0..1).
+        float spectralAlpha = 1f;
+        if (behaviorFlags.HasFlag(Wild3MonsterBehaviorFlags.Spectral) && s.Length >= 0x150)
+        {
+            int rawAlpha = BinaryPrimitives.ReadInt16LittleEndian(s.Slice(0x14E, 2));
+            int ps2Alpha = ((rawAlpha - 11) * 5 * 256) / 100;
+            if (ps2Alpha > 0) spectralAlpha = Math.Clamp(ps2Alpha / 128f, 0.25f, 0.90f);
+        }
 
         return new Wild3MonsterStats(
             monsterId, hp, exp, gella, Math.Max(1, level), atp, dfp, mag, mgr, aim, eva, rfx,
@@ -726,7 +760,7 @@ public sealed class Wild3MonsterArchive
             undeadRate, eraserRate, gravRate, weakenRate, copyAbilityRate, syncRate, exploderRate, pickpocketRate, fallenRate,
             attDownRate, defDownRate, magDownRate, mgrDownRate, aimDownRate, evaDownRate, rfxDownRate,
             diseaseRate, poisonRate, sleepRate, paralysisRate, confusionRate, glassRate, bronzeRate, amnesiaRate, miseryRate,
-            aiRules.ToArray(), formIndex, traitFlags, startBuffs, modelScale, overheadAnchorY);
+            aiRules.ToArray(), formIndex, traitFlags, startBuffs, modelScale, overheadAnchorY, behaviorFlags, spectralAlpha);
     }
 
     /// <summary>

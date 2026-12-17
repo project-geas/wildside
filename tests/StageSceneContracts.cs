@@ -5678,6 +5678,9 @@ public partial class StageSceneContracts : Node
                 if (!stBtl.LastCopiedPowerSucceeded || !stBtl.PartyShielded)
                     throw new InvalidOperationException("Live BattleScene copied #757 Shield (Group) failed to raise PartyShielded.");
                 rcVeh.World.Party[0].ClearCopiedEnemyPowers();
+                qBattle.TriggerRetailActionVfx(368, Vector3.Zero); // #368 The Seventh Moon (+0x2A dramatic overlay)
+                if (!qBattle.LastActionUsedDramaticOverlay || !qBattle.DramaticOverlayActive)
+                    throw new InvalidOperationException("Action #368 (+0x2A) must activate BattleScene dramatic arena overlay dimming.");
                 qBattle.QueueFree();
 
                 RemoveChild(exScene);
