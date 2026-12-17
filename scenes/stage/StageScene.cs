@@ -891,6 +891,7 @@ public partial class StageScene : Node3D
 
     /// <summary>True when the interactive Town Shop overlay is open.</summary>
     public bool ShopOpen => _shopPanel is { Visible: true };
+    public string ShopOverlayText => _shopLabel?.Text ?? "";
 
     /// <summary>True when a field random encounter warning (!) is active and can be cancelled with ECN.</summary>
     public bool EncounterWarningActive => _encounterWarningActive;
@@ -3968,11 +3969,19 @@ public partial class StageScene : Node3D
             lines.Add($"{catTag} {selItem.Name}  -  {bal}");
             string gearSum = _content.World.FormatGearSummary(selItem.ItemId);
             if (gearSum.Length > 0) lines.Add($"Stats: {gearSum}");
+            int gearPsId = _content.Executable?.ResolveGearPersonalSkillId(selItem.ItemId) ?? -1;
+            if (gearPsId >= 0)
+            {
+                string psName = catalog.FormatPersonalSkillName(gearPsId);
+                lines.Add($"Personal Skill: {psName}  (Attach to Medium in Camp)");
+            }
             if (selItem.Description.Length > 0)
                 lines.Add(selItem.Description);
         }
         lines.Add("--------------------------------------------------------------");
-        lines.Add("[L/R] Shop  [U/D] Select  [O] Buy  [R1] Buy x5  [Sq] Sell  [L1] Sell x5  [Tri] Close");
+        string buyLbl = _content.Executable is { ShopAndServiceLabels.Count: > 7 } ? _content.Executable.ShopAndServiceLabels[0] : "Buy Item";
+        string sellLbl = _content.Executable is { ShopAndServiceLabels.Count: > 7 } ? _content.Executable.ShopAndServiceLabels[1] : "Sell Item";
+        lines.Add($"[L/R] Shop  [U/D] Select  [O] {buyLbl}  [R1] x5  [Sq] {sellLbl}  [L1] x5  [Tri] Close");
         if (_shopStatus.Length > 0) lines.Add(_shopStatus);
         _shopLabel.Text = string.Join("\n", lines);
     }

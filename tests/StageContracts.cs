@@ -2968,6 +2968,17 @@ public partial class StageContracts : Node
                 || executable.BattleBarrierMessages[2] != " is shielded by a barrier that reduces ATT damage!")
                 throw new InvalidOperationException($"Retail 0x002DE8AC BattleBarrierMessages mismatch: count={executable.BattleBarrierMessages.Count}.");
 
+            // Retail Shop, ARM Meister, Music Box, and Sandcraft Dock labels (SCUS_972.03 0x002E4130, 30 entries).
+            if (executable.ShopAndServiceLabels.Count != Wild3Executable.ShopAndServiceLabelCount
+                || executable.ShopAndServiceLabels[0] != "Buy Item"
+                || executable.ShopAndServiceLabels[1] != "Sell Item"
+                || executable.ShopAndServiceLabels[8] != "Upgrade"
+                || executable.ShopAndServiceLabels[9] != "Initialize Upgrade"
+                || executable.ShopAndServiceLabels[17] != "Parts"
+                || executable.ShopAndServiceLabels[18] != "Setting"
+                || executable.ShopAndServiceLabels[29] != "Specs")
+                throw new InvalidOperationException($"Retail 0x002E4130 ShopAndServiceLabels mismatch: count={executable.ShopAndServiceLabels.Count}.");
+
             if (executable.ExFileLabels.Count != Wild3Executable.ExFileLabelCount
                 || executable.ExFileLabels[0] != "EX File"
                 || executable.ExFileLabels[3] != "Number of saves: "

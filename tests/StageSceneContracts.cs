@@ -4587,6 +4587,37 @@ public partial class StageSceneContracts : Node
                     throw new InvalidOperationException($"Music Box Random mode mismatch: {exScene.SubsystemBodyText}");
                 exScene.CloseRetailSubsystem(cancelled: true);
 
+                // Verify live interactive EX File actions (SoundTest -> Music Box handoff & Costumes toggle) + Gear Shop Personal Skill readout
+                rcVeh.World.AwardExFileKey(2);
+                exScene.OpenRetailSubsystem(10); // EX File (row 0 = Sound Test, row 7 = Alternate Costumes)
+                if (!exScene.SubsystemBodyText.Contains("Sound Test (Music Box)", StringComparison.Ordinal)
+                    || !exScene.SubsystemBodyText.Contains("New Game EX", StringComparison.Ordinal))
+                    throw new InvalidOperationException($"EX File overlay missing retail labels: {exScene.SubsystemBodyText}");
+                if (!rcVeh.World.UnlockedExExtras.HasFlag(Wild3ExUnlock.SoundTest))
+                    exScene.ConfirmSubsystemEntry(); // Unlock Sound Test
+                exScene.ConfirmSubsystemEntry(); // Already unlocked -> switches directly into Rolling Stone Music Box (#4)
+                if (exScene.ActiveSubsystemId != 4)
+                    throw new InvalidOperationException($"EX File SoundTest confirm did not hand off to Music Box (#4): active={exScene.ActiveSubsystemId}.");
+                exScene.CloseRetailSubsystem(cancelled: true);
+
+                exScene.OpenRetailSubsystem(10);
+                for (int k = 0; k < 7; k++) exScene.SelectSubsystemEntry(1); // Highlight Alternate Costumes (row 7)
+                if (!rcVeh.World.UnlockedExExtras.HasFlag(Wild3ExUnlock.Costumes))
+                    exScene.ConfirmSubsystemEntry(); // Unlock Costumes
+                bool prevAlt = rcVeh.World.AlternateCostumesActive;
+                exScene.ConfirmSubsystemEntry(); // Toggle Alternate Costumes live!
+                if (rcVeh.World.AlternateCostumesActive == prevAlt)
+                    throw new InvalidOperationException("EX File Costumes confirm did not toggle AlternateCostumesActive.");
+                if (rcVeh.World.AlternateCostumesActive != prevAlt) exScene.ConfirmSubsystemEntry(); // Restore
+                exScene.CloseRetailSubsystem(cancelled: true);
+
+                exScene.OpenShop();
+                exScene.CycleShopKind(2); // Gear Shop
+                if (!exScene.ShopOverlayText.Contains("Buy Item", StringComparison.Ordinal)
+                    || !exScene.ShopOverlayText.Contains("Personal Skill:", StringComparison.Ordinal))
+                    throw new InvalidOperationException($"Gear Shop missing retail 0x002E4130 Buy Item or Personal Skill readout: {exScene.ShopOverlayText}");
+                exScene.CloseShop();
+
                 RemoveChild(exScene);
                 exScene.Free();
             }

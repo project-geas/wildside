@@ -458,6 +458,10 @@ public sealed class Wild3Executable
     public const uint BattleBarrierMessageAddress = 0x002DE8AC;
     public const int BattleBarrierMessageCount = 4;
 
+    /// <summary>Retail Shop, ARM Meister, Music Box, and Sandcraft Dock UI labels (<c>SCUS_972.03 0x002E4130</c>): 30 entries (Buy Item..Specs).</summary>
+    public const uint ShopAndServiceLabelAddress = 0x002E4130;
+    public const int ShopAndServiceLabelCount = 30;
+
     /// <summary>Decoded Foot/Horseback battle command cross cells (0..4 Encounter Cross, 5..9 Fight Cross) from <see cref="FootCommandCrossAddress"/>.</summary>
     public IReadOnlyList<Wild3CommandCrossCell> FootCommandCross { get; }
 
@@ -538,6 +542,9 @@ public sealed class Wild3Executable
 
     /// <summary>Decoded 4-entry Battle ATT/MAG doubler &amp; barrier messages from <see cref="BattleBarrierMessageAddress"/>.</summary>
     public IReadOnlyList<string> BattleBarrierMessages { get; }
+
+    /// <summary>Decoded 30-entry Shop, ARM Meister, Music Box, and Sandcraft Dock UI labels from <see cref="ShopAndServiceLabelAddress"/>.</summary>
+    public IReadOnlyList<string> ShopAndServiceLabels { get; }
 
     /// <summary>Formats retail stat/Arcana effect message <paramref name="index"/> from <see cref="BattleStatEffectMessages"/>, substituting <c>%%</c> tokens with <paramref name="args"/>.</summary>
     public string FormatBattleStatEffectMessage(int index, params string[] args)
@@ -1607,6 +1614,7 @@ public sealed class Wild3Executable
         SystemSettingLabels = ReadPointerStringTable(bytes, SystemSettingLabelAddress, SystemSettingLabelCount);
         BattleStatEffectMessages = ReadPointerStringTable(bytes, BattleStatEffectMessageAddress, BattleStatEffectMessageCount);
         BattleBarrierMessages = ReadPointerStringTable(bytes, BattleBarrierMessageAddress, BattleBarrierMessageCount);
+        ShopAndServiceLabels = ReadPointerStringTable(bytes, ShopAndServiceLabelAddress, ShopAndServiceLabelCount);
         StageChanges = Wild3StageSlots.ReadChanges(
             bytes.AsSpan(SegmentOffset, SegmentSize),
             LoadAddress,
