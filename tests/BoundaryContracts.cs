@@ -6591,6 +6591,108 @@ public partial class BoundaryContracts : Node
                     throw new InvalidOperationException($"#56 Reset did not restart battle cleanly: reset={bRep.LastBattleResetTriggered} foeHp={repFoe.Hp} turn={bRep.Turn} round={bRep.BattleRoundCount} bullets={wRep.Party[0].Bullets}.");
             }
 
+            // Retail #62 Synchronizer live status mirroring & #146 Corpse Ring battle-start / heal MaxHP=1 clamping.
+            {
+                var wSync = new Wild3World(64);
+                wSync.Party.Add(new Wild3PartyMember("Virginia", 25, 2000, 60, 20, 60, 6) { Fp = 100 });
+                var syncEnemy = new Wild3Enemy("SyncFoe", 5000, 50, 10, 10, 10) { SynchronizerRate = 100 };
+                var bSync = new Wild3Battle(5, wSync, [syncEnemy], randomSeed: 62);
+                wSync.Party[0].Fp = 100;
+                if (!bSync.PartySynchronizerArcana(0, 0, 48) || bSync.GetSynchronizedAlly(0) != 0)
+                    throw new InvalidOperationException("#62 Synchronizer did not bind enemy 0 to ally 0.");
+                if (!bSync.EnemyInflictStatus(0, 0, Wild3Status.Poison) || !syncEnemy.Status.HasFlag(Wild3Status.Poison) || !bSync.LastSynchronizedMirroredStatus.HasFlag(Wild3Status.Poison))
+                    throw new InvalidOperationException($"#62 Synchronizer did not mirror Poison to bound enemy: status={syncEnemy.Status}.");
+
+                var wCr = new Wild3World(64);
+                wCr.SetItemCount(Wild3ItemIds.CorpseRing, 1);
+                wCr.Party.Add(new Wild3PartyMember("Jet", 25, 2000, 60, 20, 60, 6) { Hp = 1500, Fp = 100 });
+                var bCr = new Wild3Battle(6, wCr, [new Wild3Enemy("Dummy", 2000, 10, 10, 10, 10)], randomSeed: 146);
+                if (wCr.Party[0].Hp != 1)
+                    throw new InvalidOperationException($"#146 Corpse Ring must clamp living HP to 1 at battle start: hp={wCr.Party[0].Hp}.");
+                wCr.Party[0].Fp = 50;
+                bCr.PartyHealArcana(0, 0, 12);
+                wCr.SetItemCount(Wild3ItemIds.HealBerry, 2);
+                wCr.SetItemCount(Wild3ItemIds.ReviveFruit, 2);
+                wCr.SetItemCount(Wild3ItemIds.Ambrosia, 2);
+                bCr.PartyUseItem(Wild3ItemIds.HealBerry, 0, 0);
+                bCr.PartyMystic(0, Wild3ItemIds.HealBerry);
+                wCr.Party[0].Hp = 0;
+                bCr.PartyUseItem(Wild3ItemIds.ReviveFruit, 0, 0);
+                if (wCr.Party[0].Hp != 1)
+                    throw new InvalidOperationException($"#146 Corpse Ring must clamp ReviveFruit to 1 HP: hp={wCr.Party[0].Hp}.");
+                wCr.Party[0].Hp = 0;
+                bCr.PartyUseItem(Wild3ItemIds.Ambrosia, 0, 0);
+                if (wCr.Party[0].Hp != 1)
+                    throw new InvalidOperationException($"#146 Corpse Ring must clamp Ambrosia to 1 HP: hp={wCr.Party[0].Hp}.");
+                wCr.Party[0].Fp = 50;
+                bCr.PartyMystic(0, Wild3ItemIds.Ambrosia);
+                if (wCr.Party[0].Hp != 1)
+                    throw new InvalidOperationException($"#146 Corpse Ring must clamp all battle healing and revives to 1 HP: hp={wCr.Party[0].Hp}.");
+            }
+
+            // Live combat, initiative, and field Personal Skill resolution through Medium Gears (#37..#91) + #59 Gun Hero (0x0018ED98).
+            {
+                var psRecs = new Wild3PersonalSkillRecord[60];
+                psRecs[0] = new Wild3PersonalSkillRecord(1, 4, 37, 4);   // Poison Ward (Moonstone #37)
+                psRecs[13] = new Wild3PersonalSkillRecord(1, 4, 48, 3);  // Fire Ward (Fire Ring #48)
+                psRecs[43] = new Wild3PersonalSkillRecord(4, 1, 78, 2);  // ECN Gauge Charge (#78)
+                psRecs[47] = new Wild3PersonalSkillRecord(10, 4, 82, 1); // MTC Recovery (#82)
+                psRecs[53] = new Wild3PersonalSkillRecord(3, 1, 85, 2);  // Eagle Eye (Weather Vane #85)
+                psRecs[55] = new Wild3PersonalSkillRecord(3, 1, 87, 1);  // Initiative (#87)
+                psRecs[57] = new Wild3PersonalSkillRecord(2, 4, 89, 0);  // Disarm (#89)
+                psRecs[59] = new Wild3PersonalSkillRecord(100, 1, 91, 0);// Gun Hero (Sheriff Star #91)
+
+                var wPs = new Wild3World(64) { PersonalSkillRecords = psRecs };
+                wPs.Party.Add(new Wild3PartyMember("Virginia", 25, 2000, 60, 20, 60, 6) { Bullets = 2, Fp = 50, Luck = Wild3Luck.Normal });
+                wPs.Party.Add(new Wild3PartyMember("Jet", 25, 2000, 60, 20, 60, 6) { Bullets = 2, Fp = 50, Luck = Wild3Luck.Normal });
+                wPs.EquipMediumSlot(0, 0, 0);
+                wPs.EquipMediumSlot(0, 2, 5);
+                // Slot 0 Medium 0 (4 retail gear slots): Moonstone (#37, PS#0), Fire Ring (#48, PS#13), MTC (#82, PS#47), Sheriff Star (#91, PS#59)
+                foreach ((int gId, int psId) in new (int, int)[] { (37, 0), (48, 13), (82, 47), (91, 59) })
+                {
+                    wPs.SetItemCount(gId, 1);
+                    if (wPs.AttachGearToMedium(0, gId, psId) != psId)
+                        throw new InvalidOperationException($"AttachGearToMedium failed for gear={gId} ps={psId}.");
+                }
+                // Slot 2 Medium 5: ECN Gauge Charge (#78, PS#43) & Disarm (#89, PS#57) — also verifies multi-slot Medium Gear aggregation!
+                foreach ((int gId, int psId) in new (int, int)[] { (78, 43), (89, 57) })
+                {
+                    wPs.SetItemCount(gId, 1);
+                    if (wPs.AttachGearToMedium(5, gId, psId) != psId)
+                        throw new InvalidOperationException($"AttachGearToMedium failed for medium 5 gear={gId} ps={psId}.");
+                }
+                // Live battle: Moonstone rank 1 + Gun Hero => rank 4 (0% Poison susceptibility), Fire Ring rank 1 + Gun Hero => rank 4 (0 Fire damage).
+                var bPs = new Wild3Battle(7, wPs, [new Wild3Enemy("Mage", 5000, 120, 10, 120, 10)], randomSeed: 18);
+                if (bPs.EnemyInflictStatus(0, 0, Wild3Status.Poison))
+                    throw new InvalidOperationException("Medium Gear Moonstone + #59 Gun Hero must grant 100% Poison immunity in live combat.");
+                if (bPs.EnemyMagicAttack(0, 0, 4, Wild3Element.Fire) != 0)
+                    throw new InvalidOperationException("Medium Gear Fire Ring + #59 Gun Hero must negate Fire magic damage in live combat.");
+                // Live field: ECN Gauge Charge Gear + MTC Recovery rank 1 boosted by Gun Hero to rank 4 (25,000 steps) + Disarm boosted to rank 4 (100% at Luck Normal=2, threshold 6).
+                if (wPs.RetailPostBattleEcnRecharge() != 2)
+                    throw new InvalidOperationException($"Medium Gear ECN Gauge Charge must increase post-battle recharge to 2: got {wPs.RetailPostBattleEcnRecharge()}.");
+                if (wPs.AdvanceMtcRecoverySteps(25000) != 1 || wPs.Party[0].Bullets != 3)
+                    throw new InvalidOperationException($"Medium Gear MTC Recovery + #59 Gun Hero must restore 1 bullet at 25,000 steps: bullets={wPs.Party[0].Bullets}.");
+                // Live initiative: 4 Weather Vanes (#85 Eagle Eye) on equipped Mediums prevent Surrounded.
+                wPs.Party.Add(new Wild3PartyMember("Clive", 25, 2000, 60, 20, 60, 6));
+                wPs.Party.Add(new Wild3PartyMember("Gallows", 25, 2000, 60, 20, 60, 6));
+                wPs.SetItemCount(85, 4);
+                for (int i = 0; i < 4; i++)
+                {
+                    wPs.EquipMediumSlot(i, 1, i + 1);
+                    if (wPs.AttachGearToMedium(i + 1, 85, 53) != 53)
+                        throw new InvalidOperationException($"AttachGearToMedium failed for Weather Vane on medium {i + 1}.");
+                }
+                if (Wild3Battle.RollEncounterInitiative(0, 100, 0, 0, wPs.Party, new Random(1), wPs) != Wild3EncounterInitiative.Normal)
+                    throw new InvalidOperationException("Medium Gear Weather Vane (#85 Eagle Eye) must prevent Surrounded encounters.");
+                string psFmt = wPs.FormatEffectivePersonalSkills(0);
+                if (!psFmt.Contains("POIW+4", StringComparison.Ordinal) || !psFmt.Contains("FIRW+4", StringComparison.Ordinal) || !psFmt.Contains("HERO+1", StringComparison.Ordinal))
+                    throw new InvalidOperationException($"FormatEffectivePersonalSkills must reflect attached Medium Gears + Gun Hero: '{psFmt}'.");
+                // Swapping Medium 0 from Virginia to Jet transfers Sheriff Star + Moonstone immunity live.
+                wPs.EquipMediumSlot(1, 0, 0);
+                if (bPs.EnemyInflictStatus(0, 1, Wild3Status.Poison))
+                    throw new InvalidOperationException("Swapping Medium with Moonstone + Sheriff Star to Jet must transfer live Poison immunity.");
+            }
+
             GD.Print("BOUNDARY_CONTRACTS_OK: the script libraries name no engine type; the interpreter runs, budgets, calls and faults with the script address; the scanner lists the opcodes a program uses");
             GetTree().Quit(0);
         }

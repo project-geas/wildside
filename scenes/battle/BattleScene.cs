@@ -6165,6 +6165,15 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                 {
                     int effRfx = q.Accelerated ? 999 : actor.Reflex;
                     steps.Add(new BattleExecStep(true, q.MemberIndex, q.Kind, q.TargetIndex, q.Param, effRfx, q.AllyTargetIndex, q.ElementOverride, q.Accelerated, q.GatlingTargets));
+                    bool canReplayStep = q.Kind is Wild3BattleCommandKind.Attack or Wild3BattleCommandKind.VehicleAction;
+                    if (!canReplayStep && q.Kind == Wild3BattleCommandKind.MediumArcana)
+                    {
+                        IReadOnlyList<Wild3ArcanaSpell> repSpells = Wild3Catalog.ResolveMemberArcana(_content.World.Party[q.MemberIndex], _content.World);
+                        canReplayStep = q.Param >= 0 && q.Param < repSpells.Count
+                            && repSpells[q.Param].Kind is not (Wild3ArcanaKind.Replay or Wild3ArcanaKind.Reset or Wild3ArcanaKind.Escape);
+                    }
+                    if (battle.IsReplaying(q.MemberIndex) && canReplayStep)
+                        steps.Add(new BattleExecStep(true, q.MemberIndex, q.Kind, q.TargetIndex, q.Param, effRfx, q.AllyTargetIndex, q.ElementOverride, false, q.GatlingTargets));
                 }
             }
             else

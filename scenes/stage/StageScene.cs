@@ -4183,11 +4183,13 @@ public partial class StageScene : Node3D
         string buyOrSellTag = _shopSellMode
             ? (_content.Executable is { ShopAndServiceLabels.Count: > 1 } ? _content.Executable.ShopAndServiceLabels[1] : "Sell Item")
             : (_content.Executable is { ShopAndServiceLabels.Count: > 0 } ? _content.Executable.ShopAndServiceLabels[0] : "Buy Item");
+        string guildBadges = (_content.World.HasGoldLicense ? "  [GOLD LICENSE -50%]" : "")
+            + (_shopKind == 1 && _content.World.HasBlackPass ? "  [BLACK PASS]" : "");
         var lines = new List<string>
         {
             _shopKind == 1
-                ? $"=== FILGAIA {shopTitle} ({buyOrSellTag}) ===  Gella: {_content.World.Gella}G  Fossils: {_content.World.GetItemCount(Wild3ItemIds.DragonFossil)}  [F] Appraise [B] 2->Dup"
-                : $"=== FILGAIA {shopTitle} ({buyOrSellTag}) ===   Gella: {_content.World.Gella}G",
+                ? $"=== FILGAIA {shopTitle} ({buyOrSellTag}) ===  Gella: {_content.World.Gella}G  Fossils: {_content.World.GetItemCount(Wild3ItemIds.DragonFossil)}{guildBadges}  [F] Appraise [B] 2->Dup"
+                : $"=== FILGAIA {shopTitle} ({buyOrSellTag}) ===   Gella: {_content.World.Gella}G{guildBadges}",
             tabs,
             "--------------------------------------------------------------",
         };
@@ -5126,6 +5128,14 @@ public partial class StageScene : Node3D
             if (!WorldMapOpen) ToggleWorldMap();
             return true;
         }
+        if (itemId == Wild3ItemIds.EncounterGaugeWidener)
+        {
+            int kits = Math.Min(_content.World.GetItemCount(Wild3ItemIds.EncounterGaugeWidener), 4);
+            _campStatus = $"Booster Kit active: ECN Gauge limit is {_content.World.EncounterGaugeLimit} ({kits}/4 held).";
+            PlayRetailUiSfx(Wild3Executable.UiConfirmSfxId);
+            RefreshCampMenu();
+            return true;
+        }
         int li = Math.Clamp(_content.World.ActiveLeaderIndex, 0, Math.Max(0, _content.World.Party.Count - 1));
         bool ok = _content.World.UseItemOutOfBattle(itemId, li, out string msg);
         if (!ok && !InOverworld && !FieldEventRunning && FindKeyItemTargetPoint() is not null)
@@ -5136,6 +5146,15 @@ public partial class StageScene : Node3D
                 PlayRetailUiSfx(Wild3Executable.UiConfirmSfxId);
                 return true;
             }
+        }
+        if (!ok && itemId is Wild3ItemIds.BlackPass or Wild3ItemIds.GoldLicense or Wild3ItemIds.LastLetter or Wild3ItemIds.OldTerminal or (>= Wild3ItemIds.Adventure1 and <= Wild3ItemIds.Adventure11))
+        {
+            string iName = _content.Catalog is { ItemNames: { } names } && itemId < names.Count && names[itemId].Length > 0 ? names[itemId] : $"Item #{itemId}";
+            string iDesc = _content.Catalog?.FormatItemDescription(itemId) ?? "";
+            _campStatus = iDesc.Length > 0 ? $"{iName}: {iDesc}" : iName;
+            PlayRetailUiSfx(Wild3Executable.UiConfirmSfxId);
+            RefreshCampMenu();
+            return true;
         }
         _campStatus = msg;
         PlayRetailUiSfx(ok ? Wild3Executable.UiConfirmSfxId : Wild3Executable.UiErrorSfxId);
@@ -6942,7 +6961,7 @@ public partial class StageScene : Node3D
                 string armCostTag = nextArmCost > 0 ? $"Lv{m.ArmUpgradeLevel}/15 ({nextArmCost}G)" : "Lv15 MAX";
                 lines.Add($"{lead}{m.Name,-8} {m.ArmName,-13} ATP {m.Attack,3} [{pips}] {armCostTag} Pwr:{m.ArmPowerRating} PS:{m.PsPoints}");
                 string gName = Wild3World.ResolveGear(m.EquippedGearId).Name;
-                lines.Add($"         Mediums: [{m0}] [{m1}]{m2}  Gear:{gName}  PS:[{m.FormatLearnedPersonalSkills()}]");
+                lines.Add($"         Mediums: [{m0}] [{m1}]{m2}  Gear:{gName}  PS:[{_content.World.FormatEffectivePersonalSkills(i)}]");
                 if (i == _content.World.ActiveLeaderIndex)
                 {
                     if (m.HasCopiedEnemyPowers)
@@ -8448,7 +8467,7 @@ public partial class StageScene : Node3D
         if (weights is not { } w) return Wild3EncounterInitiative.Normal;
         return Wild3Battle.RollEncounterInitiative(
             w.Normal, w.EnemyFirst, w.PartyFirst, w.EnemyLast,
-            _content.World.Party, _encounterRandom);
+            _content.World.Party, _encounterRandom, _content.World);
     }
 
     private ColorRect? _movieBackdrop;
