@@ -2008,6 +2008,96 @@ public partial class StageSceneContracts : Node
                 scene.HandleLocalStageHook(24, 1, 0, 0, 0, 0, 0);
                 scene.HandleLocalStageHook(26, 1, 1, 0, 0, 0, 0);
                 scene.HandleLocalStageHook(36, 1, 1200, 0, 3400, 0, 0);
+                // Wave 9 local stage hooks: t03.bin #11/#13 ToggleSoloVirginiaTownSplit SetFlag(623/626) save/restore fix + 26 state-mutating dungeon/prologue hooks.
+                scene.Load("t03.bin");
+                overlayContent.World[623] = 0;
+                overlayContent.World.SetScriptPartyRoster(0, 1, 2, 3);
+                overlayContent.World.SetActiveLeaderByDrifterId(2, requireInParty: false);
+                scene.HandleLocalStageHook(11, 0, 0, 0, 0, 0, 0); // save roster to V[20..24], set Flag[623]=1, solo Virginia
+                if (overlayContent.World[623] != 1 || overlayContent.World.ScriptRegisters[24] != 2 || overlayContent.World.GetScriptPartyRoster().Slot1 != -1)
+                    throw new InvalidOperationException($"t03.bin hook 11 save must set Flag[623]=1 and switch to solo Virginia (flag={overlayContent.World[623]} v24={overlayContent.World.ScriptRegisters[24]}).");
+                scene.HandleLocalStageHook(11, 0, 0, 0, 0, 0, 0); // restore roster & leader=2
+                if (overlayContent.World.GetScriptPartyRoster().LeaderDrifterId != 2 || overlayContent.World.GetScriptPartyRoster().Slot3 != 3)
+                    throw new InvalidOperationException($"t03.bin hook 11 second call must restore full party & leader=2 (got {overlayContent.World.GetScriptPartyRoster()}).");
+                overlayContent.World[623] = 0;
+                scene.Load("d50.bin");
+                overlayContent.World.ScriptRegisters[1] = 0;
+                scene.HandleLocalStageHook(59, 0, 0, 0, 0, 0, 0);
+                if (overlayContent.World.ScriptRegisters[1] != 1)
+                    throw new InvalidOperationException("d50.bin hook 59 must write V[1]=1.");
+                scene.Load("d02.bin");
+                overlayContent.World[25] = 0;
+                scene.HandleLocalStageHook(8, 0, 0, 0, 0, 0, 0);
+                if (overlayContent.World[25] != 1)
+                    throw new InvalidOperationException("d02.bin hook 8 must set Flag[25]=1.");
+                overlayContent.World[25] = 0;
+                scene.Load("d05c.bin");
+                overlayContent.World.ScriptRegisters[8] = 9;
+                scene.HandleLocalStageHook(3, 0, 0, 0, 0, 0, 0);
+                if (overlayContent.World.ScriptRegisters[8] != 0)
+                    throw new InvalidOperationException("d05c.bin hook 3 must clear V[8]=0.");
+                scene.Load("d05d.bin");
+                overlayContent.World[2039] = 1; overlayContent.World[2040] = 0; overlayContent.World[2041] = 0; overlayContent.World[2042] = 0;
+                overlayContent.World.ScriptRegisters[8] = 7;
+                scene.HandleLocalStageHook(32, 0, 0, 0, 0, 0, 0);
+                if (overlayContent.World.ScriptRegisters[9] != 0 || overlayContent.World.ScriptRegisters[8] != 0)
+                    throw new InvalidOperationException($"d05d.bin hook 32 expected V[9]=0, V[8]=0 (got {overlayContent.World.ScriptRegisters[9]}, {overlayContent.World.ScriptRegisters[8]}).");
+                overlayContent.World[2039] = 0;
+                scene.Load("d09.bin");
+                overlayContent.World.ScriptRegisters[21] = 0b0101;
+                scene.HandleLocalStageHook(5, 0, 0, 0, 0, 0, 0);
+                if (overlayContent.World.ScriptRegisters[21] != 0b0111)
+                    throw new InvalidOperationException($"d09.bin hook 5 expected V[21]=7, got {overlayContent.World.ScriptRegisters[21]}.");
+                overlayContent.World[89] = 0; overlayContent.World[740] = 1;
+                scene.HandleLocalStageHook(26, 0, 0, 0, 0, 0, 0);
+                if (overlayContent.World[740] != 0)
+                    throw new InvalidOperationException("d09.bin hook 26 must clear Flag[740] when Flag[89]==0.");
+                overlayContent.World[81] = 0; overlayContent.World[753] = 1;
+                scene.HandleLocalStageHook(29, 0, 0, 0, 0, 0, 0);
+                if (overlayContent.World[753] != 0)
+                    throw new InvalidOperationException("d09.bin hook 29 must clear Flag[753] when Flag[81]==0.");
+                scene.Load("d16.bin");
+                overlayContent.World.ScriptRegisters[20] = 0; overlayContent.World[612] = 0; overlayContent.World[613] = 0; overlayContent.World.ScriptRegisters[24] = 0;
+                scene.HandleLocalStageHook(4, 0, 0, 0, 0, 0, 0);
+                scene.HandleLocalStageHook(8, 0, 0, 0, 0, 0, 0);
+                if (overlayContent.World.ScriptRegisters[20] != 1 || (overlayContent.World.ScriptRegisters[24] & 0x10) == 0)
+                    throw new InvalidOperationException("d16.bin hooks 4/8 did not update V[20] / V[24].");
+                scene.Load("d17.bin");
+                overlayContent.World[627] = 1; overlayContent.World.ScriptRegisters[21] = 3; overlayContent.World.ScriptRegisters[23] = 2; overlayContent.World.ScriptRegisters[24] = 1;
+                scene.HandleLocalStageHook(7, 0, 0, 0, 0, 0, 0);
+                if (overlayContent.World[627] != 0 || overlayContent.World.ScriptRegisters[21] != 0 || overlayContent.World.ScriptRegisters[23] != 0 || overlayContent.World.ScriptRegisters[24] != 0)
+                    throw new InvalidOperationException("d17.bin hook 7 did not clear Flag[627] & V[21/23/24].");
+                overlayContent.World.ScriptRegisters[29] = 5;
+                scene.HandleLocalStageHook(9, 0, 0, 0, 0, 0, 0);
+                if (overlayContent.World.ScriptRegisters[29] != 0 || overlayContent.World.ScriptRegisters[9] != 1)
+                    throw new InvalidOperationException("d17.bin hook 9 did not clear V[29] and set V[9]=1.");
+                scene.Load("d20.bin");
+                overlayContent.World[72] = 0; overlayContent.World[628] = 0; overlayContent.World[73] = 0; overlayContent.World.ScriptRegisters[29] = 3;
+                scene.HandleLocalStageHook(4, 0, 0, 0, 0, 0, 0);
+                scene.HandleLocalStageHook(9, 0, 0, 0, 0, 0, 0);
+                if (overlayContent.World.ScriptRegisters[29] != 0 || overlayContent.World[72] != 1 || overlayContent.World[628] != 1)
+                    throw new InvalidOperationException("d20.bin hooks 4/9 did not clear V[29] and set Flags[72/628].");
+                overlayContent.World[72] = 0; overlayContent.World[628] = 0;
+                scene.Load("d29.bin");
+                overlayContent.World.ScriptRegisters[20] = 0; overlayContent.World.ScriptRegisters[125] = 0;
+                scene.HandleLocalStageHook(1, 0, 0, 0, 0, 0, 0);
+                int d29SliceV0 = overlayContent.World.ScriptRegisters[0];
+                scene.HandleLocalStageHook(7, 0, 0, 0, 0, 0, 0);
+                scene.HandleLocalStageHook(13, 0, 0, 0, 0, 0, 0);
+                if (d29SliceV0 != scene.StageSlice || overlayContent.World.ScriptRegisters[125] != 99 || overlayContent.World.ScriptRegisters[20] != 1 || overlayContent.World.ScriptRegisters[0] != 1)
+                    throw new InvalidOperationException($"d29.bin hooks 1/7/13 mismatch: sliceV0={d29SliceV0} v125={overlayContent.World.ScriptRegisters[125]} v20={overlayContent.World.ScriptRegisters[20]} v0={overlayContent.World.ScriptRegisters[0]}.");
+                scene.Load("d33.bin");
+                overlayContent.World.ScriptRegisters[20] = 1; overlayContent.World.ScriptRegisters[21] = 4; overlayContent.World.ScriptRegisters[22] = 5; overlayContent.World.ScriptRegisters[23] = 6;
+                scene.HandleLocalStageHook(8, 0, 0, 0, 0, 0, 0);
+                scene.HandleLocalStageHook(18, 0, 0, 0, 0, 0, 0);
+                if (overlayContent.World.ScriptRegisters[20] != 0 || overlayContent.World.ScriptRegisters[21] != 0 || overlayContent.World.ScriptRegisters[22] != 0 || overlayContent.World.ScriptRegisters[23] != 0)
+                    throw new InvalidOperationException("d33.bin hooks 8/18 did not clear V[20..23].");
+                scene.Load("d37.bin");
+                overlayContent.World[1397] = 1;
+                scene.HandleLocalStageHook(15, 0, 0, 0, 0, 0, 0);
+                scene.HandleLocalStageHook(19, 0, 0, 0, 0, 0, 0);
+                if (overlayContent.World.ScriptRegisters[0] != 98 || overlayContent.World[1397] != 0)
+                    throw new InvalidOperationException("d37.bin hooks 15/19 did not set V[0]=98 and clear Flag[1397].");
                 // Wave 9 local stage hooks: d02 #9 Clive HP restore, d19 #14 / d20 #30 Virginia VIT drain & restore, outmap #20/#21 wanderer 50, d03 #1, d01 #18, t03 #15, t99 #4.
                 scene.HandleLocalStageHook(20, 0, 0, 0, 0, 0, 0);
                 scene.HandleLocalStageHook(21, 0, 0, 0, 0, 0, 0);

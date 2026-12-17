@@ -2333,6 +2333,11 @@ public partial class StageScene
                 // d50.bin local hook 39: slice picture overlay (a4 by a5 centred, e.g. opening caption picture 35, 512x128)
                 ShowSlicePicture(a1, a4, a5, 9f);
             }
+            else if (hook == 59)
+            {
+                // STG/STGEVTP.BIN d50.bin hook 59 (0x8d2280/0x8d2300): Opening Train timed/input skip guard completing V[1] = 1.
+                WriteScriptRegister(1, 1);
+            }
             return;
         }
         if (stage == "t12.bin")
@@ -2549,7 +2554,7 @@ public partial class StageScene
             else if (hook == 14)
             {
                 // STG/STGEVTP.BIN t02.bin hook 14 (0x8b2370): Jolly Roger solo-Virginia party split/restore via Flag 2170 & V[20..24].
-                ToggleSoloVirginiaTownSplit(2170, clearFlagOnSave: false);
+                ToggleSoloVirginiaTownSplit(2170, setFlagOnSave: false);
             }
             else if (hook == 17)
             {
@@ -2586,8 +2591,8 @@ public partial class StageScene
             }
             else if (hook == 11)
             {
-                // STG/STGEVTP.BIN t03.bin hook 11 (0x8b1b80): Baskar Colony solo-Virginia party split/restore via Flag 623 & V[20..24].
-                ToggleSoloVirginiaTownSplit(623, clearFlagOnSave: true);
+                // STG/STGEVTP.BIN t03.bin hook 11 (0x8b1b80 -> 0x171970 SetFlag): Baskar Colony solo-Virginia party split/restore via Flag 623 & V[20..24].
+                ToggleSoloVirginiaTownSplit(623, setFlagOnSave: true);
             }
             else if (hook == 9)
             {
@@ -2596,8 +2601,8 @@ public partial class StageScene
             }
             else if (hook == 13)
             {
-                // STG/STGEVTP.BIN t03.bin hook 13 (0x8b1d80): Baskar Colony solo-Virginia party split/restore via Flag 626 & V[20..24].
-                ToggleSoloVirginiaTownSplit(626, clearFlagOnSave: true);
+                // STG/STGEVTP.BIN t03.bin hook 13 (0x8b1d80 -> 0x171970 SetFlag): Baskar Colony solo-Virginia party split/restore via Flag 626 & V[20..24].
+                ToggleSoloVirginiaTownSplit(626, setFlagOnSave: true);
             }
             else if (hook == 15)
             {
@@ -2704,7 +2709,7 @@ public partial class StageScene
             else if (hook == 4)
             {
                 // STG/STGEVTP.BIN t04.bin hook 4 (0x8b0330): Claiborne solo-Virginia party split/restore via Flag 2293 & V[20..24].
-                ToggleSoloVirginiaTownSplit(2293, clearFlagOnSave: false);
+                ToggleSoloVirginiaTownSplit(2293, setFlagOnSave: false);
             }
             return;
         }
@@ -2734,7 +2739,7 @@ public partial class StageScene
         if (stage == "t13.bin" && hook == 2)
         {
             // STG/STGEVTP.BIN t13.bin hook 2 (0x8b0270): Humphrey's Peak solo-Virginia party split/restore via Flag 2602 & V[20..24].
-            ToggleSoloVirginiaTownSplit(2602, clearFlagOnSave: false);
+            ToggleSoloVirginiaTownSplit(2602, setFlagOnSave: false);
             return;
         }
         if (stage == "d03.bin")
@@ -2807,11 +2812,28 @@ public partial class StageScene
             WriteScriptRegister(10, ReadScriptRegister(10) + 1);
             return;
         }
+        if (stage == "d05c.bin" && hook == 3)
+        {
+            // STG/STGEVTP.BIN d05c.bin hook 3 (0x8b0330): clear d05c cutscene sync register V[8] = 0.
+            WriteScriptRegister(8, 0);
+            return;
+        }
         if (stage == "d05d.bin" && hook == 31)
         {
             // STG/STGEVTP.BIN d05d.bin hook 31 (0x8ba4e0): switch active roster to solo Jet (slot0=1, slots 1..3=-1, leader=1).
             _content.World.SetScriptPartyRoster(1, -1, -1, -1);
             SyncFieldAvatarAppearance();
+            return;
+        }
+        if (stage == "d05d.bin" && hook == 32)
+        {
+            // STG/STGEVTP.BIN d05d.bin hook 32 (0x8ba550): select next incomplete branch from Flags[2039..2042] (2/0/1/3) -> V[9], clear V[8] = 0.
+            int nextBranch = _content.World[2039] == 0 ? 2
+                : _content.World[2040] == 0 ? 0
+                : _content.World[2041] == 0 ? 1
+                : 3;
+            WriteScriptRegister(9, nextBranch);
+            WriteScriptRegister(8, 0);
             return;
         }
         if ((stage == "d06.bin" && hook == 4) || (stage == "d11.bin" && hook == 6)
@@ -2982,6 +3004,25 @@ public partial class StageScene
                 if (_content.World[2652] == 0 && _content.World[629] == 0)
                     _content.World[85] = 1;
             }
+            else if (hook == 5)
+            {
+                // STG/STGEVTP.BIN d09.bin hook 5 (0x8b1140): allocate lowest clear bit (0..31) in V[21].
+                int mask = ReadScriptRegister(21);
+                for (int bit = 0; bit < 32; bit++)
+                {
+                    if ((mask & (1 << bit)) == 0) { WriteScriptRegister(21, mask | (1 << bit)); break; }
+                }
+            }
+            else if (hook == 26)
+            {
+                // STG/STGEVTP.BIN d09.bin hook 26 (0x8b80a0 -> 0x1719f0): while Flag[89] is clear, reset puzzle Flag[740] = 0.
+                if (_content.World[89] == 0) _content.World[740] = 0;
+            }
+            else if (hook == 29)
+            {
+                // STG/STGEVTP.BIN d09.bin hook 29 (0x8b8470 -> 0x1719f0): while Flag[81] is clear, reset puzzle Flag[753] = 0.
+                if (_content.World[81] == 0) _content.World[753] = 0;
+            }
             else if (hook == 32)
             {
                 // STG/STGEVTP.BIN d09.bin hook 32 (0x8ba980 / 0x8baa70 -> 0x182f88): turn actor V[1] to face player.
@@ -3064,6 +3105,11 @@ public partial class StageScene
                 // STG/STGEVTP.BIN d02.bin hook 26 (0x8b3530): 1-indexed bit set V[V[1]] |= (1 << (V[2] - 1)).
                 int shift = Math.Clamp(a2 - 1, 0, 31);
                 WriteScriptRegister(a1, ReadScriptRegister(a1) | (1 << shift));
+            }
+            else if (hook == 8)
+            {
+                // STG/STGEVTP.BIN d02.bin hook 8 (0x8b6880/0x8b68d0 -> 0x171970): Clive's Prologue Shrine puzzle sets Flag[25] = 1.
+                _content.World[25] = 1;
             }
             else if (hook == 46)
             {
@@ -3228,6 +3274,35 @@ public partial class StageScene
                 // STG/STGEVTP.BIN d16.bin hook 16 (0x8b2c70): confirm/action button bit (-29824(gp) & 0x800000) -> ACC.
                 _eventVm?.SetAccumulator(IsConfirmActionPressed() ? 1 : 0);
             }
+            else if (hook == 4)
+            {
+                // STG/STGEVTP.BIN d16.bin hook 4 (0x8b0830): toggle room pressure-plate state V[20] (0 <-> 1).
+                WriteScriptRegister(20, ReadScriptRegister(20) == 0 ? 1 : 0);
+            }
+            else if (hook == 7)
+            {
+                // STG/STGEVTP.BIN d16.bin hook 7 (0x8b09b0): when Flag[612] is clear, toggle pressure-plate state V[20] (0 <-> 1).
+                if (_content.World[612] == 0)
+                    WriteScriptRegister(20, ReadScriptRegister(20) == 0 ? 1 : 0);
+            }
+            else if (hook == 8)
+            {
+                // STG/STGEVTP.BIN d16.bin hook 8 (0x8b0be0): when Flag[613] is clear, set pressure-plate mask bit 0x10 in V[24].
+                if (_content.World[613] == 0)
+                    WriteScriptRegister(24, ReadScriptRegister(24) | 0x10);
+            }
+            else if (hook == 9)
+            {
+                // STG/STGEVTP.BIN d16.bin hook 9 (0x8b0e60): when Flag[616] is clear, set pressure-plate mask bit 0x10 in V[24].
+                if (_content.World[616] == 0)
+                    WriteScriptRegister(24, ReadScriptRegister(24) | 0x10);
+            }
+            else if (hook == 13)
+            {
+                // STG/STGEVTP.BIN d16.bin hook 13 (0x8b20d0): advance V[21] state when Flag[610] is clear.
+                if (_content.World[610] == 0)
+                    WriteScriptRegister(21, ReadScriptRegister(21) + 1);
+            }
             else if (hook == 18)
             {
                 // STG/STGEVTP.BIN d16.bin hook 18 (0x8b2d10): enable visibility/active flag 0x02 on actor V[1].
@@ -3313,6 +3388,22 @@ public partial class StageScene
             {
                 // STG/STGEVTP.BIN d17.bin hook 5 (0x8b12a0): consume puzzle trigger V[20] and clear V[20] = 0.
                 WriteScriptRegister(20, 0);
+                return;
+            }
+            if (hook is 6 or 7 or 8)
+            {
+                // STG/STGEVTP.BIN d17.bin hooks 6 (0x8b1ad0), 7 (0x8b2770), 8 (0x8b3520): clear Flag[627] and reset puzzle registers V[24]=0, V[21]=0 (+ V[23]=0 on hook 7).
+                _content.World[627] = 0;
+                WriteScriptRegister(24, 0);
+                WriteScriptRegister(21, 0);
+                if (hook == 7) WriteScriptRegister(23, 0);
+                return;
+            }
+            if (hook == 9)
+            {
+                // STG/STGEVTP.BIN d17.bin hook 9 (0x8b0bd0): consume V[29]=0 and report V[9]=1 when Flag[630] is evaluated.
+                WriteScriptRegister(29, 0);
+                WriteScriptRegister(9, 1);
                 return;
             }
             if (hook == 1)
@@ -3416,6 +3507,21 @@ public partial class StageScene
                 {
                     _d20SequenceBuffer.Clear();
                     WriteScriptRegister(29, 0);
+                }
+            }
+            else if (hook == 4)
+            {
+                // STG/STGEVTP.BIN d20.bin hook 4 (0x8b0400/0x8b0440): when Flag[73]==0 and V[29]!=0, consume V[29]=0.
+                if (_content.World[73] == 0 && ReadScriptRegister(29) != 0)
+                    WriteScriptRegister(29, 0);
+            }
+            else if (hook == 9)
+            {
+                // STG/STGEVTP.BIN d20.bin hook 9 (0x8b0b40 -> 0x171970): when Flag[72]==0, set Flag[72]=1 and Flag[628]=1.
+                if (_content.World[72] == 0)
+                {
+                    _content.World[72] = 1;
+                    _content.World[628] = 1;
                 }
             }
             else if (hook == 3)
@@ -3691,6 +3797,34 @@ public partial class StageScene
                 if (m.Drifter == 0) { m.Vit = 0; break; }
             return;
         }
+        if (stage == "d19.bin" && hook == 17)
+        {
+            // STG/STGEVTP.BIN d19.bin hook 17 (0x8b48d0): test actor/player X in [455.0f, 910.0f] -> V[20] = 1 else 0.
+            bool inZone = _field is not null && _field.Actors.TryGetValue("0", out Node3D? p19) && p19.Position.X is >= 455f and <= 910f;
+            WriteScriptRegister(20, inZone ? 1 : 0);
+            return;
+        }
+        if (stage == "d29.bin")
+        {
+            if (hook == 1)
+            {
+                // STG/STGEVTP.BIN d29.bin hook 1 (0x8b0080): copy current map slice ID into V[0].
+                WriteScriptRegister(0, StageSlice);
+            }
+            else if (hook == 7)
+            {
+                // STG/STGEVTP.BIN d29.bin hook 7 (0x8b1210/0x8b12f0): set tool-trigger register V[125] = 99 and increment V[20].
+                WriteScriptRegister(125, 99);
+                WriteScriptRegister(20, ReadScriptRegister(20) + 1);
+            }
+            else if (hook == 13)
+            {
+                // STG/STGEVTP.BIN d29.bin hook 13 (0x8b2390/0x8b2440): button-sequence minigame completion (V[0]=1, V[5]=remaining seconds).
+                WriteScriptRegister(0, 1);
+                if (ReadScriptRegister(5) <= 0) WriteScriptRegister(5, 10);
+            }
+            return;
+        }
         if (stage == "d21.bin" && hook == 4)
         {
             // STG/STGEVTP.BIN d21.bin hook 4 (0x8b09c0): set camera/water-plane Y offset -80.0f relative to player PS2 Y.
@@ -3896,6 +4030,23 @@ public partial class StageScene
                 // STG/STGEVTP.BIN d33.bin hook 9 (0x8b07b0): activate actor 220 state word = 1.
                 _eventVm?.SetActorAnimState(220, 1);
             }
+            else if (hook == 8)
+            {
+                // STG/STGEVTP.BIN d33.bin hook 8 (0x8b07e0): consume V[20] == 1 trigger and clear V[20] = 0.
+                if (ReadScriptRegister(20) == 1) WriteScriptRegister(20, 0);
+            }
+            else if (hook == 10)
+            {
+                // STG/STGEVTP.BIN d33.bin hook 10 (0x8b1370): consume room state register V[20] = 0.
+                WriteScriptRegister(20, 0);
+            }
+            else if (hook == 18)
+            {
+                // STG/STGEVTP.BIN d33.bin hook 18 (0x8b3b50): latch V[21..24] and clear V[21] = V[22] = V[23] = 0.
+                WriteScriptRegister(21, 0);
+                WriteScriptRegister(22, 0);
+                WriteScriptRegister(23, 0);
+            }
             else if (hook == 20)
             {
                 // STG/STGEVTP.BIN d33.bin hook 20 (0x8b3e90 -> 0x284de8 strcmp): compare event-image strings at V[7] and V[8] -> V[9].
@@ -3993,10 +4144,20 @@ public partial class StageScene
                 _content.World.StageModule = 9;
                 _content.World.MapSlice = 902;
             }
+            else if (hook == 15)
+            {
+                // STG/STGEVTP.BIN d37.bin hook 15 (0x8b4e70/0x8b4ef0): Nightmare Castle script state V[0] = 98.
+                WriteScriptRegister(0, 98);
+            }
             else if (hook == 18)
             {
                 // STG/STGEVTP.BIN d37.bin hook 18: clear Nightmare Castle return spawn point (0, 0, 0).
                 _eventVm?.SetSavedReturnPoint(0f, 0f, 0f, 0f);
+            }
+            else if (hook == 19)
+            {
+                // STG/STGEVTP.BIN d37.bin hook 19 (0x8b59c0/0x8b5b40 -> 0x1719f0): clear Nightmare Castle Flag[1397] = 0.
+                _content.World[1397] = 0;
             }
             return;
         }
@@ -4012,6 +4173,12 @@ public partial class StageScene
                 // STG/STGEVTP.BIN d40.bin hook 3: ground Abyss actor 121 to Y = 0.0f.
                 if (_scriptActors.TryGetValue(121, out Node3D? actor121))
                     actor121.Position = new Vector3(actor121.Position.X, 0f, actor121.Position.Z);
+            }
+            else if (hook == 7)
+            {
+                // STG/STGEVTP.BIN d40.bin hook 7 (0x8b23f0, Abyss): on Abyss chamber slices 357/361, set V[22] = 1.
+                if (StageSlice is 357 or 361)
+                    WriteScriptRegister(22, 1);
             }
             else if (hook == 9)
             {
@@ -4049,11 +4216,11 @@ public partial class StageScene
 
     private (int Leader, int S0, int S1, int S2, int S3)? _savedSplitPartyRoster;
 
-    private void ToggleSoloVirginiaTownSplit(int flagId, bool clearFlagOnSave)
+    private void ToggleSoloVirginiaTownSplit(int flagId, bool setFlagOnSave)
     {
         if (_content.World[flagId] == 0)
         {
-            if (clearFlagOnSave) _content.World[flagId] = 0;
+            if (setFlagOnSave) _content.World[flagId] = 1;
             var (leader, s0, s1, s2, s3) = _content.World.GetScriptPartyRoster();
             WriteScriptRegister(20, s0);
             WriteScriptRegister(21, s1);
