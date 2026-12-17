@@ -109,6 +109,16 @@ public readonly record struct Wild3BossDeathEffect(
     string StatLabel,
     string ElementGroupLabel);
 
+/// <summary>Result of a retail Confused Drifter's uncontrolled turn (<c>SCUS_972.03 0x00153F80</c> / <c>0x002B4B50</c>).</summary>
+public readonly record struct Wild3ConfusedTurnResult(
+    bool Executed,
+    bool UsedArcana,
+    string ActionName,
+    bool TargetedAlly,
+    int TargetIndex,
+    int Amount,
+    string Summary);
+
 /// <summary>Result of executing a retail Sandcraft (<c>94..105</c>) or Lombardia (<c>110..117</c>) vehicle combat action.</summary>
 public readonly record struct Wild3VehicleActionOutcome(
     bool Succeeded,
@@ -421,11 +431,24 @@ public sealed class Wild3Enemy(
     public bool Cursed { get; set; }
     /// <summary>Active retail status ailments on this enemy (Poison, Disease, Sleep, Paralysis, Confusion, Glass, Bronze, Amnesia, Misery).</summary>
     public Wild3Status Status { get; set; }
+    /// <summary>Retail 5-stage Bronze petrification counter (<c>SCUS_972.03 0x0020B784</c> / <c>0x00205A78</c>): <c>1..4</c> = countdown <c>4..1</c>, <c>5</c> = fully Bronzed.</summary>
+    public int BronzeStage { get; set; }
+    /// <summary>True when fully Bronzed (<c>+10009 == 5</c>, or direct <see cref="Wild3Status.Bronze"/> flag with stage 0 for standalone tests).</summary>
+    public bool IsFullyBronzed => Status.HasFlag(Wild3Status.Bronze) && (BronzeStage == 0 || BronzeStage >= 5);
+    /// <summary>Remaining rounds for temporary battle statuses (<c>SCUS_972.03 0x00206B90</c> / <c>0x002059F8..0x00205A74</c>).</summary>
+    public int SleepTurns { get; set; }
+    public int ParalysisTurns { get; set; }
+    public int ConfusionTurns { get; set; }
+    public int GlassTurns { get; set; }
     /// <summary>True while afflicted by <c>Sleep</c> Arcana (Action #42, 32 FP, <c>0x2041C8</c>): guarantees all ARM pellets hit and wakes on physical hit.</summary>
     public bool Asleep
     {
         get => Status.HasFlag(Wild3Status.Sleep);
-        set { if (value) Status |= Wild3Status.Sleep; else Status &= ~Wild3Status.Sleep; }
+        set
+        {
+            if (value) Status |= Wild3Status.Sleep;
+            else { Status &= ~Wild3Status.Sleep; SleepTurns = 0; }
+        }
     }
     /// <summary>True while afflicted by retail AIM Down (<c>AimDownRate</c> +0x60), halving enemy AIM.</summary>
     public bool AimHalved { get; set; }
@@ -705,7 +728,9 @@ public sealed class Wild3Battle
             Wild3Status.Sleep => Math.Max(0, SkillRank(target, Wild3PersonalSkill.SleepWard)),
             _ => 0,
         };
-        bool inoculation = status is Wild3Status.Disease or Wild3Status.Poison or Wild3Status.Fallen or Wild3Status.Bronze or Wild3Status.Glass;
+        // SCUS_972.03 0x002065B8..0x002067E0: #10 Inoculation protects the 4 lingering statuses (Poison/Disease/Misery/Amnesia);
+        // #11 Focus protects the 6 battle-only statuses (Sleep/Paralysis/Confusion/Glass/Bronze/Fallen).
+        bool inoculation = status is Wild3Status.Poison or Wild3Status.Disease or Wild3Status.Misery or Wild3Status.Amnesia;
         int groupRank = inoculation ? Math.Max(0, SkillRank(target, Wild3PersonalSkill.Inoculation)) : Math.Max(0, SkillRank(target, Wild3PersonalSkill.Focus));
         int totalRank = specificRank + groupRank + Math.Max(0, SkillRank(target, Wild3PersonalSkill.TotalWard));
         return Math.Max(0, 100 - 25 * totalRank);
@@ -724,6 +749,300 @@ public sealed class Wild3Battle
             + Math.Max(0, SkillRank(target, Wild3PersonalSkill.DarkWard));
         int chance = Math.Clamp(attackerFp, 0, 100) - 32 * Math.Max(0, SkillRank(target, Wild3PersonalSkill.ElementalWard)) - 4 * specificSum;
         return Math.Max(0, chance);
+    }
+
+    /// <summary>Retail SFX ID played on each Bronze countdown tick (<c>SCUS_972.03 0x00205A9C</c>: <c>16415 = 0x401F</c>).</summary>
+    public const int RetailBronzeCountdownTickSfxId = 0x401F;
+
+    private readonly Dictionary<int, int> _partyBronzeStage = [];
+    private readonly Dictionary<(int Member, Wild3Status Status), int> _partyStatusTurns = [];
+
+    /// <summary>True when <see cref="TickEndOfRoundStatusDurations"/> ticked at least one Bronze countdown stage (<c>1..4 -> +1</c>).</summary>
+    public bool LastBronzeCountdownTicked { get; private set; }
+
+    /// <summary>
+    /// Retail Luck-scaled temporary status duration in rounds (<c>SCUS_972.03 0x00206B90..0x00206C74</c>):
+    /// returns 3..6 rounds for Sleep, Paralysis, and Confusion (higher Luck recovers sooner).
+    /// </summary>
+    public int RetailTemporaryStatusDuration(int luckTier)
+    {
+        int luck = Math.Clamp(luckTier, 0, 4);
+        if (_random.Next(10) < luck) return 3;
+        if (_random.Next(10) < luck + 2) return 4;
+        if (_random.Next(10) < luck + 4) return 5;
+        return 6;
+    }
+
+    /// <summary>Returns the retail 5-stage Bronze counter (<c>0..5</c>) for party member <paramref name="memberIndex"/>.</summary>
+    public int GetPartyBronzeStage(int memberIndex)
+    {
+        if (memberIndex < 0 || memberIndex >= World.Party.Count) return 0;
+        if (!World.Party[memberIndex].Status.HasFlag(Wild3Status.Bronze)) return 0;
+        return _partyBronzeStage.TryGetValue(memberIndex, out int stage) ? Math.Clamp(stage, 1, 5) : 5;
+    }
+
+    /// <summary>True when party member <paramref name="memberIndex"/> has reached full Bronze petrification (<c>+10009 == 5</c>).</summary>
+    public bool IsPartyFullyBronzed(int memberIndex) => GetPartyBronzeStage(memberIndex) >= 5;
+
+    /// <summary>Returns the remaining Bronze countdown (<c>4..1</c>) for party member <paramref name="memberIndex"/>, or 0 if not counting down.</summary>
+    public int PartyBronzeCountdown(int memberIndex)
+    {
+        int st = GetPartyBronzeStage(memberIndex);
+        return st is >= 1 and < 5 ? 5 - st : 0;
+    }
+
+    /// <summary>Returns the remaining Bronze countdown (<c>4..1</c>) for enemy <paramref name="enemyIndex"/>, or 0 if not counting down.</summary>
+    public int EnemyBronzeCountdown(int enemyIndex)
+    {
+        if (enemyIndex < 0 || enemyIndex >= Enemies.Count) return 0;
+        Wild3Enemy e = Enemies[enemyIndex];
+        return e.Status.HasFlag(Wild3Status.Bronze) && e.BronzeStage is >= 1 and < 5 ? 5 - e.BronzeStage : 0;
+    }
+
+    /// <summary>
+    /// Retail turn &amp; command-cross actionability check (<c>SCUS_972.03 0x00154650..0x00154754</c>, <c>0x001F4740</c>, <c>0x0022AE88</c>):
+    /// false when KO, Sleeping, Paralyzed, Glassed, or fully Bronzed (<c>BronzeStage == 5</c>).
+    /// </summary>
+    public bool CanPartyMemberAct(int memberIndex)
+    {
+        if (memberIndex < 0 || memberIndex >= World.Party.Count) return false;
+        Wild3PartyMember m = World.Party[memberIndex];
+        if (m.Hp <= 0 || m.Status.HasFlag(Wild3Status.Fallen)) return false;
+        if ((m.Status & (Wild3Status.Sleep | Wild3Status.Paralysis | Wild3Status.Glass)) != Wild3Status.None) return false;
+        return !IsPartyFullyBronzed(memberIndex);
+    }
+
+    private void ClearPartyTemporaryBuffs(int memberIndex)
+    {
+        _inspired.Remove(memberIndex);
+        _hasted.Remove(memberIndex);
+        _hyper.Remove(memberIndex);
+        _valiantBuff.Remove(memberIndex);
+        _reflecting.Remove(memberIndex);
+        _turbulence.Remove(memberIndex);
+        _attachedElement.Remove(memberIndex);
+        _barrierHp.Remove(memberIndex);
+        _statusLockBuff.Remove(memberIndex);
+        _permanence.Remove(memberIndex);
+        _replaying.Remove(memberIndex);
+        _invisible.Remove(memberIndex);
+        _guarding.Remove(memberIndex);
+        _fullGuarding.Remove(memberIndex);
+    }
+
+    private void ClearPartyStatusTracking(int memberIndex, Wild3Status mask)
+    {
+        if (mask.HasFlag(Wild3Status.Bronze)) _partyBronzeStage.Remove(memberIndex);
+        if (mask.HasFlag(Wild3Status.Sleep)) _partyStatusTurns.Remove((memberIndex, Wild3Status.Sleep));
+        if (mask.HasFlag(Wild3Status.Paralysis)) _partyStatusTurns.Remove((memberIndex, Wild3Status.Paralysis));
+        if (mask.HasFlag(Wild3Status.Confusion)) _partyStatusTurns.Remove((memberIndex, Wild3Status.Confusion));
+        if (mask.HasFlag(Wild3Status.Glass)) _partyStatusTurns.Remove((memberIndex, Wild3Status.Glass));
+    }
+
+    /// <summary>
+    /// Advances retail end-of-round temporary status timers &amp; 5-stage Bronze countdowns across all living combatants
+    /// (<c>SCUS_972.03 0x002059F8..0x00205AF4</c>, <c>0x00205D1C..0x00205F58</c>).
+    /// </summary>
+    public IReadOnlyList<string> TickEndOfRoundStatusDurations()
+    {
+        LastBronzeCountdownTicked = false;
+        var events = new List<string>();
+        if (Outcome != Wild3BattleOutcome.Ongoing) return events;
+
+        ReadOnlySpan<Wild3Status> timedStatuses = [Wild3Status.Confusion, Wild3Status.Paralysis, Wild3Status.Sleep, Wild3Status.Glass];
+        for (int i = 0; i < World.Party.Count; i++)
+        {
+            Wild3PartyMember m = World.Party[i];
+            if (m.Hp <= 0) continue;
+            foreach (Wild3Status st in timedStatuses)
+            {
+                if (!m.Status.HasFlag(st)) { _partyStatusTurns.Remove((i, st)); continue; }
+                if (_partyStatusTurns.TryGetValue((i, st), out int rem) && rem > 0)
+                {
+                    rem--;
+                    if (rem <= 0)
+                    {
+                        m.Status &= ~st;
+                        _partyStatusTurns.Remove((i, st));
+                        events.Add($"{m.Name} recovered from {st}!");
+                    }
+                    else
+                    {
+                        _partyStatusTurns[(i, st)] = rem;
+                    }
+                }
+            }
+            if (m.Status.HasFlag(Wild3Status.Bronze) && _partyBronzeStage.TryGetValue(i, out int bst) && bst is >= 1 and < 5)
+            {
+                bst = Math.Min(5, bst + 1);
+                _partyBronzeStage[i] = bst;
+                LastBronzeCountdownTicked = true;
+                if (bst >= 5)
+                {
+                    ClearPartyTemporaryBuffs(i);
+                    events.Add($"{m.Name} turned to bronze!");
+                }
+            }
+        }
+
+        for (int ei = 0; ei < Enemies.Count; ei++)
+        {
+            Wild3Enemy e = Enemies[ei];
+            if (!e.Alive) continue;
+            if (e.Status.HasFlag(Wild3Status.Confusion) && e.ConfusionTurns > 0 && --e.ConfusionTurns <= 0)
+            { e.Status &= ~Wild3Status.Confusion; events.Add($"{e.Name} recovered from Confusion!"); }
+            if (e.Status.HasFlag(Wild3Status.Paralysis) && e.ParalysisTurns > 0 && --e.ParalysisTurns <= 0)
+            { e.Status &= ~Wild3Status.Paralysis; events.Add($"{e.Name} recovered from Paralysis!"); }
+            if (e.Status.HasFlag(Wild3Status.Sleep) && e.SleepTurns > 0 && --e.SleepTurns <= 0)
+            { e.Status &= ~Wild3Status.Sleep; events.Add($"{e.Name} woke up!"); }
+            if (e.Status.HasFlag(Wild3Status.Glass) && e.GlassTurns > 0 && --e.GlassTurns <= 0)
+            { e.Status &= ~Wild3Status.Glass; events.Add($"{e.Name} recovered from Glass!"); }
+            if (e.Status.HasFlag(Wild3Status.Bronze) && e.BronzeStage is >= 1 and < 5)
+            {
+                e.BronzeStage = Math.Min(5, e.BronzeStage + 1);
+                LastBronzeCountdownTicked = true;
+                if (e.BronzeStage >= 5)
+                {
+                    e.ClearAllBuffs();
+                    events.Add($"{e.Name} turned to bronze!");
+                }
+            }
+        }
+
+        EvaluateOutcome();
+        return events;
+    }
+
+    /// <summary>
+    /// Executes a Confused Drifter's uncontrolled turn (<c>SCUS_972.03 0x00153F80</c> / <c>0x002B4B50</c>):
+    /// 50% chance to cast a random equipped Arcana from <c>{25,29,30,33,34,37,38,45,69}</c> if affordable, otherwise physical ARM attack;
+    /// 50% chance to target a random living ally (friendly fire / healing foe), 50% chance to target a random living enemy.
+    /// </summary>
+    public Wild3ConfusedTurnResult ExecuteConfusedPartyTurn(int memberIndex, Wild3Catalog? catalog = null)
+    {
+        if (!TryResolvePartyMember(memberIndex, out Wild3PartyMember actor) || !CanPartyMemberAct(memberIndex))
+            return new Wild3ConfusedTurnResult(false, false, "", false, -1, 0, "");
+
+        bool tryArcana = !IsArcanaSealed && !IsHeartbroken(actor) && !actor.Status.HasFlag(Wild3Status.Amnesia) && _random.Next(2) == 0;
+        Wild3ArcanaSpell? pickedSpell = null;
+        if (tryArcana)
+        {
+            IReadOnlyList<Wild3ArcanaSpell> known = Wild3Catalog.ResolveMemberArcana(actor, World);
+            var candidates = new List<Wild3ArcanaSpell>();
+            foreach (Wild3ArcanaSpell sp in known)
+            {
+                if (sp.Kind is Wild3ArcanaKind.Heal or Wild3ArcanaKind.Petrify or Wild3ArcanaKind.Pressure or Wild3ArcanaKind.Refrigerate or Wild3ArcanaKind.Cremate or Wild3ArcanaKind.Vortex or Wild3ArcanaKind.Spectre or Wild3ArcanaKind.DarkMatter && !sp.TargetsAllEnemies && actor.Fp >= ResolveArcanaCost(memberIndex, sp.FpCost))
+                    candidates.Add(sp);
+            }
+            if (candidates.Count > 0)
+                pickedSpell = candidates[_random.Next(candidates.Count)];
+        }
+
+        var livingAllies = new List<int>(World.Party.Count);
+        for (int i = 0; i < World.Party.Count; i++)
+            if (World.Party[i].Hp > 0 && !IsPartyFullyBronzed(i)) livingAllies.Add(i);
+        var livingEnemies = new List<int>(Enemies.Count);
+        for (int i = 0; i < Enemies.Count; i++)
+            if (Enemies[i].Alive && !Enemies[i].IsFullyBronzed) livingEnemies.Add(i);
+
+        bool targetAlly = livingAllies.Count > 0 && (livingEnemies.Count == 0 || _random.Next(2) == 0);
+
+        if (pickedSpell is { } spell)
+        {
+            if (spell.Kind == Wild3ArcanaKind.Heal)
+            {
+                if (!targetAlly && livingEnemies.Count > 0)
+                {
+                    int ei = livingEnemies[_random.Next(livingEnemies.Count)];
+                    int amt = PartyHealArcanaOnEnemy(memberIndex, ei, spell.FpCost);
+                    string verb = amt < 0 ? $"damaged {Enemies[ei].Name} for {-amt}" : $"healed {Enemies[ei].Name} (+{amt} HP)";
+                    return new Wild3ConfusedTurnResult(true, true, spell.Name, false, ei, Math.Abs(amt), $"{actor.Name} (Confused) cast {spell.Name} and {verb}!");
+                }
+                if (livingAllies.Count > 0)
+                {
+                    int ai = livingAllies[_random.Next(livingAllies.Count)];
+                    int healed = PartyHealArcana(memberIndex, ai, spell.FpCost);
+                    return new Wild3ConfusedTurnResult(true, true, spell.Name, true, ai, healed, $"{actor.Name} (Confused) cast {spell.Name} on {World.Party[ai].Name} (+{healed} HP)!");
+                }
+            }
+            else if (!targetAlly && livingEnemies.Count > 0)
+            {
+                int ei = livingEnemies[_random.Next(livingEnemies.Count)];
+                Wild3ArcanaOutcome res = ExecuteArcanaSpell(memberIndex, spell, ei, memberIndex, extension: false);
+                return new Wild3ConfusedTurnResult(true, true, spell.Name, false, ei, res.Magnitude, $"{actor.Name} (Confused) cast {spell.Name} on {Enemies[ei].Name} for {res.Magnitude}!");
+            }
+            else if (livingAllies.Count > 0)
+            {
+                int ai = livingAllies[_random.Next(livingAllies.Count)];
+                int effCost = ResolveArcanaCost(memberIndex, spell.FpCost);
+                actor.Fp = Math.Max(0, actor.Fp - effCost);
+                Wild3PartyMember victim = World.Party[ai];
+                Wild3MediumBonus actorMed = MediumBonus(actor);
+                Wild3MediumBonus victimMed = MediumBonus(victim);
+                int mag = actor.Magic + actorMed.Mag;
+                int mgr = victim.MagicDefense + victimMed.Mgr;
+                int dmg = Math.Max(1, (mag * ArcanaPower - mgr) * (80 + _random.Next(40)) / 100);
+                dmg = RetailFpDamageReduction(dmg, victim.Fp);
+                if (victim.Status.HasFlag(Wild3Status.Glass)) dmg *= 2;
+                dmg = AbsorbWithBarrier(ai, dmg);
+                victim.Hp = Math.Max(0, victim.Hp - dmg);
+                if (victim.Hp <= 0) { victim.Status |= Wild3Status.Fallen; ClearPartyStatusTracking(ai, ~Wild3Status.Fallen); TryResurrectOnKo(victim); }
+                else { GainForcePoints(victim, RetailDamageTakenFpGain(dmg, victim.MaxHp)); }
+                Turn++;
+                EvaluateOutcome();
+                return new Wild3ConfusedTurnResult(true, true, spell.Name, true, ai, dmg, $"{actor.Name} (Confused) cast {spell.Name} on {victim.Name} for {dmg}!");
+            }
+        }
+
+        // Physical ARM attack (or Reload if empty)
+        if (actor.Bullets <= 0)
+        {
+            PartyReload(memberIndex);
+            return new Wild3ConfusedTurnResult(true, false, "Reload", true, memberIndex, 0, $"{actor.Name} (Confused) reloaded {actor.ArmName}.");
+        }
+        if (IsArmJammed)
+        {
+            Turn++;
+            return new Wild3ConfusedTurnResult(true, false, "Attack", false, -1, 0, $"{actor.Name} (Confused): The ARM is jammed!");
+        }
+        if (!targetAlly && livingEnemies.Count > 0)
+        {
+            int ei = livingEnemies[_random.Next(livingEnemies.Count)];
+            int dmg = PartyAttackCore(memberIndex, ei, ignoreConfusionSkip: true);
+            return new Wild3ConfusedTurnResult(true, false, "Attack", false, ei, dmg, $"{actor.Name} (Confused) attacked {Enemies[ei].Name} for {dmg}!");
+        }
+        if (livingAllies.Count > 0)
+        {
+            int ai = livingAllies[_random.Next(livingAllies.Count)];
+            actor.Bullets = Math.Max(0, actor.Bullets - 1);
+            Wild3PartyMember victim = World.Party[ai];
+            Wild3MediumBonus actorMed = MediumBonus(actor);
+            Wild3MediumBonus victimMed = MediumBonus(victim);
+            int atk = actor.Attack + actorMed.Atp;
+            int def = victim.Defense + Wild3World.ResolveGear(victim.EquippedGearId).BonusDefense + victimMed.Dfp;
+            int dmg = Math.Max(1, (atk * AttackPower - def) * (80 + _random.Next(40)) / 100);
+            dmg = RetailFpDamageReduction(dmg, victim.Fp);
+            if (victim.BackRow) dmg = Math.Max(1, dmg * 3 / 4);
+            if (victim.Status.HasFlag(Wild3Status.Glass)) dmg *= 2;
+            dmg = AbsorbWithBarrier(ai, dmg);
+            victim.Hp = Math.Max(0, victim.Hp - dmg);
+            if (victim.Hp <= 0)
+            {
+                victim.Status |= Wild3Status.Fallen;
+                ClearPartyStatusTracking(ai, ~Wild3Status.Fallen);
+                TryResurrectOnKo(victim);
+            }
+            else
+            {
+                victim.Status &= ~Wild3Status.Sleep;
+                _partyStatusTurns.Remove((ai, Wild3Status.Sleep));
+                GainForcePoints(victim, RetailDamageTakenFpGain(dmg, victim.MaxHp));
+            }
+            Turn++;
+            EvaluateOutcome();
+            return new Wild3ConfusedTurnResult(true, false, "Attack", true, ai, dmg, $"{actor.Name} (Confused) attacked {victim.Name} for {dmg}!");
+        }
+        return new Wild3ConfusedTurnResult(false, false, "", false, -1, 0, "");
     }
 
     private void SyncStatusToBoundEnemies(int memberIndex, Wild3Status status)
@@ -1323,6 +1642,23 @@ public sealed class Wild3Battle
             if (turnActor.IsParty)
             {
                 if (!TryResolvePartyMember(turnActor.Index, out Wild3PartyMember actor)) continue;
+                // SCUS_972.03 0x00154650..0x00154754: Sleep, Paralysis, Glass, and full Bronze (stage 5) skip the turn.
+                if (!CanPartyMemberAct(turnActor.Index))
+                {
+                    string reason = IsPartyFullyBronzed(turnActor.Index) ? "turned to bronze"
+                        : actor.Status.HasFlag(Wild3Status.Glass) ? "turned to glass"
+                        : actor.Status.HasFlag(Wild3Status.Paralysis) ? "paralyzed"
+                        : "asleep";
+                    roundLog.Add($"{actor.Name} is {reason} and cannot act!");
+                    continue;
+                }
+                // SCUS_972.03 0x00157170 / 0x00153F80: Confused Drifters execute a random ally/enemy attack or Arcana.
+                if (actor.Status.HasFlag(Wild3Status.Confusion))
+                {
+                    Wild3ConfusedTurnResult conf = ExecuteConfusedPartyTurn(turnActor.Index, catalog);
+                    if (conf.Executed && conf.Summary.Length > 0) roundLog.Add(conf.Summary);
+                    continue;
+                }
                 Wild3QueuedCommand cmd = queued[turnActor.Index]
                     ?? new Wild3QueuedCommand(turnActor.Index, Wild3BattleCommandKind.Attack, FirstLivingEnemyIndex());
                 int enemyTarget = ResolveLivingEnemyTarget(cmd.TargetIndex);
@@ -1761,7 +2097,7 @@ public sealed class Wild3Battle
                     roundLog.Add(LastEnemyInflictedStatus.HasFlag(Wild3Status.Amnesia)
                         ? $"{victimName}'s ability is sealed away!"
                         : $"{enemy.Name} afflicted {victimName} with {LastEnemyInflictedStatus}!");
-                else if ((enemy.Status & (Wild3Status.Sleep | Wild3Status.Paralysis | Wild3Status.Glass | Wild3Status.Bronze)) != 0)
+                else if ((enemy.Status & (Wild3Status.Sleep | Wild3Status.Paralysis | Wild3Status.Glass)) != 0 || enemy.IsFullyBronzed)
                     roundLog.Add($"{enemy.Name}'s action is cancelled!");
                 else if (LastEnemyMessageOnly)
                     roundLog.Add(string.IsNullOrEmpty(LastEnemyActionName) ? $"{enemy.Name} waits." : $"{enemy.Name}: {LastEnemyActionName}");
@@ -1795,6 +2131,11 @@ public sealed class Wild3Battle
             {
                 int tick = ApplyEndOfTurnStatus(i);
                 if (tick > 0) roundLog.Add($"{World.Party[i].Name} took {tick} poison damage.");
+            }
+            if (!SystemChronosActive && Outcome == Wild3BattleOutcome.Ongoing)
+            {
+                foreach (string stEvent in TickEndOfRoundStatusDurations())
+                    roundLog.Add(stEvent);
             }
         }
         return roundLog;
@@ -2144,7 +2485,8 @@ public sealed class Wild3Battle
     {
         if (baseGain <= 0) return;
         if (SystemChronosActive && !allowDuringChronos) return;
-        if (member.Status.HasFlag(Wild3Status.Glass) || member.Status.HasFlag(Wild3Status.Bronze)) return;
+        int mIdx = World.Party.IndexOf(member);
+        if (member.Status.HasFlag(Wild3Status.Glass) || (mIdx >= 0 ? IsPartyFullyBronzed(mIdx) : member.Status.HasFlag(Wild3Status.Bronze))) return;
         int memberIndex = -1;
         for (int i = 0; i < World.Party.Count; i++) if (ReferenceEquals(World.Party[i], member)) { memberIndex = i; break; }
         bool wasBelow100 = member.Fp < 100;
@@ -2708,6 +3050,8 @@ public sealed class Wild3Battle
             if (FormationId == LombardiaFormationId && enemyIdx == 0 && BattleRoundCount > 0 && (BattleRoundCount % 9) is 7 or 8 or 0)
                 damage *= 3;
         }
+        // SCUS_972.03 0x00210024..0x0021006C: fully Bronzed (stage 5) targets take no damage (NO EFFECT!).
+        if (target.IsFullyBronzed) return 0;
         if (damage > 0 && target.Status.HasFlag(Wild3Status.Glass)) damage *= 2;
         target.Hp = Math.Max(0, target.Hp - damage);
         if (damage > 0)
@@ -2890,15 +3234,43 @@ public sealed class Wild3Battle
         }
     }
 
+    /// <summary>True when the most recent <see cref="PartyHealEnemy"/> reversed into Undead damage or instant KO (<c>BTLMON.BIN +0x66 UndeadRate</c>).</summary>
+    public bool LastHealEnemyReversedUndead { get; private set; }
+
     /// <summary>
-    /// Heals enemy <paramref name="enemyIndex"/> by <paramref name="healAmount"/> (<c>SCUS_972.03 0x00245E6C</c>
-    /// supports feeding <c>F#64 Olivier</c> 8 times to trigger his <c>-999,999</c> overfeed self-destruct).
+    /// Applies a healing spell or item to enemy <paramref name="enemyIndex"/>: heals living enemies (and feeds
+    /// <c>F#64 Olivier</c> up to his 8-heal <c>-999,999</c> overfeed self-destruct, <c>SCUS_972.03 0x00245E6C</c>),
+    /// or deals Undead heal-reversal damage / instant KO when <see cref="Wild3Enemy.UndeadRate"/> &gt; 0
+    /// (<c>SCUS_972.03 0x00210B80</c>). Returns positive HP healed, or negative damage dealt on Undead reversal.
     /// </summary>
-    public int PartyHealEnemy(int memberIndex, int enemyIndex, int healAmount, int fpCost = 0)
+    public int PartyHealEnemy(int memberIndex, int enemyIndex, int healAmount, int fpCost = 0, bool isRevive = false)
     {
+        LastHealEnemyReversedUndead = false;
         if (!TryResolvePartyAndEnemy(memberIndex, enemyIndex, out Wild3PartyMember actor, out Wild3Enemy target, fpCost)) return 0;
         actor.Fp = Math.Max(0, actor.Fp - fpCost);
         int amount = Math.Max(1, healAmount);
+        if (target.UndeadRate > 0)
+        {
+            LastHealEnemyReversedUndead = true;
+            if (isRevive)
+            {
+                int rate = target.EffectiveVulnerability(target.UndeadRate);
+                if (rate > 0 && (rate >= 100 || _random.Next(100) < rate))
+                {
+                    int hpWas = target.Hp;
+                    target.Hp = 0;
+                    _log.Add($"{actor.Name}'s revive purified Undead {target.Name}!");
+                    Turn++;
+                    EvaluateOutcome();
+                    return -Math.Max(1, hpWas);
+                }
+            }
+            int dmg = ApplyEnemyDamage(target, amount, wakeSleep: true, isMagic: true);
+            _log.Add($"{actor.Name}'s heal damaged Undead {target.Name} for {dmg}!");
+            Turn++;
+            EvaluateOutcome();
+            return -dmg;
+        }
         int actual = target.Status.HasFlag(Wild3Status.Disease) ? 0 : Math.Min(amount, Math.Max(0, target.MaxHp - target.Hp));
         target.Hp += actual;
         if (FormationId == 64 && enemyIndex == 0)
@@ -2918,6 +3290,34 @@ public sealed class Wild3Battle
         Turn++;
         EvaluateOutcome();
         return actual;
+    }
+
+    /// <summary>Casts <c>Heal</c> or <c>Revive</c> Arcana cross-side onto enemy <paramref name="enemyIndex"/> (Olivier feed / Undead reversal).</summary>
+    public int PartyHealArcanaOnEnemy(int memberIndex, int enemyIndex, int fpCost = 12, bool isRevive = false)
+    {
+        int effCost = ResolveArcanaCost(memberIndex, fpCost);
+        if (!TryResolvePartyAndEnemy(memberIndex, enemyIndex, out Wild3PartyMember actor, out _, effCost)) return 0;
+        int amount = isRevive ? Math.Max(100, actor.Magic * 4 + 40) : Math.Max(40, actor.Magic * 4 + 40);
+        return PartyHealEnemy(memberIndex, enemyIndex, amount, effCost, isRevive);
+    }
+
+    /// <summary>Uses a retail healing/revive item (<c>Heal Berry</c>, <c>Mega Berry</c>, <c>Potion Berry</c>, <c>Revive Fruit</c>, <c>Ambrosia</c>) cross-side onto enemy <paramref name="enemyIndex"/>.</summary>
+    public int PartyUseHealItemOnEnemy(int memberIndex, int itemId, int enemyIndex)
+    {
+        int qty = World.GetItemCount(itemId);
+        if (qty <= 0) return 0;
+        int amount = itemId switch
+        {
+            Wild3ItemIds.HealBerry => 500,
+            Wild3ItemIds.MegaBerry => 2000,
+            Wild3ItemIds.PotionBerry or Wild3ItemIds.Ambrosia => 9999,
+            Wild3ItemIds.ReviveFruit => 500,
+            _ => 0,
+        };
+        if (amount <= 0) return 0;
+        if (!TryResolvePartyAndEnemy(memberIndex, enemyIndex, out _, out _)) return 0;
+        World.SetItemCount(itemId, qty - 1);
+        return PartyHealEnemy(memberIndex, enemyIndex, amount, fpCost: 0, isRevive: itemId is Wild3ItemIds.ReviveFruit or Wild3ItemIds.Ambrosia);
     }
 
     private int ApplyElementalHit(int baseDamage, Wild3Element element, Wild3Enemy target, int weaknessRank = 0, bool wakeSleep = false, bool isMagic = true)
@@ -2996,7 +3396,9 @@ public sealed class Wild3Battle
         return TryResolvePartyMember(memberIndex, out actor, fpCost) && TryResolveEnemy(enemyIndex, out target);
     }
 
-    public int PartyAttack(int memberIndex, int enemyIndex)
+    public int PartyAttack(int memberIndex, int enemyIndex) => PartyAttackCore(memberIndex, enemyIndex, ignoreConfusionSkip: false);
+
+    private int PartyAttackCore(int memberIndex, int enemyIndex, bool ignoreConfusionSkip)
     {
         LastAttackCritical = false;
         LastAttackEvaded = false;
@@ -3017,7 +3419,7 @@ public sealed class Wild3Battle
         }
         Wild3Status imm = Wild3World.ResolveGear(actor.EquippedGearId).Immunity;
         if ((actor.Status.HasFlag(Wild3Status.Paralysis) && !imm.HasFlag(Wild3Status.Paralysis)) || actor.Status.HasFlag(Wild3Status.Sleep)) return 0;
-        if (actor.Status.HasFlag(Wild3Status.Confusion) && _random.Next(100) < 50) { Turn++; return 0; }
+        if (!ignoreConfusionSkip && actor.Status.HasFlag(Wild3Status.Confusion) && _random.Next(100) < 50) { Turn++; return 0; }
         actor.Bullets--;
         int effDef = target.EffectiveDefense;
         Wild3MediumBonus med = MediumBonus(actor);
@@ -3026,7 +3428,8 @@ public sealed class Wild3Battle
         int pellets = RetailPelletCount(drifter);
         int hitsLanded;
         bool targetIncapacitated = target.Asleep
-            || (target.Status & (Wild3Status.Paralysis | Wild3Status.Glass | Wild3Status.Bronze)) != Wild3Status.None;
+            || (target.Status & (Wild3Status.Paralysis | Wild3Status.Glass)) != Wild3Status.None
+            || target.IsFullyBronzed;
         if (IsSandcraftBattle || IsLombardiaBattle || targetIncapacitated)
         {
             hitsLanded = pellets;
@@ -3752,10 +4155,11 @@ public sealed class Wild3Battle
             if (spent >= 25) cureMask |= Wild3Status.Poison | Wild3Status.Disease | Wild3Status.Amnesia | Wild3Status.Misery;
             if (spent >= 50) cureMask |= Wild3Status.Sleep | Wild3Status.Paralysis | Wild3Status.Confusion | Wild3Status.Glass | Wild3Status.Bronze;
             int totalHealed = 0;
-            foreach (Wild3PartyMember m in World.Party)
+            for (int mi = 0; mi < World.Party.Count; mi++)
             {
+                Wild3PartyMember m = World.Party[mi];
                 bool fallen = m.Hp <= 0;
-                if (!fallen && cureMask != Wild3Status.None) m.Status &= ~cureMask;
+                if (!fallen && cureMask != Wild3Status.None) { m.Status &= ~cureMask; ClearPartyStatusTracking(mi, cureMask); }
                 if (!fallen && m.Status.HasFlag(Wild3Status.Disease)) continue;
                 int roll = 80 + _random.Next(40);
                 int heal = RetailSacredBloodHeal(m.MaxHp, spent, fallen, effMag, summonPower, roll);
@@ -4344,8 +4748,10 @@ public sealed class Wild3Battle
         if (!actor.Alive || target.Hp <= 0) return 0;
         Wild3MediumBonus targetMed = MediumBonus(target);
         int horseEva = (IsHorsebackBattle ? World.HorseStaminaLevel * 4 : 0) + LombardiaEvaBonus();
-        // SCUS_972.03 0x002041BC..0x0020420C: Sleep (10006), Paralysis (10003), Glass (10005), and Bronze (10009==5) cannot evade.
-        if ((target.Status & (Wild3Status.Sleep | Wild3Status.Paralysis | Wild3Status.Glass | Wild3Status.Bronze)) == Wild3Status.None)
+        // SCUS_972.03 0x00210024..0x0021006C: fully Bronzed (stage 5) targets take no damage (NO EFFECT!).
+        if (IsPartyFullyBronzed(memberIndex)) { Turn++; return 0; }
+        // SCUS_972.03 0x002041BC..0x0020420C: Sleep, Paralysis, Glass, and full Bronze (10009==5) cannot evade.
+        if ((target.Status & (Wild3Status.Sleep | Wild3Status.Paralysis | Wild3Status.Glass)) == Wild3Status.None && !IsPartyFullyBronzed(memberIndex))
         {
             int totalEva = target.Eva + targetMed.Eva + horseEva;
             // SCUS_972.03 0x00207CF4..0x00207D54: Turbulence (9972) multiplies EVA by 200 / 100 (2.0x)
@@ -4436,15 +4842,16 @@ public sealed class Wild3Battle
             _elementAbsorbBoostTurns.Remove(memberIndex);
             TryResurrectOnKo(target);
         }
-        else target.Status &= ~Wild3Status.Sleep;
+        else { target.Status &= ~Wild3Status.Sleep; _partyStatusTurns.Remove((memberIndex, Wild3Status.Sleep)); }
         if (target.Hp > 0)
         {
             GainForcePoints(target, RetailDamageTakenFpGain(damage, target.MaxHp));
             CheckSosEntryTriggers(memberIndex, target, wasInSos);
             int targetLuckTier = LuckTierOf(target);
-            // SCUS_972.03 0x0021431C..0x00214474: #23 Counter is blocked by Paralysis/Glass/Sleep/Confusion/Bronze and Sandcraft battles.
+            // SCUS_972.03 0x0021431C..0x00214474: #23 Counter is blocked by Paralysis/Glass/Sleep/Confusion/Bronze==5 and Sandcraft battles.
             bool counterIncapacitated = IsSandcraftBattle
-                || (target.Status & (Wild3Status.Paralysis | Wild3Status.Glass | Wild3Status.Sleep | Wild3Status.Confusion | Wild3Status.Bronze)) != Wild3Status.None;
+                || (target.Status & (Wild3Status.Paralysis | Wild3Status.Glass | Wild3Status.Sleep | Wild3Status.Confusion)) != Wild3Status.None
+                || IsPartyFullyBronzed(memberIndex);
             bool counterAllowed = Actions.Count == 0 || _random.Next(32) < RetailCounterattackThreshold(SkillRank(target, Wild3PersonalSkill.Counter), targetLuckTier);
             if (SkillRank(target, Wild3PersonalSkill.Counter) > 0 && counterAllowed && target.Bullets > 0 && actor.Alive && !counterIncapacitated)
             {
@@ -4531,6 +4938,8 @@ public sealed class Wild3Battle
             if (beforeWard > 0 && damage == 0 && specificWard + SkillRank(target, Wild3PersonalSkill.ElementalWard) >= 4)
                 RecordElementalNullCounter(memberIndex);
         }
+        // SCUS_972.03 0x00210024..0x0021006C: fully Bronzed (stage 5) targets take no damage (NO EFFECT!).
+        if (IsPartyFullyBronzed(memberIndex)) { Turn++; return 0; }
         if (SkillRank(target, Wild3PersonalSkill.Resister) > 0) damage = Math.Max(0, damage * Math.Max(20, 100 - SkillRank(target, Wild3PersonalSkill.Resister) * 15) / 100);
         if (target.Status.HasFlag(Wild3Status.Glass)) damage *= 2;
         if (fullGuard) damage = damage / 2;
@@ -4549,6 +4958,7 @@ public sealed class Wild3Battle
         if (target.Hp <= 0)
         {
             target.Status |= Wild3Status.Fallen;
+            ClearPartyStatusTracking(memberIndex, ~Wild3Status.Fallen);
             _valiantBuff.Remove(memberIndex);
             _attachedElement.Remove(memberIndex);
             _barrierHp.Remove(memberIndex);
@@ -5763,7 +6173,7 @@ public sealed class Wild3Battle
             if (Outcome != Wild3BattleOutcome.Ongoing) break;
             Wild3Enemy enemy = Enemies[ei];
             if (!enemy.Alive || enemy.Asleep
-                || (enemy.Status & (Wild3Status.Paralysis | Wild3Status.Glass | Wild3Status.Bronze)) != Wild3Status.None)
+                || (enemy.Status & (Wild3Status.Paralysis | Wild3Status.Glass)) != Wild3Status.None || enemy.IsFullyBronzed)
                 continue;
 
             // 1. End-of-round regeneration from BTLMON.BIN DeathOrScripted non-counter heal rules (Troll/Hyperion #556, Afro/Todd #352).
@@ -5824,6 +6234,7 @@ public sealed class Wild3Battle
         }
         // 3. Retail end-of-round boss & monster state transitions (SCUS_972.03 0x0024A05C & 0x0024A360..0x0024A930).
         BattleRoundCount++;
+        World.LastBattleRoundCount = BattleRoundCount;
         if (Outcome == Wild3BattleOutcome.Ongoing)
         {
             switch (FormationId)
@@ -6003,7 +6414,7 @@ public sealed class Wild3Battle
         if (_inEnemyCounter || Outcome != Wild3BattleOutcome.Ongoing) return 0;
         if (enemyIndex < 0 || enemyIndex >= Enemies.Count) return 0;
         Wild3Enemy enemy = Enemies[enemyIndex];
-        if (!enemy.Alive || enemy.Asleep || (enemy.Status & (Wild3Status.Paralysis | Wild3Status.Glass | Wild3Status.Bronze)) != Wild3Status.None || Actions.Count == 0) return 0;
+        if (!enemy.Alive || enemy.Asleep || (enemy.Status & (Wild3Status.Paralysis | Wild3Status.Glass)) != Wild3Status.None || enemy.IsFullyBronzed || Actions.Count == 0) return 0;
         if (attackerMemberIndex < 0 || attackerMemberIndex >= World.Party.Count || World.Party[attackerMemberIndex].Hp <= 0) return 0;
 
         // SCUS_972.03 0x0021CC60..0x0021CE74: Final Boss M#389 Nega Filgaia immediately counters any elemental hit
@@ -6137,11 +6548,11 @@ public sealed class Wild3Battle
     }
 
     private static bool IsEnemyConscious(Wild3Enemy e) =>
-        e.Alive && !e.Asleep && (e.Status & (Wild3Status.Paralysis | Wild3Status.Glass | Wild3Status.Bronze)) == Wild3Status.None;
+        e.Alive && !e.Asleep && (e.Status & (Wild3Status.Paralysis | Wild3Status.Glass)) == Wild3Status.None && !e.IsFullyBronzed;
 
     private bool IsPartyMemberConscious(int idx) =>
         idx >= 0 && idx < World.Party.Count && World.Party[idx].Hp > 0
-        && (World.Party[idx].Status & (Wild3Status.Sleep | Wild3Status.Paralysis | Wild3Status.Glass | Wild3Status.Bronze | Wild3Status.Fallen)) == Wild3Status.None;
+        && (World.Party[idx].Status & (Wild3Status.Sleep | Wild3Status.Paralysis | Wild3Status.Glass | Wild3Status.Fallen)) == Wild3Status.None && !IsPartyFullyBronzed(idx);
 
     private static int FindRuleIndexByRetailSlot(Wild3Enemy actor, int retailSlot)
     {
@@ -6331,7 +6742,7 @@ public sealed class Wild3Battle
         Wild3Enemy actor = Enemies[enemyIndex];
         if (!actor.Alive || Outcome != Wild3BattleOutcome.Ongoing) return 0;
         ClearLastEnemyTurnEffects();
-        if (actor.Asleep || (actor.Status & (Wild3Status.Paralysis | Wild3Status.Glass | Wild3Status.Bronze)) != Wild3Status.None)
+        if (actor.Asleep || (actor.Status & (Wild3Status.Paralysis | Wild3Status.Glass)) != Wild3Status.None || actor.IsFullyBronzed)
         {
             ApplyEnemyEndOfTurnStatus(enemyIndex);
             _log.Add($"{actor.Name} cannot act!");
@@ -6734,6 +7145,8 @@ public sealed class Wild3Battle
         if (coins <= 0) return false;
         World.SetItemCount(Wild3ItemIds.GimelCoin, coins - 1);
         World.ContinueCount++;
+        _partyBronzeStage.Clear();
+        _partyStatusTurns.Clear();
         foreach (Wild3PartyMember member in World.Party)
         {
             member.Hp = EffectiveBattleMaxHp(member);
@@ -7002,7 +7415,8 @@ public sealed class Wild3Battle
         if (memberIndex < 0 || memberIndex >= World.Party.Count) return false;
         if (!Enemies[enemyIndex].Alive) return false;
         Wild3PartyMember target = World.Party[memberIndex];
-        if (target.Hp <= 0 || target.Status.HasFlag(status)) return false;
+        bool allowBronzeAdvance = status == Wild3Status.Bronze && target.Status.HasFlag(Wild3Status.Bronze) && GetPartyBronzeStage(memberIndex) < 5;
+        if (target.Hp <= 0 || (target.Status.HasFlag(status) && !allowBronzeAdvance)) return false;
         if (Wild3World.ResolveGear(target.EquippedGearId).Immunity.HasFlag(status) || _fullGuarding.Contains(memberIndex)) return false;
         // SCUS_972.03 0x0020A880..0x0020A8B8: Action #59 Status Lock Arcana nullifies all non-KO status ailments
         if (_statusLockBuff.Contains(memberIndex)) return false;
@@ -7013,6 +7427,21 @@ public sealed class Wild3Battle
         if (susceptibility <= 0) return false;
         if (susceptibility < 100 && _random.Next(100) >= susceptibility) return false;
         target.Status |= status;
+        // SCUS_972.03 0x0020B4AC..0x0020B788: retail initial turn timers & 5-stage Bronze countdown.
+        if (status is Wild3Status.Sleep or Wild3Status.Paralysis or Wild3Status.Confusion)
+            _partyStatusTurns[(memberIndex, status)] = RetailTemporaryStatusDuration(LuckTierOf(target));
+        else if (status == Wild3Status.Glass)
+        {
+            _partyStatusTurns[(memberIndex, Wild3Status.Glass)] = 2;
+            ClearPartyTemporaryBuffs(memberIndex);
+        }
+        else if (status == Wild3Status.Bronze)
+        {
+            int nextStage = Math.Clamp((_partyBronzeStage.TryGetValue(memberIndex, out int cur) ? cur : 0) + 1, 1, 5);
+            _partyBronzeStage[memberIndex] = nextStage;
+            if (nextStage >= 5) ClearPartyTemporaryBuffs(memberIndex);
+            EvaluateOutcome();
+        }
         SyncStatusToBoundEnemies(memberIndex, status);
         Turn++;
         return true;
@@ -7046,7 +7475,7 @@ public sealed class Wild3Battle
         for (int i = 0; i < World.Party.Count; i++)
         {
             Wild3PartyMember target = World.Party[i];
-            if (target.Hp <= 0) continue;
+            if (target.Hp <= 0 || IsPartyFullyBronzed(i)) continue;
             int effDef = target.Defense + Wild3World.ResolveGear(target.EquippedGearId).BonusDefense + MediumBonus(target).Dfp + SandcraftDefenseBonus(i) + LombardiaDfpBonus();
             if (IsHorsebackBattle) effDef = RetailHorsebackStat(effDef);
             if (_partyFragile.Contains(i)) effDef /= 2;
@@ -7258,6 +7687,15 @@ public sealed class Wild3Battle
             return true;
         }
         e.Status |= status;
+        if (status == Wild3Status.Sleep) e.SleepTurns = RetailTemporaryStatusDuration(2);
+        else if (status == Wild3Status.Paralysis) e.ParalysisTurns = RetailTemporaryStatusDuration(2);
+        else if (status == Wild3Status.Confusion) e.ConfusionTurns = RetailTemporaryStatusDuration(2);
+        else if (status == Wild3Status.Glass) { e.GlassTurns = 2; e.ClearAllBuffs(); }
+        else if (status == Wild3Status.Bronze)
+        {
+            e.BronzeStage = Math.Clamp(e.BronzeStage + 1, 1, 5);
+            if (e.BronzeStage >= 5) e.ClearAllBuffs();
+        }
         return true;
     }
 
@@ -7714,7 +8152,7 @@ public sealed class Wild3Battle
     {
         int effCost = ResolveArcanaCost(memberIndex, fpCost);
         if (!TryResolvePartyPair(memberIndex, targetMember, out Wild3PartyMember a, out Wild3PartyMember t, effCost) || t.Status == Wild3Status.None) return false;
-        a.Fp -= effCost; t.Status = Wild3Status.None; Turn++; return true;
+        a.Fp -= effCost; t.Status = Wild3Status.None; ClearPartyStatusTracking(targetMember, ~Wild3Status.None); Turn++; return true;
     }
 
     /// <summary>
@@ -7727,7 +8165,7 @@ public sealed class Wild3Battle
         if (!TryResolvePartyMember(memberIndex, out Wild3PartyMember a, effCost) || targetMember < 0 || targetMember >= World.Party.Count) return false;
         Wild3PartyMember t = World.Party[targetMember];
         if (t.Hp > 0) return false;
-        a.Fp -= effCost; t.Hp = 1; t.Status = Wild3Status.None; Turn++; return true;
+        a.Fp -= effCost; t.Hp = 1; t.Status = Wild3Status.None; ClearPartyStatusTracking(targetMember, ~Wild3Status.None); Turn++; return true;
     }
 
 
@@ -8609,6 +9047,7 @@ public sealed class Wild3Battle
         if (cured == Wild3Status.None || target.Hp <= 0 || (target.Status & cured) == Wild3Status.None) return false;
         World.SetItemCount(itemId, qty - 1);
         target.Status &= ~cured;
+        ClearPartyStatusTracking(targetMember, cured);
         Turn++;
         return true;
     }
@@ -8924,7 +9363,10 @@ public sealed class Wild3Battle
         if (e.Status.HasFlag(Wild3Status.Paralysis)) sb.Append(" [PAR]");
         if (e.Status.HasFlag(Wild3Status.Confusion)) sb.Append(" [CNF]");
         if (e.Status.HasFlag(Wild3Status.Glass)) sb.Append(" [GLS]");
-        if (e.Status.HasFlag(Wild3Status.Bronze)) sb.Append(" [BRZ]");
+        if (e.Status.HasFlag(Wild3Status.Bronze))
+        {
+            sb.Append(e.BronzeStage is >= 1 and < 5 ? $" [BRZ:{5 - e.BronzeStage}]" : " [BRZ]");
+        }
         if (e.Status.HasFlag(Wild3Status.Amnesia)) sb.Append(" [AMN]");
         if (e.Status.HasFlag(Wild3Status.Disease)) sb.Append(" [DIS]");
         if (e.Status.HasFlag(Wild3Status.Misery)) sb.Append(" [MIS]");
@@ -9025,6 +9467,8 @@ public sealed class Wild3Battle
         // Sleep, Confusion, Paralysis, Glass, Bronze, and Fallen clear at battle end.
         foreach (Wild3PartyMember member in World.Party)
             member.Status &= Wild3Status.Amnesia | Wild3Status.Disease | Wild3Status.Poison | Wild3Status.Misery;
+        _partyBronzeStage.Clear();
+        _partyStatusTurns.Clear();
     }
 
     /// <summary>Clears <see cref="LastTransformedEnemyIndex"/> after UI presentation.</summary>
@@ -9358,6 +9802,7 @@ public sealed class Wild3Battle
         if (!anyEnemyAlive)
         {
             Outcome = Wild3BattleOutcome.Victory;
+            World.LastBattleRoundCount = Math.Max(1, BattleRoundCount + 1);
             int totalGella = 0;
             int totalExp = 0;
             for (int ei = 0; ei < Enemies.Count; ei++)
@@ -9496,10 +9941,15 @@ public sealed class Wild3Battle
                 HasPendingBattleChest = true;
             return;
         }
-        bool anyPartyAlive = false;
-        foreach (Wild3PartyMember member in World.Party)
-            if (member.Hp > 0) { anyPartyAlive = true; break; }
-        if (!anyPartyAlive) Outcome = Wild3BattleOutcome.Defeat;
+        // SCUS_972.03 0x00200990..0x00200A48 & 0x00205D1C..0x00205F58: Defeat when every party member is KO or fully Bronzed (stage 5).
+        bool anyPartyStanding = false;
+        for (int i = 0; i < World.Party.Count; i++)
+        {
+            bool bronzedOut = World.Party[i].Status.HasFlag(Wild3Status.Bronze)
+                && _partyBronzeStage.TryGetValue(i, out int bst) && bst >= 5;
+            if (World.Party[i].Hp > 0 && !bronzedOut) { anyPartyStanding = true; break; }
+        }
+        if (!anyPartyStanding) Outcome = Wild3BattleOutcome.Defeat;
     }
 
     /// <summary>
