@@ -6355,7 +6355,87 @@ public partial class BoundaryContracts : Node
                     throw new InvalidOperationException($"F#66 Copied Enemy Power cover intercept failed: act={bCov.LastBossInterceptActionId} melHp={melCov.Hp}");
             }
 
-                        GD.Print("BOUNDARY_CONTRACTS_OK: the script libraries name no engine type; the interpreter runs, budgets, calls and faults with the script address; the scanner lists the opcodes a program uses");
+            // Retail Guardian Summons: #17 System Chronos (Dan Dairam), #19 Justine Attack (Justine), non-elemental #16 Lucky Shot (Chapapanga), & Airborne Absorb guard.
+            {
+                var wSum = new Wild3World(1024);
+                wSum.Party.Add(new Wild3PartyMember("Virginia", 30, 3000, 120, 40, 80, 6) { Fp = 55, Bullets = 6, Rfx = 200 });
+                wSum.Party.Add(new Wild3PartyMember("Jet", 30, 3000, 120, 40, 80, 6) { Fp = 100, Bullets = 6, Rfx = 10 });
+                wSum.Party.Add(new Wild3PartyMember("Clive", 30, 3000, 120, 40, 80, 6) { Fp = 100, Bullets = 6 });
+                wSum.Party[0].SetMediumSlot(0, 9);  // Dan Dairam (#17 System Chronos)
+                wSum.Party[1].SetMediumSlot(0, 4);  // Justine (#19 Justine Attack)
+                wSum.Party[2].SetMediumSlot(0, 11); // Chapapanga (#16 Lucky Shot)
+                var eChron = new Wild3Enemy("Titan", 12000, 100, 10, 0, 0, monsterId: 59);
+                var bChron = new Wild3Battle(59, wSum, [eChron], randomSeed: 17);
+                wSum.Party[0].Fp = 55;
+                int attBefore = eChron.Attack;
+                var stopLog = bChron.ExecuteQueuedRound([
+                    new Wild3QueuedCommand(0, Wild3BattleCommandKind.Summon, 0, 0),
+                    new Wild3QueuedCommand(1, Wild3BattleCommandKind.Attack, 0, 0),
+                ]);
+                if (!bChron.SystemChronosActive || bChron.SystemChronosCasterIndex != 0 || !bChron.LastSummonStoppedTime || wSum.Party[0].Fp != 55)
+                    throw new InvalidOperationException($"#17 System Chronos did not freeze time or preserve FP: active={bChron.SystemChronosActive} fp={wSum.Party[0].Fp}");
+                if (eChron.Attack != attBefore || stopLog.Any(l => l.Contains("Titan")))
+                    throw new InvalidOperationException("#17 System Chronos failed to freeze enemy action / EOR Titan ramp.");
+                // Bonus solo turn 1: 55 -> 30 FP (time stays frozen)
+                bChron.ExecuteQueuedRound([new Wild3QueuedCommand(0, Wild3BattleCommandKind.Guard, 0, 0)]);
+                if (!bChron.SystemChronosActive || wSum.Party[0].Fp != 30)
+                    throw new InvalidOperationException($"#17 System Chronos bonus turn 1 mismatch: active={bChron.SystemChronosActive} fp={wSum.Party[0].Fp}");
+                // Bonus solo turn 2: 30 -> 5 FP (still frozen)
+                bChron.ExecuteQueuedRound([new Wild3QueuedCommand(0, Wild3BattleCommandKind.Guard, 0, 0)]);
+                if (!bChron.SystemChronosActive || wSum.Party[0].Fp != 5)
+                    throw new InvalidOperationException($"#17 System Chronos bonus turn 2 mismatch: active={bChron.SystemChronosActive} fp={wSum.Party[0].Fp}");
+                // Bonus solo turn 3: 5 -> 0 FP (time resumes and EOR mechanics run)
+                var resumeLog = bChron.ExecuteQueuedRound([new Wild3QueuedCommand(0, Wild3BattleCommandKind.Guard, 0, 0)]);
+                if (bChron.SystemChronosActive || wSum.Party[0].Fp != 0 || !resumeLog.Any(l => l.Contains("time resumes", StringComparison.OrdinalIgnoreCase)))
+                    throw new InvalidOperationException($"#17 System Chronos did not resume time at 0 FP: active={bChron.SystemChronosActive} fp={wSum.Party[0].Fp}");
+                // RetryWithGimelCoin clears SystemChronosActive (requires Defeat outcome)
+                wSum.Party[0].Fp = 50;
+                bChron.PartySummonGuardian(0, 0);
+                wSum.Party[0].Hp = 1;
+                wSum.Party[1].Hp = 0;
+                wSum.Party[2].Hp = 0;
+                for (int k = 0; k < 10 && bChron.Outcome != Wild3BattleOutcome.Defeat; k++)
+                    bChron.EnemyAttack(0, 0, actionPower: 500);
+                wSum.SetItemCount(Wild3ItemIds.GimelCoin, 1);
+                if (!bChron.RetryWithGimelCoin() || bChron.SystemChronosActive || bChron.SystemChronosCasterIndex != -1)
+                    throw new InvalidOperationException("RetryWithGimelCoin did not clear SystemChronosActive.");
+
+                // #19 Justine Attack: formula, boss immunity, airborne immunity, and normal instant KO.
+                var weakAff = new Wild3ElementAffinities(Fire: Wild3Affinity.Weak, Water: Wild3Affinity.Weak, Light: Wild3Affinity.Resist);
+                var weakDummy = new Wild3Enemy("Weakling", 500, 5, 5, 10, 10, affinities: weakAff);
+                if (Wild3Battle.RetailJustineInstantKoChance(50, weakDummy) != 65)
+                    throw new InvalidOperationException($"RetailJustineInstantKoChance formula mismatch: got {Wild3Battle.RetailJustineInstantKoChance(50, weakDummy)}");
+                var bJustBoss = new Wild3Battle(88, wSum, [new Wild3Enemy("BossDummy", 5000, 5, 5, 10, 10, monsterId: 356)], randomSeed: 19, isBossBattle: true);
+                wSum.Party[1].Fp = 100;
+                if (bJustBoss.PartySummonGuardian(1, 0) != 0 || !bJustBoss.Enemies[0].Alive)
+                    throw new InvalidOperationException("#19 Justine Attack must be boss-immune.");
+                var fireAbsorb = new Wild3ElementAffinities(Fire: Wild3Affinity.Absorb);
+                var airDummy = new Wild3Enemy("Flyer", 500, 5, 5, 10, 10, affinities: fireAbsorb) { Airborne = true };
+                var groundedDummy = new Wild3Enemy("Grounded", 500, 5, 5, 10, 10);
+                var bJustNorm = new Wild3Battle(1, wSum, [airDummy, groundedDummy], randomSeed: 19, isBossBattle: false);
+                wSum.Party[1].Fp = 100;
+                int koCount = bJustNorm.PartySummonGuardian(1, 0);
+                if (koCount != 1 || !airDummy.Alive || groundedDummy.Alive || bJustNorm.LastSummonInstantKoCount != 1)
+                    throw new InvalidOperationException($"#19 Justine Attack instant-KO mismatch: ko={koCount} airAlive={airDummy.Alive} groundAlive={groundedDummy.Alive}");
+                // Airborne enemy must not be healed by absorbed elemental summon either
+                airDummy.Hp = 200;
+                wSum.Party[0].SetMediumSlot(0, 1); // Moor Gault (Fire)
+                wSum.Party[0].Fp = 100;
+                bJustNorm.PartySummonGuardian(0, 0);
+                if (airDummy.Hp != 200)
+                    throw new InvalidOperationException($"Airborne enemy was healed by absorbed element: hp={airDummy.Hp}");
+
+                // #16 Lucky Shot (Chapapanga): non-elemental damage hits Light-Absorb enemy.
+                var lightAbsorbAff = new Wild3ElementAffinities(Light: Wild3Affinity.Absorb);
+                var lightAbsorbEnemy = new Wild3Enemy("LightAbsorb", 500, 5, 1, 10, 10, affinities: lightAbsorbAff);
+                var bLucky = new Wild3Battle(2, wSum, [lightAbsorbEnemy], randomSeed: 16, isBossBattle: false);
+                wSum.Party[2].Fp = 100;
+                int luckyDmg = bLucky.PartySummonGuardian(2, 0);
+                if (luckyDmg <= 0 || lightAbsorbEnemy.Hp >= 500)
+                    throw new InvalidOperationException($"#16 Lucky Shot should deal non-elemental damage to Light-Absorb enemy: dmg={luckyDmg} hp={lightAbsorbEnemy.Hp}");
+            }
+
+            GD.Print("BOUNDARY_CONTRACTS_OK: the script libraries name no engine type; the interpreter runs, budgets, calls and faults with the script address; the scanner lists the opcodes a program uses");
             GetTree().Quit(0);
         }
         catch (Exception error)

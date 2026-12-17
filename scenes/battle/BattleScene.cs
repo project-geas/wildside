@@ -2642,6 +2642,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
     private BattleExecStep? _execCurrent;
     private float _execElapsed;
     private bool _execImpactApplied;
+    private bool _chronosStartedThisRound;
     private float _execDuration = 1.15f;
     public bool IsExecutingRound => _execCurrent.HasValue || _execQueue.Count > 0;
 
@@ -6058,12 +6059,21 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
 
         int livingCount = 0;
         int nextUnqueued = -1;
-        for (int i = 0; i < _content.World.Party.Count; i++)
+        if (Battle is { SystemChronosActive: true } chronosBtl)
         {
-            if (_content.World.Party[i].Hp <= 0) continue;
-            livingCount++;
-            if (nextUnqueued < 0 && !_queuedCommands.Exists(c => c.MemberIndex == i))
-                nextUnqueued = i;
+            livingCount = 1;
+            if (chronosBtl.SystemChronosCasterIndex >= 0 && !_queuedCommands.Exists(c => c.MemberIndex == chronosBtl.SystemChronosCasterIndex))
+                nextUnqueued = chronosBtl.SystemChronosCasterIndex;
+        }
+        else
+        {
+            for (int i = 0; i < _content.World.Party.Count; i++)
+            {
+                if (_content.World.Party[i].Hp <= 0) continue;
+                livingCount++;
+                if (nextUnqueued < 0 && !_queuedCommands.Exists(c => c.MemberIndex == i))
+                    nextUnqueued = i;
+            }
         }
         _uiMode = BattleUiMode.CrossWheel;
         if (nextUnqueued >= 0 && _queuedCommands.Count < livingCount)
@@ -6111,6 +6121,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
     private void StartAnimatedRoundExecution()
     {
         if (Battle is not { } battle) return;
+        _chronosStartedThisRound = false;
         // SCUS_972.03 0x00248ED0: round-start scripted boss actions (F#85 Humbaba, F#91/92/93 Zeins Prepare Intercepts).
         var roundStartBossEvents = battle.ExecuteRoundStartBossMechanics();
         if (roundStartBossEvents.Count > 0)
@@ -6134,6 +6145,8 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
             if (q.MemberIndex >= 0 && q.MemberIndex < _content.World.Party.Count) queuedByMember[q.MemberIndex] = q;
         foreach (Wild3TurnActor actor in battle.GetTurnOrder())
         {
+            if (battle.SystemChronosActive && (!actor.IsParty || actor.Index != battle.SystemChronosCasterIndex))
+                continue;
             if (actor.IsParty)
             {
                 if (queuedByMember.TryGetValue(actor.Index, out Wild3QueuedCommand q))
@@ -6212,6 +6225,15 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
         if (battle.Outcome == Wild3BattleOutcome.Ongoing)
         {
             string eorNotice = "";
+            if (battle.SystemChronosActive)
+            {
+                if (!_chronosStartedThisRound && !battle.ConsumeSystemChronosTurn())
+                {
+                    eorNotice = RetailBattleCombatMessage(9, "And time resumes...");
+                    ShowActionName(eorNotice);
+                }
+            }
+            if (!battle.SystemChronosActive)
             foreach (Wild3EndOfRoundMonsterEvent eor in battle.ExecuteEndOfRoundMonsterMechanics())
             {
                 string eName = eor.EnemyIndex >= 0 && eor.EnemyIndex < battle.Enemies.Count ? battle.Enemies[eor.EnemyIndex].Name : "Enemy";
@@ -6251,8 +6273,11 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
             }
             else if (battle.Outcome == Wild3BattleOutcome.Ongoing)
             {
-                for (int pi = 0; pi < _content.World.Party.Count; pi++)
-                    if (_content.World.Party[pi].Hp > 0) { _activeMember = pi; break; }
+                if (battle.SystemChronosActive && battle.SystemChronosCasterIndex >= 0 && battle.SystemChronosCasterIndex < _content.World.Party.Count && _content.World.Party[battle.SystemChronosCasterIndex].Hp > 0)
+                    _activeMember = battle.SystemChronosCasterIndex;
+                else
+                    for (int pi = 0; pi < _content.World.Party.Count; pi++)
+                        if (_content.World.Party[pi].Hp > 0) { _activeMember = pi; break; }
                 _uiMode = BattleUiMode.CrossWheel;
                 _crossDir = 0; _crossLevel = 0; _crossCell = 0;
                 if (_crossWheelPanel is not null) _crossWheelPanel.Visible = true;
@@ -6634,8 +6659,31 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                     if (battle.Turn != turn)
                     {
                         ShowActionName(gName);
-                        TriggerGuardianSummonFx(gName, Math.Max(0, mId), battle.LastSummonHealedParty ? 0 : dmg);
-                        if (battle.LastSummonHealedParty)
+                        TriggerGuardianSummonFx(gName, Math.Max(0, mId), (battle.LastSummonHealedParty || battle.LastSummonStoppedTime || battle.LastSummonInstantKoCount > 0) ? 0 : dmg);
+                        if (battle.LastSummonStoppedTime)
+                        {
+                            _chronosStartedThisRound = true;
+                            _execQueue.Clear();
+                            Vector3 stopPos = _cfPartyPos[Math.Clamp(DrifterMeshIndex(actor.Name), 0, 3)];
+                            ShowProjectedPopup("TIME STOP!", new Color(0.65f, 0.88f, 1.0f), stopPos);
+                            TriggerGlowLightFx(stopPos, new Color(0.65f, 0.88f, 1.0f, 0.92f));
+                            _logLabel.Text = $"{actor.Name} summons {gName}! Time stopped!";
+                        }
+                        else if (battle.LastSummonInstantKoCount > 0)
+                        {
+                            for (int ei = 0; ei < battle.Enemies.Count; ei++)
+                            {
+                                if (!battle.Enemies[ei].Alive && ei < _enemyAnimClip.Count && _enemyAnimClip[ei] != Wild3MonsterAnimClip.Death)
+                                {
+                                    Vector3 koPos = ei < _cfEnemyPos.Count ? _cfEnemyPos[ei] : new Vector3(0f, 0f, EnemyLine);
+                                    ShowProjectedPopup("FALLEN!", new Color(1.0f, 0.85f, 0.25f), koPos);
+                                    _enemyAnimClip[ei] = Wild3MonsterAnimClip.Death;
+                                    _enemyAnimTimer[ei] = 0.65f;
+                                }
+                            }
+                            _logLabel.Text = $"{actor.Name} summons {gName} (Fallen x{battle.LastSummonInstantKoCount})!";
+                        }
+                        else if (battle.LastSummonHealedParty)
                         {
                             Vector3 healPartyPos = _cfPartyPos[Math.Clamp(DrifterMeshIndex(actor.Name), 0, 3)];
                             ShowProjectedPopup($"+{dmg} HP ({gName.ToUpperInvariant()})", new Color(0.35f, 0.96f, 0.55f), healPartyPos);
@@ -7383,6 +7431,14 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
             summary = $"{battle.Enemies[enemyIdx].Name}: {battle.LastBossInterceptActionName}! {summary}";
         }
         Vector3 ePos = enemyIdx < _cfEnemyPos.Count ? _cfEnemyPos[enemyIdx] : new Vector3(0f, 0f, EnemyLine);
+        Wild3Enemy hitEnemy = battle.Enemies[enemyIdx];
+        if (dmg <= 0 && (hitEnemy.ScriptedInvulnerable || hitEnemy.Airborne))
+        {
+            ShowProjectedPopup(hitEnemy.Airborne ? "OUT OF REACH" : "0", new Color(0.75f, 0.86f, 1.0f), ePos);
+            TriggerGuardShieldFx(ePos);
+            _logLabel.Text = hitEnemy.Airborne ? $"{hitEnemy.Name} is airborne and out of reach!" : $"{hitEnemy.Name} took no damage!";
+            return;
+        }
         ShowProjectedPopup(critical ? $"CRIT {dmg}!" : $"{dmg}", critical ? new Color(1f, 0.88f, 0.22f) : new Color(1f, 0.96f, 0.78f), ePos);
         PlayMonsterSfx(battle.Enemies[enemyIdx].MonsterId, slot: 1, fallbackBattleSfx: critical ? 2 : 1);
         if (_impactBurst3D is not null)
@@ -7632,11 +7688,14 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
             if (_commandHintLabel is not null)
             {
                 string retailHelp = ActiveCommandHelpText;
-                _commandHintLabel.Text = retailHelp.Length > 0
+                string baseHint = retailHelp.Length > 0
                     ? retailHelp
                     : (_queuedCommands.Count > 0
                         ? $"Queued: {_queuedCommands.Count}  [Cross] Undo previous Drifter"
                         : "Cross-Fire Sequence — pick your action");
+                _commandHintLabel.Text = Battle is { SystemChronosActive: true }
+                    ? $"[TIME STOP] {baseHint}"
+                    : baseHint;
             }
         }
     }
@@ -7647,18 +7706,24 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
     /// </summary>
     public IReadOnlyList<string> QueueActiveMemberCommand(Wild3BattleCommandKind kind, int targetIndex = -1, int param = 0)
     {
-        if (Battle is not { Outcome: Wild3BattleOutcome.Ongoing }) return [];
+        if (Battle is not { Outcome: Wild3BattleOutcome.Ongoing } activeBattle) return [];
         int target = targetIndex >= 0 ? targetIndex : _selectedEnemy;
+        if (activeBattle.SystemChronosActive && activeBattle.SystemChronosCasterIndex >= 0)
+            _activeMember = activeBattle.SystemChronosCasterIndex;
         _queuedCommands.RemoveAll(c => c.MemberIndex == _activeMember);
         _queuedCommands.Add(new Wild3QueuedCommand(_activeMember, kind, target, param));
-        int livingCount = 0;
-        for (int i = 0; i < _content.World.Party.Count; i++)
-            if (_content.World.Party[i].Hp > 0) livingCount++;
+        int livingCount = activeBattle.SystemChronosActive ? 1 : 0;
+        if (!activeBattle.SystemChronosActive)
+            for (int i = 0; i < _content.World.Party.Count; i++)
+                if (_content.World.Party[i].Hp > 0) livingCount++;
         if (_queuedCommands.Count >= livingCount)
         {
             var batch = new List<Wild3QueuedCommand>(_queuedCommands);
             _queuedCommands.Clear();
-            return ExecuteFullPartyRound(batch);
+            IReadOnlyList<string> executedLog = ExecuteFullPartyRound(batch);
+            if (Battle is { SystemChronosActive: true } postChronos && postChronos.SystemChronosCasterIndex >= 0)
+                _activeMember = postChronos.SystemChronosCasterIndex;
+            return executedLog;
         }
         string cmdLabel = FormatBattleCommandLabel(kind, param, _activeMember);
         AdvanceMember();
@@ -9270,7 +9335,8 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                 }
                 Vector3 cOff = ei < _cfEnemyCenterOffset.Count ? _cfEnemyCenterOffset[ei] : Vector3.Zero;
                 float fOff = ei < _cfEnemyFloorOffset.Count ? _cfEnemyFloorOffset[ei] : 0f;
-                _enemyMeshes3D[ei].Position = new Vector3(_cfEnemyPos[ei].X + cOff.X, fOff, _cfEnemyPos[ei].Z + cOff.Z);
+                float airY = Battle is not null && ei < Battle.Enemies.Count && Battle.Enemies[ei].Airborne ? 18f : 0f;
+                _enemyMeshes3D[ei].Position = new Vector3(_cfEnemyPos[ei].X + cOff.X, fOff + airY, _cfEnemyPos[ei].Z + cOff.Z);
                 if (ei < _enemyLabels3D.Count)
                     _enemyLabels3D[ei].Position = new Vector3(_cfEnemyPos[ei].X, 1.4f, _cfEnemyPos[ei].Z + 4.5f);
                 if (ei < _enemyStatusHalos3D.Count)
@@ -9315,10 +9381,12 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                         _cfEnemyPos[b] -= push * half;
                         Vector3 ca = a < _cfEnemyCenterOffset.Count ? _cfEnemyCenterOffset[a] : Vector3.Zero;
                         float fa = a < _cfEnemyFloorOffset.Count ? _cfEnemyFloorOffset[a] : 0f;
-                        _enemyMeshes3D[a].Position = new Vector3(_cfEnemyPos[a].X + ca.X, fa, _cfEnemyPos[a].Z + ca.Z);
+                        float airA = Battle.Enemies[a].Airborne ? 18f : 0f;
+                        _enemyMeshes3D[a].Position = new Vector3(_cfEnemyPos[a].X + ca.X, fa + airA, _cfEnemyPos[a].Z + ca.Z);
                         Vector3 cb = b < _cfEnemyCenterOffset.Count ? _cfEnemyCenterOffset[b] : Vector3.Zero;
                         float fb = b < _cfEnemyFloorOffset.Count ? _cfEnemyFloorOffset[b] : 0f;
-                        _enemyMeshes3D[b].Position = new Vector3(_cfEnemyPos[b].X + cb.X, fb, _cfEnemyPos[b].Z + cb.Z);
+                        float airB = Battle.Enemies[b].Airborne ? 18f : 0f;
+                        _enemyMeshes3D[b].Position = new Vector3(_cfEnemyPos[b].X + cb.X, fb + airB, _cfEnemyPos[b].Z + cb.Z);
                     }
                 }
             }

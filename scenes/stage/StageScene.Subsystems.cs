@@ -36,8 +36,9 @@ public partial class StageScene
 
     private static readonly string[] DefaultVitalizeMediumNames =
     [
-        "Schturdark", "Moor Gault", "Fengalon", "Grudiev",
-        "Flash Hit", "Cosmic Cog", "Lust Jaw", "Fiery Wreck",
+        "Terra Roar", "Aqua Wisp", "Fiery Rage", "Gale Claw",
+        "Moon Spark", "Flash Hit", "Lucky Hand", "Cosmic Cog",
+        "Love Charm", "Brave Seal", "Hope Shard", "Lust Jaw",
     ];
 
     private PanelContainer? _subsystemPanel;

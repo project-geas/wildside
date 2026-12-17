@@ -1113,11 +1113,17 @@ public partial class StageSceneContracts : Node
             if (false)
                 throw new InvalidOperationException("StageScene.TryCancelEncounter did not clear encounter warning.");
 
-            // Retail 12 Guardian Medium names, SYS/SYS.BIN UI atlas, and multi-slot saves.
-            if (rc.Catalog is null || rc.Catalog.MediumNames.Count != 11 || rc.Catalog.MediumNames[0] != "Fiery Rage")
-                throw new InvalidOperationException($"Retail MediumNames catalog mismatch (count={rc.Catalog?.MediumNames.Count}, first={rc.Catalog?.MediumNames[0]}).");
-            if (rc.Catalog is null || rc.Catalog.GuardianNames.Count != 12 || rc.Catalog.GuardianNames[0] != "Schturdark")
-                throw new InvalidOperationException($"Retail Guardian Medium catalog mismatch (count={rc.Catalog?.GuardianNames.Count}, first={rc.Catalog?.GuardianNames[0]}).");
+            // Retail 12 Guardian Medium names (0x002DFAFD), all 12 Guardian names (0x002D9D50 + ItemDescriptions[243..254]), SYS/SYS.BIN UI atlas, and multi-slot saves.
+            if (rc.Catalog is null || rc.Catalog.MediumNames.Count != 12 || rc.Catalog.MediumNames[0] != "Terra Roar" || rc.Catalog.MediumNames[11] != "Lust Jaw")
+                throw new InvalidOperationException($"Retail MediumNames catalog mismatch (count={rc.Catalog?.MediumNames.Count}, first={rc.Catalog?.MediumNames[0]}, last={(rc.Catalog?.MediumNames.Count > 0 ? rc.Catalog.MediumNames[^1] : "")}).");
+            if (rc.Catalog.GuardianNames.Count != 12 || rc.Catalog.GuardianNames[0] != "Schturdark"
+                || rc.Catalog.GuardianNames[8] != "Grudiev" || rc.Catalog.GuardianNames[9] != "Dan Dairam"
+                || rc.Catalog.GuardianNames[10] != "Stare Roe" || rc.Catalog.GuardianNames[11] != "Chapapanga")
+                throw new InvalidOperationException($"Retail Guardian Medium catalog mismatch (count={rc.Catalog.GuardianNames.Count}, [8..11]={string.Join(",", rc.Catalog.GuardianNames.Skip(8))}).");
+            if (rc.Catalog.ResolveMediumItemName(8) != "Terra Roar" || rc.Catalog.ResolveMediumItemName(9) != "Cosmic Cog"
+                || rc.Catalog.ResolveMediumItemName(10) != "Flash Hit" || rc.Catalog.ResolveMediumItemName(11) != "Lucky Hand"
+                || !rc.Catalog.ResolveMediumDescription(9).Contains("Dan Dairam", StringComparison.Ordinal))
+                throw new InvalidOperationException("Retail ResolveMediumItemName/ResolveMediumDescription mismatch.");
             if (rc.LoadSysUiSheet(2, 512, 0) is null)
                 throw new InvalidOperationException("RetailContent.LoadSysUiSheet(2) did not decode SYS/SYS.BIN UI sheet.");
             rc.SaveCampaign(1);
@@ -5293,6 +5299,22 @@ public partial class StageSceneContracts : Node
                         for (int r = 0; r < 7; r++) lombLive.ExecuteEndOfRoundMonsterMechanics();
                         if (!lombLive.Enemies[0].Airborne)
                             throw new InvalidOperationException("Live F#88 Lombardia did not go airborne on round 7.");
+                        // Live #17 System Chronos solo-turn queueing in BattleScene
+                        int prevRfx0 = rcVeh.World.Party[0].Rfx;
+                        rcVeh.World.Party[0].Hp = rcVeh.World.Party[0].MaxHp;
+                        rcVeh.World.Party[0].Status = Wild3Status.None;
+                        rcVeh.World.Party[0].Rfx = 999;
+                        rcVeh.World.Party[0].SetMediumSlot(0, 9); // Dan Dairam
+                        rcVeh.World.Party[0].Fp = 55;
+                        var chronLog = qBattle.ExecuteFullPartyRound([new Wild3QueuedCommand(0, Wild3BattleCommandKind.Summon, 0, 0)]);
+                        if (!lombLive.SystemChronosActive || lombLive.SystemChronosCasterIndex != 0 || rcVeh.World.Party[0].Fp != 55)
+                            throw new InvalidOperationException($"Live BattleScene #17 System Chronos failed to freeze time: active={lombLive.SystemChronosActive} fp={rcVeh.World.Party[0].Fp} hp={rcVeh.World.Party[0].Hp} med={rcVeh.World.Party[0].GetMediumSlot(0)} out={lombLive.Outcome} log='{string.Join(" | ", chronLog)}'");
+                        var soloLog = qBattle.QueueActiveMemberCommand(Wild3BattleCommandKind.Guard, 0, 0);
+                        if (soloLog.Count == 0 || !lombLive.SystemChronosActive || rcVeh.World.Party[0].Fp != 30)
+                            throw new InvalidOperationException($"Live BattleScene #17 System Chronos solo QueueActiveMemberCommand mismatch: log={soloLog.Count} fp={rcVeh.World.Party[0].Fp}");
+                        lombLive.ConsumeSystemChronosTurn();
+                        lombLive.ConsumeSystemChronosTurn();
+                        rcVeh.World.Party[0].Rfx = prevRfx0;
                         for (int r = 0; r < 3; r++) lombLive.ExecuteEndOfRoundMonsterMechanics();
                         if (lombLive.Enemies[0].Airborne)
                             throw new InvalidOperationException("Live F#88 Lombardia did not land on round 10.");

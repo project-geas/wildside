@@ -729,6 +729,14 @@ public sealed class Wild3Battle
     public bool LastFinestArtsTriggered { get; private set; }
     /// <summary>True when the most recent <see cref="PartySummonGuardian"/> cast a party-healing summon (Raftina's Sacred Blood, Action #18).</summary>
     public bool LastSummonHealedParty { get; private set; }
+    /// <summary>Number of enemies felled by instant KO on the most recent <see cref="PartySummonGuardian"/> (<c>#19 Justine Attack</c>, <c>SCUS_972.03 0x002097A0</c>).</summary>
+    public int LastSummonInstantKoCount { get; private set; }
+    /// <summary>True when the most recent <see cref="PartySummonGuardian"/> stopped time (<c>#17 System Chronos</c>, <c>SCUS_972.03 0x00194D50</c>).</summary>
+    public bool LastSummonStoppedTime { get; private set; }
+    /// <summary>True while Dan Dairam's <c>#17 System Chronos</c> time-stop is active (<c>SCUS_972.03 0x0058E340</c> bit <c>0x0400</c>).</summary>
+    public bool SystemChronosActive { get; private set; }
+    /// <summary>Party member index acting solo during <see cref="SystemChronosActive"/> (<c>SCUS_972.03 0x005BED62</c>), or -1.</summary>
+    public int SystemChronosCasterIndex { get; private set; } = -1;
     /// <summary>True when entering SOS activated <c>#33 SOS Support</c> (<c>0x219164..0x2191E0</c>).</summary>
     public bool LastSosSupportTriggered { get; private set; }
     /// <summary>True while party member <paramref name="memberIndex"/> is hidden by <c>#36 SOS Invisible</c> (<c>0x219134..0x219160</c>).</summary>
@@ -1100,9 +1108,11 @@ public sealed class Wild3Battle
         }
 
         IReadOnlyList<Wild3TurnActor> order = GetTurnOrder();
+        bool chronosStartedThisRound = false;
         foreach (Wild3TurnActor turnActor in order)
         {
             if (Outcome != Wild3BattleOutcome.Ongoing) break;
+            if (SystemChronosActive && (!turnActor.IsParty || turnActor.Index != SystemChronosCasterIndex)) continue;
             if (turnActor.IsParty)
             {
                 if (!TryResolvePartyMember(turnActor.Index, out Wild3PartyMember actor)) continue;
@@ -1243,12 +1253,19 @@ public sealed class Wild3Battle
                     {
                         int medId = actor.GetMediumSlot(cmd.Param);
                         int dmg = PartySummonGuardian(turnActor.Index, cmd.Param);
-                        if (dmg > 0)
+                        string gName = catalog is not null && medId >= 0 && medId < catalog.GuardianNames.Count
+                            ? catalog.GuardianNames[medId] : "Guardian";
+                        if (LastSummonStoppedTime)
                         {
-                            string gName = catalog is not null && medId >= 0 && medId < catalog.GuardianNames.Count
-                                ? catalog.GuardianNames[medId] : "Guardian";
-                            roundLog.Add($"{actor.Name} summoned {gName} for {dmg} total damage!");
+                            chronosStartedThisRound = true;
+                            roundLog.Add($"{actor.Name} summoned {gName}! Time stopped!");
                         }
+                        else if (LastSummonInstantKoCount > 0)
+                            roundLog.Add($"{actor.Name} summoned {gName} (Fallen x{LastSummonInstantKoCount})!");
+                        else if (LastSummonHealedParty && dmg > 0)
+                            roundLog.Add($"{actor.Name} summoned {gName} (+{dmg} total HP)!");
+                        else if (dmg > 0)
+                            roundLog.Add($"{actor.Name} summoned {gName} for {dmg} total damage!");
                         break;
                     }
                     case Wild3BattleCommandKind.HealArcana:
@@ -1507,7 +1524,12 @@ public sealed class Wild3Battle
         }
 
         foreach (int accIdx in roundAccelerated) _accelerated.Remove(accIdx);
-        if (Outcome == Wild3BattleOutcome.Ongoing)
+        if (SystemChronosActive && !chronosStartedThisRound && Outcome == Wild3BattleOutcome.Ongoing)
+        {
+            if (!ConsumeSystemChronosTurn())
+                roundLog.Add("And time resumes...");
+        }
+        if (Outcome == Wild3BattleOutcome.Ongoing && !SystemChronosActive)
         {
             foreach (Wild3EndOfRoundMonsterEvent ev in ExecuteEndOfRoundMonsterMechanics())
             {
@@ -1861,9 +1883,10 @@ public sealed class Wild3Battle
     /// <see cref="Wild3Status.Misery"/> (<c>0x1FDBF0..0x1FDC00</c>); and when FP crosses to 100 triggers
     /// <c>#42 Restoration</c> (<c>0x1FDDB4</c>) followed by <c>#41 Regeneration</c> (<c>0x1FDEAC</c>).
     /// </summary>
-    private void GainForcePoints(Wild3PartyMember member, int baseGain)
+    private void GainForcePoints(Wild3PartyMember member, int baseGain, bool allowDuringChronos = false)
     {
         if (baseGain <= 0) return;
+        if (SystemChronosActive && !allowDuringChronos) return;
         if (member.Status.HasFlag(Wild3Status.Glass) || member.Status.HasFlag(Wild3Status.Bronze)) return;
         int memberIndex = -1;
         for (int i = 0; i < World.Party.Count; i++) if (ReferenceEquals(World.Party[i], member)) { memberIndex = i; break; }
@@ -2432,6 +2455,7 @@ public sealed class Wild3Battle
 
     private int ApplyElementalHit(int baseDamage, Wild3Element element, Wild3Enemy target, int weaknessRank = 0, bool wakeSleep = false)
     {
+        if (target.ScriptedInvulnerable || target.Airborne) return 0;
         Wild3Affinity aff = target.AffinityOf(element);
         LastElementalAffinity = aff;
         switch (aff)
@@ -2951,7 +2975,7 @@ public sealed class Wild3Battle
             {
                 if (m.Hp <= 0) continue;
                 int before = m.Fp;
-                GainForcePoints(m, boost);
+                GainForcePoints(m, boost, allowDuringChronos: true);
                 gained += m.Fp - before;
             }
             Turn++; return gained;
@@ -3067,16 +3091,57 @@ public sealed class Wild3Battle
         // a summon spends all FP (the longplay's Force menu reads "FP Cost ALL" at 43 FP, and
         // Gallows's summon at 5:50:16 takes him from 77 to 0); the records allow 1 to 100
         LastSummonHealedParty = false;
+        LastSummonInstantKoCount = 0;
+        LastSummonStoppedTime = false;
         if (!TryResolvePartyMember(memberIndex, out Wild3PartyMember actor, 1) || IsHeartbroken(actor)) return 0;
         int medId = actor.GetMediumSlot(mediumSlot);
         if (medId < 0) return 0;
         int spent = Math.Clamp(actor.Fp, 1, 100);
-        actor.Fp = 0;
+        int summonActionIdPre = Wild3Catalog.GuardianSummonActionId(medId);
+        // SCUS_972.03 0x0015A960: #17 System Chronos preserves caster FP to spend 25 FP per solo time-stopped turn.
+        if (summonActionIdPre != 17) actor.Fp = 0;
         LastElementalAffinity = Wild3Affinity.Normal;
         Wild3Element elem = Wild3Catalog.GuardianElement(medId);
         int summonActionId = Wild3Catalog.GuardianSummonActionId(medId);
         int summonPower = GetActionRecord(summonActionId) is { Power: > 0 } rec ? rec.Power : SummonPower;
         int effMag = actor.SpellPower + MediumBonus(actor).Mag;
+        // SCUS_972.03 Action #17 System Chronos (Dan Dairam, 0x0015A960 / 0x00194D50..0x00194EE0):
+        // Freezes time (0x0058E340 bit 0x0400) for all other combatants so the summoner acts solo, spending 25 FP per bonus turn.
+        if (summonActionId == 17)
+        {
+            SystemChronosActive = true;
+            SystemChronosCasterIndex = memberIndex;
+            LastSummonStoppedTime = true;
+            _log.Add($"{actor.Name} stopped time with System Chronos!");
+            Turn++;
+            EvaluateOutcome();
+            return 0;
+        }
+        // SCUS_972.03 Action #19 Justine Attack (Justine, 0x0020B7F4 / 0x002097A0..0x00209C08):
+        // Boss-immune instant KO (Fallen) with success chance = FP + 10*(weak elements) - 5*(resist/half/null/absorb elements).
+        if (summonActionId == 19)
+        {
+            int koCount = 0;
+            if (!IsBossBattle)
+            {
+                for (int ei = 0; ei < Enemies.Count; ei++)
+                {
+                    Wild3Enemy enemy = Enemies[ei];
+                    if (!enemy.Alive || enemy.ScriptedInvulnerable || enemy.Airborne) continue;
+                    int chance = RetailJustineInstantKoChance(spent, enemy);
+                    if (chance > 0 && _random.Next(100) < chance)
+                    {
+                        enemy.Hp = 0;
+                        koCount++;
+                        _log.Add($"{enemy.Name} fell to Justine Attack!");
+                    }
+                }
+            }
+            LastSummonInstantKoCount = koCount;
+            Turn++;
+            EvaluateOutcome();
+            return koCount;
+        }
         // SCUS_972.03 Action #18 Sacred Blood (Raftina, 0x20A330 / 0x20F960 / 0x210A94):
         // FP >= 25 cures Poison/Disease/Amnesia/Misery; FP >= 50 cures all 9 ailments; FP >= 75 also revives KO'd allies.
         if (summonActionId == 18)
@@ -3114,8 +3179,7 @@ public sealed class Wild3Battle
                 if (!IsBossBattle)
                 {
                     int mqDmg = RetailMercilessQueenDamage(enemy.MaxHp, spent, effMag);
-                    enemy.Hp = Math.Max(0, enemy.Hp - mqDmg);
-                    totalDamage += mqDmg;
+                    totalDamage += ApplyEnemyDamage(enemy, mqDmg, wakeSleep: true);
                 }
                 continue;
             }
@@ -3125,7 +3189,8 @@ public sealed class Wild3Battle
             int baseDmg = Math.Max(0, (effMag * summonPower - effMdf) * spent / 100) * (80 + _random.Next(40)) / 100;
             if (actor.IsInSos && actor.SosPowerBoostRank > 0) baseDmg += RetailSosPowerBonus(baseDmg, actor.SosPowerBoostRank);
             if (actor.SorceryRank > 0) baseDmg = baseDmg * (100 + actor.SorceryRank * 15) / 100;
-            totalDamage += ApplyElementalHit(baseDmg, elem, enemy, actor.WeaknessRank);
+            Wild3Element hitElem = summonActionId is 10 or 11 or 12 or 13 or 15 or 21 ? elem : Wild3Element.None;
+            totalDamage += ApplyElementalHit(baseDmg, hitElem, enemy, actor.WeaknessRank);
             // the executable's victory (0x1FF74C): killing blow with action #16 (Lucky Shot) guarantees the item drop
             if (!enemy.Alive && summonActionId == 16) _luckyShotKills.Add(ei);
             // the executable's elemental gem drop (0x1FF998..0x1FFD80): elemental killing blow drops matching Gem (98..105)
@@ -3144,12 +3209,61 @@ public sealed class Wild3Battle
         {
             if (!Enemies[ei].Alive) continue;
             Enemies[ei].LastAttackerMemberIndex = memberIndex;
-            if (TryTriggerEnemyCounter(ei, memberIndex, incomingCategory: 1, elem, incomingActionId: summonActionId, hitLanded: totalDamage > 0) > 0 || LastEnemyCounterActionId >= 0)
+            Wild3Element counterElem = summonActionId is 10 or 11 or 12 or 13 or 15 or 21 ? elem : Wild3Element.None;
+            if (TryTriggerEnemyCounter(ei, memberIndex, incomingCategory: 1, counterElem, incomingActionId: summonActionId, hitLanded: totalDamage > 0) > 0 || LastEnemyCounterActionId >= 0)
                 break;
         }
         Turn++;
         EvaluateOutcome();
         return totalDamage;
+    }
+
+    /// <summary>
+    /// Computes retail <c>SCUS_972.03 0x002097A0..0x00209C08</c> instant-KO chance for <c>#19 Justine Attack</c>:
+    /// starts at caster FP (<c>1..100</c>), adds <c>+10</c> per elemental weakness, and subtracts <c>-5</c> per elemental resistance/immunity.
+    /// </summary>
+    public static int RetailJustineInstantKoChance(int spentFp, Wild3Enemy target)
+    {
+        int chance = Math.Clamp(spentFp, 0, 100);
+        ReadOnlySpan<Wild3Element> allElements =
+        [
+            Wild3Element.Fire, Wild3Element.Water, Wild3Element.Earth, Wild3Element.Wind,
+            Wild3Element.Ice, Wild3Element.Thunder, Wild3Element.Light, Wild3Element.Dark,
+        ];
+        foreach (Wild3Element el in allElements)
+        {
+            Wild3Affinity aff = target.AffinityOf(el);
+            if (aff == Wild3Affinity.Weak) chance += 10;
+            else if (aff is Wild3Affinity.Resist or Wild3Affinity.Null or Wild3Affinity.Absorb) chance -= 5;
+        }
+        return Math.Clamp(chance, 0, 100);
+    }
+
+    /// <summary>
+    /// Advances Dan Dairam's <c>#17 System Chronos</c> time-stop after one solo caster turn (<c>SCUS_972.03 0x00194E80</c>),
+    /// draining 25 FP and returning <c>true</c> while time remains frozen, or <c>false</c> when time resumes.
+    /// </summary>
+    public bool ConsumeSystemChronosTurn()
+    {
+        if (!SystemChronosActive) return false;
+        if (SystemChronosCasterIndex < 0 || SystemChronosCasterIndex >= World.Party.Count
+            || World.Party[SystemChronosCasterIndex].Hp <= 0 || Outcome != Wild3BattleOutcome.Ongoing)
+        {
+            SystemChronosActive = false;
+            SystemChronosCasterIndex = -1;
+            _log.Add("And time resumes...");
+            return false;
+        }
+        Wild3PartyMember caster = World.Party[SystemChronosCasterIndex];
+        caster.Fp = Math.Max(0, caster.Fp - 25);
+        if (caster.Fp <= 0)
+        {
+            SystemChronosActive = false;
+            SystemChronosCasterIndex = -1;
+            _log.Add("And time resumes...");
+            return false;
+        }
+        return true;
     }
 
     /// <summary>
@@ -5808,6 +5922,8 @@ public sealed class Wild3Battle
         _processedDeadEnemies.Clear();
         _pendingBossDeathEffects.Clear();
         _guaranteedBossDropItemId = -1;
+        SystemChronosActive = false;
+        SystemChronosCasterIndex = -1;
         BattleRoundCount = 0;
         Turn = 0;
         TotalDamageDealt = 0;
@@ -6118,7 +6234,7 @@ public sealed class Wild3Battle
             || !TryResolvePartyPair(memberIndex, targetIdx, out _, out Wild3PartyMember target)
             || target.Fp >= 100) return false;
         if (!World.TryConsumeItem(itemId)) return false;
-        GainForcePoints(target, itemId == Wild3ItemIds.FullCarrot ? 100 : 25);
+        GainForcePoints(target, itemId == Wild3ItemIds.FullCarrot ? 100 : 25, allowDuringChronos: true);
         Turn++;
         return true;
     }
