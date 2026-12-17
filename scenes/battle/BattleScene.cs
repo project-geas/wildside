@@ -4028,7 +4028,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                 int mysticItem = battle.SelectBestMysticItem();
                 int result = mysticItem >= 0 ? battle.PartyMystic(_activeMember, mysticItem, 25) : 0;
                 if (result <= 0) _logLabel.Text = $"{actor.Name} needs 25 FP and a usable Mystic item!";
-                else if (mysticItem == Wild3ItemIds.Ambrosia) { ShowDamagePopup("MYSTIC FULL RESTORE!", new Color(0.45f, 1.0f, 0.65f)); PlayBattleSfx(0x2006); CounterAttack($"{actor.Name} casts Mystic Ambrosia — full party restored!"); AdvanceMember(); }
+                else if (mysticItem == Wild3ItemIds.Ambrosia) { ShowDamagePopup("MYSTIC FULL RESTORE!", new Color(0.45f, 1.0f, 0.65f)); PlayBattleSfx(0x2006); CounterAttack($"Party{RetailBattleStatEffectMessage(25, " fully reactivated!")}"); AdvanceMember(); }
                 else if (mysticItem == Wild3ItemIds.ReviveFruit) { ShowDamagePopup("MYSTIC REVIVE ALL!", new Color(1f, 0.92f, 0.35f)); PlayBattleSfx(0x2006); CounterAttack($"{actor.Name} casts Mystic Revive Fruit (+{result} total HP)!"); AdvanceMember(); }
                 else if (Wild3World.ResolveStatusCureMask(mysticItem) != Wild3Status.None) { ShowDamagePopup("CONDITION GREEN!", new Color(0.45f, 0.95f, 0.92f)); PlayBattleSfx(0x2006); CounterAttack($"{actor.Name} casts Mystic Remedy (cured {result} allies)!"); AdvanceMember(); }
                 else { ShowDamagePopup($"+{result} HP (MYSTIC)", new Color(0.32f, 0.95f, 0.45f)); PlayBattleSfx(0x2006); CounterAttack($"{actor.Name} casts Mystic (+{result} total party HP)!"); AdvanceMember(); }
@@ -5361,7 +5361,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
         RefreshInteractiveUi();
     }
 
-    private void OpenArcanaSubMenu(Wild3PartyMember actor)
+    internal void OpenArcanaSubMenu(Wild3PartyMember actor)
     {
         _subMenuItems.Clear();
         if (Battle is { } battle)
@@ -5391,9 +5391,9 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                     _subMenuItems.Add(new SubMenuEntry($"{vName}{fpTag}", Wild3BattleCommandKind.VehicleAction, vAid, false, RetailVehicleActionDescription(vAid, vName)));
                 }
             }
-            else if (actor.Status.HasFlag(Wild3Status.Amnesia))
+            else if (actor.Status.HasFlag(Wild3Status.Amnesia) || battle.ActiveFieldZone == Wild3BattleFieldZone.AntiArcanaZone)
             {
-                _logLabel.Text = actor.HasCopiedEnemyPowers
+                _logLabel.Text = actor.HasCopiedEnemyPowers && actor.Status.HasFlag(Wild3Status.Amnesia)
                     ? RetailBattleNotice(4, "Enemy power is sealed!")
                     : RetailBattleNotice(3, "Arcana is sealed!");
                 PlayBattleUiSfx(Wild3Executable.UiErrorSfxId);
@@ -7063,6 +7063,27 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                 ShowProjectedPopup($"+{battle.LastEnemyHealedHp} HP", new Color(0.35f, 0.96f, 0.55f), ePos);
                 TriggerGlowLightFx(ePos, new Color(0.45f, 1.0f, 0.62f, 0.90f));
                 _logLabel.Text = $"{en.Name} recovers {battle.LastEnemyHealedHp} HP!";
+            }
+            else if (battle.LastFortressRestricted)
+            {
+                ShowProjectedPopup("MALFUNCTION!", new Color(1.0f, 0.55f, 0.30f), ePos);
+                _logLabel.Text = RetailBattleCombatMessage(57, "Malfunction confirmed... {Fortress of the Gods} restricted.");
+            }
+            else if (battle.LastNegaFilgaiaElementGroup is >= 0 and <= 3)
+            {
+                int g = battle.LastNegaFilgaiaElementGroup;
+                string grpText = RetailBattleCombatMessage(48 + g, g switch { 0 => "Fire/Wind", 1 => "Light/Thunder", 2 => "Ice/Earth", _ => "Dark/Water" });
+                TriggerGlowLightFx(ePos, new Color(0.85f, 0.45f, 1.0f, 0.92f));
+                ShowProjectedPopup(grpText.ToUpperInvariant(), new Color(0.85f, 0.55f, 1.0f), ePos);
+                _logLabel.Text = $"{RetailBattleCombatMessage(45, "Nega Filgaia's ")}{grpText}{RetailBattleCombatMessage(46, " increased!")}";
+            }
+            else if (battle.LastEnemyActivatedZone != Wild3BattleFieldZone.None)
+            {
+                TriggerGlowLightFx(ePos, new Color(0.45f, 0.85f, 1.0f, 0.92f));
+                ShowProjectedPopup(actionBanner.Length > 0 ? actionBanner.ToUpperInvariant() : "ZONE!", new Color(0.50f, 0.88f, 1.0f), ePos);
+                _logLabel.Text = battle.LastEnemyActivatedZone == Wild3BattleFieldZone.AntiArcanaZone
+                    ? RetailBattleNotice(3, "Arcana is sealed!")
+                    : (battle.LastEnemyAppliedBuffBits != 0 ? FormatRetailEnemyBuffMessage(en.Name, battle.LastEnemyAppliedBuffBits) : $"{en.Name} activated {actionBanner}!");
             }
             else if (battle.LastEnemyShiftedWeakness != Wild3Element.None)
             {

@@ -5,6 +5,21 @@ using System.Collections.Generic;
 namespace Wol.Games.Wild3;
 
 /// <summary>Outcome of a turn-based Wild Arms 3 battle.</summary>
+/// <summary>Active retail battle-wide field zone set by <c>SCUS_972.03</c> <c>Flags1 &amp; 0x20</c> actions (#365..#621).</summary>
+public enum Wild3BattleFieldZone
+{
+    None = 0,
+    WaterZone = 1,
+    FlamingZone = 2,
+    FreezingZone = 3,
+    ThunderZone = 4,
+    AntiArcanaZone = 5,
+    ContaminatedCrust = 6,
+    DefenseField = 7,
+    ResistanceField = 8,
+    HasteField = 9,
+}
+
 public enum Wild3BattleOutcome
 {
     Ongoing,
@@ -689,6 +704,60 @@ public sealed class Wild3Battle
     public Wild3Status LastEnemyInflictedStatus { get; private set; }
     /// <summary>New elemental weakness shifted onto the enemy during the most recent enemy turn, or <see cref="Wild3Element.None"/>.</summary>
     public Wild3Element LastEnemyShiftedWeakness { get; private set; }
+    /// <summary>Active battle-wide field zone (<c>Flags1 &amp; 0x20</c>), cleared by <c>Reset</c> Arcana.</summary>
+    public Wild3BattleFieldZone ActiveFieldZone { get; private set; }
+    /// <summary>Field zone newly activated on the most recent enemy turn, or <see cref="Wild3BattleFieldZone.None"/>.</summary>
+    public Wild3BattleFieldZone LastEnemyActivatedZone { get; private set; }
+    /// <summary>Nega Filgaia dual-element resonance group (<c>0..3</c>: Fire/Wind, Light/Thunder, Ice/Earth, Dark/Water) from Action #504, or -1.</summary>
+    public int LastNegaFilgaiaElementGroup { get; private set; } = -1;
+    private int _negaFilgaiaCycle;
+    /// <summary>True when Action #418 (<c>Fortress of the Gods</c>) triggered malfunction restriction below 25% HP.</summary>
+    public bool LastFortressRestricted { get; private set; }
+
+    private bool ZoneBoostsElement(Wild3Element element) => ActiveFieldZone switch
+    {
+        Wild3BattleFieldZone.WaterZone => element == Wild3Element.Water,
+        Wild3BattleFieldZone.FlamingZone => element == Wild3Element.Fire,
+        Wild3BattleFieldZone.FreezingZone => element == Wild3Element.Ice,
+        Wild3BattleFieldZone.ThunderZone => element == Wild3Element.Thunder,
+        Wild3BattleFieldZone.ContaminatedCrust => element == Wild3Element.Earth,
+        _ => false,
+    };
+
+    private static Wild3BattleFieldZone ResolveFieldZoneForAction(int actionId, Wild3Element element) => actionId switch
+    {
+        365 => Wild3BattleFieldZone.WaterZone,
+        366 => Wild3BattleFieldZone.FlamingZone,
+        367 => Wild3BattleFieldZone.FreezingZone,
+        404 => Wild3BattleFieldZone.AntiArcanaZone,
+        452 => Wild3BattleFieldZone.ContaminatedCrust,
+        497 => Wild3BattleFieldZone.DefenseField,
+        498 => Wild3BattleFieldZone.ResistanceField,
+        499 => Wild3BattleFieldZone.HasteField,
+        621 => Wild3BattleFieldZone.ThunderZone,
+        _ => element switch
+        {
+            Wild3Element.Water => Wild3BattleFieldZone.WaterZone,
+            Wild3Element.Fire => Wild3BattleFieldZone.FlamingZone,
+            Wild3Element.Ice => Wild3BattleFieldZone.FreezingZone,
+            Wild3Element.Thunder => Wild3BattleFieldZone.ThunderZone,
+            _ => Wild3BattleFieldZone.None,
+        },
+    };
+
+    private void ActivateFieldZone(Wild3BattleFieldZone zone)
+    {
+        if (zone == Wild3BattleFieldZone.None) return;
+        ActiveFieldZone = zone;
+        LastEnemyActivatedZone = zone;
+        foreach (Wild3Enemy ally in Enemies)
+        {
+            if (!ally.Alive) continue;
+            if (zone == Wild3BattleFieldZone.DefenseField) { ally.DefenseBoosted = true; ally.DefenseHalved = false; LastEnemyAppliedBuffBits |= 0x0002; }
+            else if (zone == Wild3BattleFieldZone.ResistanceField) { ally.MagicDefenseBoosted = true; ally.MagicDefenseHalved = false; LastEnemyAppliedBuffBits |= 0x0008; }
+            else if (zone == Wild3BattleFieldZone.HasteField) { ally.SpeedBoosted = true; ally.SpeedHalved = false; LastEnemyAppliedBuffBits |= 0x0020; }
+        }
+    }
 
     private void ClearLastEnemyTurnEffects()
     {
@@ -703,6 +772,9 @@ public sealed class Wild3Battle
         LastEnemyErasedPartyBuffs = false;
         LastEnemyInflictedStatus = Wild3Status.None;
         LastEnemyShiftedWeakness = Wild3Element.None;
+        LastEnemyActivatedZone = Wild3BattleFieldZone.None;
+        LastNegaFilgaiaElementGroup = -1;
+        LastFortressRestricted = false;
     }
     public Wild3Affinity LastElementalAffinity { get; private set; } = Wild3Affinity.Normal;
     /// <summary>Retail action ID selected by the most recent <see cref="EnemyTakeTurn"/> (-1 if none).</summary>
@@ -1179,6 +1251,21 @@ public sealed class Wild3Battle
                     roundLog.Add($"{enemy.Name} escapes!");
                 else if (LastEnemyHealedHp > 0)
                     roundLog.Add($"{enemy.Name} recovers {LastEnemyHealedHp} HP!");
+                else if (LastFortressRestricted)
+                    roundLog.Add("Malfunction confirmed... {Fortress of the Gods} restricted.");
+                else if (LastNegaFilgaiaElementGroup is >= 0 and <= 3)
+                {
+                    string grpLabel = LastNegaFilgaiaElementGroup switch
+                    {
+                        0 => "Fire/Wind",
+                        1 => "Light/Thunder",
+                        2 => "Ice/Earth",
+                        _ => "Dark/Water",
+                    };
+                    roundLog.Add($"Nega Filgaia's {grpLabel} increased!");
+                }
+                else if (LastEnemyActivatedZone != Wild3BattleFieldZone.None)
+                    roundLog.Add($"{enemy.Name} activated {LastEnemyActionName}!");
                 else if (LastEnemyShiftedWeakness != Wild3Element.None)
                     roundLog.Add($"Loses resistance to {LastEnemyShiftedWeakness} element.");
                 else if (LastEnemyAppliedBuffBits != 0)
@@ -3434,6 +3521,7 @@ public sealed class Wild3Battle
         int mMag = (PartyShielded ? 12 : 16) - (guarding || fullGuard ? 4 : 0);
         int magPower = actionPower is > 0 ? actionPower.Value : ArcanaPower;
         int damage = Math.Max(0, (power * magPower * mMag / 16 - effMgr) * 3 / 4) * (80 + _random.Next(40)) / 100;
+        if (ZoneBoostsElement(element)) damage = damage * 3 / 2;
         // SCUS_972.03 0x0021327C..0x002132B8: incoming damage reduced by 100 / (100 + target.FP)
         damage = RetailFpDamageReduction(damage, target.Fp);
         // SCUS_972.03 0x00202A00..0x00203B60 & 0x002118CC..0x00211974: specific Elemental Ward (#13..#20) + #21 Elemental Ward (-25% per rank, 0 at 4+)
@@ -3580,6 +3668,34 @@ public sealed class Wild3Battle
                 LastEnemyAppliedBuffBits = rec.BuffBits;
             }
 
+            // Battle-wide field zones (Flags1 & 0x20: #404 Anti-Arcana Zone, #497 Defense Field, #498 Resistance Field, #499 Haste Field).
+            if (rec.IsBattleFieldZone)
+                ActivateFieldZone(ResolveFieldZoneForAction(LastEnemyActionId, elem));
+
+            // Enemy guard/cover stance (Flags0 & 0x20: #337 Scale Guard, #357 Actually, we're buddies.).
+            if (rec.IsEnemyGuardStance)
+            {
+                foreach (Wild3Enemy ally in allyTargets)
+                {
+                    ally.DefenseBoosted = true;
+                    ally.DefenseHalved = false;
+                }
+                LastEnemyAppliedBuffBits |= 0x0002;
+            }
+
+            // #418 Fortress of the Gods: full-shield barrier above 25% HP, malfunction restriction below 25% HP.
+            if (LastEnemyActionId == 418)
+            {
+                if (actor.Hp * 4 <= actor.MaxHp)
+                    LastFortressRestricted = true;
+                else
+                {
+                    actor.DefenseBoosted = true;
+                    actor.MagicDefenseBoosted = true;
+                    LastEnemyAppliedBuffBits |= 0x000A;
+                }
+            }
+
             // Enemy elemental weakness shift (Flags1 & 0x40, e.g. Action #781 Switched elemental weakness!).
             if (LastEnemyActionId == 781 || (rec.ShiftsWeaknessOrMode && rec.BuffBits == 0))
             {
@@ -3667,6 +3783,8 @@ public sealed class Wild3Battle
                 if (rec.SpecialFormula is 7 or 19 or 20 or 21 or 23 or 24 or 32 or 33 or 34 && !actor.Status.HasFlag(Wild3Status.Amnesia))
                     isMagic = true;
             }
+            if (rec.IsMultiEnemyCombo && effectivePower > 0)
+                effectivePower += Math.Min(3, Math.Max(0, LivingEnemyCount - 1));
             if (effectivePower > 0)
             {
                 bool wasCharged = actor.Charged;
@@ -3719,6 +3837,45 @@ public sealed class Wild3Battle
                 int drain = Math.Min(World.Party[t].Fp, 25);
                 World.Party[t].Fp -= drain;
                 LastEnemyDrainedFp += drain;
+            }
+        }
+
+        // Battle-wide elemental zones (Flags1 & 0x20: #365 Water Zone, #366 Flaming Zone, #367 Freezing Zone, #452 Contaminated Crust, #621 Thunder Zone).
+        if (rec.IsBattleFieldZone && actor.Alive && Outcome == Wild3BattleOutcome.Ongoing)
+            ActivateFieldZone(ResolveFieldZoneForAction(LastEnemyActionId, elem));
+
+        // #504 Nega Filgaia splits in two!: cycles dual-element resonance (0=Fire/Wind, 1=Light/Thunder, 2=Ice/Earth, 3=Dark/Water).
+        if (LastEnemyActionId == 504 && actor.Alive && Outcome == Wild3BattleOutcome.Ongoing)
+        {
+            int grp = _negaFilgaiaCycle++ & 3;
+            LastNegaFilgaiaElementGroup = grp;
+            actor.WeakElement = grp switch
+            {
+                0 => Wild3Element.Ice,
+                1 => Wild3Element.Dark,
+                2 => Wild3Element.Fire,
+                _ => Wild3Element.Light,
+            };
+        }
+
+        // Enrage (#662 Angry) or party-wide EXP drain (#444 Don't forget us!) via Flags1 & 0x10.
+        if (rec.IsEnrageOrPartyDrain && actor.Alive && Outcome == Wild3BattleOutcome.Ongoing)
+        {
+            if (LastEnemyActionId == 444)
+            {
+                for (int pi = 0; pi < World.Party.Count; pi++)
+                {
+                    Wild3PartyMember pm = World.Party[pi];
+                    if (pm.Hp <= 0) continue;
+                    int drain = Math.Min(pm.Experience, Math.Max(10, pm.Experience / 20));
+                    pm.Experience -= drain;
+                    LastEnemyDrainedExp += drain;
+                }
+            }
+            else
+            {
+                actor.Charged = true;
+                LastEnemyAppliedBuffBits |= 0x0001;
             }
         }
 
@@ -4168,6 +4325,7 @@ public sealed class Wild3Battle
         int arcanaPower = (power is > 0 ? power.Value : ArcanaPower) + Math.Max(0, actor.NecronomiconRank);
         // the executable's spell damage (0x212B48): (MAG x power - MGR) x 3/4, at least 0, then 80 to 119 percent
         int baseDmg = Math.Max(0, (effMag * arcanaPower - effMDef) * 3 / 4) * (80 + _random.Next(40)) / 100;
+        if (ZoneBoostsElement(elem)) baseDmg = baseDmg * 3 / 2;
         if (actor.IsInSos && actor.SosPowerBoostRank > 0) baseDmg += RetailSosPowerBonus(baseDmg, actor.SosPowerBoostRank);
         if (actor.SorceryRank > 0) baseDmg = baseDmg * (100 + actor.SorceryRank * 15) / 100;
         if (target.Reflecting)
@@ -4418,6 +4576,7 @@ public sealed class Wild3Battle
         _partyEvaHalved.Clear();
         _partySlowed.Clear();
         _fledEnemies.Clear();
+        ActiveFieldZone = Wild3BattleFieldZone.None;
         ClearLastEnemyTurnEffects();
         LastPartyArcanaReflectedDamage = 0;
         Array.Fill(_coveredBy, -1);
@@ -5468,6 +5627,7 @@ public sealed class Wild3Battle
         _partyFeebleMind.Clear();
         _partyEvaHalved.Clear();
         _partySlowed.Clear();
+        ActiveFieldZone = Wild3BattleFieldZone.None;
         foreach (Wild3Enemy e in Enemies)
         {
             e.DefenseHalved = false;
@@ -5508,6 +5668,8 @@ public sealed class Wild3Battle
 
         if (actor.Status.HasFlag(Wild3Status.Amnesia))
             return new Wild3ArcanaOutcome(false, 0, spell.TargetsAlly, $"{actor.Name} cannot cast Arcana while afflicted with Amnesia!");
+        if (ActiveFieldZone == Wild3BattleFieldZone.AntiArcanaZone && spell.Kind != Wild3ArcanaKind.Reset)
+            return new Wild3ArcanaOutcome(false, 0, spell.TargetsAlly, "Arcana is sealed!");
 
         Wild3ActionRecord? retailAction = GetActionRecord(Wild3Catalog.ArcanaActionId(spell.Kind));
         int fpCost = retailAction is { FpMin: > 0 } ? retailAction.Value.FpMin : spell.FpCost;

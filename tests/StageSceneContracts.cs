@@ -5116,6 +5116,25 @@ public partial class StageSceneContracts : Node
                 if (!string.Join(" | ", shellLog).Contains("elemental properties added!", StringComparison.Ordinal))
                     throw new InvalidOperationException($"Sandcraft #101 did not emit retail BattleCombatMessages[43]: {string.Join(" | ", shellLog)}");
                 rcVeh.World.SetTransport(prevTrans);
+                qBattle.StartEncounter(98);
+                if (qBattle.Battle is { Enemies.Count: > 0 } liveZone)
+                {
+                    liveZone.Enemies[0].AiRules = [];
+                    liveZone.Enemies[0].ActionIds = [404];
+                    liveZone.Enemies[0].Actions = ["Anti-Arcana Zone"];
+                    qBattle.RoundQueueMode = false;
+                    qBattle.ExecuteFullPartyRound([
+                        new Wild3QueuedCommand(0, Wild3BattleCommandKind.Guard),
+                        new Wild3QueuedCommand(1, Wild3BattleCommandKind.Guard),
+                        new Wild3QueuedCommand(2, Wild3BattleCommandKind.Guard),
+                        new Wild3QueuedCommand(3, Wild3BattleCommandKind.Guard),
+                    ]);
+                    if (liveZone.ActiveFieldZone != Wild3BattleFieldZone.AntiArcanaZone)
+                        throw new InvalidOperationException("Live #404 Anti-Arcana Zone did not activate on BattleScene.");
+                    qBattle.OpenArcanaSubMenu(rcVeh.World.Party[0]);
+                    if (!qBattle.BattleLogText.Contains("Arcana is sealed!", StringComparison.Ordinal))
+                        throw new InvalidOperationException($"OpenArcanaSubMenu under AntiArcanaZone did not emit retail notice: {qBattle.BattleLogText}");
+                }
                 qBattle.QueueFree();
 
                 RemoveChild(exScene);
