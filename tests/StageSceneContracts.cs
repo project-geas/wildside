@@ -5152,10 +5152,10 @@ public partial class StageSceneContracts : Node
                 }
                 // Live BattleScene Gremlin (#122) ARM jamming, Leprechaun (#121) Arcana/Enemy Power seal, and Buer (81) opening notice.
                 {
-                    qBattle.StartEncounter(Wild3EncounterInitiative.Normal, 854, Wild3Battle.GremlinMonsterId);
+                    qBattle.StartEncounter(Wild3EncounterInitiative.Normal, 854, [Wild3Battle.GremlinMonsterId]);
                     if (qBattle.Battle is not { IsArmJammed: true })
                         throw new InvalidOperationException("Live Gremlin formation 854 did not report IsArmJammed.");
-                    qBattle.StartEncounter(Wild3EncounterInitiative.Normal, 1062, Wild3Battle.LeprechaunMonsterId);
+                    qBattle.StartEncounter(Wild3EncounterInitiative.Normal, 1062, [Wild3Battle.LeprechaunMonsterId]);
                     if (qBattle.Battle is not { IsArcanaSealedByEnemy: true, IsArcanaSealed: true })
                         throw new InvalidOperationException("Live Leprechaun formation 1062 did not report IsArcanaSealed.");
                     qBattle.OpenArcanaSubMenu(rcVeh.World.Party[0]);
@@ -5165,7 +5165,7 @@ public partial class StageSceneContracts : Node
                     qBattle.OpenArcanaSubMenu(rcVeh.World.Party[0]);
                     if (!qBattle.BattleLogText.Contains("Enemy power is sealed!", StringComparison.Ordinal))
                         throw new InvalidOperationException($"Live Leprechaun Enemy Power OpenArcanaSubMenu did not emit retail notice: {qBattle.BattleLogText}");
-                    qBattle.StartEncounter(Wild3EncounterInitiative.Normal, Wild3Battle.BuerFormationId, 198);
+                    qBattle.StartEncounter(Wild3EncounterInitiative.Normal, Wild3Battle.BuerFormationId, [198]);
                     if (!qBattle.BattleLogText.Contains("Buer is frightened by the light streaming from the entrance!", StringComparison.Ordinal))
                         throw new InvalidOperationException($"Live Buer formation 81 did not emit retail entrance-light notice: {qBattle.BattleLogText}");
                     // Live Troll (#133) end-of-round Restoration from decoded BTL/BTLMON.BIN DeathOrScripted AI rule
@@ -5180,13 +5180,16 @@ public partial class StageSceneContracts : Node
                     }
                 }
                     // Live BTL/BTLMON.BIN Formation 66 (Asgard covers Melody with Auto Defender) & Tiamat (#309) 7-seal Final Disaster
-                    qBattle.StartEncounter(Wild3EncounterInitiative.Normal, Wild3Battle.AsgardMelodyFormationId, 344, 326);
-                    if (qBattle.Battle is { Enemies.Count: 2 } liveAsgBtl)
+                    qBattle.StartEncounter(Wild3EncounterInitiative.Normal, Wild3Battle.AsgardMelodyFormationId, [344, 326]);
+                    if (qBattle.Battle is not { Enemies.Count: 2 } liveAsgBtl) throw new InvalidOperationException("Live Formation 66 did not spawn 2 enemies.");
                     {
                         rcVeh.World.Party[0].Bullets = Math.Max(1, rcVeh.World.Party[0].Bullets);
+                        int savedAtk = rcVeh.World.Party[0].Attack, savedAim = rcVeh.World.Party[0].Aim;
+                        rcVeh.World.Party[0].Attack = 999; rcVeh.World.Party[0].Aim = 999;
                         int melBefore = liveAsgBtl.Enemies[1].Hp;
                         int asgBefore = liveAsgBtl.Enemies[0].Hp;
                         int covDmg = liveAsgBtl.PartyAttack(0, 1);
+                        rcVeh.World.Party[0].Attack = savedAtk; rcVeh.World.Party[0].Aim = savedAim;
                         if (covDmg <= 0 || liveAsgBtl.LastEnemyCoverInterceptorIndex != 0 || liveAsgBtl.LastEnemyCoverSkillName != "Auto Defender"
                             || liveAsgBtl.Enemies[1].Hp != melBefore || liveAsgBtl.Enemies[0].Hp >= asgBefore)
                             throw new InvalidOperationException($"Live Formation 66 Asgard cover failed: dmg={covDmg} cov={liveAsgBtl.LastEnemyCoverInterceptorIndex} skill={liveAsgBtl.LastEnemyCoverSkillName}");
@@ -5207,6 +5210,32 @@ public partial class StageSceneContracts : Node
                     }
                     for (int s = 0; s < Wild3Battle.TiamatSealCount; s++)
                         rcVeh.World[Wild3Battle.TiamatSealFlagBase + s] = savedSeals[s];
+                    // Live BTL/BTLMON.BIN end-of-round boss state machines (SCUS_972.03 0x0024A05C & 0x0024A360..0x0024A7A4)
+                    qBattle.StartEncounter(Wild3EncounterInitiative.Normal, Wild3Battle.MonoEyeTitanFormationId, [275]);
+                    if (qBattle.Battle is not { Enemies.Count: 1 } liveTitan) throw new InvalidOperationException("Live F#59 Mono-eye Titan did not spawn 1 enemy.");
+                    {
+                        int baseAtt = liveTitan.Enemies[0].Attack, baseMag = liveTitan.Enemies[0].Magic;
+                        var titanEor = liveTitan.ExecuteEndOfRoundMonsterMechanics();
+                        if (titanEor.Count == 0 || liveTitan.Enemies[0].Attack <= baseAtt || liveTitan.Enemies[0].Magic <= baseMag)
+                            throw new InvalidOperationException($"Live F#59 Mono-eye Titan #275 1.1x escalation failed: att={liveTitan.Enemies[0].Attack}/{baseAtt} mag={liveTitan.Enemies[0].Magic}/{baseMag}");
+                    }
+                    qBattle.StartEncounter(Wild3EncounterInitiative.Normal, Wild3Battle.NegaFilgaiaCoreFormationId, [380]);
+                    if (qBattle.Battle is not { Enemies.Count: 1 } liveCore) throw new InvalidOperationException("Live F#121 Nega Filgaia did not spawn 1 enemy.");
+                    {
+                        var coreEor = liveCore.ExecuteEndOfRoundMonsterMechanics();
+                        if (coreEor.Count == 0 || coreEor[0].ActionId != Wild3Battle.NegaFilgaiaCoreExposedActionId || coreEor[0].ActionName != "The core is exposed!")
+                            throw new InvalidOperationException($"Live F#121 Nega Filgaia #380 #508 telegraph failed: count={coreEor.Count} name={(coreEor.Count > 0 ? coreEor[0].ActionName : "none")}");
+                    }
+                    qBattle.StartEncounter(Wild3EncounterInitiative.Normal, Wild3Battle.SiegfriedStoryFormationId, [354]);
+                    if (qBattle.Battle is not { Enemies.Count: 1 } liveSieg) throw new InvalidOperationException("Live F#1101 Siegfried did not spawn 1 enemy.");
+                    {
+                        rcVeh.World.Party[0].Bullets = Math.Max(1, rcVeh.World.Party[0].Bullets);
+                        if (!liveSieg.Enemies[0].ScriptedInvulnerable || liveSieg.PartyAttack(0, 0) != 0)
+                            throw new InvalidOperationException("Live F#1101 Siegfried #354 must start ScriptedInvulnerable and take 0 damage before round 4.");
+                        for (int r = 0; r < 4; r++) liveSieg.ExecuteEndOfRoundMonsterMechanics();
+                        if (liveSieg.Enemies[0].ScriptedInvulnerable)
+                            throw new InvalidOperationException("Live F#1101 Siegfried #354 did not clear ScriptedInvulnerable at round 4.");
+                    }
                 qBattle.QueueFree();
 
                 RemoveChild(exScene);

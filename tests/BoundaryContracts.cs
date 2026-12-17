@@ -5839,6 +5839,67 @@ public partial class BoundaryContracts : Node
                     throw new InvalidOperationException($"Tiamat with 7 seals should fall back to Attack #1: hits={bTia.LastTiamatFinalDisasterHits} act={bTia.LastEnemyActionId}");
             }
 
+            // Retail SCUS_972.03 0x0024A360..0x0024A7A4 & 0x0024A05C: End-of-round boss state machines (Titans, Asgard, Buer, Chameleon Man, Lombardia, Ose, Nega Filgaia, Siegfried)
+            {
+                var wEor2 = new Wild3World(256);
+                wEor2.Party.Add(new Wild3PartyMember("Virginia", 25, 2000, 100, 90, 40, maxBullets: 6) { Bullets = 6 });
+                // 1) F#59 Mono-eye Titan 1.1x ATT/MAG escalation per round
+                var titan = new Wild3Enemy("Mono-eye Titan", 2000, 100, 20, 10, 10, 10, magic: 80, monsterId: 275);
+                var bTitan = new Wild3Battle(Wild3Battle.MonoEyeTitanFormationId, wEor2, [titan], randomSeed: 2);
+                bTitan.ExecuteEndOfRoundMonsterMechanics();
+                if (titan.Attack != 110 || titan.Magic != 88)
+                    throw new InvalidOperationException($"Mono-eye Titan 1.1x escalation failed: att={titan.Attack} mag={titan.Magic}");
+
+                // 2) F#61 Asgard 3-round Optimize Data / Barrier expiry restoring DEF/MGR
+                var asg61 = new Wild3Enemy("Asgard", 3000, 50, 999, 10, 10, 10, magicDefense: 999, monsterId: 343) { DefenseBoosted = true, MagicDefenseBoosted = true };
+                var bAsg61 = new Wild3Battle(Wild3Battle.AsgardSoloFormationId, wEor2, [asg61], randomSeed: 3);
+                bAsg61.SetBattleCounter(1, 1);
+                bAsg61.SetBattleCounter(2, 120);
+                bAsg61.SetBattleCounter(3, 95);
+                bAsg61.ExecuteEndOfRoundMonsterMechanics(); // counter -> 2
+                if (asg61.Defense != 999) throw new InvalidOperationException("Asgard barrier expired too early.");
+                bAsg61.ExecuteEndOfRoundMonsterMechanics(); // counter -> 3 -> restore
+                if (asg61.Defense != 120 || asg61.MagicDefense != 95 || bAsg61.GetBattleCounter(1) != 0)
+                    throw new InvalidOperationException($"Asgard 3-round barrier expiry failed: def={asg61.Defense} mgr={asg61.MagicDefense} c1={bAsg61.GetBattleCounter(1)}");
+
+                // 3) F#86 Chameleon Man 2-round stealth expiry + ScriptedInvulnerable damage block
+                var cham86 = new Wild3Enemy("Chameleon Man", 800, 40, 10, 10, 10, 10, monsterId: 105) { ScriptedInvulnerable = true };
+                var bCham86 = new Wild3Battle(Wild3Battle.ChameleonManFormationId, wEor2, [cham86], randomSeed: 4);
+                bCham86.SetBattleCounter(0, 1);
+                if (bCham86.PartyAttack(0, 0) != 0 || cham86.Hp != cham86.MaxHp)
+                    throw new InvalidOperationException("ScriptedInvulnerable enemy should take 0 damage.");
+                bCham86.ExecuteEndOfRoundMonsterMechanics(); // c1 -> 1
+                if (!cham86.ScriptedInvulnerable) throw new InvalidOperationException("Chameleon Man stealth cleared too early.");
+                bCham86.ExecuteEndOfRoundMonsterMechanics(); // c1 -> 2 -> clear
+                if (cham86.ScriptedInvulnerable || bCham86.GetBattleCounter(0) != 0)
+                    throw new InvalidOperationException("Chameleon Man stealth did not clear after 2 rounds.");
+
+                // 4) F#88 Lombardia 9-turn airborne cycle (round 7 untargetable, round 10 lands)
+                var lomb88 = new Wild3Enemy("Lombardia", 5000, 60, 20, 10, 10, 10, monsterId: 356);
+                var bLomb88 = new Wild3Battle(Wild3Battle.LombardiaBossFormationId, wEor2, [lomb88], randomSeed: 5);
+                for (int r = 1; r <= 7; r++) bLomb88.ExecuteEndOfRoundMonsterMechanics();
+                if (!lomb88.Untargetable) throw new InvalidOperationException("Lombardia did not become untargetable on round 7.");
+                if (bLomb88.PartyAttack(0, 0) != 0) throw new InvalidOperationException("Airborne Lombardia should take 0 damage.");
+                for (int r = 8; r <= 10; r++) bLomb88.ExecuteEndOfRoundMonsterMechanics();
+                if (lomb88.Untargetable) throw new InvalidOperationException("Lombardia did not land back on round 10 (10 % 9 == 1).");
+
+                // 5) F#121 Nega Filgaia core exposed telegraph (#508)
+                var nf121 = new Wild3Enemy("Nega Filgaia", 9000, 80, 30, 10, 10, 10, monsterId: 380);
+                var bNf121 = new Wild3Battle(Wild3Battle.NegaFilgaiaCoreFormationId, wEor2, [nf121], randomSeed: 6);
+                var nfEvs = bNf121.ExecuteEndOfRoundMonsterMechanics();
+                if (nfEvs.Count == 0 || nfEvs[0].ActionId != Wild3Battle.NegaFilgaiaCoreExposedActionId)
+                    throw new InvalidOperationException("F#121 Nega Filgaia did not emit #508 core-exposed event.");
+
+                // 6) F#1101 Siegfried invulnerable for rounds 1..3, vulnerable at end of round 4
+                var sieg = new Wild3Enemy("Siegfried", 9000, 80, 30, 10, 10, 10, monsterId: 354);
+                var bSieg = new Wild3Battle(Wild3Battle.SiegfriedStoryFormationId, wEor2, [sieg], randomSeed: 7);
+                if (!sieg.ScriptedInvulnerable) throw new InvalidOperationException("F#1101 Siegfried did not start invulnerable.");
+                for (int r = 1; r <= 3; r++) bSieg.ExecuteEndOfRoundMonsterMechanics();
+                if (!sieg.ScriptedInvulnerable) throw new InvalidOperationException("F#1101 Siegfried lost invulnerability before round 4.");
+                bSieg.ExecuteEndOfRoundMonsterMechanics(); // round 4
+                if (sieg.ScriptedInvulnerable) throw new InvalidOperationException("F#1101 Siegfried did not lose invulnerability on round 4.");
+            }
+
                         GD.Print("BOUNDARY_CONTRACTS_OK: the script libraries name no engine type; the interpreter runs, budgets, calls and faults with the script address; the scanner lists the opcodes a program uses");
             GetTree().Quit(0);
         }
