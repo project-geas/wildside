@@ -6111,6 +6111,21 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
     private void StartAnimatedRoundExecution()
     {
         if (Battle is not { } battle) return;
+        // SCUS_972.03 0x00248ED0: round-start scripted boss actions (F#85 Humbaba, F#91/92/93 Zeins Prepare Intercepts).
+        var roundStartBossEvents = battle.ExecuteRoundStartBossMechanics();
+        if (roundStartBossEvents.Count > 0)
+        {
+            Wild3RoundStartBossEvent firstRs = roundStartBossEvents[0];
+            ShowActionName(firstRs.ActionName);
+            foreach (Wild3RoundStartBossEvent rs in roundStartBossEvents)
+            {
+                Vector3 rsPos = rs.EnemyIndex >= 0 && rs.EnemyIndex < _cfEnemyPos.Count ? _cfEnemyPos[rs.EnemyIndex] : new Vector3(0f, 0f, EnemyLine);
+                if (rs.ActionId == 446) TriggerGuardShieldFx(rsPos);
+                else TriggerGlowLightFx(rsPos, new Color(0.75f, 0.35f, 0.95f, 0.90f));
+            }
+            string rsActor = firstRs.EnemyIndex >= 0 && firstRs.EnemyIndex < battle.Enemies.Count ? battle.Enemies[firstRs.EnemyIndex].Name : "Enemy";
+            _logLabel.Text = $"{rsActor}: {firstRs.ActionName}!";
+        }
         // Order animated round steps directly from Wild3Battle.GetTurnOrder() so Quick/Slow, #34 SOS RFX Boost,
         // Horseback 1.25x RFX, Accelerator, and Preemptive/Ambush/Surrounded initiative match retail turn order.
         var steps = new List<BattleExecStep>();
@@ -7350,6 +7365,16 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
     private void TriggerEnemyHitFx(int enemyIdx, int dmg, bool critical, string summary)
     {
         if (Battle is not { } battle || enemyIdx < 0 || enemyIdx >= battle.Enemies.Count) return;
+        if (battle.LastBossInterceptRedirectedEnemyIndex >= 0
+            && battle.LastBossInterceptRedirectedEnemyIndex < battle.Enemies.Count
+            && battle.LastBossInterceptActionId >= 0)
+        {
+            enemyIdx = battle.LastBossInterceptRedirectedEnemyIndex;
+            Vector3 guardPos = enemyIdx < _cfEnemyPos.Count ? _cfEnemyPos[enemyIdx] : new Vector3(0f, 0f, EnemyLine);
+            ShowActionName(battle.LastBossInterceptActionName);
+            TriggerGuardShieldFx(guardPos);
+            summary = $"{battle.Enemies[enemyIdx].Name}: {battle.LastBossInterceptActionName}! {summary}";
+        }
         Vector3 ePos = enemyIdx < _cfEnemyPos.Count ? _cfEnemyPos[enemyIdx] : new Vector3(0f, 0f, EnemyLine);
         ShowProjectedPopup(critical ? $"CRIT {dmg}!" : $"{dmg}", critical ? new Color(1f, 0.88f, 0.22f) : new Color(1f, 0.96f, 0.78f), ePos);
         PlayMonsterSfx(battle.Enemies[enemyIdx].MonsterId, slot: 1, fallbackBattleSfx: critical ? 2 : 1);
@@ -7372,6 +7397,18 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
             bool died = !battle.Enemies[enemyIdx].Alive;
             _enemyAnimClip[enemyIdx] = died ? Wild3MonsterAnimClip.Death : Wild3MonsterAnimClip.Hurt;
             _enemyAnimTimer[enemyIdx] = died ? 0.65f : 0.45f;
+        }
+        var bossDeathEffects = battle.DrainBossDeathEffects();
+        if (bossDeathEffects.Count > 0)
+        {
+            Wild3BossDeathEffect bde = bossDeathEffects[^1];
+            Vector3 nfPos = bde.AffectedEnemyIndex >= 0 && bde.AffectedEnemyIndex < _cfEnemyPos.Count
+                ? _cfEnemyPos[bde.AffectedEnemyIndex] : new Vector3(0f, 0f, EnemyLine);
+            TriggerGlowLightFx(nfPos, new Color(0.55f, 0.92f, 1.0f, 0.92f));
+            string grpName = RetailBattleCombatMessage(48 + bde.ElementGroupIndex, bde.ElementGroupLabel);
+            string statNorm = $"{RetailBattleCombatMessage(45, "Nega Filgaia's ")}{bde.StatLabel}{RetailBattleCombatMessage(47, " returned to normal!")}";
+            string resLost = RetailBattleCombatMessage(53, $"Loses resistance to {grpName} element.", grpName);
+            summary = $"{statNorm} {resLost}";
         }
         _logLabel.Text = summary;
     }

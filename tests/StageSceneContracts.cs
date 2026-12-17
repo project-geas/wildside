@@ -5232,6 +5232,35 @@ public partial class StageSceneContracts : Node
                         if (rkLive.LastEnemyActionId == 404)
                             throw new InvalidOperationException("Live F#67 Ring Keeper spammed Anti-Arcana Zone while BattleFlagBit0Set was active.");
                     }
+                    foreach (var pm in rcVeh.World.Party) { pm.Hp = pm.MaxHp; pm.Status = Wild3Status.None; pm.Bullets = pm.MaxBullets; }
+                    // Live retail-disc F#66 Asgard Auto Defender cover, M#199 Decarabia EOR form flip, and F#128 Final Boss 4-Orb unseal
+                    qBattle.StartEncounter(Wild3EncounterInitiative.Normal, 66, [344, 326]);
+                    if (qBattle.Battle is { Enemies.Count: >= 2 } asgLive)
+                    {
+                        int melStartHp = asgLive.Enemies[1].Hp;
+                        asgLive.PartyAttack(0, 1);
+                        if (asgLive.LastBossInterceptActionId != 682 || asgLive.LastBossInterceptRedirectedEnemyIndex != 0 || asgLive.Enemies[1].Hp != melStartHp)
+                            throw new InvalidOperationException($"Live F#66 Asgard Auto Defender failed: act={asgLive.LastBossInterceptActionId} redir={asgLive.LastBossInterceptRedirectedEnemyIndex}");
+                    }
+                    qBattle.StartEncounter(199);
+                    if (qBattle.Battle is { Enemies.Count: >= 1 } decLive && decLive.Enemies[0].Forms.Count >= 2)
+                    {
+                        decLive.ExecuteEndOfRoundMonsterMechanics();
+                        if (decLive.Enemies[0].CurrentFormIndex != 1 || decLive.Enemies[0].Defense != 0 || decLive.Enemies[0].MagicDefense != 999)
+                            throw new InvalidOperationException($"Live M#199 Decarabia EOR form flip failed: form={decLive.Enemies[0].CurrentFormIndex} DEF={decLive.Enemies[0].Defense} MGR={decLive.Enemies[0].MagicDefense}");
+                    }
+                    qBattle.StartEncounter(Wild3EncounterInitiative.Normal, 128, [389, 409, 410, 436, 437]);
+                    if (qBattle.Battle is { Enemies.Count: >= 5 } nfLive)
+                    {
+                        if (nfLive.Enemies[0].AffinityOf(Wild3Element.Fire) != Wild3Affinity.Resist)
+                            throw new InvalidOperationException("Live F#128 Nega Filgaia did not initialize with 8-element orb resistance.");
+                        nfLive.Enemies[1].Hp = 1;
+                        rcVeh.World.Party[0].Fp = 100;
+                        nfLive.PartyArcana(0, 1, 0, Wild3Element.None, power: 50);
+                        var liveSeal = nfLive.DrainBossDeathEffects();
+                        if (liveSeal.Count != 1 || liveSeal[0].StatLabel != "RFX" || nfLive.Enemies[0].AffinityOf(Wild3Element.Fire) != Wild3Affinity.Normal)
+                            throw new InvalidOperationException($"Live F#128 Vanda orb unseal failed: count={liveSeal.Count} fire={nfLive.Enemies[0].AffinityOf(Wild3Element.Fire)}");
+                    }
                 qBattle.QueueFree();
 
                 RemoveChild(exScene);
