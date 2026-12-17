@@ -204,8 +204,9 @@ public sealed class Wild3Enemy(
     }
 
     /// <summary>Updates base combat stats directly for retail boss barrier decay (<c>0x0024A4DC</c>) and <c>F#128</c> orb seals (<c>0x0024AEE0</c>).</summary>
-    internal void SetBaseStats(int? defense = null, int? magic = null, int? magicDefense = null, int? reflex = null)
+    internal void SetBaseStats(int? attack = null, int? defense = null, int? magic = null, int? magicDefense = null, int? reflex = null)
     {
+        if (attack.HasValue) Attack = Math.Clamp(attack.Value, 0, 999);
         if (defense.HasValue) Defense = Math.Clamp(defense.Value, 0, 999);
         if (magic.HasValue) Magic = Math.Clamp(magic.Value, 0, 999);
         if (magicDefense.HasValue) MagicDefense = Math.Clamp(magicDefense.Value, 0, 999);
@@ -487,6 +488,11 @@ public sealed class Wild3Battle
     private readonly HashSet<int> _hasted = [];
     private readonly HashSet<int> _hyper = [];
     public bool IsMemberHyper(int memberIndex) => _hyper.Contains(memberIndex);
+    public bool IsMemberInspired(int memberIndex) => _inspired.Contains(memberIndex);
+    public bool IsMemberHasted(int memberIndex) => _hasted.Contains(memberIndex);
+    public bool IsMemberTurbulent(int memberIndex) => _turbulence.Contains(memberIndex);
+    /// <summary>True while retail <c>#54 Replay</c> (<c>SCUS_972.03 0x00468950 buff=0x1000</c>) is active on <paramref name="memberIndex"/>.</summary>
+    public bool IsReplaying(int memberIndex) => _replaying.Contains(memberIndex);
     private readonly HashSet<int> _fullGuarding = [];
     private readonly HashSet<int> _inspired = [];
     private readonly HashSet<int> _reflecting = [];
@@ -497,7 +503,10 @@ public sealed class Wild3Battle
     private readonly Dictionary<int, int> _barrierHp = [];
     private readonly HashSet<int> _statusLockBuff = [];
     private readonly HashSet<int> _permanence = [];
+    private readonly HashSet<int> _replaying = [];
     private readonly Dictionary<int, int> _luckDelta = [];
+    private readonly (int Hp, int Mp, int Bullets, Wild3Status Status)[] _initialPartyState;
+    private readonly (int Hp, int MaxHp, int Attack, int Defense, int Magic, int MagicDefense, int Reflex, Wild3ElementAffinities Affinities)[] _initialEnemyState;
     private readonly Dictionary<int, int> _elementNullBoostTurns = [];
     private readonly Dictionary<int, int> _elementAbsorbBoostTurns = [];
     private readonly Dictionary<int, int> _synchronizedEnemyToAlly = [];
@@ -615,11 +624,25 @@ public sealed class Wild3Battle
     private readonly List<string> _newBestiaryEntries = [];
     public IReadOnlyList<string> NewBestiaryEntries => _newBestiaryEntries;
 
-    /// <summary>True when Protect Arcana is active, halving incoming physical damage to all party members.</summary>
+    /// <summary>True when retail <c>#27 Protect</c> Arcana (<c>SCUS_972.03 0x00468950 buff=0x0008</c>) is active, softening incoming magic damage.</summary>
     public bool PartyProtected { get; private set; }
 
-    /// <summary>True when Shield Arcana is active, halving incoming magic damage to all party members.</summary>
+    /// <summary>True when retail <c>#26 Shield</c> Arcana (<c>SCUS_972.03 0x00468950 buff=0x0002</c>) is active, softening incoming physical damage.</summary>
     public bool PartyShielded { get; private set; }
+
+    /// <summary>Sandcraft Main Cannon magazine capacity (<c>SCUS_972.03 0x002D7978 #100/#102/#103</c>).</summary>
+    public int SandcraftMaxAmmo { get; }
+    /// <summary>Current remaining Sandcraft Main Cannon shells loaded in the magazine.</summary>
+    public int SandcraftAmmo { get; private set; }
+
+    /// <summary>Arcana kind randomly invoked by the most recent <see cref="PartyRandomizerArcana"/> (<c>#51 Randomizer</c>), or <c>null</c>.</summary>
+    public Wild3ArcanaKind? LastRandomizerArcanaKind { get; private set; }
+    /// <summary>Summary line emitted by the most recent <see cref="PartyRandomizerArcana"/>.</summary>
+    public string LastRandomizerArcanaSummary { get; private set; } = "";
+    /// <summary>True when the most recent <see cref="PartyResetArcana"/> (<c>#56 Reset</c>) restarted the battle from Round 1.</summary>
+    public bool LastBattleResetTriggered { get; private set; }
+    /// <summary>Number of end-of-turn <c>#54 Replay</c> (<c>buff=0x1000</c>) command echoes executed in the most recent round.</summary>
+    public int LastReplayEchoCount { get; private set; }
 
     /// <summary>Full battle round count (1 round per 4 actions).</summary>
     public int Round => 1 + Turn / 4;
@@ -1028,6 +1051,20 @@ public sealed class Wild3Battle
         IsHorsebackBattle = world.ActiveTransport == Wild3Transport.Horse;
         IsSandcraftBattle = world.ActiveTransport == Wild3Transport.Sandcraft;
         IsLombardiaBattle = world.ActiveTransport == Wild3Transport.Lombardia;
+        SandcraftMaxAmmo = Math.Max(2, 2 + Math.Max(0, world.SandcraftCannonLevel) + (world.EquippedSandcraftCannon > 0 ? 1 : 0));
+        SandcraftAmmo = SandcraftMaxAmmo;
+        _initialPartyState = new (int, int, int, Wild3Status)[world.Party.Count];
+        for (int i = 0; i < world.Party.Count; i++)
+        {
+            Wild3PartyMember pm = world.Party[i];
+            _initialPartyState[i] = (pm.Hp, pm.Mp, pm.Bullets, pm.Status);
+        }
+        _initialEnemyState = new (int, int, int, int, int, int, int, Wild3ElementAffinities)[_enemies.Count];
+        for (int i = 0; i < _enemies.Count; i++)
+        {
+            Wild3Enemy en = _enemies[i];
+            _initialEnemyState[i] = (en.Hp, en.MaxHp, en.Attack, en.Defense, en.Magic, en.MagicDefense, en.Reflex, en.Affinities);
+        }
         _random = new Random(randomSeed);
         bool detectedBoss = false;
         foreach (Wild3Enemy e in enemies)
@@ -1107,6 +1144,7 @@ public sealed class Wild3Battle
             roundLog.Add($"{eName} used {rs.ActionName}!");
         }
 
+        LastReplayEchoCount = 0;
         IReadOnlyList<Wild3TurnActor> order = GetTurnOrder();
         bool chronosStartedThisRound = false;
         foreach (Wild3TurnActor turnActor in order)
@@ -1447,6 +1485,37 @@ public sealed class Wild3Battle
                         Wild3VehicleActionOutcome vRes = ExecuteVehicleAction(turnActor.Index, cmd.Param, enemyTarget);
                         if (vRes.Succeeded) roundLog.Add(vRes.Summary);
                         break;
+                    }
+                }
+
+                // SCUS_972.03 0x002D5A40[29] / 0x00468950 #54 Replay (buff=0x1000): repeat repeatable command at end of turn.
+                bool wasReplayCast = cmd.Kind == Wild3BattleCommandKind.MediumArcana
+                    && Wild3Catalog.ResolveMemberArcana(actor, World) is { } repSpells
+                    && cmd.Param >= 0 && cmd.Param < repSpells.Count
+                    && repSpells[cmd.Param].Kind == Wild3ArcanaKind.Replay;
+                if (Outcome == Wild3BattleOutcome.Ongoing && !wasReplayCast && actor.Hp > 0 && _replaying.Contains(turnActor.Index))
+                {
+                    int echoTarget = ResolveLivingEnemyTarget(cmd.TargetIndex);
+                    if (cmd.Kind == Wild3BattleCommandKind.Attack && echoTarget >= 0 && actor.Bullets > 0 && !IsArmJammed)
+                    {
+                        int rDmg = PartyAttack(turnActor.Index, echoTarget);
+                        if (rDmg > 0) { LastReplayEchoCount++; roundLog.Add($"[REPLAY] {actor.Name} fired again at {Enemies[echoTarget].Name} for {rDmg}!"); }
+                    }
+                    else if (cmd.Kind == Wild3BattleCommandKind.MediumArcana && echoTarget >= 0)
+                    {
+                        IReadOnlyList<Wild3ArcanaSpell> mSp = Wild3Catalog.ResolveMemberArcana(actor, World);
+                        if (cmd.Param >= 0 && cmd.Param < mSp.Count && mSp[cmd.Param].Kind is not (Wild3ArcanaKind.Replay or Wild3ArcanaKind.Reset or Wild3ArcanaKind.Escape))
+                        {
+                            Wild3ArcanaSpell sp = mSp[cmd.Param];
+                            if (cmd.ElementOverride != Wild3Element.None) sp = sp with { Element = cmd.ElementOverride };
+                            Wild3ArcanaOutcome rRes = ExecuteArcanaSpell(turnActor.Index, sp, echoTarget, cmd.AllyTargetIndex, extension: false);
+                            if (rRes.Succeeded) { LastReplayEchoCount++; roundLog.Add($"[REPLAY] {rRes.Summary}"); }
+                        }
+                    }
+                    else if (cmd.Kind == Wild3BattleCommandKind.VehicleAction && echoTarget >= 0)
+                    {
+                        Wild3VehicleActionOutcome rv = ExecuteVehicleAction(turnActor.Index, cmd.Param, echoTarget);
+                        if (rv.Succeeded) { LastReplayEchoCount++; roundLog.Add($"[REPLAY] {rv.Summary}"); }
                     }
                 }
             }
@@ -3418,17 +3487,20 @@ public sealed class Wild3Battle
                 if (targetIdx >= 0 && _enemies[targetIdx].Alive) _enemies[targetIdx].DefenseHalved = true;
                 return new Wild3VehicleActionOutcome(true, actionId, name, dmg, false, false, $"{actor.Name} unleashes Harpoon Barrage for {dmg}!");
             }
-            // Sandcraft Main Cannon (100..102)
+            // Sandcraft Main Cannon (100..102): SCUS_972.03 0x002D7978 requires loaded Sandcraft cannon ammo
             case 100:
             {
+                if (SandcraftAmmo <= 0)
+                    return new Wild3VehicleActionOutcome(false, actionId, name, 0, false, false, $"{actor.Name}: No bullets!");
                 actor.Fp -= fpCost;
+                SandcraftAmmo--;
                 float mult = _sandcraftElementalAmmoCharged ? 2.4f : 1.6f;
                 Wild3Element shellElem = SandcraftLoadedElement;
                 _sandcraftElementalAmmoCharged = false;
                 SandcraftLoadedElement = Wild3Element.None;
                 int dmg = DealVehicleDamage(memberIndex, targetIdx, mult, SandcraftAttackBonus(memberIndex), allEnemies: false, actionId, shellElem);
                 string elemTag = shellElem != Wild3Element.None ? $" ({shellElem} shell)" : "";
-                return new Wild3VehicleActionOutcome(true, actionId, name, dmg, false, false, $"{actor.Name} fires Main Gun{elemTag} for {dmg}!");
+                return new Wild3VehicleActionOutcome(true, actionId, name, dmg, false, false, $"{actor.Name} fires Main Gun{elemTag} for {dmg} ({SandcraftAmmo}/{SandcraftMaxAmmo} ammo)!");
             }
             case 101:
             {
@@ -3451,27 +3523,32 @@ public sealed class Wild3Battle
             }
             case 102:
             {
+                if (SandcraftAmmo <= 0)
+                    return new Wild3VehicleActionOutcome(false, actionId, name, 0, false, false, $"{actor.Name}: No bullets!");
                 actor.Fp -= fpCost;
-                float mult = _sandcraftElementalAmmoCharged ? 2.6f : 1.9f;
+                int firedShells = SandcraftAmmo;
+                SandcraftAmmo = 0;
+                float ammoScale = 1.25f + firedShells * 0.35f;
+                float mult = _sandcraftElementalAmmoCharged ? ammoScale * 1.35f : ammoScale;
                 Wild3Element shellElem = SandcraftLoadedElement;
                 _sandcraftElementalAmmoCharged = false;
                 SandcraftLoadedElement = Wild3Element.None;
                 int dmg = DealVehicleDamage(memberIndex, targetIdx, mult, SandcraftAttackBonus(memberIndex), allEnemies: true, actionId, shellElem);
                 string elemTag = shellElem != Wild3Element.None ? $" ({shellElem} shell)" : "";
-                return new Wild3VehicleActionOutcome(true, actionId, name, dmg, false, false, $"{actor.Name} fires Full Salvo{elemTag} across all foes for {dmg}!");
+                return new Wild3VehicleActionOutcome(true, actionId, name, dmg, false, false, $"{actor.Name} fires Full Salvo ({firedShells} shells){elemTag} across all foes for {dmg}!");
             }
-            // Sandcraft Engineer / Support (103..105)
+            // Sandcraft Engineer / Support (103..105): #103 reloads magazine, #104 buff=0x0020 (RFX Up)
             case 103:
                 actor.Fp -= fpCost;
+                SandcraftAmmo = SandcraftMaxAmmo;
                 foreach (Wild3PartyMember m in World.Party) if (m.Hp > 0) m.Bullets = m.MaxBullets;
                 Turn++;
-                return new Wild3VehicleActionOutcome(true, actionId, name, 0, false, true, $"{actor.Name} reloads all Sandcraft ammunition!");
+                return new Wild3VehicleActionOutcome(true, actionId, name, 0, false, true, $"{actor.Name} reloads all Sandcraft ammunition ({SandcraftAmmo}/{SandcraftMaxAmmo})!");
             case 104:
                 actor.Fp -= fpCost;
-                PartyProtected = true;
                 for (int i = 0; i < World.Party.Count; i++) if (World.Party[i].Hp > 0) _hasted.Add(i);
                 Turn++;
-                return new Wild3VehicleActionOutcome(true, actionId, name, 0, false, true, $"{actor.Name} assists piloting (Protect + Haste)!");
+                return new Wild3VehicleActionOutcome(true, actionId, name, 0, false, true, $"{actor.Name} assists piloting (Crew RFX UP)!");
             case 105:
             {
                 actor.Fp -= fpCost;
@@ -3498,16 +3575,23 @@ public sealed class Wild3Battle
             case 111:
                 PartyGuard(memberIndex);
                 return new Wild3VehicleActionOutcome(true, actionId, name, 0, false, true, $"Lombardia defends (+20 FP)!");
+            // SCUS_972.03 0x00468950 #112 buff=0x0030 (EVA + RFX), #113 buff=0x000A (DEF + MGR), #115 buff=0x0005 (ATT 2x + MAG 2x)
             case 112:
                 actor.Fp -= fpCost;
-                PartyShielded = true;
+                for (int i = 0; i < World.Party.Count; i++)
+                {
+                    if (World.Party[i].Hp <= 0) continue;
+                    _hasted.Add(i);
+                    _turbulence.Add(i);
+                }
                 Turn++;
-                return new Wild3VehicleActionOutcome(true, actionId, name, 0, false, true, $"Lombardia activates {name} (Magic Defense UP)!");
+                return new Wild3VehicleActionOutcome(true, actionId, name, 0, false, true, $"Lombardia activates {name} (RFX + EVA UP)!");
             case 113:
                 actor.Fp -= fpCost;
+                PartyShielded = true;
                 PartyProtected = true;
                 Turn++;
-                return new Wild3VehicleActionOutcome(true, actionId, name, 0, false, true, $"Lombardia activates {name} (Physical Defense UP)!");
+                return new Wild3VehicleActionOutcome(true, actionId, name, 0, false, true, $"Lombardia activates {name} (DEF + MGR UP)!");
             case 114:
             {
                 actor.Fp = Math.Min(100, actor.Fp + 8);
@@ -3516,9 +3600,14 @@ public sealed class Wild3Battle
             }
             case 115:
                 actor.Fp -= fpCost;
-                for (int i = 0; i < World.Party.Count; i++) if (World.Party[i].Hp > 0) _hyper.Add(i);
+                for (int i = 0; i < World.Party.Count; i++)
+                {
+                    if (World.Party[i].Hp <= 0) continue;
+                    _hyper.Add(i);
+                    _inspired.Add(i);
+                }
                 Turn++;
-                return new Wild3VehicleActionOutcome(true, actionId, name, 0, false, true, $"Lombardia roars {name} (Attack UP)!");
+                return new Wild3VehicleActionOutcome(true, actionId, name, 0, false, true, $"Lombardia roars {name} (ATT + MAG 2x)!");
             case 116:
             {
                 actor.Fp -= fpCost;
@@ -3788,7 +3877,7 @@ public sealed class Wild3Battle
         // where m starts at 16, drops to 12 under Protect (byte 9969), and drops by 4 again under Guard (state 10136)
         bool fullGuard = _fullGuarding.Remove(memberIndex);
         bool guarding = !fullGuard && _guarding.Remove(memberIndex);
-        int mPhys = (PartyProtected ? 12 : 16) - (guarding || fullGuard ? 4 : 0);
+        int mPhys = (PartyShielded ? 12 : 16) - (guarding || fullGuard ? 4 : 0);
         int atkPower = actionPower is > 0 ? actionPower.Value : AttackPower;
         int damage = Math.Max(0, atk * atkPower * mPhys / 16 - effDef) * (80 + _random.Next(40)) / 100;
         // SCUS_972.03 0x0021327C..0x002132B8: incoming damage reduced by 100 / (100 + target.FP)
@@ -3815,6 +3904,7 @@ public sealed class Wild3Battle
             _barrierHp.Remove(memberIndex);
             _statusLockBuff.Remove(memberIndex);
             _permanence.Remove(memberIndex);
+            _replaying.Remove(memberIndex);
             _luckDelta.Remove(memberIndex);
             _partyFragile.Remove(memberIndex);
             _partyFeebleMind.Remove(memberIndex);
@@ -3904,7 +3994,7 @@ public sealed class Wild3Battle
         // where m starts at 16, drops to 12 under Shield (byte 9971), and drops by 4 again under Guard (state 10136)
         bool fullGuard = _fullGuarding.Remove(memberIndex);
         bool guarding = !fullGuard && _guarding.Remove(memberIndex);
-        int mMag = (PartyShielded ? 12 : 16) - (guarding || fullGuard ? 4 : 0);
+        int mMag = (PartyProtected ? 12 : 16) - (guarding || fullGuard ? 4 : 0);
         int magPower = actionPower is > 0 ? actionPower.Value : ArcanaPower;
         int damage = Math.Max(0, (power * magPower * mMag / 16 - effMgr) * 3 / 4) * (80 + _random.Next(40)) / 100;
         if (ZoneBoostsElement(element)) damage = damage * 3 / 2;
@@ -3941,6 +4031,7 @@ public sealed class Wild3Battle
             _barrierHp.Remove(memberIndex);
             _statusLockBuff.Remove(memberIndex);
             _permanence.Remove(memberIndex);
+            _replaying.Remove(memberIndex);
             _luckDelta.Remove(memberIndex);
             _partyFragile.Remove(memberIndex);
             _partyFeebleMind.Remove(memberIndex);
@@ -4567,7 +4658,7 @@ public sealed class Wild3Battle
                 if (PartyMemberHasBuff(t) || PartyProtected || PartyShielded)
                 {
                     _hasted.Remove(t); _hyper.Remove(t); _inspired.Remove(t); _valiantBuff.Remove(t);
-                    _reflecting.Remove(t); _turbulence.Remove(t); _permanence.Remove(t);
+                    _reflecting.Remove(t); _turbulence.Remove(t); _permanence.Remove(t); _replaying.Remove(t);
                     _statusLockBuff.Remove(t); _barrierHp.Remove(t); _attachedElement.Remove(t);
                     _invisible.Remove(t); _elementNullBoostTurns.Remove(t); _elementAbsorbBoostTurns.Remove(t);
                     if (_luckDelta.TryGetValue(t, out int ld) && ld > 0) _luckDelta.Remove(t);
@@ -4672,7 +4763,7 @@ public sealed class Wild3Battle
 
     private bool PartyMemberHasBuff(int idx) =>
         _inspired.Contains(idx) || _hasted.Contains(idx) || _hyper.Contains(idx) || _valiantBuff.Contains(idx)
-        || _reflecting.Contains(idx) || _turbulence.Contains(idx) || _permanence.Contains(idx)
+        || _reflecting.Contains(idx) || _turbulence.Contains(idx) || _permanence.Contains(idx) || _replaying.Contains(idx)
         || _statusLockBuff.Contains(idx) || _invisible.Contains(idx)
         || (_barrierHp.TryGetValue(idx, out int bp) && bp > 0)
         || (_attachedElement.TryGetValue(idx, out Wild3Element ae) && ae != Wild3Element.None)
@@ -4805,9 +4896,9 @@ public sealed class Wild3Battle
     private bool PartyMemberHasSpecificBuffId(int idx, int buffId) => buffId switch
     {
         0 => _hyper.Contains(idx) || _valiantBuff.Contains(idx),
-        1 => PartyProtected,
+        1 => PartyShielded,
         2 => _inspired.Contains(idx),
-        3 => PartyShielded,
+        3 => PartyProtected,
         4 => _turbulence.Contains(idx),
         5 => _hasted.Contains(idx),
         6 => _reflecting.Contains(idx),
@@ -5925,7 +6016,16 @@ public sealed class Wild3Battle
         _inspired.Clear();
         _reflecting.Clear();
         _invisible.Clear();
+        _replaying.Clear();
+        _permanence.Clear();
+        _turbulence.Clear();
+        _valiantBuff.Clear();
+        _statusLockBuff.Clear();
+        _barrierHp.Clear();
+        _luckDelta.Clear();
+        _attachedElement.Clear();
         _partyFragile.Clear();
+        SandcraftAmmo = SandcraftMaxAmmo;
         _partyFeebleMind.Clear();
         _partyEvaHalved.Clear();
         _partySlowed.Clear();
@@ -6204,7 +6304,7 @@ public sealed class Wild3Battle
             if (_partyFragile.Contains(i)) effDef /= 2;
             bool fullGuard = _fullGuarding.Remove(i);
             bool guarding = !fullGuard && _guarding.Remove(i);
-            int mPhys = (PartyProtected ? 12 : 16) - (guarding || fullGuard ? 4 : 0);
+            int mPhys = (PartyShielded ? 12 : 16) - (guarding || fullGuard ? 4 : 0);
             int dmg = Math.Max(0, atk * AttackPower * mPhys / 16 - effDef) * 3 / 4 * (80 + _random.Next(40)) / 100;
             dmg = RetailFpDamageReduction(dmg, target.Fp);
             if (target.BackRow) dmg = Math.Max(0, dmg * 3 / 4);
@@ -6976,13 +7076,55 @@ public sealed class Wild3Battle
     }
 
     /// <summary>
-    /// Casts retail <c>Randomizer</c> Arcana (<c>Action #51</c>, 6 FP): invokes a random elemental Arcana spell.
+    /// Casts retail <c>#54 Replay</c> Arcana (<c>SCUS_972.03 0x00468950 buff=0x1000</c>, 100 FP:
+    /// <c>"Repeat the previous command at the end of your turn."</c>).
+    /// </summary>
+    public bool PartyReplayBuffArcana(int memberIndex, int targetMember, int fpCost = 100)
+    {
+        int effCost = ResolveArcanaCost(memberIndex, fpCost);
+        if (_replaying.Contains(targetMember) || !TryResolvePartyPair(memberIndex, targetMember, out Wild3PartyMember a, out _, effCost)) return false;
+        a.Fp -= effCost;
+        _replaying.Add(targetMember);
+        Turn++;
+        return true;
+    }
+
+    /// <summary>
+    /// Casts retail <c>#51 Randomizer</c> Arcana (<c>SCUS_972.03 0x002D5A40[26]</c>, 6 FP):
+    /// invokes a random Arcana currently in the caster's equipped Mediums at 0 extra FP regardless of its normal FP cost,
+    /// falling back to a random elemental cast when the caster holds no other equipped Medium Arcana.
     /// </summary>
     public int PartyRandomizerArcana(int memberIndex, int enemyIndex, int fpCost = 6)
     {
+        LastRandomizerArcanaKind = null;
+        LastRandomizerArcanaSummary = "";
+        int effCost = ResolveArcanaCost(memberIndex, fpCost);
+        if (!TryResolvePartyMember(memberIndex, out Wild3PartyMember actor, effCost)) return 0;
+        IReadOnlyList<Wild3ArcanaSpell> possessed = Wild3Catalog.ResolveMemberArcana(actor, World);
+        var pool = new List<Wild3ArcanaSpell>(possessed.Count);
+        foreach (Wild3ArcanaSpell sp in possessed)
+        {
+            if (sp.Kind is Wild3ArcanaKind.Randomizer or Wild3ArcanaKind.Escape or Wild3ArcanaKind.Reset) continue;
+            pool.Add(sp);
+        }
+        if (pool.Count > 0)
+        {
+            actor.Fp -= effCost;
+            Wild3ArcanaSpell chosen = pool[_random.Next(pool.Count)];
+            int savedFp = actor.Fp;
+            actor.Fp = 100;
+            Wild3ArcanaOutcome res = ExecuteArcanaSpell(memberIndex, chosen with { FpCost = 0 }, enemyIndex, allyIndex: memberIndex, extension: false);
+            actor.Fp = savedFp;
+            LastRandomizerArcanaKind = chosen.Kind;
+            LastRandomizerArcanaSummary = res.Summary;
+            return res.Succeeded ? Math.Max(1, res.Magnitude) : 1;
+        }
         ReadOnlySpan<Wild3Element> elems = [Wild3Element.Fire, Wild3Element.Ice, Wild3Element.Earth, Wild3Element.Wind, Wild3Element.Water, Wild3Element.Thunder, Wild3Element.Light, Wild3Element.Dark];
         Wild3Element picked = elems[_random.Next(elems.Length)];
-        return PartyArcana(memberIndex, enemyIndex, fpCost, picked, 2);
+        int dmg = PartyArcana(memberIndex, enemyIndex, fpCost, picked, 2);
+        LastRandomizerArcanaKind = Wild3ArcanaKind.Randomizer;
+        LastRandomizerArcanaSummary = $"{actor.Name} casts Randomizer ({picked}) for {dmg}!";
+        return dmg;
     }
 
     /// <summary>
@@ -6998,6 +7140,7 @@ public sealed class Wild3Battle
         _valiantBuff.Clear();
         _turbulence.Clear();
         _permanence.Clear();
+        _replaying.Clear();
         _statusLockBuff.Clear();
         _barrierHp.Clear();
         _luckDelta.Clear();
@@ -7029,13 +7172,76 @@ public sealed class Wild3Battle
         }
     }
 
+    /// <summary>
+    /// Casts retail <c>#56 Reset</c> Arcana (<c>SCUS_972.03 0x002D5A40[31]</c>: <c>"Restart current battle."</c>, 100 FP):
+    /// strips all battle buffs/debuffs/zones and restarts the current encounter from Round 1 with battle-start party and enemy state.
+    /// </summary>
     public bool PartyResetArcana(int memberIndex, int fpCost = 100)
     {
+        LastBattleResetTriggered = false;
         int effCost = ResolveArcanaCost(memberIndex, fpCost);
         if (!TryResolvePartyMember(memberIndex, out Wild3PartyMember actor, effCost)) return false;
         actor.Fp -= effCost;
         ApplyResetFieldAndStatus();
-        Turn++;
+        _guarding.Clear();
+        _accelerated.Clear();
+        _fledEnemies.Clear();
+        _processedDeadEnemies.Clear();
+        _pendingBossDeathEffects.Clear();
+        _guaranteedBossDropItemId = -1;
+        Array.Clear(_battleCounters);
+        Array.Fill(_coveredBy, -1);
+        SystemChronosActive = false;
+        SystemChronosCasterIndex = -1;
+        SandcraftAmmo = SandcraftMaxAmmo;
+        for (int i = 0; i < Math.Min(World.Party.Count, _initialPartyState.Length); i++)
+        {
+            Wild3PartyMember pm = World.Party[i];
+            pm.Hp = _initialPartyState[i].Hp;
+            pm.Mp = _initialPartyState[i].Mp;
+            pm.Bullets = _initialPartyState[i].Bullets;
+            pm.Status = _initialPartyState[i].Status;
+        }
+        for (int i = 0; i < Math.Min(Enemies.Count, _initialEnemyState.Length); i++)
+        {
+            Wild3Enemy en = Enemies[i];
+            var init = _initialEnemyState[i];
+            en.Hp = init.Hp;
+            en.Airborne = false;
+            en.ScriptedInvulnerable = false;
+            en.SetBaseStats(attack: init.Attack, defense: init.Defense, magic: init.Magic, magicDefense: init.MagicDefense, reflex: init.Reflex);
+            en.SetElementAffinity(Wild3Element.Fire, init.Affinities.Fire);
+            en.SetElementAffinity(Wild3Element.Water, init.Affinities.Water);
+            en.SetElementAffinity(Wild3Element.Earth, init.Affinities.Earth);
+            en.SetElementAffinity(Wild3Element.Wind, init.Affinities.Wind);
+            en.SetElementAffinity(Wild3Element.Ice, init.Affinities.Ice);
+            en.SetElementAffinity(Wild3Element.Thunder, init.Affinities.Thunder);
+            en.SetElementAffinity(Wild3Element.Light, init.Affinities.Light);
+            en.SetElementAffinity(Wild3Element.Dark, init.Affinities.Dark);
+        }
+        if (FormationId == NegaFilgaiaFinalFormationId && Enemies.Count >= 5)
+        {
+            Wild3Enemy nf = Enemies[0];
+            SetBattleCounter(0, nf.Reflex);
+            SetBattleCounter(1, nf.MagicDefense);
+            SetBattleCounter(2, nf.Defense);
+            SetBattleCounter(3, nf.Magic);
+            nf.SetBaseStats(
+                defense: Math.Min(999, Math.Max(nf.Defense * 2, nf.Defense + 1)),
+                magic: Math.Min(999, Math.Max(nf.Magic * 2, nf.Magic + 1)),
+                magicDefense: Math.Min(999, Math.Max(nf.MagicDefense * 2, nf.MagicDefense + 1)),
+                reflex: Math.Min(999, Math.Max(nf.Reflex * 2, nf.Reflex + 1)));
+            foreach (Wild3Element el in new[] { Wild3Element.Fire, Wild3Element.Wind, Wild3Element.Light, Wild3Element.Thunder, Wild3Element.Ice, Wild3Element.Earth, Wild3Element.Dark, Wild3Element.Water })
+                nf.SetElementAffinity(el, Wild3Affinity.Resist);
+        }
+        if (FormationId == SiegfriedStoryFormationId && Enemies.Count > 0)
+            Enemies[0].ScriptedInvulnerable = true;
+        Turn = 0;
+        BattleRoundCount = 0;
+        TotalDamageDealt = 0;
+        TotalDamageTaken = 0;
+        Outcome = Wild3BattleOutcome.Ongoing;
+        LastBattleResetTriggered = true;
         return true;
     }
 
@@ -7123,11 +7329,11 @@ public sealed class Wild3Battle
             }
             case Wild3ArcanaKind.Protect:
                 return PartyProtectArcana(memberIndex, fpCost)
-                    ? new Wild3ArcanaOutcome(true, 0, true, $"{actor.Name} casts {spell.Name} (Party DFP Up)!")
+                    ? new Wild3ArcanaOutcome(true, 0, true, $"{actor.Name} casts {spell.Name} (Party MGR Up)!")
                     : new Wild3ArcanaOutcome(false, 0, true, $"{spell.Name} unavailable (active or needs {fpCost} FP)!");
             case Wild3ArcanaKind.Shield:
                 return PartyShieldArcana(memberIndex, fpCost)
-                    ? new Wild3ArcanaOutcome(true, 0, true, $"{actor.Name} casts {spell.Name} (Party MGR Up)!")
+                    ? new Wild3ArcanaOutcome(true, 0, true, $"{actor.Name} casts {spell.Name} (Party DEF Up)!")
                     : new Wild3ArcanaOutcome(false, 0, true, $"{spell.Name} unavailable (active or needs {fpCost} FP)!");
             case Wild3ArcanaKind.Quicken:
             {
@@ -7227,8 +7433,9 @@ public sealed class Wild3Battle
             case Wild3ArcanaKind.Randomizer:
             {
                 int dmg = PartyRandomizerArcana(memberIndex, enemyIndex, fpCost);
-                return dmg > 0 || LastElementalAffinity is Wild3Affinity.Null or Wild3Affinity.Absorb
-                    ? new Wild3ArcanaOutcome(true, dmg, false, $"{actor.Name} casts {spell.Name} for {dmg}!")
+                string rSum = LastRandomizerArcanaSummary.Length > 0 ? LastRandomizerArcanaSummary : $"{actor.Name} casts {spell.Name} for {dmg}!";
+                return dmg > 0 || LastRandomizerArcanaKind.HasValue || LastElementalAffinity is Wild3Affinity.Null or Wild3Affinity.Absorb
+                    ? new Wild3ArcanaOutcome(true, dmg, false, rSum)
                     : new Wild3ArcanaOutcome(false, 0, false, $"{actor.Name} needs {fpCost} FP for {spell.Name}!");
             }
             case Wild3ArcanaKind.Familiar:
@@ -7244,10 +7451,10 @@ public sealed class Wild3Battle
                     : new Wild3ArcanaOutcome(false, 0, false, $"{spell.Name} failed or needs {fpCost} FP!");
             case Wild3ArcanaKind.Replay:
             {
-                int dmg = PartyReplay(memberIndex, enemyIndex, fpCost);
-                return dmg > 0
-                    ? new Wild3ArcanaOutcome(true, dmg, true, $"{actor.Name} unleashes {spell.Name} for {dmg}!")
-                    : new Wild3ArcanaOutcome(false, 0, true, $"{actor.Name} needs {fpCost} FP for {spell.Name}!");
+                int target = allyIndex >= 0 && allyIndex < World.Party.Count ? allyIndex : memberIndex;
+                return PartyReplayBuffArcana(memberIndex, target, fpCost)
+                    ? new Wild3ArcanaOutcome(true, 0, true, $"{World.Party[target].Name}'s action repeats after each turn!")
+                    : new Wild3ArcanaOutcome(false, 0, true, $"{spell.Name} unavailable (active or needs {fpCost} FP)!");
             }
             case Wild3ArcanaKind.Escape:
             {
@@ -7262,7 +7469,7 @@ public sealed class Wild3Battle
             }
             case Wild3ArcanaKind.Reset:
                 return PartyResetArcana(memberIndex, fpCost)
-                    ? new Wild3ArcanaOutcome(true, 0, false, $"{actor.Name} reset battle status effects!")
+                    ? new Wild3ArcanaOutcome(true, 0, false, $"{actor.Name} cast {spell.Name} — battle restarted from Round 1!")
                     : new Wild3ArcanaOutcome(false, 0, false, $"{actor.Name} needs {fpCost} FP for {spell.Name}!");
             case Wild3ArcanaKind.Weaken:
             {
@@ -7459,7 +7666,7 @@ public sealed class Wild3Battle
                     return new Wild3ArcanaOutcome(false, 0, true, $"Extension {spell.Name} unavailable (already active)!");
                 actor.Fp -= totalExtCost;
                 Turn = turnBefore + 1;
-                string tag = spell.Kind == Wild3ArcanaKind.Protect ? "Party DFP Up" : "Party MGR Up";
+                string tag = spell.Kind == Wild3ArcanaKind.Protect ? "Party MGR Up" : "Party DEF Up";
                 return new Wild3ArcanaOutcome(true, 0, true, $"{actor.Name} casts Extension {spell.Name} ({tag})!");
             }
             case Wild3ArcanaKind.Quicken:
@@ -7472,6 +7679,7 @@ public sealed class Wild3Battle
             case Wild3ArcanaKind.Hyper:
             case Wild3ArcanaKind.Attachment:
             case Wild3ArcanaKind.Permanence:
+            case Wild3ArcanaKind.Replay:
             {
                 int applied = 0;
                 int totalBarrier = 0;
@@ -7490,6 +7698,7 @@ public sealed class Wild3Battle
                         Wild3ArcanaKind.Hyper => PartyHyper(memberIndex, i, fpCost: 0),
                         Wild3ArcanaKind.Attachment => PartyAttachmentArcana(memberIndex, i, attElem, fpCost: 0),
                         Wild3ArcanaKind.Permanence => PartyPermanenceArcana(memberIndex, i, fpCost: 0),
+                        Wild3ArcanaKind.Replay => PartyReplayBuffArcana(memberIndex, i, fpCost: 0),
                         _ => false,
                     };
                     if (ok)

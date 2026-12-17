@@ -4241,7 +4241,7 @@ public partial class BoundaryContracts : Node
                     w48.Party[0].Fp = 100;
                     int turnBefore48 = b48.Turn;
                     Wild3ArcanaOutcome res = b48.ExecuteArcanaSpell(0, sp, 0, allyIndex: 0);
-                    if (!res.Succeeded || b48.Turn != turnBefore48 + 1)
+                    if (!res.Succeeded || (sp.Kind == Wild3ArcanaKind.Reset ? b48.Turn != 0 : b48.Turn != turnBefore48 + 1))
                         throw new InvalidOperationException($"ExecuteArcanaSpell failed for retail Arcana {sp.Kind}: {res.Summary}, turn={b48.Turn}");
                 }
                 // Pickpocket (#50) spends exactly 32 FP (no +10 free-Steal gain) and increments Turn; Escape (#55) spends 5 FP and escapes non-boss battles.
@@ -6488,6 +6488,108 @@ public partial class BoundaryContracts : Node
                     throw new InvalidOperationException($"FormatTrackerRouteSummary mismatch: '{tr}'.");
             }
 
+
+            // Retail SCUS_972.03 0x00468950 parity: #26 Shield (Physical) vs #27 Protect (Magic), Lombardia #112/#113/#115, Sandcraft ammo/#104, #51 Randomizer, #54 Replay, #56 Reset restart, & 177/177 global hook registration.
+            {
+                // 1. All 177 global hooks (2001..2177) registered in Wild3EventVm.IsGlobalHookImplemented.
+                for (int hk = 2001; hk <= 2177; hk++)
+                    if (!Wild3EventVm.IsGlobalHookImplemented(hk))
+                        throw new InvalidOperationException($"Wild3EventVm.IsGlobalHookImplemented({hk}) returned false.");
+
+                // 2. #26 Shield reduces physical damage (buff=0x0002), #27 Protect reduces magic damage (buff=0x0008).
+                var wSp1 = new Wild3World(64);
+                wSp1.Party.Add(new Wild3PartyMember("Virginia", 20, 2000, 50, 20, 40, 6) { MagicDefense = 20, Fp = 100 });
+                var bSpBase = new Wild3Battle(1, wSp1, [new Wild3Enemy("Hit", 5000, 120, 10, 10, 10, magic: 120)], randomSeed: 42);
+                wSp1.Party[0].Fp = 92;
+                int physBase = bSpBase.EnemyAttack(0, 0);
+                int magBase = bSpBase.EnemyMagicAttack(0, 0, actionPower: 4, element: Wild3Element.Fire);
+
+                var wSp2 = new Wild3World(64);
+                wSp2.Party.Add(new Wild3PartyMember("Virginia", 20, 2000, 50, 20, 40, 6) { MagicDefense = 20, Fp = 100 });
+                var bSpShield = new Wild3Battle(1, wSp2, [new Wild3Enemy("Hit", 5000, 120, 10, 10, 10, magic: 120)], randomSeed: 42);
+                wSp2.Party[0].Fp = 100;
+                if (!bSpShield.PartyShieldArcana(0, 8) || !bSpShield.PartyShielded)
+                    throw new InvalidOperationException("#26 Shield did not activate PartyShielded.");
+                int physShield = bSpShield.EnemyAttack(0, 0);
+                int magShield = bSpShield.EnemyMagicAttack(0, 0, actionPower: 4, element: Wild3Element.Fire);
+                if (physShield >= physBase || magShield != magBase)
+                    throw new InvalidOperationException($"#26 Shield must reduce physical only: phys {physShield}/{physBase}, mag {magShield}/{magBase}.");
+
+                var wSp3 = new Wild3World(64);
+                wSp3.Party.Add(new Wild3PartyMember("Virginia", 20, 2000, 50, 20, 40, 6) { MagicDefense = 20, Fp = 100 });
+                var bSpProt = new Wild3Battle(1, wSp3, [new Wild3Enemy("Hit", 5000, 120, 10, 10, 10, magic: 120)], randomSeed: 42);
+                wSp3.Party[0].Fp = 100;
+                if (!bSpProt.PartyProtectArcana(0, 8) || !bSpProt.PartyProtected)
+                    throw new InvalidOperationException("#27 Protect did not activate PartyProtected.");
+                int physProt = bSpProt.EnemyAttack(0, 0);
+                int magProt = bSpProt.EnemyMagicAttack(0, 0, actionPower: 4, element: Wild3Element.Fire);
+                if (physProt != physBase || magProt >= magBase)
+                    throw new InvalidOperationException($"#27 Protect must reduce magic only: phys {physProt}/{physBase}, mag {magProt}/{magBase}.");
+
+                // 3. Lombardia #112 (RFX+EVA), #113 (DEF+MGR), #115 (ATT+MAG 2x).
+                var wLom = new Wild3World(64);
+                wLom.UnlockTransport(Wild3Transport.Lombardia);
+                wLom.SetTransport(Wild3Transport.Lombardia);
+                wLom.Party.Add(new Wild3PartyMember("Virginia", 30, 2500, 80, 40, 60, 6) { Fp = 100 });
+                var bLom = new Wild3Battle(10, wLom, [new Wild3Enemy("Wyvern", 5000, 60, 20, 10, 10)], randomSeed: 11);
+                wLom.Party[0].Fp = 100;
+                if (!bLom.ExecuteVehicleAction(0, 112, 0).Succeeded || !bLom.IsMemberHasted(0) || !bLom.IsMemberTurbulent(0) || bLom.PartyShielded)
+                    throw new InvalidOperationException("Lombardia #112 must boost RFX + EVA (buff=0x0030).");
+                if (!bLom.ExecuteVehicleAction(0, 113, 0).Succeeded || !bLom.PartyShielded || !bLom.PartyProtected)
+                    throw new InvalidOperationException("Lombardia #113 must activate both DEF + MGR barriers (buff=0x000A).");
+                if (!bLom.ExecuteVehicleAction(0, 115, 0).Succeeded || !bLom.IsMemberHyper(0) || !bLom.IsMemberInspired(0))
+                    throw new InvalidOperationException("Lombardia #115 must activate both ATT 2x + MAG 2x (buff=0x0005).");
+
+                // 4. Sandcraft #100/#102 ammo consumption, empty rejection, #103 reload, #104 RFX-only support.
+                var wSc = new Wild3World(64);
+                wSc.UnlockTransport(Wild3Transport.Sandcraft);
+                wSc.SetTransport(Wild3Transport.Sandcraft);
+                wSc.Party.Add(new Wild3PartyMember("Virginia", 25, 2000, 80, 40, 60, 6) { Fp = 100 });
+                var bSc = new Wild3Battle(11, wSc, [new Wild3Enemy("Sandworm", 8000, 60, 20, 10, 10)], randomSeed: 12);
+                wSc.Party[0].Fp = 100;
+                int startAmmo = bSc.SandcraftAmmo;
+                if (startAmmo < 2 || !bSc.ExecuteVehicleAction(0, 100, 0).Succeeded || bSc.SandcraftAmmo != startAmmo - 1)
+                    throw new InvalidOperationException($"Sandcraft #100 did not consume 1 cannon shell: {bSc.SandcraftAmmo}/{startAmmo}.");
+                if (!bSc.ExecuteVehicleAction(0, 102, 0).Succeeded || bSc.SandcraftAmmo != 0)
+                    throw new InvalidOperationException($"Sandcraft #102 Full Salvo did not expend remaining ammo: {bSc.SandcraftAmmo}.");
+                if (bSc.ExecuteVehicleAction(0, 100, 0).Succeeded)
+                    throw new InvalidOperationException("Sandcraft #100 must fail when SandcraftAmmo == 0.");
+                wSc.Party[0].Fp = 100;
+                if (!bSc.ExecuteVehicleAction(0, 103, 0).Succeeded || bSc.SandcraftAmmo != bSc.SandcraftMaxAmmo)
+                    throw new InvalidOperationException($"Sandcraft #103 did not reload SandcraftAmmo: {bSc.SandcraftAmmo}/{bSc.SandcraftMaxAmmo}.");
+                if (!bSc.ExecuteVehicleAction(0, 104, 0).Succeeded || !bSc.IsMemberHasted(0) || bSc.PartyProtected)
+                    throw new InvalidOperationException("Sandcraft #104 Support must grant Crew RFX UP (buff=0x0020) without PartyProtected.");
+
+                // 5. #51 Randomizer invokes random possessed Arcana at 0 extra FP regardless of its normal cost.
+                var wRnd = new Wild3World(64);
+                wRnd.Party.Add(new Wild3PartyMember("Gallows", 30, 2500, 60, 30, 80, 6) { Fp = 10 });
+                wRnd.Party[0].SetMediumSlot(0, 11); // Chapapanga (Hox Pox, Pickpocket, Randomizer, Familiar)
+                wRnd.Party[0].SetMediumSlot(1, 1);  // Moor Gault (Cremate, Devastate, Fragile, Revive)
+                var bRnd = new Wild3Battle(2, wRnd, [new Wild3Enemy("Target", 5000, 40, 10, 10, 10)], randomSeed: 51);
+                wRnd.Party[0].Fp = 10;
+                int rndMag = bRnd.PartyRandomizerArcana(0, 0, fpCost: 6);
+                if (rndMag <= 0 || !bRnd.LastRandomizerArcanaKind.HasValue || bRnd.LastRandomizerArcanaKind == Wild3ArcanaKind.Randomizer || wRnd.Party[0].Fp != 4)
+                    throw new InvalidOperationException($"#51 Randomizer did not invoke possessed Arcana at 6 FP total: mag={rndMag} kind={bRnd.LastRandomizerArcanaKind} fp={wRnd.Party[0].Fp}.");
+
+                // 6. #54 Replay (buff=0x1000) echoes repeatable command in ExecuteQueuedRound; #56 Reset restarts battle to Round 1.
+                var wRep = new Wild3World(64);
+                wRep.Party.Add(new Wild3PartyMember("Virginia", 30, 2500, 120, 40, 60, 6) { Fp = 100, Bullets = 6 });
+                wRep.Party[0].SetMediumSlot(0, 9); // Dan Dairam (Vanish, Replay, Escape, Reset)
+                var repFoe = new Wild3Enemy("Boss", 10000, 10, 10, 10, 10);
+                var bRep = new Wild3Battle(3, wRep, [repFoe], randomSeed: 54);
+                wRep.Party[0].Fp = 100;
+                var repRes = bRep.ExecuteArcanaSpell(0, new Wild3ArcanaSpell(Wild3ArcanaKind.Replay, "Replay", 100, Wild3Element.None, true), 0, allyIndex: 0);
+                if (!repRes.Succeeded || !bRep.IsReplaying(0))
+                    throw new InvalidOperationException($"#54 Replay Arcana did not activate IsReplaying(0): ok={repRes.Succeeded}");
+                int bulletsBefore = wRep.Party[0].Bullets;
+                var echoLog = bRep.ExecuteQueuedRound([new Wild3QueuedCommand(0, Wild3BattleCommandKind.Attack, 0)]);
+                if (bRep.LastReplayEchoCount != 1 || wRep.Party[0].Bullets != bulletsBefore - 2 || !echoLog.Any(l => l.Contains("[REPLAY]")))
+                    throw new InvalidOperationException($"#54 Replay did not echo Attack at end of turn: echoes={bRep.LastReplayEchoCount} bullets={wRep.Party[0].Bullets}/{bulletsBefore}.");
+                // #56 Reset restarts battle from Round 1 (restores enemy HP, bullets, Turn=0, BattleRoundCount=0, clears Replay)
+                wRep.Party[0].Fp = 100;
+                if (!bRep.PartyResetArcana(0, 100) || !bRep.LastBattleResetTriggered || repFoe.Hp != 10000 || bRep.Turn != 0 || bRep.BattleRoundCount != 0 || bRep.IsReplaying(0) || wRep.Party[0].Bullets != 6)
+                    throw new InvalidOperationException($"#56 Reset did not restart battle cleanly: reset={bRep.LastBattleResetTriggered} foeHp={repFoe.Hp} turn={bRep.Turn} round={bRep.BattleRoundCount} bullets={wRep.Party[0].Bullets}.");
+            }
 
             GD.Print("BOUNDARY_CONTRACTS_OK: the script libraries name no engine type; the interpreter runs, budgets, calls and faults with the script address; the scanner lists the opcodes a program uses");
             GetTree().Quit(0);
